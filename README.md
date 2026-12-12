@@ -37,9 +37,9 @@
 
 | 应用 | Desktop ID / 命令 | 核心亮点 |
 | :--- | :--- | :--- |
-| **Aero7 任务管理器** | `org.aero7.TaskManager`<br>`aero7-taskmgr` | **1:1 Windows 7 Ultimate 经典六标签任务管理器**：应用程序、进程（含“显示所有用户的进程”开关与完整右键动作）、服务（真实 `systemd` + `pkexec` 异步启停/重启）、性能（黑底 `#00FF00` LED 仪表与滚动示波器、单图/每核图、内核时间红线与 4 统计框）、联网（多色示波器与适配器表）、用户（`loginctl` 会话管理）；经典 5 菜单栏、3 格状态底栏、Ctrl 冻结、Ctrl+F 过滤、双击纯图模式。 |
+| **Aero7 任务管理器** | `org.aero7.TaskManager`<br>`aero7-taskmgr` | **Aero7 四边毛玻璃外框 + 1:1 Windows 10 任务管理器设计规范**（Wave 2 回迁并融合 `Users` 会话页）：进程（三层折叠树 + 4 级琥珀热力图 + 双行全局热力表头）、性能（左侧实时 Cairo 折线边栏 + CPU/内存组成/磁盘/网络/GPU 4 引擎滚动网格）、启动项（XDG 自启管理）、用户（`loginctl` 会话管理）、详细信息（PID/优先级/CPU 相关性）、服务（真实 `systemd` + `pkexec` 异步启停/重启）；支持精简/详细模式切换、双击摘要视图、Ctrl 冻结与 Ctrl+F 过滤。 |
 | **Aero7 照片查看器** | `org.aero7.PhotoViewer`<br>`aero7-photoviewer` | Win7 冰蓝命令栏、Cairo 高质量画布（PNG/JPEG/WebP/GIF/BMP/SVG/TIFF/ICO、EXIF 自动旋转、光标中心 10%–800% 缩放、平移、真实 90° 旋转、同目录自然序浏览）；底部悬浮毛玻璃控制胶囊支持 **`PhotoViewer.dll` 125% DPI 9 组四态原生工具栏精灵**（无 BYOA 时自动回退开源 Cairo 矢量）与突出圆形水晶幻灯片按钮、全屏暗色自动隐藏 HUD 幻灯片。 |
-| **Aero7 控制面板** | `org.aero7.ControlPanel`<br>`aero7-control-panel` | 像素级复用 Explorer 玻璃顶栏与 `Win7NavBar`；支持 8 大分类主页、大/小图标视图与实时搜索；落地 **7 个真实可操作子页**：系统（硬件信息与 7.9 体验指数条）、个性化（实时驱动 Aero7 GSettings）、程序和功能（异步 RPM + Flatpak 列表）、网络和共享中心（三节点拓扑与网卡状态）、电源选项（`powerprofilesctl` 与息屏）、区域和语言（模拟/数字时钟、时区与 5 语言切换）、用户账户（同步显示玻璃框头像）。 |
+| **Aero7 控制面板** | `org.aero7.ControlPanel`<br>`aero7-control-panel` | 像素级复用 Explorer 玻璃顶栏与 `Win7NavBar`；支持 8 大分类主页、大/小图标视图与实时搜索；落地 **11 个真实可操作子页**：系统、个性化（实时驱动 Aero7 GSettings）、程序和功能（异步 RPM + Flatpak 列表）、网络和共享中心、电源选项、区域和语言、用户账户，以及 **声音（含 `Aero7-Sounds` 试听）、显示、鼠标与指针、默认程序**。 |
 | **Aero7 文件资源管理器** | `org.aero7.Explorer`<br>`aero7-explorer` | 1:1 Win7 文件资源管理器：融合式水滴后退/前进导航球（支持 `ExplorerFrame.dll` 1x/1.25x 精灵 + Cairo 回退）与历史下拉、面包屑地址栏 + 实时搜索框、冰蓝动态命令栏 + 垂直视图滑块、彩色图标导航树、多视图画布 + Cairo 框选 + 计算机磁盘容量条、实时预览窗格与底部详情窗格，原生支持 Gio 本地、`trash:///`、最近文件与网络挂载。 |
 | **Aero7 计算器** | `org.aero7.Calculator`<br>`aero7-calc` | 标准型 / 科学型 / 程序员型（64 位交互二进制位面板与进制/字长切换）、高精度 `Decimal` 计算引擎、8 大类双向单位换算与日期计算侧边扩展面板、琥珀金悬停辉光按键。 |
 | **Aero7 记事本** | `org.aero7.Notepad`<br>`aero7-notepad` | 经典单行菜单栏、完整撤销/重做与拖放打开、非模态查找/替换、转到行、字体选择器、多编码自动检测（UTF-8 / UTF-8-BOM / UTF-16 / GBK / Shift-JIS / Latin-1）与 LF/CRLF 识别。 |
@@ -150,7 +150,7 @@ pytest potplayer-linux/tests -v
 | `Super` | 打开 / 关闭 Aero7 经典双栏开始菜单 |
 | `Super + Tab` | 启动 **Flip 3D** 立体窗口切换器 |
 | `Alt + Tab` | 经典 2D 窗口切换 |
-| `Ctrl + Shift + Esc` | 打开 **Aero7 Windows 7 六标签任务管理器** |
+| `Ctrl + Shift + Esc` | 打开 **Aero7 任务管理器**（Aero7 玻璃框 + Win10 风格） |
 | `Super + E` | 打开 **Aero7 文件资源管理器**（计算机视图） |
 | `Super + R` | 打开 **Aero7 运行对话框** |
 
@@ -166,7 +166,7 @@ GnomeTheme/
 │   ├── themes/ & gdm/       # GTK4/Libadwaita、GTK3、GNOME Shell、GDM 样式模板
 │   ├── apps/                # 共享底座 common/ + Control Panel、PhotoViewer、Calc、Notepad、Run、Snipping、Gadgets
 │   ├── explorer/            # 1:1 Windows 7 原生 GTK4 文件资源管理器
-│   ├── taskmgr/             # 1:1 Windows 7 原生 GTK4 六标签任务管理器
+│   ├── taskmgr/             # Aero7 玻璃框 + 1:1 Windows 10 风格原生 GTK4 任务管理器
 │   ├── assets/              # 纯 Python 开源程序化图标、Start Orb、壁纸与 XCursor 引擎
 │   ├── tools/               # BYOA 转换器、叠加器与 Win7 参考采集/图库导入工具链
 │   └── scripts/             # build.py、install.sh、uninstall.sh

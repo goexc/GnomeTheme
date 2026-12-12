@@ -18,7 +18,7 @@
 | App | Main Entry (LOC) | CSS (Priority 815) | Desktop ID & Binary | Window Glass Class |
 | :--- | :--- | :--- | :--- | :--- |
 | **Explorer** | `src/explorer/aero7_explorer.py` (~2.1k) + `fs_backend.py` + `i18n.py` | `explorer.css` (~1.1k) | `org.aero7.Explorer` / `aero7-explorer` | `EXTENDED_HEADER_RE` (82px blur) |
-| **Task Manager** | `src/taskmgr/aero7_taskmgr.py` (~2.3k) + `sys_backend.py` (~1.8k) + `win10_table.py` (~1.1k) + `charts.py` + `i18n.py` | `taskmgr.css` (~652) | `org.aero7.TaskManager` / `aero7-taskmgr` | Standard 48px (`GTK_ALLOW_RE`) |
+| **Task Manager** | `src/taskmgr/aero7_taskmgr.py` (~2.3k) + `sys_backend.py` (~1.8k) + `win10_table.py` (~1.1k) + `charts.py` + `i18n.py` | `taskmgr.css` (~652) | `org.aero7.TaskManager` / `aero7-taskmgr` | Standard 48px (`GTK_ALLOW_RE`); **Design Lock: Aero7 glass frame + 1:1 Windows 10 interior (do NOT convert to Win7 6-tab)** |
 | **Control Panel** | `src/apps/controlpanel/aero7_control_panel.py` (~4.1k) | `controlpanel.css` (~1.0k) | `org.aero7.ControlPanel` / `aero7-control-panel` | `EXTENDED_HEADER_RE` (82px blur) |
 | **Calculator** | `src/apps/calc/aero7_calc.py` (~3.8k) | `calc.css` (~569) | `org.aero7.Calculator` / `aero7-calc` | Standard 48px |
 | **Snipping Tool** | `src/apps/snipping/aero7_snipping.py` (~3.7k) | `snipping.css` (~268) | `org.aero7.SnippingTool` / `aero7-snipping` | Main: 48px; crop overlay excluded via `DESKTOP_EXCLUDE_RE` (`aero7-crop-overlay`) |

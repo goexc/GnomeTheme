@@ -10,7 +10,7 @@
 
 **Aero7 Glass Suite** 是一个面向 **AlmaLinux 10.3（GNOME Shell 47–49 / Mutter 49 / Wayland / GTK 4.16 / Libadwaita 1.6 / GTK 3.24 / GDM 47）** 的 **100% 开源净室（Clean-Room）Windows 7 Ultimate Aero Glass 完整桌面体验套件**。
 
-- **不止是换皮主题**：目标是在保留现代 Linux / GNOME 49 / Wayland 原生稳定性、安全性与性能的前提下，在**合成器级真毛玻璃光学、经典桌面壳层交互、原生核心附件生态、系统登录/音效/个性化感官与高分屏自适应**五个维度上，达到接近原生 Windows 7 Ultimate 的日用级高保真还原。
+- **不止是换皮主题**：目标是在保留现代 Linux / GNOME 49 / Wayland 原生稳定性、安全性与性能的前提下，在**合成器级真毛玻璃光学、经典桌面壳层交互、原生核心附件生态、系统登录/音效/个性化感官与高分屏自适应**五个维度上，达到接近原生 Windows 7 Ultimate 的日用级高保真还原（其中**任务管理器固定采用 Aero7 四边毛玻璃外框 + 1:1 Windows 10 内部界面设计**，兼顾 Aero7 视觉统一与现代信息密度）。
 - **双轨资产模型**：开源仓库内 `src/` 始终保持 **100% 原创开源实现**（开箱即用）；同时提供合法的本地 **BYOA（Bring-Your-Own-Assets）** 转换与叠加流水线，允许用户在 gitignored 本地目录叠加个人合法拥有的 Windows 7 原版素材，实现像素级校准而不污染开源仓库。
 - **独立伴生项目边界**：根目录下的 `potplayer-linux/` 是独立可部署的 Linux 媒体播放器（PySide6 + libmpv/GStreamer，极简无边框深色 UI），**不依赖 Aero7 主题套件运行**；两套项目共享同一仓库托管，但在运行时、依赖栈和设计语言上严格解耦，仅在桌面 MIME 关联与默认应用层面按需联动。
 
@@ -25,7 +25,7 @@
 | `src/themes/` & `src/gdm/` | 系统主题层 | 是 | GTK4/Libadwaita、GTK3、GNOME Shell、GDM 登录叠加层样式模板 |
 | `src/apps/common/` | 原生应用公共底座 | 是 | `Aero7AppWindow`、`Aero7DialogWindow`、`Win7NavBar`、`BaseI18n` 与通用玻璃框 CSS |
 | `src/explorer/` | 原生文件管理器 | 是 | 1:1 Windows 7 文件资源管理器（独立运行，构建时复用 `apps/common`） |
-| `src/taskmgr/` | 原生任务管理器 | 是 | Aero7 玻璃框 + 1:1 Windows 7 经典六标签任务管理器（构建时复用 `apps/common`） |
+| `src/taskmgr/` | 原生任务管理器 | 是 | **Aero7 四边毛玻璃外框 + 1:1 Windows 10 风格任务管理器**（永久产品规范，构建时复用 `apps/common`） |
 | `src/apps/*` | 原生经典附件群 | 是 | Control Panel、Photo Viewer、Calculator、Notepad、Run、Snipping Tool、Desktop Gadgets |
 | `src/assets/` | 开源程序化资产引擎 | 是 | 纯 Python 生成 256×256 Aero SVG 图标、Start Orb、2560×1440 壁纸与二进制 XCursor |
 | `src/tools/` | 本地 BYOA 与参考工具链 | 是 | `win_asset_converter.py`、`byoa_local_override.py`、`import_win7_pack.py`、`win7_collector/` |
@@ -72,7 +72,7 @@
 ### 6. 范围熔断与非目标（Anti-Goals / Out-of-Scope）
 为防止多会话开发偏离方向，以下方向明确属于**非目标**，不得擅自引入：
 - 不把项目改造成 X11-only 桌面，也不放弃 GNOME 49 / Wayland 原生支持去另写独立窗口管理器。
-- 不在 Aero7 套件内混入 Windows 10/11 扁平化、圆角/Mica/Fluent 或现代极简 Web UI 风格；全套 Aero7 界面（含任务管理器）统一遵循 Windows 7 Ultimate Aero Glass 拟物玻璃与经典控件规范。
+- 不在 Aero7 套件内混入 Windows 11 圆角/Mica/Fluent 或现代扁平化极简风格；全套 Aero7 桌面壳层与附件遵循 Windows 7 Ultimate Aero Glass 拟物玻璃规范，**唯一明确例外的永久产品规范是：任务管理器（`src/taskmgr/`）采用「Aero7 四边毛玻璃外框 + 1:1 Windows 10 内部界面设计」**（进程三层折叠树与 4 级琥珀热力图、性能 Cairo 折线边栏与 CPU/内存组成/磁盘/网络/GPU 4 引擎实时网格、启动项、用户、详细信息、服务），**禁止后续会话擅自将任务管理器改回 Win7 六标签或黑底绿线示波器样式**。
 - 不强行复刻重度现代生产力套件（如浏览器、完整 Office、复杂视频剪辑软件）；核心附件生态聚焦 Windows 7 原生自带高频工具。
 - 不让 `potplayer-linux` 反向依赖 `aero7-glass` 扩展或 GTK4 主题；保持其独立无边框深色播放器身份。
 

@@ -71,7 +71,7 @@
 | :--- | :--- | :---: | :--- |
 | **共享底座** | `src/apps/common/` | `[已实现]` | `Aero7AppWindow` / `Aero7DialogWindow`（四边 6px 玻璃框 + 30px 透明标题栏 + 贴顶零缝三键胶囊）、`Win7NavBar`（支持原生 1x/1.25x ExplorerFrame 精灵 + 开源 Cairo 回退）、`BaseI18n`、`aero7_chrome.css`。 |
 | **Aero7 资源管理器** | `org.aero7.Explorer`<br>`src/explorer/` | `[已实现]` | 1:1 Win7 文件资源管理器（2K 76px 顶栏 + 82px 模糊带）：融合式后退/前进水晶球与历史下拉、面包屑地址栏 + 实时搜索框、冰蓝动态命令栏 + 视图缩放滑块、彩色图标导航树、多视图文件画布 + Cairo 框选 + 计算机磁盘容量条、实时预览窗格、底部详情窗格、**异步毛玻璃文件操作进度窗（分块复制/移动/删除、暂停/取消、替换/跳过/保留冲突处理）**、**ZIP/TAR 压缩解压（含路径穿越防护）**、**常规/权限双标签属性页与异步目录统计**。 |
-| **Aero7 任务管理器** | `org.aero7.TaskManager`<br>`src/taskmgr/` | `[已实现]` | Aero7 四边玻璃框 + **1:1 Windows 7 Ultimate 经典六标签任务管理器**（`760d9eb` 重构完成）：应用程序、进程（含所有用户开关与右键菜单）、服务（systemd `pkexec` 启停）、性能（黑底 `#00FF00` LED 仪表与历史示波器、单图/每核图、内核时间红线与 4 统计框）、联网（多色示波器与适配器表）、用户（`loginctl` 会话管理）；经典 5 菜单栏、3 格底栏、Ctrl 冻结、Ctrl+F 过滤、双击纯图模式与 5 语言 100% 键对齐。 |
+| **Aero7 任务管理器** | `org.aero7.TaskManager`<br>`src/taskmgr/` | `[待回迁 Win10]` | **固定产品规范：Aero7 四边毛玻璃外框 + 1:1 Windows 10 风格任务管理器**（三层进程树 + 4 级琥珀热力图 + 性能左侧折线边栏与 CPU/内存组成/磁盘/网络/GPU 4 引擎视图 + 启动项 + 用户 + 详细信息 + 服务 + 精简/详细切换 + 双击摘要视图）。*注：提交 `760d9eb` 曾临时改写为 Win7 六标签黑底绿线样式，已在 Wave 2 排期以 `9ddbbad:src/taskmgr/` 为蓝本正式回迁为 Win10 架构并融合 `Users` 标签、偏好持久化与 CPU 相关性/优先级能力。* |
 | **Aero7 控制面板** | `org.aero7.ControlPanel`<br>`src/apps/controlpanel/` | `[已实现]` | 复用 Explorer 玻璃顶栏与导航条；支持 8 大分类主页、大/小图标视图与实时搜索；已落地 **11 个真实可操作子页**：系统、个性化（实时 GSettings）、程序和功能（RPM + Flatpak）、网络和共享中心、电源选项、区域和语言、用户账户，以及 **声音（`wpctl`/`pactl` + `Aero7-Sounds` 方案与试听）、显示（分辨率/文本缩放/夜灯）、鼠标与指针（速度/光标主题与实时预览）、默认程序（`gio mime` + Aero7/PotPlayer 一键关联）**。 |
 | **Aero7 照片查看器** | `org.aero7.PhotoViewer`<br>`src/apps/photoviewer/` | `[已实现]` | Win7 冰蓝命令栏、Cairo 高质量画布（PNG/JPEG/WebP/GIF/BMP/SVG/TIFF/ICO、EXIF 方向、光标中心缩放 10%–800%、拖拽平移、真实 90° 旋转、同目录自然序浏览）、底部悬浮毛玻璃胶囊（`760d9eb` 已接入 `PhotoViewer.dll` 125% DPI 9 组四态原生精灵条 + 开源 Cairo 回退）与突出的圆形水晶幻灯片按钮、全屏暗色自动隐藏 HUD 幻灯片模式。 |
 | **Aero7 计算器** | `org.aero7.Calculator`<br>`src/apps/calc/` | `[已实现]` | 标准型 / 科学型 / 程序员型（含 64 位交互二进制位面板与进制/字长切换）、高精度 `Decimal` 引擎、单位换算（8 大类双向）与日期计算侧边扩展面板、琥珀金悬停辉光玻璃按键。 |
@@ -153,11 +153,11 @@ Wave 1 已解决 Token 漂移、README 滞后、安装/卸载对称性、音量/
 ### M5：经典附件深度打磨与生态协同 — `进行中`
 - [ ] **M5.1 Explorer 进阶功能**：*（异步毛玻璃复制/移动/删除进度窗与冲突处理、ZIP/TAR 压缩解压、常规/权限双标签属性页与目录异步统计已在 Wave 1 落地）* 剩余：右键“新建”模板菜单、图片/视频异步缩略图缓存。
 - [ ] **M5.2 其余核心应用深度完善**：
-  - Task Manager：*（已重构为 1:1 Win7 六标签任务管理器，含 Users 与过滤）* 补充高分屏列宽/窗口尺寸记忆、资源监视器快捷联动与 CPU 亲和性弹窗；
+  - **Task Manager（设计规范锁定：Aero7 玻璃外框 + 1:1 Windows 10 风格）**：以提交 `9ddbbad:src/taskmgr/` 的 Win10 任务管理器实现为蓝本回迁并升级——恢复进程三层折叠树与 4 级琥珀热力图、性能左侧 Cairo 缩略折线边栏 + CPU（整体/逻辑处理器/内核时间）/内存（含组成条）/磁盘/网络/GPU（4 引擎 2×2 网格与 VRAM）实时滚动网格、启动项（XDG 自启与影响标签）、详细信息、服务（systemd `pkexec`）、精简/详细切换与双击摘要视图；同时融合 `760d9eb` 的真实 `loginctl` **用户（Users）** 标签（形成完整 Win10 六标签）、`Ctrl+F` 过滤、`~/.config/aero7-taskmgr/prefs.json` 尺寸/列宽持久化、CPU 相关性弹窗、Nice 优先级与“打开文件位置”；
   - Photo Viewer：*（`PhotoViewer.dll` 四态精灵工具栏已落地）* 补充打印对话框、基础裁剪/另存、大图预加载缓存；
   - Notepad：打印支持、大文件性能优化；
   - Snipping Tool：箭头/矩形标注、自定义笔色与快捷键全局呼出；
-  - Gadgets：开机自启无缝恢复（`--restore`）、天气/图片幻灯片小工具扩展。
+  - Gadgets：开机自启无缝恢复（`--restore`）、“图片幻灯片”玻璃小工具扩展。
 - [ ] **M5.3 经典系统弹窗统一与 `potplayer-linux` 桌面联动**：提炼通用 Aero7 消息框/确认框规范；在 `install.sh` 中增加可选检测并在存在 `potplayer-linux` 时协同配置默认媒体关联（不破坏其独立性）。
 
 ### M6：自动化测试、跨版本稳定性与 v1.0 发行 — `进行中（1/3 完成）`
@@ -175,7 +175,7 @@ Wave 1 已解决 Token 漂移、README 滞后、安装/卸载对称性、音量/
 | :--- | :--- | :--- | :--- |
 | **Track A：Shell 扩展线** | 合成器、任务栏、托盘、开始菜单、桌面图标、窗口玻璃 | `src/extension/` | M2.3 操作中心/通知、M2.4 隐藏图标气泡+电池/输入法、M2.5 2D Alt+Tab、M2.6 开始菜单增强 |
 | **Track B：主题与资产线** | Tokens、GTK4/GTK3/Shell 主题、GDM、开源资产 | `tokens/`、`src/themes/`、`src/gdm/`、`src/assets/` | M6.3 补齐 5 组纯开源 XCursor 指针、M3.4 开源字体指标对齐与主题包预设 |
-| **Track C：原生应用线** | Explorer、Task Manager、Control Panel 及 6 大附件 | `src/apps/`、`src/explorer/`、`src/taskmgr/` | M3.2 头像切换器 + M3.4 个性化主题/字体页、M5.1 Explorer 缩略图/新建菜单、M5.2 其余应用增强 |
+| **Track C：原生应用线** | Explorer、Task Manager、Control Panel 及 6 大附件 | `src/apps/`、`src/explorer/`、`src/taskmgr/` | M3.2 头像切换器 + M3.4 个性化主题/字体页、M5.1 Explorer 缩略图/新建菜单、M5.2 **Task Manager 回迁并升级 Win10 风格**及 Gadgets/PhotoViewer/Notepad/Snipping 增强 |
 | **Track D：工具链与部署线** | BYOA 转换/叠加、Win7 采集/参考器、构建与部署脚本 | `src/tools/`、`src/scripts/`、`.agents/skills/aero7-deploy-verify/` | M6.2 修复 `remote_ops.ps1` sync/smoke + 实机回归流水线、M5.3 可选 PotPlayer 安装联动 |
 | **Track E：PotPlayer 独立线** | 独立跨平台风格 Linux 媒体播放器 | `potplayer-linux/` | 独立版本演进、解码/UI 细节优化、M5.3 可选桌面联动 |
 | **Track F：质量与文档线** | 自动化测试、CI/回归脚本、ADR 与文档维护 | `tests/`、`docs/`、`README.md`、`ROADMAP.md` | 随 Wave 2 扩展回归用例、编写关键 ADR 与用户/开发者文档 |
@@ -186,6 +186,7 @@ Wave 1 已解决 Token 漂移、README 滞后、安装/卸载对称性、音量/
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表。
 - **变更历史**：
+  - `2026-12-12 (TaskMgr 规范锁定)`：明确固化任务管理器产品设计规范为 **Aero7 四边毛玻璃外框 + 1:1 Windows 10 内部界面**（同步更新 `DEVELOPMENT_CHARTER.md`、`ROADMAP.md`、`README.md`、`AGENTS.md` 及 `aero7-gtk4-apps` Skill），并将 Win10 回迁与六标签增强纳入 Wave 2 专项会话。
   - `2026-12-12 (Wave 1 收口)`：完成全部 6 路并行会话集成验收与 AlmaLinux 10.3 实机部署（含 `--with-gdm`），收口 **M1 全部（M1.1–M1.4）**、**M2.1/M2.2**、**M3.1/M3.3/M3.5**、**M5.1 核心**、**M6.1**；联调修复 `volumeFlyout.js` 直连 `aero7-control-panel sound`、`generate_assets.py` 16 处纯 LF 写出与 `pages_hardware.py` 遍历 `XDG_DATA_DIRS` 的 `PermissionError` 防护。
   - `2026-12-12 (760d9eb)`：同步其他会话已落地的重大进展（6 域 Skill + `preflight.py`/`remote_ops.ps1`、BYOA Segoe UI 字体与 Win7 图标/HiDPI Orb/壁纸/雏菊头像、`PhotoViewer.dll` 四态精灵、`Aero7-Sounds` 音效主题与开机和弦、1:1 Win7 六标签任务管理器重写），并刷新差距清单与 M1/M3/M5/M6 剩余项。
   - `2026-12-12 (9116b8e)`：首期发布总开发路线图（M0 现状基线盘点 + M1–M6 终局规划 + Track A–F 并行分轨）与总开发纲要 [docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)。
