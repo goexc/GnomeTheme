@@ -1368,5 +1368,647 @@
     color: #5b6e82;
 }
 
+/* === TRAY EXTRAS: IME INDICATOR, ACTION CENTER BADGE & LOW BATTERY === */
+.aero7-tray-ime-btn {
+    padding: 3px 6px;
+    margin: 0 1px;
+    min-width: 24px;
+}
+
+.aero7-tray-ime-label {
+    font-size: 9.2pt;
+    font-weight: 600;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+}
+
+.aero7-tray-flag-wrap {
+    padding: 0;
+}
+
+.aero7-tray-flag-badge {
+    min-width: 13px;
+    padding: 0 3px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    background-color: #d9362b;
+    color: #ffffff;
+    font-size: 7.0pt;
+    font-weight: 700;
+    text-align: center;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.aero7-tray-icon-btn.aero7-tray-dnd {
+    border-color: rgba(154, 206, 255, 0.58);
+    background-color: rgba(34, 96, 168, 0.34);
+}
+
+.aero7-tray-icon-btn.aero7-tray-battery-low {
+    border-color: rgba(255, 190, 120, 0.70);
+    background-color: rgba(196, 74, 24, 0.32);
+}
+
+/* === START MENU ENHANCEMENTS: REAL AVATAR BEZEL & GROUPED SEARCH === */
+.aero7-start-avatar-photo {
+    border-radius: 4px;
+    border: none;
+    background-color: #1f3b5c;
+}
+
+.aero7-start-avatar-bezel {
+    background-color: transparent;
+    border: none;
+}
+
+.aero7-start-group-header {
+    padding: 5px 8px 2px 8px;
+    font-size: 8.2pt;
+    font-weight: 700;
+    color: #1d4e89;
+    border-bottom: 1px solid #e4eef7;
+    margin-bottom: 2px;
+}
+
+.aero7-start-result-sub {
+    font-size: 7.8pt;
+    color: #5b6e82;
+}
+
+/* === SHARED FRAME EXTENSION FOR M2.3 & M2.4 FLYOUTS === */
+.aero7-ac-flyout-frame,
+.aero7-hidden-flyout-frame,
+.aero7-bat-flyout-frame,
+.aero7-ime-flyout-frame {
+    padding: 8px;
+}
+
+.aero7-ac-flyout-body,
+.aero7-hidden-flyout-body,
+.aero7-bat-flyout-body,
+.aero7-ime-flyout-body {
+    border-radius: 4px;
+    background-color: rgba(255, 255, 255, 0.97);
+    border: 1px solid rgba(20, 48, 78, 0.48);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+/* === WIN7 ACTION CENTER & NOTIFICATION FLYOUT (M2.3) === */
+.aero7-ac-header {
+    padding: 8px 10px 7px 10px;
+    spacing: 6px;
+    border-bottom: 1px solid #d5e2ef;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f7fbff;
+    background-gradient-end: #eaf2fb;
+    border-radius: 3px 3px 0 0;
+}
+
+.aero7-ac-title-wrap {
+    spacing: 6px;
+}
+
+.aero7-ac-header-icon {
+    color: #1e5ca6;
+}
+
+.aero7-ac-header-title {
+    font-size: 9.6pt;
+    font-weight: 700;
+    color: #14365c;
+}
+
+.aero7-ac-count-badge {
+    min-width: 18px;
+    padding: 1px 5px;
+    border-radius: 8px;
+    background-color: #2166b4;
+    color: #ffffff;
+    font-size: 7.8pt;
+    font-weight: 700;
+    text-align: center;
+}
+
+.aero7-ac-header-tools {
+    spacing: 4px;
+}
+
+.aero7-ac-pill-btn {
+    padding: 3px 7px;
+    border-radius: 3px;
+    border: 1px solid #b8cce0;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffffff;
+    background-gradient-end: #e7f0f9;
+    color: #1b3d63;
+    font-size: 8.0pt;
+    font-weight: 500;
+}
+
+.aero7-ac-pill-btn:hover {
+    border-color: #3c7fb1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #edf7fe;
+    background-gradient-end: #c8e5fc;
+}
+
+.aero7-ac-pill-btn.active {
+    border-color: #2c6ea8;
+    background-gradient-direction: vertical;
+    background-gradient-start: #dceffe;
+    background-gradient-end: #b7dbf9;
+    color: #0d3258;
+    font-weight: 700;
+}
+
+.aero7-ac-notif-scroll {
+    max-height: 204px;
+}
+
+.aero7-ac-notif-list {
+    padding: 6px 8px;
+    spacing: 5px;
+}
+
+.aero7-ac-dnd-banner {
+    padding: 5px 8px;
+    border-radius: 3px;
+    border: 1px solid #c6dcf2;
+    background-color: #eef6fe;
+    color: #1c4c7c;
+    font-size: 8.1pt;
+}
+
+.aero7-ac-empty-box {
+    padding: 16px 10px;
+    spacing: 8px;
+}
+
+.aero7-ac-empty-icon {
+    color: #278042;
+}
+
+.aero7-ac-empty-label {
+    font-size: 8.8pt;
+    color: #465a70;
+}
+
+.aero7-ac-notif-card {
+    border-radius: 3px;
+    border: 1px solid #d4e1ee;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffffff;
+    background-gradient-end: #f6faff;
+    padding: 2px;
+    spacing: 2px;
+}
+
+.aero7-ac-notif-card:hover {
+    border-color: #84b4e0;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f5fafe;
+    background-gradient-end: #e3f1fd;
+}
+
+.aero7-ac-notif-main-btn {
+    padding: 5px 6px;
+    border-radius: 2px;
+    background-color: transparent;
+    border: none;
+}
+
+.aero7-ac-notif-inner {
+    spacing: 8px;
+}
+
+.aero7-ac-notif-icon {
+    color: #1f5c9c;
+}
+
+.aero7-ac-notif-text {
+    spacing: 2px;
+}
+
+.aero7-ac-notif-meta {
+    spacing: 6px;
+}
+
+.aero7-ac-notif-title {
+    font-size: 8.8pt;
+    font-weight: 700;
+    color: #142230;
+}
+
+.aero7-ac-notif-time {
+    font-size: 7.6pt;
+    color: #63778c;
+}
+
+.aero7-ac-notif-body {
+    font-size: 8.2pt;
+    color: #3a4c60;
+}
+
+.aero7-ac-notif-dismiss {
+    padding: 1px 6px;
+    border-radius: 2px;
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: #60748a;
+    font-size: 10pt;
+    font-weight: 700;
+}
+
+.aero7-ac-notif-dismiss:hover {
+    border-color: #d69894;
+    background-color: #fde9e7;
+    color: #9b1d1d;
+}
+
+.aero7-ac-glass-controls {
+    padding: 8px 10px 9px 10px;
+    spacing: 6px;
+    border-top: 1px solid #d5e2ef;
+    background-color: #f9fcff;
+}
+
+.aero7-ac-section-title {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #194575;
+}
+
+.aero7-ac-swatch-row {
+    spacing: 6px;
+    padding: 1px 0 2px 0;
+}
+
+.aero7-ac-swatch-btn {
+    border-radius: 4px;
+    border: 1px solid rgba(20, 48, 78, 0.45);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58), 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+.aero7-ac-swatch-btn:hover {
+    border-color: #1f74c7;
+    box-shadow: 0 0 6px rgba(68, 162, 245, 0.85);
+}
+
+.aero7-ac-swatch-btn.active {
+    border: 2px solid #0e4c8a;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92), 0 0 6px rgba(42, 134, 224, 0.72);
+}
+
+.aero7-ac-control-row {
+    spacing: 6px;
+}
+
+.aero7-ac-control-caption {
+    width: 64px;
+    font-size: 8.3pt;
+    color: #243b54;
+}
+
+.aero7-ac-step-btn {
+    width: 22px;
+    height: 20px;
+    padding: 0;
+    border-radius: 3px;
+    border: 1px solid #b5c9de;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffffff;
+    background-gradient-end: #e5eff9;
+    color: #15375c;
+    font-size: 9pt;
+    font-weight: 700;
+}
+
+.aero7-ac-step-btn:hover {
+    border-color: #3c7fb1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ebf6fe;
+    background-gradient-end: #c4e4fb;
+}
+
+.aero7-ac-meter-canvas {
+    background-color: transparent;
+}
+
+.aero7-ac-control-val {
+    width: 38px;
+    font-size: 8.1pt;
+    font-weight: 600;
+    color: #1c4470;
+}
+
+.aero7-ac-toggle-btn {
+    padding: 5px 10px;
+    border-radius: 3px;
+    border: 1px solid #b3c8dd;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffffff;
+    background-gradient-end: #e5eff9;
+    color: #1a3756;
+    font-size: 8.5pt;
+    font-weight: 600;
+}
+
+.aero7-ac-toggle-btn:hover {
+    border-color: #3c7fb1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ecf6fe;
+    background-gradient-end: #c4e4fb;
+}
+
+.aero7-ac-toggle-btn.active {
+    border-color: #367ab5;
+    background-gradient-direction: vertical;
+    background-gradient-start: #e7f4fe;
+    background-gradient-end: #c5e3fb;
+    color: #0f3660;
+}
+
+/* === WIN7 HIDDEN ICONS GLASS BUBBLE (M2.4) === */
+.aero7-hidden-content {
+    padding: 8px 8px 6px 8px;
+    spacing: 5px;
+}
+
+.aero7-hidden-section-caption {
+    padding: 1px 4px;
+    font-size: 8.1pt;
+    font-weight: 700;
+    color: #285685;
+}
+
+.aero7-hidden-grid {
+    spacing: 4px;
+}
+
+.aero7-hidden-grid-row {
+    spacing: 4px;
+}
+
+.aero7-hidden-tile-btn {
+    padding: 6px 4px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background-color: transparent;
+}
+
+.aero7-hidden-tile-btn:hover {
+    border-color: #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eff7fe;
+    background-gradient-end: #cee6fb;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+}
+
+.aero7-hidden-tile-inner {
+    spacing: 4px;
+}
+
+.aero7-hidden-tile-icon {
+    color: #1d4c7c;
+}
+
+.aero7-hidden-tile-label {
+    font-size: 7.8pt;
+    color: #192634;
+    max-width: 72px;
+}
+
+.aero7-hidden-sep {
+    height: 1px;
+    margin: 3px 4px;
+    background-color: #d7e3ef;
+}
+
+.aero7-hidden-header {
+    spacing: 8px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid #d7e3ef;
+}
+
+.aero7-hidden-header-title {
+    font-size: 9pt;
+    font-weight: 700;
+    color: #163a62;
+}
+
+.aero7-hidden-submenu-list {
+    spacing: 2px;
+    padding-top: 4px;
+}
+
+.aero7-hidden-submenu-item {
+    padding: 5px 8px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    color: #182534;
+    font-size: 8.6pt;
+}
+
+.aero7-hidden-submenu-item:hover {
+    border-color: #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eff7fe;
+    background-gradient-end: #cde6fb;
+}
+
+/* === WIN7 BATTERY & POWER PLAN FLYOUT (M2.4) === */
+.aero7-bat-content {
+    padding: 10px 10px 8px 10px;
+    spacing: 8px;
+}
+
+.aero7-bat-summary {
+    spacing: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #d5e2ef;
+}
+
+.aero7-bat-gauge-canvas {
+    background-color: transparent;
+}
+
+.aero7-bat-summary-text {
+    spacing: 2px;
+}
+
+.aero7-bat-pct-title {
+    font-size: 9.8pt;
+    font-weight: 700;
+    color: #132c48;
+}
+
+.aero7-bat-sub-label {
+    font-size: 8.2pt;
+    color: #465b70;
+}
+
+.aero7-bat-plans-header {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #1a4776;
+}
+
+.aero7-bat-unavail-label {
+    padding: 4px 2px;
+    font-size: 8.3pt;
+    color: #5b6e82;
+}
+
+.aero7-bat-plan-btn {
+    padding: 6px 8px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background-color: transparent;
+}
+
+.aero7-bat-plan-btn:hover {
+    border-color: #84b4e0;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f2f8fe;
+    background-gradient-end: #d8ebfd;
+}
+
+.aero7-bat-plan-btn.active {
+    border-color: #6a9fd1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ecf6fe;
+    background-gradient-end: #d2e9fc;
+}
+
+.aero7-bat-plan-inner {
+    spacing: 8px;
+}
+
+.aero7-bat-radio {
+    font-size: 10pt;
+    color: #6c8196;
+}
+
+.aero7-bat-radio.active {
+    color: #1660ad;
+}
+
+.aero7-bat-plan-text {
+    spacing: 1px;
+}
+
+.aero7-bat-plan-title {
+    font-size: 8.9pt;
+    font-weight: 700;
+    color: #152536;
+}
+
+.aero7-bat-plan-desc {
+    font-size: 7.9pt;
+    color: #53667a;
+}
+
+/* === WIN7 IBUS / INPUT LANGUAGE SWITCHER FLYOUT (M2.4) === */
+.aero7-ime-header {
+    padding: 8px 10px 7px 10px;
+    spacing: 7px;
+    border-bottom: 1px solid #d5e2ef;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f7fbff;
+    background-gradient-end: #eaf2fb;
+    border-radius: 3px 3px 0 0;
+}
+
+.aero7-ime-header-icon {
+    color: #1e5ca6;
+}
+
+.aero7-ime-header-title {
+    font-size: 9.4pt;
+    font-weight: 700;
+    color: #14365c;
+}
+
+.aero7-ime-list {
+    padding: 6px 8px;
+    spacing: 3px;
+}
+
+.aero7-ime-row-btn {
+    padding: 6px 8px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background-color: transparent;
+}
+
+.aero7-ime-row-btn:hover {
+    border-color: #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eff7fe;
+    background-gradient-end: #cee6fb;
+}
+
+.aero7-ime-row-btn.active {
+    border-color: #6a9fd1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eaf5fe;
+    background-gradient-end: #d0e8fc;
+}
+
+.aero7-ime-row-inner {
+    spacing: 8px;
+}
+
+.aero7-ime-code-badge {
+    min-width: 28px;
+    padding: 3px 4px;
+    border-radius: 3px;
+    border: 1px solid #a9c3de;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffffff;
+    background-gradient-end: #e5eff9;
+    color: #18416e;
+    font-size: 8.6pt;
+    font-weight: 700;
+    text-align: center;
+}
+
+.aero7-ime-code-badge.active {
+    border-color: #1e62ab;
+    background-gradient-direction: vertical;
+    background-gradient-start: #3787d6;
+    background-gradient-end: #1c5ea3;
+    color: #ffffff;
+}
+
+.aero7-ime-row-text {
+    spacing: 1px;
+}
+
+.aero7-ime-row-name {
+    font-size: 8.9pt;
+    font-weight: 600;
+    color: #142230;
+}
+
+.aero7-ime-row-sub {
+    font-size: 7.8pt;
+    color: #5b6e82;
+}
+
+.aero7-ime-check {
+    font-size: 10pt;
+    font-weight: 700;
+    color: #1660ad;
+}
+
+.aero7-ime-empty-label,
+.aero7-ime-hint-label {
+    padding: 6px 4px;
+    font-size: 8.1pt;
+    color: #5b6e82;
+}
+
+
 
 

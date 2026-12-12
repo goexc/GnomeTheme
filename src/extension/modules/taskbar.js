@@ -15,8 +15,10 @@ import St from 'gi://St';
 import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { AeroActionCenterFlyout, launchControlPanel } from './actionCenterFlyout.js';
 import { createGlassBackdrop, getAppHotTrackRgb } from './glassShader.js';
 import { AeroNetworkFlyout, launchNetworkAndSharingCenter } from './networkFlyout.js';
+import { AeroBatteryTray, AeroHiddenIconsFlyout, AeroInputMethodTray } from './trayExtrasFlyout.js';
 import { AeroVolumeFlyout } from './volumeFlyout.js';
 import {
     formatCalendarHeader,
@@ -45,6 +47,13 @@ export class AeroTaskbar {
         this._taskListBox = null;
         this._clockTimeLabel = null;
         this._clockDateLabel = null;
+        this._chevronBtn = null;
+        this._imeBtn = null;
+        this._imeLabel = null;
+        this._actionBtn = null;
+        this._actionBadge = null;
+        this._batteryBtn = null;
+        this._batteryIcon = null;
         this._netBtn = null;
         this._netIcon = null;
         this._volBtn = null;
@@ -73,10 +82,10 @@ export class AeroTaskbar {
         this._flyoutKind = null;
         this._volumeFlyout = null;
         this._networkFlyout = null;
-        this._netBtn = null;
-        this._netIcon = null;
-        this._volBtn = null;
-        this._volIcon = null;
+        this._actionCenterFlyout = null;
+        this._hiddenIconsFlyout = null;
+        this._batteryTray = null;
+        this._inputMethodTray = null;
         this._analogCanvas = null;
         this._flyoutDigitalLabel = null;
         this._flyoutWeekdayLabel = null;
@@ -123,21 +132,49 @@ export class AeroTaskbar {
         this._volumeFlyout = new AeroVolumeFlyout(this._settings, {
             onBeforeOpen: () => {
                 this._startMenu.close();
-                this._closeBuiltinFlyout();
-                this._networkFlyout?.close();
+                this._closeAllFlyoutsExcept('volume');
             },
             onStateChanged: (state) => this._updateVolumeTrayState(state),
         });
         this._networkFlyout = new AeroNetworkFlyout(this._settings, {
             onBeforeOpen: () => {
                 this._startMenu.close();
-                this._closeBuiltinFlyout();
-                this._volumeFlyout?.close();
+                this._closeAllFlyoutsExcept('network');
             },
             onStateChanged: (state) => this._updateNetworkTrayState(state),
         });
+        this._actionCenterFlyout = new AeroActionCenterFlyout(this._settings, {
+            onBeforeOpen: () => {
+                this._startMenu.close();
+                this._closeAllFlyoutsExcept('actionCenter');
+            },
+            onStateChanged: (state) => this._updateActionCenterTrayState(state),
+        });
+        this._hiddenIconsFlyout = new AeroHiddenIconsFlyout(this._settings, {
+            onBeforeOpen: () => {
+                this._startMenu.close();
+                this._closeAllFlyoutsExcept('hiddenIcons');
+            },
+        });
+        this._batteryTray = new AeroBatteryTray(this._settings, {
+            onBeforeOpen: () => {
+                this._startMenu.close();
+                this._closeAllFlyoutsExcept('battery');
+            },
+            onStateChanged: (state) => this._updateBatteryTrayState(state),
+        });
+        this._inputMethodTray = new AeroInputMethodTray(this._settings, {
+            onBeforeOpen: () => {
+                this._startMenu.close();
+                this._closeAllFlyoutsExcept('ime');
+            },
+            onStateChanged: (state) => this._updateInputMethodTrayState(state),
+        });
 
         this._buildBar();
+        this._updateActionCenterTrayState(this._actionCenterFlyout.getStateSummary());
+        this._updateBatteryTrayState(this._batteryTray.state);
+        this._updateInputMethodTrayState(this._inputMethodTray.getStateSummary());
         this._connectSignals();
         this._refreshTasks();
         this._updateClock();
@@ -196,16 +233,17 @@ export class AeroTaskbar {
         if (this._lastLang && curLang !== this._lastLang) {
             if (this._flyout && this._flyoutKind === 'clock') {
                 this._renderCalendarGrid();
-            } else if (this._flyout && this._flyoutKind === 'controls') {
-                this._closeFlyout();
-                this._toggleGlassControlsFlyout();
             } else if (this._flyout) {
-                this._closeFlyout();
+                this._closeBuiltinFlyout();
             }
         }
         this._lastLang = curLang;
         this._volumeFlyout?.updateSettings();
         this._networkFlyout?.updateSettings();
+        this._actionCenterFlyout?.updateSettings();
+        this._hiddenIconsFlyout?.updateSettings();
+        this._batteryTray?.updateSettings();
+        this._inputMethodTray?.updateSettings();
     }
 
     setStartMenuOpenState(isOpen) {
@@ -384,32 +422,165 @@ export class AeroTaskbar {
         const trayIconPx = barH >= 44 ? 19 : 16;
         const chevPx = barH >= 44 ? 16 : 14;
 
-        // 1. Show Hidden Icons upward chevron (▲) -> Toggles Activities Overview
+        // 1. Show Hidden Icons upward chevron (▲) -> Left-click opens Win7 Hidden Icons bubble, right-click toggles Overview
         const chevronBtn = new St.Button({
             style_class: 'aero7-tray-icon-btn aero7-tray-chevron-btn',
             child: makeTrayIcon(this._assets.trayChevron, 'pan-up-symbolic', chevPx),
             y_align: Clutter.ActorAlign.CENTER,
         });
-        chevronBtn.connect('clicked', () => {
+        this._chevronBtn = chevronBtn;
+        chevronBtn.connect('button-press-event', (_actor, event) => {
             this._startMenu.close();
-            this._closeFlyout();
-            Main.overview.toggle();
+            const btn = event.get_button();
+            if (btn === 3) {
+                this._closeFlyout();
+                Main.overview.toggle();
+                return Clutter.EVENT_STOP;
+            }
+            if (btn === 1) {
+                this._hiddenIconsFlyout?.toggle(chevronBtn);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
         });
         tray.add_child(chevronBtn);
 
-        // 2. Action Center white pennant flag -> Toggles Aero7 Glass Controls & System Center Flyout
-        const actionBtn = new St.Button({
-            style_class: 'aero7-tray-icon-btn',
-            child: makeTrayIcon(this._assets.trayActionCenter, 'emblem-important-symbolic', trayIconPx),
+        // 2. IBus / XKB Input Method Indicator (EN / 拼 / あ / 한)
+        this._imeLabel = new St.Label({
+            style_class: 'aero7-tray-ime-label',
+            text: 'EN',
+            x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        actionBtn.connect('clicked', () => {
+        const imeBtn = new St.Button({
+            style_class: 'aero7-tray-icon-btn aero7-tray-ime-btn',
+            child: this._imeLabel,
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        this._imeBtn = imeBtn;
+        imeBtn.connect('button-press-event', (_actor, event) => {
             this._startMenu.close();
-            this._toggleGlassControlsFlyout();
+            const btn = event.get_button();
+            if (btn === 3) {
+                this._openTrayQuickMenu('ime-menu', imeBtn, [
+                    {
+                        label: this._t('ime.regionSettings'),
+                        onClick: () => launchControlPanel('region'),
+                    },
+                    {
+                        label: this._t('ime.keyboardSettings'),
+                        onClick: () => {
+                            try { GLib.spawn_command_line_async('gnome-control-center keyboard'); } catch (_e) { /* ignore */ }
+                        },
+                    },
+                ]);
+                return Clutter.EVENT_STOP;
+            }
+            if (btn === 1) {
+                this._inputMethodTray?.toggle(imeBtn);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        tray.add_child(imeBtn);
+
+        // 3. Action Center white pennant flag -> Left-click opens Notifications & Glass Controls flyout
+        const actionWrap = new St.Widget({
+            style_class: 'aero7-tray-flag-wrap',
+            layout_manager: new Clutter.BinLayout(),
+        });
+        actionWrap.add_child(makeTrayIcon(this._assets.trayActionCenter, 'emblem-important-symbolic', trayIconPx));
+        this._actionBadge = new St.Label({
+            style_class: 'aero7-tray-flag-badge',
+            text: '',
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.END,
+            visible: false,
+        });
+        actionWrap.add_child(this._actionBadge);
+
+        const actionBtn = new St.Button({
+            style_class: 'aero7-tray-icon-btn',
+            child: actionWrap,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._actionBtn = actionBtn;
+        actionBtn.connect('button-press-event', (_actor, event) => {
+            this._startMenu.close();
+            const btn = event.get_button();
+            if (btn === 3) {
+                const dnd = this._actionCenterFlyout?.isDoNotDisturb?.() || false;
+                this._openTrayQuickMenu('action-center-menu', actionBtn, [
+                    {
+                        label: this._t('ac.openActionCenter'),
+                        onClick: () => this._actionCenterFlyout?.open(actionBtn),
+                    },
+                    {
+                        label: this._t(dnd ? 'ac.dndOn' : 'ac.dndOff'),
+                        onClick: () => this._actionCenterFlyout?.toggleDoNotDisturb(),
+                    },
+                    { sep: true },
+                    {
+                        label: this._t('ac.openControlPanel'),
+                        onClick: () => launchControlPanel(null),
+                    },
+                    {
+                        label: this._t('taskbar.aeroPrefs'),
+                        onClick: () => {
+                            try { GLib.spawn_command_line_async('gnome-extensions prefs aero7-glass@aero7-theme'); } catch (_e) { /* ignore */ }
+                        },
+                    },
+                ]);
+                return Clutter.EVENT_STOP;
+            }
+            if (btn === 1) {
+                this._actionCenterFlyout?.toggle(actionBtn);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
         });
         tray.add_child(actionBtn);
 
-        // 3. Network monitor + cable -> Left-click toggles Aero7 Network/Wi-Fi flyout, right-click opens quick menu
+        // 4. Battery / Power Indicator (auto-hidden with 0px footprint on desktops without BAT*)
+        this._batteryIcon = new St.Icon({
+            icon_name: 'battery-level-100-charged-symbolic',
+            icon_size: trayIconPx,
+            style_class: 'aero7-tray-icon-img',
+        });
+        const batteryBtn = new St.Button({
+            style_class: 'aero7-tray-icon-btn aero7-tray-battery-btn',
+            child: this._batteryIcon,
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        this._batteryBtn = batteryBtn;
+        batteryBtn.connect('button-press-event', (_actor, event) => {
+            this._startMenu.close();
+            const btn = event.get_button();
+            if (btn === 3) {
+                this._openTrayQuickMenu('battery-menu', batteryBtn, [
+                    {
+                        label: this._t('bat.moreOptions'),
+                        onClick: () => launchControlPanel('power'),
+                    },
+                    { sep: true },
+                    {
+                        label: this._t('ac.openActionCenter'),
+                        onClick: () => this._actionCenterFlyout?.open(this._actionBtn),
+                    },
+                ]);
+                return Clutter.EVENT_STOP;
+            }
+            if (btn === 1) {
+                this._batteryTray?.toggle(batteryBtn);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        tray.add_child(batteryBtn);
+
+        // 5. Network monitor + cable -> Left-click toggles Aero7 Network/Wi-Fi flyout, right-click opens quick menu
         this._netIcon = makeTrayIcon(this._assets.trayNetwork, 'network-wired-symbolic', trayIconPx);
         const netBtn = new St.Button({
             style_class: 'aero7-tray-icon-btn',
@@ -435,7 +606,7 @@ export class AeroTaskbar {
                     { sep: true },
                     {
                         label: this._t('taskbar.glassColorization'),
-                        onClick: () => this._toggleGlassControlsFlyout(),
+                        onClick: () => this._actionCenterFlyout?.open(this._actionBtn),
                     },
                 ]);
                 return Clutter.EVENT_STOP;
@@ -448,7 +619,7 @@ export class AeroTaskbar {
         });
         tray.add_child(netBtn);
 
-        // 4. Speaker volume -> Left-click toggles Aero7 Volume & Mixer flyout, right-click opens quick menu
+        // 6. Speaker volume -> Left-click toggles Aero7 Volume & Mixer flyout, right-click opens quick menu
         this._volIcon = makeTrayIcon(this._assets.trayVolume, 'audio-volume-high-symbolic', trayIconPx);
         const volBtn = new St.Button({
             style_class: 'aero7-tray-icon-btn',
@@ -474,7 +645,7 @@ export class AeroTaskbar {
                     { sep: true },
                     {
                         label: this._t('taskbar.glassColorization'),
-                        onClick: () => this._toggleGlassControlsFlyout(),
+                        onClick: () => this._actionCenterFlyout?.open(this._actionBtn),
                     },
                 ]);
                 return Clutter.EVENT_STOP;
@@ -995,6 +1166,7 @@ export class AeroTaskbar {
      * Right-click Aero7 Glass Jump List on taskbar app buttons
      */
     _openJumpList(app, wins, anchor) {
+        this._closeFlyout();
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
@@ -1260,6 +1432,50 @@ export class AeroTaskbar {
             else
                 this._netIcon.icon_name = 'network-wireless-signal-weak-symbolic';
         }
+    }
+
+    _updateActionCenterTrayState(state) {
+        if (this._destroyed || !state)
+            return;
+        if (this._actionBadge) {
+            const count = Number(state.count) || 0;
+            this._actionBadge.text = count > 9 ? '9+' : String(count);
+            this._actionBadge.visible = count > 0;
+        }
+        if (this._actionBtn) {
+            if (state.dnd)
+                this._actionBtn.add_style_class_name('aero7-tray-dnd');
+            else
+                this._actionBtn.remove_style_class_name('aero7-tray-dnd');
+        }
+    }
+
+    _updateBatteryTrayState(state) {
+        if (this._destroyed || !state)
+            return;
+        if (this._batteryBtn) {
+            this._batteryBtn.visible = Boolean(state.hasBattery);
+            if (state.hasBattery && state.low)
+                this._batteryBtn.add_style_class_name('aero7-tray-battery-low');
+            else
+                this._batteryBtn.remove_style_class_name('aero7-tray-battery-low');
+            if (state.hasBattery)
+                this._batteryBtn.accessible_name = `${state.percent}% (${state.status})`;
+        }
+        if (this._batteryIcon && state.hasBattery && state.iconName)
+            this._batteryIcon.icon_name = state.iconName;
+    }
+
+    _updateInputMethodTrayState(state) {
+        if (this._destroyed || !state)
+            return;
+        if (this._imeBtn) {
+            this._imeBtn.visible = Boolean(state.available);
+            if (state.displayName)
+                this._imeBtn.accessible_name = state.displayName;
+        }
+        if (this._imeLabel && state.shortCode)
+            this._imeLabel.text = state.shortCode;
     }
 
     _launchTaskManager() {
@@ -1597,132 +1813,10 @@ export class AeroTaskbar {
     }
 
     /**
-     * Frosted Aero Glass Tray Controls: Live Glass Colorization Swatches + Window Glass Toggle
+     * Toggle Win7 Action Center (Notifications + Glass Quick Controls) Flyout
      */
     _toggleGlassControlsFlyout() {
-        if (this._flyout && this._flyoutKind === 'controls') {
-            this._closeFlyout();
-            return;
-        }
-        this._closeFlyout();
-
-        const monitor = Main.layoutManager.primaryMonitor;
-        if (!monitor)
-            return;
-        const barH = this._settings.get_int('taskbar-height');
-        this._createFlyoutBackdrop('controls', monitor, barH);
-
-        const root = new St.Widget({
-            style_class: 'aero7-quick-popup-root',
-            layout_manager: new Clutter.BinLayout(),
-            reactive: true,
-        });
-        const glass = createGlassBackdrop({
-            styleClass: 'aero7-quick-glass',
-            blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.92,
-            tintHex: this._settings.get_string('glass-tint-color'),
-            opacity: Math.min(0.78, this._settings.get_double('glass-opacity') + 0.08),
-            streakIntensity: this._settings.get_double('streak-intensity'),
-            glossSplit: 0.35,
-            rimStrength: 0.84,
-            radius: 7.0,
-        });
-        root.add_child(glass.actor);
-
-        const card = new St.BoxLayout({
-            style_class: 'aero7-quick-card',
-            orientation: Clutter.Orientation.VERTICAL,
-        });
-
-        card.add_child(new St.Label({
-            style_class: 'aero7-quick-section-title',
-            text: this._t('taskbar.glassColorization'),
-        }));
-
-        const presets = [
-            { key: 'color.sky', hex: '#246BB2' },
-            { key: 'color.frost', hex: '#6A94B8' },
-            { key: 'color.twilight', hex: '#3D357A' },
-            { key: 'color.leaf', hex: '#2D6E3A' },
-            { key: 'color.ruby', hex: '#8A2828' },
-            { key: 'color.graphite', hex: '#2F3944' },
-        ];
-
-        const swatchRow = new St.BoxLayout({
-            style_class: 'aero7-swatch-row',
-            orientation: Clutter.Orientation.HORIZONTAL,
-        });
-        for (const preset of presets) {
-            const swatch = new St.Button({
-                style_class: 'aero7-swatch-btn',
-                style: `background-color: ${preset.hex};`,
-                width: 30,
-                height: 24,
-            });
-            swatch.connect('clicked', () => {
-                this._settings.set_string('glass-tint-color', preset.hex);
-                glass.updateGlass({ tintHex: preset.hex });
-            });
-            swatchRow.add_child(swatch);
-        }
-        card.add_child(swatchRow);
-
-        // Quick toggle for Phase 2 Window-Level Real-Time Blur
-        const formatBlurLabel = (enabled) => this._t('taskbar.winBlurStatus', {
-            state: this._t(enabled ? 'taskbar.on' : 'taskbar.off'),
-        });
-        const winGlassOn = this._settings.get_boolean('enable-window-glass');
-        const toggleWinGlassBtn = new St.Button({
-            style_class: 'aero7-start-shutdown-btn',
-            label: formatBlurLabel(winGlassOn),
-            x_expand: true,
-        });
-        toggleWinGlassBtn.connect('clicked', () => {
-            const next = !this._settings.get_boolean('enable-window-glass');
-            this._settings.set_boolean('enable-window-glass', next);
-            toggleWinGlassBtn.label = formatBlurLabel(next);
-        });
-        card.add_child(toggleWinGlassBtn);
-
-        const actionRow = new St.BoxLayout({
-            style_class: 'aero7-quick-action-row',
-            orientation: Clutter.Orientation.HORIZONTAL,
-            x_expand: true,
-        });
-
-        const settingsBtn = new St.Button({
-            style_class: 'aero7-start-shutdown-btn',
-            label: this._t('taskbar.systemSettings'),
-            x_expand: true,
-        });
-        settingsBtn.connect('clicked', () => {
-            this._closeFlyout();
-            GLib.spawn_command_line_async('gnome-control-center');
-        });
-        actionRow.add_child(settingsBtn);
-
-        const prefsBtn = new St.Button({
-            style_class: 'aero7-start-shutdown-btn',
-            label: this._t('taskbar.aeroPrefs'),
-            x_expand: true,
-        });
-        prefsBtn.connect('clicked', () => {
-            this._closeFlyout();
-            GLib.spawn_command_line_async('gnome-extensions prefs aero7-glass@aero7-theme');
-        });
-        actionRow.add_child(prefsBtn);
-
-        card.add_child(actionRow);
-        root.add_child(card);
-
-        this._flyout = root;
-        Main.uiGroup.add_child(root);
-
-        const popW = 286;
-        const popH = 176;
-        root.set_size(popW, popH);
-        root.set_position(monitor.x + monitor.width - popW - 8, monitor.y + monitor.height - barH - popH - 6);
+        this._actionCenterFlyout?.toggle(this._actionBtn);
     }
 
     _createFlyoutBackdrop(kind, monitor, barH) {
@@ -1761,10 +1855,25 @@ export class AeroTaskbar {
             this._scheduleClockTick();
     }
 
+    _closeAllFlyoutsExcept(except = null) {
+        if (except !== 'builtin')
+            this._closeBuiltinFlyout();
+        if (except !== 'volume')
+            this._volumeFlyout?.close();
+        if (except !== 'network')
+            this._networkFlyout?.close();
+        if (except !== 'actionCenter')
+            this._actionCenterFlyout?.close();
+        if (except !== 'hiddenIcons')
+            this._hiddenIconsFlyout?.close();
+        if (except !== 'battery')
+            this._batteryTray?.close();
+        if (except !== 'ime')
+            this._inputMethodTray?.close();
+    }
+
     _closeFlyout() {
-        this._closeBuiltinFlyout();
-        this._volumeFlyout?.close();
-        this._networkFlyout?.close();
+        this._closeAllFlyoutsExcept(null);
     }
 
     _syncIconGeometries() {
@@ -1887,6 +1996,14 @@ export class AeroTaskbar {
         this._volumeFlyout = null;
         this._networkFlyout?.destroy();
         this._networkFlyout = null;
+        this._actionCenterFlyout?.destroy();
+        this._actionCenterFlyout = null;
+        this._hiddenIconsFlyout?.destroy();
+        this._hiddenIconsFlyout = null;
+        this._batteryTray?.destroy();
+        this._batteryTray = null;
+        this._inputMethodTray?.destroy();
+        this._inputMethodTray = null;
 
         this._stopClockTimer();
         this._taskBtnMap.clear();
@@ -1920,6 +2037,13 @@ export class AeroTaskbar {
         this._flipIcon = null;
         this._clockTimeLabel = null;
         this._clockDateLabel = null;
+        this._chevronBtn = null;
+        this._imeBtn = null;
+        this._imeLabel = null;
+        this._actionBtn = null;
+        this._actionBadge = null;
+        this._batteryBtn = null;
+        this._batteryIcon = null;
         this._netBtn = null;
         this._netIcon = null;
         this._volBtn = null;

@@ -14,8 +14,88 @@ import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 
+import { launchControlPanel } from './actionCenterFlyout.js';
 import { createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
+
+const RECENT_APPS_MAX = 20;
+const RECENT_APPS_DISPLAY_MAX = 5;
+const SEARCH_FILE_SCAN_LIMIT = 350;
+
+const CONTROL_PANEL_SEARCH_PAGES = [
+    {
+        page: 'system',
+        titleKey: 'start.cpSystem',
+        icon: 'computer',
+        keywords: 'system computer info cpu ram os about hardware 系统 计算机 信息 关于 硬件 システム システム情報 시스템 컴퓨터',
+    },
+    {
+        page: 'personalization',
+        titleKey: 'start.cpPersonalization',
+        icon: 'preferences-desktop-wallpaper',
+        keywords: 'personalization theme wallpaper glass color aero blur appearance 个性化 主题 壁纸 配色 毛玻璃 外观 個人設定 テーマ 壁紙 개인 설정 테마 배경',
+    },
+    {
+        page: 'programs',
+        titleKey: 'start.cpPrograms',
+        icon: 'system-software-install',
+        keywords: 'programs features uninstall apps software rpm flatpak 程序 功能 卸载 软件 应用 プログラム アンインストール 프로그램 제거',
+    },
+    {
+        page: 'network',
+        titleKey: 'start.cpNetwork',
+        icon: 'network-workgroup',
+        keywords: 'network wifi wireless ethernet internet sharing ip vpn 网络 无线 有线 共享 连接 互联网 ネットワーク 無線 네트워크 인터넷',
+    },
+    {
+        page: 'power',
+        titleKey: 'start.cpPower',
+        icon: 'battery',
+        keywords: 'power battery sleep plan energy balanced saver performance 电源 电池 睡眠 节能 性能 電源 バッテリー 省電力 전원 배터리 절전',
+    },
+    {
+        page: 'region',
+        titleKey: 'start.cpRegion',
+        icon: 'preferences-desktop-locale',
+        keywords: 'region language clock time date timezone locale keyboard 区域 语言 时钟 时间 日期 时区 地域 言語 時計 지역 언어 시계',
+    },
+    {
+        page: 'users',
+        titleKey: 'start.cpUsers',
+        icon: 'system-users',
+        keywords: 'users account password avatar picture profile face 用户 账户 头像 密码 账号 ユーザー アカウント アバター 사용자 계정 암호 아바타',
+    },
+    {
+        page: 'sound',
+        titleKey: 'start.cpSound',
+        icon: 'audio-speakers',
+        keywords: 'sound audio volume speaker microphone scheme wav 声音 音频 音量 扬声器 麦克风 音效 サウンド 音量 音声 소리 오디오 볼륨',
+    },
+    {
+        page: 'display',
+        titleKey: 'start.cpDisplay',
+        icon: 'video-display',
+        keywords: 'display monitor screen resolution scale dpi night light brightness 显示 显示器 屏幕 分辨率 缩放 夜灯 ディスプレイ 画面 解像度 디스플레이 화면 해상도',
+    },
+    {
+        page: 'mouse',
+        titleKey: 'start.cpMouse',
+        icon: 'input-mouse',
+        keywords: 'mouse pointer cursor speed touchpad click 鼠标 指针 光标 速度 触摸板 マウス ポインター カーソル 마우스 포인터 커서',
+    },
+    {
+        page: 'default_programs',
+        titleKey: 'start.cpDefaults',
+        icon: 'preferences-desktop-default-applications',
+        keywords: 'default programs apps mime file association potplayer explorer 默认 程序 应用 关联 文件类型 既定のプログラム 기본 프로그램',
+    },
+    {
+        page: 'fonts',
+        titleKey: 'start.cpFonts',
+        icon: 'preferences-desktop-font',
+        keywords: 'fonts font segoe selawik consolas typeface antialias hinting 字体 字型 字體 フォント 글꼴',
+    },
+];
 
 function roundedRectPath(cr, x, y, w, h, rTL, rTR, rBR, rBL) {
     const maxR = Math.min(w, h) * 0.5;
@@ -56,6 +136,8 @@ export class AeroStartMenu {
         this._searchEntry = null;
         this._allProgramsBtn = null;
         this._avatarFrameBg = null;
+        this._userFaceActor = null;
+        this._avatarBezelCanvas = null;
         this._showcaseIcon = null;
         this._showcasePreviewIcon = null;
         this._avatarSize = 72;
@@ -78,6 +160,141 @@ export class AeroStartMenu {
         this._appSystem = Shell.AppSystem.get_default();
         this._systemActions = SystemActions.getDefault();
         this._startUserTile = this._loadAssetIcon('start-user-tile.png');
+
+        // Real user avatar (~/.face -> ~/.face.icon) + live Gio.FileMonitor
+        this._destroyed = false;
+        this._userFaceUri = null;
+        this._faceMonitors = [];
+        this._faceReloadTimer = 0;
+        this._resolveUserFaceUri();
+        this._setupFaceMonitors();
+
+        // Persistent recent apps + per-session file search cache
+        this._recentAppsPath = GLib.build_filenamev([
+            GLib.get_home_dir(),
+            '.config',
+            'aero7-glass',
+            'recent-apps.json',
+        ]);
+        this._recentApps = this._loadRecentApps();
+        this._searchFileCache = null;
+    }
+
+    _resolveUserFaceUri() {
+        const home = GLib.get_home_dir();
+        const candidates = [
+            GLib.build_filenamev([home, '.face']),
+            GLib.build_filenamev([home, '.face.icon']),
+        ];
+        for (const path of candidates) {
+            try {
+                if (!GLib.file_test(path, GLib.FileTest.IS_REGULAR))
+                    continue;
+                const file = Gio.File.new_for_path(path);
+                const info = file.query_info('standard::size', Gio.FileQueryInfoFlags.NONE, null);
+                if (info && info.get_size() > 0) {
+                    this._userFaceUri = file.get_uri();
+                    return this._userFaceUri;
+                }
+            } catch (_e) {
+                // Ignore unreadable candidate
+            }
+        }
+        this._userFaceUri = null;
+        return null;
+    }
+
+    _setupFaceMonitors() {
+        const home = GLib.get_home_dir();
+        const paths = [
+            GLib.build_filenamev([home, '.face']),
+            GLib.build_filenamev([home, '.face.icon']),
+        ];
+        for (const path of paths) {
+            try {
+                const file = Gio.File.new_for_path(path);
+                const monitor = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
+                const sigId = monitor.connect('changed', () => this._scheduleFaceReload());
+                this._faceMonitors.push({ monitor, sigId });
+            } catch (_e) {
+                // Ignore monitor errors on restricted filesystems
+            }
+        }
+    }
+
+    _scheduleFaceReload() {
+        if (this._destroyed)
+            return;
+        if (this._faceReloadTimer) {
+            GLib.Source.remove(this._faceReloadTimer);
+            this._faceReloadTimer = 0;
+        }
+        this._faceReloadTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+            this._faceReloadTimer = 0;
+            if (this._destroyed)
+                return GLib.SOURCE_REMOVE;
+            this._resolveUserFaceUri();
+            if (this._isOpen && !this._showcasePreviewIcon)
+                this._applyDefaultAvatar(false, true);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _loadRecentApps() {
+        try {
+            if (!GLib.file_test(this._recentAppsPath, GLib.FileTest.IS_REGULAR))
+                return [];
+            const [ok, bytes] = GLib.file_get_contents(this._recentAppsPath);
+            if (!ok || !bytes)
+                return [];
+            const parsed = JSON.parse(new TextDecoder('utf-8').decode(bytes));
+            const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.apps) ? parsed.apps : []);
+            const cleaned = [];
+            const seen = new Set();
+            for (const item of rawList) {
+                const id = typeof item === 'string' ? item : item?.id;
+                if (!id || typeof id !== 'string' || seen.has(id))
+                    continue;
+                seen.add(id);
+                cleaned.push({
+                    id,
+                    lastUsed: Number(item?.lastUsed) || 0,
+                    count: Math.max(1, Number(item?.count) || 1),
+                });
+                if (cleaned.length >= RECENT_APPS_MAX)
+                    break;
+            }
+            return cleaned;
+        } catch (_e) {
+            return [];
+        }
+    }
+
+    _saveRecentApps() {
+        try {
+            const dir = GLib.path_get_dirname(this._recentAppsPath);
+            GLib.mkdir_with_parents(dir, 0o755);
+            const payload = JSON.stringify({
+                version: 1,
+                apps: this._recentApps.slice(0, RECENT_APPS_MAX),
+            }, null, 2) + '\n';
+            GLib.file_set_contents(this._recentAppsPath, payload);
+        } catch (_e) {
+            // Non-fatal persistence failure
+        }
+    }
+
+    _recordRecentApp(app) {
+        const id = app?.get_id?.();
+        if (!id || typeof id !== 'string')
+            return;
+        const existing = this._recentApps.find(r => r.id === id);
+        const nextCount = (existing?.count || 0) + 1;
+        this._recentApps = [
+            { id, lastUsed: Date.now(), count: nextCount },
+            ...this._recentApps.filter(r => r.id !== id),
+        ].slice(0, RECENT_APPS_MAX);
+        this._saveRecentApps();
     }
 
     _loadAssetIcon(name) {
@@ -135,6 +352,7 @@ export class AeroStartMenu {
         this._cancelShowcaseReset();
         this._activePlaceBtn = null;
         this._showcasePreviewIcon = null;
+        this._searchFileCache = null;
         this._clearPowerTimers();
         this._closePowerMenu();
         this._powerSplitCanvas = null;
@@ -163,6 +381,8 @@ export class AeroStartMenu {
             this._modalLayer = null;
             this._glassBackdrop = null;
             this._avatarFrameBg = null;
+            this._userFaceActor = null;
+            this._avatarBezelCanvas = null;
             this._showcaseIcon = null;
             toDestroy.ease({
                 opacity: 0,
@@ -197,6 +417,136 @@ export class AeroStartMenu {
         });
     }
 
+    _applyDefaultAvatar(animate = true, forceReloadFace = false) {
+        if (!this._showcaseIcon)
+            return;
+
+        const showFrameLayer = (actor, show) => {
+            if (!actor)
+                return;
+            actor.remove_all_transitions();
+            if (show) {
+                actor.visible = true;
+                if (animate) {
+                    actor.ease({
+                        opacity: 255,
+                        duration: 110,
+                        mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    });
+                } else {
+                    actor.opacity = 255;
+                }
+            } else {
+                actor.opacity = 0;
+                actor.visible = false;
+            }
+        };
+
+        // Priority 1: Real ~/.face or ~/.face.icon wrapped in Win7 crystal glass frame
+        if (this._userFaceUri && this._userFaceActor) {
+            if (forceReloadFace)
+                this._userFaceActor.set_style(null);
+            this._userFaceActor.set_style(
+                `background-image: url("${this._userFaceUri}"); background-size: cover; background-position: center;`
+            );
+            this._showcaseIcon.visible = false;
+            showFrameLayer(this._avatarFrameBg, true);
+            showFrameLayer(this._userFaceActor, true);
+            showFrameLayer(this._avatarBezelCanvas, true);
+            if (this._avatarBezelCanvas)
+                this._avatarBezelCanvas.queue_repaint();
+            return;
+        }
+
+        // Priority 2: Built-in / BYOA pre-framed Win7 tile (start-user-tile.png)
+        if (this._startUserTile) {
+            showFrameLayer(this._avatarFrameBg, false);
+            showFrameLayer(this._userFaceActor, false);
+            showFrameLayer(this._avatarBezelCanvas, false);
+            this._showcaseIcon.visible = true;
+            this._showcaseIcon.icon_name = null;
+            this._showcaseIcon.gicon = this._startUserTile;
+            this._showcaseIcon.icon_size = this._avatarSize;
+            this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
+            this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
+            return;
+        }
+
+        // Priority 3: Symbolic default user avatar inside Win7 crystal glass frame
+        showFrameLayer(this._userFaceActor, false);
+        this._showcaseIcon.visible = true;
+        this._showcaseIcon.gicon = null;
+        this._showcaseIcon.icon_name = 'avatar-default-symbolic';
+        this._showcaseIcon.icon_size = Math.round(this._avatarSize * 0.64);
+        this._showcaseIcon.remove_style_class_name('aero7-start-showcase-floating');
+        this._showcaseIcon.add_style_class_name('aero7-start-avatar-icon');
+        showFrameLayer(this._avatarFrameBg, true);
+        showFrameLayer(this._avatarBezelCanvas, true);
+        if (this._avatarBezelCanvas)
+            this._avatarBezelCanvas.queue_repaint();
+    }
+
+    _paintAvatarBezel(area) {
+        const [w, h] = area.get_surface_size();
+        if (w < 16 || h < 16)
+            return;
+        const cr = area.get_context();
+        cr.setOperator(Cairo.Operator.CLEAR);
+        cr.paint();
+        cr.setOperator(Cairo.Operator.OVER);
+
+        const inset = 6;
+        const innerW = Math.max(4, w - inset * 2);
+        const innerH = Math.max(4, h - inset * 2);
+
+        // 1. Subtle diagonal glass specular reflection across upper-left of portrait
+        cr.save();
+        roundedRectPath(cr, inset, inset, innerW, innerH, 3.5, 3.5, 3.5, 3.5);
+        cr.clip();
+        const sheen = new Cairo.LinearGradient(inset, inset, inset + innerW * 0.72, inset + innerH * 0.72);
+        sheen.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.34);
+        sheen.addColorStopRGBA(0.45, 0.90, 0.97, 1.0, 0.14);
+        sheen.addColorStopRGBA(0.48, 1.0, 1.0, 1.0, 0.0);
+        sheen.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.0);
+        cr.setSource(sheen);
+        cr.rectangle(inset, inset, innerW, innerH);
+        cr.fill();
+
+        // Recessed inner border around photo cutout
+        roundedRectPath(cr, inset + 0.5, inset + 0.5, innerW - 1, innerH - 1, 3.0, 3.0, 3.0, 3.0);
+        cr.setSourceRGBA(0.06, 0.16, 0.28, 0.58);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+        cr.restore();
+
+        // 2. Win7 crystal glass frame rim (cut out center using EVEN_ODD)
+        cr.save();
+        cr.setFillRule(Cairo.FillRule.EVEN_ODD);
+        roundedRectPath(cr, 1, 1, w - 2, h - 2, 6.5, 6.5, 6.5, 6.5);
+        roundedRectPath(cr, inset, inset, innerW, innerH, 3.0, 3.0, 3.0, 3.0);
+        const rimGrad = new Cairo.LinearGradient(0, 1, 0, h - 1);
+        rimGrad.addColorStopRGBA(0.0, 0.96, 0.99, 1.0, 0.78);
+        rimGrad.addColorStopRGBA(0.42, 0.78, 0.91, 0.99, 0.50);
+        rimGrad.addColorStopRGBA(0.50, 0.54, 0.74, 0.90, 0.44);
+        rimGrad.addColorStopRGBA(1.0, 0.84, 0.94, 1.0, 0.68);
+        cr.setSource(rimGrad);
+        cr.fill();
+        cr.restore();
+
+        // 3. Outer dark rim + crisp bright white inner specular bevel
+        roundedRectPath(cr, 0.5, 0.5, w - 1, h - 1, 7.0, 7.0, 7.0, 7.0);
+        cr.setSourceRGBA(0.04, 0.12, 0.22, 0.72);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+
+        roundedRectPath(cr, 1.5, 1.5, w - 3, h - 3, 6.0, 6.0, 6.0, 6.0);
+        cr.setSourceRGBA(1.0, 1.0, 1.0, 0.88);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+
+        cr.$dispose();
+    }
+
     _setShowcaseIcon(previewIcon) {
         if (!this._showcaseIcon)
             return;
@@ -207,41 +557,24 @@ export class AeroStartMenu {
 
         if (nextIcon) {
             // Native Win7 behavior: hide the crystal avatar frame so the 64px 3D icon floats freely over the top glass rim
-            if (this._avatarFrameBg && this._avatarFrameBg.visible) {
-                this._avatarFrameBg.remove_all_transitions();
-                this._avatarFrameBg.ease({
-                    opacity: 0,
-                    duration: 85,
-                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                });
+            for (const layer of [this._avatarFrameBg, this._userFaceActor, this._avatarBezelCanvas]) {
+                if (layer && layer.visible) {
+                    layer.remove_all_transitions();
+                    layer.ease({
+                        opacity: 0,
+                        duration: 85,
+                        mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    });
+                }
             }
+            this._showcaseIcon.visible = true;
             this._showcaseIcon.gicon = null;
             this._showcaseIcon.icon_name = nextIcon;
             this._showcaseIcon.icon_size = this._avatarSize;
             this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
             this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
-        } else if (this._startUserTile) {
-            // Restore authentic Windows 7 framed user portrait (orange daisy inside explorer.exe #7016 crystal bezel)
-            this._showcaseIcon.icon_name = null;
-            this._showcaseIcon.gicon = this._startUserTile;
-            this._showcaseIcon.icon_size = this._avatarSize;
-            this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
-            this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
         } else {
-            // Fallback: default symbolic user avatar inside CSS crystal glass frame
-            this._showcaseIcon.gicon = null;
-            this._showcaseIcon.icon_name = 'avatar-default-symbolic';
-            this._showcaseIcon.icon_size = Math.round(this._avatarSize * 0.72);
-            this._showcaseIcon.remove_style_class_name('aero7-start-showcase-floating');
-            this._showcaseIcon.add_style_class_name('aero7-start-avatar-icon');
-            if (this._avatarFrameBg) {
-                this._avatarFrameBg.remove_all_transitions();
-                this._avatarFrameBg.ease({
-                    opacity: 255,
-                    duration: 110,
-                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                });
-            }
+            this._applyDefaultAvatar(true, false);
         }
     }
 
@@ -387,11 +720,13 @@ export class AeroStartMenu {
             this._populateApps(this._searchEntry.get_text());
         });
         this._searchEntry.clutter_text.connect('activate', () => {
-            const firstChild = this._appListBox.get_first_child();
-            if (firstChild && firstChild._aeroApp) {
-                const app = firstChild._aeroApp;
-                this.close();
-                this._launchApp(app);
+            if (!this._appListBox)
+                return;
+            for (const child of this._appListBox.get_children()) {
+                if (typeof child._aeroActivate === 'function') {
+                    child._aeroActivate();
+                    return;
+                }
             }
         });
         searchBox.add_child(this._searchEntry);
@@ -787,7 +1122,8 @@ export class AeroStartMenu {
         this._menuRoot.add_child(glassShell);
 
         // Iconic floating Win7 crystal user avatar frame straddling the top glass rim!
-        // Frame fades cleanly away when hovering right-pane items so the 3D icon floats directly over the glass.
+        // Priority: ~/.face (or ~/.face.icon) + crystal frame -> start-user-tile.png -> symbolic icon.
+        this._resolveUserFaceUri();
         const avatarSlot = new St.Widget({
             style_class: 'aero7-start-avatar-slot',
             layout_manager: new Clutter.BinLayout(),
@@ -795,8 +1131,17 @@ export class AeroStartMenu {
             height: avatarSize,
             x: leftW + framePad + frameGap + Math.round((rightW - avatarSize) / 2),
             y: 0,
-            reactive: false,
+            reactive: true,
         });
+        avatarSlot.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 1 && !this._showcasePreviewIcon) {
+                this.close();
+                launchControlPanel('users');
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
         this._avatarFrameBg = new St.Widget({
             style_class: 'aero7-start-avatar-frame',
             width: avatarSize,
@@ -806,33 +1151,56 @@ export class AeroStartMenu {
             x_align: Clutter.ActorAlign.FILL,
             y_align: Clutter.ActorAlign.FILL,
             reactive: false,
-            visible: !this._startUserTile,
+            visible: false,
         });
-        this._showcaseIcon = new St.Icon(
-            this._startUserTile
-                ? {
-                    gicon: this._startUserTile,
-                    icon_size: avatarSize,
-                    style_class: 'aero7-start-showcase-floating',
-                    x_expand: true,
-                    y_expand: true,
-                    x_align: Clutter.ActorAlign.CENTER,
-                    y_align: Clutter.ActorAlign.CENTER,
-                    reactive: false,
-                }
-                : {
-                    icon_name: 'avatar-default-symbolic',
-                    icon_size: Math.round(avatarSize * 0.72),
-                    style_class: 'aero7-start-avatar-icon',
-                    x_expand: true,
-                    y_expand: true,
-                    x_align: Clutter.ActorAlign.CENTER,
-                    y_align: Clutter.ActorAlign.CENTER,
-                    reactive: false,
-                }
-        );
+
+        const photoSize = Math.max(24, avatarSize - 12);
+        this._userFaceActor = new St.Widget({
+            style_class: 'aero7-start-avatar-photo',
+            width: photoSize,
+            height: photoSize,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+            visible: false,
+        });
+
+        let bezelAlive = true;
+        this._avatarBezelCanvas = new St.DrawingArea({
+            style_class: 'aero7-start-avatar-bezel',
+            width: avatarSize,
+            height: avatarSize,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+            reactive: false,
+            visible: false,
+        });
+        this._avatarBezelCanvas.connect('destroy', () => { bezelAlive = false; });
+        this._avatarBezelCanvas.connect('repaint', (area) => {
+            if (bezelAlive)
+                this._paintAvatarBezel(area);
+        });
+
+        this._showcaseIcon = new St.Icon({
+            icon_name: 'avatar-default-symbolic',
+            icon_size: avatarSize,
+            style_class: 'aero7-start-showcase-floating',
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+        });
+
         avatarSlot.add_child(this._avatarFrameBg);
+        avatarSlot.add_child(this._userFaceActor);
         avatarSlot.add_child(this._showcaseIcon);
+        avatarSlot.add_child(this._avatarBezelCanvas);
+        this._applyDefaultAvatar(false, false);
         this._menuRoot.add_child(avatarSlot);
 
         this._populateApps('');
@@ -1475,6 +1843,7 @@ export class AeroStartMenu {
     }
 
     _launchApp(app) {
+        this._recordRecentApp(app);
         if (typeof app.activate === 'function') {
             app.activate();
         } else if (typeof app.launch === 'function') {
@@ -1482,6 +1851,197 @@ export class AeroStartMenu {
         } else if (typeof app.open_new_window === 'function') {
             app.open_new_window(-1);
         }
+    }
+
+    _ensureSearchFileCache() {
+        if (this._searchFileCache !== null)
+            return this._searchFileCache;
+
+        const home = GLib.get_home_dir();
+        const roots = [
+            {
+                dir: GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP) || `${home}/Desktop`,
+                label: 'Desktop',
+            },
+            {
+                dir: GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || `${home}/Documents`,
+                label: 'Documents',
+            },
+        ];
+
+        const entries = [];
+        const seenPaths = new Set();
+
+        const scanDir = (dirPath, relLabel, depth) => {
+            if (entries.length >= SEARCH_FILE_SCAN_LIMIT || depth > 1)
+                return;
+            const gdir = Gio.File.new_for_path(dirPath);
+            if (!gdir.query_exists(null))
+                return;
+            let enumerator = null;
+            try {
+                enumerator = gdir.enumerate_children(
+                    'standard::name,standard::type,standard::content-type',
+                    Gio.FileQueryInfoFlags.NONE,
+                    null
+                );
+                let info;
+                while (entries.length < SEARCH_FILE_SCAN_LIMIT && (info = enumerator.next_file(null)) !== null) {
+                    const name = info.get_name();
+                    if (!name || name.startsWith('.'))
+                        continue;
+                    const fullPath = GLib.build_filenamev([dirPath, name]);
+                    if (seenPaths.has(fullPath))
+                        continue;
+                    seenPaths.add(fullPath);
+
+                    const fileType = info.get_file_type();
+                    const isDir = fileType === Gio.FileType.DIRECTORY;
+                    const contentType = info.get_content_type() || (isDir ? 'inode/directory' : 'application/octet-stream');
+                    const childFile = Gio.File.new_for_path(fullPath);
+                    entries.push({
+                        name,
+                        nameLower: name.toLowerCase(),
+                        path: fullPath,
+                        uri: childFile.get_uri(),
+                        isDir,
+                        contentType,
+                        subtitle: relLabel,
+                    });
+                    if (isDir && depth < 1)
+                        scanDir(fullPath, `${relLabel}/${name}`, depth + 1);
+                }
+            } catch (_e) {
+                // Ignore inaccessible directory
+            } finally {
+                try { enumerator?.close(null); } catch (_e2) { /* ignore */ }
+            }
+        };
+
+        for (const root of roots) {
+            if (root.dir && !seenPaths.has(root.dir))
+                scanDir(root.dir, root.label, 0);
+        }
+
+        this._searchFileCache = entries;
+        return entries;
+    }
+
+    _openSearchFile(entry) {
+        if (!entry)
+            return;
+        try {
+            if (entry.isDir) {
+                const aeroExplorerBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-explorer']);
+                if (GLib.file_test(aeroExplorerBin, GLib.FileTest.IS_EXECUTABLE)) {
+                    GLib.spawn_async(null, [aeroExplorerBin, entry.uri], null, GLib.SpawnFlags.DEFAULT, null);
+                    return;
+                }
+            }
+            Gio.AppInfo.launch_default_for_uri(entry.uri, null);
+        } catch (_e) {
+            try {
+                GLib.spawn_async(null, ['xdg-open', entry.path], null, GLib.SpawnFlags.SEARCH_PATH, null);
+            } catch (_e2) {
+                // Ignore
+            }
+        }
+    }
+
+    _addSearchGroupHeader(text) {
+        this._appListBox.add_child(new St.Label({
+            style_class: 'aero7-start-group-header',
+            text,
+            x_align: Clutter.ActorAlign.START,
+        }));
+    }
+
+    _addAppRow(app) {
+        const row = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+        });
+        const icon = this._createAppIcon(app, this._appIconSize || 34);
+        icon.add_style_class_name('aero7-start-app-icon');
+        row.add_child(icon);
+
+        const label = new St.Label({
+            style_class: 'aero7-start-app-label',
+            text: app.get_name?.() || this._t('start.appFallback'),
+            y_align: Clutter.ActorAlign.CENTER,
+            x_expand: true,
+        });
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        row.add_child(label);
+
+        const activate = () => {
+            this.close();
+            this._launchApp(app);
+        };
+        const btn = new St.Button({
+            style_class: 'aero7-start-app-btn',
+            x_expand: true,
+            child: row,
+        });
+        btn._aeroApp = app;
+        btn._aeroActivate = activate;
+        btn.connect('clicked', activate);
+        this._appListBox.add_child(btn);
+    }
+
+    _addActionResultRow({ iconName, gicon = null, title, subtitle = null, onActivate }) {
+        const row = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+        });
+        const iconSize = Math.max(22, Math.round((this._appIconSize || 34) * 0.76));
+        const ico = new St.Icon({
+            style_class: 'aero7-start-app-icon',
+            icon_size: iconSize,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        if (gicon)
+            ico.gicon = gicon;
+        else
+            ico.icon_name = iconName || 'text-x-generic';
+        row.add_child(ico);
+
+        const textCol = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const titleLbl = new St.Label({
+            style_class: 'aero7-start-app-label',
+            text: title,
+            x_align: Clutter.ActorAlign.START,
+        });
+        titleLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        textCol.add_child(titleLbl);
+
+        if (subtitle) {
+            const subLbl = new St.Label({
+                style_class: 'aero7-start-result-sub',
+                text: subtitle,
+                x_align: Clutter.ActorAlign.START,
+            });
+            subLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            textCol.add_child(subLbl);
+        }
+        row.add_child(textCol);
+
+        const activate = () => {
+            this.close();
+            onActivate();
+        };
+        const btn = new St.Button({
+            style_class: 'aero7-start-app-btn',
+            x_expand: true,
+            child: row,
+        });
+        btn._aeroActivate = activate;
+        btn.connect('clicked', activate);
+        this._appListBox.add_child(btn);
     }
 
     _populateApps(query) {
@@ -1502,29 +2062,126 @@ export class AeroStartMenu {
             return out;
         };
 
-        let apps = [];
+        // 1. Live Grouped Search: Programs + Control Panel Sub-Pages + Desktop/Documents Files
         if (trimmed.length > 0) {
-            const all = resolveShellApps(this._appSystem.get_installed());
-            apps = all.filter(a => {
+            const allApps = resolveShellApps(this._appSystem.get_installed());
+            const matchedApps = allApps.filter(a => {
                 const name = (a.get_name?.() || '').toLowerCase();
                 const desc = (a.get_description?.() || '').toLowerCase();
                 const id = (a.get_id?.() || '').toLowerCase();
                 return name.includes(trimmed) || desc.includes(trimmed) || id.includes(trimmed);
-            }).slice(0, 24);
-        } else if (this._showAllPrograms) {
-            apps = resolveShellApps(this._appSystem.get_installed())
-                .sort((a, b) => (a.get_name?.() || '').localeCompare(b.get_name?.() || ''));
-        } else {
-            const favs = AppFavorites.getAppFavorites().getFavorites();
-            const seen = new Set(favs.map(a => a.get_id()));
-            apps = [...favs];
-            const extras = resolveShellApps(this._appSystem.get_installed())
-                .filter(a => !seen.has(a.get_id?.()))
-                .slice(0, Math.max(0, 11 - apps.length));
-            apps.push(...extras);
+            });
+
+            const matchedPages = CONTROL_PANEL_SEARCH_PAGES.filter(p => {
+                const localized = this._t(p.titleKey).toLowerCase();
+                return localized.includes(trimmed) ||
+                    p.page.includes(trimmed) ||
+                    p.keywords.toLowerCase().includes(trimmed);
+            }).slice(0, 5);
+
+            const filePool = this._ensureSearchFileCache();
+            const matchedFiles = filePool
+                .filter(f => f.nameLower.includes(trimmed))
+                .slice(0, 6);
+
+            const hasSecondary = matchedPages.length > 0 || matchedFiles.length > 0;
+            const shownApps = matchedApps.slice(0, hasSecondary ? 8 : 20);
+
+            if (shownApps.length === 0 && matchedPages.length === 0 && matchedFiles.length === 0) {
+                this._appListBox.add_child(new St.Label({
+                    style_class: 'aero7-start-empty-label',
+                    text: this._t('start.noMatch'),
+                }));
+                return;
+            }
+
+            if (shownApps.length > 0) {
+                if (hasSecondary)
+                    this._addSearchGroupHeader(this._t('start.searchPrograms'));
+                for (const app of shownApps)
+                    this._addAppRow(app);
+            }
+
+            if (matchedPages.length > 0) {
+                this._addSearchGroupHeader(this._t('start.searchControlPanel'));
+                for (const p of matchedPages) {
+                    this._addActionResultRow({
+                        iconName: p.icon,
+                        title: this._t(p.titleKey),
+                        subtitle: this._t('start.controlPanel'),
+                        onActivate: () => launchControlPanel(p.page),
+                    });
+                }
+            }
+
+            if (matchedFiles.length > 0) {
+                this._addSearchGroupHeader(this._t('start.searchFiles'));
+                for (const entry of matchedFiles) {
+                    let gicon = null;
+                    try {
+                        gicon = Gio.content_type_get_icon(entry.contentType);
+                    } catch (_e) {
+                        gicon = null;
+                    }
+                    this._addActionResultRow({
+                        iconName: entry.isDir ? 'folder' : 'text-x-generic',
+                        gicon,
+                        title: entry.name,
+                        subtitle: entry.subtitle,
+                        onActivate: () => this._openSearchFile(entry),
+                    });
+                }
+            }
+            return;
         }
 
-        if (apps.length === 0) {
+        // 2. All Programs alphabetical listing
+        if (this._showAllPrograms) {
+            const apps = resolveShellApps(this._appSystem.get_installed())
+                .sort((a, b) => (a.get_name?.() || '').localeCompare(b.get_name?.() || ''));
+            if (apps.length === 0) {
+                this._appListBox.add_child(new St.Label({
+                    style_class: 'aero7-start-empty-label',
+                    text: this._t('start.noMatch'),
+                }));
+                return;
+            }
+            for (const app of apps)
+                this._addAppRow(app);
+            return;
+        }
+
+        // 3. Default Start Menu Left Pane: Persisted Recently Launched Apps at Top + Pinned/Favorites
+        const recentResolved = [];
+        const seen = new Set();
+        for (const rec of this._recentApps) {
+            if (recentResolved.length >= RECENT_APPS_DISPLAY_MAX)
+                break;
+            const app = this._appSystem.lookup_app(rec.id);
+            if (!app || (typeof app.should_show === 'function' && !app.should_show()))
+                continue;
+            seen.add(rec.id);
+            recentResolved.push(app);
+        }
+
+        const favs = AppFavorites.getAppFavorites().getFavorites().filter(a => {
+            const id = a?.get_id?.();
+            if (!id || seen.has(id))
+                return false;
+            seen.add(id);
+            return true;
+        });
+
+        const targetTotal = 11;
+        const neededExtras = Math.max(0, targetTotal - recentResolved.length - favs.length);
+        const extras = neededExtras > 0
+            ? resolveShellApps(this._appSystem.get_installed())
+                .filter(a => !seen.has(a.get_id?.()))
+                .slice(0, neededExtras)
+            : [];
+
+        const lowerApps = [...favs, ...extras];
+        if (recentResolved.length === 0 && lowerApps.length === 0) {
             this._appListBox.add_child(new St.Label({
                 style_class: 'aero7-start-empty-label',
                 text: this._t('start.noMatch'),
@@ -1532,39 +2189,34 @@ export class AeroStartMenu {
             return;
         }
 
-        for (const app of apps) {
-            const row = new St.BoxLayout({
-                orientation: Clutter.Orientation.HORIZONTAL,
-                x_expand: true,
-            });
-            const icon = this._createAppIcon(app, this._appIconSize || 34);
-            icon.add_style_class_name('aero7-start-app-icon');
-            row.add_child(icon);
-
-            const label = new St.Label({
-                style_class: 'aero7-start-app-label',
-                text: app.get_name?.() || this._t('start.appFallback'),
-                y_align: Clutter.ActorAlign.CENTER,
-                x_expand: true,
-            });
-            label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            row.add_child(label);
-
-            const btn = new St.Button({
-                style_class: 'aero7-start-app-btn',
-                x_expand: true,
-                child: row,
-            });
-            btn._aeroApp = app;
-            btn.connect('clicked', () => {
-                this.close();
-                this._launchApp(app);
-            });
-            this._appListBox.add_child(btn);
+        if (recentResolved.length > 0) {
+            this._addSearchGroupHeader(this._t('start.recentPrograms'));
+            for (const app of recentResolved)
+                this._addAppRow(app);
+            if (lowerApps.length > 0) {
+                this._appListBox.add_child(new St.Widget({
+                    style_class: 'aero7-start-left-sep',
+                    x_expand: true,
+                }));
+            }
         }
+
+        for (const app of lowerApps)
+            this._addAppRow(app);
     }
 
     destroy() {
+        this._destroyed = true;
+        if (this._faceReloadTimer) {
+            GLib.Source.remove(this._faceReloadTimer);
+            this._faceReloadTimer = 0;
+        }
+        for (const item of this._faceMonitors) {
+            try { item.monitor.disconnect(item.sigId); } catch (_e) { /* ignore */ }
+            try { item.monitor.cancel(); } catch (_e) { /* ignore */ }
+        }
+        this._faceMonitors = [];
+        this._searchFileCache = null;
         this.close();
     }
 }
