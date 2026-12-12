@@ -1,33 +1,41 @@
 #!/usr/bin/env python3
 """
-Aero7 Task Manager - Authentic Windows 7 Ultimate Six-Tab Task Manager
+Aero7 Task Manager - 1:1 Windows 10 Task Manager with Aero7 Crystal Glass Frame
 Engineered natively for AlmaLinux 10 (GNOME 47-49 / GTK 4.16 / PyGObject / Cairo).
 
 Features:
   - Aero7 4-sided 6px translucent crystal glass window frame + glowing 30px titlebar
     (auto-paired with Mutter real-time Gaussian blur + screen-space parallax shader)
-  - Authentic Windows 7 Task Manager interior:
-      * Classic 5-menu bar: File / Options / View / Shut Down / Help
-      * Classic Win7 6-tab SysTabControl32 strip:
-          1. Applications (running user GUI apps + End Task / Switch To / New Task...)
-          2. Processes (Image Name, User Name, CPU, Memory Private Working Set, Description
-                        + 'Show processes from all users' + full right-click actions)
-          3. Services (real systemd services + async Start / Stop / Restart via pkexec)
-          4. Performance (classic Win7 sunken black #00FF00 LED meters & scrolling
-                          oscilloscope history grids for CPU & Physical Memory, One Graph
-                          vs One Graph Per CPU, Show Kernel Times red overlay, 4 stat boxes)
-          5. Networking (classic Win7 green/yellow/red oscilloscope + Adapter table)
-          6. Users (live loginctl user sessions + Disconnect / Logoff)
-      * Classic 3-cell bottom status bar: Processes | CPU Usage | Physical Memory
-      * Ctrl-hold freeze, Ctrl+F process/service filter, double-click graph-only mode
+  - 1:1 Windows 10 interior: File/Options/View menu bar, sharp 1px 6-tab strip
+    (Processes, Performance, Startup, Users, Details, Services), Compact/Detailed mode
+    toggle, Summary View (double-click any Performance graph), Ctrl+F live filter,
+    and Ctrl-hold refresh freeze
+  - Processes tab: 3-tier collapsible tree (Apps / Background / System), 2-line live
+    global heatmap headers, 4-tier amber heatmap cells, resizable columns, rich context
+    menu (End task, Open file location via aero7-explorer, Go to details, Set priority,
+    Set affinity, Properties)
+  - Performance tab: Live Cairo sparkline sidebar, scrolling-grid vector graphs for CPU
+    (Overall & multi-core Logical Processors + Kernel Times), Memory (+ Memory Composition
+    segmented bar), Disks (Active % + Read/Write throughput), Networks (Send/Receive
+    auto-scaling), and GPUs (4-engine 2x2 grid + Dedicated/Shared GPU memory charts)
+  - Startup tab: Live XDG autostart management (Enable/Disable) with impact badges
+  - Users tab: Live loginctl user sessions grouped with per-user resource heatmap totals,
+    expandable per-user process list, and Disconnect / Sign out actions
+  - Details tab: Full PID/User/CPU/Memory(K)/Threads/Priority table + real CPU Affinity
+    modal dialog (Aero7DialogWindow + sched_getaffinity/sched_setaffinity) & Nice priority
+  - Services tab: Real systemd units with async Start / Stop / Restart (pkexec)
+  - Atomic JSON preference persistence (~/.config/aero7-taskmgr/prefs.json)
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import signal
+import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable
@@ -44,19 +52,32 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 import sys_backend as backend  # noqa: E402
 from charts import (  # noqa: E402
     HISTORY_LEN,
-    Win7LedMeterCanvas,
-    Win7MultiCoreScopeCanvas,
-    Win7ScopeCanvas,
+    MemoryCompositionBar,
+    MultiCoreGridCanvas,
+    PerfGraphCanvas,
+    SparklineCanvas,
+    pick_disk_scale,
     pick_network_scale,
 )
 from i18n import I18n, load_aero7_gsettings  # noqa: E402
+from prefs import VALID_TABS, TaskMgrPrefs, load_prefs, save_prefs  # noqa: E402
 from win10_table import ColumnDef, TableRow, Win10Table, Win10TabStrip  # noqa: E402
 
 try:
-    from aero7_window import Aero7DialogWindow, ensure_aero7_css, make_color_icon  # noqa: E402
+    from aero7_window import (  # noqa: E402
+        Aero7DialogWindow,
+        ensure_aero7_css,
+        make_color_icon,
+        show_aero7_confirm_dialog,
+    )
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps" / "common"))
-    from aero7_window import Aero7DialogWindow, ensure_aero7_css, make_color_icon  # noqa: E402
+    from aero7_window import (  # noqa: E402
+        Aero7DialogWindow,
+        ensure_aero7_css,
+        make_color_icon,
+        show_aero7_confirm_dialog,
+    )
 
 
 APP_ID = "org.aero7.TaskManager"
@@ -68,7 +89,7 @@ SPEED_INTERVALS_MS = {
     "paused": 0,
 }
 
-VALID_TABS = ("applications", "processes", "services", "performance", "networking", "users")
+USERS_POLL_INTERVAL_SEC = 5.0
 
 
 def _zero_dq() -> deque[float]:
@@ -77,684 +98,1177 @@ def _zero_dq() -> deque[float]:
 
 def _nice_to_label(nice: int, i18n: I18n) -> str:
     if nice <= -15:
-        return i18n.t("ctx.priority.realtime")
+        return i18n.t("ctx.prio.realtime").split(" ")[0]
     if nice <= -8:
-        return i18n.t("ctx.priority.high")
+        return i18n.t("ctx.prio.high").split(" ")[0]
     if nice <= -2:
-        return i18n.t("ctx.priority.above")
+        return i18n.t("ctx.prio.above").split(" ")[0]
     if nice <= 2:
-        return i18n.t("ctx.priority.normal")
+        return i18n.t("ctx.prio.normal").split(" ")[0]
     if nice <= 10:
-        return i18n.t("ctx.priority.below")
-    return i18n.t("ctx.priority.low")
+        return i18n.t("ctx.prio.below").split(" ")[0]
+    return i18n.t("ctx.prio.low").split(" ")[0]
 
 
 # ---------------------------------------------------------------------------
-# Main Windows 7 Task Manager Window
+# Main Task Manager Window
 # ---------------------------------------------------------------------------
 
 class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
-    def __init__(self, app: Gtk.Application, initial_tab: str = "processes") -> None:
+    def __init__(
+        self,
+        app: Gtk.Application,
+        initial_tab: str | None = None,
+        start_compact: bool | None = None,
+    ) -> None:
         super().__init__(application=app)
+        self._initializing: bool = True
+        self._prefs: TaskMgrPrefs = load_prefs()
+        self._prefs_save_id: int = 0
+
+        self._saved_size: tuple[int, int] = (self._prefs.window_width, self._prefs.window_height)
+        self._is_maximized: bool = self._prefs.maximized
+        self.set_default_size(*self._saved_size)
+        self.set_size_request(360, 240)
         self.add_css_class("aero7-taskmgr-window")
 
         self.gsettings = load_aero7_gsettings()
         self.i18n = I18n(self.gsettings)
-        self.telemetry = backend.SystemTelemetry()
-        self.telemetry.set_language(self.i18n.lang)
-        self.current_user = self.telemetry.current_username()
-
-        # Core state
-        self.active_tab: str = initial_tab if initial_tab in VALID_TABS else "processes"
-        self.update_speed: str = "normal"
-        self.always_on_top: bool = False
-        self.minimize_on_use: bool = False
-        self.hide_when_minimized: bool = False
-        self.cpu_per_core: bool = True
-        self.show_kernel_times: bool = False
-        self.show_all_users: bool = True
-        self.graph_only_mode: bool = False
-        self.ctrl_paused: bool = False
-        self.filter_text: str = ""
-        self._tick_count: int = 0
-        self._timer_id: int = 0
-        self._active_popover: Gtk.Popover | None = None
-        self._active_menu_btn: Gtk.Button | None = None
-
-        # Sorting state
-        self.apps_sort: tuple[str, bool] = ("task", True)
-        self.proc_sort: tuple[str, bool] = ("cpu", False)
-        self.svc_sort: tuple[str, bool] = ("name", True)
-
-        # Cached telemetry & history
-        self.last_snap: backend.TelemetrySnapshot | None = None
-        self.services_cache: list[backend.ServiceItem] = []
-        self.users_cache: list[backend.UserSessionItem] = []
-        self.cpu_hist: deque[float] = _zero_dq()
-        self.cpu_kern_hist: deque[float] = _zero_dq()
-        self.core_hists: list[deque[float]] = []
-        self.core_kern_hists: list[deque[float]] = []
-        self.mem_hist: deque[float] = _zero_dq()
-        self.net_total_hist: deque[float] = _zero_dq()
-        self.net_recv_hist: deque[float] = _zero_dq()
-        self.net_send_hist: deque[float] = _zero_dq()
-
-        self.set_default_size(640, 560)
-        self.set_size_request(520, 440)
-        self.set_title(self._t("app.title"))
-
-        self._build_ui()
-        self._install_shortcuts()
-        self._apply_language()
-        self._switch_tab(self.active_tab)
-
         if self.gsettings is not None:
             try:
                 self.gsettings.connect("changed::theme-language", self._on_lang_changed)
             except Exception:
                 pass
 
+        self.telemetry = backend.SystemTelemetry(lang=self.i18n.lang)
+
+        # UI State (CLI flags override persisted prefs when explicitly supplied)
+        if initial_tab and initial_tab in VALID_TABS:
+            self.active_tab: str = initial_tab
+        else:
+            self.active_tab = self._prefs.active_tab if self._prefs.active_tab in VALID_TABS else "processes"
+
+        if start_compact is not None:
+            self.compact_mode: bool = start_compact
+        elif initial_tab and initial_tab in VALID_TABS:
+            self.compact_mode = False
+        else:
+            self.compact_mode = self._prefs.compact_mode
+
+        self.summary_view: bool = False
+        self.update_speed: str = self._prefs.update_speed
+        self.always_on_top: bool = self._prefs.always_on_top
+        self.group_by_type: bool = self._prefs.group_by_type
+        self.mem_as_percent: bool = self._prefs.mem_as_percent
+        self.minimize_on_use: bool = self._prefs.minimize_on_use
+        self.hide_when_minimized: bool = self._prefs.hide_when_minimized
+        self.cpu_logical_view: bool = self._prefs.cpu_logical_view
+        self.cpu_show_kernel: bool = self._prefs.cpu_show_kernel
+        self._ctrl_paused: bool = False
+        self._filter_text: str = ""
+        self._expanded_groups: set[str] = set()
+        self._expanded_users: set[str] = set()
+        self._active_popover: Gtk.Popover | None = None
+        self._active_menu_btn: Gtk.Button | None = None
+
+        # Telemetry & Ring Buffers
+        self._tick_count: int = 0
+        self._timer_id: int = 0
+        self._snapshot: backend.TelemetrySnapshot | None = None
+        self._startup_items: list[backend.StartupItem] = []
+        self._service_items: list[backend.ServiceItem] = []
+        self._user_sessions: list[backend.UserSessionItem] = []
+        self._services_loaded: bool = False
+        self._startup_loaded: bool = False
+        self._users_loaded: bool = False
+        self._users_loading: bool = False
+        self._users_last_poll: float = 0.0
+
+        self.cpu_hist: deque[float] = _zero_dq()
+        self.cpu_kern_hist: deque[float] = _zero_dq()
+        self.core_hist: list[deque[float]] = []
+        self.core_kern_hist: list[deque[float]] = []
+        self.mem_hist: deque[float] = _zero_dq()
+        self.disk_hist: dict[str, tuple[deque[float], deque[float], deque[float]]] = {}
+        self.net_hist: dict[str, tuple[deque[float], deque[float]]] = {}
+        # gpu_hist: (3d, copy, decode, encode, vram_gb, shared_gb)
+        self.gpu_hist: dict[int, tuple[deque[float], deque[float], deque[float], deque[float], deque[float], deque[float]]] = {}
+
+        # Performance sidebar state
+        self._selected_perf_key: str = self._prefs.selected_perf_key or "cpu"
+        self._perf_cards: dict[str, dict[str, Any]] = {}
+        self._perf_sidebar_keys: list[str] = []
+
+        # Sorting states per tab
+        self._proc_sort = ("cpu", False)
+        self._startup_sort = ("name", True)
+        self._users_sort = ("user", True)
+        self._details_sort = ("cpu", False)
+        self._services_sort = ("name", True)
+
+        self._build_ui()
+        self._apply_saved_column_widths()
+        self._install_shortcuts()
+        self._apply_language()
+        self._switch_tab(self.active_tab, persist=False)
+        if self.compact_mode:
+            self._apply_compact_mode(True, persist=False)
+        elif self._is_maximized:
+            GLib.idle_add(self._restore_maximized_idle)
+
+        if self.always_on_top:
+            GLib.idle_add(self._apply_always_on_top_idle)
+
+        # Track window geometry, maximize state & active-focus Ctrl-pause safety
+        self.connect("notify::default-width", self._on_window_geometry_changed)
+        self.connect("notify::default-height", self._on_window_geometry_changed)
+        self.connect("notify::maximized", self._on_window_maximized_changed)
+        self.connect("notify::is-active", self._on_window_active_changed)
         self.connect("close-request", self._on_close_request)
 
-        # Initial immediate warm-up + async services/users load + periodic timer
-        self._sample_and_render(force=True)
-        self._load_services_async()
-        self._load_users_async()
-        GLib.timeout_add(300, self._warmup_tick)
+        self._initializing = False
+
+        # Immediate initial sample + warm-up second tick shortly after so CPU deltas appear fast
+        self._sample_and_render()
+        GLib.timeout_add(350, self._warmup_tick)
         self._restart_timer()
 
     def _t(self, key: str, **kwargs: Any) -> str:
         return self.i18n.t(key, **kwargs)
 
     # -----------------------------------------------------------------------
-    # UI Construction (Aero7 Glass Outer Frame + Authentic Win7 6-Tab Interior)
+    # Preference Persistence (Atomic ~/.config/aero7-taskmgr/prefs.json)
+    # -----------------------------------------------------------------------
+
+    def _table_registry(self) -> dict[str, Win10Table]:
+        return {
+            "processes": self.proc_table,
+            "startup": self.startup_table,
+            "users": self.users_table,
+            "details": self.details_table,
+            "services": self.services_table,
+        }
+
+    def _apply_saved_column_widths(self) -> None:
+        if not self._prefs.column_widths:
+            return
+        for name, tbl in self._table_registry().items():
+            widths = self._prefs.column_widths.get(name)
+            if widths:
+                tbl.apply_column_widths(widths)
+
+    def _capture_prefs(self) -> TaskMgrPrefs:
+        col_widths = {name: tbl.get_column_widths() for name, tbl in self._table_registry().items()}
+        w, h = self._saved_size
+        if not self.is_maximized() and not self.compact_mode and not self.summary_view:
+            cw, ch = self.get_width(), self.get_height()
+            if cw >= 460 and ch >= 320:
+                w, h = cw, ch
+                self._saved_size = (w, h)
+        return TaskMgrPrefs(
+            window_width=w,
+            window_height=h,
+            maximized=bool(self._is_maximized if self.compact_mode or self.summary_view else self.is_maximized()),
+            compact_mode=bool(self.compact_mode),
+            active_tab=self.active_tab if self.active_tab in VALID_TABS else "processes",
+            column_widths=col_widths,
+            update_speed=self.update_speed,
+            always_on_top=bool(self.always_on_top),
+            minimize_on_use=bool(self.minimize_on_use),
+            hide_when_minimized=bool(self.hide_when_minimized),
+            cpu_show_kernel=bool(self.cpu_show_kernel),
+            cpu_logical_view=bool(self.cpu_logical_view),
+            group_by_type=bool(self.group_by_type),
+            mem_as_percent=bool(self.mem_as_percent),
+            selected_perf_key=self._selected_perf_key,
+        )
+
+    def _schedule_save_prefs(self) -> None:
+        if self._initializing:
+            return
+        if self._prefs_save_id:
+            GLib.Source.remove(self._prefs_save_id)
+            self._prefs_save_id = 0
+        self._prefs_save_id = GLib.timeout_add(300, self._flush_prefs_timer)
+
+    def _flush_prefs_timer(self) -> bool:
+        self._prefs_save_id = 0
+        self._save_prefs_now()
+        return False
+
+    def _save_prefs_now(self) -> None:
+        if self._prefs_save_id:
+            GLib.Source.remove(self._prefs_save_id)
+            self._prefs_save_id = 0
+        self._prefs = self._capture_prefs()
+        save_prefs(self._prefs)
+
+    def _restore_maximized_idle(self) -> bool:
+        if not self.compact_mode and not self.summary_view:
+            self.maximize()
+        return False
+
+    def _apply_always_on_top_idle(self) -> bool:
+        self._apply_always_on_top()
+        return False
+
+    def _apply_always_on_top(self) -> None:
+        """Apply best-effort keep-above hint on X11/XWayland; persisted on Wayland without error."""
+        try:
+            surf = self.get_surface()
+            if surf is not None and hasattr(surf, "get_xid"):
+                xid = surf.get_xid()
+                wmctrl = shutil.which("wmctrl")
+                if xid and wmctrl:
+                    action = "add" if self.always_on_top else "remove"
+                    subprocess.Popen(
+                        [wmctrl, "-i", "-r", hex(xid), "-b", f"{action},above"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+        except Exception:
+            pass
+
+    def _on_window_geometry_changed(self, *_args: Any) -> None:
+        if self._initializing or self.is_maximized() or self.compact_mode or self.summary_view:
+            return
+        w, h = self.get_width(), self.get_height()
+        if w >= 460 and h >= 320:
+            self._saved_size = (w, h)
+            self._schedule_save_prefs()
+
+    def _on_window_maximized_changed(self, *_args: Any) -> None:
+        if self._initializing:
+            return
+        if not self.compact_mode and not self.summary_view:
+            self._is_maximized = bool(self.is_maximized())
+            self._schedule_save_prefs()
+
+    def _on_window_active_changed(self, *_args: Any) -> None:
+        if not self.is_active() and self._ctrl_paused:
+            self._ctrl_paused = False
+            self._sync_paused_badge()
+
+    # -----------------------------------------------------------------------
+    # UI Construction (Aero7 Glass Outer Frame + 1:1 Win10 Interior)
     # -----------------------------------------------------------------------
 
     def _build_ui(self) -> None:
-        # 1. Translucent 30px Aero7 Glass Titlebar
+        # 1. Translucent Aero7 Crystal Glass Titlebar (30px + flush-top Win7 caption capsule)
         self.titlebar_handle = Gtk.WindowHandle()
         self.titlebar_handle.add_css_class("aero7-tm-titlebar")
-        tb_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        tb_box.set_hexpand(True)
 
-        left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        left.add_css_class("aero7-tm-title-left")
-        left.set_hexpand(True)
-        left.set_valign(Gtk.Align.CENTER)
+        title_overlay = Gtk.Overlay()
+        self.titlebar_handle.set_child(title_overlay)
 
-        self.title_icon = make_color_icon("utilities-system-monitor", 16, "aero7-tm-title-icon")
-        left.append(self.title_icon)
+        title_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        title_left.add_css_class("aero7-tm-title-left")
+        title_left.set_valign(Gtk.Align.CENTER)
+        title_left.set_halign(Gtk.Align.START)
 
-        self.title_lbl = Gtk.Label(label=self._t("app.title"), xalign=0.0)
-        self.title_lbl.add_css_class("aero7-tm-title-label")
-        self.title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        left.append(self.title_lbl)
-        tb_box.append(left)
+        title_icon = make_color_icon("utilities-system-monitor", 16, "aero7-tm-title-icon")
+        title_left.append(title_icon)
 
-        cap_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        cap_wrap.add_css_class("aero7-caption-wrap")
-        cap_wrap.set_valign(Gtk.Align.START)
-        wc = Gtk.WindowControls(side=Gtk.PackType.END)
-        wc.set_decoration_layout(":minimize,maximize,close")
-        cap_wrap.append(wc)
-        tb_box.append(cap_wrap)
+        self.title_label = Gtk.Label(label=self._t("app.title"))
+        self.title_label.add_css_class("aero7-tm-title-label")
+        title_left.append(self.title_label)
+        title_overlay.set_child(title_left)
 
-        self.titlebar_handle.set_child(tb_box)
+        caption_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        caption_wrap.add_css_class("aero7-caption-wrap")
+        caption_wrap.set_halign(Gtk.Align.END)
+        caption_wrap.set_valign(Gtk.Align.START)
+        caption_wrap.append(Gtk.WindowControls(side=Gtk.PackType.END))
+        title_overlay.add_overlay(caption_wrap)
+
         self.set_titlebar(self.titlebar_handle)
 
-        # 2. Classic Windows 7 Opaque Dialog Client Interior (#F0F0F0)
-        self.client_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.client_box.add_css_class("aero7-tm-client")
-        self.client_box.set_hexpand(True)
-        self.client_box.set_vexpand(True)
+        # 2. Etched Double-Bevel Solid Opaque Win10 Client Interior
+        self.client_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.client_frame.add_css_class("aero7-tm-client")
+        self.client_frame.set_hexpand(True)
+        self.client_frame.set_vexpand(True)
+        self.set_child(self.client_frame)
 
-        # 2a. Classic Win7 5-Item Top Menu Bar (File | Options | View | Shut Down | Help)
-        self.menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-        self.menubar.add_css_class("w7tm-menubar")
-        self.menu_btns: dict[str, Gtk.Button] = {}
-        for mid, handler in (
-            ("file", self._open_file_menu),
-            ("options", self._open_options_menu),
-            ("view", self._open_view_menu),
-            ("shutdown", self._open_shutdown_menu),
-            ("help", self._open_help_menu),
-        ):
-            btn = Gtk.Button(label=self._t(f"menu.{mid}"))
-            btn.add_css_class("w7tm-menu-btn")
-            btn.connect("clicked", lambda b, h=handler: h(b))
+        # 2a. Classic Win10 Menu Bar (File / Options / View with hover-switching & open state)
+        self.menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.menubar.add_css_class("win10-menubar")
+        self.btn_menu_file = Gtk.Button(label=self._t("menu.file"))
+        self.btn_menu_opt = Gtk.Button(label=self._t("menu.options"))
+        self.btn_menu_view = Gtk.Button(label=self._t("menu.view"))
+
+        menu_specs = [
+            (self.btn_menu_file, self._open_file_menu),
+            (self.btn_menu_opt, self._open_options_menu),
+            (self.btn_menu_view, self._open_view_menu),
+        ]
+        for btn, handler in menu_specs:
+            btn.add_css_class("flat")
+            btn.add_css_class("win10-menu-btn")
+            btn.connect("clicked", lambda b, fn=handler: fn(b))
             mot = Gtk.EventControllerMotion()
-            mot.connect("enter", lambda _c, _x, _y, b=btn, h=handler: self._on_menubar_hover(b, h))
+            mot.connect("enter", lambda _c, _x, _y, b=btn, fn=handler: self._on_menubar_hover(b, fn))
             btn.add_controller(mot)
             self.menubar.append(btn)
-            self.menu_btns[mid] = btn
-        self.client_box.append(self.menubar)
+        self.client_frame.append(self.menubar)
 
-        # 2b. Classic Win7 Six-Tab SysTabControl32 Strip
-        self.tabstrip_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.tabstrip_wrap.add_css_class("w7tm-tabstrip-wrap")
-        self.tab_strip = Win10TabStrip(
-            tabs=[(tid, self._t(f"tab.{tid}")) for tid in VALID_TABS],
+        # 2b. Pixel-Exact Cairo Win10 6-Tab Strip (SysTabControl32 1:1 visual replica)
+        self.tabstrip = Win10TabStrip(
+            [
+                ("processes", self._t("tab.processes")),
+                ("performance", self._t("tab.performance")),
+                ("startup", self._t("tab.startup")),
+                ("users", self._t("tab.users")),
+                ("details", self._t("tab.details")),
+                ("services", self._t("tab.services")),
+            ],
             active_id=self.active_tab,
             on_change=self._switch_tab,
         )
-        self.tabstrip_wrap.append(self.tab_strip)
-        self.client_box.append(self.tabstrip_wrap)
+        self.client_frame.append(self.tabstrip)
 
-        # 2c. Recessed White Tab Sheet Container
-        self.tab_sheet = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.tab_sheet.add_css_class("w7tm-tab-sheet")
-        self.tab_sheet.set_hexpand(True)
-        self.tab_sheet.set_vexpand(True)
-
-        # Quick Filter Bar (Ctrl+F, hidden by default)
+        # 2c. Collapsible Filter Bar (Ctrl+F, hidden by default for pure 1:1 look)
         self.filter_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.filter_bar.add_css_class("w7tm-filter-bar")
+        self.filter_bar.add_css_class("win10-filter-bar")
         self.filter_bar.set_visible(False)
         self.filter_entry = Gtk.Entry()
-        self.filter_entry.add_css_class("w7tm-filter-entry")
+        self.filter_entry.add_css_class("win10-filter-entry")
         self.filter_entry.set_hexpand(True)
         self.filter_entry.set_placeholder_text(self._t("filter.placeholder"))
         self.filter_entry.connect("changed", self._on_filter_changed)
+        btn_close_f = Gtk.Button(label="✕")
+        btn_close_f.add_css_class("flat")
+        btn_close_f.add_css_class("win10-filter-close")
+        btn_close_f.connect("clicked", lambda _b: self._toggle_filter_bar(False))
         self.filter_bar.append(self.filter_entry)
-        btn_fclose = Gtk.Button(label="×")
-        btn_fclose.add_css_class("w7tm-btn")
-        btn_fclose.set_size_request(26, 22)
-        btn_fclose.connect("clicked", lambda _b: self._toggle_filter_bar(False))
-        self.filter_bar.append(btn_fclose)
-        self.tab_sheet.append(self.filter_bar)
+        self.filter_bar.append(btn_close_f)
+        self.client_frame.append(self.filter_bar)
 
-        # Stacked Tab Pages
-        self.page_stack = Gtk.Stack()
-        self.page_stack.set_transition_type(Gtk.StackTransitionType.NONE)
-        self.page_stack.set_hexpand(True)
-        self.page_stack.set_vexpand(True)
+        # 2d. Main Content Stack (Compact Mode + 6 Detailed Tabs)
+        self.main_stack = Gtk.Stack()
+        self.main_stack.set_hexpand(True)
+        self.main_stack.set_vexpand(True)
+        self.main_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.client_frame.append(self.main_stack)
 
-        self.page_stack.add_named(self._build_applications_page(), "applications")
-        self.page_stack.add_named(self._build_processes_page(), "processes")
-        self.page_stack.add_named(self._build_services_page(), "services")
-        self.page_stack.add_named(self._build_performance_page(), "performance")
-        self.page_stack.add_named(self._build_networking_page(), "networking")
-        self.page_stack.add_named(self._build_users_page(), "users")
+        self._build_compact_page()
+        self._build_processes_page()
+        self._build_performance_page()
+        self._build_startup_page()
+        self._build_users_page()
+        self._build_details_page()
+        self._build_services_page()
 
-        self.tab_sheet.append(self.page_stack)
-        self.client_box.append(self.tab_sheet)
+        # 2e. Classic Win10 Bottom Action Footer Bar (40px)
+        self.footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.footer.add_css_class("win10-footer")
 
-        # 2d. Classic Windows 7 3-Cell Recessed Bottom Status Bar
-        self.statusbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        self.statusbar.add_css_class("w7tm-statusbar")
+        self.btn_details_toggle = Gtk.Button()
+        self.btn_details_toggle.add_css_class("flat")
+        self.btn_details_toggle.add_css_class("win10-details-toggle")
+        tog_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.lbl_chev = Gtk.Label(label="⌃")
+        self.lbl_chev.add_css_class("win10-chevron-circle")
+        self.lbl_chev.set_valign(Gtk.Align.CENTER)
+        self.lbl_details_toggle = Gtk.Label(label=self._t("footer.fewer"))
+        tog_box.append(self.lbl_chev)
+        tog_box.append(self.lbl_details_toggle)
+        self.btn_details_toggle.set_child(tog_box)
+        self.btn_details_toggle.connect("clicked", lambda _b: self._apply_compact_mode(not self.compact_mode))
+        self.footer.append(self.btn_details_toggle)
 
-        self.sb_procs = Gtk.Label(label=self._t("sb.processes", n=0), xalign=0.0)
-        self.sb_procs.add_css_class("w7tm-sb-cell")
-        self.sb_procs.set_size_request(130, -1)
-        self.statusbar.append(self.sb_procs)
+        self.lbl_paused = Gtk.Label(label="")
+        self.lbl_paused.add_css_class("win10-paused-badge")
+        self.lbl_paused.set_hexpand(True)
+        self.lbl_paused.set_halign(Gtk.Align.CENTER)
+        self.footer.append(self.lbl_paused)
 
-        self.sb_cpu = Gtk.Label(label=self._t("sb.cpu", pct=0), xalign=0.0)
-        self.sb_cpu.add_css_class("w7tm-sb-cell")
-        self.sb_cpu.set_size_request(145, -1)
-        self.statusbar.append(self.sb_cpu)
+        self.btn_secondary_action = Gtk.Button(label=self._t("footer.disconnect"))
+        self.btn_secondary_action.add_css_class("win10-action-btn")
+        self.btn_secondary_action.set_visible(False)
+        self.btn_secondary_action.set_sensitive(False)
+        self.btn_secondary_action.connect("clicked", self._on_secondary_action_clicked)
+        self.footer.append(self.btn_secondary_action)
 
-        self.sb_mem = Gtk.Label(label=self._t("sb.memory", pct=0), xalign=0.0)
-        self.sb_mem.add_css_class("w7tm-sb-cell-last")
-        self.sb_mem.set_hexpand(True)
-        self.statusbar.append(self.sb_mem)
+        self.btn_primary_action = Gtk.Button(label=self._t("footer.end_task"))
+        self.btn_primary_action.add_css_class("win10-action-btn")
+        self.btn_primary_action.set_sensitive(False)
+        self.btn_primary_action.connect("clicked", self._on_primary_action_clicked)
+        self.footer.append(self.btn_primary_action)
 
-        self.sb_paused = Gtk.Label(label="", xalign=1.0)
-        self.sb_paused.add_css_class("w7tm-sb-paused")
-        self.sb_paused.set_visible(False)
-        self.statusbar.append(self.sb_paused)
-
-        self.client_box.append(self.statusbar)
-        self.set_child(self.client_box)
-
-    # -----------------------------------------------------------------------
-    # Tab 1: Applications (Classic Win7 Task + Status + 3 Buttons)
-    # -----------------------------------------------------------------------
-
-    def _build_applications_page(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_hexpand(True)
-        box.set_vexpand(True)
-
-        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        frame.add_css_class("w7tm-table-frame")
-        frame.set_hexpand(True)
-        frame.set_vexpand(True)
-
-        self.apps_cols = [
-            ColumnDef("task", self._t("col.task"), 380, min_width=160),
-            ColumnDef("status", self._t("col.status"), 120, min_width=80),
-        ]
-        self.apps_table = Win10Table(
-            columns=self.apps_cols,
-            two_line_header=False,
-            on_sort=self._on_apps_sort,
-            on_select=lambda _r: self._sync_tab_buttons(),
-            on_context_menu=self._on_apps_context_menu,
-            on_delete_key=self._end_selected_app,
-        )
-        self.apps_table.set_sort(*self.apps_sort)
-        frame.append(self.apps_table)
-        box.append(frame)
-
-        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        btn_row.set_halign(Gtk.Align.END)
-
-        self.btn_end_task = Gtk.Button(label=self._t("btn.end_task"))
-        self.btn_end_task.add_css_class("w7tm-btn")
-        self.btn_end_task.connect("clicked", lambda _b: self._end_selected_app(self.apps_table.get_selected_row()))
-        btn_row.append(self.btn_end_task)
-
-        self.btn_switch_to = Gtk.Button(label=self._t("btn.switch_to"))
-        self.btn_switch_to.add_css_class("w7tm-btn")
-        self.btn_switch_to.connect("clicked", lambda _b: self._goto_process_from_app())
-        btn_row.append(self.btn_switch_to)
-
-        self.btn_new_task = Gtk.Button(label=self._t("btn.new_task"))
-        self.btn_new_task.add_css_class("w7tm-btn")
-        self.btn_new_task.connect("clicked", lambda _b: self._show_run_task_dialog())
-        btn_row.append(self.btn_new_task)
-
-        box.append(btn_row)
-        return box
+        self.client_frame.append(self.footer)
 
     # -----------------------------------------------------------------------
-    # Tab 2: Processes (Classic Win7 Flat Process List + All-Users Checkbox)
+    # Page 0: Compact Mode ("Fewer details")
     # -----------------------------------------------------------------------
 
-    def _build_processes_page(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_hexpand(True)
-        box.set_vexpand(True)
+    def _build_compact_page(self) -> None:
+        sc = Gtk.ScrolledWindow()
+        sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sc.set_hexpand(True)
+        sc.set_vexpand(True)
 
-        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        frame.add_css_class("w7tm-table-frame")
-        frame.set_hexpand(True)
-        frame.set_vexpand(True)
+        self.compact_list = Gtk.ListBox()
+        self.compact_list.add_css_class("win10-compact-list")
+        self.compact_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.compact_list.connect("row-selected", lambda *_a: self._sync_footer_action())
+        sc.set_child(self.compact_list)
+        self._compact_row_groups: dict[Gtk.ListBoxRow, backend.ProcessGroup] = {}
+        self.main_stack.add_named(sc, "compact")
 
+    # -----------------------------------------------------------------------
+    # Page 1: Processes Tab (1:1 Win10 Heatmap & Collapsible 3-Tier Tree)
+    # -----------------------------------------------------------------------
+
+    def _build_processes_page(self) -> None:
         self.proc_cols = [
-            ColumnDef("image", self._t("col.image_name"), 155, min_width=100),
-            ColumnDef("user", self._t("col.user_name"), 85, min_width=64),
-            ColumnDef("cpu", self._t("col.cpu"), 52, min_width=44, align="right"),
-            ColumnDef("mem", self._t("col.memory"), 128, min_width=90, align="right"),
-            ColumnDef("desc", self._t("col.description"), 200, min_width=100),
+            ColumnDef("name", self._t("col.name"), 305, min_width=140, align="left", is_heatmap=False),
+            ColumnDef("status", self._t("col.status"), 76, min_width=56, align="left", is_heatmap=False),
+            ColumnDef("cpu", self._t("col.cpu"), 76, min_width=64, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("memory", self._t("col.memory"), 92, min_width=70, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("disk", self._t("col.disk"), 84, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("network", self._t("col.network"), 84, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("gpu", self._t("col.gpu"), 70, min_width=58, align="right", is_heatmap=True, header_metric="0%"),
         ]
         self.proc_table = Win10Table(
-            columns=self.proc_cols,
-            two_line_header=False,
+            self.proc_cols,
+            two_line_header=True,
             on_sort=self._on_proc_sort,
-            on_select=lambda _r: self._sync_tab_buttons(),
+            on_select=lambda _r: self._sync_footer_action(),
+            on_toggle_expand=self._on_proc_toggle_expand,
             on_context_menu=self._on_proc_context_menu,
-            on_delete_key=self._end_selected_proc,
+            on_delete_key=lambda r: self._kill_from_row(r, force=False),
+            on_col_resize=self._schedule_save_prefs,
         )
-        self.proc_table.set_sort(*self.proc_sort)
-        frame.append(self.proc_table)
-        box.append(frame)
-
-        foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.chk_all_users = Gtk.CheckButton(label=self._t("btn.show_all_users"))
-        self.chk_all_users.add_css_class("w7tm-check")
-        self.chk_all_users.set_active(self.show_all_users)
-        self.chk_all_users.set_hexpand(True)
-        self.chk_all_users.connect("toggled", self._on_toggle_all_users)
-        foot.append(self.chk_all_users)
-
-        self.btn_end_proc = Gtk.Button(label=self._t("btn.end_process"))
-        self.btn_end_proc.add_css_class("w7tm-btn")
-        self.btn_end_proc.connect("clicked", lambda _b: self._end_selected_proc(self.proc_table.get_selected_row()))
-        foot.append(self.btn_end_proc)
-
-        box.append(foot)
-        return box
+        self.proc_table.set_sort("cpu", False)
+        self.main_stack.add_named(self.proc_table, "processes")
 
     # -----------------------------------------------------------------------
-    # Tab 3: Services (Real systemd Services)
+    # Page 2: Performance Tab (Sidebar Sparklines + Live Cairo Detail Views)
     # -----------------------------------------------------------------------
 
-    def _build_services_page(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_hexpand(True)
-        box.set_vexpand(True)
+    def _build_performance_page(self) -> None:
+        self.perf_root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.perf_root.add_css_class("win10-perf-root")
+        self.perf_root.set_hexpand(True)
+        self.perf_root.set_vexpand(True)
 
-        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        frame.add_css_class("w7tm-table-frame")
-        frame.set_hexpand(True)
-        frame.set_vexpand(True)
+        # Left Sparkline Sidebar
+        self.perf_sidebar_scroll = Gtk.ScrolledWindow()
+        self.perf_sidebar_scroll.add_css_class("win10-perf-sidebar-scroll")
+        self.perf_sidebar_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.perf_sidebar_scroll.set_size_request(228, -1)
 
-        self.svc_cols = [
-            ColumnDef("name", self._t("col.svc_name"), 145, min_width=90),
-            ColumnDef("pid", self._t("col.pid"), 62, min_width=48, align="right"),
-            ColumnDef("desc", self._t("col.description"), 240, min_width=120),
-            ColumnDef("status", self._t("col.status"), 82, min_width=64),
-            ColumnDef("group", self._t("col.svc_group"), 90, min_width=60),
-        ]
-        self.svc_table = Win10Table(
-            columns=self.svc_cols,
-            two_line_header=False,
-            on_sort=self._on_svc_sort,
-            on_select=lambda _r: self._sync_tab_buttons(),
-            on_context_menu=self._on_svc_context_menu,
-        )
-        self.svc_table.set_sort(*self.svc_sort)
-        frame.append(self.svc_table)
-        box.append(frame)
+        self.perf_sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.perf_sidebar.add_css_class("win10-perf-sidebar")
+        self.perf_sidebar_scroll.set_child(self.perf_sidebar)
+        self.perf_root.append(self.perf_sidebar_scroll)
 
-        foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        foot.set_halign(Gtk.Align.END)
-        self.btn_refresh_svc = Gtk.Button(label=self._t("btn.refresh_services"))
-        self.btn_refresh_svc.add_css_class("w7tm-btn")
-        self.btn_refresh_svc.connect("clicked", lambda _b: self._load_services_async())
-        foot.append(self.btn_refresh_svc)
-        box.append(foot)
-        return box
+        # Right Detail Stack (cpu, memory, disk, network, gpu)
+        self.perf_detail_stack = Gtk.Stack()
+        self.perf_detail_stack.set_hexpand(True)
+        self.perf_detail_stack.set_vexpand(True)
+        self.perf_detail_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.perf_root.append(self.perf_detail_stack)
 
-    # -----------------------------------------------------------------------
-    # Tab 4: Performance (Iconic Win7 Green-on-Black Meters & Oscilloscopes)
-    # -----------------------------------------------------------------------
+        self._build_perf_cpu_pane()
+        self._build_perf_memory_pane()
+        self._build_perf_disk_pane()
+        self._build_perf_net_pane()
+        self._build_perf_gpu_pane()
 
-    def _make_groupbox(self, title_key: str) -> tuple[Gtk.Box, Gtk.Label]:
-        gb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        gb.add_css_class("w7tm-groupbox")
-        lbl = Gtk.Label(label=self._t(title_key), xalign=0.0)
-        lbl.add_css_class("w7tm-groupbox-title")
-        gb.append(lbl)
-        return gb, lbl
+        self.main_stack.add_named(self.perf_root, "performance")
 
-    def _make_kv_grid(self, keys: list[tuple[str, str]]) -> tuple[Gtk.Grid, dict[str, Gtk.Label], dict[str, Gtk.Label]]:
-        grid = Gtk.Grid(column_spacing=12, row_spacing=2)
-        key_lbls: dict[str, Gtk.Label] = {}
-        val_lbls: dict[str, Gtk.Label] = {}
-        for idx, (slot_id, i18n_key) in enumerate(keys):
-            kl = Gtk.Label(label=self._t(i18n_key), xalign=0.0)
-            kl.add_css_class("w7tm-stat-key")
-            kl.set_hexpand(True)
-            vl = Gtk.Label(label="0", xalign=1.0)
-            vl.add_css_class("w7tm-stat-val")
-            vl.set_ellipsize(Pango.EllipsizeMode.END)
-            grid.attach(kl, 0, idx, 1, 1)
-            grid.attach(vl, 1, idx, 1, 1)
-            key_lbls[slot_id] = kl
-            val_lbls[slot_id] = vl
-        return grid, key_lbls, val_lbls
-
-    def _build_performance_page(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_hexpand(True)
-        box.set_vexpand(True)
-
-        # Row 1: CPU Usage LED Meter + CPU Usage History Oscilloscope
-        row_cpu = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        row_cpu.set_vexpand(True)
-
-        gb_cpu_m, self.lbl_gb_cpu_m = self._make_groupbox("perf.cpu_usage")
-        self.cpu_led = Win7LedMeterCanvas(width=88, height=118)
-        gb_cpu_m.append(self.cpu_led)
-        row_cpu.append(gb_cpu_m)
-
-        gb_cpu_h, self.lbl_gb_cpu_h = self._make_groupbox("perf.cpu_history")
-        gb_cpu_h.set_hexpand(True)
-        self.cpu_scope_stack = Gtk.Stack()
-        self.cpu_scope_stack.set_hexpand(True)
-        self.cpu_scope_stack.set_vexpand(True)
-        self.cpu_scope_one = Win7ScopeCanvas(min_h=118)
-        self.cpu_scope_per = Win7MultiCoreScopeCanvas(min_h=118)
-        self._attach_scope_dblclick(self.cpu_scope_one)
-        self._attach_scope_dblclick(self.cpu_scope_per)
-        self.cpu_scope_stack.add_named(self.cpu_scope_one, "one")
-        self.cpu_scope_stack.add_named(self.cpu_scope_per, "per")
-        self.cpu_scope_stack.set_visible_child_name("per" if self.cpu_per_core else "one")
-        gb_cpu_h.append(self.cpu_scope_stack)
-        row_cpu.append(gb_cpu_h)
-        box.append(row_cpu)
-
-        # Row 2: Memory LED Meter + Physical Memory Usage History Oscilloscope
-        row_mem = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        row_mem.set_vexpand(True)
-
-        gb_mem_m, self.lbl_gb_mem_m = self._make_groupbox("perf.mem_usage")
-        self.mem_led = Win7LedMeterCanvas(width=88, height=110)
-        gb_mem_m.append(self.mem_led)
-        row_mem.append(gb_mem_m)
-
-        gb_mem_h, self.lbl_gb_mem_h = self._make_groupbox("perf.mem_history")
-        gb_mem_h.set_hexpand(True)
-        self.mem_scope = Win7ScopeCanvas(min_h=110)
-        self._attach_scope_dblclick(self.mem_scope)
-        gb_mem_h.append(self.mem_scope)
-        row_mem.append(gb_mem_h)
-        box.append(row_mem)
-
-        # Row 3: Classic Windows 7 Recessed Metric GroupBoxes (2x2 Grid)
-        self.perf_stats_grid = Gtk.Grid(column_spacing=8, row_spacing=8)
-        self.perf_stats_grid.set_column_homogeneous(True)
-
-        gb_phys, self.lbl_gb_phys = self._make_groupbox("perf.phys_mem_mb")
-        g_phys, self.k_phys, self.v_phys = self._make_kv_grid([
-            ("total", "perf.total"),
-            ("cached", "perf.cached"),
-            ("avail", "perf.available"),
-            ("free", "perf.free"),
-        ])
-        gb_phys.append(g_phys)
-        self.perf_stats_grid.attach(gb_phys, 0, 0, 1, 1)
-
-        gb_sys, self.lbl_gb_sys = self._make_groupbox("perf.system")
-        g_sys, self.k_sys, self.v_sys = self._make_kv_grid([
-            ("handles", "perf.handles"),
-            ("threads", "perf.threads"),
-            ("procs", "perf.processes"),
-            ("uptime", "perf.uptime"),
-            ("commit", "perf.commit"),
-        ])
-        gb_sys.append(g_sys)
-        self.perf_stats_grid.attach(gb_sys, 1, 0, 1, 1)
-
-        gb_kern, self.lbl_gb_kern = self._make_groupbox("perf.kernel_mem_mb")
-        g_kern, self.k_kern, self.v_kern = self._make_kv_grid([
-            ("paged", "perf.paged"),
-            ("nonpaged", "perf.nonpaged"),
-        ])
-        gb_kern.append(g_kern)
-        self.perf_stats_grid.attach(gb_kern, 0, 1, 1, 1)
-
-        gb_hw, self.lbl_gb_hw = self._make_groupbox("perf.hardware")
-        g_hw, self.k_hw, self.v_hw = self._make_kv_grid([
-            ("cpu", "perf.cpu_model"),
-            ("speed", "perf.cpu_speed"),
-            ("cores", "perf.cpu_cores"),
-            ("gpu", "perf.gpu"),
-        ])
-        gb_hw.append(g_hw)
-        self.perf_stats_grid.attach(gb_hw, 1, 1, 1, 1)
-
-        box.append(self.perf_stats_grid)
-        return box
-
-    def _attach_scope_dblclick(self, widget: Gtk.Widget) -> None:
+    def _attach_graph_gestures(self, widget: Gtk.Widget, is_cpu: bool = False) -> None:
         click = Gtk.GestureClick()
-        click.set_button(1)
-        click.connect("pressed", lambda _g, n, _x, _y: self._toggle_graph_only() if n == 2 else None)
+        click.set_button(0)
+
+        def on_press(g: Gtk.GestureClick, n_press: int, x: float, y: float) -> None:
+            btn = g.get_current_button()
+            if btn == 1 and n_press == 2:
+                self._toggle_summary_view()
+            elif btn == 3:
+                self._open_perf_graph_context(widget, x, y, is_cpu=is_cpu)
+
+        click.connect("pressed", on_press)
         widget.add_controller(click)
 
-    def _toggle_graph_only(self) -> None:
-        self.graph_only_mode = not self.graph_only_mode
-        show = not self.graph_only_mode
-        self.menubar.set_visible(show)
-        self.tabstrip_wrap.set_visible(show)
-        self.perf_stats_grid.set_visible(show)
-        self.statusbar.set_visible(show)
+    def _make_perf_header(self) -> tuple[Gtk.Box, Gtk.Label, Gtk.Label]:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.set_margin_bottom(8)
+        lbl_title = Gtk.Label(label="")
+        lbl_title.add_css_class("win10-perf-big-title")
+        lbl_title.set_halign(Gtk.Align.START)
+        lbl_model = Gtk.Label(label="")
+        lbl_model.add_css_class("win10-perf-hw-model")
+        lbl_model.set_hexpand(True)
+        lbl_model.set_halign(Gtk.Align.END)
+        lbl_model.set_valign(Gtk.Align.CENTER)
+        lbl_model.set_ellipsize(Pango.EllipsizeMode.END)
+        row.append(lbl_title)
+        row.append(lbl_model)
+        return row, lbl_title, lbl_model
 
-    # -----------------------------------------------------------------------
-    # Tab 5: Networking (Classic Win7 Oscilloscope + Adapter Table)
-    # -----------------------------------------------------------------------
+    def _make_stat_tile(self, title: str, small: bool = False, accent_css: str = "") -> tuple[Gtk.Box, Gtk.Label, Gtk.Label]:
+        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        if accent_css:
+            bar = Gtk.Box()
+            bar.add_css_class(accent_css)
+            outer.append(bar)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        lbl_k = Gtk.Label(label=title)
+        lbl_k.add_css_class("win10-stat-label")
+        lbl_k.set_halign(Gtk.Align.START)
+        lbl_v = Gtk.Label(label="—")
+        lbl_v.add_css_class("win10-stat-value-sm" if small else "win10-stat-value")
+        lbl_v.set_halign(Gtk.Align.START)
+        box.append(lbl_k)
+        box.append(lbl_v)
+        outer.append(box)
+        return outer, lbl_k, lbl_v
 
-    def _build_networking_page(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_hexpand(True)
-        box.set_vexpand(True)
+    def _make_spec_table(self, keys: list[str]) -> tuple[Gtk.Grid, dict[str, tuple[Gtk.Label, Gtk.Label]]]:
+        grid = Gtk.Grid()
+        grid.set_row_spacing(3)
+        grid.set_column_spacing(14)
+        refs: dict[str, tuple[Gtk.Label, Gtk.Label]] = {}
+        for r, k in enumerate(keys):
+            lk = Gtk.Label(label=self._t(k))
+            lk.add_css_class("win10-spec-key")
+            lk.set_halign(Gtk.Align.START)
+            lv = Gtk.Label(label="—")
+            lv.add_css_class("win10-spec-val")
+            lv.set_halign(Gtk.Align.START)
+            lv.set_ellipsize(Pango.EllipsizeMode.END)
+            lv.set_max_width_chars(28)
+            grid.attach(lk, 0, r, 1, 1)
+            grid.attach(lv, 1, r, 1, 1)
+            refs[k] = (lk, lv)
+        return grid, refs
 
-        self.net_scope = Win7ScopeCanvas(min_h=190)
-        self.net_scope.primary_rgb = (0.0, 1.0, 0.0)     # Total green
-        self.net_scope.tertiary_rgb = (1.0, 0.96, 0.0)   # Recv yellow
-        self.net_scope.secondary_rgb = (1.0, 0.16, 0.16)  # Send red
-        box.append(self.net_scope)
+    def _build_perf_cpu_pane(self) -> None:
+        pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pane.add_css_class("win10-perf-detail")
+        hdr, self.cpu_hdr_title, self.cpu_hdr_model = self._make_perf_header()
+        pane.append(hdr)
 
-        self.net_legend_lbl = Gtk.Label(label=self._t("net.legend"), xalign=0.0)
-        self.net_legend_lbl.add_css_class("w7tm-net-legend")
-        box.append(self.net_legend_lbl)
+        self.cpu_graph_stack = Gtk.Stack()
+        self.cpu_graph_stack.set_hexpand(True)
+        self.cpu_graph_stack.set_vexpand(True)
+        self.cpu_graph_stack.set_transition_type(Gtk.StackTransitionType.NONE)
 
-        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        frame.add_css_class("w7tm-table-frame")
-        frame.set_size_request(-1, 130)
-        frame.set_hexpand(True)
+        self.cpu_overall_graph = PerfGraphCanvas("cpu", min_height=210)
+        self._attach_graph_gestures(self.cpu_overall_graph, is_cpu=True)
+        self.cpu_graph_stack.add_named(self.cpu_overall_graph, "overall")
 
-        self.net_cols = [
-            ColumnDef("adapter", self._t("col.adapter_name"), 220, min_width=120),
-            ColumnDef("util", self._t("col.net_util"), 120, min_width=90, align="right"),
-            ColumnDef("speed", self._t("col.link_speed"), 110, min_width=80, align="right"),
-            ColumnDef("state", self._t("col.state"), 110, min_width=70),
+        self.cpu_cores_graph = MultiCoreGridCanvas()
+        self._attach_graph_gestures(self.cpu_cores_graph, is_cpu=True)
+        self.cpu_graph_stack.add_named(self.cpu_cores_graph, "logical")
+
+        self.cpu_graph_stack.set_visible_child_name("logical" if self.cpu_logical_view else "overall")
+        pane.append(self.cpu_graph_stack)
+
+        # Bottom 2-column CPU stats + hardware specs
+        self.cpu_bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
+        self.cpu_bottom.set_margin_top(10)
+        stats_grid = Gtk.Grid()
+        stats_grid.set_row_spacing(10)
+        stats_grid.set_column_spacing(22)
+
+        self.cpu_stat_refs: dict[str, tuple[Gtk.Label, Gtk.Label]] = {}
+        stat_layout = [
+            ("perf.utilization", 0, 0, False),
+            ("perf.speed", 1, 0, False),
+            ("perf.processes", 0, 1, True),
+            ("perf.threads", 1, 1, True),
+            ("perf.handles", 2, 1, True),
+            ("perf.uptime", 0, 2, True),
         ]
-        self.net_table = Win10Table(columns=self.net_cols, two_line_header=False)
-        frame.append(self.net_table)
-        box.append(frame)
-        return box
+        for key, c, r, sm in stat_layout:
+            tile, lk, lv = self._make_stat_tile(self._t(key), small=sm)
+            stats_grid.attach(tile, c, r, 2 if key == "perf.uptime" else 1, 1)
+            self.cpu_stat_refs[key] = (lk, lv)
+
+        self.cpu_bottom.append(stats_grid)
+        spec_grid, self.cpu_spec_refs = self._make_spec_table([
+            "perf.base_speed",
+            "perf.sockets",
+            "perf.cores",
+            "perf.logical_procs",
+            "perf.virtualization",
+            "perf.l1_cache",
+            "perf.l2_cache",
+            "perf.l3_cache",
+        ])
+        self.cpu_bottom.append(spec_grid)
+        pane.append(self.cpu_bottom)
+        self.perf_detail_stack.add_named(pane, "cpu")
+
+    def _build_perf_memory_pane(self) -> None:
+        pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pane.add_css_class("win10-perf-detail")
+        hdr, self.mem_hdr_title, self.mem_hdr_model = self._make_perf_header()
+        pane.append(hdr)
+
+        self.mem_graph = PerfGraphCanvas("memory", min_height=180)
+        self._attach_graph_gestures(self.mem_graph)
+        pane.append(self.mem_graph)
+
+        self.mem_comp_bar = MemoryCompositionBar()
+        self.mem_comp_bar.set_margin_top(4)
+        pane.append(self.mem_comp_bar)
+
+        self.mem_bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
+        self.mem_bottom.set_margin_top(8)
+        sg = Gtk.Grid()
+        sg.set_row_spacing(10)
+        sg.set_column_spacing(24)
+        self.mem_stat_refs: dict[str, tuple[Gtk.Label, Gtk.Label]] = {}
+        for key, c, r, sm in (
+            ("perf.in_use", 0, 0, False),
+            ("perf.available", 1, 0, False),
+            ("perf.committed", 0, 1, True),
+            ("perf.cached", 1, 1, True),
+            ("perf.paged_pool", 0, 2, True),
+            ("perf.non_paged_pool", 1, 2, True),
+        ):
+            tile, lk, lv = self._make_stat_tile(self._t(key), small=sm)
+            sg.attach(tile, c, r, 1, 1)
+            self.mem_stat_refs[key] = (lk, lv)
+        self.mem_bottom.append(sg)
+
+        spec_grid, self.mem_spec_refs = self._make_spec_table([
+            "perf.mem_speed",
+            "perf.slots_used",
+            "perf.form_factor",
+            "perf.swap_used",
+        ])
+        self.mem_bottom.append(spec_grid)
+        pane.append(self.mem_bottom)
+        self.perf_detail_stack.add_named(pane, "memory")
+
+    def _build_perf_disk_pane(self) -> None:
+        pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pane.add_css_class("win10-perf-detail")
+        hdr, self.disk_hdr_title, self.disk_hdr_model = self._make_perf_header()
+        pane.append(hdr)
+
+        self.disk_active_graph = PerfGraphCanvas("disk", min_height=145)
+        self._attach_graph_gestures(self.disk_active_graph)
+        pane.append(self.disk_active_graph)
+
+        self.disk_xfer_graph = PerfGraphCanvas("disk", min_height=92)
+        self.disk_xfer_graph.grid_rows = 4
+        self._attach_graph_gestures(self.disk_xfer_graph)
+        pane.append(self.disk_xfer_graph)
+
+        self.disk_bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
+        self.disk_bottom.set_margin_top(6)
+        sg = Gtk.Grid()
+        sg.set_row_spacing(10)
+        sg.set_column_spacing(22)
+        self.disk_stat_refs: dict[str, tuple[Gtk.Label, Gtk.Label]] = {}
+        for key, c, r, sm, acc in (
+            ("perf.active_time", 0, 0, False, ""),
+            ("perf.avg_response", 1, 0, False, ""),
+            ("perf.read_speed", 0, 1, True, "win10-accent-bar-solid-disk"),
+            ("perf.write_speed", 1, 1, True, "win10-accent-bar-dashed-disk"),
+        ):
+            tile, lk, lv = self._make_stat_tile(self._t(key), small=sm, accent_css=acc)
+            sg.attach(tile, c, r, 1, 1)
+            self.disk_stat_refs[key] = (lk, lv)
+        self.disk_bottom.append(sg)
+
+        spec_grid, self.disk_spec_refs = self._make_spec_table([
+            "perf.capacity",
+            "perf.formatted",
+            "perf.system_disk",
+            "perf.page_file",
+            "perf.disk_type",
+            "perf.mounts",
+        ])
+        self.disk_bottom.append(spec_grid)
+        pane.append(self.disk_bottom)
+        self.perf_detail_stack.add_named(pane, "disk")
+
+    def _build_perf_net_pane(self) -> None:
+        pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pane.add_css_class("win10-perf-detail")
+        hdr, self.net_hdr_title, self.net_hdr_model = self._make_perf_header()
+        pane.append(hdr)
+
+        self.net_graph = PerfGraphCanvas("network", min_height=215)
+        self._attach_graph_gestures(self.net_graph)
+        pane.append(self.net_graph)
+
+        self.net_bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
+        self.net_bottom.set_margin_top(10)
+        sg = Gtk.Grid()
+        sg.set_row_spacing(10)
+        sg.set_column_spacing(24)
+        self.net_stat_refs: dict[str, tuple[Gtk.Label, Gtk.Label]] = {}
+        for key, c, r, acc in (
+            ("perf.send", 0, 0, "win10-accent-bar-dashed-net"),
+            ("perf.receive", 1, 0, "win10-accent-bar-solid-net"),
+        ):
+            tile, lk, lv = self._make_stat_tile(self._t(key), small=False, accent_css=acc)
+            sg.attach(tile, c, r, 1, 1)
+            self.net_stat_refs[key] = (lk, lv)
+        self.net_bottom.append(sg)
+
+        spec_grid, self.net_spec_refs = self._make_spec_table([
+            "perf.adapter_name",
+            "perf.conn_type",
+            "perf.link_speed",
+            "perf.ipv4",
+            "perf.ipv6",
+            "perf.mac",
+        ])
+        self.net_bottom.append(spec_grid)
+        pane.append(self.net_bottom)
+        self.perf_detail_stack.add_named(pane, "network")
+
+    def _build_perf_gpu_pane(self) -> None:
+        pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pane.add_css_class("win10-perf-detail")
+        hdr, self.gpu_hdr_title, self.gpu_hdr_model = self._make_perf_header()
+        pane.append(hdr)
+
+        # Win10 Authentic 2x2 GPU Multi-Engine Graph Matrix
+        grid = Gtk.Grid()
+        grid.set_row_spacing(8)
+        grid.set_column_spacing(10)
+        grid.set_hexpand(True)
+        grid.set_vexpand(True)
+
+        self.gpu_g_3d = PerfGraphCanvas("gpu", min_height=92, compact_labels=True)
+        self.gpu_g_copy = PerfGraphCanvas("gpu", min_height=92, compact_labels=True)
+        self.gpu_g_dec = PerfGraphCanvas("gpu", min_height=92, compact_labels=True)
+        self.gpu_g_enc = PerfGraphCanvas("gpu", min_height=92, compact_labels=True)
+        for g in (self.gpu_g_3d, self.gpu_g_copy, self.gpu_g_dec, self.gpu_g_enc):
+            self._attach_graph_gestures(g)
+        grid.attach(self.gpu_g_3d, 0, 0, 1, 1)
+        grid.attach(self.gpu_g_copy, 1, 0, 1, 1)
+        grid.attach(self.gpu_g_dec, 0, 1, 1, 1)
+        grid.attach(self.gpu_g_enc, 1, 1, 1, 1)
+        pane.append(grid)
+
+        # Dual Dedicated + Shared GPU memory live charts
+        mem_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        mem_row.set_homogeneous(True)
+        mem_row.set_hexpand(True)
+
+        self.gpu_vram_graph = PerfGraphCanvas("gpu", min_height=62, compact_labels=True)
+        self.gpu_vram_graph.set_vexpand(False)
+        self._attach_graph_gestures(self.gpu_vram_graph)
+        mem_row.append(self.gpu_vram_graph)
+
+        self.gpu_shared_graph = PerfGraphCanvas("gpu", min_height=62, compact_labels=True)
+        self.gpu_shared_graph.set_vexpand(False)
+        self._attach_graph_gestures(self.gpu_shared_graph)
+        mem_row.append(self.gpu_shared_graph)
+
+        pane.append(mem_row)
+
+        self.gpu_bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
+        self.gpu_bottom.set_margin_top(6)
+        sg = Gtk.Grid()
+        sg.set_row_spacing(8)
+        sg.set_column_spacing(22)
+        self.gpu_stat_refs: dict[str, tuple[Gtk.Label, Gtk.Label]] = {}
+        for key, c, r, sm in (
+            ("perf.utilization", 0, 0, False),
+            ("perf.gpu_vram", 1, 0, True),
+            ("perf.gpu_shared", 0, 1, True),
+            ("perf.gpu_temp", 1, 1, True),
+        ):
+            tile, lk, lv = self._make_stat_tile(self._t(key), small=sm)
+            sg.attach(tile, c, r, 1, 1)
+            self.gpu_stat_refs[key] = (lk, lv)
+        self.gpu_bottom.append(sg)
+
+        spec_grid, self.gpu_spec_refs = self._make_spec_table([
+            "perf.driver_ver",
+            "perf.pci_bus",
+        ])
+        self.gpu_bottom.append(spec_grid)
+        pane.append(self.gpu_bottom)
+        self.perf_detail_stack.add_named(pane, "gpu")
 
     # -----------------------------------------------------------------------
-    # Tab 6: Users (Active Linux Sessions + Disconnect / Logoff)
+    # Page 3: Startup Tab (XDG Autostart)
     # -----------------------------------------------------------------------
 
-    def _build_users_page(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_hexpand(True)
-        box.set_vexpand(True)
+    def _build_startup_page(self) -> None:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.lbl_startup_bios = Gtk.Label(label="")
+        self.lbl_startup_bios.add_css_class("win10-startup-bios")
+        self.lbl_startup_bios.set_halign(Gtk.Align.END)
+        box.append(self.lbl_startup_bios)
 
-        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        frame.add_css_class("w7tm-table-frame")
-        frame.set_hexpand(True)
-        frame.set_vexpand(True)
+        self.startup_cols = [
+            ColumnDef("name", self._t("col.name"), 260, min_width=130),
+            ColumnDef("publisher", self._t("col.publisher"), 160, min_width=90),
+            ColumnDef("status", self._t("col.status"), 96, min_width=70),
+            ColumnDef("impact", self._t("col.impact"), 110, min_width=80),
+            ColumnDef("command", self._t("col.command"), 260, min_width=120),
+        ]
+        self.startup_table = Win10Table(
+            self.startup_cols,
+            two_line_header=False,
+            on_sort=self._on_startup_sort,
+            on_select=lambda _r: self._sync_footer_action(),
+            on_context_menu=self._on_startup_context_menu,
+            on_col_resize=self._schedule_save_prefs,
+        )
+        box.append(self.startup_table)
+        self.main_stack.add_named(box, "startup")
 
+    # -----------------------------------------------------------------------
+    # Page 4: Users Tab (1:1 Win10 Grouped Sessions + Resource Heatmap)
+    # -----------------------------------------------------------------------
+
+    def _build_users_page(self) -> None:
         self.users_cols = [
-            ColumnDef("user", self._t("col.user"), 130, min_width=80),
-            ColumnDef("sid", self._t("col.session_id"), 64, min_width=48, align="right"),
-            ColumnDef("status", self._t("col.status"), 90, min_width=70),
-            ColumnDef("client", self._t("col.client_name"), 140, min_width=90),
-            ColumnDef("session", self._t("col.session"), 150, min_width=90),
+            ColumnDef("user", self._t("col.user"), 225, min_width=120, align="left", is_heatmap=False),
+            ColumnDef("sid", self._t("col.session_id"), 54, min_width=44, align="right", is_heatmap=False),
+            ColumnDef("status", self._t("col.status"), 86, min_width=64, align="left", is_heatmap=False),
+            ColumnDef("session", self._t("col.session"), 132, min_width=78, align="left", is_heatmap=False),
+            ColumnDef("cpu", self._t("col.cpu"), 76, min_width=62, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("memory", self._t("col.memory"), 92, min_width=70, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("disk", self._t("col.disk"), 84, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("network", self._t("col.network"), 84, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
         ]
         self.users_table = Win10Table(
-            columns=self.users_cols,
-            two_line_header=False,
-            on_select=lambda _r: self._sync_tab_buttons(),
+            self.users_cols,
+            two_line_header=True,
+            on_sort=self._on_users_sort,
+            on_select=lambda _r: self._sync_footer_action(),
+            on_toggle_expand=self._on_users_toggle_expand,
+            on_context_menu=self._on_users_context_menu,
+            on_delete_key=self._on_users_delete_key,
+            on_col_resize=self._schedule_save_prefs,
         )
-        frame.append(self.users_table)
-        box.append(frame)
-
-        foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        foot.set_halign(Gtk.Align.END)
-
-        self.btn_user_disconnect = Gtk.Button(label=self._t("btn.disconnect"))
-        self.btn_user_disconnect.add_css_class("w7tm-btn")
-        self.btn_user_disconnect.connect("clicked", lambda _b: self._user_session_action("disconnect"))
-        foot.append(self.btn_user_disconnect)
-
-        self.btn_user_logoff = Gtk.Button(label=self._t("btn.logoff"))
-        self.btn_user_logoff.add_css_class("w7tm-btn")
-        self.btn_user_logoff.connect("clicked", lambda _b: self._user_session_action("logoff"))
-        foot.append(self.btn_user_logoff)
-
-        box.append(foot)
-        return box
+        self.users_table.set_sort("user", True)
+        self.main_stack.add_named(self.users_table, "users")
 
     # -----------------------------------------------------------------------
-    # Keyboard Shortcuts + Ctrl-Hold Pause
+    # Page 5: Details Tab (Flat PID / Memory K / Priority / Affinity)
+    # -----------------------------------------------------------------------
+
+    def _build_details_page(self) -> None:
+        self.details_cols = [
+            ColumnDef("name", self._t("col.name"), 195, min_width=120),
+            ColumnDef("pid", self._t("col.pid"), 68, min_width=52, align="right"),
+            ColumnDef("status", self._t("col.status"), 84, min_width=64),
+            ColumnDef("user", self._t("col.user"), 96, min_width=72),
+            ColumnDef("cpu", self._t("col.cpu"), 62, min_width=52, align="right"),
+            ColumnDef("memory", self._t("col.memory"), 96, min_width=74, align="right"),
+            ColumnDef("threads", self._t("col.threads"), 62, min_width=52, align="right"),
+            ColumnDef("nice", self._t("col.nice"), 82, min_width=62),
+            ColumnDef("description", self._t("col.description"), 260, min_width=120),
+        ]
+        self.details_table = Win10Table(
+            self.details_cols,
+            two_line_header=False,
+            on_sort=self._on_details_sort,
+            on_select=lambda _r: self._sync_footer_action(),
+            on_context_menu=self._on_details_context_menu,
+            on_delete_key=lambda r: self._kill_from_row(r, force=False),
+            on_col_resize=self._schedule_save_prefs,
+        )
+        self.details_table.set_sort("cpu", False)
+        self.main_stack.add_named(self.details_table, "details")
+
+    # -----------------------------------------------------------------------
+    # Page 6: Services Tab (systemd)
+    # -----------------------------------------------------------------------
+
+    def _build_services_page(self) -> None:
+        self.services_cols = [
+            ColumnDef("name", self._t("col.name"), 195, min_width=120),
+            ColumnDef("pid", self._t("col.pid"), 68, min_width=52, align="right"),
+            ColumnDef("description", self._t("col.description"), 340, min_width=150),
+            ColumnDef("status", self._t("col.status"), 90, min_width=68),
+            ColumnDef("startup", self._t("col.startup_type"), 88, min_width=68),
+            ColumnDef("group", self._t("col.group"), 84, min_width=64),
+        ]
+        self.services_table = Win10Table(
+            self.services_cols,
+            two_line_header=False,
+            on_sort=self._on_services_sort,
+            on_select=lambda _r: self._sync_footer_action(),
+            on_context_menu=self._on_services_context_menu,
+            on_col_resize=self._schedule_save_prefs,
+        )
+        self.main_stack.add_named(self.services_table, "services")
+
+    # -----------------------------------------------------------------------
+    # Keyboard Shortcuts + Authentic Win10 Ctrl-Hold Pause
     # -----------------------------------------------------------------------
 
     def _install_shortcuts(self) -> None:
         key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         key_ctrl.connect("key-pressed", self._on_key_pressed)
         key_ctrl.connect("key-released", self._on_key_released)
         self.add_controller(key_ctrl)
 
     def _on_key_pressed(self, _ctrl, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
         if keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
-            self.ctrl_paused = True
-            self._sync_paused_badge()
+            if not self._ctrl_paused:
+                self._ctrl_paused = True
+                self._sync_paused_badge()
             return False
+
         if keyval == Gdk.KEY_F5:
             self._sample_and_render(force=True)
             if self.active_tab == "services":
                 self._load_services_async()
+            elif self.active_tab == "startup":
+                self._reload_startup()
             elif self.active_tab == "users":
-                self._load_users_async()
+                self._load_users_async(force=True)
             return True
+
+        if ctrl and keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab) and not self.compact_mode and not self.summary_view:
+            idx = VALID_TABS.index(self.active_tab) if self.active_tab in VALID_TABS else 0
+            shift = bool(state & Gdk.ModifierType.SHIFT_MASK) or keyval == Gdk.KEY_ISO_Left_Tab
+            nxt = VALID_TABS[(idx - 1) % len(VALID_TABS)] if shift else VALID_TABS[(idx + 1) % len(VALID_TABS)]
+            self._switch_tab(nxt)
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_f, Gdk.KEY_F) and not self.compact_mode and not self.summary_view:
+            self._toggle_filter_bar(True)
+            return True
+
         if keyval == Gdk.KEY_Escape:
-            if self.graph_only_mode:
-                self._toggle_graph_only()
+            if self.summary_view:
+                self._toggle_summary_view()
                 return True
             if self.filter_bar.get_visible():
                 self._toggle_filter_bar(False)
                 return True
-        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
-        if ctrl and keyval in (Gdk.KEY_f, Gdk.KEY_F):
-            self._toggle_filter_bar(True)
-            return True
-        if ctrl and keyval in (Gdk.KEY_n, Gdk.KEY_N):
-            self._show_run_task_dialog()
-            return True
-        if ctrl and keyval == Gdk.KEY_Tab:
-            idx = VALID_TABS.index(self.active_tab)
-            step = -1 if (state & Gdk.ModifierType.SHIFT_MASK) else 1
-            self._switch_tab(VALID_TABS[(idx + step) % len(VALID_TABS)])
-            return True
         return False
 
     def _on_key_released(self, _ctrl, keyval: int, _keycode: int, _state: Gdk.ModifierType) -> None:
         if keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
-            self.ctrl_paused = False
-            self._sync_paused_badge()
+            if self._ctrl_paused:
+                self._ctrl_paused = False
+                self._sync_paused_badge()
 
     def _sync_paused_badge(self) -> None:
-        paused = self.ctrl_paused or self.update_speed == "paused"
-        self.sb_paused.set_text(self._t("sb.paused") if paused else "")
-        self.sb_paused.set_visible(paused)
+        if self._ctrl_paused:
+            self.lbl_paused.set_text(self._t("footer.paused_hint"))
+        elif self.update_speed == "paused":
+            self.lbl_paused.set_text(self._t("menu.view.speed_paused"))
+        else:
+            self.lbl_paused.set_text("")
 
-    def _toggle_filter_bar(self, show: bool | None = None) -> None:
-        target = (not self.filter_bar.get_visible()) if show is None else show
-        self.filter_bar.set_visible(target)
-        if target:
+    def _toggle_filter_bar(self, show: bool) -> None:
+        self.filter_bar.set_visible(show)
+        if show:
             self.filter_entry.grab_focus()
         else:
             self.filter_entry.set_text("")
-            self.filter_text = ""
-            self._render_active_tab()
+            self._filter_text = ""
+            self._render_active_tables()
 
     def _on_filter_changed(self, entry: Gtk.Entry) -> None:
-        self.filter_text = entry.get_text().strip().lower()
-        self._render_active_tab()
+        self._filter_text = entry.get_text().strip().lower()
+        self._render_active_tables()
 
     # -----------------------------------------------------------------------
-    # Tab Switching & Sampling Loop
+    # Mode & Tab Switching
     # -----------------------------------------------------------------------
 
-    def _switch_tab(self, tab_id: str) -> None:
+    def _switch_tab(self, tab_id: str, persist: bool = True) -> None:
         if tab_id not in VALID_TABS:
             tab_id = "processes"
         self.active_tab = tab_id
-        self.tab_strip.set_active(tab_id)
-        self.page_stack.set_visible_child_name(tab_id)
-        if tab_id == "services" and not self.services_cache:
-            self._load_services_async()
+        self.tabstrip.set_active(tab_id)
+        if not self.compact_mode:
+            self.main_stack.set_visible_child_name(tab_id)
+        if tab_id == "startup" and not self._startup_loaded:
+            self._reload_startup()
         elif tab_id == "users":
-            self._load_users_async()
-        self._render_active_tab()
-        self._sync_tab_buttons()
+            if not self._users_loaded or (time.monotonic() - self._users_last_poll) >= USERS_POLL_INTERVAL_SEC:
+                self._load_users_async(force=not self._users_loaded)
+        elif tab_id == "services" and not self._services_loaded:
+            self._load_services_async()
+        self._sync_footer_action()
+        if tab_id == "performance" and self._snapshot is not None:
+            self._render_performance(self._snapshot)
+        else:
+            self._render_active_tables()
+        if persist:
+            self._schedule_save_prefs()
 
-    def _sync_tab_buttons(self) -> None:
-        has_app = self.apps_table.get_selected_row() is not None
-        self.btn_end_task.set_sensitive(has_app)
-        self.btn_switch_to.set_sensitive(has_app)
-        self.btn_end_proc.set_sensitive(self.proc_table.get_selected_row() is not None)
-        has_user = self.users_table.get_selected_row() is not None
-        self.btn_user_disconnect.set_sensitive(has_user)
-        self.btn_user_logoff.set_sensitive(has_user)
+    def _apply_compact_mode(self, compact: bool, persist: bool = True) -> None:
+        self.compact_mode = compact
+        if self.summary_view and compact:
+            self._toggle_summary_view()
+
+        self.menubar.set_visible(not compact)
+        self.tabstrip.set_visible(not compact)
+        if compact:
+            self.filter_bar.set_visible(False)
+            if self.is_maximized():
+                self._is_maximized = True
+                self.unmaximize()
+            else:
+                w, h = self.get_width(), self.get_height()
+                if w > 500 and h > 420:
+                    self._saved_size = (w, h)
+            self.main_stack.set_visible_child_name("compact")
+            self.lbl_chev.set_text("⌄")
+            self.lbl_details_toggle.set_text(self._t("footer.more"))
+            self.set_default_size(430, 410)
+            self._render_compact_apps()
+        else:
+            self.main_stack.set_visible_child_name(self.active_tab)
+            self.lbl_chev.set_text("⌃")
+            self.lbl_details_toggle.set_text(self._t("footer.fewer"))
+            self.set_default_size(*self._saved_size)
+            if self._is_maximized:
+                self.maximize()
+            self._render_active_tables()
+            if self.active_tab == "performance" and self._snapshot is not None:
+                self._render_performance(self._snapshot)
+        self._sync_footer_action()
+        if persist:
+            self._schedule_save_prefs()
+
+    def _toggle_summary_view(self) -> None:
+        self.summary_view = not self.summary_view
+        if self.summary_view:
+            if not self.is_maximized():
+                w, h = self.get_width(), self.get_height()
+                if w > 450 and h > 340:
+                    self._saved_size = (w, h)
+            if self.compact_mode:
+                self.compact_mode = False
+            self.active_tab = "performance"
+            self.main_stack.set_visible_child_name("performance")
+            self.menubar.set_visible(False)
+            self.tabstrip.set_visible(False)
+            self.filter_bar.set_visible(False)
+            self.footer.set_visible(False)
+            self.perf_sidebar_scroll.set_visible(False)
+            for box in (self.cpu_bottom, self.mem_bottom, self.disk_bottom, self.net_bottom, self.gpu_bottom):
+                box.set_visible(False)
+            if self.is_maximized():
+                self.unmaximize()
+            self.set_default_size(390, 265)
+        else:
+            self.menubar.set_visible(True)
+            self.tabstrip.set_visible(True)
+            self.footer.set_visible(True)
+            self.perf_sidebar_scroll.set_visible(True)
+            for box in (self.cpu_bottom, self.mem_bottom, self.disk_bottom, self.net_bottom, self.gpu_bottom):
+                box.set_visible(True)
+            self._switch_tab("performance", persist=False)
+            self.set_default_size(*self._saved_size)
+            if self._is_maximized:
+                self.maximize()
+
+    def _sync_footer_action(self) -> None:
+        btn = self.btn_primary_action
+        btn2 = self.btn_secondary_action
+        btn2.set_visible(False)
+        btn2.set_sensitive(False)
+
+        if self.compact_mode:
+            btn.set_visible(True)
+            btn.set_label(self._t("footer.end_task"))
+            btn.set_sensitive(self.compact_list.get_selected_row() is not None)
+            return
+
+        if self.active_tab == "processes":
+            btn.set_visible(True)
+            btn.set_label(self._t("footer.end_task"))
+            btn.set_sensitive(self.proc_table.get_selected_row() is not None)
+        elif self.active_tab == "details":
+            btn.set_visible(True)
+            btn.set_label(self._t("footer.end_task"))
+            btn.set_sensitive(self.details_table.get_selected_row() is not None)
+        elif self.active_tab == "users":
+            row = self.users_table.get_selected_row()
+            if row and isinstance(row.payload, backend.ProcessInfo):
+                btn.set_visible(True)
+                btn.set_label(self._t("footer.end_task"))
+                btn.set_sensitive(True)
+            else:
+                has_user = bool(row and isinstance(row.payload, backend.UserSessionItem))
+                btn2.set_visible(True)
+                btn2.set_label(self._t("footer.disconnect"))
+                btn2.set_sensitive(has_user)
+                btn.set_visible(True)
+                btn.set_label(self._t("footer.logoff"))
+                btn.set_sensitive(has_user)
+        elif self.active_tab == "startup":
+            btn.set_visible(True)
+            row = self.startup_table.get_selected_row()
+            if row and isinstance(row.payload, backend.StartupItem):
+                btn.set_label(self._t("footer.disable") if row.payload.enabled else self._t("footer.enable"))
+                btn.set_sensitive(True)
+            else:
+                btn.set_label(self._t("footer.disable"))
+                btn.set_sensitive(False)
+        elif self.active_tab == "services":
+            btn.set_visible(True)
+            row = self.services_table.get_selected_row()
+            if row and isinstance(row.payload, backend.ServiceItem):
+                btn.set_label(self._t("ctx.svc.stop") if row.payload.status == "running" else self._t("ctx.svc.start"))
+                btn.set_sensitive(True)
+            else:
+                btn.set_label(self._t("ctx.svc.restart"))
+                btn.set_sensitive(False)
+        else:
+            btn.set_visible(False)
+
+    def _on_secondary_action_clicked(self, *_args: Any) -> None:
+        if self.active_tab == "users":
+            row = self.users_table.get_selected_row()
+            if row and isinstance(row.payload, backend.UserSessionItem):
+                self._run_user_session_action(row.payload, "disconnect")
+
+    def _on_primary_action_clicked(self, *_args: Any) -> None:
+        if self.compact_mode:
+            lrow = self.compact_list.get_selected_row()
+            grp = self._compact_row_groups.get(lrow) if lrow else None
+            if grp:
+                self._kill_group(grp, force=False)
+            return
+
+        if self.active_tab == "processes":
+            row = self.proc_table.get_selected_row()
+            if row:
+                self._kill_from_row(row, force=False)
+        elif self.active_tab == "users":
+            row = self.users_table.get_selected_row()
+            if row and isinstance(row.payload, backend.ProcessInfo):
+                self._kill_pid(row.payload.pid, force=False)
+            elif row and isinstance(row.payload, backend.UserSessionItem):
+                self._confirm_logoff_user(row.payload)
+        elif self.active_tab == "details":
+            row = self.details_table.get_selected_row()
+            if row:
+                self._kill_from_row(row, force=False)
+        elif self.active_tab == "startup":
+            row = self.startup_table.get_selected_row()
+            if row and isinstance(row.payload, backend.StartupItem):
+                self._toggle_startup_item(row.payload)
+        elif self.active_tab == "services":
+            row = self.services_table.get_selected_row()
+            if row and isinstance(row.payload, backend.ServiceItem):
+                act = "stop" if row.payload.status == "running" else "start"
+                self._run_service_action(row.payload, act)
+
+    # -----------------------------------------------------------------------
+    # Live Sampling Timer Loop
+    # -----------------------------------------------------------------------
 
     def _warmup_tick(self) -> bool:
         self._sample_and_render(force=True)
@@ -764,994 +1278,1918 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         if self._timer_id:
             GLib.Source.remove(self._timer_id)
             self._timer_id = 0
-        interval = SPEED_INTERVALS_MS.get(self.update_speed, 1000)
-        if interval > 0:
-            self._timer_id = GLib.timeout_add(interval, self._on_timer_tick)
+        ms = SPEED_INTERVALS_MS.get(self.update_speed, 1000)
+        if ms > 0:
+            self._timer_id = GLib.timeout_add(ms, self._on_timer_tick)
         self._sync_paused_badge()
 
     def _on_timer_tick(self) -> bool:
-        if not self.ctrl_paused and self.update_speed != "paused":
-            self._sample_and_render(force=False)
+        if not self._ctrl_paused:
+            self._sample_and_render()
         return True
 
     def _sample_and_render(self, force: bool = False) -> None:
+        if self._ctrl_paused and not force:
+            return
         snap = self.telemetry.sample()
-        self.last_snap = snap
+        self._snapshot = snap
         self._tick_count += 1
         self._push_history(snap)
-        self._update_statusbar(snap)
-        if force or not self.ctrl_paused:
-            self._render_active_tab()
+
+        if self.compact_mode:
+            self._render_compact_apps()
+        elif self.active_tab == "performance":
+            self._render_performance(snap)
+        else:
+            if self.active_tab == "users" and (time.monotonic() - self._users_last_poll) >= USERS_POLL_INTERVAL_SEC:
+                self._load_users_async(force=False)
+            self._render_active_tables()
 
     def _push_history(self, snap: backend.TelemetrySnapshot) -> None:
         self.cpu_hist.append(snap.cpu.total_pct)
         self.cpu_kern_hist.append(snap.cpu.kernel_pct)
-        ncpu = len(snap.cpu.per_core_pct)
-        if len(self.core_hists) != ncpu:
-            self.core_hists = [_zero_dq() for _ in range(ncpu)]
-            self.core_kern_hists = [_zero_dq() for _ in range(ncpu)]
+
+        n_cores = len(snap.cpu.per_core_pct)
+        while len(self.core_hist) < n_cores:
+            self.core_hist.append(_zero_dq())
+            self.core_kern_hist.append(_zero_dq())
         for i, val in enumerate(snap.cpu.per_core_pct):
-            self.core_hists[i].append(val)
-        for i, val in enumerate(snap.cpu.per_core_kernel_pct):
-            if i < len(self.core_kern_hists):
-                self.core_kern_hists[i].append(val)
-        self.mem_hist.append(snap.memory.in_use_pct)
+            self.core_hist[i].append(val)
+            kv = snap.cpu.per_core_kernel_pct[i] if i < len(snap.cpu.per_core_kernel_pct) else 0.0
+            self.core_kern_hist[i].append(kv)
 
-        # Aggregate network throughput in bps
-        tot_rx = sum(n.recv_bps for n in snap.networks)
-        tot_tx = sum(n.send_bps for n in snap.networks)
-        self.net_recv_hist.append(tot_rx)
-        self.net_send_hist.append(tot_tx)
-        self.net_total_hist.append(tot_rx + tot_tx)
+        self.mem_hist.append(snap.memory.in_use_bytes / (1024.0 ** 3))
 
-    def _update_statusbar(self, snap: backend.TelemetrySnapshot) -> None:
-        self.sb_procs.set_text(self._t("sb.processes", n=snap.cpu.processes or len(snap.processes)))
-        self.sb_cpu.set_text(self._t("sb.cpu", pct=int(round(snap.cpu.total_pct))))
-        self.sb_mem.set_text(self._t("sb.memory", pct=int(round(snap.memory.in_use_pct))))
+        for d in snap.disks:
+            if d.dev_name not in self.disk_hist:
+                self.disk_hist[d.dev_name] = (_zero_dq(), _zero_dq(), _zero_dq())
+            adq, rdq, wdq = self.disk_hist[d.dev_name]
+            adq.append(d.active_pct)
+            rdq.append(d.read_bps)
+            wdq.append(d.write_bps)
 
-    def _render_active_tab(self) -> None:
-        if self.last_snap is None:
-            return
-        if self.active_tab == "applications":
-            self._render_applications(self.last_snap)
-        elif self.active_tab == "processes":
-            self._render_processes(self.last_snap)
-        elif self.active_tab == "services":
-            self._render_services()
-        elif self.active_tab == "performance":
-            self._render_performance(self.last_snap)
-        elif self.active_tab == "networking":
-            self._render_networking(self.last_snap)
-        elif self.active_tab == "users":
-            self._render_users()
+        for n in snap.networks:
+            if n.iface not in self.net_hist:
+                self.net_hist[n.iface] = (_zero_dq(), _zero_dq())
+            rdq, sdq = self.net_hist[n.iface]
+            rdq.append(n.recv_bps)
+            sdq.append(n.send_bps)
 
-    # -----------------------------------------------------------------------
-    # Tab Renderers
-    # -----------------------------------------------------------------------
-
-    def _render_applications(self, snap: backend.TelemetrySnapshot) -> None:
-        apps = [g for g in snap.groups if g.category == "apps"]
-        if self.filter_text:
-            q = self.filter_text
-            apps = [g for g in apps if q in g.display_name.lower()]
-        key, asc = self.apps_sort
-        apps.sort(key=lambda g: g.display_name.lower(), reverse=not asc)
-
-        rows: list[TableRow] = []
-        for g in apps:
-            rows.append(
-                TableRow(
-                    row_id=f"app:{g.key}",
-                    kind="item",
-                    cells={
-                        "task": g.display_name,
-                        "status": self._t("status.running"),
-                    },
-                    icon_name=g.icon_name,
-                    icon_fallback="app",
-                    payload=g,
+        for g in snap.gpus:
+            if g.index not in self.gpu_hist:
+                self.gpu_hist[g.index] = (
+                    _zero_dq(), _zero_dq(), _zero_dq(), _zero_dq(), _zero_dq(), _zero_dq()
                 )
-            )
-        self.apps_table.set_rows(rows)
-        self._sync_tab_buttons()
+            d3, dc, dd, de, dv, ds = self.gpu_hist[g.index]
+            d3.append(g.engine_3d_pct)
+            dc.append(g.engine_copy_pct)
+            dd.append(g.engine_decode_pct)
+            de.append(g.engine_encode_pct)
+            dv.append(g.vram_used_bytes / (1024.0 ** 3))
+            ds.append(g.shared_used_bytes / (1024.0 ** 3))
 
-    def _render_processes(self, snap: backend.TelemetrySnapshot) -> None:
-        procs = list(snap.processes)
-        if not self.show_all_users:
-            procs = [p for p in procs if p.user == self.current_user]
-        if self.filter_text:
-            q = self.filter_text
-            procs = [
-                p for p in procs
-                if q in p.comm.lower()
-                or q in p.display_name.lower()
-                or q in p.description.lower()
-                or q in p.user.lower()
-                or q in str(p.pid)
+    # -----------------------------------------------------------------------
+    # Rendering: Compact, Processes, Startup, Users, Details, Services
+    # -----------------------------------------------------------------------
+
+    def _render_compact_apps(self) -> None:
+        if not self._snapshot:
+            return
+        sel_key = None
+        sel_row = self.compact_list.get_selected_row()
+        if sel_row and sel_row in self._compact_row_groups:
+            sel_key = self._compact_row_groups[sel_row].key
+
+        child = self.compact_list.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.compact_list.remove(child)
+            child = nxt
+        self._compact_row_groups.clear()
+
+        apps = [g for g in self._snapshot.groups if g.category == "apps"]
+        apps.sort(key=lambda g: g.display_name.lower())
+        if not apps:
+            lbl = Gtk.Label(label=self._t("compact.no_apps"))
+            lbl.add_css_class("win10-compact-empty")
+            self.compact_list.append(lbl)
+            self._sync_footer_action()
+            return
+
+        for g in apps:
+            row = Gtk.ListBoxRow()
+            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            img = Gtk.Image.new_from_icon_name(g.icon_name or "application-x-executable")
+            img.set_pixel_size(18)
+            hbox.append(img)
+            lbl = Gtk.Label(label=g.display_name)
+            lbl.set_halign(Gtk.Align.START)
+            lbl.set_hexpand(True)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            hbox.append(lbl)
+            row.set_child(hbox)
+            self.compact_list.append(row)
+            self._compact_row_groups[row] = g
+            if g.key == sel_key:
+                self.compact_list.select_row(row)
+        self._sync_footer_action()
+
+    def _render_active_tables(self) -> None:
+        if self._snapshot is None:
+            return
+        if self.active_tab == "processes":
+            self._render_processes_table(self._snapshot)
+        elif self.active_tab == "users":
+            self._render_users_table(self._snapshot)
+        elif self.active_tab == "details":
+            self._render_details_table(self._snapshot)
+        elif self.active_tab == "startup":
+            self._render_startup_table()
+        elif self.active_tab == "services":
+            self._render_services_table()
+
+    def _render_processes_table(self, snap: backend.TelemetrySnapshot) -> None:
+        # Update 2-line Win10 global heatmap headers
+        col_map = {c.key: c for c in self.proc_cols}
+        col_map["cpu"].header_metric = f"{round(snap.cpu.total_pct)}%"
+        col_map["cpu"].header_heat = snap.cpu.total_pct / 100.0
+        col_map["memory"].header_metric = f"{round(snap.memory.in_use_pct)}%"
+        col_map["memory"].header_heat = snap.memory.in_use_pct / 100.0
+        col_map["disk"].header_metric = f"{round(snap.total_disk_pct)}%"
+        col_map["disk"].header_heat = snap.total_disk_pct / 100.0
+        col_map["network"].header_metric = f"{round(snap.total_net_pct)}%"
+        col_map["network"].header_heat = snap.total_net_pct / 100.0
+        col_map["gpu"].header_metric = f"{round(snap.total_gpu_pct)}%"
+        col_map["gpu"].header_heat = snap.total_gpu_pct / 100.0
+
+        sort_key, sort_asc = self._proc_sort
+        flt = self._filter_text
+
+        def group_sort_val(g: backend.ProcessGroup) -> Any:
+            if sort_key == "name":
+                return g.display_name.lower()
+            if sort_key == "status":
+                return g.status_text
+            if sort_key == "cpu":
+                return g.cpu_pct
+            if sort_key == "memory":
+                return g.mem_bytes
+            if sort_key == "disk":
+                return g.disk_bps
+            if sort_key == "network":
+                return g.net_bps
+            if sort_key == "gpu":
+                return g.gpu_pct
+            return g.cpu_pct
+
+        def make_group_row(g: backend.ProcessGroup) -> TableRow:
+            is_multi = len(g.children) > 1
+            expanded = is_multi and (g.key in self._expanded_groups)
+            mem_txt = f"{g.mem_pct:.1f}%" if self.mem_as_percent else backend.format_mb(g.mem_bytes)
+            disk_mb = g.disk_bps / (1024.0 * 1024.0)
+            net_mbps = g.net_bps / 1_000_000.0
+            status_lbl = self._t("status.suspended") if g.status_text == "suspended" else ""
+            icon_nm = g.icon_name if g.category == "apps" else ""
+            fb = "app" if g.category == "apps" else ("sys" if g.category == "system" else "bg")
+            return TableRow(
+                row_id=f"grp:{g.key}",
+                kind="group",
+                cells={
+                    "name": g.display_name,
+                    "status": status_lbl,
+                    "cpu": f"{g.cpu_pct:.1f}%",
+                    "memory": mem_txt,
+                    "disk": f"{disk_mb:.1f} MB/s",
+                    "network": f"{net_mbps:.1f} Mbps",
+                    "gpu": f"{g.gpu_pct:.1f}%",
+                },
+                heats={
+                    "cpu": min(1.0, g.cpu_pct / 45.0),
+                    "memory": min(1.0, g.mem_bytes / max(1, snap.memory.total_bytes * 0.25)),
+                    "disk": min(1.0, disk_mb / 40.0),
+                    "network": min(1.0, net_mbps / 25.0),
+                    "gpu": min(1.0, g.gpu_pct / 50.0),
+                },
+                icon_name=icon_nm,
+                icon_fallback=fb,
+                indent=0,
+                expandable=is_multi,
+                expanded=expanded,
+                count_suffix=f" ({len(g.children)})" if is_multi else "",
+                payload=g,
+            )
+
+        def make_child_row(p: backend.ProcessInfo) -> TableRow:
+            mem_txt = f"{p.mem_pct:.1f}%" if self.mem_as_percent else backend.format_mb(p.mem_bytes)
+            disk_mb = p.disk_bps / (1024.0 * 1024.0)
+            fb = "app" if p.category == "apps" else ("sys" if p.category == "system" else "bg")
+            return TableRow(
+                row_id=f"pid:{p.pid}",
+                kind="child",
+                cells={
+                    "name": f"{p.comm} (PID {p.pid})",
+                    "status": self._t("status.suspended") if p.is_suspended else "",
+                    "cpu": f"{p.cpu_pct:.1f}%",
+                    "memory": mem_txt,
+                    "disk": f"{disk_mb:.1f} MB/s",
+                    "network": "0.0 Mbps",
+                    "gpu": "0.0%",
+                },
+                heats={
+                    "cpu": min(1.0, p.cpu_pct / 45.0),
+                    "memory": min(1.0, p.mem_bytes / max(1, snap.memory.total_bytes * 0.25)),
+                    "disk": min(1.0, disk_mb / 40.0),
+                    "network": 0.0,
+                    "gpu": 0.0,
+                },
+                icon_name=p.icon_name if p.category == "apps" else "",
+                icon_fallback=fb,
+                indent=1,
+                expandable=False,
+                payload=p,
+            )
+
+        groups = snap.groups
+        if flt:
+            groups = [
+                g for g in groups
+                if flt in g.display_name.lower()
+                or any(flt in str(c.pid) or flt in c.comm.lower() or flt in c.cmdline.lower() for c in g.children)
             ]
 
-        key, asc = self.proc_sort
-        if key == "image":
-            procs.sort(key=lambda p: p.comm.lower(), reverse=not asc)
-        elif key == "user":
-            procs.sort(key=lambda p: (p.user.lower(), p.comm.lower()), reverse=not asc)
-        elif key == "cpu":
-            procs.sort(key=lambda p: (p.cpu_pct, p.mem_bytes), reverse=not asc)
-        elif key == "mem":
-            procs.sort(key=lambda p: (p.mem_bytes, p.cpu_pct), reverse=not asc)
+        rows: list[TableRow] = []
+        if self.group_by_type:
+            buckets = [
+                ("apps", self._t("group.apps")),
+                ("background", self._t("group.background")),
+                ("system", self._t("group.system")),
+            ]
+            for cat, label in buckets:
+                items = [g for g in groups if g.category == cat]
+                if not items:
+                    continue
+                items.sort(key=group_sort_val, reverse=(not sort_asc))
+                rows.append(TableRow(
+                    row_id=f"sec:{cat}",
+                    kind="section",
+                    cells={"name": f"{label} ({len(items)})"},
+                ))
+                for g in items:
+                    gr = make_group_row(g)
+                    rows.append(gr)
+                    if gr.expanded:
+                        for ch in g.children:
+                            rows.append(make_child_row(ch))
         else:
-            procs.sort(key=lambda p: (p.description or p.display_name).lower(), reverse=not asc)
+            all_g = sorted(groups, key=group_sort_val, reverse=(not sort_asc))
+            for g in all_g:
+                gr = make_group_row(g)
+                rows.append(gr)
+                if gr.expanded:
+                    for ch in g.children:
+                        rows.append(make_child_row(ch))
 
+        self.proc_table.set_rows(rows)
+        self._sync_footer_action()
+
+    def _load_users_async(self, force: bool = False) -> None:
+        if self._users_loading and not force:
+            return
+        self._users_loaded = True
+        self._users_loading = True
+        self._users_last_poll = time.monotonic()
+
+        def worker() -> None:
+            items = self.telemetry.list_user_sessions()
+            GLib.idle_add(self._on_users_loaded, items)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_users_loaded(self, items: list[backend.UserSessionItem]) -> bool:
+        self._users_loading = False
+        self._user_sessions = items
+        if self.active_tab == "users" and self._snapshot is not None:
+            self._render_users_table(self._snapshot)
+        return False
+
+    def _render_users_table(self, snap: backend.TelemetrySnapshot) -> None:
+        # Update 2-line Win10 global heatmap headers
+        col_map = {c.key: c for c in self.users_cols}
+        col_map["cpu"].header_metric = f"{round(snap.cpu.total_pct)}%"
+        col_map["cpu"].header_heat = snap.cpu.total_pct / 100.0
+        col_map["memory"].header_metric = f"{round(snap.memory.in_use_pct)}%"
+        col_map["memory"].header_heat = snap.memory.in_use_pct / 100.0
+        col_map["disk"].header_metric = f"{round(snap.total_disk_pct)}%"
+        col_map["disk"].header_heat = snap.total_disk_pct / 100.0
+        col_map["network"].header_metric = f"{round(snap.total_net_pct)}%"
+        col_map["network"].header_heat = snap.total_net_pct / 100.0
+
+        # Group live processes by UID (and username fallback)
+        procs_by_uid: dict[int, list[backend.ProcessInfo]] = {}
+        procs_by_user: dict[str, list[backend.ProcessInfo]] = {}
+        for p in snap.processes:
+            procs_by_uid.setdefault(p.uid, []).append(p)
+            procs_by_user.setdefault(p.user, []).append(p)
+
+        # Pick one primary session per UID so multi-session users do not double-count resources
+        primary_sid_for_uid: dict[int, str] = {}
+        status_rank = {"Active": 0, "Online": 1, "Disconnected": 2}
+        for u in sorted(self._user_sessions, key=lambda s: (status_rank.get(s.status, 3), s.session_id)):
+            if u.uid not in primary_sid_for_uid:
+                primary_sid_for_uid[u.uid] = u.session_id
+
+        entries: list[tuple[backend.UserSessionItem, list[backend.ProcessInfo], float, int, float, float, float]] = []
+        flt = self._filter_text
+        for u in self._user_sessions:
+            if primary_sid_for_uid.get(u.uid) == u.session_id:
+                u_procs = procs_by_uid.get(u.uid) or procs_by_user.get(u.user) or []
+            else:
+                u_procs = []
+
+            if flt:
+                user_hit = (
+                    flt in u.user.lower()
+                    or flt in u.session_id.lower()
+                    or flt in u.status.lower()
+                    or flt in u.session_type.lower()
+                    or flt in u.client_name.lower()
+                )
+                matched_procs = [
+                    p for p in u_procs
+                    if flt in p.comm.lower() or flt in p.display_name.lower() or flt in str(p.pid)
+                ]
+                if not user_hit and not matched_procs:
+                    continue
+                if not user_hit:
+                    u_procs = matched_procs
+
+            cpu_sum = sum(p.cpu_pct for p in u_procs)
+            mem_sum = sum(p.mem_bytes for p in u_procs)
+            mem_pct_sum = (mem_sum * 100.0 / snap.memory.total_bytes) if snap.memory.total_bytes > 0 else 0.0
+            disk_sum = sum(p.disk_bps for p in u_procs)
+            net_sum = sum(p.net_bps for p in u_procs)
+            entries.append((u, u_procs, cpu_sum, mem_sum, mem_pct_sum, disk_sum, net_sum))
+
+        sk, s_asc = self._users_sort
+
+        def sort_key_fn(item: tuple[backend.UserSessionItem, list[backend.ProcessInfo], float, int, float, float, float]) -> Any:
+            u, _ps, cpu_s, mem_s, _mp, disk_s, net_s = item
+            if sk == "user":
+                return u.user.lower()
+            if sk == "sid":
+                return (0, int(u.session_id)) if u.session_id.isdigit() else (1, u.session_id)
+            if sk == "status":
+                return status_rank.get(u.status, 3)
+            if sk == "session":
+                return u.session_type.lower()
+            if sk == "cpu":
+                return cpu_s
+            if sk == "memory":
+                return mem_s
+            if sk == "disk":
+                return disk_s
+            if sk == "network":
+                return net_s
+            return u.user.lower()
+
+        entries.sort(key=sort_key_fn, reverse=(not s_asc))
+
+        rows: list[TableRow] = []
+        for u, u_procs, cpu_s, mem_s, mem_pct_s, disk_s, net_s in entries:
+            sid_key = f"{u.user}:{u.session_id}"
+            expandable = len(u_procs) > 0
+            expanded = expandable and (sid_key in self._expanded_users)
+
+            st_key = (
+                "status.active"
+                if u.status == "Active"
+                else ("status.disconnected" if u.status == "Disconnected" else "status.online")
+            )
+            colors: dict[str, tuple[float, float, float, float]] = {}
+            if u.status == "Active":
+                colors["status"] = (0.08, 0.42, 0.16, 1.0)
+            elif u.status == "Disconnected":
+                colors["status"] = (0.48, 0.48, 0.48, 1.0)
+
+            mem_txt = f"{mem_pct_s:.1f}%" if self.mem_as_percent else backend.format_mb(mem_s)
+            disk_mb = disk_s / (1024.0 * 1024.0)
+            net_mbps = net_s / 1_000_000.0
+            display_user = (
+                f"{u.user} ({u.client_name})"
+                if u.client_name and u.client_name not in ("—", "localhost")
+                else u.user
+            )
+
+            rows.append(TableRow(
+                row_id=f"usr:{sid_key}",
+                kind="group",
+                cells={
+                    "user": display_user,
+                    "sid": u.session_id,
+                    "status": self._t(st_key),
+                    "session": u.session_type,
+                    "cpu": f"{cpu_s:.1f}%",
+                    "memory": mem_txt,
+                    "disk": f"{disk_mb:.1f} MB/s",
+                    "network": f"{net_mbps:.1f} Mbps",
+                },
+                heats={
+                    "cpu": min(1.0, cpu_s / 45.0),
+                    "memory": min(1.0, mem_s / max(1, snap.memory.total_bytes * 0.35)),
+                    "disk": min(1.0, disk_mb / 40.0),
+                    "network": min(1.0, net_mbps / 25.0),
+                },
+                cell_colors=colors,
+                icon_name="system-users",
+                icon_fallback="user",
+                indent=0,
+                expandable=expandable,
+                expanded=expanded,
+                count_suffix=f" ({len(u_procs)})" if expandable else "",
+                payload=u,
+            ))
+
+            if expanded:
+                child_list = sorted(u_procs, key=lambda p: (p.cpu_pct, p.mem_bytes), reverse=True)
+                for p in child_list:
+                    pmem_txt = f"{p.mem_pct:.1f}%" if self.mem_as_percent else backend.format_mb(p.mem_bytes)
+                    pdisk_mb = p.disk_bps / (1024.0 * 1024.0)
+                    pnet_mbps = p.net_bps / 1_000_000.0
+                    fb = "app" if p.category == "apps" else ("sys" if p.category == "system" else "bg")
+                    rows.append(TableRow(
+                        row_id=f"usrpid:{u.session_id}:{p.pid}",
+                        kind="child",
+                        cells={
+                            "user": p.display_name if p.display_name != p.comm else p.comm,
+                            "sid": str(p.pid),
+                            "status": self._t("status.suspended") if p.is_suspended else "",
+                            "session": p.comm,
+                            "cpu": f"{p.cpu_pct:.1f}%",
+                            "memory": pmem_txt,
+                            "disk": f"{pdisk_mb:.1f} MB/s",
+                            "network": f"{pnet_mbps:.1f} Mbps",
+                        },
+                        heats={
+                            "cpu": min(1.0, p.cpu_pct / 45.0),
+                            "memory": min(1.0, p.mem_bytes / max(1, snap.memory.total_bytes * 0.25)),
+                            "disk": min(1.0, pdisk_mb / 40.0),
+                            "network": min(1.0, pnet_mbps / 25.0),
+                        },
+                        icon_name=p.icon_name if p.category == "apps" else "",
+                        icon_fallback=fb,
+                        indent=1,
+                        expandable=False,
+                        payload=p,
+                    ))
+
+        self.users_table.set_rows(rows)
+        self._sync_footer_action()
+
+    def _render_details_table(self, snap: backend.TelemetrySnapshot) -> None:
+        flt = self._filter_text
+        procs = snap.processes
+        if flt:
+            procs = [
+                p for p in procs
+                if flt in p.comm.lower() or flt in str(p.pid) or flt in p.user.lower() or flt in p.cmdline.lower()
+            ]
+        sk, s_asc = self._details_sort
+
+        def key_fn(p: backend.ProcessInfo) -> Any:
+            if sk == "name":
+                return p.comm.lower()
+            if sk == "pid":
+                return p.pid
+            if sk == "status":
+                return p.state
+            if sk == "user":
+                return p.user.lower()
+            if sk == "cpu":
+                return p.cpu_pct
+            if sk == "memory":
+                return p.mem_bytes
+            if sk == "threads":
+                return p.threads
+            if sk == "nice":
+                return p.nice
+            return p.description.lower()
+
+        procs = sorted(procs, key=key_fn, reverse=(not s_asc))
         rows: list[TableRow] = []
         for p in procs:
-            kb = max(0, p.mem_bytes // 1024)
-            cpu_i = int(round(p.cpu_pct))
-            desc = p.description or (p.display_name if p.display_name != p.comm else p.cmdline[:70])
-            rows.append(
-                TableRow(
-                    row_id=f"pid:{p.pid}",
-                    kind="item",
-                    cells={
-                        "image": p.comm,
-                        "user": p.user,
-                        "cpu": f"{cpu_i:02d}",
-                        "mem": f"{kb:,} K",
-                        "desc": desc,
-                    },
-                    icon_name=p.icon_name,
-                    icon_fallback="app" if p.category == "apps" else ("sys" if p.category == "system" else "bg"),
-                    payload=p,
-                )
+            st_lbl = self._t("status.suspended") if p.state == "T" else (
+                self._t("status.zombie") if p.state == "Z" else self._t("status.running")
             )
-        self.proc_table.set_rows(rows)
-        self._sync_tab_buttons()
+            mem_k = f"{p.mem_bytes // 1024:,} K"
+            fb = "app" if p.category == "apps" else ("sys" if p.category == "system" else "bg")
+            rows.append(TableRow(
+                row_id=f"det:{p.pid}",
+                kind="item",
+                cells={
+                    "name": p.comm,
+                    "pid": str(p.pid),
+                    "status": st_lbl,
+                    "user": p.user,
+                    "cpu": f"{round(p.cpu_pct):02d}" if p.cpu_pct < 10 else f"{round(p.cpu_pct)}",
+                    "memory": mem_k,
+                    "threads": str(p.threads),
+                    "nice": _nice_to_label(p.nice, self.i18n),
+                    "description": p.description or p.cmdline,
+                },
+                icon_name=p.icon_name if p.category == "apps" else "",
+                icon_fallback=fb,
+                payload=p,
+            ))
+        self.details_table.set_rows(rows)
+        self._sync_footer_action()
+
+    def _reload_startup(self) -> None:
+        self._startup_loaded = True
+        self._startup_items = self.telemetry.list_startup_items()
+        # Show real systemd boot time in Win10's "Last BIOS time" slot
+        boot_txt = ""
+        try:
+            out = subprocess.check_output(["systemd-analyze", "time"], stderr=subprocess.DEVNULL, text=True, timeout=1.0)
+            if "=" in out:
+                boot_txt = out.split("=")[-1].strip().splitlines()[0]
+        except Exception:
+            pass
+        if boot_txt:
+            self.lbl_startup_bios.set_text(f"{self._t('startup.last_bios')} {boot_txt}")
+            self.lbl_startup_bios.set_visible(True)
+        else:
+            self.lbl_startup_bios.set_visible(False)
+        self._render_startup_table()
+
+    def _render_startup_table(self) -> None:
+        flt = self._filter_text
+        items = self._startup_items
+        if flt:
+            items = [it for it in items if flt in it.name.lower() or flt in it.publisher.lower() or flt in it.command.lower()]
+        sk, s_asc = self._startup_sort
+
+        def key_fn(it: backend.StartupItem) -> Any:
+            if sk == "name":
+                return it.name.lower()
+            if sk == "publisher":
+                return it.publisher.lower()
+            if sk == "status":
+                return 0 if it.enabled else 1
+            if sk == "impact":
+                order = {"high": 0, "medium": 1, "low": 2, "none": 3}
+                return order.get(it.impact, 4)
+            return it.command.lower()
+
+        items = sorted(items, key=key_fn, reverse=(not s_asc))
+        rows: list[TableRow] = []
+        for it in items:
+            imp_lbl = self._t(f"impact.{it.impact}")
+            colors: dict[str, tuple[float, float, float, float]] = {}
+            if it.impact == "high":
+                colors["impact"] = (0.68, 0.14, 0.14, 1.0)
+            elif it.impact == "medium":
+                colors["impact"] = (0.64, 0.36, 0.04, 1.0)
+            elif it.impact == "low":
+                colors["impact"] = (0.14, 0.45, 0.22, 1.0)
+            else:
+                colors["impact"] = (0.45, 0.45, 0.45, 1.0)
+            if not it.enabled:
+                colors["status"] = (0.45, 0.45, 0.45, 1.0)
+            rows.append(TableRow(
+                row_id=f"st:{it.filename}",
+                kind="item",
+                cells={
+                    "name": it.name,
+                    "publisher": it.publisher,
+                    "status": self._t("status.enabled") if it.enabled else self._t("status.disabled"),
+                    "impact": imp_lbl,
+                    "command": it.command,
+                },
+                cell_colors=colors,
+                icon_name=it.icon_name,
+                icon_fallback="app",
+                payload=it,
+            ))
+        self.startup_table.set_rows(rows)
+        self._sync_footer_action()
 
     def _load_services_async(self) -> None:
-        def _worker() -> None:
-            svcs = self.telemetry.list_services()
-            GLib.idle_add(self._on_services_loaded, svcs)
+        self._services_loaded = True
 
-        threading.Thread(target=_worker, daemon=True).start()
+        def worker() -> None:
+            items = self.telemetry.list_services()
+            GLib.idle_add(self._on_services_loaded, items)
 
-    def _on_services_loaded(self, svcs: list[backend.ServiceItem]) -> bool:
-        self.services_cache = svcs
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_services_loaded(self, items: list[backend.ServiceItem]) -> bool:
+        self._service_items = items
         if self.active_tab == "services":
-            self._render_services()
+            self._render_services_table()
         return False
 
-    def _render_services(self) -> None:
-        svcs = list(self.services_cache)
-        if self.filter_text:
-            q = self.filter_text
-            svcs = [s for s in svcs if q in s.name.lower() or q in s.description.lower() or q in s.status.lower()]
-        key, asc = self.svc_sort
-        if key == "pid":
-            svcs.sort(key=lambda s: s.pid, reverse=not asc)
-        elif key == "desc":
-            svcs.sort(key=lambda s: s.description.lower(), reverse=not asc)
-        elif key == "status":
-            svcs.sort(key=lambda s: s.status.lower(), reverse=not asc)
-        elif key == "group":
-            svcs.sort(key=lambda s: s.group.lower(), reverse=not asc)
-        else:
-            svcs.sort(key=lambda s: s.name.lower(), reverse=not asc)
+    def _render_services_table(self) -> None:
+        flt = self._filter_text
+        items = self._service_items
+        if flt:
+            items = [s for s in items if flt in s.name.lower() or flt in s.description.lower() or flt in str(s.pid)]
+        sk, s_asc = self._services_sort
 
+        def key_fn(s: backend.ServiceItem) -> Any:
+            if sk == "name":
+                return s.name.lower()
+            if sk == "pid":
+                return s.pid
+            if sk == "description":
+                return s.description.lower()
+            if sk == "status":
+                return s.status
+            if sk == "startup":
+                return s.startup_state
+            return s.group
+
+        items = sorted(items, key=key_fn, reverse=(not s_asc))
         rows: list[TableRow] = []
-        for s in svcs:
+        for s in items:
             st_key = f"status.{s.status}" if s.status in ("running", "stopped", "failed", "starting") else "status.stopped"
-            rows.append(
-                TableRow(
-                    row_id=f"svc:{s.unit}",
-                    kind="item",
-                    cells={
-                        "name": s.name,
-                        "pid": str(s.pid) if s.pid > 0 else "",
-                        "desc": s.description,
-                        "status": self._t(st_key),
-                        "group": s.group or s.startup_state,
-                    },
-                    icon_fallback="svc",
-                    payload=s,
-                )
-            )
-        self.svc_table.set_rows(rows)
+            colors: dict[str, tuple[float, float, float, float]] = {}
+            if s.status == "failed":
+                colors["status"] = (0.72, 0.12, 0.12, 1.0)
+            elif s.status == "running":
+                colors["status"] = (0.08, 0.42, 0.16, 1.0)
+            rows.append(TableRow(
+                row_id=f"svc:{s.unit}",
+                kind="item",
+                cells={
+                    "name": s.name,
+                    "pid": str(s.pid) if s.pid > 0 else "",
+                    "description": s.description,
+                    "status": self._t(st_key),
+                    "startup": s.startup_state,
+                    "group": s.group,
+                },
+                cell_colors=colors,
+                icon_name="",
+                icon_fallback="svc",
+                payload=s,
+            ))
+        self.services_table.set_rows(rows)
+        self._sync_footer_action()
+
+    # -----------------------------------------------------------------------
+    # Rendering: Performance Sidebar + Active Hardware Detail Pane
+    # -----------------------------------------------------------------------
+
+    def _sync_perf_sidebar_cards(self, snap: backend.TelemetrySnapshot) -> None:
+        desired: list[tuple[str, str]] = [("cpu", "cpu"), ("memory", "memory")]
+        for d in snap.disks:
+            desired.append((f"disk:{d.dev_name}", "disk"))
+        for n in snap.networks:
+            desired.append((f"net:{n.iface}", "network"))
+        for g in snap.gpus:
+            desired.append((f"gpu:{g.index}", "gpu"))
+
+        keys = [k for k, _ in desired]
+        if keys != self._perf_sidebar_keys:
+            child = self.perf_sidebar.get_first_child()
+            while child is not None:
+                nxt = child.get_next_sibling()
+                self.perf_sidebar.remove(child)
+                child = nxt
+            self._perf_cards.clear()
+            self._perf_sidebar_keys = keys
+
+            for key, theme in desired:
+                btn = Gtk.Button()
+                btn.add_css_class("flat")
+                btn.add_css_class("win10-perf-card")
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
+                spark = SparklineCanvas(theme)
+                row.append(spark)
+                tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+                tbox.set_valign(Gtk.Align.CENTER)
+                tbox.set_hexpand(True)
+                ltitle = Gtk.Label(label="")
+                ltitle.add_css_class("win10-card-title")
+                ltitle.set_halign(Gtk.Align.START)
+                ltitle.set_ellipsize(Pango.EllipsizeMode.END)
+                lsub1 = Gtk.Label(label="")
+                lsub1.add_css_class("win10-card-sub")
+                lsub1.set_halign(Gtk.Align.START)
+                lsub1.set_ellipsize(Pango.EllipsizeMode.END)
+                lsub2 = Gtk.Label(label="")
+                lsub2.add_css_class("win10-card-sub")
+                lsub2.set_halign(Gtk.Align.START)
+                lsub2.set_ellipsize(Pango.EllipsizeMode.END)
+                tbox.append(ltitle)
+                tbox.append(lsub1)
+                tbox.append(lsub2)
+                row.append(tbox)
+                btn.set_child(row)
+                btn.connect("clicked", lambda _b, k=key: self._select_perf_card(k))
+                self.perf_sidebar.append(btn)
+                self._perf_cards[key] = {
+                    "btn": btn,
+                    "spark": spark,
+                    "title": ltitle,
+                    "sub1": lsub1,
+                    "sub2": lsub2,
+                }
+
+            if self._selected_perf_key not in self._perf_cards:
+                self._selected_perf_key = "cpu"
+            self._select_perf_card(self._selected_perf_key, persist=False)
+
+    def _select_perf_card(self, key: str, persist: bool = True) -> None:
+        self._selected_perf_key = key
+        for k, info in self._perf_cards.items():
+            if k == key:
+                info["btn"].add_css_class("selected")
+            else:
+                info["btn"].remove_css_class("selected")
+
+        if key == "cpu":
+            self.perf_detail_stack.set_visible_child_name("cpu")
+        elif key == "memory":
+            self.perf_detail_stack.set_visible_child_name("memory")
+        elif key.startswith("disk:"):
+            self.perf_detail_stack.set_visible_child_name("disk")
+        elif key.startswith("net:"):
+            self.perf_detail_stack.set_visible_child_name("network")
+        elif key.startswith("gpu:"):
+            self.perf_detail_stack.set_visible_child_name("gpu")
+
+        if persist:
+            self._schedule_save_prefs()
+        if self._snapshot is not None:
+            self._render_performance(self._snapshot)
 
     def _render_performance(self, snap: backend.TelemetrySnapshot) -> None:
-        cpu = snap.cpu
-        mem = snap.memory
-        self.cpu_led.update_data(
-            cpu.total_pct,
-            f"{int(round(cpu.total_pct))}%",
-            kernel_pct=cpu.kernel_pct,
-            show_kernel=self.show_kernel_times,
-        )
-        kern_arg = self.cpu_kern_hist if self.show_kernel_times else None
-        self.cpu_scope_one.update_data(self.cpu_hist, secondary=kern_arg, max_val=100.0, scroll_phase=self._tick_count)
-        self.cpu_scope_per.update_data(
-            self.core_hists,
-            kernel_cores=self.core_kern_hists if self.show_kernel_times else None,
-            scroll_phase=self._tick_count,
-        )
+        self._sync_perf_sidebar_cards(snap)
 
-        mem_gb = mem.in_use_bytes / (1024.0 ** 3)
-        self.mem_led.update_data(mem.in_use_pct, f"{mem_gb:.2f} GB")
-        self.mem_scope.update_data(self.mem_hist, max_val=100.0, scroll_phase=self._tick_count)
+        # 1. Update Sidebar Cards
+        c = self._perf_cards.get("cpu")
+        if c:
+            c["title"].set_text(self._t("perf.cpu"))
+            c["sub1"].set_text(f"{round(snap.cpu.total_pct)}%  {snap.cpu.cur_speed_ghz:.2f} GHz")
+            c["sub2"].set_visible(False)
+            c["spark"].update_data(self.cpu_hist, 100.0)
 
-        mb = 1024 * 1024
-        self.v_phys["total"].set_text(f"{mem.total_bytes // mb:,}")
-        self.v_phys["cached"].set_text(f"{mem.cached_bytes // mb:,}")
-        self.v_phys["avail"].set_text(f"{mem.available_bytes // mb:,}")
-        self.v_phys["free"].set_text(f"{mem.free_bytes // mb:,}")
+        m = self._perf_cards.get("memory")
+        if m:
+            m["title"].set_text(self._t("perf.memory"))
+            m["sub1"].set_text(
+                f"{backend.format_gb(snap.memory.in_use_bytes)}/{backend.format_gb(snap.memory.total_bytes)} ({round(snap.memory.in_use_pct)}%)"
+            )
+            m["sub2"].set_visible(False)
+            tot_gb = max(0.5, snap.memory.total_bytes / (1024.0 ** 3))
+            m["spark"].update_data(self.mem_hist, tot_gb)
 
-        self.v_sys["handles"].set_text(f"{cpu.handles:,}")
-        self.v_sys["threads"].set_text(f"{cpu.threads:,}")
-        self.v_sys["procs"].set_text(f"{cpu.processes:,}")
-        self.v_sys["uptime"].set_text(backend.format_uptime(cpu.uptime_seconds))
-        self.v_sys["commit"].set_text(f"{mem.committed_bytes // mb:,} / {mem.commit_limit_bytes // mb:,}")
+        for d in snap.disks:
+            card = self._perf_cards.get(f"disk:{d.dev_name}")
+            if not card:
+                continue
+            card["title"].set_text(f"{self._t('perf.disk')} {d.index} ({d.mount_label})")
+            card["sub1"].set_text(d.disk_type)
+            card["sub2"].set_text(f"{round(d.active_pct)}%")
+            card["sub2"].set_visible(True)
+            adq = self.disk_hist.get(d.dev_name, (_zero_dq(),))[0]
+            card["spark"].update_data(adq, 100.0)
 
-        self.v_kern["paged"].set_text(f"{mem.paged_pool_bytes // mb:,}")
-        self.v_kern["nonpaged"].set_text(f"{(mem.non_paged_pool_bytes or mem.buffers_bytes) // mb:,}")
-
-        self.v_hw["cpu"].set_text(cpu.model_name[:28])
-        spd = f"{cpu.cur_speed_ghz:.2f} GHz" if cpu.cur_speed_ghz > 0 else "—"
-        self.v_hw["speed"].set_text(spd)
-        self.v_hw["cores"].set_text(f"{cpu.physical_cores} / {cpu.logical_processors}")
-        gpu_name = snap.gpus[0].name[:26] if snap.gpus else "—"
-        self.v_hw["gpu"].set_text(gpu_name)
-
-    def _render_networking(self, snap: backend.TelemetrySnapshot) -> None:
-        peak = max(max(self.net_total_hist), 100_000.0)
-        scale_max, scale_label = pick_network_scale(peak)
-        primary_if = snap.networks[0].adapter_name if snap.networks else self._t("net.no_adapter")
-        self.net_scope.update_data(
-            self.net_total_hist,
-            secondary=self.net_send_hist,
-            tertiary=self.net_recv_hist,
-            max_val=scale_max,
-            scroll_phase=self._tick_count,
-            label=f"{primary_if}   ({scale_label})",
-        )
-
-        rows: list[TableRow] = []
         for n in snap.networks:
-            speed_bps = max(1, n.speed_mbps) * 1_000_000.0 if n.speed_mbps > 0 else 1_000_000_000.0
-            util = min(100.0, ((n.recv_bps + n.send_bps) / speed_bps) * 100.0)
-            speed_str = f"{n.speed_mbps} Mbps" if n.speed_mbps > 0 else "1 Gbps"
-            rows.append(
-                TableRow(
-                    row_id=f"net:{n.iface}",
-                    kind="item",
-                    cells={
-                        "adapter": n.adapter_name or n.iface,
-                        "util": f"{util:.2f}% ({backend.format_net_bits(n.recv_bps + n.send_bps)})",
-                        "speed": speed_str,
-                        "state": self._t("status.connected" if n.link_up else "status.disconnected"),
-                    },
-                    icon_name="network-workgroup",
-                    icon_fallback="app",
-                    payload=n,
-                )
+            card = self._perf_cards.get(f"net:{n.iface}")
+            if not card:
+                continue
+            lbl_kind = self._t("perf.wifi") if n.kind == "Wi-Fi" else self._t("perf.ethernet")
+            card["title"].set_text(f"{lbl_kind} ({n.iface})")
+            card["sub1"].set_text(f"S: {backend.format_net_bits(n.send_bps)}")
+            card["sub2"].set_text(f"R: {backend.format_net_bits(n.recv_bps)}")
+            card["sub2"].set_visible(True)
+            rdq, sdq = self.net_hist.get(n.iface, (_zero_dq(), _zero_dq()))
+            peak = max(max(rdq, default=0.0), max(sdq, default=0.0), 100_000.0)
+            scale_lim, _ = pick_network_scale(peak)
+            card["spark"].update_data(rdq, scale_lim, secondary=sdq)
+
+        for g in snap.gpus:
+            card = self._perf_cards.get(f"gpu:{g.index}")
+            if not card:
+                continue
+            card["title"].set_text(f"{self._t('perf.gpu')} {g.index}")
+            card["sub1"].set_text(g.name)
+            temp_s = f" ({round(g.temp_c)} °C)" if g.temp_c is not None else ""
+            card["sub2"].set_text(f"{round(g.util_pct)}%{temp_s}")
+            card["sub2"].set_visible(True)
+            d3 = self.gpu_hist.get(g.index, (_zero_dq(),))[0]
+            card["spark"].update_data(d3, 100.0)
+
+        # 2. Update Active Right Detail Pane
+        sel = self._selected_perf_key
+        if sel == "cpu":
+            self._render_perf_cpu(snap)
+        elif sel == "memory":
+            self._render_perf_memory(snap)
+        elif sel.startswith("disk:"):
+            dev = sel.split(":", 1)[1]
+            d = next((x for x in snap.disks if x.dev_name == dev), None)
+            if d:
+                self._render_perf_disk(d)
+        elif sel.startswith("net:"):
+            iface = sel.split(":", 1)[1]
+            n = next((x for x in snap.networks if x.iface == iface), None)
+            if n:
+                self._render_perf_net(n)
+        elif sel.startswith("gpu:"):
+            idx = int(sel.split(":", 1)[1])
+            g = next((x for x in snap.gpus if x.index == idx), None)
+            if g:
+                self._render_perf_gpu(g)
+
+    def _render_perf_cpu(self, snap: backend.TelemetrySnapshot) -> None:
+        cpu = snap.cpu
+        self.cpu_hdr_title.set_text(self._t("perf.cpu"))
+        self.cpu_hdr_model.set_text(cpu.model_name)
+
+        if self.cpu_logical_view:
+            self.cpu_graph_stack.set_visible_child_name("logical")
+            self.cpu_cores_graph.update_data(
+                self.core_hist,
+                self.core_kern_hist,
+                self.cpu_show_kernel,
+                self._tick_count,
+                self._t("perf.util_axis"),
+                self._t("perf.60s"),
             )
-        self.net_table.set_rows(rows)
-
-    def _load_users_async(self) -> None:
-        def _worker() -> None:
-            users = self.telemetry.list_user_sessions()
-            GLib.idle_add(self._on_users_loaded, users)
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _on_users_loaded(self, users: list[backend.UserSessionItem]) -> bool:
-        self.users_cache = users
-        if self.active_tab == "users":
-            self._render_users()
-        return False
-
-    def _render_users(self) -> None:
-        rows: list[TableRow] = []
-        for u in self.users_cache:
-            st_key = "status.active" if u.status == "Active" else ("status.disconnected" if u.status == "Disconnected" else "status.online")
-            rows.append(
-                TableRow(
-                    row_id=f"usr:{u.session_id}",
-                    kind="item",
-                    cells={
-                        "user": u.user,
-                        "sid": u.session_id,
-                        "status": self._t(st_key),
-                        "client": u.client_name,
-                        "session": u.session_type,
-                    },
-                    icon_name="system-users",
-                    icon_fallback="app",
-                    payload=u,
-                )
+        else:
+            self.cpu_graph_stack.set_visible_child_name("overall")
+            self.cpu_overall_graph.update_data(
+                self.cpu_hist,
+                100.0,
+                scroll_tick=self._tick_count,
+                kernel=self.cpu_kern_hist,
+                show_kernel=self.cpu_show_kernel,
+                label_tl=self._t("perf.util_axis"),
+                label_tr="100%",
+                label_bl=self._t("perf.60s"),
+                label_br="0",
             )
-        self.users_table.set_rows(rows)
-        self._sync_tab_buttons()
+
+        self.cpu_stat_refs["perf.utilization"][1].set_text(f"{round(cpu.total_pct)}%")
+        self.cpu_stat_refs["perf.speed"][1].set_text(f"{cpu.cur_speed_ghz:.2f} GHz")
+        self.cpu_stat_refs["perf.processes"][1].set_text(str(cpu.processes))
+        self.cpu_stat_refs["perf.threads"][1].set_text(str(cpu.threads))
+        self.cpu_stat_refs["perf.handles"][1].set_text(f"{cpu.handles:,}")
+        self.cpu_stat_refs["perf.uptime"][1].set_text(backend.format_uptime(cpu.uptime_seconds))
+
+        self.cpu_spec_refs["perf.base_speed"][1].set_text(f"{cpu.base_speed_ghz:.2f} GHz" if cpu.base_speed_ghz else "—")
+        self.cpu_spec_refs["perf.sockets"][1].set_text(str(cpu.sockets))
+        self.cpu_spec_refs["perf.cores"][1].set_text(str(cpu.physical_cores))
+        self.cpu_spec_refs["perf.logical_procs"][1].set_text(str(cpu.logical_processors))
+        self.cpu_spec_refs["perf.virtualization"][1].set_text(
+            self._t("perf.enabled") if cpu.virtualization == "Enabled" else self._t("perf.disabled")
+        )
+        self.cpu_spec_refs["perf.l1_cache"][1].set_text(cpu.l1_cache)
+        self.cpu_spec_refs["perf.l2_cache"][1].set_text(cpu.l2_cache)
+        self.cpu_spec_refs["perf.l3_cache"][1].set_text(cpu.l3_cache)
+
+    def _render_perf_memory(self, snap: backend.TelemetrySnapshot) -> None:
+        m = snap.memory
+        tot_gb = max(0.5, m.total_bytes / (1024.0 ** 3))
+        self.mem_hdr_title.set_text(self._t("perf.memory"))
+        self.mem_hdr_model.set_text(f"{tot_gb:.1f} GB")
+
+        self.mem_graph.update_data(
+            self.mem_hist,
+            tot_gb,
+            scroll_tick=self._tick_count,
+            label_tl=self._t("perf.mem_axis"),
+            label_tr=f"{tot_gb:.1f} GB",
+            label_bl=self._t("perf.60s"),
+            label_br="0",
+        )
+        self.mem_comp_bar.update_data(
+            self._t("perf.mem_comp"),
+            m.total_bytes,
+            m.in_use_bytes,
+            m.dirty_bytes,
+            m.cached_bytes,
+            m.free_bytes,
+            (
+                self._t("perf.comp_in_use"),
+                self._t("perf.comp_modified"),
+                self._t("perf.comp_standby"),
+                self._t("perf.comp_free"),
+            ),
+        )
+
+        self.mem_stat_refs["perf.in_use"][1].set_text(backend.format_gb(m.in_use_bytes))
+        self.mem_stat_refs["perf.available"][1].set_text(backend.format_gb(m.available_bytes))
+        self.mem_stat_refs["perf.committed"][1].set_text(
+            f"{backend.format_gb(m.committed_bytes)}/{backend.format_gb(m.commit_limit_bytes)}"
+        )
+        self.mem_stat_refs["perf.cached"][1].set_text(backend.format_gb(m.cached_bytes))
+        self.mem_stat_refs["perf.paged_pool"][1].set_text(backend.format_bytes(m.paged_pool_bytes))
+        self.mem_stat_refs["perf.non_paged_pool"][1].set_text(backend.format_bytes(m.non_paged_pool_bytes))
+
+        self.mem_spec_refs["perf.mem_speed"][1].set_text(m.speed_mhz)
+        self.mem_spec_refs["perf.slots_used"][1].set_text(m.slots_used)
+        self.mem_spec_refs["perf.form_factor"][1].set_text(m.form_factor)
+        swap_s = f"{backend.format_gb(m.swap_used_bytes)} / {backend.format_gb(m.swap_total_bytes)}" if m.swap_total_bytes > 0 else "0 GB"
+        self.mem_spec_refs["perf.swap_used"][1].set_text(swap_s)
+
+    def _render_perf_disk(self, d: backend.DiskSnapshot) -> None:
+        self.disk_hdr_title.set_text(f"{self._t('perf.disk')} {d.index} ({d.mount_label})")
+        self.disk_hdr_model.set_text(d.model)
+
+        adq, rdq, wdq = self.disk_hist.get(d.dev_name, (_zero_dq(), _zero_dq(), _zero_dq()))
+        self.disk_active_graph.update_data(
+            adq,
+            100.0,
+            scroll_tick=self._tick_count,
+            label_tl=self._t("perf.active_axis"),
+            label_tr="100%",
+            label_bl=self._t("perf.60s"),
+            label_br="0",
+        )
+        peak_io = max(max(rdq, default=0.0), max(wdq, default=0.0), 100 * 1024.0)
+        lim, lim_lbl = pick_disk_scale(peak_io)
+        self.disk_xfer_graph.update_data(
+            rdq,
+            lim,
+            scroll_tick=self._tick_count,
+            secondary=wdq,
+            label_tl=self._t("perf.disk_xfer"),
+            label_tr=lim_lbl,
+            label_bl=self._t("perf.60s"),
+            label_br="0",
+        )
+
+        self.disk_stat_refs["perf.active_time"][1].set_text(f"{round(d.active_pct)}%")
+        self.disk_stat_refs["perf.avg_response"][1].set_text(f"{d.avg_response_ms:.1f} ms")
+        self.disk_stat_refs["perf.read_speed"][1].set_text(backend.format_bps_rate(d.read_bps))
+        self.disk_stat_refs["perf.write_speed"][1].set_text(backend.format_bps_rate(d.write_bps))
+
+        self.disk_spec_refs["perf.capacity"][1].set_text(backend.format_gb(d.capacity_bytes, 0))
+        self.disk_spec_refs["perf.formatted"][1].set_text(backend.format_gb(d.formatted_bytes, 0))
+        self.disk_spec_refs["perf.system_disk"][1].set_text(self._t("perf.yes") if d.is_system_disk else self._t("perf.no"))
+        self.disk_spec_refs["perf.page_file"][1].set_text(self._t("perf.yes") if d.has_pagefile else self._t("perf.no"))
+        self.disk_spec_refs["perf.disk_type"][1].set_text(d.disk_type)
+        self.disk_spec_refs["perf.mounts"][1].set_text(d.mount_label)
+
+    def _render_perf_net(self, n: backend.NetSnapshot) -> None:
+        lbl_kind = self._t("perf.wifi") if n.kind == "Wi-Fi" else self._t("perf.ethernet")
+        self.net_hdr_title.set_text(lbl_kind)
+        self.net_hdr_model.set_text(n.adapter_name)
+
+        rdq, sdq = self.net_hist.get(n.iface, (_zero_dq(), _zero_dq()))
+        peak = max(max(rdq, default=0.0), max(sdq, default=0.0), 100_000.0)
+        lim, lim_lbl = pick_network_scale(peak)
+        self.net_graph.update_data(
+            rdq,
+            lim,
+            scroll_tick=self._tick_count,
+            secondary=sdq,
+            label_tl=self._t("perf.throughput"),
+            label_tr=lim_lbl,
+            label_bl=self._t("perf.60s"),
+            label_br="0",
+        )
+
+        self.net_stat_refs["perf.send"][1].set_text(backend.format_net_bits(n.send_bps))
+        self.net_stat_refs["perf.receive"][1].set_text(backend.format_net_bits(n.recv_bps))
+
+        self.net_spec_refs["perf.adapter_name"][1].set_text(n.iface)
+        self.net_spec_refs["perf.conn_type"][1].set_text(lbl_kind)
+        self.net_spec_refs["perf.link_speed"][1].set_text(f"{n.speed_mbps} Mbps" if n.speed_mbps else "—")
+        self.net_spec_refs["perf.ipv4"][1].set_text(n.ipv4)
+        self.net_spec_refs["perf.ipv6"][1].set_text(n.ipv6)
+        self.net_spec_refs["perf.mac"][1].set_text(n.mac)
+
+    def _render_perf_gpu(self, g: backend.GpuSnapshot) -> None:
+        self.gpu_hdr_title.set_text(f"{self._t('perf.gpu')} {g.index}")
+        self.gpu_hdr_model.set_text(g.name)
+
+        d3, dc, dd, de, dv, ds = self.gpu_hist.get(
+            g.index,
+            (_zero_dq(), _zero_dq(), _zero_dq(), _zero_dq(), _zero_dq(), _zero_dq()),
+        )
+        self.gpu_g_3d.update_data(d3, 100.0, scroll_tick=self._tick_count, label_tl=self._t("perf.gpu_3d"), label_tr=f"{round(g.engine_3d_pct)}%")
+        self.gpu_g_copy.update_data(dc, 100.0, scroll_tick=self._tick_count, label_tl=self._t("perf.gpu_copy"), label_tr=f"{round(g.engine_copy_pct)}%")
+        self.gpu_g_dec.update_data(dd, 100.0, scroll_tick=self._tick_count, label_tl=self._t("perf.gpu_decode"), label_tr=f"{round(g.engine_decode_pct)}%")
+        self.gpu_g_enc.update_data(de, 100.0, scroll_tick=self._tick_count, label_tl=self._t("perf.gpu_encode"), label_tr=f"{round(g.engine_encode_pct)}%")
+
+        vram_tot_gb = max(0.5, g.vram_total_bytes / (1024.0 ** 3))
+        vram_max_lbl = backend.format_gb(g.vram_total_bytes) if g.vram_total_bytes > 0 else "—"
+        self.gpu_vram_graph.update_data(
+            dv,
+            vram_tot_gb,
+            scroll_tick=self._tick_count,
+            label_tl=self._t("perf.gpu_vram"),
+            label_tr=vram_max_lbl,
+        )
+
+        shared_tot_gb = max(0.5, g.shared_total_bytes / (1024.0 ** 3))
+        shared_max_lbl = backend.format_gb(g.shared_total_bytes) if g.shared_total_bytes > 0 else "—"
+        self.gpu_shared_graph.update_data(
+            ds,
+            shared_tot_gb,
+            scroll_tick=self._tick_count,
+            label_tl=self._t("perf.gpu_shared"),
+            label_tr=shared_max_lbl,
+        )
+
+        self.gpu_stat_refs["perf.utilization"][1].set_text(f"{round(g.util_pct)}%")
+        vram_s = f"{backend.format_gb(g.vram_used_bytes)}/{backend.format_gb(g.vram_total_bytes)}" if g.vram_total_bytes > 0 else "—"
+        self.gpu_stat_refs["perf.gpu_vram"][1].set_text(vram_s)
+        self.gpu_stat_refs["perf.gpu_shared"][1].set_text(
+            f"{backend.format_gb(g.shared_used_bytes)}/{backend.format_gb(g.shared_total_bytes)}"
+        )
+        self.gpu_stat_refs["perf.gpu_temp"][1].set_text(f"{round(g.temp_c)} °C" if g.temp_c is not None else "—")
+        self.gpu_spec_refs["perf.driver_ver"][1].set_text(g.driver_version)
+        self.gpu_spec_refs["perf.pci_bus"][1].set_text(g.pci_bus)
 
     # -----------------------------------------------------------------------
-    # Sort & Checkbox Callbacks
+    # Sorting & Tree Expand Callbacks
     # -----------------------------------------------------------------------
-
-    def _on_apps_sort(self, key: str, asc: bool) -> None:
-        self.apps_sort = (key, asc)
-        self._render_active_tab()
 
     def _on_proc_sort(self, key: str, asc: bool) -> None:
-        self.proc_sort = (key, asc)
-        self._render_active_tab()
+        self._proc_sort = (key, asc)
+        self._render_active_tables()
 
-    def _on_svc_sort(self, key: str, asc: bool) -> None:
-        self.svc_sort = (key, asc)
-        self._render_active_tab()
+    def _on_startup_sort(self, key: str, asc: bool) -> None:
+        self._startup_sort = (key, asc)
+        self._render_startup_table()
 
-    def _on_toggle_all_users(self, btn: Gtk.CheckButton) -> None:
-        self.show_all_users = btn.get_active()
-        self._render_active_tab()
+    def _on_users_sort(self, key: str, asc: bool) -> None:
+        self._users_sort = (key, asc)
+        self._render_active_tables()
+
+    def _on_details_sort(self, key: str, asc: bool) -> None:
+        self._details_sort = (key, asc)
+        self._render_active_tables()
+
+    def _on_services_sort(self, key: str, asc: bool) -> None:
+        self._services_sort = (key, asc)
+        self._render_services_table()
+
+    def _on_proc_toggle_expand(self, row: TableRow) -> None:
+        if isinstance(row.payload, backend.ProcessGroup):
+            k = row.payload.key
+            if k in self._expanded_groups:
+                self._expanded_groups.remove(k)
+            else:
+                self._expanded_groups.add(k)
+            self._render_active_tables()
+
+    def _on_users_toggle_expand(self, row: TableRow) -> None:
+        if isinstance(row.payload, backend.UserSessionItem):
+            k = f"{row.payload.user}:{row.payload.session_id}"
+            if k in self._expanded_users:
+                self._expanded_users.remove(k)
+            else:
+                self._expanded_users.add(k)
+            self._render_active_tables()
+
+    def _on_users_delete_key(self, row: TableRow) -> None:
+        if isinstance(row.payload, backend.ProcessInfo):
+            self._kill_pid(row.payload.pid, force=False)
 
     # -----------------------------------------------------------------------
-    # Popover Menus (File / Options / View / Shut Down / Help + Context Menus)
+    # Sharp Win10 Popover Menu Helper (Crash-free GTK4 unparent on close)
     # -----------------------------------------------------------------------
 
     def _on_menubar_hover(self, btn: Gtk.Button, handler: Callable[[Gtk.Button], None]) -> None:
         if self._active_popover is not None and self._active_menu_btn is not None and self._active_menu_btn is not btn:
             handler(btn)
 
-    def _close_popover(self) -> None:
-        pop = self._active_popover
-        self._active_popover = None
-        if self._active_menu_btn is not None:
-            self._active_menu_btn.remove_css_class("menu-open")
-            self._active_menu_btn = None
-        if pop is not None:
-            try:
-                pop.popdown()
-            except Exception:
-                pass
-            try:
-                if pop.get_parent() is not None:
-                    pop.unparent()
-            except Exception:
-                pass
-
     def _show_popover_menu(
         self,
         parent: Gtk.Widget,
-        items: list[dict[str, Any]],
-        rect: Gdk.Rectangle | None = None,
+        items: list[tuple[str, Callable[[], None] | None, bool]],
+        point: tuple[float, float] | None = None,
         menu_btn: Gtk.Button | None = None,
     ) -> None:
-        self._close_popover()
+        if self._active_popover is not None:
+            try:
+                self._active_popover.popdown()
+            except Exception:
+                pass
+            self._active_popover = None
+        if self._active_menu_btn is not None:
+            self._active_menu_btn.remove_css_class("open")
+            self._active_menu_btn = None
+
         pop = Gtk.Popover()
-        pop.add_css_class("w7tm-popover")
+        pop.add_css_class("win10-popover")
         pop.set_has_arrow(False)
         pop.set_autohide(True)
         pop.set_parent(parent)
-        if rect is not None:
+        if point is not None:
+            rect = Gdk.Rectangle()
+            rect.x = int(point[0])
+            rect.y = int(point[1])
+            rect.width = 1
+            rect.height = 1
             pop.set_pointing_to(rect)
+            pop.set_position(Gtk.PositionType.BOTTOM)
+            pop.set_halign(Gtk.Align.START)
+        else:
+            pop.set_position(Gtk.PositionType.BOTTOM)
+            pop.set_halign(Gtk.Align.START)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        for spec in items:
-            if spec.get("sep"):
+        for label, cb, enabled in items:
+            if label == "---":
                 sep = Gtk.Box()
-                sep.add_css_class("w7tm-pop-sep")
+                sep.add_css_class("win10-pop-sep")
                 box.append(sep)
                 continue
-            if spec.get("header"):
-                hl = Gtk.Label(label=spec["header"], xalign=0.0)
-                hl.add_css_class("w7tm-pop-section")
-                box.append(hl)
+            if label.startswith("##"):
+                hdr = Gtk.Label(label=label[2:])
+                hdr.add_css_class("win10-pop-header")
+                hdr.set_halign(Gtk.Align.START)
+                box.append(hdr)
                 continue
+
+            mark = ""
+            text = label
+            if text.startswith("✓ "):
+                mark = "✓"
+                text = text[2:]
+            elif text.startswith("● "):
+                mark = "●"
+                text = text[2:]
+            elif text.startswith("   "):
+                text = text[3:]
+
+            shortcut = ""
+            if "\t" in text:
+                text, shortcut = text.split("\t", 1)
+
             btn = Gtk.Button()
-            btn.add_css_class("w7tm-pop-item")
-            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            chk = Gtk.Label(label=("✓" if spec.get("checked") else ("●" if spec.get("radio") else "")), xalign=0.5)
-            chk.add_css_class("w7tm-pop-check")
-            inner.append(chk)
-            lbl = Gtk.Label(label=spec["label"], xalign=0.0)
+            btn.add_css_class("flat")
+            btn.add_css_class("win10-pop-item")
+            btn.set_sensitive(enabled and cb is not None)
+
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            gutter = Gtk.Label(label=mark)
+            gutter.add_css_class("win10-pop-gutter")
+            gutter.set_xalign(0.5)
+            row.append(gutter)
+
+            lbl = Gtk.Label(label=text)
+            lbl.set_halign(Gtk.Align.START)
             lbl.set_hexpand(True)
-            inner.append(lbl)
-            btn.set_child(inner)
-            if spec.get("disabled"):
-                btn.set_sensitive(False)
-            cb = spec.get("cb")
+            row.append(lbl)
+
+            if shortcut:
+                sc = Gtk.Label(label=shortcut)
+                sc.add_css_class("win10-pop-shortcut")
+                sc.set_halign(Gtk.Align.END)
+                row.append(sc)
+
+            btn.set_child(row)
             if cb is not None:
-                btn.connect("clicked", lambda _b, fn=cb: (self._close_popover(), fn()))
+                def _wrap(_b, fn=cb, p=pop) -> None:
+                    p.popdown()
+                    GLib.idle_add(lambda: (fn(), False)[1])
+                btn.connect("clicked", _wrap)
             box.append(btn)
 
         pop.set_child(box)
-        self._active_popover = pop
-        self._active_menu_btn = menu_btn
+
         if menu_btn is not None:
-            menu_btn.add_css_class("menu-open")
+            menu_btn.add_css_class("open")
+            self._active_menu_btn = menu_btn
 
-        def _on_closed(_p: Gtk.Popover) -> None:
-            if self._active_popover is pop:
+        def _cleanup(p: Gtk.Popover, mb: Gtk.Button | None = menu_btn) -> None:
+            if self._active_popover is p:
                 self._active_popover = None
-                if self._active_menu_btn is not None:
-                    self._active_menu_btn.remove_css_class("menu-open")
-                    self._active_menu_btn = None
-            GLib.idle_add(lambda: (pop.unparent() if pop.get_parent() is not None else None) or False)
+            if mb is not None and self._active_menu_btn is mb:
+                mb.remove_css_class("open")
+                self._active_menu_btn = None
+            GLib.idle_add(lambda: (p.unparent() if p.get_parent() is not None else None, False)[1])
 
-        pop.connect("closed", _on_closed)
+        pop.connect("closed", _cleanup)
+        self._active_popover = pop
         pop.popup()
 
-    def _open_file_menu(self, btn: Gtk.Button) -> None:
-        self._show_popover_menu(
-            btn,
-            [
-                {"label": self._t("menu.file.new_task"), "cb": self._show_run_task_dialog},
-                {"sep": True},
-                {"label": self._t("menu.file.exit"), "cb": self.close},
-            ],
-            menu_btn=btn,
-        )
+    # -----------------------------------------------------------------------
+    # Top Menu Bar Popovers (File / Options / View)
+    # -----------------------------------------------------------------------
 
-    def _open_options_menu(self, btn: Gtk.Button) -> None:
-        self._show_popover_menu(
-            btn,
-            [
-                {"label": self._t("menu.options.always_on_top"), "checked": self.always_on_top, "cb": self._toggle_aot},
-                {"label": self._t("menu.options.min_on_use"), "checked": self.minimize_on_use, "cb": self._toggle_min_on_use},
-                {"label": self._t("menu.options.hide_min"), "checked": self.hide_when_minimized, "cb": self._toggle_hide_min},
-            ],
-            menu_btn=btn,
-        )
+    def _open_file_menu(self, anchor: Gtk.Button) -> None:
+        self._show_popover_menu(anchor, [
+            (self._t("menu.file.run"), self._show_run_task_dialog, True),
+            ("---", None, False),
+            (f"{self._t('menu.file.exit')}\tAlt+F4", lambda: self.close(), True),
+        ], menu_btn=anchor)
 
-    def _open_view_menu(self, btn: Gtk.Button) -> None:
-        items: list[dict[str, Any]] = [
-            {"label": self._t("menu.view.refresh"), "cb": lambda: self._sample_and_render(force=True)},
-            {"label": self._t("menu.view.filter"), "cb": lambda: self._toggle_filter_bar(True)},
-            {"sep": True},
-            {"header": self._t("menu.view.speed")},
+    def _open_options_menu(self, anchor: Gtk.Button) -> None:
+        def chk(flag: bool, key: str) -> str:
+            return f"{'✓ ' if flag else '   '}{self._t(key)}"
+
+        def toggle_ontop() -> None:
+            self.always_on_top = not self.always_on_top
+            self._apply_always_on_top()
+            self._schedule_save_prefs()
+
+        def toggle_min_use() -> None:
+            self.minimize_on_use = not self.minimize_on_use
+            self._schedule_save_prefs()
+
+        def toggle_hide_min() -> None:
+            self.hide_when_minimized = not self.hide_when_minimized
+            self._schedule_save_prefs()
+
+        self._show_popover_menu(anchor, [
+            (chk(self.always_on_top, "menu.opt.ontop"), toggle_ontop, True),
+            (chk(self.minimize_on_use, "menu.opt.min_on_use"), toggle_min_use, True),
+            (chk(self.hide_when_minimized, "menu.opt.hide_min"), toggle_hide_min, True),
+        ], menu_btn=anchor)
+
+    def _open_view_menu(self, anchor: Gtk.Button) -> None:
+        def chk(flag: bool, key: str) -> str:
+            return f"{'✓ ' if flag else '   '}{self._t(key)}"
+
+        def rad(flag: bool, key: str) -> str:
+            return f"{'● ' if flag else '   '}{self._t(key)}"
+
+        def refresh_now() -> None:
+            self._sample_and_render(force=True)
+            if self.active_tab == "services":
+                self._load_services_async()
+            elif self.active_tab == "startup":
+                self._reload_startup()
+            elif self.active_tab == "users":
+                self._load_users_async(force=True)
+
+        def set_speed(sp: str) -> None:
+            self.update_speed = sp
+            self._restart_timer()
+            self._schedule_save_prefs()
+
+        def toggle_group() -> None:
+            self.group_by_type = not self.group_by_type
+            self._render_active_tables()
+            self._schedule_save_prefs()
+
+        def expand_all() -> None:
+            if self.active_tab == "users":
+                self._expanded_users = {f"{u.user}:{u.session_id}" for u in self._user_sessions}
+                self._render_active_tables()
+            elif self._snapshot:
+                self._expanded_groups = {g.key for g in self._snapshot.groups if len(g.children) > 1}
+                self._render_active_tables()
+
+        def collapse_all() -> None:
+            if self.active_tab == "users":
+                self._expanded_users.clear()
+                self._render_active_tables()
+            else:
+                self._expanded_groups.clear()
+                self._render_active_tables()
+
+        def set_mem_pct(flag: bool) -> None:
+            self.mem_as_percent = flag
+            self._render_active_tables()
+            self._schedule_save_prefs()
+
+        self._show_popover_menu(anchor, [
+            (f"{self._t('menu.view.refresh')}\tF5", refresh_now, True),
+            ("---", None, False),
+            (f"##{self._t('menu.view.speed')}", None, False),
+            (rad(self.update_speed == "high", "menu.view.speed_high"), lambda: set_speed("high"), True),
+            (rad(self.update_speed == "normal", "menu.view.speed_normal"), lambda: set_speed("normal"), True),
+            (rad(self.update_speed == "low", "menu.view.speed_low"), lambda: set_speed("low"), True),
+            (rad(self.update_speed == "paused", "menu.view.speed_paused"), lambda: set_speed("paused"), True),
+            ("---", None, False),
+            (chk(self.group_by_type, "menu.view.group_type"), toggle_group, True),
+            (self._t("menu.view.expand_all"), expand_all, True),
+            (self._t("menu.view.collapse_all"), collapse_all, True),
+            ("---", None, False),
+            (rad(not self.mem_as_percent, "menu.view.mem_values"), lambda: set_mem_pct(False), True),
+            (rad(self.mem_as_percent, "menu.view.mem_percents"), lambda: set_mem_pct(True), True),
+            ("---", None, False),
+            (f"{self._t('menu.view.filter')}\tCtrl+F", lambda: self._toggle_filter_bar(not self.filter_bar.get_visible()), True),
+            (self._t("menu.view.summary_view"), self._toggle_summary_view, True),
+        ], menu_btn=anchor)
+
+    # -----------------------------------------------------------------------
+    # Context Menus (Processes, Performance, Startup, Users, Details, Services)
+    # -----------------------------------------------------------------------
+
+    def _priority_menu_items(self, proc: backend.ProcessInfo) -> list[tuple[str, Callable[[], None] | None, bool]]:
+        def set_prio(val: int, pid: int = proc.pid) -> None:
+            threading.Thread(
+                target=lambda: self._run_bg_action(lambda: self.telemetry.set_process_nice(pid, val)),
+                daemon=True,
+            ).start()
+
+        return [
+            (f"##{self._t('ctx.set_priority')}", None, False),
+            (f"{'● ' if proc.nice <= -15 else '   '}{self._t('ctx.prio.realtime')}", lambda: set_prio(-20), True),
+            (f"{'● ' if -14 <= proc.nice <= -8 else '   '}{self._t('ctx.prio.high')}", lambda: set_prio(-10), True),
+            (f"{'● ' if -7 <= proc.nice <= -2 else '   '}{self._t('ctx.prio.above')}", lambda: set_prio(-5), True),
+            (f"{'● ' if -1 <= proc.nice <= 2 else '   '}{self._t('ctx.prio.normal')}", lambda: set_prio(0), True),
+            (f"{'● ' if 3 <= proc.nice <= 10 else '   '}{self._t('ctx.prio.below')}", lambda: set_prio(5), True),
+            (f"{'● ' if proc.nice > 10 else '   '}{self._t('ctx.prio.low')}", lambda: set_prio(15), True),
         ]
-        for sp in ("high", "normal", "low", "paused"):
-            items.append({
-                "label": self._t(f"menu.view.speed.{sp}"),
-                "radio": self.update_speed == sp,
-                "cb": lambda s=sp: self._set_speed(s),
-            })
-        items.extend([
-            {"sep": True},
-            {"header": self._t("menu.view.cpu_history")},
-            {"label": self._t("menu.view.cpu_one"), "radio": not self.cpu_per_core, "cb": lambda: self._set_cpu_mode(False)},
-            {"label": self._t("menu.view.cpu_per"), "radio": self.cpu_per_core, "cb": lambda: self._set_cpu_mode(True)},
-            {"sep": True},
-            {"label": self._t("menu.view.kernel_times"), "checked": self.show_kernel_times, "cb": self._toggle_kernel_times},
-        ])
-        self._show_popover_menu(btn, items, menu_btn=btn)
-
-    def _open_shutdown_menu(self, btn: Gtk.Button) -> None:
-        self._show_popover_menu(
-            btn,
-            [
-                {"label": self._t("menu.shutdown.standby"), "cb": lambda: self._run_power("suspend")},
-                {"label": self._t("menu.shutdown.hibernate"), "cb": lambda: self._run_power("hibernate")},
-                {"label": self._t("menu.shutdown.turnoff"), "cb": lambda: self._run_power("poweroff")},
-                {"label": self._t("menu.shutdown.restart"), "cb": lambda: self._run_power("reboot")},
-                {"sep": True},
-                {"label": self._t("menu.shutdown.logoff"), "cb": lambda: self._run_power("logoff")},
-                {"label": self._t("menu.shutdown.lock"), "cb": lambda: self._run_power("lock")},
-            ],
-            menu_btn=btn,
-        )
-
-    def _open_help_menu(self, btn: Gtk.Button) -> None:
-        self._show_popover_menu(
-            btn,
-            [{"label": self._t("menu.help.about"), "cb": self._show_about_dialog}],
-            menu_btn=btn,
-        )
-
-    def _toggle_aot(self) -> None:
-        self.always_on_top = not self.always_on_top
-
-    def _toggle_min_on_use(self) -> None:
-        self.minimize_on_use = not self.minimize_on_use
-
-    def _toggle_hide_min(self) -> None:
-        self.hide_when_minimized = not self.hide_when_minimized
-
-    def _set_speed(self, sp: str) -> None:
-        self.update_speed = sp
-        self._restart_timer()
-
-    def _set_cpu_mode(self, per_core: bool) -> None:
-        self.cpu_per_core = per_core
-        self.cpu_scope_stack.set_visible_child_name("per" if per_core else "one")
-        self._render_active_tab()
-
-    def _toggle_kernel_times(self) -> None:
-        self.show_kernel_times = not self.show_kernel_times
-        self._render_active_tab()
-
-    # Context menus
-    def _on_apps_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
-        rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
-        self._show_popover_menu(
-            widget,
-            [
-                {"label": self._t("ctx.goto_process"), "cb": self._goto_process_from_app},
-                {"sep": True},
-                {"label": self._t("ctx.end_task"), "cb": lambda: self._end_selected_app(row)},
-            ],
-            rect=rect,
-        )
 
     def _on_proc_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
-        proc: backend.ProcessInfo | None = row.payload if isinstance(row.payload, backend.ProcessInfo) else None
-        if proc is None:
-            return
-        rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
-        cur_nice = proc.nice
-        items: list[dict[str, Any]] = [
-            {"label": self._t("ctx.end_process"), "cb": lambda: self._confirm_kill_proc(proc, tree=False)},
-            {"label": self._t("ctx.end_tree"), "cb": lambda: self._confirm_kill_proc(proc, tree=True)},
-            {"sep": True},
-            {
-                "label": self._t("ctx.resume" if proc.is_suspended else "ctx.suspend"),
-                "cb": lambda: self._suspend_resume(proc),
-            },
-            {"sep": True},
-            {"header": self._t("ctx.priority")},
-            {"label": self._t("ctx.priority.realtime"), "radio": cur_nice <= -15, "cb": lambda: self._set_nice(proc.pid, -20)},
-            {"label": self._t("ctx.priority.high"), "radio": -15 < cur_nice <= -8, "cb": lambda: self._set_nice(proc.pid, -10)},
-            {"label": self._t("ctx.priority.above"), "radio": -8 < cur_nice <= -2, "cb": lambda: self._set_nice(proc.pid, -5)},
-            {"label": self._t("ctx.priority.normal"), "radio": -2 < cur_nice <= 2, "cb": lambda: self._set_nice(proc.pid, 0)},
-            {"label": self._t("ctx.priority.below"), "radio": 2 < cur_nice <= 10, "cb": lambda: self._set_nice(proc.pid, 5)},
-            {"label": self._t("ctx.priority.low"), "radio": cur_nice > 10, "cb": lambda: self._set_nice(proc.pid, 15)},
-            {"sep": True},
-            {"label": self._t("ctx.affinity"), "cb": lambda: self._show_affinity_dialog(proc)},
-            {"label": self._t("ctx.open_location"), "disabled": not proc.exe_path, "cb": lambda: self._open_location(proc.exe_path)},
-            {"label": self._t("ctx.properties"), "cb": lambda: self._show_properties_dialog(proc)},
-        ]
-        self._show_popover_menu(widget, items, rect=rect)
+        items: list[tuple[str, Callable[[], None] | None, bool]] = []
+        if isinstance(row.payload, backend.ProcessGroup):
+            grp = row.payload
+            lead = grp.children[0] if grp.children else None
+            if len(grp.children) > 1:
+                lbl = self._t("ctx.collapse") if row.expanded else self._t("ctx.expand")
+                items.append((lbl, lambda r=row: self._on_proc_toggle_expand(r), True))
+                items.append(("---", None, False))
+            items.append((self._t("ctx.end_task"), lambda g=grp: self._kill_group(g, force=False), True))
+            items.append((self._t("ctx.force_kill"), lambda g=grp: self._kill_group(g, force=True), True))
+            if lead:
+                items.append(("---", None, False))
+                items.append((self._t("ctx.goto_details"), lambda pid=lead.pid: self._goto_details_pid(pid), True))
+                items.append(("---", None, False))
+                items.extend(self._priority_menu_items(lead))
+                items.append(("---", None, False))
+                items.append((self._t("ctx.set_affinity"), lambda p=lead: self._show_affinity_dialog(p), True))
+                items.append((self._t("ctx.open_location"), lambda p=lead: self._open_location(p.exe_path), bool(lead.exe_path)))
+                items.append((self._t("ctx.properties"), lambda p=lead: self._show_properties_dialog(p), True))
+        elif isinstance(row.payload, backend.ProcessInfo):
+            p = row.payload
+            items = [
+                (self._t("ctx.end_task"), lambda proc=p: self._kill_pid(proc.pid, force=False), True),
+                (self._t("ctx.force_kill"), lambda proc=p: self._kill_pid(proc.pid, force=True), True),
+                (self._t("ctx.end_tree"), lambda proc=p: self._kill_tree(proc.pid), True),
+                ("---", None, False),
+                (self._t("ctx.resume") if p.is_suspended else self._t("ctx.suspend"),
+                 lambda proc=p: self._suspend_resume(proc.pid, not proc.is_suspended), True),
+                (self._t("ctx.goto_details"), lambda pid=p.pid: self._goto_details_pid(pid), True),
+                ("---", None, False),
+            ]
+            items.extend(self._priority_menu_items(p))
+            items.extend([
+                ("---", None, False),
+                (self._t("ctx.set_affinity"), lambda proc=p: self._show_affinity_dialog(proc), True),
+                (self._t("ctx.open_location"), lambda proc=p: self._open_location(proc.exe_path), bool(p.exe_path)),
+                (self._t("ctx.properties"), lambda proc=p: self._show_properties_dialog(proc), True),
+            ])
+        if items:
+            self._show_popover_menu(widget, items, point=(x, y))
 
-    def _on_svc_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
-        svc: backend.ServiceItem | None = row.payload if isinstance(row.payload, backend.ServiceItem) else None
-        if svc is None:
+    def _on_users_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
+        items: list[tuple[str, Callable[[], None] | None, bool]] = []
+        if isinstance(row.payload, backend.UserSessionItem):
+            u = row.payload
+            if row.expandable:
+                lbl = self._t("ctx.collapse") if row.expanded else self._t("ctx.expand")
+                items.append((lbl, lambda r=row: self._on_users_toggle_expand(r), True))
+                items.append(("---", None, False))
+            items.extend([
+                (self._t("ctx.user.disconnect"), lambda usr=u: self._run_user_session_action(usr, "disconnect"), True),
+                (self._t("ctx.user.logoff"), lambda usr=u: self._confirm_logoff_user(usr), True),
+                ("---", None, False),
+                (self._t("ctx.user.refresh"), lambda: self._load_users_async(force=True), True),
+            ])
+        elif isinstance(row.payload, backend.ProcessInfo):
+            p = row.payload
+            items = [
+                (self._t("ctx.end_task"), lambda proc=p: self._kill_pid(proc.pid, force=False), True),
+                (self._t("ctx.force_kill"), lambda proc=p: self._kill_pid(proc.pid, force=True), True),
+                ("---", None, False),
+                (self._t("ctx.goto_details"), lambda pid=p.pid: self._goto_details_pid(pid), True),
+                ("---", None, False),
+            ]
+            items.extend(self._priority_menu_items(p))
+            items.extend([
+                ("---", None, False),
+                (self._t("ctx.set_affinity"), lambda proc=p: self._show_affinity_dialog(proc), True),
+                (self._t("ctx.open_location"), lambda proc=p: self._open_location(proc.exe_path), bool(p.exe_path)),
+                (self._t("ctx.properties"), lambda proc=p: self._show_properties_dialog(proc), True),
+            ])
+        if items:
+            self._show_popover_menu(widget, items, point=(x, y))
+
+    def _on_details_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
+        if not isinstance(row.payload, backend.ProcessInfo):
             return
-        rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
-        self._show_popover_menu(
-            widget,
-            [
-                {"label": self._t("ctx.svc_start"), "disabled": svc.status == "running", "cb": lambda: self._run_svc(svc.unit, "start")},
-                {"label": self._t("ctx.svc_stop"), "disabled": svc.status != "running", "cb": lambda: self._run_svc(svc.unit, "stop")},
-                {"label": self._t("ctx.svc_restart"), "cb": lambda: self._run_svc(svc.unit, "restart")},
-                {"sep": True},
-                {"label": self._t("ctx.goto_process"), "disabled": svc.pid <= 0, "cb": lambda: self._goto_pid(svc.pid)},
-            ],
-            rect=rect,
+        p = row.payload
+
+        items: list[tuple[str, Callable[[], None] | None, bool]] = [
+            (self._t("ctx.end_task"), lambda: self._kill_pid(p.pid, force=False), True),
+            (self._t("ctx.force_kill"), lambda: self._kill_pid(p.pid, force=True), True),
+            (self._t("ctx.end_tree"), lambda: self._kill_tree(p.pid), True),
+            ("---", None, False),
+            (self._t("ctx.resume") if p.is_suspended else self._t("ctx.suspend"),
+             lambda: self._suspend_resume(p.pid, not p.is_suspended), True),
+            ("---", None, False),
+        ]
+        items.extend(self._priority_menu_items(p))
+        items.extend([
+            ("---", None, False),
+            (self._t("ctx.set_affinity"), lambda: self._show_affinity_dialog(p), True),
+            (self._t("ctx.open_location"), lambda: self._open_location(p.exe_path), bool(p.exe_path)),
+            (self._t("ctx.properties"), lambda: self._show_properties_dialog(p), True),
+        ])
+        self._show_popover_menu(widget, items, point=(x, y))
+
+    def _on_startup_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
+        if not isinstance(row.payload, backend.StartupItem):
+            return
+        it = row.payload
+        lbl = self._t("footer.disable") if it.enabled else self._t("footer.enable")
+        self._show_popover_menu(widget, [
+            (lbl, lambda: self._toggle_startup_item(it), True),
+            ("---", None, False),
+            (self._t("ctx.open_location"), lambda: self._open_location(it.source_path), True),
+        ], point=(x, y))
+
+    def _on_services_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
+        if not isinstance(row.payload, backend.ServiceItem):
+            return
+        svc = row.payload
+        running = svc.status == "running"
+        items: list[tuple[str, Callable[[], None] | None, bool]] = [
+            (self._t("ctx.svc.start"), lambda: self._run_service_action(svc, "start"), not running),
+            (self._t("ctx.svc.stop"), lambda: self._run_service_action(svc, "stop"), running),
+            (self._t("ctx.svc.restart"), lambda: self._run_service_action(svc, "restart"), True),
+            ("---", None, False),
+            (self._t("ctx.svc.goto_details"), lambda: self._goto_details_pid(svc.pid), svc.pid > 0),
+        ]
+        self._show_popover_menu(widget, items, point=(x, y))
+
+    def _open_perf_graph_context(self, widget: Gtk.Widget, x: float, y: float, is_cpu: bool = False) -> None:
+        items: list[tuple[str, Callable[[], None] | None, bool]] = []
+        if is_cpu:
+            def set_logical(val: bool) -> None:
+                self.cpu_logical_view = val
+                self._schedule_save_prefs()
+                if self._snapshot:
+                    self._render_perf_cpu(self._snapshot)
+
+            def toggle_kern() -> None:
+                self.cpu_show_kernel = not self.cpu_show_kernel
+                self._schedule_save_prefs()
+                if self._snapshot:
+                    self._render_perf_cpu(self._snapshot)
+
+            items.extend([
+                (f"{'● ' if not self.cpu_logical_view else '   '}{self._t('ctx.perf.overall')}", lambda: set_logical(False), True),
+                (f"{'● ' if self.cpu_logical_view else '   '}{self._t('ctx.perf.logical')}", lambda: set_logical(True), True),
+                ("---", None, False),
+                (f"{'✓ ' if self.cpu_show_kernel else '   '}{self._t('ctx.perf.kernel')}", toggle_kern, True),
+                ("---", None, False),
+            ])
+        items.append((f"{'✓ ' if self.summary_view else '   '}{self._t('ctx.perf.summary')}", self._toggle_summary_view, True))
+        items.append((self._t("ctx.perf.copy"), self._copy_perf_summary, True))
+        self._show_popover_menu(widget, items, point=(x, y))
+
+    # -----------------------------------------------------------------------
+    # Actions Execution (Non-blocking Threads + Crisp Feedback)
+    # -----------------------------------------------------------------------
+
+    def _run_bg_action(self, fn: Callable[[], tuple[bool, str]], on_done: Callable[[], None] | None = None) -> None:
+        ok, err = fn()
+
+        def _finish() -> bool:
+            if not ok and err:
+                self._show_error(err)
+            if on_done:
+                on_done()
+            self._sample_and_render(force=True)
+            return False
+
+        GLib.idle_add(_finish)
+
+    def _kill_from_row(self, row: TableRow, force: bool = False) -> None:
+        if isinstance(row.payload, backend.ProcessGroup):
+            self._kill_group(row.payload, force=force)
+        elif isinstance(row.payload, backend.ProcessInfo):
+            self._kill_pid(row.payload.pid, force=force)
+
+    def _kill_group(self, grp: backend.ProcessGroup, force: bool = False) -> None:
+        sig = signal.SIGKILL if force else signal.SIGTERM
+        pids = [c.pid for c in grp.children]
+
+        def work() -> tuple[bool, str]:
+            ok_all, last_err = True, ""
+            for pid in pids:
+                ok, err = self.telemetry.signal_process(pid, sig)
+                if not ok:
+                    ok_all, last_err = False, err
+            return ok_all, last_err
+
+        threading.Thread(target=lambda: self._run_bg_action(work), daemon=True).start()
+
+    def _kill_pid(self, pid: int, force: bool = False) -> None:
+        sig = signal.SIGKILL if force else signal.SIGTERM
+        threading.Thread(
+            target=lambda: self._run_bg_action(lambda: self.telemetry.signal_process(pid, sig)),
+            daemon=True,
+        ).start()
+
+    def _kill_tree(self, pid: int) -> None:
+        procs = list(self._snapshot.processes) if self._snapshot else []
+        threading.Thread(
+            target=lambda: self._run_bg_action(lambda: self.telemetry.end_process_tree(pid, procs)),
+            daemon=True,
+        ).start()
+
+    def _suspend_resume(self, pid: int, suspend: bool) -> None:
+        sig = signal.SIGSTOP if suspend else signal.SIGCONT
+        threading.Thread(
+            target=lambda: self._run_bg_action(lambda: self.telemetry.signal_process(pid, sig)),
+            daemon=True,
+        ).start()
+
+    def _toggle_startup_item(self, item: backend.StartupItem) -> None:
+        ok, err = self.telemetry.set_startup_enabled(item, not item.enabled)
+        if not ok and err:
+            self._show_error(err)
+        self._reload_startup()
+
+    def _run_user_session_action(self, user_item: backend.UserSessionItem, action: str) -> None:
+        sid = user_item.session_id
+        threading.Thread(
+            target=lambda: self._run_bg_action(
+                lambda: self.telemetry.session_action(sid, action),
+                on_done=lambda: self._load_users_async(force=True),
+            ),
+            daemon=True,
+        ).start()
+
+    def _confirm_logoff_user(self, user_item: backend.UserSessionItem) -> None:
+        show_aero7_confirm_dialog(
+            self,
+            title=self._t("dlg.logoff.title"),
+            heading=self._t("dlg.logoff.heading", user=user_item.user),
+            message=self._t("dlg.logoff.msg", sid=user_item.session_id, user=user_item.user),
+            on_confirm=lambda: self._run_user_session_action(user_item, "logoff"),
+            icon_name="dialog-warning",
+            title_icon="utilities-system-monitor",
+            confirm_label=self._t("dlg.yes"),
+            cancel_label=self._t("dlg.no"),
+            default_cancel=True,
         )
 
-    # -----------------------------------------------------------------------
-    # Actions Execution
-    # -----------------------------------------------------------------------
+    def _run_service_action(self, svc: backend.ServiceItem, action: str) -> None:
+        threading.Thread(
+            target=lambda: self._run_bg_action(
+                lambda: self.telemetry.control_service(svc.unit, action),
+                on_done=self._load_services_async,
+            ),
+            daemon=True,
+        ).start()
 
-    def _run_bg(self, fn: Callable[[], tuple[bool, str]], refresh_svc: bool = False, refresh_users: bool = False) -> None:
-        def _worker() -> None:
-            ok, err = fn()
-            def _done() -> bool:
-                if not ok and err:
-                    self._show_error(err)
-                self._sample_and_render(force=True)
-                if refresh_svc:
-                    self._load_services_async()
-                if refresh_users:
-                    self._load_users_async()
-                return False
-            GLib.idle_add(_done)
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _end_selected_app(self, row: TableRow | None) -> None:
-        if row is None or not isinstance(row.payload, backend.ProcessGroup):
-            return
-        grp = row.payload
-        def _kill() -> tuple[bool, str]:
-            last_err = ""
-            for p in grp.children:
-                ok, err = self.telemetry.signal_process(p.pid, signal.SIGTERM)
-                if not ok and err:
-                    last_err = err
-            return (last_err == ""), last_err
-        self._run_bg(_kill)
-
-    def _goto_process_from_app(self) -> None:
-        row = self.apps_table.get_selected_row()
-        if row is not None and isinstance(row.payload, backend.ProcessGroup):
-            self._goto_pid(row.payload.lead_pid)
-
-    def _goto_pid(self, pid: int) -> None:
+    def _goto_details_pid(self, pid: int) -> None:
         if pid <= 0:
             return
-        self.show_all_users = True
-        self.chk_all_users.set_active(True)
-        self._switch_tab("processes")
-        self.proc_table.select_row_id(f"pid:{pid}")
-        self._sync_tab_buttons()
+        if self.compact_mode:
+            self._apply_compact_mode(False)
+        self._toggle_filter_bar(False)
+        self._switch_tab("details")
+        if self._snapshot:
+            self._render_details_table(self._snapshot)
+        self.details_table.select_row_id(f"det:{pid}", scroll_into_view=True)
 
-    def _end_selected_proc(self, row: TableRow | None) -> None:
-        if row is None or not isinstance(row.payload, backend.ProcessInfo):
-            return
-        self._confirm_kill_proc(row.payload, tree=False)
-
-    def _confirm_kill_proc(self, proc: backend.ProcessInfo, tree: bool = False) -> None:
-        dlg = Aero7DialogWindow(
-            self,
-            title=self._t("dlg.confirm_end.title"),
-            icon_name="dialog-warning",
-            width=400,
-            modal=True,
-            resizable=False,
-            white_client=False,
-        )
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        body.add_css_class("w7tm-dialog-body")
-        ico = make_color_icon("dialog-warning", 32)
-        ico.set_valign(Gtk.Align.START)
-        body.append(ico)
-        lbl = Gtk.Label(label=self._t("dlg.confirm_end.body", name=proc.comm, pid=proc.pid), xalign=0.0)
-        lbl.set_wrap(True)
-        lbl.set_max_width_chars(44)
-        body.append(lbl)
-        dlg.client_box.append(body)
-
-        def _do_kill() -> None:
-            dlg.close()
-            if tree:
-                self._run_bg(lambda: self.telemetry.end_process_tree(proc.pid))
-            else:
-                self._run_bg(lambda: self.telemetry.signal_process(proc.pid, signal.SIGTERM))
-
-        dlg.add_footer_buttons(
-            [
-                (self._t("btn.end_process"), _do_kill, True),
-                (self._t("btn.cancel"), dlg.close, False),
-            ],
-            footer_class="w7tm-dialog-footer",
-            button_class="w7tm-btn",
-        )
-        dlg.present()
-
-    def _suspend_resume(self, proc: backend.ProcessInfo) -> None:
-        sig = signal.SIGCONT if proc.is_suspended else signal.SIGSTOP
-        self._run_bg(lambda: self.telemetry.signal_process(proc.pid, sig))
-
-    def _set_nice(self, pid: int, nice_val: int) -> None:
-        self._run_bg(lambda: self.telemetry.set_process_nice(pid, nice_val))
-
-    def _open_location(self, exe_path: str) -> None:
-        ok, err = self.telemetry.open_file_location(exe_path)
+    def _open_location(self, path: str) -> None:
+        ok, err = self.telemetry.open_file_location(path)
         if not ok and err:
             self._show_error(err)
+        elif self.minimize_on_use:
+            self.minimize()
 
-    def _run_svc(self, unit: str, action: str) -> None:
-        self._run_bg(lambda: self.telemetry.control_service(unit, action), refresh_svc=True)
-
-    def _user_session_action(self, action: str) -> None:
-        row = self.users_table.get_selected_row()
-        if row is None or not isinstance(row.payload, backend.UserSessionItem):
+    def _copy_perf_summary(self) -> None:
+        if not self._snapshot:
             return
-        sid = row.payload.session_id
-        self._run_bg(lambda: self.telemetry.session_action(sid, action), refresh_users=True)
-
-    def _run_power(self, action: str) -> None:
-        ok, err = self.telemetry.power_action(action)
-        if not ok and err:
-            self._show_error(err)
+        s = self._snapshot
+        lines = [
+            f"CPU: {s.cpu.model_name} | {s.cpu.total_pct:.1f}% @ {s.cpu.cur_speed_ghz:.2f} GHz",
+            f"Memory: {backend.format_gb(s.memory.in_use_bytes)} / {backend.format_gb(s.memory.total_bytes)} ({s.memory.in_use_pct:.1f}%)",
+        ]
+        for d in s.disks:
+            lines.append(
+                f"Disk {d.index} ({d.mount_label}): {d.active_pct:.0f}% | R: {backend.format_bps_rate(d.read_bps)} W: {backend.format_bps_rate(d.write_bps)}"
+            )
+        for n in s.networks:
+            lines.append(
+                f"Network {n.iface}: Send {backend.format_net_bits(n.send_bps)} / Recv {backend.format_net_bits(n.recv_bps)}"
+            )
+        for g in s.gpus:
+            lines.append(
+                f"GPU {g.index} ({g.name}): {g.util_pct:.0f}% | VRAM {backend.format_gb(g.vram_used_bytes)}/{backend.format_gb(g.vram_total_bytes)}"
+            )
+        display = Gdk.Display.get_default()
+        if display is not None:
+            display.get_clipboard().set("\n".join(lines))
 
     # -----------------------------------------------------------------------
-    # Authentic Windows 7 Dialogs (Create New Task, Affinity, Properties, About)
+    # Authentic Win10 Dialogs (Run New Task, Processor Affinity, Properties)
     # -----------------------------------------------------------------------
 
     def _show_run_task_dialog(self) -> None:
         dlg = Aero7DialogWindow(
             self,
             title=self._t("dlg.run.title"),
-            icon_name="system-run",
-            width=420,
+            icon_name="utilities-system-monitor",
+            width=444,
             modal=True,
             resizable=False,
-            white_client=False,
+            white_client=True,
         )
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        body.add_css_class("w7tm-dialog-body")
+        dlg.add_css_class("win10-dialog")
 
-        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        ico = make_color_icon("system-run", 32, fallback="utilities-terminal")
-        ico.set_valign(Gtk.Align.START)
-        top.append(ico)
-        desc = Gtk.Label(label=self._t("dlg.run.desc"), xalign=0.0)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.add_css_class("win10-dlg-body")
+        body.set_vexpand(True)
+        desc = Gtk.Label(label=self._t("dlg.run.desc"))
         desc.set_wrap(True)
-        desc.set_max_width_chars(44)
-        top.append(desc)
-        body.append(top)
+        desc.set_xalign(0.0)
+        body.append(desc)
 
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        row.append(Gtk.Label(label=self._t("dlg.run.open"), xalign=0.0))
+        lbl = Gtk.Label(label=self._t("dlg.run.open"))
         entry = Gtk.Entry()
-        entry.add_css_class("w7tm-filter-entry")
+        entry.add_css_class("win10-dlg-entry")
         entry.set_hexpand(True)
+        row.append(lbl)
         row.append(entry)
         body.append(row)
 
         chk_admin = Gtk.CheckButton(label=self._t("dlg.run.admin"))
-        chk_admin.add_css_class("w7tm-check")
         body.append(chk_admin)
         dlg.client_box.append(body)
 
-        def _submit(*_a) -> None:
+        def do_run(*_args: Any) -> None:
             cmd = entry.get_text().strip()
-            as_admin = chk_admin.get_active()
+            if not cmd:
+                return
+            ok, err = self.telemetry.run_new_task(cmd, as_admin=chk_admin.get_active())
             dlg.close()
-            if cmd:
-                ok, err = self.telemetry.run_new_task(cmd, as_admin=as_admin)
-                if not ok and err:
-                    self._show_error(err)
-                elif self.minimize_on_use:
-                    self.minimize()
+            if not ok and err:
+                self._show_error(err)
+            elif self.minimize_on_use:
+                self.minimize()
 
-        entry.connect("activate", _submit)
+        def do_browse() -> None:
+            fd = Gtk.FileDialog()
+
+            def _cb(dialog, res) -> None:
+                try:
+                    gf = dialog.open_finish(res)
+                    if gf and gf.get_path():
+                        entry.set_text(gf.get_path())
+                except Exception:
+                    pass
+
+            fd.open(dlg, None, _cb)
+
+        entry.connect("activate", do_run)
         dlg.add_footer_buttons(
-            [(self._t("btn.ok"), _submit, True), (self._t("btn.cancel"), dlg.close, False)],
-            footer_class="w7tm-dialog-footer",
-            button_class="w7tm-btn",
+            [
+                (self._t("dlg.ok"), do_run, True),
+                (self._t("dlg.cancel"), dlg.close, False),
+                (self._t("dlg.run.browse"), do_browse, False),
+            ],
+            footer_class="win10-dlg-footer",
+            button_class="win10-action-btn",
         )
         dlg.present()
         entry.grab_focus()
 
     def _show_affinity_dialog(self, proc: backend.ProcessInfo) -> None:
-        ncpu = os.cpu_count() or 1
-        current = self.telemetry.get_process_affinity(proc.pid) or set(range(ncpu))
+        n_cpus = max(1, self._snapshot.cpu.logical_processors if self._snapshot else (os.cpu_count() or 1))
+        cur_mask = self.telemetry.get_process_affinity(proc.pid)
+
         dlg = Aero7DialogWindow(
             self,
             title=self._t("dlg.affinity.title"),
             icon_name="utilities-system-monitor",
-            width=360,
+            width=364,
+            height=352,
             modal=True,
-            resizable=False,
-            white_client=False,
+            resizable=True,
+            white_client=True,
         )
+        dlg.add_css_class("win10-dialog")
+
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        body.add_css_class("w7tm-dialog-body")
-        desc = Gtk.Label(label=self._t("dlg.affinity.desc", name=proc.comm, pid=proc.pid), xalign=0.0)
-        desc.set_wrap(True)
-        body.append(desc)
+        body.add_css_class("win10-dlg-body")
+        body.set_vexpand(True)
+        lbl = Gtk.Label(label=self._t("dlg.affinity.desc", name=proc.comm, pid=proc.pid))
+        lbl.set_wrap(True)
+        lbl.set_xalign(0.0)
+        body.append(lbl)
+
+        sc = Gtk.ScrolledWindow()
+        sc.add_css_class("win10-affinity-scroll")
+        sc.set_vexpand(True)
+        sc.set_min_content_height(176)
+        cbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        sc.set_child(cbox)
+        body.append(sc)
 
         chk_all = Gtk.CheckButton(label=self._t("dlg.affinity.all"))
-        chk_all.add_css_class("w7tm-check")
-        chk_all.set_active(len(current) == ncpu)
-        body.append(chk_all)
+        chk_all.set_active(len(cur_mask) >= n_cpus)
+        cbox.append(chk_all)
 
-        grid = Gtk.Grid(column_spacing=12, row_spacing=4)
         cpu_checks: list[Gtk.CheckButton] = []
         syncing = [False]
 
-        def _on_all(b: Gtk.CheckButton) -> None:
+        def on_all_toggled(btn: Gtk.CheckButton) -> None:
             if syncing[0]:
                 return
             syncing[0] = True
-            st = b.get_active()
-            for c in cpu_checks:
-                c.set_active(st)
+            val = btn.get_active()
+            for cb in cpu_checks:
+                cb.set_active(val)
             syncing[0] = False
 
-        def _on_one(_b: Gtk.CheckButton) -> None:
+        def on_one_toggled(_btn: Gtk.CheckButton) -> None:
             if syncing[0]:
                 return
             syncing[0] = True
-            chk_all.set_active(all(c.get_active() for c in cpu_checks))
+            chk_all.set_active(all(cb.get_active() for cb in cpu_checks))
             syncing[0] = False
 
-        chk_all.connect("toggled", _on_all)
-        for i in range(ncpu):
+        chk_all.connect("toggled", on_all_toggled)
+        for i in range(n_cpus):
             cb = Gtk.CheckButton(label=f"CPU {i}")
-            cb.add_css_class("w7tm-check")
-            cb.set_active(i in current)
-            cb.connect("toggled", _on_one)
-            grid.attach(cb, i % 4, i // 4, 1, 1)
+            cb.set_active(i in cur_mask)
+            cb.connect("toggled", on_one_toggled)
             cpu_checks.append(cb)
-        body.append(grid)
+            cbox.append(cb)
         dlg.client_box.append(body)
 
-        def _apply() -> None:
+        def do_apply() -> None:
             chosen = {i for i, cb in enumerate(cpu_checks) if cb.get_active()}
             if not chosen:
+                self._show_error(self._t("dlg.affinity.select_one"))
                 return
             dlg.close()
-            self._run_bg(lambda: self.telemetry.set_process_affinity(proc.pid, chosen))
+            threading.Thread(
+                target=lambda: self._run_bg_action(lambda: self.telemetry.set_process_affinity(proc.pid, chosen)),
+                daemon=True,
+            ).start()
 
-        dlg.add_footer_buttons(
-            [(self._t("btn.ok"), _apply, True), (self._t("btn.cancel"), dlg.close, False)],
-            footer_class="w7tm-dialog-footer",
-            button_class="w7tm-btn",
+        btns = dlg.add_footer_buttons(
+            [
+                (self._t("dlg.ok"), do_apply, True),
+                (self._t("dlg.cancel"), dlg.close, False),
+            ],
+            footer_class="win10-dlg-footer",
+            button_class="win10-action-btn",
         )
         dlg.present()
+        btns[0].grab_focus()
 
     def _show_properties_dialog(self, proc: backend.ProcessInfo) -> None:
         dlg = Aero7DialogWindow(
             self,
-            title=self._t("dlg.props.title", name=proc.comm),
-            icon_name=proc.icon_name or "utilities-system-monitor",
-            width=450,
+            title=f"{proc.display_name} — {self._t('dlg.props.title')}",
+            icon_name="utilities-system-monitor",
+            width=476,
             modal=True,
             resizable=False,
-            white_client=False,
+            white_client=True,
         )
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        body.add_css_class("w7tm-dialog-body")
-        grid = Gtk.Grid(column_spacing=12, row_spacing=5)
+        dlg.add_css_class("win10-dialog")
+
+        body = Gtk.Grid()
+        body.add_css_class("win10-dlg-body")
+        body.set_row_spacing(6)
+        body.set_column_spacing(14)
+        body.set_vexpand(True)
+
+        try:
+            live_handles = len(os.listdir(f"/proc/{proc.pid}/fd"))
+        except OSError:
+            live_handles = proc.handles
         rows = [
-            (self._t("dlg.props.pid"), str(proc.pid)),
-            (self._t("dlg.props.ppid"), str(proc.ppid)),
-            (self._t("dlg.props.user"), proc.user),
-            (self._t("dlg.props.state"), proc.state),
-            (self._t("dlg.props.priority"), f"{_nice_to_label(proc.nice, self.i18n)} (nice {proc.nice})"),
-            (self._t("dlg.props.threads"), str(proc.threads)),
-            (self._t("dlg.props.handles"), str(proc.handles)),
-            (self._t("dlg.props.memory"), f"{proc.mem_bytes // 1024:,} K"),
-            (self._t("dlg.props.exe"), proc.exe_path or "—"),
-            (self._t("dlg.props.cmd"), proc.cmdline or "—"),
+            (self._t("col.name"), proc.display_name),
+            (self._t("col.pid"), f"{proc.pid} (PPID: {proc.ppid})"),
+            (self._t("col.user"), f"{proc.user} (UID: {proc.uid})"),
+            (self._t("col.memory"), backend.format_mb(proc.mem_bytes)),
+            (self._t("col.threads"), str(proc.threads)),
+            (self._t("col.handles"), str(live_handles)),
+            (self._t("col.nice"), f"{_nice_to_label(proc.nice, self.i18n)} (nice {proc.nice})"),
+            (self._t("dlg.props.executable"), proc.exe_path or "—"),
+            (self._t("dlg.props.cmdline"), proc.cmdline or "—"),
         ]
         for idx, (k, v) in enumerate(rows):
-            kl = Gtk.Label(label=k, xalign=0.0)
-            kl.add_css_class("w7tm-stat-key")
-            kl.set_valign(Gtk.Align.START)
-            vl = Gtk.Label(label=v, xalign=0.0)
-            vl.add_css_class("w7tm-stat-val")
-            vl.set_selectable(True)
-            vl.set_wrap(True)
-            vl.set_max_width_chars(42)
-            grid.attach(kl, 0, idx, 1, 1)
-            grid.attach(vl, 1, idx, 1, 1)
-        body.append(grid)
+            lk = Gtk.Label(label=f"{k}:")
+            lk.add_css_class("win10-spec-key")
+            lk.set_halign(Gtk.Align.START)
+            lk.set_valign(Gtk.Align.START)
+            lv = Gtk.Label(label=v)
+            lv.add_css_class("win10-spec-val")
+            lv.set_halign(Gtk.Align.START)
+            lv.set_wrap(True)
+            lv.set_selectable(True)
+            lv.set_max_width_chars(46)
+            body.attach(lk, 0, idx, 1, 1)
+            body.attach(lv, 1, idx, 1, 1)
         dlg.client_box.append(body)
-        dlg.add_footer_buttons(
-            [(self._t("btn.ok"), dlg.close, True)],
-            footer_class="w7tm-dialog-footer",
-            button_class="w7tm-btn",
+
+        btns = dlg.add_footer_buttons(
+            [(self._t("dlg.ok"), dlg.close, True)],
+            footer_class="win10-dlg-footer",
+            button_class="win10-action-btn",
         )
         dlg.present()
+        btns[0].grab_focus()
 
-    def _show_about_dialog(self) -> None:
-        dlg = Aero7DialogWindow(
-            self,
-            title=self._t("dlg.about.title"),
-            icon_name="utilities-system-monitor",
-            width=430,
-            modal=True,
-            resizable=False,
-            white_client=False,
-        )
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        body.add_css_class("w7tm-dialog-body")
-        ico = make_color_icon("utilities-system-monitor", 48)
-        ico.set_valign(Gtk.Align.START)
-        body.append(ico)
-        lbl = Gtk.Label(label=self._t("dlg.about.body"), xalign=0.0)
-        lbl.set_wrap(True)
-        lbl.set_max_width_chars(42)
-        body.append(lbl)
-        dlg.client_box.append(body)
-        dlg.add_footer_buttons(
-            [(self._t("btn.ok"), dlg.close, True)],
-            footer_class="w7tm-dialog-footer",
-            button_class="w7tm-btn",
-        )
-        dlg.present()
-
-    def _show_error(self, msg: str) -> None:
+    def _show_error(self, message: str) -> None:
         dlg = Aero7DialogWindow(
             self,
             title=self._t("dlg.error.title"),
-            icon_name="dialog-error",
-            width=380,
+            icon_name="dialog-warning",
+            width=404,
             modal=True,
             resizable=False,
-            white_client=False,
+            white_client=True,
         )
+        dlg.add_css_class("win10-dialog")
+
         body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        body.add_css_class("w7tm-dialog-body")
-        ico = make_color_icon("dialog-error", 32)
-        ico.set_valign(Gtk.Align.START)
-        body.append(ico)
-        lbl = Gtk.Label(label=msg, xalign=0.0)
+        body.add_css_class("win10-dlg-body")
+        body.set_vexpand(True)
+        img = make_color_icon("dialog-warning", 36, "aero7-app-icon")
+        img.set_valign(Gtk.Align.START)
+        body.append(img)
+        lbl = Gtk.Label(label=message)
         lbl.set_wrap(True)
-        lbl.set_max_width_chars(40)
+        lbl.set_xalign(0.0)
+        lbl.set_max_width_chars(42)
+        lbl.set_hexpand(True)
         body.append(lbl)
         dlg.client_box.append(body)
-        dlg.add_footer_buttons(
-            [(self._t("btn.ok"), dlg.close, True)],
-            footer_class="w7tm-dialog-footer",
-            button_class="w7tm-btn",
+
+        btns = dlg.add_footer_buttons(
+            [(self._t("dlg.ok"), dlg.close, True)],
+            footer_class="win10-dlg-footer",
+            button_class="win10-action-btn",
         )
         dlg.present()
+        btns[0].grab_focus()
 
     # -----------------------------------------------------------------------
-    # Live 5-Language Switching & Shutdown
+    # Live Language Switching & Clean Shutdown
     # -----------------------------------------------------------------------
 
     def _apply_language(self) -> None:
         self.set_title(self._t("app.title"))
-        self.title_lbl.set_text(self._t("app.title"))
-        for mid, btn in self.menu_btns.items():
-            btn.set_label(self._t(f"menu.{mid}"))
-        self.tab_strip.set_labels({tid: self._t(f"tab.{tid}") for tid in VALID_TABS})
+        self.title_label.set_text(self._t("app.title"))
+        self.btn_menu_file.set_label(self._t("menu.file"))
+        self.btn_menu_opt.set_label(self._t("menu.options"))
+        self.btn_menu_view.set_label(self._t("menu.view"))
+        self.tabstrip.set_labels({
+            "processes": self._t("tab.processes"),
+            "performance": self._t("tab.performance"),
+            "startup": self._t("tab.startup"),
+            "users": self._t("tab.users"),
+            "details": self._t("tab.details"),
+            "services": self._t("tab.services"),
+        })
         self.filter_entry.set_placeholder_text(self._t("filter.placeholder"))
+        self.lbl_details_toggle.set_text(self._t("footer.more" if self.compact_mode else "footer.fewer"))
 
-        self.apps_cols[0].title = self._t("col.task")
-        self.apps_cols[1].title = self._t("col.status")
-        self.btn_end_task.set_label(self._t("btn.end_task"))
-        self.btn_switch_to.set_label(self._t("btn.switch_to"))
-        self.btn_new_task.set_label(self._t("btn.new_task"))
+        # Update column headers across all 5 tables
+        for c, k in zip(self.proc_cols, ("col.name", "col.status", "col.cpu", "col.memory", "col.disk", "col.network", "col.gpu")):
+            c.title = self._t(k)
+        for c, k in zip(self.startup_cols, ("col.name", "col.publisher", "col.status", "col.impact", "col.command")):
+            c.title = self._t(k)
+        for c, k in zip(self.users_cols, ("col.user", "col.session_id", "col.status", "col.session", "col.cpu", "col.memory", "col.disk", "col.network")):
+            c.title = self._t(k)
+        for c, k in zip(self.details_cols, ("col.name", "col.pid", "col.status", "col.user", "col.cpu", "col.memory", "col.threads", "col.nice", "col.description")):
+            c.title = self._t(k)
+        for c, k in zip(self.services_cols, ("col.name", "col.pid", "col.description", "col.status", "col.startup_type", "col.group")):
+            c.title = self._t(k)
 
-        self.proc_cols[0].title = self._t("col.image_name")
-        self.proc_cols[1].title = self._t("col.user_name")
-        self.proc_cols[2].title = self._t("col.cpu")
-        self.proc_cols[3].title = self._t("col.memory")
-        self.proc_cols[4].title = self._t("col.description")
-        self.chk_all_users.set_label(self._t("btn.show_all_users"))
-        self.btn_end_proc.set_label(self._t("btn.end_process"))
+        # Update Performance stat/spec labels
+        for ref_dict in (
+            self.cpu_stat_refs, self.cpu_spec_refs,
+            self.mem_stat_refs, self.mem_spec_refs,
+            self.disk_stat_refs, self.disk_spec_refs,
+            self.net_stat_refs, self.net_spec_refs,
+            self.gpu_stat_refs, self.gpu_spec_refs,
+        ):
+            for key, (lk, _lv) in ref_dict.items():
+                lk.set_text(self._t(key))
 
-        self.svc_cols[0].title = self._t("col.svc_name")
-        self.svc_cols[1].title = self._t("col.pid")
-        self.svc_cols[2].title = self._t("col.description")
-        self.svc_cols[3].title = self._t("col.status")
-        self.svc_cols[4].title = self._t("col.svc_group")
-        self.btn_refresh_svc.set_label(self._t("btn.refresh_services"))
-
-        self.lbl_gb_cpu_m.set_text(self._t("perf.cpu_usage"))
-        self.lbl_gb_cpu_h.set_text(self._t("perf.cpu_history"))
-        self.lbl_gb_mem_m.set_text(self._t("perf.mem_usage"))
-        self.lbl_gb_mem_h.set_text(self._t("perf.mem_history"))
-        self.lbl_gb_phys.set_text(self._t("perf.phys_mem_mb"))
-        self.lbl_gb_sys.set_text(self._t("perf.system"))
-        self.lbl_gb_kern.set_text(self._t("perf.kernel_mem_mb"))
-        self.lbl_gb_hw.set_text(self._t("perf.hardware"))
-
-        for slot, k in (("total", "perf.total"), ("cached", "perf.cached"), ("avail", "perf.available"), ("free", "perf.free")):
-            self.k_phys[slot].set_text(self._t(k))
-        for slot, k in (("handles", "perf.handles"), ("threads", "perf.threads"), ("procs", "perf.processes"), ("uptime", "perf.uptime"), ("commit", "perf.commit")):
-            self.k_sys[slot].set_text(self._t(k))
-        for slot, k in (("paged", "perf.paged"), ("nonpaged", "perf.nonpaged")):
-            self.k_kern[slot].set_text(self._t(k))
-        for slot, k in (("cpu", "perf.cpu_model"), ("speed", "perf.cpu_speed"), ("cores", "perf.cpu_cores"), ("gpu", "perf.gpu")):
-            self.k_hw[slot].set_text(self._t(k))
-
-        self.net_legend_lbl.set_text(self._t("net.legend"))
-        self.net_cols[0].title = self._t("col.adapter_name")
-        self.net_cols[1].title = self._t("col.net_util")
-        self.net_cols[2].title = self._t("col.link_speed")
-        self.net_cols[3].title = self._t("col.state")
-
-        self.users_cols[0].title = self._t("col.user")
-        self.users_cols[1].title = self._t("col.session_id")
-        self.users_cols[2].title = self._t("col.status")
-        self.users_cols[3].title = self._t("col.client_name")
-        self.users_cols[4].title = self._t("col.session")
-        self.btn_user_disconnect.set_label(self._t("btn.disconnect"))
-        self.btn_user_logoff.set_label(self._t("btn.logoff"))
-
-        for tbl in (self.apps_table, self.proc_table, self.svc_table, self.net_table, self.users_table):
-            tbl.header_area.queue_draw()
-
-        if self.last_snap is not None:
-            self._update_statusbar(self.last_snap)
+        self._sync_footer_action()
         self._sync_paused_badge()
-        self._render_active_tab()
 
-    def _on_lang_changed(self, *_args) -> None:
-        self.i18n.refresh()
-        self.telemetry.set_language(self.i18n.lang)
+    def _on_lang_changed(self, *_args: Any) -> None:
+        lang = self.i18n.refresh()
+        self.telemetry.set_language(lang)
         self._apply_language()
+        self._render_active_tables()
+        if self._snapshot:
+            self._render_performance(self._snapshot)
 
-    def _on_close_request(self, *_args) -> bool:
-        self._close_popover()
+    def _on_close_request(self, *_args: Any) -> bool:
+        self._save_prefs_now()
         if self._timer_id:
             GLib.Source.remove(self._timer_id)
             self._timer_id = 0
@@ -1759,7 +3197,7 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
 
 # ---------------------------------------------------------------------------
-# Single-Instance GTK4 Application
+# Single-Instance GTK4 Application (matches Taskmgr.exe single-window UX)
 # ---------------------------------------------------------------------------
 
 class Aero7TaskManagerApp(Gtk.Application):
@@ -1798,21 +3236,32 @@ class Aero7TaskManagerApp(Gtk.Application):
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
         self._ensure_css()
         argv = command_line.get_arguments()[1:]
-        tab = "processes"
+        tab: str | None = None
+        compact: bool | None = None
         for arg in argv:
             if arg.startswith("--tab="):
                 cand = arg.split("=", 1)[1].strip().lower()
                 if cand in VALID_TABS:
                     tab = cand
+            elif arg == "--compact":
+                compact = True
+            elif arg == "--detailed":
+                compact = False
+
         if self._win is None:
-            self._win = Aero7TaskManagerWindow(self, initial_tab=tab)
+            self._win = Aero7TaskManagerWindow(self, initial_tab=tab, start_compact=compact)
             self._win.connect("destroy", self._on_win_destroy)
         else:
-            self._win._switch_tab(tab)
+            if compact is not None and compact != self._win.compact_mode:
+                self._win._apply_compact_mode(compact)
+            if tab in VALID_TABS:
+                if self._win.compact_mode and compact is None:
+                    self._win._apply_compact_mode(False)
+                self._win._switch_tab(tab)
         self._win.present()
         return 0
 
-    def _on_win_destroy(self, *_args) -> None:
+    def _on_win_destroy(self, *_args: Any) -> None:
         self._win = None
 
 

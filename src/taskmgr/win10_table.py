@@ -4,12 +4,13 @@ Aero7 Task Manager - 1:1 Windows 10 Virtualized Heatmap & Tree Table Engine
 
 Renders high-density Win10 Task Manager tables at 60fps with zero flicker using
 Cairo + PangoCairo inside a native GTK4 container with real Gtk.Scrollbar:
-  - Authentic Win10 2-line live heatmap column headers (Processes) & 1-line headers
-  - Smooth interactive column divider resizing (with live col-resize cursor)
+  - Authentic Win10 2-line live heatmap column headers (Processes & Users) & 1-line headers
+  - Smooth interactive column divider resizing (with live col-resize cursor + persist callback)
   - 4-tier Windows 10 amber/orange heatmap cell shading + cream base on metric columns
   - Exact Win10 translucent selection blue (#CCE8FF + #99D1FF border) & hover (#E5F3FF)
   - Royal-blue Win10 section group headers ("Apps (N)", "Background processes (N)")
-  - Collapsible process tree disclosure chevrons + cached 16x16 GTK theme icon surfaces
+  - Collapsible process/user tree disclosure chevrons + cached 16x16 GTK theme icon surfaces
+  - Pixel-exact Win10 SysTabControl32 sharp 1px top tab strip
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ class TableRow:
     heats: dict[str, float] = dataclasses.field(default_factory=dict)  # col_key -> 0..1
     cell_colors: dict[str, tuple[float, float, float, float]] = dataclasses.field(default_factory=dict)
     icon_name: str = ""
-    icon_fallback: str = "app"  # "app", "bg", "sys", "svc", "startup"
+    icon_fallback: str = "app"  # "app", "bg", "sys", "svc", "user"
     indent: int = 0
     expandable: bool = False
     expanded: bool = False
@@ -153,7 +154,7 @@ _ICON_CACHE = _IconSurfaceCache()
 def _heatmap_rgba(heat: float, is_header: bool = False) -> tuple[float, float, float, float]:
     """
     Authentic Windows 10 Task Manager 4-tier amber/orange heatmap palette.
-    Even at 0%, Win10 metric cells carry a subtle warm cream tint (#FFF8DF).
+    Even at 0%, Win10 metric cells carry a subtle warm cream tint (#FFFAE6).
     """
     h = max(0.0, min(1.0, heat))
     if is_header:
@@ -194,6 +195,18 @@ def _draw_fallback_icon(cr, kind: str, x: float, y: float) -> None:
         cr.set_line_width(1.0)
         cr.rectangle(x + 1.5, y + 2.5, 13.0, 11.0)
         cr.stroke()
+    elif kind == "user":
+        # Classic Win10 blue-slate user silhouette avatar
+        cx = x + 8.0
+        cr.set_source_rgb(0.15, 0.44, 0.70)
+        cr.arc(cx, y + 5.2, 2.9, 0, math.tau)
+        cr.fill()
+        cr.new_path()
+        cr.arc(cx, y + 14.4, 5.4, math.pi * 1.08, math.pi * 1.92)
+        cr.line_to(cx + 5.2, y + 14.5)
+        cr.line_to(cx - 5.2, y + 14.5)
+        cr.close_path()
+        cr.fill()
     elif kind == "svc":
         # Mini green/slate service cog
         cx, cy = x + 8.0, y + 8.0
@@ -238,6 +251,7 @@ class Win10Table(Gtk.Box):
         on_context_menu: Callable[[TableRow, Gtk.Widget, float, float], None] | None = None,
         on_activate: Callable[[TableRow], None] | None = None,
         on_delete_key: Callable[[TableRow], None] | None = None,
+        on_col_resize: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add_css_class("win10-table-root")
@@ -254,6 +268,7 @@ class Win10Table(Gtk.Box):
         self.on_context_menu = on_context_menu
         self.on_activate = on_activate
         self.on_delete_key = on_delete_key
+        self.on_col_resize = on_col_resize
 
         self.rows: list[TableRow] = []
         self._row_offsets: list[int] = []
@@ -365,6 +380,23 @@ class Win10Table(Gtk.Box):
         self.sort_asc = asc
         self.header_area.queue_draw()
 
+    def get_column_widths(self) -> dict[str, int]:
+        return {c.key: int(c.width) for c in self.columns}
+
+    def apply_column_widths(self, widths: dict[str, int]) -> None:
+        changed = False
+        for c in self.columns:
+            val = widths.get(c.key)
+            if isinstance(val, int):
+                clamped = max(c.min_width, min(1600, val))
+                if clamped != c.width:
+                    c.width = clamped
+                    changed = True
+        if changed:
+            self._sync_adjustments()
+            self.header_area.queue_draw()
+            self.body_area.queue_draw()
+
     def get_selected_row(self) -> TableRow | None:
         if self.selected_id is None:
             return None
@@ -423,7 +455,6 @@ class Win10Table(Gtk.Box):
         y = y_view + self.vadj.get_value()
         if y < 0 or y >= self._total_height or not self.rows:
             return -1
-        # Binary search in _row_offsets
         lo, hi = 0, len(self.rows) - 1
         while lo <= hi:
             mid = (lo + hi) // 2
@@ -504,7 +535,7 @@ class Win10Table(Gtk.Box):
     def _on_header_drag_update(self, _gesture, offset_x: float, _offset_y: float) -> None:
         if self._resize_col_idx >= 0:
             col = self.columns[self._resize_col_idx]
-            col.width = max(col.min_width, int(self._resize_orig_w + offset_x))
+            col.width = max(col.min_width, min(1600, int(self._resize_orig_w + offset_x)))
             self._sync_adjustments()
             self.header_area.queue_draw()
             self.body_area.queue_draw()
@@ -513,6 +544,8 @@ class Win10Table(Gtk.Box):
         if self._resize_col_idx >= 0:
             self._resize_col_idx = -1
             self.header_area.set_cursor(None)
+            if self.on_col_resize:
+                self.on_col_resize()
             return
         # Click without drag -> sort column
         if abs(offset_x) < 5.0:
@@ -656,7 +689,15 @@ class Win10Table(Gtk.Box):
     # Cairo Painting (1:1 Windows 10 Header + Virtualized Body)
     # -----------------------------------------------------------------------
 
-    def _make_layout(self, cr, text: str, size_pt: float, max_w: float, align: str = "left", weight: Pango.Weight = Pango.Weight.NORMAL) -> Pango.Layout:
+    def _make_layout(
+        self,
+        cr,
+        text: str,
+        size_pt: float,
+        max_w: float,
+        align: str = "left",
+        weight: Pango.Weight = Pango.Weight.NORMAL,
+    ) -> Pango.Layout:
         layout = PangoCairo.create_layout(cr)
         desc = Pango.FontDescription()
         desc.set_family("Segoe UI, Noto Sans, Sans")
@@ -713,13 +754,11 @@ class Win10Table(Gtk.Box):
             pad = 8.0
             avail = max(8.0, cw - pad * 2)
             if self.two_line_header and col.is_heatmap:
-                # Top big metric percentage (13.2pt)
                 lay_m = self._make_layout(cr, col.header_metric, 13.0, avail, align="right", weight=Pango.Weight.NORMAL)
                 cr.set_source_rgb(0.11, 0.11, 0.11)
                 cr.move_to(x0 + pad, 7.0)
                 PangoCairo.show_layout(cr, lay_m)
 
-                # Bottom muted title (8.4pt)
                 lay_t = self._make_layout(cr, col.title, 8.4, avail, align="right", weight=Pango.Weight.NORMAL)
                 cr.set_source_rgb(0.32, 0.34, 0.36)
                 cr.move_to(x0 + pad, h - 17.5)
@@ -766,7 +805,6 @@ class Win10Table(Gtk.Box):
         if not self.rows:
             return
 
-        # Determine first visible row index quickly
         start_idx = max(0, self._row_index_at_y(0.0))
         if start_idx < 0:
             start_idx = 0
@@ -903,7 +941,7 @@ class Win10Table(Gtk.Box):
                 cr.line_to(cx + 2.5, cy + 3.6)
             cr.stroke()
         if self.two_line_header:
-            cx += 15.0  # Reserve chevron gutter consistently in Processes tab
+            cx += 15.0  # Reserve chevron gutter consistently in Processes & Users tabs
 
         # 2. 16x16 crisp icon
         iy = math.floor(ry + (rh - 16.0) / 2.0)
@@ -916,7 +954,7 @@ class Win10Table(Gtk.Box):
                 _draw_fallback_icon(cr, row.icon_fallback, math.floor(cx), iy)
             cx += 21.0
 
-        # 3. Process / Service / App Name + optional " (N)" child count suffix
+        # 3. Process / Service / User / App Name + optional " (N)" child count suffix
         name_txt = row.cells.get(self.columns[0].key, "")
         full_txt = f"{name_txt}{row.count_suffix}" if row.count_suffix else name_txt
         avail = max(12.0, (x0 + cw) - cx - 6.0)
@@ -1020,21 +1058,30 @@ class Win10TabStrip(Gtk.DrawingArea):
         return lay
 
     def _on_draw(self, _area, cr, w: int, h: int) -> None:
-        # 1. Classic Windows 7 dialog face backdrop (#F0F0F0)
-        cr.set_source_rgb(0.941, 0.941, 0.941)
+        # 1. Pure white strip backdrop
+        cr.set_source_rgb(1.0, 1.0, 1.0)
         cr.rectangle(0, 0, w, h)
         cr.fill()
 
-        # Compute tab pixel geometry dynamically from text metrics
+        # Compute tab pixel geometry dynamically from text metrics (gently compacting on narrow widths)
         layouts: dict[str, tuple[Pango.Layout, int, int]] = {}
-        rects: list[tuple[str, float, float]] = []
-        cx = 8.0
-        pad_x = 10.0
+        pad_x = 12.0
+        min_tab_w = 50.0
         for tid, lbl in self.tabs:
             lay = self._make_tab_layout(cr, lbl)
             tw, th = lay.get_pixel_size()
-            tab_w = float(max(52, int(tw + pad_x * 2)))
             layouts[tid] = (lay, tw, th)
+
+        est_total = 6.0 + sum(max(min_tab_w, float(layouts[tid][1]) + pad_x * 2.0) - 1.0 for tid, _ in self.tabs)
+        if est_total > max(120.0, float(w) - 6.0):
+            pad_x = 6.0
+            min_tab_w = 38.0
+
+        rects: list[tuple[str, float, float]] = []
+        cx = 6.0
+        for tid, _lbl in self.tabs:
+            _lay, tw, _th = layouts[tid]
+            tab_w = float(max(int(min_tab_w), int(tw + pad_x * 2)))
             rects.append((tid, cx, cx + tab_w))
             cx += tab_w - 1.0  # Share crisp 1px border between adjacent tabs
         self._tab_rects = rects
@@ -1043,7 +1090,7 @@ class Win10TabStrip(Gtk.DrawingArea):
         inact_top = 4.5
         act_top = 2.5
 
-        # 2. Draw all inactive Win7 Aero glossy tabs first
+        # 2. Draw all inactive tabs first
         for tid, x0, x1 in rects:
             if tid == self.active_id:
                 continue
@@ -1052,26 +1099,19 @@ class Win10TabStrip(Gtk.DrawingArea):
             bx1 = math.floor(x1) - 0.5
             bw = max(2.0, bx1 - bx0)
 
-            grad = cairo.LinearGradient(0, inact_top, 0, base_y)
+            # Fill (#F0F0F0 normal, #D8EAF9 Win10 hover)
             if is_hot:
-                grad.add_color_stop_rgb(0.0, 0.925, 0.969, 0.996)   # #ECF7FE
-                grad.add_color_stop_rgb(0.48, 0.855, 0.941, 0.988)  # #DAF0FC
-                grad.add_color_stop_rgb(0.52, 0.745, 0.902, 0.988)  # #BEE6FC
-                grad.add_color_stop_rgb(1.0, 0.655, 0.851, 0.961)   # #A7D9F5
+                cr.set_source_rgb(0.847, 0.918, 0.976)  # #D8EAF9
             else:
-                grad.add_color_stop_rgb(0.0, 0.965, 0.965, 0.965)   # #F6F6F6
-                grad.add_color_stop_rgb(0.48, 0.922, 0.922, 0.922)  # #EBEBEB
-                grad.add_color_stop_rgb(0.52, 0.875, 0.875, 0.875)  # #DFDFDF
-                grad.add_color_stop_rgb(1.0, 0.843, 0.843, 0.843)   # #D7D7D7
-            cr.set_source(grad)
+                cr.set_source_rgb(0.941, 0.941, 0.941)  # #F0F0F0
             cr.rectangle(bx0, inact_top, bw, base_y - inact_top)
             cr.fill()
 
-            # Crisp 1px top/left/right Win7 SysTabControl32 border
+            # Crisp 1px top/left/right border
             if is_hot:
-                cr.set_source_rgb(0.235, 0.498, 0.694)  # #3C7FB1
+                cr.set_source_rgb(0.494, 0.706, 0.918)  # #7EB4EA
             else:
-                cr.set_source_rgb(0.537, 0.549, 0.584)  # #898C95
+                cr.set_source_rgb(0.851, 0.851, 0.851)  # #D9D9D9
             cr.set_line_width(1.0)
             cr.new_path()
             cr.move_to(bx0, base_y)
@@ -1081,30 +1121,32 @@ class Win10TabStrip(Gtk.DrawingArea):
             cr.stroke()
 
             lay, tw, th = layouts[tid]
-            cr.set_source_rgb(0.08, 0.08, 0.08)
+            cr.set_source_rgb(0.10, 0.10, 0.10)
             cr.move_to(bx0 + (bw - tw) / 2.0, inact_top + ((base_y - inact_top) - th) / 2.0)
             PangoCairo.show_layout(cr, lay)
 
-        # 3. Full-width 1px #898C95 top edge of the Win7 tab sheet container (inset 8px left/right)
-        cr.set_source_rgb(0.537, 0.549, 0.584)
+        # 3. Full-width 1px #D9D9D9 baseline separating tab strip from page content
+        cr.set_source_rgb(0.851, 0.851, 0.851)
         cr.set_line_width(1.0)
-        cr.move_to(8.0, base_y)
-        cr.line_to(max(8.0, float(w) - 8.0), base_y)
+        cr.move_to(0.0, base_y)
+        cr.line_to(float(w), base_y)
         cr.stroke()
 
-        # 4. Draw Active Tab LAST: elevated +2px taller, pure white erasing baseline cleanly into tab sheet!
+        # 4. Draw Active Tab LAST: elevated +2px taller, widened +/-1px, pure white erasing baseline!
         for tid, x0, x1 in rects:
             if tid != self.active_id:
                 continue
-            bx0 = max(8.5, math.floor(x0) - 0.5)
+            bx0 = max(0.5, math.floor(x0) - 0.5)
             bx1 = math.floor(x1) + 0.5
             bw = max(2.0, bx1 - bx0)
 
+            # Pure white body extending all the way to y = h (seamlessly covers baseline!)
             cr.set_source_rgb(1.0, 1.0, 1.0)
             cr.rectangle(bx0, act_top, bw, float(h) - act_top)
             cr.fill()
 
-            cr.set_source_rgb(0.537, 0.549, 0.584)
+            # Crisp 1px top, left, right #D9D9D9 borders (open bottom!)
+            cr.set_source_rgb(0.851, 0.851, 0.851)
             cr.set_line_width(1.0)
             cr.new_path()
             cr.move_to(bx0, float(h))
@@ -1118,4 +1160,3 @@ class Win10TabStrip(Gtk.DrawingArea):
             cr.move_to(bx0 + (bw - tw) / 2.0, act_top + ((base_y - act_top) - th) / 2.0)
             PangoCairo.show_layout(cr, lay)
             break
-

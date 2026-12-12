@@ -19,6 +19,7 @@ import dataclasses
 import os
 import re
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -1769,11 +1770,27 @@ class SystemTelemetry:
         if not exe_path:
             return False, "Executable path unavailable"
         target = Path(exe_path)
-        folder = target.parent if target.exists() else Path("/")
-        aero_explorer = Path.home() / ".local/bin/aero7-explorer"
+        if target.is_dir():
+            folder = target
+        elif target.exists() or target.parent.exists():
+            folder = target.parent
+        else:
+            folder = Path("/")
+
+        explorer_bin: str | None = None
+        for cand in (
+            str(Path.home() / ".local/bin/aero7-explorer"),
+            shutil.which("aero7-explorer") or "",
+            "/usr/local/bin/aero7-explorer",
+            "/usr/bin/aero7-explorer",
+        ):
+            if cand and Path(cand).is_file():
+                explorer_bin = cand
+                break
+
         try:
-            if aero_explorer.is_file():
-                subprocess.Popen([str(aero_explorer), folder.as_uri()], start_new_session=True)
+            if explorer_bin:
+                subprocess.Popen([explorer_bin, folder.as_uri()], start_new_session=True)
             else:
                 subprocess.Popen(["xdg-open", str(folder)], start_new_session=True)
             return True, ""
@@ -1866,13 +1883,27 @@ class SystemTelemetry:
         return items
 
     def session_action(self, session_id: str, action: str) -> tuple[bool, str]:
-        """Run lock-session (disconnect) or terminate-session (logoff) via loginctl."""
+        """Run lock-session (disconnect) or terminate-session (logoff) via loginctl (with pkexec fallback)."""
         cmd_verb = "lock-session" if action == "disconnect" else "terminate-session"
         try:
             res = subprocess.run(["loginctl", cmd_verb, session_id], capture_output=True, text=True, timeout=6.0)
             if res.returncode == 0:
                 return True, ""
-            return False, (res.stderr or res.stdout or f"loginctl {cmd_verb} failed").strip()
+            err = (res.stderr or res.stdout or f"loginctl {cmd_verb} failed").strip()
+            low = err.lower()
+            if hasattr(os, "geteuid") and os.geteuid() != 0 and any(
+                tok in low for tok in ("permission", "access denied", "interactive authentication", "not authorized")
+            ):
+                res2 = subprocess.run(
+                    ["pkexec", "loginctl", cmd_verb, session_id],
+                    capture_output=True,
+                    text=True,
+                    timeout=20.0,
+                )
+                if res2.returncode == 0:
+                    return True, ""
+                return False, (res2.stderr or res2.stdout or err).strip()
+            return False, err
         except Exception as exc:
             return False, str(exc)
 
