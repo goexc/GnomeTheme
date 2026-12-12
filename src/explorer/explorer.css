@@ -1101,3 +1101,350 @@ separator.aero7-menu-sep {
   font-size: 10pt;
   margin-top: 28px;
 }
+
+/* ==========================================================================
+   13. Windows 7 Async File Operation Progress Dialog & Animated Green Bar
+   ========================================================================== */
+
+@keyframes aero7-op-sheen {
+  0% { background-position: -140px 0, 0 0; }
+  100% { background-position: 460px 0, 0 0; }
+}
+
+.aero7-op-banner {
+  min-height: 54px;
+  padding: 10px 16px;
+  background-color: #167a72;
+  background-image:
+    linear-gradient(
+      115deg,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.06) 44%,
+      rgba(255, 255, 255, 0.0) 48%,
+      rgba(140, 255, 210, 0.16) 100%
+    ),
+    linear-gradient(
+      to right,
+      #0a5268 0%,
+      #147e74 42%,
+      #2ba87c 80%,
+      #52c694 100%
+    );
+  border-bottom: 1px solid #0d4b5a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+.aero7-op-banner.paused {
+  background-color: #9e7412;
+  background-image:
+    linear-gradient(
+      115deg,
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(255, 255, 255, 0.04) 48%,
+      rgba(255, 232, 150, 0.14) 100%
+    ),
+    linear-gradient(to right, #7a540c 0%, #b48418 56%, #d6aa30 100%);
+  border-bottom-color: #6b480a;
+}
+
+.aero7-op-banner.error {
+  background-color: #9e241c;
+  background-image:
+    linear-gradient(
+      115deg,
+      rgba(255, 255, 255, 0.20) 0%,
+      rgba(255, 255, 255, 0.04) 48%,
+      rgba(255, 176, 168, 0.14) 100%
+    ),
+    linear-gradient(to right, #781612 0%, #b02820 58%, #d44238 100%);
+  border-bottom-color: #66120e;
+}
+
+label.aero7-op-banner-title {
+  color: #ffffff;
+  font-size: 10.6pt;
+  font-weight: 600;
+  text-shadow: 0 1px 2px rgba(0, 24, 34, 0.62);
+}
+
+label.aero7-op-banner-sub {
+  color: rgba(238, 252, 248, 0.92);
+  font-size: 8.8pt;
+  text-shadow: 0 1px 1px rgba(0, 24, 34, 0.48);
+}
+
+.aero7-op-body {
+  padding: 14px 18px 14px 18px;
+  background-color: #ffffff;
+  color: #141b24;
+}
+
+label.aero7-op-current-item {
+  color: #101c2a;
+  font-size: 9.4pt;
+  font-weight: 500;
+}
+
+progressbar.aero7-op-progress {
+  margin: 4px 0 3px 0;
+}
+
+progressbar.aero7-op-progress > trough {
+  min-height: 17px;
+  border-radius: 2px;
+  border: 1px solid #a6b2be;
+  background-color: #e6eaee;
+  background-image: linear-gradient(to bottom, #dce1e6 0%, #f3f6f9 48%, #e4e8ec 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+progressbar.aero7-op-progress > trough > progress {
+  min-height: 15px;
+  border-radius: 1px;
+  background-color: #06b025;
+  background-image:
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.0) 0%,
+      rgba(255, 255, 255, 0.72) 48%,
+      rgba(255, 255, 255, 0.0) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      #c6f9ce 0%,
+      #52e66a 46%,
+      #06b025 50%,
+      #2cd24b 100%
+    );
+  background-size: 130px 100%, 100% 100%;
+  background-repeat: no-repeat, no-repeat;
+  animation: aero7-op-sheen 1.9s linear infinite;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+window:backdrop progressbar.aero7-op-progress > trough > progress {
+  animation: none;
+  background-image: linear-gradient(
+    to bottom,
+    #c6f9ce 0%,
+    #52e66a 46%,
+    #06b025 50%,
+    #2cd24b 100%
+  );
+  background-size: 100% 100%;
+}
+
+progressbar.aero7-op-progress.paused > trough > progress {
+  animation: none;
+  background-color: #d4a010;
+  background-image: linear-gradient(
+    to bottom,
+    #fff0a8 0%,
+    #f2cb44 46%,
+    #cf980c 50%,
+    #e6b828 100%
+  );
+  background-size: 100% 100%;
+}
+
+progressbar.aero7-op-progress.error > trough > progress {
+  animation: none;
+  background-color: #cc2218;
+  background-image: linear-gradient(
+    to bottom,
+    #ffaba4 0%,
+    #e6463c 46%,
+    #c41c12 50%,
+    #e24a40 100%
+  );
+  background-size: 100% 100%;
+}
+
+label.aero7-op-telem {
+  color: #3e5268;
+  font-size: 8.9pt;
+}
+
+label.aero7-op-telem-bold {
+  color: #162638;
+  font-size: 8.9pt;
+  font-weight: 500;
+}
+
+.aero7-op-details-box {
+  padding-top: 6px;
+}
+
+.aero7-op-speed-graph {
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+
+.aero7-op-error-box {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 2px;
+  border: 1px solid #d99a96;
+  background-color: #fff6f5;
+}
+
+label.aero7-op-error-title {
+  color: #9e1c14;
+  font-size: 9.2pt;
+  font-weight: 600;
+}
+
+button.aero7-details-toggle-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #183454;
+  font-size: 8.9pt;
+}
+
+button.aero7-details-toggle-btn:hover {
+  border-color: #8ab4de;
+  background-image: linear-gradient(to bottom, #f4faff 0%, #d8eefc 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+label.aero7-details-chev {
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 999px;
+  border: 1px solid #7e9ebc;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #dcebfb 100%);
+  color: #12487e;
+  font-size: 8pt;
+  font-weight: 700;
+}
+
+/* ==========================================================================
+   14. Windows 7 File Conflict Command-Link Dialog
+   ========================================================================== */
+
+.aero7-conflict-compare {
+  margin: 2px 0;
+}
+
+.aero7-conflict-card {
+  padding: 8px 10px;
+  border-radius: 3px;
+  border: 1px solid #d4dfec;
+  background-color: #f7fafd;
+}
+
+label.aero7-conflict-role {
+  color: #1c4474;
+  font-size: 8.8pt;
+  font-weight: 600;
+}
+
+button.aero7-cmdlink-btn {
+  padding: 8px 12px;
+  border-radius: 3px;
+  border: 1px solid #d4deea;
+  background-color: #fbfdff;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #f4f8fc 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  transition: all 100ms ease;
+}
+
+button.aero7-cmdlink-btn:hover {
+  border-color: #7eb4e6;
+  background-image: linear-gradient(
+    to bottom,
+    #f6fbff 0%,
+    #e2f2ff 48%,
+    #cde7fd 52%,
+    #e4f3ff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 4px rgba(84, 184, 255, 0.35);
+}
+
+button.aero7-cmdlink-btn:active {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #d6ecfe 0%, #b8ddfa 100%);
+}
+
+image.aero7-cmdlink-arrow {
+  color: #167a32;
+}
+
+label.aero7-cmdlink-title {
+  color: #003399;
+  font-size: 9.8pt;
+  font-weight: 600;
+}
+
+label.aero7-cmdlink-desc {
+  color: #46586b;
+  font-size: 8.6pt;
+}
+
+/* ==========================================================================
+   15. Windows 7 Dual-Tab File & Folder Properties Dialog
+   ========================================================================== */
+
+.aero7-props-wrap {
+  padding: 8px 10px 6px 10px;
+  background-color: #f0f0f0;
+}
+
+notebook.aero7-props-notebook > header {
+  background-color: #f0f0f0;
+  border-bottom: 1px solid #8ea2b8;
+  padding: 0 2px 0 2px;
+}
+
+notebook.aero7-props-notebook > stack {
+  background-color: #ffffff;
+  border: 1px solid #8ea2b8;
+  border-top: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.aero7-props-page {
+  padding: 14px 16px;
+  background-color: #ffffff;
+  color: #141b24;
+}
+
+label.aero7-perm-badge {
+  font-family: monospace;
+  font-size: 8.8pt;
+  color: #20446a;
+}
+
+.aero7-perm-matrix {
+  padding: 10px 12px;
+  border-radius: 2px;
+  border: 1px solid #c6d4e4;
+  background-color: #f8fbfe;
+}
+
+label.aero7-perm-col-hdr {
+  color: #2e4a6a;
+  font-size: 8.8pt;
+  font-weight: 600;
+  padding-bottom: 2px;
+}
+
+.aero7-perm-matrix checkbutton > check {
+  margin-right: 0;
+}
+
+label.aero7-perm-note {
+  color: #6b5230;
+  font-size: 8.5pt;
+  padding: 6px 8px;
+  border-radius: 2px;
+  border: 1px solid #e2cf9e;
+  background-color: #fffbf0;
+}

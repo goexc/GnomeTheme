@@ -32,8 +32,16 @@ gi.require_version("GdkPixbuf", "2.0")
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
+import archive_helper as arch  # noqa: E402
 import fs_backend as fs  # noqa: E402
 from i18n import I18n, load_aero7_gsettings  # noqa: E402
+from progress_dialog import (  # noqa: E402
+    Aero7ProgressDialog,
+    OperationResult,
+    copy_move_worker,
+    delete_worker,
+)
+from properties_dialog import Aero7PropertiesDialog  # noqa: E402
 
 try:
     from aero7_nav_bar import Win7NavBar  # noqa: E402
@@ -151,6 +159,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self._file_monitor: Gio.FileMonitor | None = None
         self._reload_timer_id: int = 0
         self._active_popover: Gtk.Popover | None = None
+        self._active_op_dialogs: list[Aero7ProgressDialog] = []
 
         # Tree group expanded state
         self.group_expanded = {
@@ -1955,6 +1964,38 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                 if len(self.selected_entries) == 1:
                     self._add_menu_item(box, t("cmd.rename"), self._prompt_rename, pop, icon_name="aero7-cmd-rename", shortcut="F2")
                 self._add_menu_item(box, t("cmd.delete"), lambda: self._delete_selected(False), pop, icon_name="aero7-cmd-delete-x", shortcut="Del")
+                local_sel = [e for e in self.selected_entries if e.path]
+                if local_sel:
+                    self._add_menu_sep(box)
+                    self._add_menu_item(
+                        box,
+                        t("cmd.compress_zip"),
+                        self._compress_selected_to_zip,
+                        pop,
+                        icon_name="application-x-archive",
+                    )
+                    if (
+                        len(self.selected_entries) == 1
+                        and not self.selected_entries[0].is_dir
+                        and self.selected_entries[0].path
+                        and arch.is_supported_archive(self.selected_entries[0].path)
+                    ):
+                        arc_path = self.selected_entries[0].path
+                        sub_name = arch.archive_extract_folder_name(Path(arc_path))
+                        self._add_menu_item(
+                            box,
+                            t("cmd.extract_here"),
+                            lambda p=arc_path: self._extract_archive(p, to_subfolder=False),
+                            pop,
+                            icon_name="application-x-archive",
+                        )
+                        self._add_menu_item(
+                            box,
+                            t("cmd.extract_subfolder", name=sub_name),
+                            lambda p=arc_path: self._extract_archive(p, to_subfolder=True),
+                            pop,
+                            icon_name="folder",
+                        )
                 if len(self.selected_entries) == 1:
                     self._add_menu_sep(box)
                     self._add_menu_item(box, t("cmd.properties"), lambda: self._show_properties_dialog(self.selected_entries[0]), pop)
@@ -2012,33 +2053,103 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         _CLIPBOARD_URIS = [e.uri for e in self.selected_entries]
         _CLIPBOARD_IS_CUT = cut
 
+    def _launch_progress_op(
+        self,
+        op_kind: str,
+        worker_fn,
+        *,
+        src_label: str = "",
+        dst_label: str = "",
+        on_complete=None,
+    ) -> Aero7ProgressDialog:
+        dlg = Aero7ProgressDialog(
+            self,
+            op_kind=op_kind,
+            i18n=self.i18n,
+            worker_fn=worker_fn,
+            src_label=src_label,
+            dst_label=dst_label,
+            on_complete=on_complete,
+        )
+        self._active_op_dialogs.append(dlg)
+
+        def _cleanup(_w) -> None:
+            try:
+                self._active_op_dialogs.remove(dlg)
+            except ValueError:
+                pass
+
+        dlg.connect("destroy", _cleanup)
+        dlg.start()
+        return dlg
+
     def _paste_here(self) -> None:
         global _CLIPBOARD_URIS, _CLIPBOARD_IS_CUT
         cur_p = self._current_local_path()
         if not cur_p or not _CLIPBOARD_URIS:
             return
-        fs.paste_entries(_CLIPBOARD_URIS, cur_p, _CLIPBOARD_IS_CUT)
-        if _CLIPBOARD_IS_CUT:
-            _CLIPBOARD_URIS = []
-            _CLIPBOARD_IS_CUT = False
-        self.reload()
+        dest_dir = Path(cur_p)
+        if not dest_dir.is_dir():
+            return
+
+        uris_snap = list(_CLIPBOARD_URIS)
+        is_cut = _CLIPBOARD_IS_CUT
+        src_items: list[tuple[str, Path]] = []
+        for uri in uris_snap:
+            src_path_str = Gio.File.new_for_uri(uri).get_path()
+            if src_path_str:
+                src_items.append((uri, Path(src_path_str)))
+        if not src_items:
+            return
+
+        src_label = src_items[0][1].parent.name or str(src_items[0][1].parent)
+        dst_label = dest_dir.name or str(dest_dir)
+
+        def _on_done(result: OperationResult) -> None:
+            global _CLIPBOARD_URIS, _CLIPBOARD_IS_CUT
+            if is_cut and result.moved_uris:
+                moved_set = set(result.moved_uris)
+                _CLIPBOARD_URIS = [u for u in _CLIPBOARD_URIS if u not in moved_set]
+                if not _CLIPBOARD_URIS:
+                    _CLIPBOARD_IS_CUT = False
+            self.reload()
+
+        self._launch_progress_op(
+            "move" if is_cut else "copy",
+            lambda ctx: copy_move_worker(src_items, dest_dir, is_cut, ctx),
+            src_label=src_label,
+            dst_label=dst_label,
+            on_complete=_on_done,
+        )
 
     def _delete_selected(self, permanent: bool) -> None:
         if not self.selected_entries:
             return
+        targets = list(self.selected_entries)
+        src_label = self._display_name_for_uri(self.current_uri)
+
+        def _run_delete(is_perm: bool) -> None:
+            specs = [(e.uri, e.path, e.display_name, e.is_dir) for e in targets]
+            self._launch_progress_op(
+                "delete" if is_perm else "trash",
+                lambda ctx: delete_worker(specs, is_perm, ctx),
+                src_label=src_label,
+                dst_label="" if is_perm else self.i18n.t("nav.trash"),
+                on_complete=lambda _res: self.reload(),
+            )
+
         if permanent or self.current_uri == fs.TRASH_URI:
             t = self.i18n.t
             self._confirm_dialog(
                 t("cmd.delete_perm"),
                 t("dlg.perm_delete_detail"),
-                lambda: (fs.delete_permanently(self.selected_entries), self.reload()),
-                heading=t("dlg.confirm_perm_delete", n=len(self.selected_entries)),
+                lambda: _run_delete(True),
+                heading=t("dlg.confirm_perm_delete", n=len(targets)),
                 icon_name="dialog-warning",
                 title_icon="user-trash-full" if self.current_uri == fs.TRASH_URI else "dialog-warning",
             )
         else:
-            fs.trash_entries(self.selected_entries)
-            self.reload()
+            _run_delete(False)
 
     def _confirm_empty_trash(self) -> None:
         t = self.i18n.t
@@ -2049,13 +2160,63 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             heading = t("dlg.confirm_empty_trash_n", n=count)
         else:
             heading = t("dlg.confirm_empty_trash")
+
+        def _do_empty_trash() -> None:
+            def _worker(ctx) -> None:
+                ctx.set_phase_scanning()
+                items = fs.list_directory(fs.TRASH_URI, show_hidden=True)
+                specs = [(e.uri, e.path, e.display_name, e.is_dir) for e in items]
+                delete_worker(specs, True, ctx)
+
+            self._launch_progress_op(
+                "delete",
+                _worker,
+                src_label=t("nav.trash"),
+                dst_label="",
+                on_complete=lambda _res: self.reload(),
+            )
+
         self._confirm_dialog(
             t("cmd.empty_trash"),
             t("dlg.empty_trash_detail"),
-            lambda: (fs.empty_trash(), self.reload()),
+            _do_empty_trash,
             heading=heading,
             icon_name="user-trash-full",
             title_icon="user-trash-full",
+        )
+
+    def _compress_selected_to_zip(self) -> None:
+        src_paths = [Path(e.path) for e in self.selected_entries if e.path]
+        if not src_paths:
+            return
+        cur_p = self._current_local_path()
+        dest_dir = Path(cur_p) if cur_p else src_paths[0].parent
+        zip_out = arch.default_zip_target(src_paths, dest_dir)
+        self._launch_progress_op(
+            "compress",
+            lambda ctx: arch.compress_to_zip_worker(src_paths, zip_out, ctx),
+            src_label=dest_dir.name or str(dest_dir),
+            dst_label=zip_out.name,
+            on_complete=lambda _res: self.reload(),
+        )
+
+    def _extract_archive(self, archive_path_str: str, to_subfolder: bool) -> None:
+        arc_p = Path(archive_path_str)
+        if not arc_p.is_file():
+            return
+        cur_p = self._current_local_path()
+        dest_dir = Path(cur_p) if cur_p else arc_p.parent
+        dst_lbl = (
+            arch.archive_extract_folder_name(arc_p)
+            if to_subfolder
+            else (dest_dir.name or str(dest_dir))
+        )
+        self._launch_progress_op(
+            "extract",
+            lambda ctx: arch.extract_archive_worker(arc_p, dest_dir, to_subfolder, ctx),
+            src_label=arc_p.name,
+            dst_label=dst_lbl,
+            on_complete=lambda _res: self.reload(),
         )
 
     def _restore_trash_action(self) -> None:
@@ -2140,62 +2301,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         )
 
     def _show_properties_dialog(self, entry: fs.FileEntry) -> None:
-        t = self.i18n.t
-        dlg = Aero7DialogWindow(
-            self,
-            title=t("dlg.props_title", name=entry.display_name),
-            icon_name=entry.icon_name or "system-file-manager",
-            width=404,
-            modal=True,
-            resizable=False,
-            white_client=True,
-        )
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.add_css_class("aero7-dialog-body")
-        box.set_vexpand(True)
-
-        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        hdr.append(make_color_icon(entry.icon_name, 48, "aero7-file-icon"))
-        nlbl = Gtk.Label(label=entry.display_name, xalign=0.0)
-        nlbl.add_css_class("aero7-details-primary")
-        nlbl.set_wrap(True)
-        nlbl.set_max_width_chars(34)
-        hdr.append(nlbl)
-        box.append(hdr)
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-
-        grid = Gtk.Grid(column_spacing=14, row_spacing=8)
-        perms = "—"
-        if entry.path:
-            try:
-                perms = stat.filemode(os.stat(entry.path).st_mode)
-            except OSError:
-                pass
-        rows = [
-            (t("details.type_lbl"), t(entry.type_key)),
-            (t("details.loc_lbl"), str(Path(entry.path).parent) if entry.path else entry.uri),
-            (t("details.size_lbl"), "—" if entry.is_dir else fs.format_size(entry.size)),
-            (t("details.mod_lbl"), fs.format_mtime(entry.mtime) or "—"),
-            (t("details.perms_lbl"), perms),
-        ]
-        for idx, (k, v) in enumerate(rows):
-            kl = Gtk.Label(label=k, xalign=0.0)
-            kl.add_css_class("aero7-details-key")
-            kl.set_valign(Gtk.Align.START)
-            vl = Gtk.Label(label=v, xalign=0.0)
-            vl.add_css_class("aero7-details-val")
-            vl.set_selectable(True)
-            vl.set_wrap(True)
-            vl.set_max_width_chars(38)
-            grid.attach(kl, 0, idx, 1, 1)
-            grid.attach(vl, 1, idx, 1, 1)
-        box.append(grid)
-        dlg.client_box.append(box)
-
-        btns = dlg.add_footer_buttons([(t("dlg.ok"), dlg.close, True)])
-        dlg.present()
-        btns[0].grab_focus()
+        Aero7PropertiesDialog(self, entry, self.i18n, on_changed=self.reload)
 
     def _show_folder_options_dialog(self) -> None:
         """Authentic Windows 7 'Folder Options' Aero7DialogWindow."""
@@ -2353,6 +2459,10 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             return True
         if keyval == Gdk.KEY_Delete:
             self._delete_selected(permanent=shift)
+            return True
+        if alt and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            if len(self.selected_entries) == 1:
+                self._show_properties_dialog(self.selected_entries[0])
             return True
         if ctrl and keyval in (Gdk.KEY_c, Gdk.KEY_C):
             self._copy_selected(cut=False)

@@ -13,10 +13,13 @@ import os
 import shutil
 import stat
 import subprocess
+import threading
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from gi.repository import Gio, GLib
 
@@ -150,12 +153,81 @@ def format_size(size: int) -> str:
         return ""
     if size < 1024:
         return f"{size} B"
+    size_f = float(size)
     for unit in ("KB", "MB", "GB", "TB"):
-        size_f = size / 1024.0
+        size_f /= 1024.0
         if size_f < 1024.0 or unit == "TB":
             return f"{size_f:.1f} {unit}" if size_f < 100 else f"{size_f:.0f} {unit}"
-        size = int(size_f)
     return f"{size} B"
+
+
+def format_rate(bytes_per_sec: float) -> str:
+    if bytes_per_sec <= 0:
+        return "0 B/s"
+    if bytes_per_sec < 1024:
+        return f"{bytes_per_sec:.0f} B/s"
+    val = float(bytes_per_sec)
+    for unit in ("KB/s", "MB/s", "GB/s"):
+        val /= 1024.0
+        if val < 1024.0 or unit == "GB/s":
+            return f"{val:.1f} {unit}" if val < 100 else f"{val:.0f} {unit}"
+    return f"{bytes_per_sec:.0f} B/s"
+
+
+def compute_dir_stats(
+    root_path: str | Path,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[int, int, int], None] | None = None,
+    progress_interval: float = 0.08,
+) -> tuple[int, int, int]:
+    """
+    Iteratively calculate (total_bytes, file_count, folder_count) under root_path.
+    Never follows symlinks (avoids infinite directory loops) and respects cancel_event.
+    """
+    total_bytes = 0
+    file_count = 0
+    folder_count = 0
+    stack: list[str] = [str(root_path)]
+    last_emit = time.monotonic()
+
+    while stack:
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    try:
+                        if entry.is_symlink():
+                            file_count += 1
+                            try:
+                                total_bytes += entry.stat(follow_symlinks=False).st_size
+                            except OSError:
+                                pass
+                        elif entry.is_dir(follow_symlinks=False):
+                            folder_count += 1
+                            stack.append(entry.path)
+                        else:
+                            file_count += 1
+                            try:
+                                total_bytes += entry.stat(follow_symlinks=False).st_size
+                            except OSError:
+                                pass
+                    except OSError:
+                        continue
+                    if on_progress is not None:
+                        now = time.monotonic()
+                        if now - last_emit >= progress_interval:
+                            last_emit = now
+                            on_progress(total_bytes, file_count, folder_count)
+        except OSError:
+            continue
+
+    if on_progress is not None and (cancel_event is None or not cancel_event.is_set()):
+        on_progress(total_bytes, file_count, folder_count)
+    return total_bytes, file_count, folder_count
 
 
 def format_mtime(ts: float) -> str:
