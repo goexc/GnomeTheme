@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -24,8 +25,9 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gio", "2.0")
+gi.require_version("PangoCairo", "1.0")
 
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.aero7_window import (  # noqa: E402
@@ -56,6 +58,10 @@ ZOOM_MIN = 10
 ZOOM_MAX = 500
 ZOOM_STEP = 10
 
+LARGE_FILE_THRESHOLD = 2 * 1024 * 1024  # 2 MiB
+INSERT_CHUNK_CHARS = 160_000
+CJK_SCORE_SAMPLE_CHARS = 65_536
+
 STATUS_ENCODINGS = ["UTF-8", "UTF-8-BOM", "GBK", "Shift-JIS", "Latin-1"]
 _WIN_COUNTER = 0
 
@@ -73,6 +79,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "file.open": "Open...",
         "file.save": "Save",
         "file.save_as": "Save As...",
+        "file.page_setup": "Page Setup...",
+        "file.print": "Print...",
         "file.exit": "Exit",
         "edit.undo": "Undo",
         "edit.redo": "Redo",
@@ -135,6 +143,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "Bold Italic",
         "err.open_failed": "Could not open file:\n{error}",
         "err.save_failed": "Could not save file:\n{error}",
+        "err.print_failed": "Could not print document:\n{error}",
+        "print.page_footer": "Page {page} of {total}",
+        "title.read_only": "[Read-Only]",
+        "large.loading": 'Loading large file "{name}" ({size})...',
+        "large.inserting": 'Loading "{name}" ({pct}%)...',
+        "large.banner_wrap_off": "Large file ({size}): opened in Read-Only mode with Word Wrap disabled for responsiveness.",
+        "large.banner_readonly": "Large file ({size}): opened in Read-Only mode for responsiveness.",
+        "large.enable_edit": "Enable Editing",
+        "large.dismiss": "Dismiss",
         "about.title": "About Aero7 Notepad",
         "about.heading": "Aero7 Notepad",
         "about.version": "Windows 7 Ultimate Edition \u2022 Native GTK 4.16",
@@ -157,6 +174,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "file.open": "打开...",
         "file.save": "保存",
         "file.save_as": "另存为...",
+        "file.page_setup": "页面设置...",
+        "file.print": "打印...",
         "file.exit": "退出",
         "edit.undo": "撤销",
         "edit.redo": "重做",
@@ -219,6 +238,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "粗偏斜体",
         "err.open_failed": "无法打开文件：\n{error}",
         "err.save_failed": "无法保存文件：\n{error}",
+        "err.print_failed": "无法打印文档：\n{error}",
+        "print.page_footer": "第 {page} 页，共 {total} 页",
+        "title.read_only": "[只读]",
+        "large.loading": "正在后台加载大文件“{name}” ({size})...",
+        "large.inserting": "正在分块载入“{name}” ({pct}%)...",
+        "large.banner_wrap_off": "大文件 ({size})：已以只读模式打开并关闭自动换行以保持流畅。",
+        "large.banner_readonly": "大文件 ({size})：已以只读模式打开以保持流畅。",
+        "large.enable_edit": "启用编辑",
+        "large.dismiss": "关闭提示",
         "about.title": "关于 Aero7 记事本",
         "about.heading": "Aero7 记事本",
         "about.version": "Windows 7 旗舰版风格 \u2022 原生 GTK 4.16",
@@ -241,6 +269,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "file.open": "開啟舊檔...",
         "file.save": "儲存檔案",
         "file.save_as": "另存新檔...",
+        "file.page_setup": "版面設定...",
+        "file.print": "列印...",
         "file.exit": "結束",
         "edit.undo": "復原",
         "edit.redo": "取消復原",
@@ -303,6 +333,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "粗斜體",
         "err.open_failed": "無法開啟檔案：\n{error}",
         "err.save_failed": "無法儲存檔案：\n{error}",
+        "err.print_failed": "無法列印文件：\n{error}",
+        "print.page_footer": "第 {page} 頁，共 {total} 頁",
+        "title.read_only": "[唯讀]",
+        "large.loading": "正在背景載入大型檔案「{name}」({size})...",
+        "large.inserting": "正在分段載入「{name}」({pct}%)...",
+        "large.banner_wrap_off": "大型檔案 ({size})：已以唯讀模式開啟並關閉自動換行以維持流暢。",
+        "large.banner_readonly": "大型檔案 ({size})：已以唯讀模式開啟以維持流暢。",
+        "large.enable_edit": "啟用編輯",
+        "large.dismiss": "關閉提示",
         "about.title": "關於 Aero7 記事本",
         "about.heading": "Aero7 記事本",
         "about.version": "Windows 7 旗艦版風格 \u2022 原生 GTK 4.16",
@@ -325,6 +364,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "file.open": "開く...",
         "file.save": "上書き保存",
         "file.save_as": "名前を付けて保存...",
+        "file.page_setup": "ページ設定...",
+        "file.print": "印刷...",
         "file.exit": "メモ帳の終了",
         "edit.undo": "元に戻す",
         "edit.redo": "やり直し",
@@ -387,6 +428,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "太字 斜体",
         "err.open_failed": "ファイルを開けませんでした:\n{error}",
         "err.save_failed": "ファイルを保存できませんでした:\n{error}",
+        "err.print_failed": "ドキュメントを印刷できませんでした:\n{error}",
+        "print.page_footer": "{page} / {total} ページ",
+        "title.read_only": "[読み取り専用]",
+        "large.loading": '大きなファイル "{name}" ({size}) を読み込み中...',
+        "large.inserting": '"{name}" を挿入中 ({pct}%)...',
+        "large.banner_wrap_off": "大きなファイル ({size}): 応答性を維持するため読み取り専用・折り返しオフで開きました。",
+        "large.banner_readonly": "大きなファイル ({size}): 応答性を維持するため読み取り専用で開きました。",
+        "large.enable_edit": "編集を有効にする",
+        "large.dismiss": "閉じる",
         "about.title": "Aero7 メモ帳のバージョン情報",
         "about.heading": "Aero7 メモ帳",
         "about.version": "Windows 7 Ultimate スタイル \u2022 ネイティブ GTK 4.16",
@@ -409,6 +459,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "file.open": "열기...",
         "file.save": "저장",
         "file.save_as": "다른 이름으로 저장...",
+        "file.page_setup": "페이지 설정...",
+        "file.print": "인쇄...",
         "file.exit": "끝내기",
         "edit.undo": "실행 취소",
         "edit.redo": "다시 실행",
@@ -471,6 +523,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "굵은 기울임꼴",
         "err.open_failed": "파일을 열 수 없습니다:\n{error}",
         "err.save_failed": "파일을 저장할 수 없습니다:\n{error}",
+        "err.print_failed": "문서를 인쇄할 수 없습니다:\n{error}",
+        "print.page_footer": "{page} / {total} 페이지",
+        "title.read_only": "[읽기 전용]",
+        "large.loading": '대용량 파일 "{name}" ({size}) 불러오는 중...',
+        "large.inserting": '"{name}" 불러오는 중 ({pct}%)...',
+        "large.banner_wrap_off": "대용량 파일 ({size}): 응답성을 위해 읽기 전용 및 자동 줄 바꿈 해제로 열었습니다.",
+        "large.banner_readonly": "대용량 파일 ({size}): 응답성을 위해 읽기 전용으로 열었습니다.",
+        "large.enable_edit": "편집 사용",
+        "large.dismiss": "닫기",
         "about.title": "Aero7 메모장 정보",
         "about.heading": "Aero7 메모장",
         "about.version": "Windows 7 Ultimate 스타일 \u2022 네이티브 GTK 4.16",
@@ -488,9 +549,20 @@ STRINGS: dict[str, dict[str, str]] = {
 # ---------------------------------------------------------------------------
 
 
+def _format_file_size(nbytes: int) -> str:
+    if nbytes < 1024:
+        return f"{nbytes} B"
+    val = float(nbytes)
+    for unit in ("KB", "MB", "GB"):
+        val /= 1024.0
+        if val < 1024.0 or unit == "GB":
+            return f"{val:.1f} {unit}"
+    return f"{nbytes} B"
+
+
 def _score_cjk_decode(text: str, is_sjis: bool) -> int:
     score = 0
-    for ch in text:
+    for ch in text[:CJK_SCORE_SAMPLE_CHARS]:
         cp = ord(ch)
         if cp < 0x80:
             continue
@@ -1609,6 +1681,22 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self._force_close: bool = False
         self._open_menu_btn: Gtk.Button | None = None
 
+        # Session print settings persistence
+        self._print_settings: Gtk.PrintSettings | None = None
+        self._page_setup: Gtk.PageSetup | None = None
+
+        # Large-file (>2 MiB) async loading & read-only protection state
+        self._load_gen: int = 0
+        self._loading_active: bool = False
+        self._loading_name: str = ""
+        self._loading_size: int = 0
+        self._chunk_idle_id: int = 0
+        self._pulse_timer_id: int = 0
+        self._read_only: bool = False
+        self._large_file_mode: bool = False
+        self._large_file_size: int = 0
+        self._large_wrap_auto_off: bool = False
+
         # Per-window live CSS provider for Font & Zoom
         self._view_css_class = f"notepad-view-{self._win_id}"
         self._font_provider = Gtk.CssProvider()
@@ -1621,6 +1709,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
             )
 
         self._build_menubar()
+        self._build_large_file_banner()
         self._build_editor()
         self._build_statusbar()
         self._setup_shortcuts()
@@ -1677,6 +1766,52 @@ class Aero7NotepadWindow(Aero7AppWindow):
             self._menu_btns[key] = btn
 
         self.client_box.append(self.menubar)
+
+    def _build_large_file_banner(self) -> None:
+        """Win7 notification/progress banner for >2 MiB async loading and read-only advisory."""
+        self.info_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.info_bar.add_css_class("notepad-infobar")
+        self.info_bar.set_visible(False)
+
+        self.info_icon = make_color_icon("dialog-information", 16, "aero7-app-icon")
+        self.info_icon.set_valign(Gtk.Align.CENTER)
+        self.info_bar.append(self.info_icon)
+
+        self.info_lbl = Gtk.Label(xalign=0.0)
+        self.info_lbl.add_css_class("notepad-infobar-label")
+        self.info_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self.info_lbl.set_hexpand(True)
+        self.info_bar.append(self.info_lbl)
+
+        self.load_progress = Gtk.ProgressBar()
+        self.load_progress.add_css_class("notepad-load-progress")
+        self.load_progress.set_size_request(140, 12)
+        self.load_progress.set_valign(Gtk.Align.CENTER)
+        self.load_progress.set_visible(False)
+        self.info_bar.append(self.load_progress)
+
+        self.btn_info_enable_edit = Gtk.Button(label=self.i18n.t("large.enable_edit"))
+        self.btn_info_enable_edit.add_css_class("aero7-win7-btn")
+        self.btn_info_enable_edit.add_css_class("notepad-infobar-btn")
+        self.btn_info_enable_edit.connect("clicked", lambda _b: self._enable_editing_from_banner())
+        self.btn_info_enable_edit.set_visible(False)
+        self.info_bar.append(self.btn_info_enable_edit)
+
+        self.btn_info_cancel = Gtk.Button(label=self.i18n.t("btn.cancel"))
+        self.btn_info_cancel.add_css_class("aero7-win7-btn")
+        self.btn_info_cancel.add_css_class("notepad-infobar-btn")
+        self.btn_info_cancel.connect("clicked", lambda _b: self._cancel_active_load(restore_empty=True))
+        self.btn_info_cancel.set_visible(False)
+        self.info_bar.append(self.btn_info_cancel)
+
+        self.btn_info_dismiss = Gtk.Button(label="\u00d7")
+        self.btn_info_dismiss.add_css_class("notepad-infobar-close")
+        self.btn_info_dismiss.set_tooltip_text(self.i18n.t("large.dismiss"))
+        self.btn_info_dismiss.connect("clicked", lambda _b: self.info_bar.set_visible(False))
+        self.btn_info_dismiss.set_visible(False)
+        self.info_bar.append(self.btn_info_dismiss)
+
+        self.client_box.append(self.info_bar)
 
     def _build_editor(self) -> None:
         self.buffer = Gtk.TextBuffer(enable_undo=True)
@@ -1830,11 +1965,16 @@ class Aero7NotepadWindow(Aero7AppWindow):
     def _open_file_menu(self, anchor: Gtk.Widget) -> None:
         pop, box = self._begin_menu(anchor)
         t = self.i18n.t
+        can_save = (not self._loading_active) and (not self._read_only)
+        can_act = not self._loading_active
         self._add_menu_item(box, t("file.new"), self.action_new, pop, "Ctrl+N")
         self._add_menu_item(box, t("file.new_window"), self.action_new_window, pop, "Ctrl+Shift+N")
         self._add_menu_item(box, t("file.open"), self.action_open, pop, "Ctrl+O")
-        self._add_menu_item(box, t("file.save"), self.action_save, pop, "Ctrl+S")
-        self._add_menu_item(box, t("file.save_as"), self.action_save_as, pop, "Ctrl+Shift+S")
+        self._add_menu_item(box, t("file.save"), self.action_save, pop, "Ctrl+S", sensitive=can_save)
+        self._add_menu_item(box, t("file.save_as"), self.action_save_as, pop, "Ctrl+Shift+S", sensitive=can_act)
+        self._add_menu_sep(box)
+        self._add_menu_item(box, t("file.page_setup"), self.action_page_setup, pop, sensitive=can_act)
+        self._add_menu_item(box, t("file.print"), self.action_print, pop, "Ctrl+P", sensitive=can_act)
         self._add_menu_sep(box)
         self._add_menu_item(box, t("file.exit"), self.close, pop, "Ctrl+Q")
         pop.popup()
@@ -1842,26 +1982,27 @@ class Aero7NotepadWindow(Aero7AppWindow):
     def _open_edit_menu(self, anchor: Gtk.Widget) -> None:
         pop, box = self._begin_menu(anchor)
         t = self.i18n.t
-        can_undo = self.buffer.get_can_undo()
-        can_redo = self.buffer.get_can_redo()
+        editable = (not self._loading_active) and (not self._read_only)
+        can_undo = editable and self.buffer.get_can_undo()
+        can_redo = editable and self.buffer.get_can_redo()
         has_sel = self.buffer.get_has_selection()
-        has_text = self.buffer.get_char_count() > 0
+        has_text = (not self._loading_active) and (self.buffer.get_char_count() > 0)
 
         self._add_menu_item(box, t("edit.undo"), self.action_undo, pop, "Ctrl+Z", sensitive=can_undo)
         self._add_menu_item(box, t("edit.redo"), self.action_redo, pop, "Ctrl+Y", sensitive=can_redo)
         self._add_menu_sep(box)
-        self._add_menu_item(box, t("edit.cut"), self.action_cut, pop, "Ctrl+X", sensitive=has_sel)
+        self._add_menu_item(box, t("edit.cut"), self.action_cut, pop, "Ctrl+X", sensitive=(editable and has_sel))
         self._add_menu_item(box, t("edit.copy"), self.action_copy, pop, "Ctrl+C", sensitive=has_sel)
-        self._add_menu_item(box, t("edit.paste"), self.action_paste, pop, "Ctrl+V")
-        self._add_menu_item(box, t("edit.delete"), self.action_delete, pop, "Del", sensitive=has_sel)
+        self._add_menu_item(box, t("edit.paste"), self.action_paste, pop, "Ctrl+V", sensitive=editable)
+        self._add_menu_item(box, t("edit.delete"), self.action_delete, pop, "Del", sensitive=(editable and has_sel))
         self._add_menu_sep(box)
         self._add_menu_item(box, t("edit.find"), self.action_find, pop, "Ctrl+F", sensitive=has_text)
         self._add_menu_item(box, t("edit.find_next"), self.action_find_next, pop, "F3", sensitive=has_text)
-        self._add_menu_item(box, t("edit.replace"), self.action_replace, pop, "Ctrl+H")
-        self._add_menu_item(box, t("edit.goto"), self.action_goto, pop, "Ctrl+G")
+        self._add_menu_item(box, t("edit.replace"), self.action_replace, pop, "Ctrl+H", sensitive=editable)
+        self._add_menu_item(box, t("edit.goto"), self.action_goto, pop, "Ctrl+G", sensitive=(not self._loading_active))
         self._add_menu_sep(box)
-        self._add_menu_item(box, t("edit.select_all"), self.action_select_all, pop, "Ctrl+A")
-        self._add_menu_item(box, t("edit.time_date"), self.action_time_date, pop, "F5")
+        self._add_menu_item(box, t("edit.select_all"), self.action_select_all, pop, "Ctrl+A", sensitive=(not self._loading_active))
+        self._add_menu_item(box, t("edit.time_date"), self.action_time_date, pop, "F5", sensitive=editable)
         pop.popup()
 
     def _open_format_menu(self, anchor: Gtk.Widget) -> None:
@@ -2018,6 +2159,9 @@ class Aero7NotepadWindow(Aero7AppWindow):
                 if key == Gdk.KEY_s:
                     self.action_save()
                     return True
+                if key == Gdk.KEY_p:
+                    self.action_print()
+                    return True
                 if key == Gdk.KEY_q:
                     self.close()
                     return True
@@ -2089,8 +2233,67 @@ class Aero7NotepadWindow(Aero7AppWindow):
 
     def _update_title(self) -> None:
         star = "*" if self.buffer.get_modified() else ""
-        title = f"{star}{self._display_doc_name()} - {self.i18n.t('app.title')}"
+        ro = f" {self.i18n.t('title.read_only')}" if self._read_only and not self._loading_active else ""
+        title = f"{star}{self._display_doc_name()}{ro} - {self.i18n.t('app.title')}"
         self.set_aero_title(title)
+
+    def _set_read_only(self, read_only: bool) -> None:
+        self._read_only = read_only
+        self.text_view.set_editable(not read_only)
+        self._update_title()
+
+    def _enable_editing_from_banner(self) -> None:
+        self._set_read_only(False)
+        self.info_bar.set_visible(False)
+        self.text_view.grab_focus()
+
+    def _show_loading_banner(self, name: str, size: int) -> None:
+        self.info_bar.remove_css_class("advisory")
+        self.info_bar.add_css_class("loading")
+        self.info_lbl.set_text(self.i18n.t("large.loading", name=name, size=_format_file_size(size)))
+        self.load_progress.set_fraction(0.0)
+        self.load_progress.set_visible(True)
+        self.btn_info_enable_edit.set_visible(False)
+        self.btn_info_cancel.set_label(self.i18n.t("btn.cancel"))
+        self.btn_info_cancel.set_visible(True)
+        self.btn_info_dismiss.set_visible(False)
+        self.info_bar.set_visible(True)
+
+    def _show_large_advisory_banner(self) -> None:
+        self.info_bar.remove_css_class("loading")
+        self.info_bar.add_css_class("advisory")
+        size_txt = _format_file_size(self._large_file_size)
+        msg_key = "large.banner_wrap_off" if self._large_wrap_auto_off else "large.banner_readonly"
+        self.info_lbl.set_text(self.i18n.t(msg_key, size=size_txt))
+        self.load_progress.set_visible(False)
+        self.btn_info_enable_edit.set_label(self.i18n.t("large.enable_edit"))
+        self.btn_info_enable_edit.set_visible(self._read_only)
+        self.btn_info_cancel.set_visible(False)
+        self.btn_info_dismiss.set_tooltip_text(self.i18n.t("large.dismiss"))
+        self.btn_info_dismiss.set_visible(True)
+        self.info_bar.set_visible(True)
+
+    def _cancel_active_load(self, restore_empty: bool = False) -> None:
+        self._load_gen += 1
+        if self._chunk_idle_id:
+            try:
+                GLib.source_remove(self._chunk_idle_id)
+            except Exception:
+                pass
+            self._chunk_idle_id = 0
+        if self._pulse_timer_id:
+            try:
+                GLib.source_remove(self._pulse_timer_id)
+            except Exception:
+                pass
+            self._pulse_timer_id = 0
+        was_loading = self._loading_active
+        self._loading_active = False
+        self._loading_name = ""
+        self._loading_size = 0
+        self.buffer.set_enable_undo(True)
+        if restore_empty and was_loading:
+            self._reset_document()
 
     def _confirm_unsaved(self, on_proceed: Callable[[], None]) -> None:
         if not self.buffer.get_modified():
@@ -2108,6 +2311,14 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self._confirm_unsaved(self._reset_document)
 
     def _reset_document(self) -> None:
+        self._cancel_active_load(restore_empty=False)
+        self._large_file_mode = False
+        self._large_file_size = 0
+        self._large_wrap_auto_off = False
+        self.info_bar.set_visible(False)
+        self.word_wrap = bool(self._prefs["word_wrap"])
+        self._apply_word_wrap()
+        self._set_read_only(False)
         self.buffer.begin_irreversible_action()
         self.buffer.set_text("")
         self.buffer.end_irreversible_action()
@@ -2169,6 +2380,23 @@ class Aero7NotepadWindow(Aero7AppWindow):
 
     def load_file(self, path: Path) -> None:
         try:
+            st = path.stat()
+        except OSError as exc:
+            show_info_dialog(
+                self,
+                self.i18n,
+                self.i18n.t("app.title"),
+                self.i18n.t("err.open_failed", error=str(exc)),
+                icon_name="dialog-error",
+            )
+            return
+
+        if st.st_size > LARGE_FILE_THRESHOLD:
+            self._load_large_file_async(path, st.st_size)
+            return
+
+        self._cancel_active_load(restore_empty=False)
+        try:
             raw = path.read_bytes()
         except OSError as exc:
             show_info_dialog(
@@ -2184,6 +2412,12 @@ class Aero7NotepadWindow(Aero7AppWindow):
         eol = detect_line_ending(text)
         normalized = normalize_to_lf(text)
 
+        self._large_file_mode = False
+        self._large_file_size = 0
+        self._large_wrap_auto_off = False
+        self.info_bar.set_visible(False)
+        self._set_read_only(False)
+
         self.buffer.begin_irreversible_action()
         self.buffer.set_text(normalized)
         self.buffer.end_irreversible_action()
@@ -2197,7 +2431,377 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self._update_status_all()
         self.text_view.grab_focus()
 
+    def _load_large_file_async(self, path: Path, file_size: int) -> None:
+        """Decode >2 MiB files in a background thread and insert chunks asynchronously."""
+        self._cancel_active_load(restore_empty=False)
+        gen = self._load_gen
+        prefer_ja = self.i18n.lang == "ja"
+        auto_disabled_wrap = self.word_wrap
+        if auto_disabled_wrap:
+            # Disable wrap temporarily before chunk insertion to avoid O(N) layout stalls
+            self.word_wrap = False
+            self._apply_word_wrap()
+
+        self._loading_active = True
+        self._loading_name = path.name
+        self._loading_size = file_size
+        self._set_read_only(True)
+
+        self.buffer.set_enable_undo(False)
+        self.buffer.set_text("")
+        self.buffer.set_modified(False)
+        self._show_loading_banner(path.name, file_size)
+
+        def _pulse() -> bool:
+            if not self._loading_active or gen != self._load_gen:
+                self._pulse_timer_id = 0
+                return False
+            self.load_progress.pulse()
+            return True
+
+        self._pulse_timer_id = GLib.timeout_add(80, _pulse)
+
+        def _worker() -> None:
+            try:
+                raw = path.read_bytes()
+                if gen != self._load_gen:
+                    return
+                text, encoding = detect_and_decode(raw, prefer_ja=prefer_ja)
+                if gen != self._load_gen:
+                    return
+                eol = detect_line_ending(text)
+                normalized = normalize_to_lf(text)
+                if gen != self._load_gen:
+                    return
+                GLib.idle_add(
+                    self._begin_chunked_insert,
+                    gen,
+                    path,
+                    file_size,
+                    normalized,
+                    encoding,
+                    eol,
+                    auto_disabled_wrap,
+                )
+            except Exception as exc:
+                GLib.idle_add(self._on_async_load_error, gen, str(exc))
+
+        threading.Thread(target=_worker, name="aero7-notepad-loader", daemon=True).start()
+
+    def _on_async_load_error(self, gen: int, error_msg: str) -> bool:
+        if gen != self._load_gen:
+            return False
+        self._cancel_active_load(restore_empty=True)
+        show_info_dialog(
+            self,
+            self.i18n,
+            self.i18n.t("app.title"),
+            self.i18n.t("err.open_failed", error=error_msg),
+            icon_name="dialog-error",
+        )
+        return False
+
+    def _begin_chunked_insert(
+        self,
+        gen: int,
+        path: Path,
+        file_size: int,
+        normalized: str,
+        encoding: str,
+        eol: str,
+        auto_disabled_wrap: bool,
+    ) -> bool:
+        if gen != self._load_gen:
+            return False
+        if self._pulse_timer_id:
+            try:
+                GLib.source_remove(self._pulse_timer_id)
+            except Exception:
+                pass
+            self._pulse_timer_id = 0
+
+        total_len = len(normalized)
+        offset = [0]
+
+        def _insert_slice() -> bool:
+            if gen != self._load_gen:
+                self._chunk_idle_id = 0
+                return False
+            start = offset[0]
+            if start >= total_len:
+                self._chunk_idle_id = 0
+                self._finish_large_file_load(path, file_size, encoding, eol, auto_disabled_wrap)
+                return False
+
+            end = min(total_len, start + INSERT_CHUNK_CHARS)
+            if end < total_len:
+                nl = normalized.find("\n", end, min(total_len, end + 4096))
+                if nl != -1:
+                    end = nl + 1
+
+            chunk = normalized[start:end]
+            end_iter = self.buffer.get_end_iter()
+            self.buffer.insert(end_iter, chunk)
+            offset[0] = end
+
+            frac = min(1.0, float(end) / max(1.0, float(total_len)))
+            pct = int(round(frac * 100.0))
+            self.load_progress.set_fraction(frac)
+            self.info_lbl.set_text(self.i18n.t("large.inserting", name=path.name, pct=pct))
+
+            if end >= total_len:
+                self._chunk_idle_id = 0
+                self._finish_large_file_load(path, file_size, encoding, eol, auto_disabled_wrap)
+                return False
+            return True
+
+        self._chunk_idle_id = GLib.idle_add(_insert_slice)
+        return False
+
+    def _finish_large_file_load(
+        self,
+        path: Path,
+        file_size: int,
+        encoding: str,
+        eol: str,
+        auto_disabled_wrap: bool,
+    ) -> None:
+        self._loading_active = False
+        self._loading_name = ""
+        self._loading_size = 0
+        self.buffer.set_enable_undo(True)
+        self.buffer.place_cursor(self.buffer.get_start_iter())
+        self.buffer.set_modified(False)
+
+        self.current_path = path
+        self.encoding = encoding
+        self.line_ending = eol
+        self._large_file_mode = True
+        self._large_file_size = file_size
+        self._large_wrap_auto_off = auto_disabled_wrap
+        self._set_read_only(True)
+        self._show_large_advisory_banner()
+        self._update_status_all()
+        self.text_view.grab_focus()
+
+    # ------------------------------------------------------------------
+    # Classic Paginated Printing (Gtk.PrintOperation + PangoCairo)
+    # ------------------------------------------------------------------
+
+    def action_page_setup(self) -> None:
+        if self._loading_active:
+            return
+        try:
+            settings = self._print_settings or Gtk.PrintSettings()
+            self._page_setup = Gtk.print_run_page_setup_dialog(self, self._page_setup, settings)
+        except Exception as exc:
+            show_info_dialog(
+                self,
+                self.i18n,
+                self.i18n.t("app.title"),
+                self.i18n.t("err.print_failed", error=str(exc)),
+                icon_name="dialog-error",
+            )
+
+    def _build_print_font_desc(self) -> Pango.FontDescription:
+        desc = Pango.FontDescription()
+        desc.set_family(self.font_family)
+        desc.set_size(int(max(6, min(72, self.font_size)) * Pango.SCALE))
+        if "bold" in self.font_style:
+            desc.set_weight(Pango.Weight.BOLD)
+        if "italic" in self.font_style:
+            desc.set_style(Pango.Style.ITALIC)
+        return desc
+
+    def action_print(self) -> None:
+        if self._loading_active:
+            return
+        start, end = self.buffer.get_bounds()
+        full_text = self.buffer.get_text(start, end, True)
+        doc_name = self._display_doc_name()
+        body_font = self._build_print_font_desc()
+        hf_font = Pango.FontDescription.from_string("Sans 9")
+
+        op = Gtk.PrintOperation()
+        op.set_job_name(doc_name)
+        op.set_unit(Gtk.Unit.POINTS)
+        op.set_use_full_page(False)
+        op.set_embed_page_setup(True)
+        op.set_show_progress(True)
+        if self._print_settings is not None:
+            op.set_print_settings(self._print_settings)
+        if self._page_setup is not None:
+            op.set_default_page_setup(self._page_setup)
+
+        state: dict[str, Any] = {
+            "pages": [[]],
+            "header_h": 14.0,
+            "footer_h": 14.0,
+            "body_top": 28.0,
+        }
+
+        def _on_begin_print(_print_op: Gtk.PrintOperation, context: Gtk.PrintContext) -> None:
+            page_w = max(72.0, float(context.get_width()))
+            page_h = max(120.0, float(context.get_height()))
+
+            probe = context.create_pango_layout()
+            probe.set_font_description(hf_font)
+            probe.set_text("Ag", -1)
+            _w, hf_h = probe.get_pixel_size()
+            header_h = max(12.0, float(hf_h))
+            footer_h = header_h
+
+            body_top = header_h + 12.0
+            body_bottom = page_h - footer_h - 12.0
+            body_avail_h = max(36.0, body_bottom - body_top)
+
+            measure = context.create_pango_layout()
+            measure.set_font_description(body_font)
+            measure.set_text("Ag", -1)
+            _bw, ref_h = measure.get_pixel_size()
+            default_line_h = max(8.0, float(ref_h))
+
+            measure.set_width(int(page_w * Pango.SCALE))
+            measure.set_wrap(Pango.WrapMode.WORD_CHAR)
+
+            pages: list[list[tuple[str, float]]] = []
+            cur_page: list[tuple[str, float]] = []
+            cur_h = 0.0
+
+            paragraphs = normalize_to_lf(full_text).split("\n")
+            for para in paragraphs:
+                if not para:
+                    if cur_h + default_line_h > body_avail_h and cur_page:
+                        pages.append(cur_page)
+                        cur_page = []
+                        cur_h = 0.0
+                    cur_page.append(("", default_line_h))
+                    cur_h += default_line_h
+                    continue
+
+                measure.set_text(para, -1)
+                raw_utf8 = para.encode("utf-8")
+                n_lines = measure.get_line_count()
+                for li in range(n_lines):
+                    pline = measure.get_line_readonly(li)
+                    if pline is None:
+                        continue
+                    _ink, log_rect = pline.get_extents()
+                    lh = max(default_line_h, float(log_rect.height) / Pango.SCALE)
+                    start_b = getattr(pline, "start_index", 0)
+                    len_b = getattr(pline, "length", len(raw_utf8))
+                    line_txt = raw_utf8[start_b : start_b + len_b].decode("utf-8", errors="replace")
+                    if cur_h + lh > body_avail_h and cur_page:
+                        pages.append(cur_page)
+                        cur_page = []
+                        cur_h = 0.0
+                    cur_page.append((line_txt, lh))
+                    cur_h += lh
+
+            if cur_page or not pages:
+                pages.append(cur_page)
+
+            state["pages"] = pages
+            state["header_h"] = header_h
+            state["footer_h"] = footer_h
+            state["body_top"] = body_top
+            _print_op.set_n_pages(len(pages))
+
+        def _on_draw_page(_print_op: Gtk.PrintOperation, context: Gtk.PrintContext, page_nr: int) -> None:
+            pages: list[list[tuple[str, float]]] = state["pages"]
+            if page_nr < 0 or page_nr >= len(pages):
+                return
+            cr = context.get_cairo_context()
+            page_w = float(context.get_width())
+            page_h = float(context.get_height())
+            header_h: float = state["header_h"]
+            footer_h: float = state["footer_h"]
+            body_top: float = state["body_top"]
+
+            # 1. Classic top filename header + hairline divider
+            hdr_layout = context.create_pango_layout()
+            hdr_layout.set_font_description(hf_font)
+            hdr_layout.set_width(int(max(36.0, page_w) * Pango.SCALE))
+            hdr_layout.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            hdr_layout.set_alignment(Pango.Alignment.CENTER)
+            hdr_layout.set_text(doc_name, -1)
+            cr.set_source_rgb(0.22, 0.26, 0.32)
+            cr.move_to(0.0, 0.0)
+            PangoCairo.show_layout(cr, hdr_layout)
+
+            cr.set_source_rgb(0.72, 0.77, 0.82)
+            cr.set_line_width(0.5)
+            cr.move_to(0.0, header_h + 4.0)
+            cr.line_to(page_w, header_h + 4.0)
+            cr.stroke()
+
+            # 2. Body lines via PangoCairo
+            body_layout = context.create_pango_layout()
+            body_layout.set_font_description(body_font)
+            body_layout.set_width(-1)
+            cr.set_source_rgb(0.0, 0.0, 0.0)
+            y = body_top
+            for line_txt, lh in pages[page_nr]:
+                if line_txt:
+                    body_layout.set_text(line_txt, -1)
+                    cr.move_to(0.0, y)
+                    PangoCairo.show_layout(cr, body_layout)
+                y += lh
+
+            # 3. Classic bottom page-number footer + hairline divider
+            ftr_rule_y = page_h - footer_h - 5.0
+            cr.set_source_rgb(0.72, 0.77, 0.82)
+            cr.set_line_width(0.5)
+            cr.move_to(0.0, ftr_rule_y)
+            cr.line_to(page_w, ftr_rule_y)
+            cr.stroke()
+
+            ftr_text = self.i18n.t("print.page_footer", page=page_nr + 1, total=len(pages))
+            ftr_layout = context.create_pango_layout()
+            ftr_layout.set_font_description(hf_font)
+            ftr_layout.set_width(int(max(36.0, page_w) * Pango.SCALE))
+            ftr_layout.set_alignment(Pango.Alignment.CENTER)
+            ftr_layout.set_text(ftr_text, -1)
+            cr.set_source_rgb(0.22, 0.26, 0.32)
+            cr.move_to(0.0, page_h - footer_h)
+            PangoCairo.show_layout(cr, ftr_layout)
+
+        op.connect("begin-print", _on_begin_print)
+        op.connect("draw-page", _on_draw_page)
+
+        try:
+            res = op.run(Gtk.PrintOperationAction.PRINT_DIALOG, self)
+            if res == Gtk.PrintOperationResult.APPLY:
+                self._print_settings = op.get_print_settings()
+                self._page_setup = op.get_default_page_setup()
+            elif res == Gtk.PrintOperationResult.ERROR:
+                show_info_dialog(
+                    self,
+                    self.i18n,
+                    self.i18n.t("app.title"),
+                    self.i18n.t("err.print_failed", error="Print operation error"),
+                    icon_name="dialog-error",
+                )
+        except GLib.Error as exc:
+            show_info_dialog(
+                self,
+                self.i18n,
+                self.i18n.t("app.title"),
+                self.i18n.t("err.print_failed", error=str(exc)),
+                icon_name="dialog-error",
+            )
+        except Exception as exc:
+            show_info_dialog(
+                self,
+                self.i18n,
+                self.i18n.t("app.title"),
+                self.i18n.t("err.print_failed", error=str(exc)),
+                icon_name="dialog-error",
+            )
+
     def action_save(self, on_saved: Callable[[], None] | None = None) -> None:
+        if self._loading_active or self._read_only:
+            return
         if self.current_path is None:
             self.action_save_as(on_saved=on_saved)
             return
@@ -2205,6 +2809,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
             on_saved()
 
     def action_save_as(self, on_saved: Callable[[], None] | None = None) -> None:
+        if self._loading_active:
+            return
         dlg = Gtk.FileDialog()
         dlg.set_title(self.i18n.t("dlg.save_title"))
         dlg.set_modal(True)
@@ -2272,6 +2878,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
         return True
 
     def _on_window_destroy(self, _win: Gtk.Widget) -> None:
+        self._cancel_active_load(restore_empty=False)
         if self.gsettings is not None and self._lang_handler_id is not None:
             try:
                 self.gsettings.disconnect(self._lang_handler_id)
@@ -2291,31 +2898,38 @@ class Aero7NotepadWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def action_undo(self) -> None:
-        if self.buffer.get_can_undo():
+        if not self._read_only and not self._loading_active and self.buffer.get_can_undo():
             self.buffer.undo()
 
     def action_redo(self) -> None:
-        if self.buffer.get_can_redo():
+        if not self._read_only and not self._loading_active and self.buffer.get_can_redo():
             self.buffer.redo()
 
     def action_cut(self) -> None:
-        self.buffer.cut_clipboard(self.text_view.get_clipboard(), True)
+        if not self._read_only and not self._loading_active:
+            self.buffer.cut_clipboard(self.text_view.get_clipboard(), True)
 
     def action_copy(self) -> None:
         self.buffer.copy_clipboard(self.text_view.get_clipboard())
 
     def action_paste(self) -> None:
-        self.buffer.paste_clipboard(self.text_view.get_clipboard(), None, True)
+        if not self._read_only and not self._loading_active:
+            self.buffer.paste_clipboard(self.text_view.get_clipboard(), None, True)
 
     def action_delete(self) -> None:
-        self.buffer.delete_selection(True, True)
+        if not self._read_only and not self._loading_active:
+            self.buffer.delete_selection(True, True)
 
     def action_select_all(self) -> None:
+        if self._loading_active:
+            return
         start, end = self.buffer.get_bounds()
         self.buffer.select_range(start, end)
         self.text_view.grab_focus()
 
     def action_time_date(self) -> None:
+        if self._read_only or self._loading_active:
+            return
         stamp = datetime.now().strftime("%H:%M %Y/%m/%d")
         self.buffer.begin_user_action()
         self.buffer.delete_selection(True, True)
@@ -2335,6 +2949,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
         return text
 
     def action_find(self) -> None:
+        if self._loading_active:
+            return
         sel = self._single_line_selection()
         if self._find_dialog is None:
             self._find_dialog = Aero7FindDialog(self)
@@ -2354,6 +2970,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self.execute_find(down=down, dialog_parent=self)
 
     def action_replace(self) -> None:
+        if self._read_only or self._loading_active:
+            return
         sel = self._single_line_selection()
         if self._replace_dialog is None:
             self._replace_dialog = Aero7ReplaceDialog(self)
@@ -2407,6 +3025,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
         return True
 
     def execute_replace_one(self, dialog_parent: Gtk.Window | None = None) -> None:
+        if self._read_only or self._loading_active:
+            return
         query = self.find_text
         if not query:
             return
@@ -2428,6 +3048,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self.execute_find(down=True, dialog_parent=dialog_parent)
 
     def execute_replace_all(self) -> int:
+        if self._read_only or self._loading_active:
+            return 0
         query = self.find_text
         if not query:
             return 0
@@ -2458,6 +3080,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
         return count
 
     def action_goto(self) -> None:
+        if self._loading_active:
+            return
         Aero7GoToDialog(self)
 
     def goto_line(self, line_1based: int) -> None:
@@ -2599,6 +3223,11 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self._menu_btns["help"].set_label(self.i18n.t("menu.help"))
         self._update_title()
         self._update_status_all()
+        if self.info_bar.get_visible():
+            if self._loading_active:
+                self._show_loading_banner(self._loading_name, self._loading_size)
+            elif self._large_file_mode:
+                self._show_large_advisory_banner()
         if self._find_dialog is not None:
             self._find_dialog.refresh_i18n()
         if self._replace_dialog is not None:

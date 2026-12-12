@@ -77,6 +77,21 @@ PEN_COLORS: dict[str, tuple[float, float, float]] = {
     "black": (0x14 / 255.0, 0x14 / 255.0, 0x14 / 255.0),
 }
 
+EXTENDED_PALETTE: tuple[tuple[str, tuple[float, float, float]], ...] = (
+    ("#E01E1E", (0xE0 / 255.0, 0x1E / 255.0, 0x1E / 255.0)),
+    ("#F07814", (0xF0 / 255.0, 0x78 / 255.0, 0x14 / 255.0)),
+    ("#E6B800", (0xE6 / 255.0, 0xB8 / 255.0, 0x00 / 255.0)),
+    ("#189E3C", (0x18 / 255.0, 0x9E / 255.0, 0x3C / 255.0)),
+    ("#0097A7", (0x00 / 255.0, 0x97 / 255.0, 0xA7 / 255.0)),
+    ("#1464D6", (0x14 / 255.0, 0x64 / 255.0, 0xD6 / 255.0)),
+    ("#7E3AF2", (0x7E / 255.0, 0x3A / 255.0, 0xF2 / 255.0)),
+    ("#D81B60", (0xD8 / 255.0, 0x1B / 255.0, 0x60 / 255.0)),
+    ("#141414", (0x14 / 255.0, 0x14 / 255.0, 0x14 / 255.0)),
+    ("#607080", (0x60 / 255.0, 0x70 / 255.0, 0x80 / 255.0)),
+    ("#795548", (0x79 / 255.0, 0x55 / 255.0, 0x48 / 255.0)),
+    ("#FFFFFF", (1.0, 1.0, 1.0)),
+)
+
 BORDER_COLORS: dict[str, tuple[float, float, float]] = {
     "red": (0xFF / 255.0, 0x1A / 255.0, 0x1A / 255.0),
     "blue": (0x14 / 255.0, 0x64 / 255.0, 0xD6 / 255.0),
@@ -107,9 +122,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "tb.save": "Save Snip",
         "tb.copy": "Copy",
         "tb.pen": "Pen",
+        "tb.rect": "Rectangle",
+        "tb.arrow": "Arrow",
         "tb.highlighter": "Highlighter",
         "tb.eraser": "Eraser",
         "tb.undo": "Undo",
+        "tb.redo": "Redo",
         "mode.rect": "Rectangular Snip",
         "mode.freeform": "Free-form Snip",
         "mode.window": "Window / Area Snip",
@@ -132,11 +150,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.pen_red": "Red Pen",
         "menu.pen_blue": "Blue Pen",
         "menu.pen_black": "Black Pen",
+        "menu.rect": "Rectangle",
+        "menu.arrow": "Arrow",
+        "menu.custom_color": "Custom Color...",
         "menu.highlighter": "Highlighter",
         "menu.eraser": "Eraser",
         "menu.options": "Options...",
         "menu.about": "About Snipping Tool",
-        "pen.hdr_color": "Pen Color",
+        "pen.hdr_color": "Quick Colors",
+        "pen.hdr_palette": "Extended Palette",
         "pen.hdr_width": "Tip Thickness",
         "pen.w2": "Thin (2 px)",
         "pen.w4": "Medium (4 px)",
@@ -168,6 +190,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "opt.cancel": "Cancel",
         "dlg.save_title": "Save Snip As",
         "dlg.open_title": "Open Image for Annotation",
+        "dlg.color_title": "Choose Stroke Color",
+        "dlg.color_hex": "Hex color (#RRGGBB):",
+        "dlg.color_invalid": "Please enter a valid #RRGGBB color.",
         "dlg.default_name": "Capture",
         "filter.png": "PNG Image (*.png)",
         "filter.jpeg": "JPEG Image (*.jpg, *.jpeg)",
@@ -181,7 +206,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "  Ctrl+N — New Snip   ·   Ctrl+O — Open Image\n"
             "  Ctrl+S — Save As    ·   Ctrl+C — Copy to Clipboard\n"
             "  Ctrl+Z / Ctrl+Y — Undo / Redo\n"
-            "  1 / 2 / 3 — Pen / Highlighter / Eraser   ·   Esc — Cancel"
+            "  1 / 2 / 3 — Pen / Highlighter / Eraser\n"
+            "  4 / 5 — Rectangle / Arrow   ·   Esc — Cancel"
         ),
         "toast.copied": "Copied snip to Clipboard",
         "toast.auto_copied": "Snip captured and copied to Clipboard",
@@ -193,6 +219,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "status.no_img": "No image",
         "status.strokes": "{n} strokes",
         "status.tool_pen": "Pen ({color}, {w}px)",
+        "status.tool_rect": "Rectangle ({color}, {w}px)",
+        "status.tool_arrow": "Arrow ({color}, {w}px)",
         "status.tool_hl": "Highlighter (16px)",
         "status.tool_eraser": "Stroke Eraser",
         "tip.new": "Start a new snip (Ctrl+N)",
@@ -204,9 +232,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.copy": "Copy to Clipboard (Ctrl+C)",
         "tip.pen": "Pen tool (1)",
         "tip.pen_menu": "Pen color and thickness",
+        "tip.rect": "Rectangle annotation (4)",
+        "tip.arrow": "Arrow annotation (5)",
+        "tip.color": "Choose stroke color & thickness",
         "tip.highlighter": "Yellow Highlighter (2)",
         "tip.eraser": "Stroke Eraser (3)",
         "tip.undo": "Undo last action (Ctrl+Z)",
+        "tip.redo": "Redo last undone action (Ctrl+Y)",
     },
     "zh-CN": {
         "app.title": "截图工具",
@@ -218,9 +250,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "tb.save": "保存截图",
         "tb.copy": "复制",
         "tb.pen": "笔",
+        "tb.rect": "矩形",
+        "tb.arrow": "箭头",
         "tb.highlighter": "荧光笔",
         "tb.eraser": "橡皮擦",
         "tb.undo": "撤销",
+        "tb.redo": "重做",
         "mode.rect": "矩形截图",
         "mode.freeform": "任意格式截图",
         "mode.window": "窗口/区域选择",
@@ -243,11 +278,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.pen_red": "红色笔",
         "menu.pen_blue": "蓝色笔",
         "menu.pen_black": "黑色笔",
+        "menu.rect": "矩形标注",
+        "menu.arrow": "箭头标注",
+        "menu.custom_color": "自定义颜色...",
         "menu.highlighter": "荧光笔",
         "menu.eraser": "橡皮擦",
         "menu.options": "选项...",
         "menu.about": "关于截图工具",
-        "pen.hdr_color": "笔颜色",
+        "pen.hdr_color": "快捷颜色",
+        "pen.hdr_palette": "扩展色板",
         "pen.hdr_width": "笔尖粗细",
         "pen.w2": "细 (2 px)",
         "pen.w4": "中 (4 px)",
@@ -279,6 +318,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "opt.cancel": "取消",
         "dlg.save_title": "另存为",
         "dlg.open_title": "打开图片进行批注",
+        "dlg.color_title": "选择笔触颜色",
+        "dlg.color_hex": "十六进制颜色 (#RRGGBB):",
+        "dlg.color_invalid": "请输入有效的 #RRGGBB 颜色值。",
         "dlg.default_name": "捕获",
         "filter.png": "PNG 图像 (*.png)",
         "filter.jpeg": "JPEG 图像 (*.jpg, *.jpeg)",
@@ -292,7 +334,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "  Ctrl+N — 新建截图   ·   Ctrl+O — 打开图片\n"
             "  Ctrl+S — 另存为     ·   Ctrl+C — 复制到剪贴板\n"
             "  Ctrl+Z / Ctrl+Y — 撤销 / 重做\n"
-            "  1 / 2 / 3 — 笔 / 荧光笔 / 橡皮擦   ·   Esc — 取消"
+            "  1 / 2 / 3 — 笔 / 荧光笔 / 橡皮擦\n"
+            "  4 / 5 — 矩形 / 箭头   ·   Esc — 取消"
         ),
         "toast.copied": "已将截图复制到剪贴板",
         "toast.auto_copied": "截图完成，已自动复制到剪贴板",
@@ -304,6 +347,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "status.no_img": "无图像",
         "status.strokes": "{n} 条批注",
         "status.tool_pen": "笔 ({color}, {w}px)",
+        "status.tool_rect": "矩形 ({color}, {w}px)",
+        "status.tool_arrow": "箭头 ({color}, {w}px)",
         "status.tool_hl": "荧光笔 (16px)",
         "status.tool_eraser": "笔画橡皮擦",
         "tip.new": "开始新建截图 (Ctrl+N)",
@@ -315,9 +360,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.copy": "复制到剪贴板 (Ctrl+C)",
         "tip.pen": "笔工具 (1)",
         "tip.pen_menu": "选择笔颜色与粗细",
+        "tip.rect": "矩形标注 (4)",
+        "tip.arrow": "箭头标注 (5)",
+        "tip.color": "选择笔触颜色与粗细",
         "tip.highlighter": "黄色荧光笔 (2)",
         "tip.eraser": "笔画橡皮擦 (3)",
         "tip.undo": "撤销上一步操作 (Ctrl+Z)",
+        "tip.redo": "重做上一步撤销的操作 (Ctrl+Y)",
     },
     "zh-TW": {
         "app.title": "剪取工具",
@@ -329,9 +378,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "tb.save": "儲存剪取",
         "tb.copy": "複製",
         "tb.pen": "畫筆",
+        "tb.rect": "矩形",
+        "tb.arrow": "箭頭",
         "tb.highlighter": "螢光筆",
         "tb.eraser": "橡皮擦",
         "tb.undo": "復原",
+        "tb.redo": "重做",
         "mode.rect": "矩形剪取",
         "mode.freeform": "任意格式剪取",
         "mode.window": "視窗/區域選取",
@@ -354,11 +406,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.pen_red": "紅色畫筆",
         "menu.pen_blue": "藍色畫筆",
         "menu.pen_black": "黑色畫筆",
+        "menu.rect": "矩形標記",
+        "menu.arrow": "箭頭標記",
+        "menu.custom_color": "自訂色彩...",
         "menu.highlighter": "螢光筆",
         "menu.eraser": "橡皮擦",
         "menu.options": "選項...",
         "menu.about": "關於剪取工具",
-        "pen.hdr_color": "畫筆色彩",
+        "pen.hdr_color": "快捷色彩",
+        "pen.hdr_palette": "擴充色盤",
         "pen.hdr_width": "筆尖粗細",
         "pen.w2": "細 (2 px)",
         "pen.w4": "中 (4 px)",
@@ -390,6 +446,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "opt.cancel": "取消",
         "dlg.save_title": "另存新檔",
         "dlg.open_title": "開啟圖片進行標記",
+        "dlg.color_title": "選擇筆觸色彩",
+        "dlg.color_hex": "十六進位色彩 (#RRGGBB):",
+        "dlg.color_invalid": "請輸入有效的 #RRGGBB 色彩值。",
         "dlg.default_name": "擷取",
         "filter.png": "PNG 影像 (*.png)",
         "filter.jpeg": "JPEG 影像 (*.jpg, *.jpeg)",
@@ -403,7 +462,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "  Ctrl+N — 新增剪取   ·   Ctrl+O — 開啟圖片\n"
             "  Ctrl+S — 另存新檔   ·   Ctrl+C — 複製到剪貼簿\n"
             "  Ctrl+Z / Ctrl+Y — 復原 / 重做\n"
-            "  1 / 2 / 3 — 畫筆 / 螢光筆 / 橡皮擦   ·   Esc — 取消"
+            "  1 / 2 / 3 — 畫筆 / 螢光筆 / 橡皮擦\n"
+            "  4 / 5 — 矩形 / 箭頭   ·   Esc — 取消"
         ),
         "toast.copied": "已將剪取複製到剪貼簿",
         "toast.auto_copied": "擷取完成，已自動複製到剪貼簿",
@@ -415,6 +475,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "status.no_img": "無影像",
         "status.strokes": "{n} 筆標記",
         "status.tool_pen": "畫筆 ({color}, {w}px)",
+        "status.tool_rect": "矩形 ({color}, {w}px)",
+        "status.tool_arrow": "箭頭 ({color}, {w}px)",
         "status.tool_hl": "螢光筆 (16px)",
         "status.tool_eraser": "筆劃橡皮擦",
         "tip.new": "開始新的剪取 (Ctrl+N)",
@@ -426,9 +488,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.copy": "複製到剪貼簿 (Ctrl+C)",
         "tip.pen": "畫筆工具 (1)",
         "tip.pen_menu": "選擇畫筆色彩與粗細",
+        "tip.rect": "矩形標記 (4)",
+        "tip.arrow": "箭頭標記 (5)",
+        "tip.color": "選擇筆觸色彩與粗細",
         "tip.highlighter": "黃色螢光筆 (2)",
         "tip.eraser": "筆劃橡皮擦 (3)",
         "tip.undo": "復原上一個動作 (Ctrl+Z)",
+        "tip.redo": "重做上一個復原的動作 (Ctrl+Y)",
     },
     "ja": {
         "app.title": "Snipping Tool",
@@ -440,9 +506,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "tb.save": "保存",
         "tb.copy": "コピー",
         "tb.pen": "ペン",
+        "tb.rect": "四角形",
+        "tb.arrow": "矢印",
         "tb.highlighter": "蛍光ペン",
         "tb.eraser": "消しゴム",
         "tb.undo": "元に戻す",
+        "tb.redo": "やり直し",
         "mode.rect": "四角形の領域切り取り",
         "mode.freeform": "自由形式の領域切り取り",
         "mode.window": "ウィンドウ/領域選択",
@@ -465,11 +534,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.pen_red": "赤のペン",
         "menu.pen_blue": "青のペン",
         "menu.pen_black": "黒のペン",
+        "menu.rect": "四角形",
+        "menu.arrow": "矢印",
+        "menu.custom_color": "カスタムの色...",
         "menu.highlighter": "蛍光ペン",
         "menu.eraser": "消しゴム",
         "menu.options": "オプション...",
         "menu.about": "Snipping Tool のバージョン情報",
-        "pen.hdr_color": "ペンの色",
+        "pen.hdr_color": "クイック カラー",
+        "pen.hdr_palette": "拡張パレット",
         "pen.hdr_width": "ペンの太さ",
         "pen.w2": "細 (2 px)",
         "pen.w4": "中 (4 px)",
@@ -501,6 +574,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "opt.cancel": "キャンセル",
         "dlg.save_title": "名前を付けて保存",
         "dlg.open_title": "注釈を付ける画像を開く",
+        "dlg.color_title": "線の色を選択",
+        "dlg.color_hex": "16 進数カラー (#RRGGBB):",
+        "dlg.color_invalid": "有効な #RRGGBB 形式の色を入力してください。",
         "dlg.default_name": "キャプチャ",
         "filter.png": "PNG 画像 (*.png)",
         "filter.jpeg": "JPEG 画像 (*.jpg, *.jpeg)",
@@ -514,7 +590,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "  Ctrl+N — 新規切り取り   ·   Ctrl+O — 画像を開く\n"
             "  Ctrl+S — 名前を付けて保存   ·   Ctrl+C — コピー\n"
             "  Ctrl+Z / Ctrl+Y — 元に戻す / やり直し\n"
-            "  1 / 2 / 3 — ペン / 蛍光ペン / 消しゴム   ·   Esc — キャンセル"
+            "  1 / 2 / 3 — ペン / 蛍光ペン / 消しゴム\n"
+            "  4 / 5 — 四角形 / 矢印   ·   Esc — キャンセル"
         ),
         "toast.copied": "クリップボードにコピーしました",
         "toast.auto_copied": "キャプチャしてクリップボードにコピーしました",
@@ -526,6 +603,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "status.no_img": "画像なし",
         "status.strokes": "{n} ストローク",
         "status.tool_pen": "ペン ({color}, {w}px)",
+        "status.tool_rect": "四角形 ({color}, {w}px)",
+        "status.tool_arrow": "矢印 ({color}, {w}px)",
         "status.tool_hl": "蛍光ペン (16px)",
         "status.tool_eraser": "ストローク消しゴム",
         "tip.new": "新規切り取りを開始 (Ctrl+N)",
@@ -537,9 +616,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.copy": "クリップボードにコピー (Ctrl+C)",
         "tip.pen": "ペン (1)",
         "tip.pen_menu": "ペンの色と太さを変更",
+        "tip.rect": "四角形注釈 (4)",
+        "tip.arrow": "矢印注釈 (5)",
+        "tip.color": "線の色と太さを選択",
         "tip.highlighter": "蛍光ペン (2)",
         "tip.eraser": "消しゴム (3)",
         "tip.undo": "元に戻す (Ctrl+Z)",
+        "tip.redo": "やり直し (Ctrl+Y)",
     },
     "ko": {
         "app.title": "캡처 도구",
@@ -551,9 +634,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "tb.save": "저장",
         "tb.copy": "복사",
         "tb.pen": "펜",
+        "tb.rect": "사각형",
+        "tb.arrow": "화살표",
         "tb.highlighter": "형광펜",
         "tb.eraser": "지우개",
         "tb.undo": "실행 취소",
+        "tb.redo": "다시 실행",
         "mode.rect": "사각형 캡처",
         "mode.freeform": "자유형 캡처",
         "mode.window": "창/영역 선택 캡처",
@@ -576,11 +662,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.pen_red": "빨간색 펜",
         "menu.pen_blue": "파란색 펜",
         "menu.pen_black": "검은색 펜",
+        "menu.rect": "사각형",
+        "menu.arrow": "화살표",
+        "menu.custom_color": "사용자 지정 색...",
         "menu.highlighter": "형광펜",
         "menu.eraser": "지우개",
         "menu.options": "옵션...",
         "menu.about": "캡처 도구 정보",
-        "pen.hdr_color": "펜 색",
+        "pen.hdr_color": "빠른 색",
+        "pen.hdr_palette": "확장 팔레트",
         "pen.hdr_width": "펜 굵기",
         "pen.w2": "얇게 (2 px)",
         "pen.w4": "보통 (4 px)",
@@ -612,6 +702,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "opt.cancel": "취소",
         "dlg.save_title": "다른 이름으로 저장",
         "dlg.open_title": "주석을 달 이미지 열기",
+        "dlg.color_title": "선 색 선택",
+        "dlg.color_hex": "16진수 색상 (#RRGGBB):",
+        "dlg.color_invalid": "올바른 #RRGGBB 색상을 입력하세요.",
         "dlg.default_name": "캡처",
         "filter.png": "PNG 이미지 (*.png)",
         "filter.jpeg": "JPEG 이미지 (*.jpg, *.jpeg)",
@@ -625,7 +718,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "  Ctrl+N — 새 캡처   ·   Ctrl+O — 이미지 열기\n"
             "  Ctrl+S — 저장      ·   Ctrl+C — 클립보드에 복사\n"
             "  Ctrl+Z / Ctrl+Y — 실행 취소 / 다시 실행\n"
-            "  1 / 2 / 3 — 펜 / 형광펜 / 지우개   ·   Esc — 취소"
+            "  1 / 2 / 3 — 펜 / 형광펜 / 지우개\n"
+            "  4 / 5 — 사각형 / 화살표   ·   Esc — 취소"
         ),
         "toast.copied": "캡처를 클립보드에 복사했습니다",
         "toast.auto_copied": "캡처 완료, 클립보드에 자동 복사됨",
@@ -637,6 +731,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "status.no_img": "이미지 없음",
         "status.strokes": "주석 {n}개",
         "status.tool_pen": "펜 ({color}, {w}px)",
+        "status.tool_rect": "사각형 ({color}, {w}px)",
+        "status.tool_arrow": "화살표 ({color}, {w}px)",
         "status.tool_hl": "형광펜 (16px)",
         "status.tool_eraser": "획 지우개",
         "tip.new": "새 캡처 시작 (Ctrl+N)",
@@ -648,9 +744,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.copy": "클립보드에 복사 (Ctrl+C)",
         "tip.pen": "펜 도구 (1)",
         "tip.pen_menu": "펜 색 및 굵기 선택",
+        "tip.rect": "사각형 주석 (4)",
+        "tip.arrow": "화살표 주석 (5)",
+        "tip.color": "선 색 및 굵기 선택",
         "tip.highlighter": "노란색 형광펜 (2)",
         "tip.eraser": "획 지우개 (3)",
         "tip.undo": "마지막 작업 실행 취소 (Ctrl+Z)",
+        "tip.redo": "다시 실행 (Ctrl+Y)",
     },
 }
 
@@ -662,11 +762,62 @@ STRINGS: dict[str, dict[str, str]] = {
 
 @dataclass
 class Stroke:
-    kind: str  # "pen" | "highlighter"
+    kind: str  # "pen" | "highlighter" | "rect" | "arrow"
     color: tuple[float, float, float]
     alpha: float
     width: float
     points: list[tuple[float, float]] = field(default_factory=list)
+
+
+def _rgb_to_hex(rgb: tuple[float, float, float]) -> str:
+    r = max(0, min(255, int(round(rgb[0] * 255.0))))
+    g = max(0, min(255, int(round(rgb[1] * 255.0))))
+    b = max(0, min(255, int(round(rgb[2] * 255.0))))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _hex_to_rgb(hex_str: str) -> tuple[float, float, float] | None:
+    s = hex_str.strip().lstrip("#")
+    if len(s) != 6:
+        return None
+    try:
+        r = int(s[0:2], 16) / 255.0
+        g = int(s[2:4], 16) / 255.0
+        b = int(s[4:6], 16) / 255.0
+        return (r, g, b)
+    except ValueError:
+        return None
+
+
+def _arrow_geometry(
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    width: float,
+) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
+    """Compute (shaft_end, left_barb, right_barb) for an arrow from (x0,y0) to (x1,y1)."""
+    dx = x1 - x0
+    dy = y1 - y0
+    length = math.hypot(dx, dy)
+    if length < 1e-6:
+        return (x1, y1), (x1, y1), (x1, y1)
+    angle = math.atan2(dy, dx)
+    head_len = min(length * 0.45, max(12.0, width * 3.8))
+    spread = math.radians(26.0)
+    shaft_end = (
+        x1 - head_len * 0.72 * math.cos(angle),
+        y1 - head_len * 0.72 * math.sin(angle),
+    )
+    left_barb = (
+        x1 - head_len * math.cos(angle - spread),
+        y1 - head_len * math.sin(angle - spread),
+    )
+    right_barb = (
+        x1 - head_len * math.cos(angle + spread),
+        y1 - head_len * math.sin(angle + spread),
+    )
+    return shaft_end, left_barb, right_barb
 
 
 def _point_to_segment_dist(
@@ -750,6 +901,38 @@ def stroke_hit_test(
     if not pts:
         return False
     threshold = max(stroke.width * 0.5, 4.0) + 6.0
+
+    if stroke.kind == "rect" and len(pts) >= 2:
+        ax, ay = pts[0]
+        bx, by = pts[-1]
+        left, right = min(ax, bx), max(ax, bx)
+        top, bottom = min(ay, by), max(ay, by)
+        edges = (
+            (left, top, right, top),
+            (right, top, right, bottom),
+            (right, bottom, left, bottom),
+            (left, bottom, left, top),
+        )
+        for ex1, ey1, ex2, ey2 in edges:
+            if _segment_to_segment_dist(x1, y1, x2, y2, ex1, ey1, ex2, ey2) <= threshold:
+                return True
+        return False
+
+    if stroke.kind == "arrow" and len(pts) >= 2:
+        ax, ay = pts[0]
+        bx, by = pts[-1]
+        _shaft_end, left_b, right_b = _arrow_geometry(ax, ay, bx, by, stroke.width)
+        segs = (
+            (ax, ay, bx, by),
+            (bx, by, left_b[0], left_b[1]),
+            (bx, by, right_b[0], right_b[1]),
+            (left_b[0], left_b[1], right_b[0], right_b[1]),
+        )
+        for sx1, sy1, sx2, sy2 in segs:
+            if _segment_to_segment_dist(x1, y1, x2, y2, sx1, sy1, sx2, sy2) <= threshold:
+                return True
+        return False
+
     if len(pts) == 1:
         return _point_to_segment_dist(pts[0][0], pts[0][1], x1, y1, x2, y2) <= threshold
     for i in range(len(pts) - 1):
@@ -761,7 +944,7 @@ def stroke_hit_test(
 
 
 def draw_stroke(cr: cairo.Context, stroke: Stroke) -> None:
-    """Render a smooth anti-aliased Win7 Pen or Flat-Tip Translucent Highlighter stroke."""
+    """Render a smooth anti-aliased Win7 Pen, Highlighter, Rectangle, or Arrow annotation."""
     pts = stroke.points
     if not pts:
         return
@@ -770,7 +953,36 @@ def draw_stroke(cr: cairo.Context, stroke: Stroke) -> None:
     cr.set_source_rgba(r, g, b, stroke.alpha)
     cr.set_line_width(stroke.width)
 
-    if stroke.kind == "highlighter":
+    if stroke.kind == "rect":
+        if len(pts) >= 2:
+            x0, y0 = pts[0]
+            x1, y1 = pts[-1]
+            rx, ry = min(x0, x1), min(y0, y1)
+            rw, rh = abs(x1 - x0), abs(y1 - y0)
+            cr.set_line_cap(cairo.LINE_CAP_SQUARE)
+            cr.set_line_join(cairo.LINE_JOIN_MITER)
+            cr.rectangle(rx, ry, rw, rh)
+            cr.stroke()
+    elif stroke.kind == "arrow":
+        if len(pts) >= 2:
+            x0, y0 = pts[0]
+            x1, y1 = pts[-1]
+            if math.hypot(x1 - x0, y1 - y0) < 1.5:
+                cr.arc(x0, y0, stroke.width * 0.5, 0.0, 2.0 * math.pi)
+                cr.fill()
+            else:
+                shaft_end, left_b, right_b = _arrow_geometry(x0, y0, x1, y1, stroke.width)
+                cr.set_line_cap(cairo.LINE_CAP_ROUND)
+                cr.set_line_join(cairo.LINE_JOIN_ROUND)
+                cr.move_to(x0, y0)
+                cr.line_to(shaft_end[0], shaft_end[1])
+                cr.stroke()
+                cr.move_to(x1, y1)
+                cr.line_to(left_b[0], left_b[1])
+                cr.line_to(right_b[0], right_b[1])
+                cr.close_path()
+                cr.fill()
+    elif stroke.kind == "highlighter":
         cr.set_line_cap(cairo.LINE_CAP_SQUARE)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
         if len(pts) == 1:
@@ -1154,6 +1366,30 @@ def make_snip_glyph(
             cr.stroke()
             cr.restore()
 
+        elif kind == "rect":
+            # Crisp colored rectangle annotation glyph
+            sr, sg, sb = color_cb() if color_cb else (0.88, 0.12, 0.12)
+            cr.rectangle(2.5, 3.5, 11.0, 9.0)
+            cr.set_source_rgba(sr, sg, sb, 0.14 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(sr, sg, sb, 0.96 * alpha)
+            cr.set_line_width(1.8)
+            cr.stroke()
+
+        elif kind == "arrow":
+            # Crisp diagonal colored arrow annotation glyph
+            sr, sg, sb = color_cb() if color_cb else (0.88, 0.12, 0.12)
+            cr.set_source_rgba(sr, sg, sb, 0.96 * alpha)
+            cr.set_line_width(2.0)
+            cr.move_to(2.8, 13.0)
+            cr.line_to(10.8, 5.0)
+            cr.stroke()
+            cr.move_to(13.6, 2.4)
+            cr.line_to(7.8, 3.6)
+            cr.line_to(12.2, 8.0)
+            cr.close_path()
+            cr.fill()
+
         elif kind == "undo":
             # Curved sapphire-blue Win7 Undo arrow
             cr.set_source_rgba(0.14, 0.44, 0.78, 0.96 * alpha)
@@ -1166,6 +1402,21 @@ def make_snip_glyph(
             cr.move_to(2.4, 6.6)
             cr.line_to(6.8, 3.6)
             cr.line_to(6.4, 8.8)
+            cr.close_path()
+            cr.fill()
+
+        elif kind == "redo":
+            # Mirrored curved sapphire-blue Win7 Redo arrow
+            cr.set_source_rgba(0.14, 0.44, 0.78, 0.96 * alpha)
+            cr.set_line_width(2.0)
+            cr.move_to(11.6, 6.4)
+            cr.curve_to(7.2, 4.2, 2.6, 6.2, 3.0, 10.2)
+            cr.curve_to(3.4, 12.6, 5.8, 13.6, 8.8, 13.4)
+            cr.stroke()
+            # Arrowhead
+            cr.move_to(13.6, 6.6)
+            cr.line_to(9.2, 3.6)
+            cr.line_to(9.6, 8.8)
             cr.close_path()
             cr.fill()
 
@@ -1567,6 +1818,9 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.opt_auto_copy = True
         self.opt_show_border = True
         self.opt_border_color = "red"
+        self.pen_color_key = "red"  # "red" | "blue" | "black" | "custom"
+        self.pen_custom_rgb: tuple[float, float, float] = PEN_COLORS["red"]
+        self.pen_width = 4  # 2 | 4 | 7
         self._load_user_options()
 
         # Core application state
@@ -1575,9 +1829,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.delay_seconds = 0
 
         # Active annotation tool state
-        self.active_tool = "pen"  # "pen" | "highlighter" | "eraser"
-        self.pen_color_key = "red"  # "red" | "blue" | "black"
-        self.pen_width = 4  # 2 | 4 | 7
+        self.active_tool = "pen"  # "pen" | "rect" | "arrow" | "highlighter" | "eraser"
         self._syncing_tools = False
 
         # Captured / opened image + vector strokes
@@ -1656,8 +1908,9 @@ class Aero7SnippingWindow(Aero7AppWindow):
         drop_target.connect("drop", self._on_file_drop)
         self.client_box.add_controller(drop_target)
 
-        # Keyboard shortcuts & cleanup hook
+        # Keyboard shortcuts & cleanup hook (CAPTURE phase ensures Ctrl+Z/Y/C/S/N always trigger)
         key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         key_ctrl.connect("key-pressed", self._on_key_pressed)
         self.add_controller(key_ctrl)
         self.connect("close-request", self._on_close_request)
@@ -1685,6 +1938,16 @@ class Aero7SnippingWindow(Aero7AppWindow):
                     bc = str(data.get("border_color", "red"))
                     if bc in BORDER_COLORS:
                         self.opt_border_color = bc
+                    pk = str(data.get("pen_color_key", "red"))
+                    if pk in PEN_COLORS or pk == "custom":
+                        self.pen_color_key = pk
+                    chex = str(data.get("pen_custom_hex", ""))
+                    parsed_rgb = _hex_to_rgb(chex)
+                    if parsed_rgb is not None:
+                        self.pen_custom_rgb = parsed_rgb
+                    pw = int(data.get("pen_width", 4))
+                    if pw in PEN_WIDTHS:
+                        self.pen_width = pw
         except Exception:
             pass
 
@@ -1697,6 +1960,9 @@ class Aero7SnippingWindow(Aero7AppWindow):
                         "auto_copy": self.opt_auto_copy,
                         "show_border": self.opt_show_border,
                         "border_color": self.opt_border_color,
+                        "pen_color_key": self.pen_color_key,
+                        "pen_custom_hex": _rgb_to_hex(self.pen_custom_rgb),
+                        "pen_width": self.pen_width,
                     },
                     indent=2,
                 ),
@@ -1937,7 +2203,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
             "pen",
             16,
             16,
-            color_cb=lambda: PEN_COLORS.get(self.pen_color_key, PEN_COLORS["red"]),
+            color_cb=self._current_pen_rgb,
         )
         pen_inner.append(self.pen_glyph)
         self.lbl_pen = Gtk.Label()
@@ -1953,6 +2219,30 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_pen_arrow.connect("clicked", self._show_pen_popover)
         pen_group.append(self.btn_pen_arrow)
         etb.append(pen_group)
+
+        # Rectangle Annotation Toggle
+        self.btn_tool_rect = Gtk.ToggleButton()
+        self.btn_tool_rect.add_css_class("sn-tb-btn")
+        rect_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        self.rect_glyph = make_snip_glyph("rect", 16, 16, color_cb=self._current_pen_rgb)
+        rect_inner.append(self.rect_glyph)
+        self.lbl_rect = Gtk.Label()
+        rect_inner.append(self.lbl_rect)
+        self.btn_tool_rect.set_child(rect_inner)
+        self.btn_tool_rect.connect("toggled", self._on_tool_toggled, "rect")
+        etb.append(self.btn_tool_rect)
+
+        # Arrow Annotation Toggle
+        self.btn_tool_arrow = Gtk.ToggleButton()
+        self.btn_tool_arrow.add_css_class("sn-tb-btn")
+        arrow_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        self.arrow_glyph = make_snip_glyph("arrow", 16, 16, color_cb=self._current_pen_rgb)
+        arrow_inner.append(self.arrow_glyph)
+        self.lbl_arrow = Gtk.Label()
+        arrow_inner.append(self.lbl_arrow)
+        self.btn_tool_arrow.set_child(arrow_inner)
+        self.btn_tool_arrow.connect("toggled", self._on_tool_toggled, "arrow")
+        etb.append(self.btn_tool_arrow)
 
         # Highlighter Toggle
         self.btn_tool_hl = Gtk.ToggleButton()
@@ -1976,6 +2266,22 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_tool_eraser.connect("toggled", self._on_tool_toggled, "eraser")
         etb.append(self.btn_tool_eraser)
 
+        # Stroke Color Picker Button (Quick Red/Blue/Black + Extended Palette + Custom Color)
+        self.btn_color_picker = Gtk.Button()
+        self.btn_color_picker.add_css_class("sn-tb-btn")
+        self.btn_color_picker.add_css_class("sn-color-picker-btn")
+        col_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.color_swatch_glyph = make_snip_glyph("swatch", 14, 14, color_cb=self._current_pen_rgb)
+        col_inner.append(self.color_swatch_glyph)
+        col_inner.append(make_snip_glyph("chevron", 8, 12))
+        self.btn_color_picker.set_child(col_inner)
+        self.btn_color_picker.connect("clicked", self._show_pen_popover)
+        etb.append(self.btn_color_picker)
+
+        sep2 = Gtk.Box()
+        sep2.add_css_class("sn-tb-sep")
+        etb.append(sep2)
+
         # Undo
         self.btn_undo = Gtk.Button()
         self.btn_undo.add_css_class("sn-tb-btn")
@@ -1986,6 +2292,17 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_undo.set_child(undo_inner)
         self.btn_undo.connect("clicked", lambda _b: self.undo())
         etb.append(self.btn_undo)
+
+        # Redo
+        self.btn_redo = Gtk.Button()
+        self.btn_redo.add_css_class("sn-tb-btn")
+        redo_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        redo_inner.append(make_snip_glyph("redo", 16, 16))
+        self.lbl_redo = Gtk.Label()
+        redo_inner.append(self.lbl_redo)
+        self.btn_redo.set_child(redo_inner)
+        self.btn_redo.connect("clicked", lambda _b: self.redo())
+        etb.append(self.btn_redo)
 
         self.editor_view.append(etb)
 
@@ -2203,6 +2520,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         hdr1.add_css_class("sn-pop-header")
         box.append(hdr1)
 
+        cur_hex = _rgb_to_hex(self._current_pen_rgb())
         for key, label_key in (
             ("red", "menu.pen_red"),
             ("blue", "menu.pen_blue"),
@@ -2214,8 +2532,41 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 PEN_COLORS[key],
                 lambda k=key: self._select_pen_color(k),
                 pop,
-                checked=(self.active_tool == "pen" and self.pen_color_key == key),
+                checked=(self.pen_color_key == key),
             )
+
+        sep_pal = Gtk.Box()
+        sep_pal.add_css_class("sn-pop-sep")
+        box.append(sep_pal)
+
+        hdr_pal = Gtk.Label(label=t("pen.hdr_palette"), xalign=0.0)
+        hdr_pal.add_css_class("sn-pop-header")
+        box.append(hdr_pal)
+
+        pal_grid = Gtk.Grid(column_spacing=4, row_spacing=4)
+        pal_grid.add_css_class("sn-palette-grid")
+        for idx, (hex_code, rgb) in enumerate(EXTENDED_PALETTE):
+            tile = Gtk.Button()
+            tile.add_css_class("sn-palette-tile")
+            if hex_code.upper() == cur_hex.upper():
+                tile.add_css_class("selected")
+            tile.set_tooltip_text(hex_code)
+            tile.set_child(make_snip_glyph("swatch", 14, 14, color_cb=lambda c=rgb: c))
+            tile.connect(
+                "clicked",
+                lambda _b, c=rgb, p=pop: (p.popdown(), self._select_custom_rgb(c)),
+            )
+            pal_grid.attach(tile, idx % 6, idx // 6, 1, 1)
+        box.append(pal_grid)
+
+        self._add_swatch_menu_row(
+            box,
+            t("menu.custom_color"),
+            self._current_pen_rgb(),
+            self._open_custom_color_dialog,
+            pop,
+            checked=(self.pen_color_key == "custom"),
+        )
 
         sep = Gtk.Box()
         sep.add_css_class("sn-pop-sep")
@@ -2315,10 +2666,39 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 box,
                 t(lkey),
                 PEN_COLORS[key],
-                lambda k=key: self._select_pen_color(k),
+                lambda k=key: self._select_pen_color(k, force_pen=True),
                 pop,
                 checked=(self.active_tool == "pen" and self.pen_color_key == key),
             )
+        self._add_swatch_menu_row(
+            box,
+            t("menu.custom_color"),
+            self._current_pen_rgb(),
+            self._open_custom_color_dialog,
+            pop,
+            checked=(self.pen_color_key == "custom"),
+        )
+        sep_tools = Gtk.Box()
+        sep_tools.add_css_class("sn-pop-sep")
+        box.append(sep_tools)
+        self.add_menu_row(
+            box,
+            t("menu.rect"),
+            lambda: self._set_active_tool("rect"),
+            pop,
+            active=(self.active_tool == "rect"),
+            checked=(self.active_tool == "rect"),
+            shortcut="4",
+        )
+        self.add_menu_row(
+            box,
+            t("menu.arrow"),
+            lambda: self._set_active_tool("arrow"),
+            pop,
+            active=(self.active_tool == "arrow"),
+            checked=(self.active_tool == "arrow"),
+            shortcut="5",
+        )
         self.add_menu_row(
             box,
             t("menu.highlighter"),
@@ -2377,27 +2757,157 @@ class Aero7SnippingWindow(Aero7AppWindow):
             return
         self._set_active_tool(tool)
 
+    def _current_pen_rgb(self) -> tuple[float, float, float]:
+        if self.pen_color_key in PEN_COLORS:
+            return PEN_COLORS[self.pen_color_key]
+        return self.pen_custom_rgb
+
+    def _current_pen_color_label(self) -> str:
+        if self.pen_color_key in PEN_COLORS:
+            return self.i18n.t(f"color.{self.pen_color_key}")
+        return _rgb_to_hex(self.pen_custom_rgb)
+
+    def _refresh_stroke_color_glyphs(self) -> None:
+        for glyph in (self.pen_glyph, self.rect_glyph, self.arrow_glyph, self.color_swatch_glyph):
+            glyph.queue_draw()
+
     def _set_active_tool(self, tool: str) -> None:
         self.active_tool = tool
         self._syncing_tools = True
         self.btn_tool_pen.set_active(tool == "pen")
+        self.btn_tool_rect.set_active(tool == "rect")
+        self.btn_tool_arrow.set_active(tool == "arrow")
         self.btn_tool_hl.set_active(tool == "highlighter")
         self.btn_tool_eraser.set_active(tool == "eraser")
         self._syncing_tools = False
         self._update_canvas_cursor()
         self._update_editor_status()
 
-    def _select_pen_color(self, color_key: str) -> None:
+    def _select_pen_color(self, color_key: str, force_pen: bool = False) -> None:
         if color_key in PEN_COLORS:
             self.pen_color_key = color_key
-            self._set_active_tool("pen")
-            self.pen_glyph.queue_draw()
+            self.pen_custom_rgb = PEN_COLORS[color_key]
+            if force_pen or self.active_tool not in ("pen", "rect", "arrow"):
+                self._set_active_tool("pen")
+            self._refresh_stroke_color_glyphs()
+            self._save_user_options()
             self._update_editor_status()
+
+    def _select_custom_rgb(self, rgb: tuple[float, float, float]) -> None:
+        matched_key: str | None = None
+        target_hex = _rgb_to_hex(rgb)
+        for key, preset_rgb in PEN_COLORS.items():
+            if _rgb_to_hex(preset_rgb) == target_hex:
+                matched_key = key
+                break
+        if matched_key is not None:
+            self.pen_color_key = matched_key
+            self.pen_custom_rgb = PEN_COLORS[matched_key]
+        else:
+            self.pen_color_key = "custom"
+            self.pen_custom_rgb = (
+                max(0.0, min(1.0, float(rgb[0]))),
+                max(0.0, min(1.0, float(rgb[1]))),
+                max(0.0, min(1.0, float(rgb[2]))),
+            )
+        if self.active_tool not in ("pen", "rect", "arrow"):
+            self._set_active_tool("pen")
+        self._refresh_stroke_color_glyphs()
+        self._save_user_options()
+        self._update_editor_status()
+
+    def _open_custom_color_dialog(self) -> None:
+        """Open native GTK4 ColorDialog (with Aero7 hex picker fallback)."""
+        if hasattr(Gtk, "ColorDialog"):
+            try:
+                dlg = Gtk.ColorDialog()
+                dlg.set_title(self.i18n.t("dlg.color_title"))
+                dlg.set_with_alpha(False)
+                cur = self._current_pen_rgb()
+                rgba = Gdk.RGBA()
+                rgba.red, rgba.green, rgba.blue, rgba.alpha = cur[0], cur[1], cur[2], 1.0
+
+                def _on_chosen(source: Gtk.ColorDialog, res: Gio.AsyncResult) -> None:
+                    try:
+                        picked = source.choose_rgba_finish(res)
+                    except GLib.Error:
+                        return
+                    if picked is not None:
+                        self._select_custom_rgb((picked.red, picked.green, picked.blue))
+
+                dlg.choose_rgba(self, rgba, None, _on_chosen)
+                return
+            except Exception:
+                pass
+        self._show_hex_color_dialog()
+
+    def _show_hex_color_dialog(self) -> None:
+        t = self.i18n.t
+        dlg = Aero7DialogWindow(
+            self,
+            title=t("dlg.color_title"),
+            icon_name="preferences-color",
+            width=360,
+            modal=True,
+            resizable=False,
+            white_client=True,
+        )
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.add_css_class("aero7-dialog-body")
+        body.set_vexpand(True)
+
+        lbl = Gtk.Label(label=t("dlg.color_hex"), xalign=0.0)
+        lbl.add_css_class("aero7-dialog-message")
+        body.append(lbl)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        preview_rgb = [self._current_pen_rgb()]
+        preview = make_snip_glyph("swatch", 22, 22, color_cb=lambda: preview_rgb[0])
+        row.append(preview)
+
+        entry = Gtk.Entry()
+        entry.add_css_class("aero7-dialog-entry")
+        entry.set_hexpand(True)
+        entry.set_text(_rgb_to_hex(preview_rgb[0]))
+        row.append(entry)
+        body.append(row)
+
+        err_lbl = Gtk.Label(label="", xalign=0.0)
+        err_lbl.add_css_class("sn-instruction-text")
+        err_lbl.add_css_class("warn")
+        err_lbl.set_visible(False)
+        body.append(err_lbl)
+        dlg.client_box.append(body)
+
+        def _on_changed(_e: Gtk.Entry) -> None:
+            parsed = _hex_to_rgb(entry.get_text())
+            if parsed is not None:
+                preview_rgb[0] = parsed
+                preview.queue_draw()
+                err_lbl.set_visible(False)
+
+        def _apply(*_a: Any) -> None:
+            parsed = _hex_to_rgb(entry.get_text())
+            if parsed is None:
+                err_lbl.set_text(t("dlg.color_invalid"))
+                err_lbl.set_visible(True)
+                entry.grab_focus()
+                return
+            dlg.close()
+            self._select_custom_rgb(parsed)
+
+        entry.connect("changed", _on_changed)
+        entry.connect("activate", _apply)
+        dlg.add_footer_buttons([(t("opt.ok"), _apply, True), (t("opt.cancel"), dlg.close, False)])
+        dlg.present()
+        entry.grab_focus()
 
     def _select_pen_width(self, width: int) -> None:
         if width in PEN_WIDTHS:
             self.pen_width = width
-            self._set_active_tool("pen")
+            if self.active_tool not in ("pen", "rect", "arrow"):
+                self._set_active_tool("pen")
+            self._save_user_options()
             self._update_editor_status()
 
     def _update_canvas_cursor(self) -> None:
@@ -3096,10 +3606,18 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 width=HIGHLIGHTER_WIDTH,
                 points=[(cx, cy)],
             )
+        elif self.active_tool in ("rect", "arrow"):
+            self._active_stroke = Stroke(
+                kind=self.active_tool,
+                color=self._current_pen_rgb(),
+                alpha=1.0,
+                width=float(self.pen_width),
+                points=[(cx, cy), (cx, cy)],
+            )
         else:
             self._active_stroke = Stroke(
                 kind="pen",
-                color=PEN_COLORS.get(self.pen_color_key, PEN_COLORS["red"]),
+                color=self._current_pen_rgb(),
                 alpha=1.0,
                 width=float(self.pen_width),
                 points=[(cx, cy)],
@@ -3123,6 +3641,11 @@ class Aero7SnippingWindow(Aero7AppWindow):
             return
 
         cx, cy = self._clamp_to_image(ix, iy)
+        if self._active_stroke.kind in ("rect", "arrow"):
+            self._active_stroke.points[1] = (cx, cy)
+            self.canvas.queue_draw()
+            return
+
         last_x, last_y = self._active_stroke.points[-1]
         if math.hypot(cx - last_x, cy - last_y) >= 1.2:
             self._active_stroke.points.append((cx, cy))
@@ -3140,12 +3663,20 @@ class Aero7SnippingWindow(Aero7AppWindow):
         wy = self._drag_start_y + offset_y
         ix, iy = self._widget_to_image(wx, wy)
         cx, cy = self._clamp_to_image(ix, iy)
-        last_x, last_y = self._active_stroke.points[-1]
-        if math.hypot(cx - last_x, cy - last_y) >= 0.8:
-            self._active_stroke.points.append((cx, cy))
-
         finished = self._active_stroke
         self._active_stroke = None
+
+        if finished.kind in ("rect", "arrow"):
+            finished.points[1] = (cx, cy)
+            x0, y0 = finished.points[0]
+            if math.hypot(cx - x0, cy - y0) < 3.0:
+                self.canvas.queue_draw()
+                return
+        else:
+            last_x, last_y = finished.points[-1]
+            if math.hypot(cx - last_x, cy - last_y) >= 0.8:
+                finished.points.append((cx, cy))
+
         self.strokes.append(finished)
         self._undo_stack.append(("add", finished))
         self._redo_stack.clear()
@@ -3402,51 +3933,65 @@ class Aero7SnippingWindow(Aero7AppWindow):
     ) -> bool:
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+        alt = bool(state & Gdk.ModifierType.ALT_MASK)
+        key = Gdk.keyval_to_lower(keyval)
 
         if keyval == Gdk.KEY_Escape:
             if self._active_popover is not None and self._active_popover.is_visible():
                 self._active_popover.popdown()
+                return True
+            if self._active_stroke is not None:
+                self._active_stroke = None
+                self.canvas.queue_draw()
                 return True
             if self._countdown_timer or self._capture_in_progress:
                 self.cancel_capture()
                 return True
             return False
 
-        if ctrl and keyval in (Gdk.KEY_n, Gdk.KEY_N):
-            self.start_capture()
-            return True
+        if ctrl and not alt:
+            if key == Gdk.KEY_n:
+                if not (self._countdown_timer or self._capture_in_progress):
+                    self.start_capture()
+                return True
 
-        if ctrl and keyval in (Gdk.KEY_o, Gdk.KEY_O):
-            self._open_image_dialog()
-            return True
+            if key == Gdk.KEY_o:
+                self._open_image_dialog()
+                return True
 
-        if ctrl and keyval in (Gdk.KEY_s, Gdk.KEY_S):
-            if self._base_surface is not None:
-                self.save_snip_dialog()
-            return True
+            if key == Gdk.KEY_s:
+                if self._base_surface is not None:
+                    self.save_snip_dialog()
+                return True
 
-        if ctrl and keyval in (Gdk.KEY_c, Gdk.KEY_C):
-            if self._base_surface is not None:
-                self.copy_to_clipboard(show_toast=True)
-            return True
+            if key == Gdk.KEY_c:
+                if self._base_surface is not None:
+                    self.copy_to_clipboard(show_toast=True)
+                return True
 
-        if ctrl and shift and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
-            self.redo()
-            return True
+            if shift and key == Gdk.KEY_z:
+                if self._base_surface is not None:
+                    self._active_stroke = None
+                    self.redo()
+                return True
 
-        if ctrl and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
-            self.undo()
-            return True
+            if key == Gdk.KEY_z:
+                if self._base_surface is not None:
+                    self._active_stroke = None
+                    self.undo()
+                return True
 
-        if ctrl and keyval in (Gdk.KEY_y, Gdk.KEY_Y):
-            self.redo()
-            return True
+            if key == Gdk.KEY_y:
+                if self._base_surface is not None:
+                    self._active_stroke = None
+                    self.redo()
+                return True
 
-        if ctrl and keyval in (Gdk.KEY_q, Gdk.KEY_Q):
-            self.close()
-            return True
+            if key == Gdk.KEY_q:
+                self.close()
+                return True
 
-        if not ctrl and self.window_mode == "editor" and self._base_surface is not None:
+        if not ctrl and not alt and self.window_mode == "editor" and self._base_surface is not None:
             if keyval == Gdk.KEY_1:
                 self._set_active_tool("pen")
                 return True
@@ -3455,6 +4000,12 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 return True
             if keyval == Gdk.KEY_3:
                 self._set_active_tool("eraser")
+                return True
+            if keyval == Gdk.KEY_4:
+                self._set_active_tool("rect")
+                return True
+            if keyval == Gdk.KEY_5:
+                self._set_active_tool("arrow")
                 return True
 
         return False
@@ -3575,10 +4126,22 @@ class Aero7SnippingWindow(Aero7AppWindow):
             tool_txt = t("status.tool_hl")
         elif self.active_tool == "eraser":
             tool_txt = t("status.tool_eraser")
+        elif self.active_tool == "rect":
+            tool_txt = t(
+                "status.tool_rect",
+                color=self._current_pen_color_label(),
+                w=self.pen_width,
+            )
+        elif self.active_tool == "arrow":
+            tool_txt = t(
+                "status.tool_arrow",
+                color=self._current_pen_color_label(),
+                w=self.pen_width,
+            )
         else:
             tool_txt = t(
                 "status.tool_pen",
-                color=t(f"color.{self.pen_color_key}"),
+                color=self._current_pen_color_label(),
                 w=self.pen_width,
             )
         self.sb_tool.set_text(tool_txt)
@@ -3599,9 +4162,13 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_copy.set_sensitive(has_img)
         self.btn_tool_pen.set_sensitive(has_img)
         self.btn_pen_arrow.set_sensitive(has_img)
+        self.btn_tool_rect.set_sensitive(has_img)
+        self.btn_tool_arrow.set_sensitive(has_img)
         self.btn_tool_hl.set_sensitive(has_img)
         self.btn_tool_eraser.set_sensitive(has_img)
+        self.btn_color_picker.set_sensitive(has_img)
         self.btn_undo.set_sensitive(bool(self._undo_stack))
+        self.btn_redo.set_sensitive(bool(self._redo_stack))
 
         self.empty_editor_card.set_visible(not has_img)
 
@@ -3629,9 +4196,12 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.lbl_save.set_text(t("tb.save"))
         self.lbl_copy.set_text(t("tb.copy"))
         self.lbl_pen.set_text(t("tb.pen"))
+        self.lbl_rect.set_text(t("tb.rect"))
+        self.lbl_arrow.set_text(t("tb.arrow"))
         self.lbl_hl.set_text(t("tb.highlighter"))
         self.lbl_eraser.set_text(t("tb.eraser"))
         self.lbl_undo.set_text(t("tb.undo"))
+        self.lbl_redo.set_text(t("tb.redo"))
 
         self.btn_ed_new.set_tooltip_text(t("tip.new"))
         self.btn_ed_new_arrow.set_tooltip_text(t("tip.new_mode"))
@@ -3639,9 +4209,13 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_copy.set_tooltip_text(t("tip.copy"))
         self.btn_tool_pen.set_tooltip_text(t("tip.pen"))
         self.btn_pen_arrow.set_tooltip_text(t("tip.pen_menu"))
+        self.btn_tool_rect.set_tooltip_text(t("tip.rect"))
+        self.btn_tool_arrow.set_tooltip_text(t("tip.arrow"))
         self.btn_tool_hl.set_tooltip_text(t("tip.highlighter"))
         self.btn_tool_eraser.set_tooltip_text(t("tip.eraser"))
+        self.btn_color_picker.set_tooltip_text(t("tip.color"))
         self.btn_undo.set_tooltip_text(t("tip.undo"))
+        self.btn_redo.set_tooltip_text(t("tip.redo"))
 
         # Editor empty state
         self.lbl_empty_title.set_text(t("editor.empty_title"))

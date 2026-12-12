@@ -27,6 +27,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -58,6 +63,11 @@ SLIDESHOW_INTERVAL_MS = 3500
 FADE_STEPS = 10
 FADE_FRAME_MS = 16
 HUD_HIDE_MS = 2600
+PRELOAD_RADIUS = 2
+PRELOAD_CACHE_MAX = 7
+PRELOAD_MAX_BYTES = 64 * 1024 * 1024
+CROP_HANDLE_RADIUS = 7.0
+CROP_MIN_PX = 4
 
 IMAGE_EXTENSIONS = {
     ".png",
@@ -98,11 +108,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.open": "Open ▾",
         "cmd.rot_ccw": "Rotate Left",
         "cmd.rot_cw": "Rotate Right",
+        "cmd.crop": "Crop",
+        "cmd.print": "Print",
         "cmd.info": "Info",
         "cmd.slideshow": "Slideshow",
         "menu.open_file": "Open...",
         "menu.open_folder": "Open containing folder",
         "menu.copy_path": "Copy image path",
+        "menu.crop": "Crop & Save As...",
+        "menu.print": "Print...",
         "menu.save_rotated": "Save rotated copy...",
         "menu.delete": "Delete",
         "menu.properties": "Properties",
@@ -130,15 +144,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.exit_slideshow": "Exit Slideshow (Esc)",
         "tip.rot_ccw": "Rotate Counter-Clockwise (Ctrl+,)",
         "tip.rot_cw": "Rotate Clockwise (Ctrl+.)",
+        "tip.crop": "Non-destructive Crop & Save As (Ctrl+Shift+X)",
+        "tip.print": "Print current image (Ctrl+P)",
         "tip.delete": "Delete to Trash (Del)",
         "tip.help": "About & Keyboard Shortcuts",
+        "crop.hint": "Drag on photo to adjust crop box · Enter to export · Esc to cancel",
+        "crop.size": "Crop: {w} × {h} px",
+        "crop.reset": "Reset",
+        "crop.save_as": "Save Cropped As...",
+        "crop.cancel": "Cancel",
         "empty.title": "Windows Photo Viewer",
         "empty.subtitle": "Open an image to view, zoom, rotate, or play a slideshow.",
         "empty.open_btn": "Open Image...",
         "status.ready": "No image open",
         "dlg.open_title": "Open Image",
         "dlg.save_title": "Save Rotated Copy",
+        "dlg.crop_save_title": "Save Cropped Image As",
         "filter.images": "Image Files (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.export_png": "PNG Image (*.png)",
+        "filter.export_jpeg": "JPEG Image (*.jpg, *.jpeg)",
+        "filter.export_webp": "WebP Image (*.webp)",
         "filter.all": "All Files",
         "info.title": "Image Information",
         "info.filename": "File name:",
@@ -166,16 +191,23 @@ STRINGS: dict[str, dict[str, str]] = {
             "  Mouse Wheel / + / - — Zoom (10%–800%)\n"
             "  0 / 1 — Fit to Window / Actual Size (1:1)\n"
             "  Ctrl+, / Ctrl+. — Rotate Left / Right\n"
+            "  Ctrl+Shift+X — Crop & Save As   ·   Ctrl+P — Print\n"
             "  F11 — Slideshow (3.5s)   ·   Del — Trash   ·   Esc — Exit"
         ),
         "toast.copied": "Copied image path to clipboard",
         "toast.saved": "Saved rotated copy: {name}",
+        "toast.crop_saved": "Saved cropped image: {name}",
+        "toast.printed": "Sent \"{name}\" to printer",
         "toast.trashed": "Moved \"{name}\" to Trash",
         "toast.no_gimp": "GIMP is not installed on this system",
         "toast.no_images": "No supported images found in folder",
         "err.load_failed": "Windows Photo Viewer can't open this picture:\n{name}\n{detail}",
         "err.trash_failed": "Could not move file to Trash: {detail}",
         "err.save_failed": "Could not save rotated copy: {detail}",
+        "err.crop_too_small": "Selected crop region is too small",
+        "err.crop_save_failed": "Could not save cropped image: {detail}",
+        "err.webp_unsupported": "WebP export requires gdk-pixbuf WebP support or cwebp/ffmpeg",
+        "err.print_failed": "Could not print image: {detail}",
         "err.open_failed": "Could not launch application: {detail}",
     },
     "zh-CN": {
@@ -184,11 +216,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.open": "打开 ▾",
         "cmd.rot_ccw": "向左旋转",
         "cmd.rot_cw": "向右旋转",
+        "cmd.crop": "裁剪",
+        "cmd.print": "打印",
         "cmd.info": "信息",
         "cmd.slideshow": "幻灯片放映",
         "menu.open_file": "打开...",
         "menu.open_folder": "打开所在文件夹",
         "menu.copy_path": "复制图片路径",
+        "menu.crop": "裁剪并另存为...",
+        "menu.print": "打印...",
         "menu.save_rotated": "保存旋转后的副本...",
         "menu.delete": "删除",
         "menu.properties": "属性",
@@ -216,15 +252,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.exit_slideshow": "退出幻灯片 (Esc)",
         "tip.rot_ccw": "逆时针旋转 (Ctrl+,)",
         "tip.rot_cw": "顺时针旋转 (Ctrl+.)",
+        "tip.crop": "非破坏性裁剪并另存为 (Ctrl+Shift+X)",
+        "tip.print": "打印当前图片 (Ctrl+P)",
         "tip.delete": "移至回收站 (Del)",
         "tip.help": "关于与快捷键",
+        "crop.hint": "在图片上拖拽调整裁剪框 · Enter 导出 · Esc 取消",
+        "crop.size": "裁剪区域: {w} × {h} px",
+        "crop.reset": "重置选区",
+        "crop.save_as": "裁剪并另存为...",
+        "crop.cancel": "取消",
         "empty.title": "Windows 照片查看器",
         "empty.subtitle": "打开图片以查看、缩放、旋转或播放幻灯片。",
         "empty.open_btn": "打开图片...",
         "status.ready": "未打开图片",
         "dlg.open_title": "打开图片",
         "dlg.save_title": "保存旋转后的副本",
+        "dlg.crop_save_title": "裁剪并另存为",
         "filter.images": "图像文件 (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.export_png": "PNG 图像 (*.png)",
+        "filter.export_jpeg": "JPEG 图像 (*.jpg, *.jpeg)",
+        "filter.export_webp": "WebP 图像 (*.webp)",
         "filter.all": "所有文件",
         "info.title": "图像信息",
         "info.filename": "文件名:",
@@ -252,16 +299,23 @@ STRINGS: dict[str, dict[str, str]] = {
             "  滚轮 / + / - — 缩放 (10%–800%)\n"
             "  0 / 1 — 适应窗口 / 实际大小 (1:1)\n"
             "  Ctrl+, / Ctrl+. — 向左 / 向右旋转\n"
+            "  Ctrl+Shift+X — 裁剪并另存为   ·   Ctrl+P — 打印\n"
             "  F11 — 幻灯片放映 (3.5秒)   ·   Del — 回收站   ·   Esc — 退出"
         ),
         "toast.copied": "已复制图片路径到剪贴板",
         "toast.saved": "已保存旋转后的副本: {name}",
+        "toast.crop_saved": "已保存裁剪图片: {name}",
+        "toast.printed": "已发送“{name}”至打印机",
         "toast.trashed": "已将“{name}”移至回收站",
         "toast.no_gimp": "当前系统未安装 GIMP",
         "toast.no_images": "该文件夹中没有受支持的图片",
         "err.load_failed": "Windows 照片查看器无法打开此图片:\n{name}\n{detail}",
         "err.trash_failed": "无法移至回收站: {detail}",
         "err.save_failed": "无法保存旋转后的副本: {detail}",
+        "err.crop_too_small": "所选裁剪区域过小",
+        "err.crop_save_failed": "无法保存裁剪图片: {detail}",
+        "err.webp_unsupported": "当前环境缺少 WebP 编码支持（需 gdk-pixbuf WebP 模块或 cwebp/ffmpeg）",
+        "err.print_failed": "无法打印图片: {detail}",
         "err.open_failed": "无法启动应用程序: {detail}",
     },
     "zh-TW": {
@@ -270,11 +324,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.open": "開啟 ▾",
         "cmd.rot_ccw": "向左旋轉",
         "cmd.rot_cw": "向右旋轉",
+        "cmd.crop": "裁剪",
+        "cmd.print": "列印",
         "cmd.info": "資訊",
         "cmd.slideshow": "投影片放映",
         "menu.open_file": "開啟...",
         "menu.open_folder": "開啟所在資料夾",
         "menu.copy_path": "複製圖片路徑",
+        "menu.crop": "裁剪並另存新檔...",
+        "menu.print": "列印...",
         "menu.save_rotated": "儲存旋轉後的複本...",
         "menu.delete": "刪除",
         "menu.properties": "內容",
@@ -302,15 +360,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.exit_slideshow": "結束投影片 (Esc)",
         "tip.rot_ccw": "逆時針旋轉 (Ctrl+,)",
         "tip.rot_cw": "順時針旋轉 (Ctrl+.)",
+        "tip.crop": "非破壞性裁剪並另存新檔 (Ctrl+Shift+X)",
+        "tip.print": "列印目前圖片 (Ctrl+P)",
         "tip.delete": "移至資源回收筒 (Del)",
         "tip.help": "關於與快速鍵",
+        "crop.hint": "在圖片上拖曳調整裁剪框 · Enter 匯出 · Esc 取消",
+        "crop.size": "裁剪區域: {w} × {h} px",
+        "crop.reset": "重設選取",
+        "crop.save_as": "裁剪並另存新檔...",
+        "crop.cancel": "取消",
         "empty.title": "Windows 相片檢視器",
         "empty.subtitle": "開啟圖片以檢視、縮放、旋轉或播放投影片。",
         "empty.open_btn": "開啟圖片...",
         "status.ready": "未開啟圖片",
         "dlg.open_title": "開啟圖片",
         "dlg.save_title": "儲存旋轉後的複本",
+        "dlg.crop_save_title": "裁剪並另存新檔",
         "filter.images": "影像檔案 (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.export_png": "PNG 影像 (*.png)",
+        "filter.export_jpeg": "JPEG 影像 (*.jpg, *.jpeg)",
+        "filter.export_webp": "WebP 影像 (*.webp)",
         "filter.all": "所有檔案",
         "info.title": "影像資訊",
         "info.filename": "檔案名稱:",
@@ -338,16 +407,23 @@ STRINGS: dict[str, dict[str, str]] = {
             "  滾輪 / + / - — 縮放 (10%–800%)\n"
             "  0 / 1 — 符合視窗 / 實際大小 (1:1)\n"
             "  Ctrl+, / Ctrl+. — 向左 / 向右旋轉\n"
+            "  Ctrl+Shift+X — 裁剪並另存新檔   ·   Ctrl+P — 列印\n"
             "  F11 — 投影片放映 (3.5秒)   ·   Del — 回收筒   ·   Esc — 結束"
         ),
         "toast.copied": "已複製圖片路徑至剪貼簿",
         "toast.saved": "已儲存旋轉後的複本: {name}",
+        "toast.crop_saved": "已儲存裁剪圖片: {name}",
+        "toast.printed": "已將「{name}」送出至印表機",
         "toast.trashed": "已將「{name}」移至資源回收筒",
         "toast.no_gimp": "系統未安裝 GIMP",
         "toast.no_images": "此資料夾中找不到受支援的圖片",
         "err.load_failed": "Windows 相片檢視器無法開啟這張圖片:\n{name}\n{detail}",
         "err.trash_failed": "無法移至資源回收筒: {detail}",
         "err.save_failed": "無法儲存旋轉後的複本: {detail}",
+        "err.crop_too_small": "選取的裁剪區域過小",
+        "err.crop_save_failed": "無法儲存裁剪圖片: {detail}",
+        "err.webp_unsupported": "目前環境缺少 WebP 編碼支援（需 gdk-pixbuf WebP 模組或 cwebp/ffmpeg）",
+        "err.print_failed": "無法列印圖片: {detail}",
         "err.open_failed": "無法啟動應用程式: {detail}",
     },
     "ja": {
@@ -356,11 +432,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.open": "開く ▾",
         "cmd.rot_ccw": "左に回転",
         "cmd.rot_cw": "右に回転",
+        "cmd.crop": "トリミング",
+        "cmd.print": "印刷",
         "cmd.info": "情報",
         "cmd.slideshow": "スライド ショー",
         "menu.open_file": "開く...",
         "menu.open_folder": "保存先のフォルダーを開く",
         "menu.copy_path": "画像のパスをコピー",
+        "menu.crop": "トリミングして保存...",
+        "menu.print": "印刷...",
         "menu.save_rotated": "回転したコピーを保存...",
         "menu.delete": "削除",
         "menu.properties": "プロパティ",
@@ -388,15 +468,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.exit_slideshow": "スライド ショーを終了 (Esc)",
         "tip.rot_ccw": "反時計回りに回転 (Ctrl+,)",
         "tip.rot_cw": "時計回りに回転 (Ctrl+.)",
+        "tip.crop": "非破壊トリミングして保存 (Ctrl+Shift+X)",
+        "tip.print": "現在の画像を印刷 (Ctrl+P)",
         "tip.delete": "ごみ箱へ移動 (Del)",
         "tip.help": "バージョン情報とショートカット",
+        "crop.hint": "画像上でドラッグして範囲を調整 · Enter で保存 · Esc でキャンセル",
+        "crop.size": "選択範囲: {w} × {h} px",
+        "crop.reset": "リセット",
+        "crop.save_as": "切り抜いて保存...",
+        "crop.cancel": "キャンセル",
         "empty.title": "Windows フォト ビューアー",
         "empty.subtitle": "画像を開いて表示・拡大・回転・スライド ショーを行えます。",
         "empty.open_btn": "画像を開く...",
         "status.ready": "画像が開かれていません",
         "dlg.open_title": "画像を開く",
         "dlg.save_title": "回転したコピーを保存",
+        "dlg.crop_save_title": "トリミングした画像を保存",
         "filter.images": "画像ファイル (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.export_png": "PNG 画像 (*.png)",
+        "filter.export_jpeg": "JPEG 画像 (*.jpg, *.jpeg)",
+        "filter.export_webp": "WebP 画像 (*.webp)",
         "filter.all": "すべてのファイル",
         "info.title": "画像情報",
         "info.filename": "ファイル名:",
@@ -424,16 +515,23 @@ STRINGS: dict[str, dict[str, str]] = {
             "  ホイール / + / - — 拡大・縮小 (10%–800%)\n"
             "  0 / 1 — ウィンドウに合わせる / 実際のサイズ (1:1)\n"
             "  Ctrl+, / Ctrl+. — 左 / 右に回転\n"
+            "  Ctrl+Shift+X — トリミングして保存   ·   Ctrl+P — 印刷\n"
             "  F11 — スライド ショー (3.5秒)   ·   Del — 削除   ·   Esc — 終了"
         ),
         "toast.copied": "画像のパスをクリップボードにコピーしました",
         "toast.saved": "回転したコピーを保存しました: {name}",
+        "toast.crop_saved": "トリミング画像を保存しました: {name}",
+        "toast.printed": "「{name}」をプリンターに送信しました",
         "toast.trashed": "「{name}」をごみ箱に移動しました",
         "toast.no_gimp": "GIMP がインストールされていません",
         "toast.no_images": "フォルダー内に対応画像が見つかりません",
         "err.load_failed": "Windows フォト ビューアーでこの画像を開けません:\n{name}\n{detail}",
         "err.trash_failed": "ごみ箱へ移動できませんでした: {detail}",
         "err.save_failed": "コピーを保存できませんでした: {detail}",
+        "err.crop_too_small": "選択されたトリミング範囲が小さすぎます",
+        "err.crop_save_failed": "トリミング画像を保存できませんでした: {detail}",
+        "err.webp_unsupported": "WebP 書き出しには gdk-pixbuf WebP または cwebp/ffmpeg が必要です",
+        "err.print_failed": "画像を印刷できませんでした: {detail}",
         "err.open_failed": "アプリを起動できませんでした: {detail}",
     },
     "ko": {
@@ -442,11 +540,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.open": "열기 ▾",
         "cmd.rot_ccw": "왼쪽으로 회전",
         "cmd.rot_cw": "오른쪽으로 회전",
+        "cmd.crop": "자르기",
+        "cmd.print": "인쇄",
         "cmd.info": "정보",
         "cmd.slideshow": "슬라이드 쇼",
         "menu.open_file": "열기...",
         "menu.open_folder": "포함된 폴더 열기",
         "menu.copy_path": "이미지 경로 복사",
+        "menu.crop": "자르기 및 다른 이름으로 저장...",
+        "menu.print": "인쇄...",
         "menu.save_rotated": "회전된 사본 저장...",
         "menu.delete": "삭제",
         "menu.properties": "속성",
@@ -474,15 +576,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.exit_slideshow": "슬라이드 쇼 종료 (Esc)",
         "tip.rot_ccw": "시계 반대 방향으로 회전 (Ctrl+,)",
         "tip.rot_cw": "시계 방향으로 회전 (Ctrl+.)",
+        "tip.crop": "비파괴 자르기 및 다른 이름으로 저장 (Ctrl+Shift+X)",
+        "tip.print": "현재 이미지 인쇄 (Ctrl+P)",
         "tip.delete": "휴지통으로 이동 (Del)",
         "tip.help": "정보 및 단축키",
+        "crop.hint": "사진 위에서 드래그해 자르기 영역 조정 · Enter 저장 · Esc 취소",
+        "crop.size": "자르기 영역: {w} × {h} px",
+        "crop.reset": "초기화",
+        "crop.save_as": "자른 이미지 저장...",
+        "crop.cancel": "취소",
         "empty.title": "Windows 사진 뷰어",
         "empty.subtitle": "이미지를 열어 보기, 확대/축소, 회전 또는 슬라이드 쇼를 재생하세요.",
         "empty.open_btn": "이미지 열기...",
         "status.ready": "열린 이미지 없음",
         "dlg.open_title": "이미지 열기",
         "dlg.save_title": "회전된 사본 저장",
+        "dlg.crop_save_title": "자른 이미지 다른 이름으로 저장",
         "filter.images": "이미지 파일 (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.export_png": "PNG 이미지 (*.png)",
+        "filter.export_jpeg": "JPEG 이미지 (*.jpg, *.jpeg)",
+        "filter.export_webp": "WebP 이미지 (*.webp)",
         "filter.all": "모든 파일",
         "info.title": "이미지 정보",
         "info.filename": "파일 이름:",
@@ -510,16 +623,23 @@ STRINGS: dict[str, dict[str, str]] = {
             "  마우스 휠 / + / - — 확대/축소 (10%–800%)\n"
             "  0 / 1 — 창에 맞춤 / 실제 크기 (1:1)\n"
             "  Ctrl+, / Ctrl+. — 왼쪽 / 오른쪽 회전\n"
+            "  Ctrl+Shift+X — 자르기 및 저장   ·   Ctrl+P — 인쇄\n"
             "  F11 — 슬라이드 쇼 (3.5초)   ·   Del — 휴지통   ·   Esc — 종료"
         ),
         "toast.copied": "이미지 경로를 클립보드에 복사했습니다",
         "toast.saved": "회전된 사본을 저장했습니다: {name}",
+        "toast.crop_saved": "자른 이미지를 저장했습니다: {name}",
+        "toast.printed": "\"{name}\" 인쇄 작업을 보냈습니다",
         "toast.trashed": "\"{name}\" 파일을 휴지통으로 이동했습니다",
         "toast.no_gimp": "시스템에 GIMP가 설치되어 있지 않습니다",
         "toast.no_images": "폴더에 지원하는 이미지가 없습니다",
         "err.load_failed": "Windows 사진 뷰어에서 이 사진을 열 수 없습니다:\n{name}\n{detail}",
         "err.trash_failed": "휴지통으로 이동할 수 없습니다: {detail}",
         "err.save_failed": "회전된 사본을 저장할 수 없습니다: {detail}",
+        "err.crop_too_small": "선택한 자르기 영역이 너무 작습니다",
+        "err.crop_save_failed": "자른 이미지를 저장할 수 없습니다: {detail}",
+        "err.webp_unsupported": "WebP 내보내기는 gdk-pixbuf WebP 지원 또는 cwebp/ffmpeg가 필요합니다",
+        "err.print_failed": "이미지를 인쇄할 수 없습니다: {detail}",
         "err.open_failed": "응용 프로그램을 실행할 수 없습니다: {detail}",
     },
 }
@@ -581,6 +701,275 @@ def pixbuf_to_cairo_surface(pixbuf: GdkPixbuf.Pixbuf) -> cairo.ImageSurface | No
         except Exception:
             continue
     return None
+
+
+@dataclass
+class _DecodedImage:
+    pixbuf: GdkPixbuf.Pixbuf
+    surface: cairo.ImageSurface
+    img_w: int
+    img_h: int
+    has_alpha: bool
+    file_size: int
+    file_mtime: float
+    mtime_ns: int
+    file_format: str
+
+
+def _decode_image_bundle(path: Path) -> _DecodedImage:
+    """Decode an image file into an EXIF-oriented GdkPixbuf + Cairo surface (thread-safe)."""
+    st = path.stat()
+    pb = GdkPixbuf.Pixbuf.new_from_file(str(path))
+    if pb is None:
+        raise RuntimeError("Empty image buffer")
+    try:
+        oriented = pb.apply_embedded_orientation()
+        if oriented is not None:
+            pb = oriented
+    except Exception:
+        pass
+    surface = pixbuf_to_cairo_surface(pb)
+    if surface is None:
+        raise RuntimeError("Failed to create Cairo surface")
+    return _DecodedImage(
+        pixbuf=pb,
+        surface=surface,
+        img_w=pb.get_width(),
+        img_h=pb.get_height(),
+        has_alpha=bool(pb.get_has_alpha()),
+        file_size=st.st_size,
+        file_mtime=st.st_mtime,
+        mtime_ns=st.st_mtime_ns,
+        file_format=_detect_format(path),
+    )
+
+
+def _flatten_pixbuf_for_jpeg(pb: GdkPixbuf.Pixbuf) -> GdkPixbuf.Pixbuf:
+    """Composite an alpha Pixbuf onto opaque white so JPEG export never produces black fringes."""
+    if not pb.get_has_alpha():
+        return pb
+    w = pb.get_width()
+    h = pb.get_height()
+    bg = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, w, h)
+    if bg is None:
+        return pb
+    bg.fill(0xFFFFFFFF)
+    pb.composite(
+        bg,
+        0,
+        0,
+        w,
+        h,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        GdkPixbuf.InterpType.NEAREST,
+        255,
+    )
+    return bg
+
+
+def _has_writable_pixbuf_format(fmt_name: str) -> bool:
+    try:
+        for fmt in GdkPixbuf.Pixbuf.get_formats():
+            if fmt.get_name() == fmt_name and fmt.is_writable():
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _save_pixbuf_as_format(
+    pb: GdkPixbuf.Pixbuf,
+    dest: Path,
+    webp_unsupported_msg: str,
+) -> None:
+    """Export a GdkPixbuf as PNG, JPEG, WebP, or BMP with zero third-party Python dependencies."""
+    ext_low = dest.suffix.lower()
+    if ext_low in (".jpg", ".jpeg"):
+        rgb = _flatten_pixbuf_for_jpeg(pb)
+        rgb.savev(str(dest), "jpeg", ["quality"], ["95"])
+        return
+    if ext_low == ".bmp":
+        pb.savev(str(dest), "bmp", [], [])
+        return
+    if ext_low == ".webp":
+        if _has_writable_pixbuf_format("webp"):
+            for opts, vals in ((["quality"], ["92"]), ([], [])):
+                try:
+                    pb.savev(str(dest), "webp", opts, vals)
+                    return
+                except Exception:
+                    continue
+        cwebp = shutil.which("cwebp")
+        ffmpeg = shutil.which("ffmpeg")
+        magick = shutil.which("magick") or shutil.which("convert")
+        if cwebp or ffmpeg or magick:
+            tmp_path: str | None = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                    tmp_path = tf.name
+                pb.savev(tmp_path, "png", [], [])
+                if cwebp:
+                    cmd = [cwebp, "-quiet", "-q", "92", tmp_path, "-o", str(dest)]
+                elif ffmpeg:
+                    cmd = [ffmpeg, "-y", "-loglevel", "error", "-i", tmp_path, "-quality", "92", str(dest)]
+                else:
+                    cmd = [magick, tmp_path, "-quality", "92", str(dest)]
+                proc = subprocess.run(cmd, capture_output=True, text=True)
+                if proc.returncode == 0 and dest.is_file():
+                    return
+                err_msg = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+                raise RuntimeError(err_msg)
+            finally:
+                if tmp_path:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+        raise RuntimeError(webp_unsupported_msg)
+    pb.savev(str(dest), "png", [], [])
+
+
+class PhotoPreloadCache:
+    """
+    Thread-safe LRU cache with background asynchronous preloading for +/-2 adjacent
+    sibling images. Automatically invalidates stale files, deletions, and directory changes.
+    """
+
+    def __init__(self, max_entries: int = PRELOAD_CACHE_MAX) -> None:
+        self._max_entries = max(3, max_entries)
+        self._lock = threading.Lock()
+        self._cache: OrderedDict[Path, _DecodedImage] = OrderedDict()
+        self._inflight: set[Path] = set()
+        self._gen: int = 0
+        self._closed: bool = False
+        self._executor = ThreadPoolExecutor(
+            max_workers=2,
+            thread_name_prefix="aero7-pv-preload",
+        )
+
+    def get(self, path: Path) -> _DecodedImage | None:
+        try:
+            st = path.stat()
+        except OSError:
+            self.evict(path)
+            return None
+        with self._lock:
+            entry = self._cache.get(path)
+            if entry is None:
+                return None
+            if entry.mtime_ns != st.st_mtime_ns or entry.file_size != st.st_size:
+                self._cache.pop(path, None)
+                return None
+            self._cache.move_to_end(path)
+            return entry
+
+    def put(self, path: Path, entry: _DecodedImage, expected_gen: int | None = None) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            if expected_gen is not None and expected_gen != self._gen:
+                return
+            self._cache[path] = entry
+            self._cache.move_to_end(path)
+            while len(self._cache) > self._max_entries:
+                self._cache.popitem(last=False)
+
+    def evict(self, path: Path) -> None:
+        with self._lock:
+            self._cache.pop(path, None)
+            self._inflight.discard(path)
+
+    def prune(self, valid_paths: set[Path]) -> None:
+        with self._lock:
+            stale = [p for p in self._cache if p not in valid_paths]
+            for p in stale:
+                self._cache.pop(p, None)
+
+    def invalidate_all(self) -> None:
+        with self._lock:
+            self._gen += 1
+            self._cache.clear()
+            self._inflight.clear()
+
+    def schedule_neighbors(
+        self,
+        siblings: list[Path],
+        current_index: int,
+        radius: int = PRELOAD_RADIUS,
+    ) -> None:
+        total = len(siblings)
+        if total <= 1 or current_index < 0:
+            return
+
+        targets: list[Path] = []
+        seen: set[Path] = {siblings[current_index]}
+        for dist in range(1, radius + 1):
+            for offset in (dist, -dist):
+                cand = siblings[(current_index + offset) % total]
+                if cand not in seen:
+                    seen.add(cand)
+                    targets.append(cand)
+
+        for target in targets:
+            try:
+                st = target.stat()
+            except OSError:
+                self.evict(target)
+                continue
+            if st.st_size > PRELOAD_MAX_BYTES:
+                continue
+
+            with self._lock:
+                if self._closed:
+                    return
+                existing = self._cache.get(target)
+                if (
+                    existing is not None
+                    and existing.mtime_ns == st.st_mtime_ns
+                    and existing.file_size == st.st_size
+                ):
+                    self._cache.move_to_end(target)
+                    continue
+                if target in self._inflight:
+                    continue
+                self._inflight.add(target)
+                gen = self._gen
+
+            try:
+                self._executor.submit(self._worker_decode, target, gen)
+            except RuntimeError:
+                with self._lock:
+                    self._inflight.discard(target)
+                return
+
+    def _worker_decode(self, path: Path, gen: int) -> None:
+        try:
+            with self._lock:
+                if self._closed or gen != self._gen:
+                    return
+            bundle = _decode_image_bundle(path)
+            self.put(path, bundle, expected_gen=gen)
+        except Exception:
+            pass
+        finally:
+            with self._lock:
+                self._inflight.discard(path)
+
+    def shutdown(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._gen += 1
+            self._cache.clear()
+            self._inflight.clear()
+        try:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+        except TypeError:
+            self._executor.shutdown(wait=False)
+        except Exception:
+            pass
 
 
 def _make_checker_pattern(dark: bool) -> cairo.SurfacePattern:
@@ -1033,6 +1422,23 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._last_reported_pct: int = -1
         self._syncing_slider: bool = False
 
+        # Background asynchronous LRU preload cache for +/-2 sibling photos
+        self._preload_cache = PhotoPreloadCache(max_entries=PRELOAD_CACHE_MAX)
+        self._cache_dir: Path | None = None
+
+        # Non-destructive interactive crop mode state (in image pixel coordinates)
+        self.crop_mode: bool = False
+        self._crop_rect: list[float] | None = None
+        self._crop_drag_mode: str | None = None
+        self._crop_drag_start_w: tuple[float, float] = (0.0, 0.0)
+        self._crop_drag_anchor_img: tuple[float, float] = (0.0, 0.0)
+        self._crop_drag_start_rect: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+        self._syncing_crop_toggle: bool = False
+
+        # Session print settings persistence
+        self._print_settings: Gtk.PrintSettings | None = None
+        self._page_setup: Gtk.PageSetup | None = None
+
         # Checkerboard patterns for transparent images
         self._checker_light = _make_checker_pattern(dark=False)
         self._checker_dark = _make_checker_pattern(dark=True)
@@ -1050,6 +1456,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         # Build UI regions
         self._build_command_bar()
+        self._build_crop_bar()
         self._build_canvas_area()
         self._build_footer_bar()
         self._bind_shortcuts()
@@ -1097,9 +1504,19 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_cmd_rot_cw.connect("clicked", lambda _b: self.rotate_cw())
         self.cmd_bar.append(self.btn_cmd_rot_cw)
 
+        self.btn_cmd_crop = Gtk.ToggleButton()
+        self.btn_cmd_crop.add_css_class("pv-cmd-btn")
+        self.btn_cmd_crop.connect("toggled", self._on_crop_toggled)
+        self.cmd_bar.append(self.btn_cmd_crop)
+
         sep2 = Gtk.Box()
         sep2.add_css_class("pv-cmd-sep")
         self.cmd_bar.append(sep2)
+
+        self.btn_print = Gtk.Button()
+        self.btn_print.add_css_class("pv-cmd-btn")
+        self.btn_print.connect("clicked", lambda _b: self._print_current_image())
+        self.cmd_bar.append(self.btn_print)
 
         self.btn_info = Gtk.Button()
         self.btn_info.add_css_class("pv-cmd-btn")
@@ -1121,6 +1538,43 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.cmd_bar.append(self.btn_help)
 
         self.client_box.append(self.cmd_bar)
+
+    def _build_crop_bar(self) -> None:
+        """Contextual Win7 ice-blue sub-bar shown only during non-destructive Crop mode."""
+        self.crop_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.crop_bar.add_css_class("pv-crop-bar")
+        self.crop_bar.set_visible(False)
+
+        self.crop_size_lbl = Gtk.Label(xalign=0.0)
+        self.crop_size_lbl.add_css_class("pv-crop-size")
+        self.crop_bar.append(self.crop_size_lbl)
+
+        self.crop_hint_lbl = Gtk.Label(xalign=0.0)
+        self.crop_hint_lbl.add_css_class("pv-crop-hint")
+        self.crop_hint_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self.crop_hint_lbl.set_hexpand(True)
+        self.crop_bar.append(self.crop_hint_lbl)
+
+        self.btn_crop_reset = Gtk.Button()
+        self.btn_crop_reset.add_css_class("aero7-win7-btn")
+        self.btn_crop_reset.add_css_class("pv-crop-action")
+        self.btn_crop_reset.connect("clicked", lambda _b: self._reset_crop_rect())
+        self.crop_bar.append(self.btn_crop_reset)
+
+        self.btn_crop_save = Gtk.Button()
+        self.btn_crop_save.add_css_class("aero7-win7-btn")
+        self.btn_crop_save.add_css_class("primary")
+        self.btn_crop_save.add_css_class("pv-crop-action")
+        self.btn_crop_save.connect("clicked", lambda _b: self._save_cropped_copy_dialog())
+        self.crop_bar.append(self.btn_crop_save)
+
+        self.btn_crop_cancel = Gtk.Button()
+        self.btn_crop_cancel.add_css_class("aero7-win7-btn")
+        self.btn_crop_cancel.add_css_class("pv-crop-action")
+        self.btn_crop_cancel.connect("clicked", lambda _b: self._exit_crop_mode())
+        self.crop_bar.append(self.btn_crop_cancel)
+
+        self.client_box.append(self.crop_bar)
 
     def _build_canvas_area(self) -> None:
         self.stage_overlay = Gtk.Overlay()
@@ -1446,16 +1900,24 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         state: Gdk.ModifierType,
     ) -> bool:
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
         alt = bool(state & Gdk.ModifierType.ALT_MASK)
 
         if keyval == Gdk.KEY_Escape:
             if self._active_popover is not None and self._active_popover.is_visible():
                 self._active_popover.popdown()
                 return True
+            if self.crop_mode:
+                self._exit_crop_mode()
+                return True
             if self.slideshow_active or self.is_fullscreen():
                 self._stop_slideshow()
                 return True
             self.close()
+            return True
+
+        if self.crop_mode and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not alt and not ctrl:
+            self._save_cropped_copy_dialog()
             return True
 
         if keyval == Gdk.KEY_F11:
@@ -1464,6 +1926,19 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         if ctrl and keyval in (Gdk.KEY_o, Gdk.KEY_O):
             self._open_file_dialog()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_p, Gdk.KEY_P):
+            if self._cairo_surface is not None:
+                self._print_current_image()
+            return True
+
+        if ctrl and shift and keyval in (Gdk.KEY_x, Gdk.KEY_X):
+            if self._cairo_surface is not None:
+                if self.crop_mode:
+                    self._exit_crop_mode()
+                else:
+                    self._enter_crop_mode()
             return True
 
         if ctrl and keyval in (Gdk.KEY_q, Gdk.KEY_Q):
@@ -1477,6 +1952,17 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         if alt and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             if self.current_path:
                 self._show_properties_dialog()
+            return True
+
+        if self.crop_mode and keyval in (
+            Gdk.KEY_Left,
+            Gdk.KEY_Right,
+            Gdk.KEY_Page_Up,
+            Gdk.KEY_Page_Down,
+            Gdk.KEY_Home,
+            Gdk.KEY_End,
+            Gdk.KEY_Delete,
+        ):
             return True
 
         if keyval in (Gdk.KEY_Left, Gdk.KEY_Page_Up):
@@ -1544,6 +2030,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._cancel_timer("_hud_hide_timer")
         self._cancel_timer("_toast_timer")
         self._cancel_timer("_fade_timer")
+        self._preload_cache.shutdown()
         if self._active_popover is not None:
             try:
                 self._active_popover.popdown()
@@ -1585,6 +2072,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         return found
 
     def load_path(self, raw_path: Path, rescan: bool = True, animate_fade: bool = False) -> bool:
+        if self.crop_mode:
+            self._exit_crop_mode()
         try:
             target = raw_path.expanduser().resolve()
         except Exception:
@@ -1610,8 +2099,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             target = imgs[0]
             rescan = False
 
+        # Invalidate LRU preload cache immediately whenever directory changes
+        target_dir = target.parent
+        if self._cache_dir is not None and self._cache_dir != target_dir:
+            self._preload_cache.invalidate_all()
+        self._cache_dir = target_dir
+
         if rescan:
             self.siblings = self._scan_siblings(target)
+            self._preload_cache.prune(set(self.siblings))
             try:
                 self.current_index = self.siblings.index(target)
             except ValueError:
@@ -1620,58 +2116,45 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         prev_surface = self._cairo_surface
         prev_meta = (self._img_w, self._img_h, self._has_alpha)
 
-        try:
-            pb = GdkPixbuf.Pixbuf.new_from_file(str(target))
-            if pb is None:
-                raise RuntimeError("Empty image buffer")
+        bundle = self._preload_cache.get(target)
+        if bundle is None:
             try:
-                oriented = pb.apply_embedded_orientation()
-                if oriented is not None:
-                    pb = oriented
-            except Exception:
-                pass
-            surface = pixbuf_to_cairo_surface(pb)
-            if surface is None:
-                raise RuntimeError("Failed to create Cairo surface")
-        except Exception as exc:
-            self.current_path = target
-            self._pixbuf = None
-            self._cairo_surface = None
-            self._img_w = 0
-            self._img_h = 0
-            self._has_alpha = False
-            self.rotation_deg = 0
-            self.empty_card.set_visible(False)
-            self.error_lbl.set_text(
-                self.i18n.t("err.load_failed", name=target.name, detail=str(exc))
-            )
-            self.error_card.set_visible(True)
-            self._update_title_and_status()
-            self._sync_controls()
-            self.canvas.queue_draw()
-            return False
+                bundle = _decode_image_bundle(target)
+            except Exception as exc:
+                self._preload_cache.evict(target)
+                self.current_path = target
+                self._pixbuf = None
+                self._cairo_surface = None
+                self._img_w = 0
+                self._img_h = 0
+                self._has_alpha = False
+                self.rotation_deg = 0
+                self.empty_card.set_visible(False)
+                self.error_lbl.set_text(
+                    self.i18n.t("err.load_failed", name=target.name, detail=str(exc))
+                )
+                self.error_card.set_visible(True)
+                self._update_title_and_status()
+                self._sync_controls()
+                self.canvas.queue_draw()
+                return False
+            self._preload_cache.put(target, bundle)
 
         self.current_path = target
-        self._pixbuf = pb
-        self._cairo_surface = surface
-        self._img_w = pb.get_width()
-        self._img_h = pb.get_height()
-        self._has_alpha = bool(pb.get_has_alpha())
+        self._pixbuf = bundle.pixbuf
+        self._cairo_surface = bundle.surface
+        self._img_w = bundle.img_w
+        self._img_h = bundle.img_h
+        self._has_alpha = bundle.has_alpha
         self.rotation_deg = 0
         self.fit_mode = True
         self.zoom = 1.0
         self.pan_x = 0.0
         self.pan_y = 0.0
         self._last_reported_pct = -1
-
-        try:
-            st = target.stat()
-            self._file_size = st.st_size
-            self._file_mtime = st.st_mtime
-        except OSError:
-            self._file_size = 0
-            self._file_mtime = 0.0
-        self._file_format = _detect_format(target)
+        self._file_size = bundle.file_size
+        self._file_mtime = bundle.file_mtime
+        self._file_format = bundle.file_format
 
         self.empty_card.set_visible(False)
         self.error_card.set_visible(False)
@@ -1687,10 +2170,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._sync_controls()
         self._update_canvas_cursor()
         self.canvas.queue_draw()
+        self._preload_cache.schedule_neighbors(self.siblings, self.current_index, radius=PRELOAD_RADIUS)
         return True
 
     def _clear_to_empty(self) -> None:
         self._cancel_timer("_fade_timer")
+        if self.crop_mode:
+            self._exit_crop_mode()
+        self._preload_cache.invalidate_all()
+        self._cache_dir = None
         self.siblings = []
         self.current_index = -1
         self.current_path = None
@@ -1761,6 +2249,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.pan_x = 0.0
         self.pan_y = 0.0
         self._last_reported_pct = -1
+        if self.crop_mode:
+            self._reset_crop_rect()
         self._update_title_and_status()
         self._update_canvas_cursor()
         self.canvas.queue_draw()
@@ -1803,6 +2293,29 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.pan_x = max(-max_px, min(max_px, self.pan_x))
         self.pan_y = max(-max_py, min(max_py, self.pan_y))
 
+    def _image_viewport_rect(
+        self,
+        vw: float,
+        vh: float,
+        scale: float,
+        iw: int | None = None,
+        ih: int | None = None,
+        pan_x: float | None = None,
+        pan_y: float | None = None,
+    ) -> tuple[float, float, float, float]:
+        w_img = iw if iw is not None else self._img_w
+        h_img = ih if ih is not None else self._img_h
+        px = self.pan_x if pan_x is None else pan_x
+        py = self.pan_y if pan_y is None else pan_y
+        draw_w = w_img * scale
+        draw_h = h_img * scale
+        x0 = vw / 2.0 + px - draw_w / 2.0
+        y0 = vh / 2.0 + py - draw_h / 2.0
+        if scale <= 1.01:
+            x0 = round(x0)
+            y0 = round(y0)
+        return x0, y0, draw_w, draw_h
+
     def _paint_photo_surface(
         self,
         cr: cairo.Context,
@@ -1818,13 +2331,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         alpha: float,
         draw_frame: bool,
     ) -> None:
-        draw_w = iw * scale
-        draw_h = ih * scale
-        x0 = vw / 2.0 + pan_x - draw_w / 2.0
-        y0 = vh / 2.0 + pan_y - draw_h / 2.0
-        if scale <= 1.01:
-            x0 = round(x0)
-            y0 = round(y0)
+        x0, y0, draw_w, draw_h = self._image_viewport_rect(
+            float(vw), float(vh), scale, iw=iw, ih=ih, pan_x=pan_x, pan_y=pan_y
+        )
 
         # Classic Windows 7 soft multi-layer drop shadow on #eef3fa canvas
         if draw_frame and alpha > 0.25:
@@ -1926,6 +2435,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             draw_frame,
         )
 
+        if self.crop_mode and not self.slideshow_active:
+            self._draw_crop_overlay(cr, float(w), float(h), scale)
+
         # Keep status bar zoom percentage in sync as window resizes in Fit mode
         pct = max(1, int(round(scale * 100.0)))
         if pct != self._last_reported_pct:
@@ -2026,6 +2538,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         return (self._img_w * scale > vw + 1.0) or (self._img_h * scale > vh + 1.0)
 
     def _update_canvas_cursor(self, grabbing: bool = False) -> None:
+        if self.crop_mode:
+            self._update_crop_cursor(self._hover_x, self._hover_y)
+            return
         if grabbing:
             self.canvas.set_cursor_from_name("grabbing")
         elif self._is_pannable():
@@ -2043,15 +2558,23 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
     def _on_canvas_motion(self, _ctrl: Gtk.EventControllerMotion, x: float, y: float) -> None:
         self._hover_x = x
         self._hover_y = y
+        if self.crop_mode and self._crop_drag_mode is None:
+            self._update_crop_cursor(x, y)
         if self.slideshow_active:
             self._reveal_slideshow_hud()
 
-    def _on_drag_begin(self, _gesture: Gtk.GestureDrag, _x: float, _y: float) -> None:
+    def _on_drag_begin(self, _gesture: Gtk.GestureDrag, x: float, y: float) -> None:
+        if self.crop_mode and self._cairo_surface is not None:
+            self._crop_drag_begin(x, y)
+            return
         if self._is_pannable():
             self._drag_start_pan = (self.pan_x, self.pan_y)
             self._update_canvas_cursor(grabbing=True)
 
     def _on_drag_update(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        if self.crop_mode and self._crop_drag_mode is not None:
+            self._crop_drag_update(offset_x, offset_y)
+            return
         if not self._is_pannable():
             return
         vw = float(self.canvas.get_width() or 860)
@@ -2062,10 +2585,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._clamp_pan(vw, vh, scale)
         self.canvas.queue_draw()
 
-    def _on_drag_end(self, _gesture: Gtk.GestureDrag, _offset_x: float, _offset_y: float) -> None:
+    def _on_drag_end(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        if self.crop_mode and self._crop_drag_mode is not None:
+            self._crop_drag_end(offset_x, offset_y)
+            return
         self._update_canvas_cursor(grabbing=False)
 
     def _on_canvas_left_click(self, _gesture: Gtk.GestureClick, n_press: int, _x: float, _y: float) -> None:
+        if self.crop_mode:
+            return
         if n_press == 2 and self._cairo_surface is not None:
             if self.slideshow_active:
                 self._stop_slideshow()
@@ -2074,6 +2602,471 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
     def _on_canvas_right_click(self, _gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
         self._show_canvas_context_menu(x, y)
+
+    # ------------------------------------------------------------------
+    # Non-Destructive Interactive Crop Mode & Export (PNG / JPEG / WebP)
+    # ------------------------------------------------------------------
+
+    def _on_crop_toggled(self, btn: Gtk.ToggleButton) -> None:
+        if self._syncing_crop_toggle:
+            return
+        if btn.get_active():
+            self._enter_crop_mode()
+        else:
+            self._exit_crop_mode()
+
+    def _enter_crop_mode(self) -> None:
+        if self._pixbuf is None or self._img_w <= 0 or self._img_h <= 0:
+            self._sync_crop_button(False)
+            return
+        if self.slideshow_active:
+            self._stop_slideshow()
+        self.crop_mode = True
+        self._crop_drag_mode = None
+        self._reset_crop_rect()
+        self.crop_bar.set_visible(True)
+        self._sync_crop_button(True)
+        self._update_canvas_cursor()
+        self.canvas.queue_draw()
+
+    def _exit_crop_mode(self) -> None:
+        self.crop_mode = False
+        self._crop_rect = None
+        self._crop_drag_mode = None
+        self.crop_bar.set_visible(False)
+        self._sync_crop_button(False)
+        self._update_canvas_cursor()
+        self.canvas.queue_draw()
+
+    def _sync_crop_button(self, active: bool) -> None:
+        self._syncing_crop_toggle = True
+        self.btn_cmd_crop.set_active(active)
+        self._syncing_crop_toggle = False
+
+    def _reset_crop_rect(self) -> None:
+        if self._img_w <= 0 or self._img_h <= 0:
+            self._crop_rect = None
+        else:
+            mx = max(0.0, self._img_w * 0.10)
+            my = max(0.0, self._img_h * 0.10)
+            rw = max(1.0, self._img_w - 2.0 * mx)
+            rh = max(1.0, self._img_h - 2.0 * my)
+            self._crop_rect = [mx, my, rw, rh]
+        self._update_crop_bar()
+        self.canvas.queue_draw()
+
+    def _update_crop_bar(self) -> None:
+        t = self.i18n.t
+        if self._crop_rect is not None:
+            cw = int(round(self._crop_rect[2]))
+            ch = int(round(self._crop_rect[3]))
+            valid = cw >= 2 and ch >= 2
+            self.crop_size_lbl.set_text(t("crop.size", w=cw, h=ch))
+            self.btn_crop_save.set_sensitive(valid)
+        else:
+            self.crop_size_lbl.set_text(t("crop.size", w=0, h=0))
+            self.btn_crop_save.set_sensitive(False)
+
+    def _widget_to_image_clamped(self, wx: float, wy: float) -> tuple[float, float]:
+        vw = float(self.canvas.get_width() or 860)
+        vh = float(self.canvas.get_height() or 500)
+        scale = self._current_scale()
+        x0, y0, _dw, _dh = self._image_viewport_rect(vw, vh, scale)
+        ix = (wx - x0) / max(0.0001, scale)
+        iy = (wy - y0) / max(0.0001, scale)
+        return (
+            max(0.0, min(float(self._img_w), ix)),
+            max(0.0, min(float(self._img_h), iy)),
+        )
+
+    def _crop_rect_in_widget(self, vw: float, vh: float, scale: float) -> tuple[float, float, float, float] | None:
+        if self._crop_rect is None:
+            return None
+        x0, y0, _dw, _dh = self._image_viewport_rect(vw, vh, scale)
+        rx, ry, rw, rh = self._crop_rect
+        return (x0 + rx * scale, y0 + ry * scale, rw * scale, rh * scale)
+
+    def _crop_handle_positions(self, wx: float, wy: float, ww: float, wh: float) -> list[tuple[str, float, float]]:
+        mx = wx + ww / 2.0
+        my = wy + wh / 2.0
+        return [
+            ("nw", wx, wy),
+            ("n", mx, wy),
+            ("ne", wx + ww, wy),
+            ("e", wx + ww, my),
+            ("se", wx + ww, wy + wh),
+            ("s", mx, wy + wh),
+            ("sw", wx, wy + wh),
+            ("w", wx, my),
+        ]
+
+    def _hit_test_crop(self, wx: float, wy: float) -> str:
+        vw = float(self.canvas.get_width() or 860)
+        vh = float(self.canvas.get_height() or 500)
+        scale = self._current_scale()
+        wrect = self._crop_rect_in_widget(vw, vh, scale)
+        if wrect is None:
+            return "new"
+        rx, ry, rw, rh = wrect
+        hit_r = CROP_HANDLE_RADIUS + 4.0
+        for name, hx, hy in self._crop_handle_positions(rx, ry, rw, rh):
+            if abs(wx - hx) <= hit_r and abs(wy - hy) <= hit_r:
+                return name
+        if rx <= wx <= rx + rw and ry <= wy <= ry + rh:
+            return "move"
+        return "new"
+
+    def _update_crop_cursor(self, wx: float, wy: float) -> None:
+        hit = self._hit_test_crop(wx, wy)
+        cursor_map = {
+            "nw": "nwse-resize",
+            "se": "nwse-resize",
+            "ne": "nesw-resize",
+            "sw": "nesw-resize",
+            "n": "ns-resize",
+            "s": "ns-resize",
+            "e": "ew-resize",
+            "w": "ew-resize",
+            "move": "move",
+            "new": "crosshair",
+        }
+        self.canvas.set_cursor_from_name(cursor_map.get(hit, "crosshair"))
+
+    def _crop_drag_begin(self, wx: float, wy: float) -> None:
+        hit = self._hit_test_crop(wx, wy)
+        self._crop_drag_mode = hit
+        self._crop_drag_start_w = (wx, wy)
+        ix, iy = self._widget_to_image_clamped(wx, wy)
+        self._crop_drag_anchor_img = (ix, iy)
+        if self._crop_rect is not None:
+            self._crop_drag_start_rect = (
+                self._crop_rect[0],
+                self._crop_rect[1],
+                self._crop_rect[2],
+                self._crop_rect[3],
+            )
+        else:
+            self._crop_drag_start_rect = (ix, iy, 0.0, 0.0)
+        if hit == "new":
+            self._crop_rect = [ix, iy, 0.0, 0.0]
+            self._update_crop_bar()
+            self.canvas.queue_draw()
+
+    def _crop_drag_update(self, offset_x: float, offset_y: float) -> None:
+        mode = self._crop_drag_mode
+        if mode is None:
+            return
+        cur_wx = self._crop_drag_start_w[0] + offset_x
+        cur_wy = self._crop_drag_start_w[1] + offset_y
+        cur_ix, cur_iy = self._widget_to_image_clamped(cur_wx, cur_wy)
+        min_w = float(min(CROP_MIN_PX, self._img_w))
+        min_h = float(min(CROP_MIN_PX, self._img_h))
+
+        if mode == "new":
+            ax, ay = self._crop_drag_anchor_img
+            x1 = min(ax, cur_ix)
+            y1 = min(ay, cur_iy)
+            x2 = max(ax, cur_ix)
+            y2 = max(ay, cur_iy)
+            self._crop_rect = [x1, y1, x2 - x1, y2 - y1]
+        elif mode == "move":
+            sx, sy, sw, sh = self._crop_drag_start_rect
+            scale = max(0.0001, self._current_scale())
+            dx = offset_x / scale
+            dy = offset_y / scale
+            nx = max(0.0, min(float(self._img_w) - sw, sx + dx))
+            ny = max(0.0, min(float(self._img_h) - sh, sy + dy))
+            self._crop_rect = [nx, ny, sw, sh]
+        else:
+            sx, sy, sw, sh = self._crop_drag_start_rect
+            left, top, right, bottom = sx, sy, sx + sw, sy + sh
+            if "w" in mode:
+                left = max(0.0, min(right - min_w, cur_ix))
+            if "e" in mode:
+                right = min(float(self._img_w), max(left + min_w, cur_ix))
+            if "n" in mode:
+                top = max(0.0, min(bottom - min_h, cur_iy))
+            if "s" in mode:
+                bottom = min(float(self._img_h), max(top + min_h, cur_iy))
+            self._crop_rect = [left, top, right - left, bottom - top]
+
+        self._update_crop_bar()
+        self.canvas.queue_draw()
+
+    def _crop_drag_end(self, _offset_x: float, _offset_y: float) -> None:
+        mode = self._crop_drag_mode
+        self._crop_drag_mode = None
+        if mode == "new" and self._crop_rect is not None:
+            if self._crop_rect[2] < 2.0 or self._crop_rect[3] < 2.0:
+                # Restore previous valid rect if user merely clicked without dragging
+                sx, sy, sw, sh = self._crop_drag_start_rect
+                if sw >= 2.0 and sh >= 2.0:
+                    self._crop_rect = [sx, sy, sw, sh]
+                else:
+                    self._crop_rect = None
+        self._update_crop_bar()
+        self._update_crop_cursor(self._hover_x, self._hover_y)
+        self.canvas.queue_draw()
+
+    def _draw_crop_overlay(self, cr: cairo.Context, vw: float, vh: float, scale: float) -> None:
+        x0, y0, draw_w, draw_h = self._image_viewport_rect(vw, vh, scale)
+        wrect = self._crop_rect_in_widget(vw, vh, scale)
+
+        cr.save()
+        cr.rectangle(x0, y0, draw_w, draw_h)
+        cr.clip()
+
+        if wrect is None or wrect[2] < 1.0 or wrect[3] < 1.0:
+            cr.set_source_rgba(0.04, 0.08, 0.14, 0.42)
+            cr.rectangle(x0, y0, draw_w, draw_h)
+            cr.fill()
+            cr.restore()
+            return
+
+        rx, ry, rw, rh = wrect
+
+        # Darken surrounding non-cropped photo area using even-odd fill
+        cr.save()
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        cr.rectangle(x0, y0, draw_w, draw_h)
+        cr.rectangle(rx, ry, rw, rh)
+        cr.set_source_rgba(0.03, 0.07, 0.13, 0.56)
+        cr.fill()
+        cr.restore()
+
+        # Subtle rule-of-thirds composition guides inside crop box
+        if rw > 28.0 and rh > 28.0:
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.36)
+            cr.set_line_width(1.0)
+            for frac in (1.0 / 3.0, 2.0 / 3.0):
+                gx = round(rx + rw * frac) + 0.5
+                gy = round(ry + rh * frac) + 0.5
+                cr.move_to(gx, ry)
+                cr.line_to(gx, ry + rh)
+                cr.move_to(rx, gy)
+                cr.line_to(rx + rw, gy)
+            cr.stroke()
+        cr.restore()
+
+        # Crisp Aero-blue + white double frame around crop box
+        cr.save()
+        cr.rectangle(rx - 0.5, ry - 0.5, rw + 1.0, rh + 1.0)
+        cr.set_source_rgba(0.11, 0.45, 0.82, 0.96)
+        cr.set_line_width(2.0)
+        cr.stroke()
+
+        cr.rectangle(rx + 0.5, ry + 0.5, max(0.0, rw - 1.0), max(0.0, rh - 1.0))
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.92)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        # 8 Win7 glossy corner & edge resize handles
+        hs = 4.0
+        for _name, hx, hy in self._crop_handle_positions(rx, ry, rw, rh):
+            cr.rectangle(hx - hs, hy - hs, hs * 2.0, hs * 2.0)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.98)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.10, 0.42, 0.78, 0.98)
+            cr.set_line_width(1.2)
+            cr.stroke()
+
+        # Live pixel-size pill badge anchored near top-left of crop selection
+        if self._crop_rect is not None:
+            label = f"{int(round(self._crop_rect[2]))} × {int(round(self._crop_rect[3]))} px"
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(11.0)
+            ext = cr.text_extents(label)
+            bw = ext.width + 14.0
+            bh = 20.0
+            bx = max(6.0, min(vw - bw - 6.0, rx))
+            by = ry - bh - 6.0 if ry - bh - 6.0 >= 6.0 else ry + 6.0
+            cr.rectangle(bx, by, bw, bh)
+            cr.set_source_rgba(0.07, 0.14, 0.24, 0.84)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.55, 0.80, 1.0, 0.75)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
+            cr.move_to(bx + 7.0, by + 14.0)
+            cr.show_text(label)
+        cr.restore()
+
+    def _save_cropped_copy_dialog(self) -> None:
+        if self._pixbuf is None or self.current_path is None or self._crop_rect is None:
+            return
+        t = self.i18n.t
+        rx, ry, rw, rh = self._crop_rect
+        cx = max(0, min(self._img_w - 1, int(round(rx))))
+        cy = max(0, min(self._img_h - 1, int(round(ry))))
+        cw = max(0, min(self._img_w - cx, int(round(rw))))
+        ch = max(0, min(self._img_h - cy, int(round(rh))))
+        if cw < 2 or ch < 2:
+            self._show_toast(t("err.crop_too_small"))
+            return
+
+        cropped = GdkPixbuf.Pixbuf.new(
+            self._pixbuf.get_colorspace(),
+            self._pixbuf.get_has_alpha(),
+            self._pixbuf.get_bits_per_sample(),
+            cw,
+            ch,
+        )
+        if cropped is None:
+            self._show_toast(t("err.crop_save_failed", detail="Pixbuf allocation failed"))
+            return
+        self._pixbuf.copy_area(cx, cy, cw, ch, cropped, 0, 0)
+
+        fd = Gtk.FileDialog()
+        fd.set_title(t("dlg.crop_save_title"))
+
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        f_png = Gtk.FileFilter()
+        f_png.set_name(t("filter.export_png"))
+        f_png.add_mime_type("image/png")
+        f_png.add_pattern("*.png")
+        filters.append(f_png)
+
+        f_jpg = Gtk.FileFilter()
+        f_jpg.set_name(t("filter.export_jpeg"))
+        f_jpg.add_mime_type("image/jpeg")
+        f_jpg.add_pattern("*.jpg")
+        f_jpg.add_pattern("*.jpeg")
+        filters.append(f_jpg)
+
+        f_webp = Gtk.FileFilter()
+        f_webp.set_name(t("filter.export_webp"))
+        f_webp.add_mime_type("image/webp")
+        f_webp.add_pattern("*.webp")
+        filters.append(f_webp)
+
+        fd.set_filters(filters)
+
+        src_ext = self.current_path.suffix.lower()
+        if src_ext in (".jpg", ".jpeg"):
+            default_ext = ".jpg"
+            fd.set_default_filter(f_jpg)
+        elif src_ext == ".webp":
+            default_ext = ".webp"
+            fd.set_default_filter(f_webp)
+        else:
+            default_ext = ".png"
+            fd.set_default_filter(f_png)
+
+        try:
+            fd.set_initial_folder(Gio.File.new_for_path(str(self.current_path.parent)))
+            fd.set_initial_name(f"{self.current_path.stem}_cropped{default_ext}")
+        except Exception:
+            pass
+
+        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gf = dialog.save_finish(res)
+                if gf is None or not gf.get_path():
+                    return
+                dest = Path(gf.get_path())
+                if dest.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+                    dest = dest.with_suffix(default_ext)
+                _save_pixbuf_as_format(cropped, dest, t("err.webp_unsupported"))
+                try:
+                    self._preload_cache.evict(dest.resolve())
+                except Exception:
+                    pass
+                self._show_toast(t("toast.crop_saved", name=dest.name))
+                if self.current_path is not None:
+                    try:
+                        if dest.parent.resolve() == self.current_path.parent.resolve():
+                            self.siblings = self._scan_siblings(self.current_path)
+                            try:
+                                self.current_index = self.siblings.index(self.current_path.resolve())
+                            except ValueError:
+                                pass
+                            self._update_status_only()
+                            self._sync_controls()
+                    except Exception:
+                        pass
+                self._exit_crop_mode()
+            except GLib.Error as exc:
+                if "Dismissed" not in str(exc):
+                    self._show_toast(t("err.crop_save_failed", detail=str(exc)))
+            except Exception as exc:
+                self._show_toast(t("err.crop_save_failed", detail=str(exc)))
+
+        fd.save(self, None, _on_done)
+
+    # ------------------------------------------------------------------
+    # Native GTK4 Printing (Gtk.PrintOperation -> Centered Cairo Fit)
+    # ------------------------------------------------------------------
+
+    def _print_current_image(self) -> None:
+        if self._cairo_surface is None or self._img_w <= 0 or self._img_h <= 0:
+            return
+        t = self.i18n.t
+        surface = self._cairo_surface
+        iw = self._img_w
+        ih = self._img_h
+        has_alpha = self._has_alpha
+        job_name = self.current_path.name if self.current_path is not None else t("app.title")
+
+        op = Gtk.PrintOperation()
+        op.set_job_name(job_name)
+        op.set_n_pages(1)
+        op.set_use_full_page(False)
+        op.set_unit(Gtk.Unit.POINTS)
+        op.set_embed_page_setup(True)
+        op.set_show_progress(True)
+
+        if self._print_settings is not None:
+            op.set_print_settings(self._print_settings)
+
+        if self._page_setup is not None:
+            op.set_default_page_setup(self._page_setup)
+        elif iw > ih:
+            setup = Gtk.PageSetup()
+            setup.set_orientation(Gtk.PageOrientation.LANDSCAPE)
+            op.set_default_page_setup(setup)
+
+        def _on_draw_page(
+            _print_op: Gtk.PrintOperation,
+            context: Gtk.PrintContext,
+            _page_nr: int,
+        ) -> None:
+            cr = context.get_cairo_context()
+            page_w = float(context.get_width())
+            page_h = float(context.get_height())
+            if page_w <= 0.0 or page_h <= 0.0:
+                return
+            scale = min(page_w / float(iw), page_h / float(ih))
+            draw_w = iw * scale
+            draw_h = ih * scale
+            x0 = (page_w - draw_w) / 2.0
+            y0 = (page_h - draw_h) / 2.0
+
+            cr.save()
+            if has_alpha:
+                cr.set_source_rgb(1.0, 1.0, 1.0)
+                cr.rectangle(x0, y0, draw_w, draw_h)
+                cr.fill()
+            cr.translate(x0, y0)
+            cr.scale(scale, scale)
+            cr.set_source_surface(surface, 0.0, 0.0)
+            cr.get_source().set_filter(cairo.FILTER_BEST)
+            cr.paint()
+            cr.restore()
+
+        op.connect("draw-page", _on_draw_page)
+
+        try:
+            res = op.run(Gtk.PrintOperationAction.PRINT_DIALOG, self)
+            if res == Gtk.PrintOperationResult.APPLY:
+                self._print_settings = op.get_print_settings()
+                self._page_setup = op.get_default_page_setup()
+                self._show_toast(t("toast.printed", name=job_name))
+            elif res == Gtk.PrintOperationResult.ERROR:
+                self._show_toast(t("err.print_failed", detail="Print operation error"))
+        except GLib.Error as exc:
+            self._show_toast(t("err.print_failed", detail=str(exc)))
+        except Exception as exc:
+            self._show_toast(t("err.print_failed", detail=str(exc)))
 
     def _on_file_drop(self, _target: Gtk.DropTarget, value: object, _x: float, _y: float) -> bool:
         path: Path | None = None
@@ -2106,6 +3099,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         if self._cairo_surface is None:
             self._open_file_dialog()
             return False
+        if self.crop_mode:
+            self._exit_crop_mode()
         self.slideshow_active = True
         self.slideshow_paused = False
         self.fit_mode = True
@@ -2199,6 +3194,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         if self.current_path is not None:
             self.add_menu_row(box, t("menu.open_folder"), self._open_containing_folder, pop)
             self.add_menu_row(box, t("menu.copy_path"), self._copy_current_path, pop, shortcut="Ctrl+C")
+            if self._pixbuf is not None:
+                self.add_menu_row(box, t("menu.crop"), self._enter_crop_mode, pop, shortcut="Ctrl+Shift+X")
+                self.add_menu_row(box, t("menu.print"), self._print_current_image, pop, shortcut="Ctrl+P")
             if self.rotation_deg != 0 and self._pixbuf is not None:
                 self.add_menu_row(box, t("menu.save_rotated"), self._save_rotated_copy_dialog, pop)
             box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
@@ -2365,6 +3363,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
             self.add_menu_row(box, t("menu.rot_ccw"), self.rotate_ccw, pop, shortcut="Ctrl+,")
             self.add_menu_row(box, t("menu.rot_cw"), self.rotate_cw, pop, shortcut="Ctrl+.")
+            if self._pixbuf is not None:
+                self.add_menu_row(box, t("menu.crop"), self._enter_crop_mode, pop, shortcut="Ctrl+Shift+X")
+                self.add_menu_row(box, t("menu.print"), self._print_current_image, pop, shortcut="Ctrl+P")
             box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
             self.add_menu_row(box, t("menu.open_folder"), self._open_containing_folder, pop)
             self.add_menu_row(box, t("menu.copy_path"), self._copy_current_path, pop, shortcut="Ctrl+C")
@@ -2457,6 +3458,10 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                 else:
                     fmt, opts, vals = "png", [], []
                 self._pixbuf.savev(str(dest), fmt, opts, vals)
+                try:
+                    self._preload_cache.evict(dest.resolve())
+                except Exception:
+                    pass
                 self._show_toast(t("toast.saved", name=dest.name))
                 if dest.parent.resolve() == self.current_path.parent.resolve():
                     self.siblings = self._scan_siblings(self.current_path)
@@ -2574,6 +3579,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self._show_toast(t("err.trash_failed", detail=str(exc)))
             return
 
+        self._preload_cache.evict(target)
         self._show_toast(t("toast.trashed", name=target.name))
         old_idx = self.current_index
         self.siblings = [p for p in self.siblings if p != target]
@@ -2695,8 +3701,19 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_open_with.set_label(t("cmd.open"))
         self.btn_cmd_rot_ccw.set_label(f"↺ {t('cmd.rot_ccw')}")
         self.btn_cmd_rot_cw.set_label(f"↻ {t('cmd.rot_cw')}")
+        self.btn_cmd_crop.set_label(f"✂ {t('cmd.crop')}")
+        self.btn_cmd_crop.set_tooltip_text(t("tip.crop"))
+        self.btn_print.set_label(t("cmd.print"))
+        self.btn_print.set_tooltip_text(t("tip.print"))
         self.btn_info.set_label(t("cmd.info"))
         self.btn_cmd_slideshow.set_label(f"▶ {t('cmd.slideshow')} (F11)")
+
+        self.crop_hint_lbl.set_text(t("crop.hint"))
+        self.btn_crop_reset.set_label(t("crop.reset"))
+        self.btn_crop_save.set_label(t("crop.save_as"))
+        self.btn_crop_cancel.set_label(t("crop.cancel"))
+        if self.crop_mode:
+            self._update_crop_bar()
 
         self.empty_title_lbl.set_text(t("empty.title"))
         self.empty_sub_lbl.set_text(t("empty.subtitle"))
@@ -2763,6 +3780,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_open_with.set_sensitive(has_file)
         self.btn_cmd_rot_ccw.set_sensitive(has_img)
         self.btn_cmd_rot_cw.set_sensitive(has_img)
+        self.btn_cmd_crop.set_sensitive(has_img)
+        self.btn_print.set_sensitive(has_img)
         self.btn_info.set_sensitive(has_file)
         self.btn_cmd_slideshow.set_sensitive(has_img)
 

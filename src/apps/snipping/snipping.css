@@ -210,6 +210,39 @@ scrolledwindow.sn-canvas-scroll > viewport {
   background-color: #d2dfee;
 }
 
+/* Extended Stroke Color Palette Grid inside Pen / Color Popover */
+.sn-palette-grid {
+  padding: 4px 8px 6px 8px;
+}
+
+button.sn-palette-tile {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 2px;
+  margin: 0;
+  border-radius: 3px;
+  border: 1px solid #b5c6da;
+  background-color: #ffffff;
+  background-image: none;
+  box-shadow: none;
+  transition: all 85ms ease;
+}
+
+button.sn-palette-tile:hover {
+  border-color: #3a82cc;
+  box-shadow: 0 0 4px rgba(72, 168, 250, 0.55);
+}
+
+button.sn-palette-tile.selected {
+  border-color: #1256a0;
+  border-width: 2px;
+  background-color: #dceeff;
+}
+
+button.sn-color-picker-btn {
+  padding: 0 6px;
+}
+
 /* 5. Authentic Windows 7 Options Dialog Styling */
 .sn-opt-group {
   padding: 10px 12px;
