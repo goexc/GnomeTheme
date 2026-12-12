@@ -19,7 +19,7 @@ const GTK_ALLOW_RE = /(org\.aero7\.|aero7|org\.gnome\.|nautilus|ptyxis|gnome-|ge
 const DESKTOP_EXCLUDE_RE = /(desktop-icons|desktopwindow|ding|nemo-desktop|conky|aero7-gadget-float|aero7-crop-overlay)/i;
 const EXTENDED_HEADER_RE = /(org\.aero7\.Explorer|aero7_explorer|org\.aero7\.ControlPanel|aero7_control_panel)/i;
 const HEADER_BAND_HEIGHT = 48;
-const EXTENDED_HEADER_BAND_HEIGHT = 64;
+const EXTENDED_HEADER_BAND_HEIGHT = 82;
 const BEZEL_THICKNESS = 6;
 
 export class AeroWindowGlassManager {

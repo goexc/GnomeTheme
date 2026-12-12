@@ -47,7 +47,7 @@
 }
 
 .aero7-tray-icon-btn {
-    padding: 4px 4px;
+    padding: 5px 5px;
     margin: 0;
     color: #ffffff;
     border-radius: 2px;
@@ -56,8 +56,8 @@
 }
 
 .aero7-tray-chevron-btn {
-    padding: 4px 3px;
-    margin-right: 1px;
+    padding: 5px 4px;
+    margin-right: 2px;
 }
 
 .aero7-tray-icon-btn:hover {
@@ -66,7 +66,7 @@
 }
 
 .aero7-clock-btn {
-    padding: 0 7px;
+    padding: 0 10px;
     margin: 0 1px;
     border-radius: 2px;
     border: 1px solid transparent;
@@ -78,18 +78,18 @@
 }
 
 .aero7-clock-box {
-    spacing: 0px;
+    spacing: 1px;
 }
 
 .aero7-clock-time {
-    font-size: 8.6pt;
+    font-size: 10pt;
     font-weight: 400;
     color: #ffffff;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
 }
 
 .aero7-clock-date {
-    font-size: 8.1pt;
+    font-size: 9.4pt;
     font-weight: 400;
     color: rgba(255, 255, 255, 0.96);
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
@@ -120,8 +120,8 @@
 }
 
 .aero7-start-frame {
-    padding: 9px;
-    spacing: 8px;
+    padding: 10px;
+    spacing: 10px;
 }
 
 .aero7-start-left {
@@ -164,7 +164,7 @@
 }
 
 .aero7-start-app-btn {
-    padding: 5px 8px;
+    padding: 5px 10px;
     border-radius: 3px;
     border: 1px solid transparent;
     color: #161b22;
@@ -179,32 +179,32 @@
 }
 
 .aero7-start-app-icon {
-    margin-right: 10px;
+    margin-right: 12px;
 }
 
 .aero7-start-app-label {
-    font-size: 9.5pt;
+    font-size: 11pt;
     color: #161b22;
 }
 
 .aero7-start-empty-label {
     padding: 16px 8px;
     color: #5b6a7a;
-    font-size: 9pt;
+    font-size: 10pt;
 }
 
 .aero7-start-left-sep {
     height: 1px;
-    margin: 2px 4px;
+    margin: 3px 4px;
     background-color: #d6e2ef;
 }
 
 .aero7-start-all-programs-btn {
-    padding: 5px 10px;
+    padding: 7px 12px;
     border-radius: 3px;
     border: 1px solid transparent;
     color: #162230;
-    font-size: 9.2pt;
+    font-size: 10.6pt;
     font-weight: 500;
 }
 
@@ -216,12 +216,12 @@
 }
 
 .aero7-start-search-wrap {
-    padding: 4px 2px 2px 2px;
+    padding: 5px 2px 3px 2px;
 }
 
 .aero7-start-search-box {
-    padding: 4px 8px;
-    spacing: 6px;
+    padding: 6px 10px;
+    spacing: 8px;
     border-radius: 2px;
     border: 1px solid #7e9bb8;
     background-color: #ffffff;
@@ -234,7 +234,7 @@
     background-color: transparent;
     color: #141c26;
     caret-color: #141c26;
-    font-size: 9pt;
+    font-size: 10.4pt;
     box-shadow: none;
 }
 
@@ -259,8 +259,6 @@
 }
 
 .aero7-start-avatar-frame {
-    width: 64px;
-    height: 64px;
     border-radius: 7px;
     border: 1px solid rgba(255, 255, 255, 0.90);
     background-gradient-direction: vertical;
@@ -301,22 +299,22 @@
 }
 
 .aero7-start-place-label {
-    padding: 6px 11px;
+    padding: 8px 13px;
     color: #ffffff;
-    font-size: 9.4pt;
+    font-size: 10.6pt;
     text-shadow: 0 1px 4px rgba(0, 12, 28, 0.92);
 }
 
 .aero7-start-right-sep {
     height: 1px;
-    margin: 4px 6px;
+    margin: 5px 8px;
     background-color: rgba(255, 255, 255, 0.26);
     box-shadow: 0 1px 0 rgba(0, 0, 0, 0.28);
 }
 
 .aero7-start-power-row {
     spacing: 0;
-    padding: 3px 4px 5px 8px;
+    padding: 4px 4px 6px 8px;
 }
 
 .aero7-start-power-split {
@@ -336,8 +334,8 @@
 .aero7-start-shutdown-btn:hover,
 .aero7-start-shutdown-btn:active,
 .aero7-start-shutdown-btn:focus {
-    min-width: 88px;
-    padding: 0 13px 0 15px;
+    min-width: 112px;
+    padding: 0 16px 0 18px;
     margin: 0;
     border: none;
     border-radius: 3px 0 0 3px;
@@ -347,7 +345,7 @@
 
 .aero7-start-shutdown-label {
     color: #ffffff;
-    font-size: 9pt;
+    font-size: 10.5pt;
     font-weight: 400;
     text-shadow: 0 1px 3px rgba(0, 10, 24, 0.96);
 }
@@ -376,12 +374,12 @@
 }
 
 .aero7-power-menu-item {
-    padding: 4px 20px 4px 16px;
+    padding: 6px 22px 6px 18px;
     border-radius: 2px;
     border: 1px solid transparent;
     background-color: transparent;
     color: #16181c;
-    font-size: 9pt;
+    font-size: 10.2pt;
 }
 
 .aero7-power-menu-item:hover {
@@ -401,7 +399,7 @@
 
 .aero7-power-menu-label {
     color: #16181c;
-    font-size: 9pt;
+    font-size: 10.2pt;
 }
 
 .aero7-power-menu-sep {
@@ -594,8 +592,8 @@
 
 .aero7-taskbar-sep {
     width: 1px;
-    height: 22px;
-    margin: 0 3px;
+    height: 28px;
+    margin: 0 4px;
     background-color: rgba(255, 255, 255, 0.26);
 }
 
@@ -719,7 +717,7 @@
 
 /* === FLIP 3D CASCADING SWITCHER === */
 .aero7-flip3d-overlay {
-    background-color: rgba(6, 18, 34, 0.46);
+    background-color: transparent;
 }
 
 .aero7-flip3d-card {

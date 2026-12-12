@@ -199,7 +199,7 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
         materialGroup.add(streakRow);
 
         const heightRow = new Adw.SpinRow({
-            adjustment: new Gtk.Adjustment({ lower: 32, upper: 52, step_increment: 2, value: settings.get_int('taskbar-height') }),
+            adjustment: new Gtk.Adjustment({ lower: 34, upper: 60, step_increment: 2, value: settings.get_int('taskbar-height') }),
         });
         settings.bind('taskbar-height', heightRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         materialGroup.add(heightRow);

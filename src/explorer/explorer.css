@@ -13,9 +13,9 @@ window.background.csd.aero7-explorer-window {
   background-image: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.34) 0px,
-    rgba(218, 238, 255, 0.22) 25px,
-    rgba(148, 198, 240, 0.25) 27px,
-    rgba(182, 218, 248, 0.30) 62px,
+    rgba(218, 238, 255, 0.22) 32px,
+    rgba(148, 198, 240, 0.25) 34px,
+    rgba(182, 218, 248, 0.30) 78px,
     rgba(176, 214, 246, 0.26) 100%
   );
   box-shadow:
@@ -55,9 +55,9 @@ window.csd.aero7-explorer-window > widget {
   box-shadow: none;
 }
 
-/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (60px total) */
+/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (76px for crisp 2K Win7 proportions) */
 window.aero7-explorer-window .aero7-titlebar {
-  min-height: 58px;
+  min-height: 76px;
   padding: 0;
   margin: 0;
   background-color: transparent;
@@ -67,7 +67,7 @@ window.aero7-explorer-window .aero7-titlebar {
 }
 
 window.aero7-explorer-window .aero7-nav-row {
-  padding: 24px 2px 5px 2px;
+  padding: 31px 4px 8px 4px;
 }
 
 /* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right */
@@ -83,19 +83,19 @@ window.aero7-explorer-window .aero7-caption-wrap windowcontrols {
 }
 
 window.aero7-explorer-window .aero7-caption-wrap windowcontrols > button {
-  min-width: 28px;
-  min-height: 20px;
+  min-width: 34px;
+  min-height: 24px;
   padding: 0;
   margin: 0;
 }
 
 window.aero7-explorer-window .aero7-caption-wrap windowcontrols > button.close {
-  min-width: 46px;
+  min-width: 54px;
 }
 
-/* 3. Iconic Windows 7 Fused ExplorerFrame Back / Forward Orbs + Peanut Glass Capsule */
+/* 3. Iconic Windows 7 Fused ExplorerFrame Back / Forward Orbs + Peanut Glass Capsule (87x36 125% DPI) */
 .aero7-nav-cluster {
-  margin: 0 6px 0 0;
+  margin: 0 8px 0 0;
   padding: 0;
   background-color: transparent;
   background-image: none;
@@ -112,7 +112,7 @@ button.aero7-nav-hit:focus-visible,
 button.aero7-nav-hit:disabled,
 button.aero7-nav-hit:backdrop {
   min-width: 0;
-  min-height: 29px;
+  min-height: 36px;
   padding: 0;
   margin: 0;
   border: none;
@@ -127,9 +127,9 @@ button.aero7-nav-hit:backdrop {
 
 /* 4. Recessed Translucent Crystal-White Breadcrumb Address Bar */
 .aero7-address-box {
-  min-height: 24px;
+  min-height: 30px;
   padding: 0;
-  margin: 0 8px 0 0;
+  margin: 0 10px 0 0;
   border-radius: 2px;
   border: 1px solid rgba(46, 86, 128, 0.72);
   background-color: transparent;
@@ -153,14 +153,14 @@ button.aero7-nav-hit:backdrop {
 }
 
 .aero7-address-icon {
-  margin: 0 4px 0 5px;
+  margin: 0 5px 0 6px;
   -gtk-icon-style: regular;
 }
 
 button.aero7-crumb-btn,
 button.aero7-crumb-chev {
-  min-height: 22px;
-  padding: 0 5px;
+  min-height: 28px;
+  padding: 0 7px;
   margin: 0;
   border-radius: 0;
   border: 1px solid transparent;
@@ -168,14 +168,14 @@ button.aero7-crumb-chev {
   background-image: none;
   box-shadow: none;
   color: #101e2e;
-  font-size: 9.4pt;
+  font-size: 10.6pt;
   font-weight: 400;
 }
 
 button.aero7-crumb-chev {
-  min-width: 13px;
-  padding: 0 2px;
-  font-size: 8.2pt;
+  min-width: 16px;
+  padding: 0 3px;
+  font-size: 9pt;
   color: #36506e;
 }
 
@@ -198,8 +198,8 @@ button.aero7-crumb-chev:hover {
 }
 
 entry.aero7-path-entry {
-  min-height: 22px;
-  padding: 0 6px;
+  min-height: 28px;
+  padding: 0 8px;
   margin: 0;
   border: none;
   border-radius: 0;
@@ -207,7 +207,7 @@ entry.aero7-path-entry {
   background-image: none;
   box-shadow: none;
   color: #101c28;
-  font-size: 9.4pt;
+  font-size: 10.6pt;
 }
 
 .aero7-bar-icon {
@@ -215,9 +215,9 @@ entry.aero7-path-entry {
 }
 
 button.aero7-addr-action {
-  min-width: 22px;
-  min-height: 22px;
-  padding: 0 3px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 4px;
   margin: 0;
   border-radius: 0;
   border: none;
@@ -229,8 +229,8 @@ button.aero7-addr-action {
 }
 
 button.aero7-addr-action.aero7-addr-drop {
-  min-width: 18px;
-  padding: 0 1px;
+  min-width: 22px;
+  padding: 0 2px;
   border-left: 1px solid transparent;
 }
 
@@ -261,9 +261,9 @@ button.aero7-addr-action.menu-open {
 
 /* 5. Recessed Translucent Crystal-White Instant Search Box */
 .aero7-search-box {
-  min-height: 24px;
-  min-width: 215px;
-  padding: 0 2px 0 6px;
+  min-height: 30px;
+  min-width: 256px;
+  padding: 0 3px 0 8px;
   margin: 0;
   border-radius: 2px;
   border: 1px solid rgba(46, 86, 128, 0.72);
@@ -288,8 +288,8 @@ button.aero7-addr-action.menu-open {
 }
 
 entry.aero7-search-entry {
-  min-height: 22px;
-  padding: 0 2px;
+  min-height: 28px;
+  padding: 0 3px;
   margin: 0;
   border: none;
   border-radius: 0;
@@ -297,7 +297,7 @@ entry.aero7-search-entry {
   background-image: none;
   box-shadow: none;
   color: #101c28;
-  font-size: 9.2pt;
+  font-size: 10.4pt;
 }
 
 entry.aero7-search-entry > text > placeholder {
@@ -306,9 +306,9 @@ entry.aero7-search-entry > text > placeholder {
 }
 
 button.aero7-search-icon-btn {
-  min-width: 20px;
-  min-height: 20px;
-  padding: 0 2px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0 3px;
   margin: 0;
   border: none;
   background-color: transparent;
@@ -325,10 +325,10 @@ button.aero7-search-icon-btn {
   background-color: #ffffff;
 }
 
-/* 7. Iconic Windows 7 Ice-Blue Gloss Command Bar (31px) */
+/* 7. Iconic Windows 7 Ice-Blue Gloss Command Bar (38px for crisp 2K Win7 proportions) */
 .aero7-command-bar {
-  min-height: 30px;
-  padding: 2px 6px;
+  min-height: 38px;
+  padding: 3px 8px;
   background-color: #e8f2fc;
   background-image: linear-gradient(
     to bottom,
@@ -342,16 +342,16 @@ button.aero7-search-icon-btn {
 }
 
 button.aero7-cmd-btn {
-  min-height: 24px;
-  padding: 0 9px;
-  margin: 0 1px;
+  min-height: 30px;
+  padding: 0 11px;
+  margin: 0 2px;
   border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
   color: #163050;
-  font-size: 9.2pt;
+  font-size: 10.5pt;
   font-weight: 400;
   transition: all 100ms ease;
 }
@@ -410,7 +410,7 @@ button.aero7-cmd-btn.menu-open {
 
 button.aero7-split-main,
 button.aero7-split-drop {
-  min-height: 22px;
+  min-height: 28px;
   margin: 0;
   border-radius: 0;
   border: none;
@@ -420,13 +420,13 @@ button.aero7-split-drop {
 }
 
 button.aero7-split-main {
-  min-width: 22px;
-  padding: 0 3px;
+  min-width: 28px;
+  padding: 0 4px;
 }
 
 button.aero7-split-drop {
-  min-width: 11px;
-  padding: 0 1px;
+  min-width: 14px;
+  padding: 0 2px;
   border-left: 1px solid transparent;
 }
 
@@ -447,10 +447,10 @@ button.aero7-split-drop.menu-open {
 }
 
 button.aero7-cmd-icon-btn {
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0 4px;
-  margin: 0 1px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 5px;
+  margin: 0 2px;
   border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
@@ -505,8 +505,8 @@ paned.aero7-main-paned > separator {
 }
 
 .aero7-nav-group-row {
-  min-height: 24px;
-  padding: 0 4px;
+  min-height: 29px;
+  padding: 0 5px;
   margin: 2px 2px 0 2px;
   border-radius: 2px;
   border: 1px solid transparent;
@@ -526,8 +526,8 @@ paned.aero7-main-paned > separator {
 }
 
 button.aero7-nav-expander {
-  min-width: 14px;
-  min-height: 20px;
+  min-width: 16px;
+  min-height: 24px;
   padding: 0;
   margin: 0 2px 0 0;
   border: none;
@@ -535,7 +535,7 @@ button.aero7-nav-expander {
   background-image: none;
   box-shadow: none;
   color: #6c829a;
-  font-size: 7.4pt;
+  font-size: 8.4pt;
 }
 
 button.aero7-nav-expander:hover {
@@ -547,8 +547,8 @@ button.aero7-nav-expander:hover {
 }
 
 button.aero7-nav-group-btn {
-  min-height: 24px;
-  padding: 0 4px;
+  min-height: 29px;
+  padding: 0 5px;
   margin: 0;
   border: none;
   border-radius: 2px;
@@ -556,7 +556,7 @@ button.aero7-nav-group-btn {
   background-image: none;
   box-shadow: none;
   color: #162230;
-  font-size: 9.2pt;
+  font-size: 10.4pt;
   font-weight: 400;
 }
 
@@ -568,8 +568,8 @@ button.aero7-nav-group-btn:hover {
 }
 
 button.aero7-nav-item {
-  min-height: 24px;
-  padding: 0 6px;
+  min-height: 29px;
+  padding: 0 8px;
   margin: 1px 2px;
   border-radius: 2px;
   border: 1px solid transparent;
@@ -577,12 +577,12 @@ button.aero7-nav-item {
   background-image: none;
   box-shadow: none;
   color: #162230;
-  font-size: 9.2pt;
+  font-size: 10.4pt;
   font-weight: 400;
 }
 
 button.aero7-nav-item.child-item {
-  padding-left: 24px;
+  padding-left: 28px;
 }
 
 button.aero7-nav-item:hover {
@@ -646,12 +646,12 @@ flowbox.aero7-icon-flow > flowboxchild:selected {
 
 .aero7-file-label {
   color: #14202e;
-  font-size: 9pt;
+  font-size: 10.2pt;
 }
 
 .aero7-file-sublabel {
   color: #5b6d82;
-  font-size: 8.2pt;
+  font-size: 9.2pt;
 }
 
 /* Details Table View */
@@ -661,8 +661,8 @@ flowbox.aero7-icon-flow > flowboxchild:selected {
 }
 
 button.aero7-col-btn {
-  min-height: 24px;
-  padding: 0 10px;
+  min-height: 28px;
+  padding: 0 12px;
   margin: 0;
   border: none;
   border-right: 1px solid #d7e3f0;
@@ -671,7 +671,7 @@ button.aero7-col-btn {
   background-image: none;
   box-shadow: none;
   color: #3a5270;
-  font-size: 8.8pt;
+  font-size: 9.8pt;
   font-weight: 500;
 }
 
@@ -686,8 +686,8 @@ listbox.aero7-details-list {
 }
 
 listbox.aero7-details-list > row {
-  min-height: 24px;
-  padding: 2px 6px;
+  min-height: 28px;
+  padding: 3px 8px;
   margin: 1px 0;
   border-radius: 2px;
   border: 1px solid transparent;
@@ -714,7 +714,7 @@ listbox.aero7-details-list > row:selected {
 
 .aero7-section-title {
   color: #1e4274;
-  font-size: 9.8pt;
+  font-size: 11pt;
   font-weight: 500;
 }
 
@@ -725,8 +725,8 @@ listbox.aero7-details-list > row:selected {
 }
 
 .aero7-drive-tile {
-  min-width: 248px;
-  padding: 8px 10px;
+  min-width: 278px;
+  padding: 10px 12px;
   border-radius: 3px;
   border: 1px solid transparent;
   background: transparent;
@@ -810,10 +810,10 @@ progressbar.aero7-drive-bar.critical > trough > progress {
   color: #1c2836;
 }
 
-/* 11. Iconic Windows 7 Bottom Ice-Blue Gloss Details Pane (54px) */
+/* 11. Iconic Windows 7 Bottom Ice-Blue Gloss Details Pane (64px) */
 .aero7-details-pane {
-  min-height: 52px;
-  padding: 6px 14px;
+  min-height: 64px;
+  padding: 8px 16px;
   background-color: #e6f0fb;
   background-image: linear-gradient(
     to bottom,
@@ -832,18 +832,18 @@ progressbar.aero7-drive-bar.critical > trough > progress {
 
 .aero7-details-primary {
   color: #14263a;
-  font-size: 9.6pt;
+  font-size: 10.8pt;
   font-weight: 600;
 }
 
 .aero7-details-key {
   color: #4f647c;
-  font-size: 8.6pt;
+  font-size: 9.6pt;
 }
 
 .aero7-details-val {
   color: #162434;
-  font-size: 8.6pt;
+  font-size: 9.6pt;
 }
 
 /* 12. Authentic 1:1 Windows 7 Aero Glass Dropdown & Context Menus */
@@ -855,12 +855,12 @@ popover.aero7-popover > contents {
   background-image: linear-gradient(
     to right,
     #f0f0f0 0px,
-    #f0f0f0 26px,
-    #e2e3e3 26px,
-    #e2e3e3 27px,
-    #ffffff 27px,
-    #ffffff 28px,
-    #f0f0f0 28px,
+    #f0f0f0 30px,
+    #e2e3e3 30px,
+    #e2e3e3 31px,
+    #ffffff 31px,
+    #ffffff 32px,
+    #f0f0f0 32px,
     #f0f0f0 100%
   );
   box-shadow:
@@ -914,9 +914,9 @@ popover.aero7-popover.aero7-view-popover scale > marks > mark > indicator {
 }
 
 popover.aero7-popover button.aero7-menu-row {
-  min-height: 21px;
-  min-width: 168px;
-  padding: 0 10px 0 2px;
+  min-height: 25px;
+  min-width: 188px;
+  padding: 1px 12px 1px 2px;
   margin: 0;
   border-radius: 2px;
   border: 1px solid transparent;
@@ -925,24 +925,24 @@ popover.aero7-popover button.aero7-menu-row {
   box-shadow: none;
   outline: none;
   color: #000000;
-  font-size: 8.8pt;
+  font-size: 10pt;
   font-weight: 400;
 }
 
 popover.aero7-popover.aero7-organize-popover button.aero7-menu-row {
-  min-width: 146px;
-  min-height: 20px;
-  padding: 0 8px 0 2px;
+  min-width: 174px;
+  min-height: 25px;
+  padding: 1px 10px 1px 2px;
 }
 
 popover.aero7-popover.aero7-submenu-popover button.aero7-menu-row {
-  min-width: 132px;
-  min-height: 20px;
-  padding: 0 10px 0 2px;
+  min-width: 152px;
+  min-height: 25px;
+  padding: 1px 12px 1px 2px;
 }
 
 popover.aero7-popover.aero7-view-popover button.aero7-menu-row {
-  min-width: 128px;
+  min-width: 146px;
 }
 
 popover.aero7-popover button.aero7-menu-row:hover {
@@ -992,9 +992,9 @@ popover.aero7-popover button.aero7-menu-row.active-mode label.aero7-menu-label {
 
 /* Recent Pages Dropdown Rows (no vertical gutter line, plain bold checkmark + bold current page) */
 popover.aero7-history-popover button.aero7-history-row {
-  min-height: 20px;
-  min-width: 168px;
-  padding: 1px 14px 1px 3px;
+  min-height: 24px;
+  min-width: 196px;
+  padding: 1px 16px 1px 4px;
   margin: 0;
   border-radius: 2px;
   border: 1px solid transparent;
@@ -1003,7 +1003,7 @@ popover.aero7-history-popover button.aero7-history-row {
   box-shadow: none;
   outline: none;
   color: #000000;
-  font-size: 8.8pt;
+  font-size: 10pt;
   font-weight: 400;
 }
 
@@ -1026,24 +1026,24 @@ popover.aero7-history-popover button.aero7-history-row.current-page label.aero7-
 
 label.aero7-history-check {
   color: #101820;
-  font-size: 8.8pt;
+  font-size: 10pt;
   font-weight: 700;
-  margin-right: 4px;
+  margin-right: 5px;
 }
 
 label.aero7-history-label {
   color: inherit;
-  font-size: 8.8pt;
+  font-size: 10pt;
 }
 
 .aero7-menu-gutter {
-  min-width: 22px;
-  min-height: 18px;
+  min-width: 26px;
+  min-height: 22px;
 }
 
 .aero7-menu-check-badge {
-  min-width: 18px;
-  min-height: 18px;
+  min-width: 20px;
+  min-height: 20px;
   border-radius: 2px;
   border: 1px solid #7fb5e8;
   background-image: linear-gradient(
@@ -1056,7 +1056,7 @@ label.aero7-history-label {
 
 label.aero7-menu-check-glyph {
   color: #103a6b;
-  font-size: 8.6pt;
+  font-size: 9.6pt;
   font-weight: 700;
   margin: 0;
   padding: 0;
@@ -1064,32 +1064,32 @@ label.aero7-menu-check-glyph {
 
 label.aero7-menu-radio-glyph {
   color: #103a6b;
-  font-size: 7.2pt;
+  font-size: 8pt;
   margin: 0;
   padding: 0;
 }
 
 label.aero7-menu-label {
-  margin-left: 8px;
+  margin-left: 9px;
   color: inherit;
-  font-size: 8.8pt;
+  font-size: 10pt;
 }
 
 label.aero7-menu-shortcut {
   margin-left: 20px;
   color: #5b6b7c;
-  font-size: 8.2pt;
+  font-size: 9pt;
 }
 
 label.aero7-menu-subarrow {
   margin-left: 16px;
   color: #1c242c;
-  font-size: 7.4pt;
+  font-size: 8.4pt;
 }
 
 separator.aero7-menu-sep {
   min-height: 1px;
-  margin: 3px 2px 3px 28px;
+  margin: 3px 2px 3px 33px;
   padding: 0;
   border: none;
   background-color: #d7d7d7;

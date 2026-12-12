@@ -31,6 +31,9 @@ from gi.repository import Gtk  # noqa: E402
 NAV_WIDTH = 70
 NAV_WIDTH_COMPACT = 58
 NAV_HEIGHT = 29
+NAV_WIDTH_LARGE = 87
+NAV_WIDTH_LARGE_COMPACT = 72
+NAV_HEIGHT_LARGE = 36
 
 # Exact Microsoft ExplorerFrame.dll pixel geometry:
 #   1x   (96 DPI): frame 280x29 (4x 70x29, peanut 0..57), orbs 54x27 (2x 27x27) at (bx=1, fx=30, oy=0)
@@ -171,13 +174,20 @@ class Win7NavBar(Gtk.Overlay):
         on_history: Callable[[Gtk.Button], None] | None = None,
         asset_dir: Path | None = None,
         show_history: bool = True,
+        large: bool = False,
     ) -> None:
         super().__init__()
         self._show_history = bool(show_history and on_history is not None)
-        self._nav_width = NAV_WIDTH if self._show_history else NAV_WIDTH_COMPACT
+        self._large = bool(large)
+        if self._large:
+            self._nav_width = NAV_WIDTH_LARGE if self._show_history else NAV_WIDTH_LARGE_COMPACT
+            self._nav_height = NAV_HEIGHT_LARGE
+        else:
+            self._nav_width = NAV_WIDTH if self._show_history else NAV_WIDTH_COMPACT
+            self._nav_height = NAV_HEIGHT
 
         self.add_css_class("aero7-nav-cluster")
-        self.set_size_request(self._nav_width, NAV_HEIGHT)
+        self.set_size_request(self._nav_width, self._nav_height)
         self.set_halign(Gtk.Align.START)
         self.set_valign(Gtk.Align.CENTER)
         self.set_hexpand(False)
@@ -189,20 +199,25 @@ class Win7NavBar(Gtk.Overlay):
         # Base unified Cairo canvas
         self._canvas = Gtk.DrawingArea()
         self._canvas.set_content_width(self._nav_width)
-        self._canvas.set_content_height(NAV_HEIGHT)
+        self._canvas.set_content_height(self._nav_height)
         self._canvas.set_draw_func(self._on_draw)
         self._canvas.connect("notify::scale-factor", lambda *_a: self._canvas.queue_draw())
         self.set_child(self._canvas)
 
-        # Transparent real Gtk.Button hit targets (29 + 27 + 14 = 70px, or 29 + 29 = 58px compact)
+        # Transparent real Gtk.Button hit targets
         hit_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        hit_box.set_size_request(self._nav_width, NAV_HEIGHT)
+        hit_box.set_size_request(self._nav_width, self._nav_height)
         hit_box.set_halign(Gtk.Align.START)
         hit_box.set_valign(Gtk.Align.CENTER)
 
-        self.btn_back = self._make_hit_button(29, lambda _b: on_back())
-        self.btn_forward = self._make_hit_button(27 if self._show_history else 29, lambda _b: on_forward())
-        self.btn_history = self._make_hit_button(14, on_history or (lambda _b: None))
+        if self._large:
+            bw, fw, hw = 36, (34 if self._show_history else 36), 17
+        else:
+            bw, fw, hw = 29, (27 if self._show_history else 29), 14
+
+        self.btn_back = self._make_hit_button(bw, lambda _b: on_back())
+        self.btn_forward = self._make_hit_button(fw, lambda _b: on_forward())
+        self.btn_history = self._make_hit_button(hw, on_history or (lambda _b: None))
 
         hit_box.append(self.btn_back)
         hit_box.append(self.btn_forward)
@@ -215,7 +230,7 @@ class Win7NavBar(Gtk.Overlay):
     def _make_hit_button(self, width: int, callback: Callable[[Gtk.Button], None]) -> Gtk.Button:
         btn = Gtk.Button()
         btn.add_css_class("aero7-nav-hit")
-        btn.set_size_request(width, NAV_HEIGHT)
+        btn.set_size_request(width, self._nav_height)
         btn.set_focus_on_click(False)
         btn.connect("clicked", callback)
         btn.connect("state-flags-changed", lambda *_a: self._canvas.queue_draw())
@@ -248,7 +263,12 @@ class Win7NavBar(Gtk.Overlay):
         if self._sprites:
             self._draw_native_sprites(area, cr, w, h, back_st, fwd_st, hist_st)
         else:
+            cr.save()
+            base_w = float(NAV_WIDTH if self._show_history else NAV_WIDTH_COMPACT)
+            if w != int(base_w) or h != NAV_HEIGHT:
+                cr.scale(float(w) / base_w, float(h) / float(NAV_HEIGHT))
             self._draw_procedural_fallback(cr, back_st, fwd_st, hist_st)
+            cr.restore()
 
     def _draw_native_sprites(
         self,
@@ -261,15 +281,15 @@ class Win7NavBar(Gtk.Overlay):
         hist_st: str,
     ) -> None:
         scale_factor = area.get_scale_factor()
-        if scale_factor <= 1 and "1x" in self._sprites:
-            pack = self._sprites["1x"]
-            exact_1x = True
-        elif "125x" in self._sprites:
+        if (self._large or scale_factor > 1) and "125x" in self._sprites:
             pack = self._sprites["125x"]
-            exact_1x = False
-        else:
+            exact_1x = (self._large and scale_factor <= 1)
+        elif "1x" in self._sprites:
             pack = self._sprites["1x"]
             exact_1x = (scale_factor <= 1)
+        else:
+            pack = self._sprites["125x"]
+            exact_1x = False
 
         spec = pack["spec"]  # type: ignore[assignment]
         frame_surf: cairo.ImageSurface = pack["frame"]  # type: ignore[assignment]

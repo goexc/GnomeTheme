@@ -22,8 +22,8 @@
       <summary>Diagonal glass reflection intensity</summary>
     </key>
     <key name="taskbar-height" type="i">
-      <default>38</default>
-      <range min="32" max="52"/>
+      <default>48</default>
+      <range min="34" max="60"/>
       <summary>Bottom taskbar height in pixels</summary>
     </key>
     <key name="enable-window-glass" type="b">

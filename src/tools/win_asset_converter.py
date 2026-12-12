@@ -1294,6 +1294,28 @@ def convert_windows_assets(
                 (tray_out / f"{tray_stem}@2x.png").write_bytes(frames[32])
             extracted_ui_bitmaps += 1
 
+        # Extract native Windows 7 Start Orb 3-state vertical strip from explorer.exe (RT_BITMAP 6805 @125% / 6801 @100%)
+        # Present on Windows 7 explorer.exe when provided via --source <win7_dir>
+        exp_reader = get_reader("explorer.exe")
+        if exp_reader:
+            for orb_bmp_id in (6805, 6809, 6801):
+                orb_dec = exp_reader.extract_bitmap_png(orb_bmp_id)
+                if not orb_dec:
+                    continue
+                obw, obh, opng = orb_dec
+                orgba = decode_png_to_rgba(opng)
+                if not orgba or obh < obw * 3:
+                    continue
+                ow, oh, orows = orgba
+                frame_h = oh // 3
+                orb_out = out_dir / "start-orb"
+                orb_out.mkdir(parents=True, exist_ok=True)
+                for st_idx, st_name in enumerate(("normal", "hover", "active")):
+                    sl = orows[st_idx * frame_h : (st_idx + 1) * frame_h]
+                    (orb_out / f"start-orb-{st_name}.png").write_bytes(encode_rgba_png(ow, frame_h, sl))
+                    extracted_ui_bitmaps += 1
+                break
+
     # Convert Windows System Cursor Scheme (.cur & animated .ani) -> Multi-size Linux XCursor
     converted_cursors = 0
     written_cursor_files = 0

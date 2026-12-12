@@ -39,6 +39,7 @@ export class AeroTaskbar {
         this._panelVisSignalId = 0;
         this._startBtn = null;
         this._startIcon = null;
+        this._flipIcon = null;
         this._taskListBox = null;
         this._clockTimeLabel = null;
         this._clockDateLabel = null;
@@ -85,11 +86,11 @@ export class AeroTaskbar {
             const file = Gio.File.new_for_path(path);
             return file.query_exists(null) ? new Gio.FileIcon({ file }) : null;
         };
-        const loadPreferPng = (stem) => load(`${stem}.png`) || load(`${stem}.svg`);
+        const loadPreferPng = (stem) => load(`${stem}@2x.png`) || load(`${stem}.png`) || load(`${stem}.svg`);
         return {
-            orbNormal: loadPreferPng('start-orb-normal'),
-            orbHover: loadPreferPng('start-orb-hover'),
-            orbActive: loadPreferPng('start-orb-active'),
+            orbNormal: load('start-orb-normal.png') || load('start-orb-normal.svg'),
+            orbHover: load('start-orb-hover.png') || load('start-orb-hover.svg'),
+            orbActive: load('start-orb-active.png') || load('start-orb-active.svg'),
             flip3d: load('flip3d-icon.svg'),
             trayChevron: loadPreferPng('tray-chevron-up'),
             trayActionCenter: loadPreferPng('tray-action-center'),
@@ -141,7 +142,9 @@ export class AeroTaskbar {
             if (this._content)
                 this._content.set_size(monitor.width, h);
             if (this._startIcon)
-                this._startIcon.icon_size = Math.min(38, Math.max(30, h - 4));
+                this._startIcon.icon_size = Math.min(50, Math.max(34, h - 2));
+            if (this._flipIcon)
+                this._flipIcon.icon_size = Math.min(28, Math.max(20, Math.round(h * 0.50)));
             if (this._showDesktopBtn)
                 this._showDesktopBtn.height = h;
             if (this._showDesktopCanvas) {
@@ -232,7 +235,7 @@ export class AeroTaskbar {
         this._content = content;
 
         // === START ORB (Proportional Windows 7 crystal sphere cleanly seated inside taskbar) ===
-        const orbPx = Math.min(38, Math.max(30, barH - 4));
+        const orbPx = Math.min(50, Math.max(34, barH - 2));
         this._startIcon = new St.Icon({
             icon_size: orbPx,
             style_class: 'aero7-start-orb-icon',
@@ -266,7 +269,9 @@ export class AeroTaskbar {
         content.add_child(this._startBtn);
 
         // === QUICK LAUNCH FLIP 3D BUTTON ===
-        const flipIcon = new St.Icon({ icon_size: 20 });
+        const flipPx = Math.min(28, Math.max(20, Math.round(barH * 0.50)));
+        const flipIcon = new St.Icon({ icon_size: flipPx });
+        this._flipIcon = flipIcon;
         if (this._assets.flip3d)
             flipIcon.gicon = this._assets.flip3d;
         else
@@ -343,10 +348,13 @@ export class AeroTaskbar {
             return ico;
         };
 
+        const trayIconPx = barH >= 44 ? 19 : 16;
+        const chevPx = barH >= 44 ? 16 : 14;
+
         // 1. Show Hidden Icons upward chevron (▲) -> Toggles Activities Overview
         const chevronBtn = new St.Button({
             style_class: 'aero7-tray-icon-btn aero7-tray-chevron-btn',
-            child: makeTrayIcon(this._assets.trayChevron, 'pan-up-symbolic', 14),
+            child: makeTrayIcon(this._assets.trayChevron, 'pan-up-symbolic', chevPx),
             y_align: Clutter.ActorAlign.CENTER,
         });
         chevronBtn.connect('clicked', () => {
@@ -359,7 +367,7 @@ export class AeroTaskbar {
         // 2. Action Center white pennant flag -> Toggles Aero7 Glass Controls & System Center Flyout
         const actionBtn = new St.Button({
             style_class: 'aero7-tray-icon-btn',
-            child: makeTrayIcon(this._assets.trayActionCenter, 'emblem-important-symbolic', 16),
+            child: makeTrayIcon(this._assets.trayActionCenter, 'emblem-important-symbolic', trayIconPx),
             y_align: Clutter.ActorAlign.CENTER,
         });
         actionBtn.connect('clicked', () => {
@@ -371,7 +379,7 @@ export class AeroTaskbar {
         // 3. Network monitor + cable -> Opens Network Settings (right-click toggles Glass Controls)
         const netBtn = new St.Button({
             style_class: 'aero7-tray-icon-btn',
-            child: makeTrayIcon(this._assets.trayNetwork, 'network-wired-symbolic', 16),
+            child: makeTrayIcon(this._assets.trayNetwork, 'network-wired-symbolic', trayIconPx),
             y_align: Clutter.ActorAlign.CENTER,
         });
         netBtn.connect('button-press-event', (_actor, event) => {
@@ -389,7 +397,7 @@ export class AeroTaskbar {
         // 4. Speaker volume -> Opens Sound Settings (right-click toggles Glass Controls)
         const volBtn = new St.Button({
             style_class: 'aero7-tray-icon-btn',
-            child: makeTrayIcon(this._assets.trayVolume, 'audio-volume-high-symbolic', 16),
+            child: makeTrayIcon(this._assets.trayVolume, 'audio-volume-high-symbolic', trayIconPx),
             y_align: Clutter.ActorAlign.CENTER,
         });
         volBtn.connect('button-press-event', (_actor, event) => {
@@ -432,11 +440,11 @@ export class AeroTaskbar {
         });
         tray.add_child(clockBtn);
 
-        // Far-right Cairo-sculpted Show Desktop Crystal Glass Button (FIXED 14px, NEVER x_expand!)
+        // Far-right Cairo-sculpted Show Desktop Crystal Glass Button (FIXED 16px, NEVER x_expand!)
         let sdHover = false;
         let sdAlive = true;
         const sdCanvas = new St.DrawingArea({
-            width: 14,
+            width: 16,
             height: barH,
             x_expand: false,
             y_expand: false,
@@ -483,7 +491,7 @@ export class AeroTaskbar {
         this._showDesktopBtn = new St.Button({
             style_class: 'aero7-show-desktop-btn',
             child: sdCanvas,
-            width: 14,
+            width: 16,
             height: barH,
             x_expand: false,
             y_expand: false,
@@ -653,9 +661,11 @@ export class AeroTaskbar {
             isFocused,
             isMulti: wins.length > 1,
         };
-        const btnW = state.isMulti ? 62 : 58;
-        const btnH = Math.max(28, barH - 2);
-        const iconPx = Math.min(28, Math.max(20, barH - 12));
+        const baseW = barH >= 44 ? 66 : 58;
+        const multiW = barH >= 44 ? 72 : 62;
+        const btnW = state.isMulti ? multiW : baseW;
+        const btnH = Math.max(30, barH - 2);
+        const iconPx = Math.min(34, Math.max(22, barH - 14));
         const container = new St.Widget({
             style_class: 'aero7-task-btn',
             layout_manager: new Clutter.BinLayout(),
@@ -820,7 +830,7 @@ export class AeroTaskbar {
             container._aeroWindows = nextWins;
 
             if (widthChanged) {
-                const nextW = nextMulti ? 62 : 58;
+                const nextW = nextMulti ? multiW : baseW;
                 container.width = nextW;
                 tileCanvas.width = nextW;
                 iconWrap.width = nextW;
@@ -1704,6 +1714,7 @@ export class AeroTaskbar {
         this._content = null;
         this._startBtn = null;
         this._startIcon = null;
+        this._flipIcon = null;
         this._clockTimeLabel = null;
         this._clockDateLabel = null;
         this._showDesktopBtn = null;

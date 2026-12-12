@@ -45,104 +45,127 @@ from aero7_icons_studio import (
 
 def make_start_orb_svg(state: str) -> str:
     """
-    Authentic Windows 7 Ultimate Start Orb (64x64 viewBox):
-    - Deep sapphire-obsidian crystal sphere with intense turquoise-aqua bottom subsurface glow
-    - Brushed silver-steel circular bezel + crisp dark rim
-    - Iconic curved upper-half glass specular dome (Windows 7 smile reflection)
-    - Four luminous wavy Windows flag quadrants framed cleanly inside the crystal jewel
+    Pixel-faithful Windows 7 Ultimate Start Orb (explorer.exe #6801 / #6805 aesthetic, 64x64 viewBox):
+    - Full-bleed radiant 4-color wavy Windows flag filling ~82% of the crystal jewel sphere
+    - Luminous ocean-sapphire glass backing (never flat dark/black) with vibrant turquoise lower crescent glow
+    - Iconic curved frosted-white upper specular glass dome gliding across the upper half of the flag
+    - Brushed silver-steel outer glass bezel + state-authentic hover halo & pressed sapphire core
     """
     if state == "hover":
-        core_top, core_mid, core_edge = "#1c8cc8", "#0a4c78", "#031b30"
-        aura_core, aura_mid, aura_op = "#a4faff", "#2ad4f5", "0.98"
-        rim_top, rim_mid, rim_bot = "#f0fcff", "#5aa6cc", "#b6f2ff"
-        dome_op_top, dome_op_bot = "0.84", "0.24"
-        outer_halo = '<circle cx="32" cy="32" r="30.8" fill="none" stroke="#6ceaff" stroke-opacity="0.62" stroke-width="1.8"/>'
+        core_top, core_mid, core_edge = "#2cc0f8", "#1274b8", "#063664"
+        aura_core, aura_mid, aura_op = "#d2feff", "#4ae8ff", "1.00"
+        rim_top, rim_mid, rim_bot = "#ffffff", "#66bce6", "#c8f8ff"
+        dome_op_top, dome_op_bot = "0.86", "0.24"
+        flag_sat_glow = "0.42"
+        outer_halo = (
+            '<circle cx="32" cy="32" r="30.6" fill="#5ce8ff" fill-opacity="0.22"/>'
+            '<circle cx="32" cy="32" r="29.9" fill="none" stroke="#98f4ff" stroke-opacity="0.82" stroke-width="1.8"/>'
+        )
     elif state == "active":
-        core_top, core_mid, core_edge = "#12689c", "#063458", "#021424"
-        aura_core, aura_mid, aura_op = "#8cf8ff", "#1ebce6", "0.94"
-        rim_top, rim_mid, rim_bot = "#ffffff", "#4284aa", "#9ceeff"
-        dome_op_top, dome_op_bot = "0.68", "0.18"
-        outer_halo = '<circle cx="32" cy="32" r="30.6" fill="none" stroke="#88f2ff" stroke-opacity="0.72" stroke-width="1.6"/>'
+        core_top, core_mid, core_edge = "#147eb8", "#08487c", "#032240"
+        aura_core, aura_mid, aura_op = "#9efaff", "#22c8ee", "0.96"
+        rim_top, rim_mid, rim_bot = "#e8f8ff", "#3e80aa", "#a6f0ff"
+        dome_op_top, dome_op_bot = "0.68", "0.14"
+        flag_sat_glow = "0.34"
+        outer_halo = '<circle cx="32" cy="32" r="29.8" fill="none" stroke="#7ceeff" stroke-opacity="0.72" stroke-width="1.5"/>'
     else:
-        core_top, core_mid, core_edge = "#0e4d70", "#062942", "#02111e"
-        aura_core, aura_mid, aura_op = "#62f4ff", "#18b6dc", "0.90"
-        rim_top, rim_mid, rim_bot = "#cde6f5", "#355a74", "#7fd8ec"
-        dome_op_top, dome_op_bot = "0.74", "0.16"
+        core_top, core_mid, core_edge = "#187cb2", "#0b4e82", "#042646"
+        aura_core, aura_mid, aura_op = "#7af8ff", "#1cc8ec", "0.94"
+        rim_top, rim_mid, rim_bot = "#e0f2fc", "#467698", "#8ce2f4"
+        dome_op_top, dome_op_bot = "0.78", "0.18"
+        flag_sat_glow = "0.26"
         outer_halo = ""
 
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <defs>
     <clipPath id="orbClip">
-      <circle cx="32" cy="32" r="26.8"/>
+      <circle cx="32" cy="32" r="27.4"/>
     </clipPath>
-    <radialGradient id="orbCore" cx="50%" cy="38%" r="58%">
+    <radialGradient id="orbCore" cx="50%" cy="42%" r="58%">
       <stop offset="0%" stop-color="{core_top}"/>
       <stop offset="56%" stop-color="{core_mid}"/>
       <stop offset="92%" stop-color="{core_edge}"/>
-      <stop offset="100%" stop-color="#010a12"/>
+      <stop offset="100%" stop-color="#02182c"/>
     </radialGradient>
-    <radialGradient id="bottomAqua" cx="50%" cy="95%" r="54%">
+    <radialGradient id="bottomAqua" cx="50%" cy="98%" r="58%">
       <stop offset="0%" stop-color="{aura_core}" stop-opacity="{aura_op}"/>
-      <stop offset="38%" stop-color="{aura_mid}" stop-opacity="0.62"/>
-      <stop offset="72%" stop-color="#0b6e94" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#04263c" stop-opacity="0"/>
+      <stop offset="36%" stop-color="{aura_mid}" stop-opacity="0.72"/>
+      <stop offset="72%" stop-color="#1088ba" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#063458" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="innerBloom" cx="50%" cy="52%" r="48%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="{flag_sat_glow}"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="bezelRing" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="{rim_top}" stop-opacity="0.96"/>
-      <stop offset="46%" stop-color="{rim_mid}" stop-opacity="0.88"/>
-      <stop offset="76%" stop-color="#1c4058" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="{rim_bot}" stop-opacity="0.94"/>
+      <stop offset="44%" stop-color="{rim_mid}" stop-opacity="0.90"/>
+      <stop offset="76%" stop-color="#224c6c" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="{rim_bot}" stop-opacity="0.96"/>
     </linearGradient>
     <linearGradient id="upperDome" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="{dome_op_top}"/>
-      <stop offset="55%" stop-color="#e4f7ff" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#b8ebff" stop-opacity="{dome_op_bot}"/>
+      <stop offset="52%" stop-color="#eef9ff" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#cdeeff" stop-opacity="{dome_op_bot}"/>
     </linearGradient>
     <linearGradient id="topCrescent" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.90"/>
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
       <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
     </linearGradient>
-    <linearGradient id="q1" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#ff8c4a"/>
-      <stop offset="48%" stop-color="#f24816"/>
-      <stop offset="100%" stop-color="#c41e06"/>
-    </linearGradient>
-    <linearGradient id="q2" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#b4f852"/>
-      <stop offset="52%" stop-color="#68c818"/>
-      <stop offset="100%" stop-color="#2f8608"/>
-    </linearGradient>
-    <linearGradient id="q3" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#76dcff"/>
-      <stop offset="52%" stop-color="#2096f0"/>
-      <stop offset="100%" stop-color="#0b58b4"/>
-    </linearGradient>
-    <linearGradient id="q4" x1="0.1" y1="0" x2="0.9" y2="1">
-      <stop offset="0%" stop-color="#fff464"/>
-      <stop offset="52%" stop-color="#f8be12"/>
-      <stop offset="100%" stop-color="#d48004"/>
-    </linearGradient>
-    <filter id="flagShadow" x="-25%" y="-25%" width="150%" height="150%">
-      <feDropShadow dx="0" dy="1.0" stdDeviation="1.3" flood-color="#000a14" flood-opacity="0.72"/>
+    <!-- Authentic Windows 7 vibrant luminous flag quadrants -->
+    <radialGradient id="q1" cx="72%" cy="76%" r="78%">
+      <stop offset="0%" stop-color="#ff9a52"/>
+      <stop offset="44%" stop-color="#f24e1c"/>
+      <stop offset="86%" stop-color="#cf260a"/>
+      <stop offset="100%" stop-color="#9e1804"/>
+    </radialGradient>
+    <radialGradient id="q2" cx="28%" cy="74%" r="78%">
+      <stop offset="0%" stop-color="#c6fc66"/>
+      <stop offset="46%" stop-color="#76d422"/>
+      <stop offset="86%" stop-color="#3c9c10"/>
+      <stop offset="100%" stop-color="#226e08"/>
+    </radialGradient>
+    <radialGradient id="q3" cx="72%" cy="24%" r="80%">
+      <stop offset="0%" stop-color="#8ae8ff"/>
+      <stop offset="44%" stop-color="#28a8f8"/>
+      <stop offset="86%" stop-color="#0e6cc8"/>
+      <stop offset="100%" stop-color="#084a94"/>
+    </radialGradient>
+    <radialGradient id="q4" cx="28%" cy="24%" r="80%">
+      <stop offset="0%" stop-color="#fff888"/>
+      <stop offset="44%" stop-color="#fed224"/>
+      <stop offset="86%" stop-color="#ea9808"/>
+      <stop offset="100%" stop-color="#ba6e04"/>
+    </radialGradient>
+    <filter id="flagAura" x="-22%" y="-22%" width="144%" height="144%">
+      <feGaussianBlur stdDeviation="2.2" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
     </filter>
   </defs>
   {outer_halo}
-  <circle cx="32" cy="32.4" r="29.4" fill="#010b16" fill-opacity="0.70"/>
-  <circle cx="32" cy="32" r="28.2" fill="url(#orbCore)" stroke="url(#bezelRing)" stroke-width="1.8"/>
+  <circle cx="32" cy="32.4" r="29.4" fill="#02101e" fill-opacity="0.62"/>
+  <circle cx="32" cy="32" r="28.4" fill="url(#orbCore)" stroke="url(#bezelRing)" stroke-width="1.6"/>
   <g clip-path="url(#orbClip)">
-    <circle cx="32" cy="32" r="27.2" fill="url(#bottomAqua)"/>
-    <g filter="url(#flagShadow)" transform="translate(32.0 32.6) scale(0.92)">
-      <path d="M-12.2,-2.2 C-8.2,-4.6 -4.6,-3.8 -1.4,-1.8 L-3.1,-11.0 C-6.4,-12.7 -10.2,-12.9 -13.9,-10.8 Z" fill="url(#q1)"/>
-      <path d="M1.1,-1.5 C5.2,0.4 8.8,0.4 12.6,-1.8 L11.1,-11.0 C7.2,-9.0 3.7,-9.0 -0.2,-10.6 Z" fill="url(#q2)"/>
-      <path d="M-14.2,1.5 C-10.2,-0.5 -6.6,-0.3 -3.1,1.6 L-1.5,10.9 C-5.2,9.3 -8.8,9.1 -12.6,11.3 Z" fill="url(#q3)"/>
-      <path d="M-0.2,2.1 C3.7,3.9 7.4,3.9 11.2,1.9 L12.9,11.1 C8.9,13.2 5.2,13.1 1.4,11.2 Z" fill="url(#q4)"/>
+    <circle cx="32" cy="32" r="27.4" fill="url(#bottomAqua)"/>
+    <!-- Full-bleed glowing Windows 7 wavy 4-color flag (~82% sphere fill matching explorer.exe #6801) -->
+    <g filter="url(#flagAura)" transform="translate(32.0 32.2) scale(1.24)">
+      <path d="M-13.2,-2.1 C-8.8,-4.9 -4.7,-4.2 -1.2,-1.9 L-3.1,-12.5 C-6.9,-14.6 -11.3,-14.8 -15.4,-12.3 Z" fill="url(#q1)"/>
+      <path d="M1.1,-1.4 C5.4,0.7 9.6,0.6 14.0,-2.0 L12.2,-12.6 C7.9,-10.2 3.8,-10.1 -0.3,-12.0 Z" fill="url(#q2)"/>
+      <path d="M-15.6,1.6 C-11.2,-0.8 -7.1,-0.5 -3.1,1.7 L-1.3,12.4 C-5.5,10.5 -9.6,10.4 -13.8,12.9 Z" fill="url(#q3)"/>
+      <path d="M-0.2,2.2 C4.0,4.3 8.2,4.3 12.5,2.0 L14.4,12.6 C9.8,15.0 5.6,14.8 1.4,12.6 Z" fill="url(#q4)"/>
     </g>
-    <!-- Iconic Windows 7 curved specular glass dome -->
-    <path d="M 3,3 H 61 V 28.5 Q 32,36.5 3,28.5 Z" fill="url(#upperDome)"/>
-    <ellipse cx="32" cy="12.5" rx="16.5" ry="6.2" fill="url(#topCrescent)"/>
+    <circle cx="32" cy="32" r="27.4" fill="url(#innerBloom)"/>
+    <!-- Iconic Windows 7 frosted curved upper glass dome (softens upper red/green panes into crystal gloss) -->
+    <path d="M 2,2 H 62 V 29.5 Q 32,37.2 2,29.5 Z" fill="url(#upperDome)"/>
+    <ellipse cx="32" cy="11.5" rx="18.2" ry="6.8" fill="url(#topCrescent)"/>
+    <!-- Bottom vibrant aqua reflection rim inside the glass sphere -->
+    <ellipse cx="32" cy="56.0" rx="17.0" ry="6.2" fill="{aura_core}" fill-opacity="0.52"/>
   </g>
-  <circle cx="32" cy="32" r="26.7" fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-width="0.8"/>
-  <circle cx="32" cy="32" r="29.0" fill="none" stroke="#020c18" stroke-opacity="0.72" stroke-width="0.9"/>
+  <circle cx="32" cy="32" r="27.0" fill="none" stroke="#ffffff" stroke-opacity="0.46" stroke-width="0.9"/>
+  <circle cx="32" cy="32" r="29.0" fill="none" stroke="#031222" stroke-opacity="0.68" stroke-width="0.9"/>
 </svg>
 '''
 

@@ -118,8 +118,8 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         show_preview: bool = False,
     ) -> None:
         super().__init__(application=app)
-        self.set_default_size(980, 640)
-        self.set_size_request(680, 440)
+        self.set_default_size(1120, 720)
+        self.set_size_request(760, 480)
         self.add_css_class("aero7-explorer-window")
 
         self.gsettings = load_aero7_gsettings()
@@ -187,12 +187,13 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         nav_row.set_valign(Gtk.Align.END)
         title_overlay.set_child(nav_row)
 
-        # Fused Windows 7 ExplorerFrame Back / Forward Orbs + Integrated History Dropdown (70x29)
+        # Fused Windows 7 ExplorerFrame Back / Forward Orbs + Integrated History Dropdown (87x36 native 125% sprites!)
         self.nav_bar = Win7NavBar(
             on_back=self.go_back,
             on_forward=self.go_forward,
             on_history=self._show_history_popover,
             show_history=True,
+            large=True,
         )
         self.btn_back = self.nav_bar.btn_back
         self.btn_forward = self.nav_bar.btn_forward
@@ -205,7 +206,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.addr_box.set_hexpand(True)
         self.addr_box.set_valign(Gtk.Align.CENTER)
 
-        self.addr_icon = make_color_icon("folder", 16, "aero7-address-icon")
+        self.addr_icon = make_color_icon("folder", 18, "aero7-address-icon")
         self.addr_box.append(self.addr_icon)
 
         self.addr_stack = Gtk.Stack()
@@ -243,7 +244,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
         self.btn_refresh = Gtk.Button()
         self.btn_refresh.add_css_class("aero7-addr-action")
-        self.btn_refresh.set_child(make_color_icon("aero7-addr-refresh", 16, "aero7-bar-icon"))
+        self.btn_refresh.set_child(make_color_icon("aero7-addr-refresh", 18, "aero7-bar-icon"))
         self.btn_refresh.connect("clicked", lambda _b: self.reload())
         self.addr_box.append(self.btn_refresh)
         nav_row.append(self.addr_box)
@@ -256,13 +257,13 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.search_entry = Gtk.Entry()
         self.search_entry.add_css_class("aero7-search-entry")
         self.search_entry.set_hexpand(True)
-        self.search_entry.set_width_chars(18)
+        self.search_entry.set_width_chars(20)
         self.search_entry.connect("changed", self._on_search_changed)
         search_box.append(self.search_entry)
 
         self.btn_search_icon = Gtk.Button()
         self.btn_search_icon.add_css_class("aero7-search-icon-btn")
-        self.btn_search_icon.set_child(make_color_icon("aero7-search-lens", 16, "aero7-bar-icon"))
+        self.btn_search_icon.set_child(make_color_icon("aero7-search-lens", 18, "aero7-bar-icon"))
         self.btn_search_icon.connect("clicked", self._on_search_icon_clicked)
         search_box.append(self.btn_search_icon)
         nav_row.append(search_box)
@@ -303,7 +304,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.main_paned.add_css_class("aero7-main-paned")
         self.main_paned.set_vexpand(True)
         self.main_paned.set_hexpand(True)
-        self.main_paned.set_position(208)
+        self.main_paned.set_position(240)
         self.main_paned.set_shrink_start_child(False)
         self.main_paned.set_shrink_end_child(False)
         self.client_frame.append(self.main_paned)
@@ -311,7 +312,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.nav_scroll = Gtk.ScrolledWindow()
         self.nav_scroll.add_css_class("aero7-nav-scroll")
         self.nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.nav_scroll.set_size_request(180, -1)
+        self.nav_scroll.set_size_request(206, -1)
         self.nav_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.nav_box.add_css_class("aero7-nav-pane")
         self.nav_scroll.set_child(self.nav_box)
@@ -397,11 +398,11 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
     def _sync_view_mode_icon(self) -> None:
         icon_name = VIEW_MODE_ICONS.get(self.view_mode, "aero7-view-large")
-        self.btn_views.set_child(make_color_icon(icon_name, 16, "aero7-bar-icon"))
+        self.btn_views.set_child(make_color_icon(icon_name, 19, "aero7-bar-icon"))
 
     def _sync_preview_icon(self) -> None:
         icon_name = "aero7-preview-pane" if self.show_preview_pane else "aero7-preview-pane-off"
-        self.btn_preview.set_child(make_color_icon(icon_name, 16, "aero7-bar-icon"))
+        self.btn_preview.set_child(make_color_icon(icon_name, 19, "aero7-bar-icon"))
 
     def _build_command_bar_right(self) -> None:
         while child := self.cmd_right_box.get_first_child():
@@ -419,7 +420,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
         self.btn_views_drop = Gtk.Button()
         self.btn_views_drop.add_css_class("aero7-split-drop")
-        self.btn_views_drop.set_child(make_color_icon("aero7-addr-dropdown", 12, "aero7-bar-icon"))
+        self.btn_views_drop.set_child(make_color_icon("aero7-addr-dropdown", 14, "aero7-bar-icon"))
         self.btn_views_drop.connect("clicked", self._show_view_slider_popover)
         view_group.append(self.btn_views_drop)
         self.cmd_right_box.append(view_group)
@@ -436,7 +437,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.btn_help = Gtk.Button()
         self.btn_help.add_css_class("aero7-cmd-icon-btn")
         self.btn_help.add_css_class("aero7-help-btn")
-        self.btn_help.set_child(make_color_icon("aero7-help-orb", 16, "aero7-bar-icon"))
+        self.btn_help.set_child(make_color_icon("aero7-help-orb", 19, "aero7-bar-icon"))
         self.btn_help.connect("clicked", lambda _b: self._show_about_dialog())
         self.cmd_right_box.append(self.btn_help)
 
@@ -449,9 +450,9 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         # Always first: "组织" + crisp Win7 dropdown arrow
         btn_org = Gtk.Button()
         btn_org.add_css_class("aero7-cmd-btn")
-        org_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+        org_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         org_inner.append(Gtk.Label(label=t("cmd.organize")))
-        org_arrow = make_color_icon("aero7-addr-dropdown", 11, "aero7-bar-icon")
+        org_arrow = make_color_icon("aero7-addr-dropdown", 13, "aero7-bar-icon")
         org_arrow.set_valign(Gtk.Align.CENTER)
         org_inner.append(org_arrow)
         btn_org.set_child(org_inner)
@@ -540,8 +541,8 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             grp_btn = Gtk.Button()
             grp_btn.add_css_class("aero7-nav-group-btn")
             grp_btn.set_hexpand(True)
-            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            inner.append(make_color_icon(icon, 16, "aero7-nav-icon", fallback=fallback_icon))
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            inner.append(make_color_icon(icon, 19, "aero7-nav-icon", fallback=fallback_icon))
             lbl = Gtk.Label(label=label, xalign=0.0)
             lbl.set_ellipsize(Pango.EllipsizeMode.END)
             inner.append(lbl)
@@ -560,8 +561,8 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                     btn.add_css_class("child-item")
                     if self.current_uri.rstrip("/") == iuri.rstrip("/"):
                         btn.add_css_class("active")
-                    cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-                    cbox.append(make_color_icon(iicon, 16, "aero7-nav-icon", fallback=ifallback))
+                    cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+                    cbox.append(make_color_icon(iicon, 19, "aero7-nav-icon", fallback=ifallback))
                     clbl = Gtk.Label(label=ilabel, xalign=0.0)
                     clbl.set_ellipsize(Pango.EllipsizeMode.END)
                     cbox.append(clbl)
@@ -622,8 +623,8 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             btn = Gtk.Button()
             btn.add_css_class("aero7-nav-group-btn")
             btn.set_hexpand(True)
-            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            inner.append(make_color_icon(icon, 16, "aero7-nav-icon"))
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            inner.append(make_color_icon(icon, 19, "aero7-nav-icon"))
             inner.append(Gtk.Label(label=label, xalign=0.0))
             btn.set_child(inner)
             btn.connect("clicked", lambda _b, u=uri: self.navigate(u))
@@ -1168,10 +1169,10 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         for entry in self.filtered_entries:
             row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
 
-            name_cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            name_cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
             name_cell.set_hexpand(True)
-            name_cell.set_size_request(174, -1)
-            name_cell.append(make_color_icon(entry.icon_name, 16, "aero7-nav-icon"))
+            name_cell.set_size_request(196, -1)
+            name_cell.append(make_color_icon(entry.icon_name, 19, "aero7-nav-icon"))
             nlbl = Gtk.Label(label=entry.display_name, xalign=0.0)
             nlbl.add_css_class("aero7-file-label")
             nlbl.set_ellipsize(Pango.EllipsizeMode.END)
@@ -1571,10 +1572,10 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
 
-        # Fixed 22px Windows 7 left gutter cell (checkmark / radio badge / 16px color icon / blank)
+        # Fixed 26px Windows 7 left gutter cell (checkmark / radio badge / 18px color icon / blank)
         gutter = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         gutter.add_css_class("aero7-menu-gutter")
-        gutter.set_size_request(22, 18)
+        gutter.set_size_request(26, 22)
         gutter.set_hexpand(False)
         gutter.set_halign(Gtk.Align.START)
         gutter.set_valign(Gtk.Align.CENTER)
@@ -1582,12 +1583,12 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         if checked is True or (radio and active):
             badge = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
             badge.add_css_class("aero7-menu-check-badge")
-            badge.set_size_request(18, 18)
+            badge.set_size_request(20, 20)
             badge.set_hexpand(False)
             badge.set_halign(Gtk.Align.CENTER)
             badge.set_valign(Gtk.Align.CENTER)
             if radio and icon_name:
-                ico = make_color_icon(icon_name, 14, "aero7-nav-icon")
+                ico = make_color_icon(icon_name, 16, "aero7-nav-icon")
                 ico.set_hexpand(True)
                 ico.set_vexpand(True)
                 ico.set_halign(Gtk.Align.CENTER)
@@ -1602,11 +1603,11 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                 glyph.set_halign(Gtk.Align.CENTER)
                 glyph.set_valign(Gtk.Align.CENTER)
                 badge.append(glyph)
-            badge.set_margin_start(2)
+            badge.set_margin_start(3)
             gutter.append(badge)
         elif icon_name:
-            ico = make_color_icon(icon_name, 16, "aero7-nav-icon")
-            ico.set_margin_start(3)
+            ico = make_color_icon(icon_name, 18, "aero7-nav-icon")
+            ico.set_margin_start(4)
             ico.set_halign(Gtk.Align.CENTER)
             ico.set_valign(Gtk.Align.CENTER)
             gutter.append(ico)
@@ -1661,7 +1662,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
             chk = Gtk.Label(label="✓" if is_cur else "", xalign=0.5)
             chk.add_css_class("aero7-history-check")
-            chk.set_size_request(18, 18)
+            chk.set_size_request(22, 20)
             chk.set_hexpand(False)
             row.append(chk)
 

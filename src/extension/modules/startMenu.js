@@ -58,6 +58,8 @@ export class AeroStartMenu {
         this._avatarFrameBg = null;
         this._showcaseIcon = null;
         this._showcasePreviewIcon = null;
+        this._avatarSize = 72;
+        this._appIconSize = 34;
         this._activePlaceBtn = null;
         this._showcaseResetTimer = 0;
         this._powerMenu = null;
@@ -206,13 +208,13 @@ export class AeroStartMenu {
                 });
             }
             this._showcaseIcon.icon_name = nextIcon;
-            this._showcaseIcon.icon_size = 64;
+            this._showcaseIcon.icon_size = this._avatarSize;
             this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
             this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
         } else {
             // Restore default user avatar inside its floating crystal glass frame
             this._showcaseIcon.icon_name = 'avatar-default-symbolic';
-            this._showcaseIcon.icon_size = 46;
+            this._showcaseIcon.icon_size = Math.round(this._avatarSize * 0.72);
             this._showcaseIcon.remove_style_class_name('aero7-start-showcase-floating');
             this._showcaseIcon.add_style_class_name('aero7-start-avatar-icon');
             if (this._avatarFrameBg) {
@@ -260,10 +262,18 @@ export class AeroStartMenu {
             reactive: false,
         });
 
-        const menuW = 472;
-        const shellH = 540;
-        const avatarOverhang = 28;
+        const largeScale = monitor.height >= 1000;
+        const leftW = largeScale ? 328 : 284;
+        const rightW = largeScale ? 202 : 178;
+        const framePad = 10;
+        const frameGap = 10;
+        const menuW = leftW + rightW + framePad * 2 + frameGap;
+        const avatarSize = largeScale ? 74 : 66;
+        const avatarOverhang = Math.round(avatarSize * 0.44);
+        const shellH = Math.min(largeScale ? 692 : 560, Math.max(500, monitor.height - barH - avatarOverhang - 24));
         const totalH = shellH + avatarOverhang;
+        this._avatarSize = avatarSize;
+        this._appIconSize = largeScale ? 34 : 30;
 
         const glassShell = new St.Widget({
             style_class: 'aero7-start-root',
@@ -297,7 +307,7 @@ export class AeroStartMenu {
         const leftPane = new St.BoxLayout({
             style_class: 'aero7-start-left',
             orientation: Clutter.Orientation.VERTICAL,
-            width: 274,
+            width: leftW,
         });
 
         const scroll = new St.ScrollView({
@@ -370,7 +380,7 @@ export class AeroStartMenu {
         searchBox.add_child(this._searchEntry);
         searchBox.add_child(new St.Icon({
             icon_name: 'edit-find-symbolic',
-            icon_size: 14,
+            icon_size: 16,
             style_class: 'aero7-start-search-icon',
             y_align: Clutter.ActorAlign.CENTER,
         }));
@@ -382,11 +392,11 @@ export class AeroStartMenu {
         const rightPane = new St.BoxLayout({
             style_class: 'aero7-start-right',
             orientation: Clutter.Orientation.VERTICAL,
-            width: 172,
+            width: rightW,
         });
 
-        // Reserve clean space for bottom half of the floating 64px avatar straddling the top glass rim
-        rightPane.add_child(new St.Widget({ height: 38, reactive: false }));
+        // Reserve clean space for bottom half of the floating avatar straddling the top glass rim
+        rightPane.add_child(new St.Widget({ height: (avatarSize - avatarOverhang) + 12, reactive: false }));
 
         const realName = GLib.get_real_name();
         const userName = (realName && realName !== 'Unknown') ? realName : GLib.get_user_name();
@@ -607,11 +617,14 @@ export class AeroStartMenu {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
+        const pwrH = largeScale ? 36 : 31;
+        const chevronW = largeScale ? 26 : 23;
+
         const shutdownBtn = new St.Button({
             style_class: 'aero7-start-shutdown-btn',
             x_expand: false,
             y_expand: false,
-            height: 27,
+            height: pwrH,
             track_hover: true,
             can_focus: true,
             y_align: Clutter.ActorAlign.CENTER,
@@ -622,8 +635,8 @@ export class AeroStartMenu {
             style_class: 'aero7-start-power-sub-btn',
             x_expand: false,
             y_expand: false,
-            width: 21,
-            height: 27,
+            width: chevronW,
+            height: pwrH,
             track_hover: true,
             can_focus: true,
             y_align: Clutter.ActorAlign.CENTER,
@@ -757,20 +770,20 @@ export class AeroStartMenu {
         this._menuRoot.add_child(glassShell);
 
         // Iconic floating Win7 crystal user avatar frame straddling the top glass rim!
-        // Frame fades cleanly away when hovering right-pane items so the 64px 3D icon floats directly over the glass.
+        // Frame fades cleanly away when hovering right-pane items so the 3D icon floats directly over the glass.
         const avatarSlot = new St.Widget({
             style_class: 'aero7-start-avatar-slot',
             layout_manager: new Clutter.BinLayout(),
-            width: 64,
-            height: 64,
-            x: 274 + 9 + 8 + Math.round((172 - 64) / 2),
+            width: avatarSize,
+            height: avatarSize,
+            x: leftW + framePad + frameGap + Math.round((rightW - avatarSize) / 2),
             y: 0,
             reactive: false,
         });
         this._avatarFrameBg = new St.Widget({
             style_class: 'aero7-start-avatar-frame',
-            width: 64,
-            height: 64,
+            width: avatarSize,
+            height: avatarSize,
             x_expand: true,
             y_expand: true,
             x_align: Clutter.ActorAlign.FILL,
@@ -779,7 +792,7 @@ export class AeroStartMenu {
         });
         this._showcaseIcon = new St.Icon({
             icon_name: 'avatar-default-symbolic',
-            icon_size: 46,
+            icon_size: Math.round(avatarSize * 0.72),
             style_class: 'aero7-start-avatar-icon',
             x_expand: true,
             y_expand: true,
@@ -1227,12 +1240,12 @@ export class AeroStartMenu {
         paintOuterStroke(0, splitX, leftMode);
         paintOuterStroke(splitX, w - splitX, rightMode);
 
-        // 6. Pixel-snapped Win7 white right-pointing triangle arrow glyph inside the 19px right wing
+        // 6. Pixel-snapped Win7 white right-pointing triangle arrow glyph inside the right wing
         const rightInnerW = (bx + bw) - splitX;
-        const ax = Math.round(splitX + rightInnerW * 0.5 - 1.8) + 0.2;
+        const halfH = Math.max(3.5, Math.round(bh * 0.14) + 0.5);
+        const tipW = halfH + 0.4;
+        const ax = Math.round(splitX + (rightInnerW - tipW) * 0.5) + 0.2;
         const ay = Math.round(by + bh * 0.5) + (rightMode === 'pressed' ? 0.5 : 0.0);
-        const halfH = 3.5;
-        const tipW = 3.8;
 
         const traceArrow = (dx, dy) => {
             cr.newPath();
@@ -1493,7 +1506,7 @@ export class AeroStartMenu {
                 orientation: Clutter.Orientation.HORIZONTAL,
                 x_expand: true,
             });
-            const icon = this._createAppIcon(app, 28);
+            const icon = this._createAppIcon(app, this._appIconSize || 34);
             icon.add_style_class_name('aero7-start-app-icon');
             row.add_child(icon);
 
