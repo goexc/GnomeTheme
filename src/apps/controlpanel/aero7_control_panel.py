@@ -76,6 +76,14 @@ from pages_hardware import (  # noqa: E402
     rebuild_mouse_page,
     rebuild_sound_page,
 )
+from pages_personalize import (  # noqa: E402
+    PERS_STRINGS,
+    cleanup_personalize_timers,
+    rebuild_fonts_page,
+    rebuild_personalization_page,
+    rebuild_users_page,
+    sync_personalization_from_gsettings,
+)
 
 
 APP_ID = "org.aero7.ControlPanel"
@@ -92,6 +100,7 @@ VALID_PAGES = (
     "display",
     "mouse",
     "default_programs",
+    "fonts",
 )
 VALID_VIEWS = ("category", "large", "small")
 LANG_CODES = ("auto", "en", "zh-CN", "zh-TW", "ja", "ko")
@@ -175,6 +184,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.manage": "Change account info and password",
         "cat.appearance": "Appearance and Personalization",
         "cat.appearance.glass": "Change Aero7 glass color and transparency",
+        "cat.appearance.fonts": "Preview, manage, and change system fonts",
         "cat.appearance.prefs": "Open full Aero7 theme settings",
         "cat.appearance.gadgets": "Desktop Gadgets",
         "cat.clock": "Clock, Language, and Region",
@@ -197,6 +207,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.display": "Display",
         "app.mouse": "Mouse & Pointers",
         "app.default_programs": "Default Programs",
+        "app.fonts": "Fonts",
         "app.printers": "Devices and Printers",
         "app.bluetooth": "Bluetooth",
         "app.privacy": "Privacy & Security",
@@ -383,6 +394,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.manage": "更改账户信息与密码",
         "cat.appearance": "外观和个性化",
         "cat.appearance.glass": "更改 Aero7 玻璃颜色与透明度",
+        "cat.appearance.fonts": "预览、管理和更改系统字体",
         "cat.appearance.prefs": "打开 Aero7 完整主题设置",
         "cat.appearance.gadgets": "桌面小工具",
         "cat.clock": "时钟、语言和区域",
@@ -405,6 +417,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.display": "显示",
         "app.mouse": "鼠标与指针",
         "app.default_programs": "默认程序",
+        "app.fonts": "字体",
         "app.printers": "打印机",
         "app.bluetooth": "蓝牙",
         "app.privacy": "隐私与安全",
@@ -590,6 +603,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.manage": "變更帳戶資訊與密碼",
         "cat.appearance": "外觀及個人化",
         "cat.appearance.glass": "變更 Aero7 玻璃色彩與透明度",
+        "cat.appearance.fonts": "預覽、管理與變更系統字型",
         "cat.appearance.prefs": "開啟 Aero7 完整佈景主題設定",
         "cat.appearance.gadgets": "桌面小工具",
         "cat.clock": "時鐘、語言和區域",
@@ -611,6 +625,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.display": "顯示",
         "app.mouse": "滑鼠與指標",
         "app.default_programs": "預設程式",
+        "app.fonts": "字型",
         "app.printers": "裝置和印表機",
         "app.bluetooth": "藍牙",
         "app.privacy": "隱私與安全性",
@@ -789,6 +804,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.manage": "アカウント情報とパスワードの変更",
         "cat.appearance": "デスクトップのカスタマイズ",
         "cat.appearance.glass": "Aero7 ガラスの色と透明度の変更",
+        "cat.appearance.fonts": "システムフォントのプレビュー・管理・変更",
         "cat.appearance.prefs": "Aero7 詳細テーマ設定を開く",
         "cat.appearance.gadgets": "デスクトップ ガジェット",
         "cat.clock": "時計、言語、および地域",
@@ -810,6 +826,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.display": "ディスプレイ",
         "app.mouse": "マウスとポインター",
         "app.default_programs": "既定のプログラム",
+        "app.fonts": "フォント",
         "app.printers": "デバイスとプリンター",
         "app.bluetooth": "Bluetooth",
         "app.privacy": "プライバシーとセキュリティ",
@@ -988,6 +1005,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.manage": "계정 정보 및 암호 변경",
         "cat.appearance": "모양 및 개인 설정",
         "cat.appearance.glass": "Aero7 글래스 색상 및 투명도 변경",
+        "cat.appearance.fonts": "시스템 글꼴 미리 보기, 관리 및 변경",
         "cat.appearance.prefs": "Aero7 전체 테마 설정 열기",
         "cat.appearance.gadgets": "바탕 화면 가젯",
         "cat.clock": "시계, 언어 및 국가별 옵션",
@@ -1009,6 +1027,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.display": "디스플레이",
         "app.mouse": "마우스 및 포인터",
         "app.default_programs": "기본 프로그램",
+        "app.fonts": "글꼴",
         "app.printers": "장치 및 프린터",
         "app.bluetooth": "블루투스",
         "app.privacy": "개인 정보 및 보안",
@@ -1142,7 +1161,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
 }
 
 _ALL_STRINGS: dict[str, dict[str, str]] = {
-    lang: {**CP_STRINGS.get(lang, {}), **HW_STRINGS.get(lang, {})}
+    lang: {**CP_STRINGS.get(lang, {}), **HW_STRINGS.get(lang, {}), **PERS_STRINGS.get(lang, {})}
     for lang in ("en", "zh-CN", "zh-TW", "ja", "ko")
 }
 
@@ -1681,9 +1700,12 @@ def collect_user_info() -> dict[str, Any]:
         Path(home) / ".face.icon",
         Path(f"/var/lib/AccountsService/icons/{username}"),
     ):
-        if cand.is_file():
-            avatar_path = cand
-            break
+        try:
+            if cand.is_file():
+                avatar_path = cand
+                break
+        except OSError:
+            continue
 
     return {
         "username": username,
@@ -2013,6 +2035,9 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         self.session_gsettings = load_gnome_session_gsettings()
         self.i18n = BaseI18n(_ALL_STRINGS, self.gsettings)
         self._hw_timers: dict[str, int] = {}
+        self._pers_timers: dict[str, int] = {}
+        self._font_cache: list[dict[str, Any]] | None = None
+        self._font_page_gen: int = 0
 
         self.current_page: str = initial_page if initial_page in VALID_PAGES else "home"
         self.view_mode: str = initial_view if initial_view in VALID_VIEWS else "category"
@@ -2143,7 +2168,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "icon": "aero7-cp-users",
                 "fallback": "system-users",
                 "action": ("page", "users"),
-                "keywords": "users account password admin group family safety 用户 账户 密码 管理员",
+                "keywords": (
+                    "users account password admin group family safety avatar picture portrait face gdm "
+                    "用户 账户 密码 管理员 头像 图片 帳戶 頭像 アバター ユーザー 계정 사진"
+                ),
                 "tasks": [
                     (t("cat.users.manage"), ("page", "users")),
                 ],
@@ -2156,9 +2184,15 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "icon": "aero7-cp-appearance",
                 "fallback": "preferences-desktop-wallpaper",
                 "action": ("page", "personalization"),
-                "keywords": "appearance personalization theme aero glass color blur opacity wallpaper gadgets 外观 个性化 玻璃 颜色 透明度 主题 小工具",
+                "keywords": (
+                    "appearance personalization theme aero glass color blur opacity wallpaper slideshow "
+                    "fonts typeface segoe selawik consolas noto antialiasing hinting cleartype gadgets "
+                    "外观 个性化 玻璃 颜色 透明度 主题 壁纸 幻灯片 字体 抗锯齿 微调 小工具 "
+                    "外觀 佈景主題 投影片 字型 フォント スライドショー 글꼴 슬라이드"
+                ),
                 "tasks": [
                     (t("cat.appearance.glass"), ("page", "personalization")),
+                    (t("cat.appearance.fonts"), ("page", "fonts")),
                     (t("cat.appearance.prefs"), ("app", "aero7-prefs")),
                     (t("cat.appearance.gadgets"), ("app", "gadgets")),
                 ],
@@ -2196,12 +2230,13 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         t = self.i18n.t
         return [
             {"id": "system", "title": t("app.system"), "icon": "aero7-cp-system", "fallback": "computer", "action": ("page", "system"), "kw": "system cpu ram os kernel info 系统 信息"},
-            {"id": "personalization", "title": t("app.personalization"), "icon": "aero7-cp-personalization", "fallback": "preferences-desktop-wallpaper", "action": ("page", "personalization"), "kw": "personalization aero glass theme color blur 外观 个性化 主题"},
+            {"id": "personalization", "title": t("app.personalization"), "icon": "aero7-cp-personalization", "fallback": "preferences-desktop-wallpaper", "action": ("page", "personalization"), "kw": "personalization aero glass theme color blur wallpaper slideshow custom 外观 个性化 主题 壁纸 幻灯片 佈景主題 スライドショー 테마"},
             {"id": "programs", "title": t("app.programs"), "icon": "aero7-cp-programs", "fallback": "system-software-install", "action": ("page", "programs"), "kw": "programs features rpm flatpak uninstall 程序 软件 卸载"},
             {"id": "network", "title": t("app.network"), "icon": "aero7-cp-network", "fallback": "network-workgroup", "action": ("page", "network"), "kw": "network sharing internet ip mac wifi 网络 共享"},
             {"id": "power", "title": t("app.power"), "icon": "aero7-cp-power", "fallback": "preferences-system", "action": ("page", "power"), "kw": "power battery sleep idle balanced 电源 节能 性能"},
             {"id": "region", "title": t("app.region"), "icon": "aero7-cp-clock", "fallback": "web-browser", "action": ("page", "region"), "kw": "region language clock time timezone 区域 语言 时钟"},
-            {"id": "users", "title": t("app.users"), "icon": "aero7-cp-users", "fallback": "system-users", "action": ("page", "users"), "kw": "users account admin password 用户 账户"},
+            {"id": "users", "title": t("app.users"), "icon": "aero7-cp-users", "fallback": "system-users", "action": ("page", "users"), "kw": "users account admin password avatar picture face gdm 用户 账户 头像 图片 頭像 アバター 사진"},
+            {"id": "fonts", "title": t("app.fonts"), "icon": "aero7-cp-fonts", "fallback": "preferences-desktop-font", "action": ("page", "fonts"), "kw": "fonts typeface family segoe ui selawik consolas noto sans monospace antialiasing hinting cleartype 字体 字体管理 等宽 抗锯齿 微调 字型 フォント 글꼴"},
             {"id": "gadgets", "title": t("app.gadgets"), "icon": "aero7-gadgets", "fallback": "preferences-desktop-wallpaper", "action": ("app", "gadgets"), "kw": "gadgets widgets desktop 桌面小工具"},
             {"id": "taskmgr", "title": t("app.taskmgr"), "icon": "utilities-system-monitor", "fallback": "preferences-system", "action": ("app", "taskmgr"), "kw": "task manager monitor processes cpu 任务管理器"},
             {"id": "explorer", "title": t("app.explorer"), "icon": "system-file-manager", "fallback": "folder", "action": ("app", "explorer"), "kw": "explorer files folder 文件资源管理器"},
@@ -2431,6 +2466,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             "display": "app.display",
             "mouse": "app.mouse",
             "default_programs": "app.default_programs",
+            "fonts": "app.fonts",
         }
         return self.i18n.t(mapping.get(page_id, "app.title"))
 
@@ -2448,7 +2484,14 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             "display": "preferences-desktop-wallpaper",
             "mouse": "preferences-system",
             "default_programs": "system-software-install",
+            "fonts": "preferences-desktop-font",
         }
+        if page_id == "fonts":
+            display = Gdk.Display.get_default()
+            if display is not None:
+                theme = Gtk.IconTheme.get_for_display(display)
+                if theme.has_icon("aero7-cp-fonts"):
+                    return "aero7-cp-fonts"
         return mapping.get(page_id, "preferences-system")
 
     def navigate(
@@ -2511,6 +2554,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             rebuild_mouse_page(self)
         elif page_id == "default_programs":
             rebuild_default_programs_page(self)
+        elif page_id == "fonts":
+            rebuild_fonts_page(self)
 
         self.page_stack.set_visible_child_name(page_id)
 
@@ -2542,6 +2587,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         if self.current_page == "programs":
             self._pkg_loaded = False
             self._load_packages_async()
+        elif self.current_page == "personalization":
+            self._rebuild_personalization_page()
+        elif self.current_page == "fonts":
+            rebuild_fonts_page(self, force_rescan=True)
         else:
             self.navigate(self.current_page, view_mode=self.view_mode, record_history=False)
 
@@ -2605,6 +2654,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             ("display", None, self.i18n.t("app.display")),
             ("mouse", None, self.i18n.t("app.mouse")),
             ("default_programs", None, self.i18n.t("app.default_programs")),
+            ("fonts", None, self.i18n.t("app.fonts")),
         ]
         for pg, vm, label in items:
             is_cur = (pg == self.current_page) and (vm is None or vm == self.view_mode)
@@ -3264,210 +3314,11 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         pane.append(act_row)
 
     # ------------------------------------------------------------------
-    # Page 2: Personalization (LIVE Aero7 Glass GSettings Controller)
+    # Page 2: Personalization (Delegated to pages_personalize.py - M3.4)
     # ------------------------------------------------------------------
 
     def _rebuild_personalization_page(self) -> None:
-        container = self._page_containers["personalization"]
-        clear_box(container)
-        self._pers_widgets = {}
-        t = self.i18n.t
-        gs = self.gsettings
-        has_gs = gs is not None
-
-        shell, pane = self._make_subpage_shell(
-            "personalization",
-            primary_links=[
-                (t("app.personalization"), lambda: None, True),
-                (t("app.region"), lambda: self.navigate("region"), False),
-                (t("app.gadgets"), lambda: self._dispatch_action(("app", "gadgets")), False),
-                (t("cat.appearance.prefs"), lambda: self._dispatch_action(("app", "aero7-prefs")), False),
-            ],
-            see_also_links=[
-                (t("app.system"), lambda: self.navigate("system")),
-                (t("app.display"), lambda: self.navigate("display")),
-                (t("app.sound"), lambda: self.navigate("sound")),
-            ],
-        )
-        container.append(shell)
-
-        title = Gtk.Label(label=t("pers.title"), xalign=0.0)
-        title.add_css_class("cp-page-title")
-        pane.append(title)
-
-        sub = Gtk.Label(label=t("pers.subtitle"), xalign=0.0)
-        sub.add_css_class("cp-page-subtitle")
-        sub.set_wrap(True)
-        pane.append(sub)
-
-        if not has_gs:
-            warn = Gtk.Label(label=t("notice.gsettings_missing"), xalign=0.0)
-            warn.add_css_class("cp-notice-bar")
-            warn.set_wrap(True)
-            pane.append(warn)
-
-        # Section 1: 8 Glossy Aero7 Glass Swatches
-        pane.append(self._make_section_header(t("pers.sec_color")))
-
-        hex_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        hex_lbl = Gtk.Label(label=t("pers.active_hex"), xalign=0.0)
-        hex_lbl.add_css_class("cp-page-subtitle")
-        hex_row.append(hex_lbl)
-        hex_pill = Gtk.Label(label="#246BB2")
-        hex_pill.add_css_class("cp-hex-pill")
-        hex_row.append(hex_pill)
-        pane.append(hex_row)
-        self._pers_widgets["hex_pill"] = hex_pill
-
-        swatch_flow = Gtk.FlowBox()
-        swatch_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        swatch_flow.set_homogeneous(True)
-        swatch_flow.set_min_children_per_line(4)
-        swatch_flow.set_max_children_per_line(4)
-        swatch_flow.set_column_spacing(10)
-        swatch_flow.set_row_spacing(10)
-        swatch_flow.set_margin_top(4)
-        pane.append(swatch_flow)
-
-        swatch_buttons: list[tuple[str, Gtk.Button]] = []
-        for sw_key, sw_hex in GLASS_SWATCHES:
-            btn = Gtk.Button()
-            btn.add_css_class("cp-swatch-btn")
-            btn.set_tooltip_text(sw_hex)
-            btn.set_sensitive(has_gs)
-            btn.set_cursor_from_name("pointer")
-            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            col.set_halign(Gtk.Align.CENTER)
-            col.append(make_glass_swatch_tile(sw_hex))
-            lbl = Gtk.Label(label=t(f"swatch.{sw_key}"))
-            col.append(lbl)
-            btn.set_child(col)
-            btn.connect("clicked", lambda _b, hx=sw_hex: self._set_glass_color(hx))
-            swatch_flow.append(btn)
-            swatch_buttons.append((sw_hex, btn))
-        self._pers_widgets["swatches"] = swatch_buttons
-
-        # Section 2: Sliders (Shell Blur, Shell Opacity, Window Blur, Window Opacity)
-        pane.append(self._make_section_header(t("pers.sec_blur")))
-
-        sliders_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        sliders_card.add_css_class("cp-card")
-        pane.append(sliders_card)
-
-        slider_defs = [
-            ("blur-radius", t("pers.shell_blur"), 0.0, 64.0, 1.0, True, "px"),
-            ("glass-opacity", t("pers.glass_opacity"), 0.12, 0.85, 0.01, False, "%"),
-            ("window-blur-radius", t("pers.win_blur"), 0.0, 48.0, 1.0, True, "px"),
-            ("window-glass-opacity", t("pers.win_opacity"), 0.10, 0.75, 0.01, False, "%"),
-        ]
-        slider_map: dict[str, tuple[Gtk.Scale, Gtk.Label, bool, str]] = {}
-        for key, label, lo, hi, step, is_int, unit in slider_defs:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            kl = Gtk.Label(label=label, xalign=0.0)
-            kl.add_css_class("cp-field-key")
-            row.append(kl)
-
-            sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
-            sc.add_css_class("cp-slider")
-            sc.set_draw_value(False)
-            sc.set_digits(0 if is_int else 2)
-            sc.set_hexpand(True)
-            sc.set_sensitive(has_gs)
-            row.append(sc)
-
-            vl = Gtk.Label(label="", xalign=1.0)
-            vl.add_css_class("cp-slider-val")
-            row.append(vl)
-
-            def _on_val(
-                scale: Gtk.Scale,
-                k: str = key,
-                val_lbl: Gtk.Label = vl,
-                as_int: bool = is_int,
-                u: str = unit,
-            ) -> None:
-                v = scale.get_value()
-                if as_int:
-                    iv = int(round(v))
-                    val_lbl.set_text(f"{iv} {u}")
-                    if not self._syncing and self.gsettings is not None:
-                        try:
-                            self.gsettings.set_int(k, iv)
-                        except Exception:
-                            pass
-                else:
-                    val_lbl.set_text(f"{int(round(v * 100))}%")
-                    if not self._syncing and self.gsettings is not None:
-                        try:
-                            self.gsettings.set_double(k, round(v, 2))
-                        except Exception:
-                            pass
-
-            sc.connect("value-changed", _on_val)
-            sliders_card.append(row)
-            slider_map[key] = (sc, vl, is_int, unit)
-        self._pers_widgets["sliders"] = slider_map
-
-        # Section 3: Aero7 Visual Effects Toggles
-        pane.append(self._make_section_header(t("pers.sec_effects")))
-
-        fx_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        fx_card.add_css_class("cp-card")
-        pane.append(fx_card)
-
-        toggle_defs = [
-            ("enable-aero-peek", t("pers.aero_peek")),
-            ("enable-flip3d", t("pers.flip3d")),
-            ("enable-hot-track-glow", t("pers.hot_track")),
-            ("enable-window-glass", t("pers.win_glass")),
-        ]
-        toggle_map: dict[str, Gtk.Switch] = {}
-        for key, label in toggle_defs:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            lbl = Gtk.Label(label=label, xalign=0.0)
-            lbl.add_css_class("cp-field-val")
-            lbl.set_hexpand(True)
-            lbl.set_wrap(True)
-            row.append(lbl)
-
-            sw = Gtk.Switch()
-            sw.add_css_class("cp-switch")
-            sw.set_valign(Gtk.Align.CENTER)
-            sw.set_sensitive(has_gs)
-
-            def _on_sw(switch: Gtk.Switch, _pspec: Any, k: str = key) -> None:
-                if self._syncing or self.gsettings is None:
-                    return
-                try:
-                    self.gsettings.set_boolean(k, switch.get_active())
-                except Exception:
-                    pass
-
-            sw.connect("notify::active", _on_sw)
-            row.append(sw)
-            fx_card.append(row)
-            toggle_map[key] = sw
-        self._pers_widgets["toggles"] = toggle_map
-
-        # Action Row
-        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        act_row.set_margin_top(10)
-        act_row.set_halign(Gtk.Align.END)
-
-        btn_reset = Gtk.Button(label=t("pers.btn_reset"))
-        btn_reset.add_css_class("aero7-win7-btn")
-        btn_reset.set_sensitive(has_gs)
-        btn_reset.connect("clicked", self._reset_personalization_defaults)
-        act_row.append(btn_reset)
-
-        btn_full = Gtk.Button(label=t("pers.btn_full"))
-        btn_full.add_css_class("aero7-win7-btn")
-        btn_full.add_css_class("primary")
-        btn_full.connect("clicked", lambda _b: self._dispatch_action(("app", "aero7-prefs")))
-        act_row.append(btn_full)
-        pane.append(act_row)
-
-        self._sync_personalization_from_gsettings()
+        rebuild_personalization_page(self, make_glass_swatch_tile)
 
     def _set_glass_color(self, hex_color: str) -> None:
         if self.gsettings is None:
@@ -3487,6 +3338,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             "glass-opacity",
             "window-blur-radius",
             "window-glass-opacity",
+            "streak-intensity",
             "enable-aero-peek",
             "enable-flip3d",
             "enable-hot-track-glow",
@@ -3499,54 +3351,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         self._sync_personalization_from_gsettings()
 
     def _sync_personalization_from_gsettings(self) -> None:
-        if not self._pers_widgets:
-            return
-        gs = self.gsettings
-        prev_sync = self._syncing
-        self._syncing = True
-        try:
-            cur_hex = "#246BB2"
-            if gs is not None:
-                try:
-                    cur_hex = gs.get_string("glass-tint-color") or "#246BB2"
-                except Exception:
-                    pass
-            pill = self._pers_widgets.get("hex_pill")
-            if pill is not None:
-                pill.set_text(cur_hex.upper())
-
-            for sw_hex, btn in self._pers_widgets.get("swatches", []):
-                if sw_hex.upper() == cur_hex.upper():
-                    btn.add_css_class("selected")
-                else:
-                    btn.remove_css_class("selected")
-
-            defaults_num = {
-                "blur-radius": 26,
-                "glass-opacity": 0.34,
-                "window-blur-radius": 22,
-                "window-glass-opacity": 0.26,
-            }
-            for key, (sc, vl, is_int, unit) in self._pers_widgets.get("sliders", {}).items():
-                val = defaults_num.get(key, 0)
-                if gs is not None:
-                    try:
-                        val = gs.get_int(key) if is_int else gs.get_double(key)
-                    except Exception:
-                        pass
-                sc.set_value(float(val))
-                vl.set_text(f"{int(round(val))} {unit}" if is_int else f"{int(round(float(val) * 100))}%")
-
-            for key, sw in self._pers_widgets.get("toggles", {}).items():
-                active = True
-                if gs is not None:
-                    try:
-                        active = gs.get_boolean(key)
-                    except Exception:
-                        pass
-                sw.set_active(active)
-        finally:
-            self._syncing = prev_sync
+        sync_personalization_from_gsettings(self)
 
     # ------------------------------------------------------------------
     # Page 3: Programs and Features (Real Installed RPM + Flatpak ColumnView)
@@ -4303,110 +4108,11 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 self._clock_timer_id = 0
 
     # ------------------------------------------------------------------
-    # Page 7: User Accounts
+    # Page 7: User Accounts (Delegated to pages_personalize.py - M3.2)
     # ------------------------------------------------------------------
 
     def _rebuild_users_page(self) -> None:
-        container = self._page_containers["users"]
-        clear_box(container)
-        t = self.i18n.t
-        uinfo = collect_user_info()
-
-        shell, pane = self._make_subpage_shell(
-            "users",
-            primary_links=[
-                (t("app.users"), lambda: None, True),
-                (t("usr.btn_gnome"), lambda: self._dispatch_action(("gcc", "users")), False),
-                (t("usr.btn_home"), lambda: self._dispatch_action(("app", "explorer-home")), False),
-            ],
-            see_also_links=[
-                (t("app.system"), lambda: self.navigate("system")),
-                (t("app.privacy"), lambda: self._dispatch_action(("gcc", "privacy"))),
-            ],
-        )
-        container.append(shell)
-
-        title = Gtk.Label(label=t("usr.title"), xalign=0.0)
-        title.add_css_class("cp-page-title")
-        pane.append(title)
-
-        sub = Gtk.Label(label=t("usr.subtitle"), xalign=0.0)
-        sub.add_css_class("cp-page-subtitle")
-        pane.append(sub)
-
-        pane.append(self._make_section_header(t("usr.sec_profile")))
-
-        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
-        card.add_css_class("cp-card")
-        pane.append(card)
-
-        # Win7 Translucent Glass Portrait Frame (64x64)
-        avatar_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        avatar_frame.add_css_class("cp-user-avatar-frame")
-        avatar_frame.set_valign(Gtk.Align.START)
-        avatar_widget: Gtk.Widget | None = None
-        avatar_candidates: list[Path] = []
-        if uinfo["avatar_path"] is not None:
-            avatar_candidates.append(Path(str(uinfo["avatar_path"])))
-        avatar_candidates.extend([
-            Path(__file__).resolve().parent.parent / "common" / "assets" / "user-avatar.png",
-            Path.home() / ".local" / "share" / "aero7-apps" / "common" / "assets" / "user-avatar.png",
-            Path.home() / ".local" / "share" / "gnome-shell" / "extensions" / "aero7-glass@aero7-theme" / "assets" / "user-avatar.png",
-        ])
-        for av_cand in avatar_candidates:
-            if not av_cand.is_file():
-                continue
-            try:
-                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(av_cand), 64, 64, True)
-                if pb is not None:
-                    pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(pb))
-                    pic.set_size_request(64, 64)
-                    avatar_widget = pic
-                    break
-            except Exception:
-                avatar_widget = None
-        if avatar_widget is None:
-            avatar_widget = make_color_icon("system-users", 64, "cp-cat-icon", fallback="avatar-default")
-        avatar_frame.append(avatar_widget)
-        card.append(avatar_frame)
-
-        info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        info_col.set_hexpand(True)
-        card.append(info_col)
-
-        name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        fn_lbl = Gtk.Label(label=uinfo["fullname"], xalign=0.0)
-        fn_lbl.add_css_class("cp-user-fullname")
-        name_row.append(fn_lbl)
-
-        role_badge = Gtk.Label(label=t("usr.admin") if uinfo["is_admin"] else t("usr.standard"))
-        role_badge.add_css_class("cp-admin-badge")
-        role_badge.set_valign(Gtk.Align.CENTER)
-        name_row.append(role_badge)
-        info_col.append(name_row)
-
-        info_col.append(self._make_kv_row(t("usr.username"), uinfo["username"], strong=True))
-        info_col.append(self._make_kv_row(t("usr.uid_gid"), f"{uinfo['uid']} / {uinfo['gid']}"))
-        info_col.append(self._make_kv_row(t("usr.home"), uinfo["home"]))
-        info_col.append(self._make_kv_row(t("usr.shell"), uinfo["shell"]))
-        groups_str = ", ".join(uinfo["groups"]) if uinfo["groups"] else "—"
-        info_col.append(self._make_kv_row(t("usr.groups"), groups_str))
-
-        pane.append(self._make_section_header(t("usr.sec_tasks")))
-        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        act_row.set_margin_top(6)
-
-        btn_gcc = Gtk.Button(label=t("usr.btn_gnome"))
-        btn_gcc.add_css_class("aero7-win7-btn")
-        btn_gcc.add_css_class("primary")
-        btn_gcc.connect("clicked", lambda _b: self._dispatch_action(("gcc", "users")))
-        act_row.append(btn_gcc)
-
-        btn_home = Gtk.Button(label=t("usr.btn_home"))
-        btn_home.add_css_class("aero7-win7-btn")
-        btn_home.connect("clicked", lambda _b: self._dispatch_action(("app", "explorer-home")))
-        act_row.append(btn_home)
-        pane.append(act_row)
+        rebuild_users_page(self, collect_user_info)
 
     # ------------------------------------------------------------------
     # Live GSettings Sync & Keyboard Shortcuts
@@ -4424,6 +4130,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "glass-opacity",
                 "window-blur-radius",
                 "window-glass-opacity",
+                "streak-intensity",
                 "enable-aero-peek",
                 "enable-flip3d",
                 "enable-hot-track-glow",
@@ -4465,6 +4172,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 rebuild_mouse_page(self)
             elif self.current_page == "default_programs":
                 rebuild_default_programs_page(self)
+            elif self.current_page == "fonts":
+                rebuild_fonts_page(self)
             title = self._page_title(self.current_page)
             if self.current_page != "home":
                 self.set_title(f"{title} - {self.i18n.t('app.title')}")
@@ -4531,6 +4240,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         self._ensure_clock_timer(False)
         cleanup_hardware_timers(self)
+        cleanup_personalize_timers(self)
         if self._notice_timer_id:
             GLib.source_remove(self._notice_timer_id)
             self._notice_timer_id = 0
