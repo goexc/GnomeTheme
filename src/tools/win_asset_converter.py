@@ -22,6 +22,8 @@ import json
 import os
 import shutil
 import struct
+import subprocess
+import tempfile
 import zlib
 from pathlib import Path
 from typing import Any
@@ -210,7 +212,7 @@ def payload_to_png(payload: bytes) -> tuple[int, int, bytes] | None:
 
 
 def decode_rt_bitmap_to_png(dib: bytes) -> tuple[int, int, bytes] | None:
-    """Decode a Windows RT_BITMAP DIB (1x biHeight, straight BGRA/BGR) into lossless RGBA PNG."""
+    """Decode a Windows RT_BITMAP DIB (1x biHeight, straight or premultiplied BGRA/BGR) into lossless RGBA PNG."""
     if len(dib) < 40:
         return None
     bi_size, bi_w, bi_h_raw, _planes, bpp, compression = struct.unpack_from("<IiiHHI", dib, 0)
@@ -228,6 +230,25 @@ def decode_rt_bitmap_to_png(dib: bytes) -> tuple[int, int, bytes] | None:
     if pixel_off + stride * bi_h > len(dib):
         return None
 
+    has_alpha = False
+    is_premultiplied = False
+    if bpp == 32:
+        semi_count = 0
+        exceeds = 0
+        for y in range(bi_h):
+            rs = pixel_off + y * stride
+            for x in range(bi_w):
+                off = rs + x * 4
+                b, g, r, a = dib[off], dib[off + 1], dib[off + 2], dib[off + 3]
+                if a != 0:
+                    has_alpha = True
+                if 0 < a < 255:
+                    semi_count += 1
+                    if r > a or g > a or b > a:
+                        exceeds += 1
+        # Win32 AlphaBlend / DWM RT_BITMAPs (explorer.exe Start Orb, avatar frame, etc.) store premultiplied BGRA
+        is_premultiplied = semi_count > 0 and exceeds == 0
+
     rows: list[bytes] = []
     for dst_y in range(bi_h):
         src_y = dst_y if top_down else (bi_h - 1 - dst_y)
@@ -237,6 +258,16 @@ def decode_rt_bitmap_to_png(dib: bytes) -> tuple[int, int, bytes] | None:
             for x in range(bi_w):
                 off = row_start + x * 4
                 b, g, r, a = dib[off], dib[off + 1], dib[off + 2], dib[off + 3]
+                if not has_alpha:
+                    a = 255
+                elif is_premultiplied:
+                    if a == 0:
+                        r = g = b = 0
+                    elif a < 255:
+                        half = a >> 1
+                        r = min(255, (r * 255 + half) // a)
+                        g = min(255, (g * 255 + half) // a)
+                        b = min(255, (b * 255 + half) // a)
                 o = x * 4
                 out[o] = r
                 out[o + 1] = g
@@ -254,6 +285,154 @@ def decode_rt_bitmap_to_png(dib: bytes) -> tuple[int, int, bytes] | None:
         rows.append(bytes(out))
 
     return bi_w, bi_h, encode_rgba_png(bi_w, bi_h, rows)
+
+
+def decode_bmp_file_to_rgba(bmp_path: Path) -> tuple[int, int, list[bytes]] | None:
+    """Decode a standalone 24/32bpp Windows .bmp file into (w, h, top-down RGBA rows)."""
+    raw = bmp_path.read_bytes()
+    if len(raw) < 54 or raw[:2] != b"BM":
+        return None
+    dec = decode_rt_bitmap_to_png(raw[14:])
+    if not dec:
+        return None
+    return decode_png_to_rgba(dec[2])
+
+
+def resize_rgba_bilinear(
+    src_w: int, src_h: int, src_rows: list[bytes], dst_w: int, dst_h: int
+) -> list[bytes]:
+    """Pure-Python bilinear resizer for straight RGBA rows."""
+    if src_w == dst_w and src_h == dst_h:
+        return src_rows
+    out_rows: list[bytes] = []
+    sx_scale = src_w / float(dst_w)
+    sy_scale = src_h / float(dst_h)
+    for dy in range(dst_h):
+        fy = (dy + 0.5) * sy_scale - 0.5
+        y0 = max(0, min(src_h - 1, int(fy)))
+        y1 = min(src_h - 1, y0 + 1)
+        wy = max(0.0, min(1.0, fy - y0))
+        r0 = src_rows[y0]
+        r1 = src_rows[y1]
+        out = bytearray(dst_w * 4)
+        for dx in range(dst_w):
+            fx = (dx + 0.5) * sx_scale - 0.5
+            x0 = max(0, min(src_w - 1, int(fx)))
+            x1 = min(src_w - 1, x0 + 1)
+            wx = max(0.0, min(1.0, fx - x0))
+            w00 = (1.0 - wx) * (1.0 - wy)
+            w10 = wx * (1.0 - wy)
+            w01 = (1.0 - wx) * wy
+            w11 = wx * wy
+            o00, o10, o01, o11 = x0 * 4, x1 * 4, x0 * 4, x1 * 4
+            do = dx * 4
+            for ch in range(4):
+                val = (
+                    r0[o00 + ch] * w00
+                    + r0[o10 + ch] * w10
+                    + r1[o01 + ch] * w01
+                    + r1[o11 + ch] * w11
+                )
+                out[do + ch] = max(0, min(255, int(round(val))))
+        out_rows.append(bytes(out))
+    return out_rows
+
+
+def composite_rgba_over(
+    dst_w: int,
+    dst_h: int,
+    dst_rows: list[bytes],
+    src_w: int,
+    src_h: int,
+    src_rows: list[bytes],
+    offset_x: int = 0,
+    offset_y: int = 0,
+) -> list[bytes]:
+    """Porter-Duff source-over composite of straight RGBA src onto dst."""
+    mut = [bytearray(r) for r in dst_rows]
+    for sy in range(src_h):
+        dy = sy + offset_y
+        if dy < 0 or dy >= dst_h:
+            continue
+        srow = src_rows[sy]
+        drow = mut[dy]
+        for sx in range(src_w):
+            dx = sx + offset_x
+            if dx < 0 or dx >= dst_w:
+                continue
+            so = sx * 4
+            sa = srow[so + 3] / 255.0
+            if sa <= 0.0:
+                continue
+            do = dx * 4
+            if sa >= 1.0:
+                drow[do : do + 4] = srow[so : so + 4]
+                continue
+            da = drow[do + 3] / 255.0
+            out_a = sa + da * (1.0 - sa)
+            if out_a <= 0.0:
+                continue
+            for ch in range(3):
+                val = (srow[so + ch] * sa + drow[do + ch] * da * (1.0 - sa)) / out_a
+                drow[do + ch] = max(0, min(255, int(round(val))))
+            drow[do + 3] = max(0, min(255, int(round(out_a * 255.0))))
+    return [bytes(r) for r in mut]
+
+
+def convert_jpeg_bytes_to_png(jpeg_bytes: bytes, out_png: Path) -> bool:
+    """Convert raw JPEG bytes into a lossless PNG file using available platform codec (no pip deps required)."""
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    # 1. Try Pillow if installed
+    try:
+        from io import BytesIO
+        from PIL import Image  # type: ignore[import-not-found]
+        with Image.open(BytesIO(jpeg_bytes)) as im:
+            im.convert("RGB").save(out_png, format="PNG")
+        return out_png.is_file() and out_png.stat().st_size > 0
+    except Exception:
+        pass
+
+    tmp_jpg: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+            tf.write(jpeg_bytes)
+            tmp_jpg = Path(tf.name)
+
+        # 2. Windows built-in .NET System.Drawing (fast, lossless, zero deps)
+        if os.name == "nt":
+            ps_cmd = (
+                "Add-Type -AssemblyName System.Drawing; "
+                f"$im=[System.Drawing.Image]::FromFile('{str(tmp_jpg).replace(chr(39), chr(39)*2)}'); "
+                f"$im.Save('{str(out_png).replace(chr(39), chr(39)*2)}',[System.Drawing.Imaging.ImageFormat]::Png); "
+                "$im.Dispose()"
+            )
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                capture_output=True,
+                timeout=30,
+            )
+            if r.returncode == 0 and out_png.is_file() and out_png.stat().st_size > 0:
+                return True
+
+        # 3. Linux/macOS CLI tools (ffmpeg / magick / convert)
+        for cmd in (
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(tmp_jpg), str(out_png)],
+            ["magick", str(tmp_jpg), str(out_png)],
+            ["convert", str(tmp_jpg), str(out_png)],
+        ):
+            if shutil.which(cmd[0]):
+                r = subprocess.run(cmd, capture_output=True, timeout=30)
+                if r.returncode == 0 and out_png.is_file() and out_png.stat().st_size > 0:
+                    return True
+    except Exception:
+        return False
+    finally:
+        if tmp_jpg and tmp_jpg.exists():
+            try:
+                tmp_jpg.unlink()
+            except OSError:
+                pass
+    return False
 
 
 def decode_png_to_rgba(png_bytes: bytes) -> tuple[int, int, list[bytes]] | None:
@@ -495,6 +674,24 @@ class PEResourceReader:
         if not blob:
             return None
         return decode_rt_bitmap_to_png(blob)
+
+    def extract_named_resource(self, res_type: str | int, res_id: int | str) -> bytes | None:
+        """Extract raw bytes for any PE resource type/ID (e.g. imageres.dll IMAGE #5036 logon JPEG)."""
+        if not self.rsrc_raw:
+            return None
+        for rtype, is_dir, type_off in self._read_dir_entries(self.rsrc_raw):
+            if not is_dir:
+                continue
+            matched_type = (
+                (isinstance(res_type, str) and isinstance(rtype, str) and rtype.upper() == res_type.upper())
+                or rtype == res_type
+            )
+            if not matched_type:
+                continue
+            for eid, is_sub, sub_off in self._read_dir_entries(type_off):
+                if is_sub and eid == res_id:
+                    return self._extract_first_leaf(sub_off)
+        return None
 
 
 def extract_ico_file_pngs(ico_path: Path) -> dict[int, bytes]:

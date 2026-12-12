@@ -2,6 +2,8 @@
 
 An open-source, 100% clean-room translucent Aero Glass desktop theme suite and dedicated GNOME Shell compositor extension engineered for **AlmaLinux 10.3** (`GNOME Shell 49.5`, `Mutter 49.4`, `GTK 4.16`, `libadwaita 1.6`, `GTK 3.24`, `GDM 47`).
 
+> **规划与协作文档**：完整现状盘点、最终开发目标与分阶段里程碑见 [ROADMAP.md](ROADMAP.md)；架构原则、不可违反红线与多会话并行防偏移协议见 [docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)。
+
 ## Implemented Features (v0.2 Ultra)
 
 ### 1. Dedicated GNOME Shell Extension (`aero7-glass@aero7-theme`)
