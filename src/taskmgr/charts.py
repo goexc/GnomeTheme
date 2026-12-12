@@ -654,3 +654,302 @@ class MemoryCompositionBar(Gtk.DrawingArea):
         cr.set_line_width(1.0)
         cr.rectangle(bx, by, bw, bh)
         cr.stroke()
+
+
+# ---------------------------------------------------------------------------
+# Authentic Windows 7 Task Manager Green-on-Black Oscilloscope & LED Meters
+# ---------------------------------------------------------------------------
+
+def _draw_win7_sunken_frame(cr: cairo.Context, x: float, y: float, w: float, h: float) -> None:
+    """Classic Windows 7 sunken 3D oscilloscope frame (#828790 top/left, #FFFFFF bottom/right)."""
+    cr.set_source_rgb(0.0, 0.0, 0.0)
+    cr.rectangle(x + 1, y + 1, max(1.0, w - 2), max(1.0, h - 2))
+    cr.fill()
+
+    cr.set_line_width(1.0)
+    # Top & left shadow (#7f8791)
+    cr.set_source_rgb(0.498, 0.529, 0.569)
+    cr.move_to(x + 0.5, y + h - 0.5)
+    cr.line_to(x + 0.5, y + 0.5)
+    cr.line_to(x + w - 0.5, y + 0.5)
+    cr.stroke()
+
+    # Inner dark edge (#202428)
+    cr.set_source_rgb(0.14, 0.16, 0.19)
+    cr.move_to(x + 1.5, y + h - 1.5)
+    cr.line_to(x + 1.5, y + 1.5)
+    cr.line_to(x + w - 1.5, y + 1.5)
+    cr.stroke()
+
+    # Bottom & right bright highlight (#ffffff)
+    cr.set_source_rgb(1.0, 1.0, 1.0)
+    cr.move_to(x + w - 0.5, y + 0.5)
+    cr.line_to(x + w - 0.5, y + h - 0.5)
+    cr.line_to(x + 0.5, y + h - 0.5)
+    cr.stroke()
+
+
+class Win7LedMeterCanvas(Gtk.DrawingArea):
+    """
+    Iconic Windows 7 Task Manager vertical segmented green LED bar meter
+    (black sunken box + dual glowing #00FF00 / dark #004600 horizontal bar stacks
+    + optional #FF2020 kernel time lower segments + bottom green numeric readout).
+    """
+
+    def __init__(self, width: int = 86, height: int = 132) -> None:
+        super().__init__()
+        self.pct: float = 0.0
+        self.kernel_pct: float = 0.0
+        self.show_kernel: bool = False
+        self.readout: str = "0%"
+        self.set_content_width(width)
+        self.set_content_height(height)
+        self.set_size_request(width, height)
+        self.set_vexpand(True)
+        self.set_draw_func(self._on_draw)
+
+    def update_data(
+        self,
+        pct: float,
+        readout: str,
+        kernel_pct: float = 0.0,
+        show_kernel: bool = False,
+    ) -> None:
+        self.pct = max(0.0, min(100.0, float(pct)))
+        self.kernel_pct = max(0.0, min(self.pct, float(kernel_pct)))
+        self.show_kernel = bool(show_kernel)
+        self.readout = readout
+        self.queue_draw()
+
+    def _on_draw(self, _area, cr: cairo.Context, w: int, h: int) -> None:
+        _draw_win7_sunken_frame(cr, 0.0, 0.0, float(w), float(h))
+
+        bar_top = 10.0
+        bar_bot = max(bar_top + 20.0, float(h) - 24.0)
+        bar_h = bar_bot - bar_top
+
+        seg_h = 2.0
+        seg_gap = 1.0
+        step = seg_h + seg_gap
+        num_segs = max(4, int(bar_h // step))
+        active_segs = int(round((self.pct / 100.0) * num_segs))
+        kernel_segs = int(round((self.kernel_pct / 100.0) * num_segs)) if self.show_kernel else 0
+
+        # Twin classic columns centered inside the sunken black meter
+        total_w = min(float(w) - 26.0, 44.0)
+        col_gap = 2.0
+        col_w = max(6.0, (total_w - col_gap) * 0.5)
+        x_left = math.floor((w - (col_w * 2 + col_gap)) * 0.5)
+        x_right = x_left + col_w + col_gap
+
+        for idx in range(num_segs):
+            # idx 0 is bottom segment, num_segs-1 is top segment
+            sy = bar_bot - (idx + 1) * step
+            if sy < bar_top - 1.0:
+                break
+            if idx < kernel_segs:
+                cr.set_source_rgb(1.0, 0.15, 0.15)  # Classic Win7 red kernel segment
+            elif idx < active_segs:
+                cr.set_source_rgb(0.0, 1.0, 0.0)    # Iconic neon-green #00FF00 active LED
+            else:
+                cr.set_source_rgb(0.0, 0.30, 0.0)   # Classic dark-green #004D00 unlit LED
+            cr.rectangle(x_left, sy, col_w, seg_h)
+            cr.rectangle(x_right, sy, col_w, seg_h)
+            cr.fill()
+
+        # Bottom centered bright-green readout ("14%", "3.42 GB")
+        _draw_text(
+            cr,
+            self.readout,
+            w * 0.5,
+            float(h) - 18.0,
+            size_pt=8.4,
+            rgb=(0.0, 1.0, 0.0),
+            align="center",
+            family="Segoe UI, Noto Sans, Sans",
+        )
+
+
+def _draw_win7_scope_box(
+    cr: cairo.Context,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    primary: list[float] | deque[float],
+    secondary: list[float] | deque[float] | None = None,
+    tertiary: list[float] | deque[float] | None = None,
+    max_val: float = 100.0,
+    scroll_phase: int = 0,
+    primary_rgb: tuple[float, float, float] = (0.0, 1.0, 0.0),
+    secondary_rgb: tuple[float, float, float] = (1.0, 0.12, 0.12),
+    tertiary_rgb: tuple[float, float, float] = (1.0, 0.96, 0.0),
+    label: str = "",
+) -> None:
+    """Draw a classic Windows 7 black oscilloscope box with scrolling #007A00 12px grid."""
+    _draw_win7_sunken_frame(cr, x, y, w, h)
+    ix, iy = x + 2.0, y + 2.0
+    iw, ih = max(2.0, w - 4.0), max(2.0, h - 4.0)
+
+    cr.save()
+    cr.rectangle(ix, iy, iw, ih)
+    cr.clip()
+
+    # Scrolling classic dark-green 12px grid (#007800)
+    grid = 12.0
+    cr.set_source_rgb(0.0, 0.48, 0.0)
+    cr.set_line_width(1.0)
+    shift = float((scroll_phase * 3) % int(grid))
+    gx = ix + iw - shift
+    while gx > ix:
+        px = math.floor(gx) + 0.5
+        cr.move_to(px, iy)
+        cr.line_to(px, iy + ih)
+        gx -= grid
+    gy = iy + grid
+    while gy < iy + ih:
+        py = math.floor(gy) + 0.5
+        cr.move_to(ix, py)
+        cr.line_to(ix + iw, py)
+        gy += grid
+    cr.stroke()
+
+    denom = max(1e-6, float(max_val))
+
+    def _trace(series: list[float] | deque[float], rgb: tuple[float, float, float], lw: float = 1.25) -> None:
+        pts = list(series)
+        n = len(pts)
+        if n < 2:
+            return
+        step_x = iw / float(max(1, n - 1))
+        cr.set_source_rgb(*rgb)
+        cr.set_line_width(lw)
+        cr.new_path()
+        for i, val in enumerate(pts):
+            clamped = max(0.0, min(denom, float(val)))
+            px = ix + i * step_x
+            py = iy + ih - 1.0 - (clamped / denom) * (ih - 2.0)
+            if i == 0:
+                cr.move_to(px, py)
+            else:
+                cr.line_to(px, py)
+        cr.stroke()
+
+    if tertiary:
+        _trace(tertiary, tertiary_rgb, 1.15)
+    if primary:
+        _trace(primary, primary_rgb, 1.3)
+    if secondary:
+        _trace(secondary, secondary_rgb, 1.15)
+
+    if label:
+        _draw_text(cr, label, ix + 5.0, iy + 3.0, size_pt=7.6, rgb=(0.0, 0.90, 0.0), align="left")
+
+    cr.restore()
+
+
+class Win7ScopeCanvas(Gtk.DrawingArea):
+    """Single authentic Windows 7 Task Manager green-on-black scrolling oscilloscope."""
+
+    def __init__(self, min_h: int = 128) -> None:
+        super().__init__()
+        self.primary: list[float] = [0.0] * HISTORY_LEN
+        self.secondary: list[float] | None = None
+        self.tertiary: list[float] | None = None
+        self.max_val: float = 100.0
+        self.scroll_phase: int = 0
+        self.primary_rgb: tuple[float, float, float] = (0.0, 1.0, 0.0)
+        self.secondary_rgb: tuple[float, float, float] = (1.0, 0.14, 0.14)
+        self.tertiary_rgb: tuple[float, float, float] = (1.0, 0.96, 0.0)
+        self.label: str = ""
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+        self.set_size_request(180, min_h)
+        self.set_draw_func(self._on_draw)
+
+    def update_data(
+        self,
+        primary: list[float] | deque[float],
+        secondary: list[float] | deque[float] | None = None,
+        tertiary: list[float] | deque[float] | None = None,
+        max_val: float = 100.0,
+        scroll_phase: int = 0,
+        label: str = "",
+    ) -> None:
+        self.primary = list(primary)
+        self.secondary = list(secondary) if secondary is not None else None
+        self.tertiary = list(tertiary) if tertiary is not None else None
+        self.max_val = max(1e-6, float(max_val))
+        self.scroll_phase = scroll_phase
+        self.label = label
+        self.queue_draw()
+
+    def _on_draw(self, _area, cr: cairo.Context, w: int, h: int) -> None:
+        _draw_win7_scope_box(
+            cr,
+            0.0,
+            0.0,
+            float(w),
+            float(h),
+            self.primary,
+            secondary=self.secondary,
+            tertiary=self.tertiary,
+            max_val=self.max_val,
+            scroll_phase=self.scroll_phase,
+            primary_rgb=self.primary_rgb,
+            secondary_rgb=self.secondary_rgb,
+            tertiary_rgb=self.tertiary_rgb,
+            label=self.label,
+        )
+
+
+class Win7MultiCoreScopeCanvas(Gtk.DrawingArea):
+    """Windows 7 Task Manager 'One Graph Per CPU' multi-core green oscilloscope grid."""
+
+    def __init__(self, min_h: int = 128) -> None:
+        super().__init__()
+        self.cores: list[list[float]] = []
+        self.kernel_cores: list[list[float]] | None = None
+        self.scroll_phase: int = 0
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+        self.set_size_request(180, min_h)
+        self.set_draw_func(self._on_draw)
+
+    def update_data(
+        self,
+        cores: list[list[float] | deque[float]],
+        kernel_cores: list[list[float] | deque[float]] | None = None,
+        scroll_phase: int = 0,
+    ) -> None:
+        self.cores = [list(c) for c in cores]
+        self.kernel_cores = [list(c) for c in kernel_cores] if kernel_cores else None
+        self.scroll_phase = scroll_phase
+        self.queue_draw()
+
+    def _on_draw(self, _area, cr: cairo.Context, w: int, h: int) -> None:
+        n = len(self.cores)
+        if n <= 0:
+            _draw_win7_scope_box(cr, 0.0, 0.0, float(w), float(h), [0.0, 0.0], scroll_phase=self.scroll_phase)
+            return
+        cols = n if n <= 4 else (4 if n <= 8 else (6 if n <= 12 else 8))
+        rows = max(1, math.ceil(n / cols))
+        gap = 4.0
+        cw = (float(w) - gap * (cols - 1)) / cols
+        ch = (float(h) - gap * (rows - 1)) / rows
+        for idx in range(n):
+            r, c = divmod(idx, cols)
+            bx = c * (cw + gap)
+            by = r * (ch + gap)
+            k_ser = self.kernel_cores[idx] if (self.kernel_cores and idx < len(self.kernel_cores)) else None
+            _draw_win7_scope_box(
+                cr,
+                bx,
+                by,
+                cw,
+                ch,
+                self.cores[idx],
+                secondary=k_ser,
+                max_val=100.0,
+                scroll_phase=self.scroll_phase,
+            )

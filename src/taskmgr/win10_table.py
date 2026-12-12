@@ -1020,20 +1020,20 @@ class Win10TabStrip(Gtk.DrawingArea):
         return lay
 
     def _on_draw(self, _area, cr, w: int, h: int) -> None:
-        # 1. Pure white strip backdrop
-        cr.set_source_rgb(1.0, 1.0, 1.0)
+        # 1. Classic Windows 7 dialog face backdrop (#F0F0F0)
+        cr.set_source_rgb(0.941, 0.941, 0.941)
         cr.rectangle(0, 0, w, h)
         cr.fill()
 
         # Compute tab pixel geometry dynamically from text metrics
         layouts: dict[str, tuple[Pango.Layout, int, int]] = {}
         rects: list[tuple[str, float, float]] = []
-        cx = 6.0
-        pad_x = 12.0
+        cx = 8.0
+        pad_x = 10.0
         for tid, lbl in self.tabs:
             lay = self._make_tab_layout(cr, lbl)
             tw, th = lay.get_pixel_size()
-            tab_w = float(max(50, int(tw + pad_x * 2)))
+            tab_w = float(max(52, int(tw + pad_x * 2)))
             layouts[tid] = (lay, tw, th)
             rects.append((tid, cx, cx + tab_w))
             cx += tab_w - 1.0  # Share crisp 1px border between adjacent tabs
@@ -1043,7 +1043,7 @@ class Win10TabStrip(Gtk.DrawingArea):
         inact_top = 4.5
         act_top = 2.5
 
-        # 2. Draw all inactive tabs first
+        # 2. Draw all inactive Win7 Aero glossy tabs first
         for tid, x0, x1 in rects:
             if tid == self.active_id:
                 continue
@@ -1052,19 +1052,26 @@ class Win10TabStrip(Gtk.DrawingArea):
             bx1 = math.floor(x1) - 0.5
             bw = max(2.0, bx1 - bx0)
 
-            # Fill (#F0F0F0 normal, #D8EAF9 Win10 hover)
+            grad = cairo.LinearGradient(0, inact_top, 0, base_y)
             if is_hot:
-                cr.set_source_rgb(0.847, 0.918, 0.976)  # #D8EAF9
+                grad.add_color_stop_rgb(0.0, 0.925, 0.969, 0.996)   # #ECF7FE
+                grad.add_color_stop_rgb(0.48, 0.855, 0.941, 0.988)  # #DAF0FC
+                grad.add_color_stop_rgb(0.52, 0.745, 0.902, 0.988)  # #BEE6FC
+                grad.add_color_stop_rgb(1.0, 0.655, 0.851, 0.961)   # #A7D9F5
             else:
-                cr.set_source_rgb(0.941, 0.941, 0.941)  # #F0F0F0
+                grad.add_color_stop_rgb(0.0, 0.965, 0.965, 0.965)   # #F6F6F6
+                grad.add_color_stop_rgb(0.48, 0.922, 0.922, 0.922)  # #EBEBEB
+                grad.add_color_stop_rgb(0.52, 0.875, 0.875, 0.875)  # #DFDFDF
+                grad.add_color_stop_rgb(1.0, 0.843, 0.843, 0.843)   # #D7D7D7
+            cr.set_source(grad)
             cr.rectangle(bx0, inact_top, bw, base_y - inact_top)
             cr.fill()
 
-            # Crisp 1px top/left/right border
+            # Crisp 1px top/left/right Win7 SysTabControl32 border
             if is_hot:
-                cr.set_source_rgb(0.494, 0.706, 0.918)  # #7EB4EA
+                cr.set_source_rgb(0.235, 0.498, 0.694)  # #3C7FB1
             else:
-                cr.set_source_rgb(0.851, 0.851, 0.851)  # #D9D9D9
+                cr.set_source_rgb(0.537, 0.549, 0.584)  # #898C95
             cr.set_line_width(1.0)
             cr.new_path()
             cr.move_to(bx0, base_y)
@@ -1074,32 +1081,30 @@ class Win10TabStrip(Gtk.DrawingArea):
             cr.stroke()
 
             lay, tw, th = layouts[tid]
-            cr.set_source_rgb(0.10, 0.10, 0.10)
+            cr.set_source_rgb(0.08, 0.08, 0.08)
             cr.move_to(bx0 + (bw - tw) / 2.0, inact_top + ((base_y - inact_top) - th) / 2.0)
             PangoCairo.show_layout(cr, lay)
 
-        # 3. Full-width 1px #D9D9D9 baseline separating tab strip from page content
-        cr.set_source_rgb(0.851, 0.851, 0.851)
+        # 3. Full-width 1px #898C95 top edge of the Win7 tab sheet container (inset 8px left/right)
+        cr.set_source_rgb(0.537, 0.549, 0.584)
         cr.set_line_width(1.0)
-        cr.move_to(0.0, base_y)
-        cr.line_to(float(w), base_y)
+        cr.move_to(8.0, base_y)
+        cr.line_to(max(8.0, float(w) - 8.0), base_y)
         cr.stroke()
 
-        # 4. Draw Active Tab LAST: elevated +2px taller, widened +/-1px, pure white erasing baseline!
+        # 4. Draw Active Tab LAST: elevated +2px taller, pure white erasing baseline cleanly into tab sheet!
         for tid, x0, x1 in rects:
             if tid != self.active_id:
                 continue
-            bx0 = max(0.5, math.floor(x0) - 0.5)
+            bx0 = max(8.5, math.floor(x0) - 0.5)
             bx1 = math.floor(x1) + 0.5
             bw = max(2.0, bx1 - bx0)
 
-            # Pure white body extending all the way to y = h (seamlessly covers baseline!)
             cr.set_source_rgb(1.0, 1.0, 1.0)
             cr.rectangle(bx0, act_top, bw, float(h) - act_top)
             cr.fill()
 
-            # Crisp 1px top, left, right #D9D9D9 borders (open bottom!)
-            cr.set_source_rgb(0.851, 0.851, 0.851)
+            cr.set_source_rgb(0.537, 0.549, 0.584)
             cr.set_line_width(1.0)
             cr.new_path()
             cr.move_to(bx0, float(h))

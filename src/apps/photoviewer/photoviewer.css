@@ -391,6 +391,40 @@ button.pv-nav-next:disabled {
   min-width: 24px;
 }
 
+.pv-orb-gap.pv-sprite-gap {
+  min-width: 26px;
+}
+
+/* Native Windows 7 PhotoViewer.dll 4-state PNG sprite buttons (transparent GTK shell) */
+button.pv-sprite-btn,
+button.pv-sprite-btn:hover,
+button.pv-sprite-btn:active,
+button.pv-sprite-btn:checked,
+button.pv-sprite-btn:disabled {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0 1px;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  opacity: 1.0;
+}
+
+button.pv-nav-prev.pv-sprite-btn {
+  margin: 0 -2px 0 0;
+}
+
+button.pv-nav-next.pv-sprite-btn {
+  margin: 0 0 0 -2px;
+}
+
+button.pv-play-orb.pv-sprite-btn {
+  margin: 0;
+}
+
 /* Center Oversized Glossy Crystal-Blue Circular Play Slideshow Orb (42x42px) */
 button.pv-play-orb {
   min-width: 42px;

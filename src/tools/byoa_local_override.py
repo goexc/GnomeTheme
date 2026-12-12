@@ -224,6 +224,7 @@ def apply_local_overrides() -> None:
         )
     )
     total += len(merge_tree(LOCAL_ASSETS / "fonts", DIST / "fonts"))
+    total += len(merge_tree(LOCAL_ASSETS / "sounds", DIST / "sounds"))
 
     nav_src = LOCAL_ASSETS / "ui" / "nav-bar"
     nav_copied = 0
@@ -231,6 +232,10 @@ def apply_local_overrides() -> None:
         nav_copied += len(merge_tree(nav_src, DIST / "explorer" / "assets" / "nav-bar"))
         nav_copied += len(merge_tree(nav_src, DIST / "apps" / "common" / "assets" / "nav-bar"))
         total += nav_copied
+
+    pv_src = LOCAL_ASSETS / "ui" / "photoviewer"
+    if pv_src.is_dir():
+        total += len(merge_tree(pv_src, DIST / "apps" / "photoviewer" / "assets" / "toolbar"))
 
     msg = f"[Aero7-Glass] Merged {total} local override file(s) into dist/ (gitignored)."
     if overridden_pngs:

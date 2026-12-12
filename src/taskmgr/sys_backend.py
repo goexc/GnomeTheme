@@ -201,6 +201,16 @@ class ServiceItem:
 
 
 @dataclasses.dataclass
+class UserSessionItem:
+    user: str
+    session_id: str
+    uid: int
+    status: str  # "Active", "Online", "Disconnected"
+    client_name: str
+    session_type: str  # "wayland", "x11", "tty", "ssh"
+
+
+@dataclasses.dataclass
 class TelemetrySnapshot:
     timestamp: float
     cpu: CpuSnapshot
@@ -1766,6 +1776,121 @@ class SystemTelemetry:
                 subprocess.Popen([str(aero_explorer), folder.as_uri()], start_new_session=True)
             else:
                 subprocess.Popen(["xdg-open", str(folder)], start_new_session=True)
+            return True, ""
+        except Exception as exc:
+            return False, str(exc)
+
+    def current_username(self) -> str:
+        if pwd is not None:
+            try:
+                return pwd.getpwuid(os.getuid()).pw_name
+            except Exception:
+                pass
+        return os.environ.get("USER") or os.environ.get("USERNAME") or "user"
+
+    def list_user_sessions(self) -> list[UserSessionItem]:
+        """Enumerate active Linux desktop/TTY/SSH user sessions via loginctl (with safe fallback)."""
+        items: list[UserSessionItem] = []
+        try:
+            res = subprocess.run(
+                ["loginctl", "list-sessions", "--no-legend", "--no-pager"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+            )
+            if res.returncode == 0:
+                for line in res.stdout.splitlines():
+                    parts = line.split()
+                    if len(parts) < 3:
+                        continue
+                    sid, uid_s, uname = parts[0], parts[1], parts[2]
+                    seat = parts[3] if len(parts) > 3 else ""
+                    tty = parts[4] if len(parts) > 4 else ""
+                    try:
+                        uid_i = int(uid_s)
+                    except ValueError:
+                        uid_i = 0
+                    # Query session type/state/remote host in one lightweight call
+                    s_type = tty or seat or "console"
+                    s_state = "Active"
+                    client = "—"
+                    try:
+                        sh = subprocess.run(
+                            ["loginctl", "show-session", sid, "-p", "Type", "-p", "State", "-p", "RemoteHost", "-p", "Desktop"],
+                            capture_output=True,
+                            text=True,
+                            timeout=2.0,
+                        )
+                        if sh.returncode == 0:
+                            kv = {}
+                            for sl in sh.stdout.splitlines():
+                                if "=" in sl:
+                                    k, v = sl.split("=", 1)
+                                    kv[k.strip()] = v.strip()
+                            st_val = kv.get("State", "").lower()
+                            s_state = "Active" if st_val == "active" else ("Disconnected" if st_val == "closing" else "Online")
+                            t_val = kv.get("Type", "")
+                            desk_val = kv.get("Desktop", "")
+                            if t_val and desk_val:
+                                s_type = f"{desk_val} ({t_val})"
+                            elif t_val:
+                                s_type = t_val
+                            if kv.get("RemoteHost"):
+                                client = kv["RemoteHost"]
+                    except Exception:
+                        pass
+                    items.append(
+                        UserSessionItem(
+                            user=uname,
+                            session_id=sid,
+                            uid=uid_i,
+                            status=s_state,
+                            client_name=client,
+                            session_type=s_type,
+                        )
+                    )
+        except Exception:
+            pass
+
+        if not items:
+            items.append(
+                UserSessionItem(
+                    user=self.current_username(),
+                    session_id="1",
+                    uid=os.getuid() if hasattr(os, "getuid") else 1000,
+                    status="Active",
+                    client_name="localhost",
+                    session_type=os.environ.get("XDG_SESSION_TYPE", "wayland"),
+                )
+            )
+        return items
+
+    def session_action(self, session_id: str, action: str) -> tuple[bool, str]:
+        """Run lock-session (disconnect) or terminate-session (logoff) via loginctl."""
+        cmd_verb = "lock-session" if action == "disconnect" else "terminate-session"
+        try:
+            res = subprocess.run(["loginctl", cmd_verb, session_id], capture_output=True, text=True, timeout=6.0)
+            if res.returncode == 0:
+                return True, ""
+            return False, (res.stderr or res.stdout or f"loginctl {cmd_verb} failed").strip()
+        except Exception as exc:
+            return False, str(exc)
+
+    def power_action(self, action: str) -> tuple[bool, str]:
+        """Classic Win7 Task Manager Shut Down menu actions."""
+        cmd_map = {
+            "suspend": ["systemctl", "suspend"],
+            "hibernate": ["systemctl", "hibernate"],
+            "poweroff": ["systemctl", "poweroff"],
+            "reboot": ["systemctl", "reboot"],
+            "lock": ["loginctl", "lock-session"],
+            "logoff": ["gnome-session-quit", "--logout", "--no-prompt"],
+        }
+        argv = cmd_map.get(action)
+        if not argv:
+            return False, f"Unknown power action: {action}"
+        try:
+            subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True, ""
         except Exception as exc:
             return False, str(exc)

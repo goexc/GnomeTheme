@@ -605,8 +605,103 @@ def _make_checker_pattern(dark: bool) -> cairo.SurfacePattern:
 
 
 # ---------------------------------------------------------------------------
-# Authentic Windows 7 Cairo Vector Toolbar & Play Orb Glyphs
+# Authentic Windows 7 PhotoViewer.dll 4-State Sprite Loader + Cairo Fallback
 # ---------------------------------------------------------------------------
+
+_PV_SPRITE_CACHE: dict[str, cairo.ImageSurface | None] = {}
+
+
+def _find_pv_sprite_dir() -> Path | None:
+    here = Path(__file__).resolve()
+    cands = [
+        here.parent / "assets" / "toolbar",
+        Path.home() / ".local" / "share" / "aero7-apps" / "photoviewer" / "assets" / "toolbar",
+    ]
+    for up in (2, 3):
+        if len(here.parents) > up:
+            cands.append(here.parents[up] / "local-assets" / "ui" / "photoviewer")
+    for c in cands:
+        if (c / "pv-play-orb.png").is_file():
+            return c
+    return None
+
+
+def _load_pv_sprite(filename: str) -> cairo.ImageSurface | None:
+    if filename in _PV_SPRITE_CACHE:
+        return _PV_SPRITE_CACHE[filename]
+    sdir = _find_pv_sprite_dir()
+    surf: cairo.ImageSurface | None = None
+    if sdir is not None:
+        fpath = sdir / filename
+        if fpath.is_file():
+            try:
+                surf = cairo.ImageSurface.create_from_png(str(fpath))
+            except Exception:
+                surf = None
+    _PV_SPRITE_CACHE[filename] = surf
+    return surf
+
+
+def attach_win7_sprite_button(
+    btn: Gtk.Button,
+    sprite_file: str,
+    width: int,
+    height: int,
+    alt_sprite_file: str | None = None,
+    use_alt_cb: Callable[[], bool] | None = None,
+) -> Gtk.DrawingArea | None:
+    """Mount a 4-slot (Disabled|Normal|Hover|Pressed) Win7 PhotoViewer.dll sprite strip on a Gtk.Button."""
+    primary = _load_pv_sprite(sprite_file)
+    if primary is None:
+        return None
+    secondary = _load_pv_sprite(alt_sprite_file) if alt_sprite_file else None
+
+    btn.add_css_class("pv-sprite-btn")
+    area = Gtk.DrawingArea()
+    area.set_content_width(width)
+    area.set_content_height(height)
+    area.set_halign(Gtk.Align.CENTER)
+    area.set_valign(Gtk.Align.CENTER)
+
+    def _draw(_widget: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        surf = secondary if (secondary is not None and use_alt_cb is not None and use_alt_cb()) else primary
+        if surf is None:
+            return
+        sw, sh = surf.get_width(), surf.get_height()
+        slot_w = sw / 4.0
+        if slot_w <= 0 or sh <= 0:
+            return
+        flags = btn.get_state_flags()
+        if not btn.is_sensitive() or (flags & Gtk.StateFlags.INSENSITIVE):
+            slot = 0
+        elif flags & Gtk.StateFlags.ACTIVE:
+            slot = 3
+        elif flags & Gtk.StateFlags.PRELIGHT:
+            slot = 2
+        else:
+            slot = 1
+
+        scale = min(w / slot_w, h / float(sh))
+        draw_w = slot_w * scale
+        draw_h = sh * scale
+        ox = (w - draw_w) * 0.5
+        oy = (h - draw_h) * 0.5
+
+        cr.save()
+        cr.rectangle(ox, oy, draw_w, draw_h)
+        cr.clip()
+        cr.translate(ox - slot * draw_w, oy)
+        cr.scale(scale, scale)
+        cr.set_source_surface(surf, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_BEST)
+        cr.paint()
+        cr.restore()
+
+    area.set_draw_func(_draw)
+    btn.set_child(area)
+    btn.connect("state-flags-changed", lambda *_a: area.queue_draw())
+    btn.connect("notify::sensitive", lambda *_a: area.queue_draw())
+    return area
 
 
 def make_win7_glyph(
@@ -1209,19 +1304,29 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         self.btn_zoom_pop = Gtk.Button()
         self.btn_zoom_pop.add_css_class("pv-cap-tool")
-        self.btn_zoom_pop.set_child(make_win7_glyph("zoom", 22, 16))
+        if attach_win7_sprite_button(self.btn_zoom_pop, "pv-zoom.png", 38, 26) is None:
+            self.btn_zoom_pop.set_child(make_win7_glyph("zoom", 22, 16))
         self.btn_zoom_pop.connect("clicked", self._show_zoom_popover)
         cap_left.append(self.btn_zoom_pop)
 
         self.btn_fit_toggle = Gtk.Button()
         self.btn_fit_toggle.add_css_class("pv-cap-tool")
-        self.fit_glyph = make_win7_glyph("actual_fit", 18, 16, state_cb=lambda: self.fit_mode)
-        self.btn_fit_toggle.set_child(self.fit_glyph)
+        self.fit_glyph = attach_win7_sprite_button(
+            self.btn_fit_toggle,
+            "pv-actual.png",
+            28,
+            26,
+            alt_sprite_file="pv-fit.png",
+            use_alt_cb=lambda: not self.fit_mode,
+        )
+        if self.fit_glyph is None:
+            self.fit_glyph = make_win7_glyph("actual_fit", 18, 16, state_cb=lambda: self.fit_mode)
+            self.btn_fit_toggle.set_child(self.fit_glyph)
         self.btn_fit_toggle.connect("clicked", lambda _b: self.toggle_actual_fit())
         cap_left.append(self.btn_fit_toggle)
         capsule_row.append(cap_left)
 
-        # Center Trio Overlay: symmetric [| Prev | gap | Next |] with dead-centered 42x42 Play Orb!
+        # Center Trio Overlay: symmetric [| Prev | gap | Next |] with dead-centered protruding Play Orb!
         trio_overlay = Gtk.Overlay()
         trio_overlay.add_css_class("pv-trio-overlay")
         trio_overlay.set_valign(Gtk.Align.CENTER)
@@ -1234,19 +1339,25 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         div_l.add_css_class("pv-capsule-div")
         cap_mid.append(div_l)
 
+        has_nav_sprites = _load_pv_sprite("pv-play-orb.png") is not None
+
         self.btn_prev = Gtk.Button()
         self.btn_prev.add_css_class("pv-nav-prev")
-        self.btn_prev.set_child(make_win7_glyph("prev", 16, 16))
+        if attach_win7_sprite_button(self.btn_prev, "pv-prev.png", 54, 26) is None:
+            self.btn_prev.set_child(make_win7_glyph("prev", 16, 16))
         self.btn_prev.connect("clicked", lambda _b: self.go_prev())
         cap_mid.append(self.btn_prev)
 
         orb_gap = Gtk.Box()
         orb_gap.add_css_class("pv-orb-gap")
+        if has_nav_sprites:
+            orb_gap.add_css_class("pv-sprite-gap")
         cap_mid.append(orb_gap)
 
         self.btn_next = Gtk.Button()
         self.btn_next.add_css_class("pv-nav-next")
-        self.btn_next.set_child(make_win7_glyph("next", 16, 16))
+        if attach_win7_sprite_button(self.btn_next, "pv-next.png", 54, 26) is None:
+            self.btn_next.set_child(make_win7_glyph("next", 16, 16))
         self.btn_next.connect("clicked", lambda _b: self.go_next())
         cap_mid.append(self.btn_next)
 
@@ -1256,18 +1367,20 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         trio_overlay.set_child(cap_mid)
 
-        # Oversized 42x42 Protruding Crystal-Blue Play Slideshow Orb (exact subpixel center!)
+        # Oversized Protruding Crystal-Blue Play Slideshow Orb (exact subpixel center!)
         self.btn_play_orb = Gtk.Button()
         self.btn_play_orb.add_css_class("pv-play-orb")
         self.btn_play_orb.set_halign(Gtk.Align.CENTER)
         self.btn_play_orb.set_valign(Gtk.Align.CENTER)
-        self.play_orb_glyph = make_win7_glyph(
-            "play_orb",
-            40,
-            40,
-            state_cb=lambda: self.slideshow_active and not self.slideshow_paused,
-        )
-        self.btn_play_orb.set_child(self.play_orb_glyph)
+        self.play_orb_glyph = attach_win7_sprite_button(self.btn_play_orb, "pv-play-orb.png", 44, 52)
+        if self.play_orb_glyph is None:
+            self.play_orb_glyph = make_win7_glyph(
+                "play_orb",
+                40,
+                40,
+                state_cb=lambda: self.slideshow_active and not self.slideshow_paused,
+            )
+            self.btn_play_orb.set_child(self.play_orb_glyph)
         self.btn_play_orb.connect("clicked", lambda _b: self._toggle_slideshow())
         trio_overlay.add_overlay(self.btn_play_orb)
         capsule_row.append(trio_overlay)
@@ -1279,13 +1392,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         self.btn_rot_ccw = Gtk.Button()
         self.btn_rot_ccw.add_css_class("pv-cap-tool")
-        self.btn_rot_ccw.set_child(make_win7_glyph("rot_ccw", 18, 16))
+        if attach_win7_sprite_button(self.btn_rot_ccw, "pv-rot-ccw.png", 26, 26) is None:
+            self.btn_rot_ccw.set_child(make_win7_glyph("rot_ccw", 18, 16))
         self.btn_rot_ccw.connect("clicked", lambda _b: self.rotate_ccw())
         cap_right.append(self.btn_rot_ccw)
 
         self.btn_rot_cw = Gtk.Button()
         self.btn_rot_cw.add_css_class("pv-cap-tool")
-        self.btn_rot_cw.set_child(make_win7_glyph("rot_cw", 18, 16))
+        if attach_win7_sprite_button(self.btn_rot_cw, "pv-rot-cw.png", 26, 26) is None:
+            self.btn_rot_cw.set_child(make_win7_glyph("rot_cw", 18, 16))
         self.btn_rot_cw.connect("clicked", lambda _b: self.rotate_cw())
         cap_right.append(self.btn_rot_cw)
 
@@ -1296,7 +1411,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_delete = Gtk.Button()
         self.btn_delete.add_css_class("pv-cap-tool")
         self.btn_delete.add_css_class("pv-cap-delete")
-        self.btn_delete.set_child(make_win7_glyph("delete", 16, 16))
+        if attach_win7_sprite_button(self.btn_delete, "pv-delete.png", 26, 26) is None:
+            self.btn_delete.set_child(make_win7_glyph("delete", 16, 16))
         self.btn_delete.connect("clicked", lambda _b: self._confirm_trash_current())
         cap_right.append(self.btn_delete)
         capsule_row.append(cap_right)

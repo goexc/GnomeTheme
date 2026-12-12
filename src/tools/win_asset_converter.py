@@ -1079,6 +1079,52 @@ WINDOWS_NAV_BITMAP_MAP: list[tuple[str, str, int]] = [
     ("nav-orbs-pressed-125x.png", "ExplorerFrame.dll", 588),
 ]
 
+# Authentic Windows 7 Photo Viewer 4-state horizontal toolbar sprites (Disabled | Normal | Hover | Pressed)
+# Stored as named "PNG" resources in Program Files\Windows Photo Viewer\PhotoViewer.dll (prefer 125% DPI, fallback 100%)
+WINDOWS_PHOTOVIEWER_SPRITE_MAP: list[tuple[str, tuple[int, ...]]] = [
+    ("pv-play-orb.png", (4221, 4000)),
+    ("pv-next.png", (4224, 4003)),
+    ("pv-prev.png", (4227, 4006)),
+    ("pv-rot-ccw.png", (4230, 4009)),
+    ("pv-rot-cw.png", (4233, 4012)),
+    ("pv-delete.png", (4236, 4015)),
+    ("pv-zoom.png", (4239, 4019)),
+    ("pv-actual.png", (4245, 4124)),
+    ("pv-fit.png", (4248, 4179)),
+]
+
+# Authentic Windows 7 Aero System Sound Theme -> Freedesktop XDG Sound Theme (Aero7-Sounds)
+# Format: (xdg_event_id_stem, media_wav_filename)
+WINDOWS_SOUND_MAP: list[tuple[str, str]] = [
+    ("desktop-login", "Windows Logon Sound.wav"),
+    ("desktop-logout", "Windows Logoff Sound.wav"),
+    ("system-shutdown", "Windows Shutdown.wav"),
+    ("bell", "Windows Ding.wav"),
+    ("audio-volume-change", "Windows Ding.wav"),
+    ("dialog-error", "Windows Critical Stop.wav"),
+    ("dialog-warning", "Windows Exclamation.wav"),
+    ("dialog-information", "Windows Balloon.wav"),
+    ("dialog-question", "Windows Default.wav"),
+    ("message", "Windows Notify.wav"),
+    ("message-new-instant", "Windows Notify.wav"),
+    ("message-new-email", "Windows Notify.wav"),
+    ("trash-empty", "Windows Recycle.wav"),
+    ("device-added", "Windows Hardware Insert.wav"),
+    ("device-removed", "Windows Hardware Remove.wav"),
+    ("power-plug", "Windows Hardware Insert.wav"),
+    ("power-unplug", "Windows Hardware Remove.wav"),
+    ("battery-low", "Windows Battery Low.wav"),
+    ("battery-caution", "Windows Battery Critical.wav"),
+    ("window-minimized", "Windows Minimize.wav"),
+    ("window-unminimized", "Windows Restore.wav"),
+    ("window-attention", "Windows User Account Control.wav"),
+    ("complete", "Windows Print complete.wav"),
+    ("complete-print", "Windows Print complete.wav"),
+    ("screen-capture", "Windows Navigation Start.wav"),
+    ("button-pressed", "Windows Navigation Start.wav"),
+    ("menu-click", "Windows Menu Command.wav"),
+]
+
 # Official 17-slot order in HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Schemes
 WINDOWS_SCHEME_SLOTS: tuple[str, ...] = (
     "Arrow",
@@ -1387,6 +1433,7 @@ def convert_windows_assets(
     extracted_ui_bitmaps = 0
     extracted_wallpapers = 0
     extracted_fonts = 0
+    extracted_sounds = 0
     missing: list[str] = []
 
     icon_out_root = out_dir / "icons" / "Aero7-Glass"
@@ -1612,6 +1659,19 @@ def convert_windows_assets(
                             extracted_ui_bitmaps += 1
                     break
 
+        # Extract authentic Windows 7 Photo Viewer 4-state glass toolbar sprites from PhotoViewer.dll
+        pv_reader = get_reader("PhotoViewer.dll")
+        if pv_reader:
+            pv_out = out_dir / "ui" / "photoviewer"
+            for out_name, res_ids in WINDOWS_PHOTOVIEWER_SPRITE_MAP:
+                for rid in res_ids:
+                    blob = pv_reader.extract_named_resource("PNG", rid)
+                    if blob and blob[:8] == PNG_MAGIC:
+                        pv_out.mkdir(parents=True, exist_ok=True)
+                        (pv_out / out_name).write_bytes(blob)
+                        extracted_ui_bitmaps += 1
+                        break
+
         # Extract authentic Windows 7 Ultimate Desktop Wallpaper (img0.jpg) & Logon Background (imageres.dll IMAGE #5036)
         wp_out = out_dir / "wallpapers"
         desk_cands: list[Path] = []
@@ -1644,6 +1704,40 @@ def convert_windows_assets(
                 for fpath in sorted(fonts_src.glob("*.ttf")):
                     shutil.copy2(fpath, fonts_out / fpath.name)
                     extracted_fonts += 1
+
+        # Build Freedesktop XDG Sound Theme (Aero7-Sounds) from Windows/Media/*.wav + imageres.dll WAVE #5080 startup chime
+        if source_dir:
+            media_src = source_dir / "Windows" / "Media"
+            sound_theme_root = out_dir / "sounds" / "Aero7-Sounds"
+            stereo_dir = sound_theme_root / "stereo"
+            if media_src.is_dir() or im_reader is not None:
+                if sound_theme_root.exists():
+                    shutil.rmtree(sound_theme_root)
+                if im_reader is not None:
+                    startup_wav = im_reader.extract_named_resource("WAVE", 5080)
+                    if startup_wav and startup_wav[:4] == b"RIFF":
+                        stereo_dir.mkdir(parents=True, exist_ok=True)
+                        (stereo_dir / "system-ready.wav").write_bytes(startup_wav)
+                        (stereo_dir / "service-login.wav").write_bytes(startup_wav)
+                        extracted_sounds += 2
+                if media_src.is_dir():
+                    for xdg_id, wav_name in WINDOWS_SOUND_MAP:
+                        src_wav = _find_case_insensitive(media_src, wav_name)
+                        if src_wav:
+                            stereo_dir.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(src_wav, stereo_dir / f"{xdg_id}.wav")
+                            extracted_sounds += 1
+                if extracted_sounds > 0:
+                    _write_lf(
+                        sound_theme_root / "index.theme",
+                        "[Sound Theme]\n"
+                        "Name=Aero7-Sounds\n"
+                        "Comment=Windows 7 Aero system sounds & startup chime\n"
+                        "Inherits=freedesktop\n"
+                        "Directories=stereo\n\n"
+                        "[stereo]\n"
+                        "OutputProfile=stereo\n",
+                    )
 
     # Convert Windows System Cursor Scheme (.cur & animated .ani) -> Multi-size Linux XCursor
     converted_cursors = 0
@@ -1774,6 +1868,7 @@ def convert_windows_assets(
         "extracted_ui_bitmaps": extracted_ui_bitmaps,
         "extracted_wallpapers": extracted_wallpapers,
         "extracted_fonts": extracted_fonts,
+        "extracted_sounds": extracted_sounds,
         "converted_cursors": converted_cursors,
         "written_cursor_files": written_cursor_files,
         "cursor_scheme": resolved_scheme_name,
@@ -1822,6 +1917,8 @@ def main() -> None:
             print(f"[WinConverter] Extracted {res['extracted_wallpapers']} Win7 desktop/logon wallpaper(s) -> {args.out / 'wallpapers'}.")
         if res.get("extracted_fonts"):
             print(f"[WinConverter] Copied {res['extracted_fonts']} Win7 Segoe UI font(s) -> {args.out / 'fonts'}.")
+        if res.get("extracted_sounds"):
+            print(f"[WinConverter] Extracted {res['extracted_sounds']} Win7 Aero sound event(s) -> {args.out / 'sounds' / 'Aero7-Sounds'}.")
     if inc_cursors:
         print(
             f"[WinConverter] Converted scheme '{res['cursor_scheme']}': "

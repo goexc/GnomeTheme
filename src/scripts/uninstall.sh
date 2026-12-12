@@ -54,6 +54,8 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gsettings reset org.gnome.desktop.background picture-uri" || true
   run_as_user "gsettings reset org.gnome.desktop.background picture-uri-dark" || true
   run_as_user "gsettings reset org.gnome.desktop.screensaver picture-uri" || true
+  run_as_user "gsettings reset org.gnome.desktop.sound theme-name" 2>/dev/null || true
+  run_as_user "gsettings reset org.gnome.desktop.sound event-sounds" 2>/dev/null || true
   run_as_user "gsettings reset org.gnome.shell.extensions.user-theme name" || true
   run_as_user "gio mime inode/directory org.gnome.Nautilus.desktop" 2>/dev/null || run_as_user "xdg-mime default org.gnome.Nautilus.desktop inode/directory" 2>/dev/null || true
   run_as_user "gio mime x-scheme-handler/trash org.gnome.Nautilus.desktop" 2>/dev/null || true
@@ -70,6 +72,9 @@ rm -rf \
   "${TARGET_HOME}/.local/share/icons/Aero7-Cursors" \
   "${TARGET_HOME}/.icons/Aero7-Cursors" \
   "${TARGET_HOME}/.local/share/backgrounds/aero7-glass" \
+  "${TARGET_HOME}/.local/share/fonts/aero7-win7" \
+  "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds" \
+  "${TARGET_HOME}/.config/autostart/aero7-login-sound.desktop" \
   "${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}" \
   "${TARGET_HOME}/.local/share/aero7-explorer" \
   "${TARGET_HOME}/.local/share/aero7-taskmgr" \
