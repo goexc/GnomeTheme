@@ -1,28 +1,29 @@
-/* Aero7 Glass - Authentic Windows 7 Aero Explorer Theme for GTK4 + Libadwaita 1.6 */
+/* {{meta.display_name}} v{{meta.version}} - Authentic Windows 7 Aero Explorer Theme for GTK4 + Libadwaita 1.6 */
+/* Calibrated against Windows 7 Ultimate SP1 aero.msstyles slices. */
 /* Deployed to ~/.config/gtk-4.0/gtk.css and ~/.themes/Aero7-Glass/gtk-4.0/gtk.css */
 
 :root {
-  --accent-bg-color: #2185d8;
-  --accent-fg-color: #ffffff;
-  --accent-color: #125ca6;
-  --window-bg-color: #f4f7fb;
-  --window-fg-color: #141b24;
-  --view-bg-color: #ffffff;
-  --view-fg-color: #141b24;
+  --accent-bg-color: {{colors.accent_bg}};
+  --accent-fg-color: {{colors.accent_fg}};
+  --accent-color: {{colors.accent_link}};
+  --window-bg-color: {{colors.window_bg}};
+  --window-fg-color: {{colors.text_primary}};
+  --view-bg-color: {{colors.view_bg}};
+  --view-fg-color: {{colors.text_primary}};
   --headerbar-bg-color: transparent;
-  --headerbar-fg-color: #0b1826;
-  --headerbar-border-color: rgba(82, 118, 156, 0.55);
+  --headerbar-fg-color: {{colors.headerbar_fg}};
+  --headerbar-border-color: {{colors.headerbar_border}};
   --headerbar-backdrop-color: transparent;
-  --sidebar-bg-color: #ffffff;
-  --sidebar-fg-color: #141b24;
-  --sidebar-backdrop-color: #f7f9fc;
-  --sidebar-border-color: #dce6f2;
-  --card-bg-color: #ffffff;
-  --card-fg-color: #141b24;
-  --popover-bg-color: #f7f9fc;
-  --popover-fg-color: #141b24;
-  --dialog-bg-color: #f4f7fb;
-  --dialog-fg-color: #141b24;
+  --sidebar-bg-color: {{colors.sidebar_bg}};
+  --sidebar-fg-color: {{colors.text_primary}};
+  --sidebar-backdrop-color: {{colors.sidebar_backdrop_bg}};
+  --sidebar-border-color: {{colors.sidebar_border}};
+  --card-bg-color: {{colors.view_bg}};
+  --card-fg-color: {{colors.text_primary}};
+  --popover-bg-color: {{colors.menu_bg}};
+  --popover-fg-color: {{colors.text_primary}};
+  --dialog-bg-color: {{colors.window_bg}};
+  --dialog-fg-color: {{colors.text_primary}};
 }
 
 /* =========================================================================
@@ -41,18 +42,18 @@ window.desktop-window.background.csd {
 }
 
 window.desktop-window .grid-item label {
-  color: #ffffff;
+  color: {{colors.text_on_glass}};
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.94), 0 0 6px rgba(0, 0, 0, 0.78);
 }
 
 window.desktop-window .grid-item:hover {
-  border-radius: 3px;
+  border-radius: {{metrics.button_radius}};
   border: 1px solid rgba(185, 224, 255, 0.72);
   background-image: linear-gradient(to bottom, rgba(220, 242, 255, 0.32), rgba(145, 206, 255, 0.20));
 }
 
 window.desktop-window .grid-item:selected {
-  border-radius: 3px;
+  border-radius: {{metrics.button_radius}};
   border: 1px solid rgba(175, 222, 255, 0.90);
   background-image: linear-gradient(to bottom, rgba(206, 236, 255, 0.48), rgba(118, 192, 252, 0.36));
 }
@@ -62,37 +63,36 @@ window.desktop-window .grid-item:selected {
    ========================================================================= */
 window.csd:not(.desktop-window),
 window.background.csd:not(.desktop-window) {
-  border-radius: 7px 7px 6px 6px;
-  border: 1px solid rgba(16, 42, 72, 0.84);
-  padding: 0 5px 5px 5px;
+  border-radius: {{metrics.window_radius_outer}} {{metrics.window_radius_outer}} {{metrics.window_radius_bottom}} {{metrics.window_radius_bottom}};
+  border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
+  padding: 0 {{metrics.window_bezel_width}} {{metrics.window_bezel_width}} {{metrics.window_bezel_width}};
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.82),
-    0 14px 36px rgba(4, 18, 36, 0.42),
-    0 2px 6px rgba(0, 0, 0, 0.25);
+    inset 0 0 0 {{metrics.glass_border_inner}} {{colors.window_frame_inner_bevel}},
+    {{colors.window_shadow_active}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     rgba(216, 238, 255, 0.16) 0px,
-    rgba(182, 220, 252, 0.12) 47px,
-    rgba(166, 210, 246, 0.22) 47px,
+    rgba(182, 220, 252, 0.12) {{metrics.headerbar_cutout_height}},
+    rgba(166, 210, 246, 0.22) {{metrics.headerbar_cutout_height}},
     rgba(186, 222, 250, 0.26) 100%
   );
-  color: #141b24;
+  color: {{colors.text_primary}};
 }
 
 window.csd:not(.desktop-window):backdrop,
 window.background.csd:not(.desktop-window):backdrop {
-  border-color: rgba(96, 120, 146, 0.72);
+  border-color: {{colors.window_frame_border_inactive}};
   background-image: linear-gradient(
     to bottom,
     rgba(232, 242, 252, 0.22) 0px,
-    rgba(224, 236, 248, 0.20) 47px,
-    rgba(218, 230, 242, 0.30) 47px,
+    rgba(224, 236, 248, 0.20) {{metrics.headerbar_cutout_height}},
+    rgba(218, 230, 242, 0.30) {{metrics.headerbar_cutout_height}},
     rgba(226, 236, 246, 0.34) 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.68),
-    0 6px 18px rgba(0, 0, 0, 0.18);
+    inset 0 0 0 {{metrics.glass_border_inner}} {{colors.window_frame_inner_bevel_inactive}},
+    {{colors.window_shadow_inactive}};
 }
 
 window.csd.maximized:not(.desktop-window),
@@ -111,8 +111,8 @@ window.csd.fullscreen:not(.desktop-window) {
      root container (dialog-host / toolbarview / overlay-split-view / etc.), so only those
      full-height containers keep the top 47px translucent glass cutout. */
 window.csd:not(.desktop-window) > *:not(headerbar):not(.titlebar):not(nothing) {
-  border-radius: 0 0 2px 2px;
-  background-color: #f2f6fb;
+  border-radius: 0 0 {{metrics.window_radius_inner}} {{metrics.window_radius_inner}};
+  background-color: {{colors.window_client_bg}};
   background-image: none;
 }
 
@@ -125,14 +125,14 @@ window.csd:not(.desktop-window) > navigation-view,
 window.csd:not(.desktop-window) > breakpointbin,
 window.csd:not(.desktop-window) > leaflet,
 window.csd:not(.desktop-window) > flap {
-  border-radius: 4px 4px 2px 2px;
+  border-radius: 4px 4px {{metrics.window_radius_inner}} {{metrics.window_radius_inner}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     transparent 0px,
-    transparent 47px,
-    #f2f6fb 47px,
-    #f2f6fb 100%
+    transparent {{metrics.headerbar_cutout_height}},
+    {{colors.window_client_bg}} {{metrics.headerbar_cutout_height}},
+    {{colors.window_client_bg}} 100%
   );
 }
 
@@ -140,7 +140,7 @@ window.csd:not(.desktop-window) > flap {
 window.csd:not(.desktop-window) toolbarview > stack,
 window.csd:not(.desktop-window) preferencespage,
 window.csd:not(.desktop-window) preferencespage > scrolledwindow {
-  background-color: #f2f6fb;
+  background-color: {{colors.window_client_bg}};
   background-image: none;
 }
 
@@ -156,14 +156,14 @@ window.nautilus-window toolbarview {
   background-image: linear-gradient(
     to bottom,
     transparent 0px,
-    transparent 47px,
-    #ffffff 47px,
-    #ffffff 100%
+    transparent {{metrics.headerbar_cutout_height}},
+    {{colors.view_bg}} {{metrics.headerbar_cutout_height}},
+    {{colors.view_bg}} 100%
   );
 }
 
 window.nautilus-window tabview {
-  background-color: #ffffff;
+  background-color: {{colors.view_bg}};
   background-image: none;
 }
 
@@ -187,9 +187,9 @@ navigation-split-view > .sidebar-pane,
   background-image: linear-gradient(
     to bottom,
     transparent 0px,
-    transparent 47px,
-    #ffffff 47px,
-    #ffffff 100%
+    transparent {{metrics.headerbar_cutout_height}},
+    {{colors.sidebar_bg}} {{metrics.headerbar_cutout_height}},
+    {{colors.sidebar_bg}} 100%
   );
   border-right: none;
   box-shadow: none;
@@ -202,9 +202,9 @@ navigation-split-view > .content-pane,
   background-image: linear-gradient(
     to bottom,
     transparent 0px,
-    transparent 47px,
-    #ffffff 47px,
-    #ffffff 100%
+    transparent {{metrics.headerbar_cutout_height}},
+    {{colors.view_bg}} {{metrics.headerbar_cutout_height}},
+    {{colors.view_bg}} 100%
   );
 }
 
@@ -214,19 +214,19 @@ navigation-split-view > .content-pane,
    ========================================================================= */
 headerbar,
 .titlebar:not(headerbar) {
-  min-height: 46px;
-  margin: 0 -5px;
+  min-height: {{metrics.headerbar_min_height}};
+  margin: 0 -{{metrics.window_bezel_width}};
   padding: 0;
-  border-radius: 6px 6px 0 0;
-  border-bottom: 1px solid rgba(76, 114, 154, 0.52);
-  color: #091624;
+  border-radius: {{metrics.headerbar_radius_top}} {{metrics.headerbar_radius_top}} 0 0;
+  border-bottom: 1px solid {{colors.headerbar_border}};
+  color: {{colors.headerbar_fg}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.46) 0%,
-    rgba(232, 245, 255, 0.20) 47%,
-    rgba(130, 184, 232, 0.14) 50%,
-    rgba(196, 228, 252, 0.24) 100%
+    {{colors.headerbar_glass_top}} 0%,
+    {{colors.headerbar_glass_mid_a}} 47%,
+    {{colors.headerbar_glass_mid_b}} 50%,
+    {{colors.headerbar_glass_bot}} 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.88),
@@ -238,14 +238,14 @@ headerbar > windowhandle,
 headerbar.titlebar > windowhandle {
   padding: 0;
   margin: 0;
-  min-height: 46px;
+  min-height: {{metrics.headerbar_min_height}};
 }
 
 headerbar > windowhandle > box,
 headerbar.titlebar > windowhandle > box {
   padding: 0 8px;
   margin: 0;
-  min-height: 46px;
+  min-height: {{metrics.headerbar_min_height}};
 }
 
 headerbar > windowhandle > box > box.start,
@@ -269,8 +269,8 @@ overlay-split-view headerbar,
 
 .sidebar-pane headerbar,
 overlay-split-view > toolbarview:first-child headerbar {
-  margin: 0 0 0 -5px;
-  border-radius: 6px 0 0 0;
+  margin: 0 0 0 -{{metrics.window_bezel_width}};
+  border-radius: {{metrics.headerbar_radius_top}} 0 0 0;
 }
 
 .sidebar-pane headerbar > windowhandle > box,
@@ -280,8 +280,8 @@ overlay-split-view > toolbarview:first-child headerbar > windowhandle > box {
 
 .content-pane headerbar,
 overlay-split-view > toolbarview:last-child headerbar {
-  margin: 0 -5px 0 0;
-  border-radius: 0 6px 0 0;
+  margin: 0 -{{metrics.window_bezel_width}} 0 0;
+  border-radius: 0 {{metrics.headerbar_radius_top}} 0 0;
 }
 
 .content-pane headerbar > windowhandle > box,
@@ -304,13 +304,13 @@ window.csd.fullscreen overlay-split-view headerbar {
 
 headerbar:backdrop,
 .titlebar:not(headerbar):backdrop {
-  color: #4a5a6c;
-  border-bottom-color: rgba(154, 174, 194, 0.48);
+  color: {{colors.headerbar_fg_backdrop}};
+  border-bottom-color: {{colors.headerbar_border_backdrop}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(246, 250, 255, 0.36) 0%,
-    rgba(222, 234, 246, 0.30) 100%
+    {{colors.headerbar_glass_backdrop_top}} 0%,
+    {{colors.headerbar_glass_backdrop_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
 }
@@ -319,47 +319,45 @@ headerbar:backdrop,
 headerbar .title,
 headerbar windowtitle .title {
   font-weight: 500;
-  font-size: 9.8pt;
-  color: #071320;
-  text-shadow:
-    0 0 12px rgba(255, 255, 255, 1.0),
-    0 0 6px rgba(255, 255, 255, 0.98),
-    0 0 2px rgba(255, 255, 255, 0.96);
+  font-size: {{fonts.title_size}};
+  color: {{colors.headerbar_fg}};
+  text-shadow: {{colors.headerbar_title_glow}};
 }
 
 headerbar:backdrop .title,
 headerbar:backdrop windowtitle .title {
-  color: #4f5f70;
-  text-shadow: 0 0 6px rgba(255, 255, 255, 0.85);
+  color: {{colors.headerbar_fg_backdrop}};
+  text-shadow: {{colors.headerbar_title_glow_backdrop}};
 }
 
 /* =========================================================================
    3. FLUSH-FUSED ZERO-GAP WIN7 CRYSTAL CAPTION CAPSULE (MIN / MAX / CLOSE)
+      Calibrated to aero.msstyles STREAM_971 & IMAGE_936 (ruby + amber hover rim).
       Exact vertical budget: 20px content + 1px bottom border + 25px bottom
       margin = 46px (flush at top y=0, ZERO inflation of the 46px inner bar!)
    ========================================================================= */
 windowcontrols {
   padding: 0;
-  margin: 0 0 25px 6px;
+  margin: 0 0 {{metrics.caption_controls_bottom_margin}} 6px;
   border-spacing: 0;
 }
 
 windowcontrols > button {
-  min-width: 28px;
-  min-height: 20px;
+  min-width: {{metrics.caption_btn_width}};
+  min-height: {{metrics.caption_btn_height}};
   padding: 0;
   margin: 0;
   border-radius: 0;
-  border: 1px solid rgba(20, 48, 78, 0.72);
+  border: 1px solid {{colors.caption_border}};
   border-top: none;
-  color: #ffffff;
+  color: {{colors.text_on_glass}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.56) 0%,
-    rgba(186, 216, 242, 0.36) 46%,
-    rgba(52, 102, 154, 0.46) 50%,
-    rgba(108, 166, 218, 0.52) 100%
+    {{colors.caption_bg_top}} 0%,
+    {{colors.caption_bg_mid_a}} 46%,
+    {{colors.caption_bg_mid_b}} 50%,
+    {{colors.caption_bg_bot}} 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.82),
@@ -377,12 +375,12 @@ windowcontrols > button > image {
   margin: 0;
   min-width: 12px;
   min-height: 12px;
-  color: #ffffff;
+  color: {{colors.text_on_glass}};
   -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
 }
 
 windowcontrols > button.minimize {
-  border-radius: 0 0 0 4px;
+  border-radius: 0 0 0 {{metrics.caption_radius_bottom}};
   border-right-width: 0;
 }
 
@@ -392,78 +390,97 @@ windowcontrols > button.maximize {
 }
 
 windowcontrols > button.close {
-  min-width: 46px;
-  border-radius: 0 0 4px 0;
-  border-color: rgba(108, 26, 20, 0.76);
+  min-width: {{metrics.caption_close_width}};
+  border-radius: 0 0 {{metrics.caption_radius_bottom}} 0;
+  border-color: {{colors.close_border}};
   background-image: linear-gradient(
     to bottom,
-    rgba(244, 166, 158, 0.88) 0%,
-    rgba(220, 108, 98, 0.82) 47%,
-    rgba(184, 44, 34, 0.88) 50%,
-    rgba(212, 76, 66, 0.88) 100%
+    {{colors.close_glass_top}} 0%,
+    {{colors.close_glass_mid_a}} 47%,
+    {{colors.close_glass_mid_b}} 50%,
+    {{colors.close_glass_bot}} 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.78),
-    inset 0 -1px 0 rgba(255, 196, 188, 0.42);
+    inset 0 -1px 0 rgba(255, 198, 190, 0.44);
 }
 
 windowcontrols > button.close:first-child {
-  border-radius: 0 0 4px 4px;
+  border-radius: 0 0 {{metrics.caption_radius_bottom}} {{metrics.caption_radius_bottom}};
 }
 
-windowcontrols > button:hover {
-  border-color: #1c5b96;
-  background-image: linear-gradient(
-    to bottom,
-    #dff6ff 0%,
-    #7ad4ff 47%,
-    #1888dc 50%,
-    #48c6ff 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.94),
-    0 0 10px rgba(78, 204, 255, 0.90);
-}
-
-windowcontrols > button:active {
-  background-image: linear-gradient(
-    to bottom,
-    #6eb0da 0%,
-    #226ba4 52%,
-    #3a98d4 100%
-  );
-}
-
-windowcontrols > button.close:hover {
-  border-color: #7c120a;
-  background-image: linear-gradient(
-    to bottom,
-    #ffb4aa 0%,
-    #f25446 47%,
-    #dc1e12 50%,
-    #f46a5a 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.94),
-    0 0 12px rgba(255, 78, 60, 0.94);
-}
-
-windowcontrols > button.close:active {
-  background-image: linear-gradient(
-    to bottom,
-    #ba483e 0%,
-    #88140c 52%,
-    #b6281c 100%
-  );
-}
-
-windowcontrols > button:backdrop {
+/* Authentic Win7 inactive caption pill: Close dims to frosted glass until hovered */
+windowcontrols > button:backdrop,
+windowcontrols > button.close:backdrop {
   opacity: 0.72;
+  border-color: {{colors.headerbar_border_backdrop}};
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(202, 218, 232, 0.34) 100%
+    {{colors.caption_backdrop_top}} 0%,
+    {{colors.caption_backdrop_bot}} 100%
   );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62);
+}
+
+windowcontrols > button:hover,
+windowcontrols > button:backdrop:hover {
+  opacity: 1;
+  border-color: {{colors.caption_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.caption_hover_top}} 0%,
+    {{colors.caption_hover_mid_a}} 47%,
+    {{colors.caption_hover_mid_b}} 50%,
+    {{colors.caption_hover_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 0 10px {{colors.caption_glow}};
+}
+
+windowcontrols > button:active,
+windowcontrols > button:backdrop:active {
+  opacity: 1;
+  border-color: {{colors.btn_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.caption_active_top}} 0%,
+    {{colors.caption_active_mid}} 52%,
+    {{colors.caption_active_bot}} 100%
+  );
+}
+
+windowcontrols > button.close:hover,
+windowcontrols > button.close:backdrop:hover {
+  opacity: 1;
+  border-color: {{colors.close_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.close_hover_top}} 0%,
+    {{colors.close_hover_mid_a}} 47%,
+    {{colors.close_hover_mid}} 50%,
+    {{colors.close_hover_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 {{colors.close_hover_rim_amber}},
+    0 0 12px {{colors.close_glow}};
+}
+
+windowcontrols > button.close:active,
+windowcontrols > button.close:backdrop:active {
+  opacity: 1;
+  border-color: {{colors.close_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.close_active_top}} 0%,
+    {{colors.close_active_mid_a}} 47%,
+    {{colors.close_active_mid_b}} 50%,
+    {{colors.close_active_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(48, 8, 4, 0.45),
+    inset 0 -1px 0 {{colors.close_active_rim_amber}};
 }
 
 /* =========================================================================
@@ -477,9 +494,9 @@ headerbar togglebutton,
   background-color: transparent;
   background-image: none;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: {{metrics.button_radius}};
   box-shadow: none;
-  color: #102032;
+  color: {{colors.headerbar_fg}};
   min-height: 28px;
   padding: 0 6px;
   margin: 0;
@@ -529,7 +546,7 @@ window.nautilus-window headerbar stack > widget > box > button:not(.close) {
   margin: 0 2px;
   border-radius: 999px;
   border: 1px solid #144c88;
-  color: #ffffff;
+  color: {{colors.text_on_glass}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
@@ -546,7 +563,7 @@ window.nautilus-window headerbar stack > widget > box > button:not(.close) {
 window.nautilus-window headerbar box.start stack button:not(.close) > image,
 window.nautilus-window headerbar stack > bin > box > button:not(.close) > image,
 window.nautilus-window headerbar stack > widget > box > button:not(.close) > image {
-  color: #ffffff;
+  color: {{colors.text_on_glass}};
   -gtk-icon-shadow: 0 1px 2px rgba(0, 26, 62, 0.80);
 }
 
@@ -563,7 +580,7 @@ window.nautilus-window headerbar stack > widget > box > button:not(.close):hover
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 0 10px rgba(82, 212, 255, 0.94);
+    0 0 10px {{colors.caption_glow}};
 }
 
 window.nautilus-window headerbar box.start stack button:not(.close):disabled,
@@ -592,16 +609,16 @@ window.nautilus-window headerbar stack > widget > box > button:not(.close):disab
 
 /* Keep sidebar headerbar icons (Search, Menu) clean borderless glass */
 window.nautilus-window .sidebar-pane headerbar button {
-  border-radius: 3px;
+  border-radius: {{metrics.button_radius}};
   border: 1px solid transparent;
   background-image: none;
   background-color: transparent;
   box-shadow: none;
-  color: #102032;
+  color: {{colors.headerbar_fg}};
 }
 
 window.nautilus-window .sidebar-pane headerbar button > image {
-  color: #102032;
+  color: {{colors.headerbar_fg}};
   -gtk-icon-shadow: 0 0 4px rgba(255, 255, 255, 0.92);
 }
 
@@ -615,7 +632,7 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
   min-height: 28px;
   padding: 0 4px;
   margin: 0;
-  border-radius: 2px;
+  border-radius: {{metrics.entry_radius}};
   border: 1px solid rgba(54, 94, 136, 0.56);
   background-color: transparent;
   background-image: linear-gradient(
@@ -644,38 +661,38 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
   min-height: 24px;
   padding: 0 7px;
   margin: 1px 0;
-  border-radius: 2px;
+  border-radius: {{metrics.entry_radius}};
   border: 1px solid transparent;
   background: transparent;
   background-image: none;
   box-shadow: none;
-  color: #162230;
+  color: {{colors.text_primary}};
   font-weight: 400;
 }
 
 #NautilusPathButton.current-dir {
   font-weight: 500;
-  color: #0b1929;
+  color: {{colors.headerbar_fg}};
 }
 
 #NautilusPathButton:hover,
 #NautilusPathBar button:hover,
 #NautilusPathBar menubutton > button:hover {
-  border-color: #7da2ce;
+  border-color: {{colors.selection_border}};
   background-image: linear-gradient(
     to bottom,
-    #f1f9ff 0%,
-    #cce6fc 100%
+    {{colors.selection_top}} 0%,
+    {{colors.selection_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
-/* Search Bar (#NautilusQueryEditor) & Location Entry: strictly 30px outer height, dead-center in 45px headerbar */
+/* Search Bar (#NautilusQueryEditor) & Location Entry: strictly 30px outer height, dead-center in 46px headerbar */
 #NautilusQueryEditor {
   min-height: 28px;
   padding: 0 4px;
   margin: 0;
-  border-radius: 2px;
+  border-radius: {{metrics.entry_radius}};
   border: 1px solid rgba(54, 94, 136, 0.56);
   background-color: rgba(255, 255, 255, 0.92);
   box-shadow:
@@ -684,11 +701,11 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
 }
 
 #NautilusQueryEditor:focus-within {
-  border-color: #2c78be;
-  background-color: #ffffff;
+  border-color: {{colors.entry_focus_border}};
+  background-color: {{colors.entry_bg}};
   box-shadow:
     inset 0 1px 2px rgba(12, 38, 68, 0.08),
-    0 0 4px rgba(84, 184, 255, 0.55);
+    0 0 4px {{colors.entry_focus_glow}};
 }
 
 #NautilusQueryEditor > * {
@@ -728,23 +745,23 @@ window.nautilus-window banner > revealer > widget {
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    #f8fbff 0%,
-    #e6f0fc 49%,
-    #dae8f8 50%,
-    #ecf4fd 100%
+    {{colors.commandbar_top}} 0%,
+    {{colors.commandbar_mid}} 49%,
+    {{colors.commandbar_mid_b}} 50%,
+    {{colors.commandbar_bot}} 100%
   );
-  border-bottom: 1px solid #c2d6eb;
-  color: #162638;
+  border-bottom: 1px solid {{colors.commandbar_border}};
+  color: {{colors.text_primary}};
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 /* Explorer Navigation Sidebar (Pure airy white + crisp vertical pane divider below glass header) */
 placessidebar,
 .navigation-sidebar {
-  background-color: #ffffff;
-  color: #162230;
+  background-color: {{colors.sidebar_bg}};
+  color: {{colors.text_primary}};
   padding: 4px;
-  border-right: 1px solid #dce6f2;
+  border-right: 1px solid {{colors.sidebar_border}};
 }
 
 placessidebar listview > row,
@@ -752,23 +769,23 @@ placessidebar listview > row,
   min-height: 28px;
   padding: 2px 8px;
   margin: 1px 4px;
-  border-radius: 2px;
+  border-radius: {{metrics.entry_radius}};
   border: 1px solid transparent;
   background: transparent;
 }
 
 placessidebar listview > row:hover,
 .navigation-sidebar row:hover {
-  border-color: #b4d4f4;
-  background-image: linear-gradient(to bottom, #f5faff 0%, #e1f0fe 100%);
+  border-color: {{colors.selection_hover_border}};
+  background-image: linear-gradient(to bottom, {{colors.selection_hover_top}} 0%, {{colors.selection_hover_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 placessidebar listview > row:selected,
 .navigation-sidebar row:selected {
-  border-color: #7da2ce;
-  color: #0e1c2b;
-  background-image: linear-gradient(to bottom, #ebf6ff 0%, #cbe4fb 100%);
+  border-color: {{colors.selection_border}};
+  color: {{colors.selection_fg}};
+  background-image: linear-gradient(to bottom, {{colors.selection_top}} 0%, {{colors.selection_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
@@ -779,15 +796,15 @@ placessidebar listview > row:selected,
 .nautilus-list-view columnview,
 .nautilus-list-view columnview > listview,
 .view {
-  background-color: #ffffff;
-  color: #162230;
+  background-color: {{colors.view_bg}};
+  color: {{colors.text_primary}};
 }
 
 .nautilus-grid-view gridview > child,
 .nautilus-list-view columnview > listview > row,
 listview > row,
 gridview > child {
-  border-radius: 3px;
+  border-radius: {{metrics.button_radius}};
   border: 1px solid transparent;
   transition: background 90ms ease, border-color 90ms ease;
 }
@@ -796,8 +813,8 @@ gridview > child {
 .nautilus-list-view columnview > listview > row:hover,
 listview > row:hover,
 gridview > child:hover {
-  border-color: #b8d8f6;
-  background-image: linear-gradient(to bottom, #f6fbff 0%, #e3f1fe 100%);
+  border-color: {{colors.selection_hover_border}};
+  background-image: linear-gradient(to bottom, {{colors.selection_hover_top}} 0%, {{colors.selection_hover_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
@@ -806,15 +823,15 @@ gridview > child:hover {
 listview > row:selected,
 gridview > child:selected,
 flowboxchild:selected {
-  border-color: #7da2ce;
-  color: #0d1c2c;
-  background-image: linear-gradient(to bottom, #eaf5ff 0%, #c8e3fb 100%);
+  border-color: {{colors.selection_border}};
+  color: {{colors.selection_fg}};
+  background-image: linear-gradient(to bottom, {{colors.selection_top}} 0%, {{colors.selection_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 /* Explorer Column Headers (Classic pale icy-blue Aero table header) */
 columnview > header > button {
-  background-image: linear-gradient(to bottom, #ffffff 0%, #f1f6fc 100%);
+  background-image: linear-gradient(to bottom, {{colors.view_bg}} 0%, #f1f6fc 100%);
   border: none;
   border-right: 1px solid #d6e2ef;
   border-bottom: 1px solid #c6d6e8;
@@ -825,7 +842,7 @@ columnview > header > button {
 }
 
 columnview > header > button:hover {
-  background-image: linear-gradient(to bottom, #f4faff 0%, #dceeff 100%);
+  background-image: linear-gradient(to bottom, {{colors.selection_hover_top}} 0%, {{colors.selection_hover_bot}} 100%);
 }
 
 /* Explorer Floating Status Bar (Win7 pale icy-blue footer) */
@@ -842,25 +859,28 @@ columnview > header > button:hover {
 /* Rubberband Selection Box */
 rubberband,
 .rubberband {
-  border: 1px solid #3399ff;
-  background-color: rgba(51, 153, 255, 0.24);
+  border: 1px solid {{colors.rubberband_border}};
+  background-color: {{colors.rubberband_bg}};
 }
 
 /* =========================================================================
-   6. REFINED WIN7 PUSHBUTTONS (SCOPED TO REAL DIALOG / FORM BUTTONS ONLY)
+   6. REFINED WIN7 PUSHBUTTONS (CALIBRATED TO aero.msstyles IMAGE_516;
+      SCOPED TO REAL DIALOG / FORM BUTTONS ONLY)
    ========================================================================= */
 dialog button:not(.flat):not(.circular),
 .dialog-action-area button,
-button.text-button:not(.flat):not(.titlebutton) {
-  border-radius: 3px;
-  border: 1px solid #8ca0b5;
-  color: #141b24;
+button.text-button:not(.flat):not(.titlebutton),
+dropdown > button,
+combobox > box > button.combo {
+  border-radius: {{metrics.button_radius}};
+  border: 1px solid {{colors.btn_border}};
+  color: {{colors.text_primary}};
   background-image: linear-gradient(
     to bottom,
-    #fafcfe 0%,
-    #eef3f8 48%,
-    #e0e8f2 50%,
-    #d6e0ec 100%
+    {{colors.btn_top}} 0%,
+    {{colors.btn_mid_a}} 47%,
+    {{colors.btn_mid_b}} 50%,
+    {{colors.btn_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
   transition: all 120ms ease;
@@ -868,81 +888,135 @@ button.text-button:not(.flat):not(.titlebutton) {
 
 dialog button:not(.flat):not(.circular):hover,
 .dialog-action-area button:hover,
-button.text-button:not(.flat):not(.titlebutton):hover {
-  border-color: #3c7fb1;
+button.text-button:not(.flat):not(.titlebutton):hover,
+dropdown > button:hover,
+combobox > box > button.combo:hover {
+  border-color: {{colors.btn_hover_border}};
   background-image: linear-gradient(
     to bottom,
-    #edf7fe 0%,
-    #dcf1fd 48%,
-    #c0e6fd 50%,
-    #aadbf7 100%
+    {{colors.btn_hover_top}} 0%,
+    {{colors.btn_hover_mid_a}} 47%,
+    {{colors.btn_hover_mid_b}} 50%,
+    {{colors.btn_hover_bot}} 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 0 5px rgba(84, 184, 255, 0.45);
+    0 0 5px {{colors.btn_hover_glow}};
+}
+
+dialog button:not(.flat):not(.circular):active,
+dialog button:not(.flat):not(.circular):checked,
+.dialog-action-area button:active,
+button.text-button:not(.flat):not(.titlebutton):active,
+button.text-button:not(.flat):not(.titlebutton):checked,
+dropdown > button:active,
+dropdown > button:checked,
+combobox > box > button.combo:active,
+combobox > box > button.combo:checked {
+  border-color: {{colors.btn_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_active_top}} 0%,
+    {{colors.btn_active_mid_a}} 47%,
+    {{colors.btn_active_mid_b}} 50%,
+    {{colors.btn_active_bot}} 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.28);
+}
+
+dialog button:not(.flat):not(.circular):disabled,
+.dialog-action-area button:disabled,
+button.text-button:not(.flat):not(.titlebutton):disabled,
+dropdown > button:disabled,
+combobox > box > button.combo:disabled {
+  border-color: {{colors.btn_disabled_border}};
+  background-color: {{colors.btn_disabled_bg}};
+  background-image: none;
+  color: {{colors.btn_disabled_fg}};
+  box-shadow: none;
+}
+
+dialog button.default:not(.flat):not(.circular),
+button.text-button.default:not(.flat):not(.titlebutton) {
+  border-color: {{colors.btn_hover_border}};
+  box-shadow:
+    inset 0 0 0 1px {{colors.btn_default_glow}},
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 button.suggested-action {
-  color: #ffffff;
-  border: 1px solid #1b5e9e;
+  color: {{colors.accent_fg}};
+  border: 1px solid {{colors.accent_border}};
   background-image: linear-gradient(
     to bottom,
-    #66bef8 0%,
-    #268ee2 48%,
-    #1672c8 50%,
-    #2488dc 100%
+    {{colors.accent_top}} 0%,
+    {{colors.accent_mid}} 48%,
+    {{colors.accent_mid_b}} 50%,
+    {{colors.accent_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
 }
 
 button.suggested-action:hover {
+  border-color: {{colors.accent_border}};
   background-image: linear-gradient(
     to bottom,
-    #82ceff 0%,
-    #369ef2 48%,
-    #1e82dc 50%,
-    #369cf0 100%
+    {{colors.accent_hover_top}} 0%,
+    {{colors.accent_hover_mid_a}} 48%,
+    {{colors.accent_hover_mid_b}} 50%,
+    {{colors.accent_hover_bot}} 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    0 0 8px rgba(78, 192, 255, 0.65);
+    0 0 8px {{colors.accent_hover_glow}};
+}
+
+button.suggested-action:active {
+  border-color: {{colors.btn_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.caption_active_top}} 0%,
+    {{colors.caption_active_mid}} 52%,
+    {{colors.caption_active_bot}} 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(8, 34, 62, 0.36);
 }
 
 button.destructive-action {
-  border-radius: 3px;
-  color: #ffffff;
-  border: 1px solid #8f1d16;
-  background-color: #c8281e;
+  border-radius: {{metrics.button_radius}};
+  color: {{colors.accent_fg}};
+  border: 1px solid {{colors.destructive_border}};
+  background-color: {{colors.destructive_mid_b}};
   background-image: linear-gradient(
     to bottom,
-    #f6948c 0%,
-    #df4337 48%,
-    #bf2016 50%,
-    #dc382c 100%
+    {{colors.destructive_top}} 0%,
+    {{colors.destructive_mid_a}} 48%,
+    {{colors.destructive_mid_b}} 50%,
+    {{colors.destructive_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
 }
 
 button.destructive-action:hover {
-  border-color: #74120c;
+  border-color: {{colors.destructive_hover_border}};
   background-image: linear-gradient(
     to bottom,
-    #ffb0a8 0%,
-    #f2564a 48%,
-    #d82418 50%,
-    #f05246 100%
+    {{colors.destructive_hover_top}} 0%,
+    {{colors.destructive_hover_mid_a}} 48%,
+    {{colors.destructive_hover_mid_b}} 50%,
+    {{colors.destructive_hover_bot}} 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.74),
-    0 0 8px rgba(255, 92, 76, 0.62);
+    0 0 8px {{colors.destructive_glow}};
 }
 
 button.destructive-action:active {
   background-image: linear-gradient(
     to bottom,
-    #c4443a 0%,
-    #92160e 52%,
-    #b8261c 100%
+    {{colors.destructive_active_top}} 0%,
+    {{colors.destructive_active_mid}} 52%,
+    {{colors.destructive_active_bot}} 100%
   );
 }
 
@@ -951,14 +1025,14 @@ button.destructive-action:active {
        FLOATING SHEETS, MESSAGE DIALOGS & STANDARD DIALOG BOXES)
    ========================================================================= */
 floating-sheet > dimming {
-  background-color: rgba(8, 22, 42, 0.26);
+  background-color: {{colors.dialog_dimming}};
 }
 
 floating-sheet > sheet {
-  border-radius: 7px 7px 6px 6px;
-  border: 1px solid rgba(16, 44, 76, 0.86);
-  padding: 0 6px 6px 6px;
-  background-color: #d4e6f8;
+  border-radius: {{metrics.window_radius_outer}} {{metrics.window_radius_outer}} {{metrics.window_radius_bottom}} {{metrics.window_radius_bottom}};
+  border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
+  padding: 0 {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}};
+  background-color: {{colors.dialog_sheet_bg}};
   background-image: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.78) 0px,
@@ -967,18 +1041,17 @@ floating-sheet > sheet {
     rgba(196, 226, 250, 0.90) 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.88),
-    0 14px 36px rgba(4, 18, 36, 0.44),
-    0 2px 6px rgba(0, 0, 0, 0.25);
+    inset 0 0 0 {{metrics.glass_border_inner}} rgba(255, 255, 255, 0.88),
+    {{colors.window_shadow_active}};
   outline: none;
-  color: #141b24;
+  color: {{colors.text_primary}};
 }
 
 dialog-host > dialog.alert sheet {
-  border-radius: 7px 7px 6px 6px;
-  border: 1px solid rgba(16, 44, 76, 0.86);
-  padding: 22px 6px 6px 6px;
-  background-color: #d4e6f8;
+  border-radius: {{metrics.window_radius_outer}} {{metrics.window_radius_outer}} {{metrics.window_radius_bottom}} {{metrics.window_radius_bottom}};
+  border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
+  padding: 22px {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}};
+  background-color: {{colors.dialog_sheet_bg}};
   background-image: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.80) 0px,
@@ -987,9 +1060,8 @@ dialog-host > dialog.alert sheet {
     rgba(196, 226, 250, 0.90) 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.88),
-    0 14px 36px rgba(4, 18, 36, 0.44),
-    0 2px 6px rgba(0, 0, 0, 0.25);
+    inset 0 0 0 {{metrics.glass_border_inner}} rgba(255, 255, 255, 0.88),
+    {{colors.window_shadow_active}};
   outline: none;
 }
 
@@ -999,9 +1071,9 @@ window.csd.messagedialog,
 window.csd.messagedialog:not(.solid-csd),
 window.csd.dialog-window.alert,
 window.csd.dialog-window.alert:not(.solid-csd) {
-  border-radius: 7px 7px 6px 6px;
-  border: 1px solid rgba(16, 44, 76, 0.86);
-  padding: 20px 6px 6px 6px;
+  border-radius: {{metrics.window_radius_outer}} {{metrics.window_radius_outer}} {{metrics.window_radius_bottom}} {{metrics.window_radius_bottom}};
+  border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
+  padding: 20px {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
@@ -1011,9 +1083,8 @@ window.csd.dialog-window.alert:not(.solid-csd) {
     rgba(176, 214, 246, 0.22) 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.86),
-    0 14px 36px rgba(4, 18, 36, 0.44),
-    0 2px 6px rgba(0, 0, 0, 0.25);
+    inset 0 0 0 {{metrics.glass_border_inner}} rgba(255, 255, 255, 0.86),
+    {{colors.window_shadow_active}};
   outline: none;
 }
 
@@ -1034,18 +1105,18 @@ window.csd.dialog-window.alert > windowhandle,
 window.csd.dialog.message > box.dialog-vbox,
 dialog-host > dialog.alert sheet > box,
 dialog-host > dialog.alert sheet > windowhandle {
-  border-radius: 2px;
-  border: 1px solid rgba(34, 70, 108, 0.80);
+  border-radius: {{metrics.window_radius_inner}};
+  border: 1px solid {{colors.dialog_inner_border}};
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.56);
-  background-color: #ffffff;
+  background-color: {{colors.view_bg}};
   background-image: none;
 }
 
 window.messagedialog .message-area,
 window.dialog-window.alert .message-area,
 dialog.alert .message-area {
-  background-color: #ffffff;
-  color: #141b24;
+  background-color: {{colors.view_bg}};
+  color: {{colors.text_primary}};
   padding: 18px 20px 16px 20px;
   border-spacing: 8px;
 }
@@ -1053,16 +1124,16 @@ dialog.alert .message-area {
 window.messagedialog .message-area .heading-bin label,
 window.dialog-window.alert .message-area .heading-bin label,
 dialog.alert .message-area .heading-bin label {
-  color: #003399;
-  font-size: 11.2pt;
+  color: {{colors.dialog_heading_fg}};
+  font-size: {{fonts.dialog_heading_size}};
   font-weight: 400;
 }
 
 window.messagedialog .message-area .body,
 window.dialog-window.alert .message-area .body,
 dialog.alert .message-area .body {
-  color: #141b24;
-  font-size: 9.2pt;
+  color: {{colors.text_primary}};
+  font-size: {{fonts.dialog_body_size}};
 }
 
 window.messagedialog .response-area,
@@ -1070,8 +1141,8 @@ window.dialog-window.alert .response-area,
 dialog.alert .response-area,
 window.dialog.message.csd .dialog-action-area,
 window.dialog.csd .dialog-action-area {
-  background-color: #f0f0f0;
-  border-top: 1px solid #dfdfdf;
+  background-color: {{colors.dialog_footer_bg}};
+  border-top: 1px solid {{colors.dialog_footer_border}};
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
   padding: 10px 14px;
   margin: 0;
@@ -1089,18 +1160,18 @@ window.dialog.message.csd .dialog-action-area > button {
   min-height: 24px;
   min-width: 76px;
   padding: 3px 14px;
-  border-radius: 3px;
-  border: 1px solid #707070;
-  color: #101820;
-  font-size: 8.9pt;
+  border-radius: {{metrics.button_radius}};
+  border: 1px solid {{colors.btn_border}};
+  color: {{colors.text_primary}};
+  font-size: {{fonts.button_size}};
   font-weight: 400;
-  background-color: #ececec;
+  background-color: {{colors.btn_mid_a}};
   background-image: linear-gradient(
     to bottom,
-    #f2f2f2 0%,
-    #ebebeb 47%,
-    #dddddd 50%,
-    #cfcfcf 100%
+    {{colors.btn_top}} 0%,
+    {{colors.btn_mid_a}} 47%,
+    {{colors.btn_mid_b}} 50%,
+    {{colors.btn_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
@@ -1113,17 +1184,36 @@ dialog-host > dialog.alert .response-area > button.text-button:hover,
 dialog.alert .response-area > button:hover,
 window.dialog.message.csd .dialog-action-area > button.text-button:hover,
 window.dialog.message.csd .dialog-action-area > button:hover {
-  border-color: #3c7fb1;
+  border-color: {{colors.btn_hover_border}};
   background-image: linear-gradient(
     to bottom,
-    #eaf6fd 0%,
-    #d9f0fc 47%,
-    #bee6fd 50%,
-    #a7d9f5 100%
+    {{colors.btn_hover_top}} 0%,
+    {{colors.btn_hover_mid_a}} 47%,
+    {{colors.btn_hover_mid_b}} 50%,
+    {{colors.btn_hover_bot}} 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 0 4px rgba(84, 184, 255, 0.45);
+    0 0 4px {{colors.btn_hover_glow}};
+}
+
+window.csd.messagedialog .response-area > button.text-button:active,
+window.csd.messagedialog .response-area > button:active,
+window.csd.dialog-window.alert .response-area > button.text-button:active,
+window.csd.dialog-window.alert .response-area > button:active,
+dialog-host > dialog.alert .response-area > button.text-button:active,
+dialog.alert .response-area > button:active,
+window.dialog.message.csd .dialog-action-area > button.text-button:active,
+window.dialog.message.csd .dialog-action-area > button:active {
+  border-color: {{colors.btn_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_active_top}} 0%,
+    {{colors.btn_active_mid_a}} 47%,
+    {{colors.btn_active_mid_b}} 50%,
+    {{colors.btn_active_bot}} 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.28);
 }
 
 window.csd.messagedialog .response-area > button.suggested-action,
@@ -1132,17 +1222,17 @@ dialog-host > dialog.alert .response-area > button.suggested,
 dialog-host > dialog.alert .response-area > button.suggested-action,
 dialog.alert .response-area > button.suggested,
 dialog.alert .response-area > button.suggested-action {
-  color: #101820;
-  border-color: #3c7fb1;
+  color: {{colors.text_primary}};
+  border-color: {{colors.btn_hover_border}};
   background-image: linear-gradient(
     to bottom,
-    #f2f2f2 0%,
-    #ebebeb 47%,
-    #dddddd 50%,
-    #cfcfcf 100%
+    {{colors.btn_top}} 0%,
+    {{colors.btn_mid_a}} 47%,
+    {{colors.btn_mid_b}} 50%,
+    {{colors.btn_bot}} 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(102, 194, 255, 0.72),
+    inset 0 0 0 1px {{colors.btn_default_glow}},
     inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
@@ -1152,15 +1242,15 @@ dialog-host > dialog.alert .response-area > button.destructive,
 dialog-host > dialog.alert .response-area > button.destructive-action,
 dialog.alert .response-area > button.destructive,
 dialog.alert .response-area > button.destructive-action {
-  color: #ffffff;
-  border-color: #8f1d16;
-  background-color: #c8281e;
+  color: {{colors.accent_fg}};
+  border-color: {{colors.destructive_border}};
+  background-color: {{colors.destructive_mid_b}};
   background-image: linear-gradient(
     to bottom,
-    #f6948c 0%,
-    #df4337 48%,
-    #bf2016 50%,
-    #dc382c 100%
+    {{colors.destructive_top}} 0%,
+    {{colors.destructive_mid_a}} 48%,
+    {{colors.destructive_mid_b}} 50%,
+    {{colors.destructive_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
 }
@@ -1171,35 +1261,122 @@ dialog-host > dialog.alert .response-area > button.destructive:hover,
 dialog-host > dialog.alert .response-area > button.destructive-action:hover,
 dialog.alert .response-area > button.destructive:hover,
 dialog.alert .response-area > button.destructive-action:hover {
-  border-color: #74120c;
+  border-color: {{colors.destructive_hover_border}};
   background-image: linear-gradient(
     to bottom,
-    #ffb0a8 0%,
-    #f2564a 48%,
-    #d82418 50%,
-    #f05246 100%
+    {{colors.destructive_hover_top}} 0%,
+    {{colors.destructive_hover_mid_a}} 48%,
+    {{colors.destructive_hover_mid_b}} 50%,
+    {{colors.destructive_hover_bot}} 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.74),
-    0 0 8px rgba(255, 92, 76, 0.62);
+    0 0 8px {{colors.destructive_glow}};
 }
 
 /* =========================================================================
-   7. TEXT ENTRIES, GLOSSY GREEN ANIMATED PROGRESS BAR, MENUS & SCROLLBARS
+   7. TEXT ENTRIES, NOTEBOOK TABS, PROGRESS BAR, MENUS, SCALES, SCROLLBARS,
+      CHECKBOXES & RADIO BUTTONS (CALIBRATED TO aero.msstyles)
    ========================================================================= */
-entry {
-  border-radius: 2px;
-  border: 1px solid #96acc2;
-  background-color: #ffffff;
-  color: #141b24;
+entry,
+spinbutton:not(.vertical) {
+  border-radius: {{metrics.entry_radius}};
+  border: 1px solid {{colors.entry_border}};
+  background-color: {{colors.entry_bg}};
+  color: {{colors.text_primary}};
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
 }
 
-entry:focus-within {
-  border-color: #3c7fb1;
+entry:hover,
+spinbutton:not(.vertical):hover {
+  border-color: {{colors.entry_hover_border}};
+}
+
+entry:focus-within,
+spinbutton:not(.vertical):focus-within {
+  border-color: {{colors.entry_focus_border}};
   box-shadow:
     inset 0 1px 2px rgba(0, 0, 0, 0.05),
-    0 0 5px rgba(84, 184, 255, 0.52);
+    0 0 5px {{colors.entry_focus_glow}};
+}
+
+/* Authentic Windows 7 Notebook & Libadwaita Tabs */
+notebook > header {
+  background-color: {{colors.window_bg}};
+  border-bottom: 1px solid {{colors.tab_pane_border}};
+}
+
+notebook > header > tabs > tab {
+  min-height: 24px;
+  padding: 3px 11px;
+  margin: 2px 1px 0 0;
+  border-radius: {{metrics.tab_radius}} {{metrics.tab_radius}} 0 0;
+  border: 1px solid {{colors.tab_border}};
+  border-bottom: none;
+  color: {{colors.text_primary}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_top}} 0%,
+    {{colors.btn_mid_a}} 47%,
+    {{colors.btn_mid_b}} 50%,
+    {{colors.btn_bot}} 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  transition: all 100ms ease;
+}
+
+notebook > header > tabs > tab:hover {
+  border-color: {{colors.tab_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_hover_top}} 0%,
+    {{colors.btn_hover_mid_a}} 47%,
+    {{colors.btn_hover_mid_b}} 50%,
+    {{colors.btn_hover_bot}} 100%
+  );
+}
+
+notebook > header > tabs > tab:checked {
+  margin-top: 0;
+  margin-bottom: -1px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  border-color: {{colors.tab_pane_border}};
+  background-color: {{colors.tab_active_bg}};
+  background-image: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1.0);
+}
+
+notebook > stack {
+  background-color: {{colors.tab_pane_bg}};
+  border: 1px solid {{colors.tab_pane_border}};
+  border-top: none;
+}
+
+tabbar .box {
+  background-image: linear-gradient(to bottom, {{colors.commandbar_top}} 0%, {{colors.commandbar_bot}} 100%);
+  border-bottom: 1px solid {{colors.commandbar_border}};
+}
+
+tabbar tab {
+  border-radius: {{metrics.tab_radius}} {{metrics.tab_radius}} 0 0;
+  border: 1px solid transparent;
+  color: {{colors.text_secondary}};
+}
+
+tabbar tab:hover {
+  border-color: {{colors.selection_hover_border}};
+  background-image: linear-gradient(to bottom, {{colors.selection_hover_top}} 0%, {{colors.selection_hover_bot}} 100%);
+  color: {{colors.text_primary}};
+}
+
+tabbar tab:selected {
+  border-color: {{colors.selection_border}};
+  border-bottom-color: {{colors.view_bg}};
+  background-color: {{colors.view_bg}};
+  background-image: none;
+  color: {{colors.text_primary}};
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 @keyframes aero7-progress-sheen {
@@ -1208,15 +1385,15 @@ entry:focus-within {
 }
 
 progressbar > trough {
-  min-height: 15px;
-  border-radius: 2px;
-  border: 1px solid #a6b4c2;
-  background-image: linear-gradient(to bottom, #e0e5ea 0%, #f4f7fa 100%);
+  min-height: {{metrics.progress_trough_height}};
+  border-radius: {{metrics.entry_radius}};
+  border: 1px solid {{colors.progress_border}};
+  background-image: linear-gradient(to bottom, {{colors.progress_trough_top}} 0%, {{colors.progress_trough_bot}} 100%);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 
 progressbar > trough > progress {
-  min-height: 13px;
+  min-height: {{metrics.progress_bar_height}};
   border-radius: 1px;
   background-image:
     linear-gradient(
@@ -1227,10 +1404,10 @@ progressbar > trough > progress {
     ),
     linear-gradient(
       to bottom,
-      #baf7c4 0%,
-      #4ae462 46%,
-      #06b025 50%,
-      #26ce44 100%
+      {{colors.progress_top}} 0%,
+      {{colors.progress_mid_a}} 46%,
+      {{colors.progress_mid_b}} 50%,
+      {{colors.progress_bot}} 100%
     );
   background-size: 120px 100%, 100% 100%;
   background-repeat: no-repeat, no-repeat;
@@ -1244,111 +1421,318 @@ window:backdrop progressbar > trough > progress {
   animation: none;
   background-image: linear-gradient(
     to bottom,
-    #baf7c4 0%,
-    #4ae462 46%,
-    #06b025 50%,
-    #26ce44 100%
+    {{colors.progress_top}} 0%,
+    {{colors.progress_mid_a}} 46%,
+    {{colors.progress_mid_b}} 50%,
+    {{colors.progress_bot}} 100%
   );
   background-size: 100% 100%;
 }
 
 popover > contents {
-  border-radius: 3px;
-  border: 1px solid #96a4b4;
-  background-color: #f7f9fc;
-  color: #141b24;
+  border-radius: {{metrics.popover_radius}};
+  border: 1px solid {{colors.menu_border}};
+  background-color: {{colors.menu_bg}};
+  color: {{colors.text_primary}};
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.94),
-    2px 5px 16px rgba(8, 22, 40, 0.28);
+    {{colors.popover_shadow}};
 }
 
 popover modelbutton {
-  border-radius: 2px;
+  border-radius: {{metrics.menu_radius}};
   border: 1px solid transparent;
 }
 
 popover modelbutton:hover {
-  border-color: #7da2ce;
-  background-image: linear-gradient(to bottom, #edf6fe 0%, #cbe4fb 100%);
+  border-color: {{colors.selection_border}};
+  background-image: linear-gradient(to bottom, {{colors.selection_top}} 0%, {{colors.selection_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
+popover separator {
+  background-color: {{colors.sidebar_border}};
+  margin: 3px 6px;
+}
+
 switch {
-  border-radius: 3px;
-  border: 1px solid #8ca0b5;
+  border-radius: {{metrics.button_radius}};
+  border: 1px solid {{colors.btn_border}};
   background-color: #dfe7f0;
 }
 
 switch:checked {
-  border-color: #1b5e9e;
-  background-image: linear-gradient(to bottom, #5cb8f6, #1872c8);
+  border-color: {{colors.accent_border}};
+  background-image: linear-gradient(to bottom, {{colors.accent_top}}, {{colors.accent_mid_b}});
 }
 
 switch > slider {
-  border-radius: 2px;
-  background-image: linear-gradient(to bottom, #ffffff, #dce4ee);
+  border-radius: {{metrics.entry_radius}};
+  background-image: linear-gradient(to bottom, {{colors.view_bg}}, #dce4ee);
   border: 1px solid #7d90a4;
 }
 
-scrollbar slider {
+/* Win7 Aero Trackbar / Scale (calibrated to aero.msstyles IMAGE_912) */
+scale > trough {
+  min-height: 4px;
+  min-width: 4px;
+  border-radius: 2px;
+  border: 1px solid #b8c2cc;
+  background-color: #e7eaee;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.10);
+}
+
+scale > trough > highlight {
+  border-radius: 2px;
+  background-image: linear-gradient(to bottom, {{colors.accent_top}}, {{colors.accent_mid_b}});
+}
+
+scale > trough > slider {
+  min-width: 11px;
+  min-height: 18px;
+  border-radius: {{metrics.entry_radius}};
+  border: 1px solid {{colors.btn_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_top}} 0%,
+    {{colors.btn_mid_a}} 48%,
+    {{colors.btn_mid_b}} 50%,
+    {{colors.btn_bot}} 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+scale > trough > slider:hover {
+  border-color: {{colors.btn_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_hover_top}} 0%,
+    {{colors.btn_hover_mid_a}} 48%,
+    {{colors.btn_hover_mid_b}} 50%,
+    {{colors.btn_hover_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 4px {{colors.btn_hover_glow}};
+}
+
+scale > trough > slider:active {
+  border-color: {{colors.btn_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_active_top}} 0%,
+    {{colors.btn_active_mid_a}} 48%,
+    {{colors.btn_active_mid_b}} 50%,
+    {{colors.btn_active_bot}} 100%
+  );
+}
+
+/* Authentic Windows 7 Directional Scrollbars (calibrated to aero.msstyles IMAGE_733 & IMAGE_727) */
+scrollbar:not(.overlay-indicator) > range > trough,
+scrollbar.hovering > range > trough {
+  background-image: linear-gradient(
+    to right,
+    {{colors.scrollbar_trough_start}} 0%,
+    {{colors.scrollbar_trough_mid}} 50%,
+    {{colors.scrollbar_trough_end}} 100%
+  );
+  border-left: 1px solid {{colors.scrollbar_trough_border}};
+}
+
+scrollbar.horizontal:not(.overlay-indicator) > range > trough,
+scrollbar.horizontal.hovering > range > trough {
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.scrollbar_trough_start}} 0%,
+    {{colors.scrollbar_trough_mid}} 50%,
+    {{colors.scrollbar_trough_end}} 100%
+  );
+  border-left: none;
+  border-top: 1px solid {{colors.scrollbar_trough_border}};
+}
+
+scrollbar slider,
+scrollbar.vertical slider {
   min-width: 8px;
-  min-height: 8px;
-  margin: 0;
+  min-height: 28px;
+  margin: 1px;
   padding: 0;
-  border-radius: 3px;
-  border: none;
-  box-shadow: inset 0 0 0 1px #9eb0c4;
-  background-image: linear-gradient(to right, #f8fafd, #e0e8f2 50%, #d4dfec 51%, #eaf0f7);
+  border-radius: {{metrics.scrollbar_radius}};
+  border: 1px solid {{colors.scrollbar_thumb_border}};
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.88);
+  background-image: linear-gradient(
+    to right,
+    {{colors.scrollbar_thumb_a}} 0%,
+    {{colors.scrollbar_thumb_b}} 48%,
+    {{colors.scrollbar_thumb_c}} 50%,
+    {{colors.scrollbar_thumb_d}} 100%
+  );
+  transition: all 100ms ease;
 }
 
-scrollbar slider:hover {
-  box-shadow: inset 0 0 0 1px #3c7fb1;
-  background-image: linear-gradient(to right, #eef8ff, #c9e8fd 50%, #aed8f8 51%, #d6effe);
+scrollbar:not(.overlay-indicator) slider,
+scrollbar.hovering slider {
+  min-width: {{metrics.scrollbar_slider_min}};
 }
 
-/* Authentic Windows 7 Checkboxes & Radio Buttons */
+scrollbar.horizontal slider {
+  min-width: 28px;
+  min-height: 8px;
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.scrollbar_thumb_a}} 0%,
+    {{colors.scrollbar_thumb_b}} 48%,
+    {{colors.scrollbar_thumb_c}} 50%,
+    {{colors.scrollbar_thumb_d}} 100%
+  );
+}
+
+scrollbar.horizontal:not(.overlay-indicator) slider,
+scrollbar.horizontal.hovering slider {
+  min-height: {{metrics.scrollbar_slider_min}};
+}
+
+scrollbar slider:hover,
+scrollbar.vertical slider:hover {
+  border-color: {{colors.scrollbar_thumb_hover_border}};
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.94);
+  background-image: linear-gradient(
+    to right,
+    {{colors.scrollbar_thumb_hover_a}} 0%,
+    {{colors.scrollbar_thumb_hover_b}} 48%,
+    {{colors.scrollbar_thumb_hover_c}} 50%,
+    {{colors.scrollbar_thumb_hover_d}} 100%
+  );
+}
+
+scrollbar.horizontal slider:hover {
+  border-color: {{colors.scrollbar_thumb_hover_border}};
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.94);
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.scrollbar_thumb_hover_a}} 0%,
+    {{colors.scrollbar_thumb_hover_b}} 48%,
+    {{colors.scrollbar_thumb_hover_c}} 50%,
+    {{colors.scrollbar_thumb_hover_d}} 100%
+  );
+}
+
+scrollbar slider:active,
+scrollbar.vertical slider:active {
+  border-color: {{colors.scrollbar_thumb_active_border}};
+  box-shadow: inset 0 0 0 1px rgba(233, 247, 253, 0.90);
+  background-image: linear-gradient(
+    to right,
+    {{colors.scrollbar_thumb_active_a}} 0%,
+    {{colors.scrollbar_thumb_active_b}} 48%,
+    {{colors.scrollbar_thumb_active_c}} 50%,
+    {{colors.scrollbar_thumb_active_d}} 100%
+  );
+}
+
+scrollbar.horizontal slider:active {
+  border-color: {{colors.scrollbar_thumb_active_border}};
+  box-shadow: inset 0 0 0 1px rgba(233, 247, 253, 0.90);
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.scrollbar_thumb_active_a}} 0%,
+    {{colors.scrollbar_thumb_active_b}} 48%,
+    {{colors.scrollbar_thumb_active_c}} 50%,
+    {{colors.scrollbar_thumb_active_d}} 100%
+  );
+}
+
+/* Authentic Windows 7 Checkboxes & Radio Buttons (calibrated to aero.msstyles IMAGE_508 & IMAGE_517) */
 checkbutton > check {
-  min-width: 14px;
-  min-height: 14px;
+  min-width: {{metrics.checkbox_size}};
+  min-height: {{metrics.checkbox_size}};
   border-radius: 1px;
-  border: 1px solid #8e8f8f;
-  background-color: #ffffff;
+  border: 1px solid {{colors.check_border}};
+  background-color: {{colors.view_bg}};
   background-image: linear-gradient(to bottom, #e6e9ed 0%, #f4f6f9 25%, #ffffff 100%);
   box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.08);
   color: transparent;
   -gtk-icon-source: none;
+  transition: all 100ms ease;
 }
 
 checkbutton:hover > check {
-  border-color: #3c7fb1;
-  background-image: linear-gradient(to bottom, #def1fd 0%, #f2faff 50%, #ffffff 100%);
+  border-color: {{colors.check_hover_border}};
+  background-image: linear-gradient(to bottom, {{colors.check_hover_inner}} 0%, #f2faff 55%, #ffffff 100%);
   box-shadow: inset 0 0 0 1px rgba(154, 214, 252, 0.72);
 }
 
+checkbutton:active > check {
+  border-color: {{colors.check_active_border}};
+  background-image: linear-gradient(to bottom, {{colors.check_active_inner}} 0%, #e5f5fe 65%, #ffffff 100%);
+  box-shadow: inset 0 0 0 1px rgba(94, 182, 247, 0.78);
+}
+
 checkbutton > check:checked {
-  border-color: #3c7fb1;
+  border-color: {{colors.check_hover_border}};
   background-image: linear-gradient(to bottom, #e8f4fe 0%, #ffffff 100%);
-  color: #104278;
+  color: {{colors.check_mark_fg}};
   -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
   -gtk-icon-size: 12px;
 }
 
+checkbutton:hover > check:checked {
+  border-color: {{colors.btn_hover_border}};
+  color: {{colors.check_mark_hover_fg}};
+}
+
+checkbutton > check:indeterminate {
+  border-color: {{colors.check_hover_border}};
+  background-image: linear-gradient(to bottom, #35b4e8 0%, #106fa4 100%);
+  box-shadow: inset 0 0 0 2px #ffffff;
+  color: transparent;
+  -gtk-icon-source: none;
+}
+
+checkbutton > check:disabled {
+  border-color: {{colors.check_disabled_border}};
+  background-color: #f9f9f9;
+  background-image: none;
+  color: #b4b4b4;
+  box-shadow: none;
+}
+
 checkbutton > radio {
-  min-width: 14px;
-  min-height: 14px;
+  min-width: {{metrics.checkbox_size}};
+  min-height: {{metrics.checkbox_size}};
   border-radius: 999px;
-  border: 1px solid #8e8f8f;
-  background-color: #ffffff;
+  border: 1px solid {{colors.check_border}};
+  background-color: {{colors.view_bg}};
   background-image: linear-gradient(to bottom, #e6e9ed 0%, #ffffff 100%);
   color: transparent;
+  transition: all 100ms ease;
 }
 
 checkbutton:hover > radio {
-  border-color: #3c7fb1;
-  background-image: linear-gradient(to bottom, #def1fd 0%, #ffffff 100%);
+  border-color: {{colors.check_hover_border}};
+  background-image: linear-gradient(to bottom, {{colors.check_hover_inner}} 0%, #ffffff 100%);
+}
+
+checkbutton:active > radio {
+  border-color: {{colors.check_active_border}};
+  background-image: linear-gradient(to bottom, {{colors.check_active_inner}} 0%, #eef8ff 100%);
 }
 
 checkbutton > radio:checked {
-  border-color: #3c7fb1;
-  background-image: radial-gradient(circle, #1864b4 0%, #2484d8 36%, #ffffff 44%, #f4f8fc 100%);
+  border-color: {{colors.btn_hover_border}};
+  background-image: radial-gradient(
+    circle at 38% 36%,
+    {{colors.radio_dot_highlight}} 0%,
+    {{colors.radio_dot_mid}} 28%,
+    {{colors.radio_dot_deep}} 45%,
+    {{colors.radio_dot_rim}} 51%,
+    #ffffff 55%,
+    #f4f8fc 100%
+  );
+}
+
+checkbutton > radio:disabled {
+  border-color: {{colors.check_disabled_border}};
+  background-color: #f9f9f9;
+  background-image: none;
 }

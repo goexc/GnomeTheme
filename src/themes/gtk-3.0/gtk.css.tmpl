@@ -1,27 +1,41 @@
-/* Aero7 Glass - Authentic Windows 7 Aero Theme for GTK3 */
+/* {{meta.display_name}} v{{meta.version}} - Authentic Windows 7 Aero Theme for GTK3 */
+/* Calibrated against Windows 7 Ultimate SP1 aero.msstyles slices; translucent glass frame + 100% opaque client body. */
 @import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained.css");
 
-@define-color theme_bg_color #f4f7fb;
-@define-color theme_fg_color #141b24;
-@define-color theme_base_color #ffffff;
-@define-color theme_text_color #141b24;
-@define-color theme_selected_bg_color #2185d8;
-@define-color theme_selected_fg_color #ffffff;
+@define-color theme_bg_color {{colors.window_bg}};
+@define-color theme_fg_color {{colors.text_primary}};
+@define-color theme_base_color {{colors.view_bg}};
+@define-color theme_text_color {{colors.text_primary}};
+@define-color theme_selected_bg_color {{colors.accent_bg}};
+@define-color theme_selected_fg_color {{colors.accent_fg}};
+@define-color insensitive_bg_color {{colors.btn_disabled_bg}};
+@define-color insensitive_fg_color {{colors.btn_disabled_fg}};
+@define-color borders {{colors.menu_border}};
 
+/* =========================================================================
+   1. WINDOW DECORATION & SOLID OPAQUE CLIENT INTERIOR (47px GLASS CUTOUT)
+   ========================================================================= */
 decoration {
-  border-radius: 7px 7px 5px 5px;
-  border: 1px solid rgba(26, 58, 92, 0.78);
+  border-radius: {{metrics.window_radius_outer}} {{metrics.window_radius_outer}} {{metrics.window_radius_bottom}} {{metrics.window_radius_bottom}};
+  border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.76),
-    0 12px 30px rgba(6, 20, 38, 0.34),
-    0 2px 6px rgba(0, 0, 0, 0.20);
+    inset 0 0 0 {{metrics.glass_border_inner}} {{colors.window_frame_inner_bevel}},
+    {{colors.window_shadow_active}};
 }
 
 decoration:backdrop {
-  border-color: rgba(102, 126, 150, 0.68);
+  border-color: {{colors.window_frame_border_inactive}};
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.62),
-    0 6px 16px rgba(0, 0, 0, 0.16);
+    inset 0 0 0 {{metrics.glass_border_inner}} {{colors.window_frame_inner_bevel_inactive}},
+    {{colors.window_shadow_inactive}};
+}
+
+window.csd.maximized decoration,
+window.csd.tiled decoration,
+window.csd.fullscreen decoration {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
 }
 
 window.csd,
@@ -29,76 +43,132 @@ window.background.csd {
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(190, 224, 252, 0.12) 0px,
-    rgba(190, 224, 252, 0.12) 47px,
-    #f4f7fb 47px,
-    #f4f7fb 100%
+    rgba(190, 224, 252, 0.14) 0px,
+    rgba(190, 224, 252, 0.12) {{metrics.headerbar_cutout_height}},
+    {{colors.window_bg}} {{metrics.headerbar_cutout_height}},
+    {{colors.window_bg}} 100%
   );
+  color: {{colors.text_primary}};
 }
 
+/* =========================================================================
+   2. CRYSTAL AERO GLASS HEADERBAR (46px INNER + 1px BORDER = 47px CUTOUT)
+   ========================================================================= */
 headerbar,
 .titlebar:not(headerbar) {
-  min-height: 46px;
+  min-height: {{metrics.headerbar_min_height}};
   padding: 0 6px 0 8px;
-  border-radius: 6px 6px 0 0;
-  border-bottom: 1px solid rgba(94, 130, 168, 0.45);
-  color: #081422;
+  border-radius: {{metrics.headerbar_radius_top}} {{metrics.headerbar_radius_top}} 0 0;
+  border-bottom: 1px solid {{colors.headerbar_border}};
+  color: {{colors.headerbar_fg}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.46) 0%,
-    rgba(232, 245, 255, 0.20) 47%,
-    rgba(130, 184, 232, 0.14) 50%,
-    rgba(196, 228, 252, 0.24) 100%
+    {{colors.headerbar_glass_top}} 0%,
+    {{colors.headerbar_glass_mid_a}} 47%,
+    {{colors.headerbar_glass_mid_b}} 50%,
+    {{colors.headerbar_glass_bot}} 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+}
+
+window.csd.maximized headerbar,
+window.csd.tiled headerbar,
+window.csd.fullscreen headerbar {
+  border-radius: 0;
 }
 
 headerbar:backdrop,
 .titlebar:not(headerbar):backdrop {
-  color: #4f5e6e;
+  color: {{colors.headerbar_fg_backdrop}};
+  border-bottom-color: {{colors.headerbar_border_backdrop}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(246, 250, 255, 0.36) 0%,
-    rgba(222, 234, 246, 0.30) 100%
+    {{colors.headerbar_glass_backdrop_top}} 0%,
+    {{colors.headerbar_glass_backdrop_bot}} 100%
   );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+headerbar .title {
+  font-weight: 500;
+  font-size: {{fonts.title_size}};
+  color: {{colors.headerbar_fg}};
+  text-shadow: {{colors.headerbar_title_glow}};
+}
+
+headerbar:backdrop .title {
+  color: {{colors.headerbar_fg_backdrop}};
+  text-shadow: {{colors.headerbar_title_glow_backdrop}};
 }
 
 headerbar button:not(.titlebutton) {
-  background: transparent;
+  background-color: transparent;
+  background-image: none;
   border: 1px solid transparent;
   box-shadow: none;
-  border-radius: 3px;
+  border-radius: {{metrics.button_radius}};
+  color: {{colors.headerbar_fg}};
+  transition: all 120ms ease;
 }
 
 headerbar button:not(.titlebutton):hover {
   border-color: rgba(56, 108, 158, 0.62);
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.78), rgba(182, 222, 252, 0.56));
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(222, 240, 255, 0.60) 48%,
+    rgba(182, 222, 252, 0.56) 50%,
+    rgba(216, 238, 255, 0.68) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 0 6px rgba(108, 196, 255, 0.45);
 }
 
-/* Flush-fused zero-gap Win7 crystal caption pill */
+headerbar button:not(.titlebutton):active,
+headerbar button:not(.titlebutton):checked {
+  border-color: rgba(36, 90, 144, 0.72);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(204, 232, 255, 0.76) 0%,
+    rgba(148, 204, 248, 0.68) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(10, 42, 76, 0.24);
+}
+
+/* =========================================================================
+   3. FLUSH-FUSED ZERO-GAP WIN7 CRYSTAL CAPTION CAPSULE (MIN / MAX / CLOSE)
+   ========================================================================= */
 headerbar button.titlebutton {
-  min-width: 28px;
-  min-height: 21px;
+  min-width: {{metrics.caption_btn_width}};
+  min-height: {{metrics.caption_btn_height}};
   padding: 0;
   margin: 0;
   border-radius: 0;
-  border: 1px solid rgba(28, 56, 86, 0.62);
+  border: 1px solid {{colors.caption_border}};
   border-top: none;
-  color: #ffffff;
+  color: {{colors.text_on_glass}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.52) 0%,
-    rgba(210, 232, 250, 0.30) 47%,
-    rgba(88, 140, 192, 0.34) 50%,
-    rgba(136, 188, 234, 0.44) 100%
+    {{colors.caption_bg_top}} 0%,
+    {{colors.caption_bg_mid_a}} 46%,
+    {{colors.caption_bg_mid_b}} 50%,
+    {{colors.caption_bg_bot}} 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+  -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
+  transition: all 140ms ease-out;
 }
 
 headerbar button.titlebutton.minimize {
-  border-radius: 0 0 0 4px;
+  border-radius: 0 0 0 {{metrics.caption_radius_bottom}};
   border-right-width: 0;
 }
 
@@ -107,60 +177,596 @@ headerbar button.titlebutton.maximize {
   border-right-width: 0;
 }
 
-headerbar button.titlebutton:hover {
-  border-color: #1c5b96;
-  background-image: linear-gradient(to bottom, #dff6ff 0%, #7ad4ff 47%, #1888dc 50%, #48c6ff 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 10px rgba(78, 204, 255, 0.90);
-}
-
 headerbar button.titlebutton.close {
-  min-width: 46px;
-  border-radius: 0 0 4px 0;
-  border-color: rgba(108, 26, 20, 0.76);
+  min-width: {{metrics.caption_close_width}};
+  border-radius: 0 0 {{metrics.caption_radius_bottom}} 0;
+  border-color: {{colors.close_border}};
   background-image: linear-gradient(
     to bottom,
-    rgba(244, 166, 158, 0.88) 0%,
-    rgba(220, 108, 98, 0.82) 47%,
-    rgba(184, 44, 34, 0.88) 50%,
-    rgba(212, 76, 66, 0.88) 100%
+    {{colors.close_glass_top}} 0%,
+    {{colors.close_glass_mid_a}} 47%,
+    {{colors.close_glass_mid_b}} 50%,
+    {{colors.close_glass_bot}} 100%
   );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(255, 198, 190, 0.44);
 }
 
 headerbar button.titlebutton.close:first-child {
-  border-radius: 0 0 4px 4px;
+  border-radius: 0 0 {{metrics.caption_radius_bottom}} {{metrics.caption_radius_bottom}};
 }
 
-headerbar button.titlebutton.close:hover {
-  border-color: #7c120a;
-  background-image: linear-gradient(to bottom, #ffb4aa 0%, #f25446 47%, #dc1e12 50%, #f46a5a 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 12px rgba(255, 78, 60, 0.94);
+headerbar button.titlebutton:backdrop,
+headerbar button.titlebutton.close:backdrop {
+  opacity: 0.74;
+  border-color: {{colors.headerbar_border_backdrop}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.caption_backdrop_top}} 0%,
+    {{colors.caption_backdrop_bot}} 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62);
 }
 
+headerbar button.titlebutton:hover,
+headerbar button.titlebutton:backdrop:hover {
+  opacity: 1;
+  border-color: {{colors.caption_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.caption_hover_top}} 0%,
+    {{colors.caption_hover_mid_a}} 47%,
+    {{colors.caption_hover_mid_b}} 50%,
+    {{colors.caption_hover_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 0 10px {{colors.caption_glow}};
+}
+
+headerbar button.titlebutton:active,
+headerbar button.titlebutton:backdrop:active {
+  opacity: 1;
+  border-color: {{colors.btn_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.caption_active_top}} 0%,
+    {{colors.caption_active_mid}} 52%,
+    {{colors.caption_active_bot}} 100%
+  );
+}
+
+headerbar button.titlebutton.close:hover,
+headerbar button.titlebutton.close:backdrop:hover {
+  opacity: 1;
+  border-color: {{colors.close_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.close_hover_top}} 0%,
+    {{colors.close_hover_mid_a}} 47%,
+    {{colors.close_hover_mid}} 50%,
+    {{colors.close_hover_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 {{colors.close_hover_rim_amber}},
+    0 0 12px {{colors.close_glow}};
+}
+
+headerbar button.titlebutton.close:active,
+headerbar button.titlebutton.close:backdrop:active {
+  opacity: 1;
+  border-color: {{colors.close_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.close_active_top}} 0%,
+    {{colors.close_active_mid_a}} 47%,
+    {{colors.close_active_mid_b}} 50%,
+    {{colors.close_active_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(48, 8, 4, 0.45),
+    inset 0 -1px 0 {{colors.close_active_rim_amber}};
+}
+
+/* =========================================================================
+   4. WIN7 AERO PUSHBUTTONS, ENTRIES, COMBOBOXES & DIALOGS (IMAGE_516)
+   ========================================================================= */
+button:not(.flat):not(.titlebutton):not(.circular):not(.radio):not(.check) {
+  border-radius: {{metrics.button_radius}};
+  border: 1px solid {{colors.btn_border}};
+  color: {{colors.text_primary}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_top}} 0%,
+    {{colors.btn_mid_a}} 47%,
+    {{colors.btn_mid_b}} 50%,
+    {{colors.btn_bot}} 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  transition: all 120ms ease;
+}
+
+button:not(.flat):not(.titlebutton):not(.circular):hover {
+  border-color: {{colors.btn_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_hover_top}} 0%,
+    {{colors.btn_hover_mid_a}} 47%,
+    {{colors.btn_hover_mid_b}} 50%,
+    {{colors.btn_hover_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 5px {{colors.btn_hover_glow}};
+}
+
+button:not(.flat):not(.titlebutton):not(.circular):active,
+button:not(.flat):not(.titlebutton):not(.circular):checked {
+  border-color: {{colors.btn_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_active_top}} 0%,
+    {{colors.btn_active_mid_a}} 47%,
+    {{colors.btn_active_mid_b}} 50%,
+    {{colors.btn_active_bot}} 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.28);
+}
+
+button:not(.flat):not(.titlebutton):not(.circular):disabled {
+  border-color: {{colors.btn_disabled_border}};
+  background-color: {{colors.btn_disabled_bg}};
+  background-image: none;
+  color: {{colors.btn_disabled_fg}};
+  box-shadow: none;
+}
+
+button.default:not(.flat):not(.titlebutton):not(.destructive-action) {
+  border-color: {{colors.btn_hover_border}};
+  box-shadow:
+    inset 0 0 0 1px {{colors.btn_default_glow}},
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+button.suggested-action {
+  color: {{colors.accent_fg}};
+  border-color: {{colors.accent_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.accent_top}} 0%,
+    {{colors.accent_mid}} 48%,
+    {{colors.accent_mid_b}} 50%,
+    {{colors.accent_bot}} 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+}
+
+button.suggested-action:hover {
+  border-color: {{colors.accent_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.accent_hover_top}} 0%,
+    {{colors.accent_hover_mid_a}} 48%,
+    {{colors.accent_hover_mid_b}} 50%,
+    {{colors.accent_hover_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 0 8px {{colors.accent_hover_glow}};
+}
+
+button.destructive-action {
+  color: {{colors.accent_fg}};
+  border-color: {{colors.destructive_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.destructive_top}} 0%,
+    {{colors.destructive_mid_a}} 48%,
+    {{colors.destructive_mid_b}} 50%,
+    {{colors.destructive_bot}} 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+}
+
+button.destructive-action:hover {
+  border-color: {{colors.destructive_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.destructive_hover_top}} 0%,
+    {{colors.destructive_hover_mid_a}} 48%,
+    {{colors.destructive_hover_mid_b}} 50%,
+    {{colors.destructive_hover_bot}} 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    0 0 8px {{colors.destructive_glow}};
+}
+
+button.destructive-action:active {
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.destructive_active_top}} 0%,
+    {{colors.destructive_active_mid}} 52%,
+    {{colors.destructive_active_bot}} 100%
+  );
+}
+
+entry,
+spinbutton:not(.vertical) {
+  border-radius: {{metrics.entry_radius}};
+  border: 1px solid {{colors.entry_border}};
+  background-color: {{colors.entry_bg}};
+  color: {{colors.text_primary}};
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
+}
+
+entry:hover,
+spinbutton:not(.vertical):hover {
+  border-color: {{colors.entry_hover_border}};
+}
+
+entry:focus,
+spinbutton:not(.vertical):focus {
+  border-color: {{colors.entry_focus_border}};
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.05),
+    0 0 5px {{colors.entry_focus_glow}};
+}
+
+/* Message Dialogs (Classic White Body + #003399 Heading + #F0F0F0 Action Footer) */
+messagedialog .dialog-vbox {
+  background-color: {{colors.view_bg}};
+}
+
+messagedialog .dialog-action-area {
+  background-color: {{colors.dialog_footer_bg}};
+  border-top: 1px solid {{colors.dialog_footer_border}};
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  padding: 10px 14px;
+}
+
+/* =========================================================================
+   5. NOTEBOOK TABS, CHECKBOXES, RADIOS, SWITCHES, SCALES & LIST SELECTIONS
+   ========================================================================= */
+notebook > header {
+  background-color: {{colors.window_bg}};
+  border-bottom: 1px solid {{colors.tab_pane_border}};
+}
+
+notebook > header > tabs > tab {
+  min-height: 22px;
+  padding: 3px 10px;
+  margin: 2px 1px 0 0;
+  border-radius: {{metrics.tab_radius}} {{metrics.tab_radius}} 0 0;
+  border: 1px solid {{colors.tab_border}};
+  border-bottom: none;
+  color: {{colors.text_primary}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_top}} 0%,
+    {{colors.btn_mid_a}} 47%,
+    {{colors.btn_mid_b}} 50%,
+    {{colors.btn_bot}} 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+notebook > header > tabs > tab:hover {
+  border-color: {{colors.tab_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_hover_top}} 0%,
+    {{colors.btn_hover_mid_a}} 47%,
+    {{colors.btn_hover_mid_b}} 50%,
+    {{colors.btn_hover_bot}} 100%
+  );
+}
+
+notebook > header > tabs > tab:checked {
+  margin-top: 0;
+  margin-bottom: -1px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  border-color: {{colors.tab_pane_border}};
+  background-color: {{colors.tab_active_bg}};
+  background-image: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1.0);
+}
+
+notebook > stack {
+  background-color: {{colors.tab_pane_bg}};
+  border: 1px solid {{colors.tab_pane_border}};
+  border-top: none;
+}
+
+/* Authentic Win7 Checkboxes & Radios (IMAGE_508 / IMAGE_517) */
+checkbutton check {
+  min-width: {{metrics.checkbox_size}};
+  min-height: {{metrics.checkbox_size}};
+  border-radius: 1px;
+  border: 1px solid {{colors.check_border}};
+  background-color: {{colors.view_bg}};
+  background-image: linear-gradient(to bottom, #e6e9ed 0%, #f4f6f9 25%, #ffffff 100%);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.08);
+  color: transparent;
+}
+
+checkbutton:hover check {
+  border-color: {{colors.check_hover_border}};
+  background-image: linear-gradient(to bottom, {{colors.check_hover_inner}} 0%, #f2faff 55%, #ffffff 100%);
+  box-shadow: inset 0 0 0 1px rgba(154, 214, 252, 0.72);
+}
+
+checkbutton:active check {
+  border-color: {{colors.check_active_border}};
+  background-image: linear-gradient(to bottom, {{colors.check_active_inner}} 0%, #e5f5fe 65%, #ffffff 100%);
+}
+
+checkbutton check:checked {
+  border-color: {{colors.check_hover_border}};
+  background-image: linear-gradient(to bottom, #e8f4fe 0%, #ffffff 100%);
+  color: {{colors.check_mark_fg}};
+  -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+}
+
+checkbutton:hover check:checked {
+  border-color: {{colors.btn_hover_border}};
+  color: {{colors.check_mark_hover_fg}};
+}
+
+checkbutton check:indeterminate {
+  border-color: {{colors.check_hover_border}};
+  background-image: linear-gradient(to bottom, #35b4e8 0%, #106fa4 100%);
+  box-shadow: inset 0 0 0 2px #ffffff;
+  color: transparent;
+}
+
+checkbutton check:disabled {
+  border-color: {{colors.check_disabled_border}};
+  background-color: #f9f9f9;
+  background-image: none;
+  color: #b4b4b4;
+}
+
+radiobutton radio {
+  min-width: {{metrics.checkbox_size}};
+  min-height: {{metrics.checkbox_size}};
+  border-radius: 999px;
+  border: 1px solid {{colors.check_border}};
+  background-color: {{colors.view_bg}};
+  background-image: linear-gradient(to bottom, #e6e9ed 0%, #ffffff 100%);
+  color: transparent;
+}
+
+radiobutton:hover radio {
+  border-color: {{colors.check_hover_border}};
+  background-image: linear-gradient(to bottom, {{colors.check_hover_inner}} 0%, #ffffff 100%);
+}
+
+radiobutton:active radio {
+  border-color: {{colors.check_active_border}};
+  background-image: linear-gradient(to bottom, {{colors.check_active_inner}} 0%, #eef8ff 100%);
+}
+
+radiobutton radio:checked {
+  border-color: {{colors.btn_hover_border}};
+  background-image: radial-gradient(
+    circle at 38% 36%,
+    {{colors.radio_dot_highlight}} 0%,
+    {{colors.radio_dot_mid}} 28%,
+    {{colors.radio_dot_deep}} 45%,
+    {{colors.radio_dot_rim}} 51%,
+    #ffffff 55%,
+    #f4f8fc 100%
+  );
+  -gtk-icon-source: none;
+}
+
+radiobutton radio:disabled {
+  border-color: {{colors.check_disabled_border}};
+  background-color: #f9f9f9;
+  background-image: none;
+}
+
+switch {
+  border-radius: {{metrics.button_radius}};
+  border: 1px solid {{colors.btn_border}};
+  background-color: #dfe7f0;
+}
+
+switch:checked {
+  border-color: {{colors.accent_border}};
+  background-image: linear-gradient(to bottom, {{colors.accent_top}}, {{colors.accent_mid_b}});
+}
+
+switch slider {
+  border-radius: {{metrics.entry_radius}};
+  background-image: linear-gradient(to bottom, #ffffff, #dce4ee);
+  border: 1px solid #7d90a4;
+}
+
+scale trough {
+  min-height: 4px;
+  min-width: 4px;
+  border-radius: 2px;
+  border: 1px solid #b8c2cc;
+  background-color: #e7eaee;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.10);
+}
+
+scale highlight {
+  border-radius: 2px;
+  background-image: linear-gradient(to bottom, {{colors.accent_top}}, {{colors.accent_mid_b}});
+}
+
+scale slider {
+  min-width: 11px;
+  min-height: 18px;
+  border-radius: 2px;
+  border: 1px solid {{colors.btn_border}};
+  background-image: linear-gradient(to bottom, {{colors.btn_top}} 0%, {{colors.btn_mid_a}} 48%, {{colors.btn_mid_b}} 50%, {{colors.btn_bot}} 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+scale slider:hover {
+  border-color: {{colors.btn_hover_border}};
+  background-image: linear-gradient(to bottom, {{colors.btn_hover_top}} 0%, {{colors.btn_hover_mid_a}} 48%, {{colors.btn_hover_mid_b}} 50%, {{colors.btn_hover_bot}} 100%);
+}
+
+/* List / TreeView Glassy Sky-Blue Selections */
+treeview.view:selected,
+list row:selected {
+  color: {{colors.selection_fg}};
+  background-image: linear-gradient(to bottom, {{colors.selection_top}} 0%, {{colors.selection_bot}} 100%);
+  box-shadow: inset 0 0 0 1px {{colors.selection_border}};
+}
+
+list row:hover:not(:selected) {
+  background-image: linear-gradient(to bottom, {{colors.selection_hover_top}} 0%, {{colors.selection_hover_bot}} 100%);
+}
+
+/* =========================================================================
+   6. MENUS, POPOVERS, GLOSSY GREEN PROGRESS BARS & WIN7 SCROLLBARS
+   ========================================================================= */
 menu,
 .menu,
-.context-menu {
-  border-radius: 2px;
-  border: 1px solid #96a4b4;
-  background-color: #f7f9fc;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.94);
+.context-menu,
+popover.background {
+  border-radius: {{metrics.menu_radius}};
+  border: 1px solid {{colors.menu_border}};
+  background-color: {{colors.menu_bg}};
+  color: {{colors.text_primary}};
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.94),
+    {{colors.popover_shadow}};
 }
 
 menu menuitem:hover,
-.menu menuitem:hover {
-  color: #141b24;
-  background-image: linear-gradient(to bottom, #edf6fe, #cbe4fb);
-  box-shadow: inset 0 0 0 1px #7da2ce;
+.menu menuitem:hover,
+popover modelbutton:hover {
+  color: {{colors.selection_fg}};
+  background-image: linear-gradient(to bottom, {{colors.selection_top}} 0%, {{colors.selection_bot}} 100%);
+  box-shadow: inset 0 0 0 1px {{colors.selection_border}};
 }
 
 progressbar trough {
-  min-height: 15px;
-  border-radius: 2px;
-  border: 1px solid #a6b4c2;
-  background-image: linear-gradient(to bottom, #e0e5ea, #f4f7fa);
+  min-height: {{metrics.progress_trough_height}};
+  border-radius: {{metrics.entry_radius}};
+  border: 1px solid {{colors.progress_border}};
+  background-image: linear-gradient(to bottom, {{colors.progress_trough_top}} 0%, {{colors.progress_trough_bot}} 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 
 progressbar progress {
-  min-height: 13px;
+  min-height: {{metrics.progress_bar_height}};
   border-radius: 1px;
-  background-image: linear-gradient(to bottom, #baf7c4 0%, #4ae462 46%, #06b025 50%, #26ce44 100%);
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.progress_top}} 0%,
+    {{colors.progress_mid_a}} 46%,
+    {{colors.progress_mid_b}} 50%,
+    {{colors.progress_bot}} 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+/* Authentic Windows 7 Directional Scrollbars (IMAGE_733 & IMAGE_727) */
+scrollbar trough {
+  background-image: linear-gradient(
+    to right,
+    {{colors.scrollbar_trough_start}} 0%,
+    {{colors.scrollbar_trough_mid}} 50%,
+    {{colors.scrollbar_trough_end}} 100%
+  );
+  border-left: 1px solid {{colors.scrollbar_trough_border}};
+}
+
+scrollbar.horizontal trough {
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.scrollbar_trough_start}} 0%,
+    {{colors.scrollbar_trough_mid}} 50%,
+    {{colors.scrollbar_trough_end}} 100%
+  );
+  border-left: none;
+  border-top: 1px solid {{colors.scrollbar_trough_border}};
+}
+
+scrollbar slider,
+scrollbar.vertical slider {
+  min-width: {{metrics.scrollbar_slider_min}};
+  min-height: 28px;
+  margin: 1px;
+  border-radius: {{metrics.scrollbar_radius}};
+  border: 1px solid {{colors.scrollbar_thumb_border}};
+  background-image: linear-gradient(
+    to right,
+    {{colors.scrollbar_thumb_a}} 0%,
+    {{colors.scrollbar_thumb_b}} 48%,
+    {{colors.scrollbar_thumb_c}} 50%,
+    {{colors.scrollbar_thumb_d}} 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.88);
+}
+
+scrollbar.horizontal slider {
+  min-width: 28px;
+  min-height: {{metrics.scrollbar_slider_min}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.scrollbar_thumb_a}} 0%,
+    {{colors.scrollbar_thumb_b}} 48%,
+    {{colors.scrollbar_thumb_c}} 50%,
+    {{colors.scrollbar_thumb_d}} 100%
+  );
+}
+
+scrollbar slider:hover,
+scrollbar.vertical slider:hover {
+  border-color: {{colors.scrollbar_thumb_hover_border}};
+  background-image: linear-gradient(
+    to right,
+    {{colors.scrollbar_thumb_hover_a}} 0%,
+    {{colors.scrollbar_thumb_hover_b}} 48%,
+    {{colors.scrollbar_thumb_hover_c}} 50%,
+    {{colors.scrollbar_thumb_hover_d}} 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.94);
+}
+
+scrollbar.horizontal slider:hover {
+  border-color: {{colors.scrollbar_thumb_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.scrollbar_thumb_hover_a}} 0%,
+    {{colors.scrollbar_thumb_hover_b}} 48%,
+    {{colors.scrollbar_thumb_hover_c}} 50%,
+    {{colors.scrollbar_thumb_hover_d}} 100%
+  );
+}
+
+scrollbar slider:active,
+scrollbar.vertical slider:active {
+  border-color: {{colors.scrollbar_thumb_active_border}};
+  background-image: linear-gradient(
+    to right,
+    {{colors.scrollbar_thumb_active_a}} 0%,
+    {{colors.scrollbar_thumb_active_b}} 48%,
+    {{colors.scrollbar_thumb_active_c}} 50%,
+    {{colors.scrollbar_thumb_active_d}} 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(233, 247, 253, 0.90);
+}
+
+scrollbar.horizontal slider:active {
+  border-color: {{colors.scrollbar_thumb_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.scrollbar_thumb_active_a}} 0%,
+    {{colors.scrollbar_thumb_active_b}} 48%,
+    {{colors.scrollbar_thumb_active_c}} 50%,
+    {{colors.scrollbar_thumb_active_d}} 100%
+  );
 }

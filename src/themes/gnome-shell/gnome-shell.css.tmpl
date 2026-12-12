@@ -1,4 +1,4 @@
-/* Aero7 Glass - Standard GNOME Shell 49 Theme (User Themes compatible) */
+/* {{meta.display_name}} v{{meta.version}} - Standard GNOME Shell 49 Theme (User Themes compatible) */
 @import url("resource:///org/gnome/shell/theme/gnome-shell-dark.css");
 
 stage {
@@ -9,35 +9,42 @@ stage {
 /* Fallback panel styling if top panel is briefly shown */
 #panel {
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(34, 88, 142, 0.78);
-  background-gradient-end: rgba(16, 48, 82, 0.86);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.38);
+  background-gradient-start: {{colors.shell_panel_top}};
+  background-gradient-end: {{colors.shell_panel_bot}};
+  border-bottom: {{metrics.glass_border_outer}} solid {{colors.shell_panel_border}};
   box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.45);
 }
 
 /* Popups & Context Menus in Shell */
 .popup-menu-content {
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.56);
+  border-radius: {{metrics.shell_popup_radius}};
+  border: {{metrics.glass_border_outer}} solid {{colors.shell_popup_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(34, 86, 138, 0.86);
-  background-gradient-end: rgba(18, 48, 80, 0.92);
+  background-gradient-start: {{colors.shell_popup_top}};
+  background-gradient-end: {{colors.shell_popup_bot}};
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
-  color: #ffffff;
+  color: {{colors.text_on_glass}};
 }
 
 .popup-menu-item {
-  border-radius: 3px;
+  border-radius: {{metrics.button_radius}};
   border: 1px solid transparent;
+  transition-duration: 120ms;
 }
 
 .popup-menu-item:hover,
-.popup-menu-item:active {
-  border-color: rgba(175, 224, 255, 0.78);
+.popup-menu-item:active,
+.popup-menu-item:checked {
+  border-color: {{colors.shell_hover_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(205, 238, 255, 0.36);
-  background-gradient-end: rgba(110, 186, 245, 0.24);
+  background-gradient-start: {{colors.shell_hover_top}};
+  background-gradient-end: {{colors.shell_hover_bot}};
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.popup-separator-menu-item .popup-separator-menu-item-separator {
+  height: 1px;
+  background-color: rgba(255, 255, 255, 0.22);
 }
 
 /* Alt+Tab Switcher & OSD Volume/Brightness Glass Cards */
@@ -45,13 +52,13 @@ stage {
 .osd-window,
 .resize-popup,
 .workspace-switcher-container {
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.66);
+  border-radius: {{metrics.window_radius_outer}};
+  border: {{metrics.glass_border_outer}} solid {{colors.shell_osd_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(54, 118, 178, 0.80);
-  background-gradient-end: rgba(22, 58, 96, 0.88);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
-  color: #ffffff;
+  background-gradient-start: {{colors.shell_osd_top}};
+  background-gradient-end: {{colors.shell_osd_bot}};
+  box-shadow: {{colors.shell_shadow}};
+  color: {{colors.text_on_glass}};
 }
 
 .switcher-list .item-box:selected,
@@ -59,60 +66,108 @@ stage {
   border-radius: 5px;
   border: 1px solid rgba(255, 255, 255, 0.85);
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(255, 255, 255, 0.36);
-  background-gradient-end: rgba(152, 212, 255, 0.22);
+  background-gradient-start: {{colors.shell_hover_top}};
+  background-gradient-end: {{colors.shell_hover_bot}};
   box-shadow: 0 0 10px rgba(128, 212, 255, 0.55);
 }
 
 /* Notifications & Banners */
 .notification-banner,
 .message {
-  border-radius: 6px;
-  border: 1px solid rgba(10, 32, 56, 0.76);
+  border-radius: {{metrics.shell_popup_radius}};
+  border: {{metrics.glass_border_outer}} solid {{colors.shell_notif_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(246, 250, 255, 0.95);
-  background-gradient-end: rgba(228, 238, 250, 0.96);
-  color: #161b22;
+  background-gradient-start: {{colors.shell_notif_top}};
+  background-gradient-end: {{colors.shell_notif_bot}};
+  color: {{colors.text_primary}};
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36);
 }
 
 /* Modal Dialogs (Auth, Logout, Power Off) */
 .modal-dialog {
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.68);
+  border-radius: {{metrics.window_radius_outer}};
+  border: {{metrics.glass_border_outer}} solid {{colors.shell_modal_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(46, 108, 168, 0.86);
-  background-gradient-end: rgba(20, 52, 86, 0.92);
+  background-gradient-start: {{colors.shell_modal_top}};
+  background-gradient-end: {{colors.shell_modal_bot}};
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
-  color: #ffffff;
+  color: {{colors.text_on_glass}};
 }
 
 .modal-dialog-linked-button,
 .button {
-  border-radius: 3px;
-  border: 1px solid rgba(10, 32, 54, 0.72);
+  border-radius: {{metrics.button_radius}};
+  border: {{metrics.glass_border_outer}} solid {{colors.glass_rim_dark}};
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(255, 255, 255, 0.34);
-  background-gradient-end: rgba(30, 72, 114, 0.52);
-  color: #ffffff;
+  background-gradient-start: {{colors.shell_btn_top}};
+  background-gradient-end: {{colors.shell_btn_bot}};
+  color: {{colors.text_on_glass}};
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  transition-duration: 120ms;
 }
 
 .modal-dialog-linked-button:hover,
-.button:hover {
-  border-color: rgba(185, 234, 255, 0.92);
+.modal-dialog-linked-button:focus,
+.button:hover,
+.button:focus {
+  border-color: {{colors.shell_btn_hover_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(176, 232, 255, 0.56);
-  background-gradient-end: rgba(42, 134, 206, 0.62);
-  box-shadow: 0 0 9px rgba(96, 206, 255, 0.72);
+  background-gradient-start: {{colors.shell_btn_hover_top}};
+  background-gradient-end: {{colors.shell_btn_hover_bot}};
+  box-shadow: {{colors.shell_btn_hover_glow}};
+}
+
+.modal-dialog-linked-button:active,
+.button:active {
+  border-color: {{colors.btn_active_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{gdm.btn_active_top}};
+  background-gradient-end: {{gdm.btn_active_bot}};
+  box-shadow: inset 0 1px 2px rgba(0, 14, 34, 0.42);
+}
+
+.modal-dialog-linked-button.destructive-action,
+.button.destructive-action {
+  border-color: {{gdm.power_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{gdm.power_top}};
+  background-gradient-end: {{gdm.power_bot}};
+  color: {{colors.text_on_glass}};
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.modal-dialog-linked-button.destructive-action:hover,
+.button.destructive-action:hover {
+  border-color: #ffffff;
+  background-gradient-direction: vertical;
+  background-gradient-start: {{gdm.power_hover_top}};
+  background-gradient-end: {{gdm.power_hover_bot}};
+  box-shadow: {{gdm.power_hover_glow}};
+}
+
+/* Shell Search & Prompt Entries */
+.search-entry,
+.prompt-dialog-password-entry {
+  border-radius: {{metrics.entry_radius}};
+  border: 1px solid {{gdm.entry_border}};
+  background-color: {{gdm.entry_bg}};
+  color: {{colors.text_primary}};
+  box-shadow: {{gdm.entry_shadow}};
+}
+
+.search-entry:focus,
+.prompt-dialog-password-entry:focus {
+  border-color: {{gdm.entry_focus_border}};
+  background-color: {{gdm.entry_bg_focus}};
+  box-shadow: {{gdm.entry_focus_shadow}};
 }
 
 /* Dash / Overview polish when user opens Activities */
 #dash .dash-background {
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.58);
+  border-radius: {{metrics.shell_dash_radius}};
+  border: {{metrics.glass_border_outer}} solid {{colors.glass_rim_light}};
   background-gradient-direction: vertical;
-  background-gradient-start: rgba(48, 112, 174, 0.72);
-  background-gradient-end: rgba(20, 54, 90, 0.80);
+  background-gradient-start: {{colors.shell_dash_top}};
+  background-gradient-end: {{colors.shell_dash_bot}};
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 }
