@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -1434,6 +1435,7 @@ def convert_windows_assets(
     extracted_wallpapers = 0
     extracted_fonts = 0
     extracted_sounds = 0
+    extracted_avatars = 0
     missing: list[str] = []
 
     icon_out_root = out_dir / "icons" / "Aero7-Glass"
@@ -1659,6 +1661,55 @@ def convert_windows_assets(
                             extracted_ui_bitmaps += 1
                     break
 
+        # Extract full Windows 7 User Account Pictures library -> local-assets/avatars/*.png
+        avatar_dir_cands: list[Path] = []
+        if source_dir:
+            avatar_dir_cands.extend([
+                source_dir / "ProgramData" / "Microsoft" / "User Account Pictures",
+                source_dir / "User Account Pictures",
+            ])
+        else:
+            avatar_dir_cands.append(Path("C:/ProgramData/Microsoft/User Account Pictures"))
+
+        avatar_src_root = next((d for d in avatar_dir_cands if d.is_dir()), None)
+        if avatar_src_root is not None:
+            avatars_out = out_dir / "avatars"
+            if avatars_out.exists():
+                shutil.rmtree(avatars_out)
+            avatars_out.mkdir(parents=True, exist_ok=True)
+
+            def _avatar_sort_key(p: Path) -> tuple[Any, ...]:
+                parts = re.split(r"(\d+)", p.stem.lower())
+                return tuple((0, int(tok)) if tok.isdigit() else (1, tok) for tok in parts)
+
+            seen_avatar_stems: set[str] = set()
+            for img_path in sorted((p for p in avatar_src_root.rglob("*") if p.is_file()), key=_avatar_sort_key):
+                ext = img_path.suffix.lower()
+                if ext not in (".bmp", ".png", ".jpg", ".jpeg"):
+                    continue
+                stem = img_path.stem.lower()
+                if stem in seen_avatar_stems:
+                    rel_slug = "_".join(img_path.relative_to(avatar_src_root).with_suffix("").parts).lower()
+                    stem = re.sub(r"[^a-z0-9_-]+", "-", rel_slug).strip("-") or stem
+                seen_avatar_stems.add(stem)
+                dst_png = avatars_out / f"{stem}.png"
+                if ext == ".bmp":
+                    av_dec = decode_bmp_file_to_rgba(img_path)
+                    if av_dec:
+                        aw, ah, arows = av_dec
+                        dst_png.write_bytes(encode_rgba_png(aw, ah, arows))
+                        extracted_avatars += 1
+                    else:
+                        missing.append(f"avatars/{stem}.png (failed to decode {img_path.name})")
+                elif ext == ".png":
+                    shutil.copy2(img_path, dst_png)
+                    extracted_avatars += 1
+                else:
+                    if convert_jpeg_bytes_to_png(img_path.read_bytes(), dst_png):
+                        extracted_avatars += 1
+                    else:
+                        missing.append(f"avatars/{stem}.png (failed to convert {img_path.name})")
+
         # Extract authentic Windows 7 Photo Viewer 4-state glass toolbar sprites from PhotoViewer.dll
         pv_reader = get_reader("PhotoViewer.dll")
         if pv_reader:
@@ -1869,6 +1920,7 @@ def convert_windows_assets(
         "extracted_wallpapers": extracted_wallpapers,
         "extracted_fonts": extracted_fonts,
         "extracted_sounds": extracted_sounds,
+        "extracted_avatars": extracted_avatars,
         "converted_cursors": converted_cursors,
         "written_cursor_files": written_cursor_files,
         "cursor_scheme": resolved_scheme_name,
@@ -1919,6 +1971,8 @@ def main() -> None:
             print(f"[WinConverter] Copied {res['extracted_fonts']} Win7 Segoe UI font(s) -> {args.out / 'fonts'}.")
         if res.get("extracted_sounds"):
             print(f"[WinConverter] Extracted {res['extracted_sounds']} Win7 Aero sound event(s) -> {args.out / 'sounds' / 'Aero7-Sounds'}.")
+        if res.get("extracted_avatars"):
+            print(f"[WinConverter] Extracted {res['extracted_avatars']} Win7 user account avatar(s) -> {args.out / 'avatars'}.")
     if inc_cursors:
         print(
             f"[WinConverter] Converted scheme '{res['cursor_scheme']}': "

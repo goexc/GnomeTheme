@@ -2,7 +2,7 @@
 """
 Aero7 Glass Suite Build Script
 Compiles token-driven CSS templates, copies GNOME 49 extension files,
-generates procedural SVG/XCursor/Wallpaper assets, and prepares LF-clean scripts in dist/.
+generates procedural SVG/XCursor/Wallpaper/Sound/Avatar assets, and prepares LF-clean scripts in dist/.
 """
 
 from __future__ import annotations
@@ -65,10 +65,10 @@ def apply_local_cursor_theme(dist: Path) -> int:
     return count
 
 
-def build(use_local_cursors: bool = True) -> None:
+def build(use_local_cursors: bool = True, out_dir: Path | None = None) -> None:
     tokens_path = REPO_ROOT / "tokens" / "aero7-tokens.json"
     tokens = json.loads(tokens_path.read_text(encoding="utf-8"))
-    dist = REPO_ROOT / "dist"
+    dist = out_dir.resolve() if out_dir is not None else (REPO_ROOT / "dist")
 
     if dist.exists():
         shutil.rmtree(dist)
@@ -107,7 +107,7 @@ def build(use_local_cursors: bool = True) -> None:
     if schema_compiler:
         subprocess.run([schema_compiler, str(ext_dst / "schemas")], check=True)
 
-    # 3. Generate procedural SVG icons, Start Orbs, Wallpapers, and binary XCursor pack
+    # 3. Generate procedural SVG icons, Start Orbs, Wallpapers, XCursor pack, Crystal Sounds, and Fallback Avatars
     generate_all_assets(dist, REPO_ROOT / "src" / "assets" / "icon-manifest.json")
 
     # 3a. Overlay converted local Windows cursor theme if present in local-assets/cursors/Aero7-Cursors
@@ -174,5 +174,11 @@ if __name__ == "__main__":
         action="store_true",
         help="Skip overlaying local-assets/cursors/Aero7-Cursors and keep procedural fallback cursors",
     )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional output directory (default: dist/)",
+    )
     args = parser.parse_args()
-    build(use_local_cursors=not args.no_local_cursors)
+    build(use_local_cursors=not args.no_local_cursors, out_dir=args.out)

@@ -103,7 +103,7 @@ if [[ -d "${DIST_DIR}/fonts" ]] && compgen -G "${DIST_DIR}/fonts/*.ttf" >/dev/nu
   echo "[Aero7-Glass] Installed local BYOA fonts -> ${FONT_DIR}"
 fi
 
-# 3c. Install Optional Local BYOA Windows 7 Sound Theme (Aero7-Sounds + Startup Chime)
+# 3c. Install Aero7 Sound Theme (open-source crystal fallback or local BYOA Win7 Aero7-Sounds + Startup Chime)
 SOUND_THEME_INSTALLED=0
 if [[ -d "${DIST_DIR}/sounds/Aero7-Sounds" ]]; then
   SOUND_DIR="${TARGET_HOME}/.local/share/sounds/Aero7-Sounds"
@@ -116,14 +116,23 @@ if [[ -d "${DIST_DIR}/sounds/Aero7-Sounds" ]]; then
     cat > "${TARGET_HOME}/.config/autostart/aero7-login-sound.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Aero7 Windows 7 Startup Chime
+Name=Aero7 Startup Chime
 Exec=sh -c 'if command -v canberra-gtk-play >/dev/null 2>&1; then canberra-gtk-play -f "${SOUND_DIR}/stereo/system-ready.wav"; elif command -v paplay >/dev/null 2>&1; then paplay "${SOUND_DIR}/stereo/system-ready.wav"; elif command -v pw-play >/dev/null 2>&1; then pw-play "${SOUND_DIR}/stereo/system-ready.wav"; fi'
 OnlyShowIn=GNOME;
 X-GNOME-Autostart-enabled=true
 NoDisplay=true
 EOF
   fi
-  echo "[Aero7-Glass] Installed Win7 sound theme -> ${SOUND_DIR}"
+  echo "[Aero7-Glass] Installed Aero7 sound theme -> ${SOUND_DIR}"
+fi
+
+# 3d. Install Aero7 User Avatars Library (open-source geometric/aurora fallbacks + optional BYOA Win7 avatars)
+if [[ -d "${DIST_DIR}/avatars" ]] && compgen -G "${DIST_DIR}/avatars/*" >/dev/null; then
+  AVATAR_DIR="${TARGET_HOME}/.local/share/aero7-avatars"
+  mkdir -p "${TARGET_HOME}/.local/share"
+  rm -rf "${AVATAR_DIR}"
+  cp -r "${DIST_DIR}/avatars" "${AVATAR_DIR}"
+  echo "[Aero7-Glass] Installed user avatar library -> ${AVATAR_DIR}"
 fi
 
 # 4. Install GNOME Shell Extension + compile GSettings schema
@@ -228,6 +237,7 @@ if [[ "$(id -u)" -eq 0 ]]; then
   )
   [[ -d "${TARGET_HOME}/.local/share/fonts" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/fonts")
   [[ -d "${TARGET_HOME}/.local/share/sounds" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/sounds")
+  [[ -d "${TARGET_HOME}/.local/share/aero7-avatars" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-avatars")
   [[ -d "${TARGET_HOME}/.config/autostart" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/autostart")
   chown -R "${TARGET_USER}:${TARGET_USER}" "${CHOWN_DIRS[@]}"
 fi

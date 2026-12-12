@@ -23,10 +23,13 @@ Expected optional directory layout inside `local-assets/`:
     wallpapers/               -> aero7-desktop.png, aero7-logon.png
     start-orb/                -> start-orb-normal.svg/png, hover, active
     fonts/                    -> copied into dist/fonts/ (installed to ~/.local/share/fonts)
+    sounds/Aero7-Sounds/      -> merged over dist/sounds/Aero7-Sounds/ (overrides open crystal fallback)
+    avatars/                  -> merged into dist/avatars/ (installed to ~/.local/share/aero7-avatars)
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import shutil
 from pathlib import Path
@@ -172,17 +175,17 @@ def rebuild_icon_theme_index(icon_root: Path, overridden_pngs: set[tuple[str, st
     return removed_svgs
 
 
-def apply_local_overrides() -> None:
-    if not DIST.exists():
+def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) -> None:
+    if not dist.exists():
         raise SystemExit("[ERROR] dist/ does not exist. Run 'python3 src/scripts/build.py' first.")
-    if not LOCAL_ASSETS.exists():
-        print(f"[Aero7-Glass] No local-assets directory found at {LOCAL_ASSETS}; using 100% open procedural assets.")
+    if not local_assets.exists():
+        print(f"[Aero7-Glass] No local-assets directory found at {local_assets}; using 100% open procedural assets.")
         return
 
     total = 0
 
-    icon_src = LOCAL_ASSETS / "icons" / "Aero7-Glass"
-    icon_dst = DIST / "icons" / "Aero7-Glass"
+    icon_src = local_assets / "icons" / "Aero7-Glass"
+    icon_dst = dist / "icons" / "Aero7-Glass"
     icon_copied = merge_tree(icon_src, icon_dst)
     total += len(icon_copied)
 
@@ -197,53 +200,71 @@ def apply_local_overrides() -> None:
     if overridden_pngs:
         removed_svgs = rebuild_icon_theme_index(icon_dst, overridden_pngs)
 
-    cur_src = LOCAL_ASSETS / "cursors" / "Aero7-Cursors"
-    cur_dst = DIST / "cursors" / "Aero7-Cursors"
+    cur_src = local_assets / "cursors" / "Aero7-Cursors"
+    cur_dst = dist / "cursors" / "Aero7-Cursors"
     if (cur_src / "cursors").is_dir() and (cur_dst / "cursors").is_dir():
         shutil.rmtree(cur_dst / "cursors")
     total += len(merge_tree(cur_src, cur_dst))
-    total += len(merge_tree(LOCAL_ASSETS / "wallpapers", DIST / "wallpapers"))
+    total += len(merge_tree(local_assets / "wallpapers", dist / "wallpapers"))
     total += len(
         merge_tree(
-            LOCAL_ASSETS / "start-orb",
-            DIST / "extension" / "aero7-glass@aero7-theme" / "assets",
+            local_assets / "start-orb",
+            dist / "extension" / "aero7-glass@aero7-theme" / "assets",
         )
     )
     # Also share default Win7 user avatar into dist/apps/common/assets/ (for Control Panel Users page)
     for av_name in ("user-avatar.png", "start-user-tile.png", "user-avatar-frame.png"):
-        av_src = LOCAL_ASSETS / "start-orb" / av_name
+        av_src = local_assets / "start-orb" / av_name
         if av_src.is_file():
-            av_dst = DIST / "apps" / "common" / "assets" / av_name
+            av_dst = dist / "apps" / "common" / "assets" / av_name
             av_dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(av_src, av_dst)
             total += 1
     total += len(
         merge_tree(
-            LOCAL_ASSETS / "tray",
-            DIST / "extension" / "aero7-glass@aero7-theme" / "assets",
+            local_assets / "tray",
+            dist / "extension" / "aero7-glass@aero7-theme" / "assets",
         )
     )
-    total += len(merge_tree(LOCAL_ASSETS / "fonts", DIST / "fonts"))
-    total += len(merge_tree(LOCAL_ASSETS / "sounds", DIST / "sounds"))
+    total += len(merge_tree(local_assets / "fonts", dist / "fonts"))
 
-    nav_src = LOCAL_ASSETS / "ui" / "nav-bar"
+    # Merge BYOA sound theme losslessly over open-source procedural fallback sounds
+    sounds_copied = len(merge_tree(local_assets / "sounds", dist / "sounds"))
+    total += sounds_copied
+    sound_index = dist / "sounds" / "Aero7-Sounds" / "index.theme"
+    if sound_index.is_file():
+        _write_lf(sound_index, sound_index.read_text(encoding="utf-8"))
+
+    # Merge full local BYOA user avatar library into dist/avatars/ alongside open-source fallbacks
+    avatars_copied = len(merge_tree(local_assets / "avatars", dist / "avatars"))
+    total += avatars_copied
+
+    nav_src = local_assets / "ui" / "nav-bar"
     nav_copied = 0
     if nav_src.is_dir():
-        nav_copied += len(merge_tree(nav_src, DIST / "explorer" / "assets" / "nav-bar"))
-        nav_copied += len(merge_tree(nav_src, DIST / "apps" / "common" / "assets" / "nav-bar"))
+        nav_copied += len(merge_tree(nav_src, dist / "explorer" / "assets" / "nav-bar"))
+        nav_copied += len(merge_tree(nav_src, dist / "apps" / "common" / "assets" / "nav-bar"))
         total += nav_copied
 
-    pv_src = LOCAL_ASSETS / "ui" / "photoviewer"
+    pv_src = local_assets / "ui" / "photoviewer"
     if pv_src.is_dir():
-        total += len(merge_tree(pv_src, DIST / "apps" / "photoviewer" / "assets" / "toolbar"))
+        total += len(merge_tree(pv_src, dist / "apps" / "photoviewer" / "assets" / "toolbar"))
 
-    msg = f"[Aero7-Glass] Merged {total} local override file(s) into dist/ (gitignored)."
+    msg = f"[Aero7-Glass] Merged {total} local override file(s) into {dist.name}/ (gitignored)."
     if overridden_pngs:
         msg += f" Registered {len(overridden_pngs)} native PNG icon(s); cleared {removed_svgs} shadowed SVG(s) & updated index.theme."
     if nav_copied:
         msg += f" Bundled {nav_copied // 2} native Windows ExplorerFrame nav-bar sprite(s)."
+    if sounds_copied:
+        msg += f" Overrode {sounds_copied} sound theme file(s)."
+    if avatars_copied:
+        msg += f" Merged {avatars_copied} user avatar(s) into avatars/."
     print(msg)
 
 
 if __name__ == "__main__":
-    apply_local_overrides()
+    parser = argparse.ArgumentParser(description="Overlay gitignored local-assets/ into dist/")
+    parser.add_argument("--local-assets", type=Path, default=LOCAL_ASSETS, help="Source local-assets directory")
+    parser.add_argument("--dist", type=Path, default=DIST, help="Target dist directory")
+    cli_args = parser.parse_args()
+    apply_local_overrides(local_assets=cli_args.local_assets, dist=cli_args.dist)

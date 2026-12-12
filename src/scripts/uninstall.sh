@@ -28,9 +28,16 @@ EXT_UUID="aero7-glass@aero7-theme"
 
 run_as_user() {
   if [[ "$USER" == "$TARGET_USER" ]]; then
-    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TARGET_UID}/bus" "$@"
+    XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TARGET_UID}/bus" \
+    bash -c "$*"
+  elif command -v runuser >/dev/null 2>&1; then
+    runuser -u "${TARGET_USER}" -- env \
+      XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TARGET_UID}/bus" \
+      bash -c "$*"
   else
-    su - "$TARGET_USER" -c "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${TARGET_UID}/bus $*"
+    su -s /bin/bash "$TARGET_USER" -c "XDG_RUNTIME_DIR=/run/user/${TARGET_UID} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${TARGET_UID}/bus $*"
   fi
 }
 
@@ -40,6 +47,7 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gnome-extensions disable '${EXT_UUID}'" || true
   run_as_user "gnome-extensions enable background-logo@fedorahosted.org" 2>/dev/null || true
   run_as_user "gnome-extensions enable desktop-icons@gnome-shell-extensions.gcampax.github.com" 2>/dev/null || true
+  run_as_user "gsettings reset org.gnome.desktop.interface color-scheme" || true
   run_as_user "gsettings reset org.gnome.desktop.interface gtk-theme" || true
   run_as_user "gsettings reset org.gnome.desktop.interface icon-theme" || true
   run_as_user "gsettings reset org.gnome.desktop.interface cursor-theme" || true
@@ -53,10 +61,17 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gsettings reset org.gnome.desktop.wm.keybindings switch-applications-backward" || true
   run_as_user "gsettings reset org.gnome.desktop.background picture-uri" || true
   run_as_user "gsettings reset org.gnome.desktop.background picture-uri-dark" || true
+  run_as_user "gsettings reset org.gnome.desktop.background picture-options" || true
   run_as_user "gsettings reset org.gnome.desktop.screensaver picture-uri" || true
   run_as_user "gsettings reset org.gnome.desktop.sound theme-name" 2>/dev/null || true
   run_as_user "gsettings reset org.gnome.desktop.sound event-sounds" 2>/dev/null || true
-  run_as_user "gsettings reset org.gnome.shell.extensions.user-theme name" || true
+  run_as_user "gsettings reset org.gnome.desktop.sound input-feedback-sounds" 2>/dev/null || true
+  USER_THEME_SCHEMA="/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/schemas"
+  if [[ -d "${USER_THEME_SCHEMA}" ]]; then
+    run_as_user "gsettings --schemadir '${USER_THEME_SCHEMA}' reset org.gnome.shell.extensions.user-theme name" 2>/dev/null || true
+  else
+    run_as_user "gsettings reset org.gnome.shell.extensions.user-theme name" 2>/dev/null || true
+  fi
   run_as_user "gio mime inode/directory org.gnome.Nautilus.desktop" 2>/dev/null || run_as_user "xdg-mime default org.gnome.Nautilus.desktop inode/directory" 2>/dev/null || true
   run_as_user "gio mime x-scheme-handler/trash org.gnome.Nautilus.desktop" 2>/dev/null || true
   run_as_user "gio mime text/plain org.gnome.TextEditor.desktop" 2>/dev/null || true
@@ -75,6 +90,7 @@ rm -rf \
   "${TARGET_HOME}/.local/share/fonts/aero7-win7" \
   "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds" \
   "${TARGET_HOME}/.config/autostart/aero7-login-sound.desktop" \
+  "${TARGET_HOME}/.local/share/aero7-avatars" \
   "${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}" \
   "${TARGET_HOME}/.local/share/aero7-explorer" \
   "${TARGET_HOME}/.local/share/aero7-taskmgr" \
@@ -97,10 +113,15 @@ rm -rf \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Run.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.ControlPanel.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Gadgets.desktop" \
-  "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop" \
-  "${TARGET_HOME}/.local/share/aero7-taskmgr" \
-  "${TARGET_HOME}/.local/bin/aero7-taskmgr" \
-  "${TARGET_HOME}/.local/share/applications/org.aero7.TaskManager.desktop"
+  "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop"
+
+if command -v fc-cache >/dev/null 2>&1; then
+  run_as_user "fc-cache -f" >/dev/null 2>&1 || fc-cache -f >/dev/null 2>&1 || true
+fi
+
+if command -v update-desktop-database >/dev/null 2>&1 && [[ -d "${TARGET_HOME}/.local/share/applications" ]]; then
+  run_as_user "update-desktop-database '${TARGET_HOME}/.local/share/applications'" >/dev/null 2>&1 || update-desktop-database "${TARGET_HOME}/.local/share/applications" >/dev/null 2>&1 || true
+fi
 
 if [[ -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css.aero7-backup" ]]; then
   mv -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css.aero7-backup" "${TARGET_HOME}/.config/gtk-4.0/gtk.css"

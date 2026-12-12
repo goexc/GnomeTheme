@@ -10,15 +10,20 @@ Generates:
      - Faceted crystal prism Recycle Bin, ultra-thin titanium/piano-black Monitor, sharp documents
   3. Studio-grade 2560x1440 Aurora Glass Desktop & Logon Wallpapers
   4. Pure-Python binary XCursor theme (including 12-frame animated glowing turquoise Aero loading ring)
+  5. Pure-Python procedural crystal-glass Freedesktop sound theme (`Aero7-Sounds`, math + struct + wave)
+  6. Pure-Python original geometric / aurora glass user avatar fallbacks (`avatars/*.png`)
 """
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import shutil
 import struct
 import subprocess
+import wave
+import zlib
 from pathlib import Path
 
 from aero7_icons_studio import (
@@ -1074,6 +1079,7 @@ def generate_cursor_theme(out_dir: Path, manifest: dict) -> None:
     (out_dir / "index.theme").write_text(
         "[Icon Theme]\nName=Aero7-Cursors\nComment=Glossy Aero7 Glass XCursor theme with animated turquoise loading ring\n",
         encoding="utf-8",
+        newline="\n",
     )
     arrow_px = _render_aero_arrow(32)
     write_xcursor(cursors_dir / "left_ptr", [(32, 32, 32, 3, 2, 0, arrow_px)])
@@ -1108,7 +1114,722 @@ def generate_cursor_theme(out_dir: Path, manifest: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5. MAIN ENTRYPOINT
+# 5. PURE-PYTHON CRYSTAL-GLASS SOUND THEME (M3.1 OPEN-SOURCE FALLBACK)
+# ---------------------------------------------------------------------------
+
+SOUND_SAMPLE_RATE = 22050
+
+
+def _write_lf(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def _mix_crystal_note(
+    left: list[float],
+    right: list[float],
+    sr: int,
+    start_s: float,
+    dur_s: float,
+    freq: float,
+    amp: float,
+    pan: float = 0.0,
+    decay_s: float = 0.28,
+    shimmer: float = 0.22,
+    glass_ping: float = 0.10,
+    attack_s: float = 0.004,
+    pitch_end: float | None = None,
+) -> None:
+    """Synthesize a luminous crystal-glass bell note into stereo float buffers."""
+    total_len = len(left)
+    start_idx = max(0, int(round(start_s * sr)))
+    n = min(total_len - start_idx, max(1, int(round(dur_s * sr))))
+    if n <= 0:
+        return
+
+    inv_sr = 1.0 / float(sr)
+    two_pi = 2.0 * math.pi
+    nyq_guard = sr * 0.45
+
+    theta = (max(-1.0, min(1.0, pan)) + 1.0) * (math.pi * 0.25)
+    gain_l = math.cos(theta) * amp
+    gain_r = math.sin(theta) * amp
+
+    attack_n = max(1, int(round(attack_s * sr)))
+    rel_n = min(max(1, n // 4), max(1, int(round(0.014 * sr))))
+    rel_start = n - rel_n
+
+    d1 = math.exp(-inv_sr / max(0.008, decay_s))
+    d2 = math.exp(-inv_sr / max(0.006, decay_s * 0.54))
+    d3 = math.exp(-inv_sr / max(0.005, decay_s * 0.28))
+    dg = math.exp(-inv_sr / max(0.004, min(0.055, decay_s * 0.22)))
+
+    w_shimmer = shimmer if (freq * 2.0) < nyq_guard else 0.0
+    w_h3 = (shimmer * 0.38) if (freq * 3.0) < nyq_guard else 0.0
+    w_ping = glass_ping if (freq * 2.756) < nyq_guard else 0.0
+
+    ph1 = 0.0
+    ph2l = 0.0
+    ph2r = 0.35
+    ph3 = 0.0
+    phg = 0.0
+    e1 = e2 = e3 = eg = 1.0
+
+    if pitch_end is None:
+        inc1 = two_pi * freq * inv_sr
+        inc2l = two_pi * (freq * 2.0) * inv_sr
+        inc2r = two_pi * (freq * 2.0 + 0.85) * inv_sr
+        inc3 = two_pi * (freq * 3.0) * inv_sr
+        incg = two_pi * (freq * 2.756) * inv_sr
+        for i in range(n):
+            env = 1.0
+            if i < attack_n:
+                env = 0.5 * (1.0 - math.cos(math.pi * i / attack_n))
+            elif i >= rel_start:
+                env = 0.5 * (1.0 + math.cos(math.pi * (i - rel_start) / rel_n))
+
+            base = math.sin(ph1) * e1
+            if w_h3:
+                base += w_h3 * math.sin(ph3) * e3
+            if w_ping:
+                base += w_ping * math.sin(phg) * eg
+
+            val_l = (base + (w_shimmer * math.sin(ph2l) * e2 if w_shimmer else 0.0)) * env
+            val_r = (base + (w_shimmer * math.sin(ph2r) * e2 if w_shimmer else 0.0)) * env
+
+            idx = start_idx + i
+            left[idx] += val_l * gain_l
+            right[idx] += val_r * gain_r
+
+            ph1 += inc1
+            ph2l += inc2l
+            ph2r += inc2r
+            ph3 += inc3
+            phg += incg
+            e1 *= d1
+            e2 *= d2
+            e3 *= d3
+            eg *= dg
+    else:
+        inv_n = 1.0 / float(max(1, n - 1))
+        for i in range(n):
+            u = i * inv_n
+            cur_f = freq + (pitch_end - freq) * (u * u * (3.0 - 2.0 * u))
+            env = 1.0
+            if i < attack_n:
+                env = 0.5 * (1.0 - math.cos(math.pi * i / attack_n))
+            elif i >= rel_start:
+                env = 0.5 * (1.0 + math.cos(math.pi * (i - rel_start) / rel_n))
+
+            base = math.sin(ph1) * e1
+            if w_h3 and cur_f * 3.0 < nyq_guard:
+                base += w_h3 * math.sin(ph3) * e3
+            if w_ping and cur_f * 2.756 < nyq_guard:
+                base += w_ping * math.sin(phg) * eg
+
+            s2_on = w_shimmer and cur_f * 2.0 < nyq_guard
+            val_l = (base + (w_shimmer * math.sin(ph2l) * e2 if s2_on else 0.0)) * env
+            val_r = (base + (w_shimmer * math.sin(ph2r) * e2 if s2_on else 0.0)) * env
+
+            idx = start_idx + i
+            left[idx] += val_l * gain_l
+            right[idx] += val_r * gain_r
+
+            inc1 = two_pi * cur_f * inv_sr
+            ph1 += inc1
+            ph2l += inc1 * 2.0
+            ph2r += inc1 * 2.0 + two_pi * 0.85 * inv_sr
+            ph3 += inc1 * 3.0
+            phg += inc1 * 2.756
+            e1 *= d1
+            e2 *= d2
+            e3 *= d3
+            eg *= dg
+
+
+def _mix_soft_rustle(
+    left: list[float],
+    right: list[float],
+    sr: int,
+    start_s: float,
+    dur_s: float,
+    amp: float,
+    lp_alpha: float = 0.34,
+    hp_alpha: float = 0.84,
+    pan: float = 0.0,
+) -> None:
+    """Deterministic band-filtered airy rustle / tactile glass transient."""
+    total_len = len(left)
+    start_idx = max(0, int(round(start_s * sr)))
+    n = min(total_len - start_idx, max(1, int(round(dur_s * sr))))
+    if n <= 0:
+        return
+
+    theta = (max(-1.0, min(1.0, pan)) + 1.0) * (math.pi * 0.25)
+    gain_l = math.cos(theta) * amp
+    gain_r = math.sin(theta) * amp
+
+    seed_l = 0x5EED7A07
+    seed_r = 0x1A7E3C91
+    lp_l = lp_r = 0.0
+    hp_l = hp_r = 0.0
+    prev_l = prev_r = 0.0
+    inv_n = 1.0 / float(max(1, n - 1))
+
+    for i in range(n):
+        u = i * inv_n
+        env = math.sin(math.pi * u) ** 1.5
+        seed_l = (1664525 * seed_l + 1013904223) & 0xFFFFFFFF
+        seed_r = (1664525 * seed_r + 1013904223) & 0xFFFFFFFF
+        raw_l = (seed_l / 2147483647.5) - 1.0
+        raw_r = (seed_r / 2147483647.5) - 1.0
+
+        lp_l += lp_alpha * (raw_l - lp_l)
+        lp_r += lp_alpha * (raw_r - lp_r)
+        hp_l = hp_alpha * (hp_l + lp_l - prev_l)
+        hp_r = hp_alpha * (hp_r + lp_r - prev_r)
+        prev_l, prev_r = lp_l, lp_r
+
+        idx = start_idx + i
+        left[idx] += hp_l * env * gain_l
+        right[idx] += hp_r * env * gain_r
+
+
+def _encode_stereo_wav_bytes(left: list[float], right: list[float], sr: int = SOUND_SAMPLE_RATE) -> bytes:
+    """Pack float stereo channels into a standard 16-bit PCM RIFF WAV byte buffer."""
+    n = len(left)
+    peak = 0.0
+    for i in range(n):
+        al = abs(left[i])
+        ar = abs(right[i])
+        if al > peak:
+            peak = al
+        if ar > peak:
+            peak = ar
+    scale = (0.86 / peak) if peak > 0.86 else 1.0
+    gain = 32767.0 * scale
+
+    interleaved = [0] * (n * 2)
+    for i in range(n):
+        sl = int(round(left[i] * gain))
+        sr_val = int(round(right[i] * gain))
+        interleaved[i * 2] = -32767 if sl < -32767 else (32767 if sl > 32767 else sl)
+        interleaved[i * 2 + 1] = -32767 if sr_val < -32767 else (32767 if sr_val > 32767 else sr_val)
+
+    pcm_bytes = struct.pack(f"<{n * 2}h", *interleaved)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+
+def _synth_sound_event(
+    dur_s: float,
+    notes: list[dict],
+    rustles: list[dict] | None = None,
+    sr: int = SOUND_SAMPLE_RATE,
+) -> bytes:
+    n = max(1, int(round(dur_s * sr)))
+    left = [0.0] * n
+    right = [0.0] * n
+    for nd in notes:
+        _mix_crystal_note(left, right, sr, **nd)
+    if rustles:
+        for rd in rustles:
+            _mix_soft_rustle(left, right, sr, **rd)
+    return _encode_stereo_wav_bytes(left, right, sr)
+
+
+def generate_sound_theme(sound_root: Path) -> int:
+    """
+    Generate a 100% original, lightweight crystal-glass Freedesktop sound theme (`Aero7-Sounds`)
+    using Python stdlib (`math` + `struct` + `wave`) so out-of-the-box builds have full audio
+    even without local BYOA overrides.
+    """
+    stereo_dir = sound_root / "stereo"
+    stereo_dir.mkdir(parents=True, exist_ok=True)
+
+    # Original crystal-glass harmonic recipes covering all 29 Freedesktop XDG sound events
+    # Format: (primary_event_stem, alias_stems, dur_s, notes, rustles)
+    sound_specs: list[tuple[str, tuple[str, ...], float, list[dict], list[dict] | None]] = [
+        # Serene Aurora Glass startup chime (D major 9 crystal harp arpeggio + airy low pad)
+        (
+            "system-ready",
+            ("service-login",),
+            1.38,
+            [
+                {"start_s": 0.00, "dur_s": 1.32, "freq": 293.66, "amp": 0.24, "pan": 0.00, "decay_s": 0.72, "shimmer": 0.14, "glass_ping": 0.03, "attack_s": 0.045},
+                {"start_s": 0.03, "dur_s": 1.15, "freq": 587.33, "amp": 0.30, "pan": -0.35, "decay_s": 0.48, "shimmer": 0.24, "glass_ping": 0.11, "attack_s": 0.006},
+                {"start_s": 0.16, "dur_s": 1.05, "freq": 739.99, "amp": 0.30, "pan": 0.25, "decay_s": 0.46, "shimmer": 0.26, "glass_ping": 0.11, "attack_s": 0.006},
+                {"start_s": 0.30, "dur_s": 0.98, "freq": 880.00, "amp": 0.32, "pan": -0.20, "decay_s": 0.48, "shimmer": 0.28, "glass_ping": 0.12, "attack_s": 0.005},
+                {"start_s": 0.44, "dur_s": 0.92, "freq": 1318.51, "amp": 0.28, "pan": 0.35, "decay_s": 0.46, "shimmer": 0.24, "glass_ping": 0.10, "attack_s": 0.005},
+                {"start_s": 0.56, "dur_s": 0.82, "freq": 1174.66, "amp": 0.32, "pan": 0.00, "decay_s": 0.45, "shimmer": 0.26, "glass_ping": 0.09, "attack_s": 0.006},
+            ],
+            None,
+        ),
+        # Desktop login: bright ascending sunlit crystal triad (G5 -> B5 -> D6)
+        (
+            "desktop-login",
+            (),
+            0.74,
+            [
+                {"start_s": 0.00, "dur_s": 0.56, "freq": 783.99, "amp": 0.30, "pan": -0.25, "decay_s": 0.26, "shimmer": 0.24, "glass_ping": 0.11},
+                {"start_s": 0.11, "dur_s": 0.54, "freq": 987.77, "amp": 0.30, "pan": 0.22, "decay_s": 0.28, "shimmer": 0.24, "glass_ping": 0.11},
+                {"start_s": 0.22, "dur_s": 0.52, "freq": 1174.66, "amp": 0.34, "pan": 0.00, "decay_s": 0.32, "shimmer": 0.26, "glass_ping": 0.10},
+            ],
+            None,
+        ),
+        # Desktop logout: calm descending crystal resolve (D6 -> B5 -> G5)
+        (
+            "desktop-logout",
+            (),
+            0.70,
+            [
+                {"start_s": 0.00, "dur_s": 0.48, "freq": 1174.66, "amp": 0.28, "pan": 0.22, "decay_s": 0.22, "shimmer": 0.22, "glass_ping": 0.09},
+                {"start_s": 0.12, "dur_s": 0.48, "freq": 987.77, "amp": 0.28, "pan": -0.18, "decay_s": 0.24, "shimmer": 0.20, "glass_ping": 0.08},
+                {"start_s": 0.24, "dur_s": 0.46, "freq": 783.99, "amp": 0.30, "pan": 0.00, "decay_s": 0.28, "shimmer": 0.18, "glass_ping": 0.06},
+            ],
+            None,
+        ),
+        # System shutdown: warm twilight 4-note descent (E5 -> D5 -> B4 -> G4 + soft G3)
+        (
+            "system-shutdown",
+            (),
+            0.94,
+            [
+                {"start_s": 0.00, "dur_s": 0.50, "freq": 659.25, "amp": 0.28, "pan": 0.25, "decay_s": 0.24, "shimmer": 0.20, "glass_ping": 0.08},
+                {"start_s": 0.13, "dur_s": 0.50, "freq": 587.33, "amp": 0.27, "pan": -0.20, "decay_s": 0.24, "shimmer": 0.18, "glass_ping": 0.07},
+                {"start_s": 0.27, "dur_s": 0.52, "freq": 493.88, "amp": 0.27, "pan": 0.15, "decay_s": 0.26, "shimmer": 0.16, "glass_ping": 0.06},
+                {"start_s": 0.41, "dur_s": 0.53, "freq": 392.00, "amp": 0.30, "pan": 0.00, "decay_s": 0.34, "shimmer": 0.14, "glass_ping": 0.04},
+                {"start_s": 0.41, "dur_s": 0.53, "freq": 196.00, "amp": 0.16, "pan": 0.00, "decay_s": 0.36, "shimmer": 0.08, "glass_ping": 0.00, "attack_s": 0.020},
+            ],
+            None,
+        ),
+        # Pure crystal droplet ding (bell + volume feedback)
+        (
+            "bell",
+            ("audio-volume-change",),
+            0.28,
+            [
+                {"start_s": 0.00, "dur_s": 0.28, "freq": 880.00, "amp": 0.44, "pan": 0.0, "decay_s": 0.12, "shimmer": 0.25, "glass_ping": 0.13, "attack_s": 0.003},
+                {"start_s": 0.00, "dur_s": 0.22, "freq": 1318.51, "amp": 0.14, "pan": 0.18, "decay_s": 0.08, "shimmer": 0.14, "glass_ping": 0.06, "attack_s": 0.003},
+            ],
+            None,
+        ),
+        # Soft glass bubble (dialog-information)
+        (
+            "dialog-information",
+            (),
+            0.34,
+            [
+                {"start_s": 0.00, "dur_s": 0.22, "freq": 659.25, "amp": 0.32, "pan": -0.15, "decay_s": 0.11, "shimmer": 0.22, "glass_ping": 0.10},
+                {"start_s": 0.08, "dur_s": 0.26, "freq": 783.99, "amp": 0.36, "pan": 0.15, "decay_s": 0.14, "shimmer": 0.24, "glass_ping": 0.12},
+            ],
+            None,
+        ),
+        # Inquisitive crystal fifth (dialog-question)
+        (
+            "dialog-question",
+            (),
+            0.32,
+            [
+                {"start_s": 0.00, "dur_s": 0.20, "freq": 587.33, "amp": 0.32, "pan": -0.12, "decay_s": 0.10, "shimmer": 0.20, "glass_ping": 0.09},
+                {"start_s": 0.08, "dur_s": 0.24, "freq": 880.00, "amp": 0.36, "pan": 0.14, "decay_s": 0.13, "shimmer": 0.24, "glass_ping": 0.11},
+            ],
+            None,
+        ),
+        # Warm amber double-chime (dialog-warning)
+        (
+            "dialog-warning",
+            (),
+            0.42,
+            [
+                {"start_s": 0.00, "dur_s": 0.26, "freq": 698.46, "amp": 0.36, "pan": -0.15, "decay_s": 0.13, "shimmer": 0.20, "glass_ping": 0.10},
+                {"start_s": 0.12, "dur_s": 0.30, "freq": 587.33, "amp": 0.38, "pan": 0.15, "decay_s": 0.16, "shimmer": 0.18, "glass_ping": 0.09},
+            ],
+            None,
+        ),
+        # Firm resonant low ruby stop (dialog-error)
+        (
+            "dialog-error",
+            (),
+            0.44,
+            [
+                {"start_s": 0.00, "dur_s": 0.28, "freq": 293.66, "amp": 0.42, "pan": -0.10, "decay_s": 0.15, "shimmer": 0.16, "glass_ping": 0.06, "attack_s": 0.005},
+                {"start_s": 0.00, "dur_s": 0.22, "freq": 311.13, "amp": 0.16, "pan": 0.10, "decay_s": 0.10, "shimmer": 0.08, "glass_ping": 0.03, "attack_s": 0.005},
+                {"start_s": 0.11, "dur_s": 0.33, "freq": 220.00, "amp": 0.46, "pan": 0.00, "decay_s": 0.19, "shimmer": 0.14, "glass_ping": 0.05, "attack_s": 0.005},
+            ],
+            None,
+        ),
+        # Sparkling notification triplet (message / instant / email)
+        (
+            "message",
+            ("message-new-instant", "message-new-email"),
+            0.46,
+            [
+                {"start_s": 0.00, "dur_s": 0.28, "freq": 783.99, "amp": 0.30, "pan": -0.25, "decay_s": 0.14, "shimmer": 0.26, "glass_ping": 0.12},
+                {"start_s": 0.09, "dur_s": 0.30, "freq": 1046.50, "amp": 0.32, "pan": 0.22, "decay_s": 0.15, "shimmer": 0.26, "glass_ping": 0.12},
+                {"start_s": 0.18, "dur_s": 0.28, "freq": 1318.51, "amp": 0.30, "pan": 0.00, "decay_s": 0.16, "shimmer": 0.24, "glass_ping": 0.10},
+            ],
+            None,
+        ),
+        # Airy crystal/paper sweep + light release tick (trash-empty)
+        (
+            "trash-empty",
+            (),
+            0.38,
+            [
+                {"start_s": 0.21, "dur_s": 0.16, "freq": 987.77, "amp": 0.18, "pan": 0.12, "decay_s": 0.07, "shimmer": 0.18, "glass_ping": 0.10, "attack_s": 0.003},
+            ],
+            [
+                {"start_s": 0.00, "dur_s": 0.22, "amp": 0.48, "lp_alpha": 0.38, "hp_alpha": 0.82, "pan": -0.15},
+                {"start_s": 0.10, "dur_s": 0.24, "amp": 0.42, "lp_alpha": 0.26, "hp_alpha": 0.86, "pan": 0.18},
+            ],
+        ),
+        # Crisp ascending connect fifth (device-added + power-plug)
+        (
+            "device-added",
+            ("power-plug",),
+            0.30,
+            [
+                {"start_s": 0.00, "dur_s": 0.18, "freq": 523.25, "amp": 0.34, "pan": -0.18, "decay_s": 0.09, "shimmer": 0.22, "glass_ping": 0.11},
+                {"start_s": 0.08, "dur_s": 0.22, "freq": 783.99, "amp": 0.38, "pan": 0.18, "decay_s": 0.12, "shimmer": 0.26, "glass_ping": 0.12},
+            ],
+            None,
+        ),
+        # Crisp descending disconnect fifth (device-removed + power-unplug)
+        (
+            "device-removed",
+            ("power-unplug",),
+            0.30,
+            [
+                {"start_s": 0.00, "dur_s": 0.18, "freq": 783.99, "amp": 0.34, "pan": 0.18, "decay_s": 0.09, "shimmer": 0.22, "glass_ping": 0.10},
+                {"start_s": 0.08, "dur_s": 0.22, "freq": 523.25, "amp": 0.36, "pan": -0.18, "decay_s": 0.12, "shimmer": 0.18, "glass_ping": 0.08},
+            ],
+            None,
+        ),
+        # Calm two-beat low-power chime (battery-low)
+        (
+            "battery-low",
+            (),
+            0.48,
+            [
+                {"start_s": 0.00, "dur_s": 0.24, "freq": 392.00, "amp": 0.36, "pan": -0.12, "decay_s": 0.13, "shimmer": 0.16, "glass_ping": 0.07},
+                {"start_s": 0.18, "dur_s": 0.30, "freq": 329.63, "amp": 0.38, "pan": 0.12, "decay_s": 0.17, "shimmer": 0.14, "glass_ping": 0.06},
+            ],
+            None,
+        ),
+        # Urgent 3-pulse low-power alert (battery-caution)
+        (
+            "battery-caution",
+            (),
+            0.56,
+            [
+                {"start_s": 0.00, "dur_s": 0.22, "freq": 440.00, "amp": 0.38, "pan": -0.15, "decay_s": 0.11, "shimmer": 0.18, "glass_ping": 0.08},
+                {"start_s": 0.16, "dur_s": 0.22, "freq": 349.23, "amp": 0.40, "pan": 0.15, "decay_s": 0.11, "shimmer": 0.16, "glass_ping": 0.07},
+                {"start_s": 0.32, "dur_s": 0.24, "freq": 293.66, "amp": 0.42, "pan": 0.00, "decay_s": 0.14, "shimmer": 0.14, "glass_ping": 0.06},
+            ],
+            None,
+        ),
+        # Downward glass glide (window-minimized)
+        (
+            "window-minimized",
+            (),
+            0.20,
+            [
+                {"start_s": 0.00, "dur_s": 0.20, "freq": 880.00, "pitch_end": 523.25, "amp": 0.30, "pan": 0.0, "decay_s": 0.09, "shimmer": 0.18, "glass_ping": 0.06, "attack_s": 0.006},
+            ],
+            None,
+        ),
+        # Upward glass bloom (window-unminimized)
+        (
+            "window-unminimized",
+            (),
+            0.20,
+            [
+                {"start_s": 0.00, "dur_s": 0.20, "freq": 523.25, "pitch_end": 880.00, "amp": 0.30, "pan": 0.0, "decay_s": 0.10, "shimmer": 0.20, "glass_ping": 0.07, "attack_s": 0.006},
+            ],
+            None,
+        ),
+        # Elevated translucent crystal guard chime (window-attention / UAC)
+        (
+            "window-attention",
+            (),
+            0.48,
+            [
+                {"start_s": 0.00, "dur_s": 0.46, "freq": 880.00, "amp": 0.28, "pan": -0.22, "decay_s": 0.22, "shimmer": 0.26, "glass_ping": 0.14},
+                {"start_s": 0.04, "dur_s": 0.44, "freq": 1108.73, "amp": 0.28, "pan": 0.22, "decay_s": 0.22, "shimmer": 0.26, "glass_ping": 0.14},
+                {"start_s": 0.08, "dur_s": 0.40, "freq": 1318.51, "amp": 0.26, "pan": 0.00, "decay_s": 0.22, "shimmer": 0.24, "glass_ping": 0.12},
+            ],
+            None,
+        ),
+        # Task complete sparkling arpeggio (complete + complete-print)
+        (
+            "complete",
+            ("complete-print",),
+            0.56,
+            [
+                {"start_s": 0.00, "dur_s": 0.32, "freq": 523.25, "amp": 0.26, "pan": -0.30, "decay_s": 0.16, "shimmer": 0.22, "glass_ping": 0.10},
+                {"start_s": 0.08, "dur_s": 0.32, "freq": 659.25, "amp": 0.28, "pan": -0.10, "decay_s": 0.17, "shimmer": 0.24, "glass_ping": 0.10},
+                {"start_s": 0.16, "dur_s": 0.34, "freq": 783.99, "amp": 0.30, "pan": 0.15, "decay_s": 0.18, "shimmer": 0.25, "glass_ping": 0.11},
+                {"start_s": 0.24, "dur_s": 0.32, "freq": 1046.50, "amp": 0.32, "pan": 0.00, "decay_s": 0.20, "shimmer": 0.26, "glass_ping": 0.11},
+            ],
+            None,
+        ),
+        # Micro crisp glass click (button-pressed + screen-capture)
+        (
+            "button-pressed",
+            ("screen-capture",),
+            0.07,
+            [
+                {"start_s": 0.00, "dur_s": 0.06, "freq": 1860.0, "amp": 0.26, "pan": 0.0, "decay_s": 0.014, "shimmer": 0.16, "glass_ping": 0.14, "attack_s": 0.0015},
+            ],
+            [
+                {"start_s": 0.00, "dur_s": 0.025, "amp": 0.24, "lp_alpha": 0.55, "hp_alpha": 0.78, "pan": 0.0},
+            ],
+        ),
+        # Soft rounded glass menu pip (menu-click)
+        (
+            "menu-click",
+            (),
+            0.09,
+            [
+                {"start_s": 0.00, "dur_s": 0.085, "freq": 1320.0, "amp": 0.28, "pan": 0.0, "decay_s": 0.024, "shimmer": 0.18, "glass_ping": 0.10, "attack_s": 0.002},
+            ],
+            None,
+        ),
+    ]
+
+    written = 0
+    for primary, aliases, dur_s, notes, rustles in sound_specs:
+        wav_bytes = _synth_sound_event(dur_s, notes, rustles)
+        for stem in (primary, *aliases):
+            (stereo_dir / f"{stem}.wav").write_bytes(wav_bytes)
+            written += 1
+
+    _write_lf(
+        sound_root / "index.theme",
+        "[Sound Theme]\n"
+        "Name=Aero7-Sounds\n"
+        "Comment=Original open-source crystal glass Aero7 system sound theme\n"
+        "Inherits=freedesktop\n"
+        "Directories=stereo\n\n"
+        "[stereo]\n"
+        "OutputProfile=stereo\n",
+    )
+    return written
+
+
+# ---------------------------------------------------------------------------
+# 6. PURE-PYTHON GEOMETRIC / AURORA GLASS FALLBACK AVATARS (M3.2 OPEN-SOURCE)
+# ---------------------------------------------------------------------------
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+
+def _encode_rgba_png(width: int, height: int, rows: list[bytes]) -> bytes:
+    raw = b"".join(b"\x00" + r for r in rows)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(raw, level=6))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def _smoothstep(edge0: float, edge1: float, x: float) -> float:
+    if edge0 == edge1:
+        return 0.0 if x < edge0 else 1.0
+    t = (x - edge0) / (edge1 - edge0)
+    if t <= 0.0:
+        return 0.0
+    if t >= 1.0:
+        return 1.0
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _render_aero_avatar_png(
+    size: int,
+    shape: str,
+    bg_top: tuple[float, float, float],
+    bg_bot: tuple[float, float, float],
+    aurora: tuple[float, float, float],
+    accent: tuple[float, float, float],
+    phase: float,
+) -> bytes:
+    """Render an original 128x128 geometric/aurora Aero7 glass user avatar PNG."""
+    rows: list[bytes] = []
+    inv = 1.0 / float(max(1, size - 1))
+    cos35, sin35 = math.cos(0.61), math.sin(0.61)
+    sqrt3_2 = 0.8660254037844386
+
+    for y in range(size):
+        ty = y * inv
+        v = ty * 2.0 - 1.0
+        row = bytearray(size * 4)
+        edge_y = min(y, size - 1 - y)
+
+        for x in range(size):
+            tx = x * inv
+            u = tx * 2.0 - 1.0
+
+            # 1. Luminous diagonal aurora glass backdrop
+            gt = max(0.0, min(1.0, 0.62 * ty + 0.38 * tx))
+            r = bg_top[0] + (bg_bot[0] - bg_top[0]) * gt
+            g = bg_top[1] + (bg_bot[1] - bg_top[1]) * gt
+            b = bg_top[2] + (bg_bot[2] - bg_top[2]) * gt
+
+            # Soft upper-left crystal illumination bloom
+            dx0 = u + 0.36
+            dy0 = v + 0.42
+            bloom = math.exp(-(dx0 * dx0 + dy0 * dy0) * 1.45) * 0.42
+            r += (aurora[0] * 0.55 + 255.0 * 0.45 - r) * bloom
+            g += (aurora[1] * 0.55 + 255.0 * 0.45 - g) * bloom
+            b += (aurora[2] * 0.55 + 255.0 * 0.45 - b) * bloom
+
+            # Flowing sinusoidal aurora glass ribbon
+            rib_y = 0.22 * math.sin(2.4 * u + phase) - 0.16 * u
+            rib_d = v - rib_y
+            rib = math.exp(-(rib_d * rib_d) * 14.0) * 0.44
+            rib_core = math.exp(-(rib_d * rib_d) * 85.0) * 0.22
+            r += (aurora[0] - r) * rib + (255.0 - r) * rib_core
+            g += (aurora[1] - g) * rib + (255.0 - g) * rib_core
+            b += (aurora[2] - b) * rib + (255.0 - b) * rib_core
+
+            # 2. Anti-aliased geometric crystal centerpiece emblem
+            dist_c = math.hypot(u, v)
+            emblem = 0.0
+            facet = 0.5
+
+            if shape == "star4":
+                au, av = abs(u), abs(v)
+                d_star = (au ** 0.72 + av ** 0.72) ** (1.0 / 0.72) - 0.68
+                emblem = 1.0 - _smoothstep(-0.025, 0.025, d_star)
+                inner_d = math.hypot(u, v) - 0.20
+                inner_m = 1.0 - _smoothstep(-0.025, 0.025, inner_d)
+                facet = 0.85 - 0.40 * _smoothstep(-0.028, 0.028, u + v)
+                emblem = max(emblem * 0.78, inner_m * 0.92)
+            elif shape == "leaf":
+                lu = u * cos35 - v * sin35
+                lv = u * sin35 + v * cos35
+                d_vesica = max(math.hypot(lu - 0.36, lv) - 0.66, math.hypot(lu + 0.36, lv) - 0.66)
+                emblem = (1.0 - _smoothstep(-0.025, 0.025, d_vesica)) * 0.84
+                vein = math.exp(-(lu * lu) * 180.0) * emblem * 0.45
+                facet = (0.78 - 0.30 * _smoothstep(-0.024, 0.024, lu)) + vein
+            elif shape == "sunburst":
+                ang = math.atan2(v, u)
+                rad = 0.56 + 0.13 * math.cos(8.0 * ang)
+                d_sun = dist_c - rad
+                outer_m = (1.0 - _smoothstep(-0.025, 0.025, d_sun)) * 0.76
+                ring_m = (1.0 - _smoothstep(0.03, 0.075, abs(dist_c - 0.32))) * 0.88
+                emblem = max(outer_m, ring_m)
+                facet = 0.72 + 0.25 * math.cos(ang + 0.8)
+            elif shape == "orb":
+                orb_m = (1.0 - _smoothstep(-0.025, 0.025, dist_c - 0.46)) * 0.86
+                ou = u * cos35 - v * sin35
+                ov = (u * sin35 + v * cos35) * 2.35
+                ring_m = (1.0 - _smoothstep(0.035, 0.085, abs(math.hypot(ou, ov) - 0.68))) * 0.78
+                emblem = max(orb_m, ring_m)
+                hl = math.exp(-((u + 0.18) ** 2 + (v + 0.20) ** 2) * 8.0)
+                facet = 0.42 + 0.55 * hl
+            elif shape == "hexprism":
+                au, av = abs(u), abs(v)
+                d_hex = max(au * sqrt3_2 + av * 0.5, av) - 0.54
+                emblem = (1.0 - _smoothstep(-0.025, 0.025, d_hex)) * 0.84
+                # Smooth anti-aliased 3-plane isometric cube-in-hex crystal facets
+                s_top = 1.0 - _smoothstep(-0.022, 0.022, v + 0.52 * abs(u))
+                s_left = 1.0 - _smoothstep(-0.022, 0.022, u)
+                facet = s_top * 0.88 + (1.0 - s_top) * (s_left * 0.62 + (1.0 - s_left) * 0.36)
+            elif shape == "diamond":
+                d1 = abs(u) + abs(v) - 0.74
+                d2 = max(abs(u), abs(v)) - 0.44
+                m1 = (1.0 - _smoothstep(-0.025, 0.025, d1)) * 0.58
+                m2 = (1.0 - _smoothstep(-0.025, 0.025, d2)) * 0.82
+                emblem = max(m1, m2)
+                facet = 0.82 - 0.36 * _smoothstep(-0.028, 0.028, u - v)
+            elif shape == "wave":
+                w1 = 1.0 - _smoothstep(0.035, 0.08, abs(dist_c - 0.64))
+                w2 = 1.0 - _smoothstep(0.035, 0.08, abs(dist_c - 0.40))
+                w3 = 1.0 - _smoothstep(-0.025, 0.025, dist_c - 0.18)
+                emblem = max(w1 * 0.62, w2 * 0.76, w3 * 0.90)
+                facet = 0.55 + 0.35 * (1.0 - ty)
+            else:  # lotus
+                ang = math.atan2(v, u)
+                rad = 0.44 + 0.24 * abs(math.cos(3.0 * ang))
+                d_lot = dist_c - rad
+                petal = (1.0 - _smoothstep(-0.025, 0.025, d_lot)) * 0.80
+                core = (1.0 - _smoothstep(-0.025, 0.025, dist_c - 0.18)) * 0.94
+                emblem = max(petal, core)
+                facet = 0.48 + 0.48 * max(0.0, 1.0 - dist_c * 1.1)
+
+            if emblem > 0.0:
+                cr = accent[0] * (0.55 + 0.45 * facet) + 255.0 * (0.38 * max(0.0, facet - 0.4))
+                cg = accent[1] * (0.55 + 0.45 * facet) + 255.0 * (0.38 * max(0.0, facet - 0.4))
+                cb = accent[2] * (0.55 + 0.45 * facet) + 255.0 * (0.38 * max(0.0, facet - 0.4))
+                r += (min(255.0, cr) - r) * emblem
+                g += (min(255.0, cg) - g) * emblem
+                b += (min(255.0, cb) - b) * emblem
+
+            # 3. Signature Aero 7 upper glass dome specular sheen
+            dome_curve = -0.06 + 0.18 * (u * u)
+            dome = (1.0 - _smoothstep(-0.05, 0.06, v - dome_curve)) * (0.30 - 0.16 * ty)
+            if dome > 0.0:
+                r += (255.0 - r) * dome
+                g += (255.0 - g) * dome
+                b += (255.0 - b) * dome
+
+            # 4. Crisp 1px outer dark edge + 2px luminous inner crystal highlight rim
+            edge_d = min(edge_y, x, size - 1 - x)
+            if edge_d == 0:
+                r *= 0.56
+                g *= 0.60
+                b *= 0.66
+            elif edge_d <= 2:
+                rim = 0.36 if edge_d == 1 else 0.16
+                r += (255.0 - r) * rim
+                g += (255.0 - g) * rim
+                b += (255.0 - b) * rim
+
+            off = x * 4
+            row[off] = max(0, min(255, int(round(r))))
+            row[off + 1] = max(0, min(255, int(round(g))))
+            row[off + 2] = max(0, min(255, int(round(b))))
+            row[off + 3] = 255
+        rows.append(bytes(row))
+    return _encode_rgba_png(size, size, rows)
+
+
+def generate_fallback_avatars(avatars_dir: Path, size: int = 128) -> int:
+    """
+    Generate original 100% open-source geometric / aurora glass 128x128 PNG user avatars
+    into `dist/avatars/` as a clean-room fallback when no local BYOA avatars are present.
+    """
+    avatars_dir.mkdir(parents=True, exist_ok=True)
+    presets = [
+        ("aero7-aurora-sapphire.png", "star4", (18.0, 96.0, 188.0), (8.0, 38.0, 96.0), (88.0, 224.0, 255.0), (145.0, 236.0, 255.0), 0.3),
+        ("aero7-aurora-emerald.png", "leaf", (14.0, 134.0, 112.0), (8.0, 56.0, 62.0), (108.0, 246.0, 184.0), (156.0, 255.0, 196.0), 1.1),
+        ("aero7-aurora-amber.png", "sunburst", (222.0, 118.0, 24.0), (118.0, 42.0, 12.0), (255.0, 226.0, 118.0), (255.0, 214.0, 102.0), 2.0),
+        ("aero7-aurora-amethyst.png", "orb", (94.0, 56.0, 178.0), (32.0, 18.0, 82.0), (196.0, 146.0, 255.0), (218.0, 176.0, 255.0), 2.8),
+        ("aero7-prism-cyan.png", "hexprism", (14.0, 138.0, 198.0), (10.0, 58.0, 116.0), (126.0, 244.0, 255.0), (178.0, 248.0, 255.0), 0.7),
+        ("aero7-prism-coral.png", "diamond", (204.0, 64.0, 94.0), (92.0, 22.0, 54.0), (255.0, 176.0, 148.0), (255.0, 192.0, 178.0), 1.7),
+        ("aero7-crystal-wave.png", "wave", (12.0, 112.0, 152.0), (6.0, 42.0, 74.0), (84.0, 236.0, 226.0), (138.0, 246.0, 240.0), 3.4),
+        ("aero7-crystal-lotus.png", "lotus", (52.0, 126.0, 206.0), (24.0, 52.0, 118.0), (255.0, 224.0, 158.0), (255.0, 238.0, 190.0), 4.2),
+    ]
+    for fname, shape, bg_top, bg_bot, aurora, accent, phase in presets:
+        png_bytes = _render_aero_avatar_png(size, shape, bg_top, bg_bot, aurora, accent, phase)
+        (avatars_dir / fname).write_bytes(png_bytes)
+    return len(presets)
+
+
+# ---------------------------------------------------------------------------
+# 7. MAIN ENTRYPOINT
 # ---------------------------------------------------------------------------
 
 def make_explorer_action_svgs() -> dict[str, str]:
@@ -1240,10 +1961,10 @@ def generate_all_assets(dist_root: Path, manifest_path: Path) -> None:
     ext_assets = dist_root / "extension" / "aero7-glass@aero7-theme" / "assets"
     ext_assets.mkdir(parents=True, exist_ok=True)
     for st in ("normal", "hover", "active"):
-        (ext_assets / f"start-orb-{st}.svg").write_text(make_start_orb_svg(st), encoding="utf-8")
-    (ext_assets / "flip3d-icon.svg").write_text(make_flip3d_icon_svg(), encoding="utf-8")
+        (ext_assets / f"start-orb-{st}.svg").write_text(make_start_orb_svg(st), encoding="utf-8", newline="\n")
+    (ext_assets / "flip3d-icon.svg").write_text(make_flip3d_icon_svg(), encoding="utf-8", newline="\n")
     for fn, content in make_taskbar_tray_svgs().items():
-        (ext_assets / fn).write_text(content, encoding="utf-8")
+        (ext_assets / fn).write_text(content, encoding="utf-8", newline="\n")
 
     icon_root = dist_root / "icons" / "Aero7-Glass"
     places_dir = icon_root / "scalable" / "places"
@@ -1312,7 +2033,7 @@ MaxSize=64
 Context=Actions
 Type=Scalable
 """
-    (icon_root / "index.theme").write_text(icon_index, encoding="utf-8")
+    (icon_root / "index.theme").write_text(icon_index, encoding="utf-8", newline="\n")
 
     place_files = {
         "folder.svg": make_studio_folder_svg(),
@@ -1332,7 +2053,7 @@ Type=Scalable
         "network-workgroup.svg": make_studio_globe_svg("#168ae6"),
     }
     for fn, content in place_files.items():
-        (places_dir / fn).write_text(content, encoding="utf-8")
+        (places_dir / fn).write_text(content, encoding="utf-8", newline="\n")
 
     device_files = {
         "computer.svg": make_studio_computer_svg(),
@@ -1342,7 +2063,7 @@ Type=Scalable
         "printer.svg": make_printer_svg(),
     }
     for fn, content in device_files.items():
-        (devices_dir / fn).write_text(content, encoding="utf-8")
+        (devices_dir / fn).write_text(content, encoding="utf-8", newline="\n")
 
     app_files = {
         "system-file-manager.svg": make_studio_explorer_svg(),
@@ -1358,7 +2079,7 @@ Type=Scalable
         "preferences-desktop-wallpaper.svg": make_studio_computer_svg(),
     }
     for fn, content in app_files.items():
-        (apps_dir / fn).write_text(content, encoding="utf-8")
+        (apps_dir / fn).write_text(content, encoding="utf-8", newline="\n")
 
     mime_files = {
         "text-x-generic.svg": make_studio_doc_svg("#3c84d0", "DOC"),
@@ -1370,7 +2091,7 @@ Type=Scalable
         "text-x-script.svg": make_studio_doc_svg("#246094", "SH"),
     }
     for fn, content in mime_files.items():
-        (mimes_dir / fn).write_text(content, encoding="utf-8")
+        (mimes_dir / fn).write_text(content, encoding="utf-8", newline="\n")
 
     status_files = {
         "dialog-information.svg": make_status_orb_svg("#78e0ff", "#1468c8", "i"),
@@ -1379,13 +2100,13 @@ Type=Scalable
         "dialog-question.svg": make_status_orb_svg("#7ce6ff", "#1874d2", "?"),
     }
     for fn, content in status_files.items():
-        (status_dir / fn).write_text(content, encoding="utf-8")
+        (status_dir / fn).write_text(content, encoding="utf-8", newline="\n")
 
     for fn, content in make_explorer_action_svgs().items():
-        (actions_dir / fn).write_text(content, encoding="utf-8")
+        (actions_dir / fn).write_text(content, encoding="utf-8", newline="\n")
 
     for fn, content in make_symbolic_caption_svgs().items():
-        (actions_sym / fn).write_text(content, encoding="utf-8")
+        (actions_sym / fn).write_text(content, encoding="utf-8", newline="\n")
 
     # Procedural SVG fallbacks for dedicated Aero7 app icons (auto-cleared when native BYOA PNG overrides exist)
     for app_stem, fallback_src in (
@@ -1395,7 +2116,7 @@ Type=Scalable
     ):
         dst_svg = apps_dir / f"{app_stem}.svg"
         if not dst_svg.exists() and fallback_src.exists():
-            dst_svg.write_text(fallback_src.read_text(encoding="utf-8"), encoding="utf-8")
+            dst_svg.write_text(fallback_src.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
 
     cat_dirs = {
         "places": places_dir,
@@ -1416,14 +2137,14 @@ Type=Scalable
             for alias in aliases:
                 dst = target_dir / f"{alias}.svg"
                 if not dst.exists():
-                    dst.write_text(svg_txt, encoding="utf-8")
+                    dst.write_text(svg_txt, encoding="utf-8", newline="\n")
 
     wall_dir = dist_root / "wallpapers"
     wall_dir.mkdir(parents=True, exist_ok=True)
     desk_svg = wall_dir / "aero7-desktop.svg"
     logon_svg = wall_dir / "aero7-logon.svg"
-    desk_svg.write_text(make_desktop_wallpaper_svg(), encoding="utf-8")
-    logon_svg.write_text(make_logon_wallpaper_svg(), encoding="utf-8")
+    desk_svg.write_text(make_desktop_wallpaper_svg(), encoding="utf-8", newline="\n")
+    logon_svg.write_text(make_logon_wallpaper_svg(), encoding="utf-8", newline="\n")
 
     rsvg = shutil.which("rsvg-convert")
     if rsvg:
@@ -1431,6 +2152,8 @@ Type=Scalable
         subprocess.run([rsvg, "-w", "2560", "-h", "1440", str(logon_svg), "-o", str(wall_dir / "aero7-logon.png")], check=True)
 
     generate_cursor_theme(dist_root / "cursors" / "Aero7-Cursors", manifest)
+    generate_sound_theme(dist_root / "sounds" / "Aero7-Sounds")
+    generate_fallback_avatars(dist_root / "avatars")
 
 
 if __name__ == "__main__":
