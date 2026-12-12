@@ -968,4 +968,405 @@
     background-gradient-end: #bee6fd;
 }
 
+/* === TASKBAR TRAY MUTED / OFFLINE INDICATORS === */
+.aero7-tray-icon-btn.aero7-tray-muted,
+.aero7-tray-icon-btn.aero7-tray-offline {
+    border-color: rgba(255, 168, 152, 0.55);
+    background-color: rgba(180, 42, 32, 0.24);
+}
+
+/* === SHARED TRAY FLYOUT CHROME (WIN7 GLASS FRAME + OPAQUE WHITE INTERIOR) === */
+.aero7-vol-flyout-frame,
+.aero7-net-flyout-frame {
+    padding: 8px;
+}
+
+.aero7-vol-flyout-body,
+.aero7-net-flyout-body {
+    border-radius: 4px;
+    background-color: rgba(255, 255, 255, 0.97);
+    border: 1px solid rgba(20, 48, 78, 0.48);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.aero7-flyout-status-banner {
+    padding: 5px 10px;
+    font-size: 8.4pt;
+    color: #1c4c7c;
+    background-color: #ebf4fd;
+    border-bottom: 1px solid #c9dff3;
+}
+
+.aero7-flyout-status-banner.error {
+    color: #8f1d1d;
+    background-color: #fdeeee;
+    border-bottom: 1px solid #e9b9b9;
+}
+
+.aero7-flyout-footer {
+    padding: 7px 10px;
+    spacing: 8px;
+    border-top: 1px solid #d5e2ef;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f5f9fe;
+    background-gradient-end: #e7f0fa;
+    border-radius: 0 0 3px 3px;
+}
+
+.aero7-flyout-link-btn {
+    padding: 2px 4px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: #0054a6;
+    font-size: 8.8pt;
+    font-weight: 500;
+}
+
+.aero7-flyout-link-btn:hover {
+    color: #0074e0;
+    border-color: rgba(125, 162, 206, 0.55);
+    background-color: rgba(226, 241, 255, 0.72);
+}
+
+.aero7-flyout-icon-tool-btn {
+    padding: 4px 6px;
+    border-radius: 3px;
+    border: 1px solid #c0d0e0;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffffff;
+    background-gradient-end: #e6eef7;
+    color: #1c3a5c;
+}
+
+.aero7-flyout-icon-tool-btn:hover {
+    border-color: #3c7fb1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eaf6fd;
+    background-gradient-end: #c3e4fb;
+}
+
+/* === WIN7 VOLUME FLYOUT & PER-APP MIXER === */
+.aero7-vol-columns {
+    padding: 8px 6px 6px 6px;
+    spacing: 4px;
+}
+
+.aero7-vol-master-col {
+    padding: 2px 6px 4px 6px;
+    spacing: 4px;
+}
+
+.aero7-vol-col-caption {
+    font-size: 8.2pt;
+    font-weight: 600;
+    color: #395778;
+}
+
+.aero7-vol-device-icon,
+.aero7-vol-app-icon {
+    color: #1d4e80;
+    padding: 2px 0;
+}
+
+.aero7-vol-device-name,
+.aero7-vol-app-name {
+    font-size: 8.5pt;
+    color: #152536;
+    padding: 0 2px;
+}
+
+.aero7-vol-pct-label {
+    font-size: 9.6pt;
+    font-weight: 700;
+    color: #12375c;
+}
+
+.aero7-vol-pct-label.muted {
+    color: #7d8b99;
+}
+
+.aero7-vol-app-pct {
+    font-size: 8.8pt;
+}
+
+.aero7-vol-slider-canvas {
+    margin: 2px 0;
+}
+
+.aero7-vol-mute-btn {
+    width: 30px;
+    height: 26px;
+    border-radius: 3px;
+    border: 1px solid #9db0c4;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffffff;
+    background-gradient-end: #e2ebf4;
+    color: #1b3d60;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.aero7-vol-mute-btn:hover {
+    border-color: #3c7fb1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eaf6fd;
+    background-gradient-end: #bee6fd;
+}
+
+.aero7-vol-mute-btn.muted {
+    border-color: #c25750;
+    background-gradient-direction: vertical;
+    background-gradient-start: #fdebe9;
+    background-gradient-end: #f6cac6;
+    color: #9e1f19;
+}
+
+.aero7-vol-mute-btn.muted:hover {
+    border-color: #a8332b;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffe1de;
+    background-gradient-end: #f3b5b0;
+}
+
+.aero7-vol-mixer-divider {
+    width: 1px;
+    margin: 4px 4px;
+    background-color: #d6e2ef;
+}
+
+.aero7-vol-mixer-section {
+    padding: 2px 6px 4px 6px;
+    spacing: 4px;
+}
+
+.aero7-vol-mixer-header {
+    spacing: 6px;
+    padding-bottom: 2px;
+}
+
+.aero7-vol-mixer-scroll {
+    border-radius: 3px;
+}
+
+.aero7-vol-mixer-apps {
+    spacing: 6px;
+    padding: 2px 2px 4px 2px;
+}
+
+.aero7-vol-app-col {
+    padding: 4px 4px 4px 4px;
+    spacing: 3px;
+    border-radius: 3px;
+    border: 1px solid #e1eaf3;
+    background-color: #f9fbfe;
+}
+
+.aero7-vol-app-icon-wrap {
+    height: 24px;
+}
+
+.aero7-vol-empty-label {
+    padding: 24px 14px;
+    font-size: 8.8pt;
+    color: #5b6d80;
+}
+
+/* === WIN7 NETWORK & WI-FI FLYOUT (VAN) === */
+.aero7-net-header {
+    padding: 9px 11px 8px 11px;
+    spacing: 8px;
+    border-bottom: 1px solid #d7e3ef;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f8fbff;
+    background-gradient-end: #eaf2fb;
+    border-radius: 3px 3px 0 0;
+}
+
+.aero7-net-title {
+    font-size: 9.8pt;
+    font-weight: 700;
+    color: #143252;
+}
+
+.aero7-net-summary {
+    font-size: 8.3pt;
+    color: #426180;
+}
+
+.aero7-net-tools {
+    spacing: 5px;
+}
+
+.aero7-net-wifi-pill {
+    padding: 3px 8px;
+    border-radius: 3px;
+    border: 1px solid #9cb1c7;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f9fbfe;
+    background-gradient-end: #e2ebf5;
+    color: #324961;
+    font-size: 8.2pt;
+    font-weight: 600;
+}
+
+.aero7-net-wifi-pill.active {
+    border-color: #3c86bd;
+    background-gradient-direction: vertical;
+    background-gradient-start: #e8f5fe;
+    background-gradient-end: #c4e4fc;
+    color: #103e6b;
+}
+
+.aero7-net-wifi-pill:hover {
+    border-color: #2f77b0;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eff8ff;
+    background-gradient-end: #cce8fd;
+}
+
+.aero7-net-scroll {
+    padding: 4px 6px;
+}
+
+.aero7-net-list {
+    spacing: 4px;
+    padding: 2px 2px 4px 2px;
+}
+
+.aero7-net-section-title {
+    padding: 5px 4px 2px 4px;
+    font-size: 8.3pt;
+    font-weight: 600;
+    color: #36597e;
+}
+
+.aero7-net-row,
+.aero7-net-row-wrap {
+    padding: 6px 8px;
+    spacing: 8px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background-color: transparent;
+}
+
+.aero7-net-row:hover,
+.aero7-net-row-wrap:hover {
+    border-color: #b7d4f2;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f5fafe;
+    background-gradient-end: #e4f1fc;
+}
+
+.aero7-net-row.connected,
+.aero7-net-row-wrap.connected {
+    border-color: #c2dcf4;
+    background-color: #f2f8fe;
+}
+
+.aero7-net-row-wrap.selected {
+    border-color: #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #edf6fe;
+    background-gradient-end: #d5eafa;
+}
+
+.aero7-net-row-main {
+    spacing: 8px;
+}
+
+.aero7-net-row-select-btn {
+    padding: 0;
+    border: none;
+    background-color: transparent;
+}
+
+.aero7-net-row-select-content {
+    spacing: 8px;
+}
+
+.aero7-net-row-icon {
+    color: #1d5791;
+}
+
+.aero7-net-row-title {
+    font-size: 9pt;
+    font-weight: 600;
+    color: #132233;
+}
+
+.aero7-net-row-sub {
+    font-size: 8.1pt;
+    color: #50667d;
+}
+
+.aero7-net-lock-icon {
+    color: #5a6f85;
+    padding-left: 4px;
+}
+
+.aero7-net-signal-bars {
+    margin-right: 2px;
+}
+
+.aero7-net-action-btn {
+    padding: 3px 9px;
+    border-radius: 3px;
+    border: 1px solid #8ea4bc;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f8fbfe;
+    background-gradient-end: #dce7f3;
+    color: #172738;
+    font-size: 8.3pt;
+    font-weight: 500;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.aero7-net-action-btn:hover {
+    border-color: #3c7fb1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eaf6fd;
+    background-gradient-end: #bee6fd;
+}
+
+.aero7-net-action-btn.primary {
+    border-color: #3c7fb1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eaf5fe;
+    background-gradient-end: #c5e2fb;
+    color: #0e345a;
+}
+
+.aero7-net-action-btn.primary:hover {
+    border-color: #2166a3;
+    background-gradient-direction: vertical;
+    background-gradient-start: #dbf0ff;
+    background-gradient-end: #a8d6fa;
+}
+
+.aero7-net-pwd-box {
+    padding: 6px 2px 2px 2px;
+    spacing: 6px;
+}
+
+.aero7-net-pwd-entry {
+    padding: 4px 8px;
+    border-radius: 2px;
+    border: 1px solid #569de5;
+    background-color: #ffffff;
+    color: #141c24;
+    caret-color: #141c24;
+    font-size: 8.8pt;
+}
+
+.aero7-net-pwd-actions {
+    spacing: 6px;
+}
+
+.aero7-net-empty-note {
+    padding: 10px 8px;
+    font-size: 8.6pt;
+    color: #5b6e82;
+}
+
+
 

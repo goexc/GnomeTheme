@@ -16,6 +16,8 @@ import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { createGlassBackdrop, getAppHotTrackRgb } from './glassShader.js';
+import { AeroNetworkFlyout, launchNetworkAndSharingCenter } from './networkFlyout.js';
+import { AeroVolumeFlyout } from './volumeFlyout.js';
 import {
     formatCalendarHeader,
     formatTaskbarDate,
@@ -43,6 +45,10 @@ export class AeroTaskbar {
         this._taskListBox = null;
         this._clockTimeLabel = null;
         this._clockDateLabel = null;
+        this._netBtn = null;
+        this._netIcon = null;
+        this._volBtn = null;
+        this._volIcon = null;
         this._showDesktopBtn = null;
         this._showDesktopCanvas = null;
         this._showDesktopPeekTimer = 0;
@@ -65,6 +71,12 @@ export class AeroTaskbar {
         this._flyout = null;
         this._flyoutOverlay = null;
         this._flyoutKind = null;
+        this._volumeFlyout = null;
+        this._networkFlyout = null;
+        this._netBtn = null;
+        this._netIcon = null;
+        this._volBtn = null;
+        this._volIcon = null;
         this._analogCanvas = null;
         this._flyoutDigitalLabel = null;
         this._flyoutWeekdayLabel = null;
@@ -106,6 +118,23 @@ export class AeroTaskbar {
         this._panelVisSignalId = Main.layoutManager.panelBox.connect('notify::visible', () => {
             if (!this._destroyed && Main.layoutManager.panelBox.visible)
                 this._suppressTopPanel();
+        });
+
+        this._volumeFlyout = new AeroVolumeFlyout(this._settings, {
+            onBeforeOpen: () => {
+                this._startMenu.close();
+                this._closeBuiltinFlyout();
+                this._networkFlyout?.close();
+            },
+            onStateChanged: (state) => this._updateVolumeTrayState(state),
+        });
+        this._networkFlyout = new AeroNetworkFlyout(this._settings, {
+            onBeforeOpen: () => {
+                this._startMenu.close();
+                this._closeBuiltinFlyout();
+                this._volumeFlyout?.close();
+            },
+            onStateChanged: (state) => this._updateNetworkTrayState(state),
         });
 
         this._buildBar();
@@ -175,9 +204,13 @@ export class AeroTaskbar {
             }
         }
         this._lastLang = curLang;
+        this._volumeFlyout?.updateSettings();
+        this._networkFlyout?.updateSettings();
     }
 
     setStartMenuOpenState(isOpen) {
+        if (isOpen)
+            this._closeFlyout();
         if (!this._startBtn)
             return;
         if (isOpen) {
@@ -376,39 +409,81 @@ export class AeroTaskbar {
         });
         tray.add_child(actionBtn);
 
-        // 3. Network monitor + cable -> Opens Network Settings (right-click toggles Glass Controls)
+        // 3. Network monitor + cable -> Left-click toggles Aero7 Network/Wi-Fi flyout, right-click opens quick menu
+        this._netIcon = makeTrayIcon(this._assets.trayNetwork, 'network-wired-symbolic', trayIconPx);
         const netBtn = new St.Button({
             style_class: 'aero7-tray-icon-btn',
-            child: makeTrayIcon(this._assets.trayNetwork, 'network-wired-symbolic', trayIconPx),
+            child: this._netIcon,
             y_align: Clutter.ActorAlign.CENTER,
         });
+        this._netBtn = netBtn;
         netBtn.connect('button-press-event', (_actor, event) => {
             this._startMenu.close();
-            if (event.get_button() === 3) {
-                this._toggleGlassControlsFlyout();
+            const btn = event.get_button();
+            if (btn === 3) {
+                this._openTrayQuickMenu('network-menu', netBtn, [
+                    {
+                        label: this._t('net.openCenter'),
+                        onClick: () => launchNetworkAndSharingCenter(),
+                    },
+                    {
+                        label: this._t('net.networkSettings'),
+                        onClick: () => {
+                            try { GLib.spawn_command_line_async('gnome-control-center network'); } catch (_e) { /* ignore */ }
+                        },
+                    },
+                    { sep: true },
+                    {
+                        label: this._t('taskbar.glassColorization'),
+                        onClick: () => this._toggleGlassControlsFlyout(),
+                    },
+                ]);
                 return Clutter.EVENT_STOP;
             }
-            this._closeFlyout();
-            GLib.spawn_command_line_async('gnome-control-center network');
-            return Clutter.EVENT_STOP;
+            if (btn === 1) {
+                this._networkFlyout?.toggle(netBtn);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
         });
         tray.add_child(netBtn);
 
-        // 4. Speaker volume -> Opens Sound Settings (right-click toggles Glass Controls)
+        // 4. Speaker volume -> Left-click toggles Aero7 Volume & Mixer flyout, right-click opens quick menu
+        this._volIcon = makeTrayIcon(this._assets.trayVolume, 'audio-volume-high-symbolic', trayIconPx);
         const volBtn = new St.Button({
             style_class: 'aero7-tray-icon-btn',
-            child: makeTrayIcon(this._assets.trayVolume, 'audio-volume-high-symbolic', trayIconPx),
+            child: this._volIcon,
             y_align: Clutter.ActorAlign.CENTER,
         });
+        this._volBtn = volBtn;
         volBtn.connect('button-press-event', (_actor, event) => {
             this._startMenu.close();
-            if (event.get_button() === 3) {
-                this._toggleGlassControlsFlyout();
+            const btn = event.get_button();
+            if (btn === 3) {
+                this._openTrayQuickMenu('volume-menu', volBtn, [
+                    {
+                        label: this._t('vol.openMixer'),
+                        onClick: () => this._volumeFlyout?.open(volBtn, { expandMixer: true }),
+                    },
+                    {
+                        label: this._t('vol.soundSettings'),
+                        onClick: () => {
+                            try { GLib.spawn_command_line_async('gnome-control-center sound'); } catch (_e) { /* ignore */ }
+                        },
+                    },
+                    { sep: true },
+                    {
+                        label: this._t('taskbar.glassColorization'),
+                        onClick: () => this._toggleGlassControlsFlyout(),
+                    },
+                ]);
                 return Clutter.EVENT_STOP;
             }
-            this._closeFlyout();
-            GLib.spawn_command_line_async('gnome-control-center sound');
-            return Clutter.EVENT_STOP;
+            if (btn === 1) {
+                this._volumeFlyout?.toggle(volBtn);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
         });
         tray.add_child(volBtn);
 
@@ -556,6 +631,7 @@ export class AeroTaskbar {
         sub(global.workspace_manager, 'active-workspace-changed', () => this._scheduleRefresh());
         sub(global.window_manager, 'minimize', () => this._scheduleRefresh());
         sub(global.window_manager, 'unminimize', () => this._scheduleRefresh());
+        sub(Main.overview, 'showing', () => this._closeFlyout());
         sub(global.window_manager, 'destroy', () => this._scheduleRefresh());
     }
 
@@ -1069,6 +1145,123 @@ export class AeroTaskbar {
         root.set_position(x, monitor.y + monitor.height - barH - natH - 6);
     }
 
+    _openTrayQuickMenu(kind, anchor, items) {
+        if (this._flyout && this._flyoutKind === kind) {
+            this._closeFlyout();
+            return;
+        }
+        this._closeFlyout();
+
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor)
+            return;
+        const barH = this._settings.get_int('taskbar-height');
+        this._createFlyoutBackdrop(kind, monitor, barH);
+
+        const root = new St.Widget({
+            style_class: 'aero7-quick-popup-root',
+            layout_manager: new Clutter.BinLayout(),
+            reactive: true,
+        });
+        const glass = createGlassBackdrop({
+            styleClass: 'aero7-quick-glass',
+            blurRadius: this._settings.get_int('blur-radius'),
+            brightness: 0.92,
+            tintHex: this._settings.get_string('glass-tint-color'),
+            opacity: Math.min(0.80, this._settings.get_double('glass-opacity') + 0.10),
+            streakIntensity: this._settings.get_double('streak-intensity'),
+            glossSplit: 0.30,
+            rimStrength: 0.80,
+            radius: 7.0,
+        });
+        root.add_child(glass.actor);
+
+        const body = new St.BoxLayout({
+            style_class: 'aero7-jumplist-card',
+            orientation: Clutter.Orientation.VERTICAL,
+            width: 242,
+        });
+
+        for (const item of items) {
+            if (item.sep) {
+                body.add_child(new St.Widget({ style_class: 'aero7-start-left-sep', x_expand: true }));
+                continue;
+            }
+            const btn = new St.Button({
+                style_class: 'aero7-jumplist-item',
+                x_expand: true,
+                child: new St.Label({ text: item.label, x_align: Clutter.ActorAlign.START }),
+            });
+            btn.connect('clicked', () => {
+                this._closeFlyout();
+                item.onClick();
+            });
+            body.add_child(btn);
+        }
+
+        root.add_child(body);
+        this._flyout = root;
+        Main.uiGroup.add_child(root);
+
+        const [, natW] = root.get_preferred_width(-1);
+        const [, natH] = root.get_preferred_height(-1);
+        let anchorX = monitor.x + monitor.width - natW - 8;
+        if (anchor && anchor.get_stage()) {
+            const [ax] = anchor.get_transformed_position();
+            const [aw] = anchor.get_transformed_size();
+            anchorX = Math.round(ax + aw / 2 - natW / 2);
+        }
+        const x = Math.max(monitor.x + 6, Math.min(anchorX, monitor.x + monitor.width - natW - 6));
+        root.set_position(x, monitor.y + monitor.height - barH - natH - 6);
+    }
+
+    _updateVolumeTrayState(state) {
+        if (this._destroyed || !state)
+            return;
+        if (this._volBtn) {
+            if (state.muted || !state.available)
+                this._volBtn.add_style_class_name('aero7-tray-muted');
+            else
+                this._volBtn.remove_style_class_name('aero7-tray-muted');
+        }
+        // Only swap symbolic icon when no custom BYOA/Aero PNG gicon is active
+        if (this._volIcon && !this._assets.trayVolume) {
+            if (!state.available || state.muted || state.volume <= 0)
+                this._volIcon.icon_name = 'audio-volume-muted-symbolic';
+            else if (state.volume < 34)
+                this._volIcon.icon_name = 'audio-volume-low-symbolic';
+            else if (state.volume < 68)
+                this._volIcon.icon_name = 'audio-volume-medium-symbolic';
+            else
+                this._volIcon.icon_name = 'audio-volume-high-symbolic';
+        }
+    }
+
+    _updateNetworkTrayState(state) {
+        if (this._destroyed || !state)
+            return;
+        if (this._netBtn) {
+            if (!state.available || !state.connected)
+                this._netBtn.add_style_class_name('aero7-tray-offline');
+            else
+                this._netBtn.remove_style_class_name('aero7-tray-offline');
+        }
+        if (this._netIcon && !this._assets.trayNetwork) {
+            if (!state.available || !state.connected)
+                this._netIcon.icon_name = 'network-offline-symbolic';
+            else if (state.wired)
+                this._netIcon.icon_name = 'network-wired-symbolic';
+            else if (state.signal >= 75)
+                this._netIcon.icon_name = 'network-wireless-signal-excellent-symbolic';
+            else if (state.signal >= 50)
+                this._netIcon.icon_name = 'network-wireless-signal-good-symbolic';
+            else if (state.signal >= 25)
+                this._netIcon.icon_name = 'network-wireless-signal-ok-symbolic';
+            else
+                this._netIcon.icon_name = 'network-wireless-signal-weak-symbolic';
+        }
+    }
+
     _launchTaskManager() {
         try {
             const localBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-taskmgr']);
@@ -1548,7 +1741,7 @@ export class AeroTaskbar {
         Main.uiGroup.add_child(this._flyoutOverlay);
     }
 
-    _closeFlyout() {
+    _closeBuiltinFlyout() {
         const hadAnalog = Boolean(this._analogCanvas);
         this._flyoutKind = null;
         this._analogCanvas = null;
@@ -1566,6 +1759,12 @@ export class AeroTaskbar {
         }
         if (hadAnalog && !this._destroyed)
             this._scheduleClockTick();
+    }
+
+    _closeFlyout() {
+        this._closeBuiltinFlyout();
+        this._volumeFlyout?.close();
+        this._networkFlyout?.close();
     }
 
     _syncIconGeometries() {
@@ -1684,6 +1883,10 @@ export class AeroTaskbar {
         this._destroyed = true;
         this._cancelShowDesktopPeekTimer();
         this._closeFlyout();
+        this._volumeFlyout?.destroy();
+        this._volumeFlyout = null;
+        this._networkFlyout?.destroy();
+        this._networkFlyout = null;
 
         this._stopClockTimer();
         this._taskBtnMap.clear();
@@ -1717,6 +1920,10 @@ export class AeroTaskbar {
         this._flipIcon = null;
         this._clockTimeLabel = null;
         this._clockDateLabel = null;
+        this._netBtn = null;
+        this._netIcon = null;
+        this._volBtn = null;
+        this._volIcon = null;
         this._showDesktopBtn = null;
         this._showDesktopCanvas = null;
 
