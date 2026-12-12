@@ -948,18 +948,8 @@ def _dist_poly_edge(px: float, py: float, poly: list[tuple[float, float]]) -> fl
     return best
 
 
-def _render_aero_arrow(size: int = 32) -> list[int]:
-    buf = [0] * (size * size)
+def _draw_aero_polygon(buf: list[int], size: int, poly: list[tuple[float, float]]) -> None:
     s = size / 32.0
-    poly = [
-        (3 * s, 2 * s),
-        (3 * s, 24.5 * s),
-        (8.5 * s, 19.2 * s),
-        (12.2 * s, 27.5 * s),
-        (15.6 * s, 26.0 * s),
-        (11.9 * s, 17.8 * s),
-        (19.0 * s, 17.8 * s),
-    ]
     for y in range(size):
         for x in range(size):
             px, py = x - 1.4 * s, y - 1.8 * s
@@ -980,7 +970,194 @@ def _render_aero_arrow(size: int = 32) -> list[int]:
             if d < 1.25 * s:
                 cov = max(0.0, min(1.0, (1.25 * s - d) / (0.85 * s)))
                 _blend_pixel(buf, size, size, x, y, 18, 28, 42, int(245 * cov))
+
+
+def _render_aero_arrow(size: int = 32) -> list[int]:
+    buf = [0] * (size * size)
+    s = size / 32.0
+    poly = [
+        (3 * s, 2 * s),
+        (3 * s, 24.5 * s),
+        (8.5 * s, 19.2 * s),
+        (12.2 * s, 27.5 * s),
+        (15.6 * s, 26.0 * s),
+        (11.9 * s, 17.8 * s),
+        (19.0 * s, 17.8 * s),
+    ]
+    _draw_aero_polygon(buf, size, poly)
     return buf
+
+
+def _render_diag_double_arrow(size: int, mirror_x: bool = False) -> tuple[list[int], int, int]:
+    buf = [0] * (size * size)
+    s = size / 32.0
+    cx = cy = size / 2.0
+    inv_sqrt2 = 0.7071067811865475
+    sign = -1.0 if mirror_x else 1.0
+    local_pts = [
+        (-12.4, 0.0),
+        (-6.6, -5.8),
+        (-6.6, -1.9),
+        (6.6, -1.9),
+        (6.6, -5.8),
+        (12.4, 0.0),
+        (6.6, 5.8),
+        (6.6, 1.9),
+        (-6.6, 1.9),
+        (-6.6, 5.8),
+    ]
+    poly = [
+        (cx + sign * (u - v) * inv_sqrt2 * s, cy + (u + v) * inv_sqrt2 * s)
+        for u, v in local_pts
+    ]
+    _draw_aero_polygon(buf, size, poly)
+    return buf, size // 2, size // 2
+
+
+def _render_up_arrow(size: int = 32) -> tuple[list[int], int, int]:
+    buf = [0] * (size * size)
+    s = size / 32.0
+    poly = [
+        (16.0 * s, 3.5 * s),
+        (23.5 * s, 14.5 * s),
+        (18.7 * s, 14.5 * s),
+        (18.7 * s, 27.5 * s),
+        (13.3 * s, 27.5 * s),
+        (13.3 * s, 14.5 * s),
+        (8.5 * s, 14.5 * s),
+    ]
+    _draw_aero_polygon(buf, size, poly)
+    return buf, size // 2, max(1, int(round(3.5 * s)))
+
+
+def _render_help_cursor(size: int = 32) -> tuple[list[int], int, int]:
+    buf = _render_aero_arrow(size)
+    s = size / 32.0
+    qx = 23.6 * s
+    arc_cy = 17.4 * s
+    arc_r = 3.2 * s
+    hook_pts: list[tuple[float, float]] = []
+    for i in range(25):
+        deg = 195.0 + (412.0 - 195.0) * (i / 24.0)
+        rad = math.radians(deg)
+        hook_pts.append((qx + arc_r * math.cos(rad), arc_cy + arc_r * math.sin(rad)))
+    hook_pts.extend([
+        (qx + 0.55 * s, 21.3 * s),
+        (qx, 22.3 * s),
+        (qx, 24.0 * s),
+    ])
+    dot_x, dot_y = qx, 27.6 * s
+
+    def _q_dist(px: float, py: float) -> float:
+        best = math.hypot(px - dot_x, py - dot_y) - 0.15 * s
+        for i in range(len(hook_pts) - 1):
+            x1, y1 = hook_pts[i]
+            x2, y2 = hook_pts[i + 1]
+            best = min(best, _dist_seg(px, py, x1, y1, x2, y2))
+        return best
+
+    for y in range(size):
+        for x in range(size):
+            ds = _q_dist(x + 0.5 - 1.1 * s, y + 0.5 - 1.4 * s)
+            if ds < 2.9 * s:
+                alpha = int(78 * max(0.0, min(1.0, (2.9 * s - ds) / (1.5 * s))))
+                _blend_pixel(buf, size, size, x, y, 0, 14, 34, alpha)
+
+    for y in range(size):
+        for x in range(size):
+            px, py = x + 0.5, y + 0.5
+            d = _q_dist(px, py)
+            if d < 2.35 * s:
+                cov_out = max(0.0, min(1.0, (2.35 * s - d) / (0.85 * s)))
+                _blend_pixel(buf, size, size, x, y, 14, 42, 74, int(248 * cov_out))
+            if d < 1.42 * s:
+                cov_in = max(0.0, min(1.0, (1.42 * s - d) / (0.65 * s)))
+                t = max(0.0, min(1.0, (py - 13.8 * s) / (14.5 * s)))
+                r = int(124 * (1.0 - t) + 18 * t)
+                g = int(230 * (1.0 - t) + 124 * t)
+                b = int(255 * (1.0 - t) + 214 * t)
+                if d < 0.65 * s and py < 19.0 * s:
+                    r = min(255, r + 65)
+                    g = min(255, g + 35)
+                _blend_pixel(buf, size, size, x, y, r, g, b, int(255 * cov_in))
+
+    return buf, max(1, int(round(3 * s))), max(1, int(round(2 * s)))
+
+
+def _render_pencil_cursor(size: int = 32) -> tuple[list[int], int, int]:
+    buf = [0] * (size * size)
+    s = size / 32.0
+    inv_sqrt2 = 0.7071067811865475
+    ox, oy = 4.0 * s, 4.0 * s
+    local_poly = [
+        (0.0, 0.0),
+        (7.4, -3.1),
+        (27.0, -3.1),
+        (28.4, -2.0),
+        (28.4, 2.0),
+        (27.0, 3.1),
+        (7.4, 3.1),
+    ]
+    poly = [
+        (ox + (u - v) * inv_sqrt2 * s, oy + (u + v) * inv_sqrt2 * s)
+        for u, v in local_poly
+    ]
+
+    for y in range(size):
+        for x in range(size):
+            px, py = x - 1.3 * s, y - 1.7 * s
+            if _point_in_poly(px, py, poly):
+                _blend_pixel(buf, size, size, x, y, 0, 12, 28, 72)
+            else:
+                d = _dist_poly_edge(px, py, poly)
+                if d < 1.8 * s:
+                    _blend_pixel(buf, size, size, x, y, 0, 12, 28, int(58 * (1.0 - d / (1.8 * s))))
+
+    for y in range(size):
+        for x in range(size):
+            px, py = x + 0.5, y + 0.5
+            inside = _point_in_poly(px, py, poly)
+            d = _dist_poly_edge(px, py, poly)
+            if inside:
+                dx = (px - ox) / s
+                dy = (py - oy) / s
+                u = (dx + dy) * inv_sqrt2
+                v = (dy - dx) * inv_sqrt2
+                if u < 3.4:
+                    if v < 0.0:
+                        r, g, b = 74, 86, 104
+                    else:
+                        r, g, b = 34, 42, 54
+                elif u < 7.4:
+                    if v < -0.4:
+                        r, g, b = 248, 228, 190
+                    else:
+                        r, g, b = 216, 182, 134
+                elif u < 22.6:
+                    if v < -1.0:
+                        r, g, b = 252, 254, 255
+                    elif v <= 1.0:
+                        r, g, b = 212, 236, 252
+                    else:
+                        r, g, b = 152, 194, 228
+                elif u < 25.0:
+                    if v < 0.0:
+                        r, g, b = 204, 218, 232
+                    else:
+                        r, g, b = 136, 154, 174
+                else:
+                    if v < 0.0:
+                        r, g, b = 240, 148, 156
+                    else:
+                        r, g, b = 198, 96, 108
+                _blend_pixel(buf, size, size, x, y, r, g, b, 255)
+                if abs(u - 7.4) < 0.45 or abs(u - 22.6) < 0.45 or abs(u - 25.0) < 0.45:
+                    _blend_pixel(buf, size, size, x, y, 42, 60, 82, 135)
+            if d < 1.18 * s:
+                cov = max(0.0, min(1.0, (1.18 * s - d) / (0.8 * s)))
+                _blend_pixel(buf, size, size, x, y, 18, 28, 42, int(245 * cov))
+
+    return buf, max(1, int(round(4 * s))), max(1, int(round(4 * s)))
 
 
 def _draw_aero_ring(buf: list[int], size: int, cx: float, cy: float, r_outer: float, r_inner: float, phase: float) -> None:
@@ -1100,6 +1277,16 @@ def generate_cursor_theme(out_dir: Path, manifest: dict) -> None:
 
     for kind in ("hand2", "xterm", "sb_h_double_arrow", "sb_v_double_arrow", "fleur", "crosshair", "not-allowed"):
         px, hx, hy = _render_simple_glyph(32, kind)
+        write_xcursor(cursors_dir / kind, [(32, 32, 32, hx, hy, 0, px)])
+
+    extra_cursors = {
+        "nwse-resize": _render_diag_double_arrow(32, mirror_x=False),
+        "nesw-resize": _render_diag_double_arrow(32, mirror_x=True),
+        "help": _render_help_cursor(32),
+        "up_arrow": _render_up_arrow(32),
+        "pencil": _render_pencil_cursor(32),
+    }
+    for kind, (px, hx, hy) in extra_cursors.items():
         write_xcursor(cursors_dir / kind, [(32, 32, 32, hx, hy, 0, px)])
 
     for canonical, aliases in manifest.get("cursor_aliases", {}).items():

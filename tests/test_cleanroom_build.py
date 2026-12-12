@@ -203,25 +203,63 @@ class TestIsolatedCleanroomBuild(unittest.TestCase):
             self.assertIn("2560", txt)
             self.assertIn("1440", txt)
 
-        # Binary XCursor validation (magic + 12-frame animated loading cursors)
-        cur_dir = self.dist / "cursors" / "Aero7-Cursors" / "cursors"
-        self.assertTrue((self.dist / "cursors" / "Aero7-Cursors" / "index.theme").is_file())
-        for cname, expected_frames in (
-            ("left_ptr", 1),
-            ("default", 1),
-            ("watch", 12),
-            ("left_ptr_watch", 12),
-            ("hand2", 1),
-            ("xterm", 1),
-        ):
-            cpath = cur_dir / cname
-            self.assertTrue(cpath.is_file(), f"Missing procedural XCursor `{cname}`")
+        # Binary XCursor validation: full 15/15 manifest cursor groups + all aliases
+        manifest = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
+        cursor_aliases: dict[str, list[str]] = manifest["cursor_aliases"]
+        self.assertEqual(len(cursor_aliases), 15, f"Expected 15 cursor groups in manifest, got {len(cursor_aliases)}")
+
+        cur_root = self.dist / "cursors" / "Aero7-Cursors"
+        cur_dir = cur_root / "cursors"
+        cur_index = cur_root / "index.theme"
+        self.assertTrue(cur_index.is_file())
+        self.assertNotIn(b"\r\n", cur_index.read_bytes(), "cursors/Aero7-Cursors/index.theme contains CRLF")
+
+        animated_cursors = {"watch", "left_ptr_watch"}
+        expected_hotspots = {
+            "left_ptr": (3, 2),
+            "nwse-resize": (16, 16),
+            "nesw-resize": (16, 16),
+            "help": (3, 2),
+            "up_arrow": (16, 4),
+            "pencil": (4, 4),
+        }
+
+        missing_cursors: list[str] = []
+        for canonical, aliases in cursor_aliases.items():
+            cpath = cur_dir / canonical
+            if not cpath.is_file():
+                missing_cursors.append(canonical)
+                continue
             raw = cpath.read_bytes()
             magic, hdr_sz, version, ntoc = struct.unpack_from("<4sIII", raw, 0)
-            self.assertEqual(magic, b"Xcur", f"Invalid XCursor magic in {cname}")
+            self.assertEqual(magic, b"Xcur", f"Invalid XCursor magic in {canonical}")
             self.assertEqual(hdr_sz, 16)
             self.assertEqual(version, 0x00010000)
-            self.assertEqual(ntoc, expected_frames, f"Unexpected frame count in {cname}")
+            expected_frames = 12 if canonical in animated_cursors else 1
+            self.assertEqual(ntoc, expected_frames, f"Unexpected frame count in {canonical}")
+
+            # Validate first image chunk header, hotspot bounds, and non-blank alpha payload
+            toc_type, _toc_sub, chunk_off = struct.unpack_from("<III", raw, hdr_sz)
+            self.assertEqual(toc_type, 0xFFFD0002, f"Unexpected TOC type in {canonical}")
+            ch_sz, ch_type, _nom, _ver, w, h, xhot, yhot, _delay = struct.unpack_from("<IIIIIIIII", raw, chunk_off)
+            self.assertEqual(ch_sz, 36)
+            self.assertEqual(ch_type, 0xFFFD0002)
+            self.assertEqual((w, h), (32, 32), f"Unexpected dimensions in {canonical}")
+            self.assertTrue(0 <= xhot < w and 0 <= yhot < h, f"Out-of-bounds hotspot {(xhot, yhot)} in {canonical}")
+            if canonical in expected_hotspots:
+                self.assertEqual((xhot, yhot), expected_hotspots[canonical], f"Unexpected hotspot for {canonical}")
+            pixels = struct.unpack_from(f"<{w * h}I", raw, chunk_off + ch_sz)
+            non_empty = sum(1 for px in pixels if (px >> 24) & 0xFF > 0)
+            self.assertGreater(non_empty, 20, f"Procedural cursor `{canonical}` appears blank ({non_empty} visible px)")
+
+            for alias in aliases:
+                apath = cur_dir / alias
+                if not apath.is_file():
+                    missing_cursors.append(f"{canonical}->{alias}")
+                else:
+                    self.assertEqual(apath.read_bytes(), raw, f"Cursor alias `{alias}` bytes differ from `{canonical}`")
+
+        self.assertEqual(missing_cursors, [], f"Missing procedural XCursor groups/aliases: {missing_cursors}")
 
     def test_shared_chrome_and_all_nine_apps_bundled(self) -> None:
         for fname in ("aero7_nav_bar.py", "aero7_window.py", "aero7_chrome.css"):
@@ -246,19 +284,19 @@ class TestIsolatedCleanroomBuild(unittest.TestCase):
             self.assertTrue((self.dist / rel).is_file(), f"Missing cleanroom dist artifact: {rel}")
 
     def test_charter_text_artifacts_are_unix_lf_clean(self) -> None:
-        # Charter §3.5: scripts, CSS, JSON, XML, Python, JS, templates, and theme index must be Unix LF
+        # Charter §3.5: ALL text artifacts in dist/ (scripts, CSS, JSON, XML, Python, JS, SVG, templates, .theme) must be Unix LF
         checked = 0
         crlf_hits: list[str] = []
-        lf_exts = {".sh", ".css", ".json", ".xml", ".py", ".js", ".tmpl", ".desktop"}
+        lf_exts = {".sh", ".css", ".json", ".xml", ".py", ".js", ".tmpl", ".desktop", ".svg", ".theme", ".txt"}
         for p in sorted(self.dist.rglob("*")):
             if not p.is_file():
                 continue
             rel = p.relative_to(self.dist).as_posix()
-            if p.suffix in lf_exts or rel == "themes/Aero7-Glass/index.theme":
+            if p.suffix.lower() in lf_exts:
                 checked += 1
                 if b"\r\n" in p.read_bytes():
                     crlf_hits.append(rel)
-        self.assertGreater(checked, 40)
+        self.assertGreater(checked, 100)
         self.assertEqual(crlf_hits, [], f"Found CRLF line endings in dist/: {crlf_hits}")
 
 

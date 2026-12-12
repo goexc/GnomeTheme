@@ -367,12 +367,41 @@ class TestInstallUninstallSymmetry(unittest.TestCase):
     def test_mime_handlers_symmetry(self) -> None:
         install_mimes = _extract_mime_types(self.install_text)
         uninstall_mimes = _extract_mime_types(self.uninstall_text)
-        self.assertGreaterEqual(len(install_mimes), 9)
+        self.assertGreaterEqual(len(install_mimes), 13)
         self.assertEqual(
             install_mimes,
             uninstall_mimes,
             f"MIME handler asymmetry: missing_in_uninstall={sorted(install_mimes - uninstall_mimes)}, "
             f"extra_in_uninstall={sorted(uninstall_mimes - install_mimes)}",
+        )
+
+    def test_potplayer_optional_mime_flag_and_symmetry(self) -> None:
+        """M5.3: --with-potplayer-mime / --restore-potplayer-mime stay opt-in, symmetric, and never delete potplayer-linux."""
+        expected_video_mimes = ("video/mp4", "video/x-matroska", "video/webm", "video/x-msvideo")
+
+        # install.sh: opt-in default off, CLI flag, desktop existence guard, 4 video MIMEs
+        self.assertIn("WITH_POTPLAYER_MIME=0", self.install_text)
+        self.assertIn("--with-potplayer-mime)", self.install_text)
+        self.assertIn("[--with-potplayer-mime]", self.install_text)
+        self.assertIn('if [[ -f "${APPS_DIR}/org.potplayer.Linux.desktop" ]]; then', self.install_text)
+        self.assertIn("org.potplayer.Linux.desktop", self.install_text)
+        for mt in expected_video_mimes:
+            self.assertIn(mt, self.install_text)
+
+        # uninstall.sh: symmetric opt-in flag, checks current default points to PotPlayer before restoring
+        self.assertIn("RESTORE_POTPLAYER_MIME=0", self.uninstall_text)
+        self.assertIn("--restore-potplayer-mime)", self.uninstall_text)
+        self.assertIn("[--restore-potplayer-mime]", self.uninstall_text)
+        self.assertIn("org.potplayer.Linux.desktop", self.uninstall_text)
+        for mt in expected_video_mimes:
+            self.assertIn(mt, self.uninstall_text)
+
+        # Charter §3.6 / M5.3 independence boundary: Aero7 uninstall.sh must NEVER delete standalone potplayer-linux files
+        potplayer_rm_hits = [p for p in self.uninstall_rm_paths if "potplayer" in p.lower()]
+        self.assertEqual(
+            potplayer_rm_hits,
+            [],
+            f"uninstall.sh must not remove standalone potplayer-linux files: {potplayer_rm_hits}",
         )
 
     def test_extension_enable_disable_symmetry(self) -> None:
@@ -435,6 +464,37 @@ class TestInstallUninstallSymmetry(unittest.TestCase):
             self.uninstall_text,
             "uninstall.sh removes ~/.local/share/fonts/aero7-win7 without running `fc-cache -f`",
         )
+
+
+class TestRemoteOpsScriptGuards(unittest.TestCase):
+    """Static regression guards for .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 (M6.2)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.ps1_path = REPO_ROOT / ".agents" / "skills" / "aero7-deploy-verify" / "scripts" / "remote_ops.ps1"
+        cls.ps1_text = cls.ps1_path.read_text(encoding="utf-8")
+
+    def test_validate_set_includes_verify_and_smoke(self) -> None:
+        m = re.search(r'\[ValidateSet\(([^)]+)\)\]\s*\n\s*\[string\]\$Action', self.ps1_text)
+        self.assertIsNotNone(m, "Missing [ValidateSet(...)] on $Action in remote_ops.ps1")
+        actions = set(re.findall(r'"([^"]+)"', m.group(1)))
+        for req in ("status", "deploy", "sync", "logs", "gsettings", "smoke", "verify", "rollback"):
+            self.assertIn(req, actions, f"remote_ops.ps1 missing action `{req}`")
+
+    def test_sync_uses_explicit_string_array_for_tar_args(self) -> None:
+        self.assertIn("[string[]]$targets", self.ps1_text)
+        self.assertIn("[string[]]$tarArgs", self.ps1_text)
+        self.assertIn("& tar @tarArgs", self.ps1_text)
+        self.assertNotIn("-C $distDir @targets", self.ps1_text)
+
+    def test_smoke_and_verify_use_base64_transport(self) -> None:
+        self.assertIn("function ConvertTo-Utf8Base64", self.ps1_text)
+        self.assertIn("function Invoke-RemotePython", self.ps1_text)
+        self.assertIn("base64 -d | python3 -", self.ps1_text)
+        # Ensure the old fragile double-quoted `python3 -c "..."` SSH invocation is gone
+        self.assertNotIn('python3 -c `"', self.ps1_text)
+        for marker in ("Gtk.CssProvider", "gnome-extensions", "journalctl", "JS ERROR", "aero7-avatars", "Aero7-Sounds"):
+            self.assertIn(marker, self.ps1_text, f"remote_ops.ps1 -Action verify missing check for `{marker}`")
 
 
 if __name__ == "__main__":

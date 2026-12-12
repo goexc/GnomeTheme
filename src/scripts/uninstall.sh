@@ -4,6 +4,7 @@ set -euo pipefail
 # Aero7 Glass Suite Clean Rollback / Uninstaller for AlmaLinux 10
 TARGET_USER="${SUDO_USER:-$USER}"
 RESTORE_GDM=0
+RESTORE_POTPLAYER_MIME=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -15,8 +16,12 @@ while [[ $# -gt 0 ]]; do
       RESTORE_GDM=1
       shift
       ;;
+    --restore-potplayer-mime)
+      RESTORE_POTPLAYER_MIME=1
+      shift
+      ;;
     *)
-      echo "Usage: $0 [--user <username>] [--restore-gdm]" >&2
+      echo "Usage: $0 [--user <username>] [--restore-gdm] [--restore-potplayer-mime]" >&2
       exit 1
       ;;
   esac
@@ -78,6 +83,37 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   for mt in image/png image/jpeg image/webp image/gif image/bmp image/svg+xml; do
     run_as_user "gio mime ${mt} org.gnome.Loupe.desktop" 2>/dev/null || true
   done
+  # Symmetrically restore PotPlayer video MIME defaults only when requested and currently bound to PotPlayer
+  # (never uninstalls or modifies standalone potplayer-linux files)
+  if [[ "${RESTORE_POTPLAYER_MIME}" -eq 1 ]]; then
+    STOCK_VIDEO_DESKTOP=""
+    for cand in org.gnome.Showtime.desktop org.gnome.Totem.desktop; do
+      if [[ -f "/usr/share/applications/${cand}" ]]; then
+        STOCK_VIDEO_DESKTOP="${cand}"
+        break
+      fi
+    done
+    for mt in video/mp4 video/x-matroska video/webm video/x-msvideo; do
+      CUR_VIDEO_HANDLER="$(run_as_user "gio mime ${mt}" 2>/dev/null | head -n 1 || true)"
+      CUR_XDG_HANDLER="$(run_as_user "xdg-mime query default ${mt}" 2>/dev/null || true)"
+      if [[ "${CUR_VIDEO_HANDLER}" == *"org.potplayer.Linux.desktop"* || "${CUR_XDG_HANDLER}" == "org.potplayer.Linux.desktop" ]]; then
+        if [[ -n "${STOCK_VIDEO_DESKTOP}" ]]; then
+          run_as_user "gio mime ${mt} ${STOCK_VIDEO_DESKTOP}" 2>/dev/null || run_as_user "xdg-mime default ${STOCK_VIDEO_DESKTOP} ${mt}" 2>/dev/null || true
+        elif [[ -f "${TARGET_HOME}/.config/mimeapps.list" ]]; then
+          python3 - "${TARGET_HOME}/.config/mimeapps.list" "${mt}" <<'PY' || true
+import pathlib, sys
+p, mt = pathlib.Path(sys.argv[1]), sys.argv[2]
+lines = p.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+out = [ln for ln in lines if not (ln.strip().startswith(f"{mt}=") and "org.potplayer.Linux.desktop" in ln)]
+p.write_text("".join(out), encoding="utf-8")
+PY
+          if [[ "$(id -u)" -eq 0 ]]; then
+            chown "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.config/mimeapps.list" 2>/dev/null || true
+          fi
+        fi
+      fi
+    done
+  fi
   run_as_user "gsettings reset org.gnome.shell favorite-apps" 2>/dev/null || true
 fi
 

@@ -14,6 +14,7 @@ fi
 
 TARGET_USER="${SUDO_USER:-$USER}"
 WITH_GDM=0
+WITH_POTPLAYER_MIME=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -25,9 +26,13 @@ while [[ $# -gt 0 ]]; do
       WITH_GDM=1
       shift
       ;;
+    --with-potplayer-mime)
+      WITH_POTPLAYER_MIME=1
+      shift
+      ;;
     *)
       echo "Unknown option: $1" >&2
-      echo "Usage: $0 [--user <username>] [--with-gdm]" >&2
+      echo "Usage: $0 [--user <username>] [--with-gdm] [--with-potplayer-mime]" >&2
       exit 1
       ;;
   esac
@@ -340,6 +345,16 @@ PY
   fi
   if [[ -f "${APPS_DIR}/org.aero7.Notepad.desktop" ]]; then
     run_as_user "gio mime text/plain org.aero7.Notepad.desktop" 2>/dev/null || true
+  fi
+  if [[ "${WITH_POTPLAYER_MIME}" -eq 1 ]]; then
+    if [[ -f "${APPS_DIR}/org.potplayer.Linux.desktop" ]]; then
+      for mt in video/mp4 video/x-matroska video/webm video/x-msvideo; do
+        run_as_user "gio mime ${mt} org.potplayer.Linux.desktop" 2>/dev/null || run_as_user "xdg-mime default org.potplayer.Linux.desktop ${mt}" 2>/dev/null || true
+      done
+      echo "[Aero7-Glass] Linked default video MIME types to org.potplayer.Linux.desktop"
+    else
+      echo "[Aero7-Glass] --with-potplayer-mime requested, but ${APPS_DIR}/org.potplayer.Linux.desktop not found; skipping."
+    fi
   fi
   if [[ -f "${APPS_DIR}/org.aero7.Explorer.desktop" ]]; then
     python3 - "${TARGET_USER}" "${TARGET_UID}" <<'PY'
