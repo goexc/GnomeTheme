@@ -1,0 +1,22 @@
+# Build & local deployment artifacts
+dist/
+build/
+local-assets/
+extracted/
+*.tar.gz
+*.zip
+
+# Local credentials & machine-specific deploy config (never commit)
+AGENTS.md
+.env
+.env.*
+deploy.local.*
+*.key
+*.pem
+
+# Python & OS caches
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,236 @@
+/* ==========================================================================
+   Aero7 Notepad - App-Specific GTK4 Stylesheet (1:1 Windows 7 notepad.exe)
+   Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 15 (815) via Aero7AppWindow.
+   ========================================================================== */
+
+/* 1. Classic Menubar Refinements */
+button.aero7-menu-btn.menu-open {
+  border-color: #7da2ce;
+  background-image: linear-gradient(to bottom, #e6f2fc 0%, #c6e2fb 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+}
+
+button.aero7-menu-row:disabled {
+  color: #8c99a8;
+  opacity: 0.72;
+}
+
+button.aero7-menu-row:disabled:hover {
+  border-color: transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+separator.notepad-menu-sep {
+  min-height: 1px;
+  margin: 3px 6px;
+  background-color: #d4deea;
+}
+
+/* 2. Pure-White Crisp Editing Canvas */
+scrolledwindow.notepad-scroll {
+  background-color: #ffffff;
+  border: none;
+  box-shadow: none;
+}
+
+scrolledwindow.notepad-scroll > scrollbar {
+  background-color: #f0f0f0;
+  border-left: 1px solid #e1e6ec;
+}
+
+scrolledwindow.notepad-scroll > scrollbar.horizontal {
+  border-left: none;
+  border-top: 1px solid #e1e6ec;
+}
+
+scrolledwindow.notepad-scroll > scrollbar > range > trough {
+  background-color: #f2f4f8;
+  min-width: 14px;
+  min-height: 14px;
+}
+
+scrolledwindow.notepad-scroll > scrollbar > range > trough > slider {
+  min-width: 12px;
+  min-height: 24px;
+  margin: 1px;
+  border-radius: 2px;
+  border: 1px solid #a8b4c2;
+  background-image: linear-gradient(to right, #f6f8fb 0%, #dde4ee 50%, #cfd8e4 100%);
+}
+
+scrolledwindow.notepad-scroll > scrollbar.horizontal > range > trough > slider {
+  min-width: 24px;
+  min-height: 12px;
+  background-image: linear-gradient(to bottom, #f6f8fb 0%, #dde4ee 50%, #cfd8e4 100%);
+}
+
+scrolledwindow.notepad-scroll > scrollbar > range > trough > slider:hover {
+  border-color: #5b9bd5;
+  background-image: linear-gradient(to right, #eef7ff 0%, #c6e4fc 50%, #aed6fa 100%);
+}
+
+scrolledwindow.notepad-scroll > scrollbar.horizontal > range > trough > slider:hover {
+  border-color: #5b9bd5;
+  background-image: linear-gradient(to bottom, #eef7ff 0%, #c6e4fc 50%, #aed6fa 100%);
+}
+
+textview.notepad-editor,
+textview.notepad-editor text {
+  background-color: #ffffff;
+  background-image: none;
+  color: #000000;
+  caret-color: #000000;
+}
+
+textview.notepad-editor text selection,
+textview.notepad-editor text selection:focus {
+  background-color: #3399ff;
+  color: #ffffff;
+}
+
+/* Keep found match clearly visible while non-modal Find/Replace popup has focus */
+textview.notepad-editor text selection:backdrop {
+  background-color: #7ebbf7;
+  color: #000000;
+}
+
+/* 3. Authentic Bottom Status Bar Cells */
+.notepad-statusbar {
+  min-height: 22px;
+  padding: 0;
+}
+
+label.notepad-status-cell {
+  min-height: 21px;
+  padding: 0 10px;
+  border-left: 1px solid #cfd9e5;
+  color: #1e2c3c;
+  font-size: 8.5pt;
+}
+
+label.notepad-status-cell.clickable:hover {
+  background-color: rgba(180, 214, 248, 0.38);
+  color: #0e3a6e;
+}
+
+/* 4. Classic Windows 7 Modal & Non-Modal Dialog Styling */
+.notepad-dialog-client {
+  background-color: #f0f0f0;
+  color: #101820;
+}
+
+.notepad-dialog-body {
+  padding: 12px 14px;
+  background-color: #f0f0f0;
+  color: #101820;
+}
+
+label.notepad-dialog-label {
+  color: #101820;
+  font-size: 8.9pt;
+}
+
+label.notepad-dialog-heading {
+  color: #003399;
+  font-size: 11.2pt;
+  font-weight: 400;
+}
+
+label.notepad-dialog-sub {
+  color: #263240;
+  font-size: 8.8pt;
+}
+
+label.notepad-error-hint {
+  color: #b01818;
+  font-size: 8.4pt;
+}
+
+entry.notepad-entry {
+  min-height: 23px;
+  padding: 1px 6px;
+  border-radius: 1px;
+  border: 1px solid #abadb3;
+  border-top-color: #7f9db9;
+  background-color: #ffffff;
+  background-image: none;
+  color: #000000;
+  font-size: 8.9pt;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.05);
+}
+
+entry.notepad-entry:focus-within {
+  border-color: #3c7fb1;
+  box-shadow: inset 0 0 0 1px rgba(96, 178, 240, 0.35);
+}
+
+checkbutton.notepad-check {
+  color: #101820;
+  font-size: 8.8pt;
+}
+
+/* Etched Windows 7 Group Box (Direction / Sample) */
+.notepad-group-box {
+  border: 1px solid #c8cfd8;
+  border-radius: 3px;
+  background-color: #f4f4f4;
+  padding: 6px 10px 8px 10px;
+}
+
+label.notepad-group-title {
+  color: #003399;
+  font-size: 8.4pt;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+/* Win7 Font Picker List & Live Sample Box */
+scrolledwindow.notepad-list-scroll {
+  border: 1px solid #828790;
+  border-radius: 1px;
+  background-color: #ffffff;
+}
+
+listbox.notepad-font-list {
+  background-color: #ffffff;
+  color: #101820;
+}
+
+listbox.notepad-font-list > row {
+  min-height: 20px;
+  padding: 1px 6px;
+  background-color: transparent;
+  color: #101820;
+  font-size: 8.8pt;
+}
+
+listbox.notepad-font-list > row:hover {
+  background-color: #e8f3fe;
+}
+
+listbox.notepad-font-list > row:selected {
+  background-color: #3399ff;
+  color: #ffffff;
+}
+
+.notepad-sample-frame {
+  border: 1px solid #b8c2ce;
+  border-radius: 2px;
+  background-color: #ffffff;
+  min-height: 62px;
+  padding: 6px 10px;
+}
+
+label.notepad-sample-text {
+  color: #000000;
+}
+
+/* Win7 About Dialog Header Banner */
+.notepad-about-banner {
+  padding: 14px 16px;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #eef5fc 100%);
+  border-bottom: 1px solid #c6d3e3;
+}

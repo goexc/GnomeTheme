@@ -1,0 +1,191 @@
+/* ==========================================================================
+   Aero7 Run - 1:1 Windows 7 Ultimate Run Dialog (Win+R) Stylesheet
+   Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 15 (815) by Aero7AppWindow.
+   ========================================================================== */
+
+/* Top Pure-White Content Area */
+.aero7-run-body {
+  padding: 16px 16px 14px 16px;
+  background-color: #ffffff;
+}
+
+.aero7-run-hero-icon {
+  -gtk-icon-style: regular;
+  margin-top: 1px;
+}
+
+label.aero7-run-desc {
+  color: #141c24;
+  font-size: 8.9pt;
+  font-weight: 400;
+}
+
+/* Row 2: Open: + Editable History ComboBox */
+.aero7-run-input-row {
+  margin-top: 14px;
+}
+
+label.aero7-run-open-label {
+  min-width: 40px;
+  color: #141c24;
+  font-size: 8.9pt;
+  font-weight: 400;
+}
+
+/* Authentic Windows 7 Editable ComboBox Frame (CBS_DROPDOWN) */
+.aero7-run-combo {
+  min-height: 24px;
+  background-color: #ffffff;
+  border-radius: 2px;
+  border-top: 1px solid #abadb3;
+  border-right: 1px solid #dbdfe6;
+  border-bottom: 1px solid #e3e9ef;
+  border-left: 1px solid #e2e3ea;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.05);
+  transition: border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.aero7-run-combo:hover {
+  border-top-color: #5794bf;
+  border-right-color: #b7d5ea;
+  border-bottom-color: #c7e2f1;
+  border-left-color: #c5daed;
+}
+
+.aero7-run-combo.focused {
+  border-top-color: #3d7bad;
+  border-right-color: #a4c9e3;
+  border-bottom-color: #b7d9ed;
+  border-left-color: #b5cfe7;
+  box-shadow:
+    inset 0 1px 1px rgba(61, 123, 173, 0.14),
+    0 0 2px rgba(61, 155, 233, 0.34);
+}
+
+/* Borderless Inner Entry */
+entry.aero7-run-entry,
+entry.aero7-run-entry:hover,
+entry.aero7-run-entry:focus-within {
+  min-height: 22px;
+  padding: 0 5px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  outline: none;
+  color: #101820;
+  font-size: 8.9pt;
+}
+
+entry.aero7-run-entry > text {
+  background-color: transparent;
+  color: #101820;
+}
+
+entry.aero7-run-entry > text > selection {
+  background-color: #3399ff;
+  color: #ffffff;
+}
+
+/* Inline Win7 ComboBox Dropdown Arrow Button */
+button.aero7-run-drop-btn {
+  min-width: 19px;
+  min-height: 20px;
+  padding: 0;
+  margin: 1px;
+  border-radius: 1px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  outline: none;
+  color: #202c38;
+  font-size: 8.4pt;
+  transition: all 90ms ease;
+}
+
+button.aero7-run-drop-btn:hover {
+  border-color: #7eb4ea;
+  background-image: linear-gradient(
+    to bottom,
+    #eef7ff 0%,
+    #d9edff 48%,
+    #c0e2fc 52%,
+    #d4ecff 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+button.aero7-run-drop-btn:active,
+button.aero7-run-drop-btn.open {
+  border-color: #569de5;
+  background-image: linear-gradient(
+    to bottom,
+    #d9ecfa 0%,
+    #b8dcf7 48%,
+    #98ccf4 52%,
+    #b0daf7 100%
+  );
+  box-shadow: inset 0 1px 1px rgba(24, 72, 120, 0.16);
+}
+
+/* Win7 ComboBox History Dropdown Popover */
+popover.aero7-run-history-pop > contents {
+  padding: 1px;
+  border-radius: 1px;
+  border: 1px solid #646464;
+  background-color: #ffffff;
+  box-shadow: 0 4px 12px rgba(8, 24, 48, 0.24);
+}
+
+button.aero7-run-hist-item {
+  min-height: 21px;
+  padding: 1px 6px;
+  margin: 0;
+  border-radius: 0;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  outline: none;
+  color: #101820;
+  font-size: 8.8pt;
+  font-weight: 400;
+}
+
+button.aero7-run-hist-item:hover,
+button.aero7-run-hist-item:focus {
+  background-color: #3399ff;
+  background-image: none;
+  border-color: #3399ff;
+  color: #ffffff;
+}
+
+label.aero7-run-hist-empty {
+  padding: 6px 8px;
+  color: #728294;
+  font-size: 8.4pt;
+  font-style: italic;
+}
+
+/* Subtle Inline Error Banner (shown only on invalid/not-found command) */
+.aero7-run-error {
+  margin-top: 10px;
+  padding: 5px 8px;
+  border-radius: 2px;
+  border: 1px solid #e4a4a4;
+  background-color: #fff2f2;
+}
+
+.aero7-run-error-icon {
+  color: #c22020;
+  margin-top: 1px;
+}
+
+label.aero7-run-error-text {
+  color: #9e1818;
+  font-size: 8.3pt;
+  font-weight: 400;
+}

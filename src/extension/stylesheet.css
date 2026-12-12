@@ -1,0 +1,973 @@
+/* Aero7 Glass Shell Extension Stylesheet (GNOME Shell 47-49 / St-17) */
+
+/* === BOTTOM GLASS SUPERBAR === */
+.aero7-taskbar-root {
+    border: none;
+    background-color: transparent;
+}
+
+.aero7-taskbar-content {
+    padding: 0 0 0 4px;
+    spacing: 2px;
+}
+
+/* === START ORB === */
+.aero7-start-orb-btn {
+    padding: 0 3px 0 2px;
+    margin: 0 4px 0 0;
+    border-radius: 99px;
+    background-color: transparent;
+    border: none;
+    transition-duration: 140ms;
+}
+
+.aero7-start-orb-btn:hover {
+    box-shadow: 0 0 14px rgba(102, 224, 255, 0.82);
+}
+
+.aero7-start-orb-btn:checked {
+    box-shadow: 0 0 16px rgba(142, 234, 255, 0.90);
+}
+
+/* === TASKBAR APP BUTTONS (Cairo-sculpted Win7 glass tiles) === */
+.aero7-task-list {
+    spacing: 2px;
+    padding: 1px 3px;
+}
+
+.aero7-task-btn {
+    background-color: transparent;
+    border: none;
+}
+
+/* === RIGHT SYSTEM TRAY & CLOCK === */
+.aero7-tray {
+    spacing: 1px;
+    padding-left: 4px;
+}
+
+.aero7-tray-icon-btn {
+    padding: 4px 4px;
+    margin: 0;
+    color: #ffffff;
+    border-radius: 2px;
+    border: 1px solid transparent;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.aero7-tray-chevron-btn {
+    padding: 4px 3px;
+    margin-right: 1px;
+}
+
+.aero7-tray-icon-btn:hover {
+    border: 1px solid rgba(255, 255, 255, 0.50);
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.aero7-clock-btn {
+    padding: 0 7px;
+    margin: 0 1px;
+    border-radius: 2px;
+    border: 1px solid transparent;
+}
+
+.aero7-clock-btn:hover {
+    border: 1px solid rgba(255, 255, 255, 0.50);
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.aero7-clock-box {
+    spacing: 0px;
+}
+
+.aero7-clock-time {
+    font-size: 8.6pt;
+    font-weight: 400;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+}
+
+.aero7-clock-date {
+    font-size: 8.1pt;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.96);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
+}
+
+/* === SHOW DESKTOP AERO PEEK STRIP (Cairo-sculpted crystal glass) === */
+.aero7-show-desktop-btn {
+    margin-left: 3px;
+    padding: 0;
+    border: none;
+    background-color: transparent;
+}
+
+/* === 2-COLUMN GLASS START MENU === */
+.aero7-start-root-wrap {
+    background-color: transparent;
+    border: none;
+}
+
+.aero7-start-root {
+    border-radius: 8px;
+    border: none;
+    box-shadow: 0 14px 36px rgba(0, 12, 28, 0.50);
+}
+
+.aero7-start-glass-backdrop {
+    border-radius: 7px;
+}
+
+.aero7-start-frame {
+    padding: 9px;
+    spacing: 8px;
+}
+
+.aero7-start-left {
+    background-color: rgba(255, 255, 255, 0.98);
+    border-radius: 4px;
+    border: 1px solid rgba(18, 52, 88, 0.44);
+    padding: 6px;
+    spacing: 4px;
+    box-shadow: inset 0 0 2px rgba(255, 255, 255, 0.95);
+}
+
+/* Sleek light Aero scrollbar inside Start Menu program list (overrides GNOME dark scrollbar!) */
+.aero7-start-scroll StScrollBar,
+.aero7-start-left StScrollBar {
+    padding: 0 1px;
+    min-width: 6px;
+}
+
+.aero7-start-scroll StScrollBar StBin#trough,
+.aero7-start-left StScrollBar StBin#trough {
+    background-color: rgba(216, 228, 242, 0.42) !important;
+    border-radius: 4px;
+}
+
+.aero7-start-scroll StScrollBar StButton#vhandle,
+.aero7-start-left StScrollBar StButton#vhandle {
+    background-color: rgba(154, 180, 208, 0.76) !important;
+    border: 1px solid rgba(124, 156, 188, 0.65) !important;
+    border-radius: 4px;
+    min-height: 28px;
+}
+
+.aero7-start-scroll StScrollBar StButton#vhandle:hover,
+.aero7-start-left StScrollBar StButton#vhandle:hover {
+    background-color: rgba(84, 150, 214, 0.90) !important;
+}
+
+.aero7-start-app-list {
+    spacing: 2px;
+}
+
+.aero7-start-app-btn {
+    padding: 5px 8px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    color: #161b22;
+}
+
+.aero7-start-app-btn:hover {
+    border: 1px solid #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #edf6fe;
+    background-gradient-end: #cbe4fa;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.aero7-start-app-icon {
+    margin-right: 10px;
+}
+
+.aero7-start-app-label {
+    font-size: 9.5pt;
+    color: #161b22;
+}
+
+.aero7-start-empty-label {
+    padding: 16px 8px;
+    color: #5b6a7a;
+    font-size: 9pt;
+}
+
+.aero7-start-left-sep {
+    height: 1px;
+    margin: 2px 4px;
+    background-color: #d6e2ef;
+}
+
+.aero7-start-all-programs-btn {
+    padding: 5px 10px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    color: #162230;
+    font-size: 9.2pt;
+    font-weight: 500;
+}
+
+.aero7-start-all-programs-btn:hover {
+    border: 1px solid #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #edf6fe;
+    background-gradient-end: #cbe4fa;
+}
+
+.aero7-start-search-wrap {
+    padding: 4px 2px 2px 2px;
+}
+
+.aero7-start-search-box {
+    padding: 4px 8px;
+    spacing: 6px;
+    border-radius: 2px;
+    border: 1px solid #7e9bb8;
+    background-color: #ffffff;
+    box-shadow: inset 0 1px 2px rgba(0, 20, 44, 0.14);
+}
+
+.aero7-start-search-entry {
+    padding: 1px 0;
+    border: none;
+    background-color: transparent;
+    color: #141c26;
+    caret-color: #141c26;
+    font-size: 9pt;
+    box-shadow: none;
+}
+
+.aero7-start-search-entry StLabel.hint-text {
+    color: #62758a;
+    font-style: italic;
+}
+
+.aero7-start-search-icon {
+    color: #3d628a;
+}
+
+/* Start Menu Right Translucent Glass Column */
+.aero7-start-right {
+    padding: 2px 3px 2px 3px;
+    spacing: 1px;
+}
+
+.aero7-start-avatar-slot {
+    background-color: transparent;
+    border: none;
+}
+
+.aero7-start-avatar-frame {
+    width: 64px;
+    height: 64px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.90);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(235, 248, 255, 0.88);
+    background-gradient-end: rgba(146, 204, 248, 0.62);
+    box-shadow: 0 4px 14px rgba(0, 14, 34, 0.48);
+}
+
+.aero7-start-avatar-icon {
+    color: #1a4b7c;
+}
+
+.aero7-start-showcase-floating {
+    background-color: transparent;
+    border: none;
+}
+
+.aero7-start-place-btn,
+.aero7-start-place-btn:hover,
+.aero7-start-place-btn:active,
+.aero7-start-place-btn:focus {
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 3px;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.aero7-start-place-inner {
+    background-color: transparent;
+    border: none;
+}
+
+.aero7-start-place-canvas {
+    background-color: transparent;
+    border: none;
+}
+
+.aero7-start-place-label {
+    padding: 6px 11px;
+    color: #ffffff;
+    font-size: 9.4pt;
+    text-shadow: 0 1px 4px rgba(0, 12, 28, 0.92);
+}
+
+.aero7-start-right-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background-color: rgba(255, 255, 255, 0.26);
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.28);
+}
+
+.aero7-start-power-row {
+    spacing: 0;
+    padding: 3px 4px 5px 8px;
+}
+
+.aero7-start-power-split {
+    background-color: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+}
+
+.aero7-start-power-btn-row {
+    spacing: 0;
+    padding: 0;
+    margin: 0;
+}
+
+.aero7-start-shutdown-btn,
+.aero7-start-shutdown-btn:hover,
+.aero7-start-shutdown-btn:active,
+.aero7-start-shutdown-btn:focus {
+    min-width: 88px;
+    padding: 0 13px 0 15px;
+    margin: 0;
+    border: none;
+    border-radius: 3px 0 0 3px;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.aero7-start-shutdown-label {
+    color: #ffffff;
+    font-size: 9pt;
+    font-weight: 400;
+    text-shadow: 0 1px 3px rgba(0, 10, 24, 0.96);
+}
+
+.aero7-start-power-sub-btn,
+.aero7-start-power-sub-btn:hover,
+.aero7-start-power-sub-btn:active,
+.aero7-start-power-sub-btn:focus {
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 0 3px 3px 0;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+/* Authentic Windows 7 Aero Start Menu Power Flyout Menu */
+.aero7-power-menu {
+    min-width: 138px;
+    padding: 3px;
+    spacing: 1px;
+    border-radius: 2px;
+    border: 1px solid #979797;
+    background-color: #f0f0f0;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92), 2px 4px 14px rgba(0, 12, 28, 0.40);
+}
+
+.aero7-power-menu-item {
+    padding: 4px 20px 4px 16px;
+    border-radius: 2px;
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: #16181c;
+    font-size: 9pt;
+}
+
+.aero7-power-menu-item:hover {
+    border: 1px solid #a8d2fd;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f2f8fe;
+    background-gradient-end: #d8ebfe;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+}
+
+.aero7-power-menu-item:active {
+    border: 1px solid #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #dceefd;
+    background-gradient-end: #bedefb;
+}
+
+.aero7-power-menu-label {
+    color: #16181c;
+    font-size: 9pt;
+}
+
+.aero7-power-menu-sep {
+    height: 1px;
+    margin: 3px 4px;
+    background-color: #d7d7d7;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+/* === AERO PEEK LIVE THUMBNAIL POPUP === */
+.aero7-peek-popup-outer {
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.68);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+}
+
+.aero7-peek-backdrop {
+    border-radius: 6px;
+}
+
+.aero7-peek-row {
+    padding: 8px;
+    spacing: 8px;
+}
+
+.aero7-peek-card {
+    padding: 6px;
+    spacing: 5px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    transition-duration: 120ms;
+}
+
+.aero7-peek-card:hover {
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(255, 255, 255, 0.34);
+    background-gradient-end: rgba(190, 230, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.aero7-peek-card-header {
+    spacing: 6px;
+    max-width: 216px;
+}
+
+.aero7-peek-card-title {
+    font-size: 8.8pt;
+    color: #ffffff;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.aero7-peek-close-btn {
+    width: 20px;
+    height: 18px;
+    border-radius: 3px;
+    color: #ffffff;
+    font-size: 10pt;
+    font-weight: 700;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background-color: rgba(180, 40, 32, 0.52);
+}
+
+.aero7-peek-close-btn:hover {
+    border-color: #ffd0cc;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ff8a7e;
+    background-gradient-end: #cf1f15;
+    box-shadow: 0 0 8px rgba(255, 86, 68, 0.9);
+}
+
+.aero7-peek-preview-frame {
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    background-color: rgba(10, 24, 40, 0.36);
+    padding: 2px;
+}
+
+/* === AERO PEEK DESKTOP GLASS WIREFRAME === */
+.aero7-peek-wireframe {
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.82);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(210, 238, 255, 0.22);
+    background-gradient-end: rgba(150, 204, 248, 0.10);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+}
+
+/* === AERO SNAP RIPPLE & GLASS TILE PREVIEW === */
+.aero7-tile-preview {
+    border-radius: 7px !important;
+    border: 2px solid rgba(255, 255, 255, 0.86) !important;
+    background-gradient-direction: vertical !important;
+    background-gradient-start: rgba(180, 226, 255, 0.36) !important;
+    background-gradient-end: rgba(110, 184, 242, 0.18) !important;
+    box-shadow: 0 0 18px rgba(105, 198, 255, 0.55) !important;
+}
+
+.aero7-snap-ripple-ring {
+    border-radius: 999px;
+    border: 2px solid rgba(220, 244, 255, 0.92);
+    background-color: rgba(135, 212, 255, 0.22);
+    box-shadow: 0 0 12px rgba(135, 212, 255, 0.78);
+}
+
+/* === QUICK TRAY GLASS POPUP === */
+.aero7-quick-popup-root {
+    border-radius: 8px;
+    border: none;
+    box-shadow: 0 12px 32px rgba(0, 14, 32, 0.48);
+}
+
+.aero7-quick-glass {
+    border-radius: 6px;
+}
+
+.aero7-quick-card {
+    padding: 14px;
+    spacing: 8px;
+}
+
+.aero7-quick-time-big {
+    font-size: 22pt;
+    font-weight: 300;
+    color: #ffffff;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+}
+
+.aero7-quick-date-big {
+    font-size: 9.5pt;
+    color: rgba(235, 246, 255, 0.95);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.aero7-quick-section-title {
+    font-size: 8.8pt;
+    font-weight: 600;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.aero7-swatch-row {
+    spacing: 8px;
+    padding: 2px 0 4px 0;
+}
+
+.aero7-swatch-btn {
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.78);
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+}
+
+.aero7-swatch-btn:hover {
+    border-color: #ffffff;
+    box-shadow: 0 0 8px rgba(180, 232, 255, 0.95);
+}
+
+.aero7-quick-action-row {
+    spacing: 6px;
+    padding-top: 4px;
+}
+
+/* === LOCK SCREEN RUNTIME GLASS ENHANCEMENT === */
+.aero7-unlock-dialog .login-dialog-prompt-entry,
+.aero7-unlock-dialog .unlock-dialog-clock-time {
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.72);
+}
+
+.aero7-unlock-dialog .login-dialog-prompt-entry {
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    background-color: rgba(255, 255, 255, 0.90);
+    color: #161b22;
+    box-shadow: 0 0 14px rgba(108, 198, 255, 0.55);
+}
+
+/* === QUICK LAUNCH FLIP 3D BUTTON & SEPARATOR === */
+.aero7-quicklaunch-btn {
+    padding: 3px 5px;
+    margin: 2px 1px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+}
+
+.aero7-quicklaunch-btn:hover {
+    border-color: rgba(255, 255, 255, 0.65);
+    background-color: rgba(255, 255, 255, 0.22);
+    box-shadow: 0 0 8px rgba(145, 222, 255, 0.55);
+}
+
+.aero7-taskbar-sep {
+    width: 1px;
+    height: 22px;
+    margin: 0 3px;
+    background-color: rgba(255, 255, 255, 0.26);
+}
+
+/* === JUMP LIST & POWER SPLIT FLYOUT === */
+.aero7-jumplist-card {
+    padding: 6px;
+    spacing: 2px;
+    border-radius: 5px;
+    background-color: rgba(248, 251, 255, 0.96);
+    border: 1px solid rgba(28, 60, 92, 0.52);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.36);
+}
+
+.aero7-jumplist-header {
+    padding: 4px 8px 2px 8px;
+    font-size: 8.4pt;
+    font-weight: 600;
+    color: #2b5b8e;
+}
+
+.aero7-jumplist-item {
+    padding: 5px 10px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    color: #161b22;
+    font-size: 9pt;
+}
+
+.aero7-jumplist-item:hover {
+    border-color: #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #edf6fe;
+    background-gradient-end: #cbe4fa;
+}
+
+/* === LIVE CAIRO ANALOG CLOCK & CALENDAR FLYOUT === */
+.aero7-clock-flyout-frame {
+    padding: 8px;
+}
+
+.aero7-clock-flyout-body {
+    padding: 10px;
+    spacing: 10px;
+    border-radius: 4px;
+    background-color: rgba(255, 255, 255, 0.96);
+    border: 1px solid rgba(20, 48, 78, 0.42);
+}
+
+.aero7-cal-col {
+    spacing: 4px;
+}
+
+.aero7-cal-nav {
+    padding-bottom: 4px;
+}
+
+.aero7-cal-nav-btn {
+    width: 24px;
+    height: 22px;
+    border-radius: 3px;
+    color: #1c3a5c;
+    border: 1px solid transparent;
+}
+
+.aero7-cal-nav-btn:hover {
+    border-color: #7da2ce;
+    background-color: #e6f2fd;
+}
+
+.aero7-cal-title {
+    font-size: 9.2pt;
+    font-weight: 600;
+    color: #143252;
+}
+
+.aero7-cal-dow {
+    font-size: 8pt;
+    font-weight: 600;
+    color: #4f6b8a;
+    padding: 2px 0;
+}
+
+.aero7-cal-day {
+    font-size: 8.8pt;
+    color: #162230;
+    padding: 3px 0;
+    border-radius: 3px;
+    border: 1px solid transparent;
+}
+
+.aero7-cal-day.other-month {
+    color: #9aa8b8;
+}
+
+.aero7-cal-day.today {
+    font-weight: 700;
+    color: #ffffff;
+    border-color: #206eb8;
+    background-gradient-direction: vertical;
+    background-gradient-start: #6ec0fa;
+    background-gradient-end: #2b86de;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68);
+}
+
+.aero7-analog-col {
+    spacing: 4px;
+    padding-left: 6px;
+    border-left: 1px solid #d6e2ef;
+}
+
+.aero7-analog-digital {
+    font-size: 11.5pt;
+    font-weight: 600;
+    color: #153152;
+}
+
+.aero7-analog-weekday {
+    font-size: 8.8pt;
+    color: #4a627c;
+}
+
+/* === FLIP 3D CASCADING SWITCHER === */
+.aero7-flip3d-overlay {
+    background-color: rgba(6, 18, 34, 0.46);
+}
+
+.aero7-flip3d-card {
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.78);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(74, 142, 206, 0.86);
+    background-gradient-end: rgba(28, 72, 118, 0.90);
+    padding: 6px;
+    spacing: 4px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62);
+}
+
+.aero7-flip3d-card-header {
+    padding: 2px 4px;
+}
+
+.aero7-flip3d-card-title {
+    font-size: 9.2pt;
+    font-weight: 500;
+    color: #ffffff;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.aero7-flip3d-preview {
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    background-color: #102030;
+}
+
+.aero7-flip3d-caption-pill {
+    padding: 8px 18px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.68);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(34, 88, 144, 0.84);
+    background-gradient-end: rgba(14, 42, 74, 0.90);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+
+.aero7-flip3d-active-title {
+    font-size: 11pt;
+    font-weight: 600;
+    color: #ffffff;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+
+.aero7-flip3d-hint {
+    font-size: 8.5pt;
+    color: rgba(220, 240, 255, 0.90);
+}
+
+/* === NATIVE DRAGGABLE WINDOWS 7 DESKTOP ICONS === */
+.aero7-desktop-layer {
+    background-color: transparent;
+    border: none;
+}
+
+.aero7-desktop-tile {
+    padding: 5px 4px 4px 4px;
+    spacing: 3px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background-color: transparent;
+}
+
+.aero7-desktop-tile:hover {
+    border: 1px solid rgba(190, 226, 255, 0.72);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(228, 245, 255, 0.28);
+    background-gradient-end: rgba(154, 210, 255, 0.16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+}
+
+.aero7-desktop-tile.selected {
+    border: 1px solid rgba(140, 204, 255, 0.94);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(176, 224, 255, 0.44);
+    background-gradient-end: rgba(84, 168, 242, 0.36);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.74), 0 1px 4px rgba(0, 22, 48, 0.26);
+}
+
+.aero7-desktop-tile.selected:hover {
+    border: 1px solid rgba(178, 224, 255, 0.98);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(196, 234, 255, 0.52);
+    background-gradient-end: rgba(98, 178, 248, 0.44);
+}
+
+.aero7-desktop-tile.drop-target {
+    border: 1px solid rgba(170, 234, 255, 0.98);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(120, 214, 255, 0.50);
+    background-gradient-end: rgba(48, 146, 232, 0.48);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 0 10px rgba(102, 206, 255, 0.65);
+}
+
+.aero7-desktop-tile-ghost {
+    padding: 5px 4px 4px 4px;
+    spacing: 3px;
+    border-radius: 3px;
+    border: 1px solid rgba(164, 218, 255, 0.86);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(176, 224, 255, 0.36);
+    background-gradient-end: rgba(84, 168, 242, 0.28);
+    box-shadow: 0 6px 18px rgba(0, 18, 42, 0.42);
+}
+
+.aero7-desktop-snap-preview {
+    border-radius: 3px;
+    border: 1px solid rgba(206, 236, 255, 0.78);
+    background-color: rgba(120, 196, 255, 0.16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.aero7-desktop-marquee {
+    border: 1px solid rgba(51, 153, 255, 0.92);
+    background-color: rgba(51, 153, 255, 0.26);
+}
+
+.aero7-desktop-icon-wrap {
+    background-color: transparent;
+}
+
+.aero7-desktop-shortcut-badge {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    border: 1px solid #486480;
+    background-color: rgba(255, 255, 255, 0.95);
+    color: #1c5ba6;
+    font-size: 8pt;
+    font-weight: 700;
+}
+
+.aero7-desktop-label {
+    font-size: 9pt;
+    font-weight: 400;
+    color: #ffffff;
+    text-align: center;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96);
+}
+
+.aero7-desktop-label-small {
+    font-size: 8.4pt;
+}
+
+.aero7-desktop-label-large {
+    font-size: 9.4pt;
+}
+
+/* === CLASSIC WINDOWS 7 DESKTOP CONTEXT MENU === */
+.aero7-ctx-menu {
+    padding: 3px;
+    spacing: 1px;
+    min-width: 186px;
+    border-radius: 2px;
+    border: 1px solid #979797;
+    background-color: #f0f0f0;
+    box-shadow: 2px 3px 10px rgba(0, 0, 0, 0.34);
+}
+
+.aero7-ctx-item {
+    padding: 4px 10px 4px 8px;
+    border-radius: 2px;
+    border: 1px solid transparent;
+    color: #16181c;
+    font-size: 9pt;
+}
+
+.aero7-ctx-item:hover {
+    border: 1px solid #a8d2fd;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f2f8fe;
+    background-gradient-end: #d8ebfe;
+}
+
+.aero7-ctx-item-default {
+    font-weight: 700;
+}
+
+.aero7-ctx-check {
+    width: 18px;
+    color: #1b5ea8;
+    font-size: 9pt;
+    font-weight: 700;
+}
+
+.aero7-ctx-label {
+    color: #16181c;
+    font-size: 9pt;
+}
+
+.aero7-ctx-arrow {
+    color: #465466;
+    font-size: 8.5pt;
+    padding-left: 12px;
+}
+
+.aero7-ctx-sep {
+    height: 1px;
+    margin: 3px 6px 3px 26px;
+    background-color: #d4d4d4;
+}
+
+/* === DESKTOP RENAME DIALOG === */
+.aero7-rename-card {
+    padding: 12px 14px;
+    spacing: 10px;
+    min-width: 280px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    background-color: rgba(244, 248, 253, 0.97);
+    box-shadow: 0 10px 28px rgba(0, 14, 34, 0.46);
+}
+
+.aero7-rename-title {
+    font-size: 9.8pt;
+    font-weight: 600;
+    color: #133254;
+}
+
+.aero7-rename-entry {
+    padding: 5px 8px;
+    border-radius: 2px;
+    border: 1px solid #569de5;
+    background-color: #ffffff;
+    color: #141c24;
+    caret-color: #141c24;
+    font-size: 9.2pt;
+}
+
+.aero7-rename-btn {
+    padding: 4px 14px;
+    border-radius: 3px;
+    border: 1px solid #7c96b0;
+    background-gradient-direction: vertical;
+    background-gradient-start: #f5f9fd;
+    background-gradient-end: #dbe7f4;
+    color: #162230;
+    font-size: 9pt;
+}
+
+.aero7-rename-btn:hover {
+    border-color: #3c7fb1;
+    background-gradient-direction: vertical;
+    background-gradient-start: #eaf6fd;
+    background-gradient-end: #bee6fd;
+}
+
+

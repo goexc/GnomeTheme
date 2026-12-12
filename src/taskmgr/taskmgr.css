@@ -1,0 +1,652 @@
+/* ==========================================================================
+   Aero7 Task Manager - Aero7 Crystal Glass Frame + 1:1 Windows 10 Interior
+   Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 20 so Win10 interior widgets
+   stay 100% razor-sharp without inheriting global Aero7 Win7 pushbutton CSS.
+   ========================================================================== */
+
+/* 1. Outer 4-Sided Translucent Aero7 Crystal Glass Frame (6px bezels) */
+window.csd.aero7-taskmgr-window,
+window.background.csd.aero7-taskmgr-window {
+  border-radius: 7px 7px 6px 6px;
+  border: 1px solid rgba(16, 44, 76, 0.86);
+  padding: 0 6px 6px 6px;
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.24) 0px,
+    rgba(210, 234, 255, 0.11) 16px,
+    rgba(136, 188, 234, 0.13) 18px,
+    rgba(176, 214, 246, 0.18) 34px,
+    rgba(176, 214, 246, 0.18) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.86),
+    0 14px 36px rgba(4, 18, 36, 0.44),
+    0 2px 6px rgba(0, 0, 0, 0.25);
+  color: #141b24;
+  font-family: "Segoe UI", "Noto Sans", sans-serif;
+}
+
+window.csd.aero7-taskmgr-window:backdrop,
+window.background.csd.aero7-taskmgr-window:backdrop {
+  border-color: rgba(96, 122, 148, 0.74);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(244, 249, 255, 0.28) 0px,
+    rgba(224, 236, 248, 0.22) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.70),
+    0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+window.csd.aero7-taskmgr-window.maximized,
+window.csd.aero7-taskmgr-window.tiled,
+window.csd.aero7-taskmgr-window.fullscreen {
+  border-radius: 0;
+  padding: 0;
+  border: none;
+}
+
+/* Override global ~/.config/gtk-4.0/gtk.css 47px cutout gradient cleanly */
+window.csd.aero7-taskmgr-window > *,
+window.csd.aero7-taskmgr-window > widget {
+  background-color: transparent;
+  background-image: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 2. Top Translucent Aero7 Glass Titlebar (30px, glowing Win7 title + flush caption capsule) */
+window.aero7-taskmgr-window .aero7-tm-titlebar {
+  min-height: 30px;
+  padding: 0;
+  margin: 0;
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}
+
+.aero7-tm-title-left {
+  padding: 4px 0 4px 2px;
+}
+
+.aero7-tm-title-icon {
+  margin-right: 6px;
+}
+
+.aero7-tm-title-label {
+  color: #081523;
+  font-size: 9.6pt;
+  font-weight: 500;
+  text-shadow:
+    0 0 6px rgba(255, 255, 255, 0.98),
+    0 0 12px rgba(255, 255, 255, 0.92),
+    0 0 2px rgba(255, 255, 255, 1.0);
+}
+
+window.aero7-taskmgr-window:backdrop .aero7-tm-title-label {
+  color: #2f4358;
+  text-shadow:
+    0 0 5px rgba(255, 255, 255, 0.85),
+    0 0 10px rgba(255, 255, 255, 0.75);
+}
+
+/* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right */
+window.aero7-taskmgr-window .aero7-caption-wrap {
+  margin: 0 1px 0 0;
+  padding: 0;
+}
+
+window.aero7-taskmgr-window .aero7-caption-wrap windowcontrols {
+  margin: 0;
+  padding: 0;
+  border-spacing: 0;
+}
+
+window.aero7-taskmgr-window .aero7-caption-wrap windowcontrols > button {
+  min-width: 28px;
+  min-height: 20px;
+  padding: 0;
+  margin: 0;
+}
+
+window.aero7-taskmgr-window .aero7-caption-wrap windowcontrols > button.close {
+  min-width: 46px;
+}
+
+/* 3. Etched Double-Bevel Solid Opaque Win10 Client Interior */
+window.aero7-taskmgr-window .aero7-tm-client {
+  border-radius: 2px;
+  border: 1px solid rgba(34, 70, 108, 0.82);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.58);
+  background-color: #ffffff;
+  background-image: none;
+  color: #1a1a1a;
+}
+
+/* 4. Authentic Windows 10 Top Menu Bar (21px crisp flat strip, File / Options / View) */
+window.aero7-taskmgr-window .win10-menubar {
+  min-height: 21px;
+  padding: 0 2px;
+  margin: 0;
+  background-color: #ffffff;
+  background-image: none;
+  border-bottom: 1px solid #f0f0f0;
+  box-shadow: none;
+}
+
+window.aero7-taskmgr-window button.win10-menu-btn,
+window.aero7-taskmgr-window button.text-button.win10-menu-btn {
+  min-height: 19px;
+  min-width: 0;
+  padding: 1px 7px;
+  margin: 0;
+  border-radius: 0;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #1a1a1a;
+  font-size: 8.7pt;
+  font-weight: 400;
+  outline: none;
+  transition: none;
+}
+
+window.aero7-taskmgr-window button.win10-menu-btn:hover,
+window.aero7-taskmgr-window button.text-button.win10-menu-btn:hover {
+  background-color: #e5f3ff;
+  background-image: none;
+  border: 1px solid #cce8ff;
+  box-shadow: none;
+  color: #000000;
+}
+
+window.aero7-taskmgr-window button.win10-menu-btn:active,
+window.aero7-taskmgr-window button.text-button.win10-menu-btn:active,
+window.aero7-taskmgr-window button.win10-menu-btn.open,
+window.aero7-taskmgr-window button.text-button.win10-menu-btn.open {
+  background-color: #cce8ff;
+  background-image: none;
+  border: 1px solid #99d1ff;
+  box-shadow: none;
+  color: #000000;
+}
+
+/* 5. Cairo Win10 Tab Strip Container (drawn pixel-perfectly by Win10TabStrip) */
+.win10-tabstrip-canvas {
+  background-color: #ffffff;
+}
+
+/* 6. Inline Optional Filter Strip (Ctrl+F) */
+window.aero7-taskmgr-window .win10-filter-bar {
+  padding: 4px 8px;
+  background-color: #f8f9fb;
+  border-bottom: 1px solid #d9d9d9;
+}
+
+window.aero7-taskmgr-window entry.win10-filter-entry {
+  min-height: 22px;
+  padding: 0 7px;
+  border-radius: 0;
+  border: 1px solid #ababab;
+  background-color: #ffffff;
+  background-image: none;
+  box-shadow: none;
+  color: #111111;
+  font-size: 8.7pt;
+}
+
+window.aero7-taskmgr-window entry.win10-filter-entry:focus-within {
+  border-color: #0078d7;
+  box-shadow: none;
+}
+
+window.aero7-taskmgr-window button.win10-filter-close,
+window.aero7-taskmgr-window button.text-button.win10-filter-close {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border-radius: 0;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #555555;
+}
+
+window.aero7-taskmgr-window button.win10-filter-close:hover,
+window.aero7-taskmgr-window button.text-button.win10-filter-close:hover {
+  background-color: #e5f3ff;
+  background-image: none;
+  border-color: #cce8ff;
+  box-shadow: none;
+}
+
+/* 7. Authentic Windows 10 Flat Crisp Scrollbars */
+window.aero7-taskmgr-window scrollbar.win10-scrollbar {
+  background-color: #f0f0f0;
+  background-image: none;
+  border: none;
+  border-left: 1px solid #e6e6e6;
+  padding: 0;
+  margin: 0;
+}
+
+window.aero7-taskmgr-window scrollbar.win10-scrollbar > range > trough {
+  background-color: #f0f0f0;
+  background-image: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+
+window.aero7-taskmgr-window scrollbar.win10-scrollbar slider {
+  min-width: 12px;
+  min-height: 28px;
+  margin: 1px;
+  padding: 0;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  background-color: #cdcdcd;
+  background-image: none;
+}
+
+window.aero7-taskmgr-window scrollbar.win10-scrollbar slider:hover {
+  background-color: #a6a6a6;
+  background-image: none;
+  box-shadow: none;
+}
+
+window.aero7-taskmgr-window scrollbar.win10-scrollbar slider:active {
+  background-color: #606060;
+  background-image: none;
+  box-shadow: none;
+}
+
+/* 8. Performance Tab Layout (Left Sparkline Sidebar + Right Live Chart Pane) */
+.win10-perf-root {
+  background-color: #ffffff;
+}
+
+.win10-perf-sidebar-scroll {
+  background-color: #ffffff;
+  border-right: 1px solid #e2e2e2;
+}
+
+.win10-perf-sidebar {
+  padding: 6px 4px;
+  background-color: #ffffff;
+}
+
+window.aero7-taskmgr-window button.win10-perf-card {
+  padding: 7px 8px;
+  margin: 1px 2px;
+  border-radius: 0;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #1a1a1a;
+  transition: none;
+}
+
+window.aero7-taskmgr-window button.win10-perf-card:hover:not(.selected) {
+  background-color: #f2f8fe;
+  background-image: none;
+  border-color: #dcebfa;
+  box-shadow: none;
+}
+
+window.aero7-taskmgr-window button.win10-perf-card.selected {
+  background-color: #e5f3ff;
+  background-image: none;
+  border-color: #99d1ff;
+  box-shadow: none;
+}
+
+.win10-card-title {
+  color: #111111;
+  font-size: 9.8pt;
+  font-weight: 500;
+}
+
+.win10-card-sub {
+  color: #555555;
+  font-size: 8.1pt;
+  font-weight: 400;
+}
+
+.win10-perf-detail {
+  padding: 12px 20px 12px 18px;
+  background-color: #ffffff;
+}
+
+.win10-perf-big-title {
+  color: #111111;
+  font-size: 18pt;
+  font-weight: 400;
+}
+
+.win10-perf-hw-model {
+  color: #333333;
+  font-size: 9.8pt;
+  font-weight: 400;
+}
+
+.win10-stat-label {
+  color: #666666;
+  font-size: 8.2pt;
+  font-weight: 400;
+}
+
+.win10-stat-value {
+  color: #111111;
+  font-size: 15.2pt;
+  font-weight: 400;
+}
+
+.win10-stat-value-sm {
+  color: #111111;
+  font-size: 12.6pt;
+  font-weight: 400;
+}
+
+.win10-spec-key {
+  color: #666666;
+  font-size: 8.4pt;
+}
+
+.win10-spec-val {
+  color: #111111;
+  font-size: 8.5pt;
+  font-weight: 500;
+}
+
+.win10-accent-bar-solid-disk {
+  min-width: 3px;
+  background-color: #4d9e28;
+  margin-right: 6px;
+}
+
+.win10-accent-bar-dashed-disk {
+  min-width: 3px;
+  border-left: 2px dashed #4d9e28;
+  margin-right: 6px;
+}
+
+.win10-accent-bar-solid-net {
+  min-width: 3px;
+  background-color: #a74f01;
+  margin-right: 6px;
+}
+
+.win10-accent-bar-dashed-net {
+  min-width: 3px;
+  border-left: 2px dashed #a74f01;
+  margin-right: 6px;
+}
+
+/* 9. Authentic Windows 10 Bottom Footer Bar (42px, #F0F0F0) */
+window.aero7-taskmgr-window .win10-footer {
+  min-height: 40px;
+  padding: 6px 10px;
+  background-color: #f0f0f0;
+  background-image: none;
+  border-top: 1px solid #d9d9d9;
+}
+
+window.aero7-taskmgr-window button.win10-details-toggle {
+  min-height: 24px;
+  padding: 2px 8px 2px 4px;
+  border-radius: 0;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #1a1a1a;
+  font-size: 8.8pt;
+  font-weight: 400;
+  transition: none;
+}
+
+window.aero7-taskmgr-window button.win10-details-toggle:hover {
+  background-color: #e5f3ff;
+  background-image: none;
+  border-color: #cce8ff;
+  box-shadow: none;
+}
+
+window.aero7-taskmgr-window button.win10-details-toggle:hover .win10-chevron-circle {
+  border-color: #0078d7;
+  color: #0078d7;
+}
+
+.win10-chevron-circle {
+  min-width: 17px;
+  min-height: 17px;
+  border-radius: 999px;
+  border: 1px solid #767676;
+  background-color: #ffffff;
+  color: #333333;
+  font-size: 8.2pt;
+  margin-right: 6px;
+}
+
+window.aero7-taskmgr-window button.win10-action-btn,
+window.aero7-taskmgr-window button.text-button.win10-action-btn,
+window.win10-dialog button.win10-action-btn,
+window.win10-dialog button.text-button.win10-action-btn {
+  min-height: 23px;
+  min-width: 86px;
+  padding: 2px 14px;
+  border-radius: 0;
+  border: 1px solid #adadad;
+  background-color: #e1e1e1;
+  background-image: none;
+  box-shadow: none;
+  color: #111111;
+  font-size: 8.8pt;
+  font-weight: 400;
+  transition: background-color 80ms ease, border-color 80ms ease;
+}
+
+window.aero7-taskmgr-window button.win10-action-btn:hover:not(:disabled),
+window.aero7-taskmgr-window button.text-button.win10-action-btn:hover:not(:disabled),
+window.win10-dialog button.win10-action-btn:hover:not(:disabled),
+window.win10-dialog button.text-button.win10-action-btn:hover:not(:disabled) {
+  background-color: #e5f1fb;
+  background-image: none;
+  border-color: #0078d7;
+  box-shadow: none;
+  color: #000000;
+}
+
+window.aero7-taskmgr-window button.win10-action-btn:active:not(:disabled),
+window.aero7-taskmgr-window button.text-button.win10-action-btn:active:not(:disabled),
+window.win10-dialog button.win10-action-btn:active:not(:disabled),
+window.win10-dialog button.text-button.win10-action-btn:active:not(:disabled) {
+  background-color: #cce4f7;
+  background-image: none;
+  border-color: #005499;
+  box-shadow: none;
+}
+
+window.aero7-taskmgr-window button.win10-action-btn:disabled,
+window.aero7-taskmgr-window button.text-button.win10-action-btn:disabled {
+  background-color: #cccccc;
+  background-image: none;
+  border-color: #bfbfbf;
+  box-shadow: none;
+  color: #838383;
+}
+
+.win10-paused-badge {
+  color: #005a9e;
+  font-size: 8.4pt;
+  font-weight: 500;
+}
+
+.win10-startup-bios {
+  color: #555555;
+  font-size: 8.3pt;
+  padding: 4px 10px;
+  background-color: #ffffff;
+  border-bottom: 1px solid #ededed;
+}
+
+/* 10. Compact Mode ("Fewer details") Running Apps List */
+.win10-compact-list {
+  background-color: #ffffff;
+  padding: 4px;
+}
+
+.win10-compact-list row {
+  padding: 5px 8px;
+  border-radius: 0;
+  border: 1px solid transparent;
+  background-color: #ffffff;
+  background-image: none;
+  box-shadow: none;
+  color: #1a1a1a;
+  font-size: 9pt;
+}
+
+.win10-compact-list row:hover {
+  background-color: #e5f3ff;
+  background-image: none;
+  box-shadow: none;
+}
+
+.win10-compact-list row:selected {
+  background-color: #cce8ff;
+  background-image: none;
+  border-color: #99d1ff;
+  box-shadow: none;
+  color: #000000;
+}
+
+.win10-compact-empty {
+  color: #666666;
+  font-size: 9.2pt;
+  padding: 24px;
+}
+
+/* 11. Authentic Windows 10 Sharp Popover Menus (with left check/icon gutter & shortcut column) */
+popover.win10-popover > contents {
+  padding: 2px;
+  border-radius: 0;
+  border: 1px solid #cccccc;
+  background-color: #f2f2f2;
+  background-image: none;
+  box-shadow: 2px 3px 6px rgba(0, 0, 0, 0.18);
+  color: #111111;
+}
+
+popover.win10-popover button.win10-pop-item,
+popover.win10-popover button.text-button.win10-pop-item {
+  min-height: 22px;
+  min-width: 196px;
+  padding: 0 12px 0 0;
+  margin: 0;
+  border-radius: 0;
+  border: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #111111;
+  font-size: 8.7pt;
+  font-weight: 400;
+  transition: none;
+}
+
+popover.win10-popover button.win10-pop-item:hover:not(:disabled),
+popover.win10-popover button.text-button.win10-pop-item:hover:not(:disabled) {
+  background-color: #91c9f7;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  color: #000000;
+}
+
+popover.win10-popover button.win10-pop-item:disabled,
+popover.win10-popover button.text-button.win10-pop-item:disabled {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  color: #8a8a8a;
+}
+
+.win10-pop-gutter {
+  min-width: 26px;
+  min-height: 22px;
+  margin-right: 8px;
+  border-right: 1px solid #e2e2e2;
+  color: #1a1a1a;
+  font-size: 8.4pt;
+}
+
+popover.win10-popover button.win10-pop-item:hover:not(:disabled) .win10-pop-gutter {
+  border-right-color: rgba(0, 90, 158, 0.22);
+}
+
+.win10-pop-shortcut {
+  color: #5f5f5f;
+  font-size: 8.2pt;
+  margin-left: 18px;
+}
+
+popover.win10-popover button.win10-pop-item:hover:not(:disabled) .win10-pop-shortcut {
+  color: #111111;
+}
+
+.win10-pop-sep {
+  min-height: 1px;
+  margin: 3px 4px 3px 30px;
+  background-color: #d7d7d7;
+}
+
+.win10-pop-header {
+  padding: 3px 10px 2px 34px;
+  color: #5f5f5f;
+  font-size: 8.0pt;
+  font-weight: 500;
+}
+
+/* 12. Win10 Modal Dialogs (Aero7 Glass Frame + Crisp Win10 Interior) */
+window.win10-dialog {
+  color: #111111;
+  font-family: "Segoe UI", "Noto Sans", sans-serif;
+}
+
+.win10-dlg-body {
+  background-color: #ffffff;
+  padding: 14px 16px;
+}
+
+.win10-dlg-footer {
+  background-color: #f0f0f0;
+  border-top: 1px solid #dfdfdf;
+  padding: 10px 14px;
+}
+
+window.win10-dialog entry.win10-dlg-entry {
+  min-height: 23px;
+  padding: 0 6px;
+  border-radius: 0;
+  border: 1px solid #7a7a7a;
+  background-color: #ffffff;
+  background-image: none;
+  box-shadow: none;
+  color: #111111;
+  font-size: 8.8pt;
+}
+
+window.win10-dialog entry.win10-dlg-entry:focus-within {
+  border-color: #0078d7;
+  box-shadow: none;
+}

@@ -1,0 +1,2731 @@
+#!/usr/bin/env python3
+"""
+Aero7 Photo Viewer - 1:1 Native GTK4 Windows 7 Ultimate Photo Viewer for AlmaLinux 10
+
+Features:
+  - Authentic Aero7AppWindow 4-sided crystal glass frame + 30px titlebar
+  - 31px Windows 7 Ice-Blue Gloss Command Bar (File, Open, Rotate, Info, Slideshow, Help)
+  - Soft-ice-blue (#eef3fa) high-quality Cairo photo canvas supporting PNG, JPEG, WebP,
+    GIF, BMP, SVG, TIFF, ICO with Win7 drop shadow, EXIF auto-orientation, fit-to-window,
+    cursor-centered mouse-wheel zoom (10%-800%), click-and-drag panning, real 90° rotation,
+    and automatic natural-sorted sibling folder browsing
+  - Iconic 58px Windows 7 bottom floating frosted-glass control capsule with protruding
+    42x42 crystal-blue circular Play Slideshow orb, vertical Win7 zoom slider popover
+    (10%-400% + Actual Size 1:1 + Fit to Window), Prev/Next, Rotate CCW/CW, Delete to Trash
+  - Fullscreen dark (#080c12) Slideshow Mode with 3.5s auto-advance, smooth cross-fade,
+    auto-hiding dark glass HUD, and Escape exit
+  - Live 5-language support (en, zh-CN, zh-TW, ja, ko) synced to Aero7 GSettings
+"""
+
+from __future__ import annotations
+
+import datetime
+import io
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Callable
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gio", "2.0")
+gi.require_version("GdkPixbuf", "2.0")
+
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.aero7_window import (  # noqa: E402
+    Aero7AppWindow,
+    Aero7DialogWindow,
+    BaseI18n,
+    make_color_icon,
+    show_aero7_confirm_dialog,
+)
+
+APP_ID = "org.aero7.PhotoViewer"
+MIN_ZOOM = 0.10
+MAX_ZOOM = 8.00
+SLIDER_MIN_PCT = 10.0
+SLIDER_MAX_PCT = 400.0
+SLIDESHOW_INTERVAL_MS = 3500
+FADE_STEPS = 10
+FADE_FRAME_MS = 16
+HUD_HIDE_MS = 2600
+
+IMAGE_EXTENSIONS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".bmp",
+    ".svg",
+    ".svgz",
+    ".tif",
+    ".tiff",
+    ".ico",
+    ".avif",
+    ".jxl",
+}
+
+FORMAT_LABELS = {
+    ".png": "PNG",
+    ".jpg": "JPEG",
+    ".jpeg": "JPEG",
+    ".webp": "WebP",
+    ".gif": "GIF",
+    ".bmp": "BMP",
+    ".svg": "SVG",
+    ".svgz": "SVG",
+    ".tif": "TIFF",
+    ".tiff": "TIFF",
+    ".ico": "ICO",
+    ".avif": "AVIF",
+    ".jxl": "JPEG XL",
+}
+
+STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "app.title": "Windows Photo Viewer",
+        "cmd.file": "File ▾",
+        "cmd.open": "Open ▾",
+        "cmd.rot_ccw": "Rotate Left",
+        "cmd.rot_cw": "Rotate Right",
+        "cmd.info": "Info",
+        "cmd.slideshow": "Slideshow",
+        "menu.open_file": "Open...",
+        "menu.open_folder": "Open containing folder",
+        "menu.copy_path": "Copy image path",
+        "menu.save_rotated": "Save rotated copy...",
+        "menu.delete": "Delete",
+        "menu.properties": "Properties",
+        "menu.exit": "Exit",
+        "menu.open_default": "Default application",
+        "menu.open_gimp": "GIMP",
+        "menu.open_explorer": "Aero7 Explorer",
+        "menu.zoom_in": "Zoom In",
+        "menu.zoom_out": "Zoom Out",
+        "menu.actual_size": "Actual Size (1:1)",
+        "menu.fit_window": "Fit to Window",
+        "menu.prev": "Previous",
+        "menu.next": "Next",
+        "menu.rot_ccw": "Rotate Counter-Clockwise",
+        "menu.rot_cw": "Rotate Clockwise",
+        "menu.slideshow": "Play Slideshow",
+        "tip.zoom": "Change image size (Mouse Wheel / + / -)",
+        "tip.actual": "Actual Size (1:1)",
+        "tip.fit": "Fit to Window (0)",
+        "tip.prev": "Previous (Left Arrow)",
+        "tip.next": "Next (Right Arrow)",
+        "tip.play": "Play Slideshow (F11)",
+        "tip.pause": "Pause Slideshow (Space)",
+        "tip.resume": "Resume Slideshow (Space)",
+        "tip.exit_slideshow": "Exit Slideshow (Esc)",
+        "tip.rot_ccw": "Rotate Counter-Clockwise (Ctrl+,)",
+        "tip.rot_cw": "Rotate Clockwise (Ctrl+.)",
+        "tip.delete": "Delete to Trash (Del)",
+        "tip.help": "About & Keyboard Shortcuts",
+        "empty.title": "Windows Photo Viewer",
+        "empty.subtitle": "Open an image to view, zoom, rotate, or play a slideshow.",
+        "empty.open_btn": "Open Image...",
+        "status.ready": "No image open",
+        "dlg.open_title": "Open Image",
+        "dlg.save_title": "Save Rotated Copy",
+        "filter.images": "Image Files (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.all": "All Files",
+        "info.title": "Image Information",
+        "info.filename": "File name:",
+        "info.folder": "Folder:",
+        "info.dimensions": "Dimensions:",
+        "info.format": "Format:",
+        "info.size": "File size:",
+        "info.modified": "Date modified:",
+        "info.rotation": "Rotation:",
+        "info.zoom": "Zoom:",
+        "info.path": "Full path:",
+        "info.more_props": "Properties...",
+        "dlg.props_title": "{name} Properties",
+        "dlg.delete_title": "Delete File",
+        "dlg.delete_body": "Are you sure you want to move \"{name}\" to the Trash?",
+        "dlg.delete_btn": "Move to Trash",
+        "dlg.cancel": "Cancel",
+        "dlg.ok": "OK",
+        "dlg.about_title": "About Windows Photo Viewer",
+        "dlg.about_body": (
+            "Aero7 Photo Viewer (Windows 7 Ultimate Edition)\n"
+            "Native GTK4 + Cairo photo viewer for AlmaLinux 10.\n\n"
+            "Shortcuts:\n"
+            "  Left / Right — Previous / Next photo\n"
+            "  Mouse Wheel / + / - — Zoom (10%–800%)\n"
+            "  0 / 1 — Fit to Window / Actual Size (1:1)\n"
+            "  Ctrl+, / Ctrl+. — Rotate Left / Right\n"
+            "  F11 — Slideshow (3.5s)   ·   Del — Trash   ·   Esc — Exit"
+        ),
+        "toast.copied": "Copied image path to clipboard",
+        "toast.saved": "Saved rotated copy: {name}",
+        "toast.trashed": "Moved \"{name}\" to Trash",
+        "toast.no_gimp": "GIMP is not installed on this system",
+        "toast.no_images": "No supported images found in folder",
+        "err.load_failed": "Windows Photo Viewer can't open this picture:\n{name}\n{detail}",
+        "err.trash_failed": "Could not move file to Trash: {detail}",
+        "err.save_failed": "Could not save rotated copy: {detail}",
+        "err.open_failed": "Could not launch application: {detail}",
+    },
+    "zh-CN": {
+        "app.title": "Windows 照片查看器",
+        "cmd.file": "文件 ▾",
+        "cmd.open": "打开 ▾",
+        "cmd.rot_ccw": "向左旋转",
+        "cmd.rot_cw": "向右旋转",
+        "cmd.info": "信息",
+        "cmd.slideshow": "幻灯片放映",
+        "menu.open_file": "打开...",
+        "menu.open_folder": "打开所在文件夹",
+        "menu.copy_path": "复制图片路径",
+        "menu.save_rotated": "保存旋转后的副本...",
+        "menu.delete": "删除",
+        "menu.properties": "属性",
+        "menu.exit": "退出",
+        "menu.open_default": "默认应用程序",
+        "menu.open_gimp": "GIMP",
+        "menu.open_explorer": "Aero7 资源管理器",
+        "menu.zoom_in": "放大",
+        "menu.zoom_out": "缩小",
+        "menu.actual_size": "实际大小 (1:1)",
+        "menu.fit_window": "适应窗口",
+        "menu.prev": "上一张",
+        "menu.next": "下一张",
+        "menu.rot_ccw": "逆时针旋转",
+        "menu.rot_cw": "顺时针旋转",
+        "menu.slideshow": "播放幻灯片",
+        "tip.zoom": "更改图像大小 (滚轮 / + / -)",
+        "tip.actual": "实际大小 (1:1)",
+        "tip.fit": "适应窗口 (0)",
+        "tip.prev": "上一张 (左方向键)",
+        "tip.next": "下一张 (右方向键)",
+        "tip.play": "播放幻灯片 (F11)",
+        "tip.pause": "暂停幻灯片 (空格)",
+        "tip.resume": "继续幻灯片 (空格)",
+        "tip.exit_slideshow": "退出幻灯片 (Esc)",
+        "tip.rot_ccw": "逆时针旋转 (Ctrl+,)",
+        "tip.rot_cw": "顺时针旋转 (Ctrl+.)",
+        "tip.delete": "移至回收站 (Del)",
+        "tip.help": "关于与快捷键",
+        "empty.title": "Windows 照片查看器",
+        "empty.subtitle": "打开图片以查看、缩放、旋转或播放幻灯片。",
+        "empty.open_btn": "打开图片...",
+        "status.ready": "未打开图片",
+        "dlg.open_title": "打开图片",
+        "dlg.save_title": "保存旋转后的副本",
+        "filter.images": "图像文件 (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.all": "所有文件",
+        "info.title": "图像信息",
+        "info.filename": "文件名:",
+        "info.folder": "文件夹:",
+        "info.dimensions": "尺寸:",
+        "info.format": "格式:",
+        "info.size": "文件大小:",
+        "info.modified": "修改日期:",
+        "info.rotation": "旋转角度:",
+        "info.zoom": "缩放比例:",
+        "info.path": "完整路径:",
+        "info.more_props": "属性...",
+        "dlg.props_title": "{name} 属性",
+        "dlg.delete_title": "删除文件",
+        "dlg.delete_body": "确定要将“{name}”移至回收站吗？",
+        "dlg.delete_btn": "移至回收站",
+        "dlg.cancel": "取消",
+        "dlg.ok": "确定",
+        "dlg.about_title": "关于 Windows 照片查看器",
+        "dlg.about_body": (
+            "Aero7 照片查看器（Windows 7 旗舰版风格）\n"
+            "面向 AlmaLinux 10 的原生 GTK4 + Cairo 照片查看器。\n\n"
+            "快捷键:\n"
+            "  ← / → — 上一张 / 下一张\n"
+            "  滚轮 / + / - — 缩放 (10%–800%)\n"
+            "  0 / 1 — 适应窗口 / 实际大小 (1:1)\n"
+            "  Ctrl+, / Ctrl+. — 向左 / 向右旋转\n"
+            "  F11 — 幻灯片放映 (3.5秒)   ·   Del — 回收站   ·   Esc — 退出"
+        ),
+        "toast.copied": "已复制图片路径到剪贴板",
+        "toast.saved": "已保存旋转后的副本: {name}",
+        "toast.trashed": "已将“{name}”移至回收站",
+        "toast.no_gimp": "当前系统未安装 GIMP",
+        "toast.no_images": "该文件夹中没有受支持的图片",
+        "err.load_failed": "Windows 照片查看器无法打开此图片:\n{name}\n{detail}",
+        "err.trash_failed": "无法移至回收站: {detail}",
+        "err.save_failed": "无法保存旋转后的副本: {detail}",
+        "err.open_failed": "无法启动应用程序: {detail}",
+    },
+    "zh-TW": {
+        "app.title": "Windows 相片檢視器",
+        "cmd.file": "檔案 ▾",
+        "cmd.open": "開啟 ▾",
+        "cmd.rot_ccw": "向左旋轉",
+        "cmd.rot_cw": "向右旋轉",
+        "cmd.info": "資訊",
+        "cmd.slideshow": "投影片放映",
+        "menu.open_file": "開啟...",
+        "menu.open_folder": "開啟所在資料夾",
+        "menu.copy_path": "複製圖片路徑",
+        "menu.save_rotated": "儲存旋轉後的複本...",
+        "menu.delete": "刪除",
+        "menu.properties": "內容",
+        "menu.exit": "結束",
+        "menu.open_default": "預設應用程式",
+        "menu.open_gimp": "GIMP",
+        "menu.open_explorer": "Aero7 檔案總管",
+        "menu.zoom_in": "放大",
+        "menu.zoom_out": "縮小",
+        "menu.actual_size": "實際大小 (1:1)",
+        "menu.fit_window": "符合視窗",
+        "menu.prev": "上一張",
+        "menu.next": "下一張",
+        "menu.rot_ccw": "逆時針旋轉",
+        "menu.rot_cw": "順時針旋轉",
+        "menu.slideshow": "播放投影片",
+        "tip.zoom": "變更影像大小 (滾輪 / + / -)",
+        "tip.actual": "實際大小 (1:1)",
+        "tip.fit": "符合視窗 (0)",
+        "tip.prev": "上一張 (左方向鍵)",
+        "tip.next": "下一張 (右方向鍵)",
+        "tip.play": "播放投影片 (F11)",
+        "tip.pause": "暫停投影片 (空白鍵)",
+        "tip.resume": "繼續投影片 (空白鍵)",
+        "tip.exit_slideshow": "結束投影片 (Esc)",
+        "tip.rot_ccw": "逆時針旋轉 (Ctrl+,)",
+        "tip.rot_cw": "順時針旋轉 (Ctrl+.)",
+        "tip.delete": "移至資源回收筒 (Del)",
+        "tip.help": "關於與快速鍵",
+        "empty.title": "Windows 相片檢視器",
+        "empty.subtitle": "開啟圖片以檢視、縮放、旋轉或播放投影片。",
+        "empty.open_btn": "開啟圖片...",
+        "status.ready": "未開啟圖片",
+        "dlg.open_title": "開啟圖片",
+        "dlg.save_title": "儲存旋轉後的複本",
+        "filter.images": "影像檔案 (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.all": "所有檔案",
+        "info.title": "影像資訊",
+        "info.filename": "檔案名稱:",
+        "info.folder": "資料夾:",
+        "info.dimensions": "尺寸:",
+        "info.format": "格式:",
+        "info.size": "檔案大小:",
+        "info.modified": "修改日期:",
+        "info.rotation": "旋轉角度:",
+        "info.zoom": "縮放比例:",
+        "info.path": "完整路徑:",
+        "info.more_props": "內容...",
+        "dlg.props_title": "{name} 內容",
+        "dlg.delete_title": "刪除檔案",
+        "dlg.delete_body": "確定要將「{name}」移至資源回收筒嗎？",
+        "dlg.delete_btn": "移至資源回收筒",
+        "dlg.cancel": "取消",
+        "dlg.ok": "確定",
+        "dlg.about_title": "關於 Windows 相片檢視器",
+        "dlg.about_body": (
+            "Aero7 相片檢視器（Windows 7 旗艦版風格）\n"
+            "專為 AlmaLinux 10 打造的原生 GTK4 + Cairo 相片檢視器。\n\n"
+            "快速鍵:\n"
+            "  ← / → — 上一張 / 下一張\n"
+            "  滾輪 / + / - — 縮放 (10%–800%)\n"
+            "  0 / 1 — 符合視窗 / 實際大小 (1:1)\n"
+            "  Ctrl+, / Ctrl+. — 向左 / 向右旋轉\n"
+            "  F11 — 投影片放映 (3.5秒)   ·   Del — 回收筒   ·   Esc — 結束"
+        ),
+        "toast.copied": "已複製圖片路徑至剪貼簿",
+        "toast.saved": "已儲存旋轉後的複本: {name}",
+        "toast.trashed": "已將「{name}」移至資源回收筒",
+        "toast.no_gimp": "系統未安裝 GIMP",
+        "toast.no_images": "此資料夾中找不到受支援的圖片",
+        "err.load_failed": "Windows 相片檢視器無法開啟這張圖片:\n{name}\n{detail}",
+        "err.trash_failed": "無法移至資源回收筒: {detail}",
+        "err.save_failed": "無法儲存旋轉後的複本: {detail}",
+        "err.open_failed": "無法啟動應用程式: {detail}",
+    },
+    "ja": {
+        "app.title": "Windows フォト ビューアー",
+        "cmd.file": "ファイル ▾",
+        "cmd.open": "開く ▾",
+        "cmd.rot_ccw": "左に回転",
+        "cmd.rot_cw": "右に回転",
+        "cmd.info": "情報",
+        "cmd.slideshow": "スライド ショー",
+        "menu.open_file": "開く...",
+        "menu.open_folder": "保存先のフォルダーを開く",
+        "menu.copy_path": "画像のパスをコピー",
+        "menu.save_rotated": "回転したコピーを保存...",
+        "menu.delete": "削除",
+        "menu.properties": "プロパティ",
+        "menu.exit": "終了",
+        "menu.open_default": "既定のアプリ",
+        "menu.open_gimp": "GIMP",
+        "menu.open_explorer": "Aero7 エクスプローラー",
+        "menu.zoom_in": "拡大",
+        "menu.zoom_out": "縮小",
+        "menu.actual_size": "実際のサイズ (1:1)",
+        "menu.fit_window": "ウィンドウに合わせる",
+        "menu.prev": "前へ",
+        "menu.next": "次へ",
+        "menu.rot_ccw": "反時計回りに回転",
+        "menu.rot_cw": "時計回りに回転",
+        "menu.slideshow": "スライド ショーの再生",
+        "tip.zoom": "画像のサイズを変更 (ホイール / + / -)",
+        "tip.actual": "実際のサイズ (1:1)",
+        "tip.fit": "ウィンドウに合わせる (0)",
+        "tip.prev": "前へ (左矢印キー)",
+        "tip.next": "次へ (右矢印キー)",
+        "tip.play": "スライド ショーの再生 (F11)",
+        "tip.pause": "スライド ショーを一時停止 (Space)",
+        "tip.resume": "スライド ショーを再開 (Space)",
+        "tip.exit_slideshow": "スライド ショーを終了 (Esc)",
+        "tip.rot_ccw": "反時計回りに回転 (Ctrl+,)",
+        "tip.rot_cw": "時計回りに回転 (Ctrl+.)",
+        "tip.delete": "ごみ箱へ移動 (Del)",
+        "tip.help": "バージョン情報とショートカット",
+        "empty.title": "Windows フォト ビューアー",
+        "empty.subtitle": "画像を開いて表示・拡大・回転・スライド ショーを行えます。",
+        "empty.open_btn": "画像を開く...",
+        "status.ready": "画像が開かれていません",
+        "dlg.open_title": "画像を開く",
+        "dlg.save_title": "回転したコピーを保存",
+        "filter.images": "画像ファイル (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.all": "すべてのファイル",
+        "info.title": "画像情報",
+        "info.filename": "ファイル名:",
+        "info.folder": "フォルダー:",
+        "info.dimensions": "大きさ:",
+        "info.format": "形式:",
+        "info.size": "サイズ:",
+        "info.modified": "更新日時:",
+        "info.rotation": "回転:",
+        "info.zoom": "拡大率:",
+        "info.path": "フル パス:",
+        "info.more_props": "プロパティ...",
+        "dlg.props_title": "{name} のプロパティ",
+        "dlg.delete_title": "ファイルの削除",
+        "dlg.delete_body": "「{name}」をごみ箱に移動しますか？",
+        "dlg.delete_btn": "ごみ箱へ移動",
+        "dlg.cancel": "キャンセル",
+        "dlg.ok": "OK",
+        "dlg.about_title": "Windows フォト ビューアーについて",
+        "dlg.about_body": (
+            "Aero7 フォト ビューアー（Windows 7 Ultimate スタイル）\n"
+            "AlmaLinux 10 向けネイティブ GTK4 + Cairo フォト ビューアー。\n\n"
+            "ショートカット:\n"
+            "  ← / → — 前 / 次の画像\n"
+            "  ホイール / + / - — 拡大・縮小 (10%–800%)\n"
+            "  0 / 1 — ウィンドウに合わせる / 実際のサイズ (1:1)\n"
+            "  Ctrl+, / Ctrl+. — 左 / 右に回転\n"
+            "  F11 — スライド ショー (3.5秒)   ·   Del — 削除   ·   Esc — 終了"
+        ),
+        "toast.copied": "画像のパスをクリップボードにコピーしました",
+        "toast.saved": "回転したコピーを保存しました: {name}",
+        "toast.trashed": "「{name}」をごみ箱に移動しました",
+        "toast.no_gimp": "GIMP がインストールされていません",
+        "toast.no_images": "フォルダー内に対応画像が見つかりません",
+        "err.load_failed": "Windows フォト ビューアーでこの画像を開けません:\n{name}\n{detail}",
+        "err.trash_failed": "ごみ箱へ移動できませんでした: {detail}",
+        "err.save_failed": "コピーを保存できませんでした: {detail}",
+        "err.open_failed": "アプリを起動できませんでした: {detail}",
+    },
+    "ko": {
+        "app.title": "Windows 사진 뷰어",
+        "cmd.file": "파일 ▾",
+        "cmd.open": "열기 ▾",
+        "cmd.rot_ccw": "왼쪽으로 회전",
+        "cmd.rot_cw": "오른쪽으로 회전",
+        "cmd.info": "정보",
+        "cmd.slideshow": "슬라이드 쇼",
+        "menu.open_file": "열기...",
+        "menu.open_folder": "포함된 폴더 열기",
+        "menu.copy_path": "이미지 경로 복사",
+        "menu.save_rotated": "회전된 사본 저장...",
+        "menu.delete": "삭제",
+        "menu.properties": "속성",
+        "menu.exit": "끝내기",
+        "menu.open_default": "기본 응용 프로그램",
+        "menu.open_gimp": "GIMP",
+        "menu.open_explorer": "Aero7 탐색기",
+        "menu.zoom_in": "확대",
+        "menu.zoom_out": "축소",
+        "menu.actual_size": "실제 크기 (1:1)",
+        "menu.fit_window": "창에 맞춤",
+        "menu.prev": "이전",
+        "menu.next": "다음",
+        "menu.rot_ccw": "시계 반대 방향으로 회전",
+        "menu.rot_cw": "시계 방향으로 회전",
+        "menu.slideshow": "슬라이드 쇼 재생",
+        "tip.zoom": "이미지 크기 변경 (마우스 휠 / + / -)",
+        "tip.actual": "실제 크기 (1:1)",
+        "tip.fit": "창에 맞춤 (0)",
+        "tip.prev": "이전 (왼쪽 화살표)",
+        "tip.next": "다음 (오른쪽 화살표)",
+        "tip.play": "슬라이드 쇼 재생 (F11)",
+        "tip.pause": "슬라이드 쇼 일시 정지 (Space)",
+        "tip.resume": "슬라이드 쇼 다시 시작 (Space)",
+        "tip.exit_slideshow": "슬라이드 쇼 종료 (Esc)",
+        "tip.rot_ccw": "시계 반대 방향으로 회전 (Ctrl+,)",
+        "tip.rot_cw": "시계 방향으로 회전 (Ctrl+.)",
+        "tip.delete": "휴지통으로 이동 (Del)",
+        "tip.help": "정보 및 단축키",
+        "empty.title": "Windows 사진 뷰어",
+        "empty.subtitle": "이미지를 열어 보기, 확대/축소, 회전 또는 슬라이드 쇼를 재생하세요.",
+        "empty.open_btn": "이미지 열기...",
+        "status.ready": "열린 이미지 없음",
+        "dlg.open_title": "이미지 열기",
+        "dlg.save_title": "회전된 사본 저장",
+        "filter.images": "이미지 파일 (PNG, JPEG, WebP, GIF, BMP, SVG)",
+        "filter.all": "모든 파일",
+        "info.title": "이미지 정보",
+        "info.filename": "파일 이름:",
+        "info.folder": "폴더:",
+        "info.dimensions": "크기:",
+        "info.format": "형식:",
+        "info.size": "파일 크기:",
+        "info.modified": "수정한 날짜:",
+        "info.rotation": "회전:",
+        "info.zoom": "배율:",
+        "info.path": "전체 경로:",
+        "info.more_props": "속성...",
+        "dlg.props_title": "{name} 속성",
+        "dlg.delete_title": "파일 삭제",
+        "dlg.delete_body": "\"{name}\" 파일을 휴지통으로 이동하시겠습니까?",
+        "dlg.delete_btn": "휴지통으로 이동",
+        "dlg.cancel": "취소",
+        "dlg.ok": "확인",
+        "dlg.about_title": "Windows 사진 뷰어 정보",
+        "dlg.about_body": (
+            "Aero7 사진 뷰어 (Windows 7 Ultimate 스타일)\n"
+            "AlmaLinux 10용 네이티브 GTK4 + Cairo 사진 뷰어입니다.\n\n"
+            "단축키:\n"
+            "  ← / → — 이전 / 다음 사진\n"
+            "  마우스 휠 / + / - — 확대/축소 (10%–800%)\n"
+            "  0 / 1 — 창에 맞춤 / 실제 크기 (1:1)\n"
+            "  Ctrl+, / Ctrl+. — 왼쪽 / 오른쪽 회전\n"
+            "  F11 — 슬라이드 쇼 (3.5초)   ·   Del — 휴지통   ·   Esc — 종료"
+        ),
+        "toast.copied": "이미지 경로를 클립보드에 복사했습니다",
+        "toast.saved": "회전된 사본을 저장했습니다: {name}",
+        "toast.trashed": "\"{name}\" 파일을 휴지통으로 이동했습니다",
+        "toast.no_gimp": "시스템에 GIMP가 설치되어 있지 않습니다",
+        "toast.no_images": "폴더에 지원하는 이미지가 없습니다",
+        "err.load_failed": "Windows 사진 뷰어에서 이 사진을 열 수 없습니다:\n{name}\n{detail}",
+        "err.trash_failed": "휴지통으로 이동할 수 없습니다: {detail}",
+        "err.save_failed": "회전된 사본을 저장할 수 없습니다: {detail}",
+        "err.open_failed": "응용 프로그램을 실행할 수 없습니다: {detail}",
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Pure Utilities & Pixbuf -> Cairo Conversion
+# ---------------------------------------------------------------------------
+
+
+def _natural_sort_key(path: Path) -> list[tuple[int, object]]:
+    parts = re.split(r"(\d+)", path.name.lower())
+    out: list[tuple[int, object]] = []
+    for p in parts:
+        if p.isdigit():
+            out.append((0, int(p)))
+        else:
+            out.append((1, p))
+    return out
+
+
+def _format_size(nbytes: int) -> str:
+    if nbytes < 1024:
+        return f"{nbytes} B"
+    val = float(nbytes)
+    for unit in ("KB", "MB", "GB", "TB"):
+        val /= 1024.0
+        if val < 1024.0 or unit == "TB":
+            return f"{val:.1f} {unit}" if val < 100.0 else f"{val:.0f} {unit}"
+    return f"{nbytes} B"
+
+
+def _format_mtime(ts: float) -> str:
+    try:
+        return datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return "—"
+
+
+def _detect_format(path: Path) -> str:
+    try:
+        info = GdkPixbuf.Pixbuf.get_file_info(str(path))
+        if info and info[0] is not None:
+            name = info[0].get_name()
+            if name:
+                return name.upper()
+    except Exception:
+        pass
+    return FORMAT_LABELS.get(path.suffix.lower(), path.suffix.lstrip(".").upper() or "IMAGE")
+
+
+def pixbuf_to_cairo_surface(pixbuf: GdkPixbuf.Pixbuf) -> cairo.ImageSurface | None:
+    """Convert any GdkPixbuf.Pixbuf to a premultiplied Cairo ImageSurface purely in C."""
+    for keys, vals in ((["compression"], ["0"]), ([], [])):
+        try:
+            ok, data = pixbuf.save_to_bufferv("png", keys, vals)
+            if ok and data:
+                return cairo.ImageSurface.create_from_png(io.BytesIO(data))
+        except Exception:
+            continue
+    return None
+
+
+def _make_checker_pattern(dark: bool) -> cairo.SurfacePattern:
+    tile = 10
+    surf = cairo.ImageSurface(cairo.FORMAT_RGB24, tile * 2, tile * 2)
+    cr = cairo.Context(surf)
+    if dark:
+        c1, c2 = (0.10, 0.13, 0.18), (0.15, 0.19, 0.25)
+    else:
+        c1, c2 = (1.00, 1.00, 1.00), (0.92, 0.95, 0.98)
+    cr.set_source_rgb(*c1)
+    cr.rectangle(0, 0, tile * 2, tile * 2)
+    cr.fill()
+    cr.set_source_rgb(*c2)
+    cr.rectangle(tile, 0, tile, tile)
+    cr.rectangle(0, tile, tile, tile)
+    cr.fill()
+    pat = cairo.SurfacePattern(surf)
+    pat.set_extend(cairo.EXTEND_REPEAT)
+    pat.set_filter(cairo.FILTER_NEAREST)
+    return pat
+
+
+# ---------------------------------------------------------------------------
+# Authentic Windows 7 Cairo Vector Toolbar & Play Orb Glyphs
+# ---------------------------------------------------------------------------
+
+
+def make_win7_glyph(
+    kind: str,
+    width: int = 18,
+    height: int = 16,
+    state_cb: Callable[[], bool] | None = None,
+) -> Gtk.DrawingArea:
+    """Crisp subpixel Cairo vector icons matching Windows 7 Photo Viewer exactly."""
+    area = Gtk.DrawingArea()
+    area.set_content_width(width)
+    area.set_content_height(height)
+    area.set_halign(Gtk.Align.CENTER)
+    area.set_valign(Gtk.Align.CENTER)
+
+    def _draw(widget: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        alpha = 1.0 if widget.is_sensitive() else 0.42
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+
+        if kind == "zoom":
+            # Win7 glossy magnifying glass + micro dropdown chevron
+            cx, cy, r = 6.8, 6.6, 4.5
+            lens = cairo.RadialGradient(cx - 1.5, cy - 1.6, 0.6, cx, cy, r)
+            lens.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.95 * alpha)
+            lens.add_color_stop_rgba(0.55, 0.78, 0.92, 1.0, 0.85 * alpha)
+            lens.add_color_stop_rgba(1.0, 0.56, 0.78, 0.96, 0.88 * alpha)
+            cr.arc(cx, cy, r, 0, 2 * math.pi)
+            cr.set_source(lens)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.14, 0.34, 0.56, 0.95 * alpha)
+            cr.set_line_width(1.35)
+            cr.stroke()
+            # Handle
+            cr.move_to(cx + 3.4, cy + 3.4)
+            cr.line_to(cx + 6.9, cy + 6.9)
+            cr.set_source_rgba(0.12, 0.30, 0.52, 0.95 * alpha)
+            cr.set_line_width(2.1)
+            cr.stroke()
+            # Micro dropdown triangle
+            cr.move_to(16.0, 7.0)
+            cr.line_to(20.6, 7.0)
+            cr.line_to(18.3, 10.0)
+            cr.close_path()
+            cr.set_source_rgba(0.14, 0.32, 0.52, 0.92 * alpha)
+            cr.fill()
+
+        elif kind == "actual_fit":
+            # Picture frame that shows 1:1 expand when in Fit mode, or inward fit arrows when zoomed
+            is_fit = state_cb() if state_cb else True
+            cr.rectangle(2.5, 2.5, w - 5.0, h - 5.0)
+            bg = cairo.LinearGradient(0, 2.5, 0, h - 2.5)
+            bg.add_color_stop_rgba(0.0, 0.96, 0.99, 1.0, 0.95 * alpha)
+            bg.add_color_stop_rgba(1.0, 0.74, 0.88, 0.99, 0.92 * alpha)
+            cr.set_source(bg)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.16, 0.38, 0.62, 0.94 * alpha)
+            cr.set_line_width(1.25)
+            cr.stroke()
+
+            cr.set_source_rgba(0.10, 0.34, 0.60, 0.96 * alpha)
+            cr.set_line_width(1.3)
+            if is_fit:
+                # Draw subtle crisp "1:1" bars inside frame
+                for bx in (6.2, 11.8):
+                    cr.move_to(bx, 5.2)
+                    cr.line_to(bx, 10.8)
+                    cr.stroke()
+                for by in (6.8, 9.4):
+                    cr.arc(9.0, by, 0.75, 0, 2 * math.pi)
+                    cr.fill()
+            else:
+                # Draw 4 inward corner brackets ("Fit to Window")
+                cr.move_to(5.0, 5.2)
+                cr.line_to(7.5, 7.5)
+                cr.move_to(w - 5.0, 5.2)
+                cr.line_to(w - 7.5, 7.5)
+                cr.move_to(5.0, h - 5.2)
+                cr.line_to(7.5, h - 7.5)
+                cr.move_to(w - 5.0, h - 5.2)
+                cr.line_to(w - 7.5, h - 7.5)
+                cr.stroke()
+
+        elif kind in ("prev", "next"):
+            # Iconic Win7 sculpted sapphire-slate horizontal arrow
+            pts_left = [
+                (2.2, 8.0),
+                (8.2, 3.0),
+                (8.2, 5.9),
+                (13.6, 5.9),
+                (13.6, 10.1),
+                (8.2, 10.1),
+                (8.2, 13.0),
+            ]
+            pts = pts_left if kind == "prev" else [(w - x, y) for (x, y) in pts_left]
+
+            # Subtle white etched bevel underneath
+            cr.save()
+            cr.translate(0.0, 0.9)
+            cr.move_to(*pts[0])
+            for px, py in pts[1:]:
+                cr.line_to(px, py)
+            cr.close_path()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.75 * alpha)
+            cr.fill()
+            cr.restore()
+
+            # Deep sapphire-navy glossy gradient arrow fill
+            grad = cairo.LinearGradient(0, 3.0, 0, 13.0)
+            grad.add_color_stop_rgba(0.0, 0.24, 0.48, 0.76, 0.98 * alpha)
+            grad.add_color_stop_rgba(0.5, 0.11, 0.31, 0.56, 0.98 * alpha)
+            grad.add_color_stop_rgba(1.0, 0.08, 0.22, 0.44, 0.98 * alpha)
+            cr.move_to(*pts[0])
+            for px, py in pts[1:]:
+                cr.line_to(px, py)
+            cr.close_path()
+            cr.set_source(grad)
+            cr.fill()
+
+        elif kind == "play_orb":
+            # Windows 7 Crystal-Blue Play Orb upper crescent specular gloss,
+            # lower aqua caustic bounce glow, and luminous white Play/Pause glyph
+            cx, cy = w / 2.0, h / 2.0
+            rad = min(w, h) / 2.0 - 0.6
+
+            cr.save()
+            cr.arc(cx, cy, rad, 0, 2 * math.pi)
+            cr.clip()
+
+            # Upper curved white crescent glass reflection
+            cr.save()
+            cr.translate(cx, cy * 0.52)
+            cr.scale(rad * 0.84, rad * 0.48)
+            cr.arc(0, 0, 1.0, 0, 2 * math.pi)
+            cr.restore()
+            cres = cairo.LinearGradient(0, 1.0, 0, cy + 1.0)
+            cres.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.90)
+            cres.add_color_stop_rgba(0.58, 0.92, 0.98, 1.0, 0.40)
+            cres.add_color_stop_rgba(1.0, 0.84, 0.96, 1.0, 0.05)
+            cr.set_source(cres)
+            cr.fill()
+
+            # Lower bright cyan caustic bounce glow
+            caustic = cairo.RadialGradient(cx, h - 3.5, 1.0, cx, h - 3.5, rad * 0.78)
+            caustic.add_color_stop_rgba(0.0, 0.76, 0.98, 1.0, 0.68)
+            caustic.add_color_stop_rgba(0.55, 0.40, 0.88, 1.0, 0.26)
+            caustic.add_color_stop_rgba(1.0, 0.20, 0.72, 1.0, 0.0)
+            cr.set_source(caustic)
+            cr.rectangle(0, 0, w, h)
+            cr.fill()
+
+            # Subtle crystal inner ring
+            cr.arc(cx, cy, rad - 0.8, 0, 2 * math.pi)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.36)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            cr.restore()
+
+            playing = state_cb() if state_cb else False
+            if playing:
+                # Crisp glowing Pause bars
+                for bx in (cx - 4.8, cx + 1.8):
+                    cr.rectangle(bx, cy - 6.0 + 0.9, 3.2, 12.0)
+                    cr.set_source_rgba(0.0, 0.14, 0.36, 0.56)
+                    cr.fill()
+                    cr.rectangle(bx, cy - 6.0, 3.2, 12.0)
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.98)
+                    cr.fill()
+            else:
+                # Crisp glowing Play triangle (optically centered)
+                tri = [(cx - 4.2, cy - 7.4), (cx + 7.8, cy), (cx - 4.2, cy + 7.4)]
+                # Deep sapphire drop shadow
+                cr.save()
+                cr.translate(0.0, 1.0)
+                cr.move_to(*tri[0])
+                cr.line_to(*tri[1])
+                cr.line_to(*tri[2])
+                cr.close_path()
+                cr.set_source_rgba(0.0, 0.14, 0.38, 0.62)
+                cr.fill()
+                cr.restore()
+                # Subtle cyan halo
+                cr.move_to(*tri[0])
+                cr.line_to(*tri[1])
+                cr.line_to(*tri[2])
+                cr.close_path()
+                cr.set_source_rgba(0.76, 0.96, 1.0, 0.50)
+                cr.set_line_width(2.0)
+                cr.stroke_preserve()
+                # Pure white luminous triangle
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.99 * alpha)
+                cr.fill()
+
+        elif kind in ("rot_ccw", "rot_cw"):
+            # Authentic Win7 rotate icon: miniature sky-blue photo card + curved blue arrow
+            flip = -1.0 if kind == "rot_cw" else 1.0
+            cr.save()
+            cr.translate(w / 2.0, h / 2.0)
+            cr.scale(flip, 1.0)
+            cr.translate(-w / 2.0, -h / 2.0)
+
+            # Small photo card on right-bottom
+            cr.rectangle(8.5, 6.0, 7.2, 7.2)
+            card_grad = cairo.LinearGradient(8.5, 6.0, 8.5, 13.2)
+            card_grad.add_color_stop_rgba(0.0, 0.94, 0.98, 1.0, 0.95 * alpha)
+            card_grad.add_color_stop_rgba(1.0, 0.68, 0.85, 0.98, 0.95 * alpha)
+            cr.set_source(card_grad)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.18, 0.42, 0.68, 0.92 * alpha)
+            cr.set_line_width(1.1)
+            cr.stroke()
+
+            # Curved counter-clockwise arrow swooping from top-right to mid-left
+            cr.set_source_rgba(0.10, 0.42, 0.78, 0.98 * alpha)
+            cr.set_line_width(1.75)
+            cr.arc_negative(9.5, 8.2, 5.4, -0.45 * math.pi, 0.92 * math.pi)
+            cr.stroke()
+            # Arrowhead pointing down-left
+            cr.move_to(2.0, 8.6)
+            cr.line_to(4.6, 11.4)
+            cr.line_to(6.6, 8.2)
+            cr.close_path()
+            cr.fill()
+            cr.restore()
+
+        elif kind == "delete":
+            # Crisp Win7 crimson-tinted X delete glyph
+            pad = 4.2
+            cr.move_to(pad, pad)
+            cr.line_to(w - pad, h - pad)
+            cr.move_to(w - pad, pad)
+            cr.line_to(pad, h - pad)
+            cr.set_source_rgba(0.74, 0.22, 0.22, 0.95 * alpha)
+            cr.set_line_width(2.05)
+            cr.stroke()
+
+        elif kind in ("hud_prev", "hud_next"):
+            pts_left = [(3.0, 8.0), (10.5, 3.0), (10.5, 13.0)]
+            pts = pts_left if kind == "hud_prev" else [(w - x, y) for (x, y) in pts_left]
+            cr.move_to(*pts[0])
+            cr.line_to(*pts[1])
+            cr.line_to(*pts[2])
+            cr.close_path()
+            cr.set_source_rgba(0.95, 0.98, 1.0, 0.94 * alpha)
+            cr.fill()
+
+        elif kind == "hud_play":
+            paused = state_cb() if state_cb else False
+            cx, cy = w / 2.0, h / 2.0
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.98)
+            if paused:
+                cr.move_to(cx - 3.5, cy - 6.0)
+                cr.line_to(cx + 6.5, cy)
+                cr.line_to(cx - 3.5, cy + 6.0)
+                cr.close_path()
+                cr.fill()
+            else:
+                cr.rectangle(cx - 4.4, cy - 5.5, 2.9, 11.0)
+                cr.rectangle(cx + 1.5, cy - 5.5, 2.9, 11.0)
+                cr.fill()
+
+        elif kind == "hud_exit":
+            pad = 4.2
+            cr.move_to(pad, pad)
+            cr.line_to(w - pad, h - pad)
+            cr.move_to(w - pad, pad)
+            cr.line_to(pad, h - pad)
+            cr.set_source_rgba(0.96, 0.98, 1.0, 0.92 * alpha)
+            cr.set_line_width(1.8)
+            cr.stroke()
+
+    area.set_draw_func(_draw)
+    return area
+
+
+# ---------------------------------------------------------------------------
+# Main Aero7 Photo Viewer Window
+# ---------------------------------------------------------------------------
+
+
+class Aero7PhotoViewerWindow(Aero7AppWindow):
+    def __init__(
+        self,
+        app: Gtk.Application,
+        initial_path: Path | None = None,
+        start_slideshow: bool = False,
+    ) -> None:
+        super().__init__(
+            app=app,
+            title="Windows Photo Viewer",
+            icon_name="image-x-generic",
+            width=920,
+            height=640,
+            show_min=True,
+            show_max=True,
+            extra_css=Path(__file__).resolve().parent / "photoviewer.css",
+        )
+        self.add_css_class("aero7-pv-window")
+        self.set_size_request(560, 420)
+
+        self.i18n = BaseI18n(STRINGS, self.gsettings)
+        if self.gsettings is not None:
+            try:
+                self.gsettings.connect("changed::theme-language", self._on_lang_changed)
+            except Exception:
+                pass
+
+        # Photo & viewport state
+        self.siblings: list[Path] = []
+        self.current_index: int = -1
+        self.current_path: Path | None = None
+        self._pixbuf: GdkPixbuf.Pixbuf | None = None
+        self._cairo_surface: cairo.ImageSurface | None = None
+        self._img_w: int = 0
+        self._img_h: int = 0
+        self._has_alpha: bool = False
+        self._file_size: int = 0
+        self._file_mtime: float = 0.0
+        self._file_format: str = ""
+        self.rotation_deg: int = 0
+
+        self.fit_mode: bool = True
+        self.zoom: float = 1.0
+        self.pan_x: float = 0.0
+        self.pan_y: float = 0.0
+        self._hover_x: float = 0.0
+        self._hover_y: float = 0.0
+        self._drag_start_pan: tuple[float, float] = (0.0, 0.0)
+        self._last_reported_pct: int = -1
+        self._syncing_slider: bool = False
+
+        # Checkerboard patterns for transparent images
+        self._checker_light = _make_checker_pattern(dark=False)
+        self._checker_dark = _make_checker_pattern(dark=True)
+
+        # Slideshow & animation state
+        self.slideshow_active: bool = False
+        self.slideshow_paused: bool = False
+        self._slideshow_timer: int = 0
+        self._hud_hide_timer: int = 0
+        self._toast_timer: int = 0
+        self._fade_timer: int = 0
+        self._fade_alpha: float = 1.0
+        self._fade_from_surface: cairo.ImageSurface | None = None
+        self._fade_from_size: tuple[int, int, bool] = (0, 0, False)
+
+        # Build UI regions
+        self._build_command_bar()
+        self._build_canvas_area()
+        self._build_footer_bar()
+        self._bind_shortcuts()
+
+        self.connect("close-request", self._on_close_request)
+        self.connect("notify::fullscreened", self._on_fullscreen_changed)
+
+        self._apply_i18n()
+        self._sync_controls()
+
+        if initial_path is not None:
+            loaded = self.load_path(initial_path, rescan=True)
+            if loaded and start_slideshow:
+                GLib.idle_add(self._start_slideshow)
+
+    # ------------------------------------------------------------------
+    # UI Construction
+    # ------------------------------------------------------------------
+
+    def _build_command_bar(self) -> None:
+        self.cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        self.cmd_bar.add_css_class("pv-command-bar")
+
+        self.btn_file = Gtk.Button()
+        self.btn_file.add_css_class("pv-cmd-btn")
+        self.btn_file.connect("clicked", self._show_file_popover)
+        self.cmd_bar.append(self.btn_file)
+
+        self.btn_open_with = Gtk.Button()
+        self.btn_open_with.add_css_class("pv-cmd-btn")
+        self.btn_open_with.connect("clicked", self._show_open_popover)
+        self.cmd_bar.append(self.btn_open_with)
+
+        sep1 = Gtk.Box()
+        sep1.add_css_class("pv-cmd-sep")
+        self.cmd_bar.append(sep1)
+
+        self.btn_cmd_rot_ccw = Gtk.Button()
+        self.btn_cmd_rot_ccw.add_css_class("pv-cmd-btn")
+        self.btn_cmd_rot_ccw.connect("clicked", lambda _b: self.rotate_ccw())
+        self.cmd_bar.append(self.btn_cmd_rot_ccw)
+
+        self.btn_cmd_rot_cw = Gtk.Button()
+        self.btn_cmd_rot_cw.add_css_class("pv-cmd-btn")
+        self.btn_cmd_rot_cw.connect("clicked", lambda _b: self.rotate_cw())
+        self.cmd_bar.append(self.btn_cmd_rot_cw)
+
+        sep2 = Gtk.Box()
+        sep2.add_css_class("pv-cmd-sep")
+        self.cmd_bar.append(sep2)
+
+        self.btn_info = Gtk.Button()
+        self.btn_info.add_css_class("pv-cmd-btn")
+        self.btn_info.connect("clicked", self._show_info_popover)
+        self.cmd_bar.append(self.btn_info)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        self.cmd_bar.append(spacer)
+
+        self.btn_cmd_slideshow = Gtk.Button()
+        self.btn_cmd_slideshow.add_css_class("pv-cmd-btn")
+        self.btn_cmd_slideshow.connect("clicked", lambda _b: self._toggle_slideshow())
+        self.cmd_bar.append(self.btn_cmd_slideshow)
+
+        self.btn_help = Gtk.Button(label="?")
+        self.btn_help.add_css_class("pv-help-orb")
+        self.btn_help.connect("clicked", lambda _b: self._show_about_dialog())
+        self.cmd_bar.append(self.btn_help)
+
+        self.client_box.append(self.cmd_bar)
+
+    def _build_canvas_area(self) -> None:
+        self.stage_overlay = Gtk.Overlay()
+        self.stage_overlay.add_css_class("pv-canvas-stage")
+        self.stage_overlay.set_hexpand(True)
+        self.stage_overlay.set_vexpand(True)
+
+        # Primary Cairo Photo Canvas
+        self.canvas = Gtk.DrawingArea()
+        self.canvas.set_hexpand(True)
+        self.canvas.set_vexpand(True)
+        self.canvas.set_focusable(True)
+        self.canvas.set_draw_func(self._draw_canvas)
+        self.stage_overlay.set_child(self.canvas)
+
+        # Mouse wheel zoom (10%-800%)
+        scroll_ctrl = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+        scroll_ctrl.connect("scroll", self._on_canvas_scroll)
+        self.canvas.add_controller(scroll_ctrl)
+
+        # Hover cursor tracking & slideshow HUD auto-show
+        motion_ctrl = Gtk.EventControllerMotion()
+        motion_ctrl.connect("motion", self._on_canvas_motion)
+        self.canvas.add_controller(motion_ctrl)
+
+        # Click-and-drag panning when zoomed
+        drag_ctrl = Gtk.GestureDrag()
+        drag_ctrl.set_button(1)
+        drag_ctrl.connect("drag-begin", self._on_drag_begin)
+        drag_ctrl.connect("drag-update", self._on_drag_update)
+        drag_ctrl.connect("drag-end", self._on_drag_end)
+        self.canvas.add_controller(drag_ctrl)
+
+        # Double-click fit/1:1 toggle (or exit slideshow)
+        click_left = Gtk.GestureClick()
+        click_left.set_button(1)
+        click_left.connect("pressed", self._on_canvas_left_click)
+        self.canvas.add_controller(click_left)
+
+        # Right-click context menu
+        click_right = Gtk.GestureClick()
+        click_right.set_button(3)
+        click_right.connect("pressed", self._on_canvas_right_click)
+        self.canvas.add_controller(click_right)
+
+        # Drag-and-drop image files from Explorer/desktop
+        drop_target = Gtk.DropTarget(actions=Gdk.DragAction.COPY)
+        drop_target.set_gtypes([Gdk.FileList, Gio.File])
+        drop_target.connect("drop", self._on_file_drop)
+        self.canvas.add_controller(drop_target)
+
+        # Clean Win7 centered Empty / Open Prompt overlay
+        self.empty_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.empty_card.add_css_class("pv-empty-card")
+        self.empty_card.set_halign(Gtk.Align.CENTER)
+        self.empty_card.set_valign(Gtk.Align.CENTER)
+
+        empty_icon = make_color_icon("image-x-generic", 64, "aero7-app-icon")
+        empty_icon.set_halign(Gtk.Align.CENTER)
+        self.empty_card.append(empty_icon)
+
+        self.empty_title_lbl = Gtk.Label()
+        self.empty_title_lbl.add_css_class("pv-empty-title")
+        self.empty_card.append(self.empty_title_lbl)
+
+        self.empty_sub_lbl = Gtk.Label()
+        self.empty_sub_lbl.add_css_class("pv-empty-sub")
+        self.empty_sub_lbl.set_wrap(True)
+        self.empty_sub_lbl.set_justify(Gtk.Justification.CENTER)
+        self.empty_card.append(self.empty_sub_lbl)
+
+        self.btn_empty_open = Gtk.Button()
+        self.btn_empty_open.add_css_class("aero7-win7-btn")
+        self.btn_empty_open.add_css_class("primary")
+        self.btn_empty_open.set_halign(Gtk.Align.CENTER)
+        self.btn_empty_open.set_margin_top(6)
+        self.btn_empty_open.connect("clicked", lambda _b: self._open_file_dialog())
+        self.empty_card.append(self.btn_empty_open)
+
+        self.stage_overlay.add_overlay(self.empty_card)
+
+        # Error message overlay (shown if a specific sibling fails to decode)
+        self.error_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.error_card.add_css_class("pv-empty-card")
+        self.error_card.set_halign(Gtk.Align.CENTER)
+        self.error_card.set_valign(Gtk.Align.CENTER)
+        self.error_card.set_visible(False)
+
+        err_icon = make_color_icon("dialog-warning", 48, "aero7-app-icon")
+        err_icon.set_halign(Gtk.Align.CENTER)
+        self.error_card.append(err_icon)
+
+        self.error_lbl = Gtk.Label()
+        self.error_lbl.add_css_class("pv-error-text")
+        self.error_lbl.set_wrap(True)
+        self.error_lbl.set_max_width_chars(52)
+        self.error_lbl.set_justify(Gtk.Justification.CENTER)
+        self.error_card.append(self.error_lbl)
+
+        self.stage_overlay.add_overlay(self.error_card)
+
+        # Subtle Win7 top-center toast notification
+        self.toast_lbl = Gtk.Label()
+        self.toast_lbl.add_css_class("pv-toast")
+        self.toast_lbl.set_halign(Gtk.Align.CENTER)
+        self.toast_lbl.set_valign(Gtk.Align.START)
+        self.toast_lbl.set_visible(False)
+        self.stage_overlay.add_overlay(self.toast_lbl)
+
+        # Slideshow Floating Dark Glass HUD
+        self.slideshow_hud = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.slideshow_hud.add_css_class("pv-slideshow-hud")
+        self.slideshow_hud.set_halign(Gtk.Align.CENTER)
+        self.slideshow_hud.set_valign(Gtk.Align.END)
+        self.slideshow_hud.set_visible(False)
+
+        self.btn_hud_prev = Gtk.Button()
+        self.btn_hud_prev.add_css_class("pv-hud-btn")
+        self.btn_hud_prev.set_child(make_win7_glyph("hud_prev", 14, 16))
+        self.btn_hud_prev.connect("clicked", lambda _b: self.go_prev())
+        self.slideshow_hud.append(self.btn_hud_prev)
+
+        self.btn_hud_play = Gtk.Button()
+        self.btn_hud_play.add_css_class("pv-hud-play")
+        self.hud_play_glyph = make_win7_glyph("hud_play", 18, 18, state_cb=lambda: self.slideshow_paused)
+        self.btn_hud_play.set_child(self.hud_play_glyph)
+        self.btn_hud_play.connect("clicked", lambda _b: self._toggle_slideshow_pause())
+        self.slideshow_hud.append(self.btn_hud_play)
+
+        self.btn_hud_next = Gtk.Button()
+        self.btn_hud_next.add_css_class("pv-hud-btn")
+        self.btn_hud_next.set_child(make_win7_glyph("hud_next", 14, 16))
+        self.btn_hud_next.connect("clicked", lambda _b: self.go_next())
+        self.slideshow_hud.append(self.btn_hud_next)
+
+        hud_sep1 = Gtk.Box()
+        hud_sep1.add_css_class("pv-hud-sep")
+        self.slideshow_hud.append(hud_sep1)
+
+        self.hud_counter_lbl = Gtk.Label(label="")
+        self.hud_counter_lbl.add_css_class("pv-hud-counter")
+        self.slideshow_hud.append(self.hud_counter_lbl)
+
+        hud_sep2 = Gtk.Box()
+        hud_sep2.add_css_class("pv-hud-sep")
+        self.slideshow_hud.append(hud_sep2)
+
+        self.btn_hud_exit = Gtk.Button()
+        self.btn_hud_exit.add_css_class("pv-hud-btn")
+        self.btn_hud_exit.set_child(make_win7_glyph("hud_exit", 16, 16))
+        self.btn_hud_exit.connect("clicked", lambda _b: self._stop_slideshow())
+        self.slideshow_hud.append(self.btn_hud_exit)
+
+        self.stage_overlay.add_overlay(self.slideshow_hud)
+
+        self.client_box.append(self.stage_overlay)
+
+    def _build_footer_bar(self) -> None:
+        """Iconic 58px Windows 7 Bottom Floating Frosted-Glass Control Bar."""
+        self.footer_bar = Gtk.CenterBox()
+        self.footer_bar.add_css_class("pv-footer")
+
+        # Left compact status readout (e.g. "3 / 12 · 1920 × 1080 · 100%")
+        self.status_lbl = Gtk.Label(xalign=0.0)
+        self.status_lbl.add_css_class("pv-status-label")
+        self.status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self.status_lbl.set_max_width_chars(34)
+        self.status_lbl.set_valign(Gtk.Align.CENTER)
+        self.footer_bar.set_start_widget(self.status_lbl)
+
+        # Centerpiece: Sculpted 3-Segment Win7 Glass Capsule + Mathematically Centered 42x42 Play Orb
+        capsule_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        capsule_row.add_css_class("pv-capsule-row")
+        capsule_row.set_halign(Gtk.Align.CENTER)
+        capsule_row.set_valign(Gtk.Align.CENTER)
+
+        # Left segment: Zoom Popover + Actual Size / Fit toggle
+        cap_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        cap_left.add_css_class("pv-cap-left")
+        cap_left.set_valign(Gtk.Align.CENTER)
+
+        self.btn_zoom_pop = Gtk.Button()
+        self.btn_zoom_pop.add_css_class("pv-cap-tool")
+        self.btn_zoom_pop.set_child(make_win7_glyph("zoom", 22, 16))
+        self.btn_zoom_pop.connect("clicked", self._show_zoom_popover)
+        cap_left.append(self.btn_zoom_pop)
+
+        self.btn_fit_toggle = Gtk.Button()
+        self.btn_fit_toggle.add_css_class("pv-cap-tool")
+        self.fit_glyph = make_win7_glyph("actual_fit", 18, 16, state_cb=lambda: self.fit_mode)
+        self.btn_fit_toggle.set_child(self.fit_glyph)
+        self.btn_fit_toggle.connect("clicked", lambda _b: self.toggle_actual_fit())
+        cap_left.append(self.btn_fit_toggle)
+        capsule_row.append(cap_left)
+
+        # Center Trio Overlay: symmetric [| Prev | gap | Next |] with dead-centered 42x42 Play Orb!
+        trio_overlay = Gtk.Overlay()
+        trio_overlay.add_css_class("pv-trio-overlay")
+        trio_overlay.set_valign(Gtk.Align.CENTER)
+
+        cap_mid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        cap_mid.add_css_class("pv-cap-mid")
+        cap_mid.set_valign(Gtk.Align.CENTER)
+
+        div_l = Gtk.Box()
+        div_l.add_css_class("pv-capsule-div")
+        cap_mid.append(div_l)
+
+        self.btn_prev = Gtk.Button()
+        self.btn_prev.add_css_class("pv-nav-prev")
+        self.btn_prev.set_child(make_win7_glyph("prev", 16, 16))
+        self.btn_prev.connect("clicked", lambda _b: self.go_prev())
+        cap_mid.append(self.btn_prev)
+
+        orb_gap = Gtk.Box()
+        orb_gap.add_css_class("pv-orb-gap")
+        cap_mid.append(orb_gap)
+
+        self.btn_next = Gtk.Button()
+        self.btn_next.add_css_class("pv-nav-next")
+        self.btn_next.set_child(make_win7_glyph("next", 16, 16))
+        self.btn_next.connect("clicked", lambda _b: self.go_next())
+        cap_mid.append(self.btn_next)
+
+        div_r1 = Gtk.Box()
+        div_r1.add_css_class("pv-capsule-div")
+        cap_mid.append(div_r1)
+
+        trio_overlay.set_child(cap_mid)
+
+        # Oversized 42x42 Protruding Crystal-Blue Play Slideshow Orb (exact subpixel center!)
+        self.btn_play_orb = Gtk.Button()
+        self.btn_play_orb.add_css_class("pv-play-orb")
+        self.btn_play_orb.set_halign(Gtk.Align.CENTER)
+        self.btn_play_orb.set_valign(Gtk.Align.CENTER)
+        self.play_orb_glyph = make_win7_glyph(
+            "play_orb",
+            40,
+            40,
+            state_cb=lambda: self.slideshow_active and not self.slideshow_paused,
+        )
+        self.btn_play_orb.set_child(self.play_orb_glyph)
+        self.btn_play_orb.connect("clicked", lambda _b: self._toggle_slideshow())
+        trio_overlay.add_overlay(self.btn_play_orb)
+        capsule_row.append(trio_overlay)
+
+        # Right segment: Rotate CCW, Rotate CW, Delete to Trash
+        cap_right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        cap_right.add_css_class("pv-cap-right")
+        cap_right.set_valign(Gtk.Align.CENTER)
+
+        self.btn_rot_ccw = Gtk.Button()
+        self.btn_rot_ccw.add_css_class("pv-cap-tool")
+        self.btn_rot_ccw.set_child(make_win7_glyph("rot_ccw", 18, 16))
+        self.btn_rot_ccw.connect("clicked", lambda _b: self.rotate_ccw())
+        cap_right.append(self.btn_rot_ccw)
+
+        self.btn_rot_cw = Gtk.Button()
+        self.btn_rot_cw.add_css_class("pv-cap-tool")
+        self.btn_rot_cw.set_child(make_win7_glyph("rot_cw", 18, 16))
+        self.btn_rot_cw.connect("clicked", lambda _b: self.rotate_cw())
+        cap_right.append(self.btn_rot_cw)
+
+        div_r2 = Gtk.Box()
+        div_r2.add_css_class("pv-capsule-div")
+        cap_right.append(div_r2)
+
+        self.btn_delete = Gtk.Button()
+        self.btn_delete.add_css_class("pv-cap-tool")
+        self.btn_delete.add_css_class("pv-cap-delete")
+        self.btn_delete.set_child(make_win7_glyph("delete", 16, 16))
+        self.btn_delete.connect("clicked", lambda _b: self._confirm_trash_current())
+        cap_right.append(self.btn_delete)
+        capsule_row.append(cap_right)
+
+        self.footer_bar.set_center_widget(capsule_row)
+
+        # Right subtle metadata readout (format + size)
+        self.meta_lbl = Gtk.Label(xalign=1.0)
+        self.meta_lbl.add_css_class("pv-meta-label")
+        self.meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self.meta_lbl.set_max_width_chars(24)
+        self.meta_lbl.set_valign(Gtk.Align.CENTER)
+        self.footer_bar.set_end_widget(self.meta_lbl)
+
+        self.client_box.append(self.footer_bar)
+
+    # ------------------------------------------------------------------
+    # Keyboard Shortcuts & Window Lifecycle
+    # ------------------------------------------------------------------
+
+    def _bind_shortcuts(self) -> None:
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+
+    def _on_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        alt = bool(state & Gdk.ModifierType.ALT_MASK)
+
+        if keyval == Gdk.KEY_Escape:
+            if self._active_popover is not None and self._active_popover.is_visible():
+                self._active_popover.popdown()
+                return True
+            if self.slideshow_active or self.is_fullscreen():
+                self._stop_slideshow()
+                return True
+            self.close()
+            return True
+
+        if keyval == Gdk.KEY_F11:
+            self._toggle_slideshow()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_o, Gdk.KEY_O):
+            self._open_file_dialog()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_q, Gdk.KEY_Q):
+            self.close()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_c, Gdk.KEY_C):
+            self._copy_current_path()
+            return True
+
+        if alt and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            if self.current_path:
+                self._show_properties_dialog()
+            return True
+
+        if keyval in (Gdk.KEY_Left, Gdk.KEY_Page_Up):
+            self.go_prev()
+            return True
+
+        if keyval in (Gdk.KEY_Right, Gdk.KEY_Page_Down):
+            self.go_next()
+            return True
+
+        if keyval == Gdk.KEY_Home and self.siblings:
+            self._load_sibling_index(0)
+            return True
+
+        if keyval == Gdk.KEY_End and self.siblings:
+            self._load_sibling_index(len(self.siblings) - 1)
+            return True
+
+        if keyval == Gdk.KEY_space and self.slideshow_active:
+            self._toggle_slideshow_pause()
+            return True
+
+        if keyval in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+            self.zoom_step(1.25)
+            return True
+
+        if keyval in (Gdk.KEY_minus, Gdk.KEY_underscore, Gdk.KEY_KP_Subtract):
+            self.zoom_step(0.80)
+            return True
+
+        if keyval in (Gdk.KEY_0, Gdk.KEY_KP_0):
+            self.set_fit_mode()
+            return True
+
+        if keyval in (Gdk.KEY_1, Gdk.KEY_KP_1):
+            self.set_actual_size()
+            return True
+
+        if ctrl and keyval == Gdk.KEY_comma:
+            self.rotate_ccw()
+            return True
+
+        if ctrl and keyval == Gdk.KEY_period:
+            self.rotate_cw()
+            return True
+
+        if keyval == Gdk.KEY_Delete:
+            if self.current_path and not self.slideshow_active:
+                self._confirm_trash_current()
+            return True
+
+        return False
+
+    def _cancel_timer(self, attr: str) -> None:
+        tid = getattr(self, attr, 0)
+        if tid:
+            try:
+                GLib.source_remove(tid)
+            except Exception:
+                pass
+            setattr(self, attr, 0)
+
+    def _on_close_request(self, *_args) -> bool:
+        self._cancel_timer("_slideshow_timer")
+        self._cancel_timer("_hud_hide_timer")
+        self._cancel_timer("_toast_timer")
+        self._cancel_timer("_fade_timer")
+        if self._active_popover is not None:
+            try:
+                self._active_popover.popdown()
+                self._active_popover.unparent()
+            except Exception:
+                pass
+            self._active_popover = None
+        return False
+
+    def _on_fullscreen_changed(self, *_args) -> None:
+        # Restore normal chrome if user/WM exited fullscreen externally
+        if not self.is_fullscreen() and self.slideshow_active:
+            self._stop_slideshow(call_unfullscreen=False)
+
+    # ------------------------------------------------------------------
+    # Image Loading, Sibling Scanning & Rotation
+    # ------------------------------------------------------------------
+
+    def _scan_siblings(self, target: Path) -> list[Path]:
+        folder = target.parent
+        include_hidden = target.name.startswith(".")
+        found: list[Path] = []
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    if not entry.is_file():
+                        continue
+                    if not include_hidden and entry.name.startswith("."):
+                        continue
+                    p = Path(entry.path)
+                    if p.suffix.lower() in IMAGE_EXTENSIONS:
+                        found.append(p.resolve())
+        except OSError:
+            pass
+        resolved = target.resolve()
+        if resolved.is_file() and resolved not in found:
+            found.append(resolved)
+        found.sort(key=_natural_sort_key)
+        return found
+
+    def load_path(self, raw_path: Path, rescan: bool = True, animate_fade: bool = False) -> bool:
+        try:
+            target = raw_path.expanduser().resolve()
+        except Exception:
+            target = raw_path
+
+        if target.is_dir():
+            imgs: list[Path] = []
+            try:
+                with os.scandir(target) as it:
+                    for entry in it:
+                        if entry.is_file() and not entry.name.startswith("."):
+                            p = Path(entry.path)
+                            if p.suffix.lower() in IMAGE_EXTENSIONS:
+                                imgs.append(p.resolve())
+            except OSError:
+                pass
+            imgs.sort(key=_natural_sort_key)
+            if not imgs:
+                self._show_toast(self.i18n.t("toast.no_images"))
+                return False
+            self.siblings = imgs
+            self.current_index = 0
+            target = imgs[0]
+            rescan = False
+
+        if rescan:
+            self.siblings = self._scan_siblings(target)
+            try:
+                self.current_index = self.siblings.index(target)
+            except ValueError:
+                self.current_index = 0 if self.siblings else -1
+
+        prev_surface = self._cairo_surface
+        prev_meta = (self._img_w, self._img_h, self._has_alpha)
+
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file(str(target))
+            if pb is None:
+                raise RuntimeError("Empty image buffer")
+            try:
+                oriented = pb.apply_embedded_orientation()
+                if oriented is not None:
+                    pb = oriented
+            except Exception:
+                pass
+            surface = pixbuf_to_cairo_surface(pb)
+            if surface is None:
+                raise RuntimeError("Failed to create Cairo surface")
+        except Exception as exc:
+            self.current_path = target
+            self._pixbuf = None
+            self._cairo_surface = None
+            self._img_w = 0
+            self._img_h = 0
+            self._has_alpha = False
+            self.rotation_deg = 0
+            self.empty_card.set_visible(False)
+            self.error_lbl.set_text(
+                self.i18n.t("err.load_failed", name=target.name, detail=str(exc))
+            )
+            self.error_card.set_visible(True)
+            self._update_title_and_status()
+            self._sync_controls()
+            self.canvas.queue_draw()
+            return False
+
+        self.current_path = target
+        self._pixbuf = pb
+        self._cairo_surface = surface
+        self._img_w = pb.get_width()
+        self._img_h = pb.get_height()
+        self._has_alpha = bool(pb.get_has_alpha())
+        self.rotation_deg = 0
+        self.fit_mode = True
+        self.zoom = 1.0
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self._last_reported_pct = -1
+
+        try:
+            st = target.stat()
+            self._file_size = st.st_size
+            self._file_mtime = st.st_mtime
+        except OSError:
+            self._file_size = 0
+            self._file_mtime = 0.0
+        self._file_format = _detect_format(target)
+
+        self.empty_card.set_visible(False)
+        self.error_card.set_visible(False)
+
+        if animate_fade and prev_surface is not None and prev_meta[0] > 0:
+            self._start_fade_transition(prev_surface, prev_meta)
+        else:
+            self._cancel_timer("_fade_timer")
+            self._fade_from_surface = None
+            self._fade_alpha = 1.0
+
+        self._update_title_and_status()
+        self._sync_controls()
+        self._update_canvas_cursor()
+        self.canvas.queue_draw()
+        return True
+
+    def _clear_to_empty(self) -> None:
+        self._cancel_timer("_fade_timer")
+        self.siblings = []
+        self.current_index = -1
+        self.current_path = None
+        self._pixbuf = None
+        self._cairo_surface = None
+        self._fade_from_surface = None
+        self._img_w = 0
+        self._img_h = 0
+        self._has_alpha = False
+        self._file_size = 0
+        self._file_mtime = 0.0
+        self._file_format = ""
+        self.rotation_deg = 0
+        self.fit_mode = True
+        self.zoom = 1.0
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self.error_card.set_visible(False)
+        self.empty_card.set_visible(True)
+        if self.slideshow_active:
+            self._stop_slideshow()
+        self._update_title_and_status()
+        self._sync_controls()
+        self._update_canvas_cursor()
+        self.canvas.queue_draw()
+
+    def _load_sibling_index(self, idx: int, animate_fade: bool = False) -> None:
+        if not self.siblings:
+            return
+        idx = idx % len(self.siblings)
+        self.current_index = idx
+        self.load_path(self.siblings[idx], rescan=False, animate_fade=animate_fade)
+
+    def go_prev(self) -> None:
+        if len(self.siblings) <= 1:
+            return
+        self._load_sibling_index(self.current_index - 1, animate_fade=self.slideshow_active)
+        if self.slideshow_active and not self.slideshow_paused:
+            self._reset_slideshow_timer()
+
+    def go_next(self) -> None:
+        if len(self.siblings) <= 1:
+            return
+        self._load_sibling_index(self.current_index + 1, animate_fade=self.slideshow_active)
+        if self.slideshow_active and not self.slideshow_paused:
+            self._reset_slideshow_timer()
+
+    def rotate_ccw(self) -> None:
+        self._apply_rotation(GdkPixbuf.PixbufRotation.COUNTERCLOCKWISE, -90)
+
+    def rotate_cw(self) -> None:
+        self._apply_rotation(GdkPixbuf.PixbufRotation.CLOCKWISE, 90)
+
+    def _apply_rotation(self, angle: GdkPixbuf.PixbufRotation, delta_deg: int) -> None:
+        if self._pixbuf is None:
+            return
+        rotated = self._pixbuf.rotate_simple(angle)
+        if rotated is None:
+            return
+        surf = pixbuf_to_cairo_surface(rotated)
+        if surf is None:
+            return
+        self._pixbuf = rotated
+        self._cairo_surface = surf
+        self._img_w = rotated.get_width()
+        self._img_h = rotated.get_height()
+        self.rotation_deg = (self.rotation_deg + delta_deg) % 360
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self._last_reported_pct = -1
+        self._update_title_and_status()
+        self._update_canvas_cursor()
+        self.canvas.queue_draw()
+
+    # ------------------------------------------------------------------
+    # Cairo Photo Rendering, Zoom & Pan
+    # ------------------------------------------------------------------
+
+    def _compute_fit_scale(self, vw: float, vh: float, img_w: int | None = None, img_h: int | None = None) -> float:
+        iw = img_w if img_w is not None else self._img_w
+        ih = img_h if img_h is not None else self._img_h
+        if iw <= 0 or ih <= 0 or vw <= 1 or vh <= 1:
+            return 1.0
+        margin = 0.0 if self.slideshow_active else 28.0
+        avail_w = max(24.0, vw - 2.0 * margin)
+        avail_h = max(24.0, vh - 2.0 * margin)
+        raw = min(avail_w / iw, avail_h / ih)
+        if self.slideshow_active:
+            # In slideshow, fill viewport for standard photos; don't blow up tiny icons
+            return min(raw, 1.0) if max(iw, ih) < 256 else raw
+        # Classic Windows 7 Photo Viewer: shrink large images to fit, keep small ones crisp at 100%
+        return min(1.0, raw)
+
+    def _current_scale(self) -> float:
+        vw = float(self.canvas.get_width() or 860)
+        vh = float(self.canvas.get_height() or 500)
+        if self.fit_mode:
+            return self._compute_fit_scale(vw, vh)
+        return self.zoom
+
+    def _clamp_pan(self, vw: float, vh: float, scale: float) -> None:
+        if self._img_w <= 0 or self._img_h <= 0:
+            self.pan_x = 0.0
+            self.pan_y = 0.0
+            return
+        draw_w = self._img_w * scale
+        draw_h = self._img_h * scale
+        max_px = max(0.0, (draw_w - vw) / 2.0 + 24.0) if draw_w > vw else 0.0
+        max_py = max(0.0, (draw_h - vh) / 2.0 + 24.0) if draw_h > vh else 0.0
+        self.pan_x = max(-max_px, min(max_px, self.pan_x))
+        self.pan_y = max(-max_py, min(max_py, self.pan_y))
+
+    def _paint_photo_surface(
+        self,
+        cr: cairo.Context,
+        surf: cairo.ImageSurface,
+        iw: int,
+        ih: int,
+        has_alpha: bool,
+        scale: float,
+        pan_x: float,
+        pan_y: float,
+        vw: int,
+        vh: int,
+        alpha: float,
+        draw_frame: bool,
+    ) -> None:
+        draw_w = iw * scale
+        draw_h = ih * scale
+        x0 = vw / 2.0 + pan_x - draw_w / 2.0
+        y0 = vh / 2.0 + pan_y - draw_h / 2.0
+        if scale <= 1.01:
+            x0 = round(x0)
+            y0 = round(y0)
+
+        # Classic Windows 7 soft multi-layer drop shadow on #eef3fa canvas
+        if draw_frame and alpha > 0.25:
+            shadow_passes = (
+                (7.0, 0.032),
+                (4.0, 0.052),
+                (2.0, 0.082),
+                (1.0, 0.115),
+            )
+            for spread, sa in shadow_passes:
+                cr.rectangle(
+                    x0 - spread,
+                    y0 - spread + 2.0,
+                    draw_w + spread * 2.0,
+                    draw_h + spread * 2.0,
+                )
+                cr.set_source_rgba(0.07, 0.17, 0.30, sa * alpha)
+                cr.fill()
+
+        cr.save()
+        cr.rectangle(x0, y0, draw_w, draw_h)
+        cr.clip()
+
+        if has_alpha:
+            cr.set_source(self._checker_dark if self.slideshow_active else self._checker_light)
+            cr.paint_with_alpha(alpha)
+
+        cr.translate(x0, y0)
+        cr.scale(scale, scale)
+        cr.set_source_surface(surf, 0.0, 0.0)
+        pat = cr.get_source()
+        if scale < 0.999:
+            pat.set_filter(cairo.FILTER_BEST)
+        elif scale > 3.5:
+            pat.set_filter(cairo.FILTER_NEAREST)
+        else:
+            pat.set_filter(cairo.FILTER_BILINEAR)
+
+        if alpha < 0.999:
+            cr.paint_with_alpha(alpha)
+        else:
+            cr.paint()
+        cr.restore()
+
+        # Subtle crisp hairline border framing the photo in normal mode
+        if draw_frame and alpha > 0.25:
+            cr.rectangle(x0 - 0.5, y0 - 0.5, draw_w + 1.0, draw_h + 1.0)
+            cr.set_source_rgba(0.60, 0.70, 0.81, 0.72 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+    def _draw_canvas(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        # Background fill: iconic Win7 soft-ice-blue #eef3fa or slideshow #080c12
+        if self.slideshow_active:
+            cr.set_source_rgb(0.031, 0.047, 0.071)
+        else:
+            cr.set_source_rgb(0.933, 0.953, 0.980)
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+
+        if self._cairo_surface is None or self._img_w <= 0 or self._img_h <= 0:
+            return
+
+        scale = self._compute_fit_scale(float(w), float(h)) if self.fit_mode else self.zoom
+        self._clamp_pan(float(w), float(h), scale)
+
+        draw_frame = not self.slideshow_active
+
+        if self._fade_from_surface is not None and self._fade_alpha < 0.999:
+            fw, fh, f_alpha = self._fade_from_size
+            f_scale = self._compute_fit_scale(float(w), float(h), fw, fh)
+            self._paint_photo_surface(
+                cr,
+                self._fade_from_surface,
+                fw,
+                fh,
+                f_alpha,
+                f_scale,
+                0.0,
+                0.0,
+                w,
+                h,
+                1.0 - self._fade_alpha,
+                draw_frame,
+            )
+
+        self._paint_photo_surface(
+            cr,
+            self._cairo_surface,
+            self._img_w,
+            self._img_h,
+            self._has_alpha,
+            scale,
+            self.pan_x,
+            self.pan_y,
+            w,
+            h,
+            self._fade_alpha,
+            draw_frame,
+        )
+
+        # Keep status bar zoom percentage in sync as window resizes in Fit mode
+        pct = max(1, int(round(scale * 100.0)))
+        if pct != self._last_reported_pct:
+            self._last_reported_pct = pct
+            GLib.idle_add(self._update_status_only)
+
+    def _start_fade_transition(self, prev_surface: cairo.ImageSurface, prev_meta: tuple[int, int, bool]) -> None:
+        self._cancel_timer("_fade_timer")
+        self._fade_from_surface = prev_surface
+        self._fade_from_size = prev_meta
+        self._fade_alpha = 0.0
+        step_inc = 1.0 / FADE_STEPS
+
+        def _tick() -> bool:
+            self._fade_alpha = min(1.0, self._fade_alpha + step_inc)
+            self.canvas.queue_draw()
+            if self._fade_alpha >= 0.999:
+                self._fade_from_surface = None
+                self._fade_timer = 0
+                return False
+            return True
+
+        self._fade_timer = GLib.timeout_add(FADE_FRAME_MS, _tick)
+
+    def set_zoom(self, new_zoom: float, anchor_x: float | None = None, anchor_y: float | None = None) -> None:
+        if self._cairo_surface is None:
+            return
+        vw = float(self.canvas.get_width() or 860)
+        vh = float(self.canvas.get_height() or 500)
+        old_scale = self._current_scale()
+        clamped = max(MIN_ZOOM, min(MAX_ZOOM, new_zoom))
+
+        if anchor_x is not None and anchor_y is not None and old_scale > 0.001:
+            img_x = (anchor_x - (vw / 2.0 + self.pan_x)) / old_scale
+            img_y = (anchor_y - (vh / 2.0 + self.pan_y)) / old_scale
+            self.pan_x = anchor_x - vw / 2.0 - img_x * clamped
+            self.pan_y = anchor_y - vh / 2.0 - img_y * clamped
+
+        self.fit_mode = False
+        self.zoom = clamped
+        self._clamp_pan(vw, vh, clamped)
+        self._last_reported_pct = -1
+        self._update_status_only()
+        self._update_canvas_cursor()
+        self.fit_glyph.queue_draw()
+        self._update_fit_tooltip()
+        self.canvas.queue_draw()
+
+    def zoom_step(self, factor: float, anchor_x: float | None = None, anchor_y: float | None = None) -> None:
+        if self._cairo_surface is None:
+            return
+        self.set_zoom(self._current_scale() * factor, anchor_x=anchor_x, anchor_y=anchor_y)
+
+    def set_fit_mode(self) -> None:
+        if self._cairo_surface is None:
+            return
+        self.fit_mode = True
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self._last_reported_pct = -1
+        self._update_status_only()
+        self._update_canvas_cursor()
+        self.fit_glyph.queue_draw()
+        self._update_fit_tooltip()
+        self.canvas.queue_draw()
+
+    def set_actual_size(self) -> None:
+        if self._cairo_surface is None:
+            return
+        self.fit_mode = False
+        self.zoom = 1.0
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self._last_reported_pct = -1
+        self._update_status_only()
+        self._update_canvas_cursor()
+        self.fit_glyph.queue_draw()
+        self._update_fit_tooltip()
+        self.canvas.queue_draw()
+
+    def toggle_actual_fit(self) -> None:
+        if self._cairo_surface is None:
+            return
+        if self.fit_mode:
+            if self._current_scale() < 0.99:
+                self.set_actual_size()
+            else:
+                self.set_zoom(2.0)
+        else:
+            self.set_fit_mode()
+
+    def _is_pannable(self) -> bool:
+        if self._cairo_surface is None:
+            return False
+        vw = float(self.canvas.get_width() or 0)
+        vh = float(self.canvas.get_height() or 0)
+        scale = self._current_scale()
+        return (self._img_w * scale > vw + 1.0) or (self._img_h * scale > vh + 1.0)
+
+    def _update_canvas_cursor(self, grabbing: bool = False) -> None:
+        if grabbing:
+            self.canvas.set_cursor_from_name("grabbing")
+        elif self._is_pannable():
+            self.canvas.set_cursor_from_name("grab")
+        else:
+            self.canvas.set_cursor_from_name(None)
+
+    def _on_canvas_scroll(self, _ctrl: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
+        if self._cairo_surface is None or dy == 0:
+            return False
+        factor = 1.15 if dy < 0 else (1.0 / 1.15)
+        self.zoom_step(factor, anchor_x=self._hover_x, anchor_y=self._hover_y)
+        return True
+
+    def _on_canvas_motion(self, _ctrl: Gtk.EventControllerMotion, x: float, y: float) -> None:
+        self._hover_x = x
+        self._hover_y = y
+        if self.slideshow_active:
+            self._reveal_slideshow_hud()
+
+    def _on_drag_begin(self, _gesture: Gtk.GestureDrag, _x: float, _y: float) -> None:
+        if self._is_pannable():
+            self._drag_start_pan = (self.pan_x, self.pan_y)
+            self._update_canvas_cursor(grabbing=True)
+
+    def _on_drag_update(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        if not self._is_pannable():
+            return
+        vw = float(self.canvas.get_width() or 860)
+        vh = float(self.canvas.get_height() or 500)
+        scale = self._current_scale()
+        self.pan_x = self._drag_start_pan[0] + offset_x
+        self.pan_y = self._drag_start_pan[1] + offset_y
+        self._clamp_pan(vw, vh, scale)
+        self.canvas.queue_draw()
+
+    def _on_drag_end(self, _gesture: Gtk.GestureDrag, _offset_x: float, _offset_y: float) -> None:
+        self._update_canvas_cursor(grabbing=False)
+
+    def _on_canvas_left_click(self, _gesture: Gtk.GestureClick, n_press: int, _x: float, _y: float) -> None:
+        if n_press == 2 and self._cairo_surface is not None:
+            if self.slideshow_active:
+                self._stop_slideshow()
+            else:
+                self.toggle_actual_fit()
+
+    def _on_canvas_right_click(self, _gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
+        self._show_canvas_context_menu(x, y)
+
+    def _on_file_drop(self, _target: Gtk.DropTarget, value: object, _x: float, _y: float) -> bool:
+        path: Path | None = None
+        if isinstance(value, Gdk.FileList):
+            files = value.get_files()
+            if files:
+                p = files[0].get_path()
+                if p:
+                    path = Path(p)
+        elif isinstance(value, Gio.File):
+            p = value.get_path()
+            if p:
+                path = Path(p)
+        if path is not None:
+            self.load_path(path, rescan=True)
+            return True
+        return False
+
+    # ------------------------------------------------------------------
+    # Slideshow Mode (Fullscreen #080c12 + 3.5s Auto-Advance + HUD)
+    # ------------------------------------------------------------------
+
+    def _toggle_slideshow(self) -> None:
+        if self.slideshow_active:
+            self._stop_slideshow()
+        else:
+            self._start_slideshow()
+
+    def _start_slideshow(self) -> bool:
+        if self._cairo_surface is None:
+            self._open_file_dialog()
+            return False
+        self.slideshow_active = True
+        self.slideshow_paused = False
+        self.fit_mode = True
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self.add_css_class("pv-slideshow")
+        self.titlebar_handle.set_visible(False)
+        self.cmd_bar.set_visible(False)
+        self.footer_bar.set_visible(False)
+        self.fullscreen()
+        self._reset_slideshow_timer()
+        self._update_hud_state()
+        self._reveal_slideshow_hud()
+        self.play_orb_glyph.queue_draw()
+        self.canvas.queue_draw()
+        return False
+
+    def _stop_slideshow(self, call_unfullscreen: bool = True) -> None:
+        self._cancel_timer("_slideshow_timer")
+        self._cancel_timer("_hud_hide_timer")
+        self.slideshow_active = False
+        self.slideshow_paused = False
+        self.slideshow_hud.set_visible(False)
+        self.remove_css_class("pv-slideshow")
+        self.titlebar_handle.set_visible(True)
+        self.cmd_bar.set_visible(True)
+        self.footer_bar.set_visible(True)
+        if call_unfullscreen and self.is_fullscreen():
+            self.unfullscreen()
+        self._last_reported_pct = -1
+        self._update_status_only()
+        self.play_orb_glyph.queue_draw()
+        self.canvas.queue_draw()
+
+    def _reset_slideshow_timer(self) -> None:
+        self._cancel_timer("_slideshow_timer")
+        if self.slideshow_active and not self.slideshow_paused and len(self.siblings) > 1:
+            self._slideshow_timer = GLib.timeout_add(SLIDESHOW_INTERVAL_MS, self._on_slideshow_tick)
+
+    def _on_slideshow_tick(self) -> bool:
+        if not self.slideshow_active or self.slideshow_paused or len(self.siblings) <= 1:
+            self._slideshow_timer = 0
+            return False
+        self._load_sibling_index(self.current_index + 1, animate_fade=True)
+        self._update_hud_state()
+        return True
+
+    def _toggle_slideshow_pause(self) -> None:
+        if not self.slideshow_active:
+            return
+        self.slideshow_paused = not self.slideshow_paused
+        if self.slideshow_paused:
+            self._cancel_timer("_slideshow_timer")
+        else:
+            self._reset_slideshow_timer()
+        self._update_hud_state()
+        self._reveal_slideshow_hud()
+
+    def _reveal_slideshow_hud(self) -> None:
+        if not self.slideshow_active:
+            return
+        self.slideshow_hud.set_visible(True)
+        self._cancel_timer("_hud_hide_timer")
+        self._hud_hide_timer = GLib.timeout_add(HUD_HIDE_MS, self._hide_slideshow_hud)
+
+    def _hide_slideshow_hud(self) -> bool:
+        self._hud_hide_timer = 0
+        if self.slideshow_active:
+            self.slideshow_hud.set_visible(False)
+        return False
+
+    def _update_hud_state(self) -> None:
+        t = self.i18n.t
+        if self.siblings and self.current_index >= 0:
+            self.hud_counter_lbl.set_text(f"{self.current_index + 1} / {len(self.siblings)}")
+        else:
+            self.hud_counter_lbl.set_text("")
+        self.btn_hud_play.set_tooltip_text(t("tip.resume") if self.slideshow_paused else t("tip.pause"))
+        self.hud_play_glyph.queue_draw()
+
+    # ------------------------------------------------------------------
+    # Popovers: File, Open With, Info, Win7 Vertical Zoom Slider, Context
+    # ------------------------------------------------------------------
+
+    def _show_file_popover(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+
+        self.add_menu_row(box, t("menu.open_file"), self._open_file_dialog, pop, shortcut="Ctrl+O")
+        if self.current_path is not None:
+            self.add_menu_row(box, t("menu.open_folder"), self._open_containing_folder, pop)
+            self.add_menu_row(box, t("menu.copy_path"), self._copy_current_path, pop, shortcut="Ctrl+C")
+            if self.rotation_deg != 0 and self._pixbuf is not None:
+                self.add_menu_row(box, t("menu.save_rotated"), self._save_rotated_copy_dialog, pop)
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            self.add_menu_row(box, t("menu.delete"), self._confirm_trash_current, pop, shortcut="Del")
+            self.add_menu_row(box, t("menu.properties"), self._show_properties_dialog, pop, shortcut="Alt+Enter")
+
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self.add_menu_row(box, t("menu.exit"), self.close, pop, shortcut="Ctrl+Q")
+        pop.set_child(box)
+        pop.popup()
+
+    def _show_open_popover(self, anchor: Gtk.Widget) -> None:
+        if self.current_path is None:
+            return
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+
+        self.add_menu_row(box, t("menu.open_default"), self._open_with_default_app, pop)
+        self.add_menu_row(box, t("menu.open_gimp"), self._open_with_gimp, pop)
+        self.add_menu_row(box, t("menu.open_explorer"), self._open_containing_folder, pop)
+
+        # Also list other registered system image applications if available
+        extras = self._discover_other_image_apps(self.current_path)
+        if extras:
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            for app_info in extras[:4]:
+                self.add_menu_row(
+                    box,
+                    app_info.get_display_name(),
+                    lambda ai=app_info: self._launch_app_info(ai),
+                    pop,
+                )
+
+        pop.set_child(box)
+        pop.popup()
+
+    def _show_info_popover(self, anchor: Gtk.Widget) -> None:
+        if self.current_path is None:
+            return
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        outer.set_margin_top(6)
+        outer.set_margin_bottom(6)
+        outer.set_margin_start(8)
+        outer.set_margin_end(8)
+
+        title = Gtk.Label(label=self.current_path.name, xalign=0.0)
+        title.add_css_class("pv-info-title")
+        title.set_ellipsize(Pango.EllipsizeMode.END)
+        title.set_max_width_chars(34)
+        outer.append(title)
+        outer.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+
+        grid = Gtk.Grid(column_spacing=12, row_spacing=5)
+        pct = int(round(self._current_scale() * 100.0))
+        dims = f"{self._img_w} × {self._img_h} px" if self._img_w > 0 else "—"
+        rows = [
+            (t("info.dimensions"), dims),
+            (t("info.format"), self._file_format or "—"),
+            (t("info.size"), _format_size(self._file_size)),
+            (t("info.modified"), _format_mtime(self._file_mtime)),
+            (t("info.rotation"), f"{self.rotation_deg}°"),
+            (t("info.zoom"), f"{pct}%"),
+        ]
+        for idx, (k, v) in enumerate(rows):
+            kl = Gtk.Label(label=k, xalign=0.0)
+            kl.add_css_class("pv-info-key")
+            vl = Gtk.Label(label=v, xalign=0.0)
+            vl.add_css_class("pv-info-val")
+            vl.set_selectable(True)
+            grid.attach(kl, 0, idx, 1, 1)
+            grid.attach(vl, 1, idx, 1, 1)
+        outer.append(grid)
+
+        outer.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self.add_menu_row(outer, t("info.more_props"), self._show_properties_dialog, pop)
+
+        pop.set_child(outer)
+        pop.popup()
+
+    def _show_zoom_popover(self, anchor: Gtk.Widget) -> None:
+        """Authentic Windows 7 Photo Viewer Vertical Zoom Slider Popover (10%-400%)."""
+        if self._cairo_surface is None:
+            return
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        pop.add_css_class("pv-zoom-popover")
+        pop.set_position(Gtk.PositionType.TOP)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+
+        cur_pct = int(round(self._current_scale() * 100.0))
+        readout = Gtk.Label(label=f"{cur_pct}%")
+        readout.add_css_class("pv-zoom-readout")
+        box.append(readout)
+
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.VERTICAL, SLIDER_MIN_PCT, SLIDER_MAX_PCT, 5.0)
+        scale.add_css_class("pv-zoom-scale")
+        scale.set_inverted(True)  # 400% at top, 10% at bottom just like Windows 7!
+        scale.set_draw_value(False)
+        scale.set_size_request(58, 152)
+        scale.set_halign(Gtk.Align.CENTER)
+        scale.add_mark(10.0, Gtk.PositionType.RIGHT, None)
+        scale.add_mark(50.0, Gtk.PositionType.RIGHT, None)
+        scale.add_mark(100.0, Gtk.PositionType.RIGHT, "100%")
+        scale.add_mark(200.0, Gtk.PositionType.RIGHT, None)
+        scale.add_mark(400.0, Gtk.PositionType.RIGHT, None)
+
+        self._syncing_slider = True
+        scale.set_value(max(SLIDER_MIN_PCT, min(SLIDER_MAX_PCT, float(cur_pct))))
+        self._syncing_slider = False
+
+        def _on_slider_changed(sc: Gtk.Scale) -> None:
+            if self._syncing_slider:
+                return
+            val = sc.get_value()
+            readout.set_text(f"{int(round(val))}%")
+            self.set_zoom(val / 100.0)
+
+        scale.connect("value-changed", _on_slider_changed)
+        box.append(scale)
+
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self.add_menu_row(
+            box,
+            t("menu.actual_size"),
+            self.set_actual_size,
+            pop,
+            active=(not self.fit_mode and abs(self._current_scale() - 1.0) < 0.015),
+        )
+        self.add_menu_row(
+            box,
+            t("menu.fit_window"),
+            self.set_fit_mode,
+            pop,
+            active=self.fit_mode,
+        )
+
+        pop.set_child(box)
+        pop.popup()
+
+    def _show_canvas_context_menu(self, x: float, y: float) -> None:
+        t = self.i18n.t
+        pop = self.make_popover(self.canvas)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        pop.set_pointing_to(rect)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        if self.current_path is None:
+            self.add_menu_row(box, t("menu.open_file"), self._open_file_dialog, pop, shortcut="Ctrl+O")
+        else:
+            if len(self.siblings) > 1:
+                self.add_menu_row(box, t("menu.prev"), self.go_prev, pop, shortcut="←")
+                self.add_menu_row(box, t("menu.next"), self.go_next, pop, shortcut="→")
+            self.add_menu_row(box, t("menu.slideshow"), self._toggle_slideshow, pop, shortcut="F11")
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            self.add_menu_row(box, t("menu.zoom_in"), lambda: self.zoom_step(1.25), pop, shortcut="+")
+            self.add_menu_row(box, t("menu.zoom_out"), lambda: self.zoom_step(0.80), pop, shortcut="-")
+            self.add_menu_row(box, t("menu.actual_size"), self.set_actual_size, pop, shortcut="1")
+            self.add_menu_row(box, t("menu.fit_window"), self.set_fit_mode, pop, shortcut="0")
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            self.add_menu_row(box, t("menu.rot_ccw"), self.rotate_ccw, pop, shortcut="Ctrl+,")
+            self.add_menu_row(box, t("menu.rot_cw"), self.rotate_cw, pop, shortcut="Ctrl+.")
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            self.add_menu_row(box, t("menu.open_folder"), self._open_containing_folder, pop)
+            self.add_menu_row(box, t("menu.copy_path"), self._copy_current_path, pop, shortcut="Ctrl+C")
+            self.add_menu_row(box, t("menu.delete"), self._confirm_trash_current, pop, shortcut="Del")
+            self.add_menu_row(box, t("menu.properties"), self._show_properties_dialog, pop, shortcut="Alt+Enter")
+
+        pop.set_child(box)
+        pop.popup()
+
+    # ------------------------------------------------------------------
+    # File Actions, External Launchers & Dialogs
+    # ------------------------------------------------------------------
+
+    def _open_file_dialog(self) -> None:
+        t = self.i18n.t
+        fd = Gtk.FileDialog()
+        fd.set_title(t("dlg.open_title"))
+
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        f_img = Gtk.FileFilter()
+        f_img.set_name(t("filter.images"))
+        for mime in (
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/gif",
+            "image/bmp",
+            "image/svg+xml",
+            "image/tiff",
+            "image/x-icon",
+            "image/avif",
+        ):
+            f_img.add_mime_type(mime)
+        for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.svg", "*.tif", "*.tiff"):
+            f_img.add_pattern(pat)
+        filters.append(f_img)
+
+        f_all = Gtk.FileFilter()
+        f_all.set_name(t("filter.all"))
+        f_all.add_pattern("*")
+        filters.append(f_all)
+
+        fd.set_filters(filters)
+        fd.set_default_filter(f_img)
+
+        init_dir = self.current_path.parent if self.current_path else Path.home() / "Pictures"
+        if not init_dir.is_dir():
+            init_dir = Path.home()
+        try:
+            fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
+        except Exception:
+            pass
+
+        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gf = dialog.open_finish(res)
+                if gf is not None and gf.get_path():
+                    self.load_path(Path(gf.get_path()), rescan=True)
+            except Exception:
+                pass
+
+        fd.open(self, None, _on_done)
+
+    def _save_rotated_copy_dialog(self) -> None:
+        if self._pixbuf is None or self.current_path is None:
+            return
+        t = self.i18n.t
+        fd = Gtk.FileDialog()
+        fd.set_title(t("dlg.save_title"))
+        try:
+            fd.set_initial_folder(Gio.File.new_for_path(str(self.current_path.parent)))
+            stem = self.current_path.stem
+            ext = self.current_path.suffix.lower()
+            out_ext = ext if ext in (".png", ".jpg", ".jpeg", ".bmp") else ".png"
+            fd.set_initial_name(f"{stem}_rotated{out_ext}")
+        except Exception:
+            pass
+
+        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gf = dialog.save_finish(res)
+                if gf is None or not gf.get_path() or self._pixbuf is None:
+                    return
+                dest = Path(gf.get_path())
+                ext_low = dest.suffix.lower()
+                if ext_low in (".jpg", ".jpeg"):
+                    fmt, opts, vals = "jpeg", ["quality"], ["95"]
+                elif ext_low == ".bmp":
+                    fmt, opts, vals = "bmp", [], []
+                else:
+                    fmt, opts, vals = "png", [], []
+                self._pixbuf.savev(str(dest), fmt, opts, vals)
+                self._show_toast(t("toast.saved", name=dest.name))
+                if dest.parent.resolve() == self.current_path.parent.resolve():
+                    self.siblings = self._scan_siblings(self.current_path)
+                    try:
+                        self.current_index = self.siblings.index(self.current_path.resolve())
+                    except ValueError:
+                        pass
+                    self._update_status_only()
+            except GLib.Error as exc:
+                if "Dismissed" not in str(exc):
+                    self._show_toast(t("err.save_failed", detail=str(exc)))
+            except Exception as exc:
+                self._show_toast(t("err.save_failed", detail=str(exc)))
+
+        fd.save(self, None, _on_done)
+
+    def _open_containing_folder(self) -> None:
+        if self.current_path is None:
+            return
+        folder = self.current_path.parent
+        explorer_bin = Path.home() / ".local/bin/aero7-explorer"
+        try:
+            if explorer_bin.is_file() and os.access(explorer_bin, os.X_OK):
+                subprocess.Popen(
+                    [str(explorer_bin), folder.as_uri()],
+                    start_new_session=True,
+                )
+            else:
+                Gio.AppInfo.launch_default_for_uri(folder.as_uri(), None)
+        except Exception as exc:
+            self._show_toast(self.i18n.t("err.open_failed", detail=str(exc)))
+
+    def _copy_current_path(self) -> None:
+        if self.current_path is None:
+            return
+        display = Gdk.Display.get_default()
+        if display is not None:
+            display.get_clipboard().set(str(self.current_path))
+            self._show_toast(self.i18n.t("toast.copied"))
+
+    def _open_with_default_app(self) -> None:
+        if self.current_path is None:
+            return
+        try:
+            Gio.AppInfo.launch_default_for_uri(self.current_path.as_uri(), None)
+        except Exception as exc:
+            self._show_toast(self.i18n.t("err.open_failed", detail=str(exc)))
+
+    def _open_with_gimp(self) -> None:
+        if self.current_path is None:
+            return
+        gimp_bin = shutil.which("gimp")
+        try:
+            if gimp_bin:
+                subprocess.Popen([gimp_bin, str(self.current_path)], start_new_session=True)
+                return
+            for desktop_id in ("gimp.desktop", "org.gimp.GIMP.desktop"):
+                info = Gio.DesktopAppInfo.new(desktop_id)
+                if info is not None:
+                    info.launch([Gio.File.new_for_path(str(self.current_path))], None)
+                    return
+            self._show_toast(self.i18n.t("toast.no_gimp"))
+        except Exception as exc:
+            self._show_toast(self.i18n.t("err.open_failed", detail=str(exc)))
+
+    def _discover_other_image_apps(self, path: Path) -> list[Gio.AppInfo]:
+        try:
+            mime, _uncertain = Gio.content_type_guess(path.name, None)
+            if not mime:
+                return []
+            apps = Gio.AppInfo.get_all_for_type(mime)
+            out: list[Gio.AppInfo] = []
+            seen: set[str] = set()
+            for ai in apps:
+                aid = (ai.get_id() or "").lower()
+                if "photoviewer" in aid or "gimp" in aid or aid in seen:
+                    continue
+                seen.add(aid)
+                out.append(ai)
+            return out
+        except Exception:
+            return []
+
+    def _launch_app_info(self, app_info: Gio.AppInfo) -> None:
+        if self.current_path is None:
+            return
+        try:
+            app_info.launch([Gio.File.new_for_path(str(self.current_path))], None)
+        except Exception as exc:
+            self._show_toast(self.i18n.t("err.open_failed", detail=str(exc)))
+
+    def _confirm_trash_current(self) -> None:
+        if self.current_path is None:
+            return
+        target = self.current_path
+        t = self.i18n.t
+        show_aero7_confirm_dialog(
+            self,
+            title=t("dlg.delete_title"),
+            message=t("dlg.delete_body", name=target.name),
+            on_confirm=lambda: self._trash_path(target),
+            icon_name="user-trash",
+            title_icon="user-trash",
+            confirm_label=t("dlg.delete_btn"),
+            cancel_label=t("dlg.cancel"),
+            enable_yn_keys=False,
+            width=410,
+        )
+
+    def _trash_path(self, target: Path) -> None:
+        t = self.i18n.t
+        try:
+            Gio.File.new_for_path(str(target)).trash(None)
+        except Exception as exc:
+            self._show_toast(t("err.trash_failed", detail=str(exc)))
+            return
+
+        self._show_toast(t("toast.trashed", name=target.name))
+        old_idx = self.current_index
+        self.siblings = [p for p in self.siblings if p != target]
+        if self.siblings:
+            next_idx = min(max(0, old_idx), len(self.siblings) - 1)
+            self._load_sibling_index(next_idx)
+        else:
+            self._clear_to_empty()
+
+    def _show_properties_dialog(self) -> None:
+        if self.current_path is None:
+            return
+        t = self.i18n.t
+        path = self.current_path
+
+        dlg = Aero7DialogWindow(
+            self,
+            title=t("dlg.props_title", name=path.name),
+            icon_name="image-x-generic",
+            width=440,
+            modal=True,
+            resizable=False,
+            white_client=True,
+        )
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        content.add_css_class("aero7-dialog-body")
+        content.set_vexpand(True)
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        hdr.append(make_color_icon("image-x-generic", 48, "aero7-app-icon"))
+        nlbl = Gtk.Label(label=path.name, xalign=0.0)
+        nlbl.add_css_class("pv-info-title")
+        nlbl.set_wrap(True)
+        nlbl.set_max_width_chars(34)
+        hdr.append(nlbl)
+        content.append(hdr)
+        content.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+
+        grid = Gtk.Grid(column_spacing=14, row_spacing=7)
+        dims = f"{self._img_w} × {self._img_h} px" if self._img_w > 0 else "—"
+        rows = [
+            (t("info.format"), self._file_format or "—"),
+            (t("info.dimensions"), dims),
+            (t("info.size"), _format_size(self._file_size)),
+            (t("info.modified"), _format_mtime(self._file_mtime)),
+            (t("info.folder"), str(path.parent)),
+            (t("info.path"), str(path)),
+        ]
+        for idx, (k, v) in enumerate(rows):
+            kl = Gtk.Label(label=k, xalign=0.0)
+            kl.add_css_class("pv-info-key")
+            kl.set_valign(Gtk.Align.START)
+            vl = Gtk.Label(label=v, xalign=0.0)
+            vl.add_css_class("pv-info-val")
+            vl.set_selectable(True)
+            vl.set_wrap(True)
+            vl.set_max_width_chars(38)
+            grid.attach(kl, 0, idx, 1, 1)
+            grid.attach(vl, 1, idx, 1, 1)
+        content.append(grid)
+        dlg.client_box.append(content)
+
+        btns = dlg.add_footer_buttons([(t("dlg.ok"), dlg.close, True)])
+        dlg.present()
+        btns[0].grab_focus()
+
+    def _show_about_dialog(self) -> None:
+        t = self.i18n.t
+        dlg = Aero7DialogWindow(
+            self,
+            title=t("dlg.about_title"),
+            icon_name="image-x-generic",
+            width=460,
+            modal=True,
+            resizable=False,
+            white_client=True,
+        )
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body.add_css_class("aero7-dialog-about-banner")
+        body.set_vexpand(True)
+
+        ico = make_color_icon("image-x-generic", 48, "aero7-app-icon")
+        ico.set_valign(Gtk.Align.START)
+        body.append(ico)
+
+        lbl = Gtk.Label(label=t("dlg.about_body"), xalign=0.0)
+        lbl.add_css_class("aero7-dialog-message")
+        lbl.set_wrap(True)
+        lbl.set_max_width_chars(46)
+        lbl.set_hexpand(True)
+        body.append(lbl)
+        dlg.client_box.append(body)
+
+        btns = dlg.add_footer_buttons([(t("dlg.ok"), dlg.close, True)])
+        dlg.present()
+        btns[0].grab_focus()
+
+    def _show_toast(self, message: str, duration_ms: int = 2300) -> None:
+        self._cancel_timer("_toast_timer")
+        self.toast_lbl.set_text(message)
+        self.toast_lbl.set_visible(True)
+
+        def _hide() -> bool:
+            self._toast_timer = 0
+            self.toast_lbl.set_visible(False)
+            return False
+
+        self._toast_timer = GLib.timeout_add(duration_ms, _hide)
+
+    # ------------------------------------------------------------------
+    # I18n, Status Updates & Button Sensitivities
+    # ------------------------------------------------------------------
+
+    def _apply_i18n(self) -> None:
+        t = self.i18n.t
+        self.btn_file.set_label(t("cmd.file"))
+        self.btn_open_with.set_label(t("cmd.open"))
+        self.btn_cmd_rot_ccw.set_label(f"↺ {t('cmd.rot_ccw')}")
+        self.btn_cmd_rot_cw.set_label(f"↻ {t('cmd.rot_cw')}")
+        self.btn_info.set_label(t("cmd.info"))
+        self.btn_cmd_slideshow.set_label(f"▶ {t('cmd.slideshow')} (F11)")
+
+        self.empty_title_lbl.set_text(t("empty.title"))
+        self.empty_sub_lbl.set_text(t("empty.subtitle"))
+        self.btn_empty_open.set_label(t("empty.open_btn"))
+
+        self.btn_zoom_pop.set_tooltip_text(t("tip.zoom"))
+        self._update_fit_tooltip()
+        self.btn_prev.set_tooltip_text(t("tip.prev"))
+        self.btn_next.set_tooltip_text(t("tip.next"))
+        self.btn_play_orb.set_tooltip_text(t("tip.play"))
+        self.btn_rot_ccw.set_tooltip_text(t("tip.rot_ccw"))
+        self.btn_rot_cw.set_tooltip_text(t("tip.rot_cw"))
+        self.btn_delete.set_tooltip_text(t("tip.delete"))
+        self.btn_help.set_tooltip_text(t("tip.help"))
+
+        self.btn_hud_prev.set_tooltip_text(t("tip.prev"))
+        self.btn_hud_next.set_tooltip_text(t("tip.next"))
+        self.btn_hud_exit.set_tooltip_text(t("tip.exit_slideshow"))
+
+        self._update_title_and_status()
+        self._update_hud_state()
+
+    def _update_fit_tooltip(self) -> None:
+        t = self.i18n.t
+        self.btn_fit_toggle.set_tooltip_text(t("tip.actual") if self.fit_mode else t("tip.fit"))
+
+    def _update_title_and_status(self) -> None:
+        t = self.i18n.t
+        if self.current_path is not None:
+            self.set_aero_title(f"{self.current_path.name} - {t('app.title')}")
+        else:
+            self.set_aero_title(t("app.title"))
+        self._update_status_only()
+
+    def _update_status_only(self) -> bool:
+        t = self.i18n.t
+        if self.current_path is None:
+            self.status_lbl.set_text(t("status.ready"))
+            self.meta_lbl.set_text("")
+            return False
+
+        parts: list[str] = []
+        if self.siblings and self.current_index >= 0:
+            parts.append(f"{self.current_index + 1} / {len(self.siblings)}")
+        if self._img_w > 0 and self._img_h > 0:
+            parts.append(f"{self._img_w} × {self._img_h}")
+            pct = max(1, int(round(self._current_scale() * 100.0)))
+            parts.append(f"{pct}%")
+        self.status_lbl.set_text(" · ".join(parts))
+
+        meta_parts: list[str] = []
+        if self._file_format:
+            meta_parts.append(self._file_format)
+        if self._file_size > 0:
+            meta_parts.append(_format_size(self._file_size))
+        self.meta_lbl.set_text(" · ".join(meta_parts))
+        return False
+
+    def _sync_controls(self) -> None:
+        has_file = self.current_path is not None
+        has_img = self._cairo_surface is not None
+        has_multi = len(self.siblings) > 1
+
+        self.btn_open_with.set_sensitive(has_file)
+        self.btn_cmd_rot_ccw.set_sensitive(has_img)
+        self.btn_cmd_rot_cw.set_sensitive(has_img)
+        self.btn_info.set_sensitive(has_file)
+        self.btn_cmd_slideshow.set_sensitive(has_img)
+
+        self.btn_zoom_pop.set_sensitive(has_img)
+        self.btn_fit_toggle.set_sensitive(has_img)
+        self.btn_prev.set_sensitive(has_multi)
+        self.btn_next.set_sensitive(has_multi)
+        self.btn_play_orb.set_sensitive(has_img)
+        self.btn_rot_ccw.set_sensitive(has_img)
+        self.btn_rot_cw.set_sensitive(has_img)
+        self.btn_delete.set_sensitive(has_file)
+
+        self.btn_hud_prev.set_sensitive(has_multi)
+        self.btn_hud_next.set_sensitive(has_multi)
+        self.fit_glyph.queue_draw()
+        self.play_orb_glyph.queue_draw()
+
+    def _on_lang_changed(self, *_args) -> None:
+        self.i18n.refresh()
+        self._apply_i18n()
+
+
+# ---------------------------------------------------------------------------
+# GTK4 Application Entry Point
+# ---------------------------------------------------------------------------
+
+
+class Aero7PhotoViewerApp(Gtk.Application):
+    def __init__(self) -> None:
+        super().__init__(
+            application_id=APP_ID,
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
+
+    def do_activate(self) -> None:
+        win = Aero7PhotoViewerWindow(self)
+        win.present()
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        argv = command_line.get_arguments()[1:]
+        target_path: Path | None = None
+        start_slideshow = False
+
+        for arg in argv:
+            if arg in ("--slideshow", "-s"):
+                start_slideshow = True
+            elif not arg.startswith("-"):
+                try:
+                    gf = command_line.create_file_for_arg(arg)
+                    local_p = gf.get_path()
+                    if local_p:
+                        target_path = Path(local_p)
+                except Exception:
+                    target_path = Path(arg).expanduser()
+
+        # Reuse an open empty window if one exists; otherwise open a fresh window
+        existing = self.get_windows()
+        if target_path is not None and len(existing) == 1:
+            first = existing[0]
+            if isinstance(first, Aero7PhotoViewerWindow) and first.current_path is None:
+                first.load_path(target_path, rescan=True)
+                if start_slideshow:
+                    GLib.idle_add(first._start_slideshow)
+                first.present()
+                return 0
+
+        win = Aero7PhotoViewerWindow(
+            self,
+            initial_path=target_path,
+            start_slideshow=start_slideshow,
+        )
+        win.present()
+        return 0
+
+
+def main() -> int:
+    app = Aero7PhotoViewerApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,13 @@
+{
+  "uuid": "aero7-glass@aero7-theme",
+  "name": "Aero7 Glass Shell Suite",
+  "description": "True frosted Aero Glass Shell effects for AlmaLinux 10 (GNOME 47-49): GLSL diagonal specular reflections, Glass Superbar, Hot-Track icon color glow, 2-column Glass Start Menu, Aero Peek live thumbnails, Aero Shake, and Aero Snap glass ripples.",
+  "shell-version": [
+    "47",
+    "48",
+    "49"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.aero7-glass",
+  "version": 1,
+  "url": "https://example.org/aero7-glass"
+}

@@ -1,0 +1,268 @@
+/* ==========================================================================
+   Aero7 Snipping Tool - 1:1 Windows 7 Ultimate SnippingTool.exe GTK4 CSS
+   Loaded at priority 815 on top of shared aero7_chrome.css (priority 810).
+   ========================================================================== */
+
+/* 1. Authentic Windows 7 Ice-Blue Gloss Snipping Toolbar (Compact & Editor) */
+.sn-toolbar {
+  min-height: 34px;
+  padding: 3px 6px;
+  background-color: #e8f2fc;
+  background-image: linear-gradient(
+    to bottom,
+    #fafdff 0%,
+    #e6f1fc 47%,
+    #d6e8fa 50%,
+    #edf6fe 100%
+  );
+  border-bottom: 1px solid #b5cde6;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.sn-toolbar-compact {
+  min-height: 36px;
+  padding: 4px 6px;
+}
+
+/* Standard Win7 Glossy Toolbar Buttons & Toggle Buttons */
+button.sn-tb-btn {
+  min-height: 26px;
+  min-width: 24px;
+  padding: 0 7px;
+  margin: 0 1px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #142c4a;
+  font-size: 8.8pt;
+  font-weight: 400;
+  transition: all 100ms ease;
+}
+
+button.sn-tb-btn:hover {
+  border-color: #7da9d8;
+  background-image: linear-gradient(
+    to bottom,
+    #fbfdff 0%,
+    #e2f2ff 48%,
+    #cbe5fd 50%,
+    #e6f4ff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 3px rgba(96, 180, 250, 0.36);
+}
+
+button.sn-tb-btn:active,
+button.sn-tb-btn:checked {
+  border-color: #4f84be;
+  background-image: linear-gradient(
+    to bottom,
+    #cce4fa 0%,
+    #b2d6f7 52%,
+    #d2e8fd 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(16, 52, 94, 0.24),
+    0 1px 0 rgba(255, 255, 255, 0.72);
+  color: #0b2442;
+}
+
+button.sn-tb-btn:disabled {
+  opacity: 0.46;
+  border-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+/* Win7 Split Button Pair ([Action] | [▾]) */
+.sn-split-group {
+  margin: 0 2px 0 0;
+  padding: 0;
+}
+
+button.sn-split-main {
+  border-radius: 3px 0 0 3px;
+  margin: 0;
+  padding: 0 7px;
+}
+
+button.sn-split-arrow {
+  min-width: 15px;
+  padding: 0 4px;
+  margin: 0;
+  border-radius: 0 3px 3px 0;
+  border-left-width: 0;
+}
+
+.sn-split-group:hover button.sn-split-main,
+.sn-split-group:hover button.sn-split-arrow {
+  border-color: #93b7dc;
+}
+
+.sn-split-group:hover button.sn-split-arrow {
+  border-left: 1px solid rgba(122, 162, 206, 0.65);
+}
+
+button.sn-split-main:checked {
+  border-color: #4f84be;
+}
+
+.sn-tb-sep {
+  min-width: 1px;
+  min-height: 18px;
+  margin: 4px 5px;
+  background-color: rgba(132, 166, 204, 0.56);
+}
+
+/* 2. Compact Capture Launcher Pale-White Instruction Strip */
+.sn-instruction-strip {
+  padding: 7px 11px;
+  background-color: #f8fbff;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #f5f9fe 100%
+  );
+  color: #1f334a;
+}
+
+.sn-instruction-text {
+  color: #1c2e42;
+  font-size: 8.9pt;
+  font-weight: 400;
+}
+
+.sn-instruction-text.countdown {
+  color: #0e529a;
+  font-weight: 600;
+}
+
+.sn-instruction-text.warn {
+  color: #8f2a22;
+}
+
+.sn-mode-hint {
+  color: #5a728c;
+  font-size: 8.0pt;
+}
+
+/* 3. Editor Soft-Ice-Blue Canvas Stage (#eef3fa) */
+.sn-editor-stage {
+  background-color: #eef3fa;
+}
+
+scrolledwindow.sn-canvas-scroll,
+scrolledwindow.sn-canvas-scroll > viewport {
+  background-color: #eef3fa;
+  border: none;
+}
+
+.sn-empty-editor-card {
+  padding: 22px 30px;
+  border-radius: 5px;
+  border: 1px solid #c6d8ec;
+  background-color: rgba(250, 253, 255, 0.90);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 6px 20px rgba(24, 58, 96, 0.10);
+}
+
+.sn-empty-title {
+  color: #16365c;
+  font-size: 12.2pt;
+  font-weight: 500;
+}
+
+.sn-empty-sub {
+  color: #516b88;
+  font-size: 8.9pt;
+}
+
+/* Floating Aero Toast Notification */
+.sn-toast {
+  margin-top: 10px;
+  padding: 5px 13px;
+  border-radius: 4px;
+  border: 1px solid #7aa6d4;
+  background-color: rgba(244, 250, 255, 0.96);
+  background-image: linear-gradient(to bottom, #ffffff 0%, #e4f1fd 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 4px 12px rgba(10, 36, 68, 0.22);
+  color: #143254;
+  font-size: 8.6pt;
+}
+
+/* 4. Popover Menu Section Headers & Color Swatches */
+.sn-pop-header {
+  padding: 3px 10px 2px 10px;
+  color: #506c8a;
+  font-size: 8.0pt;
+  font-weight: 600;
+}
+
+.sn-pop-sep {
+  min-height: 1px;
+  margin: 4px 4px;
+  background-color: #d2dfee;
+}
+
+/* 5. Authentic Windows 7 Options Dialog Styling */
+.sn-opt-group {
+  padding: 10px 12px;
+  border-radius: 3px;
+  border: 1px solid #cfdbe8;
+  background-color: #ffffff;
+}
+
+.sn-opt-group-title {
+  color: #0e4a8c;
+  font-size: 9.0pt;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.sn-opt-label {
+  color: #1c2c3e;
+  font-size: 8.8pt;
+}
+
+button.sn-color-chip {
+  min-height: 24px;
+  padding: 2px 10px;
+  border-radius: 3px;
+  border: 1px solid #aebece;
+  background-color: #f5f8fc;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #e9f0f8 100%);
+  color: #16283c;
+  font-size: 8.6pt;
+  transition: all 90ms ease;
+}
+
+button.sn-color-chip:hover {
+  border-color: #5b93cc;
+  background-image: linear-gradient(to bottom, #f7fbff 0%, #d8ecfe 100%);
+}
+
+button.sn-color-chip:checked {
+  border-color: #2f72b8;
+  background-image: linear-gradient(to bottom, #dceeff 0%, #bdddfb 100%);
+  box-shadow: inset 0 1px 2px rgba(14, 52, 96, 0.22);
+  font-weight: 600;
+  color: #0c3664;
+}
+
+/* 6. Fullscreen Borderless Cairo Crop Overlay Window */
+window.sn-crop-overlay,
+window.background.sn-crop-overlay {
+  background-color: #000000;
+  background-image: none;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+}

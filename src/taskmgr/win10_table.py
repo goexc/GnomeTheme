@@ -1,0 +1,1116 @@
+#!/usr/bin/env python3
+"""
+Aero7 Task Manager - 1:1 Windows 10 Virtualized Heatmap & Tree Table Engine
+
+Renders high-density Win10 Task Manager tables at 60fps with zero flicker using
+Cairo + PangoCairo inside a native GTK4 container with real Gtk.Scrollbar:
+  - Authentic Win10 2-line live heatmap column headers (Processes) & 1-line headers
+  - Smooth interactive column divider resizing (with live col-resize cursor)
+  - 4-tier Windows 10 amber/orange heatmap cell shading + cream base on metric columns
+  - Exact Win10 translucent selection blue (#CCE8FF + #99D1FF border) & hover (#E5F3FF)
+  - Royal-blue Win10 section group headers ("Apps (N)", "Background processes (N)")
+  - Collapsible process tree disclosure chevrons + cached 16x16 GTK theme icon surfaces
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+from typing import Any, Callable
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+
+from gi.repository import Gdk, GdkPixbuf, Gtk, Pango, PangoCairo  # noqa: E402
+
+
+ROW_HEIGHT = 24
+SECTION_HEIGHT = 27
+HEADER_HEIGHT_TWO_LINE = 46
+HEADER_HEIGHT_SINGLE = 26
+
+
+@dataclasses.dataclass
+class ColumnDef:
+    key: str
+    title: str
+    width: int
+    min_width: int = 56
+    align: str = "left"        # "left" or "right"
+    is_heatmap: bool = False   # Win10 metric column (amber heatmap + 2-line header %)
+    header_metric: str = ""    # e.g. "14%"
+    header_heat: float = 0.0   # 0.0 .. 1.0 global load heat for header tint
+
+
+@dataclasses.dataclass
+class TableRow:
+    row_id: str
+    kind: str = "item"         # "section", "group", "child", "item"
+    cells: dict[str, str] = dataclasses.field(default_factory=dict)
+    heats: dict[str, float] = dataclasses.field(default_factory=dict)  # col_key -> 0..1
+    cell_colors: dict[str, tuple[float, float, float, float]] = dataclasses.field(default_factory=dict)
+    icon_name: str = ""
+    icon_fallback: str = "app"  # "app", "bg", "sys", "svc", "startup"
+    indent: int = 0
+    expandable: bool = False
+    expanded: bool = False
+    count_suffix: str = ""     # e.g. " (5)" rendered next to Name
+    payload: Any = None
+
+
+# ---------------------------------------------------------------------------
+# Cached 16x16 GTK IconTheme -> Cairo ImageSurface Loader (GTK4-safe)
+# ---------------------------------------------------------------------------
+
+class _IconSurfaceCache:
+    def __init__(self) -> None:
+        self._cache: dict[tuple[str, int], cairo.ImageSurface | None] = {}
+        self._theme: Gtk.IconTheme | None = None
+
+    def _get_theme(self) -> Gtk.IconTheme | None:
+        if self._theme is None:
+            display = Gdk.Display.get_default()
+            if display is not None:
+                self._theme = Gtk.IconTheme.get_for_display(display)
+        return self._theme
+
+    def get(self, icon_name: str, size: int = 16) -> cairo.ImageSurface | None:
+        if not icon_name:
+            return None
+        key = (icon_name, size)
+        if key in self._cache:
+            return self._cache[key]
+
+        surf: cairo.ImageSurface | None = None
+        try:
+            theme = self._get_theme()
+            if theme is not None and theme.has_icon(icon_name):
+                paintable = theme.lookup_icon(
+                    icon_name,
+                    None,
+                    size,
+                    1,
+                    Gtk.TextDirection.LTR,
+                    Gtk.IconLookupFlags.NONE,
+                )
+                gfile = paintable.get_file() if paintable is not None else None
+                fpath = gfile.get_path() if gfile is not None else None
+                if fpath:
+                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(fpath, size, size, True)
+                    if pb is not None:
+                        surf = _pixbuf_to_cairo_surface(pb)
+        except Exception:
+            surf = None
+
+        if len(self._cache) > 256:
+            self._cache.clear()
+        self._cache[key] = surf
+        return surf
+
+
+def _pixbuf_to_cairo_surface(pb: GdkPixbuf.Pixbuf) -> cairo.ImageSurface:
+    """Convert GdkPixbuf RGBA/RGB to premultiplied little-endian BGRA cairo.ImageSurface."""
+    w = pb.get_width()
+    h = pb.get_height()
+    n_ch = pb.get_n_channels()
+    rowstride = pb.get_rowstride()
+    raw = pb.get_pixels()
+
+    stride = cairo.ImageSurface.format_stride_for_width(cairo.FORMAT_ARGB32, w)
+    buf = bytearray(stride * h)
+    for y in range(h):
+        src_off = y * rowstride
+        dst_off = y * stride
+        for x in range(w):
+            si = src_off + x * n_ch
+            di = dst_off + x * 4
+            r = raw[si]
+            g = raw[si + 1]
+            b = raw[si + 2]
+            a = raw[si + 3] if n_ch >= 4 else 255
+            if a == 255:
+                buf[di] = b
+                buf[di + 1] = g
+                buf[di + 2] = r
+                buf[di + 3] = 255
+            elif a > 0:
+                buf[di] = (b * a + 127) // 255
+                buf[di + 1] = (g * a + 127) // 255
+                buf[di + 2] = (r * a + 127) // 255
+                buf[di + 3] = a
+    return cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_ARGB32, w, h, stride)
+
+
+_ICON_CACHE = _IconSurfaceCache()
+
+
+def _heatmap_rgba(heat: float, is_header: bool = False) -> tuple[float, float, float, float]:
+    """
+    Authentic Windows 10 Task Manager 4-tier amber/orange heatmap palette.
+    Even at 0%, Win10 metric cells carry a subtle warm cream tint (#FFF8DF).
+    """
+    h = max(0.0, min(1.0, heat))
+    if is_header:
+        if h < 0.05:
+            return (1.0, 1.0, 1.0, 1.0)
+        if h < 0.30:
+            return (1.0, 0.976, 0.878, 1.0)      # #FFF9E0
+        if h < 0.60:
+            return (1.0, 0.929, 0.690, 1.0)      # #FFEDB0
+        if h < 0.85:
+            return (0.996, 0.827, 0.455, 1.0)    # #FED374
+        return (0.960, 0.655, 0.365, 1.0)        # #F5A75D
+
+    # Body heatmap cells
+    if h < 0.008:
+        return (1.0, 0.980, 0.902, 1.0)          # #FFFAE6 (classic Win10 0% cream base)
+    if h < 0.12:
+        return (1.0, 0.953, 0.788, 1.0)          # #FFF3C9
+    if h < 0.35:
+        return (1.0, 0.902, 0.592, 1.0)          # #FFE697
+    if h < 0.65:
+        return (0.996, 0.812, 0.400, 1.0)        # #FECF66
+    return (0.961, 0.635, 0.314, 1.0)            # #F5A250
+
+
+def _draw_fallback_icon(cr, kind: str, x: float, y: float) -> None:
+    """Crisp 16x16 Win10-style vector fallback icons when no themed icon exists."""
+    cr.save()
+    if kind == "app":
+        # Mini classic application window
+        cr.set_source_rgb(0.96, 0.98, 1.0)
+        cr.rectangle(x + 1.5, y + 2.5, 13.0, 11.0)
+        cr.fill()
+        cr.set_source_rgb(0.11, 0.49, 0.78)
+        cr.rectangle(x + 1.5, y + 2.5, 13.0, 3.5)
+        cr.fill()
+        cr.set_source_rgb(0.24, 0.42, 0.62)
+        cr.set_line_width(1.0)
+        cr.rectangle(x + 1.5, y + 2.5, 13.0, 11.0)
+        cr.stroke()
+    elif kind == "svc":
+        # Mini green/slate service cog
+        cx, cy = x + 8.0, y + 8.0
+        cr.set_source_rgb(0.32, 0.56, 0.30)
+        for i in range(8):
+            ang = i * (math.pi / 4.0)
+            cr.rectangle(cx + math.cos(ang) * 5.2 - 1.2, cy + math.sin(ang) * 5.2 - 1.2, 2.4, 2.4)
+        cr.fill()
+        cr.arc(cx, cy, 4.4, 0, math.tau)
+        cr.fill()
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.arc(cx, cy, 1.8, 0, math.tau)
+        cr.fill()
+    else:
+        # Classic Win10 dark-slate gear (background / system process)
+        cx, cy = x + 8.0, y + 8.0
+        cr.set_source_rgb(0.38, 0.44, 0.50) if kind == "bg" else cr.set_source_rgb(0.26, 0.36, 0.48)
+        for i in range(8):
+            ang = i * (math.pi / 4.0)
+            cr.rectangle(cx + math.cos(ang) * 5.0 - 1.1, cy + math.sin(ang) * 5.0 - 1.1, 2.2, 2.2)
+        cr.fill()
+        cr.arc(cx, cy, 4.2, 0, math.tau)
+        cr.fill()
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.arc(cx, cy, 1.7, 0, math.tau)
+        cr.fill()
+    cr.restore()
+
+
+# ---------------------------------------------------------------------------
+# Virtualized Win10 Table Widget
+# ---------------------------------------------------------------------------
+
+class Win10Table(Gtk.Box):
+    def __init__(
+        self,
+        columns: list[ColumnDef],
+        two_line_header: bool = False,
+        on_sort: Callable[[str, bool], None] | None = None,
+        on_select: Callable[[TableRow | None], None] | None = None,
+        on_toggle_expand: Callable[[TableRow], None] | None = None,
+        on_context_menu: Callable[[TableRow, Gtk.Widget, float, float], None] | None = None,
+        on_activate: Callable[[TableRow], None] | None = None,
+        on_delete_key: Callable[[TableRow], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add_css_class("win10-table-root")
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+
+        self.columns: list[ColumnDef] = columns
+        self.two_line_header = two_line_header
+        self.header_height = HEADER_HEIGHT_TWO_LINE if two_line_header else HEADER_HEIGHT_SINGLE
+
+        self.on_sort = on_sort
+        self.on_select = on_select
+        self.on_toggle_expand = on_toggle_expand
+        self.on_context_menu = on_context_menu
+        self.on_activate = on_activate
+        self.on_delete_key = on_delete_key
+
+        self.rows: list[TableRow] = []
+        self._row_offsets: list[int] = []
+        self._total_height: int = 0
+
+        self.sort_key: str = columns[0].key if columns else ""
+        self.sort_asc: bool = True
+        self.selected_id: str | None = None
+        self.hover_row_idx: int = -1
+        self.hover_chevron_idx: int = -1
+        self.hover_header_idx: int = -1
+        self._resize_col_idx: int = -1
+        self._resize_start_x: float = 0.0
+        self._resize_orig_w: int = 0
+
+        # Header DrawingArea
+        self.header_area = Gtk.DrawingArea()
+        self.header_area.set_hexpand(True)
+        self.header_area.set_size_request(200, self.header_height)
+        self.header_area.set_draw_func(self._draw_header)
+        self.append(self.header_area)
+
+        # Body row: DrawingArea + Vertical Scrollbar
+        body_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        body_box.set_hexpand(True)
+        body_box.set_vexpand(True)
+        self.append(body_box)
+
+        self.body_area = Gtk.DrawingArea()
+        self.body_area.set_hexpand(True)
+        self.body_area.set_vexpand(True)
+        self.body_area.set_focusable(True)
+        self.body_area.set_draw_func(self._draw_body)
+        body_box.append(self.body_area)
+
+        self.vadj = Gtk.Adjustment(value=0, lower=0, upper=100, step_increment=ROW_HEIGHT, page_increment=240, page_size=100)
+        self.vadj.connect("value-changed", lambda _a: self.body_area.queue_draw())
+        self.vscroll = Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL, adjustment=self.vadj)
+        self.vscroll.add_css_class("win10-scrollbar")
+        body_box.append(self.vscroll)
+
+        # Horizontal scrollbar (only visible when needed)
+        self.hadj = Gtk.Adjustment(value=0, lower=0, upper=100, step_increment=24, page_increment=120, page_size=100)
+        self.hadj.connect("value-changed", self._on_hscroll)
+        self.hscroll = Gtk.Scrollbar(orientation=Gtk.Orientation.HORIZONTAL, adjustment=self.hadj)
+        self.hscroll.add_css_class("win10-scrollbar")
+        self.hscroll.set_visible(False)
+        self.append(self.hscroll)
+
+        self._install_controllers()
+
+    def _on_hscroll(self, *_args) -> None:
+        self.header_area.queue_draw()
+        self.body_area.queue_draw()
+
+    def _install_controllers(self) -> None:
+        # Header hover & click/resize
+        hm = Gtk.EventControllerMotion()
+        hm.connect("motion", self._on_header_motion)
+        hm.connect("leave", self._on_header_leave)
+        self.header_area.add_controller(hm)
+
+        hd = Gtk.GestureDrag()
+        hd.connect("drag-begin", self._on_header_drag_begin)
+        hd.connect("drag-update", self._on_header_drag_update)
+        hd.connect("drag-end", self._on_header_drag_end)
+        self.header_area.add_controller(hd)
+
+        # Body motion, click, scroll, keyboard
+        bm = Gtk.EventControllerMotion()
+        bm.connect("motion", self._on_body_motion)
+        bm.connect("leave", self._on_body_leave)
+        self.body_area.add_controller(bm)
+
+        bc = Gtk.GestureClick()
+        bc.set_button(0)  # Left & Right clicks
+        bc.connect("pressed", self._on_body_pressed)
+        self.body_area.add_controller(bc)
+
+        bs = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
+        bs.connect("scroll", self._on_body_scroll)
+        self.body_area.add_controller(bs)
+
+        bk = Gtk.EventControllerKey()
+        bk.connect("key-pressed", self._on_body_key)
+        self.body_area.add_controller(bk)
+
+        self.body_area.connect("resize", lambda *_a: self._sync_adjustments())
+
+    # -----------------------------------------------------------------------
+    # Public Data API
+    # -----------------------------------------------------------------------
+
+    def set_rows(self, rows: list[TableRow]) -> None:
+        self.rows = rows
+        offsets: list[int] = []
+        y = 0
+        for r in rows:
+            offsets.append(y)
+            y += SECTION_HEIGHT if r.kind == "section" else ROW_HEIGHT
+        self._row_offsets = offsets
+        self._total_height = y
+        self._sync_adjustments()
+        self.header_area.queue_draw()
+        self.body_area.queue_draw()
+
+    def set_sort(self, key: str, asc: bool) -> None:
+        self.sort_key = key
+        self.sort_asc = asc
+        self.header_area.queue_draw()
+
+    def get_selected_row(self) -> TableRow | None:
+        if self.selected_id is None:
+            return None
+        for r in self.rows:
+            if r.row_id == self.selected_id:
+                return r
+        return None
+
+    def select_row_id(self, row_id: str, scroll_into_view: bool = True) -> None:
+        self.selected_id = row_id
+        idx = -1
+        for i, r in enumerate(self.rows):
+            if r.row_id == row_id:
+                idx = i
+                break
+        if idx >= 0 and scroll_into_view:
+            self._ensure_row_visible(idx)
+        if self.on_select:
+            self.on_select(self.rows[idx] if idx >= 0 else None)
+        self.body_area.queue_draw()
+
+    def _sync_adjustments(self) -> None:
+        vh = max(1, self.body_area.get_height())
+        vw = max(1, self.body_area.get_width())
+        upper_v = max(vh, self._total_height)
+        self.vadj.set_upper(upper_v)
+        self.vadj.set_page_size(vh)
+        if self.vadj.get_value() > upper_v - vh:
+            self.vadj.set_value(max(0, upper_v - vh))
+
+        tot_w = sum(c.width for c in self.columns)
+        need_h = tot_w > vw + 2
+        self.hscroll.set_visible(need_h)
+        if need_h:
+            self.hadj.set_upper(tot_w)
+            self.hadj.set_page_size(vw)
+            if self.hadj.get_value() > tot_w - vw:
+                self.hadj.set_value(max(0, tot_w - vw))
+        else:
+            self.hadj.set_value(0)
+
+    def _col_bounds(self, viewport_w: float) -> list[tuple[float, float]]:
+        """Compute (x0, x1) for each column; first column stretches to fill spare space cleanly."""
+        tot = sum(c.width for c in self.columns)
+        extra = max(0.0, viewport_w - tot)
+        hx = self.hadj.get_value()
+        bounds: list[tuple[float, float]] = []
+        cx = -hx
+        for idx, col in enumerate(self.columns):
+            cw = float(col.width) + (extra if idx == 0 else 0.0)
+            bounds.append((cx, cx + cw))
+            cx += cw
+        return bounds
+
+    def _row_index_at_y(self, y_view: float) -> int:
+        y = y_view + self.vadj.get_value()
+        if y < 0 or y >= self._total_height or not self.rows:
+            return -1
+        # Binary search in _row_offsets
+        lo, hi = 0, len(self.rows) - 1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            top = self._row_offsets[mid]
+            rh = SECTION_HEIGHT if self.rows[mid].kind == "section" else ROW_HEIGHT
+            if top <= y < top + rh:
+                return mid
+            if y < top:
+                hi = mid - 1
+            else:
+                lo = mid + 1
+        return -1
+
+    def _ensure_row_visible(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self.rows):
+            return
+        top = self._row_offsets[idx]
+        rh = SECTION_HEIGHT if self.rows[idx].kind == "section" else ROW_HEIGHT
+        cur = self.vadj.get_value()
+        page = max(ROW_HEIGHT, self.body_area.get_height())
+        if top < cur:
+            self.vadj.set_value(top)
+        elif top + rh > cur + page:
+            self.vadj.set_value(max(0.0, top + rh - page))
+
+    # -----------------------------------------------------------------------
+    # Header Mouse Interaction (Sort + Column Resizing)
+    # -----------------------------------------------------------------------
+
+    def _hit_splitter(self, x: float) -> int:
+        bounds = self._col_bounds(float(self.header_area.get_width()))
+        for idx, (_x0, x1) in enumerate(bounds):
+            if abs(x - x1) <= 4.5:
+                return idx
+        return -1
+
+    def _on_header_motion(self, _ctrl, x: float, _y: float) -> None:
+        if self._resize_col_idx >= 0:
+            return
+        sp = self._hit_splitter(x)
+        if sp >= 0:
+            self.header_area.set_cursor(Gdk.Cursor.new_from_name("col-resize"))
+            if self.hover_header_idx != -1:
+                self.hover_header_idx = -1
+                self.header_area.queue_draw()
+            return
+
+        self.header_area.set_cursor(None)
+        bounds = self._col_bounds(float(self.header_area.get_width()))
+        hit = -1
+        for idx, (x0, x1) in enumerate(bounds):
+            if x0 <= x < x1:
+                hit = idx
+                break
+        if hit != self.hover_header_idx:
+            self.hover_header_idx = hit
+            self.header_area.queue_draw()
+
+    def _on_header_leave(self, _ctrl) -> None:
+        if self._resize_col_idx < 0:
+            self.header_area.set_cursor(None)
+        if self.hover_header_idx != -1:
+            self.hover_header_idx = -1
+            self.header_area.queue_draw()
+
+    def _on_header_drag_begin(self, _gesture, x: float, _y: float) -> None:
+        sp = self._hit_splitter(x)
+        if sp >= 0:
+            self._resize_col_idx = sp
+            self._resize_start_x = x
+            bounds = self._col_bounds(float(self.header_area.get_width()))
+            self._resize_orig_w = int(bounds[sp][1] - bounds[sp][0])
+            self.header_area.set_cursor(Gdk.Cursor.new_from_name("col-resize"))
+        else:
+            self._resize_col_idx = -1
+            self._resize_start_x = x
+
+    def _on_header_drag_update(self, _gesture, offset_x: float, _offset_y: float) -> None:
+        if self._resize_col_idx >= 0:
+            col = self.columns[self._resize_col_idx]
+            col.width = max(col.min_width, int(self._resize_orig_w + offset_x))
+            self._sync_adjustments()
+            self.header_area.queue_draw()
+            self.body_area.queue_draw()
+
+    def _on_header_drag_end(self, _gesture, offset_x: float, _offset_y: float) -> None:
+        if self._resize_col_idx >= 0:
+            self._resize_col_idx = -1
+            self.header_area.set_cursor(None)
+            return
+        # Click without drag -> sort column
+        if abs(offset_x) < 5.0:
+            x = self._resize_start_x
+            bounds = self._col_bounds(float(self.header_area.get_width()))
+            for idx, (x0, x1) in enumerate(bounds):
+                if x0 <= x < x1:
+                    col = self.columns[idx]
+                    if self.sort_key == col.key:
+                        self.sort_asc = not self.sort_asc
+                    else:
+                        self.sort_key = col.key
+                        # Win10 default: metric columns sort descending first, text columns ascending
+                        self.sort_asc = not col.is_heatmap
+                    self.header_area.queue_draw()
+                    if self.on_sort:
+                        self.on_sort(self.sort_key, self.sort_asc)
+                    break
+
+    # -----------------------------------------------------------------------
+    # Body Mouse & Keyboard Interaction
+    # -----------------------------------------------------------------------
+
+    def _is_in_chevron(self, row: TableRow, x: float) -> bool:
+        if not row.expandable:
+            return False
+        hx = self.hadj.get_value()
+        cx = 6.0 + row.indent * 18.0 - hx
+        return cx - 4.0 <= x <= cx + 16.0
+
+    def _on_body_motion(self, _ctrl, x: float, y: float) -> None:
+        idx = self._row_index_at_y(y)
+        chev = idx if (idx >= 0 and self._is_in_chevron(self.rows[idx], x)) else -1
+        if idx != self.hover_row_idx or chev != self.hover_chevron_idx:
+            self.hover_row_idx = idx
+            self.hover_chevron_idx = chev
+            self.body_area.queue_draw()
+
+    def _on_body_leave(self, _ctrl) -> None:
+        if self.hover_row_idx != -1 or self.hover_chevron_idx != -1:
+            self.hover_row_idx = -1
+            self.hover_chevron_idx = -1
+            self.body_area.queue_draw()
+
+    def _on_body_pressed(self, gesture: Gtk.GestureClick, n_press: int, x: float, y: float) -> None:
+        self.body_area.grab_focus()
+        idx = self._row_index_at_y(y)
+        if idx < 0:
+            return
+        row = self.rows[idx]
+        if row.kind == "section":
+            return
+
+        btn = gesture.get_current_button()
+        if btn == 1 and self._is_in_chevron(row, x):
+            if self.on_toggle_expand:
+                self.on_toggle_expand(row)
+            return
+
+        if self.selected_id != row.row_id:
+            self.selected_id = row.row_id
+            if self.on_select:
+                self.on_select(row)
+            self.body_area.queue_draw()
+
+        if btn == 1 and n_press == 2:
+            if row.expandable and self.on_toggle_expand:
+                self.on_toggle_expand(row)
+            elif self.on_activate:
+                self.on_activate(row)
+        elif btn == 3 and self.on_context_menu:
+            self.on_context_menu(row, self.body_area, x, y)
+
+    def _on_body_scroll(self, ctrl: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
+        step = ROW_HEIGHT * 3.0
+        get_unit = getattr(ctrl, "get_unit", None)
+        if callable(get_unit):
+            try:
+                if get_unit() == Gdk.ScrollUnit.SURFACE:
+                    step = 1.0
+            except Exception:
+                pass
+        val = self.vadj.get_value() + dy * step
+        max_v = max(0.0, self.vadj.get_upper() - self.vadj.get_page_size())
+        self.vadj.set_value(max(0.0, min(max_v, val)))
+        return True
+
+    def _on_body_key(self, _ctrl, keyval: int, _keycode: int, _state: Gdk.ModifierType) -> bool:
+        selectable = [i for i, r in enumerate(self.rows) if r.kind != "section"]
+        if not selectable:
+            return False
+
+        cur_pos = -1
+        for pos, idx in enumerate(selectable):
+            if self.rows[idx].row_id == self.selected_id:
+                cur_pos = pos
+                break
+
+        if keyval == Gdk.KEY_Down:
+            nxt = selectable[min(len(selectable) - 1, cur_pos + 1)] if cur_pos >= 0 else selectable[0]
+            self.select_row_id(self.rows[nxt].row_id, scroll_into_view=True)
+            return True
+        if keyval == Gdk.KEY_Up:
+            prv = selectable[max(0, cur_pos - 1)] if cur_pos >= 0 else selectable[0]
+            self.select_row_id(self.rows[prv].row_id, scroll_into_view=True)
+            return True
+        if keyval == Gdk.KEY_Page_Down:
+            jump = max(1, int(self.body_area.get_height() // ROW_HEIGHT) - 1)
+            nxt = selectable[min(len(selectable) - 1, max(0, cur_pos) + jump)]
+            self.select_row_id(self.rows[nxt].row_id, scroll_into_view=True)
+            return True
+        if keyval == Gdk.KEY_Page_Up:
+            jump = max(1, int(self.body_area.get_height() // ROW_HEIGHT) - 1)
+            prv = selectable[max(0, max(0, cur_pos) - jump)]
+            self.select_row_id(self.rows[prv].row_id, scroll_into_view=True)
+            return True
+        if keyval == Gdk.KEY_Home:
+            self.select_row_id(self.rows[selectable[0]].row_id, scroll_into_view=True)
+            return True
+        if keyval == Gdk.KEY_End:
+            self.select_row_id(self.rows[selectable[-1]].row_id, scroll_into_view=True)
+            return True
+        if keyval == Gdk.KEY_Right and cur_pos >= 0:
+            row = self.rows[selectable[cur_pos]]
+            if row.expandable and not row.expanded and self.on_toggle_expand:
+                self.on_toggle_expand(row)
+                return True
+        if keyval == Gdk.KEY_Left and cur_pos >= 0:
+            row = self.rows[selectable[cur_pos]]
+            if row.expandable and row.expanded and self.on_toggle_expand:
+                self.on_toggle_expand(row)
+                return True
+        if keyval == Gdk.KEY_Delete and cur_pos >= 0:
+            row = self.rows[selectable[cur_pos]]
+            if self.on_delete_key:
+                self.on_delete_key(row)
+                return True
+        return False
+
+    # -----------------------------------------------------------------------
+    # Cairo Painting (1:1 Windows 10 Header + Virtualized Body)
+    # -----------------------------------------------------------------------
+
+    def _make_layout(self, cr, text: str, size_pt: float, max_w: float, align: str = "left", weight: Pango.Weight = Pango.Weight.NORMAL) -> Pango.Layout:
+        layout = PangoCairo.create_layout(cr)
+        desc = Pango.FontDescription()
+        desc.set_family("Segoe UI, Noto Sans, Sans")
+        desc.set_size(int(size_pt * Pango.SCALE))
+        desc.set_weight(weight)
+        layout.set_font_description(desc)
+        layout.set_text(text, -1)
+        if max_w > 0:
+            layout.set_width(int(max_w * Pango.SCALE))
+            layout.set_ellipsize(Pango.EllipsizeMode.END)
+        layout.set_alignment(Pango.Alignment.RIGHT if align == "right" else Pango.Alignment.LEFT)
+        return layout
+
+    def _draw_header(self, _area, cr, w: int, h: int) -> None:
+        # Pure white header base
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+
+        bounds = self._col_bounds(float(w))
+        for idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
+            cw = x1 - x0
+            if x1 < 0 or x0 > w or cw <= 1:
+                continue
+
+            # Column header background (live global heatmap or hover blue)
+            if idx == self.hover_header_idx:
+                cr.set_source_rgb(0.851, 0.922, 0.976)  # #D9EBF9 Win10 header hover
+            elif col.is_heatmap and self.two_line_header:
+                cr.set_source_rgba(*_heatmap_rgba(col.header_heat, is_header=True))
+            else:
+                cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.rectangle(x0, 0, cw, h - 1)
+            cr.fill()
+
+            # Win10 centered top sort triangle (^ / v)
+            if col.key == self.sort_key:
+                cx = math.floor(x0 + cw / 2.0) + 0.5
+                cy = 4.5
+                cr.set_source_rgb(0.32, 0.36, 0.42)
+                cr.set_line_width(1.1)
+                cr.new_path()
+                if self.sort_asc:
+                    cr.move_to(cx - 3.2, cy + 2.2)
+                    cr.line_to(cx, cy - 1.0)
+                    cr.line_to(cx + 3.2, cy + 2.2)
+                else:
+                    cr.move_to(cx - 3.2, cy - 1.0)
+                    cr.line_to(cx, cy + 2.2)
+                    cr.line_to(cx + 3.2, cy - 1.0)
+                cr.stroke()
+
+            # Text labels
+            pad = 8.0
+            avail = max(8.0, cw - pad * 2)
+            if self.two_line_header and col.is_heatmap:
+                # Top big metric percentage (13.2pt)
+                lay_m = self._make_layout(cr, col.header_metric, 13.0, avail, align="right", weight=Pango.Weight.NORMAL)
+                cr.set_source_rgb(0.11, 0.11, 0.11)
+                cr.move_to(x0 + pad, 7.0)
+                PangoCairo.show_layout(cr, lay_m)
+
+                # Bottom muted title (8.4pt)
+                lay_t = self._make_layout(cr, col.title, 8.4, avail, align="right", weight=Pango.Weight.NORMAL)
+                cr.set_source_rgb(0.32, 0.34, 0.36)
+                cr.move_to(x0 + pad, h - 17.5)
+                PangoCairo.show_layout(cr, lay_t)
+            else:
+                lay = self._make_layout(cr, col.title, 8.6, avail, align=col.align)
+                _, th = lay.get_pixel_size()
+                ty = (h - 17.5) if self.two_line_header else ((h - th) / 2.0)
+                cr.set_source_rgb(0.28, 0.30, 0.33)
+                cr.move_to(x0 + pad, ty)
+                PangoCairo.show_layout(cr, lay)
+
+            # Crisp 1px vertical column divider
+            sx = math.floor(x1) - 0.5
+            cr.set_source_rgb(0.898, 0.898, 0.898)  # #E5E5E5
+            cr.set_line_width(1.0)
+            cr.move_to(sx, 2.0)
+            cr.line_to(sx, h - 2.0)
+            cr.stroke()
+
+        # Crisp 1px bottom hairline separating header from table body
+        cr.set_source_rgb(0.851, 0.851, 0.851)  # #D9D9D9
+        cr.set_line_width(1.0)
+        cr.move_to(0, h - 0.5)
+        cr.line_to(w, h - 0.5)
+        cr.stroke()
+
+    def _draw_body(self, _area, cr, w: int, h: int) -> None:
+        # Pure white viewport base
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+
+        bounds = self._col_bounds(float(w))
+        scroll_y = self.vadj.get_value()
+
+        # Paint metric column cream backdrop continuously down the viewport (authentic Win10 look!)
+        for col, (x0, x1) in zip(self.columns, bounds):
+            if col.is_heatmap and x1 > 0 and x0 < w:
+                cr.set_source_rgba(*_heatmap_rgba(0.0))
+                cr.rectangle(x0, 0, x1 - x0, h)
+                cr.fill()
+
+        if not self.rows:
+            return
+
+        # Determine first visible row index quickly
+        start_idx = max(0, self._row_index_at_y(0.0))
+        if start_idx < 0:
+            start_idx = 0
+
+        for idx in range(start_idx, len(self.rows)):
+            row = self.rows[idx]
+            ry = self._row_offsets[idx] - scroll_y
+            rh = SECTION_HEIGHT if row.kind == "section" else ROW_HEIGHT
+            if ry > h:
+                break
+            if ry + rh < 0:
+                continue
+
+            if row.kind == "section":
+                self._draw_section_row(cr, row, ry, rh, float(w))
+                continue
+
+            is_sel = (row.row_id == self.selected_id)
+            is_hov = (idx == self.hover_row_idx)
+
+            # 1. Per-column heatmap fills
+            for col, (x0, x1) in zip(self.columns, bounds):
+                cw = x1 - x0
+                if x1 < 0 or x0 > w or cw <= 0:
+                    continue
+                if col.is_heatmap:
+                    heat = row.heats.get(col.key, 0.0)
+                    cr.set_source_rgba(*_heatmap_rgba(heat))
+                    cr.rectangle(x0, ry, cw, rh)
+                    cr.fill()
+
+            # 2. Win10 translucent Selection / Hover overlay
+            if is_sel:
+                cr.set_source_rgba(0.800, 0.910, 1.0, 0.78)  # #CCE8FF alpha blend
+                cr.rectangle(0, ry, w, rh)
+                cr.fill()
+            elif is_hov:
+                cr.set_source_rgba(0.898, 0.953, 1.0, 0.72)  # #E5F3FF alpha blend
+                cr.rectangle(0, ry, w, rh)
+                cr.fill()
+
+            # 3. Column cells + subtle vertical separators
+            for c_idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
+                cw = x1 - x0
+                if x1 < 0 or x0 > w or cw <= 1:
+                    continue
+
+                if c_idx == 0:
+                    self._draw_name_cell(cr, row, idx, x0, ry, cw, rh)
+                else:
+                    txt = row.cells.get(col.key, "")
+                    if txt:
+                        pad = 8.0
+                        avail = max(4.0, cw - pad * 2)
+                        lay = self._make_layout(cr, txt, 8.8, avail, align=col.align)
+                        _, th = lay.get_pixel_size()
+                        col_rgba = row.cell_colors.get(col.key, (0.11, 0.11, 0.11, 1.0))
+                        cr.set_source_rgba(*col_rgba)
+                        cr.move_to(x0 + pad, ry + (rh - th) / 2.0)
+                        PangoCairo.show_layout(cr, lay)
+
+                # Subtle vertical cell borders (Win10 faint hairlines on heatmap grid)
+                if col.is_heatmap:
+                    sx = math.floor(x1) - 0.5
+                    cr.set_source_rgba(0.88, 0.85, 0.78, 0.55)
+                    cr.set_line_width(1.0)
+                    cr.move_to(sx, ry)
+                    cr.line_to(sx, ry + rh)
+                    cr.stroke()
+
+            # Crisp faint bottom hairline under heatmap cells
+            if self.two_line_header and not is_sel:
+                cr.set_source_rgba(0.93, 0.93, 0.93, 0.65)
+                cr.set_line_width(1.0)
+                cr.move_to(0, math.floor(ry + rh) - 0.5)
+                cr.line_to(w, math.floor(ry + rh) - 0.5)
+                cr.stroke()
+
+            # 4. Crisp 1px Win10 selection frame (#99D1FF)
+            if is_sel:
+                cr.set_source_rgb(0.600, 0.820, 1.0)  # #99D1FF
+                cr.set_line_width(1.0)
+                cr.move_to(0, math.floor(ry) + 0.5)
+                cr.line_to(w, math.floor(ry) + 0.5)
+                cr.move_to(0, math.floor(ry + rh) - 0.5)
+                cr.line_to(w, math.floor(ry + rh) - 0.5)
+                cr.stroke()
+
+    def _draw_section_row(self, cr, row: TableRow, ry: float, rh: float, w: float) -> None:
+        # Pure white spanning section header (covers metric cream cleanly just like Win10!)
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.rectangle(0, ry, w, rh)
+        cr.fill()
+
+        title = row.cells.get(self.columns[0].key, "")
+        lay = self._make_layout(cr, title, 9.8, w - 24.0, align="left")
+        tw, th = lay.get_pixel_size()
+        cr.set_source_rgb(0.0, 0.200, 0.600)  # Win10 exact royal blue #003399
+        cr.move_to(8.0, ry + (rh - th) / 2.0 + 1.0)
+        PangoCairo.show_layout(cr, lay)
+
+        # Horizontal rule extending to right edge
+        lx = 16.0 + tw
+        if lx < w - 8.0:
+            ly = math.floor(ry + rh / 2.0) + 1.5
+            cr.set_source_rgb(0.863, 0.898, 0.937)  # #DCE5EF
+            cr.set_line_width(1.0)
+            cr.move_to(lx, ly)
+            cr.line_to(w - 8.0, ly)
+            cr.stroke()
+
+    def _draw_name_cell(self, cr, row: TableRow, idx: int, x0: float, ry: float, cw: float, rh: float) -> None:
+        cr.save()
+        cr.rectangle(x0, ry, cw, rh)
+        cr.clip()
+
+        cx = x0 + 6.0 + row.indent * 18.0
+        # 1. Tree disclosure chevron (> / v)
+        if row.expandable:
+            cy = ry + rh / 2.0
+            if idx == self.hover_chevron_idx:
+                cr.set_source_rgb(0.0, 0.471, 0.843)  # #0078D7 hover blue
+            else:
+                cr.set_source_rgb(0.38, 0.38, 0.38)
+            cr.set_line_width(1.25)
+            cr.new_path()
+            if row.expanded:
+                cr.move_to(cx + 1.0, cy - 2.2)
+                cr.line_to(cx + 4.5, cy + 1.8)
+                cr.line_to(cx + 8.0, cy - 2.2)
+            else:
+                cr.move_to(cx + 2.5, cy - 3.6)
+                cr.line_to(cx + 6.5, cy)
+                cr.line_to(cx + 2.5, cy + 3.6)
+            cr.stroke()
+        if self.two_line_header:
+            cx += 15.0  # Reserve chevron gutter consistently in Processes tab
+
+        # 2. 16x16 crisp icon
+        iy = math.floor(ry + (rh - 16.0) / 2.0)
+        if row.icon_name or row.icon_fallback:
+            surf = _ICON_CACHE.get(row.icon_name, 16) if row.icon_name else None
+            if surf is not None:
+                cr.set_source_surface(surf, math.floor(cx), iy)
+                cr.paint()
+            else:
+                _draw_fallback_icon(cr, row.icon_fallback, math.floor(cx), iy)
+            cx += 21.0
+
+        # 3. Process / Service / App Name + optional " (N)" child count suffix
+        name_txt = row.cells.get(self.columns[0].key, "")
+        full_txt = f"{name_txt}{row.count_suffix}" if row.count_suffix else name_txt
+        avail = max(12.0, (x0 + cw) - cx - 6.0)
+        lay = self._make_layout(cr, full_txt, 8.9, avail, align="left")
+        _, th = lay.get_pixel_size()
+        col_rgba = row.cell_colors.get(self.columns[0].key, (0.10, 0.10, 0.10, 1.0))
+        cr.set_source_rgba(*col_rgba)
+        cr.move_to(cx, ry + (rh - th) / 2.0)
+        PangoCairo.show_layout(cr, lay)
+
+        cr.restore()
+
+
+# ---------------------------------------------------------------------------
+# 1:1 Windows 10 SysTabControl32 Tab Strip (Pixel-Exact Cairo Rendering)
+# ---------------------------------------------------------------------------
+
+class Win10TabStrip(Gtk.DrawingArea):
+    """
+    Pixel-accurate Windows 10 Task Manager tab bar:
+      - Pure white strip with crisp 1px #D9D9D9 full-width bottom baseline
+      - Inactive tabs: #F0F0F0 fill, 2px shorter (y=4..26), #D9D9D9 shared 1px borders,
+        hover shifts to exact Win10 sky-blue #D8EAF9 with #7EB4EA border
+      - Active tab: elevates 2px taller (y=2..27) and widens +/-1px on top of neighbors,
+        pure #FFFFFF fill erasing the baseline cleanly so it merges seamlessly into content
+    """
+
+    def __init__(
+        self,
+        tabs: list[tuple[str, str]],
+        active_id: str,
+        on_change: Callable[[str], None] | None = None,
+    ) -> None:
+        super().__init__()
+        self.add_css_class("win10-tabstrip-canvas")
+        self.tabs: list[tuple[str, str]] = list(tabs)
+        self.active_id: str = active_id
+        self.on_change = on_change
+        self._hover_id: str | None = None
+        self._tab_rects: list[tuple[str, float, float]] = []  # (id, x0, x1)
+
+        self.set_hexpand(True)
+        self.set_size_request(240, 27)
+        self.set_content_height(27)
+        self.set_draw_func(self._on_draw)
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", self._on_motion)
+        motion.connect("leave", self._on_leave)
+        self.add_controller(motion)
+
+        click = Gtk.GestureClick()
+        click.set_button(1)
+        click.connect("pressed", self._on_pressed)
+        self.add_controller(click)
+
+    def set_active(self, tab_id: str) -> None:
+        if self.active_id != tab_id:
+            self.active_id = tab_id
+            self.queue_draw()
+
+    def set_labels(self, labels: dict[str, str]) -> None:
+        self.tabs = [(tid, labels.get(tid, lbl)) for tid, lbl in self.tabs]
+        self.queue_draw()
+
+    def _hit_tab(self, x: float, y: float) -> str | None:
+        if y < 2.0 or y > 27.0:
+            return None
+        for tid, x0, x1 in self._tab_rects:
+            if x0 <= x < x1:
+                return tid
+        return None
+
+    def _on_motion(self, _ctrl, x: float, y: float) -> None:
+        hit = self._hit_tab(x, y)
+        if hit != self._hover_id:
+            self._hover_id = hit
+            self.queue_draw()
+
+    def _on_leave(self, _ctrl) -> None:
+        if self._hover_id is not None:
+            self._hover_id = None
+            self.queue_draw()
+
+    def _on_pressed(self, _gesture, _n_press: int, x: float, y: float) -> None:
+        hit = self._hit_tab(x, y)
+        if hit is not None and hit != self.active_id:
+            self.active_id = hit
+            self.queue_draw()
+            if self.on_change:
+                self.on_change(hit)
+
+    def _make_tab_layout(self, cr, text: str) -> Pango.Layout:
+        lay = PangoCairo.create_layout(cr)
+        desc = Pango.FontDescription()
+        desc.set_family("Segoe UI, Noto Sans, Sans")
+        desc.set_size(int(8.7 * Pango.SCALE))
+        desc.set_weight(Pango.Weight.NORMAL)
+        lay.set_font_description(desc)
+        lay.set_text(text, -1)
+        return lay
+
+    def _on_draw(self, _area, cr, w: int, h: int) -> None:
+        # 1. Pure white strip backdrop
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+
+        # Compute tab pixel geometry dynamically from text metrics
+        layouts: dict[str, tuple[Pango.Layout, int, int]] = {}
+        rects: list[tuple[str, float, float]] = []
+        cx = 6.0
+        pad_x = 12.0
+        for tid, lbl in self.tabs:
+            lay = self._make_tab_layout(cr, lbl)
+            tw, th = lay.get_pixel_size()
+            tab_w = float(max(50, int(tw + pad_x * 2)))
+            layouts[tid] = (lay, tw, th)
+            rects.append((tid, cx, cx + tab_w))
+            cx += tab_w - 1.0  # Share crisp 1px border between adjacent tabs
+        self._tab_rects = rects
+
+        base_y = float(h) - 0.5
+        inact_top = 4.5
+        act_top = 2.5
+
+        # 2. Draw all inactive tabs first
+        for tid, x0, x1 in rects:
+            if tid == self.active_id:
+                continue
+            is_hot = (tid == self._hover_id)
+            bx0 = math.floor(x0) + 0.5
+            bx1 = math.floor(x1) - 0.5
+            bw = max(2.0, bx1 - bx0)
+
+            # Fill (#F0F0F0 normal, #D8EAF9 Win10 hover)
+            if is_hot:
+                cr.set_source_rgb(0.847, 0.918, 0.976)  # #D8EAF9
+            else:
+                cr.set_source_rgb(0.941, 0.941, 0.941)  # #F0F0F0
+            cr.rectangle(bx0, inact_top, bw, base_y - inact_top)
+            cr.fill()
+
+            # Crisp 1px top/left/right border
+            if is_hot:
+                cr.set_source_rgb(0.494, 0.706, 0.918)  # #7EB4EA
+            else:
+                cr.set_source_rgb(0.851, 0.851, 0.851)  # #D9D9D9
+            cr.set_line_width(1.0)
+            cr.new_path()
+            cr.move_to(bx0, base_y)
+            cr.line_to(bx0, inact_top)
+            cr.line_to(bx1, inact_top)
+            cr.line_to(bx1, base_y)
+            cr.stroke()
+
+            lay, tw, th = layouts[tid]
+            cr.set_source_rgb(0.10, 0.10, 0.10)
+            cr.move_to(bx0 + (bw - tw) / 2.0, inact_top + ((base_y - inact_top) - th) / 2.0)
+            PangoCairo.show_layout(cr, lay)
+
+        # 3. Full-width 1px #D9D9D9 baseline separating tab strip from page content
+        cr.set_source_rgb(0.851, 0.851, 0.851)
+        cr.set_line_width(1.0)
+        cr.move_to(0.0, base_y)
+        cr.line_to(float(w), base_y)
+        cr.stroke()
+
+        # 4. Draw Active Tab LAST: elevated +2px taller, widened +/-1px, pure white erasing baseline!
+        for tid, x0, x1 in rects:
+            if tid != self.active_id:
+                continue
+            bx0 = max(0.5, math.floor(x0) - 0.5)
+            bx1 = math.floor(x1) + 0.5
+            bw = max(2.0, bx1 - bx0)
+
+            # Pure white body extending all the way to y = h (seamlessly covers baseline!)
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.rectangle(bx0, act_top, bw, float(h) - act_top)
+            cr.fill()
+
+            # Crisp 1px top, left, right #D9D9D9 borders (open bottom!)
+            cr.set_source_rgb(0.851, 0.851, 0.851)
+            cr.set_line_width(1.0)
+            cr.new_path()
+            cr.move_to(bx0, float(h))
+            cr.line_to(bx0, act_top)
+            cr.line_to(bx1, act_top)
+            cr.line_to(bx1, float(h))
+            cr.stroke()
+
+            lay, tw, th = layouts[tid]
+            cr.set_source_rgb(0.0, 0.0, 0.0)
+            cr.move_to(bx0 + (bw - tw) / 2.0, act_top + ((base_y - act_top) - th) / 2.0)
+            PangoCairo.show_layout(cr, lay)
+            break
+

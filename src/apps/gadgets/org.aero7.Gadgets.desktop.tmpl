@@ -1,0 +1,37 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Desktop Gadgets
+Name[zh_CN]=桌面小工具
+Name[zh_TW]=桌面小工具
+Name[ja]=デスクトップ ガジェット
+Name[ko]=바탕 화면 가젯
+Comment=Windows 7 Aero Glass Desktop Gadgets Gallery and Floating Cairo Gadgets
+Comment[zh_CN]=Windows 7 旗舰版风格桌面小工具库与浮窗琉璃小工具
+Comment[zh_TW]=Windows 7 旗艦版風格桌面小工具庫與浮窗琉璃小工具
+Comment[ja]=Windows 7 Aero ガラス スタイルのデスクトップ ガジェット ギャラリーとフローティング ガジェット
+Comment[ko]=Windows 7 에어로 글래스 스타일 바탕 화면 가젯 갤러리 및 플로팅 가젯
+Exec={{BIN_PATH}} %U
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Categories=Utility;DesktopSettings;GTK;
+StartupNotify=true
+StartupWMClass=org.aero7.Gadgets
+Keywords=gadgets;desktop;clock;cpu;meter;calendar;sticky;notes;widgets;aero7;win7;
+Actions=Showcase;AllGadgets;
+
+[Desktop Action Showcase]
+Name=Open Gadget Showcase Strip
+Name[zh_CN]=打开桌面小工具展示栏
+Name[zh_TW]=開啟桌面小工具展示欄
+Name[ja]=ガジェット バーを開く
+Name[ko]=가젯 스트립 열기
+Exec={{BIN_PATH}} --showcase
+
+[Desktop Action AllGadgets]
+Name=Launch All Desktop Gadgets
+Name[zh_CN]=启动全部桌面小工具
+Name[zh_TW]=啟動全部桌面小工具
+Name[ja]=すべてのガジェットを起動
+Name[ko]=모든 가젯 실행
+Exec={{BIN_PATH}} --gadget=all

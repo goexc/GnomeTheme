@@ -1,0 +1,487 @@
+/* ==========================================================================
+   Aero7 Desktop Gadgets Suite (org.aero7.Gadgets)
+   Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 15 (815).
+   Strictly valid GTK 4.16 CSS (zero deprecated or web-only properties).
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. 100% Frameless Transparent Floating Gadget Windows
+      Guarantees zero rectangular background behind circular Clock / CPU Meter.
+   -------------------------------------------------------------------------- */
+window.aero7-gadget-float,
+window.background.aero7-gadget-float,
+window.csd.aero7-gadget-float,
+window.ssd.aero7-gadget-float,
+window.aero7-gadget-float:backdrop,
+window.background.aero7-gadget-float:backdrop,
+window.csd.aero7-gadget-float:backdrop,
+window.ssd.aero7-gadget-float:backdrop {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+
+window.aero7-gadget-float > *,
+window.aero7-gadget-float > widget,
+window.csd.aero7-gadget-float > *,
+window.csd.aero7-gadget-float > widget,
+.aero7-gadget-host,
+.aero7-gadget-handle {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* --------------------------------------------------------------------------
+   2. Iconic Windows 7 Hover Side Mini-Toolbar Pill ([×], [⚙], [+])
+   -------------------------------------------------------------------------- */
+.aero7-gadget-pill {
+  min-width: 22px;
+  padding: 3px 2px;
+  margin-top: 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(16, 36, 62, 0.72);
+  background-color: rgba(20, 34, 52, 0.72);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(36, 56, 82, 0.74) 48%,
+    rgba(16, 28, 46, 0.82) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 3px 10px rgba(0, 8, 22, 0.40);
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+
+.aero7-gadget-pill.revealed {
+  opacity: 1;
+}
+
+button.aero7-pill-btn {
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 0;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: rgba(240, 248, 255, 0.94);
+  font-size: 9pt;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+  transition: all 100ms ease-out;
+}
+
+button.aero7-pill-btn:hover {
+  border-color: rgba(128, 212, 255, 0.88);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(196, 238, 255, 0.78) 0%,
+    rgba(72, 168, 238, 0.86) 50%,
+    rgba(36, 128, 210, 0.90) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 0 6px rgba(84, 198, 255, 0.75);
+  color: #ffffff;
+}
+
+button.aero7-pill-btn:active {
+  background-image: linear-gradient(
+    to bottom,
+    rgba(42, 122, 196, 0.92) 0%,
+    rgba(24, 90, 162, 0.94) 100%
+  );
+}
+
+button.aero7-pill-btn.close:hover {
+  border-color: rgba(255, 140, 128, 0.90);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 152, 140, 0.92) 0%,
+    rgba(222, 56, 44, 0.94) 50%,
+    rgba(186, 24, 16, 0.96) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 0 8px rgba(255, 76, 62, 0.82);
+  color: #ffffff;
+}
+
+/* --------------------------------------------------------------------------
+   3. Windows 7 Desktop Gadget Showcase Strip (--showcase)
+   -------------------------------------------------------------------------- */
+.aero7-showcase-column {
+  padding: 8px 6px 10px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  background-color: rgba(14, 34, 58, 0.28);
+  background-image: linear-gradient(
+    to right,
+    rgba(220, 242, 255, 0.22) 0%,
+    rgba(42, 86, 134, 0.28) 35%,
+    rgba(16, 42, 74, 0.34) 100%
+  );
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    0 10px 28px rgba(4, 14, 30, 0.38);
+}
+
+.aero7-showcase-topbar {
+  min-height: 22px;
+  padding: 2px 4px 4px 4px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.aero7-showcase-grip {
+  color: #ffffff;
+  font-size: 8.6pt;
+  font-weight: 600;
+  text-shadow:
+    0 1px 3px rgba(0, 12, 28, 0.90),
+    0 0 8px rgba(0, 20, 48, 0.65);
+}
+
+/* --------------------------------------------------------------------------
+   4. Authentic Windows 7 Translucent 6-Color Pastel Sticky Notes
+   -------------------------------------------------------------------------- */
+.aero7-sticky-card {
+  margin: 6px 4px 8px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(206, 186, 56, 0.92);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 6px 16px rgba(6, 16, 32, 0.28),
+    0 2px 4px rgba(0, 0, 0, 0.16);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.aero7-sticky-header {
+  min-height: 24px;
+  padding: 0 4px;
+  border-radius: 2px 2px 0 0;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+button.aero7-sticky-hdr-btn {
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  margin: 2px 0;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: rgba(34, 38, 44, 0.66);
+  font-size: 9.5pt;
+  font-weight: 700;
+  transition: all 100ms ease-out;
+}
+
+button.aero7-sticky-hdr-btn:hover {
+  border-color: rgba(0, 0, 0, 0.18);
+  background-color: rgba(255, 255, 255, 0.48);
+  color: #101620;
+}
+
+button.aero7-sticky-hdr-btn.close:hover {
+  border-color: rgba(180, 40, 32, 0.45);
+  background-color: rgba(232, 72, 60, 0.85);
+  color: #ffffff;
+}
+
+.aero7-sticky-scroll,
+.aero7-sticky-scroll > viewport {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+}
+
+textview.gadget-note-view {
+  background-color: transparent;
+  background-image: none;
+  font-family: "Segoe UI", "Noto Sans CJK SC", "Noto Sans", "Cantarell", sans-serif;
+  font-size: 9.8pt;
+  font-weight: 400;
+}
+
+textview.gadget-note-view text {
+  background-color: transparent;
+  background-image: none;
+  color: #2b2410;
+}
+
+/* 6 Classic Windows 7 Pastel Color Themes */
+.aero7-sticky-card.note-yellow {
+  border-color: rgba(206, 184, 52, 0.92);
+  background-color: rgba(255, 247, 154, 0.94);
+  background-image: linear-gradient(to bottom, rgba(255, 249, 172, 0.95) 0%, rgba(252, 236, 118, 0.94) 100%);
+}
+.aero7-sticky-card.note-yellow .aero7-sticky-header {
+  background-image: linear-gradient(to bottom, rgba(249, 236, 116, 0.96) 0%, rgba(236, 218, 84, 0.95) 100%);
+}
+.aero7-sticky-card.note-yellow textview.gadget-note-view text {
+  color: #2c240c;
+}
+
+.aero7-sticky-card.note-blue {
+  border-color: rgba(108, 166, 212, 0.92);
+  background-color: rgba(200, 232, 255, 0.94);
+  background-image: linear-gradient(to bottom, rgba(214, 239, 255, 0.95) 0%, rgba(180, 220, 255, 0.94) 100%);
+}
+.aero7-sticky-card.note-blue .aero7-sticky-header {
+  background-image: linear-gradient(to bottom, rgba(176, 220, 251, 0.96) 0%, rgba(146, 200, 242, 0.95) 100%);
+}
+.aero7-sticky-card.note-blue textview.gadget-note-view text {
+  color: #10263b;
+}
+
+.aero7-sticky-card.note-green {
+  border-color: rgba(124, 184, 84, 0.92);
+  background-color: rgba(212, 245, 184, 0.94);
+  background-image: linear-gradient(to bottom, rgba(224, 250, 202, 0.95) 0%, rgba(194, 237, 158, 0.94) 100%);
+}
+.aero7-sticky-card.note-green .aero7-sticky-header {
+  background-image: linear-gradient(to bottom, rgba(190, 234, 152, 0.96) 0%, rgba(162, 220, 118, 0.95) 100%);
+}
+.aero7-sticky-card.note-green textview.gadget-note-view text {
+  color: #162e0f;
+}
+
+.aero7-sticky-card.note-pink {
+  border-color: rgba(212, 120, 160, 0.92);
+  background-color: rgba(255, 208, 228, 0.94);
+  background-image: linear-gradient(to bottom, rgba(255, 218, 234, 0.95) 0%, rgba(255, 189, 217, 0.94) 100%);
+}
+.aero7-sticky-card.note-pink .aero7-sticky-header {
+  background-image: linear-gradient(to bottom, rgba(252, 190, 216, 0.96) 0%, rgba(240, 160, 194, 0.95) 100%);
+}
+.aero7-sticky-card.note-pink textview.gadget-note-view text {
+  color: #3a1226;
+}
+
+.aero7-sticky-card.note-purple {
+  border-color: rgba(154, 120, 212, 0.92);
+  background-color: rgba(228, 210, 255, 0.94);
+  background-image: linear-gradient(to bottom, rgba(236, 222, 255, 0.95) 0%, rgba(213, 190, 255, 0.94) 100%);
+}
+.aero7-sticky-card.note-purple .aero7-sticky-header {
+  background-image: linear-gradient(to bottom, rgba(214, 190, 254, 0.96) 0%, rgba(192, 160, 244, 0.95) 100%);
+}
+.aero7-sticky-card.note-purple textview.gadget-note-view text {
+  color: #24143e;
+}
+
+.aero7-sticky-card.note-white {
+  border-color: rgba(180, 188, 200, 0.94);
+  background-color: rgba(248, 249, 251, 0.95);
+  background-image: linear-gradient(to bottom, rgba(252, 253, 255, 0.96) 0%, rgba(238, 241, 246, 0.95) 100%);
+}
+.aero7-sticky-card.note-white .aero7-sticky-header {
+  background-image: linear-gradient(to bottom, rgba(238, 241, 246, 0.96) 0%, rgba(221, 227, 236, 0.95) 100%);
+}
+.aero7-sticky-card.note-white textview.gadget-note-view text {
+  color: #1c242e;
+}
+
+/* --------------------------------------------------------------------------
+   5. Windows 7 Desktop Gadgets Gallery Window
+   -------------------------------------------------------------------------- */
+.gadgets-cmdbar {
+  min-height: 34px;
+  padding: 4px 8px;
+  background-color: #e4eef9;
+  background-image: linear-gradient(
+    to bottom,
+    #f6faff 0%,
+    #e5effb 46%,
+    #d6e5f7 50%,
+    #e2edf9 100%
+  );
+  border-bottom: 1px solid #b5c7dc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+button.gadgets-cmd-btn {
+  min-height: 24px;
+  padding: 1px 10px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #16304c;
+  font-size: 8.8pt;
+  font-weight: 500;
+  transition: all 100ms ease-out;
+}
+
+button.gadgets-cmd-btn.primary {
+  border-color: #8ab4de;
+  background-image: linear-gradient(
+    to bottom,
+    #f4faff 0%,
+    #dceefb 47%,
+    #c6e4fa 50%,
+    #d8eefc 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  color: #0d3a6b;
+  font-weight: 600;
+}
+
+button.gadgets-cmd-btn:hover {
+  border-color: #5c98cf;
+  background-image: linear-gradient(
+    to bottom,
+    #f6fbff 0%,
+    #dbf0ff 47%,
+    #bce1fc 50%,
+    #d4edff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 4px rgba(82, 180, 255, 0.36);
+}
+
+button.gadgets-cmd-btn:active {
+  border-color: #3672a8;
+  background-image: linear-gradient(to bottom, #cce7fa 0%, #9fd2f5 100%);
+}
+
+button.gadgets-cmd-btn:disabled {
+  opacity: 0.48;
+}
+
+searchentry.gadgets-search {
+  min-height: 24px;
+  padding: 0 6px;
+  border-radius: 2px;
+  border: 1px solid #8ea6bf;
+  background-color: #ffffff;
+  background-image: none;
+  color: #162230;
+  font-size: 8.7pt;
+  box-shadow: inset 0 1px 2px rgba(24, 48, 80, 0.08);
+}
+
+searchentry.gadgets-search:focus-within {
+  border-color: #3c86cc;
+  box-shadow:
+    inset 0 1px 2px rgba(24, 48, 80, 0.08),
+    0 0 4px rgba(72, 168, 245, 0.45);
+}
+
+.gadgets-grid-wrap {
+  background-color: #ffffff;
+}
+
+flowbox.gadgets-flowbox {
+  padding: 16px 18px;
+  background-color: #ffffff;
+}
+
+flowboxchild.gadgets-tile {
+  padding: 10px 8px 8px 8px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  transition: all 100ms ease-out;
+}
+
+flowboxchild.gadgets-tile:hover {
+  border-color: #b4d4f2;
+  background-image: linear-gradient(
+    to bottom,
+    #f8fcff 0%,
+    #eaf5ff 50%,
+    #def0ff 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+flowboxchild.gadgets-tile:selected {
+  border-color: #6ea8dc;
+  background-image: linear-gradient(
+    to bottom,
+    #eef8ff 0%,
+    #d6ecff 48%,
+    #c2e2fc 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 1px 3px rgba(28, 92, 158, 0.16);
+}
+
+.gadgets-tile-name {
+  color: #142232;
+  font-size: 9pt;
+  font-weight: 500;
+  margin-top: 2px;
+}
+
+.gadgets-active-badge {
+  padding: 1px 5px;
+  border-radius: 8px;
+  border: 1px solid #3c8e58;
+  background-image: linear-gradient(to bottom, #6dd68c 0%, #3aa85c 100%);
+  color: #ffffff;
+  font-size: 7.2pt;
+  font-weight: 700;
+  text-shadow: 0 1px 1px rgba(10, 48, 22, 0.65);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
+.gadgets-empty-label {
+  color: #5b6e82;
+  font-size: 9.5pt;
+}
+
+/* Bottom Windows 7 Details Footer */
+.gadgets-footer {
+  min-height: 76px;
+  padding: 10px 14px;
+  background-color: #eaf2fa;
+  background-image: linear-gradient(
+    to bottom,
+    #f3f8fe 0%,
+    #e5eff9 52%,
+    #dce8f5 100%
+  );
+  border-top: 1px solid #bdcfe2;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.gadgets-footer-title {
+  color: #0e2c4e;
+  font-size: 10pt;
+  font-weight: 700;
+}
+
+.gadgets-footer-vendor {
+  color: #5a728c;
+  font-size: 8pt;
+  font-weight: 400;
+}
+
+.gadgets-footer-desc {
+  color: #24384e;
+  font-size: 8.6pt;
+  font-weight: 400;
+}

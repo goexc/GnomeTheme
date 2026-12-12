@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""
+Aero7 Glass - Authentic Windows 7 ExplorerFrame Navigation Bar Widget (GTK4 + Cairo)
+
+Renders the pixel-faithful Windows 7 fused navigation cluster (70x29 logical px):
+  - Peanut/figure-8 recessed Aero glass capsule + integrated blue crystal history dropdown
+    (ExplorerFrame.dll RT_BITMAP 280 @ 1x / 589 @ 1.25x)
+  - Four-state glossy sapphire Back & Forward orbs (Normal / Hover / Disabled / Pressed)
+    (ExplorerFrame.dll RT_BITMAP 577,578,579,581 @ 1x / 585,586,587,588 @ 1.25x)
+
+Uses real transparent GTK4 Gtk.Button hit targets overlaid onto a single unified Cairo
+composite canvas so Gtk.WindowHandle dragging, tooltips, accessibility, sensitivity,
+and Gtk.Popover anchoring behave 100% natively without seam gaps or CSS clipping.
+
+Falls back cleanly to refined open-source procedural Cairo rendering when local BYOA
+ExplorerFrame sprites are not present.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Callable
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk  # noqa: E402
+
+NAV_WIDTH = 70
+NAV_WIDTH_COMPACT = 58
+NAV_HEIGHT = 29
+
+# Exact Microsoft ExplorerFrame.dll pixel geometry:
+#   1x   (96 DPI): frame 280x29 (4x 70x29, peanut 0..57), orbs 54x27 (2x 27x27) at (bx=1, fx=30, oy=0)
+#   125x (HiDPI) : frame 348x36 (4x 87x36, peanut 0..71), orbs 68x34 (2x 34x34) at (bx=2, fx=37, oy=0)
+_TIER_SPEC: dict[str, dict[str, int | str]] = {
+    "1x": {
+        "suffix": "1x",
+        "fw": 70,
+        "fw_compact": 58,
+        "fh": 29,
+        "ow": 27,
+        "oh": 27,
+        "bx": 1,
+        "fx": 30,
+        "oy": 0,
+    },
+    "125x": {
+        "suffix": "125x",
+        "fw": 87,
+        "fw_compact": 72,
+        "fh": 36,
+        "ow": 34,
+        "oh": 34,
+        "bx": 2,
+        "fx": 37,
+        "oy": 0,
+    },
+}
+
+_ORB_STATES = ("normal", "hover", "disabled", "pressed")
+
+# Module-level cache: tier -> {"frame": ImageSurface, "orbs": {state: ImageSurface}}
+_SPRITE_CACHE: dict[str, dict[str, object]] | None = None
+
+
+def _candidate_sprite_dirs(extra_dir: Path | None = None) -> list[Path]:
+    here = Path(__file__).resolve()
+    cands: list[Path] = []
+    if extra_dir is not None:
+        cands.append(extra_dir)
+    # Installed / sibling asset folders (works for both aero7-explorer & aero7-apps/common)
+    cands.append(here.parent / "assets" / "nav-bar")
+    cands.append(here.parent.parent / "common" / "assets" / "nav-bar")
+    cands.append(Path.home() / ".local" / "share" / "aero7-apps" / "common" / "assets" / "nav-bar")
+    cands.append(Path.home() / ".local" / "share" / "aero7-explorer" / "assets" / "nav-bar")
+    # Dev checkout fallbacks (src/apps/common or src/explorer -> repo/local-assets/ui/nav-bar)
+    for up in (2, 3):
+        if len(here.parents) > up:
+            cands.append(here.parents[up] / "local-assets" / "ui" / "nav-bar")
+    return cands
+
+
+def _load_png_surface(path: Path, expected_w: int, expected_h: int) -> cairo.ImageSurface | None:
+    if not path.is_file():
+        return None
+    try:
+        surf = cairo.ImageSurface.create_from_png(str(path))
+        if surf.get_width() == expected_w and surf.get_height() == expected_h:
+            return surf
+    except Exception:
+        return None
+    return None
+
+
+def _load_nav_sprites(extra_dir: Path | None = None) -> dict[str, dict[str, object]]:
+    global _SPRITE_CACHE
+    if _SPRITE_CACHE is not None and extra_dir is None:
+        return _SPRITE_CACHE
+
+    loaded: dict[str, dict[str, object]] = {}
+    for sdir in _candidate_sprite_dirs(extra_dir):
+        if not sdir.is_dir():
+            continue
+        for tier_key, spec in _TIER_SPEC.items():
+            if tier_key in loaded:
+                continue
+            sfx = str(spec["suffix"])
+            fw = int(spec["fw"])
+            fh = int(spec["fh"])
+            ow = int(spec["ow"])
+            oh = int(spec["oh"])
+
+            frame_surf = _load_png_surface(sdir / f"nav-frame-{sfx}.png", fw * 4, fh)
+            if frame_surf is None:
+                continue
+
+            orbs: dict[str, cairo.ImageSurface] = {}
+            ok = True
+            for st in _ORB_STATES:
+                orb_surf = _load_png_surface(sdir / f"nav-orbs-{st}-{sfx}.png", ow * 2, oh)
+                if orb_surf is None:
+                    ok = False
+                    break
+                orbs[st] = orb_surf
+            if ok:
+                loaded[tier_key] = {"frame": frame_surf, "orbs": orbs, "spec": spec}
+        if "1x" in loaded and "125x" in loaded:
+            break
+
+    if extra_dir is None:
+        _SPRITE_CACHE = loaded
+    return loaded
+
+
+def _blit_slice(
+    cr: cairo.Context,
+    surface: cairo.ImageSurface,
+    sx: int,
+    sy: int,
+    sw: int,
+    sh: int,
+    dx: float,
+    dy: float,
+    filt: int,
+) -> None:
+    cr.save()
+    cr.translate(dx, dy)
+    cr.rectangle(0.0, 0.0, float(sw), float(sh))
+    cr.clip()
+    cr.set_source_surface(surface, -float(sx), -float(sy))
+    cr.get_source().set_filter(filt)
+    cr.paint()
+    cr.restore()
+
+
+class Win7NavBar(Gtk.Overlay):
+    """
+    Fused Windows 7 Back / Forward / Recent-Pages navigation cluster (70x29).
+
+    Exposes `.btn_back`, `.btn_forward`, and `.btn_history` as standard Gtk.Button
+    instances so callers can set sensitivity, tooltips, and anchor Gtk.Popovers directly.
+    """
+
+    def __init__(
+        self,
+        on_back: Callable[[], None],
+        on_forward: Callable[[], None],
+        on_history: Callable[[Gtk.Button], None] | None = None,
+        asset_dir: Path | None = None,
+        show_history: bool = True,
+    ) -> None:
+        super().__init__()
+        self._show_history = bool(show_history and on_history is not None)
+        self._nav_width = NAV_WIDTH if self._show_history else NAV_WIDTH_COMPACT
+
+        self.add_css_class("aero7-nav-cluster")
+        self.set_size_request(self._nav_width, NAV_HEIGHT)
+        self.set_halign(Gtk.Align.START)
+        self.set_valign(Gtk.Align.CENTER)
+        self.set_hexpand(False)
+        self.set_vexpand(False)
+
+        self._sprites = _load_nav_sprites(asset_dir)
+        self._history_open = False
+
+        # Base unified Cairo canvas
+        self._canvas = Gtk.DrawingArea()
+        self._canvas.set_content_width(self._nav_width)
+        self._canvas.set_content_height(NAV_HEIGHT)
+        self._canvas.set_draw_func(self._on_draw)
+        self._canvas.connect("notify::scale-factor", lambda *_a: self._canvas.queue_draw())
+        self.set_child(self._canvas)
+
+        # Transparent real Gtk.Button hit targets (29 + 27 + 14 = 70px, or 29 + 29 = 58px compact)
+        hit_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        hit_box.set_size_request(self._nav_width, NAV_HEIGHT)
+        hit_box.set_halign(Gtk.Align.START)
+        hit_box.set_valign(Gtk.Align.CENTER)
+
+        self.btn_back = self._make_hit_button(29, lambda _b: on_back())
+        self.btn_forward = self._make_hit_button(27 if self._show_history else 29, lambda _b: on_forward())
+        self.btn_history = self._make_hit_button(14, on_history or (lambda _b: None))
+
+        hit_box.append(self.btn_back)
+        hit_box.append(self.btn_forward)
+        if self._show_history:
+            hit_box.append(self.btn_history)
+        else:
+            self.btn_history.set_visible(False)
+        self.add_overlay(hit_box)
+
+    def _make_hit_button(self, width: int, callback: Callable[[Gtk.Button], None]) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-nav-hit")
+        btn.set_size_request(width, NAV_HEIGHT)
+        btn.set_focus_on_click(False)
+        btn.connect("clicked", callback)
+        btn.connect("state-flags-changed", lambda *_a: self._canvas.queue_draw())
+        btn.connect("notify::sensitive", lambda *_a: self._canvas.queue_draw())
+        return btn
+
+    def set_history_open(self, opened: bool) -> None:
+        if self._history_open != opened:
+            self._history_open = opened
+            self._canvas.queue_draw()
+
+    @staticmethod
+    def _button_state(btn: Gtk.Button, force_pressed: bool = False) -> str:
+        flags = btn.get_state_flags()
+        if not btn.get_sensitive() or bool(flags & Gtk.StateFlags.INSENSITIVE):
+            return "disabled"
+        if force_pressed or bool(flags & Gtk.StateFlags.ACTIVE):
+            return "pressed"
+        if bool(flags & Gtk.StateFlags.PRELIGHT):
+            return "hover"
+        return "normal"
+
+    def _on_draw(self, area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if w <= 0 or h <= 0:
+            return
+        back_st = self._button_state(self.btn_back)
+        fwd_st = self._button_state(self.btn_forward)
+        hist_st = self._button_state(self.btn_history, force_pressed=self._history_open)
+
+        if self._sprites:
+            self._draw_native_sprites(area, cr, w, h, back_st, fwd_st, hist_st)
+        else:
+            self._draw_procedural_fallback(cr, back_st, fwd_st, hist_st)
+
+    def _draw_native_sprites(
+        self,
+        area: Gtk.DrawingArea,
+        cr: cairo.Context,
+        w: int,
+        h: int,
+        back_st: str,
+        fwd_st: str,
+        hist_st: str,
+    ) -> None:
+        scale_factor = area.get_scale_factor()
+        if scale_factor <= 1 and "1x" in self._sprites:
+            pack = self._sprites["1x"]
+            exact_1x = True
+        elif "125x" in self._sprites:
+            pack = self._sprites["125x"]
+            exact_1x = False
+        else:
+            pack = self._sprites["1x"]
+            exact_1x = (scale_factor <= 1)
+
+        spec = pack["spec"]  # type: ignore[assignment]
+        frame_surf: cairo.ImageSurface = pack["frame"]  # type: ignore[assignment]
+        orbs: dict[str, cairo.ImageSurface] = pack["orbs"]  # type: ignore[assignment]
+
+        fw = int(spec["fw"])
+        fw_draw = fw if self._show_history else int(spec["fw_compact"])
+        fh = int(spec["fh"])
+        ow = int(spec["ow"])
+        oh = int(spec["oh"])
+        bx = int(spec["bx"])
+        fx = int(spec["fx"])
+        oy = int(spec["oy"])
+
+        frame_idx = (
+            {"disabled": 0, "normal": 1, "hover": 2, "pressed": 3}[hist_st]
+            if self._show_history
+            else 0
+        )
+        filt = cairo.FILTER_NEAREST if (exact_1x and w == fw_draw and h == fh) else cairo.FILTER_BEST
+
+        cr.save()
+        if w != fw_draw or h != fh:
+            cr.scale(float(w) / float(fw_draw), float(h) / float(fh))
+
+        # Layer 1: Fused peanut-shaped recessed glass capsule (with or without history chevron)
+        _blit_slice(cr, frame_surf, frame_idx * fw, 0, fw_draw, fh, 0.0, 0.0, filt)
+        # Layer 2: Back orb (left half of 2-orb sprite strip)
+        _blit_slice(cr, orbs[back_st], 0, 0, ow, oh, float(bx), float(oy), filt)
+        # Layer 3: Forward orb (right half of 2-orb sprite strip)
+        _blit_slice(cr, orbs[fwd_st], ow, 0, ow, oh, float(fx), float(oy), filt)
+        cr.restore()
+
+    # ------------------------------------------------------------------
+    # Pure-Open Procedural Fallback (used only when local-assets absent)
+    # ------------------------------------------------------------------
+
+    def _draw_procedural_fallback(
+        self,
+        cr: cairo.Context,
+        back_st: str,
+        fwd_st: str,
+        hist_st: str,
+    ) -> None:
+        # Subtle frosted peanut recess behind both orbs
+        cr.save()
+        cr.arc(14.5, 14.5, 13.5, math.pi * 0.5, math.pi * 1.5)
+        cr.curve_to(24.0, 1.8, 34.0, 1.8, 43.5, 1.0)
+        cr.arc(43.5, 14.5, 13.5, -math.pi * 0.5, math.pi * 0.5)
+        cr.curve_to(34.0, 27.2, 24.0, 27.2, 14.5, 28.0)
+        cr.close_path()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
+        cr.fill_preserve()
+        cr.set_source_rgba(0.16, 0.30, 0.46, 0.34)
+        cr.set_line_width(1.0)
+        cr.stroke()
+        cr.restore()
+
+        # History dropdown plate (hover/pressed) + small chevron (only when enabled)
+        if self._show_history:
+            if hist_st in ("hover", "pressed"):
+                cr.save()
+                cr.rectangle(54.0, 5.0, 14.5, 19.0)
+                if hist_st == "hover":
+                    cr.set_source_rgba(0.92, 0.97, 1.0, 0.72)
+                else:
+                    cr.set_source_rgba(0.72, 0.84, 0.96, 0.78)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.24, 0.46, 0.68, 0.68)
+                cr.set_line_width(1.0)
+                cr.stroke()
+                cr.restore()
+
+            cr.save()
+            cr.move_to(59.0, 12.5)
+            cr.line_to(66.0, 12.5)
+            cr.line_to(62.5, 17.0)
+            cr.close_path()
+            if hist_st == "disabled":
+                cr.set_source_rgba(0.92, 0.96, 1.0, 0.42)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.32, 0.44, 0.56, 0.48)
+            else:
+                cr.set_source_rgba(0.10, 0.48, 0.84, 0.95)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.04, 0.20, 0.42, 0.90)
+            cr.set_line_width(0.9)
+            cr.stroke()
+            cr.restore()
+
+        self._draw_fallback_orb(cr, 14.5, 14.5, 12.2, "left", back_st)
+        self._draw_fallback_orb(cr, 43.5, 14.5, 12.2, "right", fwd_st)
+
+    @staticmethod
+    def _draw_fallback_orb(
+        cr: cairo.Context,
+        cx: float,
+        cy: float,
+        r: float,
+        direction: str,
+        state: str,
+    ) -> None:
+        cr.save()
+        cr.arc(cx, cy, r, 0.0, math.tau)
+        if state == "disabled":
+            # Frosted clear glass disc matching Windows 7 disabled orb
+            grad = cairo.LinearGradient(cx, cy - r, cx, cy + r)
+            grad.add_color_stop_rgba(0.0, 0.96, 0.99, 1.0, 0.44)
+            grad.add_color_stop_rgba(0.5, 0.86, 0.93, 0.99, 0.22)
+            grad.add_color_stop_rgba(1.0, 0.92, 0.97, 1.0, 0.34)
+            cr.set_source(grad)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.24, 0.34, 0.46, 0.52)
+            cr.set_line_width(1.0)
+            cr.stroke()
+        else:
+            # Deep cobalt/sapphire base + radial cyan bottom glow + curved top glass dome
+            base = cairo.LinearGradient(cx, cy - r, cx, cy + r)
+            if state == "hover":
+                base.add_color_stop_rgb(0.0, 0.42, 0.72, 0.98)
+                base.add_color_stop_rgb(0.48, 0.08, 0.38, 0.80)
+                base.add_color_stop_rgb(1.0, 0.14, 0.68, 0.96)
+            elif state == "pressed":
+                base.add_color_stop_rgb(0.0, 0.30, 0.46, 0.68)
+                base.add_color_stop_rgb(0.50, 0.03, 0.16, 0.42)
+                base.add_color_stop_rgb(1.0, 0.08, 0.44, 0.72)
+            else:
+                base.add_color_stop_rgb(0.0, 0.36, 0.60, 0.90)
+                base.add_color_stop_rgb(0.48, 0.04, 0.24, 0.64)
+                base.add_color_stop_rgb(1.0, 0.10, 0.58, 0.90)
+            cr.set_source(base)
+            cr.fill_preserve()
+            cr.clip()
+
+            # Bottom cyan subsurface glow
+            glow = cairo.RadialGradient(cx, cy + r * 0.78, 0.5, cx, cy + r * 0.70, r * 0.95)
+            glow.add_color_stop_rgba(0.0, 0.44, 0.94, 1.0, 0.85 if state == "hover" else 0.65)
+            glow.add_color_stop_rgba(1.0, 0.10, 0.55, 0.95, 0.0)
+            cr.set_source(glow)
+            cr.paint()
+
+            # Curved top glass specular highlight
+            cr.save()
+            cr.translate(cx, cy - r * 0.42)
+            cr.scale(1.0, 0.64)
+            cr.arc(0.0, 0.0, r * 0.92, 0.0, math.tau)
+            dome = cairo.LinearGradient(0.0, -r * 0.9, 0.0, r * 0.8)
+            dome.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.82)
+            dome.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.10)
+            cr.set_source(dome)
+            cr.fill()
+            cr.restore()
+
+            cr.reset_clip()
+            cr.arc(cx, cy, r - 0.5, 0.0, math.tau)
+            cr.set_source_rgba(0.04, 0.18, 0.42, 0.86)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+        # Rounded crisp arrow glyph
+        sign = -1.0 if direction == "left" else 1.0
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_width(2.7)
+        if state == "disabled":
+            cr.set_source_rgba(0.86, 0.91, 0.96, 0.62)
+        else:
+            # Subtle dark shadow
+            cr.save()
+            cr.translate(0.0, 0.8)
+            cr.move_to(cx - sign * 4.5, cy)
+            cr.line_to(cx + sign * 4.8, cy)
+            cr.move_to(cx + sign * 0.4, cy - 4.4)
+            cr.line_to(cx + sign * 4.8, cy)
+            cr.line_to(cx + sign * 0.4, cy + 4.4)
+            cr.set_source_rgba(0.02, 0.12, 0.30, 0.62)
+            cr.stroke()
+            cr.restore()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.97)
+
+        cr.move_to(cx - sign * 4.5, cy)
+        cr.line_to(cx + sign * 4.8, cy)
+        cr.move_to(cx + sign * 0.4, cy - 4.4)
+        cr.line_to(cx + sign * 4.8, cy)
+        cr.line_to(cx + sign * 0.4, cy + 4.4)
+        cr.stroke()
+        cr.restore()

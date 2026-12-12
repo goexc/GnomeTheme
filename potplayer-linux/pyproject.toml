@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "potplayer-linux"
+version = "1.0.0"
+description = "Faithful standalone PotPlayer replica for Linux (PySide6 + libmpv OpenGL + GStreamer fallback + frameless minimalist UI)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "GPL-3.0-or-later"}
+dependencies = [
+    "PySide6-Essentials>=6.5.0",
+]
+
+[project.scripts]
+potplayer-linux = "potplayer.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

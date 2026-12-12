@@ -1,0 +1,2034 @@
+// Aero7 Glass - Native Draggable Windows 7 Ultimate Desktop Icons Engine
+// Features:
+// 1. Free 60fps single & multi-icon drag-and-drop with floating translucent ghost + snap preview
+// 2. Invisible Windows 7 grid alignment ("Align icons to grid") + free-form pixel placement + Auto Arrange
+// 3. Persistent coordinate storage (~/.config/aero7-glass/desktop-positions.json)
+// 4. Translucent Windows 7 blue marquee rubberband selection + Ctrl multi-select + keyboard shortcuts
+// 5. Virtual Win7 system icons (Computer, User Files, live Recycle Bin, Control Panel) + real ~/Desktop files
+// 6. Drag-drop files onto Recycle Bin or Desktop folders, plus authentic Win7 right-click context menu & submenus
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import { getThemeLang, t } from './i18n.js';
+
+const ICON_METRICS = {
+    small: {
+        iconSize: 32,
+        tileW: 78,
+        tileH: 80,
+        cellW: 84,
+        cellH: 86,
+        labelClass: 'aero7-desktop-label-small',
+    },
+    medium: {
+        iconSize: 48,
+        tileW: 86,
+        tileH: 96,
+        cellW: 94,
+        cellH: 102,
+        labelClass: '',
+    },
+    large: {
+        iconSize: 64,
+        tileW: 106,
+        tileH: 116,
+        cellW: 114,
+        cellH: 124,
+        labelClass: 'aero7-desktop-label-large',
+    },
+};
+
+const PAD_X = 12;
+const PAD_Y = 12;
+const DRAG_THRESHOLD_PX = 6;
+const DOUBLE_CLICK_MS = 450;
+
+export class AeroDesktopIcons {
+    constructor(settings) {
+        this._settings = settings;
+        this._destroyed = false;
+
+        this._layer = null;
+        this._tilesLayer = null;
+        this._marqueeActor = null;
+        this._snapPreviewActor = null;
+        this._dragGhostLayer = null;
+
+        this._workArea = { x: 0, y: 0, width: 1920, height: 1040 };
+        this._grid = { cols: 16, rows: 10, metrics: ICON_METRICS.medium };
+
+        this._items = [];           // Ordered array of descriptor objects
+        this._itemMap = new Map();  // id -> item
+        this._tileMap = new Map();  // id -> { actor, icon, label, item }
+        this._positions = {};       // id -> { col, row, x, y }
+        this._selectedIds = new Set();
+
+        this._desktopDirPath = this._resolveDesktopDir();
+        this._stateFilePath = GLib.build_filenamev([
+            GLib.get_user_config_dir(),
+            'aero7-glass',
+            'desktop-positions.json',
+        ]);
+        this._trashCount = 0;
+
+        this._desktopMonitor = null;
+        this._trashMonitor = null;
+        this._refreshTimerId = 0;
+        this._signals = [];
+
+        // Pointer interaction state
+        this._stageCaptureId = 0;
+        this._dragState = null;
+        this._marqueeState = null;
+        this._dropTargetId = null;
+        this._lastClickId = null;
+        this._lastClickTime = 0;
+        this._lastClickX = 0;
+        this._lastClickY = 0;
+        this._lastLang = null;
+
+        // Context menu & rename dialog state
+        this._ctxLayer = null;
+        this._ctxSubMenu = null;
+        this._ctxKeyId = 0;
+        this._renameLayer = null;
+        this._renameGrab = null;
+    }
+
+    _t(key, vars = null) {
+        return t(getThemeLang(this._settings), key, vars);
+    }
+
+    _resolveDesktopDir() {
+        try {
+            const special = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP);
+            if (special && special !== GLib.get_home_dir())
+                return special;
+        } catch (_e) {
+            // Fallback below
+        }
+        const home = GLib.get_home_dir();
+        for (const candidate of ['Desktop', '桌面']) {
+            const full = GLib.build_filenamev([home, candidate]);
+            if (GLib.file_test(full, GLib.FileTest.IS_DIR))
+                return full;
+        }
+        return GLib.build_filenamev([home, 'Desktop']);
+    }
+
+    enable() {
+        this._destroyed = false;
+        this._lastLang = getThemeLang(this._settings);
+        this._loadPositions();
+        this._buildLayer();
+        this._connectShellSignals();
+        this._startFileMonitors();
+        this._recomputeWorkArea();
+        this.refresh();
+    }
+
+    updateSettings() {
+        if (this._destroyed || !this._layer)
+            return;
+
+        this._recomputeWorkArea();
+        const curLang = getThemeLang(this._settings);
+        const langChanged = curLang !== this._lastLang;
+        this._lastLang = curLang;
+
+        const enabled = this._settings.get_boolean('enable-desktop-icons');
+        if (!enabled) {
+            this._cancelActivePointerOp();
+            this._clearSelection();
+            this._tilesLayer?.hide();
+            if (!Main.overview?.visible)
+                this._layer.show();
+            return;
+        }
+
+        if (!Main.overview?.visible)
+            this._layer.show();
+        this._tilesLayer?.show();
+
+        // If auto-arrange was toggled on or size/visibility/language changed, rebuild cleanly
+        this.refresh(langChanged);
+    }
+
+    _buildLayer() {
+        this._layer = new St.Widget({
+            style_class: 'aero7-desktop-layer',
+            reactive: true,
+            can_focus: true,
+            clip_to_allocation: true,
+        });
+
+        this._snapPreviewActor = new St.Widget({
+            style_class: 'aero7-desktop-snap-preview',
+            reactive: false,
+            visible: false,
+        });
+        this._layer.add_child(this._snapPreviewActor);
+
+        this._tilesLayer = new St.Widget({
+            reactive: false,
+            x: 0,
+            y: 0,
+        });
+        this._layer.add_child(this._tilesLayer);
+
+        this._marqueeActor = new St.Widget({
+            style_class: 'aero7-desktop-marquee',
+            reactive: false,
+            visible: false,
+        });
+        this._layer.add_child(this._marqueeActor);
+
+        this._layer.connect('button-press-event', (_actor, event) => this._onDesktopPress(event));
+        this._layer.connect('key-press-event', (_actor, event) => this._onDesktopKeyPress(event));
+
+        const bg = Main.layoutManager._backgroundGroup;
+        if (bg && bg.get_parent() === global.window_group)
+            global.window_group.insert_child_above(this._layer, bg);
+        else
+            global.window_group.insert_child_at_index(this._layer, 0);
+
+        if (Main.overview?.visible)
+            this._layer.hide();
+        if (!this._settings.get_boolean('enable-desktop-icons'))
+            this._tilesLayer.hide();
+    }
+
+    _connectShellSignals() {
+        const sub = (obj, sig, fn) => {
+            if (!obj) return;
+            const id = obj.connect(sig, fn);
+            this._signals.push([obj, id]);
+        };
+
+        sub(Main.layoutManager, 'monitors-changed', () => {
+            this._recomputeWorkArea();
+            this._layoutAllTiles(false);
+        });
+        sub(global.display, 'restacked', () => this._ensureZOrder());
+        sub(global.window_manager, 'map', () => this._ensureZOrder());
+        sub(Main.overview, 'showing', () => {
+            this._closeContextMenu();
+            this._cancelActivePointerOp();
+            this._layer?.hide();
+        });
+        sub(Main.overview, 'hidden', () => {
+            if (!this._destroyed) {
+                this._layer?.show();
+                if (this._settings.get_boolean('enable-desktop-icons'))
+                    this._tilesLayer?.show();
+                else
+                    this._tilesLayer?.hide();
+                this._ensureZOrder();
+            }
+        });
+        sub(global.display, 'notify::focus-window', () => {
+            // Release desktop key focus cleanly when a normal application window takes focus
+            if (global.display.focus_window && this._layer && global.stage.get_key_focus() === this._layer)
+                global.stage.set_key_focus(null);
+        });
+    }
+
+    _ensureZOrder() {
+        if (this._destroyed || !this._layer)
+            return;
+        try {
+            const bg = Main.layoutManager._backgroundGroup;
+            if (bg && this._layer.get_parent() === global.window_group && bg.get_parent() === global.window_group)
+                global.window_group.set_child_above_sibling(this._layer, bg);
+        } catch (_e) {
+            // Ignore during shutdown
+        }
+    }
+
+    _startFileMonitors() {
+        try {
+            const deskFile = Gio.File.new_for_path(this._desktopDirPath);
+            if (!deskFile.query_exists(null))
+                GLib.mkdir_with_parents(this._desktopDirPath, 0o755);
+            this._desktopMonitor = deskFile.monitor_directory(Gio.FileMonitorFlags.NONE, null);
+            this._desktopMonitor.connect('changed', () => this._scheduleRefresh());
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Desktop directory monitor unavailable');
+        }
+
+        try {
+            const trashFile = Gio.File.new_for_uri('trash:///');
+            this._trashMonitor = trashFile.monitor_directory(Gio.FileMonitorFlags.NONE, null);
+            this._trashMonitor.connect('changed', () => this._scheduleRefresh());
+        } catch (_e) {
+            // GVFS trash monitor optional
+        }
+    }
+
+    _scheduleRefresh() {
+        if (this._destroyed)
+            return;
+        if (this._refreshTimerId) {
+            GLib.Source.remove(this._refreshTimerId);
+            this._refreshTimerId = 0;
+        }
+        this._refreshTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
+            this._refreshTimerId = 0;
+            if (!this._destroyed)
+                this.refresh();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _getMetrics() {
+        const key = this._settings.get_string('desktop-icon-size') || 'medium';
+        return ICON_METRICS[key] || ICON_METRICS.medium;
+    }
+
+    _recomputeWorkArea() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor || !this._layer)
+            return;
+        const barH = this._settings.get_int('taskbar-height');
+        this._workArea = {
+            x: monitor.x,
+            y: monitor.y,
+            width: monitor.width,
+            height: Math.max(200, monitor.height - barH),
+        };
+        const metrics = this._getMetrics();
+        const cols = Math.max(1, Math.floor((this._workArea.width - PAD_X * 2 + (metrics.cellW - metrics.tileW)) / metrics.cellW));
+        const rows = Math.max(1, Math.floor((this._workArea.height - PAD_Y * 2 + (metrics.cellH - metrics.tileH)) / metrics.cellH));
+        this._grid = { cols, rows, metrics };
+
+        this._layer.set_position(this._workArea.x, this._workArea.y);
+        this._layer.set_size(this._workArea.width, this._workArea.height);
+        this._tilesLayer.set_size(this._workArea.width, this._workArea.height);
+    }
+
+    // === Data Loading & Persistence ===
+
+    _loadPositions() {
+        this._positions = {};
+        try {
+            if (!GLib.file_test(this._stateFilePath, GLib.FileTest.EXISTS))
+                return;
+            const [ok, bytes] = GLib.file_get_contents(this._stateFilePath);
+            if (!ok || !bytes)
+                return;
+            const text = new TextDecoder('utf-8').decode(bytes);
+            const parsed = JSON.parse(text);
+            if (parsed && typeof parsed.positions === 'object' && parsed.positions !== null)
+                this._positions = parsed.positions;
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Could not load desktop icon positions');
+            this._positions = {};
+        }
+    }
+
+    _savePositions() {
+        try {
+            const dir = GLib.path_get_dirname(this._stateFilePath);
+            GLib.mkdir_with_parents(dir, 0o755);
+            const payload = JSON.stringify({
+                version: 1,
+                positions: this._positions,
+            }, null, 2);
+            GLib.file_set_contents(this._stateFilePath, payload);
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Could not save desktop icon positions');
+        }
+    }
+
+    _countTrashItems() {
+        let count = 0;
+        try {
+            const trash = Gio.File.new_for_uri('trash:///');
+            const enumerator = trash.enumerate_children(
+                'standard::name',
+                Gio.FileQueryInfoFlags.NONE,
+                null
+            );
+            while (enumerator.next_file(null) !== null) {
+                count++;
+                if (count > 0)
+                    break;
+            }
+            enumerator.close(null);
+        } catch (_e) {
+            count = 0;
+        }
+        return count;
+    }
+
+    _scanItems() {
+        this._trashCount = this._countTrashItems();
+        const items = [];
+
+        // 1. Virtual Windows 7 system desktop icons
+        if (this._settings.get_boolean('desktop-show-computer')) {
+            items.push({
+                id: 'sys:computer',
+                kind: 'virtual',
+                name: this._t('desktop.computer'),
+                iconName: 'computer',
+                gicon: null,
+                isDir: false,
+                isShortcut: false,
+                size: 0,
+                mtime: 0,
+                typeRank: 0,
+                sortKey: '00_computer',
+            });
+        }
+        if (this._settings.get_boolean('desktop-show-home')) {
+            items.push({
+                id: 'sys:home',
+                kind: 'virtual',
+                name: this._t('desktop.home'),
+                iconName: 'user-home',
+                gicon: null,
+                isDir: false,
+                isShortcut: false,
+                size: 0,
+                mtime: 0,
+                typeRank: 0,
+                sortKey: '01_home',
+            });
+        }
+        if (this._settings.get_boolean('desktop-show-trash')) {
+            items.push({
+                id: 'sys:trash',
+                kind: 'virtual',
+                name: this._t('desktop.trash'),
+                iconName: this._trashCount > 0 ? 'user-trash-full' : 'user-trash',
+                gicon: null,
+                isDir: false,
+                isShortcut: false,
+                size: 0,
+                mtime: 0,
+                typeRank: 0,
+                sortKey: '02_trash',
+            });
+        }
+        if (this._settings.get_boolean('desktop-show-control-panel')) {
+            items.push({
+                id: 'sys:controlpanel',
+                kind: 'virtual',
+                name: this._t('desktop.controlPanel'),
+                iconName: 'preferences-system',
+                gicon: null,
+                isDir: false,
+                isShortcut: false,
+                size: 0,
+                mtime: 0,
+                typeRank: 0,
+                sortKey: '03_controlpanel',
+            });
+        }
+
+        // 2. Real files, folders, and .desktop launchers in ~/Desktop (or ~/桌面)
+        try {
+            const deskDir = Gio.File.new_for_path(this._desktopDirPath);
+            if (deskDir.query_exists(null)) {
+                const enumerator = deskDir.enumerate_children(
+                    'standard::name,standard::display-name,standard::type,standard::icon,standard::size,standard::is-hidden,standard::content-type,time::modified',
+                    Gio.FileQueryInfoFlags.NONE,
+                    null
+                );
+                let info;
+                while ((info = enumerator.next_file(null)) !== null) {
+                    const rawName = info.get_name();
+                    if (!rawName || rawName.startsWith('.') || info.get_is_hidden() || rawName.endsWith('~'))
+                        continue;
+
+                    const fullPath = GLib.build_filenamev([this._desktopDirPath, rawName]);
+                    const ftype = info.get_file_type();
+                    const isDir = ftype === Gio.FileType.DIRECTORY;
+                    const isDesktopFile = !isDir && rawName.endsWith('.desktop');
+
+                    let displayName = info.get_display_name() || rawName;
+                    let gicon = info.get_icon();
+                    let iconName = isDir ? 'folder' : 'text-x-generic';
+                    let desktopAppInfo = null;
+
+                    if (isDesktopFile) {
+                        try {
+                            desktopAppInfo = Gio.DesktopAppInfo.new_from_filename(fullPath);
+                            if (desktopAppInfo) {
+                                displayName = desktopAppInfo.get_name() || displayName.replace(/\.desktop$/i, '');
+                                gicon = desktopAppInfo.get_icon() || gicon;
+                            }
+                        } catch (_e) {
+                            displayName = displayName.replace(/\.desktop$/i, '');
+                        }
+                    }
+
+                    const ext = isDir ? '' : (rawName.includes('.') ? rawName.split('.').pop().toLowerCase() : '');
+                    items.push({
+                        id: `file:${rawName}`,
+                        kind: 'file',
+                        rawName,
+                        path: fullPath,
+                        name: displayName,
+                        iconName,
+                        gicon,
+                        desktopAppInfo,
+                        isDir,
+                        isShortcut: isDesktopFile || ftype === Gio.FileType.SYMBOLIC_LINK,
+                        size: info.get_size() || 0,
+                        mtime: info.get_attribute_uint64('time::modified') || 0,
+                        contentType: info.get_content_type() || ext,
+                        typeRank: isDir ? 1 : (isDesktopFile ? 2 : 3),
+                        sortKey: displayName.toLowerCase(),
+                    });
+                }
+                enumerator.close(null);
+            }
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Failed scanning Desktop directory');
+        }
+
+        return items;
+    }
+
+    refresh(_forceRebuild = false) {
+        if (this._destroyed || !this._tilesLayer)
+            return;
+
+        this._recomputeWorkArea();
+        this._items = this._scanItems();
+        this._itemMap.clear();
+        for (const item of this._items)
+            this._itemMap.set(item.id, item);
+
+        // Prune stale selections
+        for (const id of [...this._selectedIds]) {
+            if (!this._itemMap.has(id))
+                this._selectedIds.delete(id);
+        }
+
+        // Rebuild tile actors cleanly
+        this._tilesLayer.destroy_all_children();
+        this._tileMap.clear();
+
+        for (const item of this._items) {
+            const tileObj = this._createTile(item);
+            this._tilesLayer.add_child(tileObj.actor);
+            this._tileMap.set(item.id, tileObj);
+        }
+
+        this._ensurePositionsAssigned();
+        this._layoutAllTiles(false);
+        this._ensureZOrder();
+    }
+
+    _createTile(item) {
+        const metrics = this._grid.metrics;
+
+        const tile = new St.BoxLayout({
+            style_class: 'aero7-desktop-tile',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+            track_hover: true,
+            width: metrics.tileW,
+            height: metrics.tileH,
+            clip_to_allocation: true,
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+        if (this._selectedIds.has(item.id))
+            tile.add_style_class_name('selected');
+
+        const iconWrap = new St.Widget({
+            style_class: 'aero7-desktop-icon-wrap',
+            layout_manager: new Clutter.BinLayout(),
+            width: metrics.iconSize,
+            height: metrics.iconSize,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const iconProps = {
+            icon_size: metrics.iconSize,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        };
+        if (item.gicon)
+            iconProps.gicon = item.gicon;
+        else
+            iconProps.icon_name = item.iconName || 'text-x-generic';
+
+        const icon = new St.Icon(iconProps);
+        iconWrap.add_child(icon);
+
+        if (item.isShortcut) {
+            const badge = new St.Label({
+                style_class: 'aero7-desktop-shortcut-badge',
+                text: '↗',
+                x_align: Clutter.ActorAlign.START,
+                y_align: Clutter.ActorAlign.END,
+            });
+            iconWrap.add_child(badge);
+        }
+
+        tile.add_child(iconWrap);
+
+        const labelClasses = metrics.labelClass
+            ? `aero7-desktop-label ${metrics.labelClass}`
+            : 'aero7-desktop-label';
+        const label = new St.Label({
+            style_class: labelClasses,
+            text: item.name,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+        label.clutter_text.line_wrap = true;
+        label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        label.clutter_text.line_alignment = Pango.Alignment.CENTER;
+        tile.add_child(label);
+
+        tile.connect('button-press-event', (_actor, event) => this._onTilePress(item, event));
+
+        return { actor: tile, icon, label, item };
+    }
+
+    // === Grid Math & Slot Assignment ===
+
+    _cellToPixels(col, row) {
+        const { metrics } = this._grid;
+        const c = Math.max(0, Math.min(col, this._grid.cols - 1));
+        const r = Math.max(0, Math.min(row, this._grid.rows - 1));
+        return {
+            x: PAD_X + c * metrics.cellW,
+            y: PAD_Y + r * metrics.cellH,
+        };
+    }
+
+    _pixelsToCell(x, y) {
+        const { metrics, cols, rows } = this._grid;
+        const col = Math.max(0, Math.min(cols - 1, Math.round((x - PAD_X) / metrics.cellW)));
+        const row = Math.max(0, Math.min(rows - 1, Math.round((y - PAD_Y) / metrics.cellH)));
+        return { col, row };
+    }
+
+    _clampPixels(x, y) {
+        const { metrics } = this._grid;
+        const maxX = Math.max(PAD_X, this._workArea.width - metrics.tileW - 4);
+        const maxY = Math.max(PAD_Y, this._workArea.height - metrics.tileH - 4);
+        return {
+            x: Math.round(Math.max(4, Math.min(maxX, x))),
+            y: Math.round(Math.max(4, Math.min(maxY, y))),
+        };
+    }
+
+    _cellKey(col, row) {
+        return `${col},${row}`;
+    }
+
+    _findNearestFreeCell(prefCol, prefRow, occupied) {
+        const { cols, rows } = this._grid;
+        const c0 = Math.max(0, Math.min(cols - 1, prefCol));
+        const r0 = Math.max(0, Math.min(rows - 1, prefRow));
+        if (!occupied.has(this._cellKey(c0, r0)))
+            return { col: c0, row: r0 };
+
+        let best = null;
+        let bestDist = Infinity;
+        for (let c = 0; c < cols; c++) {
+            for (let r = 0; r < rows; r++) {
+                if (occupied.has(this._cellKey(c, r)))
+                    continue;
+                const dist = (c - c0) * (c - c0) + (r - r0) * (r - r0);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    best = { col: c, row: r };
+                }
+            }
+        }
+        return best || { col: c0, row: r0 };
+    }
+
+    _findFirstFreeColumnCell(occupied) {
+        const { cols, rows } = this._grid;
+        for (let c = 0; c < cols; c++) {
+            for (let r = 0; r < rows; r++) {
+                if (!occupied.has(this._cellKey(c, r)))
+                    return { col: c, row: r };
+            }
+        }
+        return { col: 0, row: 0 };
+    }
+
+    _ensurePositionsAssigned() {
+        const autoArrange = this._settings.get_boolean('desktop-auto-arrange');
+        const alignGrid = this._settings.get_boolean('desktop-align-to-grid');
+        let changed = false;
+
+        if (autoArrange) {
+            const { cols, rows } = this._grid;
+            let idx = 0;
+            for (const item of this._items) {
+                const col = Math.min(cols - 1, Math.floor(idx / rows));
+                const row = idx % rows;
+                const px = this._cellToPixels(col, row);
+                this._positions[item.id] = { col, row, x: px.x, y: px.y };
+                idx++;
+            }
+            this._savePositions();
+            return;
+        }
+
+        const occupied = new Set();
+        const unassigned = [];
+
+        // First validate existing saved coordinates
+        for (const item of this._items) {
+            const saved = this._positions[item.id];
+            if (saved && Number.isFinite(saved.col) && Number.isFinite(saved.row)) {
+                const c = Math.max(0, Math.min(this._grid.cols - 1, Math.round(saved.col)));
+                const r = Math.max(0, Math.min(this._grid.rows - 1, Math.round(saved.row)));
+                if (alignGrid) {
+                    const free = this._findNearestFreeCell(c, r, occupied);
+                    occupied.add(this._cellKey(free.col, free.row));
+                    const px = this._cellToPixels(free.col, free.row);
+                    if (free.col !== saved.col || free.row !== saved.row || px.x !== saved.x || px.y !== saved.y) {
+                        this._positions[item.id] = { col: free.col, row: free.row, x: px.x, y: px.y };
+                        changed = true;
+                    }
+                } else {
+                    const clamped = this._clampPixels(saved.x ?? this._cellToPixels(c, r).x, saved.y ?? this._cellToPixels(c, r).y);
+                    const cell = this._pixelsToCell(clamped.x, clamped.y);
+                    occupied.add(this._cellKey(cell.col, cell.row));
+                    if (clamped.x !== saved.x || clamped.y !== saved.y) {
+                        this._positions[item.id] = { col: cell.col, row: cell.row, x: clamped.x, y: clamped.y };
+                        changed = true;
+                    }
+                }
+            } else {
+                unassigned.push(item);
+            }
+        }
+
+        // Assign Win7 column-first slots to newly discovered icons
+        for (const item of unassigned) {
+            const slot = this._findFirstFreeColumnCell(occupied);
+            occupied.add(this._cellKey(slot.col, slot.row));
+            const px = this._cellToPixels(slot.col, slot.row);
+            this._positions[item.id] = { col: slot.col, row: slot.row, x: px.x, y: px.y };
+            changed = true;
+        }
+
+        if (changed)
+            this._savePositions();
+    }
+
+    _layoutAllTiles(animate = false) {
+        const alignGrid = this._settings.get_boolean('desktop-align-to-grid') || this._settings.get_boolean('desktop-auto-arrange');
+        for (const item of this._items) {
+            const tileObj = this._tileMap.get(item.id);
+            const pos = this._positions[item.id];
+            if (!tileObj || !pos)
+                continue;
+
+            let targetX = pos.x;
+            let targetY = pos.y;
+            if (alignGrid) {
+                const px = this._cellToPixels(pos.col, pos.row);
+                targetX = px.x;
+                targetY = px.y;
+                pos.x = targetX;
+                pos.y = targetY;
+            } else {
+                const clamped = this._clampPixels(targetX, targetY);
+                targetX = clamped.x;
+                targetY = clamped.y;
+            }
+
+            if (animate) {
+                tileObj.actor.remove_all_transitions();
+                tileObj.actor.ease({
+                    x: targetX,
+                    y: targetY,
+                    duration: 140,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            } else {
+                tileObj.actor.set_position(targetX, targetY);
+            }
+        }
+    }
+
+    // === Selection Helpers ===
+
+    _syncSelectionStyles() {
+        for (const [id, tileObj] of this._tileMap.entries()) {
+            if (this._selectedIds.has(id))
+                tileObj.actor.add_style_class_name('selected');
+            else
+                tileObj.actor.remove_style_class_name('selected');
+        }
+    }
+
+    _clearSelection() {
+        if (this._selectedIds.size === 0)
+            return;
+        this._selectedIds.clear();
+        this._syncSelectionStyles();
+    }
+
+    _focusDesktop() {
+        try {
+            if (typeof global.display.unset_input_focus === 'function') {
+                global.display.unset_input_focus(global.get_current_time());
+                this._layer?.grab_key_focus();
+            }
+        } catch (_e) {
+            // Never trap stage key focus if unset_input_focus is unsupported
+        }
+    }
+
+    // === Tile Pointer Press, Double-Click & Smooth 60fps Drag-and-Drop ===
+
+    _onTilePress(item, event) {
+        this._closeContextMenu();
+        const button = event.get_button();
+        const state = event.get_state();
+        const ctrl = Boolean(state & Clutter.ModifierType.CONTROL_MASK);
+        const [sx, sy] = event.get_coords();
+
+        if (button === 3) {
+            if (!this._selectedIds.has(item.id)) {
+                this._selectedIds.clear();
+                this._selectedIds.add(item.id);
+                this._syncSelectionStyles();
+            }
+            this._openIconContextMenu(item, sx, sy);
+            return Clutter.EVENT_STOP;
+        }
+
+        if (button !== 1)
+            return Clutter.EVENT_PROPAGATE;
+        if (!this._settings.get_boolean('enable-desktop-icons'))
+            return Clutter.EVENT_STOP;
+
+        // Double-click detection (Clutter 17 removed event.get_click_count(); use monotonic timer + distance)
+        const now = GLib.get_monotonic_time() / 1000;
+        const clickCount = typeof event.get_click_count === 'function' ? event.get_click_count() : 1;
+        const isDouble = !ctrl && (
+            clickCount >= 2 ||
+            (this._lastClickId === item.id &&
+                (now - this._lastClickTime) <= DOUBLE_CLICK_MS &&
+                Math.hypot(sx - this._lastClickX, sy - this._lastClickY) <= 12)
+        );
+        this._lastClickId = item.id;
+        this._lastClickTime = now;
+        this._lastClickX = sx;
+        this._lastClickY = sy;
+
+        if (isDouble) {
+            this._lastClickId = null;
+            this._lastClickTime = 0;
+            this._selectedIds.clear();
+            this._selectedIds.add(item.id);
+            this._syncSelectionStyles();
+            this._activateItem(item);
+            return Clutter.EVENT_STOP;
+        }
+
+        const wasSelected = this._selectedIds.has(item.id);
+        if (ctrl) {
+            if (wasSelected)
+                this._selectedIds.delete(item.id);
+            else
+                this._selectedIds.add(item.id);
+        } else if (!wasSelected) {
+            this._selectedIds.clear();
+            this._selectedIds.add(item.id);
+        }
+        this._syncSelectionStyles();
+        this._focusDesktop();
+
+        // Prepare drag state for all currently selected items (if item remains selected)
+        if (!this._selectedIds.has(item.id))
+            return Clutter.EVENT_STOP;
+
+        const dragIds = [...this._selectedIds];
+        const origins = new Map();
+        for (const id of dragIds) {
+            const tileObj = this._tileMap.get(id);
+            if (tileObj)
+                origins.set(id, { x: tileObj.actor.x, y: tileObj.actor.y });
+        }
+
+        this._cancelActivePointerOp();
+        this._dragState = {
+            primaryId: item.id,
+            wasSelectedBeforePress: wasSelected,
+            ctrl,
+            startStageX: sx,
+            startStageY: sy,
+            active: false,
+            dragIds,
+            origins,
+            ghosts: new Map(),
+        };
+        this._stageCaptureId = global.stage.connect('captured-event', (_stage, ev) => this._onStageCapturedEvent(ev));
+        return Clutter.EVENT_STOP;
+    }
+
+    _onDesktopPress(event) {
+        this._closeContextMenu();
+        const button = event.get_button();
+        const [sx, sy] = event.get_coords();
+
+        if (button === 3) {
+            this._clearSelection();
+            this._openDesktopContextMenu(sx, sy);
+            return Clutter.EVENT_STOP;
+        }
+
+        if (button !== 1)
+            return Clutter.EVENT_PROPAGATE;
+        if (!this._settings.get_boolean('enable-desktop-icons'))
+            return Clutter.EVENT_STOP;
+
+        const state = event.get_state();
+        const ctrl = Boolean(state & Clutter.ModifierType.CONTROL_MASK);
+        if (!ctrl)
+            this._clearSelection();
+        this._focusDesktop();
+
+        const lx = sx - this._workArea.x;
+        const ly = sy - this._workArea.y;
+
+        this._cancelActivePointerOp();
+        this._marqueeState = {
+            startX: lx,
+            startY: ly,
+            active: false,
+            baseSelection: ctrl ? new Set(this._selectedIds) : new Set(),
+        };
+        this._stageCaptureId = global.stage.connect('captured-event', (_stage, ev) => this._onStageCapturedEvent(ev));
+        return Clutter.EVENT_STOP;
+    }
+
+    _onStageCapturedEvent(event) {
+        if (this._destroyed) {
+            this._cancelActivePointerOp();
+            return Clutter.EVENT_PROPAGATE;
+        }
+
+        const evType = event.type();
+
+        if (evType === Clutter.EventType.KEY_PRESS) {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) {
+                this._cancelActivePointerOp();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        }
+
+        if (this._dragState) {
+            if (evType === Clutter.EventType.MOTION) {
+                const [sx, sy] = event.get_coords();
+                this._updateIconDrag(sx, sy);
+                return Clutter.EVENT_STOP;
+            }
+            if (evType === Clutter.EventType.BUTTON_RELEASE && event.get_button() === 1) {
+                const [sx, sy] = event.get_coords();
+                this._finishIconDrag(sx, sy);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        }
+
+        if (this._marqueeState) {
+            if (evType === Clutter.EventType.MOTION) {
+                const [sx, sy] = event.get_coords();
+                this._updateMarquee(sx - this._workArea.x, sy - this._workArea.y);
+                return Clutter.EVENT_STOP;
+            }
+            if (evType === Clutter.EventType.BUTTON_RELEASE && event.get_button() === 1) {
+                this._finishMarquee();
+                return Clutter.EVENT_STOP;
+            }
+        }
+
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _beginVisualDrag() {
+        const ds = this._dragState;
+        if (!ds || ds.active)
+            return;
+        ds.active = true;
+
+        this._dragGhostLayer = new St.Widget({
+            x: this._workArea.x,
+            y: this._workArea.y,
+            width: this._workArea.width,
+            height: this._workArea.height,
+            reactive: false,
+        });
+        Main.uiGroup.add_child(this._dragGhostLayer);
+
+        const metrics = this._grid.metrics;
+        for (const id of ds.dragIds) {
+            const tileObj = this._tileMap.get(id);
+            const item = this._itemMap.get(id);
+            const orig = ds.origins.get(id);
+            if (!tileObj || !item || !orig)
+                continue;
+
+            tileObj.actor.opacity = 110;
+
+            // Create crisp translucent floating ghost replica
+            const ghost = new St.BoxLayout({
+                style_class: 'aero7-desktop-tile-ghost',
+                orientation: Clutter.Orientation.VERTICAL,
+                reactive: false,
+                width: metrics.tileW,
+                height: metrics.tileH,
+                opacity: 205,
+                clip_to_allocation: true,
+                x: orig.x,
+                y: orig.y,
+            });
+            const iconProps = {
+                icon_size: metrics.iconSize,
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER,
+            };
+            if (item.gicon)
+                iconProps.gicon = item.gicon;
+            else
+                iconProps.icon_name = item.iconName || 'text-x-generic';
+            ghost.add_child(new St.Icon(iconProps));
+
+            const lbl = new St.Label({
+                style_class: metrics.labelClass ? `aero7-desktop-label ${metrics.labelClass}` : 'aero7-desktop-label',
+                text: item.name,
+                x_expand: true,
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+            lbl.clutter_text.line_wrap = true;
+            lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            lbl.clutter_text.line_alignment = Pango.Alignment.CENTER;
+            ghost.add_child(lbl);
+
+            this._dragGhostLayer.add_child(ghost);
+            ds.ghosts.set(id, ghost);
+        }
+    }
+
+    _findDropTargetAt(localX, localY, dragIds) {
+        const dragSet = new Set(dragIds);
+        const hasRealFile = dragIds.some(id => this._itemMap.get(id)?.kind === 'file');
+        if (!hasRealFile)
+            return null;
+
+        const { metrics } = this._grid;
+        for (const item of this._items) {
+            if (dragSet.has(item.id))
+                continue;
+            const isValidDrop = item.id === 'sys:trash' || (item.kind === 'file' && item.isDir);
+            if (!isValidDrop)
+                continue;
+            const tileObj = this._tileMap.get(item.id);
+            if (!tileObj)
+                continue;
+            const tx = tileObj.actor.x;
+            const ty = tileObj.actor.y;
+            if (localX >= tx && localX <= tx + metrics.tileW && localY >= ty && localY <= ty + metrics.tileH)
+                return item;
+        }
+        return null;
+    }
+
+    _setDropTargetHighlight(targetId) {
+        if (this._dropTargetId === targetId)
+            return;
+        if (this._dropTargetId)
+            this._tileMap.get(this._dropTargetId)?.actor.remove_style_class_name('drop-target');
+        this._dropTargetId = targetId;
+        if (this._dropTargetId)
+            this._tileMap.get(this._dropTargetId)?.actor.add_style_class_name('drop-target');
+    }
+
+    _updateIconDrag(stageX, stageY) {
+        const ds = this._dragState;
+        if (!ds)
+            return;
+
+        const dx = stageX - ds.startStageX;
+        const dy = stageY - ds.startStageY;
+        if (!ds.active) {
+            if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX)
+                return;
+            this._beginVisualDrag();
+        }
+
+        // Move floating drag ghosts smoothly at 60fps
+        for (const [id, ghost] of ds.ghosts.entries()) {
+            const orig = ds.origins.get(id);
+            if (orig)
+                ghost.set_position(Math.round(orig.x + dx), Math.round(orig.y + dy));
+        }
+
+        const localX = stageX - this._workArea.x;
+        const localY = stageY - this._workArea.y;
+        const dropTarget = this._findDropTargetAt(localX, localY, ds.dragIds);
+        this._setDropTargetHighlight(dropTarget ? dropTarget.id : null);
+
+        // Show snap-grid slot preview when dragging over empty/regular area with Align-to-Grid enabled
+        const alignGrid = this._settings.get_boolean('desktop-align-to-grid') && !this._settings.get_boolean('desktop-auto-arrange');
+        if (alignGrid && !dropTarget && ds.dragIds.length === 1) {
+            const orig = ds.origins.get(ds.primaryId);
+            if (orig) {
+                const clamped = this._clampPixels(orig.x + dx, orig.y + dy);
+                const cell = this._pixelsToCell(clamped.x, clamped.y);
+                const occupied = this._buildOccupiedSetExcluding(ds.dragIds);
+                const free = this._findNearestFreeCell(cell.col, cell.row, occupied);
+                const px = this._cellToPixels(free.col, free.row);
+                this._snapPreviewActor.set_position(px.x, px.y);
+                this._snapPreviewActor.set_size(this._grid.metrics.tileW, this._grid.metrics.tileH);
+                this._snapPreviewActor.show();
+            }
+        } else {
+            this._snapPreviewActor?.hide();
+        }
+    }
+
+    _buildOccupiedSetExcluding(excludedIds) {
+        const ex = new Set(excludedIds);
+        const occupied = new Set();
+        for (const item of this._items) {
+            if (ex.has(item.id))
+                continue;
+            const pos = this._positions[item.id];
+            if (pos)
+                occupied.add(this._cellKey(pos.col, pos.row));
+        }
+        return occupied;
+    }
+
+    _finishIconDrag(stageX, stageY) {
+        const ds = this._dragState;
+        if (!ds)
+            return;
+
+        const wasActive = ds.active;
+        const dx = stageX - ds.startStageX;
+        const dy = stageY - ds.startStageY;
+        const localX = stageX - this._workArea.x;
+        const localY = stageY - this._workArea.y;
+        const dropTarget = wasActive ? this._findDropTargetAt(localX, localY, ds.dragIds) : null;
+
+        this._cleanupDragVisuals();
+
+        if (!wasActive) {
+            // Plain click on already-selected item inside multi-selection narrows to single selection
+            if (!ds.ctrl && ds.wasSelectedBeforePress && this._selectedIds.size > 1) {
+                this._selectedIds.clear();
+                this._selectedIds.add(ds.primaryId);
+                this._syncSelectionStyles();
+            }
+            return;
+        }
+
+        // 1. Dropped onto Recycle Bin or a Desktop Folder
+        if (dropTarget) {
+            this._handleDropOntoTarget(ds.dragIds, dropTarget);
+            return;
+        }
+
+        // 2. Reposition dragged icons on desktop canvas
+        const autoArrange = this._settings.get_boolean('desktop-auto-arrange');
+        const alignGrid = this._settings.get_boolean('desktop-align-to-grid');
+
+        if (autoArrange) {
+            // Reorder within auto-arrange list based on target grid slot index
+            const orig = ds.origins.get(ds.primaryId);
+            if (orig) {
+                const clamped = this._clampPixels(orig.x + dx, orig.y + dy);
+                const cell = this._pixelsToCell(clamped.x, clamped.y);
+                const targetIdx = Math.max(0, Math.min(this._items.length - 1, cell.col * this._grid.rows + cell.row));
+                const draggedSet = new Set(ds.dragIds);
+                const moved = this._items.filter(it => draggedSet.has(it.id));
+                const rest = this._items.filter(it => !draggedSet.has(it.id));
+                const insertAt = Math.min(rest.length, targetIdx);
+                this._items = [...rest.slice(0, insertAt), ...moved, ...rest.slice(insertAt)];
+                const { cols, rows } = this._grid;
+                this._items.forEach((it, idx) => {
+                    const col = Math.min(cols - 1, Math.floor(idx / rows));
+                    const row = idx % rows;
+                    const px = this._cellToPixels(col, row);
+                    this._positions[it.id] = { col, row, x: px.x, y: px.y };
+                });
+                this._savePositions();
+                this._layoutAllTiles(true);
+            }
+            return;
+        }
+
+        if (alignGrid) {
+            const occupied = this._buildOccupiedSetExcluding(ds.dragIds);
+            // Place primary dragged icon first so its slot matches cursor preview faithfully
+            const orderedIds = [
+                ds.primaryId,
+                ...ds.dragIds.filter(id => id !== ds.primaryId),
+            ];
+            for (const id of orderedIds) {
+                const orig = ds.origins.get(id);
+                if (!orig)
+                    continue;
+                const clamped = this._clampPixels(orig.x + dx, orig.y + dy);
+                const desiredCell = this._pixelsToCell(clamped.x, clamped.y);
+                const free = this._findNearestFreeCell(desiredCell.col, desiredCell.row, occupied);
+                occupied.add(this._cellKey(free.col, free.row));
+                const px = this._cellToPixels(free.col, free.row);
+                this._positions[id] = { col: free.col, row: free.row, x: px.x, y: px.y };
+            }
+        } else {
+            for (const id of ds.dragIds) {
+                const orig = ds.origins.get(id);
+                if (!orig)
+                    continue;
+                const clamped = this._clampPixels(orig.x + dx, orig.y + dy);
+                const cell = this._pixelsToCell(clamped.x, clamped.y);
+                this._positions[id] = { col: cell.col, row: cell.row, x: clamped.x, y: clamped.y };
+            }
+        }
+
+        this._savePositions();
+        this._layoutAllTiles(true);
+    }
+
+    _cleanupDragVisuals() {
+        if (this._stageCaptureId) {
+            try { global.stage.disconnect(this._stageCaptureId); } catch (_e) { /* ignore */ }
+            this._stageCaptureId = 0;
+        }
+        this._setDropTargetHighlight(null);
+        this._snapPreviewActor?.hide();
+        if (this._dragState) {
+            for (const id of this._dragState.dragIds) {
+                const tileObj = this._tileMap.get(id);
+                if (tileObj)
+                    tileObj.actor.opacity = 255;
+            }
+            this._dragState = null;
+        }
+        if (this._dragGhostLayer) {
+            this._dragGhostLayer.destroy();
+            this._dragGhostLayer = null;
+        }
+    }
+
+    _handleDropOntoTarget(dragIds, targetItem) {
+        const realItems = dragIds
+            .map(id => this._itemMap.get(id))
+            .filter(it => it && it.kind === 'file');
+        if (realItems.length === 0)
+            return;
+
+        if (targetItem.id === 'sys:trash') {
+            for (const it of realItems) {
+                try {
+                    Gio.File.new_for_path(it.path).trash(null);
+                    delete this._positions[it.id];
+                } catch (e) {
+                    logError(e, `[Aero7-Glass] Failed to trash ${it.path}`);
+                }
+            }
+            this._savePositions();
+            this.refresh();
+            return;
+        }
+
+        if (targetItem.kind === 'file' && targetItem.isDir) {
+            for (const it of realItems) {
+                try {
+                    const src = Gio.File.new_for_path(it.path);
+                    const dstPath = this._uniqueChildPath(targetItem.path, it.rawName);
+                    const dst = Gio.File.new_for_path(dstPath);
+                    src.move(dst, Gio.FileCopyFlags.NONE, null, null);
+                    delete this._positions[it.id];
+                } catch (e) {
+                    logError(e, `[Aero7-Glass] Failed moving ${it.path} into ${targetItem.path}`);
+                }
+            }
+            this._savePositions();
+            this.refresh();
+        }
+    }
+
+    // === Marquee Rubberband Selection ===
+
+    _updateMarquee(lx, ly) {
+        const ms = this._marqueeState;
+        if (!ms)
+            return;
+
+        const rx = Math.min(ms.startX, lx);
+        const ry = Math.min(ms.startY, ly);
+        const rw = Math.abs(lx - ms.startX);
+        const rh = Math.abs(ly - ms.startY);
+
+        if (!ms.active) {
+            if (rw < 5 && rh < 5)
+                return;
+            ms.active = true;
+            this._marqueeActor.show();
+        }
+
+        this._marqueeActor.set_position(Math.round(rx), Math.round(ry));
+        this._marqueeActor.set_size(Math.max(1, Math.round(rw)), Math.max(1, Math.round(rh)));
+
+        const { metrics } = this._grid;
+        const nextSel = new Set(ms.baseSelection);
+        for (const [id, tileObj] of this._tileMap.entries()) {
+            const tx = tileObj.actor.x;
+            const ty = tileObj.actor.y;
+            const intersects = !(
+                tx + metrics.tileW < rx ||
+                tx > rx + rw ||
+                ty + metrics.tileH < ry ||
+                ty > ry + rh
+            );
+            if (intersects)
+                nextSel.add(id);
+        }
+        this._selectedIds = nextSel;
+        this._syncSelectionStyles();
+    }
+
+    _finishMarquee() {
+        if (this._stageCaptureId) {
+            try { global.stage.disconnect(this._stageCaptureId); } catch (_e) { /* ignore */ }
+            this._stageCaptureId = 0;
+        }
+        this._marqueeActor?.hide();
+        this._marqueeState = null;
+    }
+
+    _cancelActivePointerOp() {
+        this._cleanupDragVisuals();
+        this._finishMarquee();
+    }
+
+    // === Keyboard Shortcuts on Desktop ===
+
+    _onDesktopKeyPress(event) {
+        const sym = event.get_key_symbol();
+        const ctrl = Boolean(event.get_state() & Clutter.ModifierType.CONTROL_MASK);
+
+        if (ctrl && (sym === Clutter.KEY_a || sym === Clutter.KEY_A)) {
+            this._selectedIds = new Set(this._items.map(it => it.id));
+            this._syncSelectionStyles();
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_F5) {
+            this.refresh();
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Escape) {
+            this._clearSelection();
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter) {
+            for (const id of this._selectedIds) {
+                const it = this._itemMap.get(id);
+                if (it)
+                    this._activateItem(it);
+            }
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Delete) {
+            this._deleteSelectedFiles();
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_F2 && this._selectedIds.size === 1) {
+            const [onlyId] = [...this._selectedIds];
+            const it = this._itemMap.get(onlyId);
+            if (it && it.kind === 'file')
+                this._openRenameDialog(it);
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    // === Item Activation & File Actions ===
+
+    _launchLocalBin(binName, args = [], fallbackCmd = null) {
+        try {
+            const binPath = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', binName]);
+            if (GLib.file_test(binPath, GLib.FileTest.IS_EXECUTABLE)) {
+                GLib.spawn_async(null, [binPath, ...args], null, GLib.SpawnFlags.DEFAULT, null);
+                return true;
+            }
+            if (fallbackCmd) {
+                GLib.spawn_command_line_async(fallbackCmd);
+                return true;
+            }
+        } catch (e) {
+            logError(e, `[Aero7-Glass] Failed launching ${binName}`);
+        }
+        return false;
+    }
+
+    _activateItem(item) {
+        if (item.id === 'sys:computer') {
+            this._launchLocalBin('aero7-explorer', ['aero7://computer'], 'nautilus computer:///');
+            return;
+        }
+        if (item.id === 'sys:home') {
+            this._launchLocalBin('aero7-explorer', [GLib.get_home_dir()], `nautilus "${GLib.get_home_dir()}"`);
+            return;
+        }
+        if (item.id === 'sys:trash') {
+            this._launchLocalBin('aero7-explorer', ['trash:///'], 'nautilus trash:///');
+            return;
+        }
+        if (item.id === 'sys:controlpanel') {
+            this._launchLocalBin('aero7-control-panel', [], 'gnome-control-center');
+            return;
+        }
+        if (item.kind === 'file') {
+            try {
+                if (item.isDir) {
+                    this._launchLocalBin('aero7-explorer', [item.path], `nautilus "${item.path}"`);
+                    return;
+                }
+                if (item.desktopAppInfo) {
+                    item.desktopAppInfo.launch([], null);
+                    return;
+                }
+                const uri = Gio.File.new_for_path(item.path).get_uri();
+                Gio.AppInfo.launch_default_for_uri(uri, null);
+            } catch (e) {
+                logError(e, `[Aero7-Glass] Failed opening desktop item ${item.path}`);
+            }
+        }
+    }
+
+    _deleteSelectedFiles() {
+        const real = [...this._selectedIds]
+            .map(id => this._itemMap.get(id))
+            .filter(it => it && it.kind === 'file');
+        if (real.length === 0)
+            return;
+
+        for (const it of real) {
+            try {
+                Gio.File.new_for_path(it.path).trash(null);
+                delete this._positions[it.id];
+            } catch (e) {
+                logError(e, `[Aero7-Glass] Failed deleting ${it.path}`);
+            }
+        }
+        this._savePositions();
+        this.refresh();
+    }
+
+    _emptyTrash() {
+        try {
+            const trash = Gio.File.new_for_uri('trash:///');
+            const enumerator = trash.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+            let info;
+            while ((info = enumerator.next_file(null)) !== null) {
+                try {
+                    trash.get_child(info.get_name()).delete(null);
+                } catch (_e) {
+                    // Skip locked items
+                }
+            }
+            enumerator.close(null);
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Failed emptying Recycle Bin');
+        }
+        this.refresh();
+    }
+
+    _uniqueChildPath(dirPath, desiredName) {
+        let candidate = GLib.build_filenamev([dirPath, desiredName]);
+        if (!GLib.file_test(candidate, GLib.FileTest.EXISTS))
+            return candidate;
+
+        const dotIdx = desiredName.lastIndexOf('.');
+        const hasExt = dotIdx > 0;
+        const stem = hasExt ? desiredName.slice(0, dotIdx) : desiredName;
+        const ext = hasExt ? desiredName.slice(dotIdx) : '';
+
+        for (let i = 2; i < 999; i++) {
+            const next = GLib.build_filenamev([dirPath, `${stem} (${i})${ext}`]);
+            if (!GLib.file_test(next, GLib.FileTest.EXISTS))
+                return next;
+        }
+        return candidate;
+    }
+
+    _createNewDesktopItem(isFolder, clickStageX, clickStageY) {
+        try {
+            GLib.mkdir_with_parents(this._desktopDirPath, 0o755);
+            const baseName = isFolder ? this._t('desktop.newFolderDefault') : this._t('desktop.newTextDefault');
+            const targetPath = this._uniqueChildPath(this._desktopDirPath, baseName);
+            const rawName = GLib.path_get_basename(targetPath);
+
+            // Pre-assign the exact clicked grid slot so the new item appears right under cursor
+            const lx = Math.max(PAD_X, clickStageX - this._workArea.x - this._grid.metrics.tileW / 2);
+            const ly = Math.max(PAD_Y, clickStageY - this._workArea.y - this._grid.metrics.tileH / 2);
+            const desiredCell = this._pixelsToCell(lx, ly);
+            const occupied = this._buildOccupiedSetExcluding([]);
+            const slot = this._findNearestFreeCell(desiredCell.col, desiredCell.row, occupied);
+            const px = this._cellToPixels(slot.col, slot.row);
+            this._positions[`file:${rawName}`] = { col: slot.col, row: slot.row, x: px.x, y: px.y };
+            this._savePositions();
+
+            if (isFolder)
+                GLib.mkdir_with_parents(targetPath, 0o755);
+            else
+                GLib.file_set_contents(targetPath, '');
+
+            this._selectedIds.clear();
+            this._selectedIds.add(`file:${rawName}`);
+            this.refresh();
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Failed creating new desktop item');
+        }
+    }
+
+    _sortDesktopIcons(criterion) {
+        const sorted = [...this._items].sort((a, b) => {
+            // Keep Win7 virtual icons neatly grouped at top
+            if (a.kind !== b.kind)
+                return a.kind === 'virtual' ? -1 : 1;
+            if (a.kind === 'virtual')
+                return a.sortKey.localeCompare(b.sortKey);
+
+            if (criterion === 'size')
+                return (b.size - a.size) || a.name.localeCompare(b.name);
+            if (criterion === 'date')
+                return (b.mtime - a.mtime) || a.name.localeCompare(b.name);
+            if (criterion === 'type')
+                return (a.typeRank - b.typeRank) || a.contentType.localeCompare(b.contentType) || a.name.localeCompare(b.name);
+            // Default: name (folders before files, classic Windows 7)
+            if (a.isDir !== b.isDir)
+                return a.isDir ? -1 : 1;
+            return a.name.localeCompare(b.name);
+        });
+
+        this._items = sorted;
+        const { cols, rows } = this._grid;
+        sorted.forEach((item, idx) => {
+            const col = Math.min(cols - 1, Math.floor(idx / rows));
+            const row = idx % rows;
+            const px = this._cellToPixels(col, row);
+            this._positions[item.id] = { col, row, x: px.x, y: px.y };
+        });
+        this._savePositions();
+        this._layoutAllTiles(true);
+    }
+
+    // === Programmatic Helpers (also used for live verification) ===
+
+    moveItemToCell(id, col, row) {
+        if (!this._itemMap.has(id))
+            return false;
+        const occupied = this._buildOccupiedSetExcluding([id]);
+        const free = this._findNearestFreeCell(col, row, occupied);
+        const px = this._cellToPixels(free.col, free.row);
+        this._positions[id] = { col: free.col, row: free.row, x: px.x, y: px.y };
+        this._savePositions();
+        this._layoutAllTiles(false);
+        return true;
+    }
+
+    getLayoutSnapshot() {
+        return this._items.map(it => {
+            const pos = this._positions[it.id] || {};
+            const tileObj = this._tileMap.get(it.id);
+            return {
+                id: it.id,
+                name: it.name,
+                col: pos.col,
+                row: pos.row,
+                x: tileObj ? Math.round(tileObj.actor.x) : pos.x,
+                y: tileObj ? Math.round(tileObj.actor.y) : pos.y,
+            };
+        });
+    }
+
+    // === Authentic Windows 7 Right-Click Context Menus ===
+
+    _closeContextMenu() {
+        if (this._ctxKeyId) {
+            try { global.stage.disconnect(this._ctxKeyId); } catch (_e) { /* ignore */ }
+            this._ctxKeyId = 0;
+        }
+        this._ctxSubMenu = null;
+        if (this._ctxLayer) {
+            this._ctxLayer.destroy();
+            this._ctxLayer = null;
+        }
+    }
+
+    _buildMenuWidget(entries) {
+        const card = new St.BoxLayout({
+            style_class: 'aero7-ctx-menu',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+        });
+
+        for (const entry of entries) {
+            if (entry.sep) {
+                card.add_child(new St.Widget({ style_class: 'aero7-ctx-sep', x_expand: true }));
+                continue;
+            }
+
+            const btn = new St.Button({
+                style_class: entry.isDefault ? 'aero7-ctx-item aero7-ctx-item-default' : 'aero7-ctx-item',
+                x_expand: true,
+                reactive: true,
+                track_hover: true,
+            });
+            const row = new St.BoxLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                x_expand: true,
+            });
+
+            const mark = new St.Label({
+                style_class: 'aero7-ctx-check',
+                text: entry.radio ? '●' : (entry.checked ? '✓' : ''),
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            row.add_child(mark);
+
+            const lbl = new St.Label({
+                style_class: 'aero7-ctx-label',
+                text: entry.label,
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            row.add_child(lbl);
+
+            if (entry.submenu) {
+                row.add_child(new St.Label({
+                    style_class: 'aero7-ctx-arrow',
+                    text: '▸',
+                    y_align: Clutter.ActorAlign.CENTER,
+                }));
+            }
+
+            btn.set_child(row);
+
+            if (entry.submenu) {
+                btn.connect('enter-event', () => {
+                    this._openSubMenu(card, btn, entry.submenu);
+                    return Clutter.EVENT_PROPAGATE;
+                });
+                btn.connect('clicked', () => {
+                    this._openSubMenu(card, btn, entry.submenu);
+                });
+            } else {
+                btn.connect('enter-event', () => {
+                    if (this._ctxSubMenu && this._ctxSubMenu._ownerCard === card) {
+                        this._ctxSubMenu.destroy();
+                        this._ctxSubMenu = null;
+                    }
+                    return Clutter.EVENT_PROPAGATE;
+                });
+                btn.connect('clicked', () => {
+                    this._closeContextMenu();
+                    entry.onClick?.();
+                });
+            }
+
+            card.add_child(btn);
+        }
+
+        return card;
+    }
+
+    _openSubMenu(parentCard, anchorBtn, subEntries) {
+        if (!this._ctxLayer)
+            return;
+        if (this._ctxSubMenu) {
+            this._ctxSubMenu.destroy();
+            this._ctxSubMenu = null;
+        }
+
+        const monitor = Main.layoutManager.primaryMonitor;
+        const sub = this._buildMenuWidget(subEntries);
+        sub._ownerCard = parentCard;
+        this._ctxLayer.add_child(sub);
+
+        const [px, py] = anchorBtn.get_transformed_position();
+        const [pw] = anchorBtn.get_transformed_size();
+        const [, natW] = sub.get_preferred_width(-1);
+        const [, natH] = sub.get_preferred_height(-1);
+
+        let x = Math.round(px + pw - 2);
+        let y = Math.round(py - 3);
+        if (monitor) {
+            if (x + natW > monitor.x + monitor.width - 6)
+                x = Math.round(px - natW + 2);
+            y = Math.max(monitor.y + 4, Math.min(y, monitor.y + monitor.height - natH - 6));
+        }
+        sub.set_position(x, y);
+        this._ctxSubMenu = sub;
+    }
+
+    _showContextMenuAt(entries, stageX, stageY) {
+        this._closeContextMenu();
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor)
+            return;
+
+        this._ctxLayer = new St.Widget({
+            x: 0,
+            y: 0,
+            width: monitor.x + monitor.width,
+            height: monitor.y + monitor.height,
+            reactive: false,
+        });
+
+        const dismissOverlay = new St.Widget({
+            x: monitor.x,
+            y: monitor.y,
+            width: monitor.width,
+            height: monitor.height,
+            reactive: true,
+        });
+        dismissOverlay.connect('button-press-event', () => {
+            this._closeContextMenu();
+            return Clutter.EVENT_STOP;
+        });
+        this._ctxLayer.add_child(dismissOverlay);
+
+        const menu = this._buildMenuWidget(entries);
+        this._ctxLayer.add_child(menu);
+        Main.uiGroup.add_child(this._ctxLayer);
+
+        const [, natW] = menu.get_preferred_width(-1);
+        const [, natH] = menu.get_preferred_height(-1);
+        const barH = this._settings.get_int('taskbar-height');
+
+        let x = Math.round(stageX);
+        let y = Math.round(stageY);
+        if (x + natW > monitor.x + monitor.width - 6)
+            x = Math.max(monitor.x + 4, monitor.x + monitor.width - natW - 6);
+        if (y + natH > monitor.y + monitor.height - barH - 6)
+            y = Math.max(monitor.y + 4, monitor.y + monitor.height - barH - natH - 6);
+        menu.set_position(x, y);
+
+        this._ctxKeyId = global.stage.connect('key-press-event', (_s, ev) => {
+            if (ev.get_key_symbol() === Clutter.KEY_Escape) {
+                this._closeContextMenu();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _openDesktopContextMenu(stageX, stageY) {
+        const curSize = this._settings.get_string('desktop-icon-size');
+        const autoArr = this._settings.get_boolean('desktop-auto-arrange');
+        const alignGrid = this._settings.get_boolean('desktop-align-to-grid');
+        const showIcons = this._settings.get_boolean('enable-desktop-icons');
+
+        const entries = [
+            {
+                label: this._t('desktop.view'),
+                submenu: [
+                    {
+                        label: this._t('desktop.largeIcons'),
+                        radio: curSize === 'large',
+                        onClick: () => this._settings.set_string('desktop-icon-size', 'large'),
+                    },
+                    {
+                        label: this._t('desktop.mediumIcons'),
+                        radio: curSize === 'medium',
+                        onClick: () => this._settings.set_string('desktop-icon-size', 'medium'),
+                    },
+                    {
+                        label: this._t('desktop.smallIcons'),
+                        radio: curSize === 'small',
+                        onClick: () => this._settings.set_string('desktop-icon-size', 'small'),
+                    },
+                    { sep: true },
+                    {
+                        label: this._t('desktop.autoArrange'),
+                        checked: autoArr,
+                        onClick: () => this._settings.set_boolean('desktop-auto-arrange', !autoArr),
+                    },
+                    {
+                        label: this._t('desktop.alignGrid'),
+                        checked: alignGrid,
+                        onClick: () => this._settings.set_boolean('desktop-align-to-grid', !alignGrid),
+                    },
+                    { sep: true },
+                    {
+                        label: this._t('desktop.showIcons'),
+                        checked: showIcons,
+                        onClick: () => this._settings.set_boolean('enable-desktop-icons', !showIcons),
+                    },
+                ],
+            },
+            {
+                label: this._t('desktop.sortBy'),
+                submenu: [
+                    { label: this._t('desktop.sortName'), onClick: () => this._sortDesktopIcons('name') },
+                    { label: this._t('desktop.sortSize'), onClick: () => this._sortDesktopIcons('size') },
+                    { label: this._t('desktop.sortType'), onClick: () => this._sortDesktopIcons('type') },
+                    { label: this._t('desktop.sortDate'), onClick: () => this._sortDesktopIcons('date') },
+                ],
+            },
+            {
+                label: this._t('desktop.refresh'),
+                onClick: () => this.refresh(),
+            },
+            { sep: true },
+            {
+                label: this._t('desktop.new'),
+                submenu: [
+                    {
+                        label: this._t('desktop.newFolder'),
+                        onClick: () => this._createNewDesktopItem(true, stageX, stageY),
+                    },
+                    {
+                        label: this._t('desktop.newTextDoc'),
+                        onClick: () => this._createNewDesktopItem(false, stageX, stageY),
+                    },
+                ],
+            },
+            { sep: true },
+            {
+                label: this._t('desktop.gadgets'),
+                onClick: () => this._launchLocalBin('aero7-gadgets'),
+            },
+            {
+                label: this._t('desktop.personalize'),
+                onClick: () => this._launchLocalBin('aero7-control-panel', ['--page', 'personalization'], 'gnome-control-center background'),
+            },
+            {
+                label: this._t('desktop.aeroSettings'),
+                onClick: () => {
+                    try {
+                        GLib.spawn_command_line_async('gnome-extensions prefs aero7-glass@aero7-theme');
+                    } catch (_e) { /* ignore */ }
+                },
+            },
+        ];
+
+        this._showContextMenuAt(entries, stageX, stageY);
+    }
+
+    _openIconContextMenu(item, stageX, stageY) {
+        const entries = [
+            {
+                label: this._t('desktop.open'),
+                isDefault: true,
+                onClick: () => this._activateItem(item),
+            },
+        ];
+
+        if (item.id === 'sys:trash') {
+            entries.push({ sep: true });
+            entries.push({
+                label: this._t('desktop.emptyTrash'),
+                onClick: () => this._emptyTrash(),
+            });
+        } else if (item.id === 'sys:computer') {
+            entries.push({ sep: true });
+            entries.push({
+                label: this._t('desktop.properties'),
+                onClick: () => this._launchLocalBin('aero7-control-panel', ['--page', 'system'], 'gnome-control-center system'),
+            });
+        } else if (item.kind === 'file') {
+            entries.push({ sep: true });
+            entries.push({
+                label: this._t('desktop.rename'),
+                onClick: () => this._openRenameDialog(item),
+            });
+            entries.push({
+                label: this._t('desktop.delete'),
+                onClick: () => this._deleteSelectedFiles(),
+            });
+            entries.push({ sep: true });
+            entries.push({
+                label: this._t('desktop.openLocation'),
+                onClick: () => this._launchLocalBin('aero7-explorer', [this._desktopDirPath], `nautilus "${this._desktopDirPath}"`),
+            });
+        }
+
+        this._showContextMenuAt(entries, stageX, stageY);
+    }
+
+    // === Rename Dialog (Preserves Dragged Slot!) ===
+
+    _closeRenameDialog() {
+        if (this._renameGrab) {
+            try { Main.popModal(this._renameGrab); } catch (_e) { /* ignore */ }
+            this._renameGrab = null;
+        }
+        if (this._renameLayer) {
+            this._renameLayer.destroy();
+            this._renameLayer = null;
+        }
+    }
+
+    _openRenameDialog(item) {
+        this._closeRenameDialog();
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor || item.kind !== 'file')
+            return;
+
+        this._renameLayer = new St.Widget({
+            x: monitor.x,
+            y: monitor.y,
+            width: monitor.width,
+            height: monitor.height,
+            reactive: true,
+        });
+
+        const overlay = new St.Widget({
+            x: 0,
+            y: 0,
+            width: monitor.width,
+            height: monitor.height,
+            reactive: true,
+            style: 'background-color: rgba(0, 14, 32, 0.20);',
+        });
+        overlay.connect('button-press-event', () => {
+            this._closeRenameDialog();
+            return Clutter.EVENT_STOP;
+        });
+        this._renameLayer.add_child(overlay);
+
+        const card = new St.BoxLayout({
+            style_class: 'aero7-rename-card',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+        });
+        card.add_child(new St.Label({
+            style_class: 'aero7-rename-title',
+            text: this._t('desktop.renameTitle'),
+        }));
+
+        const entry = new St.Entry({
+            style_class: 'aero7-rename-entry',
+            text: item.rawName,
+            can_focus: true,
+            x_expand: true,
+        });
+        card.add_child(entry);
+
+        const commitRename = () => {
+            const nextName = (entry.get_text() || '').trim();
+            this._closeRenameDialog();
+            if (!nextName || nextName === item.rawName || nextName.includes('/'))
+                return;
+            try {
+                const src = Gio.File.new_for_path(item.path);
+                const dstPath = GLib.build_filenamev([this._desktopDirPath, nextName]);
+                if (GLib.file_test(dstPath, GLib.FileTest.EXISTS))
+                    return;
+                const oldPos = this._positions[item.id];
+                src.move(Gio.File.new_for_path(dstPath), Gio.FileCopyFlags.NONE, null, null);
+                if (oldPos) {
+                    this._positions[`file:${nextName}`] = { ...oldPos };
+                    delete this._positions[item.id];
+                    this._savePositions();
+                }
+                this._selectedIds.clear();
+                this._selectedIds.add(`file:${nextName}`);
+                this.refresh();
+            } catch (e) {
+                logError(e, `[Aero7-Glass] Failed renaming ${item.rawName} -> ${nextName}`);
+            }
+        };
+
+        const btnRow = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_align: Clutter.ActorAlign.END,
+            style: 'spacing: 8px;',
+        });
+        const okBtn = new St.Button({ style_class: 'aero7-rename-btn', label: this._t('desktop.ok') });
+        okBtn.connect('clicked', commitRename);
+        const cancelBtn = new St.Button({ style_class: 'aero7-rename-btn', label: this._t('desktop.cancel') });
+        cancelBtn.connect('clicked', () => this._closeRenameDialog());
+        btnRow.add_child(okBtn);
+        btnRow.add_child(cancelBtn);
+        card.add_child(btnRow);
+
+        entry.clutter_text.connect('activate', commitRename);
+        entry.clutter_text.connect('key-press-event', (_a, ev) => {
+            if (ev.get_key_symbol() === Clutter.KEY_Escape) {
+                this._closeRenameDialog();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        this._renameLayer.add_child(card);
+        Main.uiGroup.add_child(this._renameLayer);
+
+        const [, natW] = card.get_preferred_width(-1);
+        const [, natH] = card.get_preferred_height(-1);
+        card.set_position(
+            Math.round((monitor.width - Math.max(300, natW)) / 2),
+            Math.round((monitor.height - Math.max(120, natH)) / 2)
+        );
+
+        try {
+            this._renameGrab = Main.pushModal(this._renameLayer, { actionMode: Shell.ActionMode.POPUP });
+        } catch (_e) {
+            this._renameGrab = null;
+        }
+        entry.grab_key_focus();
+        entry.clutter_text.set_selection(0, item.rawName.length);
+    }
+
+    destroy() {
+        this._destroyed = true;
+        this._cancelActivePointerOp();
+        this._closeContextMenu();
+        this._closeRenameDialog();
+
+        if (this._refreshTimerId) {
+            GLib.Source.remove(this._refreshTimerId);
+            this._refreshTimerId = 0;
+        }
+        if (this._desktopMonitor) {
+            try { this._desktopMonitor.cancel(); } catch (_e) { /* ignore */ }
+            this._desktopMonitor = null;
+        }
+        if (this._trashMonitor) {
+            try { this._trashMonitor.cancel(); } catch (_e) { /* ignore */ }
+            this._trashMonitor = null;
+        }
+        for (const [obj, id] of this._signals) {
+            try { obj.disconnect(id); } catch (_e) { /* ignore */ }
+        }
+        this._signals = [];
+
+        if (this._layer) {
+            this._layer.destroy();
+            this._layer = null;
+        }
+        this._tilesLayer = null;
+        this._marqueeActor = null;
+        this._snapPreviewActor = null;
+        this._tileMap.clear();
+        this._itemMap.clear();
+        this._selectedIds.clear();
+    }
+}

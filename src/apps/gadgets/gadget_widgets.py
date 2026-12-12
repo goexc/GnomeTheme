@@ -1,0 +1,3148 @@
+#!/usr/bin/env python3
+"""
+Aero7 Desktop Gadgets - Museum-Grade Cairo Glass Widgets & Floating Windows
+
+Provides:
+  - GADGET_STRINGS: 5-language (en, zh-CN, zh-TW, ja, ko) localization dictionary
+  - SystemMetricsReader: real-time /proc/stat CPU % + /proc/meminfo RAM % poller
+  - StickyNotesStore: atomic JSON persistence for ~/.config/aero7-sticky-notes.json
+  - ClockGadget: 156x156 analog clock with 4 switchable classic Win7 faces
+  - CpuMeterGadget: 166x138 iconic Win7 dual-dial speedometer with 3 housing styles
+  - CalendarGadget: 156x160 compact crimson tear-off / 226x184 full monthly grid
+  - StickyNoteGadget: 204x204 translucent 6-color pastel sticky note with auto-save
+  - FloatingGadgetWindow: frameless transparent Wayland-draggable gadget host
+    with iconic Win7 hover side mini-toolbar pill and [aero7-gadget-float] title tag
+"""
+
+from __future__ import annotations
+
+import calendar
+import datetime
+import json
+import math
+import os
+import sys
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gio", "2.0")
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.aero7_window import BaseI18n, ensure_aero7_css  # noqa: E402
+
+GADGETS_DIR = Path(__file__).resolve().parent
+GADGETS_CSS_PATH = GADGETS_DIR / "gadgets.css"
+GADGETS_CONFIG_PATH = Path.home() / ".config" / "aero7-gadgets.json"
+STICKY_NOTES_PATH = Path.home() / ".config" / "aero7-sticky-notes.json"
+
+FLOAT_TITLE_TAG = "[aero7-gadget-float]"
+
+CLOCK_FACE_COUNT = 4
+CPU_STYLE_COUNT = 3
+STICKY_COLOR_ORDER = ["yellow", "blue", "green", "pink", "purple", "white"]
+
+STICKY_PALETTES: dict[str, dict[str, str]] = {
+    "yellow": {
+        "top": "#fff9a6",
+        "bot": "#fce973",
+        "hdr_top": "#f7e970",
+        "hdr_bot": "#ebd852",
+        "border": "#cfb938",
+        "ink": "#2b2410",
+        "swatch": "#f8e468",
+    },
+    "blue": {
+        "top": "#d4eeff",
+        "bot": "#b4dcff",
+        "hdr_top": "#b0dcfb",
+        "hdr_bot": "#92c8f2",
+        "border": "#6da6d4",
+        "ink": "#102438",
+        "swatch": "#9bd2fc",
+    },
+    "green": {
+        "top": "#def8c6",
+        "bot": "#c2ed9e",
+        "hdr_top": "#beea98",
+        "hdr_bot": "#a2dc76",
+        "border": "#7cb854",
+        "ink": "#172e10",
+        "swatch": "#b4e88c",
+    },
+    "pink": {
+        "top": "#ffd8e9",
+        "bot": "#ffbdd9",
+        "hdr_top": "#fcbed8",
+        "hdr_bot": "#f0a0c2",
+        "border": "#d478a0",
+        "ink": "#381224",
+        "swatch": "#f9b4d2",
+    },
+    "purple": {
+        "top": "#eadcff",
+        "bot": "#d5beff",
+        "hdr_top": "#d6befe",
+        "hdr_bot": "#c0a0f4",
+        "border": "#9a78d4",
+        "ink": "#24143c",
+        "swatch": "#ceb2fc",
+    },
+    "white": {
+        "top": "#fcfdfe",
+        "bot": "#eef1f6",
+        "hdr_top": "#eef1f6",
+        "hdr_bot": "#dde3ec",
+        "border": "#b4bcc8",
+        "ink": "#1e2630",
+        "swatch": "#f0f3f7",
+    },
+}
+
+# ---------------------------------------------------------------------------
+# 5-Language Localization Dictionary (en, zh-CN, zh-TW, ja, ko)
+# ---------------------------------------------------------------------------
+
+GADGET_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "gallery.title": "Desktop Gadgets",
+        "gallery.add": "Add",
+        "gallery.focus": "Show",
+        "gallery.launch_all": "Launch All",
+        "gallery.showcase": "Showcase Strip",
+        "gallery.close_all": "Close All",
+        "gallery.search_placeholder": "Search gadgets...",
+        "gallery.running": "Active",
+        "gallery.empty_search": "No gadgets match your search.",
+        "gallery.vendor": "Aero7 Ultimate · Native Cairo Glass",
+        "gallery.hint": "Double-click a gadget or click Add to place it on your desktop.",
+        "gallery.showcase_title": "Aero7 Gadget Strip",
+        "gadget.clock.name": "Clock",
+        "gadget.clock.desc": "Classic Windows 7 analog timepiece with 4 switchable crystal faces and live sweep seconds.",
+        "gadget.clock.kw": "clock time watch analog seconds face",
+        "gadget.cpumeter.name": "CPU Meter",
+        "gadget.cpumeter.desc": "Retro Windows 7 dual-dial speedometer displaying live CPU and memory utilization.",
+        "gadget.cpumeter.kw": "cpu ram memory monitor meter performance speedometer",
+        "gadget.calendar.name": "Calendar",
+        "gadget.calendar.desc": "Glossy crimson tear-off desk calendar. Click the page corner or double-click to expand monthly view.",
+        "gadget.calendar.kw": "calendar date day month schedule",
+        "gadget.notes.name": "Sticky Notes",
+        "gadget.notes.desc": "Translucent pastel desktop notes in 6 classic Windows 7 colors with automatic saving.",
+        "gadget.notes.kw": "sticky notes memo reminder pad text",
+        "clock.face.0": "Modern Silver",
+        "clock.face.1": "Classic Roman",
+        "clock.face.2": "Aero Blue Glass",
+        "clock.face.3": "Dark Chrono",
+        "cpu.style.0": "Classic Obsidian",
+        "cpu.style.1": "Brushed Chrome",
+        "cpu.style.2": "Aero Sapphire",
+        "note.color.yellow": "Yellow",
+        "note.color.blue": "Blue",
+        "note.color.green": "Green",
+        "note.color.pink": "Pink",
+        "note.color.purple": "Purple",
+        "note.color.white": "White",
+        "note.welcome": (
+            "Welcome to Aero7 Sticky Notes!\n\n"
+            "• Click + to add a new note\n"
+            "• Click ⚙ to cycle 6 pastel colors\n"
+            "• Drag the top strip to move"
+        ),
+        "tip.close": "Close gadget",
+        "tip.cycle_style": "Switch style",
+        "tip.cycle_face": "Switch clock face",
+        "tip.cycle_color": "Switch note color",
+        "tip.toggle_cal": "Toggle compact / monthly view",
+        "tip.new_note": "New sticky note",
+        "tip.open_gallery": "Open Gadgets Gallery",
+        "tip.close_strip": "Close Showcase Strip",
+        "menu.gallery": "Open Gadgets Gallery...",
+        "menu.close": "Close Gadget",
+        "menu.new_note": "New Sticky Note",
+        "menu.cal_expand": "Monthly Calendar View",
+        "menu.cal_compact": "Compact Tear-Off View",
+        "menu.cal_today": "Jump to Today",
+        "cal.month_year": "{month} {year}",
+        "month.1": "January",
+        "month.2": "February",
+        "month.3": "March",
+        "month.4": "April",
+        "month.5": "May",
+        "month.6": "June",
+        "month.7": "July",
+        "month.8": "August",
+        "month.9": "September",
+        "month.10": "October",
+        "month.11": "November",
+        "month.12": "December",
+        "weekday.0": "Monday",
+        "weekday.1": "Tuesday",
+        "weekday.2": "Wednesday",
+        "weekday.3": "Thursday",
+        "weekday.4": "Friday",
+        "weekday.5": "Saturday",
+        "weekday.6": "Sunday",
+        "wshort.0": "Mo",
+        "wshort.1": "Tu",
+        "wshort.2": "We",
+        "wshort.3": "Th",
+        "wshort.4": "Fr",
+        "wshort.5": "Sa",
+        "wshort.6": "Su",
+    },
+    "zh-CN": {
+        "gallery.title": "桌面小工具",
+        "gallery.add": "添加",
+        "gallery.focus": "显示",
+        "gallery.launch_all": "全部启动",
+        "gallery.showcase": "侧边展示栏",
+        "gallery.close_all": "全部关闭",
+        "gallery.search_placeholder": "搜索小工具...",
+        "gallery.running": "运行中",
+        "gallery.empty_search": "未找到匹配的桌面小工具。",
+        "gallery.vendor": "Aero7 旗舰版 · 原生 Cairo 琉璃绘制",
+        "gallery.hint": "双击小工具或点击“添加”，即可将其放置在桌面上。",
+        "gallery.showcase_title": "Aero7 小工具展示栏",
+        "gadget.clock.name": "时钟",
+        "gadget.clock.desc": "经典 Windows 7 模拟表盘时钟，支持 4 款精致表盘实时切换与秒针走时。",
+        "gadget.clock.kw": "时钟 时间 表盘 模拟 clock time",
+        "gadget.cpumeter.name": "CPU 仪表盘",
+        "gadget.cpumeter.desc": "经典 Windows 7 复古双表盘仪表，实时监测 CPU 与内存使用率。",
+        "gadget.cpumeter.kw": "cpu 内存 监控 仪表盘 性能 ram meter",
+        "gadget.calendar.name": "日历",
+        "gadget.calendar.desc": "经典绯红金属手撕日历，点击卷角或双击可平滑切换完整月历视图。",
+        "gadget.calendar.kw": "日历 日期 星期 月历 calendar date",
+        "gadget.notes.name": "便笺",
+        "gadget.notes.desc": "经典 Windows 7 半透明马卡龙色桌面便笺，支持 6 种配色与自动保存。",
+        "gadget.notes.kw": "便笺 备忘录 记事 贴纸 sticky notes",
+        "clock.face.0": "现代银辉",
+        "clock.face.1": "经典罗马",
+        "clock.face.2": "Aero 琉璃蓝",
+        "clock.face.3": "暗黑计时",
+        "cpu.style.0": "经典曜石黑",
+        "cpu.style.1": "拉丝镀铬银",
+        "cpu.style.2": "Aero 蓝宝石",
+        "note.color.yellow": "经典柠檬黄",
+        "note.color.blue": "天空蔚蓝",
+        "note.color.green": "清新嫩绿",
+        "note.color.pink": "樱花粉红",
+        "note.color.purple": "薰衣草紫",
+        "note.color.white": "纯净瓷白",
+        "note.welcome": (
+            "欢迎使用 Aero7 桌面便笺！\n\n"
+            "• 点击 + 新建便笺\n"
+            "• 点击 ⚙ 切换 6 种经典配色\n"
+            "• 拖动顶部标题条即可自由移动"
+        ),
+        "tip.close": "关闭小工具",
+        "tip.cycle_style": "切换外观样式",
+        "tip.cycle_face": "切换时钟表盘",
+        "tip.cycle_color": "切换便笺配色",
+        "tip.toggle_cal": "切换紧凑 / 月历视图",
+        "tip.new_note": "新建便笺",
+        "tip.open_gallery": "打开桌面小工具库",
+        "tip.close_strip": "关闭小工具展示栏",
+        "menu.gallery": "打开桌面小工具库...",
+        "menu.close": "关闭小工具",
+        "menu.new_note": "新建便笺",
+        "menu.cal_expand": "展开月历视图",
+        "menu.cal_compact": "紧凑日撕视图",
+        "menu.cal_today": "回到今天",
+        "cal.month_year": "{year}年 {month}",
+        "month.1": "1月",
+        "month.2": "2月",
+        "month.3": "3月",
+        "month.4": "4月",
+        "month.5": "5月",
+        "month.6": "6月",
+        "month.7": "7月",
+        "month.8": "8月",
+        "month.9": "9月",
+        "month.10": "10月",
+        "month.11": "11月",
+        "month.12": "12月",
+        "weekday.0": "星期一",
+        "weekday.1": "星期二",
+        "weekday.2": "星期三",
+        "weekday.3": "星期四",
+        "weekday.4": "星期五",
+        "weekday.5": "星期六",
+        "weekday.6": "星期日",
+        "wshort.0": "一",
+        "wshort.1": "二",
+        "wshort.2": "三",
+        "wshort.3": "四",
+        "wshort.4": "五",
+        "wshort.5": "六",
+        "wshort.6": "日",
+    },
+    "zh-TW": {
+        "gallery.title": "桌面小工具",
+        "gallery.add": "新增",
+        "gallery.focus": "顯示",
+        "gallery.launch_all": "全部啟動",
+        "gallery.showcase": "側邊展示欄",
+        "gallery.close_all": "全部關閉",
+        "gallery.search_placeholder": "搜尋小工具...",
+        "gallery.running": "執行中",
+        "gallery.empty_search": "找不到符合的桌面小工具。",
+        "gallery.vendor": "Aero7 旗艦版 · 原生 Cairo 琉璃繪製",
+        "gallery.hint": "連按兩下小工具或按一下「新增」，即可將其放置於桌面上。",
+        "gallery.showcase_title": "Aero7 小工具展示欄",
+        "gadget.clock.name": "時鐘",
+        "gadget.clock.desc": "經典 Windows 7 類比錶盤時鐘，支援 4 款精緻錶面即時切換與秒針走時。",
+        "gadget.clock.kw": "時鐘 時間 錶盤 類比 clock time",
+        "gadget.cpumeter.name": "CPU 儀表板",
+        "gadget.cpumeter.desc": "經典 Windows 7 復古雙錶盤儀表，即時監測 CPU 與記憶體使用率。",
+        "gadget.cpumeter.kw": "cpu 記憶體 監控 儀表板 效能 ram meter",
+        "gadget.calendar.name": "行事曆",
+        "gadget.calendar.desc": "經典緋紅金屬撕頁日曆，按一下摺角或連按兩下即可展開完整月曆。",
+        "gadget.calendar.kw": "行事曆 日曆 日期 星期 月曆 calendar",
+        "gadget.notes.name": "自黏便箋",
+        "gadget.notes.desc": "經典 Windows 7 半透明粉彩桌面便箋，支援 6 種配色與自動儲存。",
+        "gadget.notes.kw": "便箋 便利貼 備忘錄 記事 sticky notes",
+        "clock.face.0": "現代銀輝",
+        "clock.face.1": "經典羅馬",
+        "clock.face.2": "Aero 琉璃藍",
+        "clock.face.3": "暗黑計時",
+        "cpu.style.0": "經典曜石黑",
+        "cpu.style.1": "拉絲鍍鉻銀",
+        "cpu.style.2": "Aero 藍寶石",
+        "note.color.yellow": "經典檸檬黃",
+        "note.color.blue": "天空蔚藍",
+        "note.color.green": "清新嫩綠",
+        "note.color.pink": "櫻花粉紅",
+        "note.color.purple": "薰衣草紫",
+        "note.color.white": "純淨瓷白",
+        "note.welcome": (
+            "歡迎使用 Aero7 桌面便箋！\n\n"
+            "• 按一下 + 新增便箋\n"
+            "• 按一下 ⚙ 切換 6 種經典配色\n"
+            "• 拖曳頂部標題條即可自由移動"
+        ),
+        "tip.close": "關閉小工具",
+        "tip.cycle_style": "切換外觀樣式",
+        "tip.cycle_face": "切換時鐘錶面",
+        "tip.cycle_color": "切換便箋配色",
+        "tip.toggle_cal": "切換精簡 / 月曆檢視",
+        "tip.new_note": "新增便箋",
+        "tip.open_gallery": "開啟桌面小工具庫",
+        "tip.close_strip": "關閉小工具展示欄",
+        "menu.gallery": "開啟桌面小工具庫...",
+        "menu.close": "關閉小工具",
+        "menu.new_note": "新增便箋",
+        "menu.cal_expand": "展開月曆檢視",
+        "menu.cal_compact": "精簡撕頁檢視",
+        "menu.cal_today": "跳至今天",
+        "cal.month_year": "{year}年 {month}",
+        "month.1": "1月",
+        "month.2": "2月",
+        "month.3": "3月",
+        "month.4": "4月",
+        "month.5": "5月",
+        "month.6": "6月",
+        "month.7": "7月",
+        "month.8": "8月",
+        "month.9": "9月",
+        "month.10": "10月",
+        "month.11": "11月",
+        "month.12": "12月",
+        "weekday.0": "星期一",
+        "weekday.1": "星期二",
+        "weekday.2": "星期三",
+        "weekday.3": "星期四",
+        "weekday.4": "星期五",
+        "weekday.5": "星期六",
+        "weekday.6": "星期日",
+        "wshort.0": "一",
+        "wshort.1": "二",
+        "wshort.2": "三",
+        "wshort.3": "四",
+        "wshort.4": "五",
+        "wshort.5": "六",
+        "wshort.6": "日",
+    },
+    "ja": {
+        "gallery.title": "デスクトップ ガジェット",
+        "gallery.add": "追加",
+        "gallery.focus": "表示",
+        "gallery.launch_all": "すべて起動",
+        "gallery.showcase": "サイドバー表示",
+        "gallery.close_all": "すべて閉じる",
+        "gallery.search_placeholder": "ガジェットを検索...",
+        "gallery.running": "実行中",
+        "gallery.empty_search": "一致するガジェットが見つかりません。",
+        "gallery.vendor": "Aero7 Ultimate · ネイティブ Cairo ガラス",
+        "gallery.hint": "ガジェットをダブルクリックするか「追加」をクリックしてデスクトップに配置します。",
+        "gallery.showcase_title": "Aero7 ガジェット バー",
+        "gadget.clock.name": "時計",
+        "gadget.clock.desc": "4種類のクラシック文字盤を切り替えられる Windows 7 アナログ時計です。",
+        "gadget.clock.kw": "時計 時間 アナログ clock time",
+        "gadget.cpumeter.name": "CPU メーター",
+        "gadget.cpumeter.desc": "CPU とメモリの使用率をリアルタイム表示する Windows 7 デュアルメーターです。",
+        "gadget.cpumeter.kw": "cpu メモリ メーター 監視 パフォーマンス ram",
+        "gadget.calendar.name": "カレンダー",
+        "gadget.calendar.desc": "光沢のある深紅の日めくりカレンダー。右下のめくれやダブルクリックで月間表示に切り替えます。",
+        "gadget.calendar.kw": "カレンダー 日付 曜日 月間 calendar",
+        "gadget.notes.name": "付箋",
+        "gadget.notes.desc": "6色のパステルカラーと自動保存に対応した半透明デスクトップ付箋です。",
+        "gadget.notes.kw": "付箋 メモ ノート sticky notes",
+        "clock.face.0": "モダン シルバー",
+        "clock.face.1": "クラシック ローマ",
+        "clock.face.2": "Aero ブルー ガラス",
+        "clock.face.3": "ダーク クロノ",
+        "cpu.style.0": "クラシック オブシディアン",
+        "cpu.style.1": "ブラッシュド クローム",
+        "cpu.style.2": "Aero サファイア",
+        "note.color.yellow": "イエロー",
+        "note.color.blue": "ブルー",
+        "note.color.green": "グリーン",
+        "note.color.pink": "ピンク",
+        "note.color.purple": "パープル",
+        "note.color.white": "ホワイト",
+        "note.welcome": (
+            "Aero7 付箋へようこそ！\n\n"
+            "• + で新しい付箋を作成\n"
+            "• ⚙ で6色のパステルカラーを切替\n"
+            "• 上部バーをドラッグして移動"
+        ),
+        "tip.close": "ガジェットを閉じる",
+        "tip.cycle_style": "スタイルを切り替え",
+        "tip.cycle_face": "文字盤を切り替え",
+        "tip.cycle_color": "付箋の色を切り替え",
+        "tip.toggle_cal": "コンパクト / 月間表示を切り替え",
+        "tip.new_note": "新しい付箋",
+        "tip.open_gallery": "ガジェット ギャラリーを開く",
+        "tip.close_strip": "ガジェット バーを閉じる",
+        "menu.gallery": "ガジェット ギャラリーを開く...",
+        "menu.close": "ガジェットを閉じる",
+        "menu.new_note": "新しい付箋",
+        "menu.cal_expand": "月間カレンダー表示",
+        "menu.cal_compact": "コンパクト日めくり表示",
+        "menu.cal_today": "今日に戻る",
+        "cal.month_year": "{year}年 {month}",
+        "month.1": "1月",
+        "month.2": "2月",
+        "month.3": "3月",
+        "month.4": "4月",
+        "month.5": "5月",
+        "month.6": "6月",
+        "month.7": "7月",
+        "month.8": "8月",
+        "month.9": "9月",
+        "month.10": "10月",
+        "month.11": "11月",
+        "month.12": "12月",
+        "weekday.0": "月曜日",
+        "weekday.1": "火曜日",
+        "weekday.2": "水曜日",
+        "weekday.3": "木曜日",
+        "weekday.4": "金曜日",
+        "weekday.5": "土曜日",
+        "weekday.6": "日曜日",
+        "wshort.0": "月",
+        "wshort.1": "火",
+        "wshort.2": "水",
+        "wshort.3": "木",
+        "wshort.4": "金",
+        "wshort.5": "土",
+        "wshort.6": "日",
+    },
+    "ko": {
+        "gallery.title": "바탕 화면 가젯",
+        "gallery.add": "추가",
+        "gallery.focus": "표시",
+        "gallery.launch_all": "모두 실행",
+        "gallery.showcase": "사이드바 스트립",
+        "gallery.close_all": "모두 닫기",
+        "gallery.search_placeholder": "가젯 검색...",
+        "gallery.running": "실행 중",
+        "gallery.empty_search": "검색과 일치하는 가젯이 없습니다.",
+        "gallery.vendor": "Aero7 Ultimate · 네이티브 Cairo 글래스",
+        "gallery.hint": "가젯을 두 번 클릭하거나 '추가'를 클릭하여 바탕 화면에 배치하세요.",
+        "gallery.showcase_title": "Aero7 가젯 스트립",
+        "gadget.clock.name": "시계",
+        "gadget.clock.desc": "4가지 클래식 다이얼 스타일을 지원하는 Windows 7 아날로그 시계입니다.",
+        "gadget.clock.kw": "시계 시간 아날로그 clock time",
+        "gadget.cpumeter.name": "CPU 측정기",
+        "gadget.cpumeter.desc": "실시간 CPU 및 메모리 사용률을 표시하는 Windows 7 듀얼 게이지 측정기입니다.",
+        "gadget.cpumeter.kw": "cpu 메모리 측정기 모니터 성능 ram",
+        "gadget.calendar.name": "일정",
+        "gadget.calendar.desc": "광택 있는 진홍색 일력 달력입니다. 모서리를 클릭하거나 두 번 클릭하면 월간 달력으로 펼쳐집니다.",
+        "gadget.calendar.kw": "달력 일정 날짜 요일 calendar",
+        "gadget.notes.name": "스티커 메모",
+        "gadget.notes.desc": "자동 저장과 6가지 파스텔 색상을 지원하는 반투명 Windows 7 메모장입니다.",
+        "gadget.notes.kw": "스티커 메모 노트 sticky notes",
+        "clock.face.0": "모던 실버",
+        "clock.face.1": "클래식 로마",
+        "clock.face.2": "Aero 블루 글래스",
+        "clock.face.3": "다크 크로노",
+        "cpu.style.0": "클래식 옵시디언",
+        "cpu.style.1": "브러시드 크롬",
+        "cpu.style.2": "Aero 사파이어",
+        "note.color.yellow": "노랑",
+        "note.color.blue": "파랑",
+        "note.color.green": "초록",
+        "note.color.pink": "분홍",
+        "note.color.purple": "보라",
+        "note.color.white": "흰색",
+        "note.welcome": (
+            "Aero7 스티커 메모에 오신 것을 환영합니다!\n\n"
+            "• + 버튼으로 새 메모 추가\n"
+            "• ⚙ 버튼으로 6가지 파스텔 색상 전환\n"
+            "• 상단 바를 드래그하여 자유롭게 이동"
+        ),
+        "tip.close": "가젯 닫기",
+        "tip.cycle_style": "스타일 전환",
+        "tip.cycle_face": "시계 스타일 전환",
+        "tip.cycle_color": "메모 색상 전환",
+        "tip.toggle_cal": "일력 / 월간 보기 전환",
+        "tip.new_note": "새 스티커 메모",
+        "tip.open_gallery": "가젯 갤러리 열기",
+        "tip.close_strip": "가젯 스트립 닫기",
+        "menu.gallery": "가젯 갤러리 열기...",
+        "menu.close": "가젯 닫기",
+        "menu.new_note": "새 스티커 메모",
+        "menu.cal_expand": "월간 달력 보기",
+        "menu.cal_compact": "컴팩트 일력 보기",
+        "menu.cal_today": "오늘로 이동",
+        "cal.month_year": "{year}년 {month}",
+        "month.1": "1월",
+        "month.2": "2월",
+        "month.3": "3월",
+        "month.4": "4월",
+        "month.5": "5월",
+        "month.6": "6월",
+        "month.7": "7월",
+        "month.8": "8월",
+        "month.9": "9월",
+        "month.10": "10월",
+        "month.11": "11월",
+        "month.12": "12월",
+        "weekday.0": "월요일",
+        "weekday.1": "화요일",
+        "weekday.2": "수요일",
+        "weekday.3": "목요일",
+        "weekday.4": "금요일",
+        "weekday.5": "토요일",
+        "weekday.6": "일요일",
+        "wshort.0": "월",
+        "wshort.1": "화",
+        "wshort.2": "수",
+        "wshort.3": "목",
+        "wshort.4": "금",
+        "wshort.5": "토",
+        "wshort.6": "일",
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Atomic JSON Persistence Helpers & Sticky Notes Store
+# ---------------------------------------------------------------------------
+
+
+def load_json_safe(path: Path, default: Any) -> Any:
+    try:
+        if path.is_file():
+            with path.open("r", encoding="utf-8") as fh:
+                return json.load(fh)
+    except Exception:
+        pass
+    return default
+
+
+def save_json_atomic(path: Path, data: Any) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        with tmp.open("w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+class StickyNotesStore:
+    """Shared persistence manager for ~/.config/aero7-sticky-notes.json."""
+
+    def __init__(self, path: Path = STICKY_NOTES_PATH) -> None:
+        self.path = path
+        self._notes: list[dict[str, str]] = []
+        self._loaded = False
+
+    def load(self, default_text: str = "") -> list[dict[str, str]]:
+        if not self._loaded:
+            raw = load_json_safe(self.path, None)
+            items: list[dict[str, str]] = []
+            if isinstance(raw, dict) and isinstance(raw.get("notes"), list):
+                for entry in raw["notes"]:
+                    if isinstance(entry, dict):
+                        nid = str(entry.get("id") or f"note-{uuid.uuid4().hex[:8]}")
+                        color = str(entry.get("color") or "yellow")
+                        if color not in STICKY_PALETTES:
+                            color = "yellow"
+                        text = str(entry.get("text") or "")
+                        items.append({"id": nid, "color": color, "text": text})
+            self._notes = items
+            self._loaded = True
+        if not self._notes:
+            self.create_note(color="yellow", text=default_text)
+        return list(self._notes)
+
+    def get_note(self, note_id: str) -> dict[str, str] | None:
+        for item in self._notes:
+            if item["id"] == note_id:
+                return item
+        return None
+
+    def create_note(self, color: str | None = None, text: str = "") -> dict[str, str]:
+        if color is None or color not in STICKY_PALETTES:
+            idx = len(self._notes) % len(STICKY_COLOR_ORDER)
+            color = STICKY_COLOR_ORDER[idx]
+        entry = {
+            "id": f"note-{uuid.uuid4().hex[:8]}",
+            "color": color,
+            "text": text,
+        }
+        self._notes.append(entry)
+        self.save()
+        return entry
+
+    def update_note(self, note_id: str, *, text: str | None = None, color: str | None = None) -> None:
+        for item in self._notes:
+            if item["id"] == note_id:
+                if text is not None:
+                    item["text"] = text
+                if color is not None and color in STICKY_PALETTES:
+                    item["color"] = color
+                self.save()
+                return
+        entry = {
+            "id": note_id,
+            "color": color if color in STICKY_PALETTES else "yellow",
+            "text": text or "",
+        }
+        self._notes.append(entry)
+        self.save()
+
+    def delete_note(self, note_id: str) -> None:
+        before = len(self._notes)
+        self._notes = [item for item in self._notes if item["id"] != note_id]
+        if len(self._notes) != before:
+            self.save()
+
+    def save(self) -> None:
+        save_json_atomic(self.path, {"notes": self._notes})
+
+
+# ---------------------------------------------------------------------------
+# Live System Metrics Reader (/proc/stat + /proc/meminfo)
+# ---------------------------------------------------------------------------
+
+
+class SystemMetricsReader:
+    """Ref-counted live CPU & RAM percentage reader using Linux /proc."""
+
+    def __init__(self) -> None:
+        self._listeners: list[Callable[[float, float], None]] = []
+        self._prev_cpu: tuple[int, int] | None = None
+        self._prime_id: int = 0
+        self._poll_id: int = 0
+        self.cpu_pct: float = 0.0
+        self.ram_pct: float = 0.0
+        self._prime_initial()
+
+    @staticmethod
+    def _read_cpu_raw() -> tuple[int, int] | None:
+        try:
+            with open("/proc/stat", "r", encoding="utf-8") as fh:
+                line = fh.readline()
+            parts = line.split()
+            if not parts or parts[0] != "cpu" or len(parts) < 5:
+                return None
+            vals = [int(v) for v in parts[1:9]]
+            total = sum(vals)
+            idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+            return total, idle
+        except Exception:
+            return None
+
+    @staticmethod
+    def _read_load_estimate() -> float:
+        try:
+            with open("/proc/loadavg", "r", encoding="utf-8") as fh:
+                load1 = float(fh.readline().split()[0])
+            ncpu = max(1, os.cpu_count() or 1)
+            return max(3.0, min(95.0, (load1 / ncpu) * 100.0))
+        except Exception:
+            return 14.0
+
+    @staticmethod
+    def _read_mem_pct() -> float:
+        try:
+            mem_total = 0
+            mem_avail = -1
+            mem_free = 0
+            buffers = 0
+            cached = 0
+            with open("/proc/meminfo", "r", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith("MemTotal:"):
+                        mem_total = int(line.split()[1])
+                    elif line.startswith("MemAvailable:"):
+                        mem_avail = int(line.split()[1])
+                    elif line.startswith("MemFree:"):
+                        mem_free = int(line.split()[1])
+                    elif line.startswith("Buffers:"):
+                        buffers = int(line.split()[1])
+                    elif line.startswith("Cached:"):
+                        cached = int(line.split()[1])
+            if mem_total <= 0:
+                return 0.0
+            avail = mem_avail if mem_avail >= 0 else (mem_free + buffers + cached)
+            used = max(0, mem_total - avail)
+            return max(0.0, min(100.0, (used / mem_total) * 100.0))
+        except Exception:
+            return 38.0
+
+    def _prime_initial(self) -> None:
+        self._prev_cpu = self._read_cpu_raw()
+        self.ram_pct = self._read_mem_pct()
+        self.cpu_pct = self._read_load_estimate()
+
+    def _sample(self) -> None:
+        cur = self._read_cpu_raw()
+        if cur is not None and self._prev_cpu is not None:
+            dt = cur[0] - self._prev_cpu[0]
+            di = cur[1] - self._prev_cpu[1]
+            if dt > 0:
+                busy = max(0, dt - di)
+                self.cpu_pct = max(0.0, min(100.0, (busy / dt) * 100.0))
+            self._prev_cpu = cur
+        elif cur is not None:
+            self._prev_cpu = cur
+        self.ram_pct = self._read_mem_pct()
+        for cb in list(self._listeners):
+            try:
+                cb(self.cpu_pct, self.ram_pct)
+            except Exception:
+                pass
+
+    def _on_prime_tick(self) -> bool:
+        self._prime_id = 0
+        self._sample()
+        return False
+
+    def _on_poll_tick(self) -> bool:
+        self._sample()
+        return True
+
+    def subscribe(self, cb: Callable[[float, float], None]) -> None:
+        if cb not in self._listeners:
+            self._listeners.append(cb)
+        if self._poll_id == 0:
+            self._prev_cpu = self._read_cpu_raw()
+            self.ram_pct = self._read_mem_pct()
+            if self._prime_id == 0:
+                self._prime_id = GLib.timeout_add(350, self._on_prime_tick)
+            self._poll_id = GLib.timeout_add(1000, self._on_poll_tick)
+        cb(self.cpu_pct, self.ram_pct)
+
+    def unsubscribe(self, cb: Callable[[float, float], None]) -> None:
+        if cb in self._listeners:
+            self._listeners.remove(cb)
+        if not self._listeners:
+            if self._prime_id:
+                GLib.source_remove(self._prime_id)
+                self._prime_id = 0
+            if self._poll_id:
+                GLib.source_remove(self._poll_id)
+                self._poll_id = 0
+
+
+_METRICS_READER: SystemMetricsReader | None = None
+
+
+def get_metrics_reader() -> SystemMetricsReader:
+    global _METRICS_READER
+    if _METRICS_READER is None:
+        _METRICS_READER = SystemMetricsReader()
+    return _METRICS_READER
+
+
+# ---------------------------------------------------------------------------
+# Cairo + PangoCairo Vector Drawing Helpers
+# ---------------------------------------------------------------------------
+
+
+def _rounded_rect(cr: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:
+    r = max(0.0, min(r, w / 2.0, h / 2.0))
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2.0, 0.0)
+    cr.arc(x + w - r, y + h - r, r, 0.0, math.pi / 2.0)
+    cr.arc(x + r, y + h - r, r, math.pi / 2.0, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3.0 * math.pi / 2.0)
+    cr.close_path()
+
+
+def _rounded_rect_corners(
+    cr: cairo.Context,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    r_tl: float,
+    r_tr: float,
+    r_br: float,
+    r_bl: float,
+) -> None:
+    cr.new_sub_path()
+    cr.arc(x + w - r_tr, y + r_tr, r_tr, -math.pi / 2.0, 0.0)
+    cr.arc(x + w - r_br, y + h - r_br, r_br, 0.0, math.pi / 2.0)
+    cr.arc(x + r_bl, y + h - r_bl, r_bl, math.pi / 2.0, math.pi)
+    cr.arc(x + r_tl, y + r_tl, r_tl, math.pi, 3.0 * math.pi / 2.0)
+    cr.close_path()
+
+
+def _draw_circle_drop_shadow(
+    cr: cairo.Context,
+    cx: float,
+    cy: float,
+    r: float,
+    dy: float = 4.0,
+    spread: float = 9.0,
+    alpha: float = 0.42,
+) -> None:
+    grad = cairo.RadialGradient(cx, cy + dy, r * 0.72, cx, cy + dy, r + spread)
+    grad.add_color_stop_rgba(0.0, 0.02, 0.05, 0.10, alpha)
+    grad.add_color_stop_rgba(0.62, 0.02, 0.05, 0.10, alpha * 0.45)
+    grad.add_color_stop_rgba(1.0, 0.02, 0.05, 0.10, 0.0)
+    cr.set_source(grad)
+    cr.arc(cx, cy + dy, r + spread, 0, 2 * math.pi)
+    cr.fill()
+
+
+def _draw_rrect_drop_shadow(
+    cr: cairo.Context,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    r: float,
+    dy: float = 3.5,
+    layers: int = 6,
+    max_alpha: float = 0.24,
+) -> None:
+    for i in range(layers, 0, -1):
+        pad = i * 1.45
+        frac = 1.0 - (i - 1) / layers
+        a = max_alpha * (frac ** 1.7) * 0.42
+        _rounded_rect(cr, x - pad, y + dy - pad * 0.55, w + pad * 2.0, h + pad * 1.85, r + pad * 0.8)
+        cr.set_source_rgba(0.02, 0.05, 0.12, a)
+        cr.fill()
+
+
+def _draw_pango_text(
+    cr: cairo.Context,
+    text: str,
+    x: float,
+    y: float,
+    px_size: float,
+    rgba: tuple[float, float, float, float],
+    *,
+    family: str = "Segoe UI, Noto Sans CJK SC, Noto Sans, Cantarell, sans-serif",
+    weight: Pango.Weight = Pango.Weight.NORMAL,
+    style: Pango.Style = Pango.Style.NORMAL,
+    halign: str = "center",
+    valign: str = "center",
+    max_width: float | None = None,
+    shadow_rgba: tuple[float, float, float, float] | None = None,
+    shadow_dx: float = 0.0,
+    shadow_dy: float = 1.0,
+) -> tuple[float, float]:
+    layout = PangoCairo.create_layout(cr)
+    desc = Pango.FontDescription()
+    desc.set_family(family)
+    desc.set_weight(weight)
+    desc.set_style(style)
+    desc.set_absolute_size(int(round(px_size * Pango.SCALE)))
+    layout.set_font_description(desc)
+    layout.set_text(text, -1)
+    if max_width is not None:
+        layout.set_width(int(round(max_width * Pango.SCALE)))
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+        if halign == "center":
+            layout.set_alignment(Pango.Alignment.CENTER)
+        elif halign == "right":
+            layout.set_alignment(Pango.Alignment.RIGHT)
+        else:
+            layout.set_alignment(Pango.Alignment.LEFT)
+
+    ink, logical = layout.get_pixel_extents()
+    tw = float(logical.width)
+    th = float(logical.height)
+
+    if max_width is not None:
+        draw_x = x - max_width / 2.0 if halign == "center" else (x - max_width if halign == "right" else x)
+    else:
+        draw_x = x - tw / 2.0 if halign == "center" else (x - tw if halign == "right" else x)
+
+    draw_y = y - th / 2.0 if valign == "center" else (y - th if valign == "bottom" else y)
+
+    if shadow_rgba is not None:
+        cr.save()
+        cr.move_to(draw_x + shadow_dx, draw_y + shadow_dy)
+        cr.set_source_rgba(*shadow_rgba)
+        PangoCairo.show_layout(cr, layout)
+        cr.restore()
+
+    cr.save()
+    cr.move_to(draw_x, draw_y)
+    cr.set_source_rgba(*rgba)
+    PangoCairo.show_layout(cr, layout)
+    cr.restore()
+    return tw, th
+
+
+def _hex_to_rgb(hex_color: str) -> tuple[float, float, float]:
+    h = hex_color.lstrip("#")
+    return (
+        int(h[0:2], 16) / 255.0,
+        int(h[2:4], 16) / 255.0,
+        int(h[4:6], 16) / 255.0,
+    )
+
+
+def _attach_context_popover(
+    widget: Gtk.Widget,
+    builder: Callable[[Gtk.Popover, Gtk.Box], None],
+) -> Gtk.GestureClick:
+    """Attach a right-click gesture opening an authentic Windows 7 Aero popover."""
+    state: dict[str, Gtk.Popover | None] = {"pop": None}
+
+    def _on_pressed(gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        old = state["pop"]
+        if old is not None:
+            try:
+                old.popdown()
+                old.unparent()
+            except Exception:
+                pass
+        pop = Gtk.Popover()
+        pop.add_css_class("aero7-popover")
+        pop.set_has_arrow(False)
+        pop.set_parent(widget)
+        rect = Gdk.Rectangle()
+        rect.x = int(x)
+        rect.y = int(y)
+        rect.width = 1
+        rect.height = 1
+        pop.set_pointing_to(rect)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        builder(pop, box)
+        pop.set_child(box)
+        state["pop"] = pop
+        pop.popup()
+
+    click = Gtk.GestureClick()
+    click.set_button(3)
+    click.connect("pressed", _on_pressed)
+    widget.add_controller(click)
+    return click
+
+
+def _add_pop_item(
+    pop: Gtk.Popover,
+    box: Gtk.Box,
+    label: str,
+    callback: Callable[[], Any],
+    *,
+    checked: bool | None = None,
+    swatch_hex: str | None = None,
+) -> None:
+    btn = Gtk.Button()
+    btn.add_css_class("aero7-menu-row")
+    if checked is True:
+        btn.add_css_class("active-mode")
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+    if swatch_hex is not None:
+        dot = Gtk.DrawingArea()
+        dot.set_content_width(12)
+        dot.set_content_height(12)
+        dot.set_valign(Gtk.Align.CENTER)
+        r, g, b = _hex_to_rgb(swatch_hex)
+
+        def _draw_dot(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+            _rounded_rect(cr, 1.0, 1.0, w - 2.0, h - 2.0, 2.5)
+            cr.set_source_rgb(r, g, b)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.15, 0.22, 0.30, 0.55)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+        dot.set_draw_func(_draw_dot)
+        row.append(dot)
+
+    prefix = "✓ " if checked is True else ("   " if checked is False else "")
+    lbl = Gtk.Label(label=f"{prefix}{label}", xalign=0.0)
+    lbl.set_hexpand(True)
+    row.append(lbl)
+    btn.set_child(row)
+    btn.connect("clicked", lambda _b: (pop.popdown(), callback()))
+    box.append(btn)
+
+
+# ---------------------------------------------------------------------------
+# Gadget 1: ClockGadget (156x156px, 4 Switchable Classic Windows 7 Faces)
+# ---------------------------------------------------------------------------
+
+
+def draw_clock_artwork(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    face_index: int,
+    now: datetime.datetime,
+) -> None:
+    """Render museum-grade Windows 7 Analog Clock scaled cleanly into (w, h)."""
+    base = 156.0
+    scale = min(w / base, h / base)
+    cr.save()
+    cr.translate((w - base * scale) / 2.0, (h - base * scale) / 2.0)
+    cr.scale(scale, scale)
+
+    cx, cy = 78.0, 76.0
+    r_outer = 64.0
+    r_face = 56.2
+    face = face_index % CLOCK_FACE_COUNT
+
+    # 1. Soft circular ambient drop shadow
+    _draw_circle_drop_shadow(cr, cx, cy, r_outer, dy=4.2, spread=9.5, alpha=0.42 if face != 2 else 0.30)
+
+    # 2. Outer metallic / glass bezel
+    if face == 0:  # Modern Silver
+        bezel = cairo.LinearGradient(cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer)
+        bezel.add_color_stop_rgb(0.00, 0.96, 0.97, 0.99)
+        bezel.add_color_stop_rgb(0.22, 0.78, 0.83, 0.88)
+        bezel.add_color_stop_rgb(0.46, 0.48, 0.54, 0.60)
+        bezel.add_color_stop_rgb(0.72, 0.87, 0.90, 0.94)
+        bezel.add_color_stop_rgb(1.00, 0.44, 0.50, 0.56)
+        cr.arc(cx, cy, r_outer, 0, 2 * math.pi)
+        cr.set_source(bezel)
+        cr.fill()
+
+        # Crisp dark steel outer edge + specular inner bevel
+        cr.arc(cx, cy, r_outer - 0.5, 0, 2 * math.pi)
+        cr.set_source_rgba(0.16, 0.22, 0.29, 0.82)
+        cr.set_line_width(1.1)
+        cr.stroke()
+
+        cr.arc(cx, cy, r_outer - 2.2, 0, 2 * math.pi)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.78)
+        cr.set_line_width(1.2)
+        cr.stroke()
+
+        # Inner stepped chrome ring
+        inner_bez = cairo.LinearGradient(cx, cy - r_face - 4, cx, cy + r_face + 4)
+        inner_bez.add_color_stop_rgb(0.0, 0.46, 0.52, 0.60)
+        inner_bez.add_color_stop_rgb(0.5, 0.86, 0.90, 0.94)
+        inner_bez.add_color_stop_rgb(1.0, 0.96, 0.98, 1.00)
+        cr.arc(cx, cy, r_face + 3.0, 0, 2 * math.pi)
+        cr.set_source(inner_bez)
+        cr.fill()
+
+    elif face == 1:  # Classic Roman (Antique Bronze / Gold)
+        bezel = cairo.LinearGradient(cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer)
+        bezel.add_color_stop_rgb(0.00, 0.97, 0.89, 0.68)
+        bezel.add_color_stop_rgb(0.24, 0.80, 0.63, 0.32)
+        bezel.add_color_stop_rgb(0.48, 0.46, 0.33, 0.13)
+        bezel.add_color_stop_rgb(0.76, 0.88, 0.74, 0.44)
+        bezel.add_color_stop_rgb(1.00, 0.38, 0.26, 0.09)
+        cr.arc(cx, cy, r_outer, 0, 2 * math.pi)
+        cr.set_source(bezel)
+        cr.fill()
+
+        cr.arc(cx, cy, r_outer - 0.5, 0, 2 * math.pi)
+        cr.set_source_rgba(0.28, 0.18, 0.06, 0.88)
+        cr.set_line_width(1.2)
+        cr.stroke()
+
+        cr.arc(cx, cy, r_outer - 2.3, 0, 2 * math.pi)
+        cr.set_source_rgba(1.0, 0.96, 0.82, 0.72)
+        cr.set_line_width(1.1)
+        cr.stroke()
+
+        inner_bez = cairo.LinearGradient(cx, cy - r_face - 3, cx, cy + r_face + 3)
+        inner_bez.add_color_stop_rgb(0.0, 0.42, 0.29, 0.12)
+        inner_bez.add_color_stop_rgb(1.0, 0.94, 0.84, 0.56)
+        cr.arc(cx, cy, r_face + 2.8, 0, 2 * math.pi)
+        cr.set_source(inner_bez)
+        cr.fill()
+
+    elif face == 2:  # Aero Blue Glass (Translucent Sapphire Crystal)
+        bezel = cairo.LinearGradient(cx, cy - r_outer, cx, cy + r_outer)
+        bezel.add_color_stop_rgba(0.00, 0.86, 0.96, 1.00, 0.82)
+        bezel.add_color_stop_rgba(0.45, 0.36, 0.68, 0.94, 0.66)
+        bezel.add_color_stop_rgba(0.55, 0.16, 0.44, 0.76, 0.72)
+        bezel.add_color_stop_rgba(1.00, 0.46, 0.84, 1.00, 0.78)
+        cr.arc(cx, cy, r_outer, 0, 2 * math.pi)
+        cr.set_source(bezel)
+        cr.fill()
+
+        cr.arc(cx, cy, r_outer - 0.5, 0, 2 * math.pi)
+        cr.set_source_rgba(0.08, 0.28, 0.52, 0.86)
+        cr.set_line_width(1.2)
+        cr.stroke()
+
+        cr.arc(cx, cy, r_outer - 1.9, 0, 2 * math.pi)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.86)
+        cr.set_line_width(1.2)
+        cr.stroke()
+
+    else:  # 3: Dark Chrono (Obsidian-Carbon)
+        bezel = cairo.LinearGradient(cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer)
+        bezel.add_color_stop_rgb(0.00, 0.46, 0.51, 0.58)
+        bezel.add_color_stop_rgb(0.28, 0.19, 0.22, 0.27)
+        bezel.add_color_stop_rgb(0.54, 0.08, 0.10, 0.13)
+        bezel.add_color_stop_rgb(0.80, 0.30, 0.35, 0.42)
+        bezel.add_color_stop_rgb(1.00, 0.10, 0.12, 0.16)
+        cr.arc(cx, cy, r_outer, 0, 2 * math.pi)
+        cr.set_source(bezel)
+        cr.fill()
+
+        cr.arc(cx, cy, r_outer - 0.6, 0, 2 * math.pi)
+        cr.set_source_rgba(0.04, 0.05, 0.08, 0.95)
+        cr.set_line_width(1.2)
+        cr.stroke()
+
+        cr.arc(cx, cy, r_outer - 2.3, 0, 2 * math.pi)
+        cr.set_source_rgba(0.75, 0.84, 0.94, 0.45)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        cr.arc(cx, cy, r_face + 2.6, 0, 2 * math.pi)
+        cr.set_source_rgba(0.05, 0.07, 0.10, 0.96)
+        cr.fill()
+
+    # 3. Dial face background
+    if face == 0:
+        dial = cairo.RadialGradient(cx, cy - 10, 4, cx, cy, r_face)
+        dial.add_color_stop_rgb(0.00, 1.00, 1.00, 1.00)
+        dial.add_color_stop_rgb(0.76, 0.95, 0.97, 0.99)
+        dial.add_color_stop_rgb(1.00, 0.84, 0.88, 0.93)
+        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.set_source(dial)
+        cr.fill()
+
+        # Soft recessed inner dial shadow
+        rim = cairo.RadialGradient(cx, cy + 2, r_face - 6, cx, cy, r_face)
+        rim.add_color_stop_rgba(0.0, 0.08, 0.15, 0.24, 0.0)
+        rim.add_color_stop_rgba(1.0, 0.08, 0.15, 0.24, 0.28)
+        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.set_source(rim)
+        cr.fill()
+
+    elif face == 1:
+        dial = cairo.RadialGradient(cx, cy - 8, 4, cx, cy, r_face)
+        dial.add_color_stop_rgb(0.00, 1.00, 0.99, 0.95)
+        dial.add_color_stop_rgb(0.74, 0.97, 0.93, 0.84)
+        dial.add_color_stop_rgb(1.00, 0.86, 0.78, 0.62)
+        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.set_source(dial)
+        cr.fill()
+
+        # Vintage railroad minute track rings
+        cr.set_source_rgba(0.42, 0.32, 0.18, 0.52)
+        cr.set_line_width(0.8)
+        cr.arc(cx, cy, r_face - 3.6, 0, 2 * math.pi)
+        cr.stroke()
+        cr.arc(cx, cy, r_face - 7.0, 0, 2 * math.pi)
+        cr.stroke()
+
+    elif face == 2:
+        dial = cairo.RadialGradient(cx, cy - 6, 4, cx, cy, r_face)
+        dial.add_color_stop_rgba(0.00, 0.09, 0.34, 0.64, 0.74)
+        dial.add_color_stop_rgba(0.68, 0.05, 0.22, 0.46, 0.80)
+        dial.add_color_stop_rgba(1.00, 0.03, 0.13, 0.30, 0.88)
+        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.set_source(dial)
+        cr.fill()
+
+        # Luminous lower cyan aurora caustic inside sapphire crystal
+        aurora = cairo.RadialGradient(cx, cy + 36, 4, cx, cy + 34, 42)
+        aurora.add_color_stop_rgba(0.0, 0.38, 0.90, 1.0, 0.46)
+        aurora.add_color_stop_rgba(0.55, 0.18, 0.66, 0.98, 0.20)
+        aurora.add_color_stop_rgba(1.0, 0.10, 0.44, 0.88, 0.0)
+        cr.save()
+        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.clip()
+        cr.set_source(aurora)
+        cr.rectangle(cx - r_face, cy - r_face, r_face * 2, r_face * 2)
+        cr.fill()
+        cr.restore()
+
+    else:  # Dark Chrono
+        dial = cairo.RadialGradient(cx, cy - 8, 4, cx, cy, r_face)
+        dial.add_color_stop_rgb(0.00, 0.14, 0.17, 0.22)
+        dial.add_color_stop_rgb(0.70, 0.08, 0.10, 0.14)
+        dial.add_color_stop_rgb(1.00, 0.04, 0.05, 0.07)
+        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.set_source(dial)
+        cr.fill()
+
+        # Subtle concentric tactical sub-ring
+        cr.arc(cx, cy, r_face - 14.0, 0, 2 * math.pi)
+        cr.set_source_rgba(0.24, 0.72, 1.0, 0.16)
+        cr.set_line_width(0.8)
+        cr.stroke()
+
+    # 4. Tick marks & numerals
+    for i in range(60):
+        angle = (i * 6.0 - 90.0) * math.pi / 180.0
+        ca, sa = math.cos(angle), math.sin(angle)
+        is_hour = (i % 5 == 0)
+        is_cardinal = (i % 15 == 0)
+
+        if face == 0:
+            r1 = r_face - (9.5 if is_hour else 5.8)
+            r2 = r_face - 2.6
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_width(2.3 if is_cardinal else (1.7 if is_hour else 0.85))
+            cr.set_source_rgba(0.11, 0.16, 0.22, 0.94 if is_hour else 0.45)
+        elif face == 1:
+            r1 = r_face - (7.0 if is_hour else 6.8)
+            r2 = r_face - 3.6
+            cr.set_line_cap(cairo.LINE_CAP_BUTT)
+            cr.set_line_width(1.6 if is_hour else 0.7)
+            cr.set_source_rgba(0.24, 0.17, 0.09, 0.88 if is_hour else 0.42)
+        elif face == 2:
+            r1 = r_face - (9.4 if is_hour else 5.6)
+            r2 = r_face - 2.6
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_width(2.2 if is_cardinal else (1.6 if is_hour else 0.8))
+            cr.set_source_rgba(0.76, 0.96, 1.0, 0.95 if is_hour else 0.45)
+        else:
+            r1 = r_face - (9.6 if is_hour else 5.5)
+            r2 = r_face - 2.4
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_width(2.3 if is_cardinal else (1.6 if is_hour else 0.8))
+            if is_hour:
+                cr.set_source_rgba(0.22, 0.76, 1.0, 0.96)
+            else:
+                cr.set_source_rgba(0.62, 0.70, 0.80, 0.40)
+
+        cr.move_to(cx + ca * r1, cy + sa * r1)
+        cr.line_to(cx + ca * r2, cy + sa * r2)
+        cr.stroke()
+
+    if face == 0:
+        num_r = r_face - 17.5
+        for txt, deg in (("12", -90), ("3", 0), ("6", 90), ("9", 180)):
+            rad = math.radians(deg)
+            _draw_pango_text(
+                cr,
+                txt,
+                cx + math.cos(rad) * num_r,
+                cy + math.sin(rad) * num_r,
+                13.5,
+                (0.11, 0.16, 0.23, 0.96),
+                weight=Pango.Weight.BOLD,
+            )
+        _draw_pango_text(
+            cr,
+            "AERO 7",
+            cx,
+            cy - 18.5,
+            6.2,
+            (0.38, 0.46, 0.56, 0.72),
+            weight=Pango.Weight.SEMIBOLD,
+        )
+    elif face == 1:
+        num_r = r_face - 16.5
+        for txt, deg in (("XII", -90), ("III", 0), ("VI", 90), ("IX", 180)):
+            rad = math.radians(deg)
+            _draw_pango_text(
+                cr,
+                txt,
+                cx + math.cos(rad) * num_r,
+                cy + math.sin(rad) * num_r,
+                12.2,
+                (0.22, 0.14, 0.06, 0.96),
+                family="Georgia, Noto Serif, DejaVu Serif, serif",
+                weight=Pango.Weight.BOLD,
+            )
+        # Small bronze hour pips for intermediate hours
+        for hr in (1, 2, 4, 5, 7, 8, 10, 11):
+            rad = math.radians(hr * 30 - 90)
+            cr.arc(cx + math.cos(rad) * (num_r + 1.2), cy + math.sin(rad) * (num_r + 1.2), 1.5, 0, 2 * math.pi)
+            cr.set_source_rgba(0.45, 0.31, 0.12, 0.78)
+            cr.fill()
+    elif face == 2:
+        num_r = r_face - 17.5
+        for txt, deg in (("12", -90), ("3", 0), ("6", 90), ("9", 180)):
+            rad = math.radians(deg)
+            _draw_pango_text(
+                cr,
+                txt,
+                cx + math.cos(rad) * num_r,
+                cy + math.sin(rad) * num_r,
+                13.2,
+                (0.95, 0.99, 1.0, 0.98),
+                weight=Pango.Weight.BOLD,
+                shadow_rgba=(0.06, 0.45, 0.85, 0.78),
+                shadow_dy=0.8,
+            )
+    else:  # Dark Chrono
+        num_r = r_face - 17.5
+        for txt, deg in (("12", -90), ("3", 0), ("6", 90), ("9", 180)):
+            rad = math.radians(deg)
+            _draw_pango_text(
+                cr,
+                txt,
+                cx + math.cos(rad) * num_r,
+                cy + math.sin(rad) * num_r,
+                12.4,
+                (0.88, 0.93, 0.98, 0.96),
+                weight=Pango.Weight.BOLD,
+            )
+        # Miniature Swiss date aperture above 6 o'clock
+        dx, dy_box, dw, dh = cx - 9.5, cy + 16.5, 19.0, 12.5
+        _rounded_rect(cr, dx, dy_box, dw, dh, 2.0)
+        cr.set_source_rgb(0.03, 0.04, 0.06)
+        cr.fill_preserve()
+        cr.set_source_rgba(0.28, 0.76, 1.0, 0.65)
+        cr.set_line_width(0.8)
+        cr.stroke()
+        _draw_pango_text(
+            cr,
+            f"{now.day:02d}",
+            cx,
+            dy_box + dh / 2.0,
+            8.2,
+            (0.86, 0.96, 1.0, 0.96),
+            family="Consolas, DejaVu Sans Mono, monospace",
+            weight=Pango.Weight.BOLD,
+        )
+
+    # 5. Clock hands (with realistic cast drop shadow on dial)
+    sec = now.second
+    minute = now.minute + sec / 60.0
+    hour = (now.hour % 12) + minute / 60.0
+
+    ang_hr = math.radians(hour * 30.0 - 90.0)
+    ang_min = math.radians(minute * 6.0 - 90.0)
+    ang_sec = math.radians(sec * 6.0 - 90.0)
+
+    def _draw_tapered_hand(
+        angle: float,
+        length: float,
+        tail: float,
+        base_w: float,
+        tip_w: float,
+        fill_rgba: tuple[float, float, float, float],
+        stripe_rgba: tuple[float, float, float, float] | None = None,
+        ornate_ring: bool = False,
+    ) -> None:
+        # Soft cast shadow
+        cr.save()
+        cr.translate(cx + 1.4, cy + 2.0)
+        cr.rotate(angle)
+        cr.move_to(-tail, -base_w * 0.72)
+        cr.line_to(length, -tip_w * 0.5)
+        cr.line_to(length + 2.4, 0.0)
+        cr.line_to(length, tip_w * 0.5)
+        cr.line_to(-tail, base_w * 0.72)
+        cr.close_path()
+        cr.set_source_rgba(0.0, 0.02, 0.08, 0.30)
+        cr.fill()
+        cr.restore()
+
+        # Actual hand body
+        cr.save()
+        cr.translate(cx, cy)
+        cr.rotate(angle)
+        cr.move_to(-tail, -base_w * 0.72)
+        cr.line_to(length, -tip_w * 0.5)
+        cr.line_to(length + 2.4, 0.0)
+        cr.line_to(length, tip_w * 0.5)
+        cr.line_to(-tail, base_w * 0.72)
+        cr.close_path()
+        cr.set_source_rgba(*fill_rgba)
+        cr.fill()
+
+        if ornate_ring:
+            ring_x = length * 0.70
+            cr.arc(ring_x, 0.0, 2.7, 0, 2 * math.pi)
+            cr.set_source_rgba(*fill_rgba)
+            cr.set_line_width(1.3)
+            cr.stroke()
+
+        if stripe_rgba is not None:
+            cr.move_to(4.0, 0.0)
+            cr.line_to(length - 3.5, 0.0)
+            cr.set_source_rgba(*stripe_rgba)
+            cr.set_line_width(max(0.9, tip_w * 0.65))
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.stroke()
+        cr.restore()
+
+    if face == 0:
+        _draw_tapered_hand(ang_hr, 32.0, 10.5, 3.6, 1.9, (0.09, 0.12, 0.16, 0.98), (0.94, 0.97, 1.0, 0.70))
+        _draw_tapered_hand(ang_min, 45.0, 12.5, 2.9, 1.4, (0.11, 0.15, 0.20, 0.98), (0.94, 0.97, 1.0, 0.70))
+        sec_col = (0.84, 0.13, 0.10, 0.98)
+    elif face == 1:
+        _draw_tapered_hand(ang_hr, 31.0, 9.5, 3.2, 1.3, (0.16, 0.11, 0.06, 0.98), ornate_ring=True)
+        _draw_tapered_hand(ang_min, 44.5, 11.5, 2.4, 1.0, (0.18, 0.12, 0.07, 0.98), ornate_ring=True)
+        sec_col = (0.68, 0.47, 0.14, 0.96)
+    elif face == 2:
+        _draw_tapered_hand(ang_hr, 32.0, 10.0, 3.5, 1.8, (0.96, 0.99, 1.0, 0.98), (0.64, 0.92, 1.0, 0.75))
+        _draw_tapered_hand(ang_min, 45.0, 12.0, 2.8, 1.3, (0.96, 0.99, 1.0, 0.98), (0.64, 0.92, 1.0, 0.75))
+        sec_col = (0.42, 0.92, 1.0, 0.98)
+    else:
+        _draw_tapered_hand(ang_hr, 31.5, 10.0, 3.8, 2.0, (0.82, 0.87, 0.93, 0.98), (0.28, 0.84, 1.0, 0.90))
+        _draw_tapered_hand(ang_min, 45.0, 12.0, 3.0, 1.5, (0.86, 0.90, 0.96, 0.98), (0.28, 0.84, 1.0, 0.90))
+        sec_col = (1.0, 0.20, 0.16, 0.98)
+
+    # Sweep second hand + counterweight eyelet
+    cr.save()
+    cr.translate(cx + 1.0, cy + 1.6)
+    cr.rotate(ang_sec)
+    cr.move_to(-15.0, 0.0)
+    cr.line_to(47.5, 0.0)
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.24)
+    cr.set_line_width(1.3)
+    cr.stroke()
+    cr.restore()
+
+    cr.save()
+    cr.translate(cx, cy)
+    cr.rotate(ang_sec)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.move_to(-14.5, 0.0)
+    cr.line_to(47.5, 0.0)
+    cr.set_source_rgba(*sec_col)
+    cr.set_line_width(1.35)
+    cr.stroke()
+    cr.arc(-11.0, 0.0, 2.3, 0, 2 * math.pi)
+    cr.fill()
+    cr.restore()
+
+    # Center sculpted hub pin
+    hub = cairo.RadialGradient(cx - 1.5, cy - 1.5, 0.5, cx, cy, 4.8)
+    if face == 1:
+        hub.add_color_stop_rgb(0.0, 1.0, 0.94, 0.72)
+        hub.add_color_stop_rgb(0.65, 0.74, 0.54, 0.22)
+        hub.add_color_stop_rgb(1.0, 0.36, 0.24, 0.08)
+    elif face == 2:
+        hub.add_color_stop_rgb(0.0, 1.0, 1.0, 1.0)
+        hub.add_color_stop_rgb(0.65, 0.44, 0.82, 1.0)
+        hub.add_color_stop_rgb(1.0, 0.10, 0.34, 0.68)
+    else:
+        hub.add_color_stop_rgb(0.0, 1.0, 1.0, 1.0)
+        hub.add_color_stop_rgb(0.65, 0.66, 0.72, 0.78)
+        hub.add_color_stop_rgb(1.0, 0.20, 0.24, 0.30)
+    cr.arc(cx, cy, 4.5, 0, 2 * math.pi)
+    cr.set_source(hub)
+    cr.fill()
+
+    cr.arc(cx, cy, 1.6, 0, 2 * math.pi)
+    cr.set_source_rgba(*sec_col)
+    cr.fill()
+
+    # 6. Curved Sapphire Glass Dome Glare
+    cr.save()
+    cr.arc(cx, cy, r_face - 0.5, 0, 2 * math.pi)
+    cr.clip()
+
+    glare_alpha = 0.56 if face in (2, 3) else 0.48
+    cr.save()
+    cr.translate(cx - 8.0, cy - 26.0)
+    cr.rotate(-0.26)
+    cr.scale(52.0, 30.0)
+    cr.arc(0.0, 0.0, 1.0, 0, 2 * math.pi)
+    cr.restore()
+    glare = cairo.LinearGradient(cx - 28, cy - r_face, cx + 10, cy + 4)
+    glare.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, glare_alpha)
+    glare.add_color_stop_rgba(0.55, 0.94, 0.98, 1.0, glare_alpha * 0.38)
+    glare.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+    cr.set_source(glare)
+    cr.fill()
+
+    # Subtle bottom-right inner rim reflection
+    cr.arc(cx, cy, r_face - 1.2, math.radians(24), math.radians(118))
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.26 if face != 2 else 0.46)
+    cr.set_line_width(1.6)
+    cr.stroke()
+    cr.restore()
+
+    cr.restore()
+
+
+class ClockGadget(Gtk.Box):
+    """Interactive 156x156 Windows 7 Analog Clock gadget with 4 classic faces."""
+
+    GADGET_ID = "clock"
+
+    def __init__(
+        self,
+        i18n: BaseI18n,
+        *,
+        face_index: int = 0,
+        size: int = 156,
+        interactive: bool = True,
+        on_face_changed: Callable[[int], None] | None = None,
+        on_open_gallery: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.i18n = i18n
+        self.face_index = face_index % CLOCK_FACE_COUNT
+        self._on_face_changed = on_face_changed
+        self._on_open_gallery = on_open_gallery
+        self._on_close = on_close
+        self._timer_id = 0
+        self._last_sec = -1
+
+        self.area = Gtk.DrawingArea()
+        self.area.set_content_width(size)
+        self.area.set_content_height(size)
+        self.area.set_halign(Gtk.Align.CENTER)
+        self.area.set_valign(Gtk.Align.CENTER)
+        self.area.set_draw_func(self._on_draw)
+        self.append(self.area)
+
+        if interactive:
+            _attach_context_popover(self.area, self._build_context_menu)
+
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
+        self.connect("destroy", self._on_unmap)
+
+    def _on_map(self, *_args) -> None:
+        if self._timer_id == 0:
+            self._last_sec = -1
+            self._timer_id = GLib.timeout_add(200, self._on_tick)
+            self.area.queue_draw()
+
+    def _on_unmap(self, *_args) -> None:
+        if self._timer_id:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = 0
+
+    def _on_tick(self) -> bool:
+        sec = datetime.datetime.now().second
+        if sec != self._last_sec:
+            self._last_sec = sec
+            self.area.queue_draw()
+        return True
+
+    def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        draw_clock_artwork(cr, float(w), float(h), self.face_index, datetime.datetime.now())
+
+    def set_face(self, idx: int) -> None:
+        self.face_index = idx % CLOCK_FACE_COUNT
+        self.area.queue_draw()
+        if self._on_face_changed:
+            self._on_face_changed(self.face_index)
+
+    def cycle_style(self) -> None:
+        self.set_face(self.face_index + 1)
+
+    def refresh_i18n(self) -> None:
+        self.area.queue_draw()
+
+    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+        for i in range(CLOCK_FACE_COUNT):
+            _add_pop_item(
+                pop,
+                box,
+                self.i18n.t(f"clock.face.{i}"),
+                lambda idx=i: self.set_face(idx),
+                checked=(self.face_index == i),
+            )
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        if self._on_open_gallery:
+            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+        if self._on_close:
+            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._on_close)
+
+
+# ---------------------------------------------------------------------------
+# Gadget 2: CpuMeterGadget (166x138px, Iconic Win7 Dual-Dial Speedometer)
+# ---------------------------------------------------------------------------
+
+
+def _draw_tachometer_dial(
+    cr: cairo.Context,
+    cx: float,
+    cy: float,
+    r: float,
+    pct: float,
+    *,
+    is_primary: bool,
+    style_index: int,
+    label_text: str,
+) -> None:
+    pct = max(0.0, min(100.0, pct))
+    start_deg = 140.0
+    sweep_deg = 260.0
+    start_rad = math.radians(start_deg)
+    end_rad = math.radians(start_deg + sweep_deg)
+
+    # Outer polished chrome bezel around gauge cavity
+    bez = cairo.LinearGradient(cx - r, cy - r, cx + r, cy + r)
+    if style_index == 2:
+        bez.add_color_stop_rgb(0.0, 0.86, 0.96, 1.0)
+        bez.add_color_stop_rgb(0.48, 0.28, 0.56, 0.82)
+        bez.add_color_stop_rgb(1.0, 0.72, 0.90, 1.0)
+    else:
+        bez.add_color_stop_rgb(0.0, 0.94, 0.96, 0.99)
+        bez.add_color_stop_rgb(0.45, 0.42, 0.47, 0.54)
+        bez.add_color_stop_rgb(0.75, 0.82, 0.86, 0.91)
+        bez.add_color_stop_rgb(1.0, 0.30, 0.34, 0.40)
+    cr.arc(cx, cy, r + 2.6, 0, 2 * math.pi)
+    cr.set_source(bez)
+    cr.fill()
+
+    # Recessed dark speedometer face
+    face_grad = cairo.RadialGradient(cx, cy - r * 0.25, 2.0, cx, cy, r)
+    if style_index == 1:  # Brushed Chrome (light silver-slate dial)
+        face_grad.add_color_stop_rgb(0.0, 0.16, 0.21, 0.28)
+        face_grad.add_color_stop_rgb(0.82, 0.08, 0.11, 0.16)
+        face_grad.add_color_stop_rgb(1.0, 0.04, 0.06, 0.09)
+    elif style_index == 2:  # Aero Sapphire
+        face_grad.add_color_stop_rgba(0.0, 0.07, 0.24, 0.46, 0.92)
+        face_grad.add_color_stop_rgba(0.82, 0.03, 0.12, 0.28, 0.95)
+        face_grad.add_color_stop_rgba(1.0, 0.02, 0.07, 0.18, 0.98)
+    else:  # Classic Obsidian
+        face_grad.add_color_stop_rgb(0.0, 0.13, 0.16, 0.21)
+        face_grad.add_color_stop_rgb(0.78, 0.05, 0.07, 0.10)
+        face_grad.add_color_stop_rgb(1.0, 0.02, 0.03, 0.05)
+    cr.arc(cx, cy, r, 0, 2 * math.pi)
+    cr.set_source(face_grad)
+    cr.fill()
+
+    # Faint inner ring track
+    arc_r = r - (5.2 if is_primary else 4.0)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.arc(cx, cy, arc_r, start_rad, end_rad)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
+    cr.set_line_width(3.4 if is_primary else 2.6)
+    cr.stroke()
+
+    # Colored danger / telemetry arc
+    if is_primary:
+        # Glowing crimson redline zone (80% - 100%)
+        red_start = math.radians(start_deg + sweep_deg * 0.80)
+        cr.arc(cx, cy, arc_r, red_start, end_rad)
+        cr.set_source_rgba(1.0, 0.18, 0.14, 0.34)
+        cr.set_line_width(7.2)
+        cr.stroke()
+        cr.arc(cx, cy, arc_r, red_start, end_rad)
+        cr.set_source_rgba(1.0, 0.24, 0.18, 0.96)
+        cr.set_line_width(3.2)
+        cr.stroke()
+
+        # Active load sweep glow from 0% to current pct
+        if pct > 0.5:
+            val_rad = math.radians(start_deg + sweep_deg * (pct / 100.0))
+            if pct >= 80.0:
+                glow_col = (1.0, 0.28, 0.20)
+            elif pct >= 55.0:
+                glow_col = (1.0, 0.64, 0.18)
+            else:
+                glow_col = (0.24, 0.78, 1.0)
+            cr.arc(cx, cy, arc_r, start_rad, val_rad)
+            cr.set_source_rgba(*glow_col, 0.28)
+            cr.set_line_width(6.0)
+            cr.stroke()
+            cr.arc(cx, cy, arc_r, start_rad, val_rad)
+            cr.set_source_rgba(*glow_col, 0.86)
+            cr.set_line_width(2.4)
+            cr.stroke()
+    else:
+        # Secondary RAM dial: cyan -> amber -> crimson graduated arc
+        seg1 = math.radians(start_deg + sweep_deg * 0.68)
+        seg2 = math.radians(start_deg + sweep_deg * 0.84)
+        cr.arc(cx, cy, arc_r, start_rad, seg1)
+        cr.set_source_rgba(0.20, 0.78, 1.0, 0.82)
+        cr.set_line_width(2.5)
+        cr.stroke()
+        cr.arc(cx, cy, arc_r, seg1, seg2)
+        cr.set_source_rgba(1.0, 0.68, 0.16, 0.88)
+        cr.set_line_width(2.5)
+        cr.stroke()
+        cr.arc(cx, cy, arc_r, seg2, end_rad)
+        cr.set_source_rgba(1.0, 0.22, 0.18, 0.94)
+        cr.set_line_width(2.7)
+        cr.stroke()
+
+    # Precision tick marks
+    steps = 20 if is_primary else 10
+    for i in range(steps + 1):
+        frac = i / steps
+        ang = math.radians(start_deg + sweep_deg * frac)
+        ca, sa = math.cos(ang), math.sin(ang)
+        major = (i % 2 == 0) if is_primary else True
+        t_out = r - 2.0
+        t_in = r - (8.8 if (is_primary and major) else (5.8 if is_primary else 6.0))
+        is_red = frac >= 0.80
+        if is_red:
+            cr.set_source_rgba(1.0, 0.34, 0.28, 0.98 if major else 0.72)
+        else:
+            cr.set_source_rgba(0.92, 0.96, 1.0, 0.94 if major else 0.50)
+        cr.set_line_width(1.35 if major else 0.75)
+        cr.move_to(cx + ca * t_in, cy + sa * t_in)
+        cr.line_to(cx + ca * t_out, cy + sa * t_out)
+        cr.stroke()
+
+    # Scale numerals on primary CPU dial
+    if is_primary:
+        num_r = r - 14.6
+        for val in (0, 20, 40, 60, 80, 100):
+            ang = math.radians(start_deg + sweep_deg * (val / 100.0))
+            col = (1.0, 0.40, 0.34, 0.96) if val >= 80 else (0.80, 0.88, 0.96, 0.84)
+            _draw_pango_text(
+                cr,
+                str(val),
+                cx + math.cos(ang) * num_r,
+                cy + math.sin(ang) * num_r,
+                6.2,
+                col,
+                weight=Pango.Weight.BOLD,
+            )
+
+    # Recessed digital LCD percentage badge at bottom notch of dial
+    pct_int = int(round(pct))
+    if is_primary:
+        bx, by, bw, bh = cx - 14.5, cy + 21.0, 29.0, 12.5
+        _rounded_rect(cr, bx, by, bw, bh, 3.0)
+        cr.set_source_rgba(0.01, 0.03, 0.06, 0.88)
+        cr.fill_preserve()
+        cr.set_source_rgba(0.32, 0.72, 1.0, 0.45)
+        cr.set_line_width(0.8)
+        cr.stroke()
+        _draw_pango_text(
+            cr,
+            f"{pct_int}%",
+            cx,
+            by + bh / 2.0,
+            8.8,
+            (0.95, 0.99, 1.0, 0.98),
+            family="Consolas, DejaVu Sans Mono, monospace",
+            weight=Pango.Weight.BOLD,
+        )
+        _draw_pango_text(
+            cr,
+            label_text,
+            cx,
+            cy - 10.5,
+            7.2,
+            (0.68, 0.82, 0.96, 0.88),
+            weight=Pango.Weight.BOLD,
+        )
+    else:
+        _draw_pango_text(
+            cr,
+            f"{pct_int}%",
+            cx,
+            cy + 13.8,
+            7.8,
+            (0.88, 0.96, 1.0, 0.96),
+            family="Consolas, DejaVu Sans Mono, monospace",
+            weight=Pango.Weight.BOLD,
+        )
+        _draw_pango_text(
+            cr,
+            label_text,
+            cx,
+            cy - 7.4,
+            6.0,
+            (0.62, 0.84, 0.98, 0.88),
+            weight=Pango.Weight.BOLD,
+        )
+
+    # Luminous tachometer needle
+    n_ang = math.radians(start_deg + sweep_deg * (pct / 100.0))
+    n_len = r - (6.8 if is_primary else 5.2)
+    n_tail = 8.5 if is_primary else 5.8
+    n_w = 2.6 if is_primary else 1.9
+
+    if style_index == 1:
+        n_col = (0.16, 0.62, 1.0)
+        n_glow = (0.30, 0.78, 1.0, 0.42)
+    elif style_index == 2:
+        n_col = (0.32, 0.92, 1.0)
+        n_glow = (0.28, 0.88, 1.0, 0.48)
+    else:
+        n_col = (1.0, 0.28, 0.12)
+        n_glow = (1.0, 0.34, 0.14, 0.44)
+
+    # Needle cast shadow
+    cr.save()
+    cr.translate(cx + 1.1, cy + 1.6)
+    cr.rotate(n_ang)
+    cr.move_to(-n_tail, -n_w * 0.7)
+    cr.line_to(n_len, 0.0)
+    cr.line_to(-n_tail, n_w * 0.7)
+    cr.close_path()
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.46)
+    cr.fill()
+    cr.restore()
+
+    # Needle soft glow halo + bright sculpted core
+    cr.save()
+    cr.translate(cx, cy)
+    cr.rotate(n_ang)
+    cr.move_to(-n_tail, -n_w * 0.8)
+    cr.line_to(n_len, 0.0)
+    cr.line_to(-n_tail, n_w * 0.8)
+    cr.close_path()
+    cr.set_source_rgba(*n_glow)
+    cr.set_line_width(3.0)
+    cr.stroke_preserve()
+    cr.set_source_rgb(*n_col)
+    cr.fill()
+
+    cr.move_to(0.0, 0.0)
+    cr.line_to(n_len - 2.0, 0.0)
+    cr.set_source_rgba(1.0, 0.86, 0.76, 0.78)
+    cr.set_line_width(0.85)
+    cr.stroke()
+    cr.restore()
+
+    # Sculpted brushed-chrome center hub cap
+    hub_r = 5.4 if is_primary else 3.8
+    hub = cairo.RadialGradient(cx - 1.5, cy - 1.5, 0.4, cx, cy, hub_r)
+    hub.add_color_stop_rgb(0.0, 1.0, 1.0, 1.0)
+    hub.add_color_stop_rgb(0.55, 0.70, 0.76, 0.82)
+    hub.add_color_stop_rgb(1.0, 0.22, 0.26, 0.32)
+    cr.arc(cx, cy, hub_r, 0, 2 * math.pi)
+    cr.set_source(hub)
+    cr.fill()
+    cr.arc(cx, cy, hub_r, 0, 2 * math.pi)
+    cr.set_source_rgba(0.05, 0.08, 0.12, 0.65)
+    cr.set_line_width(0.75)
+    cr.stroke()
+
+
+def draw_cpumeter_artwork(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    cpu_pct: float,
+    ram_pct: float,
+    style_index: int = 0,
+) -> None:
+    """Render iconic Windows 7 dual-dial retro speedometer scaled cleanly into (w, h)."""
+    bw, bh = 166.0, 138.0
+    scale = min(w / bw, h / bh)
+    cr.save()
+    cr.translate((w - bw * scale) / 2.0, (h - bh * scale) / 2.0)
+    cr.scale(scale, scale)
+
+    style = style_index % CPU_STYLE_COUNT
+    hx, hy, hw, hh, hr = 9.0, 12.0, 148.0, 114.0, 24.0
+
+    # 1. Soft ambient drop shadow
+    _draw_rrect_drop_shadow(cr, hx, hy, hw, hh, hr, dy=4.0, layers=6, max_alpha=0.28)
+
+    # 2. Outer polished chrome metallic rim
+    rim_grad = cairo.LinearGradient(hx, hy, hx + hw * 0.6, hy + hh)
+    if style == 2:
+        rim_grad.add_color_stop_rgba(0.0, 0.86, 0.96, 1.0, 0.94)
+        rim_grad.add_color_stop_rgba(0.48, 0.28, 0.56, 0.84, 0.90)
+        rim_grad.add_color_stop_rgba(1.0, 0.66, 0.88, 1.0, 0.94)
+    else:
+        rim_grad.add_color_stop_rgb(0.00, 0.96, 0.98, 1.00)
+        rim_grad.add_color_stop_rgb(0.28, 0.66, 0.71, 0.77)
+        rim_grad.add_color_stop_rgb(0.52, 0.26, 0.30, 0.36)
+        rim_grad.add_color_stop_rgb(0.80, 0.80, 0.84, 0.89)
+        rim_grad.add_color_stop_rgb(1.00, 0.34, 0.38, 0.44)
+    _rounded_rect(cr, hx, hy, hw, hh, hr)
+    cr.set_source(rim_grad)
+    cr.fill()
+
+    _rounded_rect(cr, hx + 0.5, hy + 0.5, hw - 1.0, hh - 1.0, hr - 0.5)
+    cr.set_source_rgba(0.08, 0.12, 0.18, 0.78)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    # 3. Inner brushed gunmetal / chrome / sapphire shield body
+    ix, iy, iw, ih, ir = hx + 3.0, hy + 3.0, hw - 6.0, hh - 6.0, hr - 2.5
+    body = cairo.LinearGradient(ix, iy, ix, iy + ih)
+    if style == 1:  # Brushed Chrome
+        body.add_color_stop_rgb(0.00, 0.88, 0.91, 0.95)
+        body.add_color_stop_rgb(0.45, 0.72, 0.77, 0.83)
+        body.add_color_stop_rgb(1.00, 0.54, 0.60, 0.68)
+    elif style == 2:  # Aero Sapphire Glass
+        body.add_color_stop_rgba(0.00, 0.16, 0.42, 0.72, 0.82)
+        body.add_color_stop_rgba(0.48, 0.08, 0.24, 0.48, 0.86)
+        body.add_color_stop_rgba(1.00, 0.05, 0.16, 0.34, 0.90)
+    else:  # Classic Obsidian
+        body.add_color_stop_rgb(0.00, 0.27, 0.30, 0.35)
+        body.add_color_stop_rgb(0.42, 0.13, 0.15, 0.19)
+        body.add_color_stop_rgb(1.00, 0.07, 0.09, 0.12)
+
+    _rounded_rect(cr, ix, iy, iw, ih, ir)
+    cr.set_source(body)
+    cr.fill()
+
+    # Subtle horizontal brushed-metal lines clipped to inner body
+    cr.save()
+    _rounded_rect(cr, ix, iy, iw, ih, ir)
+    cr.clip()
+    cr.set_line_width(0.6)
+    for sy in range(int(iy) + 2, int(iy + ih), 3):
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.035 if style != 1 else 0.12)
+        cr.move_to(ix, sy)
+        cr.line_to(ix + iw, sy)
+        cr.stroke()
+
+    # Status LED jewel in upper-right contour
+    lx, ly = hx + hw - 26.0, hy + 21.0
+    if cpu_pct >= 80.0:
+        led_rgb = (1.0, 0.24, 0.18)
+    elif cpu_pct >= 55.0:
+        led_rgb = (1.0, 0.72, 0.18)
+    else:
+        led_rgb = (0.24, 0.90, 1.0)
+    led_halo = cairo.RadialGradient(lx, ly, 0.5, lx, ly, 8.5)
+    led_halo.add_color_stop_rgba(0.0, *led_rgb, 0.72)
+    led_halo.add_color_stop_rgba(1.0, *led_rgb, 0.0)
+    cr.set_source(led_halo)
+    cr.arc(lx, ly, 8.5, 0, 2 * math.pi)
+    cr.fill()
+    cr.arc(lx, ly, 2.7, 0, 2 * math.pi)
+    cr.set_source_rgb(*led_rgb)
+    cr.fill()
+    cr.arc(lx - 0.8, ly - 0.8, 0.9, 0, 2 * math.pi)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.90)
+    cr.fill()
+
+    # 4. Left Large CPU Speedometer Dial + Right Smaller RAM Dial
+    _draw_tachometer_dial(
+        cr,
+        59.0,
+        70.0,
+        40.5,
+        cpu_pct,
+        is_primary=True,
+        style_index=style,
+        label_text="CPU",
+    )
+    _draw_tachometer_dial(
+        cr,
+        125.0,
+        82.0,
+        24.5,
+        ram_pct,
+        is_primary=False,
+        style_index=style,
+        label_text="RAM",
+    )
+
+    # 5. Classic Windows 7 curved top specular glass reflection across entire housing
+    cr.move_to(ix, iy)
+    cr.line_to(ix + iw, iy)
+    cr.line_to(ix + iw, iy + ih * 0.34)
+    cr.curve_to(
+        ix + iw * 0.68,
+        iy + ih * 0.50,
+        ix + iw * 0.32,
+        iy + ih * 0.46,
+        ix,
+        iy + ih * 0.38,
+    )
+    cr.close_path()
+    sheen = cairo.LinearGradient(0, iy, 0, iy + ih * 0.48)
+    sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.38 if style != 1 else 0.48)
+    sheen.add_color_stop_rgba(0.55, 0.94, 0.98, 1.0, 0.14)
+    sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.02)
+    cr.set_source(sheen)
+    cr.fill()
+    cr.restore()
+
+    # Subtle inner bright top lip
+    _rounded_rect(cr, ix + 0.6, iy + 0.6, iw - 1.2, ih - 1.2, ir - 0.5)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    cr.restore()
+
+
+class CpuMeterGadget(Gtk.Box):
+    """Interactive 166x138 Windows 7 Dual-Dial CPU & RAM Speedometer."""
+
+    GADGET_ID = "cpumeter"
+
+    def __init__(
+        self,
+        i18n: BaseI18n,
+        *,
+        style_index: int = 0,
+        width: int = 166,
+        height: int = 138,
+        interactive: bool = True,
+        on_style_changed: Callable[[int], None] | None = None,
+        on_open_gallery: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.i18n = i18n
+        self.style_index = style_index % CPU_STYLE_COUNT
+        self._on_style_changed = on_style_changed
+        self._on_open_gallery = on_open_gallery
+        self._on_close = on_close
+
+        reader = get_metrics_reader()
+        self._cpu_target = reader.cpu_pct
+        self._ram_target = reader.ram_pct
+        self._cpu_disp = reader.cpu_pct
+        self._ram_disp = reader.ram_pct
+        self._anim_id = 0
+        self._subscribed = False
+
+        self.area = Gtk.DrawingArea()
+        self.area.set_content_width(width)
+        self.area.set_content_height(height)
+        self.area.set_halign(Gtk.Align.CENTER)
+        self.area.set_valign(Gtk.Align.CENTER)
+        self.area.set_draw_func(self._on_draw)
+        self.append(self.area)
+
+        if interactive:
+            _attach_context_popover(self.area, self._build_context_menu)
+
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
+        self.connect("destroy", self._on_unmap)
+
+    def _on_map(self, *_args) -> None:
+        if not self._subscribed:
+            self._subscribed = True
+            get_metrics_reader().subscribe(self._on_metrics)
+
+    def _on_unmap(self, *_args) -> None:
+        if self._subscribed:
+            self._subscribed = False
+            get_metrics_reader().unsubscribe(self._on_metrics)
+        if self._anim_id:
+            GLib.source_remove(self._anim_id)
+            self._anim_id = 0
+
+    def _on_metrics(self, cpu: float, ram: float) -> None:
+        self._cpu_target = cpu
+        self._ram_target = ram
+        if self._anim_id == 0:
+            self._anim_id = GLib.timeout_add(50, self._on_anim_tick)
+        self.area.queue_draw()
+
+    def _on_anim_tick(self) -> bool:
+        d_cpu = self._cpu_target - self._cpu_disp
+        d_ram = self._ram_target - self._ram_disp
+        if abs(d_cpu) < 0.25 and abs(d_ram) < 0.25:
+            self._cpu_disp = self._cpu_target
+            self._ram_disp = self._ram_target
+            self.area.queue_draw()
+            self._anim_id = 0
+            return False
+        self._cpu_disp += d_cpu * 0.28
+        self._ram_disp += d_ram * 0.28
+        self.area.queue_draw()
+        return True
+
+    def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        draw_cpumeter_artwork(cr, float(w), float(h), self._cpu_disp, self._ram_disp, self.style_index)
+
+    def set_style(self, idx: int) -> None:
+        self.style_index = idx % CPU_STYLE_COUNT
+        self.area.queue_draw()
+        if self._on_style_changed:
+            self._on_style_changed(self.style_index)
+
+    def cycle_style(self) -> None:
+        self.set_style(self.style_index + 1)
+
+    def refresh_i18n(self) -> None:
+        self.area.queue_draw()
+
+    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+        for i in range(CPU_STYLE_COUNT):
+            _add_pop_item(
+                pop,
+                box,
+                self.i18n.t(f"cpu.style.{i}"),
+                lambda idx=i: self.set_style(idx),
+                checked=(self.style_index == i),
+            )
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        if self._on_open_gallery:
+            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+        if self._on_close:
+            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._on_close)
+
+
+# ---------------------------------------------------------------------------
+# Gadget 3: CalendarGadget (156x160 Compact / 226x184 Monthly Grid)
+# ---------------------------------------------------------------------------
+
+
+def _draw_binder_ring(cr: cairo.Context, rx: float, top_y: float) -> None:
+    # Punched dark eyelet socket in crimson header
+    cr.arc(rx, top_y + 10.5, 4.4, 0, 2 * math.pi)
+    cr.set_source_rgba(0.28, 0.03, 0.02, 0.85)
+    cr.fill()
+    cr.arc(rx, top_y + 10.5, 4.4, 0, 2 * math.pi)
+    cr.set_source_rgba(1.0, 0.65, 0.60, 0.36)
+    cr.set_line_width(0.8)
+    cr.stroke()
+
+    # Metallic chrome vertical binder loop shadow
+    _rounded_rect(cr, rx - 2.3, top_y - 4.0, 6.2, 16.0, 3.0)
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.28)
+    cr.fill()
+
+    # Brushed silver-chrome binder ring body
+    ring_grad = cairo.LinearGradient(rx - 3.0, top_y - 5.0, rx + 3.0, top_y - 5.0)
+    ring_grad.add_color_stop_rgb(0.00, 0.44, 0.49, 0.56)
+    ring_grad.add_color_stop_rgb(0.32, 0.98, 0.99, 1.00)
+    ring_grad.add_color_stop_rgb(0.68, 0.68, 0.74, 0.82)
+    ring_grad.add_color_stop_rgb(1.00, 0.34, 0.38, 0.45)
+    _rounded_rect(cr, rx - 3.0, top_y - 5.0, 6.0, 15.8, 3.0)
+    cr.set_source(ring_grad)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.18, 0.22, 0.28, 0.62)
+    cr.set_line_width(0.75)
+    cr.stroke()
+
+
+def draw_calendar_compact(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    i18n: BaseI18n,
+    today: datetime.date,
+) -> None:
+    """Render iconic Windows 7 glossy crimson tear-off day calendar into (w, h)."""
+    bw, bh = 156.0, 160.0
+    scale = min(w / bw, h / bh)
+    cr.save()
+    cr.translate((w - bw * scale) / 2.0, (h - bh * scale) / 2.0)
+    cr.scale(scale, scale)
+
+    x, y, cw, ch = 10.0, 14.0, 136.0, 136.0
+    hdr_h = 38.0
+    r = 8.0
+
+    # 1. Ambient drop shadow + layered tear-off paper stack
+    _draw_rrect_drop_shadow(cr, x, y, cw, ch, r, dy=4.2, layers=6, max_alpha=0.28)
+
+    for offset, tone in ((4.0, 0.80), (2.0, 0.89)):
+        _rounded_rect_corners(cr, x + offset * 0.45, y + hdr_h, cw - offset * 0.9, ch - hdr_h + offset, 0, 0, 6.5, 6.5)
+        cr.set_source_rgb(tone, tone + 0.02, tone + 0.05)
+        cr.fill_preserve()
+        cr.set_source_rgba(0.45, 0.52, 0.60, 0.52)
+        cr.set_line_width(0.7)
+        cr.stroke()
+
+    # 2. Porcelain-white main tear-off paper body (with clipped bottom-right corner curl)
+    curl = 21.0
+    cr.new_sub_path()
+    cr.move_to(x, y + hdr_h)
+    cr.line_to(x + cw, y + hdr_h)
+    cr.line_to(x + cw, y + ch - curl)
+    cr.line_to(x + cw - curl, y + ch)
+    cr.line_to(x + 6.5, y + ch)
+    cr.arc(x + 6.5, y + ch - 6.5, 6.5, math.pi / 2.0, math.pi)
+    cr.close_path()
+
+    paper = cairo.LinearGradient(0, y + hdr_h, 0, y + ch)
+    paper.add_color_stop_rgb(0.00, 1.00, 1.00, 1.00)
+    paper.add_color_stop_rgb(0.75, 0.98, 0.99, 1.00)
+    paper.add_color_stop_rgb(1.00, 0.92, 0.94, 0.97)
+    cr.set_source(paper)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.62, 0.68, 0.76, 0.85)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    # Subtle paper under-shadow below crimson header bar
+    top_sh = cairo.LinearGradient(0, y + hdr_h, 0, y + hdr_h + 10.0)
+    top_sh.add_color_stop_rgba(0.0, 0.34, 0.06, 0.05, 0.22)
+    top_sh.add_color_stop_rgba(1.0, 0.34, 0.06, 0.05, 0.0)
+    cr.rectangle(x + 0.5, y + hdr_h, cw - 1.0, 10.0)
+    cr.set_source(top_sh)
+    cr.fill()
+
+    # 3. Glossy metallic crimson header (#d82c24 -> #a6140e)
+    _rounded_rect_corners(cr, x, y, cw, hdr_h, r, r, 0.0, 0.0)
+    hdr = cairo.LinearGradient(0, y, 0, y + hdr_h)
+    hdr.add_color_stop_rgb(0.00, 0.95, 0.34, 0.29)
+    hdr.add_color_stop_rgb(0.46, 0.85, 0.17, 0.14)
+    hdr.add_color_stop_rgb(0.50, 0.72, 0.09, 0.07)
+    hdr.add_color_stop_rgb(0.88, 0.65, 0.08, 0.05)
+    hdr.add_color_stop_rgb(1.00, 0.52, 0.05, 0.04)
+    cr.set_source(hdr)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.45, 0.05, 0.04, 0.90)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    # Glossy glass upper half-shine on crimson header
+    cr.save()
+    _rounded_rect_corners(cr, x + 1.0, y + 1.0, cw - 2.0, hdr_h * 0.48, r - 1.0, r - 1.0, 0.0, 0.0)
+    shine = cairo.LinearGradient(0, y + 1.0, 0, y + hdr_h * 0.50)
+    shine.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.44)
+    shine.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.05)
+    cr.set_source(shine)
+    cr.fill()
+    cr.restore()
+
+    # Two metallic binder rings
+    _draw_binder_ring(cr, x + 28.0, y)
+    _draw_binder_ring(cr, x + cw - 28.0, y)
+
+    # Month + Year title
+    month_name = i18n.t(f"month.{today.month}")
+    my_text = i18n.t("cal.month_year", month=month_name, year=today.year)
+    _draw_pango_text(
+        cr,
+        my_text,
+        x + cw / 2.0,
+        y + hdr_h * 0.65,
+        12.2,
+        (1.0, 1.0, 1.0, 0.99),
+        weight=Pango.Weight.BOLD,
+        max_width=cw - 14.0,
+        shadow_rgba=(0.32, 0.02, 0.02, 0.78),
+        shadow_dy=1.0,
+    )
+
+    # 4. Huge bold day numeral + localized weekday
+    _draw_pango_text(
+        cr,
+        str(today.day),
+        x + cw / 2.0,
+        y + hdr_h + 44.0,
+        54.0,
+        (0.13, 0.18, 0.25, 0.96),
+        weight=Pango.Weight.BOLD,
+        shadow_rgba=(1.0, 1.0, 1.0, 0.80),
+        shadow_dy=1.2,
+    )
+
+    wd = today.weekday()
+    wd_text = i18n.t(f"weekday.{wd}")
+    wd_col = (0.76, 0.14, 0.11, 0.96) if wd == 6 else (0.26, 0.34, 0.44, 0.94)
+    _draw_pango_text(
+        cr,
+        wd_text,
+        x + cw / 2.0,
+        y + hdr_h + 81.0,
+        13.2,
+        wd_col,
+        weight=Pango.Weight.SEMIBOLD,
+        max_width=cw - 24.0,
+    )
+
+    # 5. Curled bottom-right page corner + curved shadow
+    cx0, cy0 = x + cw - curl, y + ch - curl
+    # Cast shadow under the peeled flap
+    cr.move_to(cx0 - 3.0, y + ch)
+    cr.curve_to(cx0 + 4.0, cy0 + 4.0, cx0 + 10.0, cy0 + 2.0, x + cw, cy0 - 2.0)
+    cr.line_to(x + cw, cy0 + 2.0)
+    cr.line_to(cx0 + 2.0, y + ch)
+    cr.close_path()
+    cr.set_source_rgba(0.10, 0.16, 0.24, 0.24)
+    cr.fill()
+
+    # Curled paper flap itself
+    cr.move_to(cx0, y + ch)
+    cr.curve_to(cx0 + 4.0, cy0 + 8.0, cx0 + 8.0, cy0 + 4.0, x + cw, cy0)
+    cr.curve_to(cx0 + 11.0, cy0 + 11.0, cx0 + 10.0, cy0 + 12.0, cx0, y + ch)
+    cr.close_path()
+    curl_grad = cairo.LinearGradient(cx0, cy0, x + cw, y + ch)
+    curl_grad.add_color_stop_rgb(0.00, 0.98, 0.99, 1.00)
+    curl_grad.add_color_stop_rgb(0.45, 0.88, 0.91, 0.95)
+    curl_grad.add_color_stop_rgb(1.00, 0.74, 0.79, 0.86)
+    cr.set_source(curl_grad)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.55, 0.62, 0.70, 0.72)
+    cr.set_line_width(0.85)
+    cr.stroke()
+
+    cr.restore()
+
+
+def draw_calendar_expanded(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    i18n: BaseI18n,
+    year: int,
+    month: int,
+    today: datetime.date,
+    selected_date: datetime.date | None,
+) -> dict[str, tuple[float, float, float, float]]:
+    """Render expanded 226x184 monthly 6x7 Windows 7 calendar grid & return hitboxes."""
+    bw, bh = 226.0, 184.0
+    scale = min(w / bw, h / bh)
+    ox = (w - bw * scale) / 2.0
+    oy = (h - bh * scale) / 2.0
+    cr.save()
+    cr.translate(ox, oy)
+    cr.scale(scale, scale)
+
+    x, y, cw, ch = 9.0, 12.0, 208.0, 162.0
+    hdr_h = 34.0
+    r = 8.0
+
+    # Ambient shadow
+    _draw_rrect_drop_shadow(cr, x, y, cw, ch, r, dy=4.0, layers=6, max_alpha=0.28)
+
+    # Crisp porcelain paper sheet
+    _rounded_rect_corners(cr, x, y + hdr_h, cw, ch - hdr_h, 0.0, 0.0, 7.0, 7.0)
+    paper = cairo.LinearGradient(0, y + hdr_h, 0, y + ch)
+    paper.add_color_stop_rgb(0.00, 1.00, 1.00, 1.00)
+    paper.add_color_stop_rgb(1.00, 0.94, 0.96, 0.99)
+    cr.set_source(paper)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.58, 0.65, 0.74, 0.88)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    # Glossy crimson header
+    _rounded_rect_corners(cr, x, y, cw, hdr_h, r, r, 0.0, 0.0)
+    hdr = cairo.LinearGradient(0, y, 0, y + hdr_h)
+    hdr.add_color_stop_rgb(0.00, 0.95, 0.34, 0.29)
+    hdr.add_color_stop_rgb(0.46, 0.85, 0.17, 0.14)
+    hdr.add_color_stop_rgb(0.50, 0.72, 0.09, 0.07)
+    hdr.add_color_stop_rgb(1.00, 0.56, 0.06, 0.05)
+    cr.set_source(hdr)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.45, 0.05, 0.04, 0.92)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    # Upper gloss bar
+    _rounded_rect_corners(cr, x + 1.0, y + 1.0, cw - 2.0, hdr_h * 0.46, r - 1.0, r - 1.0, 0.0, 0.0)
+    shine = cairo.LinearGradient(0, y + 1.0, 0, y + hdr_h * 0.50)
+    shine.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.42)
+    shine.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.04)
+    cr.set_source(shine)
+    cr.fill()
+
+    _draw_binder_ring(cr, x + 36.0, y)
+    _draw_binder_ring(cr, x + cw - 36.0, y)
+
+    # Prev / Next month arrows
+    ay = y + hdr_h * 0.62
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.94)
+    # Left triangle
+    cr.move_to(x + 11.0, ay)
+    cr.line_to(x + 17.5, ay - 4.5)
+    cr.line_to(x + 17.5, ay + 4.5)
+    cr.close_path()
+    cr.fill()
+    # Right triangle
+    cr.move_to(x + cw - 11.0, ay)
+    cr.line_to(x + cw - 17.5, ay - 4.5)
+    cr.line_to(x + cw - 17.5, ay + 4.5)
+    cr.close_path()
+    cr.fill()
+
+    # Month + Year title
+    month_name = i18n.t(f"month.{month}")
+    my_text = i18n.t("cal.month_year", month=month_name, year=year)
+    _draw_pango_text(
+        cr,
+        my_text,
+        x + cw / 2.0,
+        ay,
+        11.8,
+        (1.0, 1.0, 1.0, 0.99),
+        weight=Pango.Weight.BOLD,
+        max_width=cw - 56.0,
+        shadow_rgba=(0.30, 0.02, 0.02, 0.78),
+        shadow_dy=1.0,
+    )
+
+    # Weekday header strip (Sunday-first: Sun Mon Tue Wed Thu Fri Sat)
+    gx = x + 8.0
+    gw = cw - 16.0
+    col_w = gw / 7.0
+    wy = y + hdr_h + 12.0
+    # Python weekday(): 6=Sun, 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat
+    sun_first_order = [6, 0, 1, 2, 3, 4, 5]
+    for ci, wd_idx in enumerate(sun_first_order):
+        col = (0.76, 0.14, 0.11, 0.95) if wd_idx == 6 else (0.34, 0.42, 0.52, 0.92)
+        _draw_pango_text(
+            cr,
+            i18n.t(f"wshort.{wd_idx}"),
+            gx + (ci + 0.5) * col_w,
+            wy,
+            9.2,
+            col,
+            weight=Pango.Weight.BOLD,
+        )
+
+    # Thin divider beneath weekday labels
+    cr.move_to(gx, wy + 8.5)
+    cr.line_to(gx + gw, wy + 8.5)
+    cr.set_source_rgba(0.76, 0.82, 0.89, 0.85)
+    cr.set_line_width(0.8)
+    cr.stroke()
+
+    # 6x7 day grid
+    cal = calendar.Calendar(firstweekday=6)
+    month_days = list(cal.itermonthdates(year, month))
+    while len(month_days) < 42:
+        last = month_days[-1]
+        month_days.append(last + datetime.timedelta(days=1))
+    month_days = month_days[:42]
+
+    grid_top = wy + 11.0
+    row_h = (y + ch - 8.0 - grid_top) / 6.0
+
+    hitboxes: dict[str, tuple[float, float, float, float]] = {}
+
+    def _to_widget(rx: float, ry: float, rw: float, rh: float) -> tuple[float, float, float, float]:
+        return (ox + rx * scale, oy + ry * scale, rw * scale, rh * scale)
+
+    hitboxes["prev"] = _to_widget(x + 2.0, y + 4.0, 26.0, hdr_h - 4.0)
+    hitboxes["next"] = _to_widget(x + cw - 28.0, y + 4.0, 26.0, hdr_h - 4.0)
+    hitboxes["title"] = _to_widget(x + 32.0, y + 4.0, cw - 64.0, hdr_h - 4.0)
+    hitboxes["collapse"] = _to_widget(x + cw - 18.0, y + ch - 18.0, 18.0, 18.0)
+
+    for idx, d in enumerate(month_days):
+        ri = idx // 7
+        ci = idx % 7
+        cx_cell = gx + ci * col_w
+        cy_cell = grid_top + ri * row_h
+        in_month = (d.month == month)
+        is_today = (d == today)
+        is_sel = (selected_date is not None and d == selected_date and not is_today)
+
+        hitboxes[f"day:{d.isoformat()}"] = _to_widget(cx_cell, cy_cell, col_w, row_h)
+
+        if is_today:
+            # Iconic Windows 7 Glossy Sapphire-Blue Crystal Today Pill
+            px, py, pw, ph = cx_cell + 1.5, cy_cell + 0.8, col_w - 3.0, row_h - 1.6
+            _rounded_rect(cr, px, py, pw, ph, 3.2)
+            pill = cairo.LinearGradient(0, py, 0, py + ph)
+            pill.add_color_stop_rgb(0.00, 0.56, 0.86, 1.00)
+            pill.add_color_stop_rgb(0.46, 0.24, 0.64, 0.94)
+            pill.add_color_stop_rgb(0.50, 0.12, 0.50, 0.86)
+            pill.add_color_stop_rgb(1.00, 0.24, 0.68, 0.96)
+            cr.set_source(pill)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.08, 0.35, 0.62)
+            cr.set_line_width(0.85)
+            cr.stroke()
+            fg = (1.0, 1.0, 1.0, 0.99)
+            wt = Pango.Weight.BOLD
+        elif is_sel:
+            px, py, pw, ph = cx_cell + 1.5, cy_cell + 0.8, col_w - 3.0, row_h - 1.6
+            _rounded_rect(cr, px, py, pw, ph, 3.0)
+            cr.set_source_rgba(0.76, 0.89, 0.99, 0.72)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.32, 0.62, 0.88, 0.90)
+            cr.set_line_width(0.8)
+            cr.stroke()
+            fg = (0.08, 0.24, 0.42, 0.98)
+            wt = Pango.Weight.SEMIBOLD
+        else:
+            if not in_month:
+                fg = (0.64, 0.69, 0.75, 0.86)
+            elif ci == 0:
+                fg = (0.76, 0.16, 0.12, 0.96)
+            else:
+                fg = (0.14, 0.20, 0.28, 0.96)
+            wt = Pango.Weight.NORMAL
+
+        _draw_pango_text(
+            cr,
+            str(d.day),
+            cx_cell + col_w / 2.0,
+            cy_cell + row_h / 2.0,
+            9.6,
+            fg,
+            weight=wt,
+        )
+
+    # Subtle bottom-right collapse corner accent
+    cr.move_to(x + cw - 11.0, y + ch)
+    cr.line_to(x + cw, y + ch - 11.0)
+    cr.line_to(x + cw, y + ch - 3.0)
+    cr.arc(x + cw - 3.0, y + ch - 3.0, 3.0, 0.0, math.pi / 2.0)
+    cr.close_path()
+    cr.set_source_rgba(0.76, 0.82, 0.88, 0.65)
+    cr.fill()
+
+    cr.restore()
+    return hitboxes
+
+
+class CalendarGadget(Gtk.Box):
+    """Iconic Windows 7 crimson tear-off desk calendar with compact/expanded flip."""
+
+    GADGET_ID = "calendar"
+
+    def __init__(
+        self,
+        i18n: BaseI18n,
+        *,
+        expanded: bool = False,
+        compact_size: tuple[int, int] = (156, 160),
+        expanded_size: tuple[int, int] = (226, 184),
+        interactive: bool = True,
+        on_expanded_changed: Callable[[bool], None] | None = None,
+        on_open_gallery: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.i18n = i18n
+        self.expanded = expanded
+        self._compact_size = compact_size
+        self._expanded_size = expanded_size
+        self._interactive = interactive
+        self._on_expanded_changed = on_expanded_changed
+        self._on_open_gallery = on_open_gallery
+        self._on_close = on_close
+
+        today = datetime.date.today()
+        self._today = today
+        self._view_year = today.year
+        self._view_month = today.month
+        self._selected_date: datetime.date | None = None
+        self._hitboxes: dict[str, tuple[float, float, float, float]] = {}
+        self._timer_id = 0
+
+        self.area = Gtk.DrawingArea()
+        self._apply_size()
+        self.area.set_halign(Gtk.Align.CENTER)
+        self.area.set_valign(Gtk.Align.CENTER)
+        self.area.set_draw_func(self._on_draw)
+        self.append(self.area)
+
+        if interactive:
+            click = Gtk.GestureClick()
+            click.set_button(1)
+            click.connect("pressed", self._on_left_pressed)
+            self.area.add_controller(click)
+            _attach_context_popover(self.area, self._build_context_menu)
+
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
+        self.connect("destroy", self._on_unmap)
+
+    def _apply_size(self) -> None:
+        w, h = self._expanded_size if self.expanded else self._compact_size
+        self.area.set_content_width(w)
+        self.area.set_content_height(h)
+        self.queue_resize()
+
+    def _on_map(self, *_args) -> None:
+        if self._timer_id == 0:
+            self._timer_id = GLib.timeout_add_seconds(30, self._on_date_check)
+
+    def _on_unmap(self, *_args) -> None:
+        if self._timer_id:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = 0
+
+    def _on_date_check(self) -> bool:
+        now_d = datetime.date.today()
+        if now_d != self._today:
+            self._today = now_d
+            self._view_year = now_d.year
+            self._view_month = now_d.month
+            self.area.queue_draw()
+        return True
+
+    def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        self._today = datetime.date.today()
+        if self.expanded:
+            self._hitboxes = draw_calendar_expanded(
+                cr,
+                float(w),
+                float(h),
+                self.i18n,
+                self._view_year,
+                self._view_month,
+                self._today,
+                self._selected_date,
+            )
+        else:
+            self._hitboxes = {}
+            draw_calendar_compact(cr, float(w), float(h), self.i18n, self._today)
+
+    @staticmethod
+    def _pt_in(x: float, y: float, rect: tuple[float, float, float, float]) -> bool:
+        rx, ry, rw, rh = rect
+        return rx <= x <= rx + rw and ry <= y <= ry + rh
+
+    def _on_left_pressed(self, gesture: Gtk.GestureClick, n_press: int, x: float, y: float) -> None:
+        w = float(self.area.get_width() or self._compact_size[0])
+        h = float(self.area.get_height() or self._compact_size[1])
+
+        # Double-click anywhere flips compact <-> expanded cleanly
+        if n_press == 2:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.toggle_expanded()
+            return
+
+        if not self.expanded:
+            # Clicking the curled bottom-right corner expands to monthly grid
+            if x >= w - 36.0 and y >= h - 36.0:
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                self.set_expanded(True)
+            # Otherwise leave unclaimed so Gtk.WindowHandle can drag smoothly!
+            return
+
+        # Expanded mode interactive hotzones
+        if "prev" in self._hitboxes and self._pt_in(x, y, self._hitboxes["prev"]):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self._shift_month(-1)
+            return
+        if "next" in self._hitboxes and self._pt_in(x, y, self._hitboxes["next"]):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self._shift_month(1)
+            return
+        if "title" in self._hitboxes and self._pt_in(x, y, self._hitboxes["title"]):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.jump_today()
+            return
+        if "collapse" in self._hitboxes and self._pt_in(x, y, self._hitboxes["collapse"]):
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.set_expanded(False)
+            return
+        for key, rect in self._hitboxes.items():
+            if key.startswith("day:") and self._pt_in(x, y, rect):
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                try:
+                    self._selected_date = datetime.date.fromisoformat(key[4:])
+                    self._view_year = self._selected_date.year
+                    self._view_month = self._selected_date.month
+                    self.area.queue_draw()
+                except Exception:
+                    pass
+                return
+
+    def _shift_month(self, delta: int) -> None:
+        m = self._view_month + delta
+        y = self._view_year
+        if m < 1:
+            m = 12
+            y -= 1
+        elif m > 12:
+            m = 1
+            y += 1
+        self._view_year = y
+        self._view_month = m
+        self.area.queue_draw()
+
+    def jump_today(self) -> None:
+        today = datetime.date.today()
+        self._today = today
+        self._view_year = today.year
+        self._view_month = today.month
+        self._selected_date = today
+        self.area.queue_draw()
+
+    def set_expanded(self, expanded: bool) -> None:
+        if self.expanded == expanded:
+            return
+        self.expanded = expanded
+        if expanded:
+            today = datetime.date.today()
+            self._view_year = today.year
+            self._view_month = today.month
+        self._apply_size()
+        self.area.queue_draw()
+        if self._on_expanded_changed:
+            self._on_expanded_changed(self.expanded)
+
+    def toggle_expanded(self) -> None:
+        self.set_expanded(not self.expanded)
+
+    def cycle_style(self) -> None:
+        self.toggle_expanded()
+
+    def refresh_i18n(self) -> None:
+        self.area.queue_draw()
+
+    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+        _add_pop_item(
+            pop,
+            box,
+            self.i18n.t("menu.cal_compact"),
+            lambda: self.set_expanded(False),
+            checked=(not self.expanded),
+        )
+        _add_pop_item(
+            pop,
+            box,
+            self.i18n.t("menu.cal_expand"),
+            lambda: self.set_expanded(True),
+            checked=self.expanded,
+        )
+        _add_pop_item(pop, box, self.i18n.t("menu.cal_today"), self.jump_today)
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        if self._on_open_gallery:
+            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+        if self._on_close:
+            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._on_close)
+
+
+# ---------------------------------------------------------------------------
+# Gadget 4: StickyNoteGadget (204x204px Translucent 6-Color Pastel Note)
+# ---------------------------------------------------------------------------
+
+
+def draw_sticky_preview_artwork(cr: cairo.Context, w: float, h: float, color_name: str = "yellow") -> None:
+    """Crisp Cairo miniature preview of a Windows 7 pastel sticky note (for Gallery)."""
+    base = 128.0
+    scale = min(w / base, h / base)
+    cr.save()
+    cr.translate((w - base * scale) / 2.0, (h - base * scale) / 2.0)
+    cr.scale(scale, scale)
+
+    pal = STICKY_PALETTES.get(color_name, STICKY_PALETTES["yellow"])
+    x, y, nw, nh = 16.0, 14.0, 96.0, 98.0
+    hdr_h = 20.0
+    curl = 17.0
+
+    _draw_rrect_drop_shadow(cr, x, y, nw, nh, 4.0, dy=4.0, layers=5, max_alpha=0.25)
+
+    # Note paper shape with bottom-right fold
+    cr.new_sub_path()
+    cr.move_to(x + 3.0, y)
+    cr.line_to(x + nw - 3.0, y)
+    cr.arc(x + nw - 3.0, y + 3.0, 3.0, -math.pi / 2.0, 0.0)
+    cr.line_to(x + nw, y + nh - curl)
+    cr.line_to(x + nw - curl, y + nh)
+    cr.line_to(x + 3.0, y + nh)
+    cr.arc(x + 3.0, y + nh - 3.0, 3.0, math.pi / 2.0, math.pi)
+    cr.line_to(x, y + 3.0)
+    cr.arc(x + 3.0, y + 3.0, 3.0, math.pi, 3.0 * math.pi / 2.0)
+    cr.close_path()
+
+    body = cairo.LinearGradient(0, y, 0, y + nh)
+    body.add_color_stop_rgba(0.0, *_hex_to_rgb(pal["top"]), 0.96)
+    body.add_color_stop_rgba(1.0, *_hex_to_rgb(pal["bot"]), 0.96)
+    cr.set_source(body)
+    cr.fill_preserve()
+    cr.set_source_rgba(*_hex_to_rgb(pal["border"]), 0.90)
+    cr.set_line_width(1.1)
+    cr.stroke()
+
+    # Glossy header strip
+    _rounded_rect_corners(cr, x + 0.6, y + 0.6, nw - 1.2, hdr_h, 2.5, 2.5, 0.0, 0.0)
+    hdr = cairo.LinearGradient(0, y, 0, y + hdr_h)
+    hdr.add_color_stop_rgba(0.0, *_hex_to_rgb(pal["hdr_top"]), 0.96)
+    hdr.add_color_stop_rgba(1.0, *_hex_to_rgb(pal["hdr_bot"]), 0.96)
+    cr.set_source(hdr)
+    cr.fill()
+
+    # Tiny + and × glyphs in header
+    ink = _hex_to_rgb(pal["ink"])
+    cr.set_source_rgba(*ink, 0.55)
+    cr.set_line_width(1.4)
+    cr.move_to(x + 11.0, y + 7.0)
+    cr.line_to(x + 11.0, y + 14.0)
+    cr.move_to(x + 7.5, y + 10.5)
+    cr.line_to(x + 14.5, y + 10.5)
+    cr.stroke()
+
+    cr.move_to(x + nw - 13.5, y + 7.5)
+    cr.line_to(x + nw - 8.5, y + 12.5)
+    cr.move_to(x + nw - 8.5, y + 7.5)
+    cr.line_to(x + nw - 13.5, y + 12.5)
+    cr.stroke()
+
+    # Subtle handwritten note lines
+    for i, frac in enumerate((0.76, 0.62, 0.70, 0.44)):
+        ly = y + hdr_h + 15.0 + i * 14.0
+        cr.move_to(x + 12.0, ly)
+        cr.line_to(x + 12.0 + (nw - 24.0) * frac, ly)
+        cr.set_source_rgba(*ink, 0.32 if i > 0 else 0.48)
+        cr.set_line_width(2.4 if i == 0 else 1.8)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.stroke()
+
+    # Curled bottom-right fold
+    fx, fy = x + nw - curl, y + nh - curl
+    cr.move_to(fx, y + nh)
+    cr.line_to(fx + 3.0, fy + 3.0)
+    cr.line_to(x + nw, fy)
+    cr.close_path()
+    cr.set_source_rgba(*_hex_to_rgb(pal["hdr_bot"]), 0.95)
+    cr.fill_preserve()
+    cr.set_source_rgba(*_hex_to_rgb(pal["border"]), 0.78)
+    cr.set_line_width(0.9)
+    cr.stroke()
+
+    cr.restore()
+
+
+class StickyNoteGadget(Gtk.Box):
+    """Authentic Windows 7 translucent 6-color pastel sticky note with auto-save."""
+
+    GADGET_ID = "notes"
+
+    def __init__(
+        self,
+        i18n: BaseI18n,
+        store: StickyNotesStore,
+        *,
+        note_id: str,
+        color: str = "yellow",
+        initial_text: str = "",
+        width: int = 204,
+        height: int = 204,
+        draggable_header: bool = True,
+        show_close_in_header: bool = True,
+        on_new_note: Callable[[], None] | None = None,
+        on_open_gallery: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.i18n = i18n
+        self.store = store
+        self.note_id = note_id
+        self.color = color if color in STICKY_PALETTES else "yellow"
+        self._on_new_note = on_new_note
+        self._on_open_gallery = on_open_gallery
+        self._on_close = on_close
+        self._save_timer_id = 0
+        self._loading = False
+
+        self.set_size_request(width, height)
+        self.add_css_class("aero7-sticky-card")
+        self.add_css_class(f"note-{self.color}")
+
+        # 24px Glossy Top Header Strip (wrapped in Gtk.WindowHandle for smooth drag)
+        header_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        header_row.add_css_class("aero7-sticky-header")
+
+        self.btn_add = Gtk.Button(label="+")
+        self.btn_add.add_css_class("aero7-sticky-hdr-btn")
+        self.btn_add.connect("clicked", lambda _b: self._trigger_new_note())
+        header_row.append(self.btn_add)
+
+        spacer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        spacer.set_hexpand(True)
+        header_row.append(spacer)
+
+        self.btn_color = Gtk.Button(label="⚙")
+        self.btn_color.add_css_class("aero7-sticky-hdr-btn")
+        self.btn_color.connect("clicked", lambda _b: self.cycle_style())
+        header_row.append(self.btn_color)
+
+        self.btn_close: Gtk.Button | None = None
+        if show_close_in_header:
+            self.btn_close = Gtk.Button(label="×")
+            self.btn_close.add_css_class("aero7-sticky-hdr-btn")
+            self.btn_close.add_css_class("close")
+            self.btn_close.connect("clicked", lambda _b: self._trigger_close())
+            header_row.append(self.btn_close)
+
+        if draggable_header:
+            handle = Gtk.WindowHandle()
+            handle.set_child(header_row)
+            self.append(handle)
+            _attach_context_popover(handle, self._build_context_menu)
+        else:
+            self.append(header_row)
+            _attach_context_popover(header_row, self._build_context_menu)
+
+        # Crisp Editable Gtk.TextView Body
+        scroll = Gtk.ScrolledWindow()
+        scroll.add_css_class("aero7-sticky-scroll")
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_hexpand(True)
+        scroll.set_vexpand(True)
+
+        self.text_view = Gtk.TextView()
+        self.text_view.add_css_class("gadget-note-view")
+        self.text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.text_view.set_left_margin(10)
+        self.text_view.set_right_margin(10)
+        self.text_view.set_top_margin(8)
+        self.text_view.set_bottom_margin(10)
+        self.text_view.set_hexpand(True)
+        self.text_view.set_vexpand(True)
+
+        self.buffer = self.text_view.get_buffer()
+        self._loading = True
+        self.buffer.set_text(initial_text)
+        self._loading = False
+        self.buffer.connect("changed", self._on_text_changed)
+
+        scroll.set_child(self.text_view)
+        self.append(scroll)
+
+        self.refresh_i18n()
+        self.connect("destroy", self._on_destroy)
+
+    def _trigger_new_note(self) -> None:
+        if self._on_new_note:
+            self._on_new_note()
+
+    def _trigger_close(self) -> None:
+        self.flush_save()
+        if self._on_close:
+            self._on_close()
+
+    def _on_text_changed(self, *_args) -> None:
+        if self._loading:
+            return
+        if self._save_timer_id:
+            GLib.source_remove(self._save_timer_id)
+        self._save_timer_id = GLib.timeout_add(400, self._commit_save)
+
+    def _commit_save(self) -> bool:
+        self._save_timer_id = 0
+        self.flush_save()
+        return False
+
+    def flush_save(self) -> None:
+        if self._save_timer_id:
+            GLib.source_remove(self._save_timer_id)
+            self._save_timer_id = 0
+        start, end = self.buffer.get_bounds()
+        txt = self.buffer.get_text(start, end, True)
+        self.store.update_note(self.note_id, text=txt, color=self.color)
+
+    def _on_destroy(self, *_args) -> None:
+        self.flush_save()
+
+    def set_color(self, color_name: str) -> None:
+        if color_name not in STICKY_PALETTES:
+            return
+        self.remove_css_class(f"note-{self.color}")
+        self.color = color_name
+        self.add_css_class(f"note-{self.color}")
+        self.flush_save()
+
+    def cycle_style(self) -> None:
+        idx = STICKY_COLOR_ORDER.index(self.color) if self.color in STICKY_COLOR_ORDER else 0
+        next_color = STICKY_COLOR_ORDER[(idx + 1) % len(STICKY_COLOR_ORDER)]
+        self.set_color(next_color)
+
+    def refresh_i18n(self) -> None:
+        self.btn_add.set_tooltip_text(self.i18n.t("tip.new_note"))
+        self.btn_color.set_tooltip_text(self.i18n.t("tip.cycle_color"))
+        if self.btn_close is not None:
+            self.btn_close.set_tooltip_text(self.i18n.t("tip.close"))
+
+    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+        for col_key in STICKY_COLOR_ORDER:
+            _add_pop_item(
+                pop,
+                box,
+                self.i18n.t(f"note.color.{col_key}"),
+                lambda c=col_key: self.set_color(c),
+                checked=(self.color == col_key),
+                swatch_hex=STICKY_PALETTES[col_key]["swatch"],
+            )
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        if self._on_new_note:
+            _add_pop_item(pop, box, self.i18n.t("menu.new_note"), self._trigger_new_note)
+        if self._on_open_gallery:
+            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+        if self._on_close:
+            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._trigger_close)
+
+
+# ---------------------------------------------------------------------------
+# Hover Side Mini-Toolbar Pill Wrapper & Frameless Floating Gadget Window
+# ---------------------------------------------------------------------------
+
+
+class GadgetHoverContainer(Gtk.Box):
+    """
+    Wraps any gadget alongside the iconic Windows 7 translucent right-edge
+    mini-toolbar pill ([×] close, [⚙] cycle style, and [+] for Sticky Notes).
+    """
+
+    def __init__(
+        self,
+        gadget: Gtk.Widget,
+        i18n: BaseI18n,
+        *,
+        gadget_kind: str,
+        wrap_window_handle: bool = True,
+        show_close: bool = True,
+        on_cycle_style: Callable[[], None] | None = None,
+        on_new_note: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+        self.add_css_class("aero7-gadget-host")
+        self.gadget = gadget
+        self.i18n = i18n
+        self.gadget_kind = gadget_kind
+        self._leave_timer_id = 0
+
+        if wrap_window_handle:
+            handle = Gtk.WindowHandle()
+            handle.add_css_class("aero7-gadget-handle")
+            handle.set_child(gadget)
+            self.append(handle)
+        else:
+            self.append(gadget)
+
+        # Iconic Windows 7 vertical dark-frosted hover mini-toolbar pill
+        self.pill = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.pill.add_css_class("aero7-gadget-pill")
+        self.pill.set_valign(Gtk.Align.START)
+        self.pill.set_can_target(False)
+
+        self.btn_close: Gtk.Button | None = None
+        if show_close and on_close is not None:
+            self.btn_close = Gtk.Button(label="×")
+            self.btn_close.add_css_class("aero7-pill-btn")
+            self.btn_close.add_css_class("close")
+            self.btn_close.connect("clicked", lambda _b: on_close())
+            self.pill.append(self.btn_close)
+
+        self.btn_style: Gtk.Button | None = None
+        if on_cycle_style is not None:
+            self.btn_style = Gtk.Button(label="⚙")
+            self.btn_style.add_css_class("aero7-pill-btn")
+            self.btn_style.connect("clicked", lambda _b: on_cycle_style())
+            self.pill.append(self.btn_style)
+
+        self.btn_add: Gtk.Button | None = None
+        if gadget_kind == "notes" and on_new_note is not None:
+            self.btn_add = Gtk.Button(label="+")
+            self.btn_add.add_css_class("aero7-pill-btn")
+            self.btn_add.connect("clicked", lambda _b: on_new_note())
+            self.pill.append(self.btn_add)
+
+        self.append(self.pill)
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", self._on_enter)
+        motion.connect("leave", self._on_leave)
+        self.add_controller(motion)
+
+        self.connect("destroy", self._on_destroy)
+        self.refresh_i18n()
+
+    def _on_enter(self, *_args) -> None:
+        if self._leave_timer_id:
+            GLib.source_remove(self._leave_timer_id)
+            self._leave_timer_id = 0
+        self.pill.add_css_class("revealed")
+        self.pill.set_can_target(True)
+
+    def _on_leave(self, *_args) -> None:
+        if self._leave_timer_id:
+            GLib.source_remove(self._leave_timer_id)
+        self._leave_timer_id = GLib.timeout_add(110, self._hide_pill)
+
+    def _hide_pill(self) -> bool:
+        self._leave_timer_id = 0
+        self.pill.remove_css_class("revealed")
+        self.pill.set_can_target(False)
+        return False
+
+    def _on_destroy(self, *_args) -> None:
+        if self._leave_timer_id:
+            GLib.source_remove(self._leave_timer_id)
+            self._leave_timer_id = 0
+
+    def refresh_i18n(self) -> None:
+        if self.btn_close is not None:
+            self.btn_close.set_tooltip_text(self.i18n.t("tip.close"))
+        if self.btn_style is not None:
+            tip_key = {
+                "clock": "tip.cycle_face",
+                "calendar": "tip.toggle_cal",
+                "notes": "tip.cycle_color",
+            }.get(self.gadget_kind, "tip.cycle_style")
+            self.btn_style.set_tooltip_text(self.i18n.t(tip_key))
+        if self.btn_add is not None:
+            self.btn_add.set_tooltip_text(self.i18n.t("tip.new_note"))
+
+
+class FloatingGadgetWindow(Gtk.ApplicationWindow):
+    """
+    Frameless 100%-transparent floating desktop gadget window.
+
+    - Uses `set_decorated(False)` + `Gtk.WindowHandle` so the entire gadget is
+      smoothly draggable on Wayland with zero titlebar and zero rectangular backdrop.
+    - Window title always embeds `[aero7-gadget-float]` so Mutter's `windowGlass.js`
+      skips rectangular glass blur behind circular/shaped gadgets.
+    """
+
+    def __init__(
+        self,
+        app: Gtk.Application,
+        i18n: BaseI18n,
+        gadget_kind: str,
+        gadget: Gtk.Widget,
+        *,
+        instance_key: str,
+        on_cycle_style: Callable[[], None] | None = None,
+        on_new_note: Callable[[], None] | None = None,
+        on_closed: Callable[[str], None] | None = None,
+    ) -> None:
+        ensure_aero7_css(GADGETS_CSS_PATH)
+        super().__init__(application=app)
+        self.i18n = i18n
+        self.gadget_kind = gadget_kind
+        self.gadget = gadget
+        self.instance_key = instance_key
+        self._on_closed = on_closed
+
+        self.set_decorated(False)
+        self.set_resizable(False)
+        self.add_css_class("aero7-gadget-float")
+
+        self.host = GadgetHoverContainer(
+            gadget,
+            i18n,
+            gadget_kind=gadget_kind,
+            wrap_window_handle=(gadget_kind != "notes"),
+            show_close=True,
+            on_cycle_style=on_cycle_style,
+            on_new_note=on_new_note,
+            on_close=self.close,
+        )
+        self.set_child(self.host)
+
+        self.refresh_i18n()
+        self.connect("close-request", self._on_close_request)
+
+    def _on_close_request(self, *_args) -> bool:
+        if isinstance(self.gadget, StickyNoteGadget):
+            self.gadget.flush_save()
+        if self._on_closed:
+            self._on_closed(self.instance_key)
+        return False
+
+    def refresh_i18n(self) -> None:
+        name = self.i18n.t(f"gadget.{self.gadget_kind}.name")
+        self.set_title(f"{name} {FLOAT_TITLE_TAG}")
+        self.host.refresh_i18n()
+        if hasattr(self.gadget, "refresh_i18n"):
+            self.gadget.refresh_i18n()

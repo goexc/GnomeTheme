@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=PotPlayer
+Name[zh_CN]=PotPlayer 播放器
+Name[zh_TW]=PotPlayer 播放器
+GenericName=Media Player
+GenericName[zh_CN]=全能音视频播放器
+Comment=Faithful PotPlayer replica for Linux with frameless minimalist UI (libmpv + GStreamer)
+Comment[zh_CN]=Linux 独立复刻版 PotPlayer（极简无边框深色 UI + libmpv/GStreamer 双内核）
+Exec={{BIN_PATH}} %F
+Icon=potplayer-linux
+Terminal=false
+Categories=AudioVideo;Video;Player;Qt;
+StartupWMClass=org.potplayer.Linux
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/x-flv;video/mpeg;video/mp2t;video/ogg;video/3gpp;video/x-ms-wmv;audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/x-ape;audio/x-wavpack;audio/x-aiff;audio/x-dsf;audio/ogg;audio/opus;audio/aac;audio/mp4;audio/x-matroska;audio/x-mpegurl;application/vnd.apple.mpegurl;application/x-cue;
+Actions=NewWindow;
+
+[Desktop Action NewWindow]
+Name=Open New PotPlayer Window
+Name[zh_CN]=新建 PotPlayer 窗口
+Exec={{BIN_PATH}} --new-instance

@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Aero7 Glass Suite Clean Rollback / Uninstaller for AlmaLinux 10
+TARGET_USER="${SUDO_USER:-$USER}"
+RESTORE_GDM=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --user)
+      TARGET_USER="$2"
+      shift 2
+      ;;
+    --restore-gdm)
+      RESTORE_GDM=1
+      shift
+      ;;
+    *)
+      echo "Usage: $0 [--user <username>] [--restore-gdm]" >&2
+      exit 1
+      ;;
+  esac
+done
+
+TARGET_UID="$(id -u "$TARGET_USER")"
+TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+EXT_UUID="aero7-glass@aero7-theme"
+
+run_as_user() {
+  if [[ "$USER" == "$TARGET_USER" ]]; then
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TARGET_UID}/bus" "$@"
+  else
+    su - "$TARGET_USER" -c "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${TARGET_UID}/bus $*"
+  fi
+}
+
+echo "[Aero7-Glass] Rolling back user '${TARGET_USER}' to AlmaLinux defaults..."
+
+if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
+  run_as_user "gnome-extensions disable '${EXT_UUID}'" || true
+  run_as_user "gnome-extensions enable background-logo@fedorahosted.org" 2>/dev/null || true
+  run_as_user "gnome-extensions enable desktop-icons@gnome-shell-extensions.gcampax.github.com" 2>/dev/null || true
+  run_as_user "gsettings reset org.gnome.desktop.interface gtk-theme" || true
+  run_as_user "gsettings reset org.gnome.desktop.interface icon-theme" || true
+  run_as_user "gsettings reset org.gnome.desktop.interface cursor-theme" || true
+  run_as_user "gsettings reset org.gnome.desktop.interface cursor-size" || true
+  run_as_user "gsettings reset org.gnome.desktop.interface font-name" || true
+  run_as_user "gsettings reset org.gnome.desktop.interface font-antialiasing" || true
+  run_as_user "gsettings reset org.gnome.desktop.interface font-hinting" || true
+  run_as_user "gsettings reset org.gnome.desktop.interface enable-hot-corners" || true
+  run_as_user "gsettings reset org.gnome.desktop.wm.preferences button-layout" || true
+  run_as_user "gsettings reset org.gnome.desktop.wm.keybindings switch-applications" || true
+  run_as_user "gsettings reset org.gnome.desktop.wm.keybindings switch-applications-backward" || true
+  run_as_user "gsettings reset org.gnome.desktop.background picture-uri" || true
+  run_as_user "gsettings reset org.gnome.desktop.background picture-uri-dark" || true
+  run_as_user "gsettings reset org.gnome.desktop.screensaver picture-uri" || true
+  run_as_user "gsettings reset org.gnome.shell.extensions.user-theme name" || true
+  run_as_user "gio mime inode/directory org.gnome.Nautilus.desktop" 2>/dev/null || run_as_user "xdg-mime default org.gnome.Nautilus.desktop inode/directory" 2>/dev/null || true
+  run_as_user "gio mime x-scheme-handler/trash org.gnome.Nautilus.desktop" 2>/dev/null || true
+  run_as_user "gio mime text/plain org.gnome.TextEditor.desktop" 2>/dev/null || true
+  for mt in image/png image/jpeg image/webp image/gif image/bmp image/svg+xml; do
+    run_as_user "gio mime ${mt} org.gnome.Loupe.desktop" 2>/dev/null || true
+  done
+  run_as_user "gsettings reset org.gnome.shell favorite-apps" 2>/dev/null || true
+fi
+
+rm -rf \
+  "${TARGET_HOME}/.themes/Aero7-Glass" \
+  "${TARGET_HOME}/.local/share/icons/Aero7-Glass" \
+  "${TARGET_HOME}/.local/share/icons/Aero7-Cursors" \
+  "${TARGET_HOME}/.icons/Aero7-Cursors" \
+  "${TARGET_HOME}/.local/share/backgrounds/aero7-glass" \
+  "${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}" \
+  "${TARGET_HOME}/.local/share/aero7-explorer" \
+  "${TARGET_HOME}/.local/share/aero7-taskmgr" \
+  "${TARGET_HOME}/.local/share/aero7-apps" \
+  "${TARGET_HOME}/.local/bin/aero7-explorer" \
+  "${TARGET_HOME}/.local/bin/aero7-taskmgr" \
+  "${TARGET_HOME}/.local/bin/aero7-photoviewer" \
+  "${TARGET_HOME}/.local/bin/aero7-calc" \
+  "${TARGET_HOME}/.local/bin/aero7-notepad" \
+  "${TARGET_HOME}/.local/bin/aero7-run" \
+  "${TARGET_HOME}/.local/bin/aero7-control-panel" \
+  "${TARGET_HOME}/.local/bin/aero7-gadgets" \
+  "${TARGET_HOME}/.local/bin/aero7-snipping" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.Explorer.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.TaskManager.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.TaskMgr.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.PhotoViewer.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.Calculator.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.Notepad.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.Run.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.ControlPanel.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.Gadgets.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop" \
+  "${TARGET_HOME}/.local/share/aero7-taskmgr" \
+  "${TARGET_HOME}/.local/bin/aero7-taskmgr" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.TaskManager.desktop"
+
+if [[ -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css.aero7-backup" ]]; then
+  mv -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css.aero7-backup" "${TARGET_HOME}/.config/gtk-4.0/gtk.css"
+else
+  rm -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css"
+fi
+
+GRES="/usr/share/gnome-shell/gnome-shell-theme.gresource"
+BACKUP="${GRES}.aero7-backup"
+if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && -f "${BACKUP}" ) ]]; then
+  if [[ -f "${BACKUP}" ]]; then
+    install -m 0644 "${BACKUP}" "${GRES}"
+    rm -f "${BACKUP}"
+    rm -rf /usr/share/backgrounds/aero7-glass
+    echo "[Aero7-Glass] Original GDM gresource restored."
+  fi
+fi
+
+echo "[Aero7-Glass] Rollback complete!"

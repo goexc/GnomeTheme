@@ -1,0 +1,3757 @@
+#!/usr/bin/env python3
+"""
+Aero7 Calculator - 1:1 Windows 7 Ultimate calc.exe (Native GTK 4.16 + PyGObject)
+
+Features:
+  - Authentic Aero7 4-sided frosted glass chrome (Aero7AppWindow) + Win7 ice-blue body
+  - Recessed crystal LCD with expression history, memory 'M' badge, and auto-shrinking readout
+  - 3-tier sculpted Win7 glass keycaps with signature golden-amber hover glow
+  - Full-precision Decimal + math engine across Standard, Scientific, and Programmer modes
+  - Interactive 64-bit binary bit-panel in Programmer mode (Hex/Dec/Oct/Bin, Qword/Dword/Word/Byte)
+  - Optional right side panels: Unit Conversion (8 categories, bidirectional) & Date Calculation
+  - Live 5-language support (en, zh-CN, zh-TW, ja, ko) synced to Aero7 Glass GSettings
+  - Zero external Python dependencies (Python 3 stdlib + GTK 4.16 + PyGObject only)
+"""
+
+from __future__ import annotations
+
+import calendar
+import datetime
+import math
+import re
+import sys
+from decimal import (
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+    ROUND_HALF_EVEN,
+)
+from pathlib import Path
+from typing import Any, Callable
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gio", "2.0")
+gi.require_version("Pango", "1.0")
+
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.aero7_window import (  # noqa: E402
+    Aero7AppWindow,
+    Aero7DialogWindow,
+    BaseI18n,
+    make_color_icon,
+)
+
+APP_ID = "org.aero7.Calculator"
+CALC_CTX = Context(prec=34, rounding=ROUND_HALF_EVEN)
+PI_DEC = Decimal("3.141592653589793238462643383279503")
+E_DEC = Decimal("2.718281828459045235360287471352662")
+MAX_ABS_DEC = Decimal("1e9999")
+MIN_POS_DEC = Decimal("1e-9999")
+
+
+# ---------------------------------------------------------------------------
+# 5-Language Localization (en, zh-CN, zh-TW, ja, ko)
+# ---------------------------------------------------------------------------
+
+STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "app.title": "Calculator",
+        "menu.view": "View",
+        "menu.edit": "Edit",
+        "menu.help": "Help",
+        "view.standard": "Standard",
+        "view.scientific": "Scientific",
+        "view.programmer": "Programmer",
+        "view.digit_grouping": "Digit grouping",
+        "view.basic": "Basic",
+        "view.unit": "Unit conversion",
+        "view.date": "Date calculation",
+        "edit.copy": "Copy",
+        "edit.paste": "Paste",
+        "edit.clear_history": "Clear History",
+        "help.about": "About Aero7 Calculator",
+        "sci.deg": "Degrees",
+        "sci.rad": "Radians",
+        "prog.hex": "Hex",
+        "prog.dec": "Dec",
+        "prog.oct": "Oct",
+        "prog.bin": "Bin",
+        "prog.qword": "Qword",
+        "prog.dword": "Dword",
+        "prog.word": "Word",
+        "prog.byte": "Byte",
+        "err.div_zero": "Cannot divide by zero",
+        "err.invalid": "Invalid input",
+        "err.overflow": "Overflow",
+        "err.undefined": "Result is undefined",
+        "unit.header": "Select the type of unit you want to convert",
+        "unit.from": "From",
+        "unit.to": "To",
+        "unit.swap_tip": "Swap From and To units",
+        "unit.pull_tip": "Use current calculator value",
+        "unit.push_tip": "Copy result to calculator",
+        "cat.length": "Length",
+        "cat.weight": "Weight / Mass",
+        "cat.temperature": "Temperature",
+        "cat.area": "Area",
+        "cat.volume": "Volume",
+        "cat.speed": "Speed",
+        "cat.time": "Time",
+        "cat.data": "Data",
+        "u.nm": "Nanometers (nm)",
+        "u.um": "Micrometers (μm)",
+        "u.mm": "Millimeters (mm)",
+        "u.cm": "Centimeters (cm)",
+        "u.m": "Meters (m)",
+        "u.km": "Kilometers (km)",
+        "u.in": "Inches (in)",
+        "u.ft": "Feet (ft)",
+        "u.yd": "Yards (yd)",
+        "u.mi": "Miles (mi)",
+        "u.nmi": "Nautical miles (nmi)",
+        "u.mg": "Milligrams (mg)",
+        "u.g": "Grams (g)",
+        "u.kg": "Kilograms (kg)",
+        "u.t": "Metric tons (t)",
+        "u.oz": "Ounces (oz)",
+        "u.lb": "Pounds (lb)",
+        "u.st": "Stones (st)",
+        "u.c": "Celsius (°C)",
+        "u.f": "Fahrenheit (°F)",
+        "u.k": "Kelvin (K)",
+        "u.mm2": "Sq. millimeters (mm²)",
+        "u.cm2": "Sq. centimeters (cm²)",
+        "u.m2": "Sq. meters (m²)",
+        "u.ha": "Hectares (ha)",
+        "u.km2": "Sq. kilometers (km²)",
+        "u.in2": "Sq. inches (in²)",
+        "u.ft2": "Sq. feet (ft²)",
+        "u.yd2": "Sq. yards (yd²)",
+        "u.ac": "Acres (ac)",
+        "u.mi2": "Sq. miles (mi²)",
+        "u.ml": "Milliliters (mL)",
+        "u.l": "Liters (L)",
+        "u.m3": "Cubic meters (m³)",
+        "u.tsp": "Teaspoons (US)",
+        "u.tbsp": "Tablespoons (US)",
+        "u.floz": "Fluid ounces (US)",
+        "u.cup": "Cups (US)",
+        "u.pt": "Pints (US)",
+        "u.qt": "Quarts (US)",
+        "u.gal": "Gallons (US)",
+        "u.mps": "Meters/second (m/s)",
+        "u.kph": "Kilometers/hour (km/h)",
+        "u.mph": "Miles/hour (mph)",
+        "u.fps": "Feet/second (ft/s)",
+        "u.kn": "Knots (kn)",
+        "u.ms": "Milliseconds (ms)",
+        "u.s": "Seconds (s)",
+        "u.min": "Minutes (min)",
+        "u.hr": "Hours (h)",
+        "u.day": "Days (d)",
+        "u.wk": "Weeks (wk)",
+        "u.yr": "Years (365 d)",
+        "u.bit": "Bits (b)",
+        "u.byte": "Bytes (B)",
+        "u.kb": "Kilobytes (KB)",
+        "u.mb": "Megabytes (MB)",
+        "u.gb": "Gigabytes (GB)",
+        "u.tb": "Terabytes (TB)",
+        "u.kib": "Kibibytes (KiB)",
+        "u.mib": "Mebibytes (MiB)",
+        "u.gib": "Gibibytes (GiB)",
+        "u.tib": "Tebibytes (TiB)",
+        "date.header": "Select the date calculation you want",
+        "date.mode_diff": "Difference between two dates",
+        "date.mode_addsub": "Add or subtract days",
+        "date.from": "From",
+        "date.to": "To",
+        "date.diff": "Difference",
+        "date.add": "Add",
+        "date.subtract": "Subtract",
+        "date.years": "Years",
+        "date.months": "Months",
+        "date.days": "Days",
+        "date.result_date": "Date",
+        "date.same": "Same dates",
+        "date.total_days": "{n} days",
+        "date.total_day_one": "1 day",
+        "date.today": "Today",
+        "date.ok": "OK",
+        "date.u_year": "year",
+        "date.u_years": "years",
+        "date.u_month": "month",
+        "date.u_months": "months",
+        "date.u_week": "week",
+        "date.u_weeks": "weeks",
+        "date.u_day": "day",
+        "date.u_days": "days",
+        "date.weekdays": "Mon,Tue,Wed,Thu,Fri,Sat,Sun",
+        "about.title": "About Calculator",
+        "about.name": "Aero7 Calculator",
+        "about.version": "Version 7.1 (Aero7 Glass Native GTK 4.16)",
+        "about.desc": "1:1 Windows 7 Ultimate Calculator engineered natively for AlmaLinux 10.\nSupports Standard, Scientific, Programmer (64-bit), Unit Conversion, and Date Calculation.",
+        "about.ok": "OK",
+    },
+    "zh-CN": {
+        "app.title": "计算器",
+        "menu.view": "查看",
+        "menu.edit": "编辑",
+        "menu.help": "帮助",
+        "view.standard": "标准型",
+        "view.scientific": "科学型",
+        "view.programmer": "程序员",
+        "view.digit_grouping": "数字分组",
+        "view.basic": "基本",
+        "view.unit": "单位转换",
+        "view.date": "日期计算",
+        "edit.copy": "复制",
+        "edit.paste": "粘贴",
+        "edit.clear_history": "清除历史记录",
+        "help.about": "关于 Aero7 计算器",
+        "sci.deg": "角度",
+        "sci.rad": "弧度",
+        "prog.hex": "十六进制",
+        "prog.dec": "十进制",
+        "prog.oct": "八进制",
+        "prog.bin": "二进制",
+        "prog.qword": "四字",
+        "prog.dword": "双字",
+        "prog.word": "字",
+        "prog.byte": "字节",
+        "err.div_zero": "除数不能为零",
+        "err.invalid": "无效输入",
+        "err.overflow": "溢出",
+        "err.undefined": "结果未定义",
+        "unit.header": "选择要转换的单位类型",
+        "unit.from": "从",
+        "unit.to": "到",
+        "unit.swap_tip": "互换单位",
+        "unit.pull_tip": "使用当前计算器数值",
+        "unit.push_tip": "将结果发送到计算器",
+        "cat.length": "长度",
+        "cat.weight": "重量 / 质量",
+        "cat.temperature": "温度",
+        "cat.area": "面积",
+        "cat.volume": "体积",
+        "cat.speed": "速度",
+        "cat.time": "时间",
+        "cat.data": "数据",
+        "u.nm": "纳米 (nm)",
+        "u.um": "微米 (μm)",
+        "u.mm": "毫米 (mm)",
+        "u.cm": "厘米 (cm)",
+        "u.m": "米 (m)",
+        "u.km": "千米 (km)",
+        "u.in": "英寸 (in)",
+        "u.ft": "英尺 (ft)",
+        "u.yd": "码 (yd)",
+        "u.mi": "英里 (mi)",
+        "u.nmi": "海里 (nmi)",
+        "u.mg": "毫克 (mg)",
+        "u.g": "克 (g)",
+        "u.kg": "千克 (kg)",
+        "u.t": "公吨 (t)",
+        "u.oz": "盎司 (oz)",
+        "u.lb": "磅 (lb)",
+        "u.st": "英石 (st)",
+        "u.c": "摄氏度 (°C)",
+        "u.f": "华氏度 (°F)",
+        "u.k": "开尔文 (K)",
+        "u.mm2": "平方毫米 (mm²)",
+        "u.cm2": "平方厘米 (cm²)",
+        "u.m2": "平方米 (m²)",
+        "u.ha": "公顷 (ha)",
+        "u.km2": "平方千米 (km²)",
+        "u.in2": "平方英寸 (in²)",
+        "u.ft2": "平方英尺 (ft²)",
+        "u.yd2": "平方码 (yd²)",
+        "u.ac": "英亩 (ac)",
+        "u.mi2": "平方英里 (mi²)",
+        "u.ml": "毫升 (mL)",
+        "u.l": "升 (L)",
+        "u.m3": "立方米 (m³)",
+        "u.tsp": "美制茶匙",
+        "u.tbsp": "美制汤匙",
+        "u.floz": "美制液盎司",
+        "u.cup": "美制杯",
+        "u.pt": "美制品脱",
+        "u.qt": "美制夸脱",
+        "u.gal": "美制加仑",
+        "u.mps": "米/秒 (m/s)",
+        "u.kph": "千米/时 (km/h)",
+        "u.mph": "英里/时 (mph)",
+        "u.fps": "英尺/秒 (ft/s)",
+        "u.kn": "节 (kn)",
+        "u.ms": "毫秒 (ms)",
+        "u.s": "秒 (s)",
+        "u.min": "分钟 (min)",
+        "u.hr": "小时 (h)",
+        "u.day": "天 (d)",
+        "u.wk": "周 (wk)",
+        "u.yr": "年 (365天)",
+        "u.bit": "比特 (bit)",
+        "u.byte": "字节 (B)",
+        "u.kb": "千字节 (KB)",
+        "u.mb": "兆字节 (MB)",
+        "u.gb": "吉字节 (GB)",
+        "u.tb": "太字节 (TB)",
+        "u.kib": "KiB (1024 B)",
+        "u.mib": "MiB (1024² B)",
+        "u.gib": "GiB (1024³ B)",
+        "u.tib": "TiB (1024⁴ B)",
+        "date.header": "选择需要的日期计算",
+        "date.mode_diff": "计算两个日期之差",
+        "date.mode_addsub": "向指定日期添加或减去天数",
+        "date.from": "开始日期",
+        "date.to": "结束日期",
+        "date.diff": "相隔时间",
+        "date.add": "添加",
+        "date.subtract": "减去",
+        "date.years": "年",
+        "date.months": "月",
+        "date.days": "日",
+        "date.result_date": "日期",
+        "date.same": "相同日期",
+        "date.total_days": "共 {n} 天",
+        "date.total_day_one": "共 1 天",
+        "date.today": "今天",
+        "date.ok": "确定",
+        "date.u_year": "年",
+        "date.u_years": "年",
+        "date.u_month": "个月",
+        "date.u_months": "个月",
+        "date.u_week": "周",
+        "date.u_weeks": "周",
+        "date.u_day": "天",
+        "date.u_days": "天",
+        "date.weekdays": "周一,周二,周三,周四,周五,周六,周日",
+        "about.title": "关于计算器",
+        "about.name": "Aero7 计算器",
+        "about.version": "版本 7.1 (Aero7 Glass 原生 GTK 4.16)",
+        "about.desc": "专为 AlmaLinux 10 打造的 1:1 Windows 7 旗舰版风格原生计算器。\n支持标准型、科学型、程序员 (64 位)、单位转换与日期计算。",
+        "about.ok": "确定",
+    },
+    "zh-TW": {
+        "app.title": "小算盤",
+        "menu.view": "檢視",
+        "menu.edit": "編輯",
+        "menu.help": "說明",
+        "view.standard": "標準型",
+        "view.scientific": "工程型",
+        "view.programmer": "程式設計師",
+        "view.digit_grouping": "數字分組",
+        "view.basic": "基本",
+        "view.unit": "單位轉換",
+        "view.date": "日期計算",
+        "edit.copy": "複製",
+        "edit.paste": "貼上",
+        "edit.clear_history": "清除歷程記錄",
+        "help.about": "關於 Aero7 小算盤",
+        "sci.deg": "角度",
+        "sci.rad": "弳度",
+        "prog.hex": "十六進位",
+        "prog.dec": "十進位",
+        "prog.oct": "八進位",
+        "prog.bin": "二進位",
+        "prog.qword": "Qword",
+        "prog.dword": "Dword",
+        "prog.word": "Word",
+        "prog.byte": "Byte",
+        "err.div_zero": "無法除以零",
+        "err.invalid": "無效輸入",
+        "err.overflow": "溢位",
+        "err.undefined": "未定義的結果",
+        "unit.header": "選取要轉換的單位類型",
+        "unit.from": "從",
+        "unit.to": "到",
+        "unit.swap_tip": "互換單位",
+        "unit.pull_tip": "使用目前小算盤數值",
+        "unit.push_tip": "將結果傳送到小算盤",
+        "cat.length": "長度",
+        "cat.weight": "重量 / 質量",
+        "cat.temperature": "溫度",
+        "cat.area": "面積",
+        "cat.volume": "體積",
+        "cat.speed": "速度",
+        "cat.time": "時間",
+        "cat.data": "資料",
+        "u.nm": "奈米 (nm)",
+        "u.um": "微米 (μm)",
+        "u.mm": "公釐 (mm)",
+        "u.cm": "公分 (cm)",
+        "u.m": "公尺 (m)",
+        "u.km": "公里 (km)",
+        "u.in": "英吋 (in)",
+        "u.ft": "英尺 (ft)",
+        "u.yd": "碼 (yd)",
+        "u.mi": "英里 (mi)",
+        "u.nmi": "海里 (nmi)",
+        "u.mg": "毫克 (mg)",
+        "u.g": "公克 (g)",
+        "u.kg": "公斤 (kg)",
+        "u.t": "公噸 (t)",
+        "u.oz": "盎司 (oz)",
+        "u.lb": "磅 (lb)",
+        "u.st": "英石 (st)",
+        "u.c": "攝氏 (°C)",
+        "u.f": "華氏 (°F)",
+        "u.k": "克氏 (K)",
+        "u.mm2": "平方公釐 (mm²)",
+        "u.cm2": "平方公分 (cm²)",
+        "u.m2": "平方公尺 (m²)",
+        "u.ha": "公頃 (ha)",
+        "u.km2": "平方公里 (km²)",
+        "u.in2": "平方英吋 (in²)",
+        "u.ft2": "平方英尺 (ft²)",
+        "u.yd2": "平方碼 (yd²)",
+        "u.ac": "英畝 (ac)",
+        "u.mi2": "平方英里 (mi²)",
+        "u.ml": "毫升 (mL)",
+        "u.l": "公升 (L)",
+        "u.m3": "立方公尺 (m³)",
+        "u.tsp": "美制茶匙",
+        "u.tbsp": "美制湯匙",
+        "u.floz": "美制液盎司",
+        "u.cup": "美制杯",
+        "u.pt": "美制品脫",
+        "u.qt": "美制夸脫",
+        "u.gal": "美制加侖",
+        "u.mps": "公尺/秒 (m/s)",
+        "u.kph": "公里/時 (km/h)",
+        "u.mph": "英里/時 (mph)",
+        "u.fps": "英尺/秒 (ft/s)",
+        "u.kn": "節 (kn)",
+        "u.ms": "毫秒 (ms)",
+        "u.s": "秒 (s)",
+        "u.min": "分鐘 (min)",
+        "u.hr": "小時 (h)",
+        "u.day": "天 (d)",
+        "u.wk": "週 (wk)",
+        "u.yr": "年 (365天)",
+        "u.bit": "位元 (bit)",
+        "u.byte": "位元組 (B)",
+        "u.kb": "KB (1000 B)",
+        "u.mb": "MB (1000² B)",
+        "u.gb": "GB (1000³ B)",
+        "u.tb": "TB (1000⁴ B)",
+        "u.kib": "KiB (1024 B)",
+        "u.mib": "MiB (1024² B)",
+        "u.gib": "GiB (1024³ B)",
+        "u.tib": "TiB (1024⁴ B)",
+        "date.header": "選取想要的日期計算",
+        "date.mode_diff": "計算兩個日期的差異",
+        "date.mode_addsub": "對指定日期加上或減去天數",
+        "date.from": "從",
+        "date.to": "到",
+        "date.diff": "差異",
+        "date.add": "加上",
+        "date.subtract": "減去",
+        "date.years": "年",
+        "date.months": "月",
+        "date.days": "日",
+        "date.result_date": "日期",
+        "date.same": "相同日期",
+        "date.total_days": "共 {n} 天",
+        "date.total_day_one": "共 1 天",
+        "date.today": "今天",
+        "date.ok": "確定",
+        "date.u_year": "年",
+        "date.u_years": "年",
+        "date.u_month": "個月",
+        "date.u_months": "個月",
+        "date.u_week": "週",
+        "date.u_weeks": "週",
+        "date.u_day": "天",
+        "date.u_days": "天",
+        "date.weekdays": "週一,週二,週三,週四,週五,週六,週日",
+        "about.title": "關於小算盤",
+        "about.name": "Aero7 小算盤",
+        "about.version": "版本 7.1 (Aero7 Glass 原生 GTK 4.16)",
+        "about.desc": "專為 AlmaLinux 10 打造的 1:1 Windows 7 旗艦版風格原生小算盤。\n支援標準型、工程型、程式設計師 (64 位元)、單位轉換與日期計算。",
+        "about.ok": "確定",
+    },
+    "ja": {
+        "app.title": "電卓",
+        "menu.view": "表示",
+        "menu.edit": "編集",
+        "menu.help": "ヘルプ",
+        "view.standard": "標準",
+        "view.scientific": "関数電卓",
+        "view.programmer": "プログラマ",
+        "view.digit_grouping": "桁区切り",
+        "view.basic": "基本",
+        "view.unit": "単位の変換",
+        "view.date": "日付の計算",
+        "edit.copy": "コピー",
+        "edit.paste": "貼り付け",
+        "edit.clear_history": "履歴をクリア",
+        "help.about": "Aero7 電卓について",
+        "sci.deg": "度",
+        "sci.rad": "ラジアン",
+        "prog.hex": "16進",
+        "prog.dec": "10進",
+        "prog.oct": "8進",
+        "prog.bin": "2進",
+        "prog.qword": "Qword",
+        "prog.dword": "Dword",
+        "prog.word": "Word",
+        "prog.byte": "Byte",
+        "err.div_zero": "0 で割ることはできません",
+        "err.invalid": "無効な入力です",
+        "err.overflow": "オーバーフロー",
+        "err.undefined": "結果が定義されていません",
+        "unit.header": "変換する単位の種類を選択",
+        "unit.from": "変換元",
+        "unit.to": "変換先",
+        "unit.swap_tip": "単位を入れ替え",
+        "unit.pull_tip": "現在の電卓の値を使用",
+        "unit.push_tip": "結果を電卓へコピー",
+        "cat.length": "長さ",
+        "cat.weight": "重さ / 質量",
+        "cat.temperature": "温度",
+        "cat.area": "面積",
+        "cat.volume": "体積",
+        "cat.speed": "速度",
+        "cat.time": "時間",
+        "cat.data": "データ",
+        "u.nm": "ナノメートル (nm)",
+        "u.um": "マイクロメートル (μm)",
+        "u.mm": "ミリメートル (mm)",
+        "u.cm": "センチメートル (cm)",
+        "u.m": "メートル (m)",
+        "u.km": "キロメートル (km)",
+        "u.in": "インチ (in)",
+        "u.ft": "フィート (ft)",
+        "u.yd": "ヤード (yd)",
+        "u.mi": "マイル (mi)",
+        "u.nmi": "海里 (nmi)",
+        "u.mg": "ミリグラム (mg)",
+        "u.g": "グラム (g)",
+        "u.kg": "キログラム (kg)",
+        "u.t": "メートルトン (t)",
+        "u.oz": "オンス (oz)",
+        "u.lb": "ポンド (lb)",
+        "u.st": "ストーン (st)",
+        "u.c": "摂氏 (°C)",
+        "u.f": "華氏 (°F)",
+        "u.k": "ケルビン (K)",
+        "u.mm2": "平方ミリメートル (mm²)",
+        "u.cm2": "平方センチメートル (cm²)",
+        "u.m2": "平方メートル (m²)",
+        "u.ha": "ヘクタール (ha)",
+        "u.km2": "平方キロメートル (km²)",
+        "u.in2": "平方インチ (in²)",
+        "u.ft2": "平方フィート (ft²)",
+        "u.yd2": "平方ヤード (yd²)",
+        "u.ac": "エーカー (ac)",
+        "u.mi2": "平方マイル (mi²)",
+        "u.ml": "ミリリットル (mL)",
+        "u.l": "リットル (L)",
+        "u.m3": "立方メートル (m³)",
+        "u.tsp": "小さじ (米国)",
+        "u.tbsp": "大さじ (米国)",
+        "u.floz": "液量オンス (米国)",
+        "u.cup": "カップ (米国)",
+        "u.pt": "パイント (米国)",
+        "u.qt": "クォート (米国)",
+        "u.gal": "ガロン (米国)",
+        "u.mps": "メートル/秒 (m/s)",
+        "u.kph": "キロメートル/時 (km/h)",
+        "u.mph": "マイル/時 (mph)",
+        "u.fps": "フィート/秒 (ft/s)",
+        "u.kn": "ノット (kn)",
+        "u.ms": "ミリ秒 (ms)",
+        "u.s": "秒 (s)",
+        "u.min": "分 (min)",
+        "u.hr": "時間 (h)",
+        "u.day": "日 (d)",
+        "u.wk": "週 (wk)",
+        "u.yr": "年 (365日)",
+        "u.bit": "ビット (b)",
+        "u.byte": "バイト (B)",
+        "u.kb": "キロバイト (KB)",
+        "u.mb": "メガバイト (MB)",
+        "u.gb": "ギガバイト (GB)",
+        "u.tb": "テラバイト (TB)",
+        "u.kib": "キビバイト (KiB)",
+        "u.mib": "メビバイト (MiB)",
+        "u.gib": "ギビバイト (GiB)",
+        "u.tib": "テビバイト (TiB)",
+        "date.header": "日付の計算方法を選択",
+        "date.mode_diff": "2つの日付の差を計算",
+        "date.mode_addsub": "日数の加算または減算",
+        "date.from": "開始日",
+        "date.to": "終了日",
+        "date.diff": "差",
+        "date.add": "加算",
+        "date.subtract": "減算",
+        "date.years": "年",
+        "date.months": "か月",
+        "date.days": "日",
+        "date.result_date": "日付",
+        "date.same": "同じ日付",
+        "date.total_days": "合計 {n} 日",
+        "date.total_day_one": "合計 1 日",
+        "date.today": "今日",
+        "date.ok": "OK",
+        "date.u_year": "年",
+        "date.u_years": "年",
+        "date.u_month": "か月",
+        "date.u_months": "か月",
+        "date.u_week": "週間",
+        "date.u_weeks": "週間",
+        "date.u_day": "日",
+        "date.u_days": "日",
+        "date.weekdays": "月,火,水,木,金,土,日",
+        "about.title": "電卓について",
+        "about.name": "Aero7 電卓",
+        "about.version": "バージョン 7.1 (Aero7 Glass ネイティブ GTK 4.16)",
+        "about.desc": "AlmaLinux 10 向け Windows 7 Ultimate 再現ネイティブ電卓。\n標準・関数電卓・プログラマ (64 ビット)・単位変換・日付計算に対応。",
+        "about.ok": "OK",
+    },
+    "ko": {
+        "app.title": "계산기",
+        "menu.view": "보기",
+        "menu.edit": "편집",
+        "menu.help": "도움말",
+        "view.standard": "일반용",
+        "view.scientific": "공학용",
+        "view.programmer": "프로그래머용",
+        "view.digit_grouping": "자릿수 구분",
+        "view.basic": "기본",
+        "view.unit": "단위 변환",
+        "view.date": "날짜 계산",
+        "edit.copy": "복사",
+        "edit.paste": "붙여넣기",
+        "edit.clear_history": "기록 지우기",
+        "help.about": "Aero7 계산기 정보",
+        "sci.deg": "도",
+        "sci.rad": "라디안",
+        "prog.hex": "Hex",
+        "prog.dec": "Dec",
+        "prog.oct": "Oct",
+        "prog.bin": "Bin",
+        "prog.qword": "Qword",
+        "prog.dword": "Dword",
+        "prog.word": "Word",
+        "prog.byte": "Byte",
+        "err.div_zero": "0으로 나눌 수 없습니다",
+        "err.invalid": "잘못된 입력",
+        "err.overflow": "오버플로",
+        "err.undefined": "정의되지 않은 결과",
+        "unit.header": "변환할 단위 종류를 선택하세요",
+        "unit.from": "원본",
+        "unit.to": "대상",
+        "unit.swap_tip": "단위 서로 바꾸기",
+        "unit.pull_tip": "현재 계산기 값 가져오기",
+        "unit.push_tip": "결과를 계산기로 복사",
+        "cat.length": "길이",
+        "cat.weight": "무게 / 질량",
+        "cat.temperature": "온도",
+        "cat.area": "넓이",
+        "cat.volume": "부피",
+        "cat.speed": "속도",
+        "cat.time": "시간",
+        "cat.data": "데이터",
+        "u.nm": "나노미터 (nm)",
+        "u.um": "마이크로미터 (μm)",
+        "u.mm": "밀리미터 (mm)",
+        "u.cm": "센티미터 (cm)",
+        "u.m": "미터 (m)",
+        "u.km": "킬로미터 (km)",
+        "u.in": "인치 (in)",
+        "u.ft": "피트 (ft)",
+        "u.yd": "야드 (yd)",
+        "u.mi": "마일 (mi)",
+        "u.nmi": "해리 (nmi)",
+        "u.mg": "밀리그램 (mg)",
+        "u.g": "그램 (g)",
+        "u.kg": "킬로그램 (kg)",
+        "u.t": "미터톤 (t)",
+        "u.oz": "온스 (oz)",
+        "u.lb": "파운드 (lb)",
+        "u.st": "스톤 (st)",
+        "u.c": "섭씨 (°C)",
+        "u.f": "화씨 (°F)",
+        "u.k": "켈빈 (K)",
+        "u.mm2": "제곱밀리미터 (mm²)",
+        "u.cm2": "제곱센티미터 (cm²)",
+        "u.m2": "제곱미터 (m²)",
+        "u.ha": "헥타르 (ha)",
+        "u.km2": "제곱킬로미터 (km²)",
+        "u.in2": "제곱인치 (in²)",
+        "u.ft2": "제곱피트 (ft²)",
+        "u.yd2": "제곱야드 (yd²)",
+        "u.ac": "에이커 (ac)",
+        "u.mi2": "제곱마일 (mi²)",
+        "u.ml": "밀리리터 (mL)",
+        "u.l": "리터 (L)",
+        "u.m3": "세제곱미터 (m³)",
+        "u.tsp": "티스푼 (미국)",
+        "u.tbsp": "테이블스푼 (미국)",
+        "u.floz": "액량 온스 (미국)",
+        "u.cup": "컵 (미국)",
+        "u.pt": "파인트 (미국)",
+        "u.qt": "쿼트 (미국)",
+        "u.gal": "갤런 (미국)",
+        "u.mps": "미터/초 (m/s)",
+        "u.kph": "킬로미터/시 (km/h)",
+        "u.mph": "마일/시 (mph)",
+        "u.fps": "피트/초 (ft/s)",
+        "u.kn": "노트 (kn)",
+        "u.ms": "밀리초 (ms)",
+        "u.s": "초 (s)",
+        "u.min": "분 (min)",
+        "u.hr": "시간 (h)",
+        "u.day": "일 (d)",
+        "u.wk": "주 (wk)",
+        "u.yr": "년 (365일)",
+        "u.bit": "비트 (b)",
+        "u.byte": "바이트 (B)",
+        "u.kb": "킬로바이트 (KB)",
+        "u.mb": "메가바이트 (MB)",
+        "u.gb": "기가바이트 (GB)",
+        "u.tb": "테라바이트 (TB)",
+        "u.kib": "키비바이트 (KiB)",
+        "u.mib": "메비바이트 (MiB)",
+        "u.gib": "기비바이트 (GiB)",
+        "u.tib": "테비바이트 (TiB)",
+        "date.header": "원하는 날짜 계산을 선택하세요",
+        "date.mode_diff": "두 날짜 간의 차이 계산",
+        "date.mode_addsub": "날짜에 일수 더하기 또는 빼기",
+        "date.from": "시작",
+        "date.to": "끝",
+        "date.diff": "차이",
+        "date.add": "더하기",
+        "date.subtract": "빼기",
+        "date.years": "년",
+        "date.months": "개월",
+        "date.days": "일",
+        "date.result_date": "날짜",
+        "date.same": "같은 날짜",
+        "date.total_days": "총 {n}일",
+        "date.total_day_one": "총 1일",
+        "date.today": "오늘",
+        "date.ok": "확인",
+        "date.u_year": "년",
+        "date.u_years": "년",
+        "date.u_month": "개월",
+        "date.u_months": "개월",
+        "date.u_week": "주",
+        "date.u_weeks": "주",
+        "date.u_day": "일",
+        "date.u_days": "일",
+        "date.weekdays": "월,화,수,목,금,토,일",
+        "about.title": "계산기 정보",
+        "about.name": "Aero7 계산기",
+        "about.version": "버전 7.1 (Aero7 Glass 네이티브 GTK 4.16)",
+        "about.desc": "AlmaLinux 10용 1:1 Windows 7 Ultimate 스타일 네이티브 계산기.\n일반용, 공학용, 프로그래머용(64비트), 단위 변환 및 날짜 계산 지원.",
+        "about.ok": "확인",
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Unit Conversion Tables (Exact Decimal Factors)
+# ---------------------------------------------------------------------------
+
+UNIT_CATEGORIES: list[tuple[str, list[tuple[str, Decimal | None]]]] = [
+    (
+        "cat.length",
+        [
+            ("u.nm", Decimal("1e-9")),
+            ("u.um", Decimal("1e-6")),
+            ("u.mm", Decimal("0.001")),
+            ("u.cm", Decimal("0.01")),
+            ("u.m", Decimal("1")),
+            ("u.km", Decimal("1000")),
+            ("u.in", Decimal("0.0254")),
+            ("u.ft", Decimal("0.3048")),
+            ("u.yd", Decimal("0.9144")),
+            ("u.mi", Decimal("1609.344")),
+            ("u.nmi", Decimal("1852")),
+        ],
+    ),
+    (
+        "cat.weight",
+        [
+            ("u.mg", Decimal("1e-6")),
+            ("u.g", Decimal("0.001")),
+            ("u.kg", Decimal("1")),
+            ("u.t", Decimal("1000")),
+            ("u.oz", Decimal("0.028349523125")),
+            ("u.lb", Decimal("0.45359237")),
+            ("u.st", Decimal("6.35029318")),
+        ],
+    ),
+    (
+        "cat.temperature",
+        [
+            ("u.c", None),
+            ("u.f", None),
+            ("u.k", None),
+        ],
+    ),
+    (
+        "cat.area",
+        [
+            ("u.mm2", Decimal("1e-6")),
+            ("u.cm2", Decimal("1e-4")),
+            ("u.m2", Decimal("1")),
+            ("u.ha", Decimal("10000")),
+            ("u.km2", Decimal("1000000")),
+            ("u.in2", Decimal("0.00064516")),
+            ("u.ft2", Decimal("0.09290304")),
+            ("u.yd2", Decimal("0.83612736")),
+            ("u.ac", Decimal("4046.8564224")),
+            ("u.mi2", Decimal("2589988.110336")),
+        ],
+    ),
+    (
+        "cat.volume",
+        [
+            ("u.ml", Decimal("0.001")),
+            ("u.l", Decimal("1")),
+            ("u.m3", Decimal("1000")),
+            ("u.tsp", Decimal("0.00492892159375")),
+            ("u.tbsp", Decimal("0.01478676478125")),
+            ("u.floz", Decimal("0.0295735295625")),
+            ("u.cup", Decimal("0.2365882365")),
+            ("u.pt", Decimal("0.473176473")),
+            ("u.qt", Decimal("0.946352946")),
+            ("u.gal", Decimal("3.785411784")),
+        ],
+    ),
+    (
+        "cat.speed",
+        [
+            ("u.mps", Decimal("1")),
+            ("u.kph", CALC_CTX.divide(Decimal("1000"), Decimal("3600"))),
+            ("u.mph", CALC_CTX.divide(Decimal("1609.344"), Decimal("3600"))),
+            ("u.fps", Decimal("0.3048")),
+            ("u.kn", CALC_CTX.divide(Decimal("1852"), Decimal("3600"))),
+        ],
+    ),
+    (
+        "cat.time",
+        [
+            ("u.ms", Decimal("0.001")),
+            ("u.s", Decimal("1")),
+            ("u.min", Decimal("60")),
+            ("u.hr", Decimal("3600")),
+            ("u.day", Decimal("86400")),
+            ("u.wk", Decimal("604800")),
+            ("u.yr", Decimal("31536000")),
+        ],
+    ),
+    (
+        "cat.data",
+        [
+            ("u.bit", Decimal("0.125")),
+            ("u.byte", Decimal("1")),
+            ("u.kb", Decimal("1000")),
+            ("u.mb", Decimal("1000000")),
+            ("u.gb", Decimal("1000000000")),
+            ("u.tb", Decimal("1000000000000")),
+            ("u.kib", Decimal("1024")),
+            ("u.mib", Decimal("1048576")),
+            ("u.gib", Decimal("1073741824")),
+            ("u.tib", Decimal("1099511627776")),
+        ],
+    ),
+]
+
+
+def convert_unit_value(cat_idx: int, from_idx: int, to_idx: int, value: Decimal) -> Decimal:
+    cat_key, units = UNIT_CATEGORIES[cat_idx]
+    from_key, from_fac = units[from_idx]
+    to_key, to_fac = units[to_idx]
+    if from_idx == to_idx:
+        return value
+    if cat_key == "cat.temperature":
+        # Convert to Celsius first
+        if from_key == "u.f":
+            c = CALC_CTX.divide(CALC_CTX.multiply(value - Decimal(32), Decimal(5)), Decimal(9))
+        elif from_key == "u.k":
+            c = value - Decimal("273.15")
+        else:
+            c = value
+        # Convert Celsius to target
+        if to_key == "u.f":
+            return CALC_CTX.divide(CALC_CTX.multiply(c, Decimal(9)), Decimal(5)) + Decimal(32)
+        if to_key == "u.k":
+            return c + Decimal("273.15")
+        return c
+    assert from_fac is not None and to_fac is not None
+    base_val = CALC_CTX.multiply(value, from_fac)
+    return CALC_CTX.divide(base_val, to_fac)
+
+
+def format_decimal_clean(val: Decimal, max_sig: int = 12, force_sci: bool = False) -> str:
+    if val.is_nan() or val.is_infinite():
+        return "0"
+    if val == 0:
+        return "0"
+    av = abs(val)
+    if force_sci or av >= Decimal(10) ** max_sig or av < Decimal(10) ** (-min(max_sig - 4, 9)):
+        ctx = Context(prec=max_sig, rounding=ROUND_HALF_EVEN)
+        v = ctx.plus(val)
+        s = format(v, "E")
+        mant, _, exp = s.partition("E")
+        if "." in mant:
+            mant = mant.rstrip("0").rstrip(".")
+        exp_i = int(exp)
+        sign = "+" if exp_i >= 0 else "-"
+        return f"{mant}e{sign}{abs(exp_i)}"
+    ctx = Context(prec=max_sig, rounding=ROUND_HALF_EVEN)
+    v = ctx.plus(val)
+    s = format(v, "f")
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    if s == "-0":
+        return "0"
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Calendar Date Math Helpers (Zero External Dependencies)
+# ---------------------------------------------------------------------------
+
+def add_months_clamped(d: datetime.date, delta_months: int) -> datetime.date:
+    total_m = (d.year - 1) * 12 + (d.month - 1) + delta_months
+    y = max(1, min(9999, total_m // 12 + 1))
+    m = total_m % 12 + 1
+    day = min(d.day, calendar.monthrange(y, m)[1])
+    return datetime.date(y, m, day)
+
+
+def compute_date_diff(d1: datetime.date, d2: datetime.date) -> tuple[int, int, int, int, int]:
+    """Return (years, months, weeks, days, total_days) between two dates."""
+    start, end = (d1, d2) if d1 <= d2 else (d2, d1)
+    total_days = (end - start).days
+    if total_days == 0:
+        return (0, 0, 0, 0, 0)
+    m_total = (end.year - start.year) * 12 + (end.month - start.month)
+    if add_months_clamped(start, m_total) > end:
+        m_total -= 1
+    anchor = add_months_clamped(start, m_total)
+    rem_days = (end - anchor).days
+    years, months = divmod(m_total, 12)
+    weeks, days = divmod(rem_days, 7)
+    return (years, months, weeks, days, total_days)
+
+
+def add_or_subtract_date(
+    base: datetime.date,
+    years: int,
+    months: int,
+    days: int,
+    add: bool,
+) -> datetime.date:
+    sign = 1 if add else -1
+    shifted = add_months_clamped(base, sign * (years * 12 + months))
+    try:
+        res = shifted + datetime.timedelta(days=sign * days)
+    except OverflowError:
+        res = datetime.date.max if add else datetime.date.min
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Full-Precision Calculator Engine (Standard / Scientific / Programmer)
+# ---------------------------------------------------------------------------
+
+class CalcError(Exception):
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+def _group_digits(s: str, step: int, sep: str) -> str:
+    if len(s) <= step:
+        return s
+    parts: list[str] = []
+    i = len(s)
+    while i > 0:
+        parts.append(s[max(0, i - step) : i])
+        i -= step
+    return sep.join(reversed(parts))
+
+
+def _snap_trig_float(x: float) -> Decimal:
+    if math.isnan(x):
+        raise CalcError("err.undefined")
+    if math.isinf(x):
+        raise CalcError("err.overflow")
+    if abs(x) < 1e-15:
+        return Decimal(0)
+    # Round to 15 significant digits so sin(30°)=0.5, tan(45°)=1, cos(60°)=0.5
+    s = f"{x:.15g}"
+    d = Decimal(s)
+    if d == 0:
+        return Decimal(0)
+    return d
+
+
+class CalcEngine:
+    """Windows 7 Ultimate calc.exe compatible engine."""
+
+    SCI_PRECEDENCE: dict[str, int] = {
+        "+": 1,
+        "-": 1,
+        "*": 2,
+        "/": 2,
+        "Mod": 2,
+        "pow": 3,
+        "yroot": 3,
+    }
+
+    PROG_PRECEDENCE: dict[str, int] = {
+        "Or": 1,
+        "Xor": 1,
+        "And": 2,
+        "+": 3,
+        "-": 3,
+        "*": 4,
+        "/": 4,
+        "Mod": 4,
+        "Lsh": 4,
+        "Rsh": 4,
+    }
+
+    OP_SYMBOLS: dict[str, str] = {
+        "+": "+",
+        "-": "−",
+        "*": "×",
+        "/": "÷",
+        "Mod": "Mod",
+        "pow": "^",
+        "yroot": "yroot",
+        "And": "And",
+        "Or": "Or",
+        "Xor": "Xor",
+        "Lsh": "Lsh",
+        "Rsh": "Rsh",
+    }
+
+    def __init__(self) -> None:
+        self.mode: str = "standard"  # standard | scientific | programmer
+        self.angle_mode: str = "deg"  # deg | rad
+        self.inv_mode: bool = False
+        self.fe_mode: bool = False
+        self.digit_grouping: bool = True
+
+        self.prog_base: int = 10  # 16 | 10 | 8 | 2
+        self.prog_bits: int = 64  # 64 | 32 | 16 | 8
+
+        self.memory: Decimal | None = None
+        self.error_key: str | None = None
+
+        self.current_dec: Decimal = Decimal(0)
+        self.current_int: int = 0
+        self.entry_str: str = "0"
+        self.typing: bool = False
+        self.exp_entering: bool = False
+
+        # Frame stack for parentheses + precedence:
+        # Each frame: {"vals": [...], "ops": [...], "tokens": [...]}
+        self.frames: list[dict[str, list[Any]]] = [{"vals": [], "ops": [], "tokens": []}]
+        self.current_token: str | None = None
+        self.history_text: str = ""
+        self.just_evaluated: bool = False
+        self.last_op: str | None = None
+        self.last_rhs_dec: Decimal = Decimal(0)
+        self.last_rhs_int: int = 0
+
+    # --- Programmer Bit Width Helpers ---
+
+    def _bit_mask(self, bits: int | None = None) -> int:
+        b = self.prog_bits if bits is None else bits
+        return (1 << b) - 1
+
+    def _to_signed(self, val: int, bits: int | None = None) -> int:
+        b = self.prog_bits if bits is None else bits
+        u = val & ((1 << b) - 1)
+        sign_bit = 1 << (b - 1)
+        return u - (1 << b) if (u & sign_bit) else u
+
+    def get_unsigned_int(self) -> int:
+        return self.current_int & self._bit_mask()
+
+    def _check_dec_range(self, d: Decimal) -> Decimal:
+        if d.is_nan():
+            raise CalcError("err.undefined")
+        if d.is_infinite():
+            raise CalcError("err.overflow")
+        if d == 0:
+            return Decimal(0)
+        av = abs(d)
+        if av > MAX_ABS_DEC:
+            raise CalcError("err.overflow")
+        if av < MIN_POS_DEC:
+            return Decimal(0)
+        return CALC_CTX.plus(d)
+
+    def _sync_entry_to_value(self) -> None:
+        if not self.typing:
+            return
+        if self.mode == "programmer":
+            raw = self.entry_str.strip()
+            if not raw or raw == "-":
+                self.current_int = 0
+                return
+            try:
+                v = int(raw, self.prog_base)
+            except ValueError:
+                v = 0
+            self.current_int = self._to_signed(v)
+        else:
+            raw = self.entry_str.strip()
+            if raw.endswith(("e", "e+", "e-")):
+                raw = raw + "0"
+            if raw in ("", "-", ".", "-."):
+                self.current_dec = Decimal(0)
+                return
+            try:
+                self.current_dec = self._check_dec_range(Decimal(raw))
+            except (InvalidOperation, CalcError):
+                self.current_dec = Decimal(0)
+
+    def _current_val(self) -> Any:
+        self._sync_entry_to_value()
+        return self.current_int if self.mode == "programmer" else self.current_dec
+
+    def _set_current_val(self, val: Any) -> None:
+        if self.mode == "programmer":
+            self.current_int = self._to_signed(int(val))
+            self.current_dec = Decimal(self.current_int)
+        else:
+            self.current_dec = self._check_dec_range(Decimal(val))
+        self.typing = False
+        self.exp_entering = False
+        self.entry_str = "0"
+
+    def _format_token_val(self, val: Any) -> str:
+        if self.mode == "programmer":
+            return self._format_prog_value(int(val), grouped=False)
+        return self._format_dec_value(Decimal(val), grouped=False)
+
+    def _rebuild_history(self) -> str:
+        parts: list[str] = []
+        for idx, fr in enumerate(self.frames):
+            if idx > 0:
+                parts.append("(")
+            parts.extend(fr["tokens"])
+        if self.current_token is not None:
+            parts.append(self.current_token)
+        text = " ".join(parts)
+        text = text.replace("( ", "(").replace(" )", ")")
+        return text
+
+    # --- Mode & Settings Switching ---
+
+    def set_mode(self, new_mode: str) -> None:
+        if new_mode not in ("standard", "scientific", "programmer"):
+            return
+        if new_mode == self.mode:
+            return
+        self._sync_entry_to_value()
+        old_mode = self.mode
+        if self.error_key is not None:
+            self.clear_all()
+            self.mode = new_mode
+            return
+        if old_mode == "programmer":
+            carried = Decimal(self.current_int)
+            self.clear_all()
+            self.mode = new_mode
+            self.current_dec = carried
+        elif new_mode == "programmer":
+            try:
+                carried_i = int(self.current_dec)
+            except Exception:
+                carried_i = 0
+            self.clear_all()
+            self.mode = new_mode
+            self.current_int = self._to_signed(carried_i)
+            self.current_dec = Decimal(self.current_int)
+        else:
+            carried = self.current_dec
+            self.clear_all()
+            self.mode = new_mode
+            self.current_dec = carried
+        self.inv_mode = False
+        if new_mode != "scientific":
+            self.fe_mode = False
+
+    def set_prog_base(self, base: int) -> None:
+        if base not in (16, 10, 8, 2):
+            return
+        self._sync_entry_to_value()
+        self.prog_base = base
+        self.typing = False
+        self.entry_str = "0"
+
+    def set_prog_bits(self, bits: int) -> None:
+        if bits not in (64, 32, 16, 8):
+            return
+        self._sync_entry_to_value()
+        self.prog_bits = bits
+        self.current_int = self._to_signed(self.current_int, bits)
+        self.current_dec = Decimal(self.current_int)
+        self.typing = False
+        self.entry_str = "0"
+
+    def toggle_bit(self, bit_idx: int) -> None:
+        if self.mode != "programmer" or not (0 <= bit_idx < self.prog_bits):
+            return
+        if self.error_key is not None:
+            self.clear_all()
+        self._sync_entry_to_value()
+        u = self.current_int & self._bit_mask()
+        u ^= 1 << bit_idx
+        self.current_int = self._to_signed(u)
+        self.current_dec = Decimal(self.current_int)
+        self.typing = False
+        self.current_token = None
+        if self.just_evaluated:
+            self.history_text = ""
+            self.just_evaluated = False
+
+    # --- Display Formatting ---
+
+    def _format_prog_value(self, val: int, grouped: bool) -> str:
+        if self.prog_base == 10:
+            s = str(val)
+            if not grouped:
+                return s
+            neg = s.startswith("-")
+            body = s[1:] if neg else s
+            return ("-" if neg else "") + _group_digits(body, 3, ",")
+        u = val & self._bit_mask()
+        if self.prog_base == 16:
+            s = format(u, "X")
+            return _group_digits(s, 4, " ") if grouped else s
+        if self.prog_base == 8:
+            s = format(u, "o")
+            return _group_digits(s, 3, " ") if grouped else s
+        s = format(u, "b")
+        return _group_digits(s, 4, " ") if grouped else s
+
+    def _format_dec_value(self, val: Decimal, grouped: bool) -> str:
+        if val == 0:
+            return "0"
+        av = abs(val)
+        use_sci = (
+            (self.mode == "scientific" and self.fe_mode)
+            or av >= Decimal("1e16")
+            or av < Decimal("1e-12")
+        )
+        if use_sci:
+            ctx = Context(prec=16, rounding=ROUND_HALF_EVEN)
+            v = ctx.plus(val)
+            s = format(v, "E")
+            mant, _, exp = s.partition("E")
+            if "." in mant:
+                mant = mant.rstrip("0").rstrip(".")
+            exp_i = int(exp)
+            sign = "+" if exp_i >= 0 else "-"
+            return f"{mant}e{sign}{abs(exp_i)}"
+        ctx = Context(prec=16, rounding=ROUND_HALF_EVEN)
+        v = ctx.plus(val)
+        s = format(v, "f")
+        if "." in s:
+            s = s.rstrip("0").rstrip(".")
+        if s == "-0":
+            return "0"
+        if not grouped:
+            return s
+        neg = s.startswith("-")
+        body = s[1:] if neg else s
+        int_part, dot, frac = body.partition(".")
+        return ("-" if neg else "") + _group_digits(int_part, 3, ",") + dot + frac
+
+    def get_display_text(self) -> str:
+        if self.error_key is not None:
+            return self.error_key
+        if self.typing:
+            if self.mode == "programmer":
+                raw = self.entry_str.upper()
+                if not self.digit_grouping:
+                    return raw
+                if self.prog_base == 10:
+                    neg = raw.startswith("-")
+                    body = raw[1:] if neg else raw
+                    return ("-" if neg else "") + _group_digits(body, 3, ",")
+                step = 3 if self.prog_base == 8 else 4
+                return _group_digits(raw, step, " ")
+            raw = self.entry_str
+            if not self.digit_grouping or "e" in raw:
+                return raw
+            neg = raw.startswith("-")
+            body = raw[1:] if neg else raw
+            int_part, dot, frac = body.partition(".")
+            return ("-" if neg else "") + _group_digits(int_part, 3, ",") + dot + frac
+        if self.mode == "programmer":
+            return self._format_prog_value(self.current_int, grouped=self.digit_grouping)
+        return self._format_dec_value(self.current_dec, grouped=self.digit_grouping)
+
+    def get_copy_text(self) -> str:
+        if self.error_key is not None:
+            return ""
+        self._sync_entry_to_value()
+        if self.mode == "programmer":
+            return self._format_prog_value(self.current_int, grouped=False)
+        return self._format_dec_value(self.current_dec, grouped=False)
+
+    def get_history_text(self) -> str:
+        return self.history_text
+
+    def has_memory(self) -> bool:
+        return self.memory is not None and self.memory != 0
+
+    def open_paren_count(self) -> int:
+        return len(self.frames) - 1
+
+    # --- Basic Clear & Entry Actions ---
+
+    def clear_all(self) -> None:
+        self.error_key = None
+        self.current_dec = Decimal(0)
+        self.current_int = 0
+        self.entry_str = "0"
+        self.typing = False
+        self.exp_entering = False
+        self.frames = [{"vals": [], "ops": [], "tokens": []}]
+        self.current_token = None
+        self.history_text = ""
+        self.just_evaluated = False
+        self.last_op = None
+        self.last_rhs_dec = Decimal(0)
+        self.last_rhs_int = 0
+
+    def clear_entry(self) -> None:
+        if self.error_key is not None:
+            self.clear_all()
+            return
+        self.current_dec = Decimal(0)
+        self.current_int = 0
+        self.entry_str = "0"
+        self.typing = False
+        self.exp_entering = False
+        self.current_token = None
+        if self.just_evaluated:
+            self.history_text = ""
+            self.just_evaluated = False
+        else:
+            self.history_text = self._rebuild_history()
+
+    def clear_history_only(self) -> None:
+        self.history_text = ""
+
+    def input_digit(self, ch: str) -> None:
+        ch = ch.upper()
+        if self.error_key is not None:
+            self.clear_all()
+        if self.just_evaluated:
+            self.history_text = ""
+            self.just_evaluated = False
+            self.current_token = None
+
+        if self.mode == "programmer":
+            valid_digits = "0123456789ABCDEF"[: self.prog_base]
+            if ch not in valid_digits:
+                return
+            if not self.typing:
+                self.entry_str = ch
+                self.typing = True
+                self.current_token = None
+            else:
+                candidate = ("" if self.entry_str == "0" else self.entry_str) + ch
+                # Enforce active word bit width while typing
+                try:
+                    val = int(candidate, self.prog_base)
+                except ValueError:
+                    return
+                if self.prog_base == 10:
+                    max_s = (1 << (self.prog_bits - 1)) - 1
+                    min_s = -(1 << (self.prog_bits - 1))
+                    if val > max_s or val < min_s:
+                        return
+                else:
+                    if val > self._bit_mask():
+                        return
+                self.entry_str = candidate
+            self._sync_entry_to_value()
+            self.history_text = self._rebuild_history()
+            return
+
+        if ch not in "0123456789":
+            return
+        if not self.typing:
+            self.entry_str = ch
+            self.typing = True
+            self.exp_entering = False
+            self.current_token = None
+        elif self.exp_entering:
+            mant, _, exp_part = self.entry_str.partition("e")
+            sign = exp_part[:1] if exp_part[:1] in ("+", "-") else "+"
+            digits = exp_part[1:] if exp_part[:1] in ("+", "-") else exp_part
+            if digits == "0":
+                digits = ch
+            elif len(digits) < 4:
+                digits += ch
+            self.entry_str = f"{mant}e{sign}{digits}"
+        else:
+            digits_only = self.entry_str.lstrip("-").replace(".", "")
+            if len(digits_only) >= 32:
+                return
+            if self.entry_str == "0":
+                self.entry_str = ch
+            elif self.entry_str == "-0":
+                self.entry_str = "-" + ch
+            else:
+                self.entry_str += ch
+        self._sync_entry_to_value()
+        self.history_text = self._rebuild_history()
+
+    def input_decimal_point(self) -> None:
+        if self.mode == "programmer":
+            return
+        if self.error_key is not None:
+            self.clear_all()
+        if self.just_evaluated:
+            self.history_text = ""
+            self.just_evaluated = False
+            self.current_token = None
+        if self.exp_entering:
+            return
+        if not self.typing:
+            self.entry_str = "0."
+            self.typing = True
+            self.current_token = None
+        elif "." not in self.entry_str:
+            self.entry_str += "."
+        self._sync_entry_to_value()
+        self.history_text = self._rebuild_history()
+
+    def input_exp(self) -> None:
+        if self.mode != "scientific":
+            return
+        if self.error_key is not None:
+            self.clear_all()
+        if self.just_evaluated:
+            self.history_text = ""
+            self.just_evaluated = False
+            self.current_token = None
+        if not self.typing:
+            base = self._format_dec_value(self.current_dec, grouped=False)
+            if "e" in base:
+                return
+            self.entry_str = base + "e+0"
+            self.typing = True
+            self.exp_entering = True
+        elif not self.exp_entering and "e" not in self.entry_str:
+            self.entry_str = self.entry_str.rstrip(".") + "e+0"
+            self.exp_entering = True
+        self._sync_entry_to_value()
+
+    def backspace(self) -> None:
+        if self.error_key is not None:
+            self.clear_all()
+            return
+        if not self.typing:
+            return
+        if self.exp_entering:
+            mant, _, exp_part = self.entry_str.partition("e")
+            sign = exp_part[:1] if exp_part[:1] in ("+", "-") else "+"
+            digits = exp_part[1:] if exp_part[:1] in ("+", "-") else exp_part
+            if len(digits) > 1:
+                self.entry_str = f"{mant}e{sign}{digits[:-1]}"
+            elif digits != "0":
+                self.entry_str = f"{mant}e{sign}0"
+            else:
+                self.entry_str = mant
+                self.exp_entering = False
+        else:
+            self.entry_str = self.entry_str[:-1]
+            if self.entry_str in ("", "-"):
+                self.entry_str = "0"
+        self._sync_entry_to_value()
+
+    def negate(self) -> None:
+        if self.error_key is not None:
+            return
+        if self.typing and self.exp_entering:
+            mant, _, exp_part = self.entry_str.partition("e")
+            if exp_part.startswith("+"):
+                self.entry_str = f"{mant}e-{exp_part[1:]}"
+            elif exp_part.startswith("-"):
+                self.entry_str = f"{mant}e+{exp_part[1:]}"
+            self._sync_entry_to_value()
+            return
+        if self.mode == "programmer":
+            self._sync_entry_to_value()
+            self.current_int = self._to_signed(-self.current_int)
+            self.current_dec = Decimal(self.current_int)
+            self.typing = False
+            self.entry_str = "0"
+            return
+        if self.typing:
+            if self.entry_str != "0":
+                if self.entry_str.startswith("-"):
+                    self.entry_str = self.entry_str[1:]
+                else:
+                    self.entry_str = "-" + self.entry_str
+            self._sync_entry_to_value()
+        else:
+            self.current_dec = -self.current_dec if self.current_dec != 0 else Decimal(0)
+            if self.current_token is not None:
+                self.current_token = f"negate({self.current_token})"
+                self.history_text = self._rebuild_history()
+
+    # --- Binary Operations & Precedence ---
+
+    def _op_prec(self, op: str) -> int:
+        if self.mode == "standard":
+            return 1
+        if self.mode == "programmer":
+            return self.PROG_PRECEDENCE.get(op, 1)
+        return self.SCI_PRECEDENCE.get(op, 1)
+
+    def _apply_binary_dec(self, op: str, a: Decimal, b: Decimal) -> Decimal:
+        try:
+            if op == "+":
+                return self._check_dec_range(CALC_CTX.add(a, b))
+            if op == "-":
+                return self._check_dec_range(CALC_CTX.subtract(a, b))
+            if op == "*":
+                return self._check_dec_range(CALC_CTX.multiply(a, b))
+            if op == "/":
+                if b == 0:
+                    raise CalcError("err.undefined" if a == 0 else "err.div_zero")
+                return self._check_dec_range(CALC_CTX.divide(a, b))
+            if op == "Mod":
+                if b == 0:
+                    raise CalcError("err.div_zero")
+                return self._check_dec_range(a % b)
+            if op == "pow":
+                if a == 0 and b == 0:
+                    return Decimal(1)
+                if a == 0 and b < 0:
+                    raise CalcError("err.div_zero")
+                if a < 0 and b != b.to_integral_value():
+                    raise CalcError("err.invalid")
+                if a < 0:
+                    bi = int(b)
+                    res = CALC_CTX.power(abs(a), Decimal(bi))
+                    if bi % 2 != 0:
+                        res = -res
+                    return self._check_dec_range(res)
+                return self._check_dec_range(CALC_CTX.power(a, b))
+            if op == "yroot":
+                if b == 0:
+                    raise CalcError("err.invalid")
+                if a < 0:
+                    if b == b.to_integral_value() and int(b) % 2 != 0:
+                        res = -CALC_CTX.power(abs(a), CALC_CTX.divide(Decimal(1), b))
+                        return self._check_dec_range(res)
+                    raise CalcError("err.invalid")
+                if a == 0 and b < 0:
+                    raise CalcError("err.div_zero")
+                return self._check_dec_range(CALC_CTX.power(a, CALC_CTX.divide(Decimal(1), b)))
+        except DivisionByZero as exc:
+            raise CalcError("err.div_zero") from exc
+        except Overflow as exc:
+            raise CalcError("err.overflow") from exc
+        except (InvalidOperation, ValueError, OverflowError) as exc:
+            raise CalcError("err.invalid") from exc
+        raise CalcError("err.invalid")
+
+    def _apply_binary_prog(self, op: str, a: int, b: int) -> int:
+        if op == "+":
+            return self._to_signed(a + b)
+        if op == "-":
+            return self._to_signed(a - b)
+        if op == "*":
+            return self._to_signed(a * b)
+        if op == "/":
+            if b == 0:
+                raise CalcError("err.div_zero")
+            # Truncate toward zero (C / Windows 7 calc.exe behavior)
+            q = abs(a) // abs(b)
+            if (a < 0) ^ (b < 0):
+                q = -q
+            return self._to_signed(q)
+        if op == "Mod":
+            if b == 0:
+                raise CalcError("err.div_zero")
+            r = abs(a) % abs(b)
+            if a < 0:
+                r = -r
+            return self._to_signed(r)
+        if op == "And":
+            return self._to_signed((a & self._bit_mask()) & (b & self._bit_mask()))
+        if op == "Or":
+            return self._to_signed((a & self._bit_mask()) | (b & self._bit_mask()))
+        if op == "Xor":
+            return self._to_signed((a & self._bit_mask()) ^ (b & self._bit_mask()))
+        if op == "Lsh":
+            if b < 0 or b >= self.prog_bits:
+                return 0
+            return self._to_signed((a & self._bit_mask()) << b)
+        if op == "Rsh":
+            if b < 0:
+                return 0
+            if b >= self.prog_bits:
+                return -1 if a < 0 else 0
+            return self._to_signed(a >> b)
+        raise CalcError("err.invalid")
+
+    def _collapse_frame(self, frame: dict[str, list[Any]], min_prec: int) -> Any:
+        vals = frame["vals"]
+        ops = frame["ops"]
+        while ops and len(vals) >= 2 and self._op_prec(ops[-1]) >= min_prec:
+            op = ops.pop()
+            rhs = vals.pop()
+            lhs = vals.pop()
+            if self.mode == "programmer":
+                res = self._apply_binary_prog(op, int(lhs), int(rhs))
+            else:
+                res = self._apply_binary_dec(op, Decimal(lhs), Decimal(rhs))
+            vals.append(res)
+        return vals[-1] if vals else (0 if self.mode == "programmer" else Decimal(0))
+
+    def input_operator(self, op: str) -> None:
+        if self.error_key is not None:
+            return
+        try:
+            self._sync_entry_to_value()
+            if self.just_evaluated:
+                self.frames = [{"vals": [], "ops": [], "tokens": []}]
+                self.current_token = None
+                self.just_evaluated = False
+
+            frame = self.frames[-1]
+            sym = self.OP_SYMBOLS.get(op, op)
+
+            # Replacing an already-pending operator when user hasn't entered a new number yet
+            if (
+                not self.typing
+                and self.current_token is None
+                and frame["ops"]
+                and len(frame["vals"]) == len(frame["ops"])
+            ):
+                frame["ops"][-1] = op
+                if frame["tokens"]:
+                    frame["tokens"][-1] = sym
+                self.history_text = self._rebuild_history()
+                return
+
+            val = self._current_val()
+            tok = self.current_token if self.current_token is not None else self._format_token_val(val)
+            frame["vals"].append(val)
+            frame["tokens"].append(tok)
+            self.current_token = None
+
+            res = self._collapse_frame(frame, self._op_prec(op))
+            self._set_current_val(res)
+
+            frame["ops"].append(op)
+            frame["tokens"].append(sym)
+            self.history_text = self._rebuild_history()
+        except CalcError as err:
+            self.error_key = err.key
+
+    def input_open_paren(self) -> None:
+        if self.mode == "standard" or self.error_key is not None:
+            return
+        if len(self.frames) >= 26:
+            return
+        if self.just_evaluated:
+            self.clear_all()
+        self.frames.append({"vals": [], "ops": [], "tokens": []})
+        self.typing = False
+        self.exp_entering = False
+        self.entry_str = "0"
+        self.current_token = None
+        self.current_dec = Decimal(0)
+        self.current_int = 0
+        self.history_text = self._rebuild_history()
+
+    def input_close_paren(self) -> None:
+        if self.mode == "standard" or self.error_key is not None:
+            return
+        if len(self.frames) <= 1:
+            return
+        try:
+            self._sync_entry_to_value()
+            frame = self.frames.pop()
+            val = self._current_val()
+            tok = self.current_token if self.current_token is not None else self._format_token_val(val)
+            frame["vals"].append(val)
+            frame["tokens"].append(tok)
+            res = self._collapse_frame(frame, 0)
+            inner_str = " ".join(frame["tokens"]).replace("( ", "(").replace(" )", ")")
+            self._set_current_val(res)
+            self.current_token = f"({inner_str})"
+            self.history_text = self._rebuild_history()
+        except CalcError as err:
+            self.error_key = err.key
+
+    def evaluate(self) -> None:
+        if self.error_key is not None:
+            return
+        try:
+            self._sync_entry_to_value()
+
+            # Repeated '=' repeats last binary operation (classic Win7 calc.exe behavior)
+            if self.just_evaluated and self.last_op is not None:
+                cur = self._current_val()
+                sym = self.OP_SYMBOLS.get(self.last_op, self.last_op)
+                if self.mode == "programmer":
+                    lhs_s = self._format_prog_value(int(cur), grouped=False)
+                    rhs_s = self._format_prog_value(self.last_rhs_int, grouped=False)
+                    res = self._apply_binary_prog(self.last_op, int(cur), self.last_rhs_int)
+                    self._set_current_val(res)
+                else:
+                    lhs_s = self._format_dec_value(Decimal(cur), grouped=False)
+                    rhs_s = self._format_dec_value(self.last_rhs_dec, grouped=False)
+                    res = self._apply_binary_dec(self.last_op, Decimal(cur), self.last_rhs_dec)
+                    self._set_current_val(res)
+                self.history_text = f"{lhs_s} {sym} {rhs_s} ="
+                return
+
+            # Auto-close any open parentheses
+            while len(self.frames) > 1:
+                self.input_close_paren()
+                if self.error_key is not None:
+                    return
+
+            frame = self.frames[0]
+            if not frame["ops"]:
+                cur = self._current_val()
+                tok = self.current_token if self.current_token is not None else self._format_token_val(cur)
+                self.history_text = f"{tok} ="
+                self.typing = False
+                self.exp_entering = False
+                self.current_token = None
+                self.just_evaluated = True
+                return
+
+            rhs = self._current_val()
+            tok = self.current_token if self.current_token is not None else self._format_token_val(rhs)
+            self.last_op = frame["ops"][-1]
+            if self.mode == "programmer":
+                self.last_rhs_int = int(rhs)
+            else:
+                self.last_rhs_dec = Decimal(rhs)
+
+            frame["vals"].append(rhs)
+            frame["tokens"].append(tok)
+            expr_str = " ".join(frame["tokens"]).replace("( ", "(").replace(" )", ")")
+            res = self._collapse_frame(frame, 0)
+
+            self.frames = [{"vals": [], "ops": [], "tokens": []}]
+            self.current_token = None
+            self._set_current_val(res)
+            self.history_text = f"{expr_str} ="
+            self.just_evaluated = True
+        except CalcError as err:
+            self.error_key = err.key
+
+    # --- Percent & Unary Functions ---
+
+    def percent(self) -> None:
+        if self.mode == "programmer" or self.error_key is not None:
+            return
+        try:
+            self._sync_entry_to_value()
+            frame = self.frames[-1]
+            if not frame["ops"] or not frame["vals"]:
+                self._set_current_val(Decimal(0))
+                self.current_token = "0"
+                self.history_text = self._rebuild_history()
+                return
+            op = frame["ops"][-1]
+            base = Decimal(frame["vals"][-1])
+            cur = self.current_dec
+            if op in ("+", "-"):
+                res = self._check_dec_range(CALC_CTX.divide(CALC_CTX.multiply(base, cur), Decimal(100)))
+            else:
+                res = self._check_dec_range(CALC_CTX.divide(cur, Decimal(100)))
+            self._set_current_val(res)
+            self.current_token = self._format_dec_value(res, grouped=False)
+            self.history_text = self._rebuild_history()
+        except CalcError as err:
+            self.error_key = err.key
+
+    def apply_unary(self, fn: str) -> None:
+        if self.error_key is not None:
+            return
+        try:
+            self._sync_entry_to_value()
+            if self.just_evaluated:
+                self.history_text = ""
+                self.just_evaluated = False
+                self.current_token = None
+
+            if self.mode == "programmer":
+                u = self.current_int & self._bit_mask()
+                b = self.prog_bits
+                src_tok = self.current_token or self._format_prog_value(self.current_int, grouped=False)
+                if fn == "Not":
+                    res = self._to_signed(~self.current_int)
+                    label = f"Not({src_tok})"
+                elif fn == "RoL":
+                    rot = ((u << 1) | (u >> (b - 1))) & self._bit_mask()
+                    res = self._to_signed(rot)
+                    label = f"RoL({src_tok})"
+                elif fn == "RoR":
+                    rot = ((u >> 1) | ((u & 1) << (b - 1))) & self._bit_mask()
+                    res = self._to_signed(rot)
+                    label = f"RoR({src_tok})"
+                else:
+                    return
+                self._set_current_val(res)
+                self.current_token = label
+                self.history_text = self._rebuild_history()
+                return
+
+            x = self.current_dec
+            src_tok = self.current_token or self._format_dec_value(x, grouped=False)
+            inv = self.inv_mode
+            res: Decimal
+            label: str
+
+            if fn == "sqrt":
+                if x < 0:
+                    raise CalcError("err.invalid")
+                res = self._check_dec_range(CALC_CTX.sqrt(x))
+                label = f"√({src_tok})"
+            elif fn == "recip":
+                if x == 0:
+                    raise CalcError("err.div_zero")
+                res = self._check_dec_range(CALC_CTX.divide(Decimal(1), x))
+                label = f"1/({src_tok})"
+            elif fn == "sqr":
+                res = self._check_dec_range(CALC_CTX.multiply(x, x))
+                label = f"sqr({src_tok})"
+            elif fn == "cube":
+                res = self._check_dec_range(CALC_CTX.multiply(CALC_CTX.multiply(x, x), x))
+                label = f"cube({src_tok})"
+            elif fn == "cbrt":
+                if x < 0:
+                    res = -self._check_dec_range(CALC_CTX.power(abs(x), CALC_CTX.divide(Decimal(1), Decimal(3))))
+                elif x == 0:
+                    res = Decimal(0)
+                else:
+                    res = self._check_dec_range(CALC_CTX.power(x, CALC_CTX.divide(Decimal(1), Decimal(3))))
+                label = f"cuberoot({src_tok})"
+            elif fn == "fact":
+                if x < 0 and x == x.to_integral_value():
+                    raise CalcError("err.invalid")
+                if x == x.to_integral_value():
+                    n = int(x)
+                    if n > 1000:
+                        raise CalcError("err.overflow")
+                    res = self._check_dec_range(Decimal(math.factorial(n)))
+                else:
+                    fx = float(x)
+                    if fx > 170.0:
+                        raise CalcError("err.overflow")
+                    res = _snap_trig_float(math.gamma(fx + 1.0))
+                label = f"fact({src_tok})"
+            elif fn == "ln":
+                if inv:
+                    res = self._check_dec_range(CALC_CTX.exp(x))
+                    label = f"e^({src_tok})"
+                else:
+                    if x <= 0:
+                        raise CalcError("err.invalid")
+                    res = self._check_dec_range(CALC_CTX.ln(x))
+                    label = f"ln({src_tok})"
+            elif fn == "log":
+                if x <= 0:
+                    raise CalcError("err.invalid")
+                res = self._check_dec_range(CALC_CTX.log10(x))
+                label = f"log({src_tok})"
+            elif fn == "pow10":
+                if inv:
+                    res = self._check_dec_range(CALC_CTX.power(Decimal(2), x))
+                    label = f"2^({src_tok})"
+                else:
+                    res = self._check_dec_range(CALC_CTX.power(Decimal(10), x))
+                    label = f"10^({src_tok})"
+            elif fn == "int":
+                if inv:
+                    res = self._check_dec_range(x - x.to_integral_value(rounding="ROUND_DOWN"))
+                    label = f"frac({src_tok})"
+                else:
+                    res = x.to_integral_value(rounding="ROUND_DOWN")
+                    label = f"int({src_tok})"
+            elif fn == "dms":
+                fx = float(x)
+                sign = -1.0 if fx < 0 else 1.0
+                afx = abs(fx)
+                if inv:
+                    d_i = math.floor(afx)
+                    rem = (afx - d_i) * 100.0
+                    m_i = math.floor(rem + 1e-12)
+                    s_f = (rem - m_i) * 100.0
+                    deg_val = sign * (d_i + m_i / 60.0 + s_f / 3600.0)
+                    res = _snap_trig_float(deg_val)
+                    label = f"degrees({src_tok})"
+                else:
+                    d_i = math.floor(afx)
+                    m_full = (afx - d_i) * 60.0
+                    m_i = math.floor(m_full + 1e-12)
+                    s_f = (m_full - m_i) * 60.0
+                    dms_val = sign * (d_i + m_i / 100.0 + s_f / 10000.0)
+                    res = _snap_trig_float(dms_val)
+                    label = f"dms({src_tok})"
+            elif fn in ("sin", "cos", "tan"):
+                fx = float(x)
+                if inv:
+                    if fn == "sin":
+                        if fx < -1.0 or fx > 1.0:
+                            raise CalcError("err.invalid")
+                        rad = math.asin(fx)
+                        label = f"sin⁻¹({src_tok})"
+                    elif fn == "cos":
+                        if fx < -1.0 or fx > 1.0:
+                            raise CalcError("err.invalid")
+                        rad = math.acos(fx)
+                        label = f"cos⁻¹({src_tok})"
+                    else:
+                        rad = math.atan(fx)
+                        label = f"tan⁻¹({src_tok})"
+                    out = math.degrees(rad) if self.angle_mode == "deg" else rad
+                    res = _snap_trig_float(out)
+                else:
+                    if self.angle_mode == "deg":
+                        norm_deg = fx % 360.0
+                        if fn == "tan" and (abs(norm_deg - 90.0) < 1e-12 or abs(norm_deg - 270.0) < 1e-12):
+                            raise CalcError("err.invalid")
+                        rad = math.radians(norm_deg)
+                    else:
+                        rad = fx
+                        if fn == "tan" and abs(math.cos(rad)) < 1e-15:
+                            raise CalcError("err.invalid")
+                    out = getattr(math, fn)(rad)
+                    res = _snap_trig_float(out)
+                    label = f"{fn}({src_tok})"
+            elif fn in ("sinh", "cosh", "tanh"):
+                fx = float(x)
+                try:
+                    if inv:
+                        if fn == "sinh":
+                            res = _snap_trig_float(math.asinh(fx))
+                            label = f"sinh⁻¹({src_tok})"
+                        elif fn == "cosh":
+                            if fx < 1.0:
+                                raise CalcError("err.invalid")
+                            res = _snap_trig_float(math.acosh(fx))
+                            label = f"cosh⁻¹({src_tok})"
+                        else:
+                            if fx <= -1.0 or fx >= 1.0:
+                                raise CalcError("err.invalid")
+                            res = _snap_trig_float(math.atanh(fx))
+                            label = f"tanh⁻¹({src_tok})"
+                    else:
+                        res = _snap_trig_float(getattr(math, fn)(fx))
+                        label = f"{fn}({src_tok})"
+                except OverflowError as exc:
+                    raise CalcError("err.overflow") from exc
+                except ValueError as exc:
+                    raise CalcError("err.invalid") from exc
+            else:
+                return
+
+            self._set_current_val(res)
+            self.current_token = label
+            self.history_text = self._rebuild_history()
+            if inv and fn in ("ln", "pow10", "int", "dms", "sin", "cos", "tan", "sinh", "cosh", "tanh"):
+                self.inv_mode = False
+        except (DivisionByZero,):
+            self.error_key = "err.div_zero"
+        except (Overflow, OverflowError):
+            self.error_key = "err.overflow"
+        except (InvalidOperation, ValueError):
+            self.error_key = "err.invalid"
+        except CalcError as err:
+            self.error_key = err.key
+
+    def insert_constant(self, name: str) -> None:
+        if self.mode == "programmer":
+            return
+        if self.error_key is not None:
+            self.clear_all()
+        if self.just_evaluated:
+            self.history_text = ""
+            self.just_evaluated = False
+        if name == "pi":
+            if self.inv_mode:
+                val = CALC_CTX.multiply(PI_DEC, Decimal(2))
+                self.inv_mode = False
+            else:
+                val = PI_DEC
+        elif name == "e":
+            val = E_DEC
+        else:
+            return
+        self._set_current_val(val)
+        self.current_token = None
+        self.history_text = self._rebuild_history()
+
+    # --- Memory Operations ---
+
+    def mem_clear(self) -> None:
+        self.memory = None
+
+    def mem_recall(self) -> None:
+        if self.error_key is not None:
+            self.clear_all()
+        if self.just_evaluated:
+            self.history_text = ""
+            self.just_evaluated = False
+        val = self.memory if self.memory is not None else Decimal(0)
+        if self.mode == "programmer":
+            self._set_current_val(self._to_signed(int(val)))
+        else:
+            self._set_current_val(val)
+        self.current_token = None
+        self.history_text = self._rebuild_history()
+
+    def mem_store(self) -> None:
+        if self.error_key is not None:
+            return
+        self._sync_entry_to_value()
+        val = Decimal(self.current_int) if self.mode == "programmer" else self.current_dec
+        self.memory = val
+        self.typing = False
+        self.exp_entering = False
+
+    def mem_add(self) -> None:
+        if self.error_key is not None:
+            return
+        try:
+            self._sync_entry_to_value()
+            cur = Decimal(self.current_int) if self.mode == "programmer" else self.current_dec
+            base = self.memory if self.memory is not None else Decimal(0)
+            self.memory = self._check_dec_range(CALC_CTX.add(base, cur))
+            self.typing = False
+            self.exp_entering = False
+        except CalcError as err:
+            self.error_key = err.key
+
+    def mem_sub(self) -> None:
+        if self.error_key is not None:
+            return
+        try:
+            self._sync_entry_to_value()
+            cur = Decimal(self.current_int) if self.mode == "programmer" else self.current_dec
+            base = self.memory if self.memory is not None else Decimal(0)
+            self.memory = self._check_dec_range(CALC_CTX.subtract(base, cur))
+            self.typing = False
+            self.exp_entering = False
+        except CalcError as err:
+            self.error_key = err.key
+
+    # --- Paste Support ---
+
+    def paste_text(self, text: str) -> bool:
+        cleaned = text.strip().replace(",", "").replace("_", "").replace(" ", "")
+        if not cleaned:
+            return False
+        if self.error_key is not None:
+            self.clear_all()
+        if self.just_evaluated:
+            self.history_text = ""
+            self.just_evaluated = False
+        if self.mode == "programmer":
+            raw = cleaned
+            if raw.lower().startswith("0x") and self.prog_base == 16:
+                raw = raw[2:]
+            elif raw.lower().startswith("0b") and self.prog_base == 2:
+                raw = raw[2:]
+            elif raw.lower().startswith("0o") and self.prog_base == 8:
+                raw = raw[2:]
+            try:
+                v = int(raw, self.prog_base)
+            except ValueError:
+                return False
+            self._set_current_val(self._to_signed(v))
+            self.current_token = None
+            return True
+        # Standard / Scientific decimal parse
+        m = re.match(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$", cleaned)
+        if not m:
+            return False
+        try:
+            d = self._check_dec_range(Decimal(cleaned))
+        except (InvalidOperation, CalcError):
+            return False
+        self._set_current_val(d)
+        self.current_token = None
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Main Aero7 Calculator Window
+# ---------------------------------------------------------------------------
+
+class Aero7CalculatorWindow(Aero7AppWindow):
+    def __init__(
+        self,
+        app: Gtk.Application,
+        initial_mode: str = "standard",
+        initial_panel: str = "none",
+    ) -> None:
+        self.i18n = BaseI18n(STRINGS)
+        super().__init__(
+            app,
+            title=self.i18n.t("app.title"),
+            icon_name="org.gnome.Calculator",
+            width=260,
+            height=368,
+            show_min=True,
+            show_max=False,
+            extra_css=Path(__file__).resolve().parent / "calc.css",
+        )
+        # Re-bind BaseI18n to Aero7AppWindow's shared GSettings and subscribe live
+        self.i18n = BaseI18n(STRINGS, self.gsettings)
+        self.set_aero_title(self.i18n.t("app.title"))
+        if self.gsettings is not None:
+            try:
+                self.gsettings.connect("changed::theme-language", self._on_lang_changed)
+            except Exception:
+                pass
+
+        self.engine = CalcEngine()
+        self.side_panel_mode: str = "none"  # none | unit | date
+        self._key_buttons: dict[str, Gtk.Button] = {}
+        self._std_buttons: dict[str, Gtk.Button] = {}
+        self._sci_inv_buttons: dict[str, tuple[Gtk.Button, str, str]] = {}
+        self._hex_buttons: dict[str, Gtk.Button] = {}
+        self._bit_buttons: list[Gtk.Button] = []  # indexed 0..63
+        self._unit_updating: bool = False
+        self._date_updating: bool = False
+
+        self._date_from = datetime.date.today()
+        self._date_to = datetime.date.today()
+        self._date_add_base = datetime.date.today()
+
+        self._build_ui()
+        self._setup_keyboard()
+
+        # Apply initial CLI mode & side panel
+        if initial_mode in ("standard", "scientific", "programmer"):
+            self.set_mode(initial_mode)
+        else:
+            self.set_mode("standard")
+
+        if initial_panel in ("none", "unit", "date"):
+            self.set_side_panel(initial_panel)
+        else:
+            self.set_side_panel("none")
+
+        self._refresh_display()
+
+    def _t(self, key: str, **kwargs: Any) -> str:
+        return self.i18n.t(key, **kwargs)
+
+    # ------------------------------------------------------------------
+    # UI Construction
+    # ------------------------------------------------------------------
+
+    def _build_ui(self) -> None:
+        # 1. Classic Windows 7 Menubar
+        self.menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.menubar.add_css_class("aero7-menubar")
+
+        self.btn_view = Gtk.Button(label=self._t("menu.view"))
+        self.btn_view.add_css_class("aero7-menu-btn")
+        self.btn_view.connect("clicked", self._on_view_menu)
+        self.menubar.append(self.btn_view)
+
+        self.btn_edit = Gtk.Button(label=self._t("menu.edit"))
+        self.btn_edit.add_css_class("aero7-menu-btn")
+        self.btn_edit.connect("clicked", self._on_edit_menu)
+        self.menubar.append(self.btn_edit)
+
+        self.btn_help = Gtk.Button(label=self._t("menu.help"))
+        self.btn_help.add_css_class("aero7-menu-btn")
+        self.btn_help.connect("clicked", self._on_help_menu)
+        self.menubar.append(self.btn_help)
+
+        self.client_box.append(self.menubar)
+
+        # 2. Signature Win7 Ice-Blue Body (Main Calc + Optional Right Side Panel)
+        self.root_body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.root_body.add_css_class("calc-root-body")
+        self.root_body.set_hexpand(True)
+        self.root_body.set_vexpand(True)
+        self.client_box.append(self.root_body)
+
+        # Main Calculator Column
+        self.main_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        self.main_col.add_css_class("calc-main-col")
+        self.main_col.set_hexpand(True)
+        self.main_col.set_vexpand(True)
+        self.root_body.append(self.main_col)
+
+        # 2a. Iconic Recessed LCD Display
+        self._build_lcd()
+
+        # 2b. Programmer 64-Bit Interactive Bit-Panel (shown only in Programmer mode)
+        self._build_bit_panel()
+
+        # 2c. Keypad Area (Left Mode Extensions + Standard 5x6 Pad)
+        self.keypad_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.keypad_row.set_hexpand(True)
+        self.keypad_row.set_vexpand(True)
+        self.main_col.append(self.keypad_row)
+
+        self._build_scientific_pad()
+        self._build_programmer_pad()
+        self._build_standard_pad()
+
+        # 3. Optional Right Side Panel (Unit Conversion / Date Calculation)
+        self._build_side_panel()
+
+    def _build_lcd(self) -> None:
+        self.lcd_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.lcd_frame.add_css_class("calc-lcd")
+        self.lcd_frame.set_hexpand(True)
+
+        self.lbl_history = Gtk.Label(label="", xalign=1.0)
+        self.lbl_history.add_css_class("calc-lcd-history")
+        self.lbl_history.set_hexpand(True)
+        self.lbl_history.set_width_chars(1)
+        self.lbl_history.set_ellipsize(Pango.EllipsizeMode.START)
+        self.lcd_frame.append(self.lbl_history)
+
+        val_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        val_row.set_hexpand(True)
+        val_row.set_vexpand(True)
+
+        self.lbl_mem = Gtk.Label(label="", xalign=0.0)
+        self.lbl_mem.add_css_class("calc-lcd-mem")
+        self.lbl_mem.set_valign(Gtk.Align.END)
+        self.lbl_mem.set_width_chars(1)
+        val_row.append(self.lbl_mem)
+
+        self.lbl_value = Gtk.Label(label="0", xalign=1.0)
+        self.lbl_value.add_css_class("calc-lcd-value")
+        self.lbl_value.add_css_class("lcd-sz-xl")
+        self.lbl_value.set_valign(Gtk.Align.END)
+        self.lbl_value.set_hexpand(True)
+        self.lbl_value.set_width_chars(1)
+        self.lbl_value.set_ellipsize(Pango.EllipsizeMode.START)
+        val_row.append(self.lbl_value)
+
+        self.lcd_frame.append(val_row)
+
+        # Right-click context menu on LCD for quick Copy/Paste
+        rclick = Gtk.GestureClick(button=3)
+        rclick.connect("pressed", self._on_lcd_context_menu)
+        self.lcd_frame.add_controller(rclick)
+
+        self.main_col.append(self.lcd_frame)
+
+    def _build_bit_panel(self) -> None:
+        self.bit_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.bit_panel.add_css_class("calc-bit-panel")
+        self.bit_panel.set_hexpand(True)
+        self.bit_panel.set_visible(False)
+
+        self._bit_buttons = [Gtk.Button() for _ in range(64)]
+
+        for row_idx, (msb, lsb) in enumerate(((63, 32), (31, 0))):
+            nibbles_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            nibbles_row.set_homogeneous(True)
+            nibbles_row.set_hexpand(True)
+
+            # 8 nibbles of 4 bits each
+            for n_idx in range(8):
+                nibble_msb = msb - n_idx * 4
+                nibble_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+                nibble_box.add_css_class("calc-bit-nibble")
+                nibble_box.set_halign(Gtk.Align.CENTER)
+                for offset in range(4):
+                    bit_i = nibble_msb - offset
+                    btn = Gtk.Button(label="0")
+                    btn.add_css_class("calc-bit-btn")
+                    btn.set_focusable(False)
+                    btn.set_tooltip_text(f"Bit {bit_i}")
+                    btn.connect("clicked", lambda _b, idx=bit_i: self._on_bit_toggle(idx))
+                    self._bit_buttons[bit_i] = btn
+                    nibble_box.append(btn)
+                nibbles_row.append(nibble_box)
+
+            self.bit_panel.append(nibbles_row)
+
+            # Bit index markers matching Win7 Programmer Calculator (63 / 47 / 32 and 31 / 15 / 0)
+            idx_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            idx_row.set_hexpand(True)
+            mid_label = "47" if row_idx == 0 else "15"
+            lbl_l = Gtk.Label(label=str(msb), xalign=0.0)
+            lbl_l.add_css_class("calc-bit-idx")
+            lbl_l.set_hexpand(True)
+            lbl_m = Gtk.Label(label=mid_label, xalign=0.5)
+            lbl_m.add_css_class("calc-bit-idx")
+            lbl_m.set_hexpand(True)
+            lbl_r = Gtk.Label(label=str(lsb), xalign=1.0)
+            lbl_r.add_css_class("calc-bit-idx")
+            lbl_r.set_hexpand(True)
+            idx_row.append(lbl_l)
+            idx_row.append(lbl_m)
+            idx_row.append(lbl_r)
+            self.bit_panel.append(idx_row)
+
+        self.main_col.append(self.bit_panel)
+
+    def _make_key(
+        self,
+        label: str,
+        css_kind: str,
+        callback: Callable[[], Any],
+        key_id: str | None = None,
+    ) -> Gtk.Button:
+        btn = Gtk.Button(label=label)
+        btn.add_css_class("calc-key")
+        btn.add_css_class(css_kind)
+        btn.set_focusable(False)
+        btn.set_hexpand(True)
+        btn.set_vexpand(True)
+        btn.connect("clicked", lambda _b: self._invoke_action(callback))
+        if key_id is not None:
+            self._key_buttons[key_id] = btn
+        return btn
+
+    def _build_scientific_pad(self) -> None:
+        self.sci_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self.sci_box.set_hexpand(True)
+        self.sci_box.set_vexpand(True)
+        self.sci_box.set_visible(False)
+
+        # Row 0 aligned with Standard MC..M- row: Degrees / Radians radio frame
+        angle_frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        angle_frame.add_css_class("calc-radio-frame")
+        angle_frame.set_halign(Gtk.Align.FILL)
+        angle_frame.set_hexpand(True)
+
+        self.rad_deg = Gtk.CheckButton(label=self._t("sci.deg"))
+        self.rad_deg.add_css_class("calc-radio")
+        self.rad_deg.set_focusable(False)
+        self.rad_deg.set_active(True)
+        self.rad_deg.connect("toggled", self._on_angle_toggled, "deg")
+        angle_frame.append(self.rad_deg)
+
+        self.rad_rad = Gtk.CheckButton(label=self._t("sci.rad"))
+        self.rad_rad.add_css_class("calc-radio")
+        self.rad_rad.set_focusable(False)
+        self.rad_rad.set_group(self.rad_deg)
+        self.rad_rad.connect("toggled", self._on_angle_toggled, "rad")
+        angle_frame.append(self.rad_rad)
+
+        # Wrap into a 6-row homogeneous grid so Rows 1..5 align pixel-for-pixel with Standard keypad
+        sci_grid = Gtk.Grid()
+        sci_grid.set_row_homogeneous(True)
+        sci_grid.set_column_homogeneous(True)
+        sci_grid.set_row_spacing(5)
+        sci_grid.set_column_spacing(5)
+        sci_grid.set_hexpand(True)
+        sci_grid.set_vexpand(True)
+        sci_grid.attach(angle_frame, 0, 0, 5, 1)
+
+        # Exact 1:1 Windows 7 Scientific 5x5 key layout (rows 1..5)
+        # (col, row, base_label, inv_label_or_None, key_id, callback)
+        sci_specs: list[tuple[int, int, str, str | None, str, Callable[[], Any]]] = [
+            # Row 1
+            (0, 1, "e", None, "sci:e", lambda: self.engine.insert_constant("e")),
+            (1, 1, "Inv", None, "sci:inv", self._toggle_inv),
+            (2, 1, "ln", "eˣ", "sci:ln", lambda: self._run_sci_unary("ln")),
+            (3, 1, "(", None, "sci:(", self.engine.input_open_paren),
+            (4, 1, ")", None, "sci:)", self.engine.input_close_paren),
+            # Row 2
+            (0, 2, "Int", "Frac", "sci:int", lambda: self._run_sci_unary("int")),
+            (1, 2, "sinh", "sinh⁻¹", "sci:sinh", lambda: self._run_sci_unary("sinh")),
+            (2, 2, "sin", "sin⁻¹", "sci:sin", lambda: self._run_sci_unary("sin")),
+            (3, 2, "x²", None, "sci:sqr", lambda: self._run_sci_unary("sqr")),
+            (4, 2, "n!", None, "sci:fact", lambda: self._run_sci_unary("fact")),
+            # Row 3
+            (0, 3, "dms", "deg", "sci:dms", lambda: self._run_sci_unary("dms")),
+            (1, 3, "cosh", "cosh⁻¹", "sci:cosh", lambda: self._run_sci_unary("cosh")),
+            (2, 3, "cos", "cos⁻¹", "sci:cos", lambda: self._run_sci_unary("cos")),
+            (3, 3, "xʸ", None, "sci:pow", lambda: self.engine.input_operator("pow")),
+            (4, 3, "ʸ√x", None, "sci:yroot", lambda: self.engine.input_operator("yroot")),
+            # Row 4
+            (0, 4, "π", "2π", "sci:pi", lambda: self._run_sci_const("pi")),
+            (1, 4, "tanh", "tanh⁻¹", "sci:tanh", lambda: self._run_sci_unary("tanh")),
+            (2, 4, "tan", "tan⁻¹", "sci:tan", lambda: self._run_sci_unary("tan")),
+            (3, 4, "x³", None, "sci:cube", lambda: self._run_sci_unary("cube")),
+            (4, 4, "³√x", None, "sci:cbrt", lambda: self._run_sci_unary("cbrt")),
+            # Row 5
+            (0, 5, "F-E", None, "sci:fe", self._toggle_fe),
+            (1, 5, "Exp", None, "sci:exp", self.engine.input_exp),
+            (2, 5, "Mod", None, "sci:mod", lambda: self.engine.input_operator("Mod")),
+            (3, 5, "log", None, "sci:log", lambda: self._run_sci_unary("log")),
+            (4, 5, "10ˣ", "2ˣ", "sci:pow10", lambda: self._run_sci_unary("pow10")),
+        ]
+
+        for col, row, lbl, inv_lbl, kid, cb in sci_specs:
+            btn = self._make_key(lbl, "calc-fn", cb, key_id=kid)
+            sci_grid.attach(btn, col, row, 1, 1)
+            if inv_lbl is not None:
+                self._sci_inv_buttons[kid] = (btn, lbl, inv_lbl)
+
+        self.btn_inv = self._key_buttons["sci:inv"]
+        self.btn_fe = self._key_buttons["sci:fe"]
+
+        self.sci_box.append(sci_grid)
+        self.keypad_row.append(self.sci_box)
+
+    def _build_programmer_pad(self) -> None:
+        self.prog_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.prog_box.set_hexpand(True)
+        self.prog_box.set_vexpand(True)
+        self.prog_box.set_visible(False)
+
+        # Far-left vertical selector strip (Hex/Dec/Oct/Bin + Qword/Dword/Word/Byte)
+        radio_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        radio_col.set_vexpand(True)
+        radio_col.set_size_request(86, -1)
+
+        base_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        base_frame.add_css_class("calc-radio-frame")
+        base_frame.set_vexpand(True)
+        base_frame.set_valign(Gtk.Align.FILL)
+
+        self._base_radios: dict[int, Gtk.CheckButton] = {}
+        first_base: Gtk.CheckButton | None = None
+        for base_val, i18n_key in ((16, "prog.hex"), (10, "prog.dec"), (8, "prog.oct"), (2, "prog.bin")):
+            rb = Gtk.CheckButton(label=self._t(i18n_key))
+            rb.add_css_class("calc-radio")
+            rb.set_focusable(False)
+            if first_base is None:
+                first_base = rb
+            else:
+                rb.set_group(first_base)
+            if base_val == 10:
+                rb.set_active(True)
+            rb.connect("toggled", self._on_base_toggled, base_val)
+            self._base_radios[base_val] = rb
+            base_frame.append(rb)
+        radio_col.append(base_frame)
+
+        word_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        word_frame.add_css_class("calc-radio-frame")
+        word_frame.set_vexpand(True)
+        word_frame.set_valign(Gtk.Align.FILL)
+
+        self._word_radios: dict[int, Gtk.CheckButton] = {}
+        first_word: Gtk.CheckButton | None = None
+        for bit_val, i18n_key in ((64, "prog.qword"), (32, "prog.dword"), (16, "prog.word"), (8, "prog.byte")):
+            rb = Gtk.CheckButton(label=self._t(i18n_key))
+            rb.add_css_class("calc-radio")
+            rb.set_focusable(False)
+            if first_word is None:
+                first_word = rb
+            else:
+                rb.set_group(first_word)
+            if bit_val == 64:
+                rb.set_active(True)
+            rb.connect("toggled", self._on_word_toggled, bit_val)
+            self._word_radios[bit_val] = rb
+            word_frame.append(rb)
+        radio_col.append(word_frame)
+
+        self.prog_box.append(radio_col)
+
+        # 3-column x 6-row Bitwise + Hex A-F grid aligned with Standard 6-row grid
+        prog_grid = Gtk.Grid()
+        prog_grid.set_row_homogeneous(True)
+        prog_grid.set_column_homogeneous(True)
+        prog_grid.set_row_spacing(5)
+        prog_grid.set_column_spacing(5)
+        prog_grid.set_hexpand(True)
+        prog_grid.set_vexpand(True)
+
+        prog_ops: list[tuple[int, int, int, str, str, Callable[[], Any]]] = [
+            (0, 0, 1, "(", "prog:(", self.engine.input_open_paren),
+            (1, 0, 1, ")", "prog:)", self.engine.input_close_paren),
+            (0, 1, 1, "RoL", "prog:rol", lambda: self.engine.apply_unary("RoL")),
+            (1, 1, 1, "RoR", "prog:ror", lambda: self.engine.apply_unary("RoR")),
+            (0, 2, 1, "Or", "prog:or", lambda: self.engine.input_operator("Or")),
+            (1, 2, 1, "Xor", "prog:xor", lambda: self.engine.input_operator("Xor")),
+            (0, 3, 1, "Lsh", "prog:lsh", lambda: self.engine.input_operator("Lsh")),
+            (1, 3, 1, "Rsh", "prog:rsh", lambda: self.engine.input_operator("Rsh")),
+            (0, 4, 1, "Not", "prog:not", lambda: self.engine.apply_unary("Not")),
+            (1, 4, 1, "And", "prog:and", lambda: self.engine.input_operator("And")),
+            (0, 5, 2, "Mod", "prog:mod", lambda: self.engine.input_operator("Mod")),
+        ]
+        for col, row, w, lbl, kid, cb in prog_ops:
+            btn = self._make_key(lbl, "calc-fn", cb, key_id=kid)
+            prog_grid.attach(btn, col, row, w, 1)
+
+        # Hex keys A-F down column 2 (rows 0..5)
+        for row, ch in enumerate("ABCDEF"):
+            btn = self._make_key(ch, "calc-hex", lambda c=ch: self.engine.input_digit(c), key_id=f"hex:{ch}")
+            self._hex_buttons[ch] = btn
+            prog_grid.attach(btn, 2, row, 1, 1)
+
+        self.prog_box.append(prog_grid)
+        self.keypad_row.append(self.prog_box)
+
+    def _build_standard_pad(self) -> None:
+        # Exact 1:1 Windows 7 calc.exe 5x6 Standard Gtk.Grid
+        self.std_grid = Gtk.Grid()
+        self.std_grid.set_row_homogeneous(True)
+        self.std_grid.set_column_homogeneous(True)
+        self.std_grid.set_row_spacing(5)
+        self.std_grid.set_column_spacing(5)
+        self.std_grid.set_hexpand(True)
+        self.std_grid.set_vexpand(True)
+
+        # (col, row, w, h, label, css_class, key_id, callback)
+        std_specs: list[tuple[int, int, int, int, str, str, str, Callable[[], Any]]] = [
+            # Row 0: Memory
+            (0, 0, 1, 1, "MC", "calc-mem", "MC", self.engine.mem_clear),
+            (1, 0, 1, 1, "MR", "calc-mem", "MR", self.engine.mem_recall),
+            (2, 0, 1, 1, "MS", "calc-mem", "MS", self.engine.mem_store),
+            (3, 0, 1, 1, "M+", "calc-mem", "M+", self.engine.mem_add),
+            (4, 0, 1, 1, "M-", "calc-mem", "M-", self.engine.mem_sub),
+            # Row 1: Editing & Sign/Sqrt
+            (0, 1, 1, 1, "←", "calc-op", "BS", self.engine.backspace),
+            (1, 1, 1, 1, "CE", "calc-fn", "CE", self.engine.clear_entry),
+            (2, 1, 1, 1, "C", "calc-fn", "C", self.engine.clear_all),
+            (3, 1, 1, 1, "±", "calc-op", "NEG", self.engine.negate),
+            (4, 1, 1, 1, "√", "calc-op", "SQRT", lambda: self.engine.apply_unary("sqrt")),
+            # Row 2: 7 8 9 / %
+            (0, 2, 1, 1, "7", "calc-digit", "7", lambda: self.engine.input_digit("7")),
+            (1, 2, 1, 1, "8", "calc-digit", "8", lambda: self.engine.input_digit("8")),
+            (2, 2, 1, 1, "9", "calc-digit", "9", lambda: self.engine.input_digit("9")),
+            (3, 2, 1, 1, "/", "calc-op", "/", lambda: self.engine.input_operator("/")),
+            (4, 2, 1, 1, "%", "calc-fn", "%", self.engine.percent),
+            # Row 3: 4 5 6 * 1/x
+            (0, 3, 1, 1, "4", "calc-digit", "4", lambda: self.engine.input_digit("4")),
+            (1, 3, 1, 1, "5", "calc-digit", "5", lambda: self.engine.input_digit("5")),
+            (2, 3, 1, 1, "6", "calc-digit", "6", lambda: self.engine.input_digit("6")),
+            (3, 3, 1, 1, "*", "calc-op", "*", lambda: self.engine.input_operator("*")),
+            (4, 3, 1, 1, "1/x", "calc-fn", "RECIP", lambda: self.engine.apply_unary("recip")),
+            # Row 4: 1 2 3 - =(span 2 rows)
+            (0, 4, 1, 1, "1", "calc-digit", "1", lambda: self.engine.input_digit("1")),
+            (1, 4, 1, 1, "2", "calc-digit", "2", lambda: self.engine.input_digit("2")),
+            (2, 4, 1, 1, "3", "calc-digit", "3", lambda: self.engine.input_digit("3")),
+            (3, 4, 1, 1, "-", "calc-op", "-", lambda: self.engine.input_operator("-")),
+            (4, 4, 1, 2, "=", "calc-eq", "=", self.engine.evaluate),
+            # Row 5: 0(span 2 cols) . +
+            (0, 5, 2, 1, "0", "calc-digit", "0", lambda: self.engine.input_digit("0")),
+            (2, 5, 1, 1, ".", "calc-digit", ".", self.engine.input_decimal_point),
+            (3, 5, 1, 1, "+", "calc-op", "+", lambda: self.engine.input_operator("+")),
+        ]
+
+        for col, row, w, h, lbl, css_cls, kid, cb in std_specs:
+            btn = self._make_key(lbl, css_cls, cb, key_id=kid)
+            self._std_buttons[kid] = btn
+            self.std_grid.attach(btn, col, row, w, h)
+
+        self.keypad_row.append(self.std_grid)
+
+    # ------------------------------------------------------------------
+    # Optional Right Side Panel (Unit Conversion & Date Calculation)
+    # ------------------------------------------------------------------
+
+    def _build_side_panel(self) -> None:
+        self.side_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.side_panel.add_css_class("calc-side-panel")
+        self.side_panel.set_size_request(232, -1)
+        self.side_panel.set_vexpand(True)
+        self.side_panel.set_visible(False)
+
+        # --- Unit Conversion Container ---
+        self.unit_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.unit_box.set_vexpand(True)
+
+        self.lbl_unit_header = Gtk.Label(label=self._t("unit.header"), xalign=0.0)
+        self.lbl_unit_header.add_css_class("calc-side-title")
+        self.lbl_unit_header.set_wrap(True)
+        self.lbl_unit_header.set_max_width_chars(26)
+        self.unit_box.append(self.lbl_unit_header)
+
+        self.dd_unit_cat = Gtk.DropDown.new_from_strings([self._t(k) for k, _ in UNIT_CATEGORIES])
+        self.dd_unit_cat.add_css_class("calc-dropdown")
+        self.dd_unit_cat.connect("notify::selected", self._on_unit_cat_changed)
+        self.unit_box.append(self.dd_unit_cat)
+
+        # From Section
+        from_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.lbl_unit_from = Gtk.Label(label=self._t("unit.from"), xalign=0.0)
+        self.lbl_unit_from.add_css_class("calc-side-label")
+        self.lbl_unit_from.set_hexpand(True)
+        from_hdr.append(self.lbl_unit_from)
+
+        self.btn_unit_pull = Gtk.Button(label="←")
+        self.btn_unit_pull.add_css_class("calc-mini-btn")
+        self.btn_unit_pull.set_tooltip_text(self._t("unit.pull_tip"))
+        self.btn_unit_pull.connect("clicked", self._on_unit_pull_from_lcd)
+        from_hdr.append(self.btn_unit_pull)
+
+        self.btn_unit_swap = Gtk.Button(label="⇅")
+        self.btn_unit_swap.add_css_class("calc-mini-btn")
+        self.btn_unit_swap.set_tooltip_text(self._t("unit.swap_tip"))
+        self.btn_unit_swap.connect("clicked", self._on_unit_swap)
+        from_hdr.append(self.btn_unit_swap)
+        self.unit_box.append(from_hdr)
+
+        self.ent_unit_from = Gtk.Entry()
+        self.ent_unit_from.add_css_class("calc-side-entry")
+        self.ent_unit_from.set_text("1")
+        self.ent_unit_from.connect("changed", self._on_unit_from_changed)
+        self.unit_box.append(self.ent_unit_from)
+
+        self.dd_unit_from = Gtk.DropDown.new_from_strings([])
+        self.dd_unit_from.add_css_class("calc-dropdown")
+        self.dd_unit_from.connect("notify::selected", self._on_unit_selection_changed)
+        self.unit_box.append(self.dd_unit_from)
+
+        # To Section
+        to_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.lbl_unit_to = Gtk.Label(label=self._t("unit.to"), xalign=0.0)
+        self.lbl_unit_to.add_css_class("calc-side-label")
+        self.lbl_unit_to.set_hexpand(True)
+        to_hdr.append(self.lbl_unit_to)
+
+        self.btn_unit_push = Gtk.Button(label="→")
+        self.btn_unit_push.add_css_class("calc-mini-btn")
+        self.btn_unit_push.set_tooltip_text(self._t("unit.push_tip"))
+        self.btn_unit_push.connect("clicked", self._on_unit_push_to_lcd)
+        to_hdr.append(self.btn_unit_push)
+        self.unit_box.append(to_hdr)
+
+        self.ent_unit_to = Gtk.Entry()
+        self.ent_unit_to.add_css_class("calc-side-entry")
+        self.ent_unit_to.connect("changed", self._on_unit_to_changed)
+        self.unit_box.append(self.ent_unit_to)
+
+        self.dd_unit_to = Gtk.DropDown.new_from_strings([])
+        self.dd_unit_to.add_css_class("calc-dropdown")
+        self.dd_unit_to.connect("notify::selected", self._on_unit_selection_changed)
+        self.unit_box.append(self.dd_unit_to)
+
+        self._populate_unit_dropdowns(cat_idx=0, from_idx=4, to_idx=6)  # Meters -> Inches
+        self.side_panel.append(self.unit_box)
+
+        # --- Date Calculation Container ---
+        self.date_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.date_box.set_vexpand(True)
+        self.date_box.set_visible(False)
+
+        self.lbl_date_header = Gtk.Label(label=self._t("date.header"), xalign=0.0)
+        self.lbl_date_header.add_css_class("calc-side-title")
+        self.lbl_date_header.set_wrap(True)
+        self.lbl_date_header.set_max_width_chars(26)
+        self.date_box.append(self.lbl_date_header)
+
+        self.dd_date_mode = Gtk.DropDown.new_from_strings(
+            [self._t("date.mode_diff"), self._t("date.mode_addsub")]
+        )
+        self.dd_date_mode.add_css_class("calc-dropdown")
+        self.dd_date_mode.connect("notify::selected", self._on_date_mode_changed)
+        self.date_box.append(self.dd_date_mode)
+
+        # Difference Sub-view
+        self.date_diff_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+
+        self.lbl_date_from = Gtk.Label(label=self._t("date.from"), xalign=0.0)
+        self.lbl_date_from.add_css_class("calc-side-label")
+        self.date_diff_box.append(self.lbl_date_from)
+
+        self.btn_date_from = self._make_date_picker_button(
+            getter=lambda: self._date_from,
+            setter=self._set_date_from,
+        )
+        self.date_diff_box.append(self.btn_date_from)
+
+        self.lbl_date_to = Gtk.Label(label=self._t("date.to"), xalign=0.0)
+        self.lbl_date_to.add_css_class("calc-side-label")
+        self.date_diff_box.append(self.lbl_date_to)
+
+        self.btn_date_to = self._make_date_picker_button(
+            getter=lambda: self._date_to,
+            setter=self._set_date_to,
+        )
+        self.date_diff_box.append(self.btn_date_to)
+
+        self.lbl_date_diff_title = Gtk.Label(label=self._t("date.diff"), xalign=0.0)
+        self.lbl_date_diff_title.add_css_class("calc-side-label")
+        self.date_diff_box.append(self.lbl_date_diff_title)
+
+        diff_res_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        diff_res_frame.add_css_class("calc-result-box")
+        self.lbl_date_diff_main = Gtk.Label(label="", xalign=0.0)
+        self.lbl_date_diff_main.add_css_class("calc-result-main")
+        self.lbl_date_diff_main.set_wrap(True)
+        self.lbl_date_diff_main.set_max_width_chars(24)
+        diff_res_frame.append(self.lbl_date_diff_main)
+
+        self.lbl_date_diff_sub = Gtk.Label(label="", xalign=0.0)
+        self.lbl_date_diff_sub.add_css_class("calc-result-sub")
+        diff_res_frame.append(self.lbl_date_diff_sub)
+        self.date_diff_box.append(diff_res_frame)
+
+        self.date_box.append(self.date_diff_box)
+
+        # Add/Subtract Sub-view
+        self.date_add_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self.date_add_box.set_visible(False)
+
+        self.lbl_date_add_from = Gtk.Label(label=self._t("date.from"), xalign=0.0)
+        self.lbl_date_add_from.add_css_class("calc-side-label")
+        self.date_add_box.append(self.lbl_date_add_from)
+
+        self.btn_date_add_base = self._make_date_picker_button(
+            getter=lambda: self._date_add_base,
+            setter=self._set_date_add_base,
+        )
+        self.date_add_box.append(self.btn_date_add_base)
+
+        addsub_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        addsub_row.add_css_class("calc-radio-frame")
+        self.rad_date_add = Gtk.CheckButton(label=self._t("date.add"))
+        self.rad_date_add.add_css_class("calc-radio")
+        self.rad_date_add.set_active(True)
+        self.rad_date_add.connect("toggled", lambda _b: self._update_date_addsub())
+        addsub_row.append(self.rad_date_add)
+
+        self.rad_date_sub = Gtk.CheckButton(label=self._t("date.subtract"))
+        self.rad_date_sub.add_css_class("calc-radio")
+        self.rad_date_sub.set_group(self.rad_date_add)
+        self.rad_date_sub.connect("toggled", lambda _b: self._update_date_addsub())
+        addsub_row.append(self.rad_date_sub)
+        self.date_add_box.append(addsub_row)
+
+        spin_grid = Gtk.Grid()
+        spin_grid.set_column_homogeneous(True)
+        spin_grid.set_column_spacing(5)
+        spin_grid.set_row_spacing(2)
+
+        self.lbl_spin_y = Gtk.Label(label=self._t("date.years"), xalign=0.0)
+        self.lbl_spin_y.add_css_class("calc-side-label")
+        self.lbl_spin_m = Gtk.Label(label=self._t("date.months"), xalign=0.0)
+        self.lbl_spin_m.add_css_class("calc-side-label")
+        self.lbl_spin_d = Gtk.Label(label=self._t("date.days"), xalign=0.0)
+        self.lbl_spin_d.add_css_class("calc-side-label")
+
+        self.spin_years = Gtk.SpinButton.new_with_range(0, 999, 1)
+        self.spin_years.add_css_class("calc-spin")
+        self.spin_years.connect("value-changed", lambda _s: self._update_date_addsub())
+
+        self.spin_months = Gtk.SpinButton.new_with_range(0, 999, 1)
+        self.spin_months.add_css_class("calc-spin")
+        self.spin_months.connect("value-changed", lambda _s: self._update_date_addsub())
+
+        self.spin_days = Gtk.SpinButton.new_with_range(0, 9999, 1)
+        self.spin_days.add_css_class("calc-spin")
+        self.spin_days.connect("value-changed", lambda _s: self._update_date_addsub())
+
+        spin_grid.attach(self.lbl_spin_y, 0, 0, 1, 1)
+        spin_grid.attach(self.lbl_spin_m, 1, 0, 1, 1)
+        spin_grid.attach(self.lbl_spin_d, 2, 0, 1, 1)
+        spin_grid.attach(self.spin_years, 0, 1, 1, 1)
+        spin_grid.attach(self.spin_months, 1, 1, 1, 1)
+        spin_grid.attach(self.spin_days, 2, 1, 1, 1)
+        self.date_add_box.append(spin_grid)
+
+        self.lbl_date_res_title = Gtk.Label(label=self._t("date.result_date"), xalign=0.0)
+        self.lbl_date_res_title.add_css_class("calc-side-label")
+        self.date_add_box.append(self.lbl_date_res_title)
+
+        add_res_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        add_res_frame.add_css_class("calc-result-box")
+        self.lbl_date_add_res = Gtk.Label(label="", xalign=0.0)
+        self.lbl_date_add_res.add_css_class("calc-result-main")
+        self.lbl_date_add_res.set_wrap(True)
+        add_res_frame.append(self.lbl_date_add_res)
+        self.date_add_box.append(add_res_frame)
+
+        self.date_box.append(self.date_add_box)
+        self.side_panel.append(self.date_box)
+
+        self.root_body.append(self.side_panel)
+        self._update_date_diff()
+        self._update_date_addsub()
+
+    def _make_date_picker_button(
+        self,
+        getter: Callable[[], datetime.date],
+        setter: Callable[[datetime.date], None],
+    ) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("calc-date-btn")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        lbl = Gtk.Label(label=getter().isoformat(), xalign=0.0)
+        lbl.set_hexpand(True)
+        arrow = Gtk.Label(label="▾", xalign=1.0)
+        row.append(lbl)
+        row.append(arrow)
+        btn.set_child(row)
+        btn._date_label = lbl  # type: ignore[attr-defined]
+        btn.connect("clicked", lambda b: self._open_date_popover(b, getter, setter))
+        return btn
+
+    def _open_date_popover(
+        self,
+        anchor: Gtk.Button,
+        getter: Callable[[], datetime.date],
+        setter: Callable[[datetime.date], None],
+    ) -> None:
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+
+        cal = Gtk.Calendar()
+        cur = getter()
+        # Use GTK 4.14+ property setters (zero deprecation warnings)
+        cal.set_year(cur.year)
+        cal.set_month(cur.month - 1)
+        cal.set_day(cur.day)
+
+        def on_day_selected(c: Gtk.Calendar) -> None:
+            dt = c.get_date()
+            picked = datetime.date(dt.get_year(), dt.get_month(), dt.get_day_of_month())
+            setter(picked)
+
+        cal.connect("day-selected", on_day_selected)
+        box.append(cal)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        footer.set_halign(Gtk.Align.END)
+
+        b_today = Gtk.Button(label=self._t("date.today"))
+        b_today.add_css_class("aero7-win7-btn")
+
+        def pick_today(_b: Gtk.Button) -> None:
+            td = datetime.date.today()
+            cal.set_year(td.year)
+            cal.set_month(td.month - 1)
+            cal.set_day(td.day)
+            setter(td)
+            pop.popdown()
+
+        b_today.connect("clicked", pick_today)
+        footer.append(b_today)
+
+        b_ok = Gtk.Button(label=self._t("date.ok"))
+        b_ok.add_css_class("aero7-win7-btn")
+        b_ok.add_css_class("primary")
+        b_ok.connect("clicked", lambda _b: pop.popdown())
+        footer.append(b_ok)
+
+        box.append(footer)
+        pop.set_child(box)
+        pop.popup()
+
+    # ------------------------------------------------------------------
+    # Menus & About Dialog
+    # ------------------------------------------------------------------
+
+    def _add_sep(self, box: Gtk.Box) -> None:
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        sep.add_css_class("calc-menu-sep")
+        box.append(sep)
+
+    def _on_view_menu(self, btn: Gtk.Button) -> None:
+        pop = self.make_popover(btn)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+
+        self.add_menu_row(
+            box,
+            self._t("view.standard"),
+            lambda: self.set_mode("standard"),
+            pop,
+            active=(self.engine.mode == "standard"),
+            shortcut="Alt+1",
+            checked=(self.engine.mode == "standard"),
+        )
+        self.add_menu_row(
+            box,
+            self._t("view.scientific"),
+            lambda: self.set_mode("scientific"),
+            pop,
+            active=(self.engine.mode == "scientific"),
+            shortcut="Alt+2",
+            checked=(self.engine.mode == "scientific"),
+        )
+        self.add_menu_row(
+            box,
+            self._t("view.programmer"),
+            lambda: self.set_mode("programmer"),
+            pop,
+            active=(self.engine.mode == "programmer"),
+            shortcut="Alt+3",
+            checked=(self.engine.mode == "programmer"),
+        )
+
+        self._add_sep(box)
+
+        self.add_menu_row(
+            box,
+            self._t("view.digit_grouping"),
+            self._toggle_digit_grouping,
+            pop,
+            checked=self.engine.digit_grouping,
+        )
+
+        self._add_sep(box)
+
+        self.add_menu_row(
+            box,
+            self._t("view.basic"),
+            lambda: self.set_side_panel("none"),
+            pop,
+            active=(self.side_panel_mode == "none"),
+            checked=(self.side_panel_mode == "none"),
+        )
+        self.add_menu_row(
+            box,
+            self._t("view.unit"),
+            lambda: self.set_side_panel("unit"),
+            pop,
+            active=(self.side_panel_mode == "unit"),
+            shortcut="Ctrl+U",
+            checked=(self.side_panel_mode == "unit"),
+        )
+        self.add_menu_row(
+            box,
+            self._t("view.date"),
+            lambda: self.set_side_panel("date"),
+            pop,
+            active=(self.side_panel_mode == "date"),
+            shortcut="Ctrl+E",
+            checked=(self.side_panel_mode == "date"),
+        )
+
+        pop.set_child(box)
+        pop.popup()
+
+    def _on_edit_menu(self, btn: Gtk.Button) -> None:
+        pop = self.make_popover(btn)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.add_menu_row(box, self._t("edit.copy"), self._do_copy, pop, shortcut="Ctrl+C")
+        self.add_menu_row(box, self._t("edit.paste"), self._do_paste, pop, shortcut="Ctrl+V")
+        self._add_sep(box)
+        self.add_menu_row(box, self._t("edit.clear_history"), self._do_clear_history, pop)
+        pop.set_child(box)
+        pop.popup()
+
+    def _on_lcd_context_menu(self, _gesture: Gtk.GestureClick, _n: int, _x: float, _y: float) -> None:
+        pop = self.make_popover(self.lcd_frame)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.add_menu_row(box, self._t("edit.copy"), self._do_copy, pop, shortcut="Ctrl+C")
+        self.add_menu_row(box, self._t("edit.paste"), self._do_paste, pop, shortcut="Ctrl+V")
+        self._add_sep(box)
+        self.add_menu_row(box, self._t("edit.clear_history"), self._do_clear_history, pop)
+        pop.set_child(box)
+        pop.popup()
+
+    def _on_help_menu(self, btn: Gtk.Button) -> None:
+        pop = self.make_popover(btn)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.add_menu_row(box, self._t("help.about"), self._show_about_dialog, pop)
+        pop.set_child(box)
+        pop.popup()
+
+    def _show_about_dialog(self) -> None:
+        dlg = Aero7DialogWindow(
+            self,
+            title=self._t("about.title"),
+            icon_name="org.gnome.Calculator",
+            width=404,
+            modal=True,
+            resizable=False,
+            white_client=True,
+        )
+
+        banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        banner.add_css_class("calc-about-banner")
+        banner.set_vexpand(True)
+
+        ico = make_color_icon("org.gnome.Calculator", 48, "aero7-app-icon")
+        ico.set_valign(Gtk.Align.START)
+        banner.append(ico)
+
+        text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        text_col.set_hexpand(True)
+
+        lbl_name = Gtk.Label(label=self._t("about.name"), xalign=0.0)
+        lbl_name.add_css_class("calc-about-title")
+        text_col.append(lbl_name)
+
+        lbl_ver = Gtk.Label(label=self._t("about.version"), xalign=0.0)
+        lbl_ver.add_css_class("calc-about-version")
+        text_col.append(lbl_ver)
+
+        lbl_desc = Gtk.Label(label=self._t("about.desc"), xalign=0.0)
+        lbl_desc.add_css_class("calc-about-desc")
+        lbl_desc.set_wrap(True)
+        lbl_desc.set_max_width_chars(42)
+        text_col.append(lbl_desc)
+
+        banner.append(text_col)
+        dlg.client_box.append(banner)
+
+        btns = dlg.add_footer_buttons([(self._t("about.ok"), dlg.close, True)])
+        dlg.present()
+        btns[0].grab_focus()
+
+    # ------------------------------------------------------------------
+    # Mode / Panel Switching & Dynamic Sizing
+    # ------------------------------------------------------------------
+
+    def set_mode(self, mode: str) -> None:
+        if mode not in ("standard", "scientific", "programmer"):
+            return
+        self.engine.set_mode(mode)
+        self.sci_box.set_visible(mode == "scientific")
+        self.prog_box.set_visible(mode == "programmer")
+        self.bit_panel.set_visible(mode == "programmer")
+        self._sync_inv_labels()
+        self._sync_fe_style()
+        self._sync_key_sensitivities()
+        self._update_window_size()
+        self._refresh_display()
+
+    def set_side_panel(self, panel: str) -> None:
+        if panel not in ("none", "unit", "date"):
+            return
+        self.side_panel_mode = panel
+        self.side_panel.set_visible(panel != "none")
+        self.unit_box.set_visible(panel == "unit")
+        self.date_box.set_visible(panel == "date")
+        self._update_window_size()
+
+    def _update_window_size(self) -> None:
+        has_side = self.side_panel_mode != "none"
+        side_w = 236 if has_side else 0
+        if self.engine.mode == "standard":
+            w = 260 + side_w
+            h = 384 if has_side else 368
+        elif self.engine.mode == "scientific":
+            w = 472 + side_w
+            h = 388 if has_side else 376
+        else:
+            w = 504 + side_w
+            h = 450
+        self.set_default_size(w, h)
+
+    def _toggle_digit_grouping(self) -> None:
+        self.engine.digit_grouping = not self.engine.digit_grouping
+        self._refresh_display()
+
+    # ------------------------------------------------------------------
+    # Calculator Actions & Visual Refresh
+    # ------------------------------------------------------------------
+
+    def _invoke_action(self, callback: Callable[[], Any]) -> None:
+        if self._focus_is_text_entry():
+            self.set_focus(None)
+        callback()
+        self._sync_inv_labels()
+        self._sync_fe_style()
+        self._refresh_display()
+
+    def _run_sci_unary(self, fn: str) -> None:
+        self.engine.apply_unary(fn)
+
+    def _run_sci_const(self, name: str) -> None:
+        self.engine.insert_constant(name)
+
+    def _toggle_inv(self) -> None:
+        self.engine.inv_mode = not self.engine.inv_mode
+        self._sync_inv_labels()
+
+    def _toggle_fe(self) -> None:
+        self.engine.fe_mode = not self.engine.fe_mode
+        self._sync_fe_style()
+
+    def _sync_inv_labels(self) -> None:
+        inv = self.engine.inv_mode
+        if inv:
+            self.btn_inv.add_css_class("calc-toggle-on")
+        else:
+            self.btn_inv.remove_css_class("calc-toggle-on")
+        for _kid, (btn, base_lbl, inv_lbl) in self._sci_inv_buttons.items():
+            btn.set_label(inv_lbl if inv else base_lbl)
+
+    def _sync_fe_style(self) -> None:
+        if self.engine.fe_mode:
+            self.btn_fe.add_css_class("calc-toggle-on")
+        else:
+            self.btn_fe.remove_css_class("calc-toggle-on")
+
+    def _on_angle_toggled(self, btn: Gtk.CheckButton, angle: str) -> None:
+        if btn.get_active():
+            self.engine.angle_mode = angle
+
+    def _on_base_toggled(self, btn: Gtk.CheckButton, base: int) -> None:
+        if btn.get_active():
+            self.engine.set_prog_base(base)
+            self._sync_key_sensitivities()
+            self._refresh_display()
+
+    def _on_word_toggled(self, btn: Gtk.CheckButton, bits: int) -> None:
+        if btn.get_active():
+            self.engine.set_prog_bits(bits)
+            self._refresh_display()
+
+    def _on_bit_toggle(self, bit_idx: int) -> None:
+        if self._focus_is_text_entry():
+            self.set_focus(None)
+        self.engine.toggle_bit(bit_idx)
+        self._refresh_display()
+
+    def _sync_key_sensitivities(self) -> None:
+        is_prog = self.engine.mode == "programmer"
+        base = self.engine.prog_base if is_prog else 10
+
+        for d_ch in "0123456789":
+            b = self._std_buttons.get(d_ch)
+            if b is not None:
+                b.set_sensitive((not is_prog) or (int(d_ch) < base))
+
+        for h_ch, b in self._hex_buttons.items():
+            b.set_sensitive(is_prog and base == 16)
+
+        for non_prog_key in (".", "SQRT", "%", "RECIP"):
+            b = self._std_buttons.get(non_prog_key)
+            if b is not None:
+                b.set_sensitive(not is_prog)
+
+    def _refresh_display(self) -> None:
+        raw = self.engine.get_display_text()
+        if self.engine.error_key is not None:
+            disp = self._t(raw)
+        else:
+            disp = raw
+
+        self.lbl_value.set_text(disp)
+        self.lbl_history.set_text(self.engine.get_history_text())
+        self.lbl_mem.set_text("M" if self.engine.has_memory() else "")
+
+        # Auto-shrink LCD readout font smoothly based on mode width and text length
+        for cls in ("lcd-sz-xl", "lcd-sz-lg", "lcd-sz-md", "lcd-sz-sm", "lcd-sz-xs"):
+            self.lbl_value.remove_css_class(cls)
+        n = len(disp)
+        wide = self.engine.mode != "standard"
+        if self.engine.error_key is not None:
+            sz = "lcd-sz-md" if not wide else "lcd-sz-lg"
+        elif not wide:
+            if n <= 13:
+                sz = "lcd-sz-xl"
+            elif n <= 16:
+                sz = "lcd-sz-lg"
+            elif n <= 20:
+                sz = "lcd-sz-md"
+            elif n <= 25:
+                sz = "lcd-sz-sm"
+            else:
+                sz = "lcd-sz-xs"
+        else:
+            if n <= 25:
+                sz = "lcd-sz-xl"
+            elif n <= 32:
+                sz = "lcd-sz-lg"
+            elif n <= 40:
+                sz = "lcd-sz-md"
+            elif n <= 52:
+                sz = "lcd-sz-sm"
+            else:
+                sz = "lcd-sz-xs"
+        self.lbl_value.add_css_class(sz)
+
+        # Refresh 64-bit interactive bit-panel if in Programmer mode
+        if self.engine.mode == "programmer":
+            u = self.engine.get_unsigned_int()
+            bits = self.engine.prog_bits
+            for i, btn in enumerate(self._bit_buttons):
+                enabled = i < bits
+                btn.set_sensitive(enabled)
+                bit_val = ((u >> i) & 1) if enabled else 0
+                btn.set_label("1" if bit_val else "0")
+                if bit_val and enabled:
+                    btn.add_css_class("bit-one")
+                else:
+                    btn.remove_css_class("bit-one")
+
+    # ------------------------------------------------------------------
+    # Clipboard & Clear History
+    # ------------------------------------------------------------------
+
+    def _do_copy(self) -> None:
+        text = self.engine.get_copy_text()
+        if not text:
+            return
+        try:
+            self.get_clipboard().set(text)
+        except Exception:
+            pass
+
+    def _do_paste(self) -> None:
+        try:
+            self.get_clipboard().read_text_async(None, self._on_paste_ready)
+        except Exception:
+            pass
+
+    def _on_paste_ready(self, clipboard: Gdk.Clipboard, result: Gio.AsyncResult) -> None:
+        try:
+            text = clipboard.read_text_finish(result)
+        except Exception:
+            return
+        if text and self.engine.paste_text(text):
+            self._refresh_display()
+
+    def _do_clear_history(self) -> None:
+        self.engine.clear_history_only()
+        self._refresh_display()
+
+    # ------------------------------------------------------------------
+    # Keyboard Controller & Physical Key Flash
+    # ------------------------------------------------------------------
+
+    def _flash_key(self, key_id: str) -> None:
+        btn = self._key_buttons.get(key_id)
+        if btn is None or not btn.get_sensitive():
+            return
+        btn.add_css_class("key-pressed")
+
+        def unflash() -> bool:
+            btn.remove_css_class("key-pressed")
+            return False
+
+        GLib.timeout_add(95, unflash)
+
+    def _focus_is_text_entry(self) -> bool:
+        w = self.get_focus()
+        while w is not None:
+            if isinstance(w, (Gtk.Text, Gtk.Entry, Gtk.SpinButton)):
+                return True
+            w = w.get_parent()
+        return False
+
+    def _setup_keyboard(self) -> None:
+        ctrl = Gtk.EventControllerKey()
+        ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(ctrl)
+
+    def _on_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        alt = bool(state & Gdk.ModifierType.ALT_MASK)
+        mod_ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+
+        # Global View / Panel Accelerators
+        if alt and not mod_ctrl:
+            if keyval in (Gdk.KEY_1, Gdk.KEY_KP_1):
+                self.set_mode("standard")
+                return True
+            if keyval in (Gdk.KEY_2, Gdk.KEY_KP_2):
+                self.set_mode("scientific")
+                return True
+            if keyval in (Gdk.KEY_3, Gdk.KEY_KP_3):
+                self.set_mode("programmer")
+                return True
+
+        if mod_ctrl and not alt:
+            lk = Gdk.keyval_to_lower(keyval)
+            if lk == Gdk.KEY_u:
+                self.set_side_panel("none" if self.side_panel_mode == "unit" else "unit")
+                return True
+            if lk == Gdk.KEY_e:
+                self.set_side_panel("none" if self.side_panel_mode == "date" else "date")
+                return True
+            if not self._focus_is_text_entry():
+                if lk == Gdk.KEY_c:
+                    self._do_copy()
+                    return True
+                if lk == Gdk.KEY_v:
+                    self._do_paste()
+                    return True
+                if lk == Gdk.KEY_l:
+                    self._flash_key("MC")
+                    self._invoke_action(self.engine.mem_clear)
+                    return True
+                if lk == Gdk.KEY_r:
+                    self._flash_key("MR")
+                    self._invoke_action(self.engine.mem_recall)
+                    return True
+                if lk == Gdk.KEY_m:
+                    self._flash_key("MS")
+                    self._invoke_action(self.engine.mem_store)
+                    return True
+                if lk == Gdk.KEY_p:
+                    self._flash_key("M+")
+                    self._invoke_action(self.engine.mem_add)
+                    return True
+                if lk == Gdk.KEY_q:
+                    self._flash_key("M-")
+                    self._invoke_action(self.engine.mem_sub)
+                    return True
+
+        # Do not hijack typing when user is focused in Unit/Date entries
+        if self._focus_is_text_entry() or alt or mod_ctrl:
+            return False
+
+        # Digits 0-9 (main row + numpad)
+        digit_map = {
+            Gdk.KEY_0: "0", Gdk.KEY_KP_0: "0",
+            Gdk.KEY_1: "1", Gdk.KEY_KP_1: "1",
+            Gdk.KEY_2: "2", Gdk.KEY_KP_2: "2",
+            Gdk.KEY_3: "3", Gdk.KEY_KP_3: "3",
+            Gdk.KEY_4: "4", Gdk.KEY_KP_4: "4",
+            Gdk.KEY_5: "5", Gdk.KEY_KP_5: "5",
+            Gdk.KEY_6: "6", Gdk.KEY_KP_6: "6",
+            Gdk.KEY_7: "7", Gdk.KEY_KP_7: "7",
+            Gdk.KEY_8: "8", Gdk.KEY_KP_8: "8",
+            Gdk.KEY_9: "9", Gdk.KEY_KP_9: "9",
+        }
+        if keyval in digit_map:
+            d = digit_map[keyval]
+            self._flash_key(d)
+            self._invoke_action(lambda ch=d: self.engine.input_digit(ch))
+            return True
+
+        # Hex digits A-F in Programmer Hex mode
+        if self.engine.mode == "programmer" and self.engine.prog_base == 16:
+            ch = chr(Gdk.keyval_to_unicode(keyval)).upper() if Gdk.keyval_to_unicode(keyval) else ""
+            if ch in "ABCDEF":
+                self._flash_key(f"hex:{ch}")
+                self._invoke_action(lambda c=ch: self.engine.input_digit(c))
+                return True
+
+        if keyval in (Gdk.KEY_period, Gdk.KEY_KP_Decimal):
+            self._flash_key(".")
+            self._invoke_action(self.engine.input_decimal_point)
+            return True
+
+        op_map = {
+            Gdk.KEY_plus: "+", Gdk.KEY_KP_Add: "+",
+            Gdk.KEY_minus: "-", Gdk.KEY_KP_Subtract: "-",
+            Gdk.KEY_asterisk: "*", Gdk.KEY_KP_Multiply: "*",
+            Gdk.KEY_slash: "/", Gdk.KEY_KP_Divide: "/",
+        }
+        if keyval in op_map:
+            op = op_map[keyval]
+            self._flash_key(op)
+            self._invoke_action(lambda o=op: self.engine.input_operator(o))
+            return True
+
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_equal, Gdk.KEY_KP_Equal):
+            self._flash_key("=")
+            self._invoke_action(self.engine.evaluate)
+            return True
+
+        if keyval == Gdk.KEY_BackSpace:
+            self._flash_key("BS")
+            self._invoke_action(self.engine.backspace)
+            return True
+
+        if keyval == Gdk.KEY_Delete:
+            self._flash_key("CE")
+            self._invoke_action(self.engine.clear_entry)
+            return True
+
+        if keyval == Gdk.KEY_Escape:
+            self._flash_key("C")
+            self._invoke_action(self.engine.clear_all)
+            return True
+
+        if keyval == Gdk.KEY_percent:
+            self._flash_key("%")
+            self._invoke_action(self.engine.percent)
+            return True
+
+        if keyval == Gdk.KEY_F9:
+            self._flash_key("NEG")
+            self._invoke_action(self.engine.negate)
+            return True
+
+        if keyval == Gdk.KEY_parenleft and self.engine.mode != "standard":
+            self._flash_key("sci:(" if self.engine.mode == "scientific" else "prog:(")
+            self._invoke_action(self.engine.input_open_paren)
+            return True
+
+        if keyval == Gdk.KEY_parenright and self.engine.mode != "standard":
+            self._flash_key("sci:)" if self.engine.mode == "scientific" else "prog:)")
+            self._invoke_action(self.engine.input_close_paren)
+            return True
+
+        if keyval == Gdk.KEY_asciicircum and self.engine.mode == "scientific":
+            self._flash_key("sci:pow")
+            self._invoke_action(lambda: self.engine.input_operator("pow"))
+            return True
+
+        if keyval == Gdk.KEY_exclam and self.engine.mode == "scientific":
+            self._flash_key("sci:fact")
+            self._invoke_action(lambda: self.engine.apply_unary("fact"))
+            return True
+
+        if keyval == Gdk.KEY_at and self.engine.mode != "programmer":
+            self._flash_key("SQRT")
+            self._invoke_action(lambda: self.engine.apply_unary("sqrt"))
+            return True
+
+        if Gdk.keyval_to_lower(keyval) == Gdk.KEY_r and self.engine.mode != "programmer":
+            self._flash_key("RECIP")
+            self._invoke_action(lambda: self.engine.apply_unary("recip"))
+            return True
+
+        return False
+
+    # ------------------------------------------------------------------
+    # Unit Conversion Handlers
+    # ------------------------------------------------------------------
+
+    def _populate_unit_dropdowns(self, cat_idx: int, from_idx: int = 0, to_idx: int = 1) -> None:
+        self._unit_updating = True
+        try:
+            _, units = UNIT_CATEGORIES[cat_idx]
+            labels = [self._t(uk) for uk, _ in units]
+            self.dd_unit_from.set_model(Gtk.StringList.new(labels))
+            self.dd_unit_to.set_model(Gtk.StringList.new(labels))
+            self.dd_unit_from.set_selected(min(from_idx, len(labels) - 1))
+            self.dd_unit_to.set_selected(min(to_idx, len(labels) - 1))
+        finally:
+            self._unit_updating = False
+        self._convert_from_to()
+
+    def _on_unit_cat_changed(self, _dd: Gtk.DropDown, _pspec: Any) -> None:
+        if self._unit_updating:
+            return
+        cat_idx = self.dd_unit_cat.get_selected()
+        if cat_idx >= len(UNIT_CATEGORIES):
+            return
+        # Pick sensible popular default pairs per category
+        defaults = {
+            0: (4, 6),  # Length: m -> in
+            1: (2, 5),  # Weight: kg -> lb
+            2: (0, 1),  # Temp: C -> F
+            3: (2, 6),  # Area: m² -> ft²
+            4: (1, 9),  # Volume: L -> gal
+            5: (1, 2),  # Speed: km/h -> mph
+            6: (3, 2),  # Time: hr -> min
+            7: (4, 3),  # Data: GB -> MB
+        }
+        fi, ti = defaults.get(cat_idx, (0, 1))
+        self._populate_unit_dropdowns(cat_idx, fi, ti)
+
+    def _on_unit_selection_changed(self, _dd: Gtk.DropDown, _pspec: Any) -> None:
+        if self._unit_updating:
+            return
+        self._convert_from_to()
+
+    def _on_unit_from_changed(self, _entry: Gtk.Entry) -> None:
+        if self._unit_updating:
+            return
+        self._convert_from_to()
+
+    def _on_unit_to_changed(self, _entry: Gtk.Entry) -> None:
+        if self._unit_updating:
+            return
+        self._convert_to_from()
+
+    def _parse_side_decimal(self, raw: str) -> Decimal | None:
+        s = raw.strip().replace(",", "")
+        if not s or s in ("-", "+", ".", "-.", "+."):
+            return None
+        try:
+            return Decimal(s)
+        except InvalidOperation:
+            return None
+
+    def _convert_from_to(self) -> None:
+        self._unit_updating = True
+        try:
+            cat_idx = self.dd_unit_cat.get_selected()
+            fi = self.dd_unit_from.get_selected()
+            ti = self.dd_unit_to.get_selected()
+            if cat_idx >= len(UNIT_CATEGORIES):
+                return
+            units = UNIT_CATEGORIES[cat_idx][1]
+            if fi >= len(units) or ti >= len(units):
+                return
+            val = self._parse_side_decimal(self.ent_unit_from.get_text())
+            if val is None:
+                self.ent_unit_to.set_text("")
+                return
+            res = convert_unit_value(cat_idx, fi, ti, val)
+            self.ent_unit_to.set_text(format_decimal_clean(res, max_sig=12))
+        except Exception:
+            self.ent_unit_to.set_text("")
+        finally:
+            self._unit_updating = False
+
+    def _convert_to_from(self) -> None:
+        self._unit_updating = True
+        try:
+            cat_idx = self.dd_unit_cat.get_selected()
+            fi = self.dd_unit_from.get_selected()
+            ti = self.dd_unit_to.get_selected()
+            if cat_idx >= len(UNIT_CATEGORIES):
+                return
+            units = UNIT_CATEGORIES[cat_idx][1]
+            if fi >= len(units) or ti >= len(units):
+                return
+            val = self._parse_side_decimal(self.ent_unit_to.get_text())
+            if val is None:
+                self.ent_unit_from.set_text("")
+                return
+            res = convert_unit_value(cat_idx, ti, fi, val)
+            self.ent_unit_from.set_text(format_decimal_clean(res, max_sig=12))
+        except Exception:
+            self.ent_unit_from.set_text("")
+        finally:
+            self._unit_updating = False
+
+    def _on_unit_swap(self, _btn: Gtk.Button) -> None:
+        fi = self.dd_unit_from.get_selected()
+        ti = self.dd_unit_to.get_selected()
+        self._unit_updating = True
+        try:
+            self.dd_unit_from.set_selected(ti)
+            self.dd_unit_to.set_selected(fi)
+        finally:
+            self._unit_updating = False
+        self._convert_from_to()
+
+    def _on_unit_pull_from_lcd(self, _btn: Gtk.Button) -> None:
+        if self.engine.error_key is not None:
+            return
+        val = Decimal(self.engine.current_int) if self.engine.mode == "programmer" else self.engine.current_dec
+        self.ent_unit_from.set_text(format_decimal_clean(val, max_sig=14))
+
+    def _on_unit_push_to_lcd(self, _btn: Gtk.Button) -> None:
+        txt = self.ent_unit_to.get_text().strip()
+        if txt and self.engine.paste_text(txt):
+            self._refresh_display()
+
+    # ------------------------------------------------------------------
+    # Date Calculation Handlers
+    # ------------------------------------------------------------------
+
+    def _on_date_mode_changed(self, _dd: Gtk.DropDown, _pspec: Any) -> None:
+        if self._date_updating:
+            return
+        idx = self.dd_date_mode.get_selected()
+        self.date_diff_box.set_visible(idx == 0)
+        self.date_add_box.set_visible(idx == 1)
+
+    def _set_date_from(self, d: datetime.date) -> None:
+        self._date_from = d
+        self.btn_date_from._date_label.set_text(d.isoformat())  # type: ignore[attr-defined]
+        self._update_date_diff()
+
+    def _set_date_to(self, d: datetime.date) -> None:
+        self._date_to = d
+        self.btn_date_to._date_label.set_text(d.isoformat())  # type: ignore[attr-defined]
+        self._update_date_diff()
+
+    def _set_date_add_base(self, d: datetime.date) -> None:
+        self._date_add_base = d
+        self.btn_date_add_base._date_label.set_text(d.isoformat())  # type: ignore[attr-defined]
+        self._update_date_addsub()
+
+    def _update_date_diff(self) -> None:
+        y, m, w, d, total = compute_date_diff(self._date_from, self._date_to)
+        if total == 0:
+            self.lbl_date_diff_main.set_text(self._t("date.same"))
+            self.lbl_date_diff_sub.set_text("")
+            return
+        is_cjk = self.i18n.lang in ("zh-CN", "zh-TW", "ja", "ko")
+        sep = " " if is_cjk else ", "
+        parts: list[str] = []
+        if y:
+            u = self._t("date.u_year" if y == 1 else "date.u_years")
+            parts.append(f"{y}{u}" if is_cjk else f"{y} {u}")
+        if m:
+            u = self._t("date.u_month" if m == 1 else "date.u_months")
+            parts.append(f"{m}{u}" if is_cjk else f"{m} {u}")
+        if w:
+            u = self._t("date.u_week" if w == 1 else "date.u_weeks")
+            parts.append(f"{w}{u}" if is_cjk else f"{w} {u}")
+        if d:
+            u = self._t("date.u_day" if d == 1 else "date.u_days")
+            parts.append(f"{d}{u}" if is_cjk else f"{d} {u}")
+        self.lbl_date_diff_main.set_text(sep.join(parts))
+        total_txt = self._t("date.total_day_one") if total == 1 else self._t("date.total_days", n=f"{total:,}")
+        self.lbl_date_diff_sub.set_text(total_txt)
+
+    def _update_date_addsub(self) -> None:
+        res = add_or_subtract_date(
+            self._date_add_base,
+            self.spin_years.get_value_as_int(),
+            self.spin_months.get_value_as_int(),
+            self.spin_days.get_value_as_int(),
+            add=self.rad_date_add.get_active(),
+        )
+        wdays = self._t("date.weekdays").split(",")
+        wd = wdays[res.weekday()] if len(wdays) == 7 else ""
+        self.lbl_date_add_res.set_text(f"{res.isoformat()} ({wd})" if wd else res.isoformat())
+
+    # ------------------------------------------------------------------
+    # Live 5-Language Reload (Aero7 Glass GSettings Bridge)
+    # ------------------------------------------------------------------
+
+    def _on_lang_changed(self, *_args: Any) -> None:
+        self.i18n.refresh()
+        self._apply_language()
+
+    def _apply_language(self) -> None:
+        self.set_aero_title(self._t("app.title"))
+        self.btn_view.set_label(self._t("menu.view"))
+        self.btn_edit.set_label(self._t("menu.edit"))
+        self.btn_help.set_label(self._t("menu.help"))
+
+        self.rad_deg.set_label(self._t("sci.deg"))
+        self.rad_rad.set_label(self._t("sci.rad"))
+
+        for base_val, key in ((16, "prog.hex"), (10, "prog.dec"), (8, "prog.oct"), (2, "prog.bin")):
+            self._base_radios[base_val].set_label(self._t(key))
+        for bit_val, key in ((64, "prog.qword"), (32, "prog.dword"), (16, "prog.word"), (8, "prog.byte")):
+            self._word_radios[bit_val].set_label(self._t(key))
+
+        # Unit panel labels & dropdowns (preserving selection)
+        self.lbl_unit_header.set_text(self._t("unit.header"))
+        self.lbl_unit_from.set_text(self._t("unit.from"))
+        self.lbl_unit_to.set_text(self._t("unit.to"))
+        self.btn_unit_swap.set_tooltip_text(self._t("unit.swap_tip"))
+        self.btn_unit_pull.set_tooltip_text(self._t("unit.pull_tip"))
+        self.btn_unit_push.set_tooltip_text(self._t("unit.push_tip"))
+
+        cur_cat = self.dd_unit_cat.get_selected()
+        cur_fi = self.dd_unit_from.get_selected()
+        cur_ti = self.dd_unit_to.get_selected()
+        self._unit_updating = True
+        try:
+            self.dd_unit_cat.set_model(Gtk.StringList.new([self._t(k) for k, _ in UNIT_CATEGORIES]))
+            self.dd_unit_cat.set_selected(min(cur_cat, len(UNIT_CATEGORIES) - 1))
+        finally:
+            self._unit_updating = False
+        self._populate_unit_dropdowns(min(cur_cat, len(UNIT_CATEGORIES) - 1), cur_fi, cur_ti)
+
+        # Date panel labels & dropdowns (preserving selection)
+        self.lbl_date_header.set_text(self._t("date.header"))
+        self.lbl_date_from.set_text(self._t("date.from"))
+        self.lbl_date_to.set_text(self._t("date.to"))
+        self.lbl_date_diff_title.set_text(self._t("date.diff"))
+        self.lbl_date_add_from.set_text(self._t("date.from"))
+        self.rad_date_add.set_label(self._t("date.add"))
+        self.rad_date_sub.set_label(self._t("date.subtract"))
+        self.lbl_spin_y.set_text(self._t("date.years"))
+        self.lbl_spin_m.set_text(self._t("date.months"))
+        self.lbl_spin_d.set_text(self._t("date.days"))
+        self.lbl_date_res_title.set_text(self._t("date.result_date"))
+
+        cur_dmode = self.dd_date_mode.get_selected()
+        self._date_updating = True
+        try:
+            self.dd_date_mode.set_model(
+                Gtk.StringList.new([self._t("date.mode_diff"), self._t("date.mode_addsub")])
+            )
+            self.dd_date_mode.set_selected(min(cur_dmode, 1))
+        finally:
+            self._date_updating = False
+
+        self._update_date_diff()
+        self._update_date_addsub()
+        self._refresh_display()
+
+
+# ---------------------------------------------------------------------------
+# GTK4 Application Entry Point (CLI --mode & --panel support)
+# ---------------------------------------------------------------------------
+
+def _parse_cli_args(argv: list[str]) -> tuple[str | None, str | None]:
+    mode: str | None = None
+    panel: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i].strip()
+        if arg.startswith("--mode="):
+            val = arg.split("=", 1)[1].strip().lower()
+            if val in ("standard", "scientific", "programmer"):
+                mode = val
+        elif arg == "--mode" and i + 1 < len(argv):
+            val = argv[i + 1].strip().lower()
+            if val in ("standard", "scientific", "programmer"):
+                mode = val
+            i += 1
+        elif arg.startswith("--panel="):
+            val = arg.split("=", 1)[1].strip().lower()
+            if val in ("none", "unit", "date"):
+                panel = val
+        elif arg == "--panel" and i + 1 < len(argv):
+            val = argv[i + 1].strip().lower()
+            if val in ("none", "unit", "date"):
+                panel = val
+            i += 1
+        i += 1
+    return mode, panel
+
+
+class Aero7CalculatorApp(Gtk.Application):
+    def __init__(self) -> None:
+        super().__init__(
+            application_id=APP_ID,
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
+        self._win: Aero7CalculatorWindow | None = None
+
+    def do_activate(self) -> None:
+        if self._win is None:
+            self._win = Aero7CalculatorWindow(self)
+            self._win.connect("destroy", self._on_win_destroy)
+        self._win.present()
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        argv = command_line.get_arguments()[1:]
+        mode, panel = _parse_cli_args(argv)
+        if self._win is None:
+            self._win = Aero7CalculatorWindow(
+                self,
+                initial_mode=mode or "standard",
+                initial_panel=panel or "none",
+            )
+            self._win.connect("destroy", self._on_win_destroy)
+        else:
+            if mode is not None:
+                self._win.set_mode(mode)
+            if panel is not None:
+                self._win.set_side_panel(panel)
+        self._win.present()
+        return 0
+
+    def _on_win_destroy(self, *_args: Any) -> None:
+        self._win = None
+
+
+def main() -> int:
+    app = Aero7CalculatorApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

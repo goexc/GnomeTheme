@@ -1,0 +1,1354 @@
+/* Aero7 Glass - Authentic Windows 7 Aero Explorer Theme for GTK4 + Libadwaita 1.6 */
+/* Deployed to ~/.config/gtk-4.0/gtk.css and ~/.themes/Aero7-Glass/gtk-4.0/gtk.css */
+
+:root {
+  --accent-bg-color: #2185d8;
+  --accent-fg-color: #ffffff;
+  --accent-color: #125ca6;
+  --window-bg-color: #f4f7fb;
+  --window-fg-color: #141b24;
+  --view-bg-color: #ffffff;
+  --view-fg-color: #141b24;
+  --headerbar-bg-color: transparent;
+  --headerbar-fg-color: #0b1826;
+  --headerbar-border-color: rgba(82, 118, 156, 0.55);
+  --headerbar-backdrop-color: transparent;
+  --sidebar-bg-color: #ffffff;
+  --sidebar-fg-color: #141b24;
+  --sidebar-backdrop-color: #f7f9fc;
+  --sidebar-border-color: #dce6f2;
+  --card-bg-color: #ffffff;
+  --card-fg-color: #141b24;
+  --popover-bg-color: #f7f9fc;
+  --popover-fg-color: #141b24;
+  --dialog-bg-color: #f4f7fb;
+  --dialog-fg-color: #141b24;
+}
+
+/* =========================================================================
+   0. PROTECT DESKTOP-ICONS FULLSCREEN GTK4 WINDOW (KEEP WALLPAPER 100% VISIBLE!)
+   ========================================================================= */
+window.desktop-window,
+window.desktop-window.csd,
+window.desktop-window.background,
+window.desktop-window.background.csd {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+window.desktop-window .grid-item label {
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.94), 0 0 6px rgba(0, 0, 0, 0.78);
+}
+
+window.desktop-window .grid-item:hover {
+  border-radius: 3px;
+  border: 1px solid rgba(185, 224, 255, 0.72);
+  background-image: linear-gradient(to bottom, rgba(220, 242, 255, 0.32), rgba(145, 206, 255, 0.20));
+}
+
+window.desktop-window .grid-item:selected {
+  border-radius: 3px;
+  border: 1px solid rgba(175, 222, 255, 0.90);
+  background-image: linear-gradient(to bottom, rgba(206, 236, 255, 0.48), rgba(118, 192, 252, 0.36));
+}
+
+/* =========================================================================
+   1. WINDOW FRAME: 5px CRYSTAL GLASS OUTER BEZEL + 47px TRANSLUCENT TOP CUTOUT
+   ========================================================================= */
+window.csd:not(.desktop-window),
+window.background.csd:not(.desktop-window) {
+  border-radius: 7px 7px 6px 6px;
+  border: 1px solid rgba(16, 42, 72, 0.84);
+  padding: 0 5px 5px 5px;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.82),
+    0 14px 36px rgba(4, 18, 36, 0.42),
+    0 2px 6px rgba(0, 0, 0, 0.25);
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(216, 238, 255, 0.16) 0px,
+    rgba(182, 220, 252, 0.12) 47px,
+    rgba(166, 210, 246, 0.22) 47px,
+    rgba(186, 222, 250, 0.26) 100%
+  );
+  color: #141b24;
+}
+
+window.csd:not(.desktop-window):backdrop,
+window.background.csd:not(.desktop-window):backdrop {
+  border-color: rgba(96, 120, 146, 0.72);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(232, 242, 252, 0.22) 0px,
+    rgba(224, 236, 248, 0.20) 47px,
+    rgba(218, 230, 242, 0.30) 47px,
+    rgba(226, 236, 246, 0.34) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.68),
+    0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+window.csd.maximized:not(.desktop-window),
+window.csd.tiled:not(.desktop-window),
+window.csd.fullscreen:not(.desktop-window) {
+  border-radius: 0;
+  padding: 0;
+  border: none;
+}
+
+/* Crisp etched inner frame & SOLID OPAQUE client interior:
+   - Standard GtkWindow / GtkDialog / GtkFileChooserDialog place their content child BELOW
+     the direct headerbar.titlebar child, so the content child must be 100% solid opaque
+     (never punch a 47px transparent cutout into dialog bodies!).
+   - Libadwaita AdwWindow / AdwApplicationWindow place their headerbar INSIDE a full-height
+     root container (dialog-host / toolbarview / overlay-split-view / etc.), so only those
+     full-height containers keep the top 47px translucent glass cutout. */
+window.csd:not(.desktop-window) > *:not(headerbar):not(.titlebar):not(nothing) {
+  border-radius: 0 0 2px 2px;
+  background-color: #f2f6fb;
+  background-image: none;
+}
+
+window.csd:not(.desktop-window) > dialog-host,
+window.csd:not(.desktop-window) > toolbarview,
+window.csd:not(.desktop-window) > toastoverlay,
+window.csd:not(.desktop-window) > overlay-split-view,
+window.csd:not(.desktop-window) > navigation-split-view,
+window.csd:not(.desktop-window) > navigation-view,
+window.csd:not(.desktop-window) > breakpointbin,
+window.csd:not(.desktop-window) > leaflet,
+window.csd:not(.desktop-window) > flap {
+  border-radius: 4px 4px 2px 2px;
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 47px,
+    #f2f6fb 47px,
+    #f2f6fb 100%
+  );
+}
+
+/* Nested content stacks/pages already sit BELOW the 47px headerbar: give them solid opaque Win7 dialog surface (no second 47px cutout!) */
+window.csd:not(.desktop-window) toolbarview > stack,
+window.csd:not(.desktop-window) preferencespage,
+window.csd:not(.desktop-window) preferencespage > scrolledwindow {
+  background-color: #f2f6fb;
+  background-image: none;
+}
+
+/* Pure crisp opaque white body for Nautilus Explorer below 47px glass headerbar */
+window.nautilus-window > *,
+window.csd.nautilus-window > dialog-host,
+window.nautilus-window toastoverlay,
+window.nautilus-window overlay-split-view,
+window.nautilus-window overlay-split-view > widget,
+window.nautilus-window overlay-split-view > toolbarview,
+window.nautilus-window toolbarview {
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 47px,
+    #ffffff 47px,
+    #ffffff 100%
+  );
+}
+
+window.nautilus-window tabview {
+  background-color: #ffffff;
+  background-image: none;
+}
+
+window.csd:not(.desktop-window) .sidebar-pane,
+window.csd:not(.desktop-window) .content-pane {
+  border-bottom: 1px solid rgba(56, 94, 134, 0.45);
+}
+
+/* Keep libadwaita top-bar & split-view sidebar top 47px crystal transparent edge-to-edge */
+toolbarview > .top-bar,
+.top-bar {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+overlay-split-view > .sidebar-pane,
+navigation-split-view > .sidebar-pane,
+.sidebar-pane {
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 47px,
+    #ffffff 47px,
+    #ffffff 100%
+  );
+  border-right: none;
+  box-shadow: none;
+}
+
+overlay-split-view > .content-pane,
+navigation-split-view > .content-pane,
+.content-pane {
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 47px,
+    #ffffff 47px,
+    #ffffff 100%
+  );
+}
+
+/* =========================================================================
+   2. CRYSTAL AERO GLASS HEADERBAR (EXACT 47px = 46px INNER + 1px BORDER,
+      8px TOP / 8px BOTTOM PERFECT SYMMETRY & 0px LEFT/RIGHT STEP DIFF)
+   ========================================================================= */
+headerbar,
+.titlebar:not(headerbar) {
+  min-height: 46px;
+  margin: 0 -5px;
+  padding: 0;
+  border-radius: 6px 6px 0 0;
+  border-bottom: 1px solid rgba(76, 114, 154, 0.52);
+  color: #091624;
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(232, 245, 255, 0.20) 47%,
+    rgba(130, 184, 232, 0.14) 50%,
+    rgba(196, 228, 252, 0.24) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+}
+
+/* Neutralize libadwaita's asymmetric windowhandle (3px top) & box (6px/7px) padding */
+headerbar > windowhandle,
+headerbar.titlebar > windowhandle {
+  padding: 0;
+  margin: 0;
+  min-height: 46px;
+}
+
+headerbar > windowhandle > box,
+headerbar.titlebar > windowhandle > box {
+  padding: 0 8px;
+  margin: 0;
+  min-height: 46px;
+}
+
+headerbar > windowhandle > box > box.start,
+headerbar > windowhandle > box > box.end,
+headerbar.titlebar box.start + box {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+window.csd.maximized headerbar,
+window.csd.tiled headerbar,
+window.csd.fullscreen headerbar,
+overlay-split-view headerbar,
+.sidebar-pane headerbar,
+.content-pane headerbar {
+  margin: 0;
+  padding: 0;
+}
+
+.sidebar-pane headerbar,
+overlay-split-view > toolbarview:first-child headerbar {
+  margin: 0 0 0 -5px;
+  border-radius: 6px 0 0 0;
+}
+
+.sidebar-pane headerbar > windowhandle > box,
+overlay-split-view > toolbarview:first-child headerbar > windowhandle > box {
+  padding: 0 6px 0 11px;
+}
+
+.content-pane headerbar,
+overlay-split-view > toolbarview:last-child headerbar {
+  margin: 0 -5px 0 0;
+  border-radius: 0 6px 0 0;
+}
+
+.content-pane headerbar > windowhandle > box,
+overlay-split-view > toolbarview:last-child headerbar > windowhandle > box {
+  padding: 0 6px 0 6px;
+}
+
+window.csd.maximized .sidebar-pane headerbar,
+window.csd.maximized .content-pane headerbar,
+window.csd.maximized overlay-split-view headerbar,
+window.csd.tiled .sidebar-pane headerbar,
+window.csd.tiled .content-pane headerbar,
+window.csd.tiled overlay-split-view headerbar,
+window.csd.fullscreen .sidebar-pane headerbar,
+window.csd.fullscreen .content-pane headerbar,
+window.csd.fullscreen overlay-split-view headerbar {
+  margin: 0;
+  border-radius: 0;
+}
+
+headerbar:backdrop,
+.titlebar:not(headerbar):backdrop {
+  color: #4a5a6c;
+  border-bottom-color: rgba(154, 174, 194, 0.48);
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(246, 250, 255, 0.36) 0%,
+    rgba(222, 234, 246, 0.30) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+/* Classic Windows 7 luminous white glow behind window title text over glass */
+headerbar .title,
+headerbar windowtitle .title {
+  font-weight: 500;
+  font-size: 9.8pt;
+  color: #071320;
+  text-shadow:
+    0 0 12px rgba(255, 255, 255, 1.0),
+    0 0 6px rgba(255, 255, 255, 0.98),
+    0 0 2px rgba(255, 255, 255, 0.96);
+}
+
+headerbar:backdrop .title,
+headerbar:backdrop windowtitle .title {
+  color: #4f5f70;
+  text-shadow: 0 0 6px rgba(255, 255, 255, 0.85);
+}
+
+/* =========================================================================
+   3. FLUSH-FUSED ZERO-GAP WIN7 CRYSTAL CAPTION CAPSULE (MIN / MAX / CLOSE)
+      Exact vertical budget: 20px content + 1px bottom border + 25px bottom
+      margin = 46px (flush at top y=0, ZERO inflation of the 46px inner bar!)
+   ========================================================================= */
+windowcontrols {
+  padding: 0;
+  margin: 0 0 25px 6px;
+  border-spacing: 0;
+}
+
+windowcontrols > button {
+  min-width: 28px;
+  min-height: 20px;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  border: 1px solid rgba(20, 48, 78, 0.72);
+  border-top: none;
+  color: #ffffff;
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(186, 216, 242, 0.36) 46%,
+    rgba(52, 102, 154, 0.46) 50%,
+    rgba(108, 166, 218, 0.52) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+  transition: all 140ms ease-out;
+}
+
+/* Strip libadwaita default circular grey disc and sharpen white glyphs with dark outline shadow */
+windowcontrols > button > image {
+  background: none;
+  background-color: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 12px;
+  min-height: 12px;
+  color: #ffffff;
+  -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
+}
+
+windowcontrols > button.minimize {
+  border-radius: 0 0 0 4px;
+  border-right-width: 0;
+}
+
+windowcontrols > button.maximize {
+  border-radius: 0;
+  border-right-width: 0;
+}
+
+windowcontrols > button.close {
+  min-width: 46px;
+  border-radius: 0 0 4px 0;
+  border-color: rgba(108, 26, 20, 0.76);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(244, 166, 158, 0.88) 0%,
+    rgba(220, 108, 98, 0.82) 47%,
+    rgba(184, 44, 34, 0.88) 50%,
+    rgba(212, 76, 66, 0.88) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(255, 196, 188, 0.42);
+}
+
+windowcontrols > button.close:first-child {
+  border-radius: 0 0 4px 4px;
+}
+
+windowcontrols > button:hover {
+  border-color: #1c5b96;
+  background-image: linear-gradient(
+    to bottom,
+    #dff6ff 0%,
+    #7ad4ff 47%,
+    #1888dc 50%,
+    #48c6ff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 0 10px rgba(78, 204, 255, 0.90);
+}
+
+windowcontrols > button:active {
+  background-image: linear-gradient(
+    to bottom,
+    #6eb0da 0%,
+    #226ba4 52%,
+    #3a98d4 100%
+  );
+}
+
+windowcontrols > button.close:hover {
+  border-color: #7c120a;
+  background-image: linear-gradient(
+    to bottom,
+    #ffb4aa 0%,
+    #f25446 47%,
+    #dc1e12 50%,
+    #f46a5a 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 0 12px rgba(255, 78, 60, 0.94);
+}
+
+windowcontrols > button.close:active {
+  background-image: linear-gradient(
+    to bottom,
+    #ba483e 0%,
+    #88140c 52%,
+    #b6281c 100%
+  );
+}
+
+windowcontrols > button:backdrop {
+  opacity: 0.72;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(202, 218, 232, 0.34) 100%
+  );
+}
+
+/* =========================================================================
+   4. CLEAN BORDERLESS TRANSLUCENT GLASS TOOLBAR BUTTONS (NO XP GRAY BOXES!)
+   ========================================================================= */
+headerbar button:not(.close):not(.minimize):not(.maximize),
+headerbar menubutton > button,
+headerbar togglebutton,
+.toolbar button,
+.toolbar menubutton > button {
+  background-color: transparent;
+  background-image: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  box-shadow: none;
+  color: #102032;
+  min-height: 28px;
+  padding: 0 6px;
+  margin: 0;
+  transition: all 120ms ease;
+}
+
+headerbar button:not(.close):not(.minimize):not(.maximize):hover,
+headerbar menubutton > button:hover,
+headerbar togglebutton:hover,
+.toolbar button:hover {
+  border-color: rgba(56, 108, 158, 0.62);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(222, 240, 255, 0.60) 48%,
+    rgba(182, 222, 252, 0.56) 50%,
+    rgba(216, 238, 255, 0.68) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 0 6px rgba(108, 196, 255, 0.45);
+}
+
+headerbar button:not(.close):not(.minimize):not(.maximize):checked,
+headerbar button:not(.close):not(.minimize):not(.maximize):active,
+headerbar togglebutton:checked {
+  border-color: rgba(36, 90, 144, 0.72);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(204, 232, 255, 0.76) 0%,
+    rgba(148, 204, 248, 0.68) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(10, 42, 76, 0.24);
+}
+
+/* =========================================================================
+   5. NAUTILUS 47 AUTHENTIC WINDOWS 7 FILE EXPLORER STYLING
+   ========================================================================= */
+
+/* Iconic Windows 7 Circular Glossy Aqua Back & Forward Navigation Orbs (ONLY NautilusHistoryControls inside headerbar box.start stack!) */
+window.nautilus-window headerbar box.start stack button:not(.close),
+window.nautilus-window headerbar stack > bin > box > button:not(.close),
+window.nautilus-window headerbar stack > widget > box > button:not(.close) {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  margin: 0 2px;
+  border-radius: 999px;
+  border: 1px solid #144c88;
+  color: #ffffff;
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    #a8ecff 0%,
+    #329ef2 46%,
+    #0e5eb8 50%,
+    #40beff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 1px 3px rgba(6, 28, 56, 0.40);
+}
+
+window.nautilus-window headerbar box.start stack button:not(.close) > image,
+window.nautilus-window headerbar stack > bin > box > button:not(.close) > image,
+window.nautilus-window headerbar stack > widget > box > button:not(.close) > image {
+  color: #ffffff;
+  -gtk-icon-shadow: 0 1px 2px rgba(0, 26, 62, 0.80);
+}
+
+window.nautilus-window headerbar box.start stack button:not(.close):hover,
+window.nautilus-window headerbar stack > bin > box > button:not(.close):hover,
+window.nautilus-window headerbar stack > widget > box > button:not(.close):hover {
+  border-color: #1464b8;
+  background-image: linear-gradient(
+    to bottom,
+    #d2f8ff 0%,
+    #58c2ff 46%,
+    #187ce0 50%,
+    #6ed8ff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 10px rgba(82, 212, 255, 0.94);
+}
+
+window.nautilus-window headerbar box.start stack button:not(.close):disabled,
+window.nautilus-window headerbar stack > bin > box > button:not(.close):disabled,
+window.nautilus-window headerbar stack > widget > box > button:not(.close):disabled {
+  border-radius: 999px;
+  border: 1px solid rgba(36, 86, 142, 0.78);
+  color: rgba(242, 250, 255, 0.92);
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(214, 240, 255, 0.88) 0%,
+    rgba(116, 182, 238, 0.78) 47%,
+    rgba(66, 138, 206, 0.74) 50%,
+    rgba(136, 202, 248, 0.84) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+window.nautilus-window headerbar box.start stack button:not(.close):disabled > image,
+window.nautilus-window headerbar stack > bin > box > button:not(.close):disabled > image,
+window.nautilus-window headerbar stack > widget > box > button:not(.close):disabled > image {
+  color: rgba(248, 253, 255, 0.92);
+  -gtk-icon-shadow: 0 1px 2px rgba(10, 42, 78, 0.65);
+}
+
+/* Keep sidebar headerbar icons (Search, Menu) clean borderless glass */
+window.nautilus-window .sidebar-pane headerbar button {
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-image: none;
+  background-color: transparent;
+  box-shadow: none;
+  color: #102032;
+}
+
+window.nautilus-window .sidebar-pane headerbar button > image {
+  color: #102032;
+  -gtk-icon-shadow: 0 0 4px rgba(255, 255, 255, 0.92);
+}
+
+window.nautilus-window .sidebar-pane headerbar button:hover {
+  border-color: rgba(56, 108, 158, 0.62);
+  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.78), rgba(182, 222, 252, 0.56));
+}
+
+/* Iconic Windows 7 Recessed Crystal-White Translucent Address Bar (#NautilusPathBar) */
+#NautilusPathBar {
+  min-height: 28px;
+  padding: 0 4px;
+  margin: 0;
+  border-radius: 2px;
+  border: 1px solid rgba(54, 94, 136, 0.56);
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(245, 250, 255, 0.80) 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(12, 38, 68, 0.12),
+    0 1px 0 rgba(255, 255, 255, 0.76);
+}
+
+#NautilusPathBar:backdrop {
+  border-color: rgba(122, 144, 168, 0.52);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(244, 248, 252, 0.70) 100%
+  );
+}
+
+/* Flat borderless breadcrumb segments turning sky-blue glass ONLY on hover */
+#NautilusPathButton,
+#NautilusPathBar button,
+#NautilusPathBar menubutton > button {
+  min-height: 24px;
+  padding: 0 7px;
+  margin: 1px 0;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #162230;
+  font-weight: 400;
+}
+
+#NautilusPathButton.current-dir {
+  font-weight: 500;
+  color: #0b1929;
+}
+
+#NautilusPathButton:hover,
+#NautilusPathBar button:hover,
+#NautilusPathBar menubutton > button:hover {
+  border-color: #7da2ce;
+  background-image: linear-gradient(
+    to bottom,
+    #f1f9ff 0%,
+    #cce6fc 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+/* Search Bar (#NautilusQueryEditor) & Location Entry: strictly 30px outer height, dead-center in 45px headerbar */
+#NautilusQueryEditor {
+  min-height: 28px;
+  padding: 0 4px;
+  margin: 0;
+  border-radius: 2px;
+  border: 1px solid rgba(54, 94, 136, 0.56);
+  background-color: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    inset 0 1px 2px rgba(12, 38, 68, 0.10),
+    0 1px 0 rgba(255, 255, 255, 0.76);
+}
+
+#NautilusQueryEditor:focus-within {
+  border-color: #2c78be;
+  background-color: #ffffff;
+  box-shadow:
+    inset 0 1px 2px rgba(12, 38, 68, 0.08),
+    0 0 4px rgba(84, 184, 255, 0.55);
+}
+
+#NautilusQueryEditor > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+#NautilusQueryEditor > text {
+  min-height: 24px;
+  padding: 0 4px;
+  margin: 0;
+}
+
+#NautilusQueryEditor > button,
+#NautilusQueryEditor > menubutton > button,
+#NautilusQueryEditorTag > button {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 3px;
+  margin: 1px 0;
+  border: 1px solid transparent;
+}
+
+#NautilusQueryEditorTag {
+  margin: 2px 2px;
+  padding: 0 4px;
+}
+
+window.nautilus-window headerbar entry {
+  min-height: 28px;
+  padding: 0 6px;
+  margin: 0;
+}
+
+/* Win7 Explorer Command Bar style for Nautilus Banners (e.g. Empty Recycle Bin) */
+window.nautilus-window banner > revealer > widget {
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    #f8fbff 0%,
+    #e6f0fc 49%,
+    #dae8f8 50%,
+    #ecf4fd 100%
+  );
+  border-bottom: 1px solid #c2d6eb;
+  color: #162638;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+/* Explorer Navigation Sidebar (Pure airy white + crisp vertical pane divider below glass header) */
+placessidebar,
+.navigation-sidebar {
+  background-color: #ffffff;
+  color: #162230;
+  padding: 4px;
+  border-right: 1px solid #dce6f2;
+}
+
+placessidebar listview > row,
+.navigation-sidebar row {
+  min-height: 28px;
+  padding: 2px 8px;
+  margin: 1px 4px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+}
+
+placessidebar listview > row:hover,
+.navigation-sidebar row:hover {
+  border-color: #b4d4f4;
+  background-image: linear-gradient(to bottom, #f5faff 0%, #e1f0fe 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+placessidebar listview > row:selected,
+.navigation-sidebar row:selected {
+  border-color: #7da2ce;
+  color: #0e1c2b;
+  background-image: linear-gradient(to bottom, #ebf6ff 0%, #cbe4fb 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+/* Explorer Main Content Area (Pure crisp white + glassy sky-blue item selection) */
+.nautilus-grid-view,
+.nautilus-grid-view gridview,
+.nautilus-list-view,
+.nautilus-list-view columnview,
+.nautilus-list-view columnview > listview,
+.view {
+  background-color: #ffffff;
+  color: #162230;
+}
+
+.nautilus-grid-view gridview > child,
+.nautilus-list-view columnview > listview > row,
+listview > row,
+gridview > child {
+  border-radius: 3px;
+  border: 1px solid transparent;
+  transition: background 90ms ease, border-color 90ms ease;
+}
+
+.nautilus-grid-view gridview > child:hover,
+.nautilus-list-view columnview > listview > row:hover,
+listview > row:hover,
+gridview > child:hover {
+  border-color: #b8d8f6;
+  background-image: linear-gradient(to bottom, #f6fbff 0%, #e3f1fe 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+.nautilus-grid-view gridview > child:selected,
+.nautilus-list-view columnview > listview > row:selected,
+listview > row:selected,
+gridview > child:selected,
+flowboxchild:selected {
+  border-color: #7da2ce;
+  color: #0d1c2c;
+  background-image: linear-gradient(to bottom, #eaf5ff 0%, #c8e3fb 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+/* Explorer Column Headers (Classic pale icy-blue Aero table header) */
+columnview > header > button {
+  background-image: linear-gradient(to bottom, #ffffff 0%, #f1f6fc 100%);
+  border: none;
+  border-right: 1px solid #d6e2ef;
+  border-bottom: 1px solid #c6d6e8;
+  border-radius: 0;
+  color: #36506e;
+  font-weight: 500;
+  padding: 4px 10px;
+}
+
+columnview > header > button:hover {
+  background-image: linear-gradient(to bottom, #f4faff 0%, #dceeff 100%);
+}
+
+/* Explorer Floating Status Bar (Win7 pale icy-blue footer) */
+.floating-bar {
+  background-image: linear-gradient(to bottom, #f4f9ff 0%, #dfecfa 100%);
+  border: 1px solid #b6cde4;
+  border-bottom: none;
+  border-right: none;
+  border-radius: 4px 0 0 0;
+  color: #203854;
+  padding: 3px 10px;
+}
+
+/* Rubberband Selection Box */
+rubberband,
+.rubberband {
+  border: 1px solid #3399ff;
+  background-color: rgba(51, 153, 255, 0.24);
+}
+
+/* =========================================================================
+   6. REFINED WIN7 PUSHBUTTONS (SCOPED TO REAL DIALOG / FORM BUTTONS ONLY)
+   ========================================================================= */
+dialog button:not(.flat):not(.circular),
+.dialog-action-area button,
+button.text-button:not(.flat):not(.titlebutton) {
+  border-radius: 3px;
+  border: 1px solid #8ca0b5;
+  color: #141b24;
+  background-image: linear-gradient(
+    to bottom,
+    #fafcfe 0%,
+    #eef3f8 48%,
+    #e0e8f2 50%,
+    #d6e0ec 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  transition: all 120ms ease;
+}
+
+dialog button:not(.flat):not(.circular):hover,
+.dialog-action-area button:hover,
+button.text-button:not(.flat):not(.titlebutton):hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #edf7fe 0%,
+    #dcf1fd 48%,
+    #c0e6fd 50%,
+    #aadbf7 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 5px rgba(84, 184, 255, 0.45);
+}
+
+button.suggested-action {
+  color: #ffffff;
+  border: 1px solid #1b5e9e;
+  background-image: linear-gradient(
+    to bottom,
+    #66bef8 0%,
+    #268ee2 48%,
+    #1672c8 50%,
+    #2488dc 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+}
+
+button.suggested-action:hover {
+  background-image: linear-gradient(
+    to bottom,
+    #82ceff 0%,
+    #369ef2 48%,
+    #1e82dc 50%,
+    #369cf0 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 0 8px rgba(78, 192, 255, 0.65);
+}
+
+button.destructive-action {
+  border-radius: 3px;
+  color: #ffffff;
+  border: 1px solid #8f1d16;
+  background-color: #c8281e;
+  background-image: linear-gradient(
+    to bottom,
+    #f6948c 0%,
+    #df4337 48%,
+    #bf2016 50%,
+    #dc382c 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+}
+
+button.destructive-action:hover {
+  border-color: #74120c;
+  background-image: linear-gradient(
+    to bottom,
+    #ffb0a8 0%,
+    #f2564a 48%,
+    #d82418 50%,
+    #f05246 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    0 0 8px rgba(255, 92, 76, 0.62);
+}
+
+button.destructive-action:active {
+  background-image: linear-gradient(
+    to bottom,
+    #c4443a 0%,
+    #92160e 52%,
+    #b8261c 100%
+  );
+}
+
+/* =========================================================================
+   6b. AUTHENTIC WINDOWS 7 AERO GLASS DIALOGS (GTK4 + LIBADWAITA 1.6 ALERTS,
+       FLOATING SHEETS, MESSAGE DIALOGS & STANDARD DIALOG BOXES)
+   ========================================================================= */
+floating-sheet > dimming {
+  background-color: rgba(8, 22, 42, 0.26);
+}
+
+floating-sheet > sheet {
+  border-radius: 7px 7px 6px 6px;
+  border: 1px solid rgba(16, 44, 76, 0.86);
+  padding: 0 6px 6px 6px;
+  background-color: #d4e6f8;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.78) 0px,
+    rgba(210, 234, 255, 0.82) 22px,
+    rgba(164, 206, 242, 0.88) 24px,
+    rgba(196, 226, 250, 0.90) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.88),
+    0 14px 36px rgba(4, 18, 36, 0.44),
+    0 2px 6px rgba(0, 0, 0, 0.25);
+  outline: none;
+  color: #141b24;
+}
+
+dialog-host > dialog.alert sheet {
+  border-radius: 7px 7px 6px 6px;
+  border: 1px solid rgba(16, 44, 76, 0.86);
+  padding: 22px 6px 6px 6px;
+  background-color: #d4e6f8;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.80) 0px,
+    rgba(206, 232, 254, 0.84) 11px,
+    rgba(164, 206, 242, 0.88) 12px,
+    rgba(196, 226, 250, 0.90) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.88),
+    0 14px 36px rgba(4, 18, 36, 0.44),
+    0 2px 6px rgba(0, 0, 0, 0.25);
+  outline: none;
+}
+
+window.csd.dialog.message,
+window.csd.dialog.message:not(.solid-csd),
+window.csd.messagedialog,
+window.csd.messagedialog:not(.solid-csd),
+window.csd.dialog-window.alert,
+window.csd.dialog-window.alert:not(.solid-csd) {
+  border-radius: 7px 7px 6px 6px;
+  border: 1px solid rgba(16, 44, 76, 0.86);
+  padding: 20px 6px 6px 6px;
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.24) 0px,
+    rgba(210, 234, 255, 0.14) 18px,
+    rgba(136, 188, 234, 0.16) 20px,
+    rgba(176, 214, 246, 0.22) 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.86),
+    0 14px 36px rgba(4, 18, 36, 0.44),
+    0 2px 6px rgba(0, 0, 0, 0.25);
+  outline: none;
+}
+
+window.csd.messagedialog > box.titlebar,
+window.csd.dialog-window.alert > box.titlebar,
+window.csd.dialog.message > .titlebar {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-bottom: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+window.csd.messagedialog > windowhandle,
+window.csd.dialog-window.alert > windowhandle,
+window.csd.dialog.message > box.dialog-vbox,
+dialog-host > dialog.alert sheet > box,
+dialog-host > dialog.alert sheet > windowhandle {
+  border-radius: 2px;
+  border: 1px solid rgba(34, 70, 108, 0.80);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.56);
+  background-color: #ffffff;
+  background-image: none;
+}
+
+window.messagedialog .message-area,
+window.dialog-window.alert .message-area,
+dialog.alert .message-area {
+  background-color: #ffffff;
+  color: #141b24;
+  padding: 18px 20px 16px 20px;
+  border-spacing: 8px;
+}
+
+window.messagedialog .message-area .heading-bin label,
+window.dialog-window.alert .message-area .heading-bin label,
+dialog.alert .message-area .heading-bin label {
+  color: #003399;
+  font-size: 11.2pt;
+  font-weight: 400;
+}
+
+window.messagedialog .message-area .body,
+window.dialog-window.alert .message-area .body,
+dialog.alert .message-area .body {
+  color: #141b24;
+  font-size: 9.2pt;
+}
+
+window.messagedialog .response-area,
+window.dialog-window.alert .response-area,
+dialog.alert .response-area,
+window.dialog.message.csd .dialog-action-area,
+window.dialog.csd .dialog-action-area {
+  background-color: #f0f0f0;
+  border-top: 1px solid #dfdfdf;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  padding: 10px 14px;
+  margin: 0;
+  border-spacing: 8px;
+}
+
+window.csd.messagedialog .response-area > button.text-button,
+window.csd.messagedialog .response-area > button,
+window.csd.dialog-window.alert .response-area > button.text-button,
+window.csd.dialog-window.alert .response-area > button,
+dialog-host > dialog.alert .response-area > button.text-button,
+dialog.alert .response-area > button,
+window.dialog.message.csd .dialog-action-area > button.text-button,
+window.dialog.message.csd .dialog-action-area > button {
+  min-height: 24px;
+  min-width: 76px;
+  padding: 3px 14px;
+  border-radius: 3px;
+  border: 1px solid #707070;
+  color: #101820;
+  font-size: 8.9pt;
+  font-weight: 400;
+  background-color: #ececec;
+  background-image: linear-gradient(
+    to bottom,
+    #f2f2f2 0%,
+    #ebebeb 47%,
+    #dddddd 50%,
+    #cfcfcf 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+window.csd.messagedialog .response-area > button.text-button:hover,
+window.csd.messagedialog .response-area > button:hover,
+window.csd.dialog-window.alert .response-area > button.text-button:hover,
+window.csd.dialog-window.alert .response-area > button:hover,
+dialog-host > dialog.alert .response-area > button.text-button:hover,
+dialog.alert .response-area > button:hover,
+window.dialog.message.csd .dialog-action-area > button.text-button:hover,
+window.dialog.message.csd .dialog-action-area > button:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 47%,
+    #bee6fd 50%,
+    #a7d9f5 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 4px rgba(84, 184, 255, 0.45);
+}
+
+window.csd.messagedialog .response-area > button.suggested-action,
+window.csd.dialog-window.alert .response-area > button.suggested-action,
+dialog-host > dialog.alert .response-area > button.suggested,
+dialog-host > dialog.alert .response-area > button.suggested-action,
+dialog.alert .response-area > button.suggested,
+dialog.alert .response-area > button.suggested-action {
+  color: #101820;
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #f2f2f2 0%,
+    #ebebeb 47%,
+    #dddddd 50%,
+    #cfcfcf 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(102, 194, 255, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+window.csd.messagedialog .response-area > button.destructive-action,
+window.csd.dialog-window.alert .response-area > button.destructive-action,
+dialog-host > dialog.alert .response-area > button.destructive,
+dialog-host > dialog.alert .response-area > button.destructive-action,
+dialog.alert .response-area > button.destructive,
+dialog.alert .response-area > button.destructive-action {
+  color: #ffffff;
+  border-color: #8f1d16;
+  background-color: #c8281e;
+  background-image: linear-gradient(
+    to bottom,
+    #f6948c 0%,
+    #df4337 48%,
+    #bf2016 50%,
+    #dc382c 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+}
+
+window.csd.messagedialog .response-area > button.destructive-action:hover,
+window.csd.dialog-window.alert .response-area > button.destructive-action:hover,
+dialog-host > dialog.alert .response-area > button.destructive:hover,
+dialog-host > dialog.alert .response-area > button.destructive-action:hover,
+dialog.alert .response-area > button.destructive:hover,
+dialog.alert .response-area > button.destructive-action:hover {
+  border-color: #74120c;
+  background-image: linear-gradient(
+    to bottom,
+    #ffb0a8 0%,
+    #f2564a 48%,
+    #d82418 50%,
+    #f05246 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    0 0 8px rgba(255, 92, 76, 0.62);
+}
+
+/* =========================================================================
+   7. TEXT ENTRIES, GLOSSY GREEN ANIMATED PROGRESS BAR, MENUS & SCROLLBARS
+   ========================================================================= */
+entry {
+  border-radius: 2px;
+  border: 1px solid #96acc2;
+  background-color: #ffffff;
+  color: #141b24;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
+}
+
+entry:focus-within {
+  border-color: #3c7fb1;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.05),
+    0 0 5px rgba(84, 184, 255, 0.52);
+}
+
+@keyframes aero7-progress-sheen {
+  0% { background-position: -140px 0, 0 0; }
+  100% { background-position: 340px 0, 0 0; }
+}
+
+progressbar > trough {
+  min-height: 15px;
+  border-radius: 2px;
+  border: 1px solid #a6b4c2;
+  background-image: linear-gradient(to bottom, #e0e5ea 0%, #f4f7fa 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+progressbar > trough > progress {
+  min-height: 13px;
+  border-radius: 1px;
+  background-image:
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.0) 0%,
+      rgba(255, 255, 255, 0.68) 48%,
+      rgba(255, 255, 255, 0.0) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      #baf7c4 0%,
+      #4ae462 46%,
+      #06b025 50%,
+      #26ce44 100%
+    );
+  background-size: 120px 100%, 100% 100%;
+  background-repeat: no-repeat, no-repeat;
+  animation: aero7-progress-sheen 2.0s linear infinite;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+/* Pause continuous 60fps sheen animation on unfocused/backdrop windows to save GPU/CPU */
+progressbar:backdrop > trough > progress,
+window:backdrop progressbar > trough > progress {
+  animation: none;
+  background-image: linear-gradient(
+    to bottom,
+    #baf7c4 0%,
+    #4ae462 46%,
+    #06b025 50%,
+    #26ce44 100%
+  );
+  background-size: 100% 100%;
+}
+
+popover > contents {
+  border-radius: 3px;
+  border: 1px solid #96a4b4;
+  background-color: #f7f9fc;
+  color: #141b24;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.94),
+    2px 5px 16px rgba(8, 22, 40, 0.28);
+}
+
+popover modelbutton {
+  border-radius: 2px;
+  border: 1px solid transparent;
+}
+
+popover modelbutton:hover {
+  border-color: #7da2ce;
+  background-image: linear-gradient(to bottom, #edf6fe 0%, #cbe4fb 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+switch {
+  border-radius: 3px;
+  border: 1px solid #8ca0b5;
+  background-color: #dfe7f0;
+}
+
+switch:checked {
+  border-color: #1b5e9e;
+  background-image: linear-gradient(to bottom, #5cb8f6, #1872c8);
+}
+
+switch > slider {
+  border-radius: 2px;
+  background-image: linear-gradient(to bottom, #ffffff, #dce4ee);
+  border: 1px solid #7d90a4;
+}
+
+scrollbar slider {
+  min-width: 8px;
+  min-height: 8px;
+  margin: 0;
+  padding: 0;
+  border-radius: 3px;
+  border: none;
+  box-shadow: inset 0 0 0 1px #9eb0c4;
+  background-image: linear-gradient(to right, #f8fafd, #e0e8f2 50%, #d4dfec 51%, #eaf0f7);
+}
+
+scrollbar slider:hover {
+  box-shadow: inset 0 0 0 1px #3c7fb1;
+  background-image: linear-gradient(to right, #eef8ff, #c9e8fd 50%, #aed8f8 51%, #d6effe);
+}
+
+/* Authentic Windows 7 Checkboxes & Radio Buttons */
+checkbutton > check {
+  min-width: 14px;
+  min-height: 14px;
+  border-radius: 1px;
+  border: 1px solid #8e8f8f;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #e6e9ed 0%, #f4f6f9 25%, #ffffff 100%);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.08);
+  color: transparent;
+  -gtk-icon-source: none;
+}
+
+checkbutton:hover > check {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #def1fd 0%, #f2faff 50%, #ffffff 100%);
+  box-shadow: inset 0 0 0 1px rgba(154, 214, 252, 0.72);
+}
+
+checkbutton > check:checked {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #e8f4fe 0%, #ffffff 100%);
+  color: #104278;
+  -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+  -gtk-icon-size: 12px;
+}
+
+checkbutton > radio {
+  min-width: 14px;
+  min-height: 14px;
+  border-radius: 999px;
+  border: 1px solid #8e8f8f;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #e6e9ed 0%, #ffffff 100%);
+  color: transparent;
+}
+
+checkbutton:hover > radio {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #def1fd 0%, #ffffff 100%);
+}
+
+checkbutton > radio:checked {
+  border-color: #3c7fb1;
+  background-image: radial-gradient(circle, #1864b4 0%, #2484d8 36%, #ffffff 44%, #f4f8fc 100%);
+}

@@ -1,0 +1,569 @@
+/* ==========================================================================
+   Aero7 Calculator - 1:1 Windows 7 Ultimate calc.exe Native GTK4 Stylesheet
+   Loaded at priority 815 via Aero7AppWindow(..., extra_css=calc.css).
+   Strictly valid GTK 4.16 CSS (zero deprecated or web-only properties).
+   ========================================================================== */
+
+/* 1. Signature Windows 7 Ice-Blue Calculator Interior */
+.calc-root-body {
+  background-color: #d9e4f1;
+  background-image: linear-gradient(
+    to bottom,
+    #d9e4f1 0%,
+    #e2ebf6 28%,
+    #edf4fc 100%
+  );
+  color: #1e395b;
+}
+
+.calc-main-col {
+  padding: 10px 10px 10px 10px;
+}
+
+/* 2. Iconic Recessed Crystal-White-to-Ice-Blue LCD Display */
+.calc-lcd {
+  min-height: 54px;
+  padding: 5px 8px 4px 8px;
+  border-radius: 3px;
+  border: 1px solid #8e9cad;
+  background-color: #f4f8fe;
+  background-image: linear-gradient(
+    to bottom,
+    #e5eefb 0%,
+    #f1f6fd 44%,
+    #ffffff 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.9),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.72),
+    0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.calc-lcd-history {
+  color: #465d78;
+  font-family: "Segoe UI", "Cantarell", "Noto Sans", sans-serif;
+  font-size: 8.6pt;
+  font-weight: 400;
+  min-height: 15px;
+}
+
+.calc-lcd-mem {
+  color: #1e395b;
+  font-family: "Segoe UI", "Cantarell", sans-serif;
+  font-size: 8.6pt;
+  font-weight: 700;
+  padding-right: 4px;
+  padding-bottom: 2px;
+}
+
+.calc-lcd-value {
+  color: #0f1c2e;
+  font-family: "Consolas", "Segoe UI", "DejaVu Sans Mono", monospace;
+  font-weight: 600;
+  font-size: 18pt;
+}
+
+.calc-lcd-value.lcd-sz-xl {
+  font-size: 18pt;
+}
+
+.calc-lcd-value.lcd-sz-lg {
+  font-size: 15pt;
+}
+
+.calc-lcd-value.lcd-sz-md {
+  font-size: 12.6pt;
+}
+
+.calc-lcd-value.lcd-sz-sm {
+  font-size: 10.6pt;
+}
+
+.calc-lcd-value.lcd-sz-xs {
+  font-size: 9.2pt;
+}
+
+/* 3. Interactive 64-Bit Programmer Binary Bit-Panel */
+.calc-bit-panel {
+  padding: 5px 8px 4px 8px;
+  border-radius: 3px;
+  border: 1px solid #96a5b6;
+  background-color: #e9f1fa;
+  background-image: linear-gradient(
+    to bottom,
+    #e2ecf8 0%,
+    #eef4fc 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.84),
+    0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.calc-bit-nibble {
+  padding: 0 2px;
+}
+
+button.calc-bit-btn {
+  min-width: 9px;
+  min-height: 14px;
+  padding: 0 1px;
+  margin: 0;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #243e5c;
+  font-family: "Consolas", "DejaVu Sans Mono", monospace;
+  font-size: 8.8pt;
+  font-weight: 600;
+  transition: all 60ms ease-out;
+}
+
+button.calc-bit-btn.bit-one {
+  color: #0b4c94;
+}
+
+button.calc-bit-btn:hover {
+  border-color: #ffbe3b;
+  background-color: #fff2cc;
+  background-image: linear-gradient(to bottom, #fff8df 0%, #ffe294 100%);
+  color: #102030;
+}
+
+button.calc-bit-btn:active {
+  border-color: #c88e1e;
+  background-image: linear-gradient(to bottom, #f5cb70 0%, #e7a628 100%);
+}
+
+button.calc-bit-btn:disabled {
+  color: #9baabb;
+  opacity: 0.48;
+}
+
+.calc-bit-idx {
+  color: #5d738d;
+  font-family: "Segoe UI", "Cantarell", sans-serif;
+  font-size: 7.4pt;
+  font-weight: 400;
+}
+
+/* 4. Authentic Windows 7 3-Tier Sculpted Glass Keycaps */
+button.calc-key {
+  min-width: 34px;
+  min-height: 27px;
+  padding: 0 2px;
+  margin: 0;
+  border-radius: 3px;
+  border: 1px solid #8797aa;
+  color: #1e395b;
+  font-family: "Segoe UI", "Cantarell", "Noto Sans", sans-serif;
+  font-size: 9.4pt;
+  font-weight: 500;
+  transition: all 75ms ease-out;
+}
+
+/* Tier 1: Porcelain-White Top-Gloss Glass Digit Keys (0-9, .) */
+button.calc-key.calc-digit {
+  background-color: #f4f7fb;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #f4f7fb 48%,
+    #e8eef5 50%,
+    #f6f9fc 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.68);
+  color: #172e4c;
+  font-size: 11.4pt;
+  font-weight: 600;
+}
+
+/* Tier 2: Cool Frosted Ice-Silver-Blue Operator & Function Keys */
+button.calc-key.calc-op,
+button.calc-key.calc-fn,
+button.calc-key.calc-eq,
+button.calc-key.calc-hex {
+  background-color: #e1eaf4;
+  background-image: linear-gradient(
+    to bottom,
+    #f2f6fb 0%,
+    #e1eaf4 48%,
+    #d4e0ee 50%,
+    #e6eef7 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.48);
+  color: #1e395b;
+}
+
+button.calc-key.calc-op {
+  font-size: 10.6pt;
+  font-weight: 500;
+}
+
+button.calc-key.calc-fn {
+  font-size: 8.8pt;
+  font-weight: 500;
+}
+
+button.calc-key.calc-hex {
+  font-size: 10pt;
+  font-weight: 600;
+}
+
+button.calc-key.calc-eq {
+  font-size: 13pt;
+  font-weight: 700;
+  color: #163254;
+}
+
+/* Tier 3: Memory Row Soft Frosted Keys (MC, MR, MS, M+, M-) */
+button.calc-key.calc-mem {
+  background-color: #dce6f2;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf1f9 0%,
+    #dde7f3 48%,
+    #d3dfed 50%,
+    #e1eaf5 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.42);
+  font-size: 8.6pt;
+  font-weight: 500;
+}
+
+/* Iconic Windows 7 Warm Golden-Amber Hover Glow */
+button.calc-key:hover,
+button.calc-key.calc-digit:hover,
+button.calc-key.calc-op:hover,
+button.calc-key.calc-fn:hover,
+button.calc-key.calc-eq:hover,
+button.calc-key.calc-mem:hover,
+button.calc-key.calc-hex:hover {
+  border-color: #ffbe3b;
+  background-color: #ffe49c;
+  background-image: linear-gradient(
+    to bottom,
+    #fff5d6 0%,
+    #ffe49c 48%,
+    #ffd166 50%,
+    #ffeb99 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 0 0 1px rgba(255, 246, 206, 0.85),
+    0 0 3px rgba(255, 190, 59, 0.45);
+  color: #132236;
+}
+
+/* Pressed / Keyboard Flash Golden-Amber State */
+button.calc-key:active,
+button.calc-key.key-pressed,
+button.calc-key.calc-digit:active,
+button.calc-key.calc-digit.key-pressed,
+button.calc-key.calc-op:active,
+button.calc-key.calc-op.key-pressed,
+button.calc-key.calc-fn:active,
+button.calc-key.calc-fn.key-pressed,
+button.calc-key.calc-eq:active,
+button.calc-key.calc-eq.key-pressed,
+button.calc-key.calc-mem:active,
+button.calc-key.calc-mem.key-pressed,
+button.calc-key.calc-hex:active,
+button.calc-key.calc-hex.key-pressed {
+  border-color: #c28b22;
+  background-color: #f0b842;
+  background-image: linear-gradient(
+    to bottom,
+    #f6cf7c 0%,
+    #f0b842 48%,
+    #e4a020 50%,
+    #f5ca62 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(124, 78, 0, 0.36),
+    inset 0 0 0 1px rgba(255, 232, 168, 0.55);
+  color: #101c2c;
+}
+
+/* Active Toggle State for Inv / F-E */
+button.calc-key.calc-toggle-on {
+  border-color: #c88e1e;
+  background-image: linear-gradient(
+    to bottom,
+    #fff2cc 0%,
+    #ffdc82 48%,
+    #ffc747 50%,
+    #ffe38a 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(132, 86, 0, 0.25),
+    inset 0 0 0 1px rgba(255, 245, 205, 0.8);
+  color: #112238;
+  font-weight: 700;
+}
+
+/* Disabled Keycap (e.g. hex keys in Dec mode, sqrt/./% in Programmer mode) */
+button.calc-key:disabled,
+button.calc-key.calc-digit:disabled,
+button.calc-key.calc-op:disabled,
+button.calc-key.calc-fn:disabled,
+button.calc-key.calc-mem:disabled,
+button.calc-key.calc-hex:disabled {
+  border-color: #b5c2d1;
+  background-color: #e4ecf5;
+  background-image: linear-gradient(
+    to bottom,
+    #e8eff7 0%,
+    #e1e9f3 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52);
+  color: #8c9eb2;
+  opacity: 0.78;
+}
+
+/* 5. Recessed Radio Selector Frame (Degrees/Radians & Hex/Dec/Oct/Bin & Qword/Byte) */
+.calc-radio-frame {
+  padding: 3px 6px;
+  border-radius: 3px;
+  border: 1px solid #96a7ba;
+  background-color: #e4edf7;
+  background-image: linear-gradient(
+    to bottom,
+    #dfe9f5 0%,
+    #eaf2fb 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+checkbutton.calc-radio {
+  color: #1e395b;
+  font-size: 8.4pt;
+  font-weight: 400;
+  padding: 1px 2px;
+  min-height: 18px;
+}
+
+checkbutton.calc-radio > radio {
+  min-width: 12px;
+  min-height: 12px;
+  border-radius: 99px;
+  border: 1px solid #5c7592;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #e9eff6 0%, #ffffff 100%);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.14);
+}
+
+checkbutton.calc-radio:hover > radio {
+  border-color: #3c7fb1;
+  box-shadow: 0 0 3px rgba(60, 127, 177, 0.45);
+}
+
+checkbutton.calc-radio:checked > radio {
+  border-color: #1f5c99;
+  -gtk-icon-source: none;
+  background-color: #ffffff;
+  background-image: radial-gradient(
+    circle,
+    #1c64b0 0%,
+    #1c64b0 38%,
+    #ffffff 44%,
+    #eef5fc 100%
+  );
+}
+
+/* 6. Optional Right Side Panel (Unit Conversion & Date Calculation) */
+.calc-side-panel {
+  padding: 10px 11px 10px 12px;
+  border-left: 1px solid #b4c4d6;
+  background-color: #e5eef8;
+  background-image: linear-gradient(
+    to bottom,
+    #dce7f4 0%,
+    #e7eff9 36%,
+    #eff5fc 100%
+  );
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.78);
+}
+
+.calc-side-title {
+  color: #1e395b;
+  font-size: 9pt;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.calc-side-label {
+  color: #324c6b;
+  font-size: 8.4pt;
+  font-weight: 400;
+  margin-top: 2px;
+}
+
+entry.calc-side-entry {
+  min-height: 24px;
+  padding: 2px 6px;
+  border-radius: 2px;
+  border: 1px solid #8e9cad;
+  background-color: #ffffff;
+  background-image: none;
+  color: #102032;
+  font-family: "Consolas", "Segoe UI", monospace;
+  font-size: 9.6pt;
+  box-shadow: inset 0 1px 2px rgba(30, 57, 91, 0.08);
+}
+
+entry.calc-side-entry:focus-within {
+  border-color: #3c7fb1;
+  box-shadow:
+    inset 0 1px 2px rgba(30, 57, 91, 0.08),
+    0 0 0 1px rgba(84, 178, 245, 0.45);
+}
+
+dropdown.calc-dropdown > button {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid #8c9eb2;
+  background-color: #f4f7fb;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #eef3f9 48%,
+    #e2eaf4 50%,
+    #eff4fa 100%
+  );
+  color: #172b42;
+  font-size: 8.6pt;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+dropdown.calc-dropdown > button:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #f2faff 0%,
+    #ddf1fc 48%,
+    #c6e6fb 50%,
+    #def2fd 100%
+  );
+}
+
+button.calc-mini-btn {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 5px;
+  border-radius: 2px;
+  border: 1px solid #8c9eb2;
+  background-image: linear-gradient(
+    to bottom,
+    #f5f8fc 0%,
+    #e4ecf6 48%,
+    #d6e2f0 50%,
+    #e8f0f9 100%
+  );
+  color: #1e395b;
+  font-size: 8.6pt;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+button.calc-mini-btn:hover {
+  border-color: #ffbe3b;
+  background-image: linear-gradient(
+    to bottom,
+    #fff5d6 0%,
+    #ffe49c 48%,
+    #ffd166 50%,
+    #ffeb99 100%
+  );
+}
+
+button.calc-date-btn {
+  min-height: 25px;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid #8c9eb2;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #f5f9fe 100%);
+  color: #14263b;
+  font-size: 8.9pt;
+  box-shadow: inset 0 1px 1px rgba(24, 48, 78, 0.08);
+}
+
+button.calc-date-btn:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #f4faff 0%, #e1f2fd 100%);
+}
+
+.calc-result-box {
+  padding: 7px 9px;
+  border-radius: 3px;
+  border: 1px solid #96a7ba;
+  background-color: #f6faff;
+  background-image: linear-gradient(to bottom, #edf4fc 0%, #ffffff 100%);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.9);
+}
+
+.calc-result-main {
+  color: #122842;
+  font-size: 9.4pt;
+  font-weight: 600;
+}
+
+.calc-result-sub {
+  color: #46607d;
+  font-size: 8.4pt;
+  font-weight: 400;
+}
+
+spinbutton.calc-spin {
+  min-height: 24px;
+  border-radius: 2px;
+  border: 1px solid #8e9cad;
+  background-color: #ffffff;
+  color: #102032;
+  font-size: 8.8pt;
+}
+
+/* 7. Menu Separator inside Aero7 Popover */
+separator.calc-menu-sep {
+  min-height: 1px;
+  margin: 3px 4px;
+  background-color: #c5d4e4;
+}
+
+/* 8. About Dialog Styling */
+.calc-about-banner {
+  padding: 16px 18px 14px 18px;
+  background-color: #ffffff;
+  background-image: linear-gradient(
+    to bottom,
+    #f2f7fd 0%,
+    #ffffff 55%,
+    #f7fafd 100%
+  );
+}
+
+.calc-about-title {
+  color: #0e3a6e;
+  font-size: 13pt;
+  font-weight: 600;
+}
+
+.calc-about-version {
+  color: #4a627d;
+  font-size: 8.6pt;
+}
+
+.calc-about-desc {
+  color: #1f2e3e;
+  font-size: 8.8pt;
+}

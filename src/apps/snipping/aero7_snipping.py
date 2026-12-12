@@ -1,0 +1,3744 @@
+#!/usr/bin/env python3
+"""
+Aero7 Snipping Tool - 1:1 Native GTK4 Windows 7 Ultimate SnippingTool.exe for AlmaLinux 10
+
+Features:
+  - Authentic Aero7AppWindow 4-sided crystal glass frame + 30px titlebar
+  - Two authentic states inside one smooth window:
+      1. Compact Capture Launcher (396x128, Minimize + Close chrome):
+         Win7 ice-blue gloss toolbar (New split button with 4 capture modes,
+         Delay 0s/1s/2s/3s/5s, Cancel, Options) + crisp pale-white instruction strip
+         with live delay countdown.
+      2. Annotation Editor (auto-expands cleanly to fit image, e.g. 860x580,
+         with Maximize enabled):
+         Win7 Menubar (File/Edit/Tools/Help), Ice-Blue Gloss Annotation Toolbar
+         (New, Save Snip, Copy, Pen with Red/Blue/Black + 2px/4px/7px widths,
+         Translucent Yellow Flat-Tip Highlighter, Stroke Eraser, Undo),
+         and #eef3fa scrolled Cairo canvas with drop shadow + optional selection ink border.
+  - Real Wayland Screen Capture Engine via org.freedesktop.portal.Screenshot D-Bus portal:
+      * Rectangular Snip (portal full-screen -> borderless fullscreen Cairo crop overlay
+        with authentic Win7 milky-white veil, #ff1e1e 2px selection border, live W x H badge)
+      * Free-form Snip (portal full-screen -> borderless fullscreen Cairo polygon crop overlay)
+      * Window / Area Snip (portal interactive=True native GNOME selector)
+      * Full-screen Snip (portal interactive=False straight into Editor)
+  - Direct file opening via CLI ([image_path], --open=<path>, --mode=compact|editor)
+    and Gtk.DropTarget drag-and-drop (Gdk.FileList, Gio.File).
+  - Live 5-language support (en, zh-CN, zh-TW, ja, ko) synced to Aero7 GSettings.
+"""
+
+from __future__ import annotations
+
+import datetime
+import io
+import json
+import math
+import os
+import sys
+import urllib.parse
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gio", "2.0")
+gi.require_version("GdkPixbuf", "2.0")
+
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.aero7_window import (  # noqa: E402
+    Aero7AppWindow,
+    Aero7DialogWindow,
+    BaseI18n,
+    make_color_icon,
+)
+
+APP_ID = "org.aero7.SnippingTool"
+COMPACT_W = 396
+COMPACT_H = 128
+EDITOR_DEFAULT_W = 860
+EDITOR_DEFAULT_H = 580
+
+MODE_RECT = "rect"
+MODE_FREEFORM = "freeform"
+MODE_WINDOW = "window"
+MODE_FULLSCREEN = "fullscreen"
+
+CAPTURE_MODES = (MODE_RECT, MODE_FREEFORM, MODE_WINDOW, MODE_FULLSCREEN)
+DELAY_OPTIONS = (0, 1, 2, 3, 5)
+
+PEN_COLORS: dict[str, tuple[float, float, float]] = {
+    "red": (0xE0 / 255.0, 0x1E / 255.0, 0x1E / 255.0),
+    "blue": (0x14 / 255.0, 0x64 / 255.0, 0xD6 / 255.0),
+    "black": (0x14 / 255.0, 0x14 / 255.0, 0x14 / 255.0),
+}
+
+BORDER_COLORS: dict[str, tuple[float, float, float]] = {
+    "red": (0xFF / 255.0, 0x1A / 255.0, 0x1A / 255.0),
+    "blue": (0x14 / 255.0, 0x64 / 255.0, 0xD6 / 255.0),
+    "black": (0x14 / 255.0, 0x14 / 255.0, 0x14 / 255.0),
+}
+
+PEN_WIDTHS = (2, 4, 7)
+
+HIGHLIGHTER_RGB = (1.0, 0xEB / 255.0, 0.0)
+HIGHLIGHTER_ALPHA = 0.42
+HIGHLIGHTER_WIDTH = 16.0
+
+CONFIG_PATH = Path.home() / ".config/aero7-snipping/settings.json"
+
+
+# ---------------------------------------------------------------------------
+# 5-Language Localization Table (en, zh-CN, zh-TW, ja, ko)
+# ---------------------------------------------------------------------------
+
+STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "app.title": "Snipping Tool",
+        "tb.new": "New",
+        "tb.delay": "Delay",
+        "tb.delay_val": "Delay ({sec}s)",
+        "tb.cancel": "Cancel",
+        "tb.options": "Options",
+        "tb.save": "Save Snip",
+        "tb.copy": "Copy",
+        "tb.pen": "Pen",
+        "tb.highlighter": "Highlighter",
+        "tb.eraser": "Eraser",
+        "tb.undo": "Undo",
+        "mode.rect": "Rectangular Snip",
+        "mode.freeform": "Free-form Snip",
+        "mode.window": "Window / Area Snip",
+        "mode.fullscreen": "Full-screen Snip",
+        "delay.0": "No Delay (0s)",
+        "delay.n": "{sec} seconds",
+        "delay.1": "1 second",
+        "menu.file": "File",
+        "menu.edit": "Edit",
+        "menu.tools": "Tools",
+        "menu.help": "Help",
+        "menu.new_snip": "New Snip",
+        "menu.open_image": "Open Image...",
+        "menu.save_as": "Save As...",
+        "menu.exit": "Exit",
+        "menu.copy": "Copy",
+        "menu.undo": "Undo",
+        "menu.redo": "Redo",
+        "menu.clear_ink": "Clear Annotations",
+        "menu.pen_red": "Red Pen",
+        "menu.pen_blue": "Blue Pen",
+        "menu.pen_black": "Black Pen",
+        "menu.highlighter": "Highlighter",
+        "menu.eraser": "Eraser",
+        "menu.options": "Options...",
+        "menu.about": "About Snipping Tool",
+        "pen.hdr_color": "Pen Color",
+        "pen.hdr_width": "Tip Thickness",
+        "pen.w2": "Thin (2 px)",
+        "pen.w4": "Medium (4 px)",
+        "pen.w7": "Thick (7 px)",
+        "color.red": "Red",
+        "color.blue": "Blue",
+        "color.black": "Black",
+        "instr.idle": "Select a snip type from the menu, or click the New button to capture the screen.",
+        "instr.mode_line": "Mode: {mode}  ·  Delay: {delay}",
+        "instr.countdown": "Capturing in {sec} seconds...",
+        "instr.countdown_1": "Capturing in 1 second...",
+        "instr.capturing": "Capturing screen...",
+        "instr.cancelled": "Snip cancelled. Click New to try again.",
+        "instr.portal_err": "Screen capture unavailable: {detail}",
+        "instr.load_err": "Could not open image: {detail}",
+        "editor.empty_title": "Snipping Tool Editor",
+        "editor.empty_sub": "Click New to capture the screen, or drop an image file here to annotate.",
+        "editor.empty_capture": "New Snip",
+        "editor.empty_open": "Open Image...",
+        "crop.hint_rect": "Drag to select a rectangular region  ·  Press Esc or right-click to cancel",
+        "crop.hint_freeform": "Draw a free-form shape around an object  ·  Press Esc or right-click to cancel",
+        "opt.title": "Snipping Tool Options",
+        "opt.sec_app": "Application",
+        "opt.auto_copy": "Always copy snips to the Clipboard",
+        "opt.sec_sel": "Selection",
+        "opt.show_border": "Show selection ink after snips are captured",
+        "opt.ink_color": "Ink color:",
+        "opt.ok": "OK",
+        "opt.cancel": "Cancel",
+        "dlg.save_title": "Save Snip As",
+        "dlg.open_title": "Open Image for Annotation",
+        "dlg.default_name": "Capture",
+        "filter.png": "PNG Image (*.png)",
+        "filter.jpeg": "JPEG Image (*.jpg, *.jpeg)",
+        "filter.images": "Image Files (*.png, *.jpg, *.webp, *.bmp)",
+        "filter.all": "All Files",
+        "dlg.about_title": "About Snipping Tool",
+        "dlg.about_body": (
+            "Aero7 Snipping Tool (Windows 7 Ultimate Edition)\n"
+            "Native GTK4 + Cairo screen capture and ink annotation tool for AlmaLinux 10.\n\n"
+            "Shortcuts:\n"
+            "  Ctrl+N — New Snip   ·   Ctrl+O — Open Image\n"
+            "  Ctrl+S — Save As    ·   Ctrl+C — Copy to Clipboard\n"
+            "  Ctrl+Z / Ctrl+Y — Undo / Redo\n"
+            "  1 / 2 / 3 — Pen / Highlighter / Eraser   ·   Esc — Cancel"
+        ),
+        "toast.copied": "Copied snip to Clipboard",
+        "toast.auto_copied": "Snip captured and copied to Clipboard",
+        "toast.saved": "Saved: {name}",
+        "toast.cleared": "Annotations cleared",
+        "toast.save_err": "Failed to save image: {detail}",
+        "toast.copy_err": "Failed to copy to Clipboard: {detail}",
+        "toast.countdown_esc": "Capturing in {sec}s... (Esc to cancel)",
+        "status.no_img": "No image",
+        "status.strokes": "{n} strokes",
+        "status.tool_pen": "Pen ({color}, {w}px)",
+        "status.tool_hl": "Highlighter (16px)",
+        "status.tool_eraser": "Stroke Eraser",
+        "tip.new": "Start a new snip (Ctrl+N)",
+        "tip.new_mode": "Choose capture mode",
+        "tip.delay": "Set capture delay",
+        "tip.cancel": "Cancel current snip or delay (Esc)",
+        "tip.options": "Snipping Tool Options",
+        "tip.save": "Save Snip (Ctrl+S)",
+        "tip.copy": "Copy to Clipboard (Ctrl+C)",
+        "tip.pen": "Pen tool (1)",
+        "tip.pen_menu": "Pen color and thickness",
+        "tip.highlighter": "Yellow Highlighter (2)",
+        "tip.eraser": "Stroke Eraser (3)",
+        "tip.undo": "Undo last action (Ctrl+Z)",
+    },
+    "zh-CN": {
+        "app.title": "截图工具",
+        "tb.new": "新建",
+        "tb.delay": "延迟",
+        "tb.delay_val": "延迟 ({sec}秒)",
+        "tb.cancel": "取消",
+        "tb.options": "选项",
+        "tb.save": "保存截图",
+        "tb.copy": "复制",
+        "tb.pen": "笔",
+        "tb.highlighter": "荧光笔",
+        "tb.eraser": "橡皮擦",
+        "tb.undo": "撤销",
+        "mode.rect": "矩形截图",
+        "mode.freeform": "任意格式截图",
+        "mode.window": "窗口/区域选择",
+        "mode.fullscreen": "全屏幕截图",
+        "delay.0": "无延迟 (0s)",
+        "delay.n": "{sec} 秒",
+        "delay.1": "1 秒",
+        "menu.file": "文件",
+        "menu.edit": "编辑",
+        "menu.tools": "工具",
+        "menu.help": "帮助",
+        "menu.new_snip": "新建截图",
+        "menu.open_image": "打开图片...",
+        "menu.save_as": "另存为...",
+        "menu.exit": "退出",
+        "menu.copy": "复制",
+        "menu.undo": "撤销",
+        "menu.redo": "重做",
+        "menu.clear_ink": "清空批注",
+        "menu.pen_red": "红色笔",
+        "menu.pen_blue": "蓝色笔",
+        "menu.pen_black": "黑色笔",
+        "menu.highlighter": "荧光笔",
+        "menu.eraser": "橡皮擦",
+        "menu.options": "选项...",
+        "menu.about": "关于截图工具",
+        "pen.hdr_color": "笔颜色",
+        "pen.hdr_width": "笔尖粗细",
+        "pen.w2": "细 (2 px)",
+        "pen.w4": "中 (4 px)",
+        "pen.w7": "粗 (7 px)",
+        "color.red": "红色",
+        "color.blue": "蓝色",
+        "color.black": "黑色",
+        "instr.idle": "选择截图模式，或单击「新建」按钮开始捕获屏幕。",
+        "instr.mode_line": "当前模式: {mode}  ·  延迟: {delay}",
+        "instr.countdown": "将在 {sec} 秒后捕获...",
+        "instr.countdown_1": "将在 1 秒后捕获...",
+        "instr.capturing": "正在捕获屏幕...",
+        "instr.cancelled": "已取消截图。单击「新建」重新捕获。",
+        "instr.portal_err": "无法捕获屏幕: {detail}",
+        "instr.load_err": "无法打开图片: {detail}",
+        "editor.empty_title": "截图工具批注编辑器",
+        "editor.empty_sub": "单击「新建」捕获屏幕，或将图片拖放到此处进行批注。",
+        "editor.empty_capture": "新建截图",
+        "editor.empty_open": "打开图片...",
+        "crop.hint_rect": "拖动鼠标选择矩形截图区域  ·  按 Esc 或右键取消",
+        "crop.hint_freeform": "拖动鼠标绘制任意形状截图区域  ·  按 Esc 或右键取消",
+        "opt.title": "截图工具选项",
+        "opt.sec_app": "应用程序",
+        "opt.auto_copy": "自动复制到剪贴板",
+        "opt.sec_sel": "选择",
+        "opt.show_border": "截图周围显示选择墨迹边框",
+        "opt.ink_color": "墨迹颜色:",
+        "opt.ok": "确定",
+        "opt.cancel": "取消",
+        "dlg.save_title": "另存为",
+        "dlg.open_title": "打开图片进行批注",
+        "dlg.default_name": "捕获",
+        "filter.png": "PNG 图像 (*.png)",
+        "filter.jpeg": "JPEG 图像 (*.jpg, *.jpeg)",
+        "filter.images": "图像文件 (*.png, *.jpg, *.webp, *.bmp)",
+        "filter.all": "所有文件",
+        "dlg.about_title": "关于截图工具",
+        "dlg.about_body": (
+            "Aero7 截图工具（Windows 7 旗舰版风格）\n"
+            "面向 AlmaLinux 10 的原生 GTK4 + Cairo 屏幕捕获与墨迹批注工具。\n\n"
+            "快捷键:\n"
+            "  Ctrl+N — 新建截图   ·   Ctrl+O — 打开图片\n"
+            "  Ctrl+S — 另存为     ·   Ctrl+C — 复制到剪贴板\n"
+            "  Ctrl+Z / Ctrl+Y — 撤销 / 重做\n"
+            "  1 / 2 / 3 — 笔 / 荧光笔 / 橡皮擦   ·   Esc — 取消"
+        ),
+        "toast.copied": "已将截图复制到剪贴板",
+        "toast.auto_copied": "截图完成，已自动复制到剪贴板",
+        "toast.saved": "已保存: {name}",
+        "toast.cleared": "已清空所有批注",
+        "toast.save_err": "保存图片失败: {detail}",
+        "toast.copy_err": "复制到剪贴板失败: {detail}",
+        "toast.countdown_esc": "将在 {sec} 秒后捕获... (按 Esc 取消)",
+        "status.no_img": "无图像",
+        "status.strokes": "{n} 条批注",
+        "status.tool_pen": "笔 ({color}, {w}px)",
+        "status.tool_hl": "荧光笔 (16px)",
+        "status.tool_eraser": "笔画橡皮擦",
+        "tip.new": "开始新建截图 (Ctrl+N)",
+        "tip.new_mode": "选择截图模式",
+        "tip.delay": "设置捕获延迟",
+        "tip.cancel": "取消当前截图或延迟 (Esc)",
+        "tip.options": "截图工具选项",
+        "tip.save": "保存截图 (Ctrl+S)",
+        "tip.copy": "复制到剪贴板 (Ctrl+C)",
+        "tip.pen": "笔工具 (1)",
+        "tip.pen_menu": "选择笔颜色与粗细",
+        "tip.highlighter": "黄色荧光笔 (2)",
+        "tip.eraser": "笔画橡皮擦 (3)",
+        "tip.undo": "撤销上一步操作 (Ctrl+Z)",
+    },
+    "zh-TW": {
+        "app.title": "剪取工具",
+        "tb.new": "新增",
+        "tb.delay": "延遲",
+        "tb.delay_val": "延遲 ({sec}秒)",
+        "tb.cancel": "取消",
+        "tb.options": "選項",
+        "tb.save": "儲存剪取",
+        "tb.copy": "複製",
+        "tb.pen": "畫筆",
+        "tb.highlighter": "螢光筆",
+        "tb.eraser": "橡皮擦",
+        "tb.undo": "復原",
+        "mode.rect": "矩形剪取",
+        "mode.freeform": "任意格式剪取",
+        "mode.window": "視窗/區域選取",
+        "mode.fullscreen": "全螢幕剪取",
+        "delay.0": "無延遲 (0s)",
+        "delay.n": "{sec} 秒",
+        "delay.1": "1 秒",
+        "menu.file": "檔案",
+        "menu.edit": "編輯",
+        "menu.tools": "工具",
+        "menu.help": "說明",
+        "menu.new_snip": "新增剪取",
+        "menu.open_image": "開啟圖片...",
+        "menu.save_as": "另存新檔...",
+        "menu.exit": "結束",
+        "menu.copy": "複製",
+        "menu.undo": "復原",
+        "menu.redo": "重做",
+        "menu.clear_ink": "清除筆跡",
+        "menu.pen_red": "紅色畫筆",
+        "menu.pen_blue": "藍色畫筆",
+        "menu.pen_black": "黑色畫筆",
+        "menu.highlighter": "螢光筆",
+        "menu.eraser": "橡皮擦",
+        "menu.options": "選項...",
+        "menu.about": "關於剪取工具",
+        "pen.hdr_color": "畫筆色彩",
+        "pen.hdr_width": "筆尖粗細",
+        "pen.w2": "細 (2 px)",
+        "pen.w4": "中 (4 px)",
+        "pen.w7": "粗 (7 px)",
+        "color.red": "紅色",
+        "color.blue": "藍色",
+        "color.black": "黑色",
+        "instr.idle": "選取剪取模式，或按一下「新增」按鈕開始擷取螢幕。",
+        "instr.mode_line": "目前模式: {mode}  ·  延遲: {delay}",
+        "instr.countdown": "將於 {sec} 秒後擷取...",
+        "instr.countdown_1": "將於 1 秒後擷取...",
+        "instr.capturing": "正在擷取螢幕...",
+        "instr.cancelled": "已取消剪取。按一下「新增」重新開始。",
+        "instr.portal_err": "無法擷取螢幕: {detail}",
+        "instr.load_err": "無法開啟圖片: {detail}",
+        "editor.empty_title": "剪取工具標記編輯器",
+        "editor.empty_sub": "按一下「新增」擷取螢幕，或將圖片拖放至此處進行標記。",
+        "editor.empty_capture": "新增剪取",
+        "editor.empty_open": "開啟圖片...",
+        "crop.hint_rect": "拖曳滑鼠選取矩形區域  ·  按 Esc 或右鍵取消",
+        "crop.hint_freeform": "拖曳滑鼠繪製任意形狀區域  ·  按 Esc 或右鍵取消",
+        "opt.title": "剪取工具選項",
+        "opt.sec_app": "應用程式",
+        "opt.auto_copy": "永遠將剪取複製到剪貼簿",
+        "opt.sec_sel": "選取項目",
+        "opt.show_border": "擷取剪取後顯示選取筆跡邊框",
+        "opt.ink_color": "筆跡色彩:",
+        "opt.ok": "確定",
+        "opt.cancel": "取消",
+        "dlg.save_title": "另存新檔",
+        "dlg.open_title": "開啟圖片進行標記",
+        "dlg.default_name": "擷取",
+        "filter.png": "PNG 影像 (*.png)",
+        "filter.jpeg": "JPEG 影像 (*.jpg, *.jpeg)",
+        "filter.images": "影像檔案 (*.png, *.jpg, *.webp, *.bmp)",
+        "filter.all": "所有檔案",
+        "dlg.about_title": "關於剪取工具",
+        "dlg.about_body": (
+            "Aero7 剪取工具（Windows 7 旗艦版風格）\n"
+            "專為 AlmaLinux 10 打造的原生 GTK4 + Cairo 螢幕擷取與標記工具。\n\n"
+            "快速鍵:\n"
+            "  Ctrl+N — 新增剪取   ·   Ctrl+O — 開啟圖片\n"
+            "  Ctrl+S — 另存新檔   ·   Ctrl+C — 複製到剪貼簿\n"
+            "  Ctrl+Z / Ctrl+Y — 復原 / 重做\n"
+            "  1 / 2 / 3 — 畫筆 / 螢光筆 / 橡皮擦   ·   Esc — 取消"
+        ),
+        "toast.copied": "已將剪取複製到剪貼簿",
+        "toast.auto_copied": "擷取完成，已自動複製到剪貼簿",
+        "toast.saved": "已儲存: {name}",
+        "toast.cleared": "已清除所有筆跡",
+        "toast.save_err": "儲存圖片失敗: {detail}",
+        "toast.copy_err": "複製到剪貼簿失敗: {detail}",
+        "toast.countdown_esc": "將於 {sec} 秒後擷取... (按 Esc 取消)",
+        "status.no_img": "無影像",
+        "status.strokes": "{n} 筆標記",
+        "status.tool_pen": "畫筆 ({color}, {w}px)",
+        "status.tool_hl": "螢光筆 (16px)",
+        "status.tool_eraser": "筆劃橡皮擦",
+        "tip.new": "開始新的剪取 (Ctrl+N)",
+        "tip.new_mode": "選取剪取模式",
+        "tip.delay": "設定擷取延遲",
+        "tip.cancel": "取消目前剪取或延遲 (Esc)",
+        "tip.options": "剪取工具選項",
+        "tip.save": "儲存剪取 (Ctrl+S)",
+        "tip.copy": "複製到剪貼簿 (Ctrl+C)",
+        "tip.pen": "畫筆工具 (1)",
+        "tip.pen_menu": "選擇畫筆色彩與粗細",
+        "tip.highlighter": "黃色螢光筆 (2)",
+        "tip.eraser": "筆劃橡皮擦 (3)",
+        "tip.undo": "復原上一個動作 (Ctrl+Z)",
+    },
+    "ja": {
+        "app.title": "Snipping Tool",
+        "tb.new": "新規作成",
+        "tb.delay": "遅延",
+        "tb.delay_val": "遅延 ({sec}秒)",
+        "tb.cancel": "キャンセル",
+        "tb.options": "オプション",
+        "tb.save": "保存",
+        "tb.copy": "コピー",
+        "tb.pen": "ペン",
+        "tb.highlighter": "蛍光ペン",
+        "tb.eraser": "消しゴム",
+        "tb.undo": "元に戻す",
+        "mode.rect": "四角形の領域切り取り",
+        "mode.freeform": "自由形式の領域切り取り",
+        "mode.window": "ウィンドウ/領域選択",
+        "mode.fullscreen": "全画面領域切り取り",
+        "delay.0": "遅延なし (0s)",
+        "delay.n": "{sec} 秒",
+        "delay.1": "1 秒",
+        "menu.file": "ファイル",
+        "menu.edit": "編集",
+        "menu.tools": "ツール",
+        "menu.help": "ヘルプ",
+        "menu.new_snip": "新規切り取り",
+        "menu.open_image": "画像を開く...",
+        "menu.save_as": "名前を付けて保存...",
+        "menu.exit": "終了",
+        "menu.copy": "コピー",
+        "menu.undo": "元に戻す",
+        "menu.redo": "やり直し",
+        "menu.clear_ink": "注釈をすべて消去",
+        "menu.pen_red": "赤のペン",
+        "menu.pen_blue": "青のペン",
+        "menu.pen_black": "黒のペン",
+        "menu.highlighter": "蛍光ペン",
+        "menu.eraser": "消しゴム",
+        "menu.options": "オプション...",
+        "menu.about": "Snipping Tool のバージョン情報",
+        "pen.hdr_color": "ペンの色",
+        "pen.hdr_width": "ペンの太さ",
+        "pen.w2": "細 (2 px)",
+        "pen.w4": "中 (4 px)",
+        "pen.w7": "太 (7 px)",
+        "color.red": "赤",
+        "color.blue": "青",
+        "color.black": "黒",
+        "instr.idle": "切り取りモードを選択するか、[新規作成] ボタンをクリックして画面をキャプチャします。",
+        "instr.mode_line": "モード: {mode}  ·  遅延: {delay}",
+        "instr.countdown": "{sec} 秒後にキャプチャします...",
+        "instr.countdown_1": "1 秒後にキャプチャします...",
+        "instr.capturing": "画面をキャプチャしています...",
+        "instr.cancelled": "切り取りをキャンセルしました。",
+        "instr.portal_err": "画面キャプチャを利用できません: {detail}",
+        "instr.load_err": "画像を開けませんでした: {detail}",
+        "editor.empty_title": "Snipping Tool エディター",
+        "editor.empty_sub": "[新規作成] で画面をキャプチャするか、画像ファイルをここにドロップしてください。",
+        "editor.empty_capture": "新規切り取り",
+        "editor.empty_open": "画像を開く...",
+        "crop.hint_rect": "ドラッグして四角形の領域を選択  ·  Esc キーまたは右クリックでキャンセル",
+        "crop.hint_freeform": "ドラッグして自由な形を描画  ·  Esc キーまたは右クリックでキャンセル",
+        "opt.title": "Snipping Tool オプション",
+        "opt.sec_app": "アプリケーション",
+        "opt.auto_copy": "切り取り領域を常にクリップボードにコピーする",
+        "opt.sec_sel": "選択",
+        "opt.show_border": "切り取り後に選択インクの枠線を表示する",
+        "opt.ink_color": "インクの色:",
+        "opt.ok": "OK",
+        "opt.cancel": "キャンセル",
+        "dlg.save_title": "名前を付けて保存",
+        "dlg.open_title": "注釈を付ける画像を開く",
+        "dlg.default_name": "キャプチャ",
+        "filter.png": "PNG 画像 (*.png)",
+        "filter.jpeg": "JPEG 画像 (*.jpg, *.jpeg)",
+        "filter.images": "画像ファイル (*.png, *.jpg, *.webp, *.bmp)",
+        "filter.all": "すべてのファイル",
+        "dlg.about_title": "Snipping Tool について",
+        "dlg.about_body": (
+            "Aero7 Snipping Tool（Windows 7 Ultimate スタイル）\n"
+            "AlmaLinux 10 向けネイティブ GTK4 + Cairo 画面キャプチャ＆注釈ツール。\n\n"
+            "ショートカット:\n"
+            "  Ctrl+N — 新規切り取り   ·   Ctrl+O — 画像を開く\n"
+            "  Ctrl+S — 名前を付けて保存   ·   Ctrl+C — コピー\n"
+            "  Ctrl+Z / Ctrl+Y — 元に戻す / やり直し\n"
+            "  1 / 2 / 3 — ペン / 蛍光ペン / 消しゴム   ·   Esc — キャンセル"
+        ),
+        "toast.copied": "クリップボードにコピーしました",
+        "toast.auto_copied": "キャプチャしてクリップボードにコピーしました",
+        "toast.saved": "保存しました: {name}",
+        "toast.cleared": "注釈をすべて消去しました",
+        "toast.save_err": "保存に失敗しました: {detail}",
+        "toast.copy_err": "コピーに失敗しました: {detail}",
+        "toast.countdown_esc": "{sec} 秒後にキャプチャ... (Esc でキャンセル)",
+        "status.no_img": "画像なし",
+        "status.strokes": "{n} ストローク",
+        "status.tool_pen": "ペン ({color}, {w}px)",
+        "status.tool_hl": "蛍光ペン (16px)",
+        "status.tool_eraser": "ストローク消しゴム",
+        "tip.new": "新規切り取りを開始 (Ctrl+N)",
+        "tip.new_mode": "切り取りモードを選択",
+        "tip.delay": "キャプチャ遅延を設定",
+        "tip.cancel": "キャンセル (Esc)",
+        "tip.options": "Snipping Tool オプション",
+        "tip.save": "切り取り領域を保存 (Ctrl+S)",
+        "tip.copy": "クリップボードにコピー (Ctrl+C)",
+        "tip.pen": "ペン (1)",
+        "tip.pen_menu": "ペンの色と太さを変更",
+        "tip.highlighter": "蛍光ペン (2)",
+        "tip.eraser": "消しゴム (3)",
+        "tip.undo": "元に戻す (Ctrl+Z)",
+    },
+    "ko": {
+        "app.title": "캡처 도구",
+        "tb.new": "새로 만들기",
+        "tb.delay": "지연",
+        "tb.delay_val": "지연 ({sec}초)",
+        "tb.cancel": "취소",
+        "tb.options": "옵션",
+        "tb.save": "저장",
+        "tb.copy": "복사",
+        "tb.pen": "펜",
+        "tb.highlighter": "형광펜",
+        "tb.eraser": "지우개",
+        "tb.undo": "실행 취소",
+        "mode.rect": "사각형 캡처",
+        "mode.freeform": "자유형 캡처",
+        "mode.window": "창/영역 선택 캡처",
+        "mode.fullscreen": "전체 화면 캡처",
+        "delay.0": "지연 없음 (0s)",
+        "delay.n": "{sec}초",
+        "delay.1": "1초",
+        "menu.file": "파일",
+        "menu.edit": "편집",
+        "menu.tools": "도구",
+        "menu.help": "도움말",
+        "menu.new_snip": "새 캡처",
+        "menu.open_image": "이미지 열기...",
+        "menu.save_as": "다른 이름으로 저장...",
+        "menu.exit": "끝내기",
+        "menu.copy": "복사",
+        "menu.undo": "실행 취소",
+        "menu.redo": "다시 실행",
+        "menu.clear_ink": "모든 주석 지우기",
+        "menu.pen_red": "빨간색 펜",
+        "menu.pen_blue": "파란색 펜",
+        "menu.pen_black": "검은색 펜",
+        "menu.highlighter": "형광펜",
+        "menu.eraser": "지우개",
+        "menu.options": "옵션...",
+        "menu.about": "캡처 도구 정보",
+        "pen.hdr_color": "펜 색",
+        "pen.hdr_width": "펜 굵기",
+        "pen.w2": "얇게 (2 px)",
+        "pen.w4": "보통 (4 px)",
+        "pen.w7": "굵게 (7 px)",
+        "color.red": "빨간색",
+        "color.blue": "파란색",
+        "color.black": "검은색",
+        "instr.idle": "캡처 모드를 선택하거나 [새로 만들기] 단추를 클릭하여 화면을 캡처하세요.",
+        "instr.mode_line": "모드: {mode}  ·  지연: {delay}",
+        "instr.countdown": "{sec}초 후에 캡처합니다...",
+        "instr.countdown_1": "1초 후에 캡처합니다...",
+        "instr.capturing": "화면 캡처 중...",
+        "instr.cancelled": "캡처가 취소되었습니다.",
+        "instr.portal_err": "화면 캡처를 사용할 수 없습니다: {detail}",
+        "instr.load_err": "이미지를 열 수 없습니다: {detail}",
+        "editor.empty_title": "캡처 도구 주석 편집기",
+        "editor.empty_sub": "[새로 만들기]로 화면을 캡처하거나 이미지 파일을 여기에 끌어다 놓으세요.",
+        "editor.empty_capture": "새 캡처",
+        "editor.empty_open": "이미지 열기...",
+        "crop.hint_rect": "드래그하여 사각형 영역 선택  ·  Esc 또는 오른쪽 클릭으로 취소",
+        "crop.hint_freeform": "드래그하여 자유형 영역 그리기  ·  Esc 또는 오른쪽 클릭으로 취소",
+        "opt.title": "캡처 도구 옵션",
+        "opt.sec_app": "응용 프로그램",
+        "opt.auto_copy": "항상 캡처를 클립보드에 복사",
+        "opt.sec_sel": "선택",
+        "opt.show_border": "캡처 후 주위에 선택 잉크 테두리 표시",
+        "opt.ink_color": "잉크 색:",
+        "opt.ok": "확인",
+        "opt.cancel": "취소",
+        "dlg.save_title": "다른 이름으로 저장",
+        "dlg.open_title": "주석을 달 이미지 열기",
+        "dlg.default_name": "캡처",
+        "filter.png": "PNG 이미지 (*.png)",
+        "filter.jpeg": "JPEG 이미지 (*.jpg, *.jpeg)",
+        "filter.images": "이미지 파일 (*.png, *.jpg, *.webp, *.bmp)",
+        "filter.all": "모든 파일",
+        "dlg.about_title": "캡처 도구 정보",
+        "dlg.about_body": (
+            "Aero7 캡처 도구 (Windows 7 Ultimate 스타일)\n"
+            "AlmaLinux 10용 네이티브 GTK4 + Cairo 화면 캡처 및 잉크 주석 도구입니다.\n\n"
+            "단축키:\n"
+            "  Ctrl+N — 새 캡처   ·   Ctrl+O — 이미지 열기\n"
+            "  Ctrl+S — 저장      ·   Ctrl+C — 클립보드에 복사\n"
+            "  Ctrl+Z / Ctrl+Y — 실행 취소 / 다시 실행\n"
+            "  1 / 2 / 3 — 펜 / 형광펜 / 지우개   ·   Esc — 취소"
+        ),
+        "toast.copied": "캡처를 클립보드에 복사했습니다",
+        "toast.auto_copied": "캡처 완료, 클립보드에 자동 복사됨",
+        "toast.saved": "저장됨: {name}",
+        "toast.cleared": "모든 주석을 지웠습니다",
+        "toast.save_err": "이미지 저장 실패: {detail}",
+        "toast.copy_err": "클립보드 복사 실패: {detail}",
+        "toast.countdown_esc": "{sec}초 후 캡처... (Esc로 취소)",
+        "status.no_img": "이미지 없음",
+        "status.strokes": "주석 {n}개",
+        "status.tool_pen": "펜 ({color}, {w}px)",
+        "status.tool_hl": "형광펜 (16px)",
+        "status.tool_eraser": "획 지우개",
+        "tip.new": "새 캡처 시작 (Ctrl+N)",
+        "tip.new_mode": "캡처 모드 선택",
+        "tip.delay": "캡처 지연 시간 설정",
+        "tip.cancel": "현재 캡처 또는 지연 취소 (Esc)",
+        "tip.options": "캡처 도구 옵션",
+        "tip.save": "캡처 저장 (Ctrl+S)",
+        "tip.copy": "클립보드에 복사 (Ctrl+C)",
+        "tip.pen": "펜 도구 (1)",
+        "tip.pen_menu": "펜 색 및 굵기 선택",
+        "tip.highlighter": "노란색 형광펜 (2)",
+        "tip.eraser": "획 지우개 (3)",
+        "tip.undo": "마지막 작업 실행 취소 (Ctrl+Z)",
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Vector Stroke Model & Geometry Helpers
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Stroke:
+    kind: str  # "pen" | "highlighter"
+    color: tuple[float, float, float]
+    alpha: float
+    width: float
+    points: list[tuple[float, float]] = field(default_factory=list)
+
+
+def _point_to_segment_dist(
+    px: float,
+    py: float,
+    ax: float,
+    ay: float,
+    bx: float,
+    by: float,
+) -> float:
+    dx = bx - ax
+    dy = by - ay
+    len_sq = dx * dx + dy * dy
+    if len_sq <= 1e-9:
+        return math.hypot(px - ax, py - ay)
+    t = ((px - ax) * dx + (py - ay) * dy) / len_sq
+    t = max(0.0, min(1.0, t))
+    proj_x = ax + t * dx
+    proj_y = ay + t * dy
+    return math.hypot(px - proj_x, py - proj_y)
+
+
+def _ccw(ax: float, ay: float, bx: float, by: float, cx: float, cy: float) -> float:
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+
+def _segments_intersect(
+    a1x: float,
+    a1y: float,
+    a2x: float,
+    a2y: float,
+    b1x: float,
+    b1y: float,
+    b2x: float,
+    b2y: float,
+) -> bool:
+    # Fast bounding box reject
+    if (
+        max(a1x, a2x) < min(b1x, b2x)
+        or max(b1x, b2x) < min(a1x, a2x)
+        or max(a1y, a2y) < min(b1y, b2y)
+        or max(b1y, b2y) < min(a1y, a2y)
+    ):
+        return False
+    d1 = _ccw(a1x, a1y, a2x, a2y, b1x, b1y)
+    d2 = _ccw(a1x, a1y, a2x, a2y, b2x, b2y)
+    d3 = _ccw(b1x, b1y, b2x, b2y, a1x, a1y)
+    d4 = _ccw(b1x, b1y, b2x, b2y, a2x, a2y)
+    return (d1 * d2 <= 0.0) and (d3 * d4 <= 0.0)
+
+
+def _segment_to_segment_dist(
+    a1x: float,
+    a1y: float,
+    a2x: float,
+    a2y: float,
+    b1x: float,
+    b1y: float,
+    b2x: float,
+    b2y: float,
+) -> float:
+    if _segments_intersect(a1x, a1y, a2x, a2y, b1x, b1y, b2x, b2y):
+        return 0.0
+    return min(
+        _point_to_segment_dist(a1x, a1y, b1x, b1y, b2x, b2y),
+        _point_to_segment_dist(a2x, a2y, b1x, b1y, b2x, b2y),
+        _point_to_segment_dist(b1x, b1y, a1x, a1y, a2x, a2y),
+        _point_to_segment_dist(b2x, b2y, a1x, a1y, a2x, a2y),
+    )
+
+
+def stroke_hit_test(
+    stroke: Stroke,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+) -> bool:
+    """Return True if eraser segment (x1,y1)-(x2,y2) hits any part of stroke."""
+    pts = stroke.points
+    if not pts:
+        return False
+    threshold = max(stroke.width * 0.5, 4.0) + 6.0
+    if len(pts) == 1:
+        return _point_to_segment_dist(pts[0][0], pts[0][1], x1, y1, x2, y2) <= threshold
+    for i in range(len(pts) - 1):
+        ax, ay = pts[i]
+        bx, by = pts[i + 1]
+        if _segment_to_segment_dist(x1, y1, x2, y2, ax, ay, bx, by) <= threshold:
+            return True
+    return False
+
+
+def draw_stroke(cr: cairo.Context, stroke: Stroke) -> None:
+    """Render a smooth anti-aliased Win7 Pen or Flat-Tip Translucent Highlighter stroke."""
+    pts = stroke.points
+    if not pts:
+        return
+    r, g, b = stroke.color
+    cr.save()
+    cr.set_source_rgba(r, g, b, stroke.alpha)
+    cr.set_line_width(stroke.width)
+
+    if stroke.kind == "highlighter":
+        cr.set_line_cap(cairo.LINE_CAP_SQUARE)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        if len(pts) == 1:
+            px, py = pts[0]
+            half = stroke.width * 0.5
+            cr.rectangle(px - half, py - half, stroke.width, stroke.width)
+            cr.fill()
+        else:
+            cr.move_to(pts[0][0], pts[0][1])
+            for px, py in pts[1:]:
+                cr.line_to(px, py)
+            cr.stroke()
+    else:
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        if len(pts) == 1:
+            cr.arc(pts[0][0], pts[0][1], stroke.width * 0.5, 0.0, 2.0 * math.pi)
+            cr.fill()
+        elif len(pts) == 2:
+            cr.move_to(pts[0][0], pts[0][1])
+            cr.line_to(pts[1][0], pts[1][1])
+            cr.stroke()
+        else:
+            # Quadratic midpoint smoothing converted to cubic Bezier for crisp Win7 ink
+            cr.move_to(pts[0][0], pts[0][1])
+            for i in range(1, len(pts) - 1):
+                cx, cy = pts[i]
+                nx, ny = pts[i + 1]
+                mx = 0.5 * (cx + nx)
+                my = 0.5 * (cy + ny)
+                px, py = (
+                    (0.5 * (pts[i - 1][0] + cx), 0.5 * (pts[i - 1][1] + cy))
+                    if i > 1
+                    else pts[0]
+                )
+                c1x = px + (2.0 / 3.0) * (cx - px)
+                c1y = py + (2.0 / 3.0) * (cy - py)
+                c2x = mx + (2.0 / 3.0) * (cx - mx)
+                c2y = my + (2.0 / 3.0) * (cy - my)
+                cr.curve_to(c1x, c1y, c2x, c2y, mx, my)
+            cr.line_to(pts[-1][0], pts[-1][1])
+            cr.stroke()
+    cr.restore()
+
+
+# ---------------------------------------------------------------------------
+# Pure Cairo / GdkPixbuf / Texture Utilities (Zero External Dependencies)
+# ---------------------------------------------------------------------------
+
+
+def pixbuf_to_cairo_surface(pixbuf: GdkPixbuf.Pixbuf) -> cairo.ImageSurface | None:
+    """Convert any GdkPixbuf.Pixbuf to a Cairo ImageSurface purely via C PNG buffer."""
+    for keys, vals in ((["compression"], ["0"]), ([], [])):
+        try:
+            ok, data = pixbuf.save_to_bufferv("png", keys, vals)
+            if ok and data:
+                return cairo.ImageSurface.create_from_png(io.BytesIO(data))
+        except Exception:
+            continue
+    return None
+
+
+def cairo_surface_to_png_bytes(surface: cairo.ImageSurface) -> bytes:
+    buf = io.BytesIO()
+    surface.write_to_png(buf)
+    return buf.getvalue()
+
+
+def cairo_surface_to_pixbuf(surface: cairo.ImageSurface) -> GdkPixbuf.Pixbuf:
+    png_data = cairo_surface_to_png_bytes(surface)
+    loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+    loader.write(png_data)
+    loader.close()
+    pb = loader.get_pixbuf()
+    if pb is None:
+        raise RuntimeError("GdkPixbufLoader returned None")
+    return pb
+
+
+def uri_to_local_path(uri: str) -> Path | None:
+    if not uri:
+        return None
+    try:
+        gf = Gio.File.new_for_uri(uri)
+        p = gf.get_path()
+        if p:
+            return Path(p)
+    except Exception:
+        pass
+    try:
+        parsed = urllib.parse.urlparse(uri)
+        if parsed.scheme in ("file", ""):
+            raw = urllib.parse.unquote(parsed.path)
+            if raw:
+                return Path(raw)
+    except Exception:
+        pass
+    return None
+
+
+def get_session_bus(app: Gtk.Application | None) -> Gio.DBusConnection:
+    if app is not None:
+        conn = app.get_dbus_connection()
+        if conn is not None:
+            return conn
+    return Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+
+# ---------------------------------------------------------------------------
+# Authentic Windows 7 Cairo Vector Glyphs for Snipping Tool
+# ---------------------------------------------------------------------------
+
+
+def make_snip_glyph(
+    kind: str,
+    width: int = 16,
+    height: int = 16,
+    color_cb: Callable[[], tuple[float, float, float]] | None = None,
+) -> Gtk.DrawingArea:
+    """Crisp subpixel Cairo vector icons matching Windows 7 SnippingTool.exe."""
+    area = Gtk.DrawingArea()
+    area.set_content_width(width)
+    area.set_content_height(height)
+    area.set_halign(Gtk.Align.CENTER)
+    area.set_valign(Gtk.Align.CENTER)
+
+    def _draw(widget: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        alpha = 1.0 if widget.is_sensitive() else 0.42
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+
+        if kind == "new":
+            # Iconic Win7 Snipping Tool red-handled scissors over dashed blue selection oval
+            cr.save()
+            cr.set_dash([2.0, 2.0])
+            cr.set_source_rgba(0.18, 0.48, 0.80, 0.80 * alpha)
+            cr.set_line_width(1.1)
+            cr.arc(8.2, 8.2, 6.2, 0.25, 2.0 * math.pi - 0.55)
+            cr.stroke()
+            cr.restore()
+
+            # Silver steel blades
+            cr.set_source_rgba(0.32, 0.42, 0.54, 0.96 * alpha)
+            cr.set_line_width(1.65)
+            cr.move_to(5.4, 10.6)
+            cr.line_to(14.0, 3.6)
+            cr.move_to(5.4, 5.4)
+            cr.line_to(14.0, 12.2)
+            cr.stroke()
+            # Blade glint
+            cr.set_source_rgba(0.92, 0.96, 1.0, 0.85 * alpha)
+            cr.set_line_width(0.7)
+            cr.move_to(7.5, 8.8)
+            cr.line_to(13.4, 4.1)
+            cr.stroke()
+            # Pivot screw
+            cr.arc(9.4, 7.9, 1.05, 0, 2 * math.pi)
+            cr.set_source_rgba(0.18, 0.26, 0.36, 0.95 * alpha)
+            cr.fill()
+            # Glossy Win7 crimson finger loops
+            for cy in (4.5, 11.5):
+                cr.arc(4.0, cy, 2.35, 0, 2 * math.pi)
+                cr.set_source_rgba(0.86, 0.14, 0.14, 0.96 * alpha)
+                cr.set_line_width(1.55)
+                cr.stroke()
+
+        elif kind == "delay":
+            # Win7 glossy stopwatch / timer
+            cx, cy, r = 8.0, 8.8, 5.4
+            cr.move_to(6.2, 2.0)
+            cr.line_to(9.8, 2.0)
+            cr.set_source_rgba(0.22, 0.42, 0.64, 0.95 * alpha)
+            cr.set_line_width(1.6)
+            cr.stroke()
+            cr.move_to(8.0, 2.0)
+            cr.line_to(8.0, 3.5)
+            cr.stroke()
+
+            face = cairo.RadialGradient(cx - 1.4, cy - 1.6, 0.5, cx, cy, r)
+            face.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.98 * alpha)
+            face.add_color_stop_rgba(1.0, 0.78, 0.90, 1.0, 0.96 * alpha)
+            cr.arc(cx, cy, r, 0, 2 * math.pi)
+            cr.set_source(face)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.16, 0.38, 0.64, 0.95 * alpha)
+            cr.set_line_width(1.3)
+            cr.stroke()
+
+            # Clock hands (navy hour + crimson second)
+            cr.move_to(cx, cy)
+            cr.line_to(cx, cy - 3.3)
+            cr.set_source_rgba(0.12, 0.28, 0.48, 0.96 * alpha)
+            cr.set_line_width(1.35)
+            cr.stroke()
+            cr.move_to(cx, cy)
+            cr.line_to(cx + 2.8, cy + 1.3)
+            cr.set_source_rgba(0.84, 0.16, 0.16, 0.96 * alpha)
+            cr.set_line_width(1.15)
+            cr.stroke()
+
+        elif kind == "cancel":
+            # Classic Win7 crimson X cross
+            cr.set_source_rgba(0.82, 0.16, 0.16, 0.96 * alpha)
+            cr.set_line_width(2.2)
+            cr.move_to(3.6, 3.6)
+            cr.line_to(12.4, 12.4)
+            cr.move_to(12.4, 3.6)
+            cr.line_to(3.6, 12.4)
+            cr.stroke()
+
+        elif kind == "options":
+            # Crisp glossy Win7 blue-silver gear
+            cx, cy = 8.0, 8.0
+            cr.set_source_rgba(0.20, 0.42, 0.66, 0.95 * alpha)
+            cr.set_line_width(2.0)
+            for i in range(8):
+                ang = i * math.pi / 4.0
+                cr.move_to(cx + math.cos(ang) * 4.2, cy + math.sin(ang) * 4.2)
+                cr.line_to(cx + math.cos(ang) * 6.3, cy + math.sin(ang) * 6.3)
+            cr.stroke()
+            gear = cairo.LinearGradient(0, 3, 0, 13)
+            gear.add_color_stop_rgba(0.0, 0.92, 0.96, 1.0, 0.98 * alpha)
+            gear.add_color_stop_rgba(1.0, 0.60, 0.76, 0.92, 0.98 * alpha)
+            cr.arc(cx, cy, 4.7, 0, 2 * math.pi)
+            cr.set_source(gear)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.16, 0.36, 0.58, 0.95 * alpha)
+            cr.set_line_width(1.2)
+            cr.stroke()
+            cr.arc(cx, cy, 2.0, 0, 2 * math.pi)
+            cr.set_source_rgba(0.95, 0.98, 1.0, 0.98 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.18, 0.38, 0.60, 0.90 * alpha)
+            cr.set_line_width(0.95)
+            cr.stroke()
+
+        elif kind == "save":
+            # Classic Win7 sapphire floppy disk
+            cr.rectangle(2.2, 2.0, 11.6, 12.0)
+            body = cairo.LinearGradient(0, 2.0, 0, 14.0)
+            body.add_color_stop_rgba(0.0, 0.30, 0.58, 0.88, 0.98 * alpha)
+            body.add_color_stop_rgba(1.0, 0.14, 0.38, 0.68, 0.98 * alpha)
+            cr.set_source(body)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.10, 0.28, 0.52, 0.96 * alpha)
+            cr.set_line_width(1.1)
+            cr.stroke()
+            # Top metal shutter
+            cr.rectangle(4.5, 2.4, 6.2, 4.2)
+            cr.set_source_rgba(0.92, 0.96, 1.0, 0.96 * alpha)
+            cr.fill()
+            cr.rectangle(8.4, 3.1, 1.4, 2.8)
+            cr.set_source_rgba(0.22, 0.44, 0.68, 0.92 * alpha)
+            cr.fill()
+            # Bottom paper label
+            cr.rectangle(4.0, 8.6, 8.0, 4.8)
+            cr.set_source_rgba(0.98, 0.99, 1.0, 0.98 * alpha)
+            cr.fill()
+            cr.set_source_rgba(0.42, 0.62, 0.84, 0.85 * alpha)
+            cr.set_line_width(0.85)
+            cr.move_to(5.2, 10.4)
+            cr.line_to(10.8, 10.4)
+            cr.move_to(5.2, 12.0)
+            cr.line_to(9.8, 12.0)
+            cr.stroke()
+
+        elif kind == "copy":
+            # Twin overlapping Win7 document pages
+            for ox, oy in ((2.0, 1.6), (5.4, 4.4)):
+                cr.rectangle(ox, oy, 8.2, 9.8)
+                pg = cairo.LinearGradient(ox, oy, ox, oy + 9.8)
+                pg.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.98 * alpha)
+                pg.add_color_stop_rgba(1.0, 0.84, 0.91, 0.98, 0.98 * alpha)
+                cr.set_source(pg)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.24, 0.44, 0.68, 0.94 * alpha)
+                cr.set_line_width(1.1)
+                cr.stroke()
+            cr.set_source_rgba(0.32, 0.56, 0.82, 0.88 * alpha)
+            cr.set_line_width(0.9)
+            for ly in (7.0, 9.2, 11.4):
+                cr.move_to(7.1, ly)
+                cr.line_to(11.9, ly)
+            cr.stroke()
+
+        elif kind == "pen":
+            # Dynamic colored angled Win7 pen nib + ink stroke tail
+            pr, pg, pb = color_cb() if color_cb else PEN_COLORS["red"]
+            # Tiny ink wave under nib
+            cr.move_to(2.0, 13.8)
+            cr.curve_to(4.2, 12.4, 6.2, 14.8, 8.8, 13.4)
+            cr.set_source_rgba(pr, pg, pb, 0.95 * alpha)
+            cr.set_line_width(1.6)
+            cr.stroke()
+            # Pen barrel (angled diagonal)
+            cr.move_to(4.0, 11.8)
+            cr.line_to(5.6, 8.4)
+            cr.line_to(11.8, 2.2)
+            cr.line_to(14.0, 4.4)
+            cr.line_to(7.8, 10.6)
+            cr.close_path()
+            cr.set_source_rgba(pr, pg, pb, 0.96 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.14, 0.18, 0.24, 0.85 * alpha)
+            cr.set_line_width(0.95)
+            cr.stroke()
+            # Silver grip tip
+            cr.move_to(3.2, 12.6)
+            cr.line_to(5.6, 8.4)
+            cr.line_to(7.8, 10.6)
+            cr.close_path()
+            cr.set_source_rgba(0.94, 0.96, 0.99, 0.96 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.24, 0.30, 0.38, 0.90 * alpha)
+            cr.set_line_width(0.8)
+            cr.stroke()
+
+        elif kind == "highlighter":
+            # Classic Win7 yellow flat-tip highlighter + yellow glow swatch
+            cr.rectangle(2.0, 11.8, 12.0, 3.0)
+            cr.set_source_rgba(1.0, 0.92, 0.0, 0.82 * alpha)
+            cr.fill()
+            # Marker body
+            cr.move_to(4.2, 11.2)
+            cr.line_to(6.0, 7.8)
+            cr.line_to(11.4, 2.0)
+            cr.line_to(14.2, 4.8)
+            cr.line_to(8.8, 10.6)
+            cr.close_path()
+            body = cairo.LinearGradient(6, 2, 14, 10)
+            body.add_color_stop_rgba(0.0, 1.0, 0.96, 0.42, 0.98 * alpha)
+            body.add_color_stop_rgba(1.0, 0.92, 0.78, 0.04, 0.98 * alpha)
+            cr.set_source(body)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.46, 0.38, 0.06, 0.92 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            # Chisel yellow tip
+            cr.move_to(3.4, 11.8)
+            cr.line_to(6.0, 7.8)
+            cr.line_to(8.8, 10.6)
+            cr.line_to(6.2, 12.0)
+            cr.close_path()
+            cr.set_source_rgba(1.0, 0.94, 0.16, 0.98 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.48, 0.40, 0.08, 0.88 * alpha)
+            cr.set_line_width(0.85)
+            cr.stroke()
+
+        elif kind == "eraser":
+            # Classic Win7 pink-and-blue rubber eraser block
+            cr.save()
+            # Pink lower half
+            cr.move_to(2.4, 10.2)
+            cr.line_to(6.8, 5.8)
+            cr.line_to(10.8, 9.8)
+            cr.line_to(7.0, 13.6)
+            cr.line_to(4.0, 13.6)
+            cr.close_path()
+            cr.set_source_rgba(0.96, 0.66, 0.72, 0.98 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.56, 0.28, 0.34, 0.92 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            # Blue upper half
+            cr.move_to(6.8, 5.8)
+            cr.line_to(10.2, 2.4)
+            cr.line_to(14.2, 6.4)
+            cr.line_to(10.8, 9.8)
+            cr.close_path()
+            cr.set_source_rgba(0.44, 0.72, 0.96, 0.98 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.18, 0.40, 0.66, 0.94 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            # Eraser baseline
+            cr.move_to(2.0, 13.8)
+            cr.line_to(13.8, 13.8)
+            cr.set_source_rgba(0.44, 0.56, 0.70, 0.65 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            cr.restore()
+
+        elif kind == "undo":
+            # Curved sapphire-blue Win7 Undo arrow
+            cr.set_source_rgba(0.14, 0.44, 0.78, 0.96 * alpha)
+            cr.set_line_width(2.0)
+            cr.move_to(4.4, 6.4)
+            cr.curve_to(8.8, 4.2, 13.4, 6.2, 13.0, 10.2)
+            cr.curve_to(12.6, 12.6, 10.2, 13.6, 7.2, 13.4)
+            cr.stroke()
+            # Arrowhead
+            cr.move_to(2.4, 6.6)
+            cr.line_to(6.8, 3.6)
+            cr.line_to(6.4, 8.8)
+            cr.close_path()
+            cr.fill()
+
+        elif kind == "chevron":
+            # Micro dark-navy dropdown chevron
+            cx, cy = w / 2.0, h / 2.0
+            cr.move_to(cx - 3.0, cy - 1.4)
+            cr.line_to(cx + 3.0, cy - 1.4)
+            cr.line_to(cx, cy + 2.4)
+            cr.close_path()
+            cr.set_source_rgba(0.12, 0.28, 0.48, 0.94 * alpha)
+            cr.fill()
+
+        elif kind == "swatch":
+            sr, sg, sb = color_cb() if color_cb else (0.88, 0.12, 0.12)
+            cr.rectangle(1.5, 1.5, w - 3.0, h - 3.0)
+            cr.set_source_rgba(sr, sg, sb, 0.98 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.16, 0.24, 0.34, 0.75 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+    area.set_draw_func(_draw)
+    return area
+
+
+# ---------------------------------------------------------------------------
+# Fullscreen Borderless Cairo Crop Overlay (Rectangular & Free-form Snip)
+# ---------------------------------------------------------------------------
+
+
+class Aero7CropOverlay(Gtk.Window):
+    """
+    Borderless fullscreen overlay showing the frozen desktop veiled with
+    authentic Windows 7 translucent milky-white haze (rgba(255,255,255,0.44)).
+    Clears the selected rectangle or free-form polygon to 100% vivid crystal
+    clarity using Cairo FILL_RULE_EVEN_ODD, draws a crisp #ff1e1e 2px border
+    and live W x H pixel badge, and crops exact pixels on mouse release.
+    """
+
+    def __init__(
+        self,
+        app: Gtk.Application,
+        full_pixbuf: GdkPixbuf.Pixbuf,
+        full_surface: cairo.ImageSurface,
+        mode: str,
+        hint_text: str,
+        on_complete: Callable[[cairo.ImageSurface, list[tuple[float, float]] | None], None],
+        on_cancel: Callable[[], None],
+    ) -> None:
+        super().__init__(application=app)
+        self.add_css_class("sn-crop-overlay")
+        self.set_decorated(False)
+        self.set_title("Aero7 Snip Selection")
+
+        self._full_pixbuf = full_pixbuf
+        self._full_surface = full_surface
+        self._pb_w = full_pixbuf.get_width()
+        self._pb_h = full_pixbuf.get_height()
+        self._mode = mode  # MODE_RECT | MODE_FREEFORM
+        self._hint_text = hint_text
+        self._on_complete = on_complete
+        self._on_cancel = on_cancel
+        self._finished = False
+
+        # Selection state (logical overlay coordinates)
+        self._dragging = False
+        self._start_x = 0.0
+        self._start_y = 0.0
+        self._cur_x = 0.0
+        self._cur_y = 0.0
+        self._free_pts: list[tuple[float, float]] = []
+
+        self.area = Gtk.DrawingArea()
+        self.area.set_hexpand(True)
+        self.area.set_vexpand(True)
+        self.area.set_focusable(True)
+        self.area.set_draw_func(self._draw)
+        self.set_child(self.area)
+
+        # Crosshair cursor across overlay
+        try:
+            self.set_cursor_from_name("crosshair")
+            self.area.set_cursor_from_name("crosshair")
+        except Exception:
+            pass
+
+        # Left-button drag selection
+        drag = Gtk.GestureDrag()
+        drag.set_button(1)
+        drag.connect("drag-begin", self._on_drag_begin)
+        drag.connect("drag-update", self._on_drag_update)
+        drag.connect("drag-end", self._on_drag_end)
+        self.area.add_controller(drag)
+
+        # Right-click cancels cleanly
+        rclick = Gtk.GestureClick()
+        rclick.set_button(3)
+        rclick.connect("pressed", lambda *_a: self._cancel())
+        self.area.add_controller(rclick)
+
+        # Escape cancels cleanly
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+
+        self.connect("close-request", self._on_close_request)
+        self.connect("map", lambda _w: self.area.grab_focus())
+        self.fullscreen()
+
+    def _on_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        _state: Gdk.ModifierType,
+    ) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            self._cancel()
+            return True
+        return False
+
+    def _on_close_request(self, *_args) -> bool:
+        if not self._finished:
+            self._finished = True
+            GLib.idle_add(self._on_cancel)
+        return False
+
+    def _cancel(self) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        self.close()
+        GLib.idle_add(self._on_cancel)
+
+    def _on_drag_begin(self, _gesture: Gtk.GestureDrag, start_x: float, start_y: float) -> None:
+        self._dragging = True
+        self._start_x = start_x
+        self._start_y = start_y
+        self._cur_x = start_x
+        self._cur_y = start_y
+        if self._mode == MODE_FREEFORM:
+            self._free_pts = [(start_x, start_y)]
+        self.area.queue_draw()
+
+    def _on_drag_update(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        if not self._dragging:
+            return
+        w = max(1, self.area.get_width())
+        h = max(1, self.area.get_height())
+        nx = max(0.0, min(float(w), self._start_x + offset_x))
+        ny = max(0.0, min(float(h), self._start_y + offset_y))
+        self._cur_x = nx
+        self._cur_y = ny
+        if self._mode == MODE_FREEFORM:
+            if not self._free_pts or math.hypot(nx - self._free_pts[-1][0], ny - self._free_pts[-1][1]) >= 2.0:
+                self._free_pts.append((nx, ny))
+        self.area.queue_draw()
+
+    def _on_drag_end(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        if not self._dragging:
+            return
+        self._dragging = False
+        w = max(1, self.area.get_width())
+        h = max(1, self.area.get_height())
+        nx = max(0.0, min(float(w), self._start_x + offset_x))
+        ny = max(0.0, min(float(h), self._start_y + offset_y))
+        self._cur_x = nx
+        self._cur_y = ny
+
+        scale_x = self._pb_w / float(w)
+        scale_y = self._pb_h / float(h)
+
+        if self._mode == MODE_RECT:
+            x1 = min(self._start_x, nx)
+            y1 = min(self._start_y, ny)
+            x2 = max(self._start_x, nx)
+            y2 = max(self._start_y, ny)
+            if (x2 - x1) < 4.0 or (y2 - y1) < 4.0:
+                self.area.queue_draw()
+                return
+            px = max(0, min(self._pb_w - 1, int(round(x1 * scale_x))))
+            py = max(0, min(self._pb_h - 1, int(round(y1 * scale_y))))
+            pw = max(1, min(self._pb_w - px, int(round((x2 - x1) * scale_x))))
+            ph = max(1, min(self._pb_h - py, int(round((y2 - y1) * scale_y))))
+            cropped_pb = self._full_pixbuf.new_subpixbuf(px, py, pw, ph).copy()
+            surf = pixbuf_to_cairo_surface(cropped_pb)
+            if surf is None:
+                self._cancel()
+                return
+            self._finish_with(surf, None)
+        else:
+            if not self._free_pts or math.hypot(nx - self._free_pts[-1][0], ny - self._free_pts[-1][1]) >= 1.5:
+                self._free_pts.append((nx, ny))
+            if len(self._free_pts) < 3:
+                self._free_pts.clear()
+                self.area.queue_draw()
+                return
+            img_pts = [
+                (
+                    max(0.0, min(float(self._pb_w), px * scale_x)),
+                    max(0.0, min(float(self._pb_h), py * scale_y)),
+                )
+                for (px, py) in self._free_pts
+            ]
+            min_x = max(0, int(math.floor(min(p[0] for p in img_pts))))
+            min_y = max(0, int(math.floor(min(p[1] for p in img_pts))))
+            max_x = min(self._pb_w, int(math.ceil(max(p[0] for p in img_pts))))
+            max_y = min(self._pb_h, int(math.ceil(max(p[1] for p in img_pts))))
+            pw = max_x - min_x
+            ph = max_y - min_y
+            if pw < 4 or ph < 4:
+                self._free_pts.clear()
+                self.area.queue_draw()
+                return
+            out_surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, pw, ph)
+            cr = cairo.Context(out_surf)
+            rel_pts = [(p[0] - min_x, p[1] - min_y) for p in img_pts]
+            cr.move_to(rel_pts[0][0], rel_pts[0][1])
+            for rx, ry in rel_pts[1:]:
+                cr.line_to(rx, ry)
+            cr.close_path()
+            cr.clip()
+            cr.set_source_surface(self._full_surface, -min_x, -min_y)
+            cr.paint()
+            self._finish_with(out_surf, rel_pts)
+
+    def _finish_with(
+        self,
+        surface: cairo.ImageSurface,
+        poly: list[tuple[float, float]] | None,
+    ) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        self.close()
+        GLib.idle_add(self._on_complete, surface, poly)
+
+    def _draw_rounded_rect(self, cr: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2.0, 0.0)
+        cr.arc(x + w - r, y + h - r, r, 0.0, math.pi / 2.0)
+        cr.arc(x + r, y + h - r, r, math.pi / 2.0, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
+        cr.close_path()
+
+    def _draw(self, _widget: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if w <= 0 or h <= 0:
+            return
+
+        # 1. Paint frozen desktop at full screen
+        cr.save()
+        cr.scale(w / float(self._pb_w), h / float(self._pb_h))
+        cr.set_source_surface(self._full_surface, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+        cr.paint()
+        cr.restore()
+
+        scale_x = self._pb_w / float(w)
+        scale_y = self._pb_h / float(h)
+
+        # 2. Paint Win7 milky-white veil rgba(255,255,255,0.44), punching clear hole in selection
+        cr.save()
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        cr.rectangle(0, 0, w, h)
+
+        has_rect = (
+            self._dragging
+            and self._mode == MODE_RECT
+            and abs(self._cur_x - self._start_x) >= 2.0
+            and abs(self._cur_y - self._start_y) >= 2.0
+        )
+        has_free = self._dragging and self._mode == MODE_FREEFORM and len(self._free_pts) >= 3
+
+        if has_rect:
+            rx = min(self._start_x, self._cur_x)
+            ry = min(self._start_y, self._cur_y)
+            rw = abs(self._cur_x - self._start_x)
+            rh = abs(self._cur_y - self._start_y)
+            cr.rectangle(rx, ry, rw, rh)
+        elif has_free:
+            cr.move_to(self._free_pts[0][0], self._free_pts[0][1])
+            for px, py in self._free_pts[1:]:
+                cr.line_to(px, py)
+            cr.close_path()
+
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.44)
+        cr.fill()
+        cr.restore()
+
+        # 3. Crisp #ff1e1e 2px red border + live W x H pixel badge
+        badge_text = ""
+        badge_anchor_x = 0.0
+        badge_anchor_y = 0.0
+
+        if has_rect:
+            rx = min(self._start_x, self._cur_x)
+            ry = min(self._start_y, self._cur_y)
+            rw = abs(self._cur_x - self._start_x)
+            rh = abs(self._cur_y - self._start_y)
+            cr.save()
+            cr.rectangle(rx, ry, rw, rh)
+            cr.set_source_rgba(1.0, 0x1E / 255.0, 0x1E / 255.0, 0.96)
+            cr.set_line_width(2.0)
+            cr.stroke()
+            cr.restore()
+
+            px_w = max(1, int(round(rw * scale_x)))
+            px_h = max(1, int(round(rh * scale_y)))
+            badge_text = f"{px_w} × {px_h}"
+            badge_anchor_x = rx
+            badge_anchor_y = ry - 26.0 if ry >= 30.0 else ry + rh + 6.0
+
+        elif self._dragging and self._mode == MODE_FREEFORM and len(self._free_pts) >= 2:
+            cr.save()
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_join(cairo.LINE_JOIN_ROUND)
+            cr.move_to(self._free_pts[0][0], self._free_pts[0][1])
+            for px, py in self._free_pts[1:]:
+                cr.line_to(px, py)
+            cr.set_source_rgba(1.0, 0x1E / 255.0, 0x1E / 255.0, 0.96)
+            cr.set_line_width(2.0)
+            cr.stroke()
+            # Subtle dashed closing guide line
+            cr.set_dash([4.0, 4.0])
+            cr.set_source_rgba(1.0, 0x1E / 255.0, 0x1E / 255.0, 0.65)
+            cr.set_line_width(1.4)
+            cr.move_to(self._free_pts[-1][0], self._free_pts[-1][1])
+            cr.line_to(self._free_pts[0][0], self._free_pts[0][1])
+            cr.stroke()
+            cr.restore()
+
+            xs = [p[0] for p in self._free_pts]
+            ys = [p[1] for p in self._free_pts]
+            px_w = max(1, int(round((max(xs) - min(xs)) * scale_x)))
+            px_h = max(1, int(round((max(ys) - min(ys)) * scale_y)))
+            badge_text = f"{px_w} × {px_h}"
+            badge_anchor_x = self._cur_x + 14.0
+            badge_anchor_y = self._cur_y + 14.0
+
+        if badge_text:
+            cr.save()
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(12.0)
+            ext = cr.text_extents(badge_text)
+            bw = ext.width + 16.0
+            bh = 22.0
+            bx = max(8.0, min(w - bw - 8.0, badge_anchor_x))
+            by = max(8.0, min(h - bh - 8.0, badge_anchor_y))
+            self._draw_rounded_rect(cr, bx, by, bw, bh, 4.0)
+            cr.set_source_rgba(0.08, 0.14, 0.22, 0.86)
+            cr.fill_preserve()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.42)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.98)
+            cr.move_to(bx + 8.0, by + 15.0)
+            cr.show_text(badge_text)
+            cr.restore()
+
+        # 4. Top-center translucent Aero instruction hint (before user drags)
+        if not self._dragging and self._hint_text:
+            cr.save()
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+            cr.set_font_size(12.5)
+            ext = cr.text_extents(self._hint_text)
+            pw = ext.width + 26.0
+            ph = 28.0
+            px = (w - pw) * 0.5
+            py = 18.0
+            self._draw_rounded_rect(cr, px, py, pw, ph, 5.0)
+            grad = cairo.LinearGradient(0, py, 0, py + ph)
+            grad.add_color_stop_rgba(0.0, 0.98, 0.99, 1.0, 0.94)
+            grad.add_color_stop_rgba(1.0, 0.87, 0.93, 0.99, 0.94)
+            cr.set_source(grad)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.32, 0.54, 0.78, 0.88)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            cr.set_source_rgba(0.08, 0.20, 0.34, 0.98)
+            cr.move_to(px + 13.0, py + 18.5)
+            cr.show_text(self._hint_text)
+            cr.restore()
+
+
+# ---------------------------------------------------------------------------
+# Main Aero7 Snipping Tool Window (Compact Launcher + Annotation Editor)
+# ---------------------------------------------------------------------------
+
+
+class Aero7SnippingWindow(Aero7AppWindow):
+    def __init__(
+        self,
+        app: Gtk.Application,
+        initial_path: Path | None = None,
+        initial_mode: str | None = None,
+    ) -> None:
+        # Load saved options first
+        self.opt_auto_copy = True
+        self.opt_show_border = True
+        self.opt_border_color = "red"
+        self._load_user_options()
+
+        # Core application state
+        self.window_mode = "editor" if (initial_path is not None or initial_mode == "editor") else "compact"
+        self.capture_mode = MODE_RECT
+        self.delay_seconds = 0
+
+        # Active annotation tool state
+        self.active_tool = "pen"  # "pen" | "highlighter" | "eraser"
+        self.pen_color_key = "red"  # "red" | "blue" | "black"
+        self.pen_width = 4  # 2 | 4 | 7
+        self._syncing_tools = False
+
+        # Captured / opened image + vector strokes
+        self._base_surface: cairo.ImageSurface | None = None
+        self._img_w = 0
+        self._img_h = 0
+        self._source_path: Path | None = None
+        self._freeform_poly: list[tuple[float, float]] | None = None
+        self.strokes: list[Stroke] = []
+        self._active_stroke: Stroke | None = None
+        self._undo_stack: list[tuple[Any, ...]] = []
+        self._redo_stack: list[tuple[Any, ...]] = []
+
+        # Canvas drag tracking (image coordinates)
+        self._drag_start_x = 0.0
+        self._drag_start_y = 0.0
+        self._eraser_prev: tuple[float, float] | None = None
+        self._img_origin_x = 0.0
+        self._img_origin_y = 0.0
+
+        # Async capture / countdown / portal / toast state
+        self._countdown_timer = 0
+        self._countdown_remaining = 0
+        self._capture_delay_timer = 0
+        self._toast_timer = 0
+        self._capture_in_progress = False
+        self._capture_seq = 0
+        self._portal_sub_id = 0
+        self._portal_conn: Gio.DBusConnection | None = None
+        self._portal_req_path: str | None = None
+        self._crop_overlay: Aero7CropOverlay | None = None
+        self._compact_status_key = "instr.idle"
+        self._compact_status_kwargs: dict[str, Any] = {}
+        self._compact_status_style = ""  # "" | "countdown" | "warn"
+
+        init_w = EDITOR_DEFAULT_W if self.window_mode == "editor" else COMPACT_W
+        init_h = EDITOR_DEFAULT_H if self.window_mode == "editor" else COMPACT_H
+
+        super().__init__(
+            app=app,
+            title="Snipping Tool",
+            icon_name="accessories-screenshot",
+            width=init_w,
+            height=init_h,
+            show_min=True,
+            show_max=False,
+            white_client=False,
+            extra_css=Path(__file__).resolve().parent / "snipping.css",
+        )
+
+        self.i18n = BaseI18n(STRINGS, self.gsettings)
+        self._lang_sig_id = 0
+        if self.gsettings is not None:
+            try:
+                self._lang_sig_id = self.gsettings.connect(
+                    "changed::theme-language",
+                    self._on_lang_changed,
+                )
+            except Exception:
+                self._lang_sig_id = 0
+
+        # Inject dynamic Maximize caption button into Aero7AppWindow's titlebar capsule
+        # (hidden in Compact mode, visible in Editor mode!)
+        self.btn_cap_max: Gtk.Button | None = None
+        self._cap_max_icon: Gtk.Image | None = None
+        self._install_dynamic_max_button()
+        self.connect("notify::maximized", self._on_maximized_changed)
+
+        # Build Compact Launcher View & Annotation Editor View inside client_box
+        self._build_compact_view()
+        self._build_editor_view()
+
+        # Global drag-and-drop onto the entire window client area (works in both states!)
+        drop_target = Gtk.DropTarget(actions=Gdk.DragAction.COPY)
+        drop_target.set_gtypes([Gdk.FileList, Gio.File])
+        drop_target.connect("drop", self._on_file_drop)
+        self.client_box.add_controller(drop_target)
+
+        # Keyboard shortcuts & cleanup hook
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+        self.connect("close-request", self._on_close_request)
+
+        # Apply initial state & localized text
+        self._set_active_tool(self.active_tool)
+        self._apply_window_mode(self.window_mode, resize=False)
+        self._apply_i18n()
+        self._sync_ui_state()
+
+        if initial_path is not None:
+            self.open_image_file(initial_path)
+
+    # ------------------------------------------------------------------
+    # Persistent User Options
+    # ------------------------------------------------------------------
+
+    def _load_user_options(self) -> None:
+        try:
+            if CONFIG_PATH.is_file():
+                data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self.opt_auto_copy = bool(data.get("auto_copy", True))
+                    self.opt_show_border = bool(data.get("show_border", True))
+                    bc = str(data.get("border_color", "red"))
+                    if bc in BORDER_COLORS:
+                        self.opt_border_color = bc
+        except Exception:
+            pass
+
+    def _save_user_options(self) -> None:
+        try:
+            CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            CONFIG_PATH.write_text(
+                json.dumps(
+                    {
+                        "auto_copy": self.opt_auto_copy,
+                        "show_border": self.opt_show_border,
+                        "border_color": self.opt_border_color,
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Dynamic Maximize Caption Button (Compact vs Editor Window Chrome)
+    # ------------------------------------------------------------------
+
+    def _install_dynamic_max_button(self) -> None:
+        overlay = self.titlebar_handle.get_child()
+        cap_wrap: Gtk.Box | None = None
+        if overlay is not None:
+            child = overlay.get_first_child()
+            while child is not None:
+                if child.has_css_class("aero7-caption-wrap") and isinstance(child, Gtk.Box):
+                    cap_wrap = child
+                    break
+                child = child.get_next_sibling()
+        if cap_wrap is None:
+            return
+        first_btn = cap_wrap.get_first_child()
+        if first_btn is None:
+            return
+        btn_max = Gtk.Button()
+        btn_max.add_css_class("aero7-cap-btn")
+        btn_max.add_css_class("mid")
+        img = Gtk.Image.new_from_icon_name("window-maximize-symbolic")
+        btn_max.set_child(img)
+        btn_max.connect(
+            "clicked",
+            lambda _b: self.unmaximize() if self.is_maximized() else self.maximize(),
+        )
+        cap_wrap.insert_child_after(btn_max, first_btn)
+        self.btn_cap_max = btn_max
+        self._cap_max_icon = img
+
+    def _on_maximized_changed(self, *_args) -> None:
+        if self._cap_max_icon is not None:
+            icon = "window-restore-symbolic" if self.is_maximized() else "window-maximize-symbolic"
+            self._cap_max_icon.set_from_icon_name(icon)
+
+    # ------------------------------------------------------------------
+    # UI Construction: Compact Capture Launcher State (396x128)
+    # ------------------------------------------------------------------
+
+    def _build_compact_view(self) -> None:
+        self.compact_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.compact_view.set_hexpand(True)
+        self.compact_view.set_vexpand(True)
+
+        # Win7 Ice-Blue Gloss Snipping Toolbar
+        tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        tb.add_css_class("sn-toolbar")
+        tb.add_css_class("sn-toolbar-compact")
+
+        # Split Button: [✂ New] | [▾]
+        new_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        new_group.add_css_class("sn-split-group")
+
+        self.btn_compact_new = Gtk.Button()
+        self.btn_compact_new.add_css_class("sn-tb-btn")
+        self.btn_compact_new.add_css_class("sn-split-main")
+        new_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        new_inner.append(make_snip_glyph("new", 16, 16))
+        self.lbl_compact_new = Gtk.Label()
+        new_inner.append(self.lbl_compact_new)
+        self.btn_compact_new.set_child(new_inner)
+        self.btn_compact_new.connect("clicked", lambda _b: self.start_capture())
+        new_group.append(self.btn_compact_new)
+
+        self.btn_compact_new_arrow = Gtk.Button()
+        self.btn_compact_new_arrow.add_css_class("sn-tb-btn")
+        self.btn_compact_new_arrow.add_css_class("sn-split-arrow")
+        self.btn_compact_new_arrow.set_child(make_snip_glyph("chevron", 8, 12))
+        self.btn_compact_new_arrow.connect("clicked", self._show_mode_popover)
+        new_group.append(self.btn_compact_new_arrow)
+        tb.append(new_group)
+
+        # Delay dropdown button: [⏱ Delay ▾]
+        self.btn_compact_delay = Gtk.Button()
+        self.btn_compact_delay.add_css_class("sn-tb-btn")
+        delay_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        delay_inner.append(make_snip_glyph("delay", 16, 16))
+        self.lbl_compact_delay = Gtk.Label()
+        delay_inner.append(self.lbl_compact_delay)
+        delay_inner.append(make_snip_glyph("chevron", 8, 12))
+        self.btn_compact_delay.set_child(delay_inner)
+        self.btn_compact_delay.connect("clicked", self._show_delay_popover)
+        tb.append(self.btn_compact_delay)
+
+        # Cancel button: [✖ Cancel]
+        self.btn_compact_cancel = Gtk.Button()
+        self.btn_compact_cancel.add_css_class("sn-tb-btn")
+        cancel_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        cancel_inner.append(make_snip_glyph("cancel", 14, 14))
+        self.lbl_compact_cancel = Gtk.Label()
+        cancel_inner.append(self.lbl_compact_cancel)
+        self.btn_compact_cancel.set_child(cancel_inner)
+        self.btn_compact_cancel.connect("clicked", lambda _b: self.cancel_capture())
+        tb.append(self.btn_compact_cancel)
+
+        # Options button: [⚙ Options]
+        self.btn_compact_options = Gtk.Button()
+        self.btn_compact_options.add_css_class("sn-tb-btn")
+        opt_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        opt_inner.append(make_snip_glyph("options", 15, 15))
+        self.lbl_compact_options = Gtk.Label()
+        opt_inner.append(self.lbl_compact_options)
+        self.btn_compact_options.set_child(opt_inner)
+        self.btn_compact_options.connect("clicked", lambda _b: self._show_options_dialog())
+        tb.append(self.btn_compact_options)
+
+        self.compact_view.append(tb)
+
+        # Crisp pale-white bottom instruction strip
+        strip = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        strip.add_css_class("sn-instruction-strip")
+        strip.set_hexpand(True)
+        strip.set_vexpand(True)
+        strip.set_valign(Gtk.Align.FILL)
+
+        self.lbl_instruction = Gtk.Label(xalign=0.0)
+        self.lbl_instruction.add_css_class("sn-instruction-text")
+        self.lbl_instruction.set_wrap(True)
+        self.lbl_instruction.set_max_width_chars(44)
+        strip.append(self.lbl_instruction)
+
+        self.lbl_mode_hint = Gtk.Label(xalign=0.0)
+        self.lbl_mode_hint.add_css_class("sn-mode-hint")
+        self.lbl_mode_hint.set_ellipsize(Pango.EllipsizeMode.END)
+        strip.append(self.lbl_mode_hint)
+
+        self.compact_view.append(strip)
+        self.client_box.append(self.compact_view)
+
+    # ------------------------------------------------------------------
+    # UI Construction: Annotation Editor State (860x580, Maximize Enabled)
+    # ------------------------------------------------------------------
+
+    def _build_editor_view(self) -> None:
+        self.editor_view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.editor_view.set_hexpand(True)
+        self.editor_view.set_vexpand(True)
+
+        # 1. Authentic Win7 Menubar (.aero7-menubar)
+        menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
+        menubar.add_css_class("aero7-menubar")
+
+        self.mb_file = Gtk.Button()
+        self.mb_file.add_css_class("aero7-menu-btn")
+        self.mb_file.connect("clicked", self._show_file_menu)
+        menubar.append(self.mb_file)
+
+        self.mb_edit = Gtk.Button()
+        self.mb_edit.add_css_class("aero7-menu-btn")
+        self.mb_edit.connect("clicked", self._show_edit_menu)
+        menubar.append(self.mb_edit)
+
+        self.mb_tools = Gtk.Button()
+        self.mb_tools.add_css_class("aero7-menu-btn")
+        self.mb_tools.connect("clicked", self._show_tools_menu)
+        menubar.append(self.mb_tools)
+
+        self.mb_help = Gtk.Button()
+        self.mb_help.add_css_class("aero7-menu-btn")
+        self.mb_help.connect("clicked", self._show_help_menu)
+        menubar.append(self.mb_help)
+
+        self.editor_view.append(menubar)
+
+        # 2. Authentic Win7 Ice-Blue Gloss Annotation Toolbar
+        etb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        etb.add_css_class("sn-toolbar")
+
+        # Split Button: [✂ New] | [▾]
+        ed_new_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        ed_new_group.add_css_class("sn-split-group")
+
+        self.btn_ed_new = Gtk.Button()
+        self.btn_ed_new.add_css_class("sn-tb-btn")
+        self.btn_ed_new.add_css_class("sn-split-main")
+        ed_new_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        ed_new_inner.append(make_snip_glyph("new", 16, 16))
+        self.lbl_ed_new = Gtk.Label()
+        ed_new_inner.append(self.lbl_ed_new)
+        self.btn_ed_new.set_child(ed_new_inner)
+        self.btn_ed_new.connect("clicked", lambda _b: self.start_capture())
+        ed_new_group.append(self.btn_ed_new)
+
+        self.btn_ed_new_arrow = Gtk.Button()
+        self.btn_ed_new_arrow.add_css_class("sn-tb-btn")
+        self.btn_ed_new_arrow.add_css_class("sn-split-arrow")
+        self.btn_ed_new_arrow.set_child(make_snip_glyph("chevron", 8, 12))
+        self.btn_ed_new_arrow.connect("clicked", self._show_mode_popover)
+        ed_new_group.append(self.btn_ed_new_arrow)
+        etb.append(ed_new_group)
+
+        # Save Snip
+        self.btn_save = Gtk.Button()
+        self.btn_save.add_css_class("sn-tb-btn")
+        save_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        save_inner.append(make_snip_glyph("save", 16, 16))
+        self.lbl_save = Gtk.Label()
+        save_inner.append(self.lbl_save)
+        self.btn_save.set_child(save_inner)
+        self.btn_save.connect("clicked", lambda _b: self.save_snip_dialog())
+        etb.append(self.btn_save)
+
+        # Copy
+        self.btn_copy = Gtk.Button()
+        self.btn_copy.add_css_class("sn-tb-btn")
+        copy_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        copy_inner.append(make_snip_glyph("copy", 16, 16))
+        self.lbl_copy = Gtk.Label()
+        copy_inner.append(self.lbl_copy)
+        self.btn_copy.set_child(copy_inner)
+        self.btn_copy.connect("clicked", lambda _b: self.copy_to_clipboard(show_toast=True))
+        etb.append(self.btn_copy)
+
+        # Separator
+        sep1 = Gtk.Box()
+        sep1.add_css_class("sn-tb-sep")
+        etb.append(sep1)
+
+        # Pen Split Toggle: [✒ Pen] | [▾]
+        pen_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        pen_group.add_css_class("sn-split-group")
+
+        self.btn_tool_pen = Gtk.ToggleButton()
+        self.btn_tool_pen.add_css_class("sn-tb-btn")
+        self.btn_tool_pen.add_css_class("sn-split-main")
+        pen_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        self.pen_glyph = make_snip_glyph(
+            "pen",
+            16,
+            16,
+            color_cb=lambda: PEN_COLORS.get(self.pen_color_key, PEN_COLORS["red"]),
+        )
+        pen_inner.append(self.pen_glyph)
+        self.lbl_pen = Gtk.Label()
+        pen_inner.append(self.lbl_pen)
+        self.btn_tool_pen.set_child(pen_inner)
+        self.btn_tool_pen.connect("toggled", self._on_tool_toggled, "pen")
+        pen_group.append(self.btn_tool_pen)
+
+        self.btn_pen_arrow = Gtk.Button()
+        self.btn_pen_arrow.add_css_class("sn-tb-btn")
+        self.btn_pen_arrow.add_css_class("sn-split-arrow")
+        self.btn_pen_arrow.set_child(make_snip_glyph("chevron", 8, 12))
+        self.btn_pen_arrow.connect("clicked", self._show_pen_popover)
+        pen_group.append(self.btn_pen_arrow)
+        etb.append(pen_group)
+
+        # Highlighter Toggle
+        self.btn_tool_hl = Gtk.ToggleButton()
+        self.btn_tool_hl.add_css_class("sn-tb-btn")
+        hl_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        hl_inner.append(make_snip_glyph("highlighter", 16, 16))
+        self.lbl_hl = Gtk.Label()
+        hl_inner.append(self.lbl_hl)
+        self.btn_tool_hl.set_child(hl_inner)
+        self.btn_tool_hl.connect("toggled", self._on_tool_toggled, "highlighter")
+        etb.append(self.btn_tool_hl)
+
+        # Eraser Toggle
+        self.btn_tool_eraser = Gtk.ToggleButton()
+        self.btn_tool_eraser.add_css_class("sn-tb-btn")
+        er_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        er_inner.append(make_snip_glyph("eraser", 16, 16))
+        self.lbl_eraser = Gtk.Label()
+        er_inner.append(self.lbl_eraser)
+        self.btn_tool_eraser.set_child(er_inner)
+        self.btn_tool_eraser.connect("toggled", self._on_tool_toggled, "eraser")
+        etb.append(self.btn_tool_eraser)
+
+        # Undo
+        self.btn_undo = Gtk.Button()
+        self.btn_undo.add_css_class("sn-tb-btn")
+        undo_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        undo_inner.append(make_snip_glyph("undo", 16, 16))
+        self.lbl_undo = Gtk.Label()
+        undo_inner.append(self.lbl_undo)
+        self.btn_undo.set_child(undo_inner)
+        self.btn_undo.connect("clicked", lambda _b: self.undo())
+        etb.append(self.btn_undo)
+
+        self.editor_view.append(etb)
+
+        # 3. Center Crisp #eef3fa Canvas Stage (ScrolledWindow + DrawingArea + Overlays)
+        self.stage_overlay = Gtk.Overlay()
+        self.stage_overlay.add_css_class("sn-editor-stage")
+        self.stage_overlay.set_hexpand(True)
+        self.stage_overlay.set_vexpand(True)
+
+        self.canvas_scroll = Gtk.ScrolledWindow()
+        self.canvas_scroll.add_css_class("sn-canvas-scroll")
+        self.canvas_scroll.set_hexpand(True)
+        self.canvas_scroll.set_vexpand(True)
+        self.canvas_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+
+        self.canvas = Gtk.DrawingArea()
+        self.canvas.set_hexpand(True)
+        self.canvas.set_vexpand(True)
+        self.canvas.set_focusable(True)
+        self.canvas.set_draw_func(self._draw_editor_canvas)
+
+        # Real-time ink / highlighter / stroke-eraser drag controller
+        canvas_drag = Gtk.GestureDrag()
+        canvas_drag.set_button(1)
+        canvas_drag.connect("drag-begin", self._on_canvas_drag_begin)
+        canvas_drag.connect("drag-update", self._on_canvas_drag_update)
+        canvas_drag.connect("drag-end", self._on_canvas_drag_end)
+        self.canvas.add_controller(canvas_drag)
+
+        self.canvas_scroll.set_child(self.canvas)
+        self.stage_overlay.set_child(self.canvas_scroll)
+
+        # Clean placeholder card shown only if launched directly into --mode=editor without image
+        self.empty_editor_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.empty_editor_card.add_css_class("sn-empty-editor-card")
+        self.empty_editor_card.set_halign(Gtk.Align.CENTER)
+        self.empty_editor_card.set_valign(Gtk.Align.CENTER)
+
+        empty_ico = make_color_icon("accessories-screenshot", 48, "aero7-app-icon")
+        empty_ico.set_halign(Gtk.Align.CENTER)
+        self.empty_editor_card.append(empty_ico)
+
+        self.lbl_empty_title = Gtk.Label()
+        self.lbl_empty_title.add_css_class("sn-empty-title")
+        self.empty_editor_card.append(self.lbl_empty_title)
+
+        self.lbl_empty_sub = Gtk.Label()
+        self.lbl_empty_sub.add_css_class("sn-empty-sub")
+        self.lbl_empty_sub.set_wrap(True)
+        self.lbl_empty_sub.set_justify(Gtk.Justification.CENTER)
+        self.empty_editor_card.append(self.lbl_empty_sub)
+
+        empty_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        empty_btns.set_halign(Gtk.Align.CENTER)
+        empty_btns.set_margin_top(4)
+
+        self.btn_empty_capture = Gtk.Button()
+        self.btn_empty_capture.add_css_class("aero7-win7-btn")
+        self.btn_empty_capture.add_css_class("primary")
+        self.btn_empty_capture.connect("clicked", lambda _b: self.start_capture())
+        empty_btns.append(self.btn_empty_capture)
+
+        self.btn_empty_open = Gtk.Button()
+        self.btn_empty_open.add_css_class("aero7-win7-btn")
+        self.btn_empty_open.connect("clicked", lambda _b: self._open_image_dialog())
+        empty_btns.append(self.btn_empty_open)
+
+        self.empty_editor_card.append(empty_btns)
+        self.stage_overlay.add_overlay(self.empty_editor_card)
+
+        # Floating Win7 Toast Notification
+        self.toast_lbl = Gtk.Label()
+        self.toast_lbl.add_css_class("sn-toast")
+        self.toast_lbl.set_halign(Gtk.Align.CENTER)
+        self.toast_lbl.set_valign(Gtk.Align.START)
+        self.toast_lbl.set_visible(False)
+        self.stage_overlay.add_overlay(self.toast_lbl)
+
+        self.editor_view.append(self.stage_overlay)
+
+        # 4. Slim Classic Win7 Status Bar (.aero7-statusbar)
+        sb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        sb.add_css_class("aero7-statusbar")
+
+        self.sb_dims = Gtk.Label(xalign=0.0)
+        self.sb_dims.set_hexpand(True)
+        sb.append(self.sb_dims)
+
+        self.sb_tool = Gtk.Label(xalign=0.0)
+        self.sb_tool.add_css_class("aero7-status-cell")
+        sb.append(self.sb_tool)
+
+        self.sb_strokes = Gtk.Label(xalign=1.0)
+        self.sb_strokes.add_css_class("aero7-status-cell")
+        sb.append(self.sb_strokes)
+
+        self.editor_view.append(sb)
+        self.client_box.append(self.editor_view)
+
+    # ------------------------------------------------------------------
+    # Smooth Two-State Window Switching (Compact 396x128 <-> Editor 860x580)
+    # ------------------------------------------------------------------
+
+    def _compute_editor_window_size(self) -> tuple[int, int]:
+        if self._base_surface is None or self._img_w <= 0 or self._img_h <= 0:
+            return (EDITOR_DEFAULT_W, EDITOR_DEFAULT_H)
+
+        max_w = 1160
+        max_h = 740
+        try:
+            display = Gdk.Display.get_default()
+            if display is not None:
+                monitors = display.get_monitors()
+                if monitors.get_n_items() > 0:
+                    mon = monitors.get_item(0)
+                    if mon is not None:
+                        geom = mon.get_geometry()
+                        max_w = max(720, min(1240, int(geom.width * 0.82)))
+                        max_h = max(480, min(820, int(geom.height * 0.82)))
+        except Exception:
+            pass
+
+        pad_w = 88
+        pad_h = 166
+        w = max(680, min(max_w, self._img_w + pad_w))
+        h = max(460, min(max_h, self._img_h + pad_h))
+        return (w, h)
+
+    def _apply_window_mode(self, mode: str, resize: bool = True) -> None:
+        self.window_mode = mode
+        is_editor = mode == "editor"
+
+        if not is_editor and self.is_maximized():
+            self.unmaximize()
+
+        self.compact_view.set_visible(not is_editor)
+        self.editor_view.set_visible(is_editor)
+
+        if self.btn_cap_max is not None:
+            self.btn_cap_max.set_visible(is_editor)
+
+        if is_editor:
+            self.compact_view.set_size_request(-1, -1)
+            self.set_resizable(True)
+            if resize and not self.is_maximized():
+                tw, th = self._compute_editor_window_size()
+                self.set_default_size(tw, th)
+        else:
+            self.compact_view.set_size_request(COMPACT_W - 14, COMPACT_H - 40)
+            self.set_resizable(False)
+            if resize:
+                self.set_default_size(COMPACT_W, COMPACT_H)
+
+        self._update_canvas_cursor()
+        self._sync_ui_state()
+
+    # ------------------------------------------------------------------
+    # Popovers & Classic Win7 Menus
+    # ------------------------------------------------------------------
+
+    def _show_mode_popover(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        for m in CAPTURE_MODES:
+            self.add_menu_row(
+                box,
+                t(f"mode.{m}"),
+                lambda mode=m: self._select_capture_mode(mode),
+                pop,
+                active=(self.capture_mode == m),
+                checked=(self.capture_mode == m),
+            )
+        if self.window_mode == "editor":
+            sep = Gtk.Box()
+            sep.add_css_class("sn-pop-sep")
+            box.append(sep)
+            hdr = Gtk.Label(label=t("tb.delay"), xalign=0.0)
+            hdr.add_css_class("sn-pop-header")
+            box.append(hdr)
+            for sec in DELAY_OPTIONS:
+                lbl = self._format_delay_label(sec)
+                self.add_menu_row(
+                    box,
+                    lbl,
+                    lambda s=sec: self._select_delay(s),
+                    pop,
+                    active=(self.delay_seconds == sec),
+                    checked=(self.delay_seconds == sec),
+                )
+        pop.set_child(box)
+        pop.popup()
+
+    def _show_delay_popover(self, anchor: Gtk.Widget) -> None:
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        for sec in DELAY_OPTIONS:
+            self.add_menu_row(
+                box,
+                self._format_delay_label(sec),
+                lambda s=sec: self._select_delay(s),
+                pop,
+                active=(self.delay_seconds == sec),
+                checked=(self.delay_seconds == sec),
+            )
+        pop.set_child(box)
+        pop.popup()
+
+    def _show_pen_popover(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+
+        hdr1 = Gtk.Label(label=t("pen.hdr_color"), xalign=0.0)
+        hdr1.add_css_class("sn-pop-header")
+        box.append(hdr1)
+
+        for key, label_key in (
+            ("red", "menu.pen_red"),
+            ("blue", "menu.pen_blue"),
+            ("black", "menu.pen_black"),
+        ):
+            self._add_swatch_menu_row(
+                box,
+                t(label_key),
+                PEN_COLORS[key],
+                lambda k=key: self._select_pen_color(k),
+                pop,
+                checked=(self.active_tool == "pen" and self.pen_color_key == key),
+            )
+
+        sep = Gtk.Box()
+        sep.add_css_class("sn-pop-sep")
+        box.append(sep)
+
+        hdr2 = Gtk.Label(label=t("pen.hdr_width"), xalign=0.0)
+        hdr2.add_css_class("sn-pop-header")
+        box.append(hdr2)
+
+        for w in PEN_WIDTHS:
+            self.add_menu_row(
+                box,
+                t(f"pen.w{w}"),
+                lambda width=w: self._select_pen_width(width),
+                pop,
+                active=(self.pen_width == w),
+                checked=(self.pen_width == w),
+            )
+
+        pop.set_child(box)
+        pop.popup()
+
+    def _add_swatch_menu_row(
+        self,
+        box: Gtk.Box,
+        label: str,
+        rgb: tuple[float, float, float],
+        callback: Callable[[], Any],
+        pop: Gtk.Popover,
+        checked: bool = False,
+    ) -> None:
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-menu-row")
+        if checked:
+            btn.add_css_class("active-mode")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+        check_lbl = Gtk.Label(label="✓" if checked else " ", xalign=0.0)
+        check_lbl.set_width_chars(2)
+        row.append(check_lbl)
+        row.append(make_snip_glyph("swatch", 12, 12, color_cb=lambda c=rgb: c))
+        lbl = Gtk.Label(label=label, xalign=0.0)
+        lbl.set_hexpand(True)
+        row.append(lbl)
+        btn.set_child(row)
+        btn.connect("clicked", lambda _b: (pop.popdown(), callback()))
+        box.append(btn)
+
+    def _show_file_menu(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.add_menu_row(box, t("menu.new_snip"), self.start_capture, pop, shortcut="Ctrl+N")
+        self.add_menu_row(box, t("menu.open_image"), self._open_image_dialog, pop, shortcut="Ctrl+O")
+        if self._base_surface is not None:
+            self.add_menu_row(box, t("menu.save_as"), self.save_snip_dialog, pop, shortcut="Ctrl+S")
+        sep = Gtk.Box()
+        sep.add_css_class("sn-pop-sep")
+        box.append(sep)
+        self.add_menu_row(box, t("menu.exit"), self.close, pop, shortcut="Ctrl+Q")
+        pop.set_child(box)
+        pop.popup()
+
+    def _show_edit_menu(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        if self._base_surface is not None:
+            self.add_menu_row(
+                box,
+                t("menu.copy"),
+                lambda: self.copy_to_clipboard(show_toast=True),
+                pop,
+                shortcut="Ctrl+C",
+            )
+            sep = Gtk.Box()
+            sep.add_css_class("sn-pop-sep")
+            box.append(sep)
+        if self._undo_stack:
+            self.add_menu_row(box, t("menu.undo"), self.undo, pop, shortcut="Ctrl+Z")
+        if self._redo_stack:
+            self.add_menu_row(box, t("menu.redo"), self.redo, pop, shortcut="Ctrl+Y")
+        if self.strokes:
+            self.add_menu_row(box, t("menu.clear_ink"), self.clear_annotations, pop)
+        if box.get_first_child() is None:
+            lbl = Gtk.Label(label=t("status.no_img"), xalign=0.0)
+            lbl.add_css_class("sn-pop-header")
+            box.append(lbl)
+        pop.set_child(box)
+        pop.popup()
+
+    def _show_tools_menu(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        for key, lkey in (("red", "menu.pen_red"), ("blue", "menu.pen_blue"), ("black", "menu.pen_black")):
+            self._add_swatch_menu_row(
+                box,
+                t(lkey),
+                PEN_COLORS[key],
+                lambda k=key: self._select_pen_color(k),
+                pop,
+                checked=(self.active_tool == "pen" and self.pen_color_key == key),
+            )
+        self.add_menu_row(
+            box,
+            t("menu.highlighter"),
+            lambda: self._set_active_tool("highlighter"),
+            pop,
+            active=(self.active_tool == "highlighter"),
+            checked=(self.active_tool == "highlighter"),
+            shortcut="2",
+        )
+        self.add_menu_row(
+            box,
+            t("menu.eraser"),
+            lambda: self._set_active_tool("eraser"),
+            pop,
+            active=(self.active_tool == "eraser"),
+            checked=(self.active_tool == "eraser"),
+            shortcut="3",
+        )
+        sep = Gtk.Box()
+        sep.add_css_class("sn-pop-sep")
+        box.append(sep)
+        self.add_menu_row(box, t("menu.options"), self._show_options_dialog, pop)
+        pop.set_child(box)
+        pop.popup()
+
+    def _show_help_menu(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        pop = self.make_popover(anchor)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.add_menu_row(box, t("menu.about"), self._show_about_dialog, pop)
+        pop.set_child(box)
+        pop.popup()
+
+    # ------------------------------------------------------------------
+    # Mode, Delay & Annotation Tool Selection
+    # ------------------------------------------------------------------
+
+    def _select_capture_mode(self, mode: str) -> None:
+        if mode in CAPTURE_MODES:
+            self.capture_mode = mode
+            self._set_compact_status("instr.idle")
+            self._update_compact_labels()
+
+    def _select_delay(self, sec: int) -> None:
+        if sec in DELAY_OPTIONS:
+            self.delay_seconds = sec
+            self._update_compact_labels()
+
+    def _on_tool_toggled(self, btn: Gtk.ToggleButton, tool: str) -> None:
+        if self._syncing_tools:
+            return
+        if not btn.get_active():
+            self._syncing_tools = True
+            btn.set_active(True)
+            self._syncing_tools = False
+            return
+        self._set_active_tool(tool)
+
+    def _set_active_tool(self, tool: str) -> None:
+        self.active_tool = tool
+        self._syncing_tools = True
+        self.btn_tool_pen.set_active(tool == "pen")
+        self.btn_tool_hl.set_active(tool == "highlighter")
+        self.btn_tool_eraser.set_active(tool == "eraser")
+        self._syncing_tools = False
+        self._update_canvas_cursor()
+        self._update_editor_status()
+
+    def _select_pen_color(self, color_key: str) -> None:
+        if color_key in PEN_COLORS:
+            self.pen_color_key = color_key
+            self._set_active_tool("pen")
+            self.pen_glyph.queue_draw()
+            self._update_editor_status()
+
+    def _select_pen_width(self, width: int) -> None:
+        if width in PEN_WIDTHS:
+            self.pen_width = width
+            self._set_active_tool("pen")
+            self._update_editor_status()
+
+    def _update_canvas_cursor(self) -> None:
+        try:
+            if self._base_surface is None:
+                self.canvas.set_cursor_from_name("default")
+            elif self.active_tool == "eraser":
+                self.canvas.set_cursor_from_name("cell")
+            else:
+                self.canvas.set_cursor_from_name("crosshair")
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Real Wayland Screen Capture Engine (org.freedesktop.portal.Screenshot)
+    # ------------------------------------------------------------------
+
+    def start_capture(self) -> None:
+        if self._capture_in_progress:
+            return
+        self._cancel_countdown_only()
+        if self.delay_seconds > 0:
+            self._countdown_remaining = self.delay_seconds
+            self._update_countdown_feedback()
+            self._sync_ui_state()
+            self._countdown_timer = GLib.timeout_add(1000, self._on_countdown_tick)
+        else:
+            self._begin_portal_capture()
+
+    def _on_countdown_tick(self) -> bool:
+        self._countdown_remaining -= 1
+        if self._countdown_remaining <= 0:
+            self._countdown_timer = 0
+            self._begin_portal_capture()
+            return False
+        self._update_countdown_feedback()
+        return True
+
+    def _update_countdown_feedback(self) -> None:
+        sec = self._countdown_remaining
+        if self.window_mode == "compact":
+            if sec == 1:
+                self._set_compact_status("instr.countdown_1", style="countdown")
+            else:
+                self._set_compact_status("instr.countdown", {"sec": sec}, style="countdown")
+        else:
+            self._show_toast(self.i18n.t("toast.countdown_esc", sec=sec), duration_ms=1100)
+
+    def _cancel_countdown_only(self) -> None:
+        if self._countdown_timer:
+            try:
+                GLib.source_remove(self._countdown_timer)
+            except Exception:
+                pass
+            self._countdown_timer = 0
+        self._countdown_remaining = 0
+
+    def cancel_capture(self) -> None:
+        was_active = (
+            self._countdown_timer != 0
+            or self._capture_delay_timer != 0
+            or self._capture_in_progress
+            or self._crop_overlay is not None
+        )
+        self._cancel_countdown_only()
+
+        if self._capture_delay_timer:
+            try:
+                GLib.source_remove(self._capture_delay_timer)
+            except Exception:
+                pass
+            self._capture_delay_timer = 0
+
+        if self._crop_overlay is not None:
+            ov = self._crop_overlay
+            self._crop_overlay = None
+            ov._cancel()
+
+        self._abort_portal_request()
+        self._capture_in_progress = False
+        self.set_visible(True)
+        self.present()
+
+        if was_active:
+            self._set_compact_status("instr.cancelled")
+            if self.window_mode == "editor":
+                self._show_toast(self.i18n.t("instr.cancelled"))
+        self._sync_ui_state()
+
+    def _abort_portal_request(self) -> None:
+        if self._portal_conn is not None and self._portal_sub_id:
+            try:
+                self._portal_conn.signal_unsubscribe(self._portal_sub_id)
+            except Exception:
+                pass
+        self._portal_sub_id = 0
+        if self._portal_conn is not None and self._portal_req_path:
+            try:
+                self._portal_conn.call(
+                    "org.freedesktop.portal.Desktop",
+                    self._portal_req_path,
+                    "org.freedesktop.portal.Request",
+                    "Close",
+                    None,
+                    None,
+                    Gio.DBusCallFlags.NONE,
+                    2000,
+                    None,
+                    None,
+                )
+            except Exception:
+                pass
+        self._portal_req_path = None
+        self._portal_conn = None
+
+    def _begin_portal_capture(self) -> None:
+        self._capture_in_progress = True
+        self._set_compact_status("instr.capturing", style="countdown")
+        self._sync_ui_state()
+
+        # Dismiss any active popover before hiding
+        if self._active_popover is not None:
+            try:
+                self._active_popover.popdown()
+            except Exception:
+                pass
+
+        # Hide Snipping window briefly so Mutter commits a clean desktop frame without us
+        self.set_visible(False)
+
+        def _fire_dbus() -> bool:
+            self._capture_delay_timer = 0
+            self._invoke_screenshot_portal()
+            return False
+
+        self._capture_delay_timer = GLib.timeout_add(220, _fire_dbus)
+
+    def _invoke_screenshot_portal(self) -> None:
+        try:
+            conn = get_session_bus(self.get_application())
+            unique_name = conn.get_unique_name() or ""
+            sender_token = unique_name.lstrip(":").replace(".", "_")
+            if not sender_token:
+                raise RuntimeError("No D-Bus unique name")
+        except Exception as exc:
+            self._finish_capture_error(str(exc))
+            return
+
+        self._capture_seq += 1
+        token = f"aero7_snip_{os.getpid()}_{self._capture_seq}"
+        expected_path = f"/org/freedesktop/portal/desktop/request/{sender_token}/{token}"
+        interactive = self.capture_mode == MODE_WINDOW
+
+        self._portal_conn = conn
+        self._portal_req_path = expected_path
+
+        def _on_portal_response(
+            _c: Gio.DBusConnection,
+            _sender: str,
+            _obj_path: str,
+            _iface: str,
+            _signal: str,
+            params: GLib.Variant,
+        ) -> None:
+            self._cleanup_portal_sub()
+            try:
+                code, results = params.unpack()
+            except Exception as exc:
+                self._finish_capture_error(str(exc))
+                return
+
+            if code == 0 and isinstance(results, dict):
+                uri = results.get("uri", "")
+                local_path = uri_to_local_path(str(uri))
+                if local_path is not None and local_path.is_file():
+                    self._handle_portal_image(local_path)
+                else:
+                    self._finish_capture_error(f"Missing screenshot URI: {uri}")
+            elif code == 1:
+                self._finish_capture_cancelled()
+            else:
+                self._finish_capture_error(f"portal response code {code}")
+
+        # Subscribe BEFORE calling Screenshot to eliminate signal race condition
+        self._portal_sub_id = conn.signal_subscribe(
+            "org.freedesktop.portal.Desktop",
+            "org.freedesktop.portal.Request",
+            "Response",
+            expected_path,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            _on_portal_response,
+        )
+
+        options: dict[str, GLib.Variant] = {
+            "handle_token": GLib.Variant("s", token),
+            "interactive": GLib.Variant("b", interactive),
+            "modal": GLib.Variant("b", True),
+        }
+
+        def _on_call_done(source: Gio.DBusConnection, res: Gio.AsyncResult) -> None:
+            try:
+                ret = source.call_finish(res)
+                if ret is not None:
+                    actual_path = ret.unpack()[0]
+                    if actual_path and actual_path != self._portal_req_path and self._portal_conn is not None:
+                        if self._portal_sub_id:
+                            self._portal_conn.signal_unsubscribe(self._portal_sub_id)
+                        self._portal_req_path = actual_path
+                        self._portal_sub_id = self._portal_conn.signal_subscribe(
+                            "org.freedesktop.portal.Desktop",
+                            "org.freedesktop.portal.Request",
+                            "Response",
+                            actual_path,
+                            None,
+                            Gio.DBusSignalFlags.NONE,
+                            _on_portal_response,
+                        )
+            except Exception as exc:
+                self._cleanup_portal_sub()
+                self._finish_capture_error(str(exc))
+
+        try:
+            conn.call(
+                "org.freedesktop.portal.Desktop",
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Screenshot",
+                "Screenshot",
+                GLib.Variant("(sa{sv})", ("", options)),
+                GLib.VariantType.new("(o)"),
+                Gio.DBusCallFlags.NONE,
+                30000,
+                None,
+                _on_call_done,
+            )
+        except Exception as exc:
+            self._cleanup_portal_sub()
+            self._finish_capture_error(str(exc))
+
+    def _cleanup_portal_sub(self) -> None:
+        if self._portal_conn is not None and self._portal_sub_id:
+            try:
+                self._portal_conn.signal_unsubscribe(self._portal_sub_id)
+            except Exception:
+                pass
+        self._portal_sub_id = 0
+        self._portal_req_path = None
+        self._portal_conn = None
+
+    def _handle_portal_image(self, img_path: Path) -> None:
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file(str(img_path))
+            if pb is None:
+                raise RuntimeError("Failed to decode screenshot")
+            pb = pb.apply_embedded_orientation() or pb
+            surf = pixbuf_to_cairo_surface(pb)
+            if surf is None:
+                raise RuntimeError("Failed to create Cairo surface")
+        except Exception as exc:
+            self._finish_capture_error(str(exc))
+            return
+
+        if self.capture_mode in (MODE_RECT, MODE_FREEFORM):
+            hint = self.i18n.t(
+                "crop.hint_rect" if self.capture_mode == MODE_RECT else "crop.hint_freeform"
+            )
+            app = self.get_application()
+            if app is None:
+                self._finish_capture_error("No active Gtk.Application")
+                return
+
+            def _on_crop_done(
+                cropped_surface: cairo.ImageSurface,
+                poly: list[tuple[float, float]] | None,
+            ) -> bool:
+                self._crop_overlay = None
+                self._complete_capture_surface(cropped_surface, poly)
+                return False
+
+            def _on_crop_cancel() -> bool:
+                self._crop_overlay = None
+                self._finish_capture_cancelled()
+                return False
+
+            self._crop_overlay = Aero7CropOverlay(
+                app=app,
+                full_pixbuf=pb,
+                full_surface=surf,
+                mode=self.capture_mode,
+                hint_text=hint,
+                on_complete=_on_crop_done,
+                on_cancel=_on_crop_cancel,
+            )
+            self._crop_overlay.present()
+        else:
+            # Full-screen or Interactive Portal Window/Area snip -> straight into Editor
+            self._complete_capture_surface(surf, None)
+
+    def _complete_capture_surface(
+        self,
+        surface: cairo.ImageSurface,
+        poly: list[tuple[float, float]] | None,
+    ) -> None:
+        self._capture_in_progress = False
+        self._load_surface_into_editor(surface, source_path=None, freeform_poly=poly)
+        self.set_visible(True)
+        self.present()
+
+        if self.opt_auto_copy:
+            ok = self.copy_to_clipboard(show_toast=False)
+            if ok:
+                self._show_toast(self.i18n.t("toast.auto_copied"))
+
+    def _finish_capture_cancelled(self) -> None:
+        self._capture_in_progress = False
+        self._set_compact_status("instr.cancelled")
+        self.set_visible(True)
+        self.present()
+        if self.window_mode == "editor":
+            self._show_toast(self.i18n.t("instr.cancelled"))
+        self._sync_ui_state()
+
+    def _finish_capture_error(self, detail: str) -> None:
+        self._capture_in_progress = False
+        self._set_compact_status("instr.portal_err", {"detail": detail}, style="warn")
+        self.set_visible(True)
+        self.present()
+        if self.window_mode == "editor":
+            self._show_toast(self.i18n.t("instr.portal_err", detail=detail), duration_ms=3600)
+        self._sync_ui_state()
+
+    # ------------------------------------------------------------------
+    # Image Loading, Flattening, Save & Wayland Clipboard Copy
+    # ------------------------------------------------------------------
+
+    def open_image_file(self, raw_path: Path) -> bool:
+        try:
+            target = raw_path.expanduser().resolve()
+        except Exception:
+            target = raw_path
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file(str(target))
+            if pb is None:
+                raise RuntimeError("Unreadable image")
+            pb = pb.apply_embedded_orientation() or pb
+            surf = pixbuf_to_cairo_surface(pb)
+            if surf is None:
+                raise RuntimeError("Failed to convert image to Cairo surface")
+        except Exception as exc:
+            self._set_compact_status("instr.load_err", {"detail": str(exc)}, style="warn")
+            if self.window_mode == "editor":
+                self._show_toast(self.i18n.t("instr.load_err", detail=str(exc)), duration_ms=3200)
+            return False
+
+        self._load_surface_into_editor(surf, source_path=target, freeform_poly=None)
+        return True
+
+    def _load_surface_into_editor(
+        self,
+        surface: cairo.ImageSurface,
+        source_path: Path | None,
+        freeform_poly: list[tuple[float, float]] | None,
+    ) -> None:
+        self._base_surface = surface
+        self._img_w = surface.get_width()
+        self._img_h = surface.get_height()
+        self._source_path = source_path
+        self._freeform_poly = freeform_poly
+        self.strokes.clear()
+        self._active_stroke = None
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+
+        self.canvas.set_content_width(self._img_w + 48)
+        self.canvas.set_content_height(self._img_h + 48)
+
+        self._apply_window_mode("editor", resize=True)
+        self._set_active_tool(self.active_tool)
+        self._update_window_title()
+        self._update_editor_status()
+        self.canvas.queue_draw()
+
+    def _render_flattened_surface(self, opaque_white_bg: bool = False) -> cairo.ImageSurface | None:
+        if self._base_surface is None or self._img_w <= 0 or self._img_h <= 0:
+            return None
+
+        add_rect_border = self.opt_show_border and self._freeform_poly is None
+        pad = 1 if add_rect_border else 0
+        out_w = self._img_w + pad * 2
+        out_h = self._img_h + pad * 2
+
+        fmt = cairo.FORMAT_RGB24 if opaque_white_bg else cairo.FORMAT_ARGB32
+        out = cairo.ImageSurface(fmt, out_w, out_h)
+        cr = cairo.Context(out)
+
+        if opaque_white_bg:
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.paint()
+
+        # Paint base screenshot + vector ink clipped to image bounds
+        cr.save()
+        cr.translate(pad, pad)
+        cr.rectangle(0, 0, self._img_w, self._img_h)
+        cr.clip()
+        cr.set_source_surface(self._base_surface, 0, 0)
+        cr.paint()
+        for st in self.strokes:
+            draw_stroke(cr, st)
+        cr.restore()
+
+        # Optional authentic Win7 selection ink border
+        if self.opt_show_border:
+            br, bg, bb = BORDER_COLORS.get(self.opt_border_color, BORDER_COLORS["red"])
+            cr.save()
+            cr.set_source_rgba(br, bg, bb, 0.96)
+            if self._freeform_poly and len(self._freeform_poly) >= 3:
+                cr.set_line_width(1.5)
+                cr.set_line_join(cairo.LINE_JOIN_ROUND)
+                cr.move_to(self._freeform_poly[0][0], self._freeform_poly[0][1])
+                for px, py in self._freeform_poly[1:]:
+                    cr.line_to(px, py)
+                cr.close_path()
+                cr.stroke()
+            else:
+                cr.set_line_width(1.0)
+                cr.rectangle(0.5, 0.5, out_w - 1.0, out_h - 1.0)
+                cr.stroke()
+            cr.restore()
+
+        return out
+
+    def copy_to_clipboard(self, show_toast: bool = True) -> bool:
+        surf = self._render_flattened_surface(opaque_white_bg=False)
+        if surf is None:
+            return False
+        display = Gdk.Display.get_default()
+        if display is None:
+            return False
+        try:
+            png_bytes = cairo_surface_to_png_bytes(surf)
+            texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png_bytes))
+            display.get_clipboard().set_texture(texture)
+            if show_toast:
+                self._show_toast(self.i18n.t("toast.copied"))
+            return True
+        except Exception as exc:
+            if show_toast:
+                self._show_toast(self.i18n.t("toast.copy_err", detail=str(exc)), duration_ms=3000)
+            return False
+
+    def save_snip_dialog(self) -> None:
+        if self._base_surface is None:
+            return
+        t = self.i18n.t
+        fd = Gtk.FileDialog()
+        fd.set_title(t("dlg.save_title"))
+
+        try:
+            pics = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
+            init_dir = Path(pics) if pics and Path(pics).is_dir() else Path.home()
+            if self._source_path is not None and self._source_path.parent.is_dir():
+                init_dir = self._source_path.parent
+            fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
+        except Exception:
+            pass
+
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        if self._source_path is not None:
+            default_name = f"{self._source_path.stem}_annotated.png"
+        else:
+            default_name = f"{t('dlg.default_name')}_{stamp}.png"
+        try:
+            fd.set_initial_name(default_name)
+        except Exception:
+            pass
+
+        try:
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            f_png = Gtk.FileFilter()
+            f_png.set_name(t("filter.png"))
+            f_png.add_pattern("*.png")
+            f_png.add_pattern("*.PNG")
+            filters.append(f_png)
+
+            f_jpg = Gtk.FileFilter()
+            f_jpg.set_name(t("filter.jpeg"))
+            f_jpg.add_pattern("*.jpg")
+            f_jpg.add_pattern("*.jpeg")
+            f_jpg.add_pattern("*.JPG")
+            f_jpg.add_pattern("*.JPEG")
+            filters.append(f_jpg)
+
+            f_all = Gtk.FileFilter()
+            f_all.set_name(t("filter.all"))
+            f_all.add_pattern("*")
+            filters.append(f_all)
+
+            fd.set_filters(filters)
+            fd.set_default_filter(f_png)
+        except Exception:
+            pass
+
+        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gf = dialog.save_finish(res)
+                if gf is None or not gf.get_path():
+                    return
+                dest = Path(gf.get_path())
+                ext = dest.suffix.lower()
+                if not ext:
+                    dest = dest.with_suffix(".png")
+                    ext = ".png"
+                if ext in (".jpg", ".jpeg"):
+                    surf = self._render_flattened_surface(opaque_white_bg=True)
+                    if surf is None:
+                        return
+                    pb = cairo_surface_to_pixbuf(surf)
+                    pb.savev(str(dest), "jpeg", ["quality"], ["95"])
+                else:
+                    surf = self._render_flattened_surface(opaque_white_bg=False)
+                    if surf is None:
+                        return
+                    surf.write_to_png(str(dest))
+                self._source_path = dest
+                self._update_window_title()
+                self._show_toast(t("toast.saved", name=dest.name))
+            except GLib.Error as exc:
+                if "Dismissed" not in str(exc):
+                    self._show_toast(t("toast.save_err", detail=str(exc)), duration_ms=3200)
+            except Exception as exc:
+                self._show_toast(t("toast.save_err", detail=str(exc)), duration_ms=3200)
+
+        fd.save(self, None, _on_done)
+
+    def _open_image_dialog(self) -> None:
+        t = self.i18n.t
+        fd = Gtk.FileDialog()
+        fd.set_title(t("dlg.open_title"))
+
+        try:
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            f_img = Gtk.FileFilter()
+            f_img.set_name(t("filter.images"))
+            for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif", "*.PNG", "*.JPG", "*.JPEG"):
+                f_img.add_pattern(pat)
+            filters.append(f_img)
+
+            f_all = Gtk.FileFilter()
+            f_all.set_name(t("filter.all"))
+            f_all.add_pattern("*")
+            filters.append(f_all)
+            fd.set_filters(filters)
+            fd.set_default_filter(f_img)
+        except Exception:
+            pass
+
+        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gf = dialog.open_finish(res)
+                if gf is not None and gf.get_path():
+                    self.open_image_file(Path(gf.get_path()))
+            except Exception:
+                pass
+
+        fd.open(self, None, _on_done)
+
+    def _on_file_drop(self, _target: Gtk.DropTarget, value: object, _x: float, _y: float) -> bool:
+        path: Path | None = None
+        if isinstance(value, Gdk.FileList):
+            files = value.get_files()
+            if files:
+                p = files[0].get_path()
+                if p:
+                    path = Path(p)
+        elif isinstance(value, Gio.File):
+            p = value.get_path()
+            if p:
+                path = Path(p)
+        if path is not None and path.is_file():
+            return self.open_image_file(path)
+        return False
+
+    # ------------------------------------------------------------------
+    # Editor Canvas Rendering & Real-Time Vector Annotation / Stroke Eraser
+    # ------------------------------------------------------------------
+
+    def _draw_editor_canvas(self, _widget: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        # Soft Win7 ice-blue workspace background (#eef3fa)
+        cr.set_source_rgb(0xEE / 255.0, 0xF3 / 255.0, 0xFA / 255.0)
+        cr.paint()
+
+        if self._base_surface is None or self._img_w <= 0 or self._img_h <= 0:
+            return
+
+        img_x = float(max(24, round((w - self._img_w) * 0.5)))
+        img_y = float(max(24, round((h - self._img_h) * 0.5)))
+        self._img_origin_x = img_x
+        self._img_origin_y = img_y
+
+        # Subtle layered Win7 drop shadow behind snip
+        cr.save()
+        for spread, alpha in ((5.0, 0.05), (3.0, 0.08), (1.0, 0.13)):
+            cr.rectangle(
+                img_x - spread + 1.0,
+                img_y - spread + 2.0,
+                self._img_w + spread * 2.0,
+                self._img_h + spread * 2.0,
+            )
+            cr.set_source_rgba(0.05, 0.14, 0.26, alpha)
+            cr.fill()
+        cr.restore()
+
+        # White backing for free-form / transparent images (authentic Win7 Snipping paper feel)
+        cr.save()
+        cr.rectangle(img_x, img_y, self._img_w, self._img_h)
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.fill()
+        cr.restore()
+
+        # Base screenshot + real-time vector ink strokes clipped strictly to image bounds
+        cr.save()
+        cr.translate(img_x, img_y)
+        cr.rectangle(0, 0, self._img_w, self._img_h)
+        cr.clip()
+        cr.set_source_surface(self._base_surface, 0, 0)
+        cr.paint()
+
+        for st in self.strokes:
+            draw_stroke(cr, st)
+        if self._active_stroke is not None:
+            draw_stroke(cr, self._active_stroke)
+        cr.restore()
+
+        # Crisp 1px selection ink border (or subtle hairline edge when disabled)
+        cr.save()
+        if self.opt_show_border:
+            br, bg, bb = BORDER_COLORS.get(self.opt_border_color, BORDER_COLORS["red"])
+            cr.set_source_rgba(br, bg, bb, 0.96)
+            if self._freeform_poly and len(self._freeform_poly) >= 3:
+                cr.translate(img_x, img_y)
+                cr.set_line_width(1.5)
+                cr.set_line_join(cairo.LINE_JOIN_ROUND)
+                cr.move_to(self._freeform_poly[0][0], self._freeform_poly[0][1])
+                for px, py in self._freeform_poly[1:]:
+                    cr.line_to(px, py)
+                cr.close_path()
+                cr.stroke()
+            else:
+                cr.set_line_width(1.0)
+                cr.rectangle(img_x - 0.5, img_y - 0.5, self._img_w + 1.0, self._img_h + 1.0)
+                cr.stroke()
+        else:
+            cr.set_source_rgba(0.68, 0.76, 0.85, 0.85)
+            cr.set_line_width(1.0)
+            cr.rectangle(img_x - 0.5, img_y - 0.5, self._img_w + 1.0, self._img_h + 1.0)
+            cr.stroke()
+        cr.restore()
+
+    def _widget_to_image(self, wx: float, wy: float) -> tuple[float, float]:
+        return (wx - self._img_origin_x, wy - self._img_origin_y)
+
+    def _inside_image_margin(self, ix: float, iy: float, margin: float = 12.0) -> bool:
+        return (
+            -margin <= ix <= self._img_w + margin
+            and -margin <= iy <= self._img_h + margin
+        )
+
+    def _clamp_to_image(self, ix: float, iy: float) -> tuple[float, float]:
+        return (
+            max(0.0, min(float(self._img_w), ix)),
+            max(0.0, min(float(self._img_h), iy)),
+        )
+
+    def _on_canvas_drag_begin(self, _gesture: Gtk.GestureDrag, start_x: float, start_y: float) -> None:
+        if self._base_surface is None:
+            return
+        self._drag_start_x = start_x
+        self._drag_start_y = start_y
+        ix, iy = self._widget_to_image(start_x, start_y)
+
+        if self.active_tool == "eraser":
+            self._eraser_prev = (ix, iy)
+            self._erase_strokes_along(ix, iy, ix, iy)
+            return
+
+        if not self._inside_image_margin(ix, iy):
+            self._active_stroke = None
+            return
+
+        cx, cy = self._clamp_to_image(ix, iy)
+        if self.active_tool == "highlighter":
+            self._active_stroke = Stroke(
+                kind="highlighter",
+                color=HIGHLIGHTER_RGB,
+                alpha=HIGHLIGHTER_ALPHA,
+                width=HIGHLIGHTER_WIDTH,
+                points=[(cx, cy)],
+            )
+        else:
+            self._active_stroke = Stroke(
+                kind="pen",
+                color=PEN_COLORS.get(self.pen_color_key, PEN_COLORS["red"]),
+                alpha=1.0,
+                width=float(self.pen_width),
+                points=[(cx, cy)],
+            )
+        self.canvas.queue_draw()
+
+    def _on_canvas_drag_update(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        if self._base_surface is None:
+            return
+        wx = self._drag_start_x + offset_x
+        wy = self._drag_start_y + offset_y
+        ix, iy = self._widget_to_image(wx, wy)
+
+        if self.active_tool == "eraser":
+            prev = self._eraser_prev or (ix, iy)
+            self._erase_strokes_along(prev[0], prev[1], ix, iy)
+            self._eraser_prev = (ix, iy)
+            return
+
+        if self._active_stroke is None:
+            return
+
+        cx, cy = self._clamp_to_image(ix, iy)
+        last_x, last_y = self._active_stroke.points[-1]
+        if math.hypot(cx - last_x, cy - last_y) >= 1.2:
+            self._active_stroke.points.append((cx, cy))
+            self.canvas.queue_draw()
+
+    def _on_canvas_drag_end(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
+        if self.active_tool == "eraser":
+            self._eraser_prev = None
+            return
+
+        if self._active_stroke is None:
+            return
+
+        wx = self._drag_start_x + offset_x
+        wy = self._drag_start_y + offset_y
+        ix, iy = self._widget_to_image(wx, wy)
+        cx, cy = self._clamp_to_image(ix, iy)
+        last_x, last_y = self._active_stroke.points[-1]
+        if math.hypot(cx - last_x, cy - last_y) >= 0.8:
+            self._active_stroke.points.append((cx, cy))
+
+        finished = self._active_stroke
+        self._active_stroke = None
+        self.strokes.append(finished)
+        self._undo_stack.append(("add", finished))
+        self._redo_stack.clear()
+        self._sync_ui_state()
+        self._update_editor_status()
+        self.canvas.queue_draw()
+
+    def _erase_strokes_along(self, x1: float, y1: float, x2: float, y2: float) -> None:
+        erased_any = False
+        for idx in range(len(self.strokes) - 1, -1, -1):
+            st = self.strokes[idx]
+            if stroke_hit_test(st, x1, y1, x2, y2):
+                removed = self.strokes.pop(idx)
+                self._undo_stack.append(("erase", idx, removed))
+                self._redo_stack.clear()
+                erased_any = True
+        if erased_any:
+            self._sync_ui_state()
+            self._update_editor_status()
+            self.canvas.queue_draw()
+
+    # ------------------------------------------------------------------
+    # Undo / Redo / Clear Annotations
+    # ------------------------------------------------------------------
+
+    def undo(self) -> None:
+        if not self._undo_stack:
+            return
+        action = self._undo_stack.pop()
+        kind = action[0]
+        if kind == "add":
+            st: Stroke = action[1]
+            try:
+                idx = self.strokes.index(st)
+                self.strokes.pop(idx)
+            except ValueError:
+                if self.strokes:
+                    self.strokes.pop()
+            self._redo_stack.append(("add", st))
+        elif kind == "erase":
+            idx, st = action[1], action[2]
+            insert_at = max(0, min(len(self.strokes), idx))
+            self.strokes.insert(insert_at, st)
+            self._redo_stack.append(("erase", insert_at, st))
+        elif kind == "clear":
+            old_strokes: list[Stroke] = action[1]
+            self.strokes = list(old_strokes)
+            self._redo_stack.append(("clear", list(old_strokes)))
+
+        self._sync_ui_state()
+        self._update_editor_status()
+        self.canvas.queue_draw()
+
+    def redo(self) -> None:
+        if not self._redo_stack:
+            return
+        action = self._redo_stack.pop()
+        kind = action[0]
+        if kind == "add":
+            st: Stroke = action[1]
+            self.strokes.append(st)
+            self._undo_stack.append(("add", st))
+        elif kind == "erase":
+            idx, st = action[1], action[2]
+            try:
+                cur_idx = self.strokes.index(st)
+                self.strokes.pop(cur_idx)
+                self._undo_stack.append(("erase", cur_idx, st))
+            except ValueError:
+                pass
+        elif kind == "clear":
+            old = list(self.strokes)
+            self.strokes.clear()
+            self._undo_stack.append(("clear", old))
+
+        self._sync_ui_state()
+        self._update_editor_status()
+        self.canvas.queue_draw()
+
+    def clear_annotations(self) -> None:
+        if not self.strokes:
+            return
+        old = list(self.strokes)
+        self.strokes.clear()
+        self._undo_stack.append(("clear", old))
+        self._redo_stack.clear()
+        self._sync_ui_state()
+        self._update_editor_status()
+        self.canvas.queue_draw()
+        self._show_toast(self.i18n.t("toast.cleared"))
+
+    # ------------------------------------------------------------------
+    # Authentic Windows 7 Options & About Dialogs
+    # ------------------------------------------------------------------
+
+    def _show_options_dialog(self) -> None:
+        t = self.i18n.t
+        dlg = Aero7DialogWindow(
+            self,
+            title=t("opt.title"),
+            icon_name="accessories-screenshot",
+            width=412,
+            modal=True,
+            resizable=False,
+            white_client=False,
+        )
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body.add_css_class("aero7-dialog-body")
+        body.add_css_class("gray-bg")
+        body.set_vexpand(True)
+
+        # Group 1: Application
+        grp_app = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        grp_app.add_css_class("sn-opt-group")
+        lbl_app = Gtk.Label(label=t("opt.sec_app"), xalign=0.0)
+        lbl_app.add_css_class("sn-opt-group-title")
+        grp_app.append(lbl_app)
+
+        chk_auto_copy = Gtk.CheckButton(label=t("opt.auto_copy"))
+        chk_auto_copy.set_active(self.opt_auto_copy)
+        grp_app.append(chk_auto_copy)
+        body.append(grp_app)
+
+        # Group 2: Selection Ink Border
+        grp_sel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        grp_sel.add_css_class("sn-opt-group")
+        lbl_sel = Gtk.Label(label=t("opt.sec_sel"), xalign=0.0)
+        lbl_sel.add_css_class("sn-opt-group-title")
+        grp_sel.append(lbl_sel)
+
+        chk_border = Gtk.CheckButton(label=t("opt.show_border"))
+        chk_border.set_active(self.opt_show_border)
+        grp_sel.append(chk_border)
+
+        color_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        color_row.set_margin_start(22)
+        lbl_col = Gtk.Label(label=t("opt.ink_color"), xalign=0.0)
+        lbl_col.add_css_class("sn-opt-label")
+        color_row.append(lbl_col)
+
+        chosen_color = [self.opt_border_color]
+        chips: dict[str, Gtk.ToggleButton] = {}
+        syncing_chips = [False]
+
+        def _on_chip_toggled(btn: Gtk.ToggleButton, ckey: str) -> None:
+            if syncing_chips[0]:
+                return
+            if not btn.get_active():
+                syncing_chips[0] = True
+                btn.set_active(True)
+                syncing_chips[0] = False
+                return
+            chosen_color[0] = ckey
+            syncing_chips[0] = True
+            for k, other in chips.items():
+                if k != ckey:
+                    other.set_active(False)
+            syncing_chips[0] = False
+
+        for ckey in ("red", "blue", "black"):
+            chip = Gtk.ToggleButton()
+            chip.add_css_class("sn-color-chip")
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            inner.append(make_snip_glyph("swatch", 12, 12, color_cb=lambda c=BORDER_COLORS[ckey]: c))
+            inner.append(Gtk.Label(label=t(f"color.{ckey}")))
+            chip.set_child(inner)
+            chip.set_active(ckey == self.opt_border_color)
+            chip.connect("toggled", _on_chip_toggled, ckey)
+            chips[ckey] = chip
+            color_row.append(chip)
+
+        def _sync_color_sensitivity(*_a) -> None:
+            color_row.set_sensitive(chk_border.get_active())
+
+        chk_border.connect("toggled", _sync_color_sensitivity)
+        _sync_color_sensitivity()
+
+        grp_sel.append(color_row)
+        body.append(grp_sel)
+        dlg.client_box.append(body)
+
+        def _apply_and_close(*_a) -> None:
+            self.opt_auto_copy = chk_auto_copy.get_active()
+            self.opt_show_border = chk_border.get_active()
+            self.opt_border_color = chosen_color[0]
+            self._save_user_options()
+            self.canvas.queue_draw()
+            dlg.close()
+
+        btns = dlg.add_footer_buttons(
+            [
+                (t("opt.ok"), _apply_and_close, True),
+                (t("opt.cancel"), dlg.close, False),
+            ]
+        )
+
+        kc = Gtk.EventControllerKey()
+        kc.connect(
+            "key-pressed",
+            lambda _c, kv, _kc, _st: (
+                (_apply_and_close() or True)
+                if kv in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+                else False
+            ),
+        )
+        dlg.add_controller(kc)
+
+        dlg.present()
+        btns[0].grab_focus()
+
+    def _show_about_dialog(self) -> None:
+        t = self.i18n.t
+        dlg = Aero7DialogWindow(
+            self,
+            title=t("dlg.about_title"),
+            icon_name="accessories-screenshot",
+            width=460,
+            modal=True,
+            resizable=False,
+            white_client=True,
+        )
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body.add_css_class("aero7-dialog-about-banner")
+        body.set_vexpand(True)
+
+        ico = make_color_icon("accessories-screenshot", 48, "aero7-app-icon")
+        ico.set_valign(Gtk.Align.START)
+        body.append(ico)
+
+        lbl = Gtk.Label(label=t("dlg.about_body"), xalign=0.0)
+        lbl.add_css_class("aero7-dialog-message")
+        lbl.set_wrap(True)
+        lbl.set_max_width_chars(46)
+        lbl.set_hexpand(True)
+        body.append(lbl)
+        dlg.client_box.append(body)
+
+        btns = dlg.add_footer_buttons([(t("opt.ok"), dlg.close, True)])
+        dlg.present()
+        btns[0].grab_focus()
+
+    # ------------------------------------------------------------------
+    # Keyboard Shortcuts, Toast & Window Cleanup
+    # ------------------------------------------------------------------
+
+    def _on_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+
+        if keyval == Gdk.KEY_Escape:
+            if self._active_popover is not None and self._active_popover.is_visible():
+                self._active_popover.popdown()
+                return True
+            if self._countdown_timer or self._capture_in_progress:
+                self.cancel_capture()
+                return True
+            return False
+
+        if ctrl and keyval in (Gdk.KEY_n, Gdk.KEY_N):
+            self.start_capture()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_o, Gdk.KEY_O):
+            self._open_image_dialog()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_s, Gdk.KEY_S):
+            if self._base_surface is not None:
+                self.save_snip_dialog()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_c, Gdk.KEY_C):
+            if self._base_surface is not None:
+                self.copy_to_clipboard(show_toast=True)
+            return True
+
+        if ctrl and shift and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
+            self.redo()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
+            self.undo()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_y, Gdk.KEY_Y):
+            self.redo()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_q, Gdk.KEY_Q):
+            self.close()
+            return True
+
+        if not ctrl and self.window_mode == "editor" and self._base_surface is not None:
+            if keyval == Gdk.KEY_1:
+                self._set_active_tool("pen")
+                return True
+            if keyval == Gdk.KEY_2:
+                self._set_active_tool("highlighter")
+                return True
+            if keyval == Gdk.KEY_3:
+                self._set_active_tool("eraser")
+                return True
+
+        return False
+
+    def _show_toast(self, message: str, duration_ms: int = 2300) -> None:
+        if self._toast_timer:
+            try:
+                GLib.source_remove(self._toast_timer)
+            except Exception:
+                pass
+            self._toast_timer = 0
+        self.toast_lbl.set_text(message)
+        self.toast_lbl.set_visible(True)
+
+        def _hide() -> bool:
+            self._toast_timer = 0
+            self.toast_lbl.set_visible(False)
+            return False
+
+        self._toast_timer = GLib.timeout_add(duration_ms, _hide)
+
+    def _on_close_request(self, *_args) -> bool:
+        self._cancel_countdown_only()
+        if self._capture_delay_timer:
+            try:
+                GLib.source_remove(self._capture_delay_timer)
+            except Exception:
+                pass
+            self._capture_delay_timer = 0
+        if self._toast_timer:
+            try:
+                GLib.source_remove(self._toast_timer)
+            except Exception:
+                pass
+            self._toast_timer = 0
+        if self._crop_overlay is not None:
+            try:
+                self._crop_overlay._finished = True
+                self._crop_overlay.close()
+            except Exception:
+                pass
+            self._crop_overlay = None
+        self._abort_portal_request()
+        if self._active_popover is not None:
+            try:
+                self._active_popover.popdown()
+                self._active_popover.unparent()
+            except Exception:
+                pass
+            self._active_popover = None
+        if self.gsettings is not None and self._lang_sig_id:
+            try:
+                self.gsettings.disconnect(self._lang_sig_id)
+            except Exception:
+                pass
+            self._lang_sig_id = 0
+        return False
+
+    # ------------------------------------------------------------------
+    # I18n, Status Readouts & Control Sensitivity Sync
+    # ------------------------------------------------------------------
+
+    def _format_delay_label(self, sec: int) -> str:
+        t = self.i18n.t
+        if sec == 0:
+            return t("delay.0")
+        if sec == 1:
+            return t("delay.1")
+        return t("delay.n", sec=sec)
+
+    def _set_compact_status(
+        self,
+        key: str,
+        kwargs: dict[str, Any] | None = None,
+        style: str = "",
+    ) -> None:
+        self._compact_status_key = key
+        self._compact_status_kwargs = kwargs or {}
+        self._compact_status_style = style
+        self._update_compact_labels()
+
+    def _update_compact_labels(self) -> None:
+        t = self.i18n.t
+        if self.delay_seconds > 0:
+            self.lbl_compact_delay.set_text(t("tb.delay_val", sec=self.delay_seconds))
+        else:
+            self.lbl_compact_delay.set_text(t("tb.delay"))
+
+        self.lbl_instruction.set_text(t(self._compact_status_key, **self._compact_status_kwargs))
+        for cls in ("countdown", "warn"):
+            self.lbl_instruction.remove_css_class(cls)
+        if self._compact_status_style:
+            self.lbl_instruction.add_css_class(self._compact_status_style)
+
+        self.lbl_mode_hint.set_text(
+            t(
+                "instr.mode_line",
+                mode=t(f"mode.{self.capture_mode}"),
+                delay=self._format_delay_label(self.delay_seconds),
+            )
+        )
+
+    def _update_window_title(self) -> None:
+        t = self.i18n.t
+        if self.window_mode == "editor" and self._source_path is not None:
+            self.set_aero_title(f"{self._source_path.name} - {t('app.title')}")
+        else:
+            self.set_aero_title(t("app.title"))
+
+    def _update_editor_status(self) -> None:
+        t = self.i18n.t
+        if self._base_surface is None:
+            self.sb_dims.set_text(t("status.no_img"))
+        else:
+            self.sb_dims.set_text(f"{self._img_w} × {self._img_h} px")
+
+        if self.active_tool == "highlighter":
+            tool_txt = t("status.tool_hl")
+        elif self.active_tool == "eraser":
+            tool_txt = t("status.tool_eraser")
+        else:
+            tool_txt = t(
+                "status.tool_pen",
+                color=t(f"color.{self.pen_color_key}"),
+                w=self.pen_width,
+            )
+        self.sb_tool.set_text(tool_txt)
+        self.sb_strokes.set_text(t("status.strokes", n=len(self.strokes)))
+
+    def _sync_ui_state(self) -> None:
+        has_img = self._base_surface is not None
+        busy = self._countdown_timer != 0 or self._capture_in_progress
+
+        self.btn_compact_new.set_sensitive(not busy)
+        self.btn_compact_new_arrow.set_sensitive(not busy)
+        self.btn_compact_delay.set_sensitive(not busy)
+        self.btn_compact_cancel.set_sensitive(busy)
+
+        self.btn_ed_new.set_sensitive(not busy)
+        self.btn_ed_new_arrow.set_sensitive(not busy)
+        self.btn_save.set_sensitive(has_img)
+        self.btn_copy.set_sensitive(has_img)
+        self.btn_tool_pen.set_sensitive(has_img)
+        self.btn_pen_arrow.set_sensitive(has_img)
+        self.btn_tool_hl.set_sensitive(has_img)
+        self.btn_tool_eraser.set_sensitive(has_img)
+        self.btn_undo.set_sensitive(bool(self._undo_stack))
+
+        self.empty_editor_card.set_visible(not has_img)
+
+    def _apply_i18n(self) -> None:
+        t = self.i18n.t
+
+        # Compact toolbar
+        self.lbl_compact_new.set_text(t("tb.new"))
+        self.lbl_compact_cancel.set_text(t("tb.cancel"))
+        self.lbl_compact_options.set_text(t("tb.options"))
+        self.btn_compact_new.set_tooltip_text(t("tip.new"))
+        self.btn_compact_new_arrow.set_tooltip_text(t("tip.new_mode"))
+        self.btn_compact_delay.set_tooltip_text(t("tip.delay"))
+        self.btn_compact_cancel.set_tooltip_text(t("tip.cancel"))
+        self.btn_compact_options.set_tooltip_text(t("tip.options"))
+
+        # Editor menubar
+        self.mb_file.set_label(t("menu.file"))
+        self.mb_edit.set_label(t("menu.edit"))
+        self.mb_tools.set_label(t("menu.tools"))
+        self.mb_help.set_label(t("menu.help"))
+
+        # Editor toolbar
+        self.lbl_ed_new.set_text(t("tb.new"))
+        self.lbl_save.set_text(t("tb.save"))
+        self.lbl_copy.set_text(t("tb.copy"))
+        self.lbl_pen.set_text(t("tb.pen"))
+        self.lbl_hl.set_text(t("tb.highlighter"))
+        self.lbl_eraser.set_text(t("tb.eraser"))
+        self.lbl_undo.set_text(t("tb.undo"))
+
+        self.btn_ed_new.set_tooltip_text(t("tip.new"))
+        self.btn_ed_new_arrow.set_tooltip_text(t("tip.new_mode"))
+        self.btn_save.set_tooltip_text(t("tip.save"))
+        self.btn_copy.set_tooltip_text(t("tip.copy"))
+        self.btn_tool_pen.set_tooltip_text(t("tip.pen"))
+        self.btn_pen_arrow.set_tooltip_text(t("tip.pen_menu"))
+        self.btn_tool_hl.set_tooltip_text(t("tip.highlighter"))
+        self.btn_tool_eraser.set_tooltip_text(t("tip.eraser"))
+        self.btn_undo.set_tooltip_text(t("tip.undo"))
+
+        # Editor empty state
+        self.lbl_empty_title.set_text(t("editor.empty_title"))
+        self.lbl_empty_sub.set_text(t("editor.empty_sub"))
+        self.btn_empty_capture.set_label(t("editor.empty_capture"))
+        self.btn_empty_open.set_label(t("editor.empty_open"))
+
+        self._update_compact_labels()
+        self._update_window_title()
+        self._update_editor_status()
+
+    def _on_lang_changed(self, *_args) -> None:
+        self.i18n.refresh()
+        self._apply_i18n()
+
+
+# ---------------------------------------------------------------------------
+# GTK4 Application Entry Point (HANDLES_COMMAND_LINE)
+# ---------------------------------------------------------------------------
+
+
+class Aero7SnippingApp(Gtk.Application):
+    def __init__(self) -> None:
+        super().__init__(
+            application_id=APP_ID,
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
+
+    def _resolve_arg_path(self, command_line: Gio.ApplicationCommandLine, raw: str) -> Path:
+        try:
+            gf = command_line.create_file_for_arg(raw)
+            local_p = gf.get_path()
+            if local_p:
+                return Path(local_p)
+        except Exception:
+            pass
+        return Path(raw).expanduser()
+
+    def do_activate(self) -> None:
+        existing = self.get_windows()
+        if existing:
+            existing[0].present()
+            return
+        win = Aero7SnippingWindow(self)
+        win.present()
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        argv = command_line.get_arguments()[1:]
+        open_path: Path | None = None
+        requested_mode: str | None = None
+
+        i = 0
+        while i < len(argv):
+            arg = argv[i]
+            if arg.startswith("--open="):
+                val = arg.split("=", 1)[1].strip()
+                if val:
+                    open_path = self._resolve_arg_path(command_line, val)
+            elif arg == "--open" and i + 1 < len(argv):
+                i += 1
+                open_path = self._resolve_arg_path(command_line, argv[i])
+            elif arg.startswith("--mode="):
+                mval = arg.split("=", 1)[1].strip().lower()
+                if mval in ("compact", "editor"):
+                    requested_mode = mval
+            elif arg == "--mode" and i + 1 < len(argv):
+                i += 1
+                mval = argv[i].strip().lower()
+                if mval in ("compact", "editor"):
+                    requested_mode = mval
+            elif not arg.startswith("-"):
+                open_path = self._resolve_arg_path(command_line, arg)
+            i += 1
+
+        existing = [w for w in self.get_windows() if isinstance(w, Aero7SnippingWindow)]
+        if existing:
+            win = existing[0]
+            if open_path is not None:
+                win.open_image_file(open_path)
+            elif requested_mode in ("compact", "editor"):
+                win._apply_window_mode(requested_mode, resize=True)
+            win.present()
+            return 0
+
+        win = Aero7SnippingWindow(
+            self,
+            initial_path=open_path,
+            initial_mode=requested_mode,
+        )
+        win.present()
+        return 0
+
+
+def main() -> int:
+    app = Aero7SnippingApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

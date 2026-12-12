@@ -1,0 +1,1526 @@
+// Aero7 Glass - Authentic 2-column Translucent Glass Start Menu
+// Features: Dynamic top-right glass showcase icon morphing on hover, live app search,
+// All Programs toggle, and Shut Down split power flyout menu.
+
+import Cairo from 'gi://cairo';
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
+
+import { createGlassBackdrop } from './glassShader.js';
+import { getThemeLang, t } from './i18n.js';
+
+function roundedRectPath(cr, x, y, w, h, rTL, rTR, rBR, rBL) {
+    const maxR = Math.min(w, h) * 0.5;
+    const tl = Math.min(rTL, maxR);
+    const tr = Math.min(rTR, maxR);
+    const br = Math.min(rBR, maxR);
+    const bl = Math.min(rBL, maxR);
+    cr.newSubPath();
+    cr.moveTo(x + tl, y);
+    cr.lineTo(x + w - tr, y);
+    if (tr > 0)
+        cr.arc(x + w - tr, y + tr, tr, -Math.PI / 2, 0);
+    cr.lineTo(x + w, y + h - br);
+    if (br > 0)
+        cr.arc(x + w - br, y + h - br, br, 0, Math.PI / 2);
+    cr.lineTo(x + bl, y + h);
+    if (bl > 0)
+        cr.arc(x + bl, y + h - bl, bl, Math.PI / 2, Math.PI);
+    cr.lineTo(x, y + tl);
+    if (tl > 0)
+        cr.arc(x + tl, y + tl, tl, Math.PI, 1.5 * Math.PI);
+    cr.closePath();
+}
+
+export class AeroStartMenu {
+    constructor(settings, extensionPath, onVisibilityChanged) {
+        this._settings = settings;
+        this._extensionPath = extensionPath;
+        this._onVisibilityChanged = onVisibilityChanged;
+        this._isOpen = false;
+        this._showAllPrograms = false;
+        this._modalLayer = null;
+        this._grab = null;
+        this._overlay = null;
+        this._menuRoot = null;
+        this._glassBackdrop = null;
+        this._appListBox = null;
+        this._searchEntry = null;
+        this._allProgramsBtn = null;
+        this._avatarFrameBg = null;
+        this._showcaseIcon = null;
+        this._showcasePreviewIcon = null;
+        this._activePlaceBtn = null;
+        this._showcaseResetTimer = 0;
+        this._powerMenu = null;
+        this._powerSplitCanvas = null;
+        this._powerChevronBtn = null;
+        this._powerMenuOpen = false;
+        this._powerMenuHover = false;
+        this._powerMenuOpenedByHover = false;
+        this._powerOpenedByHoverAt = 0;
+        this._powerHoverOpenTimer = 0;
+        this._powerHoverCloseTimer = 0;
+        this._keyPressId = 0;
+        this._keyReleaseId = 0;
+        this._superDownAlone = false;
+        this._lastLang = null;
+        this._appSystem = Shell.AppSystem.get_default();
+        this._systemActions = SystemActions.getDefault();
+    }
+
+    _t(key, vars = null) {
+        return t(getThemeLang(this._settings), key, vars);
+    }
+
+    get isOpen() {
+        return this._isOpen;
+    }
+
+    toggle() {
+        if (this._isOpen)
+            this.close();
+        else
+            this.open();
+    }
+
+    updateSettings() {
+        if (this._glassBackdrop) {
+            this._glassBackdrop.updateGlass({
+                tintHex: this._settings.get_string('glass-tint-color'),
+                opacity: Math.min(0.82, this._settings.get_double('glass-opacity') + 0.08),
+                blurRadius: this._settings.get_int('blur-radius'),
+                streakIntensity: this._settings.get_double('streak-intensity'),
+            });
+        }
+        const curLang = getThemeLang(this._settings);
+        if (this._isOpen && this._lastLang && curLang !== this._lastLang) {
+            this.close();
+            this.open();
+        }
+    }
+
+    open() {
+        if (this._isOpen)
+            return;
+        this._isOpen = true;
+        this._showAllPrograms = false;
+        this._buildMenu();
+        this._onVisibilityChanged?.(true);
+    }
+
+    close() {
+        if (!this._isOpen)
+            return;
+        this._isOpen = false;
+        this._superDownAlone = false;
+        this._cancelShowcaseReset();
+        this._activePlaceBtn = null;
+        this._showcasePreviewIcon = null;
+        this._clearPowerTimers();
+        this._closePowerMenu();
+        this._powerSplitCanvas = null;
+        this._powerChevronBtn = null;
+
+        if (this._keyPressId) {
+            global.stage.disconnect(this._keyPressId);
+            this._keyPressId = 0;
+        }
+        if (this._keyReleaseId) {
+            global.stage.disconnect(this._keyReleaseId);
+            this._keyReleaseId = 0;
+        }
+        if (this._grab) {
+            try { Main.popModal(this._grab); } catch (_e) { /* ignore */ }
+            this._grab = null;
+        }
+        if (this._overlay) {
+            this._overlay.destroy();
+            this._overlay = null;
+        }
+        if (this._menuRoot) {
+            const toDestroy = this._menuRoot;
+            const layer = this._modalLayer;
+            this._menuRoot = null;
+            this._modalLayer = null;
+            this._glassBackdrop = null;
+            this._avatarFrameBg = null;
+            this._showcaseIcon = null;
+            toDestroy.ease({
+                opacity: 0,
+                duration: 110,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete: () => {
+                    try { toDestroy.destroy(); } catch (_e) { /* ignore */ }
+                    try { layer?.destroy(); } catch (_e) { /* ignore */ }
+                },
+            });
+        } else if (this._modalLayer) {
+            try { this._modalLayer.destroy(); } catch (_e) { /* ignore */ }
+            this._modalLayer = null;
+        }
+        this._onVisibilityChanged?.(false);
+    }
+
+    _cancelShowcaseReset() {
+        if (this._showcaseResetTimer) {
+            GLib.Source.remove(this._showcaseResetTimer);
+            this._showcaseResetTimer = 0;
+        }
+    }
+
+    _scheduleShowcaseReset(delayMs = 70) {
+        this._cancelShowcaseReset();
+        this._showcaseResetTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._showcaseResetTimer = 0;
+            if (this._isOpen && !this._activePlaceBtn)
+                this._setShowcaseIcon(null);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _setShowcaseIcon(previewIcon) {
+        if (!this._showcaseIcon)
+            return;
+        const nextIcon = previewIcon || null;
+        if (this._showcasePreviewIcon === nextIcon)
+            return;
+        this._showcasePreviewIcon = nextIcon;
+
+        if (nextIcon) {
+            // Native Win7 behavior: hide the crystal avatar frame so the 64px 3D icon floats freely over the top glass rim
+            if (this._avatarFrameBg) {
+                this._avatarFrameBg.remove_all_transitions();
+                this._avatarFrameBg.ease({
+                    opacity: 0,
+                    duration: 85,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            }
+            this._showcaseIcon.icon_name = nextIcon;
+            this._showcaseIcon.icon_size = 64;
+            this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
+            this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
+        } else {
+            // Restore default user avatar inside its floating crystal glass frame
+            this._showcaseIcon.icon_name = 'avatar-default-symbolic';
+            this._showcaseIcon.icon_size = 46;
+            this._showcaseIcon.remove_style_class_name('aero7-start-showcase-floating');
+            this._showcaseIcon.add_style_class_name('aero7-start-avatar-icon');
+            if (this._avatarFrameBg) {
+                this._avatarFrameBg.remove_all_transitions();
+                this._avatarFrameBg.ease({
+                    opacity: 255,
+                    duration: 110,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            }
+        }
+    }
+
+    _buildMenu() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor)
+            return;
+        const barH = this._settings.get_int('taskbar-height');
+        this._lastLang = getThemeLang(this._settings);
+
+        this._modalLayer = new St.Widget({
+            x: monitor.x,
+            y: monitor.y,
+            width: monitor.width,
+            height: monitor.height,
+            reactive: false,
+        });
+        Main.uiGroup.add_child(this._modalLayer);
+
+        this._overlay = new St.Widget({
+            x: 0,
+            y: 0,
+            width: monitor.width,
+            height: monitor.height,
+            reactive: true,
+        });
+        this._overlay.connect('button-press-event', () => {
+            this.close();
+            return Clutter.EVENT_STOP;
+        });
+        this._modalLayer.add_child(this._overlay);
+
+        this._menuRoot = new St.Widget({
+            style_class: 'aero7-start-root-wrap',
+            reactive: false,
+        });
+
+        const menuW = 472;
+        const shellH = 540;
+        const avatarOverhang = 28;
+        const totalH = shellH + avatarOverhang;
+
+        const glassShell = new St.Widget({
+            style_class: 'aero7-start-root',
+            layout_manager: new Clutter.BinLayout(),
+            x: 0,
+            y: avatarOverhang,
+            width: menuW,
+            height: shellH,
+            reactive: true,
+        });
+
+        this._glassBackdrop = createGlassBackdrop({
+            styleClass: 'aero7-start-glass-backdrop',
+            blurRadius: this._settings.get_int('blur-radius'),
+            brightness: 0.92,
+            tintHex: this._settings.get_string('glass-tint-color'),
+            opacity: Math.min(0.76, this._settings.get_double('glass-opacity') + 0.08),
+            streakIntensity: this._settings.get_double('streak-intensity'),
+            glossSplit: 0.28,
+            rimStrength: 0.84,
+            radius: 7.0,
+        });
+        glassShell.add_child(this._glassBackdrop.actor);
+
+        const frame = new St.BoxLayout({
+            style_class: 'aero7-start-frame',
+            orientation: Clutter.Orientation.HORIZONTAL,
+        });
+
+        // === LEFT PANE: Pure White Recessed App List + All Programs + Search ===
+        const leftPane = new St.BoxLayout({
+            style_class: 'aero7-start-left',
+            orientation: Clutter.Orientation.VERTICAL,
+            width: 274,
+        });
+
+        const scroll = new St.ScrollView({
+            style_class: 'aero7-start-scroll',
+            x_expand: true,
+            y_expand: true,
+            overlay_scrollbars: true,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+        });
+
+        this._appListBox = new St.BoxLayout({
+            style_class: 'aero7-start-app-list',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+        });
+        scroll.set_child(this._appListBox);
+        leftPane.add_child(scroll);
+
+        leftPane.add_child(new St.Widget({ style_class: 'aero7-start-left-sep', x_expand: true }));
+
+        this._allProgramsBtn = new St.Button({
+            style_class: 'aero7-start-all-programs-btn',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            child: new St.Label({
+                text: this._t('start.allPrograms'),
+                x_expand: true,
+                x_align: Clutter.ActorAlign.START,
+                y_align: Clutter.ActorAlign.CENTER,
+            }),
+        });
+        this._allProgramsBtn.connect('clicked', () => {
+            this._showAllPrograms = !this._showAllPrograms;
+            this._allProgramsBtn.child.text = this._showAllPrograms
+                ? this._t('start.back')
+                : this._t('start.allPrograms');
+            this._populateApps(this._searchEntry.get_text());
+        });
+        leftPane.add_child(this._allProgramsBtn);
+
+        const searchWrap = new St.BoxLayout({
+            style_class: 'aero7-start-search-wrap',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+        });
+        const searchBox = new St.BoxLayout({
+            style_class: 'aero7-start-search-box',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+        });
+        this._searchEntry = new St.Entry({
+            style_class: 'aero7-start-search-entry',
+            hint_text: this._t('start.searchHint'),
+            can_focus: true,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._searchEntry.clutter_text.connect('text-changed', () => {
+            this._populateApps(this._searchEntry.get_text());
+        });
+        this._searchEntry.clutter_text.connect('activate', () => {
+            const firstChild = this._appListBox.get_first_child();
+            if (firstChild && firstChild._aeroApp) {
+                const app = firstChild._aeroApp;
+                this.close();
+                this._launchApp(app);
+            }
+        });
+        searchBox.add_child(this._searchEntry);
+        searchBox.add_child(new St.Icon({
+            icon_name: 'edit-find-symbolic',
+            icon_size: 14,
+            style_class: 'aero7-start-search-icon',
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        searchWrap.add_child(searchBox);
+        leftPane.add_child(searchWrap);
+        frame.add_child(leftPane);
+
+        // === RIGHT PANE: Translucent Glass Places + Floating Top-Rim Showcase Avatar + Power Split ===
+        const rightPane = new St.BoxLayout({
+            style_class: 'aero7-start-right',
+            orientation: Clutter.Orientation.VERTICAL,
+            width: 172,
+        });
+
+        // Reserve clean space for bottom half of the floating 64px avatar straddling the top glass rim
+        rightPane.add_child(new St.Widget({ height: 38, reactive: false }));
+
+        const realName = GLib.get_real_name();
+        const userName = (realName && realName !== 'Unknown') ? realName : GLib.get_user_name();
+
+        const home = GLib.get_home_dir();
+        const aeroExplorerBin = `${home}/.local/bin/aero7-explorer`;
+        const hasAeroExplorer = GLib.file_test(aeroExplorerBin, GLib.FileTest.IS_EXECUTABLE);
+        const aeroControlBin = `${home}/.local/bin/aero7-control-panel`;
+        const hasAeroControl = GLib.file_test(aeroControlBin, GLib.FileTest.IS_EXECUTABLE);
+
+        const places = [
+            { label: userName, uri: `file://${home}`, previewIcon: 'user-home' },
+            { label: this._t('start.documents'), uri: `file://${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || `${home}/Documents`}`, previewIcon: 'folder-documents' },
+            { label: this._t('start.pictures'), uri: `file://${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || `${home}/Pictures`}`, previewIcon: 'folder-pictures' },
+            { label: this._t('start.music'), uri: `file://${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) || `${home}/Music`}`, previewIcon: 'folder-music' },
+            { label: this._t('start.downloads'), uri: `file://${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || `${home}/Downloads`}`, previewIcon: 'folder-download' },
+            { sep: true },
+            { label: this._t('start.computer'), uri: hasAeroExplorer ? 'aero7://computer' : 'file:///', previewIcon: 'computer' },
+            { label: this._t('start.network'), uri: hasAeroExplorer ? 'aero7://network' : 'network:///', previewIcon: 'network-workgroup' },
+            { sep: true },
+            hasAeroControl
+                ? { label: this._t('start.controlPanel'), cmd: [aeroControlBin], previewIcon: 'preferences-system' }
+                : { label: this._t('start.controlPanel'), appId: 'org.gnome.Settings.desktop', previewIcon: 'preferences-system' },
+            { label: this._t('start.commandPrompt'), cmd: ['ptyxis'], previewIcon: 'utilities-terminal' },
+            { label: this._t('start.aeroSettings'), cmd: ['gnome-extensions', 'prefs', 'aero7-glass@aero7-theme'], previewIcon: 'preferences-desktop-wallpaper' },
+        ];
+
+        for (const item of places) {
+            if (item.sep) {
+                rightPane.add_child(new St.Widget({ style_class: 'aero7-start-right-sep', x_expand: true }));
+                continue;
+            }
+            const placeState = {
+                hover: false,
+                pressed: false,
+                focused: false,
+                alive: true,
+            };
+            const placeCanvas = new St.DrawingArea({
+                style_class: 'aero7-start-place-canvas',
+                x_expand: true,
+                y_expand: true,
+                x_align: Clutter.ActorAlign.FILL,
+                y_align: Clutter.ActorAlign.FILL,
+                reactive: false,
+            });
+            const placeLabel = new St.Label({
+                style_class: 'aero7-start-place-label',
+                text: item.label,
+                x_expand: true,
+                y_expand: false,
+                x_align: Clutter.ActorAlign.FILL,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            placeLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+
+            const placeInner = new St.Widget({
+                style_class: 'aero7-start-place-inner',
+                layout_manager: new Clutter.BinLayout(),
+                x_expand: true,
+                y_expand: false,
+                x_align: Clutter.ActorAlign.FILL,
+                y_align: Clutter.ActorAlign.FILL,
+            });
+            placeInner.add_child(placeCanvas);
+            placeInner.add_child(placeLabel);
+
+            const btn = new St.Button({
+                style_class: 'aero7-start-place-btn',
+                x_expand: true,
+                y_expand: false,
+                x_align: Clutter.ActorAlign.FILL,
+                y_align: Clutter.ActorAlign.START,
+                track_hover: true,
+                can_focus: true,
+                child: placeInner,
+            });
+
+            const repaintPlace = () => {
+                if (placeState.alive)
+                    placeCanvas.queue_repaint();
+            };
+            placeCanvas.connect('repaint', (area) => {
+                if (!placeState.alive)
+                    return;
+                this._paintPlaceBtnCanvas(area, placeState);
+            });
+            btn.connect('destroy', () => {
+                placeState.alive = false;
+            });
+
+            const syncShowcase = () => {
+                if (placeState.hover || placeState.focused) {
+                    this._activePlaceBtn = btn;
+                    this._cancelShowcaseReset();
+                    this._setShowcaseIcon(item.previewIcon);
+                } else if (this._activePlaceBtn === btn) {
+                    this._activePlaceBtn = null;
+                    this._scheduleShowcaseReset(70);
+                }
+            };
+
+            // Iconic Win7 hover detail: Cairo 2-tier dark glass capsule + floating top-rim showcase icon morph
+            btn.connect('notify::hover', () => {
+                placeState.hover = btn.hover;
+                if (!placeState.hover) {
+                    placeState.pressed = false;
+                    placeLabel.translation_y = 0;
+                }
+                syncShowcase();
+                repaintPlace();
+            });
+            btn.connect('key-focus-in', () => {
+                placeState.focused = true;
+                syncShowcase();
+                repaintPlace();
+            });
+            btn.connect('key-focus-out', () => {
+                placeState.focused = false;
+                placeState.pressed = false;
+                placeLabel.translation_y = 0;
+                syncShowcase();
+                repaintPlace();
+            });
+            btn.connect('button-press-event', (_actor, event) => {
+                if (event.get_button() === 1) {
+                    placeState.pressed = true;
+                    placeLabel.translation_y = 1;
+                    repaintPlace();
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
+            btn.connect('button-release-event', () => {
+                placeState.pressed = false;
+                placeLabel.translation_y = 0;
+                repaintPlace();
+                return Clutter.EVENT_PROPAGATE;
+            });
+            btn.connect('clicked', () => {
+                this.close();
+                if (item.uri) {
+                    if (hasAeroExplorer) {
+                        try {
+                            GLib.spawn_async(null, [aeroExplorerBin, item.uri], null, GLib.SpawnFlags.DEFAULT, null);
+                            return;
+                        } catch (_e) {
+                            // Fall through to default URI launcher
+                        }
+                    }
+                    try {
+                        Gio.AppInfo.launch_default_for_uri(item.uri, null);
+                    } catch (_e) {
+                        GLib.spawn_command_line_async(`nautilus "${item.uri}"`);
+                    }
+                } else if (item.appId) {
+                    const app = this._appSystem.lookup_app(item.appId);
+                    if (app) app.activate();
+                    else GLib.spawn_command_line_async('gnome-control-center');
+                } else if (item.cmd) {
+                    try {
+                        GLib.spawn_async(null, item.cmd, null, GLib.SpawnFlags.SEARCH_PATH, null);
+                    } catch (_e) {
+                        GLib.spawn_command_line_async('gnome-terminal');
+                    }
+                }
+            });
+            rightPane.add_child(btn);
+        }
+
+        rightPane.add_child(new St.Widget({ y_expand: true }));
+
+        // Bottom Authentic Windows 7 Aero Glass Shut Down Split Button
+        // Single unified Cairo-sculpted glass capsule: clean text-only main button + slim 20px vector arrow wing
+        const powerRow = new St.BoxLayout({
+            style_class: 'aero7-start-power-row',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+        });
+
+        const splitState = {
+            leftHover: false,
+            leftPressed: false,
+            rightHover: false,
+            rightPressed: false,
+            alive: true,
+        };
+
+        const powerSplit = new St.Widget({
+            style_class: 'aero7-start-power-split',
+            layout_manager: new Clutter.BinLayout(),
+            x_expand: false,
+            y_expand: false,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const splitCanvas = new St.DrawingArea({
+            style_class: 'aero7-start-power-canvas',
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+            reactive: false,
+        });
+        this._powerSplitCanvas = splitCanvas;
+
+        const btnRow = new St.BoxLayout({
+            style_class: 'aero7-start-power-btn-row',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: false,
+            y_expand: false,
+        });
+
+        const shutdownLabel = new St.Label({
+            style_class: 'aero7-start-shutdown-label',
+            text: this._t('start.shutdown'),
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const shutdownBtn = new St.Button({
+            style_class: 'aero7-start-shutdown-btn',
+            x_expand: false,
+            y_expand: false,
+            height: 27,
+            track_hover: true,
+            can_focus: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: shutdownLabel,
+        });
+
+        const chevronBtn = new St.Button({
+            style_class: 'aero7-start-power-sub-btn',
+            x_expand: false,
+            y_expand: false,
+            width: 21,
+            height: 27,
+            track_hover: true,
+            can_focus: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._powerChevronBtn = chevronBtn;
+
+        const repaintSplit = () => {
+            if (splitState.alive && splitCanvas)
+                splitCanvas.queue_repaint();
+        };
+
+        splitCanvas.connect('repaint', (area) => {
+            if (!splitState.alive)
+                return;
+            this._paintPowerSplitCanvas(area, splitState, shutdownBtn, chevronBtn);
+        });
+
+        powerSplit.connect('destroy', () => {
+            splitState.alive = false;
+            if (this._powerSplitCanvas === splitCanvas)
+                this._powerSplitCanvas = null;
+            if (this._powerChevronBtn === chevronBtn)
+                this._powerChevronBtn = null;
+        });
+
+        let lastLeftAllocW = -1;
+        shutdownBtn.connect('notify::allocation', () => {
+            if (!splitState.alive)
+                return;
+            const curW = Math.round(shutdownBtn.width);
+            if (curW > 0 && curW !== lastLeftAllocW) {
+                lastLeftAllocW = curW;
+                repaintSplit();
+            }
+        });
+
+        shutdownBtn.connect('notify::hover', () => {
+            splitState.leftHover = shutdownBtn.hover;
+            if (!splitState.leftHover) {
+                splitState.leftPressed = false;
+                shutdownLabel.translation_y = 0;
+            } else if (this._powerMenu && this._powerMenuOpenedByHover) {
+                this._schedulePowerHoverClose(140);
+            }
+            repaintSplit();
+        });
+        shutdownBtn.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 1) {
+                splitState.leftPressed = true;
+                shutdownLabel.translation_y = 1;
+                repaintSplit();
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        shutdownBtn.connect('button-release-event', () => {
+            splitState.leftPressed = false;
+            shutdownLabel.translation_y = 0;
+            repaintSplit();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        shutdownBtn.connect('clicked', () => {
+            this.close();
+            try {
+                this._systemActions.activatePowerOff();
+            } catch (e) {
+                logError(e, '[Aero7-Glass] PowerOff action failed');
+            }
+        });
+
+        chevronBtn.connect('notify::hover', () => {
+            splitState.rightHover = chevronBtn.hover;
+            if (splitState.rightHover) {
+                this._cancelPowerHoverClose();
+                if (!this._powerMenu)
+                    this._schedulePowerHoverOpen(chevronBtn);
+            } else {
+                splitState.rightPressed = false;
+                this._cancelPowerHoverOpen();
+                if (this._powerMenu && this._powerMenuOpenedByHover)
+                    this._schedulePowerHoverClose(300);
+            }
+            repaintSplit();
+        });
+        chevronBtn.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 1) {
+                splitState.rightPressed = true;
+                repaintSplit();
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        chevronBtn.connect('button-release-event', () => {
+            splitState.rightPressed = false;
+            repaintSplit();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        chevronBtn.connect('clicked', () => {
+            this._clearPowerTimers();
+            if (this._powerMenu) {
+                const elapsedUs = GLib.get_monotonic_time() - this._powerOpenedByHoverAt;
+                if (this._powerMenuOpenedByHover && elapsedUs < 450000) {
+                    this._powerMenuOpenedByHover = false;
+                    this._powerOpenedByHoverAt = 0;
+                    return;
+                }
+                this._closePowerMenu();
+            } else {
+                this._openPowerMenu(chevronBtn, false);
+            }
+        });
+
+        btnRow.add_child(shutdownBtn);
+        btnRow.add_child(chevronBtn);
+        powerSplit.add_child(splitCanvas);
+        powerSplit.add_child(btnRow);
+        powerRow.add_child(powerSplit);
+
+        // Clicking anywhere else on the Start Menu dismisses an open power flyout cleanly
+        glassShell.connect('button-press-event', (_actor, event) => {
+            if (!this._powerMenu)
+                return Clutter.EVENT_PROPAGATE;
+            const src = event.get_source();
+            if (src && (src === chevronBtn || chevronBtn.contains(src)))
+                return Clutter.EVENT_PROPAGATE;
+            this._closePowerMenu();
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        rightPane.add_child(powerRow);
+        frame.add_child(rightPane);
+        glassShell.add_child(frame);
+        this._menuRoot.add_child(glassShell);
+
+        // Iconic floating Win7 crystal user avatar frame straddling the top glass rim!
+        // Frame fades cleanly away when hovering right-pane items so the 64px 3D icon floats directly over the glass.
+        const avatarSlot = new St.Widget({
+            style_class: 'aero7-start-avatar-slot',
+            layout_manager: new Clutter.BinLayout(),
+            width: 64,
+            height: 64,
+            x: 274 + 9 + 8 + Math.round((172 - 64) / 2),
+            y: 0,
+            reactive: false,
+        });
+        this._avatarFrameBg = new St.Widget({
+            style_class: 'aero7-start-avatar-frame',
+            width: 64,
+            height: 64,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+            reactive: false,
+        });
+        this._showcaseIcon = new St.Icon({
+            icon_name: 'avatar-default-symbolic',
+            icon_size: 46,
+            style_class: 'aero7-start-avatar-icon',
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            reactive: false,
+        });
+        avatarSlot.add_child(this._avatarFrameBg);
+        avatarSlot.add_child(this._showcaseIcon);
+        this._menuRoot.add_child(avatarSlot);
+
+        this._populateApps('');
+        this._modalLayer.add_child(this._menuRoot);
+
+        this._menuRoot.set_size(menuW, totalH);
+        this._menuRoot.set_position(2, monitor.height - barH - totalH - 2);
+
+        this._menuRoot.opacity = 0;
+        this._menuRoot.translation_y = 10;
+        this._menuRoot.ease({
+            opacity: 255,
+            translation_y: 0,
+            duration: 145,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+
+        try {
+            this._grab = Main.pushModal(this._modalLayer, {
+                actionMode: Shell.ActionMode.POPUP,
+            });
+        } catch (_e) {
+            this._grab = null;
+        }
+
+        this._searchEntry.grab_key_focus();
+
+        this._keyPressId = global.stage.connect('key-press-event', (_actor, event) => {
+            const sym = event.get_key_symbol();
+            if (sym === Clutter.KEY_Escape) {
+                if (this._powerMenu) {
+                    this._closePowerMenu();
+                    return Clutter.EVENT_STOP;
+                }
+                this.close();
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Super_L || sym === Clutter.KEY_Super_R) {
+                this._superDownAlone = true;
+                return Clutter.EVENT_STOP;
+            }
+            this._superDownAlone = false;
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        this._keyReleaseId = global.stage.connect('key-release-event', (_actor, event) => {
+            const sym = event.get_key_symbol();
+            if ((sym === Clutter.KEY_Super_L || sym === Clutter.KEY_Super_R) && this._superDownAlone) {
+                this._superDownAlone = false;
+                this.close();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _paintPlaceBtnCanvas(area, state) {
+        const [w, h] = area.get_surface_size();
+        if (w < 12 || h < 10)
+            return;
+        const cr = area.get_context();
+        cr.setOperator(Cairo.Operator.CLEAR);
+        cr.paint();
+        cr.setOperator(Cairo.Operator.OVER);
+
+        if (!state.hover && !state.pressed && !state.focused) {
+            cr.$dispose();
+            return;
+        }
+
+        const pressed = state.pressed;
+        // Pixel-snapped 1px borders with 1px outer margin for the etched white glass catchlight halo
+        const bx = 1.5;
+        const by = 1.5;
+        const bw = Math.max(8.0, w - 3.0);
+        const bh = Math.max(8.0, h - 3.0);
+        const rOut = 3.0;
+        const splitY = Math.round(by + bh * 0.50);
+
+        // 1. Subtle 1px outer white etched-on-glass catchlight halo framing the dark outline
+        cr.save();
+        roundedRectPath(cr, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, rOut + 1.0, rOut + 1.0, rOut + 1.0, rOut + 1.0);
+        const outerHalo = new Cairo.LinearGradient(0, by - 1.0, 0, by + bh + 1.0);
+        if (pressed) {
+            outerHalo.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.10);
+            outerHalo.addColorStopRGBA(0.5, 1.0, 1.0, 1.0, 0.08);
+            outerHalo.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.14);
+        } else {
+            outerHalo.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.20);
+            outerHalo.addColorStopRGBA(0.5, 1.0, 1.0, 1.0, 0.14);
+            outerHalo.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.18);
+        }
+        cr.setSource(outerHalo);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+        cr.restore();
+
+        // 2. Clipped interior: Authentic Win7 PlacesList neutral achromatic 2-tier Aero glass reflection
+        //    Optically harmonizes over any DWM glass tint (sapphire, emerald, graphite, etc.)
+        cr.save();
+        roundedRectPath(cr, bx + 0.5, by + 0.5, bw - 1.0, bh - 1.0, rOut - 0.5, rOut - 0.5, rOut - 0.5, rOut - 0.5);
+        cr.clip();
+
+        const upperH = Math.max(1.0, splitY - by);
+        const lowerH = Math.max(1.0, (by + bh) - splitY);
+
+        if (pressed) {
+            const topGrad = new Cairo.LinearGradient(0, by, 0, splitY);
+            topGrad.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, 0.34);
+            topGrad.addColorStopRGBA(1.00, 0.0, 0.0, 0.0, 0.20);
+            cr.setSource(topGrad);
+            cr.rectangle(bx, by, bw, upperH);
+            cr.fill();
+
+            const botGrad = new Cairo.LinearGradient(0, splitY, 0, by + bh);
+            botGrad.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, 0.44);
+            botGrad.addColorStopRGBA(0.75, 0.0, 0.0, 0.0, 0.28);
+            botGrad.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.12);
+            cr.setSource(botGrad);
+            cr.rectangle(bx, splitY, bw, lowerH);
+            cr.fill();
+
+            // Recessed top & left inner depression shadow
+            const topSh = new Cairo.LinearGradient(0, by, 0, by + 4.5);
+            topSh.addColorStopRGBA(0.0, 0.0, 0.0, 0.0, 0.42);
+            topSh.addColorStopRGBA(1.0, 0.0, 0.0, 0.0, 0.0);
+            cr.setSource(topSh);
+            cr.rectangle(bx, by, bw, 4.5);
+            cr.fill();
+
+            const leftSh = new Cairo.LinearGradient(bx, 0, bx + 3.0, 0);
+            leftSh.addColorStopRGBA(0.0, 0.0, 0.0, 0.0, 0.26);
+            leftSh.addColorStopRGBA(1.0, 0.0, 0.0, 0.0, 0.0);
+            cr.setSource(leftSh);
+            cr.rectangle(bx, by, 3.0, bh);
+            cr.fill();
+        } else {
+            // Upper half (0% -> exact 50% horizon): misty bright frosted-white specular sheen
+            const topGrad = new Cairo.LinearGradient(0, by, 0, splitY);
+            topGrad.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.32);
+            topGrad.addColorStopRGBA(0.30, 1.0, 1.0, 1.0, 0.23);
+            topGrad.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.11);
+            cr.setSource(topGrad);
+            cr.rectangle(bx, by, bw, upperH);
+            cr.fill();
+
+            // Lower half (exact 50% horizon -> 100%): crisp step-down into deep smoky dark glass + bottom bounce
+            const botGrad = new Cairo.LinearGradient(0, splitY, 0, by + bh);
+            botGrad.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, 0.40);
+            botGrad.addColorStopRGBA(0.30, 0.0, 0.0, 0.0, 0.28);
+            botGrad.addColorStopRGBA(0.74, 0.0, 0.0, 0.0, 0.00);
+            botGrad.addColorStopRGBA(0.88, 1.0, 1.0, 1.0, 0.06);
+            botGrad.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.16);
+            cr.setSource(botGrad);
+            cr.rectangle(bx, splitY, bw, lowerH);
+            cr.fill();
+
+            // Subtle elliptical bottom-center glass illumination bloom inside the lower chamber
+            cr.save();
+            cr.rectangle(bx, splitY, bw, lowerH);
+            cr.clip();
+            cr.translate(bx + bw * 0.5, by + bh);
+            cr.scale(bw * 0.54, lowerH * 1.15);
+            const bloom = new Cairo.RadialGradient(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+            bloom.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.20);
+            bloom.addColorStopRGBA(0.55, 1.0, 1.0, 1.0, 0.07);
+            bloom.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.00);
+            cr.setSource(bloom);
+            cr.arc(0.0, 0.0, 1.0, 0.0, Math.PI * 2.0);
+            cr.fill();
+            cr.restore();
+        }
+        cr.restore();
+
+        // 3. Crisp 1px inner bright specular glass bevel (inset by 1px inside the dark border)
+        cr.save();
+        const rIn = Math.max(1.5, rOut - 1.0);
+        roundedRectPath(cr, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, rIn, rIn, rIn, rIn);
+        const innerBev = new Cairo.LinearGradient(0, by + 1.0, 0, by + bh - 1.0);
+        if (pressed) {
+            innerBev.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.16);
+            innerBev.addColorStopRGBA(0.50, 1.0, 1.0, 1.0, 0.18);
+            innerBev.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.30);
+        } else {
+            innerBev.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.44);
+            innerBev.addColorStopRGBA(0.48, 1.0, 1.0, 1.0, 0.34);
+            innerBev.addColorStopRGBA(0.52, 1.0, 1.0, 1.0, 0.26);
+            innerBev.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.38);
+        }
+        cr.setSource(innerBev);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+        cr.restore();
+
+        // 4. Crisp 1px dark outer hairline border framing the glass capsule
+        cr.save();
+        roundedRectPath(cr, bx, by, bw, bh, rOut, rOut, rOut, rOut);
+        const outerRim = new Cairo.LinearGradient(0, by, 0, by + bh);
+        outerRim.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, pressed ? 0.86 : 0.78);
+        outerRim.addColorStopRGBA(0.50, 0.0, 0.0, 0.0, pressed ? 0.88 : 0.82);
+        outerRim.addColorStopRGBA(1.00, 0.0, 0.0, 0.0, pressed ? 0.90 : 0.86);
+        cr.setSource(outerRim);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+        cr.restore();
+
+        cr.$dispose();
+    }
+
+    _paintPowerSplitCanvas(area, state, shutdownBtn, chevronBtn) {
+        const [w, h] = area.get_surface_size();
+        if (w < 28 || h < 14)
+            return;
+        const cr = area.get_context();
+        cr.setOperator(Cairo.Operator.CLEAR);
+        cr.paint();
+        cr.setOperator(Cairo.Operator.OVER);
+
+        // 2px margin on all 4 sides so the 23px Win7 glass capsule & outer hover aura never clip
+        const bx = 2.5;
+        const by = 2.5;
+        const bw = Math.max(10, w - 5.0);
+        const bh = Math.max(10, h - 5.0);
+        const rOut = 3.0;
+
+        const leftAlloc = shutdownBtn.width;
+        const rightAlloc = chevronBtn.width;
+        const totalAlloc = leftAlloc + rightAlloc;
+        const rawSplit = (totalAlloc > 0 && rightAlloc > 0)
+            ? w * (leftAlloc / totalAlloc)
+            : (w - 21);
+        const splitX = Math.max(bx + 12, Math.min(bx + bw - 12, Math.floor(rawSplit) + 0.5));
+
+        const rightActive = state.rightPressed || this._powerMenuOpen;
+        const leftMode = state.leftPressed
+            ? 'pressed'
+            : (state.leftHover ? 'hover' : ((state.rightHover || rightActive) ? 'partner' : 'normal'));
+        const rightMode = rightActive
+            ? 'pressed'
+            : (state.rightHover ? 'hover' : ((state.leftHover || state.leftPressed) ? 'partner' : 'normal'));
+
+        // 1. Subtle 1px outer bottom/lower-side white glass catchlight (Win7 etched-on-glass bezel)
+        cr.save();
+        roundedRectPath(cr, bx - 0.5, by + 0.5, bw + 1.0, bh + 0.5, rOut + 0.5, rOut + 0.5, rOut + 0.5, rOut + 0.5);
+        const outerCatch = new Cairo.LinearGradient(0, by, 0, by + bh + 1.0);
+        outerCatch.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.0);
+        outerCatch.addColorStopRGBA(0.55, 1.0, 1.0, 1.0, 0.10);
+        outerCatch.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.30);
+        cr.setSource(outerCatch);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+        cr.restore();
+
+        // Crisp soft outer sky-cyan Aero aura strictly around the hovered segment (zero edge clipping)
+        const paintOuterGlow = (clipX, clipW) => {
+            cr.save();
+            cr.rectangle(clipX, 0, clipW, h);
+            cr.clip();
+            roundedRectPath(cr, bx - 1.2, by - 1.2, bw + 2.4, bh + 2.4, rOut + 1.2, rOut + 1.2, rOut + 1.2, rOut + 1.2);
+            cr.setSourceRGBA(0.46, 0.86, 1.0, 0.26);
+            cr.setLineWidth(2.2);
+            cr.stroke();
+            roundedRectPath(cr, bx - 0.7, by - 0.7, bw + 1.4, bh + 1.4, rOut + 0.7, rOut + 0.7, rOut + 0.7, rOut + 0.7);
+            cr.setSourceRGBA(0.64, 0.92, 1.0, 0.52);
+            cr.setLineWidth(1.2);
+            cr.stroke();
+            cr.restore();
+        };
+        if (leftMode === 'hover')
+            paintOuterGlow(0, splitX);
+        if (rightMode === 'hover')
+            paintOuterGlow(splitX, w - splitX);
+
+        // 2. Optical 4-stop Aero glass horizon fill per chamber
+        const paintChamberFill = (segX, segW, mode) => {
+            cr.save();
+            roundedRectPath(cr, bx, by, bw, bh, rOut, rOut, rOut, rOut);
+            cr.clip();
+            cr.rectangle(segX, by, segW, bh);
+            cr.clip();
+
+            const cx = segX + segW * 0.5;
+            const grad = new Cairo.LinearGradient(0, by, 0, by + bh);
+            if (mode === 'pressed') {
+                grad.addColorStopRGBA(0.00, 0.06, 0.20, 0.38, 0.62);
+                grad.addColorStopRGBA(0.46, 0.12, 0.34, 0.58, 0.50);
+                grad.addColorStopRGBA(0.49, 0.03, 0.16, 0.35, 0.72);
+                grad.addColorStopRGBA(0.84, 0.10, 0.38, 0.64, 0.62);
+                grad.addColorStopRGBA(1.00, 0.38, 0.78, 0.98, 0.56);
+            } else if (mode === 'hover') {
+                // Translucent glossy ice-sky dome so white text stays razor-crisp on hover
+                grad.addColorStopRGBA(0.00, 0.92, 0.98, 1.00, 0.64);
+                grad.addColorStopRGBA(0.46, 0.56, 0.84, 1.00, 0.38);
+                grad.addColorStopRGBA(0.49, 0.07, 0.42, 0.76, 0.56);
+                grad.addColorStopRGBA(0.84, 0.15, 0.58, 0.88, 0.50);
+                grad.addColorStopRGBA(1.00, 0.54, 0.90, 1.00, 0.70);
+            } else if (mode === 'partner') {
+                grad.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.52);
+                grad.addColorStopRGBA(0.46, 0.86, 0.94, 1.00, 0.25);
+                grad.addColorStopRGBA(0.49, 0.07, 0.16, 0.28, 0.36);
+                grad.addColorStopRGBA(0.84, 0.12, 0.26, 0.42, 0.26);
+                grad.addColorStopRGBA(1.00, 0.78, 0.92, 1.00, 0.38);
+            } else {
+                // Authentic Win7 translucent crystal glass — harmonizes over any DWM glass tint
+                grad.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.44);
+                grad.addColorStopRGBA(0.46, 0.84, 0.93, 1.00, 0.22);
+                grad.addColorStopRGBA(0.49, 0.06, 0.13, 0.23, 0.35);
+                grad.addColorStopRGBA(0.84, 0.10, 0.21, 0.35, 0.25);
+                grad.addColorStopRGBA(1.00, 0.76, 0.91, 1.00, 0.34);
+            }
+            cr.setSource(grad);
+            cr.paint();
+
+            if (mode === 'hover') {
+                // Iconic Win7 bottom-center turquoise-white radial light bloom
+                const rad = Math.max(segW * 0.64, bh * 1.05);
+                const bloom = new Cairo.RadialGradient(cx, by + bh * 1.06, 1.0, cx, by + bh * 1.06, rad);
+                bloom.addColorStopRGBA(0.00, 0.70, 0.96, 1.00, 0.82);
+                bloom.addColorStopRGBA(0.46, 0.30, 0.78, 1.00, 0.40);
+                bloom.addColorStopRGBA(1.00, 0.20, 0.66, 1.00, 0.00);
+                cr.setSource(bloom);
+                cr.paint();
+
+                // Delicate top specular glass polish glazed above the inner glow
+                const glaze = new Cairo.LinearGradient(0, by, 0, by + bh * 0.47);
+                glaze.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.22);
+                glaze.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.03);
+                cr.setSource(glaze);
+                cr.rectangle(segX, by, segW, bh * 0.47);
+                cr.fill();
+            } else if (mode === 'pressed') {
+                // Recessed top & left inner depression shadow
+                const topSh = new Cairo.LinearGradient(0, by, 0, by + 5.0);
+                topSh.addColorStopRGBA(0.0, 0.0, 0.04, 0.10, 0.56);
+                topSh.addColorStopRGBA(1.0, 0.0, 0.04, 0.10, 0.0);
+                cr.setSource(topSh);
+                cr.rectangle(segX, by, segW, 5.0);
+                cr.fill();
+
+                const leftSh = new Cairo.LinearGradient(segX, 0, segX + 3.5, 0);
+                leftSh.addColorStopRGBA(0.0, 0.0, 0.04, 0.10, 0.32);
+                leftSh.addColorStopRGBA(1.0, 0.0, 0.04, 0.10, 0.0);
+                cr.setSource(leftSh);
+                cr.rectangle(segX, by, 3.5, bh);
+                cr.fill();
+
+                const rad = Math.max(segW * 0.58, bh * 0.85);
+                const bloom = new Cairo.RadialGradient(cx, by + bh * 1.04, 1.0, cx, by + bh * 1.04, rad);
+                bloom.addColorStopRGBA(0.0, 0.48, 0.88, 1.00, 0.48);
+                bloom.addColorStopRGBA(1.0, 0.22, 0.64, 0.96, 0.0);
+                cr.setSource(bloom);
+                cr.paint();
+            } else {
+                const rad = Math.max(segW * 0.60, bh * 0.80);
+                const shimmer = new Cairo.RadialGradient(cx, by + bh * 1.06, 1.0, cx, by + bh * 1.06, rad);
+                shimmer.addColorStopRGBA(0.0, 0.86, 0.96, 1.00, mode === 'partner' ? 0.22 : 0.15);
+                shimmer.addColorStopRGBA(1.0, 0.86, 0.96, 1.00, 0.0);
+                cr.setSource(shimmer);
+                cr.paint();
+            }
+
+            cr.restore();
+        };
+        paintChamberFill(bx, splitX - bx, leftMode);
+        paintChamberFill(splitX, bx + bw - splitX, rightMode);
+
+        // 3. Independent crisp 1px inner crystal bevels (produces the iconic 3px bright|dark|bright split seam)
+        const paintInnerBevel = (x, y, rw, rh, rTL, rTR, rBR, rBL, mode) => {
+            if (rw < 2 || rh < 2)
+                return;
+            cr.save();
+            roundedRectPath(cr, x, y, rw, rh, rTL, rTR, rBR, rBL);
+            const bev = new Cairo.LinearGradient(0, y, 0, y + rh);
+            if (mode === 'hover') {
+                bev.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.94);
+                bev.addColorStopRGBA(0.48, 0.80, 0.95, 1.00, 0.66);
+                bev.addColorStopRGBA(1.00, 0.86, 0.98, 1.00, 0.88);
+            } else if (mode === 'pressed') {
+                bev.addColorStopRGBA(0.00, 0.46, 0.72, 0.92, 0.24);
+                bev.addColorStopRGBA(0.50, 0.58, 0.82, 0.98, 0.36);
+                bev.addColorStopRGBA(1.00, 0.76, 0.93, 1.00, 0.62);
+            } else if (mode === 'partner') {
+                bev.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.78);
+                bev.addColorStopRGBA(0.48, 0.92, 0.97, 1.00, 0.38);
+                bev.addColorStopRGBA(1.00, 0.84, 0.95, 1.00, 0.52);
+            } else {
+                bev.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.72);
+                bev.addColorStopRGBA(0.48, 1.00, 1.00, 1.00, 0.30);
+                bev.addColorStopRGBA(1.00, 0.84, 0.95, 1.00, 0.46);
+            }
+            cr.setSource(bev);
+            cr.setLineWidth(1.0);
+            cr.stroke();
+            cr.restore();
+        };
+        paintInnerBevel(bx + 1.0, by + 1.0, (splitX - bx) - 2.0, bh - 2.0, 2.0, 0, 0, 2.0, leftMode);
+        paintInnerBevel(splitX + 1.0, by + 1.0, (bx + bw - splitX) - 2.0, bh - 2.0, 0, 2.0, 2.0, 0, rightMode);
+
+        // 4. Crisp 1px vertical split divider seam
+        const seamActive = leftMode === 'hover' || leftMode === 'pressed' || rightMode === 'hover' || rightMode === 'pressed';
+        const seamGrad = new Cairo.LinearGradient(0, by, 0, by + bh);
+        if (seamActive) {
+            seamGrad.addColorStopRGBA(0.0, 0.04, 0.20, 0.38, 0.68);
+            seamGrad.addColorStopRGBA(0.5, 0.02, 0.14, 0.28, 0.86);
+            seamGrad.addColorStopRGBA(1.0, 0.04, 0.20, 0.38, 0.72);
+        } else {
+            seamGrad.addColorStopRGBA(0.0, 0.02, 0.08, 0.16, 0.54);
+            seamGrad.addColorStopRGBA(0.5, 0.01, 0.05, 0.12, 0.76);
+            seamGrad.addColorStopRGBA(1.0, 0.02, 0.08, 0.16, 0.62);
+        }
+        cr.setSource(seamGrad);
+        cr.setLineWidth(1.0);
+        cr.moveTo(splitX, by + 0.5);
+        cr.lineTo(splitX, by + bh - 0.5);
+        cr.stroke();
+
+        // 5. Crisp 1px unified dark outer hairline (with per-half active tinting)
+        const paintOuterStroke = (clipX, clipW, mode) => {
+            cr.save();
+            cr.rectangle(clipX, 0, clipW, h);
+            cr.clip();
+            roundedRectPath(cr, bx, by, bw, bh, rOut, rOut, rOut, rOut);
+            const rim = new Cairo.LinearGradient(0, by, 0, by + bh);
+            if (mode === 'hover' || mode === 'pressed') {
+                rim.addColorStopRGBA(0.0, 0.06, 0.26, 0.48, 0.84);
+                rim.addColorStopRGBA(1.0, 0.04, 0.18, 0.36, 0.90);
+            } else {
+                rim.addColorStopRGBA(0.0, 0.02, 0.07, 0.14, 0.66);
+                rim.addColorStopRGBA(1.0, 0.01, 0.05, 0.10, 0.80);
+            }
+            cr.setSource(rim);
+            cr.setLineWidth(1.0);
+            cr.stroke();
+            cr.restore();
+        };
+        paintOuterStroke(0, splitX, leftMode);
+        paintOuterStroke(splitX, w - splitX, rightMode);
+
+        // 6. Pixel-snapped Win7 white right-pointing triangle arrow glyph inside the 19px right wing
+        const rightInnerW = (bx + bw) - splitX;
+        const ax = Math.round(splitX + rightInnerW * 0.5 - 1.8) + 0.2;
+        const ay = Math.round(by + bh * 0.5) + (rightMode === 'pressed' ? 0.5 : 0.0);
+        const halfH = 3.5;
+        const tipW = 3.8;
+
+        const traceArrow = (dx, dy) => {
+            cr.newPath();
+            cr.moveTo(ax + dx, ay - halfH + dy);
+            cr.lineTo(ax + tipW + dx, ay + dy);
+            cr.lineTo(ax + dx, ay + halfH + dy);
+            cr.closePath();
+        };
+
+        cr.save();
+        cr.setLineJoin(Cairo.LineJoin.MITER);
+        traceArrow(0.0, 1.0);
+        cr.setSourceRGBA(0.0, 0.05, 0.12, 0.72);
+        cr.fill();
+
+        traceArrow(0.0, 0.0);
+        cr.setSourceRGBA(0.0, 0.06, 0.14, 0.50);
+        cr.setLineWidth(1.3);
+        cr.strokePreserve();
+
+        cr.setSourceRGBA(1.0, 1.0, 1.0, (rightMode === 'hover' || rightMode === 'pressed') ? 1.0 : 0.96);
+        cr.fill();
+        cr.restore();
+
+        cr.$dispose();
+    }
+
+    _cancelPowerHoverOpen() {
+        if (this._powerHoverOpenTimer) {
+            GLib.Source.remove(this._powerHoverOpenTimer);
+            this._powerHoverOpenTimer = 0;
+        }
+    }
+
+    _cancelPowerHoverClose() {
+        if (this._powerHoverCloseTimer) {
+            GLib.Source.remove(this._powerHoverCloseTimer);
+            this._powerHoverCloseTimer = 0;
+        }
+    }
+
+    _clearPowerTimers() {
+        this._cancelPowerHoverOpen();
+        this._cancelPowerHoverClose();
+    }
+
+    _schedulePowerHoverOpen(anchor) {
+        this._cancelPowerHoverOpen();
+        this._powerHoverOpenTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 360, () => {
+            this._powerHoverOpenTimer = 0;
+            if (this._isOpen && !this._powerMenu && anchor && anchor.hover)
+                this._openPowerMenu(anchor, true);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _schedulePowerHoverClose(delayMs = 300) {
+        this._cancelPowerHoverClose();
+        this._powerHoverCloseTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._powerHoverCloseTimer = 0;
+            const onChevron = this._powerChevronBtn ? this._powerChevronBtn.hover : false;
+            if (this._powerMenu && !this._powerMenuHover && !onChevron)
+                this._closePowerMenu();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _openPowerMenu(anchor, openedByHover = false) {
+        if (this._powerMenu)
+            this._closePowerMenu();
+
+        try {
+            this._systemActions.forceUpdate();
+        } catch (_e) {
+            // Ignore if unavailable
+        }
+
+        const menu = new St.BoxLayout({
+            style_class: 'aero7-power-menu',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+            track_hover: true,
+        });
+
+        const entries = [];
+        if (this._systemActions.can_switch_user)
+            entries.push({ label: this._t('start.switchUser'), fn: () => this._systemActions.activateSwitchUser() });
+        entries.push({ label: this._t('start.logoff'), fn: () => this._systemActions.activateLogout() });
+        entries.push({ label: this._t('start.lock'), fn: () => this._systemActions.activateLockScreen() });
+        entries.push({ sep: true });
+        entries.push({ label: this._t('start.restart'), fn: () => this._systemActions.activateRestart() });
+        if (this._systemActions.can_suspend !== false) {
+            entries.push({ sep: true });
+            entries.push({ label: this._t('start.sleep'), fn: () => this._systemActions.activateSuspend() });
+        }
+
+        for (const item of entries) {
+            if (item.sep) {
+                menu.add_child(new St.Widget({
+                    style_class: 'aero7-power-menu-sep',
+                    x_expand: true,
+                }));
+                continue;
+            }
+            const b = new St.Button({
+                style_class: 'aero7-power-menu-item',
+                x_expand: true,
+                x_align: Clutter.ActorAlign.FILL,
+                child: new St.Label({
+                    style_class: 'aero7-power-menu-label',
+                    text: item.label,
+                    x_align: Clutter.ActorAlign.START,
+                    y_align: Clutter.ActorAlign.CENTER,
+                }),
+            });
+            b.connect('clicked', () => {
+                this.close();
+                try {
+                    item.fn();
+                } catch (e) {
+                    logError(e, `[Aero7-Glass] Power menu action failed: ${item.label}`);
+                }
+            });
+            menu.add_child(b);
+        }
+
+        menu.connect('notify::hover', () => {
+            this._powerMenuHover = menu.hover;
+            if (this._powerMenuHover) {
+                this._cancelPowerHoverClose();
+            } else if (this._powerMenuOpenedByHover) {
+                this._schedulePowerHoverClose(300);
+            }
+        });
+
+        this._powerMenu = menu;
+        this._powerMenuOpen = true;
+        this._powerMenuHover = false;
+        this._powerMenuOpenedByHover = openedByHover;
+        this._powerOpenedByHoverAt = openedByHover ? GLib.get_monotonic_time() : 0;
+        if (this._powerSplitCanvas)
+            this._powerSplitCanvas.queue_repaint();
+
+        (this._modalLayer || Main.uiGroup).add_child(menu);
+
+        const [ax, ay] = anchor.get_transformed_position();
+        const [aw, ah] = anchor.get_transformed_size();
+        const monitor = Main.layoutManager.primaryMonitor;
+        const ox = monitor ? monitor.x : 0;
+        const oy = monitor ? monitor.y : 0;
+        const barH = this._settings.get_int('taskbar-height');
+
+        const [, natW] = menu.get_preferred_width(-1);
+        const [, natH] = menu.get_preferred_height(-1);
+        const menuW = Math.max(132, Math.ceil(natW));
+        const menuH = Math.ceil(natH);
+
+        // Offset by the 2px outer aura margin so the flyout attaches flush to the visible capsule edge
+        let px = Math.round(ax - ox + aw - 1);
+        let py = Math.round(ay - oy + ah - 2 - menuH);
+        if (monitor) {
+            if (px + menuW > monitor.width - 6)
+                px = Math.round(ax - ox - menuW + 1);
+            py = Math.max(6, Math.min(py, monitor.height - barH - menuH - 4));
+        }
+        menu.set_position(px, py);
+        menu.opacity = 0;
+        menu.ease({
+            opacity: 255,
+            duration: 90,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+    }
+
+    _closePowerMenu() {
+        this._cancelPowerHoverClose();
+        this._powerMenuOpen = false;
+        this._powerMenuHover = false;
+        this._powerMenuOpenedByHover = false;
+        this._powerOpenedByHoverAt = 0;
+        if (this._powerMenu) {
+            this._powerMenu.destroy();
+            this._powerMenu = null;
+        }
+        if (this._powerSplitCanvas)
+            this._powerSplitCanvas.queue_repaint();
+    }
+
+    _createAppIcon(app, size) {
+        if (typeof app.create_icon_texture === 'function')
+            return app.create_icon_texture(size);
+        const gicon = typeof app.get_icon === 'function' ? app.get_icon() : null;
+        if (gicon)
+            return new St.Icon({ gicon, icon_size: size });
+        return new St.Icon({ icon_name: 'application-x-executable', icon_size: size });
+    }
+
+    _launchApp(app) {
+        if (typeof app.activate === 'function') {
+            app.activate();
+        } else if (typeof app.launch === 'function') {
+            app.launch([], null);
+        } else if (typeof app.open_new_window === 'function') {
+            app.open_new_window(-1);
+        }
+    }
+
+    _populateApps(query) {
+        if (!this._appListBox)
+            return;
+        this._appListBox.destroy_all_children();
+
+        const trimmed = (query || '').trim().toLowerCase();
+        const resolveShellApps = (infos) => {
+            const out = [];
+            for (const info of infos) {
+                if (!info || !info.should_show?.())
+                    continue;
+                const id = info.get_id?.();
+                const shellApp = id ? this._appSystem.lookup_app(id) : null;
+                out.push(shellApp || info);
+            }
+            return out;
+        };
+
+        let apps = [];
+        if (trimmed.length > 0) {
+            const all = resolveShellApps(this._appSystem.get_installed());
+            apps = all.filter(a => {
+                const name = (a.get_name?.() || '').toLowerCase();
+                const desc = (a.get_description?.() || '').toLowerCase();
+                const id = (a.get_id?.() || '').toLowerCase();
+                return name.includes(trimmed) || desc.includes(trimmed) || id.includes(trimmed);
+            }).slice(0, 24);
+        } else if (this._showAllPrograms) {
+            apps = resolveShellApps(this._appSystem.get_installed())
+                .sort((a, b) => (a.get_name?.() || '').localeCompare(b.get_name?.() || ''));
+        } else {
+            const favs = AppFavorites.getAppFavorites().getFavorites();
+            const seen = new Set(favs.map(a => a.get_id()));
+            apps = [...favs];
+            const extras = resolveShellApps(this._appSystem.get_installed())
+                .filter(a => !seen.has(a.get_id?.()))
+                .slice(0, Math.max(0, 11 - apps.length));
+            apps.push(...extras);
+        }
+
+        if (apps.length === 0) {
+            this._appListBox.add_child(new St.Label({
+                style_class: 'aero7-start-empty-label',
+                text: this._t('start.noMatch'),
+            }));
+            return;
+        }
+
+        for (const app of apps) {
+            const row = new St.BoxLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                x_expand: true,
+            });
+            const icon = this._createAppIcon(app, 28);
+            icon.add_style_class_name('aero7-start-app-icon');
+            row.add_child(icon);
+
+            const label = new St.Label({
+                style_class: 'aero7-start-app-label',
+                text: app.get_name?.() || this._t('start.appFallback'),
+                y_align: Clutter.ActorAlign.CENTER,
+                x_expand: true,
+            });
+            label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            row.add_child(label);
+
+            const btn = new St.Button({
+                style_class: 'aero7-start-app-btn',
+                x_expand: true,
+                child: row,
+            });
+            btn._aeroApp = app;
+            btn.connect('clicked', () => {
+                this.close();
+                this._launchApp(app);
+            });
+            this._appListBox.add_child(btn);
+        }
+    }
+
+    destroy() {
+        this.close();
+    }
+}

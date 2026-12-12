@@ -1,0 +1,1406 @@
+#!/usr/bin/env python3
+"""
+Procedural 100% original Aero7 Glass asset generator (v0.3 Razor-Sharp Architectural Aero).
+Generates:
+  1. 3-state luminous glass Start Orbs + Quick Launch Flip 3D glass icon (SVG)
+  2. Razor-sharp architectural Aero7 SVG Icon Theme:
+     - Fine 0.7px hairlines, crisp chamfered corners, hard-edged crystal specular planes
+     - Crisp laminated golden folders with layered document sheets & sleek etched glyphs
+     - Iconic metallic-zipper golden archive folder (.zip / .tar.gz / .rpm)
+     - Faceted crystal prism Recycle Bin, ultra-thin titanium/piano-black Monitor, sharp documents
+  3. Studio-grade 2560x1440 Aurora Glass Desktop & Logon Wallpapers
+  4. Pure-Python binary XCursor theme (including 12-frame animated glowing turquoise Aero loading ring)
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import shutil
+import struct
+import subprocess
+from pathlib import Path
+
+from aero7_icons_studio import (
+    make_calculator_app_svg,
+    make_computer_svg as make_studio_computer_svg,
+    make_doc_svg as make_studio_doc_svg,
+    make_explorer_app_svg as make_studio_explorer_svg,
+    make_folder_svg as make_studio_folder_svg,
+    make_globe_svg as make_studio_globe_svg,
+    make_hdd_svg as make_studio_hdd_svg,
+    make_monitor_app_svg as make_studio_monitor_svg,
+    make_notepad_app_svg,
+    make_settings_app_svg as make_studio_settings_svg,
+    make_software_app_svg,
+    make_terminal_app_svg as make_studio_terminal_svg,
+    make_trash_svg as make_studio_trash_svg,
+    make_zip_folder_svg as make_studio_zip_folder_svg,
+)
+
+
+# ---------------------------------------------------------------------------
+# 1. LUMINOUS 3-STATE START ORB & FLIP 3D QUICK-LAUNCH ICON (SVG)
+# ---------------------------------------------------------------------------
+
+def make_start_orb_svg(state: str) -> str:
+    """
+    Authentic Windows 7 Ultimate Start Orb (64x64 viewBox):
+    - Deep sapphire-obsidian crystal sphere with intense turquoise-aqua bottom subsurface glow
+    - Brushed silver-steel circular bezel + crisp dark rim
+    - Iconic curved upper-half glass specular dome (Windows 7 smile reflection)
+    - Four luminous wavy Windows flag quadrants framed cleanly inside the crystal jewel
+    """
+    if state == "hover":
+        core_top, core_mid, core_edge = "#1c8cc8", "#0a4c78", "#031b30"
+        aura_core, aura_mid, aura_op = "#a4faff", "#2ad4f5", "0.98"
+        rim_top, rim_mid, rim_bot = "#f0fcff", "#5aa6cc", "#b6f2ff"
+        dome_op_top, dome_op_bot = "0.84", "0.24"
+        outer_halo = '<circle cx="32" cy="32" r="30.8" fill="none" stroke="#6ceaff" stroke-opacity="0.62" stroke-width="1.8"/>'
+    elif state == "active":
+        core_top, core_mid, core_edge = "#12689c", "#063458", "#021424"
+        aura_core, aura_mid, aura_op = "#8cf8ff", "#1ebce6", "0.94"
+        rim_top, rim_mid, rim_bot = "#ffffff", "#4284aa", "#9ceeff"
+        dome_op_top, dome_op_bot = "0.68", "0.18"
+        outer_halo = '<circle cx="32" cy="32" r="30.6" fill="none" stroke="#88f2ff" stroke-opacity="0.72" stroke-width="1.6"/>'
+    else:
+        core_top, core_mid, core_edge = "#0e4d70", "#062942", "#02111e"
+        aura_core, aura_mid, aura_op = "#62f4ff", "#18b6dc", "0.90"
+        rim_top, rim_mid, rim_bot = "#cde6f5", "#355a74", "#7fd8ec"
+        dome_op_top, dome_op_bot = "0.74", "0.16"
+        outer_halo = ""
+
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <clipPath id="orbClip">
+      <circle cx="32" cy="32" r="26.8"/>
+    </clipPath>
+    <radialGradient id="orbCore" cx="50%" cy="38%" r="58%">
+      <stop offset="0%" stop-color="{core_top}"/>
+      <stop offset="56%" stop-color="{core_mid}"/>
+      <stop offset="92%" stop-color="{core_edge}"/>
+      <stop offset="100%" stop-color="#010a12"/>
+    </radialGradient>
+    <radialGradient id="bottomAqua" cx="50%" cy="95%" r="54%">
+      <stop offset="0%" stop-color="{aura_core}" stop-opacity="{aura_op}"/>
+      <stop offset="38%" stop-color="{aura_mid}" stop-opacity="0.62"/>
+      <stop offset="72%" stop-color="#0b6e94" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#04263c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bezelRing" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="{rim_top}" stop-opacity="0.96"/>
+      <stop offset="46%" stop-color="{rim_mid}" stop-opacity="0.88"/>
+      <stop offset="76%" stop-color="#1c4058" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="{rim_bot}" stop-opacity="0.94"/>
+    </linearGradient>
+    <linearGradient id="upperDome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="{dome_op_top}"/>
+      <stop offset="55%" stop-color="#e4f7ff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#b8ebff" stop-opacity="{dome_op_bot}"/>
+    </linearGradient>
+    <linearGradient id="topCrescent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.90"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="q1" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#ff8c4a"/>
+      <stop offset="48%" stop-color="#f24816"/>
+      <stop offset="100%" stop-color="#c41e06"/>
+    </linearGradient>
+    <linearGradient id="q2" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#b4f852"/>
+      <stop offset="52%" stop-color="#68c818"/>
+      <stop offset="100%" stop-color="#2f8608"/>
+    </linearGradient>
+    <linearGradient id="q3" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#76dcff"/>
+      <stop offset="52%" stop-color="#2096f0"/>
+      <stop offset="100%" stop-color="#0b58b4"/>
+    </linearGradient>
+    <linearGradient id="q4" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#fff464"/>
+      <stop offset="52%" stop-color="#f8be12"/>
+      <stop offset="100%" stop-color="#d48004"/>
+    </linearGradient>
+    <filter id="flagShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="1.0" stdDeviation="1.3" flood-color="#000a14" flood-opacity="0.72"/>
+    </filter>
+  </defs>
+  {outer_halo}
+  <circle cx="32" cy="32.4" r="29.4" fill="#010b16" fill-opacity="0.70"/>
+  <circle cx="32" cy="32" r="28.2" fill="url(#orbCore)" stroke="url(#bezelRing)" stroke-width="1.8"/>
+  <g clip-path="url(#orbClip)">
+    <circle cx="32" cy="32" r="27.2" fill="url(#bottomAqua)"/>
+    <g filter="url(#flagShadow)" transform="translate(32.0 32.6) scale(0.92)">
+      <path d="M-12.2,-2.2 C-8.2,-4.6 -4.6,-3.8 -1.4,-1.8 L-3.1,-11.0 C-6.4,-12.7 -10.2,-12.9 -13.9,-10.8 Z" fill="url(#q1)"/>
+      <path d="M1.1,-1.5 C5.2,0.4 8.8,0.4 12.6,-1.8 L11.1,-11.0 C7.2,-9.0 3.7,-9.0 -0.2,-10.6 Z" fill="url(#q2)"/>
+      <path d="M-14.2,1.5 C-10.2,-0.5 -6.6,-0.3 -3.1,1.6 L-1.5,10.9 C-5.2,9.3 -8.8,9.1 -12.6,11.3 Z" fill="url(#q3)"/>
+      <path d="M-0.2,2.1 C3.7,3.9 7.4,3.9 11.2,1.9 L12.9,11.1 C8.9,13.2 5.2,13.1 1.4,11.2 Z" fill="url(#q4)"/>
+    </g>
+    <!-- Iconic Windows 7 curved specular glass dome -->
+    <path d="M 3,3 H 61 V 28.5 Q 32,36.5 3,28.5 Z" fill="url(#upperDome)"/>
+    <ellipse cx="32" cy="12.5" rx="16.5" ry="6.2" fill="url(#topCrescent)"/>
+  </g>
+  <circle cx="32" cy="32" r="26.7" fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-width="0.8"/>
+  <circle cx="32" cy="32" r="29.0" fill="none" stroke="#020c18" stroke-opacity="0.72" stroke-width="0.9"/>
+</svg>
+'''
+
+
+def make_taskbar_tray_svgs() -> dict[str, str]:
+    """Open-source 1:1 Windows 7 taskbar right-side notification area SVGs (fallbacks + chevron)."""
+    return {
+        "tray-chevron-up.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <path d="M8 5.2L3.6 10.2H12.4Z" fill="#061424" fill-opacity="0.58" transform="translate(0 0.8)"/>
+  <path d="M8 5.4L4.2 9.8H11.8Z" fill="#ffffff" stroke="#d8ecfa" stroke-width="0.4" stroke-linejoin="round"/>
+</svg>
+""",
+        "tray-action-center.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <g stroke="#041222" stroke-opacity="0.55" stroke-width="1.2" stroke-linejoin="round" fill="none" transform="translate(0 0.6)">
+    <line x1="3.5" y1="2.2" x2="3.5" y2="14"/>
+    <path d="M4.5 2.8C6.6 2.1 8.4 3.9 10.6 3.9C11.6 3.9 12.6 3.5 13.4 3.0V9.4C12.5 10.0 11.4 10.3 10.4 10.3C8.2 10.3 6.5 8.6 4.5 9.3Z"/>
+  </g>
+  <line x1="3.5" y1="2.2" x2="3.5" y2="14" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M4.6 2.8C6.6 2.1 8.4 3.9 10.6 3.9C11.6 3.9 12.5 3.5 13.3 3.0V9.3C12.4 9.9 11.4 10.2 10.4 10.2C8.2 10.2 6.5 8.5 4.6 9.2Z" fill="#ffffff" stroke="#e4f2fc" stroke-width="0.4" stroke-linejoin="round"/>
+</svg>
+""",
+        "tray-network.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <rect x="4.5" y="2.6" width="10" height="8.2" rx="0.6" fill="none" stroke="#ffffff" stroke-width="1.35"/>
+  <line x1="9.5" y1="10.8" x2="9.5" y2="13.2" stroke="#ffffff" stroke-width="1.4"/>
+  <line x1="6.8" y1="13.4" x2="12.2" y2="13.4" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/>
+  <rect x="1.5" y="2.8" width="4.4" height="5.0" rx="0.4" fill="#0d2642" stroke="#ffffff" stroke-width="1.15"/>
+  <line x1="3.7" y1="7.8" x2="3.7" y2="13.8" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round"/>
+</svg>
+""",
+        "tray-volume.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <path d="M2.2 6.0H5.0L8.6 3.0V13.0L5.0 10.0H2.2Z" fill="#ffffff" stroke="#081a2e" stroke-opacity="0.35" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M10.4 6.1C11.2 6.9 11.2 9.1 10.4 9.9" fill="none" stroke="#ffffff" stroke-width="1.25" stroke-linecap="round"/>
+  <path d="M12.2 4.5C13.8 6.1 13.8 9.9 12.2 11.5" fill="none" stroke="#ffffff" stroke-width="1.25" stroke-linecap="round"/>
+  <path d="M13.9 3.0C16.0 5.4 16.0 10.6 13.9 13.0" fill="none" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.15" stroke-linecap="round"/>
+</svg>
+""",
+    }
+
+
+def make_flip3d_icon_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="p1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ccf0ff" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#328cd8" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="p2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e4f8ff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#52b0f2" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="p3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#86d0ff" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+  <polygon points="8,14 34,8 34,44 8,50" fill="url(#p1)" stroke="#174a7c" stroke-width="1.0" stroke-linejoin="miter"/>
+  <polygon points="9.5,15.5 32.5,10 32.5,16.5 9.5,22" fill="#ffffff" fill-opacity="0.68"/>
+  <polygon points="18,18 46,12 46,48 18,54" fill="url(#p2)" stroke="#174a7c" stroke-width="1.0" stroke-linejoin="miter"/>
+  <polygon points="19.5,19.5 44.5,14 44.5,20.5 19.5,26" fill="#ffffff" fill-opacity="0.74"/>
+  <polygon points="28,22 57,16 57,52 28,58" fill="url(#p3)" stroke="#124272" stroke-width="1.1" stroke-linejoin="miter"/>
+  <polygon points="29.5,23.5 55.5,18 55.5,24.5 29.5,30" fill="#1e80da" fill-opacity="0.86"/>
+  <polygon points="30.5,31.5 54.5,26.5 54.5,50.5 30.5,55.5" fill="#ffffff" fill-opacity="0.92"/>
+</svg>
+'''
+
+
+# ---------------------------------------------------------------------------
+# 2. RAZOR-SHARP ARCHITECTURAL AERO7 SVG ICON SUITE
+# ---------------------------------------------------------------------------
+
+def make_folder_svg(badge: str = "", open_style: bool = False, blue_glass: bool = False) -> str:
+    """
+    Authentic 3D isometric standing Windows 7 Ultimate Aero folder (matching design blueprint):
+    - Vertical standing 3D folder angled right (~18 deg perspective), NOT flat horizontal XP boxes
+    - Rear cover + emerging crisp layered document / glossy 3D emblem + open tilted front cover leaf
+    - Fine 0.7px hairlines, luminous gold-amber vertical gradients, hard-edged specular rim
+    """
+    if blue_glass:
+        b0, b1, b2, edge = "#dff6ff", "#58b8f6", "#1a6cc2", "#144e8c"
+        f0, f1, f2, f3 = "#eefaff", "#8cd8ff", "#389ee8", "#1864b4"
+        spine_col = "#165aa4"
+    else:
+        b0, b1, b2, edge = "#fff4bd", "#f3c74c", "#c88d1c", "#a37014"
+        f0, f1, f2, f3 = "#fffbe0", "#ffe074", "#f5be36", "#d89618"
+        spine_col = "#c28618"
+
+    # Emerging 3D content tucked inside the open right-side folder pocket
+    if badge == "documents":
+        content_svg = '''
+        <g>
+          <polygon points="24,11 49,16 49,53 24,48" fill="#ffffff" stroke="#7c98b6" stroke-width="0.75"/>
+          <polygon points="24,11 49,16 49,21 24,16" fill="#edf4fc"/>
+          <line x1="28" y1="21" x2="45" y2="24.4" stroke="#2c7cd2" stroke-width="1.4"/>
+          <line x1="28" y1="26" x2="45" y2="29.4" stroke="#7ea4cb" stroke-width="1.2"/>
+          <line x1="28" y1="31" x2="45" y2="34.4" stroke="#7ea4cb" stroke-width="1.2"/>
+          <line x1="28" y1="36" x2="41" y2="38.6" stroke="#9ab8d6" stroke-width="1.2"/>
+          <line x1="28" y1="41" x2="43" y2="44.0" stroke="#9ab8d6" stroke-width="1.2"/>
+        </g>'''
+    elif badge == "download":
+        content_svg = '''
+        <g>
+          <polygon points="23,13 44,17 44,50 23,46" fill="#f9fcff" stroke="#8aa6c2" stroke-width="0.65"/>
+        </g>'''
+    elif badge == "pictures":
+        content_svg = '''
+        <g>
+          <polygon points="24,18 55,23.5 55,48.5 24,43" fill="#ffffff" stroke="#6486aa" stroke-width="0.85"/>
+          <polygon points="26.5,20.8 52.5,25.4 52.5,45.5 26.5,40.9" fill="url(#picSky)"/>
+          <polygon points="26.5,40.9 35.5,31.5 42.5,37.8 47.0,33.8 52.5,45.5" fill="#2c8e50"/>
+          <polygon points="26.5,40.9 33.5,35.2 39.5,43.2" fill="#1e6f3d"/>
+          <circle cx="46.0" cy="29.2" r="2.6" fill="#ffe662"/>
+          <polygon points="26.5,20.8 44,23.8 34,42.2 26.5,40.9" fill="#ffffff" fill-opacity="0.22"/>
+        </g>'''
+    elif badge == "videos":
+        content_svg = '''
+        <g>
+          <polygon points="27,15 53,19.5 53,53.5 27,49" fill="#182738" stroke="#0c1724" stroke-width="0.85"/>
+          <polygon points="31.5,18.2 48.5,21.2 48.5,33.2 31.5,30.2" fill="url(#vidA)"/>
+          <polygon points="31.5,33.8 48.5,36.8 48.5,49.0 31.5,46.0" fill="url(#vidB)"/>
+          <polygon points="38,22.5 44,26.2 38,28.8" fill="#ffffff" fill-opacity="0.90"/>
+          <rect x="28.3" y="18.0" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="28.3" y="23.5" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="28.3" y="29.0" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="28.3" y="34.5" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="28.3" y="40.0" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="28.3" y="45.2" width="2.0" height="2.4" fill="#dceeff"/>
+          <rect x="49.7" y="21.8" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="49.7" y="27.3" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="49.7" y="32.8" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="49.7" y="38.3" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="49.7" y="43.8" width="2.0" height="2.6" fill="#dceeff"/>
+          <rect x="49.7" y="49.0" width="2.0" height="2.4" fill="#dceeff"/>
+        </g>'''
+    else:
+        content_svg = '''
+        <g>
+          <polygon points="22,12.5 45.5,16.8 45.5,50.5 22,46.2" fill="#f2f7fc" stroke="#8aa6c2" stroke-width="0.65"/>
+          <polygon points="20.5,14.5 43.5,18.8 43.5,51.5 20.5,47.2" fill="url(#paperA)" stroke="#84a0bc" stroke-width="0.65"/>
+        </g>'''
+
+    # Floating front-right glossy 3D emblems (emerging in front of the tilted front flap)
+    front_emblem_svg = ""
+    if badge == "download":
+        front_emblem_svg = '''
+        <g>
+          <polygon points="35.5,24 44.5,24 44.5,37 51.5,37 40.0,51.5 28.5,37 35.5,37"
+                   fill="url(#dlGrad)" stroke="#0d4c8e" stroke-width="0.9" stroke-linejoin="miter"/>
+          <polygon points="36.8,25.2 43.2,25.2 43.2,37 37.8,37" fill="#ffffff" fill-opacity="0.34"/>
+        </g>'''
+    elif badge == "music":
+        front_emblem_svg = '''
+        <g>
+          <path d="M40,46.5 L40,21.5 C46,23.5 52,27 52,33.5 C52,37.2 49.5,39.5 46.8,40.8 C48.2,37.4 48.2,32.6 43.4,29.5 L43.4,47.0 Z"
+                fill="url(#dlGrad)" stroke="#0e4a8c" stroke-width="0.85" stroke-linejoin="round"/>
+          <ellipse cx="36.5" cy="48.2" rx="6.8" ry="4.6" transform="rotate(-20 36.5 48.2)"
+                   fill="url(#dlGrad)" stroke="#0d4888" stroke-width="0.9"/>
+          <ellipse cx="35.0" cy="46.8" rx="3.2" ry="1.6" transform="rotate(-20 35.0 46.8)" fill="#ffffff" fill-opacity="0.45"/>
+        </g>'''
+    elif badge == "home":
+        front_emblem_svg = '''
+        <g>
+          <polygon points="41.5,26 54.5,37.5 50.5,37.5 50.5,51 32.5,51 32.5,37.5 28.5,37.5"
+                   fill="url(#dlGrad)" stroke="#0c4686" stroke-width="0.9" stroke-linejoin="miter"/>
+          <rect x="38.5" y="41.5" width="6.0" height="9.5" fill="#e8f6ff"/>
+          <polygon points="41.5,27.4 51.8,36.4 41.5,36.4" fill="#ffffff" fill-opacity="0.30"/>
+        </g>'''
+    elif badge == "search":
+        front_emblem_svg = '''
+        <g>
+          <circle cx="40" cy="36" r="8.2" fill="#eefaff" fill-opacity="0.90" stroke="#145aa8" stroke-width="2.1"/>
+          <line x1="46" y1="42" x2="54" y2="50" stroke="#145aa8" stroke-width="3.0" stroke-linecap="butt"/>
+          <path d="M35.5,32.5 A6,6 0 0,1 43.5,31.5" fill="none" stroke="#ffffff" stroke-width="1.5"/>
+        </g>'''
+    elif badge == "public":
+        front_emblem_svg = '''
+        <g>
+          <circle cx="42" cy="32.5" r="4.5" fill="url(#dlGrad)" stroke="#0d4a8c" stroke-width="0.85"/>
+          <path d="M33,50 L34.8,42 C36,39.2 48,39.2 49.2,42 L51,50 Z" fill="url(#dlGrad)" stroke="#0d4a8c" stroke-width="0.85"/>
+        </g>'''
+
+    # Front cover flap width narrows gracefully when rich content (docs/pics/videos) emerges out the right pocket
+    front_right_x = 31.5 if badge in ("documents", "pictures", "videos", "music", "download") else (38.0 if open_style else 42.5)
+    front_top_y = 14.2 if front_right_x < 35 else 15.8
+
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="backPlate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="{b0}"/>
+      <stop offset="50%" stop-color="{b1}"/>
+      <stop offset="100%" stop-color="{b2}"/>
+    </linearGradient>
+    <linearGradient id="paperA" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#dce8f4"/>
+    </linearGradient>
+    <linearGradient id="frontLeaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="{f0}" stop-opacity="0.99"/>
+      <stop offset="34%" stop-color="{f1}" stop-opacity="0.97"/>
+      <stop offset="68%" stop-color="{f2}" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="{f3}" stop-opacity="1.0"/>
+    </linearGradient>
+    <linearGradient id="sharpCut" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="dlGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#76dcff"/>
+      <stop offset="46%" stop-color="#228ce8"/>
+      <stop offset="100%" stop-color="#0e52a4"/>
+    </linearGradient>
+    <linearGradient id="picSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#58c2ff"/><stop offset="100%" stop-color="#d6f2ff"/>
+    </linearGradient>
+    <linearGradient id="vidA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5ec4ff"/><stop offset="100%" stop-color="#1e6ec4"/>
+    </linearGradient>
+    <linearGradient id="vidB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffba5a"/><stop offset="100%" stop-color="#c45c1e"/>
+    </linearGradient>
+  </defs>
+  <!-- Crisp subtle ground contact shadow -->
+  <ellipse cx="32" cy="57.5" rx="20" ry="2.6" fill="#061424" fill-opacity="0.24"/>
+  <!-- 3D Rear Standing Folder Cover (angled right with sharp top tab) -->
+  <path d="M14.5,7.2 L23.5,8.8 L27.0,11.6 L47.5,15.2 C48.4,15.4 49.0,16.1 49.0,17.0 L49.0,53.2 C49.0,54.0 48.3,54.6 47.4,54.4 L14.5,48.5 Z"
+        fill="url(#backPlate)" stroke="{edge}" stroke-width="0.75" stroke-linejoin="miter"/>
+  <!-- Emerging 3D content inside open folder pocket -->
+  {content_svg}
+  <!-- Subtle dark spine crease -->
+  <polygon points="13.5,8.2 15.8,8.8 15.8,49.8 13.5,48.8" fill="{spine_col}" fill-opacity="0.55"/>
+  <!-- 3D Open Front Standing Folder Leaf (tilted outward toward viewer) -->
+  <path d="M13.5,8.2 L{front_right_x:.1f},{front_top_y:.1f} C{front_right_x + 1.0:.1f},{front_top_y + 0.3:.1f} {front_right_x + 1.5:.1f},{front_top_y + 1.1:.1f} {front_right_x + 1.5:.1f},{front_top_y + 2.2:.1f} L{front_right_x + 1.5:.1f},55.4 C{front_right_x + 1.5:.1f},56.4 {front_right_x + 0.6:.1f},57.0 {front_right_x - 0.4:.1f},56.7 L13.5,49.2 Z"
+        fill="url(#frontLeaf)" stroke="{edge}" stroke-width="0.75" stroke-linejoin="miter"/>
+  <!-- Hard-edged diagonal crystal specular plane across front leaf -->
+  <polygon points="14.2,9.2 {front_right_x + 0.6:.1f},{front_top_y + 1.0:.1f} {front_right_x - 4.0:.1f},46.0 14.2,39.0" fill="url(#sharpCut)"/>
+  <!-- Razor-sharp 1px top & spine specular highlight lines -->
+  <line x1="14.4" y1="9.2" x2="{front_right_x + 0.4:.1f}" y2="{front_top_y + 1.0:.1f}" stroke="#ffffff" stroke-opacity="0.92" stroke-width="0.95"/>
+  <line x1="14.4" y1="9.2" x2="14.4" y2="48.6" stroke="#ffffff" stroke-opacity="0.72" stroke-width="0.85"/>
+  <!-- Floating glossy 3D front-right emblem (if applicable) -->
+  {front_emblem_svg}
+</svg>
+'''
+
+
+def make_zip_folder_svg() -> str:
+    """Iconic Windows 7 3D standing golden compressed archive folder with vertical brushed-chrome zipper."""
+    teeth = []
+    for i in range(11):
+        y = 18.2 + i * 3.35
+        x_off = -1.4 if i % 2 == 0 else 0.4
+        teeth.append(f'<rect x="{37.0 + x_off:.1f}" y="{y:.1f}" width="2.3" height="1.7" fill="#f0f6fc" stroke="#526476" stroke-width="0.45"/>')
+    teeth_svg = "\n  ".join(teeth)
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="zBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff4bd"/><stop offset="50%" stop-color="#f3c74c"/><stop offset="100%" stop-color="#c68816"/>
+    </linearGradient>
+    <linearGradient id="zFront" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fffbe0"/><stop offset="34%" stop-color="#ffe074"/><stop offset="68%" stop-color="#f4ba32"/><stop offset="100%" stop-color="#d49014"/>
+    </linearGradient>
+    <linearGradient id="chrome" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f4f9ff"/><stop offset="48%" stop-color="#8a9eb2"/><stop offset="100%" stop-color="#e0eaf4"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="57.5" rx="20" ry="2.6" fill="#061424" fill-opacity="0.24"/>
+  <!-- Rear 3D standing cover -->
+  <path d="M14.5,7.2 L23.5,8.8 L27.0,11.6 L47.5,15.2 C48.4,15.4 49.0,16.1 49.0,17.0 L49.0,53.2 C49.0,54.0 48.3,54.6 47.4,54.4 L14.5,48.5 Z"
+        fill="url(#zBack)" stroke="#a37014" stroke-width="0.75"/>
+  <!-- Front 3D standing cover -->
+  <path d="M13.5,8.2 L44.5,15.4 C45.5,15.7 46.2,16.5 46.2,17.6 L46.2,55.2 C46.2,56.2 45.3,56.8 44.3,56.5 L13.5,49.2 Z"
+        fill="url(#zFront)" stroke="#a37014" stroke-width="0.75"/>
+  <polygon points="14.2,9.2 45.2,16.4 38.0,46.5 14.2,40.0" fill="#ffffff" fill-opacity="0.30"/>
+  <line x1="14.4" y1="9.2" x2="45.0" y2="16.3" stroke="#ffffff" stroke-opacity="0.92" stroke-width="0.95"/>
+  <!-- Vertical recessed zipper channel -->
+  <rect x="34.8" y="14.5" width="5.8" height="40.8" fill="#6a4e1a" fill-opacity="0.54"/>
+  {teeth_svg}
+  <!-- Brushed chrome metallic zipper slider & pull tab -->
+  <rect x="34.0" y="10.2" width="7.4" height="8.2" rx="1.2" fill="url(#chrome)" stroke="#445668" stroke-width="0.75"/>
+  <polygon points="35.0,18.2 40.4,18.2 41.8,27.8 37.7,30.2 33.6,27.8" fill="url(#chrome)" stroke="#445668" stroke-width="0.75"/>
+  <rect x="36.4" y="20.6" width="2.6" height="4.8" rx="0.5" fill="#4c5e70"/>
+</svg>
+'''
+
+
+def make_trash_svg(full: bool = False) -> str:
+    """Razor-sharp faceted crystal glass Aero Recycle Bin (zero cartoon outline)."""
+    papers = '''
+    <g>
+      <polygon points="18,22 29,12 40,21 28,31" fill="#ffffff" stroke="#8caac6" stroke-width="0.7"/>
+      <polygon points="31,18 46,12 49,25 36,30" fill="#eef6ff" stroke="#82a0bc" stroke-width="0.7"/>
+      <polygon points="21,31 38,25 43,39 24,42" fill="#f7fbff" stroke="#8aa8c4" stroke-width="0.7"/>
+      <polygon points="25,38 41,35 43,49 24,48" fill="#ffffff" fill-opacity="0.88" stroke="#9ab6d0" stroke-width="0.6"/>
+    </g>''' if full else ""
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="binGlass" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#b4dbf8" stop-opacity="0.84"/>
+      <stop offset="18%" stop-color="#ffffff" stop-opacity="0.86"/>
+      <stop offset="46%" stop-color="#d6eefc" stop-opacity="0.46"/>
+      <stop offset="76%" stop-color="#8ec4ec" stop-opacity="0.58"/>
+      <stop offset="92%" stop-color="#e8f6ff" stop-opacity="0.82"/>
+      <stop offset="100%" stop-color="#6098c8" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="rimMetal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#c4dff4"/>
+      <stop offset="35%" stop-color="#ffffff"/>
+      <stop offset="70%" stop-color="#8fb8dc"/>
+      <stop offset="100%" stop-color="#d6ecfc"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="57.4" rx="17.5" ry="2.6" fill="#041426" fill-opacity="0.26"/>
+  <!-- Inner rear glass oval -->
+  <ellipse cx="32" cy="14" rx="19.5" ry="4.6" fill="#cfe9fc" fill-opacity="0.82" stroke="#5c88b0" stroke-width="0.8"/>
+  {papers}
+  <!-- Crystal cylinder body -->
+  <path d="M12.5,14 L17.6,54.2 C18.1,56.5 24.4,57.8 32,57.8 C39.6,57.8 45.9,56.5 46.4,54.2 L51.5,14 C51.5,16.5 42.8,18.6 32,18.6 C21.2,18.6 12.5,16.5 12.5,14 Z"
+        fill="url(#binGlass)" stroke="#4c7ca8" stroke-width="0.85"/>
+  <!-- Razor-sharp crystal specular vertical refraction ribs -->
+  <polygon points="17.5,18.2 21.5,18.6 24.5,55.0 21.0,54.6" fill="#ffffff" fill-opacity="0.58"/>
+  <polygon points="24.0,18.8 26.2,18.9 28.0,55.5 26.2,55.4" fill="#ffffff" fill-opacity="0.34"/>
+  <polygon points="41.8,18.4 45.2,17.8 42.4,54.6 39.4,55.0" fill="#ffffff" fill-opacity="0.44"/>
+  <!-- Crisp glass base refraction ring -->
+  <ellipse cx="32" cy="54.2" rx="14.2" ry="2.6" fill="none" stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.9"/>
+  <!-- Sharp beveled upper glass rim -->
+  <ellipse cx="32" cy="14" rx="19.5" ry="4.6" fill="none" stroke="url(#rimMetal)" stroke-width="1.6"/>
+  <ellipse cx="32" cy="14" rx="19.5" ry="4.6" fill="none" stroke="#4f7ea8" stroke-opacity="0.55" stroke-width="0.6"/>
+</svg>
+'''
+
+
+def make_globe_svg(accent: str = "#1686e4") -> str:
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="gSphere" cx="40%" cy="32%" r="62%">
+      <stop offset="0%" stop-color="#a8f4ff"/>
+      <stop offset="46%" stop-color="{accent}"/>
+      <stop offset="90%" stop-color="#093872"/>
+      <stop offset="100%" stop-color="#041c42"/>
+    </radialGradient>
+    <linearGradient id="gGloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.90"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="57.2" rx="19" ry="2.6" fill="#041426" fill-opacity="0.24"/>
+  <circle cx="32" cy="31" r="24" fill="url(#gSphere)" stroke="#144e8c" stroke-width="0.9"/>
+  <path d="M16,22 C22,15 30,17 31,24 C29,29 22,30 18,27 Z" fill="#72f2a2" fill-opacity="0.58"/>
+  <path d="M34,26 C41,22 49,26 47,36 C43,43 35,42 33,34 Z" fill="#72f2a2" fill-opacity="0.58"/>
+  <ellipse cx="32" cy="31" rx="11.5" ry="24" fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-width="0.9"/>
+  <ellipse cx="32" cy="31" rx="24" ry="8.5" fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-width="0.9"/>
+  <ellipse cx="32" cy="18.5" rx="16.5" ry="9.2" fill="url(#gGloss)"/>
+  <circle cx="32" cy="31" r="23.2" fill="none" stroke="#ffffff" stroke-opacity="0.30" stroke-width="0.7"/>
+</svg>
+'''
+
+
+def make_computer_svg() -> str:
+    """Razor-sharp slim widescreen titanium/piano-black monitor with crisp 45-deg glass reflection."""
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5a6878"/>
+      <stop offset="15%" stop-color="#26303c"/>
+      <stop offset="85%" stop-color="#141a22"/>
+      <stop offset="100%" stop-color="#384654"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6ed8ff"/>
+      <stop offset="48%" stop-color="#1674dc"/>
+      <stop offset="100%" stop-color="#072b62"/>
+    </linearGradient>
+    <linearGradient id="stand" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#a8b6c4"/>
+      <stop offset="45%" stop-color="#f2f6fa"/>
+      <stop offset="70%" stop-color="#8796a6"/>
+      <stop offset="100%" stop-color="#c6d2de"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="56.8" rx="20" ry="2.4" fill="#041426" fill-opacity="0.26"/>
+  <rect x="27.5" y="45" width="9" height="8" fill="url(#stand)" stroke="#526272" stroke-width="0.7"/>
+  <polygon points="17,53 47,53 49.5,56 14.5,56" fill="url(#stand)" stroke="#526272" stroke-width="0.75"/>
+  <line x1="17.5" y1="53.6" x2="46.5" y2="53.6" stroke="#ffffff" stroke-opacity="0.85" stroke-width="0.8"/>
+  <!-- Slim sharp-cornered architectural bezel -->
+  <rect x="5" y="9" width="54" height="36.5" rx="2.0" fill="url(#bezel)" stroke="#121a24" stroke-width="0.9"/>
+  <rect x="6" y="10" width="52" height="34.5" rx="1.4" fill="none" stroke="#ffffff" stroke-opacity="0.24" stroke-width="0.7"/>
+  <rect x="8.2" y="12.2" width="47.6" height="30.0" rx="0.6" fill="url(#screen)"/>
+  <!-- Aurora wave + razor-sharp 45-degree specular glass cut -->
+  <path d="M8.2,35.5 C20,25 36,35 55.8,22.5 L55.8,42.2 L8.2,42.2 Z" fill="#5ce8ec" fill-opacity="0.40"/>
+  <path d="M8.2,34.5 C22,25 38,31 55.8,20.5" fill="none" stroke="#ffffff" stroke-opacity="0.60" stroke-width="1.0"/>
+  <polygon points="8.2,12.2 39.0,12.2 21.0,42.2 8.2,42.2" fill="#ffffff" fill-opacity="0.24"/>
+  <rect x="30.5" y="43.5" width="3" height="1.2" rx="0.5" fill="#6ce6ff"/>
+</svg>
+'''
+
+
+def make_hdd_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="hddTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f6f9fc"/>
+      <stop offset="55%" stop-color="#cdd8e4"/>
+      <stop offset="100%" stop-color="#98a8b8"/>
+    </linearGradient>
+    <linearGradient id="hddFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8b9bac"/>
+      <stop offset="50%" stop-color="#5d6c7c"/>
+      <stop offset="100%" stop-color="#404d5a"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="54.2" rx="24" ry="3.2" fill="#041426" fill-opacity="0.24"/>
+  <polygon points="13,18 51,18 58.5,38 5.5,38" fill="url(#hddTop)" stroke="#627282" stroke-width="0.85" stroke-linejoin="miter"/>
+  <line x1="13.5" y1="18.8" x2="50.5" y2="18.8" stroke="#ffffff" stroke-opacity="0.9" stroke-width="0.8"/>
+  <rect x="5.5" y="38" width="53" height="12" rx="1.2" fill="url(#hddFront)" stroke="#384452" stroke-width="0.85"/>
+  <rect x="10.5" y="42" width="29" height="4.2" rx="0.8" fill="#18222c"/>
+  <rect x="11" y="42.5" width="18" height="3.2" rx="0.5" fill="#22a6f8"/>
+  <circle cx="51.5" cy="44" r="2.0" fill="#46f568" stroke="#ffffff" stroke-width="0.5"/>
+</svg>
+'''
+
+
+def make_optical_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="disc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2faff"/>
+      <stop offset="30%" stop-color="#b0dcf8"/>
+      <stop offset="55%" stop-color="#e8d2ff"/>
+      <stop offset="78%" stop-color="#b4f2dc"/>
+      <stop offset="100%" stop-color="#d2e4f4"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="25" fill="url(#disc)" stroke="#728fa8" stroke-width="0.9"/>
+  <circle cx="32" cy="32" r="9.2" fill="#d8e6f4" fill-opacity="0.72" stroke="#8298b0" stroke-width="0.75"/>
+  <circle cx="32" cy="32" r="4.8" fill="#ffffff" stroke="#728fa8" stroke-width="0.9"/>
+  <polygon points="10,20 27,28 16,46 8,32" fill="#ffffff" fill-opacity="0.46"/>
+</svg>
+'''
+
+
+def make_usb_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="usbBody" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6cc4f8"/>
+      <stop offset="48%" stop-color="#1e78d2"/>
+      <stop offset="100%" stop-color="#124a88"/>
+    </linearGradient>
+  </defs>
+  <rect x="23" y="8" width="18" height="14" rx="1" fill="#e2eaf2" stroke="#627282" stroke-width="0.85"/>
+  <rect x="26" y="12" width="4" height="4" fill="#5e6e7e"/>
+  <rect x="34" y="12" width="4" height="4" fill="#5e6e7e"/>
+  <rect x="18" y="21" width="28" height="34" rx="3" fill="url(#usbBody)" stroke="#0e3a6a" stroke-width="0.9"/>
+  <polygon points="19,22 39,22 28,54 19,54" fill="#ffffff" fill-opacity="0.22"/>
+  <circle cx="32" cy="46" r="2.2" fill="#72f2ff"/>
+</svg>
+'''
+
+
+def make_printer_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="prBody" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#eef4fa"/>
+      <stop offset="50%" stop-color="#b6c4d2"/>
+      <stop offset="100%" stop-color="#768696"/>
+    </linearGradient>
+  </defs>
+  <rect x="17" y="9" width="30" height="17" rx="0.8" fill="#ffffff" stroke="#7e96ae" stroke-width="0.85"/>
+  <rect x="7" y="23" width="50" height="23" rx="2.5" fill="url(#prBody)" stroke="#4c5c6c" stroke-width="0.9"/>
+  <rect x="15" y="39" width="34" height="16" rx="0.8" fill="#ffffff" stroke="#748ea8" stroke-width="0.85"/>
+  <line x1="20" y1="44" x2="42" y2="44" stroke="#82acd6" stroke-width="1.6"/>
+  <line x1="20" y1="49" x2="36" y2="49" stroke="#a2c0dc" stroke-width="1.6"/>
+  <circle cx="50" cy="30" r="2.0" fill="#46f568"/>
+</svg>
+'''
+
+
+def make_explorer_app_svg() -> str:
+    """Razor-sharp Windows 7 Explorer: crisp golden folder inside translucent chamfered blue crystal rack."""
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="holder" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#dcf4ff" stop-opacity="0.92"/>
+      <stop offset="46%" stop-color="#6ac0f6" stop-opacity="0.86"/>
+      <stop offset="50%" stop-color="#2c8ae0" stop-opacity="0.90"/>
+      <stop offset="100%" stop-color="#1864b8" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="goldF" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff4b8"/>
+      <stop offset="50%" stop-color="#f7c438"/>
+      <stop offset="100%" stop-color="#d28d12"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="57.6" rx="23" ry="2.4" fill="#041426" fill-opacity="0.24"/>
+  <path d="M11,10.5 L25,10.5 L29,15.5 L53,15.5 L53,48 L11,48 Z" fill="url(#goldF)" stroke="#a46e0e" stroke-width="0.8"/>
+  <rect x="13.5" y="18" width="37" height="22" fill="#ffffff" stroke="#9cb4cc" stroke-width="0.7"/>
+  <!-- Architectural chamfered blue glass rack -->
+  <path d="M5.5,25.5 L18.5,25.5 L23.5,32.5 L40.5,32.5 L45.5,25.5 L58.5,25.5 L55.5,55.2 C55.4,56.2 54.6,56.8 53.5,56.8 L10.5,56.8 C9.4,56.8 8.6,56.2 8.5,55.2 Z"
+        fill="url(#holder)" stroke="#14508c" stroke-width="0.9" stroke-linejoin="miter"/>
+  <polygon points="7,26.5 18,26.5 23,33.5 34,33.5 22,56 10,56" fill="#ffffff" fill-opacity="0.28"/>
+  <line x1="7" y1="26.5" x2="18" y2="26.5" stroke="#ffffff" stroke-opacity="0.92" stroke-width="1.0"/>
+  <line x1="46" y1="26.5" x2="57" y2="26.5" stroke="#ffffff" stroke-opacity="0.92" stroke-width="1.0"/>
+</svg>
+'''
+
+
+def make_terminal_app_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="winBar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#dcf2ff"/>
+      <stop offset="48%" stop-color="#76b8ec"/>
+      <stop offset="100%" stop-color="#9ad0f8"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="10" width="52" height="44" rx="2.5" fill="url(#winBar)" stroke="#1c4a78" stroke-width="0.9"/>
+  <rect x="7" y="11" width="50" height="42" rx="1.8" fill="none" stroke="#ffffff" stroke-opacity="0.72" stroke-width="0.7"/>
+  <rect x="9.5" y="20.5" width="45" height="30" rx="0.8" fill="#0d1520" stroke="#183654" stroke-width="0.8"/>
+  <rect x="44" y="11.5" width="10" height="5.5" rx="0.8" fill="#dc3e32"/>
+  <polygon points="9.5,20.5 34,20.5 21,50.5 9.5,50.5" fill="#ffffff" fill-opacity="0.08"/>
+  <text x="14.5" y="38.5" fill="#82ecff" font-family="monospace" font-size="14" font-weight="bold">&gt;_</text>
+</svg>
+'''
+
+
+def make_settings_app_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="cpFrame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#dcf2ff"/>
+      <stop offset="48%" stop-color="#6cb4ea"/>
+      <stop offset="100%" stop-color="#367ec2"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="10" width="52" height="44" rx="2.5" fill="url(#cpFrame)" stroke="#184a7a" stroke-width="0.9"/>
+  <rect x="9.5" y="19.5" width="45" height="31" rx="1" fill="#ffffff" stroke="#5c8ab6" stroke-width="0.7"/>
+  <line x1="15" y1="29" x2="36" y2="29" stroke="#8cb2d8" stroke-width="2.4"/>
+  <rect x="25" y="25.5" width="5" height="7" rx="1" fill="#1e80dc" stroke="#ffffff" stroke-width="0.8"/>
+  <line x1="15" y1="39.5" x2="36" y2="39.5" stroke="#8cb2d8" stroke-width="2.4"/>
+  <rect x="19" y="36" width="5" height="7" rx="1" fill="#20b442" stroke="#ffffff" stroke-width="0.8"/>
+  <circle cx="44.5" cy="35" r="6.8" fill="#2082da" stroke="#145496" stroke-width="0.9"/>
+  <circle cx="44.5" cy="35" r="2.6" fill="#ffffff"/>
+</svg>
+'''
+
+
+def make_monitor_app_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="6" y="10" width="52" height="44" rx="2.5" fill="#88c2f0" stroke="#1c4a78" stroke-width="0.9"/>
+  <rect x="9.5" y="19" width="45" height="31.5" rx="0.8" fill="#0a1e16" stroke="#1a4232" stroke-width="0.8"/>
+  <polyline points="11.5,42 19,40 25.5,27 32,44 39,24 46,37 52.5,31" fill="none" stroke="#42f870" stroke-width="2.0" stroke-linejoin="miter"/>
+</svg>
+'''
+
+
+def make_status_orb_svg(color_top: str, color_bot: str, glyph: str) -> str:
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="sOrb" cx="46%" cy="32%" r="60%">
+      <stop offset="0%" stop-color="{color_top}"/>
+      <stop offset="100%" stop-color="{color_bot}"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="32" cy="57" rx="18" ry="2.4" fill="#041426" fill-opacity="0.24"/>
+  <circle cx="32" cy="31" r="24" fill="url(#sOrb)" stroke="#ffffff" stroke-width="1.3"/>
+  <ellipse cx="32" cy="18.5" rx="16.5" ry="9" fill="#ffffff" fill-opacity="0.44"/>
+  <text x="32" y="40" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="27" font-weight="bold">{glyph}</text>
+</svg>
+'''
+
+
+def make_doc_svg(accent: str, label: str) -> str:
+    """Razor-sharp porcelain Aero document page with crisp dog-ear fold & glassy ribbon tag."""
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e8f0f8"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#c2d6ea"/>
+    </linearGradient>
+  </defs>
+  <rect x="13" y="56" width="38" height="2.4" rx="1.2" fill="#041426" fill-opacity="0.20"/>
+  <polygon points="11.5,6.5 40.5,6.5 52.5,18.5 52.5,57.5 11.5,57.5" fill="url(#sheet)" stroke="#7c96b2" stroke-width="0.85" stroke-linejoin="miter"/>
+  <!-- Crisp dog-ear fold shadow & corner -->
+  <polygon points="39.5,18.5 52.5,18.5 52.5,21.5 39.5,20.5" fill="#0c2642" fill-opacity="0.12"/>
+  <polygon points="40.5,6.5 40.5,18.5 52.5,18.5" fill="url(#fold)" stroke="#7c96b2" stroke-width="0.75" stroke-linejoin="miter"/>
+  <!-- Fine crisp document lines -->
+  <rect x="17" y="21" width="18" height="2" fill="#adc4dc"/>
+  <rect x="17" y="26.5" width="30" height="1.8" fill="#c0d4e8"/>
+  <rect x="17" y="31.5" width="26" height="1.8" fill="#c8daec"/>
+  <!-- Sleek glassy jewel-cut type ribbon -->
+  <rect x="14.5" y="39.5" width="35" height="12.5" rx="1.4" fill="{accent}"/>
+  <rect x="14.5" y="39.5" width="35" height="6.0" rx="1.2" fill="#ffffff" fill-opacity="0.24"/>
+  <text x="32" y="48.8" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="8.2" font-weight="bold" letter-spacing="0.6">{label}</text>
+</svg>
+'''
+
+
+def make_symbolic_caption_svgs() -> dict[str, str]:
+    return {
+        "window-minimize-symbolic.svg": '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <rect x="3" y="10.5" width="10" height="2" fill="#ffffff"/>
+</svg>''',
+        "window-maximize-symbolic.svg": '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <path d="M3,3 L13,3 L13,13 L3,13 Z M4.6,5.6 L4.6,11.4 L11.4,11.4 L11.4,5.6 Z" fill="#ffffff" fill-rule="evenodd"/>
+</svg>''',
+        "window-restore-symbolic.svg": '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <path d="M5,2.5 L13.5,2.5 L13.5,10.5 L11.5,10.5 L11.5,4.5 L5,4.5 Z" fill="#ffffff"/>
+  <path d="M2.5,5.5 L10.5,5.5 L10.5,13.5 L2.5,13.5 Z M4,7.5 L4,12 L9,12 L9,7.5 Z" fill="#ffffff" fill-rule="evenodd"/>
+</svg>''',
+        "window-close-symbolic.svg": '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <path d="M3.5,3.5 L12.5,12.5 M12.5,3.5 L3.5,12.5" stroke="#ffffff" stroke-width="2.1" stroke-linecap="square"/>
+</svg>''',
+    }
+
+
+# ---------------------------------------------------------------------------
+# 3. STUDIO-GRADE 2560x1440 AURORA GLASS WALLPAPERS
+# ---------------------------------------------------------------------------
+
+def make_desktop_wallpaper_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2560 1440" width="2560" height="1440">
+  <defs>
+    <radialGradient id="skyBg" cx="38%" cy="68%" r="78%">
+      <stop offset="0%" stop-color="#6ae8ff"/>
+      <stop offset="28%" stop-color="#1e94ec"/>
+      <stop offset="66%" stop-color="#0b55ad"/>
+      <stop offset="100%" stop-color="#062c6c"/>
+    </radialGradient>
+    <radialGradient id="topRightDepth" cx="85%" cy="18%" r="58%">
+      <stop offset="0%" stop-color="#0a4494" stop-opacity="0.76"/>
+      <stop offset="100%" stop-color="#0a4494" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lowerLeftAqua" cx="22%" cy="84%" r="42%">
+      <stop offset="0%" stop-color="#7efce4" stop-opacity="0.58"/>
+      <stop offset="48%" stop-color="#38d8ff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#1078d8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ribbonA" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5cf8e8" stop-opacity="0.06"/>
+      <stop offset="28%" stop-color="#8cfaff" stop-opacity="0.46"/>
+      <stop offset="58%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#58b8ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ribbonB" x1="0" y1="0.8" x2="1" y2="0.2">
+      <stop offset="0%" stop-color="#74fcce" stop-opacity="0.08"/>
+      <stop offset="32%" stop-color="#74f6e2" stop-opacity="0.34"/>
+      <stop offset="72%" stop-color="#a2e8ff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1476d8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="diagRay" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#9ee8ff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#9ee8ff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="blurSoft"><feGaussianBlur stdDeviation="20"/></filter>
+    <filter id="blurGlow"><feGaussianBlur stdDeviation="46"/></filter>
+  </defs>
+  <rect width="2560" height="1440" fill="url(#skyBg)"/>
+  <rect width="2560" height="1440" fill="url(#topRightDepth)"/>
+  <rect width="2560" height="1440" fill="url(#lowerLeftAqua)"/>
+  <!-- Crisp subtle architectural diagonal glass light beams -->
+  <polygon points="360,0 820,0 260,1440 -140,1440" fill="url(#diagRay)"/>
+  <polygon points="1540,0 1980,0 1320,1440 940,1440" fill="url(#diagRay)"/>
+  <!-- Sweeping luminous aurora wave ribbons -->
+  <path d="M-120,1320 C380,980 860,640 1440,560 C1920,490 2260,260 2720,40 L2720,280 C2220,520 1860,720 1380,770 C820,830 420,1180 -120,1480 Z"
+        fill="url(#ribbonA)" filter="url(#blurSoft)"/>
+  <path d="M-160,1260 C340,1040 880,1020 1460,1160 C1860,1260 2180,1120 2680,940 L2680,1140 C2160,1320 1820,1390 1400,1290 C840,1160 360,1220 -160,1460 Z"
+        fill="url(#ribbonB)" filter="url(#blurSoft)"/>
+  <!-- Razor-sharp luminous white-cyan harmony filaments matching Win7 blueprint -->
+  <path d="M-80,1260 C460,1040 1060,960 1560,1140 C1760,1215 1900,1330 2020,1460"
+        fill="none" stroke="#ffffff" stroke-opacity="0.72" stroke-width="5.5"/>
+  <path d="M-80,1290 C480,1070 1060,995 1545,1170 C1740,1245 1875,1350 1990,1460"
+        fill="none" stroke="#b6f8ff" stroke-opacity="0.44" stroke-width="2.4"/>
+  <path d="M-60,1180 C440,940 980,740 1560,590 C1980,480 2320,310 2640,130"
+        fill="none" stroke="#e4fcff" stroke-opacity="0.34" stroke-width="3.0"/>
+  <path d="M-60,1220 C480,985 1020,790 1595,645 C2010,540 2340,365 2640,190"
+        fill="none" stroke="#9ef4ff" stroke-opacity="0.22" stroke-width="1.6"/>
+  <!-- Delicate emerald-cyan accent filament on lower-left matching blueprint -->
+  <path d="M180,1440 C280,1160 480,1040 720,1120 C880,1175 960,1300 1020,1440"
+        fill="none" stroke="#96ffda" stroke-opacity="0.46" stroke-width="2.8"/>
+  <!-- Subtle glass bokeh highlights -->
+  <circle cx="520" cy="1120" r="140" fill="#8efcf0" fill-opacity="0.16" filter="url(#blurGlow)"/>
+  <circle cx="1520" cy="610" r="170" fill="#b4f4ff" fill-opacity="0.14" filter="url(#blurGlow)"/>
+  <circle cx="485" cy="1148" r="7" fill="#ffffff" fill-opacity="0.62"/>
+  <circle cx="628" cy="1095" r="5" fill="#d8fcff" fill-opacity="0.54"/>
+  <circle cx="1410" cy="635" r="6" fill="#ffffff" fill-opacity="0.46"/>
+</svg>
+'''
+
+
+def make_logon_wallpaper_svg() -> str:
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2560 1440" width="2560" height="1440">
+  <defs>
+    <radialGradient id="logonBg" cx="50%" cy="42%" r="72%">
+      <stop offset="0%" stop-color="#32a8f0"/>
+      <stop offset="44%" stop-color="#115eae"/>
+      <stop offset="82%" stop-color="#093672"/>
+      <stop offset="100%" stop-color="#051c40"/>
+    </radialGradient>
+    <linearGradient id="waveL" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#84faff" stop-opacity="0.38"/>
+      <stop offset="50%" stop-color="#40d8de" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0c468c" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="lBlur"><feGaussianBlur stdDeviation="36"/></filter>
+  </defs>
+  <rect width="2560" height="1440" fill="url(#logonBg)"/>
+  <path d="M-100,1440 C380,1040 820,960 1320,1080 C1860,1210 2220,920 2660,540 L2660,1440 Z"
+        fill="url(#waveL)" filter="url(#lBlur)"/>
+  <path d="M-100,260 C460,420 960,140 1560,260 C2060,360 2320,180 2660,40 L2660,0 L-100,0 Z"
+        fill="url(#waveL)" filter="url(#lBlur)"/>
+  <path d="M-60,1260 C560,960 1080,980 1620,1090 C2040,1175 2340,950 2620,760"
+        fill="none" stroke="#cef8ff" stroke-opacity="0.36" stroke-width="3"/>
+</svg>
+'''
+
+
+# ---------------------------------------------------------------------------
+# 4. PURE-PYTHON BINARY XCURSOR COMPILER (12-FRAME ANIMATED AERO RING)
+# ---------------------------------------------------------------------------
+
+def _blend_pixel(buf: list[int], w: int, h: int, x: int, y: int, r: int, g: int, b: int, a: int) -> None:
+    if not (0 <= x < w and 0 <= y < h) or a <= 0:
+        return
+    idx = y * w + x
+    dst = buf[idx]
+    da = (dst >> 24) & 0xFF
+    dr = (dst >> 16) & 0xFF
+    dg = (dst >> 8) & 0xFF
+    db = dst & 0xFF
+    sr = (r * a + 127) // 255
+    sg = (g * a + 127) // 255
+    sb = (b * a + 127) // 255
+    inv = 255 - a
+    oa = min(255, a + (da * inv + 127) // 255)
+    orr = min(255, sr + (dr * inv + 127) // 255)
+    og = min(255, sg + (dg * inv + 127) // 255)
+    ob = min(255, sb + (db * inv + 127) // 255)
+    buf[idx] = (oa << 24) | (orr << 16) | (og << 8) | ob
+
+
+def _point_in_poly(px: float, py: float, poly: list[tuple[float, float]]) -> bool:
+    inside = False
+    n = len(poly)
+    j = n - 1
+    for i in range(n):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi + 1e-12) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _dist_seg(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+    dx, dy = x2 - x1, y2 - y1
+    l2 = dx * dx + dy * dy
+    if l2 < 1e-9:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def _dist_poly_edge(px: float, py: float, poly: list[tuple[float, float]]) -> float:
+    best = 1e9
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        best = min(best, _dist_seg(px, py, x1, y1, x2, y2))
+    return best
+
+
+def _render_aero_arrow(size: int = 32) -> list[int]:
+    buf = [0] * (size * size)
+    s = size / 32.0
+    poly = [
+        (3 * s, 2 * s),
+        (3 * s, 24.5 * s),
+        (8.5 * s, 19.2 * s),
+        (12.2 * s, 27.5 * s),
+        (15.6 * s, 26.0 * s),
+        (11.9 * s, 17.8 * s),
+        (19.0 * s, 17.8 * s),
+    ]
+    for y in range(size):
+        for x in range(size):
+            px, py = x - 1.4 * s, y - 1.8 * s
+            if _point_in_poly(px, py, poly):
+                _blend_pixel(buf, size, size, x, y, 0, 12, 28, 72)
+            else:
+                d = _dist_poly_edge(px, py, poly)
+                if d < 1.8 * s:
+                    _blend_pixel(buf, size, size, x, y, 0, 12, 28, int(60 * (1.0 - d / (1.8 * s))))
+    for y in range(size):
+        for x in range(size):
+            px, py = x + 0.5, y + 0.5
+            inside = _point_in_poly(px, py, poly)
+            d = _dist_poly_edge(px, py, poly)
+            if inside:
+                shade = int(255 - min(22, (py / size) * 24))
+                _blend_pixel(buf, size, size, x, y, shade, min(255, shade + 4), 255, 255)
+            if d < 1.25 * s:
+                cov = max(0.0, min(1.0, (1.25 * s - d) / (0.85 * s)))
+                _blend_pixel(buf, size, size, x, y, 18, 28, 42, int(245 * cov))
+    return buf
+
+
+def _draw_aero_ring(buf: list[int], size: int, cx: float, cy: float, r_outer: float, r_inner: float, phase: float) -> None:
+    for y in range(size):
+        for x in range(size):
+            dx = (x + 0.5) - cx
+            dy = (y + 0.5) - cy
+            dist = math.hypot(dx, dy)
+            if r_inner - 1.2 <= dist <= r_outer + 1.5:
+                ang = (math.atan2(dy, dx) - phase) % (2.0 * math.pi)
+                arc = math.exp(-((ang / 1.55) ** 2))
+                ring_edge = 1.0
+                if dist < r_inner:
+                    ring_edge = max(0.0, 1.0 - (r_inner - dist) / 1.2)
+                elif dist > r_outer:
+                    ring_edge = max(0.0, 1.0 - (dist - r_outer) / 1.5)
+                _blend_pixel(
+                    buf, size, size, x, y,
+                    int(28 + 200 * arc),
+                    int(172 + 83 * arc),
+                    int(228 + 27 * arc),
+                    int((105 + 150 * arc) * ring_edge),
+                )
+
+
+def _render_simple_glyph(size: int, kind: str) -> tuple[list[int], int, int]:
+    buf = [0] * (size * size)
+    cx = cy = size // 2
+    if kind == "xterm":
+        for y in range(4, size - 4):
+            _blend_pixel(buf, size, size, cx, y, 255, 255, 255, 255)
+            _blend_pixel(buf, size, size, cx - 1, y, 20, 32, 48, 230)
+            _blend_pixel(buf, size, size, cx + 1, y, 20, 32, 48, 230)
+        for dx in range(-4, 5):
+            for y in (4, size - 5):
+                _blend_pixel(buf, size, size, cx + dx, y, 20, 32, 48, 240)
+                _blend_pixel(buf, size, size, cx + dx, y + (1 if y == 4 else -1), 255, 255, 255, 230)
+        return buf, cx, cy
+    if kind == "hand2":
+        buf = _render_aero_arrow(size)
+        for y in range(10):
+            for x in range(10):
+                d = math.hypot(x - 4, y - 3)
+                if d < 5:
+                    _blend_pixel(buf, size, size, x, y, 100, 210, 255, int(90 * (1 - d / 5)))
+        return buf, 3, 2
+    if kind == "crosshair":
+        for i in range(4, size - 4):
+            if abs(i - cx) > 2:
+                _blend_pixel(buf, size, size, i, cy, 20, 32, 48, 255)
+                _blend_pixel(buf, size, size, i, cy - 1, 255, 255, 255, 220)
+                _blend_pixel(buf, size, size, cx, i, 20, 32, 48, 255)
+                _blend_pixel(buf, size, size, cx - 1, i, 255, 255, 255, 220)
+        return buf, cx, cy
+    if kind == "not-allowed":
+        for y in range(size):
+            for x in range(size):
+                dx, dy = x - cx, y - cy
+                d = math.hypot(dx, dy)
+                if 7.5 <= d <= 11.5 or (d < 7.5 and abs(dx - dy) < 1.8):
+                    _blend_pixel(buf, size, size, x, y, 224, 44, 34, 245)
+        return buf, cx, cy
+    for i in range(5, size - 5):
+        if kind in ("sb_h_double_arrow", "fleur"):
+            _blend_pixel(buf, size, size, i, cy, 255, 255, 255, 255)
+            _blend_pixel(buf, size, size, i, cy - 1, 18, 30, 44, 245)
+            _blend_pixel(buf, size, size, i, cy + 1, 18, 30, 44, 245)
+        if kind in ("sb_v_double_arrow", "fleur"):
+            _blend_pixel(buf, size, size, cx, i, 255, 255, 255, 255)
+            _blend_pixel(buf, size, size, cx - 1, i, 18, 30, 44, 245)
+            _blend_pixel(buf, size, size, cx + 1, i, 18, 30, 44, 245)
+    return buf, cx, cy
+
+
+def write_xcursor(path: Path, frames: list[tuple[int, int, int, int, int, int, list[int]]]) -> None:
+    XCURSOR_IMAGE_TYPE = 0xFFFD0002
+    ntoc = len(frames)
+    header_size = 16
+    offset = header_size + ntoc * 12
+    toc_bytes = bytearray()
+    chunks_bytes = bytearray()
+    for nominal, w, h, xhot, yhot, delay_ms, pixels in frames:
+        toc_bytes += struct.pack("<III", XCURSOR_IMAGE_TYPE, nominal, offset)
+        chunk_hdr = struct.pack("<IIIIIIIII", 36, XCURSOR_IMAGE_TYPE, nominal, 1, w, h, xhot, yhot, delay_ms)
+        pixel_bytes = struct.pack(f"<{len(pixels)}I", *pixels)
+        chunks_bytes += chunk_hdr + pixel_bytes
+        offset += 36 + len(pixel_bytes)
+    file_hdr = struct.pack("<4sIII", b"Xcur", header_size, 0x00010000, ntoc)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(file_hdr + bytes(toc_bytes) + bytes(chunks_bytes))
+
+
+def generate_cursor_theme(out_dir: Path, manifest: dict) -> None:
+    cursors_dir = out_dir / "cursors"
+    cursors_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "index.theme").write_text(
+        "[Icon Theme]\nName=Aero7-Cursors\nComment=Glossy Aero7 Glass XCursor theme with animated turquoise loading ring\n",
+        encoding="utf-8",
+    )
+    arrow_px = _render_aero_arrow(32)
+    write_xcursor(cursors_dir / "left_ptr", [(32, 32, 32, 3, 2, 0, arrow_px)])
+
+    watch_frames = []
+    for f in range(12):
+        buf = [0] * (32 * 32)
+        _draw_aero_ring(buf, 32, 16.0, 16.0, 12.0, 7.6, (f / 12.0) * 2.0 * math.pi)
+        watch_frames.append((32, 32, 32, 16, 16, 65, buf))
+    write_xcursor(cursors_dir / "watch", watch_frames)
+
+    progress_frames = []
+    for f in range(12):
+        buf = list(arrow_px)
+        _draw_aero_ring(buf, 32, 23.0, 23.0, 7.2, 4.3, (f / 12.0) * 2.0 * math.pi)
+        progress_frames.append((32, 32, 32, 3, 2, 65, buf))
+    write_xcursor(cursors_dir / "left_ptr_watch", progress_frames)
+
+    for kind in ("hand2", "xterm", "sb_h_double_arrow", "sb_v_double_arrow", "fleur", "crosshair", "not-allowed"):
+        px, hx, hy = _render_simple_glyph(32, kind)
+        write_xcursor(cursors_dir / kind, [(32, 32, 32, hx, hy, 0, px)])
+
+    for canonical, aliases in manifest.get("cursor_aliases", {}).items():
+        src = cursors_dir / canonical
+        if not src.exists():
+            continue
+        data = src.read_bytes()
+        for alias in aliases:
+            dst = cursors_dir / alias
+            if not dst.exists():
+                dst.write_bytes(data)
+
+
+# ---------------------------------------------------------------------------
+# 5. MAIN ENTRYPOINT
+# ---------------------------------------------------------------------------
+
+def make_explorer_action_svgs() -> dict[str, str]:
+    """Open-source Win7-style fallback SVGs for Explorer address-bar & command-bar icons."""
+    return {
+        "aero7-addr-refresh.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <defs>
+    <linearGradient id="rb1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#30b4f4"/><stop offset="1" stop-color="#1458a8"/></linearGradient>
+    <linearGradient id="rb2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#48c4ff"/><stop offset="1" stop-color="#1862b8"/></linearGradient>
+  </defs>
+  <path d="M6.8 2.2C4.2 2.8 3.2 5.4 3.4 8H1.4L4.8 11.4 8.2 8H6.1C6.1 6.2 6.8 4.6 8.3 3.4Z" fill="url(#rb1)" stroke="#0d4284" stroke-width="0.6" stroke-linejoin="round"/>
+  <path d="M9.2 13.8C11.8 13.2 12.8 10.6 12.6 8H14.6L11.2 4.6 7.8 8H9.9C9.9 9.8 9.2 11.4 7.7 12.6Z" fill="url(#rb2)" stroke="#0d4284" stroke-width="0.6" stroke-linejoin="round"/>
+</svg>
+""",
+        "aero7-addr-dropdown.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <path d="M4.2 6.2H11.8L8 10.6Z" fill="#10294a"/>
+</svg>
+""",
+        "aero7-search-lens.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <defs>
+    <linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3ba8ec"/><stop offset="1" stop-color="#144c8c"/></linearGradient>
+  </defs>
+  <circle cx="9.6" cy="6.4" r="4.1" fill="#e8f5ff" stroke="url(#sg)" stroke-width="2.1"/>
+  <line x1="6.4" y1="9.6" x2="2.6" y2="13.4" stroke="#185294" stroke-width="2.3" stroke-linecap="round"/>
+</svg>
+""",
+        "aero7-search-clear.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="#1f5e9e" stroke-width="2.2" stroke-linecap="round"/>
+</svg>
+""",
+        "aero7-view-large.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="2" y="2.5" width="12" height="11" rx="1" fill="#ffffff" stroke="#7d8ea2" stroke-width="1"/>
+  <rect x="3.5" y="4" width="9" height="4.5" fill="#70b8f8"/>
+  <path d="M3.5 12V9.2L6.2 7.2 8.8 9.4 10.6 8.2 12.5 9.8V12Z" fill="#3a9858"/>
+</svg>
+""",
+        "aero7-view-extra-large.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="1.5" y="2" width="13" height="12" rx="1" fill="#ffffff" stroke="#7d8ea2" stroke-width="1"/>
+  <rect x="3" y="3.5" width="10" height="9" fill="#82c6ff"/>
+  <circle cx="10.2" cy="6.6" r="2.1" fill="#f5c638"/>
+  <path d="M3 12.5V9.6L6.2 7.8 9.2 10 13 8.4V12.5Z" fill="#3e9a50"/>
+</svg>
+""",
+        "aero7-view-medium.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="2" y="2" width="5.5" height="5.5" fill="#ffffff" stroke="#7d8ea2"/><rect x="3" y="3" width="3.5" height="3.5" fill="#52a8f0"/>
+  <rect x="8.5" y="2" width="5.5" height="5.5" fill="#ffffff" stroke="#7d8ea2"/><rect x="9.5" y="3" width="3.5" height="3.5" fill="#5cb85c"/>
+  <rect x="2" y="8.5" width="5.5" height="5.5" fill="#ffffff" stroke="#7d8ea2"/><rect x="3" y="9.5" width="3.5" height="3.5" fill="#e69238"/>
+  <rect x="8.5" y="8.5" width="5.5" height="5.5" fill="#ffffff" stroke="#7d8ea2"/><rect x="9.5" y="9.5" width="3.5" height="3.5" fill="#4696e8"/>
+</svg>
+""",
+        "aero7-view-small.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="1.5" y="1.5" width="13" height="13" fill="#ffffff" stroke="#7d8ea2"/>
+  <rect x="3" y="3" width="2.4" height="2.4" fill="#489ee8"/><rect x="6.8" y="3" width="2.4" height="2.4" fill="#58b058"/><rect x="10.6" y="3" width="2.4" height="2.4" fill="#e07830"/>
+  <rect x="3" y="6.8" width="2.4" height="2.4" fill="#e0a030"/><rect x="6.8" y="6.8" width="2.4" height="2.4" fill="#489ee8"/><rect x="10.6" y="6.8" width="2.4" height="2.4" fill="#58b058"/>
+  <rect x="3" y="10.6" width="2.4" height="2.4" fill="#58b058"/><rect x="6.8" y="10.6" width="2.4" height="2.4" fill="#e07830"/><rect x="10.6" y="10.6" width="2.4" height="2.4" fill="#489ee8"/>
+</svg>
+""",
+        "aero7-view-tiles.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="2" y="2" width="5" height="5" fill="#5cb2f4" stroke="#6f849c"/><line x1="8.8" y1="3.6" x2="14" y2="3.6" stroke="#485c72" stroke-width="1.4"/><line x1="8.8" y1="5.8" x2="12.5" y2="5.8" stroke="#7c8ea2" stroke-width="1.2"/>
+  <rect x="2" y="9" width="5" height="5" fill="#62bc68" stroke="#6f849c"/><line x1="8.8" y1="10.6" x2="14" y2="10.6" stroke="#485c72" stroke-width="1.4"/><line x1="8.8" y1="12.8" x2="12.5" y2="12.8" stroke="#7c8ea2" stroke-width="1.2"/>
+</svg>
+""",
+        "aero7-view-details.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="2" y="2.5" width="3" height="2.5" fill="#4aa0ea"/><line x1="6.5" y1="3.8" x2="14" y2="3.8" stroke="#485c72" stroke-width="1.4"/>
+  <rect x="2" y="6.8" width="3" height="2.5" fill="#5ab860"/><line x1="6.5" y1="8.0" x2="14" y2="8.0" stroke="#485c72" stroke-width="1.4"/>
+  <rect x="2" y="11" width="3" height="2.5" fill="#e08038"/><line x1="6.5" y1="12.2" x2="14" y2="12.2" stroke="#485c72" stroke-width="1.4"/>
+</svg>
+""",
+        "aero7-preview-pane.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="1.5" y="2.5" width="13" height="11" rx="0.8" fill="#ffffff" stroke="#5c728a" stroke-width="1"/>
+  <rect x="2" y="3" width="12" height="2.2" fill="#6ca8df"/>
+  <rect x="8.8" y="5.2" width="5.2" height="7.8" fill="#469ae8"/>
+  <line x1="9.8" y1="7.2" x2="13" y2="7.2" stroke="#ffffff" stroke-width="1"/>
+  <line x1="9.8" y1="9.2" x2="13" y2="9.2" stroke="#ffffff" stroke-width="1"/>
+  <line x1="9.8" y1="11.2" x2="12.2" y2="11.2" stroke="#ffffff" stroke-width="1"/>
+</svg>
+""",
+        "aero7-preview-pane-off.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="1.5" y="2.5" width="13" height="11" rx="0.8" fill="#ffffff" stroke="#5c728a" stroke-width="1"/>
+  <rect x="2" y="3" width="12" height="2.2" fill="#7aaee0"/>
+  <rect x="9.5" y="5.2" width="4.5" height="7.8" fill="#5eaaf0"/>
+</svg>
+""",
+        "aero7-help-orb.svg": make_status_orb_svg("#78e0ff", "#1468c8", "?"),
+        "aero7-cmd-cut.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <path d="M5.5 1.8L9.8 9.2M10.5 1.8L6.2 9.2" stroke="#6c7a88" stroke-width="1.4" stroke-linecap="round"/>
+  <circle cx="5.2" cy="11.6" r="2.2" fill="none" stroke="#1e78c8" stroke-width="1.5"/>
+  <circle cx="10.8" cy="11.6" r="2.2" fill="none" stroke="#1e78c8" stroke-width="1.5"/>
+</svg>
+""",
+        "aero7-cmd-copy.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="2.2" y="1.8" width="7.6" height="9.4" rx="0.6" fill="#ffffff" stroke="#7c8e9e" stroke-width="1"/>
+  <line x1="3.8" y1="4.4" x2="8.2" y2="4.4" stroke="#9aaaba" stroke-width="1"/>
+  <line x1="3.8" y1="6.4" x2="7.4" y2="6.4" stroke="#9aaaba" stroke-width="1"/>
+  <rect x="6.0" y="4.8" width="7.8" height="9.4" rx="0.6" fill="#ffffff" stroke="#62788e" stroke-width="1"/>
+  <line x1="7.6" y1="7.6" x2="12.2" y2="7.6" stroke="#3c7ec4" stroke-width="1"/>
+  <line x1="7.6" y1="9.6" x2="12.2" y2="9.6" stroke="#7c98b4" stroke-width="1"/>
+  <line x1="7.6" y1="11.6" x2="11.0" y2="11.6" stroke="#7c98b4" stroke-width="1"/>
+</svg>
+""",
+        "aero7-cmd-paste.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="2.6" y="2.4" width="10.8" height="12.2" rx="1" fill="#8b5a2b" stroke="#5c3a18" stroke-width="0.9"/>
+  <rect x="4.0" y="4.0" width="8.0" height="9.4" fill="#ffffff"/>
+  <rect x="5.4" y="1.4" width="5.2" height="2.4" rx="0.6" fill="#c0ccd8" stroke="#607080" stroke-width="0.8"/>
+  <line x1="5.4" y1="6.6" x2="10.6" y2="6.6" stroke="#7c94ac" stroke-width="1"/>
+  <line x1="5.4" y1="8.8" x2="10.6" y2="8.8" stroke="#7c94ac" stroke-width="1"/>
+  <line x1="5.4" y1="11.0" x2="9.4" y2="11.0" stroke="#7c94ac" stroke-width="1"/>
+</svg>
+""",
+        "aero7-cmd-layout.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect x="1.5" y="2.5" width="13" height="11" rx="0.8" fill="#ffffff" stroke="#5c728a" stroke-width="1"/>
+  <rect x="2.0" y="3.0" width="12" height="2.2" fill="#7aaee0"/>
+  <rect x="2.0" y="5.2" width="4.4" height="7.8" fill="#469ae8"/>
+</svg>
+""",
+        "aero7-cmd-delete-x.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <defs>
+    <linearGradient id="rx" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f04a3e"/><stop offset="1" stop-color="#b8160c"/></linearGradient>
+  </defs>
+  <path d="M3.2 4.6L4.6 3.2 8 6.6 11.4 3.2 12.8 4.6 9.4 8 12.8 11.4 11.4 12.8 8 9.4 4.6 12.8 3.2 11.4 6.6 8Z" fill="url(#rx)" stroke="#8e0e08" stroke-width="0.6" stroke-linejoin="round"/>
+</svg>
+""",
+    }
+
+
+def generate_all_assets(dist_root: Path, manifest_path: Path) -> None:
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    ext_assets = dist_root / "extension" / "aero7-glass@aero7-theme" / "assets"
+    ext_assets.mkdir(parents=True, exist_ok=True)
+    for st in ("normal", "hover", "active"):
+        (ext_assets / f"start-orb-{st}.svg").write_text(make_start_orb_svg(st), encoding="utf-8")
+    (ext_assets / "flip3d-icon.svg").write_text(make_flip3d_icon_svg(), encoding="utf-8")
+    for fn, content in make_taskbar_tray_svgs().items():
+        (ext_assets / fn).write_text(content, encoding="utf-8")
+
+    icon_root = dist_root / "icons" / "Aero7-Glass"
+    places_dir = icon_root / "scalable" / "places"
+    devices_dir = icon_root / "scalable" / "devices"
+    apps_dir = icon_root / "scalable" / "apps"
+    mimes_dir = icon_root / "scalable" / "mimetypes"
+    status_dir = icon_root / "scalable" / "status"
+    actions_dir = icon_root / "scalable" / "actions"
+    actions_sym = icon_root / "symbolic" / "actions"
+
+    for d in (places_dir, devices_dir, apps_dir, mimes_dir, status_dir, actions_dir, actions_sym):
+        d.mkdir(parents=True, exist_ok=True)
+
+    icon_index = """[Icon Theme]
+Name=Aero7-Glass
+Comment=Razor-sharp architectural Aero7 Glass vector icon theme
+Inherits=Adwaita,hicolor
+Directories=scalable/places,scalable/devices,scalable/apps,scalable/mimetypes,scalable/status,scalable/actions,symbolic/actions
+
+[scalable/places]
+Size=64
+MinSize=16
+MaxSize=256
+Context=Places
+Type=Scalable
+
+[scalable/devices]
+Size=64
+MinSize=16
+MaxSize=256
+Context=Devices
+Type=Scalable
+
+[scalable/apps]
+Size=64
+MinSize=16
+MaxSize=256
+Context=Applications
+Type=Scalable
+
+[scalable/mimetypes]
+Size=64
+MinSize=16
+MaxSize=256
+Context=MimeTypes
+Type=Scalable
+
+[scalable/status]
+Size=64
+MinSize=16
+MaxSize=256
+Context=Status
+Type=Scalable
+
+[scalable/actions]
+Size=16
+MinSize=16
+MaxSize=64
+Context=Actions
+Type=Scalable
+
+[symbolic/actions]
+Size=16
+MinSize=16
+MaxSize=64
+Context=Actions
+Type=Scalable
+"""
+    (icon_root / "index.theme").write_text(icon_index, encoding="utf-8")
+
+    place_files = {
+        "folder.svg": make_studio_folder_svg(),
+        "folder-open.svg": make_studio_folder_svg(open_style=True),
+        "folder-documents.svg": make_studio_folder_svg("documents"),
+        "folder-download.svg": make_studio_folder_svg("download"),
+        "folder-music.svg": make_studio_folder_svg("music"),
+        "folder-pictures.svg": make_studio_folder_svg("pictures"),
+        "folder-videos.svg": make_studio_folder_svg("videos"),
+        "folder-saved-search.svg": make_studio_folder_svg("search", blue_glass=True),
+        "folder-publicshare.svg": make_studio_folder_svg("public"),
+        "folder-templates.svg": make_studio_folder_svg("templates"),
+        "user-home.svg": make_studio_folder_svg("home"),
+        "user-desktop.svg": make_studio_computer_svg(),
+        "user-trash.svg": make_studio_trash_svg(False),
+        "user-trash-full.svg": make_studio_trash_svg(True),
+        "network-workgroup.svg": make_studio_globe_svg("#168ae6"),
+    }
+    for fn, content in place_files.items():
+        (places_dir / fn).write_text(content, encoding="utf-8")
+
+    device_files = {
+        "computer.svg": make_studio_computer_svg(),
+        "drive-harddisk.svg": make_studio_hdd_svg(),
+        "drive-optical.svg": make_optical_svg(),
+        "drive-removable-media.svg": make_usb_svg(),
+        "printer.svg": make_printer_svg(),
+    }
+    for fn, content in device_files.items():
+        (devices_dir / fn).write_text(content, encoding="utf-8")
+
+    app_files = {
+        "system-file-manager.svg": make_studio_explorer_svg(),
+        "utilities-terminal.svg": make_studio_terminal_svg(),
+        "preferences-system.svg": make_studio_settings_svg(),
+        "org.gnome.TextEditor.svg": make_notepad_app_svg(),
+        "org.gnome.Calculator.svg": make_calculator_app_svg(),
+        "web-browser.svg": make_studio_globe_svg("#1492f0"),
+        "utilities-system-monitor.svg": make_studio_monitor_svg(),
+        "system-software-install.svg": make_software_app_svg(),
+        "accessories-screenshot.svg": make_studio_computer_svg(),
+        "system-users.svg": make_status_orb_svg("#76dcff", "#1c72c8", "U"),
+        "preferences-desktop-wallpaper.svg": make_studio_computer_svg(),
+    }
+    for fn, content in app_files.items():
+        (apps_dir / fn).write_text(content, encoding="utf-8")
+
+    mime_files = {
+        "text-x-generic.svg": make_studio_doc_svg("#3c84d0", "DOC"),
+        "application-pdf.svg": make_studio_doc_svg("#cc2820", "PDF"),
+        "image-x-generic.svg": make_studio_doc_svg("#26984c", "IMG"),
+        "audio-x-generic.svg": make_studio_doc_svg("#7044cc", "AUD"),
+        "video-x-generic.svg": make_studio_doc_svg("#cc6018", "VID"),
+        "application-x-archive.svg": make_studio_zip_folder_svg(),
+        "text-x-script.svg": make_studio_doc_svg("#246094", "SH"),
+    }
+    for fn, content in mime_files.items():
+        (mimes_dir / fn).write_text(content, encoding="utf-8")
+
+    status_files = {
+        "dialog-information.svg": make_status_orb_svg("#78e0ff", "#1468c8", "i"),
+        "dialog-warning.svg": make_status_orb_svg("#ffe96a", "#d88a08", "!"),
+        "dialog-error.svg": make_status_orb_svg("#ff887c", "#c81d14", "×"),
+        "dialog-question.svg": make_status_orb_svg("#7ce6ff", "#1874d2", "?"),
+    }
+    for fn, content in status_files.items():
+        (status_dir / fn).write_text(content, encoding="utf-8")
+
+    for fn, content in make_explorer_action_svgs().items():
+        (actions_dir / fn).write_text(content, encoding="utf-8")
+
+    for fn, content in make_symbolic_caption_svgs().items():
+        (actions_sym / fn).write_text(content, encoding="utf-8")
+
+    cat_dirs = {
+        "places": places_dir,
+        "devices": devices_dir,
+        "apps": apps_dir,
+        "mimetypes": mimes_dir,
+        "status": status_dir,
+    }
+    for cat, mapping in manifest.get("aliases", {}).items():
+        target_dir = cat_dirs.get(cat)
+        if not target_dir:
+            continue
+        for canonical, aliases in mapping.items():
+            src = target_dir / f"{canonical}.svg"
+            if not src.exists():
+                continue
+            svg_txt = src.read_text(encoding="utf-8")
+            for alias in aliases:
+                dst = target_dir / f"{alias}.svg"
+                if not dst.exists():
+                    dst.write_text(svg_txt, encoding="utf-8")
+
+    wall_dir = dist_root / "wallpapers"
+    wall_dir.mkdir(parents=True, exist_ok=True)
+    desk_svg = wall_dir / "aero7-desktop.svg"
+    logon_svg = wall_dir / "aero7-logon.svg"
+    desk_svg.write_text(make_desktop_wallpaper_svg(), encoding="utf-8")
+    logon_svg.write_text(make_logon_wallpaper_svg(), encoding="utf-8")
+
+    rsvg = shutil.which("rsvg-convert")
+    if rsvg:
+        subprocess.run([rsvg, "-w", "2560", "-h", "1440", str(desk_svg), "-o", str(wall_dir / "aero7-desktop.png")], check=True)
+        subprocess.run([rsvg, "-w", "2560", "-h", "1440", str(logon_svg), "-o", str(wall_dir / "aero7-logon.png")], check=True)
+
+    generate_cursor_theme(dist_root / "cursors" / "Aero7-Cursors", manifest)
+
+
+if __name__ == "__main__":
+    repo = Path(__file__).resolve().parents[2]
+    generate_all_assets(repo / "dist", repo / "src" / "assets" / "icon-manifest.json")
+    print("[Aero7-Glass] Procedural assets (v0.3 sharp) generated successfully.")

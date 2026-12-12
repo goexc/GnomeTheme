@@ -1,0 +1,616 @@
+/* ==========================================================================
+   Aero7 Photo Viewer - 1:1 Windows 7 Ultimate Photo Viewer GTK4 Stylesheet
+   Loaded at priority 815 on top of shared aero7_chrome.css (priority 810).
+   ========================================================================== */
+
+/* 1. Top Ice-Blue Gloss Command Bar (31px, identical Win7 aesthetic to Explorer) */
+.pv-command-bar {
+  min-height: 31px;
+  padding: 2px 6px;
+  background-color: #e8f2fc;
+  background-image: linear-gradient(
+    to bottom,
+    #f9fcff 0%,
+    #e5f1fc 47%,
+    #d5e7f9 50%,
+    #ecf5fe 100%
+  );
+  border-bottom: 1px solid #b5cde6;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+button.pv-cmd-btn {
+  min-height: 24px;
+  padding: 0 9px;
+  margin: 0 1px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #163050;
+  font-size: 9.1pt;
+  font-weight: 400;
+  transition: all 100ms ease;
+}
+
+button.pv-cmd-btn:hover {
+  border-color: #82b0dc;
+  background-image: linear-gradient(
+    to bottom,
+    #fafdff 0%,
+    #e0f1ff 48%,
+    #c9e4fc 50%,
+    #e3f3ff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 3px rgba(102, 184, 250, 0.35);
+}
+
+button.pv-cmd-btn:active,
+button.pv-cmd-btn:checked {
+  border-color: #5b8ec4;
+  background-image: linear-gradient(
+    to bottom,
+    #cde5fa 0%,
+    #b6d8f7 52%,
+    #d0e7fc 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(18, 56, 98, 0.22);
+}
+
+button.pv-cmd-btn:disabled {
+  opacity: 0.48;
+  border-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+.pv-cmd-sep {
+  min-width: 1px;
+  min-height: 16px;
+  margin: 4px 4px;
+  background-color: rgba(132, 166, 204, 0.52);
+}
+
+button.pv-help-orb {
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  margin: 2px 2px 2px 5px;
+  border-radius: 999px;
+  border: 1px solid #165496;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 9pt;
+  background-color: #2082da;
+  background-image: linear-gradient(
+    to bottom,
+    #88dcff 0%,
+    #2488df 48%,
+    #1062b8 50%,
+    #3aa6f4 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+  transition: all 110ms ease-out;
+}
+
+button.pv-help-orb:hover {
+  border-color: #1968be;
+  background-image: linear-gradient(
+    to bottom,
+    #b4ecff 0%,
+    #48b4ff 48%,
+    #187ae0 50%,
+    #62ccff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 8px rgba(78, 206, 255, 0.85);
+}
+
+/* 2. Center Soft-Ice-Blue Photo Canvas (#eef3fa) & Slideshow Dark Backdrop (#080c12) */
+.pv-canvas-stage {
+  background-color: #eef3fa;
+}
+
+window.pv-slideshow .aero7-app-client {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background-color: #080c12;
+}
+
+window.pv-slideshow .pv-canvas-stage {
+  background-color: #080c12;
+}
+
+.pv-empty-card {
+  padding: 26px 34px;
+  border-radius: 5px;
+  border: 1px solid #c7d9ec;
+  background-color: rgba(250, 253, 255, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 6px 20px rgba(24, 58, 96, 0.10);
+}
+
+.pv-empty-title {
+  color: #16365c;
+  font-size: 13.5pt;
+  font-weight: 500;
+}
+
+.pv-empty-sub {
+  color: #516b88;
+  font-size: 9.2pt;
+}
+
+.pv-error-text {
+  color: #7c2424;
+  font-size: 9.4pt;
+  font-weight: 500;
+}
+
+.pv-toast {
+  margin-top: 12px;
+  padding: 6px 14px;
+  border-radius: 4px;
+  border: 1px solid #7ca8d6;
+  background-color: rgba(244, 250, 255, 0.95);
+  background-image: linear-gradient(to bottom, #ffffff 0%, #e4f1fd 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 4px 14px rgba(10, 36, 68, 0.22);
+  color: #143254;
+  font-size: 8.8pt;
+}
+
+/* 3. Iconic Windows 7 Bottom Floating Glass Control Bar (58px) */
+.pv-footer {
+  min-height: 58px;
+  padding: 0 14px;
+  background-color: #e2edf9;
+  background-image: linear-gradient(
+    to bottom,
+    #edf4fc 0%,
+    #dce9f8 52%,
+    #e8f2fd 100%
+  );
+  border-top: 1px solid #b8cee6;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.pv-status-label {
+  color: #29486b;
+  font-size: 8.6pt;
+  font-weight: 400;
+}
+
+.pv-meta-label {
+  color: #506c8c;
+  font-size: 8.4pt;
+  font-weight: 400;
+}
+
+/* Sculpted Glass Control Capsule (3 flush segments + center 42x42 protruding Play Orb) */
+.pv-capsule-row {
+  min-height: 46px;
+  margin: 0;
+  padding: 0;
+}
+
+.pv-trio-overlay {
+  min-height: 46px;
+  margin: 0;
+  padding: 0;
+}
+
+.pv-cap-left,
+.pv-cap-mid,
+.pv-cap-right {
+  min-height: 30px;
+  background-color: #e8f2fc;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(234, 244, 255, 0.92) 47%,
+    rgba(206, 226, 248, 0.92) 51%,
+    rgba(232, 244, 255, 0.96) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.68),
+    0 3px 5px -2px rgba(14, 44, 82, 0.24);
+}
+
+.pv-cap-left {
+  padding: 0 3px 0 6px;
+  border-radius: 15px 0 0 15px;
+  border: 1px solid #8ca8c8;
+  border-right-width: 0;
+}
+
+.pv-cap-mid {
+  padding: 0;
+  border-radius: 0;
+  border-top: 1px solid #8ca8c8;
+  border-bottom: 1px solid #8ca8c8;
+}
+
+.pv-cap-right {
+  padding: 0 6px 0 3px;
+  border-radius: 0 15px 15px 0;
+  border: 1px solid #8ca8c8;
+  border-left-width: 0;
+}
+
+.pv-capsule-div {
+  min-width: 1px;
+  min-height: 18px;
+  margin: 6px 2px;
+  background-color: rgba(132, 166, 204, 0.55);
+}
+
+button.pv-cap-tool {
+  min-width: 28px;
+  min-height: 24px;
+  padding: 0 5px;
+  margin: 2px 1px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  transition: all 105ms ease-out;
+}
+
+button.pv-cap-tool:hover {
+  border-color: #72a8dc;
+  background-image: linear-gradient(
+    to bottom,
+    #fcfeff 0%,
+    #dcf1ff 48%,
+    #bfe3fd 50%,
+    #e2f4ff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 5px rgba(84, 186, 255, 0.52);
+}
+
+button.pv-cap-tool:active,
+button.pv-cap-tool:checked {
+  border-color: #4f88c2;
+  background-image: linear-gradient(
+    to bottom,
+    #cce5fb 0%,
+    #a8d3f6 52%,
+    #cde7fd 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(12, 48, 92, 0.25);
+}
+
+button.pv-cap-tool:disabled {
+  opacity: 0.45;
+  border-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.pv-cap-delete:hover {
+  border-color: #cc6d6d;
+  background-image: linear-gradient(
+    to bottom,
+    #fff7f6 0%,
+    #ffdeda 48%,
+    #f9beb8 50%,
+    #ffe3e0 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 5px rgba(236, 98, 92, 0.42);
+}
+
+button.pv-cap-delete:active {
+  border-color: #a84242;
+  background-image: linear-gradient(
+    to bottom,
+    #f5c4be 0%,
+    #e89c94 52%,
+    #f5c6c0 100%
+  );
+}
+
+/* Iconic Windows 7 Curved Previous & Next Trio Flanks */
+button.pv-nav-prev,
+button.pv-nav-next {
+  min-width: 38px;
+  min-height: 26px;
+  margin: 1px 0;
+  border: 1px solid rgba(114, 152, 194, 0.65);
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(228, 241, 254, 0.86) 48%,
+    rgba(198, 222, 246, 0.88) 51%,
+    rgba(226, 240, 254, 0.94) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  transition: all 110ms ease-out;
+}
+
+button.pv-nav-prev {
+  border-radius: 13px 0 0 13px;
+  border-right-width: 0;
+  padding: 0 16px 0 9px;
+}
+
+button.pv-nav-next {
+  border-radius: 0 13px 13px 0;
+  border-left-width: 0;
+  padding: 0 9px 0 16px;
+}
+
+button.pv-nav-prev:hover,
+button.pv-nav-next:hover {
+  border-color: #4690d4;
+  background-image: linear-gradient(
+    to bottom,
+    #f6fcff 0%,
+    #c8ebff 47%,
+    #96d4fd 50%,
+    #d4f0ff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 7px rgba(68, 194, 255, 0.72);
+}
+
+button.pv-nav-prev:active,
+button.pv-nav-next:active {
+  border-color: #2e70b4;
+  background-image: linear-gradient(
+    to bottom,
+    #b6dcf8 0%,
+    #82c2f2 52%,
+    #bce0fb 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(10, 44, 86, 0.30);
+}
+
+button.pv-nav-prev:disabled,
+button.pv-nav-next:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+}
+
+.pv-orb-gap {
+  min-width: 24px;
+}
+
+/* Center Oversized Glossy Crystal-Blue Circular Play Slideshow Orb (42x42px) */
+button.pv-play-orb {
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid #0b468c;
+  background-color: #1678d6;
+  background-image: radial-gradient(
+    circle at 50% 82%,
+    #7ae8ff 0%,
+    #249ef2 36%,
+    #0b58b8 72%,
+    #1c7fe2 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 2px rgba(4, 34, 84, 0.48),
+    0 2px 7px rgba(8, 36, 78, 0.44),
+    0 0 0 1px rgba(255, 255, 255, 0.76);
+  transition: all 130ms ease-out;
+}
+
+button.pv-play-orb:hover {
+  border-color: #1468c8;
+  background-image: radial-gradient(
+    circle at 50% 82%,
+    #b4f6ff 0%,
+    #48c4ff 38%,
+    #1476dc 72%,
+    #3aa8ff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 14px rgba(56, 210, 255, 0.96),
+    0 0 4px rgba(180, 244, 255, 0.90);
+}
+
+button.pv-play-orb:active {
+  border-color: #083872;
+  background-image: radial-gradient(
+    circle at 50% 80%,
+    #52c4ec 0%,
+    #146ec4 46%,
+    #094492 84%,
+    #145cb4 100%
+  );
+  box-shadow:
+    inset 0 2px 3px rgba(4, 24, 58, 0.46),
+    0 1px 3px rgba(6, 28, 64, 0.35);
+}
+
+button.pv-play-orb:disabled {
+  border-color: #6a8eb4;
+  background-image: radial-gradient(
+    circle at 50% 82%,
+    #c8e4f6 0%,
+    #8eb8dc 46%,
+    #6c98c2 80%,
+    #88b4da 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 1px 3px rgba(10, 34, 66, 0.18);
+  opacity: 0.74;
+}
+
+/* 4. Win7 Vertical Zoom Slider Popover */
+popover.pv-zoom-popover > contents {
+  padding: 8px 10px;
+}
+
+.pv-zoom-readout {
+  color: #143a68;
+  font-size: 9.2pt;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+scale.pv-zoom-scale trough {
+  min-width: 4px;
+  border-radius: 2px;
+  border: 1px solid #9ab2cc;
+  background-color: #e4edf7;
+  background-image: linear-gradient(to right, #d6e2ef 0%, #f4f8fc 100%);
+}
+
+scale.pv-zoom-scale highlight {
+  border-radius: 2px;
+  background-color: #2b94e6;
+  background-image: linear-gradient(to right, #1c78c8 0%, #58beff 100%);
+}
+
+scale.pv-zoom-scale slider {
+  min-width: 18px;
+  min-height: 10px;
+  margin: -4px -7px;
+  border-radius: 3px;
+  border: 1px solid #4876a8;
+  background-color: #e8f3fc;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #d6ecfc 48%,
+    #b2daf8 52%,
+    #d4ecfc 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 1px 2px rgba(10, 38, 72, 0.24);
+}
+
+scale.pv-zoom-scale slider:hover {
+  border-color: #2674c4;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #bee6ff 48%,
+    #88cefd 52%,
+    #bce4ff 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 6px rgba(68, 196, 255, 0.78);
+}
+
+/* 5. Info Popover & Properties Dialog */
+.pv-info-title {
+  color: #142c48;
+  font-size: 9.8pt;
+  font-weight: 600;
+}
+
+.pv-info-key {
+  color: #546c86;
+  font-size: 8.6pt;
+}
+
+.pv-info-val {
+  color: #142232;
+  font-size: 8.6pt;
+}
+
+/* 6. Slideshow Mode Floating Dark Glass HUD */
+.pv-slideshow-hud {
+  margin-bottom: 24px;
+  padding: 5px 12px;
+  border-radius: 24px;
+  border: 1px solid rgba(132, 188, 242, 0.42);
+  background-color: rgba(12, 22, 36, 0.84);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(42, 74, 114, 0.52) 0%,
+    rgba(12, 24, 40, 0.86) 50%,
+    rgba(16, 32, 52, 0.90) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 8px 28px rgba(0, 0, 0, 0.62);
+}
+
+button.pv-hud-btn {
+  min-width: 30px;
+  min-height: 28px;
+  padding: 0 7px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #eef6ff;
+  font-size: 8.8pt;
+  transition: all 100ms ease-out;
+}
+
+button.pv-hud-btn:hover {
+  border-color: rgba(114, 198, 255, 0.78);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(112, 194, 255, 0.36) 0%,
+    rgba(38, 122, 206, 0.46) 100%
+  );
+  box-shadow: 0 0 8px rgba(72, 200, 255, 0.55);
+}
+
+button.pv-hud-play {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid #3098ec;
+  background-color: #1678d6;
+  background-image: radial-gradient(
+    circle at 50% 82%,
+    #7ae8ff 0%,
+    #2094ec 40%,
+    #0b56b4 76%,
+    #1c7de0 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.90),
+    0 0 10px rgba(56, 206, 255, 0.65);
+}
+
+button.pv-hud-play:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 14px rgba(82, 220, 255, 0.95);
+}
+
+.pv-hud-counter {
+  color: rgba(226, 240, 255, 0.90);
+  font-size: 8.8pt;
+  padding: 0 6px;
+}
+
+.pv-hud-sep {
+  min-width: 1px;
+  min-height: 18px;
+  margin: 4px 4px;
+  background-color: rgba(154, 196, 236, 0.30);
+}

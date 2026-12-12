@@ -1,0 +1,86 @@
+{
+  "theme_name": "Aero7-Glass",
+  "inherits": "Adwaita,hicolor",
+  "aliases": {
+    "places": {
+      "folder": ["inode-directory", "gtk-directory", "folder-yellow", "folder-visiting"],
+      "folder-open": ["folder-drag-accept"],
+      "folder-documents": ["user-documents"],
+      "folder-download": ["folder-downloads"],
+      "folder-music": ["user-music"],
+      "folder-pictures": ["folder-images", "user-pictures"],
+      "folder-videos": ["user-videos"],
+      "folder-saved-search": ["folder-recent", "folder-remote"],
+      "folder-publicshare": [],
+      "folder-templates": [],
+      "user-home": ["folder-home", "go-home"],
+      "user-desktop": ["desktop"],
+      "user-trash": ["trashcan_empty", "gnome-fs-trash-empty"],
+      "user-trash-full": ["trashcan_full", "gnome-fs-trash-full"],
+      "network-workgroup": ["network-server", "network-wired", "preferences-system-network"]
+    },
+    "devices": {
+      "computer": ["system", "user-computer"],
+      "drive-harddisk": ["harddrive", "drive-harddisk-system", "gnome-dev-harddisk"],
+      "drive-optical": ["media-optical", "cdrom"],
+      "drive-removable-media": ["drive-removable-media-usb", "media-flash"],
+      "printer": ["printer-network", "printer-printing"]
+    },
+    "apps": {
+      "system-file-manager": ["org.gnome.Nautilus", "nautilus", "file-manager"],
+      "utilities-terminal": ["org.gnome.Ptyxis", "org.gnome.Console", "org.gnome.Terminal", "terminal"],
+      "preferences-system": ["org.gnome.Settings", "gnome-control-center", "preferences-desktop"],
+      "org.gnome.TextEditor": ["accessories-text-editor", "text-editor"],
+      "org.gnome.Calculator": ["accessories-calculator", "gnome-calculator"],
+      "web-browser": ["internet-web-browser", "org.mozilla.firefox", "firefox"],
+      "utilities-system-monitor": ["org.gnome.SystemMonitor", "gnome-system-monitor", "org.aero7.TaskManager", "aero7-taskmgr"],
+      "system-software-install": ["org.gnome.Software", "gnome-software"],
+      "accessories-screenshot": ["applets-screenshooter", "org.gnome.Screenshot"],
+      "system-users": ["config-users", "avatar-default"],
+      "preferences-desktop-wallpaper": ["preferences-desktop-theme"]
+    },
+    "mimetypes": {
+      "text-x-generic": ["text-plain", "application-x-generic", "unknown"],
+      "application-pdf": ["x-office-document"],
+      "image-x-generic": ["image-png", "image-jpeg", "image-svg+xml"],
+      "audio-x-generic": ["audio-mpeg", "audio-flac"],
+      "video-x-generic": ["video-mp4", "video-x-matroska"],
+      "application-x-archive": [
+        "package-x-generic",
+        "application-zip",
+        "application-gzip",
+        "application-x-compressed-tar",
+        "application-x-tar",
+        "application-x-xz-compressed-tar",
+        "application-x-bzip-compressed-tar",
+        "application-x-7z-compressed",
+        "application-x-rpm",
+        "application-x-deb"
+      ],
+      "text-x-script": ["application-x-executable", "application-x-shellscript"]
+    },
+    "status": {
+      "dialog-information": ["info", "messagebox_info"],
+      "dialog-warning": ["important", "messagebox_warning"],
+      "dialog-error": ["error", "messagebox_critical"],
+      "dialog-question": ["help-about", "system-help"]
+    }
+  },
+  "cursor_aliases": {
+    "left_ptr": ["default", "arrow", "top_left_arrow", "right_ptr", "left-arrow", "context-menu", "copy", "alias", "dnd-copy", "dnd-link", "dnd-move", "dnd-none"],
+    "hand2": ["pointer", "hand", "hand1", "pointing_hand", "openhand", "grab", "grabbing", "closedhand"],
+    "xterm": ["text", "ibeam"],
+    "watch": ["wait", "progress_only", "clock"],
+    "left_ptr_watch": ["progress", "half-busy"],
+    "sb_h_double_arrow": ["ew-resize", "e-resize", "w-resize", "col-resize", "size_hor", "h_double_arrow", "split_h", "left_side", "right_side"],
+    "sb_v_double_arrow": ["ns-resize", "n-resize", "s-resize", "row-resize", "size_ver", "v_double_arrow", "double_arrow", "split_v", "top_side", "bottom_side"],
+    "nwse-resize": ["bd_double_arrow", "top_left_corner", "bottom_right_corner", "size_fdiag", "nw-resize", "se-resize"],
+    "nesw-resize": ["fd_double_arrow", "top_right_corner", "bottom_left_corner", "size_bdiag", "ne-resize", "sw-resize"],
+    "fleur": ["move", "all-scroll", "all-resize", "size_all"],
+    "crosshair": ["cross", "tcross", "plus", "cell"],
+    "not-allowed": ["crossed_circle", "no-drop", "forbidden", "circle", "dnd-no-drop"],
+    "help": ["question_arrow", "whats_this", "left_ptr_help", "dnd-ask"],
+    "up_arrow": ["center_ptr", "up-arrow"],
+    "pencil": ["draft_large", "draft_small", "pen"]
+  }
+}

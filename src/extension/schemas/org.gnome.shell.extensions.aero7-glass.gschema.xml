@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="aero7-glass">
+  <schema id="org.gnome.shell.extensions.aero7-glass" path="/org/gnome/shell/extensions/aero7-glass/">
+    <key name="glass-tint-color" type="s">
+      <default>'#246BB2'</default>
+      <summary>Aero Glass colorization hex</summary>
+      <description>Base tint color blended onto frosted glass surfaces.</description>
+    </key>
+    <key name="glass-opacity" type="d">
+      <default>0.34</default>
+      <range min="0.12" max="0.85"/>
+      <summary>Shell glass tint opacity</summary>
+    </key>
+    <key name="blur-radius" type="i">
+      <default>26</default>
+      <range min="0" max="64"/>
+      <summary>Shell background frosted blur radius</summary>
+    </key>
+    <key name="streak-intensity" type="d">
+      <default>0.30</default>
+      <range min="0.0" max="1.0"/>
+      <summary>Diagonal glass reflection intensity</summary>
+    </key>
+    <key name="taskbar-height" type="i">
+      <default>38</default>
+      <range min="32" max="52"/>
+      <summary>Bottom taskbar height in pixels</summary>
+    </key>
+    <key name="enable-window-glass" type="b">
+      <default>true</default>
+      <summary>Enable Phase 2 real-time frosted blur and parallax reflections on window titlebars</summary>
+    </key>
+    <key name="window-glass-mode" type="s">
+      <default>'gtk-auto'</default>
+      <summary>Window glass matching mode: gtk-auto, all, or off</summary>
+    </key>
+    <key name="window-blur-radius" type="i">
+      <default>22</default>
+      <range min="0" max="48"/>
+      <summary>Window headerbar real-time blur radius</summary>
+    </key>
+    <key name="window-glass-opacity" type="d">
+      <default>0.26</default>
+      <range min="0.10" max="0.75"/>
+      <summary>Window headerbar glass tint opacity</summary>
+    </key>
+    <key name="enable-hot-track-glow" type="b">
+      <default>true</default>
+      <summary>Enable taskbar button cursor-tracking icon color glow</summary>
+    </key>
+    <key name="enable-aero-peek" type="b">
+      <default>true</default>
+      <summary>Enable live thumbnail previews and Show Desktop glass wireframes</summary>
+    </key>
+    <key name="enable-aero-shake" type="b">
+      <default>true</default>
+      <summary>Enable Aero Shake horizontal wiggle minimize/restore</summary>
+    </key>
+    <key name="enable-aero-snap-ripple" type="b">
+      <default>true</default>
+      <summary>Enable Aero glass tiling preview styling</summary>
+    </key>
+    <key name="enable-window-animations" type="b">
+      <default>true</default>
+      <summary>Enable subtle Aero scale/fade window transitions</summary>
+    </key>
+    <key name="enable-flip3d" type="b">
+      <default>true</default>
+      <summary>Enable Flip 3D cascading window switcher</summary>
+    </key>
+    <key name="flip3d-shortcut" type="as">
+      <default>['&lt;Super&gt;Tab']</default>
+      <summary>Keyboard shortcut to launch Flip 3D</summary>
+    </key>
+    <key name="taskmgr-shortcut" type="as">
+      <default>['&lt;Primary&gt;&lt;Shift&gt;Escape']</default>
+      <summary>Keyboard shortcut to launch Aero7 Task Manager (Ctrl+Shift+Esc)</summary>
+    </key>
+    <key name="run-shortcut" type="as">
+      <default>['&lt;Super&gt;r']</default>
+      <summary>Keyboard shortcut to launch Aero7 Run Dialog (Super+R)</summary>
+    </key>
+    <key name="explorer-shortcut" type="as">
+      <default>['&lt;Super&gt;e']</default>
+      <summary>Keyboard shortcut to launch Aero7 Explorer Computer view (Super+E)</summary>
+    </key>
+    <key name="enable-lockscreen-style" type="b">
+      <default>true</default>
+      <summary>Enhance lock screen shield with crisp glass aesthetics</summary>
+    </key>
+    <key name="skip-startup-overview" type="b">
+      <default>true</default>
+      <summary>Skip GNOME Activities Overview on login and land straight on desktop</summary>
+    </key>
+    <key name="hide-gnome-dash" type="b">
+      <default>true</default>
+      <summary>Hide redundant stock GNOME Dash dock when Overview is opened</summary>
+    </key>
+    <key name="super-opens-start-menu" type="b">
+      <default>true</default>
+      <summary>Pressing the Windows (Super) key toggles the Aero7 Start Menu instead of Overview</summary>
+    </key>
+    <key name="plugin-language" type="s">
+      <default>'auto'</default>
+      <summary>Preferences management plugin UI language (auto, en, zh-CN, zh-TW, ja, ko)</summary>
+    </key>
+    <key name="theme-language" type="s">
+      <default>'auto'</default>
+      <summary>Aero7 Glass desktop theme UI language (auto, en, zh-CN, zh-TW, ja, ko)</summary>
+    </key>
+    <key name="enable-desktop-icons" type="b">
+      <default>true</default>
+      <summary>Show native draggable Windows 7 Aero7 desktop icons</summary>
+    </key>
+    <key name="desktop-icon-size" type="s">
+      <default>'medium'</default>
+      <summary>Desktop icon size preset: small, medium, or large</summary>
+    </key>
+    <key name="desktop-align-to-grid" type="b">
+      <default>true</default>
+      <summary>Snap dragged desktop icons to an invisible grid</summary>
+    </key>
+    <key name="desktop-auto-arrange" type="b">
+      <default>false</default>
+      <summary>Automatically pack desktop icons column-by-column</summary>
+    </key>
+    <key name="desktop-show-computer" type="b">
+      <default>true</default>
+      <summary>Show Computer virtual icon on desktop</summary>
+    </key>
+    <key name="desktop-show-home" type="b">
+      <default>true</default>
+      <summary>Show User Home virtual icon on desktop</summary>
+    </key>
+    <key name="desktop-show-trash" type="b">
+      <default>true</default>
+      <summary>Show Recycle Bin virtual icon on desktop</summary>
+    </key>
+    <key name="desktop-show-control-panel" type="b">
+      <default>true</default>
+      <summary>Show Control Panel virtual icon on desktop</summary>
+    </key>
+  </schema>
+</schemalist>
