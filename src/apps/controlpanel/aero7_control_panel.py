@@ -59,6 +59,7 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.aero7_nav_bar import Win7NavBar  # noqa: E402
 from common.aero7_window import (  # noqa: E402
@@ -67,10 +68,31 @@ from common.aero7_window import (  # noqa: E402
     load_aero7_gsettings,
     make_color_icon,
 )
+from pages_hardware import (  # noqa: E402
+    HW_STRINGS,
+    cleanup_hardware_timers,
+    rebuild_default_programs_page,
+    rebuild_display_page,
+    rebuild_mouse_page,
+    rebuild_sound_page,
+)
 
 
 APP_ID = "org.aero7.ControlPanel"
-VALID_PAGES = ("home", "system", "personalization", "programs", "network", "power", "region", "users")
+VALID_PAGES = (
+    "home",
+    "system",
+    "personalization",
+    "programs",
+    "network",
+    "power",
+    "region",
+    "users",
+    "sound",
+    "display",
+    "mouse",
+    "default_programs",
+)
 VALID_VIEWS = ("category", "large", "small")
 LANG_CODES = ("auto", "en", "zh-CN", "zh-TW", "ja", "ko")
 
@@ -142,11 +164,12 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.network.settings": "Open GNOME Network Settings",
         "cat.hardware": "Hardware and Sound",
         "cat.hardware.printers": "View devices and printers",
-        "cat.hardware.sound": "Adjust system volume",
-        "cat.hardware.display": "Display and resolution",
-        "cat.hardware.mouse": "Mouse and keyboard",
+        "cat.hardware.sound": "Adjust system volume and sound scheme",
+        "cat.hardware.display": "Display, text scaling, and Night Light",
+        "cat.hardware.mouse": "Mouse and pointers",
         "cat.programs": "Programs",
         "cat.programs.uninstall": "Uninstall or view installed programs",
+        "cat.programs.defaults": "Default Programs (file & app associations)",
         "cat.programs.gadgets": "Desktop Gadgets",
         "cat.users": "User Accounts and Family Safety",
         "cat.users.manage": "Change account info and password",
@@ -172,7 +195,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.explorer": "File Explorer",
         "app.sound": "Sound",
         "app.display": "Display",
-        "app.mouse": "Keyboard & Mouse",
+        "app.mouse": "Mouse & Pointers",
+        "app.default_programs": "Default Programs",
         "app.printers": "Devices and Printers",
         "app.bluetooth": "Bluetooth",
         "app.privacy": "Privacy & Security",
@@ -348,11 +372,12 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.network.settings": "打开网络设置",
         "cat.hardware": "硬件和声音",
         "cat.hardware.printers": "查看设备和打印机",
-        "cat.hardware.sound": "调整系统音量",
-        "cat.hardware.display": "显示与分辨率",
-        "cat.hardware.mouse": "鼠标与键盘",
+        "cat.hardware.sound": "调整系统音量与事件音效",
+        "cat.hardware.display": "显示、文本缩放与夜间模式",
+        "cat.hardware.mouse": "鼠标与指针",
         "cat.programs": "程序",
         "cat.programs.uninstall": "卸载或查看已安装程序",
+        "cat.programs.defaults": "默认程序（文件与应用关联）",
         "cat.programs.gadgets": "桌面小工具",
         "cat.users": "用户账户和家庭安全",
         "cat.users.manage": "更改账户信息与密码",
@@ -378,7 +403,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.explorer": "文件资源管理器",
         "app.sound": "声音",
         "app.display": "显示",
-        "app.mouse": "键盘与鼠标",
+        "app.mouse": "鼠标与指针",
+        "app.default_programs": "默认程序",
         "app.printers": "打印机",
         "app.bluetooth": "蓝牙",
         "app.privacy": "隐私与安全",
@@ -553,11 +579,12 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.network.settings": "開啟網路設定",
         "cat.hardware": "硬體和音效",
         "cat.hardware.printers": "檢視裝置和印表機",
-        "cat.hardware.sound": "調整系統音量",
-        "cat.hardware.display": "顯示與解析度",
-        "cat.hardware.mouse": "滑鼠與鍵盤",
+        "cat.hardware.sound": "調整系統音量與音效配置",
+        "cat.hardware.display": "顯示、文字縮放與夜燈模式",
+        "cat.hardware.mouse": "滑鼠與指標",
         "cat.programs": "程式集",
         "cat.programs.uninstall": "解除安裝或檢視已安裝程式",
+        "cat.programs.defaults": "預設程式（檔案與應用關聯）",
         "cat.programs.gadgets": "桌面小工具",
         "cat.users": "使用者帳戶和家庭安全",
         "cat.users.manage": "變更帳戶資訊與密碼",
@@ -582,7 +609,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.explorer": "檔案總管",
         "app.sound": "音效",
         "app.display": "顯示",
-        "app.mouse": "鍵盤與滑鼠",
+        "app.mouse": "滑鼠與指標",
+        "app.default_programs": "預設程式",
         "app.printers": "裝置和印表機",
         "app.bluetooth": "藍牙",
         "app.privacy": "隱私與安全性",
@@ -750,11 +778,12 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.network.settings": "ネットワーク設定を開く",
         "cat.hardware": "ハードウェアとサウンド",
         "cat.hardware.printers": "デバイスとプリンターの表示",
-        "cat.hardware.sound": "システム音量の調整",
-        "cat.hardware.display": "ディスプレイと解像度",
-        "cat.hardware.mouse": "マウスとキーボード",
+        "cat.hardware.sound": "システム音量とサウンド設定の調整",
+        "cat.hardware.display": "ディスプレイ、文字拡大、夜間モード",
+        "cat.hardware.mouse": "マウスとポインター",
         "cat.programs": "プログラム",
         "cat.programs.uninstall": "プログラムのアンインストールと一覧表示",
+        "cat.programs.defaults": "既定のプログラム（ファイル関連付け）",
         "cat.programs.gadgets": "デスクトップ ガジェット",
         "cat.users": "ユーザー アカウントと家族のための安全設定",
         "cat.users.manage": "アカウント情報とパスワードの変更",
@@ -779,7 +808,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.explorer": "エクスプローラー",
         "app.sound": "サウンド",
         "app.display": "ディスプレイ",
-        "app.mouse": "キーボードとマウス",
+        "app.mouse": "マウスとポインター",
+        "app.default_programs": "既定のプログラム",
         "app.printers": "デバイスとプリンター",
         "app.bluetooth": "Bluetooth",
         "app.privacy": "プライバシーとセキュリティ",
@@ -947,11 +977,12 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.network.settings": "네트워크 설정 열기",
         "cat.hardware": "하드웨어 및 소리",
         "cat.hardware.printers": "장치 및 프린터 보기",
-        "cat.hardware.sound": "시스템 볼륨 조정",
-        "cat.hardware.display": "디스플레이 및 해상도",
-        "cat.hardware.mouse": "마우스 및 키보드",
+        "cat.hardware.sound": "시스템 볼륨 및 소리 구성표 조정",
+        "cat.hardware.display": "디스플레이, 텍스트 배율 및 야간 모드",
+        "cat.hardware.mouse": "마우스 및 포인터",
         "cat.programs": "프로그램",
         "cat.programs.uninstall": "프로그램 제거 또는 설치된 목록 보기",
+        "cat.programs.defaults": "기본 프로그램 (파일 및 앱 연결)",
         "cat.programs.gadgets": "바탕 화면 가젯",
         "cat.users": "사용자 계정 및 가족 보호",
         "cat.users.manage": "계정 정보 및 암호 변경",
@@ -976,7 +1007,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.explorer": "파일 탐색기",
         "app.sound": "소리",
         "app.display": "디스플레이",
-        "app.mouse": "키보드 및 마우스",
+        "app.mouse": "마우스 및 포인터",
+        "app.default_programs": "기본 프로그램",
         "app.printers": "장치 및 프린터",
         "app.bluetooth": "블루투스",
         "app.privacy": "개인 정보 및 보안",
@@ -1107,6 +1139,11 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "usr.btn_gnome": "GNOME 사용자 계정 설정 열기...",
         "usr.btn_home": "Aero7 파일 탐색기에서 홈 폴더 열기",
     },
+}
+
+_ALL_STRINGS: dict[str, dict[str, str]] = {
+    lang: {**CP_STRINGS.get(lang, {}), **HW_STRINGS.get(lang, {})}
+    for lang in ("en", "zh-CN", "zh-TW", "ja", "ko")
 }
 
 
@@ -1974,7 +2011,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
 
         self.gsettings = load_aero7_gsettings()
         self.session_gsettings = load_gnome_session_gsettings()
-        self.i18n = BaseI18n(CP_STRINGS, self.gsettings)
+        self.i18n = BaseI18n(_ALL_STRINGS, self.gsettings)
+        self._hw_timers: dict[str, int] = {}
 
         self.current_page: str = initial_page if initial_page in VALID_PAGES else "home"
         self.view_mode: str = initial_view if initial_view in VALID_VIEWS else "category"
@@ -2058,13 +2096,20 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "title": t("cat.hardware"),
                 "icon": "aero7-cp-hardware",
                 "fallback": "printer",
-                "action": ("gcc", "sound"),
-                "keywords": "hardware sound audio volume printer display resolution mouse keyboard 硬件 声音 音量 打印机 显示 鼠标 键盘",
+                "action": ("page", "sound"),
+                "keywords": (
+                    "hardware sound audio volume speaker mic pipewire aero7-sounds printer display "
+                    "resolution scale dpi night light mouse pointer cursor keyboard "
+                    "硬件 声音 音量 音效 扬声器 麦克风 打印机 显示 分辨率 缩放 夜间模式 鼠标 指针 光标 键盘 "
+                    "硬體 音效 顯示 縮放 夜燈 滑鼠 指標 "
+                    "ハードウェア サウンド 音量 ディスプレイ 解像度 夜間モード マウス ポインター カーソル "
+                    "하드웨어 소리 볼륨 디스플레이 해상도 야간 모드 마우스 포인터 커서"
+                ),
                 "tasks": [
                     (t("cat.hardware.printers"), ("gcc", "printers")),
-                    (t("cat.hardware.sound"), ("gcc", "sound")),
-                    (t("cat.hardware.display"), ("gcc", "display")),
-                    (t("cat.hardware.mouse"), ("gcc", "mouse")),
+                    (t("cat.hardware.sound"), ("page", "sound")),
+                    (t("cat.hardware.display"), ("page", "display")),
+                    (t("cat.hardware.mouse"), ("page", "mouse")),
                 ],
             },
             {
@@ -2075,9 +2120,17 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "icon": "aero7-cp-programs",
                 "fallback": "system-software-install",
                 "action": ("page", "programs"),
-                "keywords": "programs uninstall software rpm flatpak packages gadgets 程序 卸载 软件 桌面小工具",
+                "keywords": (
+                    "programs uninstall software rpm flatpak packages gadgets default programs mime "
+                    "file association browser editor photo video audio potplayer "
+                    "程序 卸载 软件 桌面小工具 默认程序 文件关联 浏览器 播放器 "
+                    "程式集 預設程式 檔案關聯 "
+                    "プログラム 既定のプログラム 関連付け "
+                    "프로그램 기본 프로그램 연결"
+                ),
                 "tasks": [
                     (t("cat.programs.uninstall"), ("page", "programs")),
+                    (t("cat.programs.defaults"), ("page", "default_programs")),
                     (t("cat.programs.gadgets"), ("app", "gadgets")),
                 ],
             },
@@ -2152,9 +2205,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             {"id": "gadgets", "title": t("app.gadgets"), "icon": "aero7-gadgets", "fallback": "preferences-desktop-wallpaper", "action": ("app", "gadgets"), "kw": "gadgets widgets desktop 桌面小工具"},
             {"id": "taskmgr", "title": t("app.taskmgr"), "icon": "utilities-system-monitor", "fallback": "preferences-system", "action": ("app", "taskmgr"), "kw": "task manager monitor processes cpu 任务管理器"},
             {"id": "explorer", "title": t("app.explorer"), "icon": "system-file-manager", "fallback": "folder", "action": ("app", "explorer"), "kw": "explorer files folder 文件资源管理器"},
-            {"id": "sound", "title": t("app.sound"), "icon": "aero7-cp-sound", "fallback": "audio-x-generic", "action": ("gcc", "sound"), "kw": "sound audio volume speaker mic 声音 音量"},
-            {"id": "display", "title": t("app.display"), "icon": "aero7-cp-display", "fallback": "preferences-desktop-wallpaper", "action": ("gcc", "display"), "kw": "display monitor screen resolution scale 显示 分辨率"},
-            {"id": "mouse", "title": t("app.mouse"), "icon": "aero7-cp-mouse", "fallback": "preferences-system", "action": ("gcc", "mouse"), "kw": "mouse keyboard touchpad input 鼠标 键盘"},
+            {"id": "sound", "title": t("app.sound"), "icon": "aero7-cp-sound", "fallback": "audio-x-generic", "action": ("page", "sound"), "kw": "sound audio volume mute speaker mic pipewire wpctl pactl event scheme aero7-sounds 声音 音量 静音 音效 扬声器 麦克风 音效 サウンド 音量 소리 볼륨"},
+            {"id": "display", "title": t("app.display"), "icon": "aero7-cp-display", "fallback": "preferences-desktop-wallpaper", "action": ("page", "display"), "kw": "display monitor screen resolution scale dpi text scaling night light 显示 分辨率 缩放 夜间模式 顯示 解析度 夜燈 ディスプレイ 解像度 夜間モード 디스플레이 해상도 야간 모드"},
+            {"id": "mouse", "title": t("app.mouse"), "icon": "aero7-cp-mouse", "fallback": "preferences-system", "action": ("page", "mouse"), "kw": "mouse pointer cursor theme size speed natural scroll left handed keyboard aero7-cursors adwaita 鼠标 指针 光标 速度 自然滚动 左手 键盘 滑鼠 指標 マウス ポインター カーソル 마우스 포인터 커서"},
+            {"id": "default_programs", "title": t("app.default_programs"), "icon": "aero7-cp-defaults", "fallback": "system-software-install", "action": ("page", "default_programs"), "kw": "default programs mime file association browser file manager editor photo video audio potplayer explorer notepad 默认程序 文件关联 浏览器 编辑器 图片 视频 音频 預設程式 既定のプログラム 기본 프로그램"},
             {"id": "printers", "title": t("app.printers"), "icon": "aero7-cp-printers", "fallback": "printer", "action": ("gcc", "printers"), "kw": "printer devices scan 打印机 设备"},
             {"id": "bluetooth", "title": t("app.bluetooth"), "icon": "aero7-cp-bluetooth", "fallback": "network-workgroup", "action": ("gcc", "bluetooth"), "kw": "bluetooth wireless devices 蓝牙"},
             {"id": "privacy", "title": t("app.privacy"), "icon": "aero7-cp-privacy", "fallback": "dialog-information", "action": ("gcc", "privacy"), "kw": "privacy security lock screen 隐私 安全"},
@@ -2373,6 +2427,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             "power": "app.power",
             "region": "app.region",
             "users": "app.users",
+            "sound": "app.sound",
+            "display": "app.display",
+            "mouse": "app.mouse",
+            "default_programs": "app.default_programs",
         }
         return self.i18n.t(mapping.get(page_id, "app.title"))
 
@@ -2386,6 +2444,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             "power": "preferences-system",
             "region": "web-browser",
             "users": "system-users",
+            "sound": "audio-x-generic",
+            "display": "preferences-desktop-wallpaper",
+            "mouse": "preferences-system",
+            "default_programs": "system-software-install",
         }
         return mapping.get(page_id, "preferences-system")
 
@@ -2441,6 +2503,14 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             self._rebuild_region_page()
         elif page_id == "users":
             self._rebuild_users_page()
+        elif page_id == "sound":
+            rebuild_sound_page(self)
+        elif page_id == "display":
+            rebuild_display_page(self)
+        elif page_id == "mouse":
+            rebuild_mouse_page(self)
+        elif page_id == "default_programs":
+            rebuild_default_programs_page(self)
 
         self.page_stack.set_visible_child_name(page_id)
 
@@ -2531,6 +2601,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             ("power", None, self.i18n.t("app.power")),
             ("region", None, self.i18n.t("app.region")),
             ("users", None, self.i18n.t("app.users")),
+            ("sound", None, self.i18n.t("app.sound")),
+            ("display", None, self.i18n.t("app.display")),
+            ("mouse", None, self.i18n.t("app.mouse")),
+            ("default_programs", None, self.i18n.t("app.default_programs")),
         ]
         for pg, vm, label in items:
             is_cur = (pg == self.current_page) and (vm is None or vm == self.view_mode)
@@ -3211,7 +3285,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             ],
             see_also_links=[
                 (t("app.system"), lambda: self.navigate("system")),
-                (t("app.display"), lambda: self._dispatch_action(("gcc", "display"))),
+                (t("app.display"), lambda: self.navigate("display")),
+                (t("app.sound"), lambda: self.navigate("sound")),
             ],
         )
         container.append(shell)
@@ -3487,6 +3562,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             "programs",
             primary_links=[
                 (t("app.programs"), lambda: None, True),
+                (t("app.default_programs"), lambda: self.navigate("default_programs"), False),
                 (t("nav.refresh"), self._reload_programs_clicked, False),
                 (t("app.gadgets"), lambda: self._dispatch_action(("app", "gadgets")), False),
             ],
@@ -4381,6 +4457,14 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             self._rebuild_power_page()
             self._rebuild_region_page()
             self._rebuild_users_page()
+            if self.current_page == "sound":
+                rebuild_sound_page(self)
+            elif self.current_page == "display":
+                rebuild_display_page(self)
+            elif self.current_page == "mouse":
+                rebuild_mouse_page(self)
+            elif self.current_page == "default_programs":
+                rebuild_default_programs_page(self)
             title = self._page_title(self.current_page)
             if self.current_page != "home":
                 self.set_title(f"{title} - {self.i18n.t('app.title')}")
@@ -4446,6 +4530,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
 
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         self._ensure_clock_timer(False)
+        cleanup_hardware_timers(self)
         if self._notice_timer_id:
             GLib.source_remove(self._notice_timer_id)
             self._notice_timer_id = 0
@@ -4479,12 +4564,12 @@ class Aero7ControlPanelApp(Gtk.Application):
         while i < len(argv):
             arg = argv[i].strip()
             if arg.startswith("--page="):
-                cand = arg.split("=", 1)[1].strip().lower()
+                cand = arg.split("=", 1)[1].strip().lower().replace("-", "_")
                 if cand in VALID_PAGES:
                     req_page = cand
             elif arg == "--page" and i + 1 < len(argv):
                 i += 1
-                cand = argv[i].strip().lower()
+                cand = argv[i].strip().lower().replace("-", "_")
                 if cand in VALID_PAGES:
                     req_page = cand
             elif arg.startswith("--view="):
@@ -4496,8 +4581,8 @@ class Aero7ControlPanelApp(Gtk.Application):
                 cand = argv[i].strip().lower()
                 if cand in VALID_VIEWS:
                     req_view = cand
-            elif arg.lower() in VALID_PAGES and req_page is None:
-                req_page = arg.lower()
+            elif arg.lower().replace("-", "_") in VALID_PAGES and req_page is None:
+                req_page = arg.lower().replace("-", "_")
             i += 1
 
         existing = self.get_active_window()
