@@ -209,6 +209,14 @@ def apply_local_overrides() -> None:
             DIST / "extension" / "aero7-glass@aero7-theme" / "assets",
         )
     )
+    # Also share default Win7 user avatar into dist/apps/common/assets/ (for Control Panel Users page)
+    for av_name in ("user-avatar.png", "start-user-tile.png", "user-avatar-frame.png"):
+        av_src = LOCAL_ASSETS / "start-orb" / av_name
+        if av_src.is_file():
+            av_dst = DIST / "apps" / "common" / "assets" / av_name
+            av_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(av_src, av_dst)
+            total += 1
     total += len(
         merge_tree(
             LOCAL_ASSETS / "tray",

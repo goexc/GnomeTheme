@@ -27,17 +27,20 @@
       "printer": ["printer-network", "printer-printing"]
     },
     "apps": {
-      "system-file-manager": ["org.gnome.Nautilus", "nautilus", "file-manager"],
+      "system-file-manager": ["org.gnome.Nautilus", "nautilus", "file-manager", "org.aero7.Explorer"],
       "utilities-terminal": ["org.gnome.Ptyxis", "org.gnome.Console", "org.gnome.Terminal", "terminal"],
-      "preferences-system": ["org.gnome.Settings", "gnome-control-center", "preferences-desktop"],
-      "org.gnome.TextEditor": ["accessories-text-editor", "text-editor"],
-      "org.gnome.Calculator": ["accessories-calculator", "gnome-calculator"],
+      "preferences-system": ["org.gnome.Settings", "gnome-control-center", "preferences-desktop", "org.aero7.ControlPanel"],
+      "org.gnome.TextEditor": ["accessories-text-editor", "text-editor", "org.aero7.Notepad"],
+      "org.gnome.Calculator": ["accessories-calculator", "gnome-calculator", "org.aero7.Calculator"],
       "web-browser": ["internet-web-browser", "org.mozilla.firefox", "firefox"],
       "utilities-system-monitor": ["org.gnome.SystemMonitor", "gnome-system-monitor", "org.aero7.TaskManager", "aero7-taskmgr"],
       "system-software-install": ["org.gnome.Software", "gnome-software"],
-      "accessories-screenshot": ["applets-screenshooter", "org.gnome.Screenshot"],
+      "accessories-screenshot": ["applets-screenshooter", "org.gnome.Screenshot", "org.aero7.SnippingTool"],
       "system-users": ["config-users", "avatar-default"],
-      "preferences-desktop-wallpaper": ["preferences-desktop-theme"]
+      "preferences-desktop-wallpaper": ["preferences-desktop-theme"],
+      "aero7-photoviewer": ["org.aero7.PhotoViewer"],
+      "aero7-gadgets": ["org.aero7.Gadgets"],
+      "system-run": ["org.aero7.Run"]
     },
     "mimetypes": {
       "text-x-generic": ["text-plain", "application-x-generic", "unknown"],

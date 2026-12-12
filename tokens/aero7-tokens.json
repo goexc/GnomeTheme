@@ -98,8 +98,8 @@
     "peek_wireframe_border": "rgba(255, 255, 255, 0.78)"
   },
   "fonts": {
-    "ui_sans": "Selawik, Noto Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif",
+    "ui_sans": "Segoe UI, Selawik, Noto Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif",
     "ui_size": "9.5pt",
-    "mono": "Liberation Mono, DejaVu Sans Mono, monospace"
+    "mono": "Consolas, Liberation Mono, DejaVu Sans Mono, monospace"
   }
 }

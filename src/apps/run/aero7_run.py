@@ -609,7 +609,7 @@ class Aero7RunWindow(Aero7AppWindow):
         super().__init__(
             app=app,
             title="Run",
-            icon_name="utilities-terminal",
+            icon_name="system-run",
             width=424,
             height=204,
             show_min=False,
@@ -668,10 +668,10 @@ class Aero7RunWindow(Aero7AppWindow):
         top_row.set_hexpand(True)
 
         self.hero_icon = make_color_icon(
-            "utilities-terminal",
+            "system-run",
             36,
             "aero7-run-hero-icon",
-            fallback="system-run",
+            fallback="utilities-terminal",
         )
         self.hero_icon.set_valign(Gtk.Align.START)
         top_row.append(self.hero_icon)

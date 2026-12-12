@@ -91,7 +91,7 @@ export class AeroTaskbar {
             orbNormal: load('start-orb-normal.png') || load('start-orb-normal.svg'),
             orbHover: load('start-orb-hover.png') || load('start-orb-hover.svg'),
             orbActive: load('start-orb-active.png') || load('start-orb-active.svg'),
-            flip3d: load('flip3d-icon.svg'),
+            flip3d: loadPreferPng('flip3d-icon'),
             trayChevron: loadPreferPng('tray-chevron-up'),
             trayActionCenter: loadPreferPng('tray-action-center'),
             trayNetwork: loadPreferPng('tray-network'),

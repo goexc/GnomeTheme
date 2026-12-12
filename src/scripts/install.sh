@@ -88,6 +88,21 @@ if command -v rsvg-convert >/dev/null 2>&1; then
   fi
 fi
 
+# 3b. Install Optional Local BYOA Fonts (e.g. Segoe UI from Windows 7)
+FONT_INSTALLED_SEGOE=0
+if [[ -d "${DIST_DIR}/fonts" ]] && compgen -G "${DIST_DIR}/fonts/*.ttf" >/dev/null; then
+  FONT_DIR="${TARGET_HOME}/.local/share/fonts/aero7-win7"
+  mkdir -p "${FONT_DIR}"
+  cp "${DIST_DIR}/fonts/"*.ttf "${FONT_DIR}/"
+  if [[ -f "${FONT_DIR}/segoeui.ttf" ]]; then
+    FONT_INSTALLED_SEGOE=1
+  fi
+  if command -v fc-cache >/dev/null 2>&1; then
+    run_as_user "fc-cache -f '${FONT_DIR}'" >/dev/null 2>&1 || fc-cache -f "${FONT_DIR}" >/dev/null 2>&1 || true
+  fi
+  echo "[Aero7-Glass] Installed local BYOA fonts -> ${FONT_DIR}"
+fi
+
 # 4. Install GNOME Shell Extension + compile GSettings schema
 EXT_DIR="${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}"
 mkdir -p "${TARGET_HOME}/.local/share/gnome-shell/extensions"
@@ -175,18 +190,21 @@ fi
 
 # Fix ownership if run as root (including newly created parent directories)
 if [[ "$(id -u)" -eq 0 ]]; then
-  chown -R "${TARGET_USER}:${TARGET_USER}" \
-    "${TARGET_HOME}/.themes" \
-    "${TARGET_HOME}/.config/gtk-4.0" \
-    "${TARGET_HOME}/.local/share/icons" \
-    "${TARGET_HOME}/.icons" \
-    "${TARGET_HOME}/.local/share/backgrounds" \
-    "${TARGET_HOME}/.local/share/gnome-shell" \
-    "${TARGET_HOME}/.local/share/aero7-explorer" \
-    "${TARGET_HOME}/.local/share/aero7-taskmgr" \
-    "${TARGET_HOME}/.local/share/aero7-apps" \
-    "${TARGET_HOME}/.local/share/applications" \
+  CHOWN_DIRS=(
+    "${TARGET_HOME}/.themes"
+    "${TARGET_HOME}/.config/gtk-4.0"
+    "${TARGET_HOME}/.local/share/icons"
+    "${TARGET_HOME}/.icons"
+    "${TARGET_HOME}/.local/share/backgrounds"
+    "${TARGET_HOME}/.local/share/gnome-shell"
+    "${TARGET_HOME}/.local/share/aero7-explorer"
+    "${TARGET_HOME}/.local/share/aero7-taskmgr"
+    "${TARGET_HOME}/.local/share/aero7-apps"
+    "${TARGET_HOME}/.local/share/applications"
     "${TARGET_HOME}/.local/bin"
+  )
+  [[ -d "${TARGET_HOME}/.local/share/fonts" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/fonts")
+  chown -R "${TARGET_USER}:${TARGET_USER}" "${CHOWN_DIRS[@]}"
 fi
 
 # 5. Apply User GSettings (safe, non-destructive)
@@ -204,7 +222,11 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gsettings set org.gnome.desktop.interface cursor-theme 'Adwaita'" 2>/dev/null || true
   run_as_user "gsettings set org.gnome.desktop.interface cursor-theme 'Aero7-Cursors'"
   run_as_user "gsettings set org.gnome.desktop.interface cursor-size 32"
-  run_as_user "gsettings set org.gnome.desktop.interface font-name 'Noto Sans 10'"
+  if [[ "${FONT_INSTALLED_SEGOE}" -eq 1 ]]; then
+    run_as_user "gsettings set org.gnome.desktop.interface font-name 'Segoe UI 10'"
+  else
+    run_as_user "gsettings set org.gnome.desktop.interface font-name 'Noto Sans 10'"
+  fi
   run_as_user "gsettings set org.gnome.desktop.interface font-antialiasing 'rgba'"
   run_as_user "gsettings set org.gnome.desktop.interface font-hinting 'slight'"
   run_as_user "gsettings set org.gnome.desktop.interface enable-hot-corners false"

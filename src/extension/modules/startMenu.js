@@ -77,6 +77,14 @@ export class AeroStartMenu {
         this._lastLang = null;
         this._appSystem = Shell.AppSystem.get_default();
         this._systemActions = SystemActions.getDefault();
+        this._startUserTile = this._loadAssetIcon('start-user-tile.png');
+    }
+
+    _loadAssetIcon(name) {
+        if (!this._extensionPath)
+            return null;
+        const file = Gio.File.new_for_path(`${this._extensionPath}/assets/${name}`);
+        return file.query_exists(null) ? new Gio.FileIcon({ file }) : null;
     }
 
     _t(key, vars = null) {
@@ -199,7 +207,7 @@ export class AeroStartMenu {
 
         if (nextIcon) {
             // Native Win7 behavior: hide the crystal avatar frame so the 64px 3D icon floats freely over the top glass rim
-            if (this._avatarFrameBg) {
+            if (this._avatarFrameBg && this._avatarFrameBg.visible) {
                 this._avatarFrameBg.remove_all_transitions();
                 this._avatarFrameBg.ease({
                     opacity: 0,
@@ -207,12 +215,21 @@ export class AeroStartMenu {
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                 });
             }
+            this._showcaseIcon.gicon = null;
             this._showcaseIcon.icon_name = nextIcon;
             this._showcaseIcon.icon_size = this._avatarSize;
             this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
             this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
+        } else if (this._startUserTile) {
+            // Restore authentic Windows 7 framed user portrait (orange daisy inside explorer.exe #7016 crystal bezel)
+            this._showcaseIcon.icon_name = null;
+            this._showcaseIcon.gicon = this._startUserTile;
+            this._showcaseIcon.icon_size = this._avatarSize;
+            this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
+            this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
         } else {
-            // Restore default user avatar inside its floating crystal glass frame
+            // Fallback: default symbolic user avatar inside CSS crystal glass frame
+            this._showcaseIcon.gicon = null;
             this._showcaseIcon.icon_name = 'avatar-default-symbolic';
             this._showcaseIcon.icon_size = Math.round(this._avatarSize * 0.72);
             this._showcaseIcon.remove_style_class_name('aero7-start-showcase-floating');
@@ -789,17 +806,31 @@ export class AeroStartMenu {
             x_align: Clutter.ActorAlign.FILL,
             y_align: Clutter.ActorAlign.FILL,
             reactive: false,
+            visible: !this._startUserTile,
         });
-        this._showcaseIcon = new St.Icon({
-            icon_name: 'avatar-default-symbolic',
-            icon_size: Math.round(avatarSize * 0.72),
-            style_class: 'aero7-start-avatar-icon',
-            x_expand: true,
-            y_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
-            reactive: false,
-        });
+        this._showcaseIcon = new St.Icon(
+            this._startUserTile
+                ? {
+                    gicon: this._startUserTile,
+                    icon_size: avatarSize,
+                    style_class: 'aero7-start-showcase-floating',
+                    x_expand: true,
+                    y_expand: true,
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER,
+                    reactive: false,
+                }
+                : {
+                    icon_name: 'avatar-default-symbolic',
+                    icon_size: Math.round(avatarSize * 0.72),
+                    style_class: 'aero7-start-avatar-icon',
+                    x_expand: true,
+                    y_expand: true,
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER,
+                    reactive: false,
+                }
+        );
         avatarSlot.add_child(this._avatarFrameBg);
         avatarSlot.add_child(this._showcaseIcon);
         this._menuRoot.add_child(avatarSlot);

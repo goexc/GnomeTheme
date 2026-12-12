@@ -158,7 +158,7 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         top_bar.add_css_class("aero7-showcase-topbar")
 
-        top_bar.append(make_color_icon("preferences-desktop-wallpaper", 14, "aero7-app-icon"))
+        top_bar.append(make_color_icon("aero7-gadgets", 14, "aero7-app-icon", fallback="preferences-desktop-wallpaper"))
 
         self.grip_label = Gtk.Label(label="Aero7", xalign=0.0)
         self.grip_label.add_css_class("aero7-showcase-grip")
@@ -306,7 +306,7 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         super().__init__(
             app=app,
             title=self.i18n.t("gallery.title"),
-            icon_name="preferences-desktop-wallpaper",
+            icon_name="aero7-gadgets",
             width=580,
             height=420,
             show_min=True,

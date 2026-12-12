@@ -2027,7 +2027,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "col": 0,
                 "row": 0,
                 "title": t("cat.system"),
-                "icon": "preferences-system",
+                "icon": "aero7-cp-security",
                 "fallback": "preferences-system",
                 "action": ("page", "system"),
                 "keywords": "system security status cpu ram power task manager 系统 安全 电源 任务管理器",
@@ -2042,8 +2042,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "col": 0,
                 "row": 1,
                 "title": t("cat.network"),
-                "icon": "network-workgroup",
-                "fallback": "preferences-system",
+                "icon": "aero7-cp-network",
+                "fallback": "network-workgroup",
                 "action": ("page", "network"),
                 "keywords": "network internet wifi ethernet ip adapter sharing 网络 互联网 共享",
                 "tasks": [
@@ -2056,8 +2056,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "col": 0,
                 "row": 2,
                 "title": t("cat.hardware"),
-                "icon": "printer",
-                "fallback": "preferences-system",
+                "icon": "aero7-cp-hardware",
+                "fallback": "printer",
                 "action": ("gcc", "sound"),
                 "keywords": "hardware sound audio volume printer display resolution mouse keyboard 硬件 声音 音量 打印机 显示 鼠标 键盘",
                 "tasks": [
@@ -2072,8 +2072,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "col": 0,
                 "row": 3,
                 "title": t("cat.programs"),
-                "icon": "system-software-install",
-                "fallback": "preferences-system",
+                "icon": "aero7-cp-programs",
+                "fallback": "system-software-install",
                 "action": ("page", "programs"),
                 "keywords": "programs uninstall software rpm flatpak packages gadgets 程序 卸载 软件 桌面小工具",
                 "tasks": [
@@ -2087,8 +2087,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "col": 1,
                 "row": 0,
                 "title": t("cat.users"),
-                "icon": "system-users",
-                "fallback": "preferences-system",
+                "icon": "aero7-cp-users",
+                "fallback": "system-users",
                 "action": ("page", "users"),
                 "keywords": "users account password admin group family safety 用户 账户 密码 管理员",
                 "tasks": [
@@ -2100,8 +2100,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "col": 1,
                 "row": 1,
                 "title": t("cat.appearance"),
-                "icon": "preferences-desktop-wallpaper",
-                "fallback": "preferences-system",
+                "icon": "aero7-cp-appearance",
+                "fallback": "preferences-desktop-wallpaper",
                 "action": ("page", "personalization"),
                 "keywords": "appearance personalization theme aero glass color blur opacity wallpaper gadgets 外观 个性化 玻璃 颜色 透明度 主题 小工具",
                 "tasks": [
@@ -2115,7 +2115,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "col": 1,
                 "row": 2,
                 "title": t("cat.clock"),
-                "icon": "preferences-system",
+                "icon": "aero7-cp-clock",
                 "fallback": "preferences-system",
                 "action": ("page", "region"),
                 "keywords": "clock language region date time timezone locale ntp 时钟 语言 区域 日期 时间 时区",
@@ -2129,8 +2129,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "col": 1,
                 "row": 3,
                 "title": t("cat.ease"),
-                "icon": "dialog-information",
-                "fallback": "preferences-system",
+                "icon": "aero7-cp-ease",
+                "fallback": "dialog-information",
                 "action": ("gcc", "universal-access"),
                 "keywords": "ease access accessibility universal contrast screen reader 轻松访问 辅助功能 无障碍",
                 "tasks": [
@@ -2142,22 +2142,22 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
     def _applet_specs(self) -> list[dict[str, Any]]:
         t = self.i18n.t
         return [
-            {"id": "system", "title": t("app.system"), "icon": "computer", "fallback": "preferences-system", "action": ("page", "system"), "kw": "system cpu ram os kernel info 系统 信息"},
-            {"id": "personalization", "title": t("app.personalization"), "icon": "preferences-desktop-wallpaper", "fallback": "preferences-system", "action": ("page", "personalization"), "kw": "personalization aero glass theme color blur 外观 个性化 主题"},
-            {"id": "programs", "title": t("app.programs"), "icon": "system-software-install", "fallback": "preferences-system", "action": ("page", "programs"), "kw": "programs features rpm flatpak uninstall 程序 软件 卸载"},
-            {"id": "network", "title": t("app.network"), "icon": "network-workgroup", "fallback": "preferences-system", "action": ("page", "network"), "kw": "network sharing internet ip mac wifi 网络 共享"},
-            {"id": "power", "title": t("app.power"), "icon": "preferences-system", "fallback": "preferences-system", "action": ("page", "power"), "kw": "power battery sleep idle balanced 电源 节能 性能"},
-            {"id": "region", "title": t("app.region"), "icon": "web-browser", "fallback": "preferences-system", "action": ("page", "region"), "kw": "region language clock time timezone 区域 语言 时钟"},
-            {"id": "users", "title": t("app.users"), "icon": "system-users", "fallback": "preferences-system", "action": ("page", "users"), "kw": "users account admin password 用户 账户"},
-            {"id": "gadgets", "title": t("app.gadgets"), "icon": "accessories-screenshot", "fallback": "preferences-desktop-wallpaper", "action": ("app", "gadgets"), "kw": "gadgets widgets desktop 桌面小工具"},
+            {"id": "system", "title": t("app.system"), "icon": "aero7-cp-system", "fallback": "computer", "action": ("page", "system"), "kw": "system cpu ram os kernel info 系统 信息"},
+            {"id": "personalization", "title": t("app.personalization"), "icon": "aero7-cp-personalization", "fallback": "preferences-desktop-wallpaper", "action": ("page", "personalization"), "kw": "personalization aero glass theme color blur 外观 个性化 主题"},
+            {"id": "programs", "title": t("app.programs"), "icon": "aero7-cp-programs", "fallback": "system-software-install", "action": ("page", "programs"), "kw": "programs features rpm flatpak uninstall 程序 软件 卸载"},
+            {"id": "network", "title": t("app.network"), "icon": "aero7-cp-network", "fallback": "network-workgroup", "action": ("page", "network"), "kw": "network sharing internet ip mac wifi 网络 共享"},
+            {"id": "power", "title": t("app.power"), "icon": "aero7-cp-power", "fallback": "preferences-system", "action": ("page", "power"), "kw": "power battery sleep idle balanced 电源 节能 性能"},
+            {"id": "region", "title": t("app.region"), "icon": "aero7-cp-clock", "fallback": "web-browser", "action": ("page", "region"), "kw": "region language clock time timezone 区域 语言 时钟"},
+            {"id": "users", "title": t("app.users"), "icon": "aero7-cp-users", "fallback": "system-users", "action": ("page", "users"), "kw": "users account admin password 用户 账户"},
+            {"id": "gadgets", "title": t("app.gadgets"), "icon": "aero7-gadgets", "fallback": "preferences-desktop-wallpaper", "action": ("app", "gadgets"), "kw": "gadgets widgets desktop 桌面小工具"},
             {"id": "taskmgr", "title": t("app.taskmgr"), "icon": "utilities-system-monitor", "fallback": "preferences-system", "action": ("app", "taskmgr"), "kw": "task manager monitor processes cpu 任务管理器"},
             {"id": "explorer", "title": t("app.explorer"), "icon": "system-file-manager", "fallback": "folder", "action": ("app", "explorer"), "kw": "explorer files folder 文件资源管理器"},
-            {"id": "sound", "title": t("app.sound"), "icon": "audio-x-generic", "fallback": "preferences-system", "action": ("gcc", "sound"), "kw": "sound audio volume speaker mic 声音 音量"},
-            {"id": "display", "title": t("app.display"), "icon": "preferences-desktop-wallpaper", "fallback": "computer", "action": ("gcc", "display"), "kw": "display monitor screen resolution scale 显示 分辨率"},
-            {"id": "mouse", "title": t("app.mouse"), "icon": "preferences-system", "fallback": "preferences-system", "action": ("gcc", "mouse"), "kw": "mouse keyboard touchpad input 鼠标 键盘"},
-            {"id": "printers", "title": t("app.printers"), "icon": "printer", "fallback": "preferences-system", "action": ("gcc", "printers"), "kw": "printer devices scan 打印机 设备"},
-            {"id": "bluetooth", "title": t("app.bluetooth"), "icon": "network-workgroup", "fallback": "preferences-system", "action": ("gcc", "bluetooth"), "kw": "bluetooth wireless devices 蓝牙"},
-            {"id": "privacy", "title": t("app.privacy"), "icon": "dialog-information", "fallback": "preferences-system", "action": ("gcc", "privacy"), "kw": "privacy security lock screen 隐私 安全"},
+            {"id": "sound", "title": t("app.sound"), "icon": "aero7-cp-sound", "fallback": "audio-x-generic", "action": ("gcc", "sound"), "kw": "sound audio volume speaker mic 声音 音量"},
+            {"id": "display", "title": t("app.display"), "icon": "aero7-cp-display", "fallback": "preferences-desktop-wallpaper", "action": ("gcc", "display"), "kw": "display monitor screen resolution scale 显示 分辨率"},
+            {"id": "mouse", "title": t("app.mouse"), "icon": "aero7-cp-mouse", "fallback": "preferences-system", "action": ("gcc", "mouse"), "kw": "mouse keyboard touchpad input 鼠标 键盘"},
+            {"id": "printers", "title": t("app.printers"), "icon": "aero7-cp-printers", "fallback": "printer", "action": ("gcc", "printers"), "kw": "printer devices scan 打印机 设备"},
+            {"id": "bluetooth", "title": t("app.bluetooth"), "icon": "aero7-cp-bluetooth", "fallback": "network-workgroup", "action": ("gcc", "bluetooth"), "kw": "bluetooth wireless devices 蓝牙"},
+            {"id": "privacy", "title": t("app.privacy"), "icon": "aero7-cp-privacy", "fallback": "dialog-information", "action": ("gcc", "privacy"), "kw": "privacy security lock screen 隐私 安全"},
         ]
 
     # ------------------------------------------------------------------
@@ -4269,13 +4269,24 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         avatar_frame.add_css_class("cp-user-avatar-frame")
         avatar_frame.set_valign(Gtk.Align.START)
         avatar_widget: Gtk.Widget | None = None
+        avatar_candidates: list[Path] = []
         if uinfo["avatar_path"] is not None:
+            avatar_candidates.append(Path(str(uinfo["avatar_path"])))
+        avatar_candidates.extend([
+            Path(__file__).resolve().parent.parent / "common" / "assets" / "user-avatar.png",
+            Path.home() / ".local" / "share" / "aero7-apps" / "common" / "assets" / "user-avatar.png",
+            Path.home() / ".local" / "share" / "gnome-shell" / "extensions" / "aero7-glass@aero7-theme" / "assets" / "user-avatar.png",
+        ])
+        for av_cand in avatar_candidates:
+            if not av_cand.is_file():
+                continue
             try:
-                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(uinfo["avatar_path"]), 64, 64, True)
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(av_cand), 64, 64, True)
                 if pb is not None:
                     pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(pb))
                     pic.set_size_request(64, 64)
                     avatar_widget = pic
+                    break
             except Exception:
                 avatar_widget = None
         if avatar_widget is None:

@@ -897,7 +897,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         super().__init__(
             app=app,
             title="Windows Photo Viewer",
-            icon_name="image-x-generic",
+            icon_name="aero7-photoviewer",
             width=920,
             height=640,
             show_min=True,
@@ -1083,7 +1083,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.empty_card.set_halign(Gtk.Align.CENTER)
         self.empty_card.set_valign(Gtk.Align.CENTER)
 
-        empty_icon = make_color_icon("image-x-generic", 64, "aero7-app-icon")
+        empty_icon = make_color_icon("aero7-photoviewer", 64, "aero7-app-icon", fallback="image-x-generic")
         empty_icon.set_halign(Gtk.Align.CENTER)
         self.empty_card.append(empty_icon)
 
@@ -2530,7 +2530,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         dlg = Aero7DialogWindow(
             self,
             title=t("dlg.about_title"),
-            icon_name="image-x-generic",
+            icon_name="aero7-photoviewer",
             width=460,
             modal=True,
             resizable=False,
@@ -2541,7 +2541,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         body.add_css_class("aero7-dialog-about-banner")
         body.set_vexpand(True)
 
-        ico = make_color_icon("image-x-generic", 48, "aero7-app-icon")
+        ico = make_color_icon("aero7-photoviewer", 48, "aero7-app-icon", fallback="image-x-generic")
         ico.set_valign(Gtk.Align.START)
         body.append(ico)
 

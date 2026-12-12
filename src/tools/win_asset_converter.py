@@ -928,94 +928,128 @@ def convert_ani_to_xcursor(
 # 4. WINDOWS RESOURCE ID -> FREEDESKTOP ICON THEME MAPPING (WIN 7 / 10 / 11)
 # ---------------------------------------------------------------------------
 
-# Format: (category, freedesktop_icon_name, source_binary, group_id_or_None_for_first)
-# Resource IDs in imageres.dll are backwards-compatible across Windows 7, 10, and 11!
-WINDOWS_ICON_MAP: list[tuple[str, str, str, int | str | None]] = [
-    # === PLACES (Folders, User Home, Desktop, Recycle Bin, Network) ===
-    ("places", "folder", "imageres.dll", 3),
-    ("places", "folder-open", "imageres.dll", 4),
-    ("places", "folder-documents", "imageres.dll", 112),
-    ("places", "folder-download", "imageres.dll", 184),
-    ("places", "folder-music", "imageres.dll", 108),
-    ("places", "folder-pictures", "imageres.dll", 113),
-    ("places", "folder-videos", "imageres.dll", 189),
-    ("places", "folder-saved-search", "imageres.dll", 18),
-    ("places", "folder-publicshare", "imageres.dll", 178),
-    ("places", "folder-templates", "imageres.dll", 166),
-    ("places", "user-home", "imageres.dll", 123),
-    ("places", "user-desktop", "imageres.dll", 183),
-    ("places", "user-trash", "imageres.dll", 55),
-    ("places", "user-trash-full", "imageres.dll", 54),
-    ("places", "network-workgroup", "imageres.dll", 25),
-    ("places", "user-bookmarks", "imageres.dll", 1024),
-    ("places", "aero7-libraries", "imageres.dll", 1023),
-    ("places", "aero7-lib-documents", "imageres.dll", 1002),
-    ("places", "aero7-lib-pictures", "imageres.dll", 1003),
-    ("places", "aero7-lib-music", "imageres.dll", 1004),
-    ("places", "aero7-lib-videos", "imageres.dll", 1005),
+# Format: (category, freedesktop_icon_name, candidates)
+# where candidates is a list of (source_binary, group_id_or_None_for_first) tried in priority order.
+# Prioritizes authentic Windows 7 Ultimate 256x256 icons while preserving Win10/11 compatibility!
+IconCandidate = tuple[str, int | str | None]
+WINDOWS_ICON_MAP: list[tuple[str, str, list[IconCandidate]]] = [
+    # === PLACES (Folders, User Home, Desktop, Recycle Bin, Network, Libraries) ===
+    ("places", "folder", [("imageres.dll", 3)]),
+    ("places", "folder-open", [("imageres.dll", 4)]),
+    ("places", "folder-documents", [("imageres.dll", 112)]),
+    ("places", "folder-download", [("imageres.dll", 184)]),
+    ("places", "folder-music", [("imageres.dll", 108)]),
+    ("places", "folder-pictures", [("imageres.dll", 113)]),
+    ("places", "folder-videos", [("imageres.dll", 189)]),
+    ("places", "folder-saved-search", [("imageres.dll", 18), ("imageres.dll", 1025)]),
+    ("places", "folder-publicshare", [("imageres.dll", 178)]),
+    ("places", "folder-templates", [("imageres.dll", 166)]),
+    ("places", "user-home", [("imageres.dll", 123)]),
+    ("places", "user-desktop", [("imageres.dll", 183)]),
+    ("places", "user-trash", [("imageres.dll", 55)]),
+    ("places", "user-trash-full", [("imageres.dll", 54)]),
+    ("places", "network-workgroup", [("imageres.dll", 25)]),
+    ("places", "user-bookmarks", [("imageres.dll", 1024)]),
+    ("places", "aero7-libraries", [("imageres.dll", 1023)]),
+    ("places", "aero7-lib-documents", [("imageres.dll", 1002)]),
+    ("places", "aero7-lib-pictures", [("imageres.dll", 1003)]),
+    ("places", "aero7-lib-music", [("imageres.dll", 1004)]),
+    ("places", "aero7-lib-videos", [("imageres.dll", 1005)]),
 
     # === DEVICES (Computer, Drives, Optical, USB, Printer) ===
-    ("devices", "computer", "imageres.dll", 109),
-    ("devices", "drive-harddisk", "imageres.dll", 32),
-    ("devices", "drive-harddisk-system", "imageres.dll", 36),
-    ("devices", "drive-optical", "imageres.dll", 30),
-    ("devices", "drive-removable-media", "imageres.dll", 35),
-    ("devices", "printer", "imageres.dll", 51),
+    ("devices", "computer", [("imageres.dll", 109)]),
+    ("devices", "drive-harddisk", [("imageres.dll", 32)]),
+    ("devices", "drive-harddisk-system", [("imageres.dll", 36)]),
+    ("devices", "drive-optical", [("imageres.dll", 30)]),
+    ("devices", "drive-removable-media", [("imageres.dll", 35)]),
+    ("devices", "printer", [("imageres.dll", 51)]),
 
-    # === APPS (Explorer, IE, CMD, Control Panel, Notepad, Calculator, TaskMgr, SnippingTool) ===
-    ("apps", "system-file-manager", "explorer.exe", None),
-    ("apps", "web-browser", "iexplore.exe", 32528),
-    ("apps", "utilities-terminal", "cmd.exe", None),
-    ("apps", "preferences-system", "imageres.dll", 27),
-    ("apps", "org.gnome.TextEditor", "notepad.exe", None),
-    ("apps", "org.gnome.Calculator", "calc.exe", None),
-    ("apps", "utilities-system-monitor", "taskmgr.exe", None),
-    ("apps", "system-software-install", "imageres.dll", 87),
-    ("apps", "accessories-screenshot", "SnippingTool.exe", None),
-    ("apps", "system-users", "imageres.dll", 88),
-    ("apps", "preferences-desktop-wallpaper", "imageres.dll", 197),
+    # === APPS (Authentic 256x256 Windows 7 Built-in Applications) ===
+    ("apps", "system-file-manager", [("explorer.exe", "ICO_MYCOMPUTER"), ("imageres.dll", 1023), ("explorer.exe", None)]),
+    ("apps", "web-browser", [("iexplore.exe", 7), ("iexplore.exe", 32528), ("iexplore.exe", None)]),
+    ("apps", "utilities-terminal", [("cmd.exe", "IDI_APPICON"), ("cmd.exe", None)]),
+    ("apps", "preferences-system", [("control.exe", 101), ("imageres.dll", 27)]),
+    ("apps", "org.gnome.TextEditor", [("notepad.exe", 2), ("notepad.exe", None)]),
+    ("apps", "org.gnome.Calculator", [("calc.exe", 234), ("calc.exe", None)]),
+    ("apps", "utilities-system-monitor", [("imageres.dll", 150), ("taskmgr.exe", None)]),
+    ("apps", "system-software-install", [("appwiz.cpl", 1500), ("imageres.dll", 87)]),
+    ("apps", "accessories-screenshot", [("SnippingTool.exe", 165), ("SnippingTool.exe", None)]),
+    ("apps", "system-users", [("usercpl.dll", 1), ("imageres.dll", 88)]),
+    ("apps", "preferences-desktop-wallpaper", [("themecpl.dll", 1), ("imageres.dll", 197)]),
+    ("apps", "aero7-photoviewer", [("PhotoViewer.dll", 3005), ("imageres.dll", 132)]),
+    ("apps", "aero7-gadgets", [("sidebar.exe", 100), ("imageres.dll", 197)]),
+    ("apps", "system-run", [("imageres.dll", 100), ("shell32.dll", 25)]),
+    ("apps", "multimedia-player", [("wmplayer.exe", "IDR_MAINFRAME"), ("wmplayer.exe", None), ("imageres.dll", 131)]),
+    ("apps", "applications-graphics", [("mspaint.exe", 2), ("mspaint.exe", None)]),
 
-    # === MIMETYPES (Zip/Archive, Text, Image, Audio, Video, Executable) ===
-    ("mimetypes", "application-x-archive", "imageres.dll", 174),
-    ("mimetypes", "text-x-generic", "imageres.dll", 19),
-    ("mimetypes", "image-x-generic", "imageres.dll", 132),
-    ("mimetypes", "audio-x-generic", "imageres.dll", 131),
-    ("mimetypes", "video-x-generic", "imageres.dll", 133),
-    ("mimetypes", "text-x-script", "imageres.dll", 15),
+    # === CONTROL PANEL (Authentic 256x256 Windows 7 Categories & Applets) ===
+    ("apps", "aero7-cp-security", [("imageres.dll", 195), ("FirewallControlPanel.dll", 1800)]),
+    ("apps", "aero7-cp-network", [("netcenter.dll", 1), ("imageres.dll", 120), ("imageres.dll", 25)]),
+    ("apps", "aero7-cp-hardware", [("imageres.dll", 196), ("DeviceCenter.dll", 1), ("imageres.dll", 51)]),
+    ("apps", "aero7-cp-programs", [("appwiz.cpl", 1500), ("imageres.dll", 87)]),
+    ("apps", "aero7-cp-users", [("usercpl.dll", 1), ("imageres.dll", 88)]),
+    ("apps", "aero7-cp-appearance", [("imageres.dll", 197), ("themecpl.dll", 1)]),
+    ("apps", "aero7-cp-personalization", [("themecpl.dll", 1), ("imageres.dll", 197)]),
+    ("apps", "aero7-cp-clock", [("imageres.dll", 144), ("intl.cpl", 200)]),
+    ("apps", "aero7-cp-ease", [("accessibilitycpl.dll", 1), ("imageres.dll", 86)]),
+    ("apps", "aero7-cp-system", [("sysdm.cpl", 1), ("imageres.dll", 149), ("imageres.dll", 109)]),
+    ("apps", "aero7-cp-power", [("powercpl.dll", 1), ("imageres.dll", 27)]),
+    ("apps", "aero7-cp-sound", [("mmsys.cpl", 100), ("mmres.dll", 3004), ("imageres.dll", 131)]),
+    ("apps", "aero7-cp-display", [("display.dll", 1), ("imageres.dll", 197)]),
+    ("apps", "aero7-cp-mouse", [("main.cpl", 100), ("imageres.dll", 27)]),
+    ("apps", "aero7-cp-printers", [("DeviceCenter.dll", 1), ("imageres.dll", 51)]),
+    ("apps", "aero7-cp-bluetooth", [("bthprops.cpl", 151), ("imageres.dll", 25)]),
+    ("apps", "aero7-cp-privacy", [("ActionCenterCPL.dll", 1), ("FirewallControlPanel.dll", 1800), ("imageres.dll", 195)]),
+    ("apps", "aero7-cp-timedate", [("timedate.cpl", 50), ("imageres.dll", 144)]),
+    ("apps", "aero7-cp-firewall", [("FirewallControlPanel.dll", 1), ("imageres.dll", 195)]),
+    ("apps", "aero7-cp-fonts", [("fontext.dll", 410), ("imageres.dll", 129)]),
+    ("apps", "aero7-uac-shield", [("imageres.dll", 78), ("UserAccountControlSettings.exe", 100)]),
+
+    # === MIMETYPES (Zip/Archive, Text, Rich Doc/PDF, Image, Audio, Video, Executable) ===
+    ("mimetypes", "application-x-archive", [("zipfldr.dll", 101), ("imageres.dll", 174)]),
+    ("mimetypes", "text-x-generic", [("imageres.dll", 102), ("imageres.dll", 19)]),
+    ("mimetypes", "application-pdf", [("imageres.dll", 90), ("imageres.dll", 19)]),
+    ("mimetypes", "image-x-generic", [("imageres.dll", 132)]),
+    ("mimetypes", "audio-x-generic", [("imageres.dll", 131)]),
+    ("mimetypes", "video-x-generic", [("imageres.dll", 133)]),
+    ("mimetypes", "text-x-script", [("imageres.dll", 15)]),
 
     # === STATUS ===
-    ("status", "dialog-information", "imageres.dll", 81),
-    ("status", "dialog-warning", "imageres.dll", 84),
-    ("status", "dialog-error", "imageres.dll", 98),
-    ("status", "dialog-question", "imageres.dll", 99),
+    ("status", "dialog-information", [("imageres.dll", 81)]),
+    ("status", "dialog-warning", [("imageres.dll", 84)]),
+    ("status", "dialog-error", [("imageres.dll", 98)]),
+    ("status", "dialog-question", [("imageres.dll", 99)]),
 
-    # === EXPLORER COMMAND BAR & TOOLBAR ACTIONS (Win7 shell32.dll native icons) ===
-    ("actions", "aero7-view-details", "shell32.dll", 62998),
-    ("actions", "aero7-view-tiles", "shell32.dll", 62999),
-    ("actions", "aero7-view-extra-large", "shell32.dll", 63001),
-    ("actions", "aero7-view-large", "shell32.dll", 63008),
-    ("actions", "aero7-view-medium", "shell32.dll", 63009),
-    ("actions", "aero7-view-small", "shell32.dll", 63010),
-    ("actions", "aero7-preview-pane", "shell32.dll", 16814),
-    ("actions", "aero7-preview-pane-off", "shell32.dll", 16757),
-    ("actions", "aero7-help-orb", "shell32.dll", 24),
-    ("actions", "aero7-search-glass", "shell32.dll", 16774),
-    ("actions", "aero7-cmd-cut", "shell32.dll", 16762),
-    ("actions", "aero7-cmd-copy", "shell32.dll", 243),
-    ("actions", "aero7-cmd-paste", "shell32.dll", 16763),
-    ("actions", "aero7-cmd-layout", "shell32.dll", 16755),
-    ("actions", "aero7-cmd-rename", "shell32.dll", 16775),
-    ("actions", "aero7-cmd-delete", "shell32.dll", 16777),
-    ("actions", "aero7-cmd-delete-x", "shell32.dll", 240),
-    ("actions", "aero7-cmd-select-all", "shell32.dll", 16801),
+    # === EXPLORER COMMAND BAR & TOOLBAR ACTIONS (Win7 shell32.dll / imageres.dll native icons) ===
+    ("actions", "aero7-view-details", [("shell32.dll", 62998)]),
+    ("actions", "aero7-view-tiles", [("shell32.dll", 62999)]),
+    ("actions", "aero7-view-list", [("shell32.dll", 63000)]),
+    ("actions", "aero7-view-extra-large", [("shell32.dll", 63001)]),
+    ("actions", "aero7-view-large", [("shell32.dll", 63008)]),
+    ("actions", "aero7-view-medium", [("shell32.dll", 63009)]),
+    ("actions", "aero7-view-small", [("shell32.dll", 63010)]),
+    ("actions", "aero7-view-content", [("shell32.dll", 63011)]),
+    ("actions", "aero7-preview-pane", [("shell32.dll", 16757), ("shell32.dll", 16814)]),
+    ("actions", "aero7-preview-pane-off", [("shell32.dll", 16758), ("shell32.dll", 16757)]),
+    ("actions", "aero7-help-orb", [("shell32.dll", 24)]),
+    ("actions", "aero7-search-glass", [("shell32.dll", 16774), ("imageres.dll", 177)]),
+    ("actions", "aero7-cmd-cut", [("shell32.dll", 16762)]),
+    ("actions", "aero7-cmd-copy", [("shell32.dll", 243)]),
+    ("actions", "aero7-cmd-paste", [("shell32.dll", 16763)]),
+    ("actions", "aero7-cmd-layout", [("shell32.dll", 16755)]),
+    ("actions", "aero7-cmd-rename", [("imageres.dll", 94), ("shell32.dll", 16775)]),
+    ("actions", "aero7-cmd-delete", [("shell32.dll", 16777)]),
+    ("actions", "aero7-cmd-delete-x", [("shell32.dll", 240)]),
+    ("actions", "aero7-cmd-select-all", [("shell32.dll", 274), ("shell32.dll", 16801)]),
 ]
 
-# Authentic Windows 7 Taskbar System Tray 16x16 / 32x32 white monochrome icons
-# Format: (output_stem, source_binary, group_icon_id)
-WINDOWS_TRAY_ICON_MAP: list[tuple[str, str, int]] = [
-    ("tray-action-center", "ActionCenter.dll", 1),
-    ("tray-network", "pnidui.dll", 3048),
-    ("tray-volume", "SndVolSSO.dll", 124),
+# Authentic Windows 7 Taskbar System Tray 16x16 / 32x32 white monochrome icons + Flip 3D Quick-Launch icon
+# Format: (output_stem, candidates, preferred_1x_size, preferred_2x_size)
+WINDOWS_TRAY_ICON_MAP: list[tuple[str, list[IconCandidate], int, int]] = [
+    ("tray-action-center", [("ActionCenter.dll", 5), ("ActionCenter.dll", 1)], 16, 32),
+    ("tray-network", [("pnidui.dll", 3048)], 16, 32),
+    ("tray-volume", [("SndVolSSO.dll", 124)], 16, 32),
+    ("flip3d-icon", [("imageres.dll", "SHIDI_FLIP3D"), ("explorer.exe", 258)], 32, 48),
 ]
 
 # Authentic Windows 7 ExplorerFrame Address Bar & Search Box 16x16 bitmap slices
@@ -1322,6 +1356,10 @@ def convert_windows_assets(
             source_dir / "Windows",
             source_dir / "Internet Explorer",
             source_dir / "Program Files" / "Internet Explorer",
+            source_dir / "Program Files" / "Windows Photo Viewer",
+            source_dir / "Program Files" / "Windows Sidebar",
+            source_dir / "Program Files" / "Windows Media Player",
+            source_dir / "Program Files" / "Windows NT" / "Accessories",
         ])
     else:
         search_dirs.extend([
@@ -1329,6 +1367,9 @@ def convert_windows_assets(
             windows_dir / "System32",
             windows_dir,
             windows_dir.parent / "Program Files" / "Internet Explorer",
+            windows_dir.parent / "Program Files" / "Windows Photo Viewer",
+            windows_dir.parent / "Program Files" / "Windows Sidebar",
+            windows_dir.parent / "Program Files" / "Windows Media Player",
         ])
 
     reader_cache: dict[Path, PEResourceReader] = {}
@@ -1344,10 +1385,12 @@ def convert_windows_assets(
     extracted_icons = 0
     written_files = 0
     extracted_ui_bitmaps = 0
+    extracted_wallpapers = 0
+    extracted_fonts = 0
     missing: list[str] = []
 
+    icon_out_root = out_dir / "icons" / "Aero7-Glass"
     if include_icons:
-        icon_out_root = out_dir / "icons" / "Aero7-Glass"
         if icon_out_root.exists():
             shutil.rmtree(icon_out_root)
         icon_out_root.mkdir(parents=True, exist_ok=True)
@@ -1355,16 +1398,22 @@ def convert_windows_assets(
         if inspect_dir:
             inspect_dir.mkdir(parents=True, exist_ok=True)
 
-        for cat, name, bin_name, grp_id in WINDOWS_ICON_MAP:
-            reader = get_reader(bin_name)
-            if not reader:
-                missing.append(f"{cat}/{name} (binary not found: {bin_name})")
-                continue
-            frames = reader.extract_group_pngs(grp_id)
-            if not frames and bin_name.lower().endswith(".exe") and grp_id is not None:
-                frames = reader.extract_group_pngs(None)
+        for cat, name, candidates in WINDOWS_ICON_MAP:
+            frames: dict[int, bytes] = {}
+            used_desc = ""
+            for bin_name, grp_id in candidates:
+                reader = get_reader(bin_name)
+                if not reader:
+                    continue
+                frames = reader.extract_group_pngs(grp_id)
+                if not frames and bin_name.lower().endswith(".exe") and grp_id is not None:
+                    frames = reader.extract_group_pngs(None)
+                if frames:
+                    used_desc = f"{reader.path.name}#{grp_id}"
+                    break
             if not frames:
-                missing.append(f"{cat}/{name} ({reader.path.name} ID={grp_id} empty)")
+                cands_str = ", ".join(f"{b}#{g}" for b, g in candidates)
+                missing.append(f"{cat}/{name} (none found among: {cands_str})")
                 continue
 
             extracted_icons += 1
@@ -1373,7 +1422,8 @@ def convert_windows_assets(
             # Save largest frame to inspect_dir if requested
             if inspect_dir:
                 max_sz = max(frames.keys())
-                (inspect_dir / f"{cat}__{name}__id{grp_id}_{max_sz}.png").write_bytes(frames[max_sz])
+                slug = used_desc.replace(".", "_").replace("#", "_id")
+                (inspect_dir / f"{cat}__{name}__{slug}_{max_sz}.png").write_bytes(frames[max_sz])
 
             # Write every extracted target size (plus ensure 256/48/32/16 coverage)
             for sz, png_bytes in frames.items():
@@ -1473,29 +1523,35 @@ def convert_windows_assets(
             (dir32 / f"{icon_name}.png").write_bytes(out_png_32)
             extracted_ui_bitmaps += 1
 
-        # Extract authentic Windows 7 white system tray PNGs (Action Center Flag, Network, Volume)
+        # Extract authentic Windows 7 white system tray PNGs (Action Center Flag, Network, Volume) + Flip 3D icon
         tray_out = out_dir / "tray"
         tray_out.mkdir(parents=True, exist_ok=True)
-        for tray_stem, bin_name, grp_id in WINDOWS_TRAY_ICON_MAP:
-            reader = get_reader(bin_name)
-            if not reader:
-                missing.append(f"tray/{tray_stem}.png (binary not found: {bin_name})")
-                continue
-            frames = reader.extract_group_pngs(grp_id)
+        for tray_stem, candidates, sz_1x, sz_2x in WINDOWS_TRAY_ICON_MAP:
+            frames = {}
+            for bin_name, grp_id in candidates:
+                reader = get_reader(bin_name)
+                if not reader:
+                    continue
+                frames = reader.extract_group_pngs(grp_id)
+                if frames:
+                    break
             if not frames:
-                missing.append(f"tray/{tray_stem}.png ({reader.path.name} ID={grp_id} empty)")
+                cands_str = ", ".join(f"{b}#{g}" for b, g in candidates)
+                missing.append(f"tray/{tray_stem}.png (none found among: {cands_str})")
                 continue
-            sz16 = 16 if 16 in frames else min(frames.keys())
-            (tray_out / f"{tray_stem}.png").write_bytes(frames[sz16])
-            if 32 in frames:
-                (tray_out / f"{tray_stem}@2x.png").write_bytes(frames[32])
+            pick_1x = sz_1x if sz_1x in frames else min(frames.keys(), key=lambda s: abs(s - sz_1x))
+            (tray_out / f"{tray_stem}.png").write_bytes(frames[pick_1x])
+            pick_2x = sz_2x if sz_2x in frames else max(frames.keys())
+            if pick_2x >= sz_2x or pick_2x > pick_1x:
+                (tray_out / f"{tray_stem}@2x.png").write_bytes(frames[pick_2x])
             extracted_ui_bitmaps += 1
 
-        # Extract native Windows 7 Start Orb 3-state vertical strip from explorer.exe (RT_BITMAP 6805 @125% / 6801 @100%)
-        # Present on Windows 7 explorer.exe when provided via --source <win7_dir>
+        # Extract native Windows 7 Start Orb 3-state vertical strip (prefer HiDPI 106x106 #6804/#6808/#6812)
+        # AND Start Menu crystal glass avatar frame (#7016) + default Win7 orange daisy user portrait (user.bmp)
         exp_reader = get_reader("explorer.exe")
+        orb_out = out_dir / "start-orb"
         if exp_reader:
-            for orb_bmp_id in (6805, 6809, 6801):
+            for orb_bmp_id in (6804, 6808, 6812, 6803, 6807, 6802, 6806, 6801, 6805):
                 orb_dec = exp_reader.extract_bitmap_png(orb_bmp_id)
                 if not orb_dec:
                     continue
@@ -1505,13 +1561,89 @@ def convert_windows_assets(
                     continue
                 ow, oh, orows = orgba
                 frame_h = oh // 3
-                orb_out = out_dir / "start-orb"
                 orb_out.mkdir(parents=True, exist_ok=True)
                 for st_idx, st_name in enumerate(("normal", "hover", "active")):
                     sl = orows[st_idx * frame_h : (st_idx + 1) * frame_h]
                     (orb_out / f"start-orb-{st_name}.png").write_bytes(encode_rgba_png(ow, frame_h, sl))
                     extracted_ui_bitmaps += 1
                 break
+
+            # Start Menu floating crystal avatar frame (explorer.exe RT_BITMAP #7016 128x128 -> #7015/#7014/#7013)
+            frame_rgba: tuple[int, int, list[bytes]] | None = None
+            for frm_id in (7016, 7015, 7014, 7013):
+                frm_dec = exp_reader.extract_bitmap_png(frm_id)
+                if frm_dec:
+                    orb_out.mkdir(parents=True, exist_ok=True)
+                    (orb_out / "user-avatar-frame.png").write_bytes(frm_dec[2])
+                    frame_rgba = decode_png_to_rgba(frm_dec[2])
+                    extracted_ui_bitmaps += 1
+                    break
+
+            # Default Windows 7 User Account Picture (orange gerbera daisy: user.bmp)
+            avatar_cands: list[Path] = []
+            if source_dir:
+                avatar_cands.extend([
+                    source_dir / "ProgramData" / "Microsoft" / "User Account Pictures" / "user.bmp",
+                    source_dir / "User Account Pictures" / "user.bmp",
+                ])
+            else:
+                avatar_cands.append(Path("C:/ProgramData/Microsoft/User Account Pictures/user.bmp"))
+
+            for av_path in avatar_cands:
+                if av_path.is_file():
+                    av_dec = decode_bmp_file_to_rgba(av_path)
+                    if av_dec:
+                        aw, ah, arows = av_dec
+                        orb_out.mkdir(parents=True, exist_ok=True)
+                        (orb_out / "user-avatar.png").write_bytes(encode_rgba_png(aw, ah, arows))
+                        extracted_ui_bitmaps += 1
+                        if frame_rgba:
+                            fw, fh, frows = frame_rgba
+                            # Win7 Start Menu avatar window occupies exact inner 3/4 square centered at (w/8, h/8)
+                            inner_w = (fw * 3) // 4
+                            inner_h = (fh * 3) // 4
+                            pad_x = fw // 8
+                            pad_y = fh // 8
+                            resized_av = resize_rgba_bilinear(aw, ah, arows, inner_w, inner_h)
+                            canvas = [bytes(fw * 4) for _ in range(fh)]
+                            with_av = composite_rgba_over(fw, fh, canvas, inner_w, inner_h, resized_av, pad_x, pad_y)
+                            final_tile = composite_rgba_over(fw, fh, with_av, fw, fh, frows, 0, 0)
+                            (orb_out / "start-user-tile.png").write_bytes(encode_rgba_png(fw, fh, final_tile))
+                            extracted_ui_bitmaps += 1
+                    break
+
+        # Extract authentic Windows 7 Ultimate Desktop Wallpaper (img0.jpg) & Logon Background (imageres.dll IMAGE #5036)
+        wp_out = out_dir / "wallpapers"
+        desk_cands: list[Path] = []
+        if source_dir:
+            desk_cands.extend([
+                source_dir / "Windows" / "Web" / "Wallpaper" / "Windows" / "img0.jpg",
+                source_dir / "Web" / "Wallpaper" / "Windows" / "img0.jpg",
+            ])
+        for wp_src in desk_cands:
+            if wp_src.is_file():
+                if convert_jpeg_bytes_to_png(wp_src.read_bytes(), wp_out / "aero7-desktop.png"):
+                    extracted_wallpapers += 1
+                break
+
+        im_reader = get_reader("imageres.dll")
+        if im_reader and source_dir is not None:
+            for logon_id in (5036, 5034, 5035, 5031):
+                jpg_blob = im_reader.extract_named_resource("IMAGE", logon_id)
+                if jpg_blob and jpg_blob[:3] == b"\xff\xd8\xff":
+                    if convert_jpeg_bytes_to_png(jpg_blob, wp_out / "aero7-logon.png"):
+                        extracted_wallpapers += 1
+                    break
+
+        # Copy native Windows 7 Segoe UI font family when available in --source
+        if source_dir:
+            fonts_src = source_dir / "Windows" / "Fonts"
+            if fonts_src.is_dir():
+                fonts_out = out_dir / "fonts"
+                fonts_out.mkdir(parents=True, exist_ok=True)
+                for fpath in sorted(fonts_src.glob("*.ttf")):
+                    shutil.copy2(fpath, fonts_out / fpath.name)
+                    extracted_fonts += 1
 
     # Convert Windows System Cursor Scheme (.cur & animated .ani) -> Multi-size Linux XCursor
     converted_cursors = 0
@@ -1578,7 +1710,9 @@ def convert_windows_assets(
                     if found_file:
                         break
             if not found_file:
-                missing.append(f"cursor/{xname} (no source cursor found)")
+                # pin & person cursors were introduced in Windows 10 and do not exist on Windows 7
+                if xname not in ("pin", "person"):
+                    missing.append(f"cursor/{xname} (no source cursor found)")
                 continue
 
             # Archive original Windows .cur / .ani file locally (gitignored)
@@ -1638,6 +1772,8 @@ def convert_windows_assets(
         "extracted_icons": extracted_icons,
         "written_icon_files": written_files,
         "extracted_ui_bitmaps": extracted_ui_bitmaps,
+        "extracted_wallpapers": extracted_wallpapers,
+        "extracted_fonts": extracted_fonts,
         "converted_cursors": converted_cursors,
         "written_cursor_files": written_cursor_files,
         "cursor_scheme": resolved_scheme_name,
@@ -1681,7 +1817,11 @@ def main() -> None:
     if inc_icons:
         print(f"[WinConverter] Extracted {res['extracted_icons']} icon groups ({res['written_icon_files']} multi-size PNGs).")
     if inc_ui:
-        print(f"[WinConverter] Extracted {res['extracted_ui_bitmaps']} ExplorerFrame navigation UI bitmap(s) -> {args.out / 'ui' / 'nav-bar'}.")
+        print(f"[WinConverter] Extracted {res['extracted_ui_bitmaps']} Win7 UI/tray/orb/avatar bitmap(s) -> {args.out}.")
+        if res.get("extracted_wallpapers"):
+            print(f"[WinConverter] Extracted {res['extracted_wallpapers']} Win7 desktop/logon wallpaper(s) -> {args.out / 'wallpapers'}.")
+        if res.get("extracted_fonts"):
+            print(f"[WinConverter] Copied {res['extracted_fonts']} Win7 Segoe UI font(s) -> {args.out / 'fonts'}.")
     if inc_cursors:
         print(
             f"[WinConverter] Converted scheme '{res['cursor_scheme']}': "

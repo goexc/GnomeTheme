@@ -1387,6 +1387,16 @@ Type=Scalable
     for fn, content in make_symbolic_caption_svgs().items():
         (actions_sym / fn).write_text(content, encoding="utf-8")
 
+    # Procedural SVG fallbacks for dedicated Aero7 app icons (auto-cleared when native BYOA PNG overrides exist)
+    for app_stem, fallback_src in (
+        ("aero7-photoviewer", mimes_dir / "image-x-generic.svg"),
+        ("aero7-gadgets", apps_dir / "preferences-desktop-wallpaper.svg"),
+        ("system-run", apps_dir / "utilities-terminal.svg"),
+    ):
+        dst_svg = apps_dir / f"{app_stem}.svg"
+        if not dst_svg.exists() and fallback_src.exists():
+            dst_svg.write_text(fallback_src.read_text(encoding="utf-8"), encoding="utf-8")
+
     cat_dirs = {
         "places": places_dir,
         "devices": devices_dir,
