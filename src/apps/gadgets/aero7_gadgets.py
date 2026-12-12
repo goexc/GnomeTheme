@@ -2,12 +2,12 @@
 """
 Aero7 Desktop Gadgets Suite (org.aero7.Gadgets)
 1:1 Native GTK 4.16 + PyGObject + Cairo Windows 7 Ultimate Desktop Gadgets Gallery,
-Showcase Strip, and 4 Floating Cairo Glass Gadgets for AlmaLinux 10.
+Showcase Strip, and 5 Floating Cairo Glass Gadgets for AlmaLinux 10.
 
 CLI Modes:
   aero7-gadgets                           Open Windows 7 Desktop Gadgets Gallery
   aero7-gadgets --gallery                 Open Windows 7 Desktop Gadgets Gallery
-  aero7-gadgets --gadget=clock|cpumeter|calendar|notes|all
+  aero7-gadgets --gadget=clock|cpumeter|calendar|notes|slideshow|all
                                           Launch one, comma-separated, or all floating gadgets
   aero7-gadgets --showcase                Open vertical frameless glass Showcase Strip
   aero7-gadgets --restore                 Restore active gadgets from ~/.config/aero7-gadgets.json
@@ -39,94 +39,38 @@ from common.aero7_window import (  # noqa: E402
     load_aero7_gsettings,
     make_color_icon,
 )
-from gadget_widgets import (  # noqa: E402
+from gadgets_core import (  # noqa: E402
+    AUTOSTART_DESKTOP_PATH,
     CLOCK_FACE_COUNT,
     CPU_STYLE_COUNT,
+    GADGET_ALIASES,
+    GADGET_ORDER,
+    GadgetsConfig,
+    is_autostart_enabled,
+    normalize_slideshow_interval,
+    set_autostart_enabled,
+)
+from gadget_widgets import (  # noqa: E402
     FLOAT_TITLE_TAG,
     GADGET_STRINGS,
-    GADGETS_CONFIG_PATH,
     GADGETS_CSS_PATH,
     CalendarGadget,
     ClockGadget,
     CpuMeterGadget,
     FloatingGadgetWindow,
     GadgetHoverContainer,
+    SlideShowGadget,
     StickyNoteGadget,
     StickyNotesStore,
     draw_calendar_compact,
     draw_clock_artwork,
     draw_cpumeter_artwork,
+    draw_slideshow_preview_artwork,
     draw_sticky_preview_artwork,
     get_metrics_reader,
-    load_json_safe,
-    save_json_atomic,
 )
 
 APP_ID = "org.aero7.Gadgets"
-GADGET_ORDER = ["clock", "cpumeter", "calendar", "notes"]
-
-GADGET_ALIASES = {
-    "clock": "clock",
-    "time": "clock",
-    "cpu": "cpumeter",
-    "cpumeter": "cpumeter",
-    "meter": "cpumeter",
-    "calendar": "calendar",
-    "cal": "calendar",
-    "notes": "notes",
-    "note": "notes",
-    "sticky": "notes",
-    "stickynote": "notes",
-    "stickynotes": "notes",
-}
-
-
-# ---------------------------------------------------------------------------
-# Persistent Configuration (~/.config/aero7-gadgets.json)
-# ---------------------------------------------------------------------------
-
-
-class GadgetsConfig:
-    def __init__(self, path: Path = GADGETS_CONFIG_PATH) -> None:
-        self.path = path
-        self.active_gadgets: list[str] = []
-        self.clock_face: int = 0
-        self.cpu_style: int = 0
-        self.calendar_expanded: bool = False
-        self.load()
-
-    def load(self) -> None:
-        raw = load_json_safe(self.path, {})
-        if not isinstance(raw, dict):
-            return
-        act = raw.get("active_gadgets")
-        if isinstance(act, list):
-            clean: list[str] = []
-            for item in act:
-                k = GADGET_ALIASES.get(str(item).lower())
-                if k and k not in clean:
-                    clean.append(k)
-            self.active_gadgets = clean
-        try:
-            self.clock_face = int(raw.get("clock_face", 0)) % CLOCK_FACE_COUNT
-        except Exception:
-            self.clock_face = 0
-        try:
-            self.cpu_style = int(raw.get("cpu_style", 0)) % CPU_STYLE_COUNT
-        except Exception:
-            self.cpu_style = 0
-        self.calendar_expanded = bool(raw.get("calendar_expanded", False))
-
-    def save(self) -> None:
-        save_json_atomic(
-            self.path,
-            {
-                "active_gadgets": list(self.active_gadgets),
-                "clock_face": self.clock_face,
-                "cpu_style": self.cpu_style,
-                "calendar_expanded": self.calendar_expanded,
-            },
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +80,7 @@ class GadgetsConfig:
 
 class ShowcaseStripWindow(Gtk.ApplicationWindow):
     """
-    Single vertical frameless translucent glass column holding all 4 gadgets
+    Single vertical frameless translucent glass column holding all 5 gadgets
     stacked neatly together — ideal for Wayland sidebar docking & visual showcase.
     """
 
@@ -184,7 +128,7 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         self.clock_gadget = ClockGadget(
             self.i18n,
             face_index=app.config.clock_face,
-            size=144,
+            size=138,
             on_face_changed=app.on_clock_face_changed,
             on_open_gallery=app.open_gallery,
             on_close=self.close,
@@ -204,8 +148,8 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         self.cpu_gadget = CpuMeterGadget(
             self.i18n,
             style_index=app.config.cpu_style,
-            width=156,
-            height=128,
+            width=150,
+            height=124,
             on_style_changed=app.on_cpu_style_changed,
             on_open_gallery=app.open_gallery,
             on_close=self.close,
@@ -225,7 +169,7 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         self.cal_gadget = CalendarGadget(
             self.i18n,
             expanded=False,
-            compact_size=(144, 148),
+            compact_size=(138, 142),
             expanded_size=(204, 168),
             on_expanded_changed=app.on_calendar_expanded_changed,
             on_open_gallery=app.open_gallery,
@@ -242,7 +186,30 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         self.cal_host.set_halign(Gtk.Align.CENTER)
         self.column.append(self.cal_host)
 
-        # 4. Sticky Note Gadget (linked live to ~/.config/aero7-sticky-notes.json)
+        # 4. Slide Show Gadget (proportional scale of 176x146 Win7 glass photo frame)
+        self.slideshow_gadget = SlideShowGadget(
+            self.i18n,
+            folder=app.config.slideshow_folder,
+            interval=app.config.slideshow_interval,
+            shuffle=app.config.slideshow_shuffle,
+            width=160,
+            height=133,
+            on_settings_changed=app.on_slideshow_settings_changed,
+            on_open_gallery=app.open_gallery,
+            on_close=self.close,
+        )
+        self.slideshow_host = GadgetHoverContainer(
+            self.slideshow_gadget,
+            self.i18n,
+            gadget_kind="slideshow",
+            wrap_window_handle=True,
+            show_close=False,
+            on_cycle_style=self.slideshow_gadget.open_options_dialog,
+        )
+        self.slideshow_host.set_halign(Gtk.Align.CENTER)
+        self.column.append(self.slideshow_host)
+
+        # 5. Sticky Note Gadget (linked live to ~/.config/aero7-sticky-notes.json)
         notes = app.notes_store.load(default_text=self.i18n.t("note.welcome"))
         first_note = notes[0]
         self.note_gadget = StickyNoteGadget(
@@ -251,8 +218,8 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
             note_id=first_note["id"],
             color=first_note["color"],
             initial_text=first_note["text"],
-            width=184,
-            height=154,
+            width=178,
+            height=142,
             draggable_header=True,
             show_close_in_header=False,
             on_new_note=app.spawn_new_sticky_note,
@@ -275,6 +242,9 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         self.refresh_i18n()
         self.connect("close-request", self._on_close_request)
 
+    def sync_slideshow_settings(self, folder: str, interval: int, shuffle: bool) -> None:
+        self.slideshow_gadget.apply_settings(folder, interval, shuffle, notify=False)
+
     def _on_close_request(self, *_args) -> bool:
         self.note_gadget.flush_save()
         self.app_ref.on_showcase_closed()
@@ -286,9 +256,9 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         self.grip_label.set_text(title)
         self.btn_gallery.set_tooltip_text(self.i18n.t("tip.open_gallery"))
         self.btn_close.set_tooltip_text(self.i18n.t("tip.close_strip"))
-        for host in (self.clock_host, self.cpu_host, self.cal_host, self.note_host):
+        for host in (self.clock_host, self.cpu_host, self.cal_host, self.slideshow_host, self.note_host):
             host.refresh_i18n()
-        for g in (self.clock_gadget, self.cpu_gadget, self.cal_gadget, self.note_gadget):
+        for g in (self.clock_gadget, self.cpu_gadget, self.cal_gadget, self.slideshow_gadget, self.note_gadget):
             g.refresh_i18n()
 
 
@@ -307,16 +277,17 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             app=app,
             title=self.i18n.t("gallery.title"),
             icon_name="aero7-gadgets",
-            width=580,
-            height=420,
+            width=640,
+            height=460,
             show_min=True,
             show_max=True,
             white_client=True,
             extra_css=GADGETS_CSS_PATH,
         )
-        self.set_size_request(500, 360)
+        self.set_size_request(520, 380)
 
         self._selected_id: str = "clock"
+        self._syncing_autostart: bool = False
         self._tiles: dict[str, Gtk.FlowBoxChild] = {}
         self._tile_labels: dict[str, Gtk.Label] = {}
         self._tile_badges: dict[str, Gtk.Label] = {}
@@ -325,6 +296,7 @@ class GadgetsGalleryWindow(Aero7AppWindow):
 
         self._build_ui()
         self._apply_i18n()
+        self.sync_autostart_state()
         self.sync_active_badges()
         self._select_gadget("clock")
         self.connect("close-request", self._on_close_request)
@@ -383,7 +355,7 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         self.flow.set_valign(Gtk.Align.START)
         self.flow.set_homogeneous(True)
         self.flow.set_min_children_per_line(2)
-        self.flow.set_max_children_per_line(4)
+        self.flow.set_max_children_per_line(5)
         self.flow.set_column_spacing(10)
         self.flow.set_row_spacing(12)
         self.flow.set_selection_mode(Gtk.SelectionMode.SINGLE)
@@ -453,6 +425,19 @@ class GadgetsGalleryWindow(Aero7AppWindow):
 
         self.client_box.append(footer)
 
+        # 4. Bottom Login Autostart Restoration Strip (~/.config/autostart/aero7-gadgets-restore.desktop)
+        autostart_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        autostart_bar.add_css_class("gadgets-autostart-bar")
+
+        self.chk_autostart = Gtk.CheckButton()
+        self.chk_autostart.add_css_class("gadgets-autostart-check")
+        self.chk_autostart.set_halign(Gtk.Align.START)
+        self.chk_autostart.set_valign(Gtk.Align.CENTER)
+        self.chk_autostart.connect("toggled", self._on_autostart_toggled)
+        autostart_bar.append(self.chk_autostart)
+
+        self.client_box.append(autostart_bar)
+
     def _create_gadget_tile(self, gid: str) -> Gtk.FlowBoxChild:
         child = Gtk.FlowBoxChild()
         child.add_css_class("gadgets-tile")
@@ -491,6 +476,12 @@ class GadgetsGalleryWindow(Aero7AppWindow):
                 compact_size=(80, 82),
                 interactive=False,
             )
+        elif gid == "slideshow":
+            area = Gtk.DrawingArea()
+            area.set_content_width(92)
+            area.set_content_height(78)
+            area.set_draw_func(self._draw_slideshow_tile)
+            preview = area
         else:
             area = Gtk.DrawingArea()
             area.set_content_width(82)
@@ -528,6 +519,9 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         color = notes[0]["color"] if notes else "yellow"
         draw_sticky_preview_artwork(cr, float(w), float(h), color)
 
+    def _draw_slideshow_tile(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        draw_slideshow_preview_artwork(cr, float(w), float(h))
+
     def _make_static_thumb(self, gid: str, size: int) -> Gtk.DrawingArea:
         area = Gtk.DrawingArea()
         area.set_content_width(size)
@@ -548,6 +542,8 @@ class GadgetsGalleryWindow(Aero7AppWindow):
                 )
             elif gid == "calendar":
                 draw_calendar_compact(cr, float(w), float(h), self.i18n, datetime.date.today())
+            elif gid == "slideshow":
+                draw_slideshow_preview_artwork(cr, float(w), float(h))
             else:
                 notes = self.app_ref.notes_store.load(default_text=self.i18n.t("note.welcome"))
                 color = notes[0]["color"] if notes else "yellow"
@@ -648,6 +644,22 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         for thumb in self._footer_thumbs.values():
             thumb.queue_draw()
 
+    def sync_autostart_state(self) -> None:
+        enabled = is_autostart_enabled(AUTOSTART_DESKTOP_PATH)
+        self._syncing_autostart = True
+        try:
+            self.chk_autostart.set_active(enabled)
+        finally:
+            self._syncing_autostart = False
+
+    def _on_autostart_toggled(self, btn: Gtk.CheckButton) -> None:
+        if self._syncing_autostart:
+            return
+        desired = bool(btn.get_active())
+        ok = set_autostart_enabled(desired, AUTOSTART_DESKTOP_PATH)
+        if not ok:
+            self.sync_autostart_state()
+
     def _apply_i18n(self) -> None:
         self.set_aero_title(self.i18n.t("gallery.title"))
         self.btn_launch_all.set_label(self.i18n.t("gallery.launch_all"))
@@ -655,6 +667,8 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         self.btn_close_all.set_label(self.i18n.t("gallery.close_all"))
         self.search_entry.set_placeholder_text(self.i18n.t("gallery.search_placeholder"))
         self.empty_label.set_text(self.i18n.t("gallery.empty_search"))
+        self.chk_autostart.set_label(self.i18n.t("gallery.autostart"))
+        self.chk_autostart.set_tooltip_text(self.i18n.t("gallery.autostart_tip"))
         for gid, lbl in self._tile_labels.items():
             lbl.set_text(self.i18n.t(f"gadget.{gid}.name"))
         for prev in self._tile_previews.values():
@@ -726,6 +740,27 @@ class Aero7GadgetsApp(Gtk.Application):
         self.config.calendar_expanded = expanded
         self.config.save()
 
+    def on_slideshow_settings_changed(self, folder: str, interval: int, shuffle: bool) -> None:
+        self.config.slideshow_folder = folder
+        self.config.slideshow_interval = normalize_slideshow_interval(interval)
+        self.config.slideshow_shuffle = bool(shuffle)
+        self.config.ensure_position("slideshow")
+        self.config.save()
+        win = self._floating.get("slideshow")
+        if win is not None and isinstance(win.gadget, SlideShowGadget):
+            win.gadget.apply_settings(
+                self.config.slideshow_folder,
+                self.config.slideshow_interval,
+                self.config.slideshow_shuffle,
+                notify=False,
+            )
+        if self._showcase is not None:
+            self._showcase.sync_slideshow_settings(
+                self.config.slideshow_folder,
+                self.config.slideshow_interval,
+                self.config.slideshow_shuffle,
+            )
+
     # --- Window / Gadget Lifecycle Management ---
 
     def is_gadget_running(self, kind: str) -> bool:
@@ -750,6 +785,8 @@ class Aero7GadgetsApp(Gtk.Application):
         ensure_aero7_css(GADGETS_CSS_PATH)
         if self._gallery is None:
             self._gallery = GadgetsGalleryWindow(self)
+        else:
+            self._gallery.sync_autostart_state()
         self._gallery.present()
 
     def on_gallery_closed(self) -> None:
@@ -811,7 +848,7 @@ class Aero7GadgetsApp(Gtk.Application):
                 on_close=lambda: self._close_instance("cpumeter"),
             )
             cycle_cb = widget.cycle_style
-        else:  # calendar
+        elif norm == "calendar":
             widget = CalendarGadget(
                 self.i18n,
                 expanded=self.config.calendar_expanded,
@@ -822,13 +859,28 @@ class Aero7GadgetsApp(Gtk.Application):
                 on_close=lambda: self._close_instance("calendar"),
             )
             cycle_cb = widget.cycle_style
+        else:  # slideshow
+            widget = SlideShowGadget(
+                self.i18n,
+                folder=self.config.slideshow_folder,
+                interval=self.config.slideshow_interval,
+                shuffle=self.config.slideshow_shuffle,
+                width=176,
+                height=146,
+                on_settings_changed=self.on_slideshow_settings_changed,
+                on_open_gallery=self.open_gallery,
+                on_close=lambda: self._close_instance("slideshow"),
+            )
+            cycle_cb = widget.open_options_dialog
 
+        saved_pos = self.config.ensure_position(norm)
         win = FloatingGadgetWindow(
             self,
             self.i18n,
             norm,
             widget,
             instance_key=norm,
+            saved_position=saved_pos,
             on_cycle_style=cycle_cb,
             on_closed=self._on_floating_closed,
         )
@@ -857,12 +909,14 @@ class Aero7GadgetsApp(Gtk.Application):
             on_open_gallery=self.open_gallery,
             on_close=lambda k=key: self._close_instance(k),
         )
+        saved_pos = self.config.ensure_position(key)
         win = FloatingGadgetWindow(
             self,
             self.i18n,
             "notes",
             note_widget,
             instance_key=key,
+            saved_position=saved_pos,
             on_cycle_style=note_widget.cycle_style,
             on_new_note=self.spawn_new_sticky_note,
             on_closed=self._on_floating_closed,
@@ -956,12 +1010,11 @@ class Aero7GadgetsApp(Gtk.Application):
         did_action = False
 
         if restore:
+            self.config.load()
             if self.config.active_gadgets:
                 for gid in list(self.config.active_gadgets):
                     self.launch_gadget(gid)
-                did_action = True
-            else:
-                open_gallery = True
+            did_action = True
 
         for tok in requested_gadgets:
             if tok == "all":

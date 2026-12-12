@@ -10,6 +10,7 @@ Provides:
   - CpuMeterGadget: 166x138 iconic Win7 dual-dial speedometer with 3 housing styles
   - CalendarGadget: 156x160 compact crimson tear-off / 226x184 full monthly grid
   - StickyNoteGadget: 204x204 translucent 6-color pastel sticky note with auto-save
+  - SlideShowGadget: 176x146 Win7 frosted glass photo frame with smooth fade & options
   - FloatingGadgetWindow: frameless transparent Wayland-draggable gadget host
     with iconic Win7 hover side mini-toolbar pill and [aero7-gadget-float] title tag
 """
@@ -18,10 +19,13 @@ from __future__ import annotations
 
 import calendar
 import datetime
-import json
+import io
 import math
 import os
+import shutil
+import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -31,24 +35,38 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gio", "2.0")
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from common.aero7_window import BaseI18n, ensure_aero7_css  # noqa: E402
+_GADGETS_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_GADGETS_HERE.parent))
+sys.path.insert(0, str(_GADGETS_HERE))
+from common.aero7_window import Aero7DialogWindow, BaseI18n, ensure_aero7_css  # noqa: E402
+from gadgets_core import (  # noqa: E402
+    CLOCK_FACE_COUNT,
+    CPU_STYLE_COUNT,
+    DEFAULT_SLIDESHOW_INTERVAL,
+    GADGETS_CONFIG_PATH,
+    SLIDESHOW_INTERVALS,
+    STICKY_NOTES_PATH,
+    SlideShowDeck,
+    default_pictures_dir,
+    load_json_safe,
+    normalize_slideshow_interval,
+    resolve_slideshow_dir,
+    save_json_atomic,
+    scan_image_folder,
+)
 
-GADGETS_DIR = Path(__file__).resolve().parent
+GADGETS_DIR = _GADGETS_HERE
 GADGETS_CSS_PATH = GADGETS_DIR / "gadgets.css"
-GADGETS_CONFIG_PATH = Path.home() / ".config" / "aero7-gadgets.json"
-STICKY_NOTES_PATH = Path.home() / ".config" / "aero7-sticky-notes.json"
 
 FLOAT_TITLE_TAG = "[aero7-gadget-float]"
 
-CLOCK_FACE_COUNT = 4
-CPU_STYLE_COUNT = 3
 STICKY_COLOR_ORDER = ["yellow", "blue", "green", "pink", "purple", "white"]
 
 STICKY_PALETTES: dict[str, dict[str, str]] = {
@@ -126,6 +144,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.vendor": "Aero7 Ultimate · Native Cairo Glass",
         "gallery.hint": "Double-click a gadget or click Add to place it on your desktop.",
         "gallery.showcase_title": "Aero7 Gadget Strip",
+        "gallery.autostart": "Restore desktop gadgets automatically at login",
+        "gallery.autostart_tip": "Automatically restore active floating gadgets when you sign in to GNOME",
         "gadget.clock.name": "Clock",
         "gadget.clock.desc": "Classic Windows 7 analog timepiece with 4 switchable crystal faces and live sweep seconds.",
         "gadget.clock.kw": "clock time watch analog seconds face",
@@ -138,6 +158,9 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.notes.name": "Sticky Notes",
         "gadget.notes.desc": "Translucent pastel desktop notes in 6 classic Windows 7 colors with automatic saving.",
         "gadget.notes.kw": "sticky notes memo reminder pad text",
+        "gadget.slideshow.name": "Slide Show",
+        "gadget.slideshow.desc": "Classic Windows 7 Aero Glass photo frame displaying a smooth fading slide show of your pictures.",
+        "gadget.slideshow.kw": "slide show slideshow photo picture frame album gallery",
         "clock.face.0": "Modern Silver",
         "clock.face.1": "Classic Roman",
         "clock.face.2": "Aero Blue Glass",
@@ -165,12 +188,37 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.new_note": "New sticky note",
         "tip.open_gallery": "Open Gadgets Gallery",
         "tip.close_strip": "Close Showcase Strip",
+        "tip.slideshow_options": "Slide Show options",
+        "tip.slide_prev": "Previous picture",
+        "tip.slide_next": "Next picture",
+        "tip.slide_pause": "Pause slide show",
+        "tip.slide_play": "Resume slide show",
+        "tip.slide_open": "Open current picture",
         "menu.gallery": "Open Gadgets Gallery...",
         "menu.close": "Close Gadget",
         "menu.new_note": "New Sticky Note",
         "menu.cal_expand": "Monthly Calendar View",
         "menu.cal_compact": "Compact Tear-Off View",
         "menu.cal_today": "Jump to Today",
+        "menu.slide_prev": "Previous Picture",
+        "menu.slide_next": "Next Picture",
+        "menu.slide_pause": "Pause",
+        "menu.slide_resume": "Resume",
+        "menu.slide_open": "Open Current Picture",
+        "menu.slide_options": "Options...",
+        "menu.slide_reload": "Refresh Folder",
+        "slideshow.opt_title": "Slide Show Options",
+        "slideshow.opt_folder": "Folder:",
+        "slideshow.opt_browse": "Browse...",
+        "slideshow.opt_browse_title": "Select Pictures Folder",
+        "slideshow.opt_interval": "Show each picture:",
+        "slideshow.interval_sec": "{sec} seconds",
+        "slideshow.opt_shuffle": "Shuffle pictures",
+        "slideshow.opt_found": "{count} picture(s) found",
+        "slideshow.opt_empty": "No pictures found — showing Aero Aurora placeholder",
+        "slideshow.empty_tip": "Slide Show — No pictures in {folder}",
+        "btn.ok": "OK",
+        "btn.cancel": "Cancel",
         "cal.month_year": "{month} {year}",
         "month.1": "January",
         "month.2": "February",
@@ -212,6 +260,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.vendor": "Aero7 旗舰版 · 原生 Cairo 琉璃绘制",
         "gallery.hint": "双击小工具或点击“添加”，即可将其放置在桌面上。",
         "gallery.showcase_title": "Aero7 小工具展示栏",
+        "gallery.autostart": "登录时自动恢复桌面小工具",
+        "gallery.autostart_tip": "在登录 GNOME 桌面时自动恢复上次保持开启的桌面小工具",
         "gadget.clock.name": "时钟",
         "gadget.clock.desc": "经典 Windows 7 模拟表盘时钟，支持 4 款精致表盘实时切换与秒针走时。",
         "gadget.clock.kw": "时钟 时间 表盘 模拟 clock time",
@@ -224,6 +274,9 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.notes.name": "便笺",
         "gadget.notes.desc": "经典 Windows 7 半透明马卡龙色桌面便笺，支持 6 种配色与自动保存。",
         "gadget.notes.kw": "便笺 备忘录 记事 贴纸 sticky notes",
+        "gadget.slideshow.name": "图片幻灯片",
+        "gadget.slideshow.desc": "经典 Windows 7 立体毛玻璃相框，自动轮播图片文件夹并支持平滑淡入淡出与悬停控制。",
+        "gadget.slideshow.kw": "图片 幻灯片 相框 照片 轮播 slideshow photo picture",
         "clock.face.0": "现代银辉",
         "clock.face.1": "经典罗马",
         "clock.face.2": "Aero 琉璃蓝",
@@ -251,12 +304,37 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.new_note": "新建便笺",
         "tip.open_gallery": "打开桌面小工具库",
         "tip.close_strip": "关闭小工具展示栏",
+        "tip.slideshow_options": "幻灯片选项",
+        "tip.slide_prev": "上一张图片",
+        "tip.slide_next": "下一张图片",
+        "tip.slide_pause": "暂停播放",
+        "tip.slide_play": "继续播放",
+        "tip.slide_open": "打开当前图片",
         "menu.gallery": "打开桌面小工具库...",
         "menu.close": "关闭小工具",
         "menu.new_note": "新建便笺",
         "menu.cal_expand": "展开月历视图",
         "menu.cal_compact": "紧凑日撕视图",
         "menu.cal_today": "回到今天",
+        "menu.slide_prev": "上一张图片",
+        "menu.slide_next": "下一张图片",
+        "menu.slide_pause": "暂停",
+        "menu.slide_resume": "继续",
+        "menu.slide_open": "打开当前图片",
+        "menu.slide_options": "选项...",
+        "menu.slide_reload": "重新扫描文件夹",
+        "slideshow.opt_title": "图片幻灯片选项",
+        "slideshow.opt_folder": "图片文件夹:",
+        "slideshow.opt_browse": "浏览...",
+        "slideshow.opt_browse_title": "选择图片文件夹",
+        "slideshow.opt_interval": "每张图片轮换间隔:",
+        "slideshow.interval_sec": "{sec} 秒",
+        "slideshow.opt_shuffle": "随机顺序播放图片",
+        "slideshow.opt_found": "已找到 {count} 张图片",
+        "slideshow.opt_empty": "未找到图片 — 将显示内置极光玻璃占位画",
+        "slideshow.empty_tip": "图片幻灯片 — {folder} 中暂无图片",
+        "btn.ok": "确定",
+        "btn.cancel": "取消",
         "cal.month_year": "{year}年 {month}",
         "month.1": "1月",
         "month.2": "2月",
@@ -298,6 +376,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.vendor": "Aero7 旗艦版 · 原生 Cairo 琉璃繪製",
         "gallery.hint": "連按兩下小工具或按一下「新增」，即可將其放置於桌面上。",
         "gallery.showcase_title": "Aero7 小工具展示欄",
+        "gallery.autostart": "登入時自動還原桌面小工具",
+        "gallery.autostart_tip": "在登入 GNOME 桌面時自動還原上次保持開啟的桌面小工具",
         "gadget.clock.name": "時鐘",
         "gadget.clock.desc": "經典 Windows 7 類比錶盤時鐘，支援 4 款精緻錶面即時切換與秒針走時。",
         "gadget.clock.kw": "時鐘 時間 錶盤 類比 clock time",
@@ -310,6 +390,9 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.notes.name": "自黏便箋",
         "gadget.notes.desc": "經典 Windows 7 半透明粉彩桌面便箋，支援 6 種配色與自動儲存。",
         "gadget.notes.kw": "便箋 便利貼 備忘錄 記事 sticky notes",
+        "gadget.slideshow.name": "圖片投影片放映",
+        "gadget.slideshow.desc": "經典 Windows 7 立體毛玻璃相框，自動輪播圖片資料夾並支援平滑淡入淡出與懸停控制。",
+        "gadget.slideshow.kw": "圖片 投影片 相框 照片 輪播 slideshow photo picture",
         "clock.face.0": "現代銀輝",
         "clock.face.1": "經典羅馬",
         "clock.face.2": "Aero 琉璃藍",
@@ -337,12 +420,37 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.new_note": "新增便箋",
         "tip.open_gallery": "開啟桌面小工具庫",
         "tip.close_strip": "關閉小工具展示欄",
+        "tip.slideshow_options": "投影片放映選項",
+        "tip.slide_prev": "上一張圖片",
+        "tip.slide_next": "下一張圖片",
+        "tip.slide_pause": "暫停播放",
+        "tip.slide_play": "繼續播放",
+        "tip.slide_open": "開啟目前圖片",
         "menu.gallery": "開啟桌面小工具庫...",
         "menu.close": "關閉小工具",
         "menu.new_note": "新增便箋",
         "menu.cal_expand": "展開月曆檢視",
         "menu.cal_compact": "精簡撕頁檢視",
         "menu.cal_today": "跳至今天",
+        "menu.slide_prev": "上一張圖片",
+        "menu.slide_next": "下一張圖片",
+        "menu.slide_pause": "暫停",
+        "menu.slide_resume": "繼續",
+        "menu.slide_open": "開啟目前圖片",
+        "menu.slide_options": "選項...",
+        "menu.slide_reload": "重新掃描資料夾",
+        "slideshow.opt_title": "圖片投影片選項",
+        "slideshow.opt_folder": "圖片資料夾:",
+        "slideshow.opt_browse": "瀏覽...",
+        "slideshow.opt_browse_title": "選擇圖片資料夾",
+        "slideshow.opt_interval": "每張圖片輪播間隔:",
+        "slideshow.interval_sec": "{sec} 秒",
+        "slideshow.opt_shuffle": "隨機順序播放圖片",
+        "slideshow.opt_found": "已找到 {count} 張圖片",
+        "slideshow.opt_empty": "找不到圖片 — 將顯示內建極光玻璃預留畫面",
+        "slideshow.empty_tip": "圖片投影片 — {folder} 中尚無圖片",
+        "btn.ok": "確定",
+        "btn.cancel": "取消",
         "cal.month_year": "{year}年 {month}",
         "month.1": "1月",
         "month.2": "2月",
@@ -384,6 +492,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.vendor": "Aero7 Ultimate · ネイティブ Cairo ガラス",
         "gallery.hint": "ガジェットをダブルクリックするか「追加」をクリックしてデスクトップに配置します。",
         "gallery.showcase_title": "Aero7 ガジェット バー",
+        "gallery.autostart": "ログイン時にデスクトップ ガジェットを自動復元する",
+        "gallery.autostart_tip": "GNOME サインイン時に前回開いていたデスクトップ ガジェットを自動的に復元します",
         "gadget.clock.name": "時計",
         "gadget.clock.desc": "4種類のクラシック文字盤を切り替えられる Windows 7 アナログ時計です。",
         "gadget.clock.kw": "時計 時間 アナログ clock time",
@@ -396,6 +506,9 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.notes.name": "付箋",
         "gadget.notes.desc": "6色のパステルカラーと自動保存に対応した半透明デスクトップ付箋です。",
         "gadget.notes.kw": "付箋 メモ ノート sticky notes",
+        "gadget.slideshow.name": "スライド ショー",
+        "gadget.slideshow.desc": "写真を滑らかなフェード効果で表示するクラシックな Windows 7 Aero ガラス フォト フレームです。",
+        "gadget.slideshow.kw": "スライド ショー 写真 フォト フレーム 画像 slideshow photo picture",
         "clock.face.0": "モダン シルバー",
         "clock.face.1": "クラシック ローマ",
         "clock.face.2": "Aero ブルー ガラス",
@@ -423,12 +536,37 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.new_note": "新しい付箋",
         "tip.open_gallery": "ガジェット ギャラリーを開く",
         "tip.close_strip": "ガジェット バーを閉じる",
+        "tip.slideshow_options": "スライド ショーのオプション",
+        "tip.slide_prev": "前の画像",
+        "tip.slide_next": "次の画像",
+        "tip.slide_pause": "スライド ショーを一時停止",
+        "tip.slide_play": "スライド ショーを再開",
+        "tip.slide_open": "現在の画像を開く",
         "menu.gallery": "ガジェット ギャラリーを開く...",
         "menu.close": "ガジェットを閉じる",
         "menu.new_note": "新しい付箋",
         "menu.cal_expand": "月間カレンダー表示",
         "menu.cal_compact": "コンパクト日めくり表示",
         "menu.cal_today": "今日に戻る",
+        "menu.slide_prev": "前の画像",
+        "menu.slide_next": "次の画像",
+        "menu.slide_pause": "一時停止",
+        "menu.slide_resume": "再開",
+        "menu.slide_open": "現在の画像を開く",
+        "menu.slide_options": "オプション...",
+        "menu.slide_reload": "フォルダーを再読み込み",
+        "slideshow.opt_title": "スライド ショーのオプション",
+        "slideshow.opt_folder": "フォルダー:",
+        "slideshow.opt_browse": "参照...",
+        "slideshow.opt_browse_title": "画像フォルダーの選択",
+        "slideshow.opt_interval": "切り替え間隔:",
+        "slideshow.interval_sec": "{sec} 秒",
+        "slideshow.opt_shuffle": "写真をシャッフル再生する",
+        "slideshow.opt_found": "{count} 枚の画像が見つかりました",
+        "slideshow.opt_empty": "画像が見つかりません — 組み込みのオーロラ ガラスを表示します",
+        "slideshow.empty_tip": "スライド ショー — {folder} に画像がありません",
+        "btn.ok": "OK",
+        "btn.cancel": "キャンセル",
         "cal.month_year": "{year}年 {month}",
         "month.1": "1月",
         "month.2": "2月",
@@ -470,6 +608,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.vendor": "Aero7 Ultimate · 네이티브 Cairo 글래스",
         "gallery.hint": "가젯을 두 번 클릭하거나 '추가'를 클릭하여 바탕 화면에 배치하세요.",
         "gallery.showcase_title": "Aero7 가젯 스트립",
+        "gallery.autostart": "로그인 시 바탕 화면 가젯 자동 복원",
+        "gallery.autostart_tip": "GNOME에 로그인할 때 마지막으로 열려 있던 바탕 화면 가젯을 자동으로 복원합니다",
         "gadget.clock.name": "시계",
         "gadget.clock.desc": "4가지 클래식 다이얼 스타일을 지원하는 Windows 7 아날로그 시계입니다.",
         "gadget.clock.kw": "시계 시간 아날로그 clock time",
@@ -482,6 +622,9 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gadget.notes.name": "스티커 메모",
         "gadget.notes.desc": "자동 저장과 6가지 파스텔 색상을 지원하는 반투명 Windows 7 메모장입니다.",
         "gadget.notes.kw": "스티커 메모 노트 sticky notes",
+        "gadget.slideshow.name": "슬라이드 쇼",
+        "gadget.slideshow.desc": "부드러운 페이드 전환과 호버 컨트롤을 지원하는 클래식 Windows 7 에어로 글래스 액자입니다.",
+        "gadget.slideshow.kw": "슬라이드 쇼 사진 액자 이미지 갤러리 slideshow photo picture",
         "clock.face.0": "모던 실버",
         "clock.face.1": "클래식 로마",
         "clock.face.2": "Aero 블루 글래스",
@@ -509,12 +652,37 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.new_note": "새 스티커 메모",
         "tip.open_gallery": "가젯 갤러리 열기",
         "tip.close_strip": "가젯 스트립 닫기",
+        "tip.slideshow_options": "슬라이드 쇼 옵션",
+        "tip.slide_prev": "이전 사진",
+        "tip.slide_next": "다음 사진",
+        "tip.slide_pause": "슬라이드 쇼 일시 중지",
+        "tip.slide_play": "슬라이드 쇼 계속",
+        "tip.slide_open": "현재 사진 열기",
         "menu.gallery": "가젯 갤러리 열기...",
         "menu.close": "가젯 닫기",
         "menu.new_note": "새 스티커 메모",
         "menu.cal_expand": "월간 달력 보기",
         "menu.cal_compact": "컴팩트 일력 보기",
         "menu.cal_today": "오늘로 이동",
+        "menu.slide_prev": "이전 사진",
+        "menu.slide_next": "다음 사진",
+        "menu.slide_pause": "일시 중지",
+        "menu.slide_resume": "계속",
+        "menu.slide_open": "현재 사진 열기",
+        "menu.slide_options": "옵션...",
+        "menu.slide_reload": "폴더 새로 고침",
+        "slideshow.opt_title": "슬라이드 쇼 옵션",
+        "slideshow.opt_folder": "폴더:",
+        "slideshow.opt_browse": "찾아보기...",
+        "slideshow.opt_browse_title": "사진 폴더 선택",
+        "slideshow.opt_interval": "사진 전환 간격:",
+        "slideshow.interval_sec": "{sec}초",
+        "slideshow.opt_shuffle": "사진 무작위 재생",
+        "slideshow.opt_found": "{count}개의 사진을 찾았습니다",
+        "slideshow.opt_empty": "사진이 없습니다 — 기본 오로라 글래스 이미지를 표시합니다",
+        "slideshow.empty_tip": "슬라이드 쇼 — {folder}에 사진이 없습니다",
+        "btn.ok": "확인",
+        "btn.cancel": "취소",
         "cal.month_year": "{year}년 {month}",
         "month.1": "1월",
         "month.2": "2월",
@@ -547,29 +715,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
 
 
 # ---------------------------------------------------------------------------
-# Atomic JSON Persistence Helpers & Sticky Notes Store
+# Sticky Notes Store (JSON helpers imported from gadgets_core)
 # ---------------------------------------------------------------------------
-
-
-def load_json_safe(path: Path, default: Any) -> Any:
-    try:
-        if path.is_file():
-            with path.open("r", encoding="utf-8") as fh:
-                return json.load(fh)
-    except Exception:
-        pass
-    return default
-
-
-def save_json_atomic(path: Path, data: Any) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        with tmp.open("w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
-    except Exception:
-        pass
 
 
 class StickyNotesStore:
@@ -2972,6 +3119,1028 @@ class StickyNoteGadget(Gtk.Box):
 
 
 # ---------------------------------------------------------------------------
+# Gadget 5: SlideShowGadget (176x146px Classic Win7 Frosted Glass Photo Frame)
+# ---------------------------------------------------------------------------
+
+
+def _pixbuf_to_cairo_surface(pixbuf: GdkPixbuf.Pixbuf) -> cairo.ImageSurface | None:
+    """Convert a GdkPixbuf.Pixbuf into a Cairo ImageSurface without GTK3 helpers."""
+    for keys, vals in ((["compression"], ["0"]), ([], [])):
+        try:
+            ok, data = pixbuf.save_to_bufferv("png", keys, vals)
+            if ok and data:
+                return cairo.ImageSurface.create_from_png(io.BytesIO(data))
+        except Exception:
+            continue
+    return None
+
+
+def _load_photo_surface(path: Path, max_edge: int = 384) -> cairo.ImageSurface | None:
+    """Decode an image file scaled for a 176x146 HiDPI gadget frame, honoring EXIF."""
+    try:
+        info = GdkPixbuf.Pixbuf.get_file_info(str(path))
+        orig_w = int(info[1]) if info and len(info) >= 3 else 0
+        orig_h = int(info[2]) if info and len(info) >= 3 else 0
+        if orig_w > 0 and orig_h > 0 and (orig_w > max_edge or orig_h > max_edge):
+            min_side = min(orig_w, orig_h)
+            scale = max_edge / float(min_side)
+            sw = max(1, int(round(orig_w * scale)))
+            sh = max(1, int(round(orig_h * scale)))
+            cap = int(max_edge * 2.5)
+            if sw > cap or sh > cap:
+                fit = cap / float(max(sw, sh))
+                sw = max(1, int(round(sw * fit)))
+                sh = max(1, int(round(sh * fit)))
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), sw, sh, True)
+        else:
+            pb = GdkPixbuf.Pixbuf.new_from_file(str(path))
+        if pb is None:
+            return None
+        try:
+            oriented = pb.apply_embedded_orientation()
+            if oriented is not None:
+                pb = oriented
+        except Exception:
+            pass
+        return _pixbuf_to_cairo_surface(pb)
+    except Exception:
+        return None
+
+
+def _paint_surface_cover(
+    cr: cairo.Context,
+    surf: cairo.ImageSurface,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    alpha: float = 1.0,
+) -> None:
+    """Aspect-fill (center-crop) a Cairo surface into (x, y, w, h)."""
+    sw = float(surf.get_width())
+    sh = float(surf.get_height())
+    if sw <= 0.0 or sh <= 0.0 or w <= 0.0 or h <= 0.0:
+        return
+    scale = max(w / sw, h / sh)
+    dw = sw * scale
+    dh = sh * scale
+    ox = x + (w - dw) / 2.0
+    oy = y + (h - dh) / 2.0
+
+    cr.save()
+    cr.translate(ox, oy)
+    cr.scale(scale, scale)
+    pat = cairo.SurfacePattern(surf)
+    pat.set_filter(cairo.FILTER_BILINEAR)
+    cr.set_source(pat)
+    if alpha >= 0.999:
+        cr.paint()
+    else:
+        cr.paint_with_alpha(max(0.0, min(1.0, alpha)))
+    cr.restore()
+
+
+def draw_aurora_placeholder(cr: cairo.Context, x: float, y: float, w: float, h: float) -> None:
+    """
+    Built-in Windows 7 Aero Aurora Glass placeholder painting rendered whenever
+    the configured picture folder is empty or unavailable.
+    """
+    cr.save()
+    cr.rectangle(x, y, w, h)
+    cr.clip()
+
+    # 1. Deep midnight-sapphire to luminous turquoise sky gradient
+    sky = cairo.LinearGradient(x, y, x + w * 0.25, y + h)
+    sky.add_color_stop_rgb(0.00, 0.03, 0.12, 0.26)
+    sky.add_color_stop_rgb(0.38, 0.05, 0.27, 0.48)
+    sky.add_color_stop_rgb(0.70, 0.09, 0.48, 0.69)
+    sky.add_color_stop_rgb(1.00, 0.04, 0.19, 0.34)
+    cr.set_source(sky)
+    cr.rectangle(x, y, w, h)
+    cr.fill()
+
+    # 2. Luminous horizon aurora bloom
+    bloom = cairo.RadialGradient(
+        x + w * 0.62,
+        y + h * 0.56,
+        w * 0.03,
+        x + w * 0.62,
+        y + h * 0.56,
+        w * 0.72,
+    )
+    bloom.add_color_stop_rgba(0.0, 0.72, 0.98, 1.00, 0.72)
+    bloom.add_color_stop_rgba(0.35, 0.24, 0.84, 0.92, 0.42)
+    bloom.add_color_stop_rgba(0.72, 0.08, 0.44, 0.78, 0.16)
+    bloom.add_color_stop_rgba(1.0, 0.02, 0.14, 0.30, 0.0)
+    cr.set_source(bloom)
+    cr.rectangle(x, y, w, h)
+    cr.fill()
+
+    # 3. Flowing translucent Win7 Aurora ribbons (emerald-mint, electric cyan, pearl-aqua)
+    ribbons = (
+        (
+            (0.00, 0.62),
+            (0.26, 0.22),
+            (0.62, 0.52),
+            (1.02, 0.16),
+            0.22,
+            (0.24, 0.94, 0.80, 0.54),
+            (0.16, 0.68, 0.96, 0.00),
+        ),
+        (
+            (-0.04, 0.44),
+            (0.34, 0.10),
+            (0.66, 0.40),
+            (1.04, 0.28),
+            0.18,
+            (0.68, 0.98, 1.00, 0.52),
+            (0.22, 0.78, 1.00, 0.00),
+        ),
+        (
+            (0.08, 0.74),
+            (0.42, 0.36),
+            (0.72, 0.56),
+            (1.04, 0.38),
+            0.16,
+            (0.48, 0.96, 0.68, 0.40),
+            (0.12, 0.56, 0.84, 0.00),
+        ),
+    )
+    for p0, c1, c2, p3, thickness, top_rgba, bot_rgba in ribbons:
+        cr.new_path()
+        cr.move_to(x + w * p0[0], y + h * p0[1])
+        cr.curve_to(
+            x + w * c1[0],
+            y + h * c1[1],
+            x + w * c2[0],
+            y + h * c2[1],
+            x + w * p3[0],
+            y + h * p3[1],
+        )
+        cr.line_to(x + w * p3[0], y + h * (p3[1] + thickness))
+        cr.curve_to(
+            x + w * c2[0],
+            y + h * (c2[1] + thickness * 0.92),
+            x + w * c1[0],
+            y + h * (c1[1] + thickness * 1.15),
+            x + w * p0[0],
+            y + h * (p0[1] + thickness * 0.85),
+        )
+        cr.close_path()
+        rgrad = cairo.LinearGradient(x, y + h * 0.10, x, y + h * 0.85)
+        rgrad.add_color_stop_rgba(0.0, *top_rgba)
+        rgrad.add_color_stop_rgba(1.0, *bot_rgba)
+        cr.set_source(rgrad)
+        cr.fill()
+
+    # 4. Sweeping diagonal glass light shaft
+    shaft = cairo.LinearGradient(x + w * 0.05, y, x + w * 0.55, y + h * 0.80)
+    shaft.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.24)
+    shaft.add_color_stop_rgba(0.5, 0.72, 0.94, 1.0, 0.09)
+    shaft.add_color_stop_rgba(1.0, 0.30, 0.72, 0.96, 0.0)
+    cr.new_path()
+    cr.move_to(x + w * 0.08, y)
+    cr.line_to(x + w * 0.44, y)
+    cr.line_to(x + w * 0.16, y + h * 0.82)
+    cr.line_to(x - w * 0.06, y + h * 0.82)
+    cr.close_path()
+    cr.set_source(shaft)
+    cr.fill()
+
+    # 5. Distant & foreground alpine silhouettes
+    horizon_y = y + h * 0.72
+    cr.new_path()
+    cr.move_to(x, horizon_y)
+    cr.line_to(x + w * 0.18, y + h * 0.54)
+    cr.line_to(x + w * 0.36, y + h * 0.64)
+    cr.line_to(x + w * 0.58, y + h * 0.49)
+    cr.line_to(x + w * 0.78, y + h * 0.61)
+    cr.line_to(x + w * 0.92, y + h * 0.53)
+    cr.line_to(x + w, y + h * 0.60)
+    cr.line_to(x + w, horizon_y + 1.0)
+    cr.close_path()
+    far_mtn = cairo.LinearGradient(x, y + h * 0.48, x, horizon_y)
+    far_mtn.add_color_stop_rgba(0.0, 0.14, 0.38, 0.62, 0.78)
+    far_mtn.add_color_stop_rgba(1.0, 0.05, 0.18, 0.34, 0.92)
+    cr.set_source(far_mtn)
+    cr.fill()
+
+    cr.new_path()
+    cr.move_to(x, horizon_y + 1.0)
+    cr.line_to(x + w * 0.14, y + h * 0.62)
+    cr.line_to(x + w * 0.29, y + h * 0.69)
+    cr.line_to(x + w * 0.46, y + h * 0.59)
+    cr.line_to(x + w * 0.67, y + h * 0.68)
+    cr.line_to(x + w * 0.86, y + h * 0.62)
+    cr.line_to(x + w, y + h * 0.67)
+    cr.line_to(x + w, horizon_y + 1.0)
+    cr.close_path()
+    near_mtn = cairo.LinearGradient(x, y + h * 0.58, x, horizon_y + 1.0)
+    near_mtn.add_color_stop_rgba(0.0, 0.05, 0.15, 0.29, 0.92)
+    near_mtn.add_color_stop_rgba(1.0, 0.02, 0.08, 0.17, 0.98)
+    cr.set_source(near_mtn)
+    cr.fill()
+
+    # 6. Mirrored crystal lake reflection below horizon
+    lake = cairo.LinearGradient(x, horizon_y, x, y + h)
+    lake.add_color_stop_rgb(0.0, 0.06, 0.28, 0.46)
+    lake.add_color_stop_rgb(0.45, 0.04, 0.20, 0.36)
+    lake.add_color_stop_rgb(1.0, 0.02, 0.09, 0.18)
+    cr.set_source(lake)
+    cr.rectangle(x, horizon_y, w, y + h - horizon_y)
+    cr.fill()
+
+    # Glowing water reflection sheen & delicate horizontal ripples
+    refl = cairo.RadialGradient(
+        x + w * 0.60,
+        horizon_y + h * 0.03,
+        w * 0.02,
+        x + w * 0.60,
+        horizon_y + h * 0.12,
+        w * 0.44,
+    )
+    refl.add_color_stop_rgba(0.0, 0.68, 0.96, 1.0, 0.52)
+    refl.add_color_stop_rgba(0.55, 0.24, 0.78, 0.92, 0.22)
+    refl.add_color_stop_rgba(1.0, 0.05, 0.24, 0.42, 0.0)
+    cr.set_source(refl)
+    cr.rectangle(x, horizon_y, w, y + h - horizon_y)
+    cr.fill()
+
+    cr.set_line_width(max(0.7, h * 0.008))
+    for idx, (rx, ry_off, rw_frac, alpha) in enumerate(
+        (
+            (0.36, 0.05, 0.42, 0.34),
+            (0.44, 0.11, 0.32, 0.26),
+            (0.30, 0.17, 0.48, 0.18),
+            (0.50, 0.22, 0.24, 0.14),
+        )
+    ):
+        cr.set_source_rgba(0.82, 0.98, 1.0, alpha)
+        ly = horizon_y + h * ry_off
+        cr.move_to(x + w * rx, ly)
+        cr.line_to(x + w * (rx + rw_frac), ly)
+        cr.stroke()
+
+    # 7. Subtle crystal light motes in the sky
+    for sx, sy, sr, sa in (
+        (0.22, 0.20, 1.5, 0.78),
+        (0.76, 0.18, 1.8, 0.85),
+        (0.84, 0.34, 1.2, 0.62),
+        (0.42, 0.14, 1.1, 0.55),
+        (0.64, 0.27, 1.3, 0.68),
+    ):
+        r_px = sr * max(0.5, min(w, h) / 110.0)
+        mote = cairo.RadialGradient(
+            x + w * sx, y + h * sy, 0.0, x + w * sx, y + h * sy, r_px * 2.4
+        )
+        mote.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, sa)
+        mote.add_color_stop_rgba(1.0, 0.65, 0.95, 1.0, 0.0)
+        cr.set_source(mote)
+        cr.arc(x + w * sx, y + h * sy, r_px * 2.4, 0.0, 2.0 * math.pi)
+        cr.fill()
+
+    cr.restore()
+
+
+def draw_slideshow_artwork(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    *,
+    curr_surface: cairo.ImageSurface | None = None,
+    prev_surface: cairo.ImageSurface | None = None,
+    fade_alpha: float = 1.0,
+    is_paused: bool = False,
+) -> None:
+    """
+    Draw the iconic 176x146 Windows 7 Aero Glass Slide Show photo frame
+    with sculpted bevel highlights, drop shadow, and smooth cross-fade well.
+    """
+    base_w, base_h = 176.0, 146.0
+    scale = min(w / base_w, h / base_h)
+    cr.save()
+    cr.translate((w - base_w * scale) / 2.0, (h - base_h * scale) / 2.0)
+    cr.scale(scale, scale)
+
+    fx, fy, fw, fh = 8.0, 6.0, 160.0, 132.0
+    r_outer = 9.0
+
+    # 1. Soft multi-layer Windows 7 drop shadow
+    _draw_rrect_drop_shadow(cr, fx, fy, fw, fh, r_outer, dy=4.2, layers=6, max_alpha=0.29)
+
+    # 2. Outer translucent Aero Glass bezel body
+    _rounded_rect(cr, fx, fy, fw, fh, r_outer)
+    body = cairo.LinearGradient(fx, fy, fx, fy + fh)
+    body.add_color_stop_rgba(0.00, 0.76, 0.89, 0.98, 0.62)
+    body.add_color_stop_rgba(0.18, 0.34, 0.52, 0.72, 0.70)
+    body.add_color_stop_rgba(0.52, 0.14, 0.25, 0.40, 0.78)
+    body.add_color_stop_rgba(0.86, 0.08, 0.15, 0.26, 0.84)
+    body.add_color_stop_rgba(1.00, 0.18, 0.32, 0.48, 0.80)
+    cr.set_source(body)
+    cr.fill()
+
+    # 3. Signature Aero Glass upper specular gloss & diagonal sheen clipped to bezel
+    cr.save()
+    _rounded_rect(cr, fx + 0.8, fy + 0.8, fw - 1.6, fh - 1.6, r_outer - 0.8)
+    cr.clip()
+
+    gloss = cairo.LinearGradient(fx, fy, fx, fy + fh * 0.48)
+    gloss.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.44)
+    gloss.add_color_stop_rgba(0.45, 0.86, 0.95, 1.0, 0.16)
+    gloss.add_color_stop_rgba(1.0, 0.72, 0.90, 1.0, 0.0)
+    cr.set_source(gloss)
+    cr.rectangle(fx, fy, fw, fh * 0.48)
+    cr.fill()
+
+    # Wide diagonal Aero reflection stripe
+    diag = cairo.LinearGradient(fx + 18.0, fy, fx + 92.0, fy + fh)
+    diag.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.0)
+    diag.add_color_stop_rgba(0.32, 0.90, 0.97, 1.0, 0.22)
+    diag.add_color_stop_rgba(0.54, 1.0, 1.0, 1.0, 0.08)
+    diag.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+    cr.new_path()
+    cr.move_to(fx + 22.0, fy)
+    cr.line_to(fx + 74.0, fy)
+    cr.line_to(fx + 36.0, fy + fh)
+    cr.line_to(fx - 10.0, fy + fh)
+    cr.close_path()
+    cr.set_source(diag)
+    cr.fill()
+    cr.restore()
+
+    # 4. Crisp dark outer border + luminous white inner bevel rim
+    _rounded_rect(cr, fx + 0.5, fy + 0.5, fw - 1.0, fh - 1.0, r_outer)
+    cr.set_source_rgba(0.04, 0.09, 0.16, 0.84)
+    cr.set_line_width(1.1)
+    cr.stroke()
+
+    _rounded_rect(cr, fx + 1.6, fy + 1.6, fw - 3.2, fh - 3.2, r_outer - 1.1)
+    bevel = cairo.LinearGradient(fx, fy, fx, fy + fh)
+    bevel.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.78)
+    bevel.add_color_stop_rgba(0.5, 0.76, 0.90, 1.0, 0.34)
+    bevel.add_color_stop_rgba(1.0, 0.62, 0.84, 1.0, 0.52)
+    cr.set_source(bevel)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    # 5. Recessed inner photo mat / viewport (11px glass bezel all around)
+    px, py, pw, ph = fx + 11.0, fy + 11.0, fw - 22.0, fh - 22.0
+    r_inner = 3.2
+
+    cr.save()
+    _rounded_rect(cr, px, py, pw, ph, r_inner)
+    cr.clip()
+
+    # Solid dark backing behind alpha PNGs or transitions
+    cr.set_source_rgb(0.03, 0.06, 0.11)
+    cr.rectangle(px, py, pw, ph)
+    cr.fill()
+
+    t = max(0.0, min(1.0, fade_alpha))
+    eased = t * t * (3.0 - 2.0 * t)
+
+    if eased < 0.999:
+        if prev_surface is not None:
+            _paint_surface_cover(cr, prev_surface, px, py, pw, ph, alpha=1.0)
+        else:
+            draw_aurora_placeholder(cr, px, py, pw, ph)
+        if curr_surface is not None:
+            _paint_surface_cover(cr, curr_surface, px, py, pw, ph, alpha=eased)
+        else:
+            cr.push_group()
+            draw_aurora_placeholder(cr, px, py, pw, ph)
+            cr.pop_group_to_source()
+            cr.paint_with_alpha(eased)
+    else:
+        if curr_surface is not None:
+            _paint_surface_cover(cr, curr_surface, px, py, pw, ph, alpha=1.0)
+        else:
+            draw_aurora_placeholder(cr, px, py, pw, ph)
+
+    # Delicate upper-left glass glare across photo crystal
+    glare = cairo.LinearGradient(px, py, px + pw * 0.35, py + ph * 0.42)
+    glare.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.18)
+    glare.add_color_stop_rgba(0.55, 0.88, 0.96, 1.0, 0.05)
+    glare.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+    cr.new_path()
+    cr.move_to(px, py)
+    cr.line_to(px + pw, py)
+    cr.line_to(px + pw, py + ph * 0.14)
+    cr.curve_to(px + pw * 0.62, py + ph * 0.24, px + pw * 0.28, py + ph * 0.34, px, py + ph * 0.40)
+    cr.close_path()
+    cr.set_source(glare)
+    cr.fill()
+
+    # Subtle top-right frosted pause indicator badge when paused
+    if is_paused:
+        bx, by, bw, bh = px + pw - 21.0, py + 5.0, 16.0, 16.0
+        _rounded_rect(cr, bx, by, bw, bh, 4.0)
+        cr.set_source_rgba(0.06, 0.12, 0.20, 0.66)
+        cr.fill_preserve()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.42)
+        cr.set_line_width(0.8)
+        cr.stroke()
+        cr.set_source_rgba(0.96, 0.99, 1.0, 0.92)
+        cr.rectangle(bx + 4.8, by + 4.0, 2.2, 8.0)
+        cr.rectangle(bx + 9.0, by + 4.0, 2.2, 8.0)
+        cr.fill()
+
+    cr.restore()
+
+    # 6. Recessed 3D inner photo-well groove (dark inset top/left + bright lip bottom/right)
+    _rounded_rect(cr, px - 0.5, py - 0.5, pw + 1.0, ph + 1.0, r_inner + 0.4)
+    cr.set_source_rgba(0.02, 0.05, 0.10, 0.74)
+    cr.set_line_width(1.1)
+    cr.stroke()
+
+    cr.save()
+    cr.new_path()
+    cr.move_to(px + r_inner, py + ph + 1.2)
+    cr.line_to(px + pw - r_inner, py + ph + 1.2)
+    cr.arc_negative(px + pw - r_inner, py + ph - r_inner, r_inner + 1.2, math.pi / 2.0, 0.0)
+    cr.line_to(px + pw + 1.2, py + r_inner)
+    cr.set_source_rgba(0.84, 0.95, 1.0, 0.40)
+    cr.set_line_width(0.95)
+    cr.stroke()
+    cr.restore()
+
+    cr.restore()
+
+
+def draw_slideshow_preview_artwork(cr: cairo.Context, w: float, h: float) -> None:
+    """Crisp Cairo miniature preview of the Aero7 Slide Show gadget (for Gallery & footer)."""
+    draw_slideshow_artwork(cr, w, h, curr_surface=None, prev_surface=None, fade_alpha=1.0, is_paused=False)
+
+
+class SlideShowOptionsDialog(Aero7DialogWindow):
+    """Authentic Windows 7 Aero Glass options dialog for SlideShowGadget."""
+
+    def __init__(
+        self,
+        parent: Gtk.Window | None,
+        i18n: BaseI18n,
+        *,
+        folder: str,
+        interval: int,
+        shuffle: bool,
+        on_apply: Callable[[str, int, bool], None],
+    ) -> None:
+        self.i18n = i18n
+        self._on_apply = on_apply
+        super().__init__(
+            parent=parent,
+            title=i18n.t("slideshow.opt_title"),
+            icon_name="aero7-gadgets",
+            width=430,
+            height=-1,
+            modal=True,
+            resizable=False,
+            white_client=True,
+            extra_css=GADGETS_CSS_PATH,
+        )
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body.add_css_class("aero7-dialog-body")
+
+        # 1. Folder selector row
+        lbl_folder = Gtk.Label(label=i18n.t("slideshow.opt_folder"), xalign=0.0)
+        lbl_folder.add_css_class("aero7-dialog-message")
+        body.append(lbl_folder)
+
+        folder_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.folder_entry = Gtk.Entry()
+        self.folder_entry.add_css_class("aero7-dialog-entry")
+        self.folder_entry.set_hexpand(True)
+        self.folder_entry.set_text(folder or default_pictures_dir())
+        self.folder_entry.connect("changed", self._on_folder_text_changed)
+        folder_row.append(self.folder_entry)
+
+        self.btn_browse = Gtk.Button(label=i18n.t("slideshow.opt_browse"))
+        self.btn_browse.add_css_class("aero7-win7-btn")
+        self.btn_browse.connect("clicked", self._on_browse_clicked)
+        folder_row.append(self.btn_browse)
+        body.append(folder_row)
+
+        self.lbl_count = Gtk.Label(xalign=0.0)
+        self.lbl_count.add_css_class("aero7-dialog-sub")
+        self.lbl_count.set_ellipsize(Pango.EllipsizeMode.END)
+        body.append(self.lbl_count)
+
+        # 2. Interval dropdown (5s / 15s / 30s / 60s)
+        interval_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        lbl_interval = Gtk.Label(label=i18n.t("slideshow.opt_interval"), xalign=0.0)
+        lbl_interval.add_css_class("aero7-dialog-message")
+        lbl_interval.set_hexpand(True)
+        interval_row.append(lbl_interval)
+
+        labels = [i18n.t("slideshow.interval_sec", sec=s) for s in SLIDESHOW_INTERVALS]
+        self.interval_dropdown = Gtk.DropDown(model=Gtk.StringList.new(labels))
+        self.interval_dropdown.add_css_class("aero7-slide-dropdown")
+        norm_sec = normalize_slideshow_interval(interval)
+        sel_idx = SLIDESHOW_INTERVALS.index(norm_sec) if norm_sec in SLIDESHOW_INTERVALS else 1
+        self.interval_dropdown.set_selected(sel_idx)
+        interval_row.append(self.interval_dropdown)
+        body.append(interval_row)
+
+        # 3. Shuffle checkbox
+        self.chk_shuffle = Gtk.CheckButton(label=i18n.t("slideshow.opt_shuffle"))
+        self.chk_shuffle.set_active(bool(shuffle))
+        body.append(self.chk_shuffle)
+
+        self.client_box.append(body)
+        self.add_footer_buttons(
+            [
+                (i18n.t("btn.ok"), self._on_ok_clicked, True),
+                (i18n.t("btn.cancel"), self.close, False),
+            ]
+        )
+        self._update_folder_status()
+
+    def _update_folder_status(self) -> None:
+        raw = self.folder_entry.get_text().strip() or default_pictures_dir()
+        found = scan_image_folder(raw)
+        if found:
+            self.lbl_count.set_text(self.i18n.t("slideshow.opt_found", count=len(found)))
+        else:
+            self.lbl_count.set_text(self.i18n.t("slideshow.opt_empty"))
+
+    def _on_folder_text_changed(self, *_args) -> None:
+        self._update_folder_status()
+
+    def _on_browse_clicked(self, *_args) -> None:
+        fd = Gtk.FileDialog()
+        fd.set_title(self.i18n.t("slideshow.opt_browse_title"))
+        fd.set_modal(True)
+        cur = resolve_slideshow_dir(self.folder_entry.get_text().strip())
+        try:
+            if cur.is_dir():
+                fd.set_initial_folder(Gio.File.new_for_path(str(cur)))
+        except Exception:
+            pass
+
+        def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gfile = dialog.select_folder_finish(res)
+                if gfile is not None:
+                    chosen = gfile.get_path()
+                    if chosen:
+                        self.folder_entry.set_text(chosen)
+            except Exception:
+                pass
+
+        try:
+            fd.select_folder(self, None, _on_done)
+        except Exception:
+            pass
+
+    def _on_ok_clicked(self) -> None:
+        folder = self.folder_entry.get_text().strip() or default_pictures_dir()
+        idx = int(self.interval_dropdown.get_selected())
+        if 0 <= idx < len(SLIDESHOW_INTERVALS):
+            interval = SLIDESHOW_INTERVALS[idx]
+        else:
+            interval = DEFAULT_SLIDESHOW_INTERVAL
+        shuffle = bool(self.chk_shuffle.get_active())
+        self._on_apply(folder, interval, shuffle)
+        self.close()
+
+
+class SlideShowGadget(Gtk.Box):
+    """Interactive 176x146 Windows 7 Aero Glass Picture Slide Show gadget."""
+
+    GADGET_ID = "slideshow"
+    _FADE_DURATION_SEC = 0.42
+
+    def __init__(
+        self,
+        i18n: BaseI18n,
+        *,
+        folder: str | None = None,
+        interval: int = DEFAULT_SLIDESHOW_INTERVAL,
+        shuffle: bool = False,
+        width: int = 176,
+        height: int = 146,
+        interactive: bool = True,
+        on_settings_changed: Callable[[str, int, bool], None] | None = None,
+        on_open_gallery: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.i18n = i18n
+        self.folder: str = (folder or "").strip() or default_pictures_dir()
+        self.interval_sec: int = normalize_slideshow_interval(interval)
+        self.shuffle: bool = bool(shuffle)
+        self._interactive = interactive
+        self._on_settings_changed = on_settings_changed
+        self._on_open_gallery = on_open_gallery
+        self._on_close = on_close
+
+        self._deck = SlideShowDeck(shuffle=self.shuffle)
+        self._paused: bool = False
+        self._current_path: Path | None = None
+        self._curr_surface: cairo.ImageSurface | None = None
+        self._prev_surface: cairo.ImageSurface | None = None
+        self._fade_alpha: float = 1.0
+        self._fade_start_ts: float = 0.0
+
+        self._slide_timer_id: int = 0
+        self._fade_timer_id: int = 0
+        self._ctrl_leave_timer_id: int = 0
+        self._options_dialog: SlideShowOptionsDialog | None = None
+
+        self.overlay = Gtk.Overlay()
+        self.overlay.set_halign(Gtk.Align.CENTER)
+        self.overlay.set_valign(Gtk.Align.CENTER)
+
+        self.area = Gtk.DrawingArea()
+        self.area.set_content_width(width)
+        self.area.set_content_height(height)
+        self.area.set_halign(Gtk.Align.CENTER)
+        self.area.set_valign(Gtk.Align.CENTER)
+        self.area.set_draw_func(self._on_draw)
+        self.overlay.set_child(self.area)
+
+        # Bottom translucent hover control bar (Prev / Pause-Play / Next / Open)
+        self.ctrl_bar: Gtk.Box | None = None
+        self.btn_prev: Gtk.Button | None = None
+        self.btn_pause: Gtk.Button | None = None
+        self.btn_next: Gtk.Button | None = None
+        self.btn_open: Gtk.Button | None = None
+        self._pause_img: Gtk.Image | None = None
+
+        if interactive:
+            ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+            ctrl.add_css_class("aero7-slide-ctrlbar")
+            ctrl.set_halign(Gtk.Align.CENTER)
+            ctrl.set_valign(Gtk.Align.END)
+            bottom_margin = max(12, int(round(height * 0.145)))
+            ctrl.set_margin_bottom(bottom_margin)
+            ctrl.set_can_target(False)
+
+            self.btn_prev = self._make_ctrl_btn("go-previous-symbolic", self.prev_slide)
+            self._pause_img = Gtk.Image.new_from_icon_name("media-playback-pause-symbolic")
+            self._pause_img.set_pixel_size(12)
+            self.btn_pause = Gtk.Button()
+            self.btn_pause.add_css_class("aero7-slide-btn")
+            self.btn_pause.set_child(self._pause_img)
+            self.btn_pause.connect("clicked", lambda _b: self.toggle_pause())
+
+            self.btn_next = self._make_ctrl_btn("go-next-symbolic", self.next_slide)
+            self.btn_open = self._make_ctrl_btn("view-fullscreen-symbolic", self.open_current_image)
+
+            for b in (self.btn_prev, self.btn_pause, self.btn_next, self.btn_open):
+                ctrl.append(b)
+            self.ctrl_bar = ctrl
+            self.overlay.add_overlay(ctrl)
+
+            motion = Gtk.EventControllerMotion()
+            motion.connect("enter", self._on_hover_enter)
+            motion.connect("leave", self._on_hover_leave)
+            self.add_controller(motion)
+
+            _attach_context_popover(self.area, self._build_context_menu)
+
+        self.append(self.overlay)
+
+        self.reload_folder(animate=False)
+        self.refresh_i18n()
+
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
+        self.connect("destroy", self._on_destroy)
+
+    @staticmethod
+    def _make_ctrl_btn(icon_name: str, callback: Callable[[], Any]) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-slide-btn")
+        img = Gtk.Image.new_from_icon_name(icon_name)
+        img.set_pixel_size(12)
+        btn.set_child(img)
+        btn.connect("clicked", lambda _b: callback())
+        return btn
+
+    # --- Hover control bar visibility ---
+
+    def _on_hover_enter(self, *_args) -> None:
+        if self._ctrl_leave_timer_id:
+            GLib.source_remove(self._ctrl_leave_timer_id)
+            self._ctrl_leave_timer_id = 0
+        if self.ctrl_bar is not None:
+            self.ctrl_bar.add_css_class("revealed")
+            self.ctrl_bar.set_can_target(True)
+
+    def _on_hover_leave(self, *_args) -> None:
+        if self._ctrl_leave_timer_id:
+            GLib.source_remove(self._ctrl_leave_timer_id)
+        self._ctrl_leave_timer_id = GLib.timeout_add(120, self._hide_ctrl_bar)
+
+    def _hide_ctrl_bar(self) -> bool:
+        self._ctrl_leave_timer_id = 0
+        if self.ctrl_bar is not None:
+            self.ctrl_bar.remove_css_class("revealed")
+            self.ctrl_bar.set_can_target(False)
+        return False
+
+    # --- Lifecycle & timers ---
+
+    def _on_map(self, *_args) -> None:
+        self._restart_slide_timer()
+
+    def _on_unmap(self, *_args) -> None:
+        self._stop_timers()
+
+    def _on_destroy(self, *_args) -> None:
+        self._stop_timers()
+        if self._options_dialog is not None:
+            try:
+                self._options_dialog.close()
+            except Exception:
+                pass
+            self._options_dialog = None
+
+    def _stop_timers(self) -> None:
+        if self._slide_timer_id:
+            GLib.source_remove(self._slide_timer_id)
+            self._slide_timer_id = 0
+        if self._fade_timer_id:
+            GLib.source_remove(self._fade_timer_id)
+            self._fade_timer_id = 0
+        if self._ctrl_leave_timer_id:
+            GLib.source_remove(self._ctrl_leave_timer_id)
+            self._ctrl_leave_timer_id = 0
+
+    def _restart_slide_timer(self) -> None:
+        if self._slide_timer_id:
+            GLib.source_remove(self._slide_timer_id)
+            self._slide_timer_id = 0
+        if self._paused or self._deck.count() <= 1:
+            return
+        if self.get_mapped():
+            self._slide_timer_id = GLib.timeout_add(
+                self.interval_sec * 1000,
+                self._on_auto_advance,
+            )
+
+    def _on_auto_advance(self) -> bool:
+        if self._paused or self._deck.count() <= 1:
+            self._slide_timer_id = 0
+            return False
+        self._step_slide(forward=True, animate=True)
+        return True
+
+    # --- Folder scanning & smooth cross-fade transitions ---
+
+    def reload_folder(self, *, animate: bool = False) -> None:
+        images = scan_image_folder(self.folder)
+        self._deck.set_shuffle(self.shuffle)
+        self._deck.set_images(images, preserve_current=self._current_path)
+        self._display_current(animate=animate, step_forward_on_fail=True)
+        self._restart_slide_timer()
+
+    def _display_current(self, *, animate: bool = True, step_forward_on_fail: bool = True) -> None:
+        total = self._deck.count()
+        if total == 0:
+            self._transition_to(None, None, animate=animate)
+            self._sync_controls_and_tooltip()
+            return
+
+        attempts = min(total, 8)
+        loaded_surf: cairo.ImageSurface | None = None
+        loaded_path: Path | None = None
+        for idx in range(attempts):
+            cand = self._deck.current()
+            if cand is None:
+                break
+            surf = _load_photo_surface(cand)
+            if surf is not None:
+                loaded_surf = surf
+                loaded_path = cand
+                break
+            if total <= 1 or idx + 1 >= attempts:
+                break
+            if step_forward_on_fail:
+                self._deck.next_image()
+            else:
+                self._deck.prev_image()
+
+        self._transition_to(loaded_path, loaded_surf, animate=animate)
+        self._sync_controls_and_tooltip()
+
+    def _transition_to(
+        self,
+        new_path: Path | None,
+        new_surface: cairo.ImageSurface | None,
+        *,
+        animate: bool = True,
+    ) -> None:
+        if animate and (new_surface is not self._curr_surface):
+            self._prev_surface = self._curr_surface
+            self._curr_surface = new_surface
+            self._current_path = new_path
+            self._fade_alpha = 0.0
+            self._fade_start_ts = time.monotonic()
+            if self._fade_timer_id:
+                GLib.source_remove(self._fade_timer_id)
+            self._fade_timer_id = GLib.timeout_add(33, self._on_fade_tick)
+        else:
+            if self._fade_timer_id:
+                GLib.source_remove(self._fade_timer_id)
+                self._fade_timer_id = 0
+            self._prev_surface = None
+            self._curr_surface = new_surface
+            self._current_path = new_path
+            self._fade_alpha = 1.0
+        self.area.queue_draw()
+
+    def _on_fade_tick(self) -> bool:
+        elapsed = time.monotonic() - self._fade_start_ts
+        frac = elapsed / self._FADE_DURATION_SEC
+        if frac >= 1.0:
+            self._fade_alpha = 1.0
+            self._prev_surface = None
+            self._fade_timer_id = 0
+            self.area.queue_draw()
+            return False
+        self._fade_alpha = max(0.0, frac)
+        self.area.queue_draw()
+        return True
+
+    def _step_slide(self, *, forward: bool, animate: bool = True) -> None:
+        if self._deck.count() == 0:
+            self.reload_folder(animate=False)
+            return
+        if forward:
+            self._deck.next_image()
+        else:
+            self._deck.prev_image()
+        self._display_current(animate=animate, step_forward_on_fail=forward)
+
+    # --- Public interactive actions ---
+
+    def next_slide(self) -> None:
+        self._step_slide(forward=True, animate=True)
+        self._restart_slide_timer()
+
+    def prev_slide(self) -> None:
+        self._step_slide(forward=False, animate=True)
+        self._restart_slide_timer()
+
+    def toggle_pause(self) -> None:
+        self._paused = not self._paused
+        self._restart_slide_timer()
+        self._sync_controls_and_tooltip()
+        self.area.queue_draw()
+
+    def open_current_image(self) -> None:
+        path = self._current_path
+        if path is None or not path.is_file():
+            return
+        pv_candidates = [
+            Path.home() / ".local" / "bin" / "aero7-photoviewer",
+            _GADGETS_HERE.parent / "photoviewer" / "aero7_photoviewer.py",
+        ]
+        which_pv = shutil.which("aero7-photoviewer")
+        if which_pv:
+            pv_candidates.insert(1, Path(which_pv))
+
+        for cand in pv_candidates:
+            try:
+                if cand.is_file():
+                    cmd = [sys.executable, str(cand), str(path)] if cand.suffix == ".py" else [str(cand), str(path)]
+                    subprocess.Popen(cmd, start_new_session=True)
+                    return
+            except Exception:
+                continue
+        try:
+            Gio.AppInfo.launch_default_for_uri(path.resolve().as_uri(), None)
+        except Exception:
+            pass
+
+    def apply_settings(
+        self,
+        folder: str,
+        interval: int,
+        shuffle: bool,
+        *,
+        notify: bool = True,
+    ) -> None:
+        new_folder = (folder or "").strip() or default_pictures_dir()
+        new_interval = normalize_slideshow_interval(interval)
+        new_shuffle = bool(shuffle)
+        if (
+            not notify
+            and new_folder == self.folder
+            and new_interval == self.interval_sec
+            and new_shuffle == self.shuffle
+        ):
+            return
+        folder_changed = new_folder != self.folder
+        self.folder = new_folder
+        self.interval_sec = new_interval
+        self.shuffle = new_shuffle
+
+        if folder_changed:
+            self.reload_folder(animate=True)
+        else:
+            self._deck.set_shuffle(self.shuffle)
+            self._restart_slide_timer()
+            self._sync_controls_and_tooltip()
+
+        if notify and self._on_settings_changed is not None:
+            self._on_settings_changed(self.folder, self.interval_sec, self.shuffle)
+
+    def open_options_dialog(self) -> None:
+        if self._options_dialog is not None:
+            self._options_dialog.present()
+            return
+        root = self.get_root()
+        parent = root if isinstance(root, Gtk.Window) else None
+        dlg = SlideShowOptionsDialog(
+            parent,
+            self.i18n,
+            folder=self.folder,
+            interval=self.interval_sec,
+            shuffle=self.shuffle,
+            on_apply=lambda f, iv, sh: self.apply_settings(f, iv, sh, notify=True),
+        )
+
+        def _on_closed(*_args) -> bool:
+            self._options_dialog = None
+            return False
+
+        dlg.connect("close-request", _on_closed)
+        self._options_dialog = dlg
+        dlg.present()
+
+    def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        draw_slideshow_artwork(
+            cr,
+            float(w),
+            float(h),
+            curr_surface=self._curr_surface,
+            prev_surface=self._prev_surface,
+            fade_alpha=self._fade_alpha,
+            is_paused=self._paused,
+        )
+
+    def _sync_controls_and_tooltip(self) -> None:
+        has_img = self._current_path is not None
+        has_multi = self._deck.count() > 1
+        if self.btn_prev is not None:
+            self.btn_prev.set_sensitive(has_multi)
+            self.btn_prev.set_tooltip_text(self.i18n.t("tip.slide_prev"))
+        if self.btn_next is not None:
+            self.btn_next.set_sensitive(has_multi)
+            self.btn_next.set_tooltip_text(self.i18n.t("tip.slide_next"))
+        if self.btn_pause is not None and self._pause_img is not None:
+            self.btn_pause.set_sensitive(has_multi)
+            self._pause_img.set_from_icon_name(
+                "media-playback-start-symbolic" if self._paused else "media-playback-pause-symbolic"
+            )
+            self.btn_pause.set_tooltip_text(
+                self.i18n.t("tip.slide_play" if self._paused else "tip.slide_pause")
+            )
+        if self.btn_open is not None:
+            self.btn_open.set_sensitive(has_img)
+            self.btn_open.set_tooltip_text(self.i18n.t("tip.slide_open"))
+
+        if self._current_path is not None:
+            pos = self._deck.current_position()
+            total = self._deck.count()
+            self.area.set_tooltip_text(f"{self._current_path.name} ({pos} / {total})")
+        else:
+            self.area.set_tooltip_text(self.i18n.t("slideshow.empty_tip", folder=self.folder))
+
+    def refresh_i18n(self) -> None:
+        self._sync_controls_and_tooltip()
+        if self._options_dialog is not None:
+            self._options_dialog.set_dialog_title(self.i18n.t("slideshow.opt_title"))
+        self.area.queue_draw()
+
+    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+        if self._deck.count() > 1:
+            _add_pop_item(pop, box, self.i18n.t("menu.slide_prev"), self.prev_slide)
+            _add_pop_item(
+                pop,
+                box,
+                self.i18n.t("menu.slide_resume" if self._paused else "menu.slide_pause"),
+                self.toggle_pause,
+            )
+            _add_pop_item(pop, box, self.i18n.t("menu.slide_next"), self.next_slide)
+        if self._current_path is not None:
+            _add_pop_item(pop, box, self.i18n.t("menu.slide_open"), self.open_current_image)
+        if self._deck.count() > 0 or self._current_path is not None:
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        _add_pop_item(pop, box, self.i18n.t("menu.slide_options"), self.open_options_dialog)
+        _add_pop_item(pop, box, self.i18n.t("menu.slide_reload"), lambda: self.reload_folder(animate=True))
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        if self._on_open_gallery:
+            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+        if self._on_close:
+            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._on_close)
+
+
+# ---------------------------------------------------------------------------
 # Hover Side Mini-Toolbar Pill Wrapper & Frameless Floating Gadget Window
 # ---------------------------------------------------------------------------
 
@@ -3078,6 +4247,7 @@ class GadgetHoverContainer(Gtk.Box):
                 "clock": "tip.cycle_face",
                 "calendar": "tip.toggle_cal",
                 "notes": "tip.cycle_color",
+                "slideshow": "tip.slideshow_options",
             }.get(self.gadget_kind, "tip.cycle_style")
             self.btn_style.set_tooltip_text(self.i18n.t(tip_key))
         if self.btn_add is not None:
@@ -3102,6 +4272,7 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         gadget: Gtk.Widget,
         *,
         instance_key: str,
+        saved_position: tuple[int, int] | None = None,
         on_cycle_style: Callable[[], None] | None = None,
         on_new_note: Callable[[], None] | None = None,
         on_closed: Callable[[str], None] | None = None,
@@ -3112,6 +4283,7 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         self.gadget_kind = gadget_kind
         self.gadget = gadget
         self.instance_key = instance_key
+        self.saved_position = saved_position
         self._on_closed = on_closed
 
         self.set_decorated(False)
