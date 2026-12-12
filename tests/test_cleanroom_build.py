@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""
+Clean-room open-source build & copyright hygiene tests.
+
+Runs `src/scripts/build.py` inside a fresh `tempfile.TemporaryDirectory` containing ONLY
+`src/` and `tokens/` (no `local-assets/`, no `extracted/`, never touching workspace `dist/`),
+verifying template rendering, procedural asset manifest completeness, shared chrome
+distribution, Unix LF normalization, and clean-room copyright/dependency boundaries.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = REPO_ROOT / "src"
+TOKENS_FILE = REPO_ROOT / "tokens" / "aero7-tokens.json"
+MANIFEST_FILE = SRC_DIR / "assets" / "icon-manifest.json"
+BUILD_SCRIPT = SRC_DIR / "scripts" / "build.py"
+
+FORBIDDEN_SRC_EXTENSIONS = {
+    ".dll", ".exe", ".msstyles", ".mun", ".cpl",
+    ".ico", ".cur", ".ani", ".bmp", ".png", ".jpg", ".jpeg", ".gif", ".webp",
+    ".wav", ".mp3", ".ogg", ".ttf", ".otf", ".ttc", ".woff", ".woff2",
+    ".zip", ".tar", ".gz", ".7z", ".rar", ".key", ".pem",
+}
+
+FORBIDDEN_MAGIC_PREFIXES: tuple[tuple[bytes, str], ...] = (
+    (b"MZ", "Windows PE binary (MZ)"),
+    (b"\x89PNG\r\n\x1a\n", "PNG binary"),
+    (b"RIFF", "RIFF/WAV/ANI binary"),
+    (b"\x00\x01\x00\x00\x00", "TrueType font binary"),
+    (b"OTTO", "OpenType font binary"),
+    (b"PK\x03\x04", "ZIP archive"),
+)
+
+
+def _load_build_module():
+    spec = importlib.util.spec_from_file_location("aero7_build_mod", BUILD_SCRIPT)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestTemplateRenderingUnit(unittest.TestCase):
+    """Unit tests for build.py's token template compiler and LF writer."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.build_mod = _load_build_module()
+
+    def test_render_template_replaces_tokens(self) -> None:
+        tokens = {"colors": {"accent": "#246BB2"}, "metrics": {"height": "48px"}}
+        rendered = self.build_mod.render_template(
+            "color: {{colors.accent}}; height: {{metrics.height}};",
+            tokens,
+            "inline.css.tmpl",
+        )
+        self.assertEqual(rendered, "color: #246BB2; height: 48px;")
+
+    def test_render_template_rejects_unresolved_token(self) -> None:
+        with self.assertRaises(KeyError):
+            self.build_mod.render_template("color: {{colors.missing}};", {"colors": {}}, "bad.tmpl")
+
+    def test_render_template_rejects_leftover_markers(self) -> None:
+        with self.assertRaises(ValueError):
+            self.build_mod.render_template("broken {{not-a-valid-token}} marker", {}, "bad2.tmpl")
+
+    def test_write_lf_strips_crlf(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "sub" / "sample.sh"
+            self.build_mod.write_lf(target, "#!/usr/bin/env bash\r\necho hi\r\n")
+            raw = target.read_bytes()
+            self.assertNotIn(b"\r\n", raw)
+            self.assertEqual(raw, b"#!/usr/bin/env bash\necho hi\n")
+
+
+class TestIsolatedCleanroomBuild(unittest.TestCase):
+    """Executes the full open-source build in a temporary sandbox with zero local-assets/."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmpdir = tempfile.TemporaryDirectory(prefix="aero7_cleanroom_")
+        cls.sandbox = Path(cls._tmpdir.name)
+        shutil.copytree(
+            SRC_DIR,
+            cls.sandbox / "src",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        shutil.copytree(REPO_ROOT / "tokens", cls.sandbox / "tokens")
+        cls.dist = cls.sandbox / "dist"
+        # Run build.py directly inside sandbox (no local-assets/ directory exists at all)
+        cls.build_proc = subprocess.run(
+            [sys.executable, str(cls.sandbox / "src" / "scripts" / "build.py")],
+            cwd=str(cls.sandbox),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmpdir.cleanup()
+
+    def test_cleanroom_build_succeeds_without_local_assets(self) -> None:
+        self.assertEqual(
+            self.build_proc.returncode,
+            0,
+            f"Isolated cleanroom build failed:\nSTDOUT:\n{self.build_proc.stdout}\nSTDERR:\n{self.build_proc.stderr}",
+        )
+        self.assertTrue(self.dist.is_dir())
+        self.assertFalse((self.sandbox / "local-assets").exists())
+        # Cleanroom build must not fabricate BYOA-only proprietary font packs
+        self.assertFalse((self.dist / "fonts").exists())
+        # If open-source procedural sounds are generated, verify valid index.theme & RIFF WAVE headers
+        sound_root = self.dist / "sounds" / "Aero7-Sounds"
+        if sound_root.is_dir():
+            self.assertTrue((sound_root / "index.theme").is_file())
+            wavs = list((sound_root / "stereo").glob("*.wav"))
+            self.assertGreater(len(wavs), 0)
+            self.assertTrue(wavs[0].read_bytes().startswith(b"RIFF"))
+
+    def test_compiled_themes_and_gdm_have_no_leftover_tokens(self) -> None:
+        compiled_files = [
+            self.dist / "themes" / "Aero7-Glass" / "index.theme",
+            self.dist / "themes" / "Aero7-Glass" / "gtk-4.0" / "gtk.css",
+            self.dist / "themes" / "Aero7-Glass" / "gtk-3.0" / "gtk.css",
+            self.dist / "themes" / "Aero7-Glass" / "gnome-shell" / "gnome-shell.css",
+            self.dist / "gdm" / "gdm-overlay.css",
+        ]
+        for path in compiled_files:
+            self.assertTrue(path.is_file(), f"Missing compiled theme output: {path.name}")
+            content = path.read_text(encoding="utf-8")
+            self.assertGreater(len(content.strip()), 0)
+            self.assertNotIn("{{", content, f"Unresolved '{{{{' in {path}")
+            self.assertNotIn("}}", content, f"Unresolved '}}}}' in {path}")
+
+    def test_icon_manifest_completeness_in_cleanroom_build(self) -> None:
+        manifest = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
+        icon_root = self.dist / "icons" / "Aero7-Glass"
+        index_theme = icon_root / "index.theme"
+        self.assertTrue(index_theme.is_file())
+        index_text = index_theme.read_text(encoding="utf-8")
+        for req_dir in (
+            "scalable/places",
+            "scalable/devices",
+            "scalable/apps",
+            "scalable/mimetypes",
+            "scalable/status",
+            "scalable/actions",
+            "symbolic/actions",
+        ):
+            self.assertIn(req_dir, index_text)
+
+        missing_svgs: list[str] = []
+        for cat, mapping in manifest["aliases"].items():
+            cat_dir = icon_root / "scalable" / cat
+            for canonical, aliases in mapping.items():
+                for name in [canonical, *aliases]:
+                    svg = cat_dir / f"{name}.svg"
+                    if not svg.is_file():
+                        missing_svgs.append(f"{cat}/{name}.svg")
+                    else:
+                        head = svg.read_text(encoding="utf-8")[:120]
+                        if "<svg" not in head:
+                            missing_svgs.append(f"{cat}/{name}.svg (invalid SVG)")
+
+        self.assertEqual(
+            missing_svgs,
+            [],
+            f"Missing or invalid manifest icons in cleanroom dist: {missing_svgs[:15]}",
+        )
+
+    def test_procedural_extension_assets_wallpapers_and_xcursors(self) -> None:
+        ext_assets = self.dist / "extension" / "aero7-glass@aero7-theme" / "assets"
+        for fname in (
+            "start-orb-normal.svg",
+            "start-orb-hover.svg",
+            "start-orb-active.svg",
+            "flip3d-icon.svg",
+        ):
+            p = ext_assets / fname
+            self.assertTrue(p.is_file(), f"Missing extension asset {fname}")
+            self.assertIn("<svg", p.read_text(encoding="utf-8"))
+
+        # Wallpapers
+        for wp in ("aero7-desktop.svg", "aero7-logon.svg"):
+            p = self.dist / "wallpapers" / wp
+            self.assertTrue(p.is_file(), f"Missing wallpaper {wp}")
+            txt = p.read_text(encoding="utf-8")
+            self.assertIn("2560", txt)
+            self.assertIn("1440", txt)
+
+        # Binary XCursor validation (magic + 12-frame animated loading cursors)
+        cur_dir = self.dist / "cursors" / "Aero7-Cursors" / "cursors"
+        self.assertTrue((self.dist / "cursors" / "Aero7-Cursors" / "index.theme").is_file())
+        for cname, expected_frames in (
+            ("left_ptr", 1),
+            ("default", 1),
+            ("watch", 12),
+            ("left_ptr_watch", 12),
+            ("hand2", 1),
+            ("xterm", 1),
+        ):
+            cpath = cur_dir / cname
+            self.assertTrue(cpath.is_file(), f"Missing procedural XCursor `{cname}`")
+            raw = cpath.read_bytes()
+            magic, hdr_sz, version, ntoc = struct.unpack_from("<4sIII", raw, 0)
+            self.assertEqual(magic, b"Xcur", f"Invalid XCursor magic in {cname}")
+            self.assertEqual(hdr_sz, 16)
+            self.assertEqual(version, 0x00010000)
+            self.assertEqual(ntoc, expected_frames, f"Unexpected frame count in {cname}")
+
+    def test_shared_chrome_and_all_nine_apps_bundled(self) -> None:
+        for fname in ("aero7_nav_bar.py", "aero7_window.py", "aero7_chrome.css"):
+            self.assertTrue((self.dist / "explorer" / fname).is_file(), f"Missing shared chrome in dist/explorer/{fname}")
+        for fname in ("aero7_window.py", "aero7_chrome.css"):
+            self.assertTrue((self.dist / "taskmgr" / fname).is_file(), f"Missing shared chrome in dist/taskmgr/{fname}")
+
+        expected_entries = [
+            "explorer/aero7_explorer.py",
+            "taskmgr/aero7_taskmgr.py",
+            "apps/controlpanel/aero7_control_panel.py",
+            "apps/photoviewer/aero7_photoviewer.py",
+            "apps/calc/aero7_calc.py",
+            "apps/notepad/aero7_notepad.py",
+            "apps/run/aero7_run.py",
+            "apps/snipping/aero7_snipping.py",
+            "apps/gadgets/aero7_gadgets.py",
+            "install.sh",
+            "uninstall.sh",
+        ]
+        for rel in expected_entries:
+            self.assertTrue((self.dist / rel).is_file(), f"Missing cleanroom dist artifact: {rel}")
+
+    def test_charter_text_artifacts_are_unix_lf_clean(self) -> None:
+        # Charter §3.5: scripts, CSS, JSON, XML, Python, JS, templates, and theme index must be Unix LF
+        checked = 0
+        crlf_hits: list[str] = []
+        lf_exts = {".sh", ".css", ".json", ".xml", ".py", ".js", ".tmpl", ".desktop"}
+        for p in sorted(self.dist.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(self.dist).as_posix()
+            if p.suffix in lf_exts or rel == "themes/Aero7-Glass/index.theme":
+                checked += 1
+                if b"\r\n" in p.read_bytes():
+                    crlf_hits.append(rel)
+        self.assertGreater(checked, 40)
+        self.assertEqual(crlf_hits, [], f"Found CRLF line endings in dist/: {crlf_hits}")
+
+
+class TestCleanroomHygieneAndZeroPipDeps(unittest.TestCase):
+    """Ensures no copyrighted Windows binaries, secrets, or unauthorized pip deps enter src/."""
+
+    def test_no_copyrighted_or_binary_files_in_src_or_tokens(self) -> None:
+        bad_ext: list[str] = []
+        bad_magic: list[str] = []
+        for root in (SRC_DIR, REPO_ROOT / "tokens"):
+            for p in sorted(root.rglob("*")):
+                if not p.is_file() or "__pycache__" in p.parts:
+                    continue
+                rel = p.relative_to(REPO_ROOT).as_posix()
+                if p.suffix.lower() in FORBIDDEN_SRC_EXTENSIONS:
+                    bad_ext.append(rel)
+                head = p.read_bytes()[:16]
+                for magic, label in FORBIDDEN_MAGIC_PREFIXES:
+                    if head.startswith(magic):
+                        bad_magic.append(f"{rel} ({label})")
+
+        self.assertEqual(bad_ext, [], f"Forbidden asset/binary extensions in src/ or tokens/: {bad_ext}")
+        self.assertEqual(bad_magic, [], f"Forbidden binary file headers in src/ or tokens/: {bad_magic}")
+
+    def test_gitignore_protects_byoa_and_credentials(self) -> None:
+        gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+        lines = {ln.strip() for ln in gitignore.splitlines() if ln.strip() and not ln.strip().startswith("#")}
+        for required in ("dist/", "local-assets/", "extracted/", "*.zip", "AGENTS.md", "deploy.local.*"):
+            self.assertIn(required, lines, f".gitignore missing cleanroom/credential protection `{required}`")
+
+    def test_src_python_files_have_no_unapproved_third_party_imports(self) -> None:
+        stdlib = set(sys.stdlib_module_names)
+        # Dynamically discover all intra-repo module stems & package folders under src/
+        internal_modules: set[str] = set()
+        for py in SRC_DIR.rglob("*.py"):
+            if "__pycache__" in py.parts:
+                continue
+            internal_modules.add(py.stem)
+            internal_modules.add(py.parent.name)
+        # System bindings allowed by Charter §3.2 + optional try/except-guarded PIL fast path
+        allowed_extra = internal_modules | {"gi", "cairo", "PIL"}
+        unauthorized: list[str] = []
+        for py in sorted(SRC_DIR.rglob("*.py")):
+            if "__pycache__" in py.parts:
+                continue
+            tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
+            rel = py.relative_to(REPO_ROOT).as_posix()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        top = alias.name.split(".")[0]
+                        if top not in stdlib and top not in allowed_extra:
+                            unauthorized.append(f"{rel}: import {alias.name}")
+                elif isinstance(node, ast.ImportFrom):
+                    if node.level == 0 and node.module:
+                        top = node.module.split(".")[0]
+                        if top not in stdlib and top not in allowed_extra:
+                            unauthorized.append(f"{rel}: from {node.module} import ...")
+
+        self.assertEqual(
+            unauthorized,
+            [],
+            "Unauthorized third-party Python imports in src/ (Charter §3.2):\n  " + "\n  ".join(unauthorized),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

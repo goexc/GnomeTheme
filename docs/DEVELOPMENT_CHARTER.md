@@ -10,7 +10,7 @@
 
 **Aero7 Glass Suite** 是一个面向 **AlmaLinux 10.3（GNOME Shell 47–49 / Mutter 49 / Wayland / GTK 4.16 / Libadwaita 1.6 / GTK 3.24 / GDM 47）** 的 **100% 开源净室（Clean-Room）Windows 7 Ultimate Aero Glass 完整桌面体验套件**。
 
-- **不止是换皮主题**：目标是在保留现代 Linux / GNOME 49 / Wayland 原生稳定性、安全性与性能的前提下，在**合成器级真毛玻璃光学、经典桌面壳层交互、原生核心附件生态、系统登录/音效/个性化感官与高分屏自适应**五个维度上，达到接近原生 Windows 7 Ultimate（任务管理器结合 Windows 10 详细信息与 Aero7 玻璃框）的日用级高保真还原。
+- **不止是换皮主题**：目标是在保留现代 Linux / GNOME 49 / Wayland 原生稳定性、安全性与性能的前提下，在**合成器级真毛玻璃光学、经典桌面壳层交互、原生核心附件生态、系统登录/音效/个性化感官与高分屏自适应**五个维度上，达到接近原生 Windows 7 Ultimate 的日用级高保真还原。
 - **双轨资产模型**：开源仓库内 `src/` 始终保持 **100% 原创开源实现**（开箱即用）；同时提供合法的本地 **BYOA（Bring-Your-Own-Assets）** 转换与叠加流水线，允许用户在 gitignored 本地目录叠加个人合法拥有的 Windows 7 原版素材，实现像素级校准而不污染开源仓库。
 - **独立伴生项目边界**：根目录下的 `potplayer-linux/` 是独立可部署的 Linux 媒体播放器（PySide6 + libmpv/GStreamer，极简无边框深色 UI），**不依赖 Aero7 主题套件运行**；两套项目共享同一仓库托管，但在运行时、依赖栈和设计语言上严格解耦，仅在桌面 MIME 关联与默认应用层面按需联动。
 
@@ -25,14 +25,15 @@
 | `src/themes/` & `src/gdm/` | 系统主题层 | 是 | GTK4/Libadwaita、GTK3、GNOME Shell、GDM 登录叠加层样式模板 |
 | `src/apps/common/` | 原生应用公共底座 | 是 | `Aero7AppWindow`、`Aero7DialogWindow`、`Win7NavBar`、`BaseI18n` 与通用玻璃框 CSS |
 | `src/explorer/` | 原生文件管理器 | 是 | 1:1 Windows 7 文件资源管理器（独立运行，构建时复用 `apps/common`） |
-| `src/taskmgr/` | 原生任务管理器 | 是 | Aero7 玻璃框 + 1:1 Windows 10 风格任务管理器（构建时复用 `apps/common`） |
+| `src/taskmgr/` | 原生任务管理器 | 是 | Aero7 玻璃框 + 1:1 Windows 7 经典六标签任务管理器（构建时复用 `apps/common`） |
 | `src/apps/*` | 原生经典附件群 | 是 | Control Panel、Photo Viewer、Calculator、Notepad、Run、Snipping Tool、Desktop Gadgets |
 | `src/assets/` | 开源程序化资产引擎 | 是 | 纯 Python 生成 256×256 Aero SVG 图标、Start Orb、2560×1440 壁纸与二进制 XCursor |
 | `src/tools/` | 本地 BYOA 与参考工具链 | 是 | `win_asset_converter.py`、`byoa_local_override.py`、`import_win7_pack.py`、`win7_collector/` |
 | `src/scripts/` | 构建与部署流水线 | 是 | `build.py`、`install.sh`、`uninstall.sh` |
 | `docs/` & `ROADMAP.md` | 顶层治理文档 | 是 | 开发纲要、总开发路线图、ADR 与协作规范 |
+| `.agents/` | Agent 域级 Skill 与安全钩子 | 是 | 6 大域级 Skill、大纲工具、`preflight.py`、`remote_ops.ps1` 与版权/大文件守卫钩子 |
 | `potplayer-linux/` | 独立伴生播放器 | 是 | 独立 PySide6 播放器及 `tests/` 自动化测试套件 |
-| `dist/`、`extracted/`、`local-assets/`、`*.zip`、`AGENTS.md` | 本地构建/参考/凭据 | **否** | `.gitignore` 严格排除，严禁强行提交 |
+| `dist/`、`extracted/`、`local-assets/`、`*.zip`、`AGENTS.md`、`deploy.local.*` | 本地构建/参考/凭据 | **否** | `.gitignore` 严格排除，严禁强行提交 |
 
 ---
 
@@ -54,7 +55,7 @@
 
 ### 3. 视觉与交互宪法（Aero7 Aesthetic & Ergonomics）
 - **真毛玻璃 + 实心内容区**：仅窗口边框（6px 四边）、标题栏（30px/48px 或 Explorer/Control Panel 扩展顶栏）、任务栏、开始菜单及玻璃飞出面板使用透明/毛玻璃；应用主体工作区（列表、文档、输入框、表格）必须保持 **100% 实心高对比度不透明**，绝不让毛玻璃破坏文字可读性或造成全窗口 GPU 模糊填充浪费。
-- **本地 Win7 参考校准**：当调整图标、控件切片、配色、布局比例、对话框结构或交互动画时，优先查阅本地已提取的 `extracted/win7-reference/index.html` 与 `catalog.json`（原生 Windows 7 旗舰版 SP1 6,791 项视觉参考），避免凭模糊记忆发挥。
+- **本地 Win7 参考校准**：当调整图标、控件切片、配色、布局比例、对话框结构或交互动画时，优先通过 `.agents/skills/aero7-assets-byoa/scripts/query_win7_catalog.py` 检索本地已提取的 `extracted/win7-reference/catalog.json`（原生 Windows 7 旗舰版 SP1 6,791 项视觉参考），严禁盲读整个 93k 行 JSON 文件。
 - **响应式与多分辨率**：新增布局、控件尺寸与字号必须兼顾 **1080p（1x）、2K 1440p（1x/1.25x）与 4K HiDPI**，避免写死只适合单一屏幕像素的魔数；所有尺寸与核心颜色逐步收口到 `tokens/aero7-tokens.json` 或 GSettings。
 - **统一视觉底座**：所有新建或重构的 Aero7 原生 GTK4 应用必须继承 `src/apps/common/aero7_window.py`（`Aero7AppWindow` / `Aero7DialogWindow`）并复用 `aero7_chrome.css`（及按需复用 `aero7_nav_bar.py`），禁止各应用另起炉灶重写玻璃窗口框与标题栏胶囊按钮。
 
@@ -71,7 +72,7 @@
 ### 6. 范围熔断与非目标（Anti-Goals / Out-of-Scope）
 为防止多会话开发偏离方向，以下方向明确属于**非目标**，不得擅自引入：
 - 不把项目改造成 X11-only 桌面，也不放弃 GNOME 49 / Wayland 原生支持去另写独立窗口管理器。
-- 不在 Aero7 套件内混入 Windows 11 圆角/Mica/Fluent 或现代扁平化极简风格（唯一明确例外的结构设计是：**任务管理器内部采用 Win10 信息密度 + Aero7 玻璃外框**，已固化为产品设计）。
+- 不在 Aero7 套件内混入 Windows 10/11 扁平化、圆角/Mica/Fluent 或现代极简 Web UI 风格；全套 Aero7 界面（含任务管理器）统一遵循 Windows 7 Ultimate Aero Glass 拟物玻璃与经典控件规范。
 - 不强行复刻重度现代生产力套件（如浏览器、完整 Office、复杂视频剪辑软件）；核心附件生态聚焦 Windows 7 原生自带高频工具。
 - 不让 `potplayer-linux` 反向依赖 `aero7-glass` 扩展或 GTK4 主题；保持其独立无边框深色播放器身份。
 
@@ -97,10 +98,10 @@
 
 ### 3. 单次任务完成定义（Definition of Done, DoD）
 任何实质性代码变更交付前，必须满足对应层级的验收要求：
-1. **语法与静态完整**：Python 文件通过 `py_compile` 检查；JS 扩展文件无语法错误与未定义导入；GSettings XML 格式合法；模板无未解析 `{{...}}`。
+1. **预检与语法静态完整**：运行 `python .agents/skills/aero7-deploy-verify/scripts/preflight.py`（建议加 `--strict-i18n`）零报错通过，覆盖 Python/JS 语法、Token 与模板、CSS 括号、`windowGlass` APP_ID 及 5 语言对齐。
 2. **全量构建通过**：运行 `python src/scripts/build.py`（及按需 `python src/tools/byoa_local_override.py`）生成 `dist/` 无报错，全部文本产物为 LF。
 3. **跨端兼容检查**：确认纯开源模式（无 `local-assets/`）与 BYOA 模式均能正常工作；确认 `install.sh` 与 `uninstall.sh` 保持对称。
-4. **实机验证（涉及 Shell / 主题 / 应用 UI 或安装流时）**：在测试机（AlmaLinux 10.3 / GNOME 49）实机部署并核对日志（`journalctl` 无新增扩展报错）及视觉效果；`potplayer-linux` 变更必须通过其 `pytest` 测试套件。
+4. **实机验证（涉及 Shell / 主题 / 应用 UI 或安装流时）**：通过 `aero7-deploy-verify` Skill 的 `remote_ops.ps1`（高频微调优先 `-Action sync`，集成验收走全量部署）在测试机（AlmaLinux 10.3 / GNOME 49）核对日志（`journalctl` 无新增扩展报错）及视觉效果；`potplayer-linux` 变更必须通过 `potplayer_check.ps1 -Action test`。
 5. **路线图同步**：完成一项里程碑任务后，**必须在同一会话结尾更新 [ROADMAP.md](../ROADMAP.md) 中对应条目的状态**，保证下一个会话看到的永远是最新真相。
 
 ### 4. 架构决策记录（ADR）约定

@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""
+GNOME 47-49 Shell extension API compatibility guards & install.sh / uninstall.sh
+static bidirectional symmetry regression tests.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unittest
+import xml.etree.ElementTree as ET
+from collections import Counter
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = REPO_ROOT / "src"
+EXT_DIR = SRC_DIR / "extension"
+INSTALL_SH = SRC_DIR / "scripts" / "install.sh"
+UNINSTALL_SH = SRC_DIR / "scripts" / "uninstall.sh"
+
+
+def _strip_js_comments(source: str) -> str:
+    """Remove // line comments and /* ... */ block comments while preserving line numbers."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    in_str: str | None = None
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if in_str is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i < n:
+                if source[i] == "*" and i + 1 < n and source[i + 1] == "/":
+                    i += 2
+                    break
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_install_desktop_and_bins(text: str) -> tuple[set[str], set[str]]:
+    """Extract .desktop filenames and ~/.local/bin wrapper names installed by install.sh."""
+    desktops: set[str] = set()
+    bins: set[str] = set()
+
+    # 1. Explicit install_aero_app "<sub" "<py>" "<bin_name>" "<desktop_id>"
+    for m in re.finditer(
+        r'^\s*install_aero_app\s+"([^"]+)"\s+"([^"]+)"\s+"([^"]+)"\s+"([^"]+)"',
+        text,
+        flags=re.MULTILINE,
+    ):
+        bins.add(m.group(3))
+        desktops.add(f"{m.group(4)}.desktop")
+
+    # 2. Explicit *_BIN="${TARGET_HOME}/.local/bin/<name>"
+    for m in re.finditer(r'=\s*"\$\{TARGET_HOME\}/\.local/bin/([a-zA-Z0-9._-]+)"', text):
+        bins.add(m.group(1))
+
+    # 3. Explicit sed ... > "${APPS_DIR}/<name>.desktop"
+    for m in re.finditer(r'>\s*"\$\{APPS_DIR\}/([a-zA-Z0-9._-]+\.desktop)"', text):
+        desktops.add(m.group(1))
+
+    return desktops, bins
+
+
+def _extract_install_user_dirs(text: str) -> set[str]:
+    """Dynamically extract user-home artifact directories/files installed by install.sh."""
+    targets: set[str] = set()
+    # Direct leaf artifact paths under ${TARGET_HOME} (themes, icons, backgrounds, fonts, sounds, avatars, ext, apps, autostart)
+    for m in re.finditer(
+        r'"(\$\{TARGET_HOME\}/(?:'
+        r'\.themes/[A-Za-z0-9._-]+'
+        r'|\.icons/[A-Za-z0-9._-]+'
+        r'|\.local/share/(?:icons|backgrounds|fonts|sounds)/[A-Za-z0-9._-]+'
+        r'|\.local/share/gnome-shell/extensions/\$\{EXT_UUID\}'
+        r'|\.local/share/aero7-[A-Za-z0-9._-]+'
+        r'|\.config/autostart/[A-Za-z0-9._-]+\.desktop'
+        r'))"',
+        text,
+    ):
+        targets.add(m.group(1))
+    return targets
+
+
+def _extract_uninstall_rm_paths(text: str) -> list[str]:
+    """Extract all quoted target paths passed to `rm -rf` blocks in uninstall.sh."""
+    paths: list[str] = []
+    m = re.search(r"rm\s+-rf\s+\\\n((?:\s+\"[^\"]+\"(?:\s*\\)?\n?)+)", text)
+    if m:
+        paths.extend(re.findall(r'"([^"]+)"', m.group(1)))
+    return paths
+
+
+def _extract_gsettings_set_pairs(text: str) -> set[tuple[str, str]]:
+    """Extract (schema, key) pairs modified via `gsettings set` in install.sh."""
+    pairs: set[tuple[str, str]] = set()
+    # Shell calls: gsettings [--schemadir ...] set <schema> <key> ...
+    for m in re.finditer(
+        r"gsettings\s+(?:--schemadir\s+\S+\s+)?set\s+([a-z0-9.-]+)\s+([a-z0-9-]+)",
+        text,
+    ):
+        pairs.add((m.group(1), m.group(2)))
+    # Embedded Python helpers: gset_cmd(["set", "<schema>", "<key>", ...])
+    for m in re.finditer(
+        r'gset_cmd\(\[\s*"set"\s*,\s*"([a-z0-9.-]+)"\s*,\s*"([a-z0-9-]+)"',
+        text,
+    ):
+        pairs.add((m.group(1), m.group(2)))
+    return pairs
+
+
+def _extract_gsettings_reset_pairs(text: str) -> set[tuple[str, str]]:
+    """Extract (schema, key) pairs reset via `gsettings reset` in uninstall.sh."""
+    pairs: set[tuple[str, str]] = set()
+    for m in re.finditer(
+        r"gsettings\s+(?:--schemadir\s+\S+\s+)?reset\s+([a-z0-9.-]+)\s+([a-z0-9-]+)",
+        text,
+    ):
+        pairs.add((m.group(1), m.group(2)))
+    return pairs
+
+
+def _extract_mime_types(text: str) -> set[str]:
+    """Extract MIME types registered/restored via `gio mime` (direct and loop-expanded)."""
+    mimes: set[str] = set()
+    for m in re.finditer(r"gio\s+mime\s+([a-z0-9.+-]+/[a-z0-9.+-]+)\s+", text):
+        mimes.add(m.group(1))
+    # Expand `for mt in <list>; do ... gio mime ${mt} ...`
+    for m in re.finditer(r"for\s+mt\s+in\s+([^;]+);", text):
+        for tok in m.group(1).split():
+            if "/" in tok:
+                mimes.add(tok.strip())
+    return mimes
+
+
+class TestGnome49ExtensionCompat(unittest.TestCase):
+    """Static guards preventing GNOME 45-49 / Clutter-17 / Cogl-17 API regressions."""
+
+    FORBIDDEN_APIS: tuple[tuple[str, str], ...] = (
+        (r"\bClutter\.Point\b", "Clutter.Point removed in GNOME 49 (use Graphene.Point)"),
+        (r"\bClutter\.Rect\b", "Clutter.Rect removed in Clutter-17 (use Graphene.Rect / Mtk.Rectangle)"),
+        (r"\bClutter\.Size\b", "Clutter.Size removed in Clutter-17 (use Graphene.Size)"),
+        (r"\bClutter\.Vertex\b", "Clutter.Vertex removed in Clutter-17 (use Graphene.Point3D)"),
+        (r"\bClutter\.Container\b", "Clutter.Container removed in GNOME 46+"),
+        (r"\.add_actor\s*\(", "Clutter.Actor.add_actor removed in GNOME 46+ (use add_child)"),
+        (r"\.remove_actor\s*\(", "Clutter.Actor.remove_actor removed in GNOME 46+ (use remove_child)"),
+        (r"\bMeta\.Rectangle\b", "Meta.Rectangle removed in GNOME 46+ (use Mtk.Rectangle)"),
+        (r"\bSt\.IconType\b", "St.IconType removed in legacy GNOME Shell"),
+        (r"\bClutter\.Gravity\b", "Clutter.Gravity removed in legacy Clutter"),
+        (r"\bClutter\.Texture\b", "Clutter.Texture removed in legacy Clutter"),
+        (r"\bimports\.", "Legacy pre-ESM `imports.*` syntax forbidden in GNOME 45+"),
+        (r"\bExtensionUtils\b", "Legacy pre-ESM ExtensionUtils forbidden in GNOME 45+"),
+        (r"\bMainloop\b", "Legacy `Mainloop` module forbidden (use GLib.timeout_add / idle_add)"),
+        (r"\bTweener\b", "Legacy `Tweener` module forbidden (use actor.ease)"),
+    )
+
+    def test_no_removed_gnome49_apis_in_extension_js(self) -> None:
+        js_files = sorted(EXT_DIR.rglob("*.js"))
+        self.assertGreater(len(js_files), 0, "No JS files found under src/extension/")
+
+        violations: list[str] = []
+        for jf in js_files:
+            stripped = _strip_js_comments(jf.read_text(encoding="utf-8"))
+            rel = jf.relative_to(REPO_ROOT).as_posix()
+            for pattern, reason in self.FORBIDDEN_APIS:
+                for m in re.finditer(pattern, stripped):
+                    lineno = stripped[: m.start()].count("\n") + 1
+                    violations.append(f"{rel}:{lineno}: {reason} (matched `{m.group(0)}`)")
+
+        self.assertEqual(
+            violations,
+            [],
+            "Detected removed/legacy GNOME Shell APIs:\n  - " + "\n  - ".join(violations),
+        )
+
+    def test_glass_shader_guards_cogl_shader_type(self) -> None:
+        shader_js = EXT_DIR / "modules" / "glassShader.js"
+        stripped = _strip_js_comments(shader_js.read_text(encoding="utf-8"))
+        for lineno, line in enumerate(stripped.splitlines(), 1):
+            if "Clutter.ShaderType" in line:
+                self.assertIn(
+                    "Cogl.ShaderType",
+                    line,
+                    f"glassShader.js:{lineno} uses Clutter.ShaderType without Cogl.ShaderType guard",
+                )
+
+    def test_i18n_js_is_strictly_glib_only(self) -> None:
+        i18n_js = EXT_DIR / "modules" / "i18n.js"
+        text = i18n_js.read_text(encoding="utf-8")
+        imports = re.findall(r"^\s*import\s+.*?from\s+['\"]([^'\"]+)['\"]", text, flags=re.MULTILINE)
+        self.assertEqual(
+            imports,
+            ["gi://GLib"],
+            f"modules/i18n.js must stay strictly GLib-only for dual Shell/GTK4 prefs context; got {imports}",
+        )
+
+    def test_prefs_js_does_not_import_shell_compositor(self) -> None:
+        prefs_js = EXT_DIR / "prefs.js"
+        text = prefs_js.read_text(encoding="utf-8")
+        imports = re.findall(r"^\s*import\s+.*?from\s+['\"]([^'\"]+)['\"]", text, flags=re.MULTILINE)
+        forbidden_prefixes = (
+            "gi://St",
+            "gi://Shell",
+            "gi://Meta",
+            "gi://Clutter",
+            "gi://Cogl",
+            "resource:///org/gnome/shell/",
+        )
+        bad = [imp for imp in imports if imp.startswith(forbidden_prefixes)]
+        self.assertEqual(
+            bad,
+            [],
+            f"prefs.js runs in GTK4 process and must not import Shell compositor modules: {bad}",
+        )
+
+    def test_metadata_and_gschema_key_integrity(self) -> None:
+        meta = json.loads((EXT_DIR / "metadata.json").read_text(encoding="utf-8"))
+        for ver in ("47", "48", "49"):
+            self.assertIn(ver, meta.get("shell-version", []), f"metadata.json missing shell-version {ver}")
+
+        schema_xml = EXT_DIR / "schemas" / "org.gnome.shell.extensions.aero7-glass.gschema.xml"
+        root = ET.parse(schema_xml).getroot()
+        schema_el = root.find("schema")
+        self.assertIsNotNone(schema_el)
+        self.assertEqual(schema_el.attrib.get("id"), meta.get("settings-schema"))
+
+        schema_keys = {el.attrib["name"] for el in schema_el.findall("key")}
+        self.assertGreaterEqual(len(schema_keys), 30)
+
+        # Verify all `this._settings` / `settings` GSettings key accesses resolve to declared schema keys
+        own_settings_rx = re.compile(
+            r"(?:this\._settings|\bsettings)\.(?:get_boolean|get_int|get_double|get_string|get_strv"
+            r"|set_boolean|set_int|set_double|set_string|set_strv|bind)\s*\(\s*['\"]([a-z0-9-]+)['\"]"
+        )
+        keybinding_rx = re.compile(r"addKeybinding\s*\(\s*['\"]([a-z0-9-]+)['\"]")
+        missing: list[str] = []
+        for jf in sorted(EXT_DIR.rglob("*.js")):
+            stripped = _strip_js_comments(jf.read_text(encoding="utf-8"))
+            rel = jf.relative_to(REPO_ROOT).as_posix()
+            for rx in (own_settings_rx, keybinding_rx):
+                for m in rx.finditer(stripped):
+                    key = m.group(1)
+                    if key not in schema_keys:
+                        missing.append(f"{rel}: unknown key '{key}'")
+
+        self.assertEqual(missing, [], "Unknown extension GSettings keys:\n  " + "\n  ".join(missing))
+
+    def test_extension_disable_destroys_all_created_managers(self) -> None:
+        ext_text = _strip_js_comments((EXT_DIR / "extension.js").read_text(encoding="utf-8"))
+        enable_match = re.search(r"enable\s*\(\)\s*\{(.*?)\n    \}", ext_text, flags=re.DOTALL)
+        disable_match = re.search(r"disable\s*\(\)\s*\{(.*?)\n    \}", ext_text, flags=re.DOTALL)
+        self.assertIsNotNone(enable_match, "extension.js missing enable()")
+        self.assertIsNotNone(disable_match, "extension.js missing disable()")
+
+        enable_body = enable_match.group(1)
+        disable_body = disable_match.group(1)
+
+        created_managers = set(re.findall(r"this\.(_[a-zA-Z0-9]+)\s*=\s*new\s+Aero", enable_body))
+        self.assertGreaterEqual(len(created_managers), 8)
+        for mgr in sorted(created_managers):
+            self.assertIn(
+                f"this.{mgr}?.destroy()",
+                disable_body,
+                f"extension.js disable() must destroy manager `{mgr}`",
+            )
+        self.assertIn("disconnect(this._settingsSignalId)", disable_body)
+
+
+class TestInstallUninstallSymmetry(unittest.TestCase):
+    """Static bidirectional symmetry audit between src/scripts/install.sh and uninstall.sh."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.install_text = INSTALL_SH.read_text(encoding="utf-8")
+        cls.uninstall_text = UNINSTALL_SH.read_text(encoding="utf-8")
+        cls.uninstall_rm_paths = _extract_uninstall_rm_paths(cls.uninstall_text)
+
+    def test_installed_directories_and_assets_removed_symmetrically(self) -> None:
+        # Every user-home directory / artifact created by install.sh must be removed or restored by uninstall.sh
+        installed_targets = _extract_install_user_dirs(self.install_text)
+        self.assertGreaterEqual(len(installed_targets), 12)
+        rm_set = set(self.uninstall_rm_paths)
+        missing_in_uninstall = sorted(installed_targets - rm_set)
+        self.assertEqual(
+            missing_in_uninstall,
+            [],
+            f"uninstall.sh does not remove installed paths: {missing_in_uninstall}",
+        )
+        # Also verify gtk-4.0/gtk.css backup & restore symmetry
+        self.assertIn("gtk.css.aero7-backup", self.install_text)
+        self.assertIn("gtk.css.aero7-backup", self.uninstall_text)
+        self.assertIn('rm -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css"', self.uninstall_text)
+
+    def test_desktop_files_match_src_install_and_uninstall(self) -> None:
+        src_desktops = {
+            p.name.replace(".desktop.tmpl", ".desktop")
+            for p in SRC_DIR.rglob("*.desktop.tmpl")
+        }
+        install_desktops, _ = _extract_install_desktop_and_bins(self.install_text)
+        uninstall_desktops = {
+            Path(p).name
+            for p in self.uninstall_rm_paths
+            if "/.local/share/applications/" in p and p.endswith(".desktop")
+        }
+
+        self.assertEqual(
+            src_desktops,
+            install_desktops,
+            f"Mismatch between src *.desktop.tmpl ({sorted(src_desktops)}) and install.sh ({sorted(install_desktops)})",
+        )
+        missing_uninstall = sorted(install_desktops - uninstall_desktops)
+        self.assertEqual(
+            missing_uninstall,
+            [],
+            f"Installed .desktop files missing from uninstall.sh: {missing_uninstall}",
+        )
+
+    def test_binary_wrappers_symmetry(self) -> None:
+        _, install_bins = _extract_install_desktop_and_bins(self.install_text)
+        uninstall_bins = {
+            Path(p).name
+            for p in self.uninstall_rm_paths
+            if "/.local/bin/" in p
+        }
+        self.assertEqual(len(install_bins), 9, f"Expected 9 native app binaries in install.sh, got {sorted(install_bins)}")
+        self.assertEqual(
+            install_bins,
+            uninstall_bins,
+            f"Binary wrapper asymmetry: only_in_install={sorted(install_bins - uninstall_bins)}, "
+            f"only_in_uninstall={sorted(uninstall_bins - install_bins)}",
+        )
+
+    def test_fonts_and_sounds_install_uninstall_paths(self) -> None:
+        self.assertIn('.local/share/fonts/aero7-win7', self.install_text)
+        self.assertIn('.local/share/fonts/aero7-win7', self.uninstall_text)
+        self.assertIn('.local/share/sounds/Aero7-Sounds', self.install_text)
+        self.assertIn('.local/share/sounds/Aero7-Sounds', self.uninstall_text)
+        self.assertIn('.config/autostart/aero7-login-sound.desktop', self.install_text)
+        self.assertIn('.config/autostart/aero7-login-sound.desktop', self.uninstall_text)
+
+    def test_mime_handlers_symmetry(self) -> None:
+        install_mimes = _extract_mime_types(self.install_text)
+        uninstall_mimes = _extract_mime_types(self.uninstall_text)
+        self.assertGreaterEqual(len(install_mimes), 9)
+        self.assertEqual(
+            install_mimes,
+            uninstall_mimes,
+            f"MIME handler asymmetry: missing_in_uninstall={sorted(install_mimes - uninstall_mimes)}, "
+            f"extra_in_uninstall={sorted(uninstall_mimes - install_mimes)}",
+        )
+
+    def test_extension_enable_disable_symmetry(self) -> None:
+        # Extensions disabled by install.sh must be re-enabled by uninstall.sh, and vice versa
+        for stock_ext in (
+            "background-logo@fedorahosted.org",
+            "desktop-icons@gnome-shell-extensions.gcampax.github.com",
+        ):
+            self.assertIn(f"gnome-extensions disable {stock_ext}", self.install_text)
+            self.assertIn(f"gnome-extensions enable {stock_ext}", self.uninstall_text)
+        self.assertIn("gnome-extensions enable '${EXT_UUID}'", self.install_text)
+        self.assertIn("gnome-extensions disable '${EXT_UUID}'", self.uninstall_text)
+
+    def test_gdm_backup_and_restore_symmetry(self) -> None:
+        # install.sh must never overwrite an existing stock .aero7-backup
+        self.assertIn('if [[ ! -f "${BACKUP}" ]]; then', self.install_text)
+        self.assertIn("/usr/share/backgrounds/aero7-glass", self.install_text)
+        self.assertIn('install -m 0644 "${BACKUP}" "${GRES}"', self.uninstall_text)
+        self.assertIn("rm -rf /usr/share/backgrounds/aero7-glass", self.uninstall_text)
+
+    def test_gsettings_reset_symmetry(self) -> None:
+        """Every GSettings key set by install.sh (except enabled-extensions managed via gnome-extensions) must be reset by uninstall.sh."""
+        install_pairs = _extract_gsettings_set_pairs(self.install_text)
+        uninstall_pairs = _extract_gsettings_reset_pairs(self.uninstall_text)
+        # enabled-extensions is toggled symmetrically via `gnome-extensions disable/enable`
+        install_pairs.discard(("org.gnome.shell", "enabled-extensions"))
+
+        missing_resets = sorted(install_pairs - uninstall_pairs)
+        self.assertEqual(
+            missing_resets,
+            [],
+            "GSettings keys set in install.sh but NOT reset in uninstall.sh:\n  - "
+            + "\n  - ".join(f"{s} {k}" for s, k in missing_resets),
+        )
+
+    def test_uninstall_has_no_duplicate_rm_entries(self) -> None:
+        counts = Counter(self.uninstall_rm_paths)
+        dups = sorted(p for p, c in counts.items() if c > 1)
+        self.assertEqual(
+            dups,
+            [],
+            f"Duplicate paths found in uninstall.sh `rm -rf` block: {dups}",
+        )
+
+    def test_uninstall_run_as_user_follows_charter_runuser_contract(self) -> None:
+        """Charter §3.5: use `runuser -u ... env XDG_RUNTIME_DIR=... DBUS_SESSION_BUS_ADDRESS=... bash -c`, never `su -`."""
+        m = re.search(r"run_as_user\(\)\s*\{(.*?)\n\}", self.uninstall_text, flags=re.DOTALL)
+        self.assertIsNotNone(m, "uninstall.sh missing run_as_user()")
+        body = m.group(1)
+        self.assertNotIn("su - ", body, "uninstall.sh run_as_user() must not use `su -` login shell")
+        self.assertIn("runuser", body, "uninstall.sh run_as_user() must use `runuser -u`")
+        self.assertIn("XDG_RUNTIME_DIR", body, "uninstall.sh run_as_user() must propagate XDG_RUNTIME_DIR")
+        self.assertIn("bash -c", body, "uninstall.sh run_as_user() must run string commands via `bash -c`")
+
+    def test_uninstall_refreshes_font_cache_after_font_removal(self) -> None:
+        """install.sh runs `fc-cache -f` after installing BYOA fonts; uninstall.sh should also refresh fontconfig cache."""
+        self.assertIn("fc-cache", self.install_text)
+        self.assertIn(
+            "fc-cache",
+            self.uninstall_text,
+            "uninstall.sh removes ~/.local/share/fonts/aero7-win7 without running `fc-cache -f`",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
