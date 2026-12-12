@@ -33,7 +33,7 @@ ARCHIVE_EXTS = {
 }
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico", ".svg", ".tif", ".tiff"}
 AUDIO_EXTS = {".mp3", ".flac", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".opus", ".wma"}
-VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".flv", ".m4v"}
+VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".flv", ".m4v", ".mpg", ".mpeg", ".ts", ".3gp", ".ogv"}
 SCRIPT_EXTS = {".sh", ".bash", ".zsh", ".py", ".js", ".ts", ".pl", ".rb", ".run", ".AppImage"}
 TEXT_EXTS = {".txt", ".md", ".log", ".json", ".xml", ".yaml", ".yml", ".ini", ".conf", ".cfg", ".css", ".html", ".c", ".h", ".cpp", ".rs", ".go", ".java"}
 
@@ -70,6 +70,59 @@ class DriveEntry:
         if self.total_bytes <= 0:
             return 0.0
         return max(0.0, min(1.0, self.used_bytes / self.total_bytes))
+
+
+@dataclass
+class TemplateEntry:
+    name: str
+    filename: str
+    path: Path
+    icon_name: str
+    is_dir: bool = False
+
+
+@dataclass(frozen=True)
+class SelectionSummary:
+    total_count: int
+    file_count: int
+    folder_count: int
+    total_file_bytes: int
+
+    @property
+    def has_files(self) -> bool:
+        return self.file_count > 0
+
+    @property
+    def has_folders(self) -> bool:
+        return self.folder_count > 0
+
+    @property
+    def files_only(self) -> bool:
+        return self.file_count > 0 and self.folder_count == 0
+
+    @property
+    def folders_only(self) -> bool:
+        return self.folder_count > 0 and self.file_count == 0
+
+
+def summarize_selection(entries: list[FileEntry]) -> SelectionSummary:
+    """Aggregate count and total file size across selected entries."""
+    file_count = 0
+    folder_count = 0
+    total_bytes = 0
+    for e in entries:
+        if e.is_dir:
+            folder_count += 1
+        else:
+            file_count += 1
+            if e.size > 0:
+                total_bytes += int(e.size)
+    return SelectionSummary(
+        total_count=len(entries),
+        file_count=file_count,
+        folder_count=folder_count,
+        total_file_bytes=total_bytes,
+    )
 
 
 def get_xdg_dirs() -> dict[str, Path]:
@@ -141,6 +194,8 @@ def classify_file_icon(name: str, is_dir: bool, path: Path | None, xdg: dict[str
         return "audio-x-generic", "type.audio"
     if ext in VIDEO_EXTS or content_type.startswith("video/"):
         return "video-x-generic", "type.video"
+    if ext == ".desktop" or content_type == "application/x-desktop":
+        return "application-x-executable", "type.shortcut"
     if ext in SCRIPT_EXTS or content_type in ("application/x-executable", "application/x-shellscript"):
         return "text-x-script", "type.script"
     if ext in TEXT_EXTS or content_type.startswith("text/"):
@@ -496,16 +551,184 @@ def create_folder(parent_path: str, folder_name: str) -> Path:
 
 def create_text_file(parent_path: str, filename: str) -> Path:
     dest = unique_dest_path(Path(parent_path), filename.strip() or "New Text Document.txt")
-    dest.write_text("", encoding="utf-8")
+    dest.write_bytes(b"")
     return dest
 
 
-def rename_entry(entry: FileEntry, new_name: str) -> None:
+def create_markdown_file(parent_path: str, filename: str = "New Markdown Document.md") -> Path:
+    clean = filename.strip() or "New Markdown Document.md"
+    dest = unique_dest_path(Path(parent_path), clean)
+    heading = dest.stem or "Document"
+    dest.write_bytes(f"# {heading}\n\n".encode("utf-8"))
+    return dest
+
+
+def create_shell_script(parent_path: str, filename: str = "New Shell Script.sh") -> Path:
+    clean = filename.strip() or "New Shell Script.sh"
+    dest = unique_dest_path(Path(parent_path), clean)
+    dest.write_bytes(b"#!/usr/bin/env bash\n\n")
+    try:
+        cur_mode = stat.S_IMODE(dest.stat().st_mode)
+        exec_bits = ((cur_mode & 0o444) >> 2) | stat.S_IXUSR
+        os.chmod(dest, cur_mode | exec_bits)
+    except OSError:
+        pass
+    return dest
+
+
+def create_desktop_shortcut(parent_path: str, filename: str = "New Shortcut.desktop") -> Path:
+    clean = filename.strip() or "New Shortcut.desktop"
+    dest = unique_dest_path(Path(parent_path), clean)
+    title = dest.stem or "New Shortcut"
+    content = (
+        "[Desktop Entry]\n"
+        "Version=1.0\n"
+        "Type=Application\n"
+        f"Name={title}\n"
+        "Comment=\n"
+        "Exec=\n"
+        "Icon=application-x-executable\n"
+        "Terminal=false\n"
+    )
+    dest.write_bytes(content.encode("utf-8"))
+    try:
+        cur_mode = stat.S_IMODE(dest.stat().st_mode)
+        exec_bits = ((cur_mode & 0o444) >> 2) | stat.S_IXUSR
+        os.chmod(dest, cur_mode | exec_bits)
+    except OSError:
+        pass
+    return dest
+
+
+def create_builtin_item(parent_path: str, kind: str, filename: str | None = None) -> Path:
+    """Create a built-in New menu item ('folder', 'txt', 'md', 'sh', 'desktop')."""
+    if kind == "folder":
+        return create_folder(parent_path, filename or "New folder")
+    if kind == "txt":
+        return create_text_file(parent_path, filename or "New Text Document.txt")
+    if kind == "md":
+        return create_markdown_file(parent_path, filename or "New Markdown Document.md")
+    if kind == "sh":
+        return create_shell_script(parent_path, filename or "New Shell Script.sh")
+    if kind == "desktop":
+        return create_desktop_shortcut(parent_path, filename or "New Shortcut.desktop")
+    raise ValueError(f"Unsupported built-in template kind: {kind}")
+
+
+def get_templates_dir() -> Path | None:
+    """
+    Resolve XDG user templates directory via GLib.UserDirectory.DIRECTORY_TEMPLATES.
+    Guards against XDG's disabled sentinel where XDG_TEMPLATES_DIR == $HOME.
+    """
+    home = Path.home()
+    try:
+        home_resolved = home.resolve()
+    except OSError:
+        home_resolved = home
+
+    cand: Path | None = None
+    try:
+        raw = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_TEMPLATES)
+        if raw:
+            cand = Path(raw)
+    except Exception:
+        cand = None
+
+    if cand is None:
+        fallback = home / "Templates"
+        if fallback.is_dir():
+            cand = fallback
+
+    if cand is None or not cand.is_dir():
+        return None
+    try:
+        if cand.resolve() == home_resolved:
+            return None
+    except OSError:
+        pass
+    return cand
+
+
+def list_xdg_templates(templates_dir: Path | None = None, limit: int = 32) -> list[TemplateEntry]:
+    """Scan the XDG Templates directory and return sorted user custom template entries."""
+    tdir = templates_dir if templates_dir is not None else get_templates_dir()
+    if tdir is None or not tdir.is_dir():
+        return []
+    try:
+        if tdir.resolve() == Path.home().resolve():
+            return []
+    except OSError:
+        pass
+
+    xdg = get_xdg_dirs()
+    out: list[TemplateEntry] = []
+    try:
+        children = sorted(tdir.iterdir(), key=lambda c: c.name.lower())
+    except OSError:
+        return out
+
+    for child in children:
+        name = child.name
+        if not name or name.startswith(".") or name.endswith("~"):
+            continue
+        try:
+            is_dir = child.is_dir()
+            if not is_dir and not child.is_file():
+                continue
+        except OSError:
+            continue
+        icon_name, _type_key = classify_file_icon(name, is_dir, child if is_dir else None, xdg)
+        out.append(
+            TemplateEntry(
+                name=name,
+                filename=name,
+                path=child,
+                icon_name=icon_name,
+                is_dir=is_dir,
+            )
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def create_from_template(parent_path: str, template_path: str | Path) -> Path:
+    """Copy a user XDG template file or directory into `parent_path` with a unique name."""
+    src = Path(template_path)
+    parent = Path(parent_path)
+    if not src.exists():
+        raise FileNotFoundError(f"Template not found: {src}")
+    if not parent.is_dir():
+        raise NotADirectoryError(f"Destination is not a directory: {parent}")
+
+    base_name = src.name
+    if not base_name or "/" in base_name or "\\" in base_name or base_name in (".", ".."):
+        raise ValueError(f"Invalid template name: {base_name}")
+
+    dest = unique_dest_path(parent, base_name)
+    if src.is_dir():
+        shutil.copytree(str(src), str(dest), symlinks=True)
+    else:
+        shutil.copy2(str(src), str(dest))
+        try:
+            os.utime(dest, None)
+        except OSError:
+            pass
+    return dest
+
+
+def rename_entry(entry: FileEntry, new_name: str) -> str | None:
     clean = new_name.strip()
-    if not clean or "/" in clean:
-        return
+    if not clean or "/" in clean or "\\" in clean or clean in (".", ".."):
+        return None
+    if clean == entry.display_name or clean == entry.name:
+        return entry.uri
     gfile = Gio.File.new_for_uri(entry.uri)
-    gfile.set_display_name(clean, None)
+    renamed = gfile.set_display_name(clean, None)
+    try:
+        return renamed.get_uri() if renamed is not None else None
+    except Exception:
+        return None
 
 
 def trash_entries(entries: list[FileEntry]) -> int:
