@@ -288,8 +288,10 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
         this._winY = 0;
         this._winW = 600;
         this._winH = 48;
-        this._screenW = 2560;
-        this._screenH = 1440;
+        this._monX = params.monX ?? 0;
+        this._monY = params.monY ?? 0;
+        this._screenW = params.screenW ?? 2560;
+        this._screenH = params.screenH ?? 1440;
         this._radius = 7.0;
         this._topOnly = 1.0;
         this._warnedOnce = false;
@@ -312,6 +314,8 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
             uniform float u_win_y;
             uniform float u_win_w;
             uniform float u_win_h;
+            uniform float u_mon_x;
+            uniform float u_mon_y;
             uniform float u_screen_w;
             uniform float u_screen_h;
             uniform float u_radius;
@@ -342,9 +346,14 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
 
                 vec4 bg = (u_has_blur > 0.5) ? texture2D(tex, uv) : vec4(0.0);
 
-                // True screen-space diagonal light refraction streaks (real parallax when dragging windows!)
-                vec2 suv = (vec2(u_win_x, u_win_y) + px) / vec2(max(1.0, u_screen_w), max(1.0, u_screen_h));
-                float diag = fract(suv.x * 2.5 + suv.y * 1.55);
+                // Monitor-local screen-space diagonal light refraction streaks
+                // Anchored to the active monitor's origin (u_mon_x, u_mon_y) and normalized by
+                // geometric-mean span sqrt(w*h) so 16:9 stays bit-identical while secondary,
+                // portrait, and ultrawide displays keep consistent streak angle with zero stretching.
+                vec2 localPos = (vec2(u_win_x, u_win_y) - vec2(u_mon_x, u_mon_y)) + px;
+                float refSpan = max(1.0, sqrt(max(1.0, u_screen_w) * max(1.0, u_screen_h)));
+                vec2 suv = localPos / refSpan;
+                float diag = fract(suv.x * 1.875 + suv.y * 2.0666667);
                 float s1 = smoothstep(0.06, 0.18, diag) * (1.0 - smoothstep(0.18, 0.36, diag));
                 float s2 = smoothstep(0.52, 0.60, diag) * (1.0 - smoothstep(0.60, 0.74, diag));
                 float streaks = (s1 * 0.50 + s2 * 0.32) * u_streak * mix(0.32, 1.0, u_focused);
@@ -434,6 +443,14 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
                 geomChanged = true;
             }
         }
+        if (opts.monX !== undefined && opts.monX !== this._monX) {
+            this._monX = opts.monX;
+            geomChanged = true;
+        }
+        if (opts.monY !== undefined && opts.monY !== this._monY) {
+            this._monY = opts.monY;
+            geomChanged = true;
+        }
         if (opts.screenW !== undefined) {
             const sw = Math.max(1, opts.screenW);
             if (sw !== this._screenW) {
@@ -468,6 +485,14 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
             this.queue_repaint();
     }
 
+    invalidateUniforms() {
+        this._texBound = false;
+        this._styleDirty = true;
+        this._posDirty = true;
+        this._geomDirty = true;
+        this.queue_repaint();
+    }
+
     vfunc_paint_target(node, paintContext) {
         try {
             if (!this._texBound) {
@@ -492,6 +517,8 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
             if (this._geomDirty) {
                 setFloatUniform(this, 'u_win_w', this._winW);
                 setFloatUniform(this, 'u_win_h', this._winH);
+                setFloatUniform(this, 'u_mon_x', this._monX);
+                setFloatUniform(this, 'u_mon_y', this._monY);
                 setFloatUniform(this, 'u_screen_w', this._screenW);
                 setFloatUniform(this, 'u_screen_h', this._screenH);
                 setFloatUniform(this, 'u_radius', this._radius);
@@ -664,7 +691,10 @@ export function createGlassBackdrop(options = {}) {
         container.add_child(sheenLayer);
     }
 
+    let destroyed = false;
     const updateGlass = (next = {}) => {
+        if (destroyed)
+            return;
         let nextHasBlur;
         if (next.blurRadius !== undefined) {
             blurEffect.radius = next.blurRadius;
@@ -689,6 +719,18 @@ export function createGlassBackdrop(options = {}) {
             sheenLayer.style = `background-color: ${rgbToCss(rgb, next.opacity ?? opacity)};`;
         }
     };
+
+    container.connect('destroy', () => {
+        destroyed = true;
+        try {
+            blurEffect.enabled = false;
+            if (shaderEffect)
+                shaderEffect.enabled = false;
+            blurLayer.clear_effects?.();
+        } catch (_e) {
+            // Actor or effects already disposed
+        }
+    });
 
     return {
         actor: container,
