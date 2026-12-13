@@ -1,5 +1,6 @@
 /* {{meta.display_name}} v{{meta.version}} - GDM Login Screen & Lock Screen Overlay */
-/* Calibrated against Windows 7 Ultimate SP1 authui.dll glass frames & buttons. */
+/* 1:1 calibrated against Windows 7 Ultimate SP1 authui.dll / LogonUI & basebrd.dll. */
+/* Strictly GNOME Shell 47-49 St CSS compliant (no backdrop-filter or CSS3 linear-gradient). */
 /* Appended additively to compiled gnome-shell CSS inside custom gresource (with immutable .aero7-backup). */
 
 #lockDialogGroup {
@@ -10,41 +11,61 @@
   background-repeat: no-repeat;
 }
 
-/* Subtle translucent sapphire top bar on GDM/Lock screen so aurora wallpaper breathes */
+/* Transparent top bar on GDM & Lock Screen so full-bleed Win7 aurora wallpaper breathes */
 #panel.login-screen,
 #panel.lock-screen {
-  background-gradient-direction: vertical;
-  background-gradient-start: {{gdm.panel_bg_top}};
-  background-gradient-end: {{gdm.panel_bg_bot}};
-  border-bottom: 1px solid {{gdm.panel_border}};
-  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.30);
+  background-color: transparent;
+  background-gradient-direction: none;
+  border-bottom: none;
+  box-shadow: none;
   color: {{colors.text_on_glass}};
 }
 
 #panel.login-screen .panel-button,
 #panel.lock-screen .panel-button {
   color: {{colors.text_on_glass}};
-  text-shadow: {{gdm.text_shadow}};
+  text-shadow: {{lockscreen.text_shadow}};
 }
 
+#panel.login-screen .panel-button:hover,
+#panel.lock-screen .panel-button:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+}
+
+/* Transparent floating auth container (no heavy dark-grey outer card) */
 .login-dialog,
-.unlock-dialog {
+.unlock-dialog,
+.login-dialog-prompt-layout,
+.unlock-dialog-prompt-box,
+.aero7-lock-floating-prompt {
   background-color: transparent;
+  background-gradient-direction: none;
+  border: none;
+  box-shadow: none;
   font-family: {{fonts.ui_sans}};
 }
 
-/* Iconic Windows 7 authui.dll rounded glass avatar frame (top crystal highlight + bottom aqua bevel) */
+/* Iconic Windows 7 authui.dll double-layer crystal glass rounded-square avatar frame */
+/* Do NOT set background-gradient-direction on .user-icon itself so GNOME 49 background-image portraits render visibly */
 .login-dialog .user-icon,
 .unlock-dialog .user-icon,
 .user-widget .user-icon,
 .user-widget.vertical .user-icon {
-  border-radius: {{gdm.avatar_radius}};
-  border: 2px solid {{gdm.avatar_border}};
-  background-gradient-direction: vertical;
-  background-gradient-start: {{gdm.avatar_glass_top}};
-  background-gradient-end: {{gdm.avatar_glass_bot}};
-  box-shadow: {{gdm.avatar_shadow}};
+  border-radius: {{lockscreen.avatar_radius}};
+  border: 2px solid {{lockscreen.avatar_inner_bevel}};
+  background-color: rgba(24, 72, 128, 0.30);
+  background-gradient-direction: none;
+  box-shadow: {{lockscreen.avatar_shadow}};
   transition-duration: 160ms;
+}
+
+.login-dialog .user-widget.vertical .user-icon,
+.unlock-dialog .user-widget.vertical .user-icon {
+  width: {{lockscreen.avatar_frame_size}};
+  height: {{lockscreen.avatar_frame_size}};
+  icon-size: {{lockscreen.avatar_inner_size}};
+  border-radius: {{lockscreen.avatar_radius}};
 }
 
 .login-dialog-user-list-item:hover .user-icon,
@@ -54,40 +75,70 @@
   box-shadow: {{gdm.avatar_hover_glow}};
 }
 
-/* User Picker Tile Hover & Focus Glass Card */
+/* User Picker Tile & Not-Listed Translucent Glass Cards (high specificity to override GNOME 49 dark pills) */
+.login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item,
 .login-dialog-user-list-item {
   border-radius: {{metrics.window_radius_outer}};
-  border: 1px solid transparent;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  background-color: rgba(14, 52, 96, 0.32) !important;
   padding: 6px 10px;
   transition-duration: 150ms;
 }
 
+.login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:hover,
+.login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:focus,
+.login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:selected,
 .login-dialog-user-list-item:hover,
 .login-dialog-user-list-item:focus {
   border-color: {{gdm.card_hover_border}};
+  background-color: rgba(42, 128, 206, 0.42) !important;
   background-gradient-direction: vertical;
   background-gradient-start: {{gdm.card_hover_top}};
   background-gradient-end: {{gdm.card_hover_bot}};
   box-shadow: 0 6px 20px rgba(0, 18, 42, 0.38);
 }
 
-/* High-Contrast Luminous White Typography Over Aurora Logon Wallpaper */
+.login-dialog .login-dialog-not-listed-button,
+.login-dialog-not-listed-button {
+  background-color: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+
+.login-dialog .login-dialog-not-listed-button:hover,
+.login-dialog .login-dialog-not-listed-button:focus {
+  background-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(210, 240, 255, 0.56);
+  border-radius: 4px;
+}
+
+/* High-Contrast Luminous White Win7 Typography Over Aurora Logon Wallpaper */
 .login-dialog-username,
 .login-dialog-user-list-item-name,
 .user-widget-label,
 .login-dialog-prompt-label,
 .login-dialog-not-listed-label,
 .unlock-dialog-clock-time,
-.unlock-dialog-clock-date {
+.unlock-dialog-clock-date,
+.aero7-lock-username {
   color: {{colors.text_on_glass}};
-  text-shadow: {{gdm.text_shadow}};
+  text-shadow: {{lockscreen.text_shadow}};
+}
+
+.login-dialog-username,
+.user-widget.vertical .user-widget-label,
+.aero7-lock-username {
+  font-size: {{lockscreen.username_size}};
+  font-weight: 400;
 }
 
 .login-dialog-message-hint,
 .unlock-dialog-clock-hint,
-.login-dialog-banner {
-  color: {{gdm.hint_color}};
-  text-shadow: {{gdm.text_shadow}};
+.login-dialog-banner,
+.aero7-lock-status {
+  color: {{lockscreen.status_color}};
+  font-size: {{lockscreen.status_size}};
+  text-shadow: {{lockscreen.text_shadow}};
 }
 
 .login-dialog-not-listed-button:hover .login-dialog-not-listed-label,
@@ -103,49 +154,104 @@
   border: 1px solid {{gdm.warning_border}};
   background-color: {{gdm.warning_bg}};
   color: {{colors.text_on_glass}};
-  padding: 4px 10px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
+  padding: 4px 12px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.76);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
 }
 
-/* Crisp Opaque White Password Field + Luminous Cyan Focus Halo */
+/* Crisp Pure-White Win7 Recessed Password Field + Luminous Cyan Focus Halo (overrides GNOME 49 .login-dialog rule) */
+.login-dialog .login-dialog-prompt-entry,
+.unlock-dialog .login-dialog-prompt-entry,
 .login-dialog-prompt-entry {
-  border-radius: {{metrics.button_radius}};
-  border: 1px solid {{gdm.entry_border}};
-  background-color: {{gdm.entry_bg}};
-  color: {{colors.text_primary}};
+  border-radius: {{lockscreen.entry_radius}} !important;
+  border: 1px solid {{lockscreen.entry_border}};
+  background-color: {{lockscreen.entry_bg}} !important;
+  color: {{colors.text_primary}} !important;
+  caret-color: {{colors.text_primary}} !important;
   selection-background-color: {{colors.accent_bg}};
   selected-color: {{colors.accent_fg}};
-  box-shadow: {{gdm.entry_shadow}};
+  box-shadow: {{lockscreen.entry_shadow}};
   padding: 6px 10px;
   transition-duration: 140ms;
 }
 
+.login-dialog .login-dialog-prompt-entry StLabel.hint-text,
+.unlock-dialog .login-dialog-prompt-entry StLabel.hint-text {
+  color: #6b737e !important;
+}
+
+.login-dialog .login-dialog-prompt-entry:hover,
+.unlock-dialog .login-dialog-prompt-entry:hover,
 .login-dialog-prompt-entry:hover {
-  border-color: #ffffff;
-  background-color: {{gdm.entry_bg_focus}};
-  box-shadow: 0 0 12px rgba(104, 208, 255, 0.64);
+  border-color: #82d8ff;
+  background-color: {{lockscreen.entry_bg_focus}} !important;
+  color: {{colors.text_primary}} !important;
+  box-shadow: 0 0 12px rgba(104, 208, 255, 0.66);
 }
 
+.login-dialog .login-dialog-prompt-entry:focus,
+.unlock-dialog .login-dialog-prompt-entry:focus,
 .login-dialog-prompt-entry:focus {
-  border-color: {{gdm.entry_focus_border}};
-  background-color: {{gdm.entry_bg_focus}};
-  box-shadow: {{gdm.entry_focus_shadow}};
+  border-color: {{lockscreen.entry_focus_border}};
+  background-color: {{lockscreen.entry_bg_focus}} !important;
+  color: {{colors.text_primary}} !important;
+  box-shadow: {{lockscreen.entry_focus_shadow}} !important;
 }
 
-/* authui.dll Translucent Glass Action Buttons (Session Gear, Switch User, Cancel/Back) */
+/* Win7 authui.dll Blue Crystal Submit / Default Action Button */
+.login-dialog-button.default,
+.login-dialog .modal-dialog-linked-button.default,
+.unlock-dialog .modal-dialog-linked-button.default {
+  border-radius: 4px;
+  border: 1px solid {{lockscreen.submit_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.submit_top}};
+  background-gradient-end: {{lockscreen.submit_bot}};
+  color: {{colors.text_on_glass}};
+  box-shadow: 0 2px 8px rgba(0, 14, 34, 0.42);
+  transition-duration: 130ms;
+}
+
+.login-dialog-button.default:hover,
+.login-dialog-button.default:focus,
+.login-dialog .modal-dialog-linked-button.default:hover,
+.login-dialog .modal-dialog-linked-button.default:focus,
+.unlock-dialog .modal-dialog-linked-button.default:hover,
+.unlock-dialog .modal-dialog-linked-button.default:focus {
+  border-color: {{lockscreen.submit_hover_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.submit_hover_top}};
+  background-gradient-end: {{lockscreen.submit_hover_bot}};
+  color: #ffffff;
+  box-shadow: {{lockscreen.submit_hover_glow}};
+}
+
+.login-dialog-button.default:active,
+.login-dialog .modal-dialog-linked-button.default:active,
+.unlock-dialog .modal-dialog-linked-button.default:active {
+  border-color: {{colors.btn_active_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.submit_active_top}};
+  background-gradient-end: {{lockscreen.submit_active_bot}};
+  box-shadow: inset 0 1px 3px rgba(0, 14, 36, 0.50);
+}
+
+/* authui.dll Translucent Crystal Glass Capsule Buttons (Switch User, Session Gear, Cancel) */
 .login-dialog-button,
 .login-dialog-button.cancel-button,
 .login-dialog-button.switch-user-button,
 .login-dialog-button.change-user-button,
-.login-dialog-button.login-dialog-session-list-button {
+.login-dialog-button.login-dialog-session-list-button,
+.aero7-lock-switch-user-btn,
+.aero7-lock-ime-btn {
   border-radius: 4px;
-  border: 1px solid {{gdm.btn_border}};
+  border: 1px solid {{lockscreen.capsule_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: {{gdm.btn_top}};
-  background-gradient-end: {{gdm.btn_bot}};
+  background-gradient-start: {{lockscreen.capsule_top}};
+  background-gradient-end: {{lockscreen.capsule_bot}};
   color: {{colors.text_on_glass}};
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.80);
+  text-shadow: 0 1px 3px rgba(0, 10, 24, 0.88);
+  box-shadow: 0 2px 8px rgba(0, 12, 32, 0.36);
   transition-duration: 140ms;
 }
 
@@ -158,36 +264,43 @@
 .login-dialog-button.change-user-button:hover,
 .login-dialog-button.change-user-button:focus,
 .login-dialog-button.login-dialog-session-list-button:hover,
-.login-dialog-button.login-dialog-session-list-button:focus {
-  border-color: {{gdm.btn_hover_border}};
+.login-dialog-button.login-dialog-session-list-button:focus,
+.aero7-lock-switch-user-btn:hover,
+.aero7-lock-switch-user-btn:focus,
+.aero7-lock-ime-btn:hover,
+.aero7-lock-ime-btn:focus {
+  border-color: {{lockscreen.capsule_hover_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: {{gdm.btn_hover_top}};
-  background-gradient-end: {{gdm.btn_hover_bot}};
+  background-gradient-start: {{lockscreen.capsule_hover_top}};
+  background-gradient-end: {{lockscreen.capsule_hover_bot}};
   color: #ffffff;
-  box-shadow: {{gdm.btn_hover_glow}};
+  box-shadow: {{lockscreen.capsule_hover_glow}};
 }
 
 .login-dialog-button:active,
 .login-dialog-button.cancel-button:active,
 .login-dialog-button.switch-user-button:active,
 .login-dialog-button.change-user-button:active,
-.login-dialog-button.login-dialog-session-list-button:active {
+.login-dialog-button.login-dialog-session-list-button:active,
+.aero7-lock-switch-user-btn:active,
+.aero7-lock-ime-btn:active {
   border-color: {{colors.btn_active_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: {{gdm.btn_active_top}};
-  background-gradient-end: {{gdm.btn_active_bot}};
-  box-shadow: inset 0 1px 3px rgba(0, 14, 36, 0.48);
+  background-gradient-start: {{lockscreen.capsule_active_top}};
+  background-gradient-end: {{lockscreen.capsule_active_bot}};
+  box-shadow: inset 0 1px 3px rgba(0, 14, 36, 0.50);
 }
 
-/* Ruby-Red Glass Accent for Destructive Power Actions on GDM Dialogs */
+/* Ruby-Red Crystal Glass Accent for Power Controls on GDM & Lock Screen */
 .login-dialog .modal-dialog-linked-button.destructive-action,
 .unlock-dialog .modal-dialog-linked-button.destructive-action {
-  border: 1px solid {{gdm.power_border}};
+  border: 1px solid {{lockscreen.power_border}};
   background-gradient-direction: vertical;
-  background-gradient-start: {{gdm.power_top}};
-  background-gradient-end: {{gdm.power_bot}};
+  background-gradient-start: {{lockscreen.power_top}};
+  background-gradient-end: {{lockscreen.power_bot}};
   color: {{colors.text_on_glass}};
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 228, 0.80);
+  transition-duration: 130ms;
 }
 
 .login-dialog .modal-dialog-linked-button.destructive-action:hover,
@@ -196,12 +309,32 @@
 .unlock-dialog .modal-dialog-linked-button.destructive-action:focus {
   border-color: #ffffff;
   background-gradient-direction: vertical;
-  background-gradient-start: {{gdm.power_hover_top}};
-  background-gradient-end: {{gdm.power_hover_bot}};
-  box-shadow: {{gdm.power_hover_glow}};
+  background-gradient-start: {{lockscreen.power_hover_top}};
+  background-gradient-end: {{lockscreen.power_hover_bot}};
+  box-shadow: {{lockscreen.power_hover_glow}};
 }
 
-/* Lock Screen Frosted Glass Notification Cards */
+.login-dialog .modal-dialog-linked-button.destructive-action:active,
+.unlock-dialog .modal-dialog-linked-button.destructive-action:active {
+  border-color: #ffd0ca;
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.power_active_top}};
+  background-gradient-end: {{lockscreen.power_active_bot}};
+  box-shadow: inset 0 1px 3px rgba(42, 4, 4, 0.54);
+}
+
+/* Standby Clock Curtain & Lock Screen Frosted Glass Notification Cards */
+.unlock-dialog-clock,
+.aero7-lock-clock-card {
+  border-radius: 10px;
+  border: 1px solid {{lockscreen.clock_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.clock_bg_top}};
+  background-gradient-end: {{lockscreen.clock_bg_bot}};
+  box-shadow: 0 10px 28px rgba(0, 10, 26, 0.34);
+  padding: 18px 36px;
+}
+
 .unlock-dialog-notifications-container .notification {
   border-radius: {{metrics.shell_popup_radius}};
   border: 1px solid {{gdm.card_border}};
@@ -212,6 +345,9 @@
   box-shadow: 0 6px 20px rgba(0, 12, 30, 0.42);
 }
 
+/* Bottom-Center White Brand Watermark (logo set cleanly via /etc/dconf/db/gdm.d/99-aero7-glass) */
 .login-dialog-logo-bin {
-  padding: 12px 0 8px 0;
+  min-width: {{lockscreen.brand_width}};
+  min-height: {{lockscreen.brand_height}};
+  padding: 10px 0 14px 0;
 }

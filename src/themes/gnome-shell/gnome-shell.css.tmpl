@@ -171,3 +171,150 @@ stage {
   background-gradient-end: {{colors.shell_dash_bot}};
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 }
+
+/* === WINDOWS 7 AUTHUI LOCK SCREEN & UNLOCK DIALOG === */
+/* Strictly St CSS compliant (background-gradient-direction/start/end; zero backdrop-filter or linear-gradient). */
+#panel.lock-screen,
+#panel.login-screen,
+#panel.aero7-lock-panel-hidden {
+  background-color: transparent;
+  background-gradient-direction: none;
+  border-bottom: none;
+  box-shadow: none;
+}
+
+.aero7-unlock-dialog,
+.aero7-lock-floating-prompt {
+  background-color: transparent;
+  background-gradient-direction: none;
+  border: none;
+  box-shadow: none;
+  font-family: {{fonts.ui_sans}};
+}
+
+.aero7-lock-clock-card {
+  border-radius: 10px;
+  border: 1px solid {{lockscreen.clock_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.clock_bg_top}};
+  background-gradient-end: {{lockscreen.clock_bg_bot}};
+  box-shadow: 0 10px 28px rgba(0, 10, 26, 0.34);
+  padding: 18px 36px;
+}
+
+.aero7-unlock-dialog .unlock-dialog-clock-time,
+.aero7-unlock-dialog .unlock-dialog-clock-date,
+.aero7-lock-username {
+  color: {{colors.text_on_glass}};
+  text-shadow: {{lockscreen.text_shadow}};
+}
+
+.aero7-unlock-dialog .unlock-dialog-clock-hint,
+.aero7-lock-status {
+  color: {{lockscreen.status_color}};
+  text-shadow: {{lockscreen.text_shadow}};
+}
+
+.aero7-lock-avatar-wrap {
+  border-radius: {{lockscreen.avatar_radius}};
+  box-shadow: 0 12px 30px rgba(0, 12, 32, 0.58);
+}
+
+.aero7-unlock-dialog .login-dialog-prompt-entry,
+.aero7-lock-password-entry {
+  border-radius: {{lockscreen.entry_radius}};
+  border: 1px solid {{lockscreen.entry_border}};
+  background-color: {{lockscreen.entry_bg}};
+  color: {{colors.text_primary}};
+  caret-color: {{colors.text_primary}};
+  selection-background-color: {{colors.accent_bg}};
+  selected-color: {{colors.accent_fg}};
+  box-shadow: {{lockscreen.entry_shadow}};
+  padding: 5px 10px;
+  transition-duration: 130ms;
+}
+
+.aero7-unlock-dialog .login-dialog-prompt-entry:focus,
+.aero7-lock-password-entry:focus {
+  border-color: {{lockscreen.entry_focus_border}};
+  background-color: {{lockscreen.entry_bg_focus}};
+  box-shadow: {{lockscreen.entry_focus_shadow}};
+}
+
+.aero7-lock-switch-user-btn,
+.aero7-lock-ime-btn {
+  border-radius: 4px;
+  border: 1px solid {{lockscreen.capsule_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.capsule_top}};
+  background-gradient-end: {{lockscreen.capsule_bot}};
+  color: {{colors.text_on_glass}};
+  text-shadow: 0 1px 3px rgba(0, 10, 24, 0.88);
+  box-shadow: 0 2px 8px rgba(0, 12, 32, 0.36);
+  transition-duration: 130ms;
+}
+
+.aero7-lock-switch-user-btn:hover,
+.aero7-lock-switch-user-btn:focus,
+.aero7-lock-ime-btn:hover,
+.aero7-lock-ime-btn:focus {
+  border-color: {{lockscreen.capsule_hover_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.capsule_hover_top}};
+  background-gradient-end: {{lockscreen.capsule_hover_bot}};
+  color: #ffffff;
+  box-shadow: {{lockscreen.capsule_hover_glow}};
+}
+
+.aero7-lock-switch-user-btn:active,
+.aero7-lock-ime-btn:active {
+  border-color: {{colors.btn_active_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.capsule_active_top}};
+  background-gradient-end: {{lockscreen.capsule_active_bot}};
+  box-shadow: inset 0 1px 3px rgba(0, 14, 36, 0.50);
+}
+
+.aero7-lock-popup-menu {
+  border-radius: {{metrics.shell_popup_radius}};
+  border: 1px solid {{lockscreen.menu_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{lockscreen.menu_bg_top}};
+  background-gradient-end: {{lockscreen.menu_bg_bot}};
+  color: {{colors.text_on_glass}};
+  box-shadow: 0 12px 32px rgba(0, 8, 22, 0.62);
+}
+
+.aero7-lock-popup-item {
+  border-radius: 4px;
+  border: 1px solid transparent;
+  padding: 6px 12px;
+  transition-duration: 110ms;
+}
+
+.aero7-lock-popup-item:hover,
+.aero7-lock-popup-item:focus {
+  border-color: {{colors.shell_hover_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{colors.shell_hover_top}};
+  background-gradient-end: {{colors.shell_hover_bot}};
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58);
+}
+
+.aero7-unlock-dialog .caps-lock-warning-label,
+.aero7-unlock-dialog .login-dialog-message-warning,
+.aero7-lock-caps-warning {
+  border-radius: {{metrics.button_radius}};
+  border: 1px solid {{gdm.warning_border}};
+  background-color: {{gdm.warning_bg}};
+  color: {{colors.text_on_glass}};
+  padding: 4px 12px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+}
+
+.aero7-unlock-dialog .login-dialog-message-hint,
+.aero7-lock-auth-message {
+  color: {{lockscreen.status_color}};
+  text-shadow: {{lockscreen.text_shadow}};
+}
