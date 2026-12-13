@@ -7,7 +7,7 @@ Release:        %{aero7_release}%{?dist}
 Summary:        Clean-room open-source Windows 7 Aero Glass desktop suite for EL10 & Fedora (GNOME 47-49)
 
 License:        GPL-3.0-or-later
-URL:            https://github.com/aero7-glass/aero7-glass-suite
+URL:            https://github.com/goexc/GnomeTheme
 Source0:        %{name}-%{version}-almalinux10.tar.gz
 
 BuildArch:      noarch

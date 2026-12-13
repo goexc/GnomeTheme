@@ -155,6 +155,7 @@ REQUIRED_RELEASE_FILES = (
     "apps/run/aero7_run.py",
     "apps/snipping/aero7_snipping.py",
     "apps/gadgets/aero7_gadgets.py",
+    "apps/shutdown/aero7_shutdown.py",
 )
 
 EXECUTABLE_REL_FILES = {
@@ -254,6 +255,7 @@ def run_cleanroom_build(payload_dir: Path, repo_root: Path = REPO_ROOT) -> None:
         sys.executable,
         str(build_script),
         "--no-local-cursors",
+        "--no-raster-wallpapers",
         "--out",
         str(payload_dir),
     ]

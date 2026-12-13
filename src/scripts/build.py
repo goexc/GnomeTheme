@@ -65,7 +65,11 @@ def apply_local_cursor_theme(dist: Path) -> int:
     return count
 
 
-def build(use_local_cursors: bool = True, out_dir: Path | None = None) -> None:
+def build(
+    use_local_cursors: bool = True,
+    out_dir: Path | None = None,
+    rasterize_wallpapers: bool = True,
+) -> None:
     tokens_path = REPO_ROOT / "tokens" / "aero7-tokens.json"
     tokens = json.loads(tokens_path.read_text(encoding="utf-8"))
     dist = out_dir.resolve() if out_dir is not None else (REPO_ROOT / "dist")
@@ -108,7 +112,11 @@ def build(use_local_cursors: bool = True, out_dir: Path | None = None) -> None:
         subprocess.run([schema_compiler, str(ext_dst / "schemas")], check=True)
 
     # 3. Generate procedural SVG icons, Start Orbs, Wallpapers, XCursor pack, Crystal Sounds, and Fallback Avatars
-    generate_all_assets(dist, REPO_ROOT / "src" / "assets" / "icon-manifest.json")
+    generate_all_assets(
+        dist,
+        REPO_ROOT / "src" / "assets" / "icon-manifest.json",
+        rasterize_wallpapers=rasterize_wallpapers,
+    )
 
     # 3a. Overlay converted local Windows cursor theme if present in local-assets/cursors/Aero7-Cursors
     if use_local_cursors:
@@ -175,10 +183,19 @@ if __name__ == "__main__":
         help="Skip overlaying local-assets/cursors/Aero7-Cursors and keep procedural fallback cursors",
     )
     parser.add_argument(
+        "--no-raster-wallpapers",
+        action="store_true",
+        help="Skip rsvg-convert PNG wallpaper rasterization (keep pure SVG wallpapers; install.sh rasterizes on target)",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=None,
         help="Optional output directory (default: dist/)",
     )
     args = parser.parse_args()
-    build(use_local_cursors=not args.no_local_cursors, out_dir=args.out)
+    build(
+        use_local_cursors=not args.no_local_cursors,
+        out_dir=args.out,
+        rasterize_wallpapers=not args.no_raster_wallpapers,
+    )

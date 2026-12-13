@@ -612,7 +612,15 @@ class TestPackagingSpecAndCleanroomRelease(unittest.TestCase):
             for p in png_members:
                 self.assertRegex(p, r"^avatars/aero7-[a-z0-9-]+\.png$", f"Unexpected PNG in clean-room tarball: {p}")
 
-            for req in ("README.md", "LICENSE", "INSTALL_GUIDE.md", "RELEASE_NOTES.md", "install.sh", "uninstall.sh"):
+            for req in (
+                "README.md",
+                "LICENSE",
+                "INSTALL_GUIDE.md",
+                "RELEASE_NOTES.md",
+                "install.sh",
+                "uninstall.sh",
+                "apps/shutdown/aero7_shutdown.py",
+            ):
                 self.assertIn(req, found_files, f"Release tarball missing `{req}`")
             for cname in cursor_canonicals:
                 self.assertIn(f"cursors/Aero7-Cursors/cursors/{cname}", found_files, f"Missing XCursor `{cname}` in tarball")

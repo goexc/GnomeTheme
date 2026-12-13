@@ -2142,7 +2142,7 @@ def make_explorer_action_svgs() -> dict[str, str]:
     }
 
 
-def generate_all_assets(dist_root: Path, manifest_path: Path) -> None:
+def generate_all_assets(dist_root: Path, manifest_path: Path, *, rasterize_wallpapers: bool = True) -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     ext_assets = dist_root / "extension" / "aero7-glass@aero7-theme" / "assets"
@@ -2333,7 +2333,7 @@ Type=Scalable
     desk_svg.write_text(make_desktop_wallpaper_svg(), encoding="utf-8", newline="\n")
     logon_svg.write_text(make_logon_wallpaper_svg(), encoding="utf-8", newline="\n")
 
-    rsvg = shutil.which("rsvg-convert")
+    rsvg = shutil.which("rsvg-convert") if rasterize_wallpapers else None
     if rsvg:
         subprocess.run([rsvg, "-w", "2560", "-h", "1440", str(desk_svg), "-o", str(wall_dir / "aero7-desktop.png")], check=True)
         subprocess.run([rsvg, "-w", "2560", "-h", "1440", str(logon_svg), "-o", str(wall_dir / "aero7-logon.png")], check=True)
