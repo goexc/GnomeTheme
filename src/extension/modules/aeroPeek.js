@@ -7,10 +7,13 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {
+    getMonitorByIndex,
+    getMonitorForActor,
+    getMonitorMetrics,
+    getMonitorWorkArea,
+} from './displayMetrics.js';
 import { createGlassBackdrop } from './glassShader.js';
-
-const THUMB_MAX_W = 216;
-const THUMB_MAX_H = 128;
 
 export class AeroPeekManager {
     constructor(settings) {
@@ -26,6 +29,8 @@ export class AeroPeekManager {
         this._hoveringPopup = false;
         this._hoveringTrigger = false;
         this._currentApp = null;
+        this._currentMonitor = null;
+        this._currentMonitorIndex = -1;
     }
 
     updateSettings() {
@@ -40,32 +45,53 @@ export class AeroPeekManager {
     }
 
     /**
-     * Show live Aero thumbnail strip for all windows belonging to `app` above `anchorActor`.
+     * Show live Aero thumbnail strip for windows belonging to `app` above `anchorActor`.
+     * Supports multi-monitor positioning and per-monitor window filtering via `options`.
      */
-    showForApp(app, anchorActor) {
+    showForApp(app, anchorActor, options = {}) {
         if (!this._settings.get_boolean('enable-aero-peek'))
             return;
 
-        const windows = app.get_windows().filter(w =>
-            w.get_window_type() === Meta.WindowType.NORMAL ||
-            w.get_window_type() === Meta.WindowType.DIALOG
-        );
+        const filterMonIdx = Number.isInteger(options.monitorIndex) ? options.monitorIndex : null;
+        let windows;
+        if (Array.isArray(options.windows)) {
+            windows = options.windows.filter(w =>
+                w && (w.get_window_type() === Meta.WindowType.NORMAL ||
+                      w.get_window_type() === Meta.WindowType.DIALOG)
+            );
+        } else {
+            windows = app.get_windows().filter(w =>
+                w.get_window_type() === Meta.WindowType.NORMAL ||
+                w.get_window_type() === Meta.WindowType.DIALOG
+            );
+            if (filterMonIdx !== null)
+                windows = windows.filter(w => w.get_monitor?.() === filterMonIdx);
+        }
 
         if (windows.length === 0) {
             this.hideThumbnailsImmediate();
             return;
         }
 
+        const monitor = filterMonIdx !== null
+            ? getMonitorByIndex(filterMonIdx)
+            : getMonitorForActor(anchorActor);
+        const monIdx = monitor ? monitor.index : -1;
+
         this._cancelHideTimer();
         this._hoveringTrigger = true;
 
-        if (this._currentApp === app && this._popup) {
-            this._repositionPopup(anchorActor);
+        if (this._currentApp === app && this._currentMonitorIndex === monIdx && this._popup) {
+            this._repositionPopup(anchorActor, monitor);
             return;
         }
 
         this._destroyPopupOnly();
         this._currentApp = app;
+        this._currentMonitor = monitor;
+        this._currentMonitorIndex = monIdx;
+
+        const peekMetrics = getMonitorMetrics(monitor, this._settings).aeroPeek;
 
         const outer = new St.Widget({
             style_class: 'aero7-peek-popup-outer',
@@ -92,7 +118,7 @@ export class AeroPeekManager {
         });
 
         for (const win of windows.slice(0, 6)) {
-            row.add_child(this._buildThumbnailCard(app, win));
+            row.add_child(this._buildThumbnailCard(app, win, peekMetrics));
         }
 
         outer.add_child(row);
@@ -112,7 +138,7 @@ export class AeroPeekManager {
 
         this._popup = outer;
         Main.uiGroup.add_child(this._popup);
-        this._repositionPopup(anchorActor);
+        this._repositionPopup(anchorActor, monitor);
 
         this._popup.opacity = 0;
         this._popup.ease({
@@ -127,7 +153,12 @@ export class AeroPeekManager {
         this._scheduleHide();
     }
 
-    _buildThumbnailCard(app, win) {
+    _buildThumbnailCard(app, win, peekMetrics) {
+        const thumbMaxW = peekMetrics?.thumbWidth || 216;
+        const thumbMaxH = peekMetrics?.thumbHeight || 128;
+        const headerIconPx = peekMetrics?.headerIconSize || 16;
+        const fallbackIconPx = peekMetrics?.fallbackIconSize || 48;
+
         const card = new St.BoxLayout({
             style_class: 'aero7-peek-card',
             orientation: Clutter.Orientation.VERTICAL,
@@ -140,9 +171,10 @@ export class AeroPeekManager {
             style_class: 'aero7-peek-card-header',
             orientation: Clutter.Orientation.HORIZONTAL,
             x_expand: true,
+            style: `max-width: ${thumbMaxW}px;`,
         });
 
-        const icon = app.create_icon_texture(16);
+        const icon = app.create_icon_texture(headerIconPx);
         icon.add_style_class_name('aero7-peek-card-icon');
         header.add_child(icon);
 
@@ -171,28 +203,32 @@ export class AeroPeekManager {
         // Live Clutter.Clone window preview
         const previewFrame = new St.Bin({
             style_class: 'aero7-peek-preview-frame',
-            width: THUMB_MAX_W,
-            height: THUMB_MAX_H,
+            width: thumbMaxW,
+            height: thumbMaxH,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
 
         const winActor = win.get_compositor_private();
-        if (winActor) {
+        if (winActor && !winActor.is_finalized?.()) {
             const [aw, ah] = winActor.get_size();
-            const scale = Math.min(
-                THUMB_MAX_W / Math.max(1, aw),
-                THUMB_MAX_H / Math.max(1, ah),
-                1.0
-            );
-            const clone = new Clutter.Clone({
-                source: winActor,
-                width: Math.max(32, Math.round(aw * scale)),
-                height: Math.max(24, Math.round(ah * scale)),
-            });
-            previewFrame.set_child(clone);
+            if (aw > 0 && ah > 0) {
+                const scale = Math.min(
+                    thumbMaxW / Math.max(1, aw),
+                    thumbMaxH / Math.max(1, ah),
+                    1.0
+                );
+                const clone = new Clutter.Clone({
+                    source: winActor,
+                    width: Math.max(32, Math.round(aw * scale)),
+                    height: Math.max(24, Math.round(ah * scale)),
+                });
+                previewFrame.set_child(clone);
+            } else {
+                previewFrame.set_child(app.create_icon_texture(fallbackIconPx));
+            }
         } else {
-            previewFrame.set_child(app.create_icon_texture(48));
+            previewFrame.set_child(app.create_icon_texture(fallbackIconPx));
         }
         card.add_child(previewFrame);
 
@@ -223,31 +259,37 @@ export class AeroPeekManager {
         return card;
     }
 
-    _repositionPopup(anchorActor) {
+    _repositionPopup(anchorActor, targetMonitor = null) {
         if (!this._popup || !anchorActor)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = targetMonitor || this._currentMonitor || getMonitorForActor(anchorActor);
         if (!monitor)
             return;
 
+        const workArea = getMonitorWorkArea(monitor, this._settings);
         const [ax, ay] = anchorActor.get_transformed_position();
         const [aw] = anchorActor.get_transformed_size();
         const [, natW] = this._popup.get_preferred_width(-1);
         const [, natH] = this._popup.get_preferred_height(-1);
 
-        let x = Math.round(ax + aw / 2 - natW / 2);
         const margin = 8;
-        x = Math.max(monitor.x + margin, Math.min(x, monitor.x + monitor.width - natW - margin));
-        const y = Math.round(ay - natH - 6);
+        let x = Math.round(ax + aw / 2 - natW / 2);
+        const minX = workArea.x + margin;
+        const maxX = Math.max(minX, workArea.x + workArea.width - natW - margin);
+        x = Math.max(minX, Math.min(x, maxX));
 
-        this._popup.set_position(x, Math.max(monitor.y + margin, y));
+        const preferredY = Math.round(ay - natH - 6);
+        const maxY = workArea.y + workArea.height - natH - 6;
+        const y = Math.max(workArea.y + margin, Math.min(preferredY, maxY));
+
+        this._popup.set_position(x, y);
     }
 
     /**
      * Trigger Aero Peek: either highlight one target window (targetWindow != null)
-     * or peek straight to desktop (targetWindow == null, Show Desktop hover).
+     * or peek straight to desktop (targetWindow == null, Show Desktop hover / Alt+Tab Desktop).
      */
-    startAeroPeek(targetWindow = null) {
+    startAeroPeek(targetWindow = null, options = {}) {
         if (!this._settings.get_boolean('enable-aero-peek'))
             return;
 
@@ -262,7 +304,11 @@ export class AeroPeekManager {
             style_class: 'aero7-peek-wireframe-layer',
             reactive: false,
         });
-        Main.uiGroup.insert_child_below(this._wireframeLayer, this._popup || Main.layoutManager.panelBox);
+        const belowSibling = options.belowActor || this._popup || Main.layoutManager.panelBox;
+        if (belowSibling && belowSibling.get_parent() === Main.uiGroup)
+            Main.uiGroup.insert_child_below(this._wireframeLayer, belowSibling);
+        else
+            Main.uiGroup.add_child(this._wireframeLayer);
 
         const activeWs = global.workspace_manager.get_active_workspace();
         const actors = global.get_window_actors();
@@ -287,14 +333,34 @@ export class AeroPeekManager {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
 
-            // Draw translucent Aero glass wireframe matching window geometry
+            // Draw translucent Aero glass wireframe matching window geometry clamped to its monitor
             const rect = win.get_frame_rect();
+            if (rect.width <= 0 || rect.height <= 0)
+                continue;
+            const winMon = getMonitorByIndex(win.get_monitor?.());
+            let wx = rect.x;
+            let wy = rect.y;
+            let ww = rect.width;
+            let wh = rect.height;
+            if (winMon) {
+                const wa = getMonitorWorkArea(winMon, this._settings);
+                const rx1 = Math.max(winMon.x, wx);
+                const ry1 = Math.max(winMon.y, wy);
+                const rx2 = Math.min(winMon.x + winMon.width, wx + ww);
+                const ry2 = Math.min(wa.y + wa.height, wy + wh);
+                if (rx2 - rx1 >= 24 && ry2 - ry1 >= 24) {
+                    wx = rx1;
+                    wy = ry1;
+                    ww = rx2 - rx1;
+                    wh = ry2 - ry1;
+                }
+            }
             const wire = new St.Widget({
                 style_class: 'aero7-peek-wireframe',
-                x: rect.x,
-                y: rect.y,
-                width: rect.width,
-                height: rect.height,
+                x: wx,
+                y: wy,
+                width: ww,
+                height: wh,
                 opacity: 0,
                 reactive: false,
             });
@@ -377,6 +443,8 @@ export class AeroPeekManager {
             this._glassBackdrop = null;
         }
         this._currentApp = null;
+        this._currentMonitor = null;
+        this._currentMonitorIndex = -1;
     }
 
     hideThumbnailsImmediate() {

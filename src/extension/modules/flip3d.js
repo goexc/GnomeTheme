@@ -10,6 +10,11 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {
+    getActiveMonitor,
+    getMonitorMetrics,
+    getMonitorWorkArea,
+} from './displayMetrics.js';
 import { getThemeLang, t } from './i18n.js';
 
 export class AeroFlip3D {
@@ -17,12 +22,19 @@ export class AeroFlip3D {
         this._settings = settings;
         this._isOpen = false;
         this._overlay = null;
+        this._closingOverlay = null;
         this._grab = null;
         this._cards = [];
         this._windows = [];
         this._activeIndex = 0;
         this._titleLabel = null;
+        this._activeMonitor = null;
+        this._activeWorkArea = null;
         this._keybindingAdded = false;
+    }
+
+    get isOpen() {
+        return this._isOpen;
     }
 
     _t(key, vars = null) {
@@ -74,16 +86,26 @@ export class AeroFlip3D {
         }
     }
 
-    toggle() {
+    toggle(monitor = null) {
         if (this._isOpen)
             this.close(false);
         else
-            this.open();
+            this.open(monitor);
     }
 
-    open() {
+    open(monitor = null) {
         if (this._isOpen)
             return;
+
+        if (this._closingOverlay) {
+            try {
+                this._closingOverlay.remove_all_transitions();
+                this._closingOverlay.destroy();
+            } catch (_e) {
+                // Ignore
+            }
+            this._closingOverlay = null;
+        }
 
         const ws = global.workspace_manager.get_active_workspace();
         const wins = global.display.get_tab_list(Meta.TabList.NORMAL, ws).filter(w =>
@@ -92,7 +114,16 @@ export class AeroFlip3D {
             w.get_window_type() === Meta.WindowType.DIALOG)
         );
 
+        const targetMonitor = monitor || getActiveMonitor();
+        if (!targetMonitor)
+            return;
+
         this._isOpen = true;
+        this._activeMonitor = targetMonitor;
+        const workArea = getMonitorWorkArea(targetMonitor, this._settings);
+        const metrics = getMonitorMetrics(targetMonitor, this._settings);
+        this._activeWorkArea = workArea;
+
         // Include a live Desktop card (matching Windows 7 Flip 3D) so clicking Flip 3D ALWAYS responds even with 0 windows!
         const entries = wins.map(w => ({ kind: 'window', win: w }));
         entries.push({ kind: 'desktop', win: null });
@@ -100,34 +131,27 @@ export class AeroFlip3D {
         this._windows = entries;
         this._activeIndex = wins.length > 1 ? 1 : 0;
 
-        const monitor = Main.layoutManager.primaryMonitor;
-        if (!monitor) {
-            this._isOpen = false;
-            return;
-        }
-
         this._overlay = new St.Widget({
             style_class: 'aero7-flip3d-overlay',
             layout_manager: new Clutter.FixedLayout(),
-            x: monitor.x,
-            y: monitor.y,
-            width: monitor.width,
-            height: monitor.height,
+            x: targetMonitor.x,
+            y: targetMonitor.y,
+            width: targetMonitor.width,
+            height: targetMonitor.height,
             reactive: true,
             can_focus: true,
         });
 
-        // Mask flat 2D windows behind the 3D cascade with the clean desktop wallpaper + subtle dark glass scrim
-        // (matching Windows 7 Flip 3D where real windows fold into the 3D stack while the taskbar remains crisp)
+        // Mask flat 2D windows behind the 3D cascade within the safe work area (above taskbar if present)
         const wallUri = this._getWallpaperUri();
-        const barH = this._settings.get_int('taskbar-height') || 48;
-        const backdropH = Math.max(100, monitor.height - barH);
+        const workRelY = Math.max(0, workArea.y - targetMonitor.y);
+        const backdropH = Math.max(100, workArea.height);
         if (wallUri) {
             const safeUri = wallUri.replace(/"/g, '%22');
             const wallBackdrop = new St.Widget({
                 x: 0,
-                y: 0,
-                width: monitor.width,
+                y: workRelY,
+                width: targetMonitor.width,
                 height: backdropH,
                 clip_to_allocation: true,
                 x_align: Clutter.ActorAlign.START,
@@ -137,8 +161,8 @@ export class AeroFlip3D {
             this._overlay.add_child(wallBackdrop);
             const scrim = new St.Widget({
                 x: 0,
-                y: 0,
-                width: monitor.width,
+                y: workRelY,
+                width: targetMonitor.width,
                 height: backdropH,
                 x_align: Clutter.ActorAlign.START,
                 y_align: Clutter.ActorAlign.START,
@@ -148,8 +172,8 @@ export class AeroFlip3D {
         } else {
             const scrim = new St.Widget({
                 x: 0,
-                y: 0,
-                width: monitor.width,
+                y: workRelY,
+                width: targetMonitor.width,
                 height: backdropH,
                 x_align: Clutter.ActorAlign.START,
                 y_align: Clutter.ActorAlign.START,
@@ -202,8 +226,9 @@ export class AeroFlip3D {
         // Build 3D tilted live Clutter.Clone cards
         this._cards = [];
         const tracker = Shell.WindowTracker.get_default();
-        const maxCardW = Math.round(monitor.width * 0.38);
-        const maxCardH = Math.round(monitor.height * 0.48);
+        const maxCardW = Math.round(workArea.width * 0.38);
+        const maxCardH = Math.round(workArea.height * 0.48);
+        const headerIconPx = metrics.altTab?.headerIconSize || 18;
 
         for (let i = 0; i < entries.length; i++) {
             const entry = entries[i];
@@ -225,10 +250,10 @@ export class AeroFlip3D {
                 orientation: Clutter.Orientation.HORIZONTAL,
             });
             if (isDesktop) {
-                const ic = new St.Icon({ icon_name: 'user-desktop', icon_size: 18, style: 'margin-right: 8px;' });
+                const ic = new St.Icon({ icon_name: 'user-desktop', icon_size: headerIconPx, style: 'margin-right: 8px;' });
                 hdr.add_child(ic);
             } else if (app) {
-                const ic = app.create_icon_texture(18);
+                const ic = app.create_icon_texture(headerIconPx);
                 ic.style = 'margin-right: 8px;';
                 hdr.add_child(ic);
             }
@@ -253,15 +278,15 @@ export class AeroFlip3D {
             });
             if (isDesktop && wallUri) {
                 const safeUri = wallUri.replace(/"/g, '%22');
-                const scale = Math.min(maxCardW / Math.max(1, monitor.width), maxCardH / Math.max(1, monitor.height), 1.0);
+                const scale = Math.min(maxCardW / Math.max(1, targetMonitor.width), maxCardH / Math.max(1, targetMonitor.height), 1.0);
                 previewBin.set_child(new St.Widget({
-                    width: Math.max(240, Math.round(monitor.width * scale)),
-                    height: Math.max(150, Math.round(monitor.height * scale)),
+                    width: Math.max(240, Math.round(targetMonitor.width * scale)),
+                    height: Math.max(150, Math.round(targetMonitor.height * scale)),
                     style: `background-image: url("${safeUri}"); background-size: cover; background-position: center;`,
                 }));
             } else {
                 const srcActor = isDesktop ? Main.layoutManager._backgroundGroup : winActor;
-                if (srcActor) {
+                if (srcActor && !srcActor.is_finalized?.()) {
                     const [aw, ah] = srcActor.get_size();
                     const scale = Math.min(maxCardW / Math.max(1, aw), maxCardH / Math.max(1, ah), 1.0);
                     previewBin.set_child(new Clutter.Clone({
@@ -270,7 +295,7 @@ export class AeroFlip3D {
                         height: Math.max(150, Math.round(ah * scale)),
                     }));
                 } else {
-                    previewBin.set_child(new St.Widget({ width: 420, height: 260 }));
+                    previewBin.set_child(new St.Widget({ width: Math.max(240, Math.round(maxCardW * 0.7)), height: Math.max(150, Math.round(maxCardH * 0.6)) }));
                 }
             }
             card.add_child(previewBin);
@@ -286,7 +311,7 @@ export class AeroFlip3D {
             this._overlay.add_child(card);
         }
 
-        // Bottom Aero glass title pill + hint
+        // Bottom Aero glass title pill + hint positioned safely inside monitor work area
         const captionPill = new St.BoxLayout({
             style_class: 'aero7-flip3d-caption-pill',
             orientation: Clutter.Orientation.VERTICAL,
@@ -304,9 +329,12 @@ export class AeroFlip3D {
         captionPill.add_child(this._titleLabel);
         captionPill.add_child(hintLabel);
 
-        const pillW = Math.min(620, monitor.width - 80);
-        captionPill.set_size(pillW, 56);
-        captionPill.set_position(Math.round((monitor.width - pillW) / 2), monitor.height - 116);
+        const pillW = Math.min(Math.round(620 * metrics.stageScale), Math.max(280, workArea.width - 80));
+        const pillH = Math.round(56 * metrics.stageScale);
+        const pillX = Math.round((workArea.x - targetMonitor.x) + (workArea.width - pillW) / 2);
+        const pillY = Math.max(workRelY + 12, workRelY + workArea.height - pillH - Math.round(22 * metrics.stageScale));
+        captionPill.set_size(pillW, pillH);
+        captionPill.set_position(pillX, pillY);
         this._overlay.add_child(captionPill);
 
         Main.uiGroup.add_child(this._overlay);
@@ -335,16 +363,19 @@ export class AeroFlip3D {
     }
 
     _layoutCascade(animate) {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._activeMonitor || getActiveMonitor();
         if (!monitor || this._cards.length === 0)
             return;
 
+        const workArea = this._activeWorkArea || getMonitorWorkArea(monitor, this._settings);
+        const relX = Math.max(0, workArea.x - monitor.x);
+        const relY = Math.max(0, workArea.y - monitor.y);
         const n = this._cards.length;
         const maxVisible = Math.min(n, 7);
-        const startX = Math.round(monitor.width * 0.10);
-        const startY = Math.round(monitor.height * 0.13);
-        const spanX = Math.round(monitor.width * 0.25);
-        const spanY = Math.round(monitor.height * 0.16);
+        const startX = Math.round(relX + workArea.width * 0.10);
+        const startY = Math.round(relY + workArea.height * 0.12);
+        const spanX = Math.round(workArea.width * 0.25);
+        const spanY = Math.round(workArea.height * 0.15);
 
         // Order from back-most to front-most (activeIndex is closest to viewer)
         const order = [];
@@ -397,7 +428,7 @@ export class AeroFlip3D {
             this._titleLabel.text = activeCard.title || this._t('flip3d.windowFallback');
     }
 
-    close(activateSelected) {
+    close(activateSelected, immediate = false) {
         if (!this._isOpen)
             return;
         this._isOpen = false;
@@ -416,17 +447,33 @@ export class AeroFlip3D {
         if (this._overlay) {
             const ov = this._overlay;
             this._overlay = null;
-            ov.ease({
-                opacity: 0,
-                duration: 140,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                onComplete: () => ov.destroy(),
-            });
+            if (immediate) {
+                try {
+                    ov.remove_all_transitions();
+                    ov.destroy();
+                } catch (_e) {
+                    // Ignore
+                }
+            } else {
+                this._closingOverlay = ov;
+                ov.ease({
+                    opacity: 0,
+                    duration: 140,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    onComplete: () => {
+                        if (this._closingOverlay === ov)
+                            this._closingOverlay = null;
+                        try { ov.destroy(); } catch (_e) { /* ignore */ }
+                    },
+                });
+            }
         }
 
         this._cards = [];
         this._windows = [];
         this._titleLabel = null;
+        this._activeMonitor = null;
+        this._activeWorkArea = null;
 
         if (targetEntry) {
             if (targetEntry.kind === 'desktop') {
@@ -443,7 +490,16 @@ export class AeroFlip3D {
     }
 
     destroy() {
-        this.close(false);
+        this.close(false, true);
+        if (this._closingOverlay) {
+            try {
+                this._closingOverlay.remove_all_transitions();
+                this._closingOverlay.destroy();
+            } catch (_e) {
+                // Ignore
+            }
+            this._closingOverlay = null;
+        }
         if (this._keybindingAdded) {
             try {
                 Main.wm.removeKeybinding('flip3d-shortcut');

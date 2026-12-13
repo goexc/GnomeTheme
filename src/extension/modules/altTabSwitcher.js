@@ -1,0 +1,905 @@
+// Aero7 Glass - Classic 2D Aero Glass Alt+Tab Window Switcher (M2.5)
+// Features:
+// - Takes over <Alt>Tab / <Shift><Alt>Tab via switch-applications (coexists cleanly with <Super>Tab Flip 3D)
+// - Centered frosted Aero Glass panel via glassShader.createGlassBackdrop
+// - Live Clutter.Clone window thumbnails + app icon + window title + trailing "Desktop" card
+// - Crystal blue selection frame, keyboard navigation (Tab/Shift+Tab/Arrows/Home/End/Esc/Alt-release),
+//   mouse click activation, scroll cycling, and live Aero Peek target window preview
+// - Restores default GNOME Shell switch-applications handler completely on disable()
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {
+    getActiveMonitor,
+    getMonitorMetrics,
+    getMonitorWorkArea,
+} from './displayMetrics.js';
+import { createGlassBackdrop } from './glassShader.js';
+import { getThemeLang, t } from './i18n.js';
+
+const SWITCHER_ACTIONS = [
+    'switch-applications',
+    'switch-applications-backward',
+    'switch-windows',
+    'switch-windows-backward',
+];
+
+const RELEVANT_MOD_MASK =
+    Clutter.ModifierType.MOD1_MASK |
+    Clutter.ModifierType.CONTROL_MASK |
+    Clutter.ModifierType.SUPER_MASK |
+    Clutter.ModifierType.META_MASK |
+    Clutter.ModifierType.MOD4_MASK;
+
+function extractPrimaryModifier(rawMask) {
+    const filtered = (rawMask || 0) & RELEVANT_MOD_MASK;
+    if (!filtered)
+        return Clutter.ModifierType.MOD1_MASK;
+    if (filtered & Clutter.ModifierType.MOD1_MASK)
+        return Clutter.ModifierType.MOD1_MASK;
+    if (filtered & Clutter.ModifierType.SUPER_MASK)
+        return Clutter.ModifierType.SUPER_MASK;
+    if (filtered & Clutter.ModifierType.MOD4_MASK)
+        return Clutter.ModifierType.MOD4_MASK;
+    if (filtered & Clutter.ModifierType.META_MASK)
+        return Clutter.ModifierType.META_MASK;
+    if (filtered & Clutter.ModifierType.CONTROL_MASK)
+        return Clutter.ModifierType.CONTROL_MASK;
+    return filtered;
+}
+
+function isKeySymbolForModifier(sym, modMask) {
+    if (modMask & Clutter.ModifierType.MOD1_MASK) {
+        if (sym === Clutter.KEY_Alt_L || sym === Clutter.KEY_Alt_R ||
+            sym === Clutter.KEY_Meta_L || sym === Clutter.KEY_Meta_R ||
+            sym === Clutter.KEY_ISO_Level3_Shift)
+            return true;
+    }
+    if (modMask & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK)) {
+        if (sym === Clutter.KEY_Super_L || sym === Clutter.KEY_Super_R)
+            return true;
+    }
+    if (modMask & Clutter.ModifierType.CONTROL_MASK) {
+        if (sym === Clutter.KEY_Control_L || sym === Clutter.KEY_Control_R)
+            return true;
+    }
+    return false;
+}
+
+export class AeroAltTabSwitcher {
+    constructor(settings, peekManager, startMenu, flip3d) {
+        this._settings = settings;
+        this._peekManager = peekManager;
+        this._startMenu = startMenu;
+        this._flip3d = flip3d;
+
+        this._isOpen = false;
+        this._destroyed = false;
+        this._boundActions = [];
+        this._signals = [];
+
+        this._overlay = null;
+        this._closingOverlay = null;
+        this._panel = null;
+        this._glassBackdrop = null;
+        this._grab = null;
+
+        this._entries = [];
+        this._cards = [];
+        this._activeIndex = 0;
+        this._cols = 1;
+        this._modifierMask = 0;
+
+        this._headerIconBin = null;
+        this._headerTitleLabel = null;
+        this._headerIconSize = 18;
+
+        this._peekTimerId = 0;
+        this._peekActive = false;
+    }
+
+    get isOpen() {
+        return this._isOpen;
+    }
+
+    _t(key, vars = null) {
+        return t(getThemeLang(this._settings), key, vars);
+    }
+
+    _getWallpaperUri() {
+        try {
+            const bgSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.background' });
+            const uri = bgSettings.get_string('picture-uri') || bgSettings.get_string('picture-uri-dark') || '';
+            if (uri && uri.startsWith('file://'))
+                return uri;
+        } catch (_e) {
+            // Ignore
+        }
+        return null;
+    }
+
+    enable() {
+        this._destroyed = false;
+        if (this._signals.length === 0) {
+            const sub = (obj, sig, fn) => {
+                if (!obj)
+                    return;
+                const id = obj.connect(sig, fn);
+                this._signals.push([obj, id]);
+            };
+            sub(Main.overview, 'showing', () => this.close(false));
+            sub(Main.layoutManager, 'monitors-changed', () => this.close(false));
+        }
+        this._syncKeybindings();
+    }
+
+    updateSettings() {
+        if (this._destroyed)
+            return;
+        this._syncKeybindings();
+        if (this._glassBackdrop) {
+            this._glassBackdrop.updateGlass({
+                tintHex: this._settings.get_string('glass-tint-color'),
+                opacity: Math.min(0.82, this._settings.get_double('glass-opacity') + 0.10),
+                blurRadius: this._settings.get_int('blur-radius'),
+                streakIntensity: this._settings.get_double('streak-intensity'),
+            });
+        }
+    }
+
+    _syncKeybindings() {
+        const want = this._settings.get_boolean('enable-alt-tab-switcher');
+        if (want && this._boundActions.length === 0) {
+            for (const action of SWITCHER_ACTIONS) {
+                try {
+                    const handler = (...args) => {
+                        const binding = args.find(a => a && typeof a.get_name === 'function') || null;
+                        this._onKeybinding(action, binding);
+                    };
+                    Main.wm.setCustomKeybindingHandler(action, Shell.ActionMode.NORMAL, handler);
+                    this._boundActions.push(action);
+                } catch (e) {
+                    logError(e, `[Aero7-Glass] Failed to bind Alt+Tab action: ${action}`);
+                }
+            }
+        } else if (!want && this._boundActions.length > 0) {
+            this.close(false, true);
+            this._restoreDefaultKeybindings();
+        }
+    }
+
+    _restoreDefaultKeybindings() {
+        if (this._boundActions.length === 0)
+            return;
+
+        const defaultHandler = typeof Main.wm._startSwitcher === 'function'
+            ? Main.wm._startSwitcher.bind(Main.wm)
+            : (typeof Main.wm._startAppSwitcher === 'function'
+                ? Main.wm._startAppSwitcher.bind(Main.wm)
+                : null);
+
+        for (const action of this._boundActions) {
+            try {
+                Main.wm.setCustomKeybindingHandler(action, Shell.ActionMode.NORMAL, defaultHandler);
+            } catch (e) {
+                logError(e, `[Aero7-Glass] Failed to restore default keybinding handler: ${action}`);
+            }
+        }
+        this._boundActions = [];
+    }
+
+    _onKeybinding(actionName, binding) {
+        if (this._destroyed)
+            return;
+
+        const backward = Boolean(binding?.is_reversed?.()) || actionName.endsWith('-backward');
+
+        if (this._isOpen) {
+            this._step(backward ? -1 : 1);
+            return;
+        }
+
+        const rawMask = typeof binding?.get_mask === 'function'
+            ? binding.get_mask()
+            : Clutter.ModifierType.MOD1_MASK;
+        const primaryMod = extractPrimaryModifier(rawMask);
+
+        this.open({
+            backward,
+            modifierMask: primaryMod,
+            fromKeybinding: true,
+        });
+    }
+
+    _collectEntries() {
+        const ws = global.workspace_manager.get_active_workspace();
+        const tracker = Shell.WindowTracker.get_default();
+        const wins = global.display.get_tab_list(Meta.TabList.NORMAL, ws).filter(w =>
+            w && !w.skip_taskbar && !w.is_below?.() &&
+            (w.get_window_type() === Meta.WindowType.NORMAL ||
+             w.get_window_type() === Meta.WindowType.DIALOG)
+        );
+
+        const entries = wins.map(win => {
+            const app = tracker.get_window_app(win);
+            return {
+                kind: 'window',
+                win,
+                app,
+                title: win.get_title() || app?.get_name() || this._t('alttab.windowFallback'),
+            };
+        });
+
+        // Trailing Windows 7 "Desktop" card
+        entries.push({
+            kind: 'desktop',
+            win: null,
+            app: null,
+            title: this._t('alttab.desktop'),
+        });
+
+        return entries;
+    }
+
+    open(options = {}) {
+        if (this._destroyed || this._isOpen)
+            return;
+
+        if (this._closingOverlay) {
+            try {
+                this._closingOverlay.remove_all_transitions();
+                this._closingOverlay.destroy();
+            } catch (_e) {
+                // Ignore
+            }
+            this._closingOverlay = null;
+        }
+
+        // Dismiss competing Shell popups cleanly before acquiring modal grab
+        this._startMenu?.close(true);
+        if (this._flip3d?.isOpen)
+            this._flip3d.close(false, true);
+        this._peekManager?.hideThumbnailsImmediate();
+
+        const monitor = options.monitor || getActiveMonitor();
+        if (!monitor)
+            return;
+
+        const entries = this._collectEntries();
+        if (entries.length === 0)
+            return;
+
+        const backward = Boolean(options.backward);
+        const fromKeybinding = Boolean(options.fromKeybinding);
+        this._modifierMask = fromKeybinding ? (options.modifierMask || Clutter.ModifierType.MOD1_MASK) : 0;
+
+        // Initial Win7 Alt+Tab target selection:
+        // - Multiple windows: index 1 (most recently used background window) or wrap on Shift+Alt+Tab
+        // - Single focused window: Desktop card (index 1); single minimized window: restore it (index 0)
+        // - Zero windows: Desktop card (index 0)
+        const winCount = entries.length - 1;
+        let initialIdx = 0;
+        if (entries.length > 1) {
+            if (backward) {
+                initialIdx = entries.length - 1;
+            } else if (winCount >= 2) {
+                initialIdx = 1;
+            } else {
+                const onlyWin = entries[0].win;
+                initialIdx = (onlyWin && onlyWin.has_focus?.() && !onlyWin.minimized) ? 1 : 0;
+            }
+        }
+
+        this._entries = entries;
+        this._activeIndex = initialIdx;
+        this._isOpen = true;
+
+        const workArea = getMonitorWorkArea(monitor, this._settings);
+        const metrics = getMonitorMetrics(monitor, this._settings);
+        const at = metrics.altTab;
+        this._headerIconSize = at.headerIconSize;
+
+        // Full-monitor transparent click-outside backdrop
+        this._overlay = new St.Widget({
+            style_class: 'aero7-alttab-overlay',
+            layout_manager: new Clutter.FixedLayout(),
+            x: monitor.x,
+            y: monitor.y,
+            width: monitor.width,
+            height: monitor.height,
+            reactive: true,
+            can_focus: true,
+        });
+
+        this._overlay.connect('button-press-event', (_actor, event) => {
+            const src = event.get_source();
+            if (this._panel && src && (src === this._panel || this._panel.contains(src)))
+                return Clutter.EVENT_PROPAGATE;
+            this.close(false);
+            return Clutter.EVENT_STOP;
+        });
+
+        this._overlay.connect('scroll-event', (_actor, event) => {
+            const dir = event.get_scroll_direction();
+            if (dir === Clutter.ScrollDirection.DOWN || dir === Clutter.ScrollDirection.RIGHT) {
+                this._step(1);
+                return Clutter.EVENT_STOP;
+            }
+            if (dir === Clutter.ScrollDirection.UP || dir === Clutter.ScrollDirection.LEFT) {
+                this._step(-1);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        this._overlay.connect('key-press-event', (_actor, event) => this._onKeyPress(event));
+        this._overlay.connect('key-release-event', (_actor, event) => this._onKeyRelease(event));
+
+        // Centered Aero Glass switcher panel
+        this._panel = new St.Widget({
+            style_class: 'aero7-alttab-panel',
+            layout_manager: new Clutter.BinLayout(),
+            reactive: true,
+        });
+
+        this._glassBackdrop = createGlassBackdrop({
+            styleClass: 'aero7-alttab-glass',
+            blurRadius: this._settings.get_int('blur-radius'),
+            brightness: 0.92,
+            tintHex: this._settings.get_string('glass-tint-color'),
+            opacity: Math.min(0.80, this._settings.get_double('glass-opacity') + 0.10),
+            streakIntensity: this._settings.get_double('streak-intensity'),
+            glossSplit: 0.40,
+            rimStrength: 0.88,
+            radius: 9.0,
+        });
+        this._panel.add_child(this._glassBackdrop.actor);
+
+        const inner = new St.BoxLayout({
+            style_class: 'aero7-alttab-inner',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+
+        // Top active window header (app icon + crisp white title)
+        const topHeader = new St.BoxLayout({
+            style_class: 'aero7-alttab-header',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._headerIconBin = new St.Bin({
+            style_class: 'aero7-alttab-header-icon',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._headerTitleLabel = new St.Label({
+            style_class: 'aero7-alttab-active-title',
+            text: '',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._headerTitleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        topHeader.add_child(this._headerIconBin);
+        topHeader.add_child(this._headerTitleLabel);
+        inner.add_child(topHeader);
+
+        // Compute multi-row grid column count within monitor safe width
+        const maxGridW = Math.min(at.maxPanelWidth, Math.max(at.cardWidth + 32, workArea.width - 64));
+        const unitW = at.cardWidth + at.cardSpacing;
+        const maxCols = Math.max(1, Math.min(7, Math.floor((maxGridW - 24) / Math.max(1, unitW))));
+        this._cols = Math.min(entries.length, maxCols);
+
+        const gridContentW = this._cols * at.cardWidth + Math.max(0, this._cols - 1) * at.cardSpacing;
+        const maxTitleW = Math.max(at.cardWidth - 16, gridContentW - at.headerIconSize - 24);
+        this._headerTitleLabel.style = `max-width: ${maxTitleW}px;`;
+
+        const rowsContainer = new St.BoxLayout({
+            style_class: 'aero7-alttab-grid',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const wallUri = this._getWallpaperUri();
+        this._cards = [];
+        for (let rowStart = 0; rowStart < entries.length; rowStart += this._cols) {
+            const rowBox = new St.BoxLayout({
+                style_class: 'aero7-alttab-row',
+                orientation: Clutter.Orientation.HORIZONTAL,
+                x_align: Clutter.ActorAlign.CENTER,
+                style: `spacing: ${at.cardSpacing}px;`,
+            });
+            const rowEnd = Math.min(entries.length, rowStart + this._cols);
+            for (let i = rowStart; i < rowEnd; i++) {
+                const card = this._buildCard(entries[i], i, at, monitor, wallUri);
+                this._cards.push(card);
+                rowBox.add_child(card);
+            }
+            rowsContainer.add_child(rowBox);
+        }
+
+        const totalRows = Math.ceil(entries.length / this._cols);
+        const estRowH = at.thumbHeight + at.cardPadding * 2 + 44;
+        const maxGridH = Math.max(estRowH, Math.min(at.maxPanelHeight - 96, workArea.height - 140));
+        if (totalRows * estRowH > maxGridH) {
+            const scroll = new St.ScrollView({
+                style_class: 'aero7-alttab-scroll',
+                overlay_scrollbars: true,
+                hscrollbar_policy: St.PolicyType.NEVER,
+                vscrollbar_policy: St.PolicyType.AUTOMATIC,
+                style: `max-height: ${maxGridH}px;`,
+            });
+            scroll.set_child(rowsContainer);
+            inner.add_child(scroll);
+        } else {
+            inner.add_child(rowsContainer);
+        }
+
+        const hintLabel = new St.Label({
+            style_class: 'aero7-alttab-hint',
+            text: this._t('alttab.hint'),
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+        inner.add_child(hintLabel);
+
+        this._panel.add_child(inner);
+        this._overlay.add_child(this._panel);
+        Main.uiGroup.add_child(this._overlay);
+
+        this._applySelection(this._activeIndex, false);
+
+        // Center glass panel inside target monitor's safe work area
+        const [, natW] = this._panel.get_preferred_width(-1);
+        const [, natH] = this._panel.get_preferred_height(-1);
+        const panelW = Math.min(workArea.width - 24, Math.ceil(natW));
+        const panelH = Math.min(workArea.height - 24, Math.ceil(natH));
+        const relWorkX = workArea.x - monitor.x;
+        const relWorkY = workArea.y - monitor.y;
+        const panelX = Math.max(relWorkX + 12, Math.round(relWorkX + (workArea.width - panelW) / 2));
+        const panelY = Math.max(relWorkY + 12, Math.round(relWorkY + (workArea.height - panelH) / 2));
+        this._panel.set_position(panelX, panelY);
+
+        try {
+            this._grab = Main.pushModal(this._overlay, {
+                actionMode: Shell.ActionMode.SYSTEM_MODAL,
+            });
+            this._overlay.grab_key_focus();
+        } catch (_e) {
+            this._grab = null;
+        }
+
+        // Fast Alt+Tab tap: if the primary modifier was already released before modal grab completed,
+        // activate immediately without flashing the popup.
+        if (fromKeybinding && this._modifierMask) {
+            try {
+                const [, , curMods] = global.get_pointer();
+                if ((curMods & this._modifierMask) === 0) {
+                    this.close(true, true);
+                    return;
+                }
+            } catch (_e) {
+                // Keep popup open if pointer modifier query unavailable
+            }
+        }
+
+        this._panel.opacity = 0;
+        this._panel.ease({
+            opacity: 255,
+            duration: 120,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+
+        this._schedulePeek();
+    }
+
+    _buildCard(entry, index, at, monitor, wallUri) {
+        const isDesktop = entry.kind === 'desktop';
+        const card = new St.BoxLayout({
+            style_class: 'aero7-alttab-card',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+            track_hover: true,
+            width: at.cardWidth,
+            style: `padding: ${at.cardPadding}px;`,
+        });
+
+        // Mini card header: icon + window title
+        const cardHdr = new St.BoxLayout({
+            style_class: 'aero7-alttab-card-header',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        if (isDesktop) {
+            cardHdr.add_child(new St.Icon({
+                icon_name: 'user-desktop',
+                icon_size: at.headerIconSize,
+                style_class: 'aero7-alttab-card-icon',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        } else if (entry.app) {
+            const ic = entry.app.create_icon_texture(at.headerIconSize);
+            ic.add_style_class_name('aero7-alttab-card-icon');
+            ic.y_align = Clutter.ActorAlign.CENTER;
+            cardHdr.add_child(ic);
+        } else {
+            cardHdr.add_child(new St.Icon({
+                icon_name: 'application-x-executable',
+                icon_size: at.headerIconSize,
+                style_class: 'aero7-alttab-card-icon',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        }
+
+        const titleLbl = new St.Label({
+            style_class: 'aero7-alttab-card-title',
+            text: entry.title,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        titleLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        cardHdr.add_child(titleLbl);
+        card.add_child(cardHdr);
+
+        // Live preview frame with overlaid bottom-right app icon badge
+        const thumbStack = new St.Widget({
+            style_class: 'aero7-alttab-thumb-frame',
+            layout_manager: new Clutter.BinLayout(),
+            width: at.thumbWidth,
+            height: at.thumbHeight,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            clip_to_allocation: true,
+        });
+
+        const previewBin = new St.Bin({
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        if (isDesktop) {
+            if (wallUri) {
+                const safeUri = wallUri.replace(/"/g, '%22');
+                const scale = Math.min(
+                    at.thumbWidth / Math.max(1, monitor.width),
+                    at.thumbHeight / Math.max(1, monitor.height),
+                    1.0
+                );
+                previewBin.set_child(new St.Widget({
+                    style_class: 'aero7-alttab-desktop-thumb',
+                    width: Math.max(64, Math.round(monitor.width * scale)),
+                    height: Math.max(40, Math.round(monitor.height * scale)),
+                    style: `background-image: url("${safeUri}"); background-size: cover; background-position: center;`,
+                }));
+            } else {
+                const bgGroup = Main.layoutManager._backgroundGroup;
+                if (bgGroup && !bgGroup.is_finalized?.()) {
+                    const [bw, bh] = bgGroup.get_size();
+                    const scale = Math.min(
+                        at.thumbWidth / Math.max(1, bw),
+                        at.thumbHeight / Math.max(1, bh),
+                        1.0
+                    );
+                    previewBin.set_child(new Clutter.Clone({
+                        source: bgGroup,
+                        width: Math.max(64, Math.round(bw * scale)),
+                        height: Math.max(40, Math.round(bh * scale)),
+                    }));
+                } else {
+                    previewBin.set_child(new St.Icon({
+                        icon_name: 'user-desktop',
+                        icon_size: Math.round(at.badgeIconSize * 1.6),
+                    }));
+                }
+            }
+        } else {
+            const winActor = entry.win?.get_compositor_private?.();
+            if (winActor && !winActor.is_finalized?.()) {
+                const [aw, ah] = winActor.get_size();
+                if (aw > 0 && ah > 0) {
+                    const scale = Math.min(
+                        at.thumbWidth / Math.max(1, aw),
+                        at.thumbHeight / Math.max(1, ah),
+                        1.0
+                    );
+                    previewBin.set_child(new Clutter.Clone({
+                        source: winActor,
+                        width: Math.max(36, Math.round(aw * scale)),
+                        height: Math.max(24, Math.round(ah * scale)),
+                    }));
+                } else if (entry.app) {
+                    previewBin.set_child(entry.app.create_icon_texture(Math.round(at.badgeIconSize * 1.6)));
+                }
+            } else if (entry.app) {
+                previewBin.set_child(entry.app.create_icon_texture(Math.round(at.badgeIconSize * 1.6)));
+            }
+        }
+        thumbStack.add_child(previewBin);
+
+        // Signature Windows 7 bottom-right app icon badge over thumbnail
+        const badgeWrap = new St.Bin({
+            style_class: 'aero7-alttab-thumb-badge',
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.END,
+            reactive: false,
+        });
+        if (isDesktop) {
+            badgeWrap.set_child(new St.Icon({
+                icon_name: 'user-desktop',
+                icon_size: at.badgeIconSize,
+            }));
+        } else if (entry.app) {
+            badgeWrap.set_child(entry.app.create_icon_texture(at.badgeIconSize));
+        }
+        thumbStack.add_child(badgeWrap);
+        card.add_child(thumbStack);
+
+        card.connect('enter-event', () => {
+            if (this._isOpen && index !== this._activeIndex)
+                this._applySelection(index, true);
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        card.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 1) {
+                this._activeIndex = index;
+                this.close(true);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        return card;
+    }
+
+    _step(delta) {
+        if (this._entries.length <= 1)
+            return;
+        const n = this._entries.length;
+        const next = ((this._activeIndex + delta) % n + n) % n;
+        this._applySelection(next, true);
+    }
+
+    _applySelection(index, triggerPeek = true) {
+        if (this._cards.length === 0 || index < 0 || index >= this._cards.length)
+            return;
+        this._activeIndex = index;
+
+        for (let i = 0; i < this._cards.length; i++) {
+            if (i === index)
+                this._cards[i].add_style_class_name('selected');
+            else
+                this._cards[i].remove_style_class_name('selected');
+        }
+
+        const entry = this._entries[index];
+        if (this._headerTitleLabel && entry)
+            this._headerTitleLabel.text = entry.title;
+
+        if (this._headerIconBin && entry) {
+            if (entry.kind === 'desktop') {
+                this._headerIconBin.set_child(new St.Icon({
+                    icon_name: 'user-desktop',
+                    icon_size: this._headerIconSize,
+                }));
+            } else if (entry.app) {
+                this._headerIconBin.set_child(entry.app.create_icon_texture(this._headerIconSize));
+            } else {
+                this._headerIconBin.set_child(new St.Icon({
+                    icon_name: 'application-x-executable',
+                    icon_size: this._headerIconSize,
+                }));
+            }
+        }
+
+        if (triggerPeek)
+            this._schedulePeek();
+    }
+
+    _cancelPeekTimer() {
+        if (this._peekTimerId) {
+            GLib.Source.remove(this._peekTimerId);
+            this._peekTimerId = 0;
+        }
+    }
+
+    _schedulePeek() {
+        this._cancelPeekTimer();
+        if (!this._isOpen || !this._peekManager)
+            return;
+        if (!this._settings.get_boolean('enable-aero-peek'))
+            return;
+
+        const delayMs = this._peekActive ? 110 : 420;
+        this._peekTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._peekTimerId = 0;
+            if (!this._isOpen || this._destroyed)
+                return GLib.SOURCE_REMOVE;
+            const entry = this._entries[this._activeIndex];
+            if (!entry)
+                return GLib.SOURCE_REMOVE;
+            this._peekActive = true;
+            this._peekManager.startAeroPeek(
+                entry.kind === 'desktop' ? null : entry.win,
+                { belowActor: this._overlay }
+            );
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _onKeyPress(event) {
+        const sym = event.get_key_symbol();
+        const state = event.get_state();
+
+        if (sym === Clutter.KEY_Escape) {
+            this.close(false);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_space) {
+            this.close(true);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Tab) {
+            const shift = Boolean(state & Clutter.ModifierType.SHIFT_MASK);
+            this._step(shift ? -1 : 1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_ISO_Left_Tab) {
+            this._step(-1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Right) {
+            this._step(1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Left) {
+            this._step(-1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Down) {
+            this._step(this._cols);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Up) {
+            this._step(-this._cols);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Home) {
+            this._applySelection(0, true);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_End) {
+            this._applySelection(this._entries.length - 1, true);
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _onKeyRelease(event) {
+        if (!this._isOpen || !this._modifierMask)
+            return Clutter.EVENT_PROPAGATE;
+
+        const sym = event.get_key_symbol();
+        if (isKeySymbolForModifier(sym, this._modifierMask)) {
+            this.close(true);
+            return Clutter.EVENT_STOP;
+        }
+
+        try {
+            const [, , mods] = global.get_pointer();
+            if ((mods & this._modifierMask) === 0) {
+                this.close(true);
+                return Clutter.EVENT_STOP;
+            }
+        } catch (_e) {
+            // Ignore pointer query failure
+        }
+
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    close(activateSelected, immediate = false) {
+        if (!this._isOpen)
+            return;
+        this._isOpen = false;
+
+        this._cancelPeekTimer();
+        if (this._peekActive) {
+            this._peekActive = false;
+            this._peekManager?.endAeroPeek();
+        }
+
+        const targetEntry = activateSelected ? this._entries[this._activeIndex] : null;
+        this._modifierMask = 0;
+
+        if (this._grab) {
+            try {
+                Main.popModal(this._grab);
+            } catch (_e) {
+                // Already popped
+            }
+            this._grab = null;
+        }
+
+        if (this._overlay) {
+            const ov = this._overlay;
+            const panel = this._panel;
+            this._overlay = null;
+            this._panel = null;
+            this._glassBackdrop = null;
+            if (immediate || !panel) {
+                try {
+                    panel?.remove_all_transitions();
+                    ov.remove_all_transitions();
+                    ov.destroy();
+                } catch (_e) {
+                    // Ignore
+                }
+            } else {
+                this._closingOverlay = ov;
+                panel.ease({
+                    opacity: 0,
+                    duration: 100,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    onComplete: () => {
+                        if (this._closingOverlay === ov)
+                            this._closingOverlay = null;
+                        try { ov.destroy(); } catch (_e) { /* ignore */ }
+                    },
+                });
+            }
+        }
+
+        this._entries = [];
+        this._cards = [];
+        this._headerIconBin = null;
+        this._headerTitleLabel = null;
+
+        if (targetEntry) {
+            if (targetEntry.kind === 'desktop') {
+                const ws = global.workspace_manager.get_active_workspace();
+                for (const w of ws.list_windows()) {
+                    if (!w.skip_taskbar && !w.minimized &&
+                        (w.get_window_type() === Meta.WindowType.NORMAL ||
+                         w.get_window_type() === Meta.WindowType.DIALOG))
+                        w.minimize();
+                }
+            } else if (targetEntry.win) {
+                try {
+                    Main.activateWindow(targetEntry.win);
+                } catch (_e) {
+                    // Window closed concurrently
+                }
+            }
+        }
+    }
+
+    destroy() {
+        this._destroyed = true;
+        this.close(false, true);
+        if (this._closingOverlay) {
+            try {
+                this._closingOverlay.remove_all_transitions();
+                this._closingOverlay.destroy();
+            } catch (_e) {
+                // Ignore
+            }
+            this._closingOverlay = null;
+        }
+        this._restoreDefaultKeybindings();
+        for (const [obj, id] of this._signals) {
+            try { obj.disconnect(id); } catch (_e) { /* ignore */ }
+        }
+        this._signals = [];
+    }
+}

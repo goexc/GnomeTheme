@@ -15,6 +15,11 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {
+    getMonitorAtPoint,
+    getMonitorMetrics,
+    getMonitorWorkArea,
+} from './displayMetrics.js';
 import { getThemeLang, t } from './i18n.js';
 
 const ICON_METRICS = {
@@ -62,6 +67,9 @@ export class AeroDesktopIcons {
 
         this._workArea = { x: 0, y: 0, width: 1920, height: 1040 };
         this._grid = { cols: 16, rows: 10, metrics: ICON_METRICS.medium };
+        this._padX = PAD_X;
+        this._padY = PAD_Y;
+        this._lastMetricsSig = '';
 
         this._items = [];           // Ordered array of descriptor objects
         this._itemMap = new Map();  // id -> item
@@ -212,9 +220,28 @@ export class AeroDesktopIcons {
         };
 
         sub(Main.layoutManager, 'monitors-changed', () => {
+            const prevSig = this._lastMetricsSig;
             this._recomputeWorkArea();
-            this._layoutAllTiles(false);
+            if (prevSig && this._lastMetricsSig !== prevSig)
+                this.refresh(true);
+            else
+                this._layoutAllTiles(false);
         });
+        sub(global.display, 'workareas-changed', () => {
+            const prevSig = this._lastMetricsSig;
+            this._recomputeWorkArea();
+            if (prevSig && this._lastMetricsSig !== prevSig)
+                this.refresh(true);
+            else
+                this._layoutAllTiles(false);
+        });
+        const themeCtx = St.ThemeContext.get_for_stage(global.stage);
+        if (themeCtx) {
+            sub(themeCtx, 'notify::scale-factor', () => {
+                this._recomputeWorkArea();
+                this.refresh(true);
+            });
+        }
         sub(global.display, 'restacked', () => this._ensureZOrder());
         sub(global.window_manager, 'map', () => this._ensureZOrder());
         sub(Main.overview, 'showing', () => {
@@ -286,8 +313,12 @@ export class AeroDesktopIcons {
         });
     }
 
-    _getMetrics() {
+    _getMetrics(monitor = Main.layoutManager.primaryMonitor) {
         const key = this._settings.get_string('desktop-icon-size') || 'medium';
+        if (monitor) {
+            const dm = getMonitorMetrics(monitor, this._settings);
+            return dm.desktopIcons[key] || dm.desktopIcons.medium;
+        }
         return ICON_METRICS[key] || ICON_METRICS.medium;
     }
 
@@ -295,16 +326,22 @@ export class AeroDesktopIcons {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor || !this._layer)
             return;
-        const barH = this._settings.get_int('taskbar-height');
+        const wa = getMonitorWorkArea(monitor, this._settings);
+        const fullMetrics = getMonitorMetrics(monitor, this._settings);
+        this._lastMetricsSig = `${fullMetrics.signature}:${this._settings.get_string('desktop-icon-size') || 'medium'}`;
+        this._padX = fullMetrics.desktopIcons.padX;
+        this._padY = fullMetrics.desktopIcons.padY;
+
         this._workArea = {
-            x: monitor.x,
-            y: monitor.y,
-            width: monitor.width,
-            height: Math.max(200, monitor.height - barH),
+            x: wa.x,
+            y: wa.y,
+            width: wa.width,
+            height: wa.height,
         };
-        const metrics = this._getMetrics();
-        const cols = Math.max(1, Math.floor((this._workArea.width - PAD_X * 2 + (metrics.cellW - metrics.tileW)) / metrics.cellW));
-        const rows = Math.max(1, Math.floor((this._workArea.height - PAD_Y * 2 + (metrics.cellH - metrics.tileH)) / metrics.cellH));
+        const sizeKey = this._settings.get_string('desktop-icon-size') || 'medium';
+        const metrics = fullMetrics.desktopIcons[sizeKey] || fullMetrics.desktopIcons.medium;
+        const cols = Math.max(1, Math.floor((this._workArea.width - this._padX * 2 + (metrics.cellW - metrics.tileW)) / metrics.cellW));
+        const rows = Math.max(1, Math.floor((this._workArea.height - this._padY * 2 + (metrics.cellH - metrics.tileH)) / metrics.cellH));
         this._grid = { cols, rows, metrics };
 
         this._layer.set_position(this._workArea.x, this._workArea.y);
@@ -545,11 +582,12 @@ export class AeroDesktopIcons {
         if (this._selectedIds.has(item.id))
             tile.add_style_class_name('selected');
 
+        const iconWrapSize = metrics.iconStageSize || metrics.iconSize;
         const iconWrap = new St.Widget({
             style_class: 'aero7-desktop-icon-wrap',
             layout_manager: new Clutter.BinLayout(),
-            width: metrics.iconSize,
-            height: metrics.iconSize,
+            width: iconWrapSize,
+            height: iconWrapSize,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -606,22 +644,22 @@ export class AeroDesktopIcons {
         const c = Math.max(0, Math.min(col, this._grid.cols - 1));
         const r = Math.max(0, Math.min(row, this._grid.rows - 1));
         return {
-            x: PAD_X + c * metrics.cellW,
-            y: PAD_Y + r * metrics.cellH,
+            x: this._padX + c * metrics.cellW,
+            y: this._padY + r * metrics.cellH,
         };
     }
 
     _pixelsToCell(x, y) {
         const { metrics, cols, rows } = this._grid;
-        const col = Math.max(0, Math.min(cols - 1, Math.round((x - PAD_X) / metrics.cellW)));
-        const row = Math.max(0, Math.min(rows - 1, Math.round((y - PAD_Y) / metrics.cellH)));
+        const col = Math.max(0, Math.min(cols - 1, Math.round((x - this._padX) / metrics.cellW)));
+        const row = Math.max(0, Math.min(rows - 1, Math.round((y - this._padY) / metrics.cellH)));
         return { col, row };
     }
 
     _clampPixels(x, y) {
         const { metrics } = this._grid;
-        const maxX = Math.max(PAD_X, this._workArea.width - metrics.tileW - 4);
-        const maxY = Math.max(PAD_Y, this._workArea.height - metrics.tileH - 4);
+        const maxX = Math.max(this._padX, this._workArea.width - metrics.tileW - 4);
+        const maxY = Math.max(this._padY, this._workArea.height - metrics.tileH - 4);
         return {
             x: Math.round(Math.max(4, Math.min(maxX, x))),
             y: Math.round(Math.max(4, Math.min(maxY, y))),
@@ -1665,22 +1703,24 @@ export class AeroDesktopIcons {
             this._ctxSubMenu = null;
         }
 
-        const monitor = Main.layoutManager.primaryMonitor;
+        const [px, py] = anchorBtn.get_transformed_position();
+        const [pw] = anchorBtn.get_transformed_size();
+        const monitor = getMonitorAtPoint(px, py) || Main.layoutManager.primaryMonitor;
         const sub = this._buildMenuWidget(subEntries);
         sub._ownerCard = parentCard;
         this._ctxLayer.add_child(sub);
 
-        const [px, py] = anchorBtn.get_transformed_position();
-        const [pw] = anchorBtn.get_transformed_size();
         const [, natW] = sub.get_preferred_width(-1);
         const [, natH] = sub.get_preferred_height(-1);
 
         let x = Math.round(px + pw - 2);
         let y = Math.round(py - 3);
         if (monitor) {
-            if (x + natW > monitor.x + monitor.width - 6)
+            const wa = getMonitorWorkArea(monitor, this._settings);
+            if (x + natW > wa.x + wa.width - 6)
                 x = Math.round(px - natW + 2);
-            y = Math.max(monitor.y + 4, Math.min(y, monitor.y + monitor.height - natH - 6));
+            x = Math.max(wa.x + 4, x);
+            y = Math.max(wa.y + 4, Math.min(y, wa.y + wa.height - natH - 6));
         }
         sub.set_position(x, y);
         this._ctxSubMenu = sub;
@@ -1688,23 +1728,27 @@ export class AeroDesktopIcons {
 
     _showContextMenuAt(entries, stageX, stageY) {
         this._closeContextMenu();
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = getMonitorAtPoint(stageX, stageY) || Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
+
+        const wa = getMonitorWorkArea(monitor, this._settings);
+        const stageW = Math.max(global.stage?.width || 0, monitor.x + monitor.width);
+        const stageH = Math.max(global.stage?.height || 0, monitor.y + monitor.height);
 
         this._ctxLayer = new St.Widget({
             x: 0,
             y: 0,
-            width: monitor.x + monitor.width,
-            height: monitor.y + monitor.height,
+            width: stageW,
+            height: stageH,
             reactive: false,
         });
 
         const dismissOverlay = new St.Widget({
-            x: monitor.x,
-            y: monitor.y,
-            width: monitor.width,
-            height: monitor.height,
+            x: 0,
+            y: 0,
+            width: stageW,
+            height: stageH,
             reactive: true,
         });
         dismissOverlay.connect('button-press-event', () => {
@@ -1719,14 +1763,15 @@ export class AeroDesktopIcons {
 
         const [, natW] = menu.get_preferred_width(-1);
         const [, natH] = menu.get_preferred_height(-1);
-        const barH = this._settings.get_int('taskbar-height');
 
         let x = Math.round(stageX);
         let y = Math.round(stageY);
-        if (x + natW > monitor.x + monitor.width - 6)
-            x = Math.max(monitor.x + 4, monitor.x + monitor.width - natW - 6);
-        if (y + natH > monitor.y + monitor.height - barH - 6)
-            y = Math.max(monitor.y + 4, monitor.y + monitor.height - barH - natH - 6);
+        if (x + natW > wa.x + wa.width - 6)
+            x = Math.max(wa.x + 4, wa.x + wa.width - natW - 6);
+        if (y + natH > wa.y + wa.height - 6)
+            y = Math.max(wa.y + 4, wa.y + wa.height - natH - 6);
+        x = Math.max(wa.x + 4, x);
+        y = Math.max(wa.y + 4, y);
         menu.set_position(x, y);
 
         this._ctxKeyId = global.stage.connect('key-press-event', (_s, ev) => {
@@ -1981,11 +2026,12 @@ export class AeroDesktopIcons {
         this._renameLayer.add_child(card);
         Main.uiGroup.add_child(this._renameLayer);
 
+        const wa = getMonitorWorkArea(monitor, this._settings);
         const [, natW] = card.get_preferred_width(-1);
         const [, natH] = card.get_preferred_height(-1);
         card.set_position(
-            Math.round((monitor.width - Math.max(300, natW)) / 2),
-            Math.round((monitor.height - Math.max(120, natH)) / 2)
+            Math.round((wa.x - monitor.x) + (wa.width - Math.max(300, natW)) / 2),
+            Math.round((wa.y - monitor.y) + (wa.height - Math.max(120, natH)) / 2)
         );
 
         try {

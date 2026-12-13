@@ -15,6 +15,12 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 
 import { launchControlPanel } from './actionCenterFlyout.js';
+import {
+    getActiveMonitor,
+    getMonitorMetrics,
+    getMultiMonitorTaskbarMode,
+    monitorHasTaskbar,
+} from './displayMetrics.js';
 import { createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
 
@@ -141,7 +147,13 @@ export class AeroStartMenu {
         this._showcaseIcon = null;
         this._showcasePreviewIcon = null;
         this._avatarSize = 72;
+        this._avatarIconSize = 72;
         this._appIconSize = 34;
+        this._activeMonitor = null;
+        this._activeMonitorIndex = -1;
+        this._lastMetricsSig = '';
+        this._closingLayer = null;
+        this._closingMenuRoot = null;
         this._activePlaceBtn = null;
         this._showcaseResetTimer = 0;
         this._powerMenu = null;
@@ -312,11 +324,17 @@ export class AeroStartMenu {
         return this._isOpen;
     }
 
-    toggle() {
-        if (this._isOpen)
-            this.close();
-        else
-            this.open();
+    toggle(monitor = null) {
+        if (this._isOpen) {
+            if (monitor && Number.isInteger(monitor.index) && monitor.index !== this._activeMonitorIndex) {
+                this.close(true);
+                this.open(monitor);
+            } else {
+                this.close();
+            }
+        } else {
+            this.open(monitor);
+        }
     }
 
     updateSettings() {
@@ -329,25 +347,56 @@ export class AeroStartMenu {
             });
         }
         const curLang = getThemeLang(this._settings);
-        if (this._isOpen && this._lastLang && curLang !== this._lastLang) {
-            this.close();
-            this.open();
+        if (this._isOpen) {
+            const mon = this._activeMonitor || Main.layoutManager.primaryMonitor;
+            const curSig = mon ? getMonitorMetrics(mon, this._settings).signature : '';
+            if ((this._lastLang && curLang !== this._lastLang) ||
+                (this._lastMetricsSig && curSig && curSig !== this._lastMetricsSig)) {
+                this.close(true);
+                this.open(mon);
+            }
         }
     }
 
-    open() {
+    open(monitor = null) {
         if (this._isOpen)
             return;
+
+        if (this._closingMenuRoot || this._closingLayer) {
+            try { this._closingMenuRoot?.remove_all_transitions(); } catch (_e) { /* ignore */ }
+            try { this._closingMenuRoot?.destroy(); } catch (_e) { /* ignore */ }
+            try { this._closingLayer?.destroy(); } catch (_e) { /* ignore */ }
+            this._closingMenuRoot = null;
+            this._closingLayer = null;
+        }
+
+        let targetMonitor = monitor;
+        if (!targetMonitor) {
+            const mode = getMultiMonitorTaskbarMode(this._settings);
+            targetMonitor = mode === 'primary-only'
+                ? Main.layoutManager.primaryMonitor
+                : getActiveMonitor();
+        }
+        if (!targetMonitor)
+            targetMonitor = Main.layoutManager.primaryMonitor;
+        if (!targetMonitor)
+            return;
+
         this._isOpen = true;
         this._showAllPrograms = false;
-        this._buildMenu();
-        this._onVisibilityChanged?.(true);
+        this._activeMonitor = targetMonitor;
+        this._activeMonitorIndex = targetMonitor.index ?? 0;
+        this._buildMenu(targetMonitor);
+        this._onVisibilityChanged?.(true, this._activeMonitorIndex);
     }
 
-    close() {
+    close(immediate = false) {
         if (!this._isOpen)
             return;
         this._isOpen = false;
+        const closedMonIdx = this._activeMonitorIndex;
+        this._activeMonitor = null;
+        this._activeMonitorIndex = -1;
         this._superDownAlone = false;
         this._cancelShowcaseReset();
         this._activePlaceBtn = null;
@@ -384,20 +433,32 @@ export class AeroStartMenu {
             this._userFaceActor = null;
             this._avatarBezelCanvas = null;
             this._showcaseIcon = null;
-            toDestroy.ease({
-                opacity: 0,
-                duration: 110,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                onComplete: () => {
-                    try { toDestroy.destroy(); } catch (_e) { /* ignore */ }
-                    try { layer?.destroy(); } catch (_e) { /* ignore */ }
-                },
-            });
+            if (immediate) {
+                try { toDestroy.remove_all_transitions(); } catch (_e) { /* ignore */ }
+                try { toDestroy.destroy(); } catch (_e) { /* ignore */ }
+                try { layer?.destroy(); } catch (_e) { /* ignore */ }
+            } else {
+                this._closingMenuRoot = toDestroy;
+                this._closingLayer = layer;
+                toDestroy.ease({
+                    opacity: 0,
+                    duration: 110,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    onComplete: () => {
+                        if (this._closingMenuRoot === toDestroy)
+                            this._closingMenuRoot = null;
+                        if (this._closingLayer === layer)
+                            this._closingLayer = null;
+                        try { toDestroy.destroy(); } catch (_e) { /* ignore */ }
+                        try { layer?.destroy(); } catch (_e) { /* ignore */ }
+                    },
+                });
+            }
         } else if (this._modalLayer) {
             try { this._modalLayer.destroy(); } catch (_e) { /* ignore */ }
             this._modalLayer = null;
         }
-        this._onVisibilityChanged?.(false);
+        this._onVisibilityChanged?.(false, closedMonIdx);
     }
 
     _cancelShowcaseReset() {
@@ -466,7 +527,7 @@ export class AeroStartMenu {
             this._showcaseIcon.visible = true;
             this._showcaseIcon.icon_name = null;
             this._showcaseIcon.gicon = this._startUserTile;
-            this._showcaseIcon.icon_size = this._avatarSize;
+            this._showcaseIcon.icon_size = this._avatarIconSize;
             this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
             this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
             return;
@@ -477,7 +538,7 @@ export class AeroStartMenu {
         this._showcaseIcon.visible = true;
         this._showcaseIcon.gicon = null;
         this._showcaseIcon.icon_name = 'avatar-default-symbolic';
-        this._showcaseIcon.icon_size = Math.round(this._avatarSize * 0.64);
+        this._showcaseIcon.icon_size = Math.round(this._avatarIconSize * 0.64);
         this._showcaseIcon.remove_style_class_name('aero7-start-showcase-floating');
         this._showcaseIcon.add_style_class_name('aero7-start-avatar-icon');
         showFrameLayer(this._avatarFrameBg, true);
@@ -570,7 +631,7 @@ export class AeroStartMenu {
             this._showcaseIcon.visible = true;
             this._showcaseIcon.gicon = null;
             this._showcaseIcon.icon_name = nextIcon;
-            this._showcaseIcon.icon_size = this._avatarSize;
+            this._showcaseIcon.icon_size = this._avatarIconSize;
             this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
             this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
         } else {
@@ -578,12 +639,15 @@ export class AeroStartMenu {
         }
     }
 
-    _buildMenu() {
-        const monitor = Main.layoutManager.primaryMonitor;
+    _buildMenu(targetMonitor = null) {
+        const monitor = targetMonitor || this._activeMonitor || Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
-        const barH = this._settings.get_int('taskbar-height');
+        const metrics = getMonitorMetrics(monitor, this._settings);
+        const sm = metrics.startMenu;
+        const barH = monitorHasTaskbar(monitor, this._settings) ? metrics.taskbarHeight : 0;
         this._lastLang = getThemeLang(this._settings);
+        this._lastMetricsSig = metrics.signature;
 
         this._modalLayer = new St.Widget({
             x: monitor.x,
@@ -612,18 +676,18 @@ export class AeroStartMenu {
             reactive: false,
         });
 
-        const largeScale = monitor.height >= 1000;
-        const leftW = largeScale ? 328 : 284;
-        const rightW = largeScale ? 202 : 178;
-        const framePad = 10;
-        const frameGap = 10;
-        const menuW = leftW + rightW + framePad * 2 + frameGap;
-        const avatarSize = largeScale ? 74 : 66;
-        const avatarOverhang = Math.round(avatarSize * 0.44);
-        const shellH = Math.min(largeScale ? 692 : 560, Math.max(500, monitor.height - barH - avatarOverhang - 24));
-        const totalH = shellH + avatarOverhang;
+        const leftW = sm.leftWidth;
+        const rightW = sm.rightWidth;
+        const framePad = sm.framePad;
+        const frameGap = sm.frameGap;
+        const menuW = sm.totalWidth;
+        const avatarSize = sm.avatarSize;
+        const avatarOverhang = sm.avatarOverhang;
+        const shellH = sm.shellHeight;
+        const totalH = sm.totalHeight;
         this._avatarSize = avatarSize;
-        this._appIconSize = largeScale ? 34 : 30;
+        this._avatarIconSize = sm.avatarIconSize;
+        this._appIconSize = sm.appIconSize;
 
         const glassShell = new St.Widget({
             style_class: 'aero7-start-root',
@@ -1187,7 +1251,7 @@ export class AeroStartMenu {
 
         this._showcaseIcon = new St.Icon({
             icon_name: 'avatar-default-symbolic',
-            icon_size: avatarSize,
+            icon_size: this._avatarIconSize,
             style_class: 'aero7-start-showcase-floating',
             x_expand: true,
             y_expand: true,
@@ -1207,7 +1271,7 @@ export class AeroStartMenu {
         this._modalLayer.add_child(this._menuRoot);
 
         this._menuRoot.set_size(menuW, totalH);
-        this._menuRoot.set_position(2, monitor.height - barH - totalH - 2);
+        this._menuRoot.set_position(2, Math.max(4, monitor.height - barH - totalH - 2));
 
         this._menuRoot.opacity = 0;
         this._menuRoot.translation_y = 10;
@@ -1792,14 +1856,15 @@ export class AeroStartMenu {
 
         const [ax, ay] = anchor.get_transformed_position();
         const [aw, ah] = anchor.get_transformed_size();
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._activeMonitor || Main.layoutManager.primaryMonitor;
         const ox = monitor ? monitor.x : 0;
         const oy = monitor ? monitor.y : 0;
-        const barH = this._settings.get_int('taskbar-height');
+        const monMetrics = getMonitorMetrics(monitor, this._settings);
+        const barH = monitorHasTaskbar(monitor, this._settings) ? monMetrics.taskbarHeight : 0;
 
         const [, natW] = menu.get_preferred_width(-1);
         const [, natH] = menu.get_preferred_height(-1);
-        const menuW = Math.max(132, Math.ceil(natW));
+        const menuW = Math.max(monMetrics.startMenu.powerMenuMinWidth, Math.ceil(natW));
         const menuH = Math.ceil(natH);
 
         // Offset by the 2px outer aura margin so the flyout attaches flush to the visible capsule edge
@@ -2217,6 +2282,13 @@ export class AeroStartMenu {
         }
         this._faceMonitors = [];
         this._searchFileCache = null;
-        this.close();
+        this.close(true);
+        if (this._closingMenuRoot || this._closingLayer) {
+            try { this._closingMenuRoot?.remove_all_transitions(); } catch (_e) { /* ignore */ }
+            try { this._closingMenuRoot?.destroy(); } catch (_e) { /* ignore */ }
+            try { this._closingLayer?.destroy(); } catch (_e) { /* ignore */ }
+            this._closingMenuRoot = null;
+            this._closingLayer = null;
+        }
     }
 }

@@ -1,4 +1,4 @@
-// Aero7 Glass Shell Suite - Main GNOME Shell 47-49 Extension Coordinator (v0.2 Ultra)
+// Aero7 Glass Shell Suite - Main GNOME Shell 47-49 Extension Coordinator (v1.0.0)
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -9,6 +9,7 @@ import { AeroEffectsManager } from './modules/aeroEffects.js';
 import { AeroLockScreenStyler } from './modules/lockScreenStyle.js';
 import { AeroWindowGlassManager } from './modules/windowGlass.js';
 import { AeroFlip3D } from './modules/flip3d.js';
+import { AeroAltTabSwitcher } from './modules/altTabSwitcher.js';
 import { AeroDesktopMode } from './modules/desktopMode.js';
 import { AeroDesktopIcons } from './modules/desktopIcons.js';
 
@@ -22,7 +23,13 @@ export default class Aero7GlassExtension extends Extension {
         this._startMenu = new AeroStartMenu(
             this._settings,
             this.path,
-            (isOpen) => this._taskbar?.setStartMenuOpenState(isOpen)
+            (isOpen, monitorIndex) => this._taskbar?.setStartMenuOpenState(isOpen, monitorIndex)
+        );
+        this._altTabSwitcher = new AeroAltTabSwitcher(
+            this._settings,
+            this._peekManager,
+            this._startMenu,
+            this._flip3d
         );
         this._desktopMode = new AeroDesktopMode(this._settings, this._startMenu);
         this._desktopMode.enable();
@@ -41,6 +48,7 @@ export default class Aero7GlassExtension extends Extension {
 
         this._taskbar.enable();
         this._flip3d.enable();
+        this._altTabSwitcher.enable();
         this._windowGlass.enable();
         this._effects.enable();
         this._lockStyler.enable();
@@ -53,6 +61,8 @@ export default class Aero7GlassExtension extends Extension {
             this._peekManager?.updateSettings();
             this._windowGlass?.updateSettings();
             this._flip3d?.updateSettings();
+            this._altTabSwitcher?.updateSettings();
+            this._lockStyler?.updateSettings();
         });
     }
 
@@ -76,6 +86,9 @@ export default class Aero7GlassExtension extends Extension {
 
         this._windowGlass?.destroy();
         this._windowGlass = null;
+
+        this._altTabSwitcher?.destroy();
+        this._altTabSwitcher = null;
 
         this._flip3d?.destroy();
         this._flip3d = null;

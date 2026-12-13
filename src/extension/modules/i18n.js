@@ -36,7 +36,15 @@ const TRANSLATIONS = {
         'prefs.blurTitle': 'Shell Background Blur Radius',
         'prefs.opacityTitle': 'Shell Glass Tint Opacity',
         'prefs.streakTitle': 'Diagonal Specular Reflection Intensity',
-        'prefs.heightTitle': 'Superbar Height (px)',
+        'prefs.adaptiveDpiTitle': 'Adaptive DPI & Resolution Scaling',
+        'prefs.adaptiveDpiSub': 'Auto-size Superbar, Start Menu, Alt+Tab, and desktop icons across 1080p, 2K, 4K, and fractional scaling',
+        'prefs.heightTitle': 'Manual Superbar Height (px)',
+        'prefs.heightSub': 'Used when Adaptive DPI Scaling is disabled',
+        'prefs.multiMonModeTitle': 'Multi-Monitor Taskbar Mode',
+        'prefs.multiMonModeSub': 'Choose whether secondary monitors show no taskbar, mirrored apps, or per-monitor windows',
+        'prefs.multiMonPrimaryOnly': 'Primary Display Only',
+        'prefs.multiMonAllMirrors': 'All Displays (Mirrored Tasks)',
+        'prefs.multiMonPerMonitor': 'Per-Display (Filter Windows by Monitor)',
 
         'prefs.winGroupTitle': 'Window Titlebar Real-Time Frosted Blur & Parallax (Phase 2)',
         'prefs.winGroupDesc': 'Headerbar-scoped Mutter Gaussian blur with screen-space diagonal reflections when dragging windows.',
@@ -49,8 +57,14 @@ const TRANSLATIONS = {
         'prefs.modeOff': 'Disabled',
         'prefs.winBlurTitle': 'Window Headerbar Blur Radius',
         'prefs.winOpTitle': 'Window Headerbar Glass Opacity',
+        'prefs.winCompatNonGtkTitle': 'Third-Party Non-GTK App Compatibility',
+        'prefs.winCompatNonGtkSub': 'Extend headerbar glass matching to common Qt, Electron, and XWayland windows',
+        'prefs.winIncludeTitle': 'Force-Include Window Patterns (comma-separated)',
+        'prefs.winExcludeTitle': 'Exclude Window Patterns (comma-separated)',
 
         'prefs.fxGroupTitle': 'Dynamic Aero7 Desktop Effects',
+        'prefs.fxAltTabTitle': 'Classic 2D Aero Glass Alt+Tab Switcher',
+        'prefs.fxAltTabSub': 'Frosted glass thumbnail switcher for Alt+Tab with live Aero Peek preview (coexists with Super+Tab Flip 3D)',
         'prefs.fxFlip3dTitle': 'Flip 3D Cascading Switcher (Super+Tab)',
         'prefs.fxFlip3dSub': '3D Y-axis tilted live window flip cascade',
         'prefs.fxHotTrackTitle': 'Taskbar Hot-Track Color Glow',
@@ -315,6 +329,11 @@ const TRANSLATIONS = {
         'start.cpMouse': 'Mouse and Pointers',
         'start.cpDefaults': 'Default Programs',
         'start.cpFonts': 'Fonts',
+
+        // === Classic 2D Aero Glass Alt+Tab Switcher ===
+        'alttab.desktop': 'Desktop',
+        'alttab.hint': 'Tab / ← → Switch  •  Release Alt to Activate  •  Esc Cancel',
+        'alttab.windowFallback': 'Window',
     },
 
     'zh-CN': {
@@ -338,7 +357,15 @@ const TRANSLATIONS = {
         'prefs.blurTitle': 'Shell 背景模糊半径',
         'prefs.opacityTitle': 'Shell 玻璃着色不透明度',
         'prefs.streakTitle': '斜向高光反光强度',
-        'prefs.heightTitle': '任务栏高度 (px)',
+        'prefs.adaptiveDpiTitle': '自适应 DPI 与分辨率缩放',
+        'prefs.adaptiveDpiSub': '根据 1080p、2K、4K 与分数缩放自动调整任务栏、开始菜单、Alt+Tab 与桌面图标尺寸',
+        'prefs.heightTitle': '手动任务栏高度 (px)',
+        'prefs.heightSub': '关闭自适应 DPI 缩放时使用此手动高度',
+        'prefs.multiMonModeTitle': '多显示器任务栏模式',
+        'prefs.multiMonModeSub': '选择副屏是不显示任务栏、镜像全部窗口，还是仅显示对应显示器窗口',
+        'prefs.multiMonPrimaryOnly': '仅主显示器',
+        'prefs.multiMonAllMirrors': '所有显示器（镜像全部任务）',
+        'prefs.multiMonPerMonitor': '按显示器独立过滤窗口',
 
         'prefs.winGroupTitle': '窗口标题栏实时毛玻璃与视差反光（第二阶段）',
         'prefs.winGroupDesc': '在窗口标题栏区域启用 Mutter 实时高斯模糊，拖动窗口时呈现屏幕空间斜纹视差反光。',
@@ -351,8 +378,14 @@ const TRANSLATIONS = {
         'prefs.modeOff': '已禁用',
         'prefs.winBlurTitle': '窗口标题栏模糊半径',
         'prefs.winOpTitle': '窗口标题栏玻璃不透明度',
+        'prefs.winCompatNonGtkTitle': '第三方非 GTK 应用玻璃兼容',
+        'prefs.winCompatNonGtkSub': '扩展标题栏毛玻璃匹配至常见 Qt、Electron 与 XWayland 窗口',
+        'prefs.winIncludeTitle': '强制包含窗口规则（逗号分隔）',
+        'prefs.winExcludeTitle': '强制排除窗口规则（逗号分隔）',
 
         'prefs.fxGroupTitle': 'Aero7 动态桌面特效',
+        'prefs.fxAltTabTitle': '经典 2D Aero 毛玻璃 Alt+Tab 切换器',
+        'prefs.fxAltTabSub': '使用毛玻璃实时缩略图卡片接管 Alt+Tab 并支持 Aero Peek 预览（与 Super+Tab Flip 3D 共存）',
         'prefs.fxFlip3dTitle': 'Flip 3D 立体层叠切换器 (Super+Tab)',
         'prefs.fxFlip3dSub': 'Y 轴倾斜 3D 实时窗口层叠翻转切换',
         'prefs.fxHotTrackTitle': '任务栏光标追踪色彩光晕',
@@ -614,6 +647,11 @@ const TRANSLATIONS = {
         'start.cpMouse': '鼠标与指针',
         'start.cpDefaults': '默认程序',
         'start.cpFonts': '字体',
+
+        // === Classic 2D Aero Glass Alt+Tab Switcher ===
+        'alttab.desktop': '桌面',
+        'alttab.hint': 'Tab / ← → 切换  •  松开 Alt 激活  •  Esc 取消',
+        'alttab.windowFallback': '窗口',
     },
 
     'zh-TW': {
@@ -637,7 +675,15 @@ const TRANSLATIONS = {
         'prefs.blurTitle': 'Shell 背景模糊半徑',
         'prefs.opacityTitle': 'Shell 玻璃色彩不透明度',
         'prefs.streakTitle': '斜向高光反光強度',
-        'prefs.heightTitle': '工作列高度 (px)',
+        'prefs.adaptiveDpiTitle': '自適應 DPI 與解析度縮放',
+        'prefs.adaptiveDpiSub': '依據 1080p、2K、4K 與分數縮放自動調整工作列、開始功能表、Alt+Tab 與桌面圖示尺寸',
+        'prefs.heightTitle': '手動工作列高度 (px)',
+        'prefs.heightSub': '關閉自適應 DPI 縮放時使用此手動高度',
+        'prefs.multiMonModeTitle': '多顯示器工作列模式',
+        'prefs.multiMonModeSub': '選擇副螢幕是不顯示工作列、鏡像全部視窗，或僅顯示該螢幕的視窗',
+        'prefs.multiMonPrimaryOnly': '僅主顯示器',
+        'prefs.multiMonAllMirrors': '所有顯示器（鏡像全部工作）',
+        'prefs.multiMonPerMonitor': '依顯示器獨立過濾視窗',
 
         'prefs.winGroupTitle': '視窗標題列即時毛玻璃與視差反光（第二階段）',
         'prefs.winGroupDesc': '於視窗標題列區域啟用 Mutter 即時高斯模糊，拖曳視窗時呈現螢幕空間斜紋視差反光。',
@@ -650,8 +696,14 @@ const TRANSLATIONS = {
         'prefs.modeOff': '已停用',
         'prefs.winBlurTitle': '視窗標題列模糊半徑',
         'prefs.winOpTitle': '視窗標題列玻璃不透明度',
+        'prefs.winCompatNonGtkTitle': '第三方非 GTK 應用程式玻璃相容',
+        'prefs.winCompatNonGtkSub': '將標題列毛玻璃比對擴展至常見 Qt、Electron 與 XWayland 視窗',
+        'prefs.winIncludeTitle': '強制包含視窗規則（以逗號分隔）',
+        'prefs.winExcludeTitle': '強制排除視窗規則（以逗號分隔）',
 
         'prefs.fxGroupTitle': 'Aero7 動態桌面特效',
+        'prefs.fxAltTabTitle': '經典 2D Aero 毛玻璃 Alt+Tab 切換器',
+        'prefs.fxAltTabSub': '以毛玻璃即時縮圖卡片接管 Alt+Tab 並支援 Aero Peek 預覽（與 Super+Tab Flip 3D 共存）',
         'prefs.fxFlip3dTitle': 'Flip 3D 立體層疊切換器 (Super+Tab)',
         'prefs.fxFlip3dSub': 'Y 軸傾斜 3D 即時視窗層疊翻轉切換',
         'prefs.fxHotTrackTitle': '工作列游標追蹤色彩光暈',
@@ -913,6 +965,11 @@ const TRANSLATIONS = {
         'start.cpMouse': '滑鼠與指標',
         'start.cpDefaults': '預設程式',
         'start.cpFonts': '字型',
+
+        // === Classic 2D Aero Glass Alt+Tab Switcher ===
+        'alttab.desktop': '桌面',
+        'alttab.hint': 'Tab / ← → 切換  •  放開 Alt 啟用  •  Esc 取消',
+        'alttab.windowFallback': '視窗',
     },
 
     'ja': {
@@ -936,7 +993,15 @@ const TRANSLATIONS = {
         'prefs.blurTitle': 'Shell 背景ぼかし半径',
         'prefs.opacityTitle': 'Shell ガラス着色不透明度',
         'prefs.streakTitle': '斜めスペキュラー反射の強度',
-        'prefs.heightTitle': 'タスク バーの高さ (px)',
+        'prefs.adaptiveDpiTitle': '解像度・DPI 自動スケーリング',
+        'prefs.adaptiveDpiSub': '1080p・2K・4K および分数スケーリングに応じてタスク バー、スタート メニュー、Alt+Tab、デスクトップ アイコンを自動調整',
+        'prefs.heightTitle': '手動タスク バーの高さ (px)',
+        'prefs.heightSub': '自動スケーリングが無効のときに使用されます',
+        'prefs.multiMonModeTitle': 'マルチモニター タスク バー モード',
+        'prefs.multiMonModeSub': 'サブ モニターでのタスク バー表示方法（主画面のみ・全画面ミラー・モニター別フィルター）を選択',
+        'prefs.multiMonPrimaryOnly': 'メイン ディスプレイのみ',
+        'prefs.multiMonAllMirrors': 'すべてのディスプレイ（全タスクをミラー）',
+        'prefs.multiMonPerMonitor': 'ディスプレイ別（各画面のウィンドウのみ）',
 
         'prefs.winGroupTitle': 'ウィンドウ タイトル バーのリアルタイムぼかしと視差反射（第2段階）',
         'prefs.winGroupDesc': 'タイトル バー領域に Mutter ガウスぼかしと画面空間の斜め視差反射を適用します。',
@@ -949,8 +1014,14 @@ const TRANSLATIONS = {
         'prefs.modeOff': '無効',
         'prefs.winBlurTitle': 'タイトル バーぼかし半径',
         'prefs.winOpTitle': 'タイトル バー ガラス不透明度',
+        'prefs.winCompatNonGtkTitle': 'サードパーティ非 GTK アプリ互換モード',
+        'prefs.winCompatNonGtkSub': '一般的な Qt・Electron・XWayland ウィンドウにもタイトル バー ガラスを拡張適用',
+        'prefs.winIncludeTitle': '強制適用ウィンドウ パターン（カンマ区切り）',
+        'prefs.winExcludeTitle': '除外ウィンドウ パターン（カンマ区切り）',
 
         'prefs.fxGroupTitle': 'Aero7 ダイナミック デスクトップ効果',
+        'prefs.fxAltTabTitle': 'クラシック 2D Aero ガラス Alt+Tab 切り替え',
+        'prefs.fxAltTabSub': 'Alt+Tab をすりガラス ライブ サムネイル切り替えに置換し Aero Peek に対応（Super+Tab Flip 3D と共存）',
         'prefs.fxFlip3dTitle': 'Flip 3D ウィンドウ切り替え (Super+Tab)',
         'prefs.fxFlip3dSub': 'Y 軸に傾いた 3D カスケード ライブ ウィンドウ切り替え',
         'prefs.fxHotTrackTitle': 'タスク バー ホットトラック発光',
@@ -1212,6 +1283,11 @@ const TRANSLATIONS = {
         'start.cpMouse': 'マウスとポインター',
         'start.cpDefaults': '既定のプログラム',
         'start.cpFonts': 'フォント',
+
+        // === Classic 2D Aero Glass Alt+Tab Switcher ===
+        'alttab.desktop': 'デスクトップ',
+        'alttab.hint': 'Tab / ← → 切り替え  •  Alt を離して確定  •  Esc キャンセル',
+        'alttab.windowFallback': 'ウィンドウ',
     },
 
     'ko': {
@@ -1235,7 +1311,15 @@ const TRANSLATIONS = {
         'prefs.blurTitle': 'Shell 배경 흐림 반경',
         'prefs.opacityTitle': 'Shell 유리 색조 불투명도',
         'prefs.streakTitle': '사선 광택 반사 강도',
-        'prefs.heightTitle': '작업 표시줄 높이 (px)',
+        'prefs.adaptiveDpiTitle': '자동 DPI 및 해상도 크기 조정',
+        'prefs.adaptiveDpiSub': '1080p, 2K, 4K 및 소수점 배율에 맞춰 작업 표시줄, 시작 메뉴, Alt+Tab 및 바탕 화면 아이콘 크기 자동 조정',
+        'prefs.heightTitle': '수동 작업 표시줄 높이 (px)',
+        'prefs.heightSub': '자동 DPI 크기 조정이 꺼져 있을 때 사용됩니다',
+        'prefs.multiMonModeTitle': '다중 모니터 작업 표시줄 모드',
+        'prefs.multiMonModeSub': '보조 모니터의 작업 표시줄 동작(주 모니터만, 전체 미러링, 모니터별 창 필터링)을 선택합니다',
+        'prefs.multiMonPrimaryOnly': '주 디스플레이만 표시',
+        'prefs.multiMonAllMirrors': '모든 디스플레이 (모든 작업 미러링)',
+        'prefs.multiMonPerMonitor': '디스플레이별 (각 모니터의 창만 표시)',
 
         'prefs.winGroupTitle': '창 제목 표시줄 실시간 흐림 및 시차 반사 (2단계)',
         'prefs.winGroupDesc': '제목 표시줄 영역에 Mutter 가우시안 흐림과 창 이동 시 화면 공간 사선 시차 반사를 적용합니다.',
@@ -1248,8 +1332,14 @@ const TRANSLATIONS = {
         'prefs.modeOff': '사용 안 함',
         'prefs.winBlurTitle': '창 제목 표시줄 흐림 반경',
         'prefs.winOpTitle': '창 제목 표시줄 유리 불투명도',
+        'prefs.winCompatNonGtkTitle': '비 GTK 타사 앱 유리 호환 모드',
+        'prefs.winCompatNonGtkSub': '일반적인 Qt, Electron 및 XWayland 창까지 제목 표시줄 유리 효과를 확장합니다',
+        'prefs.winIncludeTitle': '강제 포함 창 패턴 (쉼표로 구분)',
+        'prefs.winExcludeTitle': '제외 창 패턴 (쉼표로 구분)',
 
         'prefs.fxGroupTitle': 'Aero7 동적 바탕 화면 효과',
+        'prefs.fxAltTabTitle': '클래식 2D Aero 유리 Alt+Tab 창 전환기',
+        'prefs.fxAltTabSub': 'Alt+Tab을 실시간 썸네일 유리 전환기로 대체하고 Aero Peek 미리 보기를 지원합니다 (Super+Tab Flip 3D와 공존)',
         'prefs.fxFlip3dTitle': 'Flip 3D 계단식 창 전환기 (Super+Tab)',
         'prefs.fxFlip3dSub': 'Y축으로 기울어진 3D 실시간 창 계단식 전환 효과',
         'prefs.fxHotTrackTitle': '작업 표시줄 핫트랙 색상 광선',
@@ -1511,6 +1601,11 @@ const TRANSLATIONS = {
         'start.cpMouse': '마우스 및 포인터',
         'start.cpDefaults': '기본 프로그램',
         'start.cpFonts': '글꼴',
+
+        // === Classic 2D Aero Glass Alt+Tab Switcher ===
+        'alttab.desktop': '바탕 화면',
+        'alttab.hint': 'Tab / ← → 전환  •  Alt 키를 놓아 활성화  •  Esc 취소',
+        'alttab.windowFallback': '창',
     },
 };
 

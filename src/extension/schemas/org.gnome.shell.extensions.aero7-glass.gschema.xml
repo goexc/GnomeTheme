@@ -140,5 +140,29 @@
       <default>true</default>
       <summary>Show Control Panel virtual icon on desktop</summary>
     </key>
+    <key name="enable-alt-tab-switcher" type="b">
+      <default>true</default>
+      <summary>Enable classic 2D Aero Glass Alt+Tab window switcher</summary>
+    </key>
+    <key name="adaptive-dpi-scaling" type="b">
+      <default>true</default>
+      <summary>Automatically adapt taskbar, Start Menu, Alt+Tab, and desktop icon metrics to display resolution and DPI scale</summary>
+    </key>
+    <key name="multi-monitor-taskbar-mode" type="s">
+      <default>'primary-only'</default>
+      <summary>Multi-monitor taskbar layout mode: primary-only, all-mirrors, or per-monitor</summary>
+    </key>
+    <key name="window-glass-include-patterns" type="s">
+      <default>''</default>
+      <summary>Comma-separated WM_CLASS or app ID patterns to force-include in window titlebar glass</summary>
+    </key>
+    <key name="window-glass-exclude-patterns" type="s">
+      <default>''</default>
+      <summary>Comma-separated WM_CLASS or app ID patterns to exclude from window titlebar glass</summary>
+    </key>
+    <key name="window-glass-compat-non-gtk" type="b">
+      <default>false</default>
+      <summary>Enable experimental window titlebar glass compatibility for non-GTK (Qt, Electron, XWayland) windows</summary>
+    </key>
   </schema>
 </schemalist>

@@ -26,6 +26,7 @@ const PRESETS = [
 ];
 
 const WIN_MODES = ['gtk-auto', 'all', 'off'];
+const MULTI_MON_MODES = ['primary-only', 'all-mirrors', 'per-monitor'];
 const ICON_SIZES = ['small', 'medium', 'large'];
 const CURSOR_SIZES = [24, 32, 48, 64, 96, 128];
 const DEFAULT_CURSOR_THEME = 'Aero7-Cursors';
@@ -198,11 +199,19 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
         settings.bind('streak-intensity', streakRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         materialGroup.add(streakRow);
 
+        const adaptiveDpiRow = new Adw.SwitchRow();
+        settings.bind('adaptive-dpi-scaling', adaptiveDpiRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        materialGroup.add(adaptiveDpiRow);
+
         const heightRow = new Adw.SpinRow({
             adjustment: new Gtk.Adjustment({ lower: 34, upper: 60, step_increment: 2, value: settings.get_int('taskbar-height') }),
+            sensitive: !settings.get_boolean('adaptive-dpi-scaling'),
         });
         settings.bind('taskbar-height', heightRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         materialGroup.add(heightRow);
+
+        const multiMonRow = new Adw.ComboRow();
+        materialGroup.add(multiMonRow);
 
         // === 2. Phase 2 Window-Level Real-Time Glass ===
         const winGroup = new Adw.PreferencesGroup();
@@ -227,6 +236,28 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
         });
         settings.bind('window-glass-opacity', winOpRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         winGroup.add(winOpRow);
+
+        const winCompatRow = new Adw.SwitchRow();
+        settings.bind('window-glass-compat-non-gtk', winCompatRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        winGroup.add(winCompatRow);
+
+        const winIncludeRow = new Adw.EntryRow({
+            text: settings.get_string('window-glass-include-patterns'),
+            show_apply_button: true,
+        });
+        winIncludeRow.connect('apply', () => {
+            settings.set_string('window-glass-include-patterns', winIncludeRow.text.trim());
+        });
+        winGroup.add(winIncludeRow);
+
+        const winExcludeRow = new Adw.EntryRow({
+            text: settings.get_string('window-glass-exclude-patterns'),
+            show_apply_button: true,
+        });
+        winExcludeRow.connect('apply', () => {
+            settings.set_string('window-glass-exclude-patterns', winExcludeRow.text.trim());
+        });
+        winGroup.add(winExcludeRow);
 
         // === 3. Draggable Windows 7 Desktop Icons ===
         const deskGroup = new Adw.PreferencesGroup();
@@ -272,6 +303,7 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
         page.add(fxGroup);
 
         const toggleSpecs = [
+            ['enable-alt-tab-switcher', 'prefs.fxAltTabTitle', 'prefs.fxAltTabSub'],
             ['enable-flip3d', 'prefs.fxFlip3dTitle', 'prefs.fxFlip3dSub'],
             ['enable-hot-track-glow', 'prefs.fxHotTrackTitle', 'prefs.fxHotTrackSub'],
             ['enable-aero-peek', 'prefs.fxPeekTitle', 'prefs.fxPeekSub'],
@@ -358,7 +390,20 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
                 blurRow.set_title(esc(tr('prefs.blurTitle')));
                 opacityRow.set_title(esc(tr('prefs.opacityTitle')));
                 streakRow.set_title(esc(tr('prefs.streakTitle')));
+                adaptiveDpiRow.set_title(esc(tr('prefs.adaptiveDpiTitle')));
+                adaptiveDpiRow.set_subtitle(esc(tr('prefs.adaptiveDpiSub')));
                 heightRow.set_title(esc(tr('prefs.heightTitle')));
+                heightRow.set_subtitle(esc(tr('prefs.heightSub')));
+                heightRow.set_sensitive(!settings.get_boolean('adaptive-dpi-scaling'));
+
+                multiMonRow.set_title(esc(tr('prefs.multiMonModeTitle')));
+                multiMonRow.set_subtitle(esc(tr('prefs.multiMonModeSub')));
+                multiMonRow.set_model(Gtk.StringList.new([
+                    tr('prefs.multiMonPrimaryOnly'),
+                    tr('prefs.multiMonAllMirrors'),
+                    tr('prefs.multiMonPerMonitor'),
+                ]));
+                multiMonRow.set_selected(Math.max(0, MULTI_MON_MODES.indexOf(settings.get_string('multi-monitor-taskbar-mode'))));
 
                 // Phase 2 Window glass group
                 winGroup.set_title(esc(tr('prefs.winGroupTitle')));
@@ -377,6 +422,10 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
 
                 winBlurRow.set_title(esc(tr('prefs.winBlurTitle')));
                 winOpRow.set_title(esc(tr('prefs.winOpTitle')));
+                winCompatRow.set_title(esc(tr('prefs.winCompatNonGtkTitle')));
+                winCompatRow.set_subtitle(esc(tr('prefs.winCompatNonGtkSub')));
+                winIncludeRow.set_title(esc(tr('prefs.winIncludeTitle')));
+                winExcludeRow.set_title(esc(tr('prefs.winExcludeTitle')));
 
                 // Desktop Icons group
                 deskGroup.set_title(esc(tr('prefs.deskGroupTitle')));
@@ -451,6 +500,14 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
                 settings.set_string('window-glass-mode', val);
         });
 
+        multiMonRow.connect('notify::selected', () => {
+            if (syncing)
+                return;
+            const val = MULTI_MON_MODES[multiMonRow.selected] || 'primary-only';
+            if (settings.get_string('multi-monitor-taskbar-mode') !== val)
+                settings.set_string('multi-monitor-taskbar-mode', val);
+        });
+
         deskSizeRow.connect('notify::selected', () => {
             if (syncing)
                 return;
@@ -488,6 +545,29 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
         const sigIds = [
             settings.connect('changed::glass-tint-color', () => {
                 hexRow.text = settings.get_string('glass-tint-color');
+            }),
+            settings.connect('changed::adaptive-dpi-scaling', () => {
+                heightRow.set_sensitive(!settings.get_boolean('adaptive-dpi-scaling'));
+            }),
+            settings.connect('changed::multi-monitor-taskbar-mode', () => {
+                if (syncing)
+                    return;
+                syncing = true;
+                try {
+                    multiMonRow.set_selected(Math.max(0, MULTI_MON_MODES.indexOf(settings.get_string('multi-monitor-taskbar-mode'))));
+                } finally {
+                    syncing = false;
+                }
+            }),
+            settings.connect('changed::window-glass-include-patterns', () => {
+                const next = settings.get_string('window-glass-include-patterns');
+                if (winIncludeRow.text !== next)
+                    winIncludeRow.text = next;
+            }),
+            settings.connect('changed::window-glass-exclude-patterns', () => {
+                const next = settings.get_string('window-glass-exclude-patterns');
+                if (winExcludeRow.text !== next)
+                    winExcludeRow.text = next;
             }),
             settings.connect('changed::plugin-language', () => {
                 applyPluginLanguage();
