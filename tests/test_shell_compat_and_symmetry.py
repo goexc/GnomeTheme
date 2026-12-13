@@ -6,6 +6,7 @@ static bidirectional symmetry regression tests.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -24,6 +25,8 @@ PACKAGING_DIR = REPO_ROOT / "packaging"
 BUILD_RPM_SH = PACKAGING_DIR / "build_rpm.sh"
 RPM_SPEC_FILE = PACKAGING_DIR / "aero7-glass-suite.spec"
 PACKAGING_README = PACKAGING_DIR / "README.md"
+SHUTDOWN_PY = SRC_DIR / "apps" / "shutdown" / "aero7_shutdown.py"
+SHUTDOWN_CSS = SRC_DIR / "apps" / "shutdown" / "shutdown.css"
 
 
 def _find_bash_executable() -> str | None:
@@ -90,6 +93,26 @@ def _strip_js_comments(source: str) -> str:
         out.append(ch)
         i += 1
     return "".join(out)
+
+
+def _extract_js_method(source: str, method_name: str) -> str | None:
+    """Return brace-enclosed JS class method body for `method_name` from comment-stripped source."""
+    match = re.search(rf"(?m)^\s+{re.escape(method_name)}\s*\([^)]*\)\s*\{{", source)
+    if not match:
+        return None
+    start = match.end() - 1
+    depth = 0
+    idx = start
+    while idx < len(source):
+        ch = source[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : idx + 1]
+        idx += 1
+    return None
 
 
 def _extract_install_desktop_and_bins(text: str) -> tuple[set[str], set[str]]:
@@ -318,6 +341,36 @@ class TestGnome49ExtensionCompat(unittest.TestCase):
                 f"extension.js disable() must destroy manager `{mgr}`",
             )
         self.assertIn("disconnect(this._settingsSignalId)", disable_body)
+
+    def test_start_menu_no_undefined_large_scale_and_open_rollback_guard(self) -> None:
+        """M8.0 / M8.5: startMenu.js must not reference undefined `largeScale` and open() must roll back on error."""
+        start_menu_js = EXT_DIR / "modules" / "startMenu.js"
+        stripped = _strip_js_comments(start_menu_js.read_text(encoding="utf-8"))
+
+        self.assertIsNone(
+            re.search(r"\blargeScale\b", stripped),
+            "startMenu.js must not contain undefined variable `largeScale`",
+        )
+
+        open_body = _extract_js_method(stripped, "open")
+        self.assertIsNotNone(open_body, "startMenu.js missing open() method")
+        assert open_body is not None
+
+        build_guard = None
+        for m in re.finditer(
+            r"\btry\s*\{(?P<try_blk>[^{}]*)\}\s*catch\s*\([^)]*\)\s*\{(?P<catch_blk>[^{}]*)\}",
+            open_body,
+            flags=re.DOTALL,
+        ):
+            if "this._buildMenu(" in m.group("try_blk"):
+                build_guard = m
+                break
+        self.assertIsNotNone(
+            build_guard,
+            "startMenu.js open() must wrap this._buildMenu() in a try/catch rollback block",
+        )
+        assert build_guard is not None
+        self.assertIn("this.close(true)", build_guard.group("catch_blk"))
 
 
 class TestInstallUninstallSymmetry(unittest.TestCase):
@@ -622,7 +675,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
         self.assertNotIn(b"\r\n", raw, "packaging/aero7-glass-suite.spec must use pure Unix LF")
         spec = raw.decode("utf-8")
 
-        self.assertIn("%{!?aero7_version: %global aero7_version 1.1.0}", spec)
+        self.assertIn("%{!?aero7_version: %global aero7_version 1.2.0}", spec)
         self.assertIn("Version:        %{aero7_version}", spec)
         self.assertIn("%if 0%{?fedora}", spec)
         self.assertIn("%if 0%{?rhel}", spec)
@@ -646,9 +699,86 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
             "fedora-41",
             "Rocky",
             "CentOS Stream 10",
-            "1.1.0",
+            "1.2.0",
         ):
             self.assertIn(kw, readme, f"packaging/README.md missing expected topic `{kw}`")
+
+
+class TestShutdownDialogVisualParityGuards(unittest.TestCase):
+    """M8.5 static AST & CSS regression guards for 2K@125% Windows 7 Shut Down Windows dialog."""
+
+    @staticmethod
+    def _extract_module_constants(py_src: str) -> dict[str, object]:
+        tree = ast.parse(py_src, filename=str(SHUTDOWN_PY))
+        consts: dict[str, object] = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                try:
+                    consts[node.targets[0].id] = ast.literal_eval(node.value)
+                except Exception:
+                    pass
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+                try:
+                    consts[node.target.id] = ast.literal_eval(node.value)
+                except Exception:
+                    pass
+        return consts
+
+    def test_shutdown_py_ast_dimensions_action_order_and_chrome_guards(self) -> None:
+        raw = SHUTDOWN_PY.read_bytes()
+        self.assertNotIn(b"\r\n", raw, "aero7_shutdown.py must use pure Unix LF")
+        src = raw.decode("utf-8")
+        consts = self._extract_module_constants(src)
+
+        self.assertEqual(consts.get("DIALOG_WIDTH"), 628)
+        self.assertEqual(consts.get("DIALOG_HEIGHT"), 310)
+        self.assertEqual(consts.get("BANNER_HEIGHT"), 90)
+        self.assertEqual(consts.get("COMPUTER_ICON_SIZE"), 40)
+        self.assertEqual(
+            consts.get("ACTIONS"),
+            ("switch-user", "logout", "restart", "sleep", "shutdown"),
+        )
+
+        # Hide titlebar close button (both show_close_button compat and defensive aero7-caption-wrap hide)
+        self.assertIn("show_close_button", src)
+        self.assertIn("aero7-caption-wrap", src)
+        self.assertIn("_hide_titlebar_caption_controls", src)
+
+        # Arrowless sharp-corner Win7 CBS_DROPDOWNLIST + custom SignalListItemFactory + width sync
+        self.assertIn("Gtk.SignalListItemFactory", src)
+        self.assertIn("set_factory(", src)
+        self.assertIn("set_list_factory(", src)
+        self.assertIn("set_has_arrow(False)", src)
+        self.assertIn("_sync_dropdown_popup_width", src)
+        self.assertIn("spacing=10", src)
+        self.assertNotIn("_draw_banner_divider", src)
+
+    def test_shutdown_css_seamless_banner_combobox_and_buttons(self) -> None:
+        raw = SHUTDOWN_CSS.read_bytes()
+        self.assertNotIn(b"\r\n", raw, "shutdown.css must use pure Unix LF")
+        css = raw.decode("utf-8")
+
+        # Seamless #f0f0f0 banner (no pure white banner block)
+        banner_m = re.search(r"drawingarea\.aero7-shutdown-banner\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(banner_m, "shutdown.css missing drawingarea.aero7-shutdown-banner rule")
+        assert banner_m is not None
+        self.assertIn("background-color: #f0f0f0;", banner_m.group(1))
+        self.assertNotIn("#ffffff", banner_m.group(1))
+
+        # Expanded dropdown button sky-blue gloss + #2c628b border
+        self.assertIn("button:checked", css)
+        self.assertIn("border-color: #2c628b;", css)
+
+        # Arrowless sharp 0px #646464 popover + 1px padding + 21px rows + solid #3399ff white-text highlight
+        self.assertIn("padding: 1px;", css)
+        self.assertIn("border-radius: 0;", css)
+        self.assertIn("border: 1px solid #646464;", css)
+        self.assertIn("min-height: 21px;", css)
+        self.assertIn("background-color: #3399ff;", css)
+
+        # Bottom three pushbuttons calibrated to 98x27
+        self.assertIn("min-width: 98px;", css)
+        self.assertIn("min-height: 27px;", css)
 
 
 if __name__ == "__main__":

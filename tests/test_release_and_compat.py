@@ -32,6 +32,8 @@ PACKAGING_README = PACKAGING_DIR / "README.md"
 MANIFEST_FILE = REPO_ROOT / "src" / "assets" / "icon-manifest.json"
 ADR_FILE = REPO_ROOT / "docs" / "adr" / "0001-architecture-and-design-locks.md"
 RELEASE_NOTES_FILE = REPO_ROOT / "docs" / "RELEASE_NOTES_v1.0.md"
+SHUTDOWN_PY = REPO_ROOT / "src" / "apps" / "shutdown" / "aero7_shutdown.py"
+SHUTDOWN_CSS = REPO_ROOT / "src" / "apps" / "shutdown" / "shutdown.css"
 
 
 def _load_release_module():
@@ -249,6 +251,27 @@ def _extract_js_classes(stripped_code: str) -> list[tuple[str, bool, str]]:
     return classes
 
 
+def _extract_js_method_body(stripped_code: str, method_name: str) -> str | None:
+    """Return brace-enclosed body of the first JS method declaration matching `method_name`."""
+    pattern = re.compile(rf"(?m)^\s+{re.escape(method_name)}\s*\([^)]*\)\s*\{{")
+    match = pattern.search(stripped_code)
+    if not match:
+        return None
+    start = match.end() - 1
+    depth = 0
+    idx = start
+    while idx < len(stripped_code):
+        ch = stripped_code[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return stripped_code[start : idx + 1]
+        idx += 1
+    return None
+
+
 class TestGnome47To49CompatAudit(unittest.TestCase):
     """Cross-GNOME 47 / 48 / 49 API compatibility audit for src/extension/."""
 
@@ -422,6 +445,122 @@ class TestExtensionLifecycleLeakGuard(unittest.TestCase):
             self.assertIn(f"this.{field_name} = null", disable_body)
 
         self.assertIn("disconnect(this._settingsSignalId)", disable_body)
+
+    def test_start_menu_forbids_large_scale_and_rolls_back_open_failure(self) -> None:
+        """M8.0 / M8.5 guard: startMenu.js must never reference undefined `largeScale` and open() must roll back."""
+        start_menu_js = EXT_MODULES_DIR / "startMenu.js"
+        stripped = _lex_strip_js(start_menu_js.read_text(encoding="utf-8"))
+
+        self.assertIsNone(
+            re.search(r"\blargeScale\b", stripped),
+            "startMenu.js still contains undefined identifier `largeScale`",
+        )
+
+        open_body = _extract_js_method_body(stripped, "open")
+        self.assertIsNotNone(open_body, "startMenu.js missing open() method")
+        assert open_body is not None
+
+        build_guard = None
+        for m in re.finditer(
+            r"\btry\s*\{(?P<try_blk>[^{}]*)\}\s*catch\s*\([^)]*\)\s*\{(?P<catch_blk>[^{}]*)\}",
+            open_body,
+            flags=re.DOTALL,
+        ):
+            if "this._buildMenu(" in m.group("try_blk"):
+                build_guard = m
+                break
+        self.assertIsNotNone(
+            build_guard,
+            "startMenu.js open() must guard this._buildMenu() inside a try/catch rollback block",
+        )
+        assert build_guard is not None
+        self.assertIn(
+            "this.close(true)",
+            build_guard.group("catch_blk"),
+            "startMenu.js open() catch block must roll back via this.close(true)",
+        )
+
+
+class TestShutdownDialogM85RegressionGuard(unittest.TestCase):
+    """M8.5 regression guards for 2K@125% Windows 7 Shut Down Windows dialog parity."""
+
+    @staticmethod
+    def _load_shutdown_module():
+        spec = importlib.util.spec_from_file_location("aero7_shutdown_test_mod", SHUTDOWN_PY)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_shutdown_dimensions_action_order_aliases_and_i18n(self) -> None:
+        mod = self._load_shutdown_module()
+        self.assertEqual(mod.DIALOG_WIDTH, 628)
+        self.assertEqual(mod.DIALOG_HEIGHT, 310)
+        self.assertEqual(mod.BANNER_HEIGHT, 90)
+        self.assertEqual(
+            mod.ACTIONS,
+            ("switch-user", "logout", "restart", "sleep", "shutdown"),
+        )
+        self.assertEqual(mod.DEFAULT_ACTION, "shutdown")
+
+        # Verify all CLI aliases remain valid and map cleanly into ACTIONS
+        self.assertGreaterEqual(len(mod.ACTION_ALIASES), 20)
+        for alias, target in mod.ACTION_ALIASES.items():
+            self.assertIn(target, mod.ACTIONS, f"Alias `{alias}` maps to invalid action `{target}`")
+            self.assertEqual(mod.normalize_action(alias), target)
+
+        parsed = mod.parse_cli_args(["--action=restart", "--dry-run"])
+        self.assertEqual(parsed.action, "restart")
+        self.assertTrue(parsed.dry_run)
+
+        # Verify all 5 languages stay in lockstep for all 5 action labels & descriptions
+        expected_langs = {"en", "zh-CN", "zh-TW", "ja", "ko"}
+        self.assertEqual(set(mod.SHUTDOWN_STRINGS.keys()), expected_langs)
+        en_keys = set(mod.SHUTDOWN_STRINGS["en"].keys())
+        for lang in expected_langs:
+            self.assertEqual(set(mod.SHUTDOWN_STRINGS[lang].keys()), en_keys)
+            for action_id in mod.ACTIONS:
+                self.assertIn(f"action.{action_id}.label", mod.SHUTDOWN_STRINGS[lang])
+                self.assertIn(f"action.{action_id}.desc", mod.SHUTDOWN_STRINGS[lang])
+
+    def test_shutdown_hides_close_button_and_configures_arrowless_sharp_dropdown(self) -> None:
+        py_raw = SHUTDOWN_PY.read_bytes()
+        css_raw = SHUTDOWN_CSS.read_bytes()
+        self.assertNotIn(b"\r\n", py_raw, "aero7_shutdown.py must use Unix LF")
+        self.assertNotIn(b"\r\n", css_raw, "shutdown.css must use Unix LF")
+
+        py_src = py_raw.decode("utf-8")
+        css_src = css_raw.decode("utf-8")
+
+        # Compatible show_close_button=False forwarding + defensive aero7-caption-wrap hiding
+        self.assertIn("show_close_button", py_src)
+        self.assertIn("aero7-caption-wrap", py_src)
+        self.assertIn("set_visible(False)", py_src)
+
+        # Seamless #f0f0f0 banner with no bottom divider helper
+        self.assertNotIn("_draw_banner_divider", py_src)
+        self.assertRegex(
+            css_src,
+            r"drawingarea\.aero7-shutdown-banner\s*\{[^}]*background-color:\s*#f0f0f0\s*;",
+        )
+
+        # Custom SignalListItemFactory (no GTK4 checkmark column) + arrowless sharp popover
+        self.assertIn("Gtk.SignalListItemFactory", py_src)
+        self.assertIn(".set_factory(", py_src)
+        self.assertIn(".set_list_factory(", py_src)
+        self.assertIn("set_has_arrow(False)", py_src)
+        self.assertIn("Gtk.PositionType.BOTTOM", py_src)
+        self.assertIn("set_size_request(", py_src)
+
+        # 1:1 Win7 CBS_DROPDOWNLIST & bottom button CSS checks
+        self.assertIn("border: 1px solid #646464;", css_src)
+        self.assertIn("border-radius: 0;", css_src)
+        self.assertIn("min-height: 21px;", css_src)
+        self.assertIn("background-color: #3399ff;", css_src)
+        self.assertIn("border-color: #2c628b;", css_src)
+        self.assertIn("min-width: 98px;", css_src)
+        self.assertIn("min-height: 27px;", css_src)
 
 
 class TestPackagingSpecAndCleanroomRelease(unittest.TestCase):

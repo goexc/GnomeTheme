@@ -4,18 +4,21 @@ Aero7 Shut Down Windows - 1:1 Windows 7 Ultimate Classic Shut Down / Log Off Dia
 Engineered natively for AlmaLinux 10 (GNOME 47-49 / GTK 4.16 / PyGObject / Cairo).
 
 Features:
-  - Authentic 442x256 Windows 7 Ultimate "Shut Down Windows" dialog built on
-    shared Aero7DialogWindow (6px 4-sided frosted glass frame, 30px titlebar
-    with single flush-top crimson close button, live dynamic glass tinting)
-  - ~78px pure-white brand banner: auto-detects optional local BYOA banner at
-    assets/shutdown-banner.png (aspect-preserving centered high-DPI draw), or
+  - Authentic 628x310 (2K@125%) Windows 7 Ultimate "Shut Down Windows" dialog
+    built on shared Aero7DialogWindow (frosted glass outer bezel, pure-text
+    titlebar with zero caption control buttons, live dynamic glass tinting)
+  - 90px seamless #f0f0f0 brand banner (matching the dialog body with no white
+    box and no divider line): auto-detects optional local BYOA banner at
+    assets/shutdown-banner.png (content-bbox centered crisp high-DPI draw), or
     renders a 100% clean-room Cairo glowing 4-pane crystal window emblem +
-    "Aero7 Glass" + slim "Ultimate" wordmark with a delicate ice-blue/silver
-    gradient divider
-  - Classic #f0f0f0 dialog body: 32x32 Cairo colorful computer/power icon,
-    mnemonic prompt, Win7-styled Gtk.DropDown for the 5 classic actions
-    (Switch user, Log off, Sleep, Restart, Shut down), live per-action
-    description, and right-aligned OK / Cancel / Help(H) glossy pushbuttons
+    "Aero7 Glass" + slim "Ultimate" wordmark directly on #f0f0f0
+  - Classic #f0f0f0 dialog body: 40x40 Cairo colorful computer/power icon,
+    mnemonic prompt, 1:1 Win7 CBS_DROPDOWNLIST Gtk.DropDown (~420x27px, custom
+    SignalListItemFactory without checkmark column, arrowless 0px sharp-corner
+    popover synced live to button width) for the 5 classic actions in authentic
+    Win7 order (Switch user, Log off, Restart, Sleep, Shut down), live
+    per-action description, and right-aligned 98x27 OK / Cancel / Help(H)
+    glossy pushbuttons
   - Persistent last-used action in ~/.config/aero7-shutdown/prefs.json plus
     --action=<id> and --dry-run CLI flags
   - Real, safe Linux / GNOME 49 DBus + systemd/CLI power executor with clean
@@ -26,6 +29,7 @@ Features:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import inspect
 import io
 import json
 import math
@@ -91,9 +95,14 @@ else:
 
 
 APP_ID = "org.aero7.Shutdown"
-DIALOG_WIDTH = 442
-DIALOG_HEIGHT = 256
-BANNER_HEIGHT = 78
+DIALOG_WIDTH = 628
+DIALOG_HEIGHT = 310
+BANNER_HEIGHT = 90
+COMPUTER_ICON_SIZE = 40
+DROPDOWN_TARGET_WIDTH = 420
+
+DIALOG_BG_HEX = "#f0f0f0"
+DIALOG_BG_RGB: tuple[float, float, float] = (240.0 / 255.0, 240.0 / 255.0, 240.0 / 255.0)
 
 PREFS_DIR = Path.home() / ".config" / "aero7-shutdown"
 PREFS_PATH = PREFS_DIR / "prefs.json"
@@ -103,8 +112,8 @@ APP_CSS_PATH = Path(__file__).resolve().parent / "shutdown.css"
 ACTIONS: tuple[str, ...] = (
     "switch-user",
     "logout",
-    "sleep",
     "restart",
+    "sleep",
     "shutdown",
 )
 DEFAULT_ACTION = "shutdown"
@@ -327,8 +336,8 @@ def format_cli_help() -> str:
         "Classic Windows 7 Aero Glass 'Shut Down Windows' confirmation dialog.\n"
         "\n"
         "Options:\n"
-        "  --action=ACTION  Pre-select an action: switch-user, logout, sleep,\n"
-        "                   suspend, restart, shutdown\n"
+        "  --action=ACTION  Pre-select an action: switch-user, logout, restart,\n"
+        "                   sleep, suspend, shutdown\n"
         "  --dry-run, -n    Log planned power/session calls without executing them\n"
         "  -h, --help       Show this help message and exit\n"
     )
@@ -693,6 +702,47 @@ def _load_png_surface(path: Path) -> Any:
     return None
 
 
+def _measure_surface_content_bbox(surface: Any) -> tuple[int, int, int, int]:
+    """Return tight non-transparent pixel bbox (x, y, w, h) for ARGB32 banners."""
+    sw = int(surface.get_width())
+    sh = int(surface.get_height())
+    if sw <= 0 or sh <= 0:
+        return (0, 0, max(1, sw), max(1, sh))
+    try:
+        if cairo is None or surface.get_format() != cairo.FORMAT_ARGB32:
+            return (0, 0, sw, sh)
+        surface.flush()
+        stride = int(surface.get_stride())
+        raw = bytes(surface.get_data())
+        alpha_off = 3 if sys.byteorder == "little" else 0
+        min_x, max_x = sw, -1
+        min_y, max_y = sh, -1
+        for y in range(sh):
+            row_start = y * stride
+            alphas = raw[row_start + alpha_off : row_start + sw * 4 : 4]
+            if not any(a > 10 for a in alphas):
+                continue
+            if y < min_y:
+                min_y = y
+            if y > max_y:
+                max_y = y
+            for x, a in enumerate(alphas):
+                if a > 10:
+                    if x < min_x:
+                        min_x = x
+                    break
+            for x in range(sw - 1, -1, -1):
+                if alphas[x] > 10:
+                    if x > max_x:
+                        max_x = x
+                    break
+        if max_x >= min_x and max_y >= min_y:
+            return (min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
+    except Exception:
+        pass
+    return (0, 0, sw, sh)
+
+
 def _draw_wave_pane(
     cr: Any,
     x0: float,
@@ -772,12 +822,12 @@ def _draw_aero7_crystal_emblem(cr: Any, ox: float, oy: float) -> None:
     cr.save()
     cr.translate(ox, oy)
 
-    # Subtle ambient glow behind emblem
-    halo = cairo.RadialGradient(21.0, 18.0, 3.0, 21.0, 18.0, 25.0)
-    halo.add_color_stop_rgba(0.0, 0.78, 0.91, 1.0, 0.30)
-    halo.add_color_stop_rgba(1.0, 0.78, 0.91, 1.0, 0.0)
+    # Subtle ambient glow behind emblem blended cleanly into #f0f0f0
+    halo = cairo.RadialGradient(21.0, 18.0, 3.0, 21.0, 18.0, 24.0)
+    halo.add_color_stop_rgba(0.0, 0.72, 0.87, 0.98, 0.16)
+    halo.add_color_stop_rgba(1.0, 0.72, 0.87, 0.98, 0.0)
     cr.set_source(halo)
-    cr.arc(21.0, 18.0, 25.0, 0.0, math.tau)
+    cr.arc(21.0, 18.0, 24.0, 0.0, math.tau)
     cr.fill()
 
     # Ground contact shadow
@@ -844,101 +894,90 @@ def _draw_aero7_crystal_emblem(cr: Any, ox: float, oy: float) -> None:
     cr.restore()
 
 
-def _draw_banner_divider(cr: Any, width: float, height: float) -> None:
-    """Draw the classic delicate ice-blue / silver-gray gradient banner divider."""
-    y_line = max(0.0, height - 2.0)
-    line_grad = cairo.LinearGradient(0.0, y_line, width, y_line)
-    line_grad.add_color_stop_rgba(0.00, 0.84, 0.87, 0.91, 0.55)
-    line_grad.add_color_stop_rgba(0.18, 0.66, 0.78, 0.89, 0.92)
-    line_grad.add_color_stop_rgba(0.50, 0.48, 0.69, 0.87, 0.98)
-    line_grad.add_color_stop_rgba(0.82, 0.66, 0.78, 0.89, 0.92)
-    line_grad.add_color_stop_rgba(1.00, 0.84, 0.87, 0.91, 0.55)
-    cr.set_source(line_grad)
-    cr.rectangle(0.0, y_line, width, 1.0)
-    cr.fill()
-
-    hi_grad = cairo.LinearGradient(0.0, y_line + 1.0, width, y_line + 1.0)
-    hi_grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 0.38)
-    hi_grad.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.92)
-    hi_grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, 0.38)
-    cr.set_source(hi_grad)
-    cr.rectangle(0.0, y_line + 1.0, width, 1.0)
-    cr.fill()
-
-
-def _draw_brand_banner(cr: Any, width: int, height: int, byoa_surface: Any) -> None:
-    """Paint the ~78px pure-white top brand banner (BYOA image or clean-room Cairo)."""
+def _draw_brand_banner(
+    cr: Any,
+    width: int,
+    height: int,
+    byoa_surface: Any,
+    byoa_bbox: tuple[int, int, int, int] | None = None,
+) -> None:
+    """Paint the 90px seamless #f0f0f0 brand banner (BYOA PNG or clean-room Cairo, no divider)."""
     w = float(width)
     h = float(height)
-    body_h = max(1.0, h - 2.0)
 
-    # Pure white brand surface
-    cr.set_source_rgb(1.0, 1.0, 1.0)
-    cr.rectangle(0.0, 0.0, w, body_h)
+    # Seamless classic Windows 7 #f0f0f0 dialog surface (no white block, no bottom divider)
+    cr.set_source_rgb(*DIALOG_BG_RGB)
+    cr.rectangle(0.0, 0.0, w, h)
     cr.fill()
 
     if byoa_surface is not None:
-        sw = float(byoa_surface.get_width())
-        sh = float(byoa_surface.get_height())
-        if sw > 0.0 and sh > 0.0:
-            max_w = max(16.0, w - 24.0)
-            max_h = max(16.0, body_h - 10.0)
-            scale = min(max_w / sw, max_h / sh, 1.0)
-            draw_w = sw * scale
-            draw_h = sh * scale
+        sw = int(byoa_surface.get_width())
+        sh = int(byoa_surface.get_height())
+        if sw > 0 and sh > 0:
+            bx0, by0, bw, bh = byoa_bbox if byoa_bbox is not None else (0, 0, sw, sh)
+            bw_f = float(max(1, bw))
+            bh_f = float(max(1, bh))
+            max_w = max(16.0, w - 48.0)
+            max_h = max(16.0, h - 22.0)
+            scale = min(max_w / bw_f, max_h / bh_f, 1.0)
+            draw_w = bw_f * scale
+            draw_h = bh_f * scale
             dx = (w - draw_w) * 0.5
-            dy = (body_h - draw_h) * 0.5
+            dy = (h - draw_h) * 0.5 + 2.0
             cr.save()
             cr.translate(dx, dy)
             cr.scale(scale, scale)
-            pat = cairo.SurfacePattern(byoa_surface)
-            pat.set_filter(cairo.FILTER_BEST)
-            cr.set_source(pat)
+            cr.rectangle(0.0, 0.0, bw_f, bh_f)
+            cr.clip()
+            cr.set_source_surface(byoa_surface, -float(bx0), -float(by0))
+            cr.get_source().set_filter(cairo.FILTER_BEST)
             cr.paint()
             cr.restore()
-            _draw_banner_divider(cr, w, h)
             return
 
-    # 100% clean-room Aero7 Glass Ultimate brand banner
-    emblem_w = 43.0
-    emblem_h = 37.0
-    gap = 10.0
+    # 100% clean-room Aero7 Glass Ultimate brand banner drawn directly on #f0f0f0
+    emblem_scale = 1.24
+    emblem_w = 43.0 * emblem_scale
+    emblem_h = 37.0 * emblem_scale
+    gap = 12.0
 
     layout = PangoCairo.create_layout(cr)
     markup = (
         '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
-        'size="22000" weight="semibold" foreground="#101419">Aero</span>'
+        'size="28000" weight="semibold" foreground="#101419">Aero</span>'
         '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
-        'size="23000" weight="light" foreground="#1a222b">7</span>'
+        'size="29500" weight="light" foreground="#1a222b">7</span>'
         '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
-        'size="19500" weight="light" foreground="#25303d"> Glass</span>'
+        'size="24500" weight="light" foreground="#25303d"> Glass</span>'
         '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
-        'size="13600" weight="light" foreground="#4b5a6b">  Ultimate</span>'
+        'size="17500" weight="light" foreground="#4b5a6b">  Ultimate</span>'
     )
     layout.set_markup(markup, -1)
     ink, logical = layout.get_pixel_extents()
     text_w = float(logical.width)
     total_w = emblem_w + gap + text_w
 
-    max_content_w = max(80.0, w - 28.0)
+    max_content_w = max(80.0, w - 56.0)
     fit_scale = min(1.0, max_content_w / max(1.0, total_w))
 
     cr.save()
     scaled_w = total_w * fit_scale
     start_x = (w - scaled_w) * 0.5
-    center_y = body_h * 0.5
+    center_y = h * 0.5 + 2.0
     cr.translate(start_x, center_y)
     cr.scale(fit_scale, fit_scale)
 
-    _draw_aero7_crystal_emblem(cr, 0.0, -emblem_h * 0.5 + 0.5)
+    cr.save()
+    cr.translate(0.0, -emblem_h * 0.5 + 0.5)
+    cr.scale(emblem_scale, emblem_scale)
+    _draw_aero7_crystal_emblem(cr, 0.0, 0.0)
+    cr.restore()
 
     # Align text visual ink center smoothly to banner vertical center
     ink_mid_y = float(ink.y) + float(ink.height) * 0.5
     cr.move_to(emblem_w + gap, -ink_mid_y)
     PangoCairo.show_layout(cr, layout)
     cr.restore()
-
-    _draw_banner_divider(cr, w, h)
 
 
 def _rounded_rect(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
@@ -1190,6 +1229,17 @@ class Aero7ShutdownHelpDialog(Aero7DialogWindow):
             self._close_btn.set_label(self.i18n.t("btn.close"))
 
 
+def _dialog_supports_kwarg(name: str) -> bool:
+    """Return True if Aero7DialogWindow.__init__ accepts keyword `name`."""
+    try:
+        sig = inspect.signature(Aero7DialogWindow.__init__)
+    except (TypeError, ValueError):
+        return False
+    if name in sig.parameters:
+        return True
+    return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
 # ---------------------------------------------------------------------------
 # Classic Windows 7 "Shut Down Windows" Dialog (Aero7DialogWindow)
 # ---------------------------------------------------------------------------
@@ -1208,27 +1258,41 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self._updating_ui: bool = False
         self._busy: bool = False
         self._help_dialog: Aero7ShutdownHelpDialog | None = None
+        self._dropdown_popover: Any = None
+        self._dropdown_scrolled: Any = None
         self._byoa_surface = _load_png_surface(BYOA_BANNER_PATH)
-
-        super().__init__(
-            parent=None,
-            title="Shut Down Windows",
-            icon_name="system-shutdown",
-            width=DIALOG_WIDTH,
-            height=DIALOG_HEIGHT,
-            modal=True,
-            resizable=False,
-            white_client=False,
-            extra_css=APP_CSS_PATH,
-            close_on_escape=True,
+        self._byoa_bbox = (
+            _measure_surface_content_bbox(self._byoa_surface)
+            if self._byoa_surface is not None
+            else None
         )
+
+        dialog_kwargs: dict[str, Any] = {
+            "parent": None,
+            "title": "Shut Down Windows",
+            "icon_name": "system-shutdown",
+            "width": DIALOG_WIDTH,
+            "height": DIALOG_HEIGHT,
+            "modal": True,
+            "resizable": False,
+            "white_client": False,
+            "extra_css": APP_CSS_PATH,
+            "close_on_escape": True,
+        }
+        if _dialog_supports_kwarg("show_close_button"):
+            dialog_kwargs["show_close_button"] = False
+
+        super().__init__(**dialog_kwargs)
         self.set_application(app)
         self.add_css_class("aero7-shutdown-window")
         self.set_size_request(DIALOG_WIDTH, DIALOG_HEIGHT)
         self.client_box.set_overflow(Gtk.Overflow.HIDDEN)
 
-        # Match authentic Win7 "Shut Down Windows" titlebar (text only, no left icon)
-        self.title_icon.set_visible(False)
+        # Match authentic Win7 "Shut Down Windows" titlebar:
+        # plain text title at top-left, no left icon, zero right-side control buttons.
+        if hasattr(self, "title_icon") and self.title_icon is not None:
+            self.title_icon.set_visible(False)
+        self._hide_titlebar_caption_controls()
 
         self.gsettings = self._glass_gsettings
         self.i18n = BaseI18n(SHUTDOWN_STRINGS, self.gsettings)
@@ -1241,14 +1305,173 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self._apply_language()
         self.select_action(self._selected_action)
 
+        self.connect("map", self._on_window_map)
         self.connect("destroy", self._on_shutdown_destroy)
 
     # -----------------------------------------------------------------------
-    # UI Construction
+    # UI Construction & Titlebar / Win7 CBS_DROPDOWNLIST Setup
     # -----------------------------------------------------------------------
 
+    def _hide_titlebar_caption_controls(self) -> None:
+        """Defensively hide any aero7-caption-wrap / caption buttons in the titlebar.
+
+        Guarantees zero top-right control buttons regardless of whether shared
+        Aero7DialogWindow exposes `show_close_button=False` yet.
+        """
+        cap_wrap = getattr(self, "caption_wrap", None)
+        if cap_wrap is not None:
+            cap_wrap.set_visible(False)
+
+        titlebar = self.get_titlebar() if hasattr(self, "get_titlebar") else None
+        if titlebar is None:
+            return
+
+        def _walk(widget: Any) -> None:
+            child = widget.get_first_child()
+            while child is not None:
+                is_caption = (
+                    child.has_css_class("aero7-caption-wrap")
+                    or child.has_css_class("aero7-cap-btn")
+                    or (
+                        Gtk is not None
+                        and hasattr(Gtk, "WindowControls")
+                        and isinstance(child, Gtk.WindowControls)
+                    )
+                )
+                if is_caption:
+                    child.set_visible(False)
+                else:
+                    _walk(child)
+                child = child.get_next_sibling()
+
+        _walk(titlebar)
+
+    def _find_descendant(self, root: Any, widget_type: Any) -> Any:
+        """Recursively find the first descendant widget matching `widget_type`."""
+        if root is None or widget_type is None:
+            return None
+        child = root.get_first_child()
+        while child is not None:
+            if isinstance(child, widget_type):
+                return child
+            found = self._find_descendant(child, widget_type)
+            if found is not None:
+                return found
+            child = child.get_next_sibling()
+        return None
+
+    def _make_dropdown_item_factory(self, css_class: str) -> Any:
+        """Create a lightweight SignalListItemFactory with plain text (zero checkmark column)."""
+        factory = Gtk.SignalListItemFactory()
+
+        def _on_setup(_factory: Any, list_item: Any) -> None:
+            lbl = Gtk.Label(xalign=0.0)
+            lbl.add_css_class(css_class)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_hexpand(True)
+            list_item.set_child(lbl)
+
+        def _on_bind(_factory: Any, list_item: Any) -> None:
+            lbl = list_item.get_child()
+            item = list_item.get_item()
+            if lbl is not None and item is not None:
+                text = item.get_string() if hasattr(item, "get_string") else str(item)
+                lbl.set_text(text)
+
+        def _on_unbind(_factory: Any, list_item: Any) -> None:
+            lbl = list_item.get_child()
+            if lbl is not None:
+                lbl.set_text("")
+
+        factory.connect("setup", _on_setup)
+        factory.connect("bind", _on_bind)
+        factory.connect("unbind", _on_unbind)
+        return factory
+
+    def _configure_dropdown_popup(self) -> None:
+        """Configure Gtk.DropDown for 1:1 Win7 CBS_DROPDOWNLIST look & popup behavior."""
+        # Custom factory + list_factory eliminate GTK4's default checkmark icon & slot
+        self.action_dropdown.set_factory(
+            self._make_dropdown_item_factory("aero7-shutdown-dd-selected-label")
+        )
+        self.action_dropdown.set_list_factory(
+            self._make_dropdown_item_factory("aero7-shutdown-dd-item-label")
+        )
+
+        # Recursively locate built-in Gtk.Popover: arrowless, 0px sharp corners flush to button
+        popover = self._find_descendant(self.action_dropdown, Gtk.Popover)
+        if popover is not None:
+            self._dropdown_popover = popover
+            popover.add_css_class("aero7-shutdown-dropdown-popover")
+            popover.set_has_arrow(False)
+            popover.set_position(Gtk.PositionType.BOTTOM)
+            popover.set_halign(Gtk.Align.START)
+            popover.set_offset(0, 0)
+            popover.set_autohide(True)
+
+            scrolled = self._find_descendant(popover, Gtk.ScrolledWindow)
+            if scrolled is not None:
+                self._dropdown_scrolled = scrolled
+                scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+                scrolled.set_propagate_natural_width(False)
+                scrolled.set_propagate_natural_height(True)
+
+            popover.connect("notify::visible", self._on_dropdown_popover_visible)
+            popover.connect("map", self._on_dropdown_popover_map)
+
+        toggle = self._find_dropdown_toggle()
+        if toggle is not None:
+            toggle.connect("toggled", self._on_dropdown_toggle_changed)
+
+        self._sync_dropdown_popup_width()
+
+    def _sync_dropdown_popup_width(self, *_args: Any) -> None:
+        """Keep the popup list strictly matched to the dropdown button's live allocated width."""
+        popover = self._dropdown_popover or self._find_descendant(self.action_dropdown, Gtk.Popover)
+        if popover is None:
+            return
+        self._dropdown_popover = popover
+
+        toggle = self._find_dropdown_toggle()
+        btn_w = 0
+        if toggle is not None and hasattr(toggle, "get_width"):
+            btn_w = int(toggle.get_width())
+        if btn_w <= 0 and hasattr(self.action_dropdown, "get_width"):
+            btn_w = int(self.action_dropdown.get_width())
+        if btn_w <= 0:
+            btn_w = DROPDOWN_TARGET_WIDTH
+
+        # Contents chrome: 1px #646464 border + 1px white padding on each side = 4px
+        inner_w = max(120, btn_w - 4)
+        popover.set_size_request(btn_w, -1)
+
+        scrolled = self._dropdown_scrolled or self._find_descendant(popover, Gtk.ScrolledWindow)
+        if scrolled is not None:
+            self._dropdown_scrolled = scrolled
+            scrolled.set_min_content_width(inner_w)
+            scrolled.set_max_content_width(inner_w)
+            scrolled.set_size_request(inner_w, -1)
+
+        listview = self._find_descendant(popover, Gtk.ListView)
+        if listview is not None:
+            listview.set_size_request(inner_w, -1)
+
+    def _on_window_map(self, *_args: Any) -> None:
+        self._sync_dropdown_popup_width()
+
+    def _on_dropdown_toggle_changed(self, toggle: Any) -> None:
+        if toggle.get_active():
+            self._sync_dropdown_popup_width()
+
+    def _on_dropdown_popover_visible(self, popover: Any, _pspec: Any) -> None:
+        if popover.get_visible():
+            self._sync_dropdown_popup_width()
+
+    def _on_dropdown_popover_map(self, *_args: Any) -> None:
+        self._sync_dropdown_popup_width()
+
     def _build_ui(self) -> None:
-        # 1. Top ~78px Pure-White Brand Banner (BYOA PNG or clean-room Cairo + divider)
+        # 1. Top 90px Seamless #f0f0f0 Brand Banner (BYOA PNG or clean-room Cairo, no divider)
         self.banner_area = Gtk.DrawingArea()
         self.banner_area.add_css_class("aero7-shutdown-banner")
         self.banner_area.set_hexpand(True)
@@ -1257,15 +1480,15 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.client_box.append(self.banner_area)
 
         # 2. Middle Selection Area (#f0f0f0 classic dialog gray)
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
         body.add_css_class("aero7-shutdown-body")
         body.set_hexpand(True)
         body.set_vexpand(True)
 
         self.icon_area = Gtk.DrawingArea()
         self.icon_area.add_css_class("aero7-shutdown-icon")
-        self.icon_area.set_content_width(32)
-        self.icon_area.set_content_height(32)
+        self.icon_area.set_content_width(COMPUTER_ICON_SIZE)
+        self.icon_area.set_content_height(COMPUTER_ICON_SIZE)
         self.icon_area.set_valign(Gtk.Align.START)
         self.icon_area.set_halign(Gtk.Align.CENTER)
         self.icon_area.set_draw_func(self._on_draw_icon)
@@ -1285,6 +1508,8 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         )
         self.action_dropdown.add_css_class("aero7-shutdown-dropdown")
         self.action_dropdown.set_hexpand(True)
+        self.action_dropdown.set_halign(Gtk.Align.FILL)
+        self._configure_dropdown_popup()
         self.action_dropdown.connect("notify::selected", self._on_dropdown_selected)
         self.prompt_label.set_mnemonic_widget(self.action_dropdown)
         right_col.append(self.action_dropdown)
@@ -1293,15 +1518,15 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.desc_label.add_css_class("aero7-shutdown-desc")
         self.desc_label.set_wrap(True)
         self.desc_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self.desc_label.set_max_width_chars(46)
+        self.desc_label.set_max_width_chars(56)
         self.desc_label.set_hexpand(True)
         right_col.append(self.desc_label)
 
         body.append(right_col)
         self.client_box.append(body)
 
-        # 3. Bottom Right-Aligned Classic Button Strip (seamless #f0f0f0)
-        actions_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # 3. Bottom Right-Aligned Classic Button Strip (seamless #f0f0f0, 98x27 buttons, 10px spacing)
+        actions_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         actions_bar.add_css_class("aero7-shutdown-actions")
         actions_bar.set_hexpand(True)
         actions_bar.set_halign(Gtk.Align.FILL)
@@ -1335,7 +1560,7 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
     # -----------------------------------------------------------------------
 
     def _on_draw_banner(self, _area: Gtk.DrawingArea, cr: Any, width: int, height: int) -> None:
-        _draw_brand_banner(cr, width, height, self._byoa_surface)
+        _draw_brand_banner(cr, width, height, self._byoa_surface, self._byoa_bbox)
 
     def _on_draw_icon(self, _area: Gtk.DrawingArea, cr: Any, width: int, height: int) -> None:
         _draw_computer_icon(cr, width, height)
@@ -1357,24 +1582,19 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.add_controller(win_key)
 
     def _find_dropdown_toggle(self) -> Any:
-        child = self.action_dropdown.get_first_child()
-        while child is not None:
-            if isinstance(child, Gtk.ToggleButton):
-                return child
-            child = child.get_next_sibling()
-        return None
+        return self._find_descendant(self.action_dropdown, Gtk.ToggleButton)
 
     def _is_dropdown_open(self) -> bool:
-        child = self.action_dropdown.get_first_child()
-        while child is not None:
-            if isinstance(child, Gtk.Popover) and child.get_visible():
-                return True
-            if isinstance(child, Gtk.ToggleButton) and child.get_active():
-                return True
-            child = child.get_next_sibling()
+        popover = self._dropdown_popover or self._find_descendant(self.action_dropdown, Gtk.Popover)
+        if popover is not None and popover.get_visible():
+            return True
+        toggle = self._find_dropdown_toggle()
+        if toggle is not None and toggle.get_active():
+            return True
         return False
 
     def _open_dropdown_popup(self) -> None:
+        self._sync_dropdown_popup_width()
         toggle = self._find_dropdown_toggle()
         if toggle is not None:
             toggle.set_active(True)
@@ -1562,6 +1782,8 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self._help_dialog = None
 
     def _on_shutdown_destroy(self, *_args: Any) -> None:
+        self._dropdown_popover = None
+        self._dropdown_scrolled = None
         if self._help_dialog is not None:
             try:
                 self._help_dialog.close()
