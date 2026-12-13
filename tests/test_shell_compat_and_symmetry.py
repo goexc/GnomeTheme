@@ -758,7 +758,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
         self.assertNotIn(b"\r\n", raw, "packaging/aero7-glass-suite.spec must use pure Unix LF")
         spec = raw.decode("utf-8")
 
-        self.assertIn("%{!?aero7_version: %global aero7_version 1.3.0}", spec)
+        self.assertIn("%{!?aero7_version: %global aero7_version 1.4.0}", spec)
         self.assertIn("Version:        %{aero7_version}", spec)
         self.assertIn("%if 0%{?fedora}", spec)
         self.assertIn("%if 0%{?rhel}", spec)
@@ -782,7 +782,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
             "fedora-41",
             "Rocky",
             "CentOS Stream 10",
-            "1.3.0",
+            "1.4.0",
         ):
             self.assertIn(kw, readme, f"packaging/README.md missing expected topic `{kw}`")
 
@@ -862,6 +862,58 @@ class TestShutdownDialogVisualParityGuards(unittest.TestCase):
         # Bottom three pushbuttons calibrated to 98x27
         self.assertIn("min-width: 98px;", css)
         self.assertIn("min-height: 27px;", css)
+
+
+class TestV14Win7ParityRegressionGuards(unittest.TestCase):
+    """M10.1-M10.5 static regression guards for v1.4.0 Win7 UI fidelity & integration invariants."""
+
+    def test_v14_win32_dropdown_arrow_and_programs_selection_contrast(self) -> None:
+        gtk4_css = (REPO_ROOT / "src" / "themes" / "gtk-4.0" / "gtk.css.tmpl").read_text(encoding="utf-8")
+        chrome_css = (REPO_ROOT / "src" / "apps" / "common" / "aero7_chrome.css").read_text(encoding="utf-8")
+        cp_css = (REPO_ROOT / "src" / "apps" / "controlpanel" / "controlpanel.css").read_text(encoding="utf-8")
+        pv_css = (REPO_ROOT / "src" / "apps" / "photoviewer" / "photoviewer.css").read_text(encoding="utf-8")
+
+        for label, txt in (("gtk-4.0/gtk.css.tmpl", gtk4_css), ("aero7_chrome.css", chrome_css)):
+            self.assertIn("dropdown > button arrow", txt, f"{label} must style Gtk.DropDown arrow node")
+            self.assertIn('pan-down-symbolic', txt, f"{label} must bind pan-down-symbolic for dropdown arrows")
+
+        self.assertIn("columnview.cp-pkg-view > listview > row:selected label", cp_css)
+        self.assertIn("color: #09203a;", cp_css)
+
+        # Photo Viewer BYOA sprite transparency override must appear after fallback button.pv-play-orb
+        fallback_pos = pv_css.rfind("button.pv-play-orb:disabled")
+        sprite_pos = pv_css.rfind("button.pv-play-orb.pv-sprite-btn:disabled")
+        self.assertGreater(
+            sprite_pos,
+            fallback_pos,
+            "photoviewer.css must keep button.pv-play-orb.pv-sprite-btn transparent override after fallback rules",
+        )
+
+    def test_v14_sound_4tab_dialog_and_start_menu_place_parity(self) -> None:
+        hw_src = (REPO_ROOT / "src" / "apps" / "controlpanel" / "pages_hardware.py").read_text(encoding="utf-8")
+        pers_src = (REPO_ROOT / "src" / "apps" / "controlpanel" / "pages_personalize.py").read_text(encoding="utf-8")
+        cp_src = (REPO_ROOT / "src" / "apps" / "controlpanel" / "aero7_control_panel.py").read_text(encoding="utf-8")
+        sm_src = (REPO_ROOT / "src" / "extension" / "modules" / "startMenu.js").read_text(encoding="utf-8")
+
+        tree_hw = ast.parse(hw_src)
+        funcs = {
+            n.name: [a.arg for a in n.args.args] + [a.arg for a in n.args.kwonlyargs]
+            for n in tree_hw.body
+            if isinstance(n, ast.FunctionDef)
+        }
+        self.assertIn("open_sound_properties_dialog", funcs)
+        self.assertEqual(funcs["open_sound_properties_dialog"], ["parent_win", "initial_tab", "on_applied"])
+
+        # M10.1/M10.3 invariants: GTK4-safe Cairo helper, crisp Win7 blur defaults, no Screen Saver
+        self.assertNotIn("cairo_set_source_pixbuf", pers_src)
+        self.assertEqual(set(re.findall(r'"blur_radius"\s*:\s*(\d+)', pers_src)), {"10"})
+        self.assertEqual(set(re.findall(r'"window_blur_radius"\s*:\s*(\d+)', pers_src)), {"6"})
+
+        # EL10 /usr/sbin/ip fallback for non-root desktop PATH
+        self.assertIn("/usr/sbin/ip", cp_src)
+
+        # Start Menu right-column PlacesList hover == pressed parity (no vertical shift on press)
+        self.assertNotIn("placeLabel.translation_y", sm_src)
 
 
 if __name__ == "__main__":

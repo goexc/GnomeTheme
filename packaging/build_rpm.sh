@@ -14,7 +14,7 @@ SPEC_SRC="${SCRIPT_DIR}/aero7-glass-suite.spec"
 BUILD_RELEASE_PY="${SCRIPT_DIR}/build_release.py"
 
 MODE="rpm"
-VERSION="1.3.0"
+VERSION="1.4.0"
 RELEASE="1"
 DIST_TAG=""
 TOPDIR="${REPO_ROOT}/build/rpmbuild"
@@ -31,7 +31,7 @@ Modes:
   --rpm               Build both binary noarch RPM and SRPM locally (rpmbuild -ba) [default]
 
 Options:
-  --version <ver>     Semantic version for tarball & RPM spec (default: 1.3.0)
+  --version <ver>     Semantic version for tarball & RPM spec (default: 1.4.0)
   --release <rel>     RPM Release number without dist tag (default: 1)
   --dist <tag>        Optional RPM %{dist} override (e.g. .el10, .fc41, .fc42, .fc43)
   --topdir <dir>      Isolated rpmbuild _topdir (default: <repo>/build/rpmbuild)
@@ -40,10 +40,10 @@ Options:
 
 Examples:
   # Generate clean-room SRPM ready for Fedora COPR (EL10 + Fedora 41-43 chroots):
-  bash packaging/build_rpm.sh --srpm --version 1.3.0
+  bash packaging/build_rpm.sh --srpm --version 1.4.0
 
   # Build local noarch RPM + SRPM on AlmaLinux 10 / Rocky 10 / CentOS Stream 10 / Fedora:
-  bash packaging/build_rpm.sh --rpm --version 1.3.0
+  bash packaging/build_rpm.sh --rpm --version 1.4.0
 USAGE
 }
 
@@ -59,7 +59,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --version)
       if [[ $# -lt 2 || -z "${2:-}" ]]; then
-        echo "[ERROR] --version requires a value (e.g. 1.3.0)" >&2
+        echo "[ERROR] --version requires a value (e.g. 1.4.0)" >&2
         exit 1
       fi
       VERSION="$2"

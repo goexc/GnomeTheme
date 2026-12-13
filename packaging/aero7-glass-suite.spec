@@ -1,4 +1,4 @@
-%{!?aero7_version: %global aero7_version 1.3.0}
+%{!?aero7_version: %global aero7_version 1.4.0}
 %{!?aero7_release: %global aero7_release 1}
 
 Name:           aero7-glass-suite
@@ -177,6 +177,22 @@ fi
 %{_datadir}/%{name}/
 
 %changelog
+* Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.4.0-1
+- Calibrate 2K@125% taskbar icons to 40x40px and refine Win7 DWM frosted glass blur
+  (window-blur-radius=6, taskbar/Start Menu blur-radius=10, enable-glass-transparency sync)
+- Overhaul global Win32 widget CSS baseline across tokens, GTK4/GTK3, aero7_chrome.css,
+  and controlpanel.css (GroupBox frames, shield scales, compact 24px buttons/dropdowns
+  with pan-down arrows, sunken lists, de-cardified pure-white Win7 surfaces)
+- Replace long-scroll Sound page with authentic 4-tab Windows 7 Sound Properties modal
+  (Playback / Recording / Sounds / Communications) launched directly on Sounds tab from
+  Personalization; fit all 7 Aero themes in a single card-free row with 3 vertical bottom tiles
+- Refactor Control Panel Home, System (left aurora sidebar), Network (horizontal topology
+  with /usr/sbin/ip fallback), Power, Programs (5-column Win7 list), Region, Display,
+  and Mouse Properties to match Windows 7 Ultimate SP1 2K@125% captures 1:1
+- Calibrate Explorer, Calculator, Notepad, Photo Viewer, Run, Snipping Tool, Gadgets,
+  and Task Manager (preserving Aero7 outer frame + Win10 interior lock) plus 1:1 Win7
+  Start Menu right-column hover/pressed parity
+
 * Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.3.0-1
 - Complete Windows 7 Ultimate Personalization hub with all 7 Aero themes
   (Windows 7, Architecture, Characters, Landscapes, Nature, Scenes, China),
