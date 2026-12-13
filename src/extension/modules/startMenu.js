@@ -386,7 +386,13 @@ export class AeroStartMenu {
         this._showAllPrograms = false;
         this._activeMonitor = targetMonitor;
         this._activeMonitorIndex = targetMonitor.index ?? 0;
-        this._buildMenu(targetMonitor);
+        try {
+            this._buildMenu(targetMonitor);
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Failed to build Start Menu');
+            this.close(true);
+            return;
+        }
         this._onVisibilityChanged?.(true, this._activeMonitorIndex);
     }
 
@@ -1033,8 +1039,11 @@ export class AeroStartMenu {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
-        const pwrH = largeScale ? 36 : 31;
-        const chevronW = largeScale ? 26 : 23;
+        const density = Number.isFinite(metrics.density) ? metrics.density : 1.0;
+        const pwrHLogical = Math.max(26, Math.min(38, Math.round(28 + (density - 1.0) * 25)));
+        const chevronWLogical = Math.max(20, Math.min(28, Math.round(20 + (density - 1.0) * 20)));
+        const pwrH = metrics.toStage ? metrics.toStage(pwrHLogical) : pwrHLogical;
+        const chevronW = metrics.toStage ? metrics.toStage(chevronWLogical) : chevronWLogical;
 
         const shutdownBtn = new St.Button({
             style_class: 'aero7-start-shutdown-btn',
