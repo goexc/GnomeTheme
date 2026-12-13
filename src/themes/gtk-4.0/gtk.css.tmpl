@@ -110,7 +110,7 @@ window.csd.fullscreen:not(.desktop-window) {
    - Libadwaita AdwWindow / AdwApplicationWindow place their headerbar INSIDE a full-height
      root container (dialog-host / toolbarview / overlay-split-view / etc.), so only those
      full-height containers keep the top 47px translucent glass cutout. */
-window.csd:not(.desktop-window) > *:not(headerbar):not(.titlebar):not(nothing) {
+window.csd:not(.desktop-window) > *:not(headerbar):not(.titlebar):not(nothing):not(dialog-host):not(toolbarview):not(toastoverlay):not(overlay-split-view):not(navigation-split-view):not(navigation-view):not(breakpointbin):not(leaflet):not(flap) {
   border-radius: 0 0 {{metrics.window_radius_inner}} {{metrics.window_radius_inner}};
   background-color: {{colors.window_client_bg}};
   background-image: none;
