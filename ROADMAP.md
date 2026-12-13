@@ -1,7 +1,7 @@
 # Aero7 Glass Suite 总开发路线图（Master Roadmap）
 
-> **基线日期**：2026-12-13（**Aero7 Glass Suite v1.0.0 全量目标达成**，Wave 1–3 共 17 路并行会话全部零冲突收口验收）  
-> **配套文档**：[docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)（总开发纲要与红线）、[docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md)（v1.0 发行说明）、[docs/adr/0001-architecture-and-design-locks.md](docs/adr/0001-architecture-and-design-locks.md)（架构决策记录）。
+> **基线日期**：2026-12-13（**Aero7 Glass Suite v1.1.0 全量完结**，累计 Wave 1–4 共 **22 路并行会话**零冲突收口验收）  
+> **配套文档**：[docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)（总开发纲要与红线）、[docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md)（发行说明）、[docs/adr/0001-architecture-and-design-locks.md](docs/adr/0001-architecture-and-design-locks.md)（架构决策记录）。
 
 ---
 
@@ -40,12 +40,12 @@
 
 | 模块 / 文件 | 状态 | 当前已实现能力 |
 | :--- | :---: | :--- |
-| `extension.js` + `metadata.json` + `schemas/*.gschema.xml` | `[已实现]` | 扩展总协调器（v1.0.0，兼容 GNOME 47–49），内置 **39 个 GSettings 配置键** 与信号热更新机制。 |
+| `extension.js` + `metadata.json` + `schemas/*.gschema.xml` | `[已实现]` | 扩展总协调器（v1.1.0，兼容 GNOME 47–49），内置 **42 个 GSettings 配置键** 与信号热更新机制。 |
 | `modules/glassShader.js` | `[已实现]` | 单通道 `Shell.BlurEffect` + Cogl/GLSL 毛玻璃着色器（玻璃着色、上半高光分割、宽幅斜向反光带、1px 暗外框 + 1px 亮内高光、SDF 圆角裁切、多屏视差兼容）与 Hot-Track 应用图标主色提取。 |
 | `modules/windowGlass.js` | `[已实现]` | **窗口玻璃 v2**：实时标题栏背景模糊与按所在显示器校准的屏幕空间视差斜纹、支持自定义包含/排除规则与第三方 Qt/Electron/浏览器/XWayland 兼容（默认硬排除无边框 `potplayer-linux`）、最小化/跨工作区/全屏/Overview/锁屏自动卸载省电与启停零泄漏守卫。 |
-| `modules/displayMetrics.js` | `[已实现]` | **全分辨率自适应缩放引擎**：基于显示器逻辑分辨率与 `scale_factor` 统一计算 1080p / 2K / 4K 与分数缩放下的任务栏、Start Orb、开始菜单、Alt+Tab 与桌面网格标尺。 |
-| `modules/altTabSwitcher.js` | `[已实现]` | **经典 2D Aero Glass `Alt+Tab` 切换器**：毛玻璃居中实时 `Clutter.Clone` 缩略图面板 + 蓝晶选中框 + 末尾“桌面”卡片 + Aero Peek 预览 + 多屏居中定位（与 `Super+Tab` Flip 3D 清晰分工）。 |
-| `modules/taskbar.js` + `volumeFlyout.js` + `networkFlyout.js` + `actionCenterFlyout.js` + `trayExtrasFlyout.js` | `[已实现]` | **多显示器自适应毛玻璃 Superbar**（支持 `primary-only` / `all-mirrors` / `per-monitor` 三种多屏模式与热插拔）：三态水晶 Start Orb、快速启动 Flip 3D、Hot-Track 辉光任务按钮、右键 Jump List、双行时钟 + Cairo 模拟时钟月历、操作中心与 GNOME 通知历史/勿扰 + 6 套玻璃控制、隐藏图标气泡 + 电池/电源计划 + IBus 输入法、原生毛玻璃音量合成器、原生网络/Wi-Fi 飞出、Show Desktop 条。 |
+| `modules/displayMetrics.js` | `[已实现]` | **全分辨率与异构双屏自适应缩放引擎**：基于每块显示器独立逻辑尺寸与 `scale_factor` 统一计算 1080p / 2K / 4K 与混搭双屏标尺，提供 `clampRectToMonitor()` 跨屏边界钳制。 |
+| `modules/altTabSwitcher.js` | `[已实现]` | **经典 2D Aero Glass `Alt+Tab` 切换器**：毛玻璃居中实时 `Clutter.Clone` 缩略图面板 + 蓝晶选中框 + 末尾“桌面”卡片 + Aero Peek 预览 + 异构多屏钳制定位。 |
+| `modules/taskbar.js` + `volumeFlyout.js` + `networkFlyout.js` + `actionCenterFlyout.js` + `trayExtrasFlyout.js` | `[已实现]` | **多显示器自适应毛玻璃 Superbar**（支持 `primary-only` / `all-mirrors` / `per-monitor` 与 **任务栏按钮三合并模式 `always` / `when-full` / `never` 宽玻璃标签按钮**）：紧致 Win7 比例、Start Orb、Flip 3D、Hot-Track 辉光、右键 Jump List、模拟时钟月历、操作中心与通知历史、**原生 `StatusNotifierItem` (SNI) DBus 托盘发现/置顶与隐藏图标气泡**、电池/电源计划、IBus 输入法、音量合成器、网络/Wi-Fi 飞出、Show Desktop 条。 |
 | `modules/startMenu.js` | `[已实现]` | 经典双栏毛玻璃开始菜单（自适应缩放 + 副屏就近弹出）：左栏白色程序列表（持久化最近启动程序）+ 所有程序 + 混合搜索（应用 + 全部 12 个控制面板子页 + 桌面/文档文件）；右栏深色毛玻璃 + 实时监控 `~/.face` 真实用户头像 + `Shut down \| ▸` 分体电源飞出菜单。 |
 | `modules/desktopIcons.js` | `[已实现]` | 原生可拖拽 Win7 桌面图标引擎（含多屏工作区安全边距与自适应网格）：60fps 单选/多选拖拽残影、网格对齐/自由定位/自动排列、坐标持久化、框选、4 大系统虚拟图标 + 真实 `~/Desktop` 文件、拖放至回收站/文件夹与 Win7 右键菜单。 |
 | `modules/desktopMode.js` | `[已实现]` | 登录后跳过 GNOME Overview 直达桌面、隐藏多余原版 Dash、接管 `Super` 键开关开始菜单，注册 Win7 全局快捷键（`Ctrl+Shift+Esc` 任务管理器、`Super+R` 运行、`Super+E` 资源管理器）。 |
@@ -81,6 +81,7 @@
 | **Aero7 运行对话框** | `org.aero7.Run`<br>`src/apps/run/` | `[已实现]` | 424×204 经典“运行”弹窗（`Super+R`）：持久化 MRU 历史记录与 Tab 补全、浏览文件选择器、智能 Windows 7 命令/别名（含 `.exe` 与 `shell:` URI）→ AlmaLinux 映射执行器。 |
 | **Aero7 截图工具** | `org.aero7.SnippingTool`<br>`src/apps/snipping/` | `[已实现]` | 精简捕获启动条（4 模式 + 0–5s 延迟）与批注编辑器（画笔、荧光笔、**矩形与箭头标注、自定义颜色选择器**、笔画橡皮、完整 `Ctrl+Z`/`Ctrl+Y` 撤销重做栈）；基于 Wayland `org.freedesktop.portal.Screenshot` 真实截屏。 |
 | **Aero7 桌面小工具** | `org.aero7.Gadgets`<br>`src/apps/gadgets/` | `[已实现]` | 小工具库（含 **登录自启恢复开关 `~/.config/autostart/aero7-gadgets-restore.desktop`**）、侧边展示条与 **5 个浮动透明 Cairo 玻璃小工具**：时钟（4 种表盘）、CPU 仪表盘（3 种表壳双指针实时 `/proc` 监控）、日历（紧凑撕页/展开月历）、便笺（6 色半透明持久化）、**图片幻灯片（毛玻璃相框、淡入淡出、目录/间隔/随机配置）**。 |
+| **Aero7 关闭 Windows** | `org.aero7.Shutdown`<br>`src/apps/shutdown/` | `[已实现]` | **第 10 个原生 GTK4 应用**：1:1 复刻 Win7 经典「关闭 Windows / 注销确认」毛玻璃对话框（442×256、原创水晶横幅 + 可选 BYOA `basebrd.dll` `#1121` 横幅、切换用户/注销/睡眠/重启/关机下拉与动态描述、帮助弹窗、记住上次选择、`--action` / `--dry-run`、桌面 `Alt+F4` 与开始菜单电源直通）。 |
 
 ### 2.4 开源资产引擎、BYOA 流水线与本地 Win7 参考库（`src/assets/`、`src/tools/`）
 
@@ -98,8 +99,8 @@
 | `src/scripts/build.py` | `[已实现]` | 编译模板、复制扩展并按需编译 GSettings Schema、生成程序化资产（含开源音效/头像）、自动叠加本地指针、分发共享 `apps/common` 文件至 Explorer/TaskMgr、支持 `--out` 隔离构建、全量 LF 换行规范化输出至 `dist/`。 |
 | `src/scripts/install.sh` / `uninstall.sh` | `[已实现]` | 100% 双向对称安装/回滚主题、图标、指针、壁纸、BYOA Segoe UI 字体、Aero7-Sounds 音效与登录和弦自启项、45 张用户头像库、扩展、全部 9 个原生应用、MIME 默认关联（**含可选 `--with-potplayer-mime` / `--restore-potplayer-mime` 联动**）、Superbar 固定项、实时 GSettings 与可选 GDM 叠加层；统一采用 `runuser`。 |
 | `.agents/` 域级 Skill 与预检工具链 | `[已实现]` | 6 大域级 Skill、安全/大文件 Hooks、`preflight.py`（<2s 本地全量预检）与 `remote_ops.ps1`（增量热同步 `sync`、全量部署 `deploy`、Base64 `smoke`、**一键实机综合回归 `verify`**、日志与回滚）。 |
-| `tests/` 主套件自动化回归测试 | `[已实现]` | 5 组纯标准库 `unittest`（**70 项测试全绿**）：`preflight.py --strict-i18n` 门禁、GNOME 47–49 兼容与静态启停泄漏审计、安装/卸载与 PotPlayer 可选关联对称性、纯开源 15/15 指针与零 CRLF 隔离构建、纯后端单测、`remote_ops.ps1` 守卫及发行打包校验。 |
-| `packaging/` & `docs/` v1.0 发行工程 | `[已实现]` | 纯开源离线发行包构建器（`packaging/build_release.py` + `SHA256SUMS` + 净室审计）、AlmaLinux 10 `noarch` RPM Spec（`packaging/aero7-glass-suite.spec`）、[v1.0 发行说明](docs/RELEASE_NOTES_v1.0.md) 与 [ADR 0001](docs/adr/0001-architecture-and-design-locks.md)。 |
+| `tests/` 主套件自动化回归测试 | `[已实现]` | 5 组纯标准库 `unittest`（**77 项测试全绿**）：`preflight.py --strict-i18n` 门禁、GNOME 47–49 兼容与静态启停泄漏审计、安装/卸载（含 `aero7-shutdown` 与 PotPlayer 可选关联）对称性、纯开源 15/15 指针与零 CRLF 隔离构建、纯后端单测、`remote_ops.ps1` 守卫、BYOA 品牌横幅与 EL10/Fedora RPM/COPR 打包校验。 |
+| `packaging/` & `docs/` 发行工程 | `[已实现]` | 纯开源离线发行包构建器（`packaging/build_release.py` + `SHA256SUMS` + 净室审计）、EL10 & Fedora 条件兼容 `noarch` RPM Spec（`packaging/aero7-glass-suite.spec`）、一键 SRPM/RPM 构建脚本（`packaging/build_rpm.sh` + COPR 指引）、[发行说明](docs/RELEASE_NOTES_v1.0.md) 与 [ADR 0001](docs/adr/0001-architecture-and-design-locks.md)。 |
 
 ### 2.6 独立伴生项目（`potplayer-linux/`）
 
@@ -169,12 +170,12 @@
 - [x] **M6.2 目标机视觉与运行回归流水线**：修复 `remote_ops.ps1` 的 `-Action sync` / `-Action smoke`（PowerShell 5.1）并落地一键实机综合回归 `-Action verify`（实机 `failures=0` 通过）。
 - [x] **M6.3 跨 GNOME 47–49 兼容认证与 v1.0 发行打包**：补齐 15/15 纯开源 XCursor 指针、落地跨版本/启停泄漏守卫测试（`test_release_and_compat.py`）、纯开源离线发行脚本（`packaging/build_release.py` + `SHA256SUMS`）、AlmaLinux 10 RPM Spec（`packaging/aero7-glass-suite.spec`）、[ADR 0001](docs/adr/0001-architecture-and-design-locks.md) 与 [v1.0 发行说明](docs/RELEASE_NOTES_v1.0.md)，正式达成 **Aero7 Glass Suite v1.0.0**。
 
-### M7：v1.1 专项迭代（细节像素校准、经典电源弹窗、原生 SNI 托盘与跨发行版打包） — `已开启（进行中）`
-- [ ] **M7.1 任务栏合并模式（显示窗口标签）+ 紧凑比例 + Desktop `Alt+F4` 联动**：新增 `taskbar-combine-mode`（`always` / `when-full` / `never`）与 `use-classic-shutdown-dialog` 配置，实现 Win7 宽玻璃标签按钮、紧致任务栏/托盘比例及桌面 `Alt+F4`/开始菜单电源直通经典关闭弹窗。
-- [ ] **M7.2 原生 StatusNotifierItem (SNI) 托盘聚合 + 异构双屏 DPI 打磨**：在 `trayExtrasFlyout.js` 深化 SNI/AppIndicator DBus 托盘发现与置顶/收纳控制，在 `displayMetrics.js` / `altTabSwitcher.js` / `flip3d.js` / `aeroPeek.js` 优化异构多屏缩放与边界钳制。
-- [ ] **M7.3 经典「关闭 Windows / 注销确认」原生 GTK4 对话框（`org.aero7.Shutdown`）**：1:1 复刻 Win7 关闭/注销/重启/睡眠/切换用户弹窗（442×256 毛玻璃框、品牌横幅、下拉选择与动态说明、帮助弹窗、真实系统电源调用、5 语言）。
-- [ ] **M7.4 文件资源管理器（Explorer）像素级 Win7 比例与密度精修**：收紧顶栏/导航球/面包屑/命令栏比例、精修导航树与详情列表浅蓝玻璃高亮条及底部 52px 双列详情窗格。
-- [ ] **M7.5 `aero7-shutdown` 安装/BYOA/测试闭环 + Fedora/EL10 RPM/COPR 构建脚手架**：对称接入 `install.sh`/`uninstall.sh`、BYOA `basebrd.dll` 品牌横幅、`packaging/build_rpm.sh`（支持 EL10 & Fedora SRPM/COPR）并扩展自动化测试套件。
+### M7：v1.1 专项迭代（细节像素校准、经典电源弹窗、原生 SNI 托盘与跨发行版打包） — `已完成（5/5 完成，v1.1.0 收口）`
+- [x] **M7.1 任务栏合并模式（显示窗口标签）+ 紧凑比例 + Desktop `Alt+F4` 联动**：新增 `taskbar-combine-mode`（`always` / `when-full` / `never`）、`use-classic-shutdown-dialog` 与 `pinned-sni-ids` 配置，落地 Win7 宽玻璃标签按钮、紧致比例及桌面 `Alt+F4`/开始菜单电源直通 `aero7-shutdown`。
+- [x] **M7.2 原生 StatusNotifierItem (SNI) 托盘聚合 + 异构双屏 DPI 打磨**：`trayExtrasFlyout.js` 落地非侵入式纯 GJS `SniTrayWatcher` DBus 发现/置顶与 ARGB32 图标渲染；`displayMetrics.js` / `altTabSwitcher.js` / `flip3d.js` / `aeroPeek.js` 落地异构双屏独立缩放与 `clampRectToMonitor()` 边界钳制。
+- [x] **M7.3 经典「关闭 Windows / 注销确认」原生 GTK4 对话框（`org.aero7.Shutdown`）**：1:1 复刻 Win7 关闭/注销/重启/睡眠/切换用户弹窗（442×256、原创/BYOA 横幅、下拉与动态说明、帮助窗、`--action`/`--dry-run`、5 语言），通过 AlmaLinux 10.3 Wayland 实机验证。
+- [x] **M7.4 文件资源管理器（Explorer）像素级 Win7 比例与密度精修**：收紧顶栏至 ~58–61px、命令栏至 ~31–33px、精修导航树与详情列表浅蓝玻璃高亮条及底部 52px 双列详情窗格（GTK 4.16 零 CSS 错误）。
+- [x] **M7.5 `aero7-shutdown` 安装/BYOA/测试闭环 + Fedora/EL10 RPM/COPR 构建脚手架**：对称接入 `install.sh`/`uninstall.sh`、BYOA `basebrd.dll` `#1121` 品牌横幅、`packaging/build_rpm.sh`（支持 EL10 & Fedora SRPM/COPR）并将回归测试扩充至 77 项全绿。
 
 ---
 
@@ -195,6 +196,7 @@
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表。
 - **变更历史**：
+  - `2026-12-13 (v1.1.0 / M7 收口)`：完成 v1.1 五路并行会话全量集成验收、BYOA `basebrd.dll` `#1121` 品牌横幅提取、AlmaLinux 10.3 全量部署与实机 Wayland 烟测；收口 **M7.1–M7.5** 全部目标，版本号升级至 **`1.1.0`**，77/77 单元测试、400 文件纯净室发布预演与 `remote_ops.ps1 -Action verify` 全绿通过。
   - `2026-12-13 (v1.1 / M7 开启)`：在 `v1.0.0` 基线之上正式开启 **v1.1 专项迭代（M7.1–M7.5）**，涵盖任务栏经典标签合并模式与比例精修、原生 SNI 托盘与异构双屏打磨、1:1「关闭 Windows」毛玻璃对话框、Explorer 像素级比例精修及 Fedora/EL10 RPM/COPR 打包工程。
   - `2026-12-13 (Wave 3 / v1.0.0 达成)`：完成 Wave 3 四路并行会话集成验收、AlmaLinux 10.3（含 `--with-gdm`）全量部署与实机验证；收口 **M2.5**、**M4 全量（M4.1–M4.3）** 与 **M6.3**，版本号统一升级至 **`1.0.0`**；联调修正 `test_release_and_compat.py` 可选链清理匹配与 `extension.js` 对 `_lockStyler.updateSettings()` 转发；70/70 单元测试、v1.0 纯净室发布预演（397 文件 / 0 CRLF / 0 违规）与 `remote_ops.ps1 -Action verify` 全绿通过。
   - `2026-12-13 (Wave 2 收口)`：完成全部 7 路并行会话集成验收与 AlmaLinux 10.3 全量部署及 7 大应用实机 Wayland 烟测；收口 **M2.3/M2.4/M2.6**、**M3 全量（M3.1–M3.5）**、**M5 全量（M5.1–M5.3，含 Win10 六标签任务管理器回迁升级）**、**M6.2** 与 15/15 纯开源指针；联调补充开始菜单搜索直达新 `fonts` 控制面板子页（5 语言），58/58 单元测试与 `remote_ops.ps1 -Action verify` 全绿通过。

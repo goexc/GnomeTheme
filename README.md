@@ -1,6 +1,6 @@
-# Aero7 Glass Suite v1.0 for AlmaLinux 10 (GNOME 47–49)
+# Aero7 Glass Suite v1.1 for AlmaLinux 10 / Fedora (GNOME 47–49)
 
-面向 **AlmaLinux 10.3**（`GNOME Shell 47–49 / 49.5`、`Mutter 49.4`、Wayland 原生会话、`GTK 4.16`、`libadwaita 1.6`、`GTK 3.24`、`GDM 47`）的 **100% 开源净室（Clean-Room）Windows 7 Ultimate Aero Glass 完整桌面体验套件**——涵盖合成器级真毛玻璃 Shell 扩展（含多显示器、自适应缩放、2D 玻璃 `Alt+Tab` 与窗口玻璃 v2）、原生可拖拽桌面图标引擎、Token 驱动的 GTK4/GTK3/Shell/GDM 主题、**9 大原生 GTK4 核心应用**（支持实时动态玻璃框换色）、5 语言实时国际化、**Aero7-Sounds 音效主题**、合法本地 **BYOA（Bring-Your-Own-Assets）** 转换工具链、AlmaLinux 10 RPM/离线发行打包，以及独立伴生媒体播放器 [`potplayer-linux/`](potplayer-linux/README.md)。
+面向 **AlmaLinux 10.3 / EL10 与 Fedora**（`GNOME Shell 47–49 / 49.5`、`Mutter 49.4`、Wayland 原生会话、`GTK 4.16`、`libadwaita 1.6`、`GTK 3.24`、`GDM 47`）的 **100% 开源净室（Clean-Room）Windows 7 Ultimate Aero Glass 完整桌面体验套件**——涵盖合成器级真毛玻璃 Shell 扩展（含多显示器、异构 DPI 自适应缩放、任务栏三合并模式、原生 SNI 托盘聚合、2D 玻璃 `Alt+Tab` 与窗口玻璃 v2）、原生可拖拽桌面图标引擎、Token 驱动的 GTK4/GTK3/Shell/GDM 主题、**10 大原生 GTK4 核心应用**（新增经典「关闭 Windows」弹窗，全系支持实时动态玻璃框换色）、5 语言实时国际化、**Aero7-Sounds 音效主题**、合法本地 **BYOA（Bring-Your-Own-Assets）** 转换工具链、EL10/Fedora RPM/COPR 与离线发行打包，以及独立伴生媒体播放器 [`potplayer-linux/`](potplayer-linux/README.md)。
 
 > **规划、架构与发行文档**：完整现状与 v1.0 完结路线图见 [**ROADMAP.md**](ROADMAP.md)；架构红线与多会话协作纲要见 [**docs/DEVELOPMENT_CHARTER.md**](docs/DEVELOPMENT_CHARTER.md)；v1.0 发行说明见 [**docs/RELEASE_NOTES_v1.0.md**](docs/RELEASE_NOTES_v1.0.md)；核心架构决策见 [**docs/adr/0001-architecture-and-design-locks.md**](docs/adr/0001-architecture-and-design-locks.md)；RPM 与离线打包见 [**packaging/README.md**](packaging/README.md)。
 
@@ -10,7 +10,7 @@
 
 ### 1. GNOME Shell 47–49 合成器与桌面壳层扩展 (`aero7-glass@aero7-theme`)
 
-基于 GNOME 45+ 原生 ESM 架构（兼容 GNOME 47–49 / Clutter-17 / Cogl-17，内置 **39 个 GSettings 配置键** 与信号热更新，17 个核心模块零泄漏启停）：
+基于 GNOME 45+ 原生 ESM 架构（兼容 GNOME 47–49 / Clutter-17 / Cogl-17，内置 **42 个 GSettings 配置键** 与信号热更新，17 个核心模块零泄漏启停）：
 
 - **Shell 级单通道真毛玻璃着色器 (`modules/glassShader.js`)**：组合 `Shell.BlurEffect(BACKGROUND)` 与自定义 Cogl/GLSL 片段着色器，实时渲染玻璃着色、上半高光折射分割、斜向玻璃反光带、1px 暗外框 + 1px 亮内高光及 SDF 圆角裁切，并内置应用图标主色提取（Hot-Track）。
 - **窗口玻璃 v2 (`modules/windowGlass.js`)**：支持自定义黑白名单与第三方 Qt/Electron/浏览器/XWayland 兼容（硬排除无边框 `potplayer-linux`），按窗口所在显示器校准屏幕空间视差斜纹，最小化/跨工作区/全屏/Overview/锁屏自动卸载模糊省电；与 `src/apps/common/aero7_window.py` 联动，切换玻璃色时全部 9 大原生应用外框毫秒级同步换色，内容区始终 100% 实心高对比度不透明。
@@ -30,7 +30,7 @@
 
 ---
 
-### 2. 九大原生 GTK4 Windows 7 核心应用生态
+### 2. 十大原生 GTK4 核心应用生态
 
 全部基于 **Python 3 标准库 + GTK 4.16 / PyGObject / Cairo** 构建（**零第三方 pip 依赖**），统一继承 `src/apps/common/` 共享玻璃框底座（`Aero7AppWindow` / `Aero7DialogWindow` / `Win7NavBar` / `BaseI18n` / `aero7_chrome.css`），四边 6px 透明玻璃框 + 贴顶零缝三键发光胶囊，原生支持 5 语言实时跟随 GSettings 切换：
 
@@ -44,7 +44,8 @@
 | **Aero7 记事本** | `org.aero7.Notepad`<br>`aero7-notepad` | 经典单行菜单栏、完整撤销/重做与拖放打开、非模态查找/替换、转到行、字体选择器、多编码自动检测（UTF-8 / UTF-8-BOM / UTF-16 / GBK / Shift-JIS / Latin-1）与 LF/CRLF 识别。 |
 | **Aero7 运行对话框** | `org.aero7.Run`<br>`aero7-run` | `Super+R` 424×204 经典“运行”弹窗：持久化 MRU 历史与 Tab 补全、浏览文件选择器、智能 Windows 7 `.exe` / `shell:` 命令到 AlmaLinux 的映射执行器。 |
 | **Aero7 截图工具** | `org.aero7.SnippingTool`<br>`aero7-snipping` | 精简捕获启动条（矩形/任意形状/窗口/全屏 4 模式 + 0–5s 延迟）与批注编辑器（红/蓝/黑画笔、半透明荧光笔、笔画橡皮、撤销、复制/保存）双形态；基于 Wayland `org.freedesktop.portal.Screenshot` 真实截屏。 |
-| **Aero7 桌面小工具** | `org.aero7.Gadgets`<br>`aero7-gadgets` | 小工具库、侧边展示条与 **4 个浮动透明 Cairo 玻璃小工具**：时钟（4 种表盘）、CPU 仪表盘（3 种表壳双指针实时 `/proc` 监控）、日历（紧凑/展开月历）、便笺（6 色半透明自动持久化）。 |
+| **Aero7 桌面小工具** | `org.aero7.Gadgets`<br>`aero7-gadgets` | 小工具库（含登录自启恢复开关）、侧边展示条与 **5 个浮动透明 Cairo 玻璃小工具**：时钟（4 种表盘）、CPU 仪表盘（3 种表壳双指针实时 `/proc` 监控）、日历（紧凑/展开月历）、便笺（6 色半透明自动持久化）、**图片幻灯片**。 |
+| **Aero7 关闭 Windows** | `org.aero7.Shutdown`<br>`aero7-shutdown` | 1:1 复刻 Win7 经典「关闭 Windows / 注销确认」毛玻璃对话框（442×256、原创/BYOA 品牌横幅、切换用户/注销/睡眠/重启/关机下拉与动态说明、帮助窗、桌面 `Alt+F4` 与开始菜单电源直通）。 |
 
 ---
 
@@ -169,8 +170,8 @@ GnomeTheme/
 │   ├── assets/              # 纯 Python 开源程序化图标、Start Orb、壁纸与 XCursor 引擎
 │   ├── tools/               # BYOA 转换器、叠加器与 Win7 参考采集/图库导入工具链
 │   └── scripts/             # build.py、install.sh、uninstall.sh
-├── packaging/               # AlmaLinux 10 RPM Spec 与纯开源离线发行归档构建脚本
-├── tests/                   # 零依赖 70 项 unittest 深度回归与兼容/泄漏测试套件
+├── packaging/               # EL10 / Fedora RPM Spec、COPR SRPM 构建与纯开源离线发行脚本
+├── tests/                   # 零依赖 77 项 unittest 深度回归与兼容/泄漏测试套件
 ├── docs/                    # 总开发纲要、ADR 决策记录与 v1.0 发行说明
 ├── .agents/                 # 6 大域级 Skill、大纲工具、预检/部署脚本与安全钩子
 ├── potplayer-linux/         # 独立伴生 Linux 媒体播放器（PySide6 + libmpv / GStreamer）
