@@ -28,12 +28,12 @@ const PREFS_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 10;
 // Window-scoped 1:1 Windows 7 Aero Glass dialog styling (harmonized with aero7_chrome.css
 // and Mutter Phase 2 windowGlass.js real-time frosted blur + diagonal Aero streaks)
 const PREFS_WIN7_CSS = `
-/* 1. Outer 4-Sided Translucent Crystal Glass Frame (10px bezels, 36px dialog titlebar) */
+/* 1. Outer 4-Sided Translucent Crystal Glass Frame (7px glass + 1px outer + 1px client = 9px Win7 125% bezel) */
 window.csd.aero7-prefs-window,
 window.background.csd.aero7-prefs-window {
   border-radius: 7px 7px 6px 6px;
   border: 1px solid rgba(18, 51, 85, 0.857);
-  padding: 0 10px 10px 10px;
+  padding: 0 7px 7px 7px;
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,

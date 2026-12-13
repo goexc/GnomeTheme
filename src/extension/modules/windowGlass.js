@@ -30,8 +30,8 @@ const EXTENDED_HEADER_RE = /(org\.aero7\.Explorer|aero7_explorer|org\.aero7\.Con
 const EXTENSION_PREFS_RE = /org\.gnome\.Shell\.Extensions/i;
 
 const HEADER_BAND_HEIGHT = 54;
-const EXTENDED_HEADER_BAND_HEIGHT = 88;
-const BEZEL_THICKNESS = 10;
+const EXTENDED_HEADER_BAND_HEIGHT = 80;
+const BEZEL_THICKNESS = 8;
 const NON_GTK_HEADER_MIN = 36;
 const NON_GTK_HEADER_MAX = 54;
 const DEFAULT_NON_GTK_HEADER = 40;

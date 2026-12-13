@@ -3,12 +3,12 @@
    Paired with Mutter 4-Sided Real-Time Frosted Blur + Screen-Space Parallax
    ========================================================================== */
 
-/* 1. Outer 4-Sided Translucent Crystal Glass Window Frame (10px bezels, 2K@125%) */
+/* 1. Outer 4-Sided Translucent Crystal Glass Window Frame (7px glass + 1px outer + 1px client = 9px Win7 125% bezel) */
 window.csd.aero7-explorer-window,
 window.background.csd.aero7-explorer-window {
   border-radius: 7px 7px 6px 6px;
   border: 1px solid rgba(16, 44, 76, 0.86);
-  padding: 0 10px 10px 10px;
+  padding: 0 7px 7px 7px;
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
@@ -61,9 +61,9 @@ window.csd.aero7-explorer-window > widget {
   box-shadow: none;
 }
 
-/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (80px authentic 2K@125% Win7 proportions) */
+/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (75px authentic 2K@125% Win7 proportions -> 77-78px total top band) */
 window.aero7-explorer-window .aero7-titlebar {
-  min-height: 80px;
+  min-height: 75px;
   padding: 0;
   margin: 0;
   background-color: transparent;
@@ -73,12 +73,12 @@ window.aero7-explorer-window .aero7-titlebar {
 }
 
 window.aero7-explorer-window .aero7-nav-row {
-  padding: 38px 2px 9px 2px;
+  padding: 34px 1px 7px 1px;
 }
 
 window.aero7-explorer-window.maximized .aero7-nav-row,
 window.aero7-explorer-window.tiled .aero7-nav-row {
-  padding: 38px 10px 9px 10px;
+  padding: 34px 8px 7px 8px;
 }
 
 /* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right (34 / 34 / 56 x 25px) */

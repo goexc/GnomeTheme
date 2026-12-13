@@ -4,12 +4,12 @@
    stay 100% razor-sharp without inheriting global Aero7 Win7 pushbutton CSS.
    ========================================================================== */
 
-/* 1. Outer 4-Sided Translucent Aero7 Crystal Glass Frame (10px bezels, aligned with radius=6 glass) */
+/* 1. Outer 4-Sided Translucent Aero7 Crystal Glass Frame (7px glass + 1px outer + 1px client = 9px Win7 125% bezel) */
 window.csd.aero7-taskmgr-window,
 window.background.csd.aero7-taskmgr-window {
   border-radius: 7px 7px 6px 6px;
   border: 1px solid rgba(18, 51, 85, 0.86);
-  padding: 0 10px 10px 10px;
+  padding: 0 7px 7px 7px;
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
