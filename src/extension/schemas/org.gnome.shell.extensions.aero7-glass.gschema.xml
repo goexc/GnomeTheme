@@ -12,7 +12,7 @@
       <summary>Shell glass tint opacity</summary>
     </key>
     <key name="blur-radius" type="i">
-      <default>26</default>
+      <default>10</default>
       <range min="0" max="64"/>
       <summary>Shell background frosted blur radius</summary>
     </key>
@@ -40,7 +40,7 @@
       <summary>Window glass matching mode: gtk-auto, all, or off</summary>
     </key>
     <key name="window-blur-radius" type="i">
-      <default>22</default>
+      <default>6</default>
       <range min="0" max="48"/>
       <summary>Window headerbar real-time blur radius</summary>
     </key>

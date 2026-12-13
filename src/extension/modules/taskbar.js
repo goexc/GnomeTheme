@@ -715,7 +715,7 @@ export class AeroTaskbar {
         this._glassBackdrop = createGlassBackdrop({
             styleClass: 'aero7-taskbar-glass',
             blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.86,
+            brightness: 0.92,
             tintHex: this._settings.get_string('glass-tint-color'),
             opacity: this._settings.get_double('glass-opacity'),
             streakIntensity: this._settings.get_double('streak-intensity'),
@@ -1238,7 +1238,7 @@ export class AeroTaskbar {
         const glassBackdrop = createGlassBackdrop({
             styleClass: 'aero7-taskbar-glass',
             blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.86,
+            brightness: 0.92,
             tintHex: this._settings.get_string('glass-tint-color'),
             opacity: this._settings.get_double('glass-opacity'),
             streakIntensity: this._settings.get_double('streak-intensity'),
@@ -1708,7 +1708,7 @@ export class AeroTaskbar {
         const listPad = Math.round(6 * s);
         const baseCombinedW = metrics.taskButtonWidth;
         const multiCombinedW = metrics.taskButtonMultiWidth;
-        const pinnedLogicalW = Math.max(44, Math.min(58, Math.round((baseCombinedW / s) * 0.80)));
+        const pinnedLogicalW = Math.max(48, Math.min(72, Math.round((baseCombinedW / s) * 0.88)));
         const pinnedCompactW = Math.round(pinnedLogicalW * s);
         const wideTargetW = metrics.taskWideButtonWidth;
         const wideIconPx = metrics.taskWideButtonIconSize;

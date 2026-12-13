@@ -444,14 +444,14 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
                 glassRgb = mix(glassRgb, vec3(1.0), clamp(rimGlow * mix(0.48, 0.95, u_focused), 0.0, 0.96));
                 glassRgb = clamp(glassRgb, 0.0, 1.0);
 
-                float alphaScale = mix(0.36, 1.28, u_focused);
+                float alphaScale = mix(0.32, 1.14, u_focused);
                 float glassAlpha = clamp(
                     (u_opacity * alphaScale)
-                    + upperGloss * mix(0.10, 0.26, u_focused)
+                    + upperGloss * mix(0.10, 0.24, u_focused)
                     + streaks * mix(0.20, 0.68, u_focused)
                     + rimGlow * mix(0.22, 0.54, u_focused),
                     0.06,
-                    0.82
+                    0.78
                 );
                 float outAlpha = mix(glassAlpha, mix(0.92, 0.99, u_focused), u_opaque_mode);
 
@@ -708,8 +708,8 @@ class AeroCornerClipEffect extends Clutter.ShaderEffect {
 export function createGlassBackdrop(options = {}) {
     const {
         styleClass = 'aero7-glass-backdrop',
-        blurRadius = 26,
-        brightness = 0.92,
+        blurRadius = 10,
+        brightness = 0.96,
         tintHex = '#246BB2',
         opacity = 0.34,
         streakIntensity = 0.30,

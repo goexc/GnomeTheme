@@ -126,9 +126,9 @@ BUILTIN_AERO_THEMES: list[dict[str, Any]] = [
         "name_key": "pers.theme.windows7",
         "glass_tint_color": "#74B8FC",
         "glass_opacity": 0.34,
-        "blur_radius": 26,
+        "blur_radius": 10,
         "window_glass_opacity": 0.26,
-        "window_blur_radius": 22,
+        "window_blur_radius": 6,
         "streak_intensity": 0.30,
         "slideshow": False,
         "interval_minutes": 30,
@@ -1908,9 +1908,9 @@ def _write_transparency_enabled(
             if _schema_has_key(aero_gs, "window-glass-opacity"):
                 aero_gs.set_double("window-glass-opacity", _clamp_float(w_op, 0.10, 0.75, 0.26))
             if _schema_has_key(aero_gs, "blur-radius"):
-                aero_gs.set_int("blur-radius", _clamp_int(fallback_blur[0], 0, 64, 26))
+                aero_gs.set_int("blur-radius", _clamp_int(fallback_blur[0], 0, 64, 10))
             if _schema_has_key(aero_gs, "window-blur-radius"):
-                aero_gs.set_int("window-blur-radius", _clamp_int(fallback_blur[1], 0, 48, 22))
+                aero_gs.set_int("window-blur-radius", _clamp_int(fallback_blur[1], 0, 48, 6))
     except Exception:
         pass
 
@@ -2631,11 +2631,11 @@ def load_custom_themes() -> list[dict[str, Any]]:
                     "created_at": str(raw.get("created_at") or ""),
                     "glass_tint_color": tint.upper(),
                     "glass_opacity": _clamp_float(raw.get("glass_opacity"), 0.12, 0.85, 0.34),
-                    "blur_radius": _clamp_int(raw.get("blur_radius"), 0, 64, 26),
+                    "blur_radius": _clamp_int(raw.get("blur_radius"), 0, 64, 10),
                     "window_glass_opacity": _clamp_float(
                         raw.get("window_glass_opacity"), 0.10, 0.75, 0.26
                     ),
-                    "window_blur_radius": _clamp_int(raw.get("window_blur_radius"), 0, 48, 22),
+                    "window_blur_radius": _clamp_int(raw.get("window_blur_radius"), 0, 48, 6),
                     "streak_intensity": _clamp_float(raw.get("streak_intensity"), 0.0, 1.0, 0.30),
                     "enable_glass_transparency": bool(raw.get("enable_glass_transparency", True)),
                     "wallpaper_uri": str(raw.get("wallpaper_uri") or ""),
@@ -2713,9 +2713,9 @@ def save_current_custom_theme(
         "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "glass_tint_color": tint.upper(),
         "glass_opacity": _clamp_float(g_op, 0.12, 0.85, 0.34),
-        "blur_radius": _clamp_int(blur, 0, 64, 26),
+        "blur_radius": _clamp_int(blur, 0, 64, 10),
         "window_glass_opacity": _clamp_float(w_op, 0.10, 0.75, 0.26),
-        "window_blur_radius": _clamp_int(w_blur, 0, 48, 22),
+        "window_blur_radius": _clamp_int(w_blur, 0, 48, 6),
         "streak_intensity": _clamp_float(streak, 0.0, 1.0, 0.30),
         "enable_glass_transparency": trans,
         "wallpaper_uri": wp_uri,
@@ -4522,14 +4522,14 @@ def _apply_aero_theme_settings(win: Any, theme: dict[str, Any]) -> None:
             if _schema_has_key(gs, "glass-opacity"):
                 gs.set_double("glass-opacity", _clamp_float(theme.get("glass_opacity"), 0.12, 0.85, 0.34))
             if _schema_has_key(gs, "blur-radius"):
-                gs.set_int("blur-radius", _clamp_int(theme.get("blur_radius"), 0, 64, 26))
+                gs.set_int("blur-radius", _clamp_int(theme.get("blur_radius"), 0, 64, 10))
             if _schema_has_key(gs, "window-glass-opacity"):
                 gs.set_double(
                     "window-glass-opacity",
                     _clamp_float(theme.get("window_glass_opacity"), 0.10, 0.75, 0.26),
                 )
             if _schema_has_key(gs, "window-blur-radius"):
-                gs.set_int("window-blur-radius", _clamp_int(theme.get("window_blur_radius"), 0, 48, 22))
+                gs.set_int("window-blur-radius", _clamp_int(theme.get("window_blur_radius"), 0, 48, 6))
         if "streak_intensity" in theme and _schema_has_key(gs, "streak-intensity"):
             gs.set_double(
                 "streak-intensity",
@@ -5845,8 +5845,8 @@ def rebuild_window_color_page(win: Any) -> None:
             if _schema_has_key(gs, "glass-opacity"):
                 init_gop = float(gs.get_double("glass-opacity"))
             init_blur = (
-                int(gs.get_int("blur-radius")) if _schema_has_key(gs, "blur-radius") else 26,
-                int(gs.get_int("window-blur-radius")) if _schema_has_key(gs, "window-blur-radius") else 22,
+                int(gs.get_int("blur-radius")) if _schema_has_key(gs, "blur-radius") else 10,
+                int(gs.get_int("window-blur-radius")) if _schema_has_key(gs, "window-blur-radius") else 6,
             )
         except Exception:
             pass
@@ -5861,7 +5861,7 @@ def rebuild_window_color_page(win: Any) -> None:
         "v": iv,
         "transparency": init_trans,
         "intensity": init_intensity,
-        "saved_blur": (max(16, init_blur[0]), max(14, init_blur[1])),
+        "saved_blur": (max(8, init_blur[0]), max(6, init_blur[1])),
         "syncing": False,
     }
 

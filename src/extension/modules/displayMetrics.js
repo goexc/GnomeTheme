@@ -300,11 +300,14 @@ export function getMonitorMetrics(monitor, settings) {
     const taskbarHeight = toStage(logicalTaskbarHeight);
     const orbLogical = clamp(logicalTaskbarHeight - 2, 32, 54);
     const flipLogical = clamp(Math.round(logicalTaskbarHeight * 0.50), 18, 28);
-    const btnBaseLogical = clamp(Math.round(58 + (logicalTaskbarHeight - 40) * 1.0), 50, 78);
-    const btnMultiLogical = clamp(Math.round(63 + (logicalTaskbarHeight - 40) * 1.125), 54, 84);
-    const btnIconLogical = clamp(Math.round(26 + (density - 1.0) * 24), 20, 36);
-    const wideBtnLogical = clamp(Math.round(128 * density), 116, 184);
-    const wideIconLogical = clamp(Math.round(24 + (density - 1.0) * 32), 20, 36);
+    // Win7 Ultimate pixel-verified taskbar icon & slot proportions:
+    //   - 1080p@1x (40px bar, density=1.00): 32px pinned/combined icon, 30px wide icon, 60px slot
+    //   - 2K@125%  (50px bar, density=1.25): 40px pinned/combined icon, 38px wide icon, 75px slot
+    const btnBaseLogical = clamp(Math.round(60 * density), 52, 84);
+    const btnMultiLogical = clamp(Math.round(65 * density), 56, 90);
+    const btnIconLogical = clamp(Math.round(32 * density), 24, 48);
+    const wideBtnLogical = clamp(Math.round(132 * density), 118, 192);
+    const wideIconLogical = clamp(Math.round(30 * density), 22, 44);
     const trayIconLogical = clamp(Math.round(16 * density), 14, 24);
     const trayChevLogical = clamp(Math.round(13.6 * density), 12, 20);
     const showDeskLogical = clamp(Math.round(12 * density), 12, 18);

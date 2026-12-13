@@ -472,6 +472,7 @@ export class AeroWindowGlassManager {
         const includeRaw = this._getOptionalString(OPT_KEY_INCLUDE_PATTERNS, '');
         const excludeRaw = this._getOptionalString(OPT_KEY_EXCLUDE_PATTERNS, '');
         const compatNonGtk = this._getOptionalBoolean(OPT_KEY_COMPAT_NON_GTK, false);
+        const transparent = this._getOptionalBoolean('enable-glass-transparency', true);
         const rgb = hexToRgbNormalized(tintHex);
         const luma = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
         // Focused: luminous translucent crystal-blue glass; Unfocused: sheer pale silver-ice film (10px CSS bezels)
@@ -494,7 +495,8 @@ export class AeroWindowGlassManager {
         this._cfg = {
             enabled: this._settings.get_boolean('enable-window-glass'),
             mode: this._settings.get_string('window-glass-mode'),
-            blurRadius: this._settings.get_int('window-blur-radius'),
+            transparent,
+            blurRadius: transparent ? this._settings.get_int('window-blur-radius') : 0,
             tintHex,
             opacity,
             streakIntensity: this._settings.get_double('streak-intensity'),
@@ -721,7 +723,7 @@ export class AeroWindowGlassManager {
         const blurEffect = new Shell.BlurEffect({
             mode: Shell.BlurMode.BACKGROUND,
             radius,
-            brightness: 0.94,
+            brightness: 0.98,
         });
         blurEffect.enabled = radius > 0;
         return blurEffect;
@@ -1158,6 +1160,7 @@ export class AeroWindowGlassManager {
                     streakIntensity: cfg.streakIntensity,
                     focused,
                     hasBlur,
+                    opaqueMode: !cfg.transparent,
                     winX: bx,
                     winY: by,
                     winW: bw,
