@@ -307,7 +307,9 @@ window:backdrop headerbar button.titlebutton.close:active {
    4. WIN7 AERO PUSHBUTTONS, ENTRIES, COMBOBOXES & DIALOGS (IMAGE_516)
    ========================================================================= */
 button:not(.flat):not(.titlebutton):not(.circular):not(.radio):not(.check) {
-  border-radius: {{metrics.button_radius}};
+  min-height: {{metrics.win32_btn_min_height}};
+  padding: 2px 12px;
+  border-radius: {{metrics.win32_btn_radius}};
   border: 1px solid {{colors.btn_border}};
   color: {{colors.text_primary}};
   background-image: linear-gradient(
@@ -318,7 +320,7 @@ button:not(.flat):not(.titlebutton):not(.circular):not(.radio):not(.check) {
     {{colors.btn_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  transition: all 120ms ease;
+  transition: all 100ms ease;
 }
 
 button:not(.flat):not(.titlebutton):not(.circular):hover {
@@ -359,7 +361,7 @@ button:not(.flat):not(.titlebutton):not(.circular):disabled {
 button.default:not(.flat):not(.titlebutton):not(.destructive-action) {
   border-color: {{colors.btn_hover_border}};
   box-shadow:
-    inset 0 0 0 1px {{colors.btn_default_glow}},
+    inset 0 0 0 1px {{colors.win32_btn_default_inner}},
     inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
@@ -428,11 +430,25 @@ button.destructive-action:active {
 
 entry,
 spinbutton:not(.vertical) {
+  min-height: {{metrics.win32_control_height}};
   border-radius: {{metrics.entry_radius}};
   border: 1px solid {{colors.entry_border}};
+  border-top-color: #7f9db9;
   background-color: {{colors.entry_bg}};
   color: {{colors.text_primary}};
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
+}
+
+frame > border {
+  border-radius: {{metrics.win32_groupbox_radius}};
+  border: 1px solid {{colors.win32_groupbox_border}};
+  background-color: transparent;
+}
+
+frame > label {
+  color: {{colors.win32_groupbox_title}};
+  font-size: 9.5pt;
+  font-weight: 400;
 }
 
 entry:hover,
@@ -464,18 +480,20 @@ messagedialog .dialog-action-area {
    5. NOTEBOOK TABS, CHECKBOXES, RADIOS, SWITCHES, SCALES & LIST SELECTIONS
    ========================================================================= */
 notebook > header {
-  background-color: {{colors.window_bg}};
+  background-color: {{colors.win32_propsheet_bg}};
   border-bottom: 1px solid {{colors.tab_pane_border}};
+  padding: 2px 2px 0 2px;
 }
 
 notebook > header > tabs > tab {
-  min-height: 26px;
-  padding: 3px 11px;
+  min-height: {{metrics.win32_tab_min_height}};
+  padding: 2px 10px;
   margin: 2px 1px 0 0;
   border-radius: {{metrics.tab_radius}} {{metrics.tab_radius}} 0 0;
   border: 1px solid {{colors.tab_border}};
   border-bottom: none;
   color: {{colors.text_primary}};
+  font-weight: 400;
   background-image: linear-gradient(
     to bottom,
     {{colors.btn_top}} 0%,
@@ -621,31 +639,70 @@ switch slider {
 }
 
 scale trough {
-  min-height: 4px;
-  min-width: 4px;
-  border-radius: 2px;
-  border: 1px solid #b8c2cc;
-  background-color: #e7eaee;
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.10);
+  min-height: {{metrics.win32_scale_trough_size}};
+  min-width: {{metrics.win32_scale_trough_size}};
+  border-radius: 1px;
+  border: 1px solid {{colors.win32_scale_trough_border}};
+  background-color: {{colors.win32_scale_trough_bg}};
+  background-image: none;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.12);
 }
 
 scale highlight {
-  border-radius: 2px;
-  background-image: linear-gradient(to bottom, {{colors.accent_top}}, {{colors.accent_mid_b}});
+  border: none;
+  border-radius: 1px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
 }
 
 scale slider {
-  min-width: 11px;
-  min-height: 18px;
-  border-radius: 2px;
-  border: 1px solid {{colors.btn_border}};
-  background-image: linear-gradient(to bottom, {{colors.btn_top}} 0%, {{colors.btn_mid_a}} 48%, {{colors.btn_mid_b}} 50%, {{colors.btn_bot}} 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  min-width: {{metrics.win32_scale_thumb_width}};
+  min-height: {{metrics.win32_scale_thumb_height}};
+  margin: -8px 0;
+  border-radius: 2px 2px 4px 4px;
+  border: 1px solid {{colors.win32_scale_thumb_border}};
+  background-color: {{colors.win32_scale_thumb_mid}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.win32_scale_thumb_top}} 0%,
+    {{colors.win32_scale_thumb_mid}} 48%,
+    {{colors.win32_scale_thumb_bot}} 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+scale.vertical slider {
+  min-width: {{metrics.win32_scale_thumb_height}};
+  min-height: {{metrics.win32_scale_thumb_width}};
+  margin: 0 -8px;
+  border-radius: 2px 4px 4px 2px;
 }
 
 scale slider:hover {
-  border-color: {{colors.btn_hover_border}};
-  background-image: linear-gradient(to bottom, {{colors.btn_hover_top}} 0%, {{colors.btn_hover_mid_a}} 48%, {{colors.btn_hover_mid_b}} 50%, {{colors.btn_hover_bot}} 100%);
+  border-color: {{colors.win32_scale_thumb_hover_border}};
+  background-color: {{colors.win32_scale_thumb_hover_mid}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.win32_scale_thumb_hover_top}} 0%,
+    {{colors.win32_scale_thumb_hover_mid}} 48%,
+    {{colors.win32_scale_thumb_hover_bot}} 100%
+  );
+}
+
+scale slider:active {
+  border-color: {{colors.btn_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_active_top}} 0%,
+    {{colors.btn_active_mid_a}} 48%,
+    {{colors.btn_active_mid_b}} 52%,
+    {{colors.btn_active_bot}} 100%
+  );
+}
+
+scale marks indicator {
+  color: {{colors.win32_scale_tick}};
 }
 
 /* List / TreeView Glassy Sky-Blue Selections */
