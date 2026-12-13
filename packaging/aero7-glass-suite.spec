@@ -1,4 +1,4 @@
-%{!?aero7_version: %global aero7_version 1.1.0}
+%{!?aero7_version: %global aero7_version 1.2.0}
 %{!?aero7_release: %global aero7_release 1}
 
 Name:           aero7-glass-suite
@@ -177,6 +177,20 @@ fi
 %{_datadir}/%{name}/
 
 %changelog
+* Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.2.0-1
+- Calibrate entire desktop suite to 2K @ 125% Windows 7 Ultimate visual baseline
+  (50px taskbar, 48px Start Orb, 32px wide taskbar icons with crisp active glass,
+  510x572 Start Menu + 110x33 shutdown split button, 125px desktop icon grid,
+  anti-double-scaling guard for Wayland 1.25x fractional scaling)
+- Refine GLSL glass shaders for clear light-smoked taskbar, low-saturation dark
+  smoked Start Menu, and distinct active vs inactive window glass + 10px bezels
+- Neutralize inactive (:backdrop) window close buttons across GTK4/GTK3/native apps
+  and upgrade caption capsules to 34/34/56x25px
+- Polish Explorer (80px glass header / 38px command bar / 65px details pane),
+  Snipping Tool (336x152 compact launcher + classic help button), and captionless
+  628x310 Shut Down Windows dialog with 0px sharp Win7 CBS_DROPDOWNLIST popup
+- Fix Start Menu ReferenceError (`largeScale`) and add clean-room Linux RPM build fixes
+
 * Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.1.0-1
 - Add cross-distro EL10 (AlmaLinux 10 / Rocky 10 / CentOS Stream 10) & Fedora 41-43
   conditional dependencies and parameterized aero7_version / aero7_release macro builds
