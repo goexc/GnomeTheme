@@ -63,11 +63,17 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
         this._hasBlur = params.hasBlur ? 1.0 : 0.0;
         this._isTaskbar = params.isTaskbar ? 1.0 : 0.0;
         this._opaqueMode = params.opaqueMode ? 1.0 : 0.0;
+        this._verticalFade = params.verticalFade ? 1.0 : 0.0;
         this._warnedOnce = false;
 
         this._texBound = false;
         this._styleDirty = true;
         this._sizeDirty = true;
+        this._targetOffX = 0.0;
+        this._targetOffY = 0.0;
+        this._targetW = 1920.0;
+        this._targetH = 40.0;
+        this._targetDirty = true;
 
         this.set_shader_source(`
             uniform sampler2D tex;
@@ -78,6 +84,10 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
             uniform float u_streak;
             uniform float u_width;
             uniform float u_height;
+            uniform float u_target_off_x;
+            uniform float u_target_off_y;
+            uniform float u_target_w;
+            uniform float u_target_h;
             uniform float u_gloss_split;
             uniform float u_rim;
             uniform float u_radius;
@@ -85,6 +95,7 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
             uniform float u_has_blur;
             uniform float u_taskbar;
             uniform float u_opaque_mode;
+            uniform float u_vert_fade;
 
             float sdRoundedBox(vec2 p, vec2 b, float r) {
                 vec2 q = abs(p) - b + vec2(r);
@@ -94,7 +105,11 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
             void main() {
                 vec2 uv = cogl_tex_coord_in[0].st;
                 vec2 sz = vec2(max(1.0, u_width), max(1.0, u_height));
-                vec2 px = uv * sz;
+                // Map offscreen FBO texture coords back to exact actor-local pixel coordinates
+                // so Shell.BlurEffect / Clutter.OffscreenEffect padding never shifts borders or overlaps neighbors
+                vec2 targetSz = vec2(max(1.0, u_target_w), max(1.0, u_target_h));
+                vec2 px = vec2(u_target_off_x, u_target_off_y) + uv * targetSz;
+                vec2 localUv = clamp(px / sz, 0.0, 1.0);
 
                 float shapeAlpha = 1.0;
                 float outerEdgeDark = 0.0;
@@ -105,23 +120,20 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                     vec2 p = px - halfSz;
                     float effRadius = (u_top_only > 0.5 && p.y > 0.0) ? 0.0 : u_radius;
                     float dist = sdRoundedBox(p, halfSz, effRadius);
-                    shapeAlpha = 1.0 - smoothstep(-0.75, 0.75, dist);
+                    shapeAlpha = 1.0 - smoothstep(-0.55, 0.15, dist);
                     if (shapeAlpha < 0.005) {
                         cogl_color_out = vec4(0.0);
                         return;
                     }
+                    // Authentic Win7 Aero glass framing: crisp 1px dark outer hairline + 1px bright white inner bevel
+                    // on all 4 edges (topOnly keeps bottom corners 90 deg square while preserving symmetric bottom bevel)
                     outerEdgeDark = smoothstep(-1.45, -0.35, dist) * (1.0 - smoothstep(-0.15, 0.55, dist));
                     innerEdgeWhite = smoothstep(-2.45, -1.65, dist) * (1.0 - smoothstep(-1.35, -0.65, dist)) * u_rim;
-                    if (u_top_only > 0.5) {
-                        // Keep left & right borders crisp all the way down, while letting bottom edge
-                        // sit flush onto the taskbar's top 1px dark + 1px light horizon without double rim
-                        float nearSide = step(halfSz.x - 2.6, abs(p.x));
-                        float bottomFade = smoothstep(sz.y - 0.4, sz.y - 3.0, px.y);
-                        float edgeMask = max(nearSide, bottomFade);
-                        outerEdgeDark *= edgeMask;
-                        innerEdgeWhite *= edgeMask;
-                    }
                 } else {
+                    if (px.x < 0.0 || px.x > sz.x || px.y < 0.0 || px.y > sz.y) {
+                        cogl_color_out = vec4(0.0);
+                        return;
+                    }
                     outerEdgeDark = 1.0 - smoothstep(0.65, 1.25, px.y);
                     innerEdgeWhite = smoothstep(0.80, 1.18, px.y) * (1.0 - smoothstep(1.85, 2.35, px.y)) * u_rim;
                 }
@@ -140,10 +152,10 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                     vec3 tbSolidBase = mix(vec3(0.24, 0.38, 0.54), tint * mix(0.86, 0.72, smoothstep(0.35, 0.78, tintLuma)), clamp(0.46 + u_opacity * 0.62, 0.46, 0.88));
                     vec3 tbBase = mix(tbGlassBase, tbSolidBase, u_opaque_mode);
 
-                    float topSheen = pow(max(0.0001, clamp(1.0 - uv.y, 0.0, 1.0)), 1.9) * mix(0.16, 0.20, u_opaque_mode);
-                    float upperSoft = smoothstep(0.68, 0.02, uv.y) * mix(0.07, 0.10, u_opaque_mode);
-                    float lowerSettle = smoothstep(0.45, 1.0, uv.y) * mix(0.08, 0.14, u_opaque_mode);
-                    float bottomBounce = smoothstep(0.84, 1.0, uv.y) * mix(0.025, 0.045, u_opaque_mode);
+                    float topSheen = pow(max(0.0001, clamp(1.0 - localUv.y, 0.0, 1.0)), 1.9) * mix(0.16, 0.20, u_opaque_mode);
+                    float upperSoft = smoothstep(0.68, 0.02, localUv.y) * mix(0.07, 0.10, u_opaque_mode);
+                    float lowerSettle = smoothstep(0.45, 1.0, localUv.y) * mix(0.08, 0.14, u_opaque_mode);
+                    float bottomBounce = smoothstep(0.84, 1.0, localUv.y) * mix(0.025, 0.045, u_opaque_mode);
 
                     float d = (px.x * 0.00095) + (px.y * 0.0040);
                     float fd = fract(d);
@@ -189,10 +201,22 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                         * (1.0 - smoothstep(0.10, 0.40, bgChroma) * 0.62)
                         * useBlur;
 
-                    float upperHalf = smoothstep(u_gloss_split + 0.03, u_gloss_split - 0.03, uv.y);
-                    float topGlow = pow(max(0.0001, clamp(1.0 - uv.y, 0.0, 1.0)), 2.2) * mix(0.16, 0.21, u_opaque_mode);
+                    float upperHalf = smoothstep(u_gloss_split + 0.03, u_gloss_split - 0.03, localUv.y);
+                    float topGlow = pow(max(0.0001, clamp(1.0 - localUv.y, 0.0, 1.0)), 2.2) * mix(0.16, 0.21, u_opaque_mode);
                     float horizonSheen = upperHalf * (mix(0.065, 0.095, u_opaque_mode) + topGlow);
-                    float bottomBounce = smoothstep(0.80, 1.0, uv.y) * mix(0.05, 0.065, u_opaque_mode);
+                    float bottomBounce = smoothstep(0.80, 1.0, localUv.y) * mix(0.05, 0.065, u_opaque_mode);
+
+                    // Authentic Win7 Start Menu vertical transparency gradient (when u_vert_fade > 0.5):
+                    // Bright frosty top catchlight -> deeper smoked slate upper-mid behind pure-white labels ->
+                    // progressively MORE transparent toward the bottom so the blurred wallpaper glows through cleanly.
+                    float vertTopFrost = 0.0;
+                    float vertMidSmoke = 0.0;
+                    float vertBottomClear = 0.0;
+                    if (u_vert_fade > 0.5) {
+                        vertTopFrost = pow(max(0.0001, clamp(1.0 - localUv.y * 2.8, 0.0, 1.0)), 1.6) * mix(0.16, 0.20, u_opaque_mode);
+                        vertMidSmoke = smoothstep(0.05, 0.34, localUv.y) * (1.0 - smoothstep(0.50, 0.92, localUv.y));
+                        vertBottomClear = smoothstep(0.45, 1.0, localUv.y);
+                    }
 
                     float d = (px.x * 0.00105) + (px.y * 0.0042);
                     float fd = fract(d);
@@ -200,19 +224,24 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                     float w2 = smoothstep(0.56, 0.64, fd) * (1.0 - smoothstep(0.64, 0.78, fd));
                     float streaks = (w1 * 0.32 + w2 * 0.19) * u_streak * mix(1.0, 1.25, u_opaque_mode);
 
-                    vec3 rgb = smokyBase + vec3(0.93, 0.97, 1.0) * (horizonSheen + streaks + bottomBounce);
+                    vec3 effSmokyBase = mix(smokyBase, smokyBase * vec3(0.78, 0.84, 0.90), vertMidSmoke * 0.65);
+                    vec3 rgb = effSmokyBase + vec3(0.93, 0.97, 1.0) * (horizonSheen + vertTopFrost + streaks + bottomBounce);
                     rgb = mix(rgb, vec3(0.96, 0.995, 1.0), clamp(innerEdgeWhite * 0.94, 0.0, 0.96));
                     rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerEdgeDark * 0.92);
                     rgb = clamp(rgb, 0.0, 1.0);
 
+                    float effBrightSmoke = brightSmoke * (1.0 - vertBottomClear * 0.50);
+                    float baseGlassAlpha = u_opacity * 1.04 + vertMidSmoke * 0.16 + effBrightSmoke * 0.21 + horizonSheen * 0.20 + streaks * 0.18;
+                    if (u_vert_fade > 0.5)
+                        baseGlassAlpha *= mix(1.0, 0.30, vertBottomClear) * (1.0 - vertTopFrost * 0.45);
                     float glassAlpha = clamp(
-                        u_opacity * 1.04 + brightSmoke * 0.21 + horizonSheen * 0.22 + streaks * 0.22 + innerEdgeWhite * 0.64 + outerEdgeDark * 0.66,
-                        0.18,
+                        baseGlassAlpha + innerEdgeWhite * 0.64 + outerEdgeDark * 0.66,
+                        0.12,
                         0.90
                     );
                     float alpha = mix(glassAlpha, 0.985, u_opaque_mode);
 
-                    vec4 bgFiltered = vec4(bg.rgb * mix(vec3(1.0), vec3(0.64, 0.72, 0.82), brightSmoke), bg.a);
+                    vec4 bgFiltered = vec4(bg.rgb * mix(vec3(1.0), vec3(0.64, 0.72, 0.82), effBrightSmoke), bg.a);
                     vec4 glassPremul = vec4(rgb * alpha, alpha);
                     vec4 composed = (useBlur > 0.5)
                         ? (glassPremul + bgFiltered * (1.0 - alpha))
@@ -223,7 +252,7 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
         `);
     }
 
-    updateParams({ tintHex, opacity, streakIntensity, glossSplit, rimStrength, radius, topOnly, hasBlur, opaqueMode }) {
+    updateParams({ tintHex, opacity, streakIntensity, glossSplit, rimStrength, radius, topOnly, hasBlur, opaqueMode, verticalFade }) {
         let changed = false;
         if (tintHex !== undefined) {
             const next = hexToRgbNormalized(tintHex);
@@ -273,9 +302,112 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                 changed = true;
             }
         }
+        if (verticalFade !== undefined) {
+            const vf = verticalFade ? 1.0 : 0.0;
+            if (vf !== this._verticalFade) {
+                this._verticalFade = vf;
+                changed = true;
+            }
+        }
         if (changed) {
             this._styleDirty = true;
             this.queue_repaint();
+        }
+    }
+
+    _resolveTargetMetrics(actor, w, h) {
+        let offX = 0.0;
+        let offY = 0.0;
+        let targetW = w;
+        let targetH = h;
+        let detected = false;
+
+        try {
+            const [ax, ay] = actor.get_transformed_position();
+            const [tw, th] = actor.get_transformed_size();
+            const scaleX = (w > 0 && tw > 0) ? (tw / w) : 1.0;
+            const scaleY = (h > 0 && th > 0) ? (th / h) : 1.0;
+
+            if (typeof this.get_target_rect === 'function') {
+                const res = this.get_target_rect();
+                const ok = Array.isArray(res) ? res[0] : Boolean(res);
+                const rect = Array.isArray(res) ? res[1] : res;
+                if (ok && rect && rect.size && rect.size.width > 0 && rect.size.height > 0) {
+                    const rx = rect.origin.x;
+                    const ry = rect.origin.y;
+                    const looksStage = (Math.abs(ax) > 16 || Math.abs(ay) > 16)
+                        && (Math.abs(rx - ax) < Math.abs(rx) || Math.abs(ry - ay) < Math.abs(ry));
+                    const candOffX = (looksStage ? (rx - ax) : rx) / scaleX;
+                    const candOffY = (looksStage ? (ry - ay) : ry) / scaleY;
+                    const candW = rect.size.width / scaleX;
+                    const candH = rect.size.height / scaleY;
+                    if (Math.abs(candOffX) > 0.25 || Math.abs(candOffY) > 0.25
+                        || Math.abs(candW - w) > 0.25 || Math.abs(candH - h) > 0.25) {
+                        offX = candOffX;
+                        offY = candOffY;
+                        targetW = candW;
+                        targetH = candH;
+                        detected = true;
+                    }
+                }
+            }
+
+            if (!detected && typeof actor.get_paint_box === 'function') {
+                const [pbOk, pb] = actor.get_paint_box();
+                if (pbOk && pb && (pb.x2 - pb.x1) > 0 && (pb.y2 - pb.y1) > 0) {
+                    const candOffX = (pb.x1 - ax) / scaleX;
+                    const candOffY = (pb.y1 - ay) / scaleY;
+                    const candW = (pb.x2 - pb.x1) / scaleX;
+                    const candH = (pb.y2 - pb.y1) / scaleY;
+                    if (Math.abs(candOffX) > 0.25 || Math.abs(candOffY) > 0.25
+                        || Math.abs(candW - w) > 0.25 || Math.abs(candH - h) > 0.25) {
+                        offX = candOffX;
+                        offY = candOffY;
+                        targetW = candW;
+                        targetH = candH;
+                        detected = true;
+                    }
+                }
+            }
+
+            if (!detected && typeof this.get_texture === 'function') {
+                const tex = this.get_texture();
+                if (tex) {
+                    const resScale = (typeof actor.get_resource_scale === 'function')
+                        ? (actor.get_resource_scale() || 1.0)
+                        : 1.0;
+                    const texW = tex.get_width() / (scaleX * resScale);
+                    const texH = tex.get_height() / (scaleY * resScale);
+                    const extraX = texW - w;
+                    const extraY = texH - h;
+                    const stage = actor.get_stage?.();
+                    const stageH = stage ? stage.height : 0;
+                    if (extraX > 0.5 && extraX < 32) {
+                        offX = -Math.ceil(extraX * 0.5);
+                        targetW = texW;
+                    }
+                    if (extraY > 0.5 && extraY < 32) {
+                        if (stageH > 0 && (ay + th) >= (stageH - 0.5) && extraY <= 2.5)
+                            offY = -extraY;
+                        else
+                            offY = -Math.ceil(extraY * 0.5);
+                        targetH = texH;
+                    }
+                }
+            }
+        } catch (_e) {
+            // Keep actor-aligned defaults if stage geometry is unavailable
+        }
+
+        if (Math.abs(offX - this._targetOffX) > 0.05
+            || Math.abs(offY - this._targetOffY) > 0.05
+            || Math.abs(targetW - this._targetW) > 0.05
+            || Math.abs(targetH - this._targetH) > 0.05) {
+            this._targetOffX = offX;
+            this._targetOffY = offY;
+            this._targetW = targetW;
+            this._targetH = targetH;
+            this._targetDirty = true;
         }
     }
 
@@ -284,10 +416,13 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
             const actor = this.get_actor();
             if (actor) {
                 const [w, h] = actor.get_size();
-                if (w > 0 && h > 0 && (w !== this._width || h !== this._height)) {
-                    this._width = w;
-                    this._height = h;
-                    this._sizeDirty = true;
+                if (w > 0 && h > 0) {
+                    if (w !== this._width || h !== this._height) {
+                        this._width = w;
+                        this._height = h;
+                        this._sizeDirty = true;
+                    }
+                    this._resolveTargetMetrics(actor, w, h);
                 }
             }
             if (!this._texBound) {
@@ -307,12 +442,20 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                 setFloatUniform(this, 'u_has_blur', this._hasBlur);
                 setFloatUniform(this, 'u_taskbar', this._isTaskbar);
                 setFloatUniform(this, 'u_opaque_mode', this._opaqueMode);
+                setFloatUniform(this, 'u_vert_fade', this._verticalFade);
                 this._styleDirty = false;
             }
             if (this._sizeDirty) {
                 setFloatUniform(this, 'u_width', this._width);
                 setFloatUniform(this, 'u_height', this._height);
                 this._sizeDirty = false;
+            }
+            if (this._targetDirty) {
+                setFloatUniform(this, 'u_target_off_x', this._targetOffX);
+                setFloatUniform(this, 'u_target_off_y', this._targetOffY);
+                setFloatUniform(this, 'u_target_w', this._targetW);
+                setFloatUniform(this, 'u_target_h', this._targetH);
+                this._targetDirty = false;
             }
         } catch (e) {
             if (!this._warnedOnce) {
@@ -719,6 +862,7 @@ export function createGlassBackdrop(options = {}) {
         topOnly = false,
         transparent = true,
         isTaskbar = false,
+        verticalFade = false,
     } = options;
 
     let curTintHex = tintHex;
@@ -740,6 +884,7 @@ export function createGlassBackdrop(options = {}) {
         layout_manager: new Clutter.BinLayout(),
         x_expand: true,
         y_expand: true,
+        clip_to_allocation: true,
         reactive: false,
     });
 
@@ -778,6 +923,7 @@ export function createGlassBackdrop(options = {}) {
             hasBlur: initEffBlur > 0,
             opaqueMode: !curTransparent,
             isTaskbar,
+            verticalFade,
         });
         blurLayer.add_effect_with_name('aero7-glass-shader', shaderEffect);
     } catch (e) {
@@ -832,6 +978,7 @@ export function createGlassBackdrop(options = {}) {
                 topOnly: next.topOnly,
                 hasBlur: (next.blurRadius !== undefined || next.transparent !== undefined) ? (effBlur > 0) : undefined,
                 opaqueMode: next.transparent !== undefined ? !curTransparent : undefined,
+                verticalFade: next.verticalFade,
             });
         } else if (next.tintHex !== undefined || next.opacity !== undefined || next.transparent !== undefined || next.radius !== undefined || next.topOnly !== undefined) {
             const rgb = hexToRgbNormalized(curTintHex);

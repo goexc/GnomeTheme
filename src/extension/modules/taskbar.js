@@ -399,7 +399,8 @@ export class AeroTaskbar {
             } else if (this._assets.orbNormal) {
                 icon.gicon = this._assets.orbNormal;
             }
-            icon.translation_y = state.pressed ? 0.8 : 0;
+            // Authentic Windows 7 Start Orb stays rock-steady on press/click (0px vertical shift)
+            icon.translation_y = 0;
             glowCanvas.queue_repaint();
         };
 

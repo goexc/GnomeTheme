@@ -312,17 +312,17 @@ export function getMonitorMetrics(monitor, settings) {
     const trayChevLogical = clamp(Math.round(13.6 * density), 12, 20);
     const showDeskLogical = clamp(Math.round(12 * density), 12, 18);
 
-    // Start Menu dimensions:
-    //   - 2K@1x (density 1.25): 10 + 310 + 2 + 188 = 510 x 572, avatar 68 (overhang 30), power 86+24=110 x 33, search 35
-    //   - 1080p@1x / 2K@1.25x logical (density 1.00): 8 + 248 + 2 + 150 = 408 x 458, avatar 54 (overhang 24), power 69+19=88 x 26, search 28
-    const smLeftLogical = clamp(Math.round(248 * density), 224, 356);
-    const smRightLogical = clamp(Math.round(150.4 * density), 136, 220);
-    const smPadLogical = clamp(Math.round(8 * density), 7, 12);
+    // Start Menu dimensions (pixel-calibrated 1:1 against Win7 Ultimate SP1 2560x1440 @ 125%):
+    //   - 2K@1x (density 1.25): 8 + 318 + 2 + 186 = 514 x 572 (symmetric 8px top/left/bottom glass rim), avatar 68 (overhang 30), appIcon 40, power 86+24=110 x 33, search 35
+    //   - 1080p@1x / 2K@1.25x logical (density 1.00): 6 + 254 + 2 + 149 = 411 x 458 (symmetric 6px glass rim), avatar 54 (overhang 24), appIcon 32, power 69+19=88 x 26, search 28
+    const smLeftLogical = clamp(Math.round(254.4 * density), 230, 364);
+    const smRightLogical = clamp(Math.round(148.8 * density), 134, 216);
+    const smPadLogical = clamp(Math.round(6.4 * density), 6, 9);
     const smGapLogical = clamp(Math.round(1.6 * density), 2, 3);
-    const smRightPadLeftLogical = Math.max(4, smPadLogical - 4);
+    const smRightPadLeftLogical = Math.max(4, smPadLogical - 2);
     const smAvatarLogical = clamp(Math.round(54.4 * density), 48, 76);
     const smAvatarOverhangLogical = clamp(Math.round(24 * density), 20, 34);
-    const smAppIconLogical = clamp(Math.round(24 + (density - 1.0) * 32), 20, 36);
+    const smAppIconLogical = clamp(Math.round(32 * density), 28, 44);
     const smMaxShellHLogical = Math.max(380, logicalHeight - logicalTaskbarHeight - smAvatarOverhangLogical - 20);
     const smTargetShellHLogical = clamp(Math.round(457.6 * density), 410, 660);
     const smShellHLogical = Math.min(smTargetShellHLogical, smMaxShellHLogical);
@@ -330,7 +330,7 @@ export function getMonitorMetrics(monitor, settings) {
     const smPowerMainWLogical = clamp(Math.round(68.8 * density), 62, 98);
     const smPowerArrowWLogical = clamp(Math.round(19.2 * density), 17, 28);
     const smPowerHLogical = clamp(Math.round(26.4 * density), 24, 38);
-    const smPlaceItemHLogical = clamp(Math.round(28.8 * density), 26, 40);
+    const smPlaceItemHLogical = clamp(Math.round(29.6 * density), 27, 42);
 
     const smLeftW = toStage(smLeftLogical);
     const smRightW = toStage(smRightLogical);

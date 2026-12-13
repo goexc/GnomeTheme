@@ -147,6 +147,9 @@ export class AeroStartMenu {
         this._avatarBezelCanvas = null;
         this._showcaseIcon = null;
         this._showcasePreviewIcon = null;
+        this._avatarDefaultVisible = false;
+        this._appliedFaceUri = null;
+        this._rightPaneHovered = false;
         this._avatarSize = 72;
         this._avatarIconSize = 72;
         this._appIconSize = 34;
@@ -446,6 +449,9 @@ export class AeroStartMenu {
             this._userFaceActor = null;
             this._avatarBezelCanvas = null;
             this._showcaseIcon = null;
+            this._avatarDefaultVisible = false;
+            this._appliedFaceUri = null;
+            this._rightPaneHovered = false;
             if (immediate) {
                 try { toDestroy.remove_all_transitions(); } catch (_e) { /* ignore */ }
                 try { toDestroy.destroy(); } catch (_e) { /* ignore */ }
@@ -491,8 +497,10 @@ export class AeroStartMenu {
         });
     }
 
-    _applyDefaultAvatar(animate = true, forceReloadFace = false) {
+    _applyDefaultAvatar(animate = false, forceReloadFace = false) {
         if (!this._showcaseIcon)
+            return;
+        if (!forceReloadFace && this._avatarDefaultVisible && !this._showcasePreviewIcon)
             return;
 
         const showFrameLayer = (actor, show) => {
@@ -504,7 +512,7 @@ export class AeroStartMenu {
                 if (animate) {
                     actor.ease({
                         opacity: 255,
-                        duration: 110,
+                        duration: 90,
                         mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                     });
                 } else {
@@ -518,16 +526,20 @@ export class AeroStartMenu {
 
         // Priority 1: Real ~/.face or ~/.face.icon wrapped in Win7 crystal glass frame
         if (this._userFaceUri && this._userFaceActor) {
-            if (forceReloadFace)
-                this._userFaceActor.set_style(null);
-            this._userFaceActor.set_style(
-                `background-image: url("${this._userFaceUri}"); background-size: cover; background-position: center;`
-            );
+            if (forceReloadFace || this._appliedFaceUri !== this._userFaceUri) {
+                if (forceReloadFace)
+                    this._userFaceActor.set_style(null);
+                this._userFaceActor.set_style(
+                    `background-image: url("${this._userFaceUri}"); background-size: cover; background-position: center;`
+                );
+                this._appliedFaceUri = this._userFaceUri;
+            }
             this._showcaseIcon.visible = false;
             showFrameLayer(this._avatarFrameBg, true);
             showFrameLayer(this._userFaceActor, true);
             showFrameLayer(this._avatarBezelCanvas, true);
-            if (this._avatarBezelCanvas)
+            this._avatarDefaultVisible = true;
+            if (forceReloadFace && this._avatarBezelCanvas)
                 this._avatarBezelCanvas.queue_repaint();
             return;
         }
@@ -544,6 +556,7 @@ export class AeroStartMenu {
             this._showcaseIcon.icon_size = Math.round(this._avatarIconSize * 1.13);
             this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
             this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
+            this._avatarDefaultVisible = true;
             return;
         }
 
@@ -557,7 +570,8 @@ export class AeroStartMenu {
         this._showcaseIcon.add_style_class_name('aero7-start-avatar-icon');
         showFrameLayer(this._avatarFrameBg, true);
         showFrameLayer(this._avatarBezelCanvas, true);
-        if (this._avatarBezelCanvas)
+        this._avatarDefaultVisible = true;
+        if (forceReloadFace && this._avatarBezelCanvas)
             this._avatarBezelCanvas.queue_repaint();
     }
 
@@ -640,16 +654,18 @@ export class AeroStartMenu {
         this._showcasePreviewIcon = nextIcon;
 
         if (nextIcon) {
-            // Native Win7 behavior: hide the crystal avatar frame so the 64px 3D icon floats freely over the top glass rim
-            for (const layer of [this._avatarFrameBg, this._userFaceActor, this._avatarBezelCanvas]) {
-                if (layer && layer.visible) {
-                    layer.remove_all_transitions();
-                    layer.ease({
-                        opacity: 0,
-                        duration: 85,
-                        mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                    });
+            // Native Win7 behavior: cleanly hide the crystal avatar frame & its box-shadow
+            // (visible=false) once on entering showcase mode; subsequent item-to-item hover
+            // switches only swap the floating icon without touching shadow layers (zero flicker).
+            if (this._avatarDefaultVisible || this._avatarFrameBg?.visible) {
+                for (const layer of [this._avatarFrameBg, this._userFaceActor, this._avatarBezelCanvas]) {
+                    if (layer) {
+                        layer.remove_all_transitions();
+                        layer.opacity = 0;
+                        layer.visible = false;
+                    }
                 }
+                this._avatarDefaultVisible = false;
             }
             this._showcaseIcon.visible = true;
             this._showcaseIcon.gicon = null;
@@ -658,7 +674,7 @@ export class AeroStartMenu {
             this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
             this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
         } else {
-            this._applyDefaultAvatar(true, false);
+            this._applyDefaultAvatar(false, false);
         }
     }
 
@@ -715,11 +731,11 @@ export class AeroStartMenu {
         const pwrH = sm.powerHeight;
         // Match recessed search input exact visible height to Shut Down split glass capsule for flush baseline
         const searchBoxH = pwrH;
-        const placeItemH = Math.max(26, sm.placeItemHeight - 2);
+        const placeItemH = Math.max(27, sm.placeItemHeight - 2);
         this._avatarSize = avatarSize;
         this._avatarIconSize = sm.avatarIconSize;
         this._appIconSize = sm.appIconSize;
-        this._defaultAppCap = shellH < 435 ? 9 : 10;
+        this._defaultAppCap = shellH < 435 ? 8 : 9;
 
         const glassShell = new St.Widget({
             style_class: metrics.isDense2k ? 'aero7-start-root aero7-start-menu-125' : 'aero7-start-root',
@@ -734,7 +750,7 @@ export class AeroStartMenu {
         this._glassBackdrop = createGlassBackdrop({
             styleClass: 'aero7-start-glass-backdrop',
             blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.92,
+            brightness: 0.94,
             tintHex: this._settings.get_string('glass-tint-color'),
             opacity: Math.min(0.76, this._settings.get_double('glass-opacity') + 0.08),
             streakIntensity: this._settings.get_double('streak-intensity'),
@@ -742,13 +758,21 @@ export class AeroStartMenu {
             rimStrength: 0.88,
             radius: 8.0,
             topOnly: true,
+            verticalFade: true,
             transparent: this._isGlassTransparent(),
         });
+        this._glassBackdrop.actor.set_size(menuW, shellH);
         glassShell.add_child(this._glassBackdrop.actor);
 
         const frame = new St.BoxLayout({
             style_class: 'aero7-start-frame',
             orientation: Clutter.Orientation.HORIZONTAL,
+            width: menuW,
+            height: shellH,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
             style: `padding: ${framePad}px 0px ${framePad}px ${framePad}px; spacing: ${frameGap}px;`,
         });
 
@@ -758,6 +782,7 @@ export class AeroStartMenu {
             orientation: Clutter.Orientation.VERTICAL,
             width: leftW,
             y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
         });
 
         const leftBody = new St.BoxLayout({
@@ -901,12 +926,21 @@ export class AeroStartMenu {
         frame.add_child(leftPane);
 
         // === RIGHT PANE: Translucent Glass Places + Floating Top-Rim Showcase Avatar + Power Split ===
+        this._rightPaneHovered = false;
         const rightPane = new St.BoxLayout({
             style_class: 'aero7-start-right',
             orientation: Clutter.Orientation.VERTICAL,
             width: rightW,
             y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
+            reactive: true,
+            track_hover: true,
             style: `padding: 2px ${framePad}px 0px ${rightPadLeft}px;`,
+        });
+        rightPane.connect('notify::hover', () => {
+            this._rightPaneHovered = rightPane.hover;
+            if (!rightPane.hover && !this._activePlaceBtn && this._showcasePreviewIcon)
+                this._scheduleShowcaseReset(45);
         });
 
         // Reserve clean space for bottom half of the 68px floating avatar straddling the top glass rim
@@ -1050,7 +1084,8 @@ export class AeroStartMenu {
                     this._setShowcaseIcon(item.previewIcon);
                 } else if (this._activePlaceBtn === btn) {
                     this._activePlaceBtn = null;
-                    this._scheduleShowcaseReset(70);
+                    // Hold showcase steady across right-column separator gaps (220ms); restore briskly once pointer leaves rightPane
+                    this._scheduleShowcaseReset(this._rightPaneHovered ? 220 : 45);
                 }
             };
 
@@ -1411,7 +1446,9 @@ export class AeroStartMenu {
         avatarSlot.add_child(this._userFaceActor);
         avatarSlot.add_child(this._showcaseIcon);
         avatarSlot.add_child(this._avatarBezelCanvas);
-        this._applyDefaultAvatar(false, false);
+        this._avatarDefaultVisible = false;
+        this._appliedFaceUri = null;
+        this._applyDefaultAvatar(false, true);
         this._menuRoot.add_child(avatarSlot);
 
         this._populateApps('');
@@ -1419,13 +1456,16 @@ export class AeroStartMenu {
 
         this._menuRoot.set_size(menuW, totalH);
         this._menuRoot.set_position(0, Math.max(0, monitor.height - barH - totalH));
+        // Strictly clip at bottom edge (y2 = -18 + totalH + 18 === totalH === monitor.height - barH)
+        // so zero drop-shadow or glass pixels can ever overlap the taskbar below, while preserving
+        // the floating avatar shadow above y=0 and right-edge halo
+        this._menuRoot.set_clip(-4, -18, menuW + 32, totalH + 18);
 
         this._menuRoot.opacity = 0;
-        this._menuRoot.translation_y = 8;
+        this._menuRoot.translation_y = 0;
         this._menuRoot.ease({
             opacity: 255,
-            translation_y: 0,
-            duration: 145,
+            duration: 120,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
 
