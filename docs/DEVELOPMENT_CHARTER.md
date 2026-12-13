@@ -54,7 +54,8 @@
 - **Aero7 原生应用与构建脚本零第三方 pip 依赖**：`src/scripts/`、`src/assets/`、`src/tools/`、`src/explorer/`、`src/taskmgr/`、`src/apps/*` 仅允许使用 **Python 3 标准库 + 系统自带 PyGObject（GTK4 / Gio / Gdk / Pango / Cairo）**，不得要求用户 `pip install` 第三方库（`potplayer-linux/` 作为独立子项目除外）。
 
 ### 3. 视觉与交互宪法（Aero7 Aesthetic & Ergonomics）
-- **真毛玻璃 + 实心内容区**：仅窗口边框（6px 四边）、标题栏（30px/48px 或 Explorer/Control Panel 扩展顶栏）、任务栏、开始菜单及玻璃飞出面板使用透明/毛玻璃；应用主体工作区（列表、文档、输入框、表格）必须保持 **100% 实心高对比度不透明**，绝不让毛玻璃破坏文字可读性或造成全窗口 GPU 模糊填充浪费。
+- **真毛玻璃 + 实心内容区（激活/未激活光学分层）**：仅窗口边框（2K@125% 基准 `9–10px` 四边）、标题栏（`36px`/`54px` 或 Explorer/Control Panel `80–88px` 扩展玻璃顶栏）、任务栏、开始菜单及玻璃飞出面板使用透明/毛玻璃；应用主体工作区（列表、文档、输入框、表格）必须保持 **100% 实心高对比度不透明**，绝不让毛玻璃破坏文字可读性或造成全窗口 GPU 模糊填充浪费。激活窗口保留鲜明宝石红关闭按钮、清晰斜向玻璃反光与深广投影；**未激活窗口（`:backdrop`）关闭按钮必须彻底褪去红色变为中性透明玻璃（仅悬停复红）**，斜纹大幅减弱且玻璃退为清透浅银冰膜。
+- **2K 桌面默认 125% 视觉基准 & 防双重放大**：面向 AlmaLinux 10 默认 `2560×1440 @ 1.0x` 物理桌面，核心 UI 比例以 **Windows 7 旗舰版 2K @ 125% DPI** 为设计真源（任务栏 `50px`、Start Orb `48px`、宽按钮 `160px`/图标 `32px`、开始菜单 `510×572px` 与 `110×33px` 关机拆分按钮、桌面网格步距 `125px`、三联标题按钮 `34/34/56 × 25px`、Explorer `80px` 融合玻璃头与 `65px` 详情窗格、经典关闭框 `628×310px` 零标题控制按钮 + 0px 尖锐直角 `CBS_DROPDOWNLIST` 下拉）；同时在 `displayMetrics.js` 中对 1080p@1x 与 Wayland `1.25x` 分数缩放逻辑布局自动回落锚点，避免双重放大。
 - **本地 Win7 参考校准**：当调整图标、控件切片、配色、布局比例、对话框结构或交互动画时，优先通过 `.agents/skills/aero7-assets-byoa/scripts/query_win7_catalog.py` 检索本地已提取的 `extracted/win7-reference/catalog.json`（原生 Windows 7 旗舰版 SP1 6,791 项视觉参考），严禁盲读整个 93k 行 JSON 文件。
 - **响应式与多分辨率**：新增布局、控件尺寸与字号必须兼顾 **1080p（1x）、2K 1440p（1x/1.25x）与 4K HiDPI**，避免写死只适合单一屏幕像素的魔数；所有尺寸与核心颜色逐步收口到 `tokens/aero7-tokens.json` 或 GSettings。
 - **统一视觉底座**：所有新建或重构的 Aero7 原生 GTK4 应用必须继承 `src/apps/common/aero7_window.py`（`Aero7AppWindow` / `Aero7DialogWindow`）并复用 `aero7_chrome.css`（及按需复用 `aero7_nav_bar.py`），禁止各应用另起炉灶重写玻璃窗口框与标题栏胶囊按钮。
