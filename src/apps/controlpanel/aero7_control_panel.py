@@ -194,6 +194,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.change_pic": "Change your account picture",
         "cat.appearance": "Appearance and Personalization",
         "cat.appearance.glass": "Change Aero7 glass color and transparency",
+        "cat.appearance.theme": "Change the theme",
+        "cat.appearance.bg": "Change desktop background",
         "cat.appearance.fonts": "Preview, manage, and change system fonts",
         "cat.appearance.prefs": "Open full Aero7 theme settings",
         "cat.appearance.gadgets": "Desktop Gadgets",
@@ -226,11 +228,20 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.privacy": "Privacy & Security",
         # Page: System
         "sys.title": "System",
+        "sys.page_heading": "View basic information about your computer",
         "sys.banner_title": "AlmaLinux 10 · Aero7 Glass Ultimate",
         "sys.banner_sub": "Native GTK4 Aero Glass Desktop Environment",
         "sys.sec_edition": "System edition",
+        "sys.sec_edition_win7": "Windows edition",
         "sys.sec_system": "System",
         "sys.sec_computer": "Computer name and runtime status",
+        "sys.sec_computer_win7": "Computer name, domain, and workgroup settings",
+        "sys.sec_activation": "Windows activation",
+        "sys.activated": "Aero7 Glass Suite is activated",
+        "sys.product_id": "Product ID:",
+        "sys.learn_more": "Learn more online...",
+        "sys.change_settings": "Change settings",
+        "sys.fullname": "Full computer name:",
         "sys.os": "Operating system:",
         "sys.kernel": "Linux kernel:",
         "sys.desktop": "Desktop environment:",
@@ -275,7 +286,24 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "swatch.graphite": "Graphite",
         # Page: Programs
         "prog.title": "Programs and Features",
+        "prog.heading_win7": "Uninstall or change a program",
         "prog.subtitle": "Browse installed RPM and Flatpak software on this computer. Click a column header to sort.",
+        "prog.subtitle_win7": "To uninstall a program, select it from the list and then click Uninstall, Change, or Repair.",
+        "prog.cmd_organize": "Organize",
+        "prog.cmd_uninstall": "Uninstall",
+        "prog.cmd_change": "Change",
+        "prog.cmd_repair": "Repair",
+        "prog.cmd_clear_filter": "Clear search filter",
+        "prog.col_publisher": "Publisher",
+        "prog.details_all_title": "Currently installed programs",
+        "prog.details_total_size": "Total size: {size}",
+        "prog.details_publisher": "Publisher: {pub}",
+        "prog.details_version": "Product version: {ver}",
+        "prog.details_size": "Size: {size}",
+        "prog.details_date": "Installed on: {date}",
+        "prog.notice_uninstall": "To uninstall \"{name}\", run in terminal: {cmd}",
+        "prog.notice_change": "{name} ({ver}) — {pub}: {summary}",
+        "prog.notice_repair": "To reinstall / verify \"{name}\", run in terminal: {cmd}",
         "prog.filter_placeholder": "Filter installed programs...",
         "prog.source_all": "All sources",
         "prog.loading": "Loading installed RPM and Flatpak packages...",
@@ -290,8 +318,25 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "prog.detail_fmt": "{name}  •  Version {ver}  •  {size}  •  Installed {date}",
         # Page: Network
         "net.title": "Network and Sharing Center",
+        "net.page_heading": "View your basic network information and set up connections",
         "net.subtitle": "View your basic network information and live network adapters.",
         "net.sec_map": "View your basic network information",
+        "net.full_map": "See full map",
+        "net.sec_active_win7": "View your active networks",
+        "net.connect_disconnect": "Connect or disconnect",
+        "net.access_type": "Access type:",
+        "net.access_internet": "Internet",
+        "net.access_local": "No Internet access",
+        "net.connections": "Connections:",
+        "net.work_network": "Work network",
+        "net.sec_change": "Change your networking settings",
+        "net.task_setup": "Set up a new connection or network",
+        "net.task_setup_desc": "Set up a wireless, broadband, dial-up, ad hoc, or VPN connection; or configure a router or access point.",
+        "net.task_connect": "Connect to a network",
+        "net.task_connect_desc": "Connect or reconnect to a wireless, wired, dial-up, or VPN network connection.",
+        "net.task_sharing": "Choose sharing and privacy options",
+        "net.task_sharing_desc": "Manage network sharing, firewall, and privacy settings or refresh live adapter status.",
+        "net.change_adapter": "Change adapter settings",
         "net.this_pc": "This computer",
         "net.network": "Network",
         "net.internet": "Internet",
@@ -309,8 +354,17 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "net.btn_settings": "Open GNOME Network Settings...",
         # Page: Power
         "pwr.title": "Power Options",
+        "pwr.page_heading": "Select a power plan",
         "pwr.subtitle": "Select a power plan and configure when the display turns off.",
-        "pwr.sec_plans": "Preferred power plans",
+        "pwr.intro": "Power plans can help you maximize your computer's performance or conserve energy. Make a plan active by selecting it, or choose a plan and customize it by changing its power settings.",
+        "pwr.sec_plans": "Preferred plans",
+        "pwr.change_plan": "Change plan settings",
+        "pwr.show_additional": "Show additional plans",
+        "pwr.hide_additional": "Hide additional plans",
+        "pwr.sidebar_display": "Choose when to turn off the display",
+        "pwr.sidebar_sleep": "Change when the computer sleeps",
+        "pwr.brightness_label": "Screen brightness:",
+        "pwr.brightness_na": "Not supported on this display",
         "pwr.balanced": "Balanced (recommended)",
         "pwr.balanced_desc": "Automatically balances performance with energy consumption on capable hardware.",
         "pwr.saver": "Power saver",
@@ -331,6 +385,34 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         # Page: Region
         "reg.title": "Clock, Language, and Region",
         "reg.subtitle": "View current date, time zone, and switch Aero7 desktop & plugin languages live.",
+        "reg.tab_formats": "Formats",
+        "reg.tab_location": "Location",
+        "reg.tab_keyboards": "Keyboards and Languages",
+        "reg.tab_admin": "Administrative",
+        "reg.format_label": "Format:",
+        "reg.sec_dt_formats": "Date and time formats",
+        "reg.short_date": "Short date:",
+        "reg.long_date": "Long date:",
+        "reg.short_time": "Short time:",
+        "reg.long_time": "Long time:",
+        "reg.first_day": "First day of week:",
+        "reg.first_day_sun": "Sunday",
+        "reg.first_day_mon": "Monday",
+        "reg.sec_examples": "Examples",
+        "reg.btn_additional": "Additional settings...",
+        "reg.location_hint": "Some software, including Windows and desktop services, can provide you with local information based on your current location and time zone.",
+        "reg.sec_location": "Current location and time zone",
+        "reg.sys_locale": "System locale:",
+        "reg.sec_keyboards": "Keyboards and other input languages",
+        "reg.keyboards_hint": "Configure input methods, keyboard layouts, and shortcut keys in system settings.",
+        "reg.btn_keyboards": "Change keyboards...",
+        "reg.sec_display_lang": "Display language",
+        "reg.sec_welcome": "Welcome screen and new user accounts",
+        "reg.welcome_hint": "Current desktop display language and system locale applied to user sessions.",
+        "reg.sec_non_unicode": "Language for non-Unicode programs",
+        "reg.encoding_label": "System text encoding:",
+        "reg.sidebar_formats": "Change the date, time, or number format",
+        "reg.sidebar_lang": "Change display language",
         "reg.sec_clock": "Date and Time",
         "reg.timezone": "Time zone:",
         "reg.ntp": "Network time sync (NTP):",
@@ -408,6 +490,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.change_pic": "更改账户图片",
         "cat.appearance": "外观和个性化",
         "cat.appearance.glass": "更改 Aero7 玻璃颜色与透明度",
+        "cat.appearance.theme": "更改主题",
+        "cat.appearance.bg": "更改桌面背景",
         "cat.appearance.fonts": "预览、管理和更改系统字体",
         "cat.appearance.prefs": "打开 Aero7 完整主题设置",
         "cat.appearance.gadgets": "桌面小工具",
@@ -440,11 +524,20 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.privacy": "隐私与安全",
         # Page: System
         "sys.title": "系统",
+        "sys.page_heading": "查看有关计算机的基本信息",
         "sys.banner_title": "AlmaLinux 10 · Aero7 Glass Ultimate",
         "sys.banner_sub": "原生 GTK4 Aero 透明毛玻璃桌面环境",
         "sys.sec_edition": "系统版本",
+        "sys.sec_edition_win7": "Windows 版本",
         "sys.sec_system": "系统",
         "sys.sec_computer": "计算机名与运行状态",
+        "sys.sec_computer_win7": "计算机名称、域和工作组设置",
+        "sys.sec_activation": "Windows 激活",
+        "sys.activated": "Aero7 Glass Suite 已激活",
+        "sys.product_id": "产品 ID:",
+        "sys.learn_more": "联机了解更多内容...",
+        "sys.change_settings": "更改设置",
+        "sys.fullname": "计算机全名:",
         "sys.os": "操作系统:",
         "sys.kernel": "Linux 内核:",
         "sys.desktop": "桌面环境:",
@@ -489,7 +582,24 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "swatch.graphite": "石墨",
         # Page: Programs
         "prog.title": "程序和功能",
+        "prog.heading_win7": "卸载或更改程序",
         "prog.subtitle": "查看本机已安装的 RPM 与 Flatpak 软件包，点击任意列标题即可排序。",
+        "prog.subtitle_win7": "若要卸载程序，请从列表中将其选中，然后单击“卸载”、“更改”或“修复”。",
+        "prog.cmd_organize": "组织",
+        "prog.cmd_uninstall": "卸载",
+        "prog.cmd_change": "更改",
+        "prog.cmd_repair": "修复",
+        "prog.cmd_clear_filter": "清除搜索筛选",
+        "prog.col_publisher": "发布者",
+        "prog.details_all_title": "当前安装的程序",
+        "prog.details_total_size": "总大小: {size}",
+        "prog.details_publisher": "发布者: {pub}",
+        "prog.details_version": "产品版本: {ver}",
+        "prog.details_size": "大小: {size}",
+        "prog.details_date": "安装时间: {date}",
+        "prog.notice_uninstall": "若要卸载“{name}”，请在终端运行：{cmd}",
+        "prog.notice_change": "{name} ({ver}) — {pub}：{summary}",
+        "prog.notice_repair": "若要修复 / 重新安装“{name}”，请在终端运行：{cmd}",
         "prog.filter_placeholder": "筛选已安装程序...",
         "prog.source_all": "全部来源",
         "prog.loading": "正在异步加载已安装的 RPM 与 Flatpak 程序列表...",
@@ -504,8 +614,25 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "prog.detail_fmt": "{name}  •  版本 {ver}  •  {size}  •  安装日期 {date}",
         # Page: Network
         "net.title": "网络和共享中心",
+        "net.page_heading": "查看基本网络信息并设置连接",
         "net.subtitle": "查看基本网络信息并检查实时网络接口状态。",
         "net.sec_map": "查看基本网络信息",
+        "net.full_map": "查看完整映射",
+        "net.sec_active_win7": "查看活动网络",
+        "net.connect_disconnect": "连接或断开连接",
+        "net.access_type": "访问类型:",
+        "net.access_internet": "Internet",
+        "net.access_local": "无 Internet 访问",
+        "net.connections": "连接:",
+        "net.work_network": "工作网络",
+        "net.sec_change": "更改网络设置",
+        "net.task_setup": "设置新的连接或网络",
+        "net.task_setup_desc": "设置无线、宽带、拨号、临时或 VPN 连接；或配置路由器或访问点。",
+        "net.task_connect": "连接到网络",
+        "net.task_connect_desc": "连接到或重新连接到无线、有线、宽带或 VPN 网络连接。",
+        "net.task_sharing": "选择共享和隐私选项",
+        "net.task_sharing_desc": "管理网络共享、防火墙与隐私设置，或刷新实时网络接口状态。",
+        "net.change_adapter": "更改适配器设置",
         "net.this_pc": "本机",
         "net.network": "网络",
         "net.internet": "Internet",
@@ -523,8 +650,17 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "net.btn_settings": "打开 GNOME 网络设置...",
         # Page: Power
         "pwr.title": "电源选项",
+        "pwr.page_heading": "选择电源计划",
         "pwr.subtitle": "选择首选电源计划，并配置显示器自动息屏时间。",
+        "pwr.intro": "电源计划有助于最大化计算机的性能或者节能。通过选择计划来将其激活，或选择计划并通过更改其电源设置来自定义计划。",
         "pwr.sec_plans": "首选计划",
+        "pwr.change_plan": "更改计划设置",
+        "pwr.show_additional": "显示附加计划",
+        "pwr.hide_additional": "隐藏附加计划",
+        "pwr.sidebar_display": "选择关闭显示器的时间",
+        "pwr.sidebar_sleep": "更改计算机睡眠时间",
+        "pwr.brightness_label": "屏幕亮度:",
+        "pwr.brightness_na": "当前显示器不支持亮度调节",
         "pwr.balanced": "平衡 (推荐)",
         "pwr.balanced_desc": "在支持的硬件上自动平衡性能与能量消耗。",
         "pwr.saver": "节能",
@@ -545,6 +681,34 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         # Page: Region
         "reg.title": "时钟、语言和区域",
         "reg.subtitle": "查看当前日期、时区，并实时切换 Aero7 主题与插件的显示语言。",
+        "reg.tab_formats": "格式",
+        "reg.tab_location": "位置",
+        "reg.tab_keyboards": "键盘和语言",
+        "reg.tab_admin": "管理",
+        "reg.format_label": "格式(F):",
+        "reg.sec_dt_formats": "日期和时间格式",
+        "reg.short_date": "短日期(S):",
+        "reg.long_date": "长日期(L):",
+        "reg.short_time": "短时间(H):",
+        "reg.long_time": "长时间(O):",
+        "reg.first_day": "一周的第一天(W):",
+        "reg.first_day_sun": "星期日",
+        "reg.first_day_mon": "星期一",
+        "reg.sec_examples": "示例",
+        "reg.btn_additional": "其他设置(D)...",
+        "reg.location_hint": "为了帮助服务为您提供本地信息（如新闻和天气），请查看或配置当前位置与时区。",
+        "reg.sec_location": "当前位置与时区",
+        "reg.sys_locale": "系统区域设置:",
+        "reg.sec_keyboards": "键盘和其他输入语言",
+        "reg.keyboards_hint": "在系统设置中配置输入法、键盘布局及切换快捷键。",
+        "reg.btn_keyboards": "更改键盘(C)...",
+        "reg.sec_display_lang": "显示语言",
+        "reg.sec_welcome": "欢迎屏幕和新用户账户",
+        "reg.welcome_hint": "当前用户会话与桌面环境使用的显示语言及区域格式。",
+        "reg.sec_non_unicode": "非 Unicode 程序的语言",
+        "reg.encoding_label": "系统文本编码:",
+        "reg.sidebar_formats": "更改日期、时间或数字格式",
+        "reg.sidebar_lang": "更改显示语言",
         "reg.sec_clock": "日期和时间",
         "reg.timezone": "当前时区:",
         "reg.ntp": "网络时间同步 (NTP):",
@@ -621,6 +785,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.change_pic": "變更帳戶圖片",
         "cat.appearance": "外觀及個人化",
         "cat.appearance.glass": "變更 Aero7 玻璃色彩與透明度",
+        "cat.appearance.theme": "變更佈景主題",
+        "cat.appearance.bg": "變更桌面背景",
         "cat.appearance.fonts": "預覽、管理與變更系統字型",
         "cat.appearance.prefs": "開啟 Aero7 完整佈景主題設定",
         "cat.appearance.gadgets": "桌面小工具",
@@ -651,11 +817,20 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.bluetooth": "藍牙",
         "app.privacy": "隱私與安全性",
         "sys.title": "系統",
+        "sys.page_heading": "檢視電腦的基本資訊",
         "sys.banner_title": "AlmaLinux 10 · Aero7 Glass Ultimate",
         "sys.banner_sub": "原生 GTK4 Aero 透明毛玻璃桌面環境",
         "sys.sec_edition": "系統版本",
+        "sys.sec_edition_win7": "Windows 版本",
         "sys.sec_system": "系統",
         "sys.sec_computer": "電腦名稱與執行狀態",
+        "sys.sec_computer_win7": "電腦名稱、網域和工作群組設定",
+        "sys.sec_activation": "Windows 啟用",
+        "sys.activated": "Aero7 Glass Suite 已啟用",
+        "sys.product_id": "產品識別碼:",
+        "sys.learn_more": "線上深入了解...",
+        "sys.change_settings": "變更設定",
+        "sys.fullname": "完整電腦名稱:",
         "sys.os": "作業系統:",
         "sys.kernel": "Linux 核心:",
         "sys.desktop": "桌面環境:",
@@ -698,7 +873,24 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "swatch.violet": "紫羅蘭",
         "swatch.graphite": "石墨",
         "prog.title": "程式和功能",
+        "prog.heading_win7": "解除安裝或變更程式",
         "prog.subtitle": "檢視此電腦已安裝的 RPM 與 Flatpak 程式，按一下欄標題即可排序。",
+        "prog.subtitle_win7": "若要解除安裝程式，請從清單中選取，然後按一下「解除安裝」、「變更」或「修復」。",
+        "prog.cmd_organize": "組合管理",
+        "prog.cmd_uninstall": "解除安裝",
+        "prog.cmd_change": "變更",
+        "prog.cmd_repair": "修復",
+        "prog.cmd_clear_filter": "清除搜尋篩選",
+        "prog.col_publisher": "發行者",
+        "prog.details_all_title": "目前已安裝的程式",
+        "prog.details_total_size": "總大小: {size}",
+        "prog.details_publisher": "發行者: {pub}",
+        "prog.details_version": "產品版本: {ver}",
+        "prog.details_size": "大小: {size}",
+        "prog.details_date": "安裝日期: {date}",
+        "prog.notice_uninstall": "若要解除安裝「{name}」，請於終端機執行：{cmd}",
+        "prog.notice_change": "{name} ({ver}) — {pub}：{summary}",
+        "prog.notice_repair": "若要修復 / 重新安裝「{name}」，請於終端機執行：{cmd}",
         "prog.filter_placeholder": "篩選已安裝的程式...",
         "prog.source_all": "全部來源",
         "prog.loading": "正在背景載入已安裝的 RPM 與 Flatpak 套件...",
@@ -712,8 +904,25 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "prog.select_hint": "選取程式以檢視套件詳細資訊。",
         "prog.detail_fmt": "{name}  •  版本 {ver}  •  {size}  •  安裝日期 {date}",
         "net.title": "網路和共用中心",
+        "net.page_heading": "檢視基本網路資訊並設定連線",
         "net.subtitle": "檢視基本網路資訊與即時網路介面卡狀態。",
         "net.sec_map": "檢視基本網路資訊",
+        "net.full_map": "查看完整對應",
+        "net.sec_active_win7": "檢視您使用中的網路",
+        "net.connect_disconnect": "連線或中斷連線",
+        "net.access_type": "存取類型:",
+        "net.access_internet": "網際網路",
+        "net.access_local": "無網際網路存取",
+        "net.connections": "連線:",
+        "net.work_network": "工作網路",
+        "net.sec_change": "變更網路設定",
+        "net.task_setup": "設定新的連線或網路",
+        "net.task_setup_desc": "設定無線、寬頻、撥號、臨時或 VPN 連線，或設定路由器與存取點。",
+        "net.task_connect": "連線到網路",
+        "net.task_connect_desc": "連線或重新連線至無線、有線、寬頻或 VPN 網路連線。",
+        "net.task_sharing": "選擇共用與隱私選項",
+        "net.task_sharing_desc": "管理網路共用、防火牆與隱私設定，或重新整理網路介面卡狀態。",
+        "net.change_adapter": "變更介面卡設定",
         "net.this_pc": "本機電腦",
         "net.network": "網路",
         "net.internet": "網際網路",
@@ -730,8 +939,17 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "net.none": "無",
         "net.btn_settings": "開啟 GNOME 網路設定...",
         "pwr.title": "電源選項",
+        "pwr.page_heading": "選取電源計畫",
         "pwr.subtitle": "選擇電源計畫，並設定顯示器自動關閉時間。",
-        "pwr.sec_plans": "慣用電源計畫",
+        "pwr.intro": "電源計畫可協助您最大化電腦效能或節省電力。選取計畫即可啟用，或變更其電源設定來自訂計畫。",
+        "pwr.sec_plans": "慣用計畫",
+        "pwr.change_plan": "變更計畫設定",
+        "pwr.show_additional": "顯示其他計畫",
+        "pwr.hide_additional": "隱藏其他計畫",
+        "pwr.sidebar_display": "選擇關閉顯示器的時機",
+        "pwr.sidebar_sleep": "變更電腦睡眠的時間",
+        "pwr.brightness_label": "螢幕亮度:",
+        "pwr.brightness_na": "此顯示器不支援亮度調整",
         "pwr.balanced": "平衡 (建議)",
         "pwr.balanced_desc": "在支援的硬體上自動平衡效能與耗電量。",
         "pwr.saver": "省電",
@@ -751,6 +969,34 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "idle.never": "永不",
         "reg.title": "時鐘、語言和區域",
         "reg.subtitle": "檢視目前日期與時區，並即時切換 Aero7 佈景主題與外掛顯示語言。",
+        "reg.tab_formats": "格式",
+        "reg.tab_location": "位置",
+        "reg.tab_keyboards": "鍵盤及語言",
+        "reg.tab_admin": "系統管理",
+        "reg.format_label": "格式(F):",
+        "reg.sec_dt_formats": "日期和時間格式",
+        "reg.short_date": "簡短日期(S):",
+        "reg.long_date": "完整日期(L):",
+        "reg.short_time": "簡短時間(H):",
+        "reg.long_time": "完整時間(O):",
+        "reg.first_day": "一週的第一天(W):",
+        "reg.first_day_sun": "星期日",
+        "reg.first_day_mon": "星期一",
+        "reg.sec_examples": "範例",
+        "reg.btn_additional": "其他設定(D)...",
+        "reg.location_hint": "為協助服務提供當地資訊（如新聞和天氣），請檢視或設定目前位置與時區。",
+        "reg.sec_location": "目前位置與時區",
+        "reg.sys_locale": "系統地區設定:",
+        "reg.sec_keyboards": "鍵盤和其他輸入語言",
+        "reg.keyboards_hint": "在系統設定中設定輸入法、鍵盤配置與切換快速鍵。",
+        "reg.btn_keyboards": "變更鍵盤(C)...",
+        "reg.sec_display_lang": "顯示語言",
+        "reg.sec_welcome": "歡迎畫面和新使用者帳戶",
+        "reg.welcome_hint": "目前使用者工作階段與桌面環境套用的顯示語言與地區格式。",
+        "reg.sec_non_unicode": "非 Unicode 程式的語言",
+        "reg.encoding_label": "系統文字編碼:",
+        "reg.sidebar_formats": "變更日期、時間或數字格式",
+        "reg.sidebar_lang": "變更顯示語言",
         "reg.sec_clock": "日期和時間",
         "reg.timezone": "目前時區:",
         "reg.ntp": "網路時間同步 (NTP):",
@@ -826,6 +1072,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.change_pic": "アカウント画像の変更",
         "cat.appearance": "デスクトップのカスタマイズ",
         "cat.appearance.glass": "Aero7 ガラスの色と透明度の変更",
+        "cat.appearance.theme": "テーマの変更",
+        "cat.appearance.bg": "デスクトップの背景の変更",
         "cat.appearance.fonts": "システムフォントのプレビュー・管理・変更",
         "cat.appearance.prefs": "Aero7 詳細テーマ設定を開く",
         "cat.appearance.gadgets": "デスクトップ ガジェット",
@@ -856,11 +1104,20 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.bluetooth": "Bluetooth",
         "app.privacy": "プライバシーとセキュリティ",
         "sys.title": "システム",
+        "sys.page_heading": "コンピューターの基本的な情報の表示",
         "sys.banner_title": "AlmaLinux 10 · Aero7 Glass Ultimate",
         "sys.banner_sub": "ネイティブ GTK4 Aero グラス デスクトップ環境",
         "sys.sec_edition": "システム エディション",
+        "sys.sec_edition_win7": "Windows Edition",
         "sys.sec_system": "システム",
         "sys.sec_computer": "コンピューター名と稼働状況",
+        "sys.sec_computer_win7": "コンピューター名、ドメインおよびワークグループの設定",
+        "sys.sec_activation": "Windows ライセンス認証",
+        "sys.activated": "Aero7 Glass Suite はライセンス認証されています",
+        "sys.product_id": "プロダクト ID:",
+        "sys.learn_more": "オンラインで詳細を表示...",
+        "sys.change_settings": "設定の変更",
+        "sys.fullname": "フル コンピューター名:",
         "sys.os": "オペレーティング システム:",
         "sys.kernel": "Linux カーネル:",
         "sys.desktop": "デスクトップ環境:",
@@ -903,7 +1160,24 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "swatch.violet": "バイオレット",
         "swatch.graphite": "グラファイト",
         "prog.title": "プログラムと機能",
+        "prog.heading_win7": "プログラムのアンインストールまたは変更",
         "prog.subtitle": "インストール済みの RPM および Flatpak パッケージを表示します。列見出しで並べ替えできます。",
+        "prog.subtitle_win7": "プログラムをアンインストールするには、一覧から選択して [アンインストール]、[変更]、または [修復] をクリックします。",
+        "prog.cmd_organize": "整理",
+        "prog.cmd_uninstall": "アンインストール",
+        "prog.cmd_change": "変更",
+        "prog.cmd_repair": "修復",
+        "prog.cmd_clear_filter": "検索フィルターをクリア",
+        "prog.col_publisher": "発行元",
+        "prog.details_all_title": "現在インストールされているプログラム",
+        "prog.details_total_size": "合計サイズ: {size}",
+        "prog.details_publisher": "発行元: {pub}",
+        "prog.details_version": "製品バージョン: {ver}",
+        "prog.details_size": "サイズ: {size}",
+        "prog.details_date": "インストール日: {date}",
+        "prog.notice_uninstall": "「{name}」をアンインストールするには端末で実行してください: {cmd}",
+        "prog.notice_change": "{name} ({ver}) — {pub}: {summary}",
+        "prog.notice_repair": "「{name}」を再インストール / 修復するには端末で実行してください: {cmd}",
         "prog.filter_placeholder": "インストール済みプログラムを絞り込む...",
         "prog.source_all": "すべてのソース",
         "prog.loading": "インストール済みの RPM / Flatpak パッケージを読み込み中...",
@@ -917,8 +1191,25 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "prog.select_hint": "プログラムを選択すると詳細が表示されます。",
         "prog.detail_fmt": "{name}  •  バージョン {ver}  •  {size}  •  インストール日 {date}",
         "net.title": "ネットワークと共有センター",
+        "net.page_heading": "基本ネットワーク情報の表示と接続のセットアップ",
         "net.subtitle": "基本ネットワーク情報の確認とネットワーク アダプター状態の表示。",
         "net.sec_map": "基本ネットワーク情報の表示",
+        "net.full_map": "フル マップの表示",
+        "net.sec_active_win7": "アクティブなネットワークの表示",
+        "net.connect_disconnect": "接続または切断",
+        "net.access_type": "アクセスの種類:",
+        "net.access_internet": "インターネット",
+        "net.access_local": "インターネット アクセスなし",
+        "net.connections": "接続:",
+        "net.work_network": "社内ネットワーク",
+        "net.sec_change": "ネットワーク設定の変更",
+        "net.task_setup": "新しい接続またはネットワークのセットアップ",
+        "net.task_setup_desc": "ワイヤレス、ブロードバンド、ダイヤルアップ、アドホック、または VPN 接続をセットアップします。",
+        "net.task_connect": "ネットワークへの接続",
+        "net.task_connect_desc": "ワイヤレス、有線、ダイヤルアップ、または VPN ネットワークに接続または再接続します。",
+        "net.task_sharing": "共有とプライバシー オプションの選択",
+        "net.task_sharing_desc": "ネットワーク共有、ファイアウォール、プライバシー設定の管理や状態更新を行います。",
+        "net.change_adapter": "アダプターの設定の変更",
         "net.this_pc": "このコンピューター",
         "net.network": "ネットワーク",
         "net.internet": "インターネット",
@@ -935,8 +1226,17 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "net.none": "なし",
         "net.btn_settings": "GNOME ネットワーク設定を開く...",
         "pwr.title": "電源オプション",
+        "pwr.page_heading": "電源プランの選択",
         "pwr.subtitle": "電源プランを選択し、ディスプレイの自動消灯時間を設定します。",
+        "pwr.intro": "電源プランを使うと、コンピューターのパフォーマンスを最大化したり、省エネルギーにしたりすることができます。選択してプランを有効にするか、設定を変更してカスタマイズします。",
         "pwr.sec_plans": "お気に入りのプラン",
+        "pwr.change_plan": "プラン設定の変更",
+        "pwr.show_additional": "追加プランの表示",
+        "pwr.hide_additional": "追加プランを隠す",
+        "pwr.sidebar_display": "ディスプレイの電源を切る時間の選択",
+        "pwr.sidebar_sleep": "コンピューターがスリープ状態になる時間を変更",
+        "pwr.brightness_label": "画面の明るさ:",
+        "pwr.brightness_na": "このディスプレイでは輝度調整非対応",
         "pwr.balanced": "バランス (推奨)",
         "pwr.balanced_desc": "対応ハードウェアでパフォーマンスと消費電力を自動的にバランスします。",
         "pwr.saver": "省電力",
@@ -956,6 +1256,34 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "idle.never": "なし",
         "reg.title": "時計、言語、および地域",
         "reg.subtitle": "現在の日時とタイムゾーンを確認し、Aero7 の表示言語を即時に切り替えます。",
+        "reg.tab_formats": "形式",
+        "reg.tab_location": "場所",
+        "reg.tab_keyboards": "キーボードと言語",
+        "reg.tab_admin": "管理",
+        "reg.format_label": "形式(F):",
+        "reg.sec_dt_formats": "日付と時刻の形式",
+        "reg.short_date": "短い形式(S):",
+        "reg.long_date": "長い形式(L):",
+        "reg.short_time": "短い時刻(H):",
+        "reg.long_time": "長い時刻(O):",
+        "reg.first_day": "週の最初の曜日(W):",
+        "reg.first_day_sun": "日曜日",
+        "reg.first_day_mon": "月曜日",
+        "reg.sec_examples": "例",
+        "reg.btn_additional": "追加の設定(D)...",
+        "reg.location_hint": "ニュースや天気などの地域情報を提供するために、現在の場所とタイムゾーンを確認・設定します。",
+        "reg.sec_location": "現在の場所とタイムゾーン",
+        "reg.sys_locale": "システム ロケール:",
+        "reg.sec_keyboards": "キーボードとその他の入力言語",
+        "reg.keyboards_hint": "システム設定で入力方式、キーボード レイアウト、ショートカットを構成します。",
+        "reg.btn_keyboards": "キーボードの変更(C)...",
+        "reg.sec_display_lang": "表示言語",
+        "reg.sec_welcome": "ようこそ画面と新しいユーザー アカウント",
+        "reg.welcome_hint": "現在のユーザー セッションとデスクトップ環境に適用されている表示言語と地域形式。",
+        "reg.sec_non_unicode": "Unicode 対応ではないプログラムの言語",
+        "reg.encoding_label": "システム文字エンコード:",
+        "reg.sidebar_formats": "日付、時刻、または数値の形式の変更",
+        "reg.sidebar_lang": "表示言語の変更",
         "reg.sec_clock": "日付と時刻",
         "reg.timezone": "タイムゾーン:",
         "reg.ntp": "ネットワーク時刻同期 (NTP):",
@@ -1031,6 +1359,8 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.users.change_pic": "계정 사진 변경",
         "cat.appearance": "모양 및 개인 설정",
         "cat.appearance.glass": "Aero7 글래스 색상 및 투명도 변경",
+        "cat.appearance.theme": "테마 변경",
+        "cat.appearance.bg": "바탕 화면 배경 변경",
         "cat.appearance.fonts": "시스템 글꼴 미리 보기, 관리 및 변경",
         "cat.appearance.prefs": "Aero7 전체 테마 설정 열기",
         "cat.appearance.gadgets": "바탕 화면 가젯",
@@ -1061,11 +1391,20 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.bluetooth": "블루투스",
         "app.privacy": "개인 정보 및 보안",
         "sys.title": "시스템",
+        "sys.page_heading": "컴퓨터에 대한 기본 정보 보기",
         "sys.banner_title": "AlmaLinux 10 · Aero7 Glass Ultimate",
         "sys.banner_sub": "네이티브 GTK4 Aero 글래스 데스크톱 환경",
         "sys.sec_edition": "시스템 버전",
+        "sys.sec_edition_win7": "Windows 버전",
         "sys.sec_system": "시스템",
         "sys.sec_computer": "컴퓨터 이름 및 실행 상태",
+        "sys.sec_computer_win7": "컴퓨터 이름, 도메인 및 작업 그룹 설정",
+        "sys.sec_activation": "Windows 정품 인증",
+        "sys.activated": "Aero7 Glass Suite 정품 인증 완료",
+        "sys.product_id": "제품 ID:",
+        "sys.learn_more": "온라인에서 자세히 보기...",
+        "sys.change_settings": "설정 변경",
+        "sys.fullname": "전체 컴퓨터 이름:",
         "sys.os": "운영 체제:",
         "sys.kernel": "Linux 커널:",
         "sys.desktop": "데스크톱 환경:",
@@ -1108,7 +1447,24 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "swatch.violet": "바이올렛",
         "swatch.graphite": "그래파이트",
         "prog.title": "프로그램 및 기능",
+        "prog.heading_win7": "프로그램 제거 또는 변경",
         "prog.subtitle": "설치된 RPM 및 Flatpak 패키지를 확인합니다. 열 머리글을 클릭하여 정렬할 수 있습니다.",
+        "prog.subtitle_win7": "프로그램을 제거하려면 목록에서 선택한 다음 [제거], [변경] 또는 [복구]를 클릭하십시오.",
+        "prog.cmd_organize": "구성",
+        "prog.cmd_uninstall": "제거",
+        "prog.cmd_change": "변경",
+        "prog.cmd_repair": "복구",
+        "prog.cmd_clear_filter": "검색 필터 지우기",
+        "prog.col_publisher": "게시자",
+        "prog.details_all_title": "현재 설치된 프로그램",
+        "prog.details_total_size": "전체 크기: {size}",
+        "prog.details_publisher": "게시자: {pub}",
+        "prog.details_version": "제품 버전: {ver}",
+        "prog.details_size": "크기: {size}",
+        "prog.details_date": "설치 날짜: {date}",
+        "prog.notice_uninstall": "\"{name}\"을(를) 제거하려면 터미널에서 실행하십시오: {cmd}",
+        "prog.notice_change": "{name} ({ver}) — {pub}: {summary}",
+        "prog.notice_repair": "\"{name}\"을(를) 다시 설치/복구하려면 터미널에서 실행하십시오: {cmd}",
         "prog.filter_placeholder": "설치된 프로그램 필터링...",
         "prog.source_all": "모든 소스",
         "prog.loading": "설치된 RPM 및 Flatpak 패키지를 불러오는 중...",
@@ -1122,8 +1478,25 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "prog.select_hint": "프로그램을 선택하면 세부 정보가 표시됩니다.",
         "prog.detail_fmt": "{name}  •  버전 {ver}  •  {size}  •  설치 날짜 {date}",
         "net.title": "네트워크 및 공유 센터",
+        "net.page_heading": "기본 네트워크 정보 보기 및 연결 설정",
         "net.subtitle": "기본 네트워크 정보를 확인하고 실시간 네트워크 어댑터 상태를 조회합니다.",
         "net.sec_map": "기본 네트워크 정보 보기",
+        "net.full_map": "전체 맵 보기",
+        "net.sec_active_win7": "활성 네트워크 보기",
+        "net.connect_disconnect": "연결 또는 연결 끊기",
+        "net.access_type": "액세스 형식:",
+        "net.access_internet": "인터넷",
+        "net.access_local": "인터넷 액세스 없음",
+        "net.connections": "연결:",
+        "net.work_network": "회사 네트워크",
+        "net.sec_change": "네트워크 설정 변경",
+        "net.task_setup": "새 연결 또는 네트워크 설정",
+        "net.task_setup_desc": "무선, 광대역, 전화 접속, 임시 또는 VPN 연결을 설정하거나 라우터를 구성합니다.",
+        "net.task_connect": "네트워크에 연결",
+        "net.task_connect_desc": "무선, 유선, 전화 접속 또는 VPN 네트워크에 연결하거나 다시 연결합니다.",
+        "net.task_sharing": "공유 및 개인 정보 옵션 선택",
+        "net.task_sharing_desc": "네트워크 공유, 방화벽 및 개인 정보 설정을 관리하거나 어댑터 상태를 새로 고칩니다.",
+        "net.change_adapter": "어댑터 설정 변경",
         "net.this_pc": "이 컴퓨터",
         "net.network": "네트워크",
         "net.internet": "인터넷",
@@ -1140,8 +1513,17 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "net.none": "없음",
         "net.btn_settings": "GNOME 네트워크 설정 열기...",
         "pwr.title": "전원 옵션",
+        "pwr.page_heading": "전원 관리 옵션 선택",
         "pwr.subtitle": "전원 관리 옵션을 선택하고 디스플레이 자동 끄기 시간을 설정합니다.",
+        "pwr.intro": "전원 관리 옵션을 사용하면 컴퓨터 성능을 최대화하거나 에너지를 절약할 수 있습니다. 옵션을 선택하여 활성화하거나 전원 설정을 변경하여 사용자 지정하십시오.",
         "pwr.sec_plans": "기본 전원 관리 옵션",
+        "pwr.change_plan": "설정 변경",
+        "pwr.show_additional": "추가 전원 관리 옵션 표시",
+        "pwr.hide_additional": "추가 전원 관리 옵션 숨기기",
+        "pwr.sidebar_display": "디스플레이를 끄는 시간 설정",
+        "pwr.sidebar_sleep": "컴퓨터가 절전 모드로 전환되는 시간 변경",
+        "pwr.brightness_label": "화면 밝기:",
+        "pwr.brightness_na": "이 디스플레이에서는 밝기 조절이 지원되지 않습니다",
         "pwr.balanced": "균형 조정(권장)",
         "pwr.balanced_desc": "지원되는 하드웨어에서 성능과 에너지 소비의 균형을 자동으로 조정합니다.",
         "pwr.saver": "절전",
@@ -1161,6 +1543,34 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "idle.never": "안 함",
         "reg.title": "시계, 언어 및 국가별 옵션",
         "reg.subtitle": "현재 날짜와 표준 시간대를 확인하고 Aero7 테마 및 플러그인 언어를 즉시 전환합니다.",
+        "reg.tab_formats": "형식",
+        "reg.tab_location": "위치",
+        "reg.tab_keyboards": "키보드 및 언어",
+        "reg.tab_admin": "관리자 옵션",
+        "reg.format_label": "형식(F):",
+        "reg.sec_dt_formats": "날짜 및 시간 형식",
+        "reg.short_date": "간단한 날짜(S):",
+        "reg.long_date": "자세한 날짜(L):",
+        "reg.short_time": "간단한 시간(H):",
+        "reg.long_time": "자세한 시간(O):",
+        "reg.first_day": "한 주의 시작 요일(W):",
+        "reg.first_day_sun": "일요일",
+        "reg.first_day_mon": "월요일",
+        "reg.sec_examples": "예제",
+        "reg.btn_additional": "추가 설정(D)...",
+        "reg.location_hint": "일부 소프트웨어 및 서비스가 현지 정보(뉴스, 날씨 등)를 제공할 수 있도록 현재 위치와 표준 시간대를 확인합니다.",
+        "reg.sec_location": "현재 위치 및 표준 시간대",
+        "reg.sys_locale": "시스템 로캘:",
+        "reg.sec_keyboards": "키보드 및 기타 입력 언어",
+        "reg.keyboards_hint": "시스템 설정에서 입력기, 키보드 레이아웃 및 단축키를 구성합니다.",
+        "reg.btn_keyboards": "키보드 변경(C)...",
+        "reg.sec_display_lang": "표시 언어",
+        "reg.sec_welcome": "시작 화면 및 새 사용자 계정",
+        "reg.welcome_hint": "현재 사용자 세션 및 데스크톱 환경에 적용된 표시 언어와 국가별 형식입니다.",
+        "reg.sec_non_unicode": "유니코드를 지원하지 않는 프로그램용 언어",
+        "reg.encoding_label": "시스템 텍스트 인코딩:",
+        "reg.sidebar_formats": "날짜, 시간 또는 숫자 형식 변경",
+        "reg.sidebar_lang": "표시 언어 변경",
         "reg.sec_clock": "날짜 및 시간",
         "reg.timezone": "표준 시간대:",
         "reg.ntp": "네트워크 시간 동기화(NTP):",
@@ -1414,7 +1824,7 @@ def collect_packages_raw() -> list[dict[str, Any]]:
                     "rpm",
                     "-qa",
                     "--qf",
-                    "%{NAME}\t%{VERSION}-%{RELEASE}\t%{SIZE}\t%{INSTALLTIME}\t%{SUMMARY}\n",
+                    "%{NAME}\t%{VERSION}-%{RELEASE}\t%{SIZE}\t%{INSTALLTIME}\t%{VENDOR}\t%{SUMMARY}\n",
                 ],
                 capture_output=True,
                 text=True,
@@ -1423,9 +1833,11 @@ def collect_packages_raw() -> list[dict[str, Any]]:
             )
             for line in res.stdout.splitlines():
                 parts = line.split("\t")
-                if len(parts) < 5:
+                if len(parts) < 6:
                     continue
-                name, ver, sz_s, ts_s, summary = (p.strip() for p in parts[:5])
+                name, ver, sz_s, ts_s, vendor, summary = (p.strip() for p in parts[:6])
+                if not vendor or vendor == "(none)":
+                    vendor = "AlmaLinux"
                 try:
                     sz = int(sz_s)
                 except ValueError:
@@ -1444,6 +1856,7 @@ def collect_packages_raw() -> list[dict[str, Any]]:
                         "size_str": format_bytes(sz),
                         "install_ts": ts,
                         "install_date": date_str,
+                        "publisher": vendor,
                         "summary": summary,
                         "source": "RPM",
                     }
@@ -1475,6 +1888,8 @@ def collect_packages_raw() -> list[dict[str, Any]]:
                 fp_sz_raw = parts[3].strip() if len(parts) > 3 else ""
                 fp_desc = (parts[4].strip() if len(parts) > 4 else "") or fp_id
                 sz_bytes = parse_human_size(fp_sz_raw)
+                id_parts = [p for p in fp_id.split(".") if p]
+                fp_pub = id_parts[1].capitalize() if len(id_parts) >= 2 else "Flatpak"
                 rows.append(
                     {
                         "name": fp_name,
@@ -1483,6 +1898,7 @@ def collect_packages_raw() -> list[dict[str, Any]]:
                         "size_str": fp_sz_raw or format_bytes(sz_bytes),
                         "install_ts": 0,
                         "install_date": "—",
+                        "publisher": f"{fp_pub} (Flatpak)",
                         "summary": fp_desc,
                         "source": "Flatpak",
                     }
@@ -1498,10 +1914,15 @@ def collect_network_info() -> dict[str, Any]:
     adapters: list[dict[str, Any]] = []
     has_default_route = False
 
-    if shutil.which("ip"):
+    ip_bin = (
+        shutil.which("ip")
+        or ("/usr/sbin/ip" if Path("/usr/sbin/ip").is_file() else None)
+        or ("/sbin/ip" if Path("/sbin/ip").is_file() else None)
+    )
+    if ip_bin:
         try:
             rt = subprocess.run(
-                ["ip", "-j", "route", "show", "default"],
+                [ip_bin, "-j", "route", "show", "default"],
                 capture_output=True,
                 text=True,
                 timeout=3,
@@ -1514,7 +1935,7 @@ def collect_network_info() -> dict[str, Any]:
 
         try:
             res = subprocess.run(
-                ["ip", "-j", "addr"],
+                [ip_bin, "-j", "addr"],
                 capture_output=True,
                 text=True,
                 timeout=4,
@@ -1759,6 +2180,219 @@ def load_gnome_session_gsettings() -> Gio.Settings | None:
     return None
 
 
+def collect_backlight_info() -> dict[str, Any]:
+    """Inspect /sys/class/backlight for hardware display brightness support."""
+    root = Path("/sys/class/backlight")
+    if root.is_dir():
+        try:
+            for dev in sorted(root.iterdir()):
+                cur_p = dev / "brightness"
+                max_p = dev / "max_brightness"
+                if cur_p.is_file() and max_p.is_file():
+                    cur = int(cur_p.read_text(encoding="utf-8").strip())
+                    mx = max(1, int(max_p.read_text(encoding="utf-8").strip()))
+                    pct = max(5, min(100, int(round(cur * 100.0 / mx))))
+                    writable = os.access(cur_p, os.W_OK) or bool(shutil.which("brightnessctl"))
+                    return {
+                        "available": True,
+                        "writable": writable,
+                        "pct": pct,
+                        "max_val": mx,
+                        "device_path": dev,
+                    }
+        except Exception:
+            pass
+    return {"available": False, "writable": False, "pct": 80, "max_val": 100, "device_path": None}
+
+
+def set_backlight_percent_async(info: dict[str, Any], pct: int) -> None:
+    """Apply display brightness via brightnessctl or sysfs without blocking UI."""
+    clamped = max(5, min(100, int(pct)))
+    bctl = shutil.which("brightnessctl")
+    dev_path: Path | None = info.get("device_path")
+    max_val = max(1, int(info.get("max_val") or 100))
+
+    def _run() -> None:
+        if bctl:
+            try:
+                subprocess.run([bctl, "set", f"{clamped}%"], timeout=3, check=False)
+                return
+            except Exception:
+                pass
+        if dev_path is not None:
+            try:
+                target = max(1, int(round(max_val * clamped / 100.0)))
+                (dev_path / "brightness").write_text(str(target), encoding="utf-8")
+            except Exception:
+                pass
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+_WIN7_FALLBACK_CSS_LOADED = False
+
+_WIN7_FALLBACK_CSS = """
+/* Priority-813 fallback rules for Track B-1 frozen classes (overridden by controlpanel.css @ 815) */
+button.cp-win7-cat-title > label {
+  color: #006e12;
+  font-size: 11.4pt;
+  font-weight: 500;
+}
+button.cp-win7-cat-title:hover > label {
+  color: #008818;
+  text-decoration-line: underline;
+}
+button.cp-win7-link {
+  padding: 1px 2px;
+  margin: 0;
+  border: none;
+  border-radius: 2px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #0066cc;
+  font-size: 9pt;
+  font-weight: 400;
+}
+button.cp-win7-link:hover {
+  color: #1680eb;
+  text-decoration-line: underline;
+}
+.cp-win7-section {
+  margin-top: 10px;
+  margin-bottom: 5px;
+}
+.cp-win7-sys-sidebar {
+  min-width: 204px;
+  background-color: transparent;
+  background-image: none;
+  border-right: 1px solid #c5d7ea;
+}
+.cp-win7-net-topology {
+  padding: 10px 8px 14px 8px;
+  background-color: #ffffff;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}
+.cp-win7-cmdbar {
+  min-height: 30px;
+  padding: 2px 10px;
+  background-color: #eef4fb;
+  background-image: linear-gradient(
+    to bottom,
+    #f9fcff 0%,
+    #eef5fd 48%,
+    #e2eefb 50%,
+    #eff6fe 100%
+  );
+  border-top: 1px solid #d5e2f0;
+  border-bottom: 1px solid #b8cae0;
+}
+button.cp-win7-cmd-btn {
+  min-height: 24px;
+  padding: 2px 10px;
+  margin: 1px 1px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #1c324a;
+  font-size: 9pt;
+  font-weight: 400;
+}
+button.cp-win7-cmd-btn:hover {
+  border-color: #8abce6;
+  background-image: linear-gradient(to bottom, #f6fbff 0%, #ddf0fe 50%, #cde7fd 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color: #0c2642;
+}
+button.cp-win7-cmd-btn:disabled {
+  color: #8896a4;
+}
+.cp-win7-cmd-sep {
+  min-width: 1px;
+  min-height: 16px;
+  margin: 4px 4px;
+  background-color: #c2d2e4;
+}
+.cp-win7-sunken-list {
+  border: 1px solid #b5c4d4;
+  border-top-color: #96a8bc;
+  border-radius: 0;
+  background-color: #ffffff;
+}
+.cp-win7-groupbox {
+  padding: 8px 12px 10px 12px;
+  border-radius: 2px;
+  border: 1px solid #d5dfe5;
+  background-color: #ffffff;
+}
+.cp-win7-tab-sheet {
+  padding: 14px 16px 14px 16px;
+  background-color: #ffffff;
+}
+.cp-win7-divider {
+  min-height: 1px;
+  margin: 8px 0;
+  background-color: #e2ebf4;
+}
+button.cp-win7-expand-btn {
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1px solid #9cb4cc;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #e4eef9 100%);
+  color: #204a78;
+  font-size: 9pt;
+}
+button.cp-win7-expand-btn:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #f0f9ff 0%, #cde9fc 100%);
+}
+scale.aero7-win7-scale trough {
+  min-height: 4px;
+  border-radius: 1px;
+  border: 1px solid #b0b8c0;
+  background-color: #e6eaee;
+}
+scale.aero7-win7-scale highlight {
+  background-color: #3399ff;
+}
+scale.aero7-win7-scale slider {
+  min-width: 11px;
+  min-height: 18px;
+  margin: -7px 0;
+  border-radius: 2px;
+  border: 1px solid #6e7b88;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #e6edf5 50%, #cfdbe8 100%);
+}
+"""
+
+
+def _ensure_win7_fallback_css() -> None:
+    """Install low-priority (813) fallback styles for frozen Track B-1 CSS classes."""
+    global _WIN7_FALLBACK_CSS_LOADED
+    if _WIN7_FALLBACK_CSS_LOADED:
+        return
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    try:
+        provider = Gtk.CssProvider()
+        provider.load_from_data(_WIN7_FALLBACK_CSS.encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_display(
+            display,
+            provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_USER + 13,
+        )
+        _WIN7_FALLBACK_CSS_LOADED = True
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Cairo Authentic Windows 7 Artwork Primitives
 # ---------------------------------------------------------------------------
@@ -1880,63 +2514,283 @@ def make_glass_swatch_tile(hex_color: str) -> Gtk.DrawingArea:
     return da
 
 
-def make_net_connector(connected: bool) -> Gtk.DrawingArea:
-    """Horizontal glowing network link line between Win7 Network Map nodes."""
+def make_sys_sidebar_aurora() -> Gtk.DrawingArea:
+    """Authentic Win7 System Properties vertical ice-blue & turquoise aurora left pane."""
+    area = Gtk.DrawingArea()
+    area.set_hexpand(True)
+    area.set_vexpand(True)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if w <= 0 or h <= 0:
+            return
+        # Vertical ice-blue Win7 system pane gradient
+        bg = cairo.LinearGradient(0, 0, w, h)
+        bg.add_color_stop_rgb(0.0, 0.945, 0.968, 0.996)
+        bg.add_color_stop_rgb(0.45, 0.910, 0.949, 0.990)
+        bg.add_color_stop_rgb(0.82, 0.855, 0.922, 0.980)
+        bg.add_color_stop_rgb(1.0, 0.804, 0.898, 0.968)
+        cr.rectangle(0, 0, w, h)
+        cr.set_source(bg)
+        cr.fill()
+
+        # Subtle signature bottom-left Win7 aqua aurora glow
+        glow = cairo.RadialGradient(w * 0.12, h * 0.92, 6.0, w * 0.25, h * 0.86, max(w, h) * 0.65)
+        glow.add_color_stop_rgba(0.0, 0.24, 0.72, 0.88, 0.24)
+        glow.add_color_stop_rgba(0.45, 0.36, 0.76, 0.94, 0.12)
+        glow.add_color_stop_rgba(1.0, 0.50, 0.82, 0.98, 0.0)
+        cr.rectangle(0, 0, w, h)
+        cr.set_source(glow)
+        cr.fill()
+
+        # Flowing translucent silk light wave rising along sidebar
+        cr.save()
+        cr.move_to(0, h * 0.56)
+        cr.curve_to(w * 0.42, h * 0.40, w * 0.68, h * 0.78, w, h * 0.62)
+        cr.line_to(w, h)
+        cr.line_to(0, h)
+        cr.close_path()
+        ribbon = cairo.LinearGradient(0, h * 0.45, w, h)
+        ribbon.add_color_stop_rgba(0.0, 0.48, 0.84, 0.96, 0.16)
+        ribbon.add_color_stop_rgba(0.55, 0.28, 0.66, 0.90, 0.14)
+        ribbon.add_color_stop_rgba(1.0, 0.92, 0.97, 1.0, 0.08)
+        cr.set_source(ribbon)
+        cr.fill()
+        cr.restore()
+
+        # Delicate luminous top-right specular sweep
+        cr.save()
+        cr.move_to(w * 0.15, h * 0.98)
+        cr.curve_to(w * 0.36, h * 0.66, w * 0.72, h * 0.52, w, h * 0.28)
+        cr.set_line_width(1.6)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.52)
+        cr.stroke()
+        cr.restore()
+
+        # Crisp inner right highlight beside the separator border
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.75)
+        cr.set_line_width(1.0)
+        cr.move_to(w - 0.5, 0)
+        cr.line_to(w - 0.5, h)
+        cr.stroke()
+
+    area.set_draw_func(_draw)
+    return area
+
+
+def make_sys_edition_orb() -> Gtk.DrawingArea:
+    """100% original clean-room glossy Aero7 edition glass orb for System Properties."""
     da = Gtk.DrawingArea()
-    da.set_content_width(72)
-    da.set_content_height(36)
-    da.set_hexpand(True)
+    da.set_content_width(84)
+    da.set_content_height(84)
+    da.set_halign(Gtk.Align.END)
+    da.set_valign(Gtk.Align.START)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        cx, cy = w / 2.0, h / 2.0
+        r = min(w, h) / 2.0 - 4.0
+
+        # Soft ambient drop shadow
+        sh = cairo.RadialGradient(cx, cy + 3.0, r * 0.55, cx, cy + 3.0, r + 4.0)
+        sh.add_color_stop_rgba(0.0, 0.04, 0.14, 0.30, 0.32)
+        sh.add_color_stop_rgba(1.0, 0.04, 0.14, 0.30, 0.0)
+        cr.arc(cx, cy + 3.0, r + 4.0, 0, 2 * math.pi)
+        cr.set_source(sh)
+        cr.fill()
+
+        # Deep sapphire-to-cyan glossy glass sphere base
+        sph = cairo.RadialGradient(cx - r * 0.22, cy - r * 0.28, r * 0.1, cx, cy, r)
+        sph.add_color_stop_rgb(0.0, 0.32, 0.68, 0.96)
+        sph.add_color_stop_rgb(0.55, 0.09, 0.32, 0.66)
+        sph.add_color_stop_rgb(0.88, 0.04, 0.16, 0.38)
+        sph.add_color_stop_rgb(1.0, 0.14, 0.42, 0.72)
+        cr.arc(cx, cy, r, 0, 2 * math.pi)
+        cr.set_source(sph)
+        cr.fill()
+
+        # Bottom cyan inner refraction glow
+        glow = cairo.RadialGradient(cx, cy + r * 0.62, 2.0, cx, cy + r * 0.55, r * 0.65)
+        glow.add_color_stop_rgba(0.0, 0.46, 0.92, 1.0, 0.72)
+        glow.add_color_stop_rgba(1.0, 0.20, 0.72, 0.98, 0.0)
+        cr.save()
+        cr.arc(cx, cy, r - 1.5, 0, 2 * math.pi)
+        cr.clip()
+        cr.rectangle(0, 0, w, h)
+        cr.set_source(glow)
+        cr.fill()
+
+        # 4-pane luminous clean-room Aero7 diamond-wave crystal jewel
+        panes = [
+            (-1, -1, (0.95, 0.36, 0.20), (1.00, 0.62, 0.42)),  # Coral
+            (1, -1, (0.48, 0.80, 0.22), (0.72, 0.94, 0.44)),   # Meadow
+            (-1, 1, (0.16, 0.66, 0.98), (0.48, 0.86, 1.00)),   # Sky
+            (1, 1, (0.98, 0.76, 0.14), (1.00, 0.90, 0.48)),    # Sun
+        ]
+        gap = 2.6
+        pw = r * 0.44
+        ph = r * 0.40
+        for sx, sy, c_dark, c_light in panes:
+            x0 = cx + (gap if sx > 0 else -gap - pw)
+            y0 = cy + (gap if sy > 0 else -gap - ph) - 1.0
+            wave = -2.2 if sx < 0 else 2.2
+            cr.move_to(x0, y0 + wave)
+            cr.curve_to(x0 + pw * 0.4, y0 - wave, x0 + pw * 0.6, y0 + wave, x0 + pw, y0 - wave * 0.4)
+            cr.line_to(x0 + pw - 1.5, y0 + ph - wave * 0.4)
+            cr.curve_to(x0 + pw * 0.6, y0 + ph + wave, x0 + pw * 0.4, y0 + ph - wave, x0 - 1.5, y0 + ph + wave)
+            cr.close_path()
+            pg = cairo.LinearGradient(x0, y0, x0 + pw, y0 + ph)
+            pg.add_color_stop_rgba(0.0, *c_light, 0.96)
+            pg.add_color_stop_rgba(1.0, *c_dark, 0.96)
+            cr.set_source(pg)
+            cr.fill()
+
+        # Curved upper glass dome highlight
+        cr.arc(cx, cy - r * 0.56, r * 0.92, 0.15 * math.pi, 0.85 * math.pi)
+        gloss = cairo.LinearGradient(0, cy - r, 0, cy + 2.0)
+        gloss.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.68)
+        gloss.add_color_stop_rgba(0.65, 1.0, 1.0, 1.0, 0.18)
+        gloss.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+        cr.set_source(gloss)
+        cr.fill()
+        cr.restore()
+
+        # Outer silver-blue glass rim
+        cr.arc(cx, cy, r, 0, 2 * math.pi)
+        cr.set_source_rgba(0.56, 0.78, 0.96, 0.86)
+        cr.set_line_width(1.5)
+        cr.stroke()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def make_sys_genuine_badge() -> Gtk.DrawingArea:
+    """100% original clean-room metallic Aero7 Glass genuine seal plaque."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(114)
+    da.set_content_height(44)
+    da.set_halign(Gtk.Align.END)
     da.set_valign(Gtk.Align.CENTER)
 
     def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
-        cy = h / 2.0
-        if connected:
-            cr.set_source_rgba(0.18, 0.64, 0.34, 0.26)
-            cr.set_line_width(6.0)
-            cr.move_to(4, cy)
-            cr.line_to(w - 4, cy)
-            cr.stroke()
+        rad = 4.0
+        # Rounded rectangle path
+        cr.new_sub_path()
+        cr.arc(w - rad - 1, rad + 1, rad, -math.pi / 2, 0)
+        cr.arc(w - rad - 1, h - rad - 1, rad, 0, math.pi / 2)
+        cr.arc(rad + 1, h - rad - 1, rad, math.pi / 2, math.pi)
+        cr.arc(rad + 1, rad + 1, rad, math.pi, 3 * math.pi / 2)
+        cr.close_path()
 
-            grad = cairo.LinearGradient(4, 0, w - 4, 0)
-            grad.add_color_stop_rgb(0.0, 0.16, 0.58, 0.88)
-            grad.add_color_stop_rgb(0.5, 0.16, 0.68, 0.36)
-            grad.add_color_stop_rgb(1.0, 0.16, 0.58, 0.88)
-            cr.set_source(grad)
-            cr.set_line_width(2.4)
-            cr.move_to(4, cy)
-            cr.line_to(w - 4, cy)
+        bg = cairo.LinearGradient(0, 0, w, h)
+        bg.add_color_stop_rgb(0.0, 0.12, 0.42, 0.78)
+        bg.add_color_stop_rgb(0.45, 0.08, 0.28, 0.58)
+        bg.add_color_stop_rgb(1.0, 0.05, 0.18, 0.42)
+        cr.set_source(bg)
+        cr.fill_preserve()
+
+        # Subtle metallic border
+        cr.set_source_rgba(0.62, 0.82, 0.98, 0.88)
+        cr.set_line_width(1.1)
+        cr.stroke()
+
+        # Upper glass reflection strip
+        gloss = cairo.LinearGradient(0, 1, 0, h * 0.52)
+        gloss.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.36)
+        gloss.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.03)
+        cr.rectangle(2, 2, w - 4, h * 0.48)
+        cr.set_source(gloss)
+        cr.fill()
+
+        # Luminous cyan star seal on top-right
+        sx, sy = w - 16.0, 13.0
+        cr.save()
+        cr.set_source_rgba(0.86, 0.97, 1.0, 0.95)
+        for i in range(5):
+            ang = i * (2 * math.pi / 5.0) - math.pi / 2.0
+            ang2 = ang + math.pi / 5.0
+            ox, oy = sx + math.cos(ang) * 6.0, sy + math.sin(ang) * 6.0
+            ix, iy = sx + math.cos(ang2) * 2.5, sy + math.sin(ang2) * 2.5
+            if i == 0:
+                cr.move_to(ox, oy)
+            else:
+                cr.line_to(ox, oy)
+            cr.line_to(ix, iy)
+        cr.close_path()
+        cr.fill()
+        cr.restore()
+
+        # Clean-room seal caption
+        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(10.5)
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.move_to(9, 20)
+        cr.show_text("Aero7 Glass")
+        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(7.6)
+        cr.set_source_rgba(0.82, 0.93, 1.0, 0.92)
+        cr.move_to(9, 34)
+        cr.show_text("VERIFIED · OPEN SOURCE")
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def make_net_connector(connected: bool) -> Gtk.DrawingArea:
+    """Authentic Win7 thin horizontal steel-blue connector line between Network Map nodes."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(92)
+    da.set_content_height(48)
+    da.set_hexpand(True)
+    da.set_valign(Gtk.Align.START)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        # Align cleanly with the vertical midpoint of the 44px node icon
+        cy = 22.0
+        if connected:
+            cr.set_source_rgba(0.55, 0.67, 0.78, 0.95)
+            cr.set_line_width(1.6)
+            cr.move_to(6, cy)
+            cr.line_to(w - 6, cy)
+            cr.stroke()
+            # Delicate 1px ice highlight underneath for crisp Win7 render
+            cr.set_source_rgba(0.84, 0.91, 0.97, 0.75)
+            cr.set_line_width(1.0)
+            cr.move_to(6, cy + 1.2)
+            cr.line_to(w - 6, cy + 1.2)
             cr.stroke()
         else:
-            cr.set_dash([5.0, 4.0])
-            cr.set_source_rgba(0.56, 0.62, 0.70, 0.85)
-            cr.set_line_width(2.0)
-            cr.move_to(4, cy)
-            cr.line_to(w - 4, cy)
+            cr.set_source_rgba(0.68, 0.73, 0.78, 0.90)
+            cr.set_line_width(1.5)
+            cr.move_to(6, cy)
+            cr.line_to(w - 6, cy)
             cr.stroke()
-            cr.set_dash([])
 
-            # Small red X badge in the middle
+            # Classic Win7 crisp red circular X badge at midpoint
             cx = w / 2.0
-            cr.arc(cx, cy, 8.5, 0, 2 * math.pi)
-            cr.set_source_rgb(0.84, 0.22, 0.18)
+            cr.arc(cx, cy, 8.0, 0, 2 * math.pi)
+            cr.set_source_rgb(0.84, 0.18, 0.16)
             cr.fill()
+            cr.arc(cx, cy, 8.0, 0, 2 * math.pi)
+            cr.set_source_rgb(0.62, 0.10, 0.08)
+            cr.set_line_width(1.0)
+            cr.stroke()
             cr.set_source_rgb(1.0, 1.0, 1.0)
-            cr.set_line_width(2.0)
-            cr.move_to(cx - 3.5, cy - 3.5)
-            cr.line_to(cx + 3.5, cy + 3.5)
-            cr.move_to(cx + 3.5, cy - 3.5)
-            cr.line_to(cx - 3.5, cy + 3.5)
+            cr.set_line_width(1.8)
+            cr.move_to(cx - 3.2, cy - 3.2)
+            cr.line_to(cx + 3.2, cy + 3.2)
+            cr.move_to(cx + 3.2, cy - 3.2)
+            cr.line_to(cx - 3.2, cy + 3.2)
             cr.stroke()
 
     da.set_draw_func(_draw)
     return da
 
 
-def make_analog_clock_widget() -> Gtk.DrawingArea:
+def make_analog_clock_widget(size: int = 88) -> Gtk.DrawingArea:
     """Authentic Windows 7 Control Panel porcelain-and-aqua analog clock face."""
     da = Gtk.DrawingArea()
-    da.set_content_width(88)
-    da.set_content_height(88)
+    da.set_content_width(size)
+    da.set_content_height(size)
     da.set_valign(Gtk.Align.CENTER)
     da.set_halign(Gtk.Align.CENTER)
 
@@ -2031,6 +2885,7 @@ class PackageItem(GObject.Object):
         install_date: str,
         summary: str,
         source: str,
+        publisher: str = "",
     ) -> None:
         super().__init__()
         self.name = name
@@ -2041,6 +2896,7 @@ class PackageItem(GObject.Object):
         self.install_date = install_date
         self.summary = summary
         self.source = source
+        self.publisher = publisher or source
 
 
 # ---------------------------------------------------------------------------
@@ -2055,9 +2911,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         initial_view: str = "category",
     ) -> None:
         ensure_aero7_css(Path(__file__).resolve().parent / "controlpanel.css")
+        _ensure_win7_fallback_css()
         super().__init__(application=app)
-        self.set_default_size(940, 640)
-        self.set_size_request(720, 480)
+        self.set_default_size(1180, 740)
+        self.set_size_request(760, 500)
         self.add_css_class("aero7-cp-window")
 
         self.gsettings = load_aero7_gsettings()
@@ -2094,6 +2951,9 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         self._clock_da: Gtk.DrawingArea | None = None
         self._clock_time_lbl: Gtk.Label | None = None
         self._clock_date_lbl: Gtk.Label | None = None
+        self._clock_preview_labels: dict[str, Gtk.Label] = {}
+        self._power_show_additional: bool = False
+        self._region_active_tab: int = 0
         self._pers_widgets: dict[str, Any] = {}
         self._reg_widgets: dict[str, Any] = {}
         self._prog_widgets: dict[str, Any] = {}
@@ -2163,7 +3023,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 ),
                 "tasks": [
                     (t("cat.hardware.printers"), ("gcc", "printers")),
-                    (t("cat.hardware.sound"), ("page", "sound")),
+                    (t("cat.hardware.sound"), ("sound_dialog", "sounds")),
                     (t("cat.hardware.display"), ("page", "display")),
                     (t("cat.hardware.mouse"), ("page", "mouse")),
                 ],
@@ -2224,10 +3084,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                     "外觀 佈景主題 投影片 字型 フォント スライドショー 글꼴 슬라이드"
                 ),
                 "tasks": [
-                    (t("cat.appearance.glass"), ("page", "personalization")),
+                    (t("cat.appearance.theme"), ("page", "personalization")),
+                    (t("cat.appearance.bg"), ("page", "desktop_background")),
                     (t("cat.appearance.fonts"), ("page", "fonts")),
                     (t("cat.appearance.prefs"), ("app", "aero7-prefs")),
-                    (t("cat.appearance.gadgets"), ("app", "gadgets")),
                 ],
             },
             {
@@ -2273,7 +3133,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             {"id": "gadgets", "title": t("app.gadgets"), "icon": "aero7-gadgets", "fallback": "preferences-desktop-wallpaper", "action": ("app", "gadgets"), "kw": "gadgets widgets desktop 桌面小工具"},
             {"id": "taskmgr", "title": t("app.taskmgr"), "icon": "utilities-system-monitor", "fallback": "preferences-system", "action": ("app", "taskmgr"), "kw": "task manager monitor processes cpu 任务管理器"},
             {"id": "explorer", "title": t("app.explorer"), "icon": "system-file-manager", "fallback": "folder", "action": ("app", "explorer"), "kw": "explorer files folder 文件资源管理器"},
-            {"id": "sound", "title": t("app.sound"), "icon": "aero7-cp-sound", "fallback": "audio-x-generic", "action": ("page", "sound"), "kw": "sound audio volume mute speaker mic pipewire wpctl pactl event scheme aero7-sounds 声音 音量 静音 音效 扬声器 麦克风 音效 サウンド 音量 소리 볼륨"},
+            {"id": "sound", "title": t("app.sound"), "icon": "aero7-cp-sound", "fallback": "audio-x-generic", "action": ("sound_dialog", "playback"), "kw": "sound audio volume mute speaker mic pipewire wpctl pactl event scheme aero7-sounds 声音 音量 静音 音效 扬声器 麦克风 音效 サウンド 音量 소리 볼륨"},
             {"id": "display", "title": t("app.display"), "icon": "aero7-cp-display", "fallback": "preferences-desktop-wallpaper", "action": ("page", "display"), "kw": "display monitor screen resolution scale dpi text scaling night light 显示 分辨率 缩放 夜间模式 顯示 解析度 夜燈 ディスプレイ 解像度 夜間モード 디스플레이 해상도 야간 모드"},
             {"id": "mouse", "title": t("app.mouse"), "icon": "aero7-cp-mouse", "fallback": "preferences-system", "action": ("page", "mouse"), "kw": "mouse pointer cursor theme size speed natural scroll left handed keyboard aero7-cursors adwaita 鼠标 指针 光标 速度 自然滚动 左手 键盘 滑鼠 指標 マウス ポインター カーソル 마우스 포인터 커서"},
             {"id": "default_programs", "title": t("app.default_programs"), "icon": "aero7-cp-defaults", "fallback": "system-software-install", "action": ("page", "default_programs"), "kw": "default programs mime file association browser file manager editor photo video audio potplayer explorer notepad 默认程序 文件关联 浏览器 编辑器 图片 视频 音频 預設程式 既定のプログラム 기본 프로그램"},
@@ -2443,8 +3303,36 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         self.notice_bar.set_visible(False)
         return False
 
+    def _open_sound_dialog_or_page(
+        self,
+        initial_tab: str = "playback",
+        fallback_page: str = "sound",
+    ) -> None:
+        """Open Track B-3's 4-tab Win32 Sound Properties dialog when available, else navigate."""
+        fn = getattr(pages_hardware, "open_sound_properties_dialog", None)
+        if callable(fn):
+            try:
+                fn(self, initial_tab=initial_tab)
+                return
+            except TypeError:
+                try:
+                    fn(self, initial_tab)
+                    return
+                except TypeError:
+                    try:
+                        fn(self)
+                        return
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        self.navigate(fallback_page, record_history=True)
+
     def _dispatch_action(self, action: tuple[str, str]) -> None:
         kind, target = action
+        if kind == "sound_dialog":
+            self._open_sound_dialog_or_page(initial_tab=target or "playback", fallback_page="sound")
+            return
         if kind == "page":
             self.navigate(target, record_history=True)
             return
@@ -2739,8 +3627,6 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 active=is_cur,
             )
         pop.set_child(box)
-        self.nav_bar.set_history_open(True)
-        pop.connect("closed", lambda _p: self.nav_bar.set_history_open(False))
         pop.popup()
 
     def _rebuild_breadcrumbs(self) -> None:
@@ -2771,6 +3657,20 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             current=is_root_cat,
         )
         _add_chev()
+
+        cat_parent_map = {
+            "system": "cat.system",
+            "network": "cat.network",
+            "power": "cat.hardware",
+            "sound": "cat.hardware",
+            "display": "cat.hardware",
+            "mouse": "cat.hardware",
+            "programs": "cat.programs",
+            "default_programs": "cat.programs",
+            "region": "cat.clock",
+            "users": "cat.users",
+            "fonts": "cat.appearance",
+        }
 
         if self.current_page == "home" and self.search_query:
             _add_crumb(
@@ -2834,11 +3734,19 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 current=True,
             )
         elif self.current_page != "home":
-            _add_crumb(
-                self.i18n.t("crumb.all_items"),
-                lambda: self._go_home_clear("large"),
-                current=False,
-            )
+            parent_key = cat_parent_map.get(self.current_page)
+            if self.view_mode == "category" and parent_key:
+                _add_crumb(
+                    self.i18n.t(parent_key),
+                    lambda: self._go_home_clear("category"),
+                    current=False,
+                )
+            else:
+                _add_crumb(
+                    self.i18n.t("crumb.all_items"),
+                    lambda: self._go_home_clear("large"),
+                    current=False,
+                )
             _add_chev()
             _add_crumb(
                 self._page_title(self.current_page),
@@ -2907,9 +3815,14 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
     # Reusable Sub-Page Builders (Sidebar + White Content + Blue Rules)
     # ------------------------------------------------------------------
 
-    def _make_section_header(self, title: str) -> Gtk.Box:
+    def _make_section_header(
+        self,
+        title: str,
+        right_widget: Gtk.Widget | None = None,
+    ) -> Gtk.Box:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         row.add_css_class("cp-section-header")
+        row.add_css_class("cp-win7-section")
         row.set_hexpand(True)
         lbl = Gtk.Label(label=title, xalign=0.0)
         lbl.add_css_class("cp-section-title")
@@ -2919,14 +3832,65 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         rule.set_hexpand(True)
         rule.set_valign(Gtk.Align.CENTER)
         row.append(rule)
+        if right_widget is not None:
+            right_widget.set_valign(Gtk.Align.CENTER)
+            row.append(right_widget)
         return row
 
-    def _make_kv_row(self, key_text: str, val_text: str, strong: bool = False) -> Gtk.Box:
+    def _make_win7_link(
+        self,
+        label: str,
+        on_click: Callable[[], Any],
+        icon_name: str | None = None,
+        wrap: bool = True,
+    ) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("cp-task-link")
+        btn.add_css_class("cp-win7-link")
+        btn.set_halign(Gtk.Align.START)
+        btn.set_cursor_from_name("pointer")
+        if icon_name:
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            inner.set_valign(Gtk.Align.CENTER)
+            inner.append(make_color_icon(icon_name, 16, "cp-cat-icon"))
+            lbl = Gtk.Label(label=label, xalign=0.0)
+            lbl.set_wrap(wrap)
+            inner.append(lbl)
+            btn.set_child(inner)
+        else:
+            lbl = Gtk.Label(label=label, xalign=0.0)
+            lbl.set_wrap(wrap)
+            btn.set_child(lbl)
+        btn.connect("clicked", lambda _b: on_click())
+        return btn
+
+    def _make_groupbox(self, title: str) -> tuple[Gtk.Box, Gtk.Box]:
+        """Classic Win32 GroupBox with blue title and subtle 1px #D5DFE5 frame."""
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        outer.set_hexpand(True)
+        lbl = Gtk.Label(label=title, xalign=0.0)
+        lbl.add_css_class("cp-win7-group-title")
+        outer.append(lbl)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        body.add_css_class("cp-win7-groupbox")
+        body.set_hexpand(True)
+        outer.append(body)
+        return outer, body
+
+    def _make_kv_row(
+        self,
+        key_text: str,
+        val_text: str,
+        strong: bool = False,
+        key_width: int = 0,
+    ) -> Gtk.Box:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         row.set_margin_top(2)
         row.set_margin_bottom(2)
         kl = Gtk.Label(label=key_text, xalign=0.0)
         kl.add_css_class("cp-field-key")
+        if key_width > 0:
+            kl.set_size_request(key_width, -1)
         kl.set_valign(Gtk.Align.START)
         row.append(kl)
 
@@ -2943,9 +3907,16 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         active_page: str,
         primary_links: list[tuple[str, Callable[[], Any], bool]],
         see_also_links: list[tuple[str, Callable[[], Any]]],
-    ) -> Gtk.Box:
+        sidebar_style: str = "default",
+    ) -> Gtk.Widget:
         sb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        sb.add_css_class("cp-sidebar")
+        if sidebar_style == "system":
+            sb.set_margin_top(16)
+            sb.set_margin_bottom(16)
+            sb.set_margin_start(14)
+            sb.set_margin_end(12)
+        else:
+            sb.add_css_class("cp-sidebar")
         sb.set_vexpand(True)
 
         home_btn = Gtk.Button()
@@ -2997,6 +3968,15 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 b.connect("clicked", lambda _b, fn=cb: fn())
                 sb.append(b)
 
+        if sidebar_style == "system":
+            overlay = Gtk.Overlay()
+            overlay.add_css_class("cp-win7-sys-sidebar")
+            overlay.set_vexpand(True)
+            overlay.set_size_request(206, -1)
+            overlay.set_child(make_sys_sidebar_aurora())
+            overlay.add_overlay(sb)
+            return overlay
+
         return sb
 
     def _make_subpage_shell(
@@ -3005,12 +3985,18 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         primary_links: list[tuple[str, Callable[[], Any], bool]],
         see_also_links: list[tuple[str, Callable[[], Any]]],
         scrollable: bool = True,
+        sidebar_style: str = "default",
     ) -> tuple[Gtk.Box, Gtk.Box]:
         root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         root.set_hexpand(True)
         root.set_vexpand(True)
 
-        sb = self._make_sidebar(active_page, primary_links, see_also_links)
+        sb = self._make_sidebar(
+            active_page,
+            primary_links,
+            see_also_links,
+            sidebar_style=sidebar_style,
+        )
         root.append(sb)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -3066,15 +4052,17 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         sw.set_vexpand(True)
         container.append(sw)
 
-        canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         canvas.add_css_class("cp-home-canvas")
         canvas.set_hexpand(True)
         canvas.set_vexpand(True)
         sw.set_child(canvas)
 
-        # Header Row: Title + Right-Aligned View-By Dropdown
+        # Header Row: Authentic Win7 Royal-Blue Title + Compact Right-Aligned View-By Control
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         header.set_hexpand(True)
+        header.set_margin_start(28 if self.view_mode == "category" and not self.search_query else 4)
+        header.set_margin_end(28 if self.view_mode == "category" and not self.search_query else 4)
         canvas.append(header)
 
         if self.search_query:
@@ -3086,10 +4074,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             heading.set_hexpand(True)
             header.append(heading)
 
-            clear_btn = Gtk.Button(label=self.i18n.t("search.back_home"))
-            clear_btn.add_css_class("cp-task-link")
-            clear_btn.set_cursor_from_name("pointer")
-            clear_btn.connect("clicked", lambda _b: self._go_home_clear(self.view_mode))
+            clear_btn = self._make_win7_link(
+                self.i18n.t("search.back_home"),
+                lambda: self._go_home_clear(self.view_mode),
+            )
             header.append(clear_btn)
 
             self._populate_search_results(canvas, self.search_query)
@@ -3100,7 +4088,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         heading.set_hexpand(True)
         header.append(heading)
 
-        vb_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        vb_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
         vb_box.set_valign(Gtk.Align.CENTER)
         vb_lbl = Gtk.Label(label=self.i18n.t("home.view_by"))
         vb_lbl.add_css_class("cp-viewby-label")
@@ -3136,37 +4124,40 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 checked=(self.view_mode == mode),
             )
         pop.set_child(box)
-        self.nav_bar.set_history_open(True)
-        pop.connect("closed", lambda _p: self.nav_bar.set_history_open(False))
         pop.popup()
 
     def _populate_category_grid(self, parent: Gtk.Box) -> None:
+        # Pure-white cardless 2x4 Win7 Category Grid with comfortable breathing margins
         grid = Gtk.Grid()
         grid.set_column_homogeneous(True)
-        grid.set_column_spacing(36)
-        grid.set_row_spacing(22)
+        grid.set_column_spacing(48)
+        grid.set_row_spacing(18)
+        grid.set_margin_top(6)
+        grid.set_margin_start(32)
+        grid.set_margin_end(32)
         grid.set_hexpand(True)
         parent.append(grid)
 
         for cat in self._category_specs():
-            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-            card.add_css_class("cp-cat-card")
-            card.set_valign(Gtk.Align.START)
+            cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            cell.set_valign(Gtk.Align.START)
 
             icon_btn = Gtk.Button()
             icon_btn.add_css_class("cp-task-link")
+            icon_btn.add_css_class("cp-win7-link")
             icon_btn.set_valign(Gtk.Align.START)
             icon_btn.set_cursor_from_name("pointer")
             icon_btn.set_child(make_color_icon(cat["icon"], 48, "cp-cat-icon", fallback=cat["fallback"]))
             icon_btn.connect("clicked", lambda _b, a=cat["action"]: self._dispatch_action(a))
-            card.append(icon_btn)
+            cell.append(icon_btn)
 
             text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             text_col.set_hexpand(True)
-            card.append(text_col)
+            cell.append(text_col)
 
             title_btn = Gtk.Button()
             title_btn.add_css_class("cp-cat-title-btn")
+            title_btn.add_css_class("cp-win7-cat-title")
             title_btn.set_halign(Gtk.Align.START)
             title_btn.set_cursor_from_name("pointer")
             tlbl = Gtk.Label(label=cat["title"], xalign=0.0)
@@ -3176,26 +4167,24 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             text_col.append(title_btn)
 
             for task_label, task_action in cat["tasks"]:
-                tbtn = Gtk.Button()
-                tbtn.add_css_class("cp-task-link")
-                tbtn.set_halign(Gtk.Align.START)
-                tbtn.set_cursor_from_name("pointer")
-                lbl = Gtk.Label(label=task_label, xalign=0.0)
-                lbl.set_wrap(True)
-                tbtn.set_child(lbl)
-                tbtn.connect("clicked", lambda _b, a=task_action: self._dispatch_action(a))
+                tbtn = self._make_win7_link(
+                    task_label,
+                    lambda a=task_action: self._dispatch_action(a),
+                )
                 text_col.append(tbtn)
 
-            grid.attach(card, cat["col"], cat["row"], 1, 1)
+            grid.attach(cell, cat["col"], cat["row"], 1, 1)
 
     def _populate_applet_flow(self, parent: Gtk.Box, small: bool = False) -> None:
+        # High-density Win7 Large Icons (4 cols) & Small Icons (5 cols) grid
         flow = Gtk.FlowBox()
         flow.set_selection_mode(Gtk.SelectionMode.NONE)
         flow.set_homogeneous(True)
-        flow.set_column_spacing(12 if small else 16)
-        flow.set_row_spacing(6 if small else 12)
-        flow.set_min_children_per_line(3 if small else 2)
-        flow.set_max_children_per_line(4 if small else 3)
+        flow.set_column_spacing(6 if small else 10)
+        flow.set_row_spacing(2 if small else 5)
+        flow.set_min_children_per_line(4 if small else 3)
+        flow.set_max_children_per_line(5 if small else 4)
+        flow.set_margin_top(4)
         flow.set_hexpand(True)
         parent.append(flow)
 
@@ -3206,7 +4195,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             if small:
                 btn.add_css_class("small-mode")
             btn.set_cursor_from_name("pointer")
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8 if small else 10)
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6 if small else 8)
             row.set_valign(Gtk.Align.CENTER)
             row.append(make_color_icon(ap["icon"], icon_px, "cp-cat-icon", fallback=ap["fallback"]))
             lbl = Gtk.Label(label=ap["title"], xalign=0.0)
@@ -3250,15 +4239,24 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         cnt.add_css_class("cp-page-subtitle")
         parent.append(cnt)
 
-        for cat in cat_matches:
+        # Pure-white cardless Win7 search result groups
+        for idx, cat in enumerate(cat_matches):
+            if idx > 0:
+                div = Gtk.Box()
+                div.add_css_class("cp-win7-divider")
+                parent.append(div)
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            row.add_css_class("cp-search-result-row")
-            row.append(make_color_icon(cat["icon"], 32, "cp-cat-icon", fallback=cat["fallback"]))
+            row.set_margin_top(4)
+            row.set_margin_bottom(4)
+            ic = make_color_icon(cat["icon"], 32, "cp-cat-icon", fallback=cat["fallback"])
+            ic.set_valign(Gtk.Align.START)
+            row.append(ic)
             col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             col.set_hexpand(True)
 
             tb = Gtk.Button()
             tb.add_css_class("cp-cat-title-btn")
+            tb.add_css_class("cp-win7-cat-title")
             tb.set_halign(Gtk.Align.START)
             tb.set_cursor_from_name("pointer")
             tb.set_child(Gtk.Label(label=cat["title"], xalign=0.0))
@@ -3266,12 +4264,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             col.append(tb)
 
             for tlabel, tact in cat["tasks"]:
-                lb = Gtk.Button()
-                lb.add_css_class("cp-task-link")
-                lb.set_halign(Gtk.Align.START)
-                lb.set_cursor_from_name("pointer")
-                lb.set_child(Gtk.Label(label=f"• {tlabel}", xalign=0.0))
-                lb.connect("clicked", lambda _b, a=tact: self._dispatch_action(a))
+                lb = self._make_win7_link(tlabel, lambda a=tact: self._dispatch_action(a))
                 col.append(lb)
 
             row.append(col)
@@ -3281,9 +4274,11 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             flow = Gtk.FlowBox()
             flow.set_selection_mode(Gtk.SelectionMode.NONE)
             flow.set_homogeneous(True)
-            flow.set_column_spacing(14)
-            flow.set_row_spacing(10)
-            flow.set_max_children_per_line(3)
+            flow.set_column_spacing(10)
+            flow.set_row_spacing(6)
+            flow.set_min_children_per_line(3)
+            flow.set_max_children_per_line(4)
+            flow.set_margin_top(8)
             flow.set_hexpand(True)
             parent.append(flow)
 
@@ -3291,7 +4286,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 btn = Gtk.Button()
                 btn.add_css_class("cp-applet-btn")
                 btn.set_cursor_from_name("pointer")
-                r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 r.append(make_color_icon(ap["icon"], 32, "cp-cat-icon", fallback=ap["fallback"]))
                 lbl = Gtk.Label(label=ap["title"], xalign=0.0)
                 lbl.set_ellipsize(Pango.EllipsizeMode.END)
@@ -3301,7 +4296,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 flow.append(btn)
 
     # ------------------------------------------------------------------
-    # Page 1: System (1:1 Windows 7 System Properties)
+    # Page 1: System (1:1 Windows 7 System Properties - Aurora Sidebar + Pure White Sections)
     # ------------------------------------------------------------------
 
     def _rebuild_system_page(self) -> None:
@@ -3322,73 +4317,87 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             see_also_links=[
                 (t("app.region"), lambda: self.navigate("region")),
                 (t("app.users"), lambda: self.navigate("users")),
+                (t("app.display"), lambda: self.navigate("display")),
             ],
+            sidebar_style="system",
         )
+        pane.set_spacing(6)
         container.append(shell)
 
-        # Iconic Windows 7 / AlmaLinux 10 Aurora Edition Banner
-        banner_wrap = Gtk.Overlay()
-        banner_wrap.add_css_class("cp-sys-banner-wrap")
-        banner_wrap.set_hexpand(True)
-        banner_wrap.set_child(make_sys_aurora_background())
+        # Page Heading (Win7 Royal Blue, zero modern banner card)
+        heading = Gtk.Label(label=t("sys.page_heading"), xalign=0.0)
+        heading.add_css_class("cp-page-title")
+        heading.set_margin_bottom(4)
+        pane.append(heading)
 
-        banner_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        banner_row.add_css_class("cp-sys-banner-content")
-        banner_row.set_valign(Gtk.Align.CENTER)
-        banner_row.set_hexpand(True)
+        # Section 1: Windows Edition + Right-Side Glossy Clean-Room Aero7 Orb
+        pane.append(self._make_section_header(t("sys.sec_edition_win7")))
+        ed_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        ed_row.set_margin_start(18)
+        ed_row.set_margin_end(8)
+        ed_row.set_margin_top(2)
+        ed_row.set_margin_bottom(6)
 
-        banner_row.append(make_color_icon("computer", 48, "cp-cat-icon"))
+        ed_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        ed_text.set_hexpand(True)
+        ed_text.set_valign(Gtk.Align.START)
 
-        b_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        b_text.set_hexpand(True)
-        b_text.set_valign(Gtk.Align.CENTER)
-        bt = Gtk.Label(label=t("sys.banner_title"), xalign=0.0)
-        bt.add_css_class("cp-sys-banner-title")
-        b_text.append(bt)
-        bs = Gtk.Label(label=f"{info['os_pretty']}  •  {t('sys.banner_sub')}", xalign=0.0)
-        bs.add_css_class("cp-sys-banner-sub")
-        bs.set_ellipsize(Pango.EllipsizeMode.END)
-        b_text.append(bs)
-        banner_row.append(b_text)
+        ed_title = Gtk.Label(label=t("sys.banner_title"), xalign=0.0)
+        ed_title.add_css_class("cp-field-val-strong")
+        ed_title.set_selectable(True)
+        ed_text.append(ed_title)
 
-        arch_badge = Gtk.Label(label=f"{info['bits']}-bit")
-        arch_badge.add_css_class("cp-sys-arch-badge")
-        arch_badge.set_valign(Gtk.Align.CENTER)
-        banner_row.append(arch_badge)
+        ed_os = Gtk.Label(label=f"{info['os_pretty']}  ({info['desktop']})", xalign=0.0)
+        ed_os.add_css_class("cp-field-val")
+        ed_os.set_wrap(True)
+        ed_os.set_selectable(True)
+        ed_text.append(ed_os)
 
-        banner_wrap.add_overlay(banner_row)
-        pane.append(banner_wrap)
+        ed_kern = Gtk.Label(
+            label=f"Linux {info['kernel']}  ·  {info['session']}  ·  {t('sys.banner_sub')}",
+            xalign=0.0,
+        )
+        ed_kern.add_css_class("cp-field-val")
+        ed_kern.set_wrap(True)
+        ed_kern.set_selectable(True)
+        ed_text.append(ed_kern)
 
-        # Section 1: Edition
-        pane.append(self._make_section_header(t("sys.sec_edition")))
-        pane.append(self._make_kv_row(t("sys.os"), info["os_pretty"], strong=True))
-        pane.append(self._make_kv_row(t("sys.kernel"), f"Linux {info['kernel']}"))
-        pane.append(self._make_kv_row(t("sys.desktop"), info["desktop"]))
-        pane.append(self._make_kv_row(t("sys.session"), info["session"]))
+        ed_row.append(ed_text)
+        ed_row.append(make_sys_edition_orb())
+        pane.append(ed_row)
 
-        # Section 2: System Hardware + Aero7 Experience Index (7.9)
+        # Section 2: System (Aligned Fixed-Width Label Column + Compact WEI Score)
         pane.append(self._make_section_header(t("sys.sec_system")))
+        sys_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        sys_block.set_margin_start(18)
+        sys_block.set_margin_bottom(4)
 
         wei_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         wei_row.set_margin_top(2)
-        wei_row.set_margin_bottom(4)
+        wei_row.set_margin_bottom(3)
         wei_k = Gtk.Label(label=t("sys.rating"), xalign=0.0)
         wei_k.add_css_class("cp-field-key")
+        wei_k.set_size_request(164, -1)
         wei_k.set_valign(Gtk.Align.CENTER)
         wei_row.append(wei_k)
 
+        wei_val_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        wei_val_box.set_valign(Gtk.Align.CENTER)
         wei_score = Gtk.Label(label="7.9")
         wei_score.add_css_class("cp-wei-badge")
-        wei_row.append(wei_score)
+        wei_val_box.append(wei_score)
 
-        wei_desc = Gtk.Label(label=t("sys.wei_label"), xalign=0.0)
-        wei_desc.add_css_class("cp-field-val-strong")
-        wei_desc.set_valign(Gtk.Align.CENTER)
-        wei_row.append(wei_desc)
-        pane.append(wei_row)
+        wei_link = self._make_win7_link(
+            t("sys.wei_label"),
+            lambda: self._dispatch_action(("app", "taskmgr")),
+        )
+        wei_link.set_valign(Gtk.Align.CENTER)
+        wei_val_box.append(wei_link)
+        wei_row.append(wei_val_box)
+        sys_block.append(wei_row)
 
         cpu_str = f"{info['cpu_model']} ({t('sys.cores', n=info['cpu_cores'])})"
-        pane.append(self._make_kv_row(t("sys.cpu"), cpu_str))
+        sys_block.append(self._make_kv_row(t("sys.cpu"), cpu_str, key_width=164))
 
         if info["mem_total_gb"] > 0:
             total_s = f"{info['mem_total_gb']:.2f} GB"
@@ -3398,40 +4407,110 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 ram_s = total_s
         else:
             ram_s = "—"
-        pane.append(self._make_kv_row(t("sys.ram"), ram_s))
-        pane.append(
+        sys_block.append(self._make_kv_row(t("sys.ram"), ram_s, key_width=164))
+        sys_block.append(
             self._make_kv_row(
                 t("sys.type"),
                 t("sys.type_fmt", bits=info["bits"], arch=info["arch"]),
+                key_width=164,
             )
         )
+        sys_block.append(
+            self._make_kv_row(
+                t("sys.desktop"),
+                f"{info['desktop']} ({info['session']})",
+                key_width=164,
+            )
+        )
+        pane.append(sys_block)
 
-        # Section 3: Computer Name & Runtime Status
-        pane.append(self._make_section_header(t("sys.sec_computer")))
-        pane.append(self._make_kv_row(t("sys.hostname"), info["hostname"], strong=True))
-        pane.append(self._make_kv_row(t("sys.user"), info["username"]))
-        pane.append(
+        # Section 3: Computer Name, Domain, and Workgroup Settings
+        pane.append(self._make_section_header(t("sys.sec_computer_win7")))
+        comp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        comp_row.set_margin_start(18)
+        comp_row.set_margin_end(8)
+        comp_row.set_margin_bottom(4)
+
+        comp_kv = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        comp_kv.set_hexpand(True)
+        comp_kv.append(self._make_kv_row(t("sys.hostname"), info["hostname"], key_width=164))
+        comp_kv.append(self._make_kv_row(t("sys.fullname"), info["hostname"], key_width=164))
+        comp_kv.append(self._make_kv_row(t("sys.user"), info["username"], key_width=164))
+        comp_kv.append(
             self._make_kv_row(
                 t("sys.uptime"),
                 t("sys.uptime_fmt", d=info["up_days"], h=info["up_hours"], m=info["up_mins"]),
+                key_width=164,
             )
         )
+        comp_row.append(comp_kv)
 
-        # Bottom Action Row
-        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        act_row.set_margin_top(14)
-        act_row.set_halign(Gtk.Align.END)
+        comp_actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        comp_actions.set_valign(Gtk.Align.START)
+        comp_actions.set_halign(Gtk.Align.END)
+        comp_actions.append(
+            self._make_win7_link(
+                t("sys.btn_taskmgr"),
+                lambda: self._dispatch_action(("app", "taskmgr")),
+                icon_name="utilities-system-monitor",
+                wrap=False,
+            )
+        )
+        comp_actions.append(
+            self._make_win7_link(
+                t("sidebar.refresh"),
+                self._rebuild_system_page,
+                icon_name="view-refresh-symbolic",
+                wrap=False,
+            )
+        )
+        comp_row.append(comp_actions)
+        pane.append(comp_row)
 
-        btn_ref = Gtk.Button(label=t("sidebar.refresh"))
-        btn_ref.add_css_class("aero7-win7-btn")
-        btn_ref.connect("clicked", lambda _b: self._rebuild_system_page())
-        act_row.append(btn_ref)
+        # Section 4: Windows Activation + Bottom-Right Clean-Room Genuine Seal
+        pane.append(self._make_section_header(t("sys.sec_activation")))
+        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        act_row.set_margin_start(18)
+        act_row.set_margin_end(8)
+        act_row.set_margin_top(2)
 
-        btn_tm = Gtk.Button(label=t("sys.btn_taskmgr"))
-        btn_tm.add_css_class("aero7-win7-btn")
-        btn_tm.add_css_class("primary")
-        btn_tm.connect("clicked", lambda _b: self._dispatch_action(("app", "taskmgr")))
-        act_row.append(btn_tm)
+        act_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        act_left.set_hexpand(True)
+        act_left.set_valign(Gtk.Align.START)
+
+        act_status = Gtk.Label(label=t("sys.activated"), xalign=0.0)
+        act_status.add_css_class("cp-field-val")
+        act_status.set_selectable(True)
+        act_left.append(act_status)
+
+        act_left.append(
+            self._make_kv_row(
+                t("sys.product_id"),
+                f"AERO7-{info['arch'].upper()}-{info['bits']}BIT-CLEANROOM",
+                key_width=164,
+            )
+        )
+        act_left.append(
+            self._make_kv_row(
+                t("sys.kernel"),
+                f"Linux {info['kernel']}",
+                key_width=164,
+            )
+        )
+        act_row.append(act_left)
+
+        seal_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        seal_col.set_halign(Gtk.Align.END)
+        seal_col.set_valign(Gtk.Align.END)
+        seal_col.append(make_sys_genuine_badge())
+        learn_link = self._make_win7_link(
+            t("sys.learn_more"),
+            lambda: self._dispatch_action(("app", "aero7-prefs")),
+            wrap=False,
+        )
+        learn_link.set_halign(Gtk.Align.END)
+        seal_col.append(learn_link)
+        act_row.append(seal_col)
         pane.append(act_row)
 
     # ------------------------------------------------------------------
@@ -3475,7 +4554,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         sync_personalization_from_gsettings(self)
 
     # ------------------------------------------------------------------
-    # Page 3: Programs and Features (Real Installed RPM + Flatpak ColumnView)
+    # Page 3: Programs and Features (1:1 Win7 Command Bar + ColumnView + Details Pane)
     # ------------------------------------------------------------------
 
     def _rebuild_programs_page(self) -> None:
@@ -3484,7 +4563,11 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         self._prog_widgets = {}
         t = self.i18n.t
 
-        shell, pane = self._make_subpage_shell(
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        root.set_hexpand(True)
+        root.set_vexpand(True)
+
+        sb = self._make_sidebar(
             "programs",
             primary_links=[
                 (t("app.programs"), lambda: None, True),
@@ -3496,40 +4579,61 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 (t("app.system"), lambda: self.navigate("system")),
                 (t("app.personalization"), lambda: self.navigate("personalization")),
             ],
-            scrollable=False,
         )
-        pane.set_spacing(6)
-        container.append(shell)
+        root.append(sb)
 
-        title = Gtk.Label(label=t("prog.title"), xalign=0.0)
+        pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        pane.set_hexpand(True)
+        pane.set_vexpand(True)
+        root.append(pane)
+        container.append(root)
+
+        # Pure-white Win7 header ("Uninstall or change a program")
+        hdr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        hdr_box.set_margin_start(20)
+        hdr_box.set_margin_end(20)
+        hdr_box.set_margin_top(14)
+        hdr_box.set_margin_bottom(10)
+
+        title = Gtk.Label(label=t("prog.heading_win7"), xalign=0.0)
         title.add_css_class("cp-page-title")
-        pane.append(title)
+        hdr_box.append(title)
 
-        sub = Gtk.Label(label=t("prog.subtitle"), xalign=0.0)
+        sub = Gtk.Label(label=t("prog.subtitle_win7"), xalign=0.0)
         sub.add_css_class("cp-page-subtitle")
         sub.set_wrap(True)
-        pane.append(sub)
+        hdr_box.append(sub)
+        pane.append(hdr_box)
 
-        # Ice-Blue Command / Filter Strip
-        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # Authentic Edge-to-Edge Ice-Blue Win7 Command Bar ("Organize v | Uninstall | Change | Repair")
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         toolbar.add_css_class("cp-sub-toolbar")
-        toolbar.set_margin_top(4)
+        toolbar.add_css_class("cp-win7-cmdbar")
         pane.append(toolbar)
 
-        filter_entry = Gtk.Entry()
-        filter_entry.add_css_class("cp-inline-filter")
-        filter_entry.set_placeholder_text(t("prog.filter_placeholder"))
-        filter_entry.set_text(self._pkg_filter_text)
-        filter_entry.connect("changed", self._on_prog_inline_filter_changed)
-        toolbar.append(filter_entry)
-        self._prog_widgets["filter_entry"] = filter_entry
+        btn_org = Gtk.Button(label=f"{t('prog.cmd_organize')} ▾")
+        btn_org.add_css_class("cp-win7-cmd-btn")
+        btn_org.set_cursor_from_name("pointer")
+        btn_org.connect("clicked", self._show_prog_organize_popover)
+        toolbar.append(btn_org)
 
-        src_dd = Gtk.DropDown.new_from_strings([t("prog.source_all"), "RPM", "Flatpak"])
-        src_dd.add_css_class("cp-dropdown")
-        src_idx = {"ALL": 0, "RPM": 1, "Flatpak": 2}.get(self._pkg_source_filter, 0)
-        src_dd.set_selected(src_idx)
-        src_dd.connect("notify::selected", self._on_prog_source_changed)
-        toolbar.append(src_dd)
+        cmd_sep = Gtk.Box()
+        cmd_sep.add_css_class("cp-win7-cmd-sep")
+        cmd_sep.set_valign(Gtk.Align.CENTER)
+        toolbar.append(cmd_sep)
+
+        for action_id, label_key in (
+            ("uninstall", "prog.cmd_uninstall"),
+            ("change", "prog.cmd_change"),
+            ("repair", "prog.cmd_repair"),
+        ):
+            cbtn = Gtk.Button(label=t(label_key))
+            cbtn.add_css_class("cp-win7-cmd-btn")
+            cbtn.set_cursor_from_name("pointer")
+            cbtn.set_sensitive(False)
+            cbtn.connect("clicked", lambda _b, aid=action_id: self._on_prog_cmd_action(aid))
+            toolbar.append(cbtn)
+            self._prog_widgets[f"btn_{action_id}"] = cbtn
 
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
@@ -3537,12 +4641,14 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
 
         count_lbl = Gtk.Label(label=t("prog.loading"), xalign=1.0)
         count_lbl.add_css_class("cp-page-subtitle")
+        count_lbl.set_margin_end(6)
         toolbar.append(count_lbl)
         self._prog_widgets["count_lbl"] = count_lbl
 
-        # Sortable Gtk.ColumnView inside bordered frame
+        # Sunken White Sortable Gtk.ColumnView (5 authentic Win7 columns, ~24px rows)
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         frame.add_css_class("cp-pkg-frame")
+        frame.add_css_class("cp-win7-sunken-list")
         frame.set_hexpand(True)
         frame.set_vexpand(True)
         pane.append(frame)
@@ -3563,7 +4669,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         col_view.set_show_column_separators(True)
         col_view.set_show_row_separators(False)
 
-        # Column 1: Name (with package icon + Flatpak badge)
+        # Column 1: Name (16px icon + crisp label, zero modern colored pills)
         f_name = Gtk.SignalListItemFactory()
 
         def _setup_name(_f: Gtk.SignalListItemFactory, li: Gtk.ListItem) -> None:
@@ -3575,10 +4681,6 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             lbl.set_ellipsize(Pango.EllipsizeMode.END)
             lbl.set_hexpand(True)
             box.append(lbl)
-            tag = Gtk.Label()
-            tag.add_css_class("cp-source-tag")
-            tag.set_visible(False)
-            box.append(tag)
             li.set_child(box)
 
         def _bind_name(_f: Gtk.SignalListItemFactory, li: Gtk.ListItem) -> None:
@@ -3588,19 +4690,13 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 return
             ic = box.get_first_child()
             lbl = ic.get_next_sibling()
-            tag = lbl.get_next_sibling()
-            lbl.set_text(item.name)
-            if item.source == "Flatpak":
-                tag.set_text("Flatpak")
-                tag.add_css_class("flatpak")
-                tag.set_visible(True)
-            else:
-                tag.set_visible(False)
+            if lbl is not None:
+                lbl.set_text(item.name)
 
         f_name.connect("setup", _setup_name)
         f_name.connect("bind", _bind_name)
         c_name = Gtk.ColumnViewColumn(title=t("prog.col_name"), factory=f_name)
-        c_name.set_fixed_width(210)
+        c_name.set_fixed_width(270)
         c_name.set_resizable(True)
         c_name.set_sorter(Gtk.CustomSorter.new(self._cmp_pkg_name))
         col_view.append_column(c_name)
@@ -3639,10 +4735,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             col.set_sorter(Gtk.CustomSorter.new(cmp_fn))
             return col
 
-        col_view.append_column(_make_text_col(t("prog.col_version"), "version", self._cmp_pkg_ver, fixed_w=125))
-        col_view.append_column(_make_text_col(t("prog.col_date"), "install_date", self._cmp_pkg_date, fixed_w=98))
-        col_view.append_column(_make_text_col(t("prog.col_size"), "size_str", self._cmp_pkg_size, fixed_w=82, xalign=1.0))
-        col_view.append_column(_make_text_col(t("prog.col_summary"), "summary", self._cmp_pkg_summary, expand=True))
+        col_view.append_column(_make_text_col(t("prog.col_publisher"), "publisher", self._cmp_pkg_pub, fixed_w=190))
+        col_view.append_column(_make_text_col(t("prog.col_date"), "install_date", self._cmp_pkg_date, fixed_w=104))
+        col_view.append_column(_make_text_col(t("prog.col_size"), "size_str", self._cmp_pkg_size, fixed_w=88, xalign=1.0))
+        col_view.append_column(_make_text_col(t("prog.col_version"), "version", self._cmp_pkg_ver, expand=True))
 
         sort_model = Gtk.SortListModel(model=filter_model, sorter=col_view.get_sorter())
         self._pkg_selection = Gtk.SingleSelection(model=sort_model)
@@ -3651,23 +4747,117 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         col_view.sort_by_column(c_name, Gtk.SortType.ASCENDING)
         sw.set_child(col_view)
 
-        # Bottom Package Details Strip
-        details_bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        # Bottom 1:1 Win7 Light-Blue Details Pane (32px icon + Publisher / Version / Size)
+        details_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         details_bar.add_css_class("cp-pkg-details-bar")
-        d_top = Gtk.Label(label=t("prog.select_hint"), xalign=0.0)
+        details_bar.set_valign(Gtk.Align.END)
+
+        d_icon = make_color_icon("system-software-install", 32, "cp-cat-icon")
+        d_icon.set_valign(Gtk.Align.CENTER)
+        details_bar.append(d_icon)
+
+        d_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        d_text.set_hexpand(True)
+        d_text.set_valign(Gtk.Align.CENTER)
+
+        d_row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        d_top = Gtk.Label(label=t("prog.details_all_title"), xalign=0.0)
         d_top.add_css_class("cp-field-val-strong")
         d_top.set_ellipsize(Pango.EllipsizeMode.END)
-        d_sub = Gtk.Label(label="", xalign=0.0)
+        d_row1.append(d_top)
+
+        d_meta1 = Gtk.Label(label="", xalign=0.0)
+        d_meta1.add_css_class("cp-page-subtitle")
+        d_meta1.set_ellipsize(Pango.EllipsizeMode.END)
+        d_meta1.set_hexpand(True)
+        d_row1.append(d_meta1)
+        d_text.append(d_row1)
+
+        d_sub = Gtk.Label(label=t("prog.select_hint"), xalign=0.0)
         d_sub.add_css_class("cp-page-subtitle")
         d_sub.set_ellipsize(Pango.EllipsizeMode.END)
-        details_bar.append(d_top)
-        details_bar.append(d_sub)
-        frame.append(details_bar)
+        d_text.append(d_sub)
+
+        details_bar.append(d_text)
+        pane.append(details_bar)
         self._prog_widgets["detail_top"] = d_top
+        self._prog_widgets["detail_meta1"] = d_meta1
         self._prog_widgets["detail_sub"] = d_sub
 
         if self._pkg_loaded:
             self._update_program_count_label()
+            self._update_prog_details_summary()
+
+    def _show_prog_organize_popover(self, btn: Gtk.Button) -> None:
+        t = self.i18n.t
+        pop = self._make_popover(btn)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        for src_id, label in (
+            ("ALL", t("prog.source_all")),
+            ("RPM", "RPM"),
+            ("Flatpak", "Flatpak"),
+        ):
+            self._add_popover_row(
+                box,
+                label,
+                lambda s=src_id: self._set_prog_source_filter(s),
+                pop,
+                active=(self._pkg_source_filter == src_id),
+                checked=(self._pkg_source_filter == src_id),
+            )
+        sep = Gtk.Box()
+        sep.add_css_class("cp-win7-divider")
+        box.append(sep)
+        self._add_popover_row(box, t("nav.refresh"), self._reload_programs_clicked, pop)
+        if self._pkg_filter_text:
+            self._add_popover_row(
+                box,
+                t("prog.cmd_clear_filter"),
+                lambda: self.search_entry.set_text(""),
+                pop,
+            )
+        pop.set_child(box)
+        pop.popup()
+
+    def _set_prog_source_filter(self, src_id: str) -> None:
+        self._pkg_source_filter = src_id
+        self._apply_program_filter()
+
+    def _on_prog_cmd_action(self, action_id: str) -> None:
+        if self._pkg_selection is None:
+            return
+        item = self._pkg_selection.get_selected_item()
+        if item is None:
+            return
+        t = self.i18n.t
+        if action_id == "uninstall":
+            cmd = f"flatpak uninstall {item.name}" if item.source == "Flatpak" else f"sudo dnf remove {item.name}"
+            self._show_notice(t("prog.notice_uninstall", name=item.name, cmd=cmd))
+        elif action_id == "change":
+            self._show_notice(
+                t(
+                    "prog.notice_change",
+                    name=item.name,
+                    ver=item.version,
+                    pub=item.publisher,
+                    summary=item.summary or item.source,
+                )
+            )
+        elif action_id == "repair":
+            cmd = "flatpak repair" if item.source == "Flatpak" else f"sudo dnf reinstall {item.name}"
+            self._show_notice(t("prog.notice_repair", name=item.name, cmd=cmd))
+
+    def _update_prog_details_summary(self) -> None:
+        d_top = self._prog_widgets.get("detail_top")
+        d_meta1 = self._prog_widgets.get("detail_meta1")
+        d_sub = self._prog_widgets.get("detail_sub")
+        if d_top is None or d_meta1 is None or d_sub is None or self._pkg_store is None:
+            return
+        total_n = self._pkg_store.get_n_items()
+        total_bytes = sum(int(r.get("size_bytes") or 0) for r in self._pkg_raw_cache)
+        d_top.set_text(self.i18n.t("prog.details_all_title"))
+        d_meta1.set_text(self.i18n.t("prog.details_total_size", size=format_bytes(total_bytes)))
+        d_sub.set_text(self.i18n.t("prog.count", total=total_n))
 
     @staticmethod
     def _cmp_ord(a_val: Any, b_val: Any) -> Gtk.Ordering:
@@ -3679,6 +4869,9 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
 
     def _cmp_pkg_name(self, a: PackageItem, b: PackageItem, *_args: Any) -> Gtk.Ordering:
         return self._cmp_ord(a.name.lower(), b.name.lower())
+
+    def _cmp_pkg_pub(self, a: PackageItem, b: PackageItem, *_args: Any) -> Gtk.Ordering:
+        return self._cmp_ord(a.publisher.lower(), b.publisher.lower())
 
     def _cmp_pkg_ver(self, a: PackageItem, b: PackageItem, *_args: Any) -> Gtk.Ordering:
         return self._cmp_ord(a.version.lower(), b.version.lower())
@@ -3698,7 +4891,12 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         q = self._pkg_filter_text.lower()
         if not q:
             return True
-        return q in item.name.lower() or q in item.summary.lower() or q in item.version.lower()
+        return (
+            q in item.name.lower()
+            or q in item.publisher.lower()
+            or q in item.summary.lower()
+            or q in item.version.lower()
+        )
 
     def _on_prog_inline_filter_changed(self, entry: Gtk.Entry) -> None:
         if self._syncing:
@@ -3738,24 +4936,31 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
 
     def _on_pkg_selected(self, sel: Gtk.SingleSelection, _pspec: Any) -> None:
         d_top = self._prog_widgets.get("detail_top")
+        d_meta1 = self._prog_widgets.get("detail_meta1")
         d_sub = self._prog_widgets.get("detail_sub")
+        item = sel.get_selected_item()
+        has_sel = item is not None
+        for k in ("btn_uninstall", "btn_change", "btn_repair"):
+            btn = self._prog_widgets.get(k)
+            if btn is not None:
+                btn.set_sensitive(has_sel)
         if d_top is None or d_sub is None:
             return
-        item = sel.get_selected_item()
         if item is None:
-            d_top.set_text(self.i18n.t("prog.select_hint"))
-            d_sub.set_text("")
+            self._update_prog_details_summary()
             return
-        d_top.set_text(
-            self.i18n.t(
-                "prog.detail_fmt",
-                name=f"{item.name} [{item.source}]",
-                ver=item.version,
-                size=item.size_str,
-                date=item.install_date,
+        t = self.i18n.t
+        d_top.set_text(item.name)
+        if d_meta1 is not None:
+            d_meta1.set_text(
+                f"{t('prog.details_publisher', pub=item.publisher)}    "
+                f"{t('prog.details_version', ver=item.version)}    "
+                f"{t('prog.details_size', size=item.size_str)}"
             )
-        )
-        d_sub.set_text(item.summary)
+        sub_parts = [t("prog.details_date", date=item.install_date)]
+        if item.summary:
+            sub_parts.append(item.summary)
+        d_sub.set_text("  ·  ".join(sub_parts))
 
     def _reload_programs_clicked(self) -> None:
         self._pkg_loaded = False
@@ -3788,15 +4993,18 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                     install_date=r["install_date"],
                     summary=r["summary"],
                     source=r["source"],
+                    publisher=r.get("publisher", r["source"]),
                 )
                 for r in raw
             ]
             self._pkg_store.splice(0, self._pkg_store.get_n_items(), items)
         self._update_program_count_label()
+        if self._pkg_selection is None or self._pkg_selection.get_selected_item() is None:
+            self._update_prog_details_summary()
         return False
 
     # ------------------------------------------------------------------
-    # Page 4: Network and Sharing Center
+    # Page 4: Network and Sharing Center (1:1 Win7 Cardless Horizontal Topology)
     # ------------------------------------------------------------------
 
     def _rebuild_network_page(self) -> None:
@@ -3808,114 +5016,188 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         shell, pane = self._make_subpage_shell(
             "network",
             primary_links=[
-                (t("app.network"), lambda: None, True),
+                (t("net.change_adapter"), lambda: self._dispatch_action(("gcc", "network")), False),
                 (t("sidebar.refresh"), self._rebuild_network_page, False),
-                (t("cat.network.settings"), lambda: self._dispatch_action(("gcc", "network")), False),
             ],
             see_also_links=[
                 (t("app.system"), lambda: self.navigate("system")),
                 (t("app.privacy"), lambda: self._dispatch_action(("gcc", "privacy"))),
             ],
         )
+        pane.set_spacing(8)
         container.append(shell)
 
-        title = Gtk.Label(label=t("net.title"), xalign=0.0)
+        title = Gtk.Label(label=t("net.page_heading"), xalign=0.0)
         title.add_css_class("cp-page-title")
         pane.append(title)
 
-        sub = Gtk.Label(label=t("net.subtitle"), xalign=0.0)
-        sub.add_css_class("cp-page-subtitle")
-        pane.append(sub)
+        # Top 1:1 Win7 Horizontal Network Topology (Pure white, zero rounded card box)
+        topo_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        topo_row.add_css_class("cp-win7-net-topology")
+        topo_row.set_hexpand(True)
 
-        # Authentic Win7 3-Node Visual Network Diagram Card
-        pane.append(self._make_section_header(t("net.sec_map")))
-        diag = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        diag.add_css_class("cp-net-diagram-card")
+        diag = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         diag.set_hexpand(True)
+        diag.set_margin_start(14)
 
-        def _make_node(icon: str, node_title: str, node_sub: str) -> Gtk.Box:
-            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        def _make_node(icon: str, node_title: str, node_sub: str = "") -> Gtk.Box:
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             col.set_halign(Gtk.Align.CENTER)
-            col.set_valign(Gtk.Align.CENTER)
-            col.append(make_color_icon(icon, 42, "cp-cat-icon", fallback="preferences-system"))
+            col.set_valign(Gtk.Align.START)
+            col.set_size_request(112, -1)
+            ic = make_color_icon(icon, 44, "cp-cat-icon", fallback="preferences-system")
+            ic.set_halign(Gtk.Align.CENTER)
+            col.append(ic)
             tl = Gtk.Label(label=node_title)
             tl.add_css_class("cp-net-node-title")
+            tl.set_halign(Gtk.Align.CENTER)
+            tl.set_ellipsize(Pango.EllipsizeMode.END)
             col.append(tl)
-            sl = Gtk.Label(label=node_sub)
-            sl.add_css_class("cp-net-node-sub")
-            col.append(sl)
+            if node_sub:
+                sl = Gtk.Label(label=node_sub)
+                sl.add_css_class("cp-net-node-sub")
+                sl.set_halign(Gtk.Align.CENTER)
+                sl.set_ellipsize(Pango.EllipsizeMode.END)
+                col.append(sl)
             return col
 
-        net_sub = info["primary_iface"] or t("net.no_net")
-        inet_sub = t("net.connected") if info["has_internet"] else t("net.disconnected")
-        diag.append(_make_node("computer", info["hostname"], t("net.this_pc")))
+        diag.append(_make_node("computer", info["hostname"], f"({t('net.this_pc')})"))
         diag.append(make_net_connector(info["has_network"]))
-        diag.append(_make_node("network-workgroup", t("net.network"), net_sub))
+        diag.append(_make_node("network-workgroup", t("net.network"), info["primary_iface"] or t("net.no_net")))
         diag.append(make_net_connector(info["has_internet"]))
-        diag.append(_make_node("web-browser", t("net.internet"), inet_sub))
-        pane.append(diag)
+        diag.append(
+            _make_node(
+                "web-browser",
+                t("net.internet"),
+                "" if info["has_internet"] else t("net.disconnected"),
+            )
+        )
+        topo_row.append(diag)
 
-        # Live Network Interfaces List
-        pane.append(self._make_section_header(t("net.sec_adapters")))
-        adapters = info["adapters"]
+        map_link = self._make_win7_link(t("net.full_map"), self._rebuild_network_page, wrap=False)
+        map_link.set_valign(Gtk.Align.START)
+        map_link.set_margin_start(12)
+        topo_row.append(map_link)
+        pane.append(topo_row)
+
+        # Middle Section: View your active networks (Pure white 2-column layout, zero cards/pills)
+        conn_link = self._make_win7_link(
+            t("net.connect_disconnect"),
+            lambda: self._dispatch_action(("gcc", "network")),
+            wrap=False,
+        )
+        pane.append(self._make_section_header(t("net.sec_active_win7"), right_widget=conn_link))
+
+        adapters = [a for a in info["adapters"] if not a["is_loopback"]]
+        if not adapters:
+            adapters = info["adapters"]
+
         if not adapters:
             empty = Gtk.Label(label=t("net.no_adapters"), xalign=0.0)
             empty.add_css_class("cp-empty-state")
+            empty.set_margin_start(14)
             pane.append(empty)
         else:
-            for ad in adapters:
-                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-                card.add_css_class("cp-card")
+            for idx, ad in enumerate(adapters):
+                if idx > 0:
+                    div = Gtk.Box()
+                    div.add_css_class("cp-win7-divider")
+                    div.set_margin_start(14)
+                    pane.append(div)
 
-                top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                top.append(make_color_icon("network-workgroup", 20, "cp-cat-icon"))
-                name_lbl = Gtk.Label(label=ad["name"], xalign=0.0)
-                name_lbl.add_css_class("cp-field-val-strong")
-                name_lbl.set_hexpand(True)
-                top.append(name_lbl)
+                net_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
+                net_row.set_margin_start(14)
+                net_row.set_margin_top(4)
+                net_row.set_margin_bottom(4)
 
-                status_text = f"{t('net.connected')} ({ad['operstate']})" if ad["is_up"] else f"{t('net.disconnected')} ({ad['operstate']})"
-                pill = Gtk.Label(label=status_text)
-                pill.add_css_class("cp-status-pill")
-                pill.add_css_class("online" if ad["is_up"] else "offline")
-                top.append(pill)
-                card.append(top)
+                # Left column: 40px Network Icon + Name + Network Profile
+                left_col = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                left_col.set_size_request(230, -1)
+                left_col.set_valign(Gtk.Align.START)
+                left_col.append(make_color_icon("network-workgroup", 40, "cp-cat-icon"))
+
+                left_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                left_txt.set_valign(Gtk.Align.CENTER)
+                nt_lbl = Gtk.Label(label=t("net.network") if idx == 0 else ad["name"], xalign=0.0)
+                nt_lbl.add_css_class("cp-field-val-strong")
+                left_txt.append(nt_lbl)
+                sub_txt = t("net.work_network") if ad["is_up"] else f"{t('net.disconnected')} ({ad['operstate']})"
+                sub_lbl = Gtk.Label(label=sub_txt, xalign=0.0)
+                sub_lbl.add_css_class("cp-net-node-sub")
+                left_txt.append(sub_lbl)
+                left_col.append(left_txt)
+                net_row.append(left_col)
+
+                # Right column: Access type / Connections / IPv4 / MAC & Traffic
+                right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                right_col.set_hexpand(True)
+
+                access_str = t("net.access_internet") if (ad["is_up"] and info["has_internet"]) else t("net.access_local")
+                right_col.append(self._make_kv_row(t("net.access_type"), access_str, key_width=116))
+
+                conn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                conn_row.set_margin_top(2)
+                conn_row.set_margin_bottom(2)
+                ck = Gtk.Label(label=t("net.connections"), xalign=0.0)
+                ck.add_css_class("cp-field-key")
+                ck.set_size_request(116, -1)
+                ck.set_valign(Gtk.Align.CENTER)
+                conn_row.append(ck)
+                conn_val = self._make_win7_link(
+                    ad["name"],
+                    lambda: self._dispatch_action(("gcc", "network")),
+                    icon_name="network-wired",
+                )
+                conn_val.set_valign(Gtk.Align.CENTER)
+                conn_row.append(conn_val)
+                right_col.append(conn_row)
 
                 ipv4_s = ", ".join(ad["ipv4"]) if ad["ipv4"] else t("net.none")
-                ipv6_s = ", ".join(ad["ipv6"][:2]) if ad["ipv6"] else t("net.none")
-                card.append(self._make_kv_row(t("net.ipv4"), ipv4_s))
-                card.append(self._make_kv_row(t("net.ipv6"), ipv6_s))
-                card.append(self._make_kv_row(t("net.mac"), ad["mac"]))
-                card.append(
+                right_col.append(self._make_kv_row(t("net.ipv4"), ipv4_s, key_width=116))
+                right_col.append(
                     self._make_kv_row(
                         t("net.traffic"),
-                        t(
+                        f"{ad['mac']}  ·  "
+                        + t(
                             "net.traffic_fmt",
                             rx=format_bytes(ad["rx_bytes"]),
                             tx=format_bytes(ad["tx_bytes"]),
                         ),
+                        key_width=116,
                     )
                 )
-                pane.append(card)
+                net_row.append(right_col)
+                pane.append(net_row)
 
-        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        act_row.set_margin_top(10)
-        act_row.set_halign(Gtk.Align.END)
+        # Bottom Section: Change your networking settings (3 crisp 32px-icon Win7 task rows)
+        pane.append(self._make_section_header(t("net.sec_change")))
+        change_tasks = [
+            ("aero7-cp-network", "network-wired", t("net.task_setup"), t("net.task_setup_desc"), ("gcc", "network")),
+            ("network-workgroup", "network-workgroup", t("net.task_connect"), t("net.task_connect_desc"), ("gcc", "network")),
+            ("aero7-cp-privacy", "preferences-system", t("net.task_sharing"), t("net.task_sharing_desc"), ("gcc", "privacy")),
+        ]
+        for icon_name, fallback, task_title, task_desc, action in change_tasks:
+            trow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            trow.set_margin_start(14)
+            trow.set_margin_top(4)
+            trow.set_margin_bottom(4)
+            ic = make_color_icon(icon_name, 32, "cp-cat-icon", fallback=fallback)
+            ic.set_valign(Gtk.Align.START)
+            trow.append(ic)
 
-        btn_ref = Gtk.Button(label=t("sidebar.refresh"))
-        btn_ref.add_css_class("aero7-win7-btn")
-        btn_ref.connect("clicked", lambda _b: self._rebuild_network_page())
-        act_row.append(btn_ref)
-
-        btn_gcc = Gtk.Button(label=t("net.btn_settings"))
-        btn_gcc.add_css_class("aero7-win7-btn")
-        btn_gcc.add_css_class("primary")
-        btn_gcc.connect("clicked", lambda _b: self._dispatch_action(("gcc", "network")))
-        act_row.append(btn_gcc)
-        pane.append(act_row)
+            tcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            tcol.set_hexpand(True)
+            tlink = self._make_win7_link(task_title, lambda a=action: self._dispatch_action(a))
+            tcol.append(tlink)
+            tdesc = Gtk.Label(label=task_desc, xalign=0.0)
+            tdesc.add_css_class("cp-page-subtitle")
+            tdesc.set_wrap(True)
+            tcol.append(tdesc)
+            trow.append(tcol)
+            pane.append(trow)
 
     # ------------------------------------------------------------------
-    # Page 5: Power Options
+    # Page 5: Power Options (1:1 Win7 Cardless Radio Plans + Collapsible Additional Plans)
     # ------------------------------------------------------------------
 
     def _rebuild_power_page(self) -> None:
@@ -3923,54 +5205,64 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         clear_box(container)
         t = self.i18n.t
         pinfo = collect_power_profiles()
+        bl_info = collect_backlight_info()
+
+        if pinfo["active"] == "performance":
+            self._power_show_additional = True
+
+        idle_dd_ref: list[Gtk.DropDown] = []
+
+        def _focus_idle_dd() -> None:
+            if idle_dd_ref:
+                idle_dd_ref[0].grab_focus()
 
         shell, pane = self._make_subpage_shell(
             "power",
             primary_links=[
-                (t("app.power"), lambda: None, True),
+                (t("pwr.sidebar_display"), _focus_idle_dd, False),
+                (t("pwr.sidebar_sleep"), lambda: self._dispatch_action(("gcc", "power")), False),
                 (t("pwr.btn_gnome"), lambda: self._dispatch_action(("gcc", "power")), False),
             ],
             see_also_links=[
-                (t("app.system"), lambda: self.navigate("system")),
                 (t("app.personalization"), lambda: self.navigate("personalization")),
+                (t("app.users"), lambda: self.navigate("users")),
+                (t("app.system"), lambda: self.navigate("system")),
             ],
         )
+        pane.set_spacing(6)
         container.append(shell)
 
-        title = Gtk.Label(label=t("pwr.title"), xalign=0.0)
+        title = Gtk.Label(label=t("pwr.page_heading"), xalign=0.0)
         title.add_css_class("cp-page-title")
         pane.append(title)
 
-        sub = Gtk.Label(label=t("pwr.subtitle"), xalign=0.0)
-        sub.add_css_class("cp-page-subtitle")
-        pane.append(sub)
+        intro = Gtk.Label(label=t("pwr.intro"), xalign=0.0)
+        intro.add_css_class("cp-page-subtitle")
+        intro.set_wrap(True)
+        pane.append(intro)
 
         if not pinfo["available"]:
             note = Gtk.Label(label=t("notice.power_unavailable"), xalign=0.0)
-            note.add_css_class("cp-notice-bar")
+            note.add_css_class("cp-page-subtitle")
             note.set_wrap(True)
             pane.append(note)
 
+        # Preferred Plans Section (Pure white, zero cards)
         pane.append(self._make_section_header(t("pwr.sec_plans")))
 
-        plan_defs = [
-            ("balanced", t("pwr.balanced"), t("pwr.balanced_desc")),
-            ("power-saver", t("pwr.saver"), t("pwr.saver_desc")),
-            ("performance", t("pwr.performance"), t("pwr.performance_desc")),
-        ]
         group_leader: Gtk.CheckButton | None = None
-        plan_cards: dict[str, Gtk.Box] = {}
 
-        for pid, ptitle, pdesc in plan_defs:
+        def _make_plan_row(pid: str, ptitle: str, pdesc: str) -> Gtk.Box:
+            nonlocal group_leader
             supported = (not pinfo["available"]) or (pid in pinfo["profiles"])
             is_active = pinfo["active"] == pid
 
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            card.add_css_class("cp-power-card")
-            if is_active:
-                card.add_css_class("active-plan")
-            plan_cards[pid] = card
+            row_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            row_wrap.set_margin_start(14)
+            row_wrap.set_margin_top(4)
+            row_wrap.set_margin_bottom(6)
 
+            top_line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             radio = Gtk.CheckButton(label=ptitle)
             radio.add_css_class("cp-radio")
             if group_leader is None:
@@ -3979,40 +5271,92 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 radio.set_group(group_leader)
             radio.set_active(is_active)
             radio.set_sensitive(pinfo["available"] and supported)
+            radio.set_hexpand(True)
 
             def _on_toggled(btn: Gtk.CheckButton, profile_id: str = pid) -> None:
                 if self._syncing or not btn.get_active():
                     return
-                for k, c in plan_cards.items():
-                    if k == profile_id:
-                        c.add_css_class("active-plan")
-                    else:
-                        c.remove_css_class("active-plan")
                 self._apply_power_profile_async(profile_id)
 
             radio.connect("toggled", _on_toggled)
-            card.append(radio)
+            top_line.append(radio)
+
+            chg_link = self._make_win7_link(
+                t("pwr.change_plan"),
+                lambda: self._dispatch_action(("gcc", "power")),
+            )
+            chg_link.set_valign(Gtk.Align.CENTER)
+            top_line.append(chg_link)
+            row_wrap.append(top_line)
 
             desc = Gtk.Label(label=pdesc, xalign=0.0)
             desc.add_css_class("cp-page-subtitle")
             desc.set_wrap(True)
-            desc.set_margin_start(22)
-            card.append(desc)
-            pane.append(card)
+            desc.set_margin_start(24)
+            row_wrap.append(desc)
+            return row_wrap
 
-        # Display & Screen Blanking (org.gnome.desktop.session idle-delay)
+        pane.append(_make_plan_row("balanced", t("pwr.balanced"), t("pwr.balanced_desc")))
+        pane.append(_make_plan_row("power-saver", t("pwr.saver"), t("pwr.saver_desc")))
+
+        # Collapsible "Show additional plans" Section (1:1 Win7 chevron expander)
+        add_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        add_hdr.add_css_class("cp-section-header")
+        add_hdr.add_css_class("cp-win7-section")
+        add_hdr.set_hexpand(True)
+
+        add_lbl = Gtk.Label(
+            label=t("pwr.hide_additional") if self._power_show_additional else t("pwr.show_additional"),
+            xalign=0.0,
+        )
+        add_lbl.add_css_class("cp-section-title")
+        add_hdr.append(add_lbl)
+
+        add_rule = Gtk.Box()
+        add_rule.add_css_class("cp-section-rule")
+        add_rule.set_hexpand(True)
+        add_rule.set_valign(Gtk.Align.CENTER)
+        add_hdr.append(add_rule)
+
+        add_btn = Gtk.Button(label="⌃" if self._power_show_additional else "⌄")
+        add_btn.add_css_class("cp-win7-expand-btn")
+        add_btn.set_cursor_from_name("pointer")
+        add_btn.set_valign(Gtk.Align.CENTER)
+        add_hdr.append(add_btn)
+        pane.append(add_hdr)
+
+        add_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        add_box.append(_make_plan_row("performance", t("pwr.performance"), t("pwr.performance_desc")))
+        add_box.set_visible(self._power_show_additional)
+        pane.append(add_box)
+
+        def _toggle_additional(_b: Gtk.Button) -> None:
+            self._power_show_additional = not self._power_show_additional
+            add_box.set_visible(self._power_show_additional)
+            add_btn.set_label("⌃" if self._power_show_additional else "⌄")
+            add_lbl.set_text(
+                t("pwr.hide_additional") if self._power_show_additional else t("pwr.show_additional")
+            )
+
+        add_btn.connect("clicked", _toggle_additional)
+
+        # Compact Bottom Display & Brightness Settings (Pure white, zero card box)
         pane.append(self._make_section_header(t("pwr.sec_display")))
 
-        disp_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        disp_card.add_css_class("cp-card")
+        disp_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        disp_box.set_margin_start(14)
+        disp_box.set_margin_top(2)
+
+        idle_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         dlbl = Gtk.Label(label=t("pwr.idle_label"), xalign=0.0)
-        dlbl.add_css_class("cp-field-val-strong")
-        dlbl.set_hexpand(True)
-        disp_card.append(dlbl)
+        dlbl.add_css_class("cp-field-key")
+        dlbl.set_size_request(220, -1)
+        idle_row.append(dlbl)
 
         labels = [t(k) for (_sec, k) in IDLE_DELAY_OPTIONS]
         dd = Gtk.DropDown.new_from_strings(labels)
         dd.add_css_class("cp-dropdown")
+        idle_dd_ref.append(dd)
 
         cur_idle = 300
         if self.session_gsettings is not None:
@@ -4023,7 +5367,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         else:
             dd.set_sensitive(False)
 
-        sel_idx = 2  # default 5m
+        sel_idx = 2
         for i, (sec, _k) in enumerate(IDLE_DELAY_OPTIONS):
             if sec == cur_idle:
                 sel_idx = i
@@ -4042,17 +5386,51 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                     pass
 
         dd.connect("notify::selected", _on_idle_changed)
-        disp_card.append(dd)
-        pane.append(disp_card)
+        idle_row.append(dd)
 
-        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        act_row.set_margin_top(12)
-        act_row.set_halign(Gtk.Align.END)
-        btn_gcc = Gtk.Button(label=t("pwr.btn_gnome"))
-        btn_gcc.add_css_class("aero7-win7-btn")
-        btn_gcc.connect("clicked", lambda _b: self._dispatch_action(("gcc", "power")))
-        act_row.append(btn_gcc)
-        pane.append(act_row)
+        idle_sp = Gtk.Box()
+        idle_sp.set_hexpand(True)
+        idle_row.append(idle_sp)
+
+        adv_link = self._make_win7_link(
+            t("pwr.btn_gnome"),
+            lambda: self._dispatch_action(("gcc", "power")),
+        )
+        adv_link.set_valign(Gtk.Align.CENTER)
+        idle_row.append(adv_link)
+        disp_box.append(idle_row)
+
+        # Compact Win7 Screen Brightness Bar (uses frozen .aero7-win7-scale)
+        br_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        br_lbl = Gtk.Label(label=t("pwr.brightness_label"), xalign=0.0)
+        br_lbl.add_css_class("cp-field-key")
+        br_lbl.set_size_request(220, -1)
+        br_row.append(br_lbl)
+
+        br_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5.0, 100.0, 5.0)
+        br_scale.add_css_class("aero7-win7-scale")
+        br_scale.set_draw_value(False)
+        br_scale.set_size_request(210, -1)
+        br_scale.set_value(float(bl_info["pct"]))
+        br_scale.set_sensitive(bool(bl_info["available"] and bl_info["writable"]))
+        br_row.append(br_scale)
+
+        br_val_lbl = Gtk.Label(
+            label=f"{bl_info['pct']}%" if bl_info["available"] else t("pwr.brightness_na"),
+            xalign=0.0,
+        )
+        br_val_lbl.add_css_class("cp-page-subtitle")
+        br_row.append(br_val_lbl)
+
+        def _on_brightness_changed(sc: Gtk.Scale) -> None:
+            val = int(round(sc.get_value()))
+            br_val_lbl.set_text(f"{val}%")
+            if bl_info["available"] and bl_info["writable"]:
+                set_backlight_percent_async(bl_info, val)
+
+        br_scale.connect("value-changed", _on_brightness_changed)
+        disp_box.append(br_row)
+        pane.append(disp_box)
 
     def _apply_power_profile_async(self, profile_id: str) -> None:
         exe = shutil.which("powerprofilesctl")
@@ -4068,82 +5446,98 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         threading.Thread(target=_run, daemon=True).start()
 
     # ------------------------------------------------------------------
-    # Page 6: Clock, Language, and Region (Live Clock + Live Aero7 Languages)
+    # Page 6: Region and Language (1:1 Win32 4-Tab Property Sheet + Live 5-Language Sync)
     # ------------------------------------------------------------------
+
+    def _format_region_samples(self, now: datetime.datetime) -> dict[str, str]:
+        lang = self.i18n.lang
+        if lang in ("zh-CN", "zh-TW"):
+            wk = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")[now.weekday()]
+            return {
+                "short_date_pat": "yyyy/M/d",
+                "long_date_pat": "yyyy'年'M'月'd'日'",
+                "short_time_pat": "H:mm",
+                "long_time_pat": "H:mm:ss",
+                "short_date": f"{now.year}/{now.month}/{now.day}",
+                "long_date": f"{now.year}年{now.month}月{now.day}日 {wk}",
+                "short_time": f"{now.hour}:{now.minute:02d}",
+                "long_time": f"{now.hour}:{now.minute:02d}:{now.second:02d}",
+                "first_day": self.i18n.t("reg.first_day_sun"),
+            }
+        if lang == "ja":
+            wk = ("月", "火", "水", "木", "金", "土", "日")[now.weekday()]
+            return {
+                "short_date_pat": "yyyy/MM/dd",
+                "long_date_pat": "yyyy'年'M'月'd'日'",
+                "short_time_pat": "H:mm",
+                "long_time_pat": "H:mm:ss",
+                "short_date": now.strftime("%Y/%m/%d"),
+                "long_date": f"{now.year}年{now.month}月{now.day}日 ({wk})",
+                "short_time": f"{now.hour}:{now.minute:02d}",
+                "long_time": f"{now.hour}:{now.minute:02d}:{now.second:02d}",
+                "first_day": self.i18n.t("reg.first_day_sun"),
+            }
+        if lang == "ko":
+            wk = ("월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일")[now.weekday()]
+            return {
+                "short_date_pat": "yyyy-MM-dd",
+                "long_date_pat": "yyyy'년' M'월' d'일' dddd",
+                "short_time_pat": "HH:mm",
+                "long_time_pat": "HH:mm:ss",
+                "short_date": now.strftime("%Y-%m-%d"),
+                "long_date": f"{now.year}년 {now.month}월 {now.day}일 {wk}",
+                "short_time": now.strftime("%H:%M"),
+                "long_time": now.strftime("%H:%M:%S"),
+                "first_day": self.i18n.t("reg.first_day_sun"),
+            }
+        return {
+            "short_date_pat": "M/d/yyyy",
+            "long_date_pat": "dddd, MMMM d, yyyy",
+            "short_time_pat": "HH:mm",
+            "long_time_pat": "HH:mm:ss",
+            "short_date": f"{now.month}/{now.day}/{now.year}",
+            "long_date": now.strftime("%A, %B %d, %Y"),
+            "short_time": now.strftime("%H:%M"),
+            "long_time": now.strftime("%H:%M:%S"),
+            "first_day": self.i18n.t("reg.first_day_sun"),
+        }
 
     def _rebuild_region_page(self) -> None:
         container = self._page_containers["region"]
         clear_box(container)
         self._reg_widgets = {}
+        self._clock_preview_labels = {}
         t = self.i18n.t
         rinfo = collect_region_info()
         has_gs = self.gsettings is not None
 
+        nb_ref: list[Gtk.Notebook] = []
+
+        def _select_tab(idx: int) -> None:
+            self._region_active_tab = idx
+            if nb_ref:
+                nb_ref[0].set_current_page(idx)
+
         shell, pane = self._make_subpage_shell(
             "region",
             primary_links=[
-                (t("app.region"), lambda: None, True),
-                (t("app.personalization"), lambda: self.navigate("personalization"), False),
+                (t("app.region"), lambda: _select_tab(0), True),
+                (t("reg.sidebar_formats"), lambda: _select_tab(0), False),
+                (t("reg.sidebar_lang"), lambda: _select_tab(2), False),
                 (t("reg.btn_datetime"), lambda: self._dispatch_action(("gcc", "datetime")), False),
             ],
             see_also_links=[
+                (t("app.personalization"), lambda: self.navigate("personalization")),
                 (t("app.system"), lambda: self.navigate("system")),
                 (t("reg.btn_region"), lambda: self._dispatch_action(("gcc", "region"))),
             ],
         )
+        pane.set_spacing(8)
         container.append(shell)
 
-        title = Gtk.Label(label=t("reg.title"), xalign=0.0)
+        title = Gtk.Label(label=t("app.region"), xalign=0.0)
         title.add_css_class("cp-page-title")
         pane.append(title)
-
-        sub = Gtk.Label(label=t("reg.subtitle"), xalign=0.0)
-        sub.add_css_class("cp-page-subtitle")
-        pane.append(sub)
-
-        # Section 1: Live Analog + Digital Clock & Timezone
-        pane.append(self._make_section_header(t("reg.sec_clock")))
-
-        clock_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
-        clock_card.add_css_class("cp-card")
-        pane.append(clock_card)
-
-        self._clock_da = make_analog_clock_widget()
-        clock_card.append(self._clock_da)
-
-        clock_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        clock_info.set_hexpand(True)
-        clock_info.set_valign(Gtk.Align.CENTER)
-        clock_card.append(clock_info)
-
-        self._clock_time_lbl = Gtk.Label(xalign=0.0)
-        self._clock_time_lbl.add_css_class("cp-clock-time")
-        clock_info.append(self._clock_time_lbl)
-
-        self._clock_date_lbl = Gtk.Label(xalign=0.0)
-        self._clock_date_lbl.add_css_class("cp-clock-date")
-        clock_info.append(self._clock_date_lbl)
-
-        clock_info.append(self._make_kv_row(t("reg.timezone"), rinfo["timezone"], strong=True))
-        clock_info.append(
-            self._make_kv_row(
-                t("reg.ntp"),
-                t("reg.ntp_on") if rinfo["ntp_synced"] else t("reg.ntp_off"),
-            )
-        )
-        self._tick_clock()
-
-        # Section 2: Direct Live Aero7 Theme Language & Plugin Language Dropdowns
-        pane.append(self._make_section_header(t("reg.sec_lang")))
-
-        lang_hint = Gtk.Label(label=t("reg.lang_hint"), xalign=0.0)
-        lang_hint.add_css_class("cp-page-subtitle")
-        lang_hint.set_wrap(True)
-        pane.append(lang_hint)
-
-        lang_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        lang_card.add_css_class("cp-card")
-        pane.append(lang_card)
 
         lang_labels = [
             t("reg.lang_auto"),
@@ -4154,20 +5548,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             "한국어",
         ]
 
-        for gs_key, label_key in (
-            ("theme-language", "reg.theme_lang"),
-            ("plugin-language", "reg.plugin_lang"),
-        ):
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-            kl = Gtk.Label(label=t(label_key), xalign=0.0)
-            kl.add_css_class("cp-field-val-strong")
-            kl.set_hexpand(True)
-            row.append(kl)
-
+        def _make_lang_dropdown(gs_key: str) -> Gtk.DropDown:
             dd = Gtk.DropDown.new_from_strings(lang_labels)
             dd.add_css_class("cp-dropdown")
             dd.set_sensitive(has_gs)
-
             cur_code = "auto"
             if self.gsettings is not None:
                 try:
@@ -4190,31 +5574,230 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                         pass
 
             dd.connect("notify::selected", _on_lang_dd)
+            return dd
+
+        # Compact Classic Win32 4-Tab Property Sheet (Formats / Location / Keyboards & Languages / Administrative)
+        sheet_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        sheet_wrap.set_size_request(620, -1)
+        sheet_wrap.set_halign(Gtk.Align.START)
+        pane.append(sheet_wrap)
+
+        nb = Gtk.Notebook()
+        nb.add_css_class("aero7-tabs")
+        nb.set_hexpand(True)
+        nb_ref.append(nb)
+
+        # ---- Tab 0: Formats ----
+        tab_fmt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        tab_fmt.add_css_class("cp-win7-tab-sheet")
+
+        fmt_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        fmt_lbl = Gtk.Label(label=t("reg.format_label"), xalign=0.0)
+        fmt_lbl.add_css_class("cp-field-key")
+        fmt_lbl.set_size_request(146, -1)
+        fmt_row.append(fmt_lbl)
+        dd_fmt = _make_lang_dropdown("theme-language")
+        dd_fmt.set_hexpand(True)
+        fmt_row.append(dd_fmt)
+        tab_fmt.append(fmt_row)
+
+        now = datetime.datetime.now()
+        samples = self._format_region_samples(now)
+
+        tab_fmt.append(self._make_section_header(t("reg.sec_dt_formats")))
+        pat_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        pat_box.set_margin_start(8)
+        pat_box.append(self._make_kv_row(t("reg.short_date"), samples["short_date_pat"], key_width=146))
+        pat_box.append(self._make_kv_row(t("reg.long_date"), samples["long_date_pat"], key_width=146))
+        pat_box.append(self._make_kv_row(t("reg.short_time"), samples["short_time_pat"], key_width=146))
+        pat_box.append(self._make_kv_row(t("reg.long_time"), samples["long_time_pat"], key_width=146))
+        pat_box.append(self._make_kv_row(t("reg.first_day"), samples["first_day"], key_width=146))
+        tab_fmt.append(pat_box)
+
+        ex_outer, ex_body = self._make_groupbox(t("reg.sec_examples"))
+        ex_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        ex_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        ex_left.set_hexpand(True)
+
+        for key_id, lbl_key in (
+            ("short_date", "reg.short_date"),
+            ("long_date", "reg.long_date"),
+            ("short_time", "reg.short_time"),
+            ("long_time", "reg.long_time"),
+        ):
+            r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            kl = Gtk.Label(label=t(lbl_key), xalign=0.0)
+            kl.add_css_class("cp-field-key")
+            kl.set_size_request(126, -1)
+            r.append(kl)
+            vl = Gtk.Label(label=samples[key_id], xalign=0.0)
+            vl.add_css_class("cp-field-val")
+            vl.set_selectable(True)
+            r.append(vl)
+            ex_left.append(r)
+            self._clock_preview_labels[key_id] = vl
+
+        self._clock_date_lbl = self._clock_preview_labels["long_date"]
+        self._clock_time_lbl = self._clock_preview_labels["long_time"]
+        ex_row.append(ex_left)
+
+        self._clock_da = make_analog_clock_widget(size=72)
+        ex_row.append(self._clock_da)
+        ex_body.append(ex_row)
+        tab_fmt.append(ex_outer)
+
+        fmt_act = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        fmt_act.set_halign(Gtk.Align.END)
+        btn_add = Gtk.Button(label=t("reg.btn_additional"))
+        btn_add.add_css_class("aero7-win7-btn")
+        btn_add.connect("clicked", lambda _b: self._dispatch_action(("gcc", "datetime")))
+        fmt_act.append(btn_add)
+        tab_fmt.append(fmt_act)
+
+        nb.append_page(tab_fmt, Gtk.Label(label=t("reg.tab_formats")))
+
+        # ---- Tab 1: Location ----
+        tab_loc = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        tab_loc.add_css_class("cp-win7-tab-sheet")
+
+        loc_hint = Gtk.Label(label=t("reg.location_hint"), xalign=0.0)
+        loc_hint.add_css_class("cp-page-subtitle")
+        loc_hint.set_wrap(True)
+        tab_loc.append(loc_hint)
+
+        loc_outer, loc_body = self._make_groupbox(t("reg.sec_location"))
+        loc_body.append(self._make_kv_row(t("reg.timezone"), rinfo["timezone"], strong=True, key_width=156))
+        loc_body.append(
+            self._make_kv_row(
+                t("reg.ntp"),
+                t("reg.ntp_on") if rinfo["ntp_synced"] else t("reg.ntp_off"),
+                key_width=156,
+            )
+        )
+        sys_locale = os.environ.get("LC_ALL") or os.environ.get("LANG") or "en_US.UTF-8"
+        loc_body.append(self._make_kv_row(t("reg.sys_locale"), sys_locale, key_width=156))
+        tab_loc.append(loc_outer)
+
+        loc_act = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        loc_act.set_halign(Gtk.Align.END)
+        btn_loc_dt = Gtk.Button(label=t("reg.btn_datetime"))
+        btn_loc_dt.add_css_class("aero7-win7-btn")
+        btn_loc_dt.connect("clicked", lambda _b: self._dispatch_action(("gcc", "datetime")))
+        loc_act.append(btn_loc_dt)
+        tab_loc.append(loc_act)
+
+        nb.append_page(tab_loc, Gtk.Label(label=t("reg.tab_location")))
+
+        # ---- Tab 2: Keyboards and Languages ----
+        tab_kb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        tab_kb.add_css_class("cp-win7-tab-sheet")
+
+        kb_outer, kb_body = self._make_groupbox(t("reg.sec_keyboards"))
+        kb_hint = Gtk.Label(label=t("reg.keyboards_hint"), xalign=0.0)
+        kb_hint.add_css_class("cp-page-subtitle")
+        kb_hint.set_wrap(True)
+        kb_body.append(kb_hint)
+        kb_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        kb_btn_row.set_halign(Gtk.Align.START)
+        btn_kb = Gtk.Button(label=t("reg.btn_keyboards"))
+        btn_kb.add_css_class("aero7-win7-btn")
+        btn_kb.connect("clicked", lambda _b: self._dispatch_action(("gcc", "keyboard")))
+        kb_btn_row.append(btn_kb)
+        kb_body.append(kb_btn_row)
+        tab_kb.append(kb_outer)
+
+        dl_outer, dl_body = self._make_groupbox(t("reg.sec_display_lang"))
+        for gs_key, label_key in (
+            ("theme-language", "reg.theme_lang"),
+            ("plugin-language", "reg.plugin_lang"),
+        ):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            kl = Gtk.Label(label=t(label_key), xalign=0.0)
+            kl.add_css_class("cp-field-key")
+            kl.set_size_request(156, -1)
+            row.append(kl)
+            dd = _make_lang_dropdown(gs_key)
+            dd.set_hexpand(True)
             row.append(dd)
-            lang_card.append(row)
+            dl_body.append(row)
             self._reg_widgets[gs_key] = dd
 
-        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        act_row.set_margin_top(10)
-        act_row.set_halign(Gtk.Align.END)
+        dl_hint = Gtk.Label(label=t("reg.lang_hint"), xalign=0.0)
+        dl_hint.add_css_class("cp-page-subtitle")
+        dl_hint.set_wrap(True)
+        dl_body.append(dl_hint)
+        tab_kb.append(dl_outer)
 
-        btn_dt = Gtk.Button(label=t("reg.btn_datetime"))
-        btn_dt.add_css_class("aero7-win7-btn")
-        btn_dt.connect("clicked", lambda _b: self._dispatch_action(("gcc", "datetime")))
-        act_row.append(btn_dt)
+        nb.append_page(tab_kb, Gtk.Label(label=t("reg.tab_keyboards")))
 
+        # ---- Tab 3: Administrative ----
+        tab_adm = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        tab_adm.add_css_class("cp-win7-tab-sheet")
+
+        w_outer, w_body = self._make_groupbox(t("reg.sec_welcome"))
+        w_hint = Gtk.Label(label=t("reg.welcome_hint"), xalign=0.0)
+        w_hint.add_css_class("cp-page-subtitle")
+        w_hint.set_wrap(True)
+        w_body.append(w_hint)
+        w_body.append(self._make_kv_row(t("reg.theme_lang"), self.i18n.lang, strong=True, key_width=156))
+        w_body.append(self._make_kv_row(t("reg.sys_locale"), sys_locale, key_width=156))
+        tab_adm.append(w_outer)
+
+        nu_outer, nu_body = self._make_groupbox(t("reg.sec_non_unicode"))
+        nu_body.append(
+            self._make_kv_row(
+                t("reg.encoding_label"),
+                sys.getdefaultencoding().upper(),
+                key_width=156,
+            )
+        )
+        nu_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        nu_btn_row.set_halign(Gtk.Align.START)
         btn_rg = Gtk.Button(label=t("reg.btn_region"))
         btn_rg.add_css_class("aero7-win7-btn")
         btn_rg.connect("clicked", lambda _b: self._dispatch_action(("gcc", "region")))
-        act_row.append(btn_rg)
-        pane.append(act_row)
+        nu_btn_row.append(btn_rg)
+        nu_body.append(nu_btn_row)
+        tab_adm.append(nu_outer)
+
+        nb.append_page(tab_adm, Gtk.Label(label=t("reg.tab_admin")))
+
+        nb.set_current_page(max(0, min(3, self._region_active_tab)))
+
+        def _on_switch_page(_nb: Gtk.Notebook, _page: Gtk.Widget, page_num: int) -> None:
+            self._region_active_tab = int(page_num)
+
+        nb.connect("switch-page", _on_switch_page)
+        sheet_wrap.append(nb)
+
+        # Compact bottom dialog action links matching classic Win7 Region & Language
+        foot_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        foot_row.set_halign(Gtk.Align.END)
+        btn_dt = Gtk.Button(label=t("reg.btn_datetime"))
+        btn_dt.add_css_class("aero7-win7-btn")
+        btn_dt.connect("clicked", lambda _b: self._dispatch_action(("gcc", "datetime")))
+        foot_row.append(btn_dt)
+
+        btn_rg2 = Gtk.Button(label=t("reg.btn_region"))
+        btn_rg2.add_css_class("aero7-win7-btn")
+        btn_rg2.connect("clicked", lambda _b: self._dispatch_action(("gcc", "region")))
+        foot_row.append(btn_rg2)
+        sheet_wrap.append(foot_row)
+
+        self._tick_clock()
 
     def _tick_clock(self) -> bool:
         now = datetime.datetime.now()
-        if self._clock_time_lbl is not None:
-            self._clock_time_lbl.set_text(now.strftime("%H:%M:%S"))
-        if self._clock_date_lbl is not None:
-            self._clock_date_lbl.set_text(now.strftime("%Y-%m-%d  (%A)"))
+        if self._clock_preview_labels:
+            samples = self._format_region_samples(now)
+            for k, lbl in self._clock_preview_labels.items():
+                if k in samples:
+                    lbl.set_text(samples[k])
+        else:
+            if self._clock_time_lbl is not None:
+                self._clock_time_lbl.set_text(now.strftime("%H:%M:%S"))
+            if self._clock_date_lbl is not None:
+                self._clock_date_lbl.set_text(now.strftime("%Y-%m-%d  (%A)"))
         if self._clock_da is not None:
             self._clock_da.queue_draw()
         return True

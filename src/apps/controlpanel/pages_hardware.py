@@ -699,6 +699,83 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "defp.notice_aero7_none": "No installed Aero7 desktop entries were found to apply.",
         "defp.notice_potplayer_set": "PotPlayer Linux is now the default Video and Audio player.",
         "defp.notice_potplayer_missing": "PotPlayer Linux (org.potplayer.Linux.desktop) is not installed.",
+        # --- M10.3 / M10.4 Win7 4-Tab Sound Dialog & De-Cardified Hardware Pages ---
+        "snd.dlg.title": "Sound",
+        "snd.dlg.tab_playback": "Playback",
+        "snd.dlg.tab_recording": "Recording",
+        "snd.dlg.tab_sounds": "Sounds",
+        "snd.dlg.tab_communications": "Communications",
+        "snd.dlg.playback_desc": "Select a playback device below to modify its settings:",
+        "snd.dlg.recording_desc": "Select a recording device below to modify its settings:",
+        "snd.dlg.dev_default": "Default Device",
+        "snd.dlg.dev_ready": "Ready",
+        "snd.dlg.dev_muted_tag": "(Muted)",
+        "snd.dlg.speakers_generic": "Speakers",
+        "snd.dlg.mic_generic": "Microphone",
+        "snd.dlg.btn_configure": "Configure",
+        "snd.dlg.btn_set_default": "Set Default",
+        "snd.dlg.btn_properties": "Properties",
+        "snd.dlg.dev_props_title": "{name} Properties",
+        "snd.dlg.dev_props_levels": "Levels",
+        "snd.dlg.dev_props_general": "General",
+        "snd.dlg.dev_props_device": "Device:",
+        "snd.dlg.dev_props_status": "Status:",
+        "snd.dlg.dev_props_engine": "Audio Engine:",
+        "snd.dlg.dev_props_test": "Test Sound",
+        "snd.dlg.sounds_intro": "A sound scheme is a set of sounds applied to events in Windows and programs. You can select an existing scheme or save one you have modified.",
+        "snd.dlg.scheme_accel": "Sound Scheme:",
+        "snd.dlg.btn_save_as_accel": "Save As...",
+        "snd.dlg.btn_delete_accel": "Delete",
+        "snd.dlg.play_startup_accel": "Play Windows Startup sound",
+        "snd.dlg.events_accel": "Program Events:",
+        "snd.dlg.tree_root_windows": "Windows",
+        "snd.dlg.sounds_file_accel": "Sounds:",
+        "snd.dlg.btn_test_t": "Test",
+        "snd.dlg.btn_browse_b": "Browse...",
+        "snd.dlg.comm_intro": "Windows can automatically adjust the volume of different sounds when you are using your PC to place or receive telephone calls.",
+        "snd.dlg.comm_prompt": "When Windows detects communications activity:",
+        "snd.dlg.comm_mute": "Mute all other sounds",
+        "snd.dlg.comm_reduce_80": "Reduce the volume of other sounds by 80%",
+        "snd.dlg.comm_reduce_50": "Reduce the volume of other sounds by 50%",
+        "snd.dlg.comm_none": "Do nothing",
+        "snd.dlg.notice_applied": "Sound settings applied.",
+        "snd.dlg.notice_configure_tested": "Played stereo test tone on \"{name}\".",
+        "snd.hub.manage_devices": "Manage audio devices",
+        "snd.hub.manage_devices_desc": "Configure speakers, headphones, microphones, and default playback or recording devices.",
+        "snd.hub.change_sounds": "Change system sounds",
+        "snd.hub.change_sounds_desc": "Choose a Windows 7 sound scheme, customize individual program events, and toggle the Windows Startup chime.",
+        "snd.hub.adjust_volume": "Adjust system volume",
+        "snd.hub.adjust_volume_desc": "Adjust output/input device levels, preview test tones, or configure communications attenuation.",
+        "snd.hub.quick_summary": "Live Audio Summary & Quick Sound Scheme",
+        "snd.hub.customize_events_link": "Customize event sounds...",
+        "snd.hub.recording_link": "Recording devices...",
+        "snd.hub.comm_link": "Communications...",
+        "disp.win7_heading": "Make it easier to read what's on your screen",
+        "disp.win7_intro": "You can change the size of text and other items on your screen by choosing one of these options.",
+        "disp.preview_label": "Preview",
+        "disp.btn_apply": "Apply",
+        "disp.notice_scale_applied": "Display text scaling set to {pct}%.",
+        "disp.sidebar_resolution": "Adjust resolution",
+        "disp.sidebar_settings": "Change display settings",
+        "disp.custom_dpi_link": "Set custom text size (DPI)",
+        "mouse.hub.props_title": "Change mouse settings",
+        "mouse.hub.props_desc": "Open the classic 4-tab Mouse Properties window to configure buttons, double-click speed, pointers, motion, and wheel.",
+        "mouse.hub.pointers_title": "Change how the mouse pointer looks",
+        "mouse.hub.pointers_desc": "Choose a Windows Aero pointer scheme, browse custom .cur or XCursor files, and toggle pointer shadow.",
+        "mouse.hub.wheel_title": "Change pointer motion and wheel scrolling",
+        "mouse.hub.wheel_desc": "Adjust pointer speed, enhanced precision, Ctrl pointer locator, and vertical or horizontal wheel scrolling.",
+        "mouse.hub.quick_sec": "Quick Mouse & Cursor Summary",
+        "defp.win7_heading": "Choose the programs that Windows uses by default",
+        "defp.entry_set_default": "Set your default programs",
+        "defp.entry_set_default_desc": "Make a program the default for all file types and protocols it can open.",
+        "defp.entry_assoc": "Associate a file type or protocol with a program",
+        "defp.entry_assoc_desc": "Make a file type or protocol (such as .mp3 or http://) always open in a specific program.",
+        "defp.entry_aero7": "Restore Aero7 Suite default programs",
+        "defp.entry_aero7_desc": "Assign Aero7 Explorer, Notepad, and Photo Viewer as default handlers for folders, text files, and images.",
+        "defp.entry_access": "Set program access and computer defaults",
+        "defp.entry_access_desc": "Control access to media and desktop default apps (supports PotPlayer Linux and GNOME Default Apps).",
+        "defp.col_category": "Category",
+        "defp.col_current": "Current Default Program",
     },
     "zh-CN": {
         # --- Sound Page ---
@@ -968,6 +1045,83 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "defp.notice_aero7_none": "未检测到已安装的 Aero7 桌面应用项。",
         "defp.notice_potplayer_set": "已将 PotPlayer 设为默认视频与音频播放器。",
         "defp.notice_potplayer_missing": "当前未安装 PotPlayer（未找到 org.potplayer.Linux.desktop）。",
+        # --- M10.3 / M10.4 Win7 4-Tab Sound Dialog & De-Cardified Hardware Pages ---
+        "snd.dlg.title": "声音",
+        "snd.dlg.tab_playback": "播放",
+        "snd.dlg.tab_recording": "录制",
+        "snd.dlg.tab_sounds": "声音",
+        "snd.dlg.tab_communications": "通信",
+        "snd.dlg.playback_desc": "在下面选择一个播放设备以修改其设置:",
+        "snd.dlg.recording_desc": "在下面选择一个录制设备以修改其设置:",
+        "snd.dlg.dev_default": "默认设备",
+        "snd.dlg.dev_ready": "就绪",
+        "snd.dlg.dev_muted_tag": "(已静音)",
+        "snd.dlg.speakers_generic": "扬声器",
+        "snd.dlg.mic_generic": "麦克风",
+        "snd.dlg.btn_configure": "配置(C)",
+        "snd.dlg.btn_set_default": "设为默认值(S)",
+        "snd.dlg.btn_properties": "属性(P)",
+        "snd.dlg.dev_props_title": "{name} 属性",
+        "snd.dlg.dev_props_levels": "级别",
+        "snd.dlg.dev_props_general": "常规",
+        "snd.dlg.dev_props_device": "设备:",
+        "snd.dlg.dev_props_status": "状态:",
+        "snd.dlg.dev_props_engine": "音频引擎:",
+        "snd.dlg.dev_props_test": "测试音",
+        "snd.dlg.sounds_intro": "声音方案是应用于 Windows 和程序中的事件的一组声音。您可以选择现有方案或保存已修改的方案。",
+        "snd.dlg.scheme_accel": "声音方案(S):",
+        "snd.dlg.btn_save_as_accel": "另存为(A)...",
+        "snd.dlg.btn_delete_accel": "删除(D)",
+        "snd.dlg.play_startup_accel": "播放 Windows 启动声音(W)",
+        "snd.dlg.events_accel": "程序事件(P):",
+        "snd.dlg.tree_root_windows": "Windows",
+        "snd.dlg.sounds_file_accel": "声音(N):",
+        "snd.dlg.btn_test_t": "测试(T)",
+        "snd.dlg.btn_browse_b": "浏览(B)...",
+        "snd.dlg.comm_intro": "当使用计算机拨打或接听电话时，Windows 可以自动调整不同声音的音量。",
+        "snd.dlg.comm_prompt": "当 Windows 检测到通信活动时:",
+        "snd.dlg.comm_mute": "将所有其他声音静音(M)",
+        "snd.dlg.comm_reduce_80": "将其他声音的音量减小 80%(R)",
+        "snd.dlg.comm_reduce_50": "将其他声音的音量减小 50%(E)",
+        "snd.dlg.comm_none": "不执行任何操作(D)",
+        "snd.dlg.notice_applied": "声音设置已应用。",
+        "snd.dlg.notice_configure_tested": "已在“{name}”上播放立体声测试音。",
+        "snd.hub.manage_devices": "管理音频设备",
+        "snd.hub.manage_devices_desc": "配置扬声器、耳机、麦克风以及默认播放或录制设备。",
+        "snd.hub.change_sounds": "更改系统声音",
+        "snd.hub.change_sounds_desc": "选择 Windows 7 声音方案、自定义单个程序事件音效以及开关 Windows 启动声音。",
+        "snd.hub.adjust_volume": "调整系统音量",
+        "snd.hub.adjust_volume_desc": "调节输出/输入设备音量级别、试听测试音或配置通信音量衰减。",
+        "snd.hub.quick_summary": "实时音频摘要与方案快速切换",
+        "snd.hub.customize_events_link": "自定义事件音效...",
+        "snd.hub.recording_link": "录制设备...",
+        "snd.hub.comm_link": "通信设置...",
+        "disp.win7_heading": "使屏幕上的内容更易于阅读",
+        "disp.win7_intro": "通过选择其中一个选项，可以更改屏幕上的文本大小以及其他项。",
+        "disp.preview_label": "预览",
+        "disp.btn_apply": "应用(A)",
+        "disp.notice_scale_applied": "显示文本缩放已应用为 {pct}%。",
+        "disp.sidebar_resolution": "调整分辨率",
+        "disp.sidebar_settings": "更改显示器设置",
+        "disp.custom_dpi_link": "设置自定义文本大小(DPI)",
+        "mouse.hub.props_title": "更改鼠标设置",
+        "mouse.hub.props_desc": "打开经典 4 标签「鼠标 属性」弹窗，配置鼠标键、双击速度、指针方案、移动速度与滑轮。",
+        "mouse.hub.pointers_title": "更改鼠标指针的外观",
+        "mouse.hub.pointers_desc": "选择 Windows Aero 指针方案、为 15 项指针角色浏览自定义光标或开关指针阴影。",
+        "mouse.hub.wheel_title": "更改指针移动选项与滑轮滚动",
+        "mouse.hub.wheel_desc": "调节指针移动速度、提高精确度、按 Ctrl 显示指针位置以及垂直/水平滚轮行数。",
+        "mouse.hub.quick_sec": "常用鼠标与光标快速调节",
+        "defp.win7_heading": "选择 Windows 默认使用的程序",
+        "defp.entry_set_default": "设置默认程序",
+        "defp.entry_set_default_desc": "使程序成为可以打开所有文件类型和协议的默认程序。",
+        "defp.entry_assoc": "将文件类型或协议与程序关联",
+        "defp.entry_assoc_desc": "使文件类型或协议(如 .mp3 或 http://)始终在特定程序中打开。",
+        "defp.entry_aero7": "恢复 Aero7 套件默认程序",
+        "defp.entry_aero7_desc": "一键将 Aero7 资源管理器、记事本与照片查看器设为文件夹、文本文档与图片的默认程序。",
+        "defp.entry_access": "设置程序访问和计算机的默认值",
+        "defp.entry_access_desc": "控制对音视频与桌面默认程序的访问（支持一键联动 PotPlayer Linux 或 GNOME 默认应用）。",
+        "defp.col_category": "类别",
+        "defp.col_current": "当前默认程序",
     },
     "zh-TW": {
         # --- Sound Page ---
@@ -1237,6 +1391,83 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "defp.notice_aero7_none": "找不到已安裝的 Aero7 應用程式項目。",
         "defp.notice_potplayer_set": "已將 PotPlayer 設為預設影片與音訊播放器。",
         "defp.notice_potplayer_missing": "尚未安裝 PotPlayer（找不到 org.potplayer.Linux.desktop）。",
+        # --- M10.3 / M10.4 Win7 4-Tab Sound Dialog & De-Cardified Hardware Pages ---
+        "snd.dlg.title": "音效",
+        "snd.dlg.tab_playback": "播放",
+        "snd.dlg.tab_recording": "錄製",
+        "snd.dlg.tab_sounds": "音效",
+        "snd.dlg.tab_communications": "通訊",
+        "snd.dlg.playback_desc": "在下面選取播放裝置來修改其設定:",
+        "snd.dlg.recording_desc": "在下面選取錄製裝置來修改其設定:",
+        "snd.dlg.dev_default": "預設裝置",
+        "snd.dlg.dev_ready": "就緒",
+        "snd.dlg.dev_muted_tag": "(已靜音)",
+        "snd.dlg.speakers_generic": "喇叭",
+        "snd.dlg.mic_generic": "麥克風",
+        "snd.dlg.btn_configure": "設定(C)",
+        "snd.dlg.btn_set_default": "設為預設值(S)",
+        "snd.dlg.btn_properties": "內容(P)",
+        "snd.dlg.dev_props_title": "{name} 內容",
+        "snd.dlg.dev_props_levels": "等級",
+        "snd.dlg.dev_props_general": "一般",
+        "snd.dlg.dev_props_device": "裝置:",
+        "snd.dlg.dev_props_status": "狀態:",
+        "snd.dlg.dev_props_engine": "音訊引擎:",
+        "snd.dlg.dev_props_test": "測試音效",
+        "snd.dlg.sounds_intro": "音效配置是一組套用到 Windows 與程式事件的音效。您可以選取現有的配置，或是儲存已修改的配置。",
+        "snd.dlg.scheme_accel": "音效配置(S):",
+        "snd.dlg.btn_save_as_accel": "另存新檔(A)...",
+        "snd.dlg.btn_delete_accel": "刪除(D)",
+        "snd.dlg.play_startup_accel": "播放 Windows 啟動音效(W)",
+        "snd.dlg.events_accel": "程式事件(P):",
+        "snd.dlg.tree_root_windows": "Windows",
+        "snd.dlg.sounds_file_accel": "音效(N):",
+        "snd.dlg.btn_test_t": "測試(T)",
+        "snd.dlg.btn_browse_b": "瀏覽(B)...",
+        "snd.dlg.comm_intro": "當您使用電腦撥打或接聽電話時，Windows 可以自動調整不同音效的音量。",
+        "snd.dlg.comm_prompt": "當 Windows 偵測到通訊活動時:",
+        "snd.dlg.comm_mute": "將所有其他音效靜音(M)",
+        "snd.dlg.comm_reduce_80": "將其他音效的音量降低 80%(R)",
+        "snd.dlg.comm_reduce_50": "將其他音效的音量降低 50%(E)",
+        "snd.dlg.comm_none": "不執行任何動作(D)",
+        "snd.dlg.notice_applied": "音效設定已套用。",
+        "snd.dlg.notice_configure_tested": "已在「{name}」上播放立體聲測試音。",
+        "snd.hub.manage_devices": "管理音訊裝置",
+        "snd.hub.manage_devices_desc": "設定喇叭、耳機、麥克風及預設播放或錄製裝置。",
+        "snd.hub.change_sounds": "變更系統音效",
+        "snd.hub.change_sounds_desc": "選擇 Windows 7 音效配置、自訂個別程式事件音效，並切換 Windows 啟動音效。",
+        "snd.hub.adjust_volume": "調整系統音量",
+        "snd.hub.adjust_volume_desc": "調整輸出/輸入裝置音量等級、試聽測試音或設定通訊音量衰減。",
+        "snd.hub.quick_summary": "即時音訊摘要與配置快速切換",
+        "snd.hub.customize_events_link": "自訂事件音效...",
+        "snd.hub.recording_link": "錄製裝置...",
+        "snd.hub.comm_link": "通訊設定...",
+        "disp.win7_heading": "讓螢幕上的內容更容易閱讀",
+        "disp.win7_intro": "您可以選擇下列其中一個選項，來變更螢幕上文字與其他項目的大小。",
+        "disp.preview_label": "預覽",
+        "disp.btn_apply": "套用(A)",
+        "disp.notice_scale_applied": "顯示文字縮放已套用為 {pct}%。",
+        "disp.sidebar_resolution": "調整解析度",
+        "disp.sidebar_settings": "變更顯示器設定",
+        "disp.custom_dpi_link": "設定自訂文字大小(DPI)",
+        "mouse.hub.props_title": "變更滑鼠設定",
+        "mouse.hub.props_desc": "開啟經典 4 分頁「滑鼠 內容」視窗，設定按鍵、按兩下速度、指標配置、移動速度與滾輪。",
+        "mouse.hub.pointers_title": "變更滑鼠指標外觀",
+        "mouse.hub.pointers_desc": "選擇 Windows Aero 指標配置、為 15 種指標角色瀏覽自訂游標或切換指標陰影。",
+        "mouse.hub.wheel_title": "變更指標移動選項與滾輪捲動",
+        "mouse.hub.wheel_desc": "調整指標移動速度、增強指標精確度、按 Ctrl 顯示指標位置以及垂直/水平滾輪行數。",
+        "mouse.hub.quick_sec": "常用滑鼠與游標快速調整",
+        "defp.win7_heading": "選擇 Windows 預設使用的程式",
+        "defp.entry_set_default": "設定預設程式",
+        "defp.entry_set_default_desc": "讓程式成為可開啟所有檔案類型與通訊協定的預設程式。",
+        "defp.entry_assoc": "將檔案類型或通訊協定與程式關聯",
+        "defp.entry_assoc_desc": "讓檔案類型或通訊協定(例如 .mp3 或 http://)一律以特定程式開啟。",
+        "defp.entry_aero7": "還原 Aero7 套件預設程式",
+        "defp.entry_aero7_desc": "一鍵將 Aero7 檔案總管、記事本與相片檢視器設為資料夾、文字檔與圖片的預設程式。",
+        "defp.entry_access": "設定程式存取及電腦預設值",
+        "defp.entry_access_desc": "控制影音與桌面預設程式存取（支援一鍵連動 PotPlayer Linux 或 GNOME 預設應用程式）。",
+        "defp.col_category": "類別",
+        "defp.col_current": "目前預設程式",
     },
     "ja": {
         # --- Sound Page ---
@@ -1506,6 +1737,83 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "defp.notice_aero7_none": "適用可能な Aero7 デスクトップ アプリが見つかりませんでした。",
         "defp.notice_potplayer_set": "PotPlayer Linux を既定の動画・音声プレーヤーに設定しました。",
         "defp.notice_potplayer_missing": "PotPlayer Linux（org.potplayer.Linux.desktop）はインストールされていません。",
+        # --- M10.3 / M10.4 Win7 4-Tab Sound Dialog & De-Cardified Hardware Pages ---
+        "snd.dlg.title": "サウンド",
+        "snd.dlg.tab_playback": "再生",
+        "snd.dlg.tab_recording": "録音",
+        "snd.dlg.tab_sounds": "サウンド",
+        "snd.dlg.tab_communications": "通信",
+        "snd.dlg.playback_desc": "設定を変更する再生デバイスを下から選択してください:",
+        "snd.dlg.recording_desc": "設定を変更する録音デバイスを下から選択してください:",
+        "snd.dlg.dev_default": "既定のデバイス",
+        "snd.dlg.dev_ready": "準備完了",
+        "snd.dlg.dev_muted_tag": "(ミュート)",
+        "snd.dlg.speakers_generic": "スピーカー",
+        "snd.dlg.mic_generic": "マイク",
+        "snd.dlg.btn_configure": "構成(C)",
+        "snd.dlg.btn_set_default": "既定値に設定(S)",
+        "snd.dlg.btn_properties": "プロパティ(P)",
+        "snd.dlg.dev_props_title": "{name} のプロパティ",
+        "snd.dlg.dev_props_levels": "レベル",
+        "snd.dlg.dev_props_general": "全般",
+        "snd.dlg.dev_props_device": "デバイス:",
+        "snd.dlg.dev_props_status": "状態:",
+        "snd.dlg.dev_props_engine": "オーディオ エンジン:",
+        "snd.dlg.dev_props_test": "テスト",
+        "snd.dlg.sounds_intro": "サウンド設定は、Windows やプログラムのイベントに適用されるサウンドの組み合わせです。既存の設定を選択するか、変更した設定を保存できます。",
+        "snd.dlg.scheme_accel": "サウンド設定(S):",
+        "snd.dlg.btn_save_as_accel": "名前を付けて保存(A)...",
+        "snd.dlg.btn_delete_accel": "削除(D)",
+        "snd.dlg.play_startup_accel": "Windows スタートアップのサウンドを再生する(W)",
+        "snd.dlg.events_accel": "プログラム イベント(P):",
+        "snd.dlg.tree_root_windows": "Windows",
+        "snd.dlg.sounds_file_accel": "サウンド(N):",
+        "snd.dlg.btn_test_t": "テスト(T)",
+        "snd.dlg.btn_browse_b": "参照(B)...",
+        "snd.dlg.comm_intro": "PC を使用して電話をかけたり受けたりしている場合、Windows は自動的に他のサウンドの音量を調整できます。",
+        "snd.dlg.comm_prompt": "Windows が通信アクティビティを検出したとき:",
+        "snd.dlg.comm_mute": "他のすべてのサウンドをミュートする(M)",
+        "snd.dlg.comm_reduce_80": "他のサウンドの音量を 80% 下げる(R)",
+        "snd.dlg.comm_reduce_50": "他のサウンドの音量を 50% 下げる(E)",
+        "snd.dlg.comm_none": "何もしない(D)",
+        "snd.dlg.notice_applied": "サウンド設定を適用しました。",
+        "snd.dlg.notice_configure_tested": "「{name}」でステレオ テスト音を再生しました。",
+        "snd.hub.manage_devices": "オーディオ デバイスの管理",
+        "snd.hub.manage_devices_desc": "スピーカー、ヘッドフォン、マイク、および既定の再生・録音デバイスを構成します。",
+        "snd.hub.change_sounds": "システムの音の変更",
+        "snd.hub.change_sounds_desc": "Windows 7 サウンド設定の選択、プログラム イベント音のカスタマイズ、スタートアップ音の切り替えを行います。",
+        "snd.hub.adjust_volume": "システム音量の調整",
+        "snd.hub.adjust_volume_desc": "出力・入力デバイスの音量レベル調整、テスト再生、または通信時の音量減衰を設定します。",
+        "snd.hub.quick_summary": "現在のオーディオ概要とサウンド設定の切り替え",
+        "snd.hub.customize_events_link": "イベント サウンドのカスタマイズ...",
+        "snd.hub.recording_link": "録音デバイス...",
+        "snd.hub.comm_link": "通信設定...",
+        "disp.win7_heading": "画面上のテキストやその他の項目の大きさの変更",
+        "disp.win7_intro": "これらのオプションのいずれかを選択して、画面上のテキストやその他の項目のサイズを変更できます。",
+        "disp.preview_label": "プレビュー",
+        "disp.btn_apply": "適用(A)",
+        "disp.notice_scale_applied": "テキストの拡大率を {pct}% に設定しました。",
+        "disp.sidebar_resolution": "解像度の調整",
+        "disp.sidebar_settings": "ディスプレイの設定の変更",
+        "disp.custom_dpi_link": "カスタム テキスト サイズの設定(DPI)",
+        "mouse.hub.props_title": "マウス設定の変更",
+        "mouse.hub.props_desc": "従来の 4 タブ「マウスのプロパティ」ウィンドウを開き、ボタン・ダブルクリック速度・ポインター・動作・ホイールを設定します。",
+        "mouse.hub.pointers_title": "マウス ポインターのデザインを変更する",
+        "mouse.hub.pointers_desc": "Windows Aero ポインター設定の選択、15 種類のカスタム カーソル設定、影の切り替えを行います。",
+        "mouse.hub.wheel_title": "ポインター動作とホイール スクロールの変更",
+        "mouse.hub.wheel_desc": "ポインター速度、精度を高める設定、Ctrl キー位置表示、縦横ホイール行数を調整します。",
+        "mouse.hub.quick_sec": "マウスとカーソルのクイック調整",
+        "defp.win7_heading": "Windows が既定で使用するプログラムを選択します",
+        "defp.entry_set_default": "既定のプログラムの設定",
+        "defp.entry_set_default_desc": "プログラムで開くことのできるすべてのファイルの種類とプロトコルの既定に設定します。",
+        "defp.entry_assoc": "ファイルの種類またはプロトコルのプログラムへの関連付け",
+        "defp.entry_assoc_desc": "ファイルの種類やプロトコル (.mp3 や http:// など) を常に特定のプログラムで開くようにします。",
+        "defp.entry_aero7": "Aero7 スイートの既定プログラムを復元",
+        "defp.entry_aero7_desc": "Aero7 エクスプローラー、メモ帳、フォト ビューアーをフォルダー・テキスト・画像の既定アプリに設定します。",
+        "defp.entry_access": "プログラムのアクセスとコンピューターの既定の設定",
+        "defp.entry_access_desc": "メディアおよびデスクトップの既定アプリへのアクセスを制御します（PotPlayer Linux や GNOME 設定に対応）。",
+        "defp.col_category": "カテゴリ",
+        "defp.col_current": "現在の既定プログラム",
     },
     "ko": {
         # --- Sound Page ---
@@ -1775,6 +2083,83 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "defp.notice_aero7_none": "적용할 설치된 Aero7 앱 항목을 찾지 못했습니다.",
         "defp.notice_potplayer_set": "PotPlayer Linux가 기본 동영상 및 오디오 플레이어로 설정되었습니다.",
         "defp.notice_potplayer_missing": "PotPlayer Linux(org.potplayer.Linux.desktop)가 설치되어 있지 않습니다.",
+        # --- M10.3 / M10.4 Win7 4-Tab Sound Dialog & De-Cardified Hardware Pages ---
+        "snd.dlg.title": "소리",
+        "snd.dlg.tab_playback": "재생",
+        "snd.dlg.tab_recording": "녹음",
+        "snd.dlg.tab_sounds": "소리",
+        "snd.dlg.tab_communications": "통신",
+        "snd.dlg.playback_desc": "설정을 수정할 재생 장치를 아래에서 선택하십시오:",
+        "snd.dlg.recording_desc": "설정을 수정할 녹음 장치를 아래에서 선택하십시오:",
+        "snd.dlg.dev_default": "기본 장치",
+        "snd.dlg.dev_ready": "준비됨",
+        "snd.dlg.dev_muted_tag": "(음소거됨)",
+        "snd.dlg.speakers_generic": "스피커",
+        "snd.dlg.mic_generic": "마이크",
+        "snd.dlg.btn_configure": "구성(C)",
+        "snd.dlg.btn_set_default": "기본값으로 설정(S)",
+        "snd.dlg.btn_properties": "속성(P)",
+        "snd.dlg.dev_props_title": "{name} 속성",
+        "snd.dlg.dev_props_levels": "수준",
+        "snd.dlg.dev_props_general": "일반",
+        "snd.dlg.dev_props_device": "장치:",
+        "snd.dlg.dev_props_status": "상태:",
+        "snd.dlg.dev_props_engine": "오디오 엔진:",
+        "snd.dlg.dev_props_test": "테스트 소리",
+        "snd.dlg.sounds_intro": "소리 구성표는 Windows 및 프로그램의 이벤트에 적용되는 소리 집합입니다. 기존 구성표를 선택하거나 수정한 구성표를 저장할 수 있습니다.",
+        "snd.dlg.scheme_accel": "소리 구성표(S):",
+        "snd.dlg.btn_save_as_accel": "다른 이름으로 저장(A)...",
+        "snd.dlg.btn_delete_accel": "삭제(D)",
+        "snd.dlg.play_startup_accel": "Windows 시작 소리 재생(W)",
+        "snd.dlg.events_accel": "프로그램 이벤트(P):",
+        "snd.dlg.tree_root_windows": "Windows",
+        "snd.dlg.sounds_file_accel": "소리(N):",
+        "snd.dlg.btn_test_t": "테스트(T)",
+        "snd.dlg.btn_browse_b": "찾아보기(B)...",
+        "snd.dlg.comm_intro": "PC를 사용하여 전화를 걸거나 받을 때 Windows에서 자동으로 다른 소리의 볼륨을 조절할 수 있습니다.",
+        "snd.dlg.comm_prompt": "Windows에서 통신 활동을 감지하는 경우:",
+        "snd.dlg.comm_mute": "다른 모든 소리 음소거(M)",
+        "snd.dlg.comm_reduce_80": "다른 소리의 볼륨을 80% 줄임(R)",
+        "snd.dlg.comm_reduce_50": "다른 소리의 볼륨을 50% 줄임(E)",
+        "snd.dlg.comm_none": "아무 작업도 안 함(D)",
+        "snd.dlg.notice_applied": "소리 설정이 적용되었습니다.",
+        "snd.dlg.notice_configure_tested": "\"{name}\"에서 스테레오 테스트 소리를 재생했습니다.",
+        "snd.hub.manage_devices": "오디오 장치 관리",
+        "snd.hub.manage_devices_desc": "스피커, 헤드폰, 마이크 및 기본 재생/녹음 장치를 구성합니다.",
+        "snd.hub.change_sounds": "시스템 소리 변경",
+        "snd.hub.change_sounds_desc": "Windows 7 소리 구성표를 선택하고 개별 프로그램 이벤트 소리와 시작 소리를 설정합니다.",
+        "snd.hub.adjust_volume": "시스템 볼륨 조절",
+        "snd.hub.adjust_volume_desc": "출력/입력 장치 볼륨 수준을 조절하고 테스트 소리를 재생하거나 통신 볼륨 감소를 설정합니다.",
+        "snd.hub.quick_summary": "현재 오디오 요약 및 구성표 빠른 전환",
+        "snd.hub.customize_events_link": "이벤트 소리 사용자 지정...",
+        "snd.hub.recording_link": "녹음 장치...",
+        "snd.hub.comm_link": "통신 설정...",
+        "disp.win7_heading": "화면의 내용을 더 쉽게 읽을 수 있도록 만들기",
+        "disp.win7_intro": "다음 옵션 중 하나를 선택하여 화면의 텍스트 및 기타 항목의 크기를 변경할 수 있습니다.",
+        "disp.preview_label": "미리 보기",
+        "disp.btn_apply": "적용(A)",
+        "disp.notice_scale_applied": "디스플레이 텍스트 배율이 {pct}%로 적용되었습니다.",
+        "disp.sidebar_resolution": "해상도 조정",
+        "disp.sidebar_settings": "디스플레이 설정 변경",
+        "disp.custom_dpi_link": "사용자 지정 텍스트 크기 설정(DPI)",
+        "mouse.hub.props_title": "마우스 설정 변경",
+        "mouse.hub.props_desc": "기본 4탭 '마우스 속성' 창을 열어 단추, 두 번 클릭 속도, 포인터, 동작 및 휠을 설정합니다.",
+        "mouse.hub.pointers_title": "마우스 포인터 모양 변경",
+        "mouse.hub.pointers_desc": "Windows Aero 포인터 구성표를 선택하고 15개 역할의 사용자 지정 커서 및 그림자를 설정합니다.",
+        "mouse.hub.wheel_title": "포인터 동작 및 휠 스크롤 변경",
+        "mouse.hub.wheel_desc": "포인터 속도, 정확도 향상, Ctrl 위치 표시 및 세로/가로 휠 스크롤을 조정합니다.",
+        "mouse.hub.quick_sec": "마우스 및 커서 빠른 조절",
+        "defp.win7_heading": "Windows에서 기본적으로 사용하는 프로그램 선택",
+        "defp.entry_set_default": "기본 프로그램 설정",
+        "defp.entry_set_default_desc": "프로그램이 열 수 있는 모든 파일 형식 및 프로토콜의 기본 프로그램으로 설정합니다.",
+        "defp.entry_assoc": "파일 형식 또는 프로토콜을 프로그램과 연결",
+        "defp.entry_assoc_desc": "파일 형식 또는 프로토콜(예: .mp3 또는 http://)을 항상 특정 프로그램에서 열도록 설정합니다.",
+        "defp.entry_aero7": "Aero7 제품군 기본 프로그램 복원",
+        "defp.entry_aero7_desc": "Aero7 탐색기, 메모장, 사진 뷰어를 폴더, 텍스트 및 이미지의 기본 프로그램으로 설정합니다.",
+        "defp.entry_access": "프로그램 액세스 및 컴퓨터 기본값 설정",
+        "defp.entry_access_desc": "미디어 및 데스크톱 기본 앱 액세스를 제어합니다 (PotPlayer Linux 및 GNOME 기본 앱 지원).",
+        "defp.col_category": "범주",
+        "defp.col_current": "현재 기본 프로그램",
     },
 }
 
@@ -1927,13 +2312,25 @@ def _parse_wpctl_status(text: str) -> tuple[list[dict[str, Any]], list[dict[str,
             continue
 
         if section in ("sinks", "sources"):
-            m = re.match(r"^(\*)?\s*(\d+)\.\s+(.+?)(?:\s+\[.*\])?$", cleaned)
+            m = re.match(r"^(\*)?\s*(\d+)\.\s+(.+?)(?:\s+\[(.*)\])?$", cleaned)
             if m:
-                item = {
+                bracket = m.group(4) or ""
+                vol_val: int | None = None
+                muted_val: bool | None = None
+                if bracket:
+                    vm = re.search(r"vol:\s*([0-9]+(?:\.[0-9]+)?)", bracket, re.IGNORECASE)
+                    if vm:
+                        vol_val = max(0, min(150, int(round(float(vm.group(1)) * 100.0))))
+                    muted_val = "MUTED" in bracket.upper()
+                item: dict[str, Any] = {
                     "id": m.group(2),
                     "name": m.group(3).strip(),
                     "default": bool(m.group(1)),
                 }
+                if vol_val is not None:
+                    item["volume"] = vol_val
+                if muted_val is not None:
+                    item["muted"] = muted_val
                 if section == "sinks":
                     sinks.append(item)
                 else:
@@ -2001,6 +2398,16 @@ def collect_audio_state() -> dict[str, Any]:
                 state["output_vol"], state["output_muted"] = sv
             if iv is not None:
                 state["input_vol"], state["input_muted"] = iv
+            for sk in sinks:
+                if "volume" not in sk:
+                    sk["volume"] = state["output_vol"] if sk.get("default") else 65
+                if "muted" not in sk:
+                    sk["muted"] = state["output_muted"] if sk.get("default") else False
+            for sr in sources:
+                if "volume" not in sr:
+                    sr["volume"] = state["input_vol"] if sr.get("default") else 65
+                if "muted" not in sr:
+                    sr["muted"] = state["input_muted"] if sr.get("default") else False
             return state
 
     pactl = shutil.which("pactl")
@@ -2034,33 +2441,43 @@ def collect_audio_state() -> dict[str, Any]:
     return state
 
 
-def _apply_audio_volume(backend: str, is_input: bool, pct: int) -> None:
+def _apply_audio_volume(
+    backend: str,
+    is_input: bool,
+    pct: int,
+    device_id: str | None = None,
+) -> None:
     pct = max(0, min(100, int(pct)))
     if backend == "wpctl":
         exe = shutil.which("wpctl")
         if exe:
-            target = "@DEFAULT_AUDIO_SOURCE@" if is_input else "@DEFAULT_AUDIO_SINK@"
+            target = str(device_id) if device_id else ("@DEFAULT_AUDIO_SOURCE@" if is_input else "@DEFAULT_AUDIO_SINK@")
             _run_cmd([exe, "set-volume", "-l", "1.0", target, f"{pct / 100.0:.2f}"])
             return
     exe = shutil.which("pactl")
     if exe:
         sub = "set-source-volume" if is_input else "set-sink-volume"
-        target = "@DEFAULT_SOURCE@" if is_input else "@DEFAULT_SINK@"
+        target = str(device_id) if device_id else ("@DEFAULT_SOURCE@" if is_input else "@DEFAULT_SINK@")
         _run_cmd([exe, sub, target, f"{pct}%"])
 
 
-def _apply_audio_mute(backend: str, is_input: bool, muted: bool) -> None:
+def _apply_audio_mute(
+    backend: str,
+    is_input: bool,
+    muted: bool,
+    device_id: str | None = None,
+) -> None:
     flag = "1" if muted else "0"
     if backend == "wpctl":
         exe = shutil.which("wpctl")
         if exe:
-            target = "@DEFAULT_AUDIO_SOURCE@" if is_input else "@DEFAULT_AUDIO_SINK@"
+            target = str(device_id) if device_id else ("@DEFAULT_AUDIO_SOURCE@" if is_input else "@DEFAULT_AUDIO_SINK@")
             _run_cmd([exe, "set-mute", target, flag])
             return
     exe = shutil.which("pactl")
     if exe:
         sub = "set-source-mute" if is_input else "set-sink-mute"
-        target = "@DEFAULT_SOURCE@" if is_input else "@DEFAULT_SINK@"
+        target = str(device_id) if device_id else ("@DEFAULT_SOURCE@" if is_input else "@DEFAULT_SINK@")
         _run_cmd([exe, sub, target, flag])
 
 
@@ -2200,6 +2617,9 @@ def _save_sound_schemes_store(store: dict[str, Any]) -> bool:
     return _write_json_dict(_sound_schemes_path(), store)
 
 
+SOUND_COMM_ACTIONS: tuple[str, ...] = ("mute", "reduce_80", "reduce_50", "none")
+
+
 def _load_sound_prefs() -> dict[str, Any]:
     return _read_json_dict(
         _sound_prefs_path(),
@@ -2207,12 +2627,82 @@ def _load_sound_prefs() -> dict[str, Any]:
             "version": 1,
             "play_startup_sound": True,
             "startup_sound_file": "",
+            "communications_action": "reduce_80",
         },
     )
 
 
 def _save_sound_prefs(prefs: dict[str, Any]) -> bool:
     return _write_json_dict(_sound_prefs_path(), prefs)
+
+
+def get_sound_communications_action() -> str:
+    """Read Win7 Communications attenuation preference from ~/.config/aero7-glass/sound-prefs.json."""
+    prefs = _load_sound_prefs()
+    act = str(prefs.get("communications_action") or "reduce_80").strip()
+    return act if act in SOUND_COMM_ACTIONS else "reduce_80"
+
+
+def set_sound_communications_action(action: str) -> bool:
+    """Persist Win7 Communications attenuation preference to ~/.config/aero7-glass/sound-prefs.json."""
+    clean = action if action in SOUND_COMM_ACTIONS else "reduce_80"
+    prefs = _load_sound_prefs()
+    prefs["communications_action"] = clean
+    return _save_sound_prefs(prefs)
+
+
+def _list_scheme_sound_files(scheme_id: str) -> list[Path]:
+    """Enumerate available .wav/.oga/.ogg/.flac audio files for the Sounds tab dropdown."""
+    search_dirs: list[str] = []
+    if scheme_id and scheme_id != NO_SOUNDS_SCHEME_ID:
+        search_dirs.append(scheme_id)
+    for fb in ("Aero7-Sounds", "freedesktop"):
+        if fb not in search_dirs:
+            search_dirs.append(fb)
+    seen_names: set[str] = set()
+    files: list[Path] = []
+    roots = _sound_search_roots()
+    for tn in search_dirs:
+        for root in roots:
+            stereo = root / tn / "stereo"
+            if not stereo.is_dir():
+                continue
+            try:
+                for p in sorted(stereo.iterdir(), key=lambda x: x.name.lower()):
+                    if p.is_file() and p.suffix.lower() in SOUND_EXTS and p.name.lower() not in seen_names:
+                        seen_names.add(p.name.lower())
+                        files.append(p)
+            except OSError:
+                continue
+    return files
+
+
+def _split_audio_device_display(
+    raw_name: str,
+    is_input: bool,
+    backend: str,
+    t: Callable[..., str],
+) -> tuple[str, str, str]:
+    """Return (friendly_title, hardware_subtitle, icon_name) matching Win7 mmsys.cpl 3-line rows."""
+    clean = (raw_name or "").strip()
+    low = clean.lower()
+    if is_input:
+        icon_name = "audio-input-microphone"
+        generic = t("snd.dlg.mic_generic")
+    else:
+        if any(k in low for k in ("headphone", "headset", "earphone", "earbud", "airpod")):
+            icon_name = "audio-headphones"
+        elif any(k in low for k in ("hdmi", "displayport", "digital", "spdif", "iec958")):
+            icon_name = "video-display"
+        else:
+            icon_name = "audio-speakers"
+        generic = t("snd.dlg.speakers_generic")
+
+    if not clean:
+        return generic, backend or "PipeWire", icon_name
+    if len(clean) > 34 or "/" in clean or "(" in clean:
+        return generic, clean, icon_name
+    return clean, (f"PipeWire ({backend})" if backend == "wpctl" else (f"PulseAudio ({backend})" if backend else "High Definition Audio")), icon_name
 
 
 def _read_autostart_enabled(desktop_path: Path) -> bool | None:
@@ -2703,6 +3193,8 @@ def save_custom_sound_scheme(
     name: str,
     base_scheme: str,
     overrides: dict[str, str],
+    *,
+    apply_now: bool = True,
 ) -> dict[str, Any] | None:
     """Save current sound scheme + custom event overrides to sound-schemes.json and materialize."""
     clean_name = (name or "").strip()
@@ -2732,7 +3224,7 @@ def save_custom_sound_scheme(
     clean_events = {
         str(k): str(v)
         for k, v in (overrides or {}).items()
-        if k and v and Path(str(v)).is_file()
+        if k and v and (v == NO_SOUNDS_SCHEME_ID or Path(str(v)).is_file())
     }
     entry = {
         "id": scheme_id,
@@ -2743,8 +3235,11 @@ def save_custom_sound_scheme(
     custom_map[scheme_id] = entry
     if not _save_sound_schemes_store(store):
         return None
-    if not apply_sound_scheme(scheme_id):
-        return None
+    if apply_now:
+        if not apply_sound_scheme(scheme_id):
+            return None
+    else:
+        _materialize_sound_scheme_dir(scheme_id, clean_name, base_clean, clean_events)
     return entry
 
 
@@ -2854,6 +3349,8 @@ def resolve_sound_event_file(scheme_id: str, event_id: str) -> tuple[Path | None
     store = _load_sound_schemes_store()
     overrides = get_effective_event_overrides(scheme_id, store)
     ov_raw = overrides.get(event_id)
+    if ov_raw == NO_SOUNDS_SCHEME_ID:
+        return None, "none"
     if ov_raw:
         ov_p = Path(ov_raw)
         if ov_p.is_file():
@@ -4608,10 +5105,2131 @@ def apply_gio_mime_default(mime_types: tuple[str, ...], desktop_id: str) -> tupl
 
 
 # ---------------------------------------------------------------------------
-# Sub-Page 1: Sound (PipeWire / PulseAudio + Win7 Sound Schemes & Events)
+# Scoped Win7 Win32 Local Stylesheet & Cairo Primitives (M10.3 / M10.4)
 # ---------------------------------------------------------------------------
 
+_HW_LOCAL_CSS_LOADED = False
+_HW_LOCAL_CSS_DISPLAY: Any = None
+
+_SOUND_PROPS_TAB_INDEX: dict[str, int] = {
+    "playback": 0,
+    "recording": 1,
+    "sounds": 2,
+    "communications": 3,
+}
+
+_HW_LOCAL_CSS = """
+/* Scoped Win7 Classic 4-Tab Sound Properties Dialog & De-Cardified Hardware Pages (priority 818) */
+window.aero7-sound-props-dialog .sp-shell {
+  background-color: #f0f0f0;
+  padding: 8px 10px 0 10px;
+}
+
+window.aero7-sound-props-dialog notebook.sp-notebook > header {
+  background-color: #f0f0f0;
+  border-bottom: 1px solid #898c95;
+  padding: 0 2px 0 2px;
+}
+
+window.aero7-sound-props-dialog notebook.sp-notebook > header > tabs > tab {
+  min-height: 24px;
+  padding: 2px 11px;
+  margin-right: 1px;
+  border-radius: 2px 2px 0 0;
+  border: 1px solid #898c95;
+  border-bottom: none;
+  background-color: #ebebeb;
+  background-image: linear-gradient(
+    to bottom,
+    #f2f2f2 0%,
+    #ebebeb 47%,
+    #dddddd 50%,
+    #cfcfcf 100%
+  );
+  color: #141c24;
+  font-size: 9.3pt;
+  font-weight: 400;
+}
+
+window.aero7-sound-props-dialog notebook.sp-notebook > header > tabs > tab:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 47%,
+    #bee6fd 50%,
+    #a7d9f5 100%
+  );
+}
+
+window.aero7-sound-props-dialog notebook.sp-notebook > header > tabs > tab:checked {
+  background-color: #ffffff;
+  background-image: none;
+  border-color: #898c95;
+  color: #0b1420;
+  font-weight: 400;
+  margin-bottom: -1px;
+  padding-bottom: 4px;
+}
+
+window.aero7-sound-props-dialog notebook.sp-notebook > stack {
+  background-color: #ffffff;
+  border: 1px solid #898c95;
+  border-top: none;
+}
+
+window.aero7-sound-props-dialog .sp-tab-body {
+  padding: 12px 14px 12px 14px;
+  background-color: #ffffff;
+  color: #141c24;
+}
+
+window.aero7-sound-props-dialog label.sp-desc {
+  color: #141c24;
+  font-size: 9.0pt;
+}
+
+window.aero7-sound-props-dialog label.sp-field-lbl {
+  color: #141c24;
+  font-size: 9.0pt;
+  font-weight: 400;
+}
+
+window.aero7-sound-props-dialog label.sp-dev-title {
+  color: #101820;
+  font-size: 9.2pt;
+  font-weight: 400;
+}
+
+window.aero7-sound-props-dialog label.sp-dev-sub {
+  color: #4c5866;
+  font-size: 8.4pt;
+  font-weight: 400;
+}
+
+window.aero7-sound-props-dialog .sp-sunken-scroll {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+}
+
+window.aero7-sound-props-dialog listbox.sp-device-list {
+  background-color: #ffffff;
+  color: #101820;
+}
+
+window.aero7-sound-props-dialog listbox.sp-device-list > row {
+  padding: 6px 10px;
+  border-bottom: 1px solid #f0f3f7;
+  background-color: #ffffff;
+  color: #101820;
+}
+
+window.aero7-sound-props-dialog listbox.sp-device-list > row:hover {
+  background-color: #edf6ff;
+}
+
+window.aero7-sound-props-dialog listbox.sp-device-list > row:selected {
+  background-color: #cde6ff;
+  color: #0b1420;
+  border: 1px solid #84bce8;
+}
+
+window.aero7-sound-props-dialog listbox.sp-device-list > row:selected label.sp-dev-title,
+window.aero7-sound-props-dialog listbox.sp-device-list > row:selected label.sp-dev-sub {
+  color: #0b1420;
+}
+
+window.aero7-sound-props-dialog listbox.sp-tree-list {
+  background-color: #ffffff;
+  color: #101820;
+}
+
+window.aero7-sound-props-dialog listbox.sp-tree-list > row {
+  min-height: 20px;
+  padding: 0 6px;
+  background-color: #ffffff;
+  color: #101820;
+}
+
+window.aero7-sound-props-dialog listbox.sp-tree-list > row:hover {
+  background-color: #edf6ff;
+}
+
+window.aero7-sound-props-dialog listbox.sp-tree-list > row:selected {
+  background-color: #3399ff;
+  color: #ffffff;
+}
+
+window.aero7-sound-props-dialog listbox.sp-tree-list > row:selected label {
+  color: #ffffff;
+}
+
+window.aero7-sound-props-dialog dropdown.sp-dropdown > button {
+  min-height: 24px;
+  padding: 1px 8px;
+  border-radius: 2px;
+  border: 1px solid #7f9db9;
+  background-color: #ffffff;
+  background-image: linear-gradient(
+    to bottom,
+    #f8fafc 0%,
+    #eef3f8 48%,
+    #e2eaf2 52%,
+    #f0f5fa 100%
+  );
+  color: #101820;
+  font-size: 9.0pt;
+}
+
+window.aero7-sound-props-dialog dropdown.sp-dropdown > button:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 48%,
+    #bee6fd 52%,
+    #a7d9f5 100%
+  );
+}
+
+window.aero7-sound-props-dialog .sp-footer {
+  padding: 9px 10px 10px 10px;
+  background-color: #f0f0f0;
+  border-top: none;
+  box-shadow: none;
+}
+
+window.aero7-sound-props-dialog button.sp-btn {
+  min-width: 78px;
+  min-height: 24px;
+  padding: 2px 10px;
+  font-size: 9.0pt;
+}
+
+window.aero7-sound-props-dialog button.sp-btn-wide {
+  min-width: 94px;
+  min-height: 24px;
+  padding: 2px 10px;
+  font-size: 9.0pt;
+}
+
+window.aero7-sound-props-dialog checkbutton.sp-comm-radio {
+  padding: 3px 0;
+  color: #141c24;
+  font-size: 9.2pt;
+}
+
+/* De-Cardified Win7 Hardware Sub-Page Primitives (Sound / Display / Mouse / Default Programs) */
+.hw-win7-action-entry {
+  padding: 5px 2px;
+  background-color: transparent;
+  border: none;
+}
+
+button.hw-win7-action-link {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #0066cc;
+  font-size: 10.2pt;
+  font-weight: 400;
+}
+
+button.hw-win7-action-link:hover {
+  color: #3399ff;
+  text-decoration-line: underline;
+  background-color: transparent;
+  background-image: none;
+  border: none;
+}
+
+button.hw-win7-action-link:hover label {
+  color: #3399ff;
+  text-decoration-line: underline;
+}
+
+label.hw-win7-action-desc {
+  color: #2b3440;
+  font-size: 8.8pt;
+}
+
+label.hw-win7-meta-text {
+  color: #5a6a7c;
+  font-size: 8.4pt;
+}
+
+.hw-win7-hrule {
+  min-height: 1px;
+  margin-top: 8px;
+  margin-bottom: 8px;
+  background-color: #d8e1ec;
+}
+
+.hw-win7-flat-block {
+  padding: 4px 0 8px 0;
+  background-color: transparent;
+  border: none;
+}
+
+.hw-win7-preview-rule {
+  min-height: 1px;
+  background-color: #d5dfe5;
+}
+
+label.hw-disp-scale-100 {
+  color: #101820;
+  font-size: 9.3pt;
+  font-weight: 400;
+}
+
+label.hw-disp-scale-125 {
+  color: #101820;
+  font-size: 10.6pt;
+  font-weight: 400;
+}
+
+label.hw-disp-scale-150 {
+  color: #101820;
+  font-size: 12.2pt;
+  font-weight: 400;
+}
+
+.hw-win7-assoc-frame {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+}
+
+.hw-win7-assoc-hdr {
+  padding: 4px 10px;
+  background-color: #f3f6fa;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #eef2f7 100%);
+  border-bottom: 1px solid #d0d8e2;
+}
+
+label.hw-win7-assoc-hdr-lbl {
+  color: #3e4e60;
+  font-size: 8.5pt;
+  font-weight: 600;
+}
+
+.hw-win7-assoc-row {
+  padding: 6px 10px;
+  border-bottom: 1px solid #edf2f7;
+  background-color: #ffffff;
+}
+
+.hw-win7-assoc-row:last-child {
+  border-bottom: none;
+}
+
+.hw-win7-assoc-row:hover {
+  background-color: #f2f8ff;
+}
+
+.hw-win7-cursor-strip {
+  padding: 8px 10px;
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+}
+
+.hw-win7-cursor-cell {
+  padding: 4px 6px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+}
+
+.hw-win7-cursor-cell:hover {
+  border-color: #8abce8;
+  background-color: #edf6ff;
+}
+"""
+
+
+def _ensure_hw_local_css() -> None:
+    global _HW_LOCAL_CSS_LOADED, _HW_LOCAL_CSS_DISPLAY
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    if _HW_LOCAL_CSS_LOADED and _HW_LOCAL_CSS_DISPLAY is display:
+        return
+    provider = Gtk.CssProvider()
+    if hasattr(provider, "load_from_string"):
+        provider.load_from_string(_HW_LOCAL_CSS)
+    else:
+        provider.load_from_data(_HW_LOCAL_CSS.encode("utf-8"))
+    Gtk.StyleContext.add_provider_for_display(
+        display,
+        provider,
+        Gtk.STYLE_PROVIDER_PRIORITY_USER + 18,
+    )
+    _HW_LOCAL_CSS_LOADED = True
+    _HW_LOCAL_CSS_DISPLAY = display
+
+
+def _make_default_check_badge(is_default_fn: Callable[[], bool]) -> Gtk.DrawingArea:
+    """Classic Windows 7 green circular white-checkmark overlay badge for default audio devices."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(16)
+    da.set_content_height(16)
+    da.set_halign(Gtk.Align.END)
+    da.set_valign(Gtk.Align.END)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if not is_default_fn():
+            return
+        cx, cy = w / 2.0, h / 2.0
+        r = min(w, h) / 2.0 - 1.0
+        # Crisp white outer halo ring
+        cr.arc(cx, cy, r + 0.6, 0, math.tau)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
+        cr.fill()
+        # Glossy emerald green Win7 circle
+        g = cairo.LinearGradient(0, cy - r, 0, cy + r)
+        g.add_color_stop_rgb(0.0, 0.36, 0.86, 0.38)
+        g.add_color_stop_rgb(0.48, 0.16, 0.68, 0.20)
+        g.add_color_stop_rgb(1.0, 0.10, 0.50, 0.14)
+        cr.arc(cx, cy, r - 0.5, 0, math.tau)
+        cr.set_source(g)
+        cr.fill_preserve()
+        cr.set_line_width(0.8)
+        cr.set_source_rgb(0.08, 0.40, 0.12)
+        cr.stroke()
+        # Top glass highlight arc
+        cr.arc(cx, cy - r * 0.25, r * 0.55, math.pi, math.tau)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.36)
+        cr.fill()
+        # Crisp white checkmark
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.set_line_width(2.0)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.move_to(cx - 3.3, cy + 0.1)
+        cr.line_to(cx - 0.8, cy + 2.7)
+        cr.line_to(cx + 3.6, cy - 2.6)
+        cr.stroke()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_sound_level_meter_widget(
+    get_vol_muted: Callable[[], tuple[int, bool]],
+) -> Gtk.DrawingArea:
+    """Classic Windows 7 vertical segmented green VU/volume level meter bar (10 bars)."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(14)
+    da.set_content_height(46)
+    da.set_valign(Gtk.Align.CENTER)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        vol, muted = get_vol_muted()
+        vol = max(0, min(100, int(vol)))
+        bars = 10
+        lit = 0 if muted else int(round(vol / 10.0))
+        bar_h = 2.6
+        gap = 1.6
+        total_h = bars * bar_h + (bars - 1) * gap
+        y0 = max(1.0, (h - total_h) / 2.0)
+        bx = 2.0
+        bw = max(6.0, w - 4.0)
+
+        for idx in range(bars):
+            # idx=0 is top bar (100%), idx=bars-1 is bottom bar (10%)
+            rank_from_bottom = bars - idx
+            by = y0 + idx * (bar_h + gap)
+            if rank_from_bottom <= lit:
+                g = cairo.LinearGradient(bx, by, bx + bw, by)
+                g.add_color_stop_rgb(0.0, 0.24, 0.78, 0.26)
+                g.add_color_stop_rgb(0.5, 0.18, 0.68, 0.20)
+                g.add_color_stop_rgb(1.0, 0.12, 0.54, 0.15)
+                cr.set_source(g)
+            else:
+                cr.set_source_rgb(0.80, 0.84, 0.88)
+            cr.rectangle(bx, by, bw, bar_h)
+            cr.fill()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_sound_tree_glyph(
+    kind: str,
+    *,
+    get_expanded: Callable[[], bool] | None = None,
+    get_has_sound: Callable[[], bool] | None = None,
+    is_last: bool = False,
+) -> Gtk.DrawingArea:
+    """Win32 dotted TreeView connector + [-] box (root) or speaker icon (event child)."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(24 if kind == "root" else 42)
+    da.set_content_height(20)
+    da.set_valign(Gtk.Align.CENTER)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        cy = h / 2.0
+        cr.set_line_width(1.0)
+        if kind == "root":
+            expanded = bool(get_expanded()) if get_expanded is not None else True
+            # Dotted line below [-] box when expanded
+            if expanded:
+                cr.save()
+                cr.set_dash([1.0, 1.0])
+                cr.set_source_rgb(0.56, 0.60, 0.66)
+                cr.move_to(7.5, cy + 4.5)
+                cr.line_to(7.5, h)
+                cr.stroke()
+                cr.restore()
+            # Classic 9x9 Win32 [-] / [+] box
+            bx, by = 3.5, cy - 4.5
+            cr.rectangle(bx, by, 8.0, 8.0)
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.50, 0.56, 0.64)
+            cr.stroke()
+            cr.set_source_rgb(0.18, 0.24, 0.32)
+            cr.move_to(bx + 2.0, cy - 0.5)
+            cr.line_to(bx + 6.0, cy - 0.5)
+            if not expanded:
+                cr.move_to(bx + 4.0, by + 2.0)
+                cr.line_to(bx + 4.0, by + 6.0)
+            cr.stroke()
+            # Dotted horizontal stem to folder icon
+            cr.save()
+            cr.set_dash([1.0, 1.0])
+            cr.set_source_rgb(0.56, 0.60, 0.66)
+            cr.move_to(12.5, cy - 0.5)
+            cr.line_to(16.0, cy - 0.5)
+            cr.stroke()
+            cr.restore()
+            # Tiny Win7 yellow folder / Windows node icon
+            cr.rectangle(16.0, cy - 4.5, 6.5, 8.5)
+            cr.set_source_rgb(0.95, 0.80, 0.34)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.66, 0.50, 0.14)
+            cr.set_line_width(0.8)
+            cr.stroke()
+        else:
+            has_snd = bool(get_has_sound()) if get_has_sound is not None else False
+            # Dotted vertical trunk + horizontal branch
+            cr.save()
+            cr.set_dash([1.0, 1.0])
+            cr.set_source_rgb(0.56, 0.60, 0.66)
+            cr.move_to(7.5, 0.0)
+            cr.line_to(7.5, cy if is_last else h)
+            cr.move_to(8.5, cy - 0.5)
+            cr.line_to(21.0, cy - 0.5)
+            cr.stroke()
+            cr.restore()
+            if has_snd:
+                # Classic miniature Win7 yellow/gold speaker glyph matching mmsys.cpl
+                sx, sy = 23.0, cy - 5.5
+                cr.move_to(sx, sy + 3.5)
+                cr.line_to(sx + 3.0, sy + 3.5)
+                cr.line_to(sx + 7.2, sy + 0.5)
+                cr.line_to(sx + 7.2, sy + 10.5)
+                cr.line_to(sx + 3.0, sy + 7.5)
+                cr.line_to(sx, sy + 7.5)
+                cr.close_path()
+                sg = cairo.LinearGradient(sx, sy, sx, sy + 11.0)
+                sg.add_color_stop_rgb(0.0, 0.98, 0.88, 0.42)
+                sg.add_color_stop_rgb(1.0, 0.84, 0.64, 0.14)
+                cr.set_source(sg)
+                cr.fill_preserve()
+                cr.set_source_rgb(0.52, 0.38, 0.08)
+                cr.set_line_width(0.85)
+                cr.stroke()
+                # Subtle blue sound wave arcs
+                cr.set_source_rgb(0.18, 0.50, 0.82)
+                cr.set_line_width(1.0)
+                cr.arc(sx + 7.5, cy, 3.0, -0.7, 0.7)
+                cr.stroke()
+                cr.arc(sx + 7.5, cy, 5.4, -0.65, 0.65)
+                cr.stroke()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_play_triangle_icon() -> Gtk.DrawingArea:
+    """Iconic Win7 green play triangle inside the Sounds tab Test(T) button."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(11)
+    da.set_content_height(12)
+    da.set_valign(Gtk.Align.CENTER)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        cr.move_to(2.0, 1.5)
+        cr.line_to(w - 1.5, h / 2.0)
+        cr.line_to(2.0, h - 1.5)
+        cr.close_path()
+        g = cairo.LinearGradient(0, 1, 0, h - 1)
+        g.add_color_stop_rgb(0.0, 0.34, 0.80, 0.36)
+        g.add_color_stop_rgb(1.0, 0.12, 0.56, 0.16)
+        cr.set_source(g)
+        cr.fill_preserve()
+        cr.set_line_width(0.8)
+        cr.set_source_rgb(0.08, 0.42, 0.12)
+        cr.stroke()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_sound_comm_icon() -> Gtk.DrawingArea:
+    """Classic Windows 7 Communications tab telephone handset & wave illustration (44x44)."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(44)
+    da.set_content_height(44)
+    da.set_valign(Gtk.Align.START)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        # Soft circular Aero backdrop halo
+        bg = cairo.RadialGradient(w * 0.45, h * 0.40, 2, w * 0.5, h * 0.5, 20)
+        bg.add_color_stop_rgba(0.0, 0.84, 0.94, 1.0, 0.90)
+        bg.add_color_stop_rgba(1.0, 0.84, 0.94, 1.0, 0.0)
+        cr.set_source(bg)
+        cr.arc(w / 2.0, h / 2.0, 20, 0, math.tau)
+        cr.fill()
+
+        # Glossy blue/silver telephone handset diagonal silhouette
+        cr.save()
+        cr.translate(w * 0.44, h * 0.54)
+        cr.rotate(-math.pi / 4.0)
+        cr.move_to(-14, -4)
+        cr.curve_to(-14, -10, -8, -10, -6, -6)
+        cr.line_to(-6, -3)
+        cr.line_to(6, -3)
+        cr.line_to(6, -6)
+        cr.curve_to(8, -10, 14, -10, 14, -4)
+        cr.curve_to(14, 2, 9, 4, 5, 4)
+        cr.line_to(-5, 4)
+        cr.curve_to(-9, 4, -14, 2, -14, -4)
+        cr.close_path()
+        hg = cairo.LinearGradient(0, -10, 0, 5)
+        hg.add_color_stop_rgb(0.0, 0.40, 0.72, 0.96)
+        hg.add_color_stop_rgb(0.55, 0.16, 0.48, 0.80)
+        hg.add_color_stop_rgb(1.0, 0.10, 0.34, 0.62)
+        cr.set_source(hg)
+        cr.fill_preserve()
+        cr.set_line_width(1.1)
+        cr.set_source_rgb(0.08, 0.24, 0.46)
+        cr.stroke()
+        cr.restore()
+
+        # Crisp emerald/cyan call wave arcs at upper-right
+        cr.set_line_width(1.6)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        for rad, alpha in ((6.0, 0.90), (10.5, 0.62), (15.0, 0.36)):
+            cr.set_source_rgba(0.14, 0.64, 0.34, alpha)
+            cr.arc(w * 0.56, h * 0.42, rad, -1.15, 0.15)
+            cr.stroke()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_display_scale_preview_widget(get_scale: Callable[[], float]) -> Gtk.DrawingArea:
+    """1:1 Windows 7 Display page miniature desktop & scaling ruler preview (win7_ref_b3_display)."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(214)
+    da.set_content_height(126)
+    da.set_halign(Gtk.Align.START)
+    da.set_valign(Gtk.Align.START)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        sc = max(0.75, min(2.0, float(get_scale())))
+        # Outer thin silver Win7 preview border
+        cr.rectangle(0.5, 0.5, w - 1, h - 1)
+        cr.set_source_rgb(0.96, 0.97, 0.99)
+        cr.fill_preserve()
+        cr.set_line_width(1.0)
+        cr.set_source_rgb(0.68, 0.74, 0.82)
+        cr.stroke()
+
+        # Inner miniature Win7 desktop canvas (blue Aero gradient)
+        dx, dy, dw, dh = 5.0, 5.0, w - 10.0, h - 10.0
+        desk = cairo.LinearGradient(dx, dy, dx + dw, dy + dh)
+        desk.add_color_stop_rgb(0.0, 0.24, 0.44, 0.68)
+        desk.add_color_stop_rgb(0.55, 0.16, 0.34, 0.58)
+        desk.add_color_stop_rgb(1.0, 0.12, 0.26, 0.48)
+        cr.save()
+        cr.rectangle(dx, dy, dw, dh)
+        cr.clip()
+        cr.set_source(desk)
+        cr.rectangle(dx, dy, dw, dh)
+        cr.fill()
+
+        # Diagonal subtle Aero light wave
+        cr.set_source_rgba(0.65, 0.85, 1.0, 0.16)
+        cr.move_to(dx, dy + dh * 0.72)
+        cr.curve_to(dx + dw * 0.35, dy + dh * 0.45, dx + dw * 0.65, dy + dh * 0.82, dx + dw, dy + dh * 0.35)
+        cr.line_to(dx + dw, dy + dh)
+        cr.line_to(dx, dy + dh)
+        cr.close_path()
+        cr.fill()
+
+        # Miniature left desktop icons scaling visibly with sc
+        ico_s = 7.0 * (0.75 + 0.35 * sc)
+        for row_i in range(3):
+            iy = dy + 8.0 + row_i * (ico_s + 9.0)
+            if iy + ico_s < dy + dh - 14.0:
+                cr.rectangle(dx + 8.0, iy, ico_s, ico_s)
+                cr.set_source_rgba(0.94, 0.98, 1.0, 0.88)
+                cr.fill()
+                cr.rectangle(dx + 8.0, iy + ico_s + 2.0, ico_s * 1.4, 2.0)
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.65)
+                cr.fill()
+
+        # Miniature Start-menu / back window
+        bw = min(dw * 0.44, 52.0 * (0.76 + 0.28 * sc))
+        bh = min(dh * 0.74, 54.0 * (0.78 + 0.24 * sc))
+        bx = dx + 28.0
+        by = dy + 10.0
+        cr.rectangle(bx, by, bw, bh)
+        cr.set_source_rgb(0.92, 0.95, 0.99)
+        cr.fill_preserve()
+        cr.set_source_rgb(0.28, 0.44, 0.64)
+        cr.set_line_width(1.0)
+        cr.stroke()
+        # Titlebar strip on back window
+        tb_h = max(7.0, 7.5 * sc)
+        cr.rectangle(bx + 1, by + 1, bw - 2, tb_h)
+        cr.set_source_rgb(0.68, 0.82, 0.96)
+        cr.fill()
+
+        # Foreground Win7 window with scaled "Aa" text + horizontal ruler ticks
+        fw = min(dw * 0.58, 76.0 * (0.72 + 0.30 * sc))
+        fh = min(dh * 0.64, 50.0 * (0.74 + 0.28 * sc))
+        fx = dx + dw - fw - 10.0
+        fy = dy + 22.0
+        # Soft window drop shadow
+        cr.rectangle(fx + 2, fy + 2, fw, fh)
+        cr.set_source_rgba(0.0, 0.06, 0.14, 0.30)
+        cr.fill()
+        # Glass frame + white interior
+        cr.rectangle(fx, fy, fw, fh)
+        cr.set_source_rgb(0.80, 0.89, 0.97)
+        cr.fill_preserve()
+        cr.set_source_rgb(0.18, 0.34, 0.54)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        f_tb = max(8.0, 8.5 * sc)
+        cr.rectangle(fx + 3, fy + f_tb, fw - 6, max(12.0, fh - f_tb - 3))
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.fill()
+        # Tiny red close button on miniature titlebar
+        cr.rectangle(fx + fw - 13, fy + 1.5, 10, max(5.0, f_tb - 3.5))
+        cr.set_source_rgb(0.80, 0.30, 0.24)
+        cr.fill()
+
+        # Scaled "Aa 125%" sample inside foreground window
+        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(min(18.0, max(8.5, 9.8 * sc)))
+        cr.set_source_rgb(0.08, 0.16, 0.26)
+        sample_txt = f"Aa {int(round(sc * 100))}%"
+        cr.move_to(fx + 7.0, fy + f_tb + min(fh - f_tb - 12.0, 14.0 * sc))
+        cr.show_text(sample_txt)
+
+        # Mini ruler tick line at bottom of foreground window
+        ry = fy + fh - 8.5
+        if ry > fy + f_tb + 8.0:
+            cr.set_source_rgb(0.46, 0.56, 0.68)
+            cr.set_line_width(0.9)
+            cr.move_to(fx + 6.0, ry)
+            cr.line_to(fx + fw - 6.0, ry)
+            step = max(5.0, 7.0 * sc)
+            tx = fx + 6.0
+            tick_i = 0
+            while tx <= fx + fw - 6.0:
+                th = 4.0 if (tick_i % 2 == 0) else 2.2
+                cr.move_to(tx, ry)
+                cr.line_to(tx, ry - th)
+                tx += step
+                tick_i += 1
+            cr.stroke()
+
+        # Miniature Aero glass taskbar at bottom of desktop preview
+        tb_bot = 11.0
+        cr.rectangle(dx, dy + dh - tb_bot, dw, tb_bot)
+        cr.set_source_rgba(0.10, 0.24, 0.42, 0.78)
+        cr.fill()
+        cr.arc(dx + 7.5, dy + dh - tb_bot / 2.0, 4.2, 0, math.tau)
+        cr.set_source_rgb(0.28, 0.76, 0.96)
+        cr.fill()
+        cr.restore()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_win7_action_entry(
+    icon_name: str,
+    title: str,
+    desc: str,
+    on_click: Callable[[], Any],
+    *,
+    icon_size: int = 44,
+    fallback: str = "preferences-system",
+) -> Gtk.Box:
+    """Authentic Win7 Control Panel flat action entry: color icon on left + blue link + 1-line desc."""
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    row.add_css_class("hw-win7-action-entry")
+    row.set_hexpand(True)
+
+    ico = make_color_icon(icon_name, icon_size, "cp-cat-icon", fallback=fallback)
+    ico.set_valign(Gtk.Align.START)
+    ico.set_cursor_from_name("pointer")
+    ico_click = Gtk.GestureClick()
+    ico_click.connect("pressed", lambda _g, _n, _x, _y: on_click())
+    ico.add_controller(ico_click)
+    row.append(ico)
+
+    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    col.set_hexpand(True)
+    col.set_valign(Gtk.Align.CENTER)
+
+    link_btn = Gtk.Button()
+    link_btn.add_css_class("hw-win7-action-link")
+    link_btn.set_halign(Gtk.Align.START)
+    link_btn.set_cursor_from_name("pointer")
+    lbl = Gtk.Label(label=title, xalign=0.0)
+    lbl.set_wrap(True)
+    link_btn.set_child(lbl)
+    link_btn.connect("clicked", lambda _b: on_click())
+    col.append(link_btn)
+
+    dlbl = Gtk.Label(label=desc, xalign=0.0)
+    dlbl.add_css_class("hw-win7-action-desc")
+    dlbl.set_wrap(True)
+    col.append(dlbl)
+
+    row.append(col)
+    return row
+
+
+# ---------------------------------------------------------------------------
+# Sub-Page 1: Classic 4-Tab "Sound" (mmsys.cpl) Modal Dialog (M10.3) & Sound Page
+# ---------------------------------------------------------------------------
+
+def _read_live_sound_state(lang: str | None = None) -> dict[str, Any]:
+    """Read unified PipeWire/PulseAudio, sound scheme, startup chime & communications state."""
+    audio = collect_audio_state()
+    schemes = discover_sound_schemes(lang=lang)
+    active_scheme_id, _ = get_active_sound_scheme_summary()
+    store = _load_sound_schemes_store()
+
+    if not any(sc["id"] == active_scheme_id for sc in schemes):
+        schemes.append(
+            {
+                "id": active_scheme_id,
+                "label": active_scheme_id,
+                "kind": "system",
+                "builtin": True,
+                "installed": False,
+                "path": None,
+                "count": 0,
+                "base_scheme": "Aero7-Sounds",
+                "overrides": {},
+            }
+        )
+
+    overrides_by_scheme: dict[str, dict[str, str]] = {}
+    for sc in schemes:
+        overrides_by_scheme[sc["id"]] = dict(get_effective_event_overrides(sc["id"], store))
+
+    sinks: list[dict[str, Any]] = []
+    for sk in audio.get("sinks", []):
+        sinks.append(
+            {
+                "id": str(sk.get("id", "")),
+                "name": str(sk.get("name", "")),
+                "default": bool(sk.get("default", False)),
+                "volume": int(sk.get("volume", audio.get("output_vol", 65))),
+                "muted": bool(sk.get("muted", audio.get("output_muted", False))),
+            }
+        )
+    sources: list[dict[str, Any]] = []
+    for sr in audio.get("sources", []):
+        sources.append(
+            {
+                "id": str(sr.get("id", "")),
+                "name": str(sr.get("name", "")),
+                "default": bool(sr.get("default", False)),
+                "volume": int(sr.get("volume", audio.get("input_vol", 65))),
+                "muted": bool(sr.get("muted", audio.get("input_muted", False))),
+            }
+        )
+
+    return {
+        "available": bool(audio.get("available", False)),
+        "backend": str(audio.get("backend", "")),
+        "sinks": sinks,
+        "sources": sources,
+        "scheme_id": active_scheme_id,
+        "overrides_by_scheme": overrides_by_scheme,
+        "play_startup_sound": is_startup_sound_enabled(),
+        "communications_action": get_sound_communications_action(),
+        "schemes_catalog": schemes,
+    }
+
+
+def _resolve_draft_event_sound(
+    scheme_id: str,
+    event_id: str,
+    overrides_by_scheme: dict[str, dict[str, str]],
+) -> tuple[Path | None, str]:
+    """Resolve event audio file against unsaved draft overrides without writing disk."""
+    if not scheme_id or scheme_id == NO_SOUNDS_SCHEME_ID:
+        return None, "none"
+    ov_map = overrides_by_scheme.get(scheme_id) or {}
+    if event_id in ov_map:
+        raw = ov_map[event_id]
+        if raw == NO_SOUNDS_SCHEME_ID or not raw:
+            return None, "none"
+        cand = Path(raw)
+        if cand.is_file():
+            return cand, "custom"
+
+    # Fall back to scheme's natural disk files (ignoring persisted overrides for scheme_id)
+    store = _load_sound_schemes_store()
+    chain: list[tuple[str, str]] = []
+    if scheme_id in store["custom_schemes"] and isinstance(store["custom_schemes"][scheme_id], dict):
+        base = str(store["custom_schemes"][scheme_id].get("base_scheme") or "Aero7-Sounds")
+        if base and base != scheme_id:
+            chain.append((base, "scheme"))
+    else:
+        chain.append((scheme_id, "scheme"))
+
+    if scheme_id.startswith("Aero7-Sounds-"):
+        chain.append(("Aero7-Sounds", "scheme"))
+    elif scheme_id != "Aero7-Sounds":
+        chain.append(("Aero7-Sounds", "fallback"))
+    chain.append(("freedesktop", "fallback"))
+
+    roots = _sound_search_roots()
+    seen_t: set[str] = set()
+    for tn, kind in chain:
+        if not tn or tn in seen_t:
+            continue
+        seen_t.add(tn)
+        for root in roots:
+            stereo = root / tn / "stereo"
+            if not stereo.is_dir():
+                continue
+            for ext in SOUND_EXTS:
+                cand = stereo / f"{event_id}{ext}"
+                if cand.is_file():
+                    return cand, kind
+    return None, "none"
+
+
+class Aero7SoundPropertiesDialog(Aero7DialogWindow):
+    """
+    1:1 Windows 7 Ultimate Classic "Sound" (mmsys.cpl) 4-Tab Modal Dialog (M10.3-Sound):
+      Tab 0: Playback       (3D sunken device list, 32px icon + green checkmark badge, level meter, Configure/Set Default/Properties)
+      Tab 1: Recording      (symmetric microphone/input device list + Set Default/Properties)
+      Tab 2: Sounds         (Sound Scheme + Save As/Delete, Startup sound checkbox, collapsible Windows tree of 19 events, Sounds selector + Test/Browse)
+      Tab 3: Communications (classic 4 radio options persisted to ~/.config/aero7-glass/sound-prefs.json)
+      Footer: OK / Cancel (lossless discard) / Apply (live commit + on_applied callback)
+    """
+
+    def __init__(
+        self,
+        parent_win: Any,
+        initial_tab: str = "sounds",
+        on_applied: Callable[[], None] | None = None,
+    ) -> None:
+        _ensure_hw_local_css()
+        self._parent_win = parent_win
+        self._on_applied_cb = on_applied
+        self._t = _resolve_dialog_translator(parent_win)
+        parent_i18n = getattr(parent_win, "i18n", None) if parent_win is not None else None
+        self._lang: str | None = getattr(parent_i18n, "lang", None)
+        t = self._t
+
+        icon_name = "audio-volume-high"
+        try:
+            display = Gdk.Display.get_default()
+            if display is not None:
+                it = Gtk.IconTheme.get_for_display(display)
+                if it.has_icon("aero7-cp-sound"):
+                    icon_name = "aero7-cp-sound"
+        except Exception:
+            pass
+
+        super().__init__(
+            parent_win if isinstance(parent_win, Gtk.Window) else None,
+            title=t("snd.dlg.title"),
+            icon_name=icon_name,
+            width=478,
+            height=556,
+            modal=True,
+            resizable=False,
+            white_client=False,
+            close_on_escape=True,
+            show_close_button=True,
+        )
+        self.add_css_class("aero7-sound-props-dialog")
+
+        self._syncing = False
+        self._dirty = False
+        self._tree_expanded = True
+
+        live = _read_live_sound_state(lang=self._lang)
+        self._schemes: list[dict[str, Any]] = live.pop("schemes_catalog")
+        self._applied: dict[str, Any] = copy.deepcopy(live)
+        self._draft: dict[str, Any] = copy.deepcopy(live)
+
+        # Device tab UI refs
+        self._sel_dev_id: dict[bool, str] = {
+            False: self._pick_initial_dev_id(False),
+            True: self._pick_initial_dev_id(True),
+        }
+        self._dev_widgets: dict[bool, dict[str, dict[str, Any]]] = {False: {}, True: {}}
+        self._dev_buttons: dict[bool, dict[str, Gtk.Button | None]] = {False: {}, True: {}}
+
+        # Sounds tab UI refs
+        self._selected_event_id: str = SOUND_EVENTS[0][0]
+        self._scheme_dd: Gtk.DropDown | None = None
+        self._btn_del_scheme: Gtk.Button | None = None
+        self._tree_root_da: Gtk.DrawingArea | None = None
+        self._event_tree_rows: dict[str, tuple[Gtk.ListBoxRow, Gtk.DrawingArea]] = {}
+        self._sound_file_dd: Gtk.DropDown | None = None
+        self._sound_file_choices: list[tuple[str, Path | None]] = []
+        self._btn_test_sound: Gtk.Button | None = None
+        self._btn_apply: Gtk.Button | None = None
+
+        shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        shell.add_css_class("sp-shell")
+        shell.set_hexpand(True)
+        shell.set_vexpand(True)
+        self.client_box.append(shell)
+
+        self._notebook = Gtk.Notebook()
+        self._notebook.add_css_class("aero7-tabs")
+        self._notebook.add_css_class("sp-notebook")
+        self._notebook.set_hexpand(True)
+        self._notebook.set_vexpand(True)
+        shell.append(self._notebook)
+
+        self._notebook.append_page(
+            self._build_devices_tab(is_input=False),
+            Gtk.Label(label=t("snd.dlg.tab_playback")),
+        )
+        self._notebook.append_page(
+            self._build_devices_tab(is_input=True),
+            Gtk.Label(label=t("snd.dlg.tab_recording")),
+        )
+        self._notebook.append_page(
+            self._build_sounds_tab(),
+            Gtk.Label(label=t("snd.dlg.tab_sounds")),
+        )
+        self._notebook.append_page(
+            self._build_communications_tab(),
+            Gtk.Label(label=t("snd.dlg.tab_communications")),
+        )
+
+        footer_btns = self.add_footer_buttons(
+            [
+                (t("mouse.dlg.ok"), self._on_ok, True),
+                (t("mouse.dlg.cancel"), self._on_cancel, False),
+                (t("mouse.dlg.apply"), self._on_apply, False),
+            ],
+            footer_class="sp-footer",
+            button_class="aero7-win7-btn",
+        )
+        for btn in footer_btns:
+            btn.add_css_class("sp-btn")
+        self._btn_apply = footer_btns[2]
+        self._btn_apply.set_sensitive(False)
+
+        self.select_tab(initial_tab)
+        self.connect("destroy", self._on_dialog_destroy)
+
+    def _pick_initial_dev_id(self, is_input: bool) -> str:
+        devs = self._draft["sources" if is_input else "sinks"]
+        for d in devs:
+            if d.get("default"):
+                return str(d["id"])
+        return str(devs[0]["id"]) if devs else ""
+
+    def select_tab(self, tab_key: str) -> None:
+        raw = (str(tab_key) if tab_key is not None else "sounds").strip().lower()
+        if raw in ("0", "1", "2", "3"):
+            idx = int(raw)
+        else:
+            idx = _SOUND_PROPS_TAB_INDEX.get(raw, 2)
+        self._notebook.set_current_page(idx)
+
+    def set_on_applied(self, cb: Callable[[], None] | None) -> None:
+        if cb is not None:
+            self._on_applied_cb = cb
+
+    def _mark_dirty(self) -> None:
+        if self._syncing:
+            return
+        self._dirty = True
+        if self._btn_apply is not None:
+            self._btn_apply.set_sensitive(True)
+
+    # ------------------------------------------------------------------
+    # Tabs 0 & 1: Playback (播放) & Recording (录制)
+    # ------------------------------------------------------------------
+
+    def _find_draft_dev(self, is_input: bool, dev_id: str) -> dict[str, Any] | None:
+        devs = self._draft["sources" if is_input else "sinks"]
+        for d in devs:
+            if str(d["id"]) == str(dev_id):
+                return d
+        return None
+
+    def _refresh_device_tab_ui(self, is_input: bool) -> None:
+        t = self._t
+        devs = self._draft["sources" if is_input else "sinks"]
+        wmap = self._dev_widgets[is_input]
+        sel_id = self._sel_dev_id[is_input]
+        sel_dev = self._find_draft_dev(is_input, sel_id)
+
+        for d in devs:
+            did = str(d["id"])
+            entry = wmap.get(did)
+            if not entry:
+                continue
+            status_txt = t("snd.dlg.dev_default") if d.get("default") else t("snd.dlg.dev_ready")
+            if d.get("muted"):
+                status_txt = f"{status_txt} {t('snd.dlg.dev_muted_tag')}"
+            entry["status_lbl"].set_text(status_txt)
+            entry["badge_da"].queue_draw()
+            entry["meter_da"].queue_draw()
+
+        btns = self._dev_buttons[is_input]
+        has_sel = sel_dev is not None and bool(self._draft.get("available"))
+        b_cfg = btns.get("configure")
+        if b_cfg is not None:
+            b_cfg.set_sensitive(has_sel)
+        b_def = btns.get("set_default")
+        if b_def is not None:
+            b_def.set_sensitive(has_sel and not bool(sel_dev and sel_dev.get("default")))
+        b_prop = btns.get("properties")
+        if b_prop is not None:
+            b_prop.set_sensitive(has_sel)
+
+    def _open_device_properties_dialog(self, is_input: bool, dev_id: str) -> None:
+        dev = self._find_draft_dev(is_input, dev_id)
+        if dev is None:
+            return
+        t = self._t
+        friendly, hw_sub, icon_nm = _split_audio_device_display(
+            dev["name"], is_input, self._draft.get("backend", ""), t
+        )
+
+        sub_dlg = Aero7DialogWindow(
+            self,
+            title=t("snd.dlg.dev_props_title", name=friendly),
+            icon_name=icon_nm,
+            width=408,
+            height=336,
+            modal=True,
+            resizable=False,
+            white_client=False,
+            close_on_escape=True,
+            show_close_button=True,
+        )
+        sub_dlg.add_css_class("aero7-sound-props-dialog")
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.set_margin_start(12)
+        body.set_margin_end(12)
+        body.set_margin_top(10)
+        body.set_margin_bottom(8)
+        body.set_vexpand(True)
+
+        # General GroupBox
+        g1_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        g1_lbl = Gtk.Label(label=t("snd.dlg.dev_props_general"), xalign=0.0)
+        g1_lbl.add_css_class("cp-win7-group-title")
+        g1_wrap.append(g1_lbl)
+        g1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        g1.add_css_class("cp-win7-groupbox")
+        g1.append(make_color_icon(icon_nm, 36, "aero7-app-icon", fallback="audio-speakers"))
+        info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        info_col.set_hexpand(True)
+        n_lbl = Gtk.Label(label=friendly, xalign=0.0)
+        n_lbl.add_css_class("cp-field-val-strong")
+        info_col.append(n_lbl)
+        h_lbl = Gtk.Label(label=hw_sub, xalign=0.0)
+        h_lbl.add_css_class("sp-dev-sub")
+        h_lbl.set_wrap(True)
+        info_col.append(h_lbl)
+        st_str = t("snd.dlg.dev_default") if dev.get("default") else t("snd.dlg.dev_ready")
+        eng_str = self._draft.get("backend") or "PipeWire"
+        meta_lbl = Gtk.Label(
+            label=f"{t('snd.dlg.dev_props_status')} {st_str}   •   {t('snd.dlg.dev_props_engine')} {eng_str}",
+            xalign=0.0,
+        )
+        meta_lbl.add_css_class("hw-win7-meta-text")
+        info_col.append(meta_lbl)
+        g1.append(info_col)
+        g1_wrap.append(g1)
+        body.append(g1_wrap)
+
+        # Levels GroupBox
+        g2_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        g2_lbl = Gtk.Label(label=t("snd.dlg.dev_props_levels"), xalign=0.0)
+        g2_lbl.add_css_class("cp-win7-group-title")
+        g2_wrap.append(g2_lbl)
+        g2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        g2.add_css_class("cp-win7-groupbox")
+
+        local_vol = [max(0, min(100, int(dev.get("volume", 65))))]
+        local_muted = [bool(dev.get("muted", False))]
+
+        vol_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        vl = Gtk.Label(label=t("snd.volume_label"), xalign=0.0)
+        vl.add_css_class("sp-field-lbl")
+        vol_row.append(vl)
+
+        sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.0, 100.0, 1.0)
+        sc.add_css_class("aero7-win7-scale")
+        sc.set_draw_value(False)
+        sc.set_digits(0)
+        sc.set_hexpand(True)
+        for mk in (0, 25, 50, 75, 100):
+            sc.add_mark(float(mk), Gtk.PositionType.BOTTOM, None)
+        sc.set_value(float(local_vol[0]))
+        vol_row.append(sc)
+
+        pct_lbl = Gtk.Label(label=f"{local_vol[0]}%", xalign=1.0)
+        pct_lbl.set_width_chars(4)
+        vol_row.append(pct_lbl)
+
+        mute_btn = Gtk.ToggleButton()
+        mute_btn.add_css_class("aero7-win7-btn")
+        mute_btn.add_css_class("cp-mute-btn")
+        mute_btn.set_active(local_muted[0])
+
+        def _sync_mute_visual(is_m: bool) -> None:
+            ic = (
+                "microphone-sensitivity-muted-symbolic"
+                if (is_input and is_m)
+                else (
+                    "audio-input-microphone-symbolic"
+                    if is_input
+                    else ("audio-volume-muted-symbolic" if is_m else "audio-volume-high-symbolic")
+                )
+            )
+            bx = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            bx.append(Gtk.Image.new_from_icon_name(ic))
+            bx.append(Gtk.Label(label=t("snd.muted") if is_m else t("snd.unmuted")))
+            mute_btn.set_child(bx)
+            if is_m:
+                mute_btn.add_css_class("is-muted")
+            else:
+                mute_btn.remove_css_class("is-muted")
+
+        _sync_mute_visual(local_muted[0])
+        vol_row.append(mute_btn)
+        g2.append(vol_row)
+
+        def _on_sc(scale: Gtk.Scale) -> None:
+            v = int(round(scale.get_value()))
+            local_vol[0] = v
+            pct_lbl.set_text(f"{v}%")
+
+        sc.connect("value-changed", _on_sc)
+
+        def _on_mt(btn: Gtk.ToggleButton) -> None:
+            local_muted[0] = btn.get_active()
+            _sync_mute_visual(local_muted[0])
+
+        mute_btn.connect("toggled", _on_mt)
+
+        if not is_input:
+            test_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            test_row.set_halign(Gtk.Align.END)
+            t_btn = Gtk.Button(label=t("snd.dlg.dev_props_test"))
+            t_btn.add_css_class("aero7-win7-btn")
+            t_btn.add_css_class("sp-btn")
+            t_btn.connect(
+                "clicked",
+                lambda _b: play_sound_event_async(
+                    "Aero7-Sounds"
+                    if self._draft["scheme_id"] == NO_SOUNDS_SCHEME_ID
+                    else self._draft["scheme_id"],
+                    "audio-volume-change",
+                ),
+            )
+            test_row.append(t_btn)
+            g2.append(test_row)
+
+        g2_wrap.append(g2)
+        body.append(g2_wrap)
+        sub_dlg.client_box.append(body)
+
+        def _commit_sub() -> None:
+            if dev.get("volume") != local_vol[0] or dev.get("muted") != local_muted[0]:
+                dev["volume"] = local_vol[0]
+                dev["muted"] = local_muted[0]
+                self._refresh_device_tab_ui(is_input)
+                self._mark_dirty()
+            sub_dlg.close()
+
+        fbtns = sub_dlg.add_footer_buttons(
+            [
+                (t("mouse.dlg.ok"), _commit_sub, True),
+                (t("mouse.dlg.cancel"), sub_dlg.close, False),
+            ],
+            footer_class="sp-footer",
+            button_class="aero7-win7-btn",
+        )
+        for fb in fbtns:
+            fb.add_css_class("sp-btn")
+        sub_dlg.present()
+
+    def _build_devices_tab(self, *, is_input: bool) -> Gtk.Box:
+        t = self._t
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        page.add_css_class("sp-tab-body")
+
+        desc = Gtk.Label(
+            label=t("snd.dlg.recording_desc" if is_input else "snd.dlg.playback_desc"),
+            xalign=0.0,
+        )
+        desc.add_css_class("sp-desc")
+        desc.set_wrap(True)
+        page.append(desc)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.add_css_class("cp-win7-sunken-list")
+        scroll.add_css_class("sp-sunken-scroll")
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        scroll.set_min_content_height(332)
+        page.append(scroll)
+
+        listbox = Gtk.ListBox()
+        listbox.add_css_class("sp-device-list")
+        listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        scroll.set_child(listbox)
+
+        devs = self._draft["sources" if is_input else "sinks"]
+        backend = self._draft.get("backend", "")
+        selected_row_to_focus: Gtk.ListBoxRow | None = None
+
+        if not devs:
+            empty_row = Gtk.ListBoxRow()
+            empty_row.set_selectable(False)
+            elbl = Gtk.Label(
+                label=t("snd.no_devices") if self._draft.get("available") else t("snd.backend_unavailable"),
+                xalign=0.0,
+            )
+            elbl.add_css_class("sp-dev-sub")
+            elbl.set_wrap(True)
+            elbl.set_margin_top(12)
+            elbl.set_margin_bottom(12)
+            elbl.set_margin_start(8)
+            elbl.set_margin_end(8)
+            empty_row.set_child(elbl)
+            listbox.append(empty_row)
+        else:
+            for d in devs:
+                did = str(d["id"])
+                friendly, hw_sub, icon_nm = _split_audio_device_display(d["name"], is_input, backend, t)
+
+                lrow = Gtk.ListBoxRow()
+                lrow._dev_id = did  # type: ignore[attr-defined]
+
+                hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                hbox.set_hexpand(True)
+
+                # 32px speaker/mic icon + bottom-right Win7 green checkmark badge overlay
+                ov = Gtk.Overlay()
+                ov.set_size_request(38, 38)
+                ov.set_valign(Gtk.Align.CENTER)
+                base_ico = make_color_icon(
+                    icon_nm,
+                    32,
+                    "aero7-app-icon",
+                    fallback="audio-input-microphone" if is_input else "audio-speakers",
+                )
+                base_ico.set_halign(Gtk.Align.CENTER)
+                base_ico.set_valign(Gtk.Align.CENTER)
+                ov.set_child(base_ico)
+                badge_da = _make_default_check_badge(
+                    lambda dev_ref=d: bool(dev_ref.get("default", False))
+                )
+                ov.add_overlay(badge_da)
+                hbox.append(ov)
+
+                # 3-line classic Win7 device info block
+                info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+                info.set_hexpand(True)
+                info.set_valign(Gtk.Align.CENTER)
+
+                l1 = Gtk.Label(label=friendly, xalign=0.0)
+                l1.add_css_class("sp-dev-title")
+                l1.set_ellipsize(Pango.EllipsizeMode.END)
+                info.append(l1)
+
+                l2 = Gtk.Label(label=hw_sub, xalign=0.0)
+                l2.add_css_class("sp-dev-sub")
+                l2.set_ellipsize(Pango.EllipsizeMode.END)
+                info.append(l2)
+
+                l3 = Gtk.Label(label="", xalign=0.0)
+                l3.add_css_class("sp-dev-sub")
+                info.append(l3)
+                hbox.append(info)
+
+                # Vertical segmented green volume level bar
+                meter_da = _make_sound_level_meter_widget(
+                    lambda dev_ref=d: (int(dev_ref.get("volume", 65)), bool(dev_ref.get("muted", False)))
+                )
+                hbox.append(meter_da)
+
+                lrow.set_child(hbox)
+                listbox.append(lrow)
+
+                self._dev_widgets[is_input][did] = {
+                    "row": lrow,
+                    "status_lbl": l3,
+                    "badge_da": badge_da,
+                    "meter_da": meter_da,
+                }
+                if did == self._sel_dev_id[is_input]:
+                    selected_row_to_focus = lrow
+
+            if selected_row_to_focus is not None:
+                listbox.select_row(selected_row_to_focus)
+
+        # Bottom action buttons matching Win7 mmsys.cpl
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_cfg: Gtk.Button | None = None
+        if not is_input:
+            btn_cfg = Gtk.Button(label=t("snd.dlg.btn_configure"))
+            btn_cfg.add_css_class("aero7-win7-btn")
+            btn_cfg.add_css_class("sp-btn")
+
+            def _on_cfg(_b: Gtk.Button) -> None:
+                sel = self._find_draft_dev(False, self._sel_dev_id[False])
+                sid = (
+                    "Aero7-Sounds"
+                    if self._draft["scheme_id"] == NO_SOUNDS_SCHEME_ID
+                    else self._draft["scheme_id"]
+                )
+                play_sound_event_async(sid, "audio-volume-change")
+                if sel is not None and self._parent_win is not None:
+                    show_notice = getattr(self._parent_win, "_show_notice", None)
+                    if callable(show_notice):
+                        show_notice(t("snd.dlg.notice_configure_tested", name=sel["name"]))
+
+            btn_cfg.connect("clicked", _on_cfg)
+            btn_row.append(btn_cfg)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        btn_row.append(spacer)
+
+        btn_set_def = Gtk.Button(label=t("snd.dlg.btn_set_default"))
+        btn_set_def.add_css_class("aero7-win7-btn")
+        btn_set_def.add_css_class("sp-btn-wide")
+
+        def _on_set_def(_b: Gtk.Button) -> None:
+            sid_sel = self._sel_dev_id[is_input]
+            if not sid_sel:
+                return
+            changed = False
+            for d in self._draft["sources" if is_input else "sinks"]:
+                want = str(d["id"]) == sid_sel
+                if bool(d.get("default")) != want:
+                    d["default"] = want
+                    changed = True
+            if changed:
+                self._refresh_device_tab_ui(is_input)
+                self._mark_dirty()
+
+        btn_set_def.connect("clicked", _on_set_def)
+        btn_row.append(btn_set_def)
+
+        btn_props = Gtk.Button(label=t("snd.dlg.btn_properties"))
+        btn_props.add_css_class("aero7-win7-btn")
+        btn_props.add_css_class("sp-btn")
+        btn_props.connect(
+            "clicked",
+            lambda _b: self._open_device_properties_dialog(is_input, self._sel_dev_id[is_input]),
+        )
+        btn_row.append(btn_props)
+        page.append(btn_row)
+
+        self._dev_buttons[is_input] = {
+            "configure": btn_cfg,
+            "set_default": btn_set_def,
+            "properties": btn_props,
+        }
+
+        def _on_row_sel(_lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+            if row is not None and hasattr(row, "_dev_id"):
+                self._sel_dev_id[is_input] = str(row._dev_id)
+                self._refresh_device_tab_ui(is_input)
+
+        def _on_row_act(_lb: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+            if hasattr(row, "_dev_id"):
+                self._sel_dev_id[is_input] = str(row._dev_id)
+                self._open_device_properties_dialog(is_input, self._sel_dev_id[is_input])
+
+        listbox.connect("row-selected", _on_row_sel)
+        listbox.connect("row-activated", _on_row_act)
+
+        self._refresh_device_tab_ui(is_input)
+        return page
+
+    # ------------------------------------------------------------------
+    # Tab 2: Sounds (声音 — Default Entry from Personalization)
+    # ------------------------------------------------------------------
+
+    def _scheme_meta_by_id(self, sid: str) -> dict[str, Any] | None:
+        for sc in self._schemes:
+            if sc["id"] == sid:
+                return sc
+        return None
+
+    def _format_scheme_name(self, sc: dict[str, Any]) -> str:
+        t = self._t
+        lbl = str(sc["label"])
+        ov = self._draft["overrides_by_scheme"].get(sc["id"]) or {}
+        if sc["kind"] == "custom":
+            return lbl
+        if sc["kind"] == "builtin" and sc["id"] != NO_SOUNDS_SCHEME_ID and ov:
+            return f"{lbl} ({t('snd.scheme_tag_modified')})"
+        return lbl
+
+    def _rebuild_scheme_dropdown(self) -> None:
+        if self._scheme_dd is None:
+            return
+        prev = self._syncing
+        self._syncing = True
+        try:
+            labels = [self._format_scheme_name(sc) for sc in self._schemes]
+            self._scheme_dd.set_model(Gtk.StringList.new(labels))
+            ids = [sc["id"] for sc in self._schemes]
+            sid = self._draft["scheme_id"]
+            self._scheme_dd.set_selected(ids.index(sid) if sid in ids else 0)
+        finally:
+            self._syncing = prev
+        if self._btn_del_scheme is not None:
+            meta = self._scheme_meta_by_id(self._draft["scheme_id"])
+            self._btn_del_scheme.set_sensitive(bool(meta and not meta.get("builtin", True)))
+
+    def _refresh_sound_file_bar(self) -> None:
+        t = self._t
+        if self._sound_file_dd is None:
+            return
+        sid = self._draft["scheme_id"]
+        ev_id = self._selected_event_id
+        resolved_p, _kind = _resolve_draft_event_sound(
+            sid, ev_id, self._draft["overrides_by_scheme"]
+        )
+
+        # Build choices: [(None), scheme sound files..., optional custom file]
+        choices: list[tuple[str, Path | None]] = [(t("snd.sound_none"), None)]
+        scheme_files = _list_scheme_sound_files(sid)
+        seen_paths: set[str] = set()
+        for fp in scheme_files:
+            key = str(fp.resolve()) if fp.exists() else str(fp)
+            if key not in seen_paths:
+                seen_paths.add(key)
+                choices.append((fp.name, fp))
+
+        sel_idx = 0
+        if resolved_p is not None:
+            r_key = str(resolved_p.resolve()) if resolved_p.exists() else str(resolved_p)
+            matched = -1
+            for i, (_lbl, cp) in enumerate(choices):
+                if cp is not None:
+                    c_key = str(cp.resolve()) if cp.exists() else str(cp)
+                    if c_key == r_key or cp.name.lower() == resolved_p.name.lower():
+                        matched = i
+                        break
+            if matched >= 0:
+                sel_idx = matched
+            else:
+                choices.append((resolved_p.name, resolved_p))
+                sel_idx = len(choices) - 1
+
+        self._sound_file_choices = choices
+        prev = self._syncing
+        self._syncing = True
+        try:
+            self._sound_file_dd.set_model(Gtk.StringList.new([lbl for lbl, _p in choices]))
+            self._sound_file_dd.set_selected(sel_idx)
+        finally:
+            self._syncing = prev
+
+        if self._btn_test_sound is not None:
+            self._btn_test_sound.set_sensitive(resolved_p is not None)
+
+    def _refresh_event_tree_glyphs(self) -> None:
+        for _ev_id, (_lrow, da) in self._event_tree_rows.items():
+            da.queue_draw()
+        self._refresh_sound_file_bar()
+
+    def _audition_draft_event(self, ev_id: str) -> None:
+        sid = self._draft["scheme_id"]
+        resolved_p, _kind = _resolve_draft_event_sound(
+            sid, ev_id, self._draft["overrides_by_scheme"]
+        )
+        if resolved_p is None:
+            return
+        play_sound_event_async(sid, ev_id, file_path=resolved_p)
+
+    def _build_sounds_tab(self) -> Gtk.Box:
+        t = self._t
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        page.add_css_class("sp-tab-body")
+
+        intro = Gtk.Label(label=t("snd.dlg.sounds_intro"), xalign=0.0)
+        intro.add_css_class("sp-desc")
+        intro.set_wrap(True)
+        page.append(intro)
+
+        sch_lbl = Gtk.Label(label=t("snd.dlg.scheme_accel"), xalign=0.0)
+        sch_lbl.add_css_class("sp-field-lbl")
+        sch_lbl.set_margin_top(2)
+        page.append(sch_lbl)
+
+        sch_dd = Gtk.DropDown.new_from_strings([self._format_scheme_name(sc) for sc in self._schemes])
+        sch_dd.add_css_class("sp-dropdown")
+        sch_dd.set_hexpand(True)
+        self._scheme_dd = sch_dd
+        page.append(sch_dd)
+
+        # Right-aligned Save As(A)... & Delete(D) directly below Scheme dropdown
+        sch_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        sch_btn_row.set_halign(Gtk.Align.END)
+
+        btn_save_as = Gtk.Button(label=t("snd.dlg.btn_save_as_accel"))
+        btn_save_as.add_css_class("aero7-win7-btn")
+        btn_save_as.add_css_class("sp-btn")
+        sch_btn_row.append(btn_save_as)
+
+        btn_del = Gtk.Button(label=t("snd.dlg.btn_delete_accel"))
+        btn_del.add_css_class("aero7-win7-btn")
+        btn_del.add_css_class("sp-btn")
+        self._btn_del_scheme = btn_del
+        sch_btn_row.append(btn_del)
+        page.append(sch_btn_row)
+
+        # Play Windows Startup sound(W) checkbox
+        startup_chk = Gtk.CheckButton(label=t("snd.dlg.play_startup_accel"))
+        startup_chk.set_active(bool(self._draft["play_startup_sound"]))
+        page.append(startup_chk)
+
+        def _on_startup_toggled(chk: Gtk.CheckButton) -> None:
+            if self._syncing:
+                return
+            self._draft["play_startup_sound"] = chk.get_active()
+            self._mark_dirty()
+
+        startup_chk.connect("toggled", _on_startup_toggled)
+
+        # Program Events(P): collapsible Windows treeview inside 3D sunken scroll box
+        ev_lbl = Gtk.Label(label=t("snd.dlg.events_accel"), xalign=0.0)
+        ev_lbl.add_css_class("sp-field-lbl")
+        page.append(ev_lbl)
+
+        tree_scroll = Gtk.ScrolledWindow()
+        tree_scroll.add_css_class("cp-win7-sunken-list")
+        tree_scroll.add_css_class("sp-sunken-scroll")
+        tree_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        tree_scroll.set_vexpand(True)
+        tree_scroll.set_min_content_height(178)
+        page.append(tree_scroll)
+
+        tree_lb = Gtk.ListBox()
+        tree_lb.add_css_class("sp-tree-list")
+        tree_lb.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        tree_scroll.set_child(tree_lb)
+
+        # Collapsible root branch: [-] Windows
+        root_row = Gtk.ListBoxRow()
+        root_row._is_tree_root = True  # type: ignore[attr-defined]
+        root_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        root_da = _make_sound_tree_glyph("root", get_expanded=lambda: self._tree_expanded)
+        self._tree_root_da = root_da
+        root_box.append(root_da)
+        root_lbl = Gtk.Label(label=t("snd.dlg.tree_root_windows"), xalign=0.0)
+        root_lbl.set_hexpand(True)
+        root_box.append(root_lbl)
+        root_row.set_child(root_box)
+        tree_lb.append(root_row)
+
+        def _toggle_tree_branch() -> None:
+            self._tree_expanded = not self._tree_expanded
+            if self._tree_root_da is not None:
+                self._tree_root_da.queue_draw()
+            for _eid, (erow, _eda) in self._event_tree_rows.items():
+                erow.set_visible(self._tree_expanded)
+
+        root_click = Gtk.GestureClick()
+        root_click.connect("pressed", lambda _g, _n, _x, _y: _toggle_tree_branch())
+        root_da.add_controller(root_click)
+
+        # 19 Program Event child nodes
+        total_events = len(SOUND_EVENTS)
+        first_event_row: Gtk.ListBoxRow | None = None
+        for idx_ev, (ev_id, ev_key) in enumerate(SOUND_EVENTS):
+            lrow = Gtk.ListBoxRow()
+            lrow._event_id = ev_id  # type: ignore[attr-defined]
+            ebox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            glyph = _make_sound_tree_glyph(
+                "event",
+                get_has_sound=lambda eid=ev_id: (
+                    _resolve_draft_event_sound(
+                        self._draft["scheme_id"],
+                        eid,
+                        self._draft["overrides_by_scheme"],
+                    )[0]
+                    is not None
+                ),
+                is_last=(idx_ev == total_events - 1),
+            )
+            ebox.append(glyph)
+            elbl = Gtk.Label(label=t(ev_key), xalign=0.0)
+            elbl.set_hexpand(True)
+            elbl.set_ellipsize(Pango.EllipsizeMode.END)
+            ebox.append(elbl)
+            lrow.set_child(ebox)
+            tree_lb.append(lrow)
+            self._event_tree_rows[ev_id] = (lrow, glyph)
+            if idx_ev == 0:
+                first_event_row = lrow
+
+        if first_event_row is not None:
+            tree_lb.select_row(first_event_row)
+
+        # Bottom Sounds(N): selector + Test(T) + Browse(B)...
+        snd_lbl = Gtk.Label(label=t("snd.dlg.sounds_file_accel"), xalign=0.0)
+        snd_lbl.add_css_class("sp-field-lbl")
+        page.append(snd_lbl)
+
+        bot_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        snd_dd = Gtk.DropDown.new_from_strings([t("snd.sound_none")])
+        snd_dd.add_css_class("sp-dropdown")
+        snd_dd.set_hexpand(True)
+        self._sound_file_dd = snd_dd
+        bot_row.append(snd_dd)
+
+        btn_test = Gtk.Button()
+        btn_test.add_css_class("aero7-win7-btn")
+        btn_test.add_css_class("sp-btn")
+        tbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        tbox.set_halign(Gtk.Align.CENTER)
+        tbox.append(_make_play_triangle_icon())
+        tbox.append(Gtk.Label(label=t("snd.dlg.btn_test_t")))
+        btn_test.set_child(tbox)
+        self._btn_test_sound = btn_test
+        bot_row.append(btn_test)
+
+        btn_browse = Gtk.Button(label=t("snd.dlg.btn_browse_b"))
+        btn_browse.add_css_class("aero7-win7-btn")
+        btn_browse.add_css_class("sp-btn")
+        bot_row.append(btn_browse)
+        page.append(bot_row)
+
+        # Handlers
+        def _on_scheme_dd(drop: Gtk.DropDown, _pspec: Any) -> None:
+            if self._syncing:
+                return
+            idx = drop.get_selected()
+            if 0 <= idx < len(self._schemes):
+                sc = self._schemes[idx]
+                self._draft["scheme_id"] = sc["id"]
+                if self._btn_del_scheme is not None:
+                    self._btn_del_scheme.set_sensitive(not sc.get("builtin", True))
+                self._refresh_event_tree_glyphs()
+                self._mark_dirty()
+
+        sch_dd.connect("notify::selected", _on_scheme_dd)
+
+        def _on_tree_sel(_lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+            if row is not None and hasattr(row, "_event_id"):
+                self._selected_event_id = str(row._event_id)
+                self._refresh_sound_file_bar()
+
+        def _on_tree_act(_lb: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+            if getattr(row, "_is_tree_root", False):
+                _toggle_tree_branch()
+                return
+            if hasattr(row, "_event_id"):
+                self._selected_event_id = str(row._event_id)
+                self._refresh_sound_file_bar()
+                self._audition_draft_event(self._selected_event_id)
+
+        tree_lb.connect("row-selected", _on_tree_sel)
+        tree_lb.connect("row-activated", _on_tree_act)
+
+        def _on_sound_file_dd(drop: Gtk.DropDown, _pspec: Any) -> None:
+            if self._syncing:
+                return
+            idx = drop.get_selected()
+            if not (0 <= idx < len(self._sound_file_choices)):
+                return
+            _lbl, chosen_path = self._sound_file_choices[idx]
+            ev_id = self._selected_event_id
+            sid = self._draft["scheme_id"]
+            if chosen_path is None:
+                if sid != NO_SOUNDS_SCHEME_ID:
+                    self._draft["overrides_by_scheme"].setdefault(sid, {})[ev_id] = NO_SOUNDS_SCHEME_ID
+            else:
+                if sid == NO_SOUNDS_SCHEME_ID:
+                    sid = "Aero7-Sounds"
+                    self._draft["scheme_id"] = sid
+                ov_dict = self._draft["overrides_by_scheme"].setdefault(sid, {})
+                nat_path, _nk = _resolve_draft_event_sound(sid, ev_id, {})
+                if nat_path is not None and nat_path.name.lower() == chosen_path.name.lower():
+                    ov_dict.pop(ev_id, None)
+                else:
+                    ov_dict[ev_id] = str(chosen_path)
+            self._rebuild_scheme_dropdown()
+            self._refresh_event_tree_glyphs()
+            self._mark_dirty()
+
+        snd_dd.connect("notify::selected", _on_sound_file_dd)
+        btn_test.connect("clicked", lambda _b: self._audition_draft_event(self._selected_event_id))
+
+        def _on_browse(_b: Gtk.Button) -> None:
+            ev_id = self._selected_event_id
+            fd = Gtk.FileDialog()
+            fd.set_title(t("snd.browse_dlg_title"))
+            fd.set_modal(True)
+            try:
+                filters = Gio.ListStore.new(Gtk.FileFilter)
+                f_aud = Gtk.FileFilter()
+                f_aud.set_name(t("snd.browse_filter_audio"))
+                for pat in ("*.wav", "*.oga", "*.ogg", "*.flac", "*.WAV", "*.OGA", "*.OGG", "*.FLAC"):
+                    f_aud.add_pattern(pat)
+                filters.append(f_aud)
+                f_all = Gtk.FileFilter()
+                f_all.set_name(t("snd.browse_filter_all"))
+                f_all.add_pattern("*")
+                filters.append(f_all)
+                fd.set_filters(filters)
+                fd.set_default_filter(f_aud)
+                init_dir = Path.home() / ".local" / "share" / "sounds" / "Aero7-Sounds" / "stereo"
+                if init_dir.is_dir():
+                    fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
+            except Exception:
+                pass
+
+            def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+                try:
+                    gf = dialog.open_finish(res)
+                except Exception:
+                    return
+                if gf is None or not gf.get_path():
+                    return
+                chosen = Path(gf.get_path())
+                if not chosen.is_file():
+                    return
+                sid = self._draft["scheme_id"]
+                if sid == NO_SOUNDS_SCHEME_ID:
+                    sid = "Aero7-Sounds"
+                    self._draft["scheme_id"] = sid
+                self._draft["overrides_by_scheme"].setdefault(sid, {})[ev_id] = str(chosen)
+                self._rebuild_scheme_dropdown()
+                self._refresh_event_tree_glyphs()
+                self._mark_dirty()
+
+            fd.open(self, None, _done)
+
+        btn_browse.connect("clicked", _on_browse)
+
+        def _on_save_as(_b: Gtk.Button) -> None:
+            cur_meta = self._scheme_meta_by_id(self._draft["scheme_id"])
+            default_nm = (
+                cur_meta["label"]
+                if (cur_meta and not cur_meta.get("builtin", True))
+                else t("snd.save_as_default_name")
+            )
+
+            def _do_save(new_name: str) -> None:
+                cur_sid = self._draft["scheme_id"]
+                ov = dict(self._draft["overrides_by_scheme"].get(cur_sid) or {})
+                created = save_custom_sound_scheme(new_name, cur_sid, ov, apply_now=False)
+                if created is not None:
+                    self._schemes = discover_sound_schemes(lang=self._lang)
+                    cid = created["id"]
+                    self._draft["scheme_id"] = cid
+                    self._draft["overrides_by_scheme"][cid] = dict(created.get("events") or {})
+                    self._rebuild_scheme_dropdown()
+                    self._refresh_event_tree_glyphs()
+                    self._mark_dirty()
+
+            show_aero7_prompt_dialog(
+                self,
+                title=t("snd.save_as_title"),
+                default_text=default_nm,
+                on_ok=_do_save,
+                prompt_label=t("snd.save_as_prompt"),
+                icon_name="audio-x-generic",
+                ok_label=t("mouse.dlg.ok"),
+                cancel_label=t("mouse.dlg.cancel"),
+                select_stem=False,
+            )
+
+        btn_save_as.connect("clicked", _on_save_as)
+
+        def _on_delete(_b: Gtk.Button) -> None:
+            sid = self._draft["scheme_id"]
+            sc = self._scheme_meta_by_id(sid)
+            if not sc or sc.get("builtin", True):
+                return
+
+            def _do_del() -> None:
+                if delete_custom_sound_scheme(sid):
+                    self._schemes = discover_sound_schemes(lang=self._lang)
+                    self._draft["overrides_by_scheme"].pop(sid, None)
+                    self._draft["scheme_id"] = "Aero7-Sounds"
+                    self._rebuild_scheme_dropdown()
+                    self._refresh_event_tree_glyphs()
+                    self._mark_dirty()
+
+            show_aero7_confirm_dialog(
+                self,
+                title=t("snd.delete_title"),
+                message=t("snd.delete_msg", name=sc["label"]),
+                on_confirm=_do_del,
+                confirm_label=t("snd.btn_delete_plain"),
+                cancel_label=t("mouse.dlg.cancel"),
+                icon_name="dialog-warning",
+                default_cancel=True,
+            )
+
+        btn_del.connect("clicked", _on_delete)
+
+        self._rebuild_scheme_dropdown()
+        self._refresh_event_tree_glyphs()
+        return page
+
+    # ------------------------------------------------------------------
+    # Tab 3: Communications (通信)
+    # ------------------------------------------------------------------
+
+    def _build_communications_tab(self) -> Gtk.Box:
+        t = self._t
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.add_css_class("sp-tab-body")
+
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        top_row.append(_make_sound_comm_icon())
+        intro = Gtk.Label(label=t("snd.dlg.comm_intro"), xalign=0.0)
+        intro.add_css_class("sp-desc")
+        intro.set_wrap(True)
+        intro.set_hexpand(True)
+        intro.set_valign(Gtk.Align.CENTER)
+        top_row.append(intro)
+        page.append(top_row)
+
+        prompt_lbl = Gtk.Label(label=t("snd.dlg.comm_prompt"), xalign=0.0)
+        prompt_lbl.add_css_class("sp-field-lbl")
+        prompt_lbl.set_margin_top(4)
+        page.append(prompt_lbl)
+
+        radio_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        radio_box.set_margin_start(14)
+
+        options = [
+            ("mute", "snd.dlg.comm_mute"),
+            ("reduce_80", "snd.dlg.comm_reduce_80"),
+            ("reduce_50", "snd.dlg.comm_reduce_50"),
+            ("none", "snd.dlg.comm_none"),
+        ]
+        cur_act = str(self._draft.get("communications_action") or "reduce_80")
+        leader: Gtk.CheckButton | None = None
+        for act_id, lbl_key in options:
+            rb = Gtk.CheckButton(label=t(lbl_key))
+            rb.add_css_class("sp-comm-radio")
+            if leader is None:
+                leader = rb
+            else:
+                rb.set_group(leader)
+            rb.set_active(act_id == cur_act)
+
+            def _on_comm_toggled(btn: Gtk.CheckButton, aid: str = act_id) -> None:
+                if self._syncing or not btn.get_active():
+                    return
+                self._draft["communications_action"] = aid
+                self._mark_dirty()
+
+            rb.connect("toggled", _on_comm_toggled)
+            radio_box.append(rb)
+
+        page.append(radio_box)
+        return page
+
+    # ------------------------------------------------------------------
+    # OK / Cancel (Lossless Discard) / Apply (Live Commit + on_applied)
+    # ------------------------------------------------------------------
+
+    def _apply_current_draft(self) -> None:
+        backend = str(self._draft.get("backend") or "")
+        avail = bool(self._draft.get("available"))
+
+        # 1. Commit Playback & Recording device default / volume / mute diffs
+        if avail:
+            applied_sinks = {str(d["id"]): d for d in self._applied.get("sinks", [])}
+            applied_sources = {str(d["id"]): d for d in self._applied.get("sources", [])}
+            pending_audio_ops: list[tuple[str, bool, Any]] = []
+
+            for is_input, draft_list, app_map in (
+                (False, self._draft.get("sinks", []), applied_sinks),
+                (True, self._draft.get("sources", []), applied_sources),
+            ):
+                for d in draft_list:
+                    did = str(d["id"])
+                    prev = app_map.get(did, {})
+                    if d.get("default") and not prev.get("default"):
+                        pending_audio_ops.append(("default", is_input, did))
+                for d in draft_list:
+                    did = str(d["id"])
+                    prev = app_map.get(did, {})
+                    if int(d.get("volume", 65)) != int(prev.get("volume", 65)):
+                        pending_audio_ops.append(("volume", is_input, (did, int(d["volume"]))))
+                    if bool(d.get("muted", False)) != bool(prev.get("muted", False)):
+                        pending_audio_ops.append(("mute", is_input, (did, bool(d["muted"]))))
+
+            if pending_audio_ops:
+                def _audio_worker(ops: list[tuple[str, bool, Any]] = pending_audio_ops) -> None:
+                    for kind, is_in, payload in ops:
+                        if kind == "default":
+                            _apply_default_audio_device(backend, is_in, str(payload))
+                        elif kind == "volume":
+                            dev_id, vol = payload
+                            _apply_audio_volume(backend, is_in, vol, device_id=dev_id)
+                        elif kind == "mute":
+                            dev_id, muted = payload
+                            _apply_audio_mute(backend, is_in, muted, device_id=dev_id)
+
+                threading.Thread(target=_audio_worker, daemon=True).start()
+
+        # 2. Persist scheme overrides & active sound scheme
+        store = _load_sound_schemes_store()
+        custom_map: dict[str, Any] = store.setdefault("custom_schemes", {})
+        ov_map: dict[str, Any] = store.setdefault("scheme_overrides", {})
+        for sid, ev_dict in (self._draft.get("overrides_by_scheme") or {}).items():
+            if sid == NO_SOUNDS_SCHEME_ID:
+                continue
+            clean_ev = {
+                str(k): str(v)
+                for k, v in (ev_dict or {}).items()
+                if k and v and (v == NO_SOUNDS_SCHEME_ID or Path(str(v)).is_file())
+            }
+            if sid in custom_map and isinstance(custom_map[sid], dict):
+                custom_map[sid]["events"] = clean_ev
+            else:
+                if clean_ev:
+                    ov_map[sid] = clean_ev
+                else:
+                    ov_map.pop(sid, None)
+        _save_sound_schemes_store(store)
+
+        target_sid = str(self._draft.get("scheme_id") or "Aero7-Sounds")
+        apply_sound_scheme(target_sid)
+
+        # 3. Startup sound autostart entry & Communications attenuation pref
+        set_startup_sound_enabled(bool(self._draft.get("play_startup_sound", True)), scheme_id=target_sid)
+        set_sound_communications_action(str(self._draft.get("communications_action") or "reduce_80"))
+
+        self._applied = copy.deepcopy(self._draft)
+        self._dirty = False
+        if self._btn_apply is not None:
+            self._btn_apply.set_sensitive(False)
+
+        if callable(self._on_applied_cb):
+            try:
+                self._on_applied_cb()
+            except Exception:
+                pass
+
+        pw = self._parent_win
+        if pw is not None:
+            try:
+                if getattr(pw, "current_page", "") == "sound" and "sound" in getattr(pw, "_page_containers", {}):
+                    rebuild_sound_page(pw, from_personalization=bool(getattr(pw, "_sound_from_personalization", False)))
+                if callable(getattr(pw, "_show_notice", None)):
+                    pw._show_notice(self._t("snd.dlg.notice_applied"))
+            except Exception:
+                pass
+
+    def _on_apply(self) -> None:
+        if self._dirty:
+            self._apply_current_draft()
+
+    def _on_ok(self) -> None:
+        if self._dirty:
+            self._apply_current_draft()
+        self.close()
+
+    def _on_cancel(self) -> None:
+        self._draft = copy.deepcopy(self._applied)
+        self._dirty = False
+        self.close()
+
+    def _on_dialog_destroy(self, *_args: Any) -> None:
+        if self._parent_win is not None and getattr(self._parent_win, "_sound_props_dlg", None) is self:
+            self._parent_win._sound_props_dlg = None
+
+
+def open_sound_properties_dialog(
+    parent_win: Any,
+    initial_tab: str = "sounds",
+    on_applied: Callable[[], None] | None = None,
+) -> None:
+    """
+    Frozen cross-track contract (M10.3-Sound -> Personalization bottom bar & Sound sub-page).
+    Open the 1:1 Windows 7 Classic 4-tab "Sound" (mmsys.cpl) modal dialog (Aero7DialogWindow).
+    Supported initial_tab values: "playback" | "recording" | "sounds" | "communications".
+    """
+    if parent_win is not None:
+        existing = getattr(parent_win, "_sound_props_dlg", None)
+        if existing is not None:
+            try:
+                if existing.get_visible():
+                    existing.set_on_applied(on_applied)
+                    existing.select_tab(initial_tab)
+                    existing.present()
+                    return
+            except Exception:
+                parent_win._sound_props_dlg = None
+
+    dlg = Aero7SoundPropertiesDialog(parent_win, initial_tab=initial_tab, on_applied=on_applied)
+    if parent_win is not None:
+        parent_win._sound_props_dlg = dlg
+    dlg.present()
+
+
 def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
+    _ensure_hw_local_css()
     container = win._page_containers["sound"]
     _clear_box(container)
     t = win.i18n.t
@@ -4619,14 +7237,19 @@ def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
     win._sound_from_personalization = bool(from_personalization)
 
     audio = collect_audio_state()
-    sound_gs = load_gsettings_schema("org.gnome.desktop.sound")
     schemes = discover_sound_schemes(lang=lang)
-    active_scheme_id, _active_scheme_label = get_active_sound_scheme_summary()
+    active_scheme_id, active_scheme_label = get_active_sound_scheme_summary()
+
+    def _refresh_self() -> None:
+        if getattr(win, "current_page", "") in ("sound", "personalization_sound"):
+            rebuild_sound_page(win, from_personalization=from_personalization)
 
     if from_personalization:
         primary_links = [
             (t("snd.back_personalization"), lambda: win.navigate("personalization"), False),
             (t("app.sound"), lambda: None, True),
+            (t("snd.hub.change_sounds"), lambda: open_sound_properties_dialog(win, "sounds", on_applied=_refresh_self), False),
+            (t("snd.hub.manage_devices"), lambda: open_sound_properties_dialog(win, "playback", on_applied=_refresh_self), False),
             (t("mouse.open_pointers_link"), lambda: open_mouse_properties_dialog(win, "pointers"), False),
             (t("snd.btn_gnome"), lambda: win._dispatch_action(("gcc", "sound")), False),
         ]
@@ -4639,6 +7262,8 @@ def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
     else:
         primary_links = [
             (t("app.sound"), lambda: None, True),
+            (t("snd.hub.manage_devices"), lambda: open_sound_properties_dialog(win, "playback", on_applied=_refresh_self), False),
+            (t("snd.hub.change_sounds"), lambda: open_sound_properties_dialog(win, "sounds", on_applied=_refresh_self), False),
             (t("app.display"), lambda: win.navigate("display"), False),
             (t("app.mouse"), lambda: win.navigate("mouse"), False),
             (t("snd.btn_gnome"), lambda: win._dispatch_action(("gcc", "sound")), False),
@@ -4656,20 +7281,17 @@ def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
     )
     container.append(shell)
 
+    # Top Win7 blue heading (zero modern pills / zero rounded white cards)
     hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     title = Gtk.Label(label=t("snd.title"), xalign=0.0)
     title.add_css_class("cp-page-title")
     title.set_hexpand(True)
     hdr_row.append(title)
-    if audio["available"]:
-        eng_pill = Gtk.Label(label=t("snd.backend_fmt", backend=audio["backend"]))
-        eng_pill.add_css_class("cp-meta-pill")
-        eng_pill.set_valign(Gtk.Align.CENTER)
-        hdr_row.append(eng_pill)
     if from_personalization:
         back_pers_btn = Gtk.Button(label=t("snd.back_personalization"))
-        back_pers_btn.add_css_class("aero7-win7-btn")
+        back_pers_btn.add_css_class("cp-win7-link")
         back_pers_btn.set_valign(Gtk.Align.CENTER)
+        back_pers_btn.set_cursor_from_name("pointer")
         back_pers_btn.connect("clicked", lambda _b: win.navigate("personalization"))
         hdr_row.append(back_pers_btn)
     pane.append(hdr_row)
@@ -4685,718 +7307,215 @@ def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
         warn.set_wrap(True)
         pane.append(warn)
 
-    # Helper to build Output or Input audio card
-    def _build_device_section(is_input: bool) -> None:
-        sec_key = "snd.sec_input" if is_input else "snd.sec_output"
-        pane.append(win._make_section_header(t(sec_key)))
-
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        card.add_css_class("cp-card")
-        pane.append(card)
-
-        devs: list[dict[str, Any]] = audio["sources"] if is_input else audio["sinks"]
-        vol_init = int(audio["input_vol"] if is_input else audio["output_vol"])
-        muted_init = bool(audio["input_muted"] if is_input else audio["output_muted"])
-        backend = audio["backend"]
-
-        # Row 1: Default Device DropDown
-        dev_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        dlbl = Gtk.Label(label=t("snd.device_label"), xalign=0.0)
-        dlbl.add_css_class("cp-field-key")
-        dev_row.append(dlbl)
-
-        dev_labels = [d["name"] for d in devs] if devs else [t("snd.no_devices")]
-        dev_dd = Gtk.DropDown.new_from_strings(dev_labels)
-        dev_dd.add_css_class("cp-dropdown")
-        dev_dd.set_hexpand(True)
-        dev_dd.set_sensitive(audio["available"] and bool(devs))
-        sel_idx = 0
-        for i, d in enumerate(devs):
-            if d.get("default"):
-                sel_idx = i
-                break
-        dev_dd.set_selected(sel_idx)
-        dev_row.append(dev_dd)
-        card.append(dev_row)
-
-        # Row 2: Volume Slider + Mute Toggle + Optional Output Test button
-        vol_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        vlbl = Gtk.Label(label=t("snd.volume_label"), xalign=0.0)
-        vlbl.add_css_class("cp-field-key")
-        vol_row.append(vlbl)
-
-        sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.0, 100.0, 1.0)
-        sc.add_css_class("cp-slider")
-        sc.set_draw_value(False)
-        sc.set_digits(0)
-        sc.set_hexpand(True)
-        sc.set_value(min(100, max(0, vol_init)))
-        sc.set_sensitive(audio["available"])
-        vol_row.append(sc)
-
-        pct_lbl = Gtk.Label(label=f"{vol_init}%", xalign=1.0)
-        pct_lbl.add_css_class("cp-slider-val")
-        vol_row.append(pct_lbl)
-
-        mute_btn = Gtk.ToggleButton()
-        mute_btn.add_css_class("aero7-win7-btn")
-        mute_btn.add_css_class("cp-mute-btn")
-        mute_btn.set_active(muted_init)
-        mute_btn.set_sensitive(audio["available"])
-
-        def _refresh_mute_label(is_m: bool) -> None:
-            icon_nm = (
-                "microphone-sensitivity-muted-symbolic"
-                if (is_input and is_m)
-                else (
-                    "audio-input-microphone-symbolic"
-                    if is_input
-                    else ("audio-volume-muted-symbolic" if is_m else "audio-volume-high-symbolic")
-                )
-            )
-            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-            box.append(Gtk.Image.new_from_icon_name(icon_nm))
-            box.append(Gtk.Label(label=t("snd.muted") if is_m else t("snd.unmuted")))
-            mute_btn.set_child(box)
-            if is_m:
-                mute_btn.add_css_class("is-muted")
-            else:
-                mute_btn.remove_css_class("is-muted")
-
-        _refresh_mute_label(muted_init)
-        vol_row.append(mute_btn)
-
-        if not is_input:
-            test_btn = Gtk.Button(label=t("snd.test_tone"))
-            test_btn.add_css_class("aero7-win7-btn")
-            test_btn.set_sensitive(audio["available"])
-
-            def _on_test_out(_b: Gtk.Button) -> None:
-                sid, _lbl = get_active_sound_scheme_summary()
-                use_sid = "Aero7-Sounds" if sid == NO_SOUNDS_SCHEME_ID else sid
-                play_sound_event_async(
-                    use_sid,
-                    "audio-volume-change",
-                    on_error=lambda code: win._show_notice(
-                        t("snd.notice_player_missing")
-                        if code == "player_missing"
-                        else t("snd.notice_event_missing", ev="audio-volume-change")
-                    ),
-                )
-
-            test_btn.connect("clicked", _on_test_out)
-            vol_row.append(test_btn)
-
-        card.append(vol_row)
-
-        def _on_vol_changed(scale: Gtk.Scale) -> None:
-            val = int(round(scale.get_value()))
-            pct_lbl.set_text(f"{val}%")
-            if win._syncing or not audio["available"]:
-                return
-            tkey = "snd_in_vol" if is_input else "snd_out_vol"
-            _schedule_debounced(
-                win,
-                tkey,
-                45,
-                lambda v=val: threading.Thread(
-                    target=_apply_audio_volume, args=(backend, is_input, v), daemon=True
-                ).start(),
-            )
-
-        sc.connect("value-changed", _on_vol_changed)
-
-        def _on_mute_toggled(btn: Gtk.ToggleButton) -> None:
-            is_m = btn.get_active()
-            _refresh_mute_label(is_m)
-            if win._syncing or not audio["available"]:
-                return
-            threading.Thread(
-                target=_apply_audio_mute, args=(backend, is_input, is_m), daemon=True
-            ).start()
-
-        mute_btn.connect("toggled", _on_mute_toggled)
-
-        def _on_device_changed(drop: Gtk.DropDown, _pspec: Any) -> None:
-            if win._syncing or not audio["available"] or not devs:
-                return
-            idx = drop.get_selected()
-            if 0 <= idx < len(devs):
-                chosen = devs[idx]
-
-                def _switch() -> None:
-                    _apply_default_audio_device(backend, is_input, chosen["id"])
-                    refreshed = collect_audio_state()
-
-                    def _update_ui() -> bool:
-                        if sc.get_root() is None:
-                            return False
-                        prev = win._syncing
-                        win._syncing = True
-                        try:
-                            nv = int(refreshed["input_vol"] if is_input else refreshed["output_vol"])
-                            nm = bool(refreshed["input_muted"] if is_input else refreshed["output_muted"])
-                            sc.set_value(min(100, max(0, nv)))
-                            pct_lbl.set_text(f"{nv}%")
-                            mute_btn.set_active(nm)
-                            _refresh_mute_label(nm)
-                        finally:
-                            win._syncing = prev
-                        win._show_notice(t("snd.notice_device_set", name=chosen["name"]))
-                        return False
-
-                    GLib.idle_add(_update_ui)
-
-                threading.Thread(target=_switch, daemon=True).start()
-
-        dev_dd.connect("notify::selected", _on_device_changed)
-
-    _build_device_section(is_input=False)
-    _build_device_section(is_input=True)
-
-    # Section 3: Windows 7 Sound Schemes & Startup Sound (M9.4)
-    pane.append(win._make_section_header(t("snd.sec_scheme")))
-
-    has_sgs = sound_gs is not None
-    if not has_sgs:
-        swarn = Gtk.Label(label=t("snd.gsettings_missing"), xalign=0.0)
-        swarn.add_css_class("cp-notice-bar")
-        swarn.set_wrap(True)
-        pane.append(swarn)
-
-    in_fb_enabled = False
-    if sound_gs is not None and _schema_has_key(sound_gs, "input-feedback-sounds"):
-        try:
-            in_fb_enabled = bool(sound_gs.get_boolean("input-feedback-sounds"))
-        except Exception:
-            pass
-
-    scheme_ids = [sc["id"] for sc in schemes]
-    if active_scheme_id not in scheme_ids:
-        schemes.append(
-            {
-                "id": active_scheme_id,
-                "label": active_scheme_id,
-                "kind": "system",
-                "builtin": True,
-                "installed": False,
-                "path": None,
-                "count": 0,
-                "base_scheme": "Aero7-Sounds",
-                "overrides": {},
-            }
+    # Classic Win7 Control Panel flat action hub -> direct 1-click launch to 4-tab mmsys.cpl dialog
+    hub_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    hub_box.set_margin_top(6)
+    hub_box.append(
+        _make_win7_action_entry(
+            "aero7-cp-sound",
+            t("snd.hub.change_sounds"),
+            t("snd.hub.change_sounds_desc"),
+            lambda: open_sound_properties_dialog(win, "sounds", on_applied=_refresh_self),
+            icon_size=40,
+            fallback="audio-x-generic",
         )
+    )
+    hub_box.append(
+        _make_win7_action_entry(
+            "audio-speakers",
+            t("snd.hub.manage_devices"),
+            t("snd.hub.manage_devices_desc"),
+            lambda: open_sound_properties_dialog(win, "playback", on_applied=_refresh_self),
+            icon_size=40,
+            fallback="audio-volume-high",
+        )
+    )
+    hub_box.append(
+        _make_win7_action_entry(
+            "audio-volume-high",
+            t("snd.hub.adjust_volume"),
+            t("snd.hub.adjust_volume_desc"),
+            lambda: open_sound_properties_dialog(win, "playback", on_applied=_refresh_self),
+            icon_size=40,
+            fallback="multimedia-volume-control",
+        )
+    )
+    pane.append(hub_box)
+
+    # Direct secondary Win7 tab shortcuts (Recording / Communications)
+    sub_links = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+    sub_links.set_margin_start(52)
+    for lbl_k, tab_k in (
+        ("snd.hub.recording_link", "recording"),
+        ("snd.hub.comm_link", "communications"),
+    ):
+        lb = Gtk.Button(label=t(lbl_k))
+        lb.add_css_class("cp-win7-link")
+        lb.set_cursor_from_name("pointer")
+        lb.connect("clicked", lambda _b, tk=tab_k: open_sound_properties_dialog(win, tk, on_applied=_refresh_self))
+        sub_links.append(lb)
+    pane.append(sub_links)
+
+    # Clean flat Win7 section: Live Audio Summary & Quick Sound Scheme Switch (zero cards / zero pills)
+    pane.append(win._make_section_header(t("snd.hub.quick_summary")))
+
+    summary_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    summary_box.add_css_class("hw-win7-flat-block")
+
+    backend = audio["backend"]
+    def_sink = next((d for d in audio["sinks"] if d.get("default")), None)
+    def_sink_name = def_sink["name"] if def_sink else (audio["sinks"][0]["name"] if audio["sinks"] else t("snd.no_devices"))
+    def_src = next((d for d in audio["sources"] if d.get("default")), None)
+    def_src_name = def_src["name"] if def_src else (audio["sources"][0]["name"] if audio["sources"] else t("snd.no_devices"))
+
+    summary_box.append(win._make_kv_row(t("snd.sec_output"), def_sink_name, strong=True))
+
+    # Flat Output Volume Row with authentic Win7 shield scale
+    out_vol = int(audio["output_vol"])
+    out_muted = bool(audio["output_muted"])
+    vol_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    vlbl = Gtk.Label(label=t("snd.volume_label"), xalign=0.0)
+    vlbl.add_css_class("cp-field-key")
+    vol_row.append(vlbl)
+
+    sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.0, 100.0, 1.0)
+    sc.add_css_class("aero7-win7-scale")
+    sc.set_draw_value(False)
+    sc.set_digits(0)
+    sc.set_hexpand(True)
+    sc.set_value(min(100, max(0, out_vol)))
+    sc.set_sensitive(audio["available"])
+    vol_row.append(sc)
+
+    pct_lbl = Gtk.Label(label=f"{out_vol}%", xalign=1.0)
+    pct_lbl.add_css_class("cp-slider-val")
+    vol_row.append(pct_lbl)
+
+    mute_btn = Gtk.ToggleButton()
+    mute_btn.add_css_class("aero7-win7-btn")
+    mute_btn.add_css_class("cp-mute-btn")
+    mute_btn.set_active(out_muted)
+    mute_btn.set_sensitive(audio["available"])
+
+    def _sync_mute_btn(is_m: bool) -> None:
+        bx = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        bx.append(Gtk.Image.new_from_icon_name("audio-volume-muted-symbolic" if is_m else "audio-volume-high-symbolic"))
+        bx.append(Gtk.Label(label=t("snd.muted") if is_m else t("snd.unmuted")))
+        mute_btn.set_child(bx)
+        if is_m:
+            mute_btn.add_css_class("is-muted")
+        else:
+            mute_btn.remove_css_class("is-muted")
+
+    _sync_mute_btn(out_muted)
+    vol_row.append(mute_btn)
+
+    test_btn = Gtk.Button(label=t("snd.test_tone"))
+    test_btn.add_css_class("aero7-win7-btn")
+    test_btn.set_sensitive(audio["available"])
+    test_btn.connect(
+        "clicked",
+        lambda _b: play_sound_event_async(
+            "Aero7-Sounds" if get_active_sound_scheme_summary()[0] == NO_SOUNDS_SCHEME_ID else get_active_sound_scheme_summary()[0],
+            "audio-volume-change",
+            on_error=lambda code: win._show_notice(
+                t("snd.notice_player_missing") if code == "player_missing" else t("snd.notice_event_missing", ev="audio-volume-change")
+            ),
+        ),
+    )
+    vol_row.append(test_btn)
+    summary_box.append(vol_row)
+
+    def _on_vol_changed(scale: Gtk.Scale) -> None:
+        val = int(round(scale.get_value()))
+        pct_lbl.set_text(f"{val}%")
+        if win._syncing or not audio["available"]:
+            return
+        _schedule_debounced(
+            win,
+            "snd_out_vol",
+            45,
+            lambda v=val: threading.Thread(target=_apply_audio_volume, args=(backend, False, v), daemon=True).start(),
+        )
+
+    sc.connect("value-changed", _on_vol_changed)
+
+    def _on_mute_toggled(btn: Gtk.ToggleButton) -> None:
+        is_m = btn.get_active()
+        _sync_mute_btn(is_m)
+        if win._syncing or not audio["available"]:
+            return
+        threading.Thread(target=_apply_audio_mute, args=(backend, False, is_m), daemon=True).start()
+
+    mute_btn.connect("toggled", _on_mute_toggled)
+
+    summary_box.append(win._make_kv_row(t("snd.sec_input"), f"{def_src_name} ({audio['input_vol']}%)"))
+
+    # Quick Sound Scheme Switcher Row (flat on white)
+    scheme_ids = [s["id"] for s in schemes]
+    if active_scheme_id not in scheme_ids:
+        schemes.append({"id": active_scheme_id, "label": active_scheme_label or active_scheme_id, "kind": "system", "builtin": True, "count": 0})
         scheme_ids.append(active_scheme_id)
 
-    aero7_default = next((sc for sc in schemes if sc["id"] == "Aero7-Sounds"), None)
-    installed_builtin_count = sum(
-        1 for sc in schemes if sc["kind"] == "builtin" and sc.get("installed")
-    )
+    sch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    sch_row.set_margin_top(4)
+    sch_k = Gtk.Label(label=t("snd.scheme_label"), xalign=0.0)
+    sch_k.add_css_class("cp-field-key")
+    sch_row.append(sch_k)
 
-    scheme_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    scheme_card.add_css_class("cp-card")
-    pane.append(scheme_card)
-
-    # Status pill row
-    status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    has_aero7 = bool(aero7_default and aero7_default.get("installed"))
-    status_pill = Gtk.Label(
-        label=(
-            t("snd.aero7_installed", n=aero7_default["count"])
-            if has_aero7 and aero7_default is not None
-            else t("snd.aero7_missing")
-        )
-    )
-    status_pill.add_css_class("cp-status-pill")
-    status_pill.add_css_class("online" if has_aero7 else "offline")
-    status_row.append(status_pill)
-
-    if installed_builtin_count > 1:
-        packs_pill = Gtk.Label(label=t("snd.schemes_installed_fmt", n=installed_builtin_count))
-        packs_pill.add_css_class("cp-meta-pill")
-        packs_pill.set_valign(Gtk.Align.CENTER)
-        status_row.append(packs_pill)
-
-    spacer = Gtk.Box()
-    spacer.set_hexpand(True)
-    status_row.append(spacer)
-
-    # Shared reactive state for Scheme Selector + Program Events list
-    active_scheme_ref: list[str] = [active_scheme_id]
-    last_non_none_ref: list[str] = [
-        active_scheme_id if active_scheme_id != NO_SOUNDS_SCHEME_ID else "Aero7-Sounds"
-    ]
-    selected_event_ref: list[str] = [SOUND_EVENTS[0][0]]
-    event_row_widgets: dict[str, dict[str, Any]] = {}
-
-    def _scheme_by_id(sid: str) -> dict[str, Any] | None:
-        for sc in schemes:
-            if sc["id"] == sid:
-                return sc
-        return None
-
-    def _format_scheme_dropdown_label(sc: dict[str, Any]) -> str:
-        lbl = str(sc["label"])
-        ov = get_effective_event_overrides(sc["id"])
-        if sc["kind"] == "custom":
-            return f"{lbl} ({t('snd.scheme_tag_custom')})"
-        if sc["kind"] == "builtin" and sc["id"] != NO_SOUNDS_SCHEME_ID and ov:
-            return f"{lbl} ({t('snd.scheme_tag_modified')})"
-        if sc["count"] > 0 and sc["kind"] != "none":
-            return f"{lbl} ({sc['count']})"
-        return lbl
-
-    # Row 1: Sound Scheme dropdown + Save As... + Delete
-    sch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    sch_lbl = Gtk.Label(label=t("snd.scheme_label"), xalign=0.0)
-    sch_lbl.add_css_class("cp-field-key")
-    sch_row.append(sch_lbl)
-
-    sch_dd = Gtk.DropDown.new_from_strings([_format_scheme_dropdown_label(sc) for sc in schemes])
+    sch_dd = Gtk.DropDown.new_from_strings([str(s["label"]) for s in schemes])
     sch_dd.add_css_class("cp-dropdown")
     sch_dd.set_hexpand(True)
-    cur_s_idx = scheme_ids.index(active_scheme_id) if active_scheme_id in scheme_ids else 0
-    sch_dd.set_selected(cur_s_idx)
+    sch_dd.set_selected(scheme_ids.index(active_scheme_id) if active_scheme_id in scheme_ids else 0)
     sch_row.append(sch_dd)
 
-    save_as_btn = Gtk.Button(label=t("snd.btn_save_as"))
-    save_as_btn.add_css_class("aero7-win7-btn")
-    sch_row.append(save_as_btn)
+    cust_link = Gtk.Button(label=t("snd.hub.customize_events_link"))
+    cust_link.add_css_class("cp-win7-link")
+    cust_link.set_valign(Gtk.Align.CENTER)
+    cust_link.set_cursor_from_name("pointer")
+    cust_link.connect("clicked", lambda _b: open_sound_properties_dialog(win, "sounds", on_applied=_refresh_self))
+    sch_row.append(cust_link)
+    summary_box.append(sch_row)
 
-    delete_btn = Gtk.Button(label=t("snd.btn_delete"))
-    delete_btn.add_css_class("aero7-win7-btn")
-    cur_sc_meta = _scheme_by_id(active_scheme_id)
-    delete_btn.set_sensitive(bool(cur_sc_meta and not cur_sc_meta.get("builtin", True)))
-    sch_row.append(delete_btn)
-
-    use_a7_btn: Gtk.Button | None = None
-    if has_aero7:
-        use_a7_btn = Gtk.Button(label=t("snd.use_aero7"))
-        use_a7_btn.add_css_class("aero7-win7-btn")
-        use_a7_btn.set_sensitive(active_scheme_id != "Aero7-Sounds")
-
-        def _pick_aero7(_b: Gtk.Button) -> None:
-            if "Aero7-Sounds" in scheme_ids:
-                sch_dd.set_selected(scheme_ids.index("Aero7-Sounds"))
-
-        use_a7_btn.connect("clicked", _pick_aero7)
-        status_row.append(use_a7_btn)
-
-    scheme_card.append(status_row)
-    scheme_card.append(sch_row)
-
-    # Row 2: "Play Windows Startup sound" authentic Win7 checkbox
-    startup_chk = Gtk.CheckButton(label=t("snd.play_startup_sound"))
-    startup_chk.set_active(is_startup_sound_enabled())
-    startup_chk.set_margin_top(2)
-
-    def _on_startup_toggled(chk: Gtk.CheckButton) -> None:
-        if win._syncing:
-            return
-        enabled = chk.get_active()
-        set_startup_sound_enabled(enabled, scheme_id=active_scheme_ref[0])
-        win._show_notice(
-            t("snd.notice_startup_on") if enabled else t("snd.notice_startup_off")
-        )
-
-    startup_chk.connect("toggled", _on_startup_toggled)
-    scheme_card.append(startup_chk)
-
-    # Row 3: Event sounds switch (synced with __none__ scheme)
-    ev_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    ev_lbl = Gtk.Label(label=t("snd.event_sounds"), xalign=0.0)
-    ev_lbl.add_css_class("cp-field-val")
-    ev_lbl.set_hexpand(True)
-    ev_lbl.set_wrap(True)
-    ev_row.append(ev_lbl)
-    ev_sw = Gtk.Switch()
-    ev_sw.add_css_class("cp-switch")
-    ev_sw.set_valign(Gtk.Align.CENTER)
-    ev_sw.set_active(active_scheme_id != NO_SOUNDS_SCHEME_ID)
-    ev_sw.set_sensitive(has_sgs)
-    ev_row.append(ev_sw)
-    scheme_card.append(ev_row)
-
-    # Row 4: Input feedback sounds switch (optional GNOME schema key)
-    if _schema_has_key(sound_gs, "input-feedback-sounds"):
-        fb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        fb_lbl = Gtk.Label(label=t("snd.input_feedback"), xalign=0.0)
-        fb_lbl.add_css_class("cp-field-val")
-        fb_lbl.set_hexpand(True)
-        fb_lbl.set_wrap(True)
-        fb_row.append(fb_lbl)
-        fb_sw = Gtk.Switch()
-        fb_sw.add_css_class("cp-switch")
-        fb_sw.set_valign(Gtk.Align.CENTER)
-        fb_sw.set_active(in_fb_enabled)
-        fb_sw.set_sensitive(has_sgs)
-
-        def _on_fb_sw(sw: Gtk.Switch, _pspec: Any) -> None:
-            if win._syncing or sound_gs is None:
-                return
-            try:
-                sound_gs.set_boolean("input-feedback-sounds", sw.get_active())
-            except Exception:
-                pass
-
-        fb_sw.connect("notify::active", _on_fb_sw)
-        fb_row.append(fb_sw)
-        scheme_card.append(fb_row)
-
-    # Section 4: Program Events List + Selected Event Sound Preview / Browse Bar
-    pane.append(win._make_section_header(t("snd.sec_events")))
-
-    ev_hint = Gtk.Label(label=t("snd.events_hint"), xalign=0.0)
-    ev_hint.add_css_class("cp-page-subtitle")
-    ev_hint.set_wrap(True)
-    pane.append(ev_hint)
-
-    ev_scroll = Gtk.ScrolledWindow()
-    ev_scroll.add_css_class("cp-event-list")
-    ev_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-    ev_scroll.set_min_content_height(248)
-    ev_scroll.set_max_content_height(310)
-    pane.append(ev_scroll)
-
-    ev_listbox = Gtk.ListBox()
-    ev_listbox.add_css_class("cp-font-listbox")
-    ev_listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
-    ev_scroll.set_child(ev_listbox)
-
-    # Selected Event Action Bar (Win7 "Sounds:" filename + Test(T) + Browse(B)... + Reset)
-    sel_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-    sel_card.add_css_class("cp-card")
-    pane.append(sel_card)
-
-    sel_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    sel_key_lbl = Gtk.Label(label=t("snd.selected_sound_label"), xalign=0.0)
-    sel_key_lbl.add_css_class("cp-field-key")
-    sel_top.append(sel_key_lbl)
-
-    sel_file_lbl = Gtk.Label(label=t("snd.sound_none"), xalign=0.0)
-    sel_file_lbl.add_css_class("cp-field-val-strong")
-    sel_file_lbl.set_hexpand(True)
-    sel_file_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-    sel_top.append(sel_file_lbl)
-
-    sel_test_btn = Gtk.Button(label=t("snd.btn_test_accel"))
-    sel_test_btn.add_css_class("aero7-win7-btn")
-    sel_top.append(sel_test_btn)
-
-    sel_browse_btn = Gtk.Button(label=t("snd.btn_browse"))
-    sel_browse_btn.add_css_class("aero7-win7-btn")
-    sel_top.append(sel_browse_btn)
-
-    sel_reset_btn = Gtk.Button(label=t("snd.btn_restore_event"))
-    sel_reset_btn.add_css_class("aero7-win7-btn")
-    sel_top.append(sel_reset_btn)
-    sel_card.append(sel_top)
-
-    def _refresh_selected_event_bar() -> None:
-        sid = active_scheme_ref[0]
-        ev_id = selected_event_ref[0]
-        resolved_p, src_kind = resolve_sound_event_file(sid, ev_id)
-        overrides = get_effective_event_overrides(sid)
-        has_custom = ev_id in overrides and bool(overrides.get(ev_id))
-        if resolved_p is not None:
-            sel_file_lbl.set_text(resolved_p.name)
-            sel_file_lbl.set_tooltip_text(str(resolved_p))
-            sel_test_btn.set_sensitive(True)
-        else:
-            sel_file_lbl.set_text(t("snd.sound_none"))
-            sel_file_lbl.set_tooltip_text(None)
-            sel_test_btn.set_sensitive(False)
-        sel_reset_btn.set_sensitive(has_custom)
-
-    def _refresh_event_rows() -> None:
-        sid = active_scheme_ref[0]
-        for ev_id, wmap in event_row_widgets.items():
-            resolved_p, src_kind = resolve_sound_event_file(sid, ev_id)
-            ico: Gtk.Image = wmap["icon"]
-            file_lbl: Gtk.Label = wmap["file"]
-            badge: Gtk.Label = wmap["badge"]
-            play_b: Gtk.Button = wmap["play_btn"]
-
-            if resolved_p is not None:
-                ico.set_from_icon_name("audio-volume-high-symbolic")
-                file_lbl.set_text(resolved_p.name)
-                play_b.set_sensitive(True)
-            else:
-                ico.set_from_icon_name("audio-volume-muted-symbolic")
-                file_lbl.set_text(t("snd.sound_none"))
-                play_b.set_sensitive(False)
-
-            if src_kind == "custom":
-                badge.set_text(t("snd.file_custom"))
-                badge.add_css_class("ready")
-            elif src_kind == "scheme":
-                badge.set_text(t("snd.file_ready"))
-                badge.add_css_class("ready")
-            elif src_kind == "fallback":
-                badge.set_text(t("snd.file_fallback"))
-                badge.remove_css_class("ready")
-            else:
-                badge.set_text(t("snd.file_none"))
-                badge.remove_css_class("ready")
-
-        _refresh_selected_event_bar()
-
-    def _audition_event(ev_id: str) -> None:
-        sid = active_scheme_ref[0]
-        resolved_p, _kind = resolve_sound_event_file(sid, ev_id)
-        play_sound_event_async(
-            sid,
-            ev_id,
-            file_path=resolved_p,
-            on_error=lambda code, ev=ev_id: win._show_notice(
-                t("snd.notice_player_missing")
-                if code == "player_missing"
-                else t("snd.notice_event_missing", ev=ev)
-            ),
-        )
-
-    for idx_ev, (ev_id, ev_key) in enumerate(SOUND_EVENTS):
-        lrow = Gtk.ListBoxRow()
-        lrow.add_css_class("cp-font-row")
-        lrow._event_id = ev_id  # type: ignore[attr-defined]
-
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        row.set_margin_start(8)
-        row.set_margin_end(8)
-        row.set_margin_top(4)
-        row.set_margin_bottom(4)
-
-        ico = Gtk.Image.new_from_icon_name("audio-volume-high-symbolic")
-        ico.set_pixel_size(14)
-        row.append(ico)
-
-        name_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        name_col.set_hexpand(True)
-        nl = Gtk.Label(label=t(ev_key), xalign=0.0)
-        nl.add_css_class("cp-field-val-strong")
-        name_col.append(nl)
-        idl = Gtk.Label(label=ev_id, xalign=0.0)
-        idl.add_css_class("cp-event-id")
-        name_col.append(idl)
-        row.append(name_col)
-
-        fname_lbl = Gtk.Label(label="", xalign=1.0)
-        fname_lbl.add_css_class("cp-event-id")
-        fname_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        fname_lbl.set_max_width_chars(24)
-        fname_lbl.set_valign(Gtk.Align.CENTER)
-        row.append(fname_lbl)
-
-        st_lbl = Gtk.Label(label="")
-        st_lbl.add_css_class("cp-event-badge")
-        st_lbl.set_valign(Gtk.Align.CENTER)
-        row.append(st_lbl)
-
-        play_btn = Gtk.Button()
-        play_btn.add_css_class("aero7-win7-btn")
-        play_btn.add_css_class("cp-play-btn")
-        play_btn.set_valign(Gtk.Align.CENTER)
-        pbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        pbox.append(Gtk.Image.new_from_icon_name("media-playback-start-symbolic"))
-        pbox.append(Gtk.Label(label=t("snd.btn_test")))
-        play_btn.set_child(pbox)
-        play_btn.connect("clicked", lambda _b, eid=ev_id: _audition_event(eid))
-        row.append(play_btn)
-
-        lrow.set_child(row)
-        ev_listbox.append(lrow)
-        event_row_widgets[ev_id] = {
-            "row": lrow,
-            "icon": ico,
-            "file": fname_lbl,
-            "badge": st_lbl,
-            "play_btn": play_btn,
-        }
-        if idx_ev == 0:
-            ev_listbox.select_row(lrow)
-
-    def _on_ev_row_selected(_lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
-        if row is not None and hasattr(row, "_event_id"):
-            selected_event_ref[0] = str(row._event_id)
-            _refresh_selected_event_bar()
-
-    def _on_ev_row_activated(_lb: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
-        if hasattr(row, "_event_id"):
-            selected_event_ref[0] = str(row._event_id)
-            _refresh_selected_event_bar()
-            _audition_event(str(row._event_id))
-
-    ev_listbox.connect("row-selected", _on_ev_row_selected)
-    ev_listbox.connect("row-activated", _on_ev_row_activated)
-
-    sel_test_btn.connect("clicked", lambda _b: _audition_event(selected_event_ref[0]))
-
-    def _on_browse_event(_b: Gtk.Button) -> None:
-        ev_id = selected_event_ref[0]
-        fd = Gtk.FileDialog()
-        fd.set_title(t("snd.browse_dlg_title"))
-        fd.set_modal(True)
-        try:
-            filters = Gio.ListStore.new(Gtk.FileFilter)
-            f_aud = Gtk.FileFilter()
-            f_aud.set_name(t("snd.browse_filter_audio"))
-            for pat in ("*.wav", "*.oga", "*.ogg", "*.flac", "*.WAV", "*.OGA", "*.OGG", "*.FLAC"):
-                f_aud.add_pattern(pat)
-            filters.append(f_aud)
-            f_all = Gtk.FileFilter()
-            f_all.set_name(t("snd.browse_filter_all"))
-            f_all.add_pattern("*")
-            filters.append(f_all)
-            fd.set_filters(filters)
-            fd.set_default_filter(f_aud)
-            init_dir = Path.home() / ".local" / "share" / "sounds" / "Aero7-Sounds" / "stereo"
-            if not init_dir.is_dir():
-                music = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC)
-                if music and Path(music).is_dir():
-                    init_dir = Path(music)
-            if init_dir.is_dir():
-                fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
-        except Exception:
-            pass
-
-        def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gf = dialog.open_finish(res)
-            except Exception:
-                return
-            if gf is None or not gf.get_path():
-                return
-            chosen_path = Path(gf.get_path())
-            if not chosen_path.is_file():
-                return
-            target_sid = active_scheme_ref[0]
-            if set_sound_event_override(target_sid, ev_id, str(chosen_path)):
-                if target_sid == NO_SOUNDS_SCHEME_ID:
-                    active_scheme_ref[0] = "Aero7-Sounds"
-                win._show_notice(t("snd.notice_event_bound", ev=ev_id, name=chosen_path.name))
-                _refresh_event_rows()
-                # Refresh scheme dropdown label if built-in just gained "(Modified)" tag
-                rebuild_sound_page(win, from_personalization=from_personalization)
-
-        fd.open(win, None, _done)
-
-    sel_browse_btn.connect("clicked", _on_browse_event)
-
-    def _on_reset_event(_b: Gtk.Button) -> None:
-        ev_id = selected_event_ref[0]
-        if set_sound_event_override(active_scheme_ref[0], ev_id, None):
-            win._show_notice(t("snd.notice_event_restored", ev=ev_id))
-            _refresh_event_rows()
-
-    sel_reset_btn.connect("clicked", _on_reset_event)
-
-    # Wire Scheme DropDown, Save As, Delete, and Event Sounds switch
-    def _on_scheme_changed(drop: Gtk.DropDown, _pspec: Any) -> None:
+    def _on_quick_scheme(drop: Gtk.DropDown, _pspec: Any) -> None:
         if win._syncing:
             return
         idx = drop.get_selected()
         if 0 <= idx < len(schemes):
-            sc = schemes[idx]
-            sid = sc["id"]
-            active_scheme_ref[0] = sid
-            if sid != NO_SOUNDS_SCHEME_ID:
-                last_non_none_ref[0] = sid
-            apply_sound_scheme(sid)
-            prev_s = win._syncing
-            win._syncing = True
-            try:
-                ev_sw.set_active(sid != NO_SOUNDS_SCHEME_ID)
-            finally:
-                win._syncing = prev_s
-            delete_btn.set_sensitive(not sc.get("builtin", True))
-            if use_a7_btn is not None:
-                use_a7_btn.set_sensitive(sid != "Aero7-Sounds")
-            _refresh_event_rows()
-            win._show_notice(t("snd.notice_scheme_set", name=sc["label"]))
+            chosen = schemes[idx]
+            apply_sound_scheme(chosen["id"])
+            win._show_notice(t("snd.notice_scheme_set", name=chosen["label"]))
 
-    sch_dd.connect("notify::selected", _on_scheme_changed)
+    sch_dd.connect("notify::selected", _on_quick_scheme)
 
-    def _on_ev_sw(sw: Gtk.Switch, _pspec: Any) -> None:
+    # Flat Startup sound checkbox + plain text engine note (no pills)
+    st_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    st_row.set_margin_start(160)
+    startup_chk = Gtk.CheckButton(label=t("snd.play_startup_sound"))
+    startup_chk.set_active(is_startup_sound_enabled())
+
+    def _on_startup_chk(chk: Gtk.CheckButton) -> None:
         if win._syncing:
             return
-        if not sw.get_active():
-            if NO_SOUNDS_SCHEME_ID in scheme_ids:
-                sch_dd.set_selected(scheme_ids.index(NO_SOUNDS_SCHEME_ID))
-            else:
-                apply_sound_scheme(NO_SOUNDS_SCHEME_ID)
-                active_scheme_ref[0] = NO_SOUNDS_SCHEME_ID
-                _refresh_event_rows()
-        else:
-            target = last_non_none_ref[0]
-            if target == NO_SOUNDS_SCHEME_ID or target not in scheme_ids:
-                target = "Aero7-Sounds" if "Aero7-Sounds" in scheme_ids else scheme_ids[0]
-            sch_dd.set_selected(scheme_ids.index(target))
+        en = chk.get_active()
+        cur_sid, _ = get_active_sound_scheme_summary()
+        set_startup_sound_enabled(en, scheme_id=cur_sid)
+        win._show_notice(t("snd.notice_startup_on") if en else t("snd.notice_startup_off"))
 
-    ev_sw.connect("notify::active", _on_ev_sw)
+    startup_chk.connect("toggled", _on_startup_chk)
+    st_row.append(startup_chk)
+    summary_box.append(st_row)
 
-    def _on_save_as_clicked(_b: Gtk.Button) -> None:
-        cur_sc = _scheme_by_id(active_scheme_ref[0])
-        default_nm = (
-            cur_sc["label"]
-            if (cur_sc and not cur_sc.get("builtin", True))
-            else t("snd.save_as_default_name")
+    if audio["available"]:
+        eng_lbl = Gtk.Label(
+            label=t("snd.backend_fmt", backend=audio["backend"]),
+            xalign=0.0,
         )
+        eng_lbl.add_css_class("hw-win7-meta-text")
+        eng_lbl.set_margin_start(160)
+        summary_box.append(eng_lbl)
 
-        def _do_save(new_name: str) -> None:
-            overrides = get_effective_event_overrides(active_scheme_ref[0])
-            created = save_custom_sound_scheme(new_name, active_scheme_ref[0], overrides)
-            if created is not None:
-                win._show_notice(t("snd.notice_scheme_saved", name=created["name"]))
-                rebuild_sound_page(win, from_personalization=from_personalization)
-
-        show_aero7_prompt_dialog(
-            win,
-            title=t("snd.save_as_title"),
-            default_text=default_nm,
-            on_ok=_do_save,
-            prompt_label=t("snd.save_as_prompt"),
-            icon_name="audio-x-generic",
-            ok_label=t("mouse.dlg.ok"),
-            cancel_label=t("mouse.dlg.cancel"),
-            select_stem=False,
-        )
-
-    save_as_btn.connect("clicked", _on_save_as_clicked)
-
-    def _on_delete_clicked(_b: Gtk.Button) -> None:
-        sid = active_scheme_ref[0]
-        sc = _scheme_by_id(sid)
-        if not sc or sc.get("builtin", True):
-            return
-
-        def _do_delete() -> None:
-            if delete_custom_sound_scheme(sid):
-                win._show_notice(t("snd.notice_scheme_deleted", name=sc["label"]))
-                rebuild_sound_page(win, from_personalization=from_personalization)
-
-        show_aero7_confirm_dialog(
-            win,
-            title=t("snd.delete_title"),
-            message=t("snd.delete_msg", name=sc["label"]),
-            on_confirm=_do_delete,
-            confirm_label=t("snd.btn_delete_plain"),
-            cancel_label=t("mouse.dlg.cancel"),
-            icon_name="dialog-warning",
-            default_cancel=True,
-        )
-
-    delete_btn.connect("clicked", _on_delete_clicked)
-
-    _refresh_event_rows()
-
-    act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    act_row.set_margin_top(10)
-    act_row.set_halign(Gtk.Align.END)
-    btn_gcc = Gtk.Button(label=t("snd.btn_gnome"))
-    btn_gcc.add_css_class("aero7-win7-btn")
-    btn_gcc.connect("clicked", lambda _b: win._dispatch_action(("gcc", "sound")))
-    act_row.append(btn_gcc)
-    pane.append(act_row)
+    pane.append(summary_box)
 
 
 # ---------------------------------------------------------------------------
@@ -5404,6 +7523,7 @@ def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
 # ---------------------------------------------------------------------------
 
 def rebuild_display_page(win: Any) -> None:
+    _ensure_hw_local_css()
     container = win._page_containers["display"]
     _clear_box(container)
     t = win.i18n.t
@@ -5416,51 +7536,194 @@ def rebuild_display_page(win: Any) -> None:
     shell, pane = win._make_subpage_shell(
         "display",
         primary_links=[
+            (t("disp.sidebar_resolution"), lambda: win._dispatch_action(("gcc", "display")), False),
+            (t("disp.sidebar_settings"), lambda: win._dispatch_action(("gcc", "display")), False),
             (t("app.display"), lambda: None, True),
-            (t("app.personalization"), lambda: win.navigate("personalization"), False),
             (t("app.sound"), lambda: win.navigate("sound"), False),
             (t("app.mouse"), lambda: win.navigate("mouse"), False),
-            (t("disp.btn_gnome"), lambda: win._dispatch_action(("gcc", "display")), False),
         ],
         see_also_links=[
+            (t("app.personalization"), lambda: win.navigate("personalization")),
             (t("app.power"), lambda: win.navigate("power")),
             (t("app.system"), lambda: win.navigate("system")),
         ],
     )
     container.append(shell)
 
-    hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    title = Gtk.Label(label=t("disp.title"), xalign=0.0)
+    # 1:1 Win7 Display Top Heading ("Make it easier to read what's on your screen") — pure white, zero cards/pills
+    title = Gtk.Label(label=t("disp.win7_heading"), xalign=0.0)
     title.add_css_class("cp-page-title")
-    title.set_hexpand(True)
-    hdr_row.append(title)
+    pane.append(title)
 
-    sess_pill = Gtk.Label(
+    intro = Gtk.Label(label=t("disp.win7_intro"), xalign=0.0)
+    intro.add_css_class("cp-field-val")
+    intro.set_wrap(True)
+    pane.append(intro)
+
+    has_iface = _schema_has_key(iface_gs, "text-scaling-factor")
+    applied_scale = 1.0
+    if has_iface and iface_gs is not None:
+        try:
+            applied_scale = float(iface_gs.get_double("text-scaling-factor"))
+        except Exception:
+            applied_scale = 1.0
+    applied_scale = max(0.75, min(2.0, round(applied_scale, 2)))
+
+    applied_ref: list[float] = [applied_scale]
+    pending_ref: list[float] = [applied_scale]
+
+    # Classic Win7 2-column scaling selector (3 radio buttons on left + Preview graphic on right)
+    main_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
+    main_cols.set_margin_top(10)
+    main_cols.set_margin_bottom(6)
+
+    radio_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    radio_col.set_margin_start(10)
+    radio_col.set_valign(Gtk.Align.START)
+
+    scale_radios: dict[float, Gtk.CheckButton] = {}
+    scale_label_classes = {
+        1.00: "hw-disp-scale-100",
+        1.25: "hw-disp-scale-125",
+        1.50: "hw-disp-scale-150",
+    }
+    group_leader: Gtk.CheckButton | None = None
+
+    preview_da = _make_display_scale_preview_widget(lambda: pending_ref[0])
+
+    # Custom fine-tune scale widgets (declared ahead for clean sync)
+    scale_slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.75, 2.00, 0.05)
+    scale_slider.add_css_class("aero7-win7-scale")
+    scale_slider.set_draw_value(False)
+    scale_slider.set_digits(2)
+    scale_slider.set_hexpand(True)
+    for mk in (0.75, 1.00, 1.25, 1.50, 1.75, 2.00):
+        scale_slider.add_mark(mk, Gtk.PositionType.BOTTOM, None)
+    scale_slider.set_value(applied_scale)
+    scale_slider.set_sensitive(has_iface)
+
+    scale_val_lbl = Gtk.Label(label=f"{int(round(applied_scale * 100))}%", xalign=1.0)
+    scale_val_lbl.add_css_class("cp-slider-val")
+
+    apply_btn = Gtk.Button(label=t("disp.btn_apply"))
+    apply_btn.add_css_class("aero7-win7-btn")
+    apply_btn.set_sensitive(False)
+
+    def _sync_scale_ui(val: float, *, from_slider: bool = False) -> None:
+        clamped = max(0.75, min(2.0, round(val, 2)))
+        pending_ref[0] = clamped
+        prev = win._syncing
+        win._syncing = True
+        try:
+            scale_val_lbl.set_text(f"{int(round(clamped * 100))}%")
+            if not from_slider:
+                scale_slider.set_value(clamped)
+            for pf, rad in scale_radios.items():
+                if abs(clamped - pf) < 0.02:
+                    rad.set_active(True)
+            preview_da.queue_draw()
+            apply_btn.set_sensitive(has_iface and abs(clamped - applied_ref[0]) >= 0.01)
+        finally:
+            win._syncing = prev
+
+    for preset_val, title_key, _desc_key in TEXT_SCALE_PRESETS:
+        rad = Gtk.CheckButton()
+        rad_lbl = Gtk.Label(label=t(title_key), xalign=0.0)
+        rad_lbl.add_css_class(scale_label_classes.get(preset_val, "hw-disp-scale-100"))
+        rad.set_child(rad_lbl)
+        if group_leader is None:
+            group_leader = rad
+        else:
+            rad.set_group(group_leader)
+        rad.set_active(abs(applied_scale - preset_val) < 0.02)
+        rad.set_sensitive(has_iface)
+
+        def _on_preset_toggled(btn: Gtk.CheckButton, pv: float = preset_val) -> None:
+            if win._syncing or not btn.get_active():
+                return
+            _sync_scale_ui(pv, from_slider=False)
+
+        rad.connect("toggled", _on_preset_toggled)
+        scale_radios[preset_val] = rad
+        radio_col.append(rad)
+
+    main_cols.append(radio_col)
+
+    # Right column: "Preview" heading with thin rule + Win7 desktop/ruler preview graphic
+    prev_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    prev_col.set_hexpand(True)
+    prev_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    prev_lbl = Gtk.Label(label=t("disp.preview_label"), xalign=0.0)
+    prev_lbl.add_css_class("cp-field-val")
+    prev_hdr.append(prev_lbl)
+    prev_rule = Gtk.Box()
+    prev_rule.add_css_class("hw-win7-preview-rule")
+    prev_rule.set_hexpand(True)
+    prev_rule.set_valign(Gtk.Align.CENTER)
+    prev_hdr.append(prev_rule)
+    prev_col.append(prev_hdr)
+    prev_col.append(preview_da)
+    main_cols.append(prev_col)
+    pane.append(main_cols)
+
+    # Thin horizontal rule + right-aligned Win7 "Apply(A)" button matching win7_ref_b3_display.png
+    rule_sep = Gtk.Box()
+    rule_sep.add_css_class("hw-win7-hrule")
+    pane.append(rule_sep)
+
+    apply_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    dpi_lbl = Gtk.Label(
         label=t("disp.session_fmt", session=dinfo["session"], count=len(monitors))
+        + "   •   "
+        + (t("disp.fractional_on") if dinfo["fractional"] else t("disp.fractional_off")),
+        xalign=0.0,
     )
-    sess_pill.add_css_class("cp-meta-pill")
-    sess_pill.set_valign(Gtk.Align.CENTER)
-    hdr_row.append(sess_pill)
-    pane.append(hdr_row)
+    dpi_lbl.add_css_class("hw-win7-meta-text")
+    dpi_lbl.set_hexpand(True)
+    dpi_lbl.set_valign(Gtk.Align.CENTER)
+    apply_row.append(dpi_lbl)
 
-    sub = Gtk.Label(label=t("disp.subtitle"), xalign=0.0)
-    sub.add_css_class("cp-page-subtitle")
-    sub.set_wrap(True)
-    pane.append(sub)
+    def _commit_text_scale(*_args: Any) -> None:
+        val = pending_ref[0]
+        if has_iface and iface_gs is not None:
+            try:
+                iface_gs.set_double("text-scaling-factor", val)
+            except Exception:
+                return
+        applied_ref[0] = val
+        apply_btn.set_sensitive(False)
+        win._show_notice(t("disp.notice_scale_applied", pct=int(round(val * 100))))
 
-    # Section 1: Monitor Layout Preview & Per-Monitor Specs
+    apply_btn.connect("clicked", _commit_text_scale)
+    apply_row.append(apply_btn)
+    pane.append(apply_row)
+
+    # Flat Custom Text Size (DPI) fine-tune row (no card wrapper)
+    srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    srow.set_margin_top(6)
+    slbl = Gtk.Label(label=t("disp.scale_custom_label"), xalign=0.0)
+    slbl.add_css_class("cp-field-key")
+    srow.append(slbl)
+    srow.append(scale_slider)
+    srow.append(scale_val_lbl)
+
+    btn_reset_sc = Gtk.Button(label=t("disp.scale_reset"))
+    btn_reset_sc.add_css_class("aero7-win7-btn")
+    btn_reset_sc.set_sensitive(has_iface)
+    btn_reset_sc.connect("clicked", lambda _b: (_sync_scale_ui(1.0, from_slider=False), _commit_text_scale()))
+    srow.append(btn_reset_sc)
+    pane.append(srow)
+
+    def _on_scale_slider(sc: Gtk.Scale) -> None:
+        if win._syncing:
+            return
+        _sync_scale_ui(sc.get_value(), from_slider=True)
+
+    scale_slider.connect("value-changed", _on_scale_slider)
+
+    # Section 2: Connected Displays & Monitor Topology (flat on white, zero rounded cards/badges)
     pane.append(win._make_section_header(t("disp.sec_monitors")))
-
     pane.append(make_monitor_topology_widget(monitors))
-
-    frac_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    frac_pill = Gtk.Label(
-        label=t("disp.fractional_on") if dinfo["fractional"] else t("disp.fractional_off")
-    )
-    frac_pill.add_css_class("cp-status-pill")
-    frac_pill.add_css_class("online" if dinfo["fractional"] else "offline")
-    frac_row.append(frac_pill)
-    pane.append(frac_row)
 
     if not monitors:
         empty = Gtk.Label(label=t("disp.no_monitors"), xalign=0.0)
@@ -5468,24 +7731,9 @@ def rebuild_display_page(win: Any) -> None:
         pane.append(empty)
     else:
         for mon in monitors:
-            mcard = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            mcard.add_css_class("cp-card")
-
-            mhead = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            mhead.append(make_color_icon("preferences-desktop-wallpaper", 24, "cp-cat-icon"))
-            mtitle = Gtk.Label(
-                label=f"{mon['index']}. {mon['title']}  ({mon['connector']})",
-                xalign=0.0,
-            )
-            mtitle.add_css_class("cp-field-val-strong")
-            mtitle.set_hexpand(True)
-            mhead.append(mtitle)
-            if mon["primary"]:
-                pb = Gtk.Label(label=t("disp.primary_badge"))
-                pb.add_css_class("cp-admin-badge")
-                mhead.append(pb)
-            mcard.append(mhead)
-
+            mblock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            mblock.add_css_class("cp-win7-section")
+            prim_tag = f"  [{t('disp.primary_badge')}]" if mon["primary"] else ""
             if abs(mon["scale"] - 1.0) > 0.01:
                 res_str = t(
                     "disp.logical_fmt",
@@ -5496,149 +7744,22 @@ def rebuild_display_page(win: Any) -> None:
                 )
             else:
                 res_str = f"{mon['phys_w']} × {mon['phys_h']}"
-            mcard.append(win._make_kv_row(t("disp.resolution"), res_str, strong=True))
-            mcard.append(win._make_kv_row(t("disp.scale"), f"{int(round(mon['scale'] * 100))}%"))
             ref_str = f"{mon['refresh_hz']:.2f} Hz" if mon["refresh_hz"] > 0 else t("disp.unknown")
-            mcard.append(win._make_kv_row(t("disp.refresh"), ref_str))
-            mcard.append(win._make_kv_row(t("disp.position"), f"({mon['x']}, {mon['y']})"))
+            spec_str = (
+                f"{res_str}   •   {int(round(mon['scale'] * 100))}%   •   {ref_str}   •   ({mon['x']}, {mon['y']})"
+            )
             if mon["diag_in"] > 0:
-                mcard.append(
-                    win._make_kv_row(
-                        t("disp.physical"),
-                        f"{mon['diag_in']}\"  ({mon['w_mm']} × {mon['h_mm']} mm)",
-                    )
+                spec_str += f"   •   {mon['diag_in']}\" ({mon['w_mm']} × {mon['h_mm']} mm)"
+            mblock.append(
+                win._make_kv_row(
+                    f"{mon['index']}. {mon['title']} ({mon['connector']}){prim_tag}",
+                    spec_str,
+                    strong=bool(mon["primary"]),
                 )
-            pane.append(mcard)
+            )
+            pane.append(mblock)
 
-    # Section 2: GNOME Text Scaling Factor
-    pane.append(win._make_section_header(t("disp.sec_scaling")))
-
-    has_iface = _schema_has_key(iface_gs, "text-scaling-factor")
-    cur_scale = 1.0
-    if has_iface and iface_gs is not None:
-        try:
-            cur_scale = float(iface_gs.get_double("text-scaling-factor"))
-        except Exception:
-            cur_scale = 1.0
-    cur_scale = max(0.75, min(2.0, round(cur_scale, 2)))
-
-    radio_cards: dict[float, tuple[Gtk.Box, Gtk.CheckButton]] = {}
-    group_leader: Gtk.CheckButton | None = None
-
-    preview_lbl = Gtk.Label(xalign=0.0)
-    preview_lbl.set_wrap(True)
-
-    def _update_preview(factor: float) -> None:
-        attrs = Pango.AttrList()
-        attrs.insert(Pango.attr_scale_new(factor))
-        preview_lbl.set_attributes(attrs)
-        preview_lbl.set_text(t("disp.scale_preview_sample"))
-
-    scale_slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.75, 2.00, 0.05)
-    scale_slider.add_css_class("cp-slider")
-    scale_slider.set_draw_value(False)
-    scale_slider.set_digits(2)
-    scale_slider.set_hexpand(True)
-    scale_slider.set_value(cur_scale)
-    scale_slider.set_sensitive(has_iface)
-
-    scale_val_lbl = Gtk.Label(label=f"{int(round(cur_scale * 100))}%", xalign=1.0)
-    scale_val_lbl.add_css_class("cp-slider-val")
-
-    def _apply_text_scale(factor: float, from_slider: bool = False) -> None:
-        clamped = max(0.75, min(2.0, round(factor, 2)))
-        prev = win._syncing
-        win._syncing = True
-        try:
-            scale_val_lbl.set_text(f"{int(round(clamped * 100))}%")
-            if not from_slider:
-                scale_slider.set_value(clamped)
-            for pf, (card_box, rad) in radio_cards.items():
-                matched = abs(clamped - pf) < 0.02
-                if matched:
-                    card_box.add_css_class("active-plan")
-                    rad.set_active(True)
-                else:
-                    card_box.remove_css_class("active-plan")
-            _update_preview(clamped)
-        finally:
-            win._syncing = prev
-
-        if has_iface and iface_gs is not None:
-            try:
-                iface_gs.set_double("text-scaling-factor", clamped)
-            except Exception:
-                pass
-
-    for preset_val, title_key, desc_key in TEXT_SCALE_PRESETS:
-        pcard = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        pcard.add_css_class("cp-power-card")
-        is_match = abs(cur_scale - preset_val) < 0.02
-        if is_match:
-            pcard.add_css_class("active-plan")
-
-        rad = Gtk.CheckButton(label=t(title_key))
-        rad.add_css_class("cp-radio")
-        if group_leader is None:
-            group_leader = rad
-        else:
-            rad.set_group(group_leader)
-        rad.set_active(is_match)
-        rad.set_sensitive(has_iface)
-
-        def _on_preset_toggled(btn: Gtk.CheckButton, pv: float = preset_val) -> None:
-            if win._syncing or not btn.get_active():
-                return
-            _apply_text_scale(pv, from_slider=False)
-
-        rad.connect("toggled", _on_preset_toggled)
-        pcard.append(rad)
-
-        pdesc = Gtk.Label(label=t(desc_key), xalign=0.0)
-        pdesc.add_css_class("cp-page-subtitle")
-        pdesc.set_wrap(True)
-        pdesc.set_margin_start(22)
-        pcard.append(pdesc)
-
-        radio_cards[preset_val] = (pcard, rad)
-        pane.append(pcard)
-
-    # Fine-tune slider + Live Preview card
-    tune_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    tune_card.add_css_class("cp-card")
-    pane.append(tune_card)
-
-    srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    slbl = Gtk.Label(label=t("disp.scale_custom_label"), xalign=0.0)
-    slbl.add_css_class("cp-field-key")
-    srow.append(slbl)
-    srow.append(scale_slider)
-    srow.append(scale_val_lbl)
-
-    btn_reset_sc = Gtk.Button(label=t("disp.scale_reset"))
-    btn_reset_sc.add_css_class("aero7-win7-btn")
-    btn_reset_sc.set_sensitive(has_iface)
-    btn_reset_sc.connect("clicked", lambda _b: _apply_text_scale(1.0, from_slider=False))
-    srow.append(btn_reset_sc)
-    tune_card.append(srow)
-
-    def _on_scale_slider(sc: Gtk.Scale) -> None:
-        if win._syncing:
-            return
-        _apply_text_scale(sc.get_value(), from_slider=True)
-
-    scale_slider.connect("value-changed", _on_scale_slider)
-
-    prev_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    prev_box.add_css_class("cp-text-preview-box")
-    pt = Gtk.Label(label=t("disp.scale_preview_title"), xalign=0.0)
-    pt.add_css_class("cp-page-subtitle")
-    prev_box.append(pt)
-    prev_box.append(preview_lbl)
-    tune_card.append(prev_box)
-    _update_preview(cur_scale)
-
-    # Section 3: Night Light (org.gnome.settings-daemon.plugins.color)
+    # Section 3: Night Light (flat Win7 checkboxes + shield slider — zero cards or modern switches)
     pane.append(win._make_section_header(t("disp.sec_nightlight")))
 
     has_nl = _schema_has_key(color_gs, "night-light-enabled")
@@ -5647,10 +7768,6 @@ def rebuild_display_page(win: Any) -> None:
         nl_warn.add_css_class("cp-notice-bar")
         nl_warn.set_wrap(True)
         pane.append(nl_warn)
-
-    nl_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    nl_card.add_css_class("cp-card")
-    pane.append(nl_card)
 
     nl_enabled = False
     nl_temp = 3700
@@ -5672,36 +7789,39 @@ def rebuild_display_page(win: Any) -> None:
                 nl_auto = True
     nl_temp = max(1700, min(6500, nl_temp))
 
-    nl_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    nl_lbl = Gtk.Label(label=t("disp.nl_enable"), xalign=0.0)
-    nl_lbl.add_css_class("cp-field-val-strong")
-    nl_lbl.set_hexpand(True)
-    nl_lbl.set_wrap(True)
-    nl_row.append(nl_lbl)
+    nl_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    nl_block.add_css_class("hw-win7-flat-block")
 
-    nl_sw = Gtk.Switch()
-    nl_sw.add_css_class("cp-switch")
-    nl_sw.set_valign(Gtk.Align.CENTER)
-    nl_sw.set_active(nl_enabled)
-    nl_sw.set_sensitive(has_nl)
-    nl_row.append(nl_sw)
-    nl_card.append(nl_row)
+    nl_chk = Gtk.CheckButton(label=t("disp.nl_enable"))
+    nl_chk.set_active(nl_enabled)
+    nl_chk.set_sensitive(has_nl)
 
-    # Temperature slider
+    def _on_nl_chk(chk: Gtk.CheckButton) -> None:
+        if win._syncing or color_gs is None:
+            return
+        try:
+            color_gs.set_boolean("night-light-enabled", chk.get_active())
+        except Exception:
+            pass
+
+    nl_chk.connect("toggled", _on_nl_chk)
+    nl_block.append(nl_chk)
+
     temp_ref = [nl_temp]
     k_swatch = make_kelvin_swatch(lambda: temp_ref[0])
 
-    temp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    temp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    temp_row.set_margin_start(22)
     tlbl = Gtk.Label(label=t("disp.nl_temp"), xalign=0.0)
     tlbl.add_css_class("cp-field-key")
     temp_row.append(tlbl)
 
     warm_l = Gtk.Label(label=t("disp.nl_warm"))
-    warm_l.add_css_class("cp-page-subtitle")
+    warm_l.add_css_class("hw-win7-meta-text")
     temp_row.append(warm_l)
 
     temp_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1700.0, 6500.0, 100.0)
-    temp_sc.add_css_class("cp-slider")
+    temp_sc.add_css_class("aero7-win7-scale")
     temp_sc.set_draw_value(False)
     temp_sc.set_digits(0)
     temp_sc.set_hexpand(True)
@@ -5710,24 +7830,14 @@ def rebuild_display_page(win: Any) -> None:
     temp_row.append(temp_sc)
 
     neut_l = Gtk.Label(label=t("disp.nl_neutral"))
-    neut_l.add_css_class("cp-page-subtitle")
+    neut_l.add_css_class("hw-win7-meta-text")
     temp_row.append(neut_l)
-
     temp_row.append(k_swatch)
+
     temp_val = Gtk.Label(label=t("disp.nl_temp_fmt", k=nl_temp), xalign=1.0)
     temp_val.add_css_class("cp-slider-val")
     temp_row.append(temp_val)
-    nl_card.append(temp_row)
-
-    def _on_nl_sw(sw: Gtk.Switch, _pspec: Any) -> None:
-        if win._syncing or color_gs is None:
-            return
-        try:
-            color_gs.set_boolean("night-light-enabled", sw.get_active())
-        except Exception:
-            pass
-
-    nl_sw.connect("notify::active", _on_nl_sw)
+    nl_block.append(temp_row)
 
     def _on_temp_changed(sc: Gtk.Scale) -> None:
         kv = int(round(sc.get_value() / 100.0) * 100)
@@ -5744,38 +7854,29 @@ def rebuild_display_page(win: Any) -> None:
     temp_sc.connect("value-changed", _on_temp_changed)
 
     if _schema_has_key(color_gs, "night-light-schedule-automatic"):
-        auto_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        auto_lbl = Gtk.Label(label=t("disp.nl_auto"), xalign=0.0)
-        auto_lbl.add_css_class("cp-field-val")
-        auto_lbl.set_hexpand(True)
-        auto_lbl.set_wrap(True)
-        auto_row.append(auto_lbl)
-        auto_sw = Gtk.Switch()
-        auto_sw.add_css_class("cp-switch")
-        auto_sw.set_valign(Gtk.Align.CENTER)
-        auto_sw.set_active(nl_auto)
-        auto_sw.set_sensitive(has_nl)
+        auto_chk = Gtk.CheckButton(label=t("disp.nl_auto"))
+        auto_chk.set_margin_start(22)
+        auto_chk.set_active(nl_auto)
+        auto_chk.set_sensitive(has_nl)
 
-        def _on_auto_sw(sw: Gtk.Switch, _pspec: Any) -> None:
+        def _on_auto_chk(chk: Gtk.CheckButton) -> None:
             if win._syncing or color_gs is None:
                 return
             try:
-                color_gs.set_boolean("night-light-schedule-automatic", sw.get_active())
+                color_gs.set_boolean("night-light-schedule-automatic", chk.get_active())
             except Exception:
                 pass
 
-        auto_sw.connect("notify::active", _on_auto_sw)
-        auto_row.append(auto_sw)
-        nl_card.append(auto_row)
+        auto_chk.connect("toggled", _on_auto_chk)
+        nl_block.append(auto_chk)
 
-    # Section 4: System Display Settings Actions
-    pane.append(win._make_section_header(t("disp.sec_actions")))
+    pane.append(nl_block)
+
+    # Bottom flat Win7 links/actions
     act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     act_row.set_margin_top(6)
-
     btn_gcc = Gtk.Button(label=t("disp.btn_gnome"))
     btn_gcc.add_css_class("aero7-win7-btn")
-    btn_gcc.add_css_class("primary")
     btn_gcc.connect("clicked", lambda _b: win._dispatch_action(("gcc", "display")))
     act_row.append(btn_gcc)
 
@@ -5861,7 +7962,7 @@ window.aero7-mouse-props-dialog notebook.mp-notebook > stack {
 }
 
 window.aero7-mouse-props-dialog .mp-tab-body {
-  padding: 11px 13px 12px 13px;
+  padding: 10px 12px 11px 12px;
   background-color: #ffffff;
   color: #141c24;
 }
@@ -5870,14 +7971,14 @@ window.aero7-mouse-props-dialog .mp-groupbox {
   border: 1px solid #d5dfe5;
   border-radius: 3px;
   background-color: #ffffff;
-  padding: 7px 10px 9px 10px;
+  padding: 6px 10px 8px 10px;
 }
 
 window.aero7-mouse-props-dialog label.mp-group-title {
   color: #0046d5;
-  font-size: 9.1pt;
-  font-weight: 500;
-  margin-bottom: 2px;
+  font-size: 9.0pt;
+  font-weight: 400;
+  margin-bottom: 1px;
 }
 
 window.aero7-mouse-props-dialog label.mp-desc {
@@ -5892,16 +7993,22 @@ window.aero7-mouse-props-dialog label.mp-hint {
 
 window.aero7-mouse-props-dialog .mp-preview-frame,
 window.aero7-mouse-props-dialog .mp-dblclick-frame {
-  border: 1px solid #828790;
-  border-radius: 1px;
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
   background-color: #ffffff;
   padding: 3px;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.06);
 }
 
 window.aero7-mouse-props-dialog .mp-list-scroll {
-  border: 1px solid #828790;
-  border-radius: 1px;
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
   background-color: #ffffff;
 }
 
@@ -5911,7 +8018,8 @@ window.aero7-mouse-props-dialog listbox.mp-role-list {
 }
 
 window.aero7-mouse-props-dialog listbox.mp-role-list > row {
-  padding: 1px 8px;
+  min-height: 20px;
+  padding: 0 6px;
   background-color: #ffffff;
   color: #101820;
 }
@@ -6484,7 +8592,7 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
         dc_sc_row.append(slow_l)
 
         dc_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.0, 10.0, 1.0)
-        dc_sc.add_css_class("cp-slider")
+        dc_sc.add_css_class("aero7-win7-scale")
         dc_sc.set_draw_value(False)
         dc_sc.set_digits(0)
         dc_sc.set_hexpand(True)
@@ -6710,8 +8818,8 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
             self._role_tag_labels[role_id] = tag_lbl
 
             rda = Gtk.DrawingArea()
-            rda.set_content_width(28)
-            rda.set_content_height(26)
+            rda.set_content_width(24)
+            rda.set_content_height(21)
             rda.set_valign(Gtk.Align.CENTER)
 
             def _draw_row_cur(
@@ -6722,7 +8830,7 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
                 rid: str = role_id,
             ) -> None:
                 surf = self._role_surfaces.get(rid)
-                target_px = 22.0
+                target_px = 19.0
                 if surf is not None:
                     sw = float(max(1, surf.get_width()))
                     sh = float(max(1, surf.get_height()))
@@ -6736,7 +8844,7 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
                     cr.paint()
                     cr.restore()
                 else:
-                    _draw_fallback_cursor_vector(cr, rid, w / 2.0, h / 2.0, 22.0)
+                    _draw_fallback_cursor_vector(cr, rid, w / 2.0, h / 2.0, 19.0)
 
             rda.set_draw_func(_draw_row_cur)
             hbox.append(rda)
@@ -6978,7 +9086,7 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
         sp_row.append(s_slow)
 
         sp_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -1.0, 1.0, 0.05)
-        sp_sc.add_css_class("cp-slider")
+        sp_sc.add_css_class("aero7-win7-scale")
         sp_sc.set_draw_value(False)
         sp_sc.set_digits(2)
         sp_sc.set_hexpand(True)
@@ -7048,10 +9156,12 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
         tr_sc_row.append(tr_short)
 
         tr_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 2.0, 7.0, 1.0)
-        tr_sc.add_css_class("cp-slider")
+        tr_sc.add_css_class("aero7-win7-scale")
         tr_sc.set_draw_value(False)
         tr_sc.set_digits(0)
         tr_sc.set_hexpand(True)
+        for mk in (2.0, 3.0, 4.0, 5.0, 6.0, 7.0):
+            tr_sc.add_mark(mk, Gtk.PositionType.BOTTOM, None)
         tr_sc.set_value(float(self._draft["trail_length"]))
         tr_sc.set_sensitive(bool(self._draft["show_trails"]))
         tr_sc_row.append(tr_sc)
@@ -7290,6 +9400,7 @@ def open_mouse_properties_dialog(parent_win: Any, initial_tab: str = "pointers")
 
 
 def rebuild_mouse_page(win: Any) -> None:
+    _ensure_hw_local_css()
     container = win._page_containers["mouse"]
     _clear_box(container)
     t = win.i18n.t
@@ -7316,19 +9427,9 @@ def rebuild_mouse_page(win: Any) -> None:
     )
     container.append(shell)
 
-    hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     title = Gtk.Label(label=t("mouse.title"), xalign=0.0)
     title.add_css_class("cp-page-title")
-    title.set_hexpand(True)
-    hdr_row.append(title)
-
-    classic_btn = Gtk.Button(label=t("mouse.open_classic_dialog"))
-    classic_btn.add_css_class("aero7-win7-btn")
-    classic_btn.add_css_class("primary")
-    classic_btn.set_valign(Gtk.Align.CENTER)
-    classic_btn.connect("clicked", lambda _b: open_mouse_properties_dialog(win, "buttons"))
-    hdr_row.append(classic_btn)
-    pane.append(hdr_row)
+    pane.append(title)
 
     sub = Gtk.Label(label=t("mouse.subtitle"), xalign=0.0)
     sub.add_css_class("cp-page-subtitle")
@@ -7341,6 +9442,41 @@ def rebuild_mouse_page(win: Any) -> None:
         warn.add_css_class("cp-notice-bar")
         warn.set_wrap(True)
         pane.append(warn)
+
+    # Clean Win7 Control Panel flat action hub -> direct launch into 4-tab Mouse Properties dialog
+    hub_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    hub_box.set_margin_top(6)
+    hub_box.append(
+        _make_win7_action_entry(
+            "aero7-cp-mouse",
+            t("mouse.hub.props_title"),
+            t("mouse.hub.props_desc"),
+            lambda: open_mouse_properties_dialog(win, "buttons"),
+            icon_size=40,
+            fallback="input-mouse",
+        )
+    )
+    hub_box.append(
+        _make_win7_action_entry(
+            "preferences-desktop-peripherals",
+            t("mouse.hub.pointers_title"),
+            t("mouse.hub.pointers_desc"),
+            lambda: open_mouse_properties_dialog(win, "pointers"),
+            icon_size=40,
+            fallback="input-mouse",
+        )
+    )
+    hub_box.append(
+        _make_win7_action_entry(
+            "input-mouse",
+            t("mouse.hub.wheel_title"),
+            t("mouse.hub.wheel_desc"),
+            lambda: open_mouse_properties_dialog(win, "pointer_options"),
+            icon_size=40,
+            fallback="preferences-desktop-peripherals",
+        )
+    )
+    pane.append(hub_box)
 
     # Read current mouse values
     cur_speed = 0.0
@@ -7369,33 +9505,35 @@ def rebuild_mouse_page(win: Any) -> None:
             except Exception:
                 pass
 
-    # Section 1: Pointer Speed & Scrolling
-    pane.append(win._make_section_header(t("mouse.sec_motion")))
+    # Flat Win7 Quick Mouse & Cursor Summary (zero cards, zero pills, zero modern switches)
+    pane.append(win._make_section_header(t("mouse.hub.quick_sec")))
 
-    motion_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    motion_card.add_css_class("cp-card")
-    pane.append(motion_card)
+    quick_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    quick_box.add_css_class("hw-win7-flat-block")
 
-    sp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    # Pointer speed row with Win7 shield scale
+    sp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     sp_lbl = Gtk.Label(label=t("mouse.speed_label"), xalign=0.0)
     sp_lbl.add_css_class("cp-field-key")
     sp_row.append(sp_lbl)
 
     slow_l = Gtk.Label(label=t("mouse.slow"))
-    slow_l.add_css_class("cp-page-subtitle")
+    slow_l.add_css_class("hw-win7-meta-text")
     sp_row.append(slow_l)
 
     sp_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -1.0, 1.0, 0.05)
-    sp_sc.add_css_class("cp-slider")
+    sp_sc.add_css_class("aero7-win7-scale")
     sp_sc.set_draw_value(False)
     sp_sc.set_digits(2)
     sp_sc.set_hexpand(True)
+    for mk in (-1.0, -0.5, 0.0, 0.5, 1.0):
+        sp_sc.add_mark(mk, Gtk.PositionType.BOTTOM, None)
     sp_sc.set_value(cur_speed)
     sp_sc.set_sensitive(has_mgs and _schema_has_key(mouse_gs, "speed"))
     sp_row.append(sp_sc)
 
     fast_l = Gtk.Label(label=t("mouse.fast"))
-    fast_l.add_css_class("cp-page-subtitle")
+    fast_l.add_css_class("hw-win7-meta-text")
     sp_row.append(fast_l)
 
     sp_val = Gtk.Label(label=f"{cur_speed:+.2f}", xalign=1.0)
@@ -7407,7 +9545,7 @@ def rebuild_mouse_page(win: Any) -> None:
     sp_reset.set_sensitive(has_mgs and _schema_has_key(mouse_gs, "speed"))
     sp_reset.connect("clicked", lambda _b: sp_sc.set_value(0.0))
     sp_row.append(sp_reset)
-    motion_card.append(sp_row)
+    quick_box.append(sp_row)
 
     def _on_speed(sc: Gtk.Scale) -> None:
         v = round(sc.get_value(), 2)
@@ -7421,7 +9559,6 @@ def rebuild_mouse_page(win: Any) -> None:
 
     sp_sc.connect("value-changed", _on_speed)
 
-    # Acceleration profile dropdown (if supported by schema)
     if _schema_has_key(mouse_gs, "accel-profile"):
         ac_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         ac_lbl = Gtk.Label(label=t("mouse.accel_label"), xalign=0.0)
@@ -7446,82 +9583,57 @@ def rebuild_mouse_page(win: Any) -> None:
 
         ac_dd.connect("notify::selected", _on_accel)
         ac_row.append(ac_dd)
-        motion_card.append(ac_row)
+        quick_box.append(ac_row)
 
-    # Natural scrolling switch
-    ns_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    ns_lbl = Gtk.Label(label=t("mouse.natural_scroll"), xalign=0.0)
-    ns_lbl.add_css_class("cp-field-val")
-    ns_lbl.set_hexpand(True)
-    ns_lbl.set_wrap(True)
-    ns_row.append(ns_lbl)
-
-    ns_sw = Gtk.Switch()
-    ns_sw.add_css_class("cp-switch")
-    ns_sw.set_valign(Gtk.Align.CENTER)
-    ns_sw.set_active(cur_nat_scroll)
-    ns_sw.set_sensitive(has_mgs and _schema_has_key(mouse_gs, "natural-scroll"))
-
-    def _on_ns(sw: Gtk.Switch, _pspec: Any) -> None:
-        if win._syncing or mouse_gs is None:
-            return
-        try:
-            mouse_gs.set_boolean("natural-scroll", sw.get_active())
-        except Exception:
-            pass
-
-    ns_sw.connect("notify::active", _on_ns)
-    ns_row.append(ns_sw)
-    motion_card.append(ns_row)
-
-    # Section 2: Button Configuration (Left-Handed Mode + Live Cairo Mouse Graphic)
-    pane.append(win._make_section_header(t("mouse.sec_buttons")))
-
-    btn_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
-    btn_card.add_css_class("cp-card")
-    pane.append(btn_card)
-
+    # Flat checkboxes for Left-Handed & Natural Scroll + clickable Win7 mouse diagram
+    btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+    btn_row.set_margin_top(2)
     lh_ref = [cur_left_handed]
-    mouse_da = make_mouse_diagram_widget(lambda: lh_ref[0])
-    btn_card.append(mouse_da)
 
-    btn_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-    btn_info.set_hexpand(True)
-    btn_info.set_valign(Gtk.Align.CENTER)
-    btn_card.append(btn_info)
+    chk_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    chk_col.set_hexpand(True)
+    chk_col.set_valign(Gtk.Align.CENTER)
 
-    lh_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    lh_lbl = Gtk.Label(label=t("mouse.left_handed"), xalign=0.0)
-    lh_lbl.add_css_class("cp-field-val-strong")
-    lh_lbl.set_hexpand(True)
-    lh_lbl.set_wrap(True)
-    lh_row.append(lh_lbl)
+    lh_chk = Gtk.CheckButton(label=t("mouse.left_handed"))
+    lh_chk.set_active(cur_left_handed)
+    lh_chk.set_sensitive(has_mgs and _schema_has_key(mouse_gs, "left-handed"))
+    chk_col.append(lh_chk)
 
-    lh_sw = Gtk.Switch()
-    lh_sw.add_css_class("cp-switch")
-    lh_sw.set_valign(Gtk.Align.CENTER)
-    lh_sw.set_active(cur_left_handed)
-    lh_sw.set_sensitive(has_mgs and _schema_has_key(mouse_gs, "left-handed"))
-    lh_row.append(lh_sw)
-    btn_info.append(lh_row)
-
-    lh_hint = Gtk.Label(label=t("mouse.left_handed_hint"), xalign=0.0)
-    lh_hint.add_css_class("cp-page-subtitle")
-    lh_hint.set_wrap(True)
-    btn_info.append(lh_hint)
-
-    lh_badge = Gtk.Label(
+    lh_state_lbl = Gtk.Label(
         label=t("mouse.primary_right") if cur_left_handed else t("mouse.primary_left"),
         xalign=0.0,
     )
-    lh_badge.add_css_class("cp-admin-badge")
-    lh_badge.set_halign(Gtk.Align.START)
-    btn_info.append(lh_badge)
+    lh_state_lbl.add_css_class("hw-win7-meta-text")
+    lh_state_lbl.set_margin_start(22)
+    chk_col.append(lh_state_lbl)
 
-    def _on_lh(sw: Gtk.Switch, _pspec: Any) -> None:
-        active = sw.get_active()
+    ns_chk = Gtk.CheckButton(label=t("mouse.natural_scroll"))
+    ns_chk.set_active(cur_nat_scroll)
+    ns_chk.set_sensitive(has_mgs and _schema_has_key(mouse_gs, "natural-scroll"))
+
+    def _on_ns(chk: Gtk.CheckButton) -> None:
+        if win._syncing or mouse_gs is None:
+            return
+        try:
+            mouse_gs.set_boolean("natural-scroll", chk.get_active())
+        except Exception:
+            pass
+
+    ns_chk.connect("toggled", _on_ns)
+    chk_col.append(ns_chk)
+    btn_row.append(chk_col)
+
+    mouse_da = make_mouse_diagram_widget(
+        lambda: lh_ref[0],
+        on_toggle=lambda: lh_chk.set_active(not lh_chk.get_active()),
+    )
+    btn_row.append(mouse_da)
+    quick_box.append(btn_row)
+
+    def _on_lh(chk: Gtk.CheckButton) -> None:
+        active = chk.get_active()
         lh_ref[0] = active
-        lh_badge.set_text(t("mouse.primary_right") if active else t("mouse.primary_left"))
+        lh_state_lbl.set_text(t("mouse.primary_right") if active else t("mouse.primary_left"))
         mouse_da.queue_draw()
         if win._syncing or mouse_gs is None:
             return
@@ -7530,9 +9642,10 @@ def rebuild_mouse_page(win: Any) -> None:
         except Exception:
             pass
 
-    lh_sw.connect("notify::active", _on_lh)
+    lh_chk.connect("toggled", _on_lh)
+    pane.append(quick_box)
 
-    # Section 3: Cursor Theme & Size (24 / 32 / 48) + Live Preview
+    # Cursor Scheme & Size + Sunken Live Preview Strip (zero cards / zero pills)
     pane.append(win._make_section_header(t("mouse.sec_cursors")))
 
     has_cur_gs = _schema_has_key(iface_gs, "cursor-theme") and _schema_has_key(iface_gs, "cursor-size")
@@ -7557,15 +9670,13 @@ def rebuild_mouse_page(win: Any) -> None:
         theme_ids.append("Adwaita")
     themes_by_id = {th["id"]: th for th in cursor_themes}
 
-    cur_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-    cur_card.add_css_class("cp-card")
-    pane.append(cur_card)
-
     state_theme = [cur_theme]
     state_size = [cur_size]
 
-    # Theme dropdown row
-    th_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    cur_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    cur_block.add_css_class("hw-win7-flat-block")
+
+    th_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     th_lbl = Gtk.Label(label=t("mouse.theme_label"), xalign=0.0)
     th_lbl.add_css_class("cp-field-key")
     th_row.append(th_lbl)
@@ -7586,53 +9697,41 @@ def rebuild_mouse_page(win: Any) -> None:
         use_a7_cur = Gtk.Button(label=t("mouse.use_aero7"))
         use_a7_cur.add_css_class("aero7-win7-btn")
         use_a7_cur.set_sensitive(cur_theme != "Aero7-Cursors")
-        use_a7_cur.connect(
-            "clicked",
-            lambda _b: th_dd.set_selected(theme_ids.index("Aero7-Cursors")),
-        )
+        use_a7_cur.connect("clicked", lambda _b: th_dd.set_selected(theme_ids.index("Aero7-Cursors")))
         th_row.append(use_a7_cur)
-    cur_card.append(th_row)
+    cur_block.append(th_row)
 
-    # Size selector row (24 / 32 / 48)
-    sz_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    # Classic Win7 radio buttons for Cursor Size (24 / 32 / 48 px)
+    sz_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     sz_lbl = Gtk.Label(label=t("mouse.size_label"), xalign=0.0)
     sz_lbl.add_css_class("cp-field-key")
     sz_row.append(sz_lbl)
 
-    size_buttons: dict[int, Gtk.Button] = {}
     size_keys = {24: "mouse.size_24", 32: "mouse.size_32", 48: "mouse.size_48"}
+    sz_leader: Gtk.CheckButton | None = None
+    size_radios: dict[int, Gtk.CheckButton] = {}
     for sz in CURSOR_SIZES:
-        b = Gtk.Button(label=t(size_keys[sz]))
-        b.add_css_class("cp-size-btn")
-        b.set_cursor_from_name("pointer")
-        b.set_sensitive(has_cur_gs)
-        if cur_size == sz:
-            b.add_css_class("selected")
-        sz_row.append(b)
-        size_buttons[sz] = b
+        rb = Gtk.CheckButton(label=t(size_keys[sz]))
+        if sz_leader is None:
+            sz_leader = rb
+        else:
+            rb.set_group(sz_leader)
+        rb.set_active(cur_size == sz)
+        rb.set_sensitive(has_cur_gs)
+        sz_row.append(rb)
+        size_radios[sz] = rb
+    cur_block.append(sz_row)
 
-    sz_active_pill = Gtk.Label(label=t("mouse.size_current_fmt", px=cur_size))
-    sz_active_pill.add_css_class("cp-meta-pill")
-    sz_active_pill.set_valign(Gtk.Align.CENTER)
-    sz_row.append(sz_active_pill)
-    cur_card.append(sz_row)
-
-    # Section 4: Pointer Scheme Live Preview Strip
-    pane.append(win._make_section_header(t("mouse.sec_preview")))
-
+    # Recessed Win7 white cursor preview strip
     prev_hint = Gtk.Label(label=t("mouse.preview_hint", px=cur_size), xalign=0.0)
-    prev_hint.add_css_class("cp-page-subtitle")
+    prev_hint.add_css_class("hw-win7-meta-text")
     prev_hint.set_wrap(True)
-    pane.append(prev_hint)
+    cur_block.append(prev_hint)
 
-    prev_flow = Gtk.FlowBox()
-    prev_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-    prev_flow.set_homogeneous(True)
-    prev_flow.set_min_children_per_line(3)
-    prev_flow.set_max_children_per_line(6)
-    prev_flow.set_column_spacing(10)
-    prev_flow.set_row_spacing(10)
-    pane.append(prev_flow)
+    strip_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    strip_box.add_css_class("hw-win7-cursor-strip")
+    strip_box.set_homogeneous(True)
+    cur_block.append(strip_box)
 
     preview_areas: list[tuple[str, tuple[str, ...], Gtk.DrawingArea]] = []
     cached_surfaces: dict[str, cairo.ImageSurface | None] = {}
@@ -7648,13 +9747,13 @@ def rebuild_mouse_page(win: Any) -> None:
             da.queue_draw()
 
     for role, lkey, aliases, css_cur in CURSOR_PREVIEW_ROLES:
-        tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        tile.add_css_class("cp-cursor-tile")
-        tile.set_cursor_from_name(css_cur)
+        cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        cell.add_css_class("hw-win7-cursor-cell")
+        cell.set_cursor_from_name(css_cur)
 
         da = Gtk.DrawingArea()
-        da.set_content_width(64)
-        da.set_content_height(60)
+        da.set_content_width(52)
+        da.set_content_height(48)
         da.set_halign(Gtk.Align.CENTER)
         da.set_valign(Gtk.Align.CENTER)
 
@@ -7665,16 +9764,7 @@ def rebuild_mouse_page(win: Any) -> None:
             h: int,
             r_id: str = role,
         ) -> None:
-            # Subtle Win7 ice-blue checkerboard stage so white and dark cursors both pop
-            cell = 8
-            for yy in range(0, h, cell):
-                for xx in range(0, w, cell):
-                    even = ((xx // cell) + (yy // cell)) % 2 == 0
-                    cr.set_source_rgb(0.95, 0.97, 1.0) if even else cr.set_source_rgb(0.89, 0.93, 0.98)
-                    cr.rectangle(xx, yy, cell, cell)
-                    cr.fill()
-
-            target_px = float(max(16, min(52, state_size[0])))
+            target_px = float(max(16, min(44, state_size[0])))
             surf = cached_surfaces.get(r_id)
             if surf is not None:
                 sw = float(max(1, surf.get_width()))
@@ -7691,19 +9781,14 @@ def rebuild_mouse_page(win: Any) -> None:
             else:
                 _draw_fallback_cursor_vector(cr, r_id, w / 2.0, h / 2.0, target_px)
 
-            cr.set_line_width(1.0)
-            cr.set_source_rgb(0.76, 0.84, 0.92)
-            cr.rectangle(0.5, 0.5, w - 1, h - 1)
-            cr.stroke()
-
         da.set_draw_func(_draw_cur)
-        tile.append(da)
+        cell.append(da)
 
         rlbl = Gtk.Label(label=t(lkey))
         rlbl.add_css_class("cp-cursor-label")
         rlbl.set_ellipsize(Pango.EllipsizeMode.END)
-        tile.append(rlbl)
-        prev_flow.append(tile)
+        cell.append(rlbl)
+        strip_box.append(cell)
         preview_areas.append((role, aliases, da))
 
     _reload_cursor_surfaces()
@@ -7711,12 +9796,6 @@ def rebuild_mouse_page(win: Any) -> None:
     def _apply_cursor_settings(new_theme: str, new_size: int) -> None:
         state_theme[0] = new_theme
         state_size[0] = new_size
-        sz_active_pill.set_text(t("mouse.size_current_fmt", px=new_size))
-        for sz, btn in size_buttons.items():
-            if sz == new_size:
-                btn.add_css_class("selected")
-            else:
-                btn.remove_css_class("selected")
         if use_a7_cur is not None:
             use_a7_cur.set_sensitive(new_theme != "Aero7-Cursors")
         if has_cur_gs and iface_gs is not None:
@@ -7742,15 +9821,22 @@ def rebuild_mouse_page(win: Any) -> None:
 
     th_dd.connect("notify::selected", _on_theme_dd)
 
-    for sz, btn in size_buttons.items():
-        btn.connect("clicked", lambda _b, s=sz: _apply_cursor_settings(state_theme[0], s))
+    for sz, rb in size_radios.items():
+        def _on_sz_rad(btn: Gtk.CheckButton, s: int = sz) -> None:
+            if win._syncing or not btn.get_active():
+                return
+            _apply_cursor_settings(state_theme[0], s)
+
+        rb.connect("toggled", _on_sz_rad)
+
+    pane.append(cur_block)
 
     act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    act_row.set_margin_top(10)
+    act_row.set_margin_top(6)
     act_row.set_halign(Gtk.Align.END)
-    btn_ptr_dlg = Gtk.Button(label=t("mouse.open_pointers_link"))
+    btn_ptr_dlg = Gtk.Button(label=t("mouse.open_classic_dialog"))
     btn_ptr_dlg.add_css_class("aero7-win7-btn")
-    btn_ptr_dlg.connect("clicked", lambda _b: open_mouse_properties_dialog(win, "pointers"))
+    btn_ptr_dlg.connect("clicked", lambda _b: open_mouse_properties_dialog(win, "buttons"))
     act_row.append(btn_ptr_dlg)
 
     btn_gcc = Gtk.Button(label=t("mouse.btn_gnome"))
@@ -7761,10 +9847,11 @@ def rebuild_mouse_page(win: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Sub-Page 4: Default Programs (gio mime + Aero7 Suite & PotPlayer Linux)
+# Sub-Page 4: Default Programs (1:1 Win7 Entry Hub + Compact Association Table)
 # ---------------------------------------------------------------------------
 
 def rebuild_default_programs_page(win: Any) -> None:
+    _ensure_hw_local_css()
     container = win._page_containers["default_programs"]
     _clear_box(container)
     t = win.i18n.t
@@ -7785,163 +9872,13 @@ def rebuild_default_programs_page(win: Any) -> None:
     )
     container.append(shell)
 
-    title = Gtk.Label(label=t("defp.title"), xalign=0.0)
-    title.add_css_class("cp-page-title")
-    pane.append(title)
+    installed_map: dict[str, bool] = {
+        did: (find_desktop_file(did) is not None)
+        for did, _name_key, _cat_id in AERO7_COMPANIONS
+    }
+    has_pot = installed_map.get("org.potplayer.Linux.desktop", False)
 
-    sub = Gtk.Label(label=t("defp.subtitle"), xalign=0.0)
-    sub.add_css_class("cp-page-subtitle")
-    sub.set_wrap(True)
-    pane.append(sub)
-
-    # Section 1: Category-by-Category Default Application Selectors
-    pane.append(win._make_section_header(t("defp.sec_apps")))
-
-    for spec in DEFAULT_APP_CATEGORIES:
-        cat_title = t(spec["title_key"])
-        default_id, candidates = query_gio_mime(spec["probe_mime"], spec["preferred"])
-
-        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        card.add_css_class("cp-card")
-        card.add_css_class("cp-default-app-card")
-
-        ico = make_color_icon(spec["icon"], 32, "cp-cat-icon", fallback=spec["fallback"])
-        ico.set_valign(Gtk.Align.CENTER)
-        card.append(ico)
-
-        info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        info_col.set_hexpand(True)
-        info_col.set_valign(Gtk.Align.CENTER)
-
-        top_line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        clbl = Gtk.Label(label=cat_title, xalign=0.0)
-        clbl.add_css_class("cp-field-val-strong")
-        top_line.append(clbl)
-
-        mc_pill = Gtk.Label(label=t("defp.mime_count_fmt", n=len(spec["apply_mimes"])))
-        mc_pill.add_css_class("cp-meta-pill")
-        top_line.append(mc_pill)
-        info_col.append(top_line)
-
-        dlbl = Gtk.Label(label=t(spec["desc_key"]), xalign=0.0)
-        dlbl.add_css_class("cp-page-subtitle")
-        dlbl.set_wrap(True)
-        info_col.append(dlbl)
-
-        cur_meta = next((c for c in candidates if c["id"] == default_id), None)
-        id_line = Gtk.Label(
-            label=default_id if default_id else t("defp.none_set"),
-            xalign=0.0,
-        )
-        id_line.add_css_class("cp-event-id")
-        info_col.append(id_line)
-        card.append(info_col)
-
-        if candidates:
-            labels = [
-                f"{c['name']}  [{c['tag']}]" if c["tag"] else c["name"]
-                for c in candidates
-            ]
-            dd = Gtk.DropDown.new_from_strings(labels)
-            dd.add_css_class("cp-dropdown")
-            dd.set_valign(Gtk.Align.CENTER)
-            sel_idx = 0
-            if cur_meta is not None:
-                sel_idx = candidates.index(cur_meta)
-            dd.set_selected(sel_idx)
-
-            def _on_app_selected(
-                drop: Gtk.DropDown,
-                _pspec: Any,
-                cands: list[dict[str, str]] = candidates,
-                mimes: tuple[str, ...] = spec["apply_mimes"],
-                ctitle: str = cat_title,
-                desktop_lbl: Gtk.Label = id_line,
-            ) -> None:
-                if win._syncing:
-                    return
-                idx = drop.get_selected()
-                if 0 <= idx < len(cands):
-                    chosen = cands[idx]
-                    desktop_lbl.set_text(chosen["id"])
-
-                    def _apply_worker() -> None:
-                        ok, count = apply_gio_mime_default(mimes, chosen["id"])
-
-                        def _done() -> bool:
-                            if container.get_root() is None:
-                                return False
-                            if ok:
-                                win._show_notice(
-                                    t(
-                                        "defp.notice_applied",
-                                        category=ctitle,
-                                        app=chosen["name"],
-                                        n=count,
-                                    )
-                                )
-                            else:
-                                win._show_notice(t("defp.notice_failed", category=ctitle))
-                            return False
-
-                        GLib.idle_add(_done)
-
-                    threading.Thread(target=_apply_worker, daemon=True).start()
-
-            dd.connect("notify::selected", _on_app_selected)
-            card.append(dd)
-        else:
-            no_lbl = Gtk.Label(label=t("defp.no_candidates"))
-            no_lbl.add_css_class("cp-page-subtitle")
-            no_lbl.set_valign(Gtk.Align.CENTER)
-            card.append(no_lbl)
-
-        pane.append(card)
-
-    # Section 2: Aero7 Suite & PotPlayer Linux Companion Quick Integration
-    pane.append(win._make_section_header(t("defp.sec_companions")))
-
-    comp_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    comp_card.add_css_class("cp-card")
-    pane.append(comp_card)
-
-    comp_flow = Gtk.FlowBox()
-    comp_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-    comp_flow.set_homogeneous(True)
-    comp_flow.set_min_children_per_line(2)
-    comp_flow.set_max_children_per_line(4)
-    comp_flow.set_column_spacing(10)
-    comp_flow.set_row_spacing(8)
-    comp_card.append(comp_flow)
-
-    installed_map: dict[str, bool] = {}
-    for did, name_key, _cat_id in AERO7_COMPANIONS:
-        is_inst = find_desktop_file(did) is not None
-        installed_map[did] = is_inst
-
-        cbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        cbox.add_css_class("cp-companion-chip")
-        nl = Gtk.Label(label=t(name_key), xalign=0.0)
-        nl.add_css_class("cp-field-val-strong")
-        nl.set_ellipsize(Pango.EllipsizeMode.END)
-        cbox.append(nl)
-
-        st = Gtk.Label(label=t("defp.status_installed") if is_inst else t("defp.status_not_installed"))
-        st.add_css_class("cp-status-pill")
-        st.add_css_class("online" if is_inst else "offline")
-        st.set_halign(Gtk.Align.START)
-        cbox.append(st)
-        comp_flow.append(cbox)
-
-    # Action buttons
-    act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    act_row.set_margin_top(6)
-
-    btn_restore_a7 = Gtk.Button(label=t("defp.btn_restore_aero7"))
-    btn_restore_a7.add_css_class("aero7-win7-btn")
-    btn_restore_a7.add_css_class("primary")
-
-    def _restore_aero7(_b: Gtk.Button) -> None:
+    def _restore_aero7() -> None:
         cat_by_id = {c["id"]: c for c in DEFAULT_APP_CATEGORIES}
         targets = [
             ("org.aero7.Explorer.desktop", cat_by_id["file_manager"]["apply_mimes"]),
@@ -7972,15 +9909,7 @@ def rebuild_default_programs_page(win: Any) -> None:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    btn_restore_a7.connect("clicked", _restore_aero7)
-    act_row.append(btn_restore_a7)
-
-    has_pot = installed_map.get("org.potplayer.Linux.desktop", False)
-    btn_pot = Gtk.Button(label=t("defp.btn_set_potplayer"))
-    btn_pot.add_css_class("aero7-win7-btn")
-    btn_pot.set_sensitive(has_pot)
-
-    def _set_potplayer(_b: Gtk.Button) -> None:
+    def _set_potplayer() -> None:
         if not has_pot:
             win._show_notice(t("defp.notice_potplayer_missing"))
             return
@@ -8007,12 +9936,198 @@ def rebuild_default_programs_page(win: Any) -> None:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    btn_pot.connect("clicked", _set_potplayer)
+    # 1:1 Win7 Default Programs Top Blue Heading (win7_ref_b3_defaults.png) — pure white, zero cards
+    title = Gtk.Label(label=t("defp.win7_heading"), xalign=0.0)
+    title.add_css_class("cp-page-title")
+    pane.append(title)
+
+    first_dd_ref: list[Gtk.DropDown | None] = [None]
+
+    def _focus_assoc_table() -> None:
+        if first_dd_ref[0] is not None:
+            first_dd_ref[0].grab_focus()
+
+    # 4 Classic Win7 48px-Icon Action Entries directly on pure white canvas (no rounded white cards)
+    entries_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    entries_box.set_margin_top(6)
+    entries_box.append(
+        _make_win7_action_entry(
+            "preferences-desktop-default-applications",
+            t("defp.entry_set_default"),
+            t("defp.entry_set_default_desc"),
+            _focus_assoc_table,
+            icon_size=48,
+            fallback="preferences-system",
+        )
+    )
+    entries_box.append(
+        _make_win7_action_entry(
+            "application-x-executable",
+            t("defp.entry_assoc"),
+            t("defp.entry_assoc_desc"),
+            _focus_assoc_table,
+            icon_size=48,
+            fallback="text-x-generic",
+        )
+    )
+    entries_box.append(
+        _make_win7_action_entry(
+            "aero7-cp-programs",
+            t("defp.entry_aero7"),
+            t("defp.entry_aero7_desc"),
+            _restore_aero7,
+            icon_size=48,
+            fallback="system-file-manager",
+        )
+    )
+    entries_box.append(
+        _make_win7_action_entry(
+            "applications-multimedia",
+            t("defp.entry_access"),
+            t("defp.entry_access_desc"),
+            _set_potplayer if has_pot else (lambda: win._dispatch_action(("gcc", "default-apps"))),
+            icon_size=48,
+            fallback="preferences-desktop-default-applications",
+        )
+    )
+    pane.append(entries_box)
+
+    # Compact Win7 Sunken File & Protocol Association Table (zero rounded cards / zero pill badges)
+    pane.append(win._make_section_header(t("defp.sec_apps")))
+
+    assoc_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    assoc_frame.add_css_class("hw-win7-assoc-frame")
+    pane.append(assoc_frame)
+
+    hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    hdr.add_css_class("hw-win7-assoc-hdr")
+    h_cat = Gtk.Label(label=t("defp.col_category"), xalign=0.0)
+    h_cat.add_css_class("hw-win7-assoc-hdr-lbl")
+    h_cat.set_hexpand(True)
+    hdr.append(h_cat)
+    h_cur = Gtk.Label(label=t("defp.col_current"), xalign=0.0)
+    h_cur.add_css_class("hw-win7-assoc-hdr-lbl")
+    h_cur.set_size_request(230, -1)
+    hdr.append(h_cur)
+    assoc_frame.append(hdr)
+
+    for spec in DEFAULT_APP_CATEGORIES:
+        cat_title = t(spec["title_key"])
+        default_id, candidates = query_gio_mime(spec["probe_mime"], spec["preferred"])
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row.add_css_class("hw-win7-assoc-row")
+
+        ico = make_color_icon(spec["icon"], 22, "cp-cat-icon", fallback=spec["fallback"])
+        ico.set_valign(Gtk.Align.CENTER)
+        row.append(ico)
+
+        info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        info_col.set_hexpand(True)
+        info_col.set_valign(Gtk.Align.CENTER)
+
+        clbl = Gtk.Label(
+            label=f"{cat_title}  ({t('defp.mime_count_fmt', n=len(spec['apply_mimes']))})",
+            xalign=0.0,
+        )
+        clbl.add_css_class("cp-field-val-strong")
+        info_col.append(clbl)
+
+        dlbl = Gtk.Label(label=t(spec["desc_key"]), xalign=0.0)
+        dlbl.add_css_class("hw-win7-meta-text")
+        dlbl.set_ellipsize(Pango.EllipsizeMode.END)
+        info_col.append(dlbl)
+        row.append(info_col)
+
+        cur_meta = next((c for c in candidates if c["id"] == default_id), None)
+        if candidates:
+            labels = [
+                f"{c['name']} [{c['tag']}]" if c["tag"] else c["name"]
+                for c in candidates
+            ]
+            dd = Gtk.DropDown.new_from_strings(labels)
+            dd.add_css_class("cp-dropdown")
+            dd.set_valign(Gtk.Align.CENTER)
+            dd.set_size_request(230, -1)
+            sel_idx = candidates.index(cur_meta) if cur_meta is not None else 0
+            dd.set_selected(sel_idx)
+            if first_dd_ref[0] is None:
+                first_dd_ref[0] = dd
+
+            def _on_app_selected(
+                drop: Gtk.DropDown,
+                _pspec: Any,
+                cands: list[dict[str, str]] = candidates,
+                mimes: tuple[str, ...] = spec["apply_mimes"],
+                ctitle: str = cat_title,
+            ) -> None:
+                if win._syncing:
+                    return
+                idx = drop.get_selected()
+                if 0 <= idx < len(cands):
+                    chosen = cands[idx]
+
+                    def _apply_worker() -> None:
+                        ok, count = apply_gio_mime_default(mimes, chosen["id"])
+
+                        def _done() -> bool:
+                            if container.get_root() is None:
+                                return False
+                            if ok:
+                                win._show_notice(
+                                    t(
+                                        "defp.notice_applied",
+                                        category=ctitle,
+                                        app=chosen["name"],
+                                        n=count,
+                                    )
+                                )
+                            else:
+                                win._show_notice(t("defp.notice_failed", category=ctitle))
+                            return False
+
+                        GLib.idle_add(_done)
+
+                    threading.Thread(target=_apply_worker, daemon=True).start()
+
+            dd.connect("notify::selected", _on_app_selected)
+            row.append(dd)
+        else:
+            no_lbl = Gtk.Label(label=t("defp.no_candidates"), xalign=0.0)
+            no_lbl.add_css_class("hw-win7-meta-text")
+            no_lbl.set_size_request(230, -1)
+            no_lbl.set_valign(Gtk.Align.CENTER)
+            row.append(no_lbl)
+
+        assoc_frame.append(row)
+
+    # Compact flat Aero7 Suite & PotPlayer companion status line + standard Win7 action buttons
+    comp_parts = [
+        f"{t(name_key)}: {t('defp.status_installed') if installed_map.get(did) else t('defp.status_not_installed')}"
+        for did, name_key, _cat_id in AERO7_COMPANIONS
+    ]
+    comp_line = Gtk.Label(label="   •   ".join(comp_parts), xalign=0.0)
+    comp_line.add_css_class("hw-win7-meta-text")
+    comp_line.set_wrap(True)
+    comp_line.set_margin_top(6)
+    pane.append(comp_line)
+
+    act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    act_row.set_margin_top(6)
+
+    btn_restore_a7 = Gtk.Button(label=t("defp.btn_restore_aero7"))
+    btn_restore_a7.add_css_class("aero7-win7-btn")
+    btn_restore_a7.connect("clicked", lambda _b: _restore_aero7())
+    act_row.append(btn_restore_a7)
+
+    btn_pot = Gtk.Button(label=t("defp.btn_set_potplayer"))
+    btn_pot.add_css_class("aero7-win7-btn")
+    btn_pot.set_sensitive(has_pot)
+    btn_pot.connect("clicked", lambda _b: _set_potplayer())
     act_row.append(btn_pot)
 
     btn_gcc = Gtk.Button(label=t("defp.btn_gnome"))
     btn_gcc.add_css_class("aero7-win7-btn")
     btn_gcc.connect("clicked", lambda _b: win._dispatch_action(("gcc", "default-apps")))
     act_row.append(btn_gcc)
-
     pane.append(act_row)
