@@ -1,0 +1,119 @@
+/* Aero7 Glass LogonUI (GDM) - Zero-Privilege System Extension Stylesheet */
+/* Strictly GNOME Shell 47-49 St CSS compliant (no backdrop-filter or CSS3 linear-gradient). */
+
+#panel.aero7-lock-panel-hidden {
+  background-color: transparent;
+  background-gradient-direction: none;
+  border: none;
+  box-shadow: none;
+}
+
+.aero7-gdm-dialog,
+.aero7-unlock-dialog,
+.aero7-lock-floating-prompt {
+  background-color: transparent;
+  background-gradient-direction: none;
+  border: none;
+  box-shadow: none;
+  margin-top: 0px;
+  font-family: Segoe UI, Noto Sans CJK SC, Noto Sans, sans-serif;
+}
+
+.aero7-gdm-dialog .login-dialog-prompt-entry-area,
+.aero7-unlock-dialog .login-dialog-prompt-entry-area {
+  margin: 0px;
+}
+
+.aero7-lock-avatar-wrap,
+.aero7-logon-tile-avatar-wrap {
+  background-color: transparent;
+  background-gradient-direction: none;
+  border: none;
+  box-shadow: none;
+}
+
+.aero7-lock-username,
+.aero7-gdm-tile-username,
+.aero7-logon-spinner-label,
+.aero7-logon-error-message {
+  color: #ffffff;
+  font-weight: 400;
+  text-shadow: 0 1px 6px rgba(0, 8, 22, 0.94);
+}
+
+.aero7-lock-status {
+  color: rgba(236, 246, 255, 0.92);
+  font-weight: 400;
+  text-shadow: 0 1px 3px rgba(0, 8, 22, 0.90);
+}
+
+/* Pure white recessed Win7 password/username field with italic gray hint & restrained cyan focus halo */
+.aero7-lock-password-entry {
+  border-radius: 3px;
+  border: 1px solid #2a5784;
+  background-color: #ffffff;
+  color: #141b24;
+  caret-color: #141b24;
+  selection-background-color: #3399ff;
+  selected-color: #ffffff;
+  box-shadow: inset 0 1px 2px rgba(0, 20, 46, 0.28);
+}
+
+.aero7-lock-password-entry:focus {
+  border: 1px solid #5ac2f8;
+  background-color: #ffffff;
+  color: #141b24;
+  box-shadow: 0 0 6px rgba(90, 194, 248, 0.80);
+}
+
+.aero7-lock-password-entry StLabel.hint-text,
+.aero7-logon-hint-text {
+  color: #767676;
+  font-style: italic;
+}
+
+/* GDM Horizontal Pillow User Tile Wall */
+.aero7-gdm-user-tile {
+  border: none;
+  background-color: transparent;
+  background-gradient-direction: none;
+  padding: 6px 8px;
+}
+
+.aero7-gdm-user-tile:hover .aero7-gdm-tile-username,
+.aero7-gdm-user-tile:focus .aero7-gdm-tile-username {
+  color: #ffffff;
+  text-shadow: 0 0 8px rgba(71, 220, 255, 0.92);
+}
+
+/* Classic Win32 #F0F0F0 Popup Menu (Ease of Access / Power / Language / Session) */
+.aero7-win32-logon-menu {
+  background-color: #f0f0f0;
+  background-gradient-direction: none;
+  border: 1px solid #979797;
+  border-radius: 0px;
+  padding: 2px;
+  box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.46);
+}
+
+.aero7-win32-logon-menu .aero7-lock-popup-item {
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: #1a1a1a;
+}
+
+.aero7-win32-logon-menu .aero7-lock-popup-item:hover,
+.aero7-win32-logon-menu .aero7-lock-popup-item:focus {
+  border: 1px solid #7da2ce;
+  background-gradient-direction: vertical;
+  background-gradient-start: #dcecfd;
+  background-gradient-end: #c2dcfd;
+}
+
+/* Subtle GDM Session Selector & Top-Left Language Bar */
+.aero7-gdm-session-btn,
+.aero7-lock-ime-btn {
+  border-radius: 3px;
+  color: #ffffff;
+}

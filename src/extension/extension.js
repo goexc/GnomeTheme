@@ -1,4 +1,4 @@
-// Aero7 Glass Shell Suite - Main GNOME Shell 47-49 Extension Coordinator (v1.3)
+// Aero7 Glass Shell Suite - Main GNOME Shell 47-49 Extension Coordinator (v1.5)
 // Strict session-mode isolation: in `unlock-dialog` mode ONLY AeroLockScreenStyler runs.
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -129,7 +129,7 @@ export default class Aero7GlassExtension extends Extension {
         this._effects = null;
 
         // Always enable lock-screen styler (the ONLY module allowed in unlock-dialog mode)
-        this._lockStyler = new AeroLockScreenStyler(this._settings);
+        this._lockStyler = new AeroLockScreenStyler(this._settings, this.path);
         this._lockStyler.enable();
 
         if (!this._isUnlockDialogMode()) {
@@ -191,8 +191,8 @@ export default class Aero7GlassExtension extends Extension {
         if (Main.sessionMode && this._sessionModeSignalId) {
             try {
                 Main.sessionMode.disconnect(this._sessionModeSignalId);
-            } catch (_e) {
-                // Ignore during shell shutdown
+            } catch (err) {
+                logError(err, '[Aero7-Glass] Failed to disconnect sessionMode signal during disable');
             }
             this._sessionModeSignalId = 0;
         }

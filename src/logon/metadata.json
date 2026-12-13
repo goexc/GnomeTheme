@@ -1,0 +1,16 @@
+{
+  "uuid": "aero7-logon@aero7-theme",
+  "name": "Aero7 Glass LogonUI (GDM)",
+  "description": "Zero-privilege Windows 7 Ultimate LogonUI (authui.dll) greeter extension for GDM (GNOME Shell 47-49) with horizontal pillow-glass user tile wall, unified password prompt, and automatic anti-brick circuit breaker.",
+  "shell-version": [
+    "47",
+    "48",
+    "49"
+  ],
+  "session-modes": [
+    "gdm"
+  ],
+  "version": 1,
+  "version-name": "1.5.0",
+  "url": "https://github.com/goexc/GnomeTheme"
+}
