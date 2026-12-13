@@ -13,6 +13,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { getMonitorMetrics } from './displayMetrics.js';
 import { createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
 
@@ -907,7 +908,7 @@ export class AeroVolumeFlyout {
         this._lastLang = getThemeLang(this._settings);
         const token = ++this._openToken;
 
-        const barH = this._settings.get_int('taskbar-height');
+        const barH = getMonitorMetrics(monitor, this._settings).taskbarHeight;
 
         // Outside-click backdrop (leaves taskbar unobstructed for 1-click flyout switching)
         this._overlay = new St.Widget({
@@ -1202,7 +1203,7 @@ export class AeroVolumeFlyout {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
-        const barH = this._settings.get_int('taskbar-height');
+        const barH = getMonitorMetrics(monitor, this._settings).taskbarHeight;
 
         let popW = 140;
         if (this._mixerExpanded) {

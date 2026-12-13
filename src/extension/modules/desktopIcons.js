@@ -26,26 +26,26 @@ import { getThemeLang, t } from './i18n.js';
 const ICON_METRICS = {
     small: {
         iconSize: 32,
-        tileW: 78,
-        tileH: 80,
-        cellW: 84,
-        cellH: 86,
+        tileW: 80,
+        tileH: 90,
+        cellW: 88,
+        cellH: 100,
         labelClass: 'aero7-desktop-label-small',
     },
     medium: {
         iconSize: 48,
-        tileW: 86,
-        tileH: 96,
-        cellW: 94,
-        cellH: 102,
+        tileW: 92,
+        tileH: 112,
+        cellW: 100,
+        cellH: 125,
         labelClass: '',
     },
     large: {
         iconSize: 64,
-        tileW: 106,
-        tileH: 116,
-        cellW: 114,
-        cellH: 124,
+        tileW: 112,
+        tileH: 132,
+        cellW: 120,
+        cellH: 146,
         labelClass: 'aero7-desktop-label-large',
     },
 };
@@ -68,7 +68,7 @@ export class AeroDesktopIcons {
         this._dragGhostLayer = null;
 
         this._workArea = { x: 0, y: 0, width: 1920, height: 1040 };
-        this._grid = { cols: 16, rows: 10, metrics: ICON_METRICS.medium };
+        this._grid = { cols: 16, rows: 10, metrics: ICON_METRICS.medium, densityLabelClass: '' };
         this._padX = PAD_X;
         this._padY = PAD_Y;
         this._lastMetricsSig = '';
@@ -342,9 +342,10 @@ export class AeroDesktopIcons {
         };
         const sizeKey = this._settings.get_string('desktop-icon-size') || 'medium';
         const metrics = fullMetrics.desktopIcons[sizeKey] || fullMetrics.desktopIcons.medium;
+        const densityLabelClass = fullMetrics.desktopIcons.densityLabelClass || '';
         const cols = Math.max(1, Math.floor((this._workArea.width - this._padX * 2 + (metrics.cellW - metrics.tileW)) / metrics.cellW));
         const rows = Math.max(1, Math.floor((this._workArea.height - this._padY * 2 + (metrics.cellH - metrics.tileH)) / metrics.cellH));
-        this._grid = { cols, rows, metrics };
+        this._grid = { cols, rows, metrics, densityLabelClass };
 
         this._layer.set_position(this._workArea.x, this._workArea.y);
         this._layer.set_size(this._workArea.width, this._workArea.height);
@@ -619,14 +620,17 @@ export class AeroDesktopIcons {
 
         tile.add_child(iconWrap);
 
-        const labelClasses = metrics.labelClass
-            ? `aero7-desktop-label ${metrics.labelClass}`
-            : 'aero7-desktop-label';
+        const labelClasses = [
+            'aero7-desktop-label',
+            metrics.labelClass,
+            this._grid.densityLabelClass,
+        ].filter(Boolean).join(' ');
         const label = new St.Label({
             style_class: labelClasses,
             text: item.name,
             x_expand: true,
             x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.START,
         });
         label.clutter_text.line_wrap = true;
         label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
@@ -1056,11 +1060,17 @@ export class AeroDesktopIcons {
                 iconProps.icon_name = item.iconName || 'text-x-generic';
             ghost.add_child(new St.Icon(iconProps));
 
+            const ghostLabelClasses = [
+                'aero7-desktop-label',
+                metrics.labelClass,
+                this._grid.densityLabelClass,
+            ].filter(Boolean).join(' ');
             const lbl = new St.Label({
-                style_class: metrics.labelClass ? `aero7-desktop-label ${metrics.labelClass}` : 'aero7-desktop-label',
+                style_class: ghostLabelClasses,
                 text: item.name,
                 x_expand: true,
                 x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.START,
             });
             lbl.clutter_text.line_wrap = true;
             lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;

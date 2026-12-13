@@ -562,7 +562,7 @@ export class AeroStartMenu {
         cr.paint();
         cr.setOperator(Cairo.Operator.OVER);
 
-        const inset = 6;
+        const inset = Math.max(4, Math.round(Math.min(w, h) * 0.09));
         const innerW = Math.max(4, w - inset * 2);
         const innerH = Math.max(4, h - inset * 2);
 
@@ -686,17 +686,24 @@ export class AeroStartMenu {
         const rightW = sm.rightWidth;
         const framePad = sm.framePad;
         const frameGap = sm.frameGap;
+        const rightPadLeft = sm.rightPadLeft ?? Math.max(4, framePad - 4);
         const menuW = sm.totalWidth;
         const avatarSize = sm.avatarSize;
         const avatarOverhang = sm.avatarOverhang;
         const shellH = sm.shellHeight;
         const totalH = sm.totalHeight;
+        const searchBoxH = sm.searchBoxHeight;
+        const pwrMainW = sm.powerMainWidth;
+        const pwrArrowW = sm.powerArrowWidth;
+        const pwrTotalW = sm.powerTotalWidth ?? (pwrMainW + pwrArrowW);
+        const pwrH = sm.powerHeight;
+        const placeItemH = sm.placeItemHeight;
         this._avatarSize = avatarSize;
         this._avatarIconSize = sm.avatarIconSize;
         this._appIconSize = sm.appIconSize;
 
         const glassShell = new St.Widget({
-            style_class: 'aero7-start-root',
+            style_class: metrics.isDense2k ? 'aero7-start-root aero7-start-menu-125' : 'aero7-start-root',
             layout_manager: new Clutter.BinLayout(),
             x: 0,
             y: avatarOverhang,
@@ -721,6 +728,7 @@ export class AeroStartMenu {
         const frame = new St.BoxLayout({
             style_class: 'aero7-start-frame',
             orientation: Clutter.Orientation.HORIZONTAL,
+            style: `padding: ${framePad}px 0px ${framePad}px ${framePad}px; spacing: ${frameGap}px;`,
         });
 
         // === LEFT PANE: Pure White Recessed App List + All Programs + Search ===
@@ -778,6 +786,8 @@ export class AeroStartMenu {
             style_class: 'aero7-start-search-box',
             orientation: Clutter.Orientation.HORIZONTAL,
             x_expand: true,
+            height: searchBoxH,
+            y_align: Clutter.ActorAlign.CENTER,
         });
         this._searchEntry = new St.Entry({
             style_class: 'aero7-start-search-entry',
@@ -802,7 +812,7 @@ export class AeroStartMenu {
         searchBox.add_child(this._searchEntry);
         searchBox.add_child(new St.Icon({
             icon_name: 'edit-find-symbolic',
-            icon_size: 16,
+            icon_size: metrics.toIcon(Math.round(13 * metrics.density)),
             style_class: 'aero7-start-search-icon',
             y_align: Clutter.ActorAlign.CENTER,
         }));
@@ -815,10 +825,12 @@ export class AeroStartMenu {
             style_class: 'aero7-start-right',
             orientation: Clutter.Orientation.VERTICAL,
             width: rightW,
+            style: `padding: 2px ${framePad}px 2px ${rightPadLeft}px;`,
         });
 
-        // Reserve clean space for bottom half of the floating avatar straddling the top glass rim
-        rightPane.add_child(new St.Widget({ height: (avatarSize - avatarOverhang) + 12, reactive: false }));
+        // Reserve clean space for bottom half of the 68px floating avatar straddling the top glass rim
+        const avatarBottomInRightPane = Math.max(0, (avatarSize - avatarOverhang) - framePad);
+        rightPane.add_child(new St.Widget({ height: avatarBottomInRightPane + Math.max(8, framePad), reactive: false }));
 
         const realName = GLib.get_real_name();
         const userName = (realName && realName !== 'Unknown') ? realName : GLib.get_user_name();
@@ -848,7 +860,15 @@ export class AeroStartMenu {
 
         for (const item of places) {
             if (item.sep) {
-                rightPane.add_child(new St.Widget({ style_class: 'aero7-start-right-sep', x_expand: true }));
+                const sep = new St.BoxLayout({
+                    style_class: 'aero7-start-right-sep',
+                    orientation: Clutter.Orientation.VERTICAL,
+                    x_expand: true,
+                    reactive: false,
+                });
+                sep.add_child(new St.Widget({ style_class: 'aero7-start-right-sep-dark', x_expand: true, height: 1 }));
+                sep.add_child(new St.Widget({ style_class: 'aero7-start-right-sep-light', x_expand: true, height: 1 }));
+                rightPane.add_child(sep);
                 continue;
             }
             const placeState = {
@@ -878,6 +898,7 @@ export class AeroStartMenu {
             const placeInner = new St.Widget({
                 style_class: 'aero7-start-place-inner',
                 layout_manager: new Clutter.BinLayout(),
+                height: placeItemH,
                 x_expand: true,
                 y_expand: false,
                 x_align: Clutter.ActorAlign.FILL,
@@ -1009,6 +1030,8 @@ export class AeroStartMenu {
         const powerSplit = new St.Widget({
             style_class: 'aero7-start-power-split',
             layout_manager: new Clutter.BinLayout(),
+            width: pwrTotalW,
+            height: pwrH,
             x_expand: false,
             y_expand: false,
             x_align: Clutter.ActorAlign.START,
@@ -1017,6 +1040,8 @@ export class AeroStartMenu {
 
         const splitCanvas = new St.DrawingArea({
             style_class: 'aero7-start-power-canvas',
+            width: pwrTotalW,
+            height: pwrH,
             x_expand: true,
             y_expand: true,
             x_align: Clutter.ActorAlign.FILL,
@@ -1028,6 +1053,8 @@ export class AeroStartMenu {
         const btnRow = new St.BoxLayout({
             style_class: 'aero7-start-power-btn-row',
             orientation: Clutter.Orientation.HORIZONTAL,
+            width: pwrTotalW,
+            height: pwrH,
             x_expand: false,
             y_expand: false,
         });
@@ -1038,17 +1065,13 @@ export class AeroStartMenu {
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
-
-        const density = Number.isFinite(metrics.density) ? metrics.density : 1.0;
-        const pwrHLogical = Math.max(26, Math.min(38, Math.round(28 + (density - 1.0) * 25)));
-        const chevronWLogical = Math.max(20, Math.min(28, Math.round(20 + (density - 1.0) * 20)));
-        const pwrH = metrics.toStage ? metrics.toStage(pwrHLogical) : pwrHLogical;
-        const chevronW = metrics.toStage ? metrics.toStage(chevronWLogical) : chevronWLogical;
+        shutdownLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
         const shutdownBtn = new St.Button({
             style_class: 'aero7-start-shutdown-btn',
             x_expand: false,
             y_expand: false,
+            width: pwrMainW,
             height: pwrH,
             track_hover: true,
             can_focus: true,
@@ -1060,7 +1083,7 @@ export class AeroStartMenu {
             style_class: 'aero7-start-power-sub-btn',
             x_expand: false,
             y_expand: false,
-            width: chevronW,
+            width: pwrArrowW,
             height: pwrH,
             track_hover: true,
             can_focus: true,
@@ -1193,12 +1216,14 @@ export class AeroStartMenu {
         // Iconic floating Win7 crystal user avatar frame straddling the top glass rim!
         // Priority: ~/.face (or ~/.face.icon) + crystal frame -> start-user-tile.png -> symbolic icon.
         this._resolveUserFaceUri();
+        const rightContentX = framePad + leftW + frameGap + rightPadLeft;
+        const rightContentW = Math.max(avatarSize, rightW - rightPadLeft - framePad);
         const avatarSlot = new St.Widget({
             style_class: 'aero7-start-avatar-slot',
             layout_manager: new Clutter.BinLayout(),
             width: avatarSize,
             height: avatarSize,
-            x: leftW + framePad + frameGap + Math.round((rightW - avatarSize) / 2),
+            x: rightContentX + Math.round((rightContentW - avatarSize) / 2),
             y: 0,
             reactive: true,
         });
@@ -1223,7 +1248,8 @@ export class AeroStartMenu {
             visible: false,
         });
 
-        const photoSize = Math.max(24, avatarSize - 12);
+        const avatarInset = Math.max(4, Math.round(avatarSize * 0.09));
+        const photoSize = Math.max(24, avatarSize - avatarInset * 2);
         this._userFaceActor = new St.Widget({
             style_class: 'aero7-start-avatar-photo',
             width: photoSize,
@@ -1488,11 +1514,11 @@ export class AeroStartMenu {
         cr.paint();
         cr.setOperator(Cairo.Operator.OVER);
 
-        // 2px margin on all 4 sides so the 23px Win7 glass capsule & outer hover aura never clip
-        const bx = 2.5;
-        const by = 2.5;
-        const bw = Math.max(10, w - 5.0);
-        const bh = Math.max(10, h - 5.0);
+        // 2px margin on all 4 sides so the Win7 glass capsule & subtle outer hover aura never clip
+        const bx = 2.0;
+        const by = 2.0;
+        const bw = Math.max(10, w - 4.0);
+        const bh = Math.max(10, h - 4.0);
         const rOut = 3.0;
 
         const leftAlloc = shutdownBtn.width;
@@ -1528,13 +1554,13 @@ export class AeroStartMenu {
             cr.save();
             cr.rectangle(clipX, 0, clipW, h);
             cr.clip();
-            roundedRectPath(cr, bx - 1.2, by - 1.2, bw + 2.4, bh + 2.4, rOut + 1.2, rOut + 1.2, rOut + 1.2, rOut + 1.2);
+            roundedRectPath(cr, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, rOut + 1.0, rOut + 1.0, rOut + 1.0, rOut + 1.0);
             cr.setSourceRGBA(0.46, 0.86, 1.0, 0.26);
-            cr.setLineWidth(2.2);
+            cr.setLineWidth(1.8);
             cr.stroke();
-            roundedRectPath(cr, bx - 0.7, by - 0.7, bw + 1.4, bh + 1.4, rOut + 0.7, rOut + 0.7, rOut + 0.7, rOut + 0.7);
+            roundedRectPath(cr, bx - 0.5, by - 0.5, bw + 1.0, bh + 1.0, rOut + 0.5, rOut + 0.5, rOut + 0.5, rOut + 0.5);
             cr.setSourceRGBA(0.64, 0.92, 1.0, 0.52);
-            cr.setLineWidth(1.2);
+            cr.setLineWidth(1.0);
             cr.stroke();
             cr.restore();
         };

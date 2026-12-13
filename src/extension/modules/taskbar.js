@@ -55,8 +55,10 @@ export class AeroTaskbar {
         this._startIcon = null;
         this._flipBtn = null;
         this._flipIcon = null;
+        this._flipSep = null;
         this._taskListBox = null;
         this._tray = null;
+        this._clockBox = null;
         this._clockTimeLabel = null;
         this._clockDateLabel = null;
         this._chevronBtn = null;
@@ -89,6 +91,7 @@ export class AeroTaskbar {
         this._primaryMetricsSig = '';
         this._taskbarMode = 'primary-only';
         this._combineMode = 'always';
+        this._showTaskbarFlip3d = false;
         this._lastPeekApp = null;
         this._lastPeekKey = null;
         this._secondaryBars = [];
@@ -146,6 +149,7 @@ export class AeroTaskbar {
     enable() {
         this._hotTrackEnabled = this._settings.get_boolean('enable-hot-track-glow');
         this._combineMode = this._getCombineMode();
+        this._showTaskbarFlip3d = this._getShowFlip3dButton();
         this._panelWasVisible = Main.layoutManager.panelBox.visible;
         this._suppressTopPanel();
         this._panelVisSignalId = Main.layoutManager.panelBox.connect('notify::visible', () => {
@@ -232,6 +236,14 @@ export class AeroTaskbar {
         return 'always';
     }
 
+    _getShowFlip3dButton() {
+        try {
+            return this._settings.get_boolean('show-taskbar-flip3d-button');
+        } catch (_e) {
+            return false;
+        }
+    }
+
     _paintShowDesktopCanvas(area, isHover) {
         const cr = area.get_context();
         const [w, h] = area.get_surface_size();
@@ -279,6 +291,9 @@ export class AeroTaskbar {
         const prevCombine = this._combineMode;
         const nextCombine = this._getCombineMode();
         this._combineMode = nextCombine;
+        const prevShowFlip = this._showTaskbarFlip3d;
+        const nextShowFlip = this._getShowFlip3dButton();
+        this._showTaskbarFlip3d = nextShowFlip;
         const monitor = Main.layoutManager.primaryMonitor;
         const metrics = getMonitorMetrics(monitor, this._settings);
         const h = metrics.taskbarHeight;
@@ -294,6 +309,16 @@ export class AeroTaskbar {
                 this._startIcon.icon_size = metrics.startOrbSize;
             if (this._flipIcon)
                 this._flipIcon.icon_size = metrics.flip3dIconSize;
+            if (this._flipBtn)
+                this._flipBtn.visible = nextShowFlip;
+            if (this._flipSep)
+                this._flipSep.visible = nextShowFlip;
+            if (this._clockBox) {
+                if (metrics.isDense2k)
+                    this._clockBox.add_style_class_name('aero7-clock-box-125');
+                else
+                    this._clockBox.remove_style_class_name('aero7-clock-box-125');
+            }
             if (this._chevronIcon)
                 this._chevronIcon.icon_size = metrics.trayChevronSize;
             if (this._actionIcon)
@@ -323,7 +348,7 @@ export class AeroTaskbar {
         const prevPrimarySig = this._primaryMetricsSig;
         this._syncSecondaryBars();
 
-        if (metrics.signature !== prevPrimarySig || nextMode !== prevMode || nextCombine !== prevCombine || h !== this._taskBarH)
+        if (metrics.signature !== prevPrimarySig || nextMode !== prevMode || nextCombine !== prevCombine || nextShowFlip !== prevShowFlip || h !== this._taskBarH)
             this._scheduleRefresh();
 
         this._lastTimeText = '';
@@ -469,6 +494,7 @@ export class AeroTaskbar {
             child: flipIcon,
             y_align: Clutter.ActorAlign.CENTER,
             track_hover: true,
+            visible: this._showTaskbarFlip3d,
         });
         this._flipBtn = flipBtn;
         flipBtn.connect('clicked', () => {
@@ -479,7 +505,12 @@ export class AeroTaskbar {
         });
         content.add_child(flipBtn);
 
-        content.add_child(new St.Widget({ style_class: 'aero7-taskbar-sep', y_align: Clutter.ActorAlign.CENTER }));
+        this._flipSep = new St.Widget({
+            style_class: 'aero7-taskbar-sep',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: this._showTaskbarFlip3d,
+        });
+        content.add_child(this._flipSep);
 
         // === TASK BUTTONS CONTAINER (compact fixed-width tiles or wide Win7 labeled buttons; flexible spacer pins tray right) ===
         this._taskListBox = new St.BoxLayout({
@@ -792,18 +823,24 @@ export class AeroTaskbar {
 
         // Classic 2-line Win7 Clock -> Opens Live Aero Glass Analog Clock + Calendar Flyout!
         const clockBox = new St.BoxLayout({
-            style_class: 'aero7-clock-box',
+            style_class: metrics.isDense2k ? 'aero7-clock-box aero7-clock-box-125' : 'aero7-clock-box',
             orientation: Clutter.Orientation.VERTICAL,
+            x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
+        this._clockBox = clockBox;
         this._clockTimeLabel = new St.Label({
             style_class: 'aero7-clock-time',
             x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
         });
+        this._clockTimeLabel.clutter_text.line_alignment = Pango.Alignment.CENTER;
         this._clockDateLabel = new St.Label({
             style_class: 'aero7-clock-date',
             x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
         });
+        this._clockDateLabel.clutter_text.line_alignment = Pango.Alignment.CENTER;
         clockBox.add_child(this._clockTimeLabel);
         clockBox.add_child(this._clockDateLabel);
 
@@ -811,6 +848,7 @@ export class AeroTaskbar {
             style_class: 'aero7-clock-btn',
             child: clockBox,
             y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
         });
         clockBtn.connect('button-press-event', (_actor, event) => {
             if (event.get_button() === 3) {
@@ -999,6 +1037,7 @@ export class AeroTaskbar {
             child: flipIcon,
             y_align: Clutter.ActorAlign.CENTER,
             track_hover: true,
+            visible: this._showTaskbarFlip3d,
         });
         flipBtn.connect('clicked', () => {
             this._startMenu.close();
@@ -1009,7 +1048,12 @@ export class AeroTaskbar {
         });
         content.add_child(flipBtn);
 
-        content.add_child(new St.Widget({ style_class: 'aero7-taskbar-sep', y_align: Clutter.ActorAlign.CENTER }));
+        const flipSep = new St.Widget({
+            style_class: 'aero7-taskbar-sep',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: this._showTaskbarFlip3d,
+        });
+        content.add_child(flipSep);
 
         const taskListBox = new St.BoxLayout({
             style_class: 'aero7-task-list',
@@ -1055,18 +1099,23 @@ export class AeroTaskbar {
         });
 
         const clockBox = new St.BoxLayout({
-            style_class: 'aero7-clock-box',
+            style_class: metrics.isDense2k ? 'aero7-clock-box aero7-clock-box-125' : 'aero7-clock-box',
             orientation: Clutter.Orientation.VERTICAL,
+            x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
         const clockTimeLabel = new St.Label({
             style_class: 'aero7-clock-time',
             x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
         });
+        clockTimeLabel.clutter_text.line_alignment = Pango.Alignment.CENTER;
         const clockDateLabel = new St.Label({
             style_class: 'aero7-clock-date',
             x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
         });
+        clockDateLabel.clutter_text.line_alignment = Pango.Alignment.CENTER;
         clockBox.add_child(clockTimeLabel);
         clockBox.add_child(clockDateLabel);
 
@@ -1074,6 +1123,7 @@ export class AeroTaskbar {
             style_class: 'aero7-clock-btn',
             child: clockBox,
             y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
         });
         clockBtn.connect('button-press-event', (_actor, event) => {
             if (event.get_button() === 3) {
@@ -1118,8 +1168,10 @@ export class AeroTaskbar {
             startIcon,
             flipBtn,
             flipIcon,
+            flipSep,
             taskListBox,
             tray,
+            clockBox,
             clockTimeLabel,
             clockDateLabel,
             showDesktopBtn: null,
@@ -1230,6 +1282,16 @@ export class AeroTaskbar {
             sec.content.set_size(mon.width, h);
             sec.startIcon.icon_size = m.startOrbSize;
             sec.flipIcon.icon_size = m.flip3dIconSize;
+            if (sec.flipBtn)
+                sec.flipBtn.visible = this._showTaskbarFlip3d;
+            if (sec.flipSep)
+                sec.flipSep.visible = this._showTaskbarFlip3d;
+            if (sec.clockBox) {
+                if (m.isDense2k)
+                    sec.clockBox.add_style_class_name('aero7-clock-box-125');
+                else
+                    sec.clockBox.remove_style_class_name('aero7-clock-box-125');
+            }
             sec.showDesktopBtn.set_size(m.showDesktopWidth, h);
             sec.showDesktopCanvas.set_size(m.showDesktopWidth, h);
             sec.showDesktopCanvas.queue_repaint();
@@ -1306,10 +1368,15 @@ export class AeroTaskbar {
     _computeTaskAreaWidth(target, monitor, metrics, isPrimary) {
         const barW = monitor ? monitor.width : 1920;
         const s = metrics.stageScale || 1;
-        const leftFallback = Math.round(metrics.startOrbStageSize + metrics.flip3dIconSize + 34 * s);
+        const showFlip = Boolean(target.flipBtn && target.flipBtn.visible);
         const startW = this._measureActorWidth(target.startBtn, metrics.startOrbStageSize + Math.round(8 * s));
-        const flipW = this._measureActorWidth(target.flipBtn, metrics.flip3dIconSize + Math.round(12 * s));
-        const leftW = Math.max(leftFallback, startW + flipW + Math.round(18 * s));
+        const flipW = showFlip
+            ? this._measureActorWidth(target.flipBtn, metrics.flip3dIconSize + Math.round(12 * s)) + Math.round(10 * s)
+            : 0;
+        const leftFallback = Math.round(
+            metrics.startOrbStageSize + (showFlip ? metrics.flip3dIconSize + 30 * s : 14 * s)
+        );
+        const leftW = Math.max(leftFallback, startW + flipW + Math.round(10 * s));
 
         const rightFallback = isPrimary
             ? Math.round(256 * s)
@@ -1384,18 +1451,16 @@ export class AeroTaskbar {
             appWindows.set(item.id, item.wins);
         }
 
-        // Compute adaptive width budgets (Win7 148-176px wide labeled buttons + compact pinned tiles)
+        // Compute adaptive width budgets (calibrated 2K@125% = 160px wide labeled buttons, 32px icons)
         const availW = this._computeTaskAreaWidth(target, monitor, metrics, isPrimary);
         const btnSpacing = Math.round(2 * s);
         const listPad = Math.round(6 * s);
         const baseCombinedW = metrics.taskButtonWidth;
         const multiCombinedW = metrics.taskButtonMultiWidth;
-        const pinnedLogicalW = Math.max(42, Math.min(54, Math.round((baseCombinedW / s) * 0.78)));
+        const pinnedLogicalW = Math.max(44, Math.min(58, Math.round((baseCombinedW / s) * 0.80)));
         const pinnedCompactW = Math.round(pinnedLogicalW * s);
-        const wideLogicalTarget = Math.max(148, Math.min(176, Math.round(156 + (metrics.density - 1.0) * 80)));
-        const wideTargetW = Math.round(wideLogicalTarget * s);
-        const wideIconLogical = Math.max(20, Math.min(24, Math.round(20 + (metrics.density - 1.0) * 16)));
-        const wideIconPx = Math.max(16, Math.round((wideIconLogical * s) / (metrics.themeScale || 1)));
+        const wideTargetW = metrics.taskWideButtonWidth;
+        const wideIconPx = metrics.taskWideButtonIconSize;
 
         // Build candidate uncombined items (pinned non-running -> compact icon; each running window -> wide labeled tile)
         const expandedCandidates = [];
@@ -1721,9 +1786,9 @@ export class AeroTaskbar {
             if (state.isMulti) {
                 cr.save();
                 drawRoundedRect(cr, tileW - 2, padY + 0.5, 5, tileH - 1, 2.5);
-                cr.setSourceRGBA(1.0, 1.0, 1.0, state.isFocused ? 0.34 : 0.20);
+                cr.setSourceRGBA(1.0, 1.0, 1.0, state.isFocused ? 0.44 : 0.14);
                 cr.fillPreserve();
-                cr.setSourceRGBA(0.0, 0.06, 0.14, 0.65);
+                cr.setSourceRGBA(0.0, 0.06, 0.14, state.isFocused ? 0.70 : 0.36);
                 cr.setLineWidth(1.0);
                 cr.stroke();
                 cr.restore();
@@ -1735,24 +1800,41 @@ export class AeroTaskbar {
                 drawRoundedRect(cr, 0.5, padY + 0.5, tileW - 1, tileH - 1, 3.0);
                 cr.clip();
 
-                // Glass tile base gradient (active focused = radiant crystal white; running = sleek smoked glass)
+                // Strong visual hierarchy:
+                //   - Active focused: luminous milky-white upper glass gloss + bright backlit crystal lower body
+                //   - Inactive running: airy, low-contrast translucent glass that recedes behind the active tile
                 const baseGrad = new Cairo.LinearGradient(0, padY, 0, padY + tileH);
                 if (state.isFocused) {
-                    baseGrad.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.68);
-                    baseGrad.addColorStopRGBA(0.46, 0.91, 0.97, 1.0, 0.40);
-                    baseGrad.addColorStopRGBA(0.50, 0.72, 0.86, 0.98, 0.30);
-                    baseGrad.addColorStopRGBA(1.0, 0.88, 0.96, 1.0, 0.48);
+                    baseGrad.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.82);
+                    baseGrad.addColorStopRGBA(0.24, 0.96, 0.99, 1.00, 0.62);
+                    baseGrad.addColorStopRGBA(0.47, 0.88, 0.96, 1.00, 0.46);
+                    baseGrad.addColorStopRGBA(0.50, 0.68, 0.84, 0.98, 0.34);
+                    baseGrad.addColorStopRGBA(0.82, 0.80, 0.92, 1.00, 0.42);
+                    baseGrad.addColorStopRGBA(1.00, 0.94, 0.98, 1.00, 0.58);
                 } else if (state.isRunning) {
-                    baseGrad.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.36);
-                    baseGrad.addColorStopRGBA(0.46, 1.0, 1.0, 1.0, 0.15);
-                    baseGrad.addColorStopRGBA(0.50, 0.06, 0.14, 0.24, 0.18);
-                    baseGrad.addColorStopRGBA(1.0, 0.78, 0.90, 1.0, 0.19);
+                    baseGrad.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, hoverActive ? 0.32 : 0.18);
+                    baseGrad.addColorStopRGBA(0.46, 0.92, 0.97, 1.00, hoverActive ? 0.14 : 0.06);
+                    baseGrad.addColorStopRGBA(0.50, 0.04, 0.10, 0.20, hoverActive ? 0.14 : 0.10);
+                    baseGrad.addColorStopRGBA(1.00, 0.76, 0.88, 1.00, hoverActive ? 0.18 : 0.08);
                 } else {
-                    baseGrad.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.22);
-                    baseGrad.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.04);
+                    baseGrad.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.24);
+                    baseGrad.addColorStopRGBA(1.00, 1.00, 1.00, 1.00, 0.05);
                 }
                 cr.setSource(baseGrad);
                 cr.paint();
+
+                // Active tile backlit bottom-center crystal radiance
+                if (state.isFocused) {
+                    const cx = tileW * 0.5;
+                    const cy = padY + tileH * 0.95;
+                    const rad = Math.max(tileH * 1.15, Math.min(tileW * 0.58, 96 * stageScale));
+                    const activeBloom = new Cairo.RadialGradient(cx, cy, 1, cx, cy, rad);
+                    activeBloom.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.28);
+                    activeBloom.addColorStopRGBA(0.55, 0.90, 0.97, 1.00, 0.10);
+                    activeBloom.addColorStopRGBA(1.00, 1.00, 1.00, 1.00, 0.00);
+                    cr.setSource(activeBloom);
+                    cr.paint();
+                }
 
                 // Vibrant Hot-Track radial glow following cursor X position!
                 if (hoverActive && this._hotTrackEnabled) {
@@ -1770,8 +1852,8 @@ export class AeroTaskbar {
 
                     // Specular white top gloss dome above Hot-Track glow
                     const topSheen = new Cairo.LinearGradient(0, padY, 0, padY + tileH * 0.52);
-                    topSheen.addColorStopRGBA(0.0, 1, 1, 1, 0.58);
-                    topSheen.addColorStopRGBA(1.0, 1, 1, 1, 0.06);
+                    topSheen.addColorStopRGBA(0.0, 1, 1, 1, 0.62);
+                    topSheen.addColorStopRGBA(1.0, 1, 1, 1, 0.08);
                     cr.setSource(topSheen);
                     cr.rectangle(0, padY, tileW, tileH * 0.50);
                     cr.fill();
@@ -1780,15 +1862,43 @@ export class AeroTaskbar {
                 }
                 cr.restore();
 
-                // Inner bright 1px white crystal bevel
-                drawRoundedRect(cr, 1.5, padY + 1.5, tileW - 3, tileH - 3, 2.2);
-                cr.setSourceRGBA(1.0, 1.0, 1.0, state.isFocused || hoverActive ? 0.88 : 0.48);
-                cr.setLineWidth(1.0);
-                cr.stroke();
+                // Inner specular reflection:
+                //   - Active focused: crisp 4-sided pure-white inner frame + soft inner catchlight
+                //   - Hover: crisp 4-sided bright bevel
+                //   - Inactive running: subtle low-contrast perimeter + fine 1px bright top highlight line only
+                if (state.isFocused) {
+                    drawRoundedRect(cr, 2.5, padY + 2.5, Math.max(2, tileW - 5), Math.max(2, tileH - 5), 1.6);
+                    cr.setSourceRGBA(1.0, 1.0, 1.0, 0.34);
+                    cr.setLineWidth(1.0);
+                    cr.stroke();
 
-                // Outer crisp 1px dark rim
+                    drawRoundedRect(cr, 1.5, padY + 1.5, tileW - 3, tileH - 3, 2.2);
+                    cr.setSourceRGBA(1.0, 1.0, 1.0, hoverActive ? 0.98 : 0.95);
+                    cr.setLineWidth(1.15);
+                    cr.stroke();
+                } else if (hoverActive) {
+                    drawRoundedRect(cr, 1.5, padY + 1.5, tileW - 3, tileH - 3, 2.2);
+                    cr.setSourceRGBA(1.0, 1.0, 1.0, 0.86);
+                    cr.setLineWidth(1.0);
+                    cr.stroke();
+                } else {
+                    // Ultra-faint side/bottom rim so inactive tiles stay light & translucent
+                    drawRoundedRect(cr, 1.5, padY + 1.5, tileW - 3, tileH - 3, 2.2);
+                    cr.setSourceRGBA(1.0, 1.0, 1.0, 0.12);
+                    cr.setLineWidth(1.0);
+                    cr.stroke();
+
+                    // Fine 1px bright top highlight line only
+                    cr.setSourceRGBA(1.0, 1.0, 1.0, 0.54);
+                    cr.setLineWidth(1.0);
+                    cr.moveTo(2.5, padY + 1.5);
+                    cr.lineTo(Math.max(2.5, tileW - 2.5), padY + 1.5);
+                    cr.stroke();
+                }
+
+                // Outer crisp 1px dark rim (strong on active/hover, soft low-contrast on inactive running)
                 drawRoundedRect(cr, 0.5, padY + 0.5, tileW - 1, tileH - 1, 3.0);
-                cr.setSourceRGBA(0.0, 0.06, 0.14, state.isFocused ? 0.72 : 0.62);
+                cr.setSourceRGBA(0.0, 0.05, 0.14, state.isFocused ? 0.78 : (hoverActive ? 0.64 : 0.36));
                 cr.setLineWidth(1.0);
                 cr.stroke();
             }
@@ -1863,7 +1973,9 @@ export class AeroTaskbar {
                 child: app.create_icon_texture(iconPx),
             });
             titleLabel = new St.Label({
-                style_class: 'aero7-task-btn-label',
+                style_class: metrics.isDense2k
+                    ? 'aero7-task-btn-label aero7-task-btn-label-125'
+                    : 'aero7-task-btn-label',
                 text: resolveWindowTitle(),
                 x_expand: true,
                 y_expand: false,
@@ -2953,8 +3065,10 @@ export class AeroTaskbar {
         this._startIcon = null;
         this._flipBtn = null;
         this._flipIcon = null;
+        this._flipSep = null;
         this._lastPeekApp = null;
         this._lastPeekKey = null;
+        this._clockBox = null;
         this._clockTimeLabel = null;
         this._clockDateLabel = null;
         this._chevronBtn = null;

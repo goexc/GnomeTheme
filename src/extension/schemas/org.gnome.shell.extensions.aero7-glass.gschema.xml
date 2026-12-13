@@ -22,7 +22,7 @@
       <summary>Diagonal glass reflection intensity</summary>
     </key>
     <key name="taskbar-height" type="i">
-      <default>48</default>
+      <default>50</default>
       <range min="34" max="60"/>
       <summary>Bottom taskbar height in pixels</summary>
     </key>
@@ -67,6 +67,11 @@
     <key name="enable-flip3d" type="b">
       <default>true</default>
       <summary>Enable Flip 3D cascading window switcher</summary>
+    </key>
+    <key name="show-taskbar-flip3d-button" type="b">
+      <default>false</default>
+      <summary>Show Quick Launch Flip 3D button next to the Start Orb on the taskbar</summary>
+      <description>When disabled, the Start Orb sits immediately adjacent to pinned taskbar icons while Super+Tab Flip 3D remains available.</description>
     </key>
     <key name="flip3d-shortcut" type="as">
       <default>['&lt;Super&gt;Tab']</default>

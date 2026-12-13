@@ -309,6 +309,7 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
         const toggleSpecs = [
             ['enable-alt-tab-switcher', 'prefs.fxAltTabTitle', 'prefs.fxAltTabSub'],
             ['enable-flip3d', 'prefs.fxFlip3dTitle', 'prefs.fxFlip3dSub'],
+            ['show-taskbar-flip3d-button', 'prefs.fxTaskbarFlip3dBtnTitle', 'prefs.fxTaskbarFlip3dBtnSub'],
             ['enable-hot-track-glow', 'prefs.fxHotTrackTitle', 'prefs.fxHotTrackSub'],
             ['enable-aero-peek', 'prefs.fxPeekTitle', 'prefs.fxPeekSub'],
             ['enable-aero-shake', 'prefs.fxShakeTitle', 'prefs.fxShakeSub'],

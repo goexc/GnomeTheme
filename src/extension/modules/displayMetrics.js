@@ -13,24 +13,38 @@ function clamp(val, min, max) {
 
 /**
  * Compute smooth logical density multiplier relative to 1080p @ 1x (= 1.00).
- * Anchors:
+ * Anchors (unscaled physical layouts, effectiveScale <= 1.05):
  *   - 768p  (<= 800)        -> 0.90 (36px taskbar)
- *   - 1080p (1080) / 4K@2x  -> 1.00 (40px taskbar, authentic Win7 100% DPI)
- *   - 2K@1.25x (1152)       -> 1.04 (42px logical taskbar = 52.5px physical)
- *   - 2K@1x (1440)          -> 1.20 (48px taskbar, matches tuned Aero7 2K baseline)
+ *   - 1080p (1080)          -> 1.00 (40px taskbar, authentic Win7 100% DPI)
+ *   - 2K@1x (1440)          -> 1.25 (50px taskbar, calibrated Win7 2K @ 125% DPI)
  *   - 4K@1x unscaled (2160) -> 1.40 (56px taskbar)
+ *
+ * Anti-double-scaling guard (Wayland fractional / HiDPI, effectiveScale > 1.05):
+ *   - 2K@1.25x (2048x1152 logical, scale 1.25) -> 1.00 (40px logical = 50px physical)
+ *   - 4K@1.5x  (2560x1440 logical, scale 1.50) -> 1.00 (40px logical = 60px physical)
+ *   - 4K@2.0x  (1920x1080 logical, scale 2.00) -> 1.00 (40px logical = 80px physical)
  */
-function computeLogicalDensity(logicalWidth, logicalHeight) {
+function computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale = 1.0) {
     // Guard portrait monitors so narrow screens do not inflate UI height
     const refH = Math.min(logicalHeight, Math.round(logicalWidth * 0.75));
+    const scale = Number.isFinite(effectiveScale) && effectiveScale > 0 ? effectiveScale : 1.0;
+
+    if (scale > 1.05) {
+        if (refH <= 800)
+            return 0.90;
+        if (refH < 900)
+            return 0.90 + ((refH - 800) / 100) * 0.10;
+        return 1.00;
+    }
+
     if (refH <= 800)
         return 0.90;
     if (refH <= 1080)
         return 0.90 + ((refH - 800) / 280) * 0.10;
     if (refH <= 1440)
-        return 1.00 + ((refH - 1080) / 360) * 0.20;
+        return 1.00 + ((refH - 1080) / 360) * 0.25;
     if (refH <= 2160)
-        return 1.20 + ((refH - 1440) / 720) * 0.20;
+        return 1.25 + ((refH - 1440) / 720) * 0.15;
     return 1.40;
 }
 
@@ -260,7 +274,7 @@ export function getMonitorMetrics(monitor, settings) {
     } = scaleInfo;
 
     let adaptiveEnabled = true;
-    let manualBarH = 48;
+    let manualBarH = 50;
     try {
         if (settings) {
             adaptiveEnabled = settings.get_boolean('adaptive-dpi-scaling');
@@ -271,7 +285,7 @@ export function getMonitorMetrics(monitor, settings) {
     }
 
     const density = adaptiveEnabled
-        ? computeLogicalDensity(logicalWidth, logicalHeight)
+        ? computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale)
         : clamp(manualBarH / 40.0, 0.85, 1.50);
 
     const logicalTaskbarHeight = adaptiveEnabled
@@ -288,32 +302,48 @@ export function getMonitorMetrics(monitor, settings) {
     const flipLogical = clamp(Math.round(logicalTaskbarHeight * 0.50), 18, 28);
     const btnBaseLogical = clamp(Math.round(58 + (logicalTaskbarHeight - 40) * 1.0), 50, 78);
     const btnMultiLogical = clamp(Math.round(63 + (logicalTaskbarHeight - 40) * 1.125), 54, 84);
-    const btnIconLogical = clamp(logicalTaskbarHeight - 14, 20, 36);
-    const trayIconLogical = clamp(Math.round(16 + (logicalTaskbarHeight - 40) * 0.375), 14, 22);
-    const trayChevLogical = clamp(Math.round(14 + (logicalTaskbarHeight - 40) * 0.25), 12, 18);
-    const showDeskLogical = clamp(Math.round(15 + (logicalTaskbarHeight - 40) * 0.125), 14, 20);
+    const btnIconLogical = clamp(Math.round(26 + (density - 1.0) * 24), 20, 36);
+    const wideBtnLogical = clamp(Math.round(128 * density), 116, 184);
+    const wideIconLogical = clamp(Math.round(24 + (density - 1.0) * 32), 20, 36);
+    const trayIconLogical = clamp(Math.round(16 * density), 14, 24);
+    const trayChevLogical = clamp(Math.round(13.6 * density), 12, 20);
+    const showDeskLogical = clamp(Math.round(12 * density), 12, 18);
 
-    // Start Menu dimensions (2K 1x -> 328+202+30=560 x 692; 1080p 1x -> 284+178+30=492 x 584)
-    const smLeftLogical = clamp(Math.round(284 + (density - 1.0) * 220), 252, 376);
-    const smRightLogical = clamp(Math.round(178 + (density - 1.0) * 120), 158, 232);
-    const smPadLogical = 10;
-    const smGapLogical = 10;
-    const smAvatarLogical = clamp(Math.round(64 + (density - 1.0) * 50), 56, 86);
-    const smAvatarOverhangLogical = Math.round(smAvatarLogical * 0.44);
-    const smAppIconLogical = clamp(Math.round(30 + (density - 1.0) * 20), 24, 40);
-    const smMaxShellHLogical = Math.max(400, logicalHeight - logicalTaskbarHeight - smAvatarOverhangLogical - 24);
-    const smTargetShellHLogical = clamp(Math.round(584 + (density - 1.0) * 540), 460, 760);
+    // Start Menu dimensions:
+    //   - 2K@1x (density 1.25): 10 + 310 + 2 + 188 = 510 x 572, avatar 68 (overhang 30), power 86+24=110 x 33, search 35
+    //   - 1080p@1x / 2K@1.25x logical (density 1.00): 8 + 248 + 2 + 150 = 408 x 458, avatar 54 (overhang 24), power 69+19=88 x 26, search 28
+    const smLeftLogical = clamp(Math.round(248 * density), 224, 356);
+    const smRightLogical = clamp(Math.round(150.4 * density), 136, 220);
+    const smPadLogical = clamp(Math.round(8 * density), 7, 12);
+    const smGapLogical = clamp(Math.round(1.6 * density), 2, 3);
+    const smRightPadLeftLogical = Math.max(4, smPadLogical - 4);
+    const smAvatarLogical = clamp(Math.round(54.4 * density), 48, 76);
+    const smAvatarOverhangLogical = clamp(Math.round(24 * density), 20, 34);
+    const smAppIconLogical = clamp(Math.round(24 + (density - 1.0) * 32), 20, 36);
+    const smMaxShellHLogical = Math.max(380, logicalHeight - logicalTaskbarHeight - smAvatarOverhangLogical - 20);
+    const smTargetShellHLogical = clamp(Math.round(457.6 * density), 410, 660);
     const smShellHLogical = Math.min(smTargetShellHLogical, smMaxShellHLogical);
+    const smSearchBoxHLogical = clamp(Math.round(28 * density), 24, 40);
+    const smPowerMainWLogical = clamp(Math.round(68.8 * density), 62, 98);
+    const smPowerArrowWLogical = clamp(Math.round(19.2 * density), 17, 28);
+    const smPowerHLogical = clamp(Math.round(26.4 * density), 24, 38);
+    const smPlaceItemHLogical = clamp(Math.round(28.8 * density), 26, 40);
 
     const smLeftW = toStage(smLeftLogical);
     const smRightW = toStage(smRightLogical);
     const smFramePad = toStage(smPadLogical);
     const smFrameGap = toStage(smGapLogical);
-    const smTotalW = smLeftW + smRightW + smFramePad * 2 + smFrameGap;
+    const smRightPadLeft = toStage(smRightPadLeftLogical);
+    const smTotalW = smFramePad + smLeftW + smFrameGap + smRightW;
     const smAvatarStage = toStage(smAvatarLogical);
     const smAvatarOverhang = toStage(smAvatarOverhangLogical);
     const smShellH = toStage(smShellHLogical);
     const smTotalH = smShellH + smAvatarOverhang;
+    const smPowerMainW = toStage(smPowerMainWLogical);
+    const smPowerArrowW = toStage(smPowerArrowWLogical);
+    const smPowerH = toStage(smPowerHLogical);
+    const smSearchBoxH = toStage(smSearchBoxHLogical);
+    const smPlaceItemH = toStage(smPlaceItemHLogical);
 
     // Alt+Tab 2D Aero Glass switcher thumbnail metrics (clamped to current monitor budget)
     const atThumbWLogical = clamp(Math.round(184 * density), 152, 260);
@@ -333,9 +363,10 @@ export function getMonitorMetrics(monitor, settings) {
     const peekThumbWLogical = clamp(Math.round(184 * density), 160, 256);
     const peekThumbHLogical = clamp(Math.round(110 * density), 94, 152);
 
-    // Desktop icon grid metrics (anchored so density = 1.20 reproduces the tuned 2K baseline exactly)
-    const dScale = clamp(density / 1.20, 0.78, 1.22);
-    const iconScale = clamp(0.88 + (dScale - 0.833) * 0.72, 0.80, 1.18);
+    // Desktop icon grid metrics (anchored so density = 1.25 reproduces Win7 2K@125% exactly: 48px icon, 125px vertical pitch;
+    // density = 1.00 reproduces Win7 100% DPI: 38px logical icon, 100px vertical pitch -> 125px physical at Wayland 1.25x)
+    const dScale = clamp(density / 1.25, 0.72, 1.20);
+    const iconScale = clamp(density / 1.25, 0.72, 1.20);
     const buildDeskPreset = (baseIcon, baseTileW, baseTileH, baseCellW, baseCellH, labelClass) => ({
         iconSize: toIcon(Math.round(baseIcon * iconScale)),
         iconStageSize: toStage(Math.round(baseIcon * iconScale)),
@@ -346,12 +377,14 @@ export function getMonitorMetrics(monitor, settings) {
         labelClass,
     });
 
+    const isDense2k = density >= 1.18;
     const desktopIcons = {
         padX: toStage(clamp(Math.round(12 * dScale), 8, 18)),
         padY: toStage(clamp(Math.round(12 * dScale), 8, 18)),
-        small: buildDeskPreset(32, 78, 80, 84, 86, 'aero7-desktop-label-small'),
-        medium: buildDeskPreset(48, 86, 96, 94, 102, ''),
-        large: buildDeskPreset(64, 106, 116, 114, 124, 'aero7-desktop-label-large'),
+        densityLabelClass: isDense2k ? 'aero7-desktop-label-125' : '',
+        small: buildDeskPreset(32, 80, 90, 88, 100, 'aero7-desktop-label-small'),
+        medium: buildDeskPreset(48, 92, 112, 100, 125, ''),
+        large: buildDeskPreset(64, 112, 132, 120, 146, 'aero7-desktop-label-large'),
     };
 
     return {
@@ -367,6 +400,7 @@ export function getMonitorMetrics(monitor, settings) {
         isLogicalLayout,
         isFractional,
         density,
+        isDense2k,
         adaptiveEnabled,
         logicalTaskbarHeight,
         taskbarHeight,
@@ -379,6 +413,8 @@ export function getMonitorMetrics(monitor, settings) {
         taskButtonMultiWidth: toStage(btnMultiLogical),
         taskButtonHeight: Math.max(toStage(28), taskbarHeight - toStage(2)),
         taskButtonIconSize: toIcon(btnIconLogical),
+        taskWideButtonWidth: toStage(wideBtnLogical),
+        taskWideButtonIconSize: toIcon(wideIconLogical),
         trayIconSize: toIcon(trayIconLogical),
         trayChevronSize: toIcon(trayChevLogical),
         showDesktopWidth: toStage(showDeskLogical),
@@ -387,6 +423,7 @@ export function getMonitorMetrics(monitor, settings) {
             rightWidth: smRightW,
             framePad: smFramePad,
             frameGap: smFrameGap,
+            rightPadLeft: smRightPadLeft,
             totalWidth: smTotalW,
             shellHeight: smShellH,
             totalHeight: smTotalH,
@@ -394,7 +431,13 @@ export function getMonitorMetrics(monitor, settings) {
             avatarIconSize: toIcon(smAvatarLogical),
             avatarOverhang: smAvatarOverhang,
             appIconSize: toIcon(smAppIconLogical),
-            powerMenuMinWidth: toStage(clamp(Math.round(132 * density), 120, 172)),
+            searchBoxHeight: smSearchBoxH,
+            powerMainWidth: smPowerMainW,
+            powerArrowWidth: smPowerArrowW,
+            powerTotalWidth: smPowerMainW + smPowerArrowW,
+            powerHeight: smPowerH,
+            placeItemHeight: smPlaceItemH,
+            powerMenuMinWidth: toStage(clamp(Math.round(124 * density), 116, 172)),
         },
         altTab: {
             thumbWidth: atThumbW,
@@ -431,8 +474,8 @@ export function getMonitorWorkArea(monitor, settings) {
             x: 0,
             y: 0,
             width: 1920,
-            height: 1032,
-            taskbarHeight: 48,
+            height: 1040,
+            taskbarHeight: 40,
             hasTaskbar: true,
         };
     }

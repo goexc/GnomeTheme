@@ -13,6 +13,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { getMonitorMetrics } from './displayMetrics.js';
 import { createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
 
@@ -514,7 +515,7 @@ export class AeroNetworkFlyout {
         this._pendingFocusEntry = null;
         const token = ++this._openToken;
 
-        const barH = this._settings.get_int('taskbar-height');
+        const barH = getMonitorMetrics(monitor, this._settings).taskbarHeight;
         const layerH = Math.max(1, monitor.height - barH);
 
         // Wrapper layer sits above taskbar so non-modal clicks reach taskbar icons,
@@ -730,7 +731,7 @@ export class AeroNetworkFlyout {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
-        const barH = this._settings.get_int('taskbar-height');
+        const barH = getMonitorMetrics(monitor, this._settings).taskbarHeight;
         const layerH = Math.max(1, monitor.height - barH);
 
         this._layer.set_position(monitor.x, monitor.y);

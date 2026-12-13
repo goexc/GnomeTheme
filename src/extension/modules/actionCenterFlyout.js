@@ -13,6 +13,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
+import { getMonitorMetrics } from './displayMetrics.js';
 import { createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
 
@@ -497,7 +498,7 @@ export class AeroActionCenterFlyout {
         this._anchorActor = anchorActor;
         this._lastLang = getThemeLang(this._settings);
 
-        const barH = this._settings.get_int('taskbar-height');
+        const barH = getMonitorMetrics(monitor, this._settings).taskbarHeight;
 
         this._overlay = new St.Widget({
             x: monitor.x,
@@ -1019,7 +1020,7 @@ export class AeroActionCenterFlyout {
         if (!monitor)
             return;
 
-        const barH = this._settings.get_int('taskbar-height');
+        const barH = getMonitorMetrics(monitor, this._settings).taskbarHeight;
         const popW = Math.min(372, Math.max(320, monitor.width - 24));
         const maxPopH = Math.min(540, Math.max(300, monitor.height - barH - 28));
 
