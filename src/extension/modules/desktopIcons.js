@@ -15,6 +15,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 import {
     getMonitorAtPoint,
     getMonitorMetrics,
@@ -58,6 +59,7 @@ export class AeroDesktopIcons {
     constructor(settings) {
         this._settings = settings;
         this._destroyed = false;
+        this._lastShutdownTriggerUs = 0;
 
         this._layer = null;
         this._tilesLayer = null;
@@ -853,8 +855,10 @@ export class AeroDesktopIcons {
 
         if (button !== 1)
             return Clutter.EVENT_PROPAGATE;
-        if (!this._settings.get_boolean('enable-desktop-icons'))
+        if (!this._settings.get_boolean('enable-desktop-icons')) {
+            this._focusDesktop();
             return Clutter.EVENT_STOP;
+        }
 
         // Double-click detection (Clutter 17 removed event.get_click_count(); use monotonic timer + distance)
         const now = GLib.get_monotonic_time() / 1000;
@@ -934,8 +938,10 @@ export class AeroDesktopIcons {
 
         if (button !== 1)
             return Clutter.EVENT_PROPAGATE;
-        if (!this._settings.get_boolean('enable-desktop-icons'))
+        if (!this._settings.get_boolean('enable-desktop-icons')) {
+            this._focusDesktop();
             return Clutter.EVENT_STOP;
+        }
 
         const state = event.get_state();
         const ctrl = Boolean(state & Clutter.ModifierType.CONTROL_MASK);
@@ -1364,9 +1370,47 @@ export class AeroDesktopIcons {
 
     // === Keyboard Shortcuts on Desktop ===
 
+    _triggerDesktopShutdown() {
+        const nowUs = GLib.get_monotonic_time();
+        if (nowUs - this._lastShutdownTriggerUs < 500000)
+            return;
+        this._lastShutdownTriggerUs = nowUs;
+
+        try {
+            if (this._settings.get_boolean('use-classic-shutdown-dialog')) {
+                const binPath = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-shutdown']);
+                if (GLib.file_test(binPath, GLib.FileTest.IS_EXECUTABLE)) {
+                    GLib.spawn_async(null, [binPath], null, GLib.SpawnFlags.DEFAULT, null);
+                    return;
+                }
+            }
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Failed to launch aero7-shutdown from desktop Alt+F4');
+        }
+
+        try {
+            const sysActions = SystemActions.getDefault();
+            sysActions.forceUpdate?.();
+            sysActions.activatePowerOff();
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Fallback SystemActions PowerOff failed on desktop Alt+F4');
+        }
+    }
+
     _onDesktopKeyPress(event) {
         const sym = event.get_key_symbol();
-        const ctrl = Boolean(event.get_state() & Clutter.ModifierType.CONTROL_MASK);
+        const mods = event.get_state();
+        const ctrl = Boolean(mods & Clutter.ModifierType.CONTROL_MASK);
+        const alt = Boolean(mods & Clutter.ModifierType.MOD1_MASK);
+        const shift = Boolean(mods & Clutter.ModifierType.SHIFT_MASK);
+        const superMod = Boolean(mods & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK));
+
+        if (alt && !ctrl && !shift && !superMod && sym === Clutter.KEY_F4) {
+            if (typeof event.is_repeat === 'function' && event.is_repeat())
+                return Clutter.EVENT_STOP;
+            this._triggerDesktopShutdown();
+            return Clutter.EVENT_STOP;
+        }
 
         if (ctrl && (sym === Clutter.KEY_a || sym === Clutter.KEY_A)) {
             this._selectedIds = new Set(this._items.map(it => it.id));

@@ -27,6 +27,7 @@ const PRESETS = [
 
 const WIN_MODES = ['gtk-auto', 'all', 'off'];
 const MULTI_MON_MODES = ['primary-only', 'all-mirrors', 'per-monitor'];
+const COMBINE_MODES = ['always', 'when-full', 'never'];
 const ICON_SIZES = ['small', 'medium', 'large'];
 const CURSOR_SIZES = [24, 32, 48, 64, 96, 128];
 const DEFAULT_CURSOR_THEME = 'Aero7-Cursors';
@@ -213,6 +214,9 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
         const multiMonRow = new Adw.ComboRow();
         materialGroup.add(multiMonRow);
 
+        const combineModeRow = new Adw.ComboRow();
+        materialGroup.add(combineModeRow);
+
         // === 2. Phase 2 Window-Level Real-Time Glass ===
         const winGroup = new Adw.PreferencesGroup();
         page.add(winGroup);
@@ -314,6 +318,7 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
             ['skip-startup-overview', 'prefs.fxSkipOvTitle', 'prefs.fxSkipOvSub'],
             ['hide-gnome-dash', 'prefs.fxHideDashTitle', 'prefs.fxHideDashSub'],
             ['super-opens-start-menu', 'prefs.fxSuperStartTitle', 'prefs.fxSuperStartSub'],
+            ['use-classic-shutdown-dialog', 'prefs.fxClassicShutdownTitle', 'prefs.fxClassicShutdownSub'],
         ];
 
         const fxRows = [];
@@ -404,6 +409,15 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
                     tr('prefs.multiMonPerMonitor'),
                 ]));
                 multiMonRow.set_selected(Math.max(0, MULTI_MON_MODES.indexOf(settings.get_string('multi-monitor-taskbar-mode'))));
+
+                combineModeRow.set_title(esc(tr('prefs.combineModeTitle')));
+                combineModeRow.set_subtitle(esc(tr('prefs.combineModeSub')));
+                combineModeRow.set_model(Gtk.StringList.new([
+                    tr('prefs.combineAlways'),
+                    tr('prefs.combineWhenFull'),
+                    tr('prefs.combineNever'),
+                ]));
+                combineModeRow.set_selected(Math.max(0, COMBINE_MODES.indexOf(settings.get_string('taskbar-combine-mode'))));
 
                 // Phase 2 Window glass group
                 winGroup.set_title(esc(tr('prefs.winGroupTitle')));
@@ -508,6 +522,14 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
                 settings.set_string('multi-monitor-taskbar-mode', val);
         });
 
+        combineModeRow.connect('notify::selected', () => {
+            if (syncing)
+                return;
+            const val = COMBINE_MODES[combineModeRow.selected] || 'always';
+            if (settings.get_string('taskbar-combine-mode') !== val)
+                settings.set_string('taskbar-combine-mode', val);
+        });
+
         deskSizeRow.connect('notify::selected', () => {
             if (syncing)
                 return;
@@ -555,6 +577,16 @@ export default class Aero7GlassPreferences extends ExtensionPreferences {
                 syncing = true;
                 try {
                     multiMonRow.set_selected(Math.max(0, MULTI_MON_MODES.indexOf(settings.get_string('multi-monitor-taskbar-mode'))));
+                } finally {
+                    syncing = false;
+                }
+            }),
+            settings.connect('changed::taskbar-combine-mode', () => {
+                if (syncing)
+                    return;
+                syncing = true;
+                try {
+                    combineModeRow.set_selected(Math.max(0, COMBINE_MODES.indexOf(settings.get_string('taskbar-combine-mode'))));
                 } finally {
                     syncing = false;
                 }

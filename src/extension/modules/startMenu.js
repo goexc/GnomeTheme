@@ -1115,11 +1115,7 @@ export class AeroStartMenu {
         });
         shutdownBtn.connect('clicked', () => {
             this.close();
-            try {
-                this._systemActions.activatePowerOff();
-            } catch (e) {
-                logError(e, '[Aero7-Glass] PowerOff action failed');
-            }
+            this._triggerPowerAction('shutdown', () => this._systemActions.activatePowerOff());
         });
 
         chevronBtn.connect('notify::hover', () => {
@@ -1776,6 +1772,32 @@ export class AeroStartMenu {
         });
     }
 
+    _launchClassicShutdownDialog(action = null) {
+        try {
+            if (!this._settings.get_boolean('use-classic-shutdown-dialog'))
+                return false;
+            const binPath = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-shutdown']);
+            if (!GLib.file_test(binPath, GLib.FileTest.IS_EXECUTABLE))
+                return false;
+            const argv = action ? [binPath, `--action=${action}`] : [binPath];
+            GLib.spawn_async(null, argv, null, GLib.SpawnFlags.DEFAULT, null);
+            return true;
+        } catch (e) {
+            logError(e, `[Aero7-Glass] Failed to launch aero7-shutdown (${action || 'default'})`);
+            return false;
+        }
+    }
+
+    _triggerPowerAction(action, fallbackFn) {
+        if (this._launchClassicShutdownDialog(action))
+            return;
+        try {
+            fallbackFn();
+        } catch (e) {
+            logError(e, `[Aero7-Glass] Power action fallback failed (${action})`);
+        }
+    }
+
     _openPowerMenu(anchor, openedByHover = false) {
         if (this._powerMenu)
             this._closePowerMenu();
@@ -1794,15 +1816,31 @@ export class AeroStartMenu {
         });
 
         const entries = [];
-        if (this._systemActions.can_switch_user)
-            entries.push({ label: this._t('start.switchUser'), fn: () => this._systemActions.activateSwitchUser() });
-        entries.push({ label: this._t('start.logoff'), fn: () => this._systemActions.activateLogout() });
-        entries.push({ label: this._t('start.lock'), fn: () => this._systemActions.activateLockScreen() });
+        if (this._systemActions.can_switch_user) {
+            entries.push({
+                label: this._t('start.switchUser'),
+                fn: () => this._triggerPowerAction('switch-user', () => this._systemActions.activateSwitchUser()),
+            });
+        }
+        entries.push({
+            label: this._t('start.logoff'),
+            fn: () => this._triggerPowerAction('logout', () => this._systemActions.activateLogout()),
+        });
+        entries.push({
+            label: this._t('start.lock'),
+            fn: () => this._systemActions.activateLockScreen(),
+        });
         entries.push({ sep: true });
-        entries.push({ label: this._t('start.restart'), fn: () => this._systemActions.activateRestart() });
+        entries.push({
+            label: this._t('start.restart'),
+            fn: () => this._triggerPowerAction('restart', () => this._systemActions.activateRestart()),
+        });
         if (this._systemActions.can_suspend !== false) {
             entries.push({ sep: true });
-            entries.push({ label: this._t('start.sleep'), fn: () => this._systemActions.activateSuspend() });
+            entries.push({
+                label: this._t('start.sleep'),
+                fn: () => this._triggerPowerAction('suspend', () => this._systemActions.activateSuspend()),
+            });
         }
 
         for (const item of entries) {

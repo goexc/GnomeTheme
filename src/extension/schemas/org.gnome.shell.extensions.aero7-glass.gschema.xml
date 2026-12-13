@@ -164,5 +164,24 @@
       <default>false</default>
       <summary>Enable experimental window titlebar glass compatibility for non-GTK (Qt, Electron, XWayland) windows</summary>
     </key>
+    <key name="taskbar-combine-mode" type="s">
+      <default>'always'</default>
+      <choices>
+        <choice value="always"/>
+        <choice value="when-full"/>
+        <choice value="never"/>
+      </choices>
+      <summary>Taskbar button combine mode: always, when-full, or never</summary>
+      <description>Controls whether running taskbar buttons always combine into icon tiles, combine only when the taskbar is full, or never combine and show classic wide window title buttons.</description>
+    </key>
+    <key name="use-classic-shutdown-dialog" type="b">
+      <default>true</default>
+      <summary>Use classic Windows 7 Shut Down dialog for Start Menu power actions and desktop Alt+F4</summary>
+      <description>Launch aero7-shutdown when installed for Start Menu power actions and Alt+F4 on the focused desktop; falls back to GNOME SystemActions otherwise.</description>
+    </key>
+    <key name="pinned-sni-ids" type="as">
+      <default>[]</default>
+      <summary>Pinned StatusNotifierItem (SNI/AppIndicator) tray item IDs displayed directly on the taskbar</summary>
+    </key>
   </schema>
 </schemalist>

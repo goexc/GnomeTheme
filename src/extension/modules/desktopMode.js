@@ -3,11 +3,13 @@
 // 2. Hides the redundant stock GNOME Dash dock.
 // 3. Intercepts global.display 'overlay-key' (Windows/Super key tap) to open/close Aero7 Start Menu.
 
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 
 export class AeroDesktopMode {
     constructor(settings, startMenu) {
@@ -24,6 +26,11 @@ export class AeroDesktopMode {
         this._taskMgrKeyAdded = false;
         this._runKeyAdded = false;
         this._explorerKeyAdded = false;
+        this._stageKeyPressId = 0;
+        this._focusWindowSigId = 0;
+        this._hadFocusedWindow = false;
+        this._lastWindowLostFocusUs = 0;
+        this._lastShutdownTriggerUs = 0;
         this._destroyed = false;
     }
 
@@ -69,6 +76,87 @@ export class AeroDesktopMode {
 
         // 4. Bind classic Windows 7 shortcuts (Ctrl+Shift+Esc, Super+R, Super+E)
         this._bindAeroShortcuts();
+
+        // 5. Handle Alt+F4 when desktop is focused (no normal application window focused)
+        this._connectDesktopAltF4();
+    }
+
+    _connectDesktopAltF4() {
+        const curFocus = global.display?.focus_window || null;
+        this._hadFocusedWindow = Boolean(curFocus && curFocus.get_window_type?.() !== Meta.WindowType.DESKTOP);
+
+        if (!this._focusWindowSigId && global.display) {
+            this._focusWindowSigId = global.display.connect('notify::focus-window', () => {
+                const win = global.display?.focus_window || null;
+                const isNormal = Boolean(win && win.get_window_type?.() !== Meta.WindowType.DESKTOP);
+                if (this._hadFocusedWindow && !isNormal)
+                    this._lastWindowLostFocusUs = GLib.get_monotonic_time();
+                this._hadFocusedWindow = isNormal;
+            });
+        }
+
+        if (!this._stageKeyPressId && global.stage) {
+            this._stageKeyPressId = global.stage.connect('key-press-event', (_stage, event) => {
+                if (this._destroyed || Main.overview?.visible || Main.modalCount > 0)
+                    return Clutter.EVENT_PROPAGATE;
+                if (Main.screenShield?.locked || Main.sessionMode?.currentMode === 'lock-screen')
+                    return Clutter.EVENT_PROPAGATE;
+
+                const sym = event.get_key_symbol();
+                if (sym !== Clutter.KEY_F4)
+                    return Clutter.EVENT_PROPAGATE;
+
+                const mods = event.get_state();
+                const alt = Boolean(mods & Clutter.ModifierType.MOD1_MASK);
+                const ctrl = Boolean(mods & Clutter.ModifierType.CONTROL_MASK);
+                const shift = Boolean(mods & Clutter.ModifierType.SHIFT_MASK);
+                const superMod = Boolean(mods & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK));
+                if (!alt || ctrl || shift || superMod)
+                    return Clutter.EVENT_PROPAGATE;
+
+                const focusWin = global.display?.focus_window || null;
+                if (focusWin && focusWin.get_window_type?.() !== Meta.WindowType.DESKTOP)
+                    return Clutter.EVENT_PROPAGATE;
+
+                if (typeof event.is_repeat === 'function' && event.is_repeat())
+                    return Clutter.EVENT_STOP;
+
+                // Brief grace period so holding Alt+F4 to close an app never accidentally opens Shut Down
+                const nowUs = GLib.get_monotonic_time();
+                if (nowUs - this._lastWindowLostFocusUs < 300000)
+                    return Clutter.EVENT_PROPAGATE;
+
+                this._triggerDesktopShutdown();
+                return Clutter.EVENT_STOP;
+            });
+        }
+    }
+
+    _triggerDesktopShutdown() {
+        const nowUs = GLib.get_monotonic_time();
+        if (nowUs - this._lastShutdownTriggerUs < 500000)
+            return;
+        this._lastShutdownTriggerUs = nowUs;
+
+        try {
+            if (this._settings.get_boolean('use-classic-shutdown-dialog')) {
+                const binPath = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-shutdown']);
+                if (GLib.file_test(binPath, GLib.FileTest.IS_EXECUTABLE)) {
+                    GLib.spawn_async(null, [binPath], null, GLib.SpawnFlags.DEFAULT, null);
+                    return;
+                }
+            }
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Failed to launch aero7-shutdown from desktop Alt+F4');
+        }
+
+        try {
+            const sysActions = SystemActions.getDefault();
+            sysActions.forceUpdate?.();
+            sysActions.activatePowerOff();
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Fallback SystemActions PowerOff failed on desktop Alt+F4');
+        }
     }
 
     _bindAeroShortcuts() {
@@ -266,6 +354,14 @@ export class AeroDesktopMode {
 
     destroy() {
         this._destroyed = true;
+        if (this._stageKeyPressId) {
+            try { global.stage.disconnect(this._stageKeyPressId); } catch (_e) { /* ignore */ }
+            this._stageKeyPressId = 0;
+        }
+        if (this._focusWindowSigId) {
+            try { global.display.disconnect(this._focusWindowSigId); } catch (_e) { /* ignore */ }
+            this._focusWindowSigId = 0;
+        }
         if (this._hideIdleId) {
             GLib.Source.remove(this._hideIdleId);
             this._hideIdleId = 0;

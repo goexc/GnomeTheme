@@ -45,6 +45,11 @@ const TRANSLATIONS = {
         'prefs.multiMonPrimaryOnly': 'Primary Display Only',
         'prefs.multiMonAllMirrors': 'All Displays (Mirrored Tasks)',
         'prefs.multiMonPerMonitor': 'Per-Display (Filter Windows by Monitor)',
+        'prefs.combineModeTitle': 'Taskbar Buttons',
+        'prefs.combineModeSub': 'Choose whether running windows combine into icon tiles or show classic wide buttons with titles',
+        'prefs.combineAlways': 'Always combine, hide labels',
+        'prefs.combineWhenFull': 'Combine when taskbar is full',
+        'prefs.combineNever': 'Never combine',
 
         'prefs.winGroupTitle': 'Window Titlebar Real-Time Frosted Blur & Parallax (Phase 2)',
         'prefs.winGroupDesc': 'Headerbar-scoped Mutter Gaussian blur with screen-space diagonal reflections when dragging windows.',
@@ -85,6 +90,8 @@ const TRANSLATIONS = {
         'prefs.fxHideDashSub': 'Hide the redundant GNOME Dash dock inside Overview',
         'prefs.fxSuperStartTitle': 'Windows (Super) Key Opens Start Menu',
         'prefs.fxSuperStartSub': 'Tap Super key to open/close Aero7 Start Menu instead of Activities',
+        'prefs.fxClassicShutdownTitle': 'Classic Shut Down Windows Dialog',
+        'prefs.fxClassicShutdownSub': 'Show classic Aero7 Shut Down dialog on Start Menu power actions and desktop Alt+F4 (when installed)',
 
         // === Color Presets ===
         'color.sky': 'Sky',
@@ -131,6 +138,10 @@ const TRANSLATIONS = {
         'taskbar.aeroPrefs': 'Aero Prefs',
         'taskbar.startTaskMgr': 'Start Task Manager',
         'taskbar.showDesktop': 'Show the desktop',
+        'taskbar.combineHeader': 'Taskbar Buttons',
+        'taskbar.combineAlways': 'Always combine, hide labels',
+        'taskbar.combineWhenFull': 'Combine when taskbar is full',
+        'taskbar.combineNever': 'Never combine',
 
         // === Flip 3D ===
         'flip3d.windowFallback': 'Window',
@@ -281,6 +292,10 @@ const TRANSLATIONS = {
         'tray.toolGadgets': 'Gadgets',
         'tray.toolDisplay': 'Display',
         'tray.toolPrefs': 'Aero Prefs',
+        'tray.pinToTaskbar': 'Show icon on taskbar',
+        'tray.hideInPopup': 'Hide in hidden icons popup',
+        'tray.sniApps': 'App Tray Icons (SNI)',
+        'tray.noSniApps': 'No background app tray icons',
 
         // === Battery & Power Plan Flyout ===
         'bat.charging': 'Plugged in, charging',
@@ -366,6 +381,11 @@ const TRANSLATIONS = {
         'prefs.multiMonPrimaryOnly': '仅主显示器',
         'prefs.multiMonAllMirrors': '所有显示器（镜像全部任务）',
         'prefs.multiMonPerMonitor': '按显示器独立过滤窗口',
+        'prefs.combineModeTitle': '任务栏按钮合并',
+        'prefs.combineModeSub': '设置任务栏按钮是合并为图标瓷砖，还是展开为带窗口标题的经典宽玻璃按钮',
+        'prefs.combineAlways': '始终合并、隐藏标签',
+        'prefs.combineWhenFull': '当任务栏被占满时合并',
+        'prefs.combineNever': '从不合并',
 
         'prefs.winGroupTitle': '窗口标题栏实时毛玻璃与视差反光（第二阶段）',
         'prefs.winGroupDesc': '在窗口标题栏区域启用 Mutter 实时高斯模糊，拖动窗口时呈现屏幕空间斜纹视差反光。',
@@ -406,6 +426,8 @@ const TRANSLATIONS = {
         'prefs.fxHideDashSub': '在概览界面中隐藏多余的原生 GNOME Dash 工具栏',
         'prefs.fxSuperStartTitle': 'Windows (Super) 键打开开始菜单',
         'prefs.fxSuperStartSub': '轻按 Windows 键打开或关闭左下角 Aero7 开始菜单，而非进入概览',
+        'prefs.fxClassicShutdownTitle': '经典“关闭 Windows”弹窗',
+        'prefs.fxClassicShutdownSub': '在开始菜单电源操作及桌面按 Alt+F4 时弹出经典 Aero7 关闭确认框（已安装 aero7-shutdown 时生效）',
 
         // === Color Presets ===
         'color.sky': '天空蓝',
@@ -452,6 +474,10 @@ const TRANSLATIONS = {
         'taskbar.aeroPrefs': '主题设置',
         'taskbar.startTaskMgr': '启动任务管理器',
         'taskbar.showDesktop': '显示桌面',
+        'taskbar.combineHeader': '任务栏按钮',
+        'taskbar.combineAlways': '始终合并、隐藏标签',
+        'taskbar.combineWhenFull': '当任务栏被占满时合并',
+        'taskbar.combineNever': '从不合并',
 
         // === Flip 3D ===
         'flip3d.windowFallback': '窗口',
@@ -599,6 +625,10 @@ const TRANSLATIONS = {
         'tray.toolGadgets': '桌面小工具',
         'tray.toolDisplay': '显示设置',
         'tray.toolPrefs': 'Aero 设置',
+        'tray.pinToTaskbar': '固定到任务栏托盘',
+        'tray.hideInPopup': '收纳到隐藏图标气泡',
+        'tray.sniApps': '应用托盘图标 (SNI)',
+        'tray.noSniApps': '暂无后台应用托盘图标',
 
         // === Battery & Power Plan Flyout ===
         'bat.charging': '电源已接通，正在充电',
@@ -684,6 +714,11 @@ const TRANSLATIONS = {
         'prefs.multiMonPrimaryOnly': '僅主顯示器',
         'prefs.multiMonAllMirrors': '所有顯示器（鏡像全部工作）',
         'prefs.multiMonPerMonitor': '依顯示器獨立過濾視窗',
+        'prefs.combineModeTitle': '工作列按鈕合併',
+        'prefs.combineModeSub': '設定工作列按鈕要合併為圖示磚，或展開為顯示視窗標題的經典寬玻璃按鈕',
+        'prefs.combineAlways': '一律合併、隱藏標籤',
+        'prefs.combineWhenFull': '工作列已滿時合併',
+        'prefs.combineNever': '永不合併',
 
         'prefs.winGroupTitle': '視窗標題列即時毛玻璃與視差反光（第二階段）',
         'prefs.winGroupDesc': '於視窗標題列區域啟用 Mutter 即時高斯模糊，拖曳視窗時呈現螢幕空間斜紋視差反光。',
@@ -724,6 +759,8 @@ const TRANSLATIONS = {
         'prefs.fxHideDashSub': '在概覽畫面中隱藏多餘的原生 GNOME Dash 工具列',
         'prefs.fxSuperStartTitle': 'Windows (Super) 鍵開啟開始功能表',
         'prefs.fxSuperStartSub': '輕按 Windows 鍵開啟或關閉左下角 Aero7 開始功能表，而非開啟概覽',
+        'prefs.fxClassicShutdownTitle': '經典「關閉 Windows」對話方塊',
+        'prefs.fxClassicShutdownSub': '在開始功能表電源動作及桌面按 Alt+F4 時顯示經典 Aero7 關閉視窗（已安裝 aero7-shutdown 時生效）',
 
         // === Color Presets ===
         'color.sky': '天空藍',
@@ -770,6 +807,10 @@ const TRANSLATIONS = {
         'taskbar.aeroPrefs': '主題設定',
         'taskbar.startTaskMgr': '啟動工作管理員',
         'taskbar.showDesktop': '顯示桌面',
+        'taskbar.combineHeader': '工作列按鈕',
+        'taskbar.combineAlways': '一律合併、隱藏標籤',
+        'taskbar.combineWhenFull': '工作列已滿時合併',
+        'taskbar.combineNever': '永不合併',
 
         // === Flip 3D ===
         'flip3d.windowFallback': '視窗',
@@ -917,6 +958,10 @@ const TRANSLATIONS = {
         'tray.toolGadgets': '桌面小工具',
         'tray.toolDisplay': '顯示設定',
         'tray.toolPrefs': 'Aero 設定',
+        'tray.pinToTaskbar': '釘選到工作列系統匣',
+        'tray.hideInPopup': '收納至隱藏圖示氣泡',
+        'tray.sniApps': '應用程式系統匣圖示 (SNI)',
+        'tray.noSniApps': '目前沒有背景應用程式系統匣圖示',
 
         // === Battery & Power Plan Flyout ===
         'bat.charging': '已接上電源，充電中',
@@ -1002,6 +1047,11 @@ const TRANSLATIONS = {
         'prefs.multiMonPrimaryOnly': 'メイン ディスプレイのみ',
         'prefs.multiMonAllMirrors': 'すべてのディスプレイ（全タスクをミラー）',
         'prefs.multiMonPerMonitor': 'ディスプレイ別（各画面のウィンドウのみ）',
+        'prefs.combineModeTitle': 'タスク バーのボタン',
+        'prefs.combineModeSub': '実行中のウィンドウをアイコンに結合するか、タイトル付きクラシック ボタンで表示するかを設定します',
+        'prefs.combineAlways': '常に結合、ラベルを非表示',
+        'prefs.combineWhenFull': 'タスク バーがいっぱいの場合に結合',
+        'prefs.combineNever': '結合しない',
 
         'prefs.winGroupTitle': 'ウィンドウ タイトル バーのリアルタイムぼかしと視差反射（第2段階）',
         'prefs.winGroupDesc': 'タイトル バー領域に Mutter ガウスぼかしと画面空間の斜め視差反射を適用します。',
@@ -1042,6 +1092,8 @@ const TRANSLATIONS = {
         'prefs.fxHideDashSub': 'アクティビティ概要内の重複した GNOME Dash を非表示にします',
         'prefs.fxSuperStartTitle': 'Windows (Super) キーでスタート メニューを開く',
         'prefs.fxSuperStartSub': 'Super キー押下で概要ではなく左下の Aero7 スタート メニューを開閉します',
+        'prefs.fxClassicShutdownTitle': 'クラシック「Windows のシャットダウン」ダイアログ',
+        'prefs.fxClassicShutdownSub': 'スタート メニューの電源操作やデスクトップでの Alt+F4 時にクラシック Aero7 シャットダウン画面を表示します（導入済みの場合）',
 
         // === Color Presets ===
         'color.sky': 'スカイ',
@@ -1088,6 +1140,10 @@ const TRANSLATIONS = {
         'taskbar.aeroPrefs': 'Aero 設定',
         'taskbar.startTaskMgr': 'タスク マネージャーの起動',
         'taskbar.showDesktop': 'デスクトップの表示',
+        'taskbar.combineHeader': 'タスク バーのボタン',
+        'taskbar.combineAlways': '常に結合、ラベルを非表示',
+        'taskbar.combineWhenFull': 'タスク バーがいっぱいの場合に結合',
+        'taskbar.combineNever': '結合しない',
 
         // === Flip 3D ===
         'flip3d.windowFallback': 'ウィンドウ',
@@ -1235,6 +1291,10 @@ const TRANSLATIONS = {
         'tray.toolGadgets': 'ガジェット',
         'tray.toolDisplay': 'ディスプレイ',
         'tray.toolPrefs': 'Aero 設定',
+        'tray.pinToTaskbar': 'タスク バーにアイコンを表示',
+        'tray.hideInPopup': '隠しアイコン ポップアップに収納',
+        'tray.sniApps': 'アプリ トレイ アイコン (SNI)',
+        'tray.noSniApps': 'バックグラウンド トレイ アイコンはありません',
 
         // === Battery & Power Plan Flyout ===
         'bat.charging': '電源に接続: 充電中',
@@ -1320,6 +1380,11 @@ const TRANSLATIONS = {
         'prefs.multiMonPrimaryOnly': '주 디스플레이만 표시',
         'prefs.multiMonAllMirrors': '모든 디스플레이 (모든 작업 미러링)',
         'prefs.multiMonPerMonitor': '디스플레이별 (각 모니터의 창만 표시)',
+        'prefs.combineModeTitle': '작업 표시줄 단추',
+        'prefs.combineModeSub': '실행 중인 창을 아이콘으로 결합할지, 제목이 표시되는 클래식 넓은 단추로 표시할지 선택합니다',
+        'prefs.combineAlways': '항상 단추 하나로 표시 및 레이블 숨기기',
+        'prefs.combineWhenFull': '작업 표시줄이 꽉 찼을 때 하나로 표시',
+        'prefs.combineNever': '하나로 표시 안 함',
 
         'prefs.winGroupTitle': '창 제목 표시줄 실시간 흐림 및 시차 반사 (2단계)',
         'prefs.winGroupDesc': '제목 표시줄 영역에 Mutter 가우시안 흐림과 창 이동 시 화면 공간 사선 시차 반사를 적용합니다.',
@@ -1360,6 +1425,8 @@ const TRANSLATIONS = {
         'prefs.fxHideDashSub': '개요 화면에서 중복되는 기본 GNOME Dash 도크를 숨깁니다',
         'prefs.fxSuperStartTitle': 'Windows (Super) 키로 시작 메뉴 열기',
         'prefs.fxSuperStartSub': 'Super 키를 누르면 활동 개요 대신 왼쪽 하단 Aero7 시작 메뉴를 열거나 닫습니다',
+        'prefs.fxClassicShutdownTitle': '클래식 "Windows 종료" 대화 상자',
+        'prefs.fxClassicShutdownSub': '시작 메뉴 전원 동작 및 바탕 화면 Alt+F4 시 클래식 Aero7 종료 창을 표시합니다(aero7-shutdown 설치 시)',
 
         // === Color Presets ===
         'color.sky': '하늘',
@@ -1406,6 +1473,10 @@ const TRANSLATIONS = {
         'taskbar.aeroPrefs': 'Aero 설정',
         'taskbar.startTaskMgr': '작업 관리자 시작',
         'taskbar.showDesktop': '바탕 화면 보기',
+        'taskbar.combineHeader': '작업 표시줄 단추',
+        'taskbar.combineAlways': '항상 단추 하나로 표시 및 레이블 숨기기',
+        'taskbar.combineWhenFull': '작업 표시줄이 꽉 찼을 때 하나로 표시',
+        'taskbar.combineNever': '하나로 표시 안 함',
 
         // === Flip 3D ===
         'flip3d.windowFallback': '창',
@@ -1553,6 +1624,10 @@ const TRANSLATIONS = {
         'tray.toolGadgets': '가젯',
         'tray.toolDisplay': '디스플레이',
         'tray.toolPrefs': 'Aero 설정',
+        'tray.pinToTaskbar': '작업 표시줄 트레이에 고정',
+        'tray.hideInPopup': '숨겨진 아이콘 팝업으로 숨기기',
+        'tray.sniApps': '앱 트레이 아이콘 (SNI)',
+        'tray.noSniApps': '백그라운드 앱 트레이 아이콘이 없습니다',
 
         // === Battery & Power Plan Flyout ===
         'bat.charging': '전원 연결됨, 충전 중',

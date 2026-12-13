@@ -7,14 +7,14 @@
 }
 
 .aero7-taskbar-content {
-    padding: 0 0 0 4px;
+    padding: 0 0 0 3px;
     spacing: 2px;
 }
 
 /* === START ORB === */
 .aero7-start-orb-btn {
-    padding: 0 3px 0 2px;
-    margin: 0 4px 0 0;
+    padding: 0 2px;
+    margin: 0 3px 0 1px;
     border-radius: 99px;
     background-color: transparent;
     border: none;
@@ -29,10 +29,10 @@
     box-shadow: 0 0 16px rgba(142, 234, 255, 0.90);
 }
 
-/* === TASKBAR APP BUTTONS (Cairo-sculpted Win7 glass tiles) === */
+/* === TASKBAR APP BUTTONS (Cairo-sculpted Win7 glass tiles & classic wide labeled buttons) === */
 .aero7-task-list {
     spacing: 2px;
-    padding: 1px 3px;
+    padding: 0 2px;
 }
 
 .aero7-task-btn {
@@ -40,14 +40,35 @@
     border: none;
 }
 
+.aero7-task-btn-expanded-inner {
+    padding: 0 8px 0 7px;
+    spacing: 6px;
+}
+
+.aero7-task-btn-expanded-compact {
+    padding: 0 4px;
+    spacing: 0;
+}
+
+.aero7-task-btn-expanded-icon {
+    padding: 0;
+}
+
+.aero7-task-btn-label {
+    font-size: 9pt;
+    font-weight: 400;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.94);
+}
+
 /* === RIGHT SYSTEM TRAY & CLOCK === */
 .aero7-tray {
-    spacing: 1px;
-    padding-left: 4px;
+    spacing: 0;
+    padding-left: 3px;
 }
 
 .aero7-tray-icon-btn {
-    padding: 5px 5px;
+    padding: 4px 3px;
     margin: 0;
     color: #ffffff;
     border-radius: 2px;
@@ -56,8 +77,8 @@
 }
 
 .aero7-tray-chevron-btn {
-    padding: 5px 4px;
-    margin-right: 2px;
+    padding: 4px 3px;
+    margin-right: 1px;
 }
 
 .aero7-tray-icon-btn:hover {
@@ -66,8 +87,8 @@
 }
 
 .aero7-clock-btn {
-    padding: 0 10px;
-    margin: 0 1px;
+    padding: 1px 7px;
+    margin: 0;
     border-radius: 2px;
     border: 1px solid transparent;
 }
@@ -78,18 +99,18 @@
 }
 
 .aero7-clock-box {
-    spacing: 1px;
+    spacing: 0;
 }
 
 .aero7-clock-time {
-    font-size: 10pt;
+    font-size: 9.2pt;
     font-weight: 400;
     color: #ffffff;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
 }
 
 .aero7-clock-date {
-    font-size: 9.4pt;
+    font-size: 8.8pt;
     font-weight: 400;
     color: rgba(255, 255, 255, 0.96);
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
@@ -97,7 +118,7 @@
 
 /* === SHOW DESKTOP AERO PEEK STRIP (Cairo-sculpted crystal glass) === */
 .aero7-show-desktop-btn {
-    margin-left: 3px;
+    margin-left: 2px;
     padding: 0;
     border: none;
     background-color: transparent;
@@ -578,8 +599,8 @@
 
 /* === QUICK LAUNCH FLIP 3D BUTTON & SEPARATOR === */
 .aero7-quicklaunch-btn {
-    padding: 3px 5px;
-    margin: 2px 1px;
+    padding: 2px 4px;
+    margin: 0 1px;
     border-radius: 3px;
     border: 1px solid transparent;
 }
@@ -592,8 +613,8 @@
 
 .aero7-taskbar-sep {
     width: 1px;
-    height: 28px;
-    margin: 0 4px;
+    height: 24px;
+    margin: 0 3px;
     background-color: rgba(255, 255, 255, 0.26);
 }
 
@@ -627,6 +648,12 @@
     background-gradient-direction: vertical;
     background-gradient-start: #edf6fe;
     background-gradient-end: #cbe4fa;
+}
+
+.aero7-jumplist-item-active {
+    font-weight: 600;
+    color: #103860;
+    background-color: rgba(206, 230, 252, 0.45);
 }
 
 /* === LIVE CAIRO ANALOG CLOCK & CALENDAR FLYOUT === */
@@ -1370,14 +1397,14 @@
 
 /* === TRAY EXTRAS: IME INDICATOR, ACTION CENTER BADGE & LOW BATTERY === */
 .aero7-tray-ime-btn {
-    padding: 3px 6px;
+    padding: 2px 4px;
     margin: 0 1px;
-    min-width: 24px;
+    min-width: 20px;
 }
 
 .aero7-tray-ime-label {
-    font-size: 9.2pt;
-    font-weight: 600;
+    font-size: 8.8pt;
+    font-weight: 400;
     color: #ffffff;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
 }
