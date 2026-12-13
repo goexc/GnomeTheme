@@ -41,6 +41,9 @@ Full 5-language support (en, zh-CN, zh-TW, ja, ko) synced live to Aero7 GSetting
 
 from __future__ import annotations
 
+import colorsys
+import copy
+import io
 import datetime
 import json
 import math
@@ -68,8 +71,11 @@ gi.require_version("PangoCairo", "1.0")
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import pages_hardware  # noqa: E402
 from common.aero7_window import (  # noqa: E402
+    Aero7DialogWindow,
     make_color_icon,
     show_aero7_confirm_dialog,
     show_aero7_prompt_dialog,
@@ -77,7 +83,7 @@ from common.aero7_window import (  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
-# Constants: Paths, Classic Win7 Aero Themes, Slideshow & Font Presets
+# Constants: Paths, 7 Classic Win7 Aero Themes, 16 Swatches, Slideshow & Fonts
 # ---------------------------------------------------------------------------
 
 IMAGE_EXTS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".svg"})
@@ -93,81 +99,155 @@ GLASS_SWATCHES: list[tuple[str, str]] = [
     ("graphite", "#2C3A47"),
 ]
 
-# 6 Classic Windows 7 Aero Themes
+# 1:1 Windows 7 Ultimate 16 Aero Glass Window Color Swatches (8 x 2 matrix)
+WIN7_GLASS_SWATCHES: list[tuple[str, str]] = [
+    ("sky", "#74B8FC"),
+    ("twilight", "#0046AD"),
+    ("sea", "#0D8596"),
+    ("forest", "#2A8B3E"),
+    ("lime", "#92C51B"),
+    ("sun", "#F0CE20"),
+    ("pumpkin", "#E06B1A"),
+    ("ruby", "#C91F28"),
+    ("fuchsia", "#C6247C"),
+    ("blush", "#E67FA2"),
+    ("violet", "#6E3BA1"),
+    ("lavender", "#8D5A94"),
+    ("taupe", "#98844C"),
+    ("chocolate", "#7A4824"),
+    ("slate", "#555555"),
+    ("frost", "#D4E2F0"),
+]
+
+# 7 Frozen Windows 7 Ultimate Aero Themes (Track B <-> Track D <-> Track C contract)
 BUILTIN_AERO_THEMES: list[dict[str, Any]] = [
     {
-        "id": "aero_sky",
-        "name_key": "pers.theme.aero_sky",
-        "glass_tint_color": "#246BB2",
+        "id": "windows7",
+        "name_key": "pers.theme.windows7",
+        "glass_tint_color": "#74B8FC",
         "glass_opacity": 0.34,
         "blur_radius": 26,
         "window_glass_opacity": 0.26,
         "window_blur_radius": 22,
         "streak_intensity": 0.30,
+        "slideshow": False,
+        "interval_minutes": 30,
+        "sound_scheme": "Aero7-Sounds",
+        "sound_label_key": "pers.snd.default",
         "wallpaper_primary": True,
-        "palette": ("#0A3C7E", "#1977CC", "#67D2FF", "#A8EEFF"),
+        "palette": ("#0A3C7E", "#1977CC", "#74B8FC", "#BCE8FF"),
     },
     {
-        "id": "aurora_frost",
-        "name_key": "pers.theme.aurora_frost",
-        "glass_tint_color": "#5B9BD5",
-        "glass_opacity": 0.26,
-        "blur_radius": 32,
-        "window_glass_opacity": 0.20,
-        "window_blur_radius": 28,
-        "streak_intensity": 0.38,
-        "wallpaper_primary": False,
-        "palette": ("#154B74", "#3E9FD6", "#9CE8FF", "#E4FAFF"),
-    },
-    {
-        "id": "twilight_violet",
-        "name_key": "pers.theme.twilight_violet",
-        "glass_tint_color": "#5E3A8C",
-        "glass_opacity": 0.40,
-        "blur_radius": 28,
-        "window_glass_opacity": 0.30,
-        "window_blur_radius": 24,
+        "id": "architecture",
+        "name_key": "pers.theme.architecture",
+        "glass_tint_color": "#0046AD",
+        "glass_opacity": 0.36,
+        "blur_radius": 26,
+        "window_glass_opacity": 0.28,
+        "window_blur_radius": 22,
         "streak_intensity": 0.32,
+        "slideshow": True,
+        "interval_minutes": 30,
+        "sound_scheme": "Aero7-Sounds-Cityscape",
+        "sound_label_key": "pers.snd.cityscape",
         "wallpaper_primary": False,
-        "palette": ("#1D1142", "#51308A", "#9D70E8", "#D7BAFF"),
+        "palette": ("#061E4F", "#0046AD", "#4A8AE8", "#BBD8FF"),
     },
     {
-        "id": "emerald_leaf",
-        "name_key": "pers.theme.emerald_leaf",
-        "glass_tint_color": "#1D7A5E",
+        "id": "characters",
+        "name_key": "pers.theme.characters",
+        "glass_tint_color": "#98844C",
         "glass_opacity": 0.36,
         "blur_radius": 26,
         "window_glass_opacity": 0.28,
         "window_blur_radius": 22,
         "streak_intensity": 0.30,
+        "slideshow": True,
+        "interval_minutes": 30,
+        "sound_scheme": "Aero7-Sounds-Characters",
+        "sound_label_key": "pers.snd.characters",
         "wallpaper_primary": False,
-        "palette": ("#0A3F32", "#177E62", "#4FD8A4", "#B2F7D6"),
+        "palette": ("#4A3C1E", "#98844C", "#D4BC7A", "#F6E9C2"),
     },
     {
-        "id": "crimson_ruby",
-        "name_key": "pers.theme.crimson_ruby",
-        "glass_tint_color": "#9B2335",
+        "id": "landscapes",
+        "name_key": "pers.theme.landscapes",
+        "glass_tint_color": "#555555",
         "glass_opacity": 0.38,
-        "blur_radius": 24,
+        "blur_radius": 26,
         "window_glass_opacity": 0.30,
-        "window_blur_radius": 20,
+        "window_blur_radius": 22,
         "streak_intensity": 0.28,
+        "slideshow": True,
+        "interval_minutes": 30,
+        "sound_scheme": "Aero7-Sounds-Landscape",
+        "sound_label_key": "pers.snd.landscape",
         "wallpaper_primary": False,
-        "palette": ("#450C1C", "#9A223B", "#E86580", "#FFC2CE"),
+        "palette": ("#1D2228", "#555555", "#8E969E", "#D6DDE4"),
     },
     {
-        "id": "graphite_night",
-        "name_key": "pers.theme.graphite_night",
-        "glass_tint_color": "#2C3A47",
-        "glass_opacity": 0.52,
-        "blur_radius": 34,
-        "window_glass_opacity": 0.42,
-        "window_blur_radius": 30,
-        "streak_intensity": 0.24,
+        "id": "nature",
+        "name_key": "pers.theme.nature",
+        "glass_tint_color": "#8D5A94",
+        "glass_opacity": 0.36,
+        "blur_radius": 26,
+        "window_glass_opacity": 0.28,
+        "window_blur_radius": 22,
+        "streak_intensity": 0.30,
+        "slideshow": True,
+        "interval_minutes": 30,
+        "sound_scheme": "Aero7-Sounds-Garden",
+        "sound_label_key": "pers.snd.garden",
         "wallpaper_primary": False,
-        "palette": ("#0E151E", "#253445", "#567594", "#9BC0E0"),
+        "palette": ("#381D42", "#8D5A94", "#C292C9", "#ECD4F0"),
+    },
+    {
+        "id": "scenes",
+        "name_key": "pers.theme.scenes",
+        "glass_tint_color": "#6E3BA1",
+        "glass_opacity": 0.38,
+        "blur_radius": 26,
+        "window_glass_opacity": 0.30,
+        "window_blur_radius": 22,
+        "streak_intensity": 0.32,
+        "slideshow": True,
+        "interval_minutes": 30,
+        "sound_scheme": "Aero7-Sounds-Afternoon",
+        "sound_label_key": "pers.snd.afternoon",
+        "wallpaper_primary": False,
+        "palette": ("#2B134C", "#6E3BA1", "#A874DC", "#DFC6FA"),
+    },
+    {
+        "id": "china",
+        "name_key": "pers.theme.china",
+        "glass_tint_color": "#D6A172",
+        "glass_opacity": 0.36,
+        "blur_radius": 26,
+        "window_glass_opacity": 0.28,
+        "window_blur_radius": 22,
+        "streak_intensity": 0.30,
+        "slideshow": True,
+        "interval_minutes": 30,
+        "sound_scheme": "Aero7-Sounds-Calligraphy",
+        "sound_label_key": "pers.snd.calligraphy",
+        "wallpaper_primary": False,
+        "palette": ("#5A2D18", "#B86E42", "#D6A172", "#F7DFC6"),
     },
 ]
+
+SOUND_SCHEME_LABEL_MAP: dict[str, str] = {
+    "": "pers.snd.none",
+    "__none__": "pers.snd.none",
+    "none": "pers.snd.none",
+    "Aero7-Sounds": "pers.snd.default",
+    "freedesktop": "pers.snd.default",
+    "Aero7-Sounds-Cityscape": "pers.snd.cityscape",
+    "Aero7-Sounds-Characters": "pers.snd.characters",
+    "Aero7-Sounds-Landscape": "pers.snd.landscape",
+    "Aero7-Sounds-Garden": "pers.snd.garden",
+    "Aero7-Sounds-Afternoon": "pers.snd.afternoon",
+    "Aero7-Sounds-Calligraphy": "pers.snd.calligraphy",
+}
 
 SLIDESHOW_INTERVALS: list[tuple[int, str]] = [
     (1, "pers.int.1m"),
@@ -180,6 +260,108 @@ SLIDESHOW_INTERVALS: list[tuple[int, str]] = [
     (360, "pers.int.360m"),
     (1440, "pers.int.1440m"),
 ]
+
+# Full Win7 Slideshow Interval Ladder (10 seconds -> 1 day)
+SLIDESHOW_INTERVALS_SEC: list[tuple[int, str]] = [
+    (10, "pers.int.10s"),
+    (30, "pers.int.30s"),
+    (60, "pers.int.1m"),
+    (180, "pers.int.3m"),
+    (300, "pers.int.5m"),
+    (600, "pers.int.10m"),
+    (900, "pers.int.15m"),
+    (1200, "pers.int.20m"),
+    (1800, "pers.int.30m"),
+    (3600, "pers.int.60m"),
+    (7200, "pers.int.120m"),
+    (10800, "pers.int.180m"),
+    (14400, "pers.int.240m"),
+    (21600, "pers.int.360m"),
+    (43200, "pers.int.720m"),
+    (86400, "pers.int.1440m"),
+]
+
+SOLID_BG_COLORS: list[tuple[str, str]] = [
+    ("#000000", "Black"),
+    ("#3A6EA5", "Classic Blue"),
+    ("#004E98", "Ocean Blue"),
+    ("#1E3A5F", "Midnight Blue"),
+    ("#246BB2", "Aero Blue"),
+    ("#4A86C5", "Sky Blue"),
+    ("#008080", "Teal"),
+    ("#1D6F63", "Deep Teal"),
+    ("#2E7D32", "Forest Green"),
+    ("#4E6E3A", "Olive Green"),
+    ("#5B4C2A", "Bronze"),
+    ("#7A4824", "Chocolate"),
+    ("#8B2635", "Burgundy"),
+    ("#B83232", "Crimson"),
+    ("#C65B1C", "Burnt Orange"),
+    ("#B5891A", "Gold"),
+    ("#6E3BA1", "Violet"),
+    ("#582F68", "Plum"),
+    ("#8D5A94", "Lavender"),
+    ("#3B444B", "Charcoal"),
+    ("#555555", "Slate Gray"),
+    ("#7F8C8D", "Steel Gray"),
+    ("#B8C4CC", "Silver"),
+    ("#E6EEF5", "Ice White"),
+]
+
+DESKTOP_ICON_CHECKBOXES: list[tuple[str, str, bool]] = [
+    ("desktop-show-computer", "dicons.chk.computer", True),
+    ("desktop-show-home", "dicons.chk.home", True),
+    ("desktop-show-network", "dicons.chk.network", False),
+    ("desktop-show-trash", "dicons.chk.trash", True),
+    ("desktop-show-control-panel", "dicons.chk.control_panel", True),
+]
+
+DESKTOP_ICON_SLOTS: list[tuple[str, str, str]] = [
+    ("computer", "computer", "dicons.slot.computer"),
+    ("home", "user-home", ""),
+    ("network", "network-workgroup", "dicons.slot.network"),
+    ("trash_full", "user-trash-full", "dicons.slot.trash_full"),
+    ("trash_empty", "user-trash", "dicons.slot.trash_empty"),
+]
+
+DESKTOP_ICON_PICKER_BUILTINS: tuple[str, ...] = (
+    "computer",
+    "user-home",
+    "network-workgroup",
+    "user-trash-full",
+    "user-trash",
+    "preferences-system",
+    "folder",
+    "folder-open",
+    "folder-documents",
+    "folder-download",
+    "folder-music",
+    "folder-pictures",
+    "folder-videos",
+    "user-desktop",
+    "drive-harddisk",
+    "drive-optical",
+    "drive-removable-media",
+    "printer",
+    "system-file-manager",
+    "utilities-terminal",
+    "web-browser",
+    "utilities-system-monitor",
+    "system-software-install",
+    "accessories-screenshot",
+    "system-users",
+    "preferences-desktop-wallpaper",
+    "aero7-photoviewer",
+    "aero7-gadgets",
+    "system-run",
+    "text-x-generic",
+    "application-pdf",
+    "image-x-generic",
+    "audio-x-generic",
+    "video-x-generic",
+    "application-x-archive",
+    "dialog-information",
+)
 
 PICTURE_POSITIONS: list[tuple[str, str]] = [
     ("zoom", "pers.pos.zoom"),
@@ -335,6 +517,135 @@ PERS_STRINGS: dict[str, dict[str, str]] = {
         "fnt.iface_missing": "org.gnome.desktop.interface GSettings schema was not found. Showing read-only view.",
         "fnt.btn_refresh": "Rescan Fonts",
         "fnt.file_label": "Font file:",
+        # M9.1 Personalization Hub & 7 Frozen Win7 Aero Themes
+        "pers.hub_title": "Change the visuals and sounds on your computer",
+        "pers.hub_subtitle": "Click a theme to change the desktop background, window color, and sounds all at once.",
+        "pers.sidebar.desktop_icons": "Change desktop icons",
+        "pers.sidebar.mouse_pointers": "Change mouse pointers",
+        "pers.sidebar.account_picture": "Change your account picture",
+        "pers.sidebar.taskbar_start": "Taskbar and Start Menu",
+        "pers.sidebar.ease_access": "Ease of Access Center",
+        "pers.grp.my_themes": "My Themes ({n})",
+        "pers.grp.aero_themes": "Aero Themes ({n})",
+        "pers.unsaved_theme": "Unsaved Theme",
+        "pers.link_save_theme": "Save theme",
+        "pers.menu_apply": "Apply theme",
+        "pers.menu_delete": "Delete theme",
+        "pers.theme.windows7": "Windows 7",
+        "pers.theme.architecture": "Architecture",
+        "pers.theme.characters": "Characters",
+        "pers.theme.landscapes": "Landscapes",
+        "pers.theme.nature": "Nature",
+        "pers.theme.scenes": "Scenes",
+        "pers.theme.china": "China",
+        "pers.snd.none": "No Sounds",
+        "pers.snd.default": "Windows Default",
+        "pers.snd.cityscape": "Cityscape",
+        "pers.snd.characters": "Characters",
+        "pers.snd.landscape": "Landscape",
+        "pers.snd.garden": "Garden",
+        "pers.snd.afternoon": "Afternoon",
+        "pers.snd.calligraphy": "Calligraphy",
+        "pers.bottom.bg_title": "Desktop Background",
+        "pers.bottom.color_title": "Window Color",
+        "pers.bottom.sound_title": "Sounds",
+        "pers.bottom.bg_slideshow_fmt": "{name} (Slide Show)",
+        "pers.bottom.bg_multi_fmt": "Slide Show ({n} pictures)",
+        "pers.bottom.bg_solid": "Solid Color",
+        "pers.bottom.bg_default": "Windows 7",
+        "pers.bottom.color_custom": "Custom ({hex})",
+        "pers.bottom.color_opaque_fmt": "{name} (Opaque)",
+        # M9.2 Desktop Background Sub-Page
+        "bg.title": "Choose your desktop background",
+        "bg.subtitle": "Click a picture to make it your desktop background, or select more than one picture to create a slide show.",
+        "bg.loc_label": "Picture location:",
+        "bg.loc_win_bg": "Windows Desktop Backgrounds",
+        "bg.loc_pictures": "Pictures Library",
+        "bg.loc_solid": "Solid Colors",
+        "bg.btn_browse": "Browse...",
+        "bg.btn_select_all": "Select all",
+        "bg.btn_clear_all": "Clear all",
+        "bg.pos_label": "Picture position:",
+        "bg.interval_label": "Change picture every:",
+        "bg.shuffle": "Shuffle",
+        "bg.btn_save": "Save changes",
+        "bg.btn_cancel": "Cancel",
+        "bg.saved_notice": "Desktop background settings saved.",
+        "bg.reverted_notice": "Desktop background changes cancelled.",
+        "bg.selected_one": "1 picture selected",
+        "bg.selected_multi": "{n} pictures selected (Slide Show active)",
+        "bg.selected_solid": "Solid color: {hex}",
+        "bg.group_other": "Other Backgrounds",
+        "bg.empty_location": "No pictures found in this location.",
+        "pers.int.10s": "10 seconds",
+        "pers.int.30s": "30 seconds",
+        "pers.int.3m": "3 minutes",
+        "pers.int.20m": "20 minutes",
+        "pers.int.120m": "2 hours",
+        "pers.int.240m": "4 hours",
+        "pers.int.720m": "12 hours",
+        # M9.3 Window Color and Appearance Sub-Page
+        "wc.title": "Change the color of your window borders, Start menu, and taskbar",
+        "wc.current_fmt": "Current color: {name} ({hex})",
+        "wc.enable_transparency": "Enable transparency",
+        "wc.intensity": "Color intensity:",
+        "wc.show_mixer": "Show color mixer",
+        "wc.hide_mixer": "Hide color mixer",
+        "wc.hue": "Hue:",
+        "wc.saturation": "Saturation:",
+        "wc.brightness": "Brightness:",
+        "wc.btn_save": "Save changes",
+        "wc.btn_cancel": "Cancel",
+        "wc.saved_notice": "Window color settings saved.",
+        "wc.reverted_notice": "Window color changes cancelled.",
+        "wswatch.sky": "Sky",
+        "wswatch.twilight": "Twilight",
+        "wswatch.sea": "Sea",
+        "wswatch.forest": "Forest",
+        "wswatch.lime": "Lime",
+        "wswatch.sun": "Sun",
+        "wswatch.pumpkin": "Pumpkin",
+        "wswatch.ruby": "Ruby",
+        "wswatch.fuchsia": "Fuchsia",
+        "wswatch.blush": "Blush",
+        "wswatch.violet": "Violet",
+        "wswatch.lavender": "Lavender",
+        "wswatch.taupe": "Taupe",
+        "wswatch.chocolate": "Chocolate",
+        "wswatch.slate": "Slate",
+        "wswatch.frost": "Frost",
+        # M9.7 Desktop Icon Settings Dialog & Change Account Picture Page
+        "dicons.title": "Desktop Icon Settings",
+        "dicons.tab": "Desktop Icons",
+        "dicons.group": "Desktop icons",
+        "dicons.chk.computer": "Computer",
+        "dicons.chk.home": "User's Files",
+        "dicons.chk.network": "Network",
+        "dicons.chk.trash": "Recycle Bin",
+        "dicons.chk.control_panel": "Control Panel",
+        "dicons.slot.computer": "Computer",
+        "dicons.slot.network": "Network",
+        "dicons.slot.trash_full": "Recycle Bin (full)",
+        "dicons.slot.trash_empty": "Recycle Bin (empty)",
+        "dicons.btn_change": "Change Icon...",
+        "dicons.btn_restore": "Restore Default",
+        "dicons.allow_theme": "Allow themes to change desktop icons",
+        "dicons.btn_ok": "OK",
+        "dicons.btn_cancel": "Cancel",
+        "dicons.btn_apply": "Apply",
+        "dicons.picker_title": "Change Icon",
+        "dicons.picker_prompt": "Look for icons in this file or icon name:",
+        "dicons.picker_browse": "Browse...",
+        "dicons.picker_select_hint": "Select an icon from the list below:",
+        "dicons.picker_file_title": "Select Custom Icon Image",
+        "dicons.applied_notice": "Desktop icon settings applied.",
+        "chgpic.title": "Choose a new picture for your account",
+        "chgpic.hint": "The picture you choose will appear on the Welcome screen and on the Start menu.",
+        "chgpic.pwd_protected": "Password protected",
+        "chgpic.browse_more": "Browse for more pictures...",
+        "chgpic.btn_change": "Change Picture",
+        "chgpic.btn_cancel": "Cancel",
+        "usr.link_change_pic": "Change your picture",
     },
     "zh-CN": {
         # User Accounts Avatar Switcher (M3.2)
@@ -451,6 +762,135 @@ PERS_STRINGS: dict[str, dict[str, str]] = {
         "fnt.iface_missing": "未找到 org.gnome.desktop.interface GSettings 架构，当前为只读视图。",
         "fnt.btn_refresh": "重新扫描字体",
         "fnt.file_label": "字体文件：",
+        # M9.1 个性化主控与 7 套 Win7 Aero 主题
+        "pers.hub_title": "更改计算机上的视觉效果和声音",
+        "pers.hub_subtitle": "单击主题可以同时更改桌面背景、窗口颜色和声音。",
+        "pers.sidebar.desktop_icons": "更改桌面图标",
+        "pers.sidebar.mouse_pointers": "更改鼠标指针",
+        "pers.sidebar.account_picture": "更改账户图片",
+        "pers.sidebar.taskbar_start": "任务栏和“开始”菜单",
+        "pers.sidebar.ease_access": "轻松访问中心",
+        "pers.grp.my_themes": "我的主题 ({n})",
+        "pers.grp.aero_themes": "Aero 主题 ({n})",
+        "pers.unsaved_theme": "未保存的主题",
+        "pers.link_save_theme": "保存主题",
+        "pers.menu_apply": "应用主题",
+        "pers.menu_delete": "删除主题",
+        "pers.theme.windows7": "Windows 7",
+        "pers.theme.architecture": "建筑",
+        "pers.theme.characters": "人物",
+        "pers.theme.landscapes": "风景",
+        "pers.theme.nature": "自然",
+        "pers.theme.scenes": "场景",
+        "pers.theme.china": "中国",
+        "pers.snd.none": "无声",
+        "pers.snd.default": "Windows 默认",
+        "pers.snd.cityscape": "城市风光",
+        "pers.snd.characters": "人物",
+        "pers.snd.landscape": "风景",
+        "pers.snd.garden": "花园",
+        "pers.snd.afternoon": "午后",
+        "pers.snd.calligraphy": "书法",
+        "pers.bottom.bg_title": "桌面背景",
+        "pers.bottom.color_title": "窗口颜色",
+        "pers.bottom.sound_title": "声音",
+        "pers.bottom.bg_slideshow_fmt": "{name}（幻灯片）",
+        "pers.bottom.bg_multi_fmt": "幻灯片（{n} 张图片）",
+        "pers.bottom.bg_solid": "纯色",
+        "pers.bottom.bg_default": "Windows 7",
+        "pers.bottom.color_custom": "自定义 ({hex})",
+        "pers.bottom.color_opaque_fmt": "{name}（不透明）",
+        # M9.2 桌面背景子页
+        "bg.title": "选择桌面背景",
+        "bg.subtitle": "单击图片将其设为桌面背景，或者选择多张图片创建幻灯片。",
+        "bg.loc_label": "图片位置(L):",
+        "bg.loc_win_bg": "Windows 桌面背景",
+        "bg.loc_pictures": "图片库",
+        "bg.loc_solid": "纯色",
+        "bg.btn_browse": "浏览(B)...",
+        "bg.btn_select_all": "全选(S)",
+        "bg.btn_clear_all": "全部清除(E)",
+        "bg.pos_label": "图片位置(P):",
+        "bg.interval_label": "更改图片时间间隔(C):",
+        "bg.shuffle": "无序播放(F)",
+        "bg.btn_save": "保存修改(S)",
+        "bg.btn_cancel": "取消",
+        "bg.saved_notice": "桌面背景设置已保存。",
+        "bg.reverted_notice": "已取消桌面背景修改并还原。",
+        "bg.selected_one": "已选择 1 张图片",
+        "bg.selected_multi": "已选择 {n} 张图片（已启用幻灯片）",
+        "bg.selected_solid": "纯色：{hex}",
+        "bg.group_other": "其他背景",
+        "bg.empty_location": "此位置中未找到图片。",
+        "pers.int.10s": "10 秒",
+        "pers.int.30s": "30 秒",
+        "pers.int.3m": "3 分钟",
+        "pers.int.20m": "20 分钟",
+        "pers.int.120m": "2 小时",
+        "pers.int.240m": "4 小时",
+        "pers.int.720m": "12 小时",
+        # M9.3 窗口颜色和外观子页
+        "wc.title": "更改窗口边框、“开始”菜单和任务栏的颜色",
+        "wc.current_fmt": "当前颜色：{name} ({hex})",
+        "wc.enable_transparency": "启用透明效果(E)",
+        "wc.intensity": "颜色浓度(C):",
+        "wc.show_mixer": "显示颜色混合器(M)",
+        "wc.hide_mixer": "隐藏颜色混合器(M)",
+        "wc.hue": "色调(H):",
+        "wc.saturation": "饱和度(S):",
+        "wc.brightness": "亮度(B):",
+        "wc.btn_save": "保存修改(S)",
+        "wc.btn_cancel": "取消",
+        "wc.saved_notice": "窗口颜色设置已保存。",
+        "wc.reverted_notice": "已取消窗口颜色修改并还原。",
+        "wswatch.sky": "天空",
+        "wswatch.twilight": "暮光",
+        "wswatch.sea": "海洋",
+        "wswatch.forest": "森林",
+        "wswatch.lime": "酸橙",
+        "wswatch.sun": "太阳",
+        "wswatch.pumpkin": "南瓜",
+        "wswatch.ruby": "红宝石",
+        "wswatch.fuchsia": "紫红",
+        "wswatch.blush": "腮红",
+        "wswatch.violet": "紫罗兰",
+        "wswatch.lavender": "熏衣草",
+        "wswatch.taupe": "灰褐",
+        "wswatch.chocolate": "巧克力",
+        "wswatch.slate": "石板",
+        "wswatch.frost": "霜冻",
+        # M9.7 桌面图标设置弹窗与更改账户图片向导页
+        "dicons.title": "桌面图标设置",
+        "dicons.tab": "桌面图标",
+        "dicons.group": "桌面图标",
+        "dicons.chk.computer": "计算机(M)",
+        "dicons.chk.home": "用户的文件(U)",
+        "dicons.chk.network": "网络(N)",
+        "dicons.chk.trash": "回收站(R)",
+        "dicons.chk.control_panel": "控制面板(O)",
+        "dicons.slot.computer": "计算机",
+        "dicons.slot.network": "网络",
+        "dicons.slot.trash_full": "回收站(满)",
+        "dicons.slot.trash_empty": "回收站(空)",
+        "dicons.btn_change": "更改图标(H)...",
+        "dicons.btn_restore": "还原默认值(R)",
+        "dicons.allow_theme": "允许主题更改桌面图标(L)",
+        "dicons.btn_ok": "确定",
+        "dicons.btn_cancel": "取消",
+        "dicons.btn_apply": "应用(A)",
+        "dicons.picker_title": "更改图标",
+        "dicons.picker_prompt": "查找此文件中的图标或输入图标名:",
+        "dicons.picker_browse": "浏览(B)...",
+        "dicons.picker_select_hint": "从以下列表中选择图标:",
+        "dicons.picker_file_title": "选择自定义图标图片",
+        "dicons.applied_notice": "桌面图标设置已应用。",
+        "chgpic.title": "为您的帐户选择一个新图片",
+        "chgpic.hint": "您选择的图片将显示在欢迎屏幕和“开始”菜单上。",
+        "chgpic.pwd_protected": "密码保护",
+        "chgpic.browse_more": "浏览更多图片...",
+        "chgpic.btn_change": "更改图片",
+        "chgpic.btn_cancel": "取消",
+        "usr.link_change_pic": "更改账户图片",
     },
     "zh-TW": {
         # User Accounts Avatar Switcher (M3.2)
@@ -567,6 +1007,135 @@ PERS_STRINGS: dict[str, dict[str, str]] = {
         "fnt.iface_missing": "找不到 org.gnome.desktop.interface GSettings 架構，目前為唯讀檢視。",
         "fnt.btn_refresh": "重新掃描字型",
         "fnt.file_label": "字型檔案：",
+        # M9.1 個人化主控與 7 套 Win7 Aero 佈景主題
+        "pers.hub_title": "變更電腦上的視覺效果與音效",
+        "pers.hub_subtitle": "按一下佈景主題，即可同時變更桌面背景、視窗色彩與音效。",
+        "pers.sidebar.desktop_icons": "變更桌面圖示",
+        "pers.sidebar.mouse_pointers": "變更滑鼠指標",
+        "pers.sidebar.account_picture": "變更帳戶圖片",
+        "pers.sidebar.taskbar_start": "工作列和 [開始] 功能表",
+        "pers.sidebar.ease_access": "輕鬆存取中心",
+        "pers.grp.my_themes": "我的佈景主題 ({n})",
+        "pers.grp.aero_themes": "Aero 佈景主題 ({n})",
+        "pers.unsaved_theme": "未儲存的佈景主題",
+        "pers.link_save_theme": "儲存佈景主題",
+        "pers.menu_apply": "套用佈景主題",
+        "pers.menu_delete": "刪除佈景主題",
+        "pers.theme.windows7": "Windows 7",
+        "pers.theme.architecture": "建築",
+        "pers.theme.characters": "人物",
+        "pers.theme.landscapes": "風景",
+        "pers.theme.nature": "自然",
+        "pers.theme.scenes": "場景",
+        "pers.theme.china": "中國",
+        "pers.snd.none": "無音效",
+        "pers.snd.default": "Windows 預設值",
+        "pers.snd.cityscape": "城市風光",
+        "pers.snd.characters": "人物",
+        "pers.snd.landscape": "風景",
+        "pers.snd.garden": "花園",
+        "pers.snd.afternoon": "午後",
+        "pers.snd.calligraphy": "書法",
+        "pers.bottom.bg_title": "桌面背景",
+        "pers.bottom.color_title": "視窗色彩",
+        "pers.bottom.sound_title": "音效",
+        "pers.bottom.bg_slideshow_fmt": "{name}（投影片放映）",
+        "pers.bottom.bg_multi_fmt": "投影片放映（{n} 張圖片）",
+        "pers.bottom.bg_solid": "純色",
+        "pers.bottom.bg_default": "Windows 7",
+        "pers.bottom.color_custom": "自訂 ({hex})",
+        "pers.bottom.color_opaque_fmt": "{name}（不透明）",
+        # M9.2 桌面背景子頁
+        "bg.title": "選擇您的桌面背景",
+        "bg.subtitle": "按一下圖片以將其設為桌面背景，或選取多張圖片以建立投影片放映。",
+        "bg.loc_label": "圖片位置(L):",
+        "bg.loc_win_bg": "Windows 桌面背景",
+        "bg.loc_pictures": "圖片庫",
+        "bg.loc_solid": "純色",
+        "bg.btn_browse": "瀏覽(B)...",
+        "bg.btn_select_all": "全選(S)",
+        "bg.btn_clear_all": "全部清除(E)",
+        "bg.pos_label": "圖片位置(P):",
+        "bg.interval_label": "變更圖片間隔(C):",
+        "bg.shuffle": "隨機播放(F)",
+        "bg.btn_save": "儲存變更(S)",
+        "bg.btn_cancel": "取消",
+        "bg.saved_notice": "桌面背景設定已儲存。",
+        "bg.reverted_notice": "已取消桌面背景變更並還原。",
+        "bg.selected_one": "已選取 1 張圖片",
+        "bg.selected_multi": "已選取 {n} 張圖片（已啟用投影片）",
+        "bg.selected_solid": "純色：{hex}",
+        "bg.group_other": "其他背景",
+        "bg.empty_location": "在此位置中找不到圖片。",
+        "pers.int.10s": "10 秒",
+        "pers.int.30s": "30 秒",
+        "pers.int.3m": "3 分鐘",
+        "pers.int.20m": "20 分鐘",
+        "pers.int.120m": "2 小時",
+        "pers.int.240m": "4 小時",
+        "pers.int.720m": "12 小時",
+        # M9.3 視窗色彩及外觀子頁
+        "wc.title": "變更視窗框線、[開始] 功能表與工作列的色彩",
+        "wc.current_fmt": "目前色彩：{name} ({hex})",
+        "wc.enable_transparency": "啟用透明效果(E)",
+        "wc.intensity": "色彩濃度(C):",
+        "wc.show_mixer": "顯示色彩混色器(M)",
+        "wc.hide_mixer": "隱藏色彩混色器(M)",
+        "wc.hue": "色調(H):",
+        "wc.saturation": "飽和度(S):",
+        "wc.brightness": "亮度(B):",
+        "wc.btn_save": "儲存變更(S)",
+        "wc.btn_cancel": "取消",
+        "wc.saved_notice": "視窗色彩設定已儲存。",
+        "wc.reverted_notice": "已取消視窗色彩變更並還原。",
+        "wswatch.sky": "天空",
+        "wswatch.twilight": "暮光",
+        "wswatch.sea": "海洋",
+        "wswatch.forest": "森林",
+        "wswatch.lime": "萊姆",
+        "wswatch.sun": "太陽",
+        "wswatch.pumpkin": "南瓜",
+        "wswatch.ruby": "紅寶石",
+        "wswatch.fuchsia": "紫紅",
+        "wswatch.blush": "腮紅",
+        "wswatch.violet": "紫羅蘭",
+        "wswatch.lavender": "薰衣草",
+        "wswatch.taupe": "灰褐",
+        "wswatch.chocolate": "巧克力",
+        "wswatch.slate": "石板",
+        "wswatch.frost": "霜凍",
+        # M9.7 桌面圖示設定與變更帳戶圖片
+        "dicons.title": "桌面圖示設定",
+        "dicons.tab": "桌面圖示",
+        "dicons.group": "桌面圖示",
+        "dicons.chk.computer": "電腦(M)",
+        "dicons.chk.home": "使用者的檔案(U)",
+        "dicons.chk.network": "網路(N)",
+        "dicons.chk.trash": "資源回收筒(R)",
+        "dicons.chk.control_panel": "控制台(O)",
+        "dicons.slot.computer": "電腦",
+        "dicons.slot.network": "網路",
+        "dicons.slot.trash_full": "資源回收筒(滿)",
+        "dicons.slot.trash_empty": "資源回收筒(空)",
+        "dicons.btn_change": "變更圖示(H)...",
+        "dicons.btn_restore": "還原預設值(R)",
+        "dicons.allow_theme": "允許佈景主題變更桌面圖示(L)",
+        "dicons.btn_ok": "確定",
+        "dicons.btn_cancel": "取消",
+        "dicons.btn_apply": "套用(A)",
+        "dicons.picker_title": "變更圖示",
+        "dicons.picker_prompt": "在此檔案中尋找圖示或輸入圖示名稱:",
+        "dicons.picker_browse": "瀏覽(B)...",
+        "dicons.picker_select_hint": "從下列清單中選取圖示:",
+        "dicons.picker_file_title": "選擇自訂圖示圖片",
+        "dicons.applied_notice": "已套用桌面圖示設定。",
+        "chgpic.title": "為您的帳戶選擇新圖片",
+        "chgpic.hint": "您選擇的圖片將會顯示在歡迎畫面與 [開始] 功能表上。",
+        "chgpic.pwd_protected": "受密碼保護",
+        "chgpic.browse_more": "瀏覽更多圖片...",
+        "chgpic.btn_change": "變更圖片",
+        "chgpic.btn_cancel": "取消",
+        "usr.link_change_pic": "變更帳戶圖片",
     },
     "ja": {
         # User Accounts Avatar Switcher (M3.2)
@@ -683,6 +1252,135 @@ PERS_STRINGS: dict[str, dict[str, str]] = {
         "fnt.iface_missing": "org.gnome.desktop.interface GSettings スキーマが見つかりません（読み取り専用）。",
         "fnt.btn_refresh": "フォントを再スキャン",
         "fnt.file_label": "フォントファイル:",
+        # M9.1 個人設定ハブ & 7 Win7 Aero テーマ
+        "pers.hub_title": "コンピューター上の視覚効果とサウンドを変更します",
+        "pers.hub_subtitle": "テーマをクリックすると、デスクトップの背景、ウィンドウの色、サウンドをまとめて変更できます。",
+        "pers.sidebar.desktop_icons": "デスクトップ アイコンの変更",
+        "pers.sidebar.mouse_pointers": "マウス ポインターの変更",
+        "pers.sidebar.account_picture": "アカウント画像の変更",
+        "pers.sidebar.taskbar_start": "タスク バーと [スタート] メニュー",
+        "pers.sidebar.ease_access": "コンピューターの簡単操作センター",
+        "pers.grp.my_themes": "マイ テーマ ({n})",
+        "pers.grp.aero_themes": "Aero テーマ ({n})",
+        "pers.unsaved_theme": "未保存のテーマ",
+        "pers.link_save_theme": "テーマの保存",
+        "pers.menu_apply": "テーマを適用",
+        "pers.menu_delete": "テーマの削除",
+        "pers.theme.windows7": "Windows 7",
+        "pers.theme.architecture": "建築",
+        "pers.theme.characters": "キャラクター",
+        "pers.theme.landscapes": "風景",
+        "pers.theme.nature": "自然",
+        "pers.theme.scenes": "シーン",
+        "pers.theme.china": "中国",
+        "pers.snd.none": "サウンドなし",
+        "pers.snd.default": "Windows 標準",
+        "pers.snd.cityscape": "シティスケープ",
+        "pers.snd.characters": "キャラクター",
+        "pers.snd.landscape": "風景",
+        "pers.snd.garden": "ガーデン",
+        "pers.snd.afternoon": "アフタヌーン",
+        "pers.snd.calligraphy": "書道",
+        "pers.bottom.bg_title": "デスクトップの背景",
+        "pers.bottom.color_title": "ウィンドウの色",
+        "pers.bottom.sound_title": "サウンド",
+        "pers.bottom.bg_slideshow_fmt": "{name} (スライドショー)",
+        "pers.bottom.bg_multi_fmt": "スライドショー ({n} 枚の画像)",
+        "pers.bottom.bg_solid": "単色",
+        "pers.bottom.bg_default": "Windows 7",
+        "pers.bottom.color_custom": "カスタム ({hex})",
+        "pers.bottom.color_opaque_fmt": "{name} (不透明)",
+        # M9.2 デスクトップの背景サブページ
+        "bg.title": "デスクトップの背景を選択してください",
+        "bg.subtitle": "画像をクリックしてデスクトップの背景に設定するか、複数の画像を選択してスライドショーを作成します。",
+        "bg.loc_label": "画像の場所(L):",
+        "bg.loc_win_bg": "Windows デスクトップの背景",
+        "bg.loc_pictures": "ピクチャ ライブラリ",
+        "bg.loc_solid": "単色",
+        "bg.btn_browse": "参照(B)...",
+        "bg.btn_select_all": "すべて選択(S)",
+        "bg.btn_clear_all": "すべてクリア(E)",
+        "bg.pos_label": "画像の配置(P):",
+        "bg.interval_label": "画像を変更する間隔(C):",
+        "bg.shuffle": "シャッフル(F)",
+        "bg.btn_save": "変更の保存(S)",
+        "bg.btn_cancel": "キャンセル",
+        "bg.saved_notice": "デスクトップの背景設定を保存しました。",
+        "bg.reverted_notice": "デスクトップの背景の変更をキャンセルしました。",
+        "bg.selected_one": "1 枚の画像を選択中",
+        "bg.selected_multi": "{n} 枚の画像を選択中（スライドショー有効）",
+        "bg.selected_solid": "単色: {hex}",
+        "bg.group_other": "その他の背景",
+        "bg.empty_location": "この場所には画像が見つかりませんでした。",
+        "pers.int.10s": "10 秒",
+        "pers.int.30s": "30 秒",
+        "pers.int.3m": "3 分",
+        "pers.int.20m": "20 分",
+        "pers.int.120m": "2 時間",
+        "pers.int.240m": "4 時間",
+        "pers.int.720m": "12 時間",
+        # M9.3 ウィンドウの色とデザインサブページ
+        "wc.title": "ウィンドウの枠、[スタート] メニュー、タスク バーの色を変更します",
+        "wc.current_fmt": "現在の色: {name} ({hex})",
+        "wc.enable_transparency": "透明感を有効にする(E)",
+        "wc.intensity": "色の濃度(C):",
+        "wc.show_mixer": "カラー ミキサーの表示(M)",
+        "wc.hide_mixer": "カラー ミキサーを隠す(M)",
+        "wc.hue": "色相(H):",
+        "wc.saturation": "彩度(S):",
+        "wc.brightness": "明るさ(B):",
+        "wc.btn_save": "変更の保存(S)",
+        "wc.btn_cancel": "キャンセル",
+        "wc.saved_notice": "ウィンドウの色設定を保存しました。",
+        "wc.reverted_notice": "ウィンドウの色の変更をキャンセルしました。",
+        "wswatch.sky": "空",
+        "wswatch.twilight": "トワイライト",
+        "wswatch.sea": "海",
+        "wswatch.forest": "フォレスト",
+        "wswatch.lime": "ライム",
+        "wswatch.sun": "太陽",
+        "wswatch.pumpkin": "パンプキン",
+        "wswatch.ruby": "ルビー",
+        "wswatch.fuchsia": "フクシア",
+        "wswatch.blush": "ブラッシュ",
+        "wswatch.violet": "バイオレット",
+        "wswatch.lavender": "ラベンダー",
+        "wswatch.taupe": "トープ",
+        "wswatch.chocolate": "チョコレート",
+        "wswatch.slate": "スレート",
+        "wswatch.frost": "フロスト",
+        # M9.7 デスクトップアイコン設定 & アカウント画像の変更
+        "dicons.title": "デスクトップ アイコンの設定",
+        "dicons.tab": "デスクトップ アイコン",
+        "dicons.group": "デスクトップ アイコン",
+        "dicons.chk.computer": "コンピューター(M)",
+        "dicons.chk.home": "ユーザーのファイル(U)",
+        "dicons.chk.network": "ネットワーク(N)",
+        "dicons.chk.trash": "ごみ箱(R)",
+        "dicons.chk.control_panel": "コントロール パネル(O)",
+        "dicons.slot.computer": "コンピューター",
+        "dicons.slot.network": "ネットワーク",
+        "dicons.slot.trash_full": "ごみ箱 (いっぱい)",
+        "dicons.slot.trash_empty": "ごみ箱 (空)",
+        "dicons.btn_change": "アイコンの変更(H)...",
+        "dicons.btn_restore": "既定値に戻す(R)",
+        "dicons.allow_theme": "テーマによるデスクトップ アイコンの変更を許可する(L)",
+        "dicons.btn_ok": "OK",
+        "dicons.btn_cancel": "キャンセル",
+        "dicons.btn_apply": "適用(A)",
+        "dicons.picker_title": "アイコンの変更",
+        "dicons.picker_prompt": "このファイルまたはアイコン名から検索:",
+        "dicons.picker_browse": "参照(B)...",
+        "dicons.picker_select_hint": "一覧からアイコンを選択してください:",
+        "dicons.picker_file_title": "カスタム アイコン画像を選択",
+        "dicons.applied_notice": "デスクトップ アイコンの設定を適用しました。",
+        "chgpic.title": "アカウントの新しい画像を選択してください",
+        "chgpic.hint": "選択した画像は、ようこそ画面と [スタート] メニューに表示されます。",
+        "chgpic.pwd_protected": "パスワード保護",
+        "chgpic.browse_more": "その他の画像を参照...",
+        "chgpic.btn_change": "画像の変更",
+        "chgpic.btn_cancel": "キャンセル",
+        "usr.link_change_pic": "アカウント画像の変更",
     },
     "ko": {
         # User Accounts Avatar Switcher (M3.2)
@@ -799,6 +1497,135 @@ PERS_STRINGS: dict[str, dict[str, str]] = {
         "fnt.iface_missing": "org.gnome.desktop.interface GSettings 스키마를 찾을 수 없어 읽기 전용으로 표시합니다.",
         "fnt.btn_refresh": "글꼴 다시 스캔",
         "fnt.file_label": "글꼴 파일:",
+        # M9.1 개인 설정 허브 & 7대 Win7 Aero 테마
+        "pers.hub_title": "컴퓨터의 시각 효과 및 소리 변경",
+        "pers.hub_subtitle": "테마를 클릭하면 바탕 화면 배경, 창 색 및 소리를 한 번에 변경할 수 있습니다.",
+        "pers.sidebar.desktop_icons": "바탕 화면 아이콘 변경",
+        "pers.sidebar.mouse_pointers": "마우스 포인터 변경",
+        "pers.sidebar.account_picture": "계정 사진 변경",
+        "pers.sidebar.taskbar_start": "작업 표시줄 및 시작 메뉴",
+        "pers.sidebar.ease_access": "접근성 센터",
+        "pers.grp.my_themes": "내 테마 ({n})",
+        "pers.grp.aero_themes": "Aero 테마 ({n})",
+        "pers.unsaved_theme": "저장되지 않은 테마",
+        "pers.link_save_theme": "테마 저장",
+        "pers.menu_apply": "테마 적용",
+        "pers.menu_delete": "테마 삭제",
+        "pers.theme.windows7": "Windows 7",
+        "pers.theme.architecture": "건축",
+        "pers.theme.characters": "캐릭터",
+        "pers.theme.landscapes": "풍경",
+        "pers.theme.nature": "자연",
+        "pers.theme.scenes": "장면",
+        "pers.theme.china": "중국",
+        "pers.snd.none": "소리 없음",
+        "pers.snd.default": "Windows 기본값",
+        "pers.snd.cityscape": "도시 풍경",
+        "pers.snd.characters": "캐릭터",
+        "pers.snd.landscape": "풍경",
+        "pers.snd.garden": "정원",
+        "pers.snd.afternoon": "오후",
+        "pers.snd.calligraphy": "서예",
+        "pers.bottom.bg_title": "바탕 화면 배경",
+        "pers.bottom.color_title": "창 색",
+        "pers.bottom.sound_title": "소리",
+        "pers.bottom.bg_slideshow_fmt": "{name} (슬라이드 쇼)",
+        "pers.bottom.bg_multi_fmt": "슬라이드 쇼 (사진 {n}개)",
+        "pers.bottom.bg_solid": "단색",
+        "pers.bottom.bg_default": "Windows 7",
+        "pers.bottom.color_custom": "사용자 지정 ({hex})",
+        "pers.bottom.color_opaque_fmt": "{name} (불투명)",
+        # M9.2 바탕 화면 배경 하위 페이지
+        "bg.title": "바탕 화면 배경 선택",
+        "bg.subtitle": "사진을 클릭하여 바탕 화면 배경으로 설정하거나 여러 사진을 선택하여 슬라이드 쇼를 만드세요.",
+        "bg.loc_label": "사진 위치(L):",
+        "bg.loc_win_bg": "Windows 바탕 화면 배경",
+        "bg.loc_pictures": "사진 라이브러리",
+        "bg.loc_solid": "단색",
+        "bg.btn_browse": "찾아보기(B)...",
+        "bg.btn_select_all": "모두 선택(S)",
+        "bg.btn_clear_all": "모두 지우기(E)",
+        "bg.pos_label": "사진 위치(P):",
+        "bg.interval_label": "사진 변경 간격(C):",
+        "bg.shuffle": "순서 섞기(F)",
+        "bg.btn_save": "변경 내용 저장(S)",
+        "bg.btn_cancel": "취소",
+        "bg.saved_notice": "바탕 화면 배경 설정을 저장했습니다.",
+        "bg.reverted_notice": "바탕 화면 배경 변경을 취소하고 복원했습니다.",
+        "bg.selected_one": "사진 1개 선택됨",
+        "bg.selected_multi": "사진 {n}개 선택됨 (슬라이드 쇼 활성)",
+        "bg.selected_solid": "단색: {hex}",
+        "bg.group_other": "기타 배경",
+        "bg.empty_location": "이 위치에서 사진을 찾을 수 없습니다.",
+        "pers.int.10s": "10초",
+        "pers.int.30s": "30초",
+        "pers.int.3m": "3분",
+        "pers.int.20m": "20분",
+        "pers.int.120m": "2시간",
+        "pers.int.240m": "4시간",
+        "pers.int.720m": "12시간",
+        # M9.3 창 색 및 모양 하위 페이지
+        "wc.title": "창 테두리, 시작 메뉴 및 작업 표시줄의 색 변경",
+        "wc.current_fmt": "현재 색: {name} ({hex})",
+        "wc.enable_transparency": "투명 효과 사용(E)",
+        "wc.intensity": "색 농도(C):",
+        "wc.show_mixer": "색 혼합기 표시(M)",
+        "wc.hide_mixer": "색 혼합기 숨기기(M)",
+        "wc.hue": "색조(H):",
+        "wc.saturation": "채도(S):",
+        "wc.brightness": "밝기(B):",
+        "wc.btn_save": "변경 내용 저장(S)",
+        "wc.btn_cancel": "취소",
+        "wc.saved_notice": "창 색 설정을 저장했습니다.",
+        "wc.reverted_notice": "창 색 변경을 취소하고 복원했습니다.",
+        "wswatch.sky": "하늘",
+        "wswatch.twilight": "황혼",
+        "wswatch.sea": "바다",
+        "wswatch.forest": "숲",
+        "wswatch.lime": "라임",
+        "wswatch.sun": "태양",
+        "wswatch.pumpkin": "호박",
+        "wswatch.ruby": "루비",
+        "wswatch.fuchsia": "자홍",
+        "wswatch.blush": "연분홍",
+        "wswatch.violet": "보라",
+        "wswatch.lavender": "라벤더",
+        "wswatch.taupe": "회갈색",
+        "wswatch.chocolate": "초콜릿",
+        "wswatch.slate": "슬레이트",
+        "wswatch.frost": "서리",
+        # M9.7 바탕 화면 아이콘 설정 & 계정 사진 변경
+        "dicons.title": "바탕 화면 아이콘 설정",
+        "dicons.tab": "바탕 화면 아이콘",
+        "dicons.group": "바탕 화면 아이콘",
+        "dicons.chk.computer": "컴퓨터(M)",
+        "dicons.chk.home": "사용자 파일(U)",
+        "dicons.chk.network": "네트워크(N)",
+        "dicons.chk.trash": "휴지통(R)",
+        "dicons.chk.control_panel": "제어판(O)",
+        "dicons.slot.computer": "컴퓨터",
+        "dicons.slot.network": "네트워크",
+        "dicons.slot.trash_full": "휴지통 (가득 참)",
+        "dicons.slot.trash_empty": "휴지통 (비어 있음)",
+        "dicons.btn_change": "아이콘 변경(H)...",
+        "dicons.btn_restore": "기본값 복원(R)",
+        "dicons.allow_theme": "테마에서 바탕 화면 아이콘을 변경할 수 있도록 허용(L)",
+        "dicons.btn_ok": "확인",
+        "dicons.btn_cancel": "취소",
+        "dicons.btn_apply": "적용(A)",
+        "dicons.picker_title": "아이콘 변경",
+        "dicons.picker_prompt": "이 파일 또는 아이콘 이름에서 찾기:",
+        "dicons.picker_browse": "찾아보기(B)...",
+        "dicons.picker_select_hint": "아래 목록에서 아이콘을 선택하세요:",
+        "dicons.picker_file_title": "사용자 지정 아이콘 이미지 선택",
+        "dicons.applied_notice": "바탕 화면 아이콘 설정이 적용되었습니다.",
+        "chgpic.title": "계정에 사용할 새 사진 선택",
+        "chgpic.hint": "선택한 사진이 시작 화면과 시작 메뉴에 표시됩니다.",
+        "chgpic.pwd_protected": "암호로 보호됨",
+        "chgpic.browse_more": "더 많은 사진 찾아보기...",
+        "chgpic.btn_change": "사진 변경",
+        "chgpic.btn_cancel": "취소",
+        "usr.link_change_pic": "계정 사진 변경",
     },
 }
 
@@ -995,6 +1822,230 @@ def _default_backgrounds_dir() -> Path:
 
 def _aero7_wallpapers_dir() -> Path:
     return _default_backgrounds_dir() / "aero7-glass"
+
+
+def _active_theme_state_path() -> Path:
+    return _config_root() / "active_theme.json"
+
+
+def _rgb_to_hex(r: float, g: float, b: float) -> str:
+    ri = max(0, min(255, int(round(r * 255.0))))
+    gi = max(0, min(255, int(round(g * 255.0))))
+    bi = max(0, min(255, int(round(b * 255.0))))
+    return f"#{ri:02X}{gi:02X}{bi:02X}"
+
+
+def _hex_to_hsv(hex_str: str) -> tuple[float, float, float]:
+    """Convert #RRGGBB to (h_deg [0..360], s_pct [0..100], v_pct [0..100])."""
+    r, g, b = _hex_to_rgb(hex_str)
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    return (h * 360.0, s * 100.0, v * 100.0)
+
+
+def _hsv_to_hex(h_deg: float, s_pct: float, v_pct: float) -> str:
+    """Convert (h_deg [0..360], s_pct [0..100], v_pct [0..100]) to #RRGGBB."""
+    h = (float(h_deg) % 360.0) / 360.0
+    s = max(0.0, min(1.0, float(s_pct) / 100.0))
+    v = max(0.0, min(1.0, float(v_pct) / 100.0))
+    r, g, b = colorsys.hsv_to_rgb(h, s, v)
+    return _rgb_to_hex(r, g, b)
+
+
+def _find_win7_swatch_name(hex_str: str, t_fn: Callable[..., str]) -> str:
+    norm = (hex_str or "").strip().upper()
+    for sw_key, sw_hex in WIN7_GLASS_SWATCHES:
+        if sw_hex.upper() == norm:
+            return t_fn(f"wswatch.{sw_key}")
+    return t_fn("pers.bottom.color_custom", hex=norm or "#74B8FC")
+
+
+def _read_transparency_enabled(aero_gs: Gio.Settings | None) -> bool:
+    """Read enable-glass-transparency safely, falling back to opacity threshold on old schemas."""
+    if aero_gs is None:
+        return True
+    try:
+        if _schema_has_key(aero_gs, "enable-glass-transparency"):
+            return bool(aero_gs.get_boolean("enable-glass-transparency"))
+        g_op = float(aero_gs.get_double("glass-opacity")) if _schema_has_key(aero_gs, "glass-opacity") else 0.34
+        w_op = (
+            float(aero_gs.get_double("window-glass-opacity"))
+            if _schema_has_key(aero_gs, "window-glass-opacity")
+            else 0.26
+        )
+        return not (g_op >= 0.82 and w_op >= 0.72)
+    except Exception:
+        return True
+
+
+def _write_transparency_enabled(
+    aero_gs: Gio.Settings | None,
+    enabled: bool,
+    fallback_intensity: float = 0.30,
+    fallback_blur: tuple[int, int] = (26, 22),
+) -> None:
+    """Write enable-glass-transparency, or fall back smoothly to opacity/blur on older schemas."""
+    if aero_gs is None:
+        return
+    try:
+        if _schema_has_key(aero_gs, "enable-glass-transparency"):
+            aero_gs.set_boolean("enable-glass-transparency", bool(enabled))
+            return
+        if not enabled:
+            if _schema_has_key(aero_gs, "glass-opacity"):
+                aero_gs.set_double("glass-opacity", 0.85)
+            if _schema_has_key(aero_gs, "window-glass-opacity"):
+                aero_gs.set_double("window-glass-opacity", 0.75)
+            if _schema_has_key(aero_gs, "blur-radius"):
+                aero_gs.set_int("blur-radius", 0)
+            if _schema_has_key(aero_gs, "window-blur-radius"):
+                aero_gs.set_int("window-blur-radius", 0)
+        else:
+            t_val = _clamp_float(fallback_intensity, 0.0, 1.0, 0.30)
+            g_op = round(0.12 + t_val * (0.80 - 0.12), 2)
+            w_op = round(0.10 + t_val * (0.70 - 0.10), 2)
+            if _schema_has_key(aero_gs, "glass-opacity"):
+                aero_gs.set_double("glass-opacity", _clamp_float(g_op, 0.12, 0.85, 0.34))
+            if _schema_has_key(aero_gs, "window-glass-opacity"):
+                aero_gs.set_double("window-glass-opacity", _clamp_float(w_op, 0.10, 0.75, 0.26))
+            if _schema_has_key(aero_gs, "blur-radius"):
+                aero_gs.set_int("blur-radius", _clamp_int(fallback_blur[0], 0, 64, 26))
+            if _schema_has_key(aero_gs, "window-blur-radius"):
+                aero_gs.set_int("window-blur-radius", _clamp_int(fallback_blur[1], 0, 48, 22))
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Cross-Track C Decoupled Interop Helpers (pages_hardware.py)
+# ---------------------------------------------------------------------------
+
+def open_mouse_pointers_dialog(win: Any) -> None:
+    """Open Mouse Properties dialog at Pointers tab (Track C), falling back to mouse sub-page."""
+    fn = getattr(pages_hardware, "open_mouse_properties_dialog", None)
+    if callable(fn):
+        try:
+            fn(win, initial_tab="pointers")
+            return
+        except TypeError:
+            try:
+                fn(win)
+                return
+            except Exception:
+                pass
+        except Exception:
+            pass
+    win.navigate("mouse", record_history=True)
+
+
+def get_active_sound_scheme_id() -> str:
+    """Read current active sound scheme ID via Track C helper or org.gnome.desktop.sound."""
+    fn = getattr(pages_hardware, "get_active_sound_scheme_summary", None)
+    if callable(fn):
+        try:
+            res = fn()
+            if isinstance(res, tuple) and len(res) >= 1 and isinstance(res[0], str) and res[0].strip():
+                return res[0].strip()
+        except Exception:
+            pass
+    snd_gs = _load_gsettings("org.gnome.desktop.sound")
+    if snd_gs is None:
+        return "Aero7-Sounds"
+    try:
+        if _schema_has_key(snd_gs, "event-sounds") and not snd_gs.get_boolean("event-sounds"):
+            return "__none__"
+        if _schema_has_key(snd_gs, "theme-name"):
+            return (snd_gs.get_string("theme-name") or "").strip() or "Aero7-Sounds"
+    except Exception:
+        pass
+    return "Aero7-Sounds"
+
+
+def get_active_sound_scheme_summary(t_fn: Callable[..., str]) -> str:
+    """Resolve human-readable sound scheme summary via Track C helper or GSettings fallback."""
+    fn = getattr(pages_hardware, "get_active_sound_scheme_summary", None)
+    if callable(fn):
+        try:
+            res = fn()
+            if isinstance(res, tuple) and len(res) >= 2:
+                sid = str(res[0] or "").strip()
+                lbl = str(res[1] or "").strip()
+                if lbl:
+                    return lbl
+                if sid in SOUND_SCHEME_LABEL_MAP:
+                    return t_fn(SOUND_SCHEME_LABEL_MAP[sid])
+            elif isinstance(res, str) and res.strip():
+                return res.strip()
+        except Exception:
+            pass
+    scheme_id = get_active_sound_scheme_id()
+    lbl_key = SOUND_SCHEME_LABEL_MAP.get(scheme_id)
+    if lbl_key:
+        return t_fn(lbl_key)
+    return scheme_id or t_fn("pers.snd.default")
+
+
+def apply_sound_scheme(scheme_id: str) -> bool:
+    """Apply a Win7/Aero7 sound scheme via Track C helper or org.gnome.desktop.sound fallback."""
+    fn = getattr(pages_hardware, "apply_sound_scheme", None)
+    if callable(fn):
+        try:
+            fn(scheme_id)
+            return True
+        except Exception:
+            pass
+    snd_gs = _load_gsettings("org.gnome.desktop.sound")
+    if snd_gs is None:
+        return False
+    try:
+        is_silent = (not scheme_id) or (scheme_id in ("__none__", "none"))
+        if _schema_has_key(snd_gs, "event-sounds"):
+            snd_gs.set_boolean("event-sounds", not is_silent)
+        if _schema_has_key(snd_gs, "theme-name"):
+            snd_gs.set_string("theme-name", "" if is_silent else str(scheme_id))
+        return True
+    except Exception:
+        return False
+
+
+def _read_desktop_custom_icons(aero_gs: Gio.Settings | None) -> dict[str, str]:
+    """Read desktop-custom-icons JSON map safely from GSettings."""
+    if aero_gs is None or not _schema_has_key(aero_gs, "desktop-custom-icons"):
+        return {}
+    try:
+        raw = aero_gs.get_string("desktop-custom-icons") or ""
+        if not raw.strip():
+            return {}
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return {
+                str(k): str(v).strip()
+                for k, v in parsed.items()
+                if isinstance(k, str) and isinstance(v, str) and str(v).strip()
+            }
+    except Exception:
+        pass
+    return {}
+
+
+def load_active_theme_state() -> dict[str, Any]:
+    path = _active_theme_state_path()
+    if not _safe_is_file(path):
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def save_active_theme_state(state: dict[str, Any]) -> None:
+    try:
+        _write_text_lf_atomic(
+            _active_theme_state_path(),
+            json.dumps(state, indent=2, ensure_ascii=False) + "\n",
+        )
+    except OSError:
+        pass
 
 
 def cleanup_personalize_timers(win: Any) -> None:
@@ -1261,6 +2312,7 @@ def _draw_aurora_wallpaper(
     w: float,
     h: float,
     palette: tuple[str, str, str, str],
+    variant: int = 0,
 ) -> None:
     """Render an authentic Win7-inspired Aurora glass wallpaper backdrop on any Cairo surface."""
     c0 = _hex_to_rgb(palette[0])
@@ -1268,8 +2320,23 @@ def _draw_aurora_wallpaper(
     c2 = _hex_to_rgb(palette[2])
     c3 = _hex_to_rgb(palette[3])
 
+    v = int(variant) % 3
+    if v == 1:
+        c0, c1 = c1, (c0[0] * 0.85 + c2[0] * 0.15, c0[1] * 0.85 + c2[1] * 0.15, c0[2] * 0.85 + c2[2] * 0.15)
+    elif v == 2:
+        c2 = (
+            min(1.0, c2[0] * 0.72 + c3[0] * 0.28),
+            min(1.0, c2[1] * 0.72 + c3[1] * 0.28),
+            min(1.0, c2[2] * 0.72 + c3[2] * 0.28),
+        )
+
     # Deep diagonal sky backdrop
-    bg = cairo.LinearGradient(0.0, 0.0, w, h)
+    if v == 1:
+        bg = cairo.LinearGradient(w, 0.0, 0.0, h)
+    elif v == 2:
+        bg = cairo.LinearGradient(0.0, h * 0.15, w, h * 0.85)
+    else:
+        bg = cairo.LinearGradient(0.0, 0.0, w, h)
     bg.add_color_stop_rgb(0.0, *c0)
     bg.add_color_stop_rgb(0.52, *c1)
     bg.add_color_stop_rgb(1.0, c0[0] * 0.78, c0[1] * 0.82, c0[2] * 0.88)
@@ -1278,24 +2345,27 @@ def _draw_aurora_wallpaper(
     cr.fill()
 
     # Soft central radial aurora bloom
-    rad = cairo.RadialGradient(w * 0.54, h * 0.44, w * 0.02, w * 0.54, h * 0.44, w * 0.62)
-    rad.add_color_stop_rgba(0.0, c3[0], c3[1], c3[2], 0.44)
-    rad.add_color_stop_rgba(0.45, c2[0], c2[1], c2[2], 0.24)
+    bx = (0.54, 0.36, 0.68)[v]
+    by = (0.44, 0.56, 0.34)[v]
+    rad = cairo.RadialGradient(w * bx, h * by, w * 0.02, w * bx, h * by, w * 0.62)
+    rad.add_color_stop_rgba(0.0, c3[0], c3[1], c3[2], 0.46)
+    rad.add_color_stop_rgba(0.45, c2[0], c2[1], c2[2], 0.25)
     rad.add_color_stop_rgba(1.0, c0[0], c0[1], c0[2], 0.0)
     cr.set_source(rad)
     cr.rectangle(0, 0, w, h)
     cr.fill()
 
     # Flowing ribbon 1
+    dy = (0.0, -0.10, 0.08)[v]
     cr.save()
-    cr.move_to(-w * 0.05, h * 0.68)
-    cr.curve_to(w * 0.24, h * 0.34, w * 0.62, h * 0.74, w * 1.05, h * 0.24)
-    cr.line_to(w * 1.05, h * 0.56)
-    cr.curve_to(w * 0.66, h * 0.94, w * 0.26, h * 0.58, -w * 0.05, h * 0.92)
+    cr.move_to(-w * 0.05, h * (0.68 + dy))
+    cr.curve_to(w * 0.24, h * (0.34 - dy), w * 0.62, h * (0.74 + dy), w * 1.05, h * (0.24 - dy))
+    cr.line_to(w * 1.05, h * (0.56 - dy))
+    cr.curve_to(w * 0.66, h * (0.94 + dy), w * 0.26, h * (0.58 - dy), -w * 0.05, h * (0.92 + dy))
     cr.close_path()
     r1 = cairo.LinearGradient(0.0, h * 0.25, w, h * 0.85)
     r1.add_color_stop_rgba(0.0, c2[0], c2[1], c2[2], 0.04)
-    r1.add_color_stop_rgba(0.45, c3[0], c3[1], c3[2], 0.40)
+    r1.add_color_stop_rgba(0.45, c3[0], c3[1], c3[2], 0.42)
     r1.add_color_stop_rgba(0.75, c2[0], c2[1], c2[2], 0.22)
     r1.add_color_stop_rgba(1.0, c1[0], c1[1], c1[2], 0.0)
     cr.set_source(r1)
@@ -1304,10 +2374,10 @@ def _draw_aurora_wallpaper(
 
     # Flowing ribbon 2 (crisp specular crystal veil)
     cr.save()
-    cr.move_to(-w * 0.05, h * 0.32)
-    cr.curve_to(w * 0.30, h * 0.08, w * 0.68, h * 0.46, w * 1.05, h * 0.14)
-    cr.line_to(w * 1.05, h * 0.28)
-    cr.curve_to(w * 0.64, h * 0.58, w * 0.30, h * 0.24, -w * 0.05, h * 0.48)
+    cr.move_to(-w * 0.05, h * (0.32 - dy * 0.5))
+    cr.curve_to(w * 0.30, h * (0.08 + dy), w * 0.68, h * (0.46 - dy), w * 1.05, h * (0.14 + dy))
+    cr.line_to(w * 1.05, h * (0.28 + dy))
+    cr.curve_to(w * 0.64, h * (0.58 - dy), w * 0.30, h * (0.24 + dy), -w * 0.05, h * (0.48 - dy * 0.5))
     cr.close_path()
     r2 = cairo.LinearGradient(0.0, 0.0, w, h * 0.5)
     r2.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.0)
@@ -1318,7 +2388,7 @@ def _draw_aurora_wallpaper(
     cr.restore()
 
     # Subtle diagonal light shaft
-    shaft = cairo.LinearGradient(w * 0.15, 0.0, w * 0.72, h)
+    shaft = cairo.LinearGradient(w * (0.15 + 0.08 * v), 0.0, w * (0.72 + 0.05 * v), h)
     shaft.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.0)
     shaft.add_color_stop_rgba(0.42, 1.0, 1.0, 1.0, 0.11)
     shaft.add_color_stop_rgba(0.54, 1.0, 1.0, 1.0, 0.03)
@@ -1328,41 +2398,112 @@ def _draw_aurora_wallpaper(
     cr.fill()
 
 
-def ensure_builtin_theme_wallpaper(theme: dict[str, Any]) -> Path | None:
-    """
-    Resolve or generate on-demand a 1920x1080 Aurora PNG wallpaper for a built-in theme.
-    Aero Sky prefers the primary installed aero7-desktop.png / aero7-desktop.svg.
-    """
-    wall_dir = _aero7_wallpapers_dir()
-    if theme.get("wallpaper_primary"):
-        for name in ("aero7-desktop.png", "aero7-desktop.svg"):
-            cand = wall_dir / name
-            if _safe_is_file(cand):
-                return cand
+def _theme_wallpaper_search_dirs(theme_id: str) -> list[Path]:
+    """Frozen Track D wallpaper directory search order for a Win7 Aero theme."""
+    return [
+        _aero7_wallpapers_dir() / "themes" / theme_id,
+        Path("/usr/share/backgrounds/aero7-glass/themes") / theme_id,
+        Path("/usr/local/share/backgrounds/aero7-glass/themes") / theme_id,
+    ]
 
-    theme_id = str(theme.get("id", "aero_sky"))
-    out_dir = wall_dir / "themes"
-    target = out_dir / f"aero7-theme-{theme_id.replace('_', '-')}.png"
-    if _safe_is_file(target):
-        return target
 
-    palette = theme.get("palette") or ("#0A3C7E", "#1977CC", "#67D2FF", "#A8EEFF")
-    tmp = out_dir / f".{target.name}.tmp.{os.getpid()}"
+def _scan_flat_images(directory: Path, limit: int = 120) -> list[Path]:
+    if not _safe_is_dir(directory):
+        return []
+    out: list[Path] = []
+    try:
+        entries = sorted(directory.iterdir(), key=lambda p: _natural_sort_key(p.name))
+    except OSError:
+        return []
+    for entry in entries:
+        if len(out) >= limit:
+            break
+        try:
+            if entry.name.startswith(".") or not entry.is_file():
+                continue
+            if entry.suffix.lower() not in IMAGE_EXTS:
+                continue
+            if entry.stem.lower() == "aero7-logon":
+                continue
+            out.append(entry)
+        except OSError:
+            continue
+    return out
+
+
+def _generate_procedural_theme_wallpapers(theme: dict[str, Any]) -> list[Path]:
+    """
+    Generate on-demand HD procedural Aurora fallback wallpapers in a dedicated
+    fallback-themes/<theme_id>/ directory so Track D's themes/<theme_id>/ stays clean.
+    """
+    theme_id = str(theme.get("id", "windows7"))
+    is_slide = bool(theme.get("slideshow", False))
+    count = 3 if is_slide else 1
+    out_dir = _aero7_wallpapers_dir() / "fallback-themes" / theme_id
+    palette = theme.get("palette") or ("#0A3C7E", "#1977CC", "#74B8FC", "#BCE8FF")
+    results: list[Path] = []
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
-        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1920, 1080)
-        cr = cairo.Context(surf)
-        _draw_aurora_wallpaper(cr, 1920.0, 1080.0, palette)
-        surf.write_to_png(str(tmp))
-        os.replace(tmp, target)
-        return target
-    except Exception:
+    except OSError:
+        return []
+
+    for idx in range(count):
+        target = out_dir / f"aero7-{theme_id}-{idx + 1:02d}.png"
+        if _safe_is_file(target):
+            results.append(target)
+            continue
+        tmp = out_dir / f".{target.name}.tmp.{os.getpid()}"
         try:
-            if tmp.exists():
-                tmp.unlink()
-        except OSError:
-            pass
-        return None
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1920, 1080)
+            cr = cairo.Context(surf)
+            _draw_aurora_wallpaper(cr, 1920.0, 1080.0, palette, variant=idx)
+            surf.write_to_png(str(tmp))
+            os.replace(tmp, target)
+            results.append(target)
+        except Exception:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+    return results
+
+
+def resolve_theme_wallpapers(theme: dict[str, Any], ensure_fallback: bool = True) -> list[Path]:
+    """
+    Resolve all wallpapers for one of the 7 Win7 Aero themes:
+      1. ~/.local/share/backgrounds/aero7-glass/themes/<theme_id>/
+      2. /usr/share/backgrounds/aero7-glass/themes/<theme_id>/
+      3. /usr/local/share/backgrounds/aero7-glass/themes/<theme_id>/
+      4. (for windows7) installed primary aero7-desktop.(png|jpg|svg)
+      5. Procedural HD Aurora fallback wallpaper(s) in fallback-themes/<theme_id>/
+    """
+    theme_id = str(theme.get("id", "windows7"))
+    for d in _theme_wallpaper_search_dirs(theme_id):
+        imgs = _scan_flat_images(d)
+        if imgs:
+            return imgs
+
+    if theme.get("wallpaper_primary") or theme_id == "windows7":
+        for base in (_aero7_wallpapers_dir(), Path("/usr/share/backgrounds/aero7-glass")):
+            for name in ("aero7-desktop.png", "aero7-desktop.jpg", "aero7-desktop.svg"):
+                cand = base / name
+                if _safe_is_file(cand):
+                    return [cand]
+
+    fb_dir = _aero7_wallpapers_dir() / "fallback-themes" / theme_id
+    existing_fb = _scan_flat_images(fb_dir)
+    if existing_fb:
+        return existing_fb
+    if ensure_fallback:
+        return _generate_procedural_theme_wallpapers(theme)
+    return []
+
+
+def ensure_builtin_theme_wallpaper(theme: dict[str, Any]) -> Path | None:
+    """Resolve or generate on-demand the primary wallpaper for a built-in Aero theme."""
+    wps = resolve_theme_wallpapers(theme, ensure_fallback=True)
+    return wps[0] if wps else None
 
 
 def set_gnome_wallpaper(path_or_uri: Path | str, picture_options: str | None = None) -> bool:
@@ -1387,6 +2528,58 @@ def set_gnome_wallpaper(path_or_uri: Path | str, picture_options: str | None = N
     except Exception:
         return False
     return ok
+
+
+def set_gnome_solid_background(hex_color: str) -> bool:
+    """Apply a solid color desktop background via org.gnome.desktop.background."""
+    bg_gs = _load_gsettings("org.gnome.desktop.background")
+    if bg_gs is None:
+        return False
+    clean = (hex_color or "#3A6EA5").strip().upper()
+    if not re.fullmatch(r"#[0-9A-F]{6}", clean):
+        clean = "#3A6EA5"
+    try:
+        if _schema_has_key(bg_gs, "picture-options"):
+            bg_gs.set_string("picture-options", "none")
+        if _schema_has_key(bg_gs, "color-shading-type"):
+            bg_gs.set_string("color-shading-type", "solid")
+        if _schema_has_key(bg_gs, "primary-color"):
+            bg_gs.set_string("primary-color", clean)
+        if _schema_has_key(bg_gs, "secondary-color"):
+            bg_gs.set_string("secondary-color", clean)
+        return True
+    except Exception:
+        return False
+
+
+def snapshot_gnome_background() -> dict[str, str]:
+    """Capture current org.gnome.desktop.background keys for lossless Cancel rollback."""
+    snap: dict[str, str] = {}
+    bg_gs = _load_gsettings("org.gnome.desktop.background")
+    if bg_gs is None:
+        return snap
+    for key in ("picture-uri", "picture-uri-dark", "picture-options", "primary-color", "secondary-color", "color-shading-type"):
+        if _schema_has_key(bg_gs, key):
+            try:
+                snap[key] = bg_gs.get_string(key) or ""
+            except Exception:
+                pass
+    return snap
+
+
+def restore_gnome_background(snap: dict[str, str]) -> None:
+    """Restore a snapshot captured by snapshot_gnome_background()."""
+    if not snap:
+        return
+    bg_gs = _load_gsettings("org.gnome.desktop.background")
+    if bg_gs is None:
+        return
+    for key, val in snap.items():
+        if _schema_has_key(bg_gs, key):
+            try:
+                bg_gs.set_string(key, val)
+            except Exception:
+                pass
 
 
 def get_current_gnome_wallpaper_uri() -> str:
@@ -1427,9 +2620,9 @@ def load_custom_themes() -> list[dict[str, Any]]:
             if not isinstance(raw, dict):
                 continue
             name = str(raw.get("name") or fpath.stem).strip() or fpath.stem
-            tint = str(raw.get("glass_tint_color") or "#246BB2").strip()
+            tint = str(raw.get("glass_tint_color") or "#74B8FC").strip()
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", tint):
-                tint = "#246BB2"
+                tint = "#74B8FC"
             themes.append(
                 {
                     "id": str(raw.get("id") or fpath.stem),
@@ -1444,8 +2637,12 @@ def load_custom_themes() -> list[dict[str, Any]]:
                     ),
                     "window_blur_radius": _clamp_int(raw.get("window_blur_radius"), 0, 48, 22),
                     "streak_intensity": _clamp_float(raw.get("streak_intensity"), 0.0, 1.0, 0.30),
+                    "enable_glass_transparency": bool(raw.get("enable_glass_transparency", True)),
                     "wallpaper_uri": str(raw.get("wallpaper_uri") or ""),
                     "picture_options": str(raw.get("picture_options") or "zoom"),
+                    "primary_color": str(raw.get("primary_color") or "#3A6EA5"),
+                    "sound_scheme": str(raw.get("sound_scheme") or "Aero7-Sounds"),
+                    "slideshow": raw.get("slideshow") if isinstance(raw.get("slideshow"), dict) else None,
                     "effects": raw.get("effects") if isinstance(raw.get("effects"), dict) else {},
                 }
             )
@@ -1460,17 +2657,18 @@ def save_current_custom_theme(
     name: str,
     aero_gs: Gio.Settings | None,
 ) -> tuple[bool, Path | None, str]:
-    """Snapshot current Aero7 GSettings + GNOME wallpaper into ~/.config/aero7-glass/themes/*.json."""
+    """Snapshot current Aero7 GSettings + GNOME wallpaper + slideshow + sound scheme."""
     clean_name = name.strip()
     if not clean_name:
         return False, None, "Empty theme name"
 
-    tint = "#246BB2"
+    tint = "#74B8FC"
     g_op = 0.34
     blur = 26
     w_op = 0.26
     w_blur = 22
     streak = 0.30
+    trans = _read_transparency_enabled(aero_gs)
     effects: dict[str, bool] = {}
 
     if aero_gs is not None:
@@ -1493,17 +2691,12 @@ def save_current_custom_theme(
         except Exception:
             pass
 
-    bg_gs = _load_gsettings("org.gnome.desktop.background")
-    wp_uri = ""
-    pic_opt = "zoom"
-    if bg_gs is not None:
-        try:
-            if _schema_has_key(bg_gs, "picture-uri"):
-                wp_uri = bg_gs.get_string("picture-uri") or ""
-            if _schema_has_key(bg_gs, "picture-options"):
-                pic_opt = bg_gs.get_string("picture-options") or "zoom"
-        except Exception:
-            pass
+    bg_snap = snapshot_gnome_background()
+    wp_uri = bg_snap.get("picture-uri", "")
+    pic_opt = bg_snap.get("picture-options", "zoom") or "zoom"
+    primary_color = bg_snap.get("primary-color", "#3A6EA5") or "#3A6EA5"
+    slide_cfg = load_slideshow_config()
+    sound_scheme = get_active_sound_scheme_id()
 
     tdir = _themes_dir()
     slug = _slugify_theme_name(clean_name)
@@ -1514,7 +2707,7 @@ def save_current_custom_theme(
         counter += 1
 
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "id": target.stem,
         "name": clean_name,
         "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1524,12 +2717,26 @@ def save_current_custom_theme(
         "window_glass_opacity": _clamp_float(w_op, 0.10, 0.75, 0.26),
         "window_blur_radius": _clamp_int(w_blur, 0, 48, 22),
         "streak_intensity": _clamp_float(streak, 0.0, 1.0, 0.30),
+        "enable_glass_transparency": trans,
         "wallpaper_uri": wp_uri,
         "picture_options": pic_opt,
+        "primary_color": primary_color,
+        "sound_scheme": sound_scheme,
+        "slideshow": {
+            "enabled": bool(slide_cfg.get("enabled", False)),
+            "folders": list(slide_cfg.get("folders", [])),
+            "selected_wallpapers": list(slide_cfg.get("selected_wallpapers", [])),
+            "interval_seconds": int(slide_cfg.get("interval_seconds", 1800)),
+            "interval_minutes": int(slide_cfg.get("interval_minutes", 30)),
+            "shuffle": bool(slide_cfg.get("shuffle", False)),
+            "picture_options": pic_opt,
+            "theme_id": str(slide_cfg.get("theme_id") or ""),
+        },
         "effects": effects,
     }
     try:
         _write_text_lf_atomic(target, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+        save_active_theme_state({"kind": "custom", "id": target.stem})
         return True, target, ""
     except OSError as exc:
         return False, None, str(exc)
@@ -1550,6 +2757,139 @@ def delete_custom_theme(theme_path: Path) -> bool:
     return False
 
 
+def _collect_live_theme_fingerprint(aero_gs: Gio.Settings | None) -> dict[str, Any]:
+    """Read live glass, wallpaper, slideshow & sound state for Unsaved Theme detection."""
+    tint = "#74B8FC"
+    if aero_gs is not None and _schema_has_key(aero_gs, "glass-tint-color"):
+        try:
+            tint = (aero_gs.get_string("glass-tint-color") or tint).strip().upper()
+        except Exception:
+            pass
+    bg = snapshot_gnome_background()
+    slide = load_slideshow_config()
+    return {
+        "tint": tint,
+        "transparency": _read_transparency_enabled(aero_gs),
+        "picture_uri": bg.get("picture-uri", ""),
+        "picture_options": bg.get("picture-options", "zoom") or "zoom",
+        "primary_color": (bg.get("primary-color", "") or "").strip().upper(),
+        "slideshow": slide,
+        "sound_scheme": get_active_sound_scheme_id(),
+    }
+
+
+def _theme_matches_live(theme: dict[str, Any], live: dict[str, Any], is_custom: bool) -> bool:
+    if str(theme.get("glass_tint_color") or "").upper() != live["tint"]:
+        return False
+    expected_trans = bool(theme.get("enable_glass_transparency", True)) if is_custom else True
+    if bool(live["transparency"]) != expected_trans:
+        return False
+
+    expected_snd = str(theme.get("sound_scheme") or "")
+    live_snd = str(live.get("sound_scheme") or "")
+    if expected_snd and live_snd and expected_snd != live_snd:
+        # Treat freedesktop/Aero7-Sounds as compatible for default Windows 7 sound scheme
+        if not (expected_snd == "Aero7-Sounds" and live_snd in ("Aero7-Sounds", "freedesktop")):
+            return False
+
+    live_slide = live["slideshow"]
+    live_is_solid = live["picture_options"] == "none"
+
+    if is_custom:
+        saved_opt = str(theme.get("picture_options") or "zoom")
+        if saved_opt == "none":
+            if not live_is_solid:
+                return False
+            saved_pc = str(theme.get("primary_color") or "").upper()
+            return (not saved_pc) or (saved_pc == live["primary_color"])
+        if live_is_solid:
+            return False
+        saved_slide = theme.get("slideshow") if isinstance(theme.get("slideshow"), dict) else {}
+        saved_en = bool(saved_slide.get("enabled", False))
+        if bool(live_slide.get("enabled", False)) != saved_en:
+            return False
+        if saved_en:
+            saved_sel = saved_slide.get("selected_wallpapers") or []
+            live_sel = live_slide.get("selected_wallpapers") or []
+            if saved_sel and live_sel and set(saved_sel) != set(live_sel):
+                return False
+            return True
+        saved_uri = str(theme.get("wallpaper_uri") or "")
+        if saved_uri and live["picture_uri"] and saved_uri != live["picture_uri"]:
+            return False
+        return True
+
+    # Built-in 7 Aero themes
+    if live_is_solid:
+        return False
+    theme_id = str(theme.get("id") or "")
+    wants_slide = bool(theme.get("slideshow", False))
+    if wants_slide:
+        if not bool(live_slide.get("enabled", False)):
+            return False
+        if str(live_slide.get("theme_id") or "") == theme_id:
+            return True
+        cur_p = _uri_to_local_path(live["picture_uri"])
+        if cur_p is not None:
+            for d in (*_theme_wallpaper_search_dirs(theme_id), _aero7_wallpapers_dir() / "fallback-themes" / theme_id):
+                try:
+                    if cur_p.resolve().parent == d.resolve():
+                        return True
+                except OSError:
+                    continue
+        return False
+
+    # Single wallpaper theme (Windows 7)
+    if bool(live_slide.get("enabled", False)):
+        return False
+    cur_p = _uri_to_local_path(live["picture_uri"])
+    if cur_p is None:
+        return True
+    name_low = cur_p.name.lower()
+    if "aero7-desktop" in name_low or "windows7" in str(cur_p).lower():
+        return True
+    for d in _theme_wallpaper_search_dirs("windows7"):
+        try:
+            if cur_p.resolve().parent == d.resolve():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def detect_active_theme(
+    aero_gs: Gio.Settings | None,
+    custom_themes: list[dict[str, Any]],
+) -> tuple[str | None, str | None, dict[str, Any]]:
+    """
+    Determine whether current desktop state matches a saved custom theme, one of the
+    7 built-in Win7 Aero themes, or is an Unsaved Theme.
+    Returns (kind: 'custom'|'builtin'|'unsaved', theme_id_or_None, live_fingerprint).
+    """
+    live = _collect_live_theme_fingerprint(aero_gs)
+    saved_state = load_active_theme_state()
+    pref_kind = saved_state.get("kind")
+    pref_id = saved_state.get("id")
+
+    if pref_kind == "custom" and pref_id:
+        for ct in custom_themes:
+            if ct["id"] == pref_id and _theme_matches_live(ct, live, is_custom=True):
+                return ("custom", ct["id"], live)
+    if pref_kind == "builtin" and pref_id:
+        for bt in BUILTIN_AERO_THEMES:
+            if bt["id"] == pref_id and _theme_matches_live(bt, live, is_custom=False):
+                return ("builtin", bt["id"], live)
+
+    for ct in custom_themes:
+        if _theme_matches_live(ct, live, is_custom=True):
+            return ("custom", ct["id"], live)
+    for bt in BUILTIN_AERO_THEMES:
+        if _theme_matches_live(bt, live, is_custom=False):
+            return ("builtin", bt["id"], live)
+
+    return ("unsaved", None, live)
+
+
 # ---------------------------------------------------------------------------
 # Backend 3: Wallpaper Slideshow (slideshow.json + User Systemd Timer/Rotator)
 # ---------------------------------------------------------------------------
@@ -1558,11 +2898,14 @@ def default_slideshow_config() -> dict[str, Any]:
     return {
         "enabled": False,
         "folders": [str(_default_backgrounds_dir())],
-        "interval_minutes": 15,
+        "selected_wallpapers": [],
+        "interval_seconds": 1800,
+        "interval_minutes": 30,
         "shuffle": False,
         "picture_options": "zoom",
         "current_index": 0,
         "last_wallpaper": "",
+        "theme_id": "",
     }
 
 
@@ -1581,27 +2924,48 @@ def load_slideshow_config() -> dict[str, Any]:
             folders = [str(f).strip() for f in raw_folders if isinstance(f, str) and str(f).strip()]
             if folders:
                 cfg["folders"] = list(dict.fromkeys(folders))
-        cfg["interval_minutes"] = _clamp_int(raw.get("interval_minutes"), 1, 1440, 15)
+        raw_sel = raw.get("selected_wallpapers")
+        if isinstance(raw_sel, list):
+            cfg["selected_wallpapers"] = list(
+                dict.fromkeys(str(p).strip() for p in raw_sel if isinstance(p, str) and str(p).strip())
+            )
+        mins = _clamp_int(raw.get("interval_minutes"), 1, 1440, 30)
+        secs_raw = raw.get("interval_seconds")
+        if secs_raw is not None:
+            secs = _clamp_int(secs_raw, 10, 86400, mins * 60)
+        else:
+            secs = mins * 60
+        cfg["interval_seconds"] = secs
+        cfg["interval_minutes"] = max(1, (secs + 59) // 60)
         cfg["shuffle"] = bool(raw.get("shuffle", False))
         pos = str(raw.get("picture_options") or "zoom")
         valid_pos = {p for p, _ in PICTURE_POSITIONS}
         cfg["picture_options"] = pos if pos in valid_pos else "zoom"
         cfg["current_index"] = _clamp_int(raw.get("current_index"), 0, 1000000, 0)
         cfg["last_wallpaper"] = str(raw.get("last_wallpaper") or "")
+        cfg["theme_id"] = str(raw.get("theme_id") or "")
     except (OSError, ValueError, TypeError):
         pass
     return cfg
 
 
 def save_slideshow_config(cfg: dict[str, Any]) -> bool:
+    secs_raw = cfg.get("interval_seconds")
+    mins_raw = _clamp_int(cfg.get("interval_minutes"), 1, 1440, 30)
+    secs = _clamp_int(secs_raw, 10, 86400, mins_raw * 60) if secs_raw is not None else mins_raw * 60
     payload = {
         "enabled": bool(cfg.get("enabled", False)),
         "folders": list(dict.fromkeys(str(f) for f in cfg.get("folders", []) if str(f).strip())),
-        "interval_minutes": _clamp_int(cfg.get("interval_minutes"), 1, 1440, 15),
+        "selected_wallpapers": list(
+            dict.fromkeys(str(p) for p in cfg.get("selected_wallpapers", []) if str(p).strip())
+        ),
+        "interval_seconds": secs,
+        "interval_minutes": max(1, (secs + 59) // 60),
         "shuffle": bool(cfg.get("shuffle", False)),
         "picture_options": str(cfg.get("picture_options") or "zoom"),
         "current_index": _clamp_int(cfg.get("current_index"), 0, 1000000, 0),
         "last_wallpaper": str(cfg.get("last_wallpaper") or ""),
+        "theme_id": str(cfg.get("theme_id") or ""),
         "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     if not payload["folders"]:
@@ -1762,8 +3126,19 @@ def main() -> int:
     if not isinstance(cfg, dict) or (not cfg.get("enabled") and not force):
         return 0
 
-    folders = cfg.get("folders") or [str(Path.home() / ".local" / "share" / "backgrounds")]
-    wallpapers = _scan([str(x) for x in folders])
+    raw_sel = cfg.get("selected_wallpapers")
+    wallpapers: list[Path] = []
+    if isinstance(raw_sel, list) and raw_sel:
+        for item in raw_sel:
+            try:
+                p = Path(os.path.expanduser(str(item)))
+                if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
+                    wallpapers.append(p)
+            except OSError:
+                continue
+    if not wallpapers:
+        folders = cfg.get("folders") or [str(Path.home() / ".local" / "share" / "backgrounds")]
+        wallpapers = _scan([str(x) for x in folders])
     if not wallpapers:
         return 0
 
@@ -1825,8 +3200,21 @@ if __name__ == "__main__":
 """
 
 
-def _render_systemd_units(interval_minutes: int) -> tuple[str, str]:
-    mins = max(1, int(interval_minutes))
+def _render_systemd_units(
+    interval_minutes: int,
+    interval_seconds: int | None = None,
+) -> tuple[str, str]:
+    secs = (
+        max(10, int(interval_seconds))
+        if interval_seconds is not None
+        else max(60, int(interval_minutes) * 60)
+    )
+    if secs < 60:
+        spec = f"{secs}s"
+        acc = "2s"
+    else:
+        spec = f"{max(1, secs // 60)}min"
+        acc = "15s"
     rotator = _slideshow_rotator_path()
     py_exe = shutil.which("python3") or "/usr/bin/python3"
     service = (
@@ -1842,9 +3230,9 @@ def _render_systemd_units(interval_minutes: int) -> tuple[str, str]:
         "Description=Aero7 Glass Desktop Wallpaper Slideshow Timer\n"
         "\n"
         "[Timer]\n"
-        f"OnActiveSec={mins}min\n"
-        f"OnUnitActiveSec={mins}min\n"
-        "AccuracySec=15s\n"
+        f"OnActiveSec={spec}\n"
+        f"OnUnitActiveSec={spec}\n"
+        f"AccuracySec={acc}\n"
         "Persistent=false\n"
         "\n"
         "[Install]\n"
@@ -1863,7 +3251,8 @@ def sync_slideshow_systemd_async(
     `on_done` receives status code: 'systemd', 'saved', or 'off'.
     """
     enabled = bool(cfg.get("enabled", False))
-    interval = _clamp_int(cfg.get("interval_minutes"), 1, 1440, 15)
+    interval_min = _clamp_int(cfg.get("interval_minutes"), 1, 1440, 30)
+    interval_sec = _clamp_int(cfg.get("interval_seconds"), 10, 86400, interval_min * 60)
 
     def _worker() -> None:
         status = "off" if not enabled else "saved"
@@ -1875,7 +3264,7 @@ def sync_slideshow_systemd_async(
 
             if enabled:
                 _write_text_lf_atomic(_slideshow_rotator_path(), _ROTATOR_SCRIPT_SOURCE, mode=0o755)
-                svc_txt, tmr_txt = _render_systemd_units(interval)
+                svc_txt, tmr_txt = _render_systemd_units(interval_min, interval_seconds=interval_sec)
                 _write_text_lf_atomic(svc_path, svc_txt)
                 _write_text_lf_atomic(tmr_path, tmr_txt)
                 if shutil.which("systemctl"):
@@ -2081,8 +3470,402 @@ def collect_pango_fallback_fonts(widget: Gtk.Widget) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Cairo Widgets: Win7 Theme Preview Card & Multi-Size PangoCairo Font Canvas
+# Cairo Widgets: Win7 Theme Preview Card, 16 Swatches, HSV Bars & Font Canvas
 # ---------------------------------------------------------------------------
+
+_THUMB_PIXBUF_CACHE: dict[tuple[str, int, int, int], GdkPixbuf.Pixbuf] = {}
+_THUMB_CACHE_MAX = 160
+
+
+def _load_cached_thumb_pixbuf(path: Path, width: int, height: int) -> GdkPixbuf.Pixbuf | None:
+    """Thread-safe decoded thumbnail cache keyed by (path, mtime_ns, w, h)."""
+    try:
+        st = path.stat()
+        mtime = int(getattr(st, "st_mtime_ns", int(st.st_mtime)))
+    except OSError:
+        return None
+    key = (str(path), mtime, width, height)
+    cached = _THUMB_PIXBUF_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), width, height, False)
+    except Exception:
+        return None
+    if pb is None:
+        return None
+    if len(_THUMB_PIXBUF_CACHE) >= _THUMB_CACHE_MAX:
+        try:
+            _THUMB_PIXBUF_CACHE.pop(next(iter(_THUMB_PIXBUF_CACHE)))
+        except StopIteration:
+            pass
+    _THUMB_PIXBUF_CACHE[key] = pb
+    return pb
+
+
+def _pixbuf_to_surface(pb: GdkPixbuf.Pixbuf | None) -> cairo.ImageSurface | None:
+    """Convert a GdkPixbuf to an ARGB32 Cairo surface using GTK4-safe PNG buffer roundtrip."""
+    if pb is None:
+        return None
+    try:
+        ok, png_bytes = pb.save_to_bufferv("png", [], [])
+        if ok and png_bytes:
+            return cairo.ImageSurface.create_from_png(io.BytesIO(png_bytes))
+    except Exception:
+        return None
+    return None
+
+
+def _draw_aero_glass_square(
+    cr: cairo.Context,
+    x: float,
+    y: float,
+    rw: float,
+    rh: float,
+    tint_hex: str,
+    transparent: bool = True,
+    opacity: float = 0.36,
+    radius: float = 4.0,
+) -> None:
+    """Draw the iconic Windows 7 beveled translucent Aero Glass color square."""
+    tr, tg, tb = _hex_to_rgb(tint_hex)
+
+    def _rrect(rx: float, ry: float, w: float, h: float, r: float) -> None:
+        cr.new_sub_path()
+        cr.arc(rx + w - r, ry + r, r, -math.pi / 2, 0)
+        cr.arc(rx + w - r, ry + h - r, r, 0, math.pi / 2)
+        cr.arc(rx + r, ry + h - r, r, math.pi / 2, math.pi)
+        cr.arc(rx + r, ry + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+
+    # Soft drop shadow
+    _rrect(x + 1.5, y + 2.0, rw, rh, radius)
+    cr.set_source_rgba(0.0, 0.04, 0.12, 0.34)
+    cr.fill()
+
+    alpha = 0.96 if not transparent else max(0.54, min(0.88, opacity + 0.34))
+    cr.save()
+    _rrect(x, y, rw, rh, radius)
+    cr.clip()
+
+    # Base vertical glossy gradient
+    grad = cairo.LinearGradient(x, y, x, y + rh)
+    grad.add_color_stop_rgba(0.0, min(1.0, tr + 0.34), min(1.0, tg + 0.34), min(1.0, tb + 0.34), alpha)
+    grad.add_color_stop_rgba(0.46, min(1.0, tr + 0.08), min(1.0, tg + 0.08), min(1.0, tb + 0.08), alpha)
+    grad.add_color_stop_rgba(0.52, tr * 0.76, tg * 0.76, tb * 0.76, min(0.98, alpha + 0.08))
+    grad.add_color_stop_rgba(1.0, min(1.0, tr + 0.18), min(1.0, tg + 0.18), min(1.0, tb + 0.18), alpha)
+    cr.set_source(grad)
+    cr.rectangle(x, y, rw, rh)
+    cr.fill()
+
+    # Top glassy sheen
+    sheen = cairo.LinearGradient(x, y, x, y + rh * 0.50)
+    sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.56 if transparent else 0.32)
+    sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.06)
+    cr.set_source(sheen)
+    cr.rectangle(x, y, rw, rh * 0.50)
+    cr.fill()
+
+    # Diagonal Aero reflection streak
+    if transparent:
+        cr.move_to(x + rw * 0.18, y)
+        cr.line_to(x + rw * 0.50, y)
+        cr.line_to(x + rw * 0.28, y + rh)
+        cr.line_to(x + rw * 0.02, y + rh)
+        cr.close_path()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.26)
+        cr.fill()
+
+    cr.restore()
+
+    # Inner bright specular rim + outer crisp dark glass border
+    _rrect(x + 1.5, y + 1.5, rw - 3.0, rh - 3.0, max(1.0, radius - 1.0))
+    cr.set_line_width(1.0)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.72)
+    cr.stroke()
+
+    _rrect(x + 0.5, y + 0.5, rw - 1.0, rh - 1.0, radius)
+    cr.set_line_width(1.0)
+    cr.set_source_rgba(0.08, 0.16, 0.28, 0.76)
+    cr.stroke()
+
+
+def _make_win7_theme_card_preview(
+    tint_hex: str,
+    glass_opacity: float,
+    palette: tuple[str, str, str, str] | None = None,
+    wallpaper_paths: list[Path] | None = None,
+    stacked: bool = False,
+    transparent: bool = True,
+    solid_color: str | None = None,
+) -> Gtk.DrawingArea:
+    """
+    1:1 Windows 7 Personalization Theme Card preview (168x102):
+      - Single framed wallpaper or 3-layer Win7 stacked collage (for slideshow themes)
+      - Bottom-left overlapping beveled translucent Aero Glass theme color square
+      - Asynchronous background thumbnail decoding with instant Aurora fallback
+    """
+    da = Gtk.DrawingArea()
+    da.set_content_width(168)
+    da.set_content_height(102)
+    da.set_halign(Gtk.Align.CENTER)
+
+    tr, tg, tb = _hex_to_rgb(tint_hex)
+    if palette is None:
+        palette = (
+            f"#{int(tr * 105):02X}{int(tg * 105):02X}{int(tb * 105):02X}",
+            tint_hex,
+            f"#{min(255, int(tr * 255 + 70)):02X}{min(255, int(tg * 255 + 70)):02X}{min(255, int(tb * 255 + 70)):02X}",
+            "#E6F6FF",
+        )
+
+    surfaces: list[cairo.ImageSurface | None] = [None, None, None]
+    paths = [p for p in (wallpaper_paths or []) if _safe_is_file(p)][:3]
+
+    if paths and not solid_color:
+        def _decode_worker() -> None:
+            decoded: list[GdkPixbuf.Pixbuf | None] = []
+            for p in paths:
+                decoded.append(_load_cached_thumb_pixbuf(p, 134, 78))
+
+            def _apply() -> bool:
+                changed = False
+                for idx, pb in enumerate(decoded[:3]):
+                    if pb is not None:
+                        s = _pixbuf_to_surface(pb)
+                        if s is not None:
+                            surfaces[idx] = s
+                            changed = True
+                if changed:
+                    da.queue_draw()
+                return False
+
+            GLib.idle_add(_apply)
+
+        threading.Thread(target=_decode_worker, daemon=True).start()
+
+    def _draw_photo_card(
+        cr: cairo.Context,
+        x: float,
+        y: float,
+        cw: float,
+        ch: float,
+        surf: cairo.ImageSurface | None,
+        variant: int,
+    ) -> None:
+        # Soft drop shadow
+        cr.set_source_rgba(0.05, 0.12, 0.22, 0.22)
+        cr.rectangle(x + 1.5, y + 2.0, cw, ch)
+        cr.fill()
+
+        # Crisp white photo mat border
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.rectangle(x, y, cw, ch)
+        cr.fill()
+        cr.set_source_rgba(0.42, 0.50, 0.60, 0.72)
+        cr.set_line_width(1.0)
+        cr.rectangle(x + 0.5, y + 0.5, cw - 1.0, ch - 1.0)
+        cr.stroke()
+
+        # Inner picture area
+        ix, iy, iw, ih = x + 3.0, y + 3.0, cw - 6.0, ch - 6.0
+        cr.save()
+        cr.rectangle(ix, iy, iw, ih)
+        cr.clip()
+        if solid_color:
+            sr, sg, sb = _hex_to_rgb(solid_color)
+            cr.set_source_rgb(sr, sg, sb)
+            cr.rectangle(ix, iy, iw, ih)
+            cr.fill()
+        elif surf is not None:
+            sw = surf.get_width()
+            sh = surf.get_height()
+            if sw > 0 and sh > 0:
+                cr.translate(ix, iy)
+                cr.scale(iw / float(sw), ih / float(sh))
+                cr.set_source_surface(surf, 0, 0)
+                cr.paint()
+        else:
+            cr.translate(ix, iy)
+            _draw_aurora_wallpaper(cr, iw, ih, palette, variant=variant)
+        cr.restore()
+
+    def _draw(_area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        if stacked and not solid_color:
+            # Classic Win7 3-layer stacked wallpaper fan (back -> mid -> front)
+            _draw_photo_card(cr, 30.0, 4.0, 128.0, 74.0, surfaces[2], variant=2)
+            _draw_photo_card(cr, 22.0, 10.0, 128.0, 74.0, surfaces[1], variant=1)
+            _draw_photo_card(cr, 14.0, 16.0, 128.0, 74.0, surfaces[0], variant=0)
+        else:
+            _draw_photo_card(cr, 16.0, 10.0, 138.0, 80.0, surfaces[0], variant=0)
+
+        # Signature bottom-left overlapping translucent Aero Glass theme color square
+        _draw_aero_glass_square(
+            cr,
+            4.0,
+            h - 36.0,
+            44.0,
+            30.0,
+            tint_hex,
+            transparent=transparent,
+            opacity=glass_opacity,
+            radius=4.0,
+        )
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_bottom_tile_bg_icon(
+    wallpaper_path: Path | None,
+    solid_color: str | None = None,
+    tint_hex: str = "#74B8FC",
+) -> Gtk.DrawingArea:
+    """Miniature framed monitor/wallpaper icon (42x34) for Personalization bottom bar."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(42)
+    da.set_content_height(34)
+    da.set_valign(Gtk.Align.CENTER)
+
+    surf_holder: list[cairo.ImageSurface | None] = [None]
+    if wallpaper_path is not None and _safe_is_file(wallpaper_path) and not solid_color:
+        def _worker() -> None:
+            pb = _load_cached_thumb_pixbuf(wallpaper_path, 36, 22)
+            if pb is not None:
+                def _apply() -> bool:
+                    surf_holder[0] = _pixbuf_to_surface(pb)
+                    da.queue_draw()
+                    return False
+                GLib.idle_add(_apply)
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        # Monitor stand
+        cr.set_source_rgb(0.45, 0.52, 0.60)
+        cr.rectangle(w * 0.5 - 3.5, h - 7.0, 7.0, 4.0)
+        cr.fill()
+        cr.rectangle(w * 0.5 - 9.0, h - 3.5, 18.0, 2.5)
+        cr.fill()
+
+        # Monitor outer bezel
+        cr.set_source_rgb(0.22, 0.28, 0.36)
+        cr.rectangle(2.0, 1.0, w - 4.0, h - 8.0)
+        cr.fill()
+        cr.set_source_rgb(0.65, 0.74, 0.84)
+        cr.set_line_width(1.0)
+        cr.rectangle(2.5, 1.5, w - 5.0, h - 9.0)
+        cr.stroke()
+
+        # Screen interior
+        sx, sy, sw, sh = 4.0, 3.0, w - 8.0, h - 12.0
+        cr.save()
+        cr.rectangle(sx, sy, sw, sh)
+        cr.clip()
+        if solid_color:
+            sr, sg, sb = _hex_to_rgb(solid_color)
+            cr.set_source_rgb(sr, sg, sb)
+            cr.rectangle(sx, sy, sw, sh)
+            cr.fill()
+        elif surf_holder[0] is not None:
+            iw, ih = surf_holder[0].get_width(), surf_holder[0].get_height()
+            if iw > 0 and ih > 0:
+                cr.translate(sx, sy)
+                cr.scale(sw / float(iw), sh / float(ih))
+                cr.set_source_surface(surf_holder[0], 0, 0)
+                cr.paint()
+        else:
+            tr, tg, tb = _hex_to_rgb(tint_hex)
+            grad = cairo.LinearGradient(sx, sy, sx + sw, sy + sh)
+            grad.add_color_stop_rgb(0.0, tr * 0.45, tg * 0.55, min(1.0, tb * 0.8 + 0.15))
+            grad.add_color_stop_rgb(1.0, min(1.0, tr + 0.25), min(1.0, tg + 0.28), min(1.0, tb + 0.30))
+            cr.set_source(grad)
+            cr.rectangle(sx, sy, sw, sh)
+            cr.fill()
+        cr.restore()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_bottom_tile_color_icon(state: dict[str, Any]) -> Gtk.DrawingArea:
+    """Live Aero Glass color gem icon (42x34) for Personalization bottom bar."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(42)
+    da.set_content_height(34)
+    da.set_valign(Gtk.Align.CENTER)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        hx = str(state.get("tint") or "#74B8FC")
+        trans = bool(state.get("transparency", True))
+        op = float(state.get("opacity", 0.36))
+        _draw_aero_glass_square(cr, 3.0, 2.0, w - 6.0, h - 6.0, hx, transparent=trans, opacity=op, radius=4.0)
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_win7_swatch_gem(hex_color: str, width: int = 52, height: int = 40) -> Gtk.DrawingArea:
+    """Authentic Windows 7 Window Color beveled glass swatch tile."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(width)
+    da.set_content_height(height)
+    da.set_halign(Gtk.Align.CENTER)
+    da.set_valign(Gtk.Align.CENTER)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        _draw_aero_glass_square(
+            cr,
+            1.0,
+            1.0,
+            w - 2.0,
+            h - 2.0,
+            hex_color,
+            transparent=True,
+            opacity=0.45,
+            radius=3.5,
+        )
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_hsv_gradient_bar(mode: str, hsv_state: dict[str, Any]) -> Gtk.DrawingArea:
+    """Live Cairo HSV gradient strip for Hue / Saturation / Brightness mixer sliders."""
+    da = Gtk.DrawingArea()
+    da.set_hexpand(True)
+    da.set_content_height(10)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        h_deg = float(hsv_state.get("h", 210.0))
+        s_pct = float(hsv_state.get("s", 60.0))
+        v_pct = float(hsv_state.get("v", 95.0))
+        grad = cairo.LinearGradient(0.0, 0.0, float(w), 0.0)
+        if mode == "h":
+            for i in range(7):
+                frac = i / 6.0
+                r, g, b = colorsys.hsv_to_rgb(frac, 0.85, 0.95)
+                grad.add_color_stop_rgb(frac, r, g, b)
+        elif mode == "s":
+            r0, g0, b0 = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, 0.0, max(0.25, v_pct / 100.0))
+            r1, g1, b1 = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, 1.0, max(0.25, v_pct / 100.0))
+            grad.add_color_stop_rgb(0.0, r0, g0, b0)
+            grad.add_color_stop_rgb(1.0, r1, g1, b1)
+        else:
+            r0, g0, b0 = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, s_pct / 100.0, 0.0)
+            r1, g1, b1 = colorsys.hsv_to_rgb((h_deg % 360.0) / 360.0, s_pct / 100.0, 1.0)
+            grad.add_color_stop_rgb(0.0, r0, g0, b0)
+            grad.add_color_stop_rgb(1.0, r1, g1, b1)
+        cr.set_source(grad)
+        cr.rectangle(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
+        cr.fill()
+        cr.set_source_rgba(0.45, 0.54, 0.64, 0.72)
+        cr.set_line_width(1.0)
+        cr.rectangle(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
+        cr.stroke()
+
+    da.set_draw_func(_draw)
+    return da
+
 
 def _make_theme_preview_widget(
     tint_hex: str,
@@ -2104,11 +3887,7 @@ def _make_theme_preview_widget(
         try:
             pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(wallpaper_path), 156, 88, False)
             if pb is not None:
-                surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, pb.get_width(), pb.get_height())
-                tcr = cairo.Context(surf)
-                Gdk.cairo_set_source_pixbuf(tcr, pb, 0, 0)
-                tcr.paint()
-                thumb_surface[0] = surf
+                thumb_surface[0] = _pixbuf_to_surface(pb)
         except Exception:
             thumb_surface[0] = None
 
@@ -2364,10 +4143,15 @@ def rebuild_users_page(win: Any, collect_user_info_fn: Callable[[], dict[str, An
     t = win.i18n.t
     uinfo = collect_user_info_fn()
 
+    def _open_change_pic_from_users() -> None:
+        win._change_picture_return_page = "users"
+        win.navigate("change_picture", record_history=True)
+
     shell, pane = win._make_subpage_shell(
         "users",
         primary_links=[
             (t("app.users"), lambda: None, True),
+            (t("usr.link_change_pic"), _open_change_pic_from_users, False),
             (t("usr.btn_gnome"), lambda: win._dispatch_action(("gcc", "users")), False),
             (t("usr.btn_home"), lambda: win._dispatch_action(("app", "explorer-home")), False),
         ],
@@ -2696,9 +4480,14 @@ def rebuild_users_page(win: Any, collect_user_info_fn: Callable[[], dict[str, An
     act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     act_row.set_margin_top(6)
 
+    btn_chg_pic = Gtk.Button(label=t("usr.link_change_pic"))
+    btn_chg_pic.add_css_class("aero7-win7-btn")
+    btn_chg_pic.add_css_class("primary")
+    btn_chg_pic.connect("clicked", lambda _b: _open_change_pic_from_users())
+    act_row.append(btn_chg_pic)
+
     btn_gcc = Gtk.Button(label=t("usr.btn_gnome"))
     btn_gcc.add_css_class("aero7-win7-btn")
-    btn_gcc.add_css_class("primary")
     btn_gcc.connect("clicked", lambda _b: win._dispatch_action(("gcc", "users")))
     act_row.append(btn_gcc)
 
@@ -2710,31 +4499,37 @@ def rebuild_users_page(win: Any, collect_user_info_fn: Callable[[], dict[str, An
 
 
 # ---------------------------------------------------------------------------
-# Sub-Page B (M3.4): Upgraded Personalization (Themes, Slideshow, Glass)
+# Sub-Page B (M9.1): Authentic Windows 7 Ultimate Personalization Hub
 # ---------------------------------------------------------------------------
 
 def _apply_aero_theme_settings(win: Any, theme: dict[str, Any]) -> None:
-    """Apply glass color, opacity, blur radius, streak intensity & optional effects live."""
+    """Apply glass color, opacity, blur radius, transparency, streak intensity & effects live."""
     gs = win.gsettings
     if gs is None:
         return
     prev_sync = win._syncing
     win._syncing = True
     try:
-        tint = str(theme.get("glass_tint_color") or "#246BB2")
+        tint = str(theme.get("glass_tint_color") or "#74B8FC")
         if _schema_has_key(gs, "glass-tint-color"):
             gs.set_string("glass-tint-color", tint)
-        if _schema_has_key(gs, "glass-opacity"):
-            gs.set_double("glass-opacity", _clamp_float(theme.get("glass_opacity"), 0.12, 0.85, 0.34))
-        if _schema_has_key(gs, "blur-radius"):
-            gs.set_int("blur-radius", _clamp_int(theme.get("blur_radius"), 0, 64, 26))
-        if _schema_has_key(gs, "window-glass-opacity"):
-            gs.set_double(
-                "window-glass-opacity",
-                _clamp_float(theme.get("window_glass_opacity"), 0.10, 0.75, 0.26),
-            )
-        if _schema_has_key(gs, "window-blur-radius"):
-            gs.set_int("window-blur-radius", _clamp_int(theme.get("window_blur_radius"), 0, 48, 22))
+        trans = bool(theme.get("enable_glass_transparency", True))
+        if _schema_has_key(gs, "enable-glass-transparency"):
+            gs.set_boolean("enable-glass-transparency", trans)
+        if not trans and not _schema_has_key(gs, "enable-glass-transparency"):
+            _write_transparency_enabled(gs, False)
+        else:
+            if _schema_has_key(gs, "glass-opacity"):
+                gs.set_double("glass-opacity", _clamp_float(theme.get("glass_opacity"), 0.12, 0.85, 0.34))
+            if _schema_has_key(gs, "blur-radius"):
+                gs.set_int("blur-radius", _clamp_int(theme.get("blur_radius"), 0, 64, 26))
+            if _schema_has_key(gs, "window-glass-opacity"):
+                gs.set_double(
+                    "window-glass-opacity",
+                    _clamp_float(theme.get("window_glass_opacity"), 0.10, 0.75, 0.26),
+                )
+            if _schema_has_key(gs, "window-blur-radius"):
+                gs.set_int("window-blur-radius", _clamp_int(theme.get("window_blur_radius"), 0, 48, 22))
         if "streak_intensity" in theme and _schema_has_key(gs, "streak-intensity"):
             gs.set_double(
                 "streak-intensity",
@@ -2754,88 +4549,72 @@ def _apply_aero_theme_settings(win: Any, theme: dict[str, Any]) -> None:
 
 
 def sync_personalization_from_gsettings(win: Any) -> None:
-    """Synchronize swatches, sliders, toggles & theme card highlights with Aero7 GSettings."""
+    """Synchronize Personalization Hub summaries & Window Color sub-page with live GSettings."""
+    wc_sync = getattr(win, "_wc_sync_fn", None)
+    if callable(wc_sync) and getattr(win, "current_page", "") == "window_color":
+        try:
+            wc_sync()
+        except Exception:
+            pass
+
     widgets = getattr(win, "_pers_widgets", None)
     if not widgets:
         return
-    gs = win.gsettings
-    prev_sync = win._syncing
-    win._syncing = True
-    try:
-        cur_hex = "#246BB2"
-        cur_blur = 26
-        cur_op = 0.34
-        if gs is not None:
-            try:
-                cur_hex = gs.get_string("glass-tint-color") or "#246BB2"
-                cur_blur = gs.get_int("blur-radius")
-                cur_op = gs.get_double("glass-opacity")
-            except Exception:
-                pass
-        pill = widgets.get("hex_pill")
-        if pill is not None:
-            pill.set_text(cur_hex.upper())
+    refresh_hub = widgets.get("refresh_hub_live")
+    if callable(refresh_hub):
+        try:
+            refresh_hub()
+        except Exception:
+            pass
 
-        for sw_hex, btn in widgets.get("swatches", []):
-            if sw_hex.upper() == cur_hex.upper():
-                btn.add_css_class("selected")
-            else:
-                btn.remove_css_class("selected")
 
-        for th_meta, th_btn in widgets.get("theme_cards", []):
-            matched = (
-                str(th_meta.get("glass_tint_color", "")).upper() == cur_hex.upper()
-                and abs(float(th_meta.get("glass_opacity", 0.34)) - cur_op) < 0.025
-                and abs(int(th_meta.get("blur_radius", 26)) - cur_blur) <= 1
-            )
-            if matched:
-                th_btn.add_css_class("selected")
-            else:
-                th_btn.remove_css_class("selected")
+def _describe_desktop_background_summary(live: dict[str, Any], t_fn: Callable[..., str]) -> str:
+    """Format the 1-line Desktop Background subtitle for the Personalization bottom bar."""
+    if live.get("picture_options") == "none":
+        return t_fn("pers.bottom.bg_solid")
+    slide = live.get("slideshow") or {}
+    if slide.get("enabled"):
+        tid = str(slide.get("theme_id") or "")
+        for bt in BUILTIN_AERO_THEMES:
+            if bt["id"] == tid:
+                return t_fn("pers.bottom.bg_slideshow_fmt", name=t_fn(bt["name_key"]))
+        sel = slide.get("selected_wallpapers") or []
+        if len(sel) >= 2:
+            return t_fn("pers.bottom.bg_multi_fmt", n=len(sel))
+        wps = discover_wallpapers(slide.get("folders") or [], limit=60)
+        return t_fn("pers.bottom.bg_multi_fmt", n=max(2, len(wps)))
 
-        defaults_num = {
-            "blur-radius": 26,
-            "glass-opacity": 0.34,
-            "window-blur-radius": 22,
-            "window-glass-opacity": 0.26,
-        }
-        for key, (sc, vl, is_int, unit) in widgets.get("sliders", {}).items():
-            val = defaults_num.get(key, 0)
-            if gs is not None:
-                try:
-                    val = gs.get_int(key) if is_int else gs.get_double(key)
-                except Exception:
-                    pass
-            sc.set_value(float(val))
-            vl.set_text(
-                f"{int(round(val))} {unit}" if is_int else f"{int(round(float(val) * 100))}%"
-            )
-
-        for key, sw in widgets.get("toggles", {}).items():
-            active = True
-            if gs is not None:
-                try:
-                    active = gs.get_boolean(key)
-                except Exception:
-                    pass
-            sw.set_active(active)
-    finally:
-        win._syncing = prev_sync
+    cur_p = _uri_to_local_path(live.get("picture_uri", ""))
+    if cur_p is not None:
+        low = str(cur_p).lower()
+        if "aero7-desktop" in low or "windows7" in low:
+            return t_fn("pers.bottom.bg_default")
+        for bt in BUILTIN_AERO_THEMES:
+            if f"/{bt['id']}/" in low.replace("\\", "/"):
+                return t_fn(bt["name_key"])
+        return cur_p.stem
+    return t_fn("pers.bottom.bg_default")
 
 
 def rebuild_personalization_page(
     win: Any,
-    make_glass_swatch_tile_fn: Callable[[str], Gtk.DrawingArea],
+    make_glass_swatch_tile_fn: Callable[[str], Gtk.DrawingArea] | None = None,
 ) -> None:
     """
-    Build the upgraded Windows 7 Personalization sub-page:
-      1. 6 Classic Win7 Aero Theme Cards + Save Current Theme
-      2. My Saved Custom Themes (~/.config/aero7-glass/themes/*.json)
-      3. Desktop Background & Slideshow (slideshow.json + systemd user timer)
-      4. 8 Aero7 Glass Color Swatches
-      5. Transparency & Frosted Blur Sliders
-      6. Aero7 Visual Effects Toggles & Actions
+    Build the 1:1 Windows 7 Ultimate Personalization Hub (M9.1):
+      - Left Sidebar: Control Panel Home, Change desktop icons (M9.7 dialog),
+        Change mouse pointers (M9.8 Track C dialog), Change your account picture
+        (M9.7 wizard page), and bottom See also (Display / Taskbar & Start Menu / Ease of Access).
+      - Center Scrollable White Bordered Theme Gallery:
+          * My Themes (live Unsaved Theme detection + Save theme + saved custom themes with right-click/delete)
+          * Aero Themes (7) (Windows 7 / Architecture / Characters / Landscapes / Nature / Scenes / China)
+            with Cairo Win7 stacked wallpaper collage + bottom-left translucent Aero Glass color square.
+      - Bottom 3 Entry Tiles ONLY (NO Screen Saver):
+          * Desktop Background (M9.2)
+          * Window Color (M9.3)
+          * Sounds (M9.4 Track C bridge)
     """
+    _ = make_glass_swatch_tile_fn
     container = win._page_containers["personalization"]
     _clear_box(container)
     win._pers_widgets = {}
@@ -2843,29 +4622,31 @@ def rebuild_personalization_page(
     gs = win.gsettings
     has_gs = gs is not None
 
+    def _open_change_picture() -> None:
+        win._change_picture_return_page = "personalization"
+        win.navigate("change_picture", record_history=True)
+
     shell, pane = win._make_subpage_shell(
         "personalization",
         primary_links=[
-            (t("app.personalization"), lambda: None, True),
-            (t("pers.sidebar_fonts"), lambda: win.navigate("fonts"), False),
-            (t("app.region"), lambda: win.navigate("region"), False),
-            (t("app.gadgets"), lambda: win._dispatch_action(("app", "gadgets")), False),
-            (t("cat.appearance.prefs"), lambda: win._dispatch_action(("app", "aero7-prefs")), False),
+            (t("pers.sidebar.desktop_icons"), lambda: open_desktop_icons_dialog(win), False),
+            (t("pers.sidebar.mouse_pointers"), lambda: open_mouse_pointers_dialog(win), False),
+            (t("pers.sidebar.account_picture"), _open_change_picture, False),
         ],
         see_also_links=[
             (t("app.display"), lambda: win.navigate("display")),
-            (t("app.mouse"), lambda: win.navigate("mouse")),
-            (t("app.sound"), lambda: win.navigate("sound")),
-            (t("app.users"), lambda: win.navigate("users")),
+            (t("pers.sidebar.taskbar_start"), lambda: win._dispatch_action(("app", "aero7-prefs"))),
+            (t("pers.sidebar.ease_access"), lambda: win._dispatch_action(("gcc", "universal-access"))),
         ],
+        scrollable=False,
     )
     container.append(shell)
 
-    title = Gtk.Label(label=t("pers.title"), xalign=0.0)
+    title = Gtk.Label(label=t("pers.hub_title"), xalign=0.0)
     title.add_css_class("cp-page-title")
     pane.append(title)
 
-    sub = Gtk.Label(label=t("pers.subtitle"), xalign=0.0)
+    sub = Gtk.Label(label=t("pers.hub_subtitle"), xalign=0.0)
     sub.add_css_class("cp-page-subtitle")
     sub.set_wrap(True)
     pane.append(sub)
@@ -2876,196 +4657,140 @@ def rebuild_personalization_page(
         warn.set_wrap(True)
         pane.append(warn)
 
-    # ------------------------------------------------------------------
-    # Section 1: 6 Classic Win7 Aero Themes
-    # ------------------------------------------------------------------
-    pane.append(win._make_section_header(t("pers.sec_themes")))
+    # Center White Bordered Scrollable Theme Gallery (1:1 Win7)
+    gallery_frame = Gtk.ScrolledWindow()
+    gallery_frame.add_css_class("cp-pers-gallery-frame")
+    gallery_frame.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    gallery_frame.set_hexpand(True)
+    gallery_frame.set_vexpand(True)
+    gallery_frame.set_min_content_height(260)
+    pane.append(gallery_frame)
 
-    th_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    th_hint = Gtk.Label(label=t("pers.themes_hint"), xalign=0.0)
-    th_hint.add_css_class("cp-page-subtitle")
-    th_hint.set_hexpand(True)
-    th_hint.set_wrap(True)
-    th_hdr_row.append(th_hint)
+    gallery_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    gallery_inner.add_css_class("cp-pers-gallery-inner")
+    gallery_frame.set_child(gallery_inner)
 
-    btn_save_theme = Gtk.Button(label=t("pers.btn_save_theme"))
-    btn_save_theme.add_css_class("aero7-win7-btn")
-    btn_save_theme.set_valign(Gtk.Align.CENTER)
-    th_hdr_row.append(btn_save_theme)
-    pane.append(th_hdr_row)
+    my_themes_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    gallery_inner.append(my_themes_section)
 
-    theme_flow = Gtk.FlowBox()
-    theme_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-    theme_flow.set_homogeneous(True)
-    theme_flow.set_min_children_per_line(3)
-    theme_flow.set_max_children_per_line(3)
-    theme_flow.set_column_spacing(10)
-    theme_flow.set_row_spacing(10)
-    theme_flow.set_margin_top(6)
-    pane.append(theme_flow)
+    aero_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    gallery_inner.append(aero_section)
 
-    theme_cards: list[tuple[dict[str, Any], Gtk.Button]] = []
+    # Bottom 3-Entry Bar (Desktop Background | Window Color | Sounds — STRICTLY NO Screen Saver)
+    bottom_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    bottom_bar.add_css_class("cp-pers-bottom-bar")
+    bottom_bar.set_homogeneous(True)
+    bottom_bar.set_margin_top(6)
+    pane.append(bottom_bar)
 
-    def _apply_builtin_theme(theme_def: dict[str, Any]) -> None:
-        _apply_aero_theme_settings(win, theme_def)
-        th_name = t(theme_def["name_key"])
-        win._show_notice(t("pers.theme_applied", name=th_name))
+    color_icon_state: dict[str, Any] = {"tint": "#74B8FC", "transparency": True, "opacity": 0.34}
+    bottom_refs: dict[str, Any] = {}
 
-        def _wp_worker() -> None:
-            wp_path = ensure_builtin_theme_wallpaper(theme_def)
-            if wp_path is not None:
-                GLib.idle_add(lambda p=wp_path: (set_gnome_wallpaper(p, "zoom"), False)[1])
-
-        threading.Thread(target=_wp_worker, daemon=True).start()
-
-    for th in BUILTIN_AERO_THEMES:
+    def _make_bottom_entry(
+        icon_slot: Gtk.Box,
+        title_text: str,
+        on_click: Callable[[], Any],
+    ) -> Gtk.Label:
         btn = Gtk.Button()
-        btn.add_css_class("cp-theme-card-btn")
+        btn.add_css_class("cp-pers-bottom-tile")
         btn.set_cursor_from_name("pointer")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row.set_halign(Gtk.Align.START)
+        row.set_valign(Gtk.Align.CENTER)
+        row.append(icon_slot)
 
-        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-        col.set_halign(Gtk.Align.CENTER)
+        txt_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        txt_col.set_valign(Gtk.Align.CENTER)
+        tl = Gtk.Label(label=title_text, xalign=0.0)
+        tl.add_css_class("cp-pers-bottom-title")
+        txt_col.append(tl)
+        sl = Gtk.Label(label="", xalign=0.0)
+        sl.add_css_class("cp-pers-bottom-sub")
+        sl.set_ellipsize(Pango.EllipsizeMode.END)
+        sl.set_max_width_chars(24)
+        txt_col.append(sl)
+        row.append(txt_col)
+        btn.set_child(row)
+        btn.connect("clicked", lambda _b: on_click())
+        bottom_bar.append(btn)
+        return sl
 
-        # For Aero Sky, preview the actual installed aero7-desktop.png if present
-        wp_preview: Path | None = None
-        if th.get("wallpaper_primary"):
-            cand_png = _aero7_wallpapers_dir() / "aero7-desktop.png"
-            if _safe_is_file(cand_png):
-                wp_preview = cand_png
+    bg_icon_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+    bg_sub_lbl = _make_bottom_entry(
+        bg_icon_slot,
+        t("pers.bottom.bg_title"),
+        lambda: win.navigate("desktop_background", record_history=True),
+    )
 
-        col.append(
-            _make_theme_preview_widget(
-                th["glass_tint_color"],
-                float(th["glass_opacity"]),
-                palette=th["palette"],
-                wallpaper_path=wp_preview,
+    color_icon_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+    color_gem_da = _make_bottom_tile_color_icon(color_icon_state)
+    color_icon_slot.append(color_gem_da)
+    color_sub_lbl = _make_bottom_entry(
+        color_icon_slot,
+        t("pers.bottom.color_title"),
+        lambda: win.navigate("window_color", record_history=True),
+    )
+
+    snd_icon_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+    snd_icon_slot.append(make_color_icon("aero7-cp-sound", 34, "cp-cat-icon", fallback="audio-volume-high"))
+    snd_sub_lbl = _make_bottom_entry(
+        snd_icon_slot,
+        t("pers.bottom.sound_title"),
+        lambda: win.navigate("personalization_sound", record_history=True),
+    )
+
+    bottom_refs["bg_icon_slot"] = bg_icon_slot
+    bottom_refs["bg_sub"] = bg_sub_lbl
+    bottom_refs["color_da"] = color_gem_da
+    bottom_refs["color_sub"] = color_sub_lbl
+    bottom_refs["snd_sub"] = snd_sub_lbl
+
+    aero_card_buttons: dict[str, Gtk.Button] = {}
+    apply_gen = [0]
+
+    def _refresh_bottom_summaries(live: dict[str, Any] | None = None) -> None:
+        if live is None:
+            live = _collect_live_theme_fingerprint(win.gsettings)
+        # 1. Desktop Background summary + mini monitor icon
+        bg_sub_lbl.set_text(_describe_desktop_background_summary(live, t))
+        _clear_box(bg_icon_slot)
+        is_solid = live.get("picture_options") == "none"
+        wp_p = None if is_solid else _uri_to_local_path(live.get("picture_uri", ""))
+        bg_icon_slot.append(
+            _make_bottom_tile_bg_icon(
+                wp_p,
+                solid_color=live.get("primary_color") if is_solid else None,
+                tint_hex=live.get("tint", "#74B8FC"),
             )
         )
 
-        name_lbl = Gtk.Label(label=t(th["name_key"]))
-        name_lbl.add_css_class("cp-theme-card-title")
-        col.append(name_lbl)
+        # 2. Window Color summary + live gem icon
+        tint_hex = live.get("tint", "#74B8FC")
+        trans = bool(live.get("transparency", True))
+        op = 0.34
+        if win.gsettings is not None and _schema_has_key(win.gsettings, "glass-opacity"):
+            try:
+                op = float(win.gsettings.get_double("glass-opacity"))
+            except Exception:
+                pass
+        color_icon_state["tint"] = tint_hex
+        color_icon_state["transparency"] = trans
+        color_icon_state["opacity"] = op
+        color_gem_da.queue_draw()
+        cname = _find_win7_swatch_name(tint_hex, t)
+        if not trans:
+            cname = t("pers.bottom.color_opaque_fmt", name=cname)
+        color_sub_lbl.set_text(cname)
 
-        meta_lbl = Gtk.Label(
-            label=f"{th['glass_tint_color']} · {int(round(th['glass_opacity'] * 100))}% · {th['blur_radius']}px"
-        )
-        meta_lbl.add_css_class("cp-theme-card-meta")
-        col.append(meta_lbl)
+        # 3. Sounds summary
+        snd_sub_lbl.set_text(get_active_sound_scheme_summary(t))
 
-        btn.set_child(col)
-        btn.connect("clicked", lambda _b, td=th: _apply_builtin_theme(td))
-        theme_flow.append(btn)
-        theme_cards.append((th, btn))
-
-    win._pers_widgets["theme_cards"] = theme_cards
-
-    # ------------------------------------------------------------------
-    # Section 2: My Saved Custom Themes (~/.config/aero7-glass/themes/*.json)
-    # ------------------------------------------------------------------
-    pane.append(win._make_section_header(t("pers.sec_custom_themes")))
-
-    custom_themes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-    pane.append(custom_themes_box)
-
-    def _populate_custom_themes() -> None:
-        _clear_box(custom_themes_box)
-        custom_list = load_custom_themes()
-        if not custom_list:
-            empty_lbl = Gtk.Label(label=t("pers.custom_empty"), xalign=0.0)
-            empty_lbl.add_css_class("cp-page-subtitle")
-            empty_lbl.set_wrap(True)
-            custom_themes_box.append(empty_lbl)
-            return
-
-        cflow = Gtk.FlowBox()
-        cflow.set_selection_mode(Gtk.SelectionMode.NONE)
-        cflow.set_homogeneous(True)
-        cflow.set_min_children_per_line(2)
-        cflow.set_max_children_per_line(3)
-        cflow.set_column_spacing(10)
-        cflow.set_row_spacing(10)
-        custom_themes_box.append(cflow)
-
-        for cth in custom_list:
-            wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            wrap.add_css_class("cp-custom-theme-wrap")
-
-            apply_btn = Gtk.Button()
-            apply_btn.add_css_class("cp-theme-card-btn")
-            apply_btn.set_cursor_from_name("pointer")
-
-            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            col.set_halign(Gtk.Align.CENTER)
-            wp_local = _uri_to_local_path(cth.get("wallpaper_uri", ""))
-            if wp_local is not None and not _safe_is_file(wp_local):
-                wp_local = None
-
-            col.append(
-                _make_theme_preview_widget(
-                    cth["glass_tint_color"],
-                    float(cth["glass_opacity"]),
-                    wallpaper_path=wp_local,
-                )
-            )
-            nlbl = Gtk.Label(label=cth["name"])
-            nlbl.add_css_class("cp-theme-card-title")
-            nlbl.set_ellipsize(Pango.EllipsizeMode.END)
-            nlbl.set_max_width_chars(20)
-            col.append(nlbl)
-
-            mlbl = Gtk.Label(
-                label=f"{cth['glass_tint_color']} · {int(round(cth['glass_opacity'] * 100))}% · {cth['blur_radius']}px"
-            )
-            mlbl.add_css_class("cp-theme-card-meta")
-            col.append(mlbl)
-            apply_btn.set_child(col)
-
-            def _on_apply_custom(_b: Gtk.Button, data: dict[str, Any] = cth) -> None:
-                _apply_aero_theme_settings(win, data)
-                wp_uri = data.get("wallpaper_uri", "")
-                if wp_uri:
-                    local_p = _uri_to_local_path(wp_uri)
-                    if local_p is not None and _safe_is_file(local_p):
-                        set_gnome_wallpaper(local_p, data.get("picture_options") or "zoom")
-                win._show_notice(t("pers.theme_applied", name=data["name"]))
-
-            apply_btn.connect("clicked", _on_apply_custom)
-            wrap.append(apply_btn)
-
-            del_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            del_row.set_halign(Gtk.Align.END)
-            del_btn = Gtk.Button(label=t("pers.btn_delete"))
-            del_btn.add_css_class("cp-mini-danger-btn")
-            del_btn.set_cursor_from_name("pointer")
-
-            def _on_delete_custom(_b: Gtk.Button, data: dict[str, Any] = cth) -> None:
-                def _confirmed() -> None:
-                    if delete_custom_theme(data["path"]):
-                        win._show_notice(t("pers.theme_deleted", name=data["name"]))
-                        _populate_custom_themes()
-
-                show_aero7_confirm_dialog(
-                    win,
-                    title=t("pers.theme_delete_title"),
-                    message=t("pers.theme_delete_msg", name=data["name"]),
-                    on_confirm=_confirmed,
-                    confirm_label=t("pers.btn_delete"),
-                    cancel_label=t("pers.btn_cancel"),
-                    icon_name="dialog-warning",
-                    default_cancel=True,
-                )
-
-            del_btn.connect("clicked", _on_delete_custom)
-            del_row.append(del_btn)
-            wrap.append(del_row)
-            cflow.append(wrap)
-
-    def _on_save_theme_clicked(_btn: Gtk.Button) -> None:
+    def _on_save_theme_clicked(*_args: Any) -> None:
         def _do_save(entered_name: str) -> None:
             ok, _path, err = save_current_custom_theme(entered_name, win.gsettings)
             if ok:
                 win._show_notice(t("pers.theme_saved", name=entered_name))
-                _populate_custom_themes()
+                _rebuild_theme_gallery()
             else:
                 win._show_notice(t("pers.theme_save_failed", err=err))
 
@@ -3080,206 +4805,2125 @@ def rebuild_personalization_page(
             select_stem=False,
         )
 
-    btn_save_theme.connect("clicked", _on_save_theme_clicked)
-    _populate_custom_themes()
+    def _apply_builtin_theme(theme_def: dict[str, Any]) -> None:
+        apply_gen[0] += 1
+        cur_gen = apply_gen[0]
+        _apply_aero_theme_settings(win, theme_def)
+        apply_sound_scheme(str(theme_def.get("sound_scheme") or "Aero7-Sounds"))
+        save_active_theme_state({"kind": "builtin", "id": theme_def["id"]})
+        th_name = t(theme_def["name_key"])
+        win._show_notice(t("pers.theme_applied", name=th_name))
 
-    # ------------------------------------------------------------------
-    # Section 3: Desktop Background & Wallpaper Slideshow
-    # ------------------------------------------------------------------
-    pane.append(win._make_section_header(t("pers.sec_slideshow")))
+        def _wp_worker() -> None:
+            wps = resolve_theme_wallpapers(theme_def, ensure_fallback=True)
+            is_slide = bool(theme_def.get("slideshow", False)) and len(wps) >= 2
+            first_wp = wps[0] if wps else None
+            interval_min = int(theme_def.get("interval_minutes", 30))
 
-    slide_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    slide_card.add_css_class("cp-card")
-    pane.append(slide_card)
-
-    slide_cfg = load_slideshow_config()
-    slide_syncing = [False]
-
-    # Top row: Enable switch + status pill
-    en_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    en_lbl = Gtk.Label(label=t("pers.slide_enable"), xalign=0.0)
-    en_lbl.add_css_class("cp-field-val-strong")
-    en_lbl.set_hexpand(True)
-    en_lbl.set_wrap(True)
-    en_row.append(en_lbl)
-
-    status_pill = Gtk.Label(label=t("pers.slide_status_off"))
-    status_pill.add_css_class("cp-status-pill")
-    status_pill.add_css_class("offline")
-    status_pill.set_valign(Gtk.Align.CENTER)
-    en_row.append(status_pill)
-
-    sw_slide = Gtk.Switch()
-    sw_slide.add_css_class("cp-switch")
-    sw_slide.set_valign(Gtk.Align.CENTER)
-    sw_slide.set_active(bool(slide_cfg.get("enabled", False)))
-    en_row.append(sw_slide)
-    slide_card.append(en_row)
-
-    def _update_slide_status_pill(code: str) -> None:
-        status_pill.remove_css_class("online")
-        status_pill.remove_css_class("offline")
-        if code == "systemd":
-            status_pill.set_text(t("pers.slide_status_systemd"))
-            status_pill.add_css_class("online")
-        elif code == "saved":
-            status_pill.set_text(t("pers.slide_status_saved"))
-            status_pill.add_css_class("online")
-        else:
-            status_pill.set_text(t("pers.slide_status_off"))
-            status_pill.add_css_class("offline")
-
-    def _probe_initial_status() -> None:
-        st = probe_slideshow_timer_status()
-        GLib.idle_add(lambda: (_update_slide_status_pill(st), False)[1])
-
-    threading.Thread(target=_probe_initial_status, daemon=True).start()
-
-    # Folder chips + Add Folder button
-    folder_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    fl_lbl = Gtk.Label(label=t("pers.slide_folders"), xalign=0.0)
-    fl_lbl.add_css_class("cp-field-key")
-    fl_lbl.set_valign(Gtk.Align.CENTER)
-    folder_hdr.append(fl_lbl)
-
-    wp_count_lbl = Gtk.Label(label="", xalign=0.0)
-    wp_count_lbl.add_css_class("cp-meta-pill")
-    wp_count_lbl.set_valign(Gtk.Align.CENTER)
-    folder_hdr.append(wp_count_lbl)
-
-    spacer_fl = Gtk.Box()
-    spacer_fl.set_hexpand(True)
-    folder_hdr.append(spacer_fl)
-
-    btn_add_folder = Gtk.Button(label=t("pers.slide_add_folder"))
-    btn_add_folder.add_css_class("aero7-win7-btn")
-    folder_hdr.append(btn_add_folder)
-    slide_card.append(folder_hdr)
-
-    folders_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    slide_card.append(folders_wrap)
-
-    # Wallpaper thumbnail strip (click any thumbnail to apply immediately)
-    wp_scroll = Gtk.ScrolledWindow()
-    wp_scroll.add_css_class("cp-wp-strip-scroll")
-    wp_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-    wp_scroll.set_min_content_height(78)
-    wp_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    wp_strip.set_margin_top(4)
-    wp_strip.set_margin_bottom(4)
-    wp_strip.set_margin_start(4)
-    wp_strip.set_margin_end(4)
-    wp_scroll.set_child(wp_strip)
-    slide_card.append(wp_scroll)
-
-    discovered_wallpapers: list[Path] = []
-    wp_strip_gen = [0]
-
-    def _commit_slideshow(show_notice: bool = False) -> None:
-        if slide_syncing[0]:
-            return
-
-        def _done(code: str) -> None:
-            _update_slide_status_pill(code)
-            if show_notice:
-                win._show_notice(t("pers.slide_updated"))
-
-        sync_slideshow_systemd_async(slide_cfg, on_done=_done)
-
-    def _refresh_folders_and_wallpapers() -> None:
-        wp_strip_gen[0] += 1
-        cur_gen = wp_strip_gen[0]
-
-        _clear_box(folders_wrap)
-        folders = slide_cfg.get("folders", [])
-        for idx, fstr in enumerate(folders):
-            frow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            frow.add_css_class("cp-folder-chip")
-            ic = make_color_icon("folder-pictures", 16, "cp-cat-icon", fallback="folder")
-            frow.append(ic)
-            pl = Gtk.Label(label=fstr, xalign=0.0)
-            pl.add_css_class("cp-field-val")
-            pl.set_hexpand(True)
-            pl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-            pl.set_tooltip_text(fstr)
-            frow.append(pl)
-
-            if len(folders) > 1:
-                rm_btn = Gtk.Button(label="×")
-                rm_btn.add_css_class("cp-mini-danger-btn")
-                rm_btn.set_tooltip_text(t("pers.slide_remove_folder"))
-                rm_btn.set_cursor_from_name("pointer")
-
-                def _remove(_b: Gtk.Button, i: int = idx) -> None:
-                    cur = slide_cfg.get("folders", [])
-                    if 0 <= i < len(cur) and len(cur) > 1:
-                        cur.pop(i)
-                        _refresh_folders_and_wallpapers()
-                        _commit_slideshow(show_notice=True)
-
-                rm_btn.connect("clicked", _remove)
-                frow.append(rm_btn)
-            folders_wrap.append(frow)
-
-        folders_snapshot = list(folders)
-        cur_wp_path = _uri_to_local_path(get_current_gnome_wallpaper_uri())
-
-        def _scan_and_decode() -> None:
-            wps = discover_wallpapers(folders_snapshot, limit=240)
-            thumbs: list[tuple[Path, GdkPixbuf.Pixbuf]] = []
-            for wp in wps[:24]:
-                try:
-                    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(wp), 104, 60, False)
-                    if pb is not None:
-                        thumbs.append((wp, pb))
-                except Exception:
-                    continue
-
-            def _apply_thumbs() -> bool:
-                if wp_strip_gen[0] != cur_gen:
+            def _commit_on_main() -> bool:
+                if apply_gen[0] != cur_gen:
                     return False
-                discovered_wallpapers.clear()
-                discovered_wallpapers.extend(wps)
-                wp_count_lbl.set_text(t("pers.slide_count", n=len(discovered_wallpapers)))
-                _clear_box(wp_strip)
-                if not thumbs:
-                    em = Gtk.Label(label=t("pers.slide_no_wallpapers"), xalign=0.0)
-                    em.add_css_class("cp-page-subtitle")
-                    em.set_margin_start(6)
-                    wp_strip.append(em)
-                    return False
-
-                for wp, pb in thumbs:
-                    wbtn = Gtk.Button()
-                    wbtn.add_css_class("cp-wp-thumb-btn")
-                    wbtn.set_tooltip_text(str(wp))
-                    wbtn.set_cursor_from_name("pointer")
-                    if cur_wp_path is not None and wp == cur_wp_path:
-                        wbtn.add_css_class("selected")
-                    pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(pb))
-                    pic.set_size_request(104, 60)
-                    wbtn.set_child(pic)
-
-                    def _pick_wp(_b: Gtk.Button, target_wp: Path = wp) -> None:
-                        if set_gnome_wallpaper(target_wp, slide_cfg.get("picture_options") or "zoom"):
-                            slide_cfg["last_wallpaper"] = str(target_wp)
-                            save_slideshow_config(slide_cfg)
-                            win._show_notice(t("pers.slide_wp_set", name=target_wp.name))
-                            _refresh_folders_and_wallpapers()
-
-                    wbtn.connect("clicked", _pick_wp)
-                    wp_strip.append(wbtn)
+                if first_wp is not None:
+                    set_gnome_wallpaper(first_wp, "zoom")
+                slide_cfg = load_slideshow_config()
+                slide_cfg["enabled"] = is_slide
+                slide_cfg["picture_options"] = "zoom"
+                slide_cfg["interval_minutes"] = interval_min
+                slide_cfg["interval_seconds"] = interval_min * 60
+                slide_cfg["shuffle"] = False
+                slide_cfg["theme_id"] = str(theme_def["id"])
+                if wps:
+                    slide_cfg["folders"] = [str(wps[0].parent)]
+                    slide_cfg["selected_wallpapers"] = [str(p) for p in wps] if is_slide else []
+                    slide_cfg["last_wallpaper"] = str(first_wp)
+                    slide_cfg["current_index"] = 0
+                save_slideshow_config(slide_cfg)
+                sync_slideshow_systemd_async(slide_cfg)
+                _rebuild_theme_gallery()
                 return False
 
-            GLib.idle_add(_apply_thumbs)
+            GLib.idle_add(_commit_on_main)
 
-        threading.Thread(target=_scan_and_decode, daemon=True).start()
+        threading.Thread(target=_wp_worker, daemon=True).start()
 
-    def _on_add_folder(_btn: Gtk.Button) -> None:
+    def _apply_custom_theme(data: dict[str, Any]) -> None:
+        _apply_aero_theme_settings(win, data)
+        if data.get("sound_scheme"):
+            apply_sound_scheme(str(data["sound_scheme"]))
+        pic_opt = str(data.get("picture_options") or "zoom")
+        saved_slide = data.get("slideshow") if isinstance(data.get("slideshow"), dict) else None
+        if pic_opt == "none":
+            set_gnome_solid_background(str(data.get("primary_color") or "#3A6EA5"))
+            scfg = load_slideshow_config()
+            scfg["enabled"] = False
+            scfg["theme_id"] = ""
+            save_slideshow_config(scfg)
+            sync_slideshow_systemd_async(scfg)
+        else:
+            wp_uri = str(data.get("wallpaper_uri") or "")
+            if wp_uri:
+                local_p = _uri_to_local_path(wp_uri)
+                if local_p is not None and _safe_is_file(local_p):
+                    set_gnome_wallpaper(local_p, pic_opt)
+            scfg = load_slideshow_config()
+            if saved_slide is not None:
+                scfg["enabled"] = bool(saved_slide.get("enabled", False))
+                if saved_slide.get("folders"):
+                    scfg["folders"] = list(saved_slide["folders"])
+                scfg["selected_wallpapers"] = list(saved_slide.get("selected_wallpapers") or [])
+                scfg["interval_seconds"] = int(saved_slide.get("interval_seconds", 1800))
+                scfg["interval_minutes"] = int(saved_slide.get("interval_minutes", 30))
+                scfg["shuffle"] = bool(saved_slide.get("shuffle", False))
+                scfg["picture_options"] = pic_opt
+                scfg["theme_id"] = str(saved_slide.get("theme_id") or "")
+            else:
+                scfg["enabled"] = False
+                scfg["theme_id"] = ""
+            save_slideshow_config(scfg)
+            sync_slideshow_systemd_async(scfg)
+
+        save_active_theme_state({"kind": "custom", "id": data["id"]})
+        win._show_notice(t("pers.theme_applied", name=data["name"]))
+        _rebuild_theme_gallery()
+
+    def _confirm_delete_custom(data: dict[str, Any]) -> None:
+        def _confirmed() -> None:
+            if delete_custom_theme(data["path"]):
+                win._show_notice(t("pers.theme_deleted", name=data["name"]))
+                _rebuild_theme_gallery()
+
+        show_aero7_confirm_dialog(
+            win,
+            title=t("pers.theme_delete_title"),
+            message=t("pers.theme_delete_msg", name=data["name"]),
+            on_confirm=_confirmed,
+            confirm_label=t("pers.btn_delete"),
+            cancel_label=t("pers.btn_cancel"),
+            icon_name="dialog-warning",
+            default_cancel=True,
+        )
+
+    def _rebuild_theme_gallery() -> None:
+        custom_list = load_custom_themes()
+        active_kind, active_id, live = detect_active_theme(win.gsettings, custom_list)
+
+        # ---- Group 1: My Themes (Unsaved Theme + Saved Custom Themes) ----
+        _clear_box(my_themes_section)
+        my_count = len(custom_list) + (1 if active_kind == "unsaved" else 0)
+
+        my_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        my_hdr.add_css_class("cp-pers-group-header")
+        my_lbl = Gtk.Label(label=t("pers.grp.my_themes", n=my_count), xalign=0.0)
+        my_lbl.add_css_class("cp-pers-group-title")
+        my_hdr.append(my_lbl)
+        my_rule = Gtk.Box()
+        my_rule.add_css_class("cp-section-rule")
+        my_rule.set_hexpand(True)
+        my_rule.set_valign(Gtk.Align.CENTER)
+        my_hdr.append(my_rule)
+
+        save_link = Gtk.Button(label=t("pers.link_save_theme"))
+        save_link.add_css_class("cp-inline-link-btn")
+        save_link.set_cursor_from_name("pointer")
+        save_link.connect("clicked", _on_save_theme_clicked)
+        my_hdr.append(save_link)
+        my_themes_section.append(my_hdr)
+
+        if my_count > 0:
+            my_flow = Gtk.FlowBox()
+            my_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+            my_flow.set_homogeneous(True)
+            my_flow.set_min_children_per_line(3)
+            my_flow.set_max_children_per_line(3)
+            my_flow.set_column_spacing(10)
+            my_flow.set_row_spacing(10)
+            my_themes_section.append(my_flow)
+
+            # Live "Unsaved Theme" card when current state diverges from saved/built-in themes
+            if active_kind == "unsaved":
+                u_btn = Gtk.Button()
+                u_btn.add_css_class("cp-theme-card-btn")
+                u_btn.add_css_class("selected")
+                u_btn.set_cursor_from_name("pointer")
+                u_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                u_col.set_halign(Gtk.Align.CENTER)
+
+                live_is_solid = live.get("picture_options") == "none"
+                live_slide = live.get("slideshow") or {}
+                live_wps: list[Path] = []
+                if not live_is_solid:
+                    if live_slide.get("enabled") and live_slide.get("selected_wallpapers"):
+                        live_wps = [
+                            Path(p) for p in live_slide["selected_wallpapers"][:3] if _safe_is_file(Path(p))
+                        ]
+                    if not live_wps:
+                        cur_wp = _uri_to_local_path(live.get("picture_uri", ""))
+                        if cur_wp is not None and _safe_is_file(cur_wp):
+                            live_wps = [cur_wp]
+
+                u_op = 0.34
+                if win.gsettings is not None and _schema_has_key(win.gsettings, "glass-opacity"):
+                    try:
+                        u_op = float(win.gsettings.get_double("glass-opacity"))
+                    except Exception:
+                        pass
+
+                u_col.append(
+                    _make_win7_theme_card_preview(
+                        live.get("tint", "#74B8FC"),
+                        u_op,
+                        wallpaper_paths=live_wps,
+                        stacked=bool(live_slide.get("enabled") and not live_is_solid),
+                        transparent=bool(live.get("transparency", True)),
+                        solid_color=live.get("primary_color") if live_is_solid else None,
+                    )
+                )
+                ulbl = Gtk.Label(label=t("pers.unsaved_theme"))
+                ulbl.add_css_class("cp-theme-card-title")
+                u_col.append(ulbl)
+                u_btn.set_child(u_col)
+                u_btn.connect("clicked", _on_save_theme_clicked)
+                my_flow.append(u_btn)
+
+            # Saved custom theme cards (with right-click Apply/Delete menu + corner delete button)
+            for cth in custom_list:
+                card_ov = Gtk.Overlay()
+                apply_btn = Gtk.Button()
+                apply_btn.add_css_class("cp-theme-card-btn")
+                if active_kind == "custom" and active_id == cth["id"]:
+                    apply_btn.add_css_class("selected")
+                apply_btn.set_cursor_from_name("pointer")
+
+                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                col.set_halign(Gtk.Align.CENTER)
+                c_solid = cth.get("primary_color") if cth.get("picture_options") == "none" else None
+                c_slide = cth.get("slideshow") if isinstance(cth.get("slideshow"), dict) else {}
+                c_wps: list[Path] = []
+                if not c_solid:
+                    if c_slide.get("enabled") and c_slide.get("selected_wallpapers"):
+                        c_wps = [Path(p) for p in c_slide["selected_wallpapers"][:3] if _safe_is_file(Path(p))]
+                    if not c_wps:
+                        wp_local = _uri_to_local_path(cth.get("wallpaper_uri", ""))
+                        if wp_local is not None and _safe_is_file(wp_local):
+                            c_wps = [wp_local]
+
+                col.append(
+                    _make_win7_theme_card_preview(
+                        cth["glass_tint_color"],
+                        float(cth["glass_opacity"]),
+                        wallpaper_paths=c_wps,
+                        stacked=bool(c_slide.get("enabled") and not c_solid),
+                        transparent=bool(cth.get("enable_glass_transparency", True)),
+                        solid_color=c_solid,
+                    )
+                )
+                nlbl = Gtk.Label(label=cth["name"])
+                nlbl.add_css_class("cp-theme-card-title")
+                nlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                nlbl.set_max_width_chars(20)
+                col.append(nlbl)
+                apply_btn.set_child(col)
+                apply_btn.connect("clicked", lambda _b, d=cth: _apply_custom_theme(d))
+
+                # Right-click context popover (Apply / Delete)
+                rclick = Gtk.GestureClick()
+                rclick.set_button(3)
+
+                def _on_rclick(
+                    _g: Gtk.GestureClick,
+                    _n: int,
+                    _x: float,
+                    _y: float,
+                    anchor: Gtk.Button = apply_btn,
+                    d: dict[str, Any] = cth,
+                ) -> None:
+                    pop = win._make_popover(anchor)
+                    pbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                    win._add_popover_row(pbox, t("pers.menu_apply"), lambda: _apply_custom_theme(d), pop)
+                    win._add_popover_row(pbox, t("pers.menu_delete"), lambda: _confirm_delete_custom(d), pop)
+                    pop.set_child(pbox)
+                    pop.popup()
+
+                rclick.connect("pressed", _on_rclick)
+                apply_btn.add_controller(rclick)
+                card_ov.set_child(apply_btn)
+
+                # Subtle corner delete button for quick deletion
+                del_btn = Gtk.Button(label="×")
+                del_btn.add_css_class("cp-theme-del-badge")
+                del_btn.set_tooltip_text(t("pers.menu_delete"))
+                del_btn.set_halign(Gtk.Align.END)
+                del_btn.set_valign(Gtk.Align.START)
+                del_btn.set_margin_top(4)
+                del_btn.set_margin_end(4)
+                del_btn.set_cursor_from_name("pointer")
+                del_btn.connect("clicked", lambda _b, d=cth: _confirm_delete_custom(d))
+                card_ov.add_overlay(del_btn)
+                my_flow.append(card_ov)
+
+        # ---- Group 2: Aero Themes (7) ----
+        if not aero_card_buttons:
+            _clear_box(aero_section)
+            ae_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            ae_hdr.add_css_class("cp-pers-group-header")
+            ae_lbl = Gtk.Label(label=t("pers.grp.aero_themes", n=len(BUILTIN_AERO_THEMES)), xalign=0.0)
+            ae_lbl.add_css_class("cp-pers-group-title")
+            ae_hdr.append(ae_lbl)
+            ae_rule = Gtk.Box()
+            ae_rule.add_css_class("cp-section-rule")
+            ae_rule.set_hexpand(True)
+            ae_rule.set_valign(Gtk.Align.CENTER)
+            ae_hdr.append(ae_rule)
+            aero_section.append(ae_hdr)
+
+            theme_flow = Gtk.FlowBox()
+            theme_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+            theme_flow.set_homogeneous(True)
+            theme_flow.set_min_children_per_line(3)
+            theme_flow.set_max_children_per_line(3)
+            theme_flow.set_column_spacing(10)
+            theme_flow.set_row_spacing(10)
+            aero_section.append(theme_flow)
+
+            for th in BUILTIN_AERO_THEMES:
+                btn = Gtk.Button()
+                btn.add_css_class("cp-theme-card-btn")
+                btn.set_cursor_from_name("pointer")
+                btn.set_tooltip_text(f"{t(th['name_key'])} · {th['glass_tint_color']} · {t(th['sound_label_key'])}")
+
+                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                col.set_halign(Gtk.Align.CENTER)
+                wp_preview_list = resolve_theme_wallpapers(th, ensure_fallback=False)
+                col.append(
+                    _make_win7_theme_card_preview(
+                        th["glass_tint_color"],
+                        float(th["glass_opacity"]),
+                        palette=th["palette"],
+                        wallpaper_paths=wp_preview_list[:3],
+                        stacked=bool(th.get("slideshow", False)),
+                        transparent=True,
+                    )
+                )
+                name_lbl = Gtk.Label(label=t(th["name_key"]))
+                name_lbl.add_css_class("cp-theme-card-title")
+                col.append(name_lbl)
+                btn.set_child(col)
+                btn.connect("clicked", lambda _b, td=th: _apply_builtin_theme(td))
+                theme_flow.append(btn)
+                aero_card_buttons[th["id"]] = btn
+
+        for tid, btn in aero_card_buttons.items():
+            if active_kind == "builtin" and active_id == tid:
+                btn.add_css_class("selected")
+            else:
+                btn.remove_css_class("selected")
+
+        _refresh_bottom_summaries(live)
+
+    win._pers_widgets["refresh_hub_live"] = _rebuild_theme_gallery
+    _rebuild_theme_gallery()
+
+
+# ---------------------------------------------------------------------------
+# Sub-Page B2 (M9.2): Desktop Background (Grouped Multi-Select + Slideshow)
+# ---------------------------------------------------------------------------
+
+def rebuild_desktop_background_page(win: Any) -> None:
+    """
+    Build the 1:1 Windows 7 Desktop Background sub-page:
+      - Breadcrumb: Control Panel > Appearance and Personalization > Personalization > Desktop Background
+      - Full-width white pane (no left sidebar)
+      - Picture Location dropdown (Windows Desktop Backgrounds / 7 Theme Groups / Pictures Library / Solid Colors / Browse...)
+      - Select all / Clear all buttons
+      - Grouped wallpaper thumbnail grid with single-click preview + checkbox multi-select (auto-activates slideshow at >= 2)
+      - Picture position (Fill/Fit/Stretch/Tile/Center), Change picture every (10s..1d), Shuffle
+      - Save changes / Cancel (lossless rollback to pre-entry GNOME background & slideshow snapshot)
+    """
+    container = win._page_containers["desktop_background"]
+    _clear_box(container)
+    t = win.i18n.t
+
+    # Capture lossless pre-entry rollback snapshot
+    bg_snapshot = snapshot_gnome_background()
+    slide_snapshot = copy.deepcopy(load_slideshow_config())
+    active_theme_snapshot = load_active_theme_state()
+
+    pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    pane.add_css_class("cp-content-pane")
+    pane.set_hexpand(True)
+    pane.set_vexpand(True)
+    container.append(pane)
+
+    title = Gtk.Label(label=t("bg.title"), xalign=0.0)
+    title.add_css_class("cp-page-title")
+    pane.append(title)
+
+    sub = Gtk.Label(label=t("bg.subtitle"), xalign=0.0)
+    sub.add_css_class("cp-page-subtitle")
+    sub.set_wrap(True)
+    pane.append(sub)
+
+    # Initial live state
+    init_is_solid = bg_snapshot.get("picture-options") == "none"
+    init_solid_hex = (bg_snapshot.get("primary-color") or "#3A6EA5").strip().upper()
+    init_pos = str(bg_snapshot.get("picture-options") or slide_snapshot.get("picture_options") or "zoom")
+    valid_pos_ids = [p for p, _ in PICTURE_POSITIONS]
+    if init_pos not in valid_pos_ids:
+        init_pos = "zoom"
+
+    init_selected: list[str] = []
+    if not init_is_solid:
+        if slide_snapshot.get("enabled") and slide_snapshot.get("selected_wallpapers"):
+            init_selected = [
+                str(Path(p)) for p in slide_snapshot["selected_wallpapers"] if _safe_is_file(Path(p))
+            ]
+        if not init_selected:
+            cur_p = _uri_to_local_path(bg_snapshot.get("picture-uri", ""))
+            if cur_p is not None and _safe_is_file(cur_p):
+                init_selected = [str(cur_p)]
+
+    state: dict[str, Any] = {
+        "loc_id": "solid" if init_is_solid else "win_all",
+        "selected_paths": list(dict.fromkeys(init_selected)),
+        "solid_color": init_solid_hex if re.fullmatch(r"#[0-9A-F]{6}", init_solid_hex) else "#3A6EA5",
+        "picture_options": init_pos,
+        "interval_seconds": int(slide_snapshot.get("interval_seconds", 1800)),
+        "shuffle": bool(slide_snapshot.get("shuffle", False)),
+        "custom_folders": [],
+        "visible_paths": [],
+        "tile_checks": {},  # str(path) -> Gtk.CheckButton
+        "tile_overlays": {},  # str(path) -> Gtk.Widget
+        "group_checks": [],  # list of (group_paths, Gtk.CheckButton)
+        "syncing": False,
+        "gen": 0,
+    }
+
+    # Preserve any custom folder from slideshow.json not under default aero7 themes
+    pics_dir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or str(Path.home() / "Pictures")
+    for fld in slide_snapshot.get("folders", []):
+        fp = Path(os.path.expanduser(fld))
+        if not _safe_is_dir(fp):
+            continue
+        fstr = str(fp)
+        low = fstr.replace("\\", "/").lower()
+        if "/backgrounds/aero7-glass/" in low or low.endswith("/backgrounds") or fstr == pics_dir:
+            continue
+        if fstr not in state["custom_folders"]:
+            state["custom_folders"].append(fstr)
+
+    # Top toolbar: Picture location dropdown + Browse + Select all / Clear all
+    top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    pane.append(top_bar)
+
+    loc_lbl = Gtk.Label(label=t("bg.loc_label"), xalign=0.0)
+    loc_lbl.add_css_class("cp-field-val")
+    loc_lbl.set_valign(Gtk.Align.CENTER)
+    top_bar.append(loc_lbl)
+
+    loc_holder = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    loc_holder.set_hexpand(True)
+    top_bar.append(loc_holder)
+
+    btn_browse = Gtk.Button(label=t("bg.btn_browse"))
+    btn_browse.add_css_class("aero7-win7-btn")
+    top_bar.append(btn_browse)
+
+    btn_select_all = Gtk.Button(label=t("bg.btn_select_all"))
+    btn_select_all.add_css_class("aero7-win7-btn")
+    top_bar.append(btn_select_all)
+
+    btn_clear_all = Gtk.Button(label=t("bg.btn_clear_all"))
+    btn_clear_all.add_css_class("aero7-win7-btn")
+    top_bar.append(btn_clear_all)
+
+    # Middle Scrollable Thumbnail Gallery
+    gal_scroll = Gtk.ScrolledWindow()
+    gal_scroll.add_css_class("cp-bg-gallery-scroll")
+    gal_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    gal_scroll.set_hexpand(True)
+    gal_scroll.set_vexpand(True)
+    gal_scroll.set_min_content_height(240)
+    pane.append(gal_scroll)
+
+    gal_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    gal_inner.add_css_class("cp-bg-gallery-inner")
+    gal_scroll.set_child(gal_inner)
+
+    # Bottom Controls Row (Picture Position | Interval | Shuffle | Status Pill)
+    opts_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+    opts_row.set_margin_top(4)
+    pane.append(opts_row)
+
+    pos_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    pos_lbl = Gtk.Label(label=t("bg.pos_label"), xalign=0.0)
+    pos_lbl.add_css_class("cp-field-val")
+    pos_col.append(pos_lbl)
+    dd_pos = Gtk.DropDown.new_from_strings([t(k) for _, k in PICTURE_POSITIONS])
+    dd_pos.add_css_class("cp-dropdown")
+    dd_pos.set_selected(valid_pos_ids.index(state["picture_options"]))
+    pos_col.append(dd_pos)
+    opts_row.append(pos_col)
+
+    int_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    int_lbl = Gtk.Label(label=t("bg.interval_label"), xalign=0.0)
+    int_lbl.add_css_class("cp-field-val")
+    int_col.append(int_lbl)
+    dd_interval = Gtk.DropDown.new_from_strings([t(k) for _, k in SLIDESHOW_INTERVALS_SEC])
+    dd_interval.add_css_class("cp-dropdown")
+    # Pick closest interval index
+    best_int_idx = 8  # 30 minutes
+    best_diff = 10**9
+    for idx, (sec_val, _) in enumerate(SLIDESHOW_INTERVALS_SEC):
+        d = abs(sec_val - state["interval_seconds"])
+        if d < best_diff:
+            best_diff = d
+            best_int_idx = idx
+    dd_interval.set_selected(best_int_idx)
+    int_col.append(dd_interval)
+    opts_row.append(int_col)
+
+    chk_shuffle = Gtk.CheckButton(label=t("bg.shuffle"))
+    chk_shuffle.set_valign(Gtk.Align.END)
+    chk_shuffle.set_margin_bottom(4)
+    chk_shuffle.set_active(state["shuffle"])
+    opts_row.append(chk_shuffle)
+
+    spacer_bot = Gtk.Box()
+    spacer_bot.set_hexpand(True)
+    opts_row.append(spacer_bot)
+
+    status_lbl = Gtk.Label(label="", xalign=1.0)
+    status_lbl.add_css_class("cp-meta-pill")
+    status_lbl.set_valign(Gtk.Align.END)
+    status_lbl.set_margin_bottom(4)
+    opts_row.append(status_lbl)
+
+    # Bottom Separator + Save changes / Cancel
+    sep = Gtk.Box()
+    sep.add_css_class("cp-dialog-sep")
+    pane.append(sep)
+
+    act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    act_row.set_halign(Gtk.Align.END)
+    btn_save = Gtk.Button(label=t("bg.btn_save"))
+    btn_save.add_css_class("aero7-win7-btn")
+    btn_save.add_css_class("primary")
+    btn_cancel = Gtk.Button(label=t("bg.btn_cancel"))
+    btn_cancel.add_css_class("aero7-win7-btn")
+    act_row.append(btn_save)
+    act_row.append(btn_cancel)
+    pane.append(act_row)
+
+    def _update_controls_state() -> None:
+        is_solid = state["loc_id"] == "solid"
+        sel_n = len(state["selected_paths"])
+        multi = (not is_solid) and sel_n >= 2
+        btn_select_all.set_sensitive(not is_solid and bool(state["visible_paths"]))
+        btn_clear_all.set_sensitive(not is_solid and sel_n > 0)
+        dd_pos.set_sensitive(not is_solid)
+        dd_interval.set_sensitive(multi)
+        chk_shuffle.set_sensitive(multi)
+        if is_solid:
+            status_lbl.set_text(t("bg.selected_solid", hex=state["solid_color"]))
+        elif multi:
+            status_lbl.set_text(t("bg.selected_multi", n=sel_n))
+        elif sel_n == 1:
+            status_lbl.set_text(t("bg.selected_one"))
+        else:
+            status_lbl.set_text(t("pers.slide_count", n=len(state["visible_paths"])))
+
+        # Sync group checkboxes
+        prev = state["syncing"]
+        state["syncing"] = True
+        try:
+            sel_set = set(state["selected_paths"])
+            for gpaths, gchk in state["group_checks"]:
+                all_on = bool(gpaths) and all(str(p) in sel_set for p in gpaths)
+                gchk.set_active(all_on)
+            for pstr, ov in state["tile_overlays"].items():
+                if pstr in sel_set:
+                    ov.add_css_class("selected")
+                else:
+                    ov.remove_css_class("selected")
+        finally:
+            state["syncing"] = prev
+
+    def _build_location_items() -> list[tuple[str, str]]:
+        items: list[tuple[str, str]] = [("win_all", t("bg.loc_win_bg"))]
+        for th in BUILTIN_AERO_THEMES:
+            items.append((f"theme:{th['id']}", t(th["name_key"])))
+        items.append(("pictures", t("bg.loc_pictures")))
+        items.append(("solid", t("bg.loc_solid")))
+        for cf in state["custom_folders"]:
+            items.append((f"folder:{cf}", Path(cf).name or cf))
+        return items
+
+    def _collect_groups_for_location(loc_id: str) -> list[tuple[str, list[Path]]]:
+        groups: list[tuple[str, list[Path]]] = []
+        if loc_id == "win_all":
+            seen: set[str] = set()
+            for th in BUILTIN_AERO_THEMES:
+                wps = resolve_theme_wallpapers(th, ensure_fallback=True)
+                uniq = [p for p in wps if str(p) not in seen]
+                for p in uniq:
+                    seen.add(str(p))
+                if uniq:
+                    groups.append((t(th["name_key"]), uniq))
+            extra = discover_wallpapers([str(_default_backgrounds_dir())], limit=80)
+            extra_uniq = [p for p in extra if str(p) not in seen]
+            if extra_uniq:
+                groups.append((t("bg.group_other"), extra_uniq))
+        elif loc_id.startswith("theme:"):
+            tid = loc_id.split(":", 1)[1]
+            for th in BUILTIN_AERO_THEMES:
+                if th["id"] == tid:
+                    wps = resolve_theme_wallpapers(th, ensure_fallback=True)
+                    if wps:
+                        groups.append((t(th["name_key"]), wps))
+                    break
+        elif loc_id == "pictures":
+            wps = discover_wallpapers([pics_dir], limit=160)
+            if wps:
+                groups.append((t("bg.loc_pictures"), wps))
+        elif loc_id.startswith("folder:"):
+            fdir = loc_id.split(":", 1)[1]
+            wps = discover_wallpapers([fdir], limit=160)
+            if wps:
+                groups.append((Path(fdir).name or fdir, wps))
+        return groups
+
+    def _render_gallery() -> None:
+        state["gen"] += 1
+        cur_gen = state["gen"]
+        _clear_box(gal_inner)
+        state["visible_paths"] = []
+        state["tile_checks"] = {}
+        state["tile_overlays"] = {}
+        state["group_checks"] = []
+
+        if state["loc_id"] == "solid":
+            sflow = Gtk.FlowBox()
+            sflow.set_selection_mode(Gtk.SelectionMode.NONE)
+            sflow.set_homogeneous(True)
+            sflow.set_min_children_per_line(6)
+            sflow.set_max_children_per_line(8)
+            sflow.set_column_spacing(8)
+            sflow.set_row_spacing(8)
+            gal_inner.append(sflow)
+
+            solid_btns: list[tuple[str, Gtk.Button]] = []
+
+            def _pick_solid(hx: str) -> None:
+                state["solid_color"] = hx.upper()
+                set_gnome_solid_background(hx)
+                for c_hx, b in solid_btns:
+                    if c_hx.upper() == hx.upper():
+                        b.add_css_class("selected")
+                    else:
+                        b.remove_css_class("selected")
+                _update_controls_state()
+
+            for hx, cname in SOLID_BG_COLORS:
+                btn = Gtk.Button()
+                btn.add_css_class("cp-solid-swatch-btn")
+                btn.set_tooltip_text(f"{cname} ({hx})")
+                btn.set_cursor_from_name("pointer")
+                if hx.upper() == state["solid_color"].upper():
+                    btn.add_css_class("selected")
+
+                da = Gtk.DrawingArea()
+                da.set_content_width(64)
+                da.set_content_height(46)
+
+                def _draw_solid(
+                    _a: Gtk.DrawingArea,
+                    cr: cairo.Context,
+                    w: int,
+                    h: int,
+                    c_hex: str = hx,
+                ) -> None:
+                    r, g, b = _hex_to_rgb(c_hex)
+                    cr.set_source_rgb(r, g, b)
+                    cr.rectangle(1, 1, w - 2, h - 2)
+                    cr.fill()
+                    cr.set_source_rgba(0.15, 0.20, 0.26, 0.55)
+                    cr.set_line_width(1.0)
+                    cr.rectangle(0.5, 0.5, w - 1, h - 1)
+                    cr.stroke()
+
+                da.set_draw_func(_draw_solid)
+                btn.set_child(da)
+                btn.connect("clicked", lambda _b, c=hx: _pick_solid(c))
+                sflow.append(btn)
+                solid_btns.append((hx, btn))
+
+            _update_controls_state()
+            return
+
+        # Image location: load groups asynchronously so fallback generation / scanning stays smooth
+        loading_lbl = Gtk.Label(label=t("fnt.loading") if False else "...", xalign=0.0)
+        loading_lbl.add_css_class("cp-page-subtitle")
+        gal_inner.append(loading_lbl)
+        loc_snap = state["loc_id"]
+
+        def _worker() -> None:
+            groups = _collect_groups_for_location(loc_snap)
+            decoded_groups: list[tuple[str, list[tuple[Path, GdkPixbuf.Pixbuf | None]]]] = []
+            for gname, paths in groups:
+                items = [(p, _load_cached_thumb_pixbuf(p, 132, 82)) for p in paths]
+                decoded_groups.append((gname, items))
+
+            def _populate() -> bool:
+                if state["gen"] != cur_gen:
+                    return False
+                _clear_box(gal_inner)
+                if not decoded_groups:
+                    empty = Gtk.Label(label=t("bg.empty_location"), xalign=0.0)
+                    empty.add_css_class("cp-page-subtitle")
+                    gal_inner.append(empty)
+                    _update_controls_state()
+                    return False
+
+                sel_set = set(state["selected_paths"])
+                for gname, items in decoded_groups:
+                    gpaths = [p for p, _ in items]
+                    state["visible_paths"].extend(gpaths)
+
+                    ghdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    gchk = Gtk.CheckButton()
+                    gchk.set_valign(Gtk.Align.CENTER)
+                    gchk.set_active(bool(gpaths) and all(str(p) in sel_set for p in gpaths))
+
+                    def _on_group_toggled(cb: Gtk.CheckButton, gp: list[Path] = gpaths) -> None:
+                        if state["syncing"]:
+                            return
+                        want = bool(cb.get_active())
+                        state["syncing"] = True
+                        try:
+                            for p in gp:
+                                ps = str(p)
+                                tchk = state["tile_checks"].get(ps)
+                                if want:
+                                    if ps not in state["selected_paths"]:
+                                        state["selected_paths"].append(ps)
+                                    if tchk is not None:
+                                        tchk.set_active(True)
+                                else:
+                                    if ps in state["selected_paths"]:
+                                        state["selected_paths"].remove(ps)
+                                    if tchk is not None:
+                                        tchk.set_active(False)
+                        finally:
+                            state["syncing"] = False
+                        if want and gp:
+                            set_gnome_wallpaper(gp[0], state["picture_options"])
+                        _update_controls_state()
+
+                    gchk.connect("toggled", _on_group_toggled)
+                    ghdr.append(gchk)
+                    state["group_checks"].append((gpaths, gchk))
+
+                    glbl = Gtk.Label(label=f"{gname} ({len(gpaths)})", xalign=0.0)
+                    glbl.add_css_class("cp-pers-group-title")
+                    ghdr.append(glbl)
+                    grule = Gtk.Box()
+                    grule.add_css_class("cp-section-rule")
+                    grule.set_hexpand(True)
+                    grule.set_valign(Gtk.Align.CENTER)
+                    ghdr.append(grule)
+                    gal_inner.append(ghdr)
+
+                    gflow = Gtk.FlowBox()
+                    gflow.set_selection_mode(Gtk.SelectionMode.NONE)
+                    gflow.set_homogeneous(True)
+                    gflow.set_min_children_per_line(4)
+                    gflow.set_max_children_per_line(5)
+                    gflow.set_column_spacing(8)
+                    gflow.set_row_spacing(8)
+                    gal_inner.append(gflow)
+
+                    for wp, pb in items:
+                        pstr = str(wp)
+                        ov = Gtk.Overlay()
+                        ov.add_css_class("cp-bg-tile-wrap")
+                        if pstr in sel_set:
+                            ov.add_css_class("selected")
+
+                        tbtn = Gtk.Button()
+                        tbtn.add_css_class("cp-bg-tile-btn")
+                        tbtn.set_tooltip_text(wp.name)
+                        tbtn.set_cursor_from_name("pointer")
+                        if pb is not None:
+                            pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(pb))
+                            pic.set_size_request(132, 82)
+                            pic.set_can_shrink(True)
+                            tbtn.set_child(pic)
+                        else:
+                            tbtn.set_child(make_color_icon("image-x-generic", 48, "cp-cat-icon"))
+
+                        def _on_tile_single_click(_b: Gtk.Button, target_p: Path = wp) -> None:
+                            ps = str(target_p)
+                            state["syncing"] = True
+                            try:
+                                state["selected_paths"] = [ps]
+                                for k_ps, cb in state["tile_checks"].items():
+                                    cb.set_active(k_ps == ps)
+                            finally:
+                                state["syncing"] = False
+                            set_gnome_wallpaper(target_p, state["picture_options"])
+                            _update_controls_state()
+
+                        tbtn.connect("clicked", _on_tile_single_click)
+                        ov.set_child(tbtn)
+
+                        tchk = Gtk.CheckButton()
+                        tchk.add_css_class("cp-bg-tile-check")
+                        tchk.set_halign(Gtk.Align.START)
+                        tchk.set_valign(Gtk.Align.START)
+                        tchk.set_margin_top(6)
+                        tchk.set_margin_start(6)
+                        tchk.set_active(pstr in sel_set)
+
+                        def _on_tile_check_toggled(cb: Gtk.CheckButton, target_p: Path = wp) -> None:
+                            if state["syncing"]:
+                                return
+                            ps = str(target_p)
+                            if cb.get_active():
+                                if ps not in state["selected_paths"]:
+                                    state["selected_paths"].append(ps)
+                                set_gnome_wallpaper(target_p, state["picture_options"])
+                            else:
+                                if ps in state["selected_paths"]:
+                                    state["selected_paths"].remove(ps)
+                                if state["selected_paths"]:
+                                    first_left = Path(state["selected_paths"][0])
+                                    if _safe_is_file(first_left):
+                                        set_gnome_wallpaper(first_left, state["picture_options"])
+                            _update_controls_state()
+
+                        tchk.connect("toggled", _on_tile_check_toggled)
+                        ov.add_overlay(tchk)
+
+                        state["tile_checks"][pstr] = tchk
+                        state["tile_overlays"][pstr] = ov
+                        gflow.append(ov)
+
+                _update_controls_state()
+                return False
+
+            GLib.idle_add(_populate)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _rebuild_location_dropdown() -> None:
+        _clear_box(loc_holder)
+        items = _build_location_items()
+        dd = Gtk.DropDown.new_from_strings([lbl for _, lbl in items])
+        dd.add_css_class("cp-dropdown")
+        dd.set_hexpand(True)
+        cur_idx = 0
+        for idx, (lid, _) in enumerate(items):
+            if lid == state["loc_id"]:
+                cur_idx = idx
+                break
+        dd.set_selected(cur_idx)
+
+        def _on_loc_sel(dropdown: Gtk.DropDown, _pspec: Any, loc_list: list[tuple[str, str]] = items) -> None:
+            idx = dropdown.get_selected()
+            if 0 <= idx < len(loc_list):
+                new_id = loc_list[idx][0]
+                if new_id != state["loc_id"]:
+                    state["loc_id"] = new_id
+                    if new_id == "solid":
+                        set_gnome_solid_background(state["solid_color"])
+                    _render_gallery()
+
+        dd.connect("notify::selected", _on_loc_sel)
+        loc_holder.append(dd)
+
+    def _on_browse_folder(_btn: Gtk.Button) -> None:
         fd = Gtk.FileDialog()
         fd.set_title(t("pers.slide_folder_dlg"))
         fd.set_modal(True)
         try:
+            if pics_dir and _safe_is_dir(Path(pics_dir)):
+                fd.set_initial_folder(Gio.File.new_for_path(pics_dir))
+        except Exception:
+            pass
+
+        def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gf = dialog.select_folder_finish(res)
+            except (GLib.Error, Exception):
+                return
+            if gf is None or not gf.get_path():
+                return
+            chosen_dir = str(Path(gf.get_path()))
+            if chosen_dir not in state["custom_folders"]:
+                state["custom_folders"].append(chosen_dir)
+            state["loc_id"] = f"folder:{chosen_dir}"
+            _rebuild_location_dropdown()
+            _render_gallery()
+
+        fd.select_folder(win, None, _done)
+
+    def _on_select_all(_btn: Gtk.Button) -> None:
+        if state["loc_id"] == "solid" or not state["visible_paths"]:
+            return
+        state["syncing"] = True
+        try:
+            state["selected_paths"] = list(dict.fromkeys(str(p) for p in state["visible_paths"]))
+            for cb in state["tile_checks"].values():
+                cb.set_active(True)
+        finally:
+            state["syncing"] = False
+        set_gnome_wallpaper(state["visible_paths"][0], state["picture_options"])
+        _update_controls_state()
+
+    def _on_clear_all(_btn: Gtk.Button) -> None:
+        if state["loc_id"] == "solid":
+            return
+        state["syncing"] = True
+        try:
+            state["selected_paths"] = []
+            for cb in state["tile_checks"].values():
+                cb.set_active(False)
+        finally:
+            state["syncing"] = False
+        _update_controls_state()
+
+    def _on_pos_changed(dd: Gtk.DropDown, _pspec: Any) -> None:
+        idx = dd.get_selected()
+        if 0 <= idx < len(PICTURE_POSITIONS):
+            pos_val = PICTURE_POSITIONS[idx][0]
+            state["picture_options"] = pos_val
+            bg_gs = _load_gsettings("org.gnome.desktop.background")
+            if bg_gs is not None and _schema_has_key(bg_gs, "picture-options"):
+                try:
+                    bg_gs.set_string("picture-options", pos_val)
+                except Exception:
+                    pass
+
+    def _on_int_changed(dd: Gtk.DropDown, _pspec: Any) -> None:
+        idx = dd.get_selected()
+        if 0 <= idx < len(SLIDESHOW_INTERVALS_SEC):
+            state["interval_seconds"] = SLIDESHOW_INTERVALS_SEC[idx][0]
+
+    def _on_shuf_toggled(cb: Gtk.CheckButton) -> None:
+        state["shuffle"] = bool(cb.get_active())
+
+    def _on_save_clicked(_btn: Gtk.Button) -> None:
+        new_cfg = load_slideshow_config()
+        if state["loc_id"] == "solid":
+            set_gnome_solid_background(state["solid_color"])
+            new_cfg["enabled"] = False
+            new_cfg["selected_wallpapers"] = []
+            new_cfg["theme_id"] = ""
+        else:
+            sel = [p for p in state["selected_paths"] if _safe_is_file(Path(p))]
+            is_slide = len(sel) >= 2
+            if sel:
+                set_gnome_wallpaper(Path(sel[0]), state["picture_options"])
+                new_cfg["last_wallpaper"] = sel[0]
+                folders = list(dict.fromkeys(str(Path(p).parent) for p in sel))
+                new_cfg["folders"] = folders
+            new_cfg["enabled"] = is_slide
+            new_cfg["selected_wallpapers"] = sel if is_slide else []
+            new_cfg["picture_options"] = state["picture_options"]
+            new_cfg["interval_seconds"] = int(state["interval_seconds"])
+            new_cfg["interval_minutes"] = max(1, (int(state["interval_seconds"]) + 59) // 60)
+            new_cfg["shuffle"] = bool(state["shuffle"])
+            new_cfg["current_index"] = 0
+            # Keep theme_id only if exact theme selection matches
+            matched_tid = ""
+            if state["loc_id"].startswith("theme:"):
+                matched_tid = state["loc_id"].split(":", 1)[1]
+            new_cfg["theme_id"] = matched_tid
+
+        save_slideshow_config(new_cfg)
+        sync_slideshow_systemd_async(new_cfg)
+        win._show_notice(t("bg.saved_notice"))
+        win.navigate("personalization", record_history=True)
+
+    def _on_cancel_clicked(_btn: Gtk.Button) -> None:
+        restore_gnome_background(bg_snapshot)
+        save_slideshow_config(slide_snapshot)
+        sync_slideshow_systemd_async(slide_snapshot)
+        if active_theme_snapshot:
+            save_active_theme_state(active_theme_snapshot)
+        win._show_notice(t("bg.reverted_notice"))
+        win.navigate("personalization", record_history=True)
+
+    btn_browse.connect("clicked", _on_browse_folder)
+    btn_select_all.connect("clicked", _on_select_all)
+    btn_clear_all.connect("clicked", _on_clear_all)
+    dd_pos.connect("notify::selected", _on_pos_changed)
+    dd_interval.connect("notify::selected", _on_int_changed)
+    chk_shuffle.connect("toggled", _on_shuf_toggled)
+    btn_save.connect("clicked", _on_save_clicked)
+    btn_cancel.connect("clicked", _on_cancel_clicked)
+
+    _rebuild_location_dropdown()
+    _render_gallery()
+
+
+# ---------------------------------------------------------------------------
+# Sub-Page B3 (M9.3): Window Color and Appearance (16 Swatches + HSV Mixer)
+# ---------------------------------------------------------------------------
+
+def rebuild_window_color_page(win: Any) -> None:
+    """
+    Build the 1:1 Windows 7 Window Color and Appearance sub-page:
+      - Breadcrumb: Control Panel > Appearance and Personalization > Personalization > Window Color and Appearance
+      - 16 Standard Win7 Aero Glass Color Swatches (8 x 2 matrix with glass sheen + blue selection box)
+      - Enable transparency checkbox (enable-glass-transparency with graceful opacity fallback)
+      - Color intensity slider (live shell & window glass opacity)
+      - Collapsible Show/Hide color mixer (Hue / Saturation / Brightness real-time sliders synced bidirectionally)
+      - Save changes / Cancel (lossless rollback to full pre-entry GSettings snapshot)
+    """
+    container = win._page_containers["window_color"]
+    _clear_box(container)
+    t = win.i18n.t
+    gs = win.gsettings
+    has_gs = gs is not None
+
+    # Capture complete pre-entry GSettings snapshot for lossless Cancel rollback
+    gs_snapshot: dict[str, Any] = {}
+    if gs is not None:
+        for key, kind in (
+            ("glass-tint-color", "s"),
+            ("glass-opacity", "d"),
+            ("window-glass-opacity", "d"),
+            ("blur-radius", "i"),
+            ("window-blur-radius", "i"),
+            ("streak-intensity", "d"),
+            ("enable-glass-transparency", "b"),
+        ):
+            if _schema_has_key(gs, key):
+                try:
+                    if kind == "s":
+                        gs_snapshot[key] = ("s", gs.get_string(key))
+                    elif kind == "d":
+                        gs_snapshot[key] = ("d", gs.get_double(key))
+                    elif kind == "i":
+                        gs_snapshot[key] = ("i", gs.get_int(key))
+                    elif kind == "b":
+                        gs_snapshot[key] = ("b", gs.get_boolean(key))
+                except Exception:
+                    pass
+
+    sw = Gtk.ScrolledWindow()
+    sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    sw.set_hexpand(True)
+    sw.set_vexpand(True)
+    container.append(sw)
+
+    pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    pane.add_css_class("cp-content-pane")
+    pane.set_hexpand(True)
+    pane.set_vexpand(True)
+    sw.set_child(pane)
+
+    title = Gtk.Label(label=t("wc.title"), xalign=0.0)
+    title.add_css_class("cp-page-title")
+    pane.append(title)
+
+    if not has_gs:
+        warn = Gtk.Label(label=t("notice.gsettings_missing"), xalign=0.0)
+        warn.add_css_class("cp-notice-bar")
+        warn.set_wrap(True)
+        pane.append(warn)
+
+    # Read initial values
+    init_hex = "#74B8FC"
+    init_gop = 0.34
+    init_blur = (26, 22)
+    if gs is not None:
+        try:
+            if _schema_has_key(gs, "glass-tint-color"):
+                init_hex = (gs.get_string("glass-tint-color") or init_hex).strip().upper()
+            if _schema_has_key(gs, "glass-opacity"):
+                init_gop = float(gs.get_double("glass-opacity"))
+            init_blur = (
+                int(gs.get_int("blur-radius")) if _schema_has_key(gs, "blur-radius") else 26,
+                int(gs.get_int("window-blur-radius")) if _schema_has_key(gs, "window-blur-radius") else 22,
+            )
+        except Exception:
+            pass
+    init_trans = _read_transparency_enabled(gs)
+    init_intensity = _clamp_float((init_gop - 0.12) / (0.85 - 0.12), 0.0, 1.0, 0.30)
+    ih, isat, iv = _hex_to_hsv(init_hex)
+
+    wc_state: dict[str, Any] = {
+        "hex": init_hex,
+        "h": ih,
+        "s": isat,
+        "v": iv,
+        "transparency": init_trans,
+        "intensity": init_intensity,
+        "saved_blur": (max(16, init_blur[0]), max(14, init_blur[1])),
+        "syncing": False,
+    }
+
+    # Live current color readout row
+    cur_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    cur_gem_state: dict[str, Any] = {
+        "tint": init_hex,
+        "transparency": init_trans,
+        "opacity": init_gop,
+    }
+    cur_gem = _make_bottom_tile_color_icon(cur_gem_state)
+    cur_row.append(cur_gem)
+    def _format_current_color_label(hex_val: str) -> str:
+        norm = (hex_val or "#74B8FC").strip().upper()
+        for sw_key, sw_hex in WIN7_GLASS_SWATCHES:
+            if sw_hex.upper() == norm:
+                return t("wc.current_fmt", name=t(f"wswatch.{sw_key}"), hex=norm)
+        custom_str = t("pers.bottom.color_custom", hex=norm)
+        clean_custom = custom_str.replace(f" ({norm})", "").replace(f"({norm})", "").strip()
+        return t("wc.current_fmt", name=clean_custom, hex=norm)
+
+    cur_lbl = Gtk.Label(
+        label=_format_current_color_label(init_hex),
+        xalign=0.0,
+    )
+    cur_lbl.add_css_class("cp-field-val-strong")
+    cur_lbl.set_valign(Gtk.Align.CENTER)
+    cur_row.append(cur_lbl)
+    pane.append(cur_row)
+
+    # 16 Standard Win7 Aero Glass Color Swatches (8 x 2 Grid)
+    swatch_grid = Gtk.Grid()
+    swatch_grid.add_css_class("cp-wc-swatch-grid")
+    swatch_grid.set_row_spacing(8)
+    swatch_grid.set_column_spacing(8)
+    swatch_grid.set_halign(Gtk.Align.START)
+    pane.append(swatch_grid)
+
+    swatch_btns: list[tuple[str, Gtk.Button]] = []
+
+    def _update_ui_for_color(hex_val: str, update_sliders: bool) -> None:
+        norm = hex_val.strip().upper()
+        wc_state["hex"] = norm
+        cur_gem_state["tint"] = norm
+        cur_gem.queue_draw()
+        cur_lbl.set_text(_format_current_color_label(norm))
+        hex_pill.set_text(norm)
+        for sw_hex, btn in swatch_btns:
+            if sw_hex.upper() == norm:
+                btn.add_css_class("selected")
+            else:
+                btn.remove_css_class("selected")
+        if update_sliders:
+            nh, ns, nv = _hex_to_hsv(norm)
+            if ns < 0.5:
+                nh = wc_state["h"]
+            wc_state["h"], wc_state["s"], wc_state["v"] = nh, ns, nv
+            prev = wc_state["syncing"]
+            wc_state["syncing"] = True
+            try:
+                sc_h.set_value(nh)
+                sc_s.set_value(ns)
+                sc_v.set_value(nv)
+                lbl_h.set_text(f"{int(round(nh))}°")
+                lbl_s.set_text(f"{int(round(ns))}%")
+                lbl_v.set_text(f"{int(round(nv))}%")
+            finally:
+                wc_state["syncing"] = prev
+        bar_s.queue_draw()
+        bar_v.queue_draw()
+
+    def _write_tint_live(hex_val: str) -> None:
+        if gs is None or not _schema_has_key(gs, "glass-tint-color"):
+            return
+        prev = win._syncing
+        win._syncing = True
+        try:
+            gs.set_string("glass-tint-color", hex_val.upper())
+        except Exception:
+            pass
+        finally:
+            win._syncing = prev
+
+    def _on_swatch_clicked(_btn: Gtk.Button, sw_hex: str) -> None:
+        _update_ui_for_color(sw_hex, update_sliders=True)
+        _write_tint_live(sw_hex)
+
+    for idx, (sw_key, sw_hex) in enumerate(WIN7_GLASS_SWATCHES):
+        btn = Gtk.Button()
+        btn.add_css_class("cp-wc-swatch-btn")
+        btn.set_tooltip_text(f"{t(f'wswatch.{sw_key}')} ({sw_hex})")
+        btn.set_cursor_from_name("pointer")
+        btn.set_sensitive(has_gs)
+        if sw_hex.upper() == init_hex.upper():
+            btn.add_css_class("selected")
+        btn.set_child(_make_win7_swatch_gem(sw_hex, width=56, height=44))
+        btn.connect("clicked", _on_swatch_clicked, sw_hex)
+        swatch_grid.attach(btn, idx % 8, idx // 8, 1, 1)
+        swatch_btns.append((sw_hex, btn))
+
+    # Enable Transparency checkbox
+    chk_trans = Gtk.CheckButton(label=t("wc.enable_transparency"))
+    chk_trans.set_active(init_trans)
+    chk_trans.set_sensitive(has_gs)
+    chk_trans.set_margin_top(4)
+    pane.append(chk_trans)
+
+    # Color Intensity Slider
+    int_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    int_row.set_margin_top(2)
+    int_lbl = Gtk.Label(label=t("wc.intensity"), xalign=0.0)
+    int_lbl.add_css_class("cp-field-key")
+    int_row.append(int_lbl)
+
+    sc_intensity = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.0, 1.0, 0.01)
+    sc_intensity.add_css_class("cp-slider")
+    sc_intensity.set_draw_value(False)
+    sc_intensity.set_hexpand(True)
+    sc_intensity.set_sensitive(has_gs)
+    sc_intensity.set_value(init_intensity)
+    int_row.append(sc_intensity)
+
+    lbl_intensity = Gtk.Label(label=f"{int(round(init_intensity * 100))}%", xalign=1.0)
+    lbl_intensity.add_css_class("cp-slider-val")
+    int_row.append(lbl_intensity)
+    pane.append(int_row)
+
+    # Collapsible Color Mixer (Show/Hide disclosure toggle + H/S/B sliders)
+    mixer_btn = Gtk.Button(label=f"▸  {t('wc.show_mixer')}")
+    mixer_btn.add_css_class("cp-inline-link-btn")
+    mixer_btn.add_css_class("cp-wc-mixer-toggle")
+    mixer_btn.set_halign(Gtk.Align.START)
+    mixer_btn.set_cursor_from_name("pointer")
+    pane.append(mixer_btn)
+
+    mixer_rev = Gtk.Revealer()
+    mixer_rev.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+    mixer_rev.set_transition_duration(140)
+    mixer_rev.set_reveal_child(False)
+    pane.append(mixer_rev)
+
+    mixer_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    mixer_card.add_css_class("cp-card")
+    mixer_card.add_css_class("cp-wc-mixer-card")
+    mixer_rev.set_child(mixer_card)
+
+    def _make_hsv_row(
+        label_text: str,
+        mode: str,
+        lo: float,
+        hi: float,
+        init_val: float,
+        suffix: str,
+    ) -> tuple[Gtk.Scale, Gtk.Label, Gtk.DrawingArea]:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        kl = Gtk.Label(label=label_text, xalign=0.0)
+        kl.add_css_class("cp-field-key")
+        kl.set_valign(Gtk.Align.CENTER)
+        row.append(kl)
+
+        track_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        track_col.set_hexpand(True)
+        bar = _make_hsv_gradient_bar(mode, wc_state)
+        track_col.append(bar)
+        sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, 1.0)
+        sc.add_css_class("cp-slider")
+        sc.set_draw_value(False)
+        sc.set_digits(0)
+        sc.set_hexpand(True)
+        sc.set_sensitive(has_gs)
+        sc.set_value(init_val)
+        track_col.append(sc)
+        row.append(track_col)
+
+        vl = Gtk.Label(label=f"{int(round(init_val))}{suffix}", xalign=1.0)
+        vl.add_css_class("cp-slider-val")
+        vl.set_valign(Gtk.Align.CENTER)
+        row.append(vl)
+        mixer_card.append(row)
+        return sc, vl, bar
+
+    sc_h, lbl_h, bar_h = _make_hsv_row(t("wc.hue"), "h", 0.0, 360.0, ih, "°")
+    sc_s, lbl_s, bar_s = _make_hsv_row(t("wc.saturation"), "s", 0.0, 100.0, isat, "%")
+    sc_v, lbl_v, bar_v = _make_hsv_row(t("wc.brightness"), "v", 0.0, 100.0, iv, "%")
+    _ = bar_h
+
+    hex_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    hex_row.set_halign(Gtk.Align.END)
+    hex_pill = Gtk.Label(label=init_hex)
+    hex_pill.add_css_class("cp-hex-pill")
+    hex_row.append(hex_pill)
+    mixer_card.append(hex_row)
+
+    def _on_toggle_mixer(_btn: Gtk.Button) -> None:
+        shown = not mixer_rev.get_reveal_child()
+        mixer_rev.set_reveal_child(shown)
+        mixer_btn.set_label(f"▾  {t('wc.hide_mixer')}" if shown else f"▸  {t('wc.show_mixer')}")
+
+    mixer_btn.connect("clicked", _on_toggle_mixer)
+
+    def _on_hsv_changed(_sc: Gtk.Scale) -> None:
+        if wc_state["syncing"]:
+            return
+        nh = sc_h.get_value()
+        ns = sc_s.get_value()
+        nv = sc_v.get_value()
+        wc_state["h"], wc_state["s"], wc_state["v"] = nh, ns, nv
+        lbl_h.set_text(f"{int(round(nh))}°")
+        lbl_s.set_text(f"{int(round(ns))}%")
+        lbl_v.set_text(f"{int(round(nv))}%")
+        new_hex = _hsv_to_hex(nh, ns, nv)
+        _update_ui_for_color(new_hex, update_sliders=False)
+        _write_tint_live(new_hex)
+
+    sc_h.connect("value-changed", _on_hsv_changed)
+    sc_s.connect("value-changed", _on_hsv_changed)
+    sc_v.connect("value-changed", _on_hsv_changed)
+
+    def _on_transparency_toggled(cb: Gtk.CheckButton) -> None:
+        if wc_state["syncing"] or gs is None:
+            return
+        enabled = bool(cb.get_active())
+        wc_state["transparency"] = enabled
+        cur_gem_state["transparency"] = enabled
+        cur_gem.queue_draw()
+        prev = win._syncing
+        win._syncing = True
+        try:
+            _write_transparency_enabled(
+                gs,
+                enabled,
+                fallback_intensity=wc_state["intensity"],
+                fallback_blur=wc_state["saved_blur"],
+            )
+        finally:
+            win._syncing = prev
+
+    def _on_intensity_changed(sc: Gtk.Scale) -> None:
+        val = _clamp_float(sc.get_value(), 0.0, 1.0, 0.30)
+        lbl_intensity.set_text(f"{int(round(val * 100))}%")
+        if wc_state["syncing"] or gs is None:
+            return
+        wc_state["intensity"] = val
+        g_op = round(0.12 + val * (0.85 - 0.12), 2)
+        w_op = round(0.10 + val * (0.75 - 0.10), 2)
+        cur_gem_state["opacity"] = g_op
+        cur_gem.queue_draw()
+        # On legacy schema without enable-glass-transparency, keep opaque mode undisturbed until re-enabled
+        if not wc_state["transparency"] and not _schema_has_key(gs, "enable-glass-transparency"):
+            return
+        prev = win._syncing
+        win._syncing = True
+        try:
+            if _schema_has_key(gs, "glass-opacity"):
+                gs.set_double("glass-opacity", _clamp_float(g_op, 0.12, 0.85, 0.34))
+            if _schema_has_key(gs, "window-glass-opacity"):
+                gs.set_double("window-glass-opacity", _clamp_float(w_op, 0.10, 0.75, 0.26))
+        except Exception:
+            pass
+        finally:
+            win._syncing = prev
+
+    chk_trans.connect("toggled", _on_transparency_toggled)
+    sc_intensity.connect("value-changed", _on_intensity_changed)
+
+    def _sync_from_external_gs() -> None:
+        if gs is None or wc_state["syncing"]:
+            return
+        wc_state["syncing"] = True
+        try:
+            cur_hex = (
+                gs.get_string("glass-tint-color") if _schema_has_key(gs, "glass-tint-color") else "#74B8FC"
+            ) or "#74B8FC"
+            cur_gop = gs.get_double("glass-opacity") if _schema_has_key(gs, "glass-opacity") else 0.34
+            cur_tr = _read_transparency_enabled(gs)
+            cur_int = _clamp_float((cur_gop - 0.12) / (0.85 - 0.12), 0.0, 1.0, 0.30)
+            wc_state["transparency"] = cur_tr
+            wc_state["intensity"] = cur_int
+            cur_gem_state["transparency"] = cur_tr
+            cur_gem_state["opacity"] = cur_gop
+            chk_trans.set_active(cur_tr)
+            sc_intensity.set_value(cur_int)
+            lbl_intensity.set_text(f"{int(round(cur_int * 100))}%")
+            _update_ui_for_color(cur_hex, update_sliders=True)
+        except Exception:
+            pass
+        finally:
+            wc_state["syncing"] = False
+
+    win._wc_sync_fn = _sync_from_external_gs
+
+    # Spacer + Separator + Save changes / Cancel
+    spacer = Gtk.Box()
+    spacer.set_vexpand(True)
+    pane.append(spacer)
+
+    sep = Gtk.Box()
+    sep.add_css_class("cp-dialog-sep")
+    pane.append(sep)
+
+    act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    act_row.set_halign(Gtk.Align.END)
+
+    def _on_save_wc(_btn: Gtk.Button) -> None:
+        win._wc_sync_fn = None
+        win._show_notice(t("wc.saved_notice"))
+        win.navigate("personalization", record_history=True)
+
+    def _on_cancel_wc(_btn: Gtk.Button) -> None:
+        win._wc_sync_fn = None
+        if gs is not None and gs_snapshot:
+            prev = win._syncing
+            win._syncing = True
+            try:
+                for k, (kind, val) in gs_snapshot.items():
+                    if not _schema_has_key(gs, k):
+                        continue
+                    try:
+                        if kind == "s":
+                            gs.set_string(k, str(val))
+                        elif kind == "d":
+                            gs.set_double(k, float(val))
+                        elif kind == "i":
+                            gs.set_int(k, int(val))
+                        elif kind == "b":
+                            gs.set_boolean(k, bool(val))
+                    except Exception:
+                        pass
+            finally:
+                win._syncing = prev
+        win._show_notice(t("wc.reverted_notice"))
+        win.navigate("personalization", record_history=True)
+
+    btn_save = Gtk.Button(label=t("wc.btn_save"))
+    btn_save.add_css_class("aero7-win7-btn")
+    btn_save.add_css_class("primary")
+    btn_save.connect("clicked", _on_save_wc)
+    act_row.append(btn_save)
+
+    btn_cancel = Gtk.Button(label=t("wc.btn_cancel"))
+    btn_cancel.add_css_class("aero7-win7-btn")
+    btn_cancel.connect("clicked", _on_cancel_wc)
+    act_row.append(btn_cancel)
+    pane.append(act_row)
+
+
+# ---------------------------------------------------------------------------
+# Dialog D1 (M9.7): Classic Windows 7 "Desktop Icon Settings" Modal Dialog
+# ---------------------------------------------------------------------------
+
+def _make_desktop_icon_widget(icon_spec: str, fallback_icon: str, size: int = 34) -> Gtk.Widget:
+    """Render either a local custom icon image file or a theme icon name at `size` px."""
+    spec = (icon_spec or "").strip()
+    if spec and ("/" in spec or "\\" in spec or spec.startswith("~")):
+        cand = Path(os.path.expanduser(spec))
+        if _safe_is_file(cand):
+            pb = _load_square_cropped_pixbuf(cand, size)
+            if pb is not None:
+                try:
+                    pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(pb))
+                    pic.set_size_request(size, size)
+                    pic.set_can_shrink(True)
+                    return pic
+                except Exception:
+                    pass
+    return make_color_icon(spec or fallback_icon, size, "cp-cat-icon", fallback=fallback_icon)
+
+
+def _open_change_icon_picker_dialog(
+    parent_dlg: Gtk.Window,
+    t: Callable[..., str],
+    current_value: str,
+    default_icon: str,
+    on_selected: Callable[[str], None],
+) -> None:
+    """Nested Windows 7 'Change Icon' dialog (built-in Aero7 icons + Browse custom file)."""
+    picker = Aero7DialogWindow(
+        parent=parent_dlg,
+        title=t("dicons.picker_title"),
+        icon_name="preferences-desktop-wallpaper",
+        width=440,
+        height=-1,
+        modal=True,
+        resizable=False,
+        white_client=False,
+        show_close_button=True,
+    )
+
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    body.add_css_class("aero7-dialog-body")
+    body.add_css_class("gray-bg")
+    picker.client_box.append(body)
+
+    prompt = Gtk.Label(label=t("dicons.picker_prompt"), xalign=0.0)
+    prompt.add_css_class("aero7-dialog-message")
+    body.append(prompt)
+
+    entry_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    ent = Gtk.Entry()
+    ent.add_css_class("aero7-dialog-entry")
+    ent.set_hexpand(True)
+    ent.set_text(current_value or default_icon)
+    entry_row.append(ent)
+
+    btn_browse = Gtk.Button(label=t("dicons.picker_browse"))
+    btn_browse.add_css_class("aero7-win7-btn")
+    entry_row.append(btn_browse)
+    body.append(entry_row)
+
+    hint = Gtk.Label(label=t("dicons.picker_select_hint"), xalign=0.0)
+    hint.add_css_class("aero7-dialog-sub")
+    body.append(hint)
+
+    scroll = Gtk.ScrolledWindow()
+    scroll.add_css_class("cp-dicons-picker-scroll")
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroll.set_min_content_height(184)
+    scroll.set_max_content_height(210)
+    body.append(scroll)
+
+    flow = Gtk.FlowBox()
+    flow.set_selection_mode(Gtk.SelectionMode.NONE)
+    flow.set_homogeneous(True)
+    flow.set_min_children_per_line(6)
+    flow.set_max_children_per_line(6)
+    flow.set_column_spacing(6)
+    flow.set_row_spacing(6)
+    flow.set_margin_top(6)
+    flow.set_margin_bottom(6)
+    flow.set_margin_start(6)
+    flow.set_margin_end(6)
+    scroll.set_child(flow)
+
+    tile_btns: list[tuple[str, Gtk.Button]] = []
+    chosen_val = [current_value or default_icon]
+
+    def _select_name(val: str) -> None:
+        chosen_val[0] = val
+        ent.set_text(val)
+        for ic_name, b in tile_btns:
+            if ic_name == val:
+                b.add_css_class("selected")
+            else:
+                b.remove_css_class("selected")
+
+    for ic_name in DESKTOP_ICON_PICKER_BUILTINS:
+        btn = Gtk.Button()
+        btn.add_css_class("cp-dicons-picker-tile")
+        btn.set_tooltip_text(ic_name)
+        btn.set_cursor_from_name("pointer")
+        btn.set_child(make_color_icon(ic_name, 32, "cp-cat-icon", fallback=default_icon))
+        if ic_name == chosen_val[0]:
+            btn.add_css_class("selected")
+        btn.connect("clicked", lambda _b, n=ic_name: _select_name(n))
+        flow.append(btn)
+        tile_btns.append((ic_name, btn))
+
+    def _on_browse(_btn: Gtk.Button) -> None:
+        fd = Gtk.FileDialog()
+        fd.set_title(t("dicons.picker_file_title"))
+        fd.set_modal(True)
+        try:
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            f_ic = Gtk.FileFilter()
+            f_ic.set_name(t("usr.av.filter_images"))
+            for pat in ("*.png", "*.svg", "*.ico", "*.xpm", "*.jpg", "*.jpeg", "*.webp", "*.bmp"):
+                f_ic.add_pattern(pat)
+            filters.append(f_ic)
+            fd.set_filters(filters)
+            fd.set_default_filter(f_ic)
+        except Exception:
+            pass
+
+        def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gf = dialog.open_finish(res)
+            except (GLib.Error, Exception):
+                return
+            if gf is None or not gf.get_path():
+                return
+            p = gf.get_path()
+            if p and _safe_is_file(Path(p)):
+                _select_name(p)
+
+        fd.open(picker, None, _done)
+
+    btn_browse.connect("clicked", _on_browse)
+
+    def _commit_ok() -> None:
+        val = ent.get_text().strip() or default_icon
+        on_selected(val)
+        picker.close()
+
+    picker.add_footer_buttons(
+        [
+            (t("dicons.btn_ok"), _commit_ok, True),
+            (t("dicons.btn_cancel"), picker.close, False),
+        ]
+    )
+    picker.present()
+
+
+def open_desktop_icons_dialog(win: Any) -> None:
+    """
+    Open the 1:1 Windows 7 'Desktop Icon Settings' modal dialog (M9.7):
+      - Aero7DialogWindow (top-right Close button only)
+      - Single tab 'Desktop Icons'
+      - 2x3 checkboxes: Computer(M), User's Files(U), Network(N), Recycle Bin(R), Control Panel(O)
+      - Recessed white 5-slot icon list (Computer / <username> / Network / Recycle Bin full / empty)
+      - 'Change Icon...' & 'Restore Default' buttons
+      - 'Allow themes to change desktop icons(L)' checkbox
+      - Bottom OK / Cancel / Apply(A) buttons (all GSettings keys guarded by _schema_has_key)
+    """
+    t = win.i18n.t
+    gs = win.gsettings
+    has_gs = gs is not None
+
+    dlg = Aero7DialogWindow(
+        parent=win,
+        title=t("dicons.title"),
+        icon_name="preferences-desktop-wallpaper",
+        width=520,
+        height=-1,
+        modal=True,
+        resizable=False,
+        white_client=False,
+        show_close_button=True,
+    )
+
+    # Read current GSettings safely via _schema_has_key
+    staged_checks: dict[str, bool] = {}
+    for key, _lbl_key, default_val in DESKTOP_ICON_CHECKBOXES:
+        val = default_val
+        if gs is not None and _schema_has_key(gs, key):
+            try:
+                val = bool(gs.get_boolean(key))
+            except Exception:
+                val = default_val
+        staged_checks[key] = val
+
+    staged_allow_theme = True
+    if gs is not None and _schema_has_key(gs, "desktop-allow-theme-icons"):
+        try:
+            staged_allow_theme = bool(gs.get_boolean("desktop-allow-theme-icons"))
+        except Exception:
+            staged_allow_theme = True
+
+    staged_custom_icons: dict[str, str] = _read_desktop_custom_icons(gs)
+    state: dict[str, Any] = {
+        "allow_theme": staged_allow_theme,
+        "selected_slot": "computer",
+        "dirty": False,
+    }
+
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    outer.add_css_class("cp-dicons-dialog-outer")
+    dlg.client_box.append(outer)
+
+    # Single-tab Win7 Notebook ("Desktop Icons")
+    nb = Gtk.Notebook()
+    nb.add_css_class("aero7-tabs")
+    nb.add_css_class("cp-dicons-notebook")
+    outer.append(nb)
+
+    tab_sheet = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    tab_sheet.add_css_class("cp-dicons-tab-sheet")
+    nb.append_page(tab_sheet, Gtk.Label(label=t("dicons.tab")))
+
+    # Upper GroupBox: Desktop icons (2x3 Grid of 5 checkboxes)
+    grp_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    grp_wrap.add_css_class("cp-win7-groupbox")
+    tab_sheet.append(grp_wrap)
+
+    grp_title = Gtk.Label(label=t("dicons.group"), xalign=0.0)
+    grp_title.add_css_class("cp-win7-group-title")
+    grp_wrap.append(grp_title)
+
+    chk_grid = Gtk.Grid()
+    chk_grid.set_column_spacing(28)
+    chk_grid.set_row_spacing(6)
+    chk_grid.set_column_homogeneous(True)
+    grp_wrap.append(chk_grid)
+
+    btn_apply_holder: list[Gtk.Button | None] = [None]
+
+    def _mark_dirty() -> None:
+        state["dirty"] = True
+        if btn_apply_holder[0] is not None:
+            btn_apply_holder[0].set_sensitive(True)
+
+    for idx, (gkey, lbl_key, _def) in enumerate(DESKTOP_ICON_CHECKBOXES):
+        cb = Gtk.CheckButton(label=t(lbl_key))
+        cb.set_active(staged_checks[gkey])
+        cb.set_sensitive(has_gs)
+
+        def _on_cb(chk: Gtk.CheckButton, k: str = gkey) -> None:
+            staged_checks[k] = bool(chk.get_active())
+            _mark_dirty()
+
+        cb.connect("toggled", _on_cb)
+        chk_grid.attach(cb, idx % 2, idx // 2, 1, 1)
+
+    # Middle Recessed White Icon Customization List (5 slots)
+    username_display = os.environ.get("USER") or Path.home().name or "User"
+    try:
+        import getpass as _gp
+        username_display = _gp.getuser() or username_display
+    except Exception:
+        pass
+
+    icon_list_scroll = Gtk.ScrolledWindow()
+    icon_list_scroll.add_css_class("cp-dicons-list-scroll")
+    icon_list_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+    icon_list_scroll.set_min_content_height(106)
+    tab_sheet.append(icon_list_scroll)
+
+    icon_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    icon_strip.set_margin_top(6)
+    icon_strip.set_margin_bottom(6)
+    icon_strip.set_margin_start(6)
+    icon_strip.set_margin_end(6)
+    icon_list_scroll.set_child(icon_strip)
+
+    slot_buttons: dict[str, Gtk.Button] = {}
+    slot_icon_boxes: dict[str, Gtk.Box] = {}
+    slot_defaults: dict[str, str] = {sk: def_ic for sk, def_ic, _ in DESKTOP_ICON_SLOTS}
+
+    def _refresh_slot_visuals() -> None:
+        for sk, def_ic, _lk in DESKTOP_ICON_SLOTS:
+            box = slot_icon_boxes.get(sk)
+            if box is not None:
+                _clear_box(box)
+                eff = staged_custom_icons.get(sk) or def_ic
+                box.append(_make_desktop_icon_widget(eff, def_ic, size=34))
+            btn = slot_buttons.get(sk)
+            if btn is not None:
+                if state["selected_slot"] == sk:
+                    btn.add_css_class("selected")
+                else:
+                    btn.remove_css_class("selected")
+
+    for sk, def_ic, lbl_key in DESKTOP_ICON_SLOTS:
+        tile = Gtk.Button()
+        tile.add_css_class("cp-dicons-slot-btn")
+        tile.set_cursor_from_name("pointer")
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        col.set_halign(Gtk.Align.CENTER)
+        col.set_valign(Gtk.Align.START)
+
+        ic_holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        ic_holder.set_halign(Gtk.Align.CENTER)
+        col.append(ic_holder)
+
+        slot_txt = t(lbl_key) if lbl_key else username_display
+        lbl = Gtk.Label(label=slot_txt)
+        lbl.add_css_class("cp-dicons-slot-lbl")
+        lbl.set_justify(Gtk.Justification.CENTER)
+        lbl.set_wrap(True)
+        lbl.set_max_width_chars(10)
+        col.append(lbl)
+
+        tile.set_child(col)
+
+        def _on_slot_click(_b: Gtk.Button, slot_key: str = sk) -> None:
+            state["selected_slot"] = slot_key
+            _refresh_slot_visuals()
+
+        tile.connect("clicked", _on_slot_click)
+        icon_strip.append(tile)
+        slot_buttons[sk] = tile
+        slot_icon_boxes[sk] = ic_holder
+
+    _refresh_slot_visuals()
+
+    # Change Icon... & Restore Default buttons
+    mid_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    btn_change_ic = Gtk.Button(label=t("dicons.btn_change"))
+    btn_change_ic.add_css_class("aero7-win7-btn")
+    btn_change_ic.set_sensitive(has_gs)
+    mid_btn_row.append(btn_change_ic)
+
+    btn_restore_ic = Gtk.Button(label=t("dicons.btn_restore"))
+    btn_restore_ic.add_css_class("aero7-win7-btn")
+    btn_restore_ic.set_sensitive(has_gs)
+    mid_btn_row.append(btn_restore_ic)
+    tab_sheet.append(mid_btn_row)
+
+    def _on_change_icon(_btn: Gtk.Button) -> None:
+        sk = state["selected_slot"]
+        def_ic = slot_defaults.get(sk, "computer")
+        cur_ic = staged_custom_icons.get(sk) or def_ic
+
+        def _picked(new_val: str) -> None:
+            if new_val == def_ic:
+                staged_custom_icons.pop(sk, None)
+            else:
+                staged_custom_icons[sk] = new_val
+            _refresh_slot_visuals()
+            _mark_dirty()
+
+        _open_change_icon_picker_dialog(dlg, t, cur_ic, def_ic, _picked)
+
+    def _on_restore_default(_btn: Gtk.Button) -> None:
+        sk = state["selected_slot"]
+        if sk in staged_custom_icons:
+            staged_custom_icons.pop(sk, None)
+        _refresh_slot_visuals()
+        _mark_dirty()
+
+    btn_change_ic.connect("clicked", _on_change_icon)
+    btn_restore_ic.connect("clicked", _on_restore_default)
+
+    # Allow themes to change desktop icons checkbox
+    chk_allow = Gtk.CheckButton(label=t("dicons.allow_theme"))
+    chk_allow.set_active(state["allow_theme"])
+    chk_allow.set_sensitive(has_gs)
+
+    def _on_allow_toggled(cb: Gtk.CheckButton) -> None:
+        state["allow_theme"] = bool(cb.get_active())
+        _mark_dirty()
+
+    chk_allow.connect("toggled", _on_allow_toggled)
+    tab_sheet.append(chk_allow)
+
+    def _commit_desktop_icons() -> None:
+        if gs is None:
+            return
+        prev = win._syncing
+        win._syncing = True
+        try:
+            for gkey, val in staged_checks.items():
+                if _schema_has_key(gs, gkey):
+                    try:
+                        gs.set_boolean(gkey, bool(val))
+                    except Exception:
+                        pass
+            if _schema_has_key(gs, "desktop-allow-theme-icons"):
+                try:
+                    gs.set_boolean("desktop-allow-theme-icons", bool(state["allow_theme"]))
+                except Exception:
+                    pass
+            if _schema_has_key(gs, "desktop-custom-icons"):
+                try:
+                    payload = json.dumps(staged_custom_icons, ensure_ascii=False, sort_keys=True)
+                    gs.set_string("desktop-custom-icons", payload)
+                except Exception:
+                    pass
+        finally:
+            win._syncing = prev
+        state["dirty"] = False
+        if btn_apply_holder[0] is not None:
+            btn_apply_holder[0].set_sensitive(False)
+        win._show_notice(t("dicons.applied_notice"))
+
+    def _on_ok() -> None:
+        if state["dirty"]:
+            _commit_desktop_icons()
+        dlg.close()
+
+    def _on_apply() -> None:
+        _commit_desktop_icons()
+
+    created = dlg.add_footer_buttons(
+        [
+            (t("dicons.btn_ok"), _on_ok, True),
+            (t("dicons.btn_cancel"), dlg.close, False),
+            (t("dicons.btn_apply"), _on_apply, False),
+        ]
+    )
+    if len(created) >= 3:
+        btn_apply_holder[0] = created[2]
+        created[2].set_sensitive(False)
+
+    dlg.present()
+
+
+# ---------------------------------------------------------------------------
+# Sub-Page D2 (M9.7): 1:1 Windows 7 "Change Your Picture" Standalone Wizard
+# ---------------------------------------------------------------------------
+
+def _make_crystal_avatar_preview(pixbuf_holder: list[GdkPixbuf.Pixbuf | None]) -> Gtk.DrawingArea:
+    """
+    Render the authentic Windows 7 double-layer crystal glass portrait frame (78x78)
+    with top arc reflection & subtle shadow wrapping the live 60x60 portrait image.
+    """
+    da = Gtk.DrawingArea()
+    da.set_content_width(78)
+    da.set_content_height(78)
+    da.set_valign(Gtk.Align.CENTER)
+
+    def _rrect(cr: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        # Outer drop shadow
+        _rrect(cr, 3.0, 4.0, w - 5.0, h - 5.0, 7.0)
+        cr.set_source_rgba(0.06, 0.16, 0.30, 0.24)
+        cr.fill()
+
+        # Translucent crystal glass outer bezel
+        _rrect(cr, 1.5, 1.5, w - 4.0, h - 4.0, 6.5)
+        frame_grad = cairo.LinearGradient(0, 1.5, 0, h - 2.5)
+        frame_grad.add_color_stop_rgba(0.0, 0.96, 0.99, 1.0, 0.98)
+        frame_grad.add_color_stop_rgba(0.45, 0.80, 0.91, 0.99, 0.95)
+        frame_grad.add_color_stop_rgba(0.55, 0.69, 0.84, 0.96, 0.96)
+        frame_grad.add_color_stop_rgba(1.0, 0.86, 0.94, 1.0, 0.98)
+        cr.set_source(frame_grad)
+        cr.fill()
+
+        # Portrait inset area (60x60)
+        ix, iy, isz = 8.0, 8.0, w - 17.0
+        cr.save()
+        _rrect(cr, ix, iy, isz, isz, 3.0)
+        cr.clip()
+        pb = pixbuf_holder[0]
+        surf = _pixbuf_to_surface(pb) if pb is not None else None
+        if surf is not None:
+            pw, ph = surf.get_width(), surf.get_height()
+            if pw > 0 and ph > 0:
+                cr.translate(ix, iy)
+                cr.scale(isz / float(pw), isz / float(ph))
+                cr.set_source_surface(surf, 0, 0)
+                cr.paint()
+        else:
+            bg = cairo.LinearGradient(ix, iy, ix, iy + isz)
+            bg.add_color_stop_rgb(0.0, 0.62, 0.82, 0.96)
+            bg.add_color_stop_rgb(1.0, 0.26, 0.56, 0.84)
+            cr.set_source(bg)
+            cr.rectangle(ix, iy, isz, isz)
+            cr.fill()
+        cr.restore()
+
+        # Subtle inner photo border
+        _rrect(cr, ix + 0.5, iy + 0.5, isz - 1.0, isz - 1.0, 2.5)
+        cr.set_line_width(1.0)
+        cr.set_source_rgba(0.28, 0.44, 0.62, 0.58)
+        cr.stroke()
+
+        # Top glass arc sheen
+        cr.save()
+        _rrect(cr, 2.0, 2.0, w - 5.0, h - 5.0, 6.0)
+        cr.clip()
+        sheen = cairo.LinearGradient(0, 2.0, 0, h * 0.44)
+        sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.52)
+        sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.04)
+        cr.set_source(sheen)
+        cr.rectangle(2.0, 2.0, w - 5.0, h * 0.40)
+        cr.fill()
+        cr.restore()
+
+        # Crisp outer glass rim + inner white highlight
+        _rrect(cr, 2.5, 2.5, w - 6.0, h - 6.0, 5.5)
+        cr.set_line_width(1.0)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.85)
+        cr.stroke()
+
+        _rrect(cr, 1.5, 1.5, w - 4.0, h - 4.0, 6.5)
+        cr.set_line_width(1.0)
+        cr.set_source_rgba(0.36, 0.54, 0.72, 0.85)
+        cr.stroke()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def rebuild_change_picture_page(
+    win: Any,
+    collect_user_info_fn: Callable[[], dict[str, Any]],
+) -> None:
+    """
+    Build the 1:1 Windows 7 'Change Your Picture' standalone wizard page (M9.7):
+      - Breadcrumb: Control Panel > User Accounts and Family Safety > User Accounts > Change Your Picture
+      - Pure white centered wizard layout with NO left sidebar
+      - Blue heading + live Win7 crystal glass portrait frame + username / role / Password protected
+      - Thin gray bordered 9-column compact avatar grid (click previews only, no immediate write)
+      - Bottom-left 'Browse for more pictures...' (Gtk.FileDialog + 128x128 center-cropped preview)
+      - Separator + right-aligned 'Change Picture' (disabled until changed; saves ~/.face + async AccountsService
+        and returns to origin page) & 'Cancel'
+    """
+    container = win._page_containers["change_picture"]
+    _clear_box(container)
+    t = win.i18n.t
+    uinfo = collect_user_info_fn()
+
+    sw = Gtk.ScrolledWindow()
+    sw.add_css_class("cp-chgpic-root")
+    sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    sw.set_hexpand(True)
+    sw.set_vexpand(True)
+    container.append(sw)
+
+    center_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    center_wrap.add_css_class("cp-chgpic-center-wrap")
+    center_wrap.set_hexpand(True)
+    center_wrap.set_vexpand(True)
+    sw.set_child(center_wrap)
+
+    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    col.add_css_class("cp-chgpic-column")
+    col.set_halign(Gtk.Align.CENTER)
+    col.set_size_request(620, -1)
+    center_wrap.append(col)
+
+    # 1. Blue Win7 Heading
+    heading = Gtk.Label(label=t("chgpic.title"), xalign=0.0)
+    heading.add_css_class("cp-page-title")
+    heading.add_css_class("cp-chgpic-title")
+    col.append(heading)
+
+    # 2. Top Preview Row (Left Crystal Portrait Frame + Right User Metadata)
+    hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+    hdr_row.set_margin_top(2)
+    col.append(hdr_row)
+
+    # Load current ~/.face (or fallback) into live crystal preview
+    cur_pb: list[GdkPixbuf.Pixbuf | None] = [None]
+    face_cands: list[Path] = [Path(uinfo["home"]) / ".face"]
+    if uinfo.get("avatar_path") is not None:
+        face_cands.append(Path(str(uinfo["avatar_path"])))
+    face_cands.extend(
+        [
+            Path(__file__).resolve().parent.parent / "common" / "assets" / "user-avatar.png",
+            Path.home() / ".local" / "share" / "aero7-apps" / "common" / "assets" / "user-avatar.png",
+            Path.home()
+            / ".local"
+            / "share"
+            / "gnome-shell"
+            / "extensions"
+            / "aero7-glass@aero7-theme"
+            / "assets"
+            / "user-avatar.png",
+            Path.home() / ".local" / "share" / "aero7-avatars" / "aero7-daisy.png",
+        ]
+    )
+    for fc in face_cands:
+        if _safe_is_file(fc):
+            pb = _load_square_cropped_pixbuf(fc, 128)
+            if pb is not None:
+                cur_pb[0] = pb
+                break
+
+    preview_da = _make_crystal_avatar_preview(cur_pb)
+    hdr_row.append(preview_da)
+
+    meta_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    meta_col.set_valign(Gtk.Align.CENTER)
+    hdr_row.append(meta_col)
+
+    uname_lbl = Gtk.Label(label=uinfo.get("fullname") or uinfo.get("username") or "User", xalign=0.0)
+    uname_lbl.add_css_class("cp-chgpic-username")
+    meta_col.append(uname_lbl)
+
+    role_lbl = Gtk.Label(
+        label=t("usr.admin") if uinfo.get("is_admin") else t("usr.standard"),
+        xalign=0.0,
+    )
+    role_lbl.add_css_class("cp-chgpic-meta")
+    meta_col.append(role_lbl)
+
+    pwd_lbl = Gtk.Label(label=t("chgpic.pwd_protected"), xalign=0.0)
+    pwd_lbl.add_css_class("cp-chgpic-meta")
+    meta_col.append(pwd_lbl)
+
+    # 3. Hint Sentence
+    hint = Gtk.Label(label=t("chgpic.hint"), xalign=0.0)
+    hint.add_css_class("cp-chgpic-hint")
+    hint.set_wrap(True)
+    col.append(hint)
+
+    # 4. Thin-Gray-Bordered 9-Column Compact Avatar Grid
+    grid_scroll = Gtk.ScrolledWindow()
+    grid_scroll.add_css_class("cp-chgpic-grid-scroll")
+    grid_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    grid_scroll.set_min_content_height(220)
+    grid_scroll.set_max_content_height(268)
+    grid_scroll.set_hexpand(True)
+    col.append(grid_scroll)
+
+    flow = Gtk.FlowBox()
+    flow.set_selection_mode(Gtk.SelectionMode.NONE)
+    flow.set_homogeneous(True)
+    flow.set_min_children_per_line(9)
+    flow.set_max_children_per_line(9)
+    flow.set_column_spacing(6)
+    flow.set_row_spacing(6)
+    flow.set_margin_top(8)
+    flow.set_margin_bottom(8)
+    flow.set_margin_start(8)
+    flow.set_margin_end(8)
+    grid_scroll.set_child(flow)
+
+    state: dict[str, Any] = {
+        "selected_path": None,
+        "tile_buttons": [],
+    }
+
+    btn_change = Gtk.Button(label=t("chgpic.btn_change"))
+    btn_change.add_css_class("aero7-win7-btn")
+    btn_change.add_css_class("primary")
+    btn_change.set_sensitive(False)
+
+    def _select_candidate(path: Path, from_grid: bool) -> None:
+        pb = _load_square_cropped_pixbuf(path, 128)
+        if pb is None:
+            return
+        state["selected_path"] = path
+        cur_pb[0] = pb
+        preview_da.queue_draw()
+        btn_change.set_sensitive(True)
+        for tpath, tbtn in state["tile_buttons"]:
+            if from_grid and tpath == path:
+                tbtn.add_css_class("selected")
+            else:
+                tbtn.remove_css_class("selected")
+
+    avatars = discover_avatars()
+    if not avatars:
+        empty = Gtk.Label(label=t("usr.av.empty"), xalign=0.0)
+        empty.add_css_class("cp-page-subtitle")
+        empty.set_wrap(True)
+        flow.append(empty)
+    else:
+        for item in avatars:
+            fpath: Path = item["path"]
+            pic = _make_avatar_picture(fpath, 48)
+            if pic is None:
+                continue
+            tbtn = Gtk.Button()
+            tbtn.add_css_class("cp-chgpic-tile")
+            tbtn.set_tooltip_text(item["label"])
+            tbtn.set_cursor_from_name("pointer")
+            tbtn.set_child(pic)
+            tbtn.connect("clicked", lambda _b, p=fpath: _select_candidate(p, from_grid=True))
+            flow.append(tbtn)
+            state["tile_buttons"].append((fpath, tbtn))
+
+    # 5. Bottom-left "Browse for more pictures..." link
+    browse_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    btn_browse_more = Gtk.Button(label=t("chgpic.browse_more"))
+    btn_browse_more.add_css_class("cp-inline-link-btn")
+    btn_browse_more.set_cursor_from_name("pointer")
+    browse_row.append(btn_browse_more)
+    col.append(browse_row)
+
+    def _on_browse_more(_btn: Gtk.Button) -> None:
+        fd = Gtk.FileDialog()
+        fd.set_title(t("usr.av.dlg_title"))
+        fd.set_modal(True)
+        try:
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            f_img = Gtk.FileFilter()
+            f_img.set_name(t("usr.av.filter_images"))
+            for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.svg", "*.PNG", "*.JPG", "*.JPEG"):
+                f_img.add_pattern(pat)
+            filters.append(f_img)
+            fd.set_filters(filters)
+            fd.set_default_filter(f_img)
             pics = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
             if pics and _safe_is_dir(Path(pics)):
                 fd.set_initial_folder(Gio.File.new_for_path(pics))
@@ -3288,292 +6932,65 @@ def rebuild_personalization_page(
 
         def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
             try:
-                gf = dialog.select_folder_finish(res)
-            except GLib.Error:
-                return
-            except Exception:
+                gf = dialog.open_finish(res)
+            except (GLib.Error, Exception):
                 return
             if gf is None or not gf.get_path():
                 return
-            new_dir = str(Path(gf.get_path()))
-            if new_dir not in slide_cfg["folders"]:
-                slide_cfg["folders"].append(new_dir)
-                _refresh_folders_and_wallpapers()
-                _commit_slideshow(show_notice=True)
+            chosen = Path(gf.get_path())
+            if _safe_is_file(chosen):
+                _select_candidate(chosen, from_grid=False)
 
-        fd.select_folder(win, None, _done)
+        fd.open(win, None, _done)
 
-    btn_add_folder.connect("clicked", _on_add_folder)
+    btn_browse_more.connect("clicked", _on_browse_more)
 
-    # Interval & Picture Position row
-    opts_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    int_lbl = Gtk.Label(label=t("pers.slide_interval"), xalign=0.0)
-    int_lbl.add_css_class("cp-field-key")
-    opts_row.append(int_lbl)
-
-    int_labels = [t(k) for _, k in SLIDESHOW_INTERVALS]
-    dd_interval = Gtk.DropDown.new_from_strings(int_labels)
-    dd_interval.add_css_class("cp-dropdown")
-    cur_int = int(slide_cfg.get("interval_minutes", 15))
-    int_idx = 3
-    for idx, (mins, _) in enumerate(SLIDESHOW_INTERVALS):
-        if mins == cur_int:
-            int_idx = idx
-            break
-    dd_interval.set_selected(int_idx)
-    opts_row.append(dd_interval)
-
-    pos_lbl = Gtk.Label(label=t("pers.slide_position"), xalign=0.0)
-    pos_lbl.add_css_class("cp-field-key")
-    pos_lbl.set_margin_start(12)
-    opts_row.append(pos_lbl)
-
-    pos_labels = [t(k) for _, k in PICTURE_POSITIONS]
-    dd_pos = Gtk.DropDown.new_from_strings(pos_labels)
-    dd_pos.add_css_class("cp-dropdown")
-    cur_pos = str(slide_cfg.get("picture_options") or "zoom")
-    pos_idx = 0
-    for idx, (pval, _) in enumerate(PICTURE_POSITIONS):
-        if pval == cur_pos:
-            pos_idx = idx
-            break
-    dd_pos.set_selected(pos_idx)
-    opts_row.append(dd_pos)
-    slide_card.append(opts_row)
-
-    # Shuffle switch + Next Wallpaper Now button
-    shuf_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-    shuf_lbl = Gtk.Label(label=t("pers.slide_shuffle"), xalign=0.0)
-    shuf_lbl.add_css_class("cp-field-val")
-    shuf_lbl.set_hexpand(True)
-    shuf_row.append(shuf_lbl)
-
-    sw_shuffle = Gtk.Switch()
-    sw_shuffle.add_css_class("cp-switch")
-    sw_shuffle.set_valign(Gtk.Align.CENTER)
-    sw_shuffle.set_active(bool(slide_cfg.get("shuffle", False)))
-    shuf_row.append(sw_shuffle)
-
-    btn_next_wp = Gtk.Button(label=t("pers.slide_next_now"))
-    btn_next_wp.add_css_class("aero7-win7-btn")
-    shuf_row.append(btn_next_wp)
-    slide_card.append(shuf_row)
-
-    def _on_slide_enabled(sw: Gtk.Switch, _pspec: Any) -> None:
-        slide_cfg["enabled"] = bool(sw.get_active())
-        _commit_slideshow(show_notice=True)
-
-    def _on_interval_changed(dd: Gtk.DropDown, _pspec: Any) -> None:
-        idx = dd.get_selected()
-        if 0 <= idx < len(SLIDESHOW_INTERVALS):
-            slide_cfg["interval_minutes"] = SLIDESHOW_INTERVALS[idx][0]
-            _commit_slideshow(show_notice=True)
-
-    def _on_pos_changed(dd: Gtk.DropDown, _pspec: Any) -> None:
-        idx = dd.get_selected()
-        if 0 <= idx < len(PICTURE_POSITIONS):
-            pos_val = PICTURE_POSITIONS[idx][0]
-            slide_cfg["picture_options"] = pos_val
-            bg_gs = _load_gsettings("org.gnome.desktop.background")
-            if bg_gs is not None and _schema_has_key(bg_gs, "picture-options"):
-                try:
-                    bg_gs.set_string("picture-options", pos_val)
-                except Exception:
-                    pass
-            _commit_slideshow(show_notice=False)
-
-    def _on_shuffle_changed(sw: Gtk.Switch, _pspec: Any) -> None:
-        slide_cfg["shuffle"] = bool(sw.get_active())
-        _commit_slideshow(show_notice=False)
-
-    def _on_next_wp_now(_btn: Gtk.Button) -> None:
-        wps = discover_wallpapers(slide_cfg.get("folders", []), limit=240)
-        chosen, nxt_idx = pick_next_wallpaper(wps, slide_cfg)
-        if chosen is None:
-            win._show_notice(t("pers.slide_no_wallpapers"))
-            return
-        if set_gnome_wallpaper(chosen, slide_cfg.get("picture_options") or "zoom"):
-            slide_cfg["current_index"] = nxt_idx
-            slide_cfg["last_wallpaper"] = str(chosen)
-            save_slideshow_config(slide_cfg)
-            win._show_notice(t("pers.slide_switched", name=chosen.name))
-            _refresh_folders_and_wallpapers()
-
-    sw_slide.connect("notify::active", _on_slide_enabled)
-    dd_interval.connect("notify::selected", _on_interval_changed)
-    dd_pos.connect("notify::selected", _on_pos_changed)
-    sw_shuffle.connect("notify::active", _on_shuffle_changed)
-    btn_next_wp.connect("clicked", _on_next_wp_now)
-
-    _refresh_folders_and_wallpapers()
-
-    # ------------------------------------------------------------------
-    # Section 4: 8 Glossy Aero7 Glass Swatches
-    # ------------------------------------------------------------------
-    pane.append(win._make_section_header(t("pers.sec_color")))
-
-    hex_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    hex_lbl = Gtk.Label(label=t("pers.active_hex"), xalign=0.0)
-    hex_lbl.add_css_class("cp-page-subtitle")
-    hex_row.append(hex_lbl)
-    hex_pill = Gtk.Label(label="#246BB2")
-    hex_pill.add_css_class("cp-hex-pill")
-    hex_row.append(hex_pill)
-    pane.append(hex_row)
-    win._pers_widgets["hex_pill"] = hex_pill
-
-    swatch_flow = Gtk.FlowBox()
-    swatch_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-    swatch_flow.set_homogeneous(True)
-    swatch_flow.set_min_children_per_line(4)
-    swatch_flow.set_max_children_per_line(4)
-    swatch_flow.set_column_spacing(10)
-    swatch_flow.set_row_spacing(10)
-    swatch_flow.set_margin_top(4)
-    pane.append(swatch_flow)
-
-    swatch_buttons: list[tuple[str, Gtk.Button]] = []
-    for sw_key, sw_hex in GLASS_SWATCHES:
-        btn = Gtk.Button()
-        btn.add_css_class("cp-swatch-btn")
-        btn.set_tooltip_text(sw_hex)
-        btn.set_sensitive(has_gs)
-        btn.set_cursor_from_name("pointer")
-        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        col.set_halign(Gtk.Align.CENTER)
-        col.append(make_glass_swatch_tile_fn(sw_hex))
-        lbl = Gtk.Label(label=t(f"swatch.{sw_key}"))
-        col.append(lbl)
-        btn.set_child(col)
-        btn.connect("clicked", lambda _b, hx=sw_hex: win._set_glass_color(hx))
-        swatch_flow.append(btn)
-        swatch_buttons.append((sw_hex, btn))
-    win._pers_widgets["swatches"] = swatch_buttons
-
-    # ------------------------------------------------------------------
-    # Section 5: Sliders (Shell Blur, Shell Opacity, Window Blur, Window Opacity)
-    # ------------------------------------------------------------------
-    pane.append(win._make_section_header(t("pers.sec_blur")))
-
-    sliders_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    sliders_card.add_css_class("cp-card")
-    pane.append(sliders_card)
-
-    slider_defs = [
-        ("blur-radius", t("pers.shell_blur"), 0.0, 64.0, 1.0, True, "px"),
-        ("glass-opacity", t("pers.glass_opacity"), 0.12, 0.85, 0.01, False, "%"),
-        ("window-blur-radius", t("pers.win_blur"), 0.0, 48.0, 1.0, True, "px"),
-        ("window-glass-opacity", t("pers.win_opacity"), 0.10, 0.75, 0.01, False, "%"),
-    ]
-    slider_map: dict[str, tuple[Gtk.Scale, Gtk.Label, bool, str]] = {}
-    for key, label, lo, hi, step, is_int, unit in slider_defs:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        kl = Gtk.Label(label=label, xalign=0.0)
-        kl.add_css_class("cp-field-key")
-        row.append(kl)
-
-        sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, step)
-        sc.add_css_class("cp-slider")
-        sc.set_draw_value(False)
-        sc.set_digits(0 if is_int else 2)
-        sc.set_hexpand(True)
-        sc.set_sensitive(has_gs)
-        row.append(sc)
-
-        vl = Gtk.Label(label="", xalign=1.0)
-        vl.add_css_class("cp-slider-val")
-        row.append(vl)
-
-        def _on_val(
-            scale: Gtk.Scale,
-            k: str = key,
-            val_lbl: Gtk.Label = vl,
-            as_int: bool = is_int,
-            u: str = unit,
-        ) -> None:
-            v = scale.get_value()
-            if as_int:
-                iv = int(round(v))
-                val_lbl.set_text(f"{iv} {u}")
-                if not win._syncing and win.gsettings is not None:
-                    try:
-                        win.gsettings.set_int(k, iv)
-                    except Exception:
-                        pass
-            else:
-                val_lbl.set_text(f"{int(round(v * 100))}%")
-                if not win._syncing and win.gsettings is not None:
-                    try:
-                        win.gsettings.set_double(k, round(v, 2))
-                    except Exception:
-                        pass
-
-        sc.connect("value-changed", _on_val)
-        sliders_card.append(row)
-        slider_map[key] = (sc, vl, is_int, unit)
-    win._pers_widgets["sliders"] = slider_map
-
-    # ------------------------------------------------------------------
-    # Section 6: Aero7 Visual Effects Toggles & Actions
-    # ------------------------------------------------------------------
-    pane.append(win._make_section_header(t("pers.sec_effects")))
-
-    fx_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-    fx_card.add_css_class("cp-card")
-    pane.append(fx_card)
-
-    toggle_defs = [
-        ("enable-aero-peek", t("pers.aero_peek")),
-        ("enable-flip3d", t("pers.flip3d")),
-        ("enable-hot-track-glow", t("pers.hot_track")),
-        ("enable-window-glass", t("pers.win_glass")),
-    ]
-    toggle_map: dict[str, Gtk.Switch] = {}
-    for key, label in toggle_defs:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        lbl = Gtk.Label(label=label, xalign=0.0)
-        lbl.add_css_class("cp-field-val")
-        lbl.set_hexpand(True)
-        lbl.set_wrap(True)
-        row.append(lbl)
-
-        sw = Gtk.Switch()
-        sw.add_css_class("cp-switch")
-        sw.set_valign(Gtk.Align.CENTER)
-        sw.set_sensitive(has_gs)
-
-        def _on_sw(switch: Gtk.Switch, _pspec: Any, k: str = key) -> None:
-            if win._syncing or win.gsettings is None:
-                return
-            try:
-                win.gsettings.set_boolean(k, switch.get_active())
-            except Exception:
-                pass
-
-        sw.connect("notify::active", _on_sw)
-        row.append(sw)
-        fx_card.append(row)
-        toggle_map[key] = sw
-    win._pers_widgets["toggles"] = toggle_map
+    # 6. Divider + Right-Aligned Change Picture & Cancel Buttons
+    sep = Gtk.Box()
+    sep.add_css_class("cp-dialog-sep")
+    sep.set_margin_top(6)
+    col.append(sep)
 
     act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    act_row.set_margin_top(10)
     act_row.set_halign(Gtk.Align.END)
+    act_row.set_margin_top(4)
 
-    btn_reset = Gtk.Button(label=t("pers.btn_reset"))
-    btn_reset.add_css_class("aero7-win7-btn")
-    btn_reset.set_sensitive(has_gs)
-    btn_reset.connect("clicked", win._reset_personalization_defaults)
-    act_row.append(btn_reset)
+    def _return_origin() -> str:
+        origin = getattr(win, "_change_picture_return_page", None)
+        if origin in ("personalization", "users", "home"):
+            return str(origin)
+        return "users"
 
-    btn_full = Gtk.Button(label=t("pers.btn_full"))
-    btn_full.add_css_class("aero7-win7-btn")
-    btn_full.add_css_class("primary")
-    btn_full.connect("clicked", lambda _b: win._dispatch_action(("app", "aero7-prefs")))
-    act_row.append(btn_full)
-    pane.append(act_row)
+    def _on_commit_picture(_btn: Gtk.Button) -> None:
+        sel_path: Path | None = state.get("selected_path")
+        if sel_path is None:
+            return
+        face_target = Path(uinfo["home"]) / ".face"
+        ok, err = save_avatar_as_face(sel_path, target_path=face_target)
+        if not ok:
+            win._show_notice(t("usr.av.apply_failed", err=err))
+            return
 
-    sync_personalization_from_gsettings(win)
+        win._show_notice(t("usr.av.applied"))
+
+        def _on_gdm_synced(synced: bool) -> None:
+            if synced:
+                win._show_notice(t("usr.av.applied_gdm"))
+
+        sync_accounts_service_avatar_async(face_target, on_done=_on_gdm_synced)
+        win.navigate(_return_origin(), record_history=True)
+
+    def _on_cancel_picture(_btn: Gtk.Button) -> None:
+        win.navigate(_return_origin(), record_history=True)
+
+    btn_change.connect("clicked", _on_commit_picture)
+    act_row.append(btn_change)
+
+    btn_cancel = Gtk.Button(label=t("chgpic.btn_cancel"))
+    btn_cancel.add_css_class("aero7-win7-btn")
+    btn_cancel.connect("clicked", _on_cancel_picture)
+    act_row.append(btn_cancel)
+    col.append(act_row)
 
 
 # ---------------------------------------------------------------------------

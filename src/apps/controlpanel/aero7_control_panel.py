@@ -68,6 +68,7 @@ from common.aero7_window import (  # noqa: E402
     load_aero7_gsettings,
     make_color_icon,
 )
+import pages_hardware  # noqa: E402
 from pages_hardware import (  # noqa: E402
     HW_STRINGS,
     cleanup_hardware_timers,
@@ -78,10 +79,14 @@ from pages_hardware import (  # noqa: E402
 )
 from pages_personalize import (  # noqa: E402
     PERS_STRINGS,
+    _schema_has_key,
     cleanup_personalize_timers,
+    rebuild_change_picture_page,
+    rebuild_desktop_background_page,
     rebuild_fonts_page,
     rebuild_personalization_page,
     rebuild_users_page,
+    rebuild_window_color_page,
     sync_personalization_from_gsettings,
 )
 
@@ -91,11 +96,15 @@ VALID_PAGES = (
     "home",
     "system",
     "personalization",
+    "desktop_background",
+    "window_color",
+    "personalization_sound",
     "programs",
     "network",
     "power",
     "region",
     "users",
+    "change_picture",
     "sound",
     "display",
     "mouse",
@@ -182,6 +191,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.programs.gadgets": "Desktop Gadgets",
         "cat.users": "User Accounts and Family Safety",
         "cat.users.manage": "Change account info and password",
+        "cat.users.change_pic": "Change your account picture",
         "cat.appearance": "Appearance and Personalization",
         "cat.appearance.glass": "Change Aero7 glass color and transparency",
         "cat.appearance.fonts": "Preview, manage, and change system fonts",
@@ -208,6 +218,9 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.mouse": "Mouse & Pointers",
         "app.default_programs": "Default Programs",
         "app.fonts": "Fonts",
+        "app.desktop_background": "Desktop Background",
+        "app.window_color": "Window Color and Appearance",
+        "app.change_picture": "Change Your Picture",
         "app.printers": "Devices and Printers",
         "app.bluetooth": "Bluetooth",
         "app.privacy": "Privacy & Security",
@@ -392,6 +405,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.programs.gadgets": "桌面小工具",
         "cat.users": "用户账户和家庭安全",
         "cat.users.manage": "更改账户信息与密码",
+        "cat.users.change_pic": "更改账户图片",
         "cat.appearance": "外观和个性化",
         "cat.appearance.glass": "更改 Aero7 玻璃颜色与透明度",
         "cat.appearance.fonts": "预览、管理和更改系统字体",
@@ -404,7 +418,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.ease.a11y": "辅助功能设置",
         # 16 Applets
         "app.system": "系统",
-        "app.personalization": "外观和个性化",
+        "app.personalization": "个性化",
         "app.programs": "程序和功能",
         "app.network": "网络和共享中心",
         "app.power": "电源选项",
@@ -418,6 +432,9 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.mouse": "鼠标与指针",
         "app.default_programs": "默认程序",
         "app.fonts": "字体",
+        "app.desktop_background": "桌面背景",
+        "app.window_color": "窗口颜色和外观",
+        "app.change_picture": "更改图片",
         "app.printers": "打印机",
         "app.bluetooth": "蓝牙",
         "app.privacy": "隐私与安全",
@@ -601,6 +618,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.programs.gadgets": "桌面小工具",
         "cat.users": "使用者帳戶和家庭安全",
         "cat.users.manage": "變更帳戶資訊與密碼",
+        "cat.users.change_pic": "變更帳戶圖片",
         "cat.appearance": "外觀及個人化",
         "cat.appearance.glass": "變更 Aero7 玻璃色彩與透明度",
         "cat.appearance.fonts": "預覽、管理與變更系統字型",
@@ -626,6 +644,9 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.mouse": "滑鼠與指標",
         "app.default_programs": "預設程式",
         "app.fonts": "字型",
+        "app.desktop_background": "桌面背景",
+        "app.window_color": "視窗色彩及外觀",
+        "app.change_picture": "變更您的圖片",
         "app.printers": "裝置和印表機",
         "app.bluetooth": "藍牙",
         "app.privacy": "隱私與安全性",
@@ -802,6 +823,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.programs.gadgets": "デスクトップ ガジェット",
         "cat.users": "ユーザー アカウントと家族のための安全設定",
         "cat.users.manage": "アカウント情報とパスワードの変更",
+        "cat.users.change_pic": "アカウント画像の変更",
         "cat.appearance": "デスクトップのカスタマイズ",
         "cat.appearance.glass": "Aero7 ガラスの色と透明度の変更",
         "cat.appearance.fonts": "システムフォントのプレビュー・管理・変更",
@@ -827,6 +849,9 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.mouse": "マウスとポインター",
         "app.default_programs": "既定のプログラム",
         "app.fonts": "フォント",
+        "app.desktop_background": "デスクトップの背景",
+        "app.window_color": "ウィンドウの色とデザイン",
+        "app.change_picture": "画像の変更",
         "app.printers": "デバイスとプリンター",
         "app.bluetooth": "Bluetooth",
         "app.privacy": "プライバシーとセキュリティ",
@@ -1003,6 +1028,7 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "cat.programs.gadgets": "바탕 화면 가젯",
         "cat.users": "사용자 계정 및 가족 보호",
         "cat.users.manage": "계정 정보 및 암호 변경",
+        "cat.users.change_pic": "계정 사진 변경",
         "cat.appearance": "모양 및 개인 설정",
         "cat.appearance.glass": "Aero7 글래스 색상 및 투명도 변경",
         "cat.appearance.fonts": "시스템 글꼴 미리 보기, 관리 및 변경",
@@ -1028,6 +1054,9 @@ CP_STRINGS: dict[str, dict[str, str]] = {
         "app.mouse": "마우스 및 포인터",
         "app.default_programs": "기본 프로그램",
         "app.fonts": "글꼴",
+        "app.desktop_background": "바탕 화면 배경",
+        "app.window_color": "창 색 및 모양",
+        "app.change_picture": "사진 변경",
         "app.printers": "장치 및 프린터",
         "app.bluetooth": "블루투스",
         "app.privacy": "개인 정보 및 보안",
@@ -2068,6 +2097,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         self._pers_widgets: dict[str, Any] = {}
         self._reg_widgets: dict[str, Any] = {}
         self._prog_widgets: dict[str, Any] = {}
+        self._change_picture_return_page: str = "users"
+        self._wc_sync_fn: Callable[[], None] | None = None
 
         self._build_chrome()
         self._build_pages()
@@ -2174,6 +2205,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 ),
                 "tasks": [
                     (t("cat.users.manage"), ("page", "users")),
+                    (t("cat.users.change_pic"), ("page", "change_picture")),
                 ],
             },
             {
@@ -2186,8 +2218,9 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "action": ("page", "personalization"),
                 "keywords": (
                     "appearance personalization theme aero glass color blur opacity wallpaper slideshow "
+                    "desktop background window color icons architecture characters landscapes nature scenes china "
                     "fonts typeface segoe selawik consolas noto antialiasing hinting cleartype gadgets "
-                    "外观 个性化 玻璃 颜色 透明度 主题 壁纸 幻灯片 字体 抗锯齿 微调 小工具 "
+                    "外观 个性化 玻璃 颜色 透明度 主题 建筑 人物 风景 自然 场景 中国 桌面背景 窗口颜色 桌面图标 壁纸 幻灯片 字体 抗锯齿 微调 小工具 "
                     "外觀 佈景主題 投影片 字型 フォント スライドショー 글꼴 슬라이드"
                 ),
                 "tasks": [
@@ -2457,11 +2490,15 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             "home": "app.title",
             "system": "app.system",
             "personalization": "app.personalization",
+            "desktop_background": "app.desktop_background",
+            "window_color": "app.window_color",
+            "personalization_sound": "app.sound",
             "programs": "app.programs",
             "network": "app.network",
             "power": "app.power",
             "region": "app.region",
             "users": "app.users",
+            "change_picture": "app.change_picture",
             "sound": "app.sound",
             "display": "app.display",
             "mouse": "app.mouse",
@@ -2475,11 +2512,15 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             "home": "preferences-system",
             "system": "computer",
             "personalization": "preferences-desktop-wallpaper",
+            "desktop_background": "preferences-desktop-wallpaper",
+            "window_color": "preferences-desktop-wallpaper",
+            "personalization_sound": "audio-x-generic",
             "programs": "system-software-install",
             "network": "network-workgroup",
             "power": "preferences-system",
             "region": "web-browser",
             "users": "system-users",
+            "change_picture": "system-users",
             "sound": "audio-x-generic",
             "display": "preferences-desktop-wallpaper",
             "mouse": "preferences-system",
@@ -2494,6 +2535,24 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                     return "aero7-cp-fonts"
         return mapping.get(page_id, "preferences-system")
 
+    def _rebuild_personalization_sound_page(self) -> str:
+        """
+        Invoke Track C's sound sub-page in Personalization context using decoupled getattr,
+        supporting both `rebuild_sound_page(win, from_personalization=True)` and the legacy
+        1-arg signature, and return whichever stack container was populated.
+        """
+        ps_container = self._page_containers.get("personalization_sound")
+        if ps_container is not None:
+            clear_box(ps_container)
+        fn = getattr(pages_hardware, "rebuild_sound_page", rebuild_sound_page)
+        try:
+            fn(self, from_personalization=True)
+        except TypeError:
+            fn(self)
+        if ps_container is not None and ps_container.get_first_child() is not None:
+            return "personalization_sound"
+        return "sound"
+
     def navigate(
         self,
         page_id: str,
@@ -2506,6 +2565,11 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             self.view_mode = view_mode
 
         prev_page = self.current_page
+        if prev_page == "window_color" and page_id != "window_color":
+            self._wc_sync_fn = None
+        if page_id == "change_picture" and prev_page != "change_picture":
+            if prev_page in ("personalization", "users", "home"):
+                self._change_picture_return_page = prev_page
         self.current_page = page_id
 
         # Clear top search when leaving Home search results to a sub-page
@@ -2529,12 +2593,19 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         self._update_search_chrome()
 
         # Refresh dynamic content on target page
+        visible_stack_name = page_id
         if page_id == "home":
             self._render_home_content()
         elif page_id == "system":
             self._rebuild_system_page()
         elif page_id == "personalization":
-            self._sync_personalization_from_gsettings()
+            self._rebuild_personalization_page()
+        elif page_id == "desktop_background":
+            rebuild_desktop_background_page(self)
+        elif page_id == "window_color":
+            rebuild_window_color_page(self)
+        elif page_id == "personalization_sound":
+            visible_stack_name = self._rebuild_personalization_sound_page()
         elif page_id == "programs":
             if not self._pkg_loaded and not self._pkg_loading:
                 self._load_packages_async()
@@ -2546,6 +2617,8 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             self._rebuild_region_page()
         elif page_id == "users":
             self._rebuild_users_page()
+        elif page_id == "change_picture":
+            rebuild_change_picture_page(self, collect_user_info)
         elif page_id == "sound":
             rebuild_sound_page(self)
         elif page_id == "display":
@@ -2557,7 +2630,7 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         elif page_id == "fonts":
             rebuild_fonts_page(self)
 
-        self.page_stack.set_visible_child_name(page_id)
+        self.page_stack.set_visible_child_name(visible_stack_name)
 
         title = self._page_title(page_id)
         if page_id != "home":
@@ -2712,6 +2785,54 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 current=True,
             )
             _add_chev()
+        elif self.current_page == "personalization":
+            _add_crumb(
+                self.i18n.t("cat.appearance"),
+                lambda: self._go_home_clear("category"),
+                current=False,
+            )
+            _add_chev()
+            _add_crumb(
+                self.i18n.t("app.personalization"),
+                lambda: self.refresh_current_page(),
+                current=True,
+            )
+        elif self.current_page in ("desktop_background", "window_color", "personalization_sound"):
+            _add_crumb(
+                self.i18n.t("cat.appearance"),
+                lambda: self._go_home_clear("category"),
+                current=False,
+            )
+            _add_chev()
+            _add_crumb(
+                self.i18n.t("app.personalization"),
+                lambda: self.navigate("personalization", record_history=True),
+                current=False,
+            )
+            _add_chev()
+            _add_crumb(
+                self._page_title(self.current_page),
+                lambda: self.refresh_current_page(),
+                current=True,
+            )
+        elif self.current_page == "change_picture":
+            _add_crumb(
+                self.i18n.t("cat.users"),
+                lambda: self.navigate("users", record_history=True),
+                current=False,
+            )
+            _add_chev()
+            _add_crumb(
+                self.i18n.t("app.users"),
+                lambda: self.navigate("users", record_history=True),
+                current=False,
+            )
+            _add_chev()
+            _add_crumb(
+                self.i18n.t("app.change_picture"),
+                lambda: self.refresh_current_page(),
+                current=True,
+            )
         elif self.current_page != "home":
             _add_crumb(
                 self.i18n.t("crumb.all_items"),
@@ -4122,8 +4243,10 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
         if self.gsettings is None:
             return
         try:
-            self.gsettings.connect("changed::theme-language", self._on_theme_language_changed)
-            self.gsettings.connect("changed::plugin-language", self._on_plugin_language_changed)
+            if _schema_has_key(self.gsettings, "theme-language"):
+                self.gsettings.connect("changed::theme-language", self._on_theme_language_changed)
+            if _schema_has_key(self.gsettings, "plugin-language"):
+                self.gsettings.connect("changed::plugin-language", self._on_plugin_language_changed)
             for key in (
                 "glass-tint-color",
                 "blur-radius",
@@ -4131,12 +4254,14 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
                 "window-blur-radius",
                 "window-glass-opacity",
                 "streak-intensity",
+                "enable-glass-transparency",
                 "enable-aero-peek",
                 "enable-flip3d",
                 "enable-hot-track-glow",
                 "enable-window-glass",
             ):
-                self.gsettings.connect(f"changed::{key}", self._on_personalization_gsettings_changed)
+                if _schema_has_key(self.gsettings, key):
+                    self.gsettings.connect(f"changed::{key}", self._on_personalization_gsettings_changed)
         except Exception:
             pass
 
@@ -4166,6 +4291,15 @@ class Aero7ControlPanelWindow(Gtk.ApplicationWindow):
             self._rebuild_users_page()
             if self.current_page == "sound":
                 rebuild_sound_page(self)
+            elif self.current_page == "personalization_sound":
+                vis = self._rebuild_personalization_sound_page()
+                self.page_stack.set_visible_child_name(vis)
+            elif self.current_page == "desktop_background":
+                rebuild_desktop_background_page(self)
+            elif self.current_page == "window_color":
+                rebuild_window_color_page(self)
+            elif self.current_page == "change_picture":
+                rebuild_change_picture_page(self, collect_user_info)
             elif self.current_page == "display":
                 rebuild_display_page(self)
             elif self.current_page == "mouse":

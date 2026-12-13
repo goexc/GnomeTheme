@@ -1374,3 +1374,412 @@ label.cp-font-pin-badge {
   font-size: 7.7pt;
   font-weight: 600;
 }
+
+/* 18. M9 Personalization Hub, Desktop Background, Window Color, Desktop Icons & Change Picture */
+window.aero7-cp-window checkbutton {
+  color: #141c24;
+  font-size: 9.4pt;
+}
+
+window.aero7-cp-window checkbutton > check {
+  min-width: 15px;
+  min-height: 15px;
+  margin-right: 6px;
+  border-radius: 1px;
+  border: 1px solid #8e8f8f;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #e6e9ed 0%, #f4f6f9 25%, #ffffff 100%);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.08);
+  color: transparent;
+  -gtk-icon-source: none;
+}
+
+window.aero7-cp-window checkbutton:hover > check {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #def1fd 0%, #f2faff 50%, #ffffff 100%);
+  box-shadow: inset 0 0 0 1px rgba(154, 214, 252, 0.72);
+}
+
+window.aero7-cp-window checkbutton > check:checked {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #e8f4fe 0%, #ffffff 100%);
+  color: #104278;
+  -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+  -gtk-icon-size: 12px;
+}
+
+window.aero7-cp-window checkbutton:disabled {
+  opacity: 0.56;
+}
+
+/* M9.1 Personalization Hub Gallery & Bottom 3-Entry Bar */
+.cp-pers-gallery-frame {
+  border: 1px solid #c5d4e4;
+  border-radius: 2px;
+  background-color: #ffffff;
+  box-shadow: inset 0 1px 2px rgba(14, 42, 76, 0.06);
+}
+
+.cp-pers-gallery-inner {
+  padding: 12px 14px 14px 14px;
+  background-color: #ffffff;
+}
+
+.cp-pers-group-header {
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+
+label.cp-pers-group-title {
+  color: #003399;
+  font-size: 9.4pt;
+  font-weight: 600;
+}
+
+button.cp-inline-link-btn {
+  padding: 2px 4px;
+  min-height: 20px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #0066cc;
+  font-size: 9.1pt;
+  font-weight: 400;
+}
+
+button.cp-inline-link-btn:hover {
+  color: #003d82;
+  text-decoration-line: underline;
+  background-color: rgba(220, 238, 252, 0.45);
+}
+
+button.cp-theme-del-badge {
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid rgba(130, 152, 176, 0.58);
+  background-color: rgba(255, 255, 255, 0.88);
+  background-image: none;
+  color: #4c5e72;
+  font-size: 8.5pt;
+  font-weight: 700;
+  opacity: 0.72;
+}
+
+button.cp-theme-del-badge:hover {
+  opacity: 1;
+  border-color: #c65050;
+  background-color: #fff0f0;
+  color: #9a1818;
+}
+
+.cp-pers-bottom-bar {
+  padding-top: 6px;
+}
+
+button.cp-pers-bottom-tile {
+  padding: 8px 10px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  transition: all 100ms ease;
+}
+
+button.cp-pers-bottom-tile:hover {
+  border-color: #82b5e4;
+  background-image: linear-gradient(to bottom, #f6fbff 0%, #def0fe 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+button.cp-pers-bottom-tile:active {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #e2f2fe 0%, #c6e5fc 100%);
+}
+
+label.cp-pers-bottom-title {
+  color: #003399;
+  font-size: 9.4pt;
+  font-weight: 600;
+}
+
+label.cp-pers-bottom-sub {
+  color: #465a70;
+  font-size: 8.4pt;
+  font-weight: 400;
+}
+
+/* M9.2 Desktop Background Sub-Page */
+.cp-bg-gallery-scroll {
+  border: 1px solid #b8cadc;
+  border-radius: 2px;
+  background-color: #ffffff;
+  box-shadow: inset 0 1px 2px rgba(14, 42, 76, 0.08);
+}
+
+.cp-bg-gallery-inner {
+  padding: 12px 14px 16px 14px;
+  background-color: #ffffff;
+}
+
+.cp-bg-tile-wrap {
+  padding: 3px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+}
+
+.cp-bg-tile-wrap:hover {
+  border-color: #7eb8ea;
+  background-color: #eef7ff;
+}
+
+.cp-bg-tile-wrap.selected {
+  border-color: #2678d0;
+  background-color: #d6ecff;
+  box-shadow: 0 0 4px rgba(48, 152, 240, 0.34);
+}
+
+button.cp-bg-tile-btn {
+  padding: 2px;
+  border-radius: 2px;
+  border: 1px solid #c2d2e2;
+  background-color: #ffffff;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-bg-tile-btn:hover {
+  border-color: #4c96dc;
+}
+
+checkbutton.cp-bg-tile-check > check {
+  margin-right: 0;
+  border-color: #54687c;
+  background-color: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+button.cp-solid-swatch-btn {
+  padding: 4px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-solid-swatch-btn:hover {
+  border-color: #6caae2;
+  background-color: #edf6ff;
+}
+
+button.cp-solid-swatch-btn.selected {
+  border-color: #1c6ec4;
+  background-color: #cfe8fe;
+  box-shadow: inset 0 0 0 1px rgba(84, 184, 255, 0.65);
+}
+
+.cp-dialog-sep {
+  min-height: 1px;
+  margin-top: 4px;
+  margin-bottom: 4px;
+  background-color: #d2deea;
+}
+
+/* M9.3 Window Color and Appearance (16 Aero Swatches + Color Mixer) */
+.cp-wc-swatch-grid {
+  padding: 6px 2px;
+}
+
+button.cp-wc-swatch-btn {
+  padding: 4px;
+  border-radius: 4px;
+  border: 2px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  transition: all 90ms ease;
+}
+
+button.cp-wc-swatch-btn:hover {
+  border-color: #7cb8ec;
+  background-color: #eef7ff;
+}
+
+button.cp-wc-swatch-btn.selected {
+  border-color: #1c6ec4;
+  background-color: #d6ecff;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.85),
+    0 0 6px rgba(48, 152, 240, 0.45);
+}
+
+button.cp-wc-mixer-toggle {
+  font-weight: 600;
+  padding: 3px 6px;
+}
+
+.cp-wc-mixer-card {
+  margin-top: 2px;
+  padding: 12px 16px;
+}
+
+/* M9.7 Desktop Icon Settings Modal Dialog */
+.cp-dicons-dialog-outer {
+  padding: 10px 12px 8px 12px;
+  background-color: #f0f0f0;
+}
+
+notebook.cp-dicons-notebook > header {
+  background-color: #f0f0f0;
+  border-bottom: 1px solid #96a4b4;
+  padding: 2px 2px 0 2px;
+}
+
+notebook.cp-dicons-notebook > stack {
+  border: 1px solid #96a4b4;
+  border-top: none;
+  background-color: #ffffff;
+}
+
+.cp-dicons-tab-sheet {
+  padding: 12px 14px 14px 14px;
+  background-color: #ffffff;
+}
+
+.cp-win7-groupbox {
+  padding: 8px 12px 10px 12px;
+  border-radius: 3px;
+  border: 1px solid #cfd8e2;
+  background-color: #fbfcfe;
+}
+
+label.cp-win7-group-title {
+  color: #003399;
+  font-size: 9.2pt;
+  font-weight: 600;
+}
+
+.cp-dicons-list-scroll {
+  border: 1px solid #828790;
+  border-radius: 1px;
+  background-color: #ffffff;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+button.cp-dicons-slot-btn {
+  min-width: 68px;
+  padding: 5px 4px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-dicons-slot-btn:hover {
+  border-color: #9ec8f0;
+  background-color: #eef7ff;
+}
+
+button.cp-dicons-slot-btn.selected {
+  border-color: #3399ff;
+  background-color: #cde8ff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+label.cp-dicons-slot-lbl {
+  color: #141c24;
+  font-size: 8.4pt;
+}
+
+.cp-dicons-picker-scroll {
+  border: 1px solid #828790;
+  border-radius: 1px;
+  background-color: #ffffff;
+}
+
+button.cp-dicons-picker-tile {
+  padding: 6px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-dicons-picker-tile:hover {
+  border-color: #8abce8;
+  background-color: #edf7ff;
+}
+
+button.cp-dicons-picker-tile.selected {
+  border-color: #2678d0;
+  background-color: #cde8ff;
+}
+
+/* M9.7 Change Account Picture 1:1 Standalone Wizard Page */
+.cp-chgpic-root,
+.cp-chgpic-center-wrap {
+  background-color: #ffffff;
+}
+
+.cp-chgpic-column {
+  padding: 24px 32px 28px 32px;
+  background-color: #ffffff;
+}
+
+label.cp-chgpic-title {
+  font-size: 13.5pt;
+  color: #003399;
+}
+
+label.cp-chgpic-username {
+  color: #121c28;
+  font-size: 10.6pt;
+  font-weight: 600;
+}
+
+label.cp-chgpic-meta {
+  color: #3e4e60;
+  font-size: 9pt;
+}
+
+label.cp-chgpic-hint {
+  color: #1a2430;
+  font-size: 9.2pt;
+  margin-top: 2px;
+}
+
+.cp-chgpic-grid-scroll {
+  border: 1px solid #b8c4d0;
+  border-radius: 2px;
+  background-color: #ffffff;
+  box-shadow: inset 0 1px 2px rgba(10, 32, 60, 0.06);
+}
+
+button.cp-chgpic-tile {
+  padding: 3px;
+  border-radius: 3px;
+  border: 2px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  transition: all 80ms ease;
+}
+
+button.cp-chgpic-tile:hover {
+  border-color: #7eb8ea;
+  background-color: #edf7ff;
+}
+
+button.cp-chgpic-tile.selected {
+  border-color: #1c6ec4;
+  background-color: #cde8ff;
+  box-shadow: 0 0 5px rgba(48, 152, 240, 0.42);
+}
