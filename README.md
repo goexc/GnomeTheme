@@ -1,8 +1,8 @@
-# Aero7 Glass Suite for AlmaLinux 10 (GNOME 47–49)
+# Aero7 Glass Suite v1.0 for AlmaLinux 10 (GNOME 47–49)
 
-面向 **AlmaLinux 10.3**（`GNOME Shell 47–49 / 49.5`、`Mutter 49.4`、Wayland 原生会话、`GTK 4.16`、`libadwaita 1.6`、`GTK 3.24`、`GDM 47`）的 **100% 开源净室（Clean-Room）Windows 7 Ultimate Aero Glass 完整桌面体验套件**——涵盖合成器级真毛玻璃 Shell 扩展、原生可拖拽桌面图标引擎、GTK4/GTK3/Shell/GDM 主题、**9 大原生 GTK4 Windows 7 核心应用**、5 语言实时国际化、**Aero7-Sounds 音效主题**、合法本地 **BYOA（Bring-Your-Own-Assets）** Windows 7 素材转换工具链，以及独立伴生媒体播放器 [`potplayer-linux/`](potplayer-linux/README.md)。
+面向 **AlmaLinux 10.3**（`GNOME Shell 47–49 / 49.5`、`Mutter 49.4`、Wayland 原生会话、`GTK 4.16`、`libadwaita 1.6`、`GTK 3.24`、`GDM 47`）的 **100% 开源净室（Clean-Room）Windows 7 Ultimate Aero Glass 完整桌面体验套件**——涵盖合成器级真毛玻璃 Shell 扩展（含多显示器、自适应缩放、2D 玻璃 `Alt+Tab` 与窗口玻璃 v2）、原生可拖拽桌面图标引擎、Token 驱动的 GTK4/GTK3/Shell/GDM 主题、**9 大原生 GTK4 核心应用**（支持实时动态玻璃框换色）、5 语言实时国际化、**Aero7-Sounds 音效主题**、合法本地 **BYOA（Bring-Your-Own-Assets）** 转换工具链、AlmaLinux 10 RPM/离线发行打包，以及独立伴生媒体播放器 [`potplayer-linux/`](potplayer-linux/README.md)。
 
-> **规划与治理文档**：完整现状基线、最终 v1.0 北极星目标与分阶段里程碑见 [**ROADMAP.md**](ROADMAP.md)；架构原则、不可违反红线与多会话并行协作规范见 [**docs/DEVELOPMENT_CHARTER.md**](docs/DEVELOPMENT_CHARTER.md)。
+> **规划、架构与发行文档**：完整现状与 v1.0 完结路线图见 [**ROADMAP.md**](ROADMAP.md)；架构红线与多会话协作纲要见 [**docs/DEVELOPMENT_CHARTER.md**](docs/DEVELOPMENT_CHARTER.md)；v1.0 发行说明见 [**docs/RELEASE_NOTES_v1.0.md**](docs/RELEASE_NOTES_v1.0.md)；核心架构决策见 [**docs/adr/0001-architecture-and-design-locks.md**](docs/adr/0001-architecture-and-design-locks.md)；RPM 与离线打包见 [**packaging/README.md**](packaging/README.md)。
 
 ---
 
@@ -10,17 +10,16 @@
 
 ### 1. GNOME Shell 47–49 合成器与桌面壳层扩展 (`aero7-glass@aero7-theme`)
 
-基于 GNOME 45+ 原生 ESM 架构（兼容 GNOME 47–49 / Clutter-17 / Cogl-17，内置 **33 个 GSettings 配置键** 与信号热更新，零泄漏启停）：
+基于 GNOME 45+ 原生 ESM 架构（兼容 GNOME 47–49 / Clutter-17 / Cogl-17，内置 **39 个 GSettings 配置键** 与信号热更新，17 个核心模块零泄漏启停）：
 
 - **Shell 级单通道真毛玻璃着色器 (`modules/glassShader.js`)**：组合 `Shell.BlurEffect(BACKGROUND)` 与自定义 Cogl/GLSL 片段着色器，实时渲染玻璃着色、上半高光折射分割、斜向玻璃反光带、1px 暗外框 + 1px 亮内高光及 SDF 圆角裁切，并内置应用图标主色提取（Hot-Track）。
-- **Phase 2 窗口标题栏实时模糊与屏幕空间视差 (`modules/windowGlass.js`)**：仅在窗口标题栏（普通窗口 48px、Explorer / Control Panel 扩展 82px）叠加 Mutter 实时模糊与屏幕空间锚定斜纹，搭配非最大化 6px 四边玻璃框；应用主体工作区保持 100% 实心高对比度不透明，Overview / 全屏 / 最小化时自动清理挂起。
-- **底部毛玻璃 Superbar (`modules/taskbar.js`)**：
-  - 默认 48px（适配 2K，支持 34–60px 无级调节），含三态水晶 **Start Orb** 与快速启动 **Flip 3D** 按钮
-  - 任务按钮多窗叠层指示与随光标 X 坐标移动的 **Hot-Track 图标主色径向辉光**
-  - 右键毛玻璃 **Jump Lists** 与任务栏菜单（一键打开任务管理器）
-  - 经典双行时钟：点击展开 **Cairo 实时模拟时钟 + 交互月历飞出面板**
-  - Action Center 玻璃调色/透明度/模糊快捷面板（6 套预设，实时同步 Shell 与所有窗口标题栏）与最右 **Show Desktop Aero Peek** 透明玻璃条
-- **经典双栏毛玻璃开始菜单 (`modules/startMenu.js`)**：2K 560×692 缩放布局；左栏白色程序列表、所有程序切换与实时应用搜索；右栏深色毛玻璃 + Cairo 悬停高亮胶囊 + 74px 动态悬浮变形展示图标 + Win7 玻璃框用户头像（支持 BYOA 橙雏菊头像与开源自动回退）+ `Shut down | ▸` 分体电源飞出菜单。
+- **窗口玻璃 v2 (`modules/windowGlass.js`)**：支持自定义黑白名单与第三方 Qt/Electron/浏览器/XWayland 兼容（硬排除无边框 `potplayer-linux`），按窗口所在显示器校准屏幕空间视差斜纹，最小化/跨工作区/全屏/Overview/锁屏自动卸载模糊省电；与 `src/apps/common/aero7_window.py` 联动，切换玻璃色时全部 9 大原生应用外框毫秒级同步换色，内容区始终 100% 实心高对比度不透明。
+- **自适应多分辨率与多显示器毛玻璃 Superbar (`displayMetrics.js` / `taskbar.js` / 4 大托盘飞出模块)**：
+  - 自适应 1080p / 2K / 4K 与分数缩放，支持 `primary-only` / `all-mirrors` / `per-monitor` 三种多屏任务栏模式与热插拔
+  - 三态水晶 **Start Orb**、快速启动 **Flip 3D** 按钮、Hot-Track 辉光任务按钮、右键 **Jump Lists**、双行时钟 + **Cairo 模拟时钟与月历**
+  - 原生毛玻璃 **音量飞出与逐应用合成器**（`volumeFlyout.js`）、**网络/Wi-Fi 飞出**（`networkFlyout.js`）、**操作中心与 GNOME 通知历史/勿扰 + 6 套玻璃控制**（`actionCenterFlyout.js`）、**隐藏图标气泡 + 电池/电源计划 + IBus 输入法指示器**（`trayExtrasFlyout.js`）与最右 **Show Desktop** 玻璃条
+- **经典双栏毛玻璃开始菜单 (`modules/startMenu.js`)**：自适应缩放与副屏就近弹出；实时监听 `~/.face` 用户头像（套用 Win7 玻璃相框）、持久化最近启动程序、混合搜索（应用 + 全部 12 个控制面板子页 + 桌面/文档文件）与 `Shut down | ▸` 分体电源飞出菜单。
+- **经典 2D Aero Glass `Alt+Tab` 切换器 (`modules/altTabSwitcher.js`)**：居中毛玻璃实时 `Clutter.Clone` 缩略图面板、蓝晶选中框、桌面卡片与 Peek 实时预览，与 `Super+Tab` **Flip 3D** 清晰分工。
 - **原生可拖拽 Win7 桌面图标引擎 (`modules/desktopIcons.js`)**：60fps 单选/多选拖拽残影、网格对齐/自由像素定位/自动排列、`~/.config/aero7-glass/desktop-positions.json` 坐标持久化、蓝色半透明框选与 Ctrl 多选、4 大系统虚拟图标（计算机、个人文件夹、动态回收站、控制面板）+ 真实 `~/Desktop` 文件、拖拽投放至回收站/文件夹、Win7 多级右键菜单与重命名对话框。
 - **动态窗口与桌面交互 (`desktopMode.js` / `flip3d.js` / `aeroPeek.js` / `aeroEffects.js` / `lockScreenStyle.js`)**：
   - 登录后跳过 GNOME Overview 直达桌面、隐藏多余原版 Dash、接管 `Super` 键开关开始菜单
@@ -170,8 +169,9 @@ GnomeTheme/
 │   ├── assets/              # 纯 Python 开源程序化图标、Start Orb、壁纸与 XCursor 引擎
 │   ├── tools/               # BYOA 转换器、叠加器与 Win7 参考采集/图库导入工具链
 │   └── scripts/             # build.py、install.sh、uninstall.sh
-├── tests/                   # 零依赖 unittest 深度回归测试套件（兼容 pytest）
-├── docs/                    # 总开发纲要（DEVELOPMENT_CHARTER.md）与架构文档
+├── packaging/               # AlmaLinux 10 RPM Spec 与纯开源离线发行归档构建脚本
+├── tests/                   # 零依赖 70 项 unittest 深度回归与兼容/泄漏测试套件
+├── docs/                    # 总开发纲要、ADR 决策记录与 v1.0 发行说明
 ├── .agents/                 # 6 大域级 Skill、大纲工具、预检/部署脚本与安全钩子
 ├── potplayer-linux/         # 独立伴生 Linux 媒体播放器（PySide6 + libmpv / GStreamer）
 └── ROADMAP.md               # 基线盘点、技术债分析与 M1-M6 分阶段开发路线图

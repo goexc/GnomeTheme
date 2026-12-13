@@ -2,7 +2,7 @@
   "meta": {
     "name": "Aero7-Glass",
     "display_name": "Aero7 Glass Suite",
-    "version": "0.3.0",
+    "version": "1.0.0",
     "target_os": "AlmaLinux 10.3",
     "gnome_shell_versions": ["47", "48", "49"],
     "gtk4_version": "4.16",
