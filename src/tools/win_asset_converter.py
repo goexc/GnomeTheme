@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -213,7 +214,12 @@ def payload_to_png(payload: bytes) -> tuple[int, int, bytes] | None:
     return w, h, encode_rgba_png(w, h, rows)
 
 
-def decode_rt_bitmap_to_png(dib: bytes) -> tuple[int, int, bytes] | None:
+def decode_rt_bitmap_to_png(
+    dib: bytes,
+    *,
+    unpremultiply: bool | None = None,
+    clean_zero_alpha: bool = False,
+) -> tuple[int, int, bytes] | None:
     """Decode a Windows RT_BITMAP DIB (1x biHeight, straight or premultiplied BGRA/BGR) into lossless RGBA PNG."""
     if len(dib) < 40:
         return None
@@ -248,8 +254,12 @@ def decode_rt_bitmap_to_png(dib: bytes) -> tuple[int, int, bytes] | None:
                     semi_count += 1
                     if r > a or g > a or b > a:
                         exceeds += 1
-        # Win32 AlphaBlend / DWM RT_BITMAPs (explorer.exe Start Orb, avatar frame, etc.) store premultiplied BGRA
-        is_premultiplied = semi_count > 0 and exceeds == 0
+        # Win32 AlphaBlend / DWM RT_BITMAPs (explorer.exe Start Orb, avatar frame, etc.) store premultiplied BGRA;
+        # callers decoding straight-alpha libraries (e.g. authui.dll) can pass unpremultiply=False explicitly.
+        if unpremultiply is None:
+            is_premultiplied = semi_count > 0 and exceeds == 0
+        else:
+            is_premultiplied = bool(unpremultiply)
 
     rows: list[bytes] = []
     for dst_y in range(bi_h):
@@ -270,6 +280,8 @@ def decode_rt_bitmap_to_png(dib: bytes) -> tuple[int, int, bytes] | None:
                         r = min(255, (r * 255 + half) // a)
                         g = min(255, (g * 255 + half) // a)
                         b = min(255, (b * 255 + half) // a)
+                elif clean_zero_alpha and a == 0:
+                    r = g = b = 0
                 o = x * 4
                 out[o] = r
                 out[o + 1] = g
@@ -743,12 +755,22 @@ class PEResourceReader:
                 best[w] = (score, png_data)
         return {sz: data for sz, (_sc, data) in best.items()}
 
-    def extract_bitmap_png(self, bmp_id: int) -> tuple[int, int, bytes] | None:
+    def extract_bitmap_png(
+        self,
+        bmp_id: int,
+        *,
+        unpremultiply: bool | None = None,
+        clean_zero_alpha: bool = False,
+    ) -> tuple[int, int, bytes] | None:
         """Extract a single RT_BITMAP resource by numeric ID into (width, height, png_bytes)."""
         blob = self.bitmaps.get(bmp_id)
         if not blob:
             return None
-        return decode_rt_bitmap_to_png(blob)
+        return decode_rt_bitmap_to_png(
+            blob,
+            unpremultiply=unpremultiply,
+            clean_zero_alpha=clean_zero_alpha,
+        )
 
     def extract_named_resource(self, res_type: str | int, res_id: int | str) -> bytes | None:
         """Extract raw bytes for any PE resource type/ID (e.g. imageres.dll IMAGE #5036 logon JPEG)."""
@@ -1168,6 +1190,49 @@ WINDOWS_PHOTOVIEWER_SPRITE_MAP: list[tuple[str, tuple[int, ...]]] = [
     ("pv-fit.png", (4248, 4179)),
 ]
 
+# Authentic Windows 7 Ultimate LogonUI / AuthUI sprites from Windows\System32\authui.dll
+# Frozen 1:1 filename & resource ID mapping per docs/M11_LOGONUI_CONTRACT.md §2.2 -> local-assets/logon/<filename>
+WINDOWS_LOGON_SPRITE_MAP: list[tuple[str, int]] = [
+    # Crystal pillow/squircle active user avatar frames (100% 190x190 & 125% 238x238)
+    ("avatar-frame-100.png", 12223),
+    ("avatar-frame-125.png", 12238),
+    # GDM horizontal user tile frames (125% 100x100: normal / hover-focus / active)
+    ("tile-frame-normal.png", 12237),
+    ("tile-frame-hover.png", 12233),
+    ("tile-frame-active.png", 12235),
+    # Blue/sapphire translucent glass button plates — UIFILE #12400 GenericButton & Accessibility (35x28 9-slice)
+    ("btn-blue-normal.png", 12263),
+    ("btn-blue-hover.png", 12260),
+    ("btn-blue-focus.png", 12259),
+    ("btn-blue-pressed.png", 12262),
+    ("btn-blue-disabled.png", 12268),
+    # Frosted glass button plates (Switch User / OK / Ease of Access — UIFILE #12400 5 states, 35x28 9-slice)
+    ("btn-glass-normal.png", 12263),
+    ("btn-glass-hover.png", 12260),
+    ("btn-glass-focus.png", 12259),
+    ("btn-glass-pressed.png", 12262),
+    ("btn-glass-disabled.png", 12268),
+    # Blue crystal circular arrow submit orb (125% 38x38, 4 states)
+    ("orb-arrow-normal.png", 12279),
+    ("orb-arrow-hover.png", 12277),
+    ("orb-arrow-pressed.png", 12278),
+    ("orb-arrow-disabled.png", 12283),
+    # Ruby-red split power button — UIFILE #12400 atom(Shutdown) LEFT main segment (21x28 9-slice, rounded left / flat right)
+    ("power-main-normal.png", 12296),
+    ("power-main-hover.png", 12293),
+    ("power-main-focus.png", 12294),
+    ("power-main-pressed.png", 12295),
+    # Ruby-red split power button — UIFILE #12400 atom(ShutdownOptions) RIGHT chevron segment (20x28 9-slice, flat left / rounded right)
+    ("power-arrow-normal.png", 12302),
+    ("power-arrow-hover.png", 12299),
+    ("power-arrow-focus.png", 12300),
+    ("power-arrow-pressed.png", 12301),
+    # LogonUI button glyphs (Ease of Access wheel 24x24, Power 24x24, Up Chevron 9x6)
+    ("glyph-a11y.png", 12213),
+    ("glyph-power.png", 12215),
+    ("glyph-chevron-up.png", 12217),
+]
+
 # Authentic Windows 7 Ultimate light-background branding banner from Windows\Branding\Basebrd\basebrd.dll
 # Verified against Win7 Ultimate SP1 (6.1.7601):
 #   #2121 (687x108, 150% DPI, cleanest HiDPI) > #121 (458x72, 100% DPI) > #1121 (573x90, 125% DPI)
@@ -1491,6 +1556,27 @@ def _write_lf(path: Path, text: str) -> None:
     path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
 
 
+def _make_writable(path: Path) -> None:
+    try:
+        os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
+    except OSError:
+        pass
+
+
+def _rmtree_force(path: Path) -> None:
+    if not path.exists():
+        return
+
+    def _handle_err(func: Any, fpath: str, _exc: Any) -> None:
+        try:
+            os.chmod(fpath, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+        func(fpath)
+
+    shutil.rmtree(path, onexc=_handle_err)
+
+
 def _natural_sort_key(path: Path) -> tuple[Any, ...]:
     parts = re.split(r"(\d+)", path.name.lower())
     return tuple((0, int(tok)) if tok.isdigit() else (1, tok) for tok in parts)
@@ -1543,6 +1629,66 @@ def extract_logon_brand_png(
     return False
 
 
+def extract_logon_sprites(
+    authui_reader: Any,
+    out_dir: Path,
+    sprite_map: list[tuple[str, int]] = WINDOWS_LOGON_SPRITE_MAP,
+) -> int:
+    """
+    Losslessly extract all Windows 7 `authui.dll` LogonUI sprites into `out_dir`
+    (typically `local-assets/logon/`) strictly per docs/M11_LOGONUI_CONTRACT.md §2.2.
+    Decodes 32bpp DIBs as straight alpha and zeros RGB on fully transparent pixels.
+    """
+    extracted = 0
+    for out_name, bmp_id in sprite_map:
+        try:
+            dec = authui_reader.extract_bitmap_png(
+                bmp_id,
+                unpremultiply=False,
+                clean_zero_alpha=True,
+            )
+        except TypeError:
+            dec = authui_reader.extract_bitmap_png(bmp_id)
+        if not dec:
+            continue
+        _bw, _bh, png_bytes = dec
+        if not png_bytes.startswith(PNG_MAGIC):
+            continue
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / out_name).write_bytes(png_bytes)
+        extracted += 1
+    return extracted
+
+
+def resolve_localized_basebrd_mui(
+    source_dir: Path | None,
+    windows_dir: Path,
+    locale: str = "zh-CN",
+) -> Path | None:
+    """
+    Locate a bitmap-bearing localized `basebrd.dll.mui` (e.g. `zh-CN/basebrd.dll.mui`)
+    for localized Windows 7 Ultimate lockscreen/logon brand watermarks (`#1120`).
+    """
+    rel_dirs = (
+        f"Windows/Branding/Basebrd/{locale}",
+        f"Branding/Basebrd/{locale}",
+        f"Basebrd/{locale}",
+        locale,
+    )
+    roots: list[Path] = [source_dir] if source_dir is not None else [windows_dir]
+    for root in roots:
+        if not root.exists():
+            continue
+        for rel in rel_dirs:
+            sub = _resolve_relative_dir_ci(root, rel)
+            if sub is None:
+                continue
+            cand = _find_case_insensitive(sub, "basebrd.dll.mui")
+            if cand and cand.stat().st_size > 12000:
+                return cand
+    return None
+
+
 def extract_theme_wallpapers(source_dir: Path, wallpapers_out: Path) -> dict[str, int]:
     """
     Batch-extract all 7 frozen Windows 7 Aero theme wallpaper groups (including MCT-CN China)
@@ -1569,7 +1715,7 @@ def extract_theme_wallpapers(source_dir: Path, wallpapers_out: Path) -> dict[str
 
         dst_dir = themes_root / theme_id
         if dst_dir.exists():
-            shutil.rmtree(dst_dir)
+            _rmtree_force(dst_dir)
         dst_dir.mkdir(parents=True, exist_ok=True)
 
         copied = 0
@@ -1582,7 +1728,9 @@ def extract_theme_wallpapers(source_dir: Path, wallpapers_out: Path) -> dict[str
                     (dst_dir / f"{img_path.stem}.png").write_bytes(encode_rgba_png(bw, bh, brows))
                     copied += 1
             else:
-                shutil.copy2(img_path, dst_dir / img_path.name)
+                dst_file = dst_dir / img_path.name
+                shutil.copy2(img_path, dst_file)
+                _make_writable(dst_file)
                 copied += 1
         if copied > 0:
             counts[theme_id] = copied
@@ -1618,7 +1766,7 @@ def extract_theme_sound_schemes(media_src: Path, sounds_out_root: Path) -> dict[
             continue
 
         if scheme_root.exists():
-            shutil.rmtree(scheme_root)
+            _rmtree_force(scheme_root)
         stereo_dir.mkdir(parents=True, exist_ok=True)
         for xdg_id, src_wav in temp_entries:
             shutil.copy2(src_wav, stereo_dir / f"{xdg_id}.wav")
@@ -1695,9 +1843,11 @@ def convert_windows_assets(
     extracted_icons = 0
     written_files = 0
     extracted_ui_bitmaps = 0
+    extracted_logon_sprites = 0
     extracted_wallpapers = 0
     extracted_theme_wallpapers: dict[str, int] = {}
     extracted_logon_brand = False
+    extracted_logon_brand_zh = False
     extracted_fonts = 0
     extracted_sounds = 0
     extracted_theme_sounds: dict[str, int] = {}
@@ -1707,7 +1857,7 @@ def convert_windows_assets(
     icon_out_root = out_dir / "icons" / "Aero7-Glass"
     if include_icons:
         if icon_out_root.exists():
-            shutil.rmtree(icon_out_root)
+            _rmtree_force(icon_out_root)
         icon_out_root.mkdir(parents=True, exist_ok=True)
 
         if inspect_dir:
@@ -1941,7 +2091,7 @@ def convert_windows_assets(
         if avatar_src_root is not None:
             avatars_out = out_dir / "avatars"
             if avatars_out.exists():
-                shutil.rmtree(avatars_out)
+                _rmtree_force(avatars_out)
             avatars_out.mkdir(parents=True, exist_ok=True)
 
             def _avatar_sort_key(p: Path) -> tuple[Any, ...]:
@@ -2023,6 +2173,26 @@ def convert_windows_assets(
                 extracted_logon_brand = True
                 extracted_ui_bitmaps += 1
 
+        # Prefer localized zh-CN/basebrd.dll.mui #1120 ("Windows 7 旗舰版") -> aero7-logon-brand-zh.png
+        # while retaining English aero7-logon-brand.png from basebrd.dll above.
+        zh_mui_path = resolve_localized_basebrd_mui(source_dir, windows_dir, locale="zh-CN")
+        if zh_mui_path is not None:
+            if zh_mui_path not in reader_cache:
+                reader_cache[zh_mui_path] = PEResourceReader(zh_mui_path)
+            zh_brd_reader = reader_cache[zh_mui_path]
+            if extract_logon_brand_png(zh_brd_reader, out_dir / "wallpapers" / "aero7-logon-brand-zh.png"):
+                extracted_logon_brand_zh = True
+                extracted_ui_bitmaps += 1
+                if not extracted_logon_brand:
+                    if extract_logon_brand_png(zh_brd_reader, out_dir / "wallpapers" / "aero7-logon-brand.png"):
+                        extracted_logon_brand = True
+
+        # Extract full Windows 7 LogonUI / AuthUI sprite suite from authui.dll -> local-assets/logon/
+        authui_reader = get_reader("authui.dll")
+        if authui_reader:
+            extracted_logon_sprites = extract_logon_sprites(authui_reader, out_dir / "logon")
+            extracted_ui_bitmaps += extracted_logon_sprites
+
         # Extract authentic Windows 7 Ultimate Desktop Wallpaper (img0.jpg) & Logon Background (imageres.dll IMAGE #5036)
         wp_out = out_dir / "wallpapers"
         desk_cands: list[Path] = []
@@ -2068,7 +2238,7 @@ def convert_windows_assets(
             stereo_dir = sound_theme_root / "stereo"
             if media_src.is_dir() or im_reader is not None:
                 if sound_theme_root.exists():
-                    shutil.rmtree(sound_theme_root)
+                    _rmtree_force(sound_theme_root)
                 if im_reader is not None:
                     startup_wav = im_reader.extract_named_resource("WAVE", 5080)
                     if startup_wav and startup_wav[:4] == b"RIFF":
@@ -2127,10 +2297,10 @@ def convert_windows_assets(
         cur_out = cur_theme_root / "cursors"
         raw_out = out_dir / "cursors" / "windows-default-large-raw"
         if cur_theme_root.exists():
-            shutil.rmtree(cur_theme_root)
+            _rmtree_force(cur_theme_root)
         cur_out.mkdir(parents=True, exist_ok=True)
         if raw_out.exists():
-            shutil.rmtree(raw_out)
+            _rmtree_force(raw_out)
         raw_out.mkdir(parents=True, exist_ok=True)
 
         scheme_label = resolved_scheme_name if resolved_scheme_name.lower().startswith("windows") else f"Windows {resolved_scheme_name}"
@@ -2224,9 +2394,11 @@ def convert_windows_assets(
         "extracted_icons": extracted_icons,
         "written_icon_files": written_files,
         "extracted_ui_bitmaps": extracted_ui_bitmaps,
+        "extracted_logon_sprites": extracted_logon_sprites,
         "extracted_wallpapers": extracted_wallpapers,
         "extracted_theme_wallpapers": extracted_theme_wallpapers,
         "extracted_logon_brand": extracted_logon_brand,
+        "extracted_logon_brand_zh": extracted_logon_brand_zh,
         "extracted_fonts": extracted_fonts,
         "extracted_sounds": extracted_sounds,
         "extracted_theme_sounds": extracted_theme_sounds,
@@ -2283,6 +2455,10 @@ def main() -> None:
             print(f"[WinConverter] Theme wallpaper groups ({len(tw)}/7): {summary}")
         if res.get("extracted_logon_brand"):
             print(f"[WinConverter] Extracted Win7 basebrd.dll logon watermark -> {args.out / 'wallpapers' / 'aero7-logon-brand.png'}.")
+        if res.get("extracted_logon_brand_zh"):
+            print(f"[WinConverter] Extracted Win7 zh-CN/basebrd.dll.mui logon watermark -> {args.out / 'wallpapers' / 'aero7-logon-brand-zh.png'}.")
+        if res.get("extracted_logon_sprites"):
+            print(f"[WinConverter] Extracted {res['extracted_logon_sprites']} Win7 authui.dll LogonUI sprite(s) -> {args.out / 'logon'}.")
         if res.get("extracted_fonts"):
             print(f"[WinConverter] Copied {res['extracted_fonts']} Win7 Segoe UI font(s) -> {args.out / 'fonts'}.")
         if res.get("extracted_sounds"):

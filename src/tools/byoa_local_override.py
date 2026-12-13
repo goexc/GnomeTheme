@@ -22,7 +22,8 @@ Expected optional directory layout inside `local-assets/`:
     ui/nav-bar/               -> merged into dist/explorer/assets/nav-bar/ & dist/apps/common/assets/nav-bar/
     ui/photoviewer/           -> merged into dist/apps/photoviewer/assets/toolbar/
     ui/branding/              -> merged into dist/apps/shutdown/assets/ (optional shutdown-banner.png)
-    wallpapers/               -> aero7-desktop.png, aero7-logon.png, aero7-logon-brand.png, themes/<theme_id>/*
+    logon/                    -> merged into dist/logon/ (and mirrored to extension/ & logon-extension/ assets/logon/ when present)
+    wallpapers/               -> aero7-desktop.png, aero7-logon.png, aero7-logon-brand.png, aero7-logon-brand-zh.png, themes/<theme_id>/*
     start-orb/                -> start-orb-normal.svg/png, hover, active
     fonts/                    -> copied into dist/fonts/ (installed to ~/.local/share/fonts)
     sounds/Aero7-Sounds*/     -> merged over dist/sounds/Aero7-Sounds*/ (7 themes, overrides open crystal fallback)
@@ -96,10 +97,57 @@ def _write_lf(path: Path, text: str) -> None:
     path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
 
 
+def apply_local_logon_overrides(local_assets: Path, dist: Path) -> dict[str, int]:
+    """
+    Merge `local-assets/logon/*.png` (authui.dll LogonUI sprites) into `dist/logon/`,
+    and mirror them into `dist/extension/aero7-glass@aero7-theme/assets/logon/` and
+    `dist/logon-extension/aero7-logon@aero7-theme/assets/logon/` whenever those
+    extension directories exist.
+    """
+    logon_src = local_assets / "logon"
+    if not logon_src.is_dir():
+        return {"logon_sprites_copied": 0, "logon_total_copies": 0, "logon_ext_targets": 0}
+
+    png_files = sorted(
+        p for p in logon_src.iterdir()
+        if p.is_file() and p.suffix.lower() == ".png"
+    )
+    if not png_files:
+        return {"logon_sprites_copied": 0, "logon_total_copies": 0, "logon_ext_targets": 0}
+
+    targets: list[Path] = [dist / "logon"]
+    ext_targets = 0
+    for ext_root in (
+        dist / "extension" / "aero7-glass@aero7-theme",
+        dist / "logon-extension" / "aero7-logon@aero7-theme",
+    ):
+        if ext_root.is_dir():
+            targets.append(ext_root / "assets" / "logon")
+            ext_targets += 1
+
+    total_copies = 0
+    for dst_dir in targets:
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for src_png in png_files:
+            target = dst_dir / src_png.name
+            if target.exists():
+                _make_writable(target)
+            shutil.copy2(src_png, target)
+            _make_writable(target)
+            total_copies += 1
+
+    return {
+        "logon_sprites_copied": len(png_files),
+        "logon_total_copies": total_copies,
+        "logon_ext_targets": ext_targets,
+    }
+
+
 def apply_local_media_overrides(local_assets: Path, dist: Path) -> dict[str, int]:
     """
-    Seamlessly overlay local BYOA wallpapers (including `themes/<theme_id>/*` and
-    `aero7-logon-brand.png`) and sound schemes (`sounds/Aero7-Sounds*`) into `dist/`.
+    Seamlessly overlay local BYOA wallpapers (including `themes/<theme_id>/*`,
+    `aero7-logon-brand.png`, and `aero7-logon-brand-zh.png`), LogonUI sprites
+    (`logon/*.png`), and sound schemes (`sounds/Aero7-Sounds*`) into `dist/`.
 
     - For each overridden `themes/<theme_id>/` containing images, clears procedural SVG
       fallbacks in that specific theme directory first while preserving fallbacks for
@@ -109,6 +157,7 @@ def apply_local_media_overrides(local_assets: Path, dist: Path) -> dict[str, int
     """
     wallpapers_copied = 0
     theme_groups_overridden = 0
+    logon_brand_zh_copied = 0
     sounds_copied = 0
     sound_schemes_overridden = 0
 
@@ -116,7 +165,8 @@ def apply_local_media_overrides(local_assets: Path, dist: Path) -> dict[str, int
     wp_dst = dist / "wallpapers"
     if wp_src.is_dir():
         wp_dst.mkdir(parents=True, exist_ok=True)
-        # 1. Top-level wallpaper & brand files (aero7-desktop.png, aero7-logon.png, aero7-logon-brand.png)
+        # 1. Top-level wallpaper & brand files (aero7-desktop.png, aero7-logon.png,
+        #    aero7-logon-brand.png, aero7-logon-brand-zh.png)
         for item in sorted(wp_src.iterdir()):
             if item.is_file():
                 target = wp_dst / item.name
@@ -125,6 +175,8 @@ def apply_local_media_overrides(local_assets: Path, dist: Path) -> dict[str, int
                 shutil.copy2(item, target)
                 _make_writable(target)
                 wallpapers_copied += 1
+                if item.name == "aero7-logon-brand-zh.png":
+                    logon_brand_zh_copied = 1
         # 2. Per-theme wallpaper groups under wallpapers/themes/<theme_id>/
         themes_src = wp_src / "themes"
         if themes_src.is_dir():
@@ -161,11 +213,17 @@ def apply_local_media_overrides(local_assets: Path, dist: Path) -> dict[str, int
             if idx_path.is_file():
                 _write_lf(idx_path, idx_path.read_text(encoding="utf-8"))
 
+    logon_stats = apply_local_logon_overrides(local_assets, dist)
+
     return {
         "wallpapers_copied": wallpapers_copied,
         "theme_groups_overridden": theme_groups_overridden,
+        "logon_brand_zh_copied": logon_brand_zh_copied,
         "sounds_copied": sounds_copied,
         "sound_schemes_overridden": sound_schemes_overridden,
+        "logon_sprites_copied": logon_stats["logon_sprites_copied"],
+        "logon_total_copies": logon_stats["logon_total_copies"],
+        "logon_ext_targets": logon_stats["logon_ext_targets"],
     }
 
 
@@ -308,8 +366,13 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
     total += len(merge_tree(cur_src, cur_dst))
 
     media_stats = apply_local_media_overrides(local_assets, dist)
-    total += media_stats["wallpapers_copied"] + media_stats["sounds_copied"]
+    total += (
+        media_stats["wallpapers_copied"]
+        + media_stats["sounds_copied"]
+        + media_stats["logon_total_copies"]
+    )
     sounds_copied = media_stats["sounds_copied"]
+    logon_sprites_copied = media_stats["logon_sprites_copied"]
 
     total += len(
         merge_tree(
@@ -363,6 +426,13 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
         msg += f" Bundled {branding_copied} branding asset(s) into apps/shutdown/assets/."
     if media_stats["theme_groups_overridden"]:
         msg += f" Overrode {media_stats['theme_groups_overridden']} theme wallpaper group(s)."
+    if media_stats.get("logon_brand_zh_copied"):
+        msg += " Bundled localized zh-CN logon brand watermark (aero7-logon-brand-zh.png)."
+    if logon_sprites_copied:
+        msg += (
+            f" Bundled {logon_sprites_copied} native LogonUI sprite(s) into logon/"
+            f" (+{media_stats['logon_ext_targets']} extension mirror(s))."
+        )
     if sounds_copied:
         msg += f" Overrode {sounds_copied} sound theme file(s) across {media_stats['sound_schemes_overridden']} scheme(s)."
     if avatars_copied:

@@ -2625,7 +2625,8 @@ def _load_square_cropped_pixbuf(src_path: Path, size: int) -> GdkPixbuf.Pixbuf |
 
 def save_avatar_as_face(src_path: Path, target_path: Path | None = None) -> tuple[bool, str]:
     """
-    Center-crop and scale `src_path` to a 128x128 PNG and atomically save as `~/.face`.
+    Center-crop and scale `src_path` to a 128x128 PNG and atomically save as `~/.face`
+    (also refreshes `~/.face.icon` if present so legacy greeter lookups never read stale data).
     Returns `(ok, error_message)`.
     """
     face_path = target_path or (Path.home() / ".face")
@@ -2645,6 +2646,25 @@ def save_avatar_as_face(src_path: Path, target_path: Path | None = None) -> tupl
         except OSError:
             pass
         os.replace(tmp_path, face_path)
+
+        # Keep pre-existing ~/.face.icon in lockstep so no stale dotfile shadows ~/.face
+        if face_path.name == ".face":
+            face_icon_path = face_path.parent / ".face.icon"
+            if _safe_is_file(face_icon_path) and not face_icon_path.is_symlink():
+                tmp_icon = face_path.parent / f".face.icon.aero7.tmp.{os.getpid()}"
+                try:
+                    shutil.copy2(face_path, tmp_icon)
+                    try:
+                        os.chmod(tmp_icon, 0o644)
+                    except OSError:
+                        pass
+                    os.replace(tmp_icon, face_icon_path)
+                except OSError:
+                    try:
+                        if tmp_icon.exists():
+                            tmp_icon.unlink()
+                    except OSError:
+                        pass
         return True, ""
     except (OSError, GLib.Error) as exc:
         return False, str(exc)
@@ -2658,55 +2678,299 @@ def save_avatar_as_face(src_path: Path, target_path: Path | None = None) -> tupl
             pass
 
 
+def _resolve_accounts_user_obj_path(
+    conn: Any,
+    uid: int,
+    username: str | None = None,
+) -> str:
+    """Resolve `/org/freedesktop/Accounts/User<uid>` via system D-Bus FindUserById/Name."""
+    fallback = f"/org/freedesktop/Accounts/User{uid}"
+    if conn is None:
+        return fallback
+    try:
+        res = conn.call_sync(
+            "org.freedesktop.Accounts",
+            "/org/freedesktop/Accounts",
+            "org.freedesktop.Accounts",
+            "FindUserById",
+            GLib.Variant("(x)", (int(uid),)),
+            GLib.VariantType("(o)"),
+            Gio.DBusCallFlags.NONE,
+            4000,
+            None,
+        )
+        if res is not None:
+            obj_path = str(res.unpack()[0])
+            if obj_path.startswith("/org/freedesktop/Accounts/"):
+                return obj_path
+    except Exception:
+        pass
+    if username:
+        try:
+            res = conn.call_sync(
+                "org.freedesktop.Accounts",
+                "/org/freedesktop/Accounts",
+                "org.freedesktop.Accounts",
+                "FindUserByName",
+                GLib.Variant("(s)", (str(username),)),
+                GLib.VariantType("(o)"),
+                Gio.DBusCallFlags.NONE,
+                4000,
+                None,
+            )
+            if res is not None:
+                obj_path = str(res.unpack()[0])
+                if obj_path.startswith("/org/freedesktop/Accounts/"):
+                    return obj_path
+        except Exception:
+            pass
+    return fallback
+
+
+def _get_accounts_icon_file(conn: Any, obj_path: str) -> str:
+    """Query `org.freedesktop.Accounts.User.IconFile` property over system D-Bus."""
+    if conn is None:
+        return ""
+    try:
+        res = conn.call_sync(
+            "org.freedesktop.Accounts",
+            obj_path,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", ("org.freedesktop.Accounts.User", "IconFile")),
+            GLib.VariantType("(v)"),
+            Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+        )
+        if res is not None:
+            val = res.unpack()[0]
+            return str(val or "")
+    except Exception:
+        pass
+    return ""
+
+
+def _call_set_icon_file_dbus(conn: Any, obj_path: str, icon_path: str) -> bool:
+    """Invoke `org.freedesktop.Accounts.User.SetIconFile` via Gio, busctl, or gdbus."""
+    if conn is not None:
+        try:
+            conn.call_sync(
+                "org.freedesktop.Accounts",
+                obj_path,
+                "org.freedesktop.Accounts.User",
+                "SetIconFile",
+                GLib.Variant("(s)", (icon_path,)),
+                None,
+                Gio.DBusCallFlags.NONE,
+                4000,
+                None,
+            )
+            return True
+        except Exception:
+            pass
+
+    if shutil.which("busctl"):
+        rc, _ = _run_cmd(
+            [
+                "busctl",
+                "--system",
+                "call",
+                "org.freedesktop.Accounts",
+                obj_path,
+                "org.freedesktop.Accounts.User",
+                "SetIconFile",
+                "s",
+                icon_path,
+            ],
+            timeout=4.0,
+        )
+        if rc == 0:
+            return True
+
+    if shutil.which("gdbus"):
+        gvar = "'" + icon_path.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        rc, _ = _run_cmd(
+            [
+                "gdbus",
+                "--system",
+                "call",
+                "--dest",
+                "org.freedesktop.Accounts",
+                "--object-path",
+                obj_path,
+                "--method",
+                "org.freedesktop.Accounts.User.SetIconFile",
+                gvar,
+            ],
+            timeout=4.0,
+        )
+        if rc == 0:
+            return True
+
+    return False
+
+
+def _sync_accounts_service_direct_file(face_path: Path, username: str) -> bool:
+    """
+    Direct file fallback when running with write access to `/var/lib/AccountsService/icons/`
+    (ensures 0644 world-readable portrait and matching `Icon=` key for GDM cold-start).
+    """
+    if not username or "/" in username or "\\" in username or ".." in username:
+        return False
+    icons_dir = Path("/var/lib/AccountsService/icons")
+    users_dir = Path("/var/lib/AccountsService/users")
+    if not icons_dir.is_dir():
+        return False
+    dst_icon = icons_dir / username
+    tmp_icon = icons_dir / f".{username}.aero7.tmp.{os.getpid()}"
+    try:
+        shutil.copy2(face_path, tmp_icon)
+        os.chmod(tmp_icon, 0o644)
+        os.replace(tmp_icon, dst_icon)
+    except OSError:
+        try:
+            if tmp_icon.exists():
+                tmp_icon.unlink()
+        except OSError:
+            pass
+        return False
+
+    if users_dir.is_dir():
+        user_cfg = users_dir / username
+        try:
+            existing = user_cfg.read_text(encoding="utf-8") if user_cfg.is_file() else ""
+            lines = existing.splitlines()
+            icon_line = f"Icon={dst_icon}"
+            in_user_sec = False
+            replaced = False
+            has_user_sec = False
+            out_lines: list[str] = []
+            for line in lines:
+                stripped = line.strip()
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    if in_user_sec and not replaced:
+                        out_lines.append(icon_line)
+                        replaced = True
+                    in_user_sec = stripped == "[User]"
+                    if in_user_sec:
+                        has_user_sec = True
+                    out_lines.append(line)
+                    continue
+                if in_user_sec and stripped.startswith("Icon="):
+                    out_lines.append(icon_line)
+                    replaced = True
+                else:
+                    out_lines.append(line)
+            if not has_user_sec:
+                if out_lines and out_lines[-1] != "":
+                    out_lines.append("")
+                out_lines.extend(["[User]", icon_line])
+            elif not replaced:
+                out_lines.append(icon_line)
+            user_cfg.write_bytes(("\n".join(out_lines) + "\n").encode("utf-8"))
+            os.chmod(user_cfg, 0o644)
+        except OSError:
+            pass
+    return True
+
+
+def sync_accounts_service_avatar(
+    face_path: Path,
+    username: str | None = None,
+) -> bool:
+    """
+    Synchronize `~/.face` into AccountsService (`/var/lib/AccountsService/icons/<user>`)
+    so GDM cold-boot login screen displays the updated user avatar even when `$HOME` is 0700.
+
+    Strategy:
+      1. Resolve `org.freedesktop.Accounts` user object path via native `Gio.DBus` (`FindUserById`/`FindUserByName`).
+      2. Call `SetIconFile` with `~/.face` (fallback to `busctl`/`gdbus`).
+      3. If `accounts-daemon` cannot read hidden `~/.face` (e.g. strict 0700/SELinux) or kept a stale path,
+         retry via a temporary `0644` non-hidden PNG in `/tmp` so `accounts-daemon` copies it into
+         `/var/lib/AccountsService/icons/<username>`, verifying the resulting `IconFile` before cleanup.
+      4. Final fallback: direct atomic write to `/var/lib/AccountsService/icons/<username>` if writable.
+    """
+    if not _safe_is_file(face_path):
+        return False
+
+    uid = os.getuid() if hasattr(os, "getuid") else -1
+    if uid < 0:
+        return False
+
+    resolved_user = username
+    if not resolved_user:
+        try:
+            import pwd
+
+            resolved_user = pwd.getpwuid(uid).pw_name
+        except Exception:
+            resolved_user = os.environ.get("USER") or ""
+
+    conn = None
+    try:
+        conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    except Exception:
+        conn = None
+
+    obj_path = _resolve_accounts_user_obj_path(conn, uid, resolved_user)
+    abs_face = str(face_path.resolve())
+
+    # 1. Primary call with permanent ~/.face path
+    synced = _call_set_icon_file_dbus(conn, obj_path, abs_face)
+    current_icon = _get_accounts_icon_file(conn, obj_path) if synced else ""
+    copied_to_sys = current_icon.startswith("/var/lib/AccountsService/icons/")
+
+    # 2. If direct ~/.face failed (or accounts-daemon did not copy into system icon store),
+    # stage a world-readable non-hidden PNG in /tmp so accounts-daemon copies fresh bytes to
+    # /var/lib/AccountsService/icons/<username> (readable by `gdm` on cold boot).
+    if not synced or (current_icon and not copied_to_sys):
+        import tempfile
+
+        stage_path = Path(tempfile.gettempdir()) / f"aero7-avatar-{uid}-{os.getpid()}.png"
+        try:
+            shutil.copy2(face_path, stage_path)
+            try:
+                os.chmod(stage_path, 0o644)
+            except OSError:
+                pass
+            stage_str = str(stage_path.resolve())
+            if _call_set_icon_file_dbus(conn, obj_path, stage_str):
+                after_icon = _get_accounts_icon_file(conn, obj_path)
+                if after_icon == stage_str:
+                    # Guard against any daemon that stored the temp path literally without copying
+                    _call_set_icon_file_dbus(conn, obj_path, abs_face)
+                else:
+                    synced = True
+        except OSError:
+            pass
+        finally:
+            try:
+                if stage_path.exists():
+                    stage_path.unlink()
+            except OSError:
+                pass
+
+    # 3. Privileged direct write fallback if D-Bus failed
+    if not synced and resolved_user:
+        synced = _sync_accounts_service_direct_file(face_path, resolved_user)
+
+    return synced
+
+
 def sync_accounts_service_avatar_async(
     face_path: Path,
     on_done: Callable[[bool], None] | None = None,
+    username: str | None = None,
 ) -> None:
     """
-    Best-effort async D-Bus call to AccountsService SetIconFile via `busctl` or `gdbus`
-    so GDM login screen picks up the updated user portrait. Fails silently if unavailable.
+    Best-effort async AccountsService (`SetIconFile`) avatar sync so GDM cold-start
+    and lock screen both display the updated portrait. Fails silently if unavailable.
     """
     def _worker() -> None:
         synced = False
         try:
-            uid = os.getuid() if hasattr(os, "getuid") else -1
-            if uid >= 0 and _safe_is_file(face_path):
-                obj_path = f"/org/freedesktop/Accounts/User{uid}"
-                abs_str = str(face_path.resolve())
-                if shutil.which("busctl"):
-                    rc, _ = _run_cmd(
-                        [
-                            "busctl",
-                            "--system",
-                            "call",
-                            "org.freedesktop.Accounts",
-                            obj_path,
-                            "org.freedesktop.Accounts.User",
-                            "SetIconFile",
-                            "s",
-                            abs_str,
-                        ],
-                        timeout=4.0,
-                    )
-                    synced = rc == 0
-                if not synced and shutil.which("gdbus"):
-                    gvar = "'" + abs_str.replace("\\", "\\\\").replace("'", "\\'") + "'"
-                    rc, _ = _run_cmd(
-                        [
-                            "gdbus",
-                            "call",
-                            "--system",
-                            "--dest",
-                            "org.freedesktop.Accounts",
-                            "--object-path",
-                            obj_path,
-                            "--method",
-                            "org.freedesktop.Accounts.User.SetIconFile",
-                            gvar,
-                        ],
-                        timeout=4.0,
-                    )
-                    synced = rc == 0
+            synced = sync_accounts_service_avatar(face_path, username=username)
         except Exception:
             synced = False
 
@@ -4901,7 +5165,11 @@ def rebuild_users_page(win: Any, collect_user_info_fn: Callable[[], dict[str, An
             if synced:
                 win._show_notice(t("usr.av.applied_gdm"))
 
-        sync_accounts_service_avatar_async(face_target, on_done=_on_gdm_synced)
+        sync_accounts_service_avatar_async(
+            face_target,
+            on_done=_on_gdm_synced,
+            username=uinfo.get("username"),
+        )
 
     btn_browse = Gtk.Button(label=t("usr.av.btn_browse"))
     btn_browse.add_css_class("aero7-win7-btn")
@@ -7489,7 +7757,11 @@ def rebuild_change_picture_page(
             if synced:
                 win._show_notice(t("usr.av.applied_gdm"))
 
-        sync_accounts_service_avatar_async(face_target, on_done=_on_gdm_synced)
+        sync_accounts_service_avatar_async(
+            face_target,
+            on_done=_on_gdm_synced,
+            username=uinfo.get("username"),
+        )
         win.navigate(_return_origin(), record_history=True)
 
     def _on_cancel_picture(_btn: Gtk.Button) -> None:
