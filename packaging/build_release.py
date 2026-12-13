@@ -1,0 +1,629 @@
+#!/usr/bin/env python3
+"""
+Aero7 Glass Suite — 100% Open-Source Clean-Room Release Packager.
+
+Builds Aero7 Glass Suite strictly from open-source sources in an isolated
+temporary directory (`src/scripts/build.py --no-local-cursors --out ...`),
+performs a comprehensive secondary clean-room verification audit (zero
+proprietary Windows binaries/assets, zero credentials, zero CRLF, full 15/15
+procedural XCursors, full 29/29 open-source sounds, all 9 native GTK4 apps,
+and compiled token themes), and produces:
+
+  - aero7-glass-suite-<version>-almalinux10.tar.gz
+  - SHA256SUMS
+
+Zero third-party Python dependencies (Python 3 standard library only).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+BUILD_SCRIPT = REPO_ROOT / "src" / "scripts" / "build.py"
+MANIFEST_PATH = REPO_ROOT / "src" / "assets" / "icon-manifest.json"
+DEFAULT_OUT_DIR = REPO_ROOT / "build" / "release"
+
+VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){1,2}(?:[-+][A-Za-z0-9._-]+)?$")
+
+# Strictly forbidden extensions inside any clean-room release payload
+FORBIDDEN_EXTENSIONS = {
+    ".dll", ".exe", ".msstyles", ".mun", ".cpl", ".sys", ".ocx",
+    ".ico", ".cur", ".ani", ".bmp", ".jpg", ".jpeg", ".gif", ".webp",
+    ".mp3", ".ogg", ".flac", ".wma",
+    ".ttf", ".otf", ".ttc", ".woff", ".woff2",
+    ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
+    ".key", ".pem", ".p12", ".pfx", ".env",
+}
+
+# Binary headers that must never appear in a clean-room release tree
+FORBIDDEN_MAGIC_PREFIXES: tuple[tuple[bytes, str], ...] = (
+    (b"MZ", "Windows PE binary (MZ)"),
+    (b"\x00\x01\x00\x00\x00", "TrueType font binary"),
+    (b"OTTO", "OpenType font binary"),
+    (b"ttcf", "TrueType font collection"),
+    (b"PK\x03\x04", "ZIP archive"),
+    (b"BM", "Windows BMP image"),
+)
+
+# Forbidden top-level or nested path segments (BYOA / extracted / credentials)
+FORBIDDEN_DIR_NAMES = {
+    "fonts",
+    "local-assets",
+    "extracted",
+    "win7-ultimate",
+    "win7-reference",
+    "__pycache__",
+    ".git",
+}
+
+# Forbidden credential / local-only filenames (case-insensitive)
+FORBIDDEN_FILENAMES_LOWER = {
+    "agents.md",
+    ".env",
+    "deploy.local.json",
+    "deploy.local.yaml",
+    "deploy.local.yml",
+    "id_rsa",
+    "id_ed25519",
+    "thumbs.db",
+    ".ds_store",
+}
+
+FORBIDDEN_FILENAME_PREFIXES_LOWER = (
+    "deploy.local.",
+    ".env.",
+    "win7-assets-",
+)
+
+# Secret / local-machine credential strings forbidden inside any archived text file
+FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("BEGIN PRIVATE KEY", "PEM private key material"),
+    ("BEGIN RSA PRIVATE KEY", "RSA private key material"),
+    ("BEGIN OPENSSH PRIVATE KEY", "OpenSSH private key material"),
+    ("BEGIN EC PRIVATE KEY", "EC private key material"),
+    ("deploy.local.json", "Local test-host credential config reference"),
+    ("SSH_ASKPASS", "SSH password helper leak"),
+    ("192.168.10.250", "Private lab VM IP address"),
+)
+
+# Text extensions requiring strict Unix LF (\n) normalization
+TEXT_EXTENSIONS = {
+    ".sh", ".css", ".json", ".xml", ".py", ".js", ".tmpl", ".desktop",
+    ".svg", ".theme", ".txt", ".md", ".spec", ".ini", ".cfg",
+}
+TEXT_FILENAMES = {"LICENSE", "SHA256SUMS", "NOTICE"}
+
+EXPECTED_SOUND_COUNT = 29
+EXPECTED_CURSOR_GROUPS = 15
+EXPECTED_MIN_AVATARS = 8
+ANIMATED_CURSORS = {"watch", "left_ptr_watch"}
+
+REQUIRED_RELEASE_FILES = (
+    "README.md",
+    "LICENSE",
+    "install.sh",
+    "uninstall.sh",
+    "themes/Aero7-Glass/index.theme",
+    "themes/Aero7-Glass/gtk-4.0/gtk.css",
+    "themes/Aero7-Glass/gtk-3.0/gtk.css",
+    "themes/Aero7-Glass/gnome-shell/gnome-shell.css",
+    "gdm/gdm-overlay.css",
+    "extension/aero7-glass@aero7-theme/metadata.json",
+    "extension/aero7-glass@aero7-theme/extension.js",
+    "extension/aero7-glass@aero7-theme/prefs.js",
+    "extension/aero7-glass@aero7-theme/stylesheet.css",
+    "extension/aero7-glass@aero7-theme/schemas/org.gnome.shell.extensions.aero7-glass.gschema.xml",
+    "extension/aero7-glass@aero7-theme/assets/start-orb-normal.svg",
+    "extension/aero7-glass@aero7-theme/assets/start-orb-hover.svg",
+    "extension/aero7-glass@aero7-theme/assets/start-orb-active.svg",
+    "extension/aero7-glass@aero7-theme/assets/flip3d-icon.svg",
+    "wallpapers/aero7-desktop.svg",
+    "wallpapers/aero7-logon.svg",
+    "icons/Aero7-Glass/index.theme",
+    "cursors/Aero7-Cursors/index.theme",
+    "sounds/Aero7-Sounds/index.theme",
+    "sounds/Aero7-Sounds/stereo/system-ready.wav",
+    "explorer/aero7_explorer.py",
+    "explorer/aero7_nav_bar.py",
+    "explorer/aero7_window.py",
+    "explorer/aero7_chrome.css",
+    "taskmgr/aero7_taskmgr.py",
+    "taskmgr/aero7_window.py",
+    "taskmgr/aero7_chrome.css",
+    "apps/controlpanel/aero7_control_panel.py",
+    "apps/photoviewer/aero7_photoviewer.py",
+    "apps/calc/aero7_calc.py",
+    "apps/notepad/aero7_notepad.py",
+    "apps/run/aero7_run.py",
+    "apps/snipping/aero7_snipping.py",
+    "apps/gadgets/aero7_gadgets.py",
+)
+
+EXECUTABLE_REL_FILES = {
+    "install.sh",
+    "uninstall.sh",
+    "explorer/aero7_explorer.py",
+    "taskmgr/aero7_taskmgr.py",
+    "apps/controlpanel/aero7_control_panel.py",
+    "apps/photoviewer/aero7_photoviewer.py",
+    "apps/calc/aero7_calc.py",
+    "apps/notepad/aero7_notepad.py",
+    "apps/run/aero7_run.py",
+    "apps/snipping/aero7_snipping.py",
+    "apps/gadgets/aero7_gadgets.py",
+}
+
+DEFAULT_CLEANROOM_LICENSE = """\
+Aero7 Glass Suite — Clean-Room Open-Source License & Copyright Notice
+=====================================================================
+
+License: GPL-3.0-or-later (GNU General Public License v3.0 or later)
+
+Copyright (c) 2026 Aero7 Glass Suite Contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details:
+https://www.gnu.org/licenses/gpl-3.0.txt
+
+Clean-Room Asset & Trademark Notice
+-----------------------------------
+1. This release archive is built exclusively from 100% original open-source
+   code, token-compiled stylesheets, procedurally generated SVG icons,
+   wallpapers, 15/15 binary XCursor files, 29 synthesized crystal-glass WAV
+   system sounds, and 8 procedural PNG user avatars.
+2. Zero Microsoft Windows binaries (.dll/.exe/.msstyles), proprietary fonts
+   (Segoe UI), extracted icons, bitmaps, cursors, or audio files are included
+   in this archive.
+3. Optional local BYOA (Bring-Your-Own-Assets) conversion scripts exist in the
+   source repository solely for end users who wish to locally overlay assets
+   from a Windows 7 installation they legally own. BYOA assets are never
+   distributed in official release tarballs or RPM packages.
+4. "Windows", "Windows 7", "Windows 10", and "Aero" are trademarks of
+   Microsoft Corporation. Aero7 Glass Suite is an independent open-source
+   community project and is not affiliated with or endorsed by Microsoft.
+"""
+
+
+@dataclass
+class VerificationReport:
+    """Structured result of the secondary clean-room audit."""
+
+    total_files: int = 0
+    text_files_checked: int = 0
+    cursor_groups_verified: int = 0
+    cursor_files_verified: int = 0
+    sound_files_verified: int = 0
+    avatar_files_verified: int = 0
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return len(self.errors) == 0
+
+
+def write_lf(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def _is_text_file(path: Path) -> bool:
+    return path.suffix.lower() in TEXT_EXTENSIONS or path.name in TEXT_FILENAMES
+
+
+def validate_version(version: str) -> str:
+    clean = version.strip()
+    if not VERSION_RE.match(clean):
+        raise ValueError(
+            f"Invalid release version '{version}'. Expected semantic version such as '1.0.0' or '1.0.0-rc1'."
+        )
+    return clean
+
+
+def run_cleanroom_build(payload_dir: Path, repo_root: Path = REPO_ROOT) -> None:
+    """Execute src/scripts/build.py --no-local-cursors --out <payload_dir>."""
+    build_script = repo_root / "src" / "scripts" / "build.py"
+    if not build_script.is_file():
+        raise FileNotFoundError(f"Build script not found: {build_script}")
+
+    cmd = [
+        sys.executable,
+        str(build_script),
+        "--no-local-cursors",
+        "--out",
+        str(payload_dir),
+    ]
+    proc = subprocess.run(
+        cmd,
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Clean-room build failed (exit {proc.returncode}):\n"
+            f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        )
+
+
+def attach_release_docs(bundle_dir: Path, repo_root: Path = REPO_ROOT) -> None:
+    """Attach LF-normalized README.md, LICENSE, INSTALL_GUIDE.md, and RELEASE_NOTES.md."""
+    readme_src = repo_root / "README.md"
+    if readme_src.is_file():
+        write_lf(bundle_dir / "README.md", readme_src.read_text(encoding="utf-8"))
+    else:
+        write_lf(
+            bundle_dir / "README.md",
+            "# Aero7 Glass Suite\n\nRun `bash ./install.sh` on AlmaLinux 10 (GNOME 47-49).\n",
+        )
+
+    license_src = repo_root / "LICENSE"
+    if license_src.is_file():
+        write_lf(bundle_dir / "LICENSE", license_src.read_text(encoding="utf-8"))
+    else:
+        write_lf(bundle_dir / "LICENSE", DEFAULT_CLEANROOM_LICENSE)
+
+    install_guide_src = repo_root / "packaging" / "README.md"
+    if install_guide_src.is_file():
+        write_lf(bundle_dir / "INSTALL_GUIDE.md", install_guide_src.read_text(encoding="utf-8"))
+
+    release_notes_src = repo_root / "docs" / "RELEASE_NOTES_v1.0.md"
+    if release_notes_src.is_file():
+        write_lf(bundle_dir / "RELEASE_NOTES.md", release_notes_src.read_text(encoding="utf-8"))
+
+
+def verify_cleanroom_tree(
+    bundle_dir: Path,
+    manifest_path: Path = MANIFEST_PATH,
+) -> VerificationReport:
+    """
+    Secondary clean-room audit on the staged release directory before packaging.
+
+    Enforces:
+      1. Zero proprietary/copyrighted files, zero BYOA fonts/sprites/bitmaps.
+      2. Zero credential files or leaked local-host secrets.
+      3. Zero CRLF line endings across all text artifacts.
+      4. Complete 15/15 procedural binary XCursor groups + all aliases.
+      5. Complete 29/29 open-source synthesized WAV sound theme files.
+      6. Complete procedural fallback avatars, compiled themes (no leftover tokens),
+         extension, all 9 native GTK4 apps, and install/uninstall scripts.
+    """
+    report = VerificationReport()
+    if not bundle_dir.is_dir():
+        report.errors.append(f"Bundle directory does not exist: {bundle_dir}")
+        return report
+
+    # 1. Check mandatory files exist
+    for rel in REQUIRED_RELEASE_FILES:
+        if not (bundle_dir / rel).is_file():
+            report.errors.append(f"Missing required release artifact: {rel}")
+
+    # 2. Walk every file in bundle_dir for copyright, credential, and CRLF hygiene
+    wav_files: list[Path] = []
+    png_files: list[Path] = []
+
+    for item in sorted(bundle_dir.rglob("*")):
+        rel = item.relative_to(bundle_dir).as_posix()
+        parts_lower = {part.lower() for part in item.relative_to(bundle_dir).parts}
+
+        # Forbidden directory segments (e.g. fonts/, local-assets/, extracted/)
+        bad_dirs = parts_lower & FORBIDDEN_DIR_NAMES
+        if bad_dirs:
+            report.errors.append(f"Forbidden clean-room directory segment {sorted(bad_dirs)} in path: {rel}")
+            continue
+
+        if item.is_dir():
+            continue
+
+        report.total_files += 1
+        name_lower = item.name.lower()
+        suffix_lower = item.suffix.lower()
+
+        # Credential / local-only filenames
+        if name_lower in FORBIDDEN_FILENAMES_LOWER or any(
+            name_lower.startswith(pref) for pref in FORBIDDEN_FILENAME_PREFIXES_LOWER
+        ):
+            report.errors.append(f"Forbidden credential/local-only filename in release tree: {rel}")
+            continue
+
+        # Forbidden copyright/archive/font extensions
+        if suffix_lower in FORBIDDEN_EXTENSIONS:
+            report.errors.append(f"Forbidden extension '{suffix_lower}' in clean-room tree: {rel}")
+            continue
+
+        raw = item.read_bytes()
+        head = raw[:16]
+
+        # Forbidden binary magic headers
+        for magic, label in FORBIDDEN_MAGIC_PREFIXES:
+            if head.startswith(magic):
+                report.errors.append(f"Forbidden binary header ({label}) in clean-room tree: {rel}")
+
+        # Strict allowlist for .png (only procedural avatars/aero7-*.png)
+        if suffix_lower == ".png":
+            png_files.append(item)
+            if not re.fullmatch(r"avatars/aero7-[a-z0-9-]+\.png", rel):
+                report.errors.append(
+                    f"Unauthorized PNG outside procedural fallback avatars allowlist: {rel}"
+                )
+            elif not head.startswith(b"\x89PNG\r\n\x1a\n"):
+                report.errors.append(f"Invalid PNG signature in avatar: {rel}")
+
+        # Strict allowlist for .wav (only sounds/Aero7-Sounds/stereo/*.wav)
+        if suffix_lower == ".wav":
+            wav_files.append(item)
+            if not re.fullmatch(r"sounds/Aero7-Sounds/stereo/[a-z0-9-]+\.wav", rel):
+                report.errors.append(
+                    f"Unauthorized WAV outside Aero7-Sounds/stereo allowlist: {rel}"
+                )
+            elif len(raw) <= 44 or not (raw[:4] == b"RIFF" and raw[8:12] == b"WAVE"):
+                report.errors.append(f"Invalid RIFF/WAVE header in sound file: {rel}")
+
+        # Text checks: zero CRLF, zero leaked credentials, zero unresolved tokens in compiled CSS/theme
+        if _is_text_file(item):
+            report.text_files_checked += 1
+            if b"\r\n" in raw:
+                report.errors.append(f"CRLF line ending detected in text artifact: {rel}")
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                report.errors.append(f"Invalid UTF-8 in text artifact {rel}: {exc}")
+                continue
+
+            for needle, reason in FORBIDDEN_TEXT_PATTERNS:
+                if needle in text:
+                    report.errors.append(f"Credential/secret pattern ({reason}) found in {rel}")
+
+            if rel.startswith(("themes/", "gdm/")) and ("{{" in text or "}}" in text):
+                report.errors.append(f"Unresolved template token marker left in compiled theme: {rel}")
+
+    # 3. Verify procedural fallback avatars count
+    report.avatar_files_verified = len(png_files)
+    if report.avatar_files_verified < EXPECTED_MIN_AVATARS:
+        report.errors.append(
+            f"Expected at least {EXPECTED_MIN_AVATARS} procedural fallback avatars, found {report.avatar_files_verified}"
+        )
+
+    # 4. Verify complete 29/29 open-source sound theme
+    report.sound_files_verified = len(wav_files)
+    if report.sound_files_verified != EXPECTED_SOUND_COUNT:
+        report.errors.append(
+            f"Expected exactly {EXPECTED_SOUND_COUNT} open-source WAV sounds, found {report.sound_files_verified}"
+        )
+    sound_index = bundle_dir / "sounds" / "Aero7-Sounds" / "index.theme"
+    if sound_index.is_file():
+        idx_txt = sound_index.read_text(encoding="utf-8")
+        if "Name=Aero7-Sounds" not in idx_txt:
+            report.errors.append("sounds/Aero7-Sounds/index.theme missing Name=Aero7-Sounds")
+
+    # 5. Verify complete 15/15 procedural binary XCursor groups + aliases
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    cursor_aliases: dict[str, list[str]] = manifest.get("cursor_aliases", {})
+    if len(cursor_aliases) != EXPECTED_CURSOR_GROUPS:
+        report.errors.append(
+            f"Expected {EXPECTED_CURSOR_GROUPS} cursor groups in icon-manifest.json, got {len(cursor_aliases)}"
+        )
+
+    cur_dir = bundle_dir / "cursors" / "Aero7-Cursors" / "cursors"
+    if not cur_dir.is_dir():
+        report.errors.append("Missing cursors/Aero7-Cursors/cursors directory")
+    else:
+        for canonical, aliases in cursor_aliases.items():
+            cpath = cur_dir / canonical
+            if not cpath.is_file():
+                report.errors.append(f"Missing canonical XCursor: {canonical}")
+                continue
+            raw = cpath.read_bytes()
+            if len(raw) < 16:
+                report.errors.append(f"Truncated XCursor file: {canonical}")
+                continue
+            magic, hdr_sz, version, ntoc = struct.unpack_from("<4sIII", raw, 0)
+            expected_frames = 12 if canonical in ANIMATED_CURSORS else 1
+            if magic != b"Xcur" or hdr_sz != 16 or version != 0x00010000:
+                report.errors.append(f"Invalid XCursor header in {canonical}")
+                continue
+            if ntoc != expected_frames:
+                report.errors.append(
+                    f"XCursor '{canonical}' has {ntoc} frames (expected {expected_frames} for clean-room procedural cursor)"
+                )
+                continue
+            # Validate image chunk is 32x32 procedural size (guards against accidental BYOA overlay)
+            toc_type, _toc_sub, chunk_off = struct.unpack_from("<III", raw, hdr_sz)
+            if toc_type != 0xFFFD0002 or chunk_off + 36 > len(raw):
+                report.errors.append(f"Invalid XCursor TOC entry in {canonical}")
+                continue
+            ch_sz, ch_type, _nom, _ver, w, h, xhot, yhot, _delay = struct.unpack_from("<IIIIIIIII", raw, chunk_off)
+            if ch_sz != 36 or ch_type != 0xFFFD0002 or (w, h) != (32, 32) or not (0 <= xhot < w and 0 <= yhot < h):
+                report.errors.append(
+                    f"Unexpected XCursor geometry in '{canonical}': {w}x{h} hotspot=({xhot},{yhot})"
+                )
+                continue
+
+            report.cursor_groups_verified += 1
+            report.cursor_files_verified += 1
+
+            for alias in aliases:
+                apath = cur_dir / alias
+                if not apath.is_file():
+                    report.errors.append(f"Missing XCursor alias: {canonical} -> {alias}")
+                elif apath.read_bytes() != raw:
+                    report.errors.append(f"XCursor alias '{alias}' diverges from canonical '{canonical}'")
+                else:
+                    report.cursor_files_verified += 1
+
+    return report
+
+
+def _tar_mode_for(rel_posix: str, is_dir: bool) -> int:
+    if is_dir:
+        return 0o755
+    if rel_posix in EXECUTABLE_REL_FILES or rel_posix.endswith(".sh"):
+        return 0o755
+    return 0o644
+
+
+def create_release_tarball(bundle_dir: Path, archive_path: Path, top_name: str) -> str:
+    """Create a deterministic POSIX .tar.gz release archive and return its SHA-256 hex digest."""
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    fixed_mtime = 1797120000  # 2026-12-13T00:00:00Z deterministic timestamp
+
+    with tarfile.open(archive_path, mode="w:gz", format=tarfile.GNU_FORMAT, compresslevel=6) as tf:
+        # Root directory entry
+        root_info = tarfile.TarInfo(name=top_name)
+        root_info.type = tarfile.DIRTYPE
+        root_info.mode = 0o755
+        root_info.uid = 0
+        root_info.gid = 0
+        root_info.uname = "root"
+        root_info.gname = "root"
+        root_info.mtime = fixed_mtime
+        tf.addfile(root_info)
+
+        for item in sorted(bundle_dir.rglob("*"), key=lambda p: p.relative_to(bundle_dir).as_posix()):
+            rel_posix = item.relative_to(bundle_dir).as_posix()
+            arcname = f"{top_name}/{rel_posix}"
+            info = tarfile.TarInfo(name=arcname)
+            info.uid = 0
+            info.gid = 0
+            info.uname = "root"
+            info.gname = "root"
+            info.mtime = fixed_mtime
+            if item.is_dir():
+                info.type = tarfile.DIRTYPE
+                info.mode = _tar_mode_for(rel_posix, is_dir=True)
+                tf.addfile(info)
+            else:
+                data = item.read_bytes()
+                info.type = tarfile.REGTYPE
+                info.mode = _tar_mode_for(rel_posix, is_dir=False)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+
+    return compute_sha256(archive_path)
+
+
+def compute_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def build_release(
+    version: str,
+    out_dir: Path,
+    dry_run: bool = False,
+    repo_root: Path = REPO_ROOT,
+) -> tuple[VerificationReport, Path | None, Path | None]:
+    """Run full isolated clean-room build, verify, and emit tarball + SHA256SUMS."""
+    clean_version = validate_version(version)
+    top_name = f"aero7-glass-suite-{clean_version}"
+    archive_name = f"{top_name}-almalinux10.tar.gz"
+
+    with tempfile.TemporaryDirectory(prefix="aero7_release_") as tmp:
+        bundle_dir = Path(tmp) / top_name
+        run_cleanroom_build(bundle_dir, repo_root=repo_root)
+        attach_release_docs(bundle_dir, repo_root=repo_root)
+
+        report = verify_cleanroom_tree(
+            bundle_dir,
+            manifest_path=repo_root / "src" / "assets" / "icon-manifest.json",
+        )
+        if not report.ok:
+            details = "\n  - ".join(report.errors)
+            raise RuntimeError(f"Clean-room verification failed ({len(report.errors)} errors):\n  - {details}")
+
+        if dry_run:
+            return report, None, None
+
+        resolved_out = out_dir.resolve()
+        archive_path = resolved_out / archive_name
+        sha256 = create_release_tarball(bundle_dir, archive_path, top_name=top_name)
+        sums_path = resolved_out / "SHA256SUMS"
+        write_lf(sums_path, f"{sha256}  {archive_name}\n")
+        return report, archive_path, sums_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Build a 100% open-source clean-room Aero7 Glass Suite release tarball for AlmaLinux 10."
+    )
+    parser.add_argument(
+        "--version",
+        default="1.0.0",
+        help="Semantic release version (default: 1.0.0)",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=DEFAULT_OUT_DIR,
+        help="Output directory for tarball and SHA256SUMS (default: build/release)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Run full isolated clean-room build and verification checks without writing archive files",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        report, archive_path, sums_path = build_release(
+            version=args.version,
+            out_dir=args.out,
+            dry_run=args.dry_run,
+        )
+    except Exception as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+
+    print("[Aero7-Release] Clean-room verification PASSED:")
+    print(f"  - Total files audited : {report.total_files}")
+    print(f"  - Text files (LF only): {report.text_files_checked} (0 CRLF)")
+    print(f"  - Procedural XCursors : {report.cursor_groups_verified}/{EXPECTED_CURSOR_GROUPS} groups ({report.cursor_files_verified} files)")
+    print(f"  - Open-source sounds  : {report.sound_files_verified}/{EXPECTED_SOUND_COUNT} WAV files")
+    print(f"  - Procedural avatars  : {report.avatar_files_verified} PNG files")
+    print("  - Copyright & secrets : 0 violations")
+
+    if args.dry_run:
+        print(
+            f"[Aero7-Release] --dry-run complete: would write "
+            f"aero7-glass-suite-{args.version}-almalinux10.tar.gz and SHA256SUMS into {args.out.resolve()}"
+        )
+        return 0
+
+    assert archive_path is not None and sums_path is not None
+    print(f"[Aero7-Release] Archive  : {archive_path} ({archive_path.stat().st_size} bytes)")
+    print(f"[Aero7-Release] Checksum : {sums_path}")
+    print(f"  {sums_path.read_text(encoding='utf-8').strip()}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
