@@ -1196,9 +1196,10 @@ WINDOWS_LOGON_SPRITE_MAP: list[tuple[str, int]] = [
     # Crystal pillow/squircle active user avatar frames (100% 190x190 & 125% 238x238)
     ("avatar-frame-100.png", 12223),
     ("avatar-frame-125.png", 12238),
-    # GDM horizontal user tile frames (125% 100x100: normal / hover-focus / active)
+    # GDM horizontal user tile frames (125% 100x100: normal / hover / selected / active)
     ("tile-frame-normal.png", 12237),
     ("tile-frame-hover.png", 12233),
+    ("tile-frame-selected.png", 12234),
     ("tile-frame-active.png", 12235),
     # Blue/sapphire translucent glass button plates — UIFILE #12400 GenericButton & Accessibility (35x28 9-slice)
     ("btn-blue-normal.png", 12263),
@@ -1206,17 +1207,23 @@ WINDOWS_LOGON_SPRITE_MAP: list[tuple[str, int]] = [
     ("btn-blue-focus.png", 12259),
     ("btn-blue-pressed.png", 12262),
     ("btn-blue-disabled.png", 12268),
-    # Frosted glass button plates (Switch User / OK / Ease of Access — UIFILE #12400 5 states, 35x28 9-slice)
+    # Frosted glass button plates (Switch User / OK / Ease of Access — UIFILE #12400 6 states, 35x28 9-slice)
     ("btn-glass-normal.png", 12263),
     ("btn-glass-hover.png", 12260),
     ("btn-glass-focus.png", 12259),
+    ("btn-glass-hover-focus.png", 12261),
     ("btn-glass-pressed.png", 12262),
     ("btn-glass-disabled.png", 12268),
-    # Blue crystal circular arrow submit orb (125% 38x38, 4 states)
-    ("orb-arrow-normal.png", 12279),
-    ("orb-arrow-hover.png", 12277),
-    ("orb-arrow-pressed.png", 12278),
+    # Blue crystal circular arrow submit orb — UIFILE #12400 atom(Submit) HighDPI=true (38x38, 4 states)
+    ("orb-arrow-normal.png", 12291),
+    ("orb-arrow-hover.png", 12289),
+    ("orb-arrow-pressed.png", 12290),
     ("orb-arrow-disabled.png", 12283),
+    # Password / Username input box 9-slice frames — UIFILE #12400 <RestrictedEdit> (9x9, borderthickness=4)
+    ("edit-normal.png", 11003),
+    ("edit-hover.png", 11002),
+    ("edit-focus.png", 11001),
+    ("edit-disabled.png", 11000),
     # Ruby-red split power button — UIFILE #12400 atom(Shutdown) LEFT main segment (21x28 9-slice, rounded left / flat right)
     ("power-main-normal.png", 12296),
     ("power-main-hover.png", 12293),
@@ -2213,6 +2220,17 @@ def convert_windows_assets(
             extracted_wallpapers += sum(extracted_theme_wallpapers.values())
 
         im_reader = get_reader("imageres.dll")
+        if im_reader:
+            # Extract imageres.dll icon #84 (yellow warning triangle used by authui.dll UIFILE #12400 CapsLockWarning)
+            warn_grp = im_reader.extract_group_pngs(84)
+            if isinstance(warn_grp, dict):
+                warn_png = warn_grp.get(32) or warn_grp.get(24) or warn_grp.get(16) or warn_grp.get(48)
+                if warn_png:
+                    logon_out = out_dir / "logon"
+                    logon_out.mkdir(parents=True, exist_ok=True)
+                    (logon_out / "glyph-warning.png").write_bytes(warn_png)
+                    extracted_logon_sprites += 1
+                    extracted_ui_bitmaps += 1
         if im_reader and source_dir is not None:
             for logon_id in (5036, 5034, 5035, 5031):
                 jpg_blob = im_reader.extract_named_resource("IMAGE", logon_id)

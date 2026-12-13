@@ -3301,10 +3301,49 @@ def _make_logon_glyph_chevron_up_svg() -> str:
     )
 
 
+def _make_logon_edit_frame_svg(state: str = "normal") -> str:
+    """Generate 9x9 Win7 LogonUI double-beveled 9-slice input box frame (`edit-*.svg`)."""
+    outer_stroke = "rgba(179,229,245,0.70)" if state == "hover" else "rgba(255,255,255,0.50)"
+    inner_stroke = {
+        "normal": "#666666",
+        "hover": "#3C7FB1",
+        "focus": "#2C628B",
+        "disabled": "#666666",
+    }.get(state, "#666666")
+    fill_color = "rgba(255,255,255,0.50)" if state == "disabled" else "#FFFFFF"
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 9 9">\n'
+        f'  <rect x="0.5" y="0.5" width="8" height="8" rx="2.5" ry="2.5" fill="none" stroke="{outer_stroke}" stroke-width="1"/>\n'
+        f'  <rect x="1.5" y="1.5" width="6" height="6" rx="1.5" ry="1.5" fill="{fill_color}" stroke="{inner_stroke}" stroke-width="1"/>\n'
+        '</svg>\n'
+    )
+
+
+def _make_logon_glyph_warning_svg() -> str:
+    """Generate 32x32 Win7 golden warning triangle glyph (`glyph-warning.svg`) for Caps Lock & errors."""
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">\n'
+        '  <defs>\n'
+        '    <linearGradient id="warnGold" x1="0" y1="0" x2="0" y2="1">\n'
+        '      <stop offset="0%" stop-color="#FFF28A"/>\n'
+        '      <stop offset="48%" stop-color="#FFD426"/>\n'
+        '      <stop offset="100%" stop-color="#E59800"/>\n'
+        '    </linearGradient>\n'
+        '  </defs>\n'
+        '  <path d="M16 3.2 L29.2 27.4 Q29.8 28.6 28.5 28.6 L3.5 28.6 Q2.2 28.6 2.8 27.4 Z" fill="url(#warnGold)" stroke="#9B6600" stroke-width="1.4" stroke-linejoin="round"/>\n'
+        '  <path d="M16 5.4 L27.3 26.8 L4.7 26.8 Z" fill="none" stroke="rgba(255,255,255,0.68)" stroke-width="1.1"/>\n'
+        '  <rect x="14.6" y="11.2" width="2.8" height="9.2" rx="1.2" fill="#2A2418"/>\n'
+        '  <circle cx="16" cy="23.6" r="1.6" fill="#2A2418"/>\n'
+        '</svg>\n'
+    )
+
+
 def make_logon_ui_svgs() -> dict[str, str]:
     """
-    Build all 30 open-source Win7 LogonUI / AuthUI SVG fallback sprites matching
-    every stem in docs/M11_LOGONUI_CONTRACT.md §2.2 for clean `--no-byoa` builds.
+    Build all 37 open-source Win7 LogonUI / AuthUI SVG fallback sprites matching
+    every stem in docs/M11_LOGONUI_CONTRACT.md & M11.5 for clean `--no-byoa` builds.
     """
     svgs: dict[str, str] = {
         "avatar-frame-100.svg": _make_logon_pillow_frame_svg(
@@ -3331,7 +3370,7 @@ def make_logon_ui_svgs() -> dict[str, str]:
         ),
         "tile-frame-normal.svg": _make_logon_pillow_frame_svg(
             100,
-            (14.0, 13.0, 86.0, 85.0),
+            (15.0, 14.0, 85.0, 84.0),
             (21.0, 20.0, 78.0, 77.0),
             corner_r=7.8,
             bulge=2.0,
@@ -3342,7 +3381,18 @@ def make_logon_ui_svgs() -> dict[str, str]:
         ),
         "tile-frame-hover.svg": _make_logon_pillow_frame_svg(
             100,
-            (14.0, 13.0, 86.0, 85.0),
+            (15.0, 14.0, 85.0, 84.0),
+            (21.0, 20.0, 78.0, 77.0),
+            corner_r=7.8,
+            bulge=2.0,
+            cutout_r=2.4,
+            shadow_blur=3.0,
+            shadow_dy=1.6,
+            variant="hover",
+        ),
+        "tile-frame-selected.svg": _make_logon_pillow_frame_svg(
+            100,
+            (15.0, 14.0, 85.0, 84.0),
             (21.0, 20.0, 78.0, 77.0),
             corner_r=7.8,
             bulge=2.0,
@@ -3353,7 +3403,7 @@ def make_logon_ui_svgs() -> dict[str, str]:
         ),
         "tile-frame-active.svg": _make_logon_pillow_frame_svg(
             100,
-            (14.0, 13.0, 86.0, 85.0),
+            (15.0, 14.0, 85.0, 84.0),
             (21.0, 20.0, 78.0, 77.0),
             corner_r=7.8,
             bulge=2.0,
@@ -3367,9 +3417,13 @@ def make_logon_ui_svgs() -> dict[str, str]:
     for st in ("normal", "hover", "focus", "pressed", "disabled"):
         svgs[f"btn-blue-{st}.svg"] = _make_logon_glass_plate_svg(44, 35, "blue", st)
         svgs[f"btn-glass-{st}.svg"] = _make_logon_glass_plate_svg(44, 35, "glass", st)
+    svgs["btn-glass-hover-focus.svg"] = _make_logon_glass_plate_svg(44, 35, "glass", "focus")
 
     for st in ("normal", "hover", "pressed", "disabled"):
         svgs[f"orb-arrow-{st}.svg"] = _make_logon_orb_arrow_svg(st)
+
+    for st in ("normal", "hover", "focus", "disabled"):
+        svgs[f"edit-{st}.svg"] = _make_logon_edit_frame_svg(st)
 
     for st in ("normal", "hover", "focus", "pressed"):
         svgs[f"power-main-{st}.svg"] = _make_logon_glass_plate_svg(
@@ -3382,6 +3436,7 @@ def make_logon_ui_svgs() -> dict[str, str]:
     svgs["glyph-a11y.svg"] = _make_logon_glyph_a11y_svg()
     svgs["glyph-power.svg"] = _make_logon_glyph_power_svg()
     svgs["glyph-chevron-up.svg"] = _make_logon_glyph_chevron_up_svg()
+    svgs["glyph-warning.svg"] = _make_logon_glyph_warning_svg()
     return svgs
 
 
