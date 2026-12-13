@@ -207,13 +207,13 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         nav_row.set_valign(Gtk.Align.END)
         title_overlay.set_child(nav_row)
 
-        # Fused Windows 7 ExplorerFrame Back / Forward Orbs + Integrated History Dropdown (87x36 native 125% sprites!)
+        # Fused Windows 7 ExplorerFrame Back / Forward Orbs + Integrated History Dropdown (70x29 compact, HiDPI auto)
         self.nav_bar = Win7NavBar(
             on_back=self.go_back,
             on_forward=self.go_forward,
             on_history=self._show_history_popover,
             show_history=True,
-            large=True,
+            large=False,
         )
         self.btn_back = self.nav_bar.btn_back
         self.btn_forward = self.nav_bar.btn_forward
@@ -226,7 +226,8 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.addr_box.set_hexpand(True)
         self.addr_box.set_valign(Gtk.Align.CENTER)
 
-        self.addr_icon = make_color_icon("folder", 18, "aero7-address-icon")
+        self.addr_icon = make_color_icon("folder", 16, "aero7-address-icon")
+        self.addr_icon.set_valign(Gtk.Align.CENTER)
         self.addr_box.append(self.addr_icon)
 
         self.addr_stack = Gtk.Stack()
@@ -258,13 +259,13 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.btn_addr_drop = Gtk.Button()
         self.btn_addr_drop.add_css_class("aero7-addr-action")
         self.btn_addr_drop.add_css_class("aero7-addr-drop")
-        self.btn_addr_drop.set_child(make_color_icon("aero7-addr-dropdown", 16, "aero7-bar-icon"))
+        self.btn_addr_drop.set_child(make_color_icon("aero7-addr-dropdown", 12, "aero7-bar-icon"))
         self.btn_addr_drop.connect("clicked", self._show_address_dropdown)
         self.addr_box.append(self.btn_addr_drop)
 
         self.btn_refresh = Gtk.Button()
         self.btn_refresh.add_css_class("aero7-addr-action")
-        self.btn_refresh.set_child(make_color_icon("aero7-addr-refresh", 18, "aero7-bar-icon"))
+        self.btn_refresh.set_child(make_color_icon("aero7-addr-refresh", 15, "aero7-bar-icon"))
         self.btn_refresh.connect("clicked", lambda _b: self.reload())
         self.addr_box.append(self.btn_refresh)
         nav_row.append(self.addr_box)
@@ -277,13 +278,13 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.search_entry = Gtk.Entry()
         self.search_entry.add_css_class("aero7-search-entry")
         self.search_entry.set_hexpand(True)
-        self.search_entry.set_width_chars(20)
+        self.search_entry.set_width_chars(18)
         self.search_entry.connect("changed", self._on_search_changed)
         search_box.append(self.search_entry)
 
         self.btn_search_icon = Gtk.Button()
         self.btn_search_icon.add_css_class("aero7-search-icon-btn")
-        self.btn_search_icon.set_child(make_color_icon("aero7-search-lens", 18, "aero7-bar-icon"))
+        self.btn_search_icon.set_child(make_color_icon("aero7-search-lens", 14, "aero7-bar-icon"))
         self.btn_search_icon.connect("clicked", self._on_search_icon_clicked)
         search_box.append(self.btn_search_icon)
         nav_row.append(search_box)
@@ -324,7 +325,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.main_paned.add_css_class("aero7-main-paned")
         self.main_paned.set_vexpand(True)
         self.main_paned.set_hexpand(True)
-        self.main_paned.set_position(240)
+        self.main_paned.set_position(204)
         self.main_paned.set_shrink_start_child(False)
         self.main_paned.set_shrink_end_child(False)
         self.client_frame.append(self.main_paned)
@@ -332,7 +333,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.nav_scroll = Gtk.ScrolledWindow()
         self.nav_scroll.add_css_class("aero7-nav-scroll")
         self.nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.nav_scroll.set_size_request(206, -1)
+        self.nav_scroll.set_size_request(176, -1)
         self.nav_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.nav_box.add_css_class("aero7-nav-pane")
         self.nav_scroll.set_child(self.nav_box)
@@ -384,7 +385,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.preview_box.set_visible(self.show_preview_pane)
         self.content_paned.set_end_child(self.preview_box)
 
-        # 2c. Iconic Windows 7 Bottom Ice-Blue Gloss Details Pane (54px)
+        # 2c. Iconic Windows 7 Bottom Ice-Blue Gloss Details Pane (55px compact Win7 proportions)
         self.details_pane = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.details_pane.add_css_class("aero7-details-pane")
         self.details_pane.set_valign(Gtk.Align.END)
@@ -394,7 +395,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.details_icon_box.set_valign(Gtk.Align.CENTER)
         self.details_pane.append(self.details_icon_box)
 
-        self.details_meta_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
+        self.details_meta_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
         self.details_meta_box.set_hexpand(True)
         self.details_meta_box.set_valign(Gtk.Align.CENTER)
         self.details_pane.append(self.details_meta_box)
@@ -445,11 +446,11 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
     def _sync_view_mode_icon(self) -> None:
         icon_name = VIEW_MODE_ICONS.get(self.view_mode, "aero7-view-large")
-        self.btn_views.set_child(make_color_icon(icon_name, 19, "aero7-bar-icon"))
+        self.btn_views.set_child(make_color_icon(icon_name, 16, "aero7-bar-icon"))
 
     def _sync_preview_icon(self) -> None:
         icon_name = "aero7-preview-pane" if self.show_preview_pane else "aero7-preview-pane-off"
-        self.btn_preview.set_child(make_color_icon(icon_name, 19, "aero7-bar-icon"))
+        self.btn_preview.set_child(make_color_icon(icon_name, 16, "aero7-bar-icon"))
 
     def _build_command_bar_right(self) -> None:
         while child := self.cmd_right_box.get_first_child():
@@ -467,7 +468,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
         self.btn_views_drop = Gtk.Button()
         self.btn_views_drop.add_css_class("aero7-split-drop")
-        self.btn_views_drop.set_child(make_color_icon("aero7-addr-dropdown", 14, "aero7-bar-icon"))
+        self.btn_views_drop.set_child(make_color_icon("aero7-addr-dropdown", 11, "aero7-bar-icon"))
         self.btn_views_drop.connect("clicked", self._show_view_slider_popover)
         view_group.append(self.btn_views_drop)
         self.cmd_right_box.append(view_group)
@@ -484,7 +485,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.btn_help = Gtk.Button()
         self.btn_help.add_css_class("aero7-cmd-icon-btn")
         self.btn_help.add_css_class("aero7-help-btn")
-        self.btn_help.set_child(make_color_icon("aero7-help-orb", 19, "aero7-bar-icon"))
+        self.btn_help.set_child(make_color_icon("aero7-help-orb", 16, "aero7-bar-icon"))
         self.btn_help.connect("clicked", lambda _b: self._show_about_dialog())
         self.cmd_right_box.append(self.btn_help)
 
@@ -497,9 +498,9 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         # Always first: "组织" + crisp Win7 dropdown arrow
         btn_org = Gtk.Button()
         btn_org.add_css_class("aero7-cmd-btn")
-        org_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        org_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
         org_inner.append(Gtk.Label(label=t("cmd.organize")))
-        org_arrow = make_color_icon("aero7-addr-dropdown", 13, "aero7-bar-icon")
+        org_arrow = make_color_icon("aero7-addr-dropdown", 11, "aero7-bar-icon")
         org_arrow.set_valign(Gtk.Align.CENTER)
         org_inner.append(org_arrow)
         btn_org.set_child(org_inner)
@@ -573,24 +574,41 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         xdg = self.xdg
         trash_icon = "user-trash-full" if fs.is_trash_full() else "user-trash"
 
-        def add_group(key: str, label: str, icon: str, fallback_icon: str, target_uri: str | None, items: list[tuple[str, str, str, str]]) -> None:
+        def add_group(
+            key: str,
+            label: str,
+            icon: str,
+            fallback_icon: str,
+            target_uri: str | None,
+            items: list[tuple[str, str, str, str]],
+            *,
+            spaced: bool = False,
+        ) -> None:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
             row.add_css_class("aero7-nav-group-row")
+            if spaced:
+                row.add_css_class("nav-group-spaced")
             if target_uri and self.current_uri == target_uri:
                 row.add_css_class("active")
 
             expanded = self.group_expanded.get(key, True)
             exp_btn = Gtk.Button(label="◢" if expanded else "▷")
             exp_btn.add_css_class("aero7-nav-expander")
+            exp_btn.set_valign(Gtk.Align.CENTER)
             exp_btn.connect("clicked", lambda _b, k=key: self._toggle_nav_group(k))
             row.append(exp_btn)
 
             grp_btn = Gtk.Button()
             grp_btn.add_css_class("aero7-nav-group-btn")
             grp_btn.set_hexpand(True)
-            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-            inner.append(make_color_icon(icon, 19, "aero7-nav-icon", fallback=fallback_icon))
+            grp_btn.set_valign(Gtk.Align.CENTER)
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            inner.set_valign(Gtk.Align.CENTER)
+            gico = make_color_icon(icon, 16, "aero7-nav-icon", fallback=fallback_icon)
+            gico.set_valign(Gtk.Align.CENTER)
+            inner.append(gico)
             lbl = Gtk.Label(label=label, xalign=0.0)
+            lbl.set_valign(Gtk.Align.CENTER)
             lbl.set_ellipsize(Pango.EllipsizeMode.END)
             inner.append(lbl)
             grp_btn.set_child(inner)
@@ -608,9 +626,13 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                     btn.add_css_class("child-item")
                     if self.current_uri.rstrip("/") == iuri.rstrip("/"):
                         btn.add_css_class("active")
-                    cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-                    cbox.append(make_color_icon(iicon, 19, "aero7-nav-icon", fallback=ifallback))
+                    cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                    cbox.set_valign(Gtk.Align.CENTER)
+                    cico = make_color_icon(iicon, 16, "aero7-nav-icon", fallback=ifallback)
+                    cico.set_valign(Gtk.Align.CENTER)
+                    cbox.append(cico)
                     clbl = Gtk.Label(label=ilabel, xalign=0.0)
+                    clbl.set_valign(Gtk.Align.CENTER)
                     clbl.set_ellipsize(Pango.EllipsizeMode.END)
                     cbox.append(clbl)
                     btn.set_child(cbox)
@@ -629,6 +651,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                 (t("place.downloads"), "folder-download", "folder-download", xdg["downloads"].as_uri()),
                 (t("place.recent"), "folder-saved-search", "folder-saved-search", fs.RECENT_URI),
             ],
+            spaced=False,
         )
 
         # 2. Libraries (Authentic Win7 Blue-Platform Library Icons!)
@@ -644,6 +667,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                 (t("place.pictures"), "aero7-lib-pictures", "folder-pictures", xdg["pictures"].as_uri()),
                 (t("place.videos"), "aero7-lib-videos", "folder-videos", xdg["videos"].as_uri()),
             ],
+            spaced=True,
         )
 
         # 3. Computer (+ live drives!)
@@ -653,26 +677,34 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         ]
         for drv in hard + rem:
             comp_items.append((drv.name, drv.icon_name, "drive-harddisk", drv.uri))
-        add_group("computer", t("nav.computer"), "computer", "computer", fs.COMPUTER_URI, comp_items)
+        add_group("computer", t("nav.computer"), "computer", "computer", fs.COMPUTER_URI, comp_items, spaced=True)
 
-        # 4. Network & 5. Recycle Bin (top-level nodes)
-        for label, icon, uri in (
-            (t("nav.network"), "network-workgroup", fs.NETWORK_URI),
-            (t("nav.trash"), trash_icon, fs.TRASH_URI),
+        # 4. Network & 5. Recycle Bin (top-level nodes with clear Win7 group separation)
+        for label, icon, uri, gap_cls in (
+            (t("nav.network"), "network-workgroup", fs.NETWORK_URI, "nav-group-spaced"),
+            (t("nav.trash"), trash_icon, fs.TRASH_URI, "nav-group-subspaced"),
         ):
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
             row.add_css_class("aero7-nav-group-row")
+            row.add_css_class(gap_cls)
             if self.current_uri == uri:
                 row.add_css_class("active")
             spacer = Gtk.Box()
-            spacer.set_size_request(16, -1)
+            spacer.set_size_request(14, -1)
             row.append(spacer)
             btn = Gtk.Button()
             btn.add_css_class("aero7-nav-group-btn")
             btn.set_hexpand(True)
-            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-            inner.append(make_color_icon(icon, 19, "aero7-nav-icon"))
-            inner.append(Gtk.Label(label=label, xalign=0.0))
+            btn.set_valign(Gtk.Align.CENTER)
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            inner.set_valign(Gtk.Align.CENTER)
+            nico = make_color_icon(icon, 16, "aero7-nav-icon")
+            nico.set_valign(Gtk.Align.CENTER)
+            inner.append(nico)
+            nlbl = Gtk.Label(label=label, xalign=0.0)
+            nlbl.set_valign(Gtk.Align.CENTER)
+            nlbl.set_ellipsize(Pango.EllipsizeMode.END)
+            inner.append(nlbl)
             btn.set_child(inner)
             btn.connect("clicked", lambda _b, u=uri: self.navigate(u))
             row.append(btn)
@@ -925,6 +957,16 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             )
         scroll.set_child(box)
         pop.set_child(scroll)
+        anchor.add_css_class("menu-open")
+        if isinstance(anchor, Gtk.Button):
+            anchor.set_label("▾")
+
+        def _on_crumb_closed(_p: Gtk.Popover) -> None:
+            anchor.remove_css_class("menu-open")
+            if isinstance(anchor, Gtk.Button):
+                anchor.set_label("▸")
+
+        pop.connect("closed", _on_crumb_closed)
         pop.popup()
 
     def _on_addr_blank_click(self, _gesture, _n_press, x, _y) -> None:
@@ -961,7 +1003,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         q = entry.get_text().strip().lower()
         self.search_query = q
         self.btn_search_icon.set_child(
-            make_color_icon("aero7-search-clear" if q else "aero7-search-lens", 16, "aero7-bar-icon")
+            make_color_icon("aero7-search-clear" if q else "aero7-search-lens", 14, "aero7-bar-icon")
         )
         if self.current_uri != fs.COMPUTER_URI:
             self._apply_filter_and_sort()
@@ -1279,20 +1321,26 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         t = self.i18n.t
         wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
-        # Sortable icy-blue Win7 Column Headers
+        # Sortable crisp Win7 Column Headers (aligned to row column geometry)
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         hdr.add_css_class("aero7-details-header")
         cols = [
-            ("name", t("col.name"), True, 180),
-            ("mtime", t("col.modified"), False, 128),
-            ("type", t("col.type"), False, 98),
-            ("size", t("col.size"), False, 72),
+            ("name", t("col.name"), True, 200),
+            ("mtime", t("col.modified"), False, 138),
+            ("type", t("col.type"), False, 128),
+            ("size", t("col.size"), False, 88),
         ]
         for key, label, expand, min_w in cols:
             arrow = (" ▲" if self.sort_asc else " ▼") if self.sort_by == key else ""
             btn = Gtk.Button(label=f"{label}{arrow}")
             btn.add_css_class("aero7-col-btn")
-            btn.get_child().set_xalign(0.0 if key != "size" else 1.0)
+            btn.add_css_class(f"col-{key}")
+            if self.sort_by == key:
+                btn.add_css_class("sorted")
+            hdr_lbl = btn.get_child()
+            if hdr_lbl is not None:
+                hdr_lbl.set_xalign(0.0 if key != "size" else 1.0)
+                hdr_lbl.set_valign(Gtk.Align.CENTER)
             btn.set_size_request(min_w, -1)
             btn.set_hexpand(expand)
             btn.set_halign(Gtk.Align.FILL)
@@ -1307,32 +1355,47 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
         for entry in self.filtered_entries:
             row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            row_box.set_valign(Gtk.Align.CENTER)
 
-            name_cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            name_cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             name_cell.set_hexpand(True)
-            name_cell.set_size_request(196, -1)
-            name_cell.append(make_color_icon(entry.icon_name, 19, "aero7-nav-icon"))
+            name_cell.set_size_request(192, -1)
+            name_cell.set_valign(Gtk.Align.CENTER)
+            name_cell.set_margin_start(2)
+            name_cell.set_margin_end(6)
+            eico = make_color_icon(entry.icon_name, 16, "aero7-nav-icon")
+            eico.set_valign(Gtk.Align.CENTER)
+            name_cell.append(eico)
             nlbl = Gtk.Label(label=entry.display_name, xalign=0.0)
             nlbl.add_css_class("aero7-file-label")
+            nlbl.set_valign(Gtk.Align.CENTER)
             nlbl.set_ellipsize(Pango.EllipsizeMode.END)
             name_cell.append(nlbl)
             row_box.append(name_cell)
 
             mlbl = Gtk.Label(label=fs.format_mtime(entry.mtime), xalign=0.0)
             mlbl.add_css_class("aero7-file-sublabel")
-            mlbl.set_size_request(128, -1)
+            mlbl.add_css_class("aero7-details-cell")
+            mlbl.set_valign(Gtk.Align.CENTER)
+            mlbl.set_size_request(138, -1)
+            mlbl.set_ellipsize(Pango.EllipsizeMode.END)
             row_box.append(mlbl)
 
             tlbl = Gtk.Label(label=t(entry.type_key), xalign=0.0)
             tlbl.add_css_class("aero7-file-sublabel")
-            tlbl.set_size_request(98, -1)
+            tlbl.add_css_class("aero7-details-cell")
+            tlbl.set_valign(Gtk.Align.CENTER)
+            tlbl.set_size_request(128, -1)
             tlbl.set_ellipsize(Pango.EllipsizeMode.END)
             row_box.append(tlbl)
 
             sz_txt = "" if entry.is_dir else fs.format_size(entry.size)
             slbl = Gtk.Label(label=sz_txt, xalign=1.0)
             slbl.add_css_class("aero7-file-sublabel")
-            slbl.set_size_request(66, -1)
+            slbl.add_css_class("aero7-details-cell-size")
+            slbl.set_valign(Gtk.Align.CENTER)
+            slbl.set_size_request(80, -1)
+            slbl.set_ellipsize(Pango.EllipsizeMode.END)
             row_box.append(slbl)
 
             row = Gtk.ListBoxRow()
@@ -1612,141 +1675,182 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
         t = self.i18n.t
 
-        def add_kv_col(pairs: list[tuple[str, str]]) -> None:
+        def add_primary_col(primary: str, subtitle: str | None = None, *, max_chars: int = 28) -> None:
             col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            for k, v in pairs:
-                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-                kl = Gtk.Label(label=k, xalign=0.0)
+            col.add_css_class("aero7-details-primary-col")
+            col.set_valign(Gtk.Align.CENTER)
+            p_lbl = Gtk.Label(label=primary, xalign=0.0)
+            p_lbl.add_css_class("aero7-details-primary")
+            p_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            p_lbl.set_max_width_chars(max_chars)
+            col.append(p_lbl)
+            if subtitle:
+                s_lbl = Gtk.Label(label=subtitle, xalign=0.0)
+                s_lbl.add_css_class("aero7-details-sub")
+                s_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                s_lbl.set_max_width_chars(max_chars)
+                col.append(s_lbl)
+            self.details_meta_box.append(col)
+
+        def add_kv_col(
+            pairs: list[tuple[str, str]],
+            *,
+            max_chars: int = 30,
+            ellip: Pango.EllipsizeMode = Pango.EllipsizeMode.END,
+        ) -> None:
+            if not pairs:
+                return
+            grid = Gtk.Grid()
+            grid.set_column_spacing(6)
+            grid.set_row_spacing(2)
+            grid.set_valign(Gtk.Align.CENTER)
+            for row_idx, (k, v) in enumerate(pairs):
+                kl = Gtk.Label(label=k, xalign=1.0)
                 kl.add_css_class("aero7-details-key")
+                kl.set_halign(Gtk.Align.END)
+                kl.set_valign(Gtk.Align.CENTER)
                 vl = Gtk.Label(label=v, xalign=0.0)
                 vl.add_css_class("aero7-details-val")
-                vl.set_ellipsize(Pango.EllipsizeMode.END)
-                row.append(kl)
-                row.append(vl)
-                col.append(row)
-            self.details_meta_box.append(col)
+                vl.set_halign(Gtk.Align.START)
+                vl.set_valign(Gtk.Align.CENTER)
+                vl.set_ellipsize(ellip)
+                if max_chars > 0:
+                    vl.set_max_width_chars(max_chars)
+                grid.attach(kl, 0, row_idx, 1, 1)
+                grid.attach(vl, 1, row_idx, 1, 1)
+            self.details_meta_box.append(grid)
 
         # Case 1: Drive selected in Computer View
         if self.current_uri == fs.COMPUTER_URI:
             drv = self.selected_drive
             if drv is not None:
-                self.details_icon_box.append(make_color_icon(drv.icon_name, 42, "aero7-details-icon"))
-                col1 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                p_lbl = Gtk.Label(label=drv.name, xalign=0.0)
-                p_lbl.add_css_class("aero7-details-primary")
-                col1.append(p_lbl)
-                sub = Gtk.Label(
-                    label=t("type.removable" if drv.is_removable else "type.drive"),
-                    xalign=0.0,
-                )
-                sub.add_css_class("aero7-details-key")
-                col1.append(sub)
-                self.details_meta_box.append(col1)
+                self.details_icon_box.append(make_color_icon(drv.icon_name, 48, "aero7-details-icon"))
+                add_primary_col(drv.name, t("type.removable" if drv.is_removable else "type.drive"))
                 add_kv_col([
                     (t("details.space_lbl"), fs.format_size(drv.free_bytes)),
                     (t("details.size_lbl"), fs.format_size(drv.total_bytes)),
                 ])
+                if drv.mount_path:
+                    add_kv_col(
+                        [(t("details.loc_lbl"), drv.mount_path)],
+                        max_chars=28,
+                        ellip=Pango.EllipsizeMode.MIDDLE,
+                    )
             else:
-                self.details_icon_box.append(make_color_icon("computer", 42, "aero7-details-icon"))
+                self.details_icon_box.append(make_color_icon("computer", 48, "aero7-details-icon"))
                 hard, rem = fs.list_computer_drives(t("place.root"))
                 total_d = len(hard) + len(rem)
-                lbl = Gtk.Label(label=t("details.one_item") if total_d == 1 else t("details.items", n=total_d))
-                lbl.add_css_class("aero7-details-primary")
-                self.details_meta_box.append(lbl)
+                cnt_txt = t("details.one_item") if total_d == 1 else t("details.items", n=total_d)
+                add_primary_col(cnt_txt, t("nav.computer"))
             return
 
-        # Case 2: Single file/folder selected
+        # Case 2: Single file/folder selected (compact dual-column metadata layout)
         if len(self.selected_entries) == 1:
             e = self.selected_entries[0]
-            self.details_icon_box.append(self._make_entry_visual(e, 42, scope="details", generation=details_gen))
-            col1 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            nlbl = Gtk.Label(label=e.display_name, xalign=0.0)
-            nlbl.add_css_class("aero7-details-primary")
-            nlbl.set_ellipsize(Pango.EllipsizeMode.END)
-            nlbl.set_max_width_chars(32)
-            col1.append(nlbl)
-            tlbl = Gtk.Label(label=t(e.type_key), xalign=0.0)
-            tlbl.add_css_class("aero7-details-key")
-            col1.append(tlbl)
-            self.details_meta_box.append(col1)
+            is_media_thumb = (
+                not e.is_dir
+                and bool(e.path)
+                and classify_media_kind(e.path, e.content_type) is not None
+            )
+            icon_px = 44 if is_media_thumb else 48
+            self.details_icon_box.append(self._make_entry_visual(e, icon_px, scope="details", generation=details_gen))
+            add_primary_col(e.display_name, t(e.type_key))
 
-            pairs = [(t("details.mod_lbl"), fs.format_mtime(e.mtime) or "—")]
+            meta_col1: list[tuple[str, str]] = [(t("details.mod_lbl"), fs.format_mtime(e.mtime) or "—")]
             if not e.is_dir:
-                pairs.append((t("details.size_lbl"), fs.format_size(e.size)))
+                meta_col1.append((t("details.size_lbl"), fs.format_size(e.size)))
             elif e.path:
                 try:
                     sub_n = sum(1 for _ in Path(e.path).iterdir())
-                    pairs.append((t("details.size_lbl"), t("details.one_item") if sub_n == 1 else t("details.items", n=sub_n)))
+                    meta_col1.append((
+                        t("props.contains_lbl"),
+                        t("details.one_item") if sub_n == 1 else t("details.items", n=sub_n),
+                    ))
                 except OSError:
                     pass
-            add_kv_col(pairs)
+            add_kv_col(meta_col1, max_chars=24)
+
+            meta_col2: list[tuple[str, str]] = []
+            loc_str = ""
+            if e.trash_orig_path:
+                loc_str = str(Path(e.trash_orig_path).parent)
+            elif e.path:
+                loc_str = str(Path(e.path).parent)
+            else:
+                loc_str = self._display_name_for_uri(self.current_uri)
+            if loc_str:
+                meta_col2.append((t("details.loc_lbl"), loc_str))
+            if e.path:
+                try:
+                    perm_str = stat.filemode(os.lstat(e.path).st_mode)[1:]
+                    meta_col2.append((t("details.perms_lbl"), perm_str))
+                except OSError:
+                    pass
+            add_kv_col(meta_col2, max_chars=28, ellip=Pango.EllipsizeMode.MIDDLE)
             return
 
         # Case 3: Multi-selection with total file size & file/folder breakdown
         if len(self.selected_entries) > 1:
             sel = fs.summarize_selection(self.selected_entries)
-            self.details_icon_box.append(make_color_icon(self.selected_entries[0].icon_name, 42, "aero7-details-icon"))
-            col1 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            lbl = Gtk.Label(label=t("details.selected", n=sel.total_count), xalign=0.0)
-            lbl.add_css_class("aero7-details-primary")
-            col1.append(lbl)
+            self.details_icon_box.append(make_color_icon(self.selected_entries[0].icon_name, 48, "aero7-details-icon"))
             if sel.has_files and sel.has_folders:
                 breakdown = t("details.sel_mix", files=sel.file_count, folders=sel.folder_count)
             elif sel.files_only:
                 breakdown = t("details.sel_files", n=sel.file_count)
             else:
                 breakdown = t("details.sel_folders", n=sel.folder_count)
-            sub_lbl = Gtk.Label(label=breakdown, xalign=0.0)
-            sub_lbl.add_css_class("aero7-details-key")
-            col1.append(sub_lbl)
-            self.details_meta_box.append(col1)
+            add_primary_col(t("details.selected", n=sel.total_count), breakdown)
 
             if sel.files_only:
-                add_kv_col([(t("details.total_size_lbl"), fs.format_size(sel.total_file_bytes))])
+                add_kv_col([(t("details.total_size_lbl"), fs.format_size(sel.total_file_bytes))], max_chars=26)
             elif sel.has_files and sel.has_folders:
-                add_kv_col([
-                    (
+                add_kv_col(
+                    [(
                         t("details.total_size_lbl"),
                         t("details.size_plus_folders", size=fs.format_size(sel.total_file_bytes), folders=sel.folder_count),
-                    )
-                ])
+                    )],
+                    max_chars=28,
+                )
             else:
-                add_kv_col([(t("details.type_lbl"), t("type.folder"))])
+                add_kv_col([(t("details.type_lbl"), t("type.folder"))], max_chars=24)
+
+            cur_p = self._current_local_path()
+            if cur_p:
+                add_kv_col([(t("details.loc_lbl"), cur_p)], max_chars=28, ellip=Pango.EllipsizeMode.MIDDLE)
             return
 
         # Case 4: Folder summary (nothing selected)
-        self.details_icon_box.append(make_color_icon(self._icon_for_uri(self.current_uri), 42, "aero7-details-icon"))
+        self.details_icon_box.append(make_color_icon(self._icon_for_uri(self.current_uri), 48, "aero7-details-icon"))
         n = len(self.filtered_entries)
         total = len(self.entries)
-        col1 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         if self.search_query and n != total:
             cnt_text = t("status.filtered", shown=n, total=total)
         else:
             cnt_text = t("details.one_item") if n == 1 else t("details.items", n=n)
-        cnt_lbl = Gtk.Label(label=cnt_text, xalign=0.0)
-        cnt_lbl.add_css_class("aero7-details-primary")
-        col1.append(cnt_lbl)
+        add_primary_col(cnt_text, self._display_name_for_uri(self.current_uri))
+
+        meta_col1 = []
         cur_p = self._current_local_path()
         if cur_p:
             try:
                 du = shutil.disk_usage(cur_p)
-                sub = Gtk.Label(label=f"{t('details.space_lbl')} {fs.format_size(du.free)}", xalign=0.0)
-                sub.add_css_class("aero7-details-key")
-                col1.append(sub)
+                meta_col1.append((t("details.space_lbl"), fs.format_size(du.free)))
             except OSError:
                 pass
-        self.details_meta_box.append(col1)
-
         folder_sum = fs.summarize_selection(self.filtered_entries)
         if folder_sum.has_files:
-            kv_pairs: list[tuple[str, str]] = [
-                (t("details.total_size_lbl"), fs.format_size(folder_sum.total_file_bytes))
-            ]
-            if folder_sum.has_folders:
-                kv_pairs.append(
-                    (t("details.type_lbl"), t("details.sel_mix", files=folder_sum.file_count, folders=folder_sum.folder_count))
-                )
-            add_kv_col(kv_pairs)
+            meta_col1.append((t("details.total_size_lbl"), fs.format_size(folder_sum.total_file_bytes)))
+        add_kv_col(meta_col1, max_chars=24)
+
+        meta_col2 = []
+        if folder_sum.has_files and folder_sum.has_folders:
+            meta_col2.append((
+                t("props.contains_lbl"),
+                t("details.sel_mix", files=folder_sum.file_count, folders=folder_sum.folder_count),
+            ))
+        if cur_p:
+            meta_col2.append((t("details.loc_lbl"), cur_p))
+        add_kv_col(meta_col2, max_chars=28, ellip=Pango.EllipsizeMode.MIDDLE)
 
     def _on_preview_toggled(self, btn: Gtk.ToggleButton) -> None:
         self.show_preview_pane = btn.get_active()

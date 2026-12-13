@@ -13,9 +13,9 @@ window.background.csd.aero7-explorer-window {
   background-image: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.34) 0px,
-    rgba(218, 238, 255, 0.22) 32px,
-    rgba(148, 198, 240, 0.25) 34px,
-    rgba(182, 218, 248, 0.30) 78px,
+    rgba(218, 238, 255, 0.22) 25px,
+    rgba(148, 198, 240, 0.25) 27px,
+    rgba(182, 218, 248, 0.30) 60px,
     rgba(176, 214, 246, 0.26) 100%
   );
   box-shadow:
@@ -55,9 +55,9 @@ window.csd.aero7-explorer-window > widget {
   box-shadow: none;
 }
 
-/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (76px for crisp 2K Win7 proportions) */
+/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (58px compact Win7 proportions, inside 82px blur band) */
 window.aero7-explorer-window .aero7-titlebar {
-  min-height: 76px;
+  min-height: 58px;
   padding: 0;
   margin: 0;
   background-color: transparent;
@@ -67,7 +67,12 @@ window.aero7-explorer-window .aero7-titlebar {
 }
 
 window.aero7-explorer-window .aero7-nav-row {
-  padding: 31px 4px 8px 4px;
+  padding: 24px 3px 5px 3px;
+}
+
+window.aero7-explorer-window.maximized .aero7-nav-row,
+window.aero7-explorer-window.tiled .aero7-nav-row {
+  padding: 24px 6px 5px 6px;
 }
 
 /* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right */
@@ -83,19 +88,19 @@ window.aero7-explorer-window .aero7-caption-wrap windowcontrols {
 }
 
 window.aero7-explorer-window .aero7-caption-wrap windowcontrols > button {
-  min-width: 34px;
-  min-height: 24px;
+  min-width: 28px;
+  min-height: 20px;
   padding: 0;
   margin: 0;
 }
 
 window.aero7-explorer-window .aero7-caption-wrap windowcontrols > button.close {
-  min-width: 54px;
+  min-width: 46px;
 }
 
-/* 3. Iconic Windows 7 Fused ExplorerFrame Back / Forward Orbs + Peanut Glass Capsule (87x36 125% DPI) */
+/* 3. Iconic Windows 7 Fused ExplorerFrame Back / Forward Orbs + Peanut Glass Capsule (70x29 logical, HiDPI auto) */
 .aero7-nav-cluster {
-  margin: 0 8px 0 0;
+  margin: 0 6px 0 0;
   padding: 0;
   background-color: transparent;
   background-image: none;
@@ -112,7 +117,7 @@ button.aero7-nav-hit:focus-visible,
 button.aero7-nav-hit:disabled,
 button.aero7-nav-hit:backdrop {
   min-width: 0;
-  min-height: 36px;
+  min-height: 29px;
   padding: 0;
   margin: 0;
   border: none;
@@ -125,58 +130,69 @@ button.aero7-nav-hit:backdrop {
   transition: none;
 }
 
-/* 4. Recessed Translucent Crystal-White Breadcrumb Address Bar */
+/* 4. Recessed Translucent Crystal-White Breadcrumb Address Bar (24px outer height) */
 .aero7-address-box {
-  min-height: 30px;
+  min-height: 22px;
   padding: 0;
-  margin: 0 10px 0 0;
+  margin: 0 7px 0 0;
   border-radius: 2px;
-  border: 1px solid rgba(46, 86, 128, 0.72);
+  border: 1px solid rgba(42, 80, 120, 0.76);
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.84) 0%,
-    rgba(244, 250, 255, 0.78) 100%
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(244, 249, 255, 0.80) 100%
   );
   box-shadow:
-    inset 0 1px 2px rgba(10, 36, 68, 0.14),
-    0 1px 0 rgba(255, 255, 255, 0.74);
+    inset 0 1px 1px rgba(10, 36, 68, 0.14),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.48),
+    0 1px 0 rgba(255, 255, 255, 0.76);
+}
+
+.aero7-address-box:focus-within {
+  border-color: #2a7cc8;
+  background-image: none;
+  background-color: #ffffff;
+  box-shadow:
+    inset 0 1px 1px rgba(10, 36, 68, 0.10),
+    0 0 4px rgba(84, 186, 255, 0.58);
 }
 
 .aero7-address-box:backdrop {
-  border-color: rgba(116, 140, 166, 0.60);
+  border-color: rgba(114, 138, 164, 0.62);
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.74) 0%,
     rgba(244, 248, 252, 0.68) 100%
   );
 }
 
 .aero7-address-icon {
-  margin: 0 5px 0 6px;
+  margin: 0 3px 0 5px;
   -gtk-icon-style: regular;
 }
 
 button.aero7-crumb-btn,
 button.aero7-crumb-chev {
-  min-height: 28px;
-  padding: 0 7px;
+  min-height: 20px;
+  padding: 0 5px;
   margin: 0;
   border-radius: 0;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
-  color: #101e2e;
-  font-size: 10.6pt;
+  color: #0e1c2b;
+  font-size: 9.2pt;
   font-weight: 400;
+  transition: background 80ms ease, border-color 80ms ease;
 }
 
 button.aero7-crumb-chev {
-  min-width: 16px;
-  padding: 0 3px;
-  font-size: 9pt;
-  color: #36506e;
+  min-width: 13px;
+  padding: 0 2px;
+  font-size: 7.8pt;
+  color: #203448;
 }
 
 button.aero7-crumb-btn.current {
@@ -197,9 +213,22 @@ button.aero7-crumb-chev:hover {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
+button.aero7-crumb-btn:active,
+button.aero7-crumb-chev:active,
+button.aero7-crumb-chev.menu-open {
+  border-color: #5b8ec4;
+  background-image: linear-gradient(
+    to bottom,
+    #cde5fa 0%,
+    #b6d8f7 52%,
+    #d0e7fc 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(18, 56, 98, 0.20);
+}
+
 entry.aero7-path-entry {
-  min-height: 28px;
-  padding: 0 8px;
+  min-height: 22px;
+  padding: 0 6px;
   margin: 0;
   border: none;
   border-radius: 0;
@@ -207,7 +236,7 @@ entry.aero7-path-entry {
   background-image: none;
   box-shadow: none;
   color: #101c28;
-  font-size: 10.6pt;
+  font-size: 9.2pt;
 }
 
 .aero7-bar-icon {
@@ -215,13 +244,13 @@ entry.aero7-path-entry {
 }
 
 button.aero7-addr-action {
-  min-width: 28px;
-  min-height: 28px;
-  padding: 0 4px;
+  min-width: 23px;
+  min-height: 22px;
+  padding: 0 3px;
   margin: 0;
-  border-radius: 0;
+  border-radius: 0 1px 1px 0;
   border: none;
-  border-left: 1px solid rgba(112, 146, 182, 0.42);
+  border-left: 1px solid rgba(102, 138, 174, 0.46);
   background-color: transparent;
   background-image: none;
   box-shadow: none;
@@ -229,14 +258,15 @@ button.aero7-addr-action {
 }
 
 button.aero7-addr-action.aero7-addr-drop {
-  min-width: 22px;
+  min-width: 18px;
   padding: 0 2px;
+  border-radius: 0;
   border-left: 1px solid transparent;
 }
 
 button.aero7-addr-action:hover,
 button.aero7-addr-action.aero7-addr-drop:hover {
-  border-left-color: rgba(102, 148, 194, 0.65);
+  border-left-color: rgba(102, 148, 194, 0.68);
   background-image: linear-gradient(
     to bottom,
     #f0f9ff 0%,
@@ -244,7 +274,7 @@ button.aero7-addr-action.aero7-addr-drop:hover {
     #bee0fb 50%,
     #def1ff 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 button.aero7-addr-action:active,
@@ -259,36 +289,46 @@ button.aero7-addr-action.menu-open {
   box-shadow: inset 0 1px 2px rgba(18, 56, 98, 0.22);
 }
 
-/* 5. Recessed Translucent Crystal-White Instant Search Box */
+/* 5. Recessed Translucent Crystal-White Instant Search Box (24px outer height) */
 .aero7-search-box {
-  min-height: 30px;
-  min-width: 256px;
-  padding: 0 3px 0 8px;
+  min-height: 22px;
+  min-width: 204px;
+  padding: 0 1px 0 6px;
   margin: 0;
   border-radius: 2px;
-  border: 1px solid rgba(46, 86, 128, 0.72);
+  border: 1px solid rgba(42, 80, 120, 0.76);
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.86) 0%,
-    rgba(246, 251, 255, 0.80) 100%
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(245, 250, 255, 0.80) 100%
   );
   box-shadow:
-    inset 0 1px 2px rgba(10, 36, 68, 0.14),
-    0 1px 0 rgba(255, 255, 255, 0.74);
+    inset 0 1px 1px rgba(10, 36, 68, 0.14),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.48),
+    0 1px 0 rgba(255, 255, 255, 0.76);
+}
+
+.aero7-search-box:backdrop {
+  border-color: rgba(114, 138, 164, 0.62);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(244, 248, 252, 0.68) 100%
+  );
 }
 
 .aero7-search-box:focus-within {
-  border-color: #2678c4;
+  border-color: #2a7cc8;
   background-image: none;
   background-color: #ffffff;
   box-shadow:
-    inset 0 1px 2px rgba(10, 36, 68, 0.10),
-    0 0 5px rgba(84, 186, 255, 0.65);
+    inset 0 1px 1px rgba(10, 36, 68, 0.10),
+    0 0 4px rgba(84, 186, 255, 0.58);
 }
 
 entry.aero7-search-entry {
-  min-height: 28px;
+  min-height: 22px;
   padding: 0 3px;
   margin: 0;
   border: none;
@@ -297,7 +337,7 @@ entry.aero7-search-entry {
   background-image: none;
   box-shadow: none;
   color: #101c28;
-  font-size: 10.4pt;
+  font-size: 9.2pt;
 }
 
 entry.aero7-search-entry > text > placeholder {
@@ -306,15 +346,20 @@ entry.aero7-search-entry > text > placeholder {
 }
 
 button.aero7-search-icon-btn {
-  min-width: 26px;
-  min-height: 26px;
-  padding: 0 3px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0 2px;
   margin: 0;
   border: none;
+  border-radius: 0 1px 1px 0;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
   color: #2464a4;
+}
+
+button.aero7-search-icon-btn:hover {
+  background-color: rgba(218, 238, 255, 0.72);
 }
 
 /* 6. Etched Double-Bevel Client Area Frame (Separates 6px Glass Border from Opaque Interior) */
@@ -325,49 +370,50 @@ button.aero7-search-icon-btn {
   background-color: #ffffff;
 }
 
-/* 7. Iconic Windows 7 Ice-Blue Gloss Command Bar (38px for crisp 2K Win7 proportions) */
+/* 7. Iconic Windows 7 Ice-Blue Gloss Command Bar (32px compact Win7 proportions) */
 .aero7-command-bar {
-  min-height: 38px;
-  padding: 3px 8px;
-  background-color: #e8f2fc;
+  min-height: 27px;
+  padding: 2px 6px;
+  background-color: #e6f0fa;
   background-image: linear-gradient(
     to bottom,
-    #f9fcff 0%,
-    #e5f1fc 47%,
-    #d5e7f9 50%,
-    #ecf5fe 100%
+    #fafcfd 0%,
+    #eef6fe 46%,
+    #dce6f4 50%,
+    #e4effb 94%,
+    #cddaea 100%
   );
-  border-bottom: 1px solid #b5cde6;
+  border-bottom: 1px solid #a0afc3;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 button.aero7-cmd-btn {
-  min-height: 30px;
-  padding: 0 11px;
-  margin: 0 2px;
+  min-height: 24px;
+  padding: 0 9px;
+  margin: 0 1px;
   border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
-  color: #163050;
-  font-size: 10.5pt;
+  color: #1e395b;
+  font-size: 9.2pt;
   font-weight: 400;
-  transition: all 100ms ease;
+  transition: all 90ms ease;
 }
 
 button.aero7-cmd-btn:hover {
-  border-color: #82b0dc;
+  border-color: #8bb7e0;
   background-image: linear-gradient(
     to bottom,
     #fafdff 0%,
-    #e0f1ff 48%,
-    #c9e4fc 50%,
-    #e3f3ff 100%
+    #e4f3ff 47%,
+    #cce6fc 50%,
+    #e5f4ff 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 0 3px rgba(102, 184, 250, 0.35);
+    0 0 2px rgba(102, 184, 250, 0.28);
 }
 
 button.aero7-cmd-btn:active,
@@ -385,32 +431,32 @@ button.aero7-cmd-btn.menu-open {
 
 /* Authentic Windows 7 Command Bar Split View-Mode Button */
 .aero7-split-btn {
-  margin: 0 2px;
+  margin: 0 1px;
   padding: 0;
   border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
-  transition: all 100ms ease;
+  transition: all 90ms ease;
 }
 
 .aero7-split-btn:hover {
-  border-color: #82b0dc;
+  border-color: #8bb7e0;
   background-image: linear-gradient(
     to bottom,
     #fafdff 0%,
-    #e0f1ff 48%,
-    #c9e4fc 50%,
-    #e3f3ff 100%
+    #e4f3ff 47%,
+    #cce6fc 50%,
+    #e5f4ff 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 0 3px rgba(102, 184, 250, 0.32);
+    0 0 2px rgba(102, 184, 250, 0.28);
 }
 
 button.aero7-split-main,
 button.aero7-split-drop {
-  min-height: 28px;
+  min-height: 24px;
   margin: 0;
   border-radius: 0;
   border: none;
@@ -420,18 +466,18 @@ button.aero7-split-drop {
 }
 
 button.aero7-split-main {
-  min-width: 28px;
-  padding: 0 4px;
+  min-width: 24px;
+  padding: 0 3px;
 }
 
 button.aero7-split-drop {
-  min-width: 14px;
+  min-width: 12px;
   padding: 0 2px;
   border-left: 1px solid transparent;
 }
 
 .aero7-split-btn:hover button.aero7-split-drop {
-  border-left-color: rgba(114, 160, 206, 0.65);
+  border-left-color: rgba(114, 160, 206, 0.68);
 }
 
 button.aero7-split-main:active,
@@ -447,10 +493,10 @@ button.aero7-split-drop.menu-open {
 }
 
 button.aero7-cmd-icon-btn {
-  min-width: 30px;
-  min-height: 30px;
-  padding: 0 5px;
-  margin: 0 2px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  margin: 0 1px;
   border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
@@ -460,13 +506,13 @@ button.aero7-cmd-icon-btn {
 }
 
 button.aero7-cmd-icon-btn:hover {
-  border-color: #82b0dc;
+  border-color: #8bb7e0;
   background-image: linear-gradient(
     to bottom,
     #fafdff 0%,
-    #e0f1ff 48%,
-    #c9e4fc 50%,
-    #e3f3ff 100%
+    #e4f3ff 47%,
+    #cce6fc 50%,
+    #e5f4ff 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
@@ -480,19 +526,20 @@ button.aero7-cmd-icon-btn.menu-open {
 }
 
 button.aero7-cmd-icon-btn.aero7-help-btn {
-  margin-left: 2px;
+  margin-left: 1px;
 }
 
 .aero7-cmd-sep {
   min-width: 1px;
   margin: 4px 4px;
-  background-color: rgba(112, 152, 194, 0.45);
+  background-color: rgba(134, 162, 194, 0.56);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.76);
 }
 
-/* 8. Left Color-Icon Collapsible Navigation Pane */
+/* 8. Left Color-Icon Collapsible Navigation Pane (24px compact rows + Win7 group rhythm) */
 paned.aero7-main-paned > separator {
   min-width: 1px;
-  background-color: #d7e3f0;
+  background-color: #d6e5f5;
 }
 
 .aero7-nav-scroll {
@@ -501,41 +548,65 @@ paned.aero7-main-paned > separator {
 
 .aero7-nav-pane {
   background-color: #ffffff;
-  padding: 6px 4px 10px 4px;
+  padding: 6px 5px 10px 5px;
 }
 
 .aero7-nav-group-row {
-  min-height: 29px;
-  padding: 0 5px;
-  margin: 2px 2px 0 2px;
+  min-height: 22px;
+  padding: 0 4px;
+  margin: 0 2px;
   border-radius: 2px;
   border: 1px solid transparent;
-  background: transparent;
+  background-color: transparent;
+  background-image: none;
+}
+
+.aero7-nav-group-row.nav-group-spaced {
+  margin-top: 9px;
+}
+
+.aero7-nav-group-row.nav-group-subspaced {
+  margin-top: 4px;
 }
 
 .aero7-nav-group-row:hover {
-  border-color: #b8d8f6;
-  background-image: linear-gradient(to bottom, #f5faff 0%, #e0f0fe 100%);
+  border-color: #a8d2ee;
+  background-color: #e5f3fb;
+  background-image: linear-gradient(to bottom, #f2f9fe 0%, #e5f3fb 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 .aero7-nav-group-row.active {
   border-color: #7da2ce;
-  background-image: linear-gradient(to bottom, #ebf6ff 0%, #cbe4fb 100%);
+  background-color: #cbe8f6;
+  background-image: linear-gradient(to bottom, #e6f5fd 0%, #cbe8f6 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
+.aero7-nav-group-row.active:hover {
+  border-color: #6b96c8;
+  background-color: #c1e3f5;
+  background-image: linear-gradient(to bottom, #ddf1fd 0%, #c1e3f5 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+window.aero7-explorer-window:backdrop .aero7-nav-group-row.active {
+  border-color: #b8c4d0;
+  background-color: #e6eaef;
+  background-image: linear-gradient(to bottom, #f2f4f7 0%, #e4e8ee 100%);
+}
+
 button.aero7-nav-expander {
-  min-width: 16px;
-  min-height: 24px;
+  min-width: 14px;
+  min-height: 20px;
   padding: 0;
-  margin: 0 2px 0 0;
+  margin: 0 1px 0 0;
   border: none;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
-  color: #6c829a;
-  font-size: 8.4pt;
+  color: #74899e;
+  font-size: 7.4pt;
 }
 
 button.aero7-nav-expander:hover {
@@ -547,16 +618,16 @@ button.aero7-nav-expander:hover {
 }
 
 button.aero7-nav-group-btn {
-  min-height: 29px;
-  padding: 0 5px;
+  min-height: 22px;
+  padding: 0 3px;
   margin: 0;
   border: none;
   border-radius: 2px;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
-  color: #162230;
-  font-size: 10.4pt;
+  color: #141c24;
+  font-size: 9.2pt;
   font-weight: 400;
 }
 
@@ -568,34 +639,51 @@ button.aero7-nav-group-btn:hover {
 }
 
 button.aero7-nav-item {
-  min-height: 29px;
-  padding: 0 8px;
-  margin: 1px 2px;
+  min-height: 22px;
+  padding: 0 6px;
+  margin: 0 2px;
   border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
-  color: #162230;
-  font-size: 10.4pt;
+  color: #141c24;
+  font-size: 9.2pt;
   font-weight: 400;
 }
 
 button.aero7-nav-item.child-item {
-  padding-left: 28px;
+  padding-left: 24px;
 }
 
 button.aero7-nav-item:hover {
-  border-color: #b8d8f6;
-  background-image: linear-gradient(to bottom, #f5faff 0%, #e0f0fe 100%);
+  border-color: #a8d2ee;
+  background-color: #e5f3fb;
+  background-image: linear-gradient(to bottom, #f2f9fe 0%, #e5f3fb 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 button.aero7-nav-item.active {
   border-color: #7da2ce;
   color: #0b1929;
-  background-image: linear-gradient(to bottom, #ebf6ff 0%, #cbe4fb 100%);
+  background-color: #cbe8f6;
+  background-image: linear-gradient(to bottom, #e6f5fd 0%, #cbe8f6 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+button.aero7-nav-item.active:hover {
+  border-color: #6b96c8;
+  color: #0b1929;
+  background-color: #c1e3f5;
+  background-image: linear-gradient(to bottom, #ddf1fd 0%, #c1e3f5 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+window.aero7-explorer-window:backdrop button.aero7-nav-item.active {
+  border-color: #b8c4d0;
+  color: #1c242e;
+  background-color: #e6eaef;
+  background-image: linear-gradient(to bottom, #f2f4f7 0%, #e4e8ee 100%);
 }
 
 .aero7-nav-icon {
@@ -609,11 +697,11 @@ button.aero7-nav-item.active {
 
 flowbox.aero7-icon-flow {
   background-color: #ffffff;
-  padding: 12px 14px;
+  padding: 10px 12px;
 }
 
 flowbox.aero7-icon-flow > flowboxchild {
-  padding: 6px 6px 5px 6px;
+  padding: 5px 6px 4px 6px;
   border-radius: 3px;
   border: 1px solid transparent;
   background-color: transparent;
@@ -622,14 +710,16 @@ flowbox.aero7-icon-flow > flowboxchild {
 }
 
 flowbox.aero7-icon-flow > flowboxchild:hover {
-  border-color: #b8d8f6;
-  background-image: linear-gradient(to bottom, #f6fbff 0%, #e3f1fe 100%);
+  border-color: #a8d2ee;
+  background-color: #e5f3fb;
+  background-image: linear-gradient(to bottom, #f4faff 0%, #e5f3fb 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 flowbox.aero7-icon-flow > flowboxchild:selected {
   border-color: #7da2ce;
-  background-image: linear-gradient(to bottom, #eaf5ff 0%, #c8e3fb 100%);
+  background-color: #cbe8f6;
+  background-image: linear-gradient(to bottom, #e6f5fd 0%, #cbe8f6 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
@@ -664,38 +754,62 @@ label.aero7-video-badge {
 }
 
 .aero7-file-label {
-  color: #14202e;
-  font-size: 10.2pt;
-}
-
-.aero7-file-sublabel {
-  color: #5b6d82;
+  color: #141e2a;
   font-size: 9.2pt;
 }
 
-/* Details Table View */
+.aero7-file-sublabel {
+  color: #56687c;
+  font-size: 8.8pt;
+}
+
+/* Details Table View (24px crisp header + 23px compact Win7 rows) */
 .aero7-details-header {
-  background-image: linear-gradient(to bottom, #ffffff 0%, #f1f6fc 100%);
-  border-bottom: 1px solid #c6d6e8;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #f6f9fd 78%, #edf3fa 100%);
+  border-bottom: 1px solid #d5dfe8;
 }
 
 button.aero7-col-btn {
-  min-height: 28px;
-  padding: 0 12px;
+  min-height: 23px;
+  padding: 0 8px;
   margin: 0;
   border: none;
-  border-right: 1px solid #d7e3f0;
+  border-right: 1px solid #d9e4f0;
   border-radius: 0;
   background-color: transparent;
   background-image: none;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.85);
+  color: #4c607a;
+  font-size: 8.8pt;
+  font-weight: 400;
+}
+
+button.aero7-col-btn.col-name {
+  padding-left: 12px;
+}
+
+button.aero7-col-btn.col-size {
+  padding-right: 14px;
+  border-right: none;
   box-shadow: none;
-  color: #3a5270;
-  font-size: 9.8pt;
-  font-weight: 500;
+}
+
+button.aero7-col-btn.sorted {
+  background-image: linear-gradient(to bottom, #f7fbff 0%, #ecf4fc 100%);
+  color: #1e4274;
 }
 
 button.aero7-col-btn:hover {
-  background-image: linear-gradient(to bottom, #f6fbff 0%, #dceefb 100%);
+  background-image: linear-gradient(
+    to bottom,
+    #f2f9ff 0%,
+    #dceefb 48%,
+    #cde6fb 50%,
+    #e3f2ff 100%
+  );
+  border-right-color: #8eb8df;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
   color: #163a64;
 }
 
@@ -705,24 +819,48 @@ listbox.aero7-details-list {
 }
 
 listbox.aero7-details-list > row {
-  min-height: 28px;
-  padding: 3px 8px;
-  margin: 1px 0;
+  min-height: 21px;
+  padding: 0 4px;
+  margin: 0;
   border-radius: 2px;
   border: 1px solid transparent;
-  background: transparent;
+  background-color: transparent;
+  background-image: none;
+}
+
+.aero7-details-cell {
+  padding: 0 8px;
+}
+
+.aero7-details-cell-size {
+  padding: 0 5px 0 8px;
 }
 
 listbox.aero7-details-list > row:hover {
-  border-color: #b8d8f6;
-  background-image: linear-gradient(to bottom, #f6fbff 0%, #e3f1fe 100%);
+  border-color: #a8d2ee;
+  background-color: #e5f3fb;
+  background-image: linear-gradient(to bottom, #f4faff 0%, #e5f3fb 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 listbox.aero7-details-list > row:selected {
   border-color: #7da2ce;
-  background-image: linear-gradient(to bottom, #eaf5ff 0%, #c8e3fb 100%);
+  background-color: #cbe8f6;
+  background-image: linear-gradient(to bottom, #e6f5fd 0%, #cbe8f6 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+listbox.aero7-details-list > row:selected:hover {
+  border-color: #6b96c8;
+  background-color: #c1e3f5;
+  background-image: linear-gradient(to bottom, #ddf1fd 0%, #c1e3f5 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+window.aero7-explorer-window:backdrop listbox.aero7-details-list > row:selected {
+  border-color: #b8c4d0;
+  background-color: #e6eaef;
+  background-image: linear-gradient(to bottom, #f2f4f7 0%, #e4e8ee 100%);
 }
 
 /* Computer View: Collapsible Section Headers + Win7 Glossy Capacity Progress Bars */
@@ -733,7 +871,7 @@ listbox.aero7-details-list > row:selected {
 
 .aero7-section-title {
   color: #1e4274;
-  font-size: 11pt;
+  font-size: 10.2pt;
   font-weight: 500;
 }
 
@@ -744,22 +882,25 @@ listbox.aero7-details-list > row:selected {
 }
 
 .aero7-drive-tile {
-  min-width: 278px;
-  padding: 10px 12px;
+  min-width: 264px;
+  padding: 8px 10px;
   border-radius: 3px;
   border: 1px solid transparent;
-  background: transparent;
+  background-color: transparent;
+  background-image: none;
 }
 
 .aero7-drive-tile:hover {
-  border-color: #b8d8f6;
-  background-image: linear-gradient(to bottom, #f6fbff 0%, #e3f1fe 100%);
+  border-color: #a8d2ee;
+  background-color: #e5f3fb;
+  background-image: linear-gradient(to bottom, #f4faff 0%, #e5f3fb 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 .aero7-drive-tile.selected {
   border-color: #7da2ce;
-  background-image: linear-gradient(to bottom, #eaf5ff 0%, #c8e3fb 100%);
+  background-color: #cbe8f6;
+  background-image: linear-gradient(to bottom, #e6f5fd 0%, #cbe8f6 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
@@ -829,46 +970,63 @@ progressbar.aero7-drive-bar.critical > trough > progress {
   color: #1c2836;
 }
 
-/* 11. Iconic Windows 7 Bottom Ice-Blue Gloss Details Pane (64px) */
+/* 11. Iconic Windows 7 Bottom Ice-Blue Gloss Details Pane (55px compact Win7 proportions) */
 .aero7-details-pane {
-  min-height: 64px;
-  padding: 8px 16px;
-  background-color: #e6f0fb;
+  min-height: 48px;
+  padding: 3px 14px;
+  background-color: #f1f5fb;
   background-image: linear-gradient(
     to bottom,
-    #f3f8fe 0%,
-    #e2eefb 38%,
-    #d8e8f9 68%,
-    #edf5fe 100%
+    #dce6f4 0%,
+    #ebf1fa 12%,
+    #f1f5fb 36%,
+    #eef4fb 84%,
+    #e5eef9 100%
   );
-  border-top: 1px solid #b5cde6;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  border-top: 1px solid #b5cbe2;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.aero7-details-pane .aero7-thumb-frame {
+  padding: 1px;
 }
 
 .aero7-details-icon {
   -gtk-icon-style: regular;
 }
 
+.aero7-details-primary-col {
+  margin-right: 6px;
+}
+
 .aero7-details-primary {
-  color: #14263a;
-  font-size: 10.8pt;
-  font-weight: 600;
+  color: #16283c;
+  font-size: 9.6pt;
+  font-weight: 500;
+}
+
+.aero7-details-sub {
+  color: #5a6d82;
+  font-size: 8.6pt;
+  font-weight: 400;
 }
 
 .aero7-details-key {
-  color: #4f647c;
-  font-size: 9.6pt;
+  color: #5a6d82;
+  font-size: 8.6pt;
+  font-weight: 400;
 }
 
 .aero7-details-val {
-  color: #162434;
-  font-size: 9.6pt;
+  color: #1a2838;
+  font-size: 8.6pt;
+  font-weight: 400;
 }
 
 /* Classic Windows 7 Bottom Status Bar */
 .aero7-status-bar {
-  min-height: 23px;
-  padding: 2px 14px;
+  min-height: 19px;
+  padding: 1px 12px;
   background-color: #eff4fa;
   background-image: linear-gradient(
     to bottom,
@@ -881,18 +1039,18 @@ progressbar.aero7-drive-bar.critical > trough > progress {
 
 label.aero7-status-text {
   color: #26394e;
-  font-size: 8.9pt;
+  font-size: 8.4pt;
 }
 
 label.aero7-status-right {
   color: #445a74;
-  margin-left: 12px;
+  margin-left: 10px;
 }
 
 separator.aero7-status-sep {
   min-width: 1px;
-  min-height: 13px;
-  margin: 2px 10px;
+  min-height: 12px;
+  margin: 2px 8px;
   background-color: #c5d4e4;
 }
 
@@ -968,8 +1126,8 @@ popover.aero7-popover.aero7-view-popover scale > marks > mark > indicator {
 }
 
 popover.aero7-popover button.aero7-menu-row {
-  min-height: 25px;
-  min-width: 188px;
+  min-height: 22px;
+  min-width: 184px;
   padding: 1px 12px 1px 2px;
   margin: 0;
   border-radius: 2px;
@@ -979,24 +1137,24 @@ popover.aero7-popover button.aero7-menu-row {
   box-shadow: none;
   outline: none;
   color: #000000;
-  font-size: 10pt;
+  font-size: 9.2pt;
   font-weight: 400;
 }
 
 popover.aero7-popover.aero7-organize-popover button.aero7-menu-row {
-  min-width: 174px;
-  min-height: 25px;
+  min-width: 168px;
+  min-height: 22px;
   padding: 1px 10px 1px 2px;
 }
 
 popover.aero7-popover.aero7-submenu-popover button.aero7-menu-row {
-  min-width: 152px;
-  min-height: 25px;
+  min-width: 148px;
+  min-height: 22px;
   padding: 1px 12px 1px 2px;
 }
 
 popover.aero7-popover.aero7-view-popover button.aero7-menu-row {
-  min-width: 146px;
+  min-width: 142px;
 }
 
 popover.aero7-popover button.aero7-menu-row:hover {
@@ -1046,9 +1204,9 @@ popover.aero7-popover button.aero7-menu-row.active-mode label.aero7-menu-label {
 
 /* Recent Pages Dropdown Rows (no vertical gutter line, plain bold checkmark + bold current page) */
 popover.aero7-history-popover button.aero7-history-row {
-  min-height: 24px;
-  min-width: 196px;
-  padding: 1px 16px 1px 4px;
+  min-height: 22px;
+  min-width: 188px;
+  padding: 1px 14px 1px 4px;
   margin: 0;
   border-radius: 2px;
   border: 1px solid transparent;
@@ -1057,7 +1215,7 @@ popover.aero7-history-popover button.aero7-history-row {
   box-shadow: none;
   outline: none;
   color: #000000;
-  font-size: 10pt;
+  font-size: 9.2pt;
   font-weight: 400;
 }
 
@@ -1087,7 +1245,7 @@ label.aero7-history-check {
 
 label.aero7-history-label {
   color: inherit;
-  font-size: 10pt;
+  font-size: 9.2pt;
 }
 
 .aero7-menu-gutter {
@@ -1124,15 +1282,15 @@ label.aero7-menu-radio-glyph {
 }
 
 label.aero7-menu-label {
-  margin-left: 9px;
+  margin-left: 8px;
   color: inherit;
-  font-size: 10pt;
+  font-size: 9.2pt;
 }
 
 label.aero7-menu-shortcut {
-  margin-left: 20px;
+  margin-left: 18px;
   color: #5b6b7c;
-  font-size: 9pt;
+  font-size: 8.4pt;
 }
 
 label.aero7-menu-subarrow {
