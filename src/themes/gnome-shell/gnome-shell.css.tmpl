@@ -245,6 +245,7 @@ stage {
 .aero7-unlock-dialog .login-dialog-prompt-layout,
 .aero7-gdm-dialog .login-dialog-prompt-layout {
   margin-top: 0px;
+  spacing: 0px;
 }
 
 .aero7-unlock-dialog .login-dialog-prompt-entry-area,
@@ -342,7 +343,7 @@ stage {
 .aero7-lock-password-entry StLabel.hint-text,
 .aero7-logon-hint-text {
   color: {{lockscreen.entry_hint_color}};
-  font-style: italic;
+  font-style: normal;
 }
 
 .aero7-unlock-dialog .login-dialog-prompt-entry:hover,
@@ -352,11 +353,30 @@ stage {
   box-shadow: {{lockscreen.entry_hover_shadow}};
 }
 
-.aero7-unlock-dialog .login-dialog-prompt-entry:focus,
-.aero7-lock-password-entry:focus {
+.aero7-unlock-dialog .login-dialog-prompt-entry:focus {
   border-color: {{lockscreen.entry_focus_border}};
   background-color: {{lockscreen.entry_bg_focus}};
   box-shadow: {{lockscreen.entry_focus_shadow}};
+}
+
+/* When Win7LogonEngine mounts the true 9-slice authui.dll #11000-#11003 edit frame behind the entry,
+   keep the inner St.Entry / St.PasswordEntry completely borderless and transparent. */
+.aero7-unlock-dialog .login-dialog-prompt-entry.aero7-lock-password-entry,
+.aero7-unlock-dialog .login-dialog-prompt-entry.aero7-lock-password-entry:hover,
+.aero7-unlock-dialog .login-dialog-prompt-entry.aero7-lock-password-entry:focus,
+.aero7-lock-password-entry,
+.aero7-lock-password-entry:hover,
+.aero7-lock-password-entry:focus {
+  min-width: 0px;
+  padding: 0px 4px !important;
+  border: none !important;
+  border-color: transparent !important;
+  background-color: transparent !important;
+  background-gradient-direction: none !important;
+  box-shadow: none !important;
+  color: #000000 !important;
+  caret-color: transparent !important;
+  caret-size: 1px !important;
 }
 
 /* Strictly hide GNOME Shell PasswordEntry native peek/eye icon via St-CSS-valid zero collapse */

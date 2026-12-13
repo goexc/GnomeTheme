@@ -16,7 +16,8 @@
   border: none;
   box-shadow: none;
   margin-top: 0px;
-  font-family: Segoe UI, Noto Sans CJK SC, Noto Sans, sans-serif;
+  spacing: 0px;
+  font-family: Segoe UI, Noto Sans, Noto Sans CJK SC, sans-serif;
 }
 
 .aero7-gdm-dialog .login-dialog-prompt-entry-area,
@@ -47,29 +48,30 @@
   text-shadow: 0 1px 3px rgba(0, 8, 22, 0.90);
 }
 
-/* Pure white recessed Win7 password/username field with italic gray hint & restrained cyan focus halo */
-.aero7-lock-password-entry {
-  border-radius: 3px;
-  border: 1px solid #2a5784;
-  background-color: #ffffff;
-  color: #141b24;
-  caret-color: #141b24;
+/* Inner entry sits transparently inside Win7LogonEngine's 9-slice authui.dll #11000-#11003 edit frame */
+.aero7-lock-password-entry,
+.aero7-lock-password-entry:hover,
+.aero7-lock-password-entry:focus {
+  min-width: 0px;
+  padding: 0px 4px;
+  border-radius: 2px;
+  border: none;
+  border-color: transparent;
+  background-color: transparent;
+  background-gradient-direction: none;
+  font-family: Segoe UI, DejaVu Sans, Noto Sans, Noto Sans CJK SC, sans-serif;
+  color: #000000;
+  caret-color: transparent;
+  caret-size: 1px;
   selection-background-color: #3399ff;
   selected-color: #ffffff;
-  box-shadow: inset 0 1px 2px rgba(0, 20, 46, 0.28);
-}
-
-.aero7-lock-password-entry:focus {
-  border: 1px solid #5ac2f8;
-  background-color: #ffffff;
-  color: #141b24;
-  box-shadow: 0 0 6px rgba(90, 194, 248, 0.80);
+  box-shadow: none;
 }
 
 .aero7-lock-password-entry StLabel.hint-text,
 .aero7-logon-hint-text {
-  color: #767676;
-  font-style: italic;
+  color: #6d6d6d;
+  font-style: normal;
 }
 
 /* GDM Horizontal Pillow User Tile Wall */

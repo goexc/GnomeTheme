@@ -74,6 +74,8 @@ export const LOGON_STRINGS = {
         inputLanguage: 'Keyboard Layout',
         sessionTitle: 'Session',
         submit: 'Submit',
+        capsLockTitle: 'Caps Lock is on',
+        capsLockBody: 'Having Caps Lock on may cause you to enter your password incorrectly.',
     },
     'zh-CN': {
         locked: '已锁定',
@@ -99,6 +101,8 @@ export const LOGON_STRINGS = {
         inputLanguage: '键盘布局',
         sessionTitle: '桌面会话',
         submit: '提交',
+        capsLockTitle: 'Caps Lock 已打开',
+        capsLockBody: '打开 Caps Lock 可能会导致您错误地输入密码。',
     },
     'zh-TW': {
         locked: '已鎖定',
@@ -124,6 +128,8 @@ export const LOGON_STRINGS = {
         inputLanguage: '鍵盤配置',
         sessionTitle: '工作階段',
         submit: '提交',
+        capsLockTitle: 'Caps Lock 已開啟',
+        capsLockBody: '開啟 Caps Lock 可能會導致您錯誤地輸入密碼。',
     },
     ja: {
         locked: 'ロック済み',
@@ -149,6 +155,8 @@ export const LOGON_STRINGS = {
         inputLanguage: 'キーボード レイアウト',
         sessionTitle: 'セッション',
         submit: '送信',
+        capsLockTitle: 'Caps Lock がオンになっています',
+        capsLockBody: 'Caps Lock がオンになっていると、パスワードを正しく入力できない場合があります。',
     },
     ko: {
         locked: '잠김',
@@ -174,6 +182,8 @@ export const LOGON_STRINGS = {
         inputLanguage: '키보드 레이아웃',
         sessionTitle: '세션',
         submit: '제출',
+        capsLockTitle: 'Caps Lock이 켜져 있습니다',
+        capsLockBody: 'Caps Lock이 켜져 있으면 암호를 잘못 입력할 수 있습니다.',
     },
 };
 
@@ -489,11 +499,11 @@ function _getAllMonitors() {
 }
 
 function _computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale = 1.0) {
-    const refH = Math.min(logicalHeight, Math.round(logicalWidth * 0.75));
     const scale = Number.isFinite(effectiveScale) && effectiveScale > 0 ? effectiveScale : 1.0;
 
     // Anti-double-scaling guard for Wayland fractional / HiDPI sessions
     if (scale > 1.05) {
+        const refH = Math.min(logicalHeight, Math.round(logicalWidth * 0.75));
         if (refH <= 800)
             return 0.90;
         if (refH < 900)
@@ -501,6 +511,12 @@ function _computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale = 1.
         return 1.00;
     }
 
+    // Treat 2K displays inside windowed VM/maximized workspaces (e.g. 2554x1244) at full 125% Win7 Lock Screen DPI
+    // while keeping true 1080p / 2560x1080 ultrawide displays at 100%.
+    if (logicalWidth >= 2400 && logicalHeight >= 1120 && logicalHeight <= 1500)
+        return 1.25;
+
+    const refH = Math.min(logicalHeight, Math.round(logicalWidth * 0.75));
     if (refH <= 800)
         return 0.90;
     if (refH <= 1080)
@@ -613,6 +629,7 @@ export function computeLockScreenGlassStyles(tintHex, glassOpacity) {
         'border: none;',
         'box-shadow: none;',
         'margin-top: 0px;',
+        'spacing: 0px;',
         'padding: 0;',
     ].join(' ');
 
@@ -806,7 +823,10 @@ export class Win7LogonEngine {
         this._win7UsernameLabel = null;
         this._win7StatusLabel = null;
         this._entryLeftSpacer = null;
+        this._entryBgCanvas = null;
+        this._entryCaretCanvas = null;
         this._submitButton = null;
+        this._capsLockBalloon = null;
         this._otherUserFormBox = null;
         this._otherUserNameEntry = null;
         this._otherUserPassEntry = null;
@@ -817,6 +837,11 @@ export class Win7LogonEngine {
         this._spinnerLabel = null;
         this._spinnerTimerId = 0;
         this._spinnerPhase = 0;
+        this._caretBlinkTimerId = 0;
+        this._caretBlinkEntry = null;
+        this._caretBlinkVisible = true;
+        this._caretWiredEntries = new WeakSet();
+        this._caretCanvasByEntry = new WeakMap();
         this._errorBox = null;
         this._errorLabel = null;
         this._errorOkBtn = null;
@@ -910,7 +935,7 @@ export class Win7LogonEngine {
         return surface;
     }
 
-    _drawNineSliceSurface(cr, surface, dstW, dstH, { left = 5, right = 5, top = 5, bottom = 5 } = {}) {
+    _drawNineSliceSurface(cr, surface, dstW, dstH, { left = 5, right = 5, top = 5, bottom = 5, scaleSlices = true } = {}) {
         if (!surface || dstW < 4 || dstH < 4)
             return false;
         const sw = surface.getWidth?.() || 0;
@@ -925,8 +950,9 @@ export class Win7LogonEngine {
         const scw = Math.max(1, sw - sl - sr);
         const sch = Math.max(1, sh - st - sb);
 
-        // Preserve crisp corner aspect ratio vertically without distorting horizontally
-        const vScale = _clamp(dstH / sh, 0.85, 1.45);
+        // Preserve crisp 1:1 edge pixels when scaleSlices=false (e.g. 9x9 Win7 RestrictedEdit #11000-#11003),
+        // or preserve vertical aspect ratio smoothly on taller button/menu plates.
+        const vScale = scaleSlices ? _clamp(dstH / sh, 0.85, 1.45) : 1.0;
         const dl = Math.min(Math.round(sl * vScale), Math.floor(dstW * 0.4));
         const dr = Math.min(Math.round(sr * vScale), Math.floor(dstW * 0.4));
         const dt = Math.min(Math.round(st * vScale), Math.floor(dstH * 0.4));
@@ -943,6 +969,19 @@ export class Win7LogonEngine {
             cr.translate(dx, dy);
             cr.scale(dW / sW, dH / sH);
             cr.setSourceSurface(surface, -sx, -sy);
+            if (!scaleSlices) {
+                try {
+                    const pat = cr.getSource?.();
+                    if (pat) {
+                        if (Cairo.Filter?.NEAREST !== undefined)
+                            pat.setFilter?.(Cairo.Filter.NEAREST);
+                        if (Cairo.Extend?.PAD !== undefined)
+                            pat.setExtend?.(Cairo.Extend.PAD);
+                    }
+                } catch {
+                    // Fallback to default Cairo filter if binding omits setFilter/setExtend
+                }
+            }
             cr.paint();
             cr.restore();
         };
@@ -1115,8 +1154,250 @@ export class Win7LogonEngine {
         this._timers.add(id);
     }
 
+    _applyEntryCaretStyle(entry) {
+        try {
+            const ct = entry?.clutter_text;
+            if (!ct || entry.is_finalized?.())
+                return;
+            if (typeof ct.set_cursor_size === 'function')
+                ct.set_cursor_size(1);
+            else if ('cursor_size' in ct)
+                ct.cursor_size = 1;
+            // Keep Clutter.Text cursor tracking active (with transparent native caret) so
+            // get_cursor_rect() & horizontal scrolling stay live for our 1px x 21px Win7 caret overlay.
+            ct.set_cursor_visible?.(true);
+        } catch (err) {
+            _logOnce('caret-size', err, 'Unable to configure Win7 caret tracking');
+        }
+    }
+
+    _queueCaretRepaint(entry) {
+        const rec = entry ? this._caretCanvasByEntry?.get(entry) : null;
+        if (rec?.canvas && !rec.canvas.is_finalized?.()) {
+            try {
+                rec.canvas.queue_repaint();
+            } catch {
+                // ignore
+            }
+        }
+    }
+
+    _paintWin7CaretOverlay(area, resolveEntry) {
+        const [w, h] = area.get_surface_size();
+        if (w < 12 || h < 12)
+            return;
+        const cr = area.get_context();
+        cr.setOperator(Cairo.Operator.CLEAR);
+        cr.paint();
+        cr.setOperator(Cairo.Operator.OVER);
+
+        const entry = typeof resolveEntry === 'function' ? resolveEntry() : null;
+        if (!entry || entry.is_finalized?.() || !entry.clutter_text ||
+            !entry.visible || !entry.mapped ||
+            this._authUiState !== 'input' ||
+            this._caretBlinkEntry !== entry ||
+            !this._caretBlinkVisible) {
+            cr.$dispose();
+            return;
+        }
+
+        const ct = entry.clutter_text;
+        const focused = Boolean(entry.has_key_focus?.() || ct.has_key_focus?.());
+        if (!focused) {
+            cr.$dispose();
+            return;
+        }
+
+        // Hide caret while a non-empty text selection is highlighted (matches Win32 Edit control)
+        try {
+            const pos = ct.get_cursor_position?.();
+            const bound = ct.get_selection_bound?.();
+            if (Number.isInteger(pos) && Number.isInteger(bound) && pos !== bound) {
+                cr.$dispose();
+                return;
+            }
+        } catch {
+            // ignore
+        }
+
+        // Resolve live horizontal cursor X directly from Mutter Clutter.Text (includes scroll offset)
+        let relX = 0;
+        try {
+            const rect = typeof ct.get_cursor_rect === 'function' ? ct.get_cursor_rect() : null;
+            if (rect && rect.origin && Number.isFinite(rect.origin.x)) {
+                relX = rect.origin.x;
+            } else if (typeof ct.position_to_coords === 'function') {
+                const res = ct.position_to_coords(ct.get_cursor_position?.() ?? -1);
+                if (Array.isArray(res) && res[0] && Number.isFinite(res[1]))
+                    relX = res[1];
+            }
+        } catch (err) {
+            _logOnce('caret-rect', err, 'Failed to query Clutter.Text cursor rect');
+        }
+
+        let originX = 5; // 2px border + 3px Win7 left white inset
+        try {
+            const eBox = entry.get_allocation_box?.();
+            const cBox = ct.get_allocation_box?.();
+            if (eBox && cBox && Number.isFinite(eBox.x1) && Number.isFinite(cBox.x1))
+                originX = eBox.x1 + cBox.x1;
+        } catch {
+            // fallback
+        }
+
+        const caretX = _clamp(Math.round(originX + relX), 5, Math.max(5, w - 5));
+        // Authentic Win7 Lock Screen caret height: 3px top pad / 4px bottom pad inside white interior
+        // (at h=32px / 28px white interior -> y=5..25, exact 1px x 21px matching Win7 20px in 27px interior!)
+        const vRatio = h / 32.0;
+        const padTop = Math.max(3, Math.round(5 * vRatio));
+        const padBot = Math.max(4, Math.round(6 * vRatio));
+        const caretH = Math.max(14, h - padTop - padBot);
+
+        cr.setSourceRGBA(0.0, 0.0, 0.0, 1.0);
+        cr.rectangle(caretX, padTop, 1, caretH);
+        cr.fill();
+        cr.$dispose();
+    }
+
+    _stopCaretBlink(restoreVisible = false) {
+        if (this._caretBlinkTimerId) {
+            this._timers.delete(this._caretBlinkTimerId);
+            try {
+                GLib.Source.remove(this._caretBlinkTimerId);
+            } catch (err) {
+                _logOnce('caret-blink-rm', err, 'Failed to remove caret blink timer');
+            }
+            this._caretBlinkTimerId = 0;
+        }
+        const prevEntry = this._caretBlinkEntry;
+        this._caretBlinkEntry = null;
+        this._caretBlinkVisible = false;
+        this._queueCaretRepaint(prevEntry);
+        if (restoreVisible && prevEntry && !prevEntry.is_finalized?.()) {
+            try {
+                prevEntry.clutter_text?.set_cursor_visible?.(true);
+            } catch {
+                // ignore during teardown
+            }
+        }
+    }
+
+    _startCaretBlink(entry) {
+        this._stopCaretBlink(false);
+        if (!entry || entry.is_finalized?.() || !entry.clutter_text || this._destroyed)
+            return;
+        if (!entry.visible)
+            return;
+
+        this._applyEntryCaretStyle(entry);
+        this._caretBlinkEntry = entry;
+        this._caretBlinkVisible = true;
+        this._queueCaretRepaint(entry);
+        // Also queue 1-frame idle repaint so newly typed glyph layout settles into get_cursor_rect()
+        this._scheduleIdle(() => {
+            if (!this._destroyed && this._caretBlinkEntry === entry)
+                this._queueCaretRepaint(entry);
+        });
+
+        // Authentic Windows 7 SPI_GETCARETBLINKTIME = 530ms half-period
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 530, () => {
+            if (this._destroyed || this._caretBlinkEntry !== entry ||
+                !entry || entry.is_finalized?.() || !entry.clutter_text ||
+                !entry.visible || !entry.mapped) {
+                this._timers.delete(id);
+                if (this._caretBlinkTimerId === id)
+                    this._caretBlinkTimerId = 0;
+                if (this._caretBlinkEntry === entry)
+                    this._caretBlinkEntry = null;
+                this._caretBlinkVisible = false;
+                this._queueCaretRepaint(entry);
+                return GLib.SOURCE_REMOVE;
+            }
+            const focused = Boolean(entry.has_key_focus?.() || entry.clutter_text.has_key_focus?.());
+            if (!focused) {
+                this._timers.delete(id);
+                if (this._caretBlinkTimerId === id)
+                    this._caretBlinkTimerId = 0;
+                if (this._caretBlinkEntry === entry)
+                    this._caretBlinkEntry = null;
+                this._caretBlinkVisible = false;
+                this._queueCaretRepaint(entry);
+                return GLib.SOURCE_REMOVE;
+            }
+            this._caretBlinkVisible = !this._caretBlinkVisible;
+            this._applyEntryCaretStyle(entry);
+            this._queueCaretRepaint(entry);
+            return GLib.SOURCE_CONTINUE;
+        });
+        this._caretBlinkTimerId = id;
+        this._timers.add(id);
+    }
+
+    _attachCaretBlink(entry) {
+        if (!entry || entry.is_finalized?.() || !entry.clutter_text)
+            return;
+        this._applyEntryCaretStyle(entry);
+
+        const isFocused = () => Boolean(
+            !entry.is_finalized?.() &&
+            (entry.has_key_focus?.() || entry.clutter_text?.has_key_focus?.())
+        );
+
+        if (!this._caretWiredEntries.has(entry)) {
+            this._caretWiredEntries.add(entry);
+
+            const resetSolidBlink = () => {
+                if (isFocused())
+                    this._startCaretBlink(entry);
+            };
+
+            this._sub(this._authPromptSignals, entry, 'style-changed', () => {
+                this._applyEntryCaretStyle(entry);
+                this._queueCaretRepaint(entry);
+            });
+            this._sub(this._authPromptSignals, entry, 'notify::mapped', () => {
+                if (entry.mapped && isFocused())
+                    this._startCaretBlink(entry);
+                else if (!entry.mapped && this._caretBlinkEntry === entry)
+                    this._stopCaretBlink(false);
+            });
+            this._sub(this._authPromptSignals, entry.clutter_text, 'key-focus-in', () => {
+                this._startCaretBlink(entry);
+            });
+            this._sub(this._authPromptSignals, entry.clutter_text, 'key-focus-out', () => {
+                if (this._caretBlinkEntry === entry)
+                    this._stopCaretBlink(false);
+                else
+                    this._queueCaretRepaint(entry);
+            });
+            this._sub(this._authPromptSignals, entry.clutter_text, 'text-changed', resetSolidBlink);
+            this._sub(this._authPromptSignals, entry.clutter_text, 'cursor-changed', resetSolidBlink);
+            this._sub(this._authPromptSignals, entry.clutter_text, 'notify::selection-bound', () => {
+                this._queueCaretRepaint(entry);
+            });
+            this._sub(this._authPromptSignals, entry.clutter_text, 'allocation-changed', () => {
+                if (this._caretBlinkEntry === entry)
+                    this._queueCaretRepaint(entry);
+            });
+        }
+
+        if (isFocused()) {
+            this._startCaretBlink(entry);
+        } else {
+            // Check 1 frame later in case AuthPrompt called grab_key_focus() before mapping
+            this._scheduleIdle(() => {
+                if (!this._destroyed && !entry.is_finalized?.()) {
+                    this._applyEntryCaretStyle(entry);
+                    if (isFocused())
+                        this._startCaretBlink(entry);
+                }
+            });
+        }
+    }
+
     _clearTimers() {
         this._stopSpinnerAnimation();
+        this._stopCaretBlink(true);
         for (const id of this._timers) {
             try {
                 GLib.Source.remove(id);
@@ -1232,11 +1513,11 @@ export class Win7LogonEngine {
         const density = monInfo.density;
         const px = (base100) => monInfo.toStage(Math.round(base100 * density));
 
-        // 2K@125% (density=1.25) -> 238x238 canvas (visible glass 186x186 at [27,28], cutout 157x157 at [41,41])
-        // 1080p@100% (density=1.00) -> 190x190 canvas (visible glass 149x149, cutout 126x126)
+        // 2K@125% (density=1.25) -> 238x238 canvas (visible glass 185x185 at [27,28], cutout 157x157 at [41,41])
+        // 1080p@100% (density=1.00) -> 190x190 canvas (visible glass 148x148, cutout 126x126)
         const avatarCanvas = _clamp(px(190.4), 160, 286);
         const avatarScale = avatarCanvas / 238.0;
-        const avatarVisSize = Math.round(186 * avatarScale);
+        const avatarVisSize = Math.round(185 * avatarScale);
         const avatarFrameOffX = Math.round(27 * avatarScale);
         const avatarFrameOffY = Math.round(28 * avatarScale);
         const avatarCutoutX = Math.round(41 * avatarScale);
@@ -1244,12 +1525,12 @@ export class Win7LogonEngine {
         const avatarCutoutSize = Math.round(157 * avatarScale);
         const avatarBottomShadowMargin = Math.round(25 * avatarScale); // 238 - 213
 
-        // GDM tile: 2K@125% -> 100x100 canvas (visible glass 73x73 at [14,13], cutout 58x58 at [21,20])
+        // GDM tile: 2K@125% -> 100x100 canvas (visible glass 70x70 at [15,14], cutout 58x58 at [21,20])
         const tileCanvas = _clamp(px(80), 68, 120);
         const tileScale = tileCanvas / 100.0;
-        const tileVisSize = Math.round(73 * tileScale);
-        const tileFrameOffX = Math.round(14 * tileScale);
-        const tileFrameOffY = Math.round(13 * tileScale);
+        const tileVisSize = Math.round(70 * tileScale);
+        const tileFrameOffX = Math.round(15 * tileScale);
+        const tileFrameOffY = Math.round(14 * tileScale);
         const tileCutoutX = Math.round(21 * tileScale);
         const tileCutoutY = Math.round(20 * tileScale);
         const tileCutoutSize = Math.round(58 * tileScale);
@@ -1287,31 +1568,37 @@ export class Win7LogonEngine {
             tileCutoutSize,
             tileSpacing: _clamp(px(32), 24, 48),         // 2K@125% -> 40px horizontal breathing room between tiles
             tileLabelFont: _clamp(px(12.8), 12, 20),     // 2K@125% -> 16px
-            usernameFont: _clamp(px(19.2), 18, 28),      // 2K@125% -> 24px
-            statusFont: _clamp(px(10.8), 11, 16),        // 2K@125% -> 13.5px (~14px)
-            entryWidth: _clamp(px(209.6), 192, 314),     // 2K@125% -> 262px
-            entryHeight: _clamp(px(25.6), 24, 38),       // 2K@125% -> 32px
-            submitGap: _clamp(px(3.2), 3, 6),            // 2K@125% -> 4px
-            submitW: _clamp(px(27.2), 26, 40),           // 2K@125% -> 34px
-            submitH: _clamp(px(25.6), 24, 38),           // 2K@125% -> 32px
-            switchMinW: _clamp(px(96), 94, 152),         // 2K@125% -> 120px (UIFILE #12400 minsize 93rp)
-            switchHeight: _clamp(px(28), 26, 40),        // 2K@125% -> 35px (UIFILE #12400 height 28rp)
-            spinnerSize: _clamp(px(20.8), 20, 32),       // 2K@125% -> 26px
-            spinnerFont: _clamp(px(16), 15, 24),         // 2K@125% -> 20px
-            a11yW: _clamp(px(38.4), 34, 54),             // 2K@125% -> 48px (UIFILE #12400 width 38rp)
-            a11yH: _clamp(px(28), 26, 42),               // 2K@125% -> 35px (UIFILE #12400 height 28rp)
-            powerMainW: _clamp(px(38.4), 36, 56),        // 2K@125% -> 48px (UIFILE #12400 width 38rp)
-            powerArrowW: _clamp(px(20), 19, 30),         // 2K@125% -> 25px (UIFILE #12400 width 20rp)
-            powerH: _clamp(px(28), 26, 42),              // 2K@125% -> 35px (UIFILE #12400 height 28rp)
+            usernameFont: _clamp(px(20), 19, 30),        // 2K@125% -> 25px (UIFILE #12400 LargeText)
+            statusFont: _clamp(px(11.2), 11, 16),        // 2K@125% -> 14px (UIFILE #12400 SmallText)
+            // Calibrated 1:1 to real Windows 7 Ultimate SP1 Lock Screen (125% DPI, 2560x1440):
+            // Edit outer 281x32px (277x28px pure white interior + 2px crisp border), Switch User 145x36px, gap 74px.
+            entryWidth: _clamp(px(225), 210, 340),       // 2K@125% -> 281px (Lock Screen 225rp @ 125%)
+            entryHeight: _clamp(px(25.6), 26, 40),       // 2K@125% -> 32px  (28px pure white interior @ 1:1 9-slice)
+            entryFont: _clamp(px(11.6), 11, 18),         // 2K@125% -> 14.5px (~14px crisp Win7 YaHei placeholder & bullets)
+            submitGap: _clamp(px(4.8), 4, 8),            // 2K@125% -> 6px   (Measured Lock Screen gap to orb)
+            submitW: _clamp(px(30.4), 28, 46),           // 2K@125% -> 38px  (UIFILE #12400 Submit 30rp circular orb)
+            submitH: _clamp(px(30.4), 28, 46),           // 2K@125% -> 38px  (UIFILE #12400 Submit 30rp circular orb)
+            switchMinW: _clamp(px(116), 112, 174),       // 2K@125% -> 145px (Measured Win7 125% Lock Screen 144px)
+            switchHeight: _clamp(px(28.8), 28, 44),      // 2K@125% -> 36px  (Measured Win7 125% Lock Screen 36px)
+            switchFont: _clamp(px(12), 12, 18),          // 2K@125% -> 15px  (Measured Win7 125% Lock Screen button text)
+            switchGapTop: Math.round(74 * (density / 1.25)),     // 2K@125% -> 74px (Measured Lock Screen gap 76px)
+            switchGapCapsTop: Math.round(18 * (density / 1.25)), // 2K@125% -> 18px below Caps Lock balloon
+            spinnerSize: _clamp(px(20), 20, 32),         // 2K@125% -> 25px  (UIFILE #12400 WaitAnimation 20rp)
+            spinnerFont: _clamp(px(17), 16, 26),         // 2K@125% -> 21px
+            a11yW: _clamp(px(38.4), 34, 54),             // 2K@125% -> 48px  (UIFILE #12400 width 38rp)
+            a11yH: _clamp(px(28), 26, 42),               // 2K@125% -> 35px  (UIFILE #12400 height 28rp)
+            powerMainW: _clamp(px(38.4), 36, 56),        // 2K@125% -> 48px  (UIFILE #12400 width 38rp)
+            powerArrowW: _clamp(px(20), 19, 30),         // 2K@125% -> 25px  (UIFILE #12400 width 20rp)
+            powerH: _clamp(px(28), 26, 42),              // 2K@125% -> 35px  (UIFILE #12400 height 28rp)
             imeTop: _clamp(px(16), 14, 28),              // 2K@125% -> 20px
             imeLeft: _clamp(px(19.2), 16, 32),           // 2K@125% -> 24px
             imeSize: _clamp(px(24), 22, 34),             // 2K@125% -> 30px
             brandW: _clamp(px(350.4), 280, 525),         // 2K@125% -> 438px
             brandH: _clamp(px(50.4), 40, 75),            // 2K@125% -> 63px
-            edgePadX: _clamp(px(20.8), 18, 36),          // 2K@125% -> 26px
-            edgePadBottom: _clamp(px(19.2), 16, 32),     // 2K@125% -> 24px
-            brandPadBottom: _clamp(px(17.6), 14, 30),    // 2K@125% -> 22px
-            fontBase: _clamp(px(10.5), 11, 16),
+            edgePadX: _clamp(px(34), 24, 52),            // 2K@125% -> 43px  (UIFILE #12400 OptionsButton padding=34rp)
+            edgePadBottom: _clamp(px(30), 22, 46),       // 2K@125% -> 38px
+            brandPadBottom: _clamp(px(20), 16, 32),      // 2K@125% -> 25px
+            fontBase: _clamp(px(11.2), 11, 16),          // 2K@125% -> 14px
             key: `${this._mode}:${monInfo.monitor.width}x${monInfo.monitor.height}:${density.toFixed(2)}:${this._resolveLang()}`,
         };
     }
@@ -1790,7 +2077,11 @@ export class Win7LogonEngine {
         cr.$dispose();
     }
 
-    _paintSubmitArrowButton(area, state, drawBackground = true) {
+    /**
+     * 1:1 Cairo / BYOA 9-slice renderer for Win7 authui.dll UIFILE #12400 <RestrictedEdit>
+     * (#11003 normal, #11002 hover, #11001 key-focus, #11000 disabled — borderthickness=4).
+     */
+    _paintWin7EditBox(area, state) {
         const [w, h] = area.get_surface_size();
         if (w < 12 || h < 12)
             return;
@@ -1799,86 +2090,204 @@ export class Win7LogonEngine {
         cr.paint();
         cr.setOperator(Cairo.Operator.OVER);
 
-        const r = 3.5;
+        // Win7 Lock Screen (win7_now.png) renders active typing edit with crisp #11003 (#666666 1px + white@50% halo),
+        // lighting up to #11002 on hover and #11001 on hover+focus, drawn 1:1 unscaled (scaleSlices: false) so interior stays 28px pure #FFFFFF.
+        const spName = state.disabled
+            ? 'edit-disabled.png'
+            : (state.hover
+                ? (state.focus ? 'edit-focus.png' : 'edit-hover.png')
+                : 'edit-normal.png');
+        const surf = this._loadPngSurface(spName) || this._loadPngSurface('edit-normal.png');
+        if (surf) {
+            this._drawNineSliceSurface(cr, surf, w, h, {
+                left: 4,
+                right: 4,
+                top: 4,
+                bottom: 4,
+                scaleSlices: false,
+            });
+            cr.$dispose();
+            return;
+        }
+
+        // 1:1 Pixel-exact Open-Source Cairo fallback matching #11000-#11003 RGBA edges (zero blur, pure #FFFFFF interior)
+        // Layer 1: Outer 1px translucent glass halo ring (rgba(179,229,245,0.70) hover, rgba(255,255,255,0.50) otherwise)
+        _roundedRectPath(cr, 0.5, 0.5, w - 1, h - 1, 2.5, 2.5, 2.5, 2.5);
+        if (state.hover && !state.focus && !state.disabled)
+            cr.setSourceRGBA(179 / 255, 229 / 255, 245 / 255, 0.70);
+        else
+            cr.setSourceRGBA(1.0, 1.0, 1.0, 0.50);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+
+        // Layer 2: Pure #FFFFFF interior fill (or 50% frosted white when disabled)
+        _roundedRectPath(cr, 1.5, 1.5, w - 3, h - 3, 1.5, 1.5, 1.5, 1.5);
+        cr.setSourceRGBA(1.0, 1.0, 1.0, state.disabled ? 0.50 : 1.0);
+        cr.fillPreserve();
+
+        // Layer 3: Crisp 1px structural border (#666666 normal/typing, #3C7FB1 hover, #2C628B hover+focus)
+        if (state.hover && state.focus && !state.disabled)
+            cr.setSourceRGBA(44 / 255, 98 / 255, 139 / 255, 1.0);
+        else if (state.hover && !state.disabled)
+            cr.setSourceRGBA(60 / 255, 127 / 255, 177 / 255, 1.0);
+        else
+            cr.setSourceRGBA(102 / 255, 102 / 255, 102 / 255, 1.0);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+        cr.$dispose();
+    }
+
+    /**
+     * Renders Win7 yellow warning triangle (`imageres.dll` #84 via BYOA or crisp 1:1 OSS Cairo).
+     */
+    _paintWarningGlyph(area) {
+        const [w, h] = area.get_surface_size();
+        if (w < 10 || h < 10)
+            return;
+        const cr = area.get_context();
+        cr.setOperator(Cairo.Operator.CLEAR);
+        cr.paint();
+        cr.setOperator(Cairo.Operator.OVER);
+
+        const surf = this._loadPngSurface('glyph-warning.png');
+        if (surf) {
+            this._drawCenteredSurface(cr, surf, w, h, w, h, 0, 0);
+            cr.$dispose();
+            return;
+        }
+
+        const cx = w * 0.5;
+        const topY = h * 0.09;
+        const botY = h * 0.90;
+        const leftX = w * 0.09;
+        const rightX = w * 0.91;
+
+        cr.newSubPath();
+        cr.moveTo(cx, topY);
+        cr.lineTo(rightX, botY);
+        cr.lineTo(leftX, botY);
+        cr.closePath();
+
+        const grad = new Cairo.LinearGradient(0, topY, 0, botY);
+        grad.addColorStopRGBA(0.0, 1.0, 0.95, 0.54, 1.0);
+        grad.addColorStopRGBA(0.5, 1.0, 0.83, 0.15, 1.0);
+        grad.addColorStopRGBA(1.0, 0.90, 0.60, 0.0, 1.0);
+        cr.setSource(grad);
+        cr.fillPreserve();
+
+        cr.setSourceRGBA(0.58, 0.38, 0.0, 0.95);
+        cr.setLineWidth(Math.max(1.0, w * 0.055));
+        cr.setLineJoin(Cairo.LineJoin.ROUND);
+        cr.stroke();
+
+        // Exclamation bar + dot
+        const barW = Math.max(1.6, w * 0.11);
+        cr.setSourceRGBA(0.14, 0.12, 0.08, 0.96);
+        cr.rectangle(cx - barW * 0.5, h * 0.35, barW, h * 0.30);
+        cr.fill();
+        cr.arc(cx, h * 0.76, barW * 0.60, 0, Math.PI * 2);
+        cr.fill();
+        cr.$dispose();
+    }
+
+    _paintSubmitArrowButton(area, state, drawBackground = true) {
+        const [w, h] = area.get_surface_size();
+        if (w < 14 || h < 14)
+            return;
+        const cr = area.get_context();
+        cr.setOperator(Cairo.Operator.CLEAR);
+        cr.paint();
+        cr.setOperator(Cairo.Operator.OVER);
+
         const hover = state.hover && !state.disabled;
         const active = state.active && !state.disabled;
         const alphaScale = state.disabled ? 0.52 : 1.0;
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const rad = Math.min(w, h) * 0.44;
 
         if (drawBackground) {
-            cr.save();
-            _roundedRectPath(cr, 1, 1, w - 2, h - 2, r, r, r, r);
-            cr.clip();
-
-            const topGrad = new Cairo.LinearGradient(0, 1, 0, h * 0.50);
-            if (active) {
-                topGrad.addColorStopRGBA(0.0, 0.40, 0.74, 0.96, 0.95 * alphaScale);
-                topGrad.addColorStopRGBA(1.0, 0.16, 0.52, 0.84, 0.95 * alphaScale);
-            } else if (hover) {
-                topGrad.addColorStopRGBA(0.0, 0.78, 0.96, 1.0, 0.98 * alphaScale);
-                topGrad.addColorStopRGBA(1.0, 0.30, 0.76, 0.98, 0.96 * alphaScale);
-            } else {
-                topGrad.addColorStopRGBA(0.0, 0.64, 0.88, 1.0, 0.92 * alphaScale);
-                topGrad.addColorStopRGBA(1.0, 0.24, 0.62, 0.92, 0.92 * alphaScale);
-            }
-            cr.setSource(topGrad);
-            cr.rectangle(1, 1, w - 2, h * 0.50);
+            // 1. Subtle ambient circular drop shadow
+            cr.arc(cx, cy + 1.0, rad + 0.8, 0, Math.PI * 2);
+            cr.setSourceRGBA(0.0, 0.06, 0.16, 0.32 * alphaScale);
             cr.fill();
 
-            const botGrad = new Cairo.LinearGradient(0, h * 0.50, 0, h - 1);
+            // 2. Translucent Win7 UIFILE #12400 circular crystal blue orb body
+            cr.save();
+            cr.arc(cx, cy, rad, 0, Math.PI * 2);
+            cr.clip();
+
+            const bodyGrad = new Cairo.LinearGradient(0, cy - rad, 0, cy + rad);
             if (active) {
-                botGrad.addColorStopRGBA(0.0, 0.06, 0.34, 0.66, 0.96 * alphaScale);
-                botGrad.addColorStopRGBA(1.0, 0.16, 0.56, 0.88, 0.95 * alphaScale);
+                bodyGrad.addColorStopRGBA(0.0, 0.24, 0.54, 0.80, 0.92 * alphaScale);
+                bodyGrad.addColorStopRGBA(0.48, 0.10, 0.36, 0.66, 0.94 * alphaScale);
+                bodyGrad.addColorStopRGBA(0.52, 0.05, 0.26, 0.54, 0.96 * alphaScale);
+                bodyGrad.addColorStopRGBA(1.0, 0.16, 0.56, 0.86, 0.94 * alphaScale);
             } else if (hover) {
-                botGrad.addColorStopRGBA(0.0, 0.10, 0.52, 0.90, 0.96 * alphaScale);
-                botGrad.addColorStopRGBA(1.0, 0.32, 0.84, 1.0, 0.98 * alphaScale);
+                bodyGrad.addColorStopRGBA(0.0, 0.76, 0.94, 1.0, 0.94 * alphaScale);
+                bodyGrad.addColorStopRGBA(0.48, 0.32, 0.74, 0.98, 0.92 * alphaScale);
+                bodyGrad.addColorStopRGBA(0.52, 0.12, 0.52, 0.90, 0.94 * alphaScale);
+                bodyGrad.addColorStopRGBA(1.0, 0.38, 0.88, 1.0, 0.96 * alphaScale);
             } else {
-                botGrad.addColorStopRGBA(0.0, 0.08, 0.42, 0.78, 0.94 * alphaScale);
-                botGrad.addColorStopRGBA(1.0, 0.22, 0.68, 0.96, 0.94 * alphaScale);
+                bodyGrad.addColorStopRGBA(0.0, 0.68, 0.86, 0.98, 0.84 * alphaScale);
+                bodyGrad.addColorStopRGBA(0.48, 0.28, 0.60, 0.88, 0.82 * alphaScale);
+                bodyGrad.addColorStopRGBA(0.52, 0.10, 0.42, 0.76, 0.86 * alphaScale);
+                bodyGrad.addColorStopRGBA(1.0, 0.28, 0.72, 0.96, 0.88 * alphaScale);
             }
-            cr.setSource(botGrad);
-            cr.rectangle(1, h * 0.50, w - 2, h * 0.50);
+            cr.setSource(bodyGrad);
+            cr.rectangle(cx - rad, cy - rad, rad * 2, rad * 2);
+            cr.fill();
+
+            // Upper glass meniscus reflection arc
+            const gloss = new Cairo.RadialGradient(cx, cy - rad * 0.52, rad * 0.08, cx, cy - rad * 0.35, rad * 0.92);
+            gloss.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, (hover ? 0.68 : 0.52) * alphaScale);
+            gloss.addColorStopRGBA(0.65, 1.0, 1.0, 1.0, 0.10 * alphaScale);
+            gloss.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.0);
+            cr.setSource(gloss);
+            cr.arc(cx, cy - rad * 0.25, rad * 0.82, Math.PI, Math.PI * 2);
             cr.fill();
             cr.restore();
 
-            _roundedRectPath(cr, 0.5, 0.5, w - 1, h - 1, r, r, r, r);
+            // Outer dark crystal ring + inner specular white rim
+            cr.arc(cx, cy, rad, 0, Math.PI * 2);
             if (hover)
-                cr.setSourceRGBA(0.56, 0.96, 1.0, 0.96);
+                cr.setSourceRGBA(0.52, 0.94, 1.0, 0.95);
             else
-                cr.setSourceRGBA(0.06, 0.22, 0.44, 0.88 * alphaScale);
-            cr.setLineWidth(1.0);
+                cr.setSourceRGBA(0.06, 0.22, 0.42, 0.84 * alphaScale);
+            cr.setLineWidth(1.1);
             cr.stroke();
 
-            _roundedRectPath(cr, 1.5, 1.5, w - 3, h - 3, r - 1, r - 1, r - 1, r - 1);
-            cr.setSourceRGBA(1.0, 1.0, 1.0, (hover ? 0.92 : 0.74) * alphaScale);
+            cr.arc(cx, cy, rad - 1.1, 0, Math.PI * 2);
+            cr.setSourceRGBA(1.0, 1.0, 1.0, (hover ? 0.86 : 0.64) * alphaScale);
             cr.setLineWidth(1.0);
             cr.stroke();
         }
 
         // Crisp Win7 white right arrow (`→`)
         const shift = active ? 0.6 : 0.0;
-        const cx = w * 0.5 + shift;
-        const cy = h * 0.5 + shift;
-        const s = Math.min(w, h) * 0.27;
+        const ax = cx + shift;
+        const ay = cy + shift;
+        const s = rad * 0.56;
 
         const drawArrowPath = (ox, oy) => {
-            const x0 = cx - s * 0.95 + ox;
-            const xMid = cx + s * 0.06 + ox;
-            const xTip = cx + s * 1.02 + ox;
-            const stemH = s * 0.35;
+            const x0 = ax - s * 0.92 + ox;
+            const xMid = ax + s * 0.04 + ox;
+            const xTip = ax + s * 0.98 + ox;
+            const stemH = s * 0.36;
             const headH = s * 0.92;
             cr.newSubPath();
-            cr.moveTo(x0, cy - stemH + oy);
-            cr.lineTo(xMid, cy - stemH + oy);
-            cr.lineTo(xMid, cy - headH + oy);
-            cr.lineTo(xTip, cy + oy);
-            cr.lineTo(xMid, cy + headH + oy);
-            cr.lineTo(xMid, cy + stemH + oy);
-            cr.lineTo(x0, cy + stemH + oy);
+            cr.moveTo(x0, ay - stemH + oy);
+            cr.lineTo(xMid, ay - stemH + oy);
+            cr.lineTo(xMid, ay - headH + oy);
+            cr.lineTo(xTip, ay + oy);
+            cr.lineTo(xMid, ay + headH + oy);
+            cr.lineTo(xMid, ay + stemH + oy);
+            cr.lineTo(x0, ay + stemH + oy);
             cr.closePath();
         };
 
-        drawArrowPath(0, 1.1);
-        cr.setSourceRGBA(0.02, 0.14, 0.32, 0.58 * alphaScale);
+        drawArrowPath(0, 1.0);
+        cr.setSourceRGBA(0.02, 0.14, 0.32, 0.56 * alphaScale);
         cr.fill();
 
         drawArrowPath(0, 0);
@@ -2224,22 +2633,24 @@ export class Win7LogonEngine {
         });
 
         // 1. Portrait photo placed at exact authui.dll cutout coordinates relative to visible glass box
+        //    (1px bleed underneath opaque crystal bezel eliminates any sub-pixel gap at fractional DPIs).
         // When `empty === true` (Win7 "Other User" mode), leave interior 100% transparent so aurora wallpaper shows through.
         if (!empty) {
-            const photoX = cutoutX - frameOffX;
-            const photoY = cutoutY - frameOffY;
+            const photoX = cutoutX - frameOffX - 1;
+            const photoY = cutoutY - frameOffY - 1;
+            const photoSize = cutoutSize + 2;
             const faceUri = _resolveUserFaceUri(user, this._mode === 'gdm');
             if (faceUri) {
                 const faceWidget = new St.Widget({
                     style_class: 'aero7-lock-avatar-photo',
                     x: photoX,
                     y: photoY,
-                    width: cutoutSize,
-                    height: cutoutSize,
+                    width: photoSize,
+                    height: photoSize,
                     style: [
-                        `width: ${cutoutSize}px;`,
-                        `height: ${cutoutSize}px;`,
-                        `border-radius: ${Math.max(2, Math.round(cutoutSize * 0.03))}px;`,
+                        `width: ${photoSize}px;`,
+                        `height: ${photoSize}px;`,
+                        `border-radius: ${Math.max(2, Math.round(photoSize * 0.03))}px;`,
                         `background-image: url("${_escapeCssUri(faceUri)}");`,
                         'background-size: cover;',
                         'background-repeat: no-repeat;',
@@ -2250,8 +2661,8 @@ export class Win7LogonEngine {
                 const fallbackCanvas = new St.DrawingArea({
                     x: photoX,
                     y: photoY,
-                    width: cutoutSize,
-                    height: cutoutSize,
+                    width: photoSize,
+                    height: photoSize,
                 });
                 fallbackCanvas.connect('repaint', (area) => this._paintFallbackAvatarSilhouette(area));
                 wrap.add_child(fallbackCanvas);
@@ -2261,9 +2672,11 @@ export class Win7LogonEngine {
         // 2. Pillow crystal bezel layer: Cairo PNG surface (zero percentage CSS warnings) with 1:1 Cairo OSS fallback
         const resolveFrameSurface = (st) => {
             if (variant === 'tile') {
-                const name = st === 'hover'
-                    ? 'tile-frame-hover.png'
-                    : (st === 'active' ? 'tile-frame-active.png' : 'tile-frame-normal.png');
+                const name = st === 'active'
+                    ? 'tile-frame-active.png'
+                    : (st === 'hover'
+                        ? 'tile-frame-hover.png'
+                        : (st === 'selected' ? 'tile-frame-selected.png' : 'tile-frame-normal.png'));
                 return this._loadPngSurface(name) || this._loadPngSurface('tile-frame-normal.png');
             }
             const preferred = size >= 210 ? 'avatar-frame-125.png' : 'avatar-frame-100.png';
@@ -2383,7 +2796,7 @@ export class Win7LogonEngine {
             orientation: Clutter.Orientation.VERTICAL,
             x_align: Clutter.ActorAlign.CENTER,
             clip_to_allocation: false,
-            style: `margin-top: ${m.avatarTopOffset}px; margin-bottom: ${Math.round(14 * (m.density / 1.25))}px; spacing: 0px;`,
+            style: `margin-top: ${m.avatarTopOffset}px; margin-bottom: ${Math.round(12 * (m.density / 1.25))}px; spacing: 0px;`,
         });
 
         const isOther = this._mode === 'gdm' && this._gdmOtherUserMode;
@@ -2408,7 +2821,7 @@ export class Win7LogonEngine {
         box.add_child(avatarWrap);
 
         // Strictly positive margin-top (GNOME 49 StThemeNode underflows negative margins to uint32 4294967296!)
-        const nameMarginTop = Math.max(4, Math.round(10 * (m.density / 1.25)));
+        const nameMarginTop = Math.max(4, Math.round(8 * (m.density / 1.25)));
         const userLabel = new St.Label({
             style_class: 'aero7-lock-username',
             text: isOther ? this._t('otherUser') : this._resolveUserDisplayName(user),
@@ -2418,7 +2831,7 @@ export class Win7LogonEngine {
                 'font-weight: 400;',
                 'color: #FFFFFF;',
                 `margin-top: ${nameMarginTop}px;`,
-                'text-shadow: 0 2px 6px rgba(0, 8, 22, 0.94);',
+                'text-shadow: 0 1px 3px rgba(0, 0, 0, 0.86);',
             ].join(' '),
         });
         this._win7UsernameLabel = userLabel;
@@ -2433,9 +2846,9 @@ export class Win7LogonEngine {
             style: [
                 `font-size: ${m.statusFont}px;`,
                 'font-weight: 400;',
-                'color: rgba(236, 246, 255, 0.92);',
+                'color: rgba(246, 250, 255, 0.96);',
                 'margin-top: 2px;',
-                'text-shadow: 0 1px 3px rgba(0, 8, 22, 0.90);',
+                'text-shadow: 0 1px 2px rgba(0, 0, 0, 0.84);',
             ].join(' '),
         });
         this._win7StatusLabel = statusLabel;
@@ -2510,12 +2923,12 @@ export class Win7LogonEngine {
 
         const resolveSurface = () => {
             if (state.disabled)
-                return this._loadPngSurface('btn-blue-disabled.png') || this._loadPngSurface('btn-blue-normal.png');
+                return this._loadPngSurface('orb-arrow-disabled.png') || this._loadPngSurface('orb-arrow-normal.png');
             if (state.active)
-                return this._loadPngSurface('btn-blue-pressed.png') || this._loadPngSurface('btn-blue-normal.png');
+                return this._loadPngSurface('orb-arrow-pressed.png') || this._loadPngSurface('orb-arrow-normal.png');
             if (state.hover)
-                return this._loadPngSurface('btn-blue-hover.png') || this._loadPngSurface('btn-blue-normal.png');
-            return this._loadPngSurface('btn-blue-normal.png');
+                return this._loadPngSurface('orb-arrow-hover.png') || this._loadPngSurface('orb-arrow-normal.png');
+            return this._loadPngSurface('orb-arrow-normal.png');
         };
 
         const canvas = new St.DrawingArea({
@@ -2532,55 +2945,23 @@ export class Win7LogonEngine {
                 cr.setOperator(Cairo.Operator.CLEAR);
                 cr.paint();
                 cr.setOperator(Cairo.Operator.OVER);
-                this._drawNineSliceSurface(cr, surf, w, h, { left: 5, right: 5, top: 5, bottom: 5 });
-                // Draw crisp white Win7 arrow over the 9-slice sapphire plate
-                const shift = (state.active && !state.disabled) ? 0.6 : 0.0;
-                const cx = w * 0.5 + shift;
-                const cy = h * 0.5 + shift;
-                const s = Math.min(w, h) * 0.26;
-                const drawArrow = (ox, oy) => {
-                    const x0 = cx - s * 0.95 + ox;
-                    const xMid = cx + s * 0.06 + ox;
-                    const xTip = cx + s * 1.02 + ox;
-                    const stemH = s * 0.34;
-                    const headH = s * 0.90;
-                    cr.newSubPath();
-                    cr.moveTo(x0, cy - stemH + oy);
-                    cr.lineTo(xMid, cy - stemH + oy);
-                    cr.lineTo(xMid, cy - headH + oy);
-                    cr.lineTo(xTip, cy + oy);
-                    cr.lineTo(xMid, cy + headH + oy);
-                    cr.lineTo(xMid, cy + stemH + oy);
-                    cr.lineTo(x0, cy + stemH + oy);
-                    cr.closePath();
-                };
-                drawArrow(0, 1.0);
-                cr.setSourceRGBA(0.02, 0.14, 0.30, 0.60);
-                cr.fill();
-                drawArrow(0, 0);
-                cr.setSourceRGBA(1.0, 1.0, 1.0, state.disabled ? 0.55 : 0.98);
-                cr.fill();
+                // Render authentic UIFILE #12400 circular crystal blue submit orb (#12291/#12289/#12290)
+                this._drawCenteredSurface(cr, surf, w, h, w, h, 0, 0);
                 cr.$dispose();
                 return;
             }
             this._paintSubmitArrowButton(area, state, true);
         });
 
-        const buildBtnStyle = () => {
-            const parts = [
-                'padding: 0;',
-                `margin-left: ${m.submitGap}px;`,
-                'border: none;',
-                'border-radius: 3px;',
-                'background-color: transparent;',
-                'background-gradient-direction: none;',
-            ];
-            if (state.hover && !state.disabled)
-                parts.push('box-shadow: 0 0 10px rgba(72, 224, 255, 0.80);');
-            else
-                parts.push('box-shadow: none;');
-            return parts.join(' ');
-        };
+        const buildBtnStyle = () => [
+            'padding: 0;',
+            `margin-left: ${m.submitGap}px;`,
+            'border: none;',
+            'border-radius: 99px;',
+            'background-color: transparent;',
+            'background-gradient-direction: none;',
+            'box-shadow: none;',
+        ].join(' ');
 
         const btn = new St.Button({
             style_class: 'aero7-lock-submit-btn',
@@ -2674,10 +3055,12 @@ export class Win7LogonEngine {
 
         const spName = state.active
             ? 'btn-glass-pressed.png'
-            : (state.hover ? 'btn-glass-hover.png' : (state.focus ? 'btn-glass-focus.png' : 'btn-glass-normal.png'));
+            : ((state.hover && state.focus)
+                ? 'btn-glass-hover-focus.png'
+                : (state.hover ? 'btn-glass-hover.png' : (state.focus ? 'btn-glass-focus.png' : 'btn-glass-normal.png')));
         const surf = this._loadPngSurface(spName) || this._loadPngSurface('btn-glass-normal.png');
         if (surf) {
-            this._drawNineSliceSurface(cr, surf, w, h, { left: 6, right: 6, top: 6, bottom: 6 });
+            this._drawNineSliceSurface(cr, surf, w, h, { left: 5, right: 5, top: 4, bottom: 4 });
             cr.$dispose();
             return;
         }
@@ -2879,14 +3262,14 @@ export class Win7LogonEngine {
             style_class: 'aero7-lock-switch-user-row',
             orientation: Clutter.Orientation.HORIZONTAL,
             x_align: Clutter.ActorAlign.CENTER,
-            style: `margin-top: ${Math.round(24 * (m.density / 1.25))}px;`,
+            style: `margin-top: ${m.switchGapTop}px;`,
         });
 
         const btn = this._buildGlassCapsuleButton({
             text: this._t('switchUser'),
             minW: m.switchMinW,
             height: m.switchHeight,
-            fontSize: m.fontBase + 1,
+            fontSize: m.switchFont,
             styleClass: 'aero7-lock-switch-user-btn',
             styles,
             onClick: () => this._invokeSwitchUser(dialog),
@@ -2902,7 +3285,7 @@ export class Win7LogonEngine {
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
             visible: false,
-            style: `margin-top: ${Math.round(14 * (m.density / 1.25))}px; spacing: 12px;`,
+            style: `margin-top: ${Math.round(14 * (m.density / 1.25))}px; spacing: ${Math.round(8 * (m.density / 1.25))}px;`,
         });
 
         const canvas = new St.DrawingArea({
@@ -2941,21 +3324,37 @@ export class Win7LogonEngine {
             style: `margin-top: ${Math.round(12 * (m.density / 1.25))}px; spacing: ${Math.round(18 * (m.density / 1.25))}px;`,
         });
 
+        const msgRow = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: `spacing: ${Math.round(10 * (m.density / 1.25))}px;`,
+        });
+        const warnSize = Math.round(24 * (m.density / 1.25));
+        const warnIcon = new St.DrawingArea({
+            width: warnSize,
+            height: warnSize,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        warnIcon.connect('repaint', (area) => this._paintWarningGlyph(area));
+
         const msgLabel = new St.Label({
             style_class: 'aero7-logon-error-message',
             text: this._t('authFailed'),
-            x_align: Clutter.ActorAlign.CENTER,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
             style: [
-                `font-size: ${m.fontBase + 2}px;`,
-                `max-width: ${Math.round(440 * (m.density / 1.25))}px;`,
+                `font-size: ${m.fontBase + 1}px;`,
+                `max-width: ${Math.round(420 * (m.density / 1.25))}px;`,
                 'font-weight: 400;',
                 'color: #FFFFFF;',
-                'text-align: center;',
-                'text-shadow: 0 2px 6px rgba(0, 8, 22, 0.94);',
+                'text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88);',
             ].join(' '),
         });
         msgLabel.clutter_text?.set_line_wrap?.(true);
         msgLabel.clutter_text?.set_ellipsize?.(Pango.EllipsizeMode.NONE);
+        msgRow.add_child(warnIcon);
+        msgRow.add_child(msgLabel);
 
         const dismissError = () => {
             this._dismissErrorState(authPrompt);
@@ -2963,9 +3362,9 @@ export class Win7LogonEngine {
 
         const okBtn = this._buildGlassCapsuleButton({
             text: this._t('ok'),
-            minW: Math.round(96 * (m.density / 1.25)),
+            minW: m.switchMinW,
             height: m.switchHeight,
-            fontSize: m.fontBase + 1,
+            fontSize: m.switchFont,
             styleClass: 'aero7-logon-error-ok-btn',
             styles,
             onClick: dismissError,
@@ -2981,11 +3380,223 @@ export class Win7LogonEngine {
             return Clutter.EVENT_PROPAGATE;
         });
 
-        box.add_child(msgLabel);
+        box.add_child(msgRow);
         box.add_child(okBtn);
         this._errorLabel = msgLabel;
         this._errorOkBtn = okBtn;
         return this._trackInjected(box);
+    }
+
+    /**
+     * Wraps a standalone St.Entry / St.PasswordEntry (e.g. VIEW C Other User Username & Password)
+     * in a Clutter.BinLayout carrying the authentic Win7 authui.dll UIFILE #12400 9-slice frame
+     * (#11003 normal / #11002 hover / #11001 key-focus / #11000 disabled).
+     */
+    _wrapWin7EditFrame(entry, m) {
+        const frame = new St.Widget({
+            style_class: 'aero7-logon-edit-frame',
+            layout_manager: new Clutter.BinLayout(),
+            width: m.entryWidth,
+            height: m.entryHeight,
+            reactive: true,
+            track_hover: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: `width: ${m.entryWidth}px; height: ${m.entryHeight}px; margin: 0px; padding: 0px; border: none; background-color: transparent;`,
+        });
+
+        const editState = {
+            focus: Boolean(entry.has_key_focus?.() || entry.clutter_text?.has_key_focus?.()),
+            hover: false,
+            disabled: entry.reactive === false,
+        };
+
+        const bgCanvas = new St.DrawingArea({
+            x_expand: true,
+            y_expand: true,
+            reactive: false,
+        });
+        bgCanvas.connect('repaint', (area) => this._paintWin7EditBox(area, editState));
+
+        const syncFrame = () => {
+            if (frame.is_finalized?.() || bgCanvas.is_finalized?.() || entry.is_finalized?.())
+                return;
+            editState.focus = Boolean(entry.has_key_focus?.() || entry.clutter_text?.has_key_focus?.());
+            editState.hover = Boolean(frame.hover || entry.hover);
+            editState.disabled = entry.reactive === false;
+            bgCanvas.queue_repaint();
+        };
+
+        const caretCanvas = new St.DrawingArea({
+            x_expand: true,
+            y_expand: true,
+            reactive: false,
+        });
+        caretCanvas.connect('repaint', (area) => this._paintWin7CaretOverlay(area, () => entry));
+        this._caretCanvasByEntry.set(entry, { canvas: caretCanvas, frame });
+
+        frame.connect('notify::hover', syncFrame);
+        this._styleAuthEntry(entry, m, syncFrame);
+
+        frame.add_child(bgCanvas);
+        frame.add_child(entry);
+        frame.add_child(caretCanvas);
+        return frame;
+    }
+
+    _buildCapsLockBalloon(m) {
+        const scale = m.density / 1.25;
+        const tailH = Math.round(9 * scale);
+        const balloonW = Math.round(334 * scale);
+        const padL = Math.round(12 * scale);
+        const padR = Math.round(14 * scale);
+        const padTop = tailH + Math.round(10 * scale);
+        const padBot = Math.round(12 * scale);
+        const gap = Math.round(9 * scale);
+        const warnSz = Math.round(18 * scale);
+        const textW = balloonW - padL - padR - warnSz - gap - 4;
+
+        const wrap = new St.Widget({
+            style_class: 'aero7-logon-capslock-balloon',
+            layout_manager: new Clutter.BinLayout(),
+            width: balloonW,
+            x_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+            reactive: false,
+            style: `margin-top: ${Math.round(4 * scale)}px; width: ${balloonW}px;`,
+        });
+
+        const bgCanvas = new St.DrawingArea({
+            x_expand: true,
+            y_expand: true,
+            reactive: false,
+        });
+        bgCanvas.connect('repaint', (area) => {
+            const [w, h] = area.get_surface_size();
+            if (w < 32 || h < tailH + 16)
+                return;
+            const cr = area.get_context();
+            cr.setOperator(Cairo.Operator.CLEAR);
+            cr.paint();
+            cr.setOperator(Cairo.Operator.OVER);
+
+            const r = 4.0;
+            const x0 = 2.5;
+            const y0 = tailH + 1.5;
+            const x1 = w - 2.5;
+            const y1 = h - 3.5;
+            const tipX = Math.round(w * 0.5) + 0.5;
+            const halfTail = Math.round(7 * scale);
+
+            const traceBalloon = (ox, oy) => {
+                cr.newSubPath();
+                cr.moveTo(x0 + r + ox, y0 + oy);
+                cr.lineTo(tipX - halfTail + ox, y0 + oy);
+                cr.lineTo(tipX + ox, 1.5 + oy);
+                cr.lineTo(tipX + halfTail + ox, y0 + oy);
+                cr.lineTo(x1 - r + ox, y0 + oy);
+                cr.arc(x1 - r + ox, y0 + r + oy, r, -Math.PI / 2, 0);
+                cr.lineTo(x1 + ox, y1 - r + oy);
+                cr.arc(x1 - r + ox, y1 - r + oy, r, 0, Math.PI / 2);
+                cr.lineTo(x0 + r + ox, y1 + oy);
+                cr.arc(x0 + r + ox, y1 - r + oy, r, Math.PI / 2, Math.PI);
+                cr.lineTo(x0 + ox, y0 + r + oy);
+                cr.arc(x0 + r + ox, y0 + r + oy, r, Math.PI, Math.PI * 1.5);
+                cr.closePath();
+            };
+
+            // Soft Win7 balloon drop shadow
+            traceBalloon(1.5, 2.0);
+            cr.setSourceRGBA(0.0, 0.05, 0.14, 0.30);
+            cr.fill();
+
+            // Win7 classic tooltip vertical white -> subtle ice-lavender gradient (#FFFFFF -> #E4E6F0)
+            traceBalloon(0, 0);
+            const grad = new Cairo.LinearGradient(0, y0, 0, y1);
+            grad.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.99);
+            grad.addColorStopRGBA(1.0, 0.894, 0.902, 0.941, 0.99);
+            cr.setSource(grad);
+            cr.fillPreserve();
+
+            cr.setSourceRGBA(0.463, 0.463, 0.463, 1.0); // #767676
+            cr.setLineWidth(1.0);
+            cr.stroke();
+
+            cr.$dispose();
+        });
+        wrap.add_child(bgCanvas);
+
+        const body = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            width: balloonW,
+            y_align: Clutter.ActorAlign.START,
+            style: `width: ${balloonW}px; padding: ${padTop}px ${padR}px ${padBot}px ${padL}px; spacing: ${gap}px;`,
+        });
+
+        const iconCanvas = new St.DrawingArea({
+            width: warnSz,
+            height: warnSz,
+            y_align: Clutter.ActorAlign.START,
+            style: 'margin-top: 1px;',
+        });
+        iconCanvas.connect('repaint', (area) => this._paintWarningGlyph(area));
+        body.add_child(iconCanvas);
+
+        const textCol = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            width: textW,
+            style: `width: ${textW}px; spacing: 3px;`,
+        });
+        const titleLbl = new St.Label({
+            style_class: 'aero7-logon-capslock-title',
+            text: this._t('capsLockTitle'),
+            width: textW,
+            x_align: Clutter.ActorAlign.START,
+            style: `width: ${textW}px; font-size: ${Math.max(12, Math.round(13 * scale))}px; font-weight: 700; color: #003399; text-shadow: none;`,
+        });
+        const descLbl = new St.Label({
+            style_class: 'aero7-logon-capslock-body',
+            text: this._t('capsLockBody'),
+            width: textW,
+            x_align: Clutter.ActorAlign.START,
+            style: `width: ${textW}px; font-size: ${Math.max(11, Math.round(12 * scale))}px; font-weight: 400; color: #1E1E1E; text-shadow: none;`,
+        });
+        descLbl.clutter_text?.set_line_wrap?.(true);
+        descLbl.clutter_text?.set_line_wrap_mode?.(Pango.WrapMode.WORD_CHAR);
+        descLbl.clutter_text?.set_ellipsize?.(Pango.EllipsizeMode.NONE);
+
+        textCol.add_child(titleLbl);
+        textCol.add_child(descLbl);
+        body.add_child(textCol);
+        wrap.add_child(body);
+
+        return this._trackInjected(wrap);
+    }
+
+    _isCapsLockActive(authPrompt) {
+        try {
+            const keymap = Clutter.get_default_backend?.()?.get_default_seat?.()?.get_keymap?.();
+            if (keymap && typeof keymap.get_caps_lock_state === 'function')
+                return Boolean(keymap.get_caps_lock_state());
+        } catch (err) {
+            _logOnce('capslock-keymap', err, 'Failed to query Clutter keymap Caps Lock state');
+        }
+        return Boolean(authPrompt?._capsLockWarningLabel && authPrompt._capsLockWarningLabel.opacity > 127);
+    }
+
+    _syncCapsLockBalloon(authPrompt) {
+        if (!this._capsLockBalloon || this._capsLockBalloon.is_finalized?.())
+            return;
+        const show = Boolean(
+            this._authUiState === 'input' &&
+            this._isCapsLockActive(authPrompt)
+        );
+        this._capsLockBalloon.visible = show;
+        if (this._switchUserRow && !this._switchUserRow.is_finalized?.()) {
+            const m = this._getLayoutMetrics();
+            const topGap = show ? m.switchGapCapsTop : m.switchGapTop;
+            this._switchUserRow.set_style?.(`margin-top: ${topGap}px;`);
+        }
     }
 
     _buildOtherUserForm(dialog, authPrompt, m) {
@@ -3001,14 +3612,16 @@ export class Win7LogonEngine {
             style_class: 'aero7-lock-password-entry aero7-logon-other-username-entry',
             hint_text: this._t('usernameHint'),
             can_focus: true,
-            x_align: Clutter.ActorAlign.CENTER,
+            x_expand: true,
+            y_expand: true,
         });
-        this._styleAuthEntry(nameEntry, m);
+        const nameFrame = this._wrapWin7EditFrame(nameEntry, m);
 
         const passRow = new St.BoxLayout({
             style_class: 'aero7-lock-entry-row',
             orientation: Clutter.Orientation.HORIZONTAL,
             x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
             style: 'spacing: 0px;',
         });
 
@@ -3024,9 +3637,11 @@ export class Win7LogonEngine {
             hint_text: this._t('passwordHint'),
             can_focus: true,
             show_peek_icon: false,
+            x_expand: true,
+            y_expand: true,
         });
         this._hidePasswordPeekIcon(passEntry);
-        this._styleAuthEntry(passEntry, m);
+        const passFrame = this._wrapWin7EditFrame(passEntry, m);
 
         const submitBtn = this._buildSubmitButton(authPrompt, m, () => {
             this._submitOtherUserForm(dialog, authPrompt);
@@ -3045,10 +3660,10 @@ export class Win7LogonEngine {
         });
 
         passRow.add_child(leftSpacer);
-        passRow.add_child(passEntry);
+        passRow.add_child(passFrame);
         passRow.add_child(submitBtn);
 
-        box.add_child(nameEntry);
+        box.add_child(nameFrame);
         box.add_child(passRow);
 
         this._otherUserNameEntry = nameEntry;
@@ -3109,6 +3724,9 @@ export class Win7LogonEngine {
         const showSpin = nextState === 'loading' || nextState === 'welcome';
         const showError = nextState === 'error';
 
+        if (!showInput)
+            this._stopCaretBlink(false);
+
         if (mainBox && !mainBox.is_finalized?.()) {
             mainBox.visible = showInput && !showOtherForm;
             if (mainBox.visible) {
@@ -3142,8 +3760,13 @@ export class Win7LogonEngine {
         }
 
         if (authPrompt._message && !authPrompt._message.is_finalized?.()) {
-            // Suppress stock error/hint banner while Win7 error/spinner or Other User form is shown
-            authPrompt._message.visible = !showError && !showSpin && !showOtherForm;
+            // Suppress stock error/hint banner when unused or while Win7 error/spinner/Other User form is shown
+            const hasMsg = Boolean(
+                !showError && !showSpin && !showOtherForm &&
+                authPrompt._message.opacity > 0 &&
+                String(authPrompt._message.text || '').trim().length > 0
+            );
+            authPrompt._message.visible = hasMsg;
         }
 
         if (this._spinnerRow && !this._spinnerRow.is_finalized?.()) {
@@ -3172,6 +3795,8 @@ export class Win7LogonEngine {
                 });
             }
         }
+
+        this._syncCapsLockBalloon(authPrompt);
     }
 
     _dismissErrorState(authPrompt) {
@@ -3250,54 +3875,66 @@ export class Win7LogonEngine {
             this._setAuthUiState(authPrompt, 'input');
     }
 
-    _styleAuthEntry(entry, m) {
+    _styleAuthEntry(entry, m, onStateChange = null) {
         if (!entry || entry.is_finalized?.())
             return;
 
-        // Pure white recessed Win7 entry (262x32 @ 125%) with restrained 6px cyan focus halo
-        const entryBaseStyle = [
+        // Inner entry sits transparently inside our authentic Win7 UIFILE #12400 9-slice <RestrictedEdit> frame
+        // (#11003 normal / #11002 hover / #11001 key-focus / #11000 disabled).
+        const entryInnerStyle = [
             `width: ${m.entryWidth}px;`,
+            `min-width: ${m.entryWidth}px;`,
+            `max-width: ${m.entryWidth}px;`,
+            `height: ${m.entryHeight}px;`,
             `min-height: ${m.entryHeight}px;`,
-            'margin: 0;',
-            'padding: 4px 10px;',
-            'border-radius: 3px;',
-            'border: 1px solid #2A5784;',
-            'background-color: #FFFFFF;',
-            'color: #141B24;',
-            'caret-color: #141B24;',
-            `font-size: ${m.fontBase + 1}px;`,
-            'box-shadow: inset 0 1px 2px rgba(0, 20, 46, 0.28);',
+            `max-height: ${m.entryHeight}px;`,
+            'margin: 0px;',
+            'padding: 0px 4px;',
+            'border-radius: 2px;',
+            'border: none;',
+            'background-color: transparent;',
+            'background-gradient-direction: none;',
+            'box-shadow: none;',
+            'color: #000000;',
+            'caret-color: transparent;',
+            'caret-size: 1px;',
+            'font-family: Segoe UI, DejaVu Sans, Noto Sans, Noto Sans CJK SC, sans-serif;',
+            `font-size: ${m.entryFont}px;`,
+            'font-weight: 400;',
+            'selected-color: #FFFFFF;',
+            'selection-background-color: #3399FF;',
         ].join(' ');
 
-        const entryFocusStyle = [
-            `width: ${m.entryWidth}px;`,
-            `min-height: ${m.entryHeight}px;`,
-            'margin: 0;',
-            'padding: 4px 10px;',
-            'border-radius: 3px;',
-            'border: 1px solid #5AC2F8;',
-            'background-color: #FFFFFF;',
-            'color: #141B24;',
-            'caret-color: #141B24;',
-            `font-size: ${m.fontBase + 1}px;`,
-            'box-shadow: 0 0 6px rgba(90, 194, 248, 0.80);',
-        ].join(' ');
+        this._applyActorStyle(entry, 'aero7-lock-password-entry', entryInnerStyle);
 
-        const isFocused = Boolean(entry.has_key_focus?.() || entry.clutter_text?.has_key_focus?.());
-        this._applyActorStyle(entry, 'aero7-lock-password-entry', isFocused ? entryFocusStyle : entryBaseStyle);
+        // Align Win7 UIFILE #14000 passwordcharacter="9679" (U+25CF black circle ● rendered via Segoe UI / DejaVu Sans)
+        try {
+            if ((entry instanceof St.PasswordEntry || 'show_peek_icon' in entry) &&
+                entry.clutter_text && typeof entry.clutter_text.set_password_char === 'function') {
+                entry.clutter_text.set_password_char('\u25CF');
+            }
+        } catch (err) {
+            _logOnce('pw-char', err, 'Unable to set password bullet character');
+        }
 
-        if (entry.hint_actor && !entry.hint_actor.is_finalized?.())
-            this._applyActorStyle(entry.hint_actor, 'aero7-logon-hint-text', 'color: #767676; font-style: italic;');
+        if (entry.hint_actor && !entry.hint_actor.is_finalized?.()) {
+            this._applyActorStyle(
+                entry.hint_actor,
+                'aero7-logon-hint-text',
+                `color: #6D6D6D; font-style: normal; font-size: ${m.entryFont}px; font-weight: 400;`
+            );
+        }
 
-        if (entry.clutter_text) {
-            this._sub(this._authPromptSignals, entry.clutter_text, 'key-focus-in', () => {
-                if (!entry.is_finalized?.())
-                    entry.set_style(entryFocusStyle);
-            });
-            this._sub(this._authPromptSignals, entry.clutter_text, 'key-focus-out', () => {
-                if (!entry.is_finalized?.())
-                    entry.set_style(entryBaseStyle);
-            });
+        // Enforce 1px crisp Win7 caret width + authentic 530ms blink loop
+        this._attachCaretBlink(entry);
+
+        if (typeof onStateChange === 'function') {
+            this._sub(this._authPromptSignals, entry, 'notify::hover', onStateChange);
+            this._sub(this._authPromptSignals, entry, 'notify::reactive', onStateChange);
+            if (entry.clutter_text) {
+                this._sub(this._authPromptSignals, entry.clutter_text, 'key-focus-in', onStateChange);
+                this._sub(this._authPromptSignals, entry.clutter_text, 'key-focus-out', onStateChange);
+            }
         }
     }
 
@@ -3336,12 +3973,77 @@ export class Win7LogonEngine {
         if (authPrompt._nextButton)
             this._hideStockActor(authPrompt._nextButton);
 
+        // 2b. Mount authentic Win7 UIFILE #12400 9-slice <RestrictedEdit> background (#11000-#11003)
+        //     directly at index 0 of GNOME 49's BinLayout `_entryArea` (survives updateEntry() replace_child!)
+        const entryEditState = { focus: false, hover: false, disabled: false };
+        const syncStockEntryBg = () => {
+            const activeEntry = authPrompt._entry || authPrompt._passwordEntry || authPrompt._textEntry;
+            entryEditState.focus = Boolean(activeEntry?.has_key_focus?.() || activeEntry?.clutter_text?.has_key_focus?.());
+            entryEditState.hover = Boolean(authPrompt._entryArea?.hover || activeEntry?.hover);
+            entryEditState.disabled = Boolean(activeEntry && activeEntry.reactive === false);
+            if (this._entryBgCanvas && !this._entryBgCanvas.is_finalized?.())
+                this._entryBgCanvas.queue_repaint();
+        };
+
+        if (authPrompt._entryArea && !authPrompt._entryArea.is_finalized?.()) {
+            // Neutralize GNOME 49 AuthPrompt's x_expand=true on _entryArea so the 30em prompt container
+            // never stretches the password box past Win7 Lock Screen's exact 281x32px geometry.
+            authPrompt._entryArea.x_expand = false;
+            authPrompt._entryArea.y_expand = false;
+            authPrompt._entryArea.x_align = Clutter.ActorAlign.CENTER;
+            authPrompt._entryArea.y_align = Clutter.ActorAlign.CENTER;
+            authPrompt._entryArea.set_size?.(m.entryWidth, m.entryHeight);
+            authPrompt._entryArea.track_hover = true;
+            this._applyActorStyle(
+                authPrompt._entryArea,
+                'aero7-logon-entry-area',
+                `width: ${m.entryWidth}px; min-width: ${m.entryWidth}px; max-width: ${m.entryWidth}px; height: ${m.entryHeight}px; min-height: ${m.entryHeight}px; max-height: ${m.entryHeight}px; margin: 0px; padding: 0px; border: none; background-color: transparent;`
+            );
+            const entryBgCanvas = new St.DrawingArea({
+                x_expand: true,
+                y_expand: true,
+                reactive: false,
+            });
+            entryBgCanvas.connect('repaint', (area) => this._paintWin7EditBox(area, entryEditState));
+            try {
+                authPrompt._entryArea.insert_child_at_index(entryBgCanvas, 0);
+                this._entryBgCanvas = this._trackInjected(entryBgCanvas);
+            } catch (err) {
+                _logOnce('insert-entry-bg', err, 'Failed to insert Win7 9-slice edit frame into entryArea');
+                entryBgCanvas.destroy();
+            }
+
+            const entryCaretCanvas = new St.DrawingArea({
+                x_expand: true,
+                y_expand: true,
+                reactive: false,
+            });
+            entryCaretCanvas.connect('repaint', (area) => this._paintWin7CaretOverlay(area, () => (
+                authPrompt._entry || authPrompt._passwordEntry || authPrompt._textEntry
+            )));
+            try {
+                authPrompt._entryArea.add_child(entryCaretCanvas);
+                this._entryCaretCanvas = this._trackInjected(entryCaretCanvas);
+            } catch (err) {
+                _logOnce('insert-entry-caret', err, 'Failed to insert Win7 1px caret overlay into entryArea');
+                entryCaretCanvas.destroy();
+            }
+
+            if (authPrompt._passwordEntry && this._entryCaretCanvas)
+                this._caretCanvasByEntry.set(authPrompt._passwordEntry, { canvas: this._entryCaretCanvas, frame: authPrompt._entryArea });
+            if (authPrompt._textEntry && this._entryCaretCanvas)
+                this._caretCanvasByEntry.set(authPrompt._textEntry, { canvas: this._entryCaretCanvas, frame: authPrompt._entryArea });
+
+            this._sub(this._authPromptSignals, authPrompt._entryArea, 'notify::hover', syncStockEntryBg);
+        }
+
         if (authPrompt._passwordEntry) {
             this._hidePasswordPeekIcon(authPrompt._passwordEntry);
-            this._styleAuthEntry(authPrompt._passwordEntry, m);
+            this._styleAuthEntry(authPrompt._passwordEntry, m, syncStockEntryBg);
         }
         if (authPrompt._textEntry)
-            this._styleAuthEntry(authPrompt._textEntry, m);
+            this._styleAuthEntry(authPrompt._textEntry, m, syncStockEntryBg);
+        syncStockEntryBg();
 
         // Keep localized hint text clean on entry
         const syncEntryHint = () => {
@@ -3355,17 +4057,16 @@ export class Win7LogonEngine {
             } else if (!activeEntry.hint_text) {
                 activeEntry.hint_text = this._t('usernameHint');
             }
+            syncStockEntryBg();
         };
         syncEntryHint();
 
-        // 3. Center password box directly beneath avatar using left symmetry spacer + right 4px blue crystal `→` button
+        // 3. Center password box directly beneath avatar using left symmetry spacer + right 6px circular crystal orb (`→`)
         const mainBox = authPrompt._mainBox || null;
         if (mainBox && !mainBox.is_finalized?.()) {
-            this._applyActorStyle(mainBox, 'aero7-lock-entry-row', 'spacing: 0px; height: auto;');
-
-            // Collapse stock GNOME 49 entryArea horizontal margins (20px) so submit arrow sits 4px next to entry
-            if (authPrompt._entryArea && !authPrompt._entryArea.is_finalized?.())
-                this._applyActorStyle(authPrompt._entryArea, 'aero7-logon-entry-area', 'margin: 0px; padding: 0px;');
+            mainBox.x_align = Clutter.ActorAlign.CENTER;
+            mainBox.x_expand = false;
+            this._applyActorStyle(mainBox, 'aero7-lock-entry-row', 'spacing: 0px; height: auto; margin: 0px; padding: 0px;');
 
             // Hide GNOME 49's anonymous right-side Clutter.Actor spacer (bound to cancelButton.width) so row stays dead-center
             try {
@@ -3422,19 +4123,69 @@ export class Win7LogonEngine {
             }
         }
 
-        // 4. Crisp Caps Lock warning over aurora wallpaper
+        // 4. Replace stock GNOME CapsLockWarning / blank placeholder with authentic Win7 pointed speech balloon
         if (authPrompt._capsLockWarningLabel) {
             this._applyActorStyle(
                 authPrompt._capsLockWarningLabel,
-                'aero7-lock-caps-warning',
-                'margin-top: 8px; padding: 4px 12px; border-radius: 3px; border: 1px solid rgba(255, 186, 174, 0.80); background-color: rgba(148, 28, 20, 0.78); color: #FFFFFF; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.78);'
+                'aero7-lock-caps-warning-hidden',
+                'height: 0px; min-height: 0px; margin: 0px; padding: 0px; font-size: 1px; color: transparent; background-color: transparent; border: none;'
+            );
+            this._sub(this._authPromptSignals, authPrompt._capsLockWarningLabel, 'notify::opacity', () => {
+                this._syncCapsLockBalloon(authPrompt);
+            });
+            // Also collapse GNOME 49's anonymous capsLockPlaceholder St.Label sibling immediately before _capsLockWarningLabel
+            try {
+                const prevSibling = authPrompt._capsLockWarningLabel.get_previous_sibling?.();
+                if (prevSibling && prevSibling !== mainBox && prevSibling !== this._otherUserFormBox &&
+                    !this._injectedActors.has(prevSibling) && prevSibling instanceof St.Label) {
+                    this._applyActorStyle(
+                        prevSibling,
+                        'aero7-lock-caps-placeholder-hidden',
+                        'height: 0px; min-height: 0px; margin: 0px; padding: 0px; font-size: 1px;'
+                    );
+                }
+            } catch (err) {
+                _logOnce('collapse-caps-placeholder', err, 'Failed to collapse stock capsLockPlaceholder');
+            }
+        }
+
+        this._capsLockBalloon = this._buildCapsLockBalloon(m);
+        try {
+            const anchorRow = this._otherUserFormBox || mainBox;
+            if (anchorRow && anchorRow.get_parent?.() === authPrompt)
+                authPrompt.insert_child_above(this._capsLockBalloon, anchorRow);
+            else
+                authPrompt.add_child(this._capsLockBalloon);
+        } catch (err) {
+            _logOnce('insert-capslock-balloon', err, 'Failed to insert Win7 Caps Lock balloon');
+            authPrompt.add_child(this._capsLockBalloon);
+        }
+
+        try {
+            const keymap = Clutter.get_default_backend?.()?.get_default_seat?.()?.get_keymap?.();
+            if (keymap) {
+                this._sub(this._authPromptSignals, keymap, 'state-changed', () => {
+                    this._syncCapsLockBalloon(authPrompt);
+                });
+            }
+        } catch (err) {
+            _logOnce('watch-keymap-capslock', err, 'Unable to subscribe to keymap Caps Lock state');
+        }
+
+        if (authPrompt._timedLoginIndicator && !authPrompt._timedLoginIndicator.is_finalized?.()) {
+            this._applyActorStyle(
+                authPrompt._timedLoginIndicator,
+                'aero7-lock-timed-indicator-hidden',
+                'height: 0px; min-height: 0px; margin: 0px; padding: 0px;'
             );
         }
+
         if (authPrompt._message) {
+            authPrompt._message.y_expand = false;
             this._applyActorStyle(
                 authPrompt._message,
                 'aero7-lock-auth-message',
-                'margin-top: 8px; color: #FFFFFF; text-shadow: 0 1px 4px rgba(0, 10, 24, 0.94);'
+                'margin-top: 8px; color: #FFFFFF; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88);'
             );
         }
 
@@ -3490,10 +4241,34 @@ export class Win7LogonEngine {
             // Keep cancel button hidden even after GDM's _updateCancelButton() runs
             if (cancelBtn && !cancelBtn.is_finalized?.())
                 cancelBtn.visible = false;
+            if (this._authUiState === 'error') {
+                // PAM auto-reprompted behind our Win7 Error Screen: keep password row hidden & OK button focused
+                if (mainBox && !mainBox.is_finalized?.())
+                    mainBox.visible = false;
+                if (this._otherUserFormBox && !this._otherUserFormBox.is_finalized?.())
+                    this._otherUserFormBox.visible = false;
+                this._scheduleIdle(() => {
+                    if (this._authUiState === 'error' && this._errorOkBtn && !this._errorOkBtn.is_finalized?.())
+                        this._errorOkBtn.grab_key_focus?.();
+                });
+                return;
+            }
             this._syncAuthPromptState(authPrompt);
         });
         this._sub(this._authPromptSignals, authPrompt, 'reset', () => {
             syncEntryHint();
+            // Keep Win7 classic Error Box visible (and password row hidden) until user clicks OK ("确定")
+            if (this._authUiState === 'error') {
+                if (mainBox && !mainBox.is_finalized?.())
+                    mainBox.visible = false;
+                if (this._otherUserFormBox && !this._otherUserFormBox.is_finalized?.())
+                    this._otherUserFormBox.visible = false;
+                this._scheduleIdle(() => {
+                    if (this._authUiState === 'error' && this._errorOkBtn && !this._errorOkBtn.is_finalized?.())
+                        this._errorOkBtn.grab_key_focus?.();
+                });
+                return;
+            }
             if (!this._gdmOtherUserMode)
                 this._setAuthUiState(authPrompt, 'input');
         });
@@ -3506,8 +4281,19 @@ export class Win7LogonEngine {
         if (authPrompt._entryArea) {
             this._sub(this._authPromptSignals, authPrompt._entryArea, 'child-added', () => {
                 syncEntryHint();
-                if (authPrompt._entry)
-                    this._styleAuthEntry(authPrompt._entry, m);
+                if (this._entryCaretCanvas && !this._entryCaretCanvas.is_finalized?.()) {
+                    try {
+                        authPrompt._entryArea.set_child_above_sibling?.(this._entryCaretCanvas, null);
+                    } catch {
+                        // ignore
+                    }
+                }
+                if (authPrompt._entry) {
+                    if (this._entryCaretCanvas)
+                        this._caretCanvasByEntry.set(authPrompt._entry, { canvas: this._entryCaretCanvas, frame: authPrompt._entryArea });
+                    this._styleAuthEntry(authPrompt._entry, m, syncStockEntryBg);
+                }
+                syncStockEntryBg();
             });
         }
 
@@ -3523,11 +4309,33 @@ export class Win7LogonEngine {
 
     _removeAuthPromptInjections() {
         this._stopSpinnerAnimation();
+        this._stopCaretBlink(false);
+        const prevPrompt = this._styledAuthPrompt;
+        if (prevPrompt && !prevPrompt.is_finalized?.()) {
+            try {
+                if (prevPrompt._entryArea && !prevPrompt._entryArea.is_finalized?.()) {
+                    prevPrompt._entryArea.x_expand = true;
+                    prevPrompt._entryArea.y_expand = true;
+                    prevPrompt._entryArea.set_size?.(-1, -1);
+                }
+                if (prevPrompt._mainBox && !prevPrompt._mainBox.is_finalized?.())
+                    prevPrompt._mainBox.x_expand = true;
+                if (prevPrompt._message && !prevPrompt._message.is_finalized?.())
+                    prevPrompt._message.y_expand = true;
+            } catch {
+                // ignore during teardown
+            }
+        }
         this._disconnectList(this._authPromptSignals);
+        this._caretWiredEntries = new WeakSet();
+        this._caretCanvasByEntry = new WeakMap();
         for (const actor of [
             this._win7IdentityBox,
             this._entryLeftSpacer,
+            this._entryBgCanvas,
+            this._entryCaretCanvas,
             this._submitButton,
+            this._capsLockBalloon,
             this._otherUserFormBox,
             this._spinnerRow,
             this._errorBox,
@@ -3549,7 +4357,10 @@ export class Win7LogonEngine {
         this._win7StatusLabel = null;
         this._renderedIdentityKey = '';
         this._entryLeftSpacer = null;
+        this._entryBgCanvas = null;
+        this._entryCaretCanvas = null;
         this._submitButton = null;
+        this._capsLockBalloon = null;
         this._otherUserFormBox = null;
         this._otherUserNameEntry = null;
         this._otherUserPassEntry = null;
@@ -3766,7 +4577,7 @@ export class Win7LogonEngine {
                         return;
                     const st = state.pressed
                         ? 'active'
-                        : ((tileBtn.hover || tileBtn.has_key_focus?.()) ? 'hover' : 'normal');
+                        : (tileBtn.hover ? 'hover' : (tileBtn.has_key_focus?.() ? 'selected' : 'normal'));
                     avatarWrap._setFrameState?.(st);
                 };
 
@@ -5223,6 +6034,7 @@ export class Win7LogonEngine {
     _restoreAll() {
         this._clearTimers();
         this._disconnectList(this._authPromptSignals);
+        this._caretWiredEntries = new WeakSet();
         this._disconnectList(this._dialogSignals);
         this._disconnectList(this._userWallSignals);
         this._disconnectInputSourceManager();

@@ -58,6 +58,7 @@
 .login-dialog .login-dialog-prompt-layout,
 .unlock-dialog .login-dialog-prompt-layout {
   margin-top: 0px;
+  spacing: 0px;
 }
 
 .login-dialog .login-dialog-prompt-entry-area,
@@ -305,7 +306,7 @@
 .aero7-lock-password-entry StLabel.hint-text,
 .aero7-logon-hint-text {
   color: {{lockscreen.entry_hint_color}} !important;
-  font-style: italic;
+  font-style: normal;
 }
 
 .login-dialog .login-dialog-prompt-entry:hover,
@@ -320,12 +321,34 @@
 
 .login-dialog .login-dialog-prompt-entry:focus,
 .unlock-dialog .login-dialog-prompt-entry:focus,
-.login-dialog-prompt-entry:focus,
-.aero7-lock-password-entry:focus {
+.login-dialog-prompt-entry:focus {
   border-color: {{lockscreen.entry_focus_border}};
   background-color: {{lockscreen.entry_bg_focus}} !important;
   color: {{colors.text_primary}} !important;
   box-shadow: {{lockscreen.entry_focus_shadow}} !important;
+}
+
+/* When Win7LogonEngine mounts the true 9-slice authui.dll #11000-#11003 edit frame behind the entry,
+   keep the inner St.Entry / St.PasswordEntry completely borderless and transparent. */
+.login-dialog .login-dialog-prompt-entry.aero7-lock-password-entry,
+.unlock-dialog .login-dialog-prompt-entry.aero7-lock-password-entry,
+.login-dialog .login-dialog-prompt-entry.aero7-lock-password-entry:hover,
+.unlock-dialog .login-dialog-prompt-entry.aero7-lock-password-entry:hover,
+.login-dialog .login-dialog-prompt-entry.aero7-lock-password-entry:focus,
+.unlock-dialog .login-dialog-prompt-entry.aero7-lock-password-entry:focus,
+.aero7-lock-password-entry,
+.aero7-lock-password-entry:hover,
+.aero7-lock-password-entry:focus {
+  min-width: 0px;
+  padding: 0px 4px !important;
+  border: none !important;
+  border-color: transparent !important;
+  background-color: transparent !important;
+  background-gradient-direction: none !important;
+  box-shadow: none !important;
+  color: #000000 !important;
+  caret-color: transparent !important;
+  caret-size: 1px !important;
 }
 
 /* Strictly hide GNOME Shell PasswordEntry native peek/eye icon button via St-CSS-valid zero collapse */
