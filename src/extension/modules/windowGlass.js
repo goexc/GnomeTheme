@@ -1,12 +1,12 @@
 // Aero7 Glass - Phase 2 v2 Real-Time Window Headerbar Frosted Blur + Multi-Monitor Parallax Reflections
 // Binds a headerbar-scoped Mutter Shell.BlurEffect + AeroWindowGlassShaderEffect
-// directly below eligible MetaWindowActors, plus lightweight CSS-only 6px side/bottom bezels
+// directly below eligible MetaWindowActors, plus lightweight CSS-only 10px side/bottom bezels
 // for non-maximized windows (avoiding full-window GPU/CPU blur waste behind opaque window interiors).
 //
-// v2 enhancements (M4.3):
+// v2 enhancements (M4.3 / M8.2):
 //   - Custom include/exclude pattern engine (case-insensitive substring + safe regex with auto-degradation)
 //   - Extended third-party app compatibility (Firefox, Chromium/Edge, VS Code/Electron, Qt6/KDE, XWayland)
-//     with per-app smart headerbar height estimation (36-48px) and frameless/popup/redline guards
+//     with per-app smart headerbar height estimation (36-54px) and frameless/popup/redline guards
 //   - Per-window multi-monitor screen-space parallax calibration (monitors-changed & cross-monitor drag)
 //   - Hard GPU blur suspension/unloading on minimize, off-workspace, fullscreen, Overview, and lock screen
 //   - Strict actor, signal, and Clutter.Effect zero-leak lifecycle audit
@@ -28,11 +28,11 @@ const REDLINE_EXCLUDE_RE = /(potplayer|org\.potplayer\.linux)/i;
 const DESKTOP_EXCLUDE_RE = /(desktop-icons|desktopwindow|ding|nemo-desktop|conky|aero7-gadget-float|aero7-crop-overlay|potplayer|org\.potplayer\.linux|picture-in-picture|plank|albert|ulauncher|rofi|wofi|fuzzel|krunner|guake|tilda|yakuake)/i;
 const EXTENDED_HEADER_RE = /(org\.aero7\.Explorer|aero7_explorer|org\.aero7\.ControlPanel|aero7_control_panel)/i;
 
-const HEADER_BAND_HEIGHT = 48;
-const EXTENDED_HEADER_BAND_HEIGHT = 82;
-const BEZEL_THICKNESS = 6;
+const HEADER_BAND_HEIGHT = 54;
+const EXTENDED_HEADER_BAND_HEIGHT = 88;
+const BEZEL_THICKNESS = 10;
 const NON_GTK_HEADER_MIN = 36;
-const NON_GTK_HEADER_MAX = 48;
+const NON_GTK_HEADER_MAX = 54;
 const DEFAULT_NON_GTK_HEADER = 40;
 const DEFAULT_XWAYLAND_HEADER = 38;
 const MAX_PATTERN_LENGTH = 200;
@@ -259,8 +259,8 @@ function _classifyThirdPartyProfile(identity) {
 }
 
 /**
- * Estimate safe headerbar glass band height (82px extended Explorer/ControlPanel,
- * 48px native GTK/Aero7, 36-48px smart height for third-party / XWayland windows).
+ * Estimate safe headerbar glass band height (88px extended Explorer/ControlPanel 2K@125%,
+ * 54px native GTK/Aero7 2K@125%, 36-54px smart height for third-party / XWayland windows).
  */
 export function estimateHeaderBandHeight(info, identity = '', thirdPartyProfile = null, isGtkNative = false) {
     const ownIdentity = `${info.ownAppId || ''} ${info.ownWmClass || ''} ${info.ownWmInst || ''}`;
@@ -473,13 +473,23 @@ export class AeroWindowGlassManager {
         const excludeRaw = this._getOptionalString(OPT_KEY_EXCLUDE_PATTERNS, '');
         const compatNonGtk = this._getOptionalBoolean(OPT_KEY_COMPAT_NON_GTK, false);
         const rgb = hexToRgbNormalized(tintHex);
-        // Blend tint toward airy Win7 crystal sapphire for focused/unfocused 6px CSS bezels
+        const luma = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
+        // Focused: luminous translucent crystal-blue glass; Unfocused: sheer pale silver-ice film (10px CSS bezels)
         const activeRgb = [
-            0.52 * 0.56 + rgb[0] * 0.44,
-            0.74 * 0.56 + rgb[1] * 0.44,
-            0.94 * 0.56 + rgb[2] * 0.44,
+            0.38 * 0.42 + rgb[0] * 0.58,
+            0.68 * 0.42 + rgb[1] * 0.58,
+            0.94 * 0.42 + rgb[2] * 0.58,
         ];
-        const inactiveRgb = [0.84, 0.90, 0.96];
+        const softNeutral = [
+            luma * 0.85 + rgb[0] * 0.15,
+            luma * 0.85 + rgb[1] * 0.15,
+            luma * 0.85 + rgb[2] * 0.15,
+        ];
+        const inactiveRgb = [
+            0.91 * 0.94 + softNeutral[0] * 0.06,
+            0.925 * 0.94 + softNeutral[1] * 0.06,
+            0.945 * 0.94 + softNeutral[2] * 0.06,
+        ];
         this._cfgVersion += 1;
         this._cfg = {
             enabled: this._settings.get_boolean('enable-window-glass'),
@@ -493,8 +503,8 @@ export class AeroWindowGlassManager {
             excludeRaw,
             includeMatchers: parsePatternList(includeRaw),
             excludeMatchers: parsePatternList(excludeRaw),
-            bezelActiveCss: rgbToCss(activeRgb, Math.min(0.62, Math.max(0.24, opacity + 0.14))),
-            bezelInactiveCss: rgbToCss(inactiveRgb, Math.min(0.56, Math.max(0.22, opacity + 0.10))),
+            bezelActiveCss: rgbToCss(activeRgb, Math.min(0.66, Math.max(0.30, opacity * 1.24 + 0.15))),
+            bezelInactiveCss: rgbToCss(inactiveRgb, Math.min(0.26, Math.max(0.08, opacity * 0.44 + 0.03))),
         };
     }
 
@@ -860,7 +870,7 @@ export class AeroWindowGlassManager {
         }
         container.add_child(headerLayer);
 
-        // Zero-blur lightweight CSS bezel strips for non-maximized 6px side/bottom glass edges
+        // Zero-blur lightweight CSS bezel strips for non-maximized 10px side/bottom glass edges
         const leftStrip = new St.Widget({ reactive: false });
         const rightStrip = new St.Widget({ reactive: false });
         const bottomStrip = new St.Widget({ reactive: false });

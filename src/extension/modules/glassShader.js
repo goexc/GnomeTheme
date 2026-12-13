@@ -103,27 +103,28 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                         cogl_color_out = vec4(0.0);
                         return;
                     }
-                    outerEdgeDark = smoothstep(-1.5, -0.3, dist) * (1.0 - smoothstep(-0.2, 0.6, dist));
-                    innerEdgeWhite = smoothstep(-2.6, -1.7, dist) * (1.0 - smoothstep(-1.4, -0.7, dist)) * u_rim;
+                    outerEdgeDark = smoothstep(-1.45, -0.35, dist) * (1.0 - smoothstep(-0.15, 0.55, dist));
+                    innerEdgeWhite = smoothstep(-2.45, -1.65, dist) * (1.0 - smoothstep(-1.35, -0.65, dist)) * u_rim;
                 } else {
-                    outerEdgeDark = 1.0 - smoothstep(0.6, 1.4, px.y);
-                    innerEdgeWhite = smoothstep(0.7, 1.2, px.y) * (1.0 - smoothstep(1.8, 2.6, px.y)) * u_rim;
+                    outerEdgeDark = 1.0 - smoothstep(0.65, 1.25, px.y);
+                    innerEdgeWhite = smoothstep(0.80, 1.18, px.y) * (1.0 - smoothstep(1.85, 2.35, px.y)) * u_rim;
                 }
 
                 vec4 bg = (u_has_blur > 0.5) ? texture2D(tex, uv) : vec4(0.0);
                 vec3 tint = vec3(u_tint_r, u_tint_g, u_tint_b);
 
                 if (u_taskbar > 0.5) {
-                    // Authentic Windows 7 Taskbar DWM smoked translucent crystal glass:
-                    // Deep smoky tint + silky top-to-bottom sheen (NO harsh 50% milky stripe) +
-                    // crisp 2px top glass bevel, keeping true premultiplied alpha so Shell.BlurEffect shines through.
+                    // Authentic Windows 7 2K@125% Taskbar clear light-smoked sky-blue crystal glass:
+                    // Reduced dark crush so bright aurora curves glow softly through (never a black/grey bar),
+                    // gentle top-bright to bottom-settled luster, and razor-sharp 1px dark + 1px ice-white top bevel.
                     float tintLuma = dot(tint, vec3(0.299, 0.587, 0.114));
-                    float tintScale = mix(0.68, 0.44, smoothstep(0.30, 0.68, tintLuma));
-                    vec3 tbBase = mix(vec3(0.03, 0.08, 0.14), tint * tintScale, 0.66);
+                    float tintScale = mix(0.84, 0.64, smoothstep(0.32, 0.72, tintLuma));
+                    vec3 tbBase = mix(vec3(0.15, 0.28, 0.42), tint * tintScale, 0.62);
 
-                    float topSheen = pow(clamp(1.0 - uv.y, 0.0, 1.0), 2.1) * 0.14;
-                    float upperSoft = smoothstep(0.62, 0.04, uv.y) * 0.05;
-                    float bottomBounce = smoothstep(0.78, 1.0, uv.y) * 0.03;
+                    float topSheen = pow(max(0.0001, clamp(1.0 - uv.y, 0.0, 1.0)), 1.9) * 0.16;
+                    float upperSoft = smoothstep(0.68, 0.02, uv.y) * 0.07;
+                    float lowerSettle = smoothstep(0.45, 1.0, uv.y) * 0.08;
+                    float bottomBounce = smoothstep(0.84, 1.0, uv.y) * 0.025;
 
                     float d = (px.x * 0.00095) + (px.y * 0.0040);
                     float fd = fract(d);
@@ -131,15 +132,15 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                     float w2 = smoothstep(0.56, 0.65, fd) * (1.0 - smoothstep(0.65, 0.80, fd));
                     float streaks = (w1 * 0.22 + w2 * 0.14) * u_streak;
 
-                    vec3 rgb = tbBase + vec3(0.92, 0.97, 1.0) * (topSheen + upperSoft + streaks + bottomBounce);
-                    rgb += vec3(1.0) * (innerEdgeWhite * 0.78);
-                    rgb = mix(rgb, vec3(0.01, 0.04, 0.09), outerEdgeDark * 0.86);
+                    vec3 rgb = tbBase * (1.0 - lowerSettle) + vec3(0.92, 0.97, 1.0) * (topSheen + upperSoft + streaks + bottomBounce);
+                    rgb = mix(rgb, vec3(0.96, 0.99, 1.0), clamp(innerEdgeWhite * 0.92, 0.0, 0.95));
+                    rgb = mix(rgb, vec3(0.015, 0.055, 0.11), outerEdgeDark * 0.90);
                     rgb = clamp(rgb, 0.0, 1.0);
 
                     float alpha = clamp(
-                        u_opacity * 0.94 + topSheen * 0.22 + streaks * 0.18 + innerEdgeWhite * 0.56 + outerEdgeDark * 0.54,
-                        0.22,
-                        0.86
+                        u_opacity * 0.82 + topSheen * 0.16 + streaks * 0.15 + innerEdgeWhite * 0.66 + outerEdgeDark * 0.68,
+                        0.20,
+                        0.88
                     );
 
                     vec4 glassPremul = vec4(rgb * alpha, alpha);
@@ -148,33 +149,49 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                         : glassPremul;
                     cogl_color_out = composed * shapeAlpha * cogl_color_in;
                 } else {
-                    // Preserved Start Menu & Popup Crystal Aero Glass Shader (exact match for 9e3af605 Start Menu!)
-                    vec3 smokyBase = mix(vec3(0.08, 0.18, 0.30), tint, 0.76);
+                    // Windows 7 2K@125% Start Menu & Flyout Glass:
+                    // Low-saturation deep smoked neutral grey-blue refractive glass.
+                    // Over bright white windows, adaptive smoked absorption preserves high-contrast
+                    // deep slate-blue readability for pure white right-column text; over blue/teal
+                    // wallpapers, chroma-aware transmission lets crisp aqua/teal layers glow through.
+                    float tintLuma = dot(tint, vec3(0.299, 0.587, 0.114));
+                    vec3 mutedTint = mix(vec3(tintLuma), tint, 0.36);
+                    vec3 smokyBase = mix(vec3(0.065, 0.105, 0.155), mutedTint * 0.54, 0.44);
+
+                    float bgLuma = dot(bg.rgb, vec3(0.299, 0.587, 0.114));
+                    float bgMax = max(bg.r, max(bg.g, bg.b));
+                    float bgMin = min(bg.r, min(bg.g, bg.b));
+                    float bgChroma = bgMax - bgMin;
+                    float brightSmoke = smoothstep(0.52, 0.90, bgLuma)
+                        * (1.0 - smoothstep(0.10, 0.40, bgChroma) * 0.62)
+                        * u_has_blur;
 
                     float upperHalf = smoothstep(u_gloss_split + 0.03, u_gloss_split - 0.03, uv.y);
-                    float topGlow = pow(1.0 - uv.y, 2.1) * 0.28;
-                    float horizonSheen = upperHalf * (0.16 + topGlow);
-                    float bottomBounce = smoothstep(0.76, 1.0, uv.y) * 0.09;
+                    float topGlow = pow(max(0.0001, clamp(1.0 - uv.y, 0.0, 1.0)), 2.3) * 0.14;
+                    float horizonSheen = upperHalf * (0.06 + topGlow);
+                    float bottomBounce = smoothstep(0.80, 1.0, uv.y) * 0.045;
 
                     float d = (px.x * 0.00105) + (px.y * 0.0042);
                     float fd = fract(d);
                     float w1 = smoothstep(0.08, 0.22, fd) * (1.0 - smoothstep(0.22, 0.42, fd));
                     float w2 = smoothstep(0.56, 0.64, fd) * (1.0 - smoothstep(0.64, 0.78, fd));
-                    float streaks = (w1 * 0.44 + w2 * 0.28) * u_streak;
+                    float streaks = (w1 * 0.30 + w2 * 0.18) * u_streak;
 
-                    vec3 rgb = smokyBase + vec3(1.0) * (horizonSheen + streaks + bottomBounce + innerEdgeWhite * 0.90);
-                    rgb = mix(rgb, vec3(0.03, 0.09, 0.16), outerEdgeDark * 0.82);
+                    vec3 rgb = smokyBase + vec3(0.92, 0.96, 1.0) * (horizonSheen + streaks + bottomBounce);
+                    rgb = mix(rgb, vec3(0.95, 0.99, 1.0), clamp(innerEdgeWhite * 0.92, 0.0, 0.94));
+                    rgb = mix(rgb, vec3(0.02, 0.05, 0.10), outerEdgeDark * 0.90);
                     rgb = clamp(rgb, 0.0, 1.0);
 
                     float alpha = clamp(
-                        u_opacity + horizonSheen * 0.32 + streaks * 0.26 + innerEdgeWhite * 0.56 + outerEdgeDark * 0.46,
-                        0.14,
-                        0.86
+                        u_opacity * 1.10 + brightSmoke * 0.22 + horizonSheen * 0.22 + streaks * 0.22 + innerEdgeWhite * 0.60 + outerEdgeDark * 0.62,
+                        0.18,
+                        0.90
                     );
 
+                    vec4 bgFiltered = vec4(bg.rgb * mix(vec3(1.0), vec3(0.64, 0.72, 0.82), brightSmoke), bg.a);
                     vec4 glassPremul = vec4(rgb * alpha, alpha);
                     vec4 composed = (u_has_blur > 0.5)
-                        ? (glassPremul + bg * (1.0 - alpha))
+                        ? (glassPremul + bgFiltered * (1.0 - alpha))
                         : glassPremul;
                     cogl_color_out = composed * shapeAlpha * cogl_color_in;
                 }
@@ -268,7 +285,7 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
 });
 
 /**
- * Phase 2 Window-Level Screen-Space Parallax Crystal Aero Glass Shader (48px headerbar band).
+ * Phase 2 Window-Level Screen-Space Parallax Crystal Aero Glass Shader (54px / 88px headerbar band).
  * Fused single-pass shader: attaches directly after Shell.BlurEffect on the headerbar blur layer,
  * performing SDF rounded-corner clipping + screen-space parallax streaks + glass compositing
  * in a single offscreen pass (eliminates both AeroCornerClipEffect and the separate sheen actor).
@@ -287,7 +304,7 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
         this._winX = 0;
         this._winY = 0;
         this._winW = 600;
-        this._winH = 48;
+        this._winH = 54;
         this._monX = params.monX ?? 0;
         this._monY = params.monY ?? 0;
         this._screenW = params.screenW ?? 2560;
@@ -326,9 +343,10 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
                 vec2 sz = vec2(max(1.0, u_win_w), max(1.0, u_win_h));
                 vec2 px = uv * sz;
 
-                // Anti-aliased SDF rounded corners (top-only for 48px headerbar strip, or all 4 sides)
+                // Anti-aliased SDF rounded corners (top-only for 54px/88px headerbar strip, or all 4 sides)
                 float shapeAlpha = 1.0;
                 float innerEdgeWhite = 0.0;
+                float innerBevelScale = mix(0.30, 0.72, u_focused);
                 if (u_radius > 0.5) {
                     vec2 halfSz = sz * 0.5;
                     float dy = (u_top_only > 0.5) ? max(0.0, halfSz.y - px.y) : abs(px.y - halfSz.y);
@@ -339,14 +357,14 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
                         cogl_color_out = vec4(0.0);
                         return;
                     }
-                    innerEdgeWhite = smoothstep(-2.4, -1.5, dist) * (1.0 - smoothstep(-1.1, -0.4, dist)) * 0.55;
+                    innerEdgeWhite = smoothstep(-2.4, -1.5, dist) * (1.0 - smoothstep(-1.1, -0.4, dist)) * innerBevelScale;
                 } else {
-                    innerEdgeWhite = smoothstep(0.6, 1.2, px.y) * (1.0 - smoothstep(1.8, 2.6, px.y)) * 0.55;
+                    innerEdgeWhite = smoothstep(0.6, 1.2, px.y) * (1.0 - smoothstep(1.8, 2.6, px.y)) * innerBevelScale;
                 }
 
                 vec4 bg = (u_has_blur > 0.5) ? texture2D(tex, uv) : vec4(0.0);
 
-                // Monitor-local screen-space diagonal light refraction streaks
+                // Monitor-local screen-space diagonal light refraction streaks (Aero Streaks)
                 // Anchored to the active monitor's origin (u_mon_x, u_mon_y) and normalized by
                 // geometric-mean span sqrt(w*h) so 16:9 stays bit-identical while secondary,
                 // portrait, and ultrawide displays keep consistent streak angle with zero stretching.
@@ -354,28 +372,43 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
                 float refSpan = max(1.0, sqrt(max(1.0, u_screen_w) * max(1.0, u_screen_h)));
                 vec2 suv = localPos / refSpan;
                 float diag = fract(suv.x * 1.875 + suv.y * 2.0666667);
-                float s1 = smoothstep(0.06, 0.18, diag) * (1.0 - smoothstep(0.18, 0.36, diag));
-                float s2 = smoothstep(0.52, 0.60, diag) * (1.0 - smoothstep(0.60, 0.74, diag));
-                float streaks = (s1 * 0.50 + s2 * 0.32) * u_streak * mix(0.32, 1.0, u_focused);
+                float s1 = smoothstep(0.05, 0.16, diag) * (1.0 - smoothstep(0.19, 0.35, diag));
+                float s2 = smoothstep(0.49, 0.57, diag) * (1.0 - smoothstep(0.59, 0.72, diag));
+                float s3 = smoothstep(0.77, 0.81, diag) * (1.0 - smoothstep(0.82, 0.88, diag));
+                float streakFocus = mix(0.12, 1.0, u_focused);
+                float streaks = (s1 * 0.82 + s2 * 0.52 + s3 * 0.24) * u_streak * streakFocus;
 
-                // Pixel-locked Aero glass upper specular horizon (y = 0..30px, consistent for any window height!)
-                float upperGloss = smoothstep(32.0, 22.0, px.y) * 0.20;
-                float topRim = smoothstep(0.6, 1.2, px.y) * (1.0 - smoothstep(1.8, 2.8, px.y)) * 0.78;
+                // Pixel-locked 2K@125% Aero glass upper specular horizon + crisp top white highlight
+                float topSkylight = pow(max(0.0001, clamp(1.0 - px.y / 30.0, 0.0, 1.0)), 1.75) * mix(0.035, 0.18, u_focused);
+                float upperHorizon = smoothstep(34.0, 20.0, px.y) * mix(0.045, 0.20, u_focused);
+                float upperGloss = upperHorizon + topSkylight;
+                float topRim = smoothstep(0.55, 1.15, px.y) * (1.0 - smoothstep(1.9, 2.8, px.y)) * mix(0.36, 0.94, u_focused);
                 float rimGlow = max(innerEdgeWhite, topRim);
 
-                // Focused: luminous icy sapphire crystal; Unfocused: airy frosted pale ice
-                vec3 activeTint = mix(vec3(0.52, 0.74, 0.94), vec3(u_tint_r, u_tint_g, u_tint_b), 0.44);
-                vec3 inactiveTint = vec3(0.84, 0.90, 0.96);
+                // Focused: rich luminous crystal sapphire/ice-white glass;
+                // Unfocused: gossamer pale silver-ice membrane (desaturated & low-opacity over white windows)
+                vec3 userTint = vec3(u_tint_r, u_tint_g, u_tint_b);
+                float userLuma = dot(userTint, vec3(0.299, 0.587, 0.114));
+                vec3 activeTint = mix(vec3(0.34, 0.64, 0.93), userTint, 0.60);
+                vec3 paleSilver = vec3(0.91, 0.925, 0.945);
+                vec3 softNeutral = mix(vec3(userLuma), userTint, 0.15);
+                vec3 inactiveTint = mix(paleSilver, mix(paleSilver, softNeutral, 0.25), 0.18);
                 vec3 tint = mix(inactiveTint, activeTint, u_focused);
 
-                vec3 glassRgb = tint * 0.80 + vec3(1.0) * (upperGloss + streaks + rimGlow * 0.82);
+                float tintGain = mix(0.96, 0.86, u_focused);
+                vec3 glassRgb = mix(tint * tintGain, vec3(0.94, 0.98, 1.0), clamp(upperGloss * 1.10, 0.0, 0.55));
+                glassRgb = mix(glassRgb, vec3(0.97, 0.99, 1.0), clamp(streaks * 2.15, 0.0, 0.78));
+                glassRgb = mix(glassRgb, vec3(1.0), clamp(rimGlow * mix(0.48, 0.95, u_focused), 0.0, 0.96));
                 glassRgb = clamp(glassRgb, 0.0, 1.0);
 
-                float alphaScale = mix(0.75, 1.0, u_focused);
+                float alphaScale = mix(0.36, 1.28, u_focused);
                 float outAlpha = clamp(
-                    (u_opacity * alphaScale) + upperGloss * 0.24 + streaks * 0.36 + rimGlow * 0.42,
-                    0.12,
-                    0.74
+                    (u_opacity * alphaScale)
+                    + upperGloss * mix(0.10, 0.26, u_focused)
+                    + streaks * mix(0.20, 0.68, u_focused)
+                    + rimGlow * mix(0.22, 0.54, u_focused),
+                    0.06,
+                    0.82
                 );
 
                 vec4 glassPremul = vec4(glassRgb * outAlpha, outAlpha);
@@ -544,7 +577,7 @@ class AeroCornerClipEffect extends Clutter.ShaderEffect {
         const fragType = Cogl.ShaderType?.FRAGMENT ?? Clutter.ShaderType?.FRAGMENT_SHADER ?? 1;
         super._init({ shader_type: fragType });
         this._width = 600.0;
-        this._height = 48.0;
+        this._height = 54.0;
         this._radius = radius;
         this._topOnly = topOnly ? 1.0 : 0.0;
         this._warnedOnce = false;
