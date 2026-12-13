@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Collection
 
 import cairo
 import gi
@@ -98,6 +98,123 @@ def _load_png_surface(path: Path, expected_w: int, expected_h: int) -> cairo.Ima
     return None
 
 
+def _extract_subsurface(
+    surface: cairo.ImageSurface,
+    sx: int,
+    sy: int,
+    sw: int,
+    sh: int,
+) -> cairo.ImageSurface:
+    """Copy a single sprite tile into an isolated ARGB32 surface to eliminate neighbor bleed."""
+    tile = cairo.ImageSurface(cairo.FORMAT_ARGB32, sw, sh)
+    tcr = cairo.Context(tile)
+    tcr.set_operator(cairo.OPERATOR_SOURCE)
+    tcr.set_source_surface(surface, -float(sx), -float(sy))
+    tcr.get_source().set_filter(cairo.FILTER_NEAREST)
+    tcr.paint()
+    tile.flush()
+    return tile
+
+
+def choose_nav_sprite_plan(
+    available_tiers: Collection[str],
+    width: float,
+    height: float,
+    scale_factor: int = 1,
+    *,
+    show_history: bool = True,
+    large: bool = False,
+) -> dict[str, Any] | None:
+    """
+    Choose the optimal ExplorerFrame sprite tier (1x vs 125x), uniform scale,
+    device-pixel-snapped offset, and Cairo filter (FILTER_BEST / FILTER_GOOD)
+    for crisp, distortion-free rendering across 1080p, 2K, and 4K HiDPI displays.
+    """
+    tiers = set(available_tiers)
+    if "1x" not in tiers and "125x" not in tiers:
+        return None
+
+    sf = max(1, int(scale_factor or 1))
+    w = max(1.0, float(width))
+    h = max(1.0, float(height))
+    phys_w = w * float(sf)
+    phys_h = h * float(sf)
+
+    spec_1x = _TIER_SPEC["1x"]
+    spec_125 = _TIER_SPEC["125x"]
+    w_1x = int(spec_1x["fw"] if show_history else spec_1x["fw_compact"])
+    h_1x = int(spec_1x["fh"])
+    w_125 = int(spec_125["fw"] if show_history else spec_125["fw_compact"])
+    h_125 = int(spec_125["fh"])
+    thresh_w = (w_1x + w_125) * 0.5
+    thresh_h = (h_1x + h_125) * 0.5
+
+    if "125x" in tiers and "1x" in tiers:
+        prefer_125x = (
+            phys_w >= thresh_w
+            or phys_h >= thresh_h
+            or (large and (w >= thresh_w or h >= thresh_h))
+        )
+        tier = "125x" if prefer_125x else "1x"
+    elif "125x" in tiers:
+        tier = "125x"
+    else:
+        tier = "1x"
+
+    spec = _TIER_SPEC[tier]
+    fw = int(spec["fw"])
+    fw_draw = fw if show_history else int(spec["fw_compact"])
+    fh = int(spec["fh"])
+
+    scale = min(w / float(fw_draw), h / float(fh))
+    phys_ratio = scale * float(sf)
+    exact_1_to_1 = abs(phys_ratio - 1.0) < 1e-3
+
+    raw_ox = (w - float(fw_draw) * scale) * 0.5
+    raw_oy = (h - float(fh) * scale) * 0.5
+    offset_x = round(raw_ox * float(sf)) / float(sf)
+    offset_y = round(raw_oy * float(sf)) / float(sf)
+
+    filter_name = "good" if exact_1_to_1 else "best"
+    return {
+        "tier": tier,
+        "fw": fw,
+        "fw_draw": fw_draw,
+        "fh": fh,
+        "ow": int(spec["ow"]),
+        "oh": int(spec["oh"]),
+        "bx": int(spec["bx"]),
+        "fx": int(spec["fx"]),
+        "oy": int(spec["oy"]),
+        "scale_factor": sf,
+        "scale": scale,
+        "phys_ratio": phys_ratio,
+        "offset_x": offset_x,
+        "offset_y": offset_y,
+        "exact_1_to_1": exact_1_to_1,
+        "filter_name": filter_name,
+    }
+
+
+def choose_procedural_transform(
+    width: float,
+    height: float,
+    scale_factor: int = 1,
+    *,
+    show_history: bool = True,
+) -> tuple[float, float, float]:
+    """Compute uniform scale and device-pixel-snapped (ox, oy) for procedural fallback."""
+    sf = max(1, int(scale_factor or 1))
+    w = max(1.0, float(width))
+    h = max(1.0, float(height))
+    base_w = float(NAV_WIDTH if show_history else NAV_WIDTH_COMPACT)
+    base_h = float(NAV_HEIGHT)
+    scale = min(w / base_w, h / base_h)
+    offset_x = round(((w - base_w * scale) * 0.5) * float(sf)) / float(sf)
+    offset_y = round(((h - base_h * scale) * 0.5) * float(sf)) / float(sf)
+    return scale, offset_x, offset_y
+
+
 def _load_nav_sprites(extra_dir: Path | None = None) -> dict[str, dict[str, object]]:
     global _SPRITE_CACHE
     if _SPRITE_CACHE is not None and extra_dir is None:
@@ -112,6 +229,7 @@ def _load_nav_sprites(extra_dir: Path | None = None) -> dict[str, dict[str, obje
                 continue
             sfx = str(spec["suffix"])
             fw = int(spec["fw"])
+            fw_compact = int(spec["fw_compact"])
             fh = int(spec["fh"])
             ow = int(spec["ow"])
             oh = int(spec["oh"])
@@ -121,6 +239,7 @@ def _load_nav_sprites(extra_dir: Path | None = None) -> dict[str, dict[str, obje
                 continue
 
             orbs: dict[str, cairo.ImageSurface] = {}
+            orb_tiles: dict[str, tuple[cairo.ImageSurface, cairo.ImageSurface]] = {}
             ok = True
             for st in _ORB_STATES:
                 orb_surf = _load_png_surface(sdir / f"nav-orbs-{st}-{sfx}.png", ow * 2, oh)
@@ -128,8 +247,23 @@ def _load_nav_sprites(extra_dir: Path | None = None) -> dict[str, dict[str, obje
                     ok = False
                     break
                 orbs[st] = orb_surf
+                orb_tiles[st] = (
+                    _extract_subsurface(orb_surf, 0, 0, ow, oh),
+                    _extract_subsurface(orb_surf, ow, 0, ow, oh),
+                )
             if ok:
-                loaded[tier_key] = {"frame": frame_surf, "orbs": orbs, "spec": spec}
+                frame_tiles = tuple(
+                    _extract_subsurface(frame_surf, idx * fw, 0, fw, fh) for idx in range(4)
+                )
+                frame_compact = _extract_subsurface(frame_surf, 0, 0, fw_compact, fh)
+                loaded[tier_key] = {
+                    "frame": frame_surf,
+                    "frame_tiles": frame_tiles,
+                    "frame_compact": frame_compact,
+                    "orbs": orbs,
+                    "orb_tiles": orb_tiles,
+                    "spec": spec,
+                }
         if "1x" in loaded and "125x" in loaded:
             break
 
@@ -154,7 +288,27 @@ def _blit_slice(
     cr.rectangle(0.0, 0.0, float(sw), float(sh))
     cr.clip()
     cr.set_source_surface(surface, -float(sx), -float(sy))
-    cr.get_source().set_filter(filt)
+    pat = cr.get_source()
+    pat.set_filter(filt)
+    if hasattr(pat, "set_extend"):
+        pat.set_extend(cairo.EXTEND_NONE)
+    cr.paint()
+    cr.restore()
+
+
+def _blit_tile(
+    cr: cairo.Context,
+    tile: cairo.ImageSurface,
+    dx: float,
+    dy: float,
+    filt: int,
+) -> None:
+    cr.save()
+    cr.set_source_surface(tile, dx, dy)
+    pat = cr.get_source()
+    pat.set_filter(filt)
+    if hasattr(pat, "set_extend"):
+        pat.set_extend(cairo.EXTEND_NONE)
     cr.paint()
     cr.restore()
 
@@ -202,6 +356,7 @@ class Win7NavBar(Gtk.Overlay):
         self._canvas.set_content_height(self._nav_height)
         self._canvas.set_draw_func(self._on_draw)
         self._canvas.connect("notify::scale-factor", lambda *_a: self._canvas.queue_draw())
+        self.connect("notify::scale-factor", lambda *_a: self._canvas.queue_draw())
         self.set_child(self._canvas)
 
         # Transparent real Gtk.Button hit targets
@@ -263,10 +418,17 @@ class Win7NavBar(Gtk.Overlay):
         if self._sprites:
             self._draw_native_sprites(area, cr, w, h, back_st, fwd_st, hist_st)
         else:
+            scale_factor = max(1, int(area.get_scale_factor() or 1))
+            scale, ox, oy = choose_procedural_transform(
+                w, h, scale_factor, show_history=self._show_history
+            )
             cr.save()
-            base_w = float(NAV_WIDTH if self._show_history else NAV_WIDTH_COMPACT)
-            if w != int(base_w) or h != NAV_HEIGHT:
-                cr.scale(float(w) / base_w, float(h) / float(NAV_HEIGHT))
+            if hasattr(cr, "set_antialias") and hasattr(cairo, "ANTIALIAS_BEST"):
+                cr.set_antialias(cairo.ANTIALIAS_BEST)
+            if ox != 0.0 or oy != 0.0:
+                cr.translate(ox, oy)
+            if abs(scale - 1.0) > 1e-4:
+                cr.scale(scale, scale)
             self._draw_procedural_fallback(cr, back_st, fwd_st, hist_st)
             cr.restore()
 
@@ -280,47 +442,63 @@ class Win7NavBar(Gtk.Overlay):
         fwd_st: str,
         hist_st: str,
     ) -> None:
-        scale_factor = area.get_scale_factor()
-        if (self._large or scale_factor > 1) and "125x" in self._sprites:
-            pack = self._sprites["125x"]
-            exact_1x = (self._large and scale_factor <= 1)
-        elif "1x" in self._sprites:
-            pack = self._sprites["1x"]
-            exact_1x = (scale_factor <= 1)
-        else:
-            pack = self._sprites["125x"]
-            exact_1x = False
+        scale_factor = max(1, int(area.get_scale_factor() or 1))
+        plan = choose_nav_sprite_plan(
+            self._sprites.keys(),
+            w,
+            h,
+            scale_factor,
+            show_history=self._show_history,
+            large=self._large,
+        )
+        if plan is None:
+            return
 
-        spec = pack["spec"]  # type: ignore[assignment]
-        frame_surf: cairo.ImageSurface = pack["frame"]  # type: ignore[assignment]
-        orbs: dict[str, cairo.ImageSurface] = pack["orbs"]  # type: ignore[assignment]
-
-        fw = int(spec["fw"])
-        fw_draw = fw if self._show_history else int(spec["fw_compact"])
-        fh = int(spec["fh"])
-        ow = int(spec["ow"])
-        oh = int(spec["oh"])
-        bx = int(spec["bx"])
-        fx = int(spec["fx"])
-        oy = int(spec["oy"])
+        pack = self._sprites[plan["tier"]]
+        fw = int(plan["fw"])
+        fw_draw = int(plan["fw_draw"])
+        fh = int(plan["fh"])
+        ow = int(plan["ow"])
+        oh = int(plan["oh"])
+        bx = float(plan["bx"])
+        fx = float(plan["fx"])
+        oy = float(plan["oy"])
 
         frame_idx = (
             {"disabled": 0, "normal": 1, "hover": 2, "pressed": 3}[hist_st]
             if self._show_history
             else 0
         )
-        filt = cairo.FILTER_NEAREST if (exact_1x and w == fw_draw and h == fh) else cairo.FILTER_BEST
+        filt = cairo.FILTER_GOOD if plan["filter_name"] == "good" else cairo.FILTER_BEST
 
         cr.save()
-        if w != fw_draw or h != fh:
-            cr.scale(float(w) / float(fw_draw), float(h) / float(fh))
+        if hasattr(cr, "set_antialias") and hasattr(cairo, "ANTIALIAS_BEST"):
+            cr.set_antialias(cairo.ANTIALIAS_BEST)
+        if plan["offset_x"] != 0.0 or plan["offset_y"] != 0.0:
+            cr.translate(float(plan["offset_x"]), float(plan["offset_y"]))
+        if abs(float(plan["scale"]) - 1.0) > 1e-4:
+            sc = float(plan["scale"])
+            cr.scale(sc, sc)
 
-        # Layer 1: Fused peanut-shaped recessed glass capsule (with or without history chevron)
-        _blit_slice(cr, frame_surf, frame_idx * fw, 0, fw_draw, fh, 0.0, 0.0, filt)
-        # Layer 2: Back orb (left half of 2-orb sprite strip)
-        _blit_slice(cr, orbs[back_st], 0, 0, ow, oh, float(bx), float(oy), filt)
-        # Layer 3: Forward orb (right half of 2-orb sprite strip)
-        _blit_slice(cr, orbs[fwd_st], ow, 0, ow, oh, float(fx), float(oy), filt)
+        frame_tiles = pack.get("frame_tiles")
+        orb_tiles = pack.get("orb_tiles")
+        if frame_tiles is not None and orb_tiles is not None:
+            # Isolated per-tile surfaces prevent Pixman Lanczos/bilinear neighbor bleed
+            frame_tile = (
+                frame_tiles[frame_idx]  # type: ignore[index]
+                if self._show_history
+                else pack["frame_compact"]
+            )
+            back_tile, fwd_tile = orb_tiles[back_st][0], orb_tiles[fwd_st][1]  # type: ignore[index]
+            _blit_tile(cr, frame_tile, 0.0, 0.0, filt)  # type: ignore[arg-type]
+            _blit_tile(cr, back_tile, bx, oy, filt)
+            _blit_tile(cr, fwd_tile, fx, oy, filt)
+        else:
+            frame_surf: cairo.ImageSurface = pack["frame"]  # type: ignore[assignment]
+            orbs: dict[str, cairo.ImageSurface] = pack["orbs"]  # type: ignore[assignment]
+            _blit_slice(cr, frame_surf, frame_idx * fw, 0, fw_draw, fh, 0.0, 0.0, filt)
+            _blit_slice(cr, orbs[back_st], 0, 0, ow, oh, bx, oy, filt)
+            _blit_slice(cr, orbs[fwd_st], ow, 0, ow, oh, fx, oy, filt)
         cr.restore()
 
     # ------------------------------------------------------------------

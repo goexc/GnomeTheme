@@ -6,7 +6,10 @@ Provides:
   - Aero7AppWindow: pixel-locked Windows 7 4-sided frosted glass frame,
     30px transparent titlebar (16px color icon + white-halo title + flush-top
     zero-gap Min/Max/Close crystal capsule), etched double-bevel client frame,
-    automatic priority-810 CSS loading, and live 5-language GSettings sync.
+    automatic priority-810 CSS loading, priority-812 live dynamic glass tint sync,
+    and live 5-language GSettings sync.
+  - Pure-Python Aero7 glass palette calculator & live GSettings CSS bridge
+    harmonized with src/extension/modules/windowGlass.js.
   - BaseI18n: en, zh-CN, zh-TW, ja, ko dictionary helper synced to Aero7 Glass.
   - Reusable Win7 menu/popover/icon builders.
 """
@@ -14,6 +17,7 @@ Provides:
 from __future__ import annotations
 
 import locale
+import math
 import os
 from pathlib import Path
 from typing import Any, Callable
@@ -24,11 +28,28 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gio", "2.0")
 
-from gi.repository import Gdk, Gio, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GObject, Gtk, Pango  # noqa: E402
 
 SCHEMA_ID = "org.gnome.shell.extensions.aero7-glass"
+DEFAULT_GLASS_TINT = "#246BB2"
+DEFAULT_GLASS_OPACITY = 0.26
+GLASS_OPACITY_MIN = 0.10
+GLASS_OPACITY_MAX = 0.75
+GLASS_GSETTINGS_KEYS = ("glass-tint-color", "window-glass-opacity")
+
+CHROME_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 10
+DYNAMIC_GLASS_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 12
+EXTRA_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 15
+LEGACY_FRAME_GLASS_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 22
+
 _CHROME_CSS_LOADED = False
 _EXTRA_CSS_LOADED: set[str] = set()
+_DYNAMIC_GLASS_PROVIDER: Gtk.CssProvider | None = None
+_LEGACY_FRAME_GLASS_PROVIDER: Gtk.CssProvider | None = None
+_DYNAMIC_GLASS_DISPLAY: Any = None
+_DYNAMIC_GLASS_SETTINGS: Gio.Settings | None = None
+_DYNAMIC_GLASS_SIG_IDS: list[int] = []
+_LAST_DYNAMIC_GLASS_STATE: tuple[str, float] | None = None
 
 
 def normalize_lang(code: str | None) -> str:
@@ -112,8 +133,504 @@ class BaseI18n:
         return raw
 
 
+def _clamp01(value: float) -> float:
+    return 0.0 if value < 0.0 else (1.0 if value > 1.0 else value)
+
+
+def _mix_rgb(
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+    t: float,
+) -> tuple[float, float, float]:
+    w = _clamp01(t)
+    inv = 1.0 - w
+    return (
+        a[0] * inv + b[0] * w,
+        a[1] * inv + b[1] * w,
+        a[2] * inv + b[2] * w,
+    )
+
+
+def _rgb_to_rgba_css(rgb: tuple[float, float, float], alpha: float) -> str:
+    r = int(round(_clamp01(rgb[0]) * 255.0))
+    g = int(round(_clamp01(rgb[1]) * 255.0))
+    b = int(round(_clamp01(rgb[2]) * 255.0))
+    a = _clamp01(alpha)
+    return f"rgba({r}, {g}, {b}, {a:.3f})"
+
+
+def parse_glass_tint_hex(tint_hex: str | None) -> tuple[str, tuple[float, float, float]]:
+    """Parse a hex glass tint string (#RRGGBB or #RGB) with fallback to #246BB2."""
+    raw = (tint_hex or "").strip().lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    if len(raw) == 6:
+        try:
+            r = int(raw[0:2], 16)
+            g = int(raw[2:4], 16)
+            b = int(raw[4:6], 16)
+            return (f"#{raw.upper()}", (r / 255.0, g / 255.0, b / 255.0))
+        except ValueError:
+            pass
+    default_clean = DEFAULT_GLASS_TINT.lstrip("#")
+    return (
+        DEFAULT_GLASS_TINT,
+        (
+            int(default_clean[0:2], 16) / 255.0,
+            int(default_clean[2:4], 16) / 255.0,
+            int(default_clean[4:6], 16) / 255.0,
+        ),
+    )
+
+
+def clamp_glass_opacity(opacity: Any) -> float:
+    """Clamp window-glass-opacity to the GSettings range [0.10, 0.75] (default 0.26)."""
+    if opacity is None or isinstance(opacity, bool):
+        return DEFAULT_GLASS_OPACITY
+    try:
+        val = float(opacity)
+    except (TypeError, ValueError):
+        return DEFAULT_GLASS_OPACITY
+    if not math.isfinite(val):
+        return DEFAULT_GLASS_OPACITY
+    return round(min(GLASS_OPACITY_MAX, max(GLASS_OPACITY_MIN, val)), 4)
+
+
+def read_aero7_glass_settings(settings: Gio.Settings | None) -> tuple[str, float]:
+    """Read (glass-tint-color, window-glass-opacity) with graceful #246BB2 / 0.26 fallback."""
+    tint_raw: str | None = None
+    opacity_raw: Any = None
+    if settings is not None:
+        try:
+            tint_raw = settings.get_string("glass-tint-color")
+        except Exception:
+            tint_raw = None
+        try:
+            opacity_raw = settings.get_double("window-glass-opacity")
+        except Exception:
+            opacity_raw = None
+    norm_hex, _ = parse_glass_tint_hex(tint_raw)
+    return norm_hex, clamp_glass_opacity(opacity_raw)
+
+
+def compute_aero7_glass_palette(
+    tint_hex: str | None = DEFAULT_GLASS_TINT,
+    opacity: float | None = DEFAULT_GLASS_OPACITY,
+) -> dict[str, Any]:
+    """
+    Pure-Python Aero7 glass color calculator harmonized with windowGlass.js.
+
+    Derives translucent 6px outer glass frame gradients, focused border/shadow,
+    desaturated unfocused backdrop glass, and luminous titlebar soft glow
+    while leaving all opaque app interior work areas completely untouched.
+    """
+    norm_hex, tint = parse_glass_tint_hex(tint_hex)
+    op = clamp_glass_opacity(opacity)
+
+    # Exact windowGlass.js companion bezel formula (for parity & verification)
+    wg_active_rgb = (
+        0.52 * 0.56 + tint[0] * 0.44,
+        0.74 * 0.56 + tint[1] * 0.44,
+        0.94 * 0.56 + tint[2] * 0.44,
+    )
+    wg_inactive_rgb = (0.84, 0.90, 0.96)
+    bezel_active_css = _rgb_to_rgba_css(wg_active_rgb, min(0.62, max(0.24, op + 0.14)))
+    bezel_inactive_css = _rgb_to_rgba_css(wg_inactive_rgb, min(0.56, max(0.22, op + 0.10)))
+
+    # Focused outer 6px frame & translucent top crystal gradient stops
+    top_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.08)
+    upper_rgb = _mix_rgb(tint, (0.96, 0.98, 1.0), 0.62)
+    horizon_rgb = _mix_rgb(tint, (0.86, 0.93, 0.99), 0.28)
+    bezel_rgb = _mix_rgb(tint, (0.90, 0.95, 1.0), 0.38)
+
+    top_a = min(0.34, max(0.16, 0.22 + (op - DEFAULT_GLASS_OPACITY) * 0.22))
+    upper_a = min(0.42, max(0.08, op * 0.50))
+    horizon_a = min(0.56, max(0.10, op * 0.72))
+    bezel_a = min(0.62, max(0.14, op * 0.85))
+
+    focused_top_highlight = _rgb_to_rgba_css(top_rgb, top_a)
+    focused_upper_sheen = _rgb_to_rgba_css(upper_rgb, upper_a)
+    focused_horizon_tint = _rgb_to_rgba_css(horizon_rgb, horizon_a)
+    focused_lower_bezel = _rgb_to_rgba_css(bezel_rgb, bezel_a)
+
+    # Extended-header (Explorer 76px / Control Panel 60px) slightly richer top glaze
+    ext_top = _rgb_to_rgba_css(top_rgb, min(0.44, max(0.22, top_a + 0.10)))
+    ext_upper = _rgb_to_rgba_css(upper_rgb, min(0.48, max(0.12, upper_a + 0.08)))
+    ext_horizon = _rgb_to_rgba_css(horizon_rgb, min(0.60, max(0.16, horizon_a + 0.06)))
+    ext_mid = _rgb_to_rgba_css(bezel_rgb, min(0.64, max(0.18, bezel_a + 0.08)))
+    ext_bezel = _rgb_to_rgba_css(bezel_rgb, min(0.62, max(0.16, bezel_a + 0.04)))
+
+    focused_frame_bg = (
+        "linear-gradient(\n"
+        "    to bottom,\n"
+        f"    {focused_top_highlight} 0px,\n"
+        f"    {focused_upper_sheen} 24px,\n"
+        f"    {focused_horizon_tint} 26px,\n"
+        f"    {focused_lower_bezel} 100%\n"
+        "  )"
+    )
+    focused_frame_bg_taskmgr = (
+        "linear-gradient(\n"
+        "    to bottom,\n"
+        f"    {focused_top_highlight} 0px,\n"
+        f"    {focused_upper_sheen} 16px,\n"
+        f"    {focused_horizon_tint} 18px,\n"
+        f"    {focused_lower_bezel} 34px,\n"
+        f"    {focused_lower_bezel} 100%\n"
+        "  )"
+    )
+    focused_frame_bg_cp = (
+        "linear-gradient(\n"
+        "    to bottom,\n"
+        f"    {ext_top} 0px,\n"
+        f"    {ext_upper} 25px,\n"
+        f"    {ext_horizon} 27px,\n"
+        f"    {ext_mid} 62px,\n"
+        f"    {ext_bezel} 100%\n"
+        "  )"
+    )
+    focused_frame_bg_explorer = (
+        "linear-gradient(\n"
+        "    to bottom,\n"
+        f"    {ext_top} 0px,\n"
+        f"    {ext_upper} 32px,\n"
+        f"    {ext_horizon} 34px,\n"
+        f"    {ext_mid} 78px,\n"
+        f"    {ext_bezel} 100%\n"
+        "  )"
+    )
+
+    # Focused crisp outer hairline border & ambient drop shadow
+    border_rgb = _mix_rgb((0.02, 0.04, 0.07), tint, 0.42)
+    border_a = min(0.94, max(0.80, 0.80 + op * 0.22))
+    focused_border = _rgb_to_rgba_css(border_rgb, border_a)
+    focused_inner_bevel = "rgba(255, 255, 255, 0.860)"
+    shadow_rgb = _mix_rgb((0.01, 0.02, 0.04), tint, 0.18)
+    focused_shadow = _rgb_to_rgba_css(shadow_rgb, 0.44)
+
+    # Unfocused / backdrop airy pale frost carrying a whisper of user glass tint
+    unfocused_top_rgb = _mix_rgb((0.97, 0.98, 1.0), tint, 0.08)
+    unfocused_bottom_rgb = _mix_rgb((0.88, 0.92, 0.96), tint, 0.16)
+    unfocused_top_a = min(0.46, max(0.18, op * 0.76 + 0.06))
+    unfocused_bottom_a = min(0.42, max(0.16, op * 0.66 + 0.05))
+    unfocused_top = _rgb_to_rgba_css(unfocused_top_rgb, unfocused_top_a)
+    unfocused_bottom = _rgb_to_rgba_css(unfocused_bottom_rgb, unfocused_bottom_a)
+    unfocused_frame_bg = (
+        "linear-gradient(\n"
+        "    to bottom,\n"
+        f"    {unfocused_top} 0px,\n"
+        f"    {unfocused_bottom} 100%\n"
+        "  )"
+    )
+    unfocused_border_rgb = _mix_rgb((0.46, 0.50, 0.55), tint, 0.28)
+    unfocused_border = _rgb_to_rgba_css(unfocused_border_rgb, 0.74)
+
+    # Titlebar soft luminous glow behind dark title ink (high contrast on any tint)
+    title_glow_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.14)
+    titlebar_glow = _rgb_to_rgba_css(title_glow_rgb, 0.96)
+    titlebar_glow_inner = "rgba(255, 255, 255, 0.980)"
+    title_glow_backdrop_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.08)
+    titlebar_glow_backdrop = _rgb_to_rgba_css(title_glow_backdrop_rgb, 0.85)
+
+    return {
+        "tint_hex": norm_hex,
+        "opacity": op,
+        "tint_rgb": tint,
+        "focused_top_highlight": focused_top_highlight,
+        "focused_upper_sheen": focused_upper_sheen,
+        "focused_horizon_tint": focused_horizon_tint,
+        "focused_lower_bezel": focused_lower_bezel,
+        "focused_frame_bg": focused_frame_bg,
+        "focused_frame_bg_taskmgr": focused_frame_bg_taskmgr,
+        "focused_frame_bg_cp": focused_frame_bg_cp,
+        "focused_frame_bg_explorer": focused_frame_bg_explorer,
+        "focused_border": focused_border,
+        "focused_inner_bevel": focused_inner_bevel,
+        "focused_shadow": focused_shadow,
+        "unfocused_top": unfocused_top,
+        "unfocused_bottom": unfocused_bottom,
+        "unfocused_frame_bg": unfocused_frame_bg,
+        "unfocused_border": unfocused_border,
+        "titlebar_glow": titlebar_glow,
+        "titlebar_glow_inner": titlebar_glow_inner,
+        "titlebar_glow_backdrop": titlebar_glow_backdrop,
+        "bezel_active_css": bezel_active_css,
+        "bezel_inactive_css": bezel_inactive_css,
+    }
+
+
+def build_aero7_dynamic_glass_css(
+    tint_hex: str | None = DEFAULT_GLASS_TINT,
+    opacity: float | None = DEFAULT_GLASS_OPACITY,
+) -> str:
+    """
+    Generate GTK 4.16 CSS (priority 812) for shared Aero7AppWindow / Aero7DialogWindow
+    outer 6px glass frames and titlebar halo glow. Never alters opaque interior widgets.
+    """
+    p = compute_aero7_glass_palette(tint_hex, opacity)
+    return (
+        f"/* Aero7 Dynamic Glass Frame (priority 812: tint={p['tint_hex']}, opacity={p['opacity']:.2f}) */\n"
+        "window.csd.aero7-app-window:not(.pv-slideshow),\n"
+        "window.background.csd.aero7-app-window:not(.pv-slideshow) {\n"
+        f"  border-color: {p['focused_border']};\n"
+        f"  background-image: {p['focused_frame_bg']};\n"
+        "  box-shadow:\n"
+        f"    inset 0 0 0 1px {p['focused_inner_bevel']},\n"
+        f"    0 14px 36px {p['focused_shadow']},\n"
+        "    0 2px 6px rgba(0, 0, 0, 0.25);\n"
+        "}\n\n"
+        "window.csd.aero7-app-window:not(.pv-slideshow):backdrop,\n"
+        "window.background.csd.aero7-app-window:not(.pv-slideshow):backdrop {\n"
+        f"  border-color: {p['unfocused_border']};\n"
+        f"  background-image: {p['unfocused_frame_bg']};\n"
+        "  box-shadow:\n"
+        "    inset 0 0 0 1px rgba(255, 255, 255, 0.70),\n"
+        "    0 6px 18px rgba(0, 0, 0, 0.18);\n"
+        "}\n\n"
+        "window.csd.aero7-app-window.maximized,\n"
+        "window.csd.aero7-app-window.tiled,\n"
+        "window.csd.aero7-app-window.fullscreen,\n"
+        "window.csd.aero7-app-window.maximized:backdrop,\n"
+        "window.csd.aero7-app-window.tiled:backdrop,\n"
+        "window.csd.aero7-app-window.fullscreen:backdrop {\n"
+        "  border-color: transparent;\n"
+        "  box-shadow: none;\n"
+        "}\n\n"
+        "window.aero7-app-window label.aero7-app-title {\n"
+        "  text-shadow:\n"
+        f"    0 0 12px {p['titlebar_glow']},\n"
+        f"    0 0 6px {p['titlebar_glow_inner']},\n"
+        "    0 0 2px rgba(255, 255, 255, 0.960);\n"
+        "}\n\n"
+        "window.aero7-app-window:backdrop label.aero7-app-title {\n"
+        f"  text-shadow: 0 0 6px {p['titlebar_glow_backdrop']};\n"
+        "}\n"
+    )
+
+
+def build_aero7_legacy_frame_glass_css(
+    tint_hex: str | None = DEFAULT_GLASS_TINT,
+    opacity: float | None = DEFAULT_GLASS_OPACITY,
+) -> str:
+    """
+    Generate outer-frame-only GTK 4.16 CSS (priority 822) for the three custom-chrome
+    windows whose stylesheets hardcode static frames at 815/820 (Explorer, Control Panel,
+    and Win10 Task Manager). Strictly limited to 6px outer glass frames & titlebar halo.
+    """
+    p = compute_aero7_glass_palette(tint_hex, opacity)
+    return (
+        f"/* Aero7 Dynamic Glass Companion (priority 822: tint={p['tint_hex']}, opacity={p['opacity']:.2f}) */\n"
+        "window.csd.aero7-explorer-window,\n"
+        "window.background.csd.aero7-explorer-window {\n"
+        f"  border-color: {p['focused_border']};\n"
+        f"  background-image: {p['focused_frame_bg_explorer']};\n"
+        "  box-shadow:\n"
+        "    inset 0 0 0 1px rgba(255, 255, 255, 0.880),\n"
+        f"    0 14px 36px {p['focused_shadow']},\n"
+        "    0 2px 6px rgba(0, 0, 0, 0.25);\n"
+        "}\n\n"
+        "window.csd.aero7-cp-window,\n"
+        "window.background.csd.aero7-cp-window {\n"
+        f"  border-color: {p['focused_border']};\n"
+        f"  background-image: {p['focused_frame_bg_cp']};\n"
+        "  box-shadow:\n"
+        "    inset 0 0 0 1px rgba(255, 255, 255, 0.880),\n"
+        f"    0 14px 36px {p['focused_shadow']},\n"
+        "    0 2px 6px rgba(0, 0, 0, 0.25);\n"
+        "}\n\n"
+        "window.csd.aero7-taskmgr-window,\n"
+        "window.background.csd.aero7-taskmgr-window {\n"
+        f"  border-color: {p['focused_border']};\n"
+        f"  background-image: {p['focused_frame_bg_taskmgr']};\n"
+        "  box-shadow:\n"
+        f"    inset 0 0 0 1px {p['focused_inner_bevel']},\n"
+        f"    0 14px 36px {p['focused_shadow']},\n"
+        "    0 2px 6px rgba(0, 0, 0, 0.25);\n"
+        "}\n\n"
+        "window.csd.aero7-explorer-window:backdrop,\n"
+        "window.background.csd.aero7-explorer-window:backdrop,\n"
+        "window.csd.aero7-cp-window:backdrop,\n"
+        "window.background.csd.aero7-cp-window:backdrop,\n"
+        "window.csd.aero7-taskmgr-window:backdrop,\n"
+        "window.background.csd.aero7-taskmgr-window:backdrop {\n"
+        f"  border-color: {p['unfocused_border']};\n"
+        f"  background-image: {p['unfocused_frame_bg']};\n"
+        "  box-shadow:\n"
+        "    inset 0 0 0 1px rgba(255, 255, 255, 0.70),\n"
+        "    0 6px 18px rgba(0, 0, 0, 0.18);\n"
+        "}\n\n"
+        "window.csd.aero7-explorer-window.maximized,\n"
+        "window.csd.aero7-explorer-window.tiled,\n"
+        "window.csd.aero7-explorer-window.fullscreen,\n"
+        "window.csd.aero7-explorer-window.maximized:backdrop,\n"
+        "window.csd.aero7-explorer-window.tiled:backdrop,\n"
+        "window.csd.aero7-explorer-window.fullscreen:backdrop,\n"
+        "window.csd.aero7-cp-window.maximized,\n"
+        "window.csd.aero7-cp-window.tiled,\n"
+        "window.csd.aero7-cp-window.fullscreen,\n"
+        "window.csd.aero7-cp-window.maximized:backdrop,\n"
+        "window.csd.aero7-cp-window.tiled:backdrop,\n"
+        "window.csd.aero7-cp-window.fullscreen:backdrop,\n"
+        "window.csd.aero7-taskmgr-window.maximized,\n"
+        "window.csd.aero7-taskmgr-window.tiled,\n"
+        "window.csd.aero7-taskmgr-window.fullscreen,\n"
+        "window.csd.aero7-taskmgr-window.maximized:backdrop,\n"
+        "window.csd.aero7-taskmgr-window.tiled:backdrop,\n"
+        "window.csd.aero7-taskmgr-window.fullscreen:backdrop {\n"
+        "  border-color: transparent;\n"
+        "  box-shadow: none;\n"
+        "}\n\n"
+        "window.aero7-taskmgr-window .aero7-tm-title-label {\n"
+        "  text-shadow:\n"
+        f"    0 0 12px {p['titlebar_glow']},\n"
+        f"    0 0 6px {p['titlebar_glow_inner']},\n"
+        "    0 0 2px rgba(255, 255, 255, 1.000);\n"
+        "}\n\n"
+        "window.aero7-taskmgr-window:backdrop .aero7-tm-title-label {\n"
+        "  text-shadow:\n"
+        f"    0 0 10px {p['titlebar_glow_backdrop']},\n"
+        "    0 0 5px rgba(255, 255, 255, 0.850);\n"
+        "}\n"
+    )
+
+
+def _load_css_string(provider: Gtk.CssProvider, css: str) -> None:
+    if hasattr(provider, "load_from_string"):
+        provider.load_from_string(css)
+    else:
+        provider.load_from_data(css.encode("utf-8"))
+
+
+def _safe_disconnect_gsettings(settings: Any, handler_id: int) -> bool:
+    if settings is None or not handler_id:
+        return False
+    try:
+        is_connected = getattr(GObject, "signal_handler_is_connected", None)
+        if callable(is_connected) and not is_connected(settings, handler_id):
+            return False
+    except Exception:
+        pass
+    try:
+        settings.disconnect(handler_id)
+        return True
+    except Exception:
+        return False
+
+
+def _on_process_glass_gsettings_changed(settings: Gio.Settings, _key: str = "") -> None:
+    refresh_dynamic_glass_css(settings=settings)
+
+
+def ensure_dynamic_glass_sync(settings: Gio.Settings | None = None) -> None:
+    """
+    Register the process-wide dynamic glass Gtk.CssProvider (priority 812, plus
+    the legacy custom-frame companion at 822) and subscribe to GSettings live changes.
+    Gracefully falls back to #246BB2 / 0.26 when GSettings is unavailable.
+    """
+    global _DYNAMIC_GLASS_PROVIDER, _LEGACY_FRAME_GLASS_PROVIDER
+    global _DYNAMIC_GLASS_DISPLAY, _DYNAMIC_GLASS_SETTINGS, _DYNAMIC_GLASS_SIG_IDS
+    global _LAST_DYNAMIC_GLASS_STATE
+
+    display = Gdk.Display.get_default()
+    if display is not None and (
+        _DYNAMIC_GLASS_PROVIDER is None or _DYNAMIC_GLASS_DISPLAY is not display
+    ):
+        _DYNAMIC_GLASS_PROVIDER = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(
+            display,
+            _DYNAMIC_GLASS_PROVIDER,
+            DYNAMIC_GLASS_CSS_PRIORITY,
+        )
+        _LEGACY_FRAME_GLASS_PROVIDER = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(
+            display,
+            _LEGACY_FRAME_GLASS_PROVIDER,
+            LEGACY_FRAME_GLASS_CSS_PRIORITY,
+        )
+        _DYNAMIC_GLASS_DISPLAY = display
+        _LAST_DYNAMIC_GLASS_STATE = None
+
+    if _DYNAMIC_GLASS_SETTINGS is None:
+        gs = settings if settings is not None else load_aero7_gsettings()
+        if gs is not None:
+            _DYNAMIC_GLASS_SETTINGS = gs
+            _DYNAMIC_GLASS_SIG_IDS = []
+            for key in GLASS_GSETTINGS_KEYS:
+                try:
+                    hid = gs.connect(f"changed::{key}", _on_process_glass_gsettings_changed)
+                    if hid:
+                        _DYNAMIC_GLASS_SIG_IDS.append(int(hid))
+                except Exception:
+                    pass
+
+    refresh_dynamic_glass_css(settings=settings if settings is not None else _DYNAMIC_GLASS_SETTINGS)
+
+
+def refresh_dynamic_glass_css(
+    tint_hex: str | None = None,
+    opacity: float | None = None,
+    *,
+    settings: Gio.Settings | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Recompute dynamic glass palette and update process-wide CSS providers in place."""
+    global _LAST_DYNAMIC_GLASS_STATE
+
+    if tint_hex is None or opacity is None:
+        gs = settings if settings is not None else _DYNAMIC_GLASS_SETTINGS
+        gs_tint, gs_opacity = read_aero7_glass_settings(gs)
+        if tint_hex is None:
+            tint_hex = gs_tint
+        if opacity is None:
+            opacity = gs_opacity
+
+    palette = compute_aero7_glass_palette(tint_hex, opacity)
+    state_key = (palette["tint_hex"], palette["opacity"])
+    if not force and _LAST_DYNAMIC_GLASS_STATE == state_key:
+        return palette
+
+    if _DYNAMIC_GLASS_PROVIDER is not None:
+        try:
+            _load_css_string(
+                _DYNAMIC_GLASS_PROVIDER,
+                build_aero7_dynamic_glass_css(palette["tint_hex"], palette["opacity"]),
+            )
+        except Exception:
+            pass
+    if _LEGACY_FRAME_GLASS_PROVIDER is not None:
+        try:
+            _load_css_string(
+                _LEGACY_FRAME_GLASS_PROVIDER,
+                build_aero7_legacy_frame_glass_css(palette["tint_hex"], palette["opacity"]),
+            )
+        except Exception:
+            pass
+    _LAST_DYNAMIC_GLASS_STATE = state_key
+    return palette
+
+
+def teardown_dynamic_glass_sync() -> int:
+    """Disconnect process-wide GSettings glass listeners and reset dynamic provider state."""
+    global _DYNAMIC_GLASS_PROVIDER, _LEGACY_FRAME_GLASS_PROVIDER
+    global _DYNAMIC_GLASS_DISPLAY, _DYNAMIC_GLASS_SETTINGS, _DYNAMIC_GLASS_SIG_IDS
+    global _LAST_DYNAMIC_GLASS_STATE
+
+    disconnected = 0
+    if _DYNAMIC_GLASS_SETTINGS is not None:
+        for hid in _DYNAMIC_GLASS_SIG_IDS:
+            if _safe_disconnect_gsettings(_DYNAMIC_GLASS_SETTINGS, hid):
+                disconnected += 1
+    _DYNAMIC_GLASS_SIG_IDS = []
+    _DYNAMIC_GLASS_SETTINGS = None
+    _DYNAMIC_GLASS_PROVIDER = None
+    _LEGACY_FRAME_GLASS_PROVIDER = None
+    _DYNAMIC_GLASS_DISPLAY = None
+    _LAST_DYNAMIC_GLASS_STATE = None
+    return disconnected
+
+
 def ensure_aero7_css(extra_css_path: Path | None = None) -> None:
-    """Load shared Aero7 chrome CSS (priority 810) and optional app CSS (priority 815)."""
+    """Load shared Aero7 chrome CSS (810), live dynamic glass CSS (812), and app CSS (815)."""
     global _CHROME_CSS_LOADED
     display = Gdk.Display.get_default()
     if display is None:
@@ -126,9 +643,11 @@ def ensure_aero7_css(extra_css_path: Path | None = None) -> None:
             Gtk.StyleContext.add_provider_for_display(
                 display,
                 prov,
-                Gtk.STYLE_PROVIDER_PRIORITY_USER + 10,
+                CHROME_CSS_PRIORITY,
             )
             _CHROME_CSS_LOADED = True
+
+    ensure_dynamic_glass_sync()
 
     if extra_css_path and extra_css_path.is_file():
         key = str(extra_css_path.resolve())
@@ -138,7 +657,7 @@ def ensure_aero7_css(extra_css_path: Path | None = None) -> None:
             Gtk.StyleContext.add_provider_for_display(
                 display,
                 prov,
-                Gtk.STYLE_PROVIDER_PRIORITY_USER + 15,
+                EXTRA_CSS_PRIORITY,
             )
             _EXTRA_CSS_LOADED.add(key)
 
@@ -190,7 +709,16 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         self.set_title(title)
 
         self.gsettings = load_aero7_gsettings()
+        self._gsettings_signal_ids: list[tuple[Any, int]] = []
         self._active_popover: Gtk.Popover | None = None
+        ensure_dynamic_glass_sync(self.gsettings)
+        if self.gsettings is not None:
+            for key in GLASS_GSETTINGS_KEYS:
+                self.connect_gsettings_signal(
+                    f"changed::{key}",
+                    self._on_aero7_glass_setting_changed,
+                )
+        self.connect("destroy", self._on_aero7_base_destroy)
 
         # Top 30px transparent Aero glass titlebar
         self.titlebar_handle = Gtk.WindowHandle()
@@ -262,6 +790,48 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         self.client_box.set_hexpand(True)
         self.client_box.set_vexpand(True)
         self.set_child(self.client_box)
+
+    def connect_gsettings_signal(
+        self,
+        signal_name: str,
+        callback: Callable[..., Any],
+        settings: Gio.Settings | None = None,
+    ) -> int | None:
+        """Connect a GSettings signal and track its handle for zero-leak auto-disconnect."""
+        gs = settings if settings is not None else self.gsettings
+        if gs is None:
+            return None
+        try:
+            hid = gs.connect(signal_name, callback)
+        except Exception:
+            return None
+        if hid:
+            self._gsettings_signal_ids.append((gs, int(hid)))
+            return int(hid)
+        return None
+
+    def disconnect_gsettings_signals(self) -> int:
+        """Disconnect every GSettings signal handle registered by this window (idempotent)."""
+        disconnected = 0
+        handles = self._gsettings_signal_ids
+        self._gsettings_signal_ids = []
+        for gs, hid in handles:
+            if _safe_disconnect_gsettings(gs, hid):
+                disconnected += 1
+        return disconnected
+
+    def _on_aero7_glass_setting_changed(self, settings: Gio.Settings, _key: str = "") -> None:
+        refresh_dynamic_glass_css(settings=settings)
+
+    def _on_aero7_base_destroy(self, *_args: Any) -> None:
+        self.disconnect_gsettings_signals()
+        if self._active_popover is not None:
+            try:
+                self._active_popover.popdown()
+                self._active_popover.unparent()
+            except Exception:
+                pass
+            self._active_popover = None
 
     def set_aero_title(self, title: str) -> None:
         self.set_title(title)
@@ -377,6 +947,21 @@ class Aero7DialogWindow(Gtk.Window):
         self.add_css_class("aero7-dialog-window")
         self.set_title(title)
 
+        self._gsettings_signal_ids: list[tuple[Any, int]] = []
+        parent_gs = getattr(parent, "gsettings", None) if parent is not None else None
+        self._glass_gsettings: Gio.Settings | None = (
+            parent_gs if parent_gs is not None else (_DYNAMIC_GLASS_SETTINGS or load_aero7_gsettings())
+        )
+        ensure_dynamic_glass_sync(self._glass_gsettings)
+        if self._glass_gsettings is not None:
+            for key in GLASS_GSETTINGS_KEYS:
+                self.connect_gsettings_signal(
+                    f"changed::{key}",
+                    self._on_aero7_glass_setting_changed,
+                    settings=self._glass_gsettings,
+                )
+        self.connect("destroy", self._on_aero7_base_destroy)
+
         titlebar = Gtk.WindowHandle()
         titlebar.add_css_class("aero7-app-titlebar")
         overlay = Gtk.Overlay()
@@ -425,6 +1010,42 @@ class Aero7DialogWindow(Gtk.Window):
             esc_ctrl = Gtk.EventControllerKey()
             esc_ctrl.connect("key-pressed", self._on_escape_key)
             self.add_controller(esc_ctrl)
+
+    def connect_gsettings_signal(
+        self,
+        signal_name: str,
+        callback: Callable[..., Any],
+        settings: Gio.Settings | None = None,
+    ) -> int | None:
+        """Connect a GSettings signal and track its handle for zero-leak auto-disconnect."""
+        gs = settings if settings is not None else self._glass_gsettings
+        if gs is None:
+            return None
+        try:
+            hid = gs.connect(signal_name, callback)
+        except Exception:
+            return None
+        if hid:
+            self._gsettings_signal_ids.append((gs, int(hid)))
+            return int(hid)
+        return None
+
+    def disconnect_gsettings_signals(self) -> int:
+        """Disconnect every GSettings signal handle registered by this dialog (idempotent)."""
+        disconnected = 0
+        handles = self._gsettings_signal_ids
+        self._gsettings_signal_ids = []
+        for gs, hid in handles:
+            if _safe_disconnect_gsettings(gs, hid):
+                disconnected += 1
+        return disconnected
+
+    def _on_aero7_glass_setting_changed(self, settings: Gio.Settings, _key: str = "") -> None:
+        refresh_dynamic_glass_css(settings=settings)
+
+    def _on_aero7_base_destroy(self, *_args: Any) -> None:
+        self.disconnect_gsettings_signals()
+        self._glass_gsettings = None
 
     def _on_escape_key(
         self,
