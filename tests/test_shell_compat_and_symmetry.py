@@ -967,6 +967,49 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
         leaked = [k for k in forbidden if f"'{k}'" in prefs_src or f'"{k}"' in prefs_src]
         self.assertEqual(leaked, [], f"prefs.js must not expose Win7 UI/effect customization knobs: {leaked}")
 
+    def test_prefs_win7_aero_glass_chrome_and_gtk4_cutout_specificity(self) -> None:
+        gtk4_raw = (REPO_ROOT / "src" / "themes" / "gtk-4.0" / "gtk.css.tmpl").read_bytes()
+        self.assertNotIn(b"\r\n", gtk4_raw, "gtk-4.0/gtk.css.tmpl must use pure Unix LF")
+        gtk4_css = gtk4_raw.decode("utf-8")
+
+        # Section 1 direct-child opaque fallback must exclude Libadwaita root containers so
+        # dialog-host/toolbarview keep the top glass cutout open for Mutter Shell.BlurEffect
+        self.assertRegex(
+            gtk4_css,
+            r"window\.csd:not\(\.desktop-window\)\s*>\s*\*:not\(headerbar\):not\(\.titlebar\):not\(nothing\):not\(dialog-host\)",
+            "gtk-4.0/gtk.css.tmpl direct-child opaque rule must exclude dialog-host so specificity does not seal Libadwaita headerbar glass",
+        )
+        # Section 0 desktop-window transparency guard stays intact
+        self.assertIn("window.desktop-window.background.csd", gtk4_css)
+
+        # prefs.js uses Win7 Aero Glass 36px dialog chrome + Win32 controls (no modern Libadwaita cards)
+        prefs_raw = (EXT_DIR / "prefs.js").read_bytes()
+        self.assertNotIn(b"\r\n", prefs_raw, "src/extension/prefs.js must use pure Unix LF")
+        prefs_src = _strip_js_comments(prefs_raw.decode("utf-8"))
+        for marker in (
+            "aero7-prefs-window",
+            "min-height: 36px;",
+            "preferences-desktop-wallpaper",
+            "aero7-prefs-client",
+            "background-color: #f0f0f0;",
+            "Gtk.Frame",
+            "Gtk.DropDown",
+            "Pango.EllipsizeMode.NONE",
+            "set_has_arrow(false)",
+            "pan-down-symbolic",
+            "Gtk.CheckButton",
+            "Gtk.Entry",
+            "remove_provider_for_display",
+        ):
+            self.assertIn(marker, prefs_src, f"prefs.js missing Win7 Aero dialog marker `{marker}`")
+        for legacy_card in ("Adw.ComboRow", "Adw.SwitchRow", "Adw.EntryRow"):
+            self.assertNotIn(legacy_card, prefs_src, f"prefs.js must not use modern Libadwaita card widget `{legacy_card}`")
+
+        # windowGlass.js guards ExtensionPrefsDialog against floating-transient rejection
+        wg_src = _strip_js_comments((EXT_DIR / "modules" / "windowGlass.js").read_text(encoding="utf-8"))
+        self.assertIn("EXTENSION_PREFS_RE", wg_src)
+        self.assertIn("org\\.gnome\\.Shell\\.Extensions", wg_src)
+
 
 if __name__ == "__main__":
     unittest.main()
