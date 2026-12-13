@@ -204,8 +204,8 @@
   - 1:1 复刻 Win7 `CBS_DROPDOWNLIST`：宽 `~420px`（右缘与“取消”近似齐平）、高 `27px`、展开态切换为天蓝按压光泽渐变（`#2C628B` 框），下拉列表 0px 尖锐直角零间隙贴合、无气泡箭头、自定义 `SignalListItemFactory` 消除 GTK4 对勾占位、严格等宽 `1px solid #646464` 框 + `21px` 紧凑行 + 纯实心 `#3399FF` 白字高亮；底部三按钮 `98 × 27px`（“确定”带经典冰蓝默认焦点发光框）；
   - 扩充 `tests/` 回归守卫至 83 项全绿。
 
-### M9：v1.3 专项迭代（Win7 旗舰版「个性化」全套子页 + 7 大 Aero 主题 + 开始按钮与开始菜单像素级精修） — `规划中（待启动）`
-> **视觉与功能基准**：严格对齐 Windows 7 旗舰版 SP1 `控制面板\外观和个性化\个性化` 层级架构与双机 `2560×1440` 无损实抓视觉闭环；**明确不包含「屏幕保护程序」功能**。
+### M9：v1.3 专项迭代（Win7 旗舰版「个性化」全套子页 + 7 大 Aero 主题 + 开始按钮与开始菜单像素级精修 + 1:1 锁屏 UI 复刻） — `规划中（待启动）`
+> **视觉与功能基准**：严格对齐 Windows 7 旗舰版 SP1 `控制面板\外观和个性化\个性化` 层级架构、`authui.dll` / LogonUI 锁屏规范与双机 `2560×1440` 无损实抓视觉闭环；**明确不包含「屏幕保护程序」功能**。
 
 - [ ] **M9.1 个性化主页面与 7 大 Windows 7 Aero 主题引擎（`控制面板\外观和个性化\个性化`）**：
   - 将现有单页堆叠式个性化重构为 1:1 Windows 7 旗舰版「个性化」中枢（标准左侧任务栏 + 顶栏面包屑 `控制面板 > 外观和个性化 > 个性化`）；
@@ -245,17 +245,37 @@
     - 补齐左白栏底部「▸ 所有程序」上方渐隐细线与 Win7 标志性**浅冰蓝银渐变搜索底栏**（`#EBF3FD` → `#DCE6F4`），精修内凹搜索输入框与蓝灰放大镜、去除粗黑焦点框；同步修复 `startMenu.js` 键盘捕获改用 `captured-event`，使搜索框聚焦状态下按 **`Esc`** 可立即关闭开始菜单；
     - 将右栏顶部 `68×68px` 用户头像玻璃相框严格**水平居中于右侧玻璃栏**（修复当前偏右停靠问题），强化双层玻璃相框斜切高光与投影；将右侧分组线升级为 Win7 双线蚀刻玻璃细线（上暗下亮、两端渐隐），微调右侧文字间距与晶透悬停胶囊；
     - 精修「关机 \| ▸」拆分按钮玻璃高光、中间蚀刻竖缝及底部齐平基线（与左侧搜索框严格对齐），并微调开始菜单外玻璃亮度与 1px 暗外框 + 1px 亮内描边层次。
+- [ ] **M9.6 Windows 7 旗舰版锁屏 UI（`authui.dll` / LogonUI）1:1 复刻与 GDM 视觉统一**：
+  - **解锁 GNOME Shell 47–49 运行时锁屏生命周期（根治锁屏扩展失效）**：
+    - 在 `src/extension/metadata.json` 中正式声明 `"session-modes": ["user", "unlock-dialog"]`；
+    - 重构 `src/extension/extension.js` 为严格的 **Session-Mode 隔离架构**：进入 `unlock-dialog` 锁屏模式时**仅启用 `AeroLockScreenStyler`**，严禁在锁屏态运行任务栏/开始菜单/桌面图标/窗口玻璃/全局快捷键（零桌面信息泄露，解锁或禁用扩展时 100% 清理还原）。
+  - **1:1 复刻 Windows 7 旗舰版锁屏视觉与交互布局（`lockScreenStyle.js` + `gnome-shell.css.tmpl`）**：
+    - **全屏清澈极光背景与去顶栏**：消除 GNOME 默认重度暗色高斯模糊遮罩与锁屏顶栏黑条，全屏清晰呈现 Win7 极光登录壁纸（开源 `aero7-logon.png` / BYOA `backgroundDefault.jpg`），去除冗余大块黑灰外卡片，让核心认证单元直接通透悬浮于极光背景之上；
+    - **中心认证单元 1:1 复刻**：
+      - 圆角方形 **`authui.dll` 双层水晶玻璃头像相框**（2K@125% 约 `156×156px`，含顶弧白光反射与柔和投影，读取 `~/.face` 真实用户头像，取代 GNOME 扁平圆形小头像）；
+      - 相框下方居中纯白带软阴影用户名（`Segoe UI` ~22–24px）与「已锁定」状态副标题；
+      - 标志性**纯白内凹密码框 + 右侧贴合蓝色水晶箭头提交按钮（`→`）**并排组合（含青蓝焦点外光晕、Caps Lock 提示、密码错误反馈与登录旋转圈过渡）；
+      - 下方居中经典通透毛玻璃**「切换用户」胶囊按钮**；
+    - **底部三区标志性控件与品牌水印**：
+      - **底部正中**：白色半透明品牌水印（开源程序化四色玻璃徽标 + `Aero7 Glass` 字标，BYOA 自动替换为 `basebrd.dll` `#1120` 125% 高清白字水印）；
+      - **左下角**：蓝晶毛玻璃方形**「轻松访问」辅助功能图标按钮**（弹窗切换屏幕键盘 / 高对比度 / 大号文本 / 屏幕阅读器）；
+      - **右下角**：经典**红宝石毛玻璃关机拆分按钮（`⏻ \| ▴`）**（弹出重启 / 睡眠 / 关机玻璃菜单）及相邻输入法语言短码指示胶囊；
+    - **时钟幕布与直达解锁流**：同步美化 GNOME 锁屏待机时钟幕布（清澈极光底 + 轻盈毛玻璃时钟）并支持任意按键/点击无缝切入 Win7 密码解锁态（同时提供 GSettings 开关兼容偏好）。
+  - **GDM 开机登录页同步对齐（`src/gdm/gdm-overlay.css.tmpl` + `tokens/aero7-tokens.json` + BYOA/安装闭环）**：
+    - 将 GDM 冷启动登录界面同步校准至一致的 Win7 `authui.dll` 头像玻璃相框、密码框、蓝晶箭头提交按钮、红宝石关机按钮与底部白字品牌水印，确保「开机登录」与「`Super+L` 会话锁屏」视觉 100% 统一；
+    - 同步补齐 `basebrd.dll` `#1120` 锁屏水印的开源生成、BYOA 提取、`install.sh`/`uninstall.sh` 对称安装回滚及 `unlock-dialog` 隔离安全单元测试。
 
 ---
 
-## 五、多会话并行工作轨道（Parallel Workstreams — v1.3 / M9 四路零冲突分轨）
+## 五、多会话并行工作轨道（Parallel Workstreams — v1.3 / M9 五路零冲突分轨）
 
 | 轨道 | 负责域 | 独占修改文件边界 | v1.3（M9）并行任务 |
 | :--- | :--- | :--- | :--- |
-| **Track A（会话 1）** | Shell 开始按钮（Start Orb）与开始菜单像素级精修 | `src/extension/modules/{taskbar,startMenu,glassShader}.js`、`src/extension/stylesheet.css`、`src/assets/aero7_icons_studio.py`（仅 Start Orb SVG 段） | **M9.5**：45–46px 满幅 Start Orb 与零接缝任务栏底纹、三态光影；开始菜单去冗余标题/滚动条、上圆下直无缝贴栏、冰蓝渐变搜索底栏 + `Esc` 捕获修复、右栏居中头像相框与蚀刻分隔线、`关机 \| ▸` 质感校准（配合双机 `visual-loop` 实抓验收） |
-| **Track B（会话 2）** | 控制面板「个性化」中枢 + 7 大 Aero 主题 + 桌面背景 + 窗口颜色子页 | `src/apps/controlpanel/{aero7_control_panel.py,pages_personalize.py,controlpanel.css}` | **M9.1 + M9.2 + M9.3**：重构「个性化」主页（7 套 Win7 Aero 主题、我的主题、底部 3 大入口且不含屏保）、新增独立「桌面背景」子页（多选幻灯片/填充/取消回滚）与「窗口颜色和外观」子页（16 色块/透明开关/浓度/颜色混合器 HSV 实时预览与取消回滚）；为声音子页预留上下文面包屑入口 |
-| **Track C（会话 3）** | 控制面板「声音」子页方案体系与程序事件联动 | `src/apps/controlpanel/pages_hardware.py` | **M9.4**：升级声音子页支持无声 + Windows 默认 + 7 大 Aero 主题声音方案切换/另存为/删除、程序事件试听与自定义 `.wav` 浏览绑定、「播放 Windows 启动声音」开关，并暴露个性化上下文导航适配接口 |
-| **Track D（会话 4）** | 7 主题开源/BYOA 资产流水线 + 安装卸载对称与回归测试 | `src/assets/generate_assets.py`、`src/tools/{win_asset_converter.py,byoa_local_override.py}`、`src/tools/win7_collector/**`、`src/scripts/{build.py,install.sh,uninstall.sh}`、`tests/**` | **M9.1-Assets**：开源 7 套主题壁纸组与音效映射、BYOA 提取/叠加 7 套 Win7 壁纸组（含 `MCT-CN` 中国主题）与 `Media/<Scheme>` 多套音效方案、`install.sh`/`uninstall.sh` 对称安装回滚与 v1.3 自动化回归测试护栏 |
+| **Track A-1（会话 1）** | Shell 开始按钮（Start Orb）与开始菜单像素级精修 | `src/extension/modules/{taskbar,startMenu,glassShader}.js`、`src/extension/stylesheet.css`、`src/assets/aero7_icons_studio.py`（仅 Start Orb SVG 段） | **M9.5**：45–46px 满幅 Start Orb 与零接缝任务栏底纹、三态光影；开始菜单去冗余标题/滚动条、上圆下直无缝贴栏、冰蓝渐变搜索底栏 + `Esc` 捕获修复、右栏居中头像相框与蚀刻分隔线、`关机 \| ▸` 质感校准（配合双机 `visual-loop` 实抓验收） |
+| **Track A-2（会话 2）** | Windows 7 旗舰版锁屏 UI（`authui.dll`）1:1 复刻与 GDM 对齐 | `src/extension/{metadata.json,extension.js}`、`src/extension/modules/lockScreenStyle.js`、`src/gdm/gdm-overlay.css.tmpl`、`src/themes/gnome-shell/gnome-shell.css.tmpl`、`tokens/aero7-tokens.json`（仅 `gdm.*`/`lockscreen.*` 键） | **M9.6**：接入 `session-modes: ["user", "unlock-dialog"]` 与严格模式隔离、清澈极光去顶栏锁屏、双层玻璃头像相框、白底密码框 + 蓝晶 `→` 按钮、切换用户玻璃胶囊、底部品牌水印 + 左下轻松访问 + 右下红宝石 `⏻ \| ▴` 关机按钮，并同步统一 GDM 登录样式 |
+| **Track B（会话 3）** | 控制面板「个性化」中枢 + 7 大 Aero 主题 + 桌面背景 + 窗口颜色子页 | `src/apps/controlpanel/{aero7_control_panel.py,pages_personalize.py,controlpanel.css}` | **M9.1 + M9.2 + M9.3**：重构「个性化」主页（7 套 Win7 Aero 主题、我的主题、底部 3 大入口且不含屏保）、新增独立「桌面背景」子页（多选幻灯片/填充/取消回滚）与「窗口颜色和外观」子页（16 色块/透明开关/浓度/颜色混合器 HSV 实时预览与取消回滚）；为声音子页预留上下文面包屑入口 |
+| **Track C（会话 4）** | 控制面板「声音」子页方案体系与程序事件联动 | `src/apps/controlpanel/pages_hardware.py` | **M9.4**：升级声音子页支持无声 + Windows 默认 + 7 大 Aero 主题声音方案切换/另存为/删除、程序事件试听与自定义 `.wav` 浏览绑定、「播放 Windows 启动声音」开关，并暴露个性化上下文导航适配接口 |
+| **Track D（会话 5）** | 7 主题 & 锁屏开源/BYOA 资产流水线 + 安装卸载对称与回归测试 | `src/assets/generate_assets.py`、`src/tools/{win_asset_converter.py,byoa_local_override.py}`、`src/tools/win7_collector/**`、`src/scripts/{build.py,install.sh,uninstall.sh}`、`tests/**` | **M9.1 & M9.6-Assets**：开源 7 套主题壁纸组/音效映射与锁屏白字水印、BYOA 提取/叠加 7 套 Win7 壁纸组（含 `MCT-CN`）、`Media/<Scheme>` 多套音效及 `basebrd.dll` `#1120` 锁屏水印、`install.sh`/`uninstall.sh` 对称安装回滚及 v1.3（含 `unlock-dialog` 安全隔离）自动化回归测试 |
 | **Track E（独立）** | 独立伴生媒体播放器 | `potplayer-linux/` | 按需独立演进，零反向依赖 |
 
 ---
@@ -264,7 +284,7 @@
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表。
 - **变更历史**：
-  - `2026-12-13 (v1.3 / M9 规划)`：基于双机 `2560×1440` 无损实抓闭环与 Windows 7 旗舰版实机对照，正式规划 **v1.3 专项迭代（M9.1–M9.5，四路零冲突分轨）**：纳入完整 Win7「个性化」中枢与 **7 大 Aero 主题**（Windows 7 / 建筑 / 人物 / 风景 / 自然 / 场景 / 中国）、独立「桌面背景」「窗口颜色和外观」子页及「声音」方案联动（**明确排除屏幕保护程序**），并将底部任务栏开始按钮（Start Orb）与开始菜单的像素级 UI/交互精修纳入 M9.5。
+  - `2026-12-13 (v1.3 / M9 规划)`：基于双机 `2560×1440` 无损实抓闭环与 Windows 7 旗舰版实机对照，正式规划 **v1.3 专项迭代（M9.1–M9.6，五路零冲突分轨）**：纳入完整 Win7「个性化」中枢与 **7 大 Aero 主题**（Windows 7 / 建筑 / 人物 / 风景 / 自然 / 场景 / 中国）、独立「桌面背景」「窗口颜色和外观」子页及「声音」方案联动（**明确排除屏幕保护程序**）、底部任务栏开始按钮（Start Orb）与开始菜单像素级 UI 精修（M9.5），以及 **Windows 7 旗舰版锁屏 UI（`authui.dll` / LogonUI）1:1 复刻与 GDM 统一对齐（M9.6）**。
   - `2026-12-13 (v1.2.0 / M8 收口)`：完成 v1.2 五路并行会话全量集成验收、补齐控制面板/任务管理器 2K@125% 外玻璃框与三大托盘飞出自适应任务栏高度、通过 AlmaLinux 10.3 全量同步与 5 大原生 GTK4 应用 Wayland 实机烟测及 12/12 CSS 零报错校验；收口 **M8.0–M8.5** 全部目标，版本号升级至 **`1.2.0`**，83/83 单元测试与 400 文件纯净室发行校验全绿通过，构建并验收 `v1.2.0` 离线归档与 EL10 `.src.rpm`/`.noarch.rpm`。
   - `2026-12-13 (v1.2 / M8 开启 + P0 热修)`：定位并热修 `startMenu.js:1036` 未定义 `largeScale` 导致的开始按钮点击崩溃与 GC 回调残留（已增量同步至 AlmaLinux 10.3）；基于 5 张 Windows 7 旗舰版 2K@125% 实机截图（桌面/任务栏/资源管理器/开始菜单/画图与截图工具/经典关闭确认框及下拉列表）完成逐像素测绘，正式开启 **v1.2（M8.1–M8.5）五路零冲突并行视觉精修**。
   - `2026-12-13 (v1.1.0 / M7 收口)`：完成 v1.1 五路并行会话全量集成验收、BYOA `basebrd.dll` `#1121` 品牌横幅提取、AlmaLinux 10.3 全量部署与实机 Wayland 烟测；收口 **M7.1–M7.5** 全部目标，版本号升级至 **`1.1.0`**，77/77 单元测试、400 文件纯净室发布预演与 `remote_ops.ps1 -Action verify` 全绿通过。
