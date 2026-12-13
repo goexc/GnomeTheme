@@ -150,6 +150,15 @@ if [[ -d "${DIST_DIR}/avatars" ]] && compgen -G "${DIST_DIR}/avatars/*" >/dev/nu
   echo "[Aero7-Glass] Installed user avatar library -> ${AVATAR_DIR}"
 fi
 
+# 3e. Install Aero7 LogonUI Sprites for unlock-dialog (open-source fallbacks + optional BYOA authui.dll sprites)
+if [[ -d "${DIST_DIR}/logon" ]] && compgen -G "${DIST_DIR}/logon/*" >/dev/null; then
+  USER_LOGON_BASE="${TARGET_HOME}/.local/share/aero7-glass"
+  mkdir -p "${USER_LOGON_BASE}"
+  rm -rf "${USER_LOGON_BASE}/logon"
+  cp -r "${DIST_DIR}/logon" "${USER_LOGON_BASE}/logon"
+  echo "[Aero7-Glass] Installed user LogonUI sprites -> ${USER_LOGON_BASE}/logon"
+fi
+
 # 4. Install GNOME Shell Extension + compile GSettings schema
 EXT_DIR="${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}"
 mkdir -p "${TARGET_HOME}/.local/share/gnome-shell/extensions"
@@ -254,6 +263,7 @@ if [[ "$(id -u)" -eq 0 ]]; then
   [[ -d "${TARGET_HOME}/.local/share/fonts" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/fonts")
   [[ -d "${TARGET_HOME}/.local/share/sounds" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/sounds")
   [[ -d "${TARGET_HOME}/.local/share/aero7-avatars" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-avatars")
+  [[ -d "${TARGET_HOME}/.local/share/aero7-glass" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-glass")
   [[ -d "${TARGET_HOME}/.config/autostart" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/autostart")
   chown -R "${TARGET_USER}:${TARGET_USER}" "${CHOWN_DIRS[@]}"
 fi
@@ -405,7 +415,7 @@ else
   echo "[WARN] Active DBus session for UID ${TARGET_UID} not found; skipping live gsettings calls."
 fi
 
-# 6. Optional GDM Login Screen Overlay (requires root, creates immutable stock backup first)
+# 6. Optional GDM Login Screen Overlay & Zero-Privilege System GDM Extension (requires root, creates immutable stock backup first)
 if [[ "${WITH_GDM}" -eq 1 ]]; then
   if [[ "$(id -u)" -ne 0 ]]; then
     echo "[ERROR] --with-gdm must be run as root (sudo)." >&2
@@ -419,20 +429,101 @@ if [[ "${WITH_GDM}" -eq 1 ]]; then
   fi
 
   mkdir -p /usr/share/backgrounds/aero7-glass
-  cp "${WALL_DIR}/aero7-logon.png" /usr/share/backgrounds/aero7-glass/aero7-logon.png
-  chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon.png
+  chmod 0755 /usr/share/backgrounds/aero7-glass
+  if [[ -f "${WALL_DIR}/aero7-logon.png" ]]; then
+    cp "${WALL_DIR}/aero7-logon.png" /usr/share/backgrounds/aero7-glass/aero7-logon.png
+    chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon.png
+  fi
   if [[ -f "${WALL_DIR}/aero7-logon-brand.png" ]]; then
     cp "${WALL_DIR}/aero7-logon-brand.png" /usr/share/backgrounds/aero7-glass/aero7-logon-brand.png
     chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon-brand.png
-    if [[ -d /etc/dconf/db/gdm.d ]]; then
-      cat > /etc/dconf/db/gdm.d/99-aero7-glass <<'GDMEOF'
-[org/gnome/login-screen]
-logo='/usr/share/backgrounds/aero7-glass/aero7-logon-brand.png'
-GDMEOF
-      chmod 0644 /etc/dconf/db/gdm.d/99-aero7-glass
-      if command -v dconf >/dev/null 2>&1; then
-        dconf update >/dev/null 2>&1 || true
+  fi
+  if [[ -f "${WALL_DIR}/aero7-logon-brand-zh.png" ]]; then
+    cp "${WALL_DIR}/aero7-logon-brand-zh.png" /usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png
+    chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png
+  fi
+
+  # 6a. Install world-readable LogonUI sprites (0644) for unprivileged gdm user
+  SYS_LOGON_DIR="/usr/share/aero7-glass/logon"
+  if [[ -d "${DIST_DIR}/logon" ]] && compgen -G "${DIST_DIR}/logon/*" >/dev/null; then
+    mkdir -p /usr/share/aero7-glass
+    chmod 0755 /usr/share/aero7-glass
+    rm -rf "${SYS_LOGON_DIR}"
+    cp -r "${DIST_DIR}/logon" "${SYS_LOGON_DIR}"
+    find "${SYS_LOGON_DIR}" -type d -exec chmod 0755 {} +
+    find "${SYS_LOGON_DIR}" -type f -exec chmod 0644 {} +
+    echo "[Aero7-Glass] Installed system LogonUI sprites -> ${SYS_LOGON_DIR}"
+  fi
+
+  # 6b. Install zero-privilege system GDM extension (aero7-logon@aero7-theme)
+  GDM_EXT_UUID="aero7-logon@aero7-theme"
+  GDM_EXT_SRC="${DIST_DIR}/logon-extension/${GDM_EXT_UUID}"
+  GDM_EXT_DST="/usr/share/gnome-shell/extensions/${GDM_EXT_UUID}"
+  GDM_EXT_INSTALLED=0
+  if [[ -d "${GDM_EXT_SRC}" ]]; then
+    mkdir -p /usr/share/gnome-shell/extensions
+    rm -rf "${GDM_EXT_DST}"
+    cp -r "${GDM_EXT_SRC}" "${GDM_EXT_DST}"
+    find "${GDM_EXT_DST}" -type d -exec chmod 0755 {} +
+    find "${GDM_EXT_DST}" -type f -exec chmod 0644 {} +
+    if [[ -d "${GDM_EXT_DST}/schemas" ]] && command -v glib-compile-schemas >/dev/null 2>&1; then
+      glib-compile-schemas "${GDM_EXT_DST}/schemas"
+    fi
+    GDM_EXT_INSTALLED=1
+    echo "[Aero7-Glass] Installed system GDM extension -> ${GDM_EXT_DST}"
+  fi
+
+  # 6c. Configure /etc/dconf/db/gdm.d/99-aero7-glass (locale-aware brand watermark + GDM extension enablement)
+  GDM_SYS_LOCALE=""
+  if [[ -f /etc/locale.conf ]]; then
+    for _lkey in LC_ALL LC_MESSAGES LANG; do
+      _lval="$(grep -E "^${_lkey}=" /etc/locale.conf 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+      if [[ -n "${_lval}" ]]; then
+        GDM_SYS_LOCALE="${_lval}"
+        break
       fi
+    done
+  fi
+  if [[ -z "${GDM_SYS_LOCALE}" ]]; then
+    GDM_SYS_LOCALE="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+  fi
+
+  GDM_BRAND_LOGO=""
+  if [[ "${GDM_SYS_LOCALE}" == zh_* || "${GDM_SYS_LOCALE}" == zh-* ]] && [[ -f /usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png ]]; then
+    GDM_BRAND_LOGO="/usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png"
+  elif [[ -f /usr/share/backgrounds/aero7-glass/aero7-logon-brand.png ]]; then
+    GDM_BRAND_LOGO="/usr/share/backgrounds/aero7-glass/aero7-logon-brand.png"
+  elif [[ -f /usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png ]]; then
+    GDM_BRAND_LOGO="/usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png"
+  fi
+
+  if [[ -d /etc/dconf/db/gdm.d || -d /etc/dconf/db ]]; then
+    mkdir -p /etc/dconf/db/gdm.d
+    GDM_DCONF_FILE="/etc/dconf/db/gdm.d/99-aero7-glass"
+    : > "${GDM_DCONF_FILE}"
+    if [[ -n "${GDM_BRAND_LOGO}" ]]; then
+      cat >> "${GDM_DCONF_FILE}" <<GDMEOF
+[org/gnome/login-screen]
+logo='${GDM_BRAND_LOGO}'
+GDMEOF
+    fi
+    if [[ "${GDM_EXT_INSTALLED}" -eq 1 ]]; then
+      if [[ -s "${GDM_DCONF_FILE}" ]]; then
+        printf '\n' >> "${GDM_DCONF_FILE}"
+      fi
+      cat >> "${GDM_DCONF_FILE}" <<'GDMEOF'
+[org/gnome/shell]
+disable-user-extensions=false
+enabled-extensions=['aero7-logon@aero7-theme']
+GDMEOF
+    fi
+    if [[ -s "${GDM_DCONF_FILE}" ]]; then
+      chmod 0644 "${GDM_DCONF_FILE}"
+    else
+      rm -f "${GDM_DCONF_FILE}"
+    fi
+    if command -v dconf >/dev/null 2>&1; then
+      dconf update >/dev/null 2>&1 || true
     fi
   fi
 

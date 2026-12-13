@@ -125,6 +125,29 @@ def build(
     if schema_compiler:
         subprocess.run([schema_compiler, str(ext_dst / "schemas")], check=True)
 
+    # 2b. Build zero-privilege system GDM extension (aero7-logon@aero7-theme) if src/logon/ exists
+    #     and synchronize shared logonCore.js into the desktop extension's modules/ directory.
+    logon_src = REPO_ROOT / "src" / "logon"
+    if logon_src.is_dir():
+        logon_ext_dst = dist / "logon-extension" / "aero7-logon@aero7-theme"
+        logon_text_exts = (".js", ".json", ".css", ".xml", ".svg", ".txt")
+        for item in sorted(logon_src.rglob("*")):
+            if item.is_dir() or "__pycache__" in item.parts:
+                continue
+            rel = item.relative_to(logon_src)
+            target = logon_ext_dst / rel
+            if item.suffix.lower() in logon_text_exts:
+                write_lf(target, item.read_text(encoding="utf-8"))
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target)
+        if schema_compiler and (logon_ext_dst / "schemas").is_dir():
+            subprocess.run([schema_compiler, str(logon_ext_dst / "schemas")], check=True)
+        shared_core = logon_src / "logonCore.js"
+        if shared_core.is_file():
+            write_lf(ext_dst / "modules" / "logonCore.js", shared_core.read_text(encoding="utf-8"))
+        print(f"[Aero7-Glass] Built GDM logon extension -> {logon_ext_dst}")
+
     # 3. Generate procedural SVG icons, Start Orbs, Wallpapers, XCursor pack, Crystal Sounds, and Fallback Avatars
     generate_all_assets(
         dist,
@@ -141,13 +164,23 @@ def build(
         local_assets_root = REPO_ROOT / "local-assets"
         if local_assets_root.is_dir():
             media_stats = apply_local_media_overrides(local_assets_root, dist)
-            if media_stats["wallpapers_copied"] or media_stats["sounds_copied"]:
+            if (
+                media_stats.get("wallpapers_copied")
+                or media_stats.get("sounds_copied")
+                or media_stats.get("logon_copied")
+            ):
+                logon_extra = (
+                    f", {media_stats['logon_copied']} logon sprite(s)"
+                    if media_stats.get("logon_copied")
+                    else ""
+                )
                 print(
                     f"[Aero7-Glass] Applied local BYOA media -> "
-                    f"{media_stats['wallpapers_copied']} wallpaper/brand file(s) "
-                    f"({media_stats['theme_groups_overridden']} theme group(s)), "
-                    f"{media_stats['sounds_copied']} sound file(s) "
-                    f"({media_stats['sound_schemes_overridden']} scheme(s))"
+                    f"{media_stats.get('wallpapers_copied', 0)} wallpaper/brand file(s) "
+                    f"({media_stats.get('theme_groups_overridden', 0)} theme group(s)), "
+                    f"{media_stats.get('sounds_copied', 0)} sound file(s) "
+                    f"({media_stats.get('sound_schemes_overridden', 0)} scheme(s))"
+                    f"{logon_extra}"
                 )
 
     # 3b. Copy native GTK4 Aero7 File Explorer & Aero7 Core Utility Suite (LF-normalized)

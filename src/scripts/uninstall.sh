@@ -133,6 +133,7 @@ rm -rf \
   "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Calligraphy" \
   "${TARGET_HOME}/.config/autostart/aero7-login-sound.desktop" \
   "${TARGET_HOME}/.local/share/aero7-avatars" \
+  "${TARGET_HOME}/.local/share/aero7-glass" \
   "${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}" \
   "${TARGET_HOME}/.local/share/aero7-explorer" \
   "${TARGET_HOME}/.local/share/aero7-taskmgr" \
@@ -178,20 +179,27 @@ fi
 
 GRES="/usr/share/gnome-shell/gnome-shell-theme.gresource"
 BACKUP="${GRES}.aero7-backup"
-if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && -f "${BACKUP}" ) ]]; then
-  if [[ -f "${BACKUP}" ]]; then
-    install -m 0644 "${BACKUP}" "${GRES}"
-    rm -f "${BACKUP}"
-    echo "[Aero7-Glass] Original GDM gresource restored."
-  fi
+GDM_EXT_DST="/usr/share/gnome-shell/extensions/aero7-logon@aero7-theme"
+if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && ( -f "${BACKUP}" || -d "${GDM_EXT_DST}" || -d "/usr/share/aero7-glass/logon" || -f "/etc/dconf/db/gdm.d/99-aero7-glass" ) ) ]]; then
   if [[ "$(id -u)" -eq 0 ]]; then
+    if [[ -f "${BACKUP}" ]]; then
+      install -m 0644 "${BACKUP}" "${GRES}"
+      rm -f "${BACKUP}"
+      echo "[Aero7-Glass] Original GDM gresource restored."
+    fi
     rm -rf /usr/share/backgrounds/aero7-glass
+    rm -rf /usr/share/aero7-glass/logon
+    rmdir /usr/share/aero7-glass 2>/dev/null || true
+    rm -rf /usr/share/gnome-shell/extensions/aero7-logon@aero7-theme
     if [[ -f /etc/dconf/db/gdm.d/99-aero7-glass ]]; then
       rm -f /etc/dconf/db/gdm.d/99-aero7-glass
-      if command -v dconf >/dev/null 2>&1; then
-        dconf update >/dev/null 2>&1 || true
-      fi
     fi
+    if command -v dconf >/dev/null 2>&1; then
+      dconf update >/dev/null 2>&1 || true
+    fi
+    echo "[Aero7-Glass] System GDM extension, LogonUI assets, and dconf overrides removed."
+  else
+    echo "[WARN] --restore-gdm requires root (sudo) to restore stock GDM gresource, remove system extension/assets, and run dconf update." >&2
   fi
 fi
 

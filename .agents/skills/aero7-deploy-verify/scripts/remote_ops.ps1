@@ -913,6 +913,68 @@ if shutil.which("journalctl"):
 else:
     print("[WARN] journalctl not found on remote host; skipped JS ERROR check")
 
+# 6. M11 LogonUI & GDM system extension checks
+import hashlib, stat
+user_logon_dir = home / ".local/share/aero7-glass/logon"
+user_logon_files = [p for p in user_logon_dir.glob("*") if p.is_file()] if user_logon_dir.is_dir() else []
+user_core = home / ".local/share/gnome-shell/extensions/aero7-glass@aero7-theme/modules/logonCore.js"
+gdm_ext_dir = Path("/usr/share/gnome-shell/extensions/aero7-logon@aero7-theme")
+sys_logon_dir = Path("/usr/share/aero7-glass/logon")
+sys_bg_dir = Path("/usr/share/backgrounds/aero7-glass")
+gdm_dconf = Path("/etc/dconf/db/gdm.d/99-aero7-glass")
+gdm_backup = Path("/usr/share/gnome-shell/gnome-shell-theme.gresource.aero7-backup")
+
+m11_errs = []
+if not user_core.is_file():
+    m11_errs.append("missing user extension modules/logonCore.js")
+if len(user_logon_files) < 30:
+    m11_errs.append(f"user logon sprites < 30 (found {len(user_logon_files)})")
+
+gdm_summary = "not-installed"
+if gdm_ext_dir.is_dir():
+    gdm_meta_p = gdm_ext_dir / "metadata.json"
+    gdm_core = gdm_ext_dir / "logonCore.js"
+    if not gdm_meta_p.is_file():
+        m11_errs.append("missing GDM metadata.json")
+    else:
+        meta = json.loads(gdm_meta_p.read_text(encoding="utf-8"))
+        if meta.get("session-modes") != ["gdm"]:
+            m11_errs.append(f"GDM session-modes invalid: {meta.get('session-modes')}")
+    if not gdm_core.is_file():
+        m11_errs.append("missing GDM logonCore.js")
+    elif user_core.is_file() and hashlib.sha256(gdm_core.read_bytes()).hexdigest() != hashlib.sha256(user_core.read_bytes()).hexdigest():
+        m11_errs.append("GDM logonCore.js SHA-256 differs from user extension")
+    sys_logon_files = [p for p in sys_logon_dir.glob("*") if p.is_file()] if sys_logon_dir.is_dir() else []
+    if len(sys_logon_files) < 30:
+        m11_errs.append(f"system logon sprites < 30 (found {len(sys_logon_files)})")
+    else:
+        unreadable = [p.name for p in sys_logon_files if not (p.stat().st_mode & stat.S_IROTH)]
+        if unreadable:
+            m11_errs.append(f"non-world-readable logon sprites: {unreadable[:5]}")
+    if not (sys_bg_dir / "aero7-logon.png").is_file():
+        m11_errs.append("missing /usr/share/backgrounds/aero7-glass/aero7-logon.png")
+    brand_zh = (sys_bg_dir / "aero7-logon-brand-zh.png").is_file()
+    brand_en = (sys_bg_dir / "aero7-logon-brand.png").is_file()
+    if not gdm_dconf.is_file():
+        m11_errs.append("missing /etc/dconf/db/gdm.d/99-aero7-glass")
+    else:
+        dtxt = gdm_dconf.read_text(encoding="utf-8")
+        if "aero7-logon@aero7-theme" not in dtxt:
+            m11_errs.append("99-aero7-glass missing aero7-logon@aero7-theme")
+        if not Path("/etc/dconf/db/gdm").is_file():
+            m11_errs.append("compiled /etc/dconf/db/gdm binary missing")
+    if not gdm_backup.is_file():
+        m11_errs.append("missing immutable gnome-shell-theme.gresource.aero7-backup")
+    acct_icon = Path(f"/var/lib/AccountsService/icons/{user}").is_file()
+    face_icon = (home / ".face").is_file()
+    gdm_summary = f"ext=OK, sys_sprites={len(sys_logon_files)}, brand_zh={'yes' if brand_zh else 'no'}, brand_en={'yes' if brand_en else 'no'}, dconf=OK, backup=OK, acct_avatar={'yes' if acct_icon else 'no'}, dotface={'yes' if face_icon else 'no'}"
+
+if not m11_errs:
+    print(f"[PASS] M11 LogonUI & GDM (user_sprites={len(user_logon_files)}, gdm=[{gdm_summary}])")
+else:
+    fails += 1
+    print(f"[FAIL] M11 LogonUI & GDM ({len(m11_errs)} issues): {'; '.join(m11_errs)}")
+
 print(f"=== Verify {'PASSED' if fails == 0 else 'FAILED'} (failures={fails}) ===")
 sys.exit(0 if fails == 0 else 1)
 '@
