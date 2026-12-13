@@ -20,6 +20,9 @@ Full 5-language support (en, zh-CN, zh-TW, ja, ko) synced live to Aero7 GSetting
 from __future__ import annotations
 
 import configparser
+import copy
+import hashlib
+import json
 import math
 import os
 import re
@@ -28,6 +31,8 @@ import struct
 import subprocess
 import sys
 import threading
+import time
+import zlib
 from pathlib import Path
 from typing import Any, Callable
 
@@ -38,16 +43,46 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gio", "2.0")
 gi.require_version("Pango", "1.0")
+try:
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf  # noqa: E402
+except Exception:
+    GdkPixbuf = None  # type: ignore[assignment]
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from common.aero7_window import make_color_icon  # noqa: E402
+from common.aero7_window import (  # noqa: E402
+    Aero7DialogWindow,
+    BaseI18n,
+    detect_theme_language,
+    load_aero7_gsettings,
+    make_color_icon,
+    show_aero7_confirm_dialog,
+    show_aero7_info_dialog,
+    show_aero7_prompt_dialog,
+)
 
 
 # ---------------------------------------------------------------------------
-# Constants: Sound Events, Display Scaling, Cursor Preview Roles & MIME Groups
+# Constants: Sound Schemes/Events, Display Scaling, 15 Cursor Roles & MIME Groups
 # ---------------------------------------------------------------------------
+
+NO_SOUNDS_SCHEME_ID = "__none__"
+SOUND_EXTS: tuple[str, ...] = (".wav", ".oga", ".ogg", ".flac")
+
+BUILTIN_SOUND_SCHEMES: tuple[tuple[str, str], ...] = (
+    (NO_SOUNDS_SCHEME_ID, "snd.scheme.none"),
+    ("Aero7-Sounds", "snd.scheme.default"),
+    ("Aero7-Sounds-Cityscape", "snd.scheme.cityscape"),
+    ("Aero7-Sounds-Characters", "snd.scheme.characters"),
+    ("Aero7-Sounds-Landscape", "snd.scheme.landscape"),
+    ("Aero7-Sounds-Garden", "snd.scheme.garden"),
+    ("Aero7-Sounds-Afternoon", "snd.scheme.afternoon"),
+    ("Aero7-Sounds-Calligraphy", "snd.scheme.calligraphy"),
+)
+BUILTIN_SOUND_SCHEME_IDS: frozenset[str] = frozenset(sid for sid, _ in BUILTIN_SOUND_SCHEMES)
+BUILTIN_SOUND_SCHEME_KEYS: dict[str, str] = dict(BUILTIN_SOUND_SCHEMES)
 
 SOUND_EVENTS: list[tuple[str, str]] = [
     ("system-ready", "snd.ev.system_ready"),
@@ -57,6 +92,7 @@ SOUND_EVENTS: list[tuple[str, str]] = [
     ("dialog-error", "snd.ev.dialog_error"),
     ("dialog-warning", "snd.ev.dialog_warning"),
     ("dialog-information", "snd.ev.dialog_information"),
+    ("window-attention", "snd.ev.uac"),
     ("bell", "snd.ev.bell"),
     ("audio-volume-change", "snd.ev.volume_change"),
     ("device-added", "snd.ev.device_added"),
@@ -65,6 +101,9 @@ SOUND_EVENTS: list[tuple[str, str]] = [
     ("message-new-instant", "snd.ev.message"),
     ("battery-low", "snd.ev.battery_low"),
     ("complete", "snd.ev.complete"),
+    ("window-minimized", "snd.ev.minimize"),
+    ("window-unminimized", "snd.ev.restore_up"),
+    ("menu-click", "snd.ev.menu_command"),
 ]
 
 TEXT_SCALE_PRESETS: list[tuple[float, str, str]] = [
@@ -74,6 +113,9 @@ TEXT_SCALE_PRESETS: list[tuple[float, str, str]] = [
 ]
 
 CURSOR_SIZES: tuple[int, ...] = (24, 32, 48)
+DOUBLE_CLICK_MIN_MS = 180
+DOUBLE_CLICK_MAX_MS = 900
+CUSTOM_CURSOR_THEME_ID = "Aero7-Custom-Cursors"
 
 CURSOR_PREVIEW_ROLES: list[tuple[str, str, tuple[str, ...], str]] = [
     ("default", "mouse.cur_normal", ("left_ptr", "default", "arrow"), "default"),
@@ -83,6 +125,172 @@ CURSOR_PREVIEW_ROLES: list[tuple[str, str, tuple[str, ...], str]] = [
     ("wait", "mouse.cur_busy", ("watch", "wait"), "wait"),
     ("move", "mouse.cur_move", ("fleur", "move", "all-scroll"), "move"),
 ]
+
+# Complete 15 Windows 7 Ultimate Pointer Roles (exact classic order & Freedesktop aliases)
+# Each entry: (role_id, i18n_key, canonical_xcur, aliases, css_cursor_name)
+CURSOR_ROLES_15: list[tuple[str, str, str, tuple[str, ...], str]] = [
+    (
+        "normal",
+        "mouse.role.normal",
+        "left_ptr",
+        (
+            "left_ptr",
+            "default",
+            "arrow",
+            "top_left_arrow",
+            "right_ptr",
+            "left-arrow",
+            "context-menu",
+            "copy",
+            "alias",
+            "dnd-copy",
+            "dnd-link",
+            "dnd-move",
+            "dnd-none",
+        ),
+        "default",
+    ),
+    (
+        "help",
+        "mouse.role.help",
+        "help",
+        ("help", "question_arrow", "whats_this", "left_ptr_help", "dnd-ask"),
+        "help",
+    ),
+    (
+        "working",
+        "mouse.role.working",
+        "left_ptr_watch",
+        ("left_ptr_watch", "progress", "half-busy"),
+        "progress",
+    ),
+    (
+        "busy",
+        "mouse.role.busy",
+        "watch",
+        ("watch", "wait", "progress_only", "clock"),
+        "wait",
+    ),
+    (
+        "precision",
+        "mouse.role.precision",
+        "crosshair",
+        ("crosshair", "cross", "tcross", "plus", "cell"),
+        "crosshair",
+    ),
+    (
+        "text",
+        "mouse.role.text",
+        "xterm",
+        ("xterm", "text", "ibeam"),
+        "text",
+    ),
+    (
+        "handwriting",
+        "mouse.role.handwriting",
+        "pencil",
+        ("pencil", "draft_large", "draft_small", "pen"),
+        "default",
+    ),
+    (
+        "unavailable",
+        "mouse.role.unavailable",
+        "not-allowed",
+        ("not-allowed", "crossed_circle", "no-drop", "forbidden", "circle", "dnd-no-drop"),
+        "not-allowed",
+    ),
+    (
+        "resize_v",
+        "mouse.role.resize_v",
+        "sb_v_double_arrow",
+        (
+            "sb_v_double_arrow",
+            "ns-resize",
+            "n-resize",
+            "s-resize",
+            "row-resize",
+            "size_ver",
+            "v_double_arrow",
+            "double_arrow",
+            "split_v",
+            "top_side",
+            "bottom_side",
+        ),
+        "ns-resize",
+    ),
+    (
+        "resize_h",
+        "mouse.role.resize_h",
+        "sb_h_double_arrow",
+        (
+            "sb_h_double_arrow",
+            "ew-resize",
+            "e-resize",
+            "w-resize",
+            "col-resize",
+            "size_hor",
+            "h_double_arrow",
+            "split_h",
+            "left_side",
+            "right_side",
+        ),
+        "ew-resize",
+    ),
+    (
+        "resize_d1",
+        "mouse.role.resize_d1",
+        "nwse-resize",
+        (
+            "nwse-resize",
+            "bd_double_arrow",
+            "top_left_corner",
+            "bottom_right_corner",
+            "size_fdiag",
+            "nw-resize",
+            "se-resize",
+        ),
+        "nwse-resize",
+    ),
+    (
+        "resize_d2",
+        "mouse.role.resize_d2",
+        "nesw-resize",
+        (
+            "nesw-resize",
+            "fd_double_arrow",
+            "top_right_corner",
+            "bottom_left_corner",
+            "size_bdiag",
+            "ne-resize",
+            "sw-resize",
+        ),
+        "nesw-resize",
+    ),
+    (
+        "move",
+        "mouse.role.move",
+        "fleur",
+        ("fleur", "move", "all-scroll", "all-resize", "size_all"),
+        "move",
+    ),
+    (
+        "alternate",
+        "mouse.role.alternate",
+        "up_arrow",
+        ("up_arrow", "center_ptr", "up-arrow"),
+        "default",
+    ),
+    (
+        "link",
+        "mouse.role.link",
+        "hand2",
+        ("hand2", "pointer", "hand", "hand1", "pointing_hand", "openhand", "grab", "grabbing", "closedhand"),
+        "pointer",
+    ),
+]
+CURSOR_ROLES_15_BY_ID: dict[str, tuple[str, str, str, tuple[str, ...], str]] = {
+    item[0]: item for item in CURSOR_ROLES_15
+}
 
 ACCEL_PROFILES: tuple[tuple[str, str], ...] = (
     ("default", "mouse.accel_default"),
@@ -271,6 +479,47 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.ev.message": "Notification / Instant Message",
         "snd.ev.battery_low": "Low Battery Alarm",
         "snd.ev.complete": "Task Complete",
+        "snd.ev.uac": "Windows User Account Control",
+        "snd.ev.minimize": "Minimize",
+        "snd.ev.restore_up": "Restore Up",
+        "snd.ev.menu_command": "Menu Command",
+        "snd.back_personalization": "← Back to Personalization",
+        "snd.scheme.none": "No Sounds",
+        "snd.scheme.default": "Windows Default",
+        "snd.scheme.cityscape": "Cityscape",
+        "snd.scheme.characters": "Characters",
+        "snd.scheme.landscape": "Landscape",
+        "snd.scheme.garden": "Garden",
+        "snd.scheme.afternoon": "Afternoon",
+        "snd.scheme.calligraphy": "Calligraphy",
+        "snd.scheme_tag_custom": "Custom",
+        "snd.scheme_tag_modified": "modified",
+        "snd.schemes_installed_fmt": "{n} Aero7 schemes ready",
+        "snd.btn_save_as": "Save As...",
+        "snd.btn_delete": "Delete",
+        "snd.btn_delete_plain": "Delete",
+        "snd.play_startup_sound": "Play Windows Startup sound",
+        "snd.selected_sound_label": "Sounds:",
+        "snd.sound_none": "(None)",
+        "snd.file_custom": "Custom",
+        "snd.file_none": "None",
+        "snd.btn_test_accel": "Test",
+        "snd.btn_browse": "Browse...",
+        "snd.btn_restore_event": "Restore Default",
+        "snd.browse_dlg_title": "Browse for Sound File",
+        "snd.browse_filter_audio": "Audio Files (*.wav, *.oga, *.ogg, *.flac)",
+        "snd.browse_filter_all": "All Files",
+        "snd.save_as_title": "Save Scheme As",
+        "snd.save_as_prompt": "Save this sound scheme as:",
+        "snd.save_as_default_name": "My Sound Scheme",
+        "snd.delete_title": "Confirm Scheme Delete",
+        "snd.delete_msg": "Are you sure you want to delete the sound scheme \"{name}\"?",
+        "snd.notice_startup_on": "Windows Startup sound enabled for login.",
+        "snd.notice_startup_off": "Windows Startup sound disabled.",
+        "snd.notice_event_bound": "Assigned \"{name}\" to event \"{ev}\".",
+        "snd.notice_event_restored": "Restored default sound for event \"{ev}\".",
+        "snd.notice_scheme_saved": "Saved custom sound scheme \"{name}\".",
+        "snd.notice_scheme_deleted": "Deleted custom sound scheme \"{name}\".",
         # --- Display Page ---
         "disp.title": "Display",
         "disp.subtitle": "View connected monitors, resolution and scaling details, adjust text size, and configure Night Light.",
@@ -346,6 +595,75 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "mouse.schema_missing": "GNOME mouse schema (org.gnome.desktop.peripherals.mouse) was not found.",
         "mouse.notice_theme_set": "Cursor scheme switched to \"{name}\" ({px} px).",
         "mouse.btn_gnome": "Open GNOME Mouse & Touchpad Settings...",
+        "mouse.open_classic_dialog": "Open Classic \"Mouse Properties\" Window...",
+        "mouse.open_pointers_link": "Change mouse pointers...",
+        "mouse.role.normal": "Normal Select",
+        "mouse.role.help": "Help Select",
+        "mouse.role.working": "Working in Background",
+        "mouse.role.busy": "Busy",
+        "mouse.role.precision": "Precision Select",
+        "mouse.role.text": "Text Select",
+        "mouse.role.handwriting": "Handwriting",
+        "mouse.role.unavailable": "Unavailable",
+        "mouse.role.resize_v": "Vertical Resize",
+        "mouse.role.resize_h": "Horizontal Resize",
+        "mouse.role.resize_d1": "Diagonal Resize 1",
+        "mouse.role.resize_d2": "Diagonal Resize 2",
+        "mouse.role.move": "Move",
+        "mouse.role.alternate": "Alternate Select",
+        "mouse.role.link": "Link Select",
+        "mouse.dlg.title": "Mouse Properties",
+        "mouse.dlg.tab_buttons": "Buttons",
+        "mouse.dlg.tab_pointers": "Pointers",
+        "mouse.dlg.tab_pointer_options": "Pointer Options",
+        "mouse.dlg.tab_wheel": "Wheel",
+        "mouse.dlg.ok": "OK",
+        "mouse.dlg.cancel": "Cancel",
+        "mouse.dlg.apply": "Apply",
+        "mouse.dlg.grp_btn_cfg": "Button configuration",
+        "mouse.dlg.switch_buttons": "Switch primary and secondary buttons",
+        "mouse.dlg.switch_buttons_desc": "Select this check box to make the button on the right the one you use for primary functions such as selecting and dragging.",
+        "mouse.dlg.grp_dblclick": "Double-click speed",
+        "mouse.dlg.dblclick_desc": "Double-click the folder to test your setting. If the folder does not open or close, try using a slower setting.",
+        "mouse.dlg.dblclick_speed": "Speed:",
+        "mouse.dlg.grp_clicklock": "ClickLock",
+        "mouse.dlg.clicklock": "Turn on ClickLock",
+        "mouse.dlg.clicklock_desc": "Enables you to highlight or drag without holding down the mouse button. To set, briefly press the mouse button. To release, click the mouse button again.",
+        "mouse.dlg.grp_scheme": "Scheme",
+        "mouse.dlg.scheme_aero7_system": "Windows Aero (system scheme)",
+        "mouse.dlg.btn_save_as": "Save As...",
+        "mouse.dlg.btn_delete": "Delete",
+        "mouse.dlg.customize_label": "Customize:",
+        "mouse.dlg.enable_shadow": "Enable pointer shadow",
+        "mouse.dlg.allow_theme_cursors": "Allow themes to change mouse pointers",
+        "mouse.dlg.btn_use_default": "Use Default",
+        "mouse.dlg.btn_browse": "Browse...",
+        "mouse.dlg.browse_title": "Browse Cursor File",
+        "mouse.dlg.browse_filter_cursors": "Cursors & Images (*.cur, *.png, *.ico, XCursor)",
+        "mouse.dlg.browse_invalid": "Could not load \"{name}\" as a valid XCursor, .cur, or image cursor file.",
+        "mouse.dlg.save_scheme_title": "Save Scheme",
+        "mouse.dlg.save_scheme_prompt": "Save this cursor scheme as:",
+        "mouse.dlg.save_default_name": "My Pointer Scheme",
+        "mouse.dlg.del_scheme_title": "Delete Scheme",
+        "mouse.dlg.del_scheme_msg": "Are you sure you want to delete the cursor scheme \"{name}\"?",
+        "mouse.dlg.grp_motion": "Motion",
+        "mouse.dlg.select_speed": "Select a pointer speed:",
+        "mouse.dlg.enhance_precision": "Enhance pointer precision",
+        "mouse.dlg.grp_snap_to": "Snap To",
+        "mouse.dlg.snap_to_default": "Automatically move pointer to the default button in a dialog box",
+        "mouse.dlg.grp_visibility": "Visibility",
+        "mouse.dlg.display_trails": "Display pointer trails",
+        "mouse.dlg.short": "Short",
+        "mouse.dlg.long": "Long",
+        "mouse.dlg.hide_typing": "Hide pointer while typing",
+        "mouse.dlg.locate_pointer": "Show location of pointer when I press the CTRL key",
+        "mouse.dlg.grp_vscroll": "Vertical Scrolling",
+        "mouse.dlg.vscroll_desc": "Roll the wheel one notch to scroll:",
+        "mouse.dlg.vscroll_lines": "The following number of lines at a time:",
+        "mouse.dlg.vscroll_screen": "One screen at a time",
+        "mouse.dlg.grp_hscroll": "Horizontal Scrolling",
+        "mouse.dlg.hscroll_desc": "Tilt the wheel to scroll the following number of characters at a time:",
+        "mouse.dlg.notice_applied": "Mouse Properties settings applied.",
         # --- Default Programs Page ---
         "defp.title": "Default Programs",
         "defp.subtitle": "Choose the default applications used to open web links, folders, text files, photos, videos, and music via gio mime.",
@@ -430,6 +748,47 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.ev.message": "系统通知 / 即时消息",
         "snd.ev.battery_low": "电池电量不足警报",
         "snd.ev.complete": "任务完成提示",
+        "snd.ev.uac": "Windows 用户帐户控制",
+        "snd.ev.minimize": "最小化",
+        "snd.ev.restore_up": "向上还原",
+        "snd.ev.menu_command": "菜单命令",
+        "snd.back_personalization": "← 返回个性化",
+        "snd.scheme.none": "无声",
+        "snd.scheme.default": "Windows 默认",
+        "snd.scheme.cityscape": "城市风光",
+        "snd.scheme.characters": "人物",
+        "snd.scheme.landscape": "风景",
+        "snd.scheme.garden": "花园",
+        "snd.scheme.afternoon": "午后",
+        "snd.scheme.calligraphy": "书法",
+        "snd.scheme_tag_custom": "自定义",
+        "snd.scheme_tag_modified": "已修改",
+        "snd.schemes_installed_fmt": "已就绪 {n} 套 Aero7 音效方案",
+        "snd.btn_save_as": "另存为(A)...",
+        "snd.btn_delete": "删除(D)",
+        "snd.btn_delete_plain": "删除",
+        "snd.play_startup_sound": "播放 Windows 启动声音",
+        "snd.selected_sound_label": "声音(O)：",
+        "snd.sound_none": "(无)",
+        "snd.file_custom": "自定义",
+        "snd.file_none": "无声",
+        "snd.btn_test_accel": "测试(T)",
+        "snd.btn_browse": "浏览(B)...",
+        "snd.btn_restore_event": "还原默认",
+        "snd.browse_dlg_title": "浏览声音文件",
+        "snd.browse_filter_audio": "音频文件 (*.wav, *.oga, *.ogg, *.flac)",
+        "snd.browse_filter_all": "所有文件",
+        "snd.save_as_title": "将方案另存为",
+        "snd.save_as_prompt": "将此声音方案保存为：",
+        "snd.save_as_default_name": "我的声音方案",
+        "snd.delete_title": "确认删除方案",
+        "snd.delete_msg": "确定要删除自定义声音方案“{name}”吗？",
+        "snd.notice_startup_on": "已开启登录后播放 Windows 启动声音。",
+        "snd.notice_startup_off": "已关闭 Windows 启动声音。",
+        "snd.notice_event_bound": "已为事件“{ev}”绑定音频“{name}”。",
+        "snd.notice_event_restored": "已还原事件“{ev}”的默认音效。",
+        "snd.notice_scheme_saved": "已保存自定义声音方案“{name}”。",
+        "snd.notice_scheme_deleted": "已删除自定义声音方案“{name}”。",
         # --- Display Page ---
         "disp.title": "显示",
         "disp.subtitle": "查看当前显示器分辨率与缩放信息，调整 GNOME 文本缩放比例、夜间模式并快速打开系统显示配置。",
@@ -505,6 +864,75 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "mouse.schema_missing": "未找到 GNOME 鼠标配置架构（org.gnome.desktop.peripherals.mouse）。",
         "mouse.notice_theme_set": "光标方案已切换为“{name}”（{px} px）。",
         "mouse.btn_gnome": "打开 GNOME 鼠标和触摸板设置...",
+        "mouse.open_classic_dialog": "打开经典「鼠标 属性」窗口...",
+        "mouse.open_pointers_link": "更改鼠标指针...",
+        "mouse.role.normal": "正常选择",
+        "mouse.role.help": "帮助选择",
+        "mouse.role.working": "后台运行",
+        "mouse.role.busy": "忙",
+        "mouse.role.precision": "精确选择",
+        "mouse.role.text": "文本选择",
+        "mouse.role.handwriting": "手写",
+        "mouse.role.unavailable": "不可用",
+        "mouse.role.resize_v": "垂直调整大小",
+        "mouse.role.resize_h": "水平调整大小",
+        "mouse.role.resize_d1": "沿对角线调整大小 1",
+        "mouse.role.resize_d2": "沿对角线调整大小 2",
+        "mouse.role.move": "移动",
+        "mouse.role.alternate": "候选",
+        "mouse.role.link": "链接选择",
+        "mouse.dlg.title": "鼠标 属性",
+        "mouse.dlg.tab_buttons": "鼠标键",
+        "mouse.dlg.tab_pointers": "指针",
+        "mouse.dlg.tab_pointer_options": "指针选项",
+        "mouse.dlg.tab_wheel": "滑轮",
+        "mouse.dlg.ok": "确定",
+        "mouse.dlg.cancel": "取消",
+        "mouse.dlg.apply": "应用(A)",
+        "mouse.dlg.grp_btn_cfg": "鼠标键配置",
+        "mouse.dlg.switch_buttons": "切换主要和次要的按钮(S)",
+        "mouse.dlg.switch_buttons_desc": "选中此复选框，使右侧按钮成为用于选择和拖动等主要功能的按钮。",
+        "mouse.dlg.grp_dblclick": "双击速度",
+        "mouse.dlg.dblclick_desc": "双击该文件夹以测试您的设置。如果文件夹没有打开或关闭，请尝试使用较慢的设置。",
+        "mouse.dlg.dblclick_speed": "速度(D)：",
+        "mouse.dlg.grp_clicklock": "单击锁定",
+        "mouse.dlg.clicklock": "启用单击锁定(T)",
+        "mouse.dlg.clicklock_desc": "使您不必一直按着鼠标按钮就可以突出显示或拖动。要设置，请短暂按下鼠标按钮；要释放，请再次单击鼠标按钮。",
+        "mouse.dlg.grp_scheme": "方案(S)",
+        "mouse.dlg.scheme_aero7_system": "Windows Aero (系统方案)",
+        "mouse.dlg.btn_save_as": "另存为(V)...",
+        "mouse.dlg.btn_delete": "删除(D)",
+        "mouse.dlg.customize_label": "自定义(C)：",
+        "mouse.dlg.enable_shadow": "启用指针阴影(E)",
+        "mouse.dlg.allow_theme_cursors": "允许主题更改鼠标指针(L)",
+        "mouse.dlg.btn_use_default": "使用默认值(F)",
+        "mouse.dlg.btn_browse": "浏览(B)...",
+        "mouse.dlg.browse_title": "浏览光标文件",
+        "mouse.dlg.browse_filter_cursors": "光标与图像文件 (*.cur, *.png, *.ico, XCursor)",
+        "mouse.dlg.browse_invalid": "无法将“{name}”识别为有效的 XCursor、.cur 或图像光标文件。",
+        "mouse.dlg.save_scheme_title": "保存方案",
+        "mouse.dlg.save_scheme_prompt": "将此指针方案另存为：",
+        "mouse.dlg.save_default_name": "我的指针方案",
+        "mouse.dlg.del_scheme_title": "删除方案",
+        "mouse.dlg.del_scheme_msg": "确定要删除自定义指针方案“{name}”吗？",
+        "mouse.dlg.grp_motion": "移动",
+        "mouse.dlg.select_speed": "选择指针移动速度(C)：",
+        "mouse.dlg.enhance_precision": "提高指针精确度(E)",
+        "mouse.dlg.grp_snap_to": "对齐",
+        "mouse.dlg.snap_to_default": "自动将指针移动到对话框中的默认按钮(U)",
+        "mouse.dlg.grp_visibility": "可见性",
+        "mouse.dlg.display_trails": "显示指针轨迹(D)",
+        "mouse.dlg.short": "短",
+        "mouse.dlg.long": "长",
+        "mouse.dlg.hide_typing": "在打字时隐藏指针(H)",
+        "mouse.dlg.locate_pointer": "当按 CTRL 键时显示指针的位置(S)",
+        "mouse.dlg.grp_vscroll": "垂直滚动",
+        "mouse.dlg.vscroll_desc": "转动滑轮一个格齿以滚动：",
+        "mouse.dlg.vscroll_lines": "一次滚动下列行数(N)：",
+        "mouse.dlg.vscroll_screen": "一次滚动一个屏幕(O)",
+        "mouse.dlg.grp_hscroll": "水平倾斜",
+        "mouse.dlg.hscroll_desc": "倾斜滑轮一次滚动下列字符数(H)：",
+        "mouse.dlg.notice_applied": "已应用鼠标属性设置。",
         # --- Default Programs Page ---
         "defp.title": "默认程序",
         "defp.subtitle": "基于 gio mime 查看与切换浏览器、文件管理器、文本编辑器、图片查看器、视频与音频播放器，全面兼容 Aero7 全家桶与 PotPlayer。",
@@ -589,6 +1017,47 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.ev.message": "系統通知 / 即時訊息",
         "snd.ev.battery_low": "低電量警示",
         "snd.ev.complete": "作業完成提示",
+        "snd.ev.uac": "Windows 使用者帳戶控制",
+        "snd.ev.minimize": "最小化",
+        "snd.ev.restore_up": "向上還原",
+        "snd.ev.menu_command": "功能表命令",
+        "snd.back_personalization": "← 返回個人化",
+        "snd.scheme.none": "無音效",
+        "snd.scheme.default": "Windows 預設",
+        "snd.scheme.cityscape": "都會",
+        "snd.scheme.characters": "角色",
+        "snd.scheme.landscape": "風景",
+        "snd.scheme.garden": "花園",
+        "snd.scheme.afternoon": "午後",
+        "snd.scheme.calligraphy": "書法",
+        "snd.scheme_tag_custom": "自訂",
+        "snd.scheme_tag_modified": "已修改",
+        "snd.schemes_installed_fmt": "已就緒 {n} 套 Aero7 音效配置",
+        "snd.btn_save_as": "另存新檔(A)...",
+        "snd.btn_delete": "刪除(D)",
+        "snd.btn_delete_plain": "刪除",
+        "snd.play_startup_sound": "播放 Windows 啟動音效",
+        "snd.selected_sound_label": "音效(O)：",
+        "snd.sound_none": "(無)",
+        "snd.file_custom": "自訂",
+        "snd.file_none": "無音效",
+        "snd.btn_test_accel": "測試(T)",
+        "snd.btn_browse": "瀏覽(B)...",
+        "snd.btn_restore_event": "還原預設值",
+        "snd.browse_dlg_title": "瀏覽音效檔案",
+        "snd.browse_filter_audio": "音訊檔案 (*.wav, *.oga, *.ogg, *.flac)",
+        "snd.browse_filter_all": "所有檔案",
+        "snd.save_as_title": "另存配置",
+        "snd.save_as_prompt": "將此音效配置儲存為：",
+        "snd.save_as_default_name": "我的音效配置",
+        "snd.delete_title": "確認刪除配置",
+        "snd.delete_msg": "確定要刪除自訂音效配置「{name}」嗎？",
+        "snd.notice_startup_on": "已開啟登入時播放 Windows 啟動音效。",
+        "snd.notice_startup_off": "已關閉 Windows 啟動音效。",
+        "snd.notice_event_bound": "已將「{name}」套用至事件「{ev}」。",
+        "snd.notice_event_restored": "已還原事件「{ev}」的預設音效。",
+        "snd.notice_scheme_saved": "已儲存自訂音效配置「{name}」。",
+        "snd.notice_scheme_deleted": "已刪除自訂音效配置「{name}」。",
         # --- Display Page ---
         "disp.title": "顯示",
         "disp.subtitle": "檢視已連接顯示器的解析度與縮放資訊，調整 GNOME 文字縮放、夜燈模式並快速開啟系統顯示設定。",
@@ -664,6 +1133,75 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "mouse.schema_missing": "找不到 GNOME 滑鼠結構描述（org.gnome.desktop.peripherals.mouse）。",
         "mouse.notice_theme_set": "指標配置已切換為「{name}」（{px} px）。",
         "mouse.btn_gnome": "開啟 GNOME 滑鼠與觸控板設定...",
+        "mouse.open_classic_dialog": "開啟經典「滑鼠 內容」視窗...",
+        "mouse.open_pointers_link": "變更滑鼠指標...",
+        "mouse.role.normal": "正常選擇",
+        "mouse.role.help": "說明選擇",
+        "mouse.role.working": "背景作業",
+        "mouse.role.busy": "忙碌",
+        "mouse.role.precision": "精確選擇",
+        "mouse.role.text": "文字選擇",
+        "mouse.role.handwriting": "手寫",
+        "mouse.role.unavailable": "無法使用",
+        "mouse.role.resize_v": "垂直調整大小",
+        "mouse.role.resize_h": "水平調整大小",
+        "mouse.role.resize_d1": "對角線調整大小 1",
+        "mouse.role.resize_d2": "對角線調整大小 2",
+        "mouse.role.move": "移動",
+        "mouse.role.alternate": "候選",
+        "mouse.role.link": "連結選擇",
+        "mouse.dlg.title": "滑鼠 內容",
+        "mouse.dlg.tab_buttons": "按鈕",
+        "mouse.dlg.tab_pointers": "指標",
+        "mouse.dlg.tab_pointer_options": "指標選項",
+        "mouse.dlg.tab_wheel": "滾輪",
+        "mouse.dlg.ok": "確定",
+        "mouse.dlg.cancel": "取消",
+        "mouse.dlg.apply": "套用(A)",
+        "mouse.dlg.grp_btn_cfg": "按鈕設定",
+        "mouse.dlg.switch_buttons": "切換主要和次要按鈕(S)",
+        "mouse.dlg.switch_buttons_desc": "核取此方塊會讓右鍵成為選取和拖曳等主要功能的按鈕。",
+        "mouse.dlg.grp_dblclick": "按兩下速度",
+        "mouse.dlg.dblclick_desc": "按兩下資料夾測試您的設定。如果資料夾沒有開啟或關閉，請嘗試較慢的設定。",
+        "mouse.dlg.dblclick_speed": "速度(D)：",
+        "mouse.dlg.grp_clicklock": "點選鎖定",
+        "mouse.dlg.clicklock": "開啟點選鎖定(T)",
+        "mouse.dlg.clicklock_desc": "讓您不必持續按住滑鼠按鈕即可反白顯示或拖曳。短按一下可設定，再按一下可取消。",
+        "mouse.dlg.grp_scheme": "配置(S)",
+        "mouse.dlg.scheme_aero7_system": "Windows Aero (系統配置)",
+        "mouse.dlg.btn_save_as": "另存新檔(V)...",
+        "mouse.dlg.btn_delete": "刪除(D)",
+        "mouse.dlg.customize_label": "自訂(C)：",
+        "mouse.dlg.enable_shadow": "啟用指標陰影(E)",
+        "mouse.dlg.allow_theme_cursors": "允許佈景主題變更滑鼠指標(L)",
+        "mouse.dlg.btn_use_default": "使用預設值(F)",
+        "mouse.dlg.btn_browse": "瀏覽(B)...",
+        "mouse.dlg.browse_title": "瀏覽指標檔案",
+        "mouse.dlg.browse_filter_cursors": "指標與圖片檔案 (*.cur, *.png, *.ico, XCursor)",
+        "mouse.dlg.browse_invalid": "無法將「{name}」載入為有效的 XCursor、.cur 或圖片游標檔案。",
+        "mouse.dlg.save_scheme_title": "儲存配置",
+        "mouse.dlg.save_scheme_prompt": "將此指標配置儲存為：",
+        "mouse.dlg.save_default_name": "我的指標配置",
+        "mouse.dlg.del_scheme_title": "刪除配置",
+        "mouse.dlg.del_scheme_msg": "確定要刪除自訂指標配置「{name}」嗎？",
+        "mouse.dlg.grp_motion": "移動",
+        "mouse.dlg.select_speed": "選取指標移動速度(C)：",
+        "mouse.dlg.enhance_precision": "增強指標精確度(E)",
+        "mouse.dlg.grp_snap_to": "鎖點",
+        "mouse.dlg.snap_to_default": "自動將指標移到對話方塊的預設按鈕(U)",
+        "mouse.dlg.grp_visibility": "可見度",
+        "mouse.dlg.display_trails": "顯示指標軌跡(D)",
+        "mouse.dlg.short": "短",
+        "mouse.dlg.long": "長",
+        "mouse.dlg.hide_typing": "打字時隱藏指標(H)",
+        "mouse.dlg.locate_pointer": "當我按 CTRL 鍵時顯示指標的位置(S)",
+        "mouse.dlg.grp_vscroll": "垂直捲動",
+        "mouse.dlg.vscroll_desc": "將滾輪轉動一格以捲動：",
+        "mouse.dlg.vscroll_lines": "一次捲動下列行數(N)：",
+        "mouse.dlg.vscroll_screen": "一次捲動一個畫面(O)",
+        "mouse.dlg.grp_hscroll": "水平捲動",
+        "mouse.dlg.hscroll_desc": "傾斜滾輪一次捲動下列字元數(H)：",
+        "mouse.dlg.notice_applied": "已套用滑鼠內容設定。",
         # --- Default Programs Page ---
         "defp.title": "預設程式",
         "defp.subtitle": "透過 gio mime 檢視與切換瀏覽器、檔案管理員、文字編輯器、相片檢視器、影片與音訊播放器，完整支援 Aero7 套件與 PotPlayer。",
@@ -748,6 +1286,47 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.ev.message": "通知 / インスタント メッセージ",
         "snd.ev.battery_low": "バッテリ低下アラーム",
         "snd.ev.complete": "処理の完了",
+        "snd.ev.uac": "Windows ユーザー アカウント制御",
+        "snd.ev.minimize": "最小化",
+        "snd.ev.restore_up": "元のサイズに戻す",
+        "snd.ev.menu_command": "メニュー コマンド",
+        "snd.back_personalization": "← 個人設定に戻る",
+        "snd.scheme.none": "サウンドなし",
+        "snd.scheme.default": "Windows 標準",
+        "snd.scheme.cityscape": "都会",
+        "snd.scheme.characters": "キャラクター",
+        "snd.scheme.landscape": "風景",
+        "snd.scheme.garden": "ガーデン",
+        "snd.scheme.afternoon": "アフタヌーン",
+        "snd.scheme.calligraphy": "書道",
+        "snd.scheme_tag_custom": "カスタム",
+        "snd.scheme_tag_modified": "変更済み",
+        "snd.schemes_installed_fmt": "{n} 個の Aero7 設定が利用可能",
+        "snd.btn_save_as": "名前を付けて保存(A)...",
+        "snd.btn_delete": "削除(D)",
+        "snd.btn_delete_plain": "削除",
+        "snd.play_startup_sound": "Windows スタートアップのサウンドを再生する",
+        "snd.selected_sound_label": "サウンド(O):",
+        "snd.sound_none": "(なし)",
+        "snd.file_custom": "カスタム",
+        "snd.file_none": "なし",
+        "snd.btn_test_accel": "テスト(T)",
+        "snd.btn_browse": "参照(B)...",
+        "snd.btn_restore_event": "既定に戻す",
+        "snd.browse_dlg_title": "サウンド ファイルの参照",
+        "snd.browse_filter_audio": "オーディオ ファイル (*.wav, *.oga, *.ogg, *.flac)",
+        "snd.browse_filter_all": "すべてのファイル",
+        "snd.save_as_title": "名前を付けて保存",
+        "snd.save_as_prompt": "このサウンド設定を保存する名前:",
+        "snd.save_as_default_name": "マイ サウンド設定",
+        "snd.delete_title": "設定の削除の確認",
+        "snd.delete_msg": "カスタム サウンド設定「{name}」を削除しますか？",
+        "snd.notice_startup_on": "ログイン時の Windows スタートアップ サウンドを有効にしました。",
+        "snd.notice_startup_off": "Windows スタートアップ サウンドを無効にしました。",
+        "snd.notice_event_bound": "イベント「{ev}」に「{name}」を割り当てました。",
+        "snd.notice_event_restored": "イベント「{ev}」を既定のサウンドに戻しました。",
+        "snd.notice_scheme_saved": "カスタム サウンド設定「{name}」を保存しました。",
+        "snd.notice_scheme_deleted": "カスタム サウンド設定「{name}」を削除しました。",
         # --- Display Page ---
         "disp.title": "ディスプレイ",
         "disp.subtitle": "接続中のモニター解像度と拡大率を確認し、テキスト スケーリングや夜間モードを設定します。",
@@ -823,6 +1402,75 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "mouse.schema_missing": "GNOME マウス スキーマ（org.gnome.desktop.peripherals.mouse）が見つかりません。",
         "mouse.notice_theme_set": "カーソル設定を「{name}」（{px} px）に変更しました。",
         "mouse.btn_gnome": "GNOME マウスとタッチパッド設定を開く...",
+        "mouse.open_classic_dialog": "クラシック「マウスのプロパティ」を開く...",
+        "mouse.open_pointers_link": "マウス ポインターの変更...",
+        "mouse.role.normal": "通常の選択",
+        "mouse.role.help": "ヘルプの選択",
+        "mouse.role.working": "バックグラウンドで作業中",
+        "mouse.role.busy": "待ち状態",
+        "mouse.role.precision": "領域選択",
+        "mouse.role.text": "テキスト選択",
+        "mouse.role.handwriting": "手書き",
+        "mouse.role.unavailable": "利用不可",
+        "mouse.role.resize_v": "上下に拡大/縮小",
+        "mouse.role.resize_h": "左右に拡大/縮小",
+        "mouse.role.resize_d1": "斜めに拡大/縮小 1",
+        "mouse.role.resize_d2": "斜めに拡大/縮小 2",
+        "mouse.role.move": "移動",
+        "mouse.role.alternate": "代替選択",
+        "mouse.role.link": "リンクの選択",
+        "mouse.dlg.title": "マウスのプロパティ",
+        "mouse.dlg.tab_buttons": "ボタン",
+        "mouse.dlg.tab_pointers": "ポインター",
+        "mouse.dlg.tab_pointer_options": "ポインター オプション",
+        "mouse.dlg.tab_wheel": "ホイール",
+        "mouse.dlg.ok": "OK",
+        "mouse.dlg.cancel": "キャンセル",
+        "mouse.dlg.apply": "適用(A)",
+        "mouse.dlg.grp_btn_cfg": "ボタンの構成",
+        "mouse.dlg.switch_buttons": "主と副のボタンを切り替える(S)",
+        "mouse.dlg.switch_buttons_desc": "このチェック ボックスをオンにすると、選択やドラッグなどの主な機能で右ボタンを使用します。",
+        "mouse.dlg.grp_dblclick": "ダブルクリックの速度",
+        "mouse.dlg.dblclick_desc": "フォルダーをダブルクリックしてテストします。開閉しない場合は速度を遅くしてください。",
+        "mouse.dlg.dblclick_speed": "速度(D):",
+        "mouse.dlg.grp_clicklock": "クリックロック",
+        "mouse.dlg.clicklock": "クリックロックをオンにする(T)",
+        "mouse.dlg.clicklock_desc": "マウス ボタンを押し続けずに選択やドラッグができます。短く押すと設定、再度クリックすると解除されます。",
+        "mouse.dlg.grp_scheme": "デザイン(S)",
+        "mouse.dlg.scheme_aero7_system": "Windows Aero (システム設定)",
+        "mouse.dlg.btn_save_as": "名前を付けて保存(V)...",
+        "mouse.dlg.btn_delete": "削除(D)",
+        "mouse.dlg.customize_label": "カスタマイズ(C):",
+        "mouse.dlg.enable_shadow": "ポインターの影を有効にする(E)",
+        "mouse.dlg.allow_theme_cursors": "テーマによるマウス ポインターの変更を許可する(L)",
+        "mouse.dlg.btn_use_default": "既定値を使う(F)",
+        "mouse.dlg.btn_browse": "参照(B)...",
+        "mouse.dlg.browse_title": "カーソル ファイルの参照",
+        "mouse.dlg.browse_filter_cursors": "カーソルおよび画像 (*.cur, *.png, *.ico, XCursor)",
+        "mouse.dlg.browse_invalid": "「{name}」を有効な XCursor / .cur / 画像カーソルとして読み込めませんでした。",
+        "mouse.dlg.save_scheme_title": "デザインの保存",
+        "mouse.dlg.save_scheme_prompt": "このポインター デザインを保存する名前:",
+        "mouse.dlg.save_default_name": "マイ ポインター設定",
+        "mouse.dlg.del_scheme_title": "デザインの削除",
+        "mouse.dlg.del_scheme_msg": "カスタム ポインター設定「{name}」を削除しますか？",
+        "mouse.dlg.grp_motion": "速度",
+        "mouse.dlg.select_speed": "ポインターの速度を選択する(C):",
+        "mouse.dlg.enhance_precision": "ポインターの精度を高める(E)",
+        "mouse.dlg.grp_snap_to": "自動的にポインターを既定のボタン上に移動する",
+        "mouse.dlg.snap_to_default": "ダイアログ ボックスの既定のボタンに自動的に移動する(U)",
+        "mouse.dlg.grp_visibility": "表示",
+        "mouse.dlg.display_trails": "ポインターの軌跡を表示する(D)",
+        "mouse.dlg.short": "短く",
+        "mouse.dlg.long": "長く",
+        "mouse.dlg.hide_typing": "文字の入力中にポインターを非表示にする(H)",
+        "mouse.dlg.locate_pointer": "Ctrl キーを押すとポインターの位置を表示する(S)",
+        "mouse.dlg.grp_vscroll": "垂直スクロール",
+        "mouse.dlg.vscroll_desc": "ホイールを 1 ノッチ回転したときのスクロール量:",
+        "mouse.dlg.vscroll_lines": "一度に次の行数スクロールする(N):",
+        "mouse.dlg.vscroll_screen": "一度に 1 画面ずつスクロールする(O)",
+        "mouse.dlg.grp_hscroll": "水平スクロール",
+        "mouse.dlg.hscroll_desc": "ホイールを傾けたときにスクロールする文字数(H):",
+        "mouse.dlg.notice_applied": "マウスのプロパティ設定を適用しました。",
         # --- Default Programs Page ---
         "defp.title": "既定のプログラム",
         "defp.subtitle": "gio mime を使用してブラウザー、ファイル マネージャー、テキスト エディター、フォト、動画・音楽プレーヤーの既定アプリを切り替えます。",
@@ -907,6 +1555,47 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.ev.message": "알림 / 인스턴트 메시지",
         "snd.ev.battery_low": "배터리 부족 경고",
         "snd.ev.complete": "작업 완료",
+        "snd.ev.uac": "Windows 사용자 계정 컨트롤",
+        "snd.ev.minimize": "최소화",
+        "snd.ev.restore_up": "위로 복원",
+        "snd.ev.menu_command": "메뉴 명령",
+        "snd.back_personalization": "← 개인 설정으로 돌아가기",
+        "snd.scheme.none": "소리 없음",
+        "snd.scheme.default": "Windows 기본값",
+        "snd.scheme.cityscape": "도시 경관",
+        "snd.scheme.characters": "캐릭터",
+        "snd.scheme.landscape": "풍경",
+        "snd.scheme.garden": "정원",
+        "snd.scheme.afternoon": "오후",
+        "snd.scheme.calligraphy": "서예",
+        "snd.scheme_tag_custom": "사용자 지정",
+        "snd.scheme_tag_modified": "수정됨",
+        "snd.schemes_installed_fmt": "Aero7 구성표 {n}개 준비됨",
+        "snd.btn_save_as": "다른 이름으로 저장(A)...",
+        "snd.btn_delete": "삭제(D)",
+        "snd.btn_delete_plain": "삭제",
+        "snd.play_startup_sound": "Windows 시작 소리 재생",
+        "snd.selected_sound_label": "소리(O):",
+        "snd.sound_none": "(없음)",
+        "snd.file_custom": "사용자 지정",
+        "snd.file_none": "없음",
+        "snd.btn_test_accel": "테스트(T)",
+        "snd.btn_browse": "찾아보기(B)...",
+        "snd.btn_restore_event": "기본값 복원",
+        "snd.browse_dlg_title": "소리 파일 찾아보기",
+        "snd.browse_filter_audio": "오디오 파일 (*.wav, *.oga, *.ogg, *.flac)",
+        "snd.browse_filter_all": "모든 파일",
+        "snd.save_as_title": "다른 이름으로 구성표 저장",
+        "snd.save_as_prompt": "이 소리 구성표를 저장할 이름:",
+        "snd.save_as_default_name": "내 소리 구성표",
+        "snd.delete_title": "구성표 삭제 확인",
+        "snd.delete_msg": "사용자 지정 소리 구성표 \"{name}\"을(를) 삭제하시겠습니까?",
+        "snd.notice_startup_on": "로그인 시 Windows 시작 소리가 활성화되었습니다.",
+        "snd.notice_startup_off": "Windows 시작 소리가 비활성화되었습니다.",
+        "snd.notice_event_bound": "이벤트 \"{ev}\"에 \"{name}\"을(를) 지정했습니다.",
+        "snd.notice_event_restored": "이벤트 \"{ev}\"의 기본 소리를 복원했습니다.",
+        "snd.notice_scheme_saved": "사용자 지정 소리 구성표 \"{name}\"을(를) 저장했습니다.",
+        "snd.notice_scheme_deleted": "사용자 지정 소리 구성표 \"{name}\"을(를) 삭제했습니다.",
         # --- Display Page ---
         "disp.title": "디스플레이",
         "disp.subtitle": "연결된 모니터 해상도와 배율 정보를 확인하고 텍스트 배율, 야간 모드 및 시스템 디스플레이 설정을 관리합니다.",
@@ -982,6 +1671,75 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "mouse.schema_missing": "GNOME 마우스 스키마(org.gnome.desktop.peripherals.mouse)를 찾을 수 없습니다.",
         "mouse.notice_theme_set": "커서 구성표가 \"{name}\"({px} px)(으)로 변경되었습니다.",
         "mouse.btn_gnome": "GNOME 마우스 및 터치패드 설정 열기...",
+        "mouse.open_classic_dialog": "클래식 \"마우스 속성\" 창 열기...",
+        "mouse.open_pointers_link": "마우스 포인터 변경...",
+        "mouse.role.normal": "일반 선택",
+        "mouse.role.help": "도움말 선택",
+        "mouse.role.working": "백그라운드 작업",
+        "mouse.role.busy": "사용 중",
+        "mouse.role.precision": "정밀도 선택",
+        "mouse.role.text": "텍스트 선택",
+        "mouse.role.handwriting": "필기",
+        "mouse.role.unavailable": "사용할 수 없음",
+        "mouse.role.resize_v": "세로 크기 조정",
+        "mouse.role.resize_h": "가로 크기 조정",
+        "mouse.role.resize_d1": "대각선 크기 조정 1",
+        "mouse.role.resize_d2": "대각선 크기 조정 2",
+        "mouse.role.move": "이동",
+        "mouse.role.alternate": "대체 선택",
+        "mouse.role.link": "연결 선택",
+        "mouse.dlg.title": "마우스 속성",
+        "mouse.dlg.tab_buttons": "단추",
+        "mouse.dlg.tab_pointers": "포인터",
+        "mouse.dlg.tab_pointer_options": "포인터 옵션",
+        "mouse.dlg.tab_wheel": "휠",
+        "mouse.dlg.ok": "확인",
+        "mouse.dlg.cancel": "취소",
+        "mouse.dlg.apply": "적용(A)",
+        "mouse.dlg.grp_btn_cfg": "단추 구성",
+        "mouse.dlg.switch_buttons": "기본 단추와 보조 단추 바꾸기(S)",
+        "mouse.dlg.switch_buttons_desc": "이 확인란을 선택하면 오른쪽 단추가 선택 및 끌기 등의 기본 기능으로 동작합니다.",
+        "mouse.dlg.grp_dblclick": "두 번 클릭 속도",
+        "mouse.dlg.dblclick_desc": "폴더를 두 번 클릭하여 설정을 테스트하세요. 폴더가 열리거나 닫히지 않으면 더 느린 설정을 시도하세요.",
+        "mouse.dlg.dblclick_speed": "속도(D):",
+        "mouse.dlg.grp_clicklock": "클릭 잠금",
+        "mouse.dlg.clicklock": "클릭 잠금 켜기(T)",
+        "mouse.dlg.clicklock_desc": "마우스 단추를 누르고 있지 않아도 선택하거나 끌 수 있습니다. 짧게 눌러 설정하고 다시 클릭하여 해제합니다.",
+        "mouse.dlg.grp_scheme": "구성표(S)",
+        "mouse.dlg.scheme_aero7_system": "Windows Aero (시스템 구성표)",
+        "mouse.dlg.btn_save_as": "다른 이름으로 저장(V)...",
+        "mouse.dlg.btn_delete": "삭제(D)",
+        "mouse.dlg.customize_label": "사용자 지정(C):",
+        "mouse.dlg.enable_shadow": "포인터 그림자 사용(E)",
+        "mouse.dlg.allow_theme_cursors": "테마에서 마우스 포인터를 바꿀 수 있도록 허용(L)",
+        "mouse.dlg.btn_use_default": "기본값 사용(F)",
+        "mouse.dlg.btn_browse": "찾아보기(B)...",
+        "mouse.dlg.browse_title": "커서 파일 찾아보기",
+        "mouse.dlg.browse_filter_cursors": "커서 및 이미지 파일 (*.cur, *.png, *.ico, XCursor)",
+        "mouse.dlg.browse_invalid": "\"{name}\"을(를) 유효한 XCursor, .cur 또는 이미지 커서로 불러올 수 없습니다.",
+        "mouse.dlg.save_scheme_title": "구성표 저장",
+        "mouse.dlg.save_scheme_prompt": "이 포인터 구성표를 저장할 이름:",
+        "mouse.dlg.save_default_name": "내 포인터 구성표",
+        "mouse.dlg.del_scheme_title": "구성표 삭제",
+        "mouse.dlg.del_scheme_msg": "사용자 지정 포인터 구성표 \"{name}\"을(를) 삭제하시겠습니까?",
+        "mouse.dlg.grp_motion": "동작",
+        "mouse.dlg.select_speed": "포인터 속도 선택(C):",
+        "mouse.dlg.enhance_precision": "포인터 정확도 향상(E)",
+        "mouse.dlg.grp_snap_to": "자동으로 이동",
+        "mouse.dlg.snap_to_default": "대화 상자의 기본 단추로 포인터 자동 이동(U)",
+        "mouse.dlg.grp_visibility": "표시 유형",
+        "mouse.dlg.display_trails": "포인터 자국 표시(D)",
+        "mouse.dlg.short": "짧게",
+        "mouse.dlg.long": "길게",
+        "mouse.dlg.hide_typing": "입력할 때 포인터 숨기기(H)",
+        "mouse.dlg.locate_pointer": "Ctrl 키를 누르면 포인터 위치 표시(S)",
+        "mouse.dlg.grp_vscroll": "세로 스크롤",
+        "mouse.dlg.vscroll_desc": "휠을 한 눈금 돌릴 때 스크롤할 양:",
+        "mouse.dlg.vscroll_lines": "한 번에 다음 줄 수만큼 스크롤(N):",
+        "mouse.dlg.vscroll_screen": "한 번에 한 화면씩 스크롤(O)",
+        "mouse.dlg.grp_hscroll": "가로 스크롤",
+        "mouse.dlg.hscroll_desc": "휠을 기울일 때 한 번에 스크롤할 문자 수(H):",
+        "mouse.dlg.notice_applied": "마우스 속성 설정이 적용되었습니다.",
         # --- Default Programs Page ---
         "defp.title": "기본 프로그램",
         "defp.subtitle": "gio mime을 통해 웹 브라우저, 파일 관리자, 텍스트 편집기, 사진 뷰어, 동영상 및 오디오 기본 앱을 확인하고 전환합니다.",
@@ -1320,12 +2078,267 @@ def _apply_default_audio_device(backend: str, is_input: bool, device_id: str) ->
         _run_cmd([exe, sub, str(device_id)])
 
 
-def discover_sound_themes() -> list[dict[str, Any]]:
-    roots = [
+def _aero7_config_dir() -> Path:
+    return Path.home() / ".config" / "aero7-glass"
+
+
+def _sound_schemes_path() -> Path:
+    return _aero7_config_dir() / "sound-schemes.json"
+
+
+def _sound_prefs_path() -> Path:
+    return _aero7_config_dir() / "sound-prefs.json"
+
+
+def _startup_sound_desktop_path() -> Path:
+    return Path.home() / ".config" / "autostart" / "aero7-startup-sound.desktop"
+
+
+def _legacy_login_sound_desktop_path() -> Path:
+    return Path.home() / ".config" / "autostart" / "aero7-login-sound.desktop"
+
+
+def _mouse_prefs_path() -> Path:
+    return _aero7_config_dir() / "mouse-prefs.json"
+
+
+def _cursor_schemes_path() -> Path:
+    return _aero7_config_dir() / "cursor-schemes.json"
+
+
+def _read_json_dict(path: Path, default: dict[str, Any]) -> dict[str, Any]:
+    if not path.is_file():
+        return copy.deepcopy(default)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            merged = copy.deepcopy(default)
+            merged.update(raw)
+            return merged
+    except Exception:
+        pass
+    return copy.deepcopy(default)
+
+
+def _write_json_dict(path: Path, data: dict[str, Any]) -> bool:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_bytes(payload.replace("\r\n", "\n").encode("utf-8"))
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
+
+
+def _hw_translate(key: str, lang: str | None = None, **kwargs: Any) -> str:
+    use_lang = lang
+    if not use_lang:
+        try:
+            use_lang = detect_theme_language(load_aero7_gsettings())
+        except Exception:
+            use_lang = "en"
+    table = HW_STRINGS.get(use_lang) or HW_STRINGS.get("en", {})
+    raw = table.get(key) or HW_STRINGS.get("en", {}).get(key) or key
+    if kwargs:
+        try:
+            return raw.format(**kwargs)
+        except Exception:
+            return raw
+    return raw
+
+
+def _sanitize_scheme_id(name: str, prefix: str, existing: set[str] | None = None) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", (name or "").strip()).strip("-_")
+    if not cleaned:
+        digest = hashlib.sha1((name or "custom").encode("utf-8")).hexdigest()[:8]
+        cleaned = f"Custom-{digest}"
+    else:
+        # Append short hash if non-ASCII chars were stripped so distinct CJK names never collide
+        if any(ord(ch) > 127 for ch in (name or "")):
+            digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]
+            cleaned = f"{cleaned[:28]}-{digest}"
+        else:
+            cleaned = cleaned[:36]
+    base_id = f"{prefix}{cleaned}"
+    taken = existing or set()
+    cand = base_id
+    idx = 2
+    while cand in taken:
+        cand = f"{base_id}-{idx}"
+        idx += 1
+    return cand
+
+
+def _sound_search_roots() -> list[Path]:
+    return [
         Path.home() / ".local" / "share" / "sounds",
         Path("/usr/local/share/sounds"),
         Path("/usr/share/sounds"),
     ]
+
+
+def _load_sound_schemes_store() -> dict[str, Any]:
+    store = _read_json_dict(
+        _sound_schemes_path(),
+        {
+            "version": 1,
+            "active_scheme": "Aero7-Sounds",
+            "custom_schemes": {},
+            "scheme_overrides": {},
+        },
+    )
+    if not isinstance(store.get("custom_schemes"), dict):
+        store["custom_schemes"] = {}
+    if not isinstance(store.get("scheme_overrides"), dict):
+        store["scheme_overrides"] = {}
+    return store
+
+
+def _save_sound_schemes_store(store: dict[str, Any]) -> bool:
+    return _write_json_dict(_sound_schemes_path(), store)
+
+
+def _load_sound_prefs() -> dict[str, Any]:
+    return _read_json_dict(
+        _sound_prefs_path(),
+        {
+            "version": 1,
+            "play_startup_sound": True,
+            "startup_sound_file": "",
+        },
+    )
+
+
+def _save_sound_prefs(prefs: dict[str, Any]) -> bool:
+    return _write_json_dict(_sound_prefs_path(), prefs)
+
+
+def _read_autostart_enabled(desktop_path: Path) -> bool | None:
+    if not desktop_path.is_file():
+        return None
+    cp = configparser.ConfigParser(interpolation=None)
+    try:
+        cp.read(desktop_path, encoding="utf-8")
+        if not cp.has_section("Desktop Entry"):
+            return True
+        if cp.has_option("Desktop Entry", "Hidden"):
+            if cp.get("Desktop Entry", "Hidden").strip().lower() == "true":
+                return False
+        if cp.has_option("Desktop Entry", "X-GNOME-Autostart-enabled"):
+            if cp.get("Desktop Entry", "X-GNOME-Autostart-enabled").strip().lower() == "false":
+                return False
+        return True
+    except Exception:
+        return None
+
+
+def _patch_desktop_autostart_state(desktop_path: Path, enabled: bool) -> None:
+    if not desktop_path.is_file():
+        return
+    try:
+        lines = desktop_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    out: list[str] = []
+    saw_hidden = False
+    saw_gnome = False
+    hidden_val = "false" if enabled else "true"
+    gnome_val = "true" if enabled else "false"
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("Hidden="):
+            out.append(f"Hidden={hidden_val}")
+            saw_hidden = True
+        elif stripped.startswith("X-GNOME-Autostart-enabled="):
+            out.append(f"X-GNOME-Autostart-enabled={gnome_val}")
+            saw_gnome = True
+        else:
+            out.append(line)
+    if not saw_hidden:
+        out.append(f"Hidden={hidden_val}")
+    if not saw_gnome:
+        out.append(f"X-GNOME-Autostart-enabled={gnome_val}")
+    try:
+        desktop_path.write_bytes(("\n".join(out) + "\n").encode("utf-8"))
+    except OSError:
+        pass
+
+
+def is_startup_sound_enabled() -> bool:
+    """Detect whether the Aero7 Windows Startup chime autostart entry is enabled."""
+    primary = _read_autostart_enabled(_startup_sound_desktop_path())
+    if primary is not None:
+        return primary
+    legacy = _read_autostart_enabled(_legacy_login_sound_desktop_path())
+    if legacy is not None:
+        return legacy
+    prefs = _load_sound_prefs()
+    if "play_startup_sound" in prefs:
+        return bool(prefs["play_startup_sound"])
+    return find_sound_event_file("Aero7-Sounds", "system-ready") is not None
+
+
+def set_startup_sound_enabled(enabled: bool, *, scheme_id: str | None = None) -> bool:
+    """Toggle ~/.config/autostart/aero7-startup-sound.desktop and sync sound-prefs.json."""
+    target_scheme = scheme_id
+    if not target_scheme or target_scheme == NO_SOUNDS_SCHEME_ID:
+        target_scheme = "Aero7-Sounds"
+    wav_path, _kind = resolve_sound_event_file(target_scheme, "system-ready")
+    if wav_path is None:
+        wav_path = find_sound_event_file("Aero7-Sounds", "system-ready")
+    wav_str = str(
+        wav_path
+        if wav_path is not None
+        else (Path.home() / ".local" / "share" / "sounds" / "Aero7-Sounds" / "stereo" / "system-ready.wav")
+    )
+    quoted_wav = wav_str.replace("'", "'\"'\"'")
+    exec_cmd = (
+        f"sh -c 'if [ -f \"{wav_str}\" ]; then "
+        f"if command -v paplay >/dev/null 2>&1; then paplay \"{wav_str}\"; "
+        f"elif command -v pw-play >/dev/null 2>&1; then pw-play \"{wav_str}\"; "
+        f"elif command -v canberra-gtk-play >/dev/null 2>&1; then canberra-gtk-play -f \"{wav_str}\"; fi; fi'"
+    )
+    if "'" in wav_str or '"' in wav_str:
+        exec_cmd = (
+            f"sh -c 'f={quoted_wav}; [ -f \"$f\" ] && "
+            f"(paplay \"$f\" 2>/dev/null || pw-play \"$f\" 2>/dev/null || canberra-gtk-play -f \"$f\" 2>/dev/null)'"
+        )
+    hidden_val = "false" if enabled else "true"
+    gnome_val = "true" if enabled else "false"
+    desktop_content = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Aero7 Startup Chime\n"
+        f"Exec={exec_cmd}\n"
+        "OnlyShowIn=GNOME;\n"
+        f"Hidden={hidden_val}\n"
+        f"X-GNOME-Autostart-enabled={gnome_val}\n"
+        "NoDisplay=true\n"
+    )
+    ok = True
+    try:
+        sp = _startup_sound_desktop_path()
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_bytes(desktop_content.encode("utf-8"))
+    except OSError:
+        ok = False
+
+    # Prevent duplicate chime playback if legacy aero7-login-sound.desktop exists
+    legacy = _legacy_login_sound_desktop_path()
+    if legacy.is_file():
+        _patch_desktop_autostart_state(legacy, False)
+
+    prefs = _load_sound_prefs()
+    prefs["play_startup_sound"] = bool(enabled)
+    prefs["startup_sound_file"] = wav_str
+    _save_sound_prefs(prefs)
+    return ok
+
+
+def discover_sound_themes() -> list[dict[str, Any]]:
+    roots = _sound_search_roots()
     found: dict[str, dict[str, Any]] = {}
     for root in roots:
         if not root.is_dir():
@@ -1347,7 +2360,7 @@ def discover_sound_themes() -> list[dict[str, Any]]:
                     count = sum(
                         1
                         for f in stereo.iterdir()
-                        if f.is_file() and f.suffix.lower() in (".wav", ".oga", ".ogg", ".flac")
+                        if f.is_file() and f.suffix.lower() in SOUND_EXTS
                     )
                 except OSError:
                     count = 0
@@ -1382,58 +2395,539 @@ def discover_sound_themes() -> list[dict[str, Any]]:
     return themes
 
 
+def _materialize_sound_scheme_dir(
+    dir_name: str,
+    display_name: str,
+    base_scheme: str,
+    overrides: dict[str, str],
+) -> Path | None:
+    """Materialize ~/.local/share/sounds/<dir_name>/stereo/ + index.theme with LF line endings."""
+    base_dir = Path.home() / ".local" / "share" / "sounds" / dir_name
+    stereo_dir = base_dir / "stereo"
+    try:
+        stereo_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+
+    # Build clean Freedesktop Inherits chain (never self-referential)
+    inherits_chain: list[str] = []
+    for cand in (base_scheme, "Aero7-Sounds", "freedesktop"):
+        if cand and cand != NO_SOUNDS_SCHEME_ID and cand != dir_name and cand not in inherits_chain:
+            inherits_chain.append(cand)
+    inherits_line = ",".join(inherits_chain) if inherits_chain else "freedesktop"
+
+    index_txt = (
+        "[Sound Theme]\n"
+        f"Name={display_name}\n"
+        "Comment=Aero7 Custom Sound Scheme\n"
+        "Directories=stereo\n"
+        f"Inherits={inherits_line}\n"
+        "\n"
+        "[stereo]\n"
+        "OutputProfile=stereo\n"
+    )
+    try:
+        (base_dir / "index.theme").write_bytes(index_txt.encode("utf-8"))
+    except OSError:
+        return None
+
+    # Clean stale event files inside our managed overlay directory before re-linking
+    valid_overrides: dict[str, Path] = {}
+    for ev_id, raw_path in (overrides or {}).items():
+        if not ev_id or not raw_path:
+            continue
+        src = Path(raw_path)
+        if src.is_file():
+            valid_overrides[ev_id] = src
+
+    try:
+        for existing in list(stereo_dir.iterdir()):
+            if existing.is_file() or existing.is_symlink():
+                try:
+                    existing.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+    for ev_id, src in valid_overrides.items():
+        ext = src.suffix.lower() if src.suffix.lower() in SOUND_EXTS else ".wav"
+        dst = stereo_dir / f"{ev_id}{ext}"
+        try:
+            os.symlink(src.resolve(), dst)
+        except OSError:
+            try:
+                shutil.copy2(src, dst)
+            except OSError:
+                pass
+
+    return base_dir
+
+
+def get_effective_event_overrides(scheme_id: str, store: dict[str, Any] | None = None) -> dict[str, str]:
+    st = store if store is not None else _load_sound_schemes_store()
+    if scheme_id in st["custom_schemes"]:
+        ev = st["custom_schemes"][scheme_id].get("events")
+        return dict(ev) if isinstance(ev, dict) else {}
+    ov = st["scheme_overrides"].get(scheme_id)
+    return dict(ov) if isinstance(ov, dict) else {}
+
+
+def _sound_scheme_display_name(
+    scheme_id: str,
+    *,
+    lang: str | None = None,
+    store: dict[str, Any] | None = None,
+    disk_by_id: dict[str, dict[str, Any]] | None = None,
+) -> str:
+    if scheme_id in BUILTIN_SOUND_SCHEME_KEYS:
+        return _hw_translate(BUILTIN_SOUND_SCHEME_KEYS[scheme_id], lang=lang)
+    st = store if store is not None else _load_sound_schemes_store()
+    if scheme_id in st["custom_schemes"]:
+        name = str(st["custom_schemes"][scheme_id].get("name") or "").strip()
+        if name:
+            return name
+    if disk_by_id is None:
+        disk_by_id = {th["id"]: th for th in discover_sound_themes()}
+    if scheme_id in disk_by_id:
+        return str(disk_by_id[scheme_id].get("label") or scheme_id)
+    return scheme_id
+
+
+def discover_sound_schemes(lang: str | None = None) -> list[dict[str, Any]]:
+    """
+    Build the full Win7 Sound Schemes catalog:
+      1. No Sounds (__none__)
+      2. Windows Default (Aero7-Sounds) + 6 Aero Theme Sound Schemes
+      3. Other discovered system sound themes (e.g., freedesktop)
+      4. User custom schemes persisted in ~/.config/aero7-glass/sound-schemes.json
+    """
+    disk_themes = discover_sound_themes()
+    disk_by_id = {th["id"]: th for th in disk_themes}
+    store = _load_sound_schemes_store()
+    custom_map: dict[str, Any] = store.get("custom_schemes", {})
+    schemes: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    # 1. No Sounds + 7 Built-in Win7 Aero Theme Schemes
+    for sid, label_key in BUILTIN_SOUND_SCHEMES:
+        seen.add(sid)
+        if sid == NO_SOUNDS_SCHEME_ID:
+            schemes.append(
+                {
+                    "id": sid,
+                    "label": _hw_translate(label_key, lang=lang),
+                    "kind": "none",
+                    "builtin": True,
+                    "installed": True,
+                    "path": None,
+                    "count": 0,
+                    "base_scheme": "",
+                    "overrides": {},
+                }
+            )
+            continue
+        disk_info = disk_by_id.get(sid)
+        overrides = get_effective_event_overrides(sid, store)
+        schemes.append(
+            {
+                "id": sid,
+                "label": _hw_translate(label_key, lang=lang),
+                "kind": "builtin",
+                "builtin": True,
+                "installed": disk_info is not None,
+                "path": disk_info["path"] if disk_info else None,
+                "count": int(disk_info["count"]) if disk_info else 0,
+                "base_scheme": "Aero7-Sounds" if sid != "Aero7-Sounds" else "freedesktop",
+                "overrides": overrides,
+            }
+        )
+
+    # 2. Other discovered system themes (excluding our internal *-Modified overlays and custom_map dirs)
+    for th in disk_themes:
+        tid = th["id"]
+        if tid in seen or tid in custom_map:
+            continue
+        if tid.endswith("-Modified") and tid[:-9] in BUILTIN_SOUND_SCHEME_IDS:
+            continue
+        seen.add(tid)
+        schemes.append(
+            {
+                "id": tid,
+                "label": th["label"],
+                "kind": "system",
+                "builtin": True,
+                "installed": True,
+                "path": th["path"],
+                "count": int(th["count"]),
+                "base_scheme": "freedesktop",
+                "overrides": get_effective_event_overrides(tid, store),
+            }
+        )
+
+    # 3. User Custom Sound Schemes
+    for cid, cdata in sorted(
+        custom_map.items(),
+        key=lambda kv: str(kv[1].get("name", kv[0])).lower(),
+    ):
+        if not isinstance(cdata, dict) or cid in seen:
+            continue
+        seen.add(cid)
+        disk_info = disk_by_id.get(cid)
+        ev_map = cdata.get("events") if isinstance(cdata.get("events"), dict) else {}
+        schemes.append(
+            {
+                "id": cid,
+                "label": str(cdata.get("name") or cid),
+                "kind": "custom",
+                "builtin": False,
+                "installed": True,
+                "path": disk_info["path"] if disk_info else (Path.home() / ".local" / "share" / "sounds" / cid),
+                "count": max(len(ev_map), int(disk_info["count"]) if disk_info else 0),
+                "base_scheme": str(cdata.get("base_scheme") or "Aero7-Sounds"),
+                "overrides": dict(ev_map),
+            }
+        )
+
+    return schemes
+
+
+def get_active_sound_scheme_summary() -> tuple[str, str]:
+    """
+    Frozen cross-track contract (M9.4 -> Personalization summary card).
+    Returns (scheme_id, localized_or_display_name) for the currently active sound scheme.
+    """
+    store = _load_sound_schemes_store()
+    sound_gs = load_gsettings_schema("org.gnome.desktop.sound")
+    scheme_id = str(store.get("active_scheme") or "Aero7-Sounds")
+
+    if sound_gs is not None:
+        ev_on = True
+        if _schema_has_key(sound_gs, "event-sounds"):
+            try:
+                ev_on = bool(sound_gs.get_boolean("event-sounds"))
+            except Exception:
+                ev_on = True
+        if not ev_on:
+            return (NO_SOUNDS_SCHEME_ID, _hw_translate("snd.scheme.none"))
+        if _schema_has_key(sound_gs, "theme-name"):
+            try:
+                gs_theme = (sound_gs.get_string("theme-name") or "").strip()
+                if gs_theme:
+                    if gs_theme.endswith("-Modified") and gs_theme[:-9] in BUILTIN_SOUND_SCHEME_IDS:
+                        scheme_id = gs_theme[:-9]
+                    else:
+                        scheme_id = gs_theme
+            except Exception:
+                pass
+
+    label = _sound_scheme_display_name(scheme_id, store=store)
+    return (scheme_id, label)
+
+
+def apply_sound_scheme(scheme_id: str) -> bool:
+    """
+    Frozen cross-track contract (M9.4 -> Personalization themes & Sound page).
+    Switch and persist active sound scheme:
+      - "__none__": sets org.gnome.desktop.sound event-sounds = false
+      - Built-in 7 Aero7 schemes, system schemes, or custom schemes (~/.config/aero7-glass/sound-schemes.json):
+        sets event-sounds = true & theme-name (materializing ~/.local/share/sounds/<Scheme>/stereo/
+        and index.theme whenever custom single-event overrides exist).
+    """
+    sid = (scheme_id or "").strip()
+    if not sid:
+        return False
+
+    store = _load_sound_schemes_store()
+    sound_gs = load_gsettings_schema("org.gnome.desktop.sound")
+
+    if sid == NO_SOUNDS_SCHEME_ID:
+        store["active_scheme"] = NO_SOUNDS_SCHEME_ID
+        _save_sound_schemes_store(store)
+        if sound_gs is not None and _schema_has_key(sound_gs, "event-sounds"):
+            try:
+                sound_gs.set_boolean("event-sounds", False)
+            except Exception:
+                return False
+        return True
+
+    custom_map: dict[str, Any] = store.get("custom_schemes", {})
+    disk_by_id = {th["id"]: th for th in discover_sound_themes()}
+    is_custom = sid in custom_map and isinstance(custom_map[sid], dict)
+    is_builtin = sid in BUILTIN_SOUND_SCHEME_IDS
+    is_disk = sid in disk_by_id
+
+    if not (is_custom or is_builtin or is_disk):
+        return False
+
+    target_gs_theme = sid
+    if is_custom:
+        cdata = custom_map[sid]
+        disp_name = str(cdata.get("name") or sid)
+        base_scheme = str(cdata.get("base_scheme") or "Aero7-Sounds")
+        overrides = cdata.get("events") if isinstance(cdata.get("events"), dict) else {}
+        mat = _materialize_sound_scheme_dir(sid, disp_name, base_scheme, overrides)
+        if mat is None:
+            return False
+        target_gs_theme = sid
+    else:
+        overrides = get_effective_event_overrides(sid, store)
+        valid_ov = {k: v for k, v in overrides.items() if v and Path(v).is_file()}
+        if valid_ov:
+            mod_dir_name = f"{sid}-Modified"
+            disp_name = _sound_scheme_display_name(sid, store=store, disk_by_id=disk_by_id)
+            mat = _materialize_sound_scheme_dir(mod_dir_name, f"{disp_name} (Modified)", sid, valid_ov)
+            if mat is not None:
+                target_gs_theme = mod_dir_name
+
+    store["active_scheme"] = sid
+    _save_sound_schemes_store(store)
+
+    if sound_gs is not None:
+        try:
+            if _schema_has_key(sound_gs, "event-sounds"):
+                sound_gs.set_boolean("event-sounds", True)
+            if _schema_has_key(sound_gs, "theme-name"):
+                sound_gs.set_string("theme-name", target_gs_theme)
+        except Exception:
+            return False
+
+    # Keep startup sound desktop entry synced to the newly active scheme if enabled
+    if is_startup_sound_enabled():
+        set_startup_sound_enabled(True, scheme_id=sid)
+
+    return True
+
+
+def save_custom_sound_scheme(
+    name: str,
+    base_scheme: str,
+    overrides: dict[str, str],
+) -> dict[str, Any] | None:
+    """Save current sound scheme + custom event overrides to sound-schemes.json and materialize."""
+    clean_name = (name or "").strip()
+    if not clean_name:
+        return None
+    store = _load_sound_schemes_store()
+    custom_map: dict[str, Any] = store.setdefault("custom_schemes", {})
+
+    # Reuse ID if user overwrites an existing custom scheme with the same display name
+    existing_id: str | None = None
+    for cid, cdata in custom_map.items():
+        if isinstance(cdata, dict) and str(cdata.get("name", "")).strip().lower() == clean_name.lower():
+            existing_id = cid
+            break
+
+    base_clean = base_scheme
+    if base_clean in custom_map and isinstance(custom_map[base_clean], dict):
+        base_clean = str(custom_map[base_clean].get("base_scheme") or "Aero7-Sounds")
+    if not base_clean or base_clean == NO_SOUNDS_SCHEME_ID:
+        base_clean = "Aero7-Sounds"
+
+    scheme_id = existing_id or _sanitize_scheme_id(
+        clean_name,
+        "Aero7-Custom-",
+        existing=set(custom_map.keys()) | set(BUILTIN_SOUND_SCHEME_IDS),
+    )
+    clean_events = {
+        str(k): str(v)
+        for k, v in (overrides or {}).items()
+        if k and v and Path(str(v)).is_file()
+    }
+    entry = {
+        "id": scheme_id,
+        "name": clean_name,
+        "base_scheme": base_clean,
+        "events": clean_events,
+    }
+    custom_map[scheme_id] = entry
+    if not _save_sound_schemes_store(store):
+        return None
+    if not apply_sound_scheme(scheme_id):
+        return None
+    return entry
+
+
+def delete_custom_sound_scheme(scheme_id: str) -> bool:
+    """Delete a user-created custom sound scheme (built-in schemes cannot be deleted)."""
+    if not scheme_id or scheme_id in BUILTIN_SOUND_SCHEME_IDS:
+        return False
+    store = _load_sound_schemes_store()
+    custom_map: dict[str, Any] = store.get("custom_schemes", {})
+    if scheme_id not in custom_map:
+        return False
+    custom_map.pop(scheme_id, None)
+    was_active = store.get("active_scheme") == scheme_id
+    if was_active:
+        store["active_scheme"] = "Aero7-Sounds"
+    _save_sound_schemes_store(store)
+
+    # Remove materialized user sound theme directory safely
+    mat_dir = Path.home() / ".local" / "share" / "sounds" / scheme_id
+    if mat_dir.is_dir() and scheme_id.startswith("Aero7-Custom-"):
+        try:
+            shutil.rmtree(mat_dir)
+        except OSError:
+            pass
+
+    if was_active:
+        apply_sound_scheme("Aero7-Sounds")
+    return True
+
+
+def set_sound_event_override(scheme_id: str, event_id: str, audio_path: str | None) -> bool:
+    """Bind or clear a custom audio file override for one program event in the active scheme."""
+    if not scheme_id or not event_id:
+        return False
+    store = _load_sound_schemes_store()
+    custom_map: dict[str, Any] = store.setdefault("custom_schemes", {})
+    overrides_map: dict[str, Any] = store.setdefault("scheme_overrides", {})
+
+    if scheme_id == NO_SOUNDS_SCHEME_ID:
+        # Promote No Sounds to Aero7-Sounds override if user binds a custom event sound
+        scheme_id = "Aero7-Sounds"
+
+    if scheme_id in custom_map and isinstance(custom_map[scheme_id], dict):
+        ev_dict = custom_map[scheme_id].setdefault("events", {})
+        if not isinstance(ev_dict, dict):
+            ev_dict = {}
+            custom_map[scheme_id]["events"] = ev_dict
+        if audio_path:
+            ev_dict[event_id] = str(audio_path)
+        else:
+            ev_dict.pop(event_id, None)
+    else:
+        ev_dict = overrides_map.setdefault(scheme_id, {})
+        if not isinstance(ev_dict, dict):
+            ev_dict = {}
+            overrides_map[scheme_id] = ev_dict
+        if audio_path:
+            ev_dict[event_id] = str(audio_path)
+        else:
+            ev_dict.pop(event_id, None)
+        if not ev_dict:
+            overrides_map.pop(scheme_id, None)
+
+    if not _save_sound_schemes_store(store):
+        return False
+    return apply_sound_scheme(scheme_id)
+
+
 def find_sound_event_file(theme_name: str, event_id: str) -> Path | None:
-    search_themes = [t for t in (theme_name, "freedesktop") if t]
+    if theme_name == NO_SOUNDS_SCHEME_ID:
+        return None
+    search_themes: list[str] = []
+    if theme_name:
+        search_themes.append(theme_name)
+        if theme_name.startswith("Aero7-Sounds-"):
+            search_themes.append("Aero7-Sounds")
+    search_themes.append("freedesktop")
+
     seen: set[str] = set()
     ordered_themes: list[str] = []
     for tn in search_themes:
-        if tn not in seen:
+        if tn and tn not in seen:
             seen.add(tn)
             ordered_themes.append(tn)
 
-    roots = [
-        Path.home() / ".local" / "share" / "sounds",
-        Path("/usr/local/share/sounds"),
-        Path("/usr/share/sounds"),
-    ]
-    exts = (".wav", ".oga", ".ogg", ".flac")
+    roots = _sound_search_roots()
     for tn in ordered_themes:
         for root in roots:
             stereo = root / tn / "stereo"
             if not stereo.is_dir():
                 continue
-            for ext in exts:
+            for ext in SOUND_EXTS:
                 cand = stereo / f"{event_id}{ext}"
                 if cand.is_file():
                     return cand
     return None
 
 
+def resolve_sound_event_file(scheme_id: str, event_id: str) -> tuple[Path | None, str]:
+    """
+    Resolve the effective audio file for (scheme_id, event_id).
+    Returns (Path | None, source_kind) where source_kind is 'custom' | 'scheme' | 'fallback' | 'none'.
+    """
+    if not scheme_id or scheme_id == NO_SOUNDS_SCHEME_ID:
+        return None, "none"
+
+    store = _load_sound_schemes_store()
+    overrides = get_effective_event_overrides(scheme_id, store)
+    ov_raw = overrides.get(event_id)
+    if ov_raw:
+        ov_p = Path(ov_raw)
+        if ov_p.is_file():
+            return ov_p, "custom"
+
+    # Build lookup chain: custom base -> scheme -> Aero7-Sounds -> freedesktop
+    chain: list[tuple[str, str]] = []
+    if scheme_id in store["custom_schemes"] and isinstance(store["custom_schemes"][scheme_id], dict):
+        base = str(store["custom_schemes"][scheme_id].get("base_scheme") or "Aero7-Sounds")
+        chain.append((scheme_id, "custom"))
+        if base and base != scheme_id:
+            chain.append((base, "scheme"))
+    else:
+        chain.append((scheme_id, "scheme"))
+
+    if scheme_id.startswith("Aero7-Sounds-"):
+        chain.append(("Aero7-Sounds", "scheme"))
+    elif scheme_id != "Aero7-Sounds":
+        chain.append(("Aero7-Sounds", "fallback"))
+    chain.append(("freedesktop", "fallback"))
+
+    roots = _sound_search_roots()
+    seen_t: set[str] = set()
+    for tn, kind in chain:
+        if not tn or tn in seen_t:
+            continue
+        seen_t.add(tn)
+        for root in roots:
+            stereo = root / tn / "stereo"
+            if not stereo.is_dir():
+                continue
+            for ext in SOUND_EXTS:
+                cand = stereo / f"{event_id}{ext}"
+                if cand.is_file():
+                    return cand, kind
+    return None, "none"
+
+
 def play_sound_event_async(
     theme_name: str,
     event_id: str,
     on_error: Callable[[str], None] | None = None,
+    *,
+    file_path: Path | str | None = None,
 ) -> None:
-    sound_file = find_sound_event_file(theme_name, event_id)
-    canberra = shutil.which("canberra-gtk-play")
+    sound_file: Path | None = None
+    if file_path is not None:
+        cand = Path(file_path)
+        if cand.is_file():
+            sound_file = cand
+    if sound_file is None:
+        resolved, _kind = resolve_sound_event_file(theme_name, event_id)
+        sound_file = resolved if resolved is not None else find_sound_event_file(theme_name, event_id)
+
     paplay = shutil.which("paplay")
     pwplay = shutil.which("pw-play")
+    canberra = shutil.which("canberra-gtk-play")
 
-    if not canberra and not paplay and not pwplay:
+    if not paplay and not pwplay and not canberra:
         if on_error:
             on_error("player_missing")
         return
 
     cmd: list[str] | None = None
-    if canberra:
-        if sound_file is not None:
+    if sound_file is not None:
+        # Prefer direct paplay / pw-play for explicit auditioning so GSettings event-sounds=false never silences preview
+        if paplay:
+            cmd = [paplay, str(sound_file)]
+        elif pwplay:
+            cmd = [pwplay, str(sound_file)]
+        elif canberra:
             cmd = [canberra, "-f", str(sound_file)]
-        else:
-            cmd = [canberra, "-i", event_id]
-    elif sound_file is not None and paplay:
-        cmd = [paplay, str(sound_file)]
-    elif sound_file is not None and pwplay:
-        cmd = [pwplay, str(sound_file)]
+    elif canberra and theme_name != NO_SOUNDS_SCHEME_ID:
+        cmd = [canberra, "-i", event_id]
     else:
         if on_error:
             on_error("event_missing")
@@ -1904,43 +3398,22 @@ def _resolve_cursor_surface(
 
 
 def _draw_fallback_cursor_vector(cr: cairo.Context, role: str, cx: float, cy: float, px: float) -> None:
-    """Clean Aero-style procedural fallback pointer when XCursor binary is unavailable."""
+    """Clean Aero-style procedural fallback pointer for all 15 Win7 roles (plus legacy aliases)."""
+    norm_role = {
+        "default": "normal",
+        "pointer": "link",
+        "progress": "working",
+        "wait": "busy",
+    }.get(role, role)
+
     s = px / 32.0
     cr.save()
-    cr.translate(cx - 10.0 * s, cy - 12.0 * s)
+    cr.translate(cx - 12.0 * s, cy - 13.0 * s)
     cr.scale(s, s)
 
-    if role == "text":
-        cr.set_line_width(2.0)
-        cr.set_source_rgb(0.10, 0.14, 0.20)
-        cr.move_to(10, 3)
-        cr.line_to(10, 23)
-        cr.move_to(6, 3)
-        cr.line_to(14, 3)
-        cr.move_to(6, 23)
-        cr.line_to(14, 23)
-        cr.stroke()
-    elif role == "wait":
-        cr.set_line_width(3.0)
-        cr.set_source_rgba(0.12, 0.56, 0.88, 0.35)
-        cr.arc(11, 13, 8.5, 0, math.tau)
-        cr.stroke()
-        cr.set_source_rgb(0.10, 0.64, 0.94)
-        cr.arc(11, 13, 8.5, -math.pi * 0.4, math.pi * 0.75)
-        cr.stroke()
-    elif role == "move":
-        cr.set_line_width(2.0)
-        cr.set_source_rgb(0.12, 0.24, 0.40)
-        cr.move_to(11, 3)
-        cr.line_to(11, 23)
-        cr.move_to(1, 13)
-        cr.line_to(21, 13)
-        cr.stroke()
-        for dx, dy in ((0, -10), (0, 10), (-10, 0), (10, 0)):
-            cr.arc(11 + dx, 13 + dy, 2.2, 0, math.tau)
-            cr.fill()
-    else:
-        # Classic white Aero arrow with crisp dark outline
+    def _draw_arrow(ox: float = 0.0, oy: float = 0.0) -> None:
+        cr.save()
+        cr.translate(ox, oy)
         cr.move_to(3, 2)
         cr.line_to(3, 21)
         cr.line_to(8, 16.5)
@@ -1954,30 +3427,716 @@ def _draw_fallback_cursor_vector(cr: cairo.Context, role: str, cx: float, cy: fl
         cr.set_line_width(1.6)
         cr.set_source_rgb(0.10, 0.16, 0.26)
         cr.stroke()
-        if role == "progress":
-            cr.set_line_width(2.2)
-            cr.set_source_rgb(0.12, 0.66, 0.96)
-            cr.arc(19.5, 19.5, 4.8, 0, math.tau * 0.75)
-            cr.stroke()
-        elif role == "pointer":
-            cr.set_source_rgb(0.16, 0.56, 0.90)
-            cr.arc(18.5, 6.0, 2.8, 0, math.tau)
-            cr.fill()
+        cr.restore()
+
+    def _draw_double_arrow(angle: float) -> None:
+        cr.save()
+        cr.translate(12, 13)
+        cr.rotate(angle)
+        cr.move_to(0, -10.5)
+        cr.line_to(-4.2, -5.5)
+        cr.line_to(-1.6, -5.5)
+        cr.line_to(-1.6, 5.5)
+        cr.line_to(-4.2, 5.5)
+        cr.line_to(0, 10.5)
+        cr.line_to(4.2, 5.5)
+        cr.line_to(1.6, 5.5)
+        cr.line_to(1.6, -5.5)
+        cr.line_to(4.2, -5.5)
+        cr.close_path()
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.fill_preserve()
+        cr.set_line_width(1.4)
+        cr.set_source_rgb(0.10, 0.16, 0.26)
+        cr.stroke()
+        cr.restore()
+
+    if norm_role == "text":
+        cr.set_line_width(2.2)
+        cr.set_source_rgb(0.10, 0.14, 0.20)
+        cr.move_to(12, 3)
+        cr.line_to(12, 23)
+        cr.move_to(8, 3)
+        cr.line_to(16, 3)
+        cr.move_to(8, 23)
+        cr.line_to(16, 23)
+        cr.stroke()
+    elif norm_role == "busy":
+        cr.set_line_width(3.0)
+        cr.set_source_rgba(0.12, 0.56, 0.88, 0.32)
+        cr.arc(12, 13, 8.5, 0, math.tau)
+        cr.stroke()
+        cr.set_source_rgb(0.10, 0.64, 0.94)
+        cr.arc(12, 13, 8.5, -math.pi * 0.45, math.pi * 0.72)
+        cr.stroke()
+    elif norm_role == "precision":
+        cr.set_line_width(1.8)
+        cr.set_source_rgb(0.10, 0.16, 0.26)
+        cr.move_to(12, 2)
+        cr.line_to(12, 9.5)
+        cr.move_to(12, 16.5)
+        cr.line_to(12, 24)
+        cr.move_to(1, 13)
+        cr.line_to(8.5, 13)
+        cr.move_to(15.5, 13)
+        cr.line_to(23, 13)
+        cr.stroke()
+        cr.arc(12, 13, 1.3, 0, math.tau)
+        cr.fill()
+    elif norm_role == "unavailable":
+        cr.set_line_width(2.6)
+        cr.set_source_rgb(0.82, 0.14, 0.14)
+        cr.arc(12, 13, 8.2, 0, math.tau)
+        cr.stroke()
+        cr.move_to(6.3, 7.3)
+        cr.line_to(17.7, 18.7)
+        cr.stroke()
+    elif norm_role == "handwriting":
+        cr.save()
+        cr.translate(12, 13)
+        cr.rotate(-math.pi / 4.0)
+        cr.move_to(-9, -2.5)
+        cr.line_to(6, -2.5)
+        cr.line_to(9.5, 0)
+        cr.line_to(6, 2.5)
+        cr.line_to(-9, 2.5)
+        cr.close_path()
+        cr.set_source_rgb(1.0, 0.96, 0.72)
+        cr.fill_preserve()
+        cr.set_line_width(1.4)
+        cr.set_source_rgb(0.14, 0.20, 0.28)
+        cr.stroke()
+        cr.restore()
+    elif norm_role == "resize_v":
+        _draw_double_arrow(0.0)
+    elif norm_role == "resize_h":
+        _draw_double_arrow(math.pi / 2.0)
+    elif norm_role == "resize_d1":
+        _draw_double_arrow(-math.pi / 4.0)
+    elif norm_role == "resize_d2":
+        _draw_double_arrow(math.pi / 4.0)
+    elif norm_role == "move":
+        _draw_double_arrow(0.0)
+        _draw_double_arrow(math.pi / 2.0)
+    elif norm_role == "alternate":
+        cr.move_to(12, 2)
+        cr.line_to(5.5, 13)
+        cr.line_to(9.5, 13)
+        cr.line_to(9.5, 24)
+        cr.line_to(14.5, 24)
+        cr.line_to(14.5, 13)
+        cr.line_to(18.5, 13)
+        cr.close_path()
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.fill_preserve()
+        cr.set_line_width(1.5)
+        cr.set_source_rgb(0.10, 0.16, 0.26)
+        cr.stroke()
+    elif norm_role == "link":
+        # Stylized pointing hand
+        cr.move_to(9.5, 2.5)
+        cr.line_to(12.5, 2.5)
+        cr.line_to(12.5, 10.5)
+        cr.line_to(18.5, 10.5)
+        cr.line_to(19.5, 19.5)
+        cr.line_to(15.5, 23.5)
+        cr.line_to(8.5, 23.5)
+        cr.line_to(5.0, 17.0)
+        cr.line_to(6.8, 14.5)
+        cr.line_to(9.5, 16.5)
+        cr.close_path()
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.fill_preserve()
+        cr.set_line_width(1.5)
+        cr.set_source_rgb(0.10, 0.16, 0.26)
+        cr.stroke()
+    elif norm_role == "help":
+        _draw_arrow(-1.0, 0.0)
+        cr.set_source_rgb(0.08, 0.36, 0.72)
+        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(12.5)
+        cr.move_to(15.5, 22.0)
+        cr.show_text("?")
+    elif norm_role == "working":
+        _draw_arrow(-1.0, 0.0)
+        cr.set_line_width(2.2)
+        cr.set_source_rgba(0.12, 0.56, 0.88, 0.35)
+        cr.arc(19.0, 19.5, 4.8, 0, math.tau)
+        cr.stroke()
+        cr.set_source_rgb(0.10, 0.66, 0.96)
+        cr.arc(19.0, 19.5, 4.8, -0.5, math.pi * 1.1)
+        cr.stroke()
+    else:
+        _draw_arrow(0.0, 0.0)
     cr.restore()
 
 
-def make_mouse_diagram_widget(is_left_handed: Callable[[], bool]) -> Gtk.DrawingArea:
+# ---------------------------------------------------------------------------
+# Mouse Preferences, Double-Click Mapping & Custom Cursor Theme Generator
+# ---------------------------------------------------------------------------
+
+def default_mouse_prefs() -> dict[str, Any]:
+    return {
+        "version": 1,
+        "click_lock": False,
+        "pointer_shadow": True,
+        "allow_theme_cursors": True,
+        "snap_to_default": False,
+        "show_trails": False,
+        "trail_length": 5,
+        "hide_while_typing": True,
+        "wheel_mode": "lines",
+        "wheel_lines": 3,
+        "wheel_h_chars": 3,
+        "active_cursor_scheme": "",
+        "active_cursor_overrides": {},
+    }
+
+
+def _load_mouse_prefs() -> dict[str, Any]:
+    prefs = _read_json_dict(_mouse_prefs_path(), default_mouse_prefs())
+    if not isinstance(prefs.get("active_cursor_overrides"), dict):
+        prefs["active_cursor_overrides"] = {}
+    return prefs
+
+
+def _save_mouse_prefs(prefs: dict[str, Any]) -> bool:
+    return _write_json_dict(_mouse_prefs_path(), prefs)
+
+
+def _load_cursor_schemes_store() -> dict[str, Any]:
+    store = _read_json_dict(
+        _cursor_schemes_path(),
+        {"version": 1, "custom_schemes": {}},
+    )
+    if not isinstance(store.get("custom_schemes"), dict):
+        store["custom_schemes"] = {}
+    return store
+
+
+def _save_cursor_schemes_store(store: dict[str, Any]) -> bool:
+    return _write_json_dict(_cursor_schemes_path(), store)
+
+
+def double_click_ms_to_slider(ms: int) -> float:
+    """Reverse-map GNOME double-click milliseconds (900..180ms) to Win7 Slow(0)..Fast(10) slider."""
+    clamped = max(DOUBLE_CLICK_MIN_MS, min(DOUBLE_CLICK_MAX_MS, int(ms)))
+    span = float(DOUBLE_CLICK_MAX_MS - DOUBLE_CLICK_MIN_MS)
+    return round(((DOUBLE_CLICK_MAX_MS - clamped) / span) * 10.0, 2)
+
+
+def slider_to_double_click_ms(slider_val: float) -> int:
+    """Map Win7 Slow(0)..Fast(10) double-click slider to GNOME milliseconds (900..180ms)."""
+    clamped = max(0.0, min(10.0, float(slider_val)))
+    span = float(DOUBLE_CLICK_MAX_MS - DOUBLE_CLICK_MIN_MS)
+    return int(round(DOUBLE_CLICK_MAX_MS - (clamped / 10.0) * span))
+
+
+def _rgba_bytes_to_xcur_argb(w: int, h: int, rgba: bytes | bytearray) -> list[int]:
+    out: list[int] = []
+    n_px = w * h
+    for i in range(n_px):
+        o = i * 4
+        r, g, b, a = rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]
+        if a == 0:
+            out.append(0)
+        elif a == 255:
+            out.append((255 << 24) | (r << 16) | (g << 8) | b)
+        else:
+            pr = (r * a + 127) // 255
+            pg = (g * a + 127) // 255
+            pb = (b * a + 127) // 255
+            out.append((a << 24) | (pr << 16) | (pg << 8) | pb)
+    return out
+
+
+def _decode_png_bytes_pure(blob: bytes) -> tuple[int, int, bytes] | None:
+    """Minimal pure-Python PNG decoder (8-bit RGB/RGBA) used when GdkPixbuf is unavailable."""
+    if len(blob) < 33 or blob[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    w = h = bit_depth = color_type = 0
+    idat = bytearray()
+    while pos + 12 <= len(blob):
+        clen, ctype = struct.unpack_from(">I4s", blob, pos)
+        pos += 8
+        if pos + clen + 4 > len(blob):
+            break
+        chunk = blob[pos : pos + clen]
+        pos += clen + 4
+        if ctype == b"IHDR" and len(chunk) >= 13:
+            w, h, bit_depth, color_type = struct.unpack_from(">IIBB", chunk, 0)
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    if w <= 0 or h <= 0 or w > 256 or h > 256 or bit_depth != 8 or color_type not in (2, 6):
+        return None
+    try:
+        raw = zlib.decompress(bytes(idat))
+    except Exception:
+        return None
+    bpp = 4 if color_type == 6 else 3
+    stride = w * bpp
+    if len(raw) < h * (stride + 1):
+        return None
+    prev = bytearray(stride)
+    out = bytearray()
+    off = 0
+    for _y in range(h):
+        flt = raw[off]
+        off += 1
+        cur = bytearray(raw[off : off + stride])
+        off += stride
+        if flt == 1:
+            for i in range(bpp, stride):
+                cur[i] = (cur[i] + cur[i - bpp]) & 0xFF
+        elif flt == 2:
+            for i in range(stride):
+                cur[i] = (cur[i] + prev[i]) & 0xFF
+        elif flt == 3:
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (cur[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif flt == 4:
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                cur[i] = (cur[i] + pr) & 0xFF
+        if color_type == 6:
+            out.extend(cur)
+        else:
+            for x in range(w):
+                xo = x * 3
+                out.extend((cur[xo], cur[xo + 1], cur[xo + 2], 255))
+        prev = cur
+    return w, h, bytes(out)
+
+
+def _decode_dib_to_rgba(dib: bytes) -> tuple[int, int, bytes] | None:
+    """Decode Windows ICO/CUR DIB (32/24/8/4/1bpp) into top-down straight RGBA bytes."""
+    if len(dib) < 40:
+        return None
+    hdr_sz, w, raw_h, _planes, bpp, comp, _img_sz, _xr, _yr, clr_used, _imp = struct.unpack_from(
+        "<IiiHHIIiiII", dib, 0
+    )
+    if hdr_sz < 40 or w <= 0 or w > 256 or comp != 0:
+        return None
+    top_down = raw_h < 0
+    h = abs(raw_h) // 2 if abs(raw_h) == 2 * w else abs(raw_h)
+    if h <= 0 or h > 256:
+        return None
+
+    pal_off = hdr_sz
+    pal_entries = clr_used if clr_used else (1 << bpp if bpp <= 8 else 0)
+    palette: list[tuple[int, int, int]] = []
+    if bpp <= 8:
+        for i in range(pal_entries):
+            po = pal_off + i * 4
+            if po + 4 <= len(dib):
+                b, g, r, _ = dib[po : po + 4]
+                palette.append((r, g, b))
+    xor_off = pal_off + (pal_entries * 4 if bpp <= 8 else 0)
+    xor_stride = ((w * bpp + 31) // 32) * 4
+    and_off = xor_off + xor_stride * h
+    and_stride = ((w + 31) // 32) * 4
+    if xor_off + xor_stride * h > len(dib):
+        return None
+    has_and = and_off + and_stride * h <= len(dib)
+
+    rgba = bytearray(w * h * 4)
+    has_alpha = False
+    for dst_y in range(h):
+        src_y = dst_y if top_down else (h - 1 - dst_y)
+        row_off = xor_off + src_y * xor_stride
+        for x in range(w):
+            o = (dst_y * w + x) * 4
+            if bpp == 32:
+                po = row_off + x * 4
+                b, g, r, a = dib[po], dib[po + 1], dib[po + 2], dib[po + 3]
+                if a:
+                    has_alpha = True
+                rgba[o : o + 4] = bytes((r, g, b, a))
+            elif bpp == 24:
+                po = row_off + x * 3
+                b, g, r = dib[po], dib[po + 1], dib[po + 2]
+                rgba[o : o + 4] = bytes((r, g, b, 255))
+            elif bpp == 8:
+                idx = dib[row_off + x]
+                r, g, b = palette[idx] if idx < len(palette) else (0, 0, 0)
+                rgba[o : o + 4] = bytes((r, g, b, 255))
+            elif bpp == 4:
+                byte_v = dib[row_off + (x // 2)]
+                idx = (byte_v >> 4) if (x % 2 == 0) else (byte_v & 0x0F)
+                r, g, b = palette[idx] if idx < len(palette) else (0, 0, 0)
+                rgba[o : o + 4] = bytes((r, g, b, 255))
+            elif bpp == 1:
+                bit = (dib[row_off + (x // 8)] >> (7 - (x % 8))) & 1
+                r, g, b = palette[bit] if bit < len(palette) else (255 * bit, 255 * bit, 255 * bit)
+                rgba[o : o + 4] = bytes((r, g, b, 255))
+            else:
+                return None
+
+    if has_and and (bpp != 32 or not has_alpha):
+        for dst_y in range(h):
+            src_y = dst_y if top_down else (h - 1 - dst_y)
+            arow = and_off + src_y * and_stride
+            for x in range(w):
+                masked = (dib[arow + (x // 8)] >> (7 - (x % 8))) & 1
+                o = (dst_y * w + x) * 4
+                rgba[o + 3] = 0 if masked else 255
+
+    return w, h, bytes(rgba)
+
+
+def _decode_image_via_pixbuf(path: Path, max_dim: int = 64) -> tuple[int, int, bytes] | None:
+    if GdkPixbuf is None:
+        return None
+    try:
+        pb = GdkPixbuf.Pixbuf.new_from_file(str(path))
+        if pb is None:
+            return None
+        w, h = pb.get_width(), pb.get_height()
+        if w <= 0 or h <= 0:
+            return None
+        if max(w, h) > max_dim:
+            scale = float(max_dim) / float(max(w, h))
+            nw = max(1, int(round(w * scale)))
+            nh = max(1, int(round(h * scale)))
+            pb = pb.scale_simple(nw, nh, GdkPixbuf.InterpType.BILINEAR)
+            if pb is None:
+                return None
+            w, h = pb.get_width(), pb.get_height()
+        if not pb.get_has_alpha():
+            pb = pb.add_alpha(False, 0, 0, 0)
+        rs = pb.get_rowstride()
+        raw = pb.get_pixels()
+        if rs == w * 4:
+            return w, h, bytes(raw[: w * h * 4])
+        out = bytearray(w * h * 4)
+        for y in range(h):
+            out[y * w * 4 : (y + 1) * w * 4] = raw[y * rs : y * rs + w * 4]
+        return w, h, bytes(out)
+    except Exception:
+        return None
+
+
+def _parse_cur_blob_frames(blob: bytes, target_size: int = 32) -> list[tuple[int, int, int, int, list[int]]]:
+    """Parse Windows .cur/.ico binary blob -> [(w, h, hx, hy, argb_pixels), ...]."""
+    if len(blob) < 6:
+        return []
+    _res, itype, count = struct.unpack_from("<HHH", blob, 0)
+    if itype not in (1, 2) or count == 0 or count > 64:
+        return []
+    decoded: list[tuple[int, int, int, int, list[int]]] = []
+    for i in range(count):
+        eo = 6 + i * 16
+        if eo + 16 > len(blob):
+            break
+        _bw, _bh, _cc, _r, hx, hy, sz, off = struct.unpack_from("<BBBBHHII", blob, eo)
+        if off + sz > len(blob):
+            continue
+        payload = blob[off : off + sz]
+        res = (
+            _decode_png_bytes_pure(payload)
+            if payload[:8] == b"\x89PNG\r\n\x1a\n"
+            else _decode_dib_to_rgba(payload)
+        )
+        if res is None:
+            continue
+        w, h, rgba = res
+        if itype == 1:
+            hx = min(w - 1, hx if hx < w else 0)
+            hy = min(h - 1, hy if hy < h else 0)
+        else:
+            hx = min(w - 1, hx)
+            hy = min(h - 1, hy)
+        decoded.append((w, h, hx, hy, _rgba_bytes_to_xcur_argb(w, h, rgba)))
+    if not decoded:
+        return []
+    # Deduplicate by width keeping highest index/closest to target_size first
+    by_w: dict[int, tuple[int, int, int, int, list[int]]] = {}
+    for item in decoded:
+        by_w[item[0]] = item
+    return sorted(by_w.values(), key=lambda x: abs(x[0] - target_size))
+
+
+def _write_xcursor_binary(
+    out_path: Path,
+    frames: list[tuple[int, int, int, int, int, int, list[int]]],
+) -> None:
+    """Write standard X11/Wayland binary XCursor file."""
+    XCUR_IMAGE_TYPE = 0xFFFD0002
+    n = len(frames)
+    header_size = 16
+    offset = header_size + n * 12
+    toc = bytearray()
+    chunks = bytearray()
+    for nominal, w, h, hx, hy, delay_ms, pixels in frames:
+        toc += struct.pack("<III", XCUR_IMAGE_TYPE, nominal, offset)
+        ch = bytearray(struct.pack("<IIIIIIIII", 36, XCUR_IMAGE_TYPE, nominal, 1, w, h, hx, hy, delay_ms))
+        ch += struct.pack(f"<{len(pixels)}I", *pixels)
+        chunks += ch
+        offset += len(ch)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(b"Xcur" + struct.pack("<III", header_size, 0x00010000, n) + bytes(toc) + bytes(chunks))
+
+
+def _argb_pixels_to_cairo_surface(w: int, h: int, argb_pixels: list[int]) -> cairo.ImageSurface | None:
+    if w <= 0 or h <= 0 or len(argb_pixels) != w * h:
+        return None
+    stride = cairo.ImageSurface.format_stride_for_width(cairo.FORMAT_ARGB32, w)
+    if stride != w * 4:
+        return None
+    raw = struct.pack(f"<{len(argb_pixels)}I", *argb_pixels)
+    buf = bytearray(raw)
+    if sys.byteorder != "little":
+        for off in range(0, len(buf), 4):
+            buf[off : off + 4] = buf[off : off + 4][::-1]
+    try:
+        tmp = cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_ARGB32, w, h, stride)
+        owned = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        ctx = cairo.Context(owned)
+        ctx.set_source_surface(tmp, 0, 0)
+        ctx.paint()
+        tmp.finish()
+        return owned
+    except Exception:
+        return None
+
+
+def _load_cursor_file_surface(path: Path, target_size: int = 32) -> cairo.ImageSurface | None:
+    """Load an XCursor, Windows .cur/.ico, or .png/.svg image as a Cairo ARGB32 preview surface."""
+    if not path.is_file():
+        return None
+    try:
+        head = path.read_bytes()[:16]
+    except OSError:
+        return None
+    if head[:4] == b"Xcur":
+        return _read_xcursor_surface(path, target_size)
+    if len(head) >= 6 and head[:2] == b"\x00\x00" and head[2:4] in (b"\x01\x00", b"\x02\x00"):
+        try:
+            frames = _parse_cur_blob_frames(path.read_bytes(), target_size=target_size)
+        except OSError:
+            frames = []
+        if frames:
+            w, h, _hx, _hy, argb = frames[0]
+            return _argb_pixels_to_cairo_surface(w, h, argb)
+    dec = _decode_image_via_pixbuf(path, max_dim=max(48, target_size))
+    if dec is None and head[:8] == b"\x89PNG\r\n\x1a\n":
+        try:
+            dec = _decode_png_bytes_pure(path.read_bytes())
+        except OSError:
+            dec = None
+    if dec is not None:
+        w, h, rgba = dec
+        return _argb_pixels_to_cairo_surface(w, h, _rgba_bytes_to_xcur_argb(w, h, rgba))
+    return None
+
+
+def _convert_cursor_file_to_xcursor(
+    src_path: Path,
+    out_path: Path,
+    *,
+    role_id: str = "normal",
+    target_size: int = 32,
+) -> bool:
+    """Convert/copy an XCursor, Windows .cur/.ico, or .png file into a valid Linux XCursor binary."""
+    if not src_path.is_file():
+        return False
+    try:
+        blob = src_path.read_bytes()
+    except OSError:
+        return False
+    if len(blob) >= 16 and blob[:4] == b"Xcur":
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_path, out_path)
+            return True
+        except OSError:
+            return False
+
+    if len(blob) >= 6 and blob[:2] == b"\x00\x00" and blob[2:4] in (b"\x01\x00", b"\x02\x00"):
+        parsed = _parse_cur_blob_frames(blob, target_size=target_size)
+        if parsed:
+            xframes = [(w, w, h, hx, hy, 0, px) for (w, h, hx, hy, px) in parsed]
+            try:
+                _write_xcursor_binary(out_path, xframes)
+                return True
+            except OSError:
+                return False
+
+    dec = _decode_image_via_pixbuf(src_path, max_dim=max(48, target_size))
+    if dec is None and blob[:8] == b"\x89PNG\r\n\x1a\n":
+        dec = _decode_png_bytes_pure(blob)
+    if dec is not None:
+        w, h, rgba = dec
+        centered = role_id in (
+            "busy",
+            "precision",
+            "text",
+            "unavailable",
+            "resize_v",
+            "resize_h",
+            "resize_d1",
+            "resize_d2",
+            "move",
+        )
+        hx = (w // 2) if centered else min(3, max(0, w - 1))
+        hy = (h // 2) if centered else min(2, max(0, h - 1))
+        argb = _rgba_bytes_to_xcur_argb(w, h, rgba)
+        try:
+            _write_xcursor_binary(out_path, [(max(w, h), w, h, hx, hy, 0, argb)])
+            return True
+        except OSError:
+            return False
+    return False
+
+
+def materialize_custom_cursor_theme(
+    base_theme: str,
+    overrides: dict[str, str],
+    *,
+    theme_name: str = CUSTOM_CURSOR_THEME_ID,
+    display_name: str | None = None,
+    target_size: int = 32,
+) -> Path | None:
+    """
+    Generate ~/.icons/Aero7-Custom-Cursors/ (plus ~/.local/share/icons/ symlink mirror)
+    containing index.theme + binary XCursor overrides & Freedesktop aliases.
+    """
+    icon_dir = Path.home() / ".icons" / theme_name
+    cursors_dir = icon_dir / "cursors"
+    try:
+        cursors_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+
+    # Clean stale cursor overrides so removed entries cleanly fall back to Inherits
+    try:
+        for old in list(cursors_dir.iterdir()):
+            if old.is_file() or old.is_symlink():
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+    inherits_chain: list[str] = []
+    for cand in (base_theme, "Aero7-Cursors", "Adwaita"):
+        if cand and cand != theme_name and cand not in inherits_chain:
+            inherits_chain.append(cand)
+    inherits_str = ",".join(inherits_chain) if inherits_chain else "Adwaita"
+    label = (display_name or theme_name).strip() or theme_name
+
+    index_txt = (
+        "[Icon Theme]\n"
+        f"Name={label}\n"
+        "Comment=Aero7 Custom Mouse Pointer Scheme\n"
+        f"Inherits={inherits_str}\n"
+    )
+    try:
+        (icon_dir / "index.theme").write_bytes(index_txt.encode("utf-8"))
+    except OSError:
+        return None
+
+    for role_id, raw_src in (overrides or {}).items():
+        if not raw_src:
+            continue
+        role_meta = CURSOR_ROLES_15_BY_ID.get(role_id)
+        if role_meta is None:
+            continue
+        src_p = Path(raw_src)
+        if not src_p.is_file():
+            continue
+        _rid, _lkey, canonical, aliases, _css_cur = role_meta
+        dst_canonical = cursors_dir / canonical
+        if not _convert_cursor_file_to_xcursor(
+            src_p, dst_canonical, role_id=role_id, target_size=target_size
+        ):
+            continue
+        for alias in aliases:
+            if alias == canonical:
+                continue
+            dst_alias = cursors_dir / alias
+            try:
+                if dst_alias.exists() or dst_alias.is_symlink():
+                    dst_alias.unlink()
+                os.symlink(canonical, dst_alias)
+            except OSError:
+                try:
+                    shutil.copy2(dst_canonical, dst_alias)
+                except OSError:
+                    pass
+
+    # Mirror/symlink into ~/.local/share/icons/ so GTK4 & Mutter Wayland discover it immediately
+    xdg_icons = Path.home() / ".local" / "share" / "icons"
+    xdg_link = xdg_icons / theme_name
+    try:
+        xdg_icons.mkdir(parents=True, exist_ok=True)
+        if xdg_link.is_symlink():
+            if xdg_link.resolve() != icon_dir.resolve():
+                xdg_link.unlink()
+                os.symlink(icon_dir, xdg_link)
+        elif not xdg_link.exists():
+            os.symlink(icon_dir, xdg_link)
+    except OSError:
+        pass
+
+    return icon_dir
+
+
+def make_mouse_diagram_widget(
+    is_left_handed: Callable[[], bool],
+    *,
+    on_toggle: Callable[[], None] | None = None,
+) -> Gtk.DrawingArea:
     """Classic Windows 7 Mouse Properties button highlight diagram (Left vs Right primary)."""
     da = Gtk.DrawingArea()
-    da.set_content_width(68)
-    da.set_content_height(78)
+    da.set_content_width(72)
+    da.set_content_height(84)
     da.set_valign(Gtk.Align.CENTER)
+    if on_toggle is not None:
+        da.set_cursor_from_name("pointer")
+        click = Gtk.GestureClick()
+
+        def _on_pressed(_g: Gtk.GestureClick, _n: int, _x: float, _y: float) -> None:
+            on_toggle()
+            da.queue_draw()
+
+        click.connect("pressed", _on_pressed)
+        da.add_controller(click)
 
     def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
         left_hand = is_left_handed()
         cx = w / 2.0
+        # Soft ground shadow
+        cr.save()
+        cr.translate(cx, h - 8.0)
+        cr.scale(1.0, 0.28)
+        sh = cairo.RadialGradient(0, 0, 4, 0, 0, 26)
+        sh.add_color_stop_rgba(0.0, 0.06, 0.14, 0.24, 0.26)
+        sh.add_color_stop_rgba(1.0, 0.06, 0.14, 0.24, 0.0)
+        cr.set_source(sh)
+        cr.arc(0, 0, 26, 0, math.tau)
+        cr.fill()
+        cr.restore()
+
+        # Mouse cord stub at top
+        cr.set_source_rgb(0.46, 0.54, 0.64)
+        cr.set_line_width(2.0)
+        cr.move_to(cx, 1.0)
+        cr.line_to(cx, 10.0)
+        cr.stroke()
+
         # Mouse body rounded capsule
-        bx, by, bw, bh = cx - 22.0, 6.0, 44.0, 64.0
+        bx, by, bw, bh = cx - 22.0, 9.0, 44.0, 64.0
         r = 18.0
 
         def _rounded_body() -> None:
@@ -1991,7 +4150,8 @@ def make_mouse_diagram_widget(is_left_handed: Callable[[], bool]) -> Gtk.Drawing
         _rounded_body()
         body_grad = cairo.LinearGradient(bx, by, bx, by + bh)
         body_grad.add_color_stop_rgb(0.0, 0.98, 0.99, 1.0)
-        body_grad.add_color_stop_rgb(1.0, 0.85, 0.90, 0.96)
+        body_grad.add_color_stop_rgb(0.55, 0.90, 0.94, 0.98)
+        body_grad.add_color_stop_rgb(1.0, 0.80, 0.86, 0.93)
         cr.set_source(body_grad)
         cr.fill()
 
@@ -2000,8 +4160,9 @@ def make_mouse_diagram_widget(is_left_handed: Callable[[], bool]) -> Gtk.Drawing
         _rounded_body()
         cr.clip()
         btn_grad = cairo.LinearGradient(bx, by, bx, by + 30.0)
-        btn_grad.add_color_stop_rgb(0.0, 0.36, 0.72, 0.98)
-        btn_grad.add_color_stop_rgb(1.0, 0.14, 0.48, 0.82)
+        btn_grad.add_color_stop_rgb(0.0, 0.44, 0.78, 1.0)
+        btn_grad.add_color_stop_rgb(0.48, 0.22, 0.60, 0.94)
+        btn_grad.add_color_stop_rgb(1.0, 0.10, 0.42, 0.78)
         cr.set_source(btn_grad)
         if left_hand:
             cr.rectangle(cx, by, bw / 2.0, 30.0)
@@ -2009,8 +4170,16 @@ def make_mouse_diagram_widget(is_left_handed: Callable[[], bool]) -> Gtk.Drawing
             cr.rectangle(bx, by, bw / 2.0, 30.0)
         cr.fill()
 
+        # Top glass gloss highlight
+        gloss = cairo.LinearGradient(bx, by, bx, by + 14.0)
+        gloss.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.52)
+        gloss.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+        cr.set_source(gloss)
+        cr.rectangle(bx, by, bw, 14.0)
+        cr.fill()
+
         # Divider lines
-        cr.set_source_rgb(0.45, 0.56, 0.68)
+        cr.set_source_rgb(0.42, 0.54, 0.66)
         cr.set_line_width(1.0)
         cr.move_to(bx, by + 30.0)
         cr.line_to(bx + bw, by + 30.0)
@@ -2020,15 +4189,261 @@ def make_mouse_diagram_widget(is_left_handed: Callable[[], bool]) -> Gtk.Drawing
         cr.restore()
 
         # Scroll wheel pill
-        cr.set_source_rgb(0.32, 0.42, 0.54)
-        cr.rectangle(cx - 2.5, by + 8.0, 5.0, 12.0)
+        cr.set_source_rgb(0.28, 0.38, 0.50)
+        cr.rectangle(cx - 2.6, by + 7.5, 5.2, 13.0)
+        cr.fill()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.45)
+        cr.rectangle(cx - 1.4, by + 9.0, 2.0, 4.0)
         cr.fill()
 
         # Outer mouse border
         _rounded_body()
         cr.set_line_width(1.4)
-        cr.set_source_rgb(0.30, 0.44, 0.60)
+        cr.set_source_rgb(0.28, 0.42, 0.58)
         cr.stroke()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_folder_dblclick_widget(
+    get_threshold_ms: Callable[[], int],
+    *,
+    on_toggled: Callable[[bool], None] | None = None,
+) -> tuple[Gtk.DrawingArea, Callable[[], None]]:
+    """
+    Authentic Windows 7 Double-Click Test Folder widget.
+    Detects consecutive clicks strictly against the live slider threshold (get_threshold_ms())
+    and toggles a glossy Aero yellow folder between Closed and Open with a pop bounce.
+    """
+    da = Gtk.DrawingArea()
+    da.set_content_width(68)
+    da.set_content_height(64)
+    da.set_halign(Gtk.Align.CENTER)
+    da.set_valign(Gtk.Align.CENTER)
+    da.set_cursor_from_name("pointer")
+
+    state: dict[str, Any] = {
+        "open": False,
+        "last_click_ms": 0.0,
+        "last_x": -999.0,
+        "last_y": -999.0,
+        "pulse": 0.0,
+        "timer_id": 0,
+    }
+
+    def _cancel_timer() -> None:
+        tid = state.get("timer_id", 0)
+        if tid:
+            try:
+                GLib.source_remove(tid)
+            except Exception:
+                pass
+            state["timer_id"] = 0
+
+    def _start_pulse() -> None:
+        _cancel_timer()
+        state["pulse"] = 1.0
+
+        def _tick() -> bool:
+            state["pulse"] = max(0.0, float(state["pulse"]) - 0.18)
+            da.queue_draw()
+            if state["pulse"] <= 0.01:
+                state["timer_id"] = 0
+                return False
+            return True
+
+        state["timer_id"] = GLib.timeout_add(24, _tick)
+
+    click_ctrl = Gtk.GestureClick()
+    click_ctrl.set_button(0)
+
+    def _on_click(_g: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
+        now_ms = time.monotonic() * 1000.0
+        dt = now_ms - float(state["last_click_ms"])
+        dist = math.hypot(x - float(state["last_x"]), y - float(state["last_y"]))
+        thresh = max(DOUBLE_CLICK_MIN_MS, min(DOUBLE_CLICK_MAX_MS, int(get_threshold_ms())))
+        if 15.0 <= dt <= float(thresh) and dist <= 24.0:
+            state["open"] = not bool(state["open"])
+            state["last_click_ms"] = 0.0
+            _start_pulse()
+            da.queue_draw()
+            if on_toggled is not None:
+                on_toggled(bool(state["open"]))
+        else:
+            state["last_click_ms"] = now_ms
+            state["last_x"] = x
+            state["last_y"] = y
+
+    click_ctrl.connect("pressed", _on_click)
+    da.add_controller(click_ctrl)
+    da.connect("destroy", lambda _w: _cancel_timer())
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        is_open = bool(state["open"])
+        pulse = float(state["pulse"])
+        cx, cy = w / 2.0, h / 2.0
+
+        # Subtle sparkle ring when double-click succeeds
+        if pulse > 0.02:
+            cr.save()
+            cr.set_source_rgba(0.18, 0.62, 0.96, 0.45 * pulse)
+            cr.set_line_width(2.0)
+            cr.arc(cx, cy, 18.0 + (1.0 - pulse) * 14.0, 0, math.tau)
+            cr.stroke()
+            cr.restore()
+
+        cr.save()
+        scale = 1.0 + 0.08 * math.sin(pulse * math.pi)
+        cr.translate(cx, cy + 2.0)
+        cr.scale(scale, scale)
+        cr.translate(-22.0, -18.0)
+
+        # Back folder plate + tab
+        cr.move_to(2, 6)
+        cr.line_to(16, 6)
+        cr.line_to(20, 10)
+        cr.line_to(41, 10)
+        cr.line_to(41, 34)
+        cr.line_to(2, 34)
+        cr.close_path()
+        back_g = cairo.LinearGradient(0, 6, 0, 34)
+        back_g.add_color_stop_rgb(0.0, 0.99, 0.87, 0.42)
+        back_g.add_color_stop_rgb(1.0, 0.88, 0.66, 0.16)
+        cr.set_source(back_g)
+        cr.fill_preserve()
+        cr.set_line_width(1.1)
+        cr.set_source_rgb(0.68, 0.48, 0.10)
+        cr.stroke()
+
+        if is_open:
+            # Crisp white document sheets peeking out of open folder
+            cr.rectangle(7, 4, 24, 24)
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.66, 0.74, 0.82)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+            cr.set_source_rgb(0.42, 0.62, 0.84)
+            for ly in (9, 13, 17):
+                cr.move_to(11, ly)
+                cr.line_to(26, ly)
+            cr.stroke()
+
+            # Tilted open front flap
+            cr.move_to(2, 34)
+            cr.line_to(7, 17)
+            cr.line_to(44, 17)
+            cr.line_to(40, 34)
+            cr.close_path()
+            front_g = cairo.LinearGradient(0, 17, 0, 34)
+            front_g.add_color_stop_rgb(0.0, 1.0, 0.94, 0.58)
+            front_g.add_color_stop_rgb(0.55, 0.98, 0.82, 0.30)
+            front_g.add_color_stop_rgb(1.0, 0.92, 0.68, 0.16)
+            cr.set_source(front_g)
+            cr.fill_preserve()
+            cr.set_line_width(1.1)
+            cr.set_source_rgb(0.68, 0.48, 0.10)
+            cr.stroke()
+        else:
+            # Closed front folder cover with Win7 gloss bar
+            cr.rectangle(2, 12, 39, 22)
+            front_g = cairo.LinearGradient(0, 12, 0, 34)
+            front_g.add_color_stop_rgb(0.0, 1.0, 0.93, 0.56)
+            front_g.add_color_stop_rgb(0.45, 0.99, 0.84, 0.34)
+            front_g.add_color_stop_rgb(1.0, 0.92, 0.70, 0.18)
+            cr.set_source(front_g)
+            cr.fill_preserve()
+            cr.set_line_width(1.1)
+            cr.set_source_rgb(0.68, 0.48, 0.10)
+            cr.stroke()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.55)
+            cr.rectangle(3, 13, 37, 3)
+            cr.fill()
+        cr.restore()
+
+    da.set_draw_func(_draw)
+    return da, _cancel_timer
+
+
+def _make_mp_option_icon(kind: str) -> Gtk.DrawingArea:
+    """Compact Win7 Mouse Properties Cairo illustration (38x34) for Pointer Options & Wheel tabs."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(38)
+    da.set_content_height(34)
+    da.set_valign(Gtk.Align.START)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        cx, cy = w / 2.0, h / 2.0
+        if kind == "motion":
+            # Arrow with horizontal speed lines
+            cr.set_source_rgba(0.24, 0.56, 0.86, 0.70)
+            cr.set_line_width(1.4)
+            for y_off, x0 in ((10, 4), (16, 2), (22, 6)):
+                cr.move_to(x0, y_off)
+                cr.line_to(14, y_off)
+            cr.stroke()
+            _draw_fallback_cursor_vector(cr, "normal", cx + 6, cy + 1, 22.0)
+        elif kind == "snap":
+            # Tiny Win7 OK button + arrow pointing at it
+            cr.rectangle(4, 14, 24, 13)
+            cr.set_source_rgb(0.92, 0.95, 0.99)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.24, 0.50, 0.72)
+            cr.set_line_width(1.2)
+            cr.stroke()
+            cr.set_source_rgb(0.12, 0.22, 0.34)
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+            cr.set_font_size(8.5)
+            cr.move_to(9, 23.5)
+            cr.show_text("OK")
+            _draw_fallback_cursor_vector(cr, "normal", cx + 7, cy - 2, 18.0)
+        elif kind == "trails":
+            for i, alpha in enumerate((0.22, 0.48, 0.96)):
+                cr.save()
+                cr.translate(i * 6.5 - 6.0, i * 2.0 - 2.0)
+                cr.set_source_rgba(0.14, 0.30, 0.48, alpha)
+                _draw_fallback_cursor_vector(cr, "normal", cx, cy, 18.0)
+                cr.restore()
+        elif kind == "typing":
+            cr.rectangle(5, 6, 28, 22)
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.48, 0.58, 0.68)
+            cr.set_line_width(1.1)
+            cr.stroke()
+            cr.set_source_rgb(0.26, 0.34, 0.44)
+            for y_off, x1 in ((12, 26), (17, 22), (22, 28)):
+                cr.move_to(9, y_off)
+                cr.line_to(x1, y_off)
+            cr.stroke()
+        elif kind == "ctrl":
+            # Sonar concentric rings around pointer
+            for rad, alpha in ((13.0, 0.35), (9.0, 0.60), (5.0, 0.85)):
+                cr.set_source_rgba(0.14, 0.52, 0.88, alpha)
+                cr.set_line_width(1.3)
+                cr.arc(cx, cy, rad, 0, math.tau)
+                cr.stroke()
+            _draw_fallback_cursor_vector(cr, "normal", cx + 2, cy + 2, 16.0)
+        elif kind in ("wheel_v", "wheel_h"):
+            # Mini mouse with vertical or horizontal scroll arrows
+            cr.set_source_rgb(0.92, 0.95, 0.99)
+            cr.arc(cx, cy, 11.0, 0, math.tau)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.32, 0.46, 0.62)
+            cr.set_line_width(1.2)
+            cr.stroke()
+            cr.set_source_rgb(0.16, 0.50, 0.84)
+            cr.set_line_width(2.0)
+            if kind == "wheel_v":
+                cr.move_to(cx, cy - 8)
+                cr.line_to(cx, cy + 8)
+                cr.stroke()
+            else:
+                cr.move_to(cx - 8, cy)
+                cr.line_to(cx + 8, cy)
+                cr.stroke()
 
     da.set_draw_func(_draw)
     return da
@@ -2193,31 +4608,51 @@ def apply_gio_mime_default(mime_types: tuple[str, ...], desktop_id: str) -> tupl
 
 
 # ---------------------------------------------------------------------------
-# Sub-Page 1: Sound (PipeWire / PulseAudio + Aero7-Sounds Event Preview)
+# Sub-Page 1: Sound (PipeWire / PulseAudio + Win7 Sound Schemes & Events)
 # ---------------------------------------------------------------------------
 
-def rebuild_sound_page(win: Any) -> None:
+def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
     container = win._page_containers["sound"]
     _clear_box(container)
     t = win.i18n.t
+    lang = getattr(win.i18n, "lang", None)
+    win._sound_from_personalization = bool(from_personalization)
 
     audio = collect_audio_state()
     sound_gs = load_gsettings_schema("org.gnome.desktop.sound")
-    themes = discover_sound_themes()
+    schemes = discover_sound_schemes(lang=lang)
+    active_scheme_id, _active_scheme_label = get_active_sound_scheme_summary()
 
-    shell, pane = win._make_subpage_shell(
-        "sound",
-        primary_links=[
+    if from_personalization:
+        primary_links = [
+            (t("snd.back_personalization"), lambda: win.navigate("personalization"), False),
+            (t("app.sound"), lambda: None, True),
+            (t("mouse.open_pointers_link"), lambda: open_mouse_properties_dialog(win, "pointers"), False),
+            (t("snd.btn_gnome"), lambda: win._dispatch_action(("gcc", "sound")), False),
+        ]
+        see_also_links = [
+            (t("app.display"), lambda: win.navigate("display")),
+            (t("app.mouse"), lambda: win.navigate("mouse")),
+            (t("app.power"), lambda: win.navigate("power")),
+            (t("app.default_programs"), lambda: win.navigate("default_programs")),
+        ]
+    else:
+        primary_links = [
             (t("app.sound"), lambda: None, True),
             (t("app.display"), lambda: win.navigate("display"), False),
             (t("app.mouse"), lambda: win.navigate("mouse"), False),
             (t("snd.btn_gnome"), lambda: win._dispatch_action(("gcc", "sound")), False),
-        ],
-        see_also_links=[
+        ]
+        see_also_links = [
             (t("app.personalization"), lambda: win.navigate("personalization")),
             (t("app.power"), lambda: win.navigate("power")),
             (t("app.default_programs"), lambda: win.navigate("default_programs")),
-        ],
+        ]
+
+    shell, pane = win._make_subpage_shell(
+        "sound",
+        primary_links=primary_links,
+        see_also_links=see_also_links,
     )
     container.append(shell)
 
@@ -2231,6 +4666,12 @@ def rebuild_sound_page(win: Any) -> None:
         eng_pill.add_css_class("cp-meta-pill")
         eng_pill.set_valign(Gtk.Align.CENTER)
         hdr_row.append(eng_pill)
+    if from_personalization:
+        back_pers_btn = Gtk.Button(label=t("snd.back_personalization"))
+        back_pers_btn.add_css_class("aero7-win7-btn")
+        back_pers_btn.set_valign(Gtk.Align.CENTER)
+        back_pers_btn.connect("clicked", lambda _b: win.navigate("personalization"))
+        hdr_row.append(back_pers_btn)
     pane.append(hdr_row)
 
     sub = Gtk.Label(label=t("snd.subtitle"), xalign=0.0)
@@ -2331,14 +4772,10 @@ def rebuild_sound_page(win: Any) -> None:
             test_btn.set_sensitive(audio["available"])
 
             def _on_test_out(_b: Gtk.Button) -> None:
-                cur_theme = "Aero7-Sounds"
-                if sound_gs is not None and _schema_has_key(sound_gs, "theme-name"):
-                    try:
-                        cur_theme = sound_gs.get_string("theme-name") or "Aero7-Sounds"
-                    except Exception:
-                        pass
+                sid, _lbl = get_active_sound_scheme_summary()
+                use_sid = "Aero7-Sounds" if sid == NO_SOUNDS_SCHEME_ID else sid
                 play_sound_event_async(
-                    cur_theme,
+                    use_sid,
                     "audio-volume-change",
                     on_error=lambda code: win._show_notice(
                         t("snd.notice_player_missing")
@@ -2417,7 +4854,7 @@ def rebuild_sound_page(win: Any) -> None:
     _build_device_section(is_input=False)
     _build_device_section(is_input=True)
 
-    # Section 3: org.gnome.desktop.sound Scheme & Event Toggles
+    # Section 3: Windows 7 Sound Schemes & Startup Sound (M9.4)
     pane.append(win._make_section_header(t("snd.sec_scheme")))
 
     has_sgs = sound_gs is not None
@@ -2427,122 +4864,145 @@ def rebuild_sound_page(win: Any) -> None:
         swarn.set_wrap(True)
         pane.append(swarn)
 
-    cur_theme_id = "freedesktop"
-    ev_enabled = True
     in_fb_enabled = False
-    if sound_gs is not None:
+    if sound_gs is not None and _schema_has_key(sound_gs, "input-feedback-sounds"):
         try:
-            cur_theme_id = sound_gs.get_string("theme-name") or "freedesktop"
+            in_fb_enabled = bool(sound_gs.get_boolean("input-feedback-sounds"))
         except Exception:
             pass
-        try:
-            ev_enabled = bool(sound_gs.get_boolean("event-sounds"))
-        except Exception:
-            pass
-        if _schema_has_key(sound_gs, "input-feedback-sounds"):
-            try:
-                in_fb_enabled = bool(sound_gs.get_boolean("input-feedback-sounds"))
-            except Exception:
-                pass
 
-    theme_ids = [th["id"] for th in themes]
-    if cur_theme_id and cur_theme_id not in theme_ids:
-        themes.append({"id": cur_theme_id, "label": cur_theme_id, "path": None, "count": 0})
-        theme_ids.append(cur_theme_id)
-    if not themes:
-        themes.append({"id": "freedesktop", "label": "freedesktop", "path": None, "count": 0})
-        theme_ids.append("freedesktop")
+    scheme_ids = [sc["id"] for sc in schemes]
+    if active_scheme_id not in scheme_ids:
+        schemes.append(
+            {
+                "id": active_scheme_id,
+                "label": active_scheme_id,
+                "kind": "system",
+                "builtin": True,
+                "installed": False,
+                "path": None,
+                "count": 0,
+                "base_scheme": "Aero7-Sounds",
+                "overrides": {},
+            }
+        )
+        scheme_ids.append(active_scheme_id)
 
-    aero7_theme = next((th for th in themes if th["id"] == "Aero7-Sounds"), None)
+    aero7_default = next((sc for sc in schemes if sc["id"] == "Aero7-Sounds"), None)
+    installed_builtin_count = sum(
+        1 for sc in schemes if sc["kind"] == "builtin" and sc.get("installed")
+    )
 
     scheme_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     scheme_card.add_css_class("cp-card")
     pane.append(scheme_card)
 
-    # Aero7-Sounds installation status banner inside scheme card
+    # Status pill row
     status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    has_aero7 = bool(aero7_default and aero7_default.get("installed"))
     status_pill = Gtk.Label(
         label=(
-            t("snd.aero7_installed", n=aero7_theme["count"])
-            if aero7_theme is not None
+            t("snd.aero7_installed", n=aero7_default["count"])
+            if has_aero7 and aero7_default is not None
             else t("snd.aero7_missing")
         )
     )
     status_pill.add_css_class("cp-status-pill")
-    status_pill.add_css_class("online" if aero7_theme is not None else "offline")
+    status_pill.add_css_class("online" if has_aero7 else "offline")
     status_row.append(status_pill)
+
+    if installed_builtin_count > 1:
+        packs_pill = Gtk.Label(label=t("snd.schemes_installed_fmt", n=installed_builtin_count))
+        packs_pill.add_css_class("cp-meta-pill")
+        packs_pill.set_valign(Gtk.Align.CENTER)
+        status_row.append(packs_pill)
+
     spacer = Gtk.Box()
     spacer.set_hexpand(True)
     status_row.append(spacer)
 
-    # Active theme state reference shared with Event Preview list
-    active_theme_ref = [cur_theme_id]
-    event_status_labels: dict[str, Gtk.Label] = {}
+    # Shared reactive state for Scheme Selector + Program Events list
+    active_scheme_ref: list[str] = [active_scheme_id]
+    last_non_none_ref: list[str] = [
+        active_scheme_id if active_scheme_id != NO_SOUNDS_SCHEME_ID else "Aero7-Sounds"
+    ]
+    selected_event_ref: list[str] = [SOUND_EVENTS[0][0]]
+    event_row_widgets: dict[str, dict[str, Any]] = {}
 
-    def _refresh_event_badges() -> None:
-        tn = active_theme_ref[0]
-        for ev_id, lbl in event_status_labels.items():
-            found_p = find_sound_event_file(tn, ev_id)
-            in_cur = found_p is not None and tn in found_p.parts
-            lbl.set_text(t("snd.file_ready") if in_cur else t("snd.file_fallback"))
-            if in_cur:
-                lbl.add_css_class("ready")
-            else:
-                lbl.remove_css_class("ready")
+    def _scheme_by_id(sid: str) -> dict[str, Any] | None:
+        for sc in schemes:
+            if sc["id"] == sid:
+                return sc
+        return None
 
-    # Scheme selector row
-    sch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    def _format_scheme_dropdown_label(sc: dict[str, Any]) -> str:
+        lbl = str(sc["label"])
+        ov = get_effective_event_overrides(sc["id"])
+        if sc["kind"] == "custom":
+            return f"{lbl} ({t('snd.scheme_tag_custom')})"
+        if sc["kind"] == "builtin" and sc["id"] != NO_SOUNDS_SCHEME_ID and ov:
+            return f"{lbl} ({t('snd.scheme_tag_modified')})"
+        if sc["count"] > 0 and sc["kind"] != "none":
+            return f"{lbl} ({sc['count']})"
+        return lbl
+
+    # Row 1: Sound Scheme dropdown + Save As... + Delete
+    sch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     sch_lbl = Gtk.Label(label=t("snd.scheme_label"), xalign=0.0)
     sch_lbl.add_css_class("cp-field-key")
     sch_row.append(sch_lbl)
 
-    theme_labels = [
-        f"{th['label']} ({th['count']})" if th["count"] > 0 else th["label"] for th in themes
-    ]
-    sch_dd = Gtk.DropDown.new_from_strings(theme_labels)
+    sch_dd = Gtk.DropDown.new_from_strings([_format_scheme_dropdown_label(sc) for sc in schemes])
     sch_dd.add_css_class("cp-dropdown")
     sch_dd.set_hexpand(True)
-    sch_dd.set_sensitive(has_sgs)
-    cur_t_idx = theme_ids.index(cur_theme_id) if cur_theme_id in theme_ids else 0
-    sch_dd.set_selected(cur_t_idx)
+    cur_s_idx = scheme_ids.index(active_scheme_id) if active_scheme_id in scheme_ids else 0
+    sch_dd.set_selected(cur_s_idx)
     sch_row.append(sch_dd)
 
-    if aero7_theme is not None and has_sgs:
+    save_as_btn = Gtk.Button(label=t("snd.btn_save_as"))
+    save_as_btn.add_css_class("aero7-win7-btn")
+    sch_row.append(save_as_btn)
+
+    delete_btn = Gtk.Button(label=t("snd.btn_delete"))
+    delete_btn.add_css_class("aero7-win7-btn")
+    cur_sc_meta = _scheme_by_id(active_scheme_id)
+    delete_btn.set_sensitive(bool(cur_sc_meta and not cur_sc_meta.get("builtin", True)))
+    sch_row.append(delete_btn)
+
+    use_a7_btn: Gtk.Button | None = None
+    if has_aero7:
         use_a7_btn = Gtk.Button(label=t("snd.use_aero7"))
         use_a7_btn.add_css_class("aero7-win7-btn")
-        use_a7_btn.set_sensitive(cur_theme_id != "Aero7-Sounds")
+        use_a7_btn.set_sensitive(active_scheme_id != "Aero7-Sounds")
 
         def _pick_aero7(_b: Gtk.Button) -> None:
-            if "Aero7-Sounds" in theme_ids:
-                sch_dd.set_selected(theme_ids.index("Aero7-Sounds"))
+            if "Aero7-Sounds" in scheme_ids:
+                sch_dd.set_selected(scheme_ids.index("Aero7-Sounds"))
 
         use_a7_btn.connect("clicked", _pick_aero7)
         status_row.append(use_a7_btn)
-    else:
-        use_a7_btn = None
 
     scheme_card.append(status_row)
     scheme_card.append(sch_row)
 
-    def _on_scheme_changed(drop: Gtk.DropDown, _pspec: Any) -> None:
-        if win._syncing or sound_gs is None:
+    # Row 2: "Play Windows Startup sound" authentic Win7 checkbox
+    startup_chk = Gtk.CheckButton(label=t("snd.play_startup_sound"))
+    startup_chk.set_active(is_startup_sound_enabled())
+    startup_chk.set_margin_top(2)
+
+    def _on_startup_toggled(chk: Gtk.CheckButton) -> None:
+        if win._syncing:
             return
-        idx = drop.get_selected()
-        if 0 <= idx < len(themes):
-            tid = themes[idx]["id"]
-            active_theme_ref[0] = tid
-            try:
-                sound_gs.set_string("theme-name", tid)
-            except Exception:
-                pass
-            if use_a7_btn is not None:
-                use_a7_btn.set_sensitive(tid != "Aero7-Sounds")
-            _refresh_event_badges()
-            win._show_notice(t("snd.notice_scheme_set", name=themes[idx]["label"]))
+        enabled = chk.get_active()
+        set_startup_sound_enabled(enabled, scheme_id=active_scheme_ref[0])
+        win._show_notice(
+            t("snd.notice_startup_on") if enabled else t("snd.notice_startup_off")
+        )
 
-    sch_dd.connect("notify::selected", _on_scheme_changed)
+    startup_chk.connect("toggled", _on_startup_toggled)
+    scheme_card.append(startup_chk)
 
-    # Toggle 1: event-sounds
+    # Row 3: Event sounds switch (synced with __none__ scheme)
     ev_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     ev_lbl = Gtk.Label(label=t("snd.event_sounds"), xalign=0.0)
     ev_lbl.add_css_class("cp-field-val")
@@ -2552,22 +5012,12 @@ def rebuild_sound_page(win: Any) -> None:
     ev_sw = Gtk.Switch()
     ev_sw.add_css_class("cp-switch")
     ev_sw.set_valign(Gtk.Align.CENTER)
-    ev_sw.set_active(ev_enabled)
+    ev_sw.set_active(active_scheme_id != NO_SOUNDS_SCHEME_ID)
     ev_sw.set_sensitive(has_sgs)
-
-    def _on_ev_sw(sw: Gtk.Switch, _pspec: Any) -> None:
-        if win._syncing or sound_gs is None:
-            return
-        try:
-            sound_gs.set_boolean("event-sounds", sw.get_active())
-        except Exception:
-            pass
-
-    ev_sw.connect("notify::active", _on_ev_sw)
     ev_row.append(ev_sw)
     scheme_card.append(ev_row)
 
-    # Toggle 2: input-feedback-sounds
+    # Row 4: Input feedback sounds switch (optional GNOME schema key)
     if _schema_has_key(sound_gs, "input-feedback-sounds"):
         fb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         fb_lbl = Gtk.Label(label=t("snd.input_feedback"), xalign=0.0)
@@ -2593,7 +5043,7 @@ def rebuild_sound_page(win: Any) -> None:
         fb_row.append(fb_sw)
         scheme_card.append(fb_row)
 
-    # Section 4: Program Events Audition List
+    # Section 4: Program Events List + Selected Event Sound Preview / Browse Bar
     pane.append(win._make_section_header(t("snd.sec_events")))
 
     ev_hint = Gtk.Label(label=t("snd.events_hint"), xalign=0.0)
@@ -2601,13 +5051,120 @@ def rebuild_sound_page(win: Any) -> None:
     ev_hint.set_wrap(True)
     pane.append(ev_hint)
 
-    ev_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-    ev_frame.add_css_class("cp-event-list")
-    pane.append(ev_frame)
+    ev_scroll = Gtk.ScrolledWindow()
+    ev_scroll.add_css_class("cp-event-list")
+    ev_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    ev_scroll.set_min_content_height(248)
+    ev_scroll.set_max_content_height(310)
+    pane.append(ev_scroll)
 
-    for ev_id, ev_key in SOUND_EVENTS:
+    ev_listbox = Gtk.ListBox()
+    ev_listbox.add_css_class("cp-font-listbox")
+    ev_listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+    ev_scroll.set_child(ev_listbox)
+
+    # Selected Event Action Bar (Win7 "Sounds:" filename + Test(T) + Browse(B)... + Reset)
+    sel_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    sel_card.add_css_class("cp-card")
+    pane.append(sel_card)
+
+    sel_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    sel_key_lbl = Gtk.Label(label=t("snd.selected_sound_label"), xalign=0.0)
+    sel_key_lbl.add_css_class("cp-field-key")
+    sel_top.append(sel_key_lbl)
+
+    sel_file_lbl = Gtk.Label(label=t("snd.sound_none"), xalign=0.0)
+    sel_file_lbl.add_css_class("cp-field-val-strong")
+    sel_file_lbl.set_hexpand(True)
+    sel_file_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+    sel_top.append(sel_file_lbl)
+
+    sel_test_btn = Gtk.Button(label=t("snd.btn_test_accel"))
+    sel_test_btn.add_css_class("aero7-win7-btn")
+    sel_top.append(sel_test_btn)
+
+    sel_browse_btn = Gtk.Button(label=t("snd.btn_browse"))
+    sel_browse_btn.add_css_class("aero7-win7-btn")
+    sel_top.append(sel_browse_btn)
+
+    sel_reset_btn = Gtk.Button(label=t("snd.btn_restore_event"))
+    sel_reset_btn.add_css_class("aero7-win7-btn")
+    sel_top.append(sel_reset_btn)
+    sel_card.append(sel_top)
+
+    def _refresh_selected_event_bar() -> None:
+        sid = active_scheme_ref[0]
+        ev_id = selected_event_ref[0]
+        resolved_p, src_kind = resolve_sound_event_file(sid, ev_id)
+        overrides = get_effective_event_overrides(sid)
+        has_custom = ev_id in overrides and bool(overrides.get(ev_id))
+        if resolved_p is not None:
+            sel_file_lbl.set_text(resolved_p.name)
+            sel_file_lbl.set_tooltip_text(str(resolved_p))
+            sel_test_btn.set_sensitive(True)
+        else:
+            sel_file_lbl.set_text(t("snd.sound_none"))
+            sel_file_lbl.set_tooltip_text(None)
+            sel_test_btn.set_sensitive(False)
+        sel_reset_btn.set_sensitive(has_custom)
+
+    def _refresh_event_rows() -> None:
+        sid = active_scheme_ref[0]
+        for ev_id, wmap in event_row_widgets.items():
+            resolved_p, src_kind = resolve_sound_event_file(sid, ev_id)
+            ico: Gtk.Image = wmap["icon"]
+            file_lbl: Gtk.Label = wmap["file"]
+            badge: Gtk.Label = wmap["badge"]
+            play_b: Gtk.Button = wmap["play_btn"]
+
+            if resolved_p is not None:
+                ico.set_from_icon_name("audio-volume-high-symbolic")
+                file_lbl.set_text(resolved_p.name)
+                play_b.set_sensitive(True)
+            else:
+                ico.set_from_icon_name("audio-volume-muted-symbolic")
+                file_lbl.set_text(t("snd.sound_none"))
+                play_b.set_sensitive(False)
+
+            if src_kind == "custom":
+                badge.set_text(t("snd.file_custom"))
+                badge.add_css_class("ready")
+            elif src_kind == "scheme":
+                badge.set_text(t("snd.file_ready"))
+                badge.add_css_class("ready")
+            elif src_kind == "fallback":
+                badge.set_text(t("snd.file_fallback"))
+                badge.remove_css_class("ready")
+            else:
+                badge.set_text(t("snd.file_none"))
+                badge.remove_css_class("ready")
+
+        _refresh_selected_event_bar()
+
+    def _audition_event(ev_id: str) -> None:
+        sid = active_scheme_ref[0]
+        resolved_p, _kind = resolve_sound_event_file(sid, ev_id)
+        play_sound_event_async(
+            sid,
+            ev_id,
+            file_path=resolved_p,
+            on_error=lambda code, ev=ev_id: win._show_notice(
+                t("snd.notice_player_missing")
+                if code == "player_missing"
+                else t("snd.notice_event_missing", ev=ev)
+            ),
+        )
+
+    for idx_ev, (ev_id, ev_key) in enumerate(SOUND_EVENTS):
+        lrow = Gtk.ListBoxRow()
+        lrow.add_css_class("cp-font-row")
+        lrow._event_id = ev_id  # type: ignore[attr-defined]
+
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        row.add_css_class("cp-event-row")
+        row.set_margin_start(8)
+        row.set_margin_end(8)
+        row.set_margin_top(4)
+        row.set_margin_bottom(4)
 
         ico = Gtk.Image.new_from_icon_name("audio-volume-high-symbolic")
         ico.set_pixel_size(14)
@@ -2623,11 +5180,17 @@ def rebuild_sound_page(win: Any) -> None:
         name_col.append(idl)
         row.append(name_col)
 
+        fname_lbl = Gtk.Label(label="", xalign=1.0)
+        fname_lbl.add_css_class("cp-event-id")
+        fname_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        fname_lbl.set_max_width_chars(24)
+        fname_lbl.set_valign(Gtk.Align.CENTER)
+        row.append(fname_lbl)
+
         st_lbl = Gtk.Label(label="")
         st_lbl.add_css_class("cp-event-badge")
         st_lbl.set_valign(Gtk.Align.CENTER)
         row.append(st_lbl)
-        event_status_labels[ev_id] = st_lbl
 
         play_btn = Gtk.Button()
         play_btn.add_css_class("aero7-win7-btn")
@@ -2637,23 +5200,194 @@ def rebuild_sound_page(win: Any) -> None:
         pbox.append(Gtk.Image.new_from_icon_name("media-playback-start-symbolic"))
         pbox.append(Gtk.Label(label=t("snd.btn_test")))
         play_btn.set_child(pbox)
-
-        def _on_play(_b: Gtk.Button, eid: str = ev_id) -> None:
-            play_sound_event_async(
-                active_theme_ref[0],
-                eid,
-                on_error=lambda code, ev=eid: win._show_notice(
-                    t("snd.notice_player_missing")
-                    if code == "player_missing"
-                    else t("snd.notice_event_missing", ev=ev)
-                ),
-            )
-
-        play_btn.connect("clicked", _on_play)
+        play_btn.connect("clicked", lambda _b, eid=ev_id: _audition_event(eid))
         row.append(play_btn)
-        ev_frame.append(row)
 
-    _refresh_event_badges()
+        lrow.set_child(row)
+        ev_listbox.append(lrow)
+        event_row_widgets[ev_id] = {
+            "row": lrow,
+            "icon": ico,
+            "file": fname_lbl,
+            "badge": st_lbl,
+            "play_btn": play_btn,
+        }
+        if idx_ev == 0:
+            ev_listbox.select_row(lrow)
+
+    def _on_ev_row_selected(_lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+        if row is not None and hasattr(row, "_event_id"):
+            selected_event_ref[0] = str(row._event_id)
+            _refresh_selected_event_bar()
+
+    def _on_ev_row_activated(_lb: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+        if hasattr(row, "_event_id"):
+            selected_event_ref[0] = str(row._event_id)
+            _refresh_selected_event_bar()
+            _audition_event(str(row._event_id))
+
+    ev_listbox.connect("row-selected", _on_ev_row_selected)
+    ev_listbox.connect("row-activated", _on_ev_row_activated)
+
+    sel_test_btn.connect("clicked", lambda _b: _audition_event(selected_event_ref[0]))
+
+    def _on_browse_event(_b: Gtk.Button) -> None:
+        ev_id = selected_event_ref[0]
+        fd = Gtk.FileDialog()
+        fd.set_title(t("snd.browse_dlg_title"))
+        fd.set_modal(True)
+        try:
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            f_aud = Gtk.FileFilter()
+            f_aud.set_name(t("snd.browse_filter_audio"))
+            for pat in ("*.wav", "*.oga", "*.ogg", "*.flac", "*.WAV", "*.OGA", "*.OGG", "*.FLAC"):
+                f_aud.add_pattern(pat)
+            filters.append(f_aud)
+            f_all = Gtk.FileFilter()
+            f_all.set_name(t("snd.browse_filter_all"))
+            f_all.add_pattern("*")
+            filters.append(f_all)
+            fd.set_filters(filters)
+            fd.set_default_filter(f_aud)
+            init_dir = Path.home() / ".local" / "share" / "sounds" / "Aero7-Sounds" / "stereo"
+            if not init_dir.is_dir():
+                music = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC)
+                if music and Path(music).is_dir():
+                    init_dir = Path(music)
+            if init_dir.is_dir():
+                fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
+        except Exception:
+            pass
+
+        def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gf = dialog.open_finish(res)
+            except Exception:
+                return
+            if gf is None or not gf.get_path():
+                return
+            chosen_path = Path(gf.get_path())
+            if not chosen_path.is_file():
+                return
+            target_sid = active_scheme_ref[0]
+            if set_sound_event_override(target_sid, ev_id, str(chosen_path)):
+                if target_sid == NO_SOUNDS_SCHEME_ID:
+                    active_scheme_ref[0] = "Aero7-Sounds"
+                win._show_notice(t("snd.notice_event_bound", ev=ev_id, name=chosen_path.name))
+                _refresh_event_rows()
+                # Refresh scheme dropdown label if built-in just gained "(Modified)" tag
+                rebuild_sound_page(win, from_personalization=from_personalization)
+
+        fd.open(win, None, _done)
+
+    sel_browse_btn.connect("clicked", _on_browse_event)
+
+    def _on_reset_event(_b: Gtk.Button) -> None:
+        ev_id = selected_event_ref[0]
+        if set_sound_event_override(active_scheme_ref[0], ev_id, None):
+            win._show_notice(t("snd.notice_event_restored", ev=ev_id))
+            _refresh_event_rows()
+
+    sel_reset_btn.connect("clicked", _on_reset_event)
+
+    # Wire Scheme DropDown, Save As, Delete, and Event Sounds switch
+    def _on_scheme_changed(drop: Gtk.DropDown, _pspec: Any) -> None:
+        if win._syncing:
+            return
+        idx = drop.get_selected()
+        if 0 <= idx < len(schemes):
+            sc = schemes[idx]
+            sid = sc["id"]
+            active_scheme_ref[0] = sid
+            if sid != NO_SOUNDS_SCHEME_ID:
+                last_non_none_ref[0] = sid
+            apply_sound_scheme(sid)
+            prev_s = win._syncing
+            win._syncing = True
+            try:
+                ev_sw.set_active(sid != NO_SOUNDS_SCHEME_ID)
+            finally:
+                win._syncing = prev_s
+            delete_btn.set_sensitive(not sc.get("builtin", True))
+            if use_a7_btn is not None:
+                use_a7_btn.set_sensitive(sid != "Aero7-Sounds")
+            _refresh_event_rows()
+            win._show_notice(t("snd.notice_scheme_set", name=sc["label"]))
+
+    sch_dd.connect("notify::selected", _on_scheme_changed)
+
+    def _on_ev_sw(sw: Gtk.Switch, _pspec: Any) -> None:
+        if win._syncing:
+            return
+        if not sw.get_active():
+            if NO_SOUNDS_SCHEME_ID in scheme_ids:
+                sch_dd.set_selected(scheme_ids.index(NO_SOUNDS_SCHEME_ID))
+            else:
+                apply_sound_scheme(NO_SOUNDS_SCHEME_ID)
+                active_scheme_ref[0] = NO_SOUNDS_SCHEME_ID
+                _refresh_event_rows()
+        else:
+            target = last_non_none_ref[0]
+            if target == NO_SOUNDS_SCHEME_ID or target not in scheme_ids:
+                target = "Aero7-Sounds" if "Aero7-Sounds" in scheme_ids else scheme_ids[0]
+            sch_dd.set_selected(scheme_ids.index(target))
+
+    ev_sw.connect("notify::active", _on_ev_sw)
+
+    def _on_save_as_clicked(_b: Gtk.Button) -> None:
+        cur_sc = _scheme_by_id(active_scheme_ref[0])
+        default_nm = (
+            cur_sc["label"]
+            if (cur_sc and not cur_sc.get("builtin", True))
+            else t("snd.save_as_default_name")
+        )
+
+        def _do_save(new_name: str) -> None:
+            overrides = get_effective_event_overrides(active_scheme_ref[0])
+            created = save_custom_sound_scheme(new_name, active_scheme_ref[0], overrides)
+            if created is not None:
+                win._show_notice(t("snd.notice_scheme_saved", name=created["name"]))
+                rebuild_sound_page(win, from_personalization=from_personalization)
+
+        show_aero7_prompt_dialog(
+            win,
+            title=t("snd.save_as_title"),
+            default_text=default_nm,
+            on_ok=_do_save,
+            prompt_label=t("snd.save_as_prompt"),
+            icon_name="audio-x-generic",
+            ok_label=t("mouse.dlg.ok"),
+            cancel_label=t("mouse.dlg.cancel"),
+            select_stem=False,
+        )
+
+    save_as_btn.connect("clicked", _on_save_as_clicked)
+
+    def _on_delete_clicked(_b: Gtk.Button) -> None:
+        sid = active_scheme_ref[0]
+        sc = _scheme_by_id(sid)
+        if not sc or sc.get("builtin", True):
+            return
+
+        def _do_delete() -> None:
+            if delete_custom_sound_scheme(sid):
+                win._show_notice(t("snd.notice_scheme_deleted", name=sc["label"]))
+                rebuild_sound_page(win, from_personalization=from_personalization)
+
+        show_aero7_confirm_dialog(
+            win,
+            title=t("snd.delete_title"),
+            message=t("snd.delete_msg", name=sc["label"]),
+            on_confirm=_do_delete,
+            confirm_label=t("snd.btn_delete_plain"),
+            cancel_label=t("mouse.dlg.cancel"),
+            icon_name="dialog-warning",
+            default_cancel=True,
+        )
+
+    delete_btn.connect("clicked", _on_delete_clicked)
+
+    _refresh_event_rows()
 
     act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     act_row.set_margin_top(10)
@@ -3053,8 +5787,1507 @@ def rebuild_display_page(win: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Sub-Page 3: Mouse & Pointers (Speed, Scroll, Left-Handed, XCursor Preview)
+# Sub-Page 3: Classic 4-Tab "Mouse Properties" Modal Dialog (M9.8) & Mouse Page
 # ---------------------------------------------------------------------------
+
+_MOUSE_PROPS_CSS_LOADED = False
+_MOUSE_PROPS_CSS_DISPLAY: Any = None
+
+_MOUSE_PROPS_TAB_INDEX: dict[str, int] = {
+    "buttons": 0,
+    "pointers": 1,
+    "pointer_options": 2,
+    "wheel": 3,
+}
+
+_MOUSE_PROPS_LOCAL_CSS = """
+/* Scoped Win7 Classic Mouse Properties 4-Tab Dialog Stylesheet (priority 818) */
+window.aero7-mouse-props-dialog .mp-shell {
+  background-color: #f0f0f0;
+  padding: 8px 10px 0 10px;
+}
+
+window.aero7-mouse-props-dialog notebook.mp-notebook > header {
+  background-color: #f0f0f0;
+  border-bottom: 1px solid #898c95;
+  padding: 0 2px 0 2px;
+}
+
+window.aero7-mouse-props-dialog notebook.mp-notebook > header > tabs > tab {
+  min-height: 24px;
+  padding: 2px 10px;
+  margin-right: 1px;
+  border-radius: 2px 2px 0 0;
+  border: 1px solid #898c95;
+  border-bottom: none;
+  background-color: #ebebeb;
+  background-image: linear-gradient(
+    to bottom,
+    #f2f2f2 0%,
+    #ebebeb 47%,
+    #dddddd 50%,
+    #cfcfcf 100%
+  );
+  color: #141c24;
+  font-size: 9.3pt;
+  font-weight: 400;
+}
+
+window.aero7-mouse-props-dialog notebook.mp-notebook > header > tabs > tab:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 47%,
+    #bee6fd 50%,
+    #a7d9f5 100%
+  );
+}
+
+window.aero7-mouse-props-dialog notebook.mp-notebook > header > tabs > tab:checked {
+  background-color: #ffffff;
+  background-image: none;
+  border-color: #898c95;
+  color: #0b1420;
+  font-weight: 400;
+  margin-bottom: -1px;
+  padding-bottom: 4px;
+}
+
+window.aero7-mouse-props-dialog notebook.mp-notebook > stack {
+  background-color: #ffffff;
+  border: 1px solid #898c95;
+  border-top: none;
+}
+
+window.aero7-mouse-props-dialog .mp-tab-body {
+  padding: 11px 13px 12px 13px;
+  background-color: #ffffff;
+  color: #141c24;
+}
+
+window.aero7-mouse-props-dialog .mp-groupbox {
+  border: 1px solid #d5dfe5;
+  border-radius: 3px;
+  background-color: #ffffff;
+  padding: 7px 10px 9px 10px;
+}
+
+window.aero7-mouse-props-dialog label.mp-group-title {
+  color: #0046d5;
+  font-size: 9.1pt;
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+
+window.aero7-mouse-props-dialog label.mp-desc {
+  color: #1e2730;
+  font-size: 8.8pt;
+}
+
+window.aero7-mouse-props-dialog label.mp-hint {
+  color: #546476;
+  font-size: 8.2pt;
+}
+
+window.aero7-mouse-props-dialog .mp-preview-frame,
+window.aero7-mouse-props-dialog .mp-dblclick-frame {
+  border: 1px solid #828790;
+  border-radius: 1px;
+  background-color: #ffffff;
+  padding: 3px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+window.aero7-mouse-props-dialog .mp-list-scroll {
+  border: 1px solid #828790;
+  border-radius: 1px;
+  background-color: #ffffff;
+}
+
+window.aero7-mouse-props-dialog listbox.mp-role-list {
+  background-color: #ffffff;
+  color: #101820;
+}
+
+window.aero7-mouse-props-dialog listbox.mp-role-list > row {
+  padding: 1px 8px;
+  background-color: #ffffff;
+  color: #101820;
+}
+
+window.aero7-mouse-props-dialog listbox.mp-role-list > row:hover {
+  background-color: #eaf4ff;
+}
+
+window.aero7-mouse-props-dialog listbox.mp-role-list > row:selected {
+  background-color: #3399ff;
+  color: #ffffff;
+}
+
+window.aero7-mouse-props-dialog listbox.mp-role-list > row:selected label {
+  color: #ffffff;
+}
+
+window.aero7-mouse-props-dialog dropdown.mp-dropdown > button {
+  min-height: 24px;
+  padding: 1px 8px;
+  border-radius: 2px;
+  border: 1px solid #7f9db9;
+  background-color: #ffffff;
+  background-image: linear-gradient(
+    to bottom,
+    #f8fafc 0%,
+    #eef3f8 48%,
+    #e2eaf2 52%,
+    #f0f5fa 100%
+  );
+  color: #101820;
+  font-size: 9pt;
+}
+
+window.aero7-mouse-props-dialog dropdown.mp-dropdown > button:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 48%,
+    #bee6fd 52%,
+    #a7d9f5 100%
+  );
+}
+
+window.aero7-mouse-props-dialog .mp-footer {
+  padding: 9px 10px 10px 10px;
+  background-color: #f0f0f0;
+  border-top: none;
+  box-shadow: none;
+}
+
+window.aero7-mouse-props-dialog button.mp-btn {
+  min-width: 78px;
+  min-height: 24px;
+  padding: 2px 10px;
+  font-size: 9.1pt;
+}
+
+window.aero7-mouse-props-dialog spinbutton.mp-spin {
+  min-height: 24px;
+  font-size: 9.2pt;
+}
+"""
+
+
+def _ensure_mouse_props_css() -> None:
+    global _MOUSE_PROPS_CSS_LOADED, _MOUSE_PROPS_CSS_DISPLAY
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    if _MOUSE_PROPS_CSS_LOADED and _MOUSE_PROPS_CSS_DISPLAY is display:
+        return
+    provider = Gtk.CssProvider()
+    if hasattr(provider, "load_from_string"):
+        provider.load_from_string(_MOUSE_PROPS_LOCAL_CSS)
+    else:
+        provider.load_from_data(_MOUSE_PROPS_LOCAL_CSS.encode("utf-8"))
+    Gtk.StyleContext.add_provider_for_display(
+        display,
+        provider,
+        Gtk.STYLE_PROVIDER_PRIORITY_USER + 18,
+    )
+    _MOUSE_PROPS_CSS_LOADED = True
+    _MOUSE_PROPS_CSS_DISPLAY = display
+
+
+def _resolve_dialog_translator(parent_win: Any) -> Callable[..., str]:
+    parent_i18n = getattr(parent_win, "i18n", None) if parent_win is not None else None
+    if parent_i18n is not None and callable(getattr(parent_i18n, "t", None)):
+        try:
+            if parent_i18n.t("mouse.dlg.title") != "mouse.dlg.title":
+                return parent_i18n.t
+        except Exception:
+            pass
+    fallback_i18n = BaseI18n(HW_STRINGS, load_aero7_gsettings())
+    return fallback_i18n.t
+
+
+def _read_live_mouse_state() -> dict[str, Any]:
+    """Read unified mouse & pointer state from GNOME GSettings + mouse-prefs.json."""
+    mouse_gs = load_gsettings_schema("org.gnome.desktop.peripherals.mouse")
+    iface_gs = load_gsettings_schema("org.gnome.desktop.interface")
+    prefs = _load_mouse_prefs()
+
+    left_handed = False
+    double_click_ms = 400
+    speed = 0.0
+    accel_raw = "default"
+    natural_scroll = False
+    cursor_theme = "Aero7-Cursors"
+    cursor_size = 32
+    locate_pointer = False
+
+    if mouse_gs is not None:
+        if _schema_has_key(mouse_gs, "left-handed"):
+            try:
+                left_handed = bool(mouse_gs.get_boolean("left-handed"))
+            except Exception:
+                pass
+        if _schema_has_key(mouse_gs, "double-click"):
+            try:
+                double_click_ms = int(mouse_gs.get_int("double-click"))
+            except Exception:
+                pass
+        if _schema_has_key(mouse_gs, "speed"):
+            try:
+                speed = max(-1.0, min(1.0, float(mouse_gs.get_double("speed"))))
+            except Exception:
+                pass
+        if _schema_has_key(mouse_gs, "accel-profile"):
+            try:
+                accel_raw = mouse_gs.get_string("accel-profile") or "default"
+            except Exception:
+                pass
+        if _schema_has_key(mouse_gs, "natural-scroll"):
+            try:
+                natural_scroll = bool(mouse_gs.get_boolean("natural-scroll"))
+            except Exception:
+                pass
+
+    if iface_gs is not None:
+        if _schema_has_key(iface_gs, "cursor-theme"):
+            try:
+                cursor_theme = iface_gs.get_string("cursor-theme") or "Adwaita"
+            except Exception:
+                pass
+        if _schema_has_key(iface_gs, "cursor-size"):
+            try:
+                cursor_size = int(iface_gs.get_int("cursor-size"))
+            except Exception:
+                pass
+        if _schema_has_key(iface_gs, "locate-pointer"):
+            try:
+                locate_pointer = bool(iface_gs.get_boolean("locate-pointer"))
+            except Exception:
+                pass
+
+    double_click_ms = max(DOUBLE_CLICK_MIN_MS, min(DOUBLE_CLICK_MAX_MS, double_click_ms))
+    active_scheme = str(prefs.get("active_cursor_scheme") or "")
+    saved_overrides = prefs.get("active_cursor_overrides")
+    overrides: dict[str, str] = {}
+    if cursor_theme == CUSTOM_CURSOR_THEME_ID and isinstance(saved_overrides, dict):
+        overrides = {
+            str(k): str(v)
+            for k, v in saved_overrides.items()
+            if k in CURSOR_ROLES_15_BY_ID and v and Path(str(v)).is_file()
+        }
+    else:
+        active_scheme = cursor_theme
+
+    if not active_scheme:
+        active_scheme = cursor_theme
+
+    wheel_mode = str(prefs.get("wheel_mode") or "lines")
+    if wheel_mode not in ("lines", "screen"):
+        wheel_mode = "lines"
+
+    return {
+        "left_handed": left_handed,
+        "double_click_ms": double_click_ms,
+        "click_lock": bool(prefs.get("click_lock", False)),
+        "cursor_theme_live": cursor_theme,
+        "cursor_scheme_id": active_scheme,
+        "cursor_size": cursor_size,
+        "cursor_overrides": overrides,
+        "pointer_shadow": bool(prefs.get("pointer_shadow", True)),
+        "allow_theme_cursors": bool(prefs.get("allow_theme_cursors", True)),
+        "speed": speed,
+        "accel_profile_raw": accel_raw,
+        "enhance_precision": accel_raw != "flat",
+        "enhance_precision_dirty": False,
+        "snap_to_default": bool(prefs.get("snap_to_default", False)),
+        "show_trails": bool(prefs.get("show_trails", False)),
+        "trail_length": max(2, min(7, int(prefs.get("trail_length", 5)))),
+        "hide_while_typing": bool(prefs.get("hide_while_typing", True)),
+        "locate_pointer": locate_pointer,
+        "wheel_mode": wheel_mode,
+        "wheel_lines": max(1, min(100, int(prefs.get("wheel_lines", 3)))),
+        "wheel_h_chars": max(1, min(100, int(prefs.get("wheel_h_chars", 3)))),
+        "natural_scroll": natural_scroll,
+    }
+
+
+def _apply_mouse_state(state: dict[str, Any], scheme_catalog: list[dict[str, Any]]) -> bool:
+    """Persist and apply Mouse Properties draft state to GNOME GSettings + custom XCursor + JSON."""
+    mouse_gs = load_gsettings_schema("org.gnome.desktop.peripherals.mouse")
+    iface_gs = load_gsettings_schema("org.gnome.desktop.interface")
+
+    if mouse_gs is not None:
+        if _schema_has_key(mouse_gs, "left-handed"):
+            try:
+                mouse_gs.set_boolean("left-handed", bool(state["left_handed"]))
+            except Exception:
+                pass
+        if _schema_has_key(mouse_gs, "double-click"):
+            try:
+                mouse_gs.set_int(
+                    "double-click",
+                    max(DOUBLE_CLICK_MIN_MS, min(DOUBLE_CLICK_MAX_MS, int(state["double_click_ms"]))),
+                )
+            except Exception:
+                pass
+        if _schema_has_key(mouse_gs, "speed"):
+            try:
+                mouse_gs.set_double("speed", max(-1.0, min(1.0, float(state["speed"]))))
+            except Exception:
+                pass
+        if _schema_has_key(mouse_gs, "accel-profile"):
+            try:
+                if state.get("enhance_precision_dirty"):
+                    prof = "adaptive" if state.get("enhance_precision", True) else "flat"
+                else:
+                    prof = str(state.get("accel_profile_raw") or "default")
+                mouse_gs.set_string("accel-profile", prof)
+            except Exception:
+                pass
+        if _schema_has_key(mouse_gs, "natural-scroll"):
+            try:
+                mouse_gs.set_boolean("natural-scroll", bool(state["natural_scroll"]))
+            except Exception:
+                pass
+
+    # Resolve target cursor theme (materialize ~/.icons/Aero7-Custom-Cursors/ when overrides exist)
+    scheme_id = str(state.get("cursor_scheme_id") or "Aero7-Cursors")
+    scheme_meta = next((s for s in scheme_catalog if s["id"] == scheme_id), None)
+    clean_overrides = {
+        str(k): str(v)
+        for k, v in (state.get("cursor_overrides") or {}).items()
+        if k in CURSOR_ROLES_15_BY_ID and v and Path(str(v)).is_file()
+    }
+    base_theme = (
+        str(scheme_meta.get("base_theme") or "Aero7-Cursors")
+        if (scheme_meta is not None and scheme_meta.get("is_custom"))
+        else (scheme_id if scheme_id != CUSTOM_CURSOR_THEME_ID else "Aero7-Cursors")
+    )
+    target_theme_id = base_theme
+    if clean_overrides:
+        disp = str(scheme_meta["label"]) if scheme_meta is not None else CUSTOM_CURSOR_THEME_ID
+        mat = materialize_custom_cursor_theme(
+            base_theme,
+            clean_overrides,
+            theme_name=CUSTOM_CURSOR_THEME_ID,
+            display_name=disp,
+            target_size=int(state.get("cursor_size", 32)),
+        )
+        if mat is not None:
+            target_theme_id = CUSTOM_CURSOR_THEME_ID
+
+    if iface_gs is not None:
+        if _schema_has_key(iface_gs, "cursor-theme"):
+            try:
+                iface_gs.set_string("cursor-theme", target_theme_id)
+            except Exception:
+                pass
+        if _schema_has_key(iface_gs, "cursor-size"):
+            try:
+                iface_gs.set_int("cursor-size", int(state.get("cursor_size", 32)))
+            except Exception:
+                pass
+        if _schema_has_key(iface_gs, "locate-pointer"):
+            try:
+                iface_gs.set_boolean("locate-pointer", bool(state.get("locate_pointer", False)))
+            except Exception:
+                pass
+
+    prefs = _load_mouse_prefs()
+    prefs.update(
+        {
+            "version": 1,
+            "click_lock": bool(state["click_lock"]),
+            "pointer_shadow": bool(state["pointer_shadow"]),
+            "allow_theme_cursors": bool(state["allow_theme_cursors"]),
+            "snap_to_default": bool(state["snap_to_default"]),
+            "show_trails": bool(state["show_trails"]),
+            "trail_length": int(state["trail_length"]),
+            "hide_while_typing": bool(state["hide_while_typing"]),
+            "wheel_mode": str(state["wheel_mode"]),
+            "wheel_lines": int(state["wheel_lines"]),
+            "wheel_h_chars": int(state["wheel_h_chars"]),
+            "active_cursor_scheme": scheme_id,
+            "active_cursor_overrides": clean_overrides,
+        }
+    )
+    _save_mouse_prefs(prefs)
+    state["cursor_theme_live"] = target_theme_id
+    return True
+
+
+def _build_cursor_scheme_catalog(t: Callable[..., str]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Merge installed XCursor themes with saved user schemes from cursor-schemes.json."""
+    disk_themes = discover_cursor_themes()
+    disk_by_id = {th["id"]: th for th in disk_themes}
+    store = _load_cursor_schemes_store()
+    custom_map: dict[str, Any] = store.get("custom_schemes", {})
+
+    catalog: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for th in disk_themes:
+        tid = th["id"]
+        if tid == CUSTOM_CURSOR_THEME_ID or tid in seen:
+            continue
+        seen.add(tid)
+        label = (
+            t("mouse.dlg.scheme_aero7_system")
+            if tid == "Aero7-Cursors"
+            else (f"{th['label']} ({tid})" if th["label"].lower() != tid.lower() else th["label"])
+        )
+        catalog.append(
+            {
+                "id": tid,
+                "label": label,
+                "is_custom": False,
+                "base_theme": tid,
+                "overrides": {},
+            }
+        )
+
+    if not catalog:
+        catalog.append(
+            {
+                "id": "Aero7-Cursors",
+                "label": t("mouse.dlg.scheme_aero7_system"),
+                "is_custom": False,
+                "base_theme": "Aero7-Cursors",
+                "overrides": {},
+            }
+        )
+        seen.add("Aero7-Cursors")
+
+    for cid, cdata in sorted(
+        custom_map.items(),
+        key=lambda kv: str(kv[1].get("name", kv[0])).lower(),
+    ):
+        if not isinstance(cdata, dict) or cid in seen:
+            continue
+        seen.add(cid)
+        raw_ov = cdata.get("overrides") if isinstance(cdata.get("overrides"), dict) else {}
+        catalog.append(
+            {
+                "id": cid,
+                "label": str(cdata.get("name") or cid),
+                "is_custom": True,
+                "base_theme": str(cdata.get("base_theme") or "Aero7-Cursors"),
+                "overrides": dict(raw_ov),
+            }
+        )
+
+    return catalog, disk_by_id
+
+
+class Aero7MousePropertiesDialog(Aero7DialogWindow):
+    """
+    1:1 Windows 7 Ultimate Classic "Mouse Properties" 4-Tab Modal Dialog (M9.8):
+      Tab 0: Buttons         (left-handed + diagram, double-click speed + live folder test, ClickLock)
+      Tab 1: Pointers        (scheme Save As/Delete, 15 Win7 roles XCursor preview, Browse/Default)
+      Tab 2: Pointer Options (speed, enhance precision, snap to default, trails, hide typing, Ctrl locate)
+      Tab 3: Wheel           (vertical lines / 1 screen, natural scroll, horizontal tilt chars)
+      Footer: OK / Cancel (lossless rollback of unapplied edits) / Apply (live write without closing)
+    """
+
+    def __init__(self, parent_win: Any, initial_tab: str = "pointers") -> None:
+        _ensure_mouse_props_css()
+        self._parent_win = parent_win
+        self._t = _resolve_dialog_translator(parent_win)
+        t = self._t
+
+        icon_name = "input-mouse"
+        try:
+            display = Gdk.Display.get_default()
+            if display is not None:
+                it = Gtk.IconTheme.get_for_display(display)
+                if it.has_icon("aero7-cp-mouse"):
+                    icon_name = "aero7-cp-mouse"
+        except Exception:
+            pass
+
+        super().__init__(
+            parent_win if isinstance(parent_win, Gtk.Window) else None,
+            title=t("mouse.dlg.title"),
+            icon_name=icon_name,
+            width=462,
+            height=566,
+            modal=True,
+            resizable=False,
+            white_client=False,
+            close_on_escape=True,
+            show_close_button=True,
+        )
+        self.add_css_class("aero7-mouse-props-dialog")
+
+        self._syncing = False
+        self._dirty = False
+        self._cleanup_callbacks: list[Callable[[], None]] = []
+
+        self._applied_state: dict[str, Any] = _read_live_mouse_state()
+        self._draft: dict[str, Any] = copy.deepcopy(self._applied_state)
+        self._scheme_catalog, self._disk_themes_by_id = _build_cursor_scheme_catalog(t)
+
+        # Ensure current scheme is selectable in catalog
+        cur_sid = self._draft["cursor_scheme_id"]
+        if cur_sid == CUSTOM_CURSOR_THEME_ID or not any(s["id"] == cur_sid for s in self._scheme_catalog):
+            self._draft["cursor_scheme_id"] = self._scheme_catalog[0]["id"]
+            self._applied_state["cursor_scheme_id"] = self._scheme_catalog[0]["id"]
+
+        self._selected_role_id = CURSOR_ROLES_15[0][0]
+        self._role_surfaces: dict[str, cairo.ImageSurface | None] = {}
+        self._role_draw_areas: dict[str, Gtk.DrawingArea] = {}
+        self._role_tag_labels: dict[str, Gtk.Label] = {}
+        self._big_preview_da: Gtk.DrawingArea | None = None
+        self._btn_apply: Gtk.Button | None = None
+        self._btn_use_default: Gtk.Button | None = None
+        self._btn_del_scheme: Gtk.Button | None = None
+        self._scheme_dd: Gtk.DropDown | None = None
+
+        shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        shell.add_css_class("mp-shell")
+        shell.set_hexpand(True)
+        shell.set_vexpand(True)
+        self.client_box.append(shell)
+
+        self._notebook = Gtk.Notebook()
+        self._notebook.add_css_class("aero7-tabs")
+        self._notebook.add_css_class("mp-notebook")
+        self._notebook.set_hexpand(True)
+        self._notebook.set_vexpand(True)
+        shell.append(self._notebook)
+
+        # Build exactly 4 Win7 tabs (no Hardware tab)
+        self._notebook.append_page(self._build_buttons_tab(), Gtk.Label(label=t("mouse.dlg.tab_buttons")))
+        self._notebook.append_page(self._build_pointers_tab(), Gtk.Label(label=t("mouse.dlg.tab_pointers")))
+        self._notebook.append_page(
+            self._build_pointer_options_tab(),
+            Gtk.Label(label=t("mouse.dlg.tab_pointer_options")),
+        )
+        self._notebook.append_page(self._build_wheel_tab(), Gtk.Label(label=t("mouse.dlg.tab_wheel")))
+
+        # Footer: OK / Cancel / Apply
+        footer_btns = self.add_footer_buttons(
+            [
+                (t("mouse.dlg.ok"), self._on_ok, True),
+                (t("mouse.dlg.cancel"), self._on_cancel, False),
+                (t("mouse.dlg.apply"), self._on_apply, False),
+            ],
+            footer_class="mp-footer",
+            button_class="aero7-win7-btn",
+        )
+        for btn in footer_btns:
+            btn.add_css_class("mp-btn")
+        self._btn_apply = footer_btns[2]
+        self._btn_apply.set_sensitive(False)
+
+        self.select_tab(initial_tab)
+        self.connect("destroy", self._on_dialog_destroy)
+
+    def select_tab(self, tab_key: str) -> None:
+        idx = _MOUSE_PROPS_TAB_INDEX.get((tab_key or "pointers").strip().lower(), 1)
+        self._notebook.set_current_page(idx)
+
+    def _mark_dirty(self) -> None:
+        if self._syncing:
+            return
+        self._dirty = True
+        if self._btn_apply is not None:
+            self._btn_apply.set_sensitive(True)
+
+    def _make_groupbox(self, title: str) -> tuple[Gtk.Box, Gtk.Box]:
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        wrap.set_hexpand(True)
+        title_lbl = Gtk.Label(label=title, xalign=0.0)
+        title_lbl.add_css_class("mp-group-title")
+        wrap.append(title_lbl)
+
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        frame.add_css_class("mp-groupbox")
+        frame.set_hexpand(True)
+        wrap.append(frame)
+        return wrap, frame
+
+    # ------------------------------------------------------------------
+    # Tab 0: Buttons (鼠标键)
+    # ------------------------------------------------------------------
+
+    def _build_buttons_tab(self) -> Gtk.Box:
+        t = self._t
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.add_css_class("mp-tab-body")
+
+        # Group 1: Button configuration
+        g1_wrap, g1 = self._make_groupbox(t("mouse.dlg.grp_btn_cfg"))
+        g1_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        g1_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        g1_left.set_hexpand(True)
+
+        lh_chk = Gtk.CheckButton(label=t("mouse.dlg.switch_buttons"))
+        lh_chk.set_active(bool(self._draft["left_handed"]))
+        g1_left.append(lh_chk)
+
+        lh_desc = Gtk.Label(label=t("mouse.dlg.switch_buttons_desc"), xalign=0.0)
+        lh_desc.add_css_class("mp-desc")
+        lh_desc.set_wrap(True)
+        lh_desc.set_margin_start(22)
+        g1_left.append(lh_desc)
+        g1_row.append(g1_left)
+
+        def _toggle_left_handed_from_diagram() -> None:
+            lh_chk.set_active(not lh_chk.get_active())
+
+        mouse_da = make_mouse_diagram_widget(
+            lambda: bool(self._draft["left_handed"]),
+            on_toggle=_toggle_left_handed_from_diagram,
+        )
+        g1_row.append(mouse_da)
+        g1.append(g1_row)
+        page.append(g1_wrap)
+
+        def _on_lh_toggled(chk: Gtk.CheckButton) -> None:
+            self._draft["left_handed"] = chk.get_active()
+            mouse_da.queue_draw()
+            self._mark_dirty()
+
+        lh_chk.connect("toggled", _on_lh_toggled)
+
+        # Group 2: Double-click speed + interactive Win7 folder animation
+        g2_wrap, g2 = self._make_groupbox(t("mouse.dlg.grp_dblclick"))
+        dc_desc = Gtk.Label(label=t("mouse.dlg.dblclick_desc"), xalign=0.0)
+        dc_desc.add_css_class("mp-desc")
+        dc_desc.set_wrap(True)
+        g2.append(dc_desc)
+
+        dc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        dc_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        dc_left.set_hexpand(True)
+        dc_left.set_valign(Gtk.Align.CENTER)
+
+        dc_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        dc_lbl = Gtk.Label(label=t("mouse.dlg.dblclick_speed"), xalign=0.0)
+        dc_lbl.add_css_class("mp-desc")
+        dc_lbl.set_hexpand(True)
+        dc_hdr.append(dc_lbl)
+        dc_ms_lbl = Gtk.Label(label=f"{self._draft['double_click_ms']} ms", xalign=1.0)
+        dc_ms_lbl.add_css_class("mp-hint")
+        dc_hdr.append(dc_ms_lbl)
+        dc_left.append(dc_hdr)
+
+        dc_sc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        slow_l = Gtk.Label(label=t("mouse.slow"))
+        slow_l.add_css_class("mp-desc")
+        dc_sc_row.append(slow_l)
+
+        dc_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.0, 10.0, 1.0)
+        dc_sc.add_css_class("cp-slider")
+        dc_sc.set_draw_value(False)
+        dc_sc.set_digits(0)
+        dc_sc.set_hexpand(True)
+        for mk in range(0, 11, 2):
+            dc_sc.add_mark(float(mk), Gtk.PositionType.BOTTOM, None)
+        dc_sc.set_value(double_click_ms_to_slider(int(self._draft["double_click_ms"])))
+        dc_sc_row.append(dc_sc)
+
+        fast_l = Gtk.Label(label=t("mouse.fast"))
+        fast_l.add_css_class("mp-desc")
+        dc_sc_row.append(fast_l)
+        dc_left.append(dc_sc_row)
+        dc_row.append(dc_left)
+
+        folder_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        folder_frame.add_css_class("mp-dblclick-frame")
+        folder_frame.set_valign(Gtk.Align.CENTER)
+        folder_da, cancel_folder_timer = _make_folder_dblclick_widget(
+            lambda: int(self._draft["double_click_ms"])
+        )
+        self._cleanup_callbacks.append(cancel_folder_timer)
+        folder_frame.append(folder_da)
+        dc_row.append(folder_frame)
+        g2.append(dc_row)
+        page.append(g2_wrap)
+
+        def _on_dc_changed(sc: Gtk.Scale) -> None:
+            ms = slider_to_double_click_ms(sc.get_value())
+            self._draft["double_click_ms"] = ms
+            dc_ms_lbl.set_text(f"{ms} ms")
+            self._mark_dirty()
+
+        dc_sc.connect("value-changed", _on_dc_changed)
+
+        # Group 3: ClickLock
+        g3_wrap, g3 = self._make_groupbox(t("mouse.dlg.grp_clicklock"))
+        cl_chk = Gtk.CheckButton(label=t("mouse.dlg.clicklock"))
+        cl_chk.set_active(bool(self._draft["click_lock"]))
+        g3.append(cl_chk)
+
+        cl_desc = Gtk.Label(label=t("mouse.dlg.clicklock_desc"), xalign=0.0)
+        cl_desc.add_css_class("mp-desc")
+        cl_desc.set_wrap(True)
+        cl_desc.set_margin_start(22)
+        g3.append(cl_desc)
+        page.append(g3_wrap)
+
+        def _on_cl_toggled(chk: Gtk.CheckButton) -> None:
+            self._draft["click_lock"] = chk.get_active()
+            self._mark_dirty()
+
+        cl_chk.connect("toggled", _on_cl_toggled)
+        return page
+
+    # ------------------------------------------------------------------
+    # Tab 1: Pointers (指针 — Default Entry Tab, 15 Win7 Roles)
+    # ------------------------------------------------------------------
+
+    def _current_scheme_meta(self) -> dict[str, Any]:
+        sid = self._draft["cursor_scheme_id"]
+        for sc in self._scheme_catalog:
+            if sc["id"] == sid:
+                return sc
+        return self._scheme_catalog[0]
+
+    def _reload_pointer_surfaces(self) -> None:
+        meta = self._current_scheme_meta()
+        base_theme = str(meta.get("base_theme") or "Aero7-Cursors")
+        overrides: dict[str, str] = self._draft.get("cursor_overrides") or {}
+        sz = max(24, min(48, int(self._draft.get("cursor_size", 32))))
+        self._role_surfaces.clear()
+        for role_id, _lkey, _canonical, aliases, _css_cur in CURSOR_ROLES_15:
+            ov_path = overrides.get(role_id)
+            surf: cairo.ImageSurface | None = None
+            if ov_path:
+                surf = _load_cursor_file_surface(Path(ov_path), sz)
+            if surf is None:
+                surf = _resolve_cursor_surface(self._disk_themes_by_id, base_theme, aliases, sz)
+            self._role_surfaces[role_id] = surf
+            da = self._role_draw_areas.get(role_id)
+            if da is not None:
+                da.queue_draw()
+            tag_lbl = self._role_tag_labels.get(role_id)
+            if tag_lbl is not None:
+                tag_lbl.set_text(Path(ov_path).name if ov_path else "")
+                tag_lbl.set_visible(bool(ov_path))
+        if self._big_preview_da is not None:
+            role_meta = CURSOR_ROLES_15_BY_ID.get(self._selected_role_id)
+            if role_meta is not None:
+                self._big_preview_da.set_cursor_from_name(role_meta[4])
+            self._big_preview_da.queue_draw()
+        self._refresh_pointers_buttons()
+
+    def _refresh_pointers_buttons(self) -> None:
+        if self._btn_use_default is not None:
+            overrides = self._draft.get("cursor_overrides") or {}
+            self._btn_use_default.set_sensitive(bool(overrides.get(self._selected_role_id)))
+        if self._btn_del_scheme is not None:
+            meta = self._current_scheme_meta()
+            self._btn_del_scheme.set_sensitive(bool(meta.get("is_custom")))
+
+    def _rebuild_scheme_dropdown_model(self) -> None:
+        if self._scheme_dd is None:
+            return
+        prev = self._syncing
+        self._syncing = True
+        try:
+            labels = [str(sc["label"]) for sc in self._scheme_catalog]
+            model = Gtk.StringList.new(labels)
+            self._scheme_dd.set_model(model)
+            ids = [sc["id"] for sc in self._scheme_catalog]
+            sid = self._draft["cursor_scheme_id"]
+            self._scheme_dd.set_selected(ids.index(sid) if sid in ids else 0)
+        finally:
+            self._syncing = prev
+
+    def _build_pointers_tab(self) -> Gtk.Box:
+        t = self._t
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        page.add_css_class("mp-tab-body")
+
+        # Top row: Scheme GroupBox (left) + Large White Preview Frame (right)
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        sch_wrap, sch_box = self._make_groupbox(t("mouse.dlg.grp_scheme"))
+        sch_wrap.set_hexpand(True)
+
+        sch_dd = Gtk.DropDown.new_from_strings([str(sc["label"]) for sc in self._scheme_catalog])
+        sch_dd.add_css_class("mp-dropdown")
+        sch_dd.set_hexpand(True)
+        ids = [sc["id"] for sc in self._scheme_catalog]
+        cur_sid = self._draft["cursor_scheme_id"]
+        sch_dd.set_selected(ids.index(cur_sid) if cur_sid in ids else 0)
+        sch_box.append(sch_dd)
+        self._scheme_dd = sch_dd
+
+        sch_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        sch_btn_row.set_halign(Gtk.Align.END)
+        btn_save_as = Gtk.Button(label=t("mouse.dlg.btn_save_as"))
+        btn_save_as.add_css_class("aero7-win7-btn")
+        btn_save_as.add_css_class("mp-btn")
+        sch_btn_row.append(btn_save_as)
+
+        btn_del = Gtk.Button(label=t("mouse.dlg.btn_delete"))
+        btn_del.add_css_class("aero7-win7-btn")
+        btn_del.add_css_class("mp-btn")
+        sch_btn_row.append(btn_del)
+        self._btn_del_scheme = btn_del
+        sch_box.append(sch_btn_row)
+        top_row.append(sch_wrap)
+
+        # Right-side white preview frame for the currently selected role
+        prev_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        prev_wrap.set_valign(Gtk.Align.END)
+        prev_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        prev_frame.add_css_class("mp-preview-frame")
+        big_da = Gtk.DrawingArea()
+        big_da.set_content_width(68)
+        big_da.set_content_height(68)
+        self._big_preview_da = big_da
+
+        def _draw_big(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.rectangle(0, 0, w, h)
+            cr.fill()
+            rid = self._selected_role_id
+            surf = self._role_surfaces.get(rid)
+            target_px = 42.0
+            if surf is not None:
+                sw = float(max(1, surf.get_width()))
+                sh = float(max(1, surf.get_height()))
+                scale = target_px / max(sw, sh)
+                dw = sw * scale
+                dh = sh * scale
+                cr.save()
+                cr.translate((w - dw) / 2.0, (h - dh) / 2.0)
+                cr.scale(scale, scale)
+                cr.set_source_surface(surf, 0, 0)
+                cr.paint()
+                cr.restore()
+            else:
+                _draw_fallback_cursor_vector(cr, rid, w / 2.0, h / 2.0, 38.0)
+
+        big_da.set_draw_func(_draw_big)
+        prev_frame.append(big_da)
+        prev_wrap.append(prev_frame)
+        top_row.append(prev_wrap)
+        page.append(top_row)
+
+        # Middle section: Customize 15 pointer roles scrollable list
+        cust_lbl = Gtk.Label(label=t("mouse.dlg.customize_label"), xalign=0.0)
+        cust_lbl.add_css_class("mp-desc")
+        page.append(cust_lbl)
+
+        list_scroll = Gtk.ScrolledWindow()
+        list_scroll.add_css_class("mp-list-scroll")
+        list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        list_scroll.set_vexpand(True)
+        list_scroll.set_min_content_height(220)
+        page.append(list_scroll)
+
+        role_list = Gtk.ListBox()
+        role_list.add_css_class("mp-role-list")
+        role_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        list_scroll.set_child(role_list)
+
+        for idx_r, (role_id, lkey, _canonical, _aliases, _css_cur) in enumerate(CURSOR_ROLES_15):
+            lrow = Gtk.ListBoxRow()
+            lrow._role_id = role_id  # type: ignore[attr-defined]
+            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            hbox.set_hexpand(True)
+
+            name_lbl = Gtk.Label(label=t(lkey), xalign=0.0)
+            name_lbl.set_hexpand(True)
+            name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            hbox.append(name_lbl)
+
+            tag_lbl = Gtk.Label(label="", xalign=1.0)
+            tag_lbl.add_css_class("mp-hint")
+            tag_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            tag_lbl.set_max_width_chars(14)
+            tag_lbl.set_visible(False)
+            hbox.append(tag_lbl)
+            self._role_tag_labels[role_id] = tag_lbl
+
+            rda = Gtk.DrawingArea()
+            rda.set_content_width(28)
+            rda.set_content_height(26)
+            rda.set_valign(Gtk.Align.CENTER)
+
+            def _draw_row_cur(
+                _a: Gtk.DrawingArea,
+                cr: cairo.Context,
+                w: int,
+                h: int,
+                rid: str = role_id,
+            ) -> None:
+                surf = self._role_surfaces.get(rid)
+                target_px = 22.0
+                if surf is not None:
+                    sw = float(max(1, surf.get_width()))
+                    sh = float(max(1, surf.get_height()))
+                    scale = target_px / max(sw, sh)
+                    dw = sw * scale
+                    dh = sh * scale
+                    cr.save()
+                    cr.translate((w - dw) / 2.0, (h - dh) / 2.0)
+                    cr.scale(scale, scale)
+                    cr.set_source_surface(surf, 0, 0)
+                    cr.paint()
+                    cr.restore()
+                else:
+                    _draw_fallback_cursor_vector(cr, rid, w / 2.0, h / 2.0, 22.0)
+
+            rda.set_draw_func(_draw_row_cur)
+            hbox.append(rda)
+            self._role_draw_areas[role_id] = rda
+
+            lrow.set_child(hbox)
+            role_list.append(lrow)
+            if idx_r == 0:
+                role_list.select_row(lrow)
+
+        # Bottom controls row: checkboxes on left + Use Default / Browse... on right
+        bot_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        chk_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        chk_col.set_hexpand(True)
+
+        shadow_chk = Gtk.CheckButton(label=t("mouse.dlg.enable_shadow"))
+        shadow_chk.set_active(bool(self._draft["pointer_shadow"]))
+        chk_col.append(shadow_chk)
+
+        allow_theme_chk = Gtk.CheckButton(label=t("mouse.dlg.allow_theme_cursors"))
+        allow_theme_chk.set_active(bool(self._draft["allow_theme_cursors"]))
+        chk_col.append(allow_theme_chk)
+        bot_row.append(chk_col)
+
+        btn_col = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_col.set_valign(Gtk.Align.END)
+
+        btn_default = Gtk.Button(label=t("mouse.dlg.btn_use_default"))
+        btn_default.add_css_class("aero7-win7-btn")
+        btn_default.add_css_class("mp-btn")
+        btn_col.append(btn_default)
+        self._btn_use_default = btn_default
+
+        btn_browse = Gtk.Button(label=t("mouse.dlg.btn_browse"))
+        btn_browse.add_css_class("aero7-win7-btn")
+        btn_browse.add_css_class("mp-btn")
+        btn_col.append(btn_browse)
+        bot_row.append(btn_col)
+        page.append(bot_row)
+
+        # Handlers
+        def _on_scheme_dd(drop: Gtk.DropDown, _pspec: Any) -> None:
+            if self._syncing:
+                return
+            idx = drop.get_selected()
+            if 0 <= idx < len(self._scheme_catalog):
+                sc = self._scheme_catalog[idx]
+                self._draft["cursor_scheme_id"] = sc["id"]
+                self._draft["cursor_overrides"] = dict(sc.get("overrides") or {})
+                self._reload_pointer_surfaces()
+                self._mark_dirty()
+
+        sch_dd.connect("notify::selected", _on_scheme_dd)
+
+        def _on_role_selected(_lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+            if row is not None and hasattr(row, "_role_id"):
+                self._selected_role_id = str(row._role_id)
+                if self._big_preview_da is not None:
+                    rm = CURSOR_ROLES_15_BY_ID.get(self._selected_role_id)
+                    if rm is not None:
+                        self._big_preview_da.set_cursor_from_name(rm[4])
+                    self._big_preview_da.queue_draw()
+                self._refresh_pointers_buttons()
+
+        role_list.connect("row-selected", _on_role_selected)
+
+        def _open_cursor_browse(*_args: Any) -> None:
+            rid = self._selected_role_id
+            fd = Gtk.FileDialog()
+            fd.set_title(t("mouse.dlg.browse_title"))
+            fd.set_modal(True)
+            try:
+                filters = Gio.ListStore.new(Gtk.FileFilter)
+                f_cur = Gtk.FileFilter()
+                f_cur.set_name(t("mouse.dlg.browse_filter_cursors"))
+                for pat in ("*.cur", "*.CUR", "*.png", "*.PNG", "*.ico", "*.ICO", "*"):
+                    f_cur.add_pattern(pat)
+                filters.append(f_cur)
+                fd.set_filters(filters)
+                fd.set_default_filter(f_cur)
+                init_dir = Path.home() / ".local" / "share" / "icons" / "Aero7-Cursors" / "cursors"
+                if init_dir.is_dir():
+                    fd.set_initial_folder(Gio.File.new_for_path(str(init_dir)))
+            except Exception:
+                pass
+
+            def _done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+                try:
+                    gf = dialog.open_finish(res)
+                except Exception:
+                    return
+                if gf is None or not gf.get_path():
+                    return
+                chosen = Path(gf.get_path())
+                if not chosen.is_file():
+                    return
+                surf = _load_cursor_file_surface(chosen, int(self._draft.get("cursor_size", 32)))
+                if surf is None:
+                    show_aero7_info_dialog(
+                        self,
+                        title=t("mouse.dlg.title"),
+                        message=t("mouse.dlg.browse_invalid", name=chosen.name),
+                        icon_name="dialog-warning",
+                        ok_label=t("mouse.dlg.ok"),
+                    )
+                    return
+                self._draft.setdefault("cursor_overrides", {})[rid] = str(chosen)
+                self._reload_pointer_surfaces()
+                self._mark_dirty()
+
+            fd.open(self, None, _done)
+
+        role_list.connect("row-activated", lambda _lb, _row: _open_cursor_browse())
+        btn_browse.connect("clicked", _open_cursor_browse)
+
+        def _on_use_default(_b: Gtk.Button) -> None:
+            rid = self._selected_role_id
+            ov = self._draft.get("cursor_overrides") or {}
+            if rid in ov:
+                ov.pop(rid, None)
+                self._reload_pointer_surfaces()
+                self._mark_dirty()
+
+        btn_default.connect("clicked", _on_use_default)
+
+        def _on_save_scheme(_b: Gtk.Button) -> None:
+            cur_meta = self._current_scheme_meta()
+            default_nm = cur_meta["label"] if cur_meta.get("is_custom") else t("mouse.dlg.save_default_name")
+
+            def _do_save(new_name: str) -> None:
+                store = _load_cursor_schemes_store()
+                cmap: dict[str, Any] = store.setdefault("custom_schemes", {})
+                existing_id: str | None = None
+                for cid, cdata in cmap.items():
+                    if isinstance(cdata, dict) and str(cdata.get("name", "")).strip().lower() == new_name.lower():
+                        existing_id = cid
+                        break
+                cid = existing_id or _sanitize_scheme_id(
+                    new_name,
+                    "Aero7-Cursors-",
+                    existing=set(cmap.keys()) | set(self._disk_themes_by_id.keys()),
+                )
+                base_th = str(cur_meta.get("base_theme") or "Aero7-Cursors")
+                cmap[cid] = {
+                    "id": cid,
+                    "name": new_name,
+                    "base_theme": base_th,
+                    "overrides": dict(self._draft.get("cursor_overrides") or {}),
+                }
+                _save_cursor_schemes_store(store)
+                self._scheme_catalog, self._disk_themes_by_id = _build_cursor_scheme_catalog(t)
+                self._draft["cursor_scheme_id"] = cid
+                self._rebuild_scheme_dropdown_model()
+                self._reload_pointer_surfaces()
+                self._mark_dirty()
+
+            show_aero7_prompt_dialog(
+                self,
+                title=t("mouse.dlg.save_scheme_title"),
+                default_text=default_nm,
+                on_ok=_do_save,
+                prompt_label=t("mouse.dlg.save_scheme_prompt"),
+                icon_name="input-mouse",
+                ok_label=t("mouse.dlg.ok"),
+                cancel_label=t("mouse.dlg.cancel"),
+                select_stem=False,
+            )
+
+        btn_save_as.connect("clicked", _on_save_scheme)
+
+        def _on_del_scheme(_b: Gtk.Button) -> None:
+            meta = self._current_scheme_meta()
+            if not meta.get("is_custom"):
+                return
+            cid = meta["id"]
+
+            def _confirmed() -> None:
+                store = _load_cursor_schemes_store()
+                store.get("custom_schemes", {}).pop(cid, None)
+                _save_cursor_schemes_store(store)
+                self._scheme_catalog, self._disk_themes_by_id = _build_cursor_scheme_catalog(t)
+                self._draft["cursor_scheme_id"] = self._scheme_catalog[0]["id"]
+                self._draft["cursor_overrides"] = {}
+                self._rebuild_scheme_dropdown_model()
+                self._reload_pointer_surfaces()
+                self._mark_dirty()
+
+            show_aero7_confirm_dialog(
+                self,
+                title=t("mouse.dlg.del_scheme_title"),
+                message=t("mouse.dlg.del_scheme_msg", name=meta["label"]),
+                on_confirm=_confirmed,
+                confirm_label=t("snd.btn_delete_plain"),
+                cancel_label=t("mouse.dlg.cancel"),
+                icon_name="dialog-warning",
+                default_cancel=True,
+            )
+
+        btn_del.connect("clicked", _on_del_scheme)
+
+        def _on_shadow(chk: Gtk.CheckButton) -> None:
+            self._draft["pointer_shadow"] = chk.get_active()
+            self._mark_dirty()
+
+        shadow_chk.connect("toggled", _on_shadow)
+
+        def _on_allow_theme(chk: Gtk.CheckButton) -> None:
+            self._draft["allow_theme_cursors"] = chk.get_active()
+            self._mark_dirty()
+
+        allow_theme_chk.connect("toggled", _on_allow_theme)
+
+        self._reload_pointer_surfaces()
+        return page
+
+    # ------------------------------------------------------------------
+    # Tab 2: Pointer Options (指针选项)
+    # ------------------------------------------------------------------
+
+    def _build_pointer_options_tab(self) -> Gtk.Box:
+        t = self._t
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.add_css_class("mp-tab-body")
+
+        # Group 1: Motion
+        g1_wrap, g1 = self._make_groupbox(t("mouse.dlg.grp_motion"))
+        m_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        m_row.append(_make_mp_option_icon("motion"))
+
+        m_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        m_col.set_hexpand(True)
+        m_lbl = Gtk.Label(label=t("mouse.dlg.select_speed"), xalign=0.0)
+        m_lbl.add_css_class("mp-desc")
+        m_col.append(m_lbl)
+
+        sp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        s_slow = Gtk.Label(label=t("mouse.slow"))
+        s_slow.add_css_class("mp-desc")
+        sp_row.append(s_slow)
+
+        sp_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -1.0, 1.0, 0.05)
+        sp_sc.add_css_class("cp-slider")
+        sp_sc.set_draw_value(False)
+        sp_sc.set_digits(2)
+        sp_sc.set_hexpand(True)
+        for mk in (-1.0, -0.5, 0.0, 0.5, 1.0):
+            sp_sc.add_mark(mk, Gtk.PositionType.BOTTOM, None)
+        sp_sc.set_value(float(self._draft["speed"]))
+        sp_row.append(sp_sc)
+
+        s_fast = Gtk.Label(label=t("mouse.fast"))
+        s_fast.add_css_class("mp-desc")
+        sp_row.append(s_fast)
+        m_col.append(sp_row)
+
+        enh_chk = Gtk.CheckButton(label=t("mouse.dlg.enhance_precision"))
+        enh_chk.set_active(bool(self._draft["enhance_precision"]))
+        m_col.append(enh_chk)
+        m_row.append(m_col)
+        g1.append(m_row)
+        page.append(g1_wrap)
+
+        def _on_sp(sc: Gtk.Scale) -> None:
+            self._draft["speed"] = round(sc.get_value(), 2)
+            self._mark_dirty()
+
+        sp_sc.connect("value-changed", _on_sp)
+
+        def _on_enh(chk: Gtk.CheckButton) -> None:
+            self._draft["enhance_precision"] = chk.get_active()
+            self._draft["enhance_precision_dirty"] = True
+            self._mark_dirty()
+
+        enh_chk.connect("toggled", _on_enh)
+
+        # Group 2: Snap To
+        g2_wrap, g2 = self._make_groupbox(t("mouse.dlg.grp_snap_to"))
+        snap_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        snap_row.append(_make_mp_option_icon("snap"))
+        snap_chk = Gtk.CheckButton(label=t("mouse.dlg.snap_to_default"))
+        snap_chk.set_active(bool(self._draft["snap_to_default"]))
+        snap_chk.set_valign(Gtk.Align.CENTER)
+        snap_row.append(snap_chk)
+        g2.append(snap_row)
+        page.append(g2_wrap)
+
+        def _on_snap(chk: Gtk.CheckButton) -> None:
+            self._draft["snap_to_default"] = chk.get_active()
+            self._mark_dirty()
+
+        snap_chk.connect("toggled", _on_snap)
+
+        # Group 3: Visibility
+        g3_wrap, g3 = self._make_groupbox(t("mouse.dlg.grp_visibility"))
+
+        # Row A: Pointer trails + Short..Long scale
+        tr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        tr_row.append(_make_mp_option_icon("trails"))
+        tr_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        tr_col.set_hexpand(True)
+        tr_chk = Gtk.CheckButton(label=t("mouse.dlg.display_trails"))
+        tr_chk.set_active(bool(self._draft["show_trails"]))
+        tr_col.append(tr_chk)
+
+        tr_sc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        tr_sc_row.set_margin_start(22)
+        tr_short = Gtk.Label(label=t("mouse.dlg.short"))
+        tr_short.add_css_class("mp-desc")
+        tr_sc_row.append(tr_short)
+
+        tr_sc = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 2.0, 7.0, 1.0)
+        tr_sc.add_css_class("cp-slider")
+        tr_sc.set_draw_value(False)
+        tr_sc.set_digits(0)
+        tr_sc.set_hexpand(True)
+        tr_sc.set_value(float(self._draft["trail_length"]))
+        tr_sc.set_sensitive(bool(self._draft["show_trails"]))
+        tr_sc_row.append(tr_sc)
+
+        tr_long = Gtk.Label(label=t("mouse.dlg.long"))
+        tr_long.add_css_class("mp-desc")
+        tr_sc_row.append(tr_long)
+        tr_col.append(tr_sc_row)
+        tr_row.append(tr_col)
+        g3.append(tr_row)
+
+        def _on_tr_chk(chk: Gtk.CheckButton) -> None:
+            active = chk.get_active()
+            self._draft["show_trails"] = active
+            tr_sc.set_sensitive(active)
+            self._mark_dirty()
+
+        tr_chk.connect("toggled", _on_tr_chk)
+
+        def _on_tr_sc(sc: Gtk.Scale) -> None:
+            self._draft["trail_length"] = int(round(sc.get_value()))
+            self._mark_dirty()
+
+        tr_sc.connect("value-changed", _on_tr_sc)
+
+        # Row B: Hide pointer while typing
+        ht_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        ht_row.append(_make_mp_option_icon("typing"))
+        ht_chk = Gtk.CheckButton(label=t("mouse.dlg.hide_typing"))
+        ht_chk.set_active(bool(self._draft["hide_while_typing"]))
+        ht_chk.set_valign(Gtk.Align.CENTER)
+        ht_row.append(ht_chk)
+        g3.append(ht_row)
+
+        def _on_ht(chk: Gtk.CheckButton) -> None:
+            self._draft["hide_while_typing"] = chk.get_active()
+            self._mark_dirty()
+
+        ht_chk.connect("toggled", _on_ht)
+
+        # Row C: Show location of pointer when I press the CTRL key (real GNOME locate-pointer!)
+        ctrl_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        ctrl_row.append(_make_mp_option_icon("ctrl"))
+        ctrl_chk = Gtk.CheckButton(label=t("mouse.dlg.locate_pointer"))
+        ctrl_chk.set_active(bool(self._draft["locate_pointer"]))
+        ctrl_chk.set_valign(Gtk.Align.CENTER)
+        ctrl_row.append(ctrl_chk)
+        g3.append(ctrl_row)
+
+        def _on_ctrl(chk: Gtk.CheckButton) -> None:
+            self._draft["locate_pointer"] = chk.get_active()
+            self._mark_dirty()
+
+        ctrl_chk.connect("toggled", _on_ctrl)
+        page.append(g3_wrap)
+        return page
+
+    # ------------------------------------------------------------------
+    # Tab 3: Wheel (滑轮)
+    # ------------------------------------------------------------------
+
+    def _build_wheel_tab(self) -> Gtk.Box:
+        t = self._t
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.add_css_class("mp-tab-body")
+
+        # Group 1: Vertical Scrolling
+        g1_wrap, g1 = self._make_groupbox(t("mouse.dlg.grp_vscroll"))
+        v_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        v_top.append(_make_mp_option_icon("wheel_v"))
+        v_desc = Gtk.Label(label=t("mouse.dlg.vscroll_desc"), xalign=0.0)
+        v_desc.add_css_class("mp-desc")
+        v_desc.set_wrap(True)
+        v_desc.set_valign(Gtk.Align.CENTER)
+        v_top.append(v_desc)
+        g1.append(v_top)
+
+        rb_lines = Gtk.CheckButton(label=t("mouse.dlg.vscroll_lines"))
+        rb_screen = Gtk.CheckButton(label=t("mouse.dlg.vscroll_screen"))
+        rb_screen.set_group(rb_lines)
+
+        is_lines = self._draft["wheel_mode"] != "screen"
+        rb_lines.set_active(is_lines)
+        rb_screen.set_active(not is_lines)
+        g1.append(rb_lines)
+
+        spin_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        spin_row.set_margin_start(24)
+        v_adj = Gtk.Adjustment(
+            value=float(self._draft["wheel_lines"]),
+            lower=1.0,
+            upper=100.0,
+            step_increment=1.0,
+            page_increment=5.0,
+        )
+        v_spin = Gtk.SpinButton(adjustment=v_adj, climb_rate=1.0, digits=0)
+        v_spin.add_css_class("mp-spin")
+        v_spin.set_numeric(True)
+        v_spin.set_width_chars(5)
+        v_spin.set_sensitive(is_lines)
+        spin_row.append(v_spin)
+        g1.append(spin_row)
+
+        g1.append(rb_screen)
+
+        nat_chk = Gtk.CheckButton(label=t("mouse.natural_scroll"))
+        nat_chk.set_active(bool(self._draft["natural_scroll"]))
+        nat_chk.set_margin_top(6)
+        g1.append(nat_chk)
+        page.append(g1_wrap)
+
+        def _on_vmode(_rb: Gtk.CheckButton) -> None:
+            use_lines = rb_lines.get_active()
+            self._draft["wheel_mode"] = "lines" if use_lines else "screen"
+            v_spin.set_sensitive(use_lines)
+            self._mark_dirty()
+
+        rb_lines.connect("toggled", _on_vmode)
+        rb_screen.connect("toggled", _on_vmode)
+
+        def _on_vlines(sp: Gtk.SpinButton) -> None:
+            self._draft["wheel_lines"] = max(1, min(100, sp.get_value_as_int()))
+            self._mark_dirty()
+
+        v_spin.connect("value-changed", _on_vlines)
+
+        def _on_nat(chk: Gtk.CheckButton) -> None:
+            self._draft["natural_scroll"] = chk.get_active()
+            self._mark_dirty()
+
+        nat_chk.connect("toggled", _on_nat)
+
+        # Group 2: Horizontal Scrolling (Tilt Wheel)
+        g2_wrap, g2 = self._make_groupbox(t("mouse.dlg.grp_hscroll"))
+        h_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        h_top.append(_make_mp_option_icon("wheel_h"))
+        h_desc = Gtk.Label(label=t("mouse.dlg.hscroll_desc"), xalign=0.0)
+        h_desc.add_css_class("mp-desc")
+        h_desc.set_wrap(True)
+        h_desc.set_valign(Gtk.Align.CENTER)
+        h_top.append(h_desc)
+        g2.append(h_top)
+
+        h_spin_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        h_spin_row.set_margin_start(48)
+        h_adj = Gtk.Adjustment(
+            value=float(self._draft["wheel_h_chars"]),
+            lower=1.0,
+            upper=100.0,
+            step_increment=1.0,
+            page_increment=5.0,
+        )
+        h_spin = Gtk.SpinButton(adjustment=h_adj, climb_rate=1.0, digits=0)
+        h_spin.add_css_class("mp-spin")
+        h_spin.set_numeric(True)
+        h_spin.set_width_chars(5)
+        h_spin_row.append(h_spin)
+        g2.append(h_spin_row)
+        page.append(g2_wrap)
+
+        def _on_hchars(sp: Gtk.SpinButton) -> None:
+            self._draft["wheel_h_chars"] = max(1, min(100, sp.get_value_as_int()))
+            self._mark_dirty()
+
+        h_spin.connect("value-changed", _on_hchars)
+        return page
+
+    # ------------------------------------------------------------------
+    # OK / Cancel (Lossless Rollback) / Apply (Live Write Without Closing)
+    # ------------------------------------------------------------------
+
+    def _apply_current_draft(self) -> None:
+        _apply_mouse_state(self._draft, self._scheme_catalog)
+        self._applied_state = copy.deepcopy(self._draft)
+        self._dirty = False
+        if self._btn_apply is not None:
+            self._btn_apply.set_sensitive(False)
+        # Sync parent embedded Mouse page live if open
+        pw = self._parent_win
+        if pw is not None:
+            try:
+                if getattr(pw, "current_page", "") == "mouse" and "mouse" in getattr(pw, "_page_containers", {}):
+                    rebuild_mouse_page(pw)
+                if callable(getattr(pw, "_show_notice", None)):
+                    pw._show_notice(self._t("mouse.dlg.notice_applied"))
+            except Exception:
+                pass
+
+    def _on_apply(self) -> None:
+        if self._dirty:
+            self._apply_current_draft()
+
+    def _on_ok(self) -> None:
+        if self._dirty:
+            self._apply_current_draft()
+        self.close()
+
+    def _on_cancel(self) -> None:
+        # Discard all unapplied modifications cleanly without touching persisted state
+        self._draft = copy.deepcopy(self._applied_state)
+        self._dirty = False
+        self.close()
+
+    def _on_dialog_destroy(self, *_args: Any) -> None:
+        for cb in list(self._cleanup_callbacks):
+            try:
+                cb()
+            except Exception:
+                pass
+        self._cleanup_callbacks.clear()
+        if self._parent_win is not None and getattr(self._parent_win, "_mouse_props_dlg", None) is self:
+            self._parent_win._mouse_props_dlg = None
+
+
+def open_mouse_properties_dialog(parent_win: Any, initial_tab: str = "pointers") -> None:
+    """
+    Frozen cross-track contract (M9.8 -> Personalization "Change mouse pointers" & Mouse sub-page).
+    Open the 1:1 Windows 7 Classic 4-tab "Mouse Properties" modal dialog (Aero7DialogWindow).
+    Supported initial_tab values: "buttons" | "pointers" | "pointer_options" | "wheel".
+    """
+    if parent_win is not None:
+        existing = getattr(parent_win, "_mouse_props_dlg", None)
+        if existing is not None:
+            try:
+                if existing.get_visible():
+                    existing.select_tab(initial_tab)
+                    existing.present()
+                    return
+            except Exception:
+                parent_win._mouse_props_dlg = None
+
+    dlg = Aero7MousePropertiesDialog(parent_win, initial_tab=initial_tab)
+    if parent_win is not None:
+        parent_win._mouse_props_dlg = dlg
+    dlg.present()
+
 
 def rebuild_mouse_page(win: Any) -> None:
     container = win._page_containers["mouse"]
@@ -3069,6 +7302,8 @@ def rebuild_mouse_page(win: Any) -> None:
         "mouse",
         primary_links=[
             (t("app.mouse"), lambda: None, True),
+            (t("mouse.open_classic_dialog"), lambda: open_mouse_properties_dialog(win, "buttons"), False),
+            (t("mouse.open_pointers_link"), lambda: open_mouse_properties_dialog(win, "pointers"), False),
             (t("app.sound"), lambda: win.navigate("sound"), False),
             (t("app.display"), lambda: win.navigate("display"), False),
             (t("mouse.btn_gnome"), lambda: win._dispatch_action(("gcc", "mouse")), False),
@@ -3081,9 +7316,19 @@ def rebuild_mouse_page(win: Any) -> None:
     )
     container.append(shell)
 
+    hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     title = Gtk.Label(label=t("mouse.title"), xalign=0.0)
     title.add_css_class("cp-page-title")
-    pane.append(title)
+    title.set_hexpand(True)
+    hdr_row.append(title)
+
+    classic_btn = Gtk.Button(label=t("mouse.open_classic_dialog"))
+    classic_btn.add_css_class("aero7-win7-btn")
+    classic_btn.add_css_class("primary")
+    classic_btn.set_valign(Gtk.Align.CENTER)
+    classic_btn.connect("clicked", lambda _b: open_mouse_properties_dialog(win, "buttons"))
+    hdr_row.append(classic_btn)
+    pane.append(hdr_row)
 
     sub = Gtk.Label(label=t("mouse.subtitle"), xalign=0.0)
     sub.add_css_class("cp-page-subtitle")
@@ -3480,6 +7725,11 @@ def rebuild_mouse_page(win: Any) -> None:
                 iface_gs.set_int("cursor-size", new_size)
             except Exception:
                 pass
+        if new_theme != CUSTOM_CURSOR_THEME_ID:
+            mp = _load_mouse_prefs()
+            mp["active_cursor_scheme"] = new_theme
+            mp["active_cursor_overrides"] = {}
+            _save_mouse_prefs(mp)
         _reload_cursor_surfaces()
         win._show_notice(t("mouse.notice_theme_set", name=new_theme, px=new_size))
 
@@ -3498,6 +7748,11 @@ def rebuild_mouse_page(win: Any) -> None:
     act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     act_row.set_margin_top(10)
     act_row.set_halign(Gtk.Align.END)
+    btn_ptr_dlg = Gtk.Button(label=t("mouse.open_pointers_link"))
+    btn_ptr_dlg.add_css_class("aero7-win7-btn")
+    btn_ptr_dlg.connect("clicked", lambda _b: open_mouse_properties_dialog(win, "pointers"))
+    act_row.append(btn_ptr_dlg)
+
     btn_gcc = Gtk.Button(label=t("mouse.btn_gnome"))
     btn_gcc.add_css_class("aero7-win7-btn")
     btn_gcc.connect("clicked", lambda _b: win._dispatch_action(("gcc", "mouse")))
