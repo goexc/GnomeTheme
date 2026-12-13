@@ -746,10 +746,34 @@ class TestPackagingSpecAndCleanroomRelease(unittest.TestCase):
 
             self.assertEqual(forbidden_hits, [], f"Forbidden clean-room files inside tarball: {forbidden_hits}")
             self.assertEqual(crlf_members, [], f"CRLF detected inside tarball text files: {crlf_members}")
-            self.assertEqual(len(wav_members), 29, f"Expected 29 WAV sounds in tarball, found {len(wav_members)}")
-            self.assertGreaterEqual(len(png_members), 8)
-            for p in png_members:
+            self.assertEqual(len(wav_members), 29, f"Expected 29 primary Aero7-Sounds WAV files in tarball, found {len(wav_members)}")
+            self.assertIn("wallpapers/aero7-logon-brand.png", png_members, "Missing clean-room logon brand watermark PNG in tarball")
+            avatar_pngs = [p for p in png_members if p != "wallpapers/aero7-logon-brand.png"]
+            self.assertGreaterEqual(len(avatar_pngs), 8)
+            for p in avatar_pngs:
                 self.assertRegex(p, r"^avatars/aero7-[a-z0-9-]+\.png$", f"Unexpected PNG in clean-room tarball: {p}")
+
+            # Verify all 7 theme wallpaper suites and 6 additional sound schemes are present in clean-room tarball
+            for theme_id in ("windows7", "architecture", "characters", "landscapes", "nature", "scenes", "china"):
+                theme_svgs = [
+                    rel for rel in found_files
+                    if rel.startswith(f"wallpapers/themes/{theme_id}/") and rel.endswith(".svg")
+                ]
+                self.assertGreaterEqual(len(theme_svgs), 2, f"Missing theme SVGs for '{theme_id}' in release tarball")
+            for scheme in (
+                "Aero7-Sounds-Cityscape",
+                "Aero7-Sounds-Characters",
+                "Aero7-Sounds-Landscape",
+                "Aero7-Sounds-Garden",
+                "Aero7-Sounds-Afternoon",
+                "Aero7-Sounds-Calligraphy",
+            ):
+                self.assertIn(f"sounds/{scheme}/index.theme", found_files, f"Missing {scheme}/index.theme in tarball")
+                scheme_wavs = [
+                    rel for rel in found_files
+                    if rel.startswith(f"sounds/{scheme}/stereo/") and rel.endswith(".wav")
+                ]
+                self.assertGreaterEqual(len(scheme_wavs), 15, f"Missing WAV files for {scheme} in tarball")
 
             for req in (
                 "README.md",
@@ -800,13 +824,23 @@ class TestPackagingSpecAndCleanroomRelease(unittest.TestCase):
             self.assertFalse(rep3.ok)
             self.assertTrue(any("CRLF" in e for e in rep3.errors))
 
-            # Case 4: Unauthorized BYOA PNG sprite outside procedural avatar allowlist
+            # Case 4: Unauthorized BYOA PNG sprite outside procedural avatar/logon-brand allowlist
             case4 = Path(td) / "case_byoa_png"
             shutil.copytree(base, case4)
             (case4 / "wallpapers" / "aero7-desktop.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
             rep4 = mod.verify_cleanroom_tree(case4, manifest_path=MANIFEST_FILE)
             self.assertFalse(rep4.ok)
             self.assertTrue(any("Unauthorized PNG" in e for e in rep4.errors))
+
+            # Case 5: Unauthorized WAV outside the 7 frozen Aero7-Sounds* schemes
+            case5 = Path(td) / "case_bad_wav"
+            shutil.copytree(base, case5)
+            bad_wav = case5 / "sounds" / "Windows-Proprietary" / "stereo" / "bell.wav"
+            bad_wav.parent.mkdir(parents=True, exist_ok=True)
+            bad_wav.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 32)
+            rep5 = mod.verify_cleanroom_tree(case5, manifest_path=MANIFEST_FILE)
+            self.assertFalse(rep5.ok)
+            self.assertTrue(any("Unauthorized WAV" in e for e in rep5.errors))
 
 
 class TestReleaseGovernanceDocs(unittest.TestCase):

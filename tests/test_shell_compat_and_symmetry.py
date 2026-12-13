@@ -372,6 +372,33 @@ class TestGnome49ExtensionCompat(unittest.TestCase):
         assert build_guard is not None
         self.assertIn("this.close(true)", build_guard.group("catch_blk"))
 
+    def test_v13_unlock_dialog_session_mode_isolation_contract(self) -> None:
+        """M9.6 forward-compatible guard: if metadata.json enables unlock-dialog, extension.js must isolate desktop modules."""
+        meta = json.loads((EXT_DIR / "metadata.json").read_text(encoding="utf-8"))
+        lock_js = EXT_DIR / "modules" / "lockScreenStyle.js"
+        self.assertTrue(lock_js.is_file(), "Missing modules/lockScreenStyle.js")
+        self.assertIn("destroy(", _strip_js_comments(lock_js.read_text(encoding="utf-8")))
+
+        session_modes = meta.get("session-modes", [])
+        if "unlock-dialog" in session_modes:
+            self.assertIn("user", session_modes, "session-modes with unlock-dialog must also include 'user'")
+            ext_stripped = _strip_js_comments((EXT_DIR / "extension.js").read_text(encoding="utf-8"))
+            self.assertRegex(
+                ext_stripped,
+                r"sessionMode|currentMode|unlock-dialog",
+                "extension.js must branch on session mode when 'unlock-dialog' is enabled in metadata.json",
+            )
+            enable_match = re.search(r"enable\s*\(\)\s*\{(.*?)\n    \}", ext_stripped, flags=re.DOTALL)
+            self.assertIsNotNone(enable_match)
+            assert enable_match is not None
+            enable_body = enable_match.group(1)
+            self.assertIn("AeroLockScreenStyler", enable_body)
+            self.assertRegex(
+                enable_body,
+                r"if\s*\([^)]*(?:unlock-dialog|sessionMode|currentMode|isLock|isUnlock)[^)]*\)",
+                "extension.js enable() must guard desktop modules from starting in unlock-dialog mode",
+            )
+
 
 class TestInstallUninstallSymmetry(unittest.TestCase):
     """Static bidirectional symmetry audit between src/scripts/install.sh and uninstall.sh."""
@@ -494,6 +521,40 @@ class TestInstallUninstallSymmetry(unittest.TestCase):
         self.assertIn('.local/share/sounds/Aero7-Sounds', self.uninstall_text)
         self.assertIn('.config/autostart/aero7-login-sound.desktop', self.install_text)
         self.assertIn('.config/autostart/aero7-login-sound.desktop', self.uninstall_text)
+
+    def test_v13_theme_wallpapers_logon_brand_and_seven_sound_schemes_symmetry(self) -> None:
+        """M9.1 / M9.6: install.sh & uninstall.sh must symmetrically handle 7 themes, 7 sound schemes, and logon brand PNG."""
+        # Wallpapers: recursive copy (supports themes/<theme_id>/ + aero7-logon-brand.png) and symmetric removal
+        self.assertIn('rm -rf "${WALL_DIR}/themes"', self.install_text)
+        self.assertIn('cp -r "${DIST_DIR}/wallpapers/." "${WALL_DIR}/"', self.install_text)
+        self.assertNotIn('cp "${DIST_DIR}/wallpapers/"* "${WALL_DIR}/"', self.install_text)
+        self.assertIn("${TARGET_HOME}/.local/share/backgrounds/aero7-glass", self.uninstall_rm_paths)
+
+        # GDM system-wide lockscreen brand watermark symmetry
+        self.assertIn("aero7-logon-brand.png", self.install_text)
+        self.assertIn("/usr/share/backgrounds/aero7-glass/aero7-logon-brand.png", self.install_text)
+        self.assertIn("rm -rf /usr/share/backgrounds/aero7-glass", self.uninstall_text)
+
+        # Sound schemes: install.sh loops over all Aero7-Sounds*, uninstall.sh removes all 7 frozen schemes + wildcard sweep
+        self.assertIn('for snd_src in "${DIST_DIR}/sounds"/Aero7-Sounds*; do', self.install_text)
+        self.assertIn('rm -rf "${SOUNDS_ROOT}"/Aero7-Sounds*', self.install_text)
+        frozen_schemes = (
+            "Aero7-Sounds",
+            "Aero7-Sounds-Cityscape",
+            "Aero7-Sounds-Characters",
+            "Aero7-Sounds-Landscape",
+            "Aero7-Sounds-Garden",
+            "Aero7-Sounds-Afternoon",
+            "Aero7-Sounds-Calligraphy",
+        )
+        rm_set = set(self.uninstall_rm_paths)
+        for scheme in frozen_schemes:
+            self.assertIn(
+                f'"${{TARGET_HOME}}/.local/share/sounds/{scheme}"'.strip('"'),
+                rm_set,
+                f"uninstall.sh missing explicit cleanup for sound scheme {scheme}",
+            )
+        self.assertIn('rm -rf "${TARGET_HOME}/.local/share/sounds"/Aero7-Sounds*', self.uninstall_text)
 
     def test_mime_handlers_symmetry(self) -> None:
         install_mimes = _extract_mime_types(self.install_text)
@@ -697,7 +758,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
         self.assertNotIn(b"\r\n", raw, "packaging/aero7-glass-suite.spec must use pure Unix LF")
         spec = raw.decode("utf-8")
 
-        self.assertIn("%{!?aero7_version: %global aero7_version 1.2.0}", spec)
+        self.assertIn("%{!?aero7_version: %global aero7_version 1.3.0}", spec)
         self.assertIn("Version:        %{aero7_version}", spec)
         self.assertIn("%if 0%{?fedora}", spec)
         self.assertIn("%if 0%{?rhel}", spec)
@@ -721,7 +782,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
             "fedora-41",
             "Rocky",
             "CentOS Stream 10",
-            "1.2.0",
+            "1.3.0",
         ):
             self.assertIn(kw, readme, f"packaging/README.md missing expected topic `{kw}`")
 

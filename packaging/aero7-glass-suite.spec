@@ -1,4 +1,4 @@
-%{!?aero7_version: %global aero7_version 1.2.0}
+%{!?aero7_version: %global aero7_version 1.3.0}
 %{!?aero7_release: %global aero7_release 1}
 
 Name:           aero7-glass-suite
@@ -177,6 +177,22 @@ fi
 %{_datadir}/%{name}/
 
 %changelog
+* Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.3.0-1
+- Complete Windows 7 Ultimate Personalization hub with all 7 Aero themes
+  (Windows 7, Architecture, Characters, Landscapes, Nature, Scenes, China),
+  My Themes save/delete, and bottom Desktop Background / Window Color / Sounds bar
+- Add dedicated Desktop Background subpage (multi-select slideshow, fit options,
+  lossless Cancel rollback), Window Color & Appearance subpage (16 Win7 swatches,
+  Enable Transparency toggle, Color Intensity, collapsible HSV Color Mixer),
+  Desktop Icon Settings modal (5 system icons incl. Network + custom icon overrides),
+  standalone Change Your Picture wizard, 7-scheme Sounds page, and 4-tab Mouse Properties modal
+- Refine 2K@125% Start Orb (45.5px full-bleed orb, seamless taskbar glass) and
+  Start Menu (no redundant header/scrollbar, 0px flush bottom corners, ice-blue search bar,
+  Esc capture dismissal, centered crystal avatar frame, etched dividers)
+- Replicate 1:1 Windows 7 authui.dll Lock Screen with strict GNOME 47-49 `unlock-dialog`
+  session-mode isolation, crystal avatar frame, white password entry + blue submit arrow,
+  bottom Ease of Access / white brand watermark / ruby power split button, and unified GDM login
+
 * Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.2.0-1
 - Calibrate entire desktop suite to 2K @ 125% Windows 7 Ultimate visual baseline
   (50px taskbar, 48px Start Orb, 32px wide taskbar icons with crisp active glass,

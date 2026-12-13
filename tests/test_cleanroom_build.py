@@ -195,13 +195,85 @@ class TestIsolatedCleanroomBuild(unittest.TestCase):
             self.assertTrue(p.is_file(), f"Missing extension asset {fname}")
             self.assertIn("<svg", p.read_text(encoding="utf-8"))
 
-        # Wallpapers
+        # Wallpapers + 7 frozen theme wallpaper suites + 438x63 open-source transparent logon brand watermark
         for wp in ("aero7-desktop.svg", "aero7-logon.svg"):
             p = self.dist / "wallpapers" / wp
             self.assertTrue(p.is_file(), f"Missing wallpaper {wp}")
             txt = p.read_text(encoding="utf-8")
             self.assertIn("2560", txt)
             self.assertIn("1440", txt)
+
+        frozen_themes = ("windows7", "architecture", "characters", "landscapes", "nature", "scenes", "china")
+        for theme_id in frozen_themes:
+            tdir = self.dist / "wallpapers" / "themes" / theme_id
+            self.assertTrue(tdir.is_dir(), f"Missing theme wallpaper directory: wallpapers/themes/{theme_id}")
+            svgs = sorted(tdir.glob("*.svg"))
+            self.assertGreaterEqual(
+                len(svgs),
+                2,
+                f"Expected at least 2 procedural wallpapers in wallpapers/themes/{theme_id}/, found {len(svgs)}",
+            )
+            for svg in svgs:
+                raw = svg.read_bytes()
+                self.assertNotIn(b"\r\n", raw, f"CRLF detected in {svg.name}")
+                txt = raw.decode("utf-8")
+                self.assertIn("<svg", txt)
+                self.assertIn("2560", txt)
+                self.assertIn("1440", txt)
+
+        brand_png = self.dist / "wallpapers" / "aero7-logon-brand.png"
+        self.assertTrue(brand_png.is_file(), "Missing open-source lockscreen brand watermark aero7-logon-brand.png")
+        brand_raw = brand_png.read_bytes()
+        self.assertTrue(brand_raw.startswith(b"\x89PNG\r\n\x1a\n"), "Invalid PNG magic in aero7-logon-brand.png")
+        bw, bh = struct.unpack_from(">II", brand_raw, 16)
+        self.assertEqual((bw, bh), (438, 63), f"Expected 438x63 logon brand PNG, got {bw}x{bh}")
+        wac_mod = _load_py_module("aero7_wac_brand_check", SRC_DIR / "tools" / "win_asset_converter.py")
+        dec_brand = wac_mod.decode_png_to_rgba(brand_raw)
+        self.assertIsNotNone(dec_brand)
+        assert dec_brand is not None
+        _, _, brand_rows = dec_brand
+        alphas = [row[x * 4 + 3] for row in brand_rows for x in range(bw)]
+        self.assertEqual(min(alphas), 0, "aero7-logon-brand.png must have transparent background (alpha=0)")
+        self.assertGreaterEqual(max(alphas), 220, "aero7-logon-brand.png must contain visible white/emblem pixels")
+
+        # 7 frozen Aero7-Sounds* sound themes (valid LF index.theme + RIFF WAVE + distinct timbres)
+        frozen_schemes = (
+            "Aero7-Sounds",
+            "Aero7-Sounds-Cityscape",
+            "Aero7-Sounds-Characters",
+            "Aero7-Sounds-Landscape",
+            "Aero7-Sounds-Garden",
+            "Aero7-Sounds-Afternoon",
+            "Aero7-Sounds-Calligraphy",
+        )
+        bell_payloads: dict[str, bytes] = {}
+        for scheme in frozen_schemes:
+            sdir = self.dist / "sounds" / scheme
+            idx = sdir / "index.theme"
+            self.assertTrue(idx.is_file(), f"Missing sound theme index: sounds/{scheme}/index.theme")
+            idx_raw = idx.read_bytes()
+            self.assertNotIn(b"\r\n", idx_raw, f"CRLF detected in sounds/{scheme}/index.theme")
+            idx_txt = idx_raw.decode("utf-8")
+            self.assertIn("[Sound Theme]", idx_txt)
+            self.assertIn(f"Name={scheme}", idx_txt)
+            self.assertIn("Directories=stereo", idx_txt)
+            self.assertIn("OutputProfile=stereo", idx_txt)
+            if scheme != "Aero7-Sounds":
+                self.assertIn("Inherits=Aero7-Sounds,freedesktop", idx_txt)
+            wavs = sorted((sdir / "stereo").glob("*.wav"))
+            expected_min = 29 if scheme == "Aero7-Sounds" else 15
+            self.assertGreaterEqual(len(wavs), expected_min, f"Too few WAV files in sounds/{scheme}/stereo/")
+            for wf in wavs:
+                head = wf.read_bytes()[:12]
+                self.assertTrue(head[:4] == b"RIFF" and head[8:12] == b"WAVE", f"Invalid WAV header in {scheme}/{wf.name}")
+            bell_path = sdir / "stereo" / "bell.wav"
+            self.assertTrue(bell_path.is_file(), f"Missing bell.wav in {scheme}")
+            bell_payloads[scheme] = bell_path.read_bytes()
+        self.assertEqual(
+            len(set(bell_payloads.values())),
+            len(frozen_schemes),
+            "All 7 open-source sound schemes must synthesize distinct audio timbres",
+        )
 
         # Binary XCursor validation: full 15/15 manifest cursor groups + all aliases
         manifest = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
@@ -476,6 +548,108 @@ class TestByoaShutdownBannerAndPackagingHygiene(unittest.TestCase):
         self.assertEqual(px_at(1, 2), (0, 0, 0, 127), "Grey AA pixel should un-matte to semi-transparent black")
         self.assertEqual(px_at(2, 1), blue, "Chromatic flag pixel should remain opaque and unchanged")
         self.assertEqual(px_at(3, 2), (255, 255, 255, 255), "Interior flag specular white must remain opaque")
+
+    def test_no_byoa_flag_ignores_local_assets_and_builds_all_v13_oss_assets(self) -> None:
+        """build.py --out <tmp> --no-byoa --no-raster-wallpapers must ignore local-assets/ and produce full v1.3 OSS tree."""
+        with tempfile.TemporaryDirectory(prefix="aero7_nobyoa_") as td:
+            root = Path(td)
+            shutil.copytree(
+                SRC_DIR,
+                root / "src",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+            shutil.copytree(REPO_ROOT / "tokens", root / "tokens")
+
+            # Inject synthetic BYOA markers in sandbox local-assets/ that --no-byoa MUST ignore
+            fake_brand = root / "local-assets" / "wallpapers" / "aero7-logon-brand.png"
+            fake_brand.parent.mkdir(parents=True, exist_ok=True)
+            fake_brand.write_bytes(b"\x89PNG\r\n\x1a\nFAKE-BYOA-SHOULD-BE-IGNORED")
+            fake_wp = root / "local-assets" / "wallpapers" / "themes" / "china" / "CN-wp1.jpg"
+            fake_wp.parent.mkdir(parents=True, exist_ok=True)
+            fake_wp.write_bytes(b"\xff\xd8\xff\xe0FAKE-JPEG")
+            fake_snd = root / "local-assets" / "sounds" / "Aero7-Sounds-Cityscape" / "stereo" / "bell.wav"
+            fake_snd.parent.mkdir(parents=True, exist_ok=True)
+            fake_snd.write_bytes(b"RIFF\x24\x00\x00\x00WAVEFAKE")
+
+            out_dir = root / "out_oss"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(root / "src" / "scripts" / "build.py"),
+                    "--out",
+                    str(out_dir),
+                    "--no-byoa",
+                    "--no-raster-wallpapers",
+                ],
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, f"build.py --no-byoa failed:\n{proc.stdout}\n{proc.stderr}")
+            self.assertFalse((out_dir / "wallpapers" / "themes" / "china" / "CN-wp1.jpg").exists())
+            self.assertTrue((out_dir / "wallpapers" / "themes" / "china" / "aero7-china-01.svg").is_file())
+            self.assertNotEqual(
+                (out_dir / "wallpapers" / "aero7-logon-brand.png").read_bytes(),
+                fake_brand.read_bytes(),
+            )
+            self.assertNotEqual(
+                (out_dir / "sounds" / "Aero7-Sounds-Cityscape" / "stereo" / "bell.wav").read_bytes(),
+                fake_snd.read_bytes(),
+            )
+
+    def test_byoa_override_merges_theme_wallpapers_sounds_and_logon_brand(self) -> None:
+        """byoa_local_override.py must replace overridden theme wallpaper/sound dirs while preserving OSS fallbacks."""
+        byoa_mod = _load_py_module(
+            "aero7_byoa_v13_override_test",
+            SRC_DIR / "tools" / "byoa_local_override.py",
+        )
+        with tempfile.TemporaryDirectory(prefix="aero7_byoa_v13_") as td:
+            root = Path(td)
+            tmp_local = root / "local-assets"
+            tmp_dist = root / "dist"
+
+            # Seed open-source procedural fallbacks in dist
+            (tmp_dist / "wallpapers" / "themes" / "architecture").mkdir(parents=True)
+            (tmp_dist / "wallpapers" / "themes" / "architecture" / "aero7-architecture-01.svg").write_text("<svg/>\n", encoding="utf-8")
+            (tmp_dist / "wallpapers" / "themes" / "china").mkdir(parents=True)
+            (tmp_dist / "wallpapers" / "themes" / "china" / "aero7-china-01.svg").write_text("<svg/>\n", encoding="utf-8")
+            (tmp_dist / "wallpapers" / "aero7-logon-brand.png").write_bytes(b"\x89PNG\r\n\x1a\nOSS-BRAND")
+            (tmp_dist / "sounds" / "Aero7-Sounds-Cityscape" / "stereo").mkdir(parents=True)
+            (tmp_dist / "sounds" / "Aero7-Sounds-Cityscape" / "stereo" / "old-oss.wav").write_bytes(b"RIFFold")
+            (tmp_dist / "sounds" / "Aero7-Sounds-Garden" / "stereo").mkdir(parents=True)
+            (tmp_dist / "sounds" / "Aero7-Sounds-Garden" / "stereo" / "bell.wav").write_bytes(b"RIFFgarden")
+
+            # Seed local BYOA overrides (override architecture + logon-brand + Cityscape only; leave china & Garden as OSS)
+            (tmp_local / "wallpapers" / "themes" / "architecture").mkdir(parents=True)
+            (tmp_local / "wallpapers" / "themes" / "architecture" / "img13.jpg").write_bytes(b"\xff\xd8\xff\xe0ARCH")
+            (tmp_local / "wallpapers" / "aero7-logon-brand.png").write_bytes(b"\x89PNG\r\n\x1a\nBYOA-1120")
+            (tmp_local / "sounds" / "Aero7-Sounds-Cityscape" / "stereo").mkdir(parents=True)
+            (tmp_local / "sounds" / "Aero7-Sounds-Cityscape" / "stereo" / "bell.wav").write_bytes(b"RIFF\x24\x00\x00\x00WAVEcity")
+            (tmp_local / "sounds" / "Aero7-Sounds-Cityscape" / "index.theme").write_bytes(
+                b"[Sound Theme]\r\nName=Aero7-Sounds-Cityscape\r\nInherits=Aero7-Sounds,freedesktop\r\n"
+            )
+
+            byoa_mod.apply_local_overrides(local_assets=tmp_local, dist=tmp_dist)
+
+            # Overridden architecture replaces procedural SVG cleanly; non-overridden china keeps OSS SVG
+            self.assertTrue((tmp_dist / "wallpapers" / "themes" / "architecture" / "img13.jpg").is_file())
+            self.assertFalse((tmp_dist / "wallpapers" / "themes" / "architecture" / "aero7-architecture-01.svg").exists())
+            self.assertTrue((tmp_dist / "wallpapers" / "themes" / "china" / "aero7-china-01.svg").is_file())
+
+            # Logon brand PNG replaced losslessly
+            self.assertEqual(
+                (tmp_dist / "wallpapers" / "aero7-logon-brand.png").read_bytes(),
+                b"\x89PNG\r\n\x1a\nBYOA-1120",
+            )
+
+            # Overridden Cityscape replaces stereo WAVs and normalizes index.theme to pure LF; Garden remains intact
+            self.assertTrue((tmp_dist / "sounds" / "Aero7-Sounds-Cityscape" / "stereo" / "bell.wav").is_file())
+            self.assertFalse((tmp_dist / "sounds" / "Aero7-Sounds-Cityscape" / "stereo" / "old-oss.wav").exists())
+            self.assertNotIn(b"\r\n", (tmp_dist / "sounds" / "Aero7-Sounds-Cityscape" / "index.theme").read_bytes())
+            self.assertTrue((tmp_dist / "sounds" / "Aero7-Sounds-Garden" / "stereo" / "bell.wav").is_file())
 
     def test_packaging_build_rpm_sh_is_lf_and_passes_bash_syntax(self) -> None:
         pkg_dir = REPO_ROOT / "packaging"

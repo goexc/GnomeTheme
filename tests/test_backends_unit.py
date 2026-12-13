@@ -437,6 +437,119 @@ class TestWinAssetConverterCodecs(unittest.TestCase):
         self.assertEqual(self.wac.normalize_cursor_scheme_name("Windows 默认(大)"), "Windows Aero L")
         self.assertEqual(self.wac.normalize_cursor_scheme_name("  Custom Scheme  "), "Custom Scheme")
 
+    def test_v13_logon_brand_ids_theme_wallpapers_and_sound_schemes(self) -> None:
+        """M9.1 / M9.6: verify basebrd.dll #1120 mapping, 7 theme wallpapers (incl. MCT-CN), and 6 Media sound schemes."""
+        # 1. Frozen logon brand resource ID priority (#1120 -> #120 -> #2120)
+        self.assertEqual(self.wac.WINDOWS_LOGON_BRAND_IDS, (1120, 120, 2120))
+
+        # 2. Frozen 7 theme wallpaper map includes MCT-CN China
+        theme_map = dict(self.wac.WINDOWS_THEME_WALLPAPER_MAP)
+        self.assertEqual(
+            tuple(theme_map.keys()),
+            ("windows7", "architecture", "characters", "landscapes", "nature", "scenes", "china"),
+        )
+        self.assertTrue(
+            any("Globalization/MCT/MCT-CN/Wallpaper" in rel for rel in theme_map["china"]),
+            f"china theme must map to MCT-CN Wallpaper, got {theme_map['china']}",
+        )
+
+        # 3. Frozen 6 additional sound schemes map cleanly to Win7 Media subdirs
+        self.assertEqual(
+            [(name, sub) for name, sub, _c in self.wac.WINDOWS_THEME_SOUND_SCHEMES],
+            [
+                ("Aero7-Sounds-Cityscape", "Cityscape"),
+                ("Aero7-Sounds-Characters", "Characters"),
+                ("Aero7-Sounds-Landscape", "Landscape"),
+                ("Aero7-Sounds-Garden", "Garden"),
+                ("Aero7-Sounds-Afternoon", "Afternoon"),
+                ("Aero7-Sounds-Calligraphy", "Calligraphy"),
+            ],
+        )
+
+        # 4. Synthetic functional test for extract_logon_brand_png (#1120 primary + #120 fallback)
+        png_1120 = self.wac.encode_rgba_png(438, 63, [bytes([255, 255, 255, 180] * 438)] * 63)
+        png_120 = self.wac.encode_rgba_png(350, 50, [bytes([255, 255, 255, 200] * 350)] * 50)
+
+        class _StubReader:
+            def __init__(self, table: dict[int, tuple[int, int, bytes]]):
+                self._table = table
+                self.queried: list[int] = []
+
+            def extract_bitmap_png(self, bmp_id: int):
+                self.queried.append(bmp_id)
+                return self._table.get(bmp_id)
+
+        with tempfile.TemporaryDirectory(prefix="aero7_wac_v13_") as td:
+            root = Path(td)
+            out_brand = root / "out" / "wallpapers" / "aero7-logon-brand.png"
+            r_primary = _StubReader({1120: (438, 63, png_1120), 120: (350, 50, png_120)})
+            self.assertTrue(self.wac.extract_logon_brand_png(r_primary, out_brand))
+            self.assertEqual(r_primary.queried, [1120])
+            self.assertEqual(self.wac.png_dimensions(out_brand.read_bytes()), (438, 63))
+
+            out_fb = root / "out" / "wallpapers" / "aero7-logon-brand-fb.png"
+            r_fallback = _StubReader({120: (350, 50, png_120)})
+            self.assertTrue(self.wac.extract_logon_brand_png(r_fallback, out_fb))
+            self.assertEqual(r_fallback.queried, [1120, 120])
+            self.assertEqual(self.wac.png_dimensions(out_fb.read_bytes()), (350, 50))
+
+            # 5. Synthetic functional test for extract_theme_wallpapers (all 7 dirs incl. MCT-CN + BMP->PNG)
+            win_src = root / "win7_src"
+            for theme_id, rel_cands in self.wac.WINDOWS_THEME_WALLPAPER_MAP:
+                src_dir = win_src / rel_cands[0]
+                src_dir.mkdir(parents=True, exist_ok=True)
+                (src_dir / f"{theme_id}_1.jpg").write_bytes(b"\xff\xd8\xff\xe0MOCK-JPG")
+                if theme_id == "china":
+                    # Also verify BMP wallpaper converts cleanly to PNG
+                    dib = _make_rt_bitmap_32bpp(2, 1, [(10, 20, 30, 255), (40, 50, 60, 255)])
+                    fhdr = struct.pack("<2sIHHI", b"BM", 14 + len(dib), 0, 0, 54)
+                    (src_dir / "cn_extra.bmp").write_bytes(fhdr + dib)
+
+            wp_out = root / "out" / "wallpapers"
+            wp_counts = self.wac.extract_theme_wallpapers(win_src, wp_out)
+            self.assertEqual(set(wp_counts.keys()), set(theme_map.keys()))
+            self.assertEqual(wp_counts["china"], 2)
+            self.assertTrue((wp_out / "themes" / "china" / "china_1.jpg").is_file())
+            self.assertTrue((wp_out / "themes" / "china" / "cn_extra.png").is_file())
+            self.assertEqual(self.wac.png_dimensions((wp_out / "themes" / "china" / "cn_extra.png").read_bytes()), (2, 1))
+
+            # 6. Synthetic functional test for extract_theme_sound_schemes (all 6 Media/<Scheme> dirs)
+            media_root = win_src / "Windows" / "Media"
+            sample_wav = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 32
+            for scheme_name, subdir_name, _comment in self.wac.WINDOWS_THEME_SOUND_SCHEMES:
+                sdir = media_root / subdir_name
+                sdir.mkdir(parents=True, exist_ok=True)
+                for fname in (
+                    "Windows Ding.wav",
+                    "Windows Logon Sound.wav",
+                    "Windows Notify.wav",
+                    "Windows Hardware Fail.wav",
+                ):
+                    (sdir / fname).write_bytes(sample_wav)
+
+            snd_out = root / "out" / "sounds"
+            snd_counts = self.wac.extract_theme_sound_schemes(media_root, snd_out)
+            self.assertEqual(len(snd_counts), 6)
+            for scheme_name, _subdir_name, _comment in self.wac.WINDOWS_THEME_SOUND_SCHEMES:
+                self.assertIn(scheme_name, snd_counts)
+                self.assertGreaterEqual(snd_counts[scheme_name], 6)
+                idx = snd_out / scheme_name / "index.theme"
+                self.assertTrue(idx.is_file())
+                idx_raw = idx.read_bytes()
+                self.assertNotIn(b"\r\n", idx_raw)
+                idx_txt = idx_raw.decode("utf-8")
+                self.assertIn(f"Name={scheme_name}", idx_txt)
+                self.assertIn("Inherits=Aero7-Sounds,freedesktop", idx_txt)
+                self.assertTrue((snd_out / scheme_name / "stereo" / "bell.wav").is_file())
+                self.assertTrue((snd_out / scheme_name / "stereo" / "desktop-login.wav").is_file())
+                self.assertTrue((snd_out / scheme_name / "stereo" / "device-error.wav").is_file())
+
+    def test_win7_collector_includes_mct_cn_china_theme(self) -> None:
+        """M9.1: collect_win7_assets.ps1 must collect MCT-CN CN.theme and Wallpaper/*.jpg for the China Aero theme."""
+        ps1 = (REPO_ROOT / "src" / "tools" / "win7_collector" / "collect_win7_assets.ps1").read_text(encoding="utf-8")
+        self.assertIn(r"Globalization\MCT\MCT-CN\Theme\CN.theme", ps1)
+        self.assertIn(r"Globalization\MCT\MCT-CN\Wallpaper", ps1)
+
 
 # ---------------------------------------------------------------------------
 # 2. src/explorer/fs_backend.py Pure Unit Tests

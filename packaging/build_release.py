@@ -116,6 +116,25 @@ EXPECTED_CURSOR_GROUPS = 15
 EXPECTED_MIN_AVATARS = 8
 ANIMATED_CURSORS = {"watch", "left_ptr_watch"}
 
+EXPECTED_THEME_WALLPAPER_IDS: tuple[str, ...] = (
+    "windows7",
+    "architecture",
+    "characters",
+    "landscapes",
+    "nature",
+    "scenes",
+    "china",
+)
+EXPECTED_EXTRA_SOUND_SCHEMES: tuple[str, ...] = (
+    "Aero7-Sounds-Cityscape",
+    "Aero7-Sounds-Characters",
+    "Aero7-Sounds-Landscape",
+    "Aero7-Sounds-Garden",
+    "Aero7-Sounds-Afternoon",
+    "Aero7-Sounds-Calligraphy",
+)
+ALLOWED_SOUND_SCHEMES: frozenset[str] = frozenset(("Aero7-Sounds", *EXPECTED_EXTRA_SOUND_SCHEMES))
+
 REQUIRED_RELEASE_FILES = (
     "README.md",
     "LICENSE",
@@ -137,10 +156,17 @@ REQUIRED_RELEASE_FILES = (
     "extension/aero7-glass@aero7-theme/assets/flip3d-icon.svg",
     "wallpapers/aero7-desktop.svg",
     "wallpapers/aero7-logon.svg",
+    "wallpapers/aero7-logon-brand.png",
     "icons/Aero7-Glass/index.theme",
     "cursors/Aero7-Cursors/index.theme",
     "sounds/Aero7-Sounds/index.theme",
     "sounds/Aero7-Sounds/stereo/system-ready.wav",
+    "sounds/Aero7-Sounds-Cityscape/index.theme",
+    "sounds/Aero7-Sounds-Characters/index.theme",
+    "sounds/Aero7-Sounds-Landscape/index.theme",
+    "sounds/Aero7-Sounds-Garden/index.theme",
+    "sounds/Aero7-Sounds-Afternoon/index.theme",
+    "sounds/Aero7-Sounds-Calligraphy/index.theme",
     "explorer/aero7_explorer.py",
     "explorer/aero7_nav_bar.py",
     "explorer/aero7_window.py",
@@ -254,6 +280,7 @@ def run_cleanroom_build(payload_dir: Path, repo_root: Path = REPO_ROOT) -> None:
     cmd = [
         sys.executable,
         str(build_script),
+        "--no-byoa",
         "--no-local-cursors",
         "--no-raster-wallpapers",
         "--out",
@@ -328,8 +355,9 @@ def verify_cleanroom_tree(
             report.errors.append(f"Missing required release artifact: {rel}")
 
     # 2. Walk every file in bundle_dir for copyright, credential, and CRLF hygiene
-    wav_files: list[Path] = []
-    png_files: list[Path] = []
+    primary_wav_files: list[Path] = []
+    extra_scheme_wavs: dict[str, int] = {s: 0 for s in EXPECTED_EXTRA_SOUND_SCHEMES}
+    avatar_png_files: list[Path] = []
 
     for item in sorted(bundle_dir.rglob("*")):
         rel = item.relative_to(bundle_dir).as_posix()
@@ -368,25 +396,41 @@ def verify_cleanroom_tree(
             if head.startswith(magic):
                 report.errors.append(f"Forbidden binary header ({label}) in clean-room tree: {rel}")
 
-        # Strict allowlist for .png (only procedural avatars/aero7-*.png)
+        # Strict allowlist for .png (only procedural avatars/aero7-*.png and 438x63 wallpapers/aero7-logon-brand.png)
         if suffix_lower == ".png":
-            png_files.append(item)
-            if not re.fullmatch(r"avatars/aero7-[a-z0-9-]+\.png", rel):
+            if re.fullmatch(r"avatars/aero7-[a-z0-9-]+\.png", rel):
+                avatar_png_files.append(item)
+                if not head.startswith(b"\x89PNG\r\n\x1a\n"):
+                    report.errors.append(f"Invalid PNG signature in avatar: {rel}")
+            elif rel == "wallpapers/aero7-logon-brand.png":
+                if not head.startswith(b"\x89PNG\r\n\x1a\n") or len(raw) < 24:
+                    report.errors.append(f"Invalid PNG signature in logon brand watermark: {rel}")
+                else:
+                    bw, bh = struct.unpack_from(">II", raw, 16)
+                    if (bw, bh) != (438, 63):
+                        report.errors.append(
+                            f"Unexpected logon brand watermark dimensions ({bw}x{bh}, expected 438x63): {rel}"
+                        )
+            else:
                 report.errors.append(
-                    f"Unauthorized PNG outside procedural fallback avatars allowlist: {rel}"
+                    f"Unauthorized PNG outside procedural fallback avatars/logon-brand allowlist: {rel}"
                 )
-            elif not head.startswith(b"\x89PNG\r\n\x1a\n"):
-                report.errors.append(f"Invalid PNG signature in avatar: {rel}")
 
-        # Strict allowlist for .wav (only sounds/Aero7-Sounds/stereo/*.wav)
+        # Strict allowlist for .wav (only the 7 frozen Aero7-Sounds*/stereo/*.wav schemes)
         if suffix_lower == ".wav":
-            wav_files.append(item)
-            if not re.fullmatch(r"sounds/Aero7-Sounds/stereo/[a-z0-9-]+\.wav", rel):
+            m_wav = re.fullmatch(r"sounds/(Aero7-Sounds(?:-[A-Za-z0-9]+)?)/stereo/[a-z0-9-]+\.wav", rel)
+            if not m_wav or m_wav.group(1) not in ALLOWED_SOUND_SCHEMES:
                 report.errors.append(
-                    f"Unauthorized WAV outside Aero7-Sounds/stereo allowlist: {rel}"
+                    f"Unauthorized WAV outside Aero7-Sounds*/stereo allowlist: {rel}"
                 )
             elif len(raw) <= 44 or not (raw[:4] == b"RIFF" and raw[8:12] == b"WAVE"):
                 report.errors.append(f"Invalid RIFF/WAVE header in sound file: {rel}")
+            else:
+                scheme = m_wav.group(1)
+                if scheme == "Aero7-Sounds":
+                    primary_wav_files.append(item)
+                else:
+                    extra_scheme_wavs[scheme] = extra_scheme_wavs.get(scheme, 0) + 1
 
         # Text checks: zero CRLF, zero leaked credentials, zero unresolved tokens in compiled CSS/theme
         if _is_text_file(item):
@@ -406,24 +450,41 @@ def verify_cleanroom_tree(
             if rel.startswith(("themes/", "gdm/")) and ("{{" in text or "}}" in text):
                 report.errors.append(f"Unresolved template token marker left in compiled theme: {rel}")
 
-    # 3. Verify procedural fallback avatars count
-    report.avatar_files_verified = len(png_files)
+    # 3. Verify procedural fallback avatars count & 7 theme wallpaper suites
+    report.avatar_files_verified = len(avatar_png_files)
     if report.avatar_files_verified < EXPECTED_MIN_AVATARS:
         report.errors.append(
             f"Expected at least {EXPECTED_MIN_AVATARS} procedural fallback avatars, found {report.avatar_files_verified}"
         )
+    for theme_id in EXPECTED_THEME_WALLPAPER_IDS:
+        tdir = bundle_dir / "wallpapers" / "themes" / theme_id
+        svgs = list(tdir.glob("*.svg")) if tdir.is_dir() else []
+        if len(svgs) < 2:
+            report.errors.append(
+                f"Expected at least 2 procedural SVG wallpapers in wallpapers/themes/{theme_id}/, found {len(svgs)}"
+            )
 
-    # 4. Verify complete 29/29 open-source sound theme
-    report.sound_files_verified = len(wav_files)
+    # 4. Verify complete 29/29 primary Aero7-Sounds + 6 additional Aero7-Sounds-* theme schemes
+    report.sound_files_verified = len(primary_wav_files)
     if report.sound_files_verified != EXPECTED_SOUND_COUNT:
         report.errors.append(
-            f"Expected exactly {EXPECTED_SOUND_COUNT} open-source WAV sounds, found {report.sound_files_verified}"
+            f"Expected exactly {EXPECTED_SOUND_COUNT} open-source primary Aero7-Sounds WAV files, found {report.sound_files_verified}"
         )
     sound_index = bundle_dir / "sounds" / "Aero7-Sounds" / "index.theme"
     if sound_index.is_file():
         idx_txt = sound_index.read_text(encoding="utf-8")
         if "Name=Aero7-Sounds" not in idx_txt:
             report.errors.append("sounds/Aero7-Sounds/index.theme missing Name=Aero7-Sounds")
+    for scheme_name in EXPECTED_EXTRA_SOUND_SCHEMES:
+        s_idx = bundle_dir / "sounds" / scheme_name / "index.theme"
+        if s_idx.is_file():
+            s_txt = s_idx.read_text(encoding="utf-8")
+            if f"Name={scheme_name}" not in s_txt or "Inherits=Aero7-Sounds" not in s_txt:
+                report.errors.append(f"sounds/{scheme_name}/index.theme missing required Name/Inherits entries")
+        if extra_scheme_wavs.get(scheme_name, 0) < 15:
+            report.errors.append(
+                f"Expected at least 15 WAV files in sounds/{scheme_name}/stereo/, found {extra_scheme_wavs.get(scheme_name, 0)}"
+            )
 
     # 5. Verify complete 15/15 procedural binary XCursor groups + aliases
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -580,8 +641,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--version",
-        default="1.2.0",
-        help="Semantic release version (default: 1.2.0)",
+        default="1.3.0",
+        help="Semantic release version (default: 1.3.0)",
     )
     parser.add_argument(
         "--out",
