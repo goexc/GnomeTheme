@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src" / "assets"))
+sys.path.insert(0, str(REPO_ROOT / "src" / "tools"))
 from generate_assets import generate_all_assets  # noqa: E402
+from byoa_local_override import apply_local_media_overrides  # noqa: E402
 
 TOKEN_PATTERN = re.compile(r"\{\{([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)\}\}")
 
@@ -69,13 +73,23 @@ def build(
     use_local_cursors: bool = True,
     out_dir: Path | None = None,
     rasterize_wallpapers: bool = True,
+    use_byoa: bool | None = None,
 ) -> None:
+    # Maintain clean-room compatibility: passing either --no-byoa or --no-local-cursors disables local-assets overlays
+    allow_byoa = use_local_cursors if use_byoa is None else (use_byoa and use_local_cursors)
     tokens_path = REPO_ROOT / "tokens" / "aero7-tokens.json"
     tokens = json.loads(tokens_path.read_text(encoding="utf-8"))
     dist = out_dir.resolve() if out_dir is not None else (REPO_ROOT / "dist")
 
     if dist.exists():
-        shutil.rmtree(dist)
+        def _handle_rm_err(func, fpath, _exc) -> None:
+            try:
+                os.chmod(fpath, stat.S_IWRITE | stat.S_IREAD)
+            except OSError:
+                pass
+            func(fpath)
+
+        shutil.rmtree(dist, onexc=_handle_rm_err)
     dist.mkdir(parents=True, exist_ok=True)
 
     # 1. Compile token-driven themes
@@ -118,11 +132,23 @@ def build(
         rasterize_wallpapers=rasterize_wallpapers,
     )
 
-    # 3a. Overlay converted local Windows cursor theme if present in local-assets/cursors/Aero7-Cursors
-    if use_local_cursors:
+    # 3a. Overlay converted local Windows cursor theme, 7 theme wallpaper groups, 7 sound schemes & logon watermark
+    # from gitignored local-assets/ when BYOA is enabled
+    if allow_byoa:
         local_cur_count = apply_local_cursor_theme(dist)
         if local_cur_count > 0:
             print(f"[Aero7-Glass] Applied local cursor theme -> {dist / 'cursors' / 'Aero7-Cursors'} ({local_cur_count} XCursor files)")
+        local_assets_root = REPO_ROOT / "local-assets"
+        if local_assets_root.is_dir():
+            media_stats = apply_local_media_overrides(local_assets_root, dist)
+            if media_stats["wallpapers_copied"] or media_stats["sounds_copied"]:
+                print(
+                    f"[Aero7-Glass] Applied local BYOA media -> "
+                    f"{media_stats['wallpapers_copied']} wallpaper/brand file(s) "
+                    f"({media_stats['theme_groups_overridden']} theme group(s)), "
+                    f"{media_stats['sounds_copied']} sound file(s) "
+                    f"({media_stats['sound_schemes_overridden']} scheme(s))"
+                )
 
     # 3b. Copy native GTK4 Aero7 File Explorer & Aero7 Core Utility Suite (LF-normalized)
     for subdir in ("explorer", "apps"):
@@ -180,7 +206,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--no-local-cursors",
         action="store_true",
-        help="Skip overlaying local-assets/cursors/Aero7-Cursors and keep procedural fallback cursors",
+        help="Skip overlaying local-assets/cursors/Aero7-Cursors (and other local BYOA media) and keep procedural fallbacks",
+    )
+    parser.add_argument(
+        "--no-byoa",
+        action="store_true",
+        help="Skip all gitignored local-assets/ BYOA overlays for a pure open-source clean-room build",
     )
     parser.add_argument(
         "--no-raster-wallpapers",
@@ -198,4 +229,5 @@ if __name__ == "__main__":
         use_local_cursors=not args.no_local_cursors,
         out_dir=args.out,
         rasterize_wallpapers=not args.no_raster_wallpapers,
+        use_byoa=not args.no_byoa,
     )

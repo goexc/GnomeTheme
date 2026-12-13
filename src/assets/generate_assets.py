@@ -892,6 +892,413 @@ def make_logon_wallpaper_svg() -> str:
 '''
 
 
+# Frozen v1.3 Aero7 theme wallpaper group IDs (7 Windows 7 Ultimate Aero themes)
+THEME_WALLPAPER_IDS: tuple[str, ...] = (
+    "windows7",
+    "architecture",
+    "characters",
+    "landscapes",
+    "nature",
+    "scenes",
+    "china",
+)
+
+
+def _make_aurora_variant_svg(
+    bg_stops: tuple[str, str, str, str],
+    glow_color: str,
+    ribbon_a: tuple[str, str],
+    ribbon_b: tuple[str, str],
+    accent_stroke: str,
+    extra_shapes: str,
+    seed_id: str,
+) -> str:
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2560 1440" width="2560" height="1440">\n'
+        f'  <defs>\n'
+        f'    <radialGradient id="bg_{seed_id}" cx="42%" cy="62%" r="78%">\n'
+        f'      <stop offset="0%" stop-color="{bg_stops[0]}"/>\n'
+        f'      <stop offset="32%" stop-color="{bg_stops[1]}"/>\n'
+        f'      <stop offset="68%" stop-color="{bg_stops[2]}"/>\n'
+        f'      <stop offset="100%" stop-color="{bg_stops[3]}"/>\n'
+        f'    </radialGradient>\n'
+        f'    <radialGradient id="gl_{seed_id}" cx="74%" cy="24%" r="54%">\n'
+        f'      <stop offset="0%" stop-color="{glow_color}" stop-opacity="0.46"/>\n'
+        f'      <stop offset="100%" stop-color="{glow_color}" stop-opacity="0"/>\n'
+        f'    </radialGradient>\n'
+        f'    <linearGradient id="ra_{seed_id}" x1="0" y1="1" x2="1" y2="0">\n'
+        f'      <stop offset="0%" stop-color="{ribbon_a[0]}" stop-opacity="0.08"/>\n'
+        f'      <stop offset="45%" stop-color="{ribbon_a[1]}" stop-opacity="0.44"/>\n'
+        f'      <stop offset="100%" stop-color="{ribbon_a[0]}" stop-opacity="0"/>\n'
+        f'    </linearGradient>\n'
+        f'    <linearGradient id="rb_{seed_id}" x1="0" y1="0.7" x2="1" y2="0.2">\n'
+        f'      <stop offset="0%" stop-color="{ribbon_b[0]}" stop-opacity="0.06"/>\n'
+        f'      <stop offset="52%" stop-color="{ribbon_b[1]}" stop-opacity="0.36"/>\n'
+        f'      <stop offset="100%" stop-color="{ribbon_b[0]}" stop-opacity="0"/>\n'
+        f'    </linearGradient>\n'
+        f'    <filter id="bs_{seed_id}"><feGaussianBlur stdDeviation="24"/></filter>\n'
+        f'    <filter id="bg2_{seed_id}"><feGaussianBlur stdDeviation="52"/></filter>\n'
+        f'  </defs>\n'
+        f'  <rect width="2560" height="1440" fill="url(#bg_{seed_id})"/>\n'
+        f'  <rect width="2560" height="1440" fill="url(#gl_{seed_id})"/>\n'
+        f'  <path d="M-120,1240 C420,900 940,660 1520,560 C1980,480 2320,240 2720,60 L2720,300 '
+        f'C2260,520 1900,720 1440,780 C880,860 440,1160 -120,1460 Z" fill="url(#ra_{seed_id})" filter="url(#bs_{seed_id})"/>\n'
+        f'  <path d="M-140,1320 C360,1080 920,1020 1480,1180 C1900,1300 2240,1120 2700,920 L2700,1160 '
+        f'C2220,1340 1840,1420 1400,1310 C840,1180 360,1240 -140,1480 Z" fill="url(#rb_{seed_id})" filter="url(#bs_{seed_id})"/>\n'
+        f'{extra_shapes}\n'
+        f'  <path d="M-60,1240 C480,1020 1080,940 1580,1120 C1860,1220 2180,1060 2640,860" '
+        f'fill="none" stroke="{accent_stroke}" stroke-opacity="0.54" stroke-width="4.0"/>\n'
+        f'  <path d="M-60,1160 C460,920 1020,730 1600,590 C2020,490 2340,320 2640,150" '
+        f'fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-width="2.4"/>\n'
+        f'</svg>\n'
+    )
+
+
+def make_theme_wallpaper_svgs() -> dict[str, list[tuple[str, str]]]:
+    """
+    Generate 100% original open-source 2560x1440 SVG wallpaper collections for all 7 frozen
+    Windows 7 Aero themes (`windows7`, `architecture`, `characters`, `landscapes`, `nature`,
+    `scenes`, `china`). Each theme provides 3 stylized high-craft variants.
+    """
+    return {
+        "windows7": [
+            ("aero7-windows7-01.svg", make_desktop_wallpaper_svg()),
+            (
+                "aero7-windows7-02.svg",
+                _make_aurora_variant_svg(
+                    ("#84f0ff", "#229ef2", "#0c56b0", "#05265c"),
+                    "#7afce8",
+                    ("#60f4ff", "#e8fdff"),
+                    ("#56d6ff", "#8ffae0"),
+                    "#d4fcff",
+                    '  <polygon points="480,0 920,0 380,1440 -40,1440" fill="#ffffff" fill-opacity="0.11"/>\n'
+                    '  <polygon points="1620,0 2060,0 1440,1440 1020,1440" fill="#a8f0ff" fill-opacity="0.09"/>\n'
+                    '  <circle cx="1760" cy="480" r="220" fill="#8efaff" fill-opacity="0.18" filter="url(#bg2_w72)"/>',
+                    "w72",
+                ),
+            ),
+            (
+                "aero7-windows7-03.svg",
+                _make_aurora_variant_svg(
+                    ("#72fce2", "#1b96d8", "#0a4c94", "#04204c"),
+                    "#92fff0",
+                    ("#88ffea", "#ffffff"),
+                    ("#4cc8ff", "#98ffda"),
+                    "#b6ffef",
+                    '  <circle cx="620" cy="960" r="260" fill="#7affea" fill-opacity="0.18" filter="url(#bg2_w73)"/>\n'
+                    '  <circle cx="1880" cy="640" r="190" fill="#92e6ff" fill-opacity="0.16" filter="url(#bg2_w73)"/>\n'
+                    '  <circle cx="710" cy="910" r="8" fill="#ffffff" fill-opacity="0.64"/>\n'
+                    '  <circle cx="1480" cy="540" r="6" fill="#d8fcff" fill-opacity="0.52"/>',
+                    "w73",
+                ),
+            ),
+        ],
+        "architecture": [
+            (
+                "aero7-architecture-01.svg",
+                _make_aurora_variant_svg(
+                    ("#4ea6ff", "#0e60c8", "#043482", "#021844"),
+                    "#8cd2ff",
+                    ("#60b8ff", "#dceeff"),
+                    ("#2072d8", "#7cc8ff"),
+                    "#c4e6ff",
+                    '  <g stroke="#d8f0ff" stroke-opacity="0.24" stroke-width="2">\n'
+                    '    <line x1="0" y1="240" x2="2560" y2="620"/><line x1="0" y1="540" x2="2560" y2="860"/>\n'
+                    '    <line x1="0" y1="880" x2="2560" y2="1140"/><line x1="420" y1="0" x2="180" y2="1440"/>\n'
+                    '    <line x1="980" y1="0" x2="760" y2="1440"/><line x1="1580" y1="0" x2="1360" y2="1440"/>\n'
+                    '    <line x1="2140" y1="0" x2="1940" y2="1440"/>\n'
+                    '  </g>\n'
+                    '  <polygon points="980,0 1580,0 1360,1440 760,1440" fill="#ffffff" fill-opacity="0.08"/>\n'
+                    '  <polygon points="0,980 2560,640 2560,1440 0,1440" fill="#032056" fill-opacity="0.46"/>',
+                    "ar1",
+                ),
+            ),
+            (
+                "aero7-architecture-02.svg",
+                _make_aurora_variant_svg(
+                    ("#62b8ff", "#1454b2", "#082d6e", "#031336"),
+                    "#9ad8ff",
+                    ("#72c4ff", "#eef7ff"),
+                    ("#1a66cc", "#86c8ff"),
+                    "#d2ecff",
+                    '  <path d="M-80,1440 Q640,420 1360,1440" fill="none" stroke="#d4ecff" stroke-opacity="0.34" stroke-width="5"/>\n'
+                    '  <path d="M420,1440 Q1240,260 2060,1440" fill="none" stroke="#a6daff" stroke-opacity="0.28" stroke-width="4"/>\n'
+                    '  <path d="M1120,1440 Q1880,440 2640,1440" fill="none" stroke="#ffffff" stroke-opacity="0.24" stroke-width="3.5"/>\n'
+                    '  <rect x="0" y="1060" width="2560" height="380" fill="#021438" fill-opacity="0.52"/>',
+                    "ar2",
+                ),
+            ),
+            (
+                "aero7-architecture-03.svg",
+                _make_aurora_variant_svg(
+                    ("#4698eb", "#0d4a9e", "#062a64", "#02112e"),
+                    "#74c2ff",
+                    ("#5eb4ff", "#d4ecff"),
+                    ("#185cb8", "#74c0ff"),
+                    "#b4dcff",
+                    '  <polygon points="0,1440 0,760 1180,380 1180,1440" fill="#08306e" fill-opacity="0.55"/>\n'
+                    '  <polygon points="1180,380 2560,720 2560,1440 1180,1440" fill="#041c48" fill-opacity="0.62"/>\n'
+                    '  <polygon points="1180,380 1240,395 1240,1440 1180,1440" fill="#a8dcff" fill-opacity="0.24"/>\n'
+                    '  <line x1="0" y1="760" x2="1180" y2="380" stroke="#e4f4ff" stroke-opacity="0.55" stroke-width="3"/>\n'
+                    '  <line x1="1180" y1="380" x2="2560" y2="720" stroke="#9cd4ff" stroke-opacity="0.45" stroke-width="2.5"/>',
+                    "ar3",
+                ),
+            ),
+        ],
+        "characters": [
+            (
+                "aero7-characters-01.svg",
+                _make_aurora_variant_svg(
+                    ("#ffe296", "#d8a84e", "#946f2e", "#4d3814"),
+                    "#fff2c4",
+                    ("#ffdc7c", "#fff8de"),
+                    ("#f29d52", "#ffe59c"),
+                    "#fff4cf",
+                    '  <circle cx="520" cy="520" r="185" fill="#fff0c0" fill-opacity="0.28"/>\n'
+                    '  <circle cx="640" cy="460" r="130" fill="#ffd270" fill-opacity="0.32"/>\n'
+                    '  <circle cx="1940" cy="640" r="220" fill="#ffae64" fill-opacity="0.28"/>\n'
+                    '  <circle cx="1760" cy="540" r="115" fill="#70d8c8" fill-opacity="0.28"/>\n'
+                    '  <polygon points="1260,340 1320,490 1480,505 1355,605 1392,760 1260,676 1128,760 1165,605 1040,505 1200,490" '
+                    'fill="#fff6d4" fill-opacity="0.22" stroke="#ffffff" stroke-opacity="0.38" stroke-width="3"/>',
+                    "ch1",
+                ),
+            ),
+            (
+                "aero7-characters-02.svg",
+                _make_aurora_variant_svg(
+                    ("#ffd082", "#c88e42", "#7d5426", "#3d2710"),
+                    "#ffe8b4",
+                    ("#ffb86c", "#fff0c8"),
+                    ("#66cfc4", "#ffe09e"),
+                    "#ffeec2",
+                    '  <rect x="280" y="340" width="320" height="320" rx="64" transform="rotate(-14 440 500)" fill="#ff8a5c" fill-opacity="0.26" stroke="#fff3d4" stroke-opacity="0.36" stroke-width="3"/>\n'
+                    '  <circle cx="1280" cy="720" r="250" fill="#ffd466" fill-opacity="0.24" stroke="#ffffff" stroke-opacity="0.30" stroke-width="3"/>\n'
+                    '  <rect x="1840" y="420" width="290" height="290" rx="56" transform="rotate(18 1985 565)" fill="#58c4b8" fill-opacity="0.26" stroke="#e4fff8" stroke-opacity="0.34" stroke-width="3"/>',
+                    "ch2",
+                ),
+            ),
+            (
+                "aero7-characters-03.svg",
+                _make_aurora_variant_svg(
+                    ("#fce4a6", "#c69648", "#805c28", "#3e2a12"),
+                    "#fff5d6",
+                    ("#ffca6e", "#fff8e4"),
+                    ("#f0a25e", "#ffe6a8"),
+                    "#fff4d4",
+                    '  <polygon points="780,740 1260,360 1440,680" fill="#fff2cc" fill-opacity="0.24" stroke="#ffffff" stroke-opacity="0.40" stroke-width="2.5"/>\n'
+                    '  <polygon points="1260,360 1820,560 1440,680" fill="#ffbe68" fill-opacity="0.28" stroke="#fff6de" stroke-opacity="0.34" stroke-width="2.5"/>\n'
+                    '  <polygon points="1440,680 1820,560 1620,960" fill="#f08b54" fill-opacity="0.24"/>\n'
+                    '  <circle cx="520" cy="960" r="140" fill="#fff0be" fill-opacity="0.18" filter="url(#bg2_ch3)"/>',
+                    "ch3",
+                ),
+            ),
+        ],
+        "landscapes": [
+            (
+                "aero7-landscapes-01.svg",
+                _make_aurora_variant_svg(
+                    ("#b4c8dc", "#6d8094", "#3d4854", "#1d242c"),
+                    "#e4f0fc",
+                    ("#c6daee", "#f2f8ff"),
+                    ("#7b92a8", "#cadbec"),
+                    "#e4effa",
+                    '  <path d="M0,1040 L440,680 L880,900 L1420,540 L1940,860 L2340,640 L2560,780 L2560,1440 L0,1440 Z" fill="#323d48" fill-opacity="0.72"/>\n'
+                    '  <path d="M0,1160 L580,820 L1140,1020 L1720,740 L2260,980 L2560,880 L2560,1440 L0,1440 Z" fill="#232c35" fill-opacity="0.82"/>\n'
+                    '  <path d="M0,1280 L760,1040 L1520,1200 L2140,1020 L2560,1160 L2560,1440 L0,1440 Z" fill="#161c22" fill-opacity="0.88"/>',
+                    "ls1",
+                ),
+            ),
+            (
+                "aero7-landscapes-02.svg",
+                _make_aurora_variant_svg(
+                    ("#a8c2d8", "#5f768c", "#344250", "#182028"),
+                    "#dcecf8",
+                    ("#b6d0e6", "#eef6ff"),
+                    ("#6a849e", "#bfd4e8"),
+                    "#dcebf8",
+                    '  <path d="M0,880 L520,560 L1080,820 L1660,480 L2220,760 L2560,640 L2560,920 L0,920 Z" fill="#2b3744" fill-opacity="0.78"/>\n'
+                    '  <rect x="0" y="920" width="2560" height="520" fill="#1c2733" fill-opacity="0.84"/>\n'
+                    '  <line x1="0" y1="920" x2="2560" y2="920" stroke="#e4f2ff" stroke-opacity="0.55" stroke-width="2.5"/>\n'
+                    '  <path d="M0,960 L520,1220 L1080,1000 L1660,1280 L2220,1040 L2560,1140 L2560,920 L0,920 Z" fill="#465c72" fill-opacity="0.30"/>',
+                    "ls2",
+                ),
+            ),
+            (
+                "aero7-landscapes-03.svg",
+                _make_aurora_variant_svg(
+                    ("#c2d0de", "#768492", "#434c56", "#20262c"),
+                    "#edf4fa",
+                    ("#d2dee8", "#ffffff"),
+                    ("#8a98a6", "#d8e2ec"),
+                    "#eaf2fa",
+                    '  <path d="M0,980 Q640,860 1280,920 T2560,860 L2560,1440 L0,1440 Z" fill="#36404a" fill-opacity="0.68"/>\n'
+                    '  <path d="M0,1120 Q720,980 1440,1080 T2560,1020 L2560,1440 L0,1440 Z" fill="#262e36" fill-opacity="0.78"/>\n'
+                    '  <path d="M0,1260 Q680,1160 1380,1240 T2560,1200 L2560,1440 L0,1440 Z" fill="#181e24" fill-opacity="0.86"/>',
+                    "ls3",
+                ),
+            ),
+        ],
+        "nature": [
+            (
+                "aero7-nature-01.svg",
+                _make_aurora_variant_svg(
+                    ("#e2b4eb", "#9a64a6", "#583464", "#281430"),
+                    "#f8d4ff",
+                    ("#c884dc", "#fceaff"),
+                    ("#72d4a0", "#e6b8f2"),
+                    "#f4d8fc",
+                    '  <ellipse cx="920" cy="640" rx="340" ry="180" transform="rotate(-24 920 640)" fill="#f0c4fa" fill-opacity="0.22"/>\n'
+                    '  <ellipse cx="1520" cy="760" rx="380" ry="190" transform="rotate(20 1520 760)" fill="#8ce8b8" fill-opacity="0.20"/>\n'
+                    '  <circle cx="1180" cy="680" r="68" fill="#ffffff" fill-opacity="0.24" stroke="#ffffff" stroke-opacity="0.58" stroke-width="2.5"/>\n'
+                    '  <circle cx="1158" cy="656" r="16" fill="#ffffff" fill-opacity="0.68"/>\n'
+                    '  <circle cx="1640" cy="540" r="44" fill="#f8dcff" fill-opacity="0.22" stroke="#ffffff" stroke-opacity="0.46" stroke-width="2"/>',
+                    "nt1",
+                ),
+            ),
+            (
+                "aero7-nature-02.svg",
+                _make_aurora_variant_svg(
+                    ("#9ce8bc", "#4a9e74", "#3c4d66", "#1d1a34"),
+                    "#d2ffe4",
+                    ("#84eab0", "#ecfff4"),
+                    ("#b482c8", "#a8f4ca"),
+                    "#d8ffea",
+                    '  <path d="M-80,1440 C260,960 660,720 1180,620 C780,820 480,1080 280,1440 Z" fill="#1e6446" fill-opacity="0.46"/>\n'
+                    '  <path d="M2640,1440 C2220,980 1820,760 1320,680 C1720,880 2020,1120 2220,1440 Z" fill="#3a2854" fill-opacity="0.42"/>\n'
+                    '  <circle cx="1280" cy="420" r="240" fill="#e2fff0" fill-opacity="0.20" filter="url(#bg2_nt2)"/>',
+                    "nt2",
+                ),
+            ),
+            (
+                "aero7-nature-03.svg",
+                _make_aurora_variant_svg(
+                    ("#d4a4e2", "#865496", "#4c2c5e", "#20102c"),
+                    "#f0ccfc",
+                    ("#b87ed2", "#f6e4ff"),
+                    ("#6ccca4", "#dcb4ea"),
+                    "#eed2fa",
+                    '  <path d="M180,1440 Q380,860 640,480" fill="none" stroke="#9ef0c4" stroke-opacity="0.46" stroke-width="5"/>\n'
+                    '  <path d="M440,1440 Q620,940 880,620" fill="none" stroke="#e8c4fa" stroke-opacity="0.42" stroke-width="4"/>\n'
+                    '  <path d="M1960,1440 Q1760,920 1520,560" fill="none" stroke="#c0f4d8" stroke-opacity="0.42" stroke-width="4.5"/>\n'
+                    '  <circle cx="640" cy="480" r="26" fill="#ffffff" fill-opacity="0.48"/>\n'
+                    '  <circle cx="1520" cy="560" r="22" fill="#f4d8ff" fill-opacity="0.48"/>',
+                    "nt3",
+                ),
+            ),
+        ],
+        "scenes": [
+            (
+                "aero7-scenes-01.svg",
+                _make_aurora_variant_svg(
+                    ("#c692f4", "#7642ad", "#431f6e", "#1a0a32"),
+                    "#f0b8ff",
+                    ("#a668e6", "#f4dcff"),
+                    ("#e278b8", "#c896fa"),
+                    "#ecd0ff",
+                    '  <ellipse cx="1280" cy="900" rx="920" ry="180" fill="#f6a8d8" fill-opacity="0.26" filter="url(#bg2_sc1)"/>\n'
+                    '  <rect x="0" y="920" width="2560" height="520" fill="#210e3e" fill-opacity="0.72"/>\n'
+                    '  <line x1="0" y1="920" x2="2560" y2="920" stroke="#f6d2ff" stroke-opacity="0.56" stroke-width="3"/>\n'
+                    '  <ellipse cx="1280" cy="1080" rx="520" ry="64" fill="#e69ce8" fill-opacity="0.24" filter="url(#bs_sc1)"/>',
+                    "sc1",
+                ),
+            ),
+            (
+                "aero7-scenes-02.svg",
+                _make_aurora_variant_svg(
+                    ("#d89ae8", "#7e44a8", "#48226b", "#1c0b30"),
+                    "#ffc4e4",
+                    ("#b46ee2", "#fce0ff"),
+                    ("#f294b4", "#d69ef6"),
+                    "#f4d2fc",
+                    '  <path d="M0,1080 Q580,900 1180,1020 T2560,960 L2560,1440 L0,1440 Z" fill="#281244" fill-opacity="0.78"/>\n'
+                    '  <path d="M0,1220 Q680,1080 1400,1180 T2560,1120 L2560,1440 L0,1440 Z" fill="#180a2c" fill-opacity="0.88"/>\n'
+                    '  <circle cx="1720" cy="520" r="160" fill="#ffd2ec" fill-opacity="0.22" filter="url(#bg2_sc2)"/>',
+                    "sc2",
+                ),
+            ),
+            (
+                "aero7-scenes-03.svg",
+                _make_aurora_variant_svg(
+                    ("#9c70e2", "#582e92", "#2d1456", "#110626"),
+                    "#d2b0ff",
+                    ("#8e62e0", "#ead6ff"),
+                    ("#6288e6", "#b692f8"),
+                    "#dec8ff",
+                    '  <circle cx="480" cy="280" r="4" fill="#ffffff" fill-opacity="0.78"/>\n'
+                    '  <circle cx="920" cy="190" r="3" fill="#e8dcff" fill-opacity="0.72"/>\n'
+                    '  <circle cx="1460" cy="260" r="5" fill="#ffffff" fill-opacity="0.84"/>\n'
+                    '  <circle cx="1980" cy="210" r="3.5" fill="#dcd0ff" fill-opacity="0.74"/>\n'
+                    '  <circle cx="2220" cy="360" r="4" fill="#ffffff" fill-opacity="0.70"/>\n'
+                    '  <path d="M1880,320 A96,96 0 1,0 1990,450 A76,76 0 1,1 1880,320 Z" fill="#f6ecff" fill-opacity="0.74"/>',
+                    "sc3",
+                ),
+            ),
+        ],
+        "china": [
+            (
+                "aero7-china-01.svg",
+                _make_aurora_variant_svg(
+                    ("#f8d2a0", "#d48d56", "#8c4828", "#3e1c10"),
+                    "#ffebd0",
+                    ("#f4b678", "#fff0d8"),
+                    ("#e2764e", "#fad09c"),
+                    "#ffe6c4",
+                    '  <path d="M0,1140 Q260,640 520,1040 Q780,580 1060,980 Q1380,620 1680,1020 Q2020,560 2320,960 L2560,840 L2560,1440 L0,1440 Z" fill="#5e2a18" fill-opacity="0.62"/>\n'
+                    '  <path d="M0,1240 Q420,920 840,1160 Q1280,860 1760,1140 Q2180,920 2560,1100 L2560,1440 L0,1440 Z" fill="#3c1a0e" fill-opacity="0.76"/>\n'
+                    '  <circle cx="1820" cy="380" r="145" fill="#fff0cc" fill-opacity="0.34" filter="url(#bs_cn1)"/>',
+                    "cn1",
+                ),
+            ),
+            (
+                "aero7-china-02.svg",
+                _make_aurora_variant_svg(
+                    ("#f6c48c", "#c86c42", "#7e2c1e", "#34100c"),
+                    "#ffe2b8",
+                    ("#f29c64", "#ffe8cc"),
+                    ("#d8543c", "#f8c894"),
+                    "#ffe0b8",
+                    '  <path d="M220,1020 Q680,980 960,840 L1600,840 Q1880,980 2340,1020 L2120,1060 L440,1060 Z" fill="#3c120d" fill-opacity="0.82"/>\n'
+                    '  <rect x="660" y="1060" width="1240" height="380" fill="#2a0c08" fill-opacity="0.82"/>\n'
+                    '  <circle cx="540" cy="440" r="18" fill="#ffd8c4" fill-opacity="0.46"/>\n'
+                    '  <circle cx="620" cy="510" r="12" fill="#ffe6d6" fill-opacity="0.40"/>\n'
+                    '  <circle cx="1980" cy="480" r="16" fill="#ffd8c4" fill-opacity="0.44"/>',
+                    "cn2",
+                ),
+            ),
+            (
+                "aero7-china-03.svg",
+                _make_aurora_variant_svg(
+                    ("#e8dcc0", "#a69c74", "#5c6858", "#243028"),
+                    "#fff4d8",
+                    ("#d8c89a", "#faf2dc"),
+                    ("#8eb89c", "#e4d8b4"),
+                    "#f2e8cc",
+                    '  <path d="M0,1080 Q640,940 1280,1060 T2560,980 L2560,1440 L0,1440 Z" fill="#3c4e42" fill-opacity="0.62"/>\n'
+                    '  <path d="M0,1240 Q760,1100 1520,1220 T2560,1160 L2560,1440 L0,1440 Z" fill="#243228" fill-opacity="0.76"/>\n'
+                    '  <line x1="2120" y1="1440" x2="2180" y2="320" stroke="#223426" stroke-opacity="0.56" stroke-width="10"/>\n'
+                    '  <line x1="2260" y1="1440" x2="2300" y2="460" stroke="#223426" stroke-opacity="0.46" stroke-width="8"/>\n'
+                    '  <ellipse cx="2060" cy="540" rx="84" ry="18" transform="rotate(-26 2060 540)" fill="#2a4030" fill-opacity="0.50"/>\n'
+                    '  <ellipse cx="2240" cy="680" rx="76" ry="16" transform="rotate(24 2240 680)" fill="#2a4030" fill-opacity="0.46"/>',
+                    "cn3",
+                ),
+            ),
+        ],
+    }
+
+
+def generate_theme_wallpapers(wall_dir: Path) -> int:
+    """Write open-source procedural 2560x1440 SVG wallpapers for all 7 frozen Aero themes."""
+    themes_root = wall_dir / "themes"
+    written = 0
+    for theme_id, items in make_theme_wallpaper_svgs().items():
+        tdir = themes_root / theme_id
+        tdir.mkdir(parents=True, exist_ok=True)
+        for fname, svg_text in items:
+            _write_lf(tdir / fname, svg_text)
+            written += 1
+    return written
+
+
 # ---------------------------------------------------------------------------
 # 4. PURE-PYTHON BINARY XCURSOR COMPILER (12-FRAME ANIMATED AERO RING)
 # ---------------------------------------------------------------------------
@@ -1530,18 +1937,92 @@ def _synth_sound_event(
     return _encode_stereo_wav_bytes(left, right, sr)
 
 
-def generate_sound_theme(sound_root: Path) -> int:
-    """
-    Generate a 100% original, lightweight crystal-glass Freedesktop sound theme (`Aero7-Sounds`)
-    using Python stdlib (`math` + `struct` + `wave`) so out-of-the-box builds have full audio
-    even without local BYOA overrides.
-    """
-    stereo_dir = sound_root / "stereo"
-    stereo_dir.mkdir(parents=True, exist_ok=True)
+ALL_SOUND_SCHEMES: tuple[str, ...] = (
+    "Aero7-Sounds",
+    "Aero7-Sounds-Cityscape",
+    "Aero7-Sounds-Characters",
+    "Aero7-Sounds-Landscape",
+    "Aero7-Sounds-Garden",
+    "Aero7-Sounds-Afternoon",
+    "Aero7-Sounds-Calligraphy",
+)
 
-    # Original crystal-glass harmonic recipes covering all 29 Freedesktop XDG sound events
-    # Format: (primary_event_stem, alias_stems, dur_s, notes, rustles)
-    sound_specs: list[tuple[str, tuple[str, ...], float, list[dict], list[dict] | None]] = [
+# Core events customized by the 6 additional Aero theme sound schemes (mirrors Win7 Media/<Scheme>)
+THEME_SOUND_CORE_EVENTS: frozenset[str] = frozenset({
+    "desktop-login",
+    "desktop-logout",
+    "bell",
+    "dialog-information",
+    "dialog-question",
+    "dialog-warning",
+    "dialog-error",
+    "message",
+    "device-added",
+    "device-removed",
+    "battery-low",
+    "battery-caution",
+    "window-attention",
+    "complete",
+    "button-pressed",
+})
+
+# Distinct acoustic synthesis profiles for the 6 additional open-source sound schemes
+THEME_SOUND_SCHEME_PROFILES: tuple[tuple[str, str, dict[str, float | bool]], ...] = (
+    (
+        "Aero7-Sounds-Cityscape",
+        "Original open-source Cityscape crystal sound scheme (Architecture theme)",
+        {"pitch_mult": 1.12246, "decay_mult": 0.82, "shimmer_mult": 1.15, "ping_mult": 1.45, "attack_add": -0.001, "dur_mult": 0.90, "pentatonic": False},
+    ),
+    (
+        "Aero7-Sounds-Characters",
+        "Original open-source Characters playful chime sound scheme",
+        {"pitch_mult": 1.25992, "decay_mult": 0.86, "shimmer_mult": 1.32, "ping_mult": 1.25, "attack_add": -0.001, "dur_mult": 0.88, "pentatonic": False},
+    ),
+    (
+        "Aero7-Sounds-Landscape",
+        "Original open-source Landscape airy acoustic sound scheme",
+        {"pitch_mult": 0.94387, "decay_mult": 1.18, "shimmer_mult": 1.05, "ping_mult": 0.72, "attack_add": 0.004, "dur_mult": 1.04, "pentatonic": False},
+    ),
+    (
+        "Aero7-Sounds-Garden",
+        "Original open-source Garden botanical celesta sound scheme (Nature theme)",
+        {"pitch_mult": 1.05946, "decay_mult": 1.08, "shimmer_mult": 1.22, "ping_mult": 0.85, "attack_add": 0.002, "dur_mult": 1.00, "pentatonic": False},
+    ),
+    (
+        "Aero7-Sounds-Afternoon",
+        "Original open-source Afternoon warm twilight sound scheme (Scenes theme)",
+        {"pitch_mult": 0.89090, "decay_mult": 1.16, "shimmer_mult": 0.82, "ping_mult": 0.55, "attack_add": 0.006, "dur_mult": 1.02, "pentatonic": False},
+    ),
+    (
+        "Aero7-Sounds-Calligraphy",
+        "Original open-source Calligraphy pentatonic jade chime sound scheme (China theme)",
+        {"pitch_mult": 1.00000, "decay_mult": 1.14, "shimmer_mult": 0.92, "ping_mult": 1.35, "attack_add": -0.0015, "dur_mult": 0.96, "pentatonic": True},
+    ),
+)
+
+_PENTATONIC_SEMITONES: tuple[int, ...] = (2, 4, 6, 9, 11)  # D major pentatonic (D, E, F#, A, B)
+
+
+def _snap_pentatonic_freq(freq: float) -> float:
+    if freq <= 20.0:
+        return freq
+    midi = 69.0 + 12.0 * math.log2(freq / 440.0)
+    octave = int(math.floor(midi / 12.0))
+    best_midi = midi
+    best_dist = 999.0
+    for oct_shift in (octave - 1, octave, octave + 1):
+        for semi in _PENTATONIC_SEMITONES:
+            cand = oct_shift * 12 + semi
+            dist = abs(cand - midi)
+            if dist < best_dist:
+                best_dist = dist
+                best_midi = float(cand)
+    return 440.0 * (2.0 ** ((best_midi - 69.0) / 12.0))
+
+
+def _base_sound_specs() -> list[tuple[str, tuple[str, ...], float, list[dict], list[dict] | None]]:
+    """Original crystal-glass harmonic recipes covering all 29 Freedesktop XDG sound events."""
+    return [
         # Serene Aurora Glass startup chime (D major 9 crystal harp arpeggio + airy low pad)
         (
             "system-ready",
@@ -1790,8 +2271,18 @@ def generate_sound_theme(sound_root: Path) -> int:
         ),
     ]
 
+
+def generate_sound_theme(sound_root: Path) -> int:
+    """
+    Generate a 100% original, lightweight crystal-glass Freedesktop sound theme (`Aero7-Sounds`)
+    using Python stdlib (`math` + `struct` + `wave`) so out-of-the-box builds have full audio
+    even without local BYOA overrides.
+    """
+    stereo_dir = sound_root / "stereo"
+    stereo_dir.mkdir(parents=True, exist_ok=True)
+
     written = 0
-    for primary, aliases, dur_s, notes, rustles in sound_specs:
+    for primary, aliases, dur_s, notes, rustles in _base_sound_specs():
         wav_bytes = _synth_sound_event(dur_s, notes, rustles)
         for stem in (primary, *aliases):
             (stereo_dir / f"{stem}.wav").write_bytes(wav_bytes)
@@ -1808,6 +2299,74 @@ def generate_sound_theme(sound_root: Path) -> int:
         "OutputProfile=stereo\n",
     )
     return written
+
+
+def _adapt_sound_notes(notes: list[dict], profile: dict[str, float | bool]) -> list[dict]:
+    pitch_mult = float(profile["pitch_mult"])
+    decay_mult = float(profile["decay_mult"])
+    shimmer_mult = float(profile["shimmer_mult"])
+    ping_mult = float(profile["ping_mult"])
+    attack_add = float(profile["attack_add"])
+    dur_mult = float(profile["dur_mult"])
+    pentatonic = bool(profile["pentatonic"])
+
+    adapted: list[dict] = []
+    for nd in notes:
+        item = dict(nd)
+        freq = float(item["freq"]) * pitch_mult
+        if pentatonic:
+            freq = _snap_pentatonic_freq(freq)
+        item["freq"] = freq
+        if "pitch_end" in item and item["pitch_end"] is not None:
+            pe = float(item["pitch_end"]) * pitch_mult
+            item["pitch_end"] = _snap_pentatonic_freq(pe) if pentatonic else pe
+        item["start_s"] = float(item["start_s"]) * dur_mult
+        item["dur_s"] = max(0.03, float(item["dur_s"]) * dur_mult)
+        item["decay_s"] = max(0.01, float(item.get("decay_s", 0.28)) * decay_mult)
+        item["shimmer"] = max(0.0, min(0.45, float(item.get("shimmer", 0.22)) * shimmer_mult))
+        item["glass_ping"] = max(0.0, min(0.32, float(item.get("glass_ping", 0.10)) * ping_mult))
+        item["attack_s"] = max(0.0015, float(item.get("attack_s", 0.004)) + attack_add)
+        adapted.append(item)
+    return adapted
+
+
+def generate_theme_sound_schemes(sounds_root: Path) -> int:
+    """
+    Generate the 6 additional open-source stereo sound schemes corresponding to the Aero7 themes
+    (`Aero7-Sounds-Cityscape`, `Characters`, `Landscape`, `Garden`, `Afternoon`, `Calligraphy`),
+    each with a distinct acoustic timbre and valid LF Freedesktop `index.theme` inheriting `Aero7-Sounds`.
+    """
+    core_specs = [s for s in _base_sound_specs() if s[0] in THEME_SOUND_CORE_EVENTS]
+    total_written = 0
+    for scheme_name, comment, profile in THEME_SOUND_SCHEME_PROFILES:
+        scheme_root = sounds_root / scheme_name
+        stereo_dir = scheme_root / "stereo"
+        stereo_dir.mkdir(parents=True, exist_ok=True)
+        dur_mult = float(profile["dur_mult"])
+        for primary, aliases, dur_s, notes, rustles in core_specs:
+            mod_notes = _adapt_sound_notes(notes, profile)
+            mod_rustles = None
+            if rustles:
+                mod_rustles = [
+                    {**rd, "start_s": float(rd["start_s"]) * dur_mult, "dur_s": max(0.015, float(rd["dur_s"]) * dur_mult)}
+                    for rd in rustles
+                ]
+            wav_bytes = _synth_sound_event(max(0.05, dur_s * dur_mult), mod_notes, mod_rustles)
+            for stem in (primary, *aliases):
+                (stereo_dir / f"{stem}.wav").write_bytes(wav_bytes)
+                total_written += 1
+
+        _write_lf(
+            scheme_root / "index.theme",
+            "[Sound Theme]\n"
+            f"Name={scheme_name}\n"
+            f"Comment={comment}\n"
+            "Inherits=Aero7-Sounds,freedesktop\n"
+            "Directories=stereo\n\n"
+            "[stereo]\n"
+            "OutputProfile=stereo\n",
+        )
+    return total_written
 
 
 # ---------------------------------------------------------------------------
@@ -2013,6 +2572,304 @@ def generate_fallback_avatars(avatars_dir: Path, size: int = 128) -> int:
         png_bytes = _render_aero_avatar_png(size, shape, bg_top, bg_bot, aurora, accent, phase)
         (avatars_dir / fname).write_bytes(png_bytes)
     return len(presets)
+
+
+# ---------------------------------------------------------------------------
+# 6b. PURE-PYTHON TRANSPARENT LOCKSCREEN BRAND WATERMARK (438x63 RGBA PNG)
+# ---------------------------------------------------------------------------
+
+LOGON_BRAND_WIDTH = 438
+LOGON_BRAND_HEIGHT = 63
+
+
+def _sample_arc_segments(
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    a0: float,
+    a1: float,
+    steps: int = 16,
+) -> list[tuple[float, float, float, float]]:
+    segs: list[tuple[float, float, float, float]] = []
+    px = cx + rx * math.cos(a0)
+    py = cy + ry * math.sin(a0)
+    for i in range(1, steps + 1):
+        t = i / float(steps)
+        ang = a0 + (a1 - a0) * t
+        nx = cx + rx * math.cos(ang)
+        ny = cy + ry * math.sin(ang)
+        segs.append((px, py, nx, ny))
+        px, py = nx, ny
+    return segs
+
+
+def _brand_glyph_segments(ch: str) -> tuple[float, list[tuple[float, float, float, float]]]:
+    """Smooth vector-stroke glyph primitives in normalized [0..adv] x [0..1] cap box."""
+    pi = math.pi
+    if ch == "A":
+        return 0.68, [
+            (0.05, 1.00, 0.34, 0.02),
+            (0.34, 0.02, 0.63, 1.00),
+            (0.15, 0.68, 0.53, 0.68),
+        ]
+    if ch == "e":
+        segs = _sample_arc_segments(0.28, 0.64, 0.23, 0.36, 0.24 * pi, 2.00 * pi, 18)
+        segs.append((0.06, 0.62, 0.51, 0.62))
+        return 0.56, segs
+    if ch == "r":
+        segs = [(0.10, 0.29, 0.10, 1.00)]
+        segs.extend(_sample_arc_segments(0.26, 0.48, 0.16, 0.20, 1.00 * pi, 1.72 * pi, 10))
+        return 0.38, segs
+    if ch == "o":
+        return 0.58, _sample_arc_segments(0.29, 0.64, 0.24, 0.36, 0.0, 2.0 * pi, 20)
+    if ch == "7":
+        return 0.58, [
+            (0.04, -0.04, 0.54, -0.04),
+            (0.54, -0.04, 0.38, 0.30),
+            (0.38, 0.30, 0.26, 0.66),
+            (0.26, 0.66, 0.20, 1.00),
+        ]
+    if ch == "G":
+        segs = _sample_arc_segments(0.37, 0.50, 0.31, 0.49, 0.18 * pi, 1.80 * pi, 22)
+        segs.append((0.40, 0.54, 0.66, 0.54))
+        segs.append((0.66, 0.54, 0.66, 0.90))
+        return 0.72, segs
+    if ch == "l":
+        return 0.22, [(0.11, 0.00, 0.11, 1.00)]
+    if ch == "a":
+        segs = _sample_arc_segments(0.25, 0.48, 0.19, 0.19, 1.15 * pi, 2.00 * pi, 14)
+        segs.append((0.44, 0.48, 0.44, 1.00))
+        segs.extend(_sample_arc_segments(0.24, 0.80, 0.19, 0.19, 0.20 * pi, 1.78 * pi, 16))
+        segs.append((0.24, 0.61, 0.44, 0.61))
+        return 0.52, segs
+    if ch == "s":
+        segs = _sample_arc_segments(0.23, 0.45, 0.17, 0.16, 0.62 * pi, 1.86 * pi, 14)
+        segs.append((0.17, 0.60, 0.30, 0.66))
+        segs.extend(_sample_arc_segments(0.23, 0.82, 0.18, 0.17, -0.34 * pi, 0.88 * pi, 14))
+        return 0.46, segs
+    return 0.32, []
+
+
+def _blend_rgba_over(
+    buf_r: list[float],
+    buf_g: list[float],
+    buf_b: list[float],
+    buf_a: list[float],
+    idx: int,
+    sr: float,
+    sg: float,
+    sb: float,
+    sa: float,
+) -> None:
+    if sa <= 0.0:
+        return
+    da = buf_a[idx]
+    out_a = sa + da * (1.0 - sa)
+    if out_a <= 1e-6:
+        return
+    inv = 1.0 / out_a
+    buf_r[idx] = (sr * sa + buf_r[idx] * da * (1.0 - sa)) * inv
+    buf_g[idx] = (sg * sa + buf_g[idx] * da * (1.0 - sa)) * inv
+    buf_b[idx] = (sb * sa + buf_b[idx] * da * (1.0 - sa)) * inv
+    buf_a[idx] = out_a
+
+
+def _render_logon_brand_png(
+    width: int = LOGON_BRAND_WIDTH,
+    height: int = LOGON_BRAND_HEIGHT,
+) -> bytes:
+    """
+    Render a 100% original open-source 438x63 transparent RGBA PNG lockscreen/logon
+    watermark featuring a luminous 4-pane glass emblem and crisp white `Aero7 Glass`
+    lettering with a subtle soft drop shadow (pure Python stdlib `math`+`struct`+`zlib`).
+    """
+    total = width * height
+    buf_r = [0.0] * total
+    buf_g = [0.0] * total
+    buf_b = [0.0] * total
+    buf_a = [0.0] * total
+
+    # 1. Luminous 4-pane waving glass emblem on the left (horizontally balanced with "Aero7 Glass")
+    em_cx = 114.0
+    em_cy = 31.5
+    pane_specs = (
+        # (u_min, u_max, v_min, v_max, color_top, color_bot)
+        (-21.0, -1.6, -18.5, -1.5, (255.0, 128.0, 68.0), (218.0, 48.0, 24.0)),   # Vermilion glass
+        (1.6, 21.0, -18.5, -1.5, (164.0, 232.0, 68.0), (88.0, 168.0, 24.0)),     # Emerald glass
+        (-21.0, -1.6, 1.5, 18.5, (86.0, 212.0, 255.0), (18.0, 118.0, 214.0)),    # Sapphire glass
+        (1.6, 21.0, 1.5, 18.5, (255.0, 224.0, 86.0), (236.0, 152.0, 16.0)),      # Solar amber glass
+    )
+
+    def _pane_sdf(lx: float, ly: float, u0: float, u1: float, v0: float, v1: float) -> tuple[float, float, float]:
+        # Gently slanted waving glass coordinates
+        u = lx + ly * 0.14
+        wave = 2.6 * math.sin((u / 21.0) * math.pi * 0.85)
+        v = ly - wave
+        uc = 0.5 * (u0 + u1)
+        vc = 0.5 * (v0 + v1)
+        hw = 0.5 * (u1 - u0) - 2.2
+        hh = 0.5 * (v1 - v0) - 2.2
+        dx = max(abs(u - uc) - hw, 0.0)
+        dy = max(abs(v - vc) - hh, 0.0)
+        dist = math.hypot(dx, dy) - 2.2
+        # Local normalized coordinates inside the pane [0..1]
+        nu = (u - u0) / max(1e-3, (u1 - u0))
+        nv = (v - v0) / max(1e-3, (v1 - v0))
+        return dist, nu, nv
+
+    ex0 = max(0, int(em_cx - 32))
+    ex1 = min(width, int(em_cx + 34))
+    ey0 = max(0, int(em_cy - 28))
+    ey1 = min(height, int(em_cy + 29))
+    for y in range(ey0, ey1):
+        row_off = y * width
+        for x in range(ex0, ex1):
+            lx = (x + 0.5) - em_cx
+            ly = (y + 0.5) - em_cy
+            # Soft emblem drop shadow first
+            sh_best = 999.0
+            for u0, u1, v0, v1, _ct, _cb in pane_specs:
+                sd, _, _ = _pane_sdf(lx - 1.4, ly - 2.0, u0, u1, v0, v1)
+                if sd < sh_best:
+                    sh_best = sd
+            if sh_best < 3.4:
+                sh_cov = _smoothstep(3.4, -0.6, sh_best) * 0.40
+                _blend_rgba_over(buf_r, buf_g, buf_b, buf_a, row_off + x, 6.0, 22.0, 52.0, sh_cov)
+
+            # Foreground luminous glass panes (2x2 supersampled coverage)
+            for u0, u1, v0, v1, c_top, c_bot in pane_specs:
+                d_center, nu, nv = _pane_sdf(lx, ly, u0, u1, v0, v1)
+                if d_center > 1.8:
+                    continue
+                cov = 0.0
+                for oy in (-0.25, 0.25):
+                    for ox in (-0.25, 0.25):
+                        ds, _, _ = _pane_sdf(lx + ox, ly + oy, u0, u1, v0, v1)
+                        cov += _smoothstep(0.65, -0.65, ds) * 0.25
+                if cov <= 0.002:
+                    continue
+                t_grad = max(0.0, min(1.0, nv * 0.85 + nu * 0.15))
+                pr = c_top[0] * (1.0 - t_grad) + c_bot[0] * t_grad
+                pg = c_top[1] * (1.0 - t_grad) + c_bot[1] * t_grad
+                pb = c_top[2] * (1.0 - t_grad) + c_bot[2] * t_grad
+                # Upper crystal gloss specular + inner rim bevel
+                spec = _smoothstep(0.55, 0.0, nv) * 0.36
+                rim = _smoothstep(-2.4, -0.3, d_center) * 0.24
+                pr = min(255.0, pr + (255.0 - pr) * (spec + rim))
+                pg = min(255.0, pg + (255.0 - pg) * (spec + rim))
+                pb = min(255.0, pb + (255.0 - pb) * (spec + rim))
+                _blend_rgba_over(buf_r, buf_g, buf_b, buf_a, row_off + x, pr, pg, pb, cov * 0.96)
+
+    # 2. Crisp pure-white vector SDF typography: "Aero7" (bold-regular) + "Glass" (refined light)
+    # Build positioned segment batches: (x1, y1, x2, y2, radius, alpha_peak)
+    stroke_items: list[tuple[float, float, float, float, float, float]] = []
+
+    def _layout_word(
+        word: str,
+        start_x: float,
+        base_y: float,
+        cap_h: float,
+        radius: float,
+        alpha_peak: float,
+        tracking: float,
+    ) -> float:
+        cur_x = start_x
+        top_y = base_y - cap_h
+        for ch in word:
+            adv, segs = _brand_glyph_segments(ch)
+            for x1, y1, x2, y2 in segs:
+                stroke_items.append((
+                    cur_x + x1 * cap_h,
+                    top_y + y1 * cap_h,
+                    cur_x + x2 * cap_h,
+                    top_y + y2 * cap_h,
+                    radius,
+                    alpha_peak,
+                ))
+            cur_x += adv * cap_h + tracking
+        return cur_x
+
+    x_after_aero = _layout_word("Aero", 150.0, 45.5, 31.0, 1.48, 0.96, 3.0)
+    x_after_7 = _layout_word("7", x_after_aero + 1.0, 45.5, 31.0, 1.56, 0.98, 2.0)
+    _layout_word("Glass", x_after_7 + 15.0, 45.5, 25.0, 1.08, 0.88, 2.8)
+
+    # Compute overall text bounding box for fast per-pixel analytical SDF evaluation
+    tx0 = max(0, int(min(min(s[0], s[2]) for s in stroke_items) - 6))
+    tx1 = min(width, int(max(max(s[0], s[2]) for s in stroke_items) + 8))
+    ty0 = max(0, int(min(min(s[1], s[3]) for s in stroke_items) - 6))
+    ty1 = min(height, int(max(max(s[1], s[3]) for s in stroke_items) + 8))
+
+    # Precompute segment bounding boxes to skip distant strokes cleanly
+    seg_records = [
+        (
+            x1,
+            y1,
+            x2,
+            y2,
+            rad,
+            alp,
+            min(x1, x2) - rad - 4.5,
+            max(x1, x2) + rad + 5.5,
+            min(y1, y2) - rad - 4.5,
+            max(y1, y2) + rad + 5.5,
+        )
+        for x1, y1, x2, y2, rad, alp in stroke_items
+    ]
+
+    for y in range(ty0, ty1):
+        py = y + 0.5
+        row_off = y * width
+        row_segs = [s for s in seg_records if s[8] <= py <= s[9]]
+        if not row_segs:
+            continue
+        for x in range(tx0, tx1):
+            px = x + 0.5
+            best_fg = 0.0
+            best_sh = 0.0
+            for x1, y1, x2, y2, rad, alp, bx0, bx1, _by0, _by1 in row_segs:
+                if px < bx0 or px > bx1:
+                    continue
+                d_sh = _dist_seg(px - 1.2, py - 1.8, x1, y1, x2, y2) - rad
+                if d_sh < 2.8:
+                    sh = _smoothstep(2.8, -0.5, d_sh) * 0.42 * alp
+                    if sh > best_sh:
+                        best_sh = sh
+                d_fg = _dist_seg(px, py, x1, y1, x2, y2) - rad
+                if d_fg < 0.9:
+                    fg = _smoothstep(0.85, -0.65, d_fg) * alp
+                    if fg > best_fg:
+                        best_fg = fg
+            idx = row_off + x
+            if best_sh > 0.002:
+                _blend_rgba_over(buf_r, buf_g, buf_b, buf_a, idx, 4.0, 22.0, 56.0, best_sh)
+            if best_fg > 0.002:
+                _blend_rgba_over(buf_r, buf_g, buf_b, buf_a, idx, 255.0, 255.0, 255.0, best_fg)
+
+    rows: list[bytes] = []
+    for y in range(height):
+        row = bytearray(width * 4)
+        base = y * width
+        for x in range(width):
+            idx = base + x
+            a = int(round(max(0.0, min(1.0, buf_a[idx])) * 255.0))
+            if a == 0:
+                continue
+            off = x * 4
+            row[off] = int(round(max(0.0, min(255.0, buf_r[idx]))))
+            row[off + 1] = int(round(max(0.0, min(255.0, buf_g[idx]))))
+            row[off + 2] = int(round(max(0.0, min(255.0, buf_b[idx]))))
+            row[off + 3] = a
+        rows.append(bytes(row))
+    return _encode_rgba_png(width, height, rows)
+
+
+def generate_logon_brand_png(wall_dir: Path) -> Path:
+    """Write the 438x63 open-source transparent PNG lockscreen watermark (`aero7-logon-brand.png`)."""
+    wall_dir.mkdir(parents=True, exist_ok=True)
+    out_path = wall_dir / "aero7-logon-brand.png"
+    out_path.write_bytes(_render_logon_brand_png(LOGON_BRAND_WIDTH, LOGON_BRAND_HEIGHT))
+    return out_path
 
 
 # ---------------------------------------------------------------------------
@@ -2332,6 +3189,8 @@ Type=Scalable
     logon_svg = wall_dir / "aero7-logon.svg"
     desk_svg.write_text(make_desktop_wallpaper_svg(), encoding="utf-8", newline="\n")
     logon_svg.write_text(make_logon_wallpaper_svg(), encoding="utf-8", newline="\n")
+    generate_theme_wallpapers(wall_dir)
+    generate_logon_brand_png(wall_dir)
 
     rsvg = shutil.which("rsvg-convert") if rasterize_wallpapers else None
     if rsvg:
@@ -2340,6 +3199,7 @@ Type=Scalable
 
     generate_cursor_theme(dist_root / "cursors" / "Aero7-Cursors", manifest)
     generate_sound_theme(dist_root / "sounds" / "Aero7-Sounds")
+    generate_theme_sound_schemes(dist_root / "sounds")
     generate_fallback_avatars(dist_root / "avatars")
 
 

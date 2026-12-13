@@ -80,10 +80,11 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f -t "${TARGET_HOME}/.local/share/icons/Aero7-Glass" >/dev/null 2>&1 || true
 fi
 
-# 3. Install & rasterize 2560x1440 Wallpapers (preserve BYOA PNG if provided, else re-render SVG)
+# 3. Install & rasterize 2560x1440 Wallpapers, 7 Theme Wallpaper Suites & Lockscreen Brand Watermark
 WALL_DIR="${TARGET_HOME}/.local/share/backgrounds/aero7-glass"
 mkdir -p "${WALL_DIR}"
-cp "${DIST_DIR}/wallpapers/"* "${WALL_DIR}/"
+rm -rf "${WALL_DIR}/themes"
+cp -r "${DIST_DIR}/wallpapers/." "${WALL_DIR}/"
 if command -v rsvg-convert >/dev/null 2>&1; then
   if [[ ! -f "${DIST_DIR}/wallpapers/aero7-desktop.png" ]]; then
     rsvg-convert -w 2560 -h 1440 "${WALL_DIR}/aero7-desktop.svg" -o "${WALL_DIR}/aero7-desktop.png"
@@ -108,17 +109,25 @@ if [[ -d "${DIST_DIR}/fonts" ]] && compgen -G "${DIST_DIR}/fonts/*.ttf" >/dev/nu
   echo "[Aero7-Glass] Installed local BYOA fonts -> ${FONT_DIR}"
 fi
 
-# 3c. Install Aero7 Sound Theme (open-source crystal fallback or local BYOA Win7 Aero7-Sounds + Startup Chime)
+# 3c. Install Aero7 Sound Themes (all Aero7-Sounds* schemes: open-source crystal fallbacks or local BYOA Win7)
 SOUND_THEME_INSTALLED=0
-if [[ -d "${DIST_DIR}/sounds/Aero7-Sounds" ]]; then
+if [[ -d "${DIST_DIR}/sounds" ]]; then
+  SOUNDS_ROOT="${TARGET_HOME}/.local/share/sounds"
+  mkdir -p "${SOUNDS_ROOT}"
+  rm -rf "${SOUNDS_ROOT}"/Aero7-Sounds*
+  INSTALLED_SOUND_SCHEMES=0
+  for snd_src in "${DIST_DIR}/sounds"/Aero7-Sounds*; do
+    [[ -d "${snd_src}" ]] || continue
+    snd_name="$(basename "${snd_src}")"
+    cp -r "${snd_src}" "${SOUNDS_ROOT}/${snd_name}"
+    INSTALLED_SOUND_SCHEMES=$((INSTALLED_SOUND_SCHEMES + 1))
+  done
   SOUND_DIR="${TARGET_HOME}/.local/share/sounds/Aero7-Sounds"
-  mkdir -p "${TARGET_HOME}/.local/share/sounds"
-  rm -rf "${SOUND_DIR}"
-  cp -r "${DIST_DIR}/sounds/Aero7-Sounds" "${SOUND_DIR}"
-  SOUND_THEME_INSTALLED=1
-  if [[ -f "${SOUND_DIR}/stereo/system-ready.wav" ]]; then
-    mkdir -p "${TARGET_HOME}/.config/autostart"
-    cat > "${TARGET_HOME}/.config/autostart/aero7-login-sound.desktop" <<EOF
+  if [[ -d "${SOUND_DIR}" ]]; then
+    SOUND_THEME_INSTALLED=1
+    if [[ -f "${SOUND_DIR}/stereo/system-ready.wav" ]]; then
+      mkdir -p "${TARGET_HOME}/.config/autostart"
+      cat > "${TARGET_HOME}/.config/autostart/aero7-login-sound.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Aero7 Startup Chime
@@ -127,8 +136,9 @@ OnlyShowIn=GNOME;
 X-GNOME-Autostart-enabled=true
 NoDisplay=true
 EOF
+    fi
+    echo "[Aero7-Glass] Installed ${INSTALLED_SOUND_SCHEMES} Aero7 sound theme(s) -> ${SOUNDS_ROOT}"
   fi
-  echo "[Aero7-Glass] Installed Aero7 sound theme -> ${SOUND_DIR}"
 fi
 
 # 3d. Install Aero7 User Avatars Library (open-source geometric/aurora fallbacks + optional BYOA Win7 avatars)
@@ -411,6 +421,20 @@ if [[ "${WITH_GDM}" -eq 1 ]]; then
   mkdir -p /usr/share/backgrounds/aero7-glass
   cp "${WALL_DIR}/aero7-logon.png" /usr/share/backgrounds/aero7-glass/aero7-logon.png
   chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon.png
+  if [[ -f "${WALL_DIR}/aero7-logon-brand.png" ]]; then
+    cp "${WALL_DIR}/aero7-logon-brand.png" /usr/share/backgrounds/aero7-glass/aero7-logon-brand.png
+    chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon-brand.png
+    if [[ -d /etc/dconf/db/gdm.d ]]; then
+      cat > /etc/dconf/db/gdm.d/99-aero7-glass <<'GDMEOF'
+[org/gnome/login-screen]
+logo='/usr/share/backgrounds/aero7-glass/aero7-logon-brand.png'
+GDMEOF
+      chmod 0644 /etc/dconf/db/gdm.d/99-aero7-glass
+      if command -v dconf >/dev/null 2>&1; then
+        dconf update >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
 
   TMP_GDM="$(mktemp -d)"
   trap 'rm -rf "$TMP_GDM"' EXIT

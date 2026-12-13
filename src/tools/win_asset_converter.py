@@ -1175,6 +1175,38 @@ WINDOWS_PHOTOVIEWER_SPRITE_MAP: list[tuple[str, tuple[int, ...]]] = [
 # are the dark-text classic Shut Down Windows / winver branding banners.
 WINDOWS_BRANDING_BANNER_IDS: tuple[int, ...] = (2121, 121, 1121)
 
+# Authentic Windows 7 Ultimate dark-background white-text logon/lockscreen brand watermark
+# from Windows\Branding\Basebrd\basebrd.dll:
+#   #1120 (438x63, 125% DPI, native 32bpp RGBA alpha) > #120 (350x50, 100% DPI) > #2120 (525x75, 150% DPI)
+WINDOWS_LOGON_BRAND_IDS: tuple[int, ...] = (1120, 120, 2120)
+
+# Frozen v1.3 Windows 7 7-Theme Wallpaper Groups -> local-assets/wallpapers/themes/<theme_id>/
+WINDOWS_THEME_WALLPAPER_MAP: list[tuple[str, tuple[str, ...]]] = [
+    ("windows7", ("Windows/Web/Wallpaper/Windows", "Web/Wallpaper/Windows")),
+    ("architecture", ("Windows/Web/Wallpaper/Architecture", "Web/Wallpaper/Architecture")),
+    ("characters", ("Windows/Web/Wallpaper/Characters", "Web/Wallpaper/Characters")),
+    ("landscapes", ("Windows/Web/Wallpaper/Landscapes", "Web/Wallpaper/Landscapes")),
+    ("nature", ("Windows/Web/Wallpaper/Nature", "Web/Wallpaper/Nature")),
+    ("scenes", ("Windows/Web/Wallpaper/Scenes", "Web/Wallpaper/Scenes")),
+    ("china", ("Windows/Globalization/MCT/MCT-CN/Wallpaper", "Globalization/MCT/MCT-CN/Wallpaper")),
+]
+
+# Frozen v1.3 Additional 6 Windows 7 Aero Theme Sound Schemes (Windows/Media/<subdir> -> local-assets/sounds/<SchemeName>/)
+# Format: (scheme_name, win7_media_subdir, index_comment)
+WINDOWS_THEME_SOUND_SCHEMES: list[tuple[str, str, str]] = [
+    ("Aero7-Sounds-Cityscape", "Cityscape", "Windows 7 Cityscape sound scheme (Architecture theme)"),
+    ("Aero7-Sounds-Characters", "Characters", "Windows 7 Characters sound scheme"),
+    ("Aero7-Sounds-Landscape", "Landscape", "Windows 7 Landscape sound scheme"),
+    ("Aero7-Sounds-Garden", "Garden", "Windows 7 Garden sound scheme (Nature theme)"),
+    ("Aero7-Sounds-Afternoon", "Afternoon", "Windows 7 Afternoon sound scheme (Scenes theme)"),
+    ("Aero7-Sounds-Calligraphy", "Calligraphy", "Windows 7 Calligraphy sound scheme (China theme)"),
+]
+
+# Extra theme-scheme WAV mappings present in Windows/Media/<Scheme>/ subdirectories
+WINDOWS_EXTRA_SCHEME_SOUND_MAP: list[tuple[str, str]] = [
+    ("device-error", "Windows Hardware Fail.wav"),
+]
+
 # Authentic Windows 7 Aero System Sound Theme -> Freedesktop XDG Sound Theme (Aero7-Sounds)
 # Format: (xdg_event_id_stem, media_wav_filename)
 WINDOWS_SOUND_MAP: list[tuple[str, str]] = [
@@ -1459,6 +1491,153 @@ def _write_lf(path: Path, text: str) -> None:
     path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
 
 
+def _natural_sort_key(path: Path) -> tuple[Any, ...]:
+    parts = re.split(r"(\d+)", path.name.lower())
+    return tuple((0, int(tok)) if tok.isdigit() else (1, tok) for tok in parts)
+
+
+def _find_subdir_case_insensitive(parent: Path, name: str) -> Path | None:
+    if not parent.is_dir():
+        return None
+    direct = parent / name
+    if direct.is_dir():
+        return direct
+    target = name.lower()
+    for child in parent.iterdir():
+        if child.is_dir() and child.name.lower() == target:
+            return child
+    return None
+
+
+def _resolve_relative_dir_ci(root: Path, rel_posix: str) -> Path | None:
+    cur = root
+    for part in rel_posix.split("/"):
+        if not part:
+            continue
+        nxt = _find_subdir_case_insensitive(cur, part)
+        if nxt is None:
+            return None
+        cur = nxt
+    return cur
+
+
+def extract_logon_brand_png(
+    brd_reader: Any,
+    out_path: Path,
+    brand_ids: tuple[int, ...] = WINDOWS_LOGON_BRAND_IDS,
+) -> bool:
+    """
+    Losslessly extract the white-text transparent Windows 7 logon/lockscreen brand
+    watermark (`basebrd.dll` RT_BITMAP `#1120` 438x63 32bpp RGBA, fallback `#120`/`#2120`).
+    """
+    for brd_id in brand_ids:
+        dec = brd_reader.extract_bitmap_png(brd_id)
+        if not dec:
+            continue
+        _bw, _bh, png_bytes = dec
+        if not png_bytes.startswith(PNG_MAGIC):
+            continue
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(png_bytes)
+        return True
+    return False
+
+
+def extract_theme_wallpapers(source_dir: Path, wallpapers_out: Path) -> dict[str, int]:
+    """
+    Batch-extract all 7 frozen Windows 7 Aero theme wallpaper groups (including MCT-CN China)
+    into `<wallpapers_out>/themes/<theme_id>/`.
+    """
+    themes_root = wallpapers_out / "themes"
+    counts: dict[str, int] = {}
+    for theme_id, rel_candidates in WINDOWS_THEME_WALLPAPER_MAP:
+        src_dir = None
+        for rel_cand in rel_candidates:
+            resolved = _resolve_relative_dir_ci(source_dir, rel_cand)
+            if resolved is not None:
+                src_dir = resolved
+                break
+        if src_dir is None:
+            continue
+
+        img_files = [
+            p for p in sorted(src_dir.iterdir(), key=_natural_sort_key)
+            if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp")
+        ]
+        if not img_files:
+            continue
+
+        dst_dir = themes_root / theme_id
+        if dst_dir.exists():
+            shutil.rmtree(dst_dir)
+        dst_dir.mkdir(parents=True, exist_ok=True)
+
+        copied = 0
+        for img_path in img_files:
+            ext = img_path.suffix.lower()
+            if ext == ".bmp":
+                dec = decode_bmp_file_to_rgba(img_path)
+                if dec:
+                    bw, bh, brows = dec
+                    (dst_dir / f"{img_path.stem}.png").write_bytes(encode_rgba_png(bw, bh, brows))
+                    copied += 1
+            else:
+                shutil.copy2(img_path, dst_dir / img_path.name)
+                copied += 1
+        if copied > 0:
+            counts[theme_id] = copied
+    return counts
+
+
+def extract_theme_sound_schemes(media_src: Path, sounds_out_root: Path) -> dict[str, int]:
+    """
+    Batch-convert all 6 additional Windows 7 theme sound scheme subdirectories under
+    `Windows/Media/<Scheme>` into Freedesktop-compliant `<sounds_out_root>/Aero7-Sounds-<Scheme>/`
+    directories with LF `index.theme` (`Inherits=Aero7-Sounds,freedesktop`) and XDG `stereo/*.wav`.
+    """
+    counts: dict[str, int] = {}
+    if not media_src.is_dir():
+        return counts
+
+    combined_map = WINDOWS_SOUND_MAP + WINDOWS_EXTRA_SCHEME_SOUND_MAP
+    for scheme_name, subdir_name, comment in WINDOWS_THEME_SOUND_SCHEMES:
+        sub_src = _find_subdir_case_insensitive(media_src, subdir_name)
+        if sub_src is None:
+            continue
+
+        scheme_root = sounds_out_root / scheme_name
+        stereo_dir = scheme_root / "stereo"
+        written = 0
+        temp_entries: list[tuple[str, Path]] = []
+        for xdg_id, wav_name in combined_map:
+            src_wav = _find_case_insensitive(sub_src, wav_name)
+            if src_wav is not None:
+                temp_entries.append((xdg_id, src_wav))
+
+        if not temp_entries:
+            continue
+
+        if scheme_root.exists():
+            shutil.rmtree(scheme_root)
+        stereo_dir.mkdir(parents=True, exist_ok=True)
+        for xdg_id, src_wav in temp_entries:
+            shutil.copy2(src_wav, stereo_dir / f"{xdg_id}.wav")
+            written += 1
+
+        _write_lf(
+            scheme_root / "index.theme",
+            "[Sound Theme]\n"
+            f"Name={scheme_name}\n"
+            f"Comment={comment}\n"
+            "Inherits=Aero7-Sounds,freedesktop\n"
+            "Directories=stereo\n\n"
+            "[stereo]\n"
+            "OutputProfile=stereo\n",
+        )
+        counts[scheme_name] = written
+    return counts
+
+
 def convert_windows_assets(
     source_dir: Path | None,
     windows_dir: Path,
@@ -1517,8 +1696,11 @@ def convert_windows_assets(
     written_files = 0
     extracted_ui_bitmaps = 0
     extracted_wallpapers = 0
+    extracted_theme_wallpapers: dict[str, int] = {}
+    extracted_logon_brand = False
     extracted_fonts = 0
     extracted_sounds = 0
+    extracted_theme_sounds: dict[str, int] = {}
     extracted_avatars = 0
     missing: list[str] = []
 
@@ -1835,6 +2017,12 @@ def convert_windows_assets(
                 extracted_ui_bitmaps += 1
                 break
 
+            # Extract authentic Windows 7 Ultimate lockscreen/logon white-text transparent watermark
+            # (`basebrd.dll` RT_BITMAP #1120 438x63 32bpp RGBA, fallback #120 / #2120)
+            if extract_logon_brand_png(brd_reader, out_dir / "wallpapers" / "aero7-logon-brand.png"):
+                extracted_logon_brand = True
+                extracted_ui_bitmaps += 1
+
         # Extract authentic Windows 7 Ultimate Desktop Wallpaper (img0.jpg) & Logon Background (imageres.dll IMAGE #5036)
         wp_out = out_dir / "wallpapers"
         desk_cands: list[Path] = []
@@ -1848,6 +2036,11 @@ def convert_windows_assets(
                 if convert_jpeg_bytes_to_png(wp_src.read_bytes(), wp_out / "aero7-desktop.png"):
                     extracted_wallpapers += 1
                 break
+
+        # Batch-extract all 7 Win7 Aero theme wallpaper groups (including MCT-CN China if present)
+        if source_dir:
+            extracted_theme_wallpapers = extract_theme_wallpapers(source_dir, wp_out)
+            extracted_wallpapers += sum(extracted_theme_wallpapers.values())
 
         im_reader = get_reader("imageres.dll")
         if im_reader and source_dir is not None:
@@ -1901,6 +2094,8 @@ def convert_windows_assets(
                         "[stereo]\n"
                         "OutputProfile=stereo\n",
                     )
+                if media_src.is_dir():
+                    extracted_theme_sounds = extract_theme_sound_schemes(media_src, out_dir / "sounds")
 
     # Convert Windows System Cursor Scheme (.cur & animated .ani) -> Multi-size Linux XCursor
     converted_cursors = 0
@@ -2030,8 +2225,11 @@ def convert_windows_assets(
         "written_icon_files": written_files,
         "extracted_ui_bitmaps": extracted_ui_bitmaps,
         "extracted_wallpapers": extracted_wallpapers,
+        "extracted_theme_wallpapers": extracted_theme_wallpapers,
+        "extracted_logon_brand": extracted_logon_brand,
         "extracted_fonts": extracted_fonts,
         "extracted_sounds": extracted_sounds,
+        "extracted_theme_sounds": extracted_theme_sounds,
         "extracted_avatars": extracted_avatars,
         "converted_cursors": converted_cursors,
         "written_cursor_files": written_cursor_files,
@@ -2078,11 +2276,21 @@ def main() -> None:
     if inc_ui:
         print(f"[WinConverter] Extracted {res['extracted_ui_bitmaps']} Win7 UI/tray/orb/avatar bitmap(s) -> {args.out}.")
         if res.get("extracted_wallpapers"):
-            print(f"[WinConverter] Extracted {res['extracted_wallpapers']} Win7 desktop/logon wallpaper(s) -> {args.out / 'wallpapers'}.")
+            print(f"[WinConverter] Extracted {res['extracted_wallpapers']} Win7 desktop/logon/theme wallpaper(s) -> {args.out / 'wallpapers'}.")
+        if res.get("extracted_theme_wallpapers"):
+            tw = res["extracted_theme_wallpapers"]
+            summary = ", ".join(f"{k}:{v}" for k, v in sorted(tw.items()))
+            print(f"[WinConverter] Theme wallpaper groups ({len(tw)}/7): {summary}")
+        if res.get("extracted_logon_brand"):
+            print(f"[WinConverter] Extracted Win7 basebrd.dll logon watermark -> {args.out / 'wallpapers' / 'aero7-logon-brand.png'}.")
         if res.get("extracted_fonts"):
             print(f"[WinConverter] Copied {res['extracted_fonts']} Win7 Segoe UI font(s) -> {args.out / 'fonts'}.")
         if res.get("extracted_sounds"):
             print(f"[WinConverter] Extracted {res['extracted_sounds']} Win7 Aero sound event(s) -> {args.out / 'sounds' / 'Aero7-Sounds'}.")
+        if res.get("extracted_theme_sounds"):
+            ts = res["extracted_theme_sounds"]
+            summary = ", ".join(f"{k}:{v}" for k, v in sorted(ts.items()))
+            print(f"[WinConverter] Theme sound schemes ({len(ts)}/6): {summary}")
         if res.get("extracted_avatars"):
             print(f"[WinConverter] Extracted {res['extracted_avatars']} Win7 user account avatar(s) -> {args.out / 'avatars'}.")
     if inc_cursors:

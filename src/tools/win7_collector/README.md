@@ -13,7 +13,7 @@
 | 选项 | 模式 | 大致压缩包体积 | 采集内容 |
 |---|---|---|---|
 | `[1]` | **Standard（推荐）** | ~45–70 MB | 核心系统图标库（`imageres.dll`、`shell32.dll`、`ddores.dll`、`wmploc.dll` 等）、开始按钮与导航栏资源（`explorer.exe`、`ExplorerFrame.dll`）、托盘白底图标（`ActionCenter.dll`、`pnidui.dll`、`SndVolSSO.dll`、`batmeter.dll`）、登录界面（`authui.dll`）、照片查看器（`PhotoViewer.dll`）、所有控制面板项（`*.cpl`）、Aero 视觉样式（`aero.msstyles`、`shellstyle.dll`、`*.theme`）、全部鼠标指针（`Cursors\*`）及注册表指针/DWM 配色导出、桌面小工具素材、默认用户头像、默认壁纸 `img0.jpg` 与登录背景 |
-| `[2]` | **Full（完整参考包）** | ~120–200 MB | 包含 `[1]` 全部内容 + 全部内置主题壁纸（`Windows\Web\Wallpaper`）+ 全部系统音效（`Windows\Media\*.wav`） |
+| `[2]` | **Full（完整参考包）** | ~120–200 MB | 包含 `[1]` 全部内容 + 全部内置主题壁纸（`Windows\Web\Wallpaper` 与 `Windows\Globalization\MCT\MCT-CN` 中国主题及壁纸）+ 全部系统音效（`Windows\Media\*.wav` 含全部主题子目录） |
 | `[3]` | **Minimal（精简包）** | ~25–35 MB | 仅采集 `win_asset_converter.py` 所需核心文件 + `aero.msstyles` + `PhotoViewer.dll` + 全部鼠标指针 |
 | `[4]` | **Standard + 字体** | ~50–75 MB | `[1]` + Segoe UI 字体参考（`segoeui*.ttf` / `seguisym.ttf`） |
 | `[5]` | **Full + 字体（全量）** | ~125–205 MB | `[2]` 全部内容 + Segoe UI 字体参考 |

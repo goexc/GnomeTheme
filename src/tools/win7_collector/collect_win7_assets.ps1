@@ -561,6 +561,9 @@ $ThemesRoot = [System.IO.Path]::Combine($WindowsDir, "Resources\Themes")
 
 if ($Mode -ne "Minimal") {
     [void](Collect-DirectoryTree -SourceRoot $ThemesRoot -RelRoot "Windows\Resources\Themes" -Category "aero-theme" -Extensions @(".theme") -Recurse $false)
+    # Regional MCT-CN China theme descriptor (Windows 7 zh-CN / Ultimate)
+    $MctCnTheme = [System.IO.Path]::Combine($WindowsDir, "Globalization\MCT\MCT-CN\Theme\CN.theme")
+    [void](Collect-SingleFile -SourcePath $MctCnTheme -RelDest "Windows\Globalization\MCT\MCT-CN\Theme\CN.theme" -Category "aero-theme" -Optional $true)
 }
 
 # === [4/8] System Cursors & Registry Exports ===
@@ -625,8 +628,10 @@ $WallpaperRoot = [System.IO.Path]::Combine($WindowsDir, "Web\Wallpaper")
 [void](Collect-DirectoryTree -SourceRoot ([System.IO.Path]::Combine($System32Dir, "oobe\info\backgrounds")) -RelRoot "Windows\System32\oobe\info\backgrounds" -Category "wallpapers" -Extensions @(".jpg", ".jpeg", ".png", ".bmp") -Recurse $true)
 
 if ($Mode -eq "Full") {
-    Write-Host "      完整模式：采集全部 Windows 7 主题壁纸..." -ForegroundColor DarkCyan
+    Write-Host "      完整模式：采集全部 Windows 7 主题壁纸（含 MCT-CN 中国主题）..." -ForegroundColor DarkCyan
     [void](Collect-DirectoryTree -SourceRoot $WallpaperRoot -RelRoot "Windows\Web\Wallpaper" -Category "wallpapers" -Extensions @(".jpg", ".jpeg", ".png", ".bmp") -Recurse $true)
+    $MctCnWallpapers = [System.IO.Path]::Combine($WindowsDir, "Globalization\MCT\MCT-CN\Wallpaper")
+    [void](Collect-DirectoryTree -SourceRoot $MctCnWallpapers -RelRoot "Windows\Globalization\MCT\MCT-CN\Wallpaper" -Category "wallpapers" -Extensions @(".jpg", ".jpeg", ".png", ".bmp") -Recurse $true)
 }
 
 # === [7/8] Optional System Sounds (Full Mode) & Fonts (-IncludeFonts) ===

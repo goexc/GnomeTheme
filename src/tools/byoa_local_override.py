@@ -22,18 +22,20 @@ Expected optional directory layout inside `local-assets/`:
     ui/nav-bar/               -> merged into dist/explorer/assets/nav-bar/ & dist/apps/common/assets/nav-bar/
     ui/photoviewer/           -> merged into dist/apps/photoviewer/assets/toolbar/
     ui/branding/              -> merged into dist/apps/shutdown/assets/ (optional shutdown-banner.png)
-    wallpapers/               -> aero7-desktop.png, aero7-logon.png
+    wallpapers/               -> aero7-desktop.png, aero7-logon.png, aero7-logon-brand.png, themes/<theme_id>/*
     start-orb/                -> start-orb-normal.svg/png, hover, active
     fonts/                    -> copied into dist/fonts/ (installed to ~/.local/share/fonts)
-    sounds/Aero7-Sounds/      -> merged over dist/sounds/Aero7-Sounds/ (overrides open crystal fallback)
+    sounds/Aero7-Sounds*/     -> merged over dist/sounds/Aero7-Sounds*/ (7 themes, overrides open crystal fallback)
     avatars/                  -> merged into dist/avatars/ (installed to ~/.local/share/aero7-avatars)
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
+import stat
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -52,6 +54,27 @@ CONTEXT_MAP = {
 SIZE_DIR_RE = re.compile(r"^(\d+)x\1$")
 
 
+def _make_writable(path: Path) -> None:
+    try:
+        os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
+    except OSError:
+        pass
+
+
+def _rmtree_force(path: Path) -> None:
+    if not path.exists():
+        return
+
+    def _handle_err(func, fpath, _exc) -> None:
+        try:
+            os.chmod(fpath, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+        func(fpath)
+
+    shutil.rmtree(path, onexc=_handle_err)
+
+
 def merge_tree(src: Path, dst: Path) -> list[Path]:
     copied: list[Path] = []
     if not src.exists():
@@ -61,13 +84,89 @@ def merge_tree(src: Path, dst: Path) -> list[Path]:
             rel = item.relative_to(src)
             target = dst / rel
             target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                _make_writable(target)
             shutil.copy2(item, target)
+            _make_writable(target)
             copied.append(target)
     return copied
 
 
 def _write_lf(path: Path, text: str) -> None:
     path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def apply_local_media_overrides(local_assets: Path, dist: Path) -> dict[str, int]:
+    """
+    Seamlessly overlay local BYOA wallpapers (including `themes/<theme_id>/*` and
+    `aero7-logon-brand.png`) and sound schemes (`sounds/Aero7-Sounds*`) into `dist/`.
+
+    - For each overridden `themes/<theme_id>/` containing images, clears procedural SVG
+      fallbacks in that specific theme directory first while preserving fallbacks for
+      any theme not present in `local-assets/`.
+    - For each overridden `sounds/<SchemeName>/` containing `stereo/*.wav`, replaces its
+      `stereo/` folder cleanly and LF-normalizes `index.theme`.
+    """
+    wallpapers_copied = 0
+    theme_groups_overridden = 0
+    sounds_copied = 0
+    sound_schemes_overridden = 0
+
+    wp_src = local_assets / "wallpapers"
+    wp_dst = dist / "wallpapers"
+    if wp_src.is_dir():
+        wp_dst.mkdir(parents=True, exist_ok=True)
+        # 1. Top-level wallpaper & brand files (aero7-desktop.png, aero7-logon.png, aero7-logon-brand.png)
+        for item in sorted(wp_src.iterdir()):
+            if item.is_file():
+                target = wp_dst / item.name
+                if target.exists():
+                    _make_writable(target)
+                shutil.copy2(item, target)
+                _make_writable(target)
+                wallpapers_copied += 1
+        # 2. Per-theme wallpaper groups under wallpapers/themes/<theme_id>/
+        themes_src = wp_src / "themes"
+        if themes_src.is_dir():
+            for theme_dir in sorted(themes_src.iterdir()):
+                if not theme_dir.is_dir():
+                    continue
+                theme_files = [p for p in theme_dir.rglob("*") if p.is_file()]
+                if not theme_files:
+                    continue
+                dst_theme_dir = wp_dst / "themes" / theme_dir.name
+                if dst_theme_dir.exists():
+                    _rmtree_force(dst_theme_dir)
+                copied = merge_tree(theme_dir, dst_theme_dir)
+                wallpapers_copied += len(copied)
+                theme_groups_overridden += 1
+
+    sounds_src = local_assets / "sounds"
+    sounds_dst = dist / "sounds"
+    if sounds_src.is_dir():
+        for scheme_dir in sorted(sounds_src.iterdir()):
+            if not scheme_dir.is_dir():
+                continue
+            src_stereo = scheme_dir / "stereo"
+            dst_scheme = sounds_dst / scheme_dir.name
+            if src_stereo.is_dir() and any(src_stereo.glob("*.wav")):
+                dst_stereo = dst_scheme / "stereo"
+                if dst_stereo.exists():
+                    _rmtree_force(dst_stereo)
+            copied = merge_tree(scheme_dir, dst_scheme)
+            if copied:
+                sounds_copied += len(copied)
+                sound_schemes_overridden += 1
+            idx_path = dst_scheme / "index.theme"
+            if idx_path.is_file():
+                _write_lf(idx_path, idx_path.read_text(encoding="utf-8"))
+
+    return {
+        "wallpapers_copied": wallpapers_copied,
+        "theme_groups_overridden": theme_groups_overridden,
+        "sounds_copied": sounds_copied,
+        "sound_schemes_overridden": sound_schemes_overridden,
+    }
 
 
 def rebuild_icon_theme_index(icon_root: Path, overridden_pngs: set[tuple[str, str]]) -> int:
@@ -207,7 +306,11 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
     if (cur_src / "cursors").is_dir() and (cur_dst / "cursors").is_dir():
         shutil.rmtree(cur_dst / "cursors")
     total += len(merge_tree(cur_src, cur_dst))
-    total += len(merge_tree(local_assets / "wallpapers", dist / "wallpapers"))
+
+    media_stats = apply_local_media_overrides(local_assets, dist)
+    total += media_stats["wallpapers_copied"] + media_stats["sounds_copied"]
+    sounds_copied = media_stats["sounds_copied"]
+
     total += len(
         merge_tree(
             local_assets / "start-orb",
@@ -229,13 +332,6 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
         )
     )
     total += len(merge_tree(local_assets / "fonts", dist / "fonts"))
-
-    # Merge BYOA sound theme losslessly over open-source procedural fallback sounds
-    sounds_copied = len(merge_tree(local_assets / "sounds", dist / "sounds"))
-    total += sounds_copied
-    sound_index = dist / "sounds" / "Aero7-Sounds" / "index.theme"
-    if sound_index.is_file():
-        _write_lf(sound_index, sound_index.read_text(encoding="utf-8"))
 
     # Merge full local BYOA user avatar library into dist/avatars/ alongside open-source fallbacks
     avatars_copied = len(merge_tree(local_assets / "avatars", dist / "avatars"))
@@ -265,8 +361,10 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
         msg += f" Bundled {nav_copied // 2} native Windows ExplorerFrame nav-bar sprite(s)."
     if branding_copied:
         msg += f" Bundled {branding_copied} branding asset(s) into apps/shutdown/assets/."
+    if media_stats["theme_groups_overridden"]:
+        msg += f" Overrode {media_stats['theme_groups_overridden']} theme wallpaper group(s)."
     if sounds_copied:
-        msg += f" Overrode {sounds_copied} sound theme file(s)."
+        msg += f" Overrode {sounds_copied} sound theme file(s) across {media_stats['sound_schemes_overridden']} scheme(s)."
     if avatars_copied:
         msg += f" Merged {avatars_copied} user avatar(s) into avatars/."
     print(msg)

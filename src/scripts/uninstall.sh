@@ -125,6 +125,12 @@ rm -rf \
   "${TARGET_HOME}/.local/share/backgrounds/aero7-glass" \
   "${TARGET_HOME}/.local/share/fonts/aero7-win7" \
   "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds" \
+  "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Cityscape" \
+  "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Characters" \
+  "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Landscape" \
+  "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Garden" \
+  "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Afternoon" \
+  "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Calligraphy" \
   "${TARGET_HOME}/.config/autostart/aero7-login-sound.desktop" \
   "${TARGET_HOME}/.local/share/aero7-avatars" \
   "${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}" \
@@ -153,6 +159,9 @@ rm -rf \
   "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Shutdown.desktop"
 
+# Symmetrically sweep any additional Aero7-Sounds* theme directories
+rm -rf "${TARGET_HOME}/.local/share/sounds"/Aero7-Sounds*
+
 if command -v fc-cache >/dev/null 2>&1; then
   run_as_user "fc-cache -f" >/dev/null 2>&1 || fc-cache -f >/dev/null 2>&1 || true
 fi
@@ -173,8 +182,16 @@ if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && -f "${BACKUP}" ) ]]; then
   if [[ -f "${BACKUP}" ]]; then
     install -m 0644 "${BACKUP}" "${GRES}"
     rm -f "${BACKUP}"
-    rm -rf /usr/share/backgrounds/aero7-glass
     echo "[Aero7-Glass] Original GDM gresource restored."
+  fi
+  if [[ "$(id -u)" -eq 0 ]]; then
+    rm -rf /usr/share/backgrounds/aero7-glass
+    if [[ -f /etc/dconf/db/gdm.d/99-aero7-glass ]]; then
+      rm -f /etc/dconf/db/gdm.d/99-aero7-glass
+      if command -v dconf >/dev/null 2>&1; then
+        dconf update >/dev/null 2>&1 || true
+      fi
+    fi
   fi
 fi
 
