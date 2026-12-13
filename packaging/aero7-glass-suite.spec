@@ -1,7 +1,10 @@
+%{!?aero7_version: %global aero7_version 1.1.0}
+%{!?aero7_release: %global aero7_release 1}
+
 Name:           aero7-glass-suite
-Version:        1.0.0
-Release:        1%{?dist}
-Summary:        Clean-room open-source Windows 7 Aero Glass desktop suite for AlmaLinux 10 (GNOME 47-49)
+Version:        %{aero7_version}
+Release:        %{aero7_release}%{?dist}
+Summary:        Clean-room open-source Windows 7 Aero Glass desktop suite for EL10 & Fedora (GNOME 47-49)
 
 License:        GPL-3.0-or-later
 URL:            https://github.com/aero7-glass/aero7-glass-suite
@@ -11,9 +14,12 @@ BuildArch:      noarch
 
 BuildRequires:  glib2
 
+# Common runtime dependencies across EL10 (AlmaLinux 10 / Rocky 10 / CentOS Stream 10)
+# and Fedora 41-43 (GNOME Shell 47-49 / Wayland / GTK4 / Libadwaita)
 Requires:       gnome-shell >= 47
 Requires:       python3 >= 3.12
 Requires:       python3-gobject
+Requires:       python3-cairo
 Requires:       gtk4
 Requires:       libadwaita
 Requires:       librsvg2-tools
@@ -21,30 +27,48 @@ Requires:       glib2
 Requires:       NetworkManager
 Requires:       wireplumber
 
+# Distro-specific package split handling (Fedora 41-43 vs EL10 family)
+%if 0%{?fedora}
+Requires:       util-linux
+Recommends:     NetworkManager-wifi
+Recommends:     google-noto-sans-vf-fonts
+Recommends:     gnome-extensions-app
+%endif
+
+%if 0%{?rhel}
+Requires:       util-linux-core
+Recommends:     google-noto-sans-vf-fonts
+%endif
+
 Recommends:     gnome-shell-extension-user-theme
 Recommends:     libcanberra-gtk3
 Recommends:     pipewire-utils
 Recommends:     xdg-desktop-portal-gnome
+Recommends:     xdg-utils
+Recommends:     polkit
 Recommends:     fontconfig
 Recommends:     desktop-file-utils
 Recommends:     gtk-update-icon-cache
 
 %description
 Aero7 Glass Suite is a 100%% clean-room open-source Windows 7 Ultimate Aero
-Glass desktop experience for AlmaLinux 10 (GNOME Shell 47-49 / Mutter /
-Wayland / GTK 4.16 / Libadwaita 1.6 / GTK 3.24).
+Glass desktop experience for EL10 (AlmaLinux 10 / Rocky Linux 10 / CentOS
+Stream 10) and Fedora 41-43 (GNOME Shell 47-49 / Mutter / Wayland / GTK 4.16 /
+Libadwaita 1.6 / GTK 3.24).
 
 This package installs the pure open-source release payload into
 /usr/share/aero7-glass-suite/ without modifying any stock system files, and
 provides user-space setup and rollback commands (/usr/bin/aero7-glass-setup
 and /usr/bin/aero7-glass-rollback). Included components:
-- GNOME Shell 47-49 frosted-glass compositor extension (GLSL shader, Superbar,
-  Start Menu, draggable Desktop Icons, Flip 3D, Aero Peek/Shake/Snap, tray
-  flyouts for Volume/Mixer, Network/Wi-Fi, Action Center, Battery, and IBus)
+- GNOME Shell 47-49 frosted-glass compositor extension (GLSL shader, Superbar
+  with classic combine modes, Start Menu, draggable Desktop Icons, Flip 3D,
+  2D Aero Alt+Tab, Aero Peek/Shake/Snap, tray flyouts for Volume/Mixer,
+  Network/Wi-Fi, Action Center, SNI/AppIndicator, Battery, and IBus)
 - Token-compiled GTK4/Libadwaita, GTK3, GNOME Shell, and optional GDM themes
-- 9 native zero-pip-dependency PyGObject/GTK4 desktop applications (Explorer,
+- Native zero-pip-dependency PyGObject/GTK4 desktop applications (Explorer,
   Aero7-framed Win10 Task Manager, Control Panel, Photo Viewer, Calculator,
-  Notepad, Run, Snipping Tool, Desktop Gadgets) with 5-language live i18n
+  Notepad, Run, Snipping Tool, Desktop Gadgets, and Classic Shut Down Dialog)
+  with 5-language live i18n
 - 100%% original procedural Aero SVG icons, Start Orbs, 2560x1440 aurora
   wallpapers, 15/15 binary XCursor theme, 29 synthesized WAV system sounds,
   and 8 procedural fallback user avatars
@@ -81,8 +105,11 @@ for pybin in \
     apps/notepad/aero7_notepad.py \
     apps/run/aero7_run.py \
     apps/snipping/aero7_snipping.py \
-    apps/gadgets/aero7_gadgets.py; do
-    chmod 0755 "%{buildroot}%{_datadir}/%{name}/${pybin}"
+    apps/gadgets/aero7_gadgets.py \
+    apps/shutdown/aero7_shutdown.py; do
+    if [ -f "%{buildroot}%{_datadir}/%{name}/${pybin}" ]; then
+        chmod 0755 "%{buildroot}%{_datadir}/%{name}/${pybin}"
+    fi
 done
 
 # User-space one-command activation wrapper (never modifies system files unless --with-gdm is explicitly passed as root)
@@ -150,6 +177,12 @@ fi
 %{_datadir}/%{name}/
 
 %changelog
+* Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.1.0-1
+- Add cross-distro EL10 (AlmaLinux 10 / Rocky 10 / CentOS Stream 10) & Fedora 41-43
+  conditional dependencies and parameterized aero7_version / aero7_release macro builds
+- Support classic Shut Down Windows GTK4 dialog (apps/shutdown/aero7_shutdown.py)
+- Add packaging/build_rpm.sh helper for local rpmbuild (-ba) and Fedora COPR SRPM (-bs)
+
 * Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.0.0-1
 - Initial v1.0.0 clean-room EL10 noarch release for AlmaLinux 10 (GNOME 47-49)
 - Packages 100% open-source Shell extension, token-compiled themes, 9 native GTK4 apps,

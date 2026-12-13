@@ -186,7 +186,7 @@ EOF
   rm -f "${TASKMGR_DIR}/org.aero7.TaskManager.desktop.tmpl"
 fi
 
-# 4d. Install Native GTK4 Aero7 Core Apps Suite (PhotoViewer, Calc, Notepad, Run)
+# 4d. Install Native GTK4 Aero7 Core Apps Suite (PhotoViewer, Calc, Notepad, Run, ControlPanel, Gadgets, Snipping, Shutdown)
 AERO_APPS_DIR="${TARGET_HOME}/.local/share/aero7-apps"
 if [[ -d "${DIST_DIR}/apps" ]]; then
   mkdir -p "${TARGET_HOME}/.local/bin" "${APPS_DIR}"
@@ -219,6 +219,7 @@ EOF
   install_aero_app "controlpanel" "aero7_control_panel.py" "aero7-control-panel" "org.aero7.ControlPanel"
   install_aero_app "gadgets"      "aero7_gadgets.py"       "aero7-gadgets"       "org.aero7.Gadgets"
   install_aero_app "snipping"     "aero7_snipping.py"      "aero7-snipping"      "org.aero7.SnippingTool"
+  install_aero_app "shutdown"     "aero7_shutdown.py"      "aero7-shutdown"      "org.aero7.Shutdown"
 
   if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true

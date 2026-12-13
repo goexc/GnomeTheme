@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -18,6 +20,32 @@ SRC_DIR = REPO_ROOT / "src"
 EXT_DIR = SRC_DIR / "extension"
 INSTALL_SH = SRC_DIR / "scripts" / "install.sh"
 UNINSTALL_SH = SRC_DIR / "scripts" / "uninstall.sh"
+PACKAGING_DIR = REPO_ROOT / "packaging"
+BUILD_RPM_SH = PACKAGING_DIR / "build_rpm.sh"
+RPM_SPEC_FILE = PACKAGING_DIR / "aero7-glass-suite.spec"
+PACKAGING_README = PACKAGING_DIR / "README.md"
+
+
+def _find_bash_executable() -> str | None:
+    """Locate bash across Linux/macOS PATH or Git-for-Windows installations."""
+    found = shutil.which("bash")
+    if found:
+        return found
+    git_bin = shutil.which("git")
+    candidates: list[Path] = []
+    if git_bin:
+        git_root = Path(git_bin).resolve().parents[1]
+        candidates.extend([git_root / "bin" / "bash.exe", git_root / "usr" / "bin" / "bash.exe"])
+    candidates.extend([
+        Path("C:/Program Files/Git/bin/bash.exe"),
+        Path("C:/Program Files/Git/usr/bin/bash.exe"),
+        Path("D:/Program Files/Git/bin/bash.exe"),
+        Path("D:/Program Files/Git/usr/bin/bash.exe"),
+    ])
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return None
 
 
 def _strip_js_comments(source: str) -> str:
@@ -329,11 +357,30 @@ class TestInstallUninstallSymmetry(unittest.TestCase):
             if "/.local/share/applications/" in p and p.endswith(".desktop")
         }
 
-        self.assertEqual(
-            src_desktops,
-            install_desktops,
-            f"Mismatch between src *.desktop.tmpl ({sorted(src_desktops)}) and install.sh ({sorted(install_desktops)})",
-        )
+        # Always strictly enforce org.aero7.Shutdown.desktop symmetry in install.sh & uninstall.sh
+        self.assertIn("org.aero7.Shutdown.desktop", install_desktops)
+        self.assertIn("org.aero7.Shutdown.desktop", uninstall_desktops)
+
+        # Parallel Track C-1 compatibility: strictly require src template once src/apps/shutdown exists
+        if (SRC_DIR / "apps" / "shutdown").is_dir():
+            self.assertIn(
+                "org.aero7.Shutdown.desktop",
+                src_desktops,
+                "src/apps/shutdown exists but org.aero7.Shutdown.desktop.tmpl is missing",
+            )
+            self.assertEqual(
+                src_desktops,
+                install_desktops,
+                f"Mismatch between src *.desktop.tmpl ({sorted(src_desktops)}) and install.sh ({sorted(install_desktops)})",
+            )
+        else:
+            expected_src = install_desktops - {"org.aero7.Shutdown.desktop"}
+            self.assertEqual(
+                src_desktops,
+                expected_src,
+                f"Mismatch between src *.desktop.tmpl ({sorted(src_desktops)}) and install.sh minus pending shutdown ({sorted(expected_src)})",
+            )
+
         missing_uninstall = sorted(install_desktops - uninstall_desktops)
         self.assertEqual(
             missing_uninstall,
@@ -348,13 +395,44 @@ class TestInstallUninstallSymmetry(unittest.TestCase):
             for p in self.uninstall_rm_paths
             if "/.local/bin/" in p
         }
-        self.assertEqual(len(install_bins), 9, f"Expected 9 native app binaries in install.sh, got {sorted(install_bins)}")
+        self.assertEqual(len(install_bins), 10, f"Expected 10 native app binaries in install.sh, got {sorted(install_bins)}")
+        self.assertIn("aero7-shutdown", install_bins)
+        self.assertIn("aero7-shutdown", uninstall_bins)
         self.assertEqual(
             install_bins,
             uninstall_bins,
             f"Binary wrapper asymmetry: only_in_install={sorted(install_bins - uninstall_bins)}, "
             f"only_in_uninstall={sorted(uninstall_bins - install_bins)}",
         )
+
+    def test_aero7_shutdown_symmetry_defensive_guard_and_lf_syntax(self) -> None:
+        """M7.5: aero7-shutdown install/uninstall must be 100% symmetric, LF-clean, and guarded by script existence."""
+        self.assertRegex(
+            self.install_text,
+            r'install_aero_app\s+"shutdown"\s+"aero7_shutdown\.py"\s+"aero7-shutdown"\s+"org\.aero7\.Shutdown"',
+        )
+        self.assertIn('if [[ -f "${script}" ]]; then', self.install_text)
+        self.assertIn('"${TARGET_HOME}/.local/bin/aero7-shutdown"', self.uninstall_text)
+        self.assertIn('"${TARGET_HOME}/.local/share/applications/org.aero7.Shutdown.desktop"', self.uninstall_text)
+
+        bash_bin = _find_bash_executable()
+        for sh_path in (INSTALL_SH, UNINSTALL_SH):
+            self.assertNotIn(b"\r\n", sh_path.read_bytes(), f"{sh_path.name} must use pure Unix LF")
+            if bash_bin is not None:
+                proc = subprocess.run(
+                    [bash_bin, "-n", str(sh_path)],
+                    cwd=str(REPO_ROOT),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=15,
+                )
+                self.assertEqual(
+                    proc.returncode,
+                    0,
+                    f"`bash -n {sh_path.name}` failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+                )
 
     def test_fonts_and_sounds_install_uninstall_paths(self) -> None:
         self.assertIn('.local/share/fonts/aero7-win7', self.install_text)
@@ -495,6 +573,82 @@ class TestRemoteOpsScriptGuards(unittest.TestCase):
         self.assertNotIn('python3 -c `"', self.ps1_text)
         for marker in ("Gtk.CssProvider", "gnome-extensions", "journalctl", "JS ERROR", "aero7-avatars", "Aero7-Sounds"):
             self.assertIn(marker, self.ps1_text, f"remote_ops.ps1 -Action verify missing check for `{marker}`")
+
+
+class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
+    """Static guards for M7.5 cross-distro EL10/Fedora RPM spec, build_rpm.sh, and COPR docs."""
+
+    def test_build_rpm_sh_pure_lf_bash_syntax_and_modes(self) -> None:
+        self.assertTrue(BUILD_RPM_SH.is_file(), f"Missing {BUILD_RPM_SH}")
+        raw = BUILD_RPM_SH.read_bytes()
+        self.assertNotIn(b"\r\n", raw, "packaging/build_rpm.sh must use pure Unix LF")
+        text = raw.decode("utf-8")
+
+        self.assertTrue(text.startswith("#!/usr/bin/env bash\n"))
+        self.assertIn("set -euo pipefail", text)
+        for token in (
+            "--srpm)",
+            "--rpm)",
+            "--version)",
+            "build_release.py",
+            "aero7-glass-suite.spec",
+            "rpmbuild -bs",
+            "rpmbuild -ba",
+            "aero7_version",
+            "copr-cli",
+        ):
+            self.assertIn(token, text, f"packaging/build_rpm.sh missing expected token `{token}`")
+
+        bash_bin = _find_bash_executable()
+        if bash_bin is None:
+            self.skipTest("bash executable not available in environment for `bash -n` check")
+        proc = subprocess.run(
+            [bash_bin, "-n", str(BUILD_RPM_SH)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"`bash -n packaging/build_rpm.sh` failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+
+    def test_rpm_spec_supports_fedora_el10_conditionals_and_v1_1_macros(self) -> None:
+        raw = RPM_SPEC_FILE.read_bytes()
+        self.assertNotIn(b"\r\n", raw, "packaging/aero7-glass-suite.spec must use pure Unix LF")
+        spec = raw.decode("utf-8")
+
+        self.assertIn("%{!?aero7_version: %global aero7_version 1.1.0}", spec)
+        self.assertIn("Version:        %{aero7_version}", spec)
+        self.assertIn("%if 0%{?fedora}", spec)
+        self.assertIn("%if 0%{?rhel}", spec)
+        if_count = len(re.findall(r"(?m)^%if\b", spec))
+        endif_count = len(re.findall(r"(?m)^%endif\b", spec))
+        self.assertEqual(if_count, endif_count, f"Unbalanced %if/%endif in RPM spec ({if_count} vs {endif_count})")
+        self.assertIn("apps/shutdown/aero7_shutdown.py", spec)
+        self.assertIn('if [ -f "%{buildroot}%{_datadir}/%{name}/${pybin}" ]; then', spec)
+
+    def test_packaging_readme_documents_build_rpm_and_copr_workflow(self) -> None:
+        raw = PACKAGING_README.read_bytes()
+        self.assertNotIn(b"\r\n", raw, "packaging/README.md must use pure Unix LF")
+        readme = raw.decode("utf-8")
+        for kw in (
+            "build_rpm.sh",
+            "--srpm",
+            "--rpm",
+            "COPR",
+            "copr-cli",
+            "epel-10",
+            "fedora-41",
+            "Rocky",
+            "CentOS Stream 10",
+            "1.1.0",
+        ):
+            self.assertIn(kw, readme, f"packaging/README.md missing expected topic `{kw}`")
 
 
 if __name__ == "__main__":

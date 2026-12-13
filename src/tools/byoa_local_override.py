@@ -20,6 +20,8 @@ Expected optional directory layout inside `local-assets/`:
     icons/Aero7-Glass/        -> merged over dist/icons/Aero7-Glass/
     cursors/Aero7-Cursors/    -> merged over dist/cursors/Aero7-Cursors/
     ui/nav-bar/               -> merged into dist/explorer/assets/nav-bar/ & dist/apps/common/assets/nav-bar/
+    ui/photoviewer/           -> merged into dist/apps/photoviewer/assets/toolbar/
+    ui/branding/              -> merged into dist/apps/shutdown/assets/ (optional shutdown-banner.png)
     wallpapers/               -> aero7-desktop.png, aero7-logon.png
     start-orb/                -> start-orb-normal.svg/png, hover, active
     fonts/                    -> copied into dist/fonts/ (installed to ~/.local/share/fonts)
@@ -250,11 +252,19 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
     if pv_src.is_dir():
         total += len(merge_tree(pv_src, dist / "apps" / "photoviewer" / "assets" / "toolbar"))
 
+    branding_src = local_assets / "ui" / "branding"
+    branding_copied = 0
+    if branding_src.is_dir():
+        branding_copied = len(merge_tree(branding_src, dist / "apps" / "shutdown" / "assets"))
+        total += branding_copied
+
     msg = f"[Aero7-Glass] Merged {total} local override file(s) into {dist.name}/ (gitignored)."
     if overridden_pngs:
         msg += f" Registered {len(overridden_pngs)} native PNG icon(s); cleared {removed_svgs} shadowed SVG(s) & updated index.theme."
     if nav_copied:
         msg += f" Bundled {nav_copied // 2} native Windows ExplorerFrame nav-bar sprite(s)."
+    if branding_copied:
+        msg += f" Bundled {branding_copied} branding asset(s) into apps/shutdown/assets/."
     if sounds_copied:
         msg += f" Overrode {sounds_copied} sound theme file(s)."
     if avatars_copied:

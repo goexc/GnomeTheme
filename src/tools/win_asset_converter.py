@@ -26,6 +26,7 @@ import struct
 import subprocess
 import tempfile
 import zlib
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -378,6 +379,79 @@ def composite_rgba_over(
                 drow[do + ch] = max(0, min(255, int(round(val))))
             drow[do + 3] = max(0, min(255, int(round(out_a * 255.0))))
     return [bytes(r) for r in mut]
+
+
+def unmatte_white_background_rgba(
+    w: int,
+    h: int,
+    rows: list[bytes],
+    sat_threshold: int = 22,
+) -> list[bytes]:
+    """
+    Convert an opaque white-background branding bitmap (e.g. Win7 basebrd.dll #2121/#121)
+    into clean RGBA transparency while preserving glossy white highlights inside colored logo panes.
+
+    Flood-fills from near-white image borders through low-saturation pixels (background,
+    anti-aliased text, and drop shadows), then un-mattes only those exterior/neutral pixels
+    against pure white (255, 255, 255) so the result blends seamlessly over both #FFFFFF
+    and classic Win7 #F0F0F0 dialog backgrounds.
+    """
+    if w <= 0 or h <= 0 or len(rows) < h:
+        return rows
+
+    visited = [[False] * w for _ in range(h)]
+    q: deque[tuple[int, int]] = deque()
+
+    def _try_seed(x: int, y: int) -> None:
+        if visited[y][x]:
+            return
+        off = x * 4
+        r, g, b = rows[y][off], rows[y][off + 1], rows[y][off + 2]
+        if min(r, g, b) >= 240 and (max(r, g, b) - min(r, g, b)) <= 16:
+            visited[y][x] = True
+            q.append((x, y))
+
+    for x in range(w):
+        _try_seed(x, 0)
+        _try_seed(x, h - 1)
+    for y in range(h):
+        _try_seed(0, y)
+        _try_seed(w - 1, y)
+
+    while q:
+        cx, cy = q.popleft()
+        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+            if 0 <= nx < w and 0 <= ny < h and not visited[ny][nx]:
+                off = nx * 4
+                r, g, b = rows[ny][off], rows[ny][off + 1], rows[ny][off + 2]
+                if max(r, g, b) - min(r, g, b) <= sat_threshold:
+                    visited[ny][nx] = True
+                    q.append((nx, ny))
+
+    out_rows: list[bytes] = []
+    for y in range(h):
+        src = rows[y]
+        out = bytearray(src)
+        vis_row = visited[y]
+        for x in range(w):
+            if not vis_row[x]:
+                continue
+            off = x * 4
+            r, g, b = src[off], src[off + 1], src[off + 2]
+            a = 255 - min(r, g, b)
+            if a <= 0:
+                out[off : off + 4] = b"\x00\x00\x00\x00"
+            else:
+                inv = 255 - a
+                nr = max(0, min(255, int(round((r - inv) * 255.0 / a))))
+                ng = max(0, min(255, int(round((g - inv) * 255.0 / a))))
+                nb = max(0, min(255, int(round((b - inv) * 255.0 / a))))
+                out[off] = nr
+                out[off + 1] = ng
+                out[off + 2] = nb
+                out[off + 3] = a
+        out_rows.append(bytes(out))
+    return out_rows
 
 
 def convert_jpeg_bytes_to_png(jpeg_bytes: bytes, out_png: Path) -> bool:
@@ -1094,6 +1168,13 @@ WINDOWS_PHOTOVIEWER_SPRITE_MAP: list[tuple[str, tuple[int, ...]]] = [
     ("pv-fit.png", (4248, 4179)),
 ]
 
+# Authentic Windows 7 Ultimate light-background branding banner from Windows\Branding\Basebrd\basebrd.dll
+# Verified against Win7 Ultimate SP1 (6.1.7601):
+#   #2121 (687x108, 150% DPI, cleanest HiDPI) > #121 (458x72, 100% DPI) > #1121 (573x90, 125% DPI)
+# Note: #120/#1120/#2120 are white-text logon banners for dark backgrounds; #2121/#121/#1121
+# are the dark-text classic Shut Down Windows / winver branding banners.
+WINDOWS_BRANDING_BANNER_IDS: tuple[int, ...] = (2121, 121, 1121)
+
 # Authentic Windows 7 Aero System Sound Theme -> Freedesktop XDG Sound Theme (Aero7-Sounds)
 # Format: (xdg_event_id_stem, media_wav_filename)
 WINDOWS_SOUND_MAP: list[tuple[str, str]] = [
@@ -1400,6 +1481,8 @@ def convert_windows_assets(
             source_dir / "System32",
             source_dir / "Windows" / "SystemResources",
             source_dir / "Windows" / "System32",
+            source_dir / "Windows" / "Branding" / "Basebrd",
+            source_dir / "Branding" / "Basebrd",
             source_dir / "Windows",
             source_dir / "Internet Explorer",
             source_dir / "Program Files" / "Internet Explorer",
@@ -1412,6 +1495,7 @@ def convert_windows_assets(
         search_dirs.extend([
             windows_dir / "SystemResources",
             windows_dir / "System32",
+            windows_dir / "Branding" / "Basebrd",
             windows_dir,
             windows_dir.parent / "Program Files" / "Internet Explorer",
             windows_dir.parent / "Program Files" / "Windows Photo Viewer",
@@ -1722,6 +1806,34 @@ def convert_windows_assets(
                         (pv_out / out_name).write_bytes(blob)
                         extracted_ui_bitmaps += 1
                         break
+
+        # Extract authentic Windows 7 Ultimate branding banner from basebrd.dll
+        # -> local-assets/ui/branding/shutdown-banner.png (highest-res light-bg #2121 687x108,
+        # exterior white un-matted to clean alpha so it blends seamlessly over #F0F0F0 & #FFFFFF)
+        brd_reader = get_reader("basebrd.dll")
+        if brd_reader:
+            brd_out = out_dir / "ui" / "branding"
+            for brd_id in WINDOWS_BRANDING_BANNER_IDS:
+                brd_dec = brd_reader.extract_bitmap_png(brd_id)
+                if not brd_dec:
+                    continue
+                _bw, _bh, bpng = brd_dec
+                brgba = decode_png_to_rgba(bpng)
+                if not brgba:
+                    continue
+                rw, rh, rrows = brgba
+                has_native_alpha = any(
+                    row[x * 4 + 3] < 255
+                    for row in rrows
+                    for x in range(rw)
+                )
+                if not has_native_alpha:
+                    rrows = unmatte_white_background_rgba(rw, rh, rrows)
+                    bpng = encode_rgba_png(rw, rh, rrows)
+                brd_out.mkdir(parents=True, exist_ok=True)
+                (brd_out / "shutdown-banner.png").write_bytes(bpng)
+                extracted_ui_bitmaps += 1
+                break
 
         # Extract authentic Windows 7 Ultimate Desktop Wallpaper (img0.jpg) & Logon Background (imageres.dll IMAGE #5036)
         wp_out = out_dir / "wallpapers"

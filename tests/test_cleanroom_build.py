@@ -283,6 +283,20 @@ class TestIsolatedCleanroomBuild(unittest.TestCase):
         for rel in expected_entries:
             self.assertTrue((self.dist / rel).is_file(), f"Missing cleanroom dist artifact: {rel}")
 
+        # Parallel Track C-1 (M7.3): strictly assert shutdown bundle once src/apps/shutdown exists
+        if (SRC_DIR / "apps" / "shutdown").is_dir():
+            for rel in (
+                "apps/shutdown/aero7_shutdown.py",
+                "apps/shutdown/org.aero7.Shutdown.desktop.tmpl",
+            ):
+                self.assertTrue((self.dist / rel).is_file(), f"Missing cleanroom dist artifact: {rel}")
+
+        # Clean-room build must never fabricate proprietary BYOA shutdown banner PNG
+        self.assertFalse(
+            (self.dist / "apps" / "shutdown" / "assets" / "shutdown-banner.png").exists(),
+            "Cleanroom build must not include BYOA shutdown-banner.png",
+        )
+
     def test_charter_text_artifacts_are_unix_lf_clean(self) -> None:
         # Charter §3.5: ALL text artifacts in dist/ (scripts, CSS, JSON, XML, Python, JS, SVG, templates, .theme) must be Unix LF
         checked = 0
@@ -360,6 +374,144 @@ class TestCleanroomHygieneAndZeroPipDeps(unittest.TestCase):
             unauthorized,
             [],
             "Unauthorized third-party Python imports in src/ (Charter §3.2):\n  " + "\n  ".join(unauthorized),
+        )
+
+
+def _find_bash_executable() -> str | None:
+    """Locate bash across Linux/macOS PATH or Git-for-Windows installations."""
+    found = shutil.which("bash")
+    if found:
+        return found
+    git_bin = shutil.which("git")
+    candidates: list[Path] = []
+    if git_bin:
+        git_root = Path(git_bin).resolve().parents[1]
+        candidates.extend([git_root / "bin" / "bash.exe", git_root / "usr" / "bin" / "bash.exe"])
+    candidates.extend([
+        Path("C:/Program Files/Git/bin/bash.exe"),
+        Path("C:/Program Files/Git/usr/bin/bash.exe"),
+        Path("D:/Program Files/Git/bin/bash.exe"),
+        Path("D:/Program Files/Git/usr/bin/bash.exe"),
+    ])
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _load_py_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestByoaShutdownBannerAndPackagingHygiene(unittest.TestCase):
+    """Tests optional BYOA shutdown-banner pipeline (M7.5) and packaging/build_rpm.sh static hygiene."""
+
+    def test_byoa_shutdown_banner_silent_skip_and_override(self) -> None:
+        byoa_mod = _load_py_module(
+            "aero7_byoa_override_test_mod",
+            SRC_DIR / "tools" / "byoa_local_override.py",
+        )
+        with tempfile.TemporaryDirectory(prefix="aero7_byoa_banner_") as td:
+            root = Path(td)
+            tmp_local = root / "local-assets"
+            tmp_dist = root / "dist"
+            tmp_local.mkdir()
+            (tmp_dist / "apps" / "shutdown").mkdir(parents=True)
+
+            # Case 1: Pure open-source / no local-assets/ui/branding/ -> silently skipped
+            byoa_mod.apply_local_overrides(local_assets=tmp_local, dist=tmp_dist)
+            dst_banner = tmp_dist / "apps" / "shutdown" / "assets" / "shutdown-banner.png"
+            self.assertFalse(
+                dst_banner.exists(),
+                "byoa_local_override must silently skip shutdown-banner.png when local-assets/ui/branding/ is absent",
+            )
+
+            # Case 2: Local BYOA branding banner exists -> copied losslessly into dist/apps/shutdown/assets/
+            src_banner = tmp_local / "ui" / "branding" / "shutdown-banner.png"
+            src_banner.parent.mkdir(parents=True, exist_ok=True)
+            sample_png = b"\x89PNG\r\n\x1a\n" + b"AERO7-TEST-BANNER-PAYLOAD"
+            src_banner.write_bytes(sample_png)
+
+            byoa_mod.apply_local_overrides(local_assets=tmp_local, dist=tmp_dist)
+            self.assertTrue(dst_banner.is_file(), "Expected BYOA shutdown-banner.png to be copied to dist/apps/shutdown/assets/")
+            self.assertEqual(dst_banner.read_bytes(), sample_png)
+
+    def test_win_asset_converter_branding_ids_and_unmatte(self) -> None:
+        conv_mod = _load_py_module(
+            "aero7_win_converter_test_mod",
+            SRC_DIR / "tools" / "win_asset_converter.py",
+        )
+        # Highest-resolution Win7 Ultimate light-bg basebrd.dll banner (#2121 = 687x108) must be prioritized
+        self.assertEqual(conv_mod.WINDOWS_BRANDING_BANNER_IDS[0], 2121)
+        self.assertIn(121, conv_mod.WINDOWS_BRANDING_BANNER_IDS)
+
+        # Synthetic 5x5 RGBA test:
+        # - Exterior border: pure white (255,255,255,255) -> transparent (0,0,0,0)
+        # - (1,1) black text -> opaque black (0,0,0,255)
+        # - (1,2) grey AA pixel (128,128,128,255) -> semi-transparent black (0,0,0,127)
+        # - 3x3 colored ring around (3,2) containing a white highlight at (3,2) -> ring & inner white stay opaque!
+        w, h = 6, 5
+        grid = [[(255, 255, 255, 255) for _ in range(w)] for _ in range(h)]
+        grid[1][1] = (0, 0, 0, 255)
+        grid[2][1] = (128, 128, 128, 255)
+        blue = (30, 120, 220, 255)
+        for ry in (1, 2, 3):
+            for rx in (2, 3, 4):
+                if (rx, ry) != (3, 2):
+                    grid[ry][rx] = blue
+        # (3, 2) stays white inside the chromatic blue ring (simulates glossy flag specular highlight)
+        rows = [b"".join(bytes(px) for px in row) for row in grid]
+        out = conv_mod.unmatte_white_background_rgba(w, h, rows)
+
+        def px_at(x: int, y: int) -> tuple[int, int, int, int]:
+            return tuple(out[y][x * 4 : x * 4 + 4])  # type: ignore[return-value]
+
+        self.assertEqual(px_at(0, 0), (0, 0, 0, 0), "Exterior white border should become fully transparent")
+        self.assertEqual(px_at(1, 1), (0, 0, 0, 255), "Black text pixel should remain opaque black")
+        self.assertEqual(px_at(1, 2), (0, 0, 0, 127), "Grey AA pixel should un-matte to semi-transparent black")
+        self.assertEqual(px_at(2, 1), blue, "Chromatic flag pixel should remain opaque and unchanged")
+        self.assertEqual(px_at(3, 2), (255, 255, 255, 255), "Interior flag specular white must remain opaque")
+
+    def test_packaging_build_rpm_sh_is_lf_and_passes_bash_syntax(self) -> None:
+        pkg_dir = REPO_ROOT / "packaging"
+        build_rpm_sh = pkg_dir / "build_rpm.sh"
+        self.assertTrue(build_rpm_sh.is_file(), f"Missing RPM build script: {build_rpm_sh}")
+
+        for rel in ("build_rpm.sh", "aero7-glass-suite.spec", "build_release.py", "README.md"):
+            p = pkg_dir / rel
+            self.assertTrue(p.is_file(), f"Missing packaging artifact: packaging/{rel}")
+            self.assertNotIn(b"\r\n", p.read_bytes(), f"packaging/{rel} must use pure Unix LF line endings")
+
+        text = build_rpm_sh.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("#!/usr/bin/env bash\n"))
+        self.assertIn("set -euo pipefail", text)
+        self.assertIn("--srpm", text)
+        self.assertIn("--rpm", text)
+        self.assertIn("build_release.py", text)
+        self.assertIn("rpmbuild -bs", text)
+        self.assertIn("rpmbuild -ba", text)
+
+        bash_bin = _find_bash_executable()
+        if bash_bin is None:
+            self.skipTest("bash executable not available in environment for `bash -n` check")
+        proc = subprocess.run(
+            [bash_bin, "-n", str(build_rpm_sh)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"`bash -n packaging/build_rpm.sh` failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
         )
 
 

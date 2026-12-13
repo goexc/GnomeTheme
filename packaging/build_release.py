@@ -169,6 +169,7 @@ EXECUTABLE_REL_FILES = {
     "apps/run/aero7_run.py",
     "apps/snipping/aero7_snipping.py",
     "apps/gadgets/aero7_gadgets.py",
+    "apps/shutdown/aero7_shutdown.py",
 }
 
 DEFAULT_CLEANROOM_LICENSE = """\

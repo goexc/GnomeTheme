@@ -140,6 +140,7 @@ rm -rf \
   "${TARGET_HOME}/.local/bin/aero7-control-panel" \
   "${TARGET_HOME}/.local/bin/aero7-gadgets" \
   "${TARGET_HOME}/.local/bin/aero7-snipping" \
+  "${TARGET_HOME}/.local/bin/aero7-shutdown" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Explorer.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.TaskManager.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.TaskMgr.desktop" \
@@ -149,7 +150,8 @@ rm -rf \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Run.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.ControlPanel.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Gadgets.desktop" \
-  "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop"
+  "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.Shutdown.desktop"
 
 if command -v fc-cache >/dev/null 2>&1; then
   run_as_user "fc-cache -f" >/dev/null 2>&1 || fc-cache -f >/dev/null 2>&1 || true
