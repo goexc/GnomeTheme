@@ -102,6 +102,7 @@ FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, str], ...] = (
     ("deploy.local.json", "Local test-host credential config reference"),
     ("SSH_ASKPASS", "SSH password helper leak"),
     ("192.168.10.250", "Private lab VM IP address"),
+    ("192.168.10.251", "Private Win7 lab VM IP address"),
 )
 
 # Text extensions requiring strict Unix LF (\n) normalization
@@ -134,6 +135,47 @@ EXPECTED_EXTRA_SOUND_SCHEMES: tuple[str, ...] = (
     "Aero7-Sounds-Calligraphy",
 )
 ALLOWED_SOUND_SCHEMES: frozenset[str] = frozenset(("Aero7-Sounds", *EXPECTED_EXTRA_SOUND_SCHEMES))
+
+# Frozen M11.0 open-source procedural LogonUI sprite PNG allowlist & expected dimensions (100% / 125% DPI)
+ALLOWED_LOGON_SPRITE_PNGS: dict[str, set[tuple[int, int]]] = {
+    "avatar-frame-100.png": {(190, 190)},
+    "avatar-frame-125.png": {(238, 238)},
+    "tile-frame-normal.png": {(100, 100), (80, 80)},
+    "tile-frame-hover.png": {(100, 100), (80, 80)},
+    "tile-frame-active.png": {(100, 100), (80, 80)},
+    "btn-blue-normal.png": {(44, 35), (35, 28)},
+    "btn-blue-hover.png": {(44, 35), (35, 28)},
+    "btn-blue-focus.png": {(44, 35), (35, 28)},
+    "btn-blue-pressed.png": {(44, 35), (35, 28)},
+    "btn-blue-disabled.png": {(44, 35), (35, 28)},
+    "btn-glass-normal.png": {(44, 35), (35, 28)},
+    "btn-glass-hover.png": {(44, 35), (35, 28)},
+    "btn-glass-focus.png": {(44, 35), (35, 28)},
+    "btn-glass-pressed.png": {(44, 35), (35, 28)},
+    "btn-glass-disabled.png": {(44, 35), (35, 28)},
+    "orb-arrow-normal.png": {(38, 38), (30, 30)},
+    "orb-arrow-hover.png": {(38, 38), (30, 30)},
+    "orb-arrow-pressed.png": {(38, 38), (30, 30)},
+    "orb-arrow-disabled.png": {(38, 38), (30, 30)},
+    "power-main-normal.png": {(48, 35), (38, 28), (21, 28)},
+    "power-main-hover.png": {(48, 35), (38, 28), (21, 28)},
+    "power-main-focus.png": {(48, 35), (38, 28), (21, 28)},
+    "power-main-pressed.png": {(48, 35), (38, 28), (21, 28)},
+    "power-arrow-normal.png": {(26, 35), (25, 35), (21, 28), (20, 28)},
+    "power-arrow-hover.png": {(26, 35), (25, 35), (21, 28), (20, 28)},
+    "power-arrow-focus.png": {(26, 35), (25, 35), (21, 28), (20, 28)},
+    "power-arrow-pressed.png": {(26, 35), (25, 35), (21, 28), (20, 28)},
+    "glyph-a11y.png": {(24, 24), (20, 20), (16, 16)},
+    "glyph-power.png": {(24, 24), (20, 20), (16, 16)},
+    "glyph-chevron-up.png": {(9, 6), (12, 8)},
+}
+
+REQUIRED_LOGON_EXT_FILES: tuple[str, ...] = (
+    "logon-extension/aero7-logon@aero7-theme/metadata.json",
+    "logon-extension/aero7-logon@aero7-theme/extension.js",
+    "logon-extension/aero7-logon@aero7-theme/logonCore.js",
+    "logon-extension/aero7-logon@aero7-theme/stylesheet.css",
+)
 
 REQUIRED_RELEASE_FILES = (
     "README.md",
@@ -246,6 +288,8 @@ class VerificationReport:
     cursor_files_verified: int = 0
     sound_files_verified: int = 0
     avatar_files_verified: int = 0
+    logon_sprite_files_verified: int = 0
+    logon_extension_verified: bool = False
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -331,6 +375,7 @@ def attach_release_docs(bundle_dir: Path, repo_root: Path = REPO_ROOT) -> None:
 def verify_cleanroom_tree(
     bundle_dir: Path,
     manifest_path: Path = MANIFEST_PATH,
+    repo_root: Path | None = None,
 ) -> VerificationReport:
     """
     Secondary clean-room audit on the staged release directory before packaging.
@@ -342,7 +387,8 @@ def verify_cleanroom_tree(
       4. Complete 15/15 procedural binary XCursor groups + all aliases.
       5. Complete 29/29 open-source synthesized WAV sound theme files.
       6. Complete procedural fallback avatars, compiled themes (no leftover tokens),
-         extension, all 9 native GTK4 apps, and install/uninstall scripts.
+         extension, optional zero-privilege GDM logon extension (`aero7-logon@aero7-theme`)
+         + `logon/` open-source sprites, all native GTK4 apps, and install/uninstall scripts.
     """
     report = VerificationReport()
     if not bundle_dir.is_dir():
@@ -358,6 +404,7 @@ def verify_cleanroom_tree(
     primary_wav_files: list[Path] = []
     extra_scheme_wavs: dict[str, int] = {s: 0 for s in EXPECTED_EXTRA_SOUND_SCHEMES}
     avatar_png_files: list[Path] = []
+    logon_sprite_files: list[Path] = []
 
     for item in sorted(bundle_dir.rglob("*")):
         rel = item.relative_to(bundle_dir).as_posix()
@@ -396,13 +443,16 @@ def verify_cleanroom_tree(
             if head.startswith(magic):
                 report.errors.append(f"Forbidden binary header ({label}) in clean-room tree: {rel}")
 
-        # Strict allowlist for .png (only procedural avatars/aero7-*.png and 438x63 wallpapers/aero7-logon-brand.png)
+        # Strict allowlist for .png:
+        #   - procedural avatars/aero7-*.png
+        #   - 438x63 open-source wallpapers/aero7-logon-brand.png (and optional aero7-logon-brand-zh.png)
+        #   - frozen M11.0 open-source procedural logon/<sprite>.png allowlist
         if suffix_lower == ".png":
             if re.fullmatch(r"avatars/aero7-[a-z0-9-]+\.png", rel):
                 avatar_png_files.append(item)
                 if not head.startswith(b"\x89PNG\r\n\x1a\n"):
                     report.errors.append(f"Invalid PNG signature in avatar: {rel}")
-            elif rel == "wallpapers/aero7-logon-brand.png":
+            elif rel in ("wallpapers/aero7-logon-brand.png", "wallpapers/aero7-logon-brand-zh.png"):
                 if not head.startswith(b"\x89PNG\r\n\x1a\n") or len(raw) < 24:
                     report.errors.append(f"Invalid PNG signature in logon brand watermark: {rel}")
                 else:
@@ -411,10 +461,28 @@ def verify_cleanroom_tree(
                         report.errors.append(
                             f"Unexpected logon brand watermark dimensions ({bw}x{bh}, expected 438x63): {rel}"
                         )
+            elif rel.startswith("logon/") and rel.count("/") == 1 and item.name in ALLOWED_LOGON_SPRITE_PNGS:
+                if not head.startswith(b"\x89PNG\r\n\x1a\n") or len(raw) < 24:
+                    report.errors.append(f"Invalid PNG signature in logon sprite: {rel}")
+                else:
+                    sw, sh = struct.unpack_from(">II", raw, 16)
+                    expected_dims = ALLOWED_LOGON_SPRITE_PNGS[item.name]
+                    if (sw, sh) not in expected_dims:
+                        report.errors.append(
+                            f"Unexpected logon sprite dimensions ({sw}x{sh}, expected {sorted(expected_dims)}): {rel}"
+                        )
+                    else:
+                        logon_sprite_files.append(item)
             else:
                 report.errors.append(
-                    f"Unauthorized PNG outside procedural fallback avatars/logon-brand allowlist: {rel}"
+                    f"Unauthorized PNG outside procedural fallback avatars/logon-brand/logon allowlist: {rel}"
                 )
+
+        # Track open-source SVG sprites under logon/
+        if rel.startswith("logon/") and suffix_lower == ".svg":
+            logon_sprite_files.append(item)
+        elif rel.startswith("logon/") and suffix_lower not in (".png", ".svg"):
+            report.errors.append(f"Unauthorized file type in clean-room logon/ directory: {rel}")
 
         # Strict allowlist for .wav (only the 7 frozen Aero7-Sounds*/stereo/*.wav schemes)
         if suffix_lower == ".wav":
@@ -450,12 +518,60 @@ def verify_cleanroom_tree(
             if rel.startswith(("themes/", "gdm/")) and ("{{" in text or "}}" in text):
                 report.errors.append(f"Unresolved template token marker left in compiled theme: {rel}")
 
-    # 3. Verify procedural fallback avatars count & 7 theme wallpaper suites
+    # 3. Verify procedural fallback avatars count, logon sprites, GDM extension & 7 theme wallpaper suites
     report.avatar_files_verified = len(avatar_png_files)
+    report.logon_sprite_files_verified = len(logon_sprite_files)
     if report.avatar_files_verified < EXPECTED_MIN_AVATARS:
         report.errors.append(
             f"Expected at least {EXPECTED_MIN_AVATARS} procedural fallback avatars, found {report.avatar_files_verified}"
         )
+
+    # 3b. Verify zero-privilege GDM logon extension (`aero7-logon@aero7-theme`) when present or when src/logon/ exists
+    logon_ext_root = bundle_dir / "logon-extension" / "aero7-logon@aero7-theme"
+    expect_logon_ext = logon_ext_root.is_dir() or (
+        repo_root is not None and (repo_root / "src" / "logon").is_dir()
+    )
+    if expect_logon_ext:
+        logon_ext_ok = True
+        for req_rel in REQUIRED_LOGON_EXT_FILES:
+            if not (bundle_dir / req_rel).is_file():
+                report.errors.append(f"Missing required GDM logon extension artifact: {req_rel}")
+                logon_ext_ok = False
+        meta_path = logon_ext_root / "metadata.json"
+        if meta_path.is_file():
+            try:
+                lmeta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if lmeta.get("uuid") != "aero7-logon@aero7-theme":
+                    report.errors.append(
+                        f"Unexpected GDM extension uuid '{lmeta.get('uuid')}' (expected 'aero7-logon@aero7-theme')"
+                    )
+                    logon_ext_ok = False
+                if lmeta.get("session-modes") != ["gdm"]:
+                    report.errors.append(
+                        f"GDM extension session-modes must be strictly ['gdm'], got {lmeta.get('session-modes')}"
+                    )
+                    logon_ext_ok = False
+                for ver in ("47", "48", "49"):
+                    if ver not in lmeta.get("shell-version", []):
+                        report.errors.append(f"GDM extension metadata.json missing shell-version '{ver}'")
+                        logon_ext_ok = False
+            except Exception as exc:
+                report.errors.append(f"Invalid JSON in GDM extension metadata.json: {exc}")
+                logon_ext_ok = False
+        gdm_core = logon_ext_root / "logonCore.js"
+        desk_core = bundle_dir / "extension" / "aero7-glass@aero7-theme" / "modules" / "logonCore.js"
+        if gdm_core.is_file():
+            if not desk_core.is_file():
+                report.errors.append(
+                    "Missing synchronized extension/aero7-glass@aero7-theme/modules/logonCore.js"
+                )
+                logon_ext_ok = False
+            elif gdm_core.read_bytes() != desk_core.read_bytes():
+                report.errors.append(
+                    "Synchronized logonCore.js mismatch between logon-extension/ and extension/modules/"
+                )
+                logon_ext_ok = False
+        report.logon_extension_verified = logon_ext_ok
     for theme_id in EXPECTED_THEME_WALLPAPER_IDS:
         tdir = bundle_dir / "wallpapers" / "themes" / theme_id
         svgs = list(tdir.glob("*.svg")) if tdir.is_dir() else []
@@ -619,6 +735,7 @@ def build_release(
         report = verify_cleanroom_tree(
             bundle_dir,
             manifest_path=repo_root / "src" / "assets" / "icon-manifest.json",
+            repo_root=repo_root,
         )
         if not report.ok:
             details = "\n  - ".join(report.errors)
@@ -641,8 +758,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--version",
-        default="1.4.0",
-        help="Semantic release version (default: 1.4.0)",
+        default="1.5.0",
+        help="Semantic release version (default: 1.5.0)",
     )
     parser.add_argument(
         "--out",
@@ -673,6 +790,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  - Procedural XCursors : {report.cursor_groups_verified}/{EXPECTED_CURSOR_GROUPS} groups ({report.cursor_files_verified} files)")
     print(f"  - Open-source sounds  : {report.sound_files_verified}/{EXPECTED_SOUND_COUNT} WAV files")
     print(f"  - Procedural avatars  : {report.avatar_files_verified} PNG files")
+    if report.logon_extension_verified:
+        print("  - GDM logon extension : aero7-logon@aero7-theme (verified gdm-only)")
+    if report.logon_sprite_files_verified:
+        print(f"  - Open-source logon/  : {report.logon_sprite_files_verified} sprite file(s)")
     print("  - Copyright & secrets : 0 violations")
 
     if args.dry_run:

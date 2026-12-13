@@ -748,7 +748,13 @@ class TestPackagingSpecAndCleanroomRelease(unittest.TestCase):
             self.assertEqual(crlf_members, [], f"CRLF detected inside tarball text files: {crlf_members}")
             self.assertEqual(len(wav_members), 29, f"Expected 29 primary Aero7-Sounds WAV files in tarball, found {len(wav_members)}")
             self.assertIn("wallpapers/aero7-logon-brand.png", png_members, "Missing clean-room logon brand watermark PNG in tarball")
-            avatar_pngs = [p for p in png_members if p != "wallpapers/aero7-logon-brand.png"]
+            rel_mod = _load_release_module()
+            allowed_logon_pngs = {f"logon/{name}" for name in rel_mod.ALLOWED_LOGON_SPRITE_PNGS}
+            allowed_brand_pngs = {"wallpapers/aero7-logon-brand.png", "wallpapers/aero7-logon-brand-zh.png"}
+            avatar_pngs = [
+                p for p in png_members
+                if p not in allowed_brand_pngs and p not in allowed_logon_pngs
+            ]
             self.assertGreaterEqual(len(avatar_pngs), 8)
             for p in avatar_pngs:
                 self.assertRegex(p, r"^avatars/aero7-[a-z0-9-]+\.png$", f"Unexpected PNG in clean-room tarball: {p}")

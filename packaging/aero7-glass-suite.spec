@@ -1,4 +1,4 @@
-%{!?aero7_version: %global aero7_version 1.4.0}
+%{!?aero7_version: %global aero7_version 1.5.0}
 %{!?aero7_release: %global aero7_release 1}
 
 Name:           aero7-glass-suite
@@ -49,6 +49,7 @@ Recommends:     polkit
 Recommends:     fontconfig
 Recommends:     desktop-file-utils
 Recommends:     gtk-update-icon-cache
+Recommends:     dconf
 
 %description
 Aero7 Glass Suite is a 100%% clean-room open-source Windows 7 Ultimate Aero
@@ -64,7 +65,9 @@ and /usr/bin/aero7-glass-rollback). Included components:
   with classic combine modes, Start Menu, draggable Desktop Icons, Flip 3D,
   2D Aero Alt+Tab, Aero Peek/Shake/Snap, tray flyouts for Volume/Mixer,
   Network/Wi-Fi, Action Center, SNI/AppIndicator, Battery, and IBus)
-- Token-compiled GTK4/Libadwaita, GTK3, GNOME Shell, and optional GDM themes
+- Token-compiled GTK4/Libadwaita, GTK3, GNOME Shell, and optional GDM login
+  overlay plus zero-privilege GDM extension (aero7-logon@aero7-theme) and
+  open-source LogonUI assets
 - Native zero-pip-dependency PyGObject/GTK4 desktop applications (Explorer,
   Aero7-framed Win10 Task Manager, Control Panel, Photo Viewer, Calculator,
   Notepad, Run, Snipping Tool, Desktop Gadgets, and Classic Shut Down Dialog)
@@ -81,6 +84,9 @@ Zero proprietary Windows binaries, fonts, icons, or audio files are packaged.
 %build
 # Pre-compile GSettings schema for the GNOME Shell extension
 glib-compile-schemas extension/aero7-glass@aero7-theme/schemas
+if [ -d "logon-extension/aero7-logon@aero7-theme/schemas" ]; then
+    glib-compile-schemas logon-extension/aero7-logon@aero7-theme/schemas
+fi
 
 %install
 install -d -m 0755 %{buildroot}%{_datadir}/%{name}
@@ -90,6 +96,11 @@ install -d -m 0755 %{buildroot}%{_bindir}
 # Never overwrites stock system themes, GDM gresources, or /etc defaults.
 for dir in themes icons cursors wallpapers sounds avatars extension explorer taskmgr apps gdm; do
     cp -a "${dir}" %{buildroot}%{_datadir}/%{name}/
+done
+for opt_dir in logon-extension logon; do
+    if [ -d "${opt_dir}" ]; then
+        cp -a "${opt_dir}" %{buildroot}%{_datadir}/%{name}/
+    fi
 done
 
 install -m 0755 install.sh %{buildroot}%{_datadir}/%{name}/install.sh
@@ -122,8 +133,10 @@ Usage: aero7-glass-setup [--user <username>] [--with-gdm] [--with-potplayer-mime
 
 Activates Aero7 Glass Suite for a desktop user from /usr/share/aero7-glass-suite/.
   --user <name>          Target desktop user (defaults to SUDO_USER or current user)
-  --with-gdm             Optional (requires root): patch GDM login screen while
-                         creating an immutable .aero7-backup of the stock gresource
+  --with-gdm             Optional (requires root): install GDM login overlay,
+                         aero7-logon@aero7-theme system extension, LogonUI
+                         assets, and gdm.d dconf drop-in while creating an
+                         immutable .aero7-backup of the stock gresource
   --with-potplayer-mime  Optional: link default video MIME types if potplayer-linux
                          is already installed for the user
 USAGE
@@ -177,6 +190,24 @@ fi
 %{_datadir}/%{name}/
 
 %changelog
+* Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.5.0-1
+- Add zero-privilege system GDM extension aero7-logon@aero7-theme sharing a unified
+  Win7 LogonUI/AuthUI engine (src/logon/logonCore.js) across GDM and unlock-dialog
+  with automatic anti-brick circuit breaker and symmetric --with-gdm / --restore-gdm
+- Bypass GNOME lock-screen clock curtain on Super+L to land directly on the Win7
+  password prompt; add horizontal Switch User tile wall ([Default User] + [Other User])
+  and Win7 Other User 100% transparent empty avatar + dual Username/Password form
+- Extract and render 30 Windows 7 authui.dll UIFILE #12400 sprites (with 100% OSS
+  Cairo/SVG fallbacks) via true 9-slice Cairo rendering, ruby split power button
+  (48+25x35px) + authentic Win32 #F0F0F0 guttered power/a11y menus, and localized
+  zh-CN/en white brand watermarks
+- Fix Mutter 49 FBO overflow on Start Menu/Taskbar, zero Start Orb vertical click
+  shift, eliminate Start Menu right-pane avatar shadow flicker, and strip non-Win7
+  theme/effect knobs from Win7-styled extension preferences
+- Eliminate GNOME 49 StThemeNode negative-margin uint32 underflow, percentage
+  background-size, and comma-separated multi-shadow warnings; expand regression
+  suite to 111 passing unit tests
+
 * Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.4.0-1
 - Calibrate 2K@125% taskbar icons to 40x40px and refine Win7 DWM frosted glass blur
   (window-blur-radius=6, taskbar/Start Menu blur-radius=10, enable-glass-transparency sync)

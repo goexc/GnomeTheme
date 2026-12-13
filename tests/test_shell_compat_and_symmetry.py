@@ -758,7 +758,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
         self.assertNotIn(b"\r\n", raw, "packaging/aero7-glass-suite.spec must use pure Unix LF")
         spec = raw.decode("utf-8")
 
-        self.assertIn("%{!?aero7_version: %global aero7_version 1.4.0}", spec)
+        self.assertIn("%{!?aero7_version: %global aero7_version 1.5.0}", spec)
         self.assertIn("Version:        %{aero7_version}", spec)
         self.assertIn("%if 0%{?fedora}", spec)
         self.assertIn("%if 0%{?rhel}", spec)
@@ -782,7 +782,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
             "fedora-41",
             "Rocky",
             "CentOS Stream 10",
-            "1.4.0",
+            "1.5.0",
         ):
             self.assertIn(kw, readme, f"packaging/README.md missing expected topic `{kw}`")
 
@@ -1009,6 +1009,44 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
         wg_src = _strip_js_comments((EXT_DIR / "modules" / "windowGlass.js").read_text(encoding="utf-8"))
         self.assertIn("EXTENSION_PREFS_RE", wg_src)
         self.assertIn("org\\.gnome\\.Shell\\.Extensions", wg_src)
+
+    def test_start_orb_stability_and_start_menu_border_geometry(self) -> None:
+        tb_src = _strip_js_comments((EXT_DIR / "modules" / "taskbar.js").read_text(encoding="utf-8"))
+        gs_src = _strip_js_comments((EXT_DIR / "modules" / "glassShader.js").read_text(encoding="utf-8"))
+        sm_src = _strip_js_comments((EXT_DIR / "modules" / "startMenu.js").read_text(encoding="utf-8"))
+        dm_src = _strip_js_comments((EXT_DIR / "modules" / "displayMetrics.js").read_text(encoding="utf-8"))
+        css_src = (EXT_DIR / "stylesheet.css").read_text(encoding="utf-8")
+
+        # 1. Start Orb must NEVER shift vertically downward on press/click (1:1 Win7 parity)
+        self.assertNotIn("state.pressed ? 0.8", tb_src)
+        self.assertIn("icon.translation_y = 0;", tb_src)
+
+        # 2. AeroGlassShaderEffect must remap Mutter offscreen FBO coords back to exact actor-local
+        # pixels + clip_to_allocation on backdrop container, and preserve symmetric bottom bevel
+        for marker in (
+            "u_target_off_x",
+            "u_target_off_y",
+            "u_target_w",
+            "u_target_h",
+            "_resolveTargetMetrics",
+            "clip_to_allocation: true",
+            "u_vert_fade",
+        ):
+            self.assertIn(marker, gs_src, f"glassShader.js missing required marker `{marker}`")
+        self.assertNotIn("bottomFade", gs_src, "glassShader.js must keep Start Menu bottom bevel symmetric with top")
+
+        # 3. Start Menu sits flush above taskbar with symmetric 8px@2K framePad & hard bottom clip
+        self.assertIn("set_clip(-4, -18, menuW + 32, totalH + 18)", sm_src)
+        self.assertIn("verticalFade: true", sm_src)
+        self.assertIn("Math.round(6.4 * density)", dm_src)
+        self.assertIn("padding: 8px 0 8px 8px;", css_src)
+        self.assertIn("color: #ffffff;", css_src)
+
+        # 4. Start Menu avatar showcase hides frame/shadow cleanly (visible=false) & avoids hover flicker
+        self.assertIn("_avatarDefaultVisible", sm_src)
+        self.assertIn("_rightPaneHovered", sm_src)
+        self.assertIn("layer.visible = false;", sm_src)
+        self.assertNotIn("duration: 85", sm_src)
 
 
 if __name__ == "__main__":
