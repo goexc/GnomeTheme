@@ -3,11 +3,11 @@
 Aero7 Glass - Shared Native GTK4 Application Base & 5-Language GSettings Bridge
 
 Provides:
-  - Aero7AppWindow: pixel-locked Windows 7 4-sided frosted glass frame,
-    30px transparent titlebar (16px color icon + white-halo title + flush-top
-    zero-gap Min/Max/Close crystal capsule), etched double-bevel client frame,
-    automatic priority-810 CSS loading, priority-812 live dynamic glass tint sync,
-    and live 5-language GSettings sync.
+  - Aero7AppWindow: pixel-locked Windows 7 4-sided 10px frosted glass frame,
+    36px transparent titlebar (20px color icon + white-halo title + flush-top
+    zero-gap 34/34/56x25 Min/Max/Close crystal capsule), etched double-bevel
+    client frame, automatic priority-810 CSS loading, priority-812 live dynamic
+    glass tint sync, and live 5-language GSettings sync.
   - Pure-Python Aero7 glass palette calculator & live GSettings CSS bridge
     harmonized with src/extension/modules/windowGlass.js.
   - BaseI18n: en, zh-CN, zh-TW, ja, ko dictionary helper synced to Aero7 Glass.
@@ -220,9 +220,9 @@ def compute_aero7_glass_palette(
     """
     Pure-Python Aero7 glass color calculator harmonized with windowGlass.js.
 
-    Derives translucent 6px outer glass frame gradients, focused border/shadow,
-    desaturated unfocused backdrop glass, and luminous titlebar soft glow
-    while leaving all opaque app interior work areas completely untouched.
+    Derives translucent 10px outer glass frame gradients, focused border/shadow,
+    light translucent silver-ice unfocused backdrop glass, and luminous titlebar
+    soft glow while leaving all opaque app interior work areas completely untouched.
     """
     norm_hex, tint = parse_glass_tint_hex(tint_hex)
     op = clamp_glass_opacity(opacity)
@@ -233,11 +233,11 @@ def compute_aero7_glass_palette(
         0.74 * 0.56 + tint[1] * 0.44,
         0.94 * 0.56 + tint[2] * 0.44,
     )
-    wg_inactive_rgb = (0.84, 0.90, 0.96)
+    wg_inactive_rgb = (0.88, 0.92, 0.96)
     bezel_active_css = _rgb_to_rgba_css(wg_active_rgb, min(0.62, max(0.24, op + 0.14)))
-    bezel_inactive_css = _rgb_to_rgba_css(wg_inactive_rgb, min(0.56, max(0.22, op + 0.10)))
+    bezel_inactive_css = _rgb_to_rgba_css(wg_inactive_rgb, min(0.40, max(0.14, op * 0.56 + 0.06)))
 
-    # Focused outer 6px frame & translucent top crystal gradient stops
+    # Focused outer 10px frame & translucent top crystal gradient stops (2K@125%)
     top_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.08)
     upper_rgb = _mix_rgb(tint, (0.96, 0.98, 1.0), 0.62)
     horizon_rgb = _mix_rgb(tint, (0.86, 0.93, 0.99), 0.28)
@@ -253,7 +253,7 @@ def compute_aero7_glass_palette(
     focused_horizon_tint = _rgb_to_rgba_css(horizon_rgb, horizon_a)
     focused_lower_bezel = _rgb_to_rgba_css(bezel_rgb, bezel_a)
 
-    # Extended-header (Explorer 76px / Control Panel 60px) slightly richer top glaze
+    # Extended-header (Explorer 80px / Control Panel 68px) slightly richer top glaze
     ext_top = _rgb_to_rgba_css(top_rgb, min(0.44, max(0.22, top_a + 0.10)))
     ext_upper = _rgb_to_rgba_css(upper_rgb, min(0.48, max(0.12, upper_a + 0.08)))
     ext_horizon = _rgb_to_rgba_css(horizon_rgb, min(0.60, max(0.16, horizon_a + 0.06)))
@@ -264,8 +264,8 @@ def compute_aero7_glass_palette(
         "linear-gradient(\n"
         "    to bottom,\n"
         f"    {focused_top_highlight} 0px,\n"
-        f"    {focused_upper_sheen} 24px,\n"
-        f"    {focused_horizon_tint} 26px,\n"
+        f"    {focused_upper_sheen} 28px,\n"
+        f"    {focused_horizon_tint} 30px,\n"
         f"    {focused_lower_bezel} 100%\n"
         "  )"
     )
@@ -273,9 +273,9 @@ def compute_aero7_glass_palette(
         "linear-gradient(\n"
         "    to bottom,\n"
         f"    {focused_top_highlight} 0px,\n"
-        f"    {focused_upper_sheen} 16px,\n"
-        f"    {focused_horizon_tint} 18px,\n"
-        f"    {focused_lower_bezel} 34px,\n"
+        f"    {focused_upper_sheen} 18px,\n"
+        f"    {focused_horizon_tint} 20px,\n"
+        f"    {focused_lower_bezel} 38px,\n"
         f"    {focused_lower_bezel} 100%\n"
         "  )"
     )
@@ -283,9 +283,9 @@ def compute_aero7_glass_palette(
         "linear-gradient(\n"
         "    to bottom,\n"
         f"    {ext_top} 0px,\n"
-        f"    {ext_upper} 25px,\n"
-        f"    {ext_horizon} 27px,\n"
-        f"    {ext_mid} 62px,\n"
+        f"    {ext_upper} 28px,\n"
+        f"    {ext_horizon} 30px,\n"
+        f"    {ext_mid} 68px,\n"
         f"    {ext_bezel} 100%\n"
         "  )"
     )
@@ -293,26 +293,26 @@ def compute_aero7_glass_palette(
         "linear-gradient(\n"
         "    to bottom,\n"
         f"    {ext_top} 0px,\n"
-        f"    {ext_upper} 32px,\n"
-        f"    {ext_horizon} 34px,\n"
-        f"    {ext_mid} 78px,\n"
+        f"    {ext_upper} 36px,\n"
+        f"    {ext_horizon} 38px,\n"
+        f"    {ext_mid} 82px,\n"
         f"    {ext_bezel} 100%\n"
         "  )"
     )
 
-    # Focused crisp outer hairline border & ambient drop shadow
+    # Focused crisp outer hairline border & deep multi-layered drop shadow
     border_rgb = _mix_rgb((0.02, 0.04, 0.07), tint, 0.42)
     border_a = min(0.94, max(0.80, 0.80 + op * 0.22))
     focused_border = _rgb_to_rgba_css(border_rgb, border_a)
     focused_inner_bevel = "rgba(255, 255, 255, 0.860)"
-    shadow_rgb = _mix_rgb((0.01, 0.02, 0.04), tint, 0.18)
-    focused_shadow = _rgb_to_rgba_css(shadow_rgb, 0.44)
+    shadow_rgb = _mix_rgb((0.01, 0.02, 0.04), tint, 0.14)
+    focused_shadow = _rgb_to_rgba_css(shadow_rgb, 0.56)
 
-    # Unfocused / backdrop airy pale frost carrying a whisper of user glass tint
-    unfocused_top_rgb = _mix_rgb((0.97, 0.98, 1.0), tint, 0.08)
-    unfocused_bottom_rgb = _mix_rgb((0.88, 0.92, 0.96), tint, 0.16)
-    unfocused_top_a = min(0.46, max(0.18, op * 0.76 + 0.06))
-    unfocused_bottom_a = min(0.42, max(0.16, op * 0.66 + 0.05))
+    # Unfocused / backdrop light translucent pale silver-ice veil (minimal tint bleed)
+    unfocused_top_rgb = _mix_rgb((0.96, 0.97, 0.99), tint, 0.04)
+    unfocused_bottom_rgb = _mix_rgb((0.89, 0.92, 0.95), tint, 0.08)
+    unfocused_top_a = min(0.30, max(0.12, op * 0.52 + 0.06))
+    unfocused_bottom_a = min(0.26, max(0.10, op * 0.44 + 0.04))
     unfocused_top = _rgb_to_rgba_css(unfocused_top_rgb, unfocused_top_a)
     unfocused_bottom = _rgb_to_rgba_css(unfocused_bottom_rgb, unfocused_bottom_a)
     unfocused_frame_bg = (
@@ -322,15 +322,16 @@ def compute_aero7_glass_palette(
         f"    {unfocused_bottom} 100%\n"
         "  )"
     )
-    unfocused_border_rgb = _mix_rgb((0.46, 0.50, 0.55), tint, 0.28)
-    unfocused_border = _rgb_to_rgba_css(unfocused_border_rgb, 0.74)
+    unfocused_border_rgb = _mix_rgb((0.50, 0.54, 0.59), tint, 0.16)
+    unfocused_border = _rgb_to_rgba_css(unfocused_border_rgb, 0.56)
+    unfocused_inner_bevel = "rgba(255, 255, 255, 0.580)"
 
     # Titlebar soft luminous glow behind dark title ink (high contrast on any tint)
     title_glow_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.14)
     titlebar_glow = _rgb_to_rgba_css(title_glow_rgb, 0.96)
     titlebar_glow_inner = "rgba(255, 255, 255, 0.980)"
-    title_glow_backdrop_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.08)
-    titlebar_glow_backdrop = _rgb_to_rgba_css(title_glow_backdrop_rgb, 0.85)
+    title_glow_backdrop_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.04)
+    titlebar_glow_backdrop = _rgb_to_rgba_css(title_glow_backdrop_rgb, 0.80)
 
     return {
         "tint_hex": norm_hex,
@@ -351,6 +352,7 @@ def compute_aero7_glass_palette(
         "unfocused_bottom": unfocused_bottom,
         "unfocused_frame_bg": unfocused_frame_bg,
         "unfocused_border": unfocused_border,
+        "unfocused_inner_bevel": unfocused_inner_bevel,
         "titlebar_glow": titlebar_glow,
         "titlebar_glow_inner": titlebar_glow_inner,
         "titlebar_glow_backdrop": titlebar_glow_backdrop,
@@ -365,7 +367,7 @@ def build_aero7_dynamic_glass_css(
 ) -> str:
     """
     Generate GTK 4.16 CSS (priority 812) for shared Aero7AppWindow / Aero7DialogWindow
-    outer 6px glass frames and titlebar halo glow. Never alters opaque interior widgets.
+    outer 10px glass frames and titlebar halo glow. Never alters opaque interior widgets.
     """
     p = compute_aero7_glass_palette(tint_hex, opacity)
     return (
@@ -376,16 +378,18 @@ def build_aero7_dynamic_glass_css(
         f"  background-image: {p['focused_frame_bg']};\n"
         "  box-shadow:\n"
         f"    inset 0 0 0 1px {p['focused_inner_bevel']},\n"
-        f"    0 14px 36px {p['focused_shadow']},\n"
-        "    0 2px 6px rgba(0, 0, 0, 0.25);\n"
+        f"    0 18px 46px {p['focused_shadow']},\n"
+        "    0 6px 16px rgba(0, 0, 0, 0.34),\n"
+        "    0 1px 3px rgba(0, 0, 0, 0.24);\n"
         "}\n\n"
         "window.csd.aero7-app-window:not(.pv-slideshow):backdrop,\n"
         "window.background.csd.aero7-app-window:not(.pv-slideshow):backdrop {\n"
         f"  border-color: {p['unfocused_border']};\n"
         f"  background-image: {p['unfocused_frame_bg']};\n"
         "  box-shadow:\n"
-        "    inset 0 0 0 1px rgba(255, 255, 255, 0.70),\n"
-        "    0 6px 18px rgba(0, 0, 0, 0.18);\n"
+        f"    inset 0 0 0 1px {p['unfocused_inner_bevel']},\n"
+        "    0 4px 12px rgba(0, 0, 0, 0.14),\n"
+        "    0 1px 3px rgba(0, 0, 0, 0.08);\n"
         "}\n\n"
         "window.csd.aero7-app-window.maximized,\n"
         "window.csd.aero7-app-window.tiled,\n"
@@ -415,7 +419,7 @@ def build_aero7_legacy_frame_glass_css(
     """
     Generate outer-frame-only GTK 4.16 CSS (priority 822) for the three custom-chrome
     windows whose stylesheets hardcode static frames at 815/820 (Explorer, Control Panel,
-    and Win10 Task Manager). Strictly limited to 6px outer glass frames & titlebar halo.
+    and Win10 Task Manager). Strictly limited to 10px outer glass frames & titlebar halo.
     """
     p = compute_aero7_glass_palette(tint_hex, opacity)
     return (
@@ -426,8 +430,9 @@ def build_aero7_legacy_frame_glass_css(
         f"  background-image: {p['focused_frame_bg_explorer']};\n"
         "  box-shadow:\n"
         "    inset 0 0 0 1px rgba(255, 255, 255, 0.880),\n"
-        f"    0 14px 36px {p['focused_shadow']},\n"
-        "    0 2px 6px rgba(0, 0, 0, 0.25);\n"
+        f"    0 18px 46px {p['focused_shadow']},\n"
+        "    0 6px 16px rgba(0, 0, 0, 0.34),\n"
+        "    0 1px 3px rgba(0, 0, 0, 0.24);\n"
         "}\n\n"
         "window.csd.aero7-cp-window,\n"
         "window.background.csd.aero7-cp-window {\n"
@@ -435,8 +440,9 @@ def build_aero7_legacy_frame_glass_css(
         f"  background-image: {p['focused_frame_bg_cp']};\n"
         "  box-shadow:\n"
         "    inset 0 0 0 1px rgba(255, 255, 255, 0.880),\n"
-        f"    0 14px 36px {p['focused_shadow']},\n"
-        "    0 2px 6px rgba(0, 0, 0, 0.25);\n"
+        f"    0 18px 46px {p['focused_shadow']},\n"
+        "    0 6px 16px rgba(0, 0, 0, 0.34),\n"
+        "    0 1px 3px rgba(0, 0, 0, 0.24);\n"
         "}\n\n"
         "window.csd.aero7-taskmgr-window,\n"
         "window.background.csd.aero7-taskmgr-window {\n"
@@ -444,8 +450,9 @@ def build_aero7_legacy_frame_glass_css(
         f"  background-image: {p['focused_frame_bg_taskmgr']};\n"
         "  box-shadow:\n"
         f"    inset 0 0 0 1px {p['focused_inner_bevel']},\n"
-        f"    0 14px 36px {p['focused_shadow']},\n"
-        "    0 2px 6px rgba(0, 0, 0, 0.25);\n"
+        f"    0 18px 46px {p['focused_shadow']},\n"
+        "    0 6px 16px rgba(0, 0, 0, 0.34),\n"
+        "    0 1px 3px rgba(0, 0, 0, 0.24);\n"
         "}\n\n"
         "window.csd.aero7-explorer-window:backdrop,\n"
         "window.background.csd.aero7-explorer-window:backdrop,\n"
@@ -456,8 +463,9 @@ def build_aero7_legacy_frame_glass_css(
         f"  border-color: {p['unfocused_border']};\n"
         f"  background-image: {p['unfocused_frame_bg']};\n"
         "  box-shadow:\n"
-        "    inset 0 0 0 1px rgba(255, 255, 255, 0.70),\n"
-        "    0 6px 18px rgba(0, 0, 0, 0.18);\n"
+        f"    inset 0 0 0 1px {p['unfocused_inner_bevel']},\n"
+        "    0 4px 12px rgba(0, 0, 0, 0.14),\n"
+        "    0 1px 3px rgba(0, 0, 0, 0.08);\n"
         "}\n\n"
         "window.csd.aero7-explorer-window.maximized,\n"
         "window.csd.aero7-explorer-window.tiled,\n"
@@ -684,9 +692,9 @@ def make_color_icon(
 class Aero7AppWindow(Gtk.ApplicationWindow):
     """
     Base GTK4 window giving every Aero7 utility authentic Windows 7 Ultimate chrome:
-      - 6px 4-sided transparent glass outer frame (paired with Mutter 4-sided blur/shader)
-      - 30px transparent WindowHandle titlebar with 16px color icon + luminous title
-      - Flush-top zero-gap Min/Max/Close crystal caption capsule
+      - 10px 4-sided transparent glass outer frame (paired with Mutter 4-sided blur/shader)
+      - 36px transparent WindowHandle titlebar with 20px color icon + luminous title
+      - Flush-top zero-gap 34/34/56x25 Min/Max/Close crystal caption capsule
       - Etched double-bevel opaque client container (`self.client_box`)
     """
 
@@ -720,7 +728,7 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
                 )
         self.connect("destroy", self._on_aero7_base_destroy)
 
-        # Top 30px transparent Aero glass titlebar
+        # Top 36px transparent Aero glass titlebar
         self.titlebar_handle = Gtk.WindowHandle()
         self.titlebar_handle.add_css_class("aero7-app-titlebar")
 
@@ -732,7 +740,7 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         left_box.set_valign(Gtk.Align.CENTER)
         left_box.set_hexpand(True)
 
-        self.title_icon = make_color_icon(icon_name, 16, "aero7-app-icon")
+        self.title_icon = make_color_icon(icon_name, 20, "aero7-app-icon")
         left_box.append(self.title_icon)
 
         self.title_label = Gtk.Label(label=title, xalign=0.0)
@@ -745,6 +753,8 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         cap_wrap.add_css_class("aero7-caption-wrap")
         cap_wrap.set_halign(Gtk.Align.END)
         cap_wrap.set_valign(Gtk.Align.START)
+        self.caption_wrap = cap_wrap
+        self.close_button: Gtk.Button | None = None
 
         if show_min and show_max:
             self.win_controls = Gtk.WindowControls(side=Gtk.PackType.END)
@@ -768,6 +778,7 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             b_close.add_css_class("close")
             b_close.set_child(Gtk.Image.new_from_icon_name("window-close-symbolic"))
             b_close.connect("clicked", lambda _b: self.close())
+            self.close_button = b_close
             btns.append(b_close)
 
             for i, b in enumerate(btns):
@@ -915,9 +926,11 @@ def make_dialog_footer(
 class Aero7DialogWindow(Gtk.Window):
     """
     Unified Windows 7 Ultimate Aero Glass child/modal dialog window:
-      - 6px 4-sided transparent crystal glass outer bezel (paired with Mutter blur/shader)
-      - 30px transparent WindowHandle titlebar with 16px color icon + luminous white-halo title
-        + flush-top single crimson crystal Close button
+      - 10px 4-sided transparent crystal glass outer bezel (paired with Mutter blur/shader)
+      - 36px transparent WindowHandle titlebar with 20px color icon + luminous white-halo title
+        + optional flush-top single crimson crystal Close button (`show_close_button=True`)
+      - Exposes `self.caption_wrap` and `self.close_button` for dialogs (e.g. Shut Down Windows)
+        that omit or toggle the top-right close button
       - Etched double-bevel opaque client interior (`self.client_box`)
       - Automatic priority-810 `aero7_chrome.css` loading & Escape-to-close handling
     """
@@ -934,6 +947,7 @@ class Aero7DialogWindow(Gtk.Window):
         white_client: bool = True,
         extra_css: Path | None = None,
         close_on_escape: bool = True,
+        show_close_button: bool = True,
     ) -> None:
         ensure_aero7_css(extra_css)
         super().__init__()
@@ -972,7 +986,7 @@ class Aero7DialogWindow(Gtk.Window):
         left_box.set_valign(Gtk.Align.CENTER)
         left_box.set_hexpand(True)
 
-        self.title_icon = make_color_icon(icon_name, 16, "aero7-app-icon")
+        self.title_icon = make_color_icon(icon_name, 20, "aero7-app-icon")
         left_box.append(self.title_icon)
 
         self.title_label = Gtk.Label(label=title, xalign=0.0)
@@ -985,15 +999,22 @@ class Aero7DialogWindow(Gtk.Window):
         cap_wrap.add_css_class("aero7-caption-wrap")
         cap_wrap.set_halign(Gtk.Align.END)
         cap_wrap.set_valign(Gtk.Align.START)
+        self.caption_wrap = cap_wrap
+        self.close_button: Gtk.Button | None = None
 
-        close_btn = Gtk.Button()
-        close_btn.add_css_class("aero7-cap-btn")
-        close_btn.add_css_class("close")
-        close_btn.add_css_class("first")
-        close_btn.add_css_class("last")
-        close_btn.set_child(Gtk.Image.new_from_icon_name("window-close-symbolic"))
-        close_btn.connect("clicked", lambda _b: self.close())
-        cap_wrap.append(close_btn)
+        if show_close_button:
+            close_btn = Gtk.Button()
+            close_btn.add_css_class("aero7-cap-btn")
+            close_btn.add_css_class("close")
+            close_btn.add_css_class("first")
+            close_btn.add_css_class("last")
+            close_btn.set_child(Gtk.Image.new_from_icon_name("window-close-symbolic"))
+            close_btn.connect("clicked", lambda _b: self.close())
+            cap_wrap.append(close_btn)
+            self.close_button = close_btn
+        else:
+            cap_wrap.set_visible(False)
+
         overlay.add_overlay(cap_wrap)
         self.set_titlebar(titlebar)
 

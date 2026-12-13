@@ -59,7 +59,7 @@ window.desktop-window .grid-item:selected {
 }
 
 /* =========================================================================
-   1. WINDOW FRAME: 5px CRYSTAL GLASS OUTER BEZEL + 47px TRANSLUCENT TOP CUTOUT
+   1. WINDOW FRAME: 9px CRYSTAL GLASS OUTER BEZEL + 53px TRANSLUCENT TOP CUTOUT (2K@125%)
    ========================================================================= */
 window.csd:not(.desktop-window),
 window.background.csd:not(.desktop-window) {
@@ -85,10 +85,10 @@ window.background.csd:not(.desktop-window):backdrop {
   border-color: {{colors.window_frame_border_inactive}};
   background-image: linear-gradient(
     to bottom,
-    rgba(232, 242, 252, 0.22) 0px,
-    rgba(224, 236, 248, 0.20) {{metrics.headerbar_cutout_height}},
-    rgba(218, 230, 242, 0.30) {{metrics.headerbar_cutout_height}},
-    rgba(226, 236, 246, 0.34) 100%
+    rgba(244, 248, 252, 0.18) 0px,
+    rgba(236, 242, 248, 0.16) {{metrics.headerbar_cutout_height}},
+    rgba(226, 234, 242, 0.22) {{metrics.headerbar_cutout_height}},
+    rgba(232, 238, 245, 0.24) 100%
   );
   box-shadow:
     inset 0 0 0 {{metrics.glass_border_inner}} {{colors.window_frame_inner_bevel_inactive}},
@@ -209,8 +209,8 @@ navigation-split-view > .content-pane,
 }
 
 /* =========================================================================
-   2. CRYSTAL AERO GLASS HEADERBAR (EXACT 47px = 46px INNER + 1px BORDER,
-      8px TOP / 8px BOTTOM PERFECT SYMMETRY & 0px LEFT/RIGHT STEP DIFF)
+   2. CRYSTAL AERO GLASS HEADERBAR (EXACT 53px = 52px INNER + 1px BORDER,
+      2K@125% CALIBRATED SYMMETRY & 0px LEFT/RIGHT STEP DIFF)
    ========================================================================= */
 headerbar,
 .titlebar:not(headerbar) {
@@ -312,7 +312,7 @@ headerbar:backdrop,
     {{colors.headerbar_glass_backdrop_top}} 0%,
     {{colors.headerbar_glass_backdrop_bot}} 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58);
 }
 
 /* Classic Windows 7 luminous white glow behind window title text over glass */
@@ -333,8 +333,8 @@ headerbar:backdrop windowtitle .title {
 /* =========================================================================
    3. FLUSH-FUSED ZERO-GAP WIN7 CRYSTAL CAPTION CAPSULE (MIN / MAX / CLOSE)
       Calibrated to aero.msstyles STREAM_971 & IMAGE_936 (ruby + amber hover rim).
-      Exact vertical budget: 20px content + 1px bottom border + 25px bottom
-      margin = 46px (flush at top y=0, ZERO inflation of the 46px inner bar!)
+      Exact vertical budget: 25px content + 1px bottom border + 26px bottom
+      margin = 52px (flush at top y=0, ZERO inflation of the 52px inner bar!)
    ========================================================================= */
 windowcontrols {
   padding: 0;
@@ -373,8 +373,8 @@ windowcontrols > button > image {
   border-radius: 0;
   padding: 0;
   margin: 0;
-  min-width: 12px;
-  min-height: 12px;
+  min-width: 14px;
+  min-height: 14px;
   color: {{colors.text_on_glass}};
   -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
 }
@@ -393,6 +393,7 @@ windowcontrols > button.close {
   min-width: {{metrics.caption_close_width}};
   border-radius: 0 0 {{metrics.caption_radius_bottom}} 0;
   border-color: {{colors.close_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.close_glass_top}} 0%,
@@ -409,23 +410,46 @@ windowcontrols > button.close:first-child {
   border-radius: 0 0 {{metrics.caption_radius_bottom}} {{metrics.caption_radius_bottom}};
 }
 
-/* Authentic Win7 inactive caption pill: Close dims to frosted glass until hovered */
+/* Authentic Win7 inactive caption pill: Close completely sheds ruby red fill & red border,
+   rendering as neutral silver-white translucent frosted glass identical to Min/Max until hovered */
 windowcontrols > button:backdrop,
-windowcontrols > button.close:backdrop {
-  opacity: 0.72;
-  border-color: {{colors.headerbar_border_backdrop}};
+windowcontrols > button.close:backdrop,
+headerbar:backdrop windowcontrols > button,
+headerbar:backdrop windowcontrols > button.close,
+window:backdrop windowcontrols > button,
+window:backdrop windowcontrols > button.close {
+  opacity: 0.86;
+  border-color: {{colors.close_backdrop_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    {{colors.caption_backdrop_top}} 0%,
-    {{colors.caption_backdrop_bot}} 100%
+    {{colors.close_backdrop_top}} 0%,
+    {{colors.close_backdrop_mid_a}} 47%,
+    {{colors.close_backdrop_mid_b}} 50%,
+    {{colors.close_backdrop_bot}} 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 1px 0 {{colors.close_backdrop_inner_highlight}},
+    inset 0 -1px 0 rgba(255, 255, 255, 0.24);
+}
+
+windowcontrols > button:backdrop > image,
+windowcontrols > button.close:backdrop > image,
+headerbar:backdrop windowcontrols > button > image,
+headerbar:backdrop windowcontrols > button.close > image,
+window:backdrop windowcontrols > button > image,
+window:backdrop windowcontrols > button.close > image {
+  color: rgba(250, 252, 255, 0.92);
+  -gtk-icon-shadow: 0 0 2px rgba(20, 34, 48, 0.68), 0 1px 1px rgba(0, 0, 0, 0.56);
 }
 
 windowcontrols > button:hover,
-windowcontrols > button:backdrop:hover {
+windowcontrols > button:backdrop:hover,
+headerbar:backdrop windowcontrols > button:hover,
+window:backdrop windowcontrols > button:hover {
   opacity: 1;
   border-color: {{colors.caption_hover_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.caption_hover_top}} 0%,
@@ -439,9 +463,12 @@ windowcontrols > button:backdrop:hover {
 }
 
 windowcontrols > button:active,
-windowcontrols > button:backdrop:active {
+windowcontrols > button:backdrop:active,
+headerbar:backdrop windowcontrols > button:active,
+window:backdrop windowcontrols > button:active {
   opacity: 1;
   border-color: {{colors.btn_active_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.caption_active_top}} 0%,
@@ -451,9 +478,12 @@ windowcontrols > button:backdrop:active {
 }
 
 windowcontrols > button.close:hover,
-windowcontrols > button.close:backdrop:hover {
+windowcontrols > button.close:backdrop:hover,
+headerbar:backdrop windowcontrols > button.close:hover,
+window:backdrop windowcontrols > button.close:hover {
   opacity: 1;
   border-color: {{colors.close_hover_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.close_hover_top}} 0%,
@@ -468,9 +498,12 @@ windowcontrols > button.close:backdrop:hover {
 }
 
 windowcontrols > button.close:active,
-windowcontrols > button.close:backdrop:active {
+windowcontrols > button.close:backdrop:active,
+headerbar:backdrop windowcontrols > button.close:active,
+window:backdrop windowcontrols > button.close:active {
   opacity: 1;
   border-color: {{colors.close_hover_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.close_active_top}} 0%,
@@ -481,6 +514,16 @@ windowcontrols > button.close:backdrop:active {
   box-shadow:
     inset 0 1px 2px rgba(48, 8, 4, 0.45),
     inset 0 -1px 0 {{colors.close_active_rim_amber}};
+}
+
+windowcontrols > button:backdrop:hover > image,
+windowcontrols > button.close:backdrop:hover > image,
+headerbar:backdrop windowcontrols > button:hover > image,
+headerbar:backdrop windowcontrols > button.close:hover > image,
+window:backdrop windowcontrols > button:hover > image,
+window:backdrop windowcontrols > button.close:hover > image {
+  color: {{colors.text_on_glass}};
+  -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
 }
 
 /* =========================================================================
@@ -497,8 +540,8 @@ headerbar togglebutton,
   border-radius: {{metrics.button_radius}};
   box-shadow: none;
   color: {{colors.headerbar_fg}};
-  min-height: 28px;
-  padding: 0 6px;
+  min-height: 30px;
+  padding: 0 7px;
   margin: 0;
   transition: all 120ms ease;
 }
@@ -540,8 +583,8 @@ headerbar togglebutton:checked {
 window.nautilus-window headerbar box.start stack button:not(.close),
 window.nautilus-window headerbar stack > bin > box > button:not(.close),
 window.nautilus-window headerbar stack > widget > box > button:not(.close) {
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 30px;
+  min-height: 30px;
   padding: 0;
   margin: 0 2px;
   border-radius: 999px;
@@ -629,7 +672,7 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
 
 /* Iconic Windows 7 Recessed Crystal-White Translucent Address Bar (#NautilusPathBar) */
 #NautilusPathBar {
-  min-height: 28px;
+  min-height: 30px;
   padding: 0 4px;
   margin: 0;
   border-radius: {{metrics.entry_radius}};
@@ -658,7 +701,7 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
 #NautilusPathButton,
 #NautilusPathBar button,
 #NautilusPathBar menubutton > button {
-  min-height: 24px;
+  min-height: 26px;
   padding: 0 7px;
   margin: 1px 0;
   border-radius: {{metrics.entry_radius}};
@@ -687,9 +730,9 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
-/* Search Bar (#NautilusQueryEditor) & Location Entry: strictly 30px outer height, dead-center in 46px headerbar */
+/* Search Bar (#NautilusQueryEditor) & Location Entry: dead-center in 52px headerbar */
 #NautilusQueryEditor {
-  min-height: 28px;
+  min-height: 30px;
   padding: 0 4px;
   margin: 0;
   border-radius: {{metrics.entry_radius}};
@@ -735,7 +778,7 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
 }
 
 window.nautilus-window headerbar entry {
-  min-height: 28px;
+  min-height: 30px;
   padding: 0 6px;
   margin: 0;
 }
@@ -766,7 +809,7 @@ placessidebar,
 
 placessidebar listview > row,
 .navigation-sidebar row {
-  min-height: 28px;
+  min-height: 30px;
   padding: 2px 8px;
   margin: 1px 4px;
   border-radius: {{metrics.entry_radius}};
@@ -1050,13 +1093,13 @@ floating-sheet > sheet {
 dialog-host > dialog.alert sheet {
   border-radius: {{metrics.window_radius_outer}} {{metrics.window_radius_outer}} {{metrics.window_radius_bottom}} {{metrics.window_radius_bottom}};
   border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
-  padding: 22px {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}};
+  padding: 26px {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}};
   background-color: {{colors.dialog_sheet_bg}};
   background-image: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.80) 0px,
-    rgba(206, 232, 254, 0.84) 11px,
-    rgba(164, 206, 242, 0.88) 12px,
+    rgba(206, 232, 254, 0.84) 13px,
+    rgba(164, 206, 242, 0.88) 14px,
     rgba(196, 226, 250, 0.90) 100%
   );
   box-shadow:
@@ -1073,7 +1116,7 @@ window.csd.dialog-window.alert,
 window.csd.dialog-window.alert:not(.solid-csd) {
   border-radius: {{metrics.window_radius_outer}} {{metrics.window_radius_outer}} {{metrics.window_radius_bottom}} {{metrics.window_radius_bottom}};
   border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
-  padding: 20px {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}};
+  padding: 24px {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}} {{metrics.window_bezel_app_width}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
@@ -1086,6 +1129,20 @@ window.csd.dialog-window.alert:not(.solid-csd) {
     inset 0 0 0 {{metrics.glass_border_inner}} rgba(255, 255, 255, 0.86),
     {{colors.window_shadow_active}};
   outline: none;
+}
+
+window.csd.dialog.message:backdrop,
+window.csd.messagedialog:backdrop,
+window.csd.dialog-window.alert:backdrop {
+  border-color: {{colors.window_frame_border_inactive}};
+  background-image: linear-gradient(
+    to bottom,
+    rgba(244, 248, 252, 0.18) 0px,
+    rgba(226, 234, 242, 0.22) 100%
+  );
+  box-shadow:
+    inset 0 0 0 {{metrics.glass_border_inner}} {{colors.window_frame_inner_bevel_inactive}},
+    {{colors.window_shadow_inactive}};
 }
 
 window.csd.messagedialog > box.titlebar,
@@ -1157,8 +1214,8 @@ dialog-host > dialog.alert .response-area > button.text-button,
 dialog.alert .response-area > button,
 window.dialog.message.csd .dialog-action-area > button.text-button,
 window.dialog.message.csd .dialog-action-area > button {
-  min-height: 24px;
-  min-width: 76px;
+  min-height: 27px;
+  min-width: 92px;
   padding: 3px 14px;
   border-radius: {{metrics.button_radius}};
   border: 1px solid {{colors.btn_border}};
@@ -1307,8 +1364,8 @@ notebook > header {
 }
 
 notebook > header > tabs > tab {
-  min-height: 24px;
-  padding: 3px 11px;
+  min-height: 26px;
+  padding: 3px 12px;
   margin: 2px 1px 0 0;
   border-radius: {{metrics.tab_radius}} {{metrics.tab_radius}} 0 0;
   border: 1px solid {{colors.tab_border}};
@@ -1453,6 +1510,65 @@ popover modelbutton:hover {
 popover separator {
   background-color: {{colors.sidebar_border}};
   margin: 3px 6px;
+}
+
+/* Authentic Windows 7 Sharp-Corner DropDown / ComboBox Popover (CBS_DROPDOWNLIST) */
+dropdown > popover > contents,
+dropdown > popover.menu > contents {
+  padding: 1px;
+  border-radius: 0px;
+  border: 1px solid {{colors.dropdown_popover_border}};
+  background-color: {{colors.dropdown_popover_bg}};
+  background-image: none;
+  color: {{colors.text_primary}};
+  box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.22);
+}
+
+dropdown > popover > arrow {
+  background-color: {{colors.dropdown_popover_bg}};
+  border: 1px solid {{colors.dropdown_popover_border}};
+}
+
+dropdown > popover scrolledwindow,
+dropdown > popover listview {
+  background-color: {{colors.dropdown_popover_bg}};
+  background-image: none;
+  color: {{colors.text_primary}};
+  padding: 0;
+}
+
+dropdown > popover listview > row {
+  min-height: 22px;
+  padding: 2px 8px;
+  margin: 0;
+  border: none;
+  border-radius: 0px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: {{colors.text_primary}};
+  font-size: {{fonts.ui_size}};
+  transition: none;
+}
+
+dropdown > popover listview > row:hover,
+dropdown > popover listview > row:selected,
+dropdown > popover listview > row:selected:hover {
+  border: none;
+  border-radius: 0px;
+  background-color: {{colors.dropdown_selection_bg}};
+  background-image: none;
+  box-shadow: none;
+  color: {{colors.dropdown_selection_fg}};
+}
+
+dropdown > popover listview > row:hover label,
+dropdown > popover listview > row:selected label,
+dropdown > popover listview > row:selected:hover label,
+dropdown > popover listview > row:hover image,
+dropdown > popover listview > row:selected image,
+dropdown > popover listview > row:selected:hover image {
+  color: {{colors.dropdown_selection_fg}};
 }
 
 switch {
@@ -1673,7 +1789,7 @@ checkbutton > check:checked {
   background-image: linear-gradient(to bottom, #e8f4fe 0%, #ffffff 100%);
   color: {{colors.check_mark_fg}};
   -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
-  -gtk-icon-size: 12px;
+  -gtk-icon-size: 13px;
 }
 
 checkbutton:hover > check:checked {

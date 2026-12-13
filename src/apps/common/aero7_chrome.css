@@ -6,39 +6,41 @@
    per-app stylesheets at 815), while interior work areas remain 100% opaque.
    ========================================================================== */
 
-/* 1. Outer 4-Sided Translucent Crystal Glass Frame (6px bezels) */
+/* 1. Outer 4-Sided Translucent Crystal Glass Frame (10px bezels, 2K@125%) */
 window.csd.aero7-app-window,
 window.background.csd.aero7-app-window {
   border-radius: 7px 7px 6px 6px;
   border: 1px solid rgba(18, 51, 85, 0.857);
-  padding: 0 6px 6px 6px;
+  padding: 0 10px 10px 10px;
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     rgba(237, 243, 249, 0.220) 0px,
-    rgba(165, 196, 226, 0.130) 24px,
-    rgba(87, 143, 199, 0.187) 26px,
+    rgba(165, 196, 226, 0.130) 28px,
+    rgba(87, 143, 199, 0.187) 30px,
     rgba(110, 158, 207, 0.221) 100%
   );
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.860),
-    0 14px 36px rgba(9, 23, 40, 0.440),
-    0 2px 6px rgba(0, 0, 0, 0.25);
+    0 18px 46px rgba(7, 19, 34, 0.560),
+    0 6px 16px rgba(0, 0, 0, 0.34),
+    0 1px 3px rgba(0, 0, 0, 0.24);
   color: #141b24;
   transition: border-color 120ms ease-out;
 }
 
 window.csd.aero7-app-window:backdrop,
 window.background.csd.aero7-app-window:backdrop {
-  border-color: rgba(95, 122, 151, 0.740);
+  border-color: rgba(113, 133, 155, 0.560);
   background-image: linear-gradient(
     to bottom,
-    rgba(230, 238, 249, 0.258) 0px,
-    rgba(194, 214, 234, 0.222) 100%
+    rgba(236, 242, 249, 0.195) 0px,
+    rgba(212, 224, 237, 0.154) 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.70),
-    0 6px 18px rgba(0, 0, 0, 0.18);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.580),
+    0 4px 12px rgba(0, 0, 0, 0.14),
+    0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 window.csd.aero7-app-window.maximized,
@@ -62,9 +64,9 @@ window.csd.aero7-app-window > widget {
   box-shadow: none;
 }
 
-/* 2. Classic 30px Aero Glass Titlebar (16px icon + luminous white-halo title + flush caption capsule) */
+/* 2. Classic 36px Aero Glass Titlebar (20px icon + luminous white-halo title + flush caption capsule) */
 window.aero7-app-window .aero7-app-titlebar {
-  min-height: 30px;
+  min-height: 36px;
   padding: 0;
   margin: 0;
   background-color: transparent;
@@ -74,7 +76,7 @@ window.aero7-app-window .aero7-app-titlebar {
 }
 
 window.aero7-app-window .aero7-app-title-left {
-  padding: 4px 6px 5px 4px;
+  padding: 5px 6px 6px 2px;
 }
 
 .aero7-app-icon {
@@ -83,7 +85,7 @@ window.aero7-app-window .aero7-app-title-left {
 
 label.aero7-app-title {
   color: #071320;
-  font-size: 9.4pt;
+  font-size: 10.8pt;
   font-weight: 500;
   text-shadow:
     0 0 12px rgba(224, 234, 244, 0.960),
@@ -93,7 +95,7 @@ label.aero7-app-title {
 
 window.aero7-app-window:backdrop label.aero7-app-title {
   color: #4a5a6c;
-  text-shadow: 0 0 6px rgba(237, 243, 249, 0.850);
+  text-shadow: 0 0 6px rgba(242, 246, 251, 0.800);
 }
 
 /* Shared Win7NavBar transparent hit-target base (overridden by app CSS at 815 if needed) */
@@ -125,7 +127,7 @@ button.aero7-nav-hit:backdrop {
   outline: none;
 }
 
-/* Flush-top Zero-Gap Win7 Crystal Caption Capsule (— □ ×) */
+/* Flush-top Zero-Gap Win7 Crystal Caption Capsule (34 / 34 / 56 x 25px, 2K@125%) */
 window.aero7-app-window .aero7-caption-wrap {
   margin: 0 1px 0 0;
   padding: 0;
@@ -138,20 +140,80 @@ window.aero7-app-window .aero7-caption-wrap windowcontrols {
 }
 
 window.aero7-app-window .aero7-caption-wrap windowcontrols > button {
-  min-width: 28px;
-  min-height: 20px;
+  min-width: 34px;
+  min-height: 25px;
   padding: 0;
   margin: 0;
 }
 
 window.aero7-app-window .aero7-caption-wrap windowcontrols > button.close {
-  min-width: 46px;
+  min-width: 56px;
 }
 
-/* Custom single/dual caption buttons (when window omits min or max, e.g. Calc / Run) */
+window.aero7-app-window .aero7-caption-wrap windowcontrols > button:backdrop,
+window.aero7-app-window .aero7-caption-wrap windowcontrols > button.close:backdrop,
+window.aero7-app-window:backdrop .aero7-caption-wrap windowcontrols > button,
+window.aero7-app-window:backdrop .aero7-caption-wrap windowcontrols > button.close {
+  opacity: 0.86;
+  border-color: rgba(126, 138, 152, 0.52);
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(238, 242, 247, 0.28) 47%,
+    rgba(216, 223, 231, 0.22) 50%,
+    rgba(226, 232, 238, 0.26) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.24);
+}
+
+window.aero7-app-window .aero7-caption-wrap windowcontrols > button:backdrop:hover,
+window.aero7-app-window:backdrop .aero7-caption-wrap windowcontrols > button:hover {
+  opacity: 1;
+  border-color: #1c5b96;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #dff6ff 0%, #7ad4ff 47%, #1482d6 50%, #46c6ff 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 10px rgba(76, 206, 255, 0.90);
+}
+
+window.aero7-app-window .aero7-caption-wrap windowcontrols > button:backdrop:active,
+window.aero7-app-window:backdrop .aero7-caption-wrap windowcontrols > button:active {
+  opacity: 1;
+  border-color: #2c628b;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #6eb0da 0%, #1b609a 52%, #3290cc 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+
+window.aero7-app-window .aero7-caption-wrap windowcontrols > button.close:backdrop:hover,
+window.aero7-app-window:backdrop .aero7-caption-wrap windowcontrols > button.close:hover {
+  opacity: 1;
+  border-color: #781209;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #fcc8bf 0%, #faa99a 47%, #d4300a 50%, #e5934d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(250, 238, 107, 0.72),
+    0 0 12px rgba(255, 76, 52, 0.92);
+}
+
+window.aero7-app-window .aero7-caption-wrap windowcontrols > button.close:backdrop:active,
+window.aero7-app-window:backdrop .aero7-caption-wrap windowcontrols > button.close:active {
+  opacity: 1;
+  border-color: #781209;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #cfa38b 0%, #c1856c 47%, #891900 50%, #c4954c 100%);
+  box-shadow:
+    inset 0 1px 2px rgba(48, 8, 4, 0.45),
+    inset 0 -1px 0 rgba(245, 236, 106, 0.60);
+}
+
+/* Custom single/dual caption buttons (when window omits min or max, e.g. Calc / Run / Dialogs) */
 button.aero7-cap-btn {
-  min-width: 28px;
-  min-height: 20px;
+  min-width: 34px;
+  min-height: 25px;
   padding: 0;
   margin: 0;
   border-radius: 0;
@@ -173,6 +235,8 @@ button.aero7-cap-btn {
 }
 
 button.aero7-cap-btn > image {
+  min-width: 14px;
+  min-height: 14px;
   color: #ffffff;
   -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
 }
@@ -187,16 +251,20 @@ button.aero7-cap-btn.first:not(.last) {
 }
 
 button.aero7-cap-btn.close {
-  min-width: 46px;
+  min-width: 56px;
   border-radius: 0 0 4px 0;
-  border-color: rgba(108, 26, 20, 0.76);
+  border-color: rgba(108, 26, 20, 0.78);
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(244, 166, 158, 0.88) 0%,
-    rgba(220, 108, 98, 0.82) 47%,
-    rgba(184, 44, 34, 0.88) 50%,
-    rgba(212, 76, 66, 0.88) 100%
+    rgba(233, 169, 156, 0.90) 0%,
+    rgba(223, 149, 135, 0.86) 47%,
+    rgba(186, 73, 51, 0.92) 50%,
+    rgba(210, 127, 110, 0.90) 100%
   );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(255, 198, 190, 0.44);
 }
 
 button.aero7-cap-btn.close.first {
@@ -205,38 +273,113 @@ button.aero7-cap-btn.close.first {
 
 button.aero7-cap-btn:hover {
   border-color: #1c5b96;
-  background-image: linear-gradient(to bottom, #dff6ff 0%, #7ad4ff 47%, #1888dc 50%, #48c6ff 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 10px rgba(78, 204, 255, 0.90);
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #dff6ff 0%, #7ad4ff 47%, #1482d6 50%, #46c6ff 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 10px rgba(76, 206, 255, 0.90);
+}
+
+button.aero7-cap-btn:active {
+  border-color: #2c628b;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #6eb0da 0%, #1b609a 52%, #3290cc 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.30);
 }
 
 button.aero7-cap-btn.close:hover {
-  border-color: #7c120a;
-  background-image: linear-gradient(to bottom, #ffb4aa 0%, #f25446 47%, #dc1e12 50%, #f46a5a 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 12px rgba(255, 78, 60, 0.94);
+  border-color: #781209;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #fcc8bf 0%, #faa99a 47%, #d4300a 50%, #e5934d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(250, 238, 107, 0.72),
+    0 0 12px rgba(255, 76, 52, 0.92);
 }
 
 button.aero7-cap-btn.close:active {
-  border-color: #6a0e08;
-  background-image: linear-gradient(to bottom, #ba483e 0%, #88140c 52%, #b6281c 100%);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  border-color: #781209;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #cfa38b 0%, #c1856c 47%, #891900 50%, #c4954c 100%);
+  box-shadow:
+    inset 0 1px 2px rgba(48, 8, 4, 0.45),
+    inset 0 -1px 0 rgba(245, 236, 106, 0.60);
 }
 
-window.aero7-app-window:backdrop button.aero7-cap-btn {
-  opacity: 0.72;
-  border-color: rgba(96, 118, 142, 0.62);
+/* Authentic Win7 inactive caption pill: Close completely sheds ruby red fill & red border,
+   becoming neutral silver-white translucent frosted glass identical to Min/Max until hovered */
+button.aero7-cap-btn:backdrop,
+button.aero7-cap-btn.close:backdrop,
+window.aero7-app-window:backdrop button.aero7-cap-btn,
+window.aero7-app-window:backdrop button.aero7-cap-btn.close {
+  opacity: 0.86;
+  border-color: rgba(126, 138, 152, 0.52);
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(202, 218, 232, 0.34) 100%
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(238, 242, 247, 0.28) 47%,
+    rgba(216, 223, 231, 0.22) 50%,
+    rgba(226, 232, 238, 0.26) 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.24);
 }
 
+button.aero7-cap-btn:backdrop > image,
+button.aero7-cap-btn.close:backdrop > image,
+window.aero7-app-window:backdrop button.aero7-cap-btn > image,
+window.aero7-app-window:backdrop button.aero7-cap-btn.close > image {
+  color: rgba(250, 252, 255, 0.92);
+  -gtk-icon-shadow: 0 0 2px rgba(20, 34, 48, 0.68), 0 1px 1px rgba(0, 0, 0, 0.56);
+}
+
+button.aero7-cap-btn:backdrop:hover,
+window.aero7-app-window:backdrop button.aero7-cap-btn:hover {
+  opacity: 1;
+  border-color: #1c5b96;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #dff6ff 0%, #7ad4ff 47%, #1482d6 50%, #46c6ff 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 10px rgba(76, 206, 255, 0.90);
+}
+
+button.aero7-cap-btn:backdrop:active,
+window.aero7-app-window:backdrop button.aero7-cap-btn:active {
+  opacity: 1;
+  border-color: #2c628b;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #6eb0da 0%, #1b609a 52%, #3290cc 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+
+button.aero7-cap-btn.close:backdrop:hover,
 window.aero7-app-window:backdrop button.aero7-cap-btn.close:hover {
-  opacity: 0.96;
-  border-color: #7c120a;
-  background-image: linear-gradient(to bottom, #ffb4aa 0%, #f25446 47%, #dc1e12 50%, #f46a5a 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 12px rgba(255, 78, 60, 0.94);
+  opacity: 1;
+  border-color: #781209;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #fcc8bf 0%, #faa99a 47%, #d4300a 50%, #e5934d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(250, 238, 107, 0.72),
+    0 0 12px rgba(255, 76, 52, 0.92);
+}
+
+button.aero7-cap-btn.close:backdrop:active,
+window.aero7-app-window:backdrop button.aero7-cap-btn.close:active {
+  opacity: 1;
+  border-color: #781209;
+  background-color: transparent;
+  background-image: linear-gradient(to bottom, #cfa38b 0%, #c1856c 47%, #891900 50%, #c4954c 100%);
+  box-shadow:
+    inset 0 1px 2px rgba(48, 8, 4, 0.45),
+    inset 0 -1px 0 rgba(245, 236, 106, 0.60);
+}
+
+button.aero7-cap-btn:backdrop:hover > image,
+button.aero7-cap-btn.close:backdrop:hover > image,
+window.aero7-app-window:backdrop button.aero7-cap-btn:hover > image,
+window.aero7-app-window:backdrop button.aero7-cap-btn.close:hover > image {
+  color: #ffffff;
+  -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
 }
 
 button.aero7-cap-btn:disabled {
@@ -253,6 +396,12 @@ window.csd.aero7-app-window > .aero7-app-client,
   background-image: none;
 }
 
+window.csd.aero7-app-window:backdrop > .aero7-app-client,
+window.aero7-app-window:backdrop .aero7-app-client {
+  border-color: rgba(112, 128, 146, 0.62);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.44);
+}
+
 window.csd.aero7-app-window > .aero7-app-client.white-bg,
 .aero7-app-client.white-bg {
   background-color: #ffffff;
@@ -264,10 +413,10 @@ window.csd.aero7-app-window > .aero7-app-client.aero7-dialog-client:not(.white-b
   background-image: none;
 }
 
-/* 4. Classic Windows 7 Horizontal Menu Bar (File / Edit / Format / View / Help) */
+/* 4. Classic Windows 7 Horizontal Menu Bar (File / Edit / Format / View / Help, 26px @ 2K@125%) */
 .aero7-menubar {
-  min-height: 22px;
-  padding: 0 4px;
+  min-height: 26px;
+  padding: 0 5px;
   background-color: #f4f7fc;
   background-image: linear-gradient(
     to bottom,
@@ -280,8 +429,8 @@ window.csd.aero7-app-window > .aero7-app-client.aero7-dialog-client:not(.white-b
 }
 
 button.aero7-menu-btn {
-  min-height: 20px;
-  padding: 0 7px;
+  min-height: 23px;
+  padding: 0 8px;
   margin: 1px 0;
   border-radius: 2px;
   border: 1px solid transparent;
@@ -289,7 +438,7 @@ button.aero7-menu-btn {
   background-image: none;
   box-shadow: none;
   color: #141c24;
-  font-size: 8.8pt;
+  font-size: 10pt;
   font-weight: 400;
 }
 
@@ -309,15 +458,15 @@ popover.aero7-popover > contents {
 }
 
 button.aero7-menu-row {
-  min-height: 23px;
-  padding: 1px 10px;
+  min-height: 26px;
+  padding: 2px 12px;
   border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
   color: #142232;
-  font-size: 8.9pt;
+  font-size: 10pt;
 }
 
 button.aero7-menu-row:hover {
@@ -333,19 +482,19 @@ button.aero7-menu-row.active-mode {
 
 .aero7-menu-shortcut {
   color: #62768c;
-  font-size: 8.2pt;
+  font-size: 9.2pt;
   margin-left: 18px;
 }
 
-/* 6. Classic Windows 7 Status Bar */
+/* 6. Classic Windows 7 Status Bar (26px @ 2K@125%) */
 .aero7-statusbar {
-  min-height: 22px;
-  padding: 0 8px;
+  min-height: 26px;
+  padding: 0 9px;
   background-color: #f0f4fa;
   background-image: linear-gradient(to bottom, #f7f9fc 0%, #e9eff7 100%);
   border-top: 1px solid #c6d3e3;
   color: #203042;
-  font-size: 8.5pt;
+  font-size: 9.8pt;
 }
 
 .aero7-status-cell {
@@ -353,15 +502,15 @@ button.aero7-menu-row.active-mode {
   border-left: 1px solid #cfd9e5;
 }
 
-/* 7. Classic Windows 7 Glossy Pushbuttons & Dialog Action Strip */
+/* 7. Classic Windows 7 Glossy Pushbuttons & Dialog Action Strip (92x27px @ 2K@125%) */
 button.aero7-win7-btn {
-  min-height: 24px;
-  min-width: 74px;
-  padding: 2px 12px;
+  min-height: 27px;
+  min-width: 92px;
+  padding: 2px 14px;
   border-radius: 3px;
   border: 1px solid #707070;
   color: #101820;
-  font-size: 8.9pt;
+  font-size: 10pt;
   background-color: #ececec;
   background-image: linear-gradient(
     to bottom,
@@ -429,32 +578,32 @@ button.aero7-win7-btn:disabled {
 
 label.aero7-dialog-heading {
   color: #003399;
-  font-size: 11.2pt;
+  font-size: 12.8pt;
   font-weight: 400;
 }
 
 label.aero7-dialog-message {
   color: #141b24;
-  font-size: 9.2pt;
+  font-size: 10.4pt;
   font-weight: 400;
 }
 
 label.aero7-dialog-sub {
   color: #465768;
-  font-size: 8.8pt;
+  font-size: 9.8pt;
   font-weight: 400;
 }
 
 entry.aero7-dialog-entry {
-  min-height: 24px;
-  padding: 2px 7px;
+  min-height: 27px;
+  padding: 2px 8px;
   border-radius: 2px;
   border: 1px solid #abadb3;
   border-top-color: #7f9db9;
   background-color: #ffffff;
   background-image: none;
   color: #101820;
-  font-size: 9.1pt;
+  font-size: 10.2pt;
   box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.06);
 }
 
@@ -480,8 +629,8 @@ notebook.aero7-tabs > header {
 }
 
 notebook.aero7-tabs > header > tabs > tab {
-  min-height: 22px;
-  padding: 2px 10px;
+  min-height: 26px;
+  padding: 3px 12px;
   margin-right: 2px;
   border-radius: 2px 2px 0 0;
   border: 1px solid #a8b7c7;
@@ -489,7 +638,7 @@ notebook.aero7-tabs > header > tabs > tab {
   background-color: #e8eef6;
   background-image: linear-gradient(to bottom, #f8fafd 0%, #e5ecf4 100%);
   color: #1c2a3a;
-  font-size: 8.8pt;
+  font-size: 10pt;
 }
 
 notebook.aero7-tabs > header > tabs > tab:hover {
@@ -514,12 +663,12 @@ notebook.aero7-tabs > stack {
 /* 9. Authentic Windows 7 Checkboxes & Radio Buttons inside Aero7 Dialogs/Apps */
 window.aero7-app-window checkbutton {
   color: #141c24;
-  font-size: 9pt;
+  font-size: 10.2pt;
 }
 
 window.aero7-app-window checkbutton > check {
-  min-width: 14px;
-  min-height: 14px;
+  min-width: 16px;
+  min-height: 16px;
   margin-right: 7px;
   border-radius: 1px;
   border: 1px solid #8e8f8f;
@@ -541,12 +690,12 @@ window.aero7-app-window checkbutton > check:checked {
   background-image: linear-gradient(to bottom, #e8f4fe 0%, #ffffff 100%);
   color: #104278;
   -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
-  -gtk-icon-size: 12px;
+  -gtk-icon-size: 13px;
 }
 
 window.aero7-app-window checkbutton > radio {
-  min-width: 14px;
-  min-height: 14px;
+  min-width: 16px;
+  min-height: 16px;
   margin-right: 7px;
   border-radius: 999px;
   border: 1px solid #8e8f8f;

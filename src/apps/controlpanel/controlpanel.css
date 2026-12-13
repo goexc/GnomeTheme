@@ -4,39 +4,41 @@
    Matches Aero7 Explorer's 60px Aero glass navigation bar pixel-for-pixel.
    ========================================================================== */
 
-/* 1. Outer 4-Sided Translucent Crystal Glass Window Frame (6px bezels) */
+/* 1. Outer 4-Sided Translucent Crystal Glass Window Frame (10px bezels, 2K@125%) */
 window.csd.aero7-cp-window,
 window.background.csd.aero7-cp-window {
   border-radius: 7px 7px 6px 6px;
   border: 1px solid rgba(16, 44, 76, 0.86);
-  padding: 0 6px 6px 6px;
+  padding: 0 10px 10px 10px;
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.34) 0px,
-    rgba(218, 238, 255, 0.22) 25px,
-    rgba(148, 198, 240, 0.25) 27px,
-    rgba(182, 218, 248, 0.30) 62px,
+    rgba(218, 238, 255, 0.22) 32px,
+    rgba(148, 198, 240, 0.25) 35px,
+    rgba(182, 218, 248, 0.30) 80px,
     rgba(176, 214, 246, 0.26) 100%
   );
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.88),
-    0 14px 36px rgba(4, 18, 36, 0.44),
-    0 2px 6px rgba(0, 0, 0, 0.25);
+    0 18px 46px rgba(7, 19, 34, 0.56),
+    0 6px 16px rgba(0, 0, 0, 0.34),
+    0 1px 3px rgba(0, 0, 0, 0.24);
   color: #141b24;
 }
 
 window.csd.aero7-cp-window:backdrop,
 window.background.csd.aero7-cp-window:backdrop {
-  border-color: rgba(96, 122, 148, 0.74);
+  border-color: rgba(113, 133, 155, 0.56);
   background-image: linear-gradient(
     to bottom,
-    rgba(244, 249, 255, 0.26) 0px,
-    rgba(224, 236, 248, 0.22) 100%
+    rgba(236, 242, 249, 0.20) 0px,
+    rgba(212, 224, 237, 0.16) 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.70),
-    0 6px 18px rgba(0, 0, 0, 0.18);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.58),
+    0 4px 12px rgba(0, 0, 0, 0.14),
+    0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 window.csd.aero7-cp-window.maximized,
@@ -56,9 +58,9 @@ window.csd.aero7-cp-window > widget {
   box-shadow: none;
 }
 
-/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (60px total) */
+/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (80px 2K@125% total) */
 window.aero7-cp-window .aero7-titlebar {
-  min-height: 58px;
+  min-height: 80px;
   padding: 0;
   margin: 0;
   background-color: transparent;
@@ -68,10 +70,10 @@ window.aero7-cp-window .aero7-titlebar {
 }
 
 window.aero7-cp-window .aero7-nav-row {
-  padding: 24px 2px 5px 2px;
+  padding: 38px 2px 9px 2px;
 }
 
-/* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right */
+/* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right (34 / 34 / 56 x 25px) */
 window.aero7-cp-window .aero7-caption-wrap {
   margin: 0 1px 0 0;
   padding: 0;
@@ -84,14 +86,14 @@ window.aero7-cp-window .aero7-caption-wrap windowcontrols {
 }
 
 window.aero7-cp-window .aero7-caption-wrap windowcontrols > button {
-  min-width: 28px;
-  min-height: 20px;
+  min-width: 34px;
+  min-height: 25px;
   padding: 0;
   margin: 0;
 }
 
 window.aero7-cp-window .aero7-caption-wrap windowcontrols > button.close {
-  min-width: 46px;
+  min-width: 56px;
 }
 
 /* 3. Iconic Windows 7 Fused ExplorerFrame Back / Forward Orbs + Peanut Glass Capsule */

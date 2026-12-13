@@ -13,7 +13,7 @@
 @define-color borders {{colors.menu_border}};
 
 /* =========================================================================
-   1. WINDOW DECORATION & SOLID OPAQUE CLIENT INTERIOR (47px GLASS CUTOUT)
+   1. WINDOW DECORATION & SOLID OPAQUE CLIENT INTERIOR (53px GLASS CUTOUT, 2K@125%)
    ========================================================================= */
 decoration {
   border-radius: {{metrics.window_radius_outer}} {{metrics.window_radius_outer}} {{metrics.window_radius_bottom}} {{metrics.window_radius_bottom}};
@@ -52,7 +52,7 @@ window.background.csd {
 }
 
 /* =========================================================================
-   2. CRYSTAL AERO GLASS HEADERBAR (46px INNER + 1px BORDER = 47px CUTOUT)
+   2. CRYSTAL AERO GLASS HEADERBAR (52px INNER + 1px BORDER = 53px CUTOUT)
    ========================================================================= */
 headerbar,
 .titlebar:not(headerbar) {
@@ -90,7 +90,7 @@ headerbar:backdrop,
     {{colors.headerbar_glass_backdrop_top}} 0%,
     {{colors.headerbar_glass_backdrop_bot}} 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58);
 }
 
 headerbar .title {
@@ -181,6 +181,7 @@ headerbar button.titlebutton.close {
   min-width: {{metrics.caption_close_width}};
   border-radius: 0 0 {{metrics.caption_radius_bottom}} 0;
   border-color: {{colors.close_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.close_glass_top}} 0%,
@@ -197,22 +198,40 @@ headerbar button.titlebutton.close:first-child {
   border-radius: 0 0 {{metrics.caption_radius_bottom}} {{metrics.caption_radius_bottom}};
 }
 
+/* Authentic Win7 inactive caption pill: Close completely sheds ruby red fill & red border,
+   rendering as neutral silver-white translucent frosted glass identical to Min/Max until hovered */
 headerbar button.titlebutton:backdrop,
-headerbar button.titlebutton.close:backdrop {
-  opacity: 0.74;
-  border-color: {{colors.headerbar_border_backdrop}};
+headerbar button.titlebutton.close:backdrop,
+.titlebar button.titlebutton:backdrop,
+.titlebar button.titlebutton.close:backdrop,
+headerbar:backdrop button.titlebutton,
+headerbar:backdrop button.titlebutton.close,
+window:backdrop headerbar button.titlebutton,
+window:backdrop headerbar button.titlebutton.close {
+  opacity: 0.86;
+  border-color: {{colors.close_backdrop_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    {{colors.caption_backdrop_top}} 0%,
-    {{colors.caption_backdrop_bot}} 100%
+    {{colors.close_backdrop_top}} 0%,
+    {{colors.close_backdrop_mid_a}} 47%,
+    {{colors.close_backdrop_mid_b}} 50%,
+    {{colors.close_backdrop_bot}} 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 1px 0 {{colors.close_backdrop_inner_highlight}},
+    inset 0 -1px 0 rgba(255, 255, 255, 0.24);
+  -gtk-icon-shadow: 0 0 2px rgba(20, 34, 48, 0.68), 0 1px 1px rgba(0, 0, 0, 0.56);
 }
 
 headerbar button.titlebutton:hover,
-headerbar button.titlebutton:backdrop:hover {
+headerbar button.titlebutton:backdrop:hover,
+.titlebar button.titlebutton:backdrop:hover,
+headerbar:backdrop button.titlebutton:hover,
+window:backdrop headerbar button.titlebutton:hover {
   opacity: 1;
   border-color: {{colors.caption_hover_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.caption_hover_top}} 0%,
@@ -223,12 +242,17 @@ headerbar button.titlebutton:backdrop:hover {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.94),
     0 0 10px {{colors.caption_glow}};
+  -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
 }
 
 headerbar button.titlebutton:active,
-headerbar button.titlebutton:backdrop:active {
+headerbar button.titlebutton:backdrop:active,
+.titlebar button.titlebutton:backdrop:active,
+headerbar:backdrop button.titlebutton:active,
+window:backdrop headerbar button.titlebutton:active {
   opacity: 1;
   border-color: {{colors.btn_active_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.caption_active_top}} 0%,
@@ -238,9 +262,13 @@ headerbar button.titlebutton:backdrop:active {
 }
 
 headerbar button.titlebutton.close:hover,
-headerbar button.titlebutton.close:backdrop:hover {
+headerbar button.titlebutton.close:backdrop:hover,
+.titlebar button.titlebutton.close:backdrop:hover,
+headerbar:backdrop button.titlebutton.close:hover,
+window:backdrop headerbar button.titlebutton.close:hover {
   opacity: 1;
   border-color: {{colors.close_hover_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.close_hover_top}} 0%,
@@ -252,12 +280,17 @@ headerbar button.titlebutton.close:backdrop:hover {
     inset 0 1px 0 rgba(255, 255, 255, 0.94),
     inset 0 -1px 0 {{colors.close_hover_rim_amber}},
     0 0 12px {{colors.close_glow}};
+  -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
 }
 
 headerbar button.titlebutton.close:active,
-headerbar button.titlebutton.close:backdrop:active {
+headerbar button.titlebutton.close:backdrop:active,
+.titlebar button.titlebutton.close:backdrop:active,
+headerbar:backdrop button.titlebutton.close:active,
+window:backdrop headerbar button.titlebutton.close:active {
   opacity: 1;
   border-color: {{colors.close_hover_border}};
+  background-color: transparent;
   background-image: linear-gradient(
     to bottom,
     {{colors.close_active_top}} 0%,
@@ -436,8 +469,8 @@ notebook > header {
 }
 
 notebook > header > tabs > tab {
-  min-height: 22px;
-  padding: 3px 10px;
+  min-height: 26px;
+  padding: 3px 11px;
   margin: 2px 1px 0 0;
   border-radius: {{metrics.tab_radius}} {{metrics.tab_radius}} 0 0;
   border: 1px solid {{colors.tab_border}};
