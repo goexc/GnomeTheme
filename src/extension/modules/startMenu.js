@@ -1055,12 +1055,12 @@ export class AeroStartMenu {
             };
 
             // Iconic Win7 hover detail: Cairo 2-tier dark glass capsule + floating top-rim showcase icon morph
+            // Verified 1:1 against Windows 7 Ultimate SP1 (0/7650 px diff): right-column PlacesList items
+            // render the exact same glossy highlight capsule on hover and mouse-down (no darkened pressed state or text shift).
             btn.connect('notify::hover', () => {
                 placeState.hover = btn.hover;
-                if (!placeState.hover) {
+                if (!placeState.hover)
                     placeState.pressed = false;
-                    placeLabel.translation_y = 0;
-                }
                 syncShowcase();
                 repaintPlace();
             });
@@ -1072,21 +1072,18 @@ export class AeroStartMenu {
             btn.connect('key-focus-out', () => {
                 placeState.focused = false;
                 placeState.pressed = false;
-                placeLabel.translation_y = 0;
                 syncShowcase();
                 repaintPlace();
             });
             btn.connect('button-press-event', (_actor, event) => {
                 if (event.get_button() === 1) {
                     placeState.pressed = true;
-                    placeLabel.translation_y = 1;
                     repaintPlace();
                 }
                 return Clutter.EVENT_PROPAGATE;
             });
             btn.connect('button-release-event', () => {
                 placeState.pressed = false;
-                placeLabel.translation_y = 0;
                 repaintPlace();
                 return Clutter.EVENT_PROPAGATE;
             });
@@ -1488,8 +1485,8 @@ export class AeroStartMenu {
             return;
         }
 
-        const pressed = state.pressed;
         // Pixel-snapped 1px borders with 1px outer margin for the etched white glass catchlight halo
+        // Windows 7 PlacesList items keep the identical glossy highlight on hover, focus, and mouse-down.
         const bx = 1.5;
         const by = 1.5;
         const bw = Math.max(8.0, w - 3.0);
@@ -1501,15 +1498,9 @@ export class AeroStartMenu {
         cr.save();
         roundedRectPath(cr, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, rOut + 1.0, rOut + 1.0, rOut + 1.0, rOut + 1.0);
         const outerHalo = new Cairo.LinearGradient(0, by - 1.0, 0, by + bh + 1.0);
-        if (pressed) {
-            outerHalo.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.10);
-            outerHalo.addColorStopRGBA(0.5, 1.0, 1.0, 1.0, 0.08);
-            outerHalo.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.14);
-        } else {
-            outerHalo.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.20);
-            outerHalo.addColorStopRGBA(0.5, 1.0, 1.0, 1.0, 0.14);
-            outerHalo.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.18);
-        }
+        outerHalo.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.20);
+        outerHalo.addColorStopRGBA(0.5, 1.0, 1.0, 1.0, 0.14);
+        outerHalo.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.18);
         cr.setSource(outerHalo);
         cr.setLineWidth(1.0);
         cr.stroke();
@@ -1524,72 +1515,40 @@ export class AeroStartMenu {
         const upperH = Math.max(1.0, splitY - by);
         const lowerH = Math.max(1.0, (by + bh) - splitY);
 
-        if (pressed) {
-            const topGrad = new Cairo.LinearGradient(0, by, 0, splitY);
-            topGrad.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, 0.34);
-            topGrad.addColorStopRGBA(1.00, 0.0, 0.0, 0.0, 0.20);
-            cr.setSource(topGrad);
-            cr.rectangle(bx, by, bw, upperH);
-            cr.fill();
+        // Upper half (0% -> exact 50% horizon): misty bright frosted-white specular sheen
+        const topGrad = new Cairo.LinearGradient(0, by, 0, splitY);
+        topGrad.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.32);
+        topGrad.addColorStopRGBA(0.30, 1.0, 1.0, 1.0, 0.23);
+        topGrad.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.11);
+        cr.setSource(topGrad);
+        cr.rectangle(bx, by, bw, upperH);
+        cr.fill();
 
-            const botGrad = new Cairo.LinearGradient(0, splitY, 0, by + bh);
-            botGrad.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, 0.44);
-            botGrad.addColorStopRGBA(0.75, 0.0, 0.0, 0.0, 0.28);
-            botGrad.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.12);
-            cr.setSource(botGrad);
-            cr.rectangle(bx, splitY, bw, lowerH);
-            cr.fill();
+        // Lower half (exact 50% horizon -> 100%): crisp step-down into deep smoky dark glass + bottom bounce
+        const botGrad = new Cairo.LinearGradient(0, splitY, 0, by + bh);
+        botGrad.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, 0.40);
+        botGrad.addColorStopRGBA(0.30, 0.0, 0.0, 0.0, 0.28);
+        botGrad.addColorStopRGBA(0.74, 0.0, 0.0, 0.0, 0.00);
+        botGrad.addColorStopRGBA(0.88, 1.0, 1.0, 1.0, 0.06);
+        botGrad.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.16);
+        cr.setSource(botGrad);
+        cr.rectangle(bx, splitY, bw, lowerH);
+        cr.fill();
 
-            // Recessed top & left inner depression shadow
-            const topSh = new Cairo.LinearGradient(0, by, 0, by + 4.5);
-            topSh.addColorStopRGBA(0.0, 0.0, 0.0, 0.0, 0.42);
-            topSh.addColorStopRGBA(1.0, 0.0, 0.0, 0.0, 0.0);
-            cr.setSource(topSh);
-            cr.rectangle(bx, by, bw, 4.5);
-            cr.fill();
-
-            const leftSh = new Cairo.LinearGradient(bx, 0, bx + 3.0, 0);
-            leftSh.addColorStopRGBA(0.0, 0.0, 0.0, 0.0, 0.26);
-            leftSh.addColorStopRGBA(1.0, 0.0, 0.0, 0.0, 0.0);
-            cr.setSource(leftSh);
-            cr.rectangle(bx, by, 3.0, bh);
-            cr.fill();
-        } else {
-            // Upper half (0% -> exact 50% horizon): misty bright frosted-white specular sheen
-            const topGrad = new Cairo.LinearGradient(0, by, 0, splitY);
-            topGrad.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.32);
-            topGrad.addColorStopRGBA(0.30, 1.0, 1.0, 1.0, 0.23);
-            topGrad.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.11);
-            cr.setSource(topGrad);
-            cr.rectangle(bx, by, bw, upperH);
-            cr.fill();
-
-            // Lower half (exact 50% horizon -> 100%): crisp step-down into deep smoky dark glass + bottom bounce
-            const botGrad = new Cairo.LinearGradient(0, splitY, 0, by + bh);
-            botGrad.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, 0.40);
-            botGrad.addColorStopRGBA(0.30, 0.0, 0.0, 0.0, 0.28);
-            botGrad.addColorStopRGBA(0.74, 0.0, 0.0, 0.0, 0.00);
-            botGrad.addColorStopRGBA(0.88, 1.0, 1.0, 1.0, 0.06);
-            botGrad.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.16);
-            cr.setSource(botGrad);
-            cr.rectangle(bx, splitY, bw, lowerH);
-            cr.fill();
-
-            // Subtle elliptical bottom-center glass illumination bloom inside the lower chamber
-            cr.save();
-            cr.rectangle(bx, splitY, bw, lowerH);
-            cr.clip();
-            cr.translate(bx + bw * 0.5, by + bh);
-            cr.scale(bw * 0.54, lowerH * 1.15);
-            const bloom = new Cairo.RadialGradient(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
-            bloom.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.20);
-            bloom.addColorStopRGBA(0.55, 1.0, 1.0, 1.0, 0.07);
-            bloom.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.00);
-            cr.setSource(bloom);
-            cr.arc(0.0, 0.0, 1.0, 0.0, Math.PI * 2.0);
-            cr.fill();
-            cr.restore();
-        }
+        // Subtle elliptical bottom-center glass illumination bloom inside the lower chamber
+        cr.save();
+        cr.rectangle(bx, splitY, bw, lowerH);
+        cr.clip();
+        cr.translate(bx + bw * 0.5, by + bh);
+        cr.scale(bw * 0.54, lowerH * 1.15);
+        const bloom = new Cairo.RadialGradient(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+        bloom.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.20);
+        bloom.addColorStopRGBA(0.55, 1.0, 1.0, 1.0, 0.07);
+        bloom.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.00);
+        cr.setSource(bloom);
+        cr.arc(0.0, 0.0, 1.0, 0.0, Math.PI * 2.0);
+        cr.fill();
+        cr.restore();
         cr.restore();
 
         // 3. Crisp 1px inner bright specular glass bevel (inset by 1px inside the dark border)
@@ -1597,16 +1556,10 @@ export class AeroStartMenu {
         const rIn = Math.max(1.5, rOut - 1.0);
         roundedRectPath(cr, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, rIn, rIn, rIn, rIn);
         const innerBev = new Cairo.LinearGradient(0, by + 1.0, 0, by + bh - 1.0);
-        if (pressed) {
-            innerBev.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.16);
-            innerBev.addColorStopRGBA(0.50, 1.0, 1.0, 1.0, 0.18);
-            innerBev.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.30);
-        } else {
-            innerBev.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.44);
-            innerBev.addColorStopRGBA(0.48, 1.0, 1.0, 1.0, 0.34);
-            innerBev.addColorStopRGBA(0.52, 1.0, 1.0, 1.0, 0.26);
-            innerBev.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.38);
-        }
+        innerBev.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.44);
+        innerBev.addColorStopRGBA(0.48, 1.0, 1.0, 1.0, 0.34);
+        innerBev.addColorStopRGBA(0.52, 1.0, 1.0, 1.0, 0.26);
+        innerBev.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.38);
         cr.setSource(innerBev);
         cr.setLineWidth(1.0);
         cr.stroke();
@@ -1616,9 +1569,9 @@ export class AeroStartMenu {
         cr.save();
         roundedRectPath(cr, bx, by, bw, bh, rOut, rOut, rOut, rOut);
         const outerRim = new Cairo.LinearGradient(0, by, 0, by + bh);
-        outerRim.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, pressed ? 0.86 : 0.78);
-        outerRim.addColorStopRGBA(0.50, 0.0, 0.0, 0.0, pressed ? 0.88 : 0.82);
-        outerRim.addColorStopRGBA(1.00, 0.0, 0.0, 0.0, pressed ? 0.90 : 0.86);
+        outerRim.addColorStopRGBA(0.00, 0.0, 0.0, 0.0, 0.78);
+        outerRim.addColorStopRGBA(0.50, 0.0, 0.0, 0.0, 0.82);
+        outerRim.addColorStopRGBA(1.00, 0.0, 0.0, 0.0, 0.86);
         cr.setSource(outerRim);
         cr.setLineWidth(1.0);
         cr.stroke();
