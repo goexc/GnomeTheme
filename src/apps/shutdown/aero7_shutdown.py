@@ -1,0 +1,1633 @@
+#!/usr/bin/env python3
+"""
+Aero7 Shut Down Windows - 1:1 Windows 7 Ultimate Classic Shut Down / Log Off Dialog
+Engineered natively for AlmaLinux 10 (GNOME 47-49 / GTK 4.16 / PyGObject / Cairo).
+
+Features:
+  - Authentic 442x256 Windows 7 Ultimate "Shut Down Windows" dialog built on
+    shared Aero7DialogWindow (6px 4-sided frosted glass frame, 30px titlebar
+    with single flush-top crimson close button, live dynamic glass tinting)
+  - ~78px pure-white brand banner: auto-detects optional local BYOA banner at
+    assets/shutdown-banner.png (aspect-preserving centered high-DPI draw), or
+    renders a 100% clean-room Cairo glowing 4-pane crystal window emblem +
+    "Aero7 Glass" + slim "Ultimate" wordmark with a delicate ice-blue/silver
+    gradient divider
+  - Classic #f0f0f0 dialog body: 32x32 Cairo colorful computer/power icon,
+    mnemonic prompt, Win7-styled Gtk.DropDown for the 5 classic actions
+    (Switch user, Log off, Sleep, Restart, Shut down), live per-action
+    description, and right-aligned OK / Cancel / Help(H) glossy pushbuttons
+  - Persistent last-used action in ~/.config/aero7-shutdown/prefs.json plus
+    --action=<id> and --dry-run CLI flags
+  - Real, safe Linux / GNOME 49 DBus + systemd/CLI power executor with clean
+    fallback chains and zero third-party pip dependencies
+  - Full 5-language localization (en, zh-CN, zh-TW, ja, ko) synced live to GSettings
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import io
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from typing import Any
+
+try:
+    import cairo
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    gi.require_version("Gio", "2.0")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+
+    _HAS_GTK = True
+except ImportError:
+    cairo = None  # type: ignore[assignment]
+    gi = None  # type: ignore[assignment]
+    Gdk = GdkPixbuf = Gio = GLib = Gtk = Pango = PangoCairo = None  # type: ignore[assignment]
+    _HAS_GTK = False
+
+if _HAS_GTK:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from common.aero7_window import (  # noqa: E402
+        Aero7DialogWindow,
+        BaseI18n,
+        show_aero7_info_dialog,
+    )
+else:
+    class Aero7DialogWindow:  # type: ignore[no-redef]
+        pass
+
+    class BaseI18n:  # type: ignore[no-redef]
+        def __init__(self, strings: dict[str, dict[str, str]], settings: Any = None) -> None:
+            self._strings = strings
+            self.settings = settings
+            self.lang = "en"
+
+        def refresh(self) -> str:
+            return self.lang
+
+        def t(self, key: str, **kwargs: Any) -> str:
+            raw = self._strings.get(self.lang, {}).get(key) or self._strings.get("en", {}).get(key) or key
+            return raw.format(**kwargs) if kwargs else raw
+
+    class _GtkApplicationStub:
+        pass
+
+    class _GtkStub:
+        Application = _GtkApplicationStub
+
+    Gtk = _GtkStub  # type: ignore[assignment]
+    show_aero7_info_dialog = None  # type: ignore[assignment]
+
+
+APP_ID = "org.aero7.Shutdown"
+DIALOG_WIDTH = 442
+DIALOG_HEIGHT = 256
+BANNER_HEIGHT = 78
+
+PREFS_DIR = Path.home() / ".config" / "aero7-shutdown"
+PREFS_PATH = PREFS_DIR / "prefs.json"
+BYOA_BANNER_PATH = Path(__file__).resolve().parent / "assets" / "shutdown-banner.png"
+APP_CSS_PATH = Path(__file__).resolve().parent / "shutdown.css"
+
+ACTIONS: tuple[str, ...] = (
+    "switch-user",
+    "logout",
+    "sleep",
+    "restart",
+    "shutdown",
+)
+DEFAULT_ACTION = "shutdown"
+
+ACTION_ALIASES: dict[str, str] = {
+    "switch-user": "switch-user",
+    "switch_user": "switch-user",
+    "switchuser": "switch-user",
+    "switch": "switch-user",
+    "logout": "logout",
+    "log-out": "logout",
+    "logoff": "logout",
+    "log-off": "logout",
+    "signout": "logout",
+    "sign-out": "logout",
+    "sleep": "sleep",
+    "suspend": "sleep",
+    "standby": "sleep",
+    "restart": "restart",
+    "reboot": "restart",
+    "shutdown": "shutdown",
+    "shut-down": "shutdown",
+    "poweroff": "shutdown",
+    "power-off": "shutdown",
+    "halt": "shutdown",
+}
+
+
+# ---------------------------------------------------------------------------
+# 5-Language Localization (Windows 7 Ultimate Authentic Strings)
+# ---------------------------------------------------------------------------
+
+SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "title": "Shut Down Windows",
+        "prompt": "_What do you want the computer to do?",
+        "action.switch-user.label": "Switch user",
+        "action.switch-user.desc": "Switches users without closing your programs.",
+        "action.logout.label": "Log off",
+        "action.logout.desc": "Closes all programs and logs you off.",
+        "action.sleep.label": "Sleep",
+        "action.sleep.desc": "Keeps your session in memory and puts the computer in a low-power state.",
+        "action.restart.label": "Restart",
+        "action.restart.desc": "Closes all programs, shuts down the computer, and then starts it again.",
+        "action.shutdown.label": "Shut down",
+        "action.shutdown.desc": "Closes all programs and turns off the computer.",
+        "btn.ok": "OK",
+        "btn.cancel": "Cancel",
+        "btn.help": "_Help",
+        "btn.close": "Close",
+        "help.title": "Shut Down Windows - Help",
+        "help.heading": "Choosing a power or session option",
+        "help.intro": "Select an option from the list and click OK to perform it:",
+        "help.shortcuts": "Shortcuts: Up/Down changes selection, Enter confirms, Esc cancels, Alt+W focuses the list.",
+        "err.title": "Shut Down Windows",
+        "err.heading": "Unable to complete \"{action}\"",
+        "err.detail": "The system session or power service could not complete this request:\n{detail}",
+    },
+    "zh-CN": {
+        "title": "关闭 Windows",
+        "prompt": "希望计算机做什么(_W)?",
+        "action.switch-user.label": "切换用户",
+        "action.switch-user.desc": "在不关闭程序的情况下切换用户。",
+        "action.logout.label": "注销",
+        "action.logout.desc": "关闭程序并注销。",
+        "action.sleep.label": "睡眠",
+        "action.sleep.desc": "在内存中保存会话，使计算机处于低能耗状态。",
+        "action.restart.label": "重新启动",
+        "action.restart.desc": "关闭所有程序，关闭计算机，然后重新启动。",
+        "action.shutdown.label": "关机",
+        "action.shutdown.desc": "关闭所有程序并关闭计算机。",
+        "btn.ok": "确定",
+        "btn.cancel": "取消",
+        "btn.help": "帮助(_H)",
+        "btn.close": "关闭",
+        "help.title": "电源与会话选项帮助",
+        "help.heading": "选择电源或会话选项",
+        "help.intro": "从下拉列表中选择一项操作，然后点击“确定”立即执行：",
+        "help.shortcuts": "快捷键：方向键切换选项，Enter 确认执行，Esc 取消关闭，Alt+W 定位到下拉框。",
+        "err.title": "关闭 Windows",
+        "err.heading": "无法执行“{action}”",
+        "err.detail": "系统会话或电源服务未能完成该请求：\n{detail}",
+    },
+    "zh-TW": {
+        "title": "關閉 Windows",
+        "prompt": "您要電腦執行什麼動作(_W)?",
+        "action.switch-user.label": "切換使用者",
+        "action.switch-user.desc": "在不關閉程式的情況下切換使用者。",
+        "action.logout.label": "登出",
+        "action.logout.desc": "關閉程式並登出。",
+        "action.sleep.label": "睡眠",
+        "action.sleep.desc": "將工作階段保留在記憶體中，並讓電腦進入低耗電狀態。",
+        "action.restart.label": "重新啟動",
+        "action.restart.desc": "關閉所有程式，關閉電腦，然後重新啟動。",
+        "action.shutdown.label": "關機",
+        "action.shutdown.desc": "關閉所有程式並關閉電腦。",
+        "btn.ok": "確定",
+        "btn.cancel": "取消",
+        "btn.help": "說明(_H)",
+        "btn.close": "關閉",
+        "help.title": "電源與工作階段選項說明",
+        "help.heading": "選擇電源或工作階段選項",
+        "help.intro": "從下拉式清單中選擇一項動作，然後按一下「確定」以執行：",
+        "help.shortcuts": "快速鍵：方向鍵切換選項，Enter 確認，Esc 取消，Alt+W 聚焦清單。",
+        "err.title": "關閉 Windows",
+        "err.heading": "無法執行「{action}」",
+        "err.detail": "系統工作階段或電源服務無法完成此要求：\n{detail}",
+    },
+    "ja": {
+        "title": "Windows のシャットダウン",
+        "prompt": "実行する操作を選んでください(_W):",
+        "action.switch-user.label": "ユーザーの切り替え",
+        "action.switch-user.desc": "プログラムを閉じないでユーザーを切り替えます。",
+        "action.logout.label": "ログオフ",
+        "action.logout.desc": "プログラムを閉じてログオフします。",
+        "action.sleep.label": "スリープ",
+        "action.sleep.desc": "セッションをメモリに保持したまま、低電力状態にします。",
+        "action.restart.label": "再起動",
+        "action.restart.desc": "すべてのプログラムを閉じて、コンピューターをシャットダウンしてから再起動します。",
+        "action.shutdown.label": "シャットダウン",
+        "action.shutdown.desc": "すべてのプログラムを閉じて、コンピューターをシャットダウンします。",
+        "btn.ok": "OK",
+        "btn.cancel": "キャンセル",
+        "btn.help": "ヘルプ(_H)",
+        "btn.close": "閉じる",
+        "help.title": "電源オプションのヘルプ",
+        "help.heading": "電源およびセッション オプションの選択",
+        "help.intro": "一覧から操作を選択し、[OK] をクリックして実行します:",
+        "help.shortcuts": "ショートカット: 上下キーで選択、Enter で実行、Esc でキャンセル、Alt+W で一覧に移動します。",
+        "err.title": "Windows のシャットダウン",
+        "err.heading": "「{action}」を実行できませんでした",
+        "err.detail": "システム セッションまたは電源サービスで要求を完了できませんでした:\n{detail}",
+    },
+    "ko": {
+        "title": "Windows 종료",
+        "prompt": "컴퓨터에서 수행할 작업을 선택하십시오(_W).",
+        "action.switch-user.label": "사용자 전환",
+        "action.switch-user.desc": "프로그램을 닫지 않고 사용자를 전환합니다.",
+        "action.logout.label": "로그오프",
+        "action.logout.desc": "프로그램을 닫고 로그오프합니다.",
+        "action.sleep.label": "절전",
+        "action.sleep.desc": "세션을 메모리에 유지한 채 컴퓨터를 저전력 상태로 전환합니다.",
+        "action.restart.label": "다시 시작",
+        "action.restart.desc": "모든 프로그램을 닫고 컴퓨터를 끈 다음 다시 시작합니다.",
+        "action.shutdown.label": "시스템 종료",
+        "action.shutdown.desc": "모든 프로그램을 닫고 컴퓨터를 끕니다.",
+        "btn.ok": "확인",
+        "btn.cancel": "취소",
+        "btn.help": "도움말(_H)",
+        "btn.close": "닫기",
+        "help.title": "전원 및 세션 옵션 도움말",
+        "help.heading": "전원 또는 세션 옵션 선택",
+        "help.intro": "목록에서 작업을 선택한 다음 [확인]을 클릭하여 실행합니다:",
+        "help.shortcuts": "단축키: 위/아래 화살표로 선택 변경, Enter로 확인, Esc로 취소, Alt+W로 목록 포커스.",
+        "err.title": "Windows 종료",
+        "err.heading": "\"{action}\" 작업을 완료할 수 없습니다",
+        "err.detail": "시스템 세션 또는 전원 서비스에서 요청을 처리하지 못했습니다:\n{detail}",
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# CLI Argument Parsing & Last-Action Persistence (~/.config/aero7-shutdown/)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class LaunchOptions:
+    action: str | None = None
+    dry_run: bool = False
+    show_help: bool = False
+
+
+def normalize_action(raw: str | None) -> str | None:
+    """Normalize CLI or stored action aliases to one of the 5 canonical IDs."""
+    if not raw:
+        return None
+    key = raw.strip().lower().replace(" ", "-")
+    return ACTION_ALIASES.get(key)
+
+
+def parse_cli_args(argv: list[str]) -> LaunchOptions:
+    """Parse --action=<id>, --action <id>, --dry-run/-n, and --help/-h cleanly."""
+    opts = LaunchOptions()
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("-h", "--help"):
+            opts.show_help = True
+        elif arg in ("--dry-run", "-n"):
+            opts.dry_run = True
+        elif arg.startswith("--action="):
+            raw_val = arg.split("=", 1)[1]
+            norm = normalize_action(raw_val)
+            if norm is not None:
+                opts.action = norm
+            else:
+                print(
+                    f"[aero7-shutdown] Ignoring unknown --action value: {raw_val!r}",
+                    file=sys.stderr,
+                )
+        elif arg == "--action" and i + 1 < len(argv):
+            i += 1
+            raw_val = argv[i]
+            norm = normalize_action(raw_val)
+            if norm is not None:
+                opts.action = norm
+            else:
+                print(
+                    f"[aero7-shutdown] Ignoring unknown --action value: {raw_val!r}",
+                    file=sys.stderr,
+                )
+        i += 1
+    return opts
+
+
+def format_cli_help() -> str:
+    return (
+        "Usage: aero7-shutdown [OPTIONS]\n"
+        "\n"
+        "Classic Windows 7 Aero Glass 'Shut Down Windows' confirmation dialog.\n"
+        "\n"
+        "Options:\n"
+        "  --action=ACTION  Pre-select an action: switch-user, logout, sleep,\n"
+        "                   suspend, restart, shutdown\n"
+        "  --dry-run, -n    Log planned power/session calls without executing them\n"
+        "  -h, --help       Show this help message and exit\n"
+    )
+
+
+def load_last_action(prefs_path: Path = PREFS_PATH) -> str:
+    """Load last confirmed action from ~/.config/aero7-shutdown/prefs.json."""
+    try:
+        if prefs_path.is_file():
+            data = json.loads(prefs_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                saved = normalize_action(str(data.get("last_action", "")))
+                if saved in ACTIONS:
+                    return saved
+    except Exception:
+        pass
+    return DEFAULT_ACTION
+
+
+def save_last_action(action: str, prefs_path: Path = PREFS_PATH) -> bool:
+    """Atomically persist last confirmed action to ~/.config/aero7-shutdown/prefs.json."""
+    norm = normalize_action(action)
+    if norm not in ACTIONS:
+        return False
+    try:
+        prefs_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps({"last_action": norm}, ensure_ascii=False, indent=2) + "\n"
+        tmp_path = prefs_path.with_suffix(".json.tmp")
+        tmp_path.write_text(payload, encoding="utf-8", newline="\n")
+        os.replace(tmp_path, prefs_path)
+        return True
+    except Exception:
+        return False
+
+
+def resolve_initial_action(cli_action: str | None, prefs_path: Path = PREFS_PATH) -> str:
+    """Use explicit CLI --action if valid, otherwise restore saved preference."""
+    norm = normalize_action(cli_action)
+    if norm in ACTIONS:
+        return norm
+    return load_last_action(prefs_path)
+
+
+# ---------------------------------------------------------------------------
+# Real Linux / GNOME 49 Power & Session Action Executor (DBus + Safe Fallbacks)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ActionResult:
+    ok: bool
+    action: str
+    method: str
+    detail: str
+    dry_run: bool = False
+
+
+def describe_action_plan(action: str) -> list[str]:
+    """Return ordered human-readable DBus / CLI dispatch steps for an action."""
+    norm = normalize_action(action) or DEFAULT_ACTION
+    plans: dict[str, list[str]] = {
+        "logout": [
+            "DBus(session) org.gnome.SessionManager.Logout(1)",
+            "CLI gnome-session-quit --logout --no-prompt",
+            "CLI loginctl terminate-session $XDG_SESSION_ID",
+        ],
+        "shutdown": [
+            "DBus(system) org.freedesktop.login1.Manager.PowerOff(true)",
+            "DBus(session) org.gnome.SessionManager.Shutdown()",
+            "CLI systemctl poweroff",
+        ],
+        "restart": [
+            "DBus(system) org.freedesktop.login1.Manager.Reboot(true)",
+            "DBus(session) org.gnome.SessionManager.Reboot()",
+            "CLI systemctl reboot",
+        ],
+        "sleep": [
+            "DBus(system) org.freedesktop.login1.Manager.Suspend(true)",
+            "CLI systemctl suspend",
+        ],
+        "switch-user": [
+            "CLI gdmflexiserver",
+            "DBus(session) org.gnome.ScreenSaver.Lock() + DBus(system) org.gnome.DisplayManager.LocalDisplayFactory.CreateTransientDisplay()",
+            "CLI loginctl lock-session",
+        ],
+    }
+    return list(plans[norm])
+
+
+def _dbus_call_sync(
+    bus_kind: str,
+    bus_name: str,
+    object_path: str,
+    interface_name: str,
+    method_name: str,
+    variant_sig: str | None = None,
+    variant_args: tuple[Any, ...] = (),
+    timeout_ms: int = 15000,
+) -> tuple[bool, str]:
+    """Invoke a GNOME/systemd DBus method safely via Gio.DBusConnection."""
+    if not _HAS_GTK or Gio is None or GLib is None:
+        return False, "PyGObject Gio DBus unavailable"
+    try:
+        bus_type = Gio.BusType.SYSTEM if bus_kind == "system" else Gio.BusType.SESSION
+        conn = Gio.bus_get_sync(bus_type, None)
+        params = GLib.Variant(variant_sig, variant_args) if variant_sig else None
+        conn.call_sync(
+            bus_name,
+            object_path,
+            interface_name,
+            method_name,
+            params,
+            None,
+            Gio.DBusCallFlags.NONE,
+            timeout_ms,
+            None,
+        )
+        return True, f"DBus({bus_kind}) {interface_name}.{method_name}"
+    except Exception as exc:
+        return False, f"DBus({bus_kind}) {interface_name}.{method_name}: {exc}"
+
+
+def _run_cli_command(cmd: list[str], *, detached: bool = False) -> tuple[bool, str]:
+    """Execute a system command safely without shell=True."""
+    exe = shutil.which(cmd[0]) if not os.path.isabs(cmd[0]) else (cmd[0] if os.access(cmd[0], os.X_OK) else None)
+    if not exe:
+        return False, f"Command not found: {cmd[0]}"
+    full_cmd = [exe, *cmd[1:]]
+    try:
+        if detached:
+            subprocess.Popen(
+                full_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return True, " ".join(cmd)
+        proc = subprocess.run(
+            full_cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return True, " ".join(cmd)
+        err_msg = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        return False, f"{' '.join(cmd)}: {err_msg}"
+    except Exception as exc:
+        return False, f"{' '.join(cmd)}: {exc}"
+
+
+def _find_gdmflexiserver() -> str | None:
+    """Locate gdmflexiserver across EL10 / Fedora / standard Linux paths."""
+    found = shutil.which("gdmflexiserver")
+    if found:
+        return found
+    for candidate in ("/usr/libexec/gdmflexiserver", "/usr/lib/gdm/gdmflexiserver"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def execute_power_action(action: str, *, dry_run: bool = False) -> ActionResult:
+    """Execute one of the 5 Win7 power/session actions via GNOME 49 DBus or safe fallbacks."""
+    norm = normalize_action(action)
+    if norm not in ACTIONS:
+        return ActionResult(False, str(action), "none", f"Unsupported action: {action!r}", dry_run=dry_run)
+
+    if dry_run:
+        plan = describe_action_plan(norm)
+        summary = " -> ".join(plan)
+        print(f"[aero7-shutdown][dry-run] action={norm} plan={summary}", flush=True)
+        return ActionResult(True, norm, "dry-run", summary, dry_run=True)
+
+    errors: list[str] = []
+
+    if norm == "logout":
+        ok, info = _dbus_call_sync(
+            "session",
+            "org.gnome.SessionManager",
+            "/org/gnome/SessionManager",
+            "org.gnome.SessionManager",
+            "Logout",
+            "(u)",
+            (1,),
+        )
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+        ok, info = _run_cli_command(["gnome-session-quit", "--logout", "--no-prompt"], detached=True)
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+        sid = os.environ.get("XDG_SESSION_ID", "").strip()
+        if sid:
+            ok, info = _run_cli_command(["loginctl", "terminate-session", sid])
+            if ok:
+                return ActionResult(True, norm, info, info)
+            errors.append(info)
+
+    elif norm == "shutdown":
+        # Prefer login1 PowerOff(true) first so GNOME Shell does not spawn a duplicate
+        # native 60s confirmation dialog after the user already confirmed here.
+        ok, info = _dbus_call_sync(
+            "system",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "PowerOff",
+            "(b)",
+            (True,),
+        )
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+        ok, info = _dbus_call_sync(
+            "session",
+            "org.gnome.SessionManager",
+            "/org/gnome/SessionManager",
+            "org.gnome.SessionManager",
+            "Shutdown",
+        )
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+        ok, info = _run_cli_command(["systemctl", "poweroff"])
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+    elif norm == "restart":
+        ok, info = _dbus_call_sync(
+            "system",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "Reboot",
+            "(b)",
+            (True,),
+        )
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+        ok, info = _dbus_call_sync(
+            "session",
+            "org.gnome.SessionManager",
+            "/org/gnome/SessionManager",
+            "org.gnome.SessionManager",
+            "Reboot",
+        )
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+        ok, info = _run_cli_command(["systemctl", "reboot"])
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+    elif norm == "sleep":
+        ok, info = _dbus_call_sync(
+            "system",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "Suspend",
+            "(b)",
+            (True,),
+        )
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+        ok, info = _run_cli_command(["systemctl", "suspend"])
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+    elif norm == "switch-user":
+        gdm_flex = _find_gdmflexiserver()
+        if gdm_flex:
+            ok, info = _run_cli_command([gdm_flex], detached=True)
+            if ok:
+                return ActionResult(True, norm, info, info)
+            errors.append(info)
+
+        # Lock current session and request a GDM transient greeter display if exposed
+        lock_ok, lock_info = _dbus_call_sync(
+            "session",
+            "org.gnome.ScreenSaver",
+            "/org/gnome/ScreenSaver",
+            "org.gnome.ScreenSaver",
+            "Lock",
+        )
+        if not lock_ok:
+            errors.append(lock_info)
+
+        seat_path = os.environ.get("XDG_SEAT_PATH", "").strip()
+        if seat_path:
+            ok, info = _dbus_call_sync(
+                "system",
+                "org.freedesktop.DisplayManager",
+                seat_path,
+                "org.freedesktop.DisplayManager.Seat",
+                "SwitchToGreeter",
+            )
+            if ok:
+                return ActionResult(True, norm, info, info)
+            errors.append(info)
+
+        ok, info = _dbus_call_sync(
+            "system",
+            "org.gnome.DisplayManager",
+            "/org/gnome/DisplayManager/LocalDisplayFactory",
+            "org.gnome.DisplayManager.LocalDisplayFactory",
+            "CreateTransientDisplay",
+        )
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+        if lock_ok:
+            return ActionResult(True, norm, lock_info, lock_info)
+
+        ok, info = _run_cli_command(["loginctl", "lock-session"])
+        if ok:
+            return ActionResult(True, norm, info, info)
+        errors.append(info)
+
+    return ActionResult(False, norm, "failed", "\n".join(errors) or "Unknown error")
+
+
+# ---------------------------------------------------------------------------
+# Brand Banner Loader & 100% Clean-Room Cairo Artwork
+# ---------------------------------------------------------------------------
+
+def _load_png_surface(path: Path) -> Any:
+    """Load an optional local BYOA PNG banner into a Cairo ImageSurface."""
+    if not _HAS_GTK or cairo is None or not path.is_file():
+        return None
+    try:
+        return cairo.ImageSurface.create_from_png(str(path))
+    except Exception:
+        pass
+    if GdkPixbuf is None:
+        return None
+    try:
+        pb = GdkPixbuf.Pixbuf.new_from_file(str(path))
+        ok, data = pb.save_to_bufferv("png", [], [])
+        if ok and data:
+            return cairo.ImageSurface.create_from_png(io.BytesIO(data))
+    except Exception:
+        return None
+    return None
+
+
+def _draw_wave_pane(
+    cr: Any,
+    x0: float,
+    y0: float,
+    w: float,
+    h: float,
+    wave: float,
+    tilt: float,
+    colors: tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]],
+) -> None:
+    """Draw one glowing curved crystal glass pane of the 4-pane Aero7 emblem."""
+    c_hi, c_mid, c_deep = colors
+    cr.save()
+    cr.new_path()
+    # Top edge curves smoothly like a gently fluttering translucent glass flag
+    cr.move_to(x0, y0)
+    cr.curve_to(
+        x0 + w * 0.34,
+        y0 - wave,
+        x0 + w * 0.68,
+        y0 + wave * 0.85,
+        x0 + w,
+        y0 + tilt,
+    )
+    # Right edge leans slightly in perspective
+    cr.line_to(x0 + w - 2.1, y0 + h + tilt)
+    # Bottom edge mirrors the top wave
+    cr.curve_to(
+        x0 + w * 0.68 - 2.1,
+        y0 + h + wave * 0.85,
+        x0 + w * 0.34 - 2.1,
+        y0 + h - wave,
+        x0 - 2.1,
+        y0 + h,
+    )
+    cr.close_path()
+
+    # Volumetric radial + diagonal crystal fill
+    grad = cairo.RadialGradient(
+        x0 + w * 0.30,
+        y0 + h * 0.25,
+        1.0,
+        x0 + w * 0.50,
+        y0 + h * 0.55,
+        max(w, h) * 1.05,
+    )
+    grad.add_color_stop_rgba(0.0, c_hi[0], c_hi[1], c_hi[2], 0.98)
+    grad.add_color_stop_rgba(0.55, c_mid[0], c_mid[1], c_mid[2], 0.97)
+    grad.add_color_stop_rgba(1.0, c_deep[0], c_deep[1], c_deep[2], 0.98)
+    cr.set_source(grad)
+    cr.fill_preserve()
+
+    # Clip specular glass highlight inside the pane
+    cr.save()
+    cr.clip_preserve()
+    gloss = cairo.LinearGradient(x0, y0 - 2.0, x0, y0 + h * 0.68)
+    gloss.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.58)
+    gloss.add_color_stop_rgba(0.55, 1.0, 1.0, 1.0, 0.16)
+    gloss.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+    cr.set_source(gloss)
+    cr.rectangle(x0 - 4.0, y0 - 4.0, w + 8.0, h * 0.62)
+    cr.fill()
+    cr.restore()
+
+    # Crisp glass bevel rim
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.42)
+    cr.set_line_width(0.75)
+    cr.stroke_preserve()
+    cr.set_source_rgba(c_deep[0] * 0.62, c_deep[1] * 0.62, c_deep[2] * 0.62, 0.48)
+    cr.set_line_width(0.55)
+    cr.stroke()
+    cr.restore()
+
+
+def _draw_aero7_crystal_emblem(cr: Any, ox: float, oy: float) -> None:
+    """Draw a 100% original 42x36 glowing 4-pane crystal glass window emblem."""
+    cr.save()
+    cr.translate(ox, oy)
+
+    # Subtle ambient glow behind emblem
+    halo = cairo.RadialGradient(21.0, 18.0, 3.0, 21.0, 18.0, 25.0)
+    halo.add_color_stop_rgba(0.0, 0.78, 0.91, 1.0, 0.30)
+    halo.add_color_stop_rgba(1.0, 0.78, 0.91, 1.0, 0.0)
+    cr.set_source(halo)
+    cr.arc(21.0, 18.0, 25.0, 0.0, math.tau)
+    cr.fill()
+
+    # Ground contact shadow
+    shadow = cairo.RadialGradient(20.0, 35.5, 1.0, 20.0, 35.5, 18.0)
+    shadow.add_color_stop_rgba(0.0, 0.08, 0.16, 0.28, 0.16)
+    shadow.add_color_stop_rgba(1.0, 0.08, 0.16, 0.28, 0.0)
+    cr.save()
+    cr.translate(20.0, 35.5)
+    cr.scale(1.0, 0.22)
+    cr.set_source(shadow)
+    cr.arc(0.0, 0.0, 18.0, 0.0, math.tau)
+    cr.fill()
+    cr.restore()
+
+    pw = 16.4
+    ph = 14.0
+    gx = 2.6
+    gy = 2.5
+
+    # Top-left: luminous coral-ruby glass
+    _draw_wave_pane(
+        cr,
+        4.2,
+        2.6,
+        pw,
+        ph,
+        wave=2.5,
+        tilt=1.2,
+        colors=((1.00, 0.60, 0.36), (0.94, 0.30, 0.13), (0.76, 0.15, 0.06)),
+    )
+    # Top-right: vibrant emerald-lime glass
+    _draw_wave_pane(
+        cr,
+        4.2 + pw + gx,
+        4.0,
+        pw,
+        ph,
+        wave=-2.3,
+        tilt=-1.2,
+        colors=((0.74, 0.94, 0.28), (0.46, 0.74, 0.07), (0.28, 0.54, 0.04)),
+    )
+    # Bottom-left: bright sapphire-aqua glass
+    _draw_wave_pane(
+        cr,
+        2.1,
+        2.6 + ph + gy,
+        pw,
+        ph,
+        wave=2.5,
+        tilt=1.2,
+        colors=((0.42, 0.87, 1.00), (0.04, 0.62, 0.92), (0.02, 0.40, 0.72)),
+    )
+    # Bottom-right: glowing solar-amber glass
+    _draw_wave_pane(
+        cr,
+        2.1 + pw + gx,
+        4.0 + ph + gy,
+        pw,
+        ph,
+        wave=-2.3,
+        tilt=-1.2,
+        colors=((1.00, 0.92, 0.40), (0.99, 0.73, 0.04), (0.85, 0.52, 0.00)),
+    )
+    cr.restore()
+
+
+def _draw_banner_divider(cr: Any, width: float, height: float) -> None:
+    """Draw the classic delicate ice-blue / silver-gray gradient banner divider."""
+    y_line = max(0.0, height - 2.0)
+    line_grad = cairo.LinearGradient(0.0, y_line, width, y_line)
+    line_grad.add_color_stop_rgba(0.00, 0.84, 0.87, 0.91, 0.55)
+    line_grad.add_color_stop_rgba(0.18, 0.66, 0.78, 0.89, 0.92)
+    line_grad.add_color_stop_rgba(0.50, 0.48, 0.69, 0.87, 0.98)
+    line_grad.add_color_stop_rgba(0.82, 0.66, 0.78, 0.89, 0.92)
+    line_grad.add_color_stop_rgba(1.00, 0.84, 0.87, 0.91, 0.55)
+    cr.set_source(line_grad)
+    cr.rectangle(0.0, y_line, width, 1.0)
+    cr.fill()
+
+    hi_grad = cairo.LinearGradient(0.0, y_line + 1.0, width, y_line + 1.0)
+    hi_grad.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 0.38)
+    hi_grad.add_color_stop_rgba(0.50, 1.0, 1.0, 1.0, 0.92)
+    hi_grad.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, 0.38)
+    cr.set_source(hi_grad)
+    cr.rectangle(0.0, y_line + 1.0, width, 1.0)
+    cr.fill()
+
+
+def _draw_brand_banner(cr: Any, width: int, height: int, byoa_surface: Any) -> None:
+    """Paint the ~78px pure-white top brand banner (BYOA image or clean-room Cairo)."""
+    w = float(width)
+    h = float(height)
+    body_h = max(1.0, h - 2.0)
+
+    # Pure white brand surface
+    cr.set_source_rgb(1.0, 1.0, 1.0)
+    cr.rectangle(0.0, 0.0, w, body_h)
+    cr.fill()
+
+    if byoa_surface is not None:
+        sw = float(byoa_surface.get_width())
+        sh = float(byoa_surface.get_height())
+        if sw > 0.0 and sh > 0.0:
+            max_w = max(16.0, w - 24.0)
+            max_h = max(16.0, body_h - 10.0)
+            scale = min(max_w / sw, max_h / sh, 1.0)
+            draw_w = sw * scale
+            draw_h = sh * scale
+            dx = (w - draw_w) * 0.5
+            dy = (body_h - draw_h) * 0.5
+            cr.save()
+            cr.translate(dx, dy)
+            cr.scale(scale, scale)
+            pat = cairo.SurfacePattern(byoa_surface)
+            pat.set_filter(cairo.FILTER_BEST)
+            cr.set_source(pat)
+            cr.paint()
+            cr.restore()
+            _draw_banner_divider(cr, w, h)
+            return
+
+    # 100% clean-room Aero7 Glass Ultimate brand banner
+    emblem_w = 43.0
+    emblem_h = 37.0
+    gap = 10.0
+
+    layout = PangoCairo.create_layout(cr)
+    markup = (
+        '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
+        'size="22000" weight="semibold" foreground="#101419">Aero</span>'
+        '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
+        'size="23000" weight="light" foreground="#1a222b">7</span>'
+        '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
+        'size="19500" weight="light" foreground="#25303d"> Glass</span>'
+        '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
+        'size="13600" weight="light" foreground="#4b5a6b">  Ultimate</span>'
+    )
+    layout.set_markup(markup, -1)
+    ink, logical = layout.get_pixel_extents()
+    text_w = float(logical.width)
+    total_w = emblem_w + gap + text_w
+
+    max_content_w = max(80.0, w - 28.0)
+    fit_scale = min(1.0, max_content_w / max(1.0, total_w))
+
+    cr.save()
+    scaled_w = total_w * fit_scale
+    start_x = (w - scaled_w) * 0.5
+    center_y = body_h * 0.5
+    cr.translate(start_x, center_y)
+    cr.scale(fit_scale, fit_scale)
+
+    _draw_aero7_crystal_emblem(cr, 0.0, -emblem_h * 0.5 + 0.5)
+
+    # Align text visual ink center smoothly to banner vertical center
+    ink_mid_y = float(ink.y) + float(ink.height) * 0.5
+    cr.move_to(emblem_w + gap, -ink_mid_y)
+    PangoCairo.show_layout(cr, layout)
+    cr.restore()
+
+    _draw_banner_divider(cr, w, h)
+
+
+def _rounded_rect(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
+    r = min(r, w * 0.5, h * 0.5)
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi * 0.5, 0.0)
+    cr.arc(x + w - r, y + h - r, r, 0.0, math.pi * 0.5)
+    cr.arc(x + r, y + h - r, r, math.pi * 0.5, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, math.pi * 1.5)
+    cr.close_path()
+
+
+def _draw_computer_icon(cr: Any, width: int, height: int) -> None:
+    """Draw a razor-sharp 32x32 Win7-style colorful glossy LCD monitor + silver PC tower icon."""
+    cr.save()
+    scale = min(float(width), float(height)) / 32.0
+    ox = (float(width) - 32.0 * scale) * 0.5
+    oy = (float(height) - 32.0 * scale) * 0.5
+    cr.translate(ox, oy)
+    cr.scale(scale, scale)
+
+    # Soft grounded shadow
+    sh = cairo.RadialGradient(16.0, 29.2, 1.0, 16.0, 29.2, 13.5)
+    sh.add_color_stop_rgba(0.0, 0.06, 0.12, 0.22, 0.30)
+    sh.add_color_stop_rgba(1.0, 0.06, 0.12, 0.22, 0.0)
+    cr.save()
+    cr.translate(16.0, 29.2)
+    cr.scale(1.0, 0.24)
+    cr.set_source(sh)
+    cr.arc(0.0, 0.0, 13.5, 0.0, math.tau)
+    cr.fill()
+    cr.restore()
+
+    # 1. Right-rear brushed silver PC mini-tower
+    _rounded_rect(cr, 18.2, 3.5, 10.6, 23.2, 1.4)
+    tower_grad = cairo.LinearGradient(18.2, 3.5, 28.8, 26.7)
+    tower_grad.add_color_stop_rgb(0.0, 0.90, 0.93, 0.96)
+    tower_grad.add_color_stop_rgb(0.45, 0.74, 0.79, 0.85)
+    tower_grad.add_color_stop_rgb(1.0, 0.54, 0.60, 0.68)
+    cr.set_source(tower_grad)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.30, 0.36, 0.44, 0.90)
+    cr.set_line_width(0.85)
+    cr.stroke()
+
+    # Right bevel face shading & drive slots
+    cr.set_source_rgba(0.24, 0.30, 0.38, 0.26)
+    cr.rectangle(25.8, 4.2, 2.4, 21.8)
+    cr.fill()
+    cr.set_source_rgba(0.32, 0.38, 0.46, 0.65)
+    cr.set_line_width(0.8)
+    for slot_y in (8.2, 11.4):
+        cr.move_to(20.0, slot_y)
+        cr.line_to(25.2, slot_y)
+        cr.stroke()
+
+    # Glowing emerald-cyan power button LED on tower front
+    led_glow = cairo.RadialGradient(23.2, 16.5, 0.4, 23.2, 16.5, 3.4)
+    led_glow.add_color_stop_rgba(0.0, 0.28, 0.88, 1.0, 0.85)
+    led_glow.add_color_stop_rgba(1.0, 0.14, 0.64, 0.96, 0.0)
+    cr.set_source(led_glow)
+    cr.arc(23.2, 16.5, 3.4, 0.0, math.tau)
+    cr.fill()
+    cr.set_source_rgb(0.20, 0.76, 0.96)
+    cr.arc(23.2, 16.5, 1.35, 0.0, math.tau)
+    cr.fill()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.82)
+    cr.arc(22.9, 16.1, 0.45, 0.0, math.tau)
+    cr.fill()
+
+    # 2. Monitor stand (chrome neck + curved foot)
+    cr.set_source_rgb(0.56, 0.62, 0.70)
+    cr.rectangle(10.8, 22.8, 3.4, 3.4)
+    cr.fill()
+    cr.new_path()
+    cr.move_to(6.8, 27.6)
+    cr.curve_to(8.0, 25.4, 17.0, 25.4, 18.2, 27.6)
+    cr.close_path()
+    foot_grad = cairo.LinearGradient(6.8, 25.5, 18.2, 27.6)
+    foot_grad.add_color_stop_rgb(0.0, 0.84, 0.88, 0.93)
+    foot_grad.add_color_stop_rgb(0.5, 0.96, 0.98, 1.00)
+    foot_grad.add_color_stop_rgb(1.0, 0.58, 0.64, 0.72)
+    cr.set_source(foot_grad)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.32, 0.38, 0.46, 0.85)
+    cr.set_line_width(0.75)
+    cr.stroke()
+
+    # 3. Front-left glossy widescreen LCD monitor bezel
+    _rounded_rect(cr, 1.8, 7.2, 21.4, 16.2, 1.8)
+    bezel_grad = cairo.LinearGradient(1.8, 7.2, 1.8, 23.4)
+    bezel_grad.add_color_stop_rgb(0.0, 0.36, 0.42, 0.50)
+    bezel_grad.add_color_stop_rgb(0.45, 0.21, 0.26, 0.33)
+    bezel_grad.add_color_stop_rgb(1.0, 0.13, 0.17, 0.23)
+    cr.set_source(bezel_grad)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.08, 0.12, 0.18, 0.92)
+    cr.set_line_width(0.85)
+    cr.stroke()
+
+    # Vibrant Aero7 aurora desktop inside monitor
+    sx, sy, sw, sh_h = 3.3, 8.7, 18.4, 12.2
+    screen_grad = cairo.LinearGradient(sx, sy, sx + sw, sy + sh_h)
+    screen_grad.add_color_stop_rgb(0.00, 0.04, 0.32, 0.68)
+    screen_grad.add_color_stop_rgb(0.48, 0.12, 0.58, 0.92)
+    screen_grad.add_color_stop_rgb(1.00, 0.36, 0.84, 0.98)
+    cr.set_source(screen_grad)
+    cr.rectangle(sx, sy, sw, sh_h)
+    cr.fill()
+
+    # Subtle glowing aurora highlight & diagonal glass reflection
+    cr.save()
+    cr.rectangle(sx, sy, sw, sh_h)
+    cr.clip()
+    aurora = cairo.RadialGradient(sx + sw * 0.55, sy + sh_h * 0.62, 0.8, sx + sw * 0.55, sy + sh_h * 0.62, 10.5)
+    aurora.add_color_stop_rgba(0.0, 0.64, 0.96, 1.0, 0.68)
+    aurora.add_color_stop_rgba(1.0, 0.12, 0.56, 0.92, 0.0)
+    cr.set_source(aurora)
+    cr.rectangle(sx, sy, sw, sh_h)
+    cr.fill()
+
+    cr.new_path()
+    cr.move_to(sx, sy)
+    cr.line_to(sx + sw * 0.68, sy)
+    cr.line_to(sx + sw * 0.32, sy + sh_h)
+    cr.line_to(sx, sy + sh_h)
+    cr.close_path()
+    sheen = cairo.LinearGradient(sx, sy, sx + sw * 0.5, sy + sh_h * 0.7)
+    sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.42)
+    sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.02)
+    cr.set_source(sheen)
+    cr.fill()
+
+    # Mini translucent taskbar & Start orb dot at bottom of screen
+    cr.set_source_rgba(0.05, 0.16, 0.32, 0.62)
+    cr.rectangle(sx, sy + sh_h - 2.1, sw, 2.1)
+    cr.fill()
+    cr.set_source_rgb(0.32, 0.84, 1.0)
+    cr.arc(sx + 1.4, sy + sh_h - 1.05, 0.75, 0.0, math.tau)
+    cr.fill()
+    cr.restore()
+
+    # Crisp inner screen frame & bottom monitor LED
+    cr.set_source_rgba(0.75, 0.88, 1.0, 0.45)
+    cr.set_line_width(0.6)
+    cr.rectangle(sx, sy, sw, sh_h)
+    cr.stroke()
+    cr.set_source_rgb(0.38, 0.86, 1.0)
+    cr.arc(12.5, 22.1, 0.65, 0.0, math.tau)
+    cr.fill()
+
+    cr.restore()
+
+
+# ---------------------------------------------------------------------------
+# Power Options Help Modal (Aero7DialogWindow)
+# ---------------------------------------------------------------------------
+
+class Aero7ShutdownHelpDialog(Aero7DialogWindow):
+    """Concise Windows 7 Aero Glass help popup describing all 5 power options."""
+
+    def __init__(self, parent: Gtk.Window, i18n: BaseI18n) -> None:
+        self.i18n = i18n
+        super().__init__(
+            parent=parent,
+            title=i18n.t("help.title"),
+            icon_name="dialog-information",
+            width=440,
+            height=-1,
+            modal=True,
+            resizable=False,
+            white_client=True,
+            extra_css=APP_CSS_PATH,
+            close_on_escape=True,
+        )
+        self.add_css_class("aero7-shutdown-help-window")
+        self.client_box.set_overflow(Gtk.Overflow.HIDDEN)
+
+        self._heading_lbl: Gtk.Label | None = None
+        self._intro_lbl: Gtk.Label | None = None
+        self._item_labels: list[tuple[str, Gtk.Label, Gtk.Label]] = []
+        self._shortcuts_lbl: Gtk.Label | None = None
+        self._close_btn: Gtk.Button | None = None
+
+        self._build_ui()
+        self.apply_language()
+
+    def _build_ui(self) -> None:
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.add_css_class("aero7-dialog-body")
+        body.add_css_class("aero7-shutdown-help-body")
+        body.set_hexpand(True)
+
+        self._heading_lbl = Gtk.Label(xalign=0.0)
+        self._heading_lbl.add_css_class("aero7-dialog-heading")
+        self._heading_lbl.set_wrap(True)
+        self._heading_lbl.set_max_width_chars(46)
+        body.append(self._heading_lbl)
+
+        self._intro_lbl = Gtk.Label(xalign=0.0)
+        self._intro_lbl.add_css_class("aero7-dialog-sub")
+        self._intro_lbl.set_wrap(True)
+        self._intro_lbl.set_max_width_chars(50)
+        body.append(self._intro_lbl)
+
+        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        list_box.add_css_class("aero7-shutdown-help-list")
+        for action_id in ACTIONS:
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            row.add_css_class("aero7-shutdown-help-row")
+
+            title_lbl = Gtk.Label(xalign=0.0)
+            title_lbl.add_css_class("aero7-shutdown-help-item-title")
+            row.append(title_lbl)
+
+            desc_lbl = Gtk.Label(xalign=0.0)
+            desc_lbl.add_css_class("aero7-shutdown-help-item-desc")
+            desc_lbl.set_wrap(True)
+            desc_lbl.set_max_width_chars(52)
+            row.append(desc_lbl)
+
+            list_box.append(row)
+            self._item_labels.append((action_id, title_lbl, desc_lbl))
+        body.append(list_box)
+
+        self._shortcuts_lbl = Gtk.Label(xalign=0.0)
+        self._shortcuts_lbl.add_css_class("aero7-shutdown-help-tip")
+        self._shortcuts_lbl.set_wrap(True)
+        self._shortcuts_lbl.set_max_width_chars(52)
+        body.append(self._shortcuts_lbl)
+
+        self.client_box.append(body)
+
+        btns = self.add_footer_buttons([(self.i18n.t("btn.close"), self.close, True)])
+        self._close_btn = btns[0]
+
+    def apply_language(self) -> None:
+        self.set_dialog_title(self.i18n.t("help.title"))
+        if self._heading_lbl is not None:
+            self._heading_lbl.set_text(self.i18n.t("help.heading"))
+        if self._intro_lbl is not None:
+            self._intro_lbl.set_text(self.i18n.t("help.intro"))
+        for action_id, title_lbl, desc_lbl in self._item_labels:
+            title_lbl.set_text(f"• {self.i18n.t(f'action.{action_id}.label')}")
+            desc_lbl.set_text(self.i18n.t(f"action.{action_id}.desc"))
+        if self._shortcuts_lbl is not None:
+            self._shortcuts_lbl.set_text(self.i18n.t("help.shortcuts"))
+        if self._close_btn is not None:
+            self._close_btn.set_label(self.i18n.t("btn.close"))
+
+
+# ---------------------------------------------------------------------------
+# Classic Windows 7 "Shut Down Windows" Dialog (Aero7DialogWindow)
+# ---------------------------------------------------------------------------
+
+class Aero7ShutdownWindow(Aero7DialogWindow):
+    """1:1 Windows 7 Ultimate Shut Down / Log Off confirmation dialog."""
+
+    def __init__(
+        self,
+        app: Gtk.Application,
+        *,
+        initial_action: str | None = None,
+        dry_run: bool = False,
+    ) -> None:
+        self._dry_run: bool = dry_run
+        self._updating_ui: bool = False
+        self._busy: bool = False
+        self._help_dialog: Aero7ShutdownHelpDialog | None = None
+        self._byoa_surface = _load_png_surface(BYOA_BANNER_PATH)
+
+        super().__init__(
+            parent=None,
+            title="Shut Down Windows",
+            icon_name="system-shutdown",
+            width=DIALOG_WIDTH,
+            height=DIALOG_HEIGHT,
+            modal=True,
+            resizable=False,
+            white_client=False,
+            extra_css=APP_CSS_PATH,
+            close_on_escape=True,
+        )
+        self.set_application(app)
+        self.add_css_class("aero7-shutdown-window")
+        self.set_size_request(DIALOG_WIDTH, DIALOG_HEIGHT)
+        self.client_box.set_overflow(Gtk.Overflow.HIDDEN)
+
+        # Match authentic Win7 "Shut Down Windows" titlebar (text only, no left icon)
+        self.title_icon.set_visible(False)
+
+        self.gsettings = self._glass_gsettings
+        self.i18n = BaseI18n(SHUTDOWN_STRINGS, self.gsettings)
+        self.connect_gsettings_signal("changed::theme-language", self._on_lang_changed)
+
+        self._selected_action: str = resolve_initial_action(initial_action)
+
+        self._build_ui()
+        self._install_controllers()
+        self._apply_language()
+        self.select_action(self._selected_action)
+
+        self.connect("destroy", self._on_shutdown_destroy)
+
+    # -----------------------------------------------------------------------
+    # UI Construction
+    # -----------------------------------------------------------------------
+
+    def _build_ui(self) -> None:
+        # 1. Top ~78px Pure-White Brand Banner (BYOA PNG or clean-room Cairo + divider)
+        self.banner_area = Gtk.DrawingArea()
+        self.banner_area.add_css_class("aero7-shutdown-banner")
+        self.banner_area.set_hexpand(True)
+        self.banner_area.set_content_height(BANNER_HEIGHT)
+        self.banner_area.set_draw_func(self._on_draw_banner)
+        self.client_box.append(self.banner_area)
+
+        # 2. Middle Selection Area (#f0f0f0 classic dialog gray)
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body.add_css_class("aero7-shutdown-body")
+        body.set_hexpand(True)
+        body.set_vexpand(True)
+
+        self.icon_area = Gtk.DrawingArea()
+        self.icon_area.add_css_class("aero7-shutdown-icon")
+        self.icon_area.set_content_width(32)
+        self.icon_area.set_content_height(32)
+        self.icon_area.set_valign(Gtk.Align.START)
+        self.icon_area.set_halign(Gtk.Align.CENTER)
+        self.icon_area.set_draw_func(self._on_draw_icon)
+        body.append(self.icon_area)
+
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        right_col.set_hexpand(True)
+        right_col.set_vexpand(True)
+
+        self.prompt_label = Gtk.Label(xalign=0.0)
+        self.prompt_label.add_css_class("aero7-shutdown-prompt")
+        self.prompt_label.set_use_underline(True)
+        right_col.append(self.prompt_label)
+
+        self.action_dropdown = Gtk.DropDown(
+            model=Gtk.StringList.new(self._localized_action_labels())
+        )
+        self.action_dropdown.add_css_class("aero7-shutdown-dropdown")
+        self.action_dropdown.set_hexpand(True)
+        self.action_dropdown.connect("notify::selected", self._on_dropdown_selected)
+        self.prompt_label.set_mnemonic_widget(self.action_dropdown)
+        right_col.append(self.action_dropdown)
+
+        self.desc_label = Gtk.Label(xalign=0.0, yalign=0.0)
+        self.desc_label.add_css_class("aero7-shutdown-desc")
+        self.desc_label.set_wrap(True)
+        self.desc_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.desc_label.set_max_width_chars(46)
+        self.desc_label.set_hexpand(True)
+        right_col.append(self.desc_label)
+
+        body.append(right_col)
+        self.client_box.append(body)
+
+        # 3. Bottom Right-Aligned Classic Button Strip (seamless #f0f0f0)
+        actions_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        actions_bar.add_css_class("aero7-shutdown-actions")
+        actions_bar.set_hexpand(True)
+        actions_bar.set_halign(Gtk.Align.FILL)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        actions_bar.append(spacer)
+
+        self.btn_ok = Gtk.Button()
+        self.btn_ok.add_css_class("aero7-win7-btn")
+        self.btn_ok.add_css_class("primary")
+        self.btn_ok.connect("clicked", self._on_ok_clicked)
+        actions_bar.append(self.btn_ok)
+
+        self.btn_cancel = Gtk.Button()
+        self.btn_cancel.add_css_class("aero7-win7-btn")
+        self.btn_cancel.connect("clicked", lambda _b: self.close())
+        actions_bar.append(self.btn_cancel)
+
+        self.btn_help = Gtk.Button()
+        self.btn_help.add_css_class("aero7-win7-btn")
+        self.btn_help.set_use_underline(True)
+        self.btn_help.connect("clicked", self._on_help_clicked)
+        actions_bar.append(self.btn_help)
+
+        self.client_box.append(actions_bar)
+        self.set_default_widget(self.btn_ok)
+
+    # -----------------------------------------------------------------------
+    # Cairo Drawing Callbacks
+    # -----------------------------------------------------------------------
+
+    def _on_draw_banner(self, _area: Gtk.DrawingArea, cr: Any, width: int, height: int) -> None:
+        _draw_brand_banner(cr, width, height, self._byoa_surface)
+
+    def _on_draw_icon(self, _area: Gtk.DrawingArea, cr: Any, width: int, height: int) -> None:
+        _draw_computer_icon(cr, width, height)
+
+    # -----------------------------------------------------------------------
+    # Keyboard Navigation (Classic Win7 ComboBox Enter / Up / Down / F1 / F4)
+    # -----------------------------------------------------------------------
+
+    def _install_controllers(self) -> None:
+        # Capture Enter/Up/Down/F4 on the closed DropDown so it behaves 1:1 like
+        # a Windows 7 ComboBox (Up/Down cycles actions, Enter immediately confirms).
+        dd_key = Gtk.EventControllerKey()
+        dd_key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        dd_key.connect("key-pressed", self._on_dropdown_key_pressed)
+        self.action_dropdown.add_controller(dd_key)
+
+        win_key = Gtk.EventControllerKey()
+        win_key.connect("key-pressed", self._on_window_key_pressed)
+        self.add_controller(win_key)
+
+    def _find_dropdown_toggle(self) -> Any:
+        child = self.action_dropdown.get_first_child()
+        while child is not None:
+            if isinstance(child, Gtk.ToggleButton):
+                return child
+            child = child.get_next_sibling()
+        return None
+
+    def _is_dropdown_open(self) -> bool:
+        child = self.action_dropdown.get_first_child()
+        while child is not None:
+            if isinstance(child, Gtk.Popover) and child.get_visible():
+                return True
+            if isinstance(child, Gtk.ToggleButton) and child.get_active():
+                return True
+            child = child.get_next_sibling()
+        return False
+
+    def _open_dropdown_popup(self) -> None:
+        toggle = self._find_dropdown_toggle()
+        if toggle is not None:
+            toggle.set_active(True)
+
+    def _on_dropdown_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        if self._is_dropdown_open():
+            return False
+
+        mods = state & (
+            Gdk.ModifierType.CONTROL_MASK
+            | Gdk.ModifierType.ALT_MASK
+            | Gdk.ModifierType.SUPER_MASK
+        )
+        alt_only = mods == Gdk.ModifierType.ALT_MASK
+
+        if keyval == Gdk.KEY_F4 or (alt_only and keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down)):
+            self._open_dropdown_popup()
+            return True
+
+        if mods:
+            return False
+
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self._on_ok_clicked()
+            return True
+
+        cur = int(self.action_dropdown.get_selected())
+        if cur >= len(ACTIONS):
+            cur = ACTIONS.index(self._selected_action)
+
+        if keyval in (Gdk.KEY_Up, Gdk.KEY_KP_Up):
+            if cur > 0:
+                self.action_dropdown.set_selected(cur - 1)
+            return True
+        if keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down):
+            if cur + 1 < len(ACTIONS):
+                self.action_dropdown.set_selected(cur + 1)
+            return True
+        if keyval in (Gdk.KEY_Home, Gdk.KEY_KP_Home):
+            self.action_dropdown.set_selected(0)
+            return True
+        if keyval in (Gdk.KEY_End, Gdk.KEY_KP_End):
+            self.action_dropdown.set_selected(len(ACTIONS) - 1)
+            return True
+        return False
+
+    def _on_window_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        mods = state & (
+            Gdk.ModifierType.CONTROL_MASK
+            | Gdk.ModifierType.ALT_MASK
+            | Gdk.ModifierType.SUPER_MASK
+        )
+        if not mods and keyval == Gdk.KEY_F1:
+            self._on_help_clicked()
+            return True
+        return False
+
+    # -----------------------------------------------------------------------
+    # Localization & Action Selection
+    # -----------------------------------------------------------------------
+
+    def _localized_action_labels(self) -> list[str]:
+        return [self.i18n.t(f"action.{action_id}.label") for action_id in ACTIONS]
+
+    def _on_lang_changed(self, *_args: Any) -> None:
+        self.i18n.refresh()
+        self._apply_language()
+
+    def _apply_language(self) -> None:
+        self._updating_ui = True
+        try:
+            self.set_dialog_title(self.i18n.t("title"))
+            self.prompt_label.set_text_with_mnemonic(self.i18n.t("prompt"))
+
+            idx = ACTIONS.index(self._selected_action) if self._selected_action in ACTIONS else 0
+            self.action_dropdown.set_model(Gtk.StringList.new(self._localized_action_labels()))
+            self.action_dropdown.set_selected(idx)
+
+            self.btn_ok.set_label(self.i18n.t("btn.ok"))
+            self.btn_cancel.set_label(self.i18n.t("btn.cancel"))
+            self.btn_help.set_label(self.i18n.t("btn.help"))
+        finally:
+            self._updating_ui = False
+
+        self._update_description()
+        if self._help_dialog is not None:
+            self._help_dialog.apply_language()
+
+    def _on_dropdown_selected(self, dd: Gtk.DropDown, _pspec: Any) -> None:
+        if self._updating_ui:
+            return
+        idx = int(dd.get_selected())
+        if 0 <= idx < len(ACTIONS):
+            self._selected_action = ACTIONS[idx]
+            self._update_description()
+
+    def _update_description(self) -> None:
+        self.desc_label.set_text(self.i18n.t(f"action.{self._selected_action}.desc"))
+
+    def select_action(self, action_id: str) -> None:
+        norm = normalize_action(action_id) or DEFAULT_ACTION
+        self._selected_action = norm
+        idx = ACTIONS.index(norm)
+        self._updating_ui = True
+        try:
+            self.action_dropdown.set_selected(idx)
+        finally:
+            self._updating_ui = False
+        self._update_description()
+
+    def apply_launch_options(self, *, action: str | None = None, dry_run: bool | None = None) -> None:
+        if dry_run is not None:
+            self._dry_run = dry_run
+        if action is not None:
+            self.select_action(action)
+        self.focus_primary_control()
+
+    def focus_primary_control(self) -> None:
+        """Focus the action dropdown on open (just like native Windows 7)."""
+        self.action_dropdown.grab_focus()
+
+    # -----------------------------------------------------------------------
+    # Button Handlers (OK / Help) & Clean Teardown
+    # -----------------------------------------------------------------------
+
+    def _set_controls_sensitive(self, sensitive: bool) -> None:
+        self.action_dropdown.set_sensitive(sensitive)
+        self.btn_ok.set_sensitive(sensitive)
+        self.btn_cancel.set_sensitive(sensitive)
+        self.btn_help.set_sensitive(sensitive)
+
+    def _on_ok_clicked(self, *_args: Any) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        self._set_controls_sensitive(False)
+
+        action_id = self._selected_action
+        if not self._dry_run:
+            save_last_action(action_id)
+
+        result = execute_power_action(action_id, dry_run=self._dry_run)
+        if result.ok:
+            self.close()
+            return
+
+        self._busy = False
+        self._set_controls_sensitive(True)
+        action_label = self.i18n.t(f"action.{action_id}.label")
+        if show_aero7_info_dialog is not None:
+            show_aero7_info_dialog(
+                self,
+                title=self.i18n.t("err.title"),
+                heading=self.i18n.t("err.heading", action=action_label),
+                message=self.i18n.t("err.detail", detail=result.detail),
+                icon_name="dialog-error",
+                ok_label=self.i18n.t("btn.ok"),
+                width=420,
+            )
+
+    def _on_help_clicked(self, *_args: Any) -> None:
+        if self._help_dialog is not None:
+            self._help_dialog.present()
+            return
+        dlg = Aero7ShutdownHelpDialog(self, self.i18n)
+        dlg.connect("destroy", self._on_help_destroyed)
+        self._help_dialog = dlg
+        dlg.present()
+        if dlg._close_btn is not None:
+            dlg._close_btn.grab_focus()
+
+    def _on_help_destroyed(self, *_args: Any) -> None:
+        self._help_dialog = None
+
+    def _on_shutdown_destroy(self, *_args: Any) -> None:
+        if self._help_dialog is not None:
+            try:
+                self._help_dialog.close()
+            except Exception:
+                pass
+            self._help_dialog = None
+
+
+# ---------------------------------------------------------------------------
+# Single-Instance GTK4 Application
+# ---------------------------------------------------------------------------
+
+class Aero7ShutdownApp(Gtk.Application):
+    """Single-instance GTK4 application for org.aero7.Shutdown."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            application_id=APP_ID,
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
+        self._win: Aero7ShutdownWindow | None = None
+
+    def _present_dialog(self, opts: LaunchOptions) -> None:
+        if self._win is None:
+            self._win = Aero7ShutdownWindow(
+                self,
+                initial_action=opts.action,
+                dry_run=opts.dry_run,
+            )
+            self._win.connect("destroy", self._on_win_destroy)
+        else:
+            self._win.apply_launch_options(action=opts.action, dry_run=opts.dry_run)
+        self._win.present()
+        self._win.focus_primary_control()
+
+    def do_activate(self) -> None:
+        self._present_dialog(LaunchOptions())
+
+    def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
+        argv = command_line.get_arguments()[1:]
+        opts = parse_cli_args(argv)
+        if opts.show_help:
+            command_line.print_literal(format_cli_help())
+            return 0
+        self._present_dialog(opts)
+        return 0
+
+    def _on_win_destroy(self, *_args: Any) -> None:
+        self._win = None
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv if argv is None else argv)
+    opts = parse_cli_args(raw_argv[1:])
+    if opts.show_help:
+        print(format_cli_help(), end="")
+        return 0
+    if not _HAS_GTK:
+        print(
+            "[aero7-shutdown] Error: GTK 4 / PyGObject (gi) is required to run the dialog UI.",
+            file=sys.stderr,
+        )
+        return 1
+    app = Aero7ShutdownApp()
+    return int(app.run(raw_argv))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
