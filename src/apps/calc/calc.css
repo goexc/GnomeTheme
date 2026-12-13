@@ -4,95 +4,121 @@
    Strictly valid GTK 4.16 CSS (zero deprecated or web-only properties).
    ========================================================================== */
 
+/* 0. Classic Compact Single-Row Win7 Menubar (22px cool silver-blue gradient) */
+window.aero7-calc-window .aero7-menubar.calc-menubar {
+  min-height: 22px;
+  padding: 0 3px;
+  background-color: #e9eef7;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #f1f4fa 45%,
+    #dde4f2 50%,
+    #e7ecf7 100%
+  );
+  border-bottom: 1px solid #b6bccc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+window.aero7-calc-window button.aero7-menu-btn {
+  min-height: 20px;
+  padding: 0 7px;
+  margin: 1px 0;
+  border-radius: 2px;
+  color: #000000;
+  font-size: 9.2pt;
+  font-weight: 400;
+}
+
 /* 1. Signature Windows 7 Ice-Blue Calculator Interior */
 .calc-root-body {
   background-color: #d9e4f1;
   background-image: linear-gradient(
     to bottom,
     #d9e4f1 0%,
-    #e2ebf6 28%,
-    #edf4fc 100%
+    #e3ecf7 32%,
+    #edf3fa 100%
   );
   color: #1e395b;
 }
 
 .calc-main-col {
-  padding: 10px 10px 10px 10px;
+  padding: 10px 11px 11px 11px;
 }
 
 /* 2. Iconic Recessed Crystal-White-to-Ice-Blue LCD Display */
 .calc-lcd {
-  min-height: 54px;
-  padding: 5px 8px 4px 8px;
+  min-height: 58px;
+  padding: 4px 9px 5px 9px;
   border-radius: 3px;
   border: 1px solid #8e9cad;
   background-color: #f4f8fe;
   background-image: linear-gradient(
     to bottom,
     #e5eefb 0%,
-    #f1f6fd 44%,
+    #f0f6fe 48%,
     #ffffff 100%
   );
   box-shadow:
-    inset 0 1px 2px rgba(255, 255, 255, 0.9),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.72),
+    inset 0 1px 2px rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.84),
     0 1px 0 rgba(255, 255, 255, 0.78);
 }
 
 .calc-lcd-history {
   color: #465d78;
   font-family: "Segoe UI", "Cantarell", "Noto Sans", sans-serif;
-  font-size: 8.6pt;
+  font-size: 9pt;
   font-weight: 400;
-  min-height: 15px;
+  min-height: 16px;
 }
 
 .calc-lcd-mem {
   color: #1e395b;
   font-family: "Segoe UI", "Cantarell", sans-serif;
-  font-size: 8.6pt;
+  font-size: 9pt;
   font-weight: 700;
   padding-right: 4px;
   padding-bottom: 2px;
 }
 
 .calc-lcd-value {
-  color: #0f1c2e;
+  color: #000000;
   font-family: "Consolas", "Segoe UI", "DejaVu Sans Mono", monospace;
-  font-weight: 600;
-  font-size: 18pt;
+  font-weight: 400;
+  font-size: 20.5pt;
 }
 
 .calc-lcd-value.lcd-sz-xl {
-  font-size: 18pt;
+  font-size: 20.5pt;
 }
 
 .calc-lcd-value.lcd-sz-lg {
-  font-size: 15pt;
+  font-size: 16.5pt;
 }
 
 .calc-lcd-value.lcd-sz-md {
-  font-size: 12.6pt;
+  font-size: 13.5pt;
 }
 
 .calc-lcd-value.lcd-sz-sm {
-  font-size: 10.6pt;
+  font-size: 11pt;
 }
 
 .calc-lcd-value.lcd-sz-xs {
-  font-size: 9.2pt;
+  font-size: 9.5pt;
 }
 
 /* 3. Interactive 64-Bit Programmer Binary Bit-Panel */
 .calc-bit-panel {
-  padding: 5px 8px 4px 8px;
+  padding: 6px 8px 4px 8px;
   border-radius: 3px;
-  border: 1px solid #96a5b6;
-  background-color: #e9f1fa;
+  border: 1px solid #8e9cad;
+  background-color: #dde7f3;
   background-image: linear-gradient(
     to bottom,
-    #e2ecf8 0%,
-    #eef4fc 100%
+    #dce6f3 0%,
+    #e7f0fa 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.84),
@@ -104,8 +130,8 @@
 }
 
 button.calc-bit-btn {
-  min-width: 9px;
-  min-height: 14px;
+  min-width: 10px;
+  min-height: 15px;
   padding: 0 1px;
   margin: 0;
   border-radius: 2px;
@@ -113,10 +139,10 @@ button.calc-bit-btn {
   background-color: transparent;
   background-image: none;
   box-shadow: none;
-  color: #243e5c;
+  color: #1e395b;
   font-family: "Consolas", "DejaVu Sans Mono", monospace;
-  font-size: 8.8pt;
-  font-weight: 600;
+  font-size: 9.2pt;
+  font-weight: 400;
   transition: all 60ms ease-out;
 }
 
@@ -144,101 +170,102 @@ button.calc-bit-btn:disabled {
 .calc-bit-idx {
   color: #5d738d;
   font-family: "Segoe UI", "Cantarell", sans-serif;
-  font-size: 7.4pt;
+  font-size: 7.8pt;
   font-weight: 400;
 }
 
 /* 4. Authentic Windows 7 3-Tier Sculpted Glass Keycaps */
 button.calc-key {
-  min-width: 34px;
-  min-height: 27px;
+  min-width: 38px;
+  min-height: 30px;
   padding: 0 2px;
   margin: 0;
-  border-radius: 3px;
+  border-radius: 2px;
   border: 1px solid #8797aa;
   color: #1e395b;
   font-family: "Segoe UI", "Cantarell", "Noto Sans", sans-serif;
-  font-size: 9.4pt;
-  font-weight: 500;
-  transition: all 75ms ease-out;
+  font-size: 9.6pt;
+  font-weight: 400;
+  transition: all 70ms ease-out;
 }
 
-/* Tier 1: Porcelain-White Top-Gloss Glass Digit Keys (0-9, .) */
+/* Tier 1: Porcelain-White Top-Gloss Glass Digit Keys (0-9) */
 button.calc-key.calc-digit {
-  background-color: #f4f7fb;
+  background-color: #f3f8fd;
   background-image: linear-gradient(
     to bottom,
-    #ffffff 0%,
-    #f4f7fb 48%,
-    #e8eef5 50%,
-    #f6f9fc 100%
+    #f7fbff 0%,
+    #f1f6fc 48%,
+    #e7eff8 50%,
+    #f5f9fe 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.68);
-  color: #172e4c;
-  font-size: 11.4pt;
-  font-weight: 600;
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.72);
+  color: #1e395b;
+  font-size: 12pt;
+  font-weight: 400;
 }
 
-/* Tier 2: Cool Frosted Ice-Silver-Blue Operator & Function Keys */
+/* Tier 2: Cool Frosted Ice-Blue Operator & Function Keys */
 button.calc-key.calc-op,
 button.calc-key.calc-fn,
 button.calc-key.calc-eq,
 button.calc-key.calc-hex {
-  background-color: #e1eaf4;
+  background-color: #dfe9f5;
   background-image: linear-gradient(
     to bottom,
-    #f2f6fb 0%,
-    #e1eaf4 48%,
+    #edf4fc 0%,
+    #e4edf7 48%,
     #d4e0ee 50%,
-    #e6eef7 100%
+    #e1ebf6 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.48);
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.50);
   color: #1e395b;
 }
 
 button.calc-key.calc-op {
-  font-size: 10.6pt;
-  font-weight: 500;
+  font-size: 11pt;
+  font-weight: 400;
 }
 
 button.calc-key.calc-fn {
-  font-size: 8.8pt;
-  font-weight: 500;
+  font-size: 9pt;
+  font-weight: 400;
 }
 
 button.calc-key.calc-hex {
-  font-size: 10pt;
-  font-weight: 600;
-}
-
-button.calc-key.calc-eq {
-  font-size: 13pt;
-  font-weight: 700;
-  color: #163254;
-}
-
-/* Tier 3: Memory Row Soft Frosted Keys (MC, MR, MS, M+, M-) */
-button.calc-key.calc-mem {
-  background-color: #dce6f2;
-  background-image: linear-gradient(
-    to bottom,
-    #eaf1f9 0%,
-    #dde7f3 48%,
-    #d3dfed 50%,
-    #e1eaf5 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.86),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.42);
-  font-size: 8.6pt;
+  font-size: 10.2pt;
   font-weight: 500;
 }
 
-/* Iconic Windows 7 Warm Golden-Amber Hover Glow */
+button.calc-key.calc-eq {
+  font-size: 13.5pt;
+  font-weight: 600;
+  color: #1e395b;
+}
+
+/* Tier 3: Memory Row Soft Matte Ice-Blue Keys (MC, MR, MS, M+, M-) */
+button.calc-key.calc-mem {
+  border-color: #93a3b7;
+  background-color: #d8e3f0;
+  background-image: linear-gradient(
+    to bottom,
+    #e2ebf6 0%,
+    #d8e3f0 48%,
+    #d4e0ee 50%,
+    #dce6f2 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.84),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+/* Iconic Windows 7 Warm Golden-Amber Hover Glow (#FFE082) */
 button.calc-key:hover,
 button.calc-key.calc-digit:hover,
 button.calc-key.calc-op:hover,
@@ -246,19 +273,19 @@ button.calc-key.calc-fn:hover,
 button.calc-key.calc-eq:hover,
 button.calc-key.calc-mem:hover,
 button.calc-key.calc-hex:hover {
-  border-color: #ffbe3b;
-  background-color: #ffe49c;
+  border-color: #ffbd35;
+  background-color: #ffe082;
   background-image: linear-gradient(
     to bottom,
-    #fff5d6 0%,
-    #ffe49c 48%,
-    #ffd166 50%,
-    #ffeb99 100%
+    #fff6d8 0%,
+    #ffe69c 48%,
+    #ffd158 50%,
+    #ffea94 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    inset 0 0 0 1px rgba(255, 246, 206, 0.85),
-    0 0 3px rgba(255, 190, 59, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 0 0 1px rgba(255, 248, 214, 0.88),
+    0 0 3px rgba(255, 190, 56, 0.48);
   color: #132236;
 }
 
@@ -309,23 +336,19 @@ button.calc-key.calc-toggle-on {
   font-weight: 700;
 }
 
-/* Disabled Keycap (e.g. hex keys in Dec mode, sqrt/./% in Programmer mode) */
+/* Disabled Keycap (flat recessed ice-blue matching Win7 Programmer mode) */
 button.calc-key:disabled,
 button.calc-key.calc-digit:disabled,
 button.calc-key.calc-op:disabled,
 button.calc-key.calc-fn:disabled,
 button.calc-key.calc-mem:disabled,
 button.calc-key.calc-hex:disabled {
-  border-color: #b5c2d1;
-  background-color: #e4ecf5;
-  background-image: linear-gradient(
-    to bottom,
-    #e8eff7 0%,
-    #e1e9f3 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52);
-  color: #8c9eb2;
-  opacity: 0.78;
+  border-color: #b4c2d1;
+  background-color: #d9e4f1;
+  background-image: none;
+  box-shadow: none;
+  color: #7c90a8;
+  opacity: 1.0;
 }
 
 /* 5. Recessed Radio Selector Frame (Degrees/Radians & Hex/Dec/Oct/Bin & Qword/Byte) */
@@ -333,23 +356,19 @@ button.calc-key.calc-hex:disabled {
   padding: 3px 6px;
   border-radius: 3px;
   border: 1px solid #96a7ba;
-  background-color: #e4edf7;
-  background-image: linear-gradient(
-    to bottom,
-    #dfe9f5 0%,
-    #eaf2fb 100%
-  );
+  background-color: #dde7f3;
+  background-image: none;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.78),
-    0 1px 0 rgba(255, 255, 255, 0.65);
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 1px 0 rgba(255, 255, 255, 0.68);
 }
 
 checkbutton.calc-radio {
   color: #1e395b;
-  font-size: 8.4pt;
+  font-size: 8.8pt;
   font-weight: 400;
   padding: 1px 2px;
-  min-height: 18px;
+  min-height: 20px;
 }
 
 checkbutton.calc-radio > radio {

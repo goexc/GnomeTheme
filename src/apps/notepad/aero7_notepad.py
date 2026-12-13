@@ -1650,13 +1650,14 @@ class Aero7NotepadWindow(Aero7AppWindow):
             app,
             title="Untitled - Notepad",
             icon_name=APP_ICON,
-            width=760,
-            height=540,
+            width=860,
+            height=580,
             show_min=True,
             show_max=True,
             white_client=True,
             extra_css=CSS_PATH,
         )
+        self.add_css_class("aero7-notepad-window")
 
         self.i18n = BaseI18n(STRINGS, self.gsettings)
         self._prefs = load_prefs()
@@ -1749,6 +1750,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
     def _build_menubar(self) -> None:
         self.menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.menubar.add_css_class("aero7-menubar")
+        self.menubar.add_css_class("notepad-menubar")
 
         self._menu_btns: dict[str, Gtk.Button] = {}
         menu_specs = [
@@ -1823,10 +1825,10 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self.text_view = Gtk.TextView.new_with_buffer(self.buffer)
         self.text_view.add_css_class("notepad-editor")
         self.text_view.add_css_class(self._view_css_class)
-        self.text_view.set_left_margin(4)
-        self.text_view.set_right_margin(4)
-        self.text_view.set_top_margin(3)
-        self.text_view.set_bottom_margin(3)
+        self.text_view.set_left_margin(2)
+        self.text_view.set_right_margin(2)
+        self.text_view.set_top_margin(1)
+        self.text_view.set_bottom_margin(1)
         self.text_view.set_hexpand(True)
         self.text_view.set_vexpand(True)
 

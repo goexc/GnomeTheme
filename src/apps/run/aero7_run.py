@@ -610,8 +610,8 @@ class Aero7RunWindow(Aero7AppWindow):
             app=app,
             title="Run",
             icon_name="system-run",
-            width=424,
-            height=204,
+            width=486,
+            height=236,
             show_min=False,
             show_max=False,
             white_client=True,
@@ -619,7 +619,7 @@ class Aero7RunWindow(Aero7AppWindow):
         )
         self.add_css_class("aero7-run-window")
         self.set_resizable(False)
-        self.set_size_request(424, 204)
+        self.set_size_request(486, 236)
 
         self.i18n = BaseI18n(RUN_STRINGS, self.gsettings)
         self._gsettings_handler_id: int = 0
@@ -663,13 +663,13 @@ class Aero7RunWindow(Aero7AppWindow):
         body.set_hexpand(True)
         body.set_vexpand(True)
 
-        # Row 1: 36x36 color icon + wrapped Windows 7 instruction prompt
-        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        # Row 1: 32x32 color icon + wrapped two-line Windows 7 instruction prompt
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         top_row.set_hexpand(True)
 
         self.hero_icon = make_color_icon(
             "system-run",
-            36,
+            32,
             "aero7-run-hero-icon",
             fallback="utilities-terminal",
         )
@@ -680,13 +680,13 @@ class Aero7RunWindow(Aero7AppWindow):
         self.desc_label.add_css_class("aero7-run-desc")
         self.desc_label.set_wrap(True)
         self.desc_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self.desc_label.set_max_width_chars(46)
+        self.desc_label.set_max_width_chars(50)
         self.desc_label.set_hexpand(True)
         top_row.append(self.desc_label)
         body.append(top_row)
 
         # Row 2: Open: label + Authentic Windows 7 Editable History ComboBox
-        input_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        input_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         input_row.add_css_class("aero7-run-input-row")
         input_row.set_hexpand(True)
 
@@ -764,6 +764,7 @@ class Aero7RunWindow(Aero7AppWindow):
         # 2. Bottom Classic Gray Dialog Footer (#f0f0f0 + 1px #dfdfdf hairline)
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         footer.add_css_class("aero7-dialog-footer")
+        footer.add_css_class("aero7-run-footer")
         footer.set_hexpand(True)
 
         btn_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -772,17 +773,20 @@ class Aero7RunWindow(Aero7AppWindow):
 
         self.ok_btn = Gtk.Button()
         self.ok_btn.add_css_class("aero7-win7-btn")
+        self.ok_btn.add_css_class("aero7-run-btn")
         self.ok_btn.add_css_class("primary")
         self.ok_btn.connect("clicked", self._on_ok_clicked)
         btn_strip.append(self.ok_btn)
 
         self.cancel_btn = Gtk.Button()
         self.cancel_btn.add_css_class("aero7-win7-btn")
+        self.cancel_btn.add_css_class("aero7-run-btn")
         self.cancel_btn.connect("clicked", lambda _b: self.close())
         btn_strip.append(self.cancel_btn)
 
         self.browse_btn = Gtk.Button()
         self.browse_btn.add_css_class("aero7-win7-btn")
+        self.browse_btn.add_css_class("aero7-run-btn")
         self.browse_btn.set_use_underline(True)
         self.browse_btn.connect("clicked", self._on_browse_clicked)
         btn_strip.append(self.browse_btn)

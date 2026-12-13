@@ -300,63 +300,71 @@ textview.gadget-note-view text {
 }
 
 /* --------------------------------------------------------------------------
-   5. Windows 7 Desktop Gadgets Gallery Window
+   5. Windows 7 Desktop Gadgets Gallery Window (Calibrated to Win7 2K@125%)
    -------------------------------------------------------------------------- */
 .gadgets-cmdbar {
   min-height: 34px;
-  padding: 4px 8px;
-  background-color: #e4eef9;
+  padding: 3px 8px;
+  background-color: #e6effa;
   background-image: linear-gradient(
     to bottom,
-    #f6faff 0%,
-    #e5effb 46%,
-    #d6e5f7 50%,
-    #e2edf9 100%
+    #fafcfe 0%,
+    #ecf4fc 47%,
+    #dce8f6 50%,
+    #e8f2fc 100%
   );
-  border-bottom: 1px solid #b5c7dc;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  border-bottom: 1px solid #b5c8dd;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.gadgets-cmd-sep {
+  min-width: 1px;
+  min-height: 17px;
+  margin: 4px 3px;
+  background-color: rgba(134, 162, 194, 0.56);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.78);
 }
 
 button.gadgets-cmd-btn {
-  min-height: 24px;
-  padding: 1px 10px;
-  border-radius: 3px;
+  min-height: 25px;
+  padding: 0 9px;
+  border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
-  color: #16304c;
-  font-size: 8.8pt;
-  font-weight: 500;
-  transition: all 100ms ease-out;
+  color: #1e395b;
+  font-size: 9.2pt;
+  font-weight: 400;
+  transition: all 90ms ease-out;
 }
 
 button.gadgets-cmd-btn.primary {
   border-color: #8ab4de;
   background-image: linear-gradient(
     to bottom,
-    #f4faff 0%,
-    #dceefb 47%,
-    #c6e4fa 50%,
-    #d8eefc 100%
+    #f6fbff 0%,
+    #e0f0fc 47%,
+    #cae5fa 50%,
+    #def1fd 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
   color: #0d3a6b;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 button.gadgets-cmd-btn:hover {
-  border-color: #5c98cf;
+  border-color: #6ea4d6;
   background-image: linear-gradient(
     to bottom,
-    #f6fbff 0%,
-    #dbf0ff 47%,
-    #bce1fc 50%,
-    #d4edff 100%
+    #fafdff 0%,
+    #e0f2ff 47%,
+    #c6e4fc 50%,
+    #dcf0ff 100%
   );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 0 4px rgba(82, 180, 255, 0.36);
+    0 0 3px rgba(82, 180, 255, 0.34);
 }
 
 button.gadgets-cmd-btn:active {
@@ -373,18 +381,21 @@ searchentry.gadgets-search {
   padding: 0 6px;
   border-radius: 2px;
   border: 1px solid #8ea6bf;
+  border-top-color: #7893b0;
   background-color: #ffffff;
   background-image: none;
-  color: #162230;
-  font-size: 8.7pt;
-  box-shadow: inset 0 1px 2px rgba(24, 48, 80, 0.08);
+  color: #101c28;
+  font-size: 9.2pt;
+  box-shadow:
+    inset 0 1px 2px rgba(24, 48, 80, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.72);
 }
 
 searchentry.gadgets-search:focus-within {
   border-color: #3c86cc;
   box-shadow:
     inset 0 1px 2px rgba(24, 48, 80, 0.08),
-    0 0 4px rgba(72, 168, 245, 0.45);
+    0 0 3px rgba(72, 168, 245, 0.45);
 }
 
 .gadgets-grid-wrap {
@@ -392,118 +403,127 @@ searchentry.gadgets-search:focus-within {
 }
 
 flowbox.gadgets-flowbox {
-  padding: 16px 18px;
+  padding: 14px 16px;
   background-color: #ffffff;
 }
 
 flowboxchild.gadgets-tile {
-  padding: 10px 8px 8px 8px;
-  border-radius: 4px;
+  padding: 8px 6px 7px 6px;
+  border-radius: 3px;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
-  transition: all 100ms ease-out;
+  transition: all 90ms ease-out;
 }
 
 flowboxchild.gadgets-tile:hover {
-  border-color: #b4d4f2;
+  border-color: #a8d2f8;
   background-image: linear-gradient(
     to bottom,
     #f8fcff 0%,
-    #eaf5ff 50%,
-    #def0ff 100%
+    #e6f4ff 50%,
+    #dcedfe 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 flowboxchild.gadgets-tile:selected {
   border-color: #6ea8dc;
   background-image: linear-gradient(
     to bottom,
-    #eef8ff 0%,
-    #d6ecff 48%,
-    #c2e2fc 100%
+    #ebf6ff 0%,
+    #d2eafe 48%,
+    #bee0fc 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 1px 3px rgba(28, 92, 158, 0.16);
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .gadgets-tile-name {
-  color: #142232;
-  font-size: 9pt;
-  font-weight: 500;
+  color: #101e2e;
+  font-size: 9.4pt;
+  font-weight: 400;
   margin-top: 2px;
 }
 
 .gadgets-active-badge {
-  padding: 1px 5px;
-  border-radius: 8px;
-  border: 1px solid #3c8e58;
-  background-image: linear-gradient(to bottom, #6dd68c 0%, #3aa85c 100%);
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid #2c7e44;
+  background-image: linear-gradient(to bottom, #6ad088 0%, #349c54 50%, #2a8846 100%);
   color: #ffffff;
-  font-size: 7.2pt;
-  font-weight: 700;
+  font-size: 7.4pt;
+  font-weight: 600;
   text-shadow: 0 1px 1px rgba(10, 48, 22, 0.65);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .gadgets-empty-label {
   color: #5b6e82;
-  font-size: 9.5pt;
+  font-size: 9.6pt;
 }
 
-/* Bottom Windows 7 Details Footer */
+/* Bottom Windows 7 Details Footer (matches Win7 Explorer Details Pane palette) */
 .gadgets-footer {
-  min-height: 76px;
-  padding: 10px 14px;
-  background-color: #eaf2fa;
+  min-height: 72px;
+  padding: 9px 14px;
+  background-color: #f1f5fb;
   background-image: linear-gradient(
     to bottom,
-    #f3f8fe 0%,
-    #e5eff9 52%,
-    #dce8f5 100%
+    #dce6f4 0%,
+    #ebf2fa 14%,
+    #f1f5fb 42%,
+    #e6effa 100%
   );
-  border-top: 1px solid #bdcfe2;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  border-top: 1px solid #b5c9e0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 .gadgets-footer-title {
   color: #0e2c4e;
-  font-size: 10pt;
-  font-weight: 700;
+  font-size: 10.2pt;
+  font-weight: 600;
 }
 
 .gadgets-footer-vendor {
-  color: #5a728c;
-  font-size: 8pt;
+  color: #526a84;
+  font-size: 8.4pt;
   font-weight: 400;
 }
 
 .gadgets-footer-desc {
-  color: #24384e;
-  font-size: 8.6pt;
+  color: #1e3248;
+  font-size: 9pt;
   font-weight: 400;
+}
+
+window.aero7-gadgets-window button.aero7-win7-btn.gadgets-footer-btn {
+  min-width: 88px;
+  min-height: 25px;
+  padding: 1px 10px;
+  border-radius: 2px;
+  font-size: 9.4pt;
 }
 
 /* Bottom Login Autostart Restoration Strip */
 .gadgets-autostart-bar {
-  min-height: 30px;
-  padding: 6px 14px;
-  background-color: #f2f7fc;
+  min-height: 28px;
+  padding: 4px 14px;
+  background-color: #eff4fa;
   background-image: linear-gradient(
     to bottom,
-    #f8fbff 0%,
-    #eaf2fa 100%
+    #f7faff 0%,
+    #e8f0f9 100%
   );
-  border-top: 1px solid #c5d6e8;
+  border-top: 1px solid #c4d4e6;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 checkbutton.gadgets-autostart-check {
   color: #16304c;
-  font-size: 8.8pt;
-  font-weight: 500;
+  font-size: 9pt;
+  font-weight: 400;
 }
 
 /* --------------------------------------------------------------------------

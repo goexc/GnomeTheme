@@ -277,14 +277,15 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             app=app,
             title=self.i18n.t("gallery.title"),
             icon_name="aero7-gadgets",
-            width=640,
-            height=460,
+            width=648,
+            height=468,
             show_min=True,
             show_max=True,
             white_client=True,
             extra_css=GADGETS_CSS_PATH,
         )
-        self.set_size_request(520, 380)
+        self.add_css_class("aero7-gadgets-window")
+        self.set_size_request(540, 388)
 
         self._selected_id: str = "clock"
         self._syncing_autostart: bool = False
@@ -302,8 +303,8 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         self.connect("close-request", self._on_close_request)
 
     def _build_ui(self) -> None:
-        # 1. Top Windows 7 Ice-Blue Gloss Command Bar + Search Filter
-        cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        # 1. Top Windows 7 Ice-Blue Gloss Command Bar + Recessed Search Box
+        cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         cmd_bar.add_css_class("gadgets-cmdbar")
 
         self.btn_add = Gtk.Button()
@@ -311,6 +312,10 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         self.btn_add.add_css_class("primary")
         self.btn_add.connect("clicked", lambda _b: self._launch_selected())
         cmd_bar.append(self.btn_add)
+
+        cmd_sep = Gtk.Box()
+        cmd_sep.add_css_class("gadgets-cmd-sep")
+        cmd_bar.append(cmd_sep)
 
         self.btn_launch_all = Gtk.Button()
         self.btn_launch_all.add_css_class("gadgets-cmd-btn")
@@ -333,7 +338,7 @@ class GadgetsGalleryWindow(Aero7AppWindow):
 
         self.search_entry = Gtk.SearchEntry()
         self.search_entry.add_css_class("gadgets-search")
-        self.search_entry.set_size_request(158, -1)
+        self.search_entry.set_size_request(176, -1)
         self.search_entry.connect("search-changed", self._on_search_changed)
         cmd_bar.append(self.search_entry)
 
@@ -356,8 +361,8 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         self.flow.set_homogeneous(True)
         self.flow.set_min_children_per_line(2)
         self.flow.set_max_children_per_line(5)
-        self.flow.set_column_spacing(10)
-        self.flow.set_row_spacing(12)
+        self.flow.set_column_spacing(8)
+        self.flow.set_row_spacing(10)
         self.flow.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.flow.set_activate_on_single_click(False)
         self.flow.connect("selected-children-changed", self._on_selection_changed)
@@ -418,6 +423,7 @@ class GadgetsGalleryWindow(Aero7AppWindow):
 
         self.btn_footer_add = Gtk.Button()
         self.btn_footer_add.add_css_class("aero7-win7-btn")
+        self.btn_footer_add.add_css_class("gadgets-footer-btn")
         self.btn_footer_add.add_css_class("primary")
         self.btn_footer_add.set_valign(Gtk.Align.CENTER)
         self.btn_footer_add.connect("clicked", lambda _b: self._launch_selected())

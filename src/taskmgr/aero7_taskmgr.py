@@ -366,7 +366,7 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         title_left.set_valign(Gtk.Align.CENTER)
         title_left.set_halign(Gtk.Align.START)
 
-        title_icon = make_color_icon("utilities-system-monitor", 16, "aero7-tm-title-icon")
+        title_icon = make_color_icon("utilities-system-monitor", 18, "aero7-tm-title-icon")
         title_left.append(title_icon)
 
         self.title_label = Gtk.Label(label=self._t("app.title"))
@@ -522,13 +522,13 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _build_processes_page(self) -> None:
         self.proc_cols = [
-            ColumnDef("name", self._t("col.name"), 305, min_width=140, align="left", is_heatmap=False),
-            ColumnDef("status", self._t("col.status"), 76, min_width=56, align="left", is_heatmap=False),
-            ColumnDef("cpu", self._t("col.cpu"), 76, min_width=64, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("memory", self._t("col.memory"), 92, min_width=70, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("disk", self._t("col.disk"), 84, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("network", self._t("col.network"), 84, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("gpu", self._t("col.gpu"), 70, min_width=58, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("name", self._t("col.name"), 316, min_width=140, align="left", is_heatmap=False),
+            ColumnDef("status", self._t("col.status"), 78, min_width=56, align="left", is_heatmap=False),
+            ColumnDef("cpu", self._t("col.cpu"), 78, min_width=64, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("memory", self._t("col.memory"), 94, min_width=70, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("disk", self._t("col.disk"), 86, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("network", self._t("col.network"), 86, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("gpu", self._t("col.gpu"), 72, min_width=58, align="right", is_heatmap=True, header_metric="0%"),
         ]
         self.proc_table = Win10Table(
             self.proc_cols,

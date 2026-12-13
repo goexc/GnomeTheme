@@ -2121,12 +2121,13 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             app,
             title=self.i18n.t("app.title"),
             icon_name="org.gnome.Calculator",
-            width=260,
-            height=368,
+            width=282,
+            height=401,
             show_min=True,
             show_max=False,
             extra_css=Path(__file__).resolve().parent / "calc.css",
         )
+        self.add_css_class("aero7-calc-window")
         # Re-bind BaseI18n to Aero7AppWindow's shared GSettings and subscribe live
         self.i18n = BaseI18n(STRINGS, self.gsettings)
         self.set_aero_title(self.i18n.t("app.title"))
@@ -2177,6 +2178,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         # 1. Classic Windows 7 Menubar
         self.menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.menubar.add_css_class("aero7-menubar")
+        self.menubar.add_css_class("calc-menubar")
 
         self.btn_view = Gtk.Button(label=self._t("menu.view"))
         self.btn_view.add_css_class("aero7-menu-btn")
@@ -2203,7 +2205,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.client_box.append(self.root_body)
 
         # Main Calculator Column
-        self.main_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        self.main_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.main_col.add_css_class("calc-main-col")
         self.main_col.set_hexpand(True)
         self.main_col.set_vexpand(True)
@@ -2216,7 +2218,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self._build_bit_panel()
 
         # 2c. Keypad Area (Left Mode Extensions + Standard 5x6 Pad)
-        self.keypad_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.keypad_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         self.keypad_row.set_hexpand(True)
         self.keypad_row.set_vexpand(True)
         self.main_col.append(self.keypad_row)
@@ -2422,15 +2424,15 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.keypad_row.append(self.sci_box)
 
     def _build_programmer_pad(self) -> None:
-        self.prog_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.prog_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         self.prog_box.set_hexpand(True)
         self.prog_box.set_vexpand(True)
         self.prog_box.set_visible(False)
 
         # Far-left vertical selector strip (Hex/Dec/Oct/Bin + Qword/Dword/Word/Byte)
-        radio_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        radio_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         radio_col.set_vexpand(True)
-        radio_col.set_size_request(86, -1)
+        radio_col.set_size_request(84, -1)
 
         base_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         base_frame.add_css_class("calc-radio-frame")
@@ -2557,7 +2559,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             (4, 4, 1, 2, "=", "calc-eq", "=", self.engine.evaluate),
             # Row 5: 0(span 2 cols) . +
             (0, 5, 2, 1, "0", "calc-digit", "0", lambda: self.engine.input_digit("0")),
-            (2, 5, 1, 1, ".", "calc-digit", ".", self.engine.input_decimal_point),
+            (2, 5, 1, 1, ".", "calc-op", ".", self.engine.input_decimal_point),
             (3, 5, 1, 1, "+", "calc-op", "+", lambda: self.engine.input_operator("+")),
         ]
 
@@ -3041,17 +3043,19 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self._update_window_size()
 
     def _update_window_size(self) -> None:
+        # 1:1 Windows 7 Ultimate SP1 2K@125% GetWindowRect calibration:
+        # Standard 282x401, Scientific 526x401, Programmer 526x483
         has_side = self.side_panel_mode != "none"
-        side_w = 236 if has_side else 0
+        side_w = 248 if has_side else 0
         if self.engine.mode == "standard":
-            w = 260 + side_w
-            h = 384 if has_side else 368
+            w = 282 + side_w
+            h = 412 if has_side else 401
         elif self.engine.mode == "scientific":
-            w = 472 + side_w
-            h = 388 if has_side else 376
+            w = 526 + side_w
+            h = 412 if has_side else 401
         else:
-            w = 504 + side_w
-            h = 450
+            w = 526 + side_w
+            h = 483
         self.set_default_size(w, h)
 
     def _toggle_digit_grouping(self) -> None:

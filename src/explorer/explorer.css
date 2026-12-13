@@ -12,11 +12,11 @@ window.background.csd.aero7-explorer-window {
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.34) 0px,
-    rgba(218, 238, 255, 0.22) 32px,
-    rgba(148, 198, 240, 0.25) 35px,
-    rgba(182, 218, 248, 0.30) 80px,
-    rgba(176, 214, 246, 0.26) 100%
+    rgba(237, 243, 249, 0.24) 0px,
+    rgba(176, 210, 240, 0.15) 32px,
+    rgba(102, 158, 212, 0.20) 35px,
+    rgba(136, 184, 228, 0.24) 80px,
+    rgba(128, 174, 218, 0.22) 100%
   );
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.88),
@@ -967,34 +967,34 @@ label.aero7-video-badge {
 }
 
 .aero7-file-label {
-  color: #141e2a;
-  font-size: 10.5pt;
+  color: #101c28;
+  font-size: 10.2pt;
 }
 
 .aero7-file-sublabel {
   color: #56687c;
-  font-size: 9.8pt;
+  font-size: 9.6pt;
 }
 
-/* Details Table View (28px crisp header + 27px authentic 2K@125% Win7 rows) */
+/* Details Table View (27px crisp Win7 SysHeader32 + 27px authentic 2K@125% rows) */
 .aero7-details-header {
   background-color: #ffffff;
-  background-image: linear-gradient(to bottom, #ffffff 0%, #f6f9fd 78%, #edf3fa 100%);
+  background-image: linear-gradient(to bottom, #ffffff 0%, #f9fbfe 80%, #eef3f9 100%);
   border-bottom: 1px solid #d5dfe8;
 }
 
 button.aero7-col-btn {
-  min-height: 27px;
+  min-height: 26px;
   padding: 0 9px;
   margin: 0;
   border: none;
-  border-right: 1px solid #d9e4f0;
+  border-right: 1px solid #dfe6ef;
   border-radius: 0;
   background-color: transparent;
   background-image: none;
-  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.85);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.92);
   color: #4c607a;
-  font-size: 10pt;
+  font-size: 9.8pt;
   font-weight: 400;
 }
 
@@ -1022,7 +1022,9 @@ button.aero7-col-btn:hover {
     #e3f2ff 100%
   );
   border-right-color: #8eb8df;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 1px 0 0 rgba(150, 191, 229, 0.65);
   color: #163a64;
 }
 
@@ -1032,10 +1034,10 @@ listbox.aero7-details-list {
 }
 
 listbox.aero7-details-list > row {
-  min-height: 25px;
-  padding: 0 5px;
+  min-height: 26px;
+  padding: 0 4px;
   margin: 0;
-  border-radius: 3px;
+  border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
@@ -1106,9 +1108,9 @@ window.aero7-explorer-window:backdrop listbox.aero7-details-list > row:selected 
 }
 
 .aero7-section-title {
-  color: #1e4274;
-  font-size: 11.2pt;
-  font-weight: 500;
+  color: #1e3287;
+  font-size: 10.8pt;
+  font-weight: 400;
 }
 
 .aero7-section-rule {
@@ -1118,8 +1120,8 @@ window.aero7-explorer-window:backdrop listbox.aero7-details-list > row:selected 
 }
 
 .aero7-drive-tile {
-  min-width: 284px;
-  padding: 9px 11px;
+  min-width: 318px;
+  padding: 8px 10px;
   border-radius: 3px;
   border: 1px solid transparent;
   background-color: transparent;
@@ -1152,46 +1154,59 @@ window.aero7-explorer-window:backdrop listbox.aero7-details-list > row:selected 
 }
 
 progressbar.aero7-drive-bar {
-  margin: 3px 0 2px 0;
+  margin: 2px 0 2px 0;
 }
 
 progressbar.aero7-drive-bar > trough {
-  min-height: 13px;
-  min-width: 170px;
+  min-height: 15px;
+  min-width: 224px;
   border-radius: 2px;
-  border: 1px solid #b4bcc6;
+  border: 1px solid #b2b9c2;
   background-color: #eceff3;
-  background-image: linear-gradient(to bottom, #e6e9ed 0%, #f6f8fa 50%, #e4e7ec 100%);
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.08);
+  background-image: linear-gradient(
+    to bottom,
+    #e2e5e9 0%,
+    #f4f6f8 46%,
+    #ffffff 54%,
+    #e7eaee 100%
+  );
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.09);
 }
 
 progressbar.aero7-drive-bar > trough > progress {
-  min-height: 11px;
+  min-height: 13px;
   border-radius: 1px;
   animation: none;
   background-size: 100% 100%;
   background-position: 0 0;
   background-repeat: no-repeat;
-  background-color: #1690d8;
+  background-color: #0e8fd0;
   background-image: linear-gradient(
     to bottom,
-    #86dcff 0%,
-    #2ca8ea 47%,
-    #0e80c8 50%,
-    #2eb2f2 100%
+    #8ee0fa 0%,
+    #32b2e8 46%,
+    #0286c8 50%,
+    #1fa4df 90%,
+    #4cc4f0 100%
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 0 0 1px rgba(0, 96, 152, 0.24);
 }
 
 progressbar.aero7-drive-bar.critical > trough > progress {
-  background-color: #d6261a;
+  background-color: #d62418;
   background-image: linear-gradient(
     to bottom,
-    #ff9c94 0%,
-    #e43b30 47%,
-    #c61c12 50%,
-    #e64c40 100%
+    #ffa8a0 0%,
+    #ec4438 46%,
+    #c8140c 50%,
+    #e2382c 90%,
+    #f46a5e 100%
   );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 0 0 1px rgba(140, 12, 8, 0.26);
 }
 
 /* 10. Optional Right Live Preview Pane */
@@ -1219,19 +1234,19 @@ progressbar.aero7-drive-bar.critical > trough > progress {
 
 /* 11. Iconic Windows 7 Bottom Ice-Blue Gloss Details Pane (65px authentic 2K@125% Win7 proportions) */
 .aero7-details-pane {
-  min-height: 52px;
-  padding: 6px 16px;
+  min-height: 55px;
+  padding: 5px 16px;
   background-color: #f1f5fb;
   background-image: linear-gradient(
     to bottom,
-    #dce6f4 0%,
-    #ebf1fa 12%,
-    #f1f5fb 36%,
-    #eef4fb 84%,
+    #d6e4f3 0%,
+    #e8f0fa 10%,
+    #f1f5fb 32%,
+    #eef4fb 86%,
     #e5eef9 100%
   );
-  border-top: 1px solid #b5cbe2;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  border-top: 1px solid #aebfd4;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 .aero7-details-pane .aero7-thumb-frame {
@@ -1243,30 +1258,30 @@ progressbar.aero7-drive-bar.critical > trough > progress {
 }
 
 .aero7-details-primary-col {
-  margin-right: 8px;
+  margin-right: 10px;
 }
 
 .aero7-details-primary {
-  color: #122438;
-  font-size: 10.8pt;
+  color: #0e1e30;
+  font-size: 10.6pt;
   font-weight: 500;
 }
 
 .aero7-details-sub {
-  color: #54687e;
-  font-size: 9.8pt;
+  color: #52667b;
+  font-size: 9.6pt;
   font-weight: 400;
 }
 
 .aero7-details-key {
-  color: #54687e;
-  font-size: 9.8pt;
+  color: #5a6e84;
+  font-size: 9.4pt;
   font-weight: 400;
 }
 
 .aero7-details-val {
-  color: #182636;
-  font-size: 9.8pt;
+  color: #101c28;
+  font-size: 9.4pt;
   font-weight: 400;
 }
 

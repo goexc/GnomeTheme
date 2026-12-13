@@ -2100,6 +2100,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
             white_client=False,
             extra_css=Path(__file__).resolve().parent / "snipping.css",
         )
+        self.add_css_class("aero7-snipping-window")
         _ensure_compact_css()
 
         self.i18n = BaseI18n(STRINGS, self.gsettings)
@@ -2363,9 +2364,10 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.editor_view.set_hexpand(True)
         self.editor_view.set_vexpand(True)
 
-        # 1. Authentic Win7 Menubar (.aero7-menubar)
-        menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
+        # 1. Authentic Win7 Menubar (.aero7-menubar + compact 22px sn-menubar)
+        menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         menubar.add_css_class("aero7-menubar")
+        menubar.add_css_class("sn-menubar")
 
         self.mb_file = Gtk.Button()
         self.mb_file.add_css_class("aero7-menu-btn")
@@ -2389,9 +2391,10 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
         self.editor_view.append(menubar)
 
-        # 2. Authentic Win7 Ice-Blue Gloss Annotation Toolbar
-        etb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        # 2. Authentic Win7 Ice-Blue Gloss Annotation Toolbar (compact 31px)
+        etb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
         etb.add_css_class("sn-toolbar")
+        etb.add_css_class("sn-toolbar-editor")
 
         # Split Button: [✂ New] | [▾]
         ed_new_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -2635,9 +2638,10 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
         self.editor_view.append(self.stage_overlay)
 
-        # 4. Slim Classic Win7 Status Bar (.aero7-statusbar)
+        # 4. Slim Classic Win7 Status Bar (.aero7-statusbar + compact sn-statusbar)
         sb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         sb.add_css_class("aero7-statusbar")
+        sb.add_css_class("sn-statusbar")
 
         self.sb_dims = Gtk.Label(xalign=0.0)
         self.sb_dims.set_hexpand(True)

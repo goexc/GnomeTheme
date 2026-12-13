@@ -1382,8 +1382,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             app=app,
             title="Windows Photo Viewer",
             icon_name="aero7-photoviewer",
-            width=920,
-            height=640,
+            width=1040,
+            height=700,
             show_min=True,
             show_max=True,
             extra_css=Path(__file__).resolve().parent / "photoviewer.css",
@@ -1477,7 +1477,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def _build_command_bar(self) -> None:
-        self.cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        # 1:1 Windows 7 Photo Viewer top ice-blue command bar (33px compact strip)
+        self.cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
         self.cmd_bar.add_css_class("pv-command-bar")
 
         self.btn_file = Gtk.Button()
@@ -1485,38 +1486,28 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_file.connect("clicked", self._show_file_popover)
         self.cmd_bar.append(self.btn_file)
 
-        self.btn_open_with = Gtk.Button()
-        self.btn_open_with.add_css_class("pv-cmd-btn")
-        self.btn_open_with.connect("clicked", self._show_open_popover)
-        self.cmd_bar.append(self.btn_open_with)
-
         sep1 = Gtk.Box()
         sep1.add_css_class("pv-cmd-sep")
         self.cmd_bar.append(sep1)
-
-        self.btn_cmd_rot_ccw = Gtk.Button()
-        self.btn_cmd_rot_ccw.add_css_class("pv-cmd-btn")
-        self.btn_cmd_rot_ccw.connect("clicked", lambda _b: self.rotate_ccw())
-        self.cmd_bar.append(self.btn_cmd_rot_ccw)
-
-        self.btn_cmd_rot_cw = Gtk.Button()
-        self.btn_cmd_rot_cw.add_css_class("pv-cmd-btn")
-        self.btn_cmd_rot_cw.connect("clicked", lambda _b: self.rotate_cw())
-        self.cmd_bar.append(self.btn_cmd_rot_cw)
-
-        self.btn_cmd_crop = Gtk.ToggleButton()
-        self.btn_cmd_crop.add_css_class("pv-cmd-btn")
-        self.btn_cmd_crop.connect("toggled", self._on_crop_toggled)
-        self.cmd_bar.append(self.btn_cmd_crop)
-
-        sep2 = Gtk.Box()
-        sep2.add_css_class("pv-cmd-sep")
-        self.cmd_bar.append(sep2)
 
         self.btn_print = Gtk.Button()
         self.btn_print.add_css_class("pv-cmd-btn")
         self.btn_print.connect("clicked", lambda _b: self._print_current_image())
         self.cmd_bar.append(self.btn_print)
+
+        self.btn_open_with = Gtk.Button()
+        self.btn_open_with.add_css_class("pv-cmd-btn")
+        self.btn_open_with.connect("clicked", self._show_open_popover)
+        self.cmd_bar.append(self.btn_open_with)
+
+        sep2 = Gtk.Box()
+        sep2.add_css_class("pv-cmd-sep")
+        self.cmd_bar.append(sep2)
+
+        self.btn_cmd_crop = Gtk.ToggleButton()
+        self.btn_cmd_crop.add_css_class("pv-cmd-btn")
+        self.btn_cmd_crop.connect("toggled", self._on_crop_toggled)
+        self.cmd_bar.append(self.btn_cmd_crop)
 
         self.btn_info = Gtk.Button()
         self.btn_info.add_css_class("pv-cmd-btn")
@@ -1527,13 +1518,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         spacer.set_hexpand(True)
         self.cmd_bar.append(spacer)
 
-        self.btn_cmd_slideshow = Gtk.Button()
-        self.btn_cmd_slideshow.add_css_class("pv-cmd-btn")
-        self.btn_cmd_slideshow.connect("clicked", lambda _b: self._toggle_slideshow())
-        self.cmd_bar.append(self.btn_cmd_slideshow)
-
         self.btn_help = Gtk.Button(label="?")
         self.btn_help.add_css_class("pv-help-orb")
+        self.btn_help.set_valign(Gtk.Align.CENTER)
         self.btn_help.connect("clicked", lambda _b: self._show_about_dialog())
         self.cmd_bar.append(self.btn_help)
 
@@ -1826,12 +1813,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_play_orb.add_css_class("pv-play-orb")
         self.btn_play_orb.set_halign(Gtk.Align.CENTER)
         self.btn_play_orb.set_valign(Gtk.Align.CENTER)
-        self.play_orb_glyph = attach_win7_sprite_button(self.btn_play_orb, "pv-play-orb.png", 44, 52)
+        self.play_orb_glyph = attach_win7_sprite_button(self.btn_play_orb, "pv-play-orb.png", 46, 52)
         if self.play_orb_glyph is None:
             self.play_orb_glyph = make_win7_glyph(
                 "play_orb",
-                40,
-                40,
+                44,
+                44,
                 state_cb=lambda: self.slideshow_active and not self.slideshow_paused,
             )
             self.btn_play_orb.set_child(self.play_orb_glyph)
@@ -3698,15 +3685,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
     def _apply_i18n(self) -> None:
         t = self.i18n.t
         self.btn_file.set_label(t("cmd.file"))
-        self.btn_open_with.set_label(t("cmd.open"))
-        self.btn_cmd_rot_ccw.set_label(f"↺ {t('cmd.rot_ccw')}")
-        self.btn_cmd_rot_cw.set_label(f"↻ {t('cmd.rot_cw')}")
-        self.btn_cmd_crop.set_label(f"✂ {t('cmd.crop')}")
-        self.btn_cmd_crop.set_tooltip_text(t("tip.crop"))
         self.btn_print.set_label(t("cmd.print"))
         self.btn_print.set_tooltip_text(t("tip.print"))
+        self.btn_open_with.set_label(t("cmd.open"))
+        self.btn_cmd_crop.set_label(t("cmd.crop"))
+        self.btn_cmd_crop.set_tooltip_text(t("tip.crop"))
         self.btn_info.set_label(t("cmd.info"))
-        self.btn_cmd_slideshow.set_label(f"▶ {t('cmd.slideshow')} (F11)")
 
         self.crop_hint_lbl.set_text(t("crop.hint"))
         self.btn_crop_reset.set_label(t("crop.reset"))
@@ -3778,12 +3762,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         has_multi = len(self.siblings) > 1
 
         self.btn_open_with.set_sensitive(has_file)
-        self.btn_cmd_rot_ccw.set_sensitive(has_img)
-        self.btn_cmd_rot_cw.set_sensitive(has_img)
         self.btn_cmd_crop.set_sensitive(has_img)
         self.btn_print.set_sensitive(has_img)
         self.btn_info.set_sensitive(has_file)
-        self.btn_cmd_slideshow.set_sensitive(has_img)
 
         self.btn_zoom_pop.set_sensitive(has_img)
         self.btn_fit_toggle.set_sensitive(has_img)

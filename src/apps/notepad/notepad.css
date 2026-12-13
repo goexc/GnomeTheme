@@ -3,7 +3,32 @@
    Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 15 (815) via Aero7AppWindow.
    ========================================================================== */
 
-/* 1. Classic Menubar Refinements */
+/* 1. Classic Compact Single-Row Win7 Menubar (22px silver-gray gradient + #D0D7E5 hairline) */
+window.aero7-notepad-window .aero7-menubar.notepad-menubar {
+  min-height: 22px;
+  padding: 0 3px;
+  background-color: #eef1f7;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #f3f5fa 46%,
+    #e5eaf5 50%,
+    #edf0f7 100%
+  );
+  border-bottom: 1px solid #d0d7e5;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+window.aero7-notepad-window button.aero7-menu-btn {
+  min-height: 20px;
+  padding: 0 7px;
+  margin: 1px 0;
+  border-radius: 2px;
+  color: #000000;
+  font-size: 9.3pt;
+  font-weight: 400;
+}
+
 button.aero7-menu-btn.menu-open {
   border-color: #7da2ce;
   background-image: linear-gradient(to bottom, #e6f2fc 0%, #c6e2fb 100%);
@@ -28,52 +53,79 @@ separator.notepad-menu-sep {
   background-color: #d4deea;
 }
 
-/* 2. Pure-White Crisp Editing Canvas */
+/* 2. Pure-White Zero-Margin Editing Canvas & Narrow Win7 Silver Scrollbars */
 scrolledwindow.notepad-scroll {
   background-color: #ffffff;
   border: none;
   box-shadow: none;
+  padding: 0;
+  margin: 0;
 }
 
 scrolledwindow.notepad-scroll > scrollbar {
   background-color: #f0f0f0;
-  border-left: 1px solid #e1e6ec;
+  border-left: 1px solid #d8dde6;
 }
 
 scrolledwindow.notepad-scroll > scrollbar.horizontal {
   border-left: none;
-  border-top: 1px solid #e1e6ec;
+  border-top: 1px solid #d8dde6;
 }
 
 scrolledwindow.notepad-scroll > scrollbar > range > trough {
-  background-color: #f2f4f8;
-  min-width: 14px;
-  min-height: 14px;
+  background-color: #f0f0f0;
+  min-width: 16px;
+  min-height: 16px;
 }
 
 scrolledwindow.notepad-scroll > scrollbar > range > trough > slider {
-  min-width: 12px;
-  min-height: 24px;
+  min-width: 13px;
+  min-height: 26px;
   margin: 1px;
-  border-radius: 2px;
-  border: 1px solid #a8b4c2;
-  background-image: linear-gradient(to right, #f6f8fb 0%, #dde4ee 50%, #cfd8e4 100%);
+  border-radius: 1px;
+  border: 1px solid #a6aeb9;
+  background-image: linear-gradient(
+    to right,
+    #f9fafb 0%,
+    #e6e9ef 48%,
+    #d7dce4 52%,
+    #e4e8ee 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.72);
 }
 
 scrolledwindow.notepad-scroll > scrollbar.horizontal > range > trough > slider {
-  min-width: 24px;
-  min-height: 12px;
-  background-image: linear-gradient(to bottom, #f6f8fb 0%, #dde4ee 50%, #cfd8e4 100%);
+  min-width: 26px;
+  min-height: 13px;
+  background-image: linear-gradient(
+    to bottom,
+    #f9fafb 0%,
+    #e6e9ef 48%,
+    #d7dce4 52%,
+    #e4e8ee 100%
+  );
 }
 
 scrolledwindow.notepad-scroll > scrollbar > range > trough > slider:hover {
   border-color: #5b9bd5;
-  background-image: linear-gradient(to right, #eef7ff 0%, #c6e4fc 50%, #aed6fa 100%);
+  background-image: linear-gradient(
+    to right,
+    #eef7ff 0%,
+    #d4ecfe 48%,
+    #b6dcfb 52%,
+    #cfe8fd 100%
+  );
 }
 
 scrolledwindow.notepad-scroll > scrollbar.horizontal > range > trough > slider:hover {
   border-color: #5b9bd5;
-  background-image: linear-gradient(to bottom, #eef7ff 0%, #c6e4fc 50%, #aed6fa 100%);
+  background-image: linear-gradient(
+    to bottom,
+    #eef7ff 0%,
+    #d4ecfe 48%,
+    #b6dcfb 52%,
+    #cfe8fd 100%
+  );
 }
 
 textview.notepad-editor,
@@ -96,18 +148,24 @@ textview.notepad-editor text selection:backdrop {
   color: #000000;
 }
 
-/* 3. Authentic Bottom Status Bar Cells */
-.notepad-statusbar {
+/* 3. Authentic Compact Classic #F0F0F0 Bottom Status Bar */
+window.aero7-notepad-window .aero7-statusbar.notepad-statusbar {
   min-height: 22px;
   padding: 0;
+  background-color: #f0f0f0;
+  background-image: none;
+  border-top: 1px solid #d7d7d7;
+  box-shadow: inset 0 1px 0 #ffffff;
+  color: #000000;
 }
 
 label.notepad-status-cell {
   min-height: 21px;
   padding: 0 10px;
-  border-left: 1px solid #cfd9e5;
-  color: #1e2c3c;
-  font-size: 8.5pt;
+  border-left: 1px solid #d4d4d4;
+  box-shadow: inset 1px 0 0 #ffffff;
+  color: #000000;
+  font-size: 9pt;
 }
 
 label.notepad-status-cell.clickable:hover {

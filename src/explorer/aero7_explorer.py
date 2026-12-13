@@ -1076,11 +1076,11 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             flow.set_halign(Gtk.Align.START)
 
             for drv in drives:
-                card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
                 card.add_css_class("aero7-drive-tile")
                 card.append(make_color_icon(drv.icon_name, 48, "aero7-file-icon"))
 
-                info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
                 info_col.set_valign(Gtk.Align.CENTER)
                 name_lbl = Gtk.Label(label=drv.name, xalign=0.0)
                 name_lbl.add_css_class("aero7-file-label")
