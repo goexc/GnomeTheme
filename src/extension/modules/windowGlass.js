@@ -27,6 +27,7 @@ const GTK_ALLOW_RE = /(org\.aero7\.|aero7|org\.gnome\.|nautilus|ptyxis|gnome-|ge
 const REDLINE_EXCLUDE_RE = /(potplayer|org\.potplayer\.linux)/i;
 const DESKTOP_EXCLUDE_RE = /(desktop-icons|desktopwindow|ding|nemo-desktop|conky|aero7-gadget-float|aero7-crop-overlay|potplayer|org\.potplayer\.linux|picture-in-picture|plank|albert|ulauncher|rofi|wofi|fuzzel|krunner|guake|tilda|yakuake)/i;
 const EXTENDED_HEADER_RE = /(org\.aero7\.Explorer|aero7_explorer|org\.aero7\.ControlPanel|aero7_control_panel)/i;
+const EXTENSION_PREFS_RE = /org\.gnome\.Shell\.Extensions/i;
 
 const HEADER_BAND_HEIGHT = 54;
 const EXTENDED_HEADER_BAND_HEIGHT = 88;
@@ -310,12 +311,19 @@ export function evaluateWindowGlassPolicy(info, cfg) {
     if (info.skipTaskbar && !info.isDialog)
         return { eligible: false, reason: 'skip-taskbar', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
 
-    // Guard against frameless floating popups / tool palettes masquerading as NORMAL transient windows
-    if (info.isNormal && info.hasTransientParent && info.canMinimize === false && info.canMaximize === false)
-        return { eligible: false, reason: 'floating-transient', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
-
     const fields = [info.appId, info.wmClass, info.wmInst, info.title].filter(Boolean);
     const identity = fields.join(' ');
+
+    // Guard against frameless floating popups / tool palettes masquerading as NORMAL transient windows
+    // (preserve GNOME Shell ExtensionPrefsDialog which may open modal with a transient parent and close-only controls)
+    if (
+        info.isNormal &&
+        info.hasTransientParent &&
+        info.canMinimize === false &&
+        info.canMaximize === false &&
+        !EXTENSION_PREFS_RE.test(identity)
+    )
+        return { eligible: false, reason: 'floating-transient', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
 
     // Redline exclusion: always protect PotPlayer's 0px sharp-corner frameless dark UI
     if (REDLINE_EXCLUDE_RE.test(identity))
