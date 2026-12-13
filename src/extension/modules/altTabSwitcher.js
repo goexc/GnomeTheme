@@ -17,9 +17,12 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {
+    clampRectToMonitor,
+    fitAspectSize,
     getActiveMonitor,
     getMonitorMetrics,
     getMonitorWorkArea,
+    getWorkAreaInsets,
 } from './displayMetrics.js';
 import { createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
@@ -304,9 +307,12 @@ export class AeroAltTabSwitcher {
         const workArea = getMonitorWorkArea(monitor, this._settings);
         const metrics = getMonitorMetrics(monitor, this._settings);
         const at = metrics.altTab;
+        const stageScale = metrics.stageScale || 1;
+        const margin = Math.round(12 * stageScale);
+        const workInsets = getWorkAreaInsets(monitor, workArea);
         this._headerIconSize = at.headerIconSize;
 
-        // Full-monitor transparent click-outside backdrop
+        // Full-monitor transparent click-outside backdrop (clipped so cards never bleed onto adjacent monitor)
         this._overlay = new St.Widget({
             style_class: 'aero7-alttab-overlay',
             layout_manager: new Clutter.FixedLayout(),
@@ -314,6 +320,7 @@ export class AeroAltTabSwitcher {
             y: monitor.y,
             width: monitor.width,
             height: monitor.height,
+            clip_to_allocation: true,
             reactive: true,
             can_focus: true,
         });
@@ -389,14 +396,36 @@ export class AeroAltTabSwitcher {
         topHeader.add_child(this._headerTitleLabel);
         inner.add_child(topHeader);
 
+        // Compute per-monitor bounded card dimensions (prevents overflow on narrow/portrait/secondary monitors)
+        const panelChromeW = Math.round(44 * stageScale);
+        const maxSingleCardW = Math.max(
+            Math.round(112 * stageScale),
+            workArea.width - margin * 2 - panelChromeW
+        );
+        const effCardW = Math.min(at.cardWidth, maxSingleCardW);
+        const widthRatio = effCardW < at.cardWidth ? (effCardW / Math.max(1, at.cardWidth)) : 1.0;
+        const cardMetrics = {
+            ...at,
+            stageScale,
+            cardWidth: effCardW,
+            thumbWidth: Math.max(Math.round(80 * stageScale), Math.round(at.thumbWidth * widthRatio)),
+            thumbHeight: Math.max(Math.round(50 * stageScale), Math.round(at.thumbHeight * widthRatio)),
+        };
+
         // Compute multi-row grid column count within monitor safe width
-        const maxGridW = Math.min(at.maxPanelWidth, Math.max(at.cardWidth + 32, workArea.width - 64));
-        const unitW = at.cardWidth + at.cardSpacing;
-        const maxCols = Math.max(1, Math.min(7, Math.floor((maxGridW - 24) / Math.max(1, unitW))));
+        const maxGridW = Math.min(
+            cardMetrics.maxPanelWidth,
+            Math.max(cardMetrics.cardWidth + Math.round(28 * stageScale), workArea.width - margin * 2 - panelChromeW)
+        );
+        const unitW = cardMetrics.cardWidth + cardMetrics.cardSpacing;
+        const maxCols = Math.max(1, Math.min(7, Math.floor((maxGridW - Math.round(16 * stageScale)) / Math.max(1, unitW))));
         this._cols = Math.min(entries.length, maxCols);
 
-        const gridContentW = this._cols * at.cardWidth + Math.max(0, this._cols - 1) * at.cardSpacing;
-        const maxTitleW = Math.max(at.cardWidth - 16, gridContentW - at.headerIconSize - 24);
+        const gridContentW = this._cols * cardMetrics.cardWidth + Math.max(0, this._cols - 1) * cardMetrics.cardSpacing;
+        const maxTitleW = Math.max(
+            cardMetrics.cardWidth - Math.round(16 * stageScale),
+            gridContentW - cardMetrics.headerIconSize - Math.round(24 * stageScale)
+        );
         this._headerTitleLabel.style = `max-width: ${maxTitleW}px;`;
 
         const rowsContainer = new St.BoxLayout({
@@ -412,11 +441,11 @@ export class AeroAltTabSwitcher {
                 style_class: 'aero7-alttab-row',
                 orientation: Clutter.Orientation.HORIZONTAL,
                 x_align: Clutter.ActorAlign.CENTER,
-                style: `spacing: ${at.cardSpacing}px;`,
+                style: `spacing: ${cardMetrics.cardSpacing}px;`,
             });
             const rowEnd = Math.min(entries.length, rowStart + this._cols);
             for (let i = rowStart; i < rowEnd; i++) {
-                const card = this._buildCard(entries[i], i, at, monitor, wallUri);
+                const card = this._buildCard(entries[i], i, cardMetrics, monitor, wallUri);
                 this._cards.push(card);
                 rowBox.add_child(card);
             }
@@ -424,8 +453,14 @@ export class AeroAltTabSwitcher {
         }
 
         const totalRows = Math.ceil(entries.length / this._cols);
-        const estRowH = at.thumbHeight + at.cardPadding * 2 + 44;
-        const maxGridH = Math.max(estRowH, Math.min(at.maxPanelHeight - 96, workArea.height - 140));
+        const estRowH = cardMetrics.thumbHeight + cardMetrics.cardPadding * 2 + Math.round(44 * stageScale);
+        const maxGridH = Math.max(
+            estRowH,
+            Math.min(
+                cardMetrics.maxPanelHeight - Math.round(96 * stageScale),
+                workArea.height - margin * 2 - Math.round(116 * stageScale)
+            )
+        );
         if (totalRows * estRowH > maxGridH) {
             const scroll = new St.ScrollView({
                 style_class: 'aero7-alttab-scroll',
@@ -453,16 +488,20 @@ export class AeroAltTabSwitcher {
 
         this._applySelection(this._activeIndex, false);
 
-        // Center glass panel inside target monitor's safe work area
+        // Center glass panel inside target monitor's safe work area with strict per-monitor clamping
         const [, natW] = this._panel.get_preferred_width(-1);
         const [, natH] = this._panel.get_preferred_height(-1);
-        const panelW = Math.min(workArea.width - 24, Math.ceil(natW));
-        const panelH = Math.min(workArea.height - 24, Math.ceil(natH));
-        const relWorkX = workArea.x - monitor.x;
-        const relWorkY = workArea.y - monitor.y;
-        const panelX = Math.max(relWorkX + 12, Math.round(relWorkX + (workArea.width - panelW) / 2));
-        const panelY = Math.max(relWorkY + 12, Math.round(relWorkY + (workArea.height - panelH) / 2));
-        this._panel.set_position(panelX, panelY);
+        const reqW = Math.max(1, Math.ceil(natW));
+        const reqH = Math.max(1, Math.ceil(natH));
+        const desiredStageX = Math.round(workArea.x + (workArea.width - Math.min(reqW, workArea.width - margin * 2)) / 2);
+        const desiredStageY = Math.round(workArea.y + (workArea.height - Math.min(reqH, workArea.height - margin * 2)) / 2);
+        const clamped = clampRectToMonitor(desiredStageX, desiredStageY, reqW, reqH, monitor, workInsets, margin);
+        if (clamped.width < reqW || clamped.height < reqH) {
+            this._panel.set_size(clamped.width, clamped.height);
+            if (this._glassBackdrop?.actor)
+                this._glassBackdrop.actor.set_size(clamped.width, clamped.height);
+        }
+        this._panel.set_position(clamped.x - monitor.x, clamped.y - monitor.y);
 
         try {
             this._grab = Main.pushModal(this._overlay, {
@@ -565,33 +604,46 @@ export class AeroAltTabSwitcher {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
+        const stageScale = at.stageScale || 1;
         if (isDesktop) {
             if (wallUri) {
                 const safeUri = wallUri.replace(/"/g, '%22');
-                const scale = Math.min(
-                    at.thumbWidth / Math.max(1, monitor.width),
-                    at.thumbHeight / Math.max(1, monitor.height),
-                    1.0
-                );
+                const fitted = fitAspectSize(monitor.width, monitor.height, at.thumbWidth, at.thumbHeight, {
+                    minW: Math.round(48 * stageScale),
+                    minH: Math.round(30 * stageScale),
+                });
                 previewBin.set_child(new St.Widget({
                     style_class: 'aero7-alttab-desktop-thumb',
-                    width: Math.max(64, Math.round(monitor.width * scale)),
-                    height: Math.max(40, Math.round(monitor.height * scale)),
+                    width: fitted.width,
+                    height: fitted.height,
                     style: `background-image: url("${safeUri}"); background-size: cover; background-position: center;`,
                 }));
             } else {
                 const bgGroup = Main.layoutManager._backgroundGroup;
-                if (bgGroup && !bgGroup.is_finalized?.()) {
-                    const [bw, bh] = bgGroup.get_size();
-                    const scale = Math.min(
-                        at.thumbWidth / Math.max(1, bw),
-                        at.thumbHeight / Math.max(1, bh),
-                        1.0
+                let bgSource = bgGroup;
+                try {
+                    const monBg = Number.isInteger(monitor.index) ? bgGroup?.get_child_at_index?.(monitor.index) : null;
+                    if (monBg && !monBg.is_finalized?.()) {
+                        const [mw, mh] = monBg.get_size();
+                        if (mw > 0 && mh > 0)
+                            bgSource = monBg;
+                    }
+                } catch (_e) {
+                    // Fall back to full background group
+                }
+                if (bgSource && !bgSource.is_finalized?.()) {
+                    const [bw, bh] = bgSource.get_size();
+                    const fitted = fitAspectSize(
+                        bw > 0 ? bw : monitor.width,
+                        bh > 0 ? bh : monitor.height,
+                        at.thumbWidth,
+                        at.thumbHeight,
+                        { minW: Math.round(48 * stageScale), minH: Math.round(30 * stageScale) }
                     );
                     previewBin.set_child(new Clutter.Clone({
-                        source: bgGroup,
-                        width: Math.max(64, Math.round(bw * scale)),
-                        height: Math.max(40, Math.round(bh * scale)),
+                        source: bgSource,
+                        width: fitted.width,
+                        height: fitted.height,
                     }));
                 } else {
                     previewBin.set_child(new St.Icon({
@@ -603,17 +655,26 @@ export class AeroAltTabSwitcher {
         } else {
             const winActor = entry.win?.get_compositor_private?.();
             if (winActor && !winActor.is_finalized?.()) {
-                const [aw, ah] = winActor.get_size();
+                let [aw, ah] = winActor.get_size();
+                if (aw <= 0 || ah <= 0) {
+                    try {
+                        const fr = entry.win.get_frame_rect();
+                        aw = fr.width;
+                        ah = fr.height;
+                    } catch (_e) {
+                        aw = 0;
+                        ah = 0;
+                    }
+                }
                 if (aw > 0 && ah > 0) {
-                    const scale = Math.min(
-                        at.thumbWidth / Math.max(1, aw),
-                        at.thumbHeight / Math.max(1, ah),
-                        1.0
-                    );
+                    const fitted = fitAspectSize(aw, ah, at.thumbWidth, at.thumbHeight, {
+                        minW: Math.round(32 * stageScale),
+                        minH: Math.round(20 * stageScale),
+                    });
                     previewBin.set_child(new Clutter.Clone({
                         source: winActor,
-                        width: Math.max(36, Math.round(aw * scale)),
-                        height: Math.max(24, Math.round(ah * scale)),
+                        width: fitted.width,
+                        height: fitted.height,
                     }));
                 } else if (entry.app) {
                     previewBin.set_child(entry.app.create_icon_texture(Math.round(at.badgeIconSize * 1.6)));

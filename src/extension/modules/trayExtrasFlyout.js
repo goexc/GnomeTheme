@@ -1,10 +1,13 @@
-// Aero7 Glass - System Tray Extras (M2.4):
-// 1. AeroHiddenIconsFlyout: Win7 "Show Hidden Icons" (▲) glass grid bubble (3rd-party panel proxies + quick tools)
+// Aero7 Glass - System Tray Extras (M2.4 / M7.2):
+// 1. AeroHiddenIconsFlyout + SniTrayWatcher: Win7 "Show Hidden Icons" (▲) glass grid bubble
+//    with native pure-GJS Gio.DBus StatusNotifierWatcher / StatusNotifierItem (SNI) aggregator,
+//    ARGB32 IconPixmap renderer, DBusMenu/context actions, pinned-sni-ids toggle, & 3rd-party panel proxies
 // 2. AeroBatteryTray: Automatic /sys/class/power_supply/BAT* detector + Win7 Battery & Power Plan glass flyout
 // 3. AeroInputMethodTray: GNOME InputSourceManager (IBus/XKB) short-code indicator + Win7 language switcher flyout
 
 import Cairo from 'gi://cairo';
 import Clutter from 'gi://Clutter';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
@@ -15,12 +18,108 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as InputSourceManager from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 
 import { launchControlPanel } from './actionCenterFlyout.js';
+import {
+    clampRectToMonitor,
+    getMonitorForActor,
+    getMonitorMetrics,
+    getMonitorWorkArea,
+    getWorkAreaInsets,
+} from './displayMetrics.js';
 import { createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
 
 const POWER_CMD_TIMEOUT_MS = 3500;
 const BATTERY_POLL_IDLE_SEC = 20;
 const BATTERY_POLL_OPEN_SEC = 5;
+
+const SNI_WATCHER_BUS = 'org.kde.StatusNotifierWatcher';
+const SNI_WATCHER_PATH = '/StatusNotifierWatcher';
+const SNI_WATCHER_IFACE = 'org.kde.StatusNotifierWatcher';
+const SNI_ITEM_IFACES = [
+    'org.kde.StatusNotifierItem',
+    'org.freedesktop.StatusNotifierItem',
+];
+const SNI_DEFAULT_ITEM_PATH = '/StatusNotifierItem';
+const DBUS_MENU_IFACE = 'com.canonical.dbusmenu';
+const SNI_DBUS_TIMEOUT_MS = 2500;
+const SNI_FALLBACK_CLAIM_DELAY_MS = 850;
+const SNI_REFRESH_DEBOUNCE_MS = 120;
+const PINNED_SNI_SETTINGS_KEY = 'pinned-sni-ids';
+
+const SNI_WATCHER_IFACE_XML = `
+<node>
+  <interface name="org.kde.StatusNotifierWatcher">
+    <method name="RegisterStatusNotifierItem">
+      <arg name="service" type="s" direction="in"/>
+    </method>
+    <method name="RegisterStatusNotifierHost">
+      <arg name="service" type="s" direction="in"/>
+    </method>
+    <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+    <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+    <property name="ProtocolVersion" type="i" access="read"/>
+    <signal name="StatusNotifierItemRegistered">
+      <arg name="service" type="s"/>
+    </signal>
+    <signal name="StatusNotifierItemUnregistered">
+      <arg name="service" type="s"/>
+    </signal>
+    <signal name="StatusNotifierHostRegistered"/>
+    <signal name="StatusNotifierHostUnregistered"/>
+  </interface>
+</node>`;
+
+const SNI_FALLBACK_STRINGS = {
+    'tray.sniApps': {
+        en: 'App Tray Icons (SNI)',
+        'zh-CN': '应用托盘图标 (SNI)',
+        'zh-TW': '應用程式系統匣圖示 (SNI)',
+        ja: 'アプリ トレイ アイコン (SNI)',
+        ko: '앱 트레이 아이콘 (SNI)',
+    },
+    'tray.pinToTaskbar': {
+        en: 'Show icon on taskbar',
+        'zh-CN': '固定到任务栏托盘',
+        'zh-TW': '釘選到工作列系統匣',
+        ja: 'タスクバーに表示',
+        ko: '작업 표시줄 트레이에 고정',
+    },
+    'tray.hideInPopup': {
+        en: 'Hide in hidden icons popup',
+        'zh-CN': '收纳到隐藏图标气泡',
+        'zh-TW': '收納至隱藏圖示氣泡',
+        ja: '隠れたインジケーターに収納',
+        ko: '숨겨진 아이콘 팝업으로 이동',
+    },
+    'tray.sniActivate': {
+        en: 'Open / Activate',
+        'zh-CN': '打开 / 激活',
+        'zh-TW': '開啟 / 啟用',
+        ja: '開く / アクティブ化',
+        ko: '열기 / 활성화',
+    },
+    'tray.sniSecondaryActivate': {
+        en: 'Secondary Action',
+        'zh-CN': '次要操作',
+        'zh-TW': '次要動作',
+        ja: 'セカンダリ操作',
+        ko: '보조 동작',
+    },
+    'tray.sniContextMenu': {
+        en: 'App Context Menu',
+        'zh-CN': '应用右键菜单',
+        'zh-TW': '應用程式右鍵選單',
+        ja: 'アプリ メニューを開く',
+        ko: '앱 컨텍스트 메뉴',
+    },
+    'tray.sniPinnedBadge': {
+        en: 'Pinned',
+        'zh-CN': '已置顶',
+        'zh-TW': '已釘選',
+        ja: 'ピン留め',
+        ko: '고정됨',
+    },
+};
 
 const STOCK_PANEL_ROLES = new Set([
     'activities',
@@ -244,12 +343,1298 @@ export function resolveInputShortCode(source) {
     return base.slice(0, 2).toUpperCase();
 }
 
+// === NATIVE STATUSNOTIFIERITEM (SNI) DBUS HELPERS & WATCHER (M7.2) ===
+
+function parseSniServiceId(rawService, fallbackSender = null) {
+    const raw = String(rawService || '').trim();
+    if (!raw)
+        return null;
+
+    let busName = '';
+    let objectPath = SNI_DEFAULT_ITEM_PATH;
+
+    if (raw.startsWith('/')) {
+        busName = String(fallbackSender || '').trim();
+        objectPath = raw;
+    } else {
+        const slashIdx = raw.indexOf('/');
+        if (slashIdx > 0) {
+            busName = raw.slice(0, slashIdx).trim();
+            objectPath = raw.slice(slashIdx).trim();
+        } else {
+            busName = raw;
+            objectPath = SNI_DEFAULT_ITEM_PATH;
+        }
+    }
+
+    if (!busName || /\s/.test(busName) || !objectPath.startsWith('/'))
+        return null;
+
+    return {
+        serviceKey: `${busName}${objectPath}`,
+        busName,
+        objectPath,
+    };
+}
+
+function stripHtmlMarkup(text) {
+    if (!text)
+        return '';
+    return String(text)
+        .replace(/<br\s*\/?>/gi, ' ')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function unwrapVariant(val) {
+    let cur = val;
+    let guard = 0;
+    while (cur && typeof cur.get_type_string === 'function' && cur.get_type_string() === 'v' && guard < 4) {
+        cur = cur.get_variant();
+        guard += 1;
+    }
+    return cur;
+}
+
+function variantToString(val) {
+    const v = unwrapVariant(val);
+    if (typeof v === 'string')
+        return v.trim();
+    if (v && typeof v.get_type_string === 'function') {
+        const tStr = v.get_type_string();
+        if (tStr === 's' || tStr === 'o' || tStr === 'g') {
+            try {
+                return String(v.get_string()[0] || '').trim();
+            } catch (_e) {
+                return '';
+            }
+        }
+    }
+    return '';
+}
+
+function variantToBool(val) {
+    const v = unwrapVariant(val);
+    if (typeof v === 'boolean')
+        return v;
+    if (v && typeof v.get_type_string === 'function' && v.get_type_string() === 'b') {
+        try {
+            return Boolean(v.get_boolean());
+        } catch (_e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+function extractByteArray(val) {
+    const v = unwrapVariant(val);
+    if (!v)
+        return null;
+    if (v instanceof Uint8Array)
+        return v;
+    if (typeof v.get_data_as_bytes === 'function') {
+        try {
+            const gbytes = v.get_data_as_bytes();
+            return gbytes ? gbytes.toArray() : null;
+        } catch (_e) {
+            return null;
+        }
+    }
+    if (typeof v.toArray === 'function') {
+        try {
+            const arr = v.toArray();
+            return arr instanceof Uint8Array ? arr : Uint8Array.from(arr);
+        } catch (_e) {
+            return null;
+        }
+    }
+    if (Array.isArray(v))
+        return Uint8Array.from(v);
+    return null;
+}
+
+function extractBestSniPixmap(variantVal, targetSize = 24) {
+    const v = unwrapVariant(variantVal);
+    if (!v)
+        return null;
+
+    const candidates = [];
+    try {
+        if (typeof v.n_children === 'function') {
+            const n = Math.min(16, v.n_children());
+            for (let i = 0; i < n; i++) {
+                const entry = v.get_child_value(i);
+                if (!entry || typeof entry.n_children !== 'function' || entry.n_children() < 3)
+                    continue;
+                const w = entry.get_child_value(0).get_int32();
+                const h = entry.get_child_value(1).get_int32();
+                if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0 || w > 512 || h > 512)
+                    continue;
+                const bytes = extractByteArray(entry.get_child_value(2));
+                const needed = w * h * 4;
+                if (!bytes || bytes.length < needed)
+                    continue;
+                // Skip all-transparent blank pixmaps so callers fall back cleanly to IconName
+                let hasVisiblePixel = false;
+                for (let p = 0; p < needed; p += 4) {
+                    if (bytes[p] > 0) {
+                        hasVisiblePixel = true;
+                        break;
+                    }
+                }
+                if (hasVisiblePixel)
+                    candidates.push({ width: w, height: h, bytes });
+            }
+        }
+    } catch (_e) {
+        return null;
+    }
+
+    if (candidates.length === 0)
+        return null;
+
+    candidates.sort((a, b) => Math.max(a.width, a.height) - Math.max(b.width, b.height));
+    for (const c of candidates) {
+        if (Math.max(c.width, c.height) >= targetSize)
+            return c;
+    }
+    return candidates[candidates.length - 1];
+}
+
+function pixmapToGIcon(pixmap) {
+    if (!pixmap || !pixmap.bytes || pixmap.width <= 0 || pixmap.height <= 0)
+        return null;
+    const needed = pixmap.width * pixmap.height * 4;
+    if (pixmap.bytes.length < needed)
+        return null;
+    try {
+        // SNI IconPixmap uses ARGB32 in network byte order ([A, R, G, B]); convert to straight RGBA
+        const src = pixmap.bytes;
+        const rgba = new Uint8Array(needed);
+        for (let i = 0; i < needed; i += 4) {
+            rgba[i] = src[i + 1];
+            rgba[i + 1] = src[i + 2];
+            rgba[i + 2] = src[i + 3];
+            rgba[i + 3] = src[i];
+        }
+        const pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(
+            GLib.Bytes.new(rgba),
+            GdkPixbuf.Colorspace.RGB,
+            true,
+            8,
+            pixmap.width,
+            pixmap.height,
+            pixmap.width * 4
+        );
+        if (!pixbuf)
+            return null;
+        try {
+            const [ok, pngBuf] = pixbuf.save_to_bufferv('png', [], []);
+            if (ok && pngBuf && pngBuf.length > 0)
+                return Gio.BytesIcon.new(GLib.Bytes.new(pngBuf));
+        } catch (_e) {
+            // Fall through to GdkPixbuf as Gio.Icon
+        }
+        if (pixbuf instanceof Gio.Icon)
+            return pixbuf;
+    } catch (_e) {
+        return null;
+    }
+    return null;
+}
+
+function createPixmapCairoWidget(pixmap, displaySize = 20) {
+    const size = Math.max(12, Math.round(displaySize));
+    const area = new St.DrawingArea({
+        width: size,
+        height: size,
+        x_align: Clutter.ActorAlign.CENTER,
+        y_align: Clutter.ActorAlign.CENTER,
+    });
+    area.connect('repaint', (drawingArea) => {
+        const cr = drawingArea.get_context();
+        try {
+            const [aw, ah] = drawingArea.get_surface_size();
+            const surfW = aw || size;
+            const surfH = ah || size;
+            const dstW = Math.max(1, Math.min(32, Math.round(surfW)));
+            const dstH = Math.max(1, Math.min(32, Math.round(surfH)));
+            const srcW = pixmap.width;
+            const srcH = pixmap.height;
+            const data = pixmap.bytes;
+            const cellW = surfW / dstW;
+            const cellH = surfH / dstH;
+
+            cr.setOperator(Cairo.Operator.CLEAR);
+            cr.paint();
+            cr.setOperator(Cairo.Operator.OVER);
+
+            for (let dy = 0; dy < dstH; dy++) {
+                const sy = Math.min(srcH - 1, Math.floor(((dy + 0.5) * srcH) / dstH));
+                let dx = 0;
+                while (dx < dstW) {
+                    const sx = Math.min(srcW - 1, Math.floor(((dx + 0.5) * srcW) / dstW));
+                    const off = (sy * srcW + sx) * 4;
+                    const a = data[off];
+                    if (a === 0) {
+                        dx += 1;
+                        continue;
+                    }
+                    const r = data[off + 1];
+                    const g = data[off + 2];
+                    const b = data[off + 3];
+                    let run = 1;
+                    while (dx + run < dstW) {
+                        const nsx = Math.min(srcW - 1, Math.floor(((dx + run + 0.5) * srcW) / dstW));
+                        const noff = (sy * srcW + nsx) * 4;
+                        if (data[noff] === a && data[noff + 1] === r &&
+                            data[noff + 2] === g && data[noff + 3] === b) {
+                            run += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    cr.setSourceRGBA(r / 255, g / 255, b / 255, a / 255);
+                    cr.rectangle(dx * cellW, dy * cellH, run * cellW + 0.15, cellH + 0.15);
+                    cr.fill();
+                    dx += run;
+                }
+            }
+        } catch (_e) {
+            // Gracefully ignore malformed pixmap frames
+        } finally {
+            cr.$dispose();
+        }
+    });
+    return area;
+}
+
+function findIconFileInThemePath(themePath, iconName) {
+    if (!themePath || !iconName || iconName.includes('..'))
+        return null;
+    const exts = /\.(png|svg|xpm|ico)$/i.test(iconName) ? [''] : ['.svg', '.png', ''];
+    const dirs = [
+        themePath,
+        GLib.build_filenamev([themePath, 'hicolor', 'scalable', 'apps']),
+        GLib.build_filenamev([themePath, 'hicolor', '32x32', 'apps']),
+        GLib.build_filenamev([themePath, 'hicolor', '24x24', 'apps']),
+        GLib.build_filenamev([themePath, 'hicolor', '22x22', 'apps']),
+        GLib.build_filenamev([themePath, 'hicolor', '48x48', 'apps']),
+    ];
+    for (const dir of dirs) {
+        for (const ext of exts) {
+            const candidate = GLib.build_filenamev([dir, `${iconName}${ext}`]);
+            try {
+                if (GLib.file_test(candidate, GLib.FileTest.IS_REGULAR))
+                    return Gio.FileIcon.new(Gio.File.new_for_path(candidate));
+            } catch (_e) {
+                // Continue
+            }
+        }
+    }
+    return null;
+}
+
+function createSniIconActor(item, iconSize = 20, stageSize = 20) {
+    try {
+        if (item?.iconName) {
+            if (item.iconName.startsWith('/') && GLib.file_test(item.iconName, GLib.FileTest.IS_REGULAR)) {
+                return new St.Icon({
+                    style_class: 'aero7-hidden-tile-icon',
+                    gicon: Gio.FileIcon.new(Gio.File.new_for_path(item.iconName)),
+                    icon_size: iconSize,
+                    x_align: Clutter.ActorAlign.CENTER,
+                });
+            }
+            if (item.iconThemePath) {
+                const fileIcon = findIconFileInThemePath(item.iconThemePath, item.iconName);
+                if (fileIcon) {
+                    return new St.Icon({
+                        style_class: 'aero7-hidden-tile-icon',
+                        gicon: fileIcon,
+                        icon_size: iconSize,
+                        x_align: Clutter.ActorAlign.CENTER,
+                    });
+                }
+            }
+        }
+        if (item?.pixmapGIcon) {
+            return new St.Icon({
+                style_class: 'aero7-hidden-tile-icon',
+                gicon: item.pixmapGIcon,
+                icon_size: iconSize,
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+        }
+        if (item?.pixmap)
+            return createPixmapCairoWidget(item.pixmap, stageSize);
+        if (item?.iconName) {
+            return new St.Icon({
+                style_class: 'aero7-hidden-tile-icon',
+                icon_name: item.iconName,
+                icon_size: iconSize,
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+        }
+    } catch (_e) {
+        // Fall back to generic symbolic icon below
+    }
+    return new St.Icon({
+        style_class: 'aero7-hidden-tile-icon',
+        icon_name: 'application-x-executable-symbolic',
+        icon_size: iconSize,
+        x_align: Clutter.ActorAlign.CENTER,
+    });
+}
+
+function parseSniToolTip(val) {
+    const v = unwrapVariant(val);
+    if (!v || typeof v.n_children !== 'function' || v.n_children() < 4)
+        return { title: '', body: '' };
+    try {
+        const title = stripHtmlMarkup(variantToString(v.get_child_value(2)));
+        const body = stripHtmlMarkup(variantToString(v.get_child_value(3)));
+        return { title, body };
+    } catch (_e) {
+        return { title: '', body: '' };
+    }
+}
+
+function parseSniPropertiesDict(dictVariant) {
+    const out = {
+        id: '',
+        title: '',
+        status: 'Active',
+        category: '',
+        iconName: '',
+        attentionIconName: '',
+        iconThemePath: '',
+        pixmap: null,
+        attentionPixmap: null,
+        tooltipTitle: '',
+        tooltipBody: '',
+        menuPath: '',
+        itemIsMenu: false,
+        xAyatanaLabel: '',
+    };
+
+    if (!dictVariant || typeof dictVariant.n_children !== 'function')
+        return out;
+
+    try {
+        const n = dictVariant.n_children();
+        for (let i = 0; i < n; i++) {
+            const entry = dictVariant.get_child_value(i);
+            if (!entry || entry.n_children() < 2)
+                continue;
+            const key = variantToString(entry.get_child_value(0));
+            const rawVal = entry.get_child_value(1);
+            switch (key) {
+            case 'Id':
+                out.id = variantToString(rawVal);
+                break;
+            case 'Title':
+                out.title = stripHtmlMarkup(variantToString(rawVal));
+                break;
+            case 'Status':
+                out.status = variantToString(rawVal) || 'Active';
+                break;
+            case 'Category':
+                out.category = variantToString(rawVal);
+                break;
+            case 'IconName':
+                out.iconName = variantToString(rawVal);
+                break;
+            case 'AttentionIconName':
+                out.attentionIconName = variantToString(rawVal);
+                break;
+            case 'IconThemePath':
+                out.iconThemePath = variantToString(rawVal);
+                break;
+            case 'IconPixmap':
+                out.pixmap = extractBestSniPixmap(rawVal, 24);
+                break;
+            case 'AttentionIconPixmap':
+                out.attentionPixmap = extractBestSniPixmap(rawVal, 24);
+                break;
+            case 'ToolTip': {
+                const tt = parseSniToolTip(rawVal);
+                out.tooltipTitle = tt.title;
+                out.tooltipBody = tt.body;
+                break;
+            }
+            case 'Menu':
+                out.menuPath = variantToString(rawVal);
+                break;
+            case 'ItemIsMenu':
+                out.itemIsMenu = variantToBool(rawVal);
+                break;
+            case 'XAyatanaLabel':
+            case 'Label':
+                out.xAyatanaLabel = stripHtmlMarkup(variantToString(rawVal));
+                break;
+            default:
+                break;
+            }
+        }
+    } catch (_e) {
+        // Keep partially parsed properties
+    }
+    return out;
+}
+
+/**
+ * Pure-GJS asynchronous StatusNotifierItem (SNI) DBus discovery & lightweight fallback watcher.
+ * - Non-intrusively attaches to any existing `org.kde.StatusNotifierWatcher` (e.g. AppIndicator)
+ *   without ever claiming or stealing the bus name.
+ * - Only when no Watcher is present in the session (after a short startup grace delay), exports a
+ *   lightweight `ALLOW_REPLACEMENT` fallback `org.kde.StatusNotifierWatcher` that yields immediately
+ *   if another Watcher starts later, and fully unexports/releases everything on `destroy()`.
+ */
+export class SniTrayWatcher {
+    constructor(options = {}) {
+        this._onChanged = typeof options.onChanged === 'function' ? options.onChanged : null;
+        this._allowFallbackWatcher = options.allowFallbackWatcher !== false;
+
+        this._destroyed = false;
+        this._cancellable = new Gio.Cancellable();
+        this._mode = 'idle'; // 'idle' | 'external' | 'fallback'
+        this._extWatcherOwner = null;
+        this._watcherNameWatchId = 0;
+        this._extWatcherSubIds = [];
+
+        this._fallbackDelayTimerId = 0;
+        this._ownNameId = 0;
+        this._exportedWatcher = null;
+        this._nameOwnerSubId = 0;
+        this._fallbackItems = new Map(); // serviceKey -> { busName, objectPath, ownerBus }
+        this._fallbackHosts = new Set();
+
+        this._items = new Map(); // serviceKey -> item record
+        this._refreshTimers = new Map(); // serviceKey -> GLib timeout id
+
+        this._startWatching();
+    }
+
+    get mode() {
+        return this._mode;
+    }
+
+    getItems() {
+        const list = [];
+        for (const item of this._items.values()) {
+            if (!item || item.status === 'Passive')
+                continue;
+            list.push(item);
+        }
+        return list;
+    }
+
+    _emitChanged() {
+        if (this._destroyed || !this._onChanged)
+            return;
+        try {
+            this._onChanged();
+        } catch (_e) {
+            // Ignore listener errors
+        }
+    }
+
+    _startWatching() {
+        if (this._destroyed || this._watcherNameWatchId)
+            return;
+        try {
+            this._watcherNameWatchId = Gio.bus_watch_name_on_connection(
+                Gio.DBus.session,
+                SNI_WATCHER_BUS,
+                Gio.BusNameWatcherFlags.NONE,
+                (conn, _name, nameOwner) => this._onWatcherAppeared(conn, nameOwner),
+                () => this._onWatcherVanished()
+            );
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Could not watch org.kde.StatusNotifierWatcher');
+        }
+    }
+
+    _cancelFallbackDelay() {
+        if (this._fallbackDelayTimerId) {
+            GLib.Source.remove(this._fallbackDelayTimerId);
+            this._fallbackDelayTimerId = 0;
+        }
+    }
+
+    _clearExternalWatcherSubs() {
+        for (const subId of this._extWatcherSubIds) {
+            try {
+                Gio.DBus.session.signal_unsubscribe(subId);
+            } catch (_e) {
+                // Ignore
+            }
+        }
+        this._extWatcherSubIds = [];
+        this._extWatcherOwner = null;
+    }
+
+    _onWatcherAppeared(conn, nameOwner) {
+        if (this._destroyed)
+            return;
+        this._cancelFallbackDelay();
+
+        // If we are the current fallback owner, stay in fallback mode
+        const selfName = conn?.get_unique_name?.();
+        if (nameOwner && selfName && nameOwner === selfName)
+            return;
+
+        // An external StatusNotifierWatcher exists (e.g. AppIndicator extension):
+        // stay strictly non-intrusive and release our fallback if active.
+        this._stopFallbackWatcher();
+        this._clearExternalWatcherSubs();
+        this._pruneItemsBySource('fallback');
+
+        this._mode = 'external';
+        this._extWatcherOwner = nameOwner || SNI_WATCHER_BUS;
+
+        const targetSender = nameOwner || null;
+        try {
+            const regSubId = Gio.DBus.session.signal_subscribe(
+                targetSender,
+                SNI_WATCHER_IFACE,
+                'StatusNotifierItemRegistered',
+                SNI_WATCHER_PATH,
+                null,
+                Gio.DBusSignalFlags.NONE,
+                (_c, _s, _p, _i, _sig, params) => {
+                    if (this._destroyed || !params || params.n_children() < 1)
+                        return;
+                    const rawSvc = variantToString(params.get_child_value(0));
+                    const parsed = parseSniServiceId(rawSvc);
+                    if (parsed)
+                        this._upsertItem(parsed.serviceKey, parsed.busName, parsed.objectPath, 'external');
+                }
+            );
+            this._extWatcherSubIds.push(regSubId);
+
+            const unregSubId = Gio.DBus.session.signal_subscribe(
+                targetSender,
+                SNI_WATCHER_IFACE,
+                'StatusNotifierItemUnregistered',
+                SNI_WATCHER_PATH,
+                null,
+                Gio.DBusSignalFlags.NONE,
+                (_c, _s, _p, _i, _sig, params) => {
+                    if (this._destroyed || !params || params.n_children() < 1)
+                        return;
+                    const rawSvc = variantToString(params.get_child_value(0));
+                    this._removeItemByRawService(rawSvc);
+                }
+            );
+            this._extWatcherSubIds.push(unregSubId);
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Could not subscribe to external SNI Watcher signals');
+        }
+
+        // Politely announce ourselves as an SNI host (spec-compliant, multi-host safe)
+        const hostId = `org.aero7.StatusNotifierHost-${GLib.get_real_time()}`;
+        try {
+            Gio.DBus.session.call(
+                this._extWatcherOwner,
+                SNI_WATCHER_PATH,
+                SNI_WATCHER_IFACE,
+                'RegisterStatusNotifierHost',
+                new GLib.Variant('(s)', [hostId]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                SNI_DBUS_TIMEOUT_MS,
+                this._cancellable,
+                (c, res) => {
+                    try { c.call_finish(res); } catch (_e) { /* optional */ }
+                }
+            );
+        } catch (_e) {
+            // Optional host registration
+        }
+
+        this._queryExternalWatcherItems(this._extWatcherOwner);
+    }
+
+    _queryExternalWatcherItems(watcherOwner) {
+        if (this._destroyed)
+            return;
+        try {
+            Gio.DBus.session.call(
+                watcherOwner || SNI_WATCHER_BUS,
+                SNI_WATCHER_PATH,
+                'org.freedesktop.DBus.Properties',
+                'Get',
+                new GLib.Variant('(ss)', [SNI_WATCHER_IFACE, 'RegisteredStatusNotifierItems']),
+                null,
+                Gio.DBusCallFlags.NONE,
+                SNI_DBUS_TIMEOUT_MS,
+                this._cancellable,
+                (conn, res) => {
+                    if (this._destroyed || this._cancellable.is_cancelled())
+                        return;
+                    try {
+                        const reply = conn.call_finish(res);
+                        if (!reply || reply.n_children() < 1)
+                            return;
+                        const arrVar = unwrapVariant(reply.get_child_value(0));
+                        const seenKeys = new Set();
+                        if (arrVar && typeof arrVar.n_children === 'function') {
+                            const n = arrVar.n_children();
+                            for (let i = 0; i < n; i++) {
+                                const rawSvc = variantToString(arrVar.get_child_value(i));
+                                const parsed = parseSniServiceId(rawSvc);
+                                if (parsed) {
+                                    seenKeys.add(parsed.serviceKey);
+                                    this._upsertItem(parsed.serviceKey, parsed.busName, parsed.objectPath, 'external');
+                                }
+                            }
+                        }
+                        // Prune stale external items no longer listed by the watcher
+                        for (const [key, item] of [...this._items.entries()]) {
+                            if (item.source === 'external' && !seenKeys.has(key))
+                                this._removeItem(key);
+                        }
+                    } catch (_e) {
+                        // External watcher may have vanished mid-call
+                    }
+                }
+            );
+        } catch (_e) {
+            // Ignore
+        }
+    }
+
+    _onWatcherVanished() {
+        if (this._destroyed)
+            return;
+        this._clearExternalWatcherSubs();
+        this._pruneItemsBySource('external');
+        if (this._mode === 'external')
+            this._mode = 'idle';
+
+        if (!this._allowFallbackWatcher || this._ownNameId)
+            return;
+
+        // Wait briefly before exporting fallback watcher so login-time AppIndicator extensions win cleanly
+        this._cancelFallbackDelay();
+        this._fallbackDelayTimerId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            SNI_FALLBACK_CLAIM_DELAY_MS,
+            () => {
+                this._fallbackDelayTimerId = 0;
+                if (!this._destroyed && this._mode === 'idle' && !this._ownNameId)
+                    this._startFallbackWatcher();
+                return GLib.SOURCE_REMOVE;
+            }
+        );
+    }
+
+    _startFallbackWatcher() {
+        if (this._destroyed || this._ownNameId)
+            return;
+
+        try {
+            this._ownNameId = Gio.bus_own_name_on_connection(
+                Gio.DBus.session,
+                SNI_WATCHER_BUS,
+                Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT,
+                (conn) => this._onFallbackNameAcquired(conn),
+                () => this._onFallbackNameLost()
+            );
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Could not start lightweight fallback SNI Watcher');
+            this._ownNameId = 0;
+        }
+    }
+
+    _onFallbackNameAcquired(conn) {
+        if (this._destroyed) {
+            this._stopFallbackWatcher();
+            return;
+        }
+        this._mode = 'fallback';
+
+        const self = this;
+        const watcherImpl = {
+            RegisterStatusNotifierItemAsync(params, invocation) {
+                const rawSvc = Array.isArray(params) ? params[0] : '';
+                const sender = invocation?.get_sender?.() || '';
+                const parsed = parseSniServiceId(rawSvc, sender);
+                if (parsed && !self._destroyed) {
+                    self._fallbackItems.set(parsed.serviceKey, {
+                        busName: parsed.busName,
+                        objectPath: parsed.objectPath,
+                        ownerBus: sender || parsed.busName,
+                    });
+                    self._emitFallbackWatcherSignal('StatusNotifierItemRegistered', parsed.serviceKey);
+                    self._emitFallbackItemsProperty();
+                    self._upsertItem(parsed.serviceKey, parsed.busName, parsed.objectPath, 'fallback');
+                }
+                try {
+                    invocation.return_value(null);
+                } catch (_e) {
+                    // Ignore
+                }
+            },
+            RegisterStatusNotifierHostAsync(params, invocation) {
+                const hostSvc = String(Array.isArray(params) ? params[0] : '').trim();
+                if (hostSvc && !self._destroyed) {
+                    self._fallbackHosts.add(hostSvc);
+                    try {
+                        self._exportedWatcher?.emit_signal('StatusNotifierHostRegistered', null);
+                    } catch (_e) {
+                        // Ignore
+                    }
+                }
+                try {
+                    invocation.return_value(null);
+                } catch (_e) {
+                    // Ignore
+                }
+            },
+            get RegisteredStatusNotifierItems() {
+                return [...self._fallbackItems.keys()];
+            },
+            get IsStatusNotifierHostRegistered() {
+                return true;
+            },
+            get ProtocolVersion() {
+                return 0;
+            },
+        };
+
+        try {
+            this._exportedWatcher = Gio.DBusExportedObject.wrapJSObject(SNI_WATCHER_IFACE_XML, watcherImpl);
+            this._exportedWatcher.export(conn, SNI_WATCHER_PATH);
+            try {
+                this._exportedWatcher.emit_signal('StatusNotifierHostRegistered', null);
+            } catch (_e) {
+                // Ignore
+            }
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Failed to export fallback SNI Watcher object');
+            this._stopFallbackWatcher();
+            return;
+        }
+
+        // Watch bus disconnect events so exited apps are automatically unregistered
+        if (!this._nameOwnerSubId) {
+            try {
+                this._nameOwnerSubId = Gio.DBus.session.signal_subscribe(
+                    'org.freedesktop.DBus',
+                    'org.freedesktop.DBus',
+                    'NameOwnerChanged',
+                    '/org/freedesktop/DBus',
+                    null,
+                    Gio.DBusSignalFlags.NONE,
+                    (_c, _s, _p, _i, _sig, params) => {
+                        if (this._destroyed || !params || params.n_children() < 3)
+                            return;
+                        const name = variantToString(params.get_child_value(0));
+                        const oldOwner = variantToString(params.get_child_value(1));
+                        const newOwner = variantToString(params.get_child_value(2));
+                        if (newOwner)
+                            return;
+                        let removedAny = false;
+                        for (const [serviceKey, meta] of [...this._fallbackItems.entries()]) {
+                            if (meta.busName === name || meta.ownerBus === name ||
+                                (oldOwner && (meta.busName === oldOwner || meta.ownerBus === oldOwner))) {
+                                this._fallbackItems.delete(serviceKey);
+                                this._emitFallbackWatcherSignal('StatusNotifierItemUnregistered', serviceKey);
+                                this._removeItem(serviceKey);
+                                removedAny = true;
+                            }
+                        }
+                        if (removedAny)
+                            this._emitFallbackItemsProperty();
+                    }
+                );
+            } catch (_e) {
+                this._nameOwnerSubId = 0;
+            }
+        }
+    }
+
+    _emitFallbackWatcherSignal(signalName, serviceKey) {
+        if (!this._exportedWatcher)
+            return;
+        try {
+            this._exportedWatcher.emit_signal(signalName, new GLib.Variant('(s)', [serviceKey]));
+        } catch (_e) {
+            // Ignore
+        }
+    }
+
+    _emitFallbackItemsProperty() {
+        if (!this._exportedWatcher)
+            return;
+        try {
+            this._exportedWatcher.emit_property_changed(
+                'RegisteredStatusNotifierItems',
+                new GLib.Variant('as', [...this._fallbackItems.keys()])
+            );
+        } catch (_e) {
+            // Ignore
+        }
+    }
+
+    _onFallbackNameLost() {
+        this._stopFallbackWatcher();
+        if (!this._destroyed && this._mode === 'fallback')
+            this._mode = 'idle';
+    }
+
+    _stopFallbackWatcher() {
+        if (this._nameOwnerSubId) {
+            try { Gio.DBus.session.signal_unsubscribe(this._nameOwnerSubId); } catch (_e) { /* ignore */ }
+            this._nameOwnerSubId = 0;
+        }
+        if (this._exportedWatcher) {
+            try { this._exportedWatcher.unexport(); } catch (_e) { /* ignore */ }
+            this._exportedWatcher = null;
+        }
+        if (this._ownNameId) {
+            try { Gio.bus_unown_name(this._ownNameId); } catch (_e) { /* ignore */ }
+            this._ownNameId = 0;
+        }
+        this._fallbackItems.clear();
+        this._fallbackHosts.clear();
+    }
+
+    _upsertItem(serviceKey, busName, objectPath, source) {
+        if (this._destroyed || !serviceKey)
+            return;
+        let item = this._items.get(serviceKey);
+        if (!item) {
+            item = {
+                serviceKey,
+                busName,
+                objectPath,
+                source,
+                iface: SNI_ITEM_IFACES[0],
+                id: '',
+                stableId: serviceKey,
+                title: '',
+                label: humanizeRoleName(busName),
+                status: 'Active',
+                category: '',
+                iconName: '',
+                iconThemePath: '',
+                pixmap: null,
+                pixmapGIcon: null,
+                tooltipTitle: '',
+                tooltipBody: '',
+                menuPath: '',
+                itemIsMenu: false,
+                signalSubId: 0,
+                loaded: false,
+            };
+            this._items.set(serviceKey, item);
+        } else {
+            item.source = source;
+        }
+        this._fetchItemProperties(serviceKey, 0);
+    }
+
+    _fetchItemProperties(serviceKey, ifaceIdx = 0) {
+        if (this._destroyed || ifaceIdx >= SNI_ITEM_IFACES.length)
+            return;
+        const item = this._items.get(serviceKey);
+        if (!item)
+            return;
+
+        const iface = SNI_ITEM_IFACES[ifaceIdx];
+        try {
+            Gio.DBus.session.call(
+                item.busName,
+                item.objectPath,
+                'org.freedesktop.DBus.Properties',
+                'GetAll',
+                new GLib.Variant('(s)', [iface]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                SNI_DBUS_TIMEOUT_MS,
+                this._cancellable,
+                (conn, res) => {
+                    if (this._destroyed || this._cancellable.is_cancelled())
+                        return;
+                    const cur = this._items.get(serviceKey);
+                    if (!cur)
+                        return;
+                    try {
+                        const reply = conn.call_finish(res);
+                        if (!reply || reply.n_children() < 1) {
+                            this._fetchItemProperties(serviceKey, ifaceIdx + 1);
+                            return;
+                        }
+                        const props = parseSniPropertiesDict(reply.get_child_value(0));
+                        cur.iface = iface;
+                        cur.id = props.id;
+                        cur.stableId = props.id || serviceKey;
+                        cur.title = props.title;
+                        cur.status = props.status || 'Active';
+                        cur.category = props.category;
+                        const needsAttn = cur.status === 'NeedsAttention';
+                        cur.iconName = (needsAttn && props.attentionIconName) ? props.attentionIconName : props.iconName;
+                        cur.iconThemePath = props.iconThemePath;
+                        const chosenPixmap = (needsAttn && props.attentionPixmap) ? props.attentionPixmap : props.pixmap;
+                        cur.pixmap = chosenPixmap;
+                        cur.pixmapGIcon = chosenPixmap ? pixmapToGIcon(chosenPixmap) : null;
+                        cur.tooltipTitle = props.tooltipTitle;
+                        cur.tooltipBody = props.tooltipBody;
+                        cur.menuPath = props.menuPath;
+                        cur.itemIsMenu = props.itemIsMenu;
+                        cur.label = (
+                            props.title ||
+                            props.tooltipTitle ||
+                            props.xAyatanaLabel ||
+                            (props.id ? humanizeRoleName(props.id) : '') ||
+                            humanizeRoleName(cur.busName)
+                        ).trim();
+                        cur.loaded = true;
+
+                        this._ensureItemSignalSub(cur);
+                        this._emitChanged();
+                    } catch (_e) {
+                        if (ifaceIdx + 1 < SNI_ITEM_IFACES.length)
+                            this._fetchItemProperties(serviceKey, ifaceIdx + 1);
+                    }
+                }
+            );
+        } catch (_e) {
+            if (ifaceIdx + 1 < SNI_ITEM_IFACES.length)
+                this._fetchItemProperties(serviceKey, ifaceIdx + 1);
+        }
+    }
+
+    _ensureItemSignalSub(item) {
+        if (this._destroyed || !item || item.signalSubId)
+            return;
+        try {
+            item.signalSubId = Gio.DBus.session.signal_subscribe(
+                item.busName,
+                item.iface,
+                null,
+                item.objectPath,
+                null,
+                Gio.DBusSignalFlags.NONE,
+                (_c, _s, _p, _i, signalName) => {
+                    if (this._destroyed)
+                        return;
+                    if (signalName === 'NewTitle' || signalName === 'NewIcon' ||
+                        signalName === 'NewAttentionIcon' || signalName === 'NewOverlayIcon' ||
+                        signalName === 'NewToolTip' || signalName === 'NewStatus' ||
+                        signalName === 'NewLabel') {
+                        this._scheduleItemRefresh(item.serviceKey);
+                    }
+                }
+            );
+        } catch (_e) {
+            item.signalSubId = 0;
+        }
+    }
+
+    _scheduleItemRefresh(serviceKey) {
+        if (this._destroyed || !this._items.has(serviceKey))
+            return;
+        const existing = this._refreshTimers.get(serviceKey);
+        if (existing) {
+            GLib.Source.remove(existing);
+            this._refreshTimers.delete(serviceKey);
+        }
+        const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SNI_REFRESH_DEBOUNCE_MS, () => {
+            this._refreshTimers.delete(serviceKey);
+            if (!this._destroyed && this._items.has(serviceKey)) {
+                const cur = this._items.get(serviceKey);
+                const idx = Math.max(0, SNI_ITEM_IFACES.indexOf(cur.iface));
+                this._fetchItemProperties(serviceKey, idx);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+        this._refreshTimers.set(serviceKey, tid);
+    }
+
+    _removeItemByRawService(rawService) {
+        const parsed = parseSniServiceId(rawService);
+        if (parsed && this._items.has(parsed.serviceKey)) {
+            this._removeItem(parsed.serviceKey);
+            return;
+        }
+        const raw = String(rawService || '').trim();
+        if (!raw)
+            return;
+        for (const [key, item] of [...this._items.entries()]) {
+            if (key === raw || item.busName === raw)
+                this._removeItem(key);
+        }
+    }
+
+    _removeItem(serviceKey) {
+        const timerId = this._refreshTimers.get(serviceKey);
+        if (timerId) {
+            GLib.Source.remove(timerId);
+            this._refreshTimers.delete(serviceKey);
+        }
+        const item = this._items.get(serviceKey);
+        if (!item)
+            return;
+        if (item.signalSubId) {
+            try { Gio.DBus.session.signal_unsubscribe(item.signalSubId); } catch (_e) { /* ignore */ }
+            item.signalSubId = 0;
+        }
+        this._items.delete(serviceKey);
+        this._emitChanged();
+    }
+
+    _pruneItemsBySource(source) {
+        for (const [key, item] of [...this._items.entries()]) {
+            if (item.source === source)
+                this._removeItem(key);
+        }
+    }
+
+    activateItem(item, x, y) {
+        if (this._destroyed || !item)
+            return;
+        const px = Math.round(Number.isFinite(x) ? x : 0);
+        const py = Math.round(Number.isFinite(y) ? y : 0);
+        const primaryMethod = item.itemIsMenu ? 'ContextMenu' : 'Activate';
+        const fallbackMethod = item.itemIsMenu ? 'Activate' : 'ContextMenu';
+        try {
+            Gio.DBus.session.call(
+                item.busName,
+                item.objectPath,
+                item.iface || SNI_ITEM_IFACES[0],
+                primaryMethod,
+                new GLib.Variant('(ii)', [px, py]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                SNI_DBUS_TIMEOUT_MS,
+                this._cancellable,
+                (conn, res) => {
+                    try {
+                        conn.call_finish(res);
+                    } catch (_err) {
+                        if (this._destroyed || this._cancellable.is_cancelled())
+                            return;
+                        try {
+                            Gio.DBus.session.call(
+                                item.busName,
+                                item.objectPath,
+                                item.iface || SNI_ITEM_IFACES[0],
+                                fallbackMethod,
+                                new GLib.Variant('(ii)', [px, py]),
+                                null,
+                                Gio.DBusCallFlags.NONE,
+                                SNI_DBUS_TIMEOUT_MS,
+                                this._cancellable,
+                                (c2, r2) => {
+                                    try { c2.call_finish(r2); } catch (_e2) { /* ignore */ }
+                                }
+                            );
+                        } catch (_e2) {
+                            // Ignore
+                        }
+                    }
+                }
+            );
+        } catch (_e) {
+            // Ignore
+        }
+    }
+
+    secondaryActivateItem(item, x, y) {
+        if (this._destroyed || !item)
+            return;
+        const px = Math.round(Number.isFinite(x) ? x : 0);
+        const py = Math.round(Number.isFinite(y) ? y : 0);
+        try {
+            Gio.DBus.session.call(
+                item.busName,
+                item.objectPath,
+                item.iface || SNI_ITEM_IFACES[0],
+                'SecondaryActivate',
+                new GLib.Variant('(ii)', [px, py]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                SNI_DBUS_TIMEOUT_MS,
+                this._cancellable,
+                (conn, res) => {
+                    try { conn.call_finish(res); } catch (_e) { /* ignore */ }
+                }
+            );
+        } catch (_e) {
+            // Ignore
+        }
+    }
+
+    contextMenuItem(item, x, y) {
+        if (this._destroyed || !item)
+            return;
+        const px = Math.round(Number.isFinite(x) ? x : 0);
+        const py = Math.round(Number.isFinite(y) ? y : 0);
+        try {
+            Gio.DBus.session.call(
+                item.busName,
+                item.objectPath,
+                item.iface || SNI_ITEM_IFACES[0],
+                'ContextMenu',
+                new GLib.Variant('(ii)', [px, py]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                SNI_DBUS_TIMEOUT_MS,
+                this._cancellable,
+                (conn, res) => {
+                    try { conn.call_finish(res); } catch (_e) { /* ignore */ }
+                }
+            );
+        } catch (_e) {
+            // Ignore
+        }
+    }
+
+    fetchDbusMenuItems(item) {
+        return new Promise((resolve) => {
+            if (this._destroyed || !item || !item.menuPath || !item.menuPath.startsWith('/')) {
+                resolve([]);
+                return;
+            }
+            try {
+                Gio.DBus.session.call(
+                    item.busName,
+                    item.menuPath,
+                    DBUS_MENU_IFACE,
+                    'GetLayout',
+                    new GLib.Variant('(iias)', [0, 1, ['label', 'enabled', 'visible', 'type']]),
+                    null,
+                    Gio.DBusCallFlags.NONE,
+                    SNI_DBUS_TIMEOUT_MS,
+                    this._cancellable,
+                    (conn, res) => {
+                        if (this._destroyed || this._cancellable.is_cancelled()) {
+                            resolve([]);
+                            return;
+                        }
+                        try {
+                            const reply = conn.call_finish(res);
+                            if (!reply || reply.n_children() < 2) {
+                                resolve([]);
+                                return;
+                            }
+                            const rootNode = reply.get_child_value(1); // (ia{sv}av)
+                            if (!rootNode || rootNode.n_children() < 3) {
+                                resolve([]);
+                                return;
+                            }
+                            const childrenVar = rootNode.get_child_value(2); // av
+                            const out = [];
+                            const n = Math.min(18, childrenVar.n_children());
+                            for (let i = 0; i < n; i++) {
+                                const child = unwrapVariant(childrenVar.get_child_value(i));
+                                if (!child || typeof child.n_children !== 'function' || child.n_children() < 2)
+                                    continue;
+                                const id = child.get_child_value(0).get_int32();
+                                const propsVar = child.get_child_value(1);
+                                let label = '';
+                                let enabled = true;
+                                let visible = true;
+                                let itemType = 'standard';
+                                const pn = propsVar.n_children();
+                                for (let j = 0; j < pn; j++) {
+                                    const kv = propsVar.get_child_value(j);
+                                    const k = variantToString(kv.get_child_value(0));
+                                    const v = kv.get_child_value(1);
+                                    if (k === 'label')
+                                        label = variantToString(v).replace(/_([^_])/g, '$1').trim();
+                                    else if (k === 'enabled')
+                                        enabled = variantToBool(v);
+                                    else if (k === 'visible')
+                                        visible = variantToBool(v);
+                                    else if (k === 'type')
+                                        itemType = variantToString(v) || 'standard';
+                                }
+                                if (!visible || itemType === 'separator' || !label)
+                                    continue;
+                                out.push({ id, label, reactive: enabled });
+                            }
+                            resolve(out);
+                        } catch (_e) {
+                            resolve([]);
+                        }
+                    }
+                );
+            } catch (_e) {
+                resolve([]);
+            }
+        });
+    }
+
+    triggerDbusMenuItem(item, menuId) {
+        if (this._destroyed || !item || !item.menuPath)
+            return;
+        try {
+            Gio.DBus.session.call(
+                item.busName,
+                item.menuPath,
+                DBUS_MENU_IFACE,
+                'Event',
+                new GLib.Variant('(isvu)', [menuId, 'clicked', new GLib.Variant('s', ''), 0]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                SNI_DBUS_TIMEOUT_MS,
+                this._cancellable,
+                (conn, res) => {
+                    try { conn.call_finish(res); } catch (_e) { /* ignore */ }
+                }
+            );
+        } catch (_e) {
+            // Ignore
+        }
+    }
+
+    destroy() {
+        this._destroyed = true;
+        this._mode = 'idle';
+        try { this._cancellable?.cancel(); } catch (_e) { /* ignore */ }
+        this._cancelFallbackDelay();
+        for (const tid of this._refreshTimers.values()) {
+            try { GLib.Source.remove(tid); } catch (_e) { /* ignore */ }
+        }
+        this._refreshTimers.clear();
+        this._clearExternalWatcherSubs();
+        this._stopFallbackWatcher();
+        if (this._watcherNameWatchId) {
+            try { Gio.bus_unwatch_name(this._watcherNameWatchId); } catch (_e) { /* ignore */ }
+            this._watcherNameWatchId = 0;
+        }
+        for (const item of this._items.values()) {
+            if (item.signalSubId) {
+                try { Gio.DBus.session.signal_unsubscribe(item.signalSubId); } catch (_e) { /* ignore */ }
+                item.signalSubId = 0;
+            }
+        }
+        this._items.clear();
+        this._onChanged = null;
+    }
+}
+
 // === 1. WIN7 SHOW HIDDEN ICONS (▲) GLASS GRID BUBBLE ===
 
 export class AeroHiddenIconsFlyout {
     constructor(settings, callbacks = {}) {
         this._settings = settings;
         this._onBeforeOpen = callbacks.onBeforeOpen || null;
+        this._onSniChangedCallback = callbacks.onSniChanged || null;
 
         this._isOpen = false;
         this._destroyed = false;
@@ -262,6 +1647,13 @@ export class AeroHiddenIconsFlyout {
         this._contentHost = null;
         this._stageKeyId = 0;
         this._activeSubmenuEntry = null;
+        this._menuFetchToken = 0;
+        this._localPinnedSniIds = new Set();
+
+        this._sniWatcher = new SniTrayWatcher({
+            onChanged: () => this._handleSniChanged(),
+            allowFallbackWatcher: true,
+        });
     }
 
     get isOpen() {
@@ -270,6 +1662,145 @@ export class AeroHiddenIconsFlyout {
 
     _t(key, vars = null) {
         return t(getThemeLang(this._settings), key, vars);
+    }
+
+    _tFallback(key, fallbackEn, vars = null) {
+        const lang = getThemeLang(this._settings);
+        const translated = t(lang, key, vars);
+        if (translated && translated !== key)
+            return translated;
+        const entry = SNI_FALLBACK_STRINGS[key];
+        let val = (entry && (entry[lang] || entry.en)) || fallbackEn || key;
+        if (typeof val === 'string' && vars) {
+            for (const [k, v] of Object.entries(vars))
+                val = val.replaceAll(`{${k}}`, String(v));
+        }
+        return val;
+    }
+
+    _hasPinnedSniKey() {
+        try {
+            return Boolean(this._settings?.settings_schema?.has_key?.(PINNED_SNI_SETTINGS_KEY));
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _getPinnedSniSchemaType() {
+        try {
+            const keySchema = this._settings?.settings_schema?.get_key?.(PINNED_SNI_SETTINGS_KEY);
+            return keySchema?.get_value_type?.()?.dup_string?.() || 'as';
+        } catch (_e) {
+            return 'as';
+        }
+    }
+
+    _readPinnedSniIds() {
+        if (!this._hasPinnedSniKey())
+            return new Set(this._localPinnedSniIds);
+        try {
+            const typeStr = this._getPinnedSniSchemaType();
+            let list = [];
+            if (typeStr === 's') {
+                const raw = (this._settings.get_string(PINNED_SNI_SETTINGS_KEY) || '').trim();
+                if (raw.startsWith('[')) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed))
+                        list = parsed.map(x => String(x || '').trim()).filter(Boolean);
+                } else if (raw) {
+                    list = raw.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean);
+                }
+            } else {
+                list = (this._settings.get_strv(PINNED_SNI_SETTINGS_KEY) || [])
+                    .map(x => String(x || '').trim())
+                    .filter(Boolean);
+            }
+            this._localPinnedSniIds = new Set(list);
+            return new Set(list);
+        } catch (_e) {
+            return new Set(this._localPinnedSniIds);
+        }
+    }
+
+    _writePinnedSniIds(idSet) {
+        const cleanList = [...new Set([...idSet].map(x => String(x || '').trim()).filter(Boolean))];
+        this._localPinnedSniIds = new Set(cleanList);
+        if (this._hasPinnedSniKey()) {
+            try {
+                const typeStr = this._getPinnedSniSchemaType();
+                if (typeStr === 's')
+                    this._settings.set_string(PINNED_SNI_SETTINGS_KEY, cleanList.join(','));
+                else
+                    this._settings.set_strv(PINNED_SNI_SETTINGS_KEY, cleanList);
+            } catch (_e) {
+                // Keep in-memory state if schema key is read-only or type-mismatched
+            }
+        }
+        this._onSniChangedCallback?.(this.getSniStateSummary());
+    }
+
+    isSniPinned(sniId) {
+        if (!sniId)
+            return false;
+        return this._readPinnedSniIds().has(String(sniId));
+    }
+
+    toggleSniPinned(sniId) {
+        const id = String(sniId || '').trim();
+        if (!id)
+            return false;
+        const pinned = this._readPinnedSniIds();
+        let nextState;
+        if (pinned.has(id)) {
+            pinned.delete(id);
+            nextState = false;
+        } else {
+            pinned.add(id);
+            nextState = true;
+        }
+        this._writePinnedSniIds(pinned);
+        if (this._isOpen)
+            this._renderBody();
+        return nextState;
+    }
+
+    getSniItems() {
+        const pinnedSet = this._readPinnedSniIds();
+        const items = this._sniWatcher ? this._sniWatcher.getItems() : [];
+        return items.map(item => ({
+            ...item,
+            pinned: pinnedSet.has(item.stableId) || (item.id ? pinnedSet.has(item.id) : false),
+        }));
+    }
+
+    getPinnedSniItems() {
+        return this.getSniItems().filter(item => item.pinned);
+    }
+
+    getSniStateSummary() {
+        const items = this.getSniItems();
+        return {
+            mode: this._sniWatcher?.mode || 'idle',
+            totalCount: items.length,
+            pinnedCount: items.filter(i => i.pinned).length,
+            items,
+        };
+    }
+
+    activateSniItem(item, x, y) {
+        this._sniWatcher?.activateItem(item, x, y);
+    }
+
+    secondaryActivateSniItem(item, x, y) {
+        this._sniWatcher?.secondaryActivateItem(item, x, y);
+    }
+
+    _handleSniChanged() {
+        if (this._destroyed)
+            return;
+        this._onSniChangedCallback?.(this.getSniStateSummary());
+        if (this._isOpen && !this._activeSubmenuEntry)
+            this._renderBody();
     }
 
     toggle(anchorActor = null) {
@@ -296,16 +1827,19 @@ export class AeroHiddenIconsFlyout {
                 gicon: null,
                 iconName: 'application-x-executable-symbolic',
             };
+            const indId = String(indicator._indicator?.id || '').trim();
             const label = (
                 indicator._indicator?.title ||
                 indicator._indicator?.tooltipTitle ||
                 indicator.accessible_name ||
-                indicator._indicator?.id ||
+                indId ||
                 humanizeRoleName(role)
             ).trim();
 
             results.push({
+                kind: 'panel',
                 role,
+                stableId: indId || role,
                 label: label || humanizeRoleName(role),
                 iconInfo,
                 indicator,
@@ -314,8 +1848,72 @@ export class AeroHiddenIconsFlyout {
         return results;
     }
 
+    _collectAggregatedTrayEntries() {
+        const pinnedSet = this._readPinnedSniIds();
+        const sniItems = this.getSniItems();
+        const panelIndicators = this._collectPanelIndicators();
+
+        const sniEntries = sniItems.map(item => ({
+            kind: 'sni',
+            stableId: item.stableId,
+            label: item.label,
+            tooltip: [item.tooltipTitle, item.tooltipBody]
+                .filter(Boolean)
+                .filter((v, idx, arr) => arr.indexOf(v) === idx)
+                .join(' — '),
+            pinned: item.pinned,
+            sniItem: item,
+            panelIndicator: null,
+        }));
+
+        // Match & deduplicate AppIndicator panel proxies against native SNI items
+        const extraPanelEntries = [];
+        for (const pEntry of panelIndicators) {
+            const pIdLower = String(pEntry.stableId || '').toLowerCase();
+            const pRoleLower = String(pEntry.role || '').toLowerCase();
+            const pLabelLower = String(pEntry.label || '').toLowerCase();
+
+            let matched = null;
+            for (const sEntry of sniEntries) {
+                const sIdLower = String(sEntry.sniItem.id || '').toLowerCase();
+                const sSvcLower = String(sEntry.sniItem.serviceKey || '').toLowerCase();
+                const sLabelLower = String(sEntry.label || '').toLowerCase();
+                if ((sIdLower && (pIdLower === sIdLower || pRoleLower.includes(sIdLower))) ||
+                    (pIdLower && sSvcLower.includes(pIdLower)) ||
+                    (pRoleLower.includes('appindicator') && pLabelLower && pLabelLower === sLabelLower)) {
+                    matched = sEntry;
+                    break;
+                }
+            }
+            if (matched) {
+                if (!matched.panelIndicator)
+                    matched.panelIndicator = pEntry.indicator;
+            } else {
+                extraPanelEntries.push({
+                    ...pEntry,
+                    tooltip: '',
+                    pinned: pinnedSet.has(pEntry.stableId),
+                });
+            }
+        }
+
+        const combined = [...sniEntries, ...extraPanelEntries];
+        combined.sort((a, b) => {
+            if (Boolean(a.pinned) !== Boolean(b.pinned))
+                return a.pinned ? -1 : 1;
+            return a.label.localeCompare(b.label);
+        });
+        return combined;
+    }
+
     _activateIndicatorEntry(entry) {
-        const indicator = entry?.indicator;
+        if (!entry)
+            return;
+        if (entry.kind === 'sni') {
+            this._activateSniEntry(entry);
+            return;
+        }
+        const indicator = entry.indicator;
         if (!indicator)
             return;
 
@@ -323,8 +1921,7 @@ export class AeroHiddenIconsFlyout {
         // so items remain reachable even while GNOME's stock top panel is hidden.
         const menuItems = extractIndicatorMenuItems(indicator);
         if (menuItems.length > 0) {
-            this._activeSubmenuEntry = { entry, menuItems };
-            this._renderBody();
+            this._openInlineContextView(entry, menuItems);
             return;
         }
 
@@ -348,10 +1945,73 @@ export class AeroHiddenIconsFlyout {
         }
     }
 
+    _activateSniEntry(entry) {
+        const sniItem = entry?.sniItem;
+        if (!sniItem)
+            return;
+        // Menu-only SNI items open directly into the inline Win7 context/DBusMenu view
+        if (sniItem.itemIsMenu && (sniItem.menuPath || entry.panelIndicator)) {
+            this._openSniContextMenu(entry);
+            return;
+        }
+        const [px, py] = global.get_pointer();
+        this.close();
+        this._sniWatcher?.activateItem(sniItem, px, py);
+    }
+
+    _secondaryActivateSniEntry(entry) {
+        const sniItem = entry?.sniItem;
+        if (!sniItem)
+            return;
+        const [px, py] = global.get_pointer();
+        this.close();
+        this._sniWatcher?.secondaryActivateItem(sniItem, px, py);
+    }
+
+    _openInlineContextView(entry, initialMenuItems = []) {
+        this._activeSubmenuEntry = {
+            entry,
+            menuItems: initialMenuItems,
+        };
+        this._renderBody();
+    }
+
+    _openSniContextMenu(entry) {
+        if (!entry || !this._isOpen || this._destroyed)
+            return;
+        const panelItems = entry.panelIndicator
+            ? extractIndicatorMenuItems(entry.panelIndicator)
+            : [];
+        this._activeSubmenuEntry = {
+            entry,
+            menuItems: panelItems,
+        };
+        this._renderBody();
+
+        const sniItem = entry.sniItem;
+        if (sniItem && sniItem.menuPath && this._sniWatcher) {
+            const token = ++this._menuFetchToken;
+            this._sniWatcher.fetchDbusMenuItems(sniItem).then((dbusItems) => {
+                if (this._destroyed || !this._isOpen || token !== this._menuFetchToken)
+                    return;
+                if (!this._activeSubmenuEntry || this._activeSubmenuEntry.entry !== entry)
+                    return;
+                if (dbusItems.length > 0) {
+                    this._activeSubmenuEntry.menuItems = dbusItems.map(m => ({
+                        label: m.label,
+                        reactive: m.reactive,
+                        activate: () => this._sniWatcher?.triggerDbusMenuItem(sniItem, m.id),
+                    }));
+                    this._renderBody();
+                }
+            }).catch(() => { /* ignore */ });
+        }
+    }
+
     open(anchorActor = null) {
         if (this._destroyed)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = getMonitorForActor(anchorActor) || Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
 
@@ -364,13 +2024,13 @@ export class AeroHiddenIconsFlyout {
         this._lastLang = getThemeLang(this._settings);
         this._activeSubmenuEntry = null;
 
-        const barH = this._settings.get_int('taskbar-height');
+        const workArea = getMonitorWorkArea(monitor, this._settings);
 
         this._overlay = new St.Widget({
             x: monitor.x,
             y: monitor.y,
             width: monitor.width,
-            height: Math.max(1, monitor.height - barH),
+            height: Math.max(1, workArea.height + Math.max(0, workArea.y - monitor.y)),
             reactive: true,
         });
         this._overlay.connect('button-press-event', () => {
@@ -472,7 +2132,7 @@ export class AeroHiddenIconsFlyout {
         this._renderBody();
     }
 
-    _buildTileGrid(tiles, columns = 3) {
+    _buildTileGrid(tiles, columns = 3, iconSize = 20, stageIconSize = 20) {
         const gridBox = new St.BoxLayout({
             style_class: 'aero7-hidden-grid',
             orientation: Clutter.Orientation.VERTICAL,
@@ -498,16 +2158,45 @@ export class AeroHiddenIconsFlyout {
                     x_align: Clutter.ActorAlign.CENTER,
                     y_align: Clutter.ActorAlign.CENTER,
                 });
-                const ico = new St.Icon({
-                    style_class: 'aero7-hidden-tile-icon',
-                    icon_size: 20,
-                    x_align: Clutter.ActorAlign.CENTER,
-                });
-                if (tile.gicon)
-                    ico.gicon = tile.gicon;
-                else
-                    ico.icon_name = tile.iconName || 'application-x-executable-symbolic';
-                inner.add_child(ico);
+
+                let iconActor;
+                if (typeof tile.createIcon === 'function') {
+                    iconActor = tile.createIcon(iconSize, stageIconSize);
+                } else {
+                    iconActor = new St.Icon({
+                        style_class: 'aero7-hidden-tile-icon',
+                        icon_size: iconSize,
+                        x_align: Clutter.ActorAlign.CENTER,
+                    });
+                    if (tile.gicon)
+                        iconActor.gicon = tile.gicon;
+                    else
+                        iconActor.icon_name = tile.iconName || 'application-x-executable-symbolic';
+                }
+
+                if (tile.pinned) {
+                    const iconWrap = new St.Widget({
+                        layout_manager: new Clutter.BinLayout(),
+                        x_align: Clutter.ActorAlign.CENTER,
+                        y_align: Clutter.ActorAlign.CENTER,
+                    });
+                    iconWrap.add_child(iconActor);
+                    const pinBadge = new St.Bin({
+                        x_expand: true,
+                        y_expand: true,
+                        x_align: Clutter.ActorAlign.END,
+                        y_align: Clutter.ActorAlign.START,
+                        child: new St.Icon({
+                            icon_name: 'view-pin-symbolic',
+                            icon_size: Math.max(8, Math.round(iconSize * 0.5)),
+                            style: 'color: #1f6cb0;',
+                        }),
+                    });
+                    iconWrap.add_child(pinBadge);
+                    inner.add_child(iconWrap);
+                } else {
+                    inner.add_child(iconActor);
+                }
 
                 const lbl = new St.Label({
                     style_class: 'aero7-hidden-tile-label',
@@ -521,10 +2210,27 @@ export class AeroHiddenIconsFlyout {
                     style_class: 'aero7-hidden-tile-btn',
                     x_expand: true,
                     can_focus: true,
-                    accessible_name: tile.label,
+                    accessible_name: tile.tooltip ? `${tile.label} — ${tile.tooltip}` : tile.label,
                     child: inner,
                 });
-                btn.connect('clicked', () => tile.onClick());
+                if (tile.pinned) {
+                    btn.style = 'border-color: rgba(74, 144, 217, 0.55); background-color: rgba(226, 242, 255, 0.45);';
+                }
+                btn.connect('clicked', () => tile.onClick?.());
+                if (tile.onRightClick || tile.onMiddleClick) {
+                    btn.connect('button-press-event', (_actor, event) => {
+                        const button = event.get_button();
+                        if (button === 3 && tile.onRightClick) {
+                            tile.onRightClick();
+                            return Clutter.EVENT_STOP;
+                        }
+                        if (button === 2 && tile.onMiddleClick) {
+                            tile.onMiddleClick();
+                            return Clutter.EVENT_STOP;
+                        }
+                        return Clutter.EVENT_PROPAGATE;
+                    });
+                }
                 row.add_child(btn);
             }
             gridBox.add_child(row);
@@ -537,7 +2243,13 @@ export class AeroHiddenIconsFlyout {
             return;
         this._contentHost.destroy_all_children();
 
-        // Inline submenu view when inspecting a 3rd-party panel indicator's PopupMenu
+        const monitor = getMonitorForActor(this._anchorActor) || Main.layoutManager.primaryMonitor;
+        const metrics = getMonitorMetrics(monitor, this._settings);
+        const stageScale = metrics.stageScale || 1;
+        const tileIconSize = metrics.toIcon ? metrics.toIcon(20) : 20;
+        const tileStageIconSize = metrics.toStage ? metrics.toStage(20) : 20;
+
+        // Inline submenu / context action view for SNI items and 3rd-party panel indicators
         if (this._activeSubmenuEntry) {
             const { entry, menuItems } = this._activeSubmenuEntry;
             const subHeader = new St.BoxLayout({
@@ -566,50 +2278,147 @@ export class AeroHiddenIconsFlyout {
             subHeader.add_child(titleLbl);
             this._contentHost.add_child(subHeader);
 
+            if (entry.tooltip && entry.tooltip !== entry.label) {
+                const ttLbl = new St.Label({
+                    style_class: 'aero7-flyout-status-banner',
+                    text: entry.tooltip,
+                    x_expand: true,
+                });
+                ttLbl.clutter_text.line_wrap = true;
+                this._contentHost.add_child(ttLbl);
+            }
+
             const subList = new St.BoxLayout({
                 style_class: 'aero7-hidden-submenu-list',
                 orientation: Clutter.Orientation.VERTICAL,
                 x_expand: true,
             });
-            for (const mItem of menuItems.slice(0, 12)) {
+
+            const addActionRow = (label, onActivate, reactive = true) => {
                 const rowBtn = new St.Button({
                     style_class: 'aero7-hidden-submenu-item',
                     x_expand: true,
-                    reactive: mItem.reactive,
-                    can_focus: mItem.reactive,
+                    reactive,
+                    can_focus: reactive,
                     child: new St.Label({
-                        text: mItem.label,
+                        text: label,
                         x_align: Clutter.ActorAlign.START,
                     }),
                 });
-                if (mItem.reactive) {
-                    rowBtn.connect('clicked', () => {
-                        this.close();
-                        mItem.activate();
-                    });
-                }
+                if (reactive)
+                    rowBtn.connect('clicked', onActivate);
                 subList.add_child(rowBtn);
+            };
+
+            if (entry.kind === 'sni' && entry.sniItem) {
+                addActionRow(
+                    this._tFallback('tray.sniActivate', 'Open / Activate'),
+                    () => {
+                        const [px, py] = global.get_pointer();
+                        this.close();
+                        this._sniWatcher?.activateItem(entry.sniItem, px, py);
+                    }
+                );
+                addActionRow(
+                    this._tFallback('tray.sniSecondaryActivate', 'Secondary Action'),
+                    () => {
+                        const [px, py] = global.get_pointer();
+                        this.close();
+                        this._sniWatcher?.secondaryActivateItem(entry.sniItem, px, py);
+                    }
+                );
+                addActionRow(
+                    this._tFallback('tray.sniContextMenu', 'App Context Menu'),
+                    () => {
+                        const [px, py] = global.get_pointer();
+                        this.close();
+                        this._sniWatcher?.contextMenuItem(entry.sniItem, px, py);
+                    }
+                );
             }
+
+            // Pin / Hide in overflow toggle (backed by pinned-sni-ids when present in schema)
+            if (entry.stableId) {
+                const currentlyPinned = this.isSniPinned(entry.stableId);
+                const pinLabel = currentlyPinned
+                    ? this._tFallback('tray.hideInPopup', 'Hide in hidden icons popup')
+                    : this._tFallback('tray.pinToTaskbar', 'Show icon on taskbar');
+                addActionRow(pinLabel, () => {
+                    this.toggleSniPinned(entry.stableId);
+                });
+            }
+
+            if (menuItems.length > 0) {
+                subList.add_child(new St.Widget({
+                    style_class: 'aero7-hidden-sep',
+                    x_expand: true,
+                }));
+                for (const mItem of menuItems.slice(0, 12)) {
+                    addActionRow(
+                        mItem.label,
+                        () => {
+                            this.close();
+                            mItem.activate();
+                        },
+                        mItem.reactive
+                    );
+                }
+            }
+
             this._contentHost.add_child(subList);
             this._layoutPopup();
             return;
         }
 
-        // Standard Win7 Hidden Icons Grid
-        const indicators = this._collectPanelIndicators();
-        if (indicators.length > 0) {
+        // Standard Win7 Hidden Icons Grid: Native SNI items + non-SNI top-panel proxies
+        const trayEntries = this._collectAggregatedTrayEntries();
+        if (trayEntries.length > 0) {
+            const hasNativeSni = trayEntries.some(e => e.kind === 'sni');
+            const captionText = hasNativeSni
+                ? this._tFallback('tray.sniApps', 'App Tray Icons (SNI)')
+                : this._t('tray.extSection');
             this._contentHost.add_child(new St.Label({
                 style_class: 'aero7-hidden-section-caption',
-                text: this._t('tray.extSection'),
+                text: captionText,
                 x_align: Clutter.ActorAlign.START,
             }));
-            const proxyTiles = indicators.map(entry => ({
+
+            const proxyTiles = trayEntries.map(entry => ({
                 label: entry.label,
-                gicon: entry.iconInfo.gicon,
-                iconName: entry.iconInfo.iconName,
+                tooltip: entry.tooltip || '',
+                pinned: Boolean(entry.pinned),
+                gicon: entry.kind === 'panel' ? entry.iconInfo?.gicon : null,
+                iconName: entry.kind === 'panel' ? entry.iconInfo?.iconName : null,
+                createIcon: entry.kind === 'sni'
+                    ? (icoSz, stgSz) => createSniIconActor(entry.sniItem, icoSz, stgSz)
+                    : null,
                 onClick: () => this._activateIndicatorEntry(entry),
+                onMiddleClick: entry.kind === 'sni'
+                    ? () => this._secondaryActivateSniEntry(entry)
+                    : null,
+                onRightClick: () => {
+                    if (entry.kind === 'sni') {
+                        this._openSniContextMenu(entry);
+                    } else {
+                        const menuItems = extractIndicatorMenuItems(entry.indicator);
+                        this._openInlineContextView(entry, menuItems);
+                    }
+                },
             }));
-            this._contentHost.add_child(this._buildTileGrid(proxyTiles, 3));
+
+            const grid = this._buildTileGrid(proxyTiles, 3, tileIconSize, tileStageIconSize);
+            if (proxyTiles.length > 9) {
+                const scroll = new St.ScrollView({
+                    overlay_scrollbars: true,
+                    hscrollbar_policy: St.PolicyType.NEVER,
+                    vscrollbar_policy: St.PolicyType.AUTOMATIC,
+                    style: `max-height: ${Math.round(186 * stageScale)}px;`,
+                });
+                scroll.set_child(grid);
+                this._contentHost.add_child(scroll);
+            } else {
+                this._contentHost.add_child(grid);
+            }
             this._contentHost.add_child(new St.Widget({
                 style_class: 'aero7-hidden-sep',
                 x_expand: true,
@@ -676,42 +2485,54 @@ export class AeroHiddenIconsFlyout {
                 },
             },
         ];
-        this._contentHost.add_child(this._buildTileGrid(quickTiles, 3));
+        this._contentHost.add_child(this._buildTileGrid(quickTiles, 3, tileIconSize, tileStageIconSize));
         this._layoutPopup();
     }
 
     _layoutPopup() {
         if (!this._isOpen || !this._root)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = getMonitorForActor(this._anchorActor) || Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
 
-        const barH = this._settings.get_int('taskbar-height');
-        const popW = 264;
-        const maxPopH = Math.min(420, Math.max(200, monitor.height - barH - 28));
+        const metrics = getMonitorMetrics(monitor, this._settings);
+        const workArea = getMonitorWorkArea(monitor, this._settings);
+        const stageScale = metrics.stageScale || 1;
+        const insets = getWorkAreaInsets(monitor, workArea);
+        const margin = Math.round(8 * stageScale);
+        const gap = Math.round(6 * stageScale);
+
+        const popW = Math.min(Math.round(268 * stageScale), Math.max(Math.round(200 * stageScale), workArea.width - margin * 2));
+        const maxPopH = Math.min(
+            Math.round(460 * stageScale),
+            Math.max(Math.round(180 * stageScale), workArea.height - margin * 2 - gap)
+        );
 
         this._root.width = popW;
         const [, natH] = this._root.get_preferred_height(popW);
-        const popH = Math.max(168, Math.min(maxPopH, Math.ceil(natH)));
+        const popH = Math.max(Math.round(168 * stageScale), Math.min(maxPopH, Math.ceil(natH)));
 
-        this._root.set_size(popW, popH);
-        if (this._glassBackdrop?.actor)
-            this._glassBackdrop.actor.set_size(popW, popH);
-
-        let anchorX = monitor.x + monitor.width - popW - 120;
+        let anchorX = workArea.x + workArea.width - popW - Math.round(120 * stageScale);
         if (this._anchorActor && this._anchorActor.get_stage()) {
             const [ax] = this._anchorActor.get_transformed_position();
             const [aw] = this._anchorActor.get_transformed_size();
             anchorX = Math.round(ax + aw / 2 - popW / 2);
         }
-        const x = Math.max(monitor.x + 8, Math.min(anchorX, monitor.x + monitor.width - popW - 8));
-        const y = Math.max(monitor.y + 8, monitor.y + monitor.height - barH - popH - 6);
-        this._root.set_position(x, y);
+        const desiredY = workArea.y + workArea.height - popH - gap;
+        const clamped = clampRectToMonitor(anchorX, desiredY, popW, popH, monitor, insets, margin);
+
+        this._root.set_size(clamped.width, clamped.height);
+        if (this._glassBackdrop?.actor)
+            this._glassBackdrop.actor.set_size(clamped.width, clamped.height);
+        this._root.set_position(clamped.x, clamped.y);
     }
 
     updateSettings() {
-        if (!this._isOpen || this._destroyed)
+        if (this._destroyed)
+            return;
+        this._onSniChangedCallback?.(this.getSniStateSummary());
+        if (!this._isOpen)
             return;
         if (this._glassBackdrop) {
             this._glassBackdrop.updateGlass({
@@ -728,10 +2549,11 @@ export class AeroHiddenIconsFlyout {
             return;
         }
         this._lastLang = curLang;
-        this._layoutPopup();
+        this._renderBody();
     }
 
     close() {
+        this._menuFetchToken += 1;
         this._isOpen = false;
         this._activeSubmenuEntry = null;
         if (this._stageKeyId) {
@@ -753,8 +2575,14 @@ export class AeroHiddenIconsFlyout {
     destroy() {
         this._destroyed = true;
         this.close();
+        if (this._sniWatcher) {
+            this._sniWatcher.destroy();
+            this._sniWatcher = null;
+        }
+        this._localPinnedSniIds.clear();
         this._anchorActor = null;
         this._onBeforeOpen = null;
+        this._onSniChangedCallback = null;
     }
 }
 
@@ -1126,7 +2954,7 @@ export class AeroBatteryTray {
         if (!this._state.hasBattery)
             return;
 
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = getMonitorForActor(anchorActor) || Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
 
@@ -1139,13 +2967,13 @@ export class AeroBatteryTray {
         this._lastLang = getThemeLang(this._settings);
         const token = ++this._queryToken;
 
-        const barH = this._settings.get_int('taskbar-height');
+        const workArea = getMonitorWorkArea(monitor, this._settings);
 
         this._overlay = new St.Widget({
             x: monitor.x,
             y: monitor.y,
             width: monitor.width,
-            height: Math.max(1, monitor.height - barH),
+            height: Math.max(1, workArea.height + Math.max(0, workArea.y - monitor.y)),
             reactive: true,
         });
         this._overlay.connect('button-press-event', () => {
@@ -1366,31 +3194,40 @@ export class AeroBatteryTray {
     _layoutPopup() {
         if (!this._isOpen || !this._root)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = getMonitorForActor(this._anchorActor) || Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
 
-        const barH = this._settings.get_int('taskbar-height');
-        const popW = 316;
-        const maxPopH = Math.min(420, Math.max(200, monitor.height - barH - 28));
+        const metrics = getMonitorMetrics(monitor, this._settings);
+        const workArea = getMonitorWorkArea(monitor, this._settings);
+        const stageScale = metrics.stageScale || 1;
+        const insets = getWorkAreaInsets(monitor, workArea);
+        const margin = Math.round(8 * stageScale);
+        const gap = Math.round(6 * stageScale);
+
+        const popW = Math.min(Math.round(316 * stageScale), Math.max(Math.round(220 * stageScale), workArea.width - margin * 2));
+        const maxPopH = Math.min(
+            Math.round(420 * stageScale),
+            Math.max(Math.round(180 * stageScale), workArea.height - margin * 2 - gap)
+        );
 
         this._root.width = popW;
         const [, natH] = this._root.get_preferred_height(popW);
-        const popH = Math.max(176, Math.min(maxPopH, Math.ceil(natH)));
+        const popH = Math.max(Math.round(176 * stageScale), Math.min(maxPopH, Math.ceil(natH)));
 
-        this._root.set_size(popW, popH);
-        if (this._glassBackdrop?.actor)
-            this._glassBackdrop.actor.set_size(popW, popH);
-
-        let anchorX = monitor.x + monitor.width - popW - 80;
+        let anchorX = workArea.x + workArea.width - popW - Math.round(80 * stageScale);
         if (this._anchorActor && this._anchorActor.get_stage()) {
             const [ax] = this._anchorActor.get_transformed_position();
             const [aw] = this._anchorActor.get_transformed_size();
             anchorX = Math.round(ax + aw / 2 - popW / 2);
         }
-        const x = Math.max(monitor.x + 8, Math.min(anchorX, monitor.x + monitor.width - popW - 8));
-        const y = Math.max(monitor.y + 8, monitor.y + monitor.height - barH - popH - 6);
-        this._root.set_position(x, y);
+        const desiredY = workArea.y + workArea.height - popH - gap;
+        const clamped = clampRectToMonitor(anchorX, desiredY, popW, popH, monitor, insets, margin);
+
+        this._root.set_size(clamped.width, clamped.height);
+        if (this._glassBackdrop?.actor)
+            this._glassBackdrop.actor.set_size(clamped.width, clamped.height);
+        this._root.set_position(clamped.x, clamped.y);
     }
 
     updateSettings() {
@@ -1559,7 +3396,7 @@ export class AeroInputMethodTray {
     open(anchorActor = null) {
         if (this._destroyed)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = getMonitorForActor(anchorActor) || Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
 
@@ -1571,13 +3408,13 @@ export class AeroInputMethodTray {
         this._anchorActor = anchorActor;
         this._lastLang = getThemeLang(this._settings);
 
-        const barH = this._settings.get_int('taskbar-height');
+        const workArea = getMonitorWorkArea(monitor, this._settings);
 
         this._overlay = new St.Widget({
             x: monitor.x,
             y: monitor.y,
             width: monitor.width,
-            height: Math.max(1, monitor.height - barH),
+            height: Math.max(1, workArea.height + Math.max(0, workArea.y - monitor.y)),
             reactive: true,
         });
         this._overlay.connect('button-press-event', () => {
@@ -1794,31 +3631,40 @@ export class AeroInputMethodTray {
     _layoutPopup() {
         if (!this._isOpen || !this._root)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = getMonitorForActor(this._anchorActor) || Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
 
-        const barH = this._settings.get_int('taskbar-height');
-        const popW = 280;
-        const maxPopH = Math.min(380, Math.max(160, monitor.height - barH - 28));
+        const metrics = getMonitorMetrics(monitor, this._settings);
+        const workArea = getMonitorWorkArea(monitor, this._settings);
+        const stageScale = metrics.stageScale || 1;
+        const insets = getWorkAreaInsets(monitor, workArea);
+        const margin = Math.round(8 * stageScale);
+        const gap = Math.round(6 * stageScale);
+
+        const popW = Math.min(Math.round(280 * stageScale), Math.max(Math.round(200 * stageScale), workArea.width - margin * 2));
+        const maxPopH = Math.min(
+            Math.round(380 * stageScale),
+            Math.max(Math.round(160 * stageScale), workArea.height - margin * 2 - gap)
+        );
 
         this._root.width = popW;
         const [, natH] = this._root.get_preferred_height(popW);
-        const popH = Math.max(132, Math.min(maxPopH, Math.ceil(natH)));
+        const popH = Math.max(Math.round(132 * stageScale), Math.min(maxPopH, Math.ceil(natH)));
 
-        this._root.set_size(popW, popH);
-        if (this._glassBackdrop?.actor)
-            this._glassBackdrop.actor.set_size(popW, popH);
-
-        let anchorX = monitor.x + monitor.width - popW - 100;
+        let anchorX = workArea.x + workArea.width - popW - Math.round(100 * stageScale);
         if (this._anchorActor && this._anchorActor.get_stage()) {
             const [ax] = this._anchorActor.get_transformed_position();
             const [aw] = this._anchorActor.get_transformed_size();
             anchorX = Math.round(ax + aw / 2 - popW / 2);
         }
-        const x = Math.max(monitor.x + 8, Math.min(anchorX, monitor.x + monitor.width - popW - 8));
-        const y = Math.max(monitor.y + 8, monitor.y + monitor.height - barH - popH - 6);
-        this._root.set_position(x, y);
+        const desiredY = workArea.y + workArea.height - popH - gap;
+        const clamped = clampRectToMonitor(anchorX, desiredY, popW, popH, monitor, insets, margin);
+
+        this._root.set_size(clamped.width, clamped.height);
+        if (this._glassBackdrop?.actor)
+            this._glassBackdrop.actor.set_size(clamped.width, clamped.height);
+        this._root.set_position(clamped.x, clamped.y);
     }
 
     updateSettings() {

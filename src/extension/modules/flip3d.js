@@ -11,9 +11,12 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {
+    clampRectToMonitor,
+    fitAspectSize,
     getActiveMonitor,
     getMonitorMetrics,
     getMonitorWorkArea,
+    getWorkAreaInsets,
 } from './displayMetrics.js';
 import { getThemeLang, t } from './i18n.js';
 
@@ -30,7 +33,11 @@ export class AeroFlip3D {
         this._titleLabel = null;
         this._activeMonitor = null;
         this._activeWorkArea = null;
+        this._activeMetrics = null;
+        this._activeInsets = null;
+        this._captionReserve = 0;
         this._keybindingAdded = false;
+        this._signals = [];
     }
 
     get isOpen() {
@@ -54,6 +61,16 @@ export class AeroFlip3D {
     }
 
     enable() {
+        if (this._signals.length === 0) {
+            const sub = (obj, sig, fn) => {
+                if (!obj)
+                    return;
+                const id = obj.connect(sig, fn);
+                this._signals.push([obj, id]);
+            };
+            sub(Main.overview, 'showing', () => this.close(false));
+            sub(Main.layoutManager, 'monitors-changed', () => this.close(false));
+        }
         this._syncKeybinding();
     }
 
@@ -122,7 +139,12 @@ export class AeroFlip3D {
         this._activeMonitor = targetMonitor;
         const workArea = getMonitorWorkArea(targetMonitor, this._settings);
         const metrics = getMonitorMetrics(targetMonitor, this._settings);
+        const stageScale = metrics.stageScale || 1;
+        const margin = Math.round(16 * stageScale);
+        const workInsets = getWorkAreaInsets(targetMonitor, workArea);
         this._activeWorkArea = workArea;
+        this._activeMetrics = metrics;
+        this._activeInsets = workInsets;
 
         // Include a live Desktop card (matching Windows 7 Flip 3D) so clicking Flip 3D ALWAYS responds even with 0 windows!
         const entries = wins.map(w => ({ kind: 'window', win: w }));
@@ -138,6 +160,7 @@ export class AeroFlip3D {
             y: targetMonitor.y,
             width: targetMonitor.width,
             height: targetMonitor.height,
+            clip_to_allocation: true,
             reactive: true,
             can_focus: true,
         });
@@ -223,11 +246,27 @@ export class AeroFlip3D {
             return Clutter.EVENT_STOP;
         });
 
-        // Build 3D tilted live Clutter.Clone cards
+        // Build 3D tilted live Clutter.Clone cards sized proportionally to targetMonitor's safe canvas
         this._cards = [];
         const tracker = Shell.WindowTracker.get_default();
-        const maxCardW = Math.round(workArea.width * 0.38);
-        const maxCardH = Math.round(workArea.height * 0.48);
+        const pillW = Math.min(Math.round(620 * stageScale), Math.max(Math.round(240 * stageScale), workArea.width - margin * 2));
+        const pillH = Math.round(56 * stageScale);
+        const pillBottomGap = Math.round(20 * stageScale);
+        const captionReserve = pillH + pillBottomGap + Math.round(14 * stageScale);
+        this._captionReserve = captionReserve;
+
+        const availCascadeH = Math.max(Math.round(160 * stageScale), workArea.height - captionReserve - margin * 2);
+        const maxCardW = Math.max(
+            Math.round(160 * stageScale),
+            Math.min(Math.round(workArea.width * 0.40), workArea.width - margin * 3)
+        );
+        const headerEstH = Math.round(34 * stageScale);
+        const maxCardH = Math.max(
+            Math.round(108 * stageScale),
+            Math.min(Math.round(availCascadeH * 0.62), availCascadeH - headerEstH - Math.round(24 * stageScale))
+        );
+        const minPreviewW = Math.min(maxCardW, Math.round(140 * stageScale));
+        const minPreviewH = Math.min(maxCardH, Math.round(88 * stageScale));
         const headerIconPx = metrics.altTab?.headerIconSize || 18;
 
         for (let i = 0; i < entries.length; i++) {
@@ -270,32 +309,75 @@ export class AeroFlip3D {
             hdr.add_child(lbl);
             card.add_child(hdr);
 
-            // Live window clone or crisp full-wallpaper Desktop card (avoids MetaBackgroundGroup occlusion cutouts)
+            // Live window clone or crisp full-wallpaper Desktop card (preserves aspect ratio on heterogeneous monitors)
             const previewBin = new St.Bin({
                 style_class: 'aero7-flip3d-preview',
+                clip_to_allocation: true,
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
             });
+            let previewW = Math.round(maxCardW * 0.72);
+            let previewH = Math.round(maxCardH * 0.68);
             if (isDesktop && wallUri) {
                 const safeUri = wallUri.replace(/"/g, '%22');
-                const scale = Math.min(maxCardW / Math.max(1, targetMonitor.width), maxCardH / Math.max(1, targetMonitor.height), 1.0);
+                const fitted = fitAspectSize(targetMonitor.width, targetMonitor.height, maxCardW, maxCardH, {
+                    minW: minPreviewW,
+                    minH: minPreviewH,
+                });
+                previewW = fitted.width;
+                previewH = fitted.height;
                 previewBin.set_child(new St.Widget({
-                    width: Math.max(240, Math.round(targetMonitor.width * scale)),
-                    height: Math.max(150, Math.round(targetMonitor.height * scale)),
+                    width: previewW,
+                    height: previewH,
                     style: `background-image: url("${safeUri}"); background-size: cover; background-position: center;`,
                 }));
             } else {
-                const srcActor = isDesktop ? Main.layoutManager._backgroundGroup : winActor;
+                let srcActor = isDesktop ? Main.layoutManager._backgroundGroup : winActor;
+                if (isDesktop && srcActor && Number.isInteger(targetMonitor.index)) {
+                    try {
+                        const monBg = srcActor.get_child_at_index?.(targetMonitor.index);
+                        if (monBg && !monBg.is_finalized?.()) {
+                            const [mw, mh] = monBg.get_size();
+                            if (mw > 0 && mh > 0)
+                                srcActor = monBg;
+                        }
+                    } catch (_e) {
+                        // Keep full background group
+                    }
+                }
                 if (srcActor && !srcActor.is_finalized?.()) {
-                    const [aw, ah] = srcActor.get_size();
-                    const scale = Math.min(maxCardW / Math.max(1, aw), maxCardH / Math.max(1, ah), 1.0);
+                    let [aw, ah] = srcActor.get_size();
+                    if ((aw <= 0 || ah <= 0) && win) {
+                        try {
+                            const fr = win.get_frame_rect();
+                            aw = fr.width;
+                            ah = fr.height;
+                        } catch (_e) {
+                            aw = 0;
+                            ah = 0;
+                        }
+                    }
+                    const srcW = aw > 0 ? aw : targetMonitor.width;
+                    const srcH = ah > 0 ? ah : targetMonitor.height;
+                    const fitted = fitAspectSize(srcW, srcH, maxCardW, maxCardH, {
+                        minW: minPreviewW,
+                        minH: minPreviewH,
+                    });
+                    previewW = fitted.width;
+                    previewH = fitted.height;
                     previewBin.set_child(new Clutter.Clone({
                         source: srcActor,
-                        width: Math.max(240, Math.round(aw * scale)),
-                        height: Math.max(150, Math.round(ah * scale)),
+                        width: previewW,
+                        height: previewH,
                     }));
                 } else {
-                    previewBin.set_child(new St.Widget({ width: Math.max(240, Math.round(maxCardW * 0.7)), height: Math.max(150, Math.round(maxCardH * 0.6)) }));
+                    const fitted = fitAspectSize(targetMonitor.width, targetMonitor.height, Math.round(maxCardW * 0.72), Math.round(maxCardH * 0.68), {
+                        minW: minPreviewW,
+                        minH: minPreviewH,
+                    });
+                    previewW = fitted.width;
+                    previewH = fitted.height;
+                    previewBin.set_child(new St.Widget({ width: previewW, height: previewH }));
                 }
             }
             card.add_child(previewBin);
@@ -307,7 +389,13 @@ export class AeroFlip3D {
                 return Clutter.EVENT_STOP;
             });
 
-            this._cards.push({ card, entry, title: titleText });
+            this._cards.push({
+                card,
+                entry,
+                title: titleText,
+                estW: previewW + Math.round(16 * stageScale),
+                estH: previewH + headerEstH + Math.round(16 * stageScale),
+            });
             this._overlay.add_child(card);
         }
 
@@ -329,12 +417,11 @@ export class AeroFlip3D {
         captionPill.add_child(this._titleLabel);
         captionPill.add_child(hintLabel);
 
-        const pillW = Math.min(Math.round(620 * metrics.stageScale), Math.max(280, workArea.width - 80));
-        const pillH = Math.round(56 * metrics.stageScale);
-        const pillX = Math.round((workArea.x - targetMonitor.x) + (workArea.width - pillW) / 2);
-        const pillY = Math.max(workRelY + 12, workRelY + workArea.height - pillH - Math.round(22 * metrics.stageScale));
-        captionPill.set_size(pillW, pillH);
-        captionPill.set_position(pillX, pillY);
+        const desiredPillX = Math.round(workArea.x + (workArea.width - pillW) / 2);
+        const desiredPillY = Math.round(workArea.y + workArea.height - pillH - pillBottomGap);
+        const clampedPill = clampRectToMonitor(desiredPillX, desiredPillY, pillW, pillH, targetMonitor, workInsets, margin);
+        captionPill.set_size(clampedPill.width, clampedPill.height);
+        captionPill.set_position(clampedPill.x - targetMonitor.x, clampedPill.y - targetMonitor.y);
         this._overlay.add_child(captionPill);
 
         Main.uiGroup.add_child(this._overlay);
@@ -368,14 +455,43 @@ export class AeroFlip3D {
             return;
 
         const workArea = this._activeWorkArea || getMonitorWorkArea(monitor, this._settings);
-        const relX = Math.max(0, workArea.x - monitor.x);
-        const relY = Math.max(0, workArea.y - monitor.y);
+        const metrics = this._activeMetrics || getMonitorMetrics(monitor, this._settings);
+        const stageScale = metrics.stageScale || 1;
+        const margin = Math.round(16 * stageScale);
+        const workInsets = this._activeInsets || getWorkAreaInsets(monitor, workArea);
+        const bottomReserve = this._captionReserve || Math.round(86 * stageScale);
+        const cascadeInsets = {
+            ...workInsets,
+            bottom: workInsets.bottom + bottomReserve,
+        };
+
+        const availW = Math.max(200, workArea.width - margin * 2);
+        const availH = Math.max(160, workArea.height - bottomReserve - margin * 2);
+
         const n = this._cards.length;
         const maxVisible = Math.min(n, 7);
-        const startX = Math.round(relX + workArea.width * 0.10);
-        const startY = Math.round(relY + workArea.height * 0.12);
-        const spanX = Math.round(workArea.width * 0.25);
-        const spanY = Math.round(workArea.height * 0.15);
+
+        // Compute centered diagonal cascade span bounded by the frontmost card size
+        const frontItem = this._cards[this._activeIndex] || this._cards[0];
+        let frontW = frontItem.estW || Math.round(workArea.width * 0.36);
+        let frontH = frontItem.estH || Math.round(availH * 0.56);
+        try {
+            const [, natW] = frontItem.card.get_preferred_width(-1);
+            const [, natH] = frontItem.card.get_preferred_height(-1);
+            if (natW > 0)
+                frontW = Math.ceil(natW);
+            if (natH > 0)
+                frontH = Math.ceil(natH);
+        } catch (_e) {
+            // Keep estimate
+        }
+
+        const spanX = Math.max(0, Math.min(Math.round(availW * 0.28), Math.round(availW - frontW * 0.96)));
+        const spanY = Math.max(0, Math.min(Math.round(availH * 0.16), Math.round(availH - frontH * 0.96)));
+        const totalStackW = spanX + Math.round(frontW * 0.92);
+        const totalStackH = spanY + Math.round(frontH * 0.96);
+        const startStageX = Math.round(workArea.x + margin + Math.max(0, (availW - totalStackW) * 0.48));
+        const startStageY = Math.round(workArea.y + margin + Math.max(0, (availH - totalStackH) * 0.45));
 
         // Order from back-most to front-most (activeIndex is closest to viewer)
         const order = [];
@@ -392,16 +508,39 @@ export class AeroFlip3D {
         }
 
         for (const { idx, depth } of order) {
-            const { card } = this._cards[idx];
+            const item = this._cards[idx];
+            const { card } = item;
             card.show();
             this._overlay.set_child_above_sibling(card, null);
 
-            const t = maxVisible > 1 ? (1.0 - depth / (maxVisible - 1)) : 0.65; // 0 = rear, 1 = front
-            const targetX = Math.round(startX + t * spanX);
-            const targetY = Math.round(startY + t * spanY);
+            let cardW = item.estW || frontW;
+            let cardH = item.estH || frontH;
+            try {
+                const [, natW] = card.get_preferred_width(-1);
+                const [, natH] = card.get_preferred_height(-1);
+                if (natW > 0)
+                    cardW = Math.ceil(natW);
+                if (natH > 0)
+                    cardH = Math.ceil(natH);
+            } catch (_e) {
+                // Keep estimate
+            }
+
+            const t = maxVisible > 1 ? (1.0 - depth / (maxVisible - 1)) : 0.50; // 0 = rear, 1 = front
             const targetScale = 0.62 + t * 0.34;
             const targetOpacity = Math.round(115 + t * 140);
             const targetRotY = -30 + t * 6; // iconic diagonal 3D glass angle
+
+            // Clamp the visible scaled bounds strictly inside monitor safe canvas above caption pill
+            const visW = Math.max(40, Math.round(cardW * targetScale));
+            const visH = Math.max(30, Math.round(cardH * targetScale));
+            const desiredVisX = Math.round(startStageX + t * spanX);
+            const desiredVisY = Math.round(startStageY + t * spanY);
+            const clamped = clampRectToMonitor(desiredVisX, desiredVisY, visW, visH, monitor, cascadeInsets, margin);
+
+            // Convert clamped visual top-left back to Clutter actor coordinates (pivot_point = (0, 0.5))
+            const targetX = clamped.x - monitor.x;
+            const targetY = (clamped.y - monitor.y) - Math.round(cardH * (1.0 - targetScale) * 0.5);
 
             if (animate) {
                 card.ease({
@@ -474,6 +613,9 @@ export class AeroFlip3D {
         this._titleLabel = null;
         this._activeMonitor = null;
         this._activeWorkArea = null;
+        this._activeMetrics = null;
+        this._activeInsets = null;
+        this._captionReserve = 0;
 
         if (targetEntry) {
             if (targetEntry.kind === 'desktop') {
@@ -508,5 +650,9 @@ export class AeroFlip3D {
             }
             this._keybindingAdded = false;
         }
+        for (const [obj, id] of this._signals) {
+            try { obj.disconnect(id); } catch (_e) { /* ignore */ }
+        }
+        this._signals = [];
     }
 }

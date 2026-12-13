@@ -8,10 +8,14 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {
+    clampRectToMonitor,
+    fitAspectSize,
+    getMonitorAtPoint,
     getMonitorByIndex,
     getMonitorForActor,
     getMonitorMetrics,
     getMonitorWorkArea,
+    getWorkAreaInsets,
 } from './displayMetrics.js';
 import { createGlassBackdrop } from './glassShader.js';
 
@@ -31,6 +35,7 @@ export class AeroPeekManager {
         this._currentApp = null;
         this._currentMonitor = null;
         this._currentMonitorIndex = -1;
+        this._currentMetricsSignature = null;
     }
 
     updateSettings() {
@@ -77,11 +82,16 @@ export class AeroPeekManager {
             ? getMonitorByIndex(filterMonIdx)
             : getMonitorForActor(anchorActor);
         const monIdx = monitor ? monitor.index : -1;
+        const metrics = getMonitorMetrics(monitor, this._settings);
+        const workArea = getMonitorWorkArea(monitor, this._settings);
 
         this._cancelHideTimer();
         this._hoveringTrigger = true;
 
-        if (this._currentApp === app && this._currentMonitorIndex === monIdx && this._popup) {
+        if (this._currentApp === app &&
+            this._currentMonitorIndex === monIdx &&
+            this._currentMetricsSignature === metrics.signature &&
+            this._popup) {
             this._repositionPopup(anchorActor, monitor);
             return;
         }
@@ -90,8 +100,32 @@ export class AeroPeekManager {
         this._currentApp = app;
         this._currentMonitor = monitor;
         this._currentMonitorIndex = monIdx;
+        this._currentMetricsSignature = metrics.signature;
 
-        const peekMetrics = getMonitorMetrics(monitor, this._settings).aeroPeek;
+        const visibleWindows = windows.slice(0, 6);
+        const stageScale = metrics.stageScale || 1;
+        const basePeek = metrics.aeroPeek;
+        const margin = Math.round(8 * stageScale);
+        const popupPadW = Math.round(28 * stageScale);
+        const cardOverheadW = Math.round(24 * stageScale);
+        const maxStripW = Math.max(
+            Math.round(180 * stageScale),
+            Math.min(basePeek.maxPopupWidth || workArea.width, workArea.width - margin * 2)
+        );
+        const maxPerCardThumbW = Math.floor((maxStripW - popupPadW) / Math.max(1, visibleWindows.length)) - cardOverheadW;
+        let thumbWidth = basePeek.thumbWidth;
+        let thumbHeight = basePeek.thumbHeight;
+        if (maxPerCardThumbW > 0 && maxPerCardThumbW < thumbWidth) {
+            const ratio = Math.max(0.45, maxPerCardThumbW / Math.max(1, thumbWidth));
+            thumbWidth = Math.max(Math.round(92 * stageScale), Math.round(thumbWidth * ratio));
+            thumbHeight = Math.max(Math.round(56 * stageScale), Math.round(thumbHeight * ratio));
+        }
+        const peekMetrics = {
+            ...basePeek,
+            stageScale,
+            thumbWidth,
+            thumbHeight,
+        };
 
         const outer = new St.Widget({
             style_class: 'aero7-peek-popup-outer',
@@ -117,7 +151,7 @@ export class AeroPeekManager {
             orientation: Clutter.Orientation.HORIZONTAL,
         });
 
-        for (const win of windows.slice(0, 6)) {
+        for (const win of visibleWindows) {
             row.add_child(this._buildThumbnailCard(app, win, peekMetrics));
         }
 
@@ -200,28 +234,39 @@ export class AeroPeekManager {
 
         card.add_child(header);
 
-        // Live Clutter.Clone window preview
+        // Live Clutter.Clone window preview (aspect-ratio preserving across heterogeneous DPI screens)
+        const stageScale = peekMetrics?.stageScale || 1;
         const previewFrame = new St.Bin({
             style_class: 'aero7-peek-preview-frame',
             width: thumbMaxW,
             height: thumbMaxH,
+            clip_to_allocation: true,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
 
         const winActor = win.get_compositor_private();
         if (winActor && !winActor.is_finalized?.()) {
-            const [aw, ah] = winActor.get_size();
+            let [aw, ah] = winActor.get_size();
+            if (aw <= 0 || ah <= 0) {
+                try {
+                    const fr = win.get_frame_rect();
+                    aw = fr.width;
+                    ah = fr.height;
+                } catch (_e) {
+                    aw = 0;
+                    ah = 0;
+                }
+            }
             if (aw > 0 && ah > 0) {
-                const scale = Math.min(
-                    thumbMaxW / Math.max(1, aw),
-                    thumbMaxH / Math.max(1, ah),
-                    1.0
-                );
+                const fitted = fitAspectSize(aw, ah, thumbMaxW, thumbMaxH, {
+                    minW: Math.round(32 * stageScale),
+                    minH: Math.round(20 * stageScale),
+                });
                 const clone = new Clutter.Clone({
                     source: winActor,
-                    width: Math.max(32, Math.round(aw * scale)),
-                    height: Math.max(24, Math.round(ah * scale)),
+                    width: fitted.width,
+                    height: fitted.height,
                 });
                 previewFrame.set_child(clone);
             } else {
@@ -266,23 +311,29 @@ export class AeroPeekManager {
         if (!monitor)
             return;
 
+        const metrics = getMonitorMetrics(monitor, this._settings);
         const workArea = getMonitorWorkArea(monitor, this._settings);
+        const stageScale = metrics.stageScale || 1;
+        const insets = getWorkAreaInsets(monitor, workArea);
         const [ax, ay] = anchorActor.get_transformed_position();
         const [aw] = anchorActor.get_transformed_size();
         const [, natW] = this._popup.get_preferred_width(-1);
         const [, natH] = this._popup.get_preferred_height(-1);
 
-        const margin = 8;
-        let x = Math.round(ax + aw / 2 - natW / 2);
-        const minX = workArea.x + margin;
-        const maxX = Math.max(minX, workArea.x + workArea.width - natW - margin);
-        x = Math.max(minX, Math.min(x, maxX));
+        const reqW = Math.max(1, Math.ceil(natW));
+        const reqH = Math.max(1, Math.ceil(natH));
+        const margin = Math.round(8 * stageScale);
+        const gap = Math.round(6 * stageScale);
+        const desiredX = Math.round(ax + aw / 2 - reqW / 2);
+        const desiredY = Math.round(ay - reqH - gap);
 
-        const preferredY = Math.round(ay - natH - 6);
-        const maxY = workArea.y + workArea.height - natH - 6;
-        const y = Math.max(workArea.y + margin, Math.min(preferredY, maxY));
-
-        this._popup.set_position(x, y);
+        const clamped = clampRectToMonitor(desiredX, desiredY, reqW, reqH, monitor, insets, margin);
+        if (clamped.width < reqW || clamped.height < reqH) {
+            this._popup.set_size(clamped.width, clamped.height);
+            if (this._glassBackdrop?.actor)
+                this._glassBackdrop.actor.set_size(clamped.width, clamped.height);
+        }
+        this._popup.set_position(clamped.x, clamped.y);
     }
 
     /**
@@ -333,27 +384,36 @@ export class AeroPeekManager {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
 
-            // Draw translucent Aero glass wireframe matching window geometry clamped to its monitor
+            // Draw translucent Aero glass wireframe matching window geometry clamped to its monitor work area
             const rect = win.get_frame_rect();
             if (rect.width <= 0 || rect.height <= 0)
                 continue;
-            const winMon = getMonitorByIndex(win.get_monitor?.());
+            const winMon = getMonitorByIndex(win.get_monitor?.()) ||
+                getMonitorAtPoint(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
             let wx = rect.x;
             let wy = rect.y;
             let ww = rect.width;
             let wh = rect.height;
             if (winMon) {
                 const wa = getMonitorWorkArea(winMon, this._settings);
-                const rx1 = Math.max(winMon.x, wx);
-                const ry1 = Math.max(winMon.y, wy);
-                const rx2 = Math.min(winMon.x + winMon.width, wx + ww);
+                const rx1 = Math.max(wa.x, wx);
+                const ry1 = Math.max(wa.y, wy);
+                const rx2 = Math.min(wa.x + wa.width, wx + ww);
                 const ry2 = Math.min(wa.y + wa.height, wy + wh);
-                if (rx2 - rx1 >= 24 && ry2 - ry1 >= 24) {
-                    wx = rx1;
-                    wy = ry1;
-                    ww = rx2 - rx1;
-                    wh = ry2 - ry1;
-                }
+                if (rx2 - rx1 < 16 || ry2 - ry1 < 16)
+                    continue;
+                const clampedWire = clampRectToMonitor(
+                    rx1,
+                    ry1,
+                    rx2 - rx1,
+                    ry2 - ry1,
+                    winMon,
+                    getWorkAreaInsets(winMon, wa)
+                );
+                wx = clampedWire.x;
+                wy = clampedWire.y;
+                ww = clampedWire.width;
+                wh = clampedWire.height;
             }
             const wire = new St.Widget({
                 style_class: 'aero7-peek-wireframe',
@@ -445,6 +505,7 @@ export class AeroPeekManager {
         this._currentApp = null;
         this._currentMonitor = null;
         this._currentMonitorIndex = -1;
+        this._currentMetricsSignature = null;
     }
 
     hideThumbnailsImmediate() {

@@ -47,19 +47,83 @@ export function getThemeScaleFactor() {
 
 export function getMonitorScale(monitor) {
     if (!monitor)
-        return getThemeScaleFactor();
+        return clamp(getThemeScaleFactor(), 0.5, 4.0);
     try {
         if (typeof global.display?.get_monitor_scale === 'function' && Number.isInteger(monitor.index)) {
             const s = global.display.get_monitor_scale(monitor.index);
             if (Number.isFinite(s) && s > 0)
-                return s;
+                return clamp(s, 0.5, 4.0);
         }
     } catch (_e) {
         // Fall through to geometry_scale
     }
     if (Number.isFinite(monitor.geometry_scale) && monitor.geometry_scale > 0)
-        return monitor.geometry_scale;
-    return getThemeScaleFactor();
+        return clamp(monitor.geometry_scale, 0.5, 4.0);
+    return clamp(getThemeScaleFactor(), 0.5, 4.0);
+}
+
+/**
+ * Compute per-monitor physical/logical dimensions and effective scale factor independently.
+ * Supports heterogeneous multi-monitor setups such as:
+ *   - 1920x1080@1x secondary + 2560x1440@1.25x primary (Wayland logical framebuffer layout)
+ *   - 1920x1080@1x secondary + 3840x2160@2x primary (physical integer HiDPI or logical layout)
+ */
+export function getMonitorScaleInfo(monitor) {
+    const mon = monitor || Main.layoutManager?.primaryMonitor || {
+        index: 0,
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+
+    const stageWidth = Math.max(320, Math.round(Number.isFinite(mon.width) ? mon.width : 1920));
+    const stageHeight = Math.max(240, Math.round(Number.isFinite(mon.height) ? mon.height : 1080));
+    const themeScale = getThemeScaleFactor();
+    const monitorScale = getMonitorScale(mon);
+    const isLogicalLayout = themeScale <= 1;
+
+    // Under Wayland logical layout (`scale-monitor-framebuffer`), themeScale === 1 and
+    // monitor.width/height are already logical pixels while monitorScale reflects the true
+    // per-monitor physical scale (e.g. 1.0, 1.25, 1.5, 2.0).
+    // Under integer HiDPI physical layout (themeScale > 1), each monitor's stage coordinates
+    // scale by its own monitorScale (clamped to [1, themeScale]).
+    const stageScale = isLogicalLayout
+        ? 1
+        : clamp(monitorScale, 1, themeScale);
+
+    const logicalWidth = isLogicalLayout
+        ? stageWidth
+        : Math.max(320, Math.round(stageWidth / stageScale));
+    const logicalHeight = isLogicalLayout
+        ? stageHeight
+        : Math.max(240, Math.round(stageHeight / stageScale));
+
+    const physicalWidth = isLogicalLayout
+        ? Math.max(320, Math.round(stageWidth * monitorScale))
+        : stageWidth;
+    const physicalHeight = isLogicalLayout
+        ? Math.max(240, Math.round(stageHeight * monitorScale))
+        : stageHeight;
+
+    const effectiveScale = isLogicalLayout ? monitorScale : stageScale;
+    const isFractional = Math.abs(monitorScale - Math.round(monitorScale)) > 0.01;
+
+    return {
+        monitorIndex: mon.index ?? 0,
+        themeScale,
+        monitorScale,
+        stageScale,
+        effectiveScale,
+        stageWidth,
+        stageHeight,
+        logicalWidth,
+        logicalHeight,
+        physicalWidth,
+        physicalHeight,
+        isLogicalLayout,
+        isFractional,
+    };
 }
 
 export function getAllMonitors() {
@@ -181,18 +245,19 @@ export function getMonitorMetrics(monitor, settings) {
         height: 1080,
     };
 
-    const themeScale = getThemeScaleFactor();
-    const monitorScale = getMonitorScale(mon);
-
-    // Under Wayland logical layout (scale-monitor-framebuffer), themeScale == 1 and monitor.width/height
-    // are already logical pixels. Under physical integer HiDPI, themeScale >= 2 and stage coordinates on
-    // scaled monitors are multiplied by stageScale.
-    const stageScale = themeScale > 1
-        ? Math.min(themeScale, Math.max(1, Math.round(monitorScale)))
-        : 1;
-
-    const logicalWidth = Math.max(320, Math.round(mon.width / stageScale));
-    const logicalHeight = Math.max(240, Math.round(mon.height / stageScale));
+    const scaleInfo = getMonitorScaleInfo(mon);
+    const {
+        themeScale,
+        monitorScale,
+        stageScale,
+        effectiveScale,
+        logicalWidth,
+        logicalHeight,
+        physicalWidth,
+        physicalHeight,
+        isLogicalLayout,
+        isFractional,
+    } = scaleInfo;
 
     let adaptiveEnabled = true;
     let manualBarH = 48;
@@ -216,7 +281,7 @@ export function getMonitorMetrics(monitor, settings) {
     // Stage-pixel sizing helper (for St.Widget / St.DrawingArea / positions)
     const toStage = (logicalPx) => Math.max(1, Math.round(logicalPx * stageScale));
     // St.Icon icon_size helper (St.Icon internally multiplies icon_size by St.ThemeContext.scale_factor)
-    const toIcon = (logicalPx) => Math.max(10, Math.round((logicalPx * stageScale) / themeScale));
+    const toIcon = (logicalPx) => Math.max(8, Math.round((logicalPx * stageScale) / themeScale));
 
     const taskbarHeight = toStage(logicalTaskbarHeight);
     const orbLogical = clamp(logicalTaskbarHeight - 2, 32, 54);
@@ -250,7 +315,7 @@ export function getMonitorMetrics(monitor, settings) {
     const smShellH = toStage(smShellHLogical);
     const smTotalH = smShellH + smAvatarOverhang;
 
-    // Alt+Tab 2D Aero Glass switcher thumbnail metrics
+    // Alt+Tab 2D Aero Glass switcher thumbnail metrics (clamped to current monitor budget)
     const atThumbWLogical = clamp(Math.round(184 * density), 152, 260);
     const atThumbHLogical = clamp(Math.round(112 * density), 92, 160);
     const atCardPadLogical = clamp(Math.round(8 * density), 6, 12);
@@ -259,6 +324,10 @@ export function getMonitorMetrics(monitor, settings) {
     const atThumbH = toStage(atThumbHLogical);
     const atCardPad = toStage(atCardPadLogical);
     const atCardW = atThumbW + atCardPad * 2 + toStage(8);
+    const safeMonW = Math.max(240, mon.width - toStage(16));
+    const safeMonH = Math.max(180, mon.height - taskbarHeight - toStage(24));
+    const atMaxPanelW = Math.min(safeMonW, Math.max(atCardW + toStage(32), Math.round(mon.width * 0.86)));
+    const atMaxPanelH = Math.min(safeMonH, Math.max(atThumbH + toStage(120), Math.round((mon.height - taskbarHeight) * 0.80)));
 
     // Aero Peek taskbar thumbnail metrics
     const peekThumbWLogical = clamp(Math.round(184 * density), 160, 256);
@@ -289,13 +358,20 @@ export function getMonitorMetrics(monitor, settings) {
         monitorIndex: mon.index ?? 0,
         logicalWidth,
         logicalHeight,
+        physicalWidth,
+        physicalHeight,
         themeScale,
         monitorScale,
         stageScale,
+        effectiveScale,
+        isLogicalLayout,
+        isFractional,
         density,
         adaptiveEnabled,
         logicalTaskbarHeight,
         taskbarHeight,
+        toStage,
+        toIcon,
         startOrbSize: toIcon(orbLogical),
         startOrbStageSize: toStage(orbLogical),
         flip3dIconSize: toIcon(flipLogical),
@@ -328,17 +404,19 @@ export function getMonitorMetrics(monitor, settings) {
             cardSpacing: toStage(atCardSpacingLogical),
             headerIconSize: toIcon(clamp(Math.round(16 * density), 14, 22)),
             badgeIconSize: toIcon(clamp(Math.round(24 * density), 20, 32)),
-            maxPanelWidth: Math.max(atCardW + toStage(40), Math.round(mon.width * 0.86)),
-            maxPanelHeight: Math.max(atThumbH + toStage(120), Math.round(mon.height * 0.78)),
+            maxPanelWidth: atMaxPanelW,
+            maxPanelHeight: atMaxPanelH,
         },
         aeroPeek: {
             thumbWidth: toStage(peekThumbWLogical),
             thumbHeight: toStage(peekThumbHLogical),
             headerIconSize: toIcon(clamp(Math.round(15 * density), 14, 20)),
             fallbackIconSize: toIcon(clamp(Math.round(44 * density), 36, 56)),
+            maxPopupWidth: Math.min(safeMonW, Math.max(toStage(220), Math.round(mon.width * 0.92))),
+            maxPopupHeight: Math.min(safeMonH, Math.max(toStage(140), Math.round((mon.height - taskbarHeight) * 0.50))),
         },
         desktopIcons,
-        signature: `${mon.index ?? 0}:${logicalWidth}x${logicalHeight}:${themeScale}:${stageScale}:${taskbarHeight}:${adaptiveEnabled ? 1 : 0}`,
+        signature: `${mon.index ?? 0}:${logicalWidth}x${logicalHeight}:${physicalWidth}x${physicalHeight}:${themeScale}:${monitorScale}:${stageScale}:${taskbarHeight}:${adaptiveEnabled ? 1 : 0}`,
     };
 }
 
@@ -372,7 +450,9 @@ export function getMonitorWorkArea(monitor, settings) {
         const ws = global.workspace_manager?.get_active_workspace?.();
         if (ws && typeof ws.get_work_area_for_monitor === 'function' && Number.isInteger(mon.index)) {
             const wa = ws.get_work_area_for_monitor(mon.index);
-            if (wa && wa.width > 0 && wa.height > 0) {
+            if (wa && wa.width > 0 && wa.height > 0 &&
+                wa.x < mon.x + mon.width && wa.x + wa.width > mon.x &&
+                wa.y < mon.y + mon.height && wa.y + wa.height > mon.y) {
                 x = Math.max(mon.x, wa.x);
                 y = Math.max(mon.y, wa.y);
                 right = Math.min(mon.x + mon.width, wa.x + wa.width);
@@ -384,12 +464,132 @@ export function getMonitorWorkArea(monitor, settings) {
         // Fallback to monitor bounds minus Aero7 taskbar height
     }
 
+    const safeW = Math.max(1, Math.min(mon.width, Math.max(Math.min(200, mon.width), right - x)));
+    const safeH = Math.max(1, Math.min(mon.height, Math.max(Math.min(200, mon.height), bottom - y)));
+
     return {
         x,
         y,
-        width: Math.max(200, right - x),
-        height: Math.max(200, bottom - y),
+        width: safeW,
+        height: safeH,
         taskbarHeight: barH,
         hasTaskbar,
     };
+}
+
+/**
+ * Convert a monitor's work area into edge insets relative to the monitor geometry.
+ */
+export function getWorkAreaInsets(monitor, workArea) {
+    if (!monitor || !workArea)
+        return { top: 0, right: 0, bottom: 0, left: 0 };
+    return {
+        left: Math.max(0, Math.round(workArea.x - monitor.x)),
+        top: Math.max(0, Math.round(workArea.y - monitor.y)),
+        right: Math.max(0, Math.round((monitor.x + monitor.width) - (workArea.x + workArea.width))),
+        bottom: Math.max(
+            Math.max(0, Math.round(workArea.taskbarHeight || 0)),
+            Math.max(0, Math.round((monitor.y + monitor.height) - (workArea.y + workArea.height)))
+        ),
+    };
+}
+
+/**
+ * Clamp a stage-space rectangle (x, y, w, h) safely within `monitor`, honoring bottom
+ * `taskbarInset` (a number in stage px, or an inset object `{ top, right, bottom, left, margin }`)
+ * and optional `edgeMargin`. Never allows negative/out-of-monitor overflow or inverted dimensions.
+ */
+export function clampRectToMonitor(x, y, w, h, monitor, taskbarInset = 0, edgeMargin = 0) {
+    const safeX = Number.isFinite(x) ? x : 0;
+    const safeY = Number.isFinite(y) ? y : 0;
+    const safeW = Number.isFinite(w) && w > 0 ? w : 1;
+    const safeH = Number.isFinite(h) && h > 0 ? h : 1;
+
+    const mon = monitor || getMonitorAtPoint(safeX, safeY) || Main.layoutManager?.primaryMonitor || {
+        index: 0,
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+
+    let top = 0;
+    let right = 0;
+    let bottom = 0;
+    let left = 0;
+    let margin = Number.isFinite(edgeMargin) ? Math.max(0, edgeMargin) : 0;
+
+    if (typeof taskbarInset === 'number') {
+        bottom = Number.isFinite(taskbarInset) ? Math.max(0, taskbarInset) : 0;
+    } else if (taskbarInset && typeof taskbarInset === 'object') {
+        top = Number.isFinite(taskbarInset.top) ? Math.max(0, taskbarInset.top) : 0;
+        right = Number.isFinite(taskbarInset.right) ? Math.max(0, taskbarInset.right) : 0;
+        const rawBottom = Number.isFinite(taskbarInset.bottom)
+            ? taskbarInset.bottom
+            : (Number.isFinite(taskbarInset.taskbarHeight) ? taskbarInset.taskbarHeight : 0);
+        bottom = Math.max(0, rawBottom);
+        left = Number.isFinite(taskbarInset.left) ? Math.max(0, taskbarInset.left) : 0;
+        if (Number.isFinite(taskbarInset.margin))
+            margin = Math.max(margin, taskbarInset.margin);
+    }
+
+    const leftPad = Math.round(left + margin);
+    const topPad = Math.round(top + margin);
+    const rightPad = Math.round(right + margin);
+    const bottomPad = Math.round(bottom + margin);
+
+    const minX = mon.x + Math.min(leftPad, Math.max(0, mon.width - 1));
+    const minY = mon.y + Math.min(topPad, Math.max(0, mon.height - 1));
+    const availW = Math.max(1, mon.width - leftPad - rightPad);
+    const availH = Math.max(1, mon.height - topPad - bottomPad);
+
+    const clampedW = Math.max(1, Math.min(Math.round(safeW), availW));
+    const clampedH = Math.max(1, Math.min(Math.round(safeH), availH));
+
+    const maxX = Math.max(minX, mon.x + mon.width - rightPad - clampedW);
+    const maxY = Math.max(minY, mon.y + mon.height - bottomPad - clampedH);
+
+    const reqX = Math.round(safeX);
+    const reqY = Math.round(safeY);
+    const clampedX = clamp(reqX, minX, maxX);
+    const clampedY = clamp(reqY, minY, maxY);
+
+    return {
+        x: clampedX,
+        y: clampedY,
+        width: clampedW,
+        height: clampedH,
+        monitor: mon,
+        availWidth: availW,
+        availHeight: availH,
+        clamped: clampedX !== reqX || clampedY !== reqY ||
+                 clampedW !== Math.round(safeW) || clampedH !== Math.round(safeH),
+    };
+}
+
+/**
+ * Compute aspect-ratio-preserving preview dimensions fitting strictly inside [maxW, maxH].
+ * Guarantees no axis-independent distortion and zero overflow across heterogeneous monitor scales.
+ */
+export function fitAspectSize(srcW, srcH, maxW, maxH, options = {}) {
+    const safeMaxW = Math.max(1, Math.floor(Number.isFinite(maxW) ? maxW : 1));
+    const safeMaxH = Math.max(1, Math.floor(Number.isFinite(maxH) ? maxH : 1));
+    const safeSrcW = Number.isFinite(srcW) && srcW > 0 ? srcW : safeMaxW;
+    const safeSrcH = Number.isFinite(srcH) && srcH > 0 ? srcH : safeMaxH;
+    const allowUpscale = Boolean(options.allowUpscale);
+    const minW = Math.min(safeMaxW, Math.max(1, Math.floor(options.minW ?? 16)));
+    const minH = Math.min(safeMaxH, Math.max(1, Math.floor(options.minH ?? 16)));
+
+    const maxFitScale = Math.min(safeMaxW / safeSrcW, safeMaxH / safeSrcH);
+    let scale = allowUpscale ? maxFitScale : Math.min(maxFitScale, 1.0);
+
+    // If a tiny window falls below minW/minH, scale uniformly without ever exceeding maxFitScale
+    if (safeSrcW * scale < minW || safeSrcH * scale < minH) {
+        const boostScale = Math.max(minW / safeSrcW, minH / safeSrcH);
+        scale = Math.min(boostScale, maxFitScale);
+    }
+
+    const width = clamp(Math.round(safeSrcW * scale), 1, safeMaxW);
+    const height = clamp(Math.round(safeSrcH * scale), 1, safeMaxH);
+    return { width, height, scale };
 }
