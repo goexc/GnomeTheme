@@ -12,7 +12,17 @@
   "desktop_user": "d",
   "desktop_uid": "1000",
   "ssh_exe": "D:\\Program Files\\Git\\usr\\bin\\ssh.exe",
-  "scp_exe": "D:\\Program Files\\Git\\usr\\bin\\scp.exe"
+  "scp_exe": "D:\\Program Files\\Git\\usr\\bin\\scp.exe",
+  "vmware": {
+    "vmrun_exe": "D:\\Program Files (x86)\\VMware\\VMware Workstation\\vmrun.exe",
+    "alma_vmx": "<path-to-almalinux.vmx>",
+    "alma_guest_user": "d",
+    "alma_guest_password": "<password>",
+    "win7_vmx": "<path-to-win7.vmx>",
+    "win7_host": "<win7-ip>",
+    "win7_guest_user": "Administrator",
+    "win7_guest_password": "<win7-password>"
+  }
 }
 ```
 
@@ -52,4 +62,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-
 
 # Clean rollback to stock AlmaLinux defaults (optionally restoring GDM)
 powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action rollback -RestoreGdm
+```
+
+## 5. Host-Side VMware Lossless Capture & Autonomous Visual Loop
+
+`remote_ops.ps1` integrates VMware Workstation (`vmrun -T ws captureScreen`) and pure-stdlib Linux `/dev/uinput` + detached Wayland launchers for zero-popup `2560×1440` PNG pixel-level comparison across both AlmaLinux 10.3 and Windows 7 reference VMs:
+
+```powershell
+# Capture full lossless 2560x1440 PNG of AlmaLinux, Win7, or both (outputs to gitignored build/captures/)
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action capture -Vm alma -OutPath build/captures/alma.png
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action capture -Vm win7 -OutPath build/captures/win7.png
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action capture -Vm both -OutPath build/captures/compare.png
+
+# Trigger Wayland UI scenes remotely (start-menu, flip3d, desktop, esc, click, close-apps, explorer, control-panel, taskmgr, shutdown, snipping, calc, notepad, photoviewer, run, gadgets, prefs)
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action ui -UiScene explorer
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action ui -UiScene click -ExtraArgs "1280 705"
+
+# Full closed loop: build + BYOA + incremental sync + remote UI trigger + lossless 2560x1440 PNG capture (+ optional Win7 capture & cleanup)
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action visual-loop -Target explorer -UiScene explorer -CleanupAfter -OutPath build/captures/explorer.png
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action visual-loop -Target apps -UiScene shutdown -ExtraArgs "--action logout" -AlsoCaptureWin7 -CleanupAfter -OutPath build/captures/shutdown.png
 ```

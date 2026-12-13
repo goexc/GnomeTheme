@@ -10,16 +10,35 @@
   powershell -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action verify
   powershell -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action logs -Since "10 min ago"
   powershell -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action gsettings -ExtraArgs "get org.gnome.shell enabled-extensions"
+  powershell -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action capture -Vm alma -OutPath build/captures/alma.png
+  powershell -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action capture -Vm both -OutPath build/captures
+  powershell -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action ui -UiScene start-menu
+  powershell -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action visual-loop -Target extension -UiScene start-menu -OutPath build/captures/start.png
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("status", "deploy", "sync", "logs", "gsettings", "smoke", "verify", "rollback")]
+    [ValidateSet("status", "deploy", "sync", "logs", "gsettings", "smoke", "verify", "rollback", "capture", "ui", "visual-loop")]
     [string]$Action,
 
     [ValidateSet("extension", "themes", "explorer", "taskmgr", "apps", "all")]
     [string]$Target = "extension",
 
+    [ValidateSet("alma", "win7", "both")]
+    [string]$Vm = "alma",
+
+    [ValidateSet(
+        "none", "desktop", "start-menu", "flip3d", "esc", "click", "close-apps",
+        "explorer", "control-panel", "taskmgr", "shutdown", "snipping",
+        "calc", "notepad", "photoviewer", "run", "gadgets", "prefs"
+    )]
+    [string]$UiScene = "none",
+
+    [string]$OutPath = "",
+    [int]$WaitMs = 1400,
+    [switch]$SkipSync,
+    [switch]$AlsoCaptureWin7,
+    [switch]$CleanupAfter,
     [switch]$SkipBuild,
     [switch]$SkipByoa,
     [switch]$WithGdm,
@@ -35,13 +54,21 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..\..")).Path
 
 function Load-DeployConfig {
     $cfg = [ordered]@{
-        host         = $env:AERO7_HOST
-        ssh_user     = $env:AERO7_SSH_USER
-        ssh_password = $env:AERO7_SSH_PASS
-        desktop_user = $env:AERO7_DESKTOP_USER
-        desktop_uid  = $env:AERO7_DESKTOP_UID
-        ssh_exe      = $env:AERO7_SSH_EXE
-        scp_exe      = $env:AERO7_SCP_EXE
+        host                = $env:AERO7_HOST
+        ssh_user            = $env:AERO7_SSH_USER
+        ssh_password        = $env:AERO7_SSH_PASS
+        desktop_user        = $env:AERO7_DESKTOP_USER
+        desktop_uid         = $env:AERO7_DESKTOP_UID
+        ssh_exe             = $env:AERO7_SSH_EXE
+        scp_exe             = $env:AERO7_SCP_EXE
+        vmrun_exe           = $env:AERO7_VMRUN_EXE
+        alma_vmx            = $env:AERO7_ALMA_VMX
+        alma_guest_user     = $env:AERO7_ALMA_GUEST_USER
+        alma_guest_password = $env:AERO7_ALMA_GUEST_PASS
+        win7_vmx            = $env:AERO7_WIN7_VMX
+        win7_host           = $env:AERO7_WIN7_HOST
+        win7_guest_user     = $env:AERO7_WIN7_USER
+        win7_guest_password = $env:AERO7_WIN7_PASS
     }
 
     $localJson = Join-Path $RepoRoot "deploy.local.json"
@@ -50,6 +77,14 @@ function Load-DeployConfig {
         foreach ($k in @("host", "ssh_user", "ssh_password", "desktop_user", "desktop_uid", "ssh_exe", "scp_exe")) {
             if (-not $cfg[$k] -and $j.PSObject.Properties.Name -contains $k) {
                 $cfg[$k] = [string]$j.$k
+            }
+        }
+        if ($j.PSObject.Properties.Name -contains "vmware" -and $null -ne $j.vmware) {
+            $vm = $j.vmware
+            foreach ($vk in @("vmrun_exe", "alma_vmx", "alma_guest_user", "alma_guest_password", "win7_vmx", "win7_host", "win7_guest_user", "win7_guest_password")) {
+                if (-not $cfg[$vk] -and $vm.PSObject.Properties.Name -contains $vk) {
+                    $cfg[$vk] = [string]$vm.$vk
+                }
             }
         }
     }
@@ -69,11 +104,39 @@ function Load-DeployConfig {
     if (-not $cfg.desktop_uid) { $cfg.desktop_uid = "1000" }
     if (-not $cfg.ssh_exe) { $cfg.ssh_exe = "D:\Program Files\Git\usr\bin\ssh.exe" }
     if (-not $cfg.scp_exe) { $cfg.scp_exe = "D:\Program Files\Git\usr\bin\scp.exe" }
+    if (-not $cfg.alma_guest_user) { $cfg.alma_guest_user = $cfg.desktop_user }
+    if (-not $cfg.alma_guest_password) { $cfg.alma_guest_password = $cfg.ssh_password }
 
-    if (-not $cfg.host -or -not $cfg.ssh_password) {
+    if (-not $cfg.vmrun_exe) {
+        $vmCandidates = @(
+            "C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe",
+            "C:\Program Files\VMware\VMware Workstation\vmrun.exe",
+            "D:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe",
+            "D:\Program Files\VMware\VMware Workstation\vmrun.exe"
+        )
+        $foundVmrun = $vmCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $foundVmrun) {
+            $cmdVmrun = Get-Command vmrun.exe -ErrorAction SilentlyContinue
+            if ($cmdVmrun) { $foundVmrun = $cmdVmrun.Source }
+        }
+        if (-not $foundVmrun) {
+            $regVm = Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\VMware, Inc.\VMware Workstation" -ErrorAction SilentlyContinue
+            if ($regVm -and $regVm.InstallPath) {
+                $regCandidate = Join-Path $regVm.InstallPath "vmrun.exe"
+                if (Test-Path $regCandidate) { $foundVmrun = $regCandidate }
+            }
+        }
+        if ($foundVmrun) { $cfg.vmrun_exe = $foundVmrun }
+    }
+
+    return $cfg
+}
+
+function Assert-SshConfig {
+    param([hashtable]$Cfg)
+    if (-not $Cfg.host -or -not $Cfg.ssh_password) {
         throw "Missing deploy host/password. Configure gitignored deploy.local.json or AERO7_HOST/AERO7_SSH_PASS env vars."
     }
-    return $cfg
 }
 
 function Invoke-WithAskPass {
@@ -106,6 +169,7 @@ function Invoke-RemoteSsh {
         [string]$RemoteCmd,
         [string]$StdinText = $null
     )
+    Assert-SshConfig -Cfg $Cfg
     $target = "$($Cfg.ssh_user)@$($Cfg.host)"
     $sshOpts = @("-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10")
     Invoke-WithAskPass -Cfg $Cfg -Body {
@@ -120,6 +184,7 @@ function Invoke-RemoteSsh {
 
 function Invoke-RemoteScp {
     param([hashtable]$Cfg, [string]$LocalPath, [string]$RemotePath)
+    Assert-SshConfig -Cfg $Cfg
     $dest = "$($Cfg.ssh_user)@$($Cfg.host):$RemotePath"
     $scpOpts = @("-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10")
     Invoke-WithAskPass -Cfg $Cfg -Body {
@@ -167,6 +232,386 @@ function Invoke-LocalBuild {
     }
 }
 
+function Invoke-IncrementalSync {
+    param(
+        [hashtable]$Cfg,
+        [string]$TargetName
+    )
+    Invoke-LocalBuild
+    # Force [string[]] so PowerShell 5.1 never unrolls a single-element @($TargetName) into a bare System.String
+    [string[]]$targets = if ($TargetName -eq "all") {
+        @("extension", "themes", "explorer", "taskmgr", "apps")
+    } else {
+        @($TargetName)
+    }
+    $distDir = Join-Path $RepoRoot "dist"
+    foreach ($t in $targets) {
+        $tPath = Join-Path $distDir $t
+        if (-not (Test-Path -LiteralPath $tPath)) {
+            throw "Sync target directory not found in dist/: $tPath (re-run without -SkipBuild)"
+        }
+    }
+    $tarPath = Join-Path $env:TEMP ("aero7-sync-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".tar.gz")
+    if (Test-Path $tarPath) { Remove-Item -Force $tarPath }
+    Write-Host "[local] Packing incremental targets: $($targets -join ', ')"
+    [string[]]$tarArgs = @("-czf", $tarPath, "-C", $distDir) + $targets
+    & tar @tarArgs
+    if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE)" }
+    try {
+        Invoke-RemoteScp -Cfg $Cfg -LocalPath $tarPath -RemotePath "/tmp/aero7-sync.tar.gz"
+        $desktopUser = $Cfg.desktop_user
+        $homeDir = "/home/$desktopUser"
+        $steps = @(
+            "rm -rf /tmp/aero7-sync && mkdir -p /tmp/aero7-sync && tar -xzf /tmp/aero7-sync.tar.gz -C /tmp/aero7-sync"
+        )
+        if ($targets -contains "extension") {
+            $extDst = "$homeDir/.local/share/gnome-shell/extensions/aero7-glass@aero7-theme"
+            $steps += "mkdir -p '$homeDir/.local/share/gnome-shell/extensions' && rm -rf '$extDst' && cp -r /tmp/aero7-sync/extension/aero7-glass@aero7-theme '$extDst' && glib-compile-schemas '$extDst/schemas' && chown -R ${desktopUser}:${desktopUser} '$extDst'"
+        }
+        if ($targets -contains "themes") {
+            $steps += "mkdir -p '$homeDir/.themes' '$homeDir/.config/gtk-4.0' && rm -rf '$homeDir/.themes/Aero7-Glass' && cp -r /tmp/aero7-sync/themes/Aero7-Glass '$homeDir/.themes/Aero7-Glass' && cp /tmp/aero7-sync/themes/Aero7-Glass/gtk-4.0/gtk.css '$homeDir/.config/gtk-4.0/gtk.css' && chown -R ${desktopUser}:${desktopUser} '$homeDir/.themes/Aero7-Glass' '$homeDir/.config/gtk-4.0/gtk.css'"
+        }
+        if ($targets -contains "explorer") {
+            $steps += "mkdir -p '$homeDir/.local/share' && rm -rf '$homeDir/.local/share/aero7-explorer' && cp -r /tmp/aero7-sync/explorer '$homeDir/.local/share/aero7-explorer' && chmod +x '$homeDir/.local/share/aero7-explorer/aero7_explorer.py' && chown -R ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-explorer'"
+        }
+        if ($targets -contains "taskmgr") {
+            $steps += "mkdir -p '$homeDir/.local/share' && rm -rf '$homeDir/.local/share/aero7-taskmgr' && cp -r /tmp/aero7-sync/taskmgr '$homeDir/.local/share/aero7-taskmgr' && chmod +x '$homeDir/.local/share/aero7-taskmgr/aero7_taskmgr.py' && chown -R ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-taskmgr'"
+        }
+        if ($targets -contains "apps") {
+            $steps += "mkdir -p '$homeDir/.local/share' && rm -rf '$homeDir/.local/share/aero7-apps' && cp -r /tmp/aero7-sync/apps '$homeDir/.local/share/aero7-apps' && chmod +x '$homeDir/.local/share/aero7-apps'/*/*.py && chown -R ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-apps'"
+        }
+        $steps += "echo '[Aero7-Glass] Incremental sync done: $($targets -join ', ')'"
+        Invoke-RemoteSsh -Cfg $Cfg -RemoteCmd ($steps -join " && ")
+    } finally {
+        if (Test-Path $tarPath) { Remove-Item -Force $tarPath -ErrorAction SilentlyContinue }
+    }
+}
+
+function Read-PngDimensions {
+    param([Parameter(Mandatory = $true)][string]$FilePath)
+    $fs = [System.IO.File]::OpenRead($FilePath)
+    try {
+        $buf = New-Object byte[] 24
+        $read = $fs.Read($buf, 0, 24)
+        if ($read -lt 24 -or $buf[0] -ne 0x89 -or $buf[1] -ne 0x50 -or $buf[2] -ne 0x4E -or $buf[3] -ne 0x47) {
+            return $null
+        }
+        $w = ([int]$buf[16] -shl 24) -bor ([int]$buf[17] -shl 16) -bor ([int]$buf[18] -shl 8) -bor [int]$buf[19]
+        $h = ([int]$buf[20] -shl 24) -bor ([int]$buf[21] -shl 16) -bor ([int]$buf[22] -shl 8) -bor [int]$buf[23]
+        return @{ width = $w; height = $h }
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+function Resolve-CaptureTargetPath {
+    param(
+        [string]$BaseOut,
+        [string]$VmTag,
+        [string]$SceneTag,
+        [bool]$Multiple
+    )
+    $defaultDir = Join-Path $RepoRoot "build\captures"
+    $ts = Get-Date -Format "yyyyMMdd-HHmmss"
+    $sceneSlug = if ($SceneTag -and $SceneTag -ne "none") { "-$SceneTag" } else { "" }
+
+    if (-not $BaseOut) {
+        New-Item -ItemType Directory -Force -Path $defaultDir | Out-Null
+        return (Join-Path $defaultDir "${VmTag}${sceneSlug}-${ts}.png")
+    }
+
+    $resolved = if ([System.IO.Path]::IsPathRooted($BaseOut)) { $BaseOut } else { Join-Path $RepoRoot $BaseOut }
+    if ($resolved.ToLowerInvariant().EndsWith(".png")) {
+        $parent = Split-Path -Parent $resolved
+        if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        if ($Multiple) {
+            $stem = [System.IO.Path]::GetFileNameWithoutExtension($resolved)
+            return (Join-Path $parent "${stem}-${VmTag}.png")
+        }
+        return $resolved
+    }
+
+    New-Item -ItemType Directory -Force -Path $resolved | Out-Null
+    return (Join-Path $resolved "${VmTag}${sceneSlug}-${ts}.png")
+}
+
+function Invoke-VmwareCaptureScreen {
+    param(
+        [hashtable]$Cfg,
+        [ValidateSet("alma", "win7")][string]$VmName,
+        [string]$OutputFile
+    )
+    $vmrun = $Cfg.vmrun_exe
+    if (-not $vmrun -or -not (Test-Path -LiteralPath $vmrun)) {
+        throw "VMware vmrun.exe not found. Configure vmware.vmrun_exe in gitignored deploy.local.json or AERO7_VMRUN_EXE."
+    }
+
+    if ($VmName -eq "alma") {
+        $vmx = $Cfg.alma_vmx
+        $gUser = $Cfg.alma_guest_user
+        $gPass = $Cfg.alma_guest_password
+    } else {
+        $vmx = $Cfg.win7_vmx
+        $gUser = $Cfg.win7_guest_user
+        $gPass = $Cfg.win7_guest_password
+    }
+
+    if (-not $vmx -or -not (Test-Path -LiteralPath $vmx)) {
+        throw "VMX file not configured or missing for '$VmName'. Set vmware.${VmName}_vmx in gitignored deploy.local.json."
+    }
+    if (-not $gUser -or -not $gPass) {
+        throw "Guest credentials missing for '$VmName'. Set vmware.${VmName}_guest_user and vmware.${VmName}_guest_password in gitignored deploy.local.json."
+    }
+
+    $parent = Split-Path -Parent $OutputFile
+    if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+    if (Test-Path -LiteralPath $OutputFile) { Remove-Item -Force -LiteralPath $OutputFile }
+
+    $out = & $vmrun -T ws -gu $gUser -gp $gPass captureScreen $vmx $OutputFile 2>&1
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $OutputFile)) {
+        $hint = if ($VmName -eq "win7" -and $Cfg.win7_host) {
+            " Fallback: connect via RDP (mstsc /v:$($Cfg.win7_host)) or verify VMware Tools is running inside the guest."
+        } else {
+            " Verify the VM is powered on and VMware Tools / open-vm-tools-desktop is running."
+        }
+        throw "vmrun captureScreen failed for '$VmName' (exit=$LASTEXITCODE): $($out -join ' ').$hint"
+    }
+
+    $dims = Read-PngDimensions -FilePath $OutputFile
+    $size = (Get-Item -LiteralPath $OutputFile).Length
+    $dimText = if ($dims) { "$($dims.width)x$($dims.height)" } else { "unknown" }
+    Write-Host "[Aero7-Capture] $VmName -> $OutputFile ($dimText, $size bytes)"
+    return $OutputFile
+}
+
+function Invoke-RemoteUiScene {
+    param(
+        [hashtable]$Cfg,
+        [string]$Scene,
+        [string]$Extra = "",
+        [int]$SettleMs = 1400
+    )
+    if (-not $Scene -or $Scene -eq "none") { return }
+
+    $uiCfgJson = ([ordered]@{
+        user  = $Cfg.desktop_user
+        uid   = [string]$Cfg.desktop_uid
+        scene = $Scene
+        extra = $Extra
+    } | ConvertTo-Json -Compress)
+    $uiCfgB64 = ConvertTo-Utf8Base64 -Text $uiCfgJson
+
+    $uiPy = @'
+import base64, fcntl, json, os, pwd, shlex, struct, subprocess, sys, time
+from pathlib import Path
+
+cfg = json.loads(base64.b64decode(os.environ["AERO7_UI_CFG_B64"]).decode("utf-8"))
+user = cfg["user"]
+uid = str(cfg["uid"])
+scene = cfg["scene"]
+extra = (cfg.get("extra") or "").strip()
+home = Path(pwd.getpwnam(user).pw_dir)
+runtime_dir = f"/run/user/{uid}"
+
+env_pairs = [
+    f"HOME={home}",
+    f"PATH={home}/.local/bin:/usr/local/bin:/usr/bin:/bin",
+    f"XDG_RUNTIME_DIR={runtime_dir}",
+    f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime_dir}/bus",
+    "GDK_BACKEND=wayland",
+]
+rt_path = Path(runtime_dir)
+if rt_path.is_dir():
+    for sock in sorted(rt_path.glob("wayland-*")):
+        if not sock.name.endswith(".lock"):
+            env_pairs.append(f"WAYLAND_DISPLAY={sock.name}")
+            break
+
+def send_uinput_chord(keycodes, hold_sec=0.06):
+    """Inject a clean kernel keyboard chord via /dev/uinput (stdlib only, Wayland native)."""
+    UI_SET_EVBIT = 0x40045564
+    UI_SET_KEYBIT = 0x40045565
+    UI_DEV_SETUP = 0x405C5503
+    UI_DEV_CREATE = 0x5501
+    UI_DEV_DESTROY = 0x5502
+    EV_SYN, EV_KEY, SYN_REPORT = 0, 1, 0
+
+    fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
+        # Advertise full standard keyboard key range (1..127) so udev/libinput always marks ID_INPUT_KEYBOARD=1
+        for kc in range(1, 128):
+            fcntl.ioctl(fd, UI_SET_KEYBIT, kc)
+        for kc in sorted(set(keycodes)):
+            if kc >= 128:
+                fcntl.ioctl(fd, UI_SET_KEYBIT, kc)
+        # struct uinput_setup { input_id (HHHH); char name[80]; __u32 ff_effects_max; }
+        setup = struct.pack("<HHHH80sI", 0x03, 0x1234, 0x5678, 1, b"aero7-remote-kbd", 0)
+        fcntl.ioctl(fd, UI_DEV_SETUP, setup)
+        fcntl.ioctl(fd, UI_DEV_CREATE)
+        time.sleep(0.28)
+
+        def emit(ev_type, code, value):
+            os.write(fd, struct.pack("<qqHHi", 0, 0, ev_type, code, value))
+
+        for kc in keycodes:
+            emit(EV_KEY, kc, 1)
+            emit(EV_SYN, SYN_REPORT, 0)
+            time.sleep(0.025)
+        time.sleep(hold_sec)
+        for kc in reversed(keycodes):
+            emit(EV_KEY, kc, 0)
+            emit(EV_SYN, SYN_REPORT, 0)
+            time.sleep(0.025)
+        time.sleep(0.15)
+        fcntl.ioctl(fd, UI_DEV_DESTROY)
+    finally:
+        os.close(fd)
+
+def send_uinput_click(x, y, max_x=2560, max_y=1440):
+    """Inject a pixel-exact absolute mouse click via /dev/uinput (stdlib only, Wayland native)."""
+    UI_SET_EVBIT = 0x40045564
+    UI_SET_KEYBIT = 0x40045565
+    UI_SET_ABSBIT = 0x40045567
+    UI_SET_PROPBIT = 0x4004556E
+    UI_ABS_SETUP = 0x401C5504
+    UI_DEV_SETUP = 0x405C5503
+    UI_DEV_CREATE = 0x5501
+    UI_DEV_DESTROY = 0x5502
+    EV_SYN, EV_KEY, EV_ABS, SYN_REPORT = 0, 1, 3, 0
+    BTN_LEFT, BTN_RIGHT, ABS_X, ABS_Y = 0x110, 0x111, 0x00, 0x01
+    INPUT_PROP_POINTER = 0x00
+    INPUT_PROP_DIRECT = 0x01
+
+    cx = max(0, min(max_x - 1, int(x)))
+    cy = max(0, min(max_y - 1, int(y)))
+
+    fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_ABS)
+        fcntl.ioctl(fd, UI_SET_KEYBIT, BTN_LEFT)
+        fcntl.ioctl(fd, UI_SET_KEYBIT, BTN_RIGHT)
+        fcntl.ioctl(fd, UI_SET_ABSBIT, ABS_X)
+        fcntl.ioctl(fd, UI_SET_ABSBIT, ABS_Y)
+        fcntl.ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_DIRECT)
+        # struct uinput_abs_setup { u16 code; u16 pad; s32 val, min, max, fuzz, flat, res; }
+        fcntl.ioctl(fd, UI_ABS_SETUP, struct.pack("<Hxxiiiiii", ABS_X, 0, 0, max_x - 1, 0, 0, 0))
+        fcntl.ioctl(fd, UI_ABS_SETUP, struct.pack("<Hxxiiiiii", ABS_Y, 0, 0, max_y - 1, 0, 0, 0))
+        setup = struct.pack("<HHHH80sI", 0x03, 0x1234, 0x5679, 1, b"aero7-remote-pointer", 0)
+        fcntl.ioctl(fd, UI_DEV_SETUP, setup)
+        fcntl.ioctl(fd, UI_DEV_CREATE)
+        time.sleep(0.28)
+
+        def emit(ev_type, code, value):
+            os.write(fd, struct.pack("<qqHHi", 0, 0, ev_type, code, value))
+
+        emit(EV_ABS, ABS_X, cx)
+        emit(EV_ABS, ABS_Y, cy)
+        emit(EV_SYN, SYN_REPORT, 0)
+        time.sleep(0.05)
+        emit(EV_KEY, BTN_LEFT, 1)
+        emit(EV_SYN, SYN_REPORT, 0)
+        time.sleep(0.06)
+        emit(EV_KEY, BTN_LEFT, 0)
+        emit(EV_SYN, SYN_REPORT, 0)
+        time.sleep(0.15)
+        fcntl.ioctl(fd, UI_DEV_DESTROY)
+    finally:
+        os.close(fd)
+
+def close_aero7_apps():
+    patterns = [
+        "aero7_explorer.py",
+        "aero7_control_panel.py",
+        "aero7_taskmgr.py",
+        "aero7_shutdown.py",
+        "aero7_snipping.py",
+        "aero7_calc.py",
+        "aero7_notepad.py",
+        "aero7_photoviewer.py",
+        "aero7_run.py",
+        "aero7_gadgets.py",
+    ]
+    for pat in patterns:
+        subprocess.run(["pkill", "-u", user, "-f", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def launch_detached(argv):
+    exe = argv[0]
+    local_bin = home / ".local" / "bin" / exe
+    if not exe.startswith("/") and local_bin.is_file():
+        argv = [str(local_bin)] + list(argv[1:])
+    cmd = ["runuser", "-u", user, "--", "env", *env_pairs, *argv]
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+KEY_ESC = 1
+KEY_TAB = 15
+KEY_LEFTMETA = 125
+
+APP_CMDS = {
+    "explorer": ["aero7-explorer"],
+    "control-panel": ["aero7-control-panel"],
+    "taskmgr": ["aero7-taskmgr"],
+    "shutdown": ["aero7-shutdown", "--dry-run"],
+    "snipping": ["aero7-snipping"],
+    "calc": ["aero7-calc"],
+    "notepad": ["aero7-notepad"],
+    "photoviewer": ["aero7-photoviewer"],
+    "run": ["aero7-run"],
+    "gadgets": ["aero7-gadgets"],
+    "prefs": ["gnome-extensions", "prefs", "aero7-glass@aero7-theme"],
+}
+
+if scene == "close-apps":
+    close_aero7_apps()
+    print("[Aero7-UI] Closed running Aero7 native apps")
+elif scene == "desktop":
+    send_uinput_click(1800, 720)
+    send_uinput_chord([KEY_ESC])
+    close_aero7_apps()
+    print("[Aero7-UI] Cleared desktop (dismissed popups + closed Aero7 apps)")
+elif scene == "esc":
+    send_uinput_click(1800, 720)
+    send_uinput_chord([KEY_ESC])
+    print("[Aero7-UI] Dismissed active overlay (click + KEY_ESC)")
+elif scene == "click":
+    parts = extra.split()
+    if len(parts) < 2:
+        print("[ERROR] -UiScene click requires -ExtraArgs 'X Y' (e.g. '26 1415')", file=sys.stderr)
+        sys.exit(1)
+    cx, cy = int(parts[0]), int(parts[1])
+    max_x = int(parts[2]) if len(parts) >= 3 else 2560
+    max_y = int(parts[3]) if len(parts) >= 4 else 1440
+    send_uinput_click(cx, cy, max_x=max_x, max_y=max_y)
+    print(f"[Aero7-UI] Clicked ({cx}, {cy}) on {max_x}x{max_y}")
+elif scene == "start-menu":
+    send_uinput_chord([KEY_LEFTMETA])
+    print("[Aero7-UI] Triggered Start Menu (KEY_LEFTMETA)")
+elif scene == "flip3d":
+    send_uinput_chord([KEY_LEFTMETA, KEY_TAB])
+    print("[Aero7-UI] Triggered Flip 3D (Super+Tab)")
+elif scene in APP_CMDS:
+    argv = list(APP_CMDS[scene])
+    if extra:
+        argv.extend(shlex.split(extra))
+    launch_detached(argv)
+    print(f"[Aero7-UI] Launched detached Wayland UI: {' '.join(argv)}")
+else:
+    print(f"[ERROR] Unknown UiScene: {scene}", file=sys.stderr)
+    sys.exit(1)
+'@
+    Invoke-RemotePython -Cfg $Cfg -EnvPrefix "AERO7_UI_CFG_B64=$uiCfgB64" -PythonCode $uiPy
+    if ($SettleMs -gt 0) {
+        Start-Sleep -Milliseconds $SettleMs
+    }
+}
+
 $cfg = Load-DeployConfig
 $u = $cfg.desktop_user
 $uid = $cfg.desktop_uid
@@ -197,53 +642,7 @@ switch ($Action) {
     }
 
     "sync" {
-        Invoke-LocalBuild
-        # Force [string[]] so PowerShell 5.1 never unrolls a single-element @($Target) into a bare System.String
-        [string[]]$targets = if ($Target -eq "all") {
-            @("extension", "themes", "explorer", "taskmgr", "apps")
-        } else {
-            @($Target)
-        }
-        $distDir = Join-Path $RepoRoot "dist"
-        foreach ($t in $targets) {
-            $tPath = Join-Path $distDir $t
-            if (-not (Test-Path -LiteralPath $tPath)) {
-                throw "Sync target directory not found in dist/: $tPath (re-run without -SkipBuild)"
-            }
-        }
-        $tarPath = Join-Path $env:TEMP ("aero7-sync-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".tar.gz")
-        if (Test-Path $tarPath) { Remove-Item -Force $tarPath }
-        Write-Host "[local] Packing incremental targets: $($targets -join ', ')"
-        [string[]]$tarArgs = @("-czf", $tarPath, "-C", $distDir) + $targets
-        & tar @tarArgs
-        if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE)" }
-        try {
-            Invoke-RemoteScp -Cfg $cfg -LocalPath $tarPath -RemotePath "/tmp/aero7-sync.tar.gz"
-            $homeDir = "/home/$u"
-            $steps = @(
-                "rm -rf /tmp/aero7-sync && mkdir -p /tmp/aero7-sync && tar -xzf /tmp/aero7-sync.tar.gz -C /tmp/aero7-sync"
-            )
-            if ($targets -contains "extension") {
-                $extDst = "$homeDir/.local/share/gnome-shell/extensions/aero7-glass@aero7-theme"
-                $steps += "mkdir -p '$homeDir/.local/share/gnome-shell/extensions' && rm -rf '$extDst' && cp -r /tmp/aero7-sync/extension/aero7-glass@aero7-theme '$extDst' && glib-compile-schemas '$extDst/schemas' && chown -R ${u}:${u} '$extDst'"
-            }
-            if ($targets -contains "themes") {
-                $steps += "mkdir -p '$homeDir/.themes' '$homeDir/.config/gtk-4.0' && rm -rf '$homeDir/.themes/Aero7-Glass' && cp -r /tmp/aero7-sync/themes/Aero7-Glass '$homeDir/.themes/Aero7-Glass' && cp /tmp/aero7-sync/themes/Aero7-Glass/gtk-4.0/gtk.css '$homeDir/.config/gtk-4.0/gtk.css' && chown -R ${u}:${u} '$homeDir/.themes/Aero7-Glass' '$homeDir/.config/gtk-4.0/gtk.css'"
-            }
-            if ($targets -contains "explorer") {
-                $steps += "mkdir -p '$homeDir/.local/share' && rm -rf '$homeDir/.local/share/aero7-explorer' && cp -r /tmp/aero7-sync/explorer '$homeDir/.local/share/aero7-explorer' && chmod +x '$homeDir/.local/share/aero7-explorer/aero7_explorer.py' && chown -R ${u}:${u} '$homeDir/.local/share/aero7-explorer'"
-            }
-            if ($targets -contains "taskmgr") {
-                $steps += "mkdir -p '$homeDir/.local/share' && rm -rf '$homeDir/.local/share/aero7-taskmgr' && cp -r /tmp/aero7-sync/taskmgr '$homeDir/.local/share/aero7-taskmgr' && chmod +x '$homeDir/.local/share/aero7-taskmgr/aero7_taskmgr.py' && chown -R ${u}:${u} '$homeDir/.local/share/aero7-taskmgr'"
-            }
-            if ($targets -contains "apps") {
-                $steps += "mkdir -p '$homeDir/.local/share' && rm -rf '$homeDir/.local/share/aero7-apps' && cp -r /tmp/aero7-sync/apps '$homeDir/.local/share/aero7-apps' && chmod +x '$homeDir/.local/share/aero7-apps'/*/*.py && chown -R ${u}:${u} '$homeDir/.local/share/aero7-apps'"
-            }
-            $steps += "echo '[Aero7-Glass] Incremental sync done: $($targets -join ', ')'"
-            Invoke-RemoteSsh -Cfg $cfg -RemoteCmd ($steps -join " && ")
-        } finally {
-            if (Test-Path $tarPath) { Remove-Item -Force $tarPath -ErrorAction SilentlyContinue }
-        }
+        Invoke-IncrementalSync -Cfg $cfg -TargetName $Target
     }
 
     "logs" {
@@ -524,5 +923,43 @@ sys.exit(0 if fails == 0 else 1)
         $gdmFlag = if ($RestoreGdm) { " --restore-gdm" } else { "" }
         $cmd = "if [ -f /tmp/aero7-dist/uninstall.sh ]; then bash /tmp/aero7-dist/uninstall.sh --user $u$gdmFlag; else echo 'ERROR: /tmp/aero7-dist/uninstall.sh not found'; exit 1; fi"
         Invoke-RemoteSsh -Cfg $cfg -RemoteCmd $cmd
+    }
+
+    "capture" {
+        [string[]]$vmList = if ($Vm -eq "both") { @("alma", "win7") } else { @($Vm) }
+        $isMulti = $vmList.Count -gt 1
+        foreach ($vmName in $vmList) {
+            $dest = Resolve-CaptureTargetPath -BaseOut $OutPath -VmTag $vmName -SceneTag $UiScene -Multiple $isMulti
+            Invoke-VmwareCaptureScreen -Cfg $cfg -VmName $vmName -OutputFile $dest | Out-Null
+        }
+    }
+
+    "ui" {
+        if ($UiScene -eq "none") {
+            throw "Specify -UiScene (e.g. start-menu, desktop, explorer, control-panel, taskmgr, shutdown, snipping, flip3d, esc, close-apps)."
+        }
+        Invoke-RemoteUiScene -Cfg $cfg -Scene $UiScene -Extra $ExtraArgs -SettleMs $WaitMs
+    }
+
+    "visual-loop" {
+        if (-not $SkipSync) {
+            Invoke-IncrementalSync -Cfg $cfg -TargetName $Target
+        }
+        if ($UiScene -ne "none") {
+            Invoke-RemoteUiScene -Cfg $cfg -Scene $UiScene -Extra $ExtraArgs -SettleMs $WaitMs
+        }
+        [string[]]$vmList = if ($AlsoCaptureWin7 -or $Vm -eq "both") { @("alma", "win7") } else { @($Vm) }
+        $isMulti = $vmList.Count -gt 1
+        try {
+            foreach ($vmName in $vmList) {
+                $dest = Resolve-CaptureTargetPath -BaseOut $OutPath -VmTag $vmName -SceneTag $UiScene -Multiple $isMulti
+                Invoke-VmwareCaptureScreen -Cfg $cfg -VmName $vmName -OutputFile $dest | Out-Null
+            }
+        } finally {
+            if ($CleanupAfter -and $UiScene -ne "none") {
+                $cleanupScene = if ($UiScene -in @("start-menu", "flip3d")) { "esc" } else { "close-apps" }
+                Invoke-RemoteUiScene -Cfg $cfg -Scene $cleanupScene -SettleMs 250
+            }
+        }
     }
 }

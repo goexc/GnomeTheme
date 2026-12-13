@@ -36,8 +36,16 @@ Encapsulates Windows PowerShell 5.1 -> Git OpenSSH (`SSH_ASKPASS_REQUIRE=force`)
    powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action status
    powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action gsettings -AeroKey glass-tint-color
    ```
-4. **Consult remote quirks & rollback procedures when needed**:
-   - Wayland reload semantics, DBus session rules, GDM rollback, troubleshooting: [remote-ops.md](./references/remote-ops.md)
+4. **Autonomous Visual Closed-Loop (VMware Workstation 2560×1440 Lossless Capture + Wayland UI Trigger)**:
+   ```powershell
+   # Host-side lossless 2560x1440 capture of AlmaLinux and/or Windows 7 VM (zero Wayland popups)
+   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action capture -Vm both -OutPath build/captures/compare.png
+   # One-command hot-sync + remote Wayland UI trigger (/dev/uinput or detached app) + 2560x1440 PNG capture
+   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action visual-loop -Target apps -UiScene shutdown -ExtraArgs "--action logout" -CleanupAfter -OutPath build/captures/shutdown.png
+   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action visual-loop -SkipSync -UiScene start-menu -CleanupAfter -OutPath build/captures/start.png
+   ```
+5. **Consult remote quirks & rollback procedures when needed**:
+   - Wayland reload semantics, DBus session rules, VMware capture config, GDM rollback, troubleshooting: [remote-ops.md](./references/remote-ops.md)
 
 ## Non-Negotiable Invariants
 

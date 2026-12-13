@@ -627,6 +627,28 @@ class TestRemoteOpsScriptGuards(unittest.TestCase):
         for marker in ("Gtk.CssProvider", "gnome-extensions", "journalctl", "JS ERROR", "aero7-avatars", "Aero7-Sounds"):
             self.assertIn(marker, self.ps1_text, f"remote_ops.ps1 -Action verify missing check for `{marker}`")
 
+    def test_visual_loop_capture_and_credential_isolation(self) -> None:
+        m = re.search(r'\[ValidateSet\(([^)]+)\)\]\s*\n\s*\[string\]\$Action', self.ps1_text)
+        self.assertIsNotNone(m)
+        actions = set(re.findall(r'"([^"]+)"', m.group(1)))
+        for req in ("capture", "ui", "visual-loop"):
+            self.assertIn(req, actions, f"remote_ops.ps1 missing visual-loop action `{req}`")
+        for marker in ("captureScreen", "Invoke-VmwareCaptureScreen", "Invoke-RemoteUiScene", "/dev/uinput", "send_uinput_click"):
+            self.assertIn(marker, self.ps1_text, f"remote_ops.ps1 missing visual-loop component `{marker}`")
+        # Strictly zero hardcoded private IPs, plaintext -gp passwords, or machine-specific .vmx paths
+        self.assertIsNone(
+            re.search(r"\b192\.168\.\d+\.\d+\b", self.ps1_text),
+            "Hardcoded private IP detected in remote_ops.ps1",
+        )
+        self.assertIsNone(
+            re.search(r"[A-Za-z]:\\[^\r\n\"']*\.vmx", self.ps1_text, flags=re.IGNORECASE),
+            "Hardcoded .vmx path detected in remote_ops.ps1",
+        )
+        self.assertIsNone(
+            re.search(r"-gp\s+['\"][^$]", self.ps1_text),
+            "Hardcoded vmrun guest password detected in remote_ops.ps1",
+        )
+
 
 class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
     """Static guards for M7.5 cross-distro EL10/Fedora RPM spec, build_rpm.sh, and COPR docs."""
