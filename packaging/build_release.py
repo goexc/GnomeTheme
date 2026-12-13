@@ -142,6 +142,7 @@ ALLOWED_LOGON_SPRITE_PNGS: dict[str, set[tuple[int, int]]] = {
     "avatar-frame-125.png": {(238, 238)},
     "tile-frame-normal.png": {(100, 100), (80, 80)},
     "tile-frame-hover.png": {(100, 100), (80, 80)},
+    "tile-frame-selected.png": {(100, 100), (80, 80)},
     "tile-frame-active.png": {(100, 100), (80, 80)},
     "btn-blue-normal.png": {(44, 35), (35, 28)},
     "btn-blue-hover.png": {(44, 35), (35, 28)},
@@ -151,12 +152,17 @@ ALLOWED_LOGON_SPRITE_PNGS: dict[str, set[tuple[int, int]]] = {
     "btn-glass-normal.png": {(44, 35), (35, 28)},
     "btn-glass-hover.png": {(44, 35), (35, 28)},
     "btn-glass-focus.png": {(44, 35), (35, 28)},
+    "btn-glass-hover-focus.png": {(44, 35), (35, 28)},
     "btn-glass-pressed.png": {(44, 35), (35, 28)},
     "btn-glass-disabled.png": {(44, 35), (35, 28)},
     "orb-arrow-normal.png": {(38, 38), (30, 30)},
     "orb-arrow-hover.png": {(38, 38), (30, 30)},
     "orb-arrow-pressed.png": {(38, 38), (30, 30)},
     "orb-arrow-disabled.png": {(38, 38), (30, 30)},
+    "edit-normal.png": {(9, 9)},
+    "edit-hover.png": {(9, 9)},
+    "edit-focus.png": {(9, 9)},
+    "edit-disabled.png": {(9, 9)},
     "power-main-normal.png": {(48, 35), (38, 28), (21, 28)},
     "power-main-hover.png": {(48, 35), (38, 28), (21, 28)},
     "power-main-focus.png": {(48, 35), (38, 28), (21, 28)},
@@ -168,6 +174,7 @@ ALLOWED_LOGON_SPRITE_PNGS: dict[str, set[tuple[int, int]]] = {
     "glyph-a11y.png": {(24, 24), (20, 20), (16, 16)},
     "glyph-power.png": {(24, 24), (20, 20), (16, 16)},
     "glyph-chevron-up.png": {(9, 6), (12, 8)},
+    "glyph-warning.png": {(32, 32), (24, 24), (16, 16), (48, 48)},
 }
 
 REQUIRED_LOGON_EXT_FILES: tuple[str, ...] = (
@@ -758,8 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--version",
-        default="1.5.0",
-        help="Semantic release version (default: 1.5.0)",
+        default="1.5.1",
+        help="Semantic release version (default: 1.5.1)",
     )
     parser.add_argument(
         "--out",

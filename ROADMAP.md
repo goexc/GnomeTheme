@@ -1,6 +1,6 @@
 # Aero7 Glass Suite 总开发路线图（Master Roadmap）
 
-> **基线日期**：2026-12-13（**Aero7 Glass Suite v1.5.0 已发布**，累计 Wave 1–8 共 **40 路并行会话**零冲突收口验收，完成开始菜单/开始按钮/首选项 P0 精修与锁屏/GDM 登录 1:1 交互基线重构；下一阶段待启 **M11.5 登录/锁屏 UI 像素细节精修** 与 **M12–M14 原生桌面工具 1:1 复刻专项**）  
+> **基线日期**：2026-12-14（**Aero7 Glass Suite v1.5.1 已发布**，累计 Wave 1–8 共 **40 路并行会话**零冲突收口，完整收官 **M11（M11.0–M11.5）锁屏/GDM 登录 1:1 像素精修** 与全套 Aero7 窗口 `9px` 边框校准；下一阶段待启 **M12–M14 原生桌面工具 1:1 复刻专项**）  
 > **配套文档**：[docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)（总开发纲要与红线）、[docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md)（发行说明）、[docs/adr/0001-architecture-and-design-locks.md](docs/adr/0001-architecture-and-design-locks.md)（架构决策记录）。
 
 ---
@@ -40,7 +40,7 @@
 
 | 模块 / 文件 | 状态 | 当前已实现能力 |
 | :--- | :---: | :--- |
-| `extension.js` + `metadata.json` + `schemas/*.gschema.xml` | `[已实现]` | 扩展总协调器（v1.5.0 / `version=6`，兼容 GNOME 47–49），支持 `"session-modes": ["user", "unlock-dialog"]` 严格模式隔离，并协同系统级零特权 GDM 扩展 `aero7-logon@aero7-theme`（`src/logon/`）共用统一 Win7 LogonUI 渲染引擎。 |
+| `extension.js` + `metadata.json` + `schemas/*.gschema.xml` | `[已实现]` | 扩展总协调器（v1.5.1 / `version=7`，兼容 GNOME 47–49），支持 `"session-modes": ["user", "unlock-dialog"]` 严格模式隔离，并协同系统级零特权 GDM 扩展 `aero7-logon@aero7-theme`（`src/logon/`，`version=2`）共用统一 Win7 LogonUI 渲染引擎。 |
 | `modules/glassShader.js` | `[已实现]` | 单通道 `Shell.BlurEffect` + Cogl/GLSL 毛玻璃着色器（玻璃着色、上半高光分割、宽幅斜向反光带、1px 暗外框 + 1px 亮内高光、SDF 圆角裁切、多屏视差兼容）与 Hot-Track 应用图标主色提取。 |
 | `modules/windowGlass.js` | `[已实现]` | **窗口玻璃 v2**：实时标题栏背景模糊与按所在显示器校准的屏幕空间视差斜纹、支持自定义包含/排除规则与第三方 Qt/Electron/浏览器/XWayland 兼容（默认硬排除无边框 `potplayer-linux`）、最小化/跨工作区/全屏/Overview/锁屏自动卸载省电与启停零泄漏守卫。 |
 | `modules/displayMetrics.js` | `[已实现]` | **全分辨率与异构双屏自适应缩放引擎**：基于每块显示器独立逻辑尺寸与 `scale_factor` 统一计算 1080p / 2K / 4K 与混搭双屏标尺，提供 `clampRectToMonitor()` 跨屏边界钳制。 |
@@ -314,7 +314,7 @@
     - **任务管理器（Task Manager）**：严守设计锁（Aero7 毛玻璃外框 + 1:1 Win10 内部界面），同步适配新 `radius=6` 清透外框与 2K@125% 紧凑字号/表头细节；
     - **开始菜单右侧列表项按压态对齐**：实测确认 Win7 真机右侧 `PlacesList` 悬停与按下保持 100% 一致（`0 / 7,650` 像素差异），移除 `startMenu.js` 多余的深色凹陷按压态与 `1px` 文字下移。
 
-### M11：v1.5 专项迭代（开始菜单 P0 精修收口 + 锁屏与 GDM 开机登录界面 Win7 LogonUI / AuthUI 1:1 架构级重构） — `交互基线已完成并发布 v1.5.0（M11.0–M11.4 收口；M11.5 UI 细节微精修转入下阶段）`
+### M11：v1.5 专项迭代（开始菜单 P0 精修收口 + 锁屏与 GDM 开机登录界面 Win7 LogonUI / AuthUI 1:1 架构级重构） — `全部完成并发布 v1.5.1（M11.0–M11.5 全量收口）`
 > **核心决策锁（2026-12-13 用户确认）**：
 > 1. **锁屏直达密码主屏**：完全对齐 Windows 7，按 `Super+L` 直接显示头像与密码输入框，**取消 GNOME 现代大时钟幕布拦截**；
 > 2. **GDM 突破纯 CSS 天花板**：采用 **「独立零特权系统级 GDM 扩展（`aero7-logon@aero7-theme`，带异常自动熔断与一键无损回滚）+ GResource CSS 双保险」**，让冷启动 GDM 登录与 `Super+L` 会话锁屏共享同一套 Win7 LogonUI 引擎，实现 1:1 视觉与交互统一；
@@ -344,7 +344,7 @@
   - `install.sh --with-gdm` / `uninstall.sh --restore-gdm` 与 RPM/纯净室打包 100% 对称管理新系统扩展、`/usr/share/aero7-glass/logon/`、`gdm.d` dconf 及 `.aero7-backup`；
   - 扩充 `tests/test_m11_logonui_gdm.py` 覆盖 `authui.dll` 资产解码（含 `UIFILE #12400` 电源/玻璃按钮 ID 校验）、`aero7-logon` 隔离与熔断守卫、St CSS 单阴影与禁负 margin/禁百分比 `background-size` 规范、GDM 异步加载安全与安装回滚对称性（全量 **111/111 单元测试** 通过）；
   - 已在 AlmaLinux 10.3 完成 `--with-gdm` 全量部署与 GDM 四态交互实机 2560×1440 闭环验看。
-- [ ] **M11.5 登录与锁屏（GDM + `Super+L`）UI 细节 1:1 像素级深度精修**（*v1.5 交互基线达成后的视觉微精修专项，可作为 `v1.5.1` 或收口前打磨项，严守「四步 1:1 复刻铁律」*）：
+- [x] **M11.5 登录与锁屏（GDM + `Super+L`）UI 细节 1:1 像素级深度精修**（*已于 `v1.5.1` 收口：扩展 37 项 `authui.dll`/`imageres.dll` 精灵与纯开源 SVG/Cairo 双轨，落地 1:1 无模糊 9-slice 编辑框、1×21px 530ms 闪烁光标叠加层、Win7 125% 锁屏大尺寸密码框 `281×32px` 与「切换用户」`145×36px`、圆形蓝晶提交球 `#12291`、Win7 尖角 Caps Lock 气泡与黄色感叹号错误页 PAM 复位守卫，并同步将 Explorer 及全套 Aero7 窗口玻璃边框由 `12px` 校准至 Win7 真机 `9px`*）：
   - **密码输入窗口 & 用户名输入框 1:1 细节精修（核心重点）**：
     - 复刻原版 `authui.dll` 多层文本框边框质感：非聚焦态深灰蓝外框 + 顶部/内侧 1px 柔和凹陷阴影 + 纯白内底；聚焦态精确 Win7 外层青蓝柔光描边 + 内侧锐利蓝灰框线（告别单层平直框感），圆角收紧至 Win7 经典 `2px` 锐利微圆角；
     - 精校输入框宽高、左右/上下内边距、光标高度与垂直基线居中；校准占位提示语（`密码` / `用户名`）字号、字重与浅灰色阶；校准密码圆点掩码（`●` 尺寸、字重、间距与高对比纯黑质感）及 VIEW C（其他用户）双输入框垂直间距、等宽对齐与右侧 `→` 按钮基线 0px 齐平；
@@ -442,7 +442,7 @@
 
 | 阶段 | 并行轨道 | 独占修改文件边界 | 对应任务与验收要点 |
 | :--- | :--- | :--- | :--- |
-| **M11.5 (v1.5.x)** | **Track L-Polish（登录/锁屏 UI 细节精修）** | `src/logon/**`、`src/gdm/gdm-overlay.css.tmpl`、`src/themes/gnome-shell/gnome-shell.css.tmpl`、`tokens/aero7-tokens.json`、`tests/test_m11_logonui_gdm.py` | **M11.5**：密码/用户名输入框多层边框与圆点质感、Win7 Caps Lock 尖角气泡、提交箭头/胶囊按钮/头像切口/文字阴影/Win32 菜单与过渡错误态 1:1 像素精修 |
+| **M11.5 (v1.5.1) ✅** | **Track L-Polish（登录/锁屏 UI 细节精修）** | `src/logon/**`、`src/gdm/gdm-overlay.css.tmpl`、`src/themes/gnome-shell/gnome-shell.css.tmpl`、`tokens/aero7-tokens.json`、`tests/test_m11_logonui_gdm.py` | **M11.5（已完成）**：密码/用户名输入框 1:1 9-slice 边框、1×21px 530ms 闪烁光标叠加层、Win7 锁屏大尺寸标尺、Caps Lock 尖角气泡、蓝晶提交球、错误页警告图标及全套窗口 `9px` 边框校准 |
 | **M12 (v1.6)** | **Track E1（公共底座与导航条）** | `src/apps/common/**`、`tokens/aero7-tokens.json`、`src/themes/gtk-4.0/gtk.css.tmpl` | **M12.1**：窗口四边/标题栏光学、Win32 共享弹窗/菜单基类、`Win7NavBar` 融合导航球/面包屑/搜索框 1:1 精修 |
 | **M12 (v1.6)** | **Track E2（Explorer 主界面）** | `src/explorer/aero7_explorer.py`、`src/explorer/explorer.css`、`src/explorer/fs_backend.py`、`src/explorer/thumbnailer.py`、`src/explorer/i18n.py` | **M12.2**：动态上下文冰蓝命令栏、左侧纯白导航树、全视图/计算机磁盘分组画布、底部详细信息与预览窗格 |
 | **M12 (v1.6)** | **Track E3（Explorer 二级弹窗与测试）** | `src/explorer/properties_dialog.py`、`src/explorer/progress_dialog.py`、`src/explorer/archive_helper.py`、`tests/test_m12_explorer_parity.py` | **M12.3 + M12.4**：Win32 右键菜单、属性多标签窗、毛玻璃复制进度与冲突窗、文件夹选项及 2K 双机对比回归 |
@@ -460,6 +460,7 @@
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表。
 - **变更历史**：
+  - `2026-12-14 (v1.5.1 / M11.5 登录锁屏像素精修 + 全窗口 9px 边框校准发布收口)`：对照 Windows 7 旗舰版 SP1 真机 `125%` 锁屏与文件资源管理器无损实拍，完成 **M11.5** 全项视觉精修与窗口边框统一校准——扩充 `authui.dll`/`imageres.dll` 精灵管线至 **37 项**（`#11000..#11003` 编辑框、`#12291/#12289/#12290/#12283` 圆形蓝晶提交球、`#12234` 选中瓷砖、`#12261` 焦点悬停胶囊、`#84` 警告图标 + 100% 开源 SVG/Cairo 兜底）；修复 `AuthPrompt._entryArea` 横向过宽拉伸（`354px → 281×32px`，纯白内区 `277×28px`）与 9-slice 缩放发虚（`scaleSlices: false` + `NEAREST`）；落地基于 `Clutter.Text.get_cursor_rect()` 的 **`1×21px` / `530ms` Win7 闪烁光标叠加层**、正体紧凑提示语与 Win7 锁屏大尺寸「切换用户」按钮（`145×36px`，间距 `74–80px`）、窗口化 2K 屏 `1.25×` DPI 锁定、Win7 尖角 Caps Lock 提示气泡及错误页 PAM 复位防覆盖守卫；同步将文件资源管理器及全套 Aero7 窗口玻璃边框由 `12px` 精准收敛至 Win7 原版 **`9px`**（`7px` 玻璃 + `1px` 外框 + `1px` 客户区框线）并将资源管理器/控制面板顶栏玻璃带收紧至 `78–79px`（同步 `windowGlass.js` `BEZEL_THICKNESS=8` / `EXTENDED_HEADER_BAND_HEIGHT=80`）。版本号统一升级至 **`1.5.1`**（主扩展 `version=7`，系统 GDM 扩展 `version=2`），通过预检、111/111 单元测试、676 文件洁净离线发版包校验与 AlmaLinux 10 EL10 RPM 构建验收，正式发布 `v1.5.1`。
   - `2026-12-13 (v1.5.0 / M11 交互基线发布收口)`：完成 M11 三路并行会话全量集成及 3 项实测问题根治（修复 `StThemeNode` 负 margin uint32 下溢致无密码框与 31% CPU 空转、校准 `authui.dll UIFILE #12400` 红宝石电源拆分 ID 与 Cairo 真 9-slice 渲染 + Win32 凹槽竖线菜单、落地「切换用户」双瓷砖墙与「其他用户」100% 透明空头像 + 用户名/密码双表单及按钮按下态复位）；版本号统一升级至 **`1.5.0`**（主扩展 `version=6`，系统 GDM 扩展 `aero7-logon@aero7-theme` `version=1`），通过预检、111/111 单元测试、纯净室离线发行包校验与 AlmaLinux 10.3 实机 4 态 2K 抓图验收，正式发布 `v1.5.0`；后续视觉微精修与早先原生工具 1:1 复刻按 **M11.5 → M12 → M13 → M14** 专项推进。
   - `2026-12-13 (新增 M11.5 登录/锁屏 UI 细节精修专项)`：基于用户实测反馈（当前 v1.5 登录/锁屏已基本满足交互需求，但在密码输入窗口边框/内凹/圆点/聚焦光晕、Caps Lock 尖角提示气泡、提交箭头与胶囊按钮、头像切口/文字排版、Win32 菜单与过渡/错误态等 UI 细节上仍需进一步逼近原版 Win7），在路线图中正式增补 **M11.5（登录与锁屏 UI 细节 1:1 像素级深度精修）** 与对应 `Track L-Polish` 轨道。
   - `2026-12-13 (Post-v1.5 规划：新增 M12–M14 原生工具 1:1 深度复刻路线)`：结合早先复刻的文件资源管理器、控制面板及经典附件在细节上与 Win7 真机仍存差距的现状，沉淀 M11 跑通的「四步 1:1 复刻铁律（双机 2K 实拍 + 二进制测绘契约 + 公共原语复用 + 1:1 局部放大验收）」，在路线图中正式新增 **M12（v1.6 公共底座与 Explorer 1:1 复刻）**、**M13（v1.7 控制面板主页/子页/Win32 属性弹窗 1:1 复刻）** 与 **M14（v1.8 经典附件群 1:1 复刻 & 任务管理器 Win10 内部锁收口）** 三期分阶段里程碑及零冲突并行分轨；同步更新 M11.4 四态实机验看进展（111/111 单测全绿，待用户实测登录与 `Super+L` 锁屏后收口 `v1.5.0`）。

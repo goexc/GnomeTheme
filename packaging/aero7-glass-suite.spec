@@ -1,4 +1,4 @@
-%{!?aero7_version: %global aero7_version 1.5.0}
+%{!?aero7_version: %global aero7_version 1.5.1}
 %{!?aero7_release: %global aero7_release 1}
 
 Name:           aero7-glass-suite
@@ -190,6 +190,23 @@ fi
 %{_datadir}/%{name}/
 
 %changelog
+* Mon Dec 14 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.5.1-1
+- Complete M11.5 pixel-level LogonUI/GDM & Lock Screen visual polish against real
+  Windows 7 Ultimate SP1 125% Lock Screen captures (37 authui.dll/imageres.dll
+  sprites with 1:1 OSS SVG/Cairo fallbacks)
+- Render true 1:1 unscaled 9-slice Win7 RestrictedEdit frames (#11000-#11003,
+  281x32px outer / 277x28px pure white interior), circular sky-blue submit orb
+  (#12291/#12289/#12290/#12283), pointed Win7 Caps Lock speech balloon, and yellow
+  warning icon + PAM auto-reset guard on password error screen
+- Add pixel-exact 1px x 21px Win7 blinking caret overlay (530ms SPI_GETCARETBLINKTIME)
+  tracked via Clutter.Text.get_cursor_rect(), align Switch User capsule to Win7 125%
+  Lock Screen geometry (145x36px, 74-80px vertical gap), and lock windowed 2K displays
+  to full 125% DPI density
+- Calibrate Explorer, Control Panel, Task Manager, Preferences, and shared Aero7
+  window glass bezels from 12px down to exact Win7 9px (7px glass + 1px outer + 1px
+  client rim), tighten Explorer/Control Panel top glass navbar to 78-79px, and sync
+  Mutter windowGlass.js bezel/header clip constants
+
 * Sun Dec 13 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.5.0-1
 - Add zero-privilege system GDM extension aero7-logon@aero7-theme sharing a unified
   Win7 LogonUI/AuthUI engine (src/logon/logonCore.js) across GDM and unlock-dialog
