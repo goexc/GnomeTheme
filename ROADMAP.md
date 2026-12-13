@@ -109,13 +109,17 @@
 
 ---
 
-## 三、v1.0 里程碑完结状态与后续演进方向（v1.1+ 候选）
+## 三、v1.0 完结状态与 v1.1（M7）专项迭代目标
 
-**v1.0 北极星 6 大验收维度已 100% 达成**（本地 70/70 回归测试通过、纯开源发行审计 0 违规 / 0 CRLF、AlmaLinux 10.3 + GNOME 49.5 Wayland + GDM 全量实机验收 `failures=0`）。后续可按真实日常使用反馈推进 v1.1+ 演进：
+**v1.0.0（标签 `v1.0.0`）已达成全部 6 大北极星维度**（70/70 回归测试全绿、397 文件纯净室审计 0 违规 / 0 CRLF、AlmaLinux 10.3 + GNOME 49.5 Wayland + GDM 实机验收 `failures=0`）。
 
-1. **更多发行版适配与 COPR 自动化构建**：基于 `packaging/aero7-glass-suite.spec` 接入 Fedora / CentOS Stream / AlmaLinux COPR 自动构建。
-2. **第三方 AppIndicator 真托盘图标深度聚合**：在 `trayExtrasFlyout.js` 上进一步兼容 StatusNotifierItem DBus 协议以原生收纳更多第三方应用托盘图标。
-3. **跨屏幕实战视觉微调**：在双屏异构 DPI（如 2K + 4K 混搭）环境下持续打磨副屏缩放、Flip 3D 与 `Alt+Tab` 动效细节。
+基于实机视觉对照（原生 Win7 资源管理器/任务栏比例与经典「关闭 Windows」弹窗）及生态工程演进，现正式开启 **v1.1 专项迭代（M7 里程碑）**，聚焦以下 5 大高价值专项：
+
+1. **任务栏经典标签合并模式与紧凑比例精修（M7.1）**：补齐 Win7 任务栏「始终合并 / 任务栏占满时合并 / 从不合并（图标+窗口标题宽玻璃按钮）」三模式切换，精修 40–44px 紧凑视觉比例，并打通桌面 `Alt+F4` 与开始菜单电源项联动经典关闭对话框。
+2. **原生 StatusNotifierItem (SNI/AppIndicator) 托盘协议深化与异构双屏 DPI 打磨（M7.2）**：在隐藏图标毛玻璃气泡中原生监听 `org.kde.StatusNotifierWatcher` / `StatusNotifierItem` DBus 托盘图标并支持置顶/收纳切换；打磨 1080p@1x + 2K@1.25x / 4K@2x 异构多屏缩放与边界钳制。
+3. **经典「关闭 Windows / 注销确认」毛玻璃对话框（M7.3）**：新增第 10 个原生 GTK4 应用 `org.aero7.Shutdown`（`src/apps/shutdown/`），1:1 复刻 Win7 标志性「关闭 Windows」弹窗（品牌横幅 + 下拉动作选择 + 动态描述 + 确定/取消/帮助 + 5 语言 + 真实 GNOME Session/logind 电源动作）。
+4. **文件资源管理器（Explorer）像素级 Win7 比例与密度精修（M7.4）**：对照原版 Win7 实机比例收紧顶栏/导航球/面包屑/命令栏高度、细化左侧导航树与详细列表悬停浅蓝玻璃条、精修底部 52px 双列详情窗格。
+5. **跨发行版 RPM / COPR 构建工程与新应用全链闭环（M7.5）**：接入 `aero7-shutdown` 安装/卸载双向对称、可选 BYOA `basebrd.dll` 品牌横幅、`packaging/build_rpm.sh`（支持 AlmaLinux 10 / Rocky 10 / CentOS Stream 10 / Fedora SRPM 与 COPR 构建）及回归测试扩展。
 
 ---
 
@@ -165,18 +169,25 @@
 - [x] **M6.2 目标机视觉与运行回归流水线**：修复 `remote_ops.ps1` 的 `-Action sync` / `-Action smoke`（PowerShell 5.1）并落地一键实机综合回归 `-Action verify`（实机 `failures=0` 通过）。
 - [x] **M6.3 跨 GNOME 47–49 兼容认证与 v1.0 发行打包**：补齐 15/15 纯开源 XCursor 指针、落地跨版本/启停泄漏守卫测试（`test_release_and_compat.py`）、纯开源离线发行脚本（`packaging/build_release.py` + `SHA256SUMS`）、AlmaLinux 10 RPM Spec（`packaging/aero7-glass-suite.spec`）、[ADR 0001](docs/adr/0001-architecture-and-design-locks.md) 与 [v1.0 发行说明](docs/RELEASE_NOTES_v1.0.md)，正式达成 **Aero7 Glass Suite v1.0.0**。
 
+### M7：v1.1 专项迭代（细节像素校准、经典电源弹窗、原生 SNI 托盘与跨发行版打包） — `已开启（进行中）`
+- [ ] **M7.1 任务栏合并模式（显示窗口标签）+ 紧凑比例 + Desktop `Alt+F4` 联动**：新增 `taskbar-combine-mode`（`always` / `when-full` / `never`）与 `use-classic-shutdown-dialog` 配置，实现 Win7 宽玻璃标签按钮、紧致任务栏/托盘比例及桌面 `Alt+F4`/开始菜单电源直通经典关闭弹窗。
+- [ ] **M7.2 原生 StatusNotifierItem (SNI) 托盘聚合 + 异构双屏 DPI 打磨**：在 `trayExtrasFlyout.js` 深化 SNI/AppIndicator DBus 托盘发现与置顶/收纳控制，在 `displayMetrics.js` / `altTabSwitcher.js` / `flip3d.js` / `aeroPeek.js` 优化异构多屏缩放与边界钳制。
+- [ ] **M7.3 经典「关闭 Windows / 注销确认」原生 GTK4 对话框（`org.aero7.Shutdown`）**：1:1 复刻 Win7 关闭/注销/重启/睡眠/切换用户弹窗（442×256 毛玻璃框、品牌横幅、下拉选择与动态说明、帮助弹窗、真实系统电源调用、5 语言）。
+- [ ] **M7.4 文件资源管理器（Explorer）像素级 Win7 比例与密度精修**：收紧顶栏/导航球/面包屑/命令栏比例、精修导航树与详情列表浅蓝玻璃高亮条及底部 52px 双列详情窗格。
+- [ ] **M7.5 `aero7-shutdown` 安装/BYOA/测试闭环 + Fedora/EL10 RPM/COPR 构建脚手架**：对称接入 `install.sh`/`uninstall.sh`、BYOA `basebrd.dll` 品牌横幅、`packaging/build_rpm.sh`（支持 EL10 & Fedora SRPM/COPR）并扩展自动化测试套件。
+
 ---
 
-## 五、多会话并行工作轨道（Parallel Workstreams — 长期维护分轨）
+## 五、多会话并行工作轨道（Parallel Workstreams — v1.1 / M7 并行分轨）
 
-| 轨道 | 负责域 | 核心代码目录 | 后续维护职责 |
+| 轨道 | 负责域 | 核心代码目录 | v1.1（M7）专项并行任务 |
 | :--- | :--- | :--- | :--- |
-| **Track A：Shell 扩展线** | 合成器、任务栏、Alt+Tab、多屏与窗口玻璃 | `src/extension/` | GNOME 50+ 适配、异构双屏微调、StatusNotifierItem 深化 |
-| **Track B：主题与资产线** | Tokens、GTK4/GTK3/Shell 主题、GDM、开源资产 | `tokens/`、`src/themes/`、`src/gdm/`、`src/assets/` | GTK / Libadwaita 新版样式跟随与视觉精修 |
-| **Track C：原生应用线** | 共享底座、Explorer、Win10 Task Manager、Control Panel 及 6 大附件 | `src/apps/`、`src/explorer/`、`src/taskmgr/` | 缺陷修复与高频日用体验迭代 |
-| **Track D：打包与工具链线** | BYOA 转换/叠加、安装/卸载、RPM/离线发行与远端运维 | `src/tools/`、`src/scripts/`、`packaging/`、`.agents/` | RPM / COPR 发行自动化与跨发行版安装器演进 |
-| **Track E：PotPlayer 独立线** | 独立跨平台风格 Linux 媒体播放器 | `potplayer-linux/` | 独立版本演进，保持零反向依赖 |
-| **Track F：测试与文档线** | 自动化回归套件、ADR 与发行文档 | `tests/`、`docs/`、`README.md`、`ROADMAP.md` | 持续扩展回归用例与版本发布记录 |
+| **Track A-1：任务栏与壳层交互线** | 任务栏合并模式、比例、开始菜单与桌面快捷键 | `src/extension/modules/{taskbar,startMenu,desktopIcons,desktopMode,i18n}.js`、`prefs.js`、`stylesheet.css`、`gschema.xml` | M7.1 任务栏三合并模式、紧凑比例精修、桌面 `Alt+F4` 与经典关机弹窗联动 |
+| **Track A-2：托盘协议与异构多屏线** | SNI 托盘宿主、自适应标尺与多屏动效 | `src/extension/modules/{trayExtrasFlyout,displayMetrics,altTabSwitcher,flip3d,aeroPeek}.js` | M7.2 原生 SNI DBus 托盘发现与置顶、异构双屏 DPI 边界打磨 |
+| **Track C-1：经典关闭弹窗线** | 第 10 个原生 GTK4 应用（`org.aero7.Shutdown`） | `src/apps/shutdown/**`（新建） | M7.3 1:1 复刻 Win7「关闭 Windows / 注销」毛玻璃对话框 |
+| **Track C-2：Explorer 视觉精修线** | 文件资源管理器布局密度与像素校准 | `src/explorer/{aero7_explorer.py,explorer.css}` | M7.4 顶栏/命令栏/导航树/详情列表/底栏比例精修 |
+| **Track D+F：打包、BYOA 与测试线** | 安装对称、品牌横幅 BYOA、RPM/COPR 与回归测试 | `src/scripts/{install,uninstall}.sh`、`src/tools/{win_asset_converter,byoa_local_override}.py`、`packaging/**`、`tests/**` | M7.5 `aero7-shutdown` 闭环、Fedora/EL10 RPM & COPR 脚本、回归测试扩展 |
+| **Track E：PotPlayer 独立线** | 独立跨平台风格 Linux 媒体播放器 | `potplayer-linux/` | 按需独立演进，保持零反向依赖 |
 
 ---
 
@@ -184,6 +195,7 @@
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表。
 - **变更历史**：
+  - `2026-12-13 (v1.1 / M7 开启)`：在 `v1.0.0` 基线之上正式开启 **v1.1 专项迭代（M7.1–M7.5）**，涵盖任务栏经典标签合并模式与比例精修、原生 SNI 托盘与异构双屏打磨、1:1「关闭 Windows」毛玻璃对话框、Explorer 像素级比例精修及 Fedora/EL10 RPM/COPR 打包工程。
   - `2026-12-13 (Wave 3 / v1.0.0 达成)`：完成 Wave 3 四路并行会话集成验收、AlmaLinux 10.3（含 `--with-gdm`）全量部署与实机验证；收口 **M2.5**、**M4 全量（M4.1–M4.3）** 与 **M6.3**，版本号统一升级至 **`1.0.0`**；联调修正 `test_release_and_compat.py` 可选链清理匹配与 `extension.js` 对 `_lockStyler.updateSettings()` 转发；70/70 单元测试、v1.0 纯净室发布预演（397 文件 / 0 CRLF / 0 违规）与 `remote_ops.ps1 -Action verify` 全绿通过。
   - `2026-12-13 (Wave 2 收口)`：完成全部 7 路并行会话集成验收与 AlmaLinux 10.3 全量部署及 7 大应用实机 Wayland 烟测；收口 **M2.3/M2.4/M2.6**、**M3 全量（M3.1–M3.5）**、**M5 全量（M5.1–M5.3，含 Win10 六标签任务管理器回迁升级）**、**M6.2** 与 15/15 纯开源指针；联调补充开始菜单搜索直达新 `fonts` 控制面板子页（5 语言），58/58 单元测试与 `remote_ops.ps1 -Action verify` 全绿通过。
   - `2026-12-12 (TaskMgr 规范锁定)`：明确固化任务管理器产品设计规范为 **Aero7 四边毛玻璃外框 + 1:1 Windows 10 内部界面**（同步更新 `DEVELOPMENT_CHARTER.md`、`ROADMAP.md`、`README.md`、`AGENTS.md` 及 `aero7-gtk4-apps` Skill），并将 Win10 回迁与六标签增强纳入 Wave 2 专项会话。
