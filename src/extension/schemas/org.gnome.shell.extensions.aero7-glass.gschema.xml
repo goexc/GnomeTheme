@@ -16,6 +16,11 @@
       <range min="0" max="64"/>
       <summary>Shell background frosted blur radius</summary>
     </key>
+    <key name="enable-glass-transparency" type="b">
+      <default>true</default>
+      <summary>Enable Aero Glass transparency and real-time background blur</summary>
+      <description>Controls Windows 7 Window Color transparency; when disabled, glass surfaces switch to high-opacity classic solid Aero chrome while preserving reflections and diagonal streaks.</description>
+    </key>
     <key name="streak-intensity" type="d">
       <default>0.30</default>
       <range min="0.0" max="1.0"/>
@@ -137,6 +142,10 @@
       <default>true</default>
       <summary>Show User Home virtual icon on desktop</summary>
     </key>
+    <key name="desktop-show-network" type="b">
+      <default>false</default>
+      <summary>Show Network virtual icon on desktop</summary>
+    </key>
     <key name="desktop-show-trash" type="b">
       <default>true</default>
       <summary>Show Recycle Bin virtual icon on desktop</summary>
@@ -144,6 +153,15 @@
     <key name="desktop-show-control-panel" type="b">
       <default>true</default>
       <summary>Show Control Panel virtual icon on desktop</summary>
+    </key>
+    <key name="desktop-allow-theme-icons" type="b">
+      <default>true</default>
+      <summary>Allow themes to change desktop icons</summary>
+    </key>
+    <key name="desktop-custom-icons" type="s">
+      <default>'{}'</default>
+      <summary>Custom desktop system icon overrides (JSON map)</summary>
+      <description>JSON object mapping system desktop icon keys (computer, home, network, trash_full, trash_empty) to absolute image file paths or system icon names.</description>
     </key>
     <key name="enable-alt-tab-switcher" type="b">
       <default>true</default>

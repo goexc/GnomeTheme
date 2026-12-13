@@ -138,6 +138,7 @@ export class AeroStartMenu {
         this._overlay = null;
         this._menuRoot = null;
         this._glassBackdrop = null;
+        this._appScroll = null;
         this._appListBox = null;
         this._searchEntry = null;
         this._allProgramsBtn = null;
@@ -149,6 +150,7 @@ export class AeroStartMenu {
         this._avatarSize = 72;
         this._avatarIconSize = 72;
         this._appIconSize = 34;
+        this._defaultAppCap = 10;
         this._activeMonitor = null;
         this._activeMonitorIndex = -1;
         this._lastMetricsSig = '';
@@ -165,8 +167,7 @@ export class AeroStartMenu {
         this._powerOpenedByHoverAt = 0;
         this._powerHoverOpenTimer = 0;
         this._powerHoverCloseTimer = 0;
-        this._keyPressId = 0;
-        this._keyReleaseId = 0;
+        this._stageCaptureId = 0;
         this._superDownAlone = false;
         this._lastLang = null;
         this._appSystem = Shell.AppSystem.get_default();
@@ -337,6 +338,14 @@ export class AeroStartMenu {
         }
     }
 
+    _isGlassTransparent() {
+        try {
+            return this._settings.get_boolean('enable-glass-transparency');
+        } catch (_e) {
+            return true;
+        }
+    }
+
     updateSettings() {
         if (this._glassBackdrop) {
             this._glassBackdrop.updateGlass({
@@ -344,6 +353,7 @@ export class AeroStartMenu {
                 opacity: Math.min(0.82, this._settings.get_double('glass-opacity') + 0.08),
                 blurRadius: this._settings.get_int('blur-radius'),
                 streakIntensity: this._settings.get_double('streak-intensity'),
+                transparent: this._isGlassTransparent(),
             });
         }
         const curLang = getThemeLang(this._settings);
@@ -413,14 +423,11 @@ export class AeroStartMenu {
         this._powerSplitCanvas = null;
         this._powerChevronBtn = null;
 
-        if (this._keyPressId) {
-            global.stage.disconnect(this._keyPressId);
-            this._keyPressId = 0;
+        if (this._stageCaptureId) {
+            global.stage.disconnect(this._stageCaptureId);
+            this._stageCaptureId = 0;
         }
-        if (this._keyReleaseId) {
-            global.stage.disconnect(this._keyReleaseId);
-            this._keyReleaseId = 0;
-        }
+        this._appScroll = null;
         if (this._grab) {
             try { Main.popModal(this._grab); } catch (_e) { /* ignore */ }
             this._grab = null;
@@ -525,7 +532,7 @@ export class AeroStartMenu {
             return;
         }
 
-        // Priority 2: Built-in / BYOA pre-framed Win7 tile (start-user-tile.png)
+        // Priority 2: Built-in / BYOA pre-framed Win7 tile (start-user-tile.png, 128x128 with 112px visible crystal frame)
         if (this._startUserTile) {
             showFrameLayer(this._avatarFrameBg, false);
             showFrameLayer(this._userFaceActor, false);
@@ -533,7 +540,8 @@ export class AeroStartMenu {
             this._showcaseIcon.visible = true;
             this._showcaseIcon.icon_name = null;
             this._showcaseIcon.gicon = this._startUserTile;
-            this._showcaseIcon.icon_size = this._avatarIconSize;
+            // Compensate transparent shadow margin (~112/128) so visible crystal frame fills full 68x68px centered
+            this._showcaseIcon.icon_size = Math.round(this._avatarIconSize * 1.13);
             this._showcaseIcon.remove_style_class_name('aero7-start-avatar-icon');
             this._showcaseIcon.add_style_class_name('aero7-start-showcase-floating');
             return;
@@ -566,14 +574,14 @@ export class AeroStartMenu {
         const innerW = Math.max(4, w - inset * 2);
         const innerH = Math.max(4, h - inset * 2);
 
-        // 1. Subtle diagonal glass specular reflection across upper-left of portrait
+        // 1. Diagonal glass specular reflection across upper-left of portrait
         cr.save();
         roundedRectPath(cr, inset, inset, innerW, innerH, 3.5, 3.5, 3.5, 3.5);
         cr.clip();
-        const sheen = new Cairo.LinearGradient(inset, inset, inset + innerW * 0.72, inset + innerH * 0.72);
-        sheen.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.34);
-        sheen.addColorStopRGBA(0.45, 0.90, 0.97, 1.0, 0.14);
-        sheen.addColorStopRGBA(0.48, 1.0, 1.0, 1.0, 0.0);
+        const sheen = new Cairo.LinearGradient(inset, inset, inset + innerW * 0.78, inset + innerH * 0.74);
+        sheen.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.42);
+        sheen.addColorStopRGBA(0.42, 0.92, 0.98, 1.0, 0.16);
+        sheen.addColorStopRGBA(0.46, 1.0, 1.0, 1.0, 0.0);
         sheen.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.0);
         cr.setSource(sheen);
         cr.rectangle(inset, inset, innerW, innerH);
@@ -581,33 +589,42 @@ export class AeroStartMenu {
 
         // Recessed inner border around photo cutout
         roundedRectPath(cr, inset + 0.5, inset + 0.5, innerW - 1, innerH - 1, 3.0, 3.0, 3.0, 3.0);
-        cr.setSourceRGBA(0.06, 0.16, 0.28, 0.58);
+        cr.setSourceRGBA(0.04, 0.12, 0.24, 0.66);
         cr.setLineWidth(1.0);
         cr.stroke();
         cr.restore();
 
-        // 2. Win7 crystal glass frame rim (cut out center using EVEN_ODD)
+        // 2. Win7 dual-layer crystal glass frame rim (cut out center using EVEN_ODD)
         cr.save();
         cr.setFillRule(Cairo.FillRule.EVEN_ODD);
         roundedRectPath(cr, 1, 1, w - 2, h - 2, 6.5, 6.5, 6.5, 6.5);
         roundedRectPath(cr, inset, inset, innerW, innerH, 3.0, 3.0, 3.0, 3.0);
         const rimGrad = new Cairo.LinearGradient(0, 1, 0, h - 1);
-        rimGrad.addColorStopRGBA(0.0, 0.96, 0.99, 1.0, 0.78);
-        rimGrad.addColorStopRGBA(0.42, 0.78, 0.91, 0.99, 0.50);
-        rimGrad.addColorStopRGBA(0.50, 0.54, 0.74, 0.90, 0.44);
-        rimGrad.addColorStopRGBA(1.0, 0.84, 0.94, 1.0, 0.68);
+        rimGrad.addColorStopRGBA(0.0, 0.98, 0.995, 1.0, 0.88);
+        rimGrad.addColorStopRGBA(0.44, 0.82, 0.93, 1.0, 0.56);
+        rimGrad.addColorStopRGBA(0.50, 0.52, 0.74, 0.92, 0.52);
+        rimGrad.addColorStopRGBA(1.0, 0.86, 0.95, 1.0, 0.78);
         cr.setSource(rimGrad);
+        cr.fill();
+
+        // Subtle diagonal bevel glint across the crystal frame corner
+        const cornerGlint = new Cairo.LinearGradient(0, 0, w * 0.68, h * 0.58);
+        cornerGlint.addColorStopRGBA(0.0, 1.0, 1.0, 1.0, 0.44);
+        cornerGlint.addColorStopRGBA(0.46, 1.0, 1.0, 1.0, 0.08);
+        cornerGlint.addColorStopRGBA(0.52, 1.0, 1.0, 1.0, 0.0);
+        cornerGlint.addColorStopRGBA(1.0, 1.0, 1.0, 1.0, 0.0);
+        cr.setSource(cornerGlint);
         cr.fill();
         cr.restore();
 
         // 3. Outer dark rim + crisp bright white inner specular bevel
         roundedRectPath(cr, 0.5, 0.5, w - 1, h - 1, 7.0, 7.0, 7.0, 7.0);
-        cr.setSourceRGBA(0.04, 0.12, 0.22, 0.72);
+        cr.setSourceRGBA(0.03, 0.10, 0.20, 0.78);
         cr.setLineWidth(1.0);
         cr.stroke();
 
         roundedRectPath(cr, 1.5, 1.5, w - 3, h - 3, 6.0, 6.0, 6.0, 6.0);
-        cr.setSourceRGBA(1.0, 1.0, 1.0, 0.88);
+        cr.setSourceRGBA(1.0, 1.0, 1.0, 0.94);
         cr.setLineWidth(1.0);
         cr.stroke();
 
@@ -692,15 +709,17 @@ export class AeroStartMenu {
         const avatarOverhang = sm.avatarOverhang;
         const shellH = sm.shellHeight;
         const totalH = sm.totalHeight;
-        const searchBoxH = sm.searchBoxHeight;
         const pwrMainW = sm.powerMainWidth;
         const pwrArrowW = sm.powerArrowWidth;
         const pwrTotalW = sm.powerTotalWidth ?? (pwrMainW + pwrArrowW);
         const pwrH = sm.powerHeight;
-        const placeItemH = sm.placeItemHeight;
+        // Match recessed search input exact visible height to Shut Down split glass capsule for flush baseline
+        const searchBoxH = pwrH;
+        const placeItemH = Math.max(26, sm.placeItemHeight - 2);
         this._avatarSize = avatarSize;
         this._avatarIconSize = sm.avatarIconSize;
         this._appIconSize = sm.appIconSize;
+        this._defaultAppCap = shellH < 435 ? 9 : 10;
 
         const glassShell = new St.Widget({
             style_class: metrics.isDense2k ? 'aero7-start-root aero7-start-menu-125' : 'aero7-start-root',
@@ -720,8 +739,10 @@ export class AeroStartMenu {
             opacity: Math.min(0.76, this._settings.get_double('glass-opacity') + 0.08),
             streakIntensity: this._settings.get_double('streak-intensity'),
             glossSplit: 0.28,
-            rimStrength: 0.84,
-            radius: 7.0,
+            rimStrength: 0.88,
+            radius: 8.0,
+            topOnly: true,
+            transparent: this._isGlassTransparent(),
         });
         glassShell.add_child(this._glassBackdrop.actor);
 
@@ -731,21 +752,30 @@ export class AeroStartMenu {
             style: `padding: ${framePad}px 0px ${framePad}px ${framePad}px; spacing: ${frameGap}px;`,
         });
 
-        // === LEFT PANE: Pure White Recessed App List + All Programs + Search ===
+        // === LEFT PANE: Pure White Recessed App List + All Programs + Ice-Blue-Silver Search Footer ===
         const leftPane = new St.BoxLayout({
             style_class: 'aero7-start-left',
             orientation: Clutter.Orientation.VERTICAL,
             width: leftW,
+            y_expand: true,
+        });
+
+        const leftBody = new St.BoxLayout({
+            style_class: 'aero7-start-left-body',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            y_expand: true,
         });
 
         const scroll = new St.ScrollView({
             style_class: 'aero7-start-scroll',
             x_expand: true,
             y_expand: true,
-            overlay_scrollbars: true,
+            overlay_scrollbars: false,
             hscrollbar_policy: St.PolicyType.NEVER,
-            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            vscrollbar_policy: St.PolicyType.NEVER,
         });
+        this._appScroll = scroll;
 
         this._appListBox = new St.BoxLayout({
             style_class: 'aero7-start-app-list',
@@ -753,9 +783,48 @@ export class AeroStartMenu {
             x_expand: true,
         });
         scroll.set_child(this._appListBox);
-        leftPane.add_child(scroll);
+        leftBody.add_child(scroll);
 
-        leftPane.add_child(new St.Widget({ style_class: 'aero7-start-left-sep', x_expand: true }));
+        // Win7 tapered fading horizontal hairline above "All Programs"
+        let allProgSepAlive = true;
+        const allProgSep = new St.DrawingArea({
+            style_class: 'aero7-start-allprog-sep',
+            x_expand: true,
+            height: 2,
+            reactive: false,
+        });
+        allProgSep.connect('destroy', () => { allProgSepAlive = false; });
+        allProgSep.connect('repaint', (area) => {
+            if (!allProgSepAlive)
+                return;
+            const [w, h] = area.get_surface_size();
+            if (w < 8 || h < 1)
+                return;
+            const cr = area.get_context();
+            cr.setOperator(Cairo.Operator.CLEAR);
+            cr.paint();
+            cr.setOperator(Cairo.Operator.OVER);
+            const gTop = new Cairo.LinearGradient(0, 0, w, 0);
+            gTop.addColorStopRGBA(0.00, 0.72, 0.80, 0.89, 0.0);
+            gTop.addColorStopRGBA(0.14, 0.72, 0.80, 0.89, 0.82);
+            gTop.addColorStopRGBA(0.86, 0.72, 0.80, 0.89, 0.82);
+            gTop.addColorStopRGBA(1.00, 0.72, 0.80, 0.89, 0.0);
+            cr.setSource(gTop);
+            cr.rectangle(0, 0, w, 1);
+            cr.fill();
+            if (h >= 2) {
+                const gBot = new Cairo.LinearGradient(0, 0, w, 0);
+                gBot.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.0);
+                gBot.addColorStopRGBA(0.14, 1.0, 1.0, 1.0, 0.90);
+                gBot.addColorStopRGBA(0.86, 1.0, 1.0, 1.0, 0.90);
+                gBot.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.0);
+                cr.setSource(gBot);
+                cr.rectangle(0, 1, w, 1);
+                cr.fill();
+            }
+            cr.$dispose();
+        });
+        leftBody.add_child(allProgSep);
 
         this._allProgramsBtn = new St.Button({
             style_class: 'aero7-start-all-programs-btn',
@@ -775,7 +844,8 @@ export class AeroStartMenu {
                 : this._t('start.allPrograms');
             this._populateApps(this._searchEntry.get_text());
         });
-        leftPane.add_child(this._allProgramsBtn);
+        leftBody.add_child(this._allProgramsBtn);
+        leftPane.add_child(leftBody);
 
         const searchWrap = new St.BoxLayout({
             style_class: 'aero7-start-search-wrap',
@@ -795,6 +865,16 @@ export class AeroStartMenu {
             can_focus: true,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._searchEntry.clutter_text.connect('key-press-event', (_text, event) => {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) {
+                if (this._powerMenu)
+                    this._closePowerMenu();
+                else
+                    this.close();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
         });
         this._searchEntry.clutter_text.connect('text-changed', () => {
             this._populateApps(this._searchEntry.get_text());
@@ -825,7 +905,8 @@ export class AeroStartMenu {
             style_class: 'aero7-start-right',
             orientation: Clutter.Orientation.VERTICAL,
             width: rightW,
-            style: `padding: 2px ${framePad}px 2px ${rightPadLeft}px;`,
+            y_expand: true,
+            style: `padding: 2px ${framePad}px 0px ${rightPadLeft}px;`,
         });
 
         // Reserve clean space for bottom half of the 68px floating avatar straddling the top glass rim
@@ -860,14 +941,45 @@ export class AeroStartMenu {
 
         for (const item of places) {
             if (item.sep) {
-                const sep = new St.BoxLayout({
+                let sepAlive = true;
+                const sep = new St.DrawingArea({
                     style_class: 'aero7-start-right-sep',
-                    orientation: Clutter.Orientation.VERTICAL,
                     x_expand: true,
+                    height: 2,
                     reactive: false,
                 });
-                sep.add_child(new St.Widget({ style_class: 'aero7-start-right-sep-dark', x_expand: true, height: 1 }));
-                sep.add_child(new St.Widget({ style_class: 'aero7-start-right-sep-light', x_expand: true, height: 1 }));
+                sep.connect('destroy', () => { sepAlive = false; });
+                sep.connect('repaint', (area) => {
+                    if (!sepAlive)
+                        return;
+                    const [w, h] = area.get_surface_size();
+                    if (w < 8 || h < 1)
+                        return;
+                    const cr = area.get_context();
+                    cr.setOperator(Cairo.Operator.CLEAR);
+                    cr.paint();
+                    cr.setOperator(Cairo.Operator.OVER);
+                    // Win7 dual etched-on-glass divider: upper dark etched groove + lower white catchlight, tapered at ends
+                    const gDark = new Cairo.LinearGradient(0, 0, w, 0);
+                    gDark.addColorStopRGBA(0.00, 0.0, 0.04, 0.09, 0.0);
+                    gDark.addColorStopRGBA(0.14, 0.0, 0.04, 0.09, 0.56);
+                    gDark.addColorStopRGBA(0.86, 0.0, 0.04, 0.09, 0.56);
+                    gDark.addColorStopRGBA(1.00, 0.0, 0.04, 0.09, 0.0);
+                    cr.setSource(gDark);
+                    cr.rectangle(0, 0, w, 1);
+                    cr.fill();
+                    if (h >= 2) {
+                        const gLight = new Cairo.LinearGradient(0, 0, w, 0);
+                        gLight.addColorStopRGBA(0.00, 1.0, 1.0, 1.0, 0.0);
+                        gLight.addColorStopRGBA(0.14, 1.0, 1.0, 1.0, 0.34);
+                        gLight.addColorStopRGBA(0.86, 1.0, 1.0, 1.0, 0.34);
+                        gLight.addColorStopRGBA(1.00, 1.0, 1.0, 1.0, 0.0);
+                        cr.setSource(gLight);
+                        cr.rectangle(0, 1, w, 1);
+                        cr.fill();
+                    }
+                    cr.$dispose();
+                });
                 rightPane.add_child(sep);
                 continue;
             }
@@ -1027,11 +1139,17 @@ export class AeroStartMenu {
             alive: true,
         };
 
+        // Outer 2px glow padding around visible pwrTotalW x pwrH (110x33) glass capsule -> exact flush baseline with searchBox
+        const pwrCanvasW = pwrTotalW + 4;
+        const pwrCanvasH = pwrH + 4;
+        const pwrMainSlotW = pwrMainW + 2;
+        const pwrArrowSlotW = pwrArrowW + 2;
+
         const powerSplit = new St.Widget({
             style_class: 'aero7-start-power-split',
             layout_manager: new Clutter.BinLayout(),
-            width: pwrTotalW,
-            height: pwrH,
+            width: pwrCanvasW,
+            height: pwrCanvasH,
             x_expand: false,
             y_expand: false,
             x_align: Clutter.ActorAlign.START,
@@ -1040,8 +1158,8 @@ export class AeroStartMenu {
 
         const splitCanvas = new St.DrawingArea({
             style_class: 'aero7-start-power-canvas',
-            width: pwrTotalW,
-            height: pwrH,
+            width: pwrCanvasW,
+            height: pwrCanvasH,
             x_expand: true,
             y_expand: true,
             x_align: Clutter.ActorAlign.FILL,
@@ -1053,8 +1171,8 @@ export class AeroStartMenu {
         const btnRow = new St.BoxLayout({
             style_class: 'aero7-start-power-btn-row',
             orientation: Clutter.Orientation.HORIZONTAL,
-            width: pwrTotalW,
-            height: pwrH,
+            width: pwrCanvasW,
+            height: pwrCanvasH,
             x_expand: false,
             y_expand: false,
         });
@@ -1071,8 +1189,8 @@ export class AeroStartMenu {
             style_class: 'aero7-start-shutdown-btn',
             x_expand: false,
             y_expand: false,
-            width: pwrMainW,
-            height: pwrH,
+            width: pwrMainSlotW,
+            height: pwrCanvasH,
             track_hover: true,
             can_focus: true,
             y_align: Clutter.ActorAlign.CENTER,
@@ -1083,8 +1201,8 @@ export class AeroStartMenu {
             style_class: 'aero7-start-power-sub-btn',
             x_expand: false,
             y_expand: false,
-            width: pwrArrowW,
-            height: pwrH,
+            width: pwrArrowSlotW,
+            height: pwrCanvasH,
             track_hover: true,
             can_focus: true,
             y_align: Clutter.ActorAlign.CENTER,
@@ -1214,17 +1332,18 @@ export class AeroStartMenu {
         this._menuRoot.add_child(glassShell);
 
         // Iconic floating Win7 crystal user avatar frame straddling the top glass rim!
-        // Priority: ~/.face (or ~/.face.icon) + crystal frame -> start-user-tile.png -> symbolic icon.
+        // Strictly horizontally centered inside the visible right translucent glass column [framePad+leftW .. menuW].
         this._resolveUserFaceUri();
-        const rightContentX = framePad + leftW + frameGap + rightPadLeft;
-        const rightContentW = Math.max(avatarSize, rightW - rightPadLeft - framePad);
+        const rightColX = framePad + leftW;
+        const rightColW = Math.max(avatarSize, menuW - rightColX);
         const avatarSlot = new St.Widget({
             style_class: 'aero7-start-avatar-slot',
             layout_manager: new Clutter.BinLayout(),
             width: avatarSize,
             height: avatarSize,
-            x: rightContentX + Math.round((rightContentW - avatarSize) / 2),
+            x: rightColX + Math.round((rightColW - avatarSize) / 2),
             y: 0,
+            clip_to_allocation: false,
             reactive: true,
         });
         avatarSlot.connect('button-press-event', (_actor, event) => {
@@ -1302,10 +1421,10 @@ export class AeroStartMenu {
         this._modalLayer.add_child(this._menuRoot);
 
         this._menuRoot.set_size(menuW, totalH);
-        this._menuRoot.set_position(2, Math.max(4, monitor.height - barH - totalH - 2));
+        this._menuRoot.set_position(0, Math.max(0, monitor.height - barH - totalH));
 
         this._menuRoot.opacity = 0;
-        this._menuRoot.translation_y = 10;
+        this._menuRoot.translation_y = 8;
         this._menuRoot.ease({
             opacity: 255,
             translation_y: 0,
@@ -1323,30 +1442,33 @@ export class AeroStartMenu {
 
         this._searchEntry.grab_key_focus();
 
-        this._keyPressId = global.stage.connect('key-press-event', (_actor, event) => {
-            const sym = event.get_key_symbol();
-            if (sym === Clutter.KEY_Escape) {
-                if (this._powerMenu) {
-                    this._closePowerMenu();
+        // Use stage captured-event so Esc closes the Start Menu reliably even while searchEntry holds key focus
+        this._stageCaptureId = global.stage.connect('captured-event', (_actor, event) => {
+            const evType = event.type();
+            if (evType === Clutter.EventType.KEY_PRESS) {
+                const sym = event.get_key_symbol();
+                if (sym === Clutter.KEY_Escape) {
+                    if (this._powerMenu) {
+                        this._closePowerMenu();
+                        return Clutter.EVENT_STOP;
+                    }
+                    this.close();
                     return Clutter.EVENT_STOP;
                 }
-                this.close();
-                return Clutter.EVENT_STOP;
-            }
-            if (sym === Clutter.KEY_Super_L || sym === Clutter.KEY_Super_R) {
-                this._superDownAlone = true;
-                return Clutter.EVENT_STOP;
-            }
-            this._superDownAlone = false;
-            return Clutter.EVENT_PROPAGATE;
-        });
-
-        this._keyReleaseId = global.stage.connect('key-release-event', (_actor, event) => {
-            const sym = event.get_key_symbol();
-            if ((sym === Clutter.KEY_Super_L || sym === Clutter.KEY_Super_R) && this._superDownAlone) {
+                if (sym === Clutter.KEY_Super_L || sym === Clutter.KEY_Super_R) {
+                    this._superDownAlone = true;
+                    return Clutter.EVENT_STOP;
+                }
                 this._superDownAlone = false;
-                this.close();
-                return Clutter.EVENT_STOP;
+                return Clutter.EVENT_PROPAGATE;
+            }
+            if (evType === Clutter.EventType.KEY_RELEASE) {
+                const sym = event.get_key_symbol();
+                if ((sym === Clutter.KEY_Super_L || sym === Clutter.KEY_Super_R) && this._superDownAlone) {
+                    this._superDownAlone = false;
+                    this.close();
+                    return Clutter.EVENT_STOP;
+                }
             }
             return Clutter.EVENT_PROPAGATE;
         });
@@ -1514,11 +1636,11 @@ export class AeroStartMenu {
         cr.paint();
         cr.setOperator(Cairo.Operator.OVER);
 
-        // 2px margin on all 4 sides so the Win7 glass capsule & subtle outer hover aura never clip
-        const bx = 2.0;
-        const by = 2.0;
-        const bw = Math.max(10, w - 4.0);
-        const bh = Math.max(10, h - 4.0);
+        // Sub-pixel-snapped 2.5px margin on all 4 sides -> razor-sharp 1px outer dark + 1px inner bright crystal bevels
+        const bx = 2.5;
+        const by = 2.5;
+        const bw = Math.max(10, w - 5.0);
+        const bh = Math.max(10, h - 5.0);
         const rOut = 3.0;
 
         const leftAlloc = shutdownBtn.width;
@@ -1600,11 +1722,11 @@ export class AeroStartMenu {
                 grad.addColorStopRGBA(1.00, 0.78, 0.92, 1.00, 0.38);
             } else {
                 // Authentic Win7 translucent crystal glass — harmonizes over any DWM glass tint
-                grad.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.44);
-                grad.addColorStopRGBA(0.46, 0.84, 0.93, 1.00, 0.22);
-                grad.addColorStopRGBA(0.49, 0.06, 0.13, 0.23, 0.35);
-                grad.addColorStopRGBA(0.84, 0.10, 0.21, 0.35, 0.25);
-                grad.addColorStopRGBA(1.00, 0.76, 0.91, 1.00, 0.34);
+                grad.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.50);
+                grad.addColorStopRGBA(0.46, 0.86, 0.94, 1.00, 0.24);
+                grad.addColorStopRGBA(0.49, 0.06, 0.13, 0.23, 0.36);
+                grad.addColorStopRGBA(0.84, 0.10, 0.22, 0.36, 0.26);
+                grad.addColorStopRGBA(1.00, 0.78, 0.92, 1.00, 0.38);
             }
             cr.setSource(grad);
             cr.paint();
@@ -1682,9 +1804,9 @@ export class AeroStartMenu {
                 bev.addColorStopRGBA(0.48, 0.92, 0.97, 1.00, 0.38);
                 bev.addColorStopRGBA(1.00, 0.84, 0.95, 1.00, 0.52);
             } else {
-                bev.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.72);
-                bev.addColorStopRGBA(0.48, 1.00, 1.00, 1.00, 0.30);
-                bev.addColorStopRGBA(1.00, 0.84, 0.95, 1.00, 0.46);
+                bev.addColorStopRGBA(0.00, 1.00, 1.00, 1.00, 0.80);
+                bev.addColorStopRGBA(0.48, 1.00, 1.00, 1.00, 0.34);
+                bev.addColorStopRGBA(1.00, 0.86, 0.96, 1.00, 0.52);
             }
             cr.setSource(bev);
             cr.setLineWidth(1.0);
@@ -1694,17 +1816,17 @@ export class AeroStartMenu {
         paintInnerBevel(bx + 1.0, by + 1.0, (splitX - bx) - 2.0, bh - 2.0, 2.0, 0, 0, 2.0, leftMode);
         paintInnerBevel(splitX + 1.0, by + 1.0, (bx + bw - splitX) - 2.0, bh - 2.0, 0, 2.0, 2.0, 0, rightMode);
 
-        // 4. Crisp 1px vertical split divider seam
+        // 4. Crisp 1px vertical etched split divider seam (flanked by 1px bright inner bevels)
         const seamActive = leftMode === 'hover' || leftMode === 'pressed' || rightMode === 'hover' || rightMode === 'pressed';
         const seamGrad = new Cairo.LinearGradient(0, by, 0, by + bh);
         if (seamActive) {
-            seamGrad.addColorStopRGBA(0.0, 0.04, 0.20, 0.38, 0.68);
-            seamGrad.addColorStopRGBA(0.5, 0.02, 0.14, 0.28, 0.86);
-            seamGrad.addColorStopRGBA(1.0, 0.04, 0.20, 0.38, 0.72);
+            seamGrad.addColorStopRGBA(0.0, 0.04, 0.20, 0.38, 0.72);
+            seamGrad.addColorStopRGBA(0.5, 0.02, 0.14, 0.28, 0.90);
+            seamGrad.addColorStopRGBA(1.0, 0.04, 0.20, 0.38, 0.76);
         } else {
-            seamGrad.addColorStopRGBA(0.0, 0.02, 0.08, 0.16, 0.54);
-            seamGrad.addColorStopRGBA(0.5, 0.01, 0.05, 0.12, 0.76);
-            seamGrad.addColorStopRGBA(1.0, 0.02, 0.08, 0.16, 0.62);
+            seamGrad.addColorStopRGBA(0.0, 0.02, 0.08, 0.16, 0.62);
+            seamGrad.addColorStopRGBA(0.5, 0.01, 0.05, 0.12, 0.84);
+            seamGrad.addColorStopRGBA(1.0, 0.02, 0.08, 0.16, 0.68);
         }
         cr.setSource(seamGrad);
         cr.setLineWidth(1.0);
@@ -2188,6 +2310,12 @@ export class AeroStartMenu {
         this._appListBox.destroy_all_children();
 
         const trimmed = (query || '').trim().toLowerCase();
+        if (this._appScroll) {
+            const allowScroll = this._showAllPrograms || trimmed.length > 0;
+            this._appScroll.vscrollbar_policy = allowScroll
+                ? St.PolicyType.AUTOMATIC
+                : St.PolicyType.NEVER;
+        }
         const resolveShellApps = (infos) => {
             const out = [];
             for (const info of infos) {
@@ -2289,20 +2417,11 @@ export class AeroStartMenu {
             return;
         }
 
-        // 3. Default Start Menu Left Pane: Persisted Recently Launched Apps at Top + Pinned/Favorites
-        const recentResolved = [];
+        // 3. Default Start Menu Left Pane: Clean Win7 Pinned + Recently Used (9-10 items, no blue header, no scrollbar)
+        const targetTotal = this._defaultAppCap || 10;
         const seen = new Set();
-        for (const rec of this._recentApps) {
-            if (recentResolved.length >= RECENT_APPS_DISPLAY_MAX)
-                break;
-            const app = this._appSystem.lookup_app(rec.id);
-            if (!app || (typeof app.should_show === 'function' && !app.should_show()))
-                continue;
-            seen.add(rec.id);
-            recentResolved.push(app);
-        }
 
-        const favs = AppFavorites.getAppFavorites().getFavorites().filter(a => {
+        const rawFavs = AppFavorites.getAppFavorites().getFavorites().filter(a => {
             const id = a?.get_id?.();
             if (!id || seen.has(id))
                 return false;
@@ -2310,16 +2429,34 @@ export class AeroStartMenu {
             return true;
         });
 
-        const targetTotal = 11;
-        const neededExtras = Math.max(0, targetTotal - recentResolved.length - favs.length);
+        const recentResolved = [];
+        for (const rec of this._recentApps) {
+            if (recentResolved.length >= RECENT_APPS_DISPLAY_MAX)
+                break;
+            const app = this._appSystem.lookup_app(rec.id);
+            if (!app || (typeof app.should_show === 'function' && !app.should_show()))
+                continue;
+            const id = app.get_id?.() || rec.id;
+            if (seen.has(id))
+                continue;
+            seen.add(id);
+            recentResolved.push(app);
+        }
+
+        const pinnedCap = Math.max(1, targetTotal - Math.min(recentResolved.length, 4));
+        const pinnedApps = rawFavs.slice(0, pinnedCap);
+        const recentCap = Math.max(0, targetTotal - pinnedApps.length);
+        const recentShown = recentResolved.slice(0, recentCap);
+
+        const neededExtras = Math.max(0, targetTotal - pinnedApps.length - recentShown.length);
         const extras = neededExtras > 0
             ? resolveShellApps(this._appSystem.get_installed())
                 .filter(a => !seen.has(a.get_id?.()))
                 .slice(0, neededExtras)
             : [];
 
-        const lowerApps = [...favs, ...extras];
-        if (recentResolved.length === 0 && lowerApps.length === 0) {
+        const lowerApps = [...recentShown, ...extras];
+        if (pinnedApps.length === 0 && lowerApps.length === 0) {
             this._appListBox.add_child(new St.Label({
                 style_class: 'aero7-start-empty-label',
                 text: this._t('start.noMatch'),
@@ -2327,16 +2464,14 @@ export class AeroStartMenu {
             return;
         }
 
-        if (recentResolved.length > 0) {
-            this._addSearchGroupHeader(this._t('start.recentPrograms'));
-            for (const app of recentResolved)
-                this._addAppRow(app);
-            if (lowerApps.length > 0) {
-                this._appListBox.add_child(new St.Widget({
-                    style_class: 'aero7-start-left-sep',
-                    x_expand: true,
-                }));
-            }
+        for (const app of pinnedApps)
+            this._addAppRow(app);
+
+        if (pinnedApps.length > 0 && lowerApps.length > 0) {
+            this._appListBox.add_child(new St.Widget({
+                style_class: 'aero7-start-left-sep',
+                x_expand: true,
+            }));
         }
 
         for (const app of lowerApps)

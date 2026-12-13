@@ -5,6 +5,7 @@
 
 import Cairo from 'gi://cairo';
 import Clutter from 'gi://Clutter';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -53,6 +54,7 @@ export class AeroTaskbar {
         this._panelVisSignalId = 0;
         this._startBtn = null;
         this._startIcon = null;
+        this._startOrbCtrl = null;
         this._flipBtn = null;
         this._flipIcon = null;
         this._flipSep = null;
@@ -127,23 +129,330 @@ export class AeroTaskbar {
         this._assets = this._loadAssets();
     }
 
+    _measureOrbAsset(path, isPng) {
+        if (!isPng) {
+            // Open-source start-orb-*.svg (64x64 viewBox, r=29.0 outer ring -> 91.5% visual fill)
+            return { fillRatio: 0.915, offsetXNorm: 0.0, offsetYNorm: 0.0, isPng: false };
+        }
+        // Fallback metrics calibrated from Win7 explorer.exe #6804 (106x106 canvas, 65.5px orb ring)
+        const fallback = { fillRatio: 65.5 / 106.0, offsetXNorm: -0.0047, offsetYNorm: 2.2 / 106.0, isPng: true };
+        try {
+            const pb = GdkPixbuf.Pixbuf.new_from_file(path);
+            if (!pb || !pb.get_has_alpha())
+                return fallback;
+            const w = pb.get_width();
+            const h = pb.get_height();
+            const nch = pb.get_n_channels();
+            const rs = pb.get_rowstride();
+            if (w < 16 || h < 16 || nch < 4)
+                return fallback;
+            const bytes = pb.read_pixel_bytes();
+            const px = bytes ? bytes.toArray() : null;
+            if (!px || px.length < rs * (h - 1) + w * nch)
+                return fallback;
+
+            let minX = w;
+            let maxX = -1;
+            let minY = h;
+            let maxY = -1;
+            for (let y = 0; y < h; y++) {
+                const rowOff = y * rs;
+                for (let x = 0; x < w; x++) {
+                    if (px[rowOff + x * nch + 3] >= 72) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            if (maxX <= minX || maxY <= minY)
+                return fallback;
+            const diamX = maxX - minX + 1;
+            const diamY = maxY - minY + 1;
+            const visibleDiam = (diamX + diamY) * 0.5;
+            const fillRatio = Math.max(0.45, Math.min(0.98, visibleDiam / Math.max(w, h)));
+            const offsetXNorm = ((minX + maxX) * 0.5 - (w - 1) * 0.5) / w;
+            const offsetYNorm = ((minY + maxY) * 0.5 - (h - 1) * 0.5) / h;
+            return { fillRatio, offsetXNorm, offsetYNorm, isPng: true };
+        } catch (_e) {
+            return fallback;
+        }
+    }
+
     _loadAssets() {
-        const load = (name) => {
+        const resolvePath = (name) => {
             const path = `${this._extensionPath}/assets/${name}`;
             const file = Gio.File.new_for_path(path);
-            return file.query_exists(null) ? new Gio.FileIcon({ file }) : null;
+            return file.query_exists(null) ? { path, icon: new Gio.FileIcon({ file }) } : null;
         };
+        const load = (name) => resolvePath(name)?.icon || null;
         const loadPreferPng = (stem) => load(`${stem}@2x.png`) || load(`${stem}.png`) || load(`${stem}.svg`);
+        const orbNormalPng = resolvePath('start-orb-normal.png');
+        const orbNormalSvg = resolvePath('start-orb-normal.svg');
+        const orbPrimary = orbNormalPng || orbNormalSvg;
+        const orbMeta = orbPrimary
+            ? this._measureOrbAsset(orbPrimary.path, Boolean(orbNormalPng))
+            : { fillRatio: 0.915, offsetXNorm: 0.0, offsetYNorm: 0.0, isPng: false };
         return {
-            orbNormal: load('start-orb-normal.png') || load('start-orb-normal.svg'),
+            orbNormal: orbPrimary?.icon || null,
             orbHover: load('start-orb-hover.png') || load('start-orb-hover.svg'),
             orbActive: load('start-orb-active.png') || load('start-orb-active.svg'),
+            orbMeta,
             flip3d: loadPreferPng('flip3d-icon'),
             trayChevron: loadPreferPng('tray-chevron-up'),
             trayActionCenter: loadPreferPng('tray-action-center'),
             trayNetwork: loadPreferPng('tray-network'),
             trayVolume: loadPreferPng('tray-volume'),
         };
+    }
+
+    _isGlassTransparent() {
+        try {
+            return this._settings.get_boolean('enable-glass-transparency');
+        } catch (_e) {
+            return true;
+        }
+    }
+
+    _computeStartOrbLayout(metrics) {
+        const barH = Math.max(34, metrics.taskbarHeight || 50);
+        // 50px taskbar -> slotW 62px (center x = 31px), visible crystal sphere 45.5px (~45-46px)
+        const slotW = Math.round(barH * 1.24);
+        const targetDiam = barH * 0.91;
+        const orbMeta = this._assets.orbMeta || { fillRatio: 0.915, offsetXNorm: 0.0, offsetYNorm: 0.0, isPng: false };
+        const drawStagePx = Math.max(24, Math.round(targetDiam / orbMeta.fillRatio));
+        const themeScale = Math.max(1, metrics.themeScale || 1);
+        const iconSize = Math.max(16, Math.round(drawStagePx / themeScale));
+        const iconX = Math.round((slotW - drawStagePx) * 0.5 - orbMeta.offsetXNorm * drawStagePx);
+        const iconY = Math.round((barH - drawStagePx) * 0.5 - orbMeta.offsetYNorm * drawStagePx);
+        const glowW = Math.round(barH * 1.72);
+        const glowH = barH;
+        const glowX = Math.round((slotW - glowW) * 0.5);
+        return {
+            slotW,
+            barH,
+            targetDiam,
+            drawStagePx,
+            iconSize,
+            iconX,
+            iconY,
+            glowW,
+            glowH,
+            glowX,
+            isPng: Boolean(orbMeta.isPng),
+        };
+    }
+
+    _paintStartOrbGlow(area, state) {
+        const [w, h] = area.get_surface_size();
+        if (w < 8 || h < 8)
+            return;
+        const cr = area.get_context();
+        cr.setOperator(Cairo.Operator.CLEAR);
+        cr.paint();
+        cr.setOperator(Cairo.Operator.OVER);
+
+        const isActive = Boolean(state.active || state.pressed);
+        const isHover = Boolean(state.hover);
+        const isPng = Boolean(state.isPng);
+
+        if (!isActive && !isHover && isPng) {
+            cr.$dispose();
+            return;
+        }
+
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const rSphere = h * 0.455;
+
+        // Clip cleanly below the taskbar's crisp 2px top bezel and at monitor left edge (multi-monitor safe)
+        const leftClip = Math.max(0, state.leftClip || 0);
+        cr.save();
+        cr.rectangle(leftClip, 2, Math.max(1, w - leftClip), Math.max(1, h - 2));
+        cr.clip();
+
+        if (isActive || isHover) {
+            const outerR = Math.min(w * 0.48, rSphere * (isActive ? 1.66 : 1.72));
+            const innerR = rSphere * 0.42;
+            const halo = new Cairo.RadialGradient(cx, cy, innerR, cx, cy, outerR);
+            if (isActive) {
+                const peak = isPng ? 0.34 : 0.50;
+                halo.addColorStopRGBA(0.00, 0.56, 0.93, 1.0, peak);
+                halo.addColorStopRGBA(0.45, 0.24, 0.78, 1.0, peak * 0.54);
+                halo.addColorStopRGBA(0.78, 0.12, 0.58, 0.96, peak * 0.16);
+                halo.addColorStopRGBA(1.00, 0.08, 0.46, 0.92, 0.0);
+            } else {
+                const peak = isPng ? 0.40 : 0.58;
+                halo.addColorStopRGBA(0.00, 0.68, 0.96, 1.0, peak);
+                halo.addColorStopRGBA(0.44, 0.30, 0.84, 1.0, peak * 0.54);
+                halo.addColorStopRGBA(0.78, 0.14, 0.62, 0.98, peak * 0.16);
+                halo.addColorStopRGBA(1.00, 0.10, 0.48, 0.92, 0.0);
+            }
+            cr.setSource(halo);
+            cr.arc(cx, cy, outerR, 0, Math.PI * 2);
+            cr.fill();
+
+            // Soft cyan bottom-rim spill characteristic of Win7 Start Orb hover/open
+            const spillR = rSphere * 1.12;
+            const spill = new Cairo.RadialGradient(cx, cy + rSphere * 0.68, 1.0, cx, cy + rSphere * 0.68, spillR);
+            const spillPeak = isActive ? (isPng ? 0.22 : 0.34) : (isPng ? 0.26 : 0.40);
+            spill.addColorStopRGBA(0.00, 0.52, 0.96, 1.0, spillPeak);
+            spill.addColorStopRGBA(0.55, 0.22, 0.80, 1.0, spillPeak * 0.35);
+            spill.addColorStopRGBA(1.00, 0.10, 0.56, 0.95, 0.0);
+            cr.setSource(spill);
+            cr.rectangle(0, 2, w, Math.max(1, h - 2));
+            cr.fill();
+        } else if (!isPng) {
+            // Subtle ambient bottom aqua reflection kiss for open-source SVG resting state
+            const restR = rSphere * 0.92;
+            const rest = new Cairo.RadialGradient(cx, cy + rSphere * 0.72, 1.0, cx, cy + rSphere * 0.72, restR);
+            rest.addColorStopRGBA(0.0, 0.34, 0.88, 1.0, 0.14);
+            rest.addColorStopRGBA(1.0, 0.12, 0.60, 0.95, 0.0);
+            cr.setSource(rest);
+            cr.rectangle(0, 2, w, Math.max(1, h - 2));
+            cr.fill();
+        }
+
+        cr.restore();
+        cr.$dispose();
+    }
+
+    _createStartOrbControl(metrics, getMonitorIndexFn, getTargetMonitorFn) {
+        const lay = this._computeStartOrbLayout(metrics);
+        const state = {
+            hover: false,
+            pressed: false,
+            active: false,
+            alive: true,
+            isPng: lay.isPng,
+            leftClip: Math.max(0, -lay.glowX),
+        };
+
+        const stage = new St.Widget({
+            style_class: 'aero7-start-orb-stage',
+            width: lay.slotW,
+            height: lay.barH,
+            clip_to_allocation: false,
+            reactive: false,
+        });
+
+        const glowCanvas = new St.DrawingArea({
+            style_class: 'aero7-start-orb-glow',
+            x: lay.glowX,
+            y: 0,
+            width: lay.glowW,
+            height: lay.glowH,
+            reactive: false,
+        });
+        glowCanvas.connect('repaint', (area) => {
+            if (state.alive)
+                this._paintStartOrbGlow(area, state);
+        });
+
+        const icon = new St.Icon({
+            icon_size: lay.iconSize,
+            style_class: 'aero7-start-orb-icon',
+            x: lay.iconX,
+            y: lay.iconY,
+            width: lay.drawStagePx,
+            height: lay.drawStagePx,
+            reactive: false,
+        });
+        if (this._assets.orbNormal)
+            icon.gicon = this._assets.orbNormal;
+        else
+            icon.icon_name = 'start-here-symbolic';
+
+        stage.add_child(glowCanvas);
+        stage.add_child(icon);
+
+        const btn = new St.Button({
+            style_class: 'aero7-start-orb-btn',
+            child: stage,
+            width: lay.slotW,
+            height: lay.barH,
+            x_expand: false,
+            y_expand: false,
+            y_align: Clutter.ActorAlign.CENTER,
+            clip_to_allocation: false,
+            track_hover: true,
+        });
+
+        const syncVisual = () => {
+            if (!state.alive)
+                return;
+            const monIdx = getMonitorIndexFn();
+            const isOpenHere = this._startMenuOpen && this._startMenuMonitorIndex === monIdx;
+            state.active = isOpenHere;
+            if (isOpenHere)
+                btn.add_style_pseudo_class('checked');
+            else
+                btn.remove_style_pseudo_class('checked');
+
+            if (isOpenHere || state.pressed) {
+                if (this._assets.orbActive)
+                    icon.gicon = this._assets.orbActive;
+            } else if (state.hover) {
+                if (this._assets.orbHover)
+                    icon.gicon = this._assets.orbHover;
+            } else if (this._assets.orbNormal) {
+                icon.gicon = this._assets.orbNormal;
+            }
+            icon.translation_y = state.pressed ? 0.8 : 0;
+            glowCanvas.queue_repaint();
+        };
+
+        const updateLayout = (nextMetrics) => {
+            if (!state.alive)
+                return;
+            const nextLay = this._computeStartOrbLayout(nextMetrics);
+            state.isPng = nextLay.isPng;
+            state.leftClip = Math.max(0, -nextLay.glowX);
+            btn.set_size(nextLay.slotW, nextLay.barH);
+            stage.set_size(nextLay.slotW, nextLay.barH);
+            glowCanvas.set_position(nextLay.glowX, 0);
+            glowCanvas.set_size(nextLay.glowW, nextLay.glowH);
+            icon.icon_size = nextLay.iconSize;
+            icon.set_size(nextLay.drawStagePx, nextLay.drawStagePx);
+            icon.set_position(nextLay.iconX, nextLay.iconY);
+            glowCanvas.queue_repaint();
+        };
+
+        btn.connect('destroy', () => {
+            state.alive = false;
+        });
+        btn.connect('enter-event', () => {
+            state.hover = true;
+            syncVisual();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        btn.connect('leave-event', () => {
+            state.hover = false;
+            state.pressed = false;
+            syncVisual();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        btn.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 1) {
+                state.pressed = true;
+                syncVisual();
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        btn.connect('button-release-event', () => {
+            state.pressed = false;
+            syncVisual();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        btn.connect('clicked', () => {
+            state.pressed = false;
+            this._closeFlyout();
+            this._peekManager.hideThumbnailsImmediate();
+            this._startMenu.toggle(getTargetMonitorFn());
+        });
+
+        return { btn, stage, icon, glowCanvas, state, updateLayout, syncVisual };
     }
 
     enable() {
@@ -305,7 +614,9 @@ export class AeroTaskbar {
                 this._glassBackdrop.actor.set_size(monitor.width, h);
             if (this._content)
                 this._content.set_size(monitor.width, h);
-            if (this._startIcon)
+            if (this._startOrbCtrl)
+                this._startOrbCtrl.updateLayout(metrics);
+            else if (this._startIcon)
                 this._startIcon.icon_size = metrics.startOrbSize;
             if (this._flipIcon)
                 this._flipIcon.icon_size = metrics.flip3dIconSize;
@@ -342,6 +653,7 @@ export class AeroTaskbar {
                 opacity: this._settings.get_double('glass-opacity'),
                 blurRadius: this._settings.get_int('blur-radius'),
                 streakIntensity: this._settings.get_double('streak-intensity'),
+                transparent: this._isGlassTransparent(),
             });
         }
 
@@ -379,23 +691,9 @@ export class AeroTaskbar {
         this._startMenuOpen = Boolean(isOpen);
         this._startMenuMonitorIndex = isOpen ? targetIdx : -1;
 
-        const applyOrbState = (btn, icon, active) => {
-            if (!btn)
-                return;
-            if (active) {
-                btn.add_style_pseudo_class('checked');
-                if (icon && this._assets.orbActive)
-                    icon.gicon = this._assets.orbActive;
-            } else {
-                btn.remove_style_pseudo_class('checked');
-                if (icon && this._assets.orbNormal)
-                    icon.gicon = this._assets.orbNormal;
-            }
-        };
-
-        applyOrbState(this._startBtn, this._startIcon, isOpen && targetIdx === primaryIdx);
+        this._startOrbCtrl?.syncVisual();
         for (const sec of this._secondaryBars)
-            applyOrbState(sec.startBtn, sec.startIcon, isOpen && targetIdx === sec.monitorIndex);
+            sec.startOrbCtrl?.syncVisual();
     }
 
     _buildBar() {
@@ -423,6 +721,7 @@ export class AeroTaskbar {
             streakIntensity: this._settings.get_double('streak-intensity'),
             glossSplit: 0.45,
             rimStrength: 0.76,
+            transparent: this._isGlassTransparent(),
             isTaskbar: true,
         });
         this._glassBackdrop.actor.set_size(barW, barH);
@@ -442,42 +741,14 @@ export class AeroTaskbar {
         });
         this._content = content;
 
-        // === START ORB (Proportional Windows 7 crystal sphere cleanly seated inside taskbar) ===
-        const orbPx = metrics.startOrbSize;
-        this._startIcon = new St.Icon({
-            icon_size: orbPx,
-            style_class: 'aero7-start-orb-icon',
-        });
-        if (this._assets.orbNormal)
-            this._startIcon.gicon = this._assets.orbNormal;
-        else
-            this._startIcon.icon_name = 'start-here-symbolic';
-
-        this._startBtn = new St.Button({
-            style_class: 'aero7-start-orb-btn',
-            child: this._startIcon,
-            y_align: Clutter.ActorAlign.CENTER,
-            track_hover: true,
-        });
-        this._startBtn.connect('enter-event', () => {
-            const primaryIdx = Main.layoutManager.primaryMonitor?.index ?? 0;
-            const activeHere = this._startMenuOpen && this._startMenuMonitorIndex === primaryIdx;
-            if (!activeHere && this._assets.orbHover)
-                this._startIcon.gicon = this._assets.orbHover;
-            return Clutter.EVENT_PROPAGATE;
-        });
-        this._startBtn.connect('leave-event', () => {
-            const primaryIdx = Main.layoutManager.primaryMonitor?.index ?? 0;
-            const activeHere = this._startMenuOpen && this._startMenuMonitorIndex === primaryIdx;
-            if (!activeHere && this._assets.orbNormal)
-                this._startIcon.gicon = this._assets.orbNormal;
-            return Clutter.EVENT_PROPAGATE;
-        });
-        this._startBtn.connect('clicked', () => {
-            this._closeFlyout();
-            this._peekManager.hideThumbnailsImmediate();
-            this._startMenu.toggle(Main.layoutManager.primaryMonitor);
-        });
+        // === START ORB (Pixel-calibrated 45-46px Win7 crystal sphere centered at x~31px, zero seam) ===
+        this._startOrbCtrl = this._createStartOrbControl(
+            metrics,
+            () => Main.layoutManager.primaryMonitor?.index ?? 0,
+            () => Main.layoutManager.primaryMonitor
+        );
+        this._startBtn = this._startOrbCtrl.btn;
+        this._startIcon = this._startOrbCtrl.icon;
         content.add_child(this._startBtn);
 
         // === QUICK LAUNCH FLIP 3D BUTTON ===
@@ -973,6 +1244,7 @@ export class AeroTaskbar {
             streakIntensity: this._settings.get_double('streak-intensity'),
             glossSplit: 0.45,
             rimStrength: 0.76,
+            transparent: this._isGlassTransparent(),
             isTaskbar: true,
         });
         glassBackdrop.actor.set_size(barW, barH);
@@ -991,39 +1263,13 @@ export class AeroTaskbar {
             height: barH,
         });
 
-        const startIcon = new St.Icon({
-            icon_size: metrics.startOrbSize,
-            style_class: 'aero7-start-orb-icon',
-        });
-        if (this._assets.orbNormal)
-            startIcon.gicon = this._assets.orbNormal;
-        else
-            startIcon.icon_name = 'start-here-symbolic';
-
-        const startBtn = new St.Button({
-            style_class: 'aero7-start-orb-btn',
-            child: startIcon,
-            y_align: Clutter.ActorAlign.CENTER,
-            track_hover: true,
-        });
-        startBtn.connect('enter-event', () => {
-            const activeHere = this._startMenuOpen && this._startMenuMonitorIndex === monIndex;
-            if (!activeHere && this._assets.orbHover)
-                startIcon.gicon = this._assets.orbHover;
-            return Clutter.EVENT_PROPAGATE;
-        });
-        startBtn.connect('leave-event', () => {
-            const activeHere = this._startMenuOpen && this._startMenuMonitorIndex === monIndex;
-            if (!activeHere && this._assets.orbNormal)
-                startIcon.gicon = this._assets.orbNormal;
-            return Clutter.EVENT_PROPAGATE;
-        });
-        startBtn.connect('clicked', () => {
-            this._closeFlyout();
-            this._peekManager.hideThumbnailsImmediate();
-            const curMon = getAllMonitors().find(m => m && m.index === monIndex) || monitor;
-            this._startMenu.toggle(curMon);
-        });
+        const startOrbCtrl = this._createStartOrbControl(
+            metrics,
+            () => monIndex,
+            () => getAllMonitors().find(m => m && m.index === monIndex) || monitor
+        );
+        const startBtn = startOrbCtrl.btn;
+        const startIcon = startOrbCtrl.icon;
         content.add_child(startBtn);
 
         const flipIcon = new St.Icon({ icon_size: metrics.flip3dIconSize });
@@ -1164,6 +1410,7 @@ export class AeroTaskbar {
             bar,
             content,
             glassBackdrop,
+            startOrbCtrl,
             startBtn,
             startIcon,
             flipBtn,
@@ -1280,7 +1527,10 @@ export class AeroTaskbar {
             sec.bar.set_position(mon.x, mon.y + mon.height - h);
             sec.glassBackdrop.actor.set_size(mon.width, h);
             sec.content.set_size(mon.width, h);
-            sec.startIcon.icon_size = m.startOrbSize;
+            if (sec.startOrbCtrl)
+                sec.startOrbCtrl.updateLayout(m);
+            else
+                sec.startIcon.icon_size = m.startOrbSize;
             sec.flipIcon.icon_size = m.flip3dIconSize;
             if (sec.flipBtn)
                 sec.flipBtn.visible = this._showTaskbarFlip3d;
@@ -1300,6 +1550,7 @@ export class AeroTaskbar {
                 opacity: this._settings.get_double('glass-opacity'),
                 blurRadius: this._settings.get_int('blur-radius'),
                 streakIntensity: this._settings.get_double('streak-intensity'),
+                transparent: this._isGlassTransparent(),
             });
         }
     }
@@ -1761,12 +2012,14 @@ export class AeroTaskbar {
         };
 
         // Cairo-sculpted Win7 Aero Glass Task Tile (fixed size: NEVER propagates x_expand!)
+        // Hide offscreen Cairo canvas completely on idle unrunning pinned buttons so taskbar glass stays 100% seamless.
         const tileCanvas = new St.DrawingArea({
             width: state.width,
             height: btnH,
             x_expand: false,
             y_expand: false,
             reactive: false,
+            visible: Boolean(state.isRunning),
         });
 
         tileCanvas.connect('repaint', (area) => {
@@ -2047,7 +2300,8 @@ export class AeroTaskbar {
                 if (titleLabel.text !== nextTitle)
                     titleLabel.text = nextTitle;
             }
-            if (visualChanged && alive)
+            tileCanvas.visible = Boolean(state.isRunning || hoverActive);
+            if (visualChanged && alive && tileCanvas.visible)
                 tileCanvas.queue_repaint();
 
             return winsChanged || widthChanged;
@@ -2056,6 +2310,7 @@ export class AeroTaskbar {
         container.connect('enter-event', (_actor, event) => {
             if (!alive) return Clutter.EVENT_PROPAGATE;
             hoverActive = true;
+            tileCanvas.visible = true;
             const [sx] = event.get_coords();
             const [ax] = container.get_transformed_position();
             pointerX = sx - ax;
@@ -2091,7 +2346,8 @@ export class AeroTaskbar {
         container.connect('leave-event', () => {
             hoverActive = false;
             lastPaintedX = -9999;
-            if (alive)
+            tileCanvas.visible = Boolean(state.isRunning);
+            if (alive && tileCanvas.visible)
                 tileCanvas.queue_repaint();
             if (state.isRunning)
                 this._peekManager.notifyTriggerLeave();
@@ -2164,6 +2420,7 @@ export class AeroTaskbar {
             glossSplit: 0.30,
             rimStrength: 0.80,
             radius: 7.0,
+            transparent: this._isGlassTransparent(),
         });
         root.add_child(glass.actor);
 
@@ -2253,6 +2510,7 @@ export class AeroTaskbar {
             glossSplit: 0.30,
             rimStrength: 0.80,
             radius: 7.0,
+            transparent: this._isGlassTransparent(),
         });
         root.add_child(glass.actor);
 
@@ -2342,6 +2600,7 @@ export class AeroTaskbar {
             glossSplit: 0.30,
             rimStrength: 0.80,
             radius: 7.0,
+            transparent: this._isGlassTransparent(),
         });
         root.add_child(glass.actor);
 
@@ -2539,6 +2798,7 @@ export class AeroTaskbar {
             glossSplit: 0.28,
             rimStrength: 0.86,
             radius: 7.0,
+            transparent: this._isGlassTransparent(),
         });
         root.add_child(glass.actor);
 
@@ -3063,6 +3323,7 @@ export class AeroTaskbar {
         this._content = null;
         this._startBtn = null;
         this._startIcon = null;
+        this._startOrbCtrl = null;
         this._flipBtn = null;
         this._flipIcon = null;
         this._flipSep = null;

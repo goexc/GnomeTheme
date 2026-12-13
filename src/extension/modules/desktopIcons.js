@@ -266,6 +266,8 @@ export class AeroDesktopIcons {
             if (global.display.focus_window && this._layer && global.stage.get_key_focus() === this._layer)
                 global.stage.set_key_focus(null);
         });
+        sub(this._settings, 'changed::desktop-custom-icons', () => this._scheduleRefresh());
+        sub(this._settings, 'changed::desktop-show-network', () => this._scheduleRefresh());
     }
 
     _ensureZOrder() {
@@ -407,18 +409,65 @@ export class AeroDesktopIcons {
         return count;
     }
 
+    _getBoolSetting(key, fallback = false) {
+        try {
+            return this._settings.get_boolean(key);
+        } catch (_e) {
+            return fallback;
+        }
+    }
+
+    _parseCustomIcons() {
+        try {
+            const raw = this._settings.get_string('desktop-custom-icons');
+            if (!raw || typeof raw !== 'string')
+                return {};
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+                return parsed;
+        } catch (_e) {
+            // Malformed JSON safely falls back to default icons
+        }
+        return {};
+    }
+
+    _resolveSystemIcon(customKey, defaultIconName, customMap = null) {
+        const map = customMap || this._parseCustomIcons();
+        const rawVal = map?.[customKey];
+        const val = typeof rawVal === 'string' ? rawVal.trim() : '';
+        if (!val)
+            return { iconName: defaultIconName, gicon: null };
+
+        if (val.startsWith('/') || val.startsWith('file://')) {
+            try {
+                const file = val.startsWith('file://')
+                    ? Gio.File.new_for_uri(val)
+                    : Gio.File.new_for_path(val);
+                if (file && file.query_exists(null))
+                    return { iconName: defaultIconName, gicon: new Gio.FileIcon({ file }) };
+            } catch (_e) {
+                // Fall back to default icon when custom file is unreadable
+            }
+            return { iconName: defaultIconName, gicon: null };
+        }
+
+        return { iconName: val, gicon: null };
+    }
+
     _scanItems() {
         this._trashCount = this._countTrashItems();
+        const customIcons = this._parseCustomIcons();
         const items = [];
 
-        // 1. Virtual Windows 7 system desktop icons
-        if (this._settings.get_boolean('desktop-show-computer')) {
+        // 1. Virtual Windows 7 system desktop icons (Computer, Home, Network, Recycle Bin, Control Panel)
+        if (this._getBoolSetting('desktop-show-computer', true)) {
+            const ico = this._resolveSystemIcon('computer', 'computer', customIcons);
             items.push({
                 id: 'sys:computer',
                 kind: 'virtual',
                 name: this._t('desktop.computer'),
-                iconName: 'computer',
-                gicon: null,
+                iconName: ico.iconName,
+                gicon: ico.gicon,
                 isDir: false,
                 isShortcut: false,
                 size: 0,
@@ -427,13 +476,14 @@ export class AeroDesktopIcons {
                 sortKey: '00_computer',
             });
         }
-        if (this._settings.get_boolean('desktop-show-home')) {
+        if (this._getBoolSetting('desktop-show-home', true)) {
+            const ico = this._resolveSystemIcon('home', 'user-home', customIcons);
             items.push({
                 id: 'sys:home',
                 kind: 'virtual',
                 name: this._t('desktop.home'),
-                iconName: 'user-home',
-                gicon: null,
+                iconName: ico.iconName,
+                gicon: ico.gicon,
                 isDir: false,
                 isShortcut: false,
                 size: 0,
@@ -442,22 +492,44 @@ export class AeroDesktopIcons {
                 sortKey: '01_home',
             });
         }
-        if (this._settings.get_boolean('desktop-show-trash')) {
+        if (this._getBoolSetting('desktop-show-network', false)) {
+            const ico = this._resolveSystemIcon('network', 'network-workgroup', customIcons);
             items.push({
-                id: 'sys:trash',
+                id: 'sys:network',
                 kind: 'virtual',
-                name: this._t('desktop.trash'),
-                iconName: this._trashCount > 0 ? 'user-trash-full' : 'user-trash',
-                gicon: null,
+                name: this._t('start.network'),
+                iconName: ico.iconName,
+                gicon: ico.gicon,
                 isDir: false,
                 isShortcut: false,
                 size: 0,
                 mtime: 0,
                 typeRank: 0,
-                sortKey: '02_trash',
+                sortKey: '02_network',
             });
         }
-        if (this._settings.get_boolean('desktop-show-control-panel')) {
+        if (this._getBoolSetting('desktop-show-trash', true)) {
+            const trashFull = this._trashCount > 0;
+            const ico = this._resolveSystemIcon(
+                trashFull ? 'trash_full' : 'trash_empty',
+                trashFull ? 'user-trash-full' : 'user-trash',
+                customIcons
+            );
+            items.push({
+                id: 'sys:trash',
+                kind: 'virtual',
+                name: this._t('desktop.trash'),
+                iconName: ico.iconName,
+                gicon: ico.gicon,
+                isDir: false,
+                isShortcut: false,
+                size: 0,
+                mtime: 0,
+                typeRank: 0,
+                sortKey: '03_trash',
+            });
+        }
+        if (this._getBoolSetting('desktop-show-control-panel', true)) {
             items.push({
                 id: 'sys:controlpanel',
                 kind: 'virtual',
@@ -469,7 +541,7 @@ export class AeroDesktopIcons {
                 size: 0,
                 mtime: 0,
                 typeRank: 0,
-                sortKey: '03_controlpanel',
+                sortKey: '04_controlpanel',
             });
         }
 
@@ -541,6 +613,10 @@ export class AeroDesktopIcons {
     refresh(_forceRebuild = false) {
         if (this._destroyed || !this._tilesLayer)
             return;
+        if (this._refreshTimerId) {
+            GLib.Source.remove(this._refreshTimerId);
+            this._refreshTimerId = 0;
+        }
 
         this._recomputeWorkArea();
         this._items = this._scanItems();
@@ -1485,6 +1561,16 @@ export class AeroDesktopIcons {
             this._launchLocalBin('aero7-explorer', [GLib.get_home_dir()], `nautilus "${GLib.get_home_dir()}"`);
             return;
         }
+        if (item.id === 'sys:network') {
+            if (!this._launchLocalBin('aero7-explorer', ['aero7://network'], null)) {
+                try {
+                    Gio.AppInfo.launch_default_for_uri('network:///', null);
+                } catch (_e) {
+                    this._launchLocalBin('nautilus', ['network:///'], 'nautilus network:///');
+                }
+            }
+            return;
+        }
         if (item.id === 'sys:trash') {
             this._launchLocalBin('aero7-explorer', ['trash:///'], 'nautilus trash:///');
             return;
@@ -1950,6 +2036,12 @@ export class AeroDesktopIcons {
             entries.push({
                 label: this._t('desktop.properties'),
                 onClick: () => this._launchLocalBin('aero7-control-panel', ['--page', 'system'], 'gnome-control-center system'),
+            });
+        } else if (item.id === 'sys:network') {
+            entries.push({ sep: true });
+            entries.push({
+                label: this._t('desktop.properties'),
+                onClick: () => this._launchLocalBin('aero7-control-panel', ['--page', 'network'], 'gnome-control-center network'),
             });
         } else if (item.kind === 'file') {
             entries.push({ sep: true });

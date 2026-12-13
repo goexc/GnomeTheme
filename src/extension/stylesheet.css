@@ -7,32 +7,45 @@
 }
 
 .aero7-taskbar-content {
-    padding: 0 0 0 3px;
+    padding: 0;
     spacing: 2px;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
 }
 
 /* === START ORB === */
-.aero7-start-orb-btn {
-    padding: 0 2px;
-    margin: 0 4px 0 2px;
-    border-radius: 99px;
-    background-color: transparent;
-    border: none;
-    transition-duration: 140ms;
-}
-
-.aero7-start-orb-btn:hover {
-    box-shadow: 0 0 14px rgba(102, 224, 255, 0.82);
-}
-
+.aero7-start-orb-btn,
+.aero7-start-orb-btn:hover,
+.aero7-start-orb-btn:active,
+.aero7-start-orb-btn:focus,
 .aero7-start-orb-btn:checked {
-    box-shadow: 0 0 16px rgba(142, 234, 255, 0.90);
+    padding: 0;
+    margin: 0;
+    border-radius: 0;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+.aero7-start-orb-stage,
+.aero7-start-orb-glow,
+.aero7-start-orb-icon {
+    padding: 0;
+    margin: 0;
+    border: none;
+    background-color: transparent;
+    box-shadow: none;
 }
 
 /* === TASKBAR APP BUTTONS (Cairo-sculpted Win7 glass tiles & classic wide labeled buttons) === */
 .aero7-task-list {
     spacing: 2px;
-    padding: 0 2px 0 3px;
+    padding: 0 2px 0 8px;
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
 }
 
 .aero7-task-btn {
@@ -151,13 +164,13 @@
 }
 
 .aero7-start-root {
-    border-radius: 8px;
+    border-radius: 8px 8px 0 0;
     border: none;
-    box-shadow: 0 14px 36px rgba(0, 12, 28, 0.50);
+    box-shadow: 0 10px 30px rgba(0, 12, 28, 0.52);
 }
 
 .aero7-start-glass-backdrop {
-    border-radius: 7px;
+    border-radius: 8px 8px 0 0;
 }
 
 .aero7-start-frame {
@@ -166,49 +179,68 @@
 }
 
 .aero7-start-left {
-    background-color: rgba(255, 255, 255, 0.98);
+    background-color: rgba(255, 255, 255, 0.99);
     border-radius: 4px;
-    border: 1px solid rgba(18, 52, 88, 0.44);
-    padding: 6px;
-    spacing: 4px;
-    box-shadow: inset 0 0 2px rgba(255, 255, 255, 0.95);
+    border: 1px solid rgba(18, 48, 82, 0.52);
+    padding: 0;
+    spacing: 0;
+    box-shadow: inset 0 0 1px rgba(255, 255, 255, 0.96);
 }
 
-/* Sleek light Aero scrollbar inside Start Menu program list (overrides GNOME dark scrollbar!) */
+.aero7-start-left-body {
+    background-color: rgba(255, 255, 255, 0.99);
+    border-radius: 3px 3px 0 0;
+    padding: 5px 5px 3px 5px;
+    spacing: 2px;
+}
+
+/* Sleek Win7-style thin light scrollbar (only shown when All Programs or Search overflows) */
 .aero7-start-scroll StScrollBar,
 .aero7-start-left StScrollBar {
-    padding: 0 1px;
-    min-width: 6px;
+    padding: 1px 1px 1px 2px;
+    min-width: 8px;
 }
 
 .aero7-start-scroll StScrollBar StBin#trough,
 .aero7-start-left StScrollBar StBin#trough {
-    background-color: rgba(216, 228, 242, 0.42) !important;
-    border-radius: 4px;
+    background-color: #f0f4fa !important;
+    border: 1px solid #d5e1ee !important;
+    border-radius: 3px;
 }
 
 .aero7-start-scroll StScrollBar StButton#vhandle,
 .aero7-start-left StScrollBar StButton#vhandle {
-    background-color: rgba(154, 180, 208, 0.76) !important;
-    border: 1px solid rgba(124, 156, 188, 0.65) !important;
-    border-radius: 4px;
+    background-gradient-direction: horizontal;
+    background-gradient-start: #f5f9fd;
+    background-gradient-end: #c9d9eb;
+    background-color: #d6e4f2 !important;
+    border: 1px solid #8faac6 !important;
+    border-radius: 3px;
     min-height: 28px;
 }
 
 .aero7-start-scroll StScrollBar StButton#vhandle:hover,
 .aero7-start-left StScrollBar StButton#vhandle:hover {
-    background-color: rgba(84, 150, 214, 0.90) !important;
+    background-gradient-direction: horizontal;
+    background-gradient-start: #e8f5fe;
+    background-gradient-end: #a8d4f8;
+    background-color: #b2d8f8 !important;
+    border: 1px solid #4c8ec8 !important;
 }
 
 .aero7-start-app-list {
-    spacing: 2px;
+    spacing: 1px;
 }
 
 .aero7-start-app-btn {
-    padding: 5px 10px;
+    padding: 3px 8px;
     border-radius: 3px;
     border: 1px solid transparent;
     color: #161b22;
+}
+
+.aero7-start-menu-125 .aero7-start-app-btn {
+    padding: 4px 9px;
 }
 
 .aero7-start-app-btn:hover {
@@ -216,46 +248,51 @@
     background-gradient-direction: vertical;
     background-gradient-start: #edf6fe;
     background-gradient-end: #cbe4fa;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 .aero7-start-app-icon {
-    margin-right: 10px;
+    margin-right: 9px;
 }
 
 .aero7-start-app-label {
-    font-size: 9.4pt;
+    font-size: 9.0pt;
     color: #161b22;
 }
 
 .aero7-start-menu-125 .aero7-start-app-label {
-    font-size: 10.6pt;
+    font-size: 10.0pt;
 }
 
 .aero7-start-empty-label {
     padding: 16px 8px;
     color: #5b6a7a;
-    font-size: 9.4pt;
+    font-size: 9.2pt;
 }
 
 .aero7-start-left-sep {
     height: 1px;
-    margin: 3px 4px;
-    background-color: #d6e2ef;
+    margin: 3px 6px;
+    background-color: #dbe6f2;
+}
+
+.aero7-start-allprog-sep {
+    margin: 2px 4px 1px 4px;
+    background-color: transparent;
 }
 
 .aero7-start-all-programs-btn {
-    padding: 6px 10px;
+    padding: 5px 10px;
     border-radius: 3px;
     border: 1px solid transparent;
     color: #162230;
-    font-size: 9.2pt;
+    font-size: 9.0pt;
     font-weight: 500;
 }
 
 .aero7-start-menu-125 .aero7-start-all-programs-btn {
-    padding: 7px 12px;
-    font-size: 10.2pt;
+    padding: 6px 11px;
+    font-size: 10.0pt;
 }
 
 .aero7-start-all-programs-btn:hover {
@@ -263,47 +300,62 @@
     background-gradient-direction: vertical;
     background-gradient-start: #edf6fe;
     background-gradient-end: #cbe4fa;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
 }
 
+/* Signature Win7 Start Menu bottom ice-blue-silver gradient footer strip */
 .aero7-start-search-wrap {
-    padding: 4px 2px 2px 2px;
+    padding: 7px 8px 7px 8px;
+    border-top: 1px solid #c5d6ea;
+    border-radius: 0 0 3px 3px;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ebf3fd;
+    background-gradient-end: #dce6f4;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
 }
 
 .aero7-start-search-box {
-    padding: 0 9px;
-    spacing: 8px;
+    padding: 0 8px;
+    spacing: 6px;
     border-radius: 2px;
-    border: 1px solid #7e9bb8;
+    border: 1px solid #7f9db9;
+    border-top-color: #5d7c9c;
     background-color: #ffffff;
-    box-shadow: inset 0 1px 2px rgba(0, 20, 44, 0.14);
+    box-shadow: inset 0 1px 2px rgba(20, 48, 82, 0.16), 0 1px 0 rgba(255, 255, 255, 0.72);
 }
 
-.aero7-start-search-entry {
+.aero7-start-search-entry,
+.aero7-start-search-entry:focus,
+.aero7-start-search-entry:hover {
     padding: 0;
+    margin: 0;
     border: none;
+    border-radius: 0;
     background-color: transparent;
     color: #141c26;
     caret-color: #141c26;
-    font-size: 9.2pt;
+    font-size: 9.0pt;
     box-shadow: none;
 }
 
-.aero7-start-menu-125 .aero7-start-search-entry {
-    font-size: 10.2pt;
+.aero7-start-menu-125 .aero7-start-search-entry,
+.aero7-start-menu-125 .aero7-start-search-entry:focus,
+.aero7-start-menu-125 .aero7-start-search-entry:hover {
+    font-size: 10.0pt;
 }
 
 .aero7-start-search-entry StLabel.hint-text {
-    color: #62758a;
+    color: #677a8e;
     font-style: italic;
 }
 
 .aero7-start-search-icon {
-    color: #3d628a;
+    color: #3b6ca0;
 }
 
 /* Start Menu Right Translucent Glass Column */
 .aero7-start-right {
-    padding: 2px 10px 2px 6px;
+    padding: 2px 10px 0 6px;
     spacing: 1px;
 }
 
@@ -314,11 +366,11 @@
 
 .aero7-start-avatar-frame {
     border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.94);
     background-gradient-direction: vertical;
-    background-gradient-start: rgba(235, 248, 255, 0.88);
-    background-gradient-end: rgba(146, 204, 248, 0.62);
-    box-shadow: 0 4px 14px rgba(0, 14, 34, 0.48);
+    background-gradient-start: rgba(242, 250, 255, 0.92);
+    background-gradient-end: rgba(146, 204, 248, 0.68);
+    box-shadow: 0 5px 15px rgba(0, 10, 26, 0.56);
 }
 
 .aero7-start-avatar-icon {
@@ -353,36 +405,25 @@
 }
 
 .aero7-start-place-label {
-    padding: 4px 11px;
+    padding: 3px 11px;
     color: #ffffff;
-    font-size: 9.2pt;
-    text-shadow: 0 1px 3px rgba(0, 12, 28, 0.94);
+    font-size: 9.1pt;
+    text-shadow: 0 1px 3px rgba(0, 10, 24, 0.96);
 }
 
 .aero7-start-menu-125 .aero7-start-place-label {
-    font-size: 10.2pt;
+    font-size: 10.1pt;
 }
 
-/* Fine 1px dark + 1px light etched Aero glass group divider */
+/* Fine tapered Win7 dual-line etched glass group divider (Cairo-painted) */
 .aero7-start-right-sep {
-    spacing: 0;
-    margin: 4px 10px;
+    margin: 4px 8px;
     background-color: transparent;
-}
-
-.aero7-start-right-sep-dark {
-    height: 1px;
-    background-color: rgba(0, 10, 22, 0.48);
-}
-
-.aero7-start-right-sep-light {
-    height: 1px;
-    background-color: rgba(255, 255, 255, 0.26);
 }
 
 .aero7-start-power-row {
     spacing: 0;
-    padding: 4px 0 8px 4px;
+    padding: 0 0 6px 8px;
 }
 
 .aero7-start-power-split {
@@ -403,7 +444,7 @@
 .aero7-start-shutdown-btn:active,
 .aero7-start-shutdown-btn:focus {
     min-width: 0;
-    padding: 0 5px;
+    padding: 0 4px 0 6px;
     margin: 0;
     border: none;
     border-radius: 3px 0 0 3px;
@@ -413,13 +454,13 @@
 
 .aero7-start-shutdown-label {
     color: #ffffff;
-    font-size: 9.2pt;
+    font-size: 9.1pt;
     font-weight: 400;
     text-shadow: 0 1px 3px rgba(0, 10, 24, 0.96);
 }
 
 .aero7-start-menu-125 .aero7-start-shutdown-label {
-    font-size: 10pt;
+    font-size: 10.0pt;
 }
 
 .aero7-start-power-sub-btn,
