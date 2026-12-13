@@ -915,6 +915,58 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
         # Start Menu right-column PlacesList hover == pressed parity (no vertical shift on press)
         self.assertNotIn("placeLabel.translation_y", sm_src)
 
+    def test_prefs_js_forbids_theme_effect_and_visual_custom_knobs(self) -> None:
+        raw = (EXT_DIR / "prefs.js").read_bytes()
+        self.assertNotIn(b"\r\n", raw, "src/extension/prefs.js must use pure Unix LF")
+        prefs_src = _strip_js_comments(raw.decode("utf-8"))
+
+        # Must retain ONLY environment/compatibility settings (7 keys across 3 groups)
+        for required in (
+            "plugin-language",
+            "theme-language",
+            "multi-monitor-taskbar-mode",
+            "taskbar-combine-mode",
+            "window-glass-compat-non-gtk",
+            "window-glass-include-patterns",
+            "window-glass-exclude-patterns",
+        ):
+            self.assertIn(required, prefs_src, f"prefs.js missing retained setting '{required}'")
+
+        # Must NEVER expose custom visual/blur/effect/cursor/icon knobs that alter 1:1 Win7 Aero Glass
+        forbidden = (
+            "glass-tint-color",
+            "blur-radius",
+            "glass-opacity",
+            "streak-intensity",
+            "adaptive-dpi-scaling",
+            "taskbar-height",
+            "enable-window-glass",
+            "window-glass-mode",
+            "window-blur-radius",
+            "window-glass-opacity",
+            "enable-desktop-icons",
+            "desktop-icon-size",
+            "desktop-align-to-grid",
+            "desktop-auto-arrange",
+            "cursor-size",
+            "cursor-theme",
+            "enable-alt-tab-switcher",
+            "enable-flip3d",
+            "show-taskbar-flip3d-button",
+            "enable-hot-track-glow",
+            "enable-aero-peek",
+            "enable-aero-shake",
+            "enable-aero-snap-ripple",
+            "enable-window-animations",
+            "enable-lockscreen-style",
+            "skip-startup-overview",
+            "hide-gnome-dash",
+            "super-opens-start-menu",
+            "use-classic-shutdown-dialog",
+        )
+        leaked = [k for k in forbidden if f"'{k}'" in prefs_src or f'"{k}"' in prefs_src]
+        self.assertEqual(leaked, [], f"prefs.js must not expose Win7 UI/effect customization knobs: {leaked}")
+
 
 if __name__ == "__main__":
     unittest.main()
