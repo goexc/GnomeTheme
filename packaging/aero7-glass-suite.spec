@@ -1,4 +1,4 @@
-%{!?aero7_version: %global aero7_version 1.5.1}
+%{!?aero7_version: %global aero7_version 1.6.0}
 %{!?aero7_release: %global aero7_release 1}
 
 Name:           aero7-glass-suite
@@ -190,6 +190,28 @@ fi
 %{_datadir}/%{name}/
 
 %changelog
+* Mon Dec 14 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.6.0-1
+- Complete M12 1:1 Windows 7 File Explorer & shared Aero7 GTK4 chrome parity
+  (Tracks E1/E2/E3): reusable Win32MenuPopover with 28px guttered etched divider,
+  Aero7PropertySheetDialog base class, Win7NavBar backdrop dimming, and unified
+  Win32 menu/command-bar/propsheet tokens & GTK4 CSS
+- Rebuild Aero7 File Explorer with flush 66px Win7 Details Pane (no redundant
+  status bar), classic 22px Alt-toggle Menu Bar, 8 view modes + 8-step vertical
+  View Slider, dynamic context Command Bar (Computer/Folder/Pictures/Trash),
+  hover-reveal navigation pane chevrons, Computer blue group headers & disk
+  meters, breadcrumb sibling popovers, and 5-language 288-key i18n
+- Upgrade Explorer Properties dialog to 3 Win32 tabs (General/Permissions/Details
+  with stdlib image dimension reader), add 2-tab Folder Options dialog, polish
+  glass transfer progress & archive helpers, and add 22 M12 parity unit tests
+- Rebuild Start Menu All Programs to 1:1 Win7 compact 20px rows and authentic
+  Cairo-painted 21px Win7 Aero vertical scrollbar (up/down steppers, 4-stop
+  silver/ice-blue gloss thumb, 3 etched 4px-pitch grip bars, Clutter-17 stage
+  grab thumb dragging, modal scroll capture & keyboard navigation)
+- Install world-readable Aero7-Cursors to /usr/share/icons/Aero7-Cursors and
+  configure GDM dconf cursor-theme='Aero7-Cursors' (size 32) with symmetric
+  uninstall rollback so login/lock screens display white Win7 cursors; fix
+  Clutter-17 notify::allocation signal in logonCore.js
+
 * Mon Dec 14 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.5.1-1
 - Complete M11.5 pixel-level LogonUI/GDM & Lock Screen visual polish against real
   Windows 7 Ultimate SP1 125% Lock Screen captures (37 authui.dll/imageres.dll

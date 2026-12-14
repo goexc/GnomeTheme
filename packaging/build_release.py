@@ -765,8 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--version",
-        default="1.5.1",
-        help="Semantic release version (default: 1.5.1)",
+        default="1.6.0",
+        help="Semantic release version (default: 1.6.0)",
     )
     parser.add_argument(
         "--out",

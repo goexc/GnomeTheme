@@ -611,7 +611,11 @@ class TestInstallUninstallSymmetry(unittest.TestCase):
         # install.sh must never overwrite an existing stock .aero7-backup
         self.assertIn('if [[ ! -f "${BACKUP}" ]]; then', self.install_text)
         self.assertIn("/usr/share/backgrounds/aero7-glass", self.install_text)
+        self.assertIn("/usr/share/icons/Aero7-Cursors", self.install_text)
+        self.assertIn("cursor-theme='Aero7-Cursors'", self.install_text)
+        self.assertIn("cursor-size=32", self.install_text)
         self.assertIn('install -m 0644 "${BACKUP}" "${GRES}"', self.uninstall_text)
+        self.assertIn("rm -rf /usr/share/icons/Aero7-Cursors", self.uninstall_text)
         self.assertIn("rm -rf /usr/share/backgrounds/aero7-glass", self.uninstall_text)
 
     def test_gsettings_reset_symmetry(self) -> None:
@@ -758,7 +762,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
         self.assertNotIn(b"\r\n", raw, "packaging/aero7-glass-suite.spec must use pure Unix LF")
         spec = raw.decode("utf-8")
 
-        self.assertIn("%{!?aero7_version: %global aero7_version 1.5.1}", spec)
+        self.assertIn("%{!?aero7_version: %global aero7_version 1.6.0}", spec)
         self.assertIn("Version:        %{aero7_version}", spec)
         self.assertIn("%if 0%{?fedora}", spec)
         self.assertIn("%if 0%{?rhel}", spec)
@@ -782,7 +786,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
             "fedora-41",
             "Rocky",
             "CentOS Stream 10",
-            "1.5.1",
+            "1.6.0",
         ):
             self.assertIn(kw, readme, f"packaging/README.md missing expected topic `{kw}`")
 
@@ -1047,6 +1051,52 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
         self.assertIn("_rightPaneHovered", sm_src)
         self.assertIn("layer.visible = false;", sm_src)
         self.assertNotIn("duration: 85", sm_src)
+
+    def test_start_menu_all_programs_scrolling_and_gnome49_scrollbar_css(self) -> None:
+        sm_raw = (EXT_DIR / "modules" / "startMenu.js").read_bytes()
+        css_raw = (EXT_DIR / "stylesheet.css").read_bytes()
+        self.assertNotIn(b"\r\n", sm_raw, "src/extension/modules/startMenu.js must use pure Unix LF")
+        self.assertNotIn(b"\r\n", css_raw, "src/extension/stylesheet.css must use pure Unix LF")
+        sm_src = _strip_js_comments(sm_raw.decode("utf-8"))
+        css_src = css_raw.decode("utf-8")
+
+        for marker in (
+            "enable_mouse_scrolling: true",
+            "clip_to_allocation: true",
+            "leftPane.connect('scroll-event'",
+            "Clutter.EventType.SCROLL",
+            "_isPointInLeftPane",
+            "_handleScrollEventToApps",
+            "_createWin7Scrollbar",
+            "_paintWin7Scrollbar",
+            "global.stage.grab(area)",
+            "this._sbGrab.dismiss()",
+            "this._modalLayer.connect('captured-event'",
+            "const pitch = w >= 19 ? 4 : 3;",
+            "St.PolicyType.EXTERNAL",
+            "aero7-start-allprog-btn",
+            "_scrollAppsByPixels",
+            "_scrollAppsByPage",
+            "set_policy(St.PolicyType.NEVER, vPolicy)",
+            "vadj.set_value(0)",
+            "Clutter.KEY_Page_Down",
+            "Clutter.KEY_Down",
+            "Clutter.KEY_Up",
+        ):
+            self.assertIn(marker, sm_src, f"startMenu.js missing All Programs scroll marker `{marker}`")
+
+        for css_marker in (
+            ".aero7-start-scroll StScrollBar > .vhandle",
+            ".aero7-start-scroll StScrollBar > .vhandle:hover",
+            ".aero7-start-scroll StScrollBar > .vhandle:active",
+            ".aero7-start-allprog-btn",
+            ".aero7-start-win7-scrollbar",
+        ):
+            self.assertIn(css_marker, css_src, f"stylesheet.css missing Win7 All Programs/scrollbar rule `{css_marker}`")
+
+        logon_src = _strip_js_comments((REPO_ROOT / "src" / "logon" / "logonCore.js").read_text(encoding="utf-8"))
+        self.assertNotIn("'allocation-changed'", logon_src, "logonCore.js must use notify::allocation on Clutter-17")
+        self.assertIn("'notify::allocation'", logon_src)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 本目录包含 **Aero7 Glass Suite** 面向 **AlmaLinux 10 / Rocky Linux 10 / CentOS Stream 10（EL10）** 与 **Fedora 41–43（GNOME 47–49 / Wayland）** 的 100% 开源净室（Clean-Room）发行打包工具链：
 
 - `packaging/build_release.py`：纯 Python 标准库（零第三方依赖）隔离构建与校验脚本，生成离线发行包 `aero7-glass-suite-<version>-almalinux10.tar.gz` 与 `SHA256SUMS`。
-- `packaging/aero7-glass-suite.spec`：兼容 EL10（AlmaLinux 10 / Rocky 10 / CentOS Stream 10）与 Fedora 41–43 的参数化 `noarch` RPM Spec（支持 `--define "aero7_version 1.5.1"` 与 `%if 0%{?fedora}` / `%if 0%{?rhel}` 条件依赖），将全部纯开源产物安装到 `/usr/share/aero7-glass-suite/`，并提供用户态一键初始化封装 `/usr/bin/aero7-glass-setup` 与对称无损回滚封装 `/usr/bin/aero7-glass-rollback`，**绝不破坏任何系统原始文件**。
+- `packaging/aero7-glass-suite.spec`：兼容 EL10（AlmaLinux 10 / Rocky 10 / CentOS Stream 10）与 Fedora 41–43 的参数化 `noarch` RPM Spec（支持 `--define "aero7_version 1.6.0"` 与 `%if 0%{?fedora}` / `%if 0%{?rhel}` 条件依赖），将全部纯开源产物安装到 `/usr/share/aero7-glass-suite/`，并提供用户态一键初始化封装 `/usr/bin/aero7-glass-setup` 与对称无损回滚封装 `/usr/bin/aero7-glass-rollback`，**绝不破坏任何系统原始文件**。
 - `packaging/build_rpm.sh`：纯 Bash 一键 RPM / SRPM 构建脚本，自动先调用 `packaging/build_release.py` 生成纯净室源码归档，支持 `--srpm`（仅产出可上传 Fedora COPR 的 `.src.rpm`）与 `--rpm`（本地 `rpmbuild -ba`）。
 
 ---
@@ -29,15 +29,15 @@
 
 ```bash
 # 1. 仅执行隔离构建与净室校验（不落盘归档，适合 CI / 发版预演）
-python3 packaging/build_release.py --version 1.5.1 --out build/release --dry-run
+python3 packaging/build_release.py --version 1.6.0 --out build/release --dry-run
 
 # 2. 正式生成离线发行包与 SHA256SUMS
-python3 packaging/build_release.py --version 1.5.1 --out build/release
+python3 packaging/build_release.py --version 1.6.0 --out build/release
 ```
 
 生成产物：
 
-- `build/release/aero7-glass-suite-1.5.1-almalinux10.tar.gz`
+- `build/release/aero7-glass-suite-1.6.0-almalinux10.tar.gz`
 - `build/release/SHA256SUMS`
 
 ---
@@ -61,8 +61,8 @@ sudo dnf install -y \
 sha256sum -c SHA256SUMS
 
 # 解压并进入目录
-tar -xzf aero7-glass-suite-1.5.1-almalinux10.tar.gz
-cd aero7-glass-suite-1.5.1
+tar -xzf aero7-glass-suite-1.6.0-almalinux10.tar.gz
+cd aero7-glass-suite-1.6.0
 
 # 方式 A：纯用户态安装（推荐，零系统文件改动）
 bash ./install.sh
@@ -107,28 +107,28 @@ sudo dnf install -y rpm-build rpmdevtools glib2
 
 ```bash
 # 本地构建二进制 noarch RPM 与 SRPM（默认 --rpm，版本号可按需参数化指定）
-bash packaging/build_rpm.sh --rpm --version 1.5.1
+bash packaging/build_rpm.sh --rpm --version 1.6.0
 
 # 如需仅生成干净的 .src.rpm（用于上传 Fedora COPR 或 Mock 多 chroot 构建）：
-bash packaging/build_rpm.sh --srpm --version 1.5.1
+bash packaging/build_rpm.sh --srpm --version 1.6.0
 
 # 可选指定发行号或 dist 标签（例如 .el10 / .fc42 / .fc43）：
-bash packaging/build_rpm.sh --rpm --version 1.5.1 --release 1 --dist .el10
+bash packaging/build_rpm.sh --rpm --version 1.6.0 --release 1 --dist .el10
 ```
 
 产出目录默认位于 `build/rpm/`（已加入 `.gitignore`）：
 
-- 二进制包：`build/rpm/aero7-glass-suite-1.5.1-1.<dist>.noarch.rpm`
-- 源码包：`build/rpm/aero7-glass-suite-1.5.1-1.<dist>.src.rpm`
+- 二进制包：`build/rpm/aero7-glass-suite-1.6.0-1.<dist>.noarch.rpm`
+- 源码包：`build/rpm/aero7-glass-suite-1.6.0-1.<dist>.src.rpm`
 - 校验清单：`build/rpm/SHA256SUMS.rpm`
 
 ### 3. 手动 `rpmbuild` 方式（高级 / CI）
 
 ```bash
 rpmdev-setuptree
-python3 packaging/build_release.py --version 1.5.1 --out ~/rpmbuild/SOURCES
+python3 packaging/build_release.py --version 1.6.0 --out ~/rpmbuild/SOURCES
 rpmbuild -ba \
-  --define "aero7_version 1.5.1" \
+  --define "aero7_version 1.6.0" \
   --define "aero7_release 1" \
   packaging/aero7-glass-suite.spec
 ```
@@ -137,7 +137,7 @@ rpmbuild -ba \
 
 ```bash
 # 1. 安装 RPM（仅写入 /usr/share/aero7-glass-suite/ 与 /usr/bin/aero7-glass-{setup,rollback}，不改动任何系统原文件）
-sudo dnf install -y build/rpm/aero7-glass-suite-1.5.1-1.*.noarch.rpm
+sudo dnf install -y build/rpm/aero7-glass-suite-1.6.0-1.*.noarch.rpm
 
 # 2. 以当前桌面用户激活 Aero7 Glass Suite
 aero7-glass-setup
@@ -182,10 +182,10 @@ copr-cli create aero7-glass-suite \
 
 ```bash
 # 1. 生成纯开源 .src.rpm（自动执行净室二次审计，绝不混入 local-assets/）
-bash packaging/build_rpm.sh --srpm --version 1.5.1
+bash packaging/build_rpm.sh --srpm --version 1.6.0
 
 # 2. 通过 copr-cli 上传构建（也可在 COPR Web UI -> New Build -> Upload SRPM 手动提交）
-copr-cli build <owner>/aero7-glass-suite build/rpm/aero7-glass-suite-1.5.1-1*.src.rpm
+copr-cli build <owner>/aero7-glass-suite build/rpm/aero7-glass-suite-1.6.0-1*.src.rpm
 ```
 
 ### 4. 终端用户通过 COPR 一键安装

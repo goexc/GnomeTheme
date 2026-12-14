@@ -1,6 +1,6 @@
 # Aero7 Glass Suite 总开发路线图（Master Roadmap）
 
-> **基线日期**：2026-12-14（**Aero7 Glass Suite v1.5.1 已发布**，累计 Wave 1–8 共 **40 路并行会话**零冲突收口，完整收官 **M11（M11.0–M11.5）锁屏/GDM 登录 1:1 像素精修** 与全套 Aero7 窗口 `9px` 边框校准；下一阶段待启 **M12–M14 原生桌面工具 1:1 复刻专项**）  
+> **基线日期**：2026-12-14（**Aero7 Glass Suite v1.6.0 已发布**，累计 Wave 1–9 共 **43 路并行会话**零冲突收口，完整收官 **M12（M12.0–M12.4）公共窗口底座 + 文件资源管理器 Explorer 1:1 复刻**，同步完成开始菜单「所有程序」1:1 Win7 紧凑列表与 Cairo 经典 Aero 滚动条及 GDM/锁屏白色光标修复；下一阶段待启 **M13 控制面板 1:1 深度复刻专项**）  
 > **配套文档**：[docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)（总开发纲要与红线）、[docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md)（发行说明）、[docs/adr/0001-architecture-and-design-locks.md](docs/adr/0001-architecture-and-design-locks.md)（架构决策记录）。
 
 ---
@@ -40,7 +40,7 @@
 
 | 模块 / 文件 | 状态 | 当前已实现能力 |
 | :--- | :---: | :--- |
-| `extension.js` + `metadata.json` + `schemas/*.gschema.xml` | `[已实现]` | 扩展总协调器（v1.5.1 / `version=7`，兼容 GNOME 47–49），支持 `"session-modes": ["user", "unlock-dialog"]` 严格模式隔离，并协同系统级零特权 GDM 扩展 `aero7-logon@aero7-theme`（`src/logon/`，`version=2`）共用统一 Win7 LogonUI 渲染引擎。 |
+| `extension.js` + `metadata.json` + `schemas/*.gschema.xml` | `[已实现]` | 扩展总协调器（v1.6.0 / `version=8`，兼容 GNOME 47–49），支持 `"session-modes": ["user", "unlock-dialog"]` 严格模式隔离，并协同系统级零特权 GDM 扩展 `aero7-logon@aero7-theme`（`src/logon/`，`version=3`）共用统一 Win7 LogonUI 渲染引擎。 |
 | `modules/glassShader.js` | `[已实现]` | 单通道 `Shell.BlurEffect` + Cogl/GLSL 毛玻璃着色器（玻璃着色、上半高光分割、宽幅斜向反光带、1px 暗外框 + 1px 亮内高光、SDF 圆角裁切、多屏视差兼容）与 Hot-Track 应用图标主色提取。 |
 | `modules/windowGlass.js` | `[已实现]` | **窗口玻璃 v2**：实时标题栏背景模糊与按所在显示器校准的屏幕空间视差斜纹、支持自定义包含/排除规则与第三方 Qt/Electron/浏览器/XWayland 兼容（默认硬排除无边框 `potplayer-linux`）、最小化/跨工作区/全屏/Overview/锁屏自动卸载省电与启停零泄漏守卫。 |
 | `modules/displayMetrics.js` | `[已实现]` | **全分辨率与异构双屏自适应缩放引擎**：基于每块显示器独立逻辑尺寸与 `scale_factor` 统一计算 1080p / 2K / 4K 与混搭双屏标尺，提供 `clampRectToMonitor()` 跨屏边界钳制。 |
@@ -370,22 +370,22 @@
 > 3. **永久设计边界锁**：所有 Windows 7 经典工具严格按 1:1 Win7 旗舰版复刻（个性化明确**不含屏幕保护程序**）；**唯一永久例外为任务管理器（`src/taskmgr/`），固定采用「Aero7 四边毛玻璃外框 + 1:1 Windows 10 六标签内部界面」，严禁改回 Win7 六标签**；
 > 4. **双机 1:1 局部放大验收**：每项交付必须经 `remote_ops.ps1 -Action visual-loop` 在 AlmaLinux 10.3 实抓 `2560×1440` 原图，并与 Win7 原图执行关键区域 **1:1 局部裁切对比** + GTK4 CSS 零解析错误 + 5 语言对齐 + 单元测试护栏。
 
-### M12：v1.6 专项迭代（公共窗口底座 + 文件资源管理器 Explorer 1:1 像素与交互深度复刻） — `进行中（M12.0 契约已冻结，三路并行 E1/E2/E3 待分发）`
+### M12：v1.6 专项迭代（公共窗口底座 + 文件资源管理器 Explorer 1:1 像素与交互深度复刻） — `已完成（5/5 完成，v1.6.0 收口）`
 - [x] **M12.0 双机 2K@125% 取证与 Explorer/Common 差距契约冻结**：
   - 已完成 Win7 旗舰版 SP1（`2560×1440 @ 125%`）与 AlmaLinux 10.3 基线逐像素测绘（边框 `9px`、顶栏 `77px`、命令栏 `39px`、导航窗格 `198px`、详细信息窗格 `66px` 贴底无冗余状态栏、`ExplorerFrame.dll` 56 项与 `aero.msstyles` 标尺），冻结三路零冲突跨轨 API 与文件边界至 [docs/M12_EXPLORER_PARITY_CONTRACT.md](docs/M12_EXPLORER_PARITY_CONTRACT.md)。
-- [ ] **M12.1 共享窗口底座与 Win7 导航条（`src/apps/common/` + `tokens/`）1:1 精修**：
-  - 统一精校 `Aero7AppWindow` / `Aero7DialogWindow` 四边毛玻璃边框宽度、斜向玻璃反光、顶部贴边零缝三联按钮及 `:backdrop` 失焦褪红光学层次，同时提供可复用的 **Win32 菜单带左 28px 图标凹槽竖线** 与 **Win32 多标签属性弹窗（`确定 / 取消 / 应用(A)`）** 公共基类；
-  - 1:1 精修 `Win7NavBar`：融合式后退/前进水滴球与历史下拉小三角（真 9-slice / 125% 原生精灵五态零形变）、面包屑地址栏（内嵌目录图标、段间 `▸` 弹出同级子目录菜单、右侧独立刷新/停止分段按钮、点击空白无缝切换路径编辑态）、实时搜索框（右置斜体占位词、放大镜与清除 `×` 切换、历史筛选建议）。
-- [ ] **M12.2 文件资源管理器主界面 1:1 像素与交互重塑（`src/explorer/`）**：
-  - **动态上下文冰蓝命令栏**：按当前位置（`计算机` / `库` / `图片` / `音乐` / `普通文件夹`）动态切换真实 Win7 上下文命令（如「系统属性 / 卸载或更改程序」「组织 ▾ / 包含到库中 ▾ / 共享 ▾ / 新建文件夹」），右侧精确对齐「更改视图」8 档垂直滑块弹窗 + 预览窗格按钮 + 蓝色圆形 `?` 帮助按钮；完整打通 `组织 → 布局` 实时显隐经典菜单栏 / 详细信息窗格 / 预览窗格 / 导航窗格；
-  - **左侧导航窗格**：严格对齐纯白底色、`收藏夹 / 库 / 计算机 / 网络` 分组与悬停浮现空心/实心折叠小三角（`▷/◢`），选中与悬停采用 Win7 冰蓝渐变细框胶囊，清除多余边距与现代圆角；
-  - **中央内容画布全视图校准**：「计算机」蓝字折叠分组头（右侧渐隐细蓝线）+ 立体绿/红磁盘容量条；「详细信息」3D 银灰表头（悬停冰蓝光面、点击排序三角、列宽拖拽、表头右键选列、排序列微灰底与紧致行高）；大/中/小/超大图标、列表、平铺、内容全视图排版密度、内联重命名框与 Cairo 蓝膜框选精确对齐；
-  - **底部详细信息窗格 & 预览窗格**：浅冰蓝渐变底纹与顶部细蓝亮线、左侧立体缩略图/图标、右侧双列动态元数据与高度拖拽。
-- [ ] **M12.3 资源管理器二级弹窗与右键菜单 1:1 精修**：
-  - 对齐 Win32 右键上下文菜单（左 28px 图标槽 + `#E2E3E3`/`#FFFFFF` 蚀刻竖线 + 级联「查看 / 排序方式 / 分组依据 / 新建」）；
-  - 精修「属性」多标签弹窗（常规 / 权限 / 详细信息）、毛玻璃异步复制/移动/删除进度窗（绿色动态光带进度条、`详细信息` 折叠展开实时速率与剩余时间、经典「移动/替换文件」三选一冲突框），以及基础「文件夹选项」弹窗（隐藏文件、文件扩展名等真实配置）。
-- [ ] **M12.4 Explorer 双机 2K@125% 局部放大验收与回归护栏**：
-  - 新增 `tests/test_m12_explorer_parity.py`，完成全视图 + 二级弹窗 + 失焦态双机 1:1 裁切对比、GTK4 CSS 零警告、5 语言全量对齐与真机烟测。
+- [x] **M12.1 共享窗口底座与 Win7 导航条（`src/apps/common/` + `tokens/`）1:1 精修**：
+  - 统一精校 `Aero7AppWindow` / `Aero7DialogWindow` 四边毛玻璃边框宽度、斜向玻璃反光、顶部贴边零缝三联按钮及 `:backdrop` 失焦褪红光学层次，同时提供可复用的 **Win32 菜单带左 28px 图标凹槽竖线**（`Win32MenuPopover`）与 **Win32 多标签属性弹窗（`确定 / 取消 / 应用(A)`）**（`Aero7PropertySheetDialog`）公共基类；
+  - 1:1 精修 `Win7NavBar`：融合式后退/前进水滴球与历史下拉小三角（真 9-slice / 125% 原生精灵五态零形变）、`set_backdrop()` 失焦联动、面包屑地址栏（内嵌目录图标、段间 `▸` 弹出同级子目录菜单、右侧独立刷新/停止分段按钮、点击空白无缝切换路径编辑态）、实时搜索框（右置斜体占位词、放大镜与清除 `×` 切换）。
+- [x] **M12.2 文件资源管理器主界面 1:1 像素与交互重塑（`src/explorer/`）**：
+  - **动态上下文冰蓝命令栏**：按当前位置（`计算机` / `回收站` / `图片` / `普通文件夹`）动态切换真实 Win7 上下文命令，右侧精确对齐「更改视图」8 档垂直滑块弹窗 + 预览窗格按钮 + 蓝色圆形 `?` 帮助按钮；完整打通 `组织 → 布局` 与 `Alt` 实时显隐经典 22px 菜单栏 / 详细信息窗格 / 预览窗格 / 导航窗格；
+  - **左侧导航窗格**：严格对齐纯白底色、`收藏夹 / 库 / 计算机 / 网络` 分组与悬停浮现空心/实心折叠小三角（`▷/◢`），选中与悬停采用 Win7 冰蓝渐变细框胶囊；
+  - **中央内容画布全视图校准**：「计算机」蓝字折叠分组头（右侧渐隐细蓝线）+ 立体绿/红磁盘容量条（含 `computer:///` CLI 直达与 `Gio.FileInfo.has_attribute` 零告警防护）；「详细信息」3D 银灰表头、8 档视图排版密度与 5 语言 288 词条对齐；
+  - **底部详细信息窗格 & 预览窗格**：`66px` 贴底浅冰蓝渐变底纹与顶部细蓝亮线（默认不显示冗余底部状态栏）、左侧立体缩略图/图标与右侧双列动态元数据。
+- [x] **M12.3 资源管理器二级弹窗与右键菜单 1:1 精修**：
+  - 对齐 Win32 右键上下文菜单（左 28px 图标槽 + `#E2E3E3`/`#FFFFFF` 蚀刻竖线 + 级联「查看 / 排序方式 / 新建」）；
+  - 升级「属性」3 标签弹窗（常规 / 权限 / 详细信息，内置纯 stdlib 图像尺寸解析）、新增 2 标签「文件夹选项」弹窗（`src/explorer/folder_options_dialog.py`，持久化隐藏文件/扩展名/导航树选项），并精修毛玻璃异步进度与压缩/解压辅助模块。
+- [x] **M12.4 Explorer 双机 2K@125% 局部放大验收与回归护栏**：
+  - 新增 22 项用例的 [tests/test_m12_explorer_parity.py](tests/test_m12_explorer_parity.py)，完成 AlmaLinux 10.3 全 6 场景实机 Wayland 抓图验真（0 运行时告警）、GTK4 CSS 零报错、5 语言全量对齐与 134/134 单元测试全绿。
 
 ### M13：v1.7 专项迭代（控制面板 Control Panel 全量主页、子页与 Win32 属性弹窗 1:1 深度复刻） — `待启动`
 - [ ] **M13.0 双机 2K@125% 取证与控制面板逐页契约冻结**：
@@ -443,9 +443,9 @@
 | 阶段 | 并行轨道 | 独占修改文件边界 | 对应任务与验收要点 |
 | :--- | :--- | :--- | :--- |
 | **M11.5 (v1.5.1) ✅** | **Track L-Polish（登录/锁屏 UI 细节精修）** | `src/logon/**`、`src/gdm/gdm-overlay.css.tmpl`、`src/themes/gnome-shell/gnome-shell.css.tmpl`、`tokens/aero7-tokens.json`、`tests/test_m11_logonui_gdm.py` | **M11.5（已完成）**：密码/用户名输入框 1:1 9-slice 边框、1×21px 530ms 闪烁光标叠加层、Win7 锁屏大尺寸标尺、Caps Lock 尖角气泡、蓝晶提交球、错误页警告图标及全套窗口 `9px` 边框校准 |
-| **M12 (v1.6)** | **Track E1（公共底座与导航条）** | `src/apps/common/**`、`tokens/aero7-tokens.json`、`src/themes/gtk-4.0/gtk.css.tmpl` | **M12.1**：窗口四边/标题栏光学、Win32 共享弹窗/菜单基类、`Win7NavBar` 融合导航球/面包屑/搜索框 1:1 精修 |
-| **M12 (v1.6)** | **Track E2（Explorer 主界面）** | `src/explorer/aero7_explorer.py`、`src/explorer/explorer.css`、`src/explorer/fs_backend.py`、`src/explorer/thumbnailer.py`、`src/explorer/i18n.py` | **M12.2**：动态上下文冰蓝命令栏、左侧纯白导航树、全视图/计算机磁盘分组画布、底部详细信息与预览窗格 |
-| **M12 (v1.6)** | **Track E3（Explorer 二级弹窗与测试）** | `src/explorer/properties_dialog.py`、`src/explorer/progress_dialog.py`、`src/explorer/archive_helper.py`、`tests/test_m12_explorer_parity.py` | **M12.3 + M12.4**：Win32 右键菜单、属性多标签窗、毛玻璃复制进度与冲突窗、文件夹选项及 2K 双机对比回归 |
+| **M12 (v1.6) ✅** | **Track E1（公共底座与导航条）** | `src/apps/common/**`、`tokens/aero7-tokens.json`、`src/themes/gtk-4.0/gtk.css.tmpl` | **M12.1（已完成）**：窗口四边/标题栏光学、Win32 共享弹窗/菜单基类、`Win7NavBar` 融合导航球/面包屑/搜索框 1:1 精修 |
+| **M12 (v1.6) ✅** | **Track E2（Explorer 主界面）** | `src/explorer/aero7_explorer.py`、`src/explorer/explorer.css`、`src/explorer/fs_backend.py`、`src/explorer/thumbnailer.py`、`src/explorer/i18n.py` | **M12.2（已完成）**：动态上下文冰蓝命令栏、左侧纯白导航树、全视图/计算机磁盘分组画布、底部详细信息与预览窗格 |
+| **M12 (v1.6) ✅** | **Track E3（Explorer 二级弹窗与测试）** | `src/explorer/properties_dialog.py`、`src/explorer/folder_options_dialog.py`、`src/explorer/progress_dialog.py`、`src/explorer/archive_helper.py`、`tests/test_m12_explorer_parity.py` | **M12.3 + M12.4（已完成）**：Win32 右键菜单、3 标签属性弹窗、2 标签文件夹选项、毛玻璃复制进度及 2K 双机对比回归 |
 | **M13 (v1.7)** | **Track C1（控制面板壳层与主页）** | `src/apps/controlpanel/aero7_control_panel.py`、`src/apps/controlpanel/controlpanel.css` | **M13.1**：外壳顶栏/面包屑下拉、类别/大图标/小图标三视图、实时搜索结果页 1:1 复刻 |
 | **M13 (v1.7)** | **Track C2（外观与个性化子链路）** | `src/apps/controlpanel/pages_personalize.py` | **M13.2**：个性化 7 主题（不含屏保）、桌面背景、窗口颜色和外观、更改账户图片、显示、字体管理 1:1 精修 |
 | **M13 (v1.7)** | **Track C3（系统/硬件/网络与 Win32 弹窗）** | `src/apps/controlpanel/pages_hardware.py`、`tests/test_m13_controlpanel_parity.py` | **M13.3 + M13.4 + M13.5**：系统/程序/网络/电源/用户/默认程序真子页 + 声音/鼠标/桌面图标/区域 Win32 多标签属性弹窗与全页验收 |
@@ -460,6 +460,7 @@
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表。
 - **变更历史**：
+  - `2026-12-14 (v1.6.0 / M12 Explorer & 公共底座 1:1 复刻 + 开始菜单/GDM 专项修复发布收口)`：完成 **M12（Track E1/E2/E3）** 全部三路零冲突并行开发、联调集成与 AlmaLinux 10.3 六场景 Wayland 实机验真（公共 `Win32MenuPopover` 与 `Aero7PropertySheetDialog` 基类、`Win7NavBar.set_backdrop()`、Explorer `66px` 贴底详细信息窗格、22px 经典菜单栏、8 档视图滑块、动态上下文命令栏、悬停浮现 `▷/◢` 导航树、计算机蓝色分组头与磁盘条、`computer:///` CLI 映射与 `Gio.FileInfo.has_attribute` 防护、3 标签属性窗 + 2 标签文件夹选项弹窗与 22 项 M12 回归单测）；同期 1:1 重构开始菜单「所有程序」为 Win7 紧凑 `20px` 列表与 Cairo 精绘 `21px` 经典 Aero 滚动条（`▲/▼` 步进按钮、4 段银灰/冰蓝高光滑块、`4px` 节距 3 道防滑刻线 `≡`、`Clutter-17` 舞台嵌套抓取拖拽与模态滚轮/键盘翻页），并将 `Aero7-Cursors` 对称纳入 `/usr/share/icons/Aero7-Cursors` 与 GDM `dconf` 彻底修复锁屏/登录页黑色光标及 `logonCore.js` `notify::allocation` 告警。版本号统一升级至 **`1.6.0`**（主扩展 `version=8`，系统 GDM 扩展 `version=3`），通过预检、134/134 单元测试、洁净离线发版包校验与 EL10 `.src.rpm`/`.noarch.rpm` 构建验收，正式发布 `v1.6.0`。
   - `2026-12-14 (M12 / v1.6 启动 + M12.0 差距契约冻结)`：在 `v1.5.1` 基线上正式开启 **M12（公共窗口底座 + 文件资源管理器 Explorer 1:1 像素与交互深度复刻）**，完成 Win7 旗舰版 `2K@125%` vs AlmaLinux 10.3 逐像素测绘与源码盘点，落盘冻结契约 [docs/M12_EXPLORER_PARITY_CONTRACT.md](docs/M12_EXPLORER_PARITY_CONTRACT.md) 并拆解三路零冲突并行轨道（`Track E1 / E2 / E3`）。
   - `2026-12-14 (v1.5.1 / M11.5 登录锁屏像素精修 + 全窗口 9px 边框校准发布收口)`：对照 Windows 7 旗舰版 SP1 真机 `125%` 锁屏与文件资源管理器无损实拍，完成 **M11.5** 全项视觉精修与窗口边框统一校准——扩充 `authui.dll`/`imageres.dll` 精灵管线至 **37 项**（`#11000..#11003` 编辑框、`#12291/#12289/#12290/#12283` 圆形蓝晶提交球、`#12234` 选中瓷砖、`#12261` 焦点悬停胶囊、`#84` 警告图标 + 100% 开源 SVG/Cairo 兜底）；修复 `AuthPrompt._entryArea` 横向过宽拉伸（`354px → 281×32px`，纯白内区 `277×28px`）与 9-slice 缩放发虚（`scaleSlices: false` + `NEAREST`）；落地基于 `Clutter.Text.get_cursor_rect()` 的 **`1×21px` / `530ms` Win7 闪烁光标叠加层**、正体紧凑提示语与 Win7 锁屏大尺寸「切换用户」按钮（`145×36px`，间距 `74–80px`）、窗口化 2K 屏 `1.25×` DPI 锁定、Win7 尖角 Caps Lock 提示气泡及错误页 PAM 复位防覆盖守卫；同步将文件资源管理器及全套 Aero7 窗口玻璃边框由 `12px` 精准收敛至 Win7 原版 **`9px`**（`7px` 玻璃 + `1px` 外框 + `1px` 客户区框线）并将资源管理器/控制面板顶栏玻璃带收紧至 `78–79px`（同步 `windowGlass.js` `BEZEL_THICKNESS=8` / `EXTENDED_HEADER_BAND_HEIGHT=80`）。版本号统一升级至 **`1.5.1`**（主扩展 `version=7`，系统 GDM 扩展 `version=2`），通过预检、111/111 单元测试、676 文件洁净离线发版包校验与 AlmaLinux 10 EL10 RPM 构建验收，正式发布 `v1.5.1`。
   - `2026-12-13 (v1.5.0 / M11 交互基线发布收口)`：完成 M11 三路并行会话全量集成及 3 项实测问题根治（修复 `StThemeNode` 负 margin uint32 下溢致无密码框与 31% CPU 空转、校准 `authui.dll UIFILE #12400` 红宝石电源拆分 ID 与 Cairo 真 9-slice 渲染 + Win32 凹槽竖线菜单、落地「切换用户」双瓷砖墙与「其他用户」100% 透明空头像 + 用户名/密码双表单及按钮按下态复位）；版本号统一升级至 **`1.5.0`**（主扩展 `version=6`，系统 GDM 扩展 `aero7-logon@aero7-theme` `version=1`），通过预检、111/111 单元测试、纯净室离线发行包校验与 AlmaLinux 10.3 实机 4 态 2K 抓图验收，正式发布 `v1.5.0`；后续视觉微精修与早先原生工具 1:1 复刻按 **M11.5 → M12 → M13 → M14** 专项推进。
