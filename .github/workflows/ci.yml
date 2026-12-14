@@ -1,0 +1,239 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  aero7-suite:
+    name: Aero7 Suite (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install system tools (GLib schema compiler & D-Bus)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglib2.0-bin dbus
+          node --version
+          glib-compile-schemas --version
+
+      - name: Run preflight validation (--strict-i18n)
+        run: python .agents/skills/aero7-deploy-verify/scripts/preflight.py --scope all --strict-i18n
+
+      - name: Verify zero CRLF across tracked text files
+        run: |
+          python - <<'PY'
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          BINARY_EXTS = {
+              ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico", ".cur", ".ani",
+              ".wav", ".mp3", ".ogg", ".flac", ".ttf", ".otf", ".ttc", ".woff", ".woff2",
+              ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".pdf", ".pyc", ".so", ".dll", ".exe",
+          }
+          # .gitattributes configures Windows-only scripts with eol=crlf on checkout
+          WINDOWS_CRLF_EXTS = {".ps1", ".bat", ".cmd"}
+
+          index_crlf = []
+          eol_out = subprocess.check_output(["git", "ls-files", "--eol"], text=True)
+          for line in eol_out.splitlines():
+              parts = line.split("\t", 1)
+              if len(parts) != 2:
+                  continue
+              meta, rel = parts[0], parts[1]
+              if "i/crlf" in meta and Path(rel).suffix.lower() not in WINDOWS_CRLF_EXTS:
+                  index_crlf.append(rel)
+
+          wt_crlf = []
+          checked = 0
+          tracked = subprocess.check_output(["git", "ls-files", "-z"])
+          for raw in tracked.split(b"\x00"):
+              if not raw:
+                  continue
+              rel = raw.decode("utf-8")
+              p = Path(rel)
+              suffix = p.suffix.lower()
+              if not p.is_file() or suffix in BINARY_EXTS or suffix in WINDOWS_CRLF_EXTS:
+                  continue
+              data = p.read_bytes()
+              if b"\x00" in data:
+                  continue
+              checked += 1
+              if b"\r\n" in data:
+                  wt_crlf.append(rel)
+
+          if index_crlf or wt_crlf:
+              for f in index_crlf:
+                  print(f"[FAIL] Git index CRLF: {f}", file=sys.stderr)
+              for f in wt_crlf:
+                  print(f"[FAIL] Working tree CRLF: {f}", file=sys.stderr)
+              sys.exit(1)
+          print(f"[OK] Checked {checked} tracked text files: 0 CRLF violations")
+          PY
+
+      - name: Run Aero7 unit test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify clean-room release dry-run & deterministic SHA256SUMS
+        run: |
+          python packaging/build_release.py --dry-run
+          TMP_REL="$(mktemp -d /tmp/aero7-release-det.XXXXXX)"
+          trap 'rm -rf "$TMP_REL"' EXIT
+          python packaging/build_release.py --out "$TMP_REL/run1"
+          python packaging/build_release.py --out "$TMP_REL/run2"
+          echo "Run 1: $(cat "$TMP_REL/run1/SHA256SUMS")"
+          echo "Run 2: $(cat "$TMP_REL/run2/SHA256SUMS")"
+          diff -u "$TMP_REL/run1/SHA256SUMS" "$TMP_REL/run2/SHA256SUMS"
+          cmp "$TMP_REL/run1/"*.tar.gz "$TMP_REL/run2/"*.tar.gz
+          echo "[OK] Byte-for-byte deterministic release tarball verified"
+
+      - name: Non-root install.sh + uninstall.sh sandbox test
+        run: |
+          set -euo pipefail
+          SANDBOX_USER="aero7ci"
+          SANDBOX_HOME="$(mktemp -d /tmp/aero7-sandbox-home.XXXXXX)"
+          SANDBOX_DIST="$(mktemp -d /tmp/aero7-sandbox-dist.XXXXXX)"
+          cleanup() {
+            sudo userdel "$SANDBOX_USER" >/dev/null 2>&1 || true
+            sudo rm -rf "$SANDBOX_HOME" "$SANDBOX_DIST"
+          }
+          trap cleanup EXIT
+
+          python src/scripts/build.py --no-byoa --no-raster-wallpapers --out "$SANDBOX_DIST"
+          chmod -R a+rX "$SANDBOX_DIST"
+
+          sudo useradd -M -d "$SANDBOX_HOME" -s /bin/bash "$SANDBOX_USER"
+          mkdir -p "$SANDBOX_HOME/.config/gtk-4.0"
+          printf '/* aero7-ci-preexisting-user-css */\n' > "$SANDBOX_HOME/.config/gtk-4.0/gtk.css"
+          sudo chown -R "$SANDBOX_USER:$SANDBOX_USER" "$SANDBOX_HOME"
+
+          sudo -u "$SANDBOX_USER" env -i \
+            HOME="$SANDBOX_HOME" \
+            USER="$SANDBOX_USER" \
+            PATH="/usr/local/bin:/usr/bin:/bin" \
+            XDG_DATA_HOME="$SANDBOX_HOME/.local/share" \
+            XDG_CONFIG_HOME="$SANDBOX_HOME/.config" \
+            dbus-run-session -- bash "$SANDBOX_DIST/install.sh" --user "$SANDBOX_USER"
+
+          # Verify installed user-space artifacts
+          test -f "$SANDBOX_HOME/.config/gtk-4.0/gtk.css.aero7-backup"
+          test -f "$SANDBOX_HOME/.themes/Aero7-Glass/gtk-4.0/gtk.css"
+          test -L "$SANDBOX_HOME/.icons/Aero7-Cursors"
+          test -f "$SANDBOX_HOME/.local/share/gnome-shell/extensions/aero7-glass@aero7-theme/schemas/gschemas.compiled"
+          test -d "$SANDBOX_HOME/.local/share/aero7-apps/common"
+          test -x "$SANDBOX_HOME/.local/bin/aero7-explorer"
+          test -x "$SANDBOX_HOME/.local/bin/aero7-taskmgr"
+          test -x "$SANDBOX_HOME/.local/bin/aero7-control-panel"
+          test -f "$SANDBOX_HOME/.local/share/applications/org.aero7.Explorer.desktop"
+          test -f "$SANDBOX_HOME/.local/share/applications/org.aero7.TaskManager.desktop"
+
+          sudo -u "$SANDBOX_USER" env -i \
+            HOME="$SANDBOX_HOME" \
+            USER="$SANDBOX_USER" \
+            PATH="/usr/local/bin:/usr/bin:/bin" \
+            XDG_DATA_HOME="$SANDBOX_HOME/.local/share" \
+            XDG_CONFIG_HOME="$SANDBOX_HOME/.config" \
+            dbus-run-session -- bash "$SANDBOX_DIST/uninstall.sh" --user "$SANDBOX_USER"
+
+          # Verify symmetric cleanup and pre-existing user gtk.css restoration
+          for p in \
+            "$SANDBOX_HOME/.themes/Aero7-Glass" \
+            "$SANDBOX_HOME/.local/share/icons/Aero7-Glass" \
+            "$SANDBOX_HOME/.local/share/icons/Aero7-Cursors" \
+            "$SANDBOX_HOME/.icons/Aero7-Cursors" \
+            "$SANDBOX_HOME/.local/share/backgrounds/aero7-glass" \
+            "$SANDBOX_HOME/.local/share/sounds/Aero7-Sounds" \
+            "$SANDBOX_HOME/.local/share/aero7-avatars" \
+            "$SANDBOX_HOME/.local/share/aero7-glass" \
+            "$SANDBOX_HOME/.local/share/gnome-shell/extensions/aero7-glass@aero7-theme" \
+            "$SANDBOX_HOME/.local/share/aero7-explorer" \
+            "$SANDBOX_HOME/.local/share/aero7-taskmgr" \
+            "$SANDBOX_HOME/.local/share/aero7-apps" \
+            "$SANDBOX_HOME/.config/autostart/aero7-login-sound.desktop" \
+            "$SANDBOX_HOME/.config/gtk-4.0/gtk.css.aero7-backup"; do
+            if [[ -e "$p" || -L "$p" ]]; then
+              echo "[FAIL] Leftover path after uninstall: $p" >&2
+              exit 1
+            fi
+          done
+          if compgen -G "$SANDBOX_HOME/.local/bin/aero7-*" >/dev/null; then
+            echo "[FAIL] Leftover wrapper binaries in .local/bin" >&2
+            exit 1
+          fi
+          if compgen -G "$SANDBOX_HOME/.local/share/applications/org.aero7.*.desktop" >/dev/null; then
+            echo "[FAIL] Leftover .desktop files in .local/share/applications" >&2
+            exit 1
+          fi
+          grep -q 'aero7-ci-preexisting-user-css' "$SANDBOX_HOME/.config/gtk-4.0/gtk.css"
+          echo "[OK] Non-root install.sh + uninstall.sh sandbox symmetry verified"
+
+  potplayer-linux:
+    name: PotPlayer Linux (Python 3.12)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile all potplayer-linux Python modules
+        run: find potplayer-linux/src -name '*.py' -print0 | xargs -0 python -m py_compile
+
+      - name: Run potplayer-linux unit tests
+        run: python -m unittest discover -s potplayer-linux/tests -v
+
+  wgestures-linux:
+    name: WGestures Linux (C11 inputd + Python 3.12 + Lua 5.4)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build & runtime dependencies (gcc, make, liblua5.4, libevdev-dev)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc make liblua5.4-0 libevdev-dev
+          gcc --version
+          node --version
+          ldconfig -p | grep -i liblua
+
+      - name: Build and test C11 inputd daemon
+        run: make -C wgestures-linux/inputd all test
+
+      - name: Run wgestures-linux top-level test suite (with real liblua5.4 & node --check)
+        run: python -m unittest discover -s wgestures-linux/tests -v
+
+      - name: Run wgestures-linux daemon unit tests
+        run: python -m unittest discover -s wgestures-linux/daemon/tests -v

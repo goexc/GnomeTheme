@@ -6,7 +6,7 @@ Builds Aero7 Glass Suite strictly from open-source sources in an isolated
 temporary directory (`src/scripts/build.py --no-local-cursors --out ...`),
 performs a comprehensive secondary clean-room verification audit (zero
 proprietary Windows binaries/assets, zero credentials, zero CRLF, full 15/15
-procedural XCursors, full 29/29 open-source sounds, all 9 native GTK4 apps,
+procedural XCursors, full 29/29 open-source sounds, all 10 native GTK4 apps,
 and compiled token themes), and produces:
 
   - aero7-glass-suite-<version>-almalinux10.tar.gz
@@ -18,9 +18,11 @@ Zero third-party Python dependencies (Python 3 standard library only).
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import struct
@@ -40,6 +42,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = REPO_ROOT / "src" / "scripts" / "build.py"
 MANIFEST_PATH = REPO_ROOT / "src" / "assets" / "icon-manifest.json"
 DEFAULT_OUT_DIR = REPO_ROOT / "build" / "release"
+DEFAULT_SOURCE_DATE_EPOCH = 1765670400  # Fixed reproducible Unix timestamp fallback when SOURCE_DATE_EPOCH is unset
 
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){1,2}(?:[-+][A-Za-z0-9._-]+)?$")
 
@@ -108,7 +111,7 @@ FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, str], ...] = (
 # Text extensions requiring strict Unix LF (\n) normalization
 TEXT_EXTENSIONS = {
     ".sh", ".css", ".json", ".xml", ".py", ".js", ".tmpl", ".desktop",
-    ".svg", ".theme", ".txt", ".md", ".spec", ".ini", ".cfg",
+    ".svg", ".theme", ".txt", ".md", ".spec", ".ini", ".cfg", ".conf",
 }
 TEXT_FILENAMES = {"LICENSE", "SHA256SUMS", "NOTICE"}
 
@@ -193,6 +196,7 @@ REQUIRED_RELEASE_FILES = (
     "themes/Aero7-Glass/gtk-4.0/gtk.css",
     "themes/Aero7-Glass/gtk-3.0/gtk.css",
     "themes/Aero7-Glass/gnome-shell/gnome-shell.css",
+    "fontconfig/65-aero7-win7-fonts.conf",
     "gdm/gdm-overlay.css",
     "extension/aero7-glass@aero7-theme/metadata.json",
     "extension/aero7-glass@aero7-theme/extension.js",
@@ -216,14 +220,19 @@ REQUIRED_RELEASE_FILES = (
     "sounds/Aero7-Sounds-Garden/index.theme",
     "sounds/Aero7-Sounds-Afternoon/index.theme",
     "sounds/Aero7-Sounds-Calligraphy/index.theme",
+    "apps/common/aero7_nav_bar.py",
+    "apps/common/aero7_window.py",
+    "apps/common/aero7_pixbuf.py",
+    "apps/common/aero7_tokens.css",
+    "apps/common/aero7_chrome.css",
     "explorer/aero7_explorer.py",
-    "explorer/aero7_nav_bar.py",
-    "explorer/aero7_window.py",
-    "explorer/aero7_chrome.css",
+    "explorer/explorer_menus.py",
+    "explorer/explorer_preview.py",
+    "explorer/explorer_views.py",
     "taskmgr/aero7_taskmgr.py",
-    "taskmgr/aero7_window.py",
-    "taskmgr/aero7_chrome.css",
     "apps/controlpanel/aero7_control_panel.py",
+    "apps/controlpanel/cp_i18n.py",
+    "apps/controlpanel/controlpanel_dialogs.css",
     "apps/photoviewer/aero7_photoviewer.py",
     "apps/calc/aero7_calc.py",
     "apps/notepad/aero7_notepad.py",
@@ -374,9 +383,13 @@ def attach_release_docs(bundle_dir: Path, repo_root: Path = REPO_ROOT) -> None:
     if install_guide_src.is_file():
         write_lf(bundle_dir / "INSTALL_GUIDE.md", install_guide_src.read_text(encoding="utf-8"))
 
-    release_notes_src = repo_root / "docs" / "RELEASE_NOTES_v1.0.md"
-    if release_notes_src.is_file():
-        write_lf(bundle_dir / "RELEASE_NOTES.md", release_notes_src.read_text(encoding="utf-8"))
+    for release_notes_src in (
+        repo_root / "docs" / "RELEASE_NOTES_v1.8.md",
+        repo_root / "docs" / "RELEASE_NOTES_v1.0.md",
+    ):
+        if release_notes_src.is_file():
+            write_lf(bundle_dir / "RELEASE_NOTES.md", release_notes_src.read_text(encoding="utf-8"))
+            break
 
 
 def verify_cleanroom_tree(
@@ -631,13 +644,13 @@ def verify_cleanroom_tree(
                 report.errors.append(f"Truncated XCursor file: {canonical}")
                 continue
             magic, hdr_sz, version, ntoc = struct.unpack_from("<4sIII", raw, 0)
-            expected_frames = 12 if canonical in ANIMATED_CURSORS else 1
+            allowed_frames = (12, 36, 48) if canonical in ANIMATED_CURSORS else (1, 3, 4)
             if magic != b"Xcur" or hdr_sz != 16 or version != 0x00010000:
                 report.errors.append(f"Invalid XCursor header in {canonical}")
                 continue
-            if ntoc != expected_frames:
+            if ntoc not in allowed_frames:
                 report.errors.append(
-                    f"XCursor '{canonical}' has {ntoc} frames (expected {expected_frames} for clean-room procedural cursor)"
+                    f"XCursor '{canonical}' has {ntoc} frames (expected one of {allowed_frames} for clean-room procedural cursor)"
                 )
                 continue
             # Validate image chunk is 32x32 procedural size (guards against accidental BYOA overlay)
@@ -675,42 +688,75 @@ def _tar_mode_for(rel_posix: str, is_dir: bool) -> int:
     return 0o644
 
 
-def create_release_tarball(bundle_dir: Path, archive_path: Path, top_name: str) -> str:
-    """Create a deterministic POSIX .tar.gz release archive and return its SHA-256 hex digest."""
+def _resolve_build_mtime(build_mtime: int | None = None) -> int:
+    if build_mtime is not None:
+        return int(build_mtime)
+    raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    if not raw:
+        return DEFAULT_SOURCE_DATE_EPOCH
+    try:
+        parsed = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid SOURCE_DATE_EPOCH value '{raw}': expected non-negative integer Unix timestamp."
+        ) from exc
+    if parsed < 0:
+        raise ValueError(f"Invalid SOURCE_DATE_EPOCH value '{raw}': must be non-negative.")
+    return parsed
+
+
+def create_release_tarball(
+    bundle_dir: Path,
+    archive_path: Path,
+    top_name: str,
+    build_mtime: int | None = None,
+) -> str:
+    """Create a byte-deterministic POSIX .tar.gz release archive and return its SHA-256 hex digest."""
     archive_path.parent.mkdir(parents=True, exist_ok=True)
-    fixed_mtime = 1797120000  # 2026-12-13T00:00:00Z deterministic timestamp
+    resolved_mtime = _resolve_build_mtime(build_mtime)
 
-    with tarfile.open(archive_path, mode="w:gz", format=tarfile.GNU_FORMAT, compresslevel=6) as tf:
-        # Root directory entry
-        root_info = tarfile.TarInfo(name=top_name)
-        root_info.type = tarfile.DIRTYPE
-        root_info.mode = 0o755
-        root_info.uid = 0
-        root_info.gid = 0
-        root_info.uname = "root"
-        root_info.gname = "root"
-        root_info.mtime = fixed_mtime
-        tf.addfile(root_info)
+    with archive_path.open("wb") as raw_fp:
+        with gzip.GzipFile(
+            filename="",
+            mode="wb",
+            compresslevel=6,
+            fileobj=raw_fp,
+            mtime=resolved_mtime,
+        ) as gz_fp:
+            with tarfile.open(fileobj=gz_fp, mode="w", format=tarfile.GNU_FORMAT) as tf:
+                # Root directory entry
+                root_info = tarfile.TarInfo(name=top_name)
+                root_info.type = tarfile.DIRTYPE
+                root_info.mode = 0o755
+                root_info.uid = 0
+                root_info.gid = 0
+                root_info.uname = "root"
+                root_info.gname = "root"
+                root_info.mtime = resolved_mtime
+                tf.addfile(root_info)
 
-        for item in sorted(bundle_dir.rglob("*"), key=lambda p: p.relative_to(bundle_dir).as_posix()):
-            rel_posix = item.relative_to(bundle_dir).as_posix()
-            arcname = f"{top_name}/{rel_posix}"
-            info = tarfile.TarInfo(name=arcname)
-            info.uid = 0
-            info.gid = 0
-            info.uname = "root"
-            info.gname = "root"
-            info.mtime = fixed_mtime
-            if item.is_dir():
-                info.type = tarfile.DIRTYPE
-                info.mode = _tar_mode_for(rel_posix, is_dir=True)
-                tf.addfile(info)
-            else:
-                data = item.read_bytes()
-                info.type = tarfile.REGTYPE
-                info.mode = _tar_mode_for(rel_posix, is_dir=False)
-                info.size = len(data)
-                tf.addfile(info, io.BytesIO(data))
+                for item in sorted(
+                    bundle_dir.rglob("*"),
+                    key=lambda p: p.relative_to(bundle_dir).as_posix(),
+                ):
+                    rel_posix = item.relative_to(bundle_dir).as_posix()
+                    arcname = f"{top_name}/{rel_posix}"
+                    info = tarfile.TarInfo(name=arcname)
+                    info.uid = 0
+                    info.gid = 0
+                    info.uname = "root"
+                    info.gname = "root"
+                    info.mtime = resolved_mtime
+                    if item.is_dir():
+                        info.type = tarfile.DIRTYPE
+                        info.mode = _tar_mode_for(rel_posix, is_dir=True)
+                        tf.addfile(info)
+                    else:
+                        data = item.read_bytes()
+                        info.type = tarfile.REGTYPE
+                        info.mode = _tar_mode_for(rel_posix, is_dir=False)
+                        info.size = len(data)
+                        tf.addfile(info, io.BytesIO(data))
 
     return compute_sha256(archive_path)
 

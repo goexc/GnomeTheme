@@ -38,6 +38,10 @@ Options:
   --out <dir>         Output directory for final .rpm/.src.rpm artifacts (default: <repo>/build/rpm)
   -h, --help          Show this help message and exit
 
+Environment:
+  SOURCE_DATE_EPOCH   Optional Unix timestamp forwarded to build_release.py for
+                      byte-deterministic source archive generation.
+
 Examples:
   # Generate clean-room SRPM ready for Fedora COPR (EL10 + Fedora 41-43 chroots):
   bash packaging/build_rpm.sh --srpm --version 1.8.0
@@ -135,6 +139,9 @@ if ! command -v rpmbuild >/dev/null 2>&1; then
 fi
 
 echo "[Aero7-RPM] Mode=${MODE}, Version=${VERSION}, Release=${RELEASE}"
+if [[ -n "${SOURCE_DATE_EPOCH:-}" ]]; then
+  echo "[Aero7-RPM] Reproducible build SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}"
+fi
 echo "[Aero7-RPM] Preparing isolated rpmbuild tree at ${TOPDIR}..."
 mkdir -p "${TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "${OUT_DIR}"
 

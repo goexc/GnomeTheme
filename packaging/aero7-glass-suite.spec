@@ -50,6 +50,8 @@ Recommends:     fontconfig
 Recommends:     desktop-file-utils
 Recommends:     gtk-update-icon-cache
 Recommends:     dconf
+# Provides GLib resource compiler used when optionally enabling --with-gdm
+Recommends:     glib2-devel
 
 %description
 Aero7 Glass Suite is a 100%% clean-room open-source Windows 7 Ultimate Aero
@@ -68,13 +70,13 @@ and /usr/bin/aero7-glass-rollback). Included components:
 - Token-compiled GTK4/Libadwaita, GTK3, GNOME Shell, and optional GDM login
   overlay plus zero-privilege GDM extension (aero7-logon@aero7-theme) and
   open-source LogonUI assets
-- Native zero-pip-dependency PyGObject/GTK4 desktop applications (Explorer,
+- 10 native zero-pip-dependency PyGObject/GTK4 desktop applications (Explorer,
   Aero7-framed Win10 Task Manager, Control Panel, Photo Viewer, Calculator,
   Notepad, Run, Snipping Tool, Desktop Gadgets, and Classic Shut Down Dialog)
-  with 5-language live i18n
-- 100%% original procedural Aero SVG icons, Start Orbs, 2560x1440 aurora
-  wallpapers, 15/15 binary XCursor theme, 29 synthesized WAV system sounds,
-  and 8 procedural fallback user avatars
+  with 5-language live i18n and ADR-0002 Option A 96-DPI baseline
+- 100%% original procedural Aero SVG icons (95/95 + aero7-cp-defaults), Start
+  Orbs, 2560x1440 aurora wallpapers, multi-size 15/15 binary XCursor theme,
+  29 synthesized WAV system sounds (+ 6 theme schemes), and 8 procedural avatars
 
 Zero proprietary Windows binaries, fonts, icons, or audio files are packaged.
 
@@ -106,6 +108,10 @@ done
 install -m 0755 install.sh %{buildroot}%{_datadir}/%{name}/install.sh
 install -m 0755 uninstall.sh %{buildroot}%{_datadir}/%{name}/uninstall.sh
 
+# Stamp installed system release version so aero7-glass-setup can detect upgrades
+printf '%s-%s\n' "%{version}" "%{release}" > "%{buildroot}%{_datadir}/%{name}/.release-version"
+chmod 0644 "%{buildroot}%{_datadir}/%{name}/.release-version"
+
 # Ensure native GTK4 application entry scripts are executable
 for pybin in \
     explorer/aero7_explorer.py \
@@ -127,20 +133,38 @@ done
 cat > %{buildroot}%{_bindir}/aero7-glass-setup <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+STAMP_FILE="/usr/share/aero7-glass-suite/.release-version"
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   cat <<'USAGE'
 Usage: aero7-glass-setup [--user <username>] [--with-gdm] [--with-potplayer-mime]
+       aero7-glass-setup --uninstall [--user <username>] [--restore-gdm] [--force] [--restore-potplayer-mime]
 
-Activates Aero7 Glass Suite for a desktop user from /usr/share/aero7-glass-suite/.
+Activates, refreshes after RPM upgrade, or uninstalls Aero7 Glass Suite for a
+desktop user from /usr/share/aero7-glass-suite/.
   --user <name>          Target desktop user (defaults to SUDO_USER or current user)
   --with-gdm             Optional (requires root): install GDM login overlay,
                          aero7-logon@aero7-theme system extension, LogonUI
-                         assets, and gdm.d dconf drop-in while creating an
-                         immutable .aero7-backup of the stock gresource
+                         assets, and gdm.d dconf drop-in while recording an
+                         immutable .aero7-backup + .aero7-backup.meta snapshot
   --with-potplayer-mime  Optional: link default video MIME types if potplayer-linux
                          is already installed for the user
+  --uninstall            Delegate to symmetric user-space rollback (uninstall.sh)
 USAGE
   exit 0
+fi
+if [[ "${1:-}" == "--uninstall" ]]; then
+  shift
+  exec /usr/share/aero7-glass-suite/uninstall.sh "$@"
+fi
+if [[ -f "${STAMP_FILE}" ]]; then
+  SYS_REL="$(cat "${STAMP_FILE}" 2>/dev/null || true)"
+  USER_REL_FILE="${HOME:-}/.config/aero7-glass/.release-version"
+  if [[ -n "${SYS_REL}" && -f "${USER_REL_FILE}" ]]; then
+    PREV_REL="$(cat "${USER_REL_FILE}" 2>/dev/null || true)"
+    if [[ -n "${PREV_REL}" && "${PREV_REL}" != "${SYS_REL}" ]]; then
+      echo "[aero7-glass-setup] Refreshing user session payload: ${PREV_REL} -> ${SYS_REL}"
+    fi
+  fi
 fi
 exec /usr/share/aero7-glass-suite/install.sh "$@"
 EOF
@@ -152,10 +176,11 @@ cat > %{buildroot}%{_bindir}/aero7-glass-rollback <<'EOF'
 set -euo pipefail
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   cat <<'USAGE'
-Usage: aero7-glass-rollback [--user <username>] [--restore-gdm] [--restore-potplayer-mime]
+Usage: aero7-glass-rollback [--user <username>] [--restore-gdm] [--force] [--restore-potplayer-mime]
 
-Symmetrically removes user-space Aero7 Glass Suite assets, resets modified
-GSettings/MIME defaults, and optionally restores the immutable stock GDM backup.
+Symmetrically removes user-space Aero7 Glass Suite assets, restores saved
+favorite-apps / GSettings / MIME defaults, and optionally restores the stock
+GDM gresource backup (skips stale cross-version overwrite unless --force).
 USAGE
   exit 0
 fi
@@ -164,26 +189,46 @@ EOF
 chmod 0755 %{buildroot}%{_bindir}/aero7-glass-rollback
 
 %post
-cat <<'EOF'
+if [ "$1" -ge 2 ]; then
+  cat <<'EOF'
+[aero7-glass-suite] Upgraded clean-room payload in /usr/share/aero7-glass-suite/ (version stamp updated in .release-version).
+[aero7-glass-suite] RPM upgrades never mutate user $HOME directories silently.
+  To refresh your desktop user session with the upgraded release:
+    aero7-glass-setup
+  If GDM login overlay is enabled, also refresh it as root:
+    sudo aero7-glass-setup --user <username> --with-gdm
+  Then log out and log back in to reload GNOME Shell extensions cleanly.
+EOF
+else
+  cat <<'EOF'
 [aero7-glass-suite] Installed clean-room assets to /usr/share/aero7-glass-suite/.
   To enable for your desktop user (non-destructive user-space install):
     aero7-glass-setup
-  To also enable the optional GDM login overlay (preserves immutable .aero7-backup):
+  To also enable the optional GDM login overlay (preserves .aero7-backup + .aero7-backup.meta):
     sudo aero7-glass-setup --user <username> --with-gdm
   To roll back cleanly at any time:
-    aero7-glass-rollback
+    aero7-glass-setup --uninstall
+    (or: aero7-glass-rollback)
 EOF
+fi
 
 %preun
 if [ "$1" -eq 0 ]; then
   echo "[aero7-glass-suite] Removing package files from /usr/share/aero7-glass-suite/."
-  echo "[aero7-glass-suite] If not already done, run 'aero7-glass-rollback' (or 'sudo aero7-glass-rollback --user <username> --restore-gdm') before removing to reset user GSettings/GDM."
+  echo "[aero7-glass-suite] Before uninstalling, run 'aero7-glass-setup --uninstall' (or 'sudo aero7-glass-rollback --user <username> --restore-gdm') to reset user GSettings/GDM cleanly."
+fi
+
+%postun
+if [ "$1" -eq 0 ]; then
+  echo "[aero7-glass-suite] Removed /usr/share/aero7-glass-suite/ without modifying any user home directories."
+  echo "[aero7-glass-suite] If a user session was still active, run 'aero7-glass-setup --uninstall' before removal or manually disable aero7-glass@aero7-theme in GNOME Extensions."
 fi
 
 %files
 %license LICENSE
 %doc README.md
 %doc INSTALL_GUIDE.md
+# Bundled from docs/RELEASE_NOTES_v1.8.md by packaging/build_release.py
 %doc RELEASE_NOTES.md
 %{_bindir}/aero7-glass-setup
 %{_bindir}/aero7-glass-rollback

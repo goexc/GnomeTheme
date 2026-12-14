@@ -2,13 +2,19 @@
 set -euo pipefail
 
 # Aero7 Glass Suite Clean Rollback / Uninstaller for AlmaLinux 10
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
 RESTORE_GDM=0
+FORCE_RESTORE_GDM=0
 RESTORE_POTPLAYER_MIME=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --user)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "[ERROR] --user requires a username argument." >&2
+        echo "Usage: $0 [--user <username>] [--restore-gdm] [--force] [--restore-potplayer-mime]" >&2
+        exit 1
+      fi
       TARGET_USER="$2"
       shift 2
       ;;
@@ -16,25 +22,34 @@ while [[ $# -gt 0 ]]; do
       RESTORE_GDM=1
       shift
       ;;
+    --force)
+      FORCE_RESTORE_GDM=1
+      shift
+      ;;
     --restore-potplayer-mime)
       RESTORE_POTPLAYER_MIME=1
       shift
       ;;
     *)
-      echo "Usage: $0 [--user <username>] [--restore-gdm] [--restore-potplayer-mime]" >&2
+      echo "Usage: $0 [--user <username>] [--restore-gdm] [--force] [--restore-potplayer-mime]" >&2
       exit 1
       ;;
   esac
 done
 
 TARGET_UID="$(id -u "$TARGET_USER")"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
 TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+if [[ -z "$TARGET_HOME" || ! -d "$TARGET_HOME" || "$TARGET_HOME" == "/" ]]; then
+  echo "[ERROR] Invalid or non-existent home directory for user '${TARGET_USER}': '${TARGET_HOME}'" >&2
+  exit 1
+fi
 EXT_UUID="aero7-glass@aero7-theme"
 
 run_as_user() {
-  if [[ "$USER" == "$TARGET_USER" ]]; then
-    XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TARGET_UID}/bus" \
+  if [[ "$(id -un)" == "$TARGET_USER" ]]; then
+    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/${TARGET_UID}}" \
+    DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/${TARGET_UID}/bus}" \
     bash -c "$*"
   elif command -v runuser >/dev/null 2>&1; then
     runuser -u "${TARGET_USER}" -- env \
@@ -58,6 +73,9 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gsettings reset org.gnome.desktop.interface cursor-theme" || true
   run_as_user "gsettings reset org.gnome.desktop.interface cursor-size" || true
   run_as_user "gsettings reset org.gnome.desktop.interface font-name" || true
+  run_as_user "gsettings reset org.gnome.desktop.interface document-font-name" 2>/dev/null || true
+  run_as_user "gsettings reset org.gnome.desktop.interface monospace-font-name" 2>/dev/null || true
+  run_as_user "gsettings reset org.gnome.desktop.interface text-scaling-factor" 2>/dev/null || true
   run_as_user "gsettings reset org.gnome.desktop.interface font-antialiasing" || true
   run_as_user "gsettings reset org.gnome.desktop.interface font-hinting" || true
   run_as_user "gsettings reset org.gnome.desktop.interface enable-hot-corners" || true
@@ -72,6 +90,11 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gsettings reset org.gnome.desktop.sound event-sounds" 2>/dev/null || true
   run_as_user "gsettings reset org.gnome.desktop.sound input-feedback-sounds" 2>/dev/null || true
   run_as_user "gsettings reset org.gnome.mutter experimental-features" 2>/dev/null || true
+  AERO7_EXT_SCHEMA="${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}/schemas"
+  if [[ -d "${AERO7_EXT_SCHEMA}" ]]; then
+    run_as_user "gsettings --schemadir '${AERO7_EXT_SCHEMA}' reset org.gnome.shell.extensions.aero7-glass taskbar-height" 2>/dev/null || true
+    run_as_user "gsettings --schemadir '${AERO7_EXT_SCHEMA}' reset org.gnome.shell.extensions.aero7-glass ui-scale-factor" 2>/dev/null || true
+  fi
   USER_THEME_SCHEMA="/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/schemas"
   if [[ -d "${USER_THEME_SCHEMA}" ]]; then
     run_as_user "gsettings --schemadir '${USER_THEME_SCHEMA}' reset org.gnome.shell.extensions.user-theme name" 2>/dev/null || true
@@ -109,22 +132,73 @@ out = [ln for ln in lines if not (ln.strip().startswith(f"{mt}=") and "org.potpl
 p.write_text("".join(out), encoding="utf-8")
 PY
           if [[ "$(id -u)" -eq 0 ]]; then
-            chown "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.config/mimeapps.list" 2>/dev/null || true
+            chown "${TARGET_USER}:${TARGET_GROUP}" "${TARGET_HOME}/.config/mimeapps.list" 2>/dev/null || true
           fi
         fi
       fi
     done
   fi
-  run_as_user "gsettings reset org.gnome.shell favorite-apps" 2>/dev/null || true
+  FAV_BACKUP="${TARGET_HOME}/.config/aero7-glass/pre-install-favorite-apps.txt"
+  if [[ -f "${FAV_BACKUP}" ]]; then
+    if ! python3 - "${TARGET_USER}" "${TARGET_UID}" "${FAV_BACKUP}" <<'PY'
+import ast, os, pwd, re, shlex, shutil, subprocess, sys
+user, uid, backup_path = sys.argv[1], sys.argv[2], sys.argv[3]
+def gset_env():
+    env = os.environ.copy()
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{uid}")
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{uid}/bus")
+    return env
+def gset_cmd(args):
+    try:
+        cur_user = pwd.getpwuid(os.geteuid()).pw_name
+    except KeyError:
+        cur_user = ""
+    if os.geteuid() != 0 or cur_user == user:
+        return ["gsettings", *args]
+    env_args = [f"XDG_RUNTIME_DIR=/run/user/{uid}", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"]
+    if shutil.which("runuser"):
+        return ["runuser", "-u", user, "--", "env", *env_args, "gsettings", *args]
+    return ["su", "-s", "/bin/bash", user, "-c", " ".join(env_args + ["gsettings"] + [shlex.quote(a) for a in args])]
+try:
+    with open(backup_path, encoding="utf-8") as fh:
+        raw = fh.read().strip()
+    if not raw:
+        raise ValueError("empty favorite-apps snapshot")
+    if raw.startswith("@as"):
+        val = "@as []"
+    else:
+        parsed = ast.literal_eval(raw)
+        if not isinstance(parsed, list) or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9._:@+-]+", x) for x in parsed):
+            raise ValueError("invalid favorite-apps snapshot")
+        val = "[" + ", ".join(f"'{e}'" for e in parsed) + "]"
+    subprocess.check_call(gset_cmd(["set", "org.gnome.shell", "favorite-apps", val]), env=gset_env())
+except Exception:
+    sys.exit(1)
+PY
+    then
+      run_as_user "gsettings reset org.gnome.shell favorite-apps" 2>/dev/null || true
+    fi
+  else
+    run_as_user "gsettings reset org.gnome.shell favorite-apps" 2>/dev/null || true
+  fi
 fi
+
+rm -f \
+  "${TARGET_HOME}/.config/aero7-glass/pre-install-favorite-apps.txt" \
+  "${TARGET_HOME}/.config/aero7-glass/.release-version"
 
 rm -rf \
   "${TARGET_HOME}/.themes/Aero7-Glass" \
   "${TARGET_HOME}/.local/share/icons/Aero7-Glass" \
   "${TARGET_HOME}/.local/share/icons/Aero7-Cursors" \
+  "${TARGET_HOME}/.local/share/icons/Aero7-Cursors-Large" \
+  "${TARGET_HOME}/.local/share/icons/Aero7-Cursors-XL" \
   "${TARGET_HOME}/.icons/Aero7-Cursors" \
+  "${TARGET_HOME}/.icons/Aero7-Cursors-Large" \
+  "${TARGET_HOME}/.icons/Aero7-Cursors-XL" \
   "${TARGET_HOME}/.local/share/backgrounds/aero7-glass" \
   "${TARGET_HOME}/.local/share/fonts/aero7-win7" \
+  "${TARGET_HOME}/.config/environment.d/90-aero7-fonts.conf" \
   "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds" \
   "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Cityscape" \
   "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Characters" \
@@ -133,6 +207,7 @@ rm -rf \
   "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Afternoon" \
   "${TARGET_HOME}/.local/share/sounds/Aero7-Sounds-Calligraphy" \
   "${TARGET_HOME}/.config/autostart/aero7-login-sound.desktop" \
+  "${TARGET_HOME}/.config/autostart/aero7-gadgets-restore.desktop" \
   "${TARGET_HOME}/.local/share/aero7-avatars" \
   "${TARGET_HOME}/.local/share/aero7-glass" \
   "${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}" \
@@ -164,6 +239,18 @@ rm -rf \
 # Symmetrically sweep any additional Aero7-Sounds* theme directories
 rm -rf "${TARGET_HOME}/.local/share/sounds"/Aero7-Sounds*
 
+if [[ -f "${TARGET_HOME}/.config/fontconfig/conf.d/65-aero7-win7-fonts.conf.aero7-backup" ]]; then
+  mv -f "${TARGET_HOME}/.config/fontconfig/conf.d/65-aero7-win7-fonts.conf.aero7-backup" "${TARGET_HOME}/.config/fontconfig/conf.d/65-aero7-win7-fonts.conf"
+else
+  rm -f "${TARGET_HOME}/.config/fontconfig/conf.d/65-aero7-win7-fonts.conf"
+fi
+
+if [[ -f "${TARGET_HOME}/.config/environment.d/90-aero7-gsk.conf.aero7-backup" ]]; then
+  mv -f "${TARGET_HOME}/.config/environment.d/90-aero7-gsk.conf.aero7-backup" "${TARGET_HOME}/.config/environment.d/90-aero7-gsk.conf"
+else
+  rm -f "${TARGET_HOME}/.config/environment.d/90-aero7-gsk.conf"
+fi
+
 if command -v fc-cache >/dev/null 2>&1; then
   run_as_user "fc-cache -f" >/dev/null 2>&1 || fc-cache -f >/dev/null 2>&1 || true
 fi
@@ -178,21 +265,64 @@ else
   rm -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css"
 fi
 
+if [[ -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini.aero7-backup" ]]; then
+  mv -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini.aero7-backup" "${TARGET_HOME}/.config/gtk-4.0/settings.ini"
+else
+  rm -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini"
+fi
+
+gresource_has_aero7_marker() {
+  local gres_file="$1"
+  [[ -f "${gres_file}" ]] || return 1
+  if command -v gresource >/dev/null 2>&1; then
+    local res_path
+    for res_path in \
+      /org/gnome/shell/theme/gnome-shell-dark.css \
+      /org/gnome/shell/theme/gnome-shell-light.css \
+      /org/gnome/shell/theme/gnome-shell.css; do
+      if gresource extract "${gres_file}" "${res_path}" 2>/dev/null | grep -Fq -e "aero7-gdm-overlay" -e "aero7-glass/aero7-logon.png"; then
+        return 0
+      fi
+    done
+    return 1
+  fi
+  grep -aFq -e "aero7-gdm-overlay" -e "aero7-glass/aero7-logon.png" "${gres_file}" 2>/dev/null
+}
+
 GRES="/usr/share/gnome-shell/gnome-shell-theme.gresource"
 BACKUP="${GRES}.aero7-backup"
+BACKUP_META="${GRES}.aero7-backup.meta"
 GDM_EXT_DST="/usr/share/gnome-shell/extensions/aero7-logon@aero7-theme"
-if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && ( -f "${BACKUP}" || -d "${GDM_EXT_DST}" || -d "/usr/share/aero7-glass/logon" || -d "/usr/share/icons/Aero7-Cursors" || -f "/etc/dconf/db/gdm.d/99-aero7-glass" ) ) ]]; then
+if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && ( -f "${BACKUP}" || -f "${BACKUP_META}" || -d "${GDM_EXT_DST}" || -d "/usr/share/aero7-glass/logon" || -d "/usr/share/icons/Aero7-Cursors" || -d "/usr/share/icons/Aero7-Cursors-Large" || -d "/usr/share/icons/Aero7-Cursors-XL" || -d "/usr/local/share/fonts/aero7-win7" || -f "/etc/fonts/conf.d/65-aero7-win7-fonts.conf" || -f "/etc/dconf/db/gdm.d/99-aero7-glass" ) ) ]]; then
   if [[ "$(id -u)" -eq 0 ]]; then
     if [[ -f "${BACKUP}" ]]; then
-      install -m 0644 "${BACKUP}" "${GRES}"
-      rm -f "${BACKUP}"
-      echo "[Aero7-Glass] Original GDM gresource restored."
+      SKIP_STALE_GDM_RESTORE=0
+      if [[ "${FORCE_RESTORE_GDM}" -ne 1 && -f "${BACKUP_META}" ]]; then
+        META_GNOME_VER="$(grep -E '^GNOME_SHELL_VER=' "${BACKUP_META}" 2>/dev/null | head -n 1 | cut -d= -f2- || true)"
+        CUR_GNOME_VER="$(gnome-shell --version 2>/dev/null | head -n 1 || true)"
+        if [[ -n "${META_GNOME_VER}" && -n "${CUR_GNOME_VER}" && "${META_GNOME_VER}" != "unknown" && "${META_GNOME_VER}" != "${CUR_GNOME_VER}" ]] && ! gresource_has_aero7_marker "${GRES}"; then
+          SKIP_STALE_GDM_RESTORE=1
+          echo "[WARN] Stock GDM gresource was already updated by GNOME Shell upgrade ('${META_GNOME_VER}' -> '${CUR_GNOME_VER}') and contains no Aero7 overlay; skipping stale backup restore to protect upstream GNOME Shell (pass --force to override)." >&2
+        fi
+      fi
+      if [[ "${SKIP_STALE_GDM_RESTORE}" -eq 0 ]]; then
+        install -m 0644 "${BACKUP}" "${GRES}"
+        rm -f "${BACKUP}" "${BACKUP_META}"
+        echo "[Aero7-Glass] Original GDM gresource restored."
+      fi
+    elif [[ -f "${BACKUP_META}" ]]; then
+      rm -f "${BACKUP_META}"
     fi
     rm -rf /usr/share/backgrounds/aero7-glass
     rm -rf /usr/share/aero7-glass/logon
     rmdir /usr/share/aero7-glass 2>/dev/null || true
-    rm -rf /usr/share/icons/Aero7-Cursors
+    rm -rf /usr/share/icons/Aero7-Cursors /usr/share/icons/Aero7-Cursors-Large /usr/share/icons/Aero7-Cursors-XL
+    rm -rf /usr/local/share/fonts/aero7-win7
+    rm -f /etc/fonts/conf.d/65-aero7-win7-fonts.conf
     rm -rf /usr/share/gnome-shell/extensions/aero7-logon@aero7-theme
+    if command -v fc-cache >/dev/null 2>&1; then
+      fc-cache -f >/dev/null 2>&1 || true
+    fi
     if [[ -f /etc/dconf/db/gdm.d/99-aero7-glass ]]; then
       rm -f /etc/dconf/db/gdm.d/99-aero7-glass
     fi

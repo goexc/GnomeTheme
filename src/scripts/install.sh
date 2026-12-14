@@ -12,13 +12,18 @@ else
   exit 1
 fi
 
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
 WITH_GDM=0
 WITH_POTPLAYER_MIME=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --user)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "[ERROR] --user requires a username argument." >&2
+        echo "Usage: $0 [--user <username>] [--with-gdm] [--with-potplayer-mime]" >&2
+        exit 1
+      fi
       TARGET_USER="$2"
       shift 2
       ;;
@@ -39,13 +44,18 @@ while [[ $# -gt 0 ]]; do
 done
 
 TARGET_UID="$(id -u "$TARGET_USER")"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
 TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+if [[ -z "$TARGET_HOME" || ! -d "$TARGET_HOME" || "$TARGET_HOME" == "/" ]]; then
+  echo "[ERROR] Invalid or non-existent home directory for user '${TARGET_USER}': '${TARGET_HOME}'" >&2
+  exit 1
+fi
 EXT_UUID="aero7-glass@aero7-theme"
 
 run_as_user() {
-  if [[ "$USER" == "$TARGET_USER" ]]; then
-    XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TARGET_UID}/bus" \
+  if [[ "$(id -un)" == "$TARGET_USER" ]]; then
+    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/${TARGET_UID}}" \
+    DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/${TARGET_UID}/bus}" \
     bash -c "$*"
   elif command -v runuser >/dev/null 2>&1; then
     runuser -u "${TARGET_USER}" -- env \
@@ -69,12 +79,31 @@ if [[ -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css" && ! -f "${TARGET_HOME}/.confi
 fi
 cp "${DIST_DIR}/themes/Aero7-Glass/gtk-4.0/gtk.css" "${TARGET_HOME}/.config/gtk-4.0/gtk.css"
 
-# 2. Install Icon & XCursor Themes
+# 1b. Configure crisp GTK 4.16 manual hinted font rendering (eliminates fractional-scale blur)
+if [[ -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini" && ! -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini.aero7-backup" ]]; then
+  cp "${TARGET_HOME}/.config/gtk-4.0/settings.ini" "${TARGET_HOME}/.config/gtk-4.0/settings.ini.aero7-backup"
+fi
+cat > "${TARGET_HOME}/.config/gtk-4.0/settings.ini" <<'GTK4INI'
+[Settings]
+gtk-font-rendering=manual
+gtk-hint-font-metrics=true
+gtk-xft-antialias=1
+gtk-xft-hinting=1
+gtk-xft-hintstyle=hintfull
+gtk-xft-rgba=rgb
+GTK4INI
+
+# 2. Install Icon & XCursor Themes (Standard, Large & Extra Large Win7 Aero system schemes)
 mkdir -p "${TARGET_HOME}/.local/share/icons" "${TARGET_HOME}/.icons"
-rm -rf "${TARGET_HOME}/.local/share/icons/Aero7-Glass" "${TARGET_HOME}/.local/share/icons/Aero7-Cursors" "${TARGET_HOME}/.icons/Aero7-Cursors"
+rm -rf "${TARGET_HOME}/.local/share/icons/Aero7-Glass"
 cp -r "${DIST_DIR}/icons/Aero7-Glass" "${TARGET_HOME}/.local/share/icons/Aero7-Glass"
-cp -r "${DIST_DIR}/cursors/Aero7-Cursors" "${TARGET_HOME}/.local/share/icons/Aero7-Cursors"
-ln -s "${TARGET_HOME}/.local/share/icons/Aero7-Cursors" "${TARGET_HOME}/.icons/Aero7-Cursors"
+for cur_theme in Aero7-Cursors Aero7-Cursors-Large Aero7-Cursors-XL; do
+  rm -rf "${TARGET_HOME}/.local/share/icons/${cur_theme}" "${TARGET_HOME}/.icons/${cur_theme}"
+  if [[ -d "${DIST_DIR}/cursors/${cur_theme}" ]]; then
+    cp -r "${DIST_DIR}/cursors/${cur_theme}" "${TARGET_HOME}/.local/share/icons/${cur_theme}"
+    ln -s "${TARGET_HOME}/.local/share/icons/${cur_theme}" "${TARGET_HOME}/.icons/${cur_theme}"
+  fi
+done
 
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f -t "${TARGET_HOME}/.local/share/icons/Aero7-Glass" >/dev/null 2>&1 || true
@@ -94,19 +123,118 @@ if command -v rsvg-convert >/dev/null 2>&1; then
   fi
 fi
 
-# 3b. Install Optional Local BYOA Fonts (e.g. Segoe UI from Windows 7)
+# 3b. Install Optional Local BYOA Fonts (Segoe UI, Microsoft YaHei, Consolas, SimSun; .ttf/.ttc)
 FONT_INSTALLED_SEGOE=0
-if [[ -d "${DIST_DIR}/fonts" ]] && compgen -G "${DIST_DIR}/fonts/*.ttf" >/dev/null; then
+FONT_INSTALLED_MSYH=0
+FONT_INSTALLED_CONSOLA=0
+if [[ -d "${DIST_DIR}/fonts" ]] && { compgen -G "${DIST_DIR}/fonts/*.ttf" >/dev/null || compgen -G "${DIST_DIR}/fonts/*.ttc" >/dev/null; }; then
   FONT_DIR="${TARGET_HOME}/.local/share/fonts/aero7-win7"
   mkdir -p "${FONT_DIR}"
-  cp "${DIST_DIR}/fonts/"*.ttf "${FONT_DIR}/"
+  for _fext in ttf ttc; do
+    if compgen -G "${DIST_DIR}/fonts/*.${_fext}" >/dev/null; then
+      cp "${DIST_DIR}/fonts/"*."${_fext}" "${FONT_DIR}/"
+    fi
+  done
   if [[ -f "${FONT_DIR}/segoeui.ttf" ]]; then
     FONT_INSTALLED_SEGOE=1
   fi
-  if command -v fc-cache >/dev/null 2>&1; then
-    run_as_user "fc-cache -f '${FONT_DIR}'" >/dev/null 2>&1 || fc-cache -f "${FONT_DIR}" >/dev/null 2>&1 || true
+  if [[ -f "${FONT_DIR}/msyh.ttf" || -f "${FONT_DIR}/msyh.ttc" ]]; then
+    FONT_INSTALLED_MSYH=1
   fi
-  echo "[Aero7-Glass] Installed local BYOA fonts -> ${FONT_DIR}"
+  if [[ -f "${FONT_DIR}/consola.ttf" ]]; then
+    FONT_INSTALLED_CONSOLA=1
+  fi
+  echo "[Aero7-Glass] Installed local BYOA fonts -> ${FONT_DIR} (Segoe=${FONT_INSTALLED_SEGOE}, YaHei=${FONT_INSTALLED_MSYH}, Consolas=${FONT_INSTALLED_CONSOLA})"
+fi
+
+# 3b-bis. Install Fontconfig crisp hinting + Segoe UI/Microsoft YaHei fallback profile & FreeType v40 env
+if [[ -f "${DIST_DIR}/fontconfig/65-aero7-win7-fonts.conf" ]]; then
+  FC_CONF_DIR="${TARGET_HOME}/.config/fontconfig/conf.d"
+  FC_CONF_DST="${FC_CONF_DIR}/65-aero7-win7-fonts.conf"
+  mkdir -p "${FC_CONF_DIR}"
+  if [[ -f "${FC_CONF_DST}" && ! -f "${FC_CONF_DST}.aero7-backup" ]]; then
+    if ! grep -Fq "Aero7 Glass Suite" "${FC_CONF_DST}" 2>/dev/null; then
+      cp "${FC_CONF_DST}" "${FC_CONF_DST}.aero7-backup"
+    fi
+  fi
+  cp "${DIST_DIR}/fontconfig/65-aero7-win7-fonts.conf" "${FC_CONF_DST}"
+  echo "[Aero7-Glass] Installed Fontconfig crisp profile -> ${FC_CONF_DST}"
+fi
+
+ENV_D_DIR="${TARGET_HOME}/.config/environment.d"
+mkdir -p "${ENV_D_DIR}"
+cat > "${ENV_D_DIR}/90-aero7-fonts.conf" <<'FTENV'
+# Aero7 Glass Suite (ADR-0003): FreeType TrueType v40 ClearType-compatible bytecode interpreter
+FREETYPE_PROPERTIES=truetype:interpreter-version=40
+FTENV
+
+# 3b-ii. M16.4: Guard GTK4 against Lavapipe (lvp_icd) CPU-Vulkan fallback on VMs / non-Vulkan GPUs.
+# Only apply GSK_RENDERER=ngl when NO hardware KMS GPU driver + matching hardware Vulkan ICD is active;
+# preserve native hardware GskVulkanRenderer on bare-metal NVIDIA / AMD / Intel GPUs.
+detect_hardware_vulkan_gpu() {
+  local icd_dirs=("/usr/share/vulkan/icd.d" "/etc/vulkan/icd.d")
+  local drv_link drv_name icd_dir
+  for drv_link in /sys/class/drm/card*/device/driver; do
+    [[ -L "${drv_link}" ]] || continue
+    drv_name="$(basename "$(readlink -f "${drv_link}" 2>/dev/null || true)")"
+    case "${drv_name}" in
+      nvidia)
+        for icd_dir in "${icd_dirs[@]}"; do
+          if compgen -G "${icd_dir}/nvidia_icd*.json" >/dev/null 2>&1; then
+            echo "nvidia"
+            return 0
+          fi
+        done
+        ;;
+      amdgpu|radeon)
+        for icd_dir in "${icd_dirs[@]}"; do
+          if compgen -G "${icd_dir}/radeon_icd*.json" >/dev/null 2>&1 || compgen -G "${icd_dir}/amd_icd*.json" >/dev/null 2>&1; then
+            echo "${drv_name}"
+            return 0
+          fi
+        done
+        ;;
+      i915|xe)
+        for icd_dir in "${icd_dirs[@]}"; do
+          if compgen -G "${icd_dir}/intel_icd*.json" >/dev/null 2>&1 || compgen -G "${icd_dir}/intel_hasvk_icd*.json" >/dev/null 2>&1; then
+            echo "${drv_name}"
+            return 0
+          fi
+        done
+        ;;
+      nouveau)
+        for icd_dir in "${icd_dirs[@]}"; do
+          if compgen -G "${icd_dir}/nouveau_icd*.json" >/dev/null 2>&1; then
+            echo "nouveau"
+            return 0
+          fi
+        done
+        ;;
+    esac
+  done
+  return 1
+}
+
+GSK_ENV_FILE="${ENV_D_DIR}/90-aero7-gsk.conf"
+HW_VULKAN_DRV="$(detect_hardware_vulkan_gpu 2>/dev/null || true)"
+if [[ -n "${HW_VULKAN_DRV}" ]]; then
+  if [[ -f "${GSK_ENV_FILE}" ]] && grep -q "Aero7 Glass Suite" "${GSK_ENV_FILE}" 2>/dev/null; then
+    rm -f "${GSK_ENV_FILE}"
+  fi
+  echo "[Aero7-Glass] Hardware Vulkan GPU detected (${HW_VULKAN_DRV}) -> keeping native GTK4 Vulkan renderer"
+else
+  if [[ -f "${GSK_ENV_FILE}" && ! -f "${GSK_ENV_FILE}.aero7-backup" ]] && ! grep -q "Aero7 Glass Suite" "${GSK_ENV_FILE}" 2>/dev/null; then
+    cp -a "${GSK_ENV_FILE}" "${GSK_ENV_FILE}.aero7-backup"
+  fi
+  cat > "${GSK_ENV_FILE}" <<'GSKENV'
+# Aero7 Glass Suite (M16.4): Avoid CPU Lavapipe (lvp_icd) software Vulkan fallback in VMs / non-Vulkan GPUs
+GSK_RENDERER=ngl
+GSKENV
+  echo "[Aero7-Glass] No hardware Vulkan GPU detected -> installed GTK4 NGL guard (${GSK_ENV_FILE})"
+fi
+
+if command -v fc-cache >/dev/null 2>&1; then
+  run_as_user "fc-cache -f" >/dev/null 2>&1 || fc-cache -f >/dev/null 2>&1 || true
 fi
 
 # 3c. Install Aero7 Sound Themes (all Aero7-Sounds* schemes: open-source crystal fallbacks or local BYOA Win7)
@@ -163,8 +291,13 @@ fi
 EXT_DIR="${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}"
 mkdir -p "${TARGET_HOME}/.local/share/gnome-shell/extensions"
 rm -rf "${EXT_DIR}"
-cp -r "${DIST_DIR}/extension/${EXT_UUID}" "${EXT_DIR}"
+mkdir -p "${EXT_DIR}"
+cp -a "${DIST_DIR}/extension/${EXT_UUID}/." "${EXT_DIR}/"
 glib-compile-schemas "${EXT_DIR}/schemas"
+
+# Shared canonical common directory for all native GTK4 Aero7 apps
+AERO_APPS_DIR="${TARGET_HOME}/.local/share/aero7-apps"
+AERO_COMMON_DIR="${AERO_APPS_DIR}/common"
 
 # 4b. Install Native GTK4 Aero7 File Explorer (1:1 Windows 7 Explorer)
 EXPLORER_DIR="${TARGET_HOME}/.local/share/aero7-explorer"
@@ -173,10 +306,12 @@ APPS_DIR="${TARGET_HOME}/.local/share/applications"
 if [[ -d "${DIST_DIR}/explorer" ]]; then
   mkdir -p "${TARGET_HOME}/.local/bin" "${APPS_DIR}"
   rm -rf "${EXPLORER_DIR}"
-  cp -r "${DIST_DIR}/explorer" "${EXPLORER_DIR}"
+  mkdir -p "${EXPLORER_DIR}"
+  cp -a "${DIST_DIR}/explorer/." "${EXPLORER_DIR}/"
   chmod +x "${EXPLORER_DIR}/aero7_explorer.py"
   cat > "${EXPLORER_BIN}" <<EOF
 #!/usr/bin/env bash
+export PYTHONPATH="${AERO_COMMON_DIR}\${PYTHONPATH:+:\${PYTHONPATH}}"
 exec python3 "${EXPLORER_DIR}/aero7_explorer.py" "\$@"
 EOF
   chmod +x "${EXPLORER_BIN}"
@@ -194,10 +329,12 @@ rm -f "${APPS_DIR}/org.aero7.TaskMgr.desktop"
 if [[ -d "${DIST_DIR}/taskmgr" ]]; then
   mkdir -p "${TARGET_HOME}/.local/bin" "${APPS_DIR}"
   rm -rf "${TASKMGR_DIR}"
-  cp -r "${DIST_DIR}/taskmgr" "${TASKMGR_DIR}"
+  mkdir -p "${TASKMGR_DIR}"
+  cp -a "${DIST_DIR}/taskmgr/." "${TASKMGR_DIR}/"
   chmod +x "${TASKMGR_DIR}/aero7_taskmgr.py"
   cat > "${TASKMGR_BIN}" <<EOF
 #!/usr/bin/env bash
+export PYTHONPATH="${AERO_COMMON_DIR}\${PYTHONPATH:+:\${PYTHONPATH}}"
 exec python3 "${TASKMGR_DIR}/aero7_taskmgr.py" "\$@"
 EOF
   chmod +x "${TASKMGR_BIN}"
@@ -206,11 +343,11 @@ EOF
 fi
 
 # 4d. Install Native GTK4 Aero7 Core Apps Suite (PhotoViewer, Calc, Notepad, Run, ControlPanel, Gadgets, Snipping, Shutdown)
-AERO_APPS_DIR="${TARGET_HOME}/.local/share/aero7-apps"
 if [[ -d "${DIST_DIR}/apps" ]]; then
   mkdir -p "${TARGET_HOME}/.local/bin" "${APPS_DIR}"
   rm -rf "${AERO_APPS_DIR}"
-  cp -r "${DIST_DIR}/apps" "${AERO_APPS_DIR}"
+  mkdir -p "${AERO_APPS_DIR}"
+  cp -a "${DIST_DIR}/apps/." "${AERO_APPS_DIR}/"
 
   install_aero_app() {
     local sub="$1" py_file="$2" bin_name="$3" desktop_id="$4"
@@ -221,6 +358,7 @@ if [[ -d "${DIST_DIR}/apps" ]]; then
       chmod +x "${script}"
       cat > "${bin_path}" <<EOF
 #!/usr/bin/env bash
+export PYTHONPATH="${AERO_COMMON_DIR}\${PYTHONPATH:+:\${PYTHONPATH}}"
 exec python3 "${script}" "\$@"
 EOF
       chmod +x "${bin_path}"
@@ -245,8 +383,24 @@ EOF
   fi
 fi
 
+# Record system release version marker when installed from an RPM/versioned payload
+if [[ -f "${DIST_DIR}/.release-version" ]]; then
+  mkdir -p "${TARGET_HOME}/.config/aero7-glass"
+  cp -f "${DIST_DIR}/.release-version" "${TARGET_HOME}/.config/aero7-glass/.release-version"
+fi
+
 # Fix ownership if run as root (including newly created parent directories)
 if [[ "$(id -u)" -eq 0 ]]; then
+  TARGET_GROUP="$(id -gn "${TARGET_USER}" 2>/dev/null || echo "${TARGET_USER}")"
+  for pdir in \
+    "${TARGET_HOME}/.config" \
+    "${TARGET_HOME}/.local" \
+    "${TARGET_HOME}/.local/share" \
+    "${TARGET_HOME}/.local/bin"; do
+    if [[ -d "${pdir}" && "$(stat -c '%u' "${pdir}" 2>/dev/null || echo -1)" -eq 0 ]]; then
+      chown "${TARGET_USER}:${TARGET_GROUP}" "${pdir}"
+    fi
+  done
   CHOWN_DIRS=(
     "${TARGET_HOME}/.themes"
     "${TARGET_HOME}/.config/gtk-4.0"
@@ -254,18 +408,21 @@ if [[ "$(id -u)" -eq 0 ]]; then
     "${TARGET_HOME}/.icons"
     "${TARGET_HOME}/.local/share/backgrounds"
     "${TARGET_HOME}/.local/share/gnome-shell"
-    "${TARGET_HOME}/.local/share/aero7-explorer"
-    "${TARGET_HOME}/.local/share/aero7-taskmgr"
-    "${TARGET_HOME}/.local/share/aero7-apps"
-    "${TARGET_HOME}/.local/share/applications"
-    "${TARGET_HOME}/.local/bin"
   )
+  [[ -d "${TARGET_HOME}/.local/share/aero7-explorer" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-explorer")
+  [[ -d "${TARGET_HOME}/.local/share/aero7-taskmgr" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-taskmgr")
+  [[ -d "${TARGET_HOME}/.local/share/aero7-apps" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-apps")
+  [[ -d "${TARGET_HOME}/.local/share/applications" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/applications")
+  [[ -d "${TARGET_HOME}/.local/bin" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/bin")
   [[ -d "${TARGET_HOME}/.local/share/fonts" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/fonts")
   [[ -d "${TARGET_HOME}/.local/share/sounds" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/sounds")
   [[ -d "${TARGET_HOME}/.local/share/aero7-avatars" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-avatars")
   [[ -d "${TARGET_HOME}/.local/share/aero7-glass" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-glass")
+  [[ -d "${TARGET_HOME}/.config/aero7-glass" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/aero7-glass")
   [[ -d "${TARGET_HOME}/.config/autostart" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/autostart")
-  chown -R "${TARGET_USER}:${TARGET_USER}" "${CHOWN_DIRS[@]}"
+  [[ -d "${TARGET_HOME}/.config/fontconfig" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/fontconfig")
+  [[ -d "${TARGET_HOME}/.config/environment.d" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/environment.d")
+  chown -R "${TARGET_USER}:${TARGET_GROUP}" "${CHOWN_DIRS[@]}"
 fi
 
 # 5. Apply User GSettings (safe, non-destructive)
@@ -284,17 +441,24 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gsettings set org.gnome.desktop.interface cursor-theme 'Aero7-Cursors'"
   run_as_user "gsettings set org.gnome.desktop.interface cursor-size 32"
   if [[ "${FONT_INSTALLED_SEGOE}" -eq 1 ]]; then
-    run_as_user "gsettings set org.gnome.desktop.interface font-name 'Segoe UI 10'"
+    run_as_user "gsettings set org.gnome.desktop.interface font-name 'Segoe UI 9'"
+    run_as_user "gsettings set org.gnome.desktop.interface document-font-name 'Segoe UI 9'" 2>/dev/null || true
   else
-    run_as_user "gsettings set org.gnome.desktop.interface font-name 'Noto Sans 10'"
+    run_as_user "gsettings set org.gnome.desktop.interface font-name 'Noto Sans 9'"
   fi
+  if [[ "${FONT_INSTALLED_CONSOLA}" -eq 1 ]]; then
+    run_as_user "gsettings set org.gnome.desktop.interface monospace-font-name 'Consolas 9'" 2>/dev/null || true
+  fi
+  # ADR-0003 (L10-L12): Lock 100% integer compositor scale (built-in Win7 125% UI geometry) and
+  # decouple crisp text size via curated integer-DPI text-scaling-factor (default 1.25 = 120 DPI / 15px @ 9pt)
+  run_as_user "gsettings set org.gnome.desktop.interface text-scaling-factor 1.25" 2>/dev/null || true
   if [[ "${SOUND_THEME_INSTALLED}" -eq 1 ]]; then
     run_as_user "gsettings set org.gnome.desktop.sound event-sounds true" 2>/dev/null || true
     run_as_user "gsettings set org.gnome.desktop.sound theme-name 'Aero7-Sounds'" 2>/dev/null || true
     run_as_user "gsettings set org.gnome.desktop.sound input-feedback-sounds false" 2>/dev/null || true
   fi
   run_as_user "gsettings set org.gnome.desktop.interface font-antialiasing 'rgba'"
-  run_as_user "gsettings set org.gnome.desktop.interface font-hinting 'slight'"
+  run_as_user "gsettings set org.gnome.desktop.interface font-hinting 'full'"
   run_as_user "gsettings set org.gnome.desktop.interface enable-hot-corners false"
   run_as_user "gsettings set org.gnome.desktop.wm.preferences button-layout ':minimize,maximize,close'"
   # Separate Alt+Tab (2D glass switcher) from Super+Tab (Aero7 Flip 3D), matching Windows 7 behavior
@@ -304,8 +468,96 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gsettings set org.gnome.desktop.background picture-uri-dark '${DESK_URI}'"
   run_as_user "gsettings set org.gnome.desktop.background picture-options 'zoom'"
   run_as_user "gsettings set org.gnome.desktop.screensaver picture-uri '${LOGON_URI}'"
-  # Path 1: Enable native Wayland fractional scaling (125%/150% Win7 DPI parity) + crisp XWayland scaling
-  run_as_user "gsettings set org.gnome.mutter experimental-features \"['scale-monitor-framebuffer', 'xwayland-native-scaling']\"" 2>/dev/null || true
+  # ADR-0003 L10: Disable Wayland fractional scaling (`scale-monitor-framebuffer`) to keep 100% integer 1:1 pixel output
+  python3 - "${TARGET_USER}" "${TARGET_UID}" <<'PY' 2>/dev/null || true
+import ast, os, pwd, shlex, shutil, subprocess, sys
+user, uid = sys.argv[1], sys.argv[2]
+def run_cmd(args):
+    env = os.environ.copy()
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{uid}")
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{uid}/bus")
+    try:
+        cur_user = pwd.getpwuid(os.geteuid()).pw_name
+    except KeyError:
+        cur_user = ""
+    if os.geteuid() != 0 or cur_user == user:
+        cmd = args
+    elif shutil.which("runuser"):
+        cmd = ["runuser", "-u", user, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus", *args]
+    else:
+        cmd = ["su", "-s", "/bin/bash", user, "-c", f"XDG_RUNTIME_DIR=/run/user/{uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus " + " ".join(shlex.quote(a) for a in args)]
+    return subprocess.run(cmd, capture_output=True, text=True, env=env)
+
+r = run_cmd(["gsettings", "get", "org.gnome.mutter", "experimental-features"])
+if r.returncode == 0:
+    raw = r.stdout.strip()
+    feats = [] if raw.startswith("@as") else ast.literal_eval(raw)
+    cleaned = [f for f in feats if f not in ("scale-monitor-framebuffer", "xwayland-native-scaling")]
+    val = "@as []" if not cleaned else "[" + ", ".join(f"'{e}'" for e in cleaned) + "]"
+    run_cmd(["gsettings", "set", "org.gnome.mutter", "experimental-features", val])
+
+if shutil.which("gdctl"):
+    import re
+    sr = run_cmd(["gdctl", "show"])
+    if sr.returncode == 0 and sr.stdout:
+        # Parse Mutter 49 `gdctl show` tree blocks to safely lock 100% integer scale (1.0x)
+        monitors = []
+        in_logical = False
+        in_mon_list = False
+        cur = None
+        for ln in sr.stdout.splitlines():
+            if "Logical monitors:" in ln:
+                in_logical = True
+                continue
+            if not in_logical:
+                continue
+            if re.search(r"Logical monitor #\d+", ln):
+                cur = {"x": 0, "y": 0, "scale": 1.0, "primary": False, "connectors": []}
+                monitors.append(cur)
+                in_mon_list = False
+                continue
+            if cur is None:
+                continue
+            m_pos = re.search(r"Position:\s*\((\d+),\s*(\d+)\)", ln)
+            if m_pos:
+                cur["x"], cur["y"] = int(m_pos.group(1)), int(m_pos.group(2))
+                continue
+            m_sc = re.search(r"Scale:\s*([0-9.]+)", ln)
+            if m_sc:
+                cur["scale"] = float(m_sc.group(1))
+                continue
+            if "Primary: yes" in ln:
+                cur["primary"] = True
+                continue
+            if re.search(r"Monitors:\s*\(\d+\)", ln):
+                in_mon_list = True
+                continue
+            if in_mon_list:
+                cleaned_ln = re.sub(r"^[\s│├└─|`+-]+", "", ln)
+                m_conn = re.match(r"([A-Za-z][A-Za-z0-9._-]+)\s*\(", cleaned_ln)
+                if m_conn:
+                    cur["connectors"].append(m_conn.group(1))
+        if monitors and any(abs(m["scale"] - 1.0) > 0.02 for m in monitors):
+            argv = ["gdctl", "set", "-P"]
+            for m in monitors:
+                if not m["connectors"]:
+                    continue
+                argv.append("-L")
+                for c in m["connectors"]:
+                    argv.extend(["-M", c])
+                argv.extend(["--scale", "1"])
+                if m["primary"]:
+                    argv.append("--primary")
+                if len(monitors) > 1:
+                    argv.extend(["--x", str(m["x"]), "--y", str(m["y"])])
+            if "-M" in argv:
+                run_cmd(argv)
+PY
+  # Ensure Aero7 Shell extension uses Win7 125% UI baseline (50px taskbar, ui-scale-factor=1.25) on 100% integer screen
+  if [[ -d "${EXT_DIR}/schemas" ]]; then
+    run_as_user "gsettings --schemadir '${EXT_DIR}/schemas' set org.gnome.shell.extensions.aero7-glass taskbar-height 50" 2>/dev/null || true
+    run_as_user "gsettings --schemadir '${EXT_DIR}/schemas' set org.gnome.shell.extensions.aero7-glass ui-scale-factor 1.25" 2>/dev/null || true
+  fi
 
   # Enable User Theme extension if installed (supports both live and post-relogin activation)
   if [[ -d "/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com" ]]; then
@@ -319,15 +571,28 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   # Ensure aero7-glass and user-theme are enabled; disable stock non-draggable
   # desktop-icons (replaced by Aero7 native draggable Win7 desktop icons) and distro watermark logo
   python3 - "${TARGET_USER}" "${TARGET_UID}" "${EXT_UUID}" <<'PY'
-import ast, os, shutil, subprocess, sys
+import ast, os, pwd, shlex, shutil, subprocess, sys
 user, uid, uuid = sys.argv[1], sys.argv[2], sys.argv[3]
+def gset_env():
+    env = os.environ.copy()
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{uid}")
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{uid}/bus")
+    return env
+
 def gset_cmd(args):
+    try:
+        cur_user = pwd.getpwuid(os.geteuid()).pw_name
+    except KeyError:
+        cur_user = ""
+    if os.geteuid() != 0 or cur_user == user:
+        return ["gsettings", *args]
     env_args = [f"XDG_RUNTIME_DIR=/run/user/{uid}", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"]
     if shutil.which("runuser"):
         return ["runuser", "-u", user, "--", "env", *env_args, "gsettings", *args]
-    return ["su", "-s", "/bin/bash", user, "-c", " ".join(env_args + ["gsettings"] + [f"'{a}'" for a in args])]
+    return ["su", "-s", "/bin/bash", user, "-c", " ".join(env_args + ["gsettings"] + [shlex.quote(a) for a in args])]
 
-raw = subprocess.check_output(gset_cmd(["get", "org.gnome.shell", "enabled-extensions"]), text=True).strip()
+env = gset_env()
+raw = subprocess.check_output(gset_cmd(["get", "org.gnome.shell", "enabled-extensions"]), text=True, env=env).strip()
 exts = [] if raw.startswith("@as") else ast.literal_eval(raw)
 
 # Remove distro watermark logo and stock non-draggable desktop-icons (restored on uninstall)
@@ -349,7 +614,7 @@ for w in wanted:
         exts.append(w)
 
 val = "[" + ", ".join(f"'{e}'" for e in exts) + "]"
-subprocess.check_call(gset_cmd(["set", "org.gnome.shell", "enabled-extensions", val]))
+subprocess.check_call(gset_cmd(["set", "org.gnome.shell", "enabled-extensions", val]), env=env)
 PY
   run_as_user "gsettings reset org.gnome.shell disabled-extensions" 2>/dev/null || true
   run_as_user "gnome-extensions disable background-logo@fedorahosted.org" 2>/dev/null || true
@@ -380,14 +645,27 @@ PY
     fi
   fi
   if [[ -f "${APPS_DIR}/org.aero7.Explorer.desktop" ]]; then
-    python3 - "${TARGET_USER}" "${TARGET_UID}" <<'PY'
-import ast, shutil, subprocess, sys
-user, uid = sys.argv[1], sys.argv[2]
+    FAV_BACKUP="${TARGET_HOME}/.config/aero7-glass/pre-install-favorite-apps.txt"
+    python3 - "${TARGET_USER}" "${TARGET_UID}" "${FAV_BACKUP}" <<'PY'
+import ast, os, pwd, shlex, shutil, subprocess, sys
+user, uid, fav_backup = sys.argv[1], sys.argv[2], sys.argv[3]
+def gset_env():
+    env = os.environ.copy()
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{uid}")
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{uid}/bus")
+    return env
+
 def gset_cmd(args):
+    try:
+        cur_user = pwd.getpwuid(os.geteuid()).pw_name
+    except KeyError:
+        cur_user = ""
+    if os.geteuid() != 0 or cur_user == user:
+        return ["gsettings", *args]
     env_args = [f"XDG_RUNTIME_DIR=/run/user/{uid}", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus"]
     if shutil.which("runuser"):
         return ["runuser", "-u", user, "--", "env", *env_args, "gsettings", *args]
-    return ["su", "-s", "/bin/bash", user, "-c", " ".join(env_args + ["gsettings"] + [f"'{a}'" for a in args])]
+    return ["su", "-s", "/bin/bash", user, "-c", " ".join(env_args + ["gsettings"] + [shlex.quote(a) for a in args])]
 replacements = {
     "org.gnome.Nautilus.desktop": "org.aero7.Explorer.desktop",
     "org.gnome.TextEditor.desktop": "org.aero7.Notepad.desktop",
@@ -396,7 +674,12 @@ replacements = {
     "org.aero7.TaskMgr.desktop": "org.aero7.TaskManager.desktop",
 }
 try:
-    raw = subprocess.check_output(gset_cmd(["get", "org.gnome.shell", "favorite-apps"]), text=True).strip()
+    env = gset_env()
+    raw = subprocess.check_output(gset_cmd(["get", "org.gnome.shell", "favorite-apps"]), text=True, env=env).strip()
+    if fav_backup and not os.path.exists(fav_backup):
+        os.makedirs(os.path.dirname(fav_backup), exist_ok=True)
+        with open(fav_backup, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(raw + "\n")
     favs = [] if raw.startswith("@as") else ast.literal_eval(raw)
     updated = []
     seen = set()
@@ -408,16 +691,53 @@ try:
     if "org.aero7.Explorer.desktop" not in seen:
         updated.insert(0, "org.aero7.Explorer.desktop")
     val = "[" + ", ".join(f"'{e}'" for e in updated) + "]"
-    subprocess.check_call(gset_cmd(["set", "org.gnome.shell", "favorite-apps", val]))
+    subprocess.check_call(gset_cmd(["set", "org.gnome.shell", "favorite-apps", val]), env=env)
 except Exception:
     pass
 PY
+    if [[ "$(id -u)" -eq 0 && -d "${TARGET_HOME}/.config/aero7-glass" ]]; then
+      chown -R "${TARGET_USER}:${TARGET_GROUP}" "${TARGET_HOME}/.config/aero7-glass"
+    fi
   fi
 else
   echo "[WARN] Active DBus session for UID ${TARGET_UID} not found; skipping live gsettings calls."
 fi
 
-# 6. Optional GDM Login Screen Overlay & Zero-Privilege System GDM Extension (requires root, creates immutable stock backup first)
+# 6. Optional GDM Login Screen Overlay & Zero-Privilege System GDM Extension (requires root, creates stock backup + metadata first)
+gresource_has_aero7_marker() {
+  local gres_file="$1"
+  [[ -f "${gres_file}" ]] || return 1
+  if command -v gresource >/dev/null 2>&1; then
+    local res_path
+    for res_path in \
+      /org/gnome/shell/theme/gnome-shell-dark.css \
+      /org/gnome/shell/theme/gnome-shell-light.css \
+      /org/gnome/shell/theme/gnome-shell.css; do
+      if gresource extract "${gres_file}" "${res_path}" 2>/dev/null | grep -Fq -e "aero7-gdm-overlay" -e "aero7-glass/aero7-logon.png"; then
+        return 0
+      fi
+    done
+    return 1
+  fi
+  grep -aFq -e "aero7-gdm-overlay" -e "aero7-glass/aero7-logon.png" "${gres_file}" 2>/dev/null
+}
+
+write_gdm_backup_meta() {
+  local src_gres="$1" meta_file="$2"
+  local sha ver
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha="$(sha256sum "${src_gres}" | awk '{print $1}')"
+  elif command -v python3 >/dev/null 2>&1; then
+    sha="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "${src_gres}")"
+  else
+    sha="unknown"
+  fi
+  ver="$(gnome-shell --version 2>/dev/null | head -n 1 || true)"
+  [[ -n "${ver}" ]] || ver="unknown"
+  printf 'UPSTREAM_SHA256=%s\nGNOME_SHELL_VER=%s\n' "${sha}" "${ver}" > "${meta_file}"
+  chmod 0644 "${meta_file}"
+}
+
 if [[ "${WITH_GDM}" -eq 1 ]]; then
   if [[ "$(id -u)" -ne 0 ]]; then
     echo "[ERROR] --with-gdm must be run as root (sudo)." >&2
@@ -425,9 +745,18 @@ if [[ "${WITH_GDM}" -eq 1 ]]; then
   fi
   GRES="/usr/share/gnome-shell/gnome-shell-theme.gresource"
   BACKUP="${GRES}.aero7-backup"
+  BACKUP_META="${GRES}.aero7-backup.meta"
   if [[ ! -f "${BACKUP}" ]]; then
     cp -a "${GRES}" "${BACKUP}"
+    write_gdm_backup_meta "${GRES}" "${BACKUP_META}"
     echo "[Aero7-Glass] Backed up original GDM gresource to ${BACKUP}"
+  elif ! gresource_has_aero7_marker "${GRES}"; then
+    # Upstream gnome-shell upgrade replaced the live gresource; refresh backup from the new upstream baseline
+    cp -a "${GRES}" "${BACKUP}"
+    write_gdm_backup_meta "${GRES}" "${BACKUP_META}"
+    echo "[Aero7-Glass] Detected updated upstream GDM gresource (no aero7-gdm-overlay marker); refreshed ${BACKUP} and ${BACKUP_META}."
+  elif [[ ! -f "${BACKUP_META}" ]]; then
+    write_gdm_backup_meta "${BACKUP}" "${BACKUP_META}"
   fi
 
   mkdir -p /usr/share/backgrounds/aero7-glass
@@ -457,17 +786,44 @@ if [[ "${WITH_GDM}" -eq 1 ]]; then
     echo "[Aero7-Glass] Installed system LogonUI sprites -> ${SYS_LOGON_DIR}"
   fi
 
-  # 6a-bis. Install world-readable Aero7-Cursors into /usr/share/icons/ so GDM & lockscreen use white Aero cursors
-  SYS_CURSOR_DIR="/usr/share/icons/Aero7-Cursors"
+  # 6a-bis. Install world-readable Aero7 cursor themes (/usr/share/icons/Aero7-Cursors, Large & XL) into /usr/share/icons/
   GDM_CURSORS_INSTALLED=0
-  if [[ -d "${DIST_DIR}/cursors/Aero7-Cursors" ]]; then
-    mkdir -p /usr/share/icons
-    rm -rf "${SYS_CURSOR_DIR}"
-    cp -r "${DIST_DIR}/cursors/Aero7-Cursors" "${SYS_CURSOR_DIR}"
-    find "${SYS_CURSOR_DIR}" -type d -exec chmod 0755 {} +
-    find "${SYS_CURSOR_DIR}" -type f -exec chmod 0644 {} +
-    GDM_CURSORS_INSTALLED=1
-    echo "[Aero7-Glass] Installed system cursor theme -> ${SYS_CURSOR_DIR}"
+  mkdir -p /usr/share/icons
+  for cur_theme in Aero7-Cursors Aero7-Cursors-Large Aero7-Cursors-XL; do
+    SYS_CURSOR_DIR="/usr/share/icons/${cur_theme}"
+    if [[ -d "${DIST_DIR}/cursors/${cur_theme}" ]]; then
+      rm -rf "${SYS_CURSOR_DIR}"
+      cp -r "${DIST_DIR}/cursors/${cur_theme}" "${SYS_CURSOR_DIR}"
+      find "${SYS_CURSOR_DIR}" -type d -exec chmod 0755 {} +
+      find "${SYS_CURSOR_DIR}" -type f -exec chmod 0644 {} +
+      if [[ "${cur_theme}" == "Aero7-Cursors" ]]; then
+        GDM_CURSORS_INSTALLED=1
+      fi
+      echo "[Aero7-Glass] Installed system cursor theme -> ${SYS_CURSOR_DIR}"
+    fi
+  done
+
+  # 6a-ter. Install system-wide BYOA fonts + Fontconfig profile for GDM login screen when present
+  GDM_SEGOE_INSTALLED=0
+  if [[ -d "${DIST_DIR}/fonts" ]] && { compgen -G "${DIST_DIR}/fonts/*.ttf" >/dev/null || compgen -G "${DIST_DIR}/fonts/*.ttc" >/dev/null; }; then
+    SYS_FONT_DIR="/usr/local/share/fonts/aero7-win7"
+    mkdir -p "${SYS_FONT_DIR}"
+    chmod 0755 /usr/local/share/fonts "${SYS_FONT_DIR}"
+    for _fext in ttf ttc; do
+      if compgen -G "${DIST_DIR}/fonts/*.${_fext}" >/dev/null; then
+        cp "${DIST_DIR}/fonts/"*."${_fext}" "${SYS_FONT_DIR}/"
+      fi
+    done
+    find "${SYS_FONT_DIR}" -type f -exec chmod 0644 {} +
+    [[ -f "${SYS_FONT_DIR}/segoeui.ttf" ]] && GDM_SEGOE_INSTALLED=1
+    echo "[Aero7-Glass] Installed system BYOA fonts for GDM -> ${SYS_FONT_DIR}"
+  fi
+  if [[ -f "${DIST_DIR}/fontconfig/65-aero7-win7-fonts.conf" && -d /etc/fonts/conf.d ]]; then
+    install -m 0644 "${DIST_DIR}/fontconfig/65-aero7-win7-fonts.conf" /etc/fonts/conf.d/65-aero7-win7-fonts.conf
+    echo "[Aero7-Glass] Installed system Fontconfig profile -> /etc/fonts/conf.d/65-aero7-win7-fonts.conf"
+  fi
+  if command -v fc-cache >/dev/null 2>&1; then
+    fc-cache -f >/dev/null 2>&1 || true
   fi
 
   # 6b. Install zero-privilege system GDM extension (aero7-logon@aero7-theme)
@@ -478,7 +834,8 @@ if [[ "${WITH_GDM}" -eq 1 ]]; then
   if [[ -d "${GDM_EXT_SRC}" ]]; then
     mkdir -p /usr/share/gnome-shell/extensions
     rm -rf "${GDM_EXT_DST}"
-    cp -r "${GDM_EXT_SRC}" "${GDM_EXT_DST}"
+    mkdir -p "${GDM_EXT_DST}"
+    cp -a "${GDM_EXT_SRC}/." "${GDM_EXT_DST}/"
     find "${GDM_EXT_DST}" -type d -exec chmod 0755 {} +
     find "${GDM_EXT_DST}" -type f -exec chmod 0644 {} +
     if [[ -d "${GDM_EXT_DST}/schemas" ]] && command -v glib-compile-schemas >/dev/null 2>&1; then
@@ -526,21 +883,79 @@ GDMEOF
       if [[ -s "${GDM_DCONF_FILE}" ]]; then
         printf '\n' >> "${GDM_DCONF_FILE}"
       fi
-      cat >> "${GDM_DCONF_FILE}" <<'GDMEOF'
+      GDM_MERGED_EXTS="$(python3 - /etc/dconf/db/gdm.d "${GDM_EXT_UUID}" <<'PY' 2>/dev/null || true
+import ast, pathlib, sys
+gdm_dir, target_uuid = pathlib.Path(sys.argv[1]), sys.argv[2]
+merged = []
+seen = set()
+if gdm_dir.is_dir():
+    for entry in sorted(gdm_dir.iterdir()):
+        if not entry.is_file() or entry.name == "99-aero7-glass":
+            continue
+        in_shell = False
+        try:
+            lines = entry.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+        for raw_ln in lines:
+            ln = raw_ln.strip()
+            if not ln or ln.startswith("#"):
+                continue
+            if ln.startswith("[") and ln.endswith("]"):
+                in_shell = (ln == "[org/gnome/shell]")
+                continue
+            if in_shell and ln.startswith("enabled-extensions"):
+                _, _, rhs = ln.partition("=")
+                rhs = rhs.strip()
+                if rhs.startswith("@as"):
+                    continue
+                try:
+                    parsed = ast.literal_eval(rhs)
+                except Exception:
+                    continue
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        if isinstance(item, str) and item and item not in seen:
+                            merged.append(item)
+                            seen.add(item)
+if target_uuid not in seen:
+    merged.append(target_uuid)
+if len(merged) > 1:
+    print("[" + ", ".join(f"'{e}'" for e in merged) + "]")
+PY
+)"
+      if [[ -n "${GDM_MERGED_EXTS}" ]]; then
+        cat >> "${GDM_DCONF_FILE}" <<GDMEOF
+[org/gnome/shell]
+disable-user-extensions=false
+enabled-extensions=${GDM_MERGED_EXTS}
+GDMEOF
+      else
+        cat >> "${GDM_DCONF_FILE}" <<'GDMEOF'
 [org/gnome/shell]
 disable-user-extensions=false
 enabled-extensions=['aero7-logon@aero7-theme']
 GDMEOF
+      fi
     fi
-    if [[ "${GDM_CURSORS_INSTALLED}" -eq 1 ]]; then
+    if [[ "${GDM_CURSORS_INSTALLED}" -eq 1 || "${GDM_SEGOE_INSTALLED}" -eq 1 ]]; then
       if [[ -s "${GDM_DCONF_FILE}" ]]; then
         printf '\n' >> "${GDM_DCONF_FILE}"
       fi
-      cat >> "${GDM_DCONF_FILE}" <<'GDMEOF'
-[org/gnome/desktop/interface]
+      echo "[org/gnome/desktop/interface]" >> "${GDM_DCONF_FILE}"
+      if [[ "${GDM_CURSORS_INSTALLED}" -eq 1 ]]; then
+        cat >> "${GDM_DCONF_FILE}" <<'GDMEOF'
 cursor-theme='Aero7-Cursors'
 cursor-size=32
 GDMEOF
+      fi
+      if [[ "${GDM_SEGOE_INSTALLED}" -eq 1 ]]; then
+        cat >> "${GDM_DCONF_FILE}" <<'GDMEOF'
+font-name='Segoe UI 9'
+font-antialiasing='rgba'
+font-hinting='full'
+GDMEOF
+      fi
     fi
     if [[ -s "${GDM_DCONF_FILE}" ]]; then
       chmod 0644 "${GDM_DCONF_FILE}"
@@ -570,7 +985,9 @@ GDMEOF
   echo '  </gresource>' >> "${XML_FILE}"
   echo '</gresources>' >> "${XML_FILE}"
 
+  printf '\n/* aero7-gdm-overlay */\n' >> "${TMP_GDM}/gnome-shell-dark.css"
   cat "${DIST_DIR}/gdm/gdm-overlay.css" >> "${TMP_GDM}/gnome-shell-dark.css"
+  printf '\n/* aero7-gdm-overlay */\n' >> "${TMP_GDM}/gnome-shell-light.css"
   cat "${DIST_DIR}/gdm/gdm-overlay.css" >> "${TMP_GDM}/gnome-shell-light.css"
 
   glib-compile-resources --sourcedir="${TMP_GDM}" --target="${TMP_GDM}/patched.gresource" "${XML_FILE}"
