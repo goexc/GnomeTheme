@@ -54,132 +54,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.aero7_window import (  # noqa: E402
     Aero7AppWindow,
     Aero7DialogWindow,
+    Aero7PropertySheetDialog,
     BaseI18n,
+    Win32MenuPopover,
     make_color_icon,
 )
 
 APP_ID = "org.aero7.SnippingTool"
-COMPACT_W = 336
-COMPACT_H = 152
+COMPACT_W = 348
+COMPACT_H = 120
 EDITOR_DEFAULT_W = 860
 EDITOR_DEFAULT_H = 580
-
-_SNIP_COMPACT_CSS_LOADED = False
-_SNIP_COMPACT_CSS = """
-/* Aero7 Snipping Tool 2K@125% compact launcher calibration (336x152) */
-.sn-toolbar.sn-toolbar-compact {
-  min-height: 32px;
-  padding: 3px 4px;
-}
-
-.sn-toolbar-compact .sn-split-group {
-  margin: 0;
-}
-
-.sn-toolbar-compact button.sn-tb-btn {
-  min-height: 26px;
-  min-width: 0;
-  padding: 0 4px;
-  margin: 0;
-  font-size: 9.2pt;
-}
-
-.sn-toolbar-compact button.sn-split-main {
-  padding: 0 5px 0 4px;
-}
-
-.sn-toolbar-compact button.sn-split-arrow {
-  min-width: 11px;
-  padding: 0 2px;
-}
-
-.sn-compact-sep {
-  min-width: 1px;
-  min-height: 16px;
-  margin: 5px 2px;
-  background-color: rgba(132, 166, 204, 0.48);
-  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.72);
-}
-
-.sn-instruction-strip {
-  padding: 8px 8px 7px 11px;
-  background-color: #ffffff;
-  background-image: none;
-  color: #18283a;
-}
-
-.sn-instruction-text {
-  color: #162434;
-  font-size: 9.3pt;
-  font-weight: 400;
-}
-
-.sn-mode-hint {
-  color: #546c86;
-  font-size: 8.3pt;
-}
-
-button.sn-help-orb-btn {
-  min-width: 24px;
-  min-height: 24px;
-  padding: 2px;
-  margin: 0;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background-color: transparent;
-  background-image: none;
-  box-shadow: none;
-  transition: all 100ms ease;
-}
-
-button.sn-help-orb-btn:hover {
-  border-color: rgba(110, 174, 234, 0.85);
-  background-color: rgba(218, 240, 255, 0.72);
-  background-image: linear-gradient(
-    to bottom,
-    rgba(245, 251, 255, 0.94) 0%,
-    rgba(206, 234, 254, 0.82) 100%
-  );
-  box-shadow: 0 0 5px rgba(84, 184, 255, 0.55);
-}
-
-button.sn-help-orb-btn:active {
-  border-color: #4f84be;
-  background-color: rgba(188, 222, 252, 0.88);
-  background-image: linear-gradient(
-    to bottom,
-    rgba(204, 228, 250, 0.92) 0%,
-    rgba(176, 212, 246, 0.92) 100%
-  );
-  box-shadow: inset 0 1px 2px rgba(14, 52, 96, 0.24);
-}
-
-button.sn-help-orb-btn:focus-visible {
-  outline: 1px dotted #1f4f7a;
-  outline-offset: 1px;
-}
-"""
-
-
-def _ensure_compact_css() -> None:
-    """Install scoped compact-launcher CSS at priority 816 on top of snipping.css (815)."""
-    global _SNIP_COMPACT_CSS_LOADED
-    if _SNIP_COMPACT_CSS_LOADED:
-        return
-    display = Gdk.Display.get_default()
-    if display is None:
-        return
-    prov = Gtk.CssProvider()
-    if hasattr(prov, "load_from_string"):
-        prov.load_from_string(_SNIP_COMPACT_CSS)
-    else:
-        prov.load_from_data(_SNIP_COMPACT_CSS.encode("utf-8"))
-    Gtk.StyleContext.add_provider_for_display(
-        display,
-        prov,
-        Gtk.STYLE_PROVIDER_PRIORITY_USER + 16,
-    )
-    _SNIP_COMPACT_CSS_LOADED = True
 
 MODE_RECT = "rect"
 MODE_FREEFORM = "freeform"
@@ -284,7 +169,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "color.red": "Red",
         "color.blue": "Blue",
         "color.black": "Black",
-        "instr.idle": "Select a snip type from the menu, or click the New button to capture the screen.",
+        "instr.idle": "Select a snip type from the menu,\nor click New to capture the screen.",
         "instr.mode_line": "Mode: {mode}  ·  Delay: {delay}",
         "instr.countdown": "Capturing in {sec} seconds...",
         "instr.countdown_1": "Capturing in 1 second...",
@@ -361,11 +246,11 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "zh-CN": {
         "app.title": "截图工具",
-        "tb.new": "新建",
+        "tb.new": "新建(N)",
         "tb.delay": "延迟",
         "tb.delay_val": "延迟 ({sec}秒)",
         "tb.cancel": "取消",
-        "tb.options": "选项",
+        "tb.options": "选项(O)",
         "tb.save": "保存截图",
         "tb.copy": "复制",
         "tb.pen": "笔",
@@ -382,10 +267,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "delay.0": "无延迟 (0s)",
         "delay.n": "{sec} 秒",
         "delay.1": "1 秒",
-        "menu.file": "文件",
-        "menu.edit": "编辑",
-        "menu.tools": "工具",
-        "menu.help": "帮助",
+        "menu.file": "文件(F)",
+        "menu.edit": "编辑(E)",
+        "menu.tools": "工具(T)",
+        "menu.help": "帮助(H)",
         "menu.new_snip": "新建截图",
         "menu.open_image": "打开图片...",
         "menu.save_as": "另存为...",
@@ -413,7 +298,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "color.red": "红色",
         "color.blue": "蓝色",
         "color.black": "黑色",
-        "instr.idle": "选择截图模式，或单击「新建」按钮开始捕获屏幕。",
+        "instr.idle": "请选择截图模式，或单击「新建」按钮\n开始捕获屏幕。",
         "instr.mode_line": "当前模式: {mode}  ·  延迟: {delay}",
         "instr.countdown": "将在 {sec} 秒后捕获...",
         "instr.countdown_1": "将在 1 秒后捕获...",
@@ -490,11 +375,11 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "zh-TW": {
         "app.title": "剪取工具",
-        "tb.new": "新增",
+        "tb.new": "新增(N)",
         "tb.delay": "延遲",
         "tb.delay_val": "延遲 ({sec}秒)",
         "tb.cancel": "取消",
-        "tb.options": "選項",
+        "tb.options": "選項(O)",
         "tb.save": "儲存剪取",
         "tb.copy": "複製",
         "tb.pen": "畫筆",
@@ -511,10 +396,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "delay.0": "無延遲 (0s)",
         "delay.n": "{sec} 秒",
         "delay.1": "1 秒",
-        "menu.file": "檔案",
-        "menu.edit": "編輯",
-        "menu.tools": "工具",
-        "menu.help": "說明",
+        "menu.file": "檔案(F)",
+        "menu.edit": "編輯(E)",
+        "menu.tools": "工具(T)",
+        "menu.help": "說明(H)",
         "menu.new_snip": "新增剪取",
         "menu.open_image": "開啟圖片...",
         "menu.save_as": "另存新檔...",
@@ -542,7 +427,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "color.red": "紅色",
         "color.blue": "藍色",
         "color.black": "黑色",
-        "instr.idle": "選取剪取模式，或按一下「新增」按鈕開始擷取螢幕。",
+        "instr.idle": "請選取剪取模式，或按一下「新增」按鈕\n開始擷取螢幕。",
         "instr.mode_line": "目前模式: {mode}  ·  延遲: {delay}",
         "instr.countdown": "將於 {sec} 秒後擷取...",
         "instr.countdown_1": "將於 1 秒後擷取...",
@@ -619,11 +504,11 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "ja": {
         "app.title": "Snipping Tool",
-        "tb.new": "新規作成",
+        "tb.new": "新規作成(N)",
         "tb.delay": "遅延",
         "tb.delay_val": "遅延 ({sec}秒)",
         "tb.cancel": "キャンセル",
-        "tb.options": "オプション",
+        "tb.options": "オプション(O)",
         "tb.save": "保存",
         "tb.copy": "コピー",
         "tb.pen": "ペン",
@@ -640,10 +525,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "delay.0": "遅延なし (0s)",
         "delay.n": "{sec} 秒",
         "delay.1": "1 秒",
-        "menu.file": "ファイル",
-        "menu.edit": "編集",
-        "menu.tools": "ツール",
-        "menu.help": "ヘルプ",
+        "menu.file": "ファイル(F)",
+        "menu.edit": "編集(E)",
+        "menu.tools": "ツール(T)",
+        "menu.help": "ヘルプ(H)",
         "menu.new_snip": "新規切り取り",
         "menu.open_image": "画像を開く...",
         "menu.save_as": "名前を付けて保存...",
@@ -671,7 +556,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "color.red": "赤",
         "color.blue": "青",
         "color.black": "黒",
-        "instr.idle": "切り取りモードを選択するか、[新規作成] ボタンをクリックして画面をキャプチャします。",
+        "instr.idle": "切り取りモードを選択するか、[新規作成] を\nクリックして画面をキャプチャします。",
         "instr.mode_line": "モード: {mode}  ·  遅延: {delay}",
         "instr.countdown": "{sec} 秒後にキャプチャします...",
         "instr.countdown_1": "1 秒後にキャプチャします...",
@@ -748,11 +633,11 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "ko": {
         "app.title": "캡처 도구",
-        "tb.new": "새로 만들기",
+        "tb.new": "새로 만들기(N)",
         "tb.delay": "지연",
         "tb.delay_val": "지연 ({sec}초)",
         "tb.cancel": "취소",
-        "tb.options": "옵션",
+        "tb.options": "옵션(O)",
         "tb.save": "저장",
         "tb.copy": "복사",
         "tb.pen": "펜",
@@ -769,10 +654,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "delay.0": "지연 없음 (0s)",
         "delay.n": "{sec}초",
         "delay.1": "1초",
-        "menu.file": "파일",
-        "menu.edit": "편집",
-        "menu.tools": "도구",
-        "menu.help": "도움말",
+        "menu.file": "파일(F)",
+        "menu.edit": "편집(E)",
+        "menu.tools": "도구(T)",
+        "menu.help": "도움말(H)",
         "menu.new_snip": "새 캡처",
         "menu.open_image": "이미지 열기...",
         "menu.save_as": "다른 이름으로 저장...",
@@ -800,7 +685,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "color.red": "빨간색",
         "color.blue": "파란색",
         "color.black": "검은색",
-        "instr.idle": "캡처 모드를 선택하거나 [새로 만들기] 단추를 클릭하여 화면을 캡처하세요.",
+        "instr.idle": "캡처 모드를 선택하거나 [새로 만들기]를\n클릭하여 화면을 캡처하세요.",
         "instr.mode_line": "모드: {mode}  ·  지연: {delay}",
         "instr.countdown": "{sec}초 후에 캡처합니다...",
         "instr.countdown_1": "1초 후에 캡처합니다...",
@@ -1244,37 +1129,43 @@ def make_snip_glyph(
             cr.scale(sc, sc)
 
         if kind == "new":
-            # Iconic Win7 Snipping Tool red-handled scissors over dashed blue selection oval
+            # Iconic Win7 Snipping Tool: red-rimmed white selection oval + silver blades + blue handles
             cr.save()
-            cr.set_dash([2.0, 2.0])
-            cr.set_source_rgba(0.18, 0.48, 0.80, 0.80 * alpha)
-            cr.set_line_width(1.1)
-            cr.arc(8.2, 8.2, 6.2, 0.25, 2.0 * math.pi - 0.55)
+            cr.translate(7.4, 6.2)
+            cr.rotate(-0.22)
+            cr.scale(1.0, 0.72)
+            cr.arc(0.0, 0.0, 5.4, 0.0, math.tau)
+            oval_bg = cairo.LinearGradient(0.0, -5.4, 0.0, 5.4)
+            oval_bg.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.98 * alpha)
+            oval_bg.add_color_stop_rgba(1.0, 0.88, 0.93, 0.99, 0.96 * alpha)
+            cr.set_source(oval_bg)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.90, 0.16, 0.14, 0.96 * alpha)
+            cr.set_line_width(1.35)
             cr.stroke()
             cr.restore()
 
-            # Silver steel blades
-            cr.set_source_rgba(0.32, 0.42, 0.54, 0.96 * alpha)
+            # Silver steel scissor blades angled up-left
+            cr.set_source_rgba(0.36, 0.44, 0.54, 0.98 * alpha)
             cr.set_line_width(1.65)
-            cr.move_to(5.4, 10.6)
-            cr.line_to(14.0, 3.6)
-            cr.move_to(5.4, 5.4)
-            cr.line_to(14.0, 12.2)
+            cr.move_to(9.8, 10.6)
+            cr.line_to(3.8, 4.2)
+            cr.move_to(11.4, 9.0)
+            cr.line_to(6.2, 2.8)
             cr.stroke()
-            # Blade glint
-            cr.set_source_rgba(0.92, 0.96, 1.0, 0.85 * alpha)
-            cr.set_line_width(0.7)
-            cr.move_to(7.5, 8.8)
-            cr.line_to(13.4, 4.1)
+            cr.set_source_rgba(0.94, 0.97, 1.0, 0.86 * alpha)
+            cr.set_line_width(0.65)
+            cr.move_to(9.0, 9.6)
+            cr.line_to(4.6, 4.8)
             cr.stroke()
             # Pivot screw
-            cr.arc(9.4, 7.9, 1.05, 0, 2 * math.pi)
-            cr.set_source_rgba(0.18, 0.26, 0.36, 0.95 * alpha)
+            cr.arc(8.1, 7.6, 0.95, 0, math.tau)
+            cr.set_source_rgba(0.20, 0.28, 0.38, 0.96 * alpha)
             cr.fill()
-            # Glossy Win7 crimson finger loops
-            for cy in (4.5, 11.5):
-                cr.arc(4.0, cy, 2.35, 0, 2 * math.pi)
-                cr.set_source_rgba(0.86, 0.14, 0.14, 0.96 * alpha)
+            # Glossy Win7 sapphire-blue finger loops
+            for lx, ly in ((9.8, 12.6), (13.2, 10.6)):
+                cr.arc(lx, ly, 2.15, 0, math.tau)
+                cr.set_source_rgba(0.10, 0.52, 0.88, 0.98 * alpha)
                 cr.set_line_width(1.55)
                 cr.stroke()
 
@@ -1313,13 +1204,38 @@ def make_snip_glyph(
             cr.stroke()
 
         elif kind == "cancel":
-            # Classic Win7 crimson X cross
-            cr.set_source_rgba(0.82, 0.16, 0.16, 0.96 * alpha)
-            cr.set_line_width(2.2)
-            cr.move_to(3.6, 3.6)
-            cr.line_to(12.4, 12.4)
-            cr.move_to(12.4, 3.6)
-            cr.line_to(3.6, 12.4)
+            # Classic Win7 Snipping Tool Cancel icon: crisp white page + bold crimson X
+            cr.move_to(3.0, 1.8)
+            cr.line_to(10.2, 1.8)
+            cr.line_to(13.0, 4.6)
+            cr.line_to(13.0, 14.2)
+            cr.line_to(3.0, 14.2)
+            cr.close_path()
+            pg = cairo.LinearGradient(0.0, 1.8, 0.0, 14.2)
+            pg.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.98 * alpha)
+            pg.add_color_stop_rgba(1.0, 0.90, 0.93, 0.97, 0.96 * alpha)
+            cr.set_source(pg)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.50, 0.58, 0.68, 0.92 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            # Folded corner
+            cr.move_to(10.0, 1.9)
+            cr.line_to(10.0, 4.7)
+            cr.line_to(12.9, 4.7)
+            cr.set_source_rgba(0.62, 0.69, 0.78, 0.85 * alpha)
+            cr.set_line_width(0.9)
+            cr.stroke()
+            # Bold glossy Win7 crimson X centered on sheet
+            x_grad = cairo.LinearGradient(0.0, 5.0, 0.0, 12.4)
+            x_grad.add_color_stop_rgba(0.0, 0.94, 0.34, 0.32, 0.98 * alpha)
+            x_grad.add_color_stop_rgba(1.0, 0.64, 0.08, 0.08, 0.98 * alpha)
+            cr.set_source(x_grad)
+            cr.set_line_width(2.15)
+            cr.move_to(5.2, 5.4)
+            cr.line_to(10.8, 11.2)
+            cr.move_to(10.8, 5.4)
+            cr.line_to(5.2, 11.2)
             cr.stroke()
 
         elif kind == "options":
@@ -1349,34 +1265,36 @@ def make_snip_glyph(
             cr.stroke()
 
         elif kind == "save":
-            # Classic Win7 sapphire floppy disk
-            cr.rectangle(2.2, 2.0, 11.6, 12.0)
-            body = cairo.LinearGradient(0, 2.0, 0, 14.0)
-            body.add_color_stop_rgba(0.0, 0.30, 0.58, 0.88, 0.98 * alpha)
-            body.add_color_stop_rgba(1.0, 0.14, 0.38, 0.68, 0.98 * alpha)
+            # Classic Win7 purple-indigo floppy disk matching SnippingTool.exe toolbar
+            cr.rectangle(2.0, 1.8, 12.0, 12.4)
+            body = cairo.LinearGradient(0, 1.8, 0, 14.2)
+            body.add_color_stop_rgba(0.0, 0.56, 0.44, 0.82, 0.98 * alpha)
+            body.add_color_stop_rgba(1.0, 0.34, 0.24, 0.62, 0.98 * alpha)
             cr.set_source(body)
             cr.fill_preserve()
-            cr.set_source_rgba(0.10, 0.28, 0.52, 0.96 * alpha)
-            cr.set_line_width(1.1)
+            cr.set_source_rgba(0.24, 0.16, 0.46, 0.96 * alpha)
+            cr.set_line_width(1.05)
             cr.stroke()
-            # Top metal shutter
-            cr.rectangle(4.5, 2.4, 6.2, 4.2)
-            cr.set_source_rgba(0.92, 0.96, 1.0, 0.96 * alpha)
-            cr.fill()
-            cr.rectangle(8.4, 3.1, 1.4, 2.8)
-            cr.set_source_rgba(0.22, 0.44, 0.68, 0.92 * alpha)
-            cr.fill()
-            # Bottom paper label
-            cr.rectangle(4.0, 8.6, 8.0, 4.8)
+            # Upper white paper label with faint rule lines
+            cr.rectangle(3.6, 2.2, 8.8, 5.6)
             cr.set_source_rgba(0.98, 0.99, 1.0, 0.98 * alpha)
             cr.fill()
-            cr.set_source_rgba(0.42, 0.62, 0.84, 0.85 * alpha)
-            cr.set_line_width(0.85)
-            cr.move_to(5.2, 10.4)
-            cr.line_to(10.8, 10.4)
-            cr.move_to(5.2, 12.0)
-            cr.line_to(9.8, 12.0)
+            cr.set_source_rgba(0.68, 0.72, 0.80, 0.85 * alpha)
+            cr.set_line_width(0.8)
+            for ly in (3.8, 5.4, 6.8):
+                cr.move_to(4.6, ly)
+                cr.line_to(11.4, ly)
             cr.stroke()
+            # Lower silver sliding metal shutter
+            cr.rectangle(4.4, 9.2, 6.8, 4.6)
+            cr.set_source_rgba(0.90, 0.93, 0.97, 0.98 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.32, 0.36, 0.46, 0.88 * alpha)
+            cr.set_line_width(0.85)
+            cr.stroke()
+            cr.rectangle(5.6, 10.0, 1.7, 3.0)
+            cr.set_source_rgba(0.36, 0.26, 0.62, 0.92 * alpha)
+            cr.fill()
 
         elif kind == "copy":
             # Twin overlapping Win7 document pages
@@ -1934,13 +1852,13 @@ class Aero7CropOverlay(Gtk.Window):
         badge_anchor_y = 0.0
 
         if has_rect:
-            rx = min(self._start_x, self._cur_x)
-            ry = min(self._start_y, self._cur_y)
-            rw = abs(self._cur_x - self._start_x)
-            rh = abs(self._cur_y - self._start_y)
+            rx = round(min(self._start_x, self._cur_x))
+            ry = round(min(self._start_y, self._cur_y))
+            rw = round(abs(self._cur_x - self._start_x))
+            rh = round(abs(self._cur_y - self._start_y))
             cr.save()
             cr.rectangle(rx, ry, rw, rh)
-            cr.set_source_rgba(1.0, 0x1E / 255.0, 0x1E / 255.0, 0.96)
+            cr.set_source_rgba(1.0, 0x1E / 255.0, 0x1E / 255.0, 0.98)
             cr.set_line_width(2.0)
             cr.stroke()
             cr.restore()
@@ -2101,7 +2019,6 @@ class Aero7SnippingWindow(Aero7AppWindow):
             extra_css=Path(__file__).resolve().parent / "snipping.css",
         )
         self.add_css_class("aero7-snipping-window")
-        _ensure_compact_css()
 
         self.i18n = BaseI18n(STRINGS, self.gsettings)
         self._lang_sig_id = 0
@@ -2232,7 +2149,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._cap_max_icon.set_from_icon_name(icon)
 
     # ------------------------------------------------------------------
-    # UI Construction: Compact Capture Launcher State (336x152)
+    # UI Construction: Compact Capture Launcher State (~348x120)
     # ------------------------------------------------------------------
 
     def _build_compact_view(self) -> None:
@@ -2240,26 +2157,21 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.compact_view.set_hexpand(True)
         self.compact_view.set_vexpand(True)
 
-        # Win7 Ice-Blue Gloss Single-Row Compact Snipping Toolbar (New ▾ | Delay | Cancel | Options)
-        tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
+        # Win7 Ice-Blue Gloss Single-Row Compact Snipping Toolbar (New(N) ▾  Delay ▾  Cancel  Options(O))
+        tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         tb.add_css_class("sn-toolbar")
         tb.add_css_class("sn-toolbar-compact")
 
-        def _add_compact_sep() -> None:
-            sep = Gtk.Box()
-            sep.add_css_class("sn-compact-sep")
-            sep.set_valign(Gtk.Align.CENTER)
-            tb.append(sep)
-
-        # Split Button: [✂ New] | [▾]
+        # Split Button: [✂ New(N)] | [▾]
         new_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         new_group.add_css_class("sn-split-group")
 
         self.btn_compact_new = Gtk.Button()
         self.btn_compact_new.add_css_class("sn-tb-btn")
         self.btn_compact_new.add_css_class("sn-split-main")
-        new_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
-        new_inner.append(make_snip_glyph("new", 15, 15))
+        self.btn_compact_new.set_focus_on_click(False)
+        new_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        new_inner.append(make_snip_glyph("new", 16, 16))
         self.lbl_compact_new = Gtk.Label()
         new_inner.append(self.lbl_compact_new)
         self.btn_compact_new.set_child(new_inner)
@@ -2269,18 +2181,18 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_compact_new_arrow = Gtk.Button()
         self.btn_compact_new_arrow.add_css_class("sn-tb-btn")
         self.btn_compact_new_arrow.add_css_class("sn-split-arrow")
+        self.btn_compact_new_arrow.set_focus_on_click(False)
         self.btn_compact_new_arrow.set_child(make_snip_glyph("chevron", 7, 11))
         self.btn_compact_new_arrow.connect("clicked", self._show_mode_popover)
         new_group.append(self.btn_compact_new_arrow)
         tb.append(new_group)
 
-        _add_compact_sep()
-
         # Delay dropdown button: [⏱ Delay ▾]
         self.btn_compact_delay = Gtk.Button()
         self.btn_compact_delay.add_css_class("sn-tb-btn")
+        self.btn_compact_delay.set_focus_on_click(False)
         delay_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
-        delay_inner.append(make_snip_glyph("delay", 14, 14))
+        delay_inner.append(make_snip_glyph("delay", 15, 15))
         self.lbl_compact_delay = Gtk.Label()
         delay_inner.append(self.lbl_compact_delay)
         delay_inner.append(make_snip_glyph("chevron", 7, 11))
@@ -2288,26 +2200,24 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_compact_delay.connect("clicked", self._show_delay_popover)
         tb.append(self.btn_compact_delay)
 
-        _add_compact_sep()
-
         # Cancel button: [✖ Cancel]
         self.btn_compact_cancel = Gtk.Button()
         self.btn_compact_cancel.add_css_class("sn-tb-btn")
-        cancel_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
-        cancel_inner.append(make_snip_glyph("cancel", 13, 13))
+        self.btn_compact_cancel.set_focus_on_click(False)
+        cancel_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        cancel_inner.append(make_snip_glyph("cancel", 15, 15))
         self.lbl_compact_cancel = Gtk.Label()
         cancel_inner.append(self.lbl_compact_cancel)
         self.btn_compact_cancel.set_child(cancel_inner)
         self.btn_compact_cancel.connect("clicked", lambda _b: self.cancel_capture())
         tb.append(self.btn_compact_cancel)
 
-        _add_compact_sep()
-
-        # Options button: [⚙ Options]
+        # Options button: [⚙ Options(O)]
         self.btn_compact_options = Gtk.Button()
         self.btn_compact_options.add_css_class("sn-tb-btn")
-        opt_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
-        opt_inner.append(make_snip_glyph("options", 14, 14))
+        self.btn_compact_options.set_focus_on_click(False)
+        opt_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        opt_inner.append(make_snip_glyph("options", 15, 15))
         self.lbl_compact_options = Gtk.Label()
         opt_inner.append(self.lbl_compact_options)
         self.btn_compact_options.set_child(opt_inner)
@@ -2316,39 +2226,29 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
         self.compact_view.append(tb)
 
-        # Crisp pure-white two-line instruction strip + classic Win7 blue circular '?' help button
-        strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        # Crisp pure-white balanced 2-line instruction strip + classic Win7 18px blue circular '?' orb
+        strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         strip.add_css_class("sn-instruction-strip")
         strip.set_hexpand(True)
         strip.set_vexpand(True)
         strip.set_valign(Gtk.Align.FILL)
 
-        text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        text_col.set_hexpand(True)
-        text_col.set_valign(Gtk.Align.CENTER)
-
         self.lbl_instruction = Gtk.Label(xalign=0.0)
         self.lbl_instruction.add_css_class("sn-instruction-text")
+        self.lbl_instruction.set_hexpand(True)
+        self.lbl_instruction.set_valign(Gtk.Align.CENTER)
         self.lbl_instruction.set_wrap(True)
         self.lbl_instruction.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self.lbl_instruction.set_lines(2)
-        self.lbl_instruction.set_ellipsize(Pango.EllipsizeMode.END)
-        self.lbl_instruction.set_max_width_chars(34)
-        text_col.append(self.lbl_instruction)
-
-        self.lbl_mode_hint = Gtk.Label(xalign=0.0)
-        self.lbl_mode_hint.add_css_class("sn-mode-hint")
-        self.lbl_mode_hint.set_ellipsize(Pango.EllipsizeMode.END)
-        text_col.append(self.lbl_mode_hint)
-
-        strip.append(text_col)
+        self.lbl_instruction.set_max_width_chars(40)
+        strip.append(self.lbl_instruction)
 
         self.btn_compact_help = Gtk.Button()
         self.btn_compact_help.add_css_class("sn-help-orb-btn")
         self.btn_compact_help.set_halign(Gtk.Align.END)
         self.btn_compact_help.set_valign(Gtk.Align.END)
         self.btn_compact_help.set_focus_on_click(False)
-        self.btn_compact_help.set_child(make_snip_glyph("help", 20, 20))
+        self.btn_compact_help.set_child(make_snip_glyph("help", 18, 18))
         self.btn_compact_help.connect("clicked", lambda _b: self._show_about_dialog())
         strip.append(self.btn_compact_help)
 
@@ -2707,7 +2607,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 tw, th = self._compute_editor_window_size()
                 self.set_default_size(tw, th)
         else:
-            self.compact_view.set_size_request(COMPACT_W - 24, COMPACT_H - 48)
+            self.compact_view.set_size_request(COMPACT_W - 20, COMPACT_H - 46)
             self.set_resizable(False)
             if resize:
                 self.set_default_size(COMPACT_W, COMPACT_H)
@@ -2716,65 +2616,138 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._sync_ui_state()
 
     # ------------------------------------------------------------------
-    # Popovers & Classic Win7 Menus
+    # Win32MenuPopover Dropdowns & Classic Win7 Menus
     # ------------------------------------------------------------------
+
+    def _close_popover(self) -> None:
+        if self._active_popover is not None:
+            try:
+                if hasattr(self._active_popover, "close_submenus"):
+                    self._active_popover.close_submenus()  # type: ignore[union-attr]
+                self._active_popover.popdown()
+                self._active_popover.unparent()
+            except Exception:
+                pass
+            self._active_popover = None
+
+    def _make_win32_menu(
+        self,
+        anchor: Gtk.Widget,
+        *,
+        min_width: int = 186,
+        extra_class: str = "",
+    ) -> Win32MenuPopover:
+        self._close_popover()
+        pop = Win32MenuPopover(anchor, min_width=min_width, extra_class=extra_class)
+        self._active_popover = pop
+        return pop
+
+    def _add_win32_swatch_item(
+        self,
+        pop: Win32MenuPopover,
+        label: str,
+        rgb: tuple[float, float, float],
+        callback: Callable[[], Any],
+        *,
+        checked: bool = False,
+        radio: bool = False,
+        shortcut: str = "",
+    ) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-menu-row")
+        btn.add_css_class("aero7-win32-menu-row")
+        if checked:
+            btn.add_css_class("active-mode")
+        btn.set_focus_on_click(False)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        gutter = pop._build_gutter(checked=checked, radio=radio)
+        if not checked:
+            swatch = make_snip_glyph("swatch", 12, 12, color_cb=lambda c=rgb: c)
+            swatch.set_hexpand(True)
+            swatch.set_halign(Gtk.Align.CENTER)
+            swatch.set_valign(Gtk.Align.CENTER)
+            gutter.append(swatch)
+        row.append(gutter)
+
+        if checked:
+            sw = make_snip_glyph("swatch", 12, 12, color_cb=lambda c=rgb: c)
+            sw.set_margin_start(8)
+            sw.set_valign(Gtk.Align.CENTER)
+            row.append(sw)
+
+        lbl = Gtk.Label(label=label, xalign=0.0)
+        lbl.add_css_class("aero7-menu-label")
+        if checked:
+            lbl.set_margin_start(5)
+        lbl.set_hexpand(True)
+        row.append(lbl)
+
+        if shortcut:
+            sl = Gtk.Label(label=shortcut, xalign=1.0)
+            sl.add_css_class("aero7-menu-shortcut")
+            row.append(sl)
+
+        btn.set_child(row)
+
+        mot = Gtk.EventControllerMotion()
+        mot.connect("enter", lambda *_a: pop.close_submenus())
+        btn.add_controller(mot)
+
+        def _on_clicked(_b: Gtk.Button, cb: Callable[[], Any] = callback) -> None:
+            pop._dismiss_hierarchy()
+            cb()
+
+        btn.connect("clicked", _on_clicked)
+        pop.menu_box.append(btn)
+        return btn
 
     def _show_mode_popover(self, anchor: Gtk.Widget) -> None:
         t = self.i18n.t
-        pop = self.make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        pop = self._make_win32_menu(anchor, min_width=192)
         for m in CAPTURE_MODES:
-            self.add_menu_row(
-                box,
+            pop.add_item(
                 t(f"mode.{m}"),
                 lambda mode=m: self._select_capture_mode(mode),
-                pop,
-                active=(self.capture_mode == m),
                 checked=(self.capture_mode == m),
+                radio=True,
+                bold=(self.capture_mode == m),
             )
         if self.window_mode == "editor":
-            sep = Gtk.Box()
-            sep.add_css_class("sn-pop-sep")
-            box.append(sep)
-            hdr = Gtk.Label(label=t("tb.delay"), xalign=0.0)
-            hdr.add_css_class("sn-pop-header")
-            box.append(hdr)
-            for sec in DELAY_OPTIONS:
-                lbl = self._format_delay_label(sec)
-                self.add_menu_row(
-                    box,
-                    lbl,
-                    lambda s=sec: self._select_delay(s),
-                    pop,
-                    active=(self.delay_seconds == sec),
-                    checked=(self.delay_seconds == sec),
-                )
-        pop.set_child(box)
+            pop.add_separator()
+
+            def _build_delay_sub(sub: Win32MenuPopover) -> None:
+                for sec in DELAY_OPTIONS:
+                    sub.add_item(
+                        self._format_delay_label(sec),
+                        lambda s=sec: self._select_delay(s),
+                        checked=(self.delay_seconds == sec),
+                        radio=True,
+                        bold=(self.delay_seconds == sec),
+                    )
+
+            pop.add_submenu(t("tb.delay"), _build_delay_sub)
         pop.popup()
 
     def _show_delay_popover(self, anchor: Gtk.Widget) -> None:
-        pop = self.make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        pop = self._make_win32_menu(anchor, min_width=164)
         for sec in DELAY_OPTIONS:
-            self.add_menu_row(
-                box,
+            pop.add_item(
                 self._format_delay_label(sec),
                 lambda s=sec: self._select_delay(s),
-                pop,
-                active=(self.delay_seconds == sec),
                 checked=(self.delay_seconds == sec),
+                radio=True,
+                bold=(self.delay_seconds == sec),
             )
-        pop.set_child(box)
         pop.popup()
 
     def _show_pen_popover(self, anchor: Gtk.Widget) -> None:
         t = self.i18n.t
-        pop = self.make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        pop = self._make_win32_menu(anchor, min_width=218)
 
         hdr1 = Gtk.Label(label=t("pen.hdr_color"), xalign=0.0)
         hdr1.add_css_class("sn-pop-header")
-        box.append(hdr1)
+        pop.menu_box.append(hdr1)
 
         cur_hex = _rgb_to_hex(self._current_pen_rgb())
         for key, label_key in (
@@ -2782,210 +2755,196 @@ class Aero7SnippingWindow(Aero7AppWindow):
             ("blue", "menu.pen_blue"),
             ("black", "menu.pen_black"),
         ):
-            self._add_swatch_menu_row(
-                box,
+            self._add_win32_swatch_item(
+                pop,
                 t(label_key),
                 PEN_COLORS[key],
                 lambda k=key: self._select_pen_color(k),
-                pop,
                 checked=(self.pen_color_key == key),
+                radio=True,
             )
 
-        sep_pal = Gtk.Box()
-        sep_pal.add_css_class("sn-pop-sep")
-        box.append(sep_pal)
+        pop.add_separator()
 
         hdr_pal = Gtk.Label(label=t("pen.hdr_palette"), xalign=0.0)
         hdr_pal.add_css_class("sn-pop-header")
-        box.append(hdr_pal)
+        pop.menu_box.append(hdr_pal)
 
         pal_grid = Gtk.Grid(column_spacing=4, row_spacing=4)
         pal_grid.add_css_class("sn-palette-grid")
         for idx, (hex_code, rgb) in enumerate(EXTENDED_PALETTE):
             tile = Gtk.Button()
             tile.add_css_class("sn-palette-tile")
+            tile.set_focus_on_click(False)
             if hex_code.upper() == cur_hex.upper():
                 tile.add_css_class("selected")
             tile.set_tooltip_text(hex_code)
             tile.set_child(make_snip_glyph("swatch", 14, 14, color_cb=lambda c=rgb: c))
             tile.connect(
                 "clicked",
-                lambda _b, c=rgb, p=pop: (p.popdown(), self._select_custom_rgb(c)),
+                lambda _b, c=rgb, p=pop: (p._dismiss_hierarchy(), self._select_custom_rgb(c)),
             )
             pal_grid.attach(tile, idx % 6, idx // 6, 1, 1)
-        box.append(pal_grid)
+        pop.menu_box.append(pal_grid)
 
-        self._add_swatch_menu_row(
-            box,
+        self._add_win32_swatch_item(
+            pop,
             t("menu.custom_color"),
             self._current_pen_rgb(),
             self._open_custom_color_dialog,
-            pop,
             checked=(self.pen_color_key == "custom"),
+            radio=True,
         )
 
-        sep = Gtk.Box()
-        sep.add_css_class("sn-pop-sep")
-        box.append(sep)
+        pop.add_separator()
 
         hdr2 = Gtk.Label(label=t("pen.hdr_width"), xalign=0.0)
         hdr2.add_css_class("sn-pop-header")
-        box.append(hdr2)
+        pop.menu_box.append(hdr2)
 
         for w in PEN_WIDTHS:
-            self.add_menu_row(
-                box,
+            pop.add_item(
                 t(f"pen.w{w}"),
                 lambda width=w: self._select_pen_width(width),
-                pop,
-                active=(self.pen_width == w),
                 checked=(self.pen_width == w),
+                radio=True,
+                bold=(self.pen_width == w),
             )
 
-        pop.set_child(box)
         pop.popup()
-
-    def _add_swatch_menu_row(
-        self,
-        box: Gtk.Box,
-        label: str,
-        rgb: tuple[float, float, float],
-        callback: Callable[[], Any],
-        pop: Gtk.Popover,
-        checked: bool = False,
-    ) -> None:
-        btn = Gtk.Button()
-        btn.add_css_class("aero7-menu-row")
-        if checked:
-            btn.add_css_class("active-mode")
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-        check_lbl = Gtk.Label(label="✓" if checked else " ", xalign=0.0)
-        check_lbl.set_width_chars(2)
-        row.append(check_lbl)
-        row.append(make_snip_glyph("swatch", 12, 12, color_cb=lambda c=rgb: c))
-        lbl = Gtk.Label(label=label, xalign=0.0)
-        lbl.set_hexpand(True)
-        row.append(lbl)
-        btn.set_child(row)
-        btn.connect("clicked", lambda _b: (pop.popdown(), callback()))
-        box.append(btn)
 
     def _show_file_menu(self, anchor: Gtk.Widget) -> None:
         t = self.i18n.t
-        pop = self.make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.add_menu_row(box, t("menu.new_snip"), self.start_capture, pop, shortcut="Ctrl+N")
-        self.add_menu_row(box, t("menu.open_image"), self._open_image_dialog, pop, shortcut="Ctrl+O")
-        if self._base_surface is not None:
-            self.add_menu_row(box, t("menu.save_as"), self.save_snip_dialog, pop, shortcut="Ctrl+S")
-        sep = Gtk.Box()
-        sep.add_css_class("sn-pop-sep")
-        box.append(sep)
-        self.add_menu_row(box, t("menu.exit"), self.close, pop, shortcut="Ctrl+Q")
-        pop.set_child(box)
+        has_img = self._base_surface is not None
+        pop = self._make_win32_menu(anchor, min_width=196)
+        pop.add_item(
+            t("menu.new_snip"),
+            self.start_capture,
+            icon_name="accessories-screenshot",
+            shortcut="Ctrl+N",
+        )
+        pop.add_item(
+            t("menu.open_image"),
+            self._open_image_dialog,
+            icon_name="document-open",
+            shortcut="Ctrl+O",
+        )
+        pop.add_item(
+            t("menu.save_as"),
+            self.save_snip_dialog,
+            icon_name="document-save-as",
+            shortcut="Ctrl+S",
+            sensitive=has_img,
+        )
+        pop.add_separator()
+        pop.add_item(
+            t("menu.exit"),
+            self.close,
+            icon_name="application-exit",
+            shortcut="Ctrl+Q",
+        )
         pop.popup()
 
     def _show_edit_menu(self, anchor: Gtk.Widget) -> None:
         t = self.i18n.t
-        pop = self.make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        if self._base_surface is not None:
-            self.add_menu_row(
-                box,
-                t("menu.copy"),
-                lambda: self.copy_to_clipboard(show_toast=True),
-                pop,
-                shortcut="Ctrl+C",
-            )
-            sep = Gtk.Box()
-            sep.add_css_class("sn-pop-sep")
-            box.append(sep)
-        if self._undo_stack:
-            self.add_menu_row(box, t("menu.undo"), self.undo, pop, shortcut="Ctrl+Z")
-        if self._redo_stack:
-            self.add_menu_row(box, t("menu.redo"), self.redo, pop, shortcut="Ctrl+Y")
-        if self.strokes:
-            self.add_menu_row(box, t("menu.clear_ink"), self.clear_annotations, pop)
-        if box.get_first_child() is None:
-            lbl = Gtk.Label(label=t("status.no_img"), xalign=0.0)
-            lbl.add_css_class("sn-pop-header")
-            box.append(lbl)
-        pop.set_child(box)
+        has_img = self._base_surface is not None
+        pop = self._make_win32_menu(anchor, min_width=196)
+        pop.add_item(
+            t("menu.copy"),
+            lambda: self.copy_to_clipboard(show_toast=True),
+            icon_name="edit-copy",
+            shortcut="Ctrl+C",
+            sensitive=has_img,
+        )
+        pop.add_separator()
+        pop.add_item(
+            t("menu.undo"),
+            self.undo,
+            icon_name="edit-undo",
+            shortcut="Ctrl+Z",
+            sensitive=bool(self._undo_stack),
+        )
+        pop.add_item(
+            t("menu.redo"),
+            self.redo,
+            icon_name="edit-redo",
+            shortcut="Ctrl+Y",
+            sensitive=bool(self._redo_stack),
+        )
+        pop.add_item(
+            t("menu.clear_ink"),
+            self.clear_annotations,
+            icon_name="edit-clear",
+            sensitive=bool(self.strokes),
+        )
         pop.popup()
 
     def _show_tools_menu(self, anchor: Gtk.Widget) -> None:
         t = self.i18n.t
-        pop = self.make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        pop = self._make_win32_menu(anchor, min_width=204)
         for key, lkey in (("red", "menu.pen_red"), ("blue", "menu.pen_blue"), ("black", "menu.pen_black")):
-            self._add_swatch_menu_row(
-                box,
+            self._add_win32_swatch_item(
+                pop,
                 t(lkey),
                 PEN_COLORS[key],
                 lambda k=key: self._select_pen_color(k, force_pen=True),
-                pop,
                 checked=(self.active_tool == "pen" and self.pen_color_key == key),
+                radio=True,
             )
-        self._add_swatch_menu_row(
-            box,
+        self._add_win32_swatch_item(
+            pop,
             t("menu.custom_color"),
             self._current_pen_rgb(),
             self._open_custom_color_dialog,
-            pop,
-            checked=(self.pen_color_key == "custom"),
+            checked=(self.active_tool == "pen" and self.pen_color_key == "custom"),
+            radio=True,
         )
-        sep_tools = Gtk.Box()
-        sep_tools.add_css_class("sn-pop-sep")
-        box.append(sep_tools)
-        self.add_menu_row(
-            box,
+        pop.add_separator()
+        pop.add_item(
             t("menu.rect"),
             lambda: self._set_active_tool("rect"),
-            pop,
-            active=(self.active_tool == "rect"),
             checked=(self.active_tool == "rect"),
+            radio=True,
             shortcut="4",
         )
-        self.add_menu_row(
-            box,
+        pop.add_item(
             t("menu.arrow"),
             lambda: self._set_active_tool("arrow"),
-            pop,
-            active=(self.active_tool == "arrow"),
             checked=(self.active_tool == "arrow"),
+            radio=True,
             shortcut="5",
         )
-        self.add_menu_row(
-            box,
+        pop.add_item(
             t("menu.highlighter"),
             lambda: self._set_active_tool("highlighter"),
-            pop,
-            active=(self.active_tool == "highlighter"),
             checked=(self.active_tool == "highlighter"),
+            radio=True,
             shortcut="2",
         )
-        self.add_menu_row(
-            box,
+        pop.add_item(
             t("menu.eraser"),
             lambda: self._set_active_tool("eraser"),
-            pop,
-            active=(self.active_tool == "eraser"),
             checked=(self.active_tool == "eraser"),
+            radio=True,
             shortcut="3",
         )
-        sep = Gtk.Box()
-        sep.add_css_class("sn-pop-sep")
-        box.append(sep)
-        self.add_menu_row(box, t("menu.options"), self._show_options_dialog, pop)
-        pop.set_child(box)
+        pop.add_separator()
+        pop.add_item(
+            t("menu.options"),
+            self._show_options_dialog,
+            icon_name="preferences-system",
+        )
         pop.popup()
 
     def _show_help_menu(self, anchor: Gtk.Widget) -> None:
         t = self.i18n.t
-        pop = self.make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.add_menu_row(box, t("menu.about"), self._show_about_dialog, pop)
-        pop.set_child(box)
+        pop = self._make_win32_menu(anchor, min_width=196)
+        pop.add_item(
+            t("menu.about"),
+            self._show_about_dialog,
+            icon_name="help-about",
+            shortcut="F1",
+        )
         pop.popup()
 
     # ------------------------------------------------------------------
@@ -3797,14 +3756,14 @@ class Aero7SnippingWindow(Aero7AppWindow):
             draw_stroke(cr, self._active_stroke)
         cr.restore()
 
-        # Crisp 1px selection ink border (or subtle hairline edge when disabled)
+        # Crisp 2px Win7 selection ink border (or subtle hairline edge when disabled)
         cr.save()
         if self.opt_show_border:
             br, bg, bb = BORDER_COLORS.get(self.opt_border_color, BORDER_COLORS["red"])
             cr.set_source_rgba(br, bg, bb, 0.96)
             if self._freeform_poly and len(self._freeform_poly) >= 3:
                 cr.translate(img_x, img_y)
-                cr.set_line_width(1.5)
+                cr.set_line_width(2.0)
                 cr.set_line_join(cairo.LINE_JOIN_ROUND)
                 cr.move_to(self._freeform_poly[0][0], self._freeform_poly[0][1])
                 for px, py in self._freeform_poly[1:]:
@@ -3812,8 +3771,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 cr.close_path()
                 cr.stroke()
             else:
-                cr.set_line_width(1.0)
-                cr.rectangle(img_x - 0.5, img_y - 0.5, self._img_w + 1.0, self._img_h + 1.0)
+                cr.set_line_width(2.0)
+                cr.rectangle(img_x - 1.0, img_y - 1.0, self._img_w + 2.0, self._img_h + 2.0)
                 cr.stroke()
         else:
             cr.set_source_rgba(0.68, 0.76, 0.85, 0.85)
@@ -4034,35 +3993,33 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self,
             title=t("opt.title"),
             icon_name="accessories-screenshot",
-            width=412,
+            width=418,
             modal=True,
             resizable=False,
             white_client=False,
         )
 
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         body.add_css_class("aero7-dialog-body")
         body.add_css_class("gray-bg")
         body.set_vexpand(True)
 
-        # Group 1: Application
-        grp_app = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        grp_app.add_css_class("sn-opt-group")
-        lbl_app = Gtk.Label(label=t("opt.sec_app"), xalign=0.0)
-        lbl_app.add_css_class("sn-opt-group-title")
-        grp_app.append(lbl_app)
+        # Group 1: Application (classic #F0F0F0 Win32 GroupBox)
+        grp_app_outer, grp_app = Aero7PropertySheetDialog.make_groupbox(t("opt.sec_app"))
+        app_frame = grp_app_outer.get_first_child()
+        if isinstance(app_frame, Gtk.Frame):
+            app_frame.add_css_class("sn-win7-groupbox")
 
         chk_auto_copy = Gtk.CheckButton(label=t("opt.auto_copy"))
         chk_auto_copy.set_active(self.opt_auto_copy)
         grp_app.append(chk_auto_copy)
-        body.append(grp_app)
+        body.append(grp_app_outer)
 
-        # Group 2: Selection Ink Border
-        grp_sel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        grp_sel.add_css_class("sn-opt-group")
-        lbl_sel = Gtk.Label(label=t("opt.sec_sel"), xalign=0.0)
-        lbl_sel.add_css_class("sn-opt-group-title")
-        grp_sel.append(lbl_sel)
+        # Group 2: Selection Ink Border (classic #F0F0F0 Win32 GroupBox)
+        grp_sel_outer, grp_sel = Aero7PropertySheetDialog.make_groupbox(t("opt.sec_sel"))
+        sel_frame = grp_sel_outer.get_first_child()
+        if isinstance(sel_frame, Gtk.Frame):
+            sel_frame.add_css_class("sn-win7-groupbox")
 
         chk_border = Gtk.CheckButton(label=t("opt.show_border"))
         chk_border.set_active(self.opt_show_border)
@@ -4070,6 +4027,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
         color_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         color_row.set_margin_start(22)
+        color_row.set_margin_top(2)
         lbl_col = Gtk.Label(label=t("opt.ink_color"), xalign=0.0)
         lbl_col.add_css_class("sn-opt-label")
         color_row.append(lbl_col)
@@ -4096,6 +4054,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         for ckey in ("red", "blue", "black"):
             chip = Gtk.ToggleButton()
             chip.add_css_class("sn-color-chip")
+            chip.set_focus_on_click(False)
             inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
             inner.append(make_snip_glyph("swatch", 12, 12, color_cb=lambda c=BORDER_COLORS[ckey]: c))
             inner.append(Gtk.Label(label=t(f"color.{ckey}")))
@@ -4112,7 +4071,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         _sync_color_sensitivity()
 
         grp_sel.append(color_row)
-        body.append(grp_sel)
+        body.append(grp_sel_outer)
         dlg.client_box.append(body)
 
         def _apply_and_close(*_a) -> None:
@@ -4208,6 +4167,28 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 self.cancel_capture()
                 return True
             return False
+
+        if alt and not ctrl:
+            if self.window_mode == "compact":
+                if key == Gdk.KEY_n and not (self._countdown_timer or self._capture_in_progress):
+                    self.start_capture()
+                    return True
+                if key == Gdk.KEY_o:
+                    self._show_options_dialog()
+                    return True
+            else:
+                if key == Gdk.KEY_f:
+                    self._show_file_menu(self.mb_file)
+                    return True
+                if key == Gdk.KEY_e:
+                    self._show_edit_menu(self.mb_edit)
+                    return True
+                if key == Gdk.KEY_t:
+                    self._show_tools_menu(self.mb_tools)
+                    return True
+                if key == Gdk.KEY_h:
+                    self._show_help_menu(self.mb_help)
+                    return True
 
         if ctrl and not alt:
             if key == Gdk.KEY_n:
@@ -4309,13 +4290,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 pass
             self._crop_overlay = None
         self._abort_portal_request()
-        if self._active_popover is not None:
-            try:
-                self._active_popover.popdown()
-                self._active_popover.unparent()
-            except Exception:
-                pass
-            self._active_popover = None
+        self._close_popover()
         if self.gsettings is not None and self._lang_sig_id:
             try:
                 self.gsettings.disconnect(self._lang_sig_id)
@@ -4360,13 +4335,13 @@ class Aero7SnippingWindow(Aero7AppWindow):
         if self._compact_status_style:
             self.lbl_instruction.add_css_class(self._compact_status_style)
 
-        self.lbl_mode_hint.set_text(
-            t(
-                "instr.mode_line",
-                mode=t(f"mode.{self.capture_mode}"),
-                delay=self._format_delay_label(self.delay_seconds),
-            )
+        mode_summary = t(
+            "instr.mode_line",
+            mode=t(f"mode.{self.capture_mode}"),
+            delay=self._format_delay_label(self.delay_seconds),
         )
+        self.btn_compact_new_arrow.set_tooltip_text(f"{t('tip.new_mode')} — {mode_summary}")
+        self.btn_compact_delay.set_tooltip_text(f"{t('tip.delay')} — {mode_summary}")
 
     def _update_window_title(self) -> None:
         t = self.i18n.t
@@ -4527,6 +4502,7 @@ class Aero7SnippingApp(Gtk.Application):
         argv = command_line.get_arguments()[1:]
         open_path: Path | None = None
         requested_mode: str | None = None
+        requested_dialog: str | None = None
 
         i = 0
         while i < len(argv):
@@ -4547,6 +4523,15 @@ class Aero7SnippingApp(Gtk.Application):
                 mval = argv[i].strip().lower()
                 if mval in ("compact", "editor"):
                     requested_mode = mval
+            elif arg.startswith("--dialog="):
+                dval = arg.split("=", 1)[1].strip().lower()
+                if dval in ("options", "about"):
+                    requested_dialog = dval
+            elif arg == "--dialog" and i + 1 < len(argv):
+                i += 1
+                dval = argv[i].strip().lower()
+                if dval in ("options", "about"):
+                    requested_dialog = dval
             elif not arg.startswith("-"):
                 open_path = self._resolve_arg_path(command_line, arg)
             i += 1
@@ -4559,6 +4544,10 @@ class Aero7SnippingApp(Gtk.Application):
             elif requested_mode in ("compact", "editor"):
                 win._apply_window_mode(requested_mode, resize=True)
             win.present()
+            if requested_dialog == "options":
+                GLib.idle_add(win._show_options_dialog)
+            elif requested_dialog == "about":
+                GLib.idle_add(win._show_about_dialog)
             return 0
 
         win = Aero7SnippingWindow(
@@ -4567,6 +4556,10 @@ class Aero7SnippingApp(Gtk.Application):
             initial_mode=requested_mode,
         )
         win.present()
+        if requested_dialog == "options":
+            GLib.idle_add(win._show_options_dialog)
+        elif requested_dialog == "about":
+            GLib.idle_add(win._show_about_dialog)
         return 0
 
 

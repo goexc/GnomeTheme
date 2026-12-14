@@ -55,8 +55,29 @@ window.aero7-snipping-window .aero7-statusbar.sn-statusbar {
 }
 
 .sn-toolbar-compact {
-  min-height: 36px;
-  padding: 4px 6px;
+  min-height: 32px;
+  padding: 2px 5px;
+}
+
+.sn-toolbar-compact .sn-split-group {
+  margin: 0;
+}
+
+.sn-toolbar-compact button.sn-tb-btn {
+  min-height: 25px;
+  min-width: 0;
+  padding: 0 5px;
+  margin: 0;
+  font-size: 9.0pt;
+}
+
+.sn-toolbar-compact button.sn-split-main {
+  padding: 0 4px 0 5px;
+}
+
+.sn-toolbar-compact button.sn-split-arrow {
+  min-width: 12px;
+  padding: 0 2px;
 }
 
 /* Standard Win7 Glossy Toolbar Buttons & Toggle Buttons */
@@ -153,21 +174,17 @@ button.sn-split-main:checked {
   box-shadow: 1px 0 0 rgba(255, 255, 255, 0.78);
 }
 
-/* 2. Compact Capture Launcher Pale-White Instruction Strip */
+/* 2. Compact Capture Launcher Pure-White 2-Line Instruction Strip + 18px Blue '?' Orb */
 .sn-instruction-strip {
-  padding: 7px 11px;
-  background-color: #f8fbff;
-  background-image: linear-gradient(
-    to bottom,
-    #ffffff 0%,
-    #f5f9fe 100%
-  );
-  color: #1f334a;
+  padding: 7px 7px 6px 11px;
+  background-color: #ffffff;
+  background-image: none;
+  color: #162434;
 }
 
 .sn-instruction-text {
-  color: #1c2e42;
-  font-size: 8.9pt;
+  color: #162434;
+  font-size: 9.1pt;
   font-weight: 400;
 }
 
@@ -180,9 +197,44 @@ button.sn-split-main:checked {
   color: #8f2a22;
 }
 
-.sn-mode-hint {
-  color: #5a728c;
-  font-size: 8.0pt;
+button.sn-help-orb-btn {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 2px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  transition: all 100ms ease;
+}
+
+button.sn-help-orb-btn:hover {
+  border-color: rgba(110, 174, 234, 0.85);
+  background-color: rgba(218, 240, 255, 0.72);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(245, 251, 255, 0.94) 0%,
+    rgba(206, 234, 254, 0.82) 100%
+  );
+  box-shadow: 0 0 5px rgba(84, 184, 255, 0.55);
+}
+
+button.sn-help-orb-btn:active {
+  border-color: #4f84be;
+  background-color: rgba(188, 222, 252, 0.88);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(204, 228, 250, 0.92) 0%,
+    rgba(176, 212, 246, 0.92) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(14, 52, 96, 0.24);
+}
+
+button.sn-help-orb-btn:focus-visible {
+  outline: 1px dotted #1f4f7a;
+  outline-offset: 1px;
 }
 
 /* 3. Editor Soft-Ice-Blue Canvas Stage (#eef3fa) */
@@ -197,24 +249,23 @@ scrolledwindow.sn-canvas-scroll > viewport {
 }
 
 .sn-empty-editor-card {
-  padding: 22px 30px;
-  border-radius: 5px;
-  border: 1px solid #c6d8ec;
-  background-color: rgba(250, 253, 255, 0.90);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 6px 20px rgba(24, 58, 96, 0.10);
+  padding: 18px 26px;
+  border-radius: 0;
+  border: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
 }
 
 .sn-empty-title {
-  color: #16365c;
-  font-size: 12.2pt;
+  color: #365272;
+  font-size: 11.4pt;
   font-weight: 500;
 }
 
 .sn-empty-sub {
-  color: #516b88;
-  font-size: 8.9pt;
+  color: #5b728b;
+  font-size: 9.0pt;
 }
 
 /* Floating Aero Toast Notification */
@@ -232,23 +283,17 @@ scrolledwindow.sn-canvas-scroll > viewport {
   font-size: 8.6pt;
 }
 
-/* 4. Popover Menu Section Headers & Color Swatches */
+/* 4. Win32MenuPopover Section Headers & Color Swatches (gutter-aligned past 28px rule) */
 .sn-pop-header {
-  padding: 3px 10px 2px 10px;
-  color: #506c8a;
-  font-size: 8.0pt;
+  padding: 3px 10px 2px 34px;
+  color: #56687c;
+  font-size: 8.1pt;
   font-weight: 600;
 }
 
-.sn-pop-sep {
-  min-height: 1px;
-  margin: 4px 4px;
-  background-color: #d2dfee;
-}
-
-/* Extended Stroke Color Palette Grid inside Pen / Color Popover */
+/* Extended Stroke Color Palette Grid inside Pen / Color Win32MenuPopover */
 .sn-palette-grid {
-  padding: 4px 8px 6px 8px;
+  padding: 4px 10px 6px 34px;
 }
 
 button.sn-palette-tile {
@@ -279,49 +324,65 @@ button.sn-color-picker-btn {
   padding: 0 6px;
 }
 
-/* 5. Authentic Windows 7 Options Dialog Styling */
-.sn-opt-group {
-  padding: 10px 12px;
+/* 5. Authentic Windows 7 Options Dialog Styling (#F0F0F0 + Win32 GroupBox) */
+frame.sn-win7-groupbox {
   border-radius: 3px;
-  border: 1px solid #cfdbe8;
-  background-color: #ffffff;
+  border: 1px solid #c6cfd9;
+  background-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68);
 }
 
-.sn-opt-group-title {
-  color: #0e4a8c;
-  font-size: 9.0pt;
-  font-weight: 600;
-  margin-bottom: 4px;
+frame.sn-win7-groupbox > box {
+  padding: 8px 10px 10px 10px;
 }
 
 .sn-opt-label {
-  color: #1c2c3e;
-  font-size: 8.8pt;
+  color: #101820;
+  font-size: 9.0pt;
 }
 
 button.sn-color-chip {
-  min-height: 24px;
-  padding: 2px 10px;
-  border-radius: 3px;
-  border: 1px solid #aebece;
-  background-color: #f5f8fc;
-  background-image: linear-gradient(to bottom, #ffffff 0%, #e9f0f8 100%);
-  color: #16283c;
-  font-size: 8.6pt;
+  min-height: 23px;
+  padding: 1px 9px;
+  border-radius: 2px;
+  border: 1px solid #707070;
+  background-color: #ececec;
+  background-image: linear-gradient(
+    to bottom,
+    #f2f2f2 0%,
+    #ebebeb 47%,
+    #dddddd 50%,
+    #cfcfcf 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color: #101820;
+  font-size: 8.8pt;
   transition: all 90ms ease;
 }
 
 button.sn-color-chip:hover {
-  border-color: #5b93cc;
-  background-image: linear-gradient(to bottom, #f7fbff 0%, #d8ecfe 100%);
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 47%,
+    #bee6fd 50%,
+    #a7d9f5 100%
+  );
 }
 
 button.sn-color-chip:checked {
-  border-color: #2f72b8;
-  background-image: linear-gradient(to bottom, #dceeff 0%, #bdddfb 100%);
+  border-color: #2c628b;
+  background-image: linear-gradient(
+    to bottom,
+    #e5f4fc 0%,
+    #c4e5f6 47%,
+    #98d1ef 50%,
+    #68b3db 100%
+  );
   box-shadow: inset 0 1px 2px rgba(14, 52, 96, 0.22);
   font-weight: 600;
-  color: #0c3664;
+  color: #0b2d52;
 }
 
 /* 6. Fullscreen Borderless Cairo Crop Overlay Window */

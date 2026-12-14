@@ -49,7 +49,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.aero7_window import (  # noqa: E402
     Aero7AppWindow,
     Aero7DialogWindow,
+    Aero7PropertySheetDialog,
     BaseI18n,
+    Win32MenuPopover,
     make_color_icon,
     show_aero7_confirm_dialog,
 )
@@ -109,7 +111,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.rot_ccw": "Rotate Left",
         "cmd.rot_cw": "Rotate Right",
         "cmd.crop": "Crop",
-        "cmd.print": "Print",
+        "cmd.print": "Print ▾",
         "cmd.info": "Info",
         "cmd.slideshow": "Slideshow",
         "menu.open_file": "Open...",
@@ -117,6 +119,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.copy_path": "Copy image path",
         "menu.crop": "Crop & Save As...",
         "menu.print": "Print...",
+        "menu.page_setup": "Page Setup...",
         "menu.save_rotated": "Save rotated copy...",
         "menu.delete": "Delete",
         "menu.properties": "Properties",
@@ -212,19 +215,20 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "zh-CN": {
         "app.title": "Windows 照片查看器",
-        "cmd.file": "文件 ▾",
-        "cmd.open": "打开 ▾",
+        "cmd.file": "文件(F) ▾",
+        "cmd.open": "打开(O) ▾",
         "cmd.rot_ccw": "向左旋转",
         "cmd.rot_cw": "向右旋转",
-        "cmd.crop": "裁剪",
-        "cmd.print": "打印",
-        "cmd.info": "信息",
+        "cmd.crop": "裁剪(C)",
+        "cmd.print": "打印(P) ▾",
+        "cmd.info": "信息(I)",
         "cmd.slideshow": "幻灯片放映",
         "menu.open_file": "打开...",
         "menu.open_folder": "打开所在文件夹",
         "menu.copy_path": "复制图片路径",
         "menu.crop": "裁剪并另存为...",
         "menu.print": "打印...",
+        "menu.page_setup": "页面设置...",
         "menu.save_rotated": "保存旋转后的副本...",
         "menu.delete": "删除",
         "menu.properties": "属性",
@@ -320,19 +324,20 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "zh-TW": {
         "app.title": "Windows 相片檢視器",
-        "cmd.file": "檔案 ▾",
-        "cmd.open": "開啟 ▾",
+        "cmd.file": "檔案(F) ▾",
+        "cmd.open": "開啟(O) ▾",
         "cmd.rot_ccw": "向左旋轉",
         "cmd.rot_cw": "向右旋轉",
-        "cmd.crop": "裁剪",
-        "cmd.print": "列印",
-        "cmd.info": "資訊",
+        "cmd.crop": "裁剪(C)",
+        "cmd.print": "列印(P) ▾",
+        "cmd.info": "資訊(I)",
         "cmd.slideshow": "投影片放映",
         "menu.open_file": "開啟...",
         "menu.open_folder": "開啟所在資料夾",
         "menu.copy_path": "複製圖片路徑",
         "menu.crop": "裁剪並另存新檔...",
         "menu.print": "列印...",
+        "menu.page_setup": "設定列印格式...",
         "menu.save_rotated": "儲存旋轉後的複本...",
         "menu.delete": "刪除",
         "menu.properties": "內容",
@@ -428,19 +433,20 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "ja": {
         "app.title": "Windows フォト ビューアー",
-        "cmd.file": "ファイル ▾",
-        "cmd.open": "開く ▾",
+        "cmd.file": "ファイル(F) ▾",
+        "cmd.open": "開く(O) ▾",
         "cmd.rot_ccw": "左に回転",
         "cmd.rot_cw": "右に回転",
-        "cmd.crop": "トリミング",
-        "cmd.print": "印刷",
-        "cmd.info": "情報",
+        "cmd.crop": "トリミング(C)",
+        "cmd.print": "印刷(P) ▾",
+        "cmd.info": "情報(I)",
         "cmd.slideshow": "スライド ショー",
         "menu.open_file": "開く...",
         "menu.open_folder": "保存先のフォルダーを開く",
         "menu.copy_path": "画像のパスをコピー",
         "menu.crop": "トリミングして保存...",
         "menu.print": "印刷...",
+        "menu.page_setup": "ページ設定...",
         "menu.save_rotated": "回転したコピーを保存...",
         "menu.delete": "削除",
         "menu.properties": "プロパティ",
@@ -536,19 +542,20 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "ko": {
         "app.title": "Windows 사진 뷰어",
-        "cmd.file": "파일 ▾",
-        "cmd.open": "열기 ▾",
+        "cmd.file": "파일(F) ▾",
+        "cmd.open": "열기(O) ▾",
         "cmd.rot_ccw": "왼쪽으로 회전",
         "cmd.rot_cw": "오른쪽으로 회전",
-        "cmd.crop": "자르기",
-        "cmd.print": "인쇄",
-        "cmd.info": "정보",
+        "cmd.crop": "자르기(C)",
+        "cmd.print": "인쇄(P) ▾",
+        "cmd.info": "정보(I)",
         "cmd.slideshow": "슬라이드 쇼",
         "menu.open_file": "열기...",
         "menu.open_folder": "포함된 폴더 열기",
         "menu.copy_path": "이미지 경로 복사",
         "menu.crop": "자르기 및 다른 이름으로 저장...",
         "menu.print": "인쇄...",
+        "menu.page_setup": "페이지 설정...",
         "menu.save_rotated": "회전된 사본 저장...",
         "menu.delete": "삭제",
         "menu.properties": "속성",
@@ -1038,6 +1045,7 @@ def attach_win7_sprite_button(
     height: int,
     alt_sprite_file: str | None = None,
     use_alt_cb: Callable[[], bool] | None = None,
+    src_y_crop: tuple[int, int] | None = None,
 ) -> Gtk.DrawingArea | None:
     """Mount a 4-slot (Disabled|Normal|Hover|Pressed) Win7 PhotoViewer.dll sprite strip on a Gtk.Button."""
     primary = _load_pv_sprite(sprite_file)
@@ -1060,6 +1068,14 @@ def attach_win7_sprite_button(
         slot_w = sw / 4.0
         if slot_w <= 0 or sh <= 0:
             return
+        y0 = 0.0
+        eff_sh = float(sh)
+        if src_y_crop is not None:
+            cy0, cy1 = src_y_crop
+            cy0 = max(0, min(sh - 1, int(cy0)))
+            cy1 = max(cy0 + 1, min(sh, int(cy1)))
+            y0 = float(cy0)
+            eff_sh = float(cy1 - cy0)
         flags = btn.get_state_flags()
         if not btn.is_sensitive() or (flags & Gtk.StateFlags.INSENSITIVE):
             slot = 0
@@ -1070,16 +1086,16 @@ def attach_win7_sprite_button(
         else:
             slot = 1
 
-        scale = min(w / slot_w, h / float(sh))
+        scale = min(w / slot_w, h / eff_sh)
         draw_w = slot_w * scale
-        draw_h = sh * scale
+        draw_h = eff_sh * scale
         ox = (w - draw_w) * 0.5
         oy = (h - draw_h) * 0.5
 
         cr.save()
         cr.rectangle(ox, oy, draw_w, draw_h)
         cr.clip()
-        cr.translate(ox - slot * draw_w, oy)
+        cr.translate(ox - slot * draw_w, oy - y0 * scale)
         cr.scale(scale, scale)
         cr.set_source_surface(surf, 0, 0)
         cr.get_source().set_filter(cairo.FILTER_BEST)
@@ -1362,6 +1378,91 @@ def make_win7_glyph(
             cr.set_line_width(1.8)
             cr.stroke()
 
+        elif kind == "help":
+            # Authentic Windows 7 18px glossy sapphire-blue circular '?' help orb
+            cx, cy = w * 0.5, h * 0.5
+            r = min(w, h) * 0.46
+            s = r / 8.5
+
+            # Soft drop shadow under orb
+            cr.save()
+            cr.arc(cx, cy + 0.55 * s, r, 0.0, math.tau)
+            cr.set_source_rgba(0.03, 0.14, 0.34, 0.24 * alpha)
+            cr.fill()
+            cr.restore()
+
+            # 3D glossy sapphire sphere
+            cr.save()
+            cr.arc(cx, cy, r, 0.0, math.tau)
+            sphere = cairo.LinearGradient(cx, cy - r, cx, cy + r)
+            sphere.add_color_stop_rgba(0.00, 0.50, 0.84, 1.00, 0.99 * alpha)
+            sphere.add_color_stop_rgba(0.45, 0.14, 0.52, 0.88, 0.99 * alpha)
+            sphere.add_color_stop_rgba(0.50, 0.05, 0.32, 0.72, 0.99 * alpha)
+            sphere.add_color_stop_rgba(1.00, 0.18, 0.62, 0.96, 0.99 * alpha)
+            cr.set_source(sphere)
+            cr.fill_preserve()
+            cr.clip()
+
+            glow = cairo.RadialGradient(cx, cy + r * 0.72, 0.4 * s, cx, cy + r * 0.72, r * 0.95)
+            glow.add_color_stop_rgba(0.0, 0.60, 0.94, 1.00, 0.72 * alpha)
+            glow.add_color_stop_rgba(1.0, 0.14, 0.60, 0.95, 0.0)
+            cr.set_source(glow)
+            cr.paint()
+
+            cr.save()
+            cr.translate(cx, cy - r * 0.44)
+            cr.scale(1.0, 0.60)
+            cr.arc(0.0, 0.0, r * 0.86, 0.0, math.tau)
+            dome = cairo.LinearGradient(0.0, -r * 0.86, 0.0, r * 0.86)
+            dome.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.88 * alpha)
+            dome.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.08 * alpha)
+            cr.set_source(dome)
+            cr.fill()
+            cr.restore()
+            cr.restore()
+
+            cr.arc(cx, cy, r - 0.35, 0.0, math.tau)
+            cr.set_source_rgba(0.04, 0.24, 0.52, 0.94 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+            cr.arc(cx, cy, r - 1.15, 0.0, math.tau)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.46 * alpha)
+            cr.set_line_width(0.75)
+            cr.stroke()
+
+            def _trace_q(dy: float) -> None:
+                cr.move_to(cx - 2.25 * s, cy - 2.15 * s + dy)
+                cr.curve_to(
+                    cx - 2.15 * s,
+                    cy - 4.60 * s + dy,
+                    cx + 2.35 * s,
+                    cy - 4.60 * s + dy,
+                    cx + 2.35 * s,
+                    cy - 2.05 * s + dy,
+                )
+                cr.curve_to(
+                    cx + 2.35 * s,
+                    cy - 0.50 * s + dy,
+                    cx + 0.05 * s,
+                    cy - 0.20 * s + dy,
+                    cx + 0.05 * s,
+                    cy + 1.30 * s + dy,
+                )
+
+            cr.set_line_width(1.95 * s)
+            _trace_q(0.70 * s)
+            cr.set_source_rgba(0.02, 0.10, 0.24, 0.60 * alpha)
+            cr.stroke()
+            cr.arc(cx + 0.05 * s, cy + 4.00 * s + 0.70 * s, 1.10 * s, 0.0, math.tau)
+            cr.fill()
+
+            _trace_q(0.0)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.98 * alpha)
+            cr.stroke()
+            cr.arc(cx + 0.05 * s, cy + 4.00 * s, 1.10 * s, 0.0, math.tau)
+            cr.fill()
+
     area.set_draw_func(_draw)
     return area
 
@@ -1477,26 +1578,25 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def _build_command_bar(self) -> None:
-        # 1:1 Windows 7 Photo Viewer top ice-blue command bar (33px compact strip)
-        self.cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
+        # 1:1 Windows 7 Photo Viewer top ice-blue command bar (32px compact strip)
+        self.cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         self.cmd_bar.add_css_class("pv-command-bar")
 
         self.btn_file = Gtk.Button()
         self.btn_file.add_css_class("pv-cmd-btn")
+        self.btn_file.set_focus_on_click(False)
         self.btn_file.connect("clicked", self._show_file_popover)
         self.cmd_bar.append(self.btn_file)
 
-        sep1 = Gtk.Box()
-        sep1.add_css_class("pv-cmd-sep")
-        self.cmd_bar.append(sep1)
-
         self.btn_print = Gtk.Button()
         self.btn_print.add_css_class("pv-cmd-btn")
-        self.btn_print.connect("clicked", lambda _b: self._print_current_image())
+        self.btn_print.set_focus_on_click(False)
+        self.btn_print.connect("clicked", self._show_print_popover)
         self.cmd_bar.append(self.btn_print)
 
         self.btn_open_with = Gtk.Button()
         self.btn_open_with.add_css_class("pv-cmd-btn")
+        self.btn_open_with.set_focus_on_click(False)
         self.btn_open_with.connect("clicked", self._show_open_popover)
         self.cmd_bar.append(self.btn_open_with)
 
@@ -1506,11 +1606,13 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         self.btn_cmd_crop = Gtk.ToggleButton()
         self.btn_cmd_crop.add_css_class("pv-cmd-btn")
+        self.btn_cmd_crop.set_focus_on_click(False)
         self.btn_cmd_crop.connect("toggled", self._on_crop_toggled)
         self.cmd_bar.append(self.btn_cmd_crop)
 
         self.btn_info = Gtk.Button()
         self.btn_info.add_css_class("pv-cmd-btn")
+        self.btn_info.set_focus_on_click(False)
         self.btn_info.connect("clicked", self._show_info_popover)
         self.cmd_bar.append(self.btn_info)
 
@@ -1518,9 +1620,11 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         spacer.set_hexpand(True)
         self.cmd_bar.append(spacer)
 
-        self.btn_help = Gtk.Button(label="?")
+        self.btn_help = Gtk.Button()
         self.btn_help.add_css_class("pv-help-orb")
         self.btn_help.set_valign(Gtk.Align.CENTER)
+        self.btn_help.set_focus_on_click(False)
+        self.btn_help.set_child(make_win7_glyph("help", 18, 18))
         self.btn_help.connect("clicked", lambda _b: self._show_about_dialog())
         self.cmd_bar.append(self.btn_help)
 
@@ -1613,51 +1717,46 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         drop_target.connect("drop", self._on_file_drop)
         self.canvas.add_controller(drop_target)
 
-        # Clean Win7 centered Empty / Open Prompt overlay
-        self.empty_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self.empty_card.add_css_class("pv-empty-card")
+        # Pure #EEF3FA cardless Win7 centered Empty prompt (no white box / no drop shadow)
+        self.empty_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.empty_card.add_css_class("pv-empty-prompt")
         self.empty_card.set_halign(Gtk.Align.CENTER)
         self.empty_card.set_valign(Gtk.Align.CENTER)
 
-        empty_icon = make_color_icon("aero7-photoviewer", 64, "aero7-app-icon", fallback="image-x-generic")
-        empty_icon.set_halign(Gtk.Align.CENTER)
-        self.empty_card.append(empty_icon)
-
         self.empty_title_lbl = Gtk.Label()
         self.empty_title_lbl.add_css_class("pv-empty-title")
+        self.empty_title_lbl.set_justify(Gtk.Justification.CENTER)
         self.empty_card.append(self.empty_title_lbl)
 
         self.empty_sub_lbl = Gtk.Label()
         self.empty_sub_lbl.add_css_class("pv-empty-sub")
         self.empty_sub_lbl.set_wrap(True)
+        self.empty_sub_lbl.set_max_width_chars(54)
         self.empty_sub_lbl.set_justify(Gtk.Justification.CENTER)
         self.empty_card.append(self.empty_sub_lbl)
 
         self.btn_empty_open = Gtk.Button()
-        self.btn_empty_open.add_css_class("aero7-win7-btn")
-        self.btn_empty_open.add_css_class("primary")
+        self.btn_empty_open.add_css_class("cp-win7-link")
+        self.btn_empty_open.add_css_class("pv-empty-open-link")
         self.btn_empty_open.set_halign(Gtk.Align.CENTER)
-        self.btn_empty_open.set_margin_top(6)
+        self.btn_empty_open.set_margin_top(4)
+        self.btn_empty_open.set_focus_on_click(False)
         self.btn_empty_open.connect("clicked", lambda _b: self._open_file_dialog())
         self.empty_card.append(self.btn_empty_open)
 
         self.stage_overlay.add_overlay(self.empty_card)
 
-        # Error message overlay (shown if a specific sibling fails to decode)
-        self.error_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.error_card.add_css_class("pv-empty-card")
+        # Pure #EEF3FA cardless Win7 centered Error text (no white box / no warning icon card)
+        self.error_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.error_card.add_css_class("pv-error-prompt")
         self.error_card.set_halign(Gtk.Align.CENTER)
         self.error_card.set_valign(Gtk.Align.CENTER)
         self.error_card.set_visible(False)
 
-        err_icon = make_color_icon("dialog-warning", 48, "aero7-app-icon")
-        err_icon.set_halign(Gtk.Align.CENTER)
-        self.error_card.append(err_icon)
-
         self.error_lbl = Gtk.Label()
         self.error_lbl.add_css_class("pv-error-text")
         self.error_lbl.set_wrap(True)
-        self.error_lbl.set_max_width_chars(52)
+        self.error_lbl.set_max_width_chars(58)
         self.error_lbl.set_justify(Gtk.Justification.CENTER)
         self.error_card.append(self.error_lbl)
 
@@ -1720,7 +1819,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.client_box.append(self.stage_overlay)
 
     def _build_footer_bar(self) -> None:
-        """Iconic 58px Windows 7 Bottom Floating Frosted-Glass Control Bar."""
+        """Iconic ~54px Windows 7 Bottom Pale Ice-Blue Aero Glass Control Bar."""
         self.footer_bar = Gtk.CenterBox()
         self.footer_bar.add_css_class("pv-footer")
 
@@ -1732,30 +1831,32 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.status_lbl.set_valign(Gtk.Align.CENTER)
         self.footer_bar.set_start_widget(self.status_lbl)
 
-        # Centerpiece: Sculpted 3-Segment Win7 Glass Capsule + Mathematically Centered 42x42 Play Orb
+        # Centerpiece: Symmetric ~30px Sculpted Silver-Wing Capsule + Centered 44px Protruding Play Orb
         capsule_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         capsule_row.add_css_class("pv-capsule-row")
         capsule_row.set_halign(Gtk.Align.CENTER)
         capsule_row.set_valign(Gtk.Align.CENTER)
 
-        # Left segment: Zoom Popover + Actual Size / Fit toggle
-        cap_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        # Left wing: Zoom Popover (🔍▾) + Actual Size / Fit toggle
+        cap_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         cap_left.add_css_class("pv-cap-left")
         cap_left.set_valign(Gtk.Align.CENTER)
 
         self.btn_zoom_pop = Gtk.Button()
         self.btn_zoom_pop.add_css_class("pv-cap-tool")
-        if attach_win7_sprite_button(self.btn_zoom_pop, "pv-zoom.png", 38, 26) is None:
+        self.btn_zoom_pop.set_focus_on_click(False)
+        if attach_win7_sprite_button(self.btn_zoom_pop, "pv-zoom.png", 40, 26) is None:
             self.btn_zoom_pop.set_child(make_win7_glyph("zoom", 22, 16))
         self.btn_zoom_pop.connect("clicked", self._show_zoom_popover)
         cap_left.append(self.btn_zoom_pop)
 
         self.btn_fit_toggle = Gtk.Button()
         self.btn_fit_toggle.add_css_class("pv-cap-tool")
+        self.btn_fit_toggle.set_focus_on_click(False)
         self.fit_glyph = attach_win7_sprite_button(
             self.btn_fit_toggle,
             "pv-actual.png",
-            28,
+            30,
             26,
             alt_sprite_file="pv-fit.png",
             use_alt_cb=lambda: not self.fit_mode,
@@ -1767,7 +1868,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         cap_left.append(self.btn_fit_toggle)
         capsule_row.append(cap_left)
 
-        # Center Trio Overlay: symmetric [| Prev | gap | Next |] with dead-centered protruding Play Orb!
+        # Center Trio Overlay: symmetric [◀ | gap | ▶] + sculpted collar + dead-centered 44px Play Orb
         trio_overlay = Gtk.Overlay()
         trio_overlay.add_css_class("pv-trio-overlay")
         trio_overlay.set_valign(Gtk.Align.CENTER)
@@ -1776,14 +1877,11 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         cap_mid.add_css_class("pv-cap-mid")
         cap_mid.set_valign(Gtk.Align.CENTER)
 
-        div_l = Gtk.Box()
-        div_l.add_css_class("pv-capsule-div")
-        cap_mid.append(div_l)
-
         has_nav_sprites = _load_pv_sprite("pv-play-orb.png") is not None
 
         self.btn_prev = Gtk.Button()
         self.btn_prev.add_css_class("pv-nav-prev")
+        self.btn_prev.set_focus_on_click(False)
         if attach_win7_sprite_button(self.btn_prev, "pv-prev.png", 54, 26) is None:
             self.btn_prev.set_child(make_win7_glyph("prev", 16, 16))
         self.btn_prev.connect("clicked", lambda _b: self.go_prev())
@@ -1797,28 +1895,40 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         self.btn_next = Gtk.Button()
         self.btn_next.add_css_class("pv-nav-next")
+        self.btn_next.set_focus_on_click(False)
         if attach_win7_sprite_button(self.btn_next, "pv-next.png", 54, 26) is None:
             self.btn_next.set_child(make_win7_glyph("next", 16, 16))
         self.btn_next.connect("clicked", lambda _b: self.go_next())
         cap_mid.append(self.btn_next)
 
-        div_r1 = Gtk.Box()
-        div_r1.add_css_class("pv-capsule-div")
-        cap_mid.append(div_r1)
-
         trio_overlay.set_child(cap_mid)
 
-        # Oversized Protruding Crystal-Blue Play Slideshow Orb (exact subpixel center!)
+        # Sculpted circular silver-glass outer collar wrapping the protruding 44px Play Orb
+        orb_collar = Gtk.Box()
+        orb_collar.add_css_class("pv-orb-collar")
+        orb_collar.set_halign(Gtk.Align.CENTER)
+        orb_collar.set_valign(Gtk.Align.CENTER)
+        orb_collar.set_can_target(False)
+        trio_overlay.add_overlay(orb_collar)
+
+        # Oversized Protruding Crystal-Blue Play Slideshow Orb (44px, strictly vertically centered)
         self.btn_play_orb = Gtk.Button()
         self.btn_play_orb.add_css_class("pv-play-orb")
         self.btn_play_orb.set_halign(Gtk.Align.CENTER)
         self.btn_play_orb.set_valign(Gtk.Align.CENTER)
-        self.play_orb_glyph = attach_win7_sprite_button(self.btn_play_orb, "pv-play-orb.png", 46, 52)
+        self.btn_play_orb.set_focus_on_click(False)
+        self.play_orb_glyph = attach_win7_sprite_button(
+            self.btn_play_orb,
+            "pv-play-orb.png",
+            44,
+            45,
+            src_y_crop=(5, 57),
+        )
         if self.play_orb_glyph is None:
             self.play_orb_glyph = make_win7_glyph(
                 "play_orb",
-                44,
-                44,
+                42,
+                42,
                 state_cb=lambda: self.slideshow_active and not self.slideshow_paused,
             )
             self.btn_play_orb.set_child(self.play_orb_glyph)
@@ -1826,21 +1936,23 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         trio_overlay.add_overlay(self.btn_play_orb)
         capsule_row.append(trio_overlay)
 
-        # Right segment: Rotate CCW, Rotate CW, Delete to Trash
-        cap_right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        # Right wing: Rotate CCW, Rotate CW | Red Delete (single thin Win7 divider before X)
+        cap_right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         cap_right.add_css_class("pv-cap-right")
         cap_right.set_valign(Gtk.Align.CENTER)
 
         self.btn_rot_ccw = Gtk.Button()
         self.btn_rot_ccw.add_css_class("pv-cap-tool")
-        if attach_win7_sprite_button(self.btn_rot_ccw, "pv-rot-ccw.png", 26, 26) is None:
+        self.btn_rot_ccw.set_focus_on_click(False)
+        if attach_win7_sprite_button(self.btn_rot_ccw, "pv-rot-ccw.png", 28, 26) is None:
             self.btn_rot_ccw.set_child(make_win7_glyph("rot_ccw", 18, 16))
         self.btn_rot_ccw.connect("clicked", lambda _b: self.rotate_ccw())
         cap_right.append(self.btn_rot_ccw)
 
         self.btn_rot_cw = Gtk.Button()
         self.btn_rot_cw.add_css_class("pv-cap-tool")
-        if attach_win7_sprite_button(self.btn_rot_cw, "pv-rot-cw.png", 26, 26) is None:
+        self.btn_rot_cw.set_focus_on_click(False)
+        if attach_win7_sprite_button(self.btn_rot_cw, "pv-rot-cw.png", 28, 26) is None:
             self.btn_rot_cw.set_child(make_win7_glyph("rot_cw", 18, 16))
         self.btn_rot_cw.connect("clicked", lambda _b: self.rotate_cw())
         cap_right.append(self.btn_rot_cw)
@@ -1852,7 +1964,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_delete = Gtk.Button()
         self.btn_delete.add_css_class("pv-cap-tool")
         self.btn_delete.add_css_class("pv-cap-delete")
-        if attach_win7_sprite_button(self.btn_delete, "pv-delete.png", 26, 26) is None:
+        self.btn_delete.set_focus_on_click(False)
+        if attach_win7_sprite_button(self.btn_delete, "pv-delete.png", 28, 26) is None:
             self.btn_delete.set_child(make_win7_glyph("delete", 16, 16))
         self.btn_delete.connect("clicked", lambda _b: self._confirm_trash_current())
         cap_right.append(self.btn_delete)
@@ -1936,6 +2049,21 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self._copy_current_path()
             return True
 
+        if alt and not ctrl and not self.slideshow_active:
+            low = Gdk.keyval_to_lower(keyval)
+            if low == Gdk.KEY_f:
+                self._show_file_popover(self.btn_file)
+                return True
+            if low == Gdk.KEY_p and self.btn_print.get_sensitive():
+                self._show_print_popover(self.btn_print)
+                return True
+            if low == Gdk.KEY_o and self.btn_open_with.get_sensitive():
+                self._show_open_popover(self.btn_open_with)
+                return True
+            if low == Gdk.KEY_i and self.btn_info.get_sensitive():
+                self._show_info_popover(self.btn_info)
+                return True
+
         if alt and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             if self.current_path:
                 self._show_properties_dialog()
@@ -2018,13 +2146,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._cancel_timer("_toast_timer")
         self._cancel_timer("_fade_timer")
         self._preload_cache.shutdown()
-        if self._active_popover is not None:
-            try:
-                self._active_popover.popdown()
-                self._active_popover.unparent()
-            except Exception:
-                pass
-            self._active_popover = None
+        self._close_popover()
         return False
 
     def _on_fullscreen_changed(self, *_args) -> None:
@@ -3055,6 +3177,17 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         except Exception as exc:
             self._show_toast(t("err.print_failed", detail=str(exc)))
 
+    def _run_page_setup(self) -> None:
+        if self._cairo_surface is None:
+            return
+        try:
+            settings = self._print_settings or Gtk.PrintSettings()
+            cur_setup = self._page_setup or Gtk.PageSetup()
+            self._page_setup = Gtk.print_run_page_setup_dialog(self, cur_setup, settings)
+            self._print_settings = settings
+        except Exception:
+            self._print_current_image()
+
     def _on_file_drop(self, _target: Gtk.DropTarget, value: object, _x: float, _y: float) -> bool:
         path: Path | None = None
         if isinstance(value, Gdk.FileList):
@@ -3169,77 +3302,182 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.hud_play_glyph.queue_draw()
 
     # ------------------------------------------------------------------
-    # Popovers: File, Open With, Info, Win7 Vertical Zoom Slider, Context
+    # Popovers: Win32MenuPopover (File, Print, Open, Context), Info, Zoom
     # ------------------------------------------------------------------
+
+    def _close_popover(self) -> None:
+        if self._active_popover is not None:
+            try:
+                if hasattr(self._active_popover, "close_submenus"):
+                    self._active_popover.close_submenus()  # type: ignore[union-attr]
+                self._active_popover.popdown()
+                self._active_popover.unparent()
+            except Exception:
+                pass
+            self._active_popover = None
+
+    def _make_win32_menu(
+        self,
+        anchor: Gtk.Widget,
+        *,
+        min_width: int = 196,
+        extra_class: str = "",
+    ) -> Win32MenuPopover:
+        self._close_popover()
+        pop = Win32MenuPopover(anchor, min_width=min_width, extra_class=extra_class)
+        self._active_popover = pop
+        return pop
 
     def _show_file_popover(self, anchor: Gtk.Widget) -> None:
         t = self.i18n.t
-        pop = self.make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        has_file = self.current_path is not None
+        has_img = self._pixbuf is not None
+        pop = self._make_win32_menu(anchor, min_width=216)
 
-        self.add_menu_row(box, t("menu.open_file"), self._open_file_dialog, pop, shortcut="Ctrl+O")
-        if self.current_path is not None:
-            self.add_menu_row(box, t("menu.open_folder"), self._open_containing_folder, pop)
-            self.add_menu_row(box, t("menu.copy_path"), self._copy_current_path, pop, shortcut="Ctrl+C")
-            if self._pixbuf is not None:
-                self.add_menu_row(box, t("menu.crop"), self._enter_crop_mode, pop, shortcut="Ctrl+Shift+X")
-                self.add_menu_row(box, t("menu.print"), self._print_current_image, pop, shortcut="Ctrl+P")
-            if self.rotation_deg != 0 and self._pixbuf is not None:
-                self.add_menu_row(box, t("menu.save_rotated"), self._save_rotated_copy_dialog, pop)
-            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-            self.add_menu_row(box, t("menu.delete"), self._confirm_trash_current, pop, shortcut="Del")
-            self.add_menu_row(box, t("menu.properties"), self._show_properties_dialog, pop, shortcut="Alt+Enter")
+        pop.add_item(
+            t("menu.open_file"),
+            self._open_file_dialog,
+            icon_name="document-open",
+            shortcut="Ctrl+O",
+        )
+        pop.add_item(
+            t("menu.open_folder"),
+            self._open_containing_folder,
+            icon_name="folder-open",
+            sensitive=has_file,
+        )
+        pop.add_item(
+            t("menu.copy_path"),
+            self._copy_current_path,
+            icon_name="edit-copy",
+            shortcut="Ctrl+C",
+            sensitive=has_file,
+        )
+        pop.add_separator()
+        pop.add_item(
+            t("menu.crop"),
+            self._enter_crop_mode,
+            icon_name="edit-cut",
+            shortcut="Ctrl+Shift+X",
+            sensitive=has_img,
+        )
+        pop.add_item(
+            t("menu.print"),
+            self._print_current_image,
+            icon_name="document-print",
+            shortcut="Ctrl+P",
+            sensitive=has_img,
+        )
+        if self.rotation_deg != 0 and has_img:
+            pop.add_item(
+                t("menu.save_rotated"),
+                self._save_rotated_copy_dialog,
+                icon_name="document-save-as",
+            )
+        pop.add_separator()
+        pop.add_item(
+            t("menu.delete"),
+            self._confirm_trash_current,
+            icon_name="user-trash",
+            shortcut="Del",
+            sensitive=has_file,
+        )
+        pop.add_item(
+            t("menu.properties"),
+            self._show_properties_dialog,
+            icon_name="document-properties",
+            shortcut="Alt+Enter",
+            sensitive=has_file,
+        )
+        pop.add_separator()
+        pop.add_item(
+            t("menu.exit"),
+            self.close,
+            icon_name="application-exit",
+            shortcut="Ctrl+Q",
+        )
+        pop.popup()
 
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-        self.add_menu_row(box, t("menu.exit"), self.close, pop, shortcut="Ctrl+Q")
-        pop.set_child(box)
+    def _show_print_popover(self, anchor: Gtk.Widget) -> None:
+        if self._cairo_surface is None:
+            return
+        t = self.i18n.t
+        pop = self._make_win32_menu(anchor, min_width=184)
+        pop.add_item(
+            t("menu.print"),
+            self._print_current_image,
+            icon_name="document-print",
+            shortcut="Ctrl+P",
+            bold=True,
+        )
+        pop.add_item(
+            t("menu.page_setup"),
+            self._run_page_setup,
+            icon_name="document-page-setup",
+        )
         pop.popup()
 
     def _show_open_popover(self, anchor: Gtk.Widget) -> None:
         if self.current_path is None:
             return
         t = self.i18n.t
-        pop = self.make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        pop = self._make_win32_menu(anchor, min_width=204)
 
-        self.add_menu_row(box, t("menu.open_default"), self._open_with_default_app, pop)
-        self.add_menu_row(box, t("menu.open_gimp"), self._open_with_gimp, pop)
-        self.add_menu_row(box, t("menu.open_explorer"), self._open_containing_folder, pop)
+        pop.add_item(
+            t("menu.open_default"),
+            self._open_with_default_app,
+            icon_name="image-x-generic",
+            bold=True,
+        )
+        pop.add_item(
+            t("menu.open_gimp"),
+            self._open_with_gimp,
+            icon_name="applications-graphics",
+        )
+        pop.add_item(
+            t("menu.open_explorer"),
+            self._open_containing_folder,
+            icon_name="system-file-manager",
+        )
 
         # Also list other registered system image applications if available
         extras = self._discover_other_image_apps(self.current_path)
         if extras:
-            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            pop.add_separator()
             for app_info in extras[:4]:
-                self.add_menu_row(
-                    box,
+                pop.add_item(
                     app_info.get_display_name(),
                     lambda ai=app_info: self._launch_app_info(ai),
-                    pop,
+                    icon_name="application-x-executable",
                 )
 
-        pop.set_child(box)
         pop.popup()
 
     def _show_info_popover(self, anchor: Gtk.Widget) -> None:
         if self.current_path is None:
             return
         t = self.i18n.t
+        self._close_popover()
         pop = self.make_popover(anchor)
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        pop.add_css_class("pv-info-popover")
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         outer.set_margin_top(6)
         outer.set_margin_bottom(6)
-        outer.set_margin_start(8)
-        outer.set_margin_end(8)
+        outer.set_margin_start(10)
+        outer.set_margin_end(10)
 
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        hdr.append(make_color_icon("image-x-generic", 24, "aero7-app-icon"))
         title = Gtk.Label(label=self.current_path.name, xalign=0.0)
         title.add_css_class("pv-info-title")
         title.set_ellipsize(Pango.EllipsizeMode.END)
-        title.set_max_width_chars(34)
-        outer.append(title)
+        title.set_max_width_chars(32)
+        title.set_valign(Gtk.Align.CENTER)
+        hdr.append(title)
+        outer.append(hdr)
         outer.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
-        grid = Gtk.Grid(column_spacing=12, row_spacing=5)
+        grid = Gtk.Grid(column_spacing=14, row_spacing=5)
         pct = int(round(self._current_scale() * 100.0))
         dims = f"{self._img_w} × {self._img_h} px" if self._img_w > 0 else "—"
         rows = [
@@ -3261,7 +3499,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         outer.append(grid)
 
         outer.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-        self.add_menu_row(outer, t("info.more_props"), self._show_properties_dialog, pop)
+        self.add_menu_row(outer, t("info.more_props"), self._show_properties_dialog, pop, shortcut="Alt+Enter")
 
         pop.set_child(outer)
         pop.popup()
@@ -3271,6 +3509,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         if self._cairo_surface is None:
             return
         t = self.i18n.t
+        self._close_popover()
         pop = self.make_popover(anchor)
         pop.add_css_class("pv-zoom-popover")
         pop.set_position(Gtk.PositionType.TOP)
@@ -3309,12 +3548,14 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         box.append(scale)
 
         box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        is_actual = not self.fit_mode and abs(self._current_scale() - 1.0) < 0.015
         self.add_menu_row(
             box,
             t("menu.actual_size"),
             self.set_actual_size,
             pop,
-            active=(not self.fit_mode and abs(self._current_scale() - 1.0) < 0.015),
+            active=is_actual,
+            checked=is_actual,
         )
         self.add_menu_row(
             box,
@@ -3322,6 +3563,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self.set_fit_mode,
             pop,
             active=self.fit_mode,
+            checked=self.fit_mode,
         )
 
         pop.set_child(box)
@@ -3329,38 +3571,58 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
     def _show_canvas_context_menu(self, x: float, y: float) -> None:
         t = self.i18n.t
-        pop = self.make_popover(self.canvas)
-        rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
-        pop.set_pointing_to(rect)
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        pop = self._make_win32_menu(self.canvas, min_width=220)
         if self.current_path is None:
-            self.add_menu_row(box, t("menu.open_file"), self._open_file_dialog, pop, shortcut="Ctrl+O")
+            pop.add_item(
+                t("menu.open_file"),
+                self._open_file_dialog,
+                icon_name="document-open",
+                shortcut="Ctrl+O",
+            )
         else:
-            if len(self.siblings) > 1:
-                self.add_menu_row(box, t("menu.prev"), self.go_prev, pop, shortcut="←")
-                self.add_menu_row(box, t("menu.next"), self.go_next, pop, shortcut="→")
-            self.add_menu_row(box, t("menu.slideshow"), self._toggle_slideshow, pop, shortcut="F11")
-            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-            self.add_menu_row(box, t("menu.zoom_in"), lambda: self.zoom_step(1.25), pop, shortcut="+")
-            self.add_menu_row(box, t("menu.zoom_out"), lambda: self.zoom_step(0.80), pop, shortcut="-")
-            self.add_menu_row(box, t("menu.actual_size"), self.set_actual_size, pop, shortcut="1")
-            self.add_menu_row(box, t("menu.fit_window"), self.set_fit_mode, pop, shortcut="0")
-            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-            self.add_menu_row(box, t("menu.rot_ccw"), self.rotate_ccw, pop, shortcut="Ctrl+,")
-            self.add_menu_row(box, t("menu.rot_cw"), self.rotate_cw, pop, shortcut="Ctrl+.")
-            if self._pixbuf is not None:
-                self.add_menu_row(box, t("menu.crop"), self._enter_crop_mode, pop, shortcut="Ctrl+Shift+X")
-                self.add_menu_row(box, t("menu.print"), self._print_current_image, pop, shortcut="Ctrl+P")
-            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-            self.add_menu_row(box, t("menu.open_folder"), self._open_containing_folder, pop)
-            self.add_menu_row(box, t("menu.copy_path"), self._copy_current_path, pop, shortcut="Ctrl+C")
-            self.add_menu_row(box, t("menu.delete"), self._confirm_trash_current, pop, shortcut="Del")
-            self.add_menu_row(box, t("menu.properties"), self._show_properties_dialog, pop, shortcut="Alt+Enter")
+            has_multi = len(self.siblings) > 1
+            has_img = self._pixbuf is not None
+            pop.add_item(t("menu.prev"), self.go_prev, icon_name="go-previous", shortcut="←", sensitive=has_multi)
+            pop.add_item(t("menu.next"), self.go_next, icon_name="go-next", shortcut="→", sensitive=has_multi)
+            pop.add_item(
+                t("menu.slideshow"),
+                self._toggle_slideshow,
+                icon_name="media-playback-start",
+                shortcut="F11",
+                sensitive=has_img,
+            )
+            pop.add_separator()
+            pop.add_item(t("menu.zoom_in"), lambda: self.zoom_step(1.25), icon_name="zoom-in", shortcut="+", sensitive=has_img)
+            pop.add_item(t("menu.zoom_out"), lambda: self.zoom_step(0.80), icon_name="zoom-out", shortcut="-", sensitive=has_img)
+            is_actual = has_img and not self.fit_mode and abs(self._current_scale() - 1.0) < 0.015
+            pop.add_item(
+                t("menu.actual_size"),
+                self.set_actual_size,
+                shortcut="1",
+                sensitive=has_img,
+                radio=True,
+                checked=is_actual,
+            )
+            pop.add_item(
+                t("menu.fit_window"),
+                self.set_fit_mode,
+                shortcut="0",
+                sensitive=has_img,
+                radio=True,
+                checked=(has_img and self.fit_mode),
+            )
+            pop.add_separator()
+            pop.add_item(t("menu.rot_ccw"), self.rotate_ccw, icon_name="object-rotate-left", shortcut="Ctrl+,", sensitive=has_img)
+            pop.add_item(t("menu.rot_cw"), self.rotate_cw, icon_name="object-rotate-right", shortcut="Ctrl+.", sensitive=has_img)
+            pop.add_item(t("menu.crop"), self._enter_crop_mode, icon_name="edit-cut", shortcut="Ctrl+Shift+X", sensitive=has_img)
+            pop.add_item(t("menu.print"), self._print_current_image, icon_name="document-print", shortcut="Ctrl+P", sensitive=has_img)
+            pop.add_separator()
+            pop.add_item(t("menu.open_folder"), self._open_containing_folder, icon_name="folder-open")
+            pop.add_item(t("menu.copy_path"), self._copy_current_path, icon_name="edit-copy", shortcut="Ctrl+C")
+            pop.add_item(t("menu.delete"), self._confirm_trash_current, icon_name="user-trash", shortcut="Del")
+            pop.add_item(t("menu.properties"), self._show_properties_dialog, icon_name="document-properties", shortcut="Alt+Enter")
 
-        pop.set_child(box)
-        pop.popup()
+        pop.popup_at(x, y)
 
     # ------------------------------------------------------------------
     # File Actions, External Launchers & Dialogs
@@ -3586,33 +3848,41 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self,
             title=t("dlg.props_title", name=path.name),
             icon_name="image-x-generic",
-            width=440,
+            width=436,
             modal=True,
             resizable=False,
-            white_client=True,
+            white_client=False,
         )
 
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         content.add_css_class("aero7-dialog-body")
+        content.add_css_class("gray-bg")
         content.set_vexpand(True)
 
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        hdr.append(make_color_icon("image-x-generic", 48, "aero7-app-icon"))
+        hdr.append(make_color_icon("image-x-generic", 40, "aero7-app-icon"))
         nlbl = Gtk.Label(label=path.name, xalign=0.0)
         nlbl.add_css_class("pv-info-title")
         nlbl.set_wrap(True)
         nlbl.set_max_width_chars(34)
+        nlbl.set_valign(Gtk.Align.CENTER)
         hdr.append(nlbl)
         content.append(hdr)
-        content.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
-        grid = Gtk.Grid(column_spacing=14, row_spacing=7)
+        grp_outer, grp_inner = Aero7PropertySheetDialog.make_groupbox(t("info.title"))
+        grp_frame = grp_outer.get_first_child()
+        if isinstance(grp_frame, Gtk.Frame):
+            grp_frame.add_css_class("pv-win7-groupbox")
+        grid = Gtk.Grid(column_spacing=14, row_spacing=6)
         dims = f"{self._img_w} × {self._img_h} px" if self._img_w > 0 else "—"
+        pct = int(round(self._current_scale() * 100.0))
         rows = [
             (t("info.format"), self._file_format or "—"),
             (t("info.dimensions"), dims),
             (t("info.size"), _format_size(self._file_size)),
             (t("info.modified"), _format_mtime(self._file_mtime)),
+            (t("info.rotation"), f"{self.rotation_deg}°"),
+            (t("info.zoom"), f"{pct}%"),
             (t("info.folder"), str(path.parent)),
             (t("info.path"), str(path)),
         ]
@@ -3624,10 +3894,11 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             vl.add_css_class("pv-info-val")
             vl.set_selectable(True)
             vl.set_wrap(True)
-            vl.set_max_width_chars(38)
+            vl.set_max_width_chars(36)
             grid.attach(kl, 0, idx, 1, 1)
             grid.attach(vl, 1, idx, 1, 1)
-        content.append(grid)
+        grp_inner.append(grid)
+        content.append(grp_outer)
         dlg.client_box.append(content)
 
         btns = dlg.add_footer_buttons([(t("dlg.ok"), dlg.close, True)])
