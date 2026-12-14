@@ -88,8 +88,14 @@ void wg_evdev_destroy(wg_evdev_mgr_t *mgr);
 /* Initial scan of /dev/input/event* */
 void wg_evdev_scan_all(wg_evdev_mgr_t *mgr);
 
-/* Process pending inotify hotplug events on /dev/input */
-void wg_evdev_handle_inotify(wg_evdev_mgr_t *mgr);
+/*
+ * Process pending inotify hotplug events on /dev/input.
+ * When non-NULL, out_removed_mouse / out_removed_kbd report whether a tracked
+ * mouse or keyboard device was removed on IN_DELETE.
+ */
+void wg_evdev_handle_inotify(wg_evdev_mgr_t *mgr,
+                             bool *out_removed_mouse,
+                             bool *out_removed_kbd);
 
 /* Apply desired mouse/keyboard EVIOCGRAB states across all registered devices */
 void wg_evdev_sync_grabs(wg_evdev_mgr_t *mgr, bool want_mouse_grab, bool want_kbd_grab);

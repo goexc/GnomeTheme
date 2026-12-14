@@ -137,6 +137,21 @@ static void handle_ipc_line(void *ctx, const char *line)
         return;
     }
 
+    if (!app->ipc.handshake_done &&
+        msg.type != WG_IN_MSG_HELLO &&
+        msg.type != WG_IN_MSG_PING) {
+        fprintf(stderr, "wgestures-inputd: rejecting message type=%d before hello handshake\n",
+                (int)msg.type);
+        wg_out_event_t err_ev;
+        memset(&err_ev, 0, sizeof(err_ev));
+        err_ev.type = WG_OUT_EV_ERROR;
+        snprintf(err_ev.u.error.code, sizeof(err_ev.u.error.code), "%s", "handshake_required");
+        snprintf(err_ev.u.error.message, sizeof(err_ev.u.error.message), "%s",
+                 "hello handshake required before control messages");
+        sm_cb_send_event(app, &err_ev);
+        return;
+    }
+
     int64_t mono = now_mono_ms();
 
     switch (msg.type) {
@@ -315,6 +330,7 @@ static void read_evdev_device(wg_app_t *app, wg_evdev_dev_t *dev,
         ssize_t nbytes = read(dev->fd, events, sizeof(events));
         if (nbytes < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                sync_grabs_safely(app);
                 return;
             }
             if (errno == EINTR) {
@@ -329,20 +345,24 @@ static void read_evdev_device(wg_app_t *app, wg_evdev_dev_t *dev,
             return;
         }
         if (nbytes == 0) {
+            sync_grabs_safely(app);
             return;
         }
 
+        bool was_grabbed = dev->grabbed;
+        bool was_connected = (app->ipc.client_fd >= 0);
+        bool aborted_batch = false;
         bool abs_dirty = false;
         size_t count = (size_t)nbytes / sizeof(struct input_event);
         for (size_t i = 0; i < count; i++) {
             const struct input_event *e = &events[i];
             if (e->type == EV_ABS) {
-                if (dev->is_mouse && dev->is_abs_mouse) {
+                if (dev->is_mouse && dev->is_abs_mouse && dev->grabbed) {
                     handle_abs_axis_event(app, dev, e->code, e->value,
                                           mono_ms, real_ms, &abs_dirty);
                 }
             } else if (e->type == EV_REL) {
-                if (dev->is_mouse) {
+                if (dev->is_mouse && dev->grabbed) {
                     wg_sm_handle_mouse_event(&app->sm, e->type, e->code, e->value,
                                              mono_ms, real_ms);
                     /* Virtual mouse advertises REL_*_HI_RES; libinput ignores legacy
@@ -363,7 +383,7 @@ static void read_evdev_device(wg_app_t *app, wg_evdev_dev_t *dev,
                 }
             } else if (e->type == EV_KEY) {
                 if (e->code >= BTN_MOUSE && e->code < BTN_MOUSE + 16) {
-                    if (dev->is_mouse) {
+                    if (dev->is_mouse && dev->grabbed) {
                         if (abs_dirty) {
                             wg_uinput_abs_mouse_syn(&app->uinput);
                             abs_dirty = false;
@@ -380,7 +400,7 @@ static void read_evdev_device(wg_app_t *app, wg_evdev_dev_t *dev,
                                            dev->grabbed, mono_ms, real_ms);
                 }
             } else if (e->type == EV_SYN && e->code == SYN_REPORT) {
-                if (dev->is_mouse) {
+                if (dev->is_mouse && dev->grabbed) {
                     if (abs_dirty) {
                         wg_uinput_abs_mouse_syn(&app->uinput);
                         abs_dirty = false;
@@ -389,11 +409,22 @@ static void read_evdev_device(wg_app_t *app, wg_evdev_dev_t *dev,
                                              mono_ms, real_ms);
                 }
             }
+
+            /* Stop immediately if client disconnected or device became ungrabbed mid-batch
+             * so remaining buffered events are never duplicated to uinput. */
+            if ((was_grabbed && !dev->grabbed) ||
+                (was_connected && app->ipc.client_fd < 0)) {
+                aborted_batch = true;
+                break;
+            }
         }
-        if (abs_dirty) {
+        if (abs_dirty && dev->grabbed) {
             wg_uinput_abs_mouse_syn(&app->uinput);
         }
-        sync_grabs_safely(app);
+        if (aborted_batch) {
+            sync_grabs_safely(app);
+            return;
+        }
     }
 }
 
@@ -581,7 +612,13 @@ int main(int argc, char **argv)
             }
 
             if (fd == app.evdev.inotify_fd) {
-                wg_evdev_handle_inotify(&app.evdev);
+                bool removed_mouse = false;
+                bool removed_kbd = false;
+                wg_evdev_handle_inotify(&app.evdev, &removed_mouse, &removed_kbd);
+                if (removed_mouse || removed_kbd) {
+                    wg_sm_on_device_removed(&app.sm, removed_mouse, removed_kbd);
+                    sync_grabs_safely(&app);
+                }
                 ensure_abs_uinput_for_devices(&app);
                 continue;
             }

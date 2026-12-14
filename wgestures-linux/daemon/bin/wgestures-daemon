@@ -5,10 +5,14 @@ import os
 import sys
 
 _SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_PREFIX_DIR = os.path.dirname(_SCRIPT_DIR)
+_INSTALLED_DAEMON_DIR = ""
 _ENV_DIR = os.environ.get("WGESTURES_DAEMON_DIR")
 _CANDIDATES = (
     *((_ENV_DIR,) if _ENV_DIR else ()),
-    os.path.dirname(_SCRIPT_DIR),
+    *((_INSTALLED_DAEMON_DIR,) if _INSTALLED_DAEMON_DIR else ()),
+    _PREFIX_DIR,
+    os.path.join(_PREFIX_DIR, "share", "wgestures-linux", "daemon"),
     "/usr/local/share/wgestures-linux/daemon",
     "/usr/share/wgestures-linux/daemon",
 )

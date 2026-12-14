@@ -141,7 +141,8 @@ typedef enum {
     WG_OUT_EV_STAY_TIMEOUT,
     WG_OUT_EV_HOTKEY_PAUSE,
     WG_OUT_EV_TRAY_TOGGLE,
-    WG_OUT_EV_PONG
+    WG_OUT_EV_PONG,
+    WG_OUT_EV_ERROR
 } wg_out_event_type_t;
 
 typedef enum {
@@ -187,6 +188,10 @@ typedef struct {
         struct {
             int64_t seq;
         } pong;
+        struct {
+            char code[64];
+            char message[128];
+        } error;
     } u;
 } wg_out_event_t;
 

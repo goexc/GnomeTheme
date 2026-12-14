@@ -22,6 +22,7 @@ SHELL_OBJECT_PATH = "/org/wgestures/ShellBridge"
 SHELL_INTERFACE_NAME = "org.wgestures.ShellBridge"
 
 DEFAULT_DBUS_TIMEOUT_MS = 1500
+HOT_PATH_DBUS_TIMEOUT_MS = 250
 PICK_WINDOW_TIMEOUT_MS = 60000
 
 
@@ -36,6 +37,7 @@ class ShellBridgeClient(ABC):
         self.on_tray_action: Callable[[str], None] | None = None
         self.on_left_handed_changed: Callable[[bool], None] | None = None
         self.on_connection_changed: Callable[[bool], None] | None = None
+        self.last_call_failed: bool = False
 
     @property
     @abstractmethod
@@ -55,11 +57,11 @@ class ShellBridgeClient(ABC):
         pass
 
     @abstractmethod
-    def get_context_at_pointer(self) -> WindowContext:
+    def get_context_at_pointer(self, timeout_ms: int | None = None) -> WindowContext:
         pass
 
     @abstractmethod
-    def get_focused_context(self) -> WindowContext:
+    def get_focused_context(self, timeout_ms: int | None = None) -> WindowContext:
         pass
 
     @abstractmethod
@@ -211,6 +213,7 @@ class GioShellClient(ShellBridgeClient):
         timeout_ms: int = DEFAULT_DBUS_TIMEOUT_MS,
     ) -> tuple[Any, ...] | None:
         if not self.is_connected or self._proxy is None:
+            self.last_call_failed = True
             return None
         try:
             res = self._proxy.call_sync(
@@ -220,8 +223,10 @@ class GioShellClient(ShellBridgeClient):
                 timeout_ms,
                 None,
             )
+            self.last_call_failed = False
             return res.unpack() if res is not None else ()
         except Exception as exc:
+            self.last_call_failed = True
             logger.debug("ShellBridge.%s failed: %s", method, exc)
             return None
 
@@ -229,8 +234,9 @@ class GioShellClient(ShellBridgeClient):
         res = self._call("Ping")
         return str(res[0]) if res else ""
 
-    def get_context_at_pointer(self) -> WindowContext:
-        res = self._call("GetContextAtPointer")
+    def get_context_at_pointer(self, timeout_ms: int | None = None) -> WindowContext:
+        effective_timeout = HOT_PATH_DBUS_TIMEOUT_MS if timeout_ms is None else int(timeout_ms)
+        res = self._call("GetContextAtPointer", timeout_ms=effective_timeout)
         if res and res[0]:
             try:
                 return WindowContext.from_dict(json.loads(str(res[0])))
@@ -238,8 +244,9 @@ class GioShellClient(ShellBridgeClient):
                 pass
         return WindowContext()
 
-    def get_focused_context(self) -> WindowContext:
-        res = self._call("GetFocusedContext")
+    def get_focused_context(self, timeout_ms: int | None = None) -> WindowContext:
+        effective_timeout = DEFAULT_DBUS_TIMEOUT_MS if timeout_ms is None else int(timeout_ms)
+        res = self._call("GetFocusedContext", timeout_ms=effective_timeout)
         if res and res[0]:
             try:
                 return WindowContext.from_dict(json.loads(str(res[0])))
@@ -261,20 +268,24 @@ class GioShellClient(ShellBridgeClient):
         if GLib is None:
             return False
         payload = json.dumps(options, ensure_ascii=False)
-        res = self._call("BeginTrail", GLib.Variant("(s)", (payload,)))
+        res = self._call("BeginTrail", GLib.Variant("(s)", (payload,)), timeout_ms=HOT_PATH_DBUS_TIMEOUT_MS)
         return bool(res[0]) if res else False
 
     def set_trail_feedback(self, feedback: dict[str, Any]) -> bool:
         if GLib is None:
             return False
         payload = json.dumps(feedback, ensure_ascii=False)
-        res = self._call("SetTrailFeedback", GLib.Variant("(s)", (payload,)))
+        res = self._call("SetTrailFeedback", GLib.Variant("(s)", (payload,)), timeout_ms=HOT_PATH_DBUS_TIMEOUT_MS)
         return bool(res[0]) if res else False
 
     def end_trail(self, fade_out: bool, flash_accent: bool) -> bool:
         if GLib is None:
             return False
-        res = self._call("EndTrail", GLib.Variant("(bb)", (bool(fade_out), bool(flash_accent))))
+        res = self._call(
+            "EndTrail",
+            GLib.Variant("(bb)", (bool(fade_out), bool(flash_accent))),
+            timeout_ms=HOT_PATH_DBUS_TIMEOUT_MS,
+        )
         return bool(res[0]) if res else False
 
     def window_action(self, win_id: int, op: str) -> bool:
@@ -336,6 +347,9 @@ class MockShellClient(ShellBridgeClient):
         self.hot_zone_configs: list[dict[str, Any]] = []
         self.tray_states: list[tuple[bool, bool, str]] = []
         self.on_clipboard_read_hook: Callable[[], None] | None = None
+        self.last_context_timeout_ms: int | None = None
+        self.simulate_pointer_timeout: bool = False
+        self.focused_context_calls: int = 0
 
     @property
     def is_connected(self) -> bool:
@@ -354,10 +368,18 @@ class MockShellClient(ShellBridgeClient):
     def ping(self) -> str:
         return self.version if self._connected else ""
 
-    def get_context_at_pointer(self) -> WindowContext:
+    def get_context_at_pointer(self, timeout_ms: int | None = None) -> WindowContext:
+        self.last_context_timeout_ms = HOT_PATH_DBUS_TIMEOUT_MS if timeout_ms is None else int(timeout_ms)
+        if self.simulate_pointer_timeout:
+            self.last_call_failed = True
+            return WindowContext()
+        self.last_call_failed = False
         return self.pointer_context
 
-    def get_focused_context(self) -> WindowContext:
+    def get_focused_context(self, timeout_ms: int | None = None) -> WindowContext:
+        self.last_context_timeout_ms = DEFAULT_DBUS_TIMEOUT_MS if timeout_ms is None else int(timeout_ms)
+        self.focused_context_calls += 1
+        self.last_call_failed = False
         return self.focused_context
 
     def get_monitor_info(self) -> list[dict[str, Any]]:

@@ -32,7 +32,11 @@ def resolve_socket_path(override: str | None = None) -> str:
     """Resolve inputd Unix socket path."""
     if override:
         return override
-    return os.environ.get("WGESTURES_INPUTD_SOCK", DEFAULT_SOCKET_PATH)
+    return (
+        os.environ.get("WGESTURES_INPUTD_SOCKET")
+        or os.environ.get("WGESTURES_INPUTD_SOCK")
+        or DEFAULT_SOCKET_PATH
+    )
 
 
 def encode_ndjson(message: dict[str, Any]) -> bytes:
@@ -97,6 +101,8 @@ class UnixSocketInputdTransport(InputdTransport):
         self._tx_buf = bytearray()
         self._read_watch_id: int | None = None
         self._write_watch_id: int | None = None
+        self._active_read_watch_id: int | None = None
+        self._active_write_watch_id: int | None = None
         self._on_message: Callable[[dict[str, Any]], None] | None = None
         self._on_disconnect: Callable[[str], None] | None = None
         self._connected = False
@@ -148,14 +154,32 @@ class UnixSocketInputdTransport(InputdTransport):
 
     def _on_io_readable(self, fd: int, condition: Any) -> bool:
         _ = fd
-        if not self._connected or self._sock is None:
-            return False
+        with self._lock:
+            if not self._connected or self._sock is None:
+                self._read_watch_id = None
+                return False
+            watch_id = self._read_watch_id
+            self._active_read_watch_id = watch_id
 
-        if GLib is not None and (condition & (GLib.IOCondition.HUP | GLib.IOCondition.ERR)):
-            self._handle_disconnect("socket HUP/ERR")
-            return False
+        keep_alive = True
+        try:
+            # Drain buffered bytes before reacting to HUP/ERR so final frames are not lost.
+            if GLib is None or (condition & (GLib.IOCondition.IN | GLib.IOCondition.HUP)):
+                keep_alive = self.poll_read()
 
-        return self.poll_read()
+            if keep_alive and GLib is not None and (
+                condition & (GLib.IOCondition.HUP | GLib.IOCondition.ERR)
+            ):
+                self._handle_disconnect("socket HUP/ERR")
+                keep_alive = False
+        finally:
+            with self._lock:
+                if self._active_read_watch_id == watch_id:
+                    self._active_read_watch_id = None
+                if not keep_alive and self._read_watch_id == watch_id:
+                    self._read_watch_id = None
+
+        return keep_alive
 
     def poll_read(self) -> bool:
         """Read all currently available bytes and dispatch complete NDJSON lines."""
@@ -202,30 +226,48 @@ class UnixSocketInputdTransport(InputdTransport):
         if disconnected_reason is not None:
             self._handle_disconnect(disconnected_reason)
             return False
-        return True
+        return self.is_connected
 
     def _on_io_writable(self, fd: int, condition: Any) -> bool:
         _ = (fd, condition)
+        disconnect_reason: str | None = None
+        keep_alive = True
+
         with self._lock:
-            sock = self._sock
-            if sock is None or not self._connected or not self._tx_buf:
-                self._write_watch_id = None
-                return False
+            watch_id = self._write_watch_id
+            self._active_write_watch_id = watch_id
             try:
-                sent = sock.send(self._tx_buf)
-                del self._tx_buf[:sent]
-            except BlockingIOError:
-                return True
-            except OSError as exc:
-                self._write_watch_id = None
-                reason = f"send error: {exc}"
-                self._close_locked()
-                self._notify_disconnect(reason)
-                return False
-            if not self._tx_buf:
-                self._write_watch_id = None
-                return False
-            return True
+                sock = self._sock
+                if sock is None or not self._connected or not self._tx_buf:
+                    self._write_watch_id = None
+                    keep_alive = False
+                else:
+                    try:
+                        sent = sock.send(self._tx_buf)
+                        if sent == 0:
+                            disconnect_reason = "send returned 0"
+                        else:
+                            del self._tx_buf[:sent]
+                    except BlockingIOError:
+                        keep_alive = True
+                    except OSError as exc:
+                        disconnect_reason = f"send error: {exc}"
+
+                    if disconnect_reason is not None:
+                        self._close_locked()
+                        keep_alive = False
+                    elif not self._tx_buf:
+                        self._write_watch_id = None
+                        keep_alive = False
+            finally:
+                if self._active_write_watch_id == watch_id:
+                    self._active_write_watch_id = None
+                if not keep_alive and self._write_watch_id == watch_id:
+                    self._write_watch_id = None
+
+        if disconnect_reason is not None:
+            self._notify_disconnect(disconnect_reason)
+        return keep_alive
 
     def send_frame(self, payload: bytes) -> bool:
         disconnect_reason: str | None = None
@@ -264,10 +306,12 @@ class UnixSocketInputdTransport(InputdTransport):
         self._connected = False
         if GLib is not None:
             if self._read_watch_id is not None:
-                GLib.source_remove(self._read_watch_id)
+                if self._read_watch_id != self._active_read_watch_id:
+                    GLib.source_remove(self._read_watch_id)
                 self._read_watch_id = None
             if self._write_watch_id is not None:
-                GLib.source_remove(self._write_watch_id)
+                if self._write_watch_id != self._active_write_watch_id:
+                    GLib.source_remove(self._write_watch_id)
                 self._write_watch_id = None
         if self._sock is not None:
             try:

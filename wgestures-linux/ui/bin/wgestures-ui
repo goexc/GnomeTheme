@@ -8,10 +8,15 @@ import sys
 from pathlib import Path
 
 
+_INSTALLED_UI_DIR = ""
+
+
 def _bootstrap_sys_path() -> None:
     here = Path(__file__).resolve()
+    prefix = here.parent.parent
     candidates = [
-        here.parent.parent,  # repo checkout: wgestures-linux/ui
+        prefix,  # repo checkout: wgestures-linux/ui
+        prefix / "share" / "wgestures-linux" / "ui",  # custom --prefix install
         Path.home() / ".local" / "share" / "wgestures-linux" / "ui",
         Path("/usr/local/share/wgestures-linux/ui"),
         Path("/usr/share/wgestures-linux/ui"),
@@ -19,6 +24,8 @@ def _bootstrap_sys_path() -> None:
         Path("/usr/local/lib/wgestures-linux/ui"),
         Path("/usr/lib/wgestures-linux/ui"),
     ]
+    if _INSTALLED_UI_DIR:
+        candidates.insert(0, Path(_INSTALLED_UI_DIR))
     env_ui = os.environ.get("WGESTURES_UI_DIR")
     if env_ui:
         candidates.insert(0, Path(env_ui))

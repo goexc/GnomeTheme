@@ -2,7 +2,11 @@
 
 CC ?= gcc
 CFLAGS ?= -O2
-WARN_FLAGS := -std=c11 -Wall -Wextra -Werror -Wpedantic -Wshadow -Wformat=2
+WERROR ?= 0
+WARN_FLAGS := -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wformat=2
+ifeq ($(WERROR),1)
+WARN_FLAGS += -Werror
+endif
 DEFS := -D_GNU_SOURCE
 ALL_CFLAGS := $(WARN_FLAGS) $(DEFS) $(CFLAGS) -Isrc
 

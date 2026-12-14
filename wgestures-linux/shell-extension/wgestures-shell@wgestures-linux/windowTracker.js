@@ -25,38 +25,67 @@ const IGNORED_WINDOW_TYPES = new Set([
 function isWindowMaximized(win) {
     if (typeof win.is_maximized === 'function')
         return Boolean(win.is_maximized());
-    if (typeof win.get_maximized === 'function')
+    if (typeof win.get_maximized === 'function' && Meta.MaximizeFlags)
         return win.get_maximized() === Meta.MaximizeFlags.BOTH;
     return Boolean(win.maximized_horizontally && win.maximized_vertically);
 }
 
 function isWindowAnyMaximized(win) {
+    if (typeof win.is_maximized === 'function') {
+        return Boolean(
+            win.is_maximized() ||
+            win.maximized_horizontally ||
+            win.maximized_vertically
+        );
+    }
     if (typeof win.get_maximized === 'function')
         return win.get_maximized() !== 0;
-    return Boolean(
-        (typeof win.is_maximized === 'function' && win.is_maximized()) ||
-        win.maximized_horizontally ||
-        win.maximized_vertically
-    );
+    return Boolean(win.maximized_horizontally || win.maximized_vertically);
 }
 
 function maximizeWindow(win) {
-    if (typeof win.set_maximize_flags === 'function') {
-        // GNOME 49+ (Mutter 17): maximize() takes 0 arguments.
-        win.maximize();
-    } else {
+    const preferZeroArg = (typeof win.is_maximized === 'function' && !(win.maximize.length > 0)) || !Meta.MaximizeFlags;
+    if (preferZeroArg) {
+        try {
+            // GNOME 49+ (Mutter 17): maximize() takes 0 arguments.
+            win.maximize();
+            return;
+        } catch (e) {
+            if (!(e instanceof TypeError) || !Meta.MaximizeFlags)
+                throw e;
+        }
+    }
+    try {
         // GNOME 47-48: maximize(Meta.MaximizeFlags.BOTH).
         win.maximize(Meta.MaximizeFlags.BOTH);
+    } catch (e) {
+        if (e instanceof TypeError)
+            win.maximize();
+        else
+            throw e;
     }
 }
 
 function unmaximizeWindow(win) {
-    if (typeof win.set_unmaximize_flags === 'function') {
-        // GNOME 49+ (Mutter 17): unmaximize() takes 0 arguments.
-        win.unmaximize();
-    } else {
+    const preferZeroArg = (typeof win.is_maximized === 'function' && !(win.unmaximize.length > 0)) || !Meta.MaximizeFlags;
+    if (preferZeroArg) {
+        try {
+            // GNOME 49+ (Mutter 17): unmaximize() takes 0 arguments.
+            win.unmaximize();
+            return;
+        } catch (e) {
+            if (!(e instanceof TypeError) || !Meta.MaximizeFlags)
+                throw e;
+        }
+    }
+    try {
         // GNOME 47-48: unmaximize(Meta.MaximizeFlags.BOTH).
         win.unmaximize(Meta.MaximizeFlags.BOTH);
+    } catch (e) {
+        if (e instanceof TypeError)
+            win.unmaximize();
+        else
+            throw e;
     }
 }
 
@@ -514,6 +543,28 @@ export class WindowTracker {
         return true;
     }
 
+    _setCrosshairCursor(enabled) {
+        try {
+            if (typeof global.stage?.set_cursor_type === 'function' && Clutter.CursorType) {
+                global.stage.set_cursor_type(
+                    enabled ? Clutter.CursorType.CROSSHAIR : Clutter.CursorType.DEFAULT
+                );
+                return;
+            }
+        } catch {
+            // Fall back to GNOME 47-48 Meta.Display.set_cursor API
+        }
+        try {
+            if (typeof global.display?.set_cursor === 'function' && Meta.Cursor) {
+                global.display.set_cursor(
+                    enabled ? Meta.Cursor.CROSSHAIR : Meta.Cursor.DEFAULT
+                );
+            }
+        } catch {
+            // Cursor API unavailable; never abort modal picker or leak modal grab
+        }
+    }
+
     pickWindow() {
         if (this._destroyed)
             return Promise.resolve('{"cancelled":true}');
@@ -561,17 +612,27 @@ export class WindowTracker {
             try {
                 grab = Main.pushModal(backdrop, {actionMode: Shell.ActionMode.NORMAL});
                 backdrop.grab_key_focus();
-                global.display.set_cursor(Meta.Cursor.CROSSHAIR);
+                this._setCrosshairCursor(true);
             } catch (e) {
                 console.error(`[wgestures-shell] PickWindow pushModal failed: ${e}`);
-                try {
-                    global.display.set_cursor(Meta.Cursor.DEFAULT);
-                } catch {
-                    // ignore
+                if (grab) {
+                    try {
+                        Main.popModal(grab);
+                    } catch {
+                        // ignore
+                    }
+                    grab = null;
                 }
-                backdrop.destroy();
-                highlight.destroy();
-                badge.destroy();
+                this._setCrosshairCursor(false);
+                for (const actor of [backdrop, highlight, badge]) {
+                    try {
+                        if (actor.get_parent())
+                            actor.get_parent().remove_child(actor);
+                        actor.destroy();
+                    } catch {
+                        // ignore
+                    }
+                }
                 resolve('{"cancelled":true}');
                 return;
             }
@@ -642,8 +703,12 @@ export class WindowTracker {
             });
 
             // Initialize hover highlight at current pointer position immediately.
-            const [initX, initY] = global.get_pointer();
-            updateHoverPreview(initX, initY);
+            try {
+                const [initX, initY] = global.get_pointer();
+                updateHoverPreview(initX, initY);
+            } catch {
+                // ignore initial preview errors
+            }
         });
     }
 
@@ -665,11 +730,7 @@ export class WindowTracker {
         } catch {
             // ignore disconnect errors
         } finally {
-            try {
-                global.display.set_cursor(Meta.Cursor.DEFAULT);
-            } catch (e) {
-                console.error(`[wgestures-shell] Failed to restore cursor: ${e}`);
-            }
+            this._setCrosshairCursor(false);
 
             if (state.grab) {
                 try {

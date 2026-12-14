@@ -129,21 +129,39 @@ def build_wg_env(ctx: GestureContext, base_env: dict[str, str] | None = None) ->
     return env
 
 
-def build_terminal_argv(code: str, cwd: str) -> list[str]:
-    """Build command line to run a bash script inside an interactive terminal window."""
+def build_terminal_argv(
+    code: str,
+    cwd: str,
+    wg_env: dict[str, str] | None = None,
+) -> list[str]:
+    """Build command line to run a bash script inside an interactive terminal window.
+
+    Explicitly wraps the inner shell with `env WG_...` so single-instance D-Bus terminals
+    such as ptyxis and gnome-terminal preserve all 6 WG_* gesture variables.
+    """
     wrapped = f"{code}\necho ''\nread -n 1 -s -r -p 'Press any key to close...'"
+    inner_cmd: list[str] = ["/bin/bash", "-c", wrapped]
+    if wg_env:
+        wg_pairs = [
+            f"{k}={wg_env[k]}"
+            for k in sorted(wg_env)
+            if k.startswith("WG_")
+        ]
+        if wg_pairs:
+            inner_cmd = ["env", *wg_pairs, *inner_cmd]
+
     if shutil.which("ptyxis"):
-        return ["ptyxis", f"--working-directory={cwd}", "--", "/bin/bash", "-c", wrapped]
+        return ["ptyxis", f"--working-directory={cwd}", "--", *inner_cmd]
     if shutil.which("gnome-terminal"):
-        return ["gnome-terminal", f"--working-directory={cwd}", "--", "/bin/bash", "-c", wrapped]
+        return ["gnome-terminal", f"--working-directory={cwd}", "--", *inner_cmd]
     if shutil.which("kgx"):
-        return ["kgx", "--working-directory", cwd, "--", "/bin/bash", "-c", wrapped]
+        return ["kgx", "--working-directory", cwd, "--", *inner_cmd]
     if shutil.which("konsole"):
-        return ["konsole", "--workdir", cwd, "-e", "/bin/bash", "-c", wrapped]
+        return ["konsole", "--workdir", cwd, "-e", *inner_cmd]
     if shutil.which("xfce4-terminal"):
-        return ["xfce4-terminal", f"--working-directory={cwd}", "-x", "/bin/bash", "-c", wrapped]
+        return ["xfce4-terminal", f"--working-directory={cwd}", "-x", *inner_cmd]
     if shutil.which("xterm"):
-        return ["xterm", "-e", "/bin/bash", "-c", wrapped]
+        return ["xterm", "-e", *inner_cmd]
     return ["/bin/bash", "-c", code]
 
 
@@ -184,7 +202,7 @@ class CmdCommand(AbstractCommand):
             cwd = os.path.expanduser("~")
 
         if self.show_window:
-            argv = build_terminal_argv(self.code, cwd)
+            argv = build_terminal_argv(self.code, cwd, wg_env=env)
         else:
             argv = ["/bin/bash", "-c", self.code]
 

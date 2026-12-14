@@ -5,6 +5,7 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -207,6 +208,9 @@ static int json_parse_string(json_cur_t *c, char *out, size_t out_sz)
             return -1; /* unescaped control char */
         }
         if (ch == '\\') {
+            if (*c->p == '\0') {
+                return -1;
+            }
             char esc = *c->p++;
             switch (esc) {
             case '"':  ch = '"'; break;
@@ -218,6 +222,10 @@ static int json_parse_string(json_cur_t *c, char *out, size_t out_sz)
             case 'r':  ch = '\r'; break;
             case 't':  ch = '\t'; break;
             case 'u': {
+                if (c->p[0] == '\0' || c->p[1] == '\0' ||
+                    c->p[2] == '\0' || c->p[3] == '\0') {
+                    return -1;
+                }
                 int h0 = hex_val(c->p[0]);
                 int h1 = hex_val(c->p[1]);
                 int h2 = hex_val(c->p[2]);
@@ -267,6 +275,9 @@ static int json_parse_int64(json_cur_t *c, int64_t *out)
         errno = 0;
         double d = strtod(start, &endp);
         if (errno != 0 || endp == start) {
+            return -1;
+        }
+        if (!isfinite(d) || d < -9223372036854775808.0 || d >= 9223372036854775808.0) {
             return -1;
         }
         c->p = endp;
@@ -597,9 +608,10 @@ static int parse_inject_steps(json_cur_t *c, wg_inject_step_t *steps, size_t max
         if (parse_inject_step(c, &s) != 0) {
             return -1;
         }
-        if (*out_count < max_steps) {
-            steps[(*out_count)++] = s;
+        if (*out_count >= max_steps) {
+            return -1;
         }
+        steps[(*out_count)++] = s;
         json_skip_ws(c);
         if (*c->p == ',') {
             c->p++;
@@ -1057,6 +1069,18 @@ int wg_proto_encode_event(const wg_out_event_t *ev, char *buf, size_t buf_sz)
                      "{\"type\":\"pong\",\"seq\":%" PRId64 "}\n",
                      ev->u.pong.seq);
         break;
+    case WG_OUT_EV_ERROR: {
+        str_builder_t sb = {.buf = buf, .cap = buf_sz, .len = 0, .overflow = false};
+        sb_append_cstr(&sb, "{\"type\":\"error\",\"code\":");
+        sb_append_json_str(&sb, ev->u.error.code);
+        sb_append_cstr(&sb, ",\"message\":");
+        sb_append_json_str(&sb, ev->u.error.message);
+        sb_append_cstr(&sb, "}\n");
+        if (sb.overflow || sb.len > WG_PROTO_MAX_LINE) {
+            return -1;
+        }
+        return (int)sb.len;
+    }
     case WG_OUT_EV_NONE:
     default:
         return -1;

@@ -247,6 +247,8 @@ class EditGestureDialog(Gtk.Window):
 
         self.set_child(root)
         self.connect("close-request", self._on_close_request)
+        self.connect("destroy", self._on_destroy)
+        self.connect("unmap", self._on_unmap)
 
         # Esc cancels dialog
         key_ctrl = Gtk.EventControllerKey()
@@ -257,24 +259,35 @@ class EditGestureDialog(Gtk.Window):
         self._start_live_capture()
 
     def _start_live_capture(self) -> None:
-        self._unsub_capture = self._dbus.on_gesture_captured(self._on_daemon_gesture_captured)
-        self._capture_active = self._dbus.start_capture_mode()
-        self._status_lbl.remove_css_class("wg-info-banner")
-        self._status_lbl.remove_css_class("wg-warn-banner")
-        if self._capture_active:
-            self._status_lbl.add_css_class("wg-info-banner")
-            self._status_lbl.set_text(t("dlg.gesture_live_status"))
-        else:
-            self._status_lbl.add_css_class("wg-warn-banner")
-            self._status_lbl.set_text(t("dlg.gesture_offline_status"))
+        try:
+            self._unsub_capture = self._dbus.on_gesture_captured(self._on_daemon_gesture_captured)
+            self._capture_active = bool(self._dbus.start_capture_mode())
+            self._status_lbl.remove_css_class("wg-info-banner")
+            self._status_lbl.remove_css_class("wg-warn-banner")
+            if self._capture_active:
+                self._status_lbl.add_css_class("wg-info-banner")
+                self._status_lbl.set_text(t("dlg.gesture_live_status"))
+            else:
+                self._status_lbl.add_css_class("wg-warn-banner")
+                self._status_lbl.set_text(t("dlg.gesture_offline_status"))
+        except Exception:
+            self._stop_live_capture()
+            raise
 
     def _stop_live_capture(self) -> None:
-        if self._unsub_capture is not None:
-            self._unsub_capture()
-            self._unsub_capture = None
-        if self._capture_active:
-            self._dbus.stop_capture_mode()
-            self._capture_active = False
+        unsub = self._unsub_capture
+        self._unsub_capture = None
+        was_active = self._capture_active
+        self._capture_active = False
+        try:
+            if unsub is not None:
+                unsub()
+        finally:
+            if was_active:
+                try:
+                    self._dbus.stop_capture_mode()
+                except Exception:
+                    pass
 
     def _on_daemon_gesture_captured(self, gesture_dict: dict[str, Any]) -> None:
         self._gesture = normalize_gesture(gesture_dict)
@@ -384,15 +397,19 @@ class EditGestureDialog(Gtk.Window):
             return
         name = self._name_entry.get_text().strip() or format_mnemonic(self._gesture)
         result_gesture = normalize_gesture(self._gesture)
-        self._stop_live_capture()
-        if self._on_accept:
-            self._on_accept(result_gesture, name)
-        self.close()
+        try:
+            self._stop_live_capture()
+            if self._on_accept:
+                self._on_accept(result_gesture, name)
+        finally:
+            self._stop_live_capture()
+            self.close()
 
     def _on_esc_key(
         self, _ctrl: Gtk.EventControllerKey, keyval: int, _kc: int, _state: Gdk.ModifierType
     ) -> bool:
         if keyval == Gdk.KEY_Escape:
+            self._stop_live_capture()
             self.close()
             return True
         return False
@@ -400,6 +417,12 @@ class EditGestureDialog(Gtk.Window):
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         self._stop_live_capture()
         return False
+
+    def _on_unmap(self, _win: Gtk.Window) -> None:
+        self._stop_live_capture()
+
+    def _on_destroy(self, _win: Gtk.Window) -> None:
+        self._stop_live_capture()
 
 
 # ---------------------------------------------------------------------------

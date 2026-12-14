@@ -49,6 +49,7 @@ DEFAULT_TIMEOUT_SEC = 5.0
 
 _BOOTSTRAP_LUA = """
 local _sethook = debug.sethook
+local _getregistry = debug.getregistry
 local _load = load
 local _pcall = pcall
 local _error = error
@@ -60,8 +61,78 @@ local _raw_sleep = __wg_raw_sleep
 __wg_check_timeout = nil
 __wg_raw_sleep = nil
 
-if _type(debug) == "table" then
-    debug.sethook = nil
+-- Hard sandbox: strip dangerous libraries from both _G and registry _LOADED/_PRELOAD
+if _type(_getregistry) == "function" then
+    local reg = _getregistry()
+    if _type(reg) == "table" then
+        local loaded = reg["_LOADED"]
+        if _type(loaded) == "table" then
+            if _type(loaded.package) == "table" then
+                loaded.package.loadlib = nil
+                loaded.package.searchers = nil
+                loaded.package.preload = nil
+            end
+            if _type(loaded.os) == "table" then
+                loaded.os.execute = nil
+                loaded.os.exit = nil
+                loaded.os.remove = nil
+                loaded.os.rename = nil
+                loaded.os.tmpname = nil
+                loaded.os.getenv = nil
+                loaded.os.setlocale = nil
+            end
+            loaded.io = nil
+            loaded.os = nil
+            loaded.package = nil
+            loaded.debug = nil
+        end
+        local preload = reg["_PRELOAD"]
+        if _type(preload) == "table" then
+            preload.io = nil
+            preload.os = nil
+            preload.package = nil
+            preload.debug = nil
+        end
+    end
+end
+
+if _type(package) == "table" then
+    package.loadlib = nil
+    package.searchers = nil
+    package.preload = nil
+end
+
+if _type(os) == "table" then
+    local safe_os = {
+        clock = os.clock,
+        difftime = os.difftime,
+        time = os.time,
+        date = os.date,
+    }
+    os.execute = nil
+    os.exit = nil
+    os.remove = nil
+    os.rename = nil
+    os.tmpname = nil
+    os.getenv = nil
+    os.setlocale = nil
+    os = safe_os
+end
+
+io = nil
+package = nil
+debug = nil
+dofile = nil
+loadfile = nil
+require = nil
+collectgarbage = nil
+
+-- Restrict load() to text chunks only (forbid binary bytecode loading)
+load = function(chunk, chunkname, _mode, env)
+    if env ~= nil then
+        return _load(chunk, chunkname, "t", env)
+    end
+    return _load(chunk, chunkname, "t")
 end
 
 local function _timeout_hook()
@@ -130,7 +201,7 @@ class _Lua54Bindings:
         lib.lua_close.argtypes = [c.c_void_p]
         lib.lua_close.restype = None
 
-        lib.luaL_loadbufferx.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_char_p, c.c_char_p]
+        lib.luaL_loadbufferx.argtypes = [c.c_void_p, c.c_void_p, c.c_size_t, c.c_char_p, c.c_char_p]
         lib.luaL_loadbufferx.restype = c.c_int
 
         lib.lua_pcallk.argtypes = [c.c_void_p, c.c_int, c.c_int, c.c_int, c.c_ssize_t, c.c_void_p]
@@ -172,7 +243,7 @@ class _Lua54Bindings:
         lib.lua_pushnumber.argtypes = [c.c_void_p, c.c_double]
         lib.lua_pushnumber.restype = None
 
-        lib.lua_pushlstring.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
+        lib.lua_pushlstring.argtypes = [c.c_void_p, c.c_void_p, c.c_size_t]
         lib.lua_pushlstring.restype = c.c_void_p
 
         lib.lua_pushvalue.argtypes = [c.c_void_p, c.c_int]
@@ -209,8 +280,10 @@ class _Lua54Bindings:
         self.lib.lua_settop(state, -count - 1)
 
     def push_str(self, state: int, text: str) -> None:
-        data = text.encode("utf-8")
-        self.lib.lua_pushlstring(state, data, len(data))
+        # Strip embedded NUL bytes and pass via c_void_p buffer so ctypes never raises ValueError
+        data = text.replace("\x00", "").encode("utf-8", errors="replace")
+        buf = ctypes.create_string_buffer(data, len(data)) if data else ctypes.create_string_buffer(1)
+        self.lib.lua_pushlstring(state, ctypes.cast(buf, ctypes.c_void_p), len(data))
 
     def to_str(self, state: int, idx: int) -> str:
         length = ctypes.c_size_t(0)
@@ -240,6 +313,8 @@ class _Lua54Bindings:
         result: list[str] = []
         n = int(self.lib.lua_rawlen(state, abs_idx))
         for i in range(1, n + 1):
+            if not self.lib.lua_checkstack(state, 2):
+                break
             self.lib.lua_rawgeti(state, abs_idx, i)
             if self.lib.lua_type(state, -1) in (LUA_TSTRING, LUA_TNUMBER):
                 s = self.to_str(state, -1)
@@ -273,8 +348,8 @@ def load_lua54_bindings(force_reload: bool = False) -> _Lua54Bindings:
             except Exception as exc:
                 errors.append(f"{candidate}: missing lua_version ({exc})")
                 continue
-            if ver < 504.0:
-                errors.append(f"{candidate}: Lua version {ver} < 504")
+            if not (504.0 <= ver < 505.0):
+                errors.append(f"{candidate}: Lua version {ver} not in [504, 505)")
                 continue
             _cached_bindings = _Lua54Bindings(lib, candidate)
             logger.info("Loaded Lua %.0f runtime from %s", ver, candidate)
@@ -341,6 +416,9 @@ class LuaSandbox:
             raise LuaRuntimeError("luaL_newstate() returned NULL")
         self._state = int(L)
         self._b.lib.luaL_openlibs(self._state)
+        if not self._b.lib.lua_checkstack(self._state, 8):
+            self.close()
+            raise LuaRuntimeError("Lua stack overflow during sandbox initialization")
 
         # Register WG table (FEATURE_SPEC §4.1)
         self._b.lib.lua_createtable(self._state, 0, 16)
@@ -388,8 +466,9 @@ class LuaSandbox:
 
         # Load & run bootstrap -> leaves protected runner function permanently at stack slot 1
         boot_bytes = _BOOTSTRAP_LUA.encode("utf-8")
+        boot_buf = ctypes.create_string_buffer(boot_bytes, len(boot_bytes))
         rc = self._b.lib.luaL_loadbufferx(
-            self._state, boot_bytes, len(boot_bytes), b"=@wg_bootstrap", b"t"
+            self._state, ctypes.cast(boot_buf, ctypes.c_void_p), len(boot_bytes), b"=@wg_bootstrap", b"t"
         )
         if rc != LUA_OK:
             err = self._b.to_str(self._state, -1)
@@ -405,6 +484,8 @@ class LuaSandbox:
     def _update_context_table(self, ctx_data: dict[str, Any]) -> None:
         assert self._state is not None
         L = self._state
+        if not self._b.lib.lua_checkstack(L, 4):
+            raise LuaRuntimeError("Lua stack overflow while updating Context table")
         self._b.lib.lua_createtable(L, 0, 12)
 
         int_fields = (
@@ -463,6 +544,8 @@ class LuaSandbox:
 
             # Stack slot 1 holds the protected bootstrap runner function
             self._b.lib.lua_settop(L, 1)
+            if not self._b.lib.lua_checkstack(L, 4):
+                raise LuaRuntimeError("Lua stack overflow before script execution")
             self._b.lib.lua_pushvalue(L, 1)
             self._b.push_str(L, code)
             self._b.push_str(L, chunk_name)

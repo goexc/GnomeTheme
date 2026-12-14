@@ -6,17 +6,33 @@ Does NOT implement Windows .wg2/.wgb import (Architecture Lock L4).
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import copy
 import datetime
 import json
 import os
 import shutil
 import subprocess
+import tempfile
+import threading
 import uuid
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # Windows unit tests
+    _fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt as _msvcrt
+except ImportError:
+    _msvcrt = None  # type: ignore[assignment]
 
 from . import asset_path
+
+_FALLBACK_LOCK_GUARD = threading.Lock()
+_FALLBACK_LOCKS: dict[str, threading.RLock] = {}
 
 # ---------------------------------------------------------------------------
 # Frozen Bitmask Enums (Contract 1.2 & FEATURE_SPEC §1.1)
@@ -670,20 +686,83 @@ def normalize_gestures_doc(raw: dict[str, Any] | None, lang: str = "zh-CN") -> d
 # ---------------------------------------------------------------------------
 
 def get_config_dir() -> Path:
+    """Resolve configuration directory ($WGESTURES_CONFIG_DIR or $XDG_CONFIG_HOME/wgestures-linux)."""
+    env_override = os.environ.get("WGESTURES_CONFIG_DIR")
+    if env_override:
+        return Path(env_override).expanduser()
     xdg = os.environ.get("XDG_CONFIG_HOME")
     base = Path(xdg) if xdg else (Path.home() / ".config")
     return base / "wgestures-linux"
 
 
+@contextmanager
+def config_file_lock(config_dir: Path, exclusive: bool = True) -> Iterator[None]:
+    """Acquire shared/exclusive POSIX flock (with safe Windows thread-lock fallback) matching daemon."""
+    config_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = config_dir / ".config.lock"
+    key = str(lock_path.resolve())
+    with _FALLBACK_LOCK_GUARD:
+        tlock = _FALLBACK_LOCKS.setdefault(key, threading.RLock())
+
+    with tlock:
+        if _fcntl is not None:
+            fh = open(lock_path, "a+b")
+            try:
+                mode = _fcntl.LOCK_EX if exclusive else _fcntl.LOCK_SH
+                _fcntl.flock(fh.fileno(), mode)
+                try:
+                    yield
+                finally:
+                    try:
+                        _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+            finally:
+                fh.close()
+            return
+
+        if _msvcrt is not None:
+            fh = open(lock_path, "a+b")
+            try:
+                if fh.tell() == 0:
+                    fh.write(b"\0")
+                    fh.flush()
+                fh.seek(0)
+                _msvcrt.locking(fh.fileno(), _msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    try:
+                        fh.seek(0)
+                        _msvcrt.locking(fh.fileno(), _msvcrt.LK_UNLCK, 1)
+                    except OSError:
+                        pass
+            finally:
+                fh.close()
+            return
+
+        yield
+
+
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.parent / f".{path.name}.tmp.{os.getpid()}"
     text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-    with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp_path, path)
+    raw = text.replace("\r\n", "\n").encode("utf-8")
+    with config_file_lock(path.parent, exclusive=True):
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
 
 class ConfigStore:
@@ -705,22 +784,31 @@ class ConfigStore:
         self._on_saved = callback
 
     def load(self) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Load config.json & gestures.json, filling any missing schema fields cleanly."""
+        """Load config.json & gestures.json under shared flock, filling any missing schema fields cleanly."""
         base_cfg = default_config()
-        if self.config_path.is_file():
-            try:
-                raw_cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
-                if isinstance(raw_cfg, dict):
-                    base_cfg = _deep_merge(base_cfg, raw_cfg)
-            except Exception:
-                pass
+        raw_cfg: Any = None
+        raw_g: Any = None
+        if self.config_dir.exists():
+            with config_file_lock(self.config_dir, exclusive=False):
+                if self.config_path.is_file():
+                    try:
+                        raw_cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+                    except Exception:
+                        raw_cfg = None
+                if self.gestures_path.is_file():
+                    try:
+                        raw_g = json.loads(self.gestures_path.read_text(encoding="utf-8"))
+                    except Exception:
+                        raw_g = None
+
+        if isinstance(raw_cfg, dict):
+            base_cfg = _deep_merge(base_cfg, raw_cfg)
         base_cfg["schema_version"] = 1
         self.config = base_cfg
 
         lang = str(self.config.get("language", "zh-CN"))
-        if self.gestures_path.is_file():
+        if raw_g is not None:
             try:
-                raw_g = json.loads(self.gestures_path.read_text(encoding="utf-8"))
                 self.gestures = normalize_gestures_doc(raw_g, lang=lang)
             except Exception:
                 self.gestures = default_gestures(lang)

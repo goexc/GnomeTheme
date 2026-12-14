@@ -630,6 +630,26 @@ static void test_protocol_ndjson_codec(void)
     assert(wg_proto_parse_line("not json", &base, &msg) == -1);
     assert(wg_proto_parse_line("{\"type\":\"bogus\"}", &base, &msg) == -1);
     assert(wg_proto_parse_line("{\"type\":\"ping\",\"seq\":1} trailing", &base, &msg) == -1);
+    /* Truncated \uXXXX escape rejected without OOB read */
+    assert(wg_proto_parse_line("{\"type\":\"\\u00", &base, &msg) == -1);
+    assert(wg_proto_parse_line("{\"type\":\"ping\",\"seq\":1,\"x\":\"\\u12", &base, &msg) == -1);
+    /* Out-of-range floating-point number rejected cleanly without int64 UB */
+    assert(wg_proto_parse_line("{\"type\":\"ping\",\"seq\":1e30}", &base, &msg) == -1);
+    assert(wg_proto_parse_line("{\"type\":\"ping\",\"seq\":9223372036854775808.0}", &base, &msg) == -1);
+    /* inject_keys exceeding WG_MAX_INJECT_STEPS rejected instead of dropping trailing up steps */
+    {
+        char big_ik[8192];
+        size_t pos = (size_t)snprintf(big_ik, sizeof(big_ik), "{\"type\":\"inject_keys\",\"steps\":[");
+        for (size_t s = 0; s < WG_MAX_INJECT_STEPS + 1; s++) {
+            int wn = snprintf(big_ik + pos, sizeof(big_ik) - pos, "%s{\"op\":\"tap\",\"code\":30}",
+                              (s > 0) ? "," : "");
+            assert(wn > 0 && (size_t)wn < sizeof(big_ik) - pos);
+            pos += (size_t)wn;
+        }
+        int wn = snprintf(big_ik + pos, sizeof(big_ik) - pos, "]}");
+        assert(wn > 0 && (size_t)wn < sizeof(big_ik) - pos);
+        assert(wg_proto_parse_line(big_ik, &base, &msg) == -1);
+    }
 
     /* Outbound NDJSON encoding */
     char buf[WG_PROTO_MAX_LINE];
@@ -668,6 +688,13 @@ static void test_protocol_ndjson_codec(void)
     ev.u.pong.seq = 42;
     assert(wg_proto_encode_event(&ev, buf, sizeof(buf)) > 0);
     assert(strcmp(buf, "{\"type\":\"pong\",\"seq\":42}\n") == 0);
+
+    memset(&ev, 0, sizeof(ev));
+    ev.type = WG_OUT_EV_ERROR;
+    snprintf(ev.u.error.code, sizeof(ev.u.error.code), "%s", "handshake_required");
+    snprintf(ev.u.error.message, sizeof(ev.u.error.message), "%s", "hello required");
+    assert(wg_proto_encode_event(&ev, buf, sizeof(buf)) > 0);
+    assert(strcmp(buf, "{\"type\":\"error\",\"code\":\"handshake_required\",\"message\":\"hello required\"}\n") == 0);
 }
 
 static void set_bit(uint8_t *bits, unsigned int bit)
@@ -845,6 +872,24 @@ static void test_ipc_peercred_auth_and_socket_roundtrip(void)
     /* Greeter class -> rejected */
     snprintf(sess_content, sizeof(sess_content),
              "UID=%u\nSTATE=active\nTYPE=wayland\nCLASS=greeter\n", (unsigned int)my_uid);
+    write_text_file(sess_path, sess_content);
+    assert(wg_ipc_verify_peer_uid(my_uid, seats_dir, sessions_dir) == false);
+
+    /* Lock-screen class -> rejected */
+    snprintf(sess_content, sizeof(sess_content),
+             "UID=%u\nSTATE=active\nTYPE=wayland\nCLASS=lock-screen\n", (unsigned int)my_uid);
+    write_text_file(sess_path, sess_content);
+    assert(wg_ipc_verify_peer_uid(my_uid, seats_dir, sessions_dir) == false);
+
+    /* Locked session (LOCKED_HINT=yes) -> rejected */
+    snprintf(sess_content, sizeof(sess_content),
+             "UID=%u\nSTATE=active\nTYPE=wayland\nCLASS=user\nLOCKED_HINT=yes\n", (unsigned int)my_uid);
+    write_text_file(sess_path, sess_content);
+    assert(wg_ipc_verify_peer_uid(my_uid, seats_dir, sessions_dir) == false);
+
+    /* Missing STATE=active -> rejected */
+    snprintf(sess_content, sizeof(sess_content),
+             "UID=%u\nTYPE=wayland\nCLASS=user\n", (unsigned int)my_uid);
     write_text_file(sess_path, sess_content);
     assert(wg_ipc_verify_peer_uid(my_uid, seats_dir, sessions_dir) == false);
 

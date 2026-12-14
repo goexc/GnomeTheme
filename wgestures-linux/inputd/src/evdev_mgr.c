@@ -143,11 +143,39 @@ static bool has_device_path(const wg_evdev_mgr_t *mgr, const char *path)
     return false;
 }
 
+static bool device_has_pressed_keys(int fd)
+{
+    uint8_t keystate[WG_BITS_BYTES(KEY_MAX)];
+    uint8_t keybit[WG_BITS_BYTES(KEY_MAX)];
+    memset(keystate, 0, sizeof(keystate));
+    memset(keybit, 0, sizeof(keybit));
+
+    if (ioctl(fd, EVIOCGKEY(sizeof(keystate)), keystate) < 0) {
+        return false;
+    }
+    bool have_keybit = (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybit)), keybit) >= 0);
+    for (size_t i = 0; i < sizeof(keystate); i++) {
+        uint8_t active = have_keybit ? (uint8_t)(keystate[i] & keybit[i]) : keystate[i];
+        if (active != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void apply_device_grab(wg_evdev_mgr_t *mgr, wg_evdev_dev_t *dev)
 {
     bool want = (dev->is_mouse && mgr->want_mouse_grab) ||
                 (dev->is_keyboard && mgr->want_kbd_grab);
     if (want == dev->grabbed) {
+        return;
+    }
+    if (want && device_has_pressed_keys(dev->fd)) {
+        if (mgr->verbose) {
+            fprintf(stderr,
+                    "wgestures-inputd: deferring EVIOCGRAB on %s (%s) while keys/buttons are held\n",
+                    dev->path, dev->name);
+        }
         return;
     }
     int arg = want ? 1 : 0;
@@ -382,8 +410,16 @@ void wg_evdev_scan_all(wg_evdev_mgr_t *mgr)
     closedir(dir);
 }
 
-void wg_evdev_handle_inotify(wg_evdev_mgr_t *mgr)
+void wg_evdev_handle_inotify(wg_evdev_mgr_t *mgr,
+                             bool *out_removed_mouse,
+                             bool *out_removed_kbd)
 {
+    if (out_removed_mouse) {
+        *out_removed_mouse = false;
+    }
+    if (out_removed_kbd) {
+        *out_removed_kbd = false;
+    }
     if (!mgr || mgr->inotify_fd < 0) {
         return;
     }
@@ -404,9 +440,17 @@ void wg_evdev_handle_inotify(wg_evdev_mgr_t *mgr)
         }
 
         const char *ptr = buf;
-        while (ptr < buf + len) {
-            const struct inotify_event *ie = (const struct inotify_event *)ptr;
-            if (ie->len > 0 && is_event_filename(ie->name)) {
+        const char *end = buf + len;
+        while (ptr <= end &&
+               (size_t)(end - ptr) >= sizeof(struct inotify_event)) {
+            const struct inotify_event *ie = (const struct inotify_event *)(const void *)ptr;
+            const char *payload = ptr + sizeof(struct inotify_event);
+            if (ie->len > (size_t)(end - payload)) {
+                break;
+            }
+            if (ie->len > 0 &&
+                memchr(ie->name, '\0', ie->len) != NULL &&
+                is_event_filename(ie->name)) {
                 char full_path[128];
                 int n = snprintf(full_path, sizeof(full_path), "%s/%s",
                                  WG_EVDEV_INPUT_DIR, ie->name);
@@ -416,14 +460,22 @@ void wg_evdev_handle_inotify(wg_evdev_mgr_t *mgr)
                     } else if ((ie->mask & IN_DELETE) != 0u) {
                         for (size_t i = 0; i < mgr->count; i++) {
                             if (strcmp(mgr->devices[i].path, full_path) == 0) {
+                                bool was_mouse = mgr->devices[i].is_mouse;
+                                bool was_kbd = mgr->devices[i].is_keyboard;
                                 remove_device_at(mgr, i);
+                                if (was_mouse && out_removed_mouse) {
+                                    *out_removed_mouse = true;
+                                }
+                                if (was_kbd && out_removed_kbd) {
+                                    *out_removed_kbd = true;
+                                }
                                 break;
                             }
                         }
                     }
                 }
             }
-            ptr += sizeof(struct inotify_event) + ie->len;
+            ptr = payload + ie->len;
         }
     }
 }

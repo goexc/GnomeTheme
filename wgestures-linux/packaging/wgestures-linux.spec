@@ -45,6 +45,7 @@ and a light-flat bilingual (zh-CN / en) GTK4 settings UI.
 %check
 make -C inputd CC="%{__cc}" CFLAGS="%{optflags}" LDFLAGS="%{?__global_ldflags}" test
 python3 -m unittest discover -s tests -p "test_*.py" -v
+python3 -m unittest discover -s daemon/tests -p "test_*.py" -v
 
 %install
 # 1. C11 input proxy daemon, udev rules, systemd system service & uinput autoload
@@ -112,6 +113,15 @@ if [ -x /usr/bin/udevadm ]; then
     /usr/bin/udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || :
     /usr/bin/udevadm trigger --action=change --subsystem-match=input >/dev/null 2>&1 || :
 fi
+if [ "$1" -eq 1 ]; then
+    cat <<'EOF'
+[wgestures-linux] Installed Mode A input proxy, GNOME Shell bridge, daemon, and GTK4 UI.
+  To enable system input proxy and your desktop user session:
+    sudo systemctl enable --now wgestures-inputd.service
+    systemctl --user enable --now wgestures-daemon.service
+    gnome-extensions enable wgestures-shell@wgestures-linux
+EOF
+fi
 
 %preun
 %systemd_preun wgestures-inputd.service
@@ -120,8 +130,17 @@ fi
 %postun
 %systemd_postun_with_restart wgestures-inputd.service
 %systemd_user_postun_with_restart wgestures-daemon.service
-if [ "$1" -eq 0 ] && [ -x /usr/bin/udevadm ]; then
-    /usr/bin/udevadm control --reload-rules >/dev/null 2>&1 || :
+if [ "$1" -eq 0 ]; then
+    if [ -x /usr/bin/setfacl ]; then
+        /usr/bin/setfacl -x u:wgestures-input /dev/uinput /dev/input/event* >/dev/null 2>&1 || :
+    fi
+    if [ -x /usr/bin/udevadm ]; then
+        /usr/bin/udevadm control --reload-rules >/dev/null 2>&1 || :
+        /usr/bin/udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput >/dev/null 2>&1 || :
+        /usr/bin/udevadm trigger --action=change --subsystem-match=input >/dev/null 2>&1 || :
+    fi
+    echo "[wgestures-linux] Removed system service, udev rules, and uinput/evdev ACLs."
+    echo "[wgestures-linux] User config (~/.config/wgestures-linux) and system account 'wgestures-input' are preserved."
 fi
 
 %files

@@ -6,15 +6,30 @@ Unix-LF writes, missing-field defaults completion, and schema validation.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import copy
 import json
 import logging
 import os
 import re
 import tempfile
+import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # Windows unit tests
+    _fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt as _msvcrt
+except ImportError:
+    _msvcrt = None  # type: ignore[assignment]
+
+_FALLBACK_LOCK_GUARD = threading.Lock()
+_FALLBACK_LOCKS: dict[str, threading.RLock] = {}
 
 from .defaults import build_default_gestures
 from .i18n import DEFAULT_LANGUAGE, normalize_language
@@ -288,26 +303,76 @@ def validate_gestures(raw: Any, lang: str = DEFAULT_LANGUAGE) -> dict[str, Any]:
     }
 
 
+@contextmanager
+def config_file_lock(config_dir: Path, exclusive: bool = True) -> Iterator[None]:
+    """Acquire an inter-process POSIX flock (with safe Windows thread-lock fallback) on config_dir."""
+    config_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = config_dir / ".config.lock"
+    key = str(lock_path.resolve())
+    with _FALLBACK_LOCK_GUARD:
+        tlock = _FALLBACK_LOCKS.setdefault(key, threading.RLock())
+
+    with tlock:
+        if _fcntl is not None:
+            fh = open(lock_path, "a+b")
+            try:
+                mode = _fcntl.LOCK_EX if exclusive else _fcntl.LOCK_SH
+                _fcntl.flock(fh.fileno(), mode)
+                try:
+                    yield
+                finally:
+                    try:
+                        _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+            finally:
+                fh.close()
+            return
+
+        if _msvcrt is not None:
+            fh = open(lock_path, "a+b")
+            try:
+                if fh.tell() == 0:
+                    fh.write(b"\0")
+                    fh.flush()
+                fh.seek(0)
+                _msvcrt.locking(fh.fileno(), _msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    try:
+                        fh.seek(0)
+                        _msvcrt.locking(fh.fileno(), _msvcrt.LK_UNLCK, 1)
+                    except OSError:
+                        pass
+            finally:
+                fh.close()
+            return
+
+        yield
+
+
 def atomic_write_json(path: Path, data: dict[str, Any]) -> None:
-    """Atomically write JSON with UTF-8 encoding and Unix LF newlines."""
+    """Atomically write JSON with UTF-8 encoding, Unix LF newlines, and flock serialization."""
     path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     payload = serialized.replace("\r\n", "\n").encode("utf-8")
 
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(payload)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_path, path)
-    except Exception:
+    with config_file_lock(path.parent, exclusive=True):
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+        tmp_path = Path(tmp_name)
         try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
 
 class ConfigStore:
@@ -332,7 +397,10 @@ class ConfigStore:
         if not path.exists():
             return None
         try:
-            text = path.read_text(encoding="utf-8")
+            with config_file_lock(path.parent, exclusive=False):
+                if not path.exists():
+                    return None
+                text = path.read_text(encoding="utf-8")
             return json.loads(text)
         except (OSError, json.JSONDecodeError) as exc:
             logger.error("Failed to read/parse %s: %s", path, exc)

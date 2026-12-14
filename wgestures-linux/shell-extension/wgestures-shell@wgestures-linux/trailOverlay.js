@@ -64,6 +64,29 @@ function findMonitorIndexForPoint(x, y) {
     return Main.layoutManager.primaryIndex ?? 0;
 }
 
+/**
+ * Compute overlay canvas geometry strictly sized to the active pointer monitor
+ * rather than the full multi-monitor virtual bounding box (minimizing surface RAM on dual-4K).
+ */
+export function computeActiveMonitorGeometry(monitors, monitorIndex, primaryIndex = 0, fallbackW = 1920, fallbackH = 1080) {
+    const list = Array.isArray(monitors) ? monitors : [];
+    const mon = list[monitorIndex] ?? list[primaryIndex] ?? list[0] ?? null;
+    if (mon && Number.isFinite(mon.width) && Number.isFinite(mon.height)) {
+        return {
+            x: mon.x || 0,
+            y: mon.y || 0,
+            width: Math.max(1, mon.width),
+            height: Math.max(1, mon.height),
+        };
+    }
+    return {
+        x: 0,
+        y: 0,
+        width: Math.max(1, fallbackW || 1920),
+        height: Math.max(1, fallbackH || 1080),
+    };
+}
+
 export class TrailOverlay {
     constructor(onStrokeSample) {
         this._onStrokeSample = onStrokeSample;
@@ -85,6 +108,17 @@ export class TrailOverlay {
         this._options = this._defaultOptions();
         this._feedback = this._defaultFeedback();
 
+        // Cached Pango layouts & font descriptions reused across 60Hz repaints
+        this._primaryLayout = null;
+        this._primaryLayoutKey = '';
+        this._primaryMetrics = [0, 0];
+        this._secondaryLayout = null;
+        this._secondaryLayoutKey = '';
+        this._secondaryMetrics = [0, 0];
+        this._primaryFontBold = null;
+        this._primaryFontMuted = null;
+        this._secondaryFont = null;
+
         this._canvas = new St.DrawingArea({
             name: 'wgestures-trail-canvas',
             reactive: false,
@@ -94,7 +128,8 @@ export class TrailOverlay {
         this._repaintId = this._canvas.connect('repaint', area => this._onRepaint(area));
 
         Main.layoutManager.uiGroup.add_child(this._canvas);
-        this.updateGeometry();
+        this._activeMonitorIndex = Main.layoutManager.primaryIndex ?? 0;
+        this.updateGeometry(this._activeMonitorIndex);
     }
 
     _defaultOptions() {
@@ -125,36 +160,34 @@ export class TrailOverlay {
         return this._active;
     }
 
-    updateGeometry() {
+    updateGeometry(monitorIndex = this._activeMonitorIndex) {
         if (this._destroyed || !this._canvas)
             return;
 
         const monitors = Main.layoutManager.monitors || [];
-        let minX = 0;
-        let minY = 0;
-        let maxX = global.stage.width || 1920;
-        let maxY = global.stage.height || 1080;
+        const primaryIdx = Main.layoutManager.primaryIndex ?? 0;
+        const geom = computeActiveMonitorGeometry(
+            monitors,
+            monitorIndex,
+            primaryIdx,
+            global.stage.width || 1920,
+            global.stage.height || 1080
+        );
 
-        if (monitors.length > 0) {
-            minX = Infinity;
-            minY = Infinity;
-            maxX = -Infinity;
-            maxY = -Infinity;
-            for (const m of monitors) {
-                if (m.x < minX) minX = m.x;
-                if (m.y < minY) minY = m.y;
-                if (m.x + m.width > maxX) maxX = m.x + m.width;
-                if (m.y + m.height > maxY) maxY = m.y + m.height;
-            }
+        const changed = geom.x !== this._originX ||
+            geom.y !== this._originY ||
+            geom.width !== this._width ||
+            geom.height !== this._height;
+
+        this._originX = geom.x;
+        this._originY = geom.y;
+        this._width = geom.width;
+        this._height = geom.height;
+
+        if (changed) {
+            this._canvas.set_position(this._originX, this._originY);
+            this._canvas.set_size(this._width, this._height);
         }
-
-        this._originX = minX;
-        this._originY = minY;
-        this._width = Math.max(1, maxX - minX);
-        this._height = Math.max(1, maxY - minY);
-
-        this._canvas.set_position(this._originX, this._originY);
-        this._canvas.set_size(this._width, this._height);
     }
 
     beginTrail(optionsJson) {
@@ -212,7 +245,7 @@ export class TrailOverlay {
         this._points = [{x: startX, y: startY}];
         this._active = true;
 
-        this.updateGeometry();
+        this.updateGeometry(this._activeMonitorIndex);
         Main.layoutManager.uiGroup.set_child_above_sibling(this._canvas, null);
         this._canvas.opacity = 255;
         this._canvas.visible = true;
@@ -323,6 +356,13 @@ export class TrailOverlay {
         const tsMs = Date.now();
 
         this._onStrokeSample?.(x, y, tsMs);
+
+        // Follow pointer seamlessly if a stroke crosses onto another monitor while staying single-monitor sized.
+        const monIdx = findMonitorIndexForPoint(x, y);
+        if (monIdx !== this._activeMonitorIndex) {
+            this._activeMonitorIndex = monIdx;
+            this.updateGeometry(monIdx);
+        }
 
         const len = this._points.length;
         if (len === 0) {
@@ -471,30 +511,75 @@ export class TrailOverlay {
         cr.setLineCap(Cairo.LineCap.ROUND);
         cr.setLineJoin(Cairo.LineJoin.ROUND);
 
-        // Layer 1: Soft dark shadow beneath the stroke
+        // Build the smooth Bezier path ONCE per frame and reuse via strokePreserve() across all passes.
+        this._buildSmoothPath(cr);
+
+        // Layer 1: Soft outer shadow / glow beneath the border
         if (shadowW > 0) {
-            cr.save();
-            cr.translate(0, 1.5);
-            this._buildSmoothPath(cr);
             cr.setSourceRGBA(0, 0, 0, 0.28);
             cr.setLineWidth(pathW + (2 * borderW) + shadowW);
-            cr.stroke();
-            cr.restore();
+            cr.strokePreserve();
         }
 
         // Layer 2: Crisp white border (#FFFFFF)
         if (borderW > 0) {
-            this._buildSmoothPath(cr);
             cr.setSourceRGBA(borderRgba[0], borderRgba[1], borderRgba[2], borderRgba[3]);
             cr.setLineWidth(pathW + (2 * borderW));
-            cr.stroke();
+            cr.strokePreserve();
         }
 
-        // Layer 3: Colored main stroke
-        this._buildSmoothPath(cr);
+        // Layer 3: Colored main core stroke (consumes path)
         cr.setSourceRGBA(strokeRgba[0], strokeRgba[1], strokeRgba[2], strokeRgba[3]);
         cr.setLineWidth(pathW);
         cr.stroke();
+    }
+
+    _getOrUpdatePrimaryLayout(cr, text, isMuted, maxTextWidth) {
+        if (!this._primaryFontBold)
+            this._primaryFontBold = Pango.FontDescription.from_string('Sans Bold 17');
+        if (!this._primaryFontMuted)
+            this._primaryFontMuted = Pango.FontDescription.from_string('Sans Bold 14');
+
+        if (!this._primaryLayout) {
+            this._primaryLayout = PangoCairo.create_layout(cr);
+            this._primaryLayout.set_ellipsize(Pango.EllipsizeMode.END);
+            this._primaryLayoutKey = '';
+        } else {
+            PangoCairo.update_layout(cr, this._primaryLayout);
+        }
+
+        const key = `${isMuted ? 1 : 0}|${maxTextWidth}|${text}`;
+        if (key !== this._primaryLayoutKey) {
+            this._primaryLayout.set_font_description(isMuted ? this._primaryFontMuted : this._primaryFontBold);
+            this._primaryLayout.set_width(maxTextWidth * Pango.SCALE);
+            this._primaryLayout.set_text(text, -1);
+            this._primaryMetrics = this._primaryLayout.get_pixel_size();
+            this._primaryLayoutKey = key;
+        }
+        return [this._primaryLayout, this._primaryMetrics[0], this._primaryMetrics[1]];
+    }
+
+    _getOrUpdateSecondaryLayout(cr, text, maxTextWidth) {
+        if (!this._secondaryFont)
+            this._secondaryFont = Pango.FontDescription.from_string('Sans 12');
+
+        if (!this._secondaryLayout) {
+            this._secondaryLayout = PangoCairo.create_layout(cr);
+            this._secondaryLayout.set_ellipsize(Pango.EllipsizeMode.END);
+            this._secondaryLayout.set_font_description(this._secondaryFont);
+            this._secondaryLayoutKey = '';
+        } else {
+            PangoCairo.update_layout(cr, this._secondaryLayout);
+        }
+
+        const key = `${maxTextWidth}|${text}`;
+        if (key !== this._secondaryLayoutKey) {
+            this._secondaryLayout.set_width(maxTextWidth * Pango.SCALE);
+            this._secondaryLayout.set_text(text, -1);
+            this._secondaryMetrics = this._secondaryLayout.get_pixel_size();
+            this._secondaryLayoutKey = key;
+        }
+        return [this._secondaryLayout, this._secondaryMetrics[0], this._secondaryMetrics[1]];
     }
 
     _drawHudCapsule(cr) {
@@ -535,15 +620,9 @@ export class TrailOverlay {
 
         const maxTextWidth = Math.max(200, Math.floor(mon.width * 0.65));
 
-        const primaryLayout = PangoCairo.create_layout(cr);
-        const primaryFontSize = primaryIsMuted ? 14 : 17;
-        primaryLayout.set_font_description(
-            Pango.FontDescription.from_string(`Sans Bold ${primaryFontSize}`)
+        const [primaryLayout, primW, primH] = this._getOrUpdatePrimaryLayout(
+            cr, primaryText, primaryIsMuted, maxTextWidth
         );
-        primaryLayout.set_ellipsize(Pango.EllipsizeMode.END);
-        primaryLayout.set_width(maxTextWidth * Pango.SCALE);
-        primaryLayout.set_text(primaryText, -1);
-        const [primW, primH] = primaryLayout.get_pixel_size();
 
         let secondaryLayout = null;
         let secW = 0;
@@ -551,14 +630,9 @@ export class TrailOverlay {
         const rowGap = secondaryText.length > 0 ? 4 : 0;
 
         if (secondaryText.length > 0) {
-            secondaryLayout = PangoCairo.create_layout(cr);
-            secondaryLayout.set_font_description(
-                Pango.FontDescription.from_string('Sans 12')
+            [secondaryLayout, secW, secH] = this._getOrUpdateSecondaryLayout(
+                cr, secondaryText, maxTextWidth
             );
-            secondaryLayout.set_ellipsize(Pango.EllipsizeMode.END);
-            secondaryLayout.set_width(maxTextWidth * Pango.SCALE);
-            secondaryLayout.set_text(secondaryText, -1);
-            [secW, secH] = secondaryLayout.get_pixel_size();
         }
 
         const padX = 22;
@@ -651,6 +725,14 @@ export class TrailOverlay {
             this._canvas.destroy();
             this._canvas = null;
         }
+
+        this._primaryLayout = null;
+        this._primaryLayoutKey = '';
+        this._secondaryLayout = null;
+        this._secondaryLayoutKey = '';
+        this._primaryFontBold = null;
+        this._primaryFontMuted = null;
+        this._secondaryFont = null;
 
         this._points = [];
         this._onStrokeSample = null;

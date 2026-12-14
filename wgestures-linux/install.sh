@@ -219,8 +219,12 @@ copy_tree_clean "${SCRIPT_DIR}/daemon/wgestures_daemon" "${SHARE_DIR}/daemon/wge
 copy_tree_clean "${SCRIPT_DIR}/ui/wgestures_ui" "${SHARE_DIR}/ui/wgestures_ui"
 copy_tree_clean "${SCRIPT_DIR}/assets" "${SHARE_DIR}/assets"
 
-install -m 0755 "${SCRIPT_DIR}/daemon/bin/wgestures-daemon" "${BINDIR}/wgestures-daemon"
-install -m 0755 "${SCRIPT_DIR}/ui/bin/wgestures-ui" "${BINDIR}/wgestures-ui"
+sed "s|^_INSTALLED_DAEMON_DIR = \"\"|_INSTALLED_DAEMON_DIR = \"${SHARE_DIR}/daemon\"|" \
+    "${SCRIPT_DIR}/daemon/bin/wgestures-daemon" > "${BINDIR}/wgestures-daemon"
+chmod 0755 "${BINDIR}/wgestures-daemon"
+sed "s|^_INSTALLED_UI_DIR = \"\"|_INSTALLED_UI_DIR = \"${SHARE_DIR}/ui\"|" \
+    "${SCRIPT_DIR}/ui/bin/wgestures-ui" > "${BINDIR}/wgestures-ui"
+chmod 0755 "${BINDIR}/wgestures-ui"
 install -m 0644 "${SCRIPT_DIR}/assets/icons/wgestures-logo.svg" "${ICON_PATH}"
 
 sed \

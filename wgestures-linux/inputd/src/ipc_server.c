@@ -108,8 +108,9 @@ bool wg_ipc_verify_peer_uid(uid_t peer_uid,
     bool has_uid = false;
     uid_t sess_uid = 0;
     bool valid_type = false;
-    bool state_ok = true;
+    bool state_ok = false;
     bool class_ok = true;
+    bool locked = false;
 
     while (fgets(line, sizeof(line), fp) != NULL) {
         trim_crlf(line);
@@ -121,12 +122,19 @@ bool wg_ipc_verify_peer_uid(uid_t peer_uid,
         } else if (strncmp(line, "STATE=", 6) == 0) {
             state_ok = (strcmp(line + 6, "active") == 0);
         } else if (strncmp(line, "CLASS=", 6) == 0) {
-            class_ok = (strcmp(line + 6, "greeter") != 0);
+            const char *cls = line + 6;
+            class_ok = (strcmp(cls, "greeter") != 0 &&
+                        strcmp(cls, "lock-screen") != 0);
+        } else if (strncmp(line, "LOCKED_HINT=", 12) == 0) {
+            const char *lh = line + 12;
+            locked = (strcmp(lh, "yes") == 0 ||
+                      strcmp(lh, "1") == 0 ||
+                      strcmp(lh, "true") == 0);
         }
     }
     fclose(fp);
 
-    return has_uid && valid_type && state_ok && class_ok && (sess_uid == peer_uid);
+    return has_uid && valid_type && state_ok && class_ok && !locked && (sess_uid == peer_uid);
 }
 
 static void ensure_parent_dir(const char *path)

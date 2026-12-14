@@ -33,7 +33,7 @@ from .context_matcher import ContextMatcher, WindowContext
 from .gesture_model import Gesture, GestureIntent
 from .gesture_parser import GestureParser, GestureParserCallbacks, GestureSessionInfo
 from .inputd_client import HEARTBEAT_INTERVAL_MS, InputdClient
-from .shell_client import GioShellClient, ShellBridgeClient
+from .shell_client import HOT_PATH_DBUS_TIMEOUT_MS, GioShellClient, ShellBridgeClient
 
 logger = logging.getLogger(__name__)
 
@@ -613,14 +613,22 @@ class WGesturesDaemon:
             )
 
     def _resolve_target_context(self) -> WindowContext:
-        if self.config.get("prefer_cursor_window", True) and self._shell.is_connected:
-            ptr_ctx = self._shell.get_context_at_pointer()
+        if not self._shell.is_connected:
+            return self._active_context
+        t0 = time.monotonic()
+        if self.config.get("prefer_cursor_window", True):
+            ptr_ctx = self._shell.get_context_at_pointer(timeout_ms=HOT_PATH_DBUS_TIMEOUT_MS)
             if ptr_ctx.win_id > 0 or ptr_ctx.x != 0 or ptr_ctx.y != 0:
                 return ptr_ctx
-        if self._shell.is_connected:
-            foc = self._shell.get_focused_context()
-            if foc.win_id > 0 or foc.app_id:
-                return foc
+            # On Shell timeout/error, fall back to cached context immediately instead of
+            # chaining another blocking D-Bus call that could trip inputd's 500ms watchdog.
+            if getattr(self._shell, "last_call_failed", False) or (
+                (time.monotonic() - t0) * 1000.0 >= (HOT_PATH_DBUS_TIMEOUT_MS * 0.5)
+            ):
+                return self._active_context
+        foc = self._shell.get_focused_context(timeout_ms=HOT_PATH_DBUS_TIMEOUT_MS)
+        if foc.win_id > 0 or foc.app_id:
+            return foc
         return self._active_context
 
     def _on_inputd_event(self, msg: dict[str, Any]) -> None:

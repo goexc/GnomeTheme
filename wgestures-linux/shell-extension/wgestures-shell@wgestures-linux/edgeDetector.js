@@ -1,9 +1,16 @@
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const VALID_CORNERS = new Set(['left_top', 'right_top', 'left_bottom', 'right_bottom']);
 const VALID_EDGES = new Set(['left', 'top', 'right', 'bottom']);
+const CORNER_EDGES = {
+    left_top: ['left', 'top'],
+    right_top: ['right', 'top'],
+    left_bottom: ['left', 'bottom'],
+    right_bottom: ['right', 'bottom'],
+};
 
 // Spec constants (FEATURE_SPEC.md §3)
 const CORNER_HIT_PX = 3;
@@ -19,8 +26,11 @@ const RUB_REQUIRED_REVERSALS = 2;
 const RUB_COOLDOWN_MS = 800;
 
 const NEAR_ZONE_PX = 30;
-const IDLE_POLL_MS = 120;
-const ACTIVE_POLL_MS = 16;
+const STATIONARY_POLL_MS = 350;
+const IDLE_POLL_MS = 200;
+const NEAR_IDLE_POLL_MS = 100;
+const ACTIVE_POLL_MS = 25;
+const MOTION_ACTIVE_WINDOW_MS = 250;
 const SEAM_TOLERANCE_PX = 2;
 
 function getNowMs() {
@@ -80,6 +90,42 @@ export function isPhysicalOuterEdge(monitors, monIdx, edge, x, y) {
     }
 
     return true;
+}
+
+/**
+ * Return the anchor pixel coordinate of a monitor corner for physical seam checks.
+ */
+function cornerAnchorPoint(mon, corner) {
+    switch (corner) {
+    case 'left_top':
+        return [mon.x, mon.y];
+    case 'right_top':
+        return [mon.x + mon.width - 1, mon.y];
+    case 'left_bottom':
+        return [mon.x, mon.y + mon.height - 1];
+    case 'right_bottom':
+        return [mon.x + mon.width - 1, mon.y + mon.height - 1];
+    default:
+        return [mon.x, mon.y];
+    }
+}
+
+/**
+ * Determine whether a monitor's corner is a true physical outer corner
+ * (both adjacent edges are physical outer boundaries, never an interior multi-monitor seam).
+ */
+export function isPhysicalOuterCorner(monitors, monIdx, corner, x, y) {
+    const pair = CORNER_EDGES[corner];
+    if (!pair)
+        return false;
+    const mon = monitors[monIdx];
+    if (!mon)
+        return false;
+    const [ax, ay] = (Number.isFinite(x) && Number.isFinite(y))
+        ? [x, y]
+        : cornerAnchorPoint(mon, corner);
+    return isPhysicalOuterEdge(monitors, monIdx, pair[0], ax, ay) &&
+        isPhysicalOuterEdge(monitors, monIdx, pair[1], ax, ay);
 }
 
 function detectCornerInMonitor(mon, x, y, hitPx) {
@@ -143,6 +189,11 @@ export class EdgeDetector {
 
         this._pollTimerId = 0;
         this._currentIntervalMs = 0;
+        this._stageMotionId = 0;
+        this._lastPointerX = -1;
+        this._lastPointerY = -1;
+        this._lastMotionMs = 0;
+        this._lastStageWakeMs = 0;
 
         // Hot-corner state
         this._dwellCorner = null;
@@ -232,10 +283,47 @@ export class EdgeDetector {
     _syncPollingTimer() {
         if (this._destroyed || !this._hasAnyActiveZone()) {
             this._stopPollTimer();
+            this._disconnectStageMotion();
             return;
         }
+        this._connectStageMotion();
         if (!this._pollTimerId)
             this._schedulePoll(IDLE_POLL_MS);
+    }
+
+    _connectStageMotion() {
+        if (this._destroyed || this._stageMotionId || !global.stage?.connect)
+            return;
+        try {
+            this._stageMotionId = global.stage.connect('captured-event', (_actor, event) => {
+                if (this._destroyed || !event)
+                    return Clutter.EVENT_PROPAGATE;
+                if (event.type() !== Clutter.EventType.MOTION)
+                    return Clutter.EVENT_PROPAGATE;
+                const nowMs = getNowMs();
+                this._lastMotionMs = nowMs;
+                // Only wake early when backed off to slower idle/stationary cadence
+                if (this._currentIntervalMs > ACTIVE_POLL_MS &&
+                    (nowMs - this._lastStageWakeMs) >= ACTIVE_POLL_MS) {
+                    this._lastStageWakeMs = nowMs;
+                    this._tick();
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
+        } catch {
+            this._stageMotionId = 0;
+        }
+    }
+
+    _disconnectStageMotion() {
+        if (this._stageMotionId && global.stage?.disconnect) {
+            try {
+                global.stage.disconnect(this._stageMotionId);
+            } catch {
+                // ignore if stage already tearing down
+            }
+            this._stageMotionId = 0;
+        }
     }
 
     _stopPollTimer() {
@@ -287,8 +375,11 @@ export class EdgeDetector {
     _isNearAnyActiveZone(monitors, monIdx, mon, x, y) {
         if (this._config.enable_hot_corners && this._config.active_corners.size > 0) {
             for (const corner of this._config.active_corners) {
-                if (distanceFromCorner(mon, corner, x, y) <= NEAR_ZONE_PX)
-                    return true;
+                if (distanceFromCorner(mon, corner, x, y) <= NEAR_ZONE_PX) {
+                    const [cx, cy] = cornerAnchorPoint(mon, corner);
+                    if (isPhysicalOuterCorner(monitors, monIdx, corner, cx, cy))
+                        return true;
+                }
             }
         }
 
@@ -329,40 +420,57 @@ export class EdgeDetector {
         }
 
         const [x, y] = global.get_pointer();
+        const nowMs = getNowMs();
+        const moved = x !== this._lastPointerX || y !== this._lastPointerY;
+        if (moved) {
+            this._lastPointerX = x;
+            this._lastPointerY = y;
+            this._lastMotionMs = nowMs;
+        }
+        const recentlyMoved = moved || (nowMs - this._lastMotionMs) <= MOTION_ACTIVE_WINDOW_MS;
+
         const located = findMonitorAtPoint(monitors, x, y);
         if (!located) {
             this._resetCornerTransient();
             this._resetRubState();
-            this._schedulePoll(IDLE_POLL_MS);
+            this._schedulePoll(STATIONARY_POLL_MS);
             return;
         }
 
         const {index: monIdx, monitor: mon} = located;
 
-        // Adapt polling frequency: 60Hz near active edges/corners, ~8Hz elsewhere.
-        const nearActive = this._isNearAnyActiveZone(monitors, monIdx, mon, x, y);
-        this._schedulePoll(nearActive ? ACTIVE_POLL_MS : IDLE_POLL_MS);
-
         if (this._isMonitorInFullscreen(monIdx)) {
             this._resetCornerTransient();
             this._resetRubState();
+            this._schedulePoll(STATIONARY_POLL_MS);
             return;
         }
 
-        const nowMs = getNowMs();
-
         if (this._config.enable_hot_corners && this._config.active_corners.size > 0)
-            this._processHotCorners(monIdx, mon, x, y, nowMs);
+            this._processHotCorners(monitors, monIdx, mon, x, y, nowMs);
 
         if (this._config.enable_rub_edges && this._config.active_edges.size > 0)
             this._processRubEdges(monitors, monIdx, mon, x, y, nowMs);
+
+        // Adaptive polling cadence: fast only while actively dwelling/rubbing or moving near a physical outer zone;
+        // smoothly backs off to 100ms (near-stationary), 200ms (moving elsewhere), or 350ms (idle stationary).
+        const activelyTracking = this._dwellCorner !== null || this._rubEdge !== null;
+        const nearActive = activelyTracking || this._isNearAnyActiveZone(monitors, monIdx, mon, x, y);
+        let nextInterval = STATIONARY_POLL_MS;
+        if (activelyTracking || (nearActive && recentlyMoved))
+            nextInterval = ACTIVE_POLL_MS;
+        else if (nearActive)
+            nextInterval = NEAR_IDLE_POLL_MS;
+        else if (recentlyMoved)
+            nextInterval = IDLE_POLL_MS;
+        this._schedulePoll(nextInterval);
     }
 
-    _processHotCorners(monIdx, mon, x, y, nowMs) {
+    _processHotCorners(monitors, monIdx, mon, x, y, nowMs) {
         // Require leaving corner by safety margin (24px) before re-arming the same corner.
         if (this._armedAfterCorner) {
             const {corner: prevCorner, monitor: prevMonIdx} = this._armedAfterCorner;
-            const prevMon = (Main.layoutManager.monitors || [])[prevMonIdx];
+            const prevMon = monitors[prevMonIdx];
             if (!prevMon || prevMonIdx !== monIdx ||
                 distanceFromCorner(prevMon, prevCorner, x, y) >= CORNER_REARM_MARGIN_PX) {
                 this._armedAfterCorner = null;
@@ -370,7 +478,9 @@ export class EdgeDetector {
         }
 
         const hitCorner = detectCornerInMonitor(mon, x, y, CORNER_HIT_PX);
-        if (!hitCorner || !this._config.active_corners.has(hitCorner)) {
+        if (!hitCorner ||
+            !this._config.active_corners.has(hitCorner) ||
+            !isPhysicalOuterCorner(monitors, monIdx, hitCorner, x, y)) {
             this._resetCornerTransient();
             return;
         }
@@ -629,6 +739,7 @@ export class EdgeDetector {
     destroy() {
         this._destroyed = true;
         this._stopPollTimer();
+        this._disconnectStageMotion();
         this._restoreGnomeTopLeftOverride();
         this._resetCornerTransient();
         this._resetRubState();
