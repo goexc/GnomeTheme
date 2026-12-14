@@ -19,6 +19,7 @@ ExplorerFrame sprites are not present.
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 from typing import Any, Callable, Collection
 
@@ -272,6 +273,120 @@ def _load_nav_sprites(extra_dir: Path | None = None) -> dict[str, dict[str, obje
     return loaded
 
 
+def desaturate_backdrop_rgba(
+    r: float,
+    g: float,
+    b: float,
+    a: float = 1.0,
+    *,
+    sat_scale: float = 0.44,
+    veil_mix: float = 0.22,
+    alpha_scale: float = 0.92,
+) -> tuple[float, float, float, float]:
+    """
+    Softly desaturate and lower contrast of an RGBA color toward Windows 7 unfocused
+    silver-ice glass so backdrop navigation orbs match Win7 ExplorerFrame inactive chrome.
+    """
+    rc = 0.0 if r < 0.0 else (1.0 if r > 1.0 else float(r))
+    gc = 0.0 if g < 0.0 else (1.0 if g > 1.0 else float(g))
+    bc = 0.0 if b < 0.0 else (1.0 if b > 1.0 else float(b))
+    ac = 0.0 if a < 0.0 else (1.0 if a > 1.0 else float(a))
+
+    lum = 0.2126 * rc + 0.7152 * gc + 0.0722 * bc
+    r1 = lum + (rc - lum) * sat_scale
+    g1 = lum + (gc - lum) * sat_scale
+    b1 = lum + (bc - lum) * sat_scale
+
+    inv = 1.0 - veil_mix
+    r2 = r1 * inv + 0.84 * veil_mix
+    g2 = g1 * inv + 0.89 * veil_mix
+    b2 = b1 * inv + 0.94 * veil_mix
+    a2 = ac * alpha_scale
+    return (
+        0.0 if r2 < 0.0 else (1.0 if r2 > 1.0 else r2),
+        0.0 if g2 < 0.0 else (1.0 if g2 > 1.0 else g2),
+        0.0 if b2 < 0.0 else (1.0 if b2 > 1.0 else b2),
+        0.0 if a2 < 0.0 else (1.0 if a2 > 1.0 else a2),
+    )
+
+
+def _make_backdrop_tile(tile: cairo.ImageSurface) -> cairo.ImageSurface:
+    """Create a cached desaturated, softened-contrast copy of an ARGB32 sprite tile."""
+    w = tile.get_width()
+    h = tile.get_height()
+    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    try:
+        tile.flush()
+        src_data = bytes(tile.get_data())
+        src_stride = tile.get_stride()
+        dst_stride = out.get_stride()
+        dst_buf = bytearray(dst_stride * h)
+
+        if sys.byteorder == "little":
+            b_idx, g_idx, r_idx, a_idx = 0, 1, 2, 3
+        else:
+            a_idx, r_idx, g_idx, b_idx = 0, 1, 2, 3
+
+        for y in range(h):
+            srow = y * src_stride
+            drow = y * dst_stride
+            for x in range(w):
+                soff = srow + x * 4
+                a_byte = src_data[soff + a_idx]
+                if a_byte == 0:
+                    continue
+                af = a_byte / 255.0
+                # Unpremultiply ARGB32 channel values
+                rf = min(1.0, (src_data[soff + r_idx] / 255.0) / af)
+                gf = min(1.0, (src_data[soff + g_idx] / 255.0) / af)
+                bf = min(1.0, (src_data[soff + b_idx] / 255.0) / af)
+
+                r2, g2, b2, a2 = desaturate_backdrop_rgba(rf, gf, bf, af)
+                a_out = int(round(a2 * 255.0))
+                if a_out <= 0:
+                    continue
+                a_out = min(255, a_out)
+                af_out = a_out / 255.0
+                doff = drow + x * 4
+                dst_buf[doff + a_idx] = a_out
+                dst_buf[doff + r_idx] = min(a_out, int(round(r2 * af_out * 255.0)))
+                dst_buf[doff + g_idx] = min(a_out, int(round(g2 * af_out * 255.0)))
+                dst_buf[doff + b_idx] = min(a_out, int(round(b2 * af_out * 255.0)))
+
+        out.get_data()[:] = dst_buf
+        out.mark_dirty()
+        return out
+    except Exception:
+        # Pure-Cairo fallback if direct pixel buffer access is unavailable
+        tcr = cairo.Context(out)
+        tcr.set_operator(cairo.OPERATOR_SOURCE)
+        tcr.set_source_surface(tile, 0.0, 0.0)
+        tcr.paint_with_alpha(0.88)
+        tcr.set_operator(cairo.OPERATOR_ATOP)
+        tcr.set_source_rgba(0.84, 0.89, 0.94, 0.36)
+        tcr.paint()
+        out.flush()
+        return out
+
+
+def _ensure_backdrop_pack(pack: dict[str, Any]) -> None:
+    """Lazily build and cache desaturated backdrop sprite tiles for a loaded 1x/125x tier."""
+    if "orb_tiles_backdrop" in pack and "frame_tiles_backdrop" in pack:
+        return
+    frame_tiles = pack.get("frame_tiles")
+    if frame_tiles is not None:
+        pack["frame_tiles_backdrop"] = tuple(_make_backdrop_tile(t) for t in frame_tiles)
+    frame_compact = pack.get("frame_compact")
+    if frame_compact is not None:
+        pack["frame_compact_backdrop"] = _make_backdrop_tile(frame_compact)
+    orb_tiles = pack.get("orb_tiles")
+    if orb_tiles is not None:
+        pack["orb_tiles_backdrop"] = {
+            st: (_make_backdrop_tile(pair[0]), _make_backdrop_tile(pair[1]))
+            for st, pair in orb_tiles.items()
+        }
+
+
 def _blit_slice(
     cr: cairo.Context,
     surface: cairo.ImageSurface,
@@ -349,6 +464,8 @@ class Win7NavBar(Gtk.Overlay):
 
         self._sprites = _load_nav_sprites(asset_dir)
         self._history_open = False
+        self._backdrop = False
+        self._backdrop_explicit = False
 
         # Base unified Cairo canvas
         self._canvas = Gtk.DrawingArea()
@@ -357,6 +474,7 @@ class Win7NavBar(Gtk.Overlay):
         self._canvas.set_draw_func(self._on_draw)
         self._canvas.connect("notify::scale-factor", lambda *_a: self._canvas.queue_draw())
         self.connect("notify::scale-factor", lambda *_a: self._canvas.queue_draw())
+        self.connect("state-flags-changed", self._on_state_flags_changed)
         self.set_child(self._canvas)
 
         # Transparent real Gtk.Button hit targets
@@ -397,6 +515,40 @@ class Win7NavBar(Gtk.Overlay):
             self._history_open = opened
             self._canvas.queue_draw()
 
+    def set_backdrop(self, is_backdrop: bool) -> None:
+        """Softly desaturate and lower highlight contrast when the host window is unfocused."""
+        val = bool(is_backdrop)
+        changed = (not self._backdrop_explicit) or (self._backdrop != val)
+        self._backdrop_explicit = True
+        self._backdrop = val
+        if val:
+            self.add_css_class("aero7-nav-backdrop")
+        else:
+            self.remove_css_class("aero7-nav-backdrop")
+        if changed:
+            self._canvas.queue_draw()
+
+    @property
+    def is_backdrop(self) -> bool:
+        return self._is_backdrop_active()
+
+    def _is_backdrop_active(self) -> bool:
+        if self._backdrop_explicit:
+            return self._backdrop
+        return bool(self.get_state_flags() & Gtk.StateFlags.BACKDROP)
+
+    def _on_state_flags_changed(self, *_args: Any) -> None:
+        if self._backdrop_explicit:
+            return
+        cur = bool(self.get_state_flags() & Gtk.StateFlags.BACKDROP)
+        if cur != self._backdrop:
+            self._backdrop = cur
+            if cur:
+                self.add_css_class("aero7-nav-backdrop")
+            else:
+                self.remove_css_class("aero7-nav-backdrop")
+            self._canvas.queue_draw()
+
     @staticmethod
     def _button_state(btn: Gtk.Button, force_pressed: bool = False) -> str:
         flags = btn.get_state_flags()
@@ -414,9 +566,10 @@ class Win7NavBar(Gtk.Overlay):
         back_st = self._button_state(self.btn_back)
         fwd_st = self._button_state(self.btn_forward)
         hist_st = self._button_state(self.btn_history, force_pressed=self._history_open)
+        backdrop = self._is_backdrop_active()
 
         if self._sprites:
-            self._draw_native_sprites(area, cr, w, h, back_st, fwd_st, hist_st)
+            self._draw_native_sprites(area, cr, w, h, back_st, fwd_st, hist_st, backdrop=backdrop)
         else:
             scale_factor = max(1, int(area.get_scale_factor() or 1))
             scale, ox, oy = choose_procedural_transform(
@@ -429,7 +582,7 @@ class Win7NavBar(Gtk.Overlay):
                 cr.translate(ox, oy)
             if abs(scale - 1.0) > 1e-4:
                 cr.scale(scale, scale)
-            self._draw_procedural_fallback(cr, back_st, fwd_st, hist_st)
+            self._draw_procedural_fallback(cr, back_st, fwd_st, hist_st, backdrop=backdrop)
             cr.restore()
 
     def _draw_native_sprites(
@@ -441,6 +594,8 @@ class Win7NavBar(Gtk.Overlay):
         back_st: str,
         fwd_st: str,
         hist_st: str,
+        *,
+        backdrop: bool = False,
     ) -> None:
         scale_factor = max(1, int(area.get_scale_factor() or 1))
         plan = choose_nav_sprite_plan(
@@ -455,6 +610,8 @@ class Win7NavBar(Gtk.Overlay):
             return
 
         pack = self._sprites[plan["tier"]]
+        if backdrop:
+            _ensure_backdrop_pack(pack)
         fw = int(plan["fw"])
         fw_draw = int(plan["fw_draw"])
         fh = int(plan["fh"])
@@ -484,21 +641,40 @@ class Win7NavBar(Gtk.Overlay):
         orb_tiles = pack.get("orb_tiles")
         if frame_tiles is not None and orb_tiles is not None:
             # Isolated per-tile surfaces prevent Pixman Lanczos/bilinear neighbor bleed
-            frame_tile = (
-                frame_tiles[frame_idx]  # type: ignore[index]
-                if self._show_history
-                else pack["frame_compact"]
-            )
-            back_tile, fwd_tile = orb_tiles[back_st][0], orb_tiles[fwd_st][1]  # type: ignore[index]
+            use_frame_bd = backdrop and hist_st in ("normal", "disabled")
+            use_back_bd = backdrop and back_st in ("normal", "disabled")
+            use_fwd_bd = backdrop and fwd_st in ("normal", "disabled")
+
+            bd_frame_tiles = pack.get("frame_tiles_backdrop") if use_frame_bd else None
+            bd_frame_compact = pack.get("frame_compact_backdrop") if use_frame_bd else None
+            bd_orb_tiles = pack.get("orb_tiles_backdrop")
+
+            if self._show_history:
+                frame_tile = (bd_frame_tiles or frame_tiles)[frame_idx]  # type: ignore[index]
+            else:
+                frame_tile = bd_frame_compact if bd_frame_compact is not None else pack["frame_compact"]
+
+            back_src = bd_orb_tiles if (use_back_bd and bd_orb_tiles is not None) else orb_tiles
+            fwd_src = bd_orb_tiles if (use_fwd_bd and bd_orb_tiles is not None) else orb_tiles
+            back_tile = back_src[back_st][0]  # type: ignore[index]
+            fwd_tile = fwd_src[fwd_st][1]  # type: ignore[index]
             _blit_tile(cr, frame_tile, 0.0, 0.0, filt)  # type: ignore[arg-type]
             _blit_tile(cr, back_tile, bx, oy, filt)
             _blit_tile(cr, fwd_tile, fx, oy, filt)
         else:
             frame_surf: cairo.ImageSurface = pack["frame"]  # type: ignore[assignment]
             orbs: dict[str, cairo.ImageSurface] = pack["orbs"]  # type: ignore[assignment]
+            if backdrop:
+                cr.push_group()
             _blit_slice(cr, frame_surf, frame_idx * fw, 0, fw_draw, fh, 0.0, 0.0, filt)
             _blit_slice(cr, orbs[back_st], 0, 0, ow, oh, bx, oy, filt)
             _blit_slice(cr, orbs[fwd_st], ow, 0, ow, oh, fx, oy, filt)
+            if backdrop:
+                cr.set_operator(cairo.OPERATOR_ATOP)
+                cr.set_source_rgba(0.84, 0.89, 0.94, 0.34)
+                cr.paint()
+                cr.pop_group_to_source()
+                cr.paint_with_alpha(0.90)
         cr.restore()
 
     # ------------------------------------------------------------------
@@ -511,6 +687,8 @@ class Win7NavBar(Gtk.Overlay):
         back_st: str,
         fwd_st: str,
         hist_st: str,
+        *,
+        backdrop: bool = False,
     ) -> None:
         # Subtle frosted peanut recess behind both orbs
         cr.save()
@@ -519,9 +697,14 @@ class Win7NavBar(Gtk.Overlay):
         cr.arc(43.5, 14.5, 13.5, -math.pi * 0.5, math.pi * 0.5)
         cr.curve_to(34.0, 27.2, 24.0, 27.2, 14.5, 28.0)
         cr.close_path()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
-        cr.fill_preserve()
-        cr.set_source_rgba(0.16, 0.30, 0.46, 0.34)
+        if backdrop:
+            cr.set_source_rgba(0.96, 0.98, 1.0, 0.18)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.36, 0.44, 0.54, 0.26)
+        else:
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.16, 0.30, 0.46, 0.34)
         cr.set_line_width(1.0)
         cr.stroke()
         cr.restore()
@@ -547,9 +730,13 @@ class Win7NavBar(Gtk.Overlay):
             cr.line_to(62.5, 17.0)
             cr.close_path()
             if hist_st == "disabled":
-                cr.set_source_rgba(0.92, 0.96, 1.0, 0.42)
+                cr.set_source_rgba(0.92, 0.96, 1.0, 0.34 if backdrop else 0.42)
                 cr.fill_preserve()
-                cr.set_source_rgba(0.32, 0.44, 0.56, 0.48)
+                cr.set_source_rgba(0.38, 0.48, 0.58, 0.38 if backdrop else 0.48)
+            elif backdrop and hist_st == "normal":
+                cr.set_source_rgba(*desaturate_backdrop_rgba(0.10, 0.48, 0.84, 0.95))
+                cr.fill_preserve()
+                cr.set_source_rgba(*desaturate_backdrop_rgba(0.04, 0.20, 0.42, 0.90))
             else:
                 cr.set_source_rgba(0.10, 0.48, 0.84, 0.95)
                 cr.fill_preserve()
@@ -558,8 +745,8 @@ class Win7NavBar(Gtk.Overlay):
             cr.stroke()
             cr.restore()
 
-        self._draw_fallback_orb(cr, 14.5, 14.5, 12.2, "left", back_st)
-        self._draw_fallback_orb(cr, 43.5, 14.5, 12.2, "right", fwd_st)
+        self._draw_fallback_orb(cr, 14.5, 14.5, 12.2, "left", back_st, backdrop=backdrop)
+        self._draw_fallback_orb(cr, 43.5, 14.5, 12.2, "right", fwd_st, backdrop=backdrop)
 
     @staticmethod
     def _draw_fallback_orb(
@@ -569,61 +756,71 @@ class Win7NavBar(Gtk.Overlay):
         r: float,
         direction: str,
         state: str,
+        *,
+        backdrop: bool = False,
     ) -> None:
+        soft_bd = bool(backdrop and state in ("normal", "disabled"))
+
+        def _rgba(rv: float, gv: float, bv: float, av: float = 1.0) -> tuple[float, float, float, float]:
+            if soft_bd:
+                return desaturate_backdrop_rgba(rv, gv, bv, av)
+            return (rv, gv, bv, av)
+
         cr.save()
         cr.arc(cx, cy, r, 0.0, math.tau)
         if state == "disabled":
             # Frosted clear glass disc matching Windows 7 disabled orb
             grad = cairo.LinearGradient(cx, cy - r, cx, cy + r)
-            grad.add_color_stop_rgba(0.0, 0.96, 0.99, 1.0, 0.44)
-            grad.add_color_stop_rgba(0.5, 0.86, 0.93, 0.99, 0.22)
-            grad.add_color_stop_rgba(1.0, 0.92, 0.97, 1.0, 0.34)
+            grad.add_color_stop_rgba(0.0, *_rgba(0.96, 0.99, 1.0, 0.36 if soft_bd else 0.44))
+            grad.add_color_stop_rgba(0.5, *_rgba(0.86, 0.93, 0.99, 0.18 if soft_bd else 0.22))
+            grad.add_color_stop_rgba(1.0, *_rgba(0.92, 0.97, 1.0, 0.28 if soft_bd else 0.34))
             cr.set_source(grad)
             cr.fill_preserve()
-            cr.set_source_rgba(0.24, 0.34, 0.46, 0.52)
+            cr.set_source_rgba(*_rgba(0.24, 0.34, 0.46, 0.42 if soft_bd else 0.52))
             cr.set_line_width(1.0)
             cr.stroke()
         else:
             # Deep cobalt/sapphire base + radial cyan bottom glow + curved top glass dome
             base = cairo.LinearGradient(cx, cy - r, cx, cy + r)
             if state == "hover":
-                base.add_color_stop_rgb(0.0, 0.42, 0.72, 0.98)
-                base.add_color_stop_rgb(0.48, 0.08, 0.38, 0.80)
-                base.add_color_stop_rgb(1.0, 0.14, 0.68, 0.96)
+                base.add_color_stop_rgba(0.0, 0.42, 0.72, 0.98, 1.0)
+                base.add_color_stop_rgba(0.48, 0.08, 0.38, 0.80, 1.0)
+                base.add_color_stop_rgba(1.0, 0.14, 0.68, 0.96, 1.0)
             elif state == "pressed":
-                base.add_color_stop_rgb(0.0, 0.30, 0.46, 0.68)
-                base.add_color_stop_rgb(0.50, 0.03, 0.16, 0.42)
-                base.add_color_stop_rgb(1.0, 0.08, 0.44, 0.72)
+                base.add_color_stop_rgba(0.0, 0.30, 0.46, 0.68, 1.0)
+                base.add_color_stop_rgba(0.50, 0.03, 0.16, 0.42, 1.0)
+                base.add_color_stop_rgba(1.0, 0.08, 0.44, 0.72, 1.0)
             else:
-                base.add_color_stop_rgb(0.0, 0.36, 0.60, 0.90)
-                base.add_color_stop_rgb(0.48, 0.04, 0.24, 0.64)
-                base.add_color_stop_rgb(1.0, 0.10, 0.58, 0.90)
+                base.add_color_stop_rgba(0.0, *_rgba(0.36, 0.60, 0.90, 1.0))
+                base.add_color_stop_rgba(0.48, *_rgba(0.04, 0.24, 0.64, 1.0))
+                base.add_color_stop_rgba(1.0, *_rgba(0.10, 0.58, 0.90, 1.0))
             cr.set_source(base)
             cr.fill_preserve()
             cr.clip()
 
-            # Bottom cyan subsurface glow
+            # Bottom cyan subsurface glow (softened contrast in backdrop)
             glow = cairo.RadialGradient(cx, cy + r * 0.78, 0.5, cx, cy + r * 0.70, r * 0.95)
-            glow.add_color_stop_rgba(0.0, 0.44, 0.94, 1.0, 0.85 if state == "hover" else 0.65)
-            glow.add_color_stop_rgba(1.0, 0.10, 0.55, 0.95, 0.0)
+            glow_a = 0.85 if state == "hover" else (0.34 if soft_bd else 0.65)
+            glow.add_color_stop_rgba(0.0, *_rgba(0.44, 0.94, 1.0, glow_a))
+            glow.add_color_stop_rgba(1.0, *_rgba(0.10, 0.55, 0.95, 0.0))
             cr.set_source(glow)
             cr.paint()
 
-            # Curved top glass specular highlight
+            # Curved top glass specular highlight (reduced contrast in backdrop)
             cr.save()
             cr.translate(cx, cy - r * 0.42)
             cr.scale(1.0, 0.64)
             cr.arc(0.0, 0.0, r * 0.92, 0.0, math.tau)
             dome = cairo.LinearGradient(0.0, -r * 0.9, 0.0, r * 0.8)
-            dome.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.82)
-            dome.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.10)
+            dome.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.50 if soft_bd else 0.82)
+            dome.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.06 if soft_bd else 0.10)
             cr.set_source(dome)
             cr.fill()
             cr.restore()
 
             cr.reset_clip()
             cr.arc(cx, cy, r - 0.5, 0.0, math.tau)
-            cr.set_source_rgba(0.04, 0.18, 0.42, 0.86)
+            cr.set_source_rgba(*_rgba(0.04, 0.18, 0.42, 0.76 if soft_bd else 0.86))
             cr.set_line_width(1.0)
             cr.stroke()
 
@@ -633,7 +830,7 @@ class Win7NavBar(Gtk.Overlay):
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
         cr.set_line_width(2.7)
         if state == "disabled":
-            cr.set_source_rgba(0.86, 0.91, 0.96, 0.62)
+            cr.set_source_rgba(0.86, 0.91, 0.96, 0.52 if soft_bd else 0.62)
         else:
             # Subtle dark shadow
             cr.save()
@@ -643,10 +840,10 @@ class Win7NavBar(Gtk.Overlay):
             cr.move_to(cx + sign * 0.4, cy - 4.4)
             cr.line_to(cx + sign * 4.8, cy)
             cr.line_to(cx + sign * 0.4, cy + 4.4)
-            cr.set_source_rgba(0.02, 0.12, 0.30, 0.62)
+            cr.set_source_rgba(*_rgba(0.02, 0.12, 0.30, 0.42 if soft_bd else 0.62))
             cr.stroke()
             cr.restore()
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.97)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.88 if soft_bd else 0.97)
 
         cr.move_to(cx - sign * 4.5, cy)
         cr.line_to(cx + sign * 4.8, cy)

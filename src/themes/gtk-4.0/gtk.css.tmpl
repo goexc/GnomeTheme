@@ -112,8 +112,24 @@ window.csd.fullscreen:not(.desktop-window) {
      full-height containers keep the top 47px translucent glass cutout. */
 window.csd:not(.desktop-window) > *:not(headerbar):not(.titlebar):not(nothing):not(dialog-host):not(toolbarview):not(toastoverlay):not(overlay-split-view):not(navigation-split-view):not(navigation-view):not(breakpointbin):not(leaflet):not(flap) {
   border-radius: 0 0 {{metrics.window_radius_inner}} {{metrics.window_radius_inner}};
+  border: 1px solid {{colors.dialog_inner_border}};
+  border-top: none;
+  box-shadow: 0 0 0 1px {{colors.window_client_outer_halo}};
   background-color: {{colors.window_client_bg}};
   background-image: none;
+}
+
+window.csd:not(.desktop-window):backdrop > *:not(headerbar):not(.titlebar):not(nothing):not(dialog-host):not(toolbarview):not(toastoverlay):not(overlay-split-view):not(navigation-split-view):not(navigation-view):not(breakpointbin):not(leaflet):not(flap) {
+  border-color: {{colors.window_frame_border_inactive}};
+  box-shadow: 0 0 0 1px {{colors.window_client_outer_halo_backdrop}};
+}
+
+window.csd.maximized:not(.desktop-window) > *,
+window.csd.tiled:not(.desktop-window) > *,
+window.csd.fullscreen:not(.desktop-window) > * {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
 }
 
 window.csd:not(.desktop-window) > dialog-host,
@@ -126,6 +142,7 @@ window.csd:not(.desktop-window) > breakpointbin,
 window.csd:not(.desktop-window) > leaflet,
 window.csd:not(.desktop-window) > flap {
   border-radius: 4px 4px {{metrics.window_radius_inner}} {{metrics.window_radius_inner}};
+  box-shadow: 0 0 0 1px {{colors.window_client_outer_halo}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
@@ -134,6 +151,18 @@ window.csd:not(.desktop-window) > flap {
     {{colors.window_client_bg}} {{metrics.headerbar_cutout_height}},
     {{colors.window_client_bg}} 100%
   );
+}
+
+window.csd:not(.desktop-window):backdrop > dialog-host,
+window.csd:not(.desktop-window):backdrop > toolbarview,
+window.csd:not(.desktop-window):backdrop > toastoverlay,
+window.csd:not(.desktop-window):backdrop > overlay-split-view,
+window.csd:not(.desktop-window):backdrop > navigation-split-view,
+window.csd:not(.desktop-window):backdrop > navigation-view,
+window.csd:not(.desktop-window):backdrop > breakpointbin,
+window.csd:not(.desktop-window):backdrop > leaflet,
+window.csd:not(.desktop-window):backdrop > flap {
+  box-shadow: 0 0 0 1px {{colors.window_client_outer_halo_backdrop}};
 }
 
 /* Nested content stacks/pages already sit BELOW the 47px headerbar: give them solid opaque Win7 dialog surface (no second 47px cutout!) */
@@ -333,7 +362,7 @@ headerbar:backdrop windowtitle .title {
 /* =========================================================================
    3. FLUSH-FUSED ZERO-GAP WIN7 CRYSTAL CAPTION CAPSULE (MIN / MAX / CLOSE)
       Calibrated to aero.msstyles STREAM_971 & IMAGE_936 (ruby + amber hover rim).
-      Exact vertical budget: 25px content + 1px bottom border + 26px bottom
+      Exact vertical budget: 24px content + 1px bottom border + 27px bottom
       margin = 52px (flush at top y=0, ZERO inflation of the 52px inner bar!)
    ========================================================================= */
 windowcontrols {
@@ -391,6 +420,7 @@ windowcontrols > button.maximize {
 
 windowcontrols > button.close {
   min-width: {{metrics.caption_close_width}};
+  min-height: {{metrics.caption_btn_height}};
   border-radius: 0 0 {{metrics.caption_radius_bottom}} 0;
   border-color: {{colors.close_border}};
   background-color: transparent;
@@ -672,29 +702,33 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
 
 /* Iconic Windows 7 Recessed Crystal-White Translucent Address Bar (#NautilusPathBar) */
 #NautilusPathBar {
-  min-height: 30px;
+  min-height: {{metrics.win32_navbar_address_height}};
   padding: 0 4px;
   margin: 0;
   border-radius: {{metrics.entry_radius}};
-  border: 1px solid rgba(54, 94, 136, 0.56);
+  border: 1px solid {{colors.addressbar_border}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.86) 0%,
+    rgba(255, 255, 255, 0.88) 0%,
     rgba(245, 250, 255, 0.80) 100%
   );
   box-shadow:
     inset 0 1px 2px rgba(12, 38, 68, 0.12),
+    0 0 0 1px {{colors.addressbar_outer_halo}},
     0 1px 0 rgba(255, 255, 255, 0.76);
 }
 
 #NautilusPathBar:backdrop {
-  border-color: rgba(122, 144, 168, 0.52);
+  border-color: {{colors.addressbar_border_backdrop}};
   background-image: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.74) 0%,
     rgba(244, 248, 252, 0.70) 100%
   );
+  box-shadow:
+    inset 0 1px 1px rgba(24, 48, 76, 0.08),
+    0 0 0 1px {{colors.window_client_outer_halo_backdrop}};
 }
 
 /* Flat borderless breadcrumb segments turning sky-blue glass ONLY on hover */
@@ -732,14 +766,15 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
 
 /* Search Bar (#NautilusQueryEditor) & Location Entry: dead-center in 52px headerbar */
 #NautilusQueryEditor {
-  min-height: 30px;
+  min-height: {{metrics.win32_navbar_address_height}};
   padding: 0 4px;
   margin: 0;
   border-radius: {{metrics.entry_radius}};
-  border: 1px solid rgba(54, 94, 136, 0.56);
+  border: 1px solid {{colors.addressbar_border}};
   background-color: rgba(255, 255, 255, 0.92);
   box-shadow:
     inset 0 1px 2px rgba(12, 38, 68, 0.10),
+    0 0 0 1px {{colors.addressbar_outer_halo}},
     0 1px 0 rgba(255, 255, 255, 0.76);
 }
 
@@ -785,15 +820,16 @@ window.nautilus-window headerbar entry {
 
 /* Win7 Explorer Command Bar style for Nautilus Banners (e.g. Empty Recycle Bin) */
 window.nautilus-window banner > revealer > widget {
+  min-height: {{metrics.explorer_cmdbar_height}};
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
-    {{colors.commandbar_top}} 0%,
-    {{colors.commandbar_mid}} 49%,
-    {{colors.commandbar_mid_b}} 50%,
-    {{colors.commandbar_bot}} 100%
+    {{colors.explorer_cmdbar_top}} 0%,
+    {{colors.explorer_cmdbar_mid_a}} 46%,
+    {{colors.explorer_cmdbar_mid_b}} 47%,
+    {{colors.explorer_cmdbar_bot}} 100%
   );
-  border-bottom: 1px solid {{colors.commandbar_border}};
+  border-bottom: 1px solid {{colors.explorer_cmdbar_border}};
   color: {{colors.text_primary}};
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
@@ -830,6 +866,14 @@ placessidebar listview > row:selected,
   color: {{colors.selection_fg}};
   background-image: linear-gradient(to bottom, {{colors.selection_top}} 0%, {{colors.selection_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+placessidebar listview > row:selected:backdrop,
+.navigation-sidebar row:selected:backdrop {
+  border-color: {{colors.selection_unfocused_border}};
+  color: {{colors.text_primary}};
+  background-image: linear-gradient(to bottom, {{colors.selection_unfocused_top}} 0%, {{colors.selection_unfocused_bot}} 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
 }
 
 /* Explorer Main Content Area (Pure crisp white + glassy sky-blue item selection) */
@@ -870,6 +914,17 @@ flowboxchild:selected {
   color: {{colors.selection_fg}};
   background-image: linear-gradient(to bottom, {{colors.selection_top}} 0%, {{colors.selection_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.nautilus-grid-view gridview > child:selected:backdrop,
+.nautilus-list-view columnview > listview > row:selected:backdrop,
+listview > row:selected:backdrop,
+gridview > child:selected:backdrop,
+flowboxchild:selected:backdrop {
+  border-color: {{colors.selection_unfocused_border}};
+  color: {{colors.text_primary}};
+  background-image: linear-gradient(to bottom, {{colors.selection_unfocused_top}} 0%, {{colors.selection_unfocused_bot}} 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
 }
 
 /* Explorer Column Headers (Classic pale icy-blue Aero table header) */
@@ -1457,7 +1512,7 @@ list.boxed-list {
 
 notebook > header {
   background-color: {{colors.win32_propsheet_bg}};
-  border-bottom: 1px solid {{colors.tab_pane_border}};
+  border-bottom: 1px solid {{colors.win32_propsheet_tab_border}};
   padding: 2px 2px 0 2px;
 }
 
@@ -1466,16 +1521,14 @@ notebook > header > tabs > tab {
   padding: 2px 10px;
   margin: 2px 1px 0 0;
   border-radius: {{metrics.tab_radius}} {{metrics.tab_radius}} 0 0;
-  border: 1px solid {{colors.tab_border}};
+  border: 1px solid {{colors.win32_propsheet_tab_border}};
   border-bottom: none;
   color: {{colors.text_primary}};
   font-weight: 400;
   background-image: linear-gradient(
     to bottom,
-    {{colors.btn_top}} 0%,
-    {{colors.btn_mid_a}} 47%,
-    {{colors.btn_mid_b}} 50%,
-    {{colors.btn_bot}} 100%
+    {{colors.win32_propsheet_tab_top}} 0%,
+    {{colors.win32_propsheet_tab_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
   transition: all 100ms ease;
@@ -1496,16 +1549,30 @@ notebook > header > tabs > tab:checked {
   margin-top: 0;
   margin-bottom: -1px;
   padding: 3px 10px 4px 10px;
-  border-color: {{colors.tab_pane_border}};
-  background-color: {{colors.tab_active_bg}};
+  border-color: {{colors.win32_propsheet_tab_border}};
+  background-color: {{colors.win32_propsheet_tab_active_bg}};
   background-image: none;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 1.0);
 }
 
 notebook > stack {
   background-color: {{colors.tab_pane_bg}};
-  border: 1px solid {{colors.tab_pane_border}};
+  border: 1px solid {{colors.win32_propsheet_tab_border}};
   border-top: none;
+}
+
+frame.aero7-propsheet-groupbox > border {
+  border-radius: {{metrics.win32_groupbox_radius}};
+  border: 1px solid {{colors.win32_groupbox_border}};
+  background-color: transparent;
+}
+
+frame.aero7-propsheet-groupbox > label,
+label.aero7-propsheet-group-title {
+  color: {{colors.win32_propsheet_groupbox_title}};
+  font-size: 9.5pt;
+  font-weight: 400;
+  padding: 0 4px;
 }
 
 /* Classic Win7 ColumnView / ListView Metallic Column Headers */
@@ -1639,6 +1706,55 @@ popover modelbutton:hover {
 popover separator {
   background-color: {{colors.sidebar_border}};
   margin: 3px 6px;
+}
+
+/* Authentic Windows 7 Win32 Context / Dropdown Menu (Win32MenuPopover token baseline) */
+popover.aero7-win32-menu > contents {
+  padding: 2px;
+  border-radius: {{metrics.win32_menu_radius}};
+  border: 1px solid {{colors.win32_menu_border}};
+  background-color: {{colors.win32_menu_bg}};
+  background-image: linear-gradient(
+    to right,
+    {{colors.win32_menu_bg}} 0px,
+    {{colors.win32_menu_bg}} {{metrics.win32_menu_gutter_width}},
+    {{colors.win32_menu_gutter_line_dark}} {{metrics.win32_menu_gutter_width}},
+    {{colors.win32_menu_gutter_line_dark}} 29px,
+    {{colors.win32_menu_gutter_line_light}} 29px,
+    {{colors.win32_menu_gutter_line_light}} 30px,
+    {{colors.win32_menu_bg}} 30px,
+    {{colors.win32_menu_bg}} 100%
+  );
+  color: {{colors.text_primary}};
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.96),
+    2px 3px 8px rgba(0, 0, 0, 0.28);
+}
+
+popover.aero7-win32-menu button.aero7-win32-menu-row:hover,
+popover.aero7-win32-menu button.aero7-win32-menu-row.submenu-open {
+  border-color: {{colors.win32_menu_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.win32_menu_hover_top}} 0%,
+    {{colors.win32_menu_hover_bot}} 100%
+  );
+  box-shadow: inset 0 0 0 1px {{colors.win32_menu_hover_inner}};
+  color: {{colors.selection_fg}};
+}
+
+popover.aero7-win32-menu button.aero7-win32-menu-row:disabled {
+  color: {{colors.win32_menu_disabled_fg}};
+}
+
+popover.aero7-win32-menu separator.aero7-win32-menu-sep,
+popover.aero7-win32-menu separator.aero7-menu-sep {
+  min-height: 1px;
+  margin: 3px 2px 3px {{metrics.win32_menu_gutter_width}};
+  padding: 0;
+  border: none;
+  background-color: {{colors.win32_menu_sep}};
+  box-shadow: 0 1px 0 {{colors.win32_menu_sep_highlight}};
 }
 
 /* Authentic Windows 7 Sharp-Corner DropDown / ComboBox Popover (CBS_DROPDOWNLIST) */

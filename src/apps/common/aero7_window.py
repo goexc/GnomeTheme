@@ -11,7 +11,7 @@ Provides:
   - Pure-Python Aero7 glass palette calculator & live GSettings CSS bridge
     harmonized with src/extension/modules/windowGlass.js.
   - BaseI18n: en, zh-CN, zh-TW, ja, ko dictionary helper synced to Aero7 Glass.
-  - Reusable Win7 menu/popover/icon builders.
+  - Reusable Win32MenuPopover, Aero7PropertySheetDialog, and Win7 dialog/icon builders.
 """
 
 from __future__ import annotations
@@ -894,6 +894,319 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         box.append(btn)
 
 
+_PROPSHEET_BUTTON_LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "ok": "OK",
+        "cancel": "Cancel",
+        "apply": "Apply",
+    },
+    "zh-CN": {
+        "ok": "确定",
+        "cancel": "取消",
+        "apply": "应用(A)",
+    },
+    "zh-TW": {
+        "ok": "確定",
+        "cancel": "取消",
+        "apply": "套用(A)",
+    },
+    "ja": {
+        "ok": "OK",
+        "cancel": "キャンセル",
+        "apply": "適用(A)",
+    },
+    "ko": {
+        "ok": "확인",
+        "cancel": "취소",
+        "apply": "적용(A)",
+    },
+}
+
+
+class Win32MenuPopover(Gtk.Popover):
+    """
+    Reusable authentic Windows 7 Win32 context / dropdown menu popover:
+      - Arrowless, 0px outer corner radius, #F0F0F0 surface, 1px solid #979797 frame
+      - Fixed 28px left icon/check/radio gutter + #E2E3E3 / #FFFFFF double-etched vertical rule
+      - Ice-blue hover capsule (#DCECFD -> #C2DCFD, 1px #7DA2CE border + inner white bevel)
+      - Hover-expanding cascading submenus with automatic retraction and leak-free cleanup
+    """
+
+    def __init__(
+        self,
+        anchor: Gtk.Widget,
+        *,
+        extra_class: str = "",
+        min_width: int = 180,
+    ) -> None:
+        super().__init__()
+        self._anchor = anchor
+        self._min_width = max(0, int(min_width))
+        self._parent_menu: Win32MenuPopover | None = None
+        self._active_submenu: Win32MenuPopover | None = None
+        self._active_submenu_btn: Gtk.Button | None = None
+
+        self.set_has_arrow(False)
+        self.set_halign(Gtk.Align.START)
+        self.add_css_class("aero7-popover")
+        self.add_css_class("aero7-win32-menu")
+        for cls in (extra_class or "").split():
+            self.add_css_class(cls)
+
+        self.menu_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.menu_box.add_css_class("aero7-win32-menu-box")
+        if self._min_width > 0:
+            self.menu_box.set_size_request(self._min_width, -1)
+        self.set_child(self.menu_box)
+
+        if anchor is not None:
+            self.set_parent(anchor)
+
+        self.connect("closed", self._on_closed)
+
+    def _build_gutter(
+        self,
+        *,
+        icon_name: str | None = None,
+        checked: bool = False,
+        radio: bool = False,
+    ) -> Gtk.Box:
+        gutter = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        gutter.add_css_class("aero7-menu-gutter")
+        gutter.set_size_request(25, 22)
+        gutter.set_hexpand(False)
+        gutter.set_halign(Gtk.Align.START)
+        gutter.set_valign(Gtk.Align.CENTER)
+
+        if checked:
+            badge = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            badge.add_css_class("aero7-menu-check-badge")
+            badge.set_size_request(20, 20)
+            badge.set_hexpand(True)
+            badge.set_halign(Gtk.Align.CENTER)
+            badge.set_valign(Gtk.Align.CENTER)
+            if icon_name:
+                ico = make_color_icon(icon_name, 16, "aero7-menu-icon")
+                ico.set_hexpand(True)
+                ico.set_vexpand(True)
+                ico.set_halign(Gtk.Align.CENTER)
+                ico.set_valign(Gtk.Align.CENTER)
+                badge.append(ico)
+            else:
+                glyph = Gtk.Label(label="●" if radio else "✓")
+                glyph.add_css_class("aero7-menu-radio-glyph" if radio else "aero7-menu-check-glyph")
+                glyph.set_hexpand(True)
+                glyph.set_vexpand(True)
+                glyph.set_xalign(0.5)
+                glyph.set_halign(Gtk.Align.CENTER)
+                glyph.set_valign(Gtk.Align.CENTER)
+                badge.append(glyph)
+            gutter.append(badge)
+        elif icon_name:
+            ico = make_color_icon(icon_name, 16, "aero7-menu-icon")
+            ico.set_hexpand(True)
+            ico.set_halign(Gtk.Align.CENTER)
+            ico.set_valign(Gtk.Align.CENTER)
+            gutter.append(ico)
+
+        return gutter
+
+    def add_item(
+        self,
+        label: str,
+        callback: Callable[[], Any] | None = None,
+        *,
+        icon_name: str | None = None,
+        shortcut: str = "",
+        sensitive: bool = True,
+        checked: bool = False,
+        radio: bool = False,
+        bold: bool = False,
+        on_hover: Callable[[], Any] | None = None,
+    ) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-menu-row")
+        btn.add_css_class("aero7-win32-menu-row")
+        if bold:
+            btn.add_css_class("active-mode")
+            btn.add_css_class("is-bold")
+        btn.set_sensitive(bool(sensitive))
+        btn.set_focus_on_click(False)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        row.append(self._build_gutter(icon_name=icon_name, checked=checked, radio=radio))
+
+        lbl = Gtk.Label(label=label, xalign=0.0)
+        lbl.add_css_class("aero7-menu-label")
+        lbl.set_hexpand(True)
+        row.append(lbl)
+
+        if shortcut:
+            sl = Gtk.Label(label=shortcut, xalign=1.0)
+            sl.add_css_class("aero7-menu-shortcut")
+            row.append(sl)
+
+        btn.set_child(row)
+
+        mot = Gtk.EventControllerMotion()
+
+        def _on_enter(*_args: Any) -> None:
+            self.close_submenus()
+            if on_hover is not None:
+                on_hover()
+
+        mot.connect("enter", _on_enter)
+        btn.add_controller(mot)
+
+        if sensitive and callback is not None:
+            def _on_clicked(_btn: Gtk.Button, cb: Callable[[], Any] = callback) -> None:
+                self._dismiss_hierarchy()
+                cb()
+
+            btn.connect("clicked", _on_clicked)
+
+        self.menu_box.append(btn)
+        return btn
+
+    def add_submenu(
+        self,
+        label: str,
+        builder: Callable[[Win32MenuPopover], None],
+        *,
+        icon_name: str | None = None,
+        sensitive: bool = True,
+    ) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-menu-row")
+        btn.add_css_class("aero7-win32-menu-row")
+        btn.add_css_class("aero7-win32-submenu-trigger")
+        btn.set_sensitive(bool(sensitive))
+        btn.set_focus_on_click(False)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        row.append(self._build_gutter(icon_name=icon_name))
+
+        lbl = Gtk.Label(label=label, xalign=0.0)
+        lbl.add_css_class("aero7-menu-label")
+        lbl.set_hexpand(True)
+        row.append(lbl)
+
+        arr = Gtk.Label(label="▸", xalign=1.0)
+        arr.add_css_class("aero7-menu-subarrow")
+        row.append(arr)
+
+        btn.set_child(row)
+
+        def _open_submenu(*_args: Any) -> None:
+            if not btn.get_sensitive():
+                return
+            if self._active_submenu_btn is btn and self._active_submenu is not None:
+                return
+            self.close_submenus()
+            sub_min_w = max(160, self._min_width - 20) if self._min_width > 0 else 160
+            sub = Win32MenuPopover(
+                btn,
+                extra_class="aero7-submenu-popover",
+                min_width=sub_min_w,
+            )
+            sub._parent_menu = self
+            sub.set_autohide(False)
+            sub.set_position(Gtk.PositionType.RIGHT)
+
+            key_ctrl = Gtk.EventControllerKey()
+
+            def _on_sub_key(
+                _ctrl: Gtk.EventControllerKey,
+                keyval: int,
+                _keycode: int,
+                _state: Gdk.ModifierType,
+            ) -> bool:
+                if keyval in (Gdk.KEY_Escape, Gdk.KEY_Left):
+                    self.close_submenus()
+                    return True
+                return False
+
+            key_ctrl.connect("key-pressed", _on_sub_key)
+            sub.add_controller(key_ctrl)
+
+            try:
+                builder(sub)
+            except Exception:
+                try:
+                    if sub.get_parent() is not None:
+                        sub.unparent()
+                except Exception:
+                    pass
+                raise
+
+            self._active_submenu = sub
+            self._active_submenu_btn = btn
+            btn.add_css_class("submenu-open")
+            sub.popup()
+
+        mot = Gtk.EventControllerMotion()
+        mot.connect("enter", _open_submenu)
+        btn.add_controller(mot)
+        if sensitive:
+            btn.connect("clicked", _open_submenu)
+
+        self.menu_box.append(btn)
+        return btn
+
+    def add_separator(self) -> None:
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        sep.add_css_class("aero7-menu-sep")
+        sep.add_css_class("aero7-win32-menu-sep")
+        self.menu_box.append(sep)
+
+    def close_submenus(self) -> None:
+        sub = self._active_submenu
+        btn = self._active_submenu_btn
+        self._active_submenu = None
+        self._active_submenu_btn = None
+        if btn is not None:
+            try:
+                btn.remove_css_class("submenu-open")
+            except Exception:
+                pass
+        if sub is not None:
+            sub.close_submenus()
+            try:
+                sub.popdown()
+            except Exception:
+                pass
+            try:
+                if sub.get_parent() is not None:
+                    sub.unparent()
+            except Exception:
+                pass
+
+    def _dismiss_hierarchy(self) -> None:
+        root: Win32MenuPopover = self
+        while root._parent_menu is not None:
+            root = root._parent_menu
+        root.close_submenus()
+        try:
+            root.popdown()
+        except Exception:
+            pass
+
+    def _on_closed(self, *_args: Any) -> None:
+        self.close_submenus()
+
+    def popup_at(self, x: float | None = None, y: float | None = None) -> None:
+        if x is not None and y is not None:
+            rect = Gdk.Rectangle()
+            rect.x = int(round(x))
+            rect.y = int(round(y))
+            rect.width = 1
+            rect.height = 1
+            self.set_pointing_to(rect)
+        else:
+            self.set_pointing_to(None)
+        self.popup()
+
+
 def make_dialog_footer(
     buttons: list[tuple[str, Callable[[], Any], bool]],
     *,
@@ -1103,6 +1416,149 @@ class Aero7DialogWindow(Gtk.Window):
                 self.set_default_widget(btn)
                 break
         return created
+
+
+class Aero7PropertySheetDialog(Aero7DialogWindow):
+    """
+    Reusable Windows 7 Win32 multi-tab Property Sheet dialog base class:
+      - #F0F0F0 sheet interior (white_client=False), non-resizable, single Close (×) caption pill
+      - Built-in flush white-surface Gtk.Notebook (`aero7-tabs aero7-propsheet-tabs`)
+      - Right-aligned bottom OK / Cancel / Apply(A) buttons with dirty-state sensitivity management
+      - Helpers: `add_tab()`, `make_groupbox()` (#003399 blue title + #D5DFE5 border), `set_dirty()`,
+        and overridable `on_apply_changes() -> bool`
+    """
+
+    def __init__(
+        self,
+        parent: Gtk.Window | None,
+        title: str,
+        icon_name: str = "dialog-information",
+        width: int = 440,
+        height: int = -1,
+        modal: bool = True,
+        resizable: bool = False,
+        white_client: bool = False,
+        extra_css: Path | None = None,
+        close_on_escape: bool = True,
+        show_close_button: bool = True,
+        *,
+        ok_label: str | None = None,
+        cancel_label: str | None = None,
+        apply_label: str | None = None,
+        show_apply: bool = True,
+    ) -> None:
+        super().__init__(
+            parent,
+            title=title,
+            icon_name=icon_name,
+            width=width,
+            height=height,
+            modal=modal,
+            resizable=resizable,
+            white_client=white_client,
+            extra_css=extra_css,
+            close_on_escape=close_on_escape,
+            show_close_button=show_close_button,
+        )
+        self.add_css_class("aero7-propsheet-dialog")
+        self.client_box.add_css_class("aero7-win7-propsheet")
+
+        self._dirty = False
+
+        self.notebook = Gtk.Notebook()
+        self.notebook.add_css_class("aero7-tabs")
+        self.notebook.add_css_class("aero7-propsheet-tabs")
+        self.notebook.set_hexpand(True)
+        self.notebook.set_vexpand(True)
+        self.client_box.append(self.notebook)
+
+        lang = detect_theme_language(self._glass_gsettings)
+        defaults = _PROPSHEET_BUTTON_LABELS.get(lang, _PROPSHEET_BUTTON_LABELS["en"])
+        lbl_ok = ok_label if ok_label is not None else defaults["ok"]
+        lbl_cancel = cancel_label if cancel_label is not None else defaults["cancel"]
+        lbl_apply = apply_label if apply_label is not None else defaults["apply"]
+
+        footer, btns = make_dialog_footer(
+            [
+                (lbl_ok, self._handle_ok, True),
+                (lbl_cancel, self._handle_cancel, False),
+                (lbl_apply, self._handle_apply, False),
+            ],
+            footer_class="aero7-propsheet-footer",
+        )
+        self.propsheet_footer = footer
+        self.btn_ok, self.btn_cancel, self.btn_apply = btns[0], btns[1], btns[2]
+        self.btn_apply.set_sensitive(False)
+        if not show_apply:
+            self.btn_apply.set_visible(False)
+        self.client_box.append(footer)
+        self.set_default_widget(self.btn_ok)
+
+    def add_tab(self, title: str, content: Gtk.Widget) -> int:
+        """Append a white-surface tab page to the property sheet notebook and return its index."""
+        content.add_css_class("aero7-propsheet-page")
+        tab_lbl = Gtk.Label(label=title)
+        return int(self.notebook.append_page(content, tab_lbl))
+
+    @staticmethod
+    def make_groupbox(title: str) -> tuple[Gtk.Box, Gtk.Box]:
+        """
+        Build a classic Windows 7 Win32 GroupBox (#003399 blue title + #D5DFE5 border).
+
+        Returns `(outer_box, content_box)` so callers append `outer_box` to a tab page
+        and pack child controls into `content_box`.
+        """
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer.add_css_class("aero7-propsheet-groupbox-wrap")
+        outer.set_hexpand(True)
+
+        frame = Gtk.Frame()
+        frame.add_css_class("cp-win7-groupbox")
+        frame.add_css_class("aero7-propsheet-groupbox")
+        frame.set_hexpand(True)
+
+        title_lbl = Gtk.Label(label=f" {title} ", xalign=0.0)
+        title_lbl.add_css_class("cp-win7-group-title")
+        title_lbl.add_css_class("aero7-propsheet-group-title")
+        frame.set_label_widget(title_lbl)
+
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        inner.add_css_class("aero7-propsheet-group-inner")
+        inner.set_hexpand(True)
+        frame.set_child(inner)
+
+        outer.append(frame)
+        return outer, inner
+
+    def set_dirty(self, dirty: bool) -> None:
+        """Mark property sheet changes dirty/clean and synchronize the Apply button sensitivity."""
+        self._dirty = bool(dirty)
+        self.btn_apply.set_sensitive(self._dirty)
+
+    def is_dirty(self) -> bool:
+        """Return whether staged property sheet edits are pending application."""
+        return self._dirty
+
+    def on_apply_changes(self) -> bool:
+        """Virtual hook invoked on Apply or OK (when dirty). Return False to keep dialog open."""
+        return True
+
+    def _handle_apply(self) -> bool:
+        if not self._dirty:
+            return True
+        applied = bool(self.on_apply_changes())
+        if applied:
+            self.set_dirty(False)
+        return applied
+
+    def _handle_ok(self) -> None:
+        if self._dirty:
+            if not self._handle_apply():
+                return
+        self.close()
+
+    def _handle_cancel(self) -> None:
+        self.close()
 
 
 def show_aero7_confirm_dialog(
