@@ -106,6 +106,47 @@ export class AeroAltTabSwitcher {
 
         this._peekTimerId = 0;
         this._peekActive = false;
+        this._winWatchSignals = [];
+    }
+
+    _isGlassTransparent() {
+        try {
+            return this._settings.get_boolean('enable-glass-transparency');
+        } catch (_e) {
+            return true;
+        }
+    }
+
+    _clearWinWatchSignals() {
+        for (const [obj, id] of this._winWatchSignals) {
+            try { obj?.disconnect?.(id); } catch (_e) { /* ignore */ }
+        }
+        this._winWatchSignals = [];
+    }
+
+    _pruneEntry(entry, clone) {
+        try {
+            if (clone && !clone.is_finalized?.())
+                clone.source = null;
+        } catch (_e) { /* ignore */ }
+        if (!this._isOpen)
+            return;
+        const idx = this._entries.indexOf(entry);
+        if (idx < 0)
+            return;
+        this._entries.splice(idx, 1);
+        const [card] = this._cards.splice(idx, 1);
+        try {
+            if (card && !card.is_finalized?.())
+                card.destroy();
+        } catch (_e) { /* ignore */ }
+        if (this._entries.length === 0) {
+            this.close(false, true);
+            return;
+        }
+        if (this._activeIndex >= this._entries.length)
+            this._activeIndex = this._entries.length - 1;
+        this._applySelection(this._activeIndex, false);
     }
 
     get isOpen() {
@@ -153,6 +194,7 @@ export class AeroAltTabSwitcher {
                 opacity: Math.min(0.82, this._settings.get_double('glass-opacity') + 0.10),
                 blurRadius: this._settings.get_int('blur-radius'),
                 streakIntensity: this._settings.get_double('streak-intensity'),
+                transparent: this._isGlassTransparent(),
             });
         }
     }
@@ -312,14 +354,16 @@ export class AeroAltTabSwitcher {
         const workInsets = getWorkAreaInsets(monitor, workArea);
         this._headerIconSize = at.headerIconSize;
 
-        // Full-monitor transparent click-outside backdrop (clipped so cards never bleed onto adjacent monitor)
+        // Full-stage transparent click-outside backdrop so clicking ANY monitor dismisses cleanly
+        const stageW = Math.max(global.stage.width || 0, monitor.x + monitor.width);
+        const stageH = Math.max(global.stage.height || 0, monitor.y + monitor.height);
         this._overlay = new St.Widget({
             style_class: 'aero7-alttab-overlay',
             layout_manager: new Clutter.FixedLayout(),
-            x: monitor.x,
-            y: monitor.y,
-            width: monitor.width,
-            height: monitor.height,
+            x: 0,
+            y: 0,
+            width: stageW,
+            height: stageH,
             clip_to_allocation: true,
             reactive: true,
             can_focus: true,
@@ -366,6 +410,7 @@ export class AeroAltTabSwitcher {
             glossSplit: 0.40,
             rimStrength: 0.88,
             radius: 9.0,
+            transparent: this._isGlassTransparent(),
         });
         this._panel.add_child(this._glassBackdrop.actor);
 
@@ -501,15 +546,21 @@ export class AeroAltTabSwitcher {
             if (this._glassBackdrop?.actor)
                 this._glassBackdrop.actor.set_size(clamped.width, clamped.height);
         }
-        this._panel.set_position(clamped.x - monitor.x, clamped.y - monitor.y);
+        this._panel.set_position(clamped.x, clamped.y);
 
         try {
             this._grab = Main.pushModal(this._overlay, {
                 actionMode: Shell.ActionMode.SYSTEM_MODAL,
             });
+            if (!this._grab) {
+                this.close(false, true);
+                return;
+            }
             this._overlay.grab_key_focus();
         } catch (_e) {
             this._grab = null;
+            this.close(false, true);
+            return;
         }
 
         // Fast Alt+Tab tap: if the primary modifier was already released before modal grab completed,
@@ -616,7 +667,7 @@ export class AeroAltTabSwitcher {
                     style_class: 'aero7-alttab-desktop-thumb',
                     width: fitted.width,
                     height: fitted.height,
-                    style: `background-image: url("${safeUri}"); background-size: cover; background-position: center;`,
+                    style: `background-image: url("${safeUri}"); background-size: ${fitted.width}px ${fitted.height}px; background-position: center;`,
                 }));
             } else {
                 const bgGroup = Main.layoutManager._backgroundGroup;
@@ -671,11 +722,23 @@ export class AeroAltTabSwitcher {
                         minW: Math.round(32 * stageScale),
                         minH: Math.round(20 * stageScale),
                     });
-                    previewBin.set_child(new Clutter.Clone({
+                    const clone = new Clutter.Clone({
                         source: winActor,
                         width: fitted.width,
                         height: fitted.height,
-                    }));
+                    });
+                    previewBin.set_child(clone);
+                    const onGone = () => this._pruneEntry(entry, clone);
+                    try {
+                        const id1 = entry.win.connect('unmanaged', onGone);
+                        if (id1)
+                            this._winWatchSignals.push([entry.win, id1]);
+                    } catch (_e) { /* ignore */ }
+                    try {
+                        const id2 = winActor.connect('destroy', onGone);
+                        if (id2)
+                            this._winWatchSignals.push([winActor, id2]);
+                    } catch (_e) { /* ignore */ }
                 } else if (entry.app) {
                     previewBin.set_child(entry.app.create_icon_texture(Math.round(at.badgeIconSize * 1.6)));
                 }
@@ -706,14 +769,17 @@ export class AeroAltTabSwitcher {
         card.add_child(thumbStack);
 
         card.connect('enter-event', () => {
-            if (this._isOpen && index !== this._activeIndex)
-                this._applySelection(index, true);
+            const curIdx = this._entries.indexOf(entry);
+            if (this._isOpen && curIdx >= 0 && curIdx !== this._activeIndex)
+                this._applySelection(curIdx, true);
             return Clutter.EVENT_PROPAGATE;
         });
 
         card.connect('button-press-event', (_actor, event) => {
             if (event.get_button() === 1) {
-                this._activeIndex = index;
+                const curIdx = this._entries.indexOf(entry);
+                if (curIdx >= 0)
+                    this._activeIndex = curIdx;
                 this.close(true);
                 return Clutter.EVENT_STOP;
             }
@@ -873,6 +939,7 @@ export class AeroAltTabSwitcher {
         if (!this._isOpen)
             return;
         this._isOpen = false;
+        this._clearWinWatchSignals();
 
         this._cancelPeekTimer();
         if (this._peekActive) {

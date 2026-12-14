@@ -1,8 +1,12 @@
-// Aero7 Glass - Windows 7 Ultimate (authui.dll / LogonUI) Runtime Lock Screen Styler
-// Preserves the `AeroLockScreenStyler` & helper export surface while delegating all
-// rendering, GNOME 49 clock-curtain bypass, sprite/Cairo fallbacks, and circuit-breaker
-// safety to the shared zero-dependency `Win7LogonEngine` (`./logonCore.js`, synced from
-// `src/logon/logonCore.js` at build time).
+/**
+ * Aero7 Glass - Windows 7 Ultimate (authui.dll / LogonUI) Runtime Lock Screen Styler.
+ *
+ * Preserves the `AeroLockScreenStyler` & helper export surface while delegating all
+ * rendering, GNOME 49 clock-curtain bypass, sprite/Cairo fallbacks, and circuit-breaker
+ * safety to the shared modular `Win7LogonEngine` facade (`./logonCore.js`, synced at
+ * build time alongside its sibling ESM modules `logonConstants.js`, `logonSprites.js`,
+ * `logonChrome.js`, `logonUserWall.js`, and `logonAuthPrompt.js` from `src/logon/`).
+ */
 
 import { getThemeLang, t } from './i18n.js';
 import {

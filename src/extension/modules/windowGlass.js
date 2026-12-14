@@ -12,11 +12,13 @@
 //   - Strict actor, signal, and Clutter.Effect zero-leak lifecycle audit
 
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import { getMonitorMetrics } from './displayMetrics.js';
 import {
     AeroWindowGlassShaderEffect,
     hexToRgbNormalized,
@@ -27,16 +29,20 @@ const GTK_ALLOW_RE = /(org\.aero7\.|aero7|org\.gnome\.|nautilus|ptyxis|gnome-|ge
 const REDLINE_EXCLUDE_RE = /(potplayer|org\.potplayer\.linux)/i;
 const DESKTOP_EXCLUDE_RE = /(desktop-icons|desktopwindow|ding|nemo-desktop|conky|aero7-gadget-float|aero7-crop-overlay|potplayer|org\.potplayer\.linux|picture-in-picture|plank|albert|ulauncher|rofi|wofi|fuzzel|krunner|guake|tilda|yakuake)/i;
 const EXTENDED_HEADER_RE = /(org\.aero7\.Explorer|aero7_explorer|org\.aero7\.ControlPanel|aero7_control_panel)/i;
+const CLASSIC_AERO7_HEADER_RE = /(org\.aero7\.(TaskManager|PhotoViewer|Calculator|Notepad|Run|SnippingTool|Gadgets|Shutdown)|aero7_(taskmgr|photo_viewer|calculator|notepad|run|snipping_tool|gadgets|shutdown))/i;
 const EXTENSION_PREFS_RE = /org\.gnome\.Shell\.Extensions/i;
 
-const HEADER_BAND_HEIGHT = 54;
-const EXTENDED_HEADER_BAND_HEIGHT = 80;
-const BEZEL_THICKNESS = 8;
-const NON_GTK_HEADER_MIN = 36;
-const NON_GTK_HEADER_MAX = 54;
-const DEFAULT_NON_GTK_HEADER = 40;
-const DEFAULT_XWAYLAND_HEADER = 38;
+// 96-DPI (100%) baseline constants (ADR-0002 Option A) scaled per-monitor via displayMetrics.js
+const CLASSIC_AERO7_HEADER_BASE = 30;
+const GTK_HEADER_BASE = 42;
+const EXTENDED_HEADER_BASE = 64;
+const BEZEL_BASE = 6;
+const NON_GTK_HEADER_MIN = 28;
+const NON_GTK_HEADER_MAX = 44;
+const DEFAULT_NON_GTK_HEADER = 32;
+const DEFAULT_XWAYLAND_HEADER = 30;
 const MAX_PATTERN_LENGTH = 200;
+const PENDING_IDENTITY_WATCH_MS = 2000;
 
 const REGEX_META_RE = /[*+?^$|()[\]{}\\]/;
 const EXPLICIT_REGEX_RE = /^\/(.+)\/([a-z]*)$/i;
@@ -47,36 +53,36 @@ const OPT_KEY_INCLUDE_PATTERNS = 'window-glass-include-patterns';
 const OPT_KEY_EXCLUDE_PATTERNS = 'window-glass-exclude-patterns';
 const OPT_KEY_COMPAT_NON_GTK = 'window-glass-compat-non-gtk';
 
-// Common third-party desktop app profiles for non-GTK compatibility & safe headerbar height estimation
+// Common third-party desktop app profiles for non-GTK compatibility & safe 96-DPI base headerbar height estimation
 const THIRD_PARTY_PROFILES = [
     {
         category: 'firefox',
         re: /(firefox|org\.mozilla\.firefox|librewolf|waterfox|zen-browser|thunderbird|org\.mozilla\.thunderbird)/i,
-        headerHeight: 42,
+        headerHeight: 36,
         csdCapable: true,
     },
     {
         category: 'chromium',
         re: /(chromium|google-chrome|\bchrome\b|microsoft-edge|msedge|brave-browser|\bbrave\b|vivaldi|opera)/i,
-        headerHeight: 40,
+        headerHeight: 34,
         csdCapable: true,
     },
     {
         category: 'electron',
         re: /(\bcode\b|code-oss|code-insiders|visualstudio\.code|vscodium|codium|electron|cursor|windsurf|obsidian|discord|slack|spotify|element|notion|postman|insomnia|\bzed\b)/i,
-        headerHeight: 36,
+        headerHeight: 30,
         csdCapable: true,
     },
     {
         category: 'qt-kde',
         re: /(org\.kde\.|qt5|qt6|dolphin|konsole|\bkate\b|kwrite|okular|gwenview|\bark\b|kcalc|spectacle|systemsettings|discover|kdenlive|krita|qbittorrent|telegram|org\.telegram\.desktop|\bvlc\b|obs-studio|obsproject|\bobs\b|keepassxc|wireshark|virtualbox|calibre|anki|kicad|freecad|elisa|haruna|kmail)/i,
-        headerHeight: 38,
+        headerHeight: 32,
         csdCapable: false,
     },
     {
         category: 'classic-third-party',
         re: /(libreoffice|soffice|gimp|inkscape|blender|jetbrains|pycharm|webstorm|clion|goland|alacritty|kitty|wezterm|\bfoot\b|xterm|urxvt|xfce4-|mate-|lxqt-|pcmanfm|thunar|geany|meld|filezilla|transmission|audacity)/i,
-        headerHeight: 40,
+        headerHeight: 34,
         csdCapable: false,
     },
 ];
@@ -259,32 +265,50 @@ function _classifyThirdPartyProfile(identity) {
     return null;
 }
 
-/**
- * Estimate safe headerbar glass band height (88px extended Explorer/ControlPanel 2K@125%,
- * 54px native GTK/Aero7 2K@125%, 36-54px smart height for third-party / XWayland windows).
- */
-export function estimateHeaderBandHeight(info, identity = '', thirdPartyProfile = null, isGtkNative = false) {
+function _classifyHeaderBandSpec(info, identity = '', thirdPartyProfile = null, isGtkNative = false) {
     const ownIdentity = `${info.ownAppId || ''} ${info.ownWmClass || ''} ${info.ownWmInst || ''}`;
     if (info.isNormal && EXTENDED_HEADER_RE.test(ownIdentity))
-        return EXTENDED_HEADER_BAND_HEIGHT;
+        return { headerBandH: EXTENDED_HEADER_BASE, headerKind: 'extended', ssdTopInset: 0 };
+
+    if (CLASSIC_AERO7_HEADER_RE.test(ownIdentity))
+        return { headerBandH: CLASSIC_AERO7_HEADER_BASE, headerKind: 'classic', ssdTopInset: 0 };
 
     if (isGtkNative)
-        return HEADER_BAND_HEIGHT;
+        return { headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0 };
 
     const profile = thirdPartyProfile || _classifyThirdPartyProfile(identity);
 
     // If Mutter provides an exact server-side titlebar height (XWayland / SSD frame), use it within safe bounds
     const ssdTop = Number(info.ssdTopInset) || 0;
-    if (ssdTop >= 24 && ssdTop <= 64 && (!profile || !profile.csdCapable))
-        return Math.max(NON_GTK_HEADER_MIN, Math.min(NON_GTK_HEADER_MAX, Math.round(ssdTop)));
+    if (ssdTop >= 20 && ssdTop <= 64 && (!profile || !profile.csdCapable)) {
+        return {
+            headerBandH: Math.max(NON_GTK_HEADER_MIN, Math.min(NON_GTK_HEADER_MAX, Math.round(ssdTop))),
+            headerKind: 'ssd',
+            ssdTopInset: Math.round(ssdTop),
+        };
+    }
 
-    if (profile)
-        return Math.max(NON_GTK_HEADER_MIN, Math.min(NON_GTK_HEADER_MAX, profile.headerHeight));
+    if (profile) {
+        return {
+            headerBandH: Math.max(NON_GTK_HEADER_MIN, Math.min(NON_GTK_HEADER_MAX, profile.headerHeight)),
+            headerKind: 'non-gtk',
+            ssdTopInset: 0,
+        };
+    }
 
     if (info.isX11)
-        return DEFAULT_XWAYLAND_HEADER;
+        return { headerBandH: DEFAULT_XWAYLAND_HEADER, headerKind: 'non-gtk', ssdTopInset: 0 };
 
-    return DEFAULT_NON_GTK_HEADER;
+    return { headerBandH: DEFAULT_NON_GTK_HEADER, headerKind: 'non-gtk', ssdTopInset: 0 };
+}
+
+/**
+ * Estimate safe 96-DPI base headerbar glass band height (64px extended Explorer/ControlPanel,
+ * 30px classic Aero7 apps, 42px standard GTK4/Libadwaita apps, 28-44px third-party/XWayland).
+ * Per-monitor scaling is applied at runtime via displayMetrics.js `windowGlass`.
+ */
+export function estimateHeaderBandHeight(info, identity = '', thirdPartyProfile = null, isGtkNative = false) {
+    return _classifyHeaderBandSpec(info, identity, thirdPartyProfile, isGtkNative).headerBandH;
 }
 
 /**
@@ -300,16 +324,16 @@ export function estimateHeaderBandHeight(info, identity = '', thirdPartyProfile 
  */
 export function evaluateWindowGlassPolicy(info, cfg) {
     if (!cfg || !cfg.enabled || cfg.mode === 'off')
-        return { eligible: false, reason: 'disabled', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
+        return { eligible: false, reason: 'disabled', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'none' };
 
     if (info.isOverrideRedirect || info.isBelow || info.isOnAllWorkspaces)
-        return { eligible: false, reason: 'structural', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
+        return { eligible: false, reason: 'structural', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'none' };
 
     if (!info.isNormal && !info.isDialog)
-        return { eligible: false, reason: 'window-type', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
+        return { eligible: false, reason: 'window-type', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'none' };
 
     if (info.skipTaskbar && !info.isDialog)
-        return { eligible: false, reason: 'skip-taskbar', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
+        return { eligible: false, reason: 'skip-taskbar', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'none' };
 
     const fields = [info.appId, info.wmClass, info.wmInst, info.title].filter(Boolean);
     const identity = fields.join(' ');
@@ -323,17 +347,17 @@ export function evaluateWindowGlassPolicy(info, cfg) {
         info.canMaximize === false &&
         !EXTENSION_PREFS_RE.test(identity)
     )
-        return { eligible: false, reason: 'floating-transient', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
+        return { eligible: false, reason: 'floating-transient', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'none' };
 
     // Redline exclusion: always protect PotPlayer's 0px sharp-corner frameless dark UI
     if (REDLINE_EXCLUDE_RE.test(identity))
-        return { eligible: false, reason: 'redline-exclude', headerBandH: HEADER_BAND_HEIGHT, category: 'excluded' };
+        return { eligible: false, reason: 'redline-exclude', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'excluded' };
 
     if (DESKTOP_EXCLUDE_RE.test(identity))
-        return { eligible: false, reason: 'default-exclude', headerBandH: HEADER_BAND_HEIGHT, category: 'excluded' };
+        return { eligible: false, reason: 'default-exclude', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'excluded' };
 
     if (matchesPatternList(cfg.excludeMatchers, identity, fields))
-        return { eligible: false, reason: 'user-exclude', headerBandH: HEADER_BAND_HEIGHT, category: 'excluded' };
+        return { eligible: false, reason: 'user-exclude', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'excluded' };
 
     const isGtkNative = Boolean(info.appId) || GTK_ALLOW_RE.test(identity);
     const thirdPartyProfile = isGtkNative ? null : _classifyThirdPartyProfile(identity);
@@ -345,44 +369,57 @@ export function evaluateWindowGlassPolicy(info, cfg) {
         !(thirdPartyProfile && thirdPartyProfile.csdCapable);
 
     if (matchesPatternList(cfg.includeMatchers, identity, fields)) {
-        const headerBandH = estimateHeaderBandHeight(info, identity, thirdPartyProfile, isGtkNative);
+        const spec = _classifyHeaderBandSpec(info, identity, thirdPartyProfile, isGtkNative);
         return {
             eligible: true,
             reason: 'user-include',
-            headerBandH,
+            headerBandH: spec.headerBandH,
+            headerKind: spec.headerKind,
+            ssdTopInset: spec.ssdTopInset,
             category: isGtkNative ? 'gtk' : (thirdPartyProfile?.category || (info.isX11 ? 'xwayland' : 'custom')),
         };
     }
 
     if (isUndecoratedFrameless)
-        return { eligible: false, reason: 'undecorated', headerBandH: HEADER_BAND_HEIGHT, category: 'undecorated' };
+        return { eligible: false, reason: 'undecorated', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'undecorated' };
 
     if (cfg.mode === 'all') {
-        const headerBandH = estimateHeaderBandHeight(info, identity, thirdPartyProfile, isGtkNative);
+        const spec = _classifyHeaderBandSpec(info, identity, thirdPartyProfile, isGtkNative);
         return {
             eligible: true,
             reason: 'mode-all',
-            headerBandH,
+            headerBandH: spec.headerBandH,
+            headerKind: spec.headerKind,
+            ssdTopInset: spec.ssdTopInset,
             category: isGtkNative ? 'gtk' : (thirdPartyProfile?.category || (info.isX11 ? 'xwayland' : 'other')),
         };
     }
 
     if (isGtkNative) {
-        const headerBandH = estimateHeaderBandHeight(info, identity, null, true);
-        return { eligible: true, reason: 'gtk-auto', headerBandH, category: 'gtk' };
+        const spec = _classifyHeaderBandSpec(info, identity, null, true);
+        return {
+            eligible: true,
+            reason: 'gtk-auto',
+            headerBandH: spec.headerBandH,
+            headerKind: spec.headerKind,
+            ssdTopInset: spec.ssdTopInset,
+            category: 'gtk',
+        };
     }
 
     if (cfg.compatNonGtk && (thirdPartyProfile || isDecoratedXWayland)) {
-        const headerBandH = estimateHeaderBandHeight(info, identity, thirdPartyProfile, false);
+        const spec = _classifyHeaderBandSpec(info, identity, thirdPartyProfile, false);
         return {
             eligible: true,
             reason: 'compat-non-gtk',
-            headerBandH,
+            headerBandH: spec.headerBandH,
+            headerKind: spec.headerKind,
+            ssdTopInset: spec.ssdTopInset,
             category: thirdPartyProfile?.category || 'xwayland',
         };
     }
 
-    return { eligible: false, reason: 'not-matched', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
+    return { eligible: false, reason: 'not-matched', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'none' };
 }
 
 /**
@@ -391,11 +428,12 @@ export function evaluateWindowGlassPolicy(info, cfg) {
 export function resolveMonitorForRect(monitors, primaryMonitor, monitorIndex, rect = null) {
     const list = Array.isArray(monitors) ? monitors : [];
     const format = (mon, idx) => ({
-        index: idx,
+        index: Number.isInteger(mon?.index) ? mon.index : idx,
         x: Number.isFinite(mon?.x) ? mon.x : 0,
         y: Number.isFinite(mon?.y) ? mon.y : 0,
         width: Math.max(1, Number.isFinite(mon?.width) ? mon.width : 2560),
         height: Math.max(1, Number.isFinite(mon?.height) ? mon.height : 1440),
+        geometry_scale: Number.isFinite(mon?.geometry_scale) ? mon.geometry_scale : undefined,
     });
 
     if (Number.isInteger(monitorIndex) && monitorIndex >= 0 && monitorIndex < list.length && list[monitorIndex])
@@ -433,10 +471,41 @@ export function resolveMonitorForRect(monitors, primaryMonitor, monitorIndex, re
     return { index: 0, x: 0, y: 0, width: 2560, height: 1440 };
 }
 
+function isInteractiveGrabOp(op) {
+    if (op === undefined || op === null || op === Meta.GrabOp?.NONE)
+        return false;
+    return (
+        op === Meta.GrabOp?.MOVING ||
+        op === Meta.GrabOp?.MOVING_UNCONSTRAINED ||
+        op === Meta.GrabOp?.KEYBOARD_MOVING ||
+        op === Meta.GrabOp?.RESIZING_NW ||
+        op === Meta.GrabOp?.RESIZING_N ||
+        op === Meta.GrabOp?.RESIZING_NE ||
+        op === Meta.GrabOp?.RESIZING_E ||
+        op === Meta.GrabOp?.RESIZING_SE ||
+        op === Meta.GrabOp?.RESIZING_S ||
+        op === Meta.GrabOp?.RESIZING_SW ||
+        op === Meta.GrabOp?.RESIZING_W ||
+        op === Meta.GrabOp?.RESIZING_UNKNOWN ||
+        op === Meta.GrabOp?.KEYBOARD_RESIZING_UNKNOWN ||
+        op === Meta.GrabOp?.KEYBOARD_RESIZING_NW ||
+        op === Meta.GrabOp?.KEYBOARD_RESIZING_N ||
+        op === Meta.GrabOp?.KEYBOARD_RESIZING_NE ||
+        op === Meta.GrabOp?.KEYBOARD_RESIZING_E ||
+        op === Meta.GrabOp?.KEYBOARD_RESIZING_SE ||
+        op === Meta.GrabOp?.KEYBOARD_RESIZING_S ||
+        op === Meta.GrabOp?.KEYBOARD_RESIZING_SW ||
+        op === Meta.GrabOp?.KEYBOARD_RESIZING_W
+    );
+}
+
 export class AeroWindowGlassManager {
     constructor(settings) {
         this._settings = settings;
         this._entries = new Map(); // MetaWindowActor -> entry
+        this._pendingIdentityWatches = new Map(); // MetaWindowActor -> late-identity watcher
+        this._grabbedActors = new Set(); // M16.3: actors undergoing interactive move/resize
+        this._closingContainers = new Set(); // M16.3: containers running close fade-out
         this._signals = [];
         this._enabled = false;
         this._inOverview = false;
@@ -566,7 +635,36 @@ export class AeroWindowGlassManager {
             else
                 this._trackActor(actor);
         });
-        sub(global.window_manager, 'destroy', (_wm, actor) => this._untrackActor(actor));
+        sub(global.window_manager, 'destroy', (_wm, actor) => this._untrackActor(actor, true));
+        sub(global.display, 'grab-op-begin', (_display, win, op) => {
+            if (!win || !isInteractiveGrabOp(op))
+                return;
+            const actor = win.get_compositor_private?.();
+            if (!actor)
+                return;
+            this._grabbedActors.add(actor);
+            const entry = this._entries.get(actor);
+            if (entry)
+                this._syncEntry(entry);
+        });
+        sub(global.display, 'grab-op-end', (_display, win) => {
+            const actor = win?.get_compositor_private?.();
+            if (actor && this._grabbedActors.delete(actor)) {
+                const entry = this._entries.get(actor);
+                if (entry)
+                    this._syncEntry(entry);
+                return;
+            }
+            if (this._grabbedActors.size > 0) {
+                const flushed = [...this._grabbedActors];
+                this._grabbedActors.clear();
+                for (const a of flushed) {
+                    const entry = this._entries.get(a);
+                    if (entry)
+                        this._syncEntry(entry);
+                }
+            }
+        });
         sub(global.window_manager, 'minimize', (_wm, actor) => {
             const entry = this._entries.get(actor);
             if (entry)
@@ -698,12 +796,86 @@ export class AeroWindowGlassManager {
     _evaluateActor(actor) {
         const info = this._extractWindowInfo(actor);
         if (!info)
-            return { eligible: false, reason: 'no-window', headerBandH: HEADER_BAND_HEIGHT, category: 'none' };
+            return { eligible: false, reason: 'no-window', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'none' };
         return evaluateWindowGlassPolicy(info, this._cfg);
     }
 
     _isEligible(actor) {
         return this._evaluateActor(actor).eligible;
+    }
+
+    _clearPendingIdentityWatch(actor) {
+        const watch = this._pendingIdentityWatches.get(actor);
+        if (!watch)
+            return;
+        this._pendingIdentityWatches.delete(actor);
+        if (watch.timeoutId) {
+            try { GLib.Source.remove(watch.timeoutId); } catch (_e) { /* ignore */ }
+            watch.timeoutId = 0;
+        }
+        for (const id of watch.winSignals) {
+            try { watch.win?.disconnect?.(id); } catch (_e) { /* ignore */ }
+        }
+        for (const id of watch.actorSignals) {
+            try { watch.actor?.disconnect?.(id); } catch (_e) { /* ignore */ }
+        }
+        watch.winSignals.length = 0;
+        watch.actorSignals.length = 0;
+    }
+
+    _clearAllPendingIdentityWatches() {
+        for (const actor of [...this._pendingIdentityWatches.keys()])
+            this._clearPendingIdentityWatch(actor);
+        this._pendingIdentityWatches.clear();
+    }
+
+    _watchPendingIdentity(actor) {
+        if (!this._enabled || !actor || actor.is_finalized?.())
+            return;
+        if (this._entries.has(actor) || this._pendingIdentityWatches.has(actor))
+            return;
+        const win = actor.meta_window;
+        if (!win)
+            return;
+
+        const watch = { actor, win, winSignals: [], actorSignals: [], timeoutId: 0 };
+        const onIdentityChange = () => {
+            this._clearPendingIdentityWatch(actor);
+            if (this._enabled)
+                this._reevaluateActor(actor);
+        };
+        const onGone = () => this._clearPendingIdentityWatch(actor);
+
+        for (const sig of ['notify::wm-class', 'notify::gtk-application-id']) {
+            try {
+                const id = win.connect(sig, onIdentityChange);
+                if (id)
+                    watch.winSignals.push(id);
+            } catch (_e) {
+                // Ignore unsupported minor property signal
+            }
+        }
+        if (watch.winSignals.length === 0)
+            return;
+
+        try {
+            const id = win.connect('unmanaged', onGone);
+            if (id)
+                watch.winSignals.push(id);
+        } catch (_e) { /* ignore */ }
+        try {
+            const id = actor.connect('destroy', onGone);
+            if (id)
+                watch.actorSignals.push(id);
+        } catch (_e) { /* ignore */ }
+
+        watch.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PENDING_IDENTITY_WATCH_MS, () => {
+            watch.timeoutId = 0;
+            this._clearPendingIdentityWatch(actor);
+            return GLib.SOURCE_REMOVE;
+        });
+
+        this._pendingIdentityWatches.set(actor, watch);
     }
 
     _reevaluateActor(actor) {
@@ -714,11 +886,20 @@ export class AeroWindowGlassManager {
         if (!policy.eligible) {
             if (existing)
                 this._untrackActor(actor);
+            if (policy.reason === 'not-matched' || policy.reason === 'undecorated')
+                this._watchPendingIdentity(actor);
             return;
         }
+        this._clearPendingIdentityWatch(actor);
         if (existing) {
-            if (existing.headerBandH !== policy.headerBandH) {
+            if (
+                existing.headerBandH !== policy.headerBandH ||
+                existing.headerKind !== policy.headerKind ||
+                existing.ssdTopInset !== policy.ssdTopInset
+            ) {
                 existing.headerBandH = policy.headerBandH;
+                existing.headerKind = policy.headerKind;
+                existing.ssdTopInset = policy.ssdTopInset;
                 existing.lastHeaderH = -1;
             }
             this._syncEntry(existing);
@@ -765,7 +946,7 @@ export class AeroWindowGlassManager {
         }
     }
 
-    _ensureEntryEffects(entry, hasBlur, blurRadius) {
+    _ensureEntryEffects(entry, hasBlur, blurRadius, suspendBlurOnly = false) {
         const { headerLayer } = entry;
         if (!headerLayer || headerLayer.is_finalized?.())
             return;
@@ -774,11 +955,14 @@ export class AeroWindowGlassManager {
             if (entry.blurEffect) {
                 try {
                     entry.blurEffect.enabled = false;
-                    headerLayer.remove_effect(entry.blurEffect);
+                    if (!suspendBlurOnly) {
+                        headerLayer.remove_effect(entry.blurEffect);
+                        entry.blurEffect = null;
+                    }
                 } catch (_e) {
-                    // Ignore
+                    if (!suspendBlurOnly)
+                        entry.blurEffect = null;
                 }
-                entry.blurEffect = null;
             }
             if (entry.shader) {
                 if (!entry.shaderAttached) {
@@ -842,8 +1026,12 @@ export class AeroWindowGlassManager {
             return;
 
         const policy = precomputedPolicy || this._evaluateActor(actor);
-        if (!policy.eligible)
+        if (!policy.eligible) {
+            if (policy.reason === 'not-matched' || policy.reason === 'undecorated')
+                this._watchPendingIdentity(actor);
             return;
+        }
+        this._clearPendingIdentityWatch(actor);
 
         const win = actor.meta_window;
         const parent = actor.get_parent?.();
@@ -910,6 +1098,8 @@ export class AeroWindowGlassManager {
             shader,
             shaderAttached: false,
             headerBandH: policy.headerBandH,
+            headerKind: policy.headerKind || 'gtk',
+            ssdTopInset: policy.ssdTopInset || 0,
             onActiveWs,
             destroyed: false,
             lastVisible: false,
@@ -922,11 +1112,17 @@ export class AeroWindowGlassManager {
             lastW: -1,
             lastH: -1,
             lastHeaderH: -1,
+            lastBezelW: -1,
             lastMonX: NaN,
             lastMonY: NaN,
             lastScreenW: -1,
             lastScreenH: -1,
             lastOpacity: -1,
+            lastGrabbed: false,
+            lastScaleX: 1.0,
+            lastScaleY: 1.0,
+            lastTransX: 0,
+            lastTransY: 0,
             winSignals: [],
             actorSignals: [],
         };
@@ -946,7 +1142,7 @@ export class AeroWindowGlassManager {
                 // Ignore unsupported minor signal
             }
         }
-        for (const sig of ['notify::wm-class', 'notify::decorated']) {
+        for (const sig of ['notify::wm-class', 'notify::gtk-application-id', 'notify::decorated']) {
             try {
                 entry.winSignals.push(win.connect(sig, () => this._reevaluateActor(actor)));
             } catch (_e) {
@@ -967,22 +1163,42 @@ export class AeroWindowGlassManager {
             // Ignore
         }
         try {
-            entry.winSignals.push(win.connect('unmanaged', () => this._untrackActor(actor)));
+            entry.winSignals.push(win.connect('unmanaged', () => this._untrackActor(actor, true)));
         } catch (_e) {
             // Ignore
         }
 
-        for (const sig of ['notify::visible', 'notify::opacity', 'notify::scale-x', 'notify::scale-y']) {
+        for (const sig of [
+            'notify::visible',
+            'notify::opacity',
+            'notify::scale-x',
+            'notify::scale-y',
+            'notify::translation-x',
+            'notify::translation-y',
+        ]) {
             try {
                 entry.actorSignals.push(actor.connect(sig, onUpdate));
             } catch (_e) {
                 // Ignore
             }
         }
-        entry.actorSignals.push(actor.connect('destroy', () => this._untrackActor(actor)));
+        entry.actorSignals.push(actor.connect('destroy', () => this._untrackActor(actor, false)));
 
         this._entries.set(actor, entry);
         this._syncEntry(entry);
+    }
+
+    _readPivotPoint(actor) {
+        try {
+            const pv = actor?.get_pivot_point?.();
+            if (Array.isArray(pv) && pv.length >= 2)
+                return [Number(pv[0]) || 0, Number(pv[1]) || 0];
+            if (pv && typeof pv.x === 'number' && typeof pv.y === 'number')
+                return [pv.x, pv.y];
+        } catch (_e) {
+            // Ignore
+        }
+        return [0.5, 0.5];
     }
 
     _syncEntry(entry, forceMonitorRefresh = false) {
@@ -1001,7 +1217,7 @@ export class AeroWindowGlassManager {
         } = entry;
 
         if (!actor || !win || !container || actor.is_finalized?.() || container.is_finalized?.()) {
-            this._untrackActor(actor);
+            this._untrackActor(actor, false);
             return;
         }
 
@@ -1017,15 +1233,22 @@ export class AeroWindowGlassManager {
                 isFullscreen ||
                 isShaded;
 
-            const animatingScale =
-                Math.abs((actor.scale_x ?? 1.0) - 1.0) > 0.015 ||
-                Math.abs((actor.scale_y ?? 1.0) - 1.0) > 0.015;
+            // M16.3: Mirror mild DWM open/close scale transitions (0.86..1.15) directly onto the
+            // glass container instead of hard-hiding it, eliminating the map glass pop-in flash.
+            // Hide only during extreme transforms (minimize fly-away, Overview zoom).
+            const sx = actor.scale_x ?? 1.0;
+            const sy = actor.scale_y ?? 1.0;
+            const tx = actor.translation_x ?? 0;
+            const ty = actor.translation_y ?? 0;
+            const extremeTransform =
+                sx < 0.86 || sy < 0.86 || sx > 1.15 || sy > 1.15 ||
+                Math.abs(tx) > 24 || Math.abs(ty) > 24;
 
             const shouldShow =
                 !hardSuspended &&
-                !animatingScale &&
+                !extremeTransform &&
                 Boolean(actor.visible) &&
-                (actor.opacity ?? 255) > 16;
+                (actor.opacity ?? 255) > 8;
 
             if (!shouldShow) {
                 if (entry.lastVisible || container.visible) {
@@ -1052,23 +1275,46 @@ export class AeroWindowGlassManager {
             const by = rect.y + inset;
             const bw = Math.max(1, rect.width - inset * 2);
             const bh = Math.max(1, rect.height - inset * 2);
-            const headerH = Math.min(bh, entry.headerBandH || HEADER_BAND_HEIGHT);
-            const contH = maximized ? headerH : bh;
-            const cornerRad = maximized ? 0.0 : 7.0;
-            const focused = Boolean(win.appears_focused);
-            const opacity = actor.opacity;
-            const cfg = this._cfg;
-            const hasBlur = cfg.blurRadius > 0;
-
             const mon = this._resolveWindowMonitor(win, rect);
             const monX = mon.x;
             const monY = mon.y;
             const screenW = mon.width;
             const screenH = mon.height;
+            const metrics = getMonitorMetrics(mon, this._settings);
+            const wg = metrics.windowGlass;
+            let scaledHeaderH;
+            if (entry.headerKind === 'extended') {
+                scaledHeaderH = wg.extendedHeaderHeight;
+            } else if (entry.headerKind === 'classic') {
+                scaledHeaderH = wg.classicHeaderHeight;
+            } else if (entry.headerKind === 'gtk') {
+                scaledHeaderH = wg.gtkHeaderHeight;
+            } else if (entry.headerKind === 'ssd' && entry.ssdTopInset > 0) {
+                scaledHeaderH = Math.max(wg.nonGtkMin, Math.min(wg.nonGtkMax, Math.round(entry.ssdTopInset)));
+            } else {
+                const baseH = entry.headerBandH || DEFAULT_NON_GTK_HEADER;
+                scaledHeaderH = Math.max(
+                    wg.nonGtkMin,
+                    Math.min(wg.nonGtkMax, metrics.toStage(Math.round(baseH * metrics.density)))
+                );
+            }
+            const headerH = Math.min(bh, scaledHeaderH);
+            const bezelThickness = wg.bezelThickness || BEZEL_BASE;
+            const contH = maximized ? headerH : bh;
+            const cornerRad = maximized ? 0.0 : Math.max(4.0, Math.round(6.0 * metrics.stageScale * metrics.density));
+            const focused = Boolean(win.appears_focused);
+            const opacity = actor.opacity;
+            const cfg = this._cfg;
+            const isGrabbed = this._grabbedActors.has(actor);
+            const wantBlur = cfg.blurRadius > 0;
+            // M16.3: Dynamically suspend realtime Shell.BlurEffect during interactive drag/resize
+            // while keeping the translucent Aero glass shader active; restore instantly on release.
+            const hasBlur = wantBlur && !isGrabbed;
+            const suspendBlurOnly = wantBlur && isGrabbed;
 
             const cfgChanged = entry.lastCfgVersion !== this._cfgVersion;
             const posChanged = bx !== entry.lastX || by !== entry.lastY;
-            const sizeChanged = bw !== entry.lastW || bh !== entry.lastH || headerH !== entry.lastHeaderH;
+            const sizeChanged = bw !== entry.lastW || bh !== entry.lastH || headerH !== entry.lastHeaderH || bezelThickness !== entry.lastBezelW;
             const monChanged =
                 forceMonitorRefresh ||
                 monX !== entry.lastMonX ||
@@ -1077,8 +1323,17 @@ export class AeroWindowGlassManager {
                 screenH !== entry.lastScreenH;
             const maxChanged = maximized !== entry.lastMaximized;
             const focusChanged = focused !== entry.lastFocused;
+            const grabChanged = isGrabbed !== entry.lastGrabbed;
+            const transformChanged =
+                sx !== entry.lastScaleX ||
+                sy !== entry.lastScaleY ||
+                tx !== entry.lastTransX ||
+                ty !== entry.lastTransY;
             const becameVisible = !entry.lastVisible;
-            const needsEffectRestore = (hasBlur && !entry.blurEffect) || (shader && !entry.shaderAttached);
+            const needsEffectRestore =
+                (hasBlur && (!entry.blurEffect || !entry.blurEffect.enabled)) ||
+                (suspendBlurOnly && entry.blurEffect && entry.blurEffect.enabled) ||
+                (shader && !entry.shaderAttached);
 
             if (
                 !becameVisible &&
@@ -1088,6 +1343,8 @@ export class AeroWindowGlassManager {
                 !monChanged &&
                 !maxChanged &&
                 !focusChanged &&
+                !grabChanged &&
+                !transformChanged &&
                 !cfgChanged &&
                 opacity === entry.lastOpacity
             )
@@ -1115,8 +1372,8 @@ export class AeroWindowGlassManager {
 
                 if (!maximized && bh > headerH) {
                     const sideH = bh - headerH;
-                    const sideW = Math.min(BEZEL_THICKNESS, Math.floor(bw / 2));
-                    const botH = Math.min(BEZEL_THICKNESS, sideH);
+                    const sideW = Math.min(bezelThickness, Math.floor(bw / 2));
+                    const botH = Math.min(bezelThickness, sideH);
                     const botW = Math.max(0, bw - sideW * 2);
                     leftStrip.set_position(0, headerH);
                     leftStrip.set_size(sideW, sideH);
@@ -1147,11 +1404,25 @@ export class AeroWindowGlassManager {
                 }
             }
 
+            if (transformChanged || sizeChanged || maxChanged || becameVisible) {
+                if (Math.abs(sx - 1.0) > 0.0005 || Math.abs(sy - 1.0) > 0.0005) {
+                    const [pvX, pvY] = this._readPivotPoint(actor);
+                    const adjPvY = contH > 0 && contH !== bh ? (pvY * bh) / contH : pvY;
+                    container.set_pivot_point(pvX, adjPvY);
+                } else {
+                    container.set_pivot_point(0, 0);
+                }
+                container.scale_x = sx;
+                container.scale_y = sy;
+                container.translation_x = tx;
+                container.translation_y = ty;
+            }
+
             if (opacity !== entry.lastOpacity || becameVisible)
                 container.opacity = opacity;
 
             // Lazily attach / resume headerbar blur + parallax shader in strict [blur, shader] order
-            this._ensureEntryEffects(entry, hasBlur, cfg.blurRadius);
+            this._ensureEntryEffects(entry, hasBlur, cfg.blurRadius, suspendBlurOnly);
 
             if (becameVisible) {
                 container.show();
@@ -1161,7 +1432,7 @@ export class AeroWindowGlassManager {
             }
 
             // Update fused multi-monitor screen-space parallax + SDF corner-clip shader uniforms
-            if (shader && (posChanged || sizeChanged || monChanged || maxChanged || focusChanged || cfgChanged || becameVisible || needsEffectRestore)) {
+            if (shader && (posChanged || sizeChanged || monChanged || maxChanged || focusChanged || grabChanged || cfgChanged || becameVisible || needsEffectRestore)) {
                 shader.updateState({
                     tintHex: cfg.tintHex,
                     opacity: cfg.opacity,
@@ -1185,12 +1456,18 @@ export class AeroWindowGlassManager {
             entry.lastVisible = true;
             entry.lastMaximized = maximized;
             entry.lastFocused = focused;
+            entry.lastGrabbed = isGrabbed;
+            entry.lastScaleX = sx;
+            entry.lastScaleY = sy;
+            entry.lastTransX = tx;
+            entry.lastTransY = ty;
             entry.lastCfgVersion = this._cfgVersion;
             entry.lastX = bx;
             entry.lastY = by;
             entry.lastW = bw;
             entry.lastH = bh;
             entry.lastHeaderH = headerH;
+            entry.lastBezelW = bezelThickness;
             entry.lastMonX = monX;
             entry.lastMonY = monY;
             entry.lastScreenW = screenW;
@@ -1226,7 +1503,8 @@ export class AeroWindowGlassManager {
                     continue;
                 const contParent = entry.container.get_parent?.();
                 if (contParent === parent) {
-                    parent.set_child_below_sibling(entry.container, entry.actor);
+                    if (entry.actor.get_previous_sibling?.() !== entry.container)
+                        parent.set_child_below_sibling(entry.container, entry.actor);
                 } else {
                     if (contParent)
                         contParent.remove_child(entry.container);
@@ -1238,7 +1516,43 @@ export class AeroWindowGlassManager {
         }
     }
 
-    _untrackActor(actor) {
+    _destroyClosingContainer(item) {
+        if (!item)
+            return;
+        this._closingContainers.delete(item);
+        const { container, headerLayer, blurEffect, shader } = item;
+        if (blurEffect) {
+            try {
+                blurEffect.enabled = false;
+                if (headerLayer && !headerLayer.is_finalized?.())
+                    headerLayer.remove_effect(blurEffect);
+            } catch (_e) { /* ignore */ }
+        }
+        if (shader) {
+            try {
+                shader.enabled = false;
+                if (headerLayer && !headerLayer.is_finalized?.())
+                    headerLayer.remove_effect(shader);
+            } catch (_e) { /* ignore */ }
+        }
+        try {
+            if (headerLayer && !headerLayer.is_finalized?.())
+                headerLayer.clear_effects?.();
+        } catch (_e) { /* ignore */ }
+        try {
+            if (container && !container.is_finalized?.()) {
+                container.remove_all_transitions?.();
+                const parent = container.get_parent?.();
+                if (parent)
+                    parent.remove_child(container);
+                container.destroy();
+            }
+        } catch (_e) { /* ignore */ }
+    }
+
+    _untrackActor(actor, animateClose = false) {
+        this._grabbedActors.delete(actor);
+        this._clearPendingIdentityWatch(actor);
         const entry = this._entries.get(actor);
         if (!entry)
             return;
@@ -1255,46 +1569,90 @@ export class AeroWindowGlassManager {
         }
         entry.actorSignals.length = 0;
 
-        // Explicitly disable and detach Clutter effects before destroying the backdrop actor
-        if (entry.blurEffect) {
+        const canFadeOut =
+            animateClose &&
+            this._enabled &&
+            entry.lastVisible &&
+            !this._inOverview &&
+            !this._screenLocked &&
+            this._getOptionalBoolean('enable-window-animations', true) &&
+            entry.container &&
+            !entry.container.is_finalized?.() &&
+            entry.container.visible;
+
+        if (canFadeOut) {
+            const closing = {
+                container: entry.container,
+                headerLayer: entry.headerLayer,
+                blurEffect: entry.blurEffect,
+                shader: entry.shader,
+            };
+            // Drop expensive live blur during the 155ms fade-out while keeping translucent glass synced
+            if (closing.blurEffect) {
+                try { closing.blurEffect.enabled = false; } catch (_e) { /* ignore */ }
+            }
+            if (closing.shader) {
+                try { closing.shader.updateState({ hasBlur: false }); } catch (_e) { /* ignore */ }
+            }
+            this._closingContainers.add(closing);
             try {
-                entry.blurEffect.enabled = false;
+                const pvY = entry.lastMaximized && entry.lastHeaderH > 0 && entry.lastH > entry.lastHeaderH
+                    ? (0.5 * entry.lastH) / entry.lastHeaderH
+                    : 0.5;
+                closing.container.set_pivot_point(0.5, pvY);
+                closing.container.ease({
+                    scale_x: 0.94,
+                    scale_y: 0.94,
+                    opacity: 0,
+                    duration: 155,
+                    mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+                    onStopped: () => this._destroyClosingContainer(closing),
+                });
+            } catch (_e) {
+                this._destroyClosingContainer(closing);
+            }
+        } else {
+            // Explicitly disable and detach Clutter effects before destroying the backdrop actor
+            if (entry.blurEffect) {
+                try {
+                    entry.blurEffect.enabled = false;
+                    if (entry.headerLayer && !entry.headerLayer.is_finalized?.())
+                        entry.headerLayer.remove_effect(entry.blurEffect);
+                } catch (_e) {
+                    // Ignore
+                }
+            }
+            if (entry.shader) {
+                try {
+                    entry.shader.enabled = false;
+                    if (entry.shaderAttached && entry.headerLayer && !entry.headerLayer.is_finalized?.())
+                        entry.headerLayer.remove_effect(entry.shader);
+                } catch (_e) {
+                    // Ignore
+                }
+            }
+            try {
                 if (entry.headerLayer && !entry.headerLayer.is_finalized?.())
-                    entry.headerLayer.remove_effect(entry.blurEffect);
+                    entry.headerLayer.clear_effects?.();
             } catch (_e) {
                 // Ignore
             }
-            entry.blurEffect = null;
-        }
-        if (entry.shader) {
+
             try {
-                entry.shader.enabled = false;
-                if (entry.shaderAttached && entry.headerLayer && !entry.headerLayer.is_finalized?.())
-                    entry.headerLayer.remove_effect(entry.shader);
+                if (entry.container && !entry.container.is_finalized?.()) {
+                    const parent = entry.container.get_parent?.();
+                    if (parent)
+                        parent.remove_child(entry.container);
+                    entry.container.destroy();
+                }
             } catch (_e) {
-                // Ignore
+                // Already destroyed
             }
-            entry.shader = null;
-            entry.shaderAttached = false;
-        }
-        try {
-            if (entry.headerLayer && !entry.headerLayer.is_finalized?.())
-                entry.headerLayer.clear_effects?.();
-        } catch (_e) {
-            // Ignore
         }
 
-        try {
-            if (entry.container && !entry.container.is_finalized?.()) {
-                const parent = entry.container.get_parent?.();
-                if (parent)
-                    parent.remove_child(entry.container);
-                entry.container.destroy();
-            }
-        } catch (_e) {
-            // Already destroyed
-        }
-
+        entry.blurEffect = null;
+        entry.shader = null;
+        entry.shaderAttached = false;
         entry.actor = null;
         entry.win = null;
         entry.container = null;
@@ -1305,8 +1663,13 @@ export class AeroWindowGlassManager {
     }
 
     _clearAllEntries() {
+        this._clearAllPendingIdentityWatches();
+        this._grabbedActors.clear();
+        for (const item of [...this._closingContainers])
+            this._destroyClosingContainer(item);
+        this._closingContainers.clear();
         for (const actor of [...this._entries.keys()])
-            this._untrackActor(actor);
+            this._untrackActor(actor, false);
         this._entries.clear();
     }
 

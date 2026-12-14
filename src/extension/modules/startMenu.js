@@ -208,6 +208,62 @@ export class AeroStartMenu {
         ]);
         this._recentApps = this._loadRecentApps();
         this._searchFileCache = null;
+        this._searchDebounceId = 0;
+        this._searchScanCancellable = null;
+        this._searchScanInFlight = false;
+        this._searchScanGen = 0;
+        this._activatableRows = [];
+        this._selectedRowIdx = -1;
+        this._monitorsChangedId = 0;
+        this._pooledValid = false;
+        this._pooledMonIndex = -1;
+        this._pooledBarH = 0;
+        this._pooledTotalH = 0;
+        this._pooledMenuW = 0;
+        try {
+            this._monitorsChangedId = Main.layoutManager.connect('monitors-changed', () => {
+                if (this._isOpen)
+                    this.close(true);
+                this._destroyPooledMenu();
+            });
+        } catch (_e) {
+            this._monitorsChangedId = 0;
+        }
+    }
+
+    _spawnArgv(argv) {
+        if (!Array.isArray(argv) || argv.length === 0)
+            return false;
+        try {
+            Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
+            return true;
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _toFileUri(path) {
+        try {
+            return GLib.filename_to_uri(path, null);
+        } catch (_e) {
+            return Gio.File.new_for_path(path).get_uri();
+        }
+    }
+
+    _clearSearchDebounce() {
+        if (this._searchDebounceId) {
+            GLib.Source.remove(this._searchDebounceId);
+            this._searchDebounceId = 0;
+        }
+    }
+
+    _cancelSearchFileScan() {
+        this._searchScanGen += 1;
+        this._searchScanInFlight = false;
+        if (this._searchScanCancellable) {
+            try { this._searchScanCancellable.cancel(); } catch (_e) { /* ignore */ }
+            this._searchScanCancellable = null;
+        }
     }
 
     _resolveUserFaceUri() {
@@ -374,15 +430,59 @@ export class AeroStartMenu {
             });
         }
         const curLang = getThemeLang(this._settings);
-        if (this._isOpen) {
-            const mon = this._activeMonitor || Main.layoutManager.primaryMonitor;
-            const curSig = mon ? getMonitorMetrics(mon, this._settings).signature : '';
-            if ((this._lastLang && curLang !== this._lastLang) ||
-                (this._lastMetricsSig && curSig && curSig !== this._lastMetricsSig)) {
+        const mon = this._activeMonitor || Main.layoutManager.primaryMonitor;
+        const curSig = mon ? getMonitorMetrics(mon, this._settings).signature : '';
+        const layoutInvalid = (this._lastLang && curLang !== this._lastLang) ||
+            (this._lastMetricsSig && curSig && curSig !== this._lastMetricsSig);
+        if (layoutInvalid) {
+            const wasOpen = this._isOpen;
+            if (wasOpen)
                 this.close(true);
+            this._destroyPooledMenu();
+            if (wasOpen && mon)
                 this.open(mon);
-            }
         }
+    }
+
+    _destroyPooledMenu() {
+        this._pooledValid = false;
+        this._pooledMonIndex = -1;
+        if (this._closingMenuRoot || this._closingLayer) {
+            try { this._closingMenuRoot?.remove_all_transitions(); } catch (_e) { /* ignore */ }
+            try { this._closingMenuRoot?.destroy(); } catch (_e) { /* ignore */ }
+            try { this._closingLayer?.destroy(); } catch (_e) { /* ignore */ }
+            this._closingMenuRoot = null;
+            this._closingLayer = null;
+        }
+        this._teardownWin7Scrollbar();
+        this._leftPane = null;
+        this._appScroll = null;
+        this._powerSplitCanvas = null;
+        this._powerChevronBtn = null;
+        if (this._overlay) {
+            try { this._overlay.destroy(); } catch (_e) { /* ignore */ }
+            this._overlay = null;
+        }
+        if (this._menuRoot) {
+            try { this._menuRoot.remove_all_transitions(); } catch (_e) { /* ignore */ }
+            try { this._menuRoot.destroy(); } catch (_e) { /* ignore */ }
+            this._menuRoot = null;
+        }
+        if (this._modalLayer) {
+            try { this._modalLayer.destroy(); } catch (_e) { /* ignore */ }
+            this._modalLayer = null;
+        }
+        this._glassBackdrop = null;
+        this._avatarFrameBg = null;
+        this._userFaceActor = null;
+        this._avatarBezelCanvas = null;
+        this._showcaseIcon = null;
+        this._avatarDefaultVisible = false;
+        this._appliedFaceUri = null;
+        this._rightPaneHovered = false;
+        this._searchEntry = null;
+        this._appListBox = null;
+        this._allProgLbl = null;
     }
 
     open(monitor = null) {
@@ -391,8 +491,10 @@ export class AeroStartMenu {
 
         if (this._closingMenuRoot || this._closingLayer) {
             try { this._closingMenuRoot?.remove_all_transitions(); } catch (_e) { /* ignore */ }
-            try { this._closingMenuRoot?.destroy(); } catch (_e) { /* ignore */ }
-            try { this._closingLayer?.destroy(); } catch (_e) { /* ignore */ }
+            if (this._closingMenuRoot !== this._menuRoot) {
+                try { this._closingMenuRoot?.destroy(); } catch (_e) { /* ignore */ }
+                try { this._closingLayer?.destroy(); } catch (_e) { /* ignore */ }
+            }
             this._closingMenuRoot = null;
             this._closingLayer = null;
         }
@@ -413,12 +515,40 @@ export class AeroStartMenu {
         this._showAllPrograms = false;
         this._activeMonitor = targetMonitor;
         this._activeMonitorIndex = targetMonitor.index ?? 0;
-        try {
-            this._buildMenu(targetMonitor);
-        } catch (e) {
-            logError(e, '[Aero7-Glass] Failed to build Start Menu');
-            this.close(true);
-            return;
+
+        const curLang = getThemeLang(this._settings);
+        const curMetrics = getMonitorMetrics(targetMonitor, this._settings);
+        const curSig = curMetrics.signature;
+        const canReusePool = Boolean(
+            this._pooledValid &&
+            this._menuRoot &&
+            !this._menuRoot.is_finalized?.() &&
+            this._modalLayer &&
+            !this._modalLayer.is_finalized?.() &&
+            this._lastLang === curLang &&
+            this._lastMetricsSig === curSig &&
+            this._pooledMonIndex === this._activeMonitorIndex
+        );
+
+        if (canReusePool) {
+            try {
+                this._activatePooledMenu(targetMonitor, curMetrics);
+            } catch (e) {
+                logError(e, '[Aero7-Glass] Failed to reactivate pooled Start Menu');
+                this.close(true);
+                this._destroyPooledMenu();
+                return;
+            }
+        } else {
+            this._destroyPooledMenu();
+            try {
+                this._buildMenu(targetMonitor);
+            } catch (e) {
+                logError(e, '[Aero7-Glass] Failed to build Start Menu');
+                this.close(true);
+                this._destroyPooledMenu();
+                return;
+            }
         }
         this._onVisibilityChanged?.(true, this._activeMonitorIndex);
     }
@@ -434,11 +564,14 @@ export class AeroStartMenu {
         this._cancelShowcaseReset();
         this._activePlaceBtn = null;
         this._showcasePreviewIcon = null;
+        this._clearSearchDebounce();
+        this._cancelSearchFileScan();
         this._searchFileCache = null;
+        this._activatableRows = [];
+        this._selectedRowIdx = -1;
         this._clearPowerTimers();
         this._closePowerMenu();
-        this._powerSplitCanvas = null;
-        this._powerChevronBtn = null;
+        this._rightPaneHovered = false;
 
         if (this._stageCaptureId) {
             global.stage.disconnect(this._stageCaptureId);
@@ -448,54 +581,44 @@ export class AeroStartMenu {
             try { this._modalLayer.disconnect(this._modalCaptureId); } catch (_e) { /* ignore */ }
             this._modalCaptureId = 0;
         }
-        this._teardownWin7Scrollbar();
-        this._leftPane = null;
-        this._appScroll = null;
         if (this._grab) {
             try { Main.popModal(this._grab); } catch (_e) { /* ignore */ }
             this._grab = null;
         }
-        if (this._overlay) {
-            this._overlay.destroy();
-            this._overlay = null;
-        }
-        if (this._menuRoot) {
-            const toDestroy = this._menuRoot;
+
+        const finishHidePool = (root, layer) => {
+            if (this._isOpen)
+                return;
+            if (this._glassBackdrop && root === this._menuRoot)
+                this._glassBackdrop.setSuspended(true);
+            try { root?.hide(); } catch (_e) { /* ignore */ }
+            try { layer?.hide(); } catch (_e) { /* ignore */ }
+        };
+
+        if (this._menuRoot && !this._menuRoot.is_finalized?.()) {
+            const root = this._menuRoot;
             const layer = this._modalLayer;
-            this._menuRoot = null;
-            this._modalLayer = null;
-            this._glassBackdrop = null;
-            this._avatarFrameBg = null;
-            this._userFaceActor = null;
-            this._avatarBezelCanvas = null;
-            this._showcaseIcon = null;
-            this._avatarDefaultVisible = false;
-            this._appliedFaceUri = null;
-            this._rightPaneHovered = false;
-            if (immediate) {
-                try { toDestroy.remove_all_transitions(); } catch (_e) { /* ignore */ }
-                try { toDestroy.destroy(); } catch (_e) { /* ignore */ }
-                try { layer?.destroy(); } catch (_e) { /* ignore */ }
+            if (immediate || this._destroyed) {
+                try { root.remove_all_transitions(); } catch (_e) { /* ignore */ }
+                finishHidePool(root, layer);
             } else {
-                this._closingMenuRoot = toDestroy;
+                this._closingMenuRoot = root;
                 this._closingLayer = layer;
-                toDestroy.ease({
+                root.ease({
                     opacity: 0,
                     duration: 110,
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                     onComplete: () => {
-                        if (this._closingMenuRoot === toDestroy)
+                        if (this._closingMenuRoot === root)
                             this._closingMenuRoot = null;
                         if (this._closingLayer === layer)
                             this._closingLayer = null;
-                        try { toDestroy.destroy(); } catch (_e) { /* ignore */ }
-                        try { layer?.destroy(); } catch (_e) { /* ignore */ }
+                        finishHidePool(root, layer);
                     },
                 });
             }
         } else if (this._modalLayer) {
-            try { this._modalLayer.destroy(); } catch (_e) { /* ignore */ }
-            this._modalLayer = null;
+            try { this._modalLayer.hide(); } catch (_e) { /* ignore */ }
         }
         this._onVisibilityChanged?.(false, closedMonIdx);
     }
@@ -549,8 +672,10 @@ export class AeroStartMenu {
             if (forceReloadFace || this._appliedFaceUri !== this._userFaceUri) {
                 if (forceReloadFace)
                     this._userFaceActor.set_style(null);
+                const fw = Math.max(1, Math.round(this._userFaceActor.width || 48));
+                const fh = Math.max(1, Math.round(this._userFaceActor.height || fw));
                 this._userFaceActor.set_style(
-                    `background-image: url("${this._userFaceUri}"); background-size: cover; background-position: center;`
+                    `background-image: url("${this._userFaceUri}"); background-size: ${fw}px ${fh}px; background-position: center;`
                 );
                 this._appliedFaceUri = this._userFaceUri;
             }
@@ -708,11 +833,13 @@ export class AeroStartMenu {
         this._lastLang = getThemeLang(this._settings);
         this._lastMetricsSig = metrics.signature;
 
+        const stageW = Math.max(global.stage.width || 0, monitor.x + monitor.width);
+        const stageH = Math.max(global.stage.height || 0, monitor.y + monitor.height);
         this._modalLayer = new St.Widget({
-            x: monitor.x,
-            y: monitor.y,
-            width: monitor.width,
-            height: monitor.height,
+            x: 0,
+            y: 0,
+            width: stageW,
+            height: stageH,
             reactive: false,
         });
         Main.uiGroup.add_child(this._modalLayer);
@@ -720,8 +847,8 @@ export class AeroStartMenu {
         this._overlay = new St.Widget({
             x: 0,
             y: 0,
-            width: monitor.width,
-            height: monitor.height,
+            width: stageW,
+            height: stageH,
             reactive: true,
         });
         this._overlay.connect('button-press-event', () => {
@@ -943,17 +1070,21 @@ export class AeroStartMenu {
             return Clutter.EVENT_PROPAGATE;
         });
         this._searchEntry.clutter_text.connect('text-changed', () => {
-            this._populateApps(this._searchEntry.get_text());
+            this._clearSearchDebounce();
+            const curText = this._searchEntry?.get_text?.() || '';
+            if (curText.trim().length === 0) {
+                this._populateApps('');
+                return;
+            }
+            this._searchDebounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+                this._searchDebounceId = 0;
+                if (!this._destroyed && this._isOpen && this._searchEntry)
+                    this._populateApps(this._searchEntry.get_text());
+                return GLib.SOURCE_REMOVE;
+            });
         });
         this._searchEntry.clutter_text.connect('activate', () => {
-            if (!this._appListBox)
-                return;
-            for (const child of this._appListBox.get_children()) {
-                if (typeof child._aeroActivate === 'function') {
-                    child._aeroActivate();
-                    return;
-                }
-            }
+            this._activateSelectedOrFirstRow();
         });
         searchBox.add_child(this._searchEntry);
         searchBox.add_child(new St.Icon({
@@ -998,11 +1129,11 @@ export class AeroStartMenu {
         const hasAeroControl = GLib.file_test(aeroControlBin, GLib.FileTest.IS_EXECUTABLE);
 
         const places = [
-            { label: userName, uri: `file://${home}`, previewIcon: 'user-home' },
-            { label: this._t('start.documents'), uri: `file://${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || `${home}/Documents`}`, previewIcon: 'folder-documents' },
-            { label: this._t('start.pictures'), uri: `file://${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || `${home}/Pictures`}`, previewIcon: 'folder-pictures' },
-            { label: this._t('start.music'), uri: `file://${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) || `${home}/Music`}`, previewIcon: 'folder-music' },
-            { label: this._t('start.downloads'), uri: `file://${GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || `${home}/Downloads`}`, previewIcon: 'folder-download' },
+            { label: userName, uri: this._toFileUri(home), previewIcon: 'user-home' },
+            { label: this._t('start.documents'), uri: this._toFileUri(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || `${home}/Documents`), previewIcon: 'folder-documents' },
+            { label: this._t('start.pictures'), uri: this._toFileUri(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || `${home}/Pictures`), previewIcon: 'folder-pictures' },
+            { label: this._t('start.music'), uri: this._toFileUri(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) || `${home}/Music`), previewIcon: 'folder-music' },
+            { label: this._t('start.downloads'), uri: this._toFileUri(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || `${home}/Downloads`), previewIcon: 'folder-download' },
             { sep: true },
             { label: this._t('start.computer'), uri: hasAeroExplorer ? 'aero7://computer' : 'file:///', previewIcon: 'computer' },
             { label: this._t('start.network'), uri: hasAeroExplorer ? 'aero7://network' : 'network:///', previewIcon: 'network-workgroup' },
@@ -1166,29 +1297,20 @@ export class AeroStartMenu {
             btn.connect('clicked', () => {
                 this.close();
                 if (item.uri) {
-                    if (hasAeroExplorer) {
-                        try {
-                            GLib.spawn_async(null, [aeroExplorerBin, item.uri], null, GLib.SpawnFlags.DEFAULT, null);
-                            return;
-                        } catch (_e) {
-                            // Fall through to default URI launcher
-                        }
-                    }
+                    if (hasAeroExplorer && this._spawnArgv([aeroExplorerBin, item.uri]))
+                        return;
                     try {
                         Gio.AppInfo.launch_default_for_uri(item.uri, null);
                     } catch (_e) {
-                        GLib.spawn_command_line_async(`nautilus "${item.uri}"`);
+                        this._spawnArgv(['nautilus', item.uri]);
                     }
                 } else if (item.appId) {
                     const app = this._appSystem.lookup_app(item.appId);
                     if (app) app.activate();
-                    else GLib.spawn_command_line_async('gnome-control-center');
+                    else this._spawnArgv(['gnome-control-center']);
                 } else if (item.cmd) {
-                    try {
-                        GLib.spawn_async(null, item.cmd, null, GLib.SpawnFlags.SEARCH_PATH, null);
-                    } catch (_e) {
-                        GLib.spawn_command_line_async('gnome-terminal');
-                    }
+                    if (!this._spawnArgv(item.cmd))
+                        this._spawnArgv(['gnome-terminal']);
                 }
             });
             rightPane.add_child(btn);
@@ -1494,14 +1616,47 @@ export class AeroStartMenu {
 
         this._populateApps('');
         this._modalLayer.add_child(this._menuRoot);
+        this._pooledValid = true;
+        this._pooledMonIndex = monitor.index ?? 0;
+        this._pooledBarH = barH;
+        this._pooledTotalH = totalH;
+        this._pooledMenuW = menuW;
 
         this._menuRoot.set_size(menuW, totalH);
-        this._menuRoot.set_position(0, Math.max(0, monitor.height - barH - totalH));
+        this._menuRoot.set_position(monitor.x, monitor.y + Math.max(0, monitor.height - barH - totalH));
         // Strictly clip at bottom edge (y2 = -18 + totalH + 18 === totalH === monitor.height - barH)
         // so zero drop-shadow or glass pixels can ever overlap the taskbar below, while preserving
         // the floating avatar shadow above y=0 and right-edge halo
         this._menuRoot.set_clip(-4, -18, menuW + 32, totalH + 18);
 
+        this._activateMenuSession(monitor);
+    }
+
+    _activatePooledMenu(monitor, metrics) {
+        const barH = monitorHasTaskbar(monitor, this._settings) ? metrics.taskbarHeight : 0;
+        const stageW = Math.max(global.stage.width || 0, monitor.x + monitor.width);
+        const stageH = Math.max(global.stage.height || 0, monitor.y + monitor.height);
+        this._modalLayer.set_size(stageW, stageH);
+        this._overlay?.set_size(stageW, stageH);
+        this._menuRoot.set_position(
+            monitor.x,
+            monitor.y + Math.max(0, monitor.height - barH - this._pooledTotalH)
+        );
+        if (this._allProgLbl)
+            this._allProgLbl.text = this._t('start.allPrograms');
+        if (this._searchEntry && this._searchEntry.get_text() !== '')
+            this._searchEntry.set_text('');
+        this._applyDefaultAvatar(false, false);
+        this._populateApps('');
+        this._activateMenuSession(monitor);
+    }
+
+    _activateMenuSession(monitor) {
+        this._modalLayer.show();
+        this._overlay?.show();
+        this._glassBackdrop?.setSuspended(false);
+        this._menuRoot.remove_all_transitions();
+        this._menuRoot.show();
         this._menuRoot.opacity = 0;
         this._menuRoot.translation_y = 0;
         this._menuRoot.ease({
@@ -1517,8 +1672,12 @@ export class AeroStartMenu {
         } catch (_e) {
             this._grab = null;
         }
+        if (!this._grab) {
+            this.close(true);
+            return;
+        }
 
-        this._searchEntry.grab_key_focus();
+        this._searchEntry?.grab_key_focus();
 
         // Capture pointer scroll & scrollbar drag release on the modal grab actor (Clutter-17 dispatches
         // pointer events starting at the pushModal grab target _modalLayer, not global.stage)
@@ -1576,32 +1735,37 @@ export class AeroStartMenu {
                     return Clutter.EVENT_STOP;
                 }
                 this._superDownAlone = false;
-                if (!this._powerMenu && this._isAppListScrollable()) {
-                    const rowStep = this._getAppRowStep();
+                if (!this._powerMenu) {
                     if (sym === Clutter.KEY_Down || sym === Clutter.KEY_KP_Down) {
-                        this._scrollAppsByPixels(rowStep);
-                        return Clutter.EVENT_STOP;
+                        if (this._activatableRows.length > 0) {
+                            this._moveSelectedRow(1);
+                            return Clutter.EVENT_STOP;
+                        }
                     }
                     if (sym === Clutter.KEY_Up || sym === Clutter.KEY_KP_Up) {
-                        this._scrollAppsByPixels(-rowStep);
-                        return Clutter.EVENT_STOP;
+                        if (this._activatableRows.length > 0) {
+                            this._moveSelectedRow(-1);
+                            return Clutter.EVENT_STOP;
+                        }
                     }
-                    if (sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_KP_Page_Down) {
-                        this._scrollAppsByPage(0.85);
-                        return Clutter.EVENT_STOP;
-                    }
-                    if (sym === Clutter.KEY_Page_Up || sym === Clutter.KEY_KP_Page_Up) {
-                        this._scrollAppsByPage(-0.85);
-                        return Clutter.EVENT_STOP;
-                    }
-                    const searchEmpty = (this._searchEntry?.get_text?.() || '').length === 0;
-                    if (searchEmpty && (sym === Clutter.KEY_Home || sym === Clutter.KEY_KP_Home)) {
-                        this._scrollAppsToEdge(false);
-                        return Clutter.EVENT_STOP;
-                    }
-                    if (searchEmpty && (sym === Clutter.KEY_End || sym === Clutter.KEY_KP_End)) {
-                        this._scrollAppsToEdge(true);
-                        return Clutter.EVENT_STOP;
+                    if (this._isAppListScrollable()) {
+                        if (sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_KP_Page_Down) {
+                            this._scrollAppsByPage(0.85);
+                            return Clutter.EVENT_STOP;
+                        }
+                        if (sym === Clutter.KEY_Page_Up || sym === Clutter.KEY_KP_Page_Up) {
+                            this._scrollAppsByPage(-0.85);
+                            return Clutter.EVENT_STOP;
+                        }
+                        const searchEmpty = (this._searchEntry?.get_text?.() || '').length === 0;
+                        if (searchEmpty && (sym === Clutter.KEY_Home || sym === Clutter.KEY_KP_Home)) {
+                            this._scrollAppsToEdge(false);
+                            return Clutter.EVENT_STOP;
+                        }
+                        if (searchEmpty && (sym === Clutter.KEY_End || sym === Clutter.KEY_KP_End)) {
+                            this._scrollAppsToEdge(true);
+                            return Clutter.EVENT_STOP;
+                        }
                     }
                 }
                 return Clutter.EVENT_PROPAGATE;
@@ -2152,8 +2316,6 @@ export class AeroStartMenu {
         const [ax, ay] = anchor.get_transformed_position();
         const [aw, ah] = anchor.get_transformed_size();
         const monitor = this._activeMonitor || Main.layoutManager.primaryMonitor;
-        const ox = monitor ? monitor.x : 0;
-        const oy = monitor ? monitor.y : 0;
         const monMetrics = getMonitorMetrics(monitor, this._settings);
         const barH = monitorHasTaskbar(monitor, this._settings) ? monMetrics.taskbarHeight : 0;
 
@@ -2163,12 +2325,13 @@ export class AeroStartMenu {
         const menuH = Math.ceil(natH);
 
         // Offset by the 2px outer aura margin so the flyout attaches flush to the visible capsule edge
-        let px = Math.round(ax - ox + aw - 1);
-        let py = Math.round(ay - oy + ah - 2 - menuH);
+        let px = Math.round(ax + aw - 1);
+        let py = Math.round(ay + ah - 2 - menuH);
         if (monitor) {
-            if (px + menuW > monitor.width - 6)
-                px = Math.round(ax - ox - menuW + 1);
-            py = Math.max(6, Math.min(py, monitor.height - barH - menuH - 4));
+            if (px + menuW > monitor.x + monitor.width - 6)
+                px = Math.round(ax - menuW + 1);
+            px = Math.max(monitor.x + 6, Math.min(px, monitor.x + monitor.width - menuW - 6));
+            py = Math.max(monitor.y + 6, Math.min(py, monitor.y + monitor.height - barH - menuH - 4));
         }
         menu.set_position(px, py);
         menu.opacity = 0;
@@ -2213,9 +2376,67 @@ export class AeroStartMenu {
         }
     }
 
+    _enumerateChildrenAsync(gdir, attrs, cancellable) {
+        return new Promise((resolve, reject) => {
+            gdir.enumerate_children_async(
+                attrs,
+                Gio.FileQueryInfoFlags.NONE,
+                GLib.PRIORITY_DEFAULT_IDLE,
+                cancellable,
+                (src, res) => {
+                    try {
+                        resolve(src.enumerate_children_finish(res));
+                    } catch (e) {
+                        reject(e);
+                    }
+                }
+            );
+        });
+    }
+
+    _nextFilesAsync(enumerator, count, cancellable) {
+        return new Promise((resolve, reject) => {
+            enumerator.next_files_async(
+                count,
+                GLib.PRIORITY_DEFAULT_IDLE,
+                cancellable,
+                (src, res) => {
+                    try {
+                        resolve(src.next_files_finish(res) || []);
+                    } catch (e) {
+                        reject(e);
+                    }
+                }
+            );
+        });
+    }
+
+    _closeEnumeratorAsync(enumerator) {
+        if (!enumerator)
+            return;
+        try {
+            enumerator.close_async(GLib.PRIORITY_DEFAULT_IDLE, null, (src, res) => {
+                try { src.close_finish(res); } catch (_e) { /* ignore */ }
+            });
+        } catch (_e) {
+            // Ignore
+        }
+    }
+
     _ensureSearchFileCache() {
         if (this._searchFileCache !== null)
             return this._searchFileCache;
+        if (!this._searchScanInFlight)
+            this._startSearchFileScanAsync();
+        return [];
+    }
+
+    _startSearchFileScanAsync() {
+        this._cancelSearchFileScan();
+        const gen = ++this._searchScanGen;
+        const cancellable = new Gio.Cancellable();
+        this._searchScanCancellable = cancellable;
+        this._searchScanInFlight = true;
 
         const home = GLib.get_home_dir();
         const roots = [
@@ -2229,62 +2450,99 @@ export class AeroStartMenu {
             },
         ];
 
-        const entries = [];
-        const seenPaths = new Set();
+        const runScan = async () => {
+            const entries = [];
+            const seenPaths = new Set();
 
-        const scanDir = (dirPath, relLabel, depth) => {
-            if (entries.length >= SEARCH_FILE_SCAN_LIMIT || depth > 1)
-                return;
-            const gdir = Gio.File.new_for_path(dirPath);
-            if (!gdir.query_exists(null))
-                return;
-            let enumerator = null;
-            try {
-                enumerator = gdir.enumerate_children(
-                    'standard::name,standard::type,standard::content-type',
-                    Gio.FileQueryInfoFlags.NONE,
-                    null
-                );
-                let info;
-                while (entries.length < SEARCH_FILE_SCAN_LIMIT && (info = enumerator.next_file(null)) !== null) {
-                    const name = info.get_name();
-                    if (!name || name.startsWith('.'))
-                        continue;
-                    const fullPath = GLib.build_filenamev([dirPath, name]);
-                    if (seenPaths.has(fullPath))
-                        continue;
-                    seenPaths.add(fullPath);
+            const scanDirAsync = async (dirPath, relLabel, depth) => {
+                if (this._destroyed || gen !== this._searchScanGen || cancellable.is_cancelled())
+                    return;
+                if (entries.length >= SEARCH_FILE_SCAN_LIMIT || depth > 1)
+                    return;
 
-                    const fileType = info.get_file_type();
-                    const isDir = fileType === Gio.FileType.DIRECTORY;
-                    const contentType = info.get_content_type() || (isDir ? 'inode/directory' : 'application/octet-stream');
-                    const childFile = Gio.File.new_for_path(fullPath);
-                    entries.push({
-                        name,
-                        nameLower: name.toLowerCase(),
-                        path: fullPath,
-                        uri: childFile.get_uri(),
-                        isDir,
-                        contentType,
-                        subtitle: relLabel,
-                    });
-                    if (isDir && depth < 1)
-                        scanDir(fullPath, `${relLabel}/${name}`, depth + 1);
+                const gdir = Gio.File.new_for_path(dirPath);
+                let enumerator = null;
+                const subDirs = [];
+                try {
+                    enumerator = await this._enumerateChildrenAsync(
+                        gdir,
+                        'standard::name,standard::type,standard::content-type',
+                        cancellable
+                    );
+                    while (
+                        entries.length < SEARCH_FILE_SCAN_LIMIT &&
+                        !this._destroyed &&
+                        gen === this._searchScanGen &&
+                        !cancellable.is_cancelled()
+                    ) {
+                        const batch = await this._nextFilesAsync(enumerator, 64, cancellable);
+                        if (!batch || batch.length === 0)
+                            break;
+                        for (const info of batch) {
+                            if (entries.length >= SEARCH_FILE_SCAN_LIMIT)
+                                break;
+                            const name = info.get_name();
+                            if (!name || name.startsWith('.'))
+                                continue;
+                            const fullPath = GLib.build_filenamev([dirPath, name]);
+                            if (seenPaths.has(fullPath))
+                                continue;
+                            seenPaths.add(fullPath);
+
+                            const fileType = info.get_file_type();
+                            const isDir = fileType === Gio.FileType.DIRECTORY;
+                            const contentType = info.get_content_type() || (isDir ? 'inode/directory' : 'application/octet-stream');
+                            entries.push({
+                                name,
+                                nameLower: name.toLowerCase(),
+                                path: fullPath,
+                                uri: this._toFileUri(fullPath),
+                                isDir,
+                                contentType,
+                                subtitle: relLabel,
+                            });
+                            if (isDir && depth < 1)
+                                subDirs.push({ path: fullPath, label: `${relLabel}/${name}` });
+                        }
+                    }
+                } catch (_e) {
+                    // Ignore inaccessible or cancelled directory
+                } finally {
+                    this._closeEnumeratorAsync(enumerator);
                 }
-            } catch (_e) {
-                // Ignore inaccessible directory
-            } finally {
-                try { enumerator?.close(null); } catch (_e2) { /* ignore */ }
+
+                for (const sub of subDirs) {
+                    if (entries.length >= SEARCH_FILE_SCAN_LIMIT || this._destroyed || gen !== this._searchScanGen || cancellable.is_cancelled())
+                        break;
+                    await scanDirAsync(sub.path, sub.label, depth + 1);
+                }
+            };
+
+            for (const root of roots) {
+                if (this._destroyed || gen !== this._searchScanGen || cancellable.is_cancelled())
+                    return;
+                if (root.dir && !seenPaths.has(root.dir))
+                    await scanDirAsync(root.dir, root.label, 0);
+            }
+
+            if (this._destroyed || gen !== this._searchScanGen || cancellable.is_cancelled())
+                return;
+
+            this._searchFileCache = entries;
+            this._searchScanInFlight = false;
+            this._searchScanCancellable = null;
+
+            if (this._isOpen && this._searchEntry) {
+                const curQuery = (this._searchEntry.get_text() || '').trim();
+                if (curQuery.length > 0)
+                    this._populateApps(this._searchEntry.get_text());
             }
         };
 
-        for (const root of roots) {
-            if (root.dir && !seenPaths.has(root.dir))
-                scanDir(root.dir, root.label, 0);
-        }
-
-        this._searchFileCache = entries;
-        return entries;
+        runScan().catch(() => {
+            if (gen === this._searchScanGen)
+                this._searchScanInFlight = false;
+        });
     }
 
     _openSearchFile(entry) {
@@ -2348,6 +2606,7 @@ export class AeroStartMenu {
         btn._aeroActivate = activate;
         btn.connect('clicked', activate);
         this._appListBox.add_child(btn);
+        this._activatableRows.push(btn);
     }
 
     _addActionResultRow({ iconName, gicon = null, title, subtitle = null, onActivate }) {
@@ -2403,6 +2662,88 @@ export class AeroStartMenu {
         btn._aeroActivate = activate;
         btn.connect('clicked', activate);
         this._appListBox.add_child(btn);
+        this._activatableRows.push(btn);
+    }
+
+    _setSelectedRow(idx, scrollIntoView = true) {
+        if (!Array.isArray(this._activatableRows) || this._activatableRows.length === 0) {
+            this._selectedRowIdx = -1;
+            return;
+        }
+        const prev = this._activatableRows[this._selectedRowIdx];
+        if (prev && !prev.is_finalized?.())
+            prev.remove_style_class_name('keyboard-selected');
+
+        if (idx < 0 || idx >= this._activatableRows.length) {
+            this._selectedRowIdx = -1;
+            return;
+        }
+        this._selectedRowIdx = idx;
+        const cur = this._activatableRows[idx];
+        if (cur && !cur.is_finalized?.()) {
+            cur.add_style_class_name('keyboard-selected');
+            if (scrollIntoView)
+                this._scrollRowIntoView(cur);
+        }
+    }
+
+    _moveSelectedRow(delta) {
+        const count = this._activatableRows.length;
+        if (count === 0)
+            return;
+        let nextIdx;
+        if (this._selectedRowIdx < 0)
+            nextIdx = delta > 0 ? 0 : count - 1;
+        else
+            nextIdx = Math.max(0, Math.min(count - 1, this._selectedRowIdx + delta));
+        this._setSelectedRow(nextIdx, true);
+    }
+
+    _scrollRowIntoView(rowActor) {
+        const vadj = this._getAppScrollVAdjustment();
+        if (!vadj || !rowActor || rowActor.is_finalized?.())
+            return;
+        try {
+            const box = rowActor.get_allocation_box();
+            if (!box)
+                return;
+            const top = box.y1;
+            const bottom = box.y2;
+            const viewTop = vadj.value;
+            const viewH = vadj.page_size || 0;
+            if (viewH <= 0)
+                return;
+            const maxVal = Math.max(0, vadj.upper - viewH);
+            if (top < viewTop)
+                vadj.set_value(Math.max(0, Math.min(maxVal, top)));
+            else if (bottom > viewTop + viewH)
+                vadj.set_value(Math.max(0, Math.min(maxVal, bottom - viewH)));
+            this._syncWin7Scrollbar();
+        } catch (_e) {
+            // Ignore pre-allocation actor geometry
+        }
+    }
+
+    _activateSelectedOrFirstRow() {
+        if (this._selectedRowIdx >= 0 && this._selectedRowIdx < this._activatableRows.length) {
+            const selected = this._activatableRows[this._selectedRowIdx];
+            if (selected && typeof selected._aeroActivate === 'function') {
+                selected._aeroActivate();
+                return;
+            }
+        }
+        if (this._activatableRows.length > 0 && typeof this._activatableRows[0]._aeroActivate === 'function') {
+            this._activatableRows[0]._aeroActivate();
+            return;
+        }
+        if (!this._appListBox)
+            return;
+        for (const child of this._appListBox.get_children()) {
+            if (typeof child._aeroActivate === 'function') {
+                child._aeroActivate();
+                return;
+            }
+        }
     }
 
     _isAppListScrollable() {
@@ -2947,6 +3288,8 @@ export class AeroStartMenu {
         if (!this._appListBox)
             return;
         this._appListBox.destroy_all_children();
+        this._activatableRows = [];
+        this._selectedRowIdx = -1;
 
         const trimmed = (query || '').trim().toLowerCase();
         if (this._appScroll) {
@@ -2964,6 +3307,8 @@ export class AeroStartMenu {
         }
         try {
             this._populateAppsContent(trimmed);
+            if (trimmed.length > 0 && this._activatableRows.length > 0)
+                this._setSelectedRow(0, false);
         } finally {
             const vadj = this._getAppScrollVAdjustment();
             if (vadj)
@@ -3138,6 +3483,12 @@ export class AeroStartMenu {
 
     destroy() {
         this._destroyed = true;
+        this._clearSearchDebounce();
+        this._cancelSearchFileScan();
+        if (this._monitorsChangedId) {
+            try { Main.layoutManager.disconnect(this._monitorsChangedId); } catch (_e) { /* ignore */ }
+            this._monitorsChangedId = 0;
+        }
         if (this._faceReloadTimer) {
             GLib.Source.remove(this._faceReloadTimer);
             this._faceReloadTimer = 0;
@@ -3149,12 +3500,6 @@ export class AeroStartMenu {
         this._faceMonitors = [];
         this._searchFileCache = null;
         this.close(true);
-        if (this._closingMenuRoot || this._closingLayer) {
-            try { this._closingMenuRoot?.remove_all_transitions(); } catch (_e) { /* ignore */ }
-            try { this._closingMenuRoot?.destroy(); } catch (_e) { /* ignore */ }
-            try { this._closingLayer?.destroy(); } catch (_e) { /* ignore */ }
-            this._closingMenuRoot = null;
-            this._closingLayer = null;
-        }
+        this._destroyPooledMenu();
     }
 }

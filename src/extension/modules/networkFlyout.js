@@ -13,14 +13,62 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { getMonitorMetrics } from './displayMetrics.js';
-import { createGlassBackdrop } from './glassShader.js';
+import {
+    clampRectToMonitor,
+    getMonitorMetrics,
+} from './displayMetrics.js';
 import { getThemeLang, t } from './i18n.js';
+import {
+    connectMonitorsChangedAutoClose,
+    connectStageEscapeDismiss,
+    createFlyoutGlassBackdrop,
+    resolveFlyoutMonitor,
+    updateFlyoutGlassBackdrop,
+} from './shared/glassFlyoutBase.js';
+import {
+    ProcessTracker,
+    launchAeroApp,
+    runAsyncCommand,
+} from './shared/processUtils.js';
 
 const QUERY_TIMEOUT_MS = 5000;
 const RESCAN_TIMEOUT_MS = 12000;
 const ACTION_TIMEOUT_MS = 18000;
 const POLL_INTERVAL_MS = 6000;
+
+const NM_BUS_NAME = 'org.freedesktop.NetworkManager';
+const NM_OBJ_PATH = '/org/freedesktop/NetworkManager';
+const NM_IFACE = 'org.freedesktop.NetworkManager';
+const NM_DEVICE_IFACE = 'org.freedesktop.NetworkManager.Device';
+const NM_SETTINGS_PATH = '/org/freedesktop/NetworkManager/Settings';
+const NM_SETTINGS_IFACE = 'org.freedesktop.NetworkManager.Settings';
+const NM_SETTINGS_CONN_IFACE = 'org.freedesktop.NetworkManager.Settings.Connection';
+const DBUS_PROPS_IFACE = 'org.freedesktop.DBus.Properties';
+const NM_DEVICE_TYPE_WIFI = 2;
+
+const NMCLI_RESERVED_KEYWORDS = new Set([
+    'id', 'uuid', 'path', 'filename', 'ap', 'ifname', 'password',
+    'wep-key-type', 'bssid', 'name', 'private', 'hidden',
+]);
+
+function isValidIfname(device) {
+    return typeof device === 'string' &&
+        device.length > 0 &&
+        device.length <= 15 &&
+        !device.startsWith('-') &&
+        !/[\s/\0]/.test(device);
+}
+
+function isSafeNmcliValue(val) {
+    return typeof val === 'string' &&
+        val.length > 0 &&
+        !val.startsWith('-') &&
+        !/[\0\r\n]/.test(val);
+}
+
+function isSafeWifiConnectSsidArg(ssid) {
+    return isSafeNmcliValue(ssid) && !NMCLI_RESERVED_KEYWORDS.has(ssid.toLowerCase());
+}
 
 function splitNmcliTerse(line) {
     const fields = [];
@@ -41,15 +89,17 @@ function splitNmcliTerse(line) {
     return fields;
 }
 
-function runAsyncCommand(argv, activeProcs, timeoutMs = QUERY_TIMEOUT_MS) {
+function callNmDbusAsync(
+    objectPath,
+    ifaceName,
+    methodName,
+    paramsVariant,
+    procTracker,
+    timeoutMs = ACTION_TIMEOUT_MS,
+    { preserveOnClose = true, cancelable = false } = {}
+) {
     return new Promise((resolve) => {
-        if (!argv || argv.length === 0) {
-            resolve({ ok: false, stdout: '', stderr: 'empty argv', exitStatus: -1, cancelled: false });
-            return;
-        }
-
         const cancellable = new Gio.Cancellable();
-        let proc = null;
         let entry = null;
         let settled = false;
 
@@ -58,78 +108,66 @@ function runAsyncCommand(argv, activeProcs, timeoutMs = QUERY_TIMEOUT_MS) {
                 return;
             settled = true;
             if (entry) {
-                if (entry.timeoutId) {
-                    GLib.Source.remove(entry.timeoutId);
-                    entry.timeoutId = 0;
+                if (procTracker && typeof procTracker.untrack === 'function') {
+                    procTracker.untrack(entry);
+                } else {
+                    if (entry.timeoutId) {
+                        GLib.Source.remove(entry.timeoutId);
+                        entry.timeoutId = 0;
+                    }
+                    procTracker?.delete?.(entry);
                 }
-                activeProcs.delete(entry);
             }
             resolve(result);
         };
 
-        try {
-            const launcher = new Gio.SubprocessLauncher({
-                flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-            });
-            launcher.setenv('LC_ALL', 'C.UTF-8', true);
-            launcher.setenv('LANG', 'C.UTF-8', true);
-            proc = launcher.spawnv(argv);
-        } catch (e) {
-            finish({ ok: false, stdout: '', stderr: String(e), exitStatus: -1, cancelled: false });
-            return;
-        }
-
-        entry = { proc, cancellable, timeoutId: 0 };
-        activeProcs.add(entry);
+        entry = { proc: null, cancellable, timeoutId: 0, cancelable: Boolean(cancelable), preserveOnClose: Boolean(preserveOnClose) };
+        if (procTracker && typeof procTracker.track === 'function')
+            procTracker.track(entry);
+        else
+            procTracker?.add?.(entry);
 
         entry.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeoutMs, () => {
             entry.timeoutId = 0;
             try { cancellable.cancel(); } catch (_e) { /* ignore */ }
-            try { proc.force_exit(); } catch (_e) { /* ignore */ }
-            finish({ ok: false, stdout: '', stderr: 'timeout', exitStatus: -1, cancelled: true });
+            finish({ ok: false, value: null, stderr: 'timeout', cancelled: true });
             return GLib.SOURCE_REMOVE;
         });
 
         try {
-            proc.communicate_utf8_async(null, cancellable, (p, res) => {
-                try {
-                    const [, stdout, stderr] = p.communicate_utf8_finish(res);
-                    const ok = p.get_successful();
-                    const exitStatus = p.get_if_exited() ? p.get_exit_status() : -1;
-                    finish({
-                        ok,
-                        stdout: stdout || '',
-                        stderr: stderr || '',
-                        exitStatus,
-                        cancelled: cancellable.is_cancelled(),
-                    });
-                } catch (e) {
-                    finish({
-                        ok: false,
-                        stdout: '',
-                        stderr: String(e),
-                        exitStatus: -1,
-                        cancelled: cancellable.is_cancelled(),
-                    });
+            Gio.DBus.system.call(
+                NM_BUS_NAME,
+                objectPath,
+                ifaceName,
+                methodName,
+                paramsVariant,
+                null,
+                Gio.DBusCallFlags.NONE,
+                timeoutMs,
+                cancellable,
+                (conn, res) => {
+                    try {
+                        const reply = conn.call_finish(res);
+                        finish({
+                            ok: true,
+                            value: reply,
+                            stderr: '',
+                            cancelled: cancellable.is_cancelled(),
+                        });
+                    } catch (e) {
+                        finish({
+                            ok: false,
+                            value: null,
+                            stderr: String(e),
+                            cancelled: cancellable.is_cancelled(),
+                        });
+                    }
                 }
-            });
+            );
         } catch (e) {
-            try { proc.force_exit(); } catch (_e2) { /* ignore */ }
-            finish({ ok: false, stdout: '', stderr: String(e), exitStatus: -1, cancelled: false });
+            finish({ ok: false, value: null, stderr: String(e), cancelled: false });
         }
     });
-}
-
-function cancelActiveProcs(activeProcs) {
-    for (const entry of [...activeProcs]) {
-        if (entry.timeoutId) {
-            try { GLib.Source.remove(entry.timeoutId); } catch (_e) { /* ignore */ }
-            entry.timeoutId = 0;
-        }
-        try { entry.cancellable.cancel(); } catch (_e) { /* ignore */ }
-        try { entry.proc.force_exit(); } catch (_e) { /* ignore */ }
-        activeProcs.delete(entry);
-    }
 }
 
 /**
@@ -148,7 +186,7 @@ class NetworkController {
         try { this._nmcliPath = GLib.find_program_in_path('nmcli'); } catch (_e) { this._nmcliPath = null; }
     }
 
-    async getSnapshot(activeProcs, { rescan = false } = {}) {
+    async getSnapshot(procTracker, { rescan = false } = {}) {
         this._probe();
         if (!this._nmcliPath) {
             return {
@@ -164,14 +202,14 @@ class NetworkController {
         }
 
         const nm = this._nmcliPath;
+        const queryOpts = { tracker: procTracker, timeoutMs: QUERY_TIMEOUT_MS };
         const [genRes, devRes, connRes, wifiRes] = await Promise.all([
-            runAsyncCommand([nm, '-t', '-f', 'STATE,CONNECTIVITY,WIFI', 'general', 'status'], activeProcs),
-            runAsyncCommand([nm, '-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device', 'status'], activeProcs),
-            runAsyncCommand([nm, '-t', '-f', 'NAME,TYPE', 'connection', 'show'], activeProcs),
+            runAsyncCommand([nm, '-t', '-f', 'STATE,CONNECTIVITY,WIFI', 'general', 'status'], queryOpts),
+            runAsyncCommand([nm, '-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device', 'status'], queryOpts),
+            runAsyncCommand([nm, '-t', '-f', 'NAME,TYPE', 'connection', 'show'], queryOpts),
             runAsyncCommand(
                 [nm, '-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY,DEVICE', 'device', 'wifi', 'list', '--rescan', rescan ? 'yes' : 'no'],
-                activeProcs,
-                rescan ? RESCAN_TIMEOUT_MS : QUERY_TIMEOUT_MS
+                { tracker: procTracker, timeoutMs: rescan ? RESCAN_TIMEOUT_MS : QUERY_TIMEOUT_MS }
             ),
         ]);
 
@@ -298,57 +336,263 @@ class NetworkController {
         };
     }
 
-    async connectWired(activeProcs, device) {
-        this._probe();
-        if (!this._nmcliPath || !device)
-            return { ok: false, stderr: 'nmcli unavailable' };
-        return runAsyncCommand([this._nmcliPath, 'device', 'connect', device], activeProcs, ACTION_TIMEOUT_MS);
-    }
-
-    async disconnectDevice(activeProcs, device) {
-        this._probe();
-        if (!this._nmcliPath || !device)
-            return { ok: false, stderr: 'nmcli unavailable' };
-        return runAsyncCommand([this._nmcliPath, 'device', 'disconnect', device], activeProcs, ACTION_TIMEOUT_MS);
-    }
-
-    async setWifiRadio(activeProcs, enabled) {
+    async connectWired(procTracker, device) {
         this._probe();
         if (!this._nmcliPath)
-            return { ok: false, stderr: 'nmcli unavailable' };
+            return { ok: false, stderr: 'nmcli unavailable', cancelled: false };
+        if (!isValidIfname(device))
+            return { ok: false, stderr: 'invalid device name', cancelled: false };
+        return runAsyncCommand(
+            [this._nmcliPath, 'device', 'connect', device],
+            { tracker: procTracker, timeoutMs: ACTION_TIMEOUT_MS, cancelable: false, preserveOnClose: true }
+        );
+    }
+
+    async disconnectDevice(procTracker, device) {
+        this._probe();
+        if (!this._nmcliPath)
+            return { ok: false, stderr: 'nmcli unavailable', cancelled: false };
+        if (!isValidIfname(device))
+            return { ok: false, stderr: 'invalid device name', cancelled: false };
+        return runAsyncCommand(
+            [this._nmcliPath, 'device', 'disconnect', device],
+            { tracker: procTracker, timeoutMs: ACTION_TIMEOUT_MS, cancelable: false, preserveOnClose: true }
+        );
+    }
+
+    async setWifiRadio(procTracker, enabled) {
+        this._probe();
+        if (!this._nmcliPath)
+            return { ok: false, stderr: 'nmcli unavailable', cancelled: false };
         return runAsyncCommand(
             [this._nmcliPath, 'radio', 'wifi', enabled ? 'on' : 'off'],
+            { tracker: procTracker, timeoutMs: QUERY_TIMEOUT_MS, cancelable: false, preserveOnClose: true }
+        );
+    }
+
+    async _resolveWifiDevicePath(activeProcs, preferredIfname) {
+        if (isValidIfname(preferredIfname)) {
+            const byIface = await callNmDbusAsync(
+                NM_OBJ_PATH,
+                NM_IFACE,
+                'GetDeviceByIpIface',
+                new GLib.Variant('(s)', [preferredIfname]),
+                activeProcs,
+                QUERY_TIMEOUT_MS
+            );
+            if (byIface.ok && byIface.value) {
+                const [devPath] = byIface.value.deep_unpack();
+                if (typeof devPath === 'string' && devPath.startsWith('/') && devPath !== '/')
+                    return devPath;
+            }
+        }
+
+        const devsRes = await callNmDbusAsync(
+            NM_OBJ_PATH,
+            NM_IFACE,
+            'GetDevices',
+            null,
             activeProcs,
             QUERY_TIMEOUT_MS
+        );
+        if (!devsRes.ok || !devsRes.value)
+            return null;
+
+        const [devicePaths] = devsRes.value.deep_unpack();
+        let firstWifiPath = null;
+        for (const devPath of devicePaths) {
+            if (typeof devPath !== 'string' || !devPath.startsWith('/'))
+                continue;
+            const typeRes = await callNmDbusAsync(
+                devPath,
+                DBUS_PROPS_IFACE,
+                'Get',
+                new GLib.Variant('(ss)', [NM_DEVICE_IFACE, 'DeviceType']),
+                activeProcs,
+                QUERY_TIMEOUT_MS
+            );
+            if (!typeRes.ok || !typeRes.value)
+                continue;
+            const [typeVar] = typeRes.value.deep_unpack();
+            const devType = typeVar?.deep_unpack ? typeVar.deep_unpack() : typeVar;
+            if (devType !== NM_DEVICE_TYPE_WIFI)
+                continue;
+
+            if (!firstWifiPath)
+                firstWifiPath = devPath;
+
+            if (!isValidIfname(preferredIfname))
+                return devPath;
+
+            const ifaceRes = await callNmDbusAsync(
+                devPath,
+                DBUS_PROPS_IFACE,
+                'Get',
+                new GLib.Variant('(ss)', [NM_DEVICE_IFACE, 'Interface']),
+                activeProcs,
+                QUERY_TIMEOUT_MS
+            );
+            if (ifaceRes.ok && ifaceRes.value) {
+                const [ifaceVar] = ifaceRes.value.deep_unpack();
+                const ifaceName = ifaceVar?.deep_unpack ? ifaceVar.deep_unpack() : ifaceVar;
+                if (ifaceName === preferredIfname)
+                    return devPath;
+            }
+        }
+        return firstWifiPath;
+    }
+
+    async _findSavedWifiConnectionPath(activeProcs, ssid) {
+        const listRes = await callNmDbusAsync(
+            NM_SETTINGS_PATH,
+            NM_SETTINGS_IFACE,
+            'ListConnections',
+            null,
+            activeProcs,
+            QUERY_TIMEOUT_MS
+        );
+        if (!listRes.ok || !listRes.value)
+            return null;
+
+        const [connPaths] = listRes.value.deep_unpack();
+        const decoder = new TextDecoder('utf-8');
+        for (const connPath of connPaths) {
+            if (typeof connPath !== 'string' || !connPath.startsWith('/'))
+                continue;
+            const settingsRes = await callNmDbusAsync(
+                connPath,
+                NM_SETTINGS_CONN_IFACE,
+                'GetSettings',
+                null,
+                activeProcs,
+                QUERY_TIMEOUT_MS
+            );
+            if (!settingsRes.ok || !settingsRes.value)
+                continue;
+            const [outer] = settingsRes.value.deep_unpack();
+            const connSec = outer?.connection;
+            const connType = connSec?.type?.deep_unpack?.();
+            if (connType !== '802-11-wireless')
+                continue;
+            const connId = connSec?.id?.deep_unpack?.();
+            if (connId === ssid)
+                return connPath;
+            const rawSsid = outer?.['802-11-wireless']?.ssid?.deep_unpack?.();
+            if (rawSsid && rawSsid.length > 0) {
+                try {
+                    if (decoder.decode(Uint8Array.from(rawSsid)) === ssid)
+                        return connPath;
+                } catch (_e) {
+                    // Ignore malformed non-UTF-8 SSID profile
+                }
+            }
+        }
+        return null;
+    }
+
+    async _connectWifiDbus(activeProcs, network, password) {
+        const devPath = await this._resolveWifiDevicePath(activeProcs, network.device);
+        if (!devPath)
+            return { ok: false, stderr: 'No Wi-Fi device found on NetworkManager D-Bus', cancelled: false };
+
+        if (password === null && network.saved) {
+            const connPath = await this._findSavedWifiConnectionPath(activeProcs, network.ssid);
+            if (connPath) {
+                const actRes = await callNmDbusAsync(
+                    NM_OBJ_PATH,
+                    NM_IFACE,
+                    'ActivateConnection',
+                    new GLib.Variant('(ooo)', [connPath, devPath, '/']),
+                    activeProcs,
+                    ACTION_TIMEOUT_MS
+                );
+                if (actRes.ok || actRes.cancelled)
+                    return actRes;
+            }
+        }
+
+        const ssidBytes = Array.from(new TextEncoder().encode(network.ssid));
+        const connDict = {
+            'connection': {
+                'id': GLib.Variant.new_string(network.ssid),
+                'type': GLib.Variant.new_string('802-11-wireless'),
+                'uuid': GLib.Variant.new_string(GLib.uuid_string_random()),
+            },
+            '802-11-wireless': {
+                'ssid': new GLib.Variant('ay', ssidBytes),
+                'mode': GLib.Variant.new_string('infrastructure'),
+            },
+        };
+
+        if (password !== null) {
+            const secUpper = (network.security || '').toUpperCase();
+            if (secUpper.includes('WEP') && !secUpper.includes('WPA') && !secUpper.includes('SAE')) {
+                connDict['802-11-wireless-security'] = {
+                    'key-mgmt': GLib.Variant.new_string('none'),
+                    'wep-key0': GLib.Variant.new_string(password),
+                };
+            } else if ((secUpper.includes('WPA3') || secUpper.includes('SAE')) &&
+                !secUpper.includes('WPA1') && !secUpper.includes('WPA2')) {
+                connDict['802-11-wireless-security'] = {
+                    'key-mgmt': GLib.Variant.new_string('sae'),
+                    'psk': GLib.Variant.new_string(password),
+                };
+            } else {
+                connDict['802-11-wireless-security'] = {
+                    'key-mgmt': GLib.Variant.new_string('wpa-psk'),
+                    'psk': GLib.Variant.new_string(password),
+                };
+            }
+        }
+
+        return callNmDbusAsync(
+            NM_OBJ_PATH,
+            NM_IFACE,
+            'AddAndActivateConnection',
+            new GLib.Variant('(a{sa{sv}}oo)', [connDict, devPath, '/']),
+            activeProcs,
+            ACTION_TIMEOUT_MS
         );
     }
 
     async connectWifi(activeProcs, network, password = null) {
-        this._probe();
-        if (!this._nmcliPath || !network?.ssid)
-            return { ok: false, stderr: 'nmcli unavailable' };
+        if (!network?.ssid || typeof network.ssid !== 'string')
+            return { ok: false, stderr: 'invalid ssid', cancelled: false };
 
+        // Passworded connections strictly use NetworkManager D-Bus so secrets never enter /proc/<pid>/cmdline
         if (password !== null) {
-            const argv = [this._nmcliPath, 'device', 'wifi', 'connect', network.ssid, 'password', password];
-            if (network.device)
-                argv.push('ifname', network.device);
-            return runAsyncCommand(argv, activeProcs, ACTION_TIMEOUT_MS);
+            if (typeof password !== 'string')
+                return { ok: false, stderr: 'invalid password', cancelled: false };
+            return this._connectWifiDbus(activeProcs, network, password);
         }
 
-        if (network.saved) {
-            const upRes = await runAsyncCommand(
-                [this._nmcliPath, 'connection', 'up', network.ssid],
-                activeProcs,
-                ACTION_TIMEOUT_MS
-            );
-            if (upRes.ok)
+        // Passwordless / saved connections also prefer D-Bus (immune to SSID/ifname argument injection)
+        const dbusRes = await this._connectWifiDbus(activeProcs, network, null);
+        if (dbusRes.ok || dbusRes.cancelled)
+            return dbusRes;
+
+        this._probe();
+        if (!this._nmcliPath)
+            return dbusRes;
+
+        const mutateOpts = { tracker: activeProcs, timeoutMs: ACTION_TIMEOUT_MS, cancelable: false, preserveOnClose: true };
+        if (network.saved && isSafeNmcliValue(network.ssid)) {
+            const upArgv = [this._nmcliPath, 'connection', 'up', 'id', network.ssid];
+            if (isValidIfname(network.device))
+                upArgv.push('ifname', network.device);
+            const upRes = await runAsyncCommand(upArgv, mutateOpts);
+            if (upRes.ok || upRes.cancelled)
                 return upRes;
         }
 
-        const argv = [this._nmcliPath, 'device', 'wifi', 'connect', network.ssid];
-        if (network.device)
-            argv.push('ifname', network.device);
-        return runAsyncCommand(argv, activeProcs, ACTION_TIMEOUT_MS);
+        if (isSafeWifiConnectSsidArg(network.ssid)) {
+            const argv = [this._nmcliPath, 'device', 'wifi', 'connect', network.ssid];
+            if (isValidIfname(network.device))
+                argv.push('ifname', network.device);
+            return runAsyncCommand(argv, mutateOpts);
+        }
+
+        return dbusRes;
     }
 }
 
@@ -356,26 +600,8 @@ class NetworkController {
  * Launch Aero7 Control Panel directly to Network and Sharing Center (with graceful fallback).
  */
 export function launchNetworkAndSharingCenter() {
-    try {
-        const localBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-control-panel']);
-        if (GLib.file_test(localBin, GLib.FileTest.IS_EXECUTABLE)) {
-            GLib.spawn_async(null, [localBin, 'network'], null, GLib.SpawnFlags.DEFAULT, null);
-            return;
-        }
-        const pathBin = GLib.find_program_in_path('aero7-control-panel');
-        if (pathBin) {
-            GLib.spawn_async(null, [pathBin, 'network'], null, GLib.SpawnFlags.DEFAULT, null);
-            return;
-        }
-        const app = Shell.AppSystem.get_default()?.lookup_app('org.aero7.ControlPanel.desktop');
-        if (app) {
-            app.activate();
-            return;
-        }
-        GLib.spawn_command_line_async('gnome-control-center network');
-    } catch (e) {
-        logError(e, '[Aero7-Glass] Could not launch Network and Sharing Center');
-    }
+    if (!launchAeroApp('aero7-control-panel', null, null, ['network']))
+        launchAeroApp(null, 'org.aero7.ControlPanel.desktop', 'gnome-control-center network');
 }
 
 /**
@@ -451,16 +677,17 @@ export class AeroNetworkFlyout {
         this._destroyed = false;
         this._openToken = 0;
         this._anchorActor = null;
+        this._activeMonitor = null;
         this._lastLang = null;
 
         this._layer = null;
         this._overlay = null;
         this._root = null;
         this._glassBackdrop = null;
-        this._stageKeyId = 0;
+        this._disconnectEscape = null;
         this._pwdGrab = null;
         this._pollTimerId = 0;
-        this._activeProcs = new Set();
+        this._procTracker = new ProcessTracker();
 
         this._snapshot = null;
         this._busyText = null;
@@ -476,6 +703,37 @@ export class AeroNetworkFlyout {
         this._statusBanner = null;
         this._listBox = null;
         this._scrollView = null;
+
+        this._disconnectMonitorsChanged = connectMonitorsChangedAutoClose(() => {
+            if (this._isOpen)
+                this.close();
+        });
+    }
+
+    _emitStateFromSnapshot(snap) {
+        if (!snap || !this._onStateChanged || this._destroyed)
+            return;
+        const wiredUp = snap.wiredDevices.some((d) => d.connected);
+        const wifiUp = snap.wifiDevices.some((d) => d.connected);
+        const activeWifi = snap.wifiNetworks.find((n) => n.inUse);
+        this._onStateChanged({
+            available: snap.available,
+            connected: wiredUp || wifiUp,
+            wired: wiredUp,
+            wifi: wifiUp,
+            signal: activeWifi ? activeWifi.signal : 0,
+        });
+    }
+
+    syncInitialState() {
+        if (this._destroyed)
+            return;
+        this._net.getSnapshot(this._procTracker, { rescan: false }).then((snap) => {
+            if (this._destroyed || !snap)
+                return;
+            this._snapshot = snap;
+            this._emitStateFromSnapshot(snap);
+        }).catch(() => { /* ignore */ });
     }
 
     get isOpen() {
@@ -497,7 +755,7 @@ export class AeroNetworkFlyout {
     open(anchorActor = null) {
         if (this._destroyed)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = resolveFlyoutMonitor(anchorActor);
         if (!monitor)
             return;
 
@@ -507,6 +765,7 @@ export class AeroNetworkFlyout {
 
         this._isOpen = true;
         this._anchorActor = anchorActor;
+        this._activeMonitor = monitor;
         this._lastLang = getThemeLang(this._settings);
         this._busyText = this._t('net.loading');
         this._errorText = null;
@@ -547,13 +806,10 @@ export class AeroNetworkFlyout {
             reactive: true,
         });
 
-        this._glassBackdrop = createGlassBackdrop({
-            styleClass: 'aero7-quick-glass',
-            blurRadius: this._settings.get_int('blur-radius'),
+        this._glassBackdrop = createFlyoutGlassBackdrop(this._settings, {
+            opacityBoost: 0.08,
+            maxOpacity: 0.78,
             brightness: 0.94,
-            tintHex: this._settings.get_string('glass-tint-color'),
-            opacity: Math.min(0.78, this._settings.get_double('glass-opacity') + 0.08),
-            streakIntensity: this._settings.get_double('streak-intensity'),
             glossSplit: 0.28,
             rimStrength: 0.86,
             radius: 7.0,
@@ -689,18 +945,14 @@ export class AeroNetworkFlyout {
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
 
-        this._stageKeyId = global.stage.connect('key-press-event', (_stage, ev) => {
-            if (ev.get_key_symbol() === Clutter.KEY_Escape) {
-                if (this._passwordSsid) {
-                    this._passwordSsid = null;
-                    this._releasePasswordGrab();
-                    this._renderSnapshot();
-                    return Clutter.EVENT_STOP;
-                }
-                this.close();
-                return Clutter.EVENT_STOP;
+        this._disconnectEscape = connectStageEscapeDismiss(() => {
+            if (this._passwordSsid) {
+                this._passwordSsid = null;
+                this._releasePasswordGrab();
+                this._renderSnapshot();
+                return;
             }
-            return Clutter.EVENT_PROPAGATE;
+            this.close();
         });
 
         this._refreshSnapshot(token, { rescan: false });
@@ -728,10 +980,11 @@ export class AeroNetworkFlyout {
     _layoutPopup() {
         if (!this._root || !this._layer)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = resolveFlyoutMonitor(this._anchorActor, this._activeMonitor);
         if (!monitor)
             return;
-        const barH = getMonitorMetrics(monitor, this._settings).taskbarHeight;
+        const metrics = getMonitorMetrics(monitor, this._settings);
+        const barH = metrics.taskbarHeight;
         const layerH = Math.max(1, monitor.height - barH);
 
         this._layer.set_position(monitor.x, monitor.y);
@@ -739,26 +992,39 @@ export class AeroNetworkFlyout {
         if (this._overlay)
             this._overlay.set_size(monitor.width, layerH);
 
-        const popW = Math.min(monitor.width - 24, 344);
+        const baseW = metrics.flyouts?.networkWidth || metrics.toStage(Math.round(290 * metrics.density));
+        const baseH = metrics.flyouts?.networkHeight || metrics.toStage(Math.round(370 * metrics.density));
+        const popW = Math.min(monitor.width - 24, baseW);
         const wifiCount = this._snapshot?.wifiNetworks?.length || 0;
         const wiredCount = this._snapshot?.wiredDevices?.length || 0;
         const estRows = Math.max(2, Math.min(7, wiredCount + wifiCount + 1));
-        const desiredH = Math.min(436, Math.max(268, 168 + estRows * 46));
+        const minH = metrics.toStage(Math.round(230 * metrics.density));
+        const rowH = metrics.toStage(Math.round(40 * metrics.density));
+        const headerFooterH = metrics.toStage(Math.round(145 * metrics.density));
+        const desiredH = Math.min(baseH, Math.max(minH, headerFooterH + estRows * rowH));
         const popH = Math.min(layerH - 16, desiredH);
 
-        this._root.set_size(popW, popH);
-        if (this._glassBackdrop?.actor)
-            this._glassBackdrop.actor.set_size(popW, popH);
-
-        let targetX = monitor.width - popW - 10;
-        if (this._anchorActor && this._anchorActor.get_stage()) {
+        let rawStageX = monitor.x + monitor.width - popW - 10;
+        if (this._anchorActor && this._anchorActor.get_stage?.()) {
             const [ax] = this._anchorActor.get_transformed_position();
             const [aw] = this._anchorActor.get_transformed_size();
-            targetX = Math.round((ax - monitor.x) + aw / 2 - popW / 2);
+            if (Number.isFinite(ax) && Number.isFinite(aw))
+                rawStageX = Math.round(ax + aw / 2 - popW / 2);
         }
-        const relX = Math.max(8, Math.min(targetX, monitor.width - popW - 8));
-        const relY = Math.max(8, layerH - popH - 6);
-        this._root.set_position(relX, relY);
+        const clamped = clampRectToMonitor(
+            rawStageX,
+            monitor.y + monitor.height - barH - popH - 6,
+            popW,
+            popH,
+            monitor,
+            { top: 0, right: 0, bottom: barH + 6, left: 0 },
+            8
+        );
+
+        this._root.set_size(clamped.width, clamped.height);
+        if (this._glassBackdrop?.actor)
+            this._glassBackdrop.actor.set_size(clamped.width, clamped.height);
+        this._root.set_position(clamped.x - monitor.x, clamped.y - monitor.y);
     }
 
     _updateBanner() {
@@ -812,18 +1078,7 @@ export class AeroNetworkFlyout {
                 this._wifiToggleBtn.remove_style_class_name('active');
         }
 
-        if (this._onStateChanged) {
-            const wiredUp = snap.wiredDevices.some((d) => d.connected);
-            const wifiUp = snap.wifiDevices.some((d) => d.connected);
-            const activeWifi = snap.wifiNetworks.find((n) => n.inUse);
-            this._onStateChanged({
-                available: snap.available,
-                connected: wiredUp || wifiUp,
-                wired: wiredUp,
-                wifi: wifiUp,
-                signal: activeWifi ? activeWifi.signal : 0,
-            });
-        }
+        this._emitStateFromSnapshot(snap);
 
         // Preserve modal focus if user is actively typing a Wi-Fi password
         if (this._passwordSsid && !snap.wifiNetworks.some((n) => n.ssid === this._passwordSsid)) {
@@ -1181,7 +1436,7 @@ export class AeroNetworkFlyout {
         this._errorText = null;
         this._updateBanner();
 
-        const res = await this._net.connectWifi(this._activeProcs, net, password);
+        const res = await this._net.connectWifi(this._procTracker, net, password);
         if (this._destroyed || !this._isOpen || token !== this._openToken)
             return;
 
@@ -1208,7 +1463,7 @@ export class AeroNetworkFlyout {
         this._errorText = null;
         this._updateBanner();
 
-        const res = await this._net.connectWired(this._activeProcs, device);
+        const res = await this._net.connectWired(this._procTracker, device);
         if (this._destroyed || !this._isOpen || token !== this._openToken)
             return;
 
@@ -1224,7 +1479,7 @@ export class AeroNetworkFlyout {
         this._errorText = null;
         this._updateBanner();
 
-        const res = await this._net.disconnectDevice(this._activeProcs, device);
+        const res = await this._net.disconnectDevice(this._procTracker, device);
         if (this._destroyed || !this._isOpen || token !== this._openToken)
             return;
 
@@ -1245,7 +1500,7 @@ export class AeroNetworkFlyout {
         this._errorText = null;
         this._updateBanner();
 
-        await this._net.setWifiRadio(this._activeProcs, nextEnabled);
+        await this._net.setWifiRadio(this._procTracker, nextEnabled);
         if (this._destroyed || !this._isOpen || token !== this._openToken)
             return;
         await this._refreshSnapshot(token, { rescan: nextEnabled });
@@ -1259,13 +1514,19 @@ export class AeroNetworkFlyout {
             this._updateBanner();
         }
         try {
-            const snap = await this._net.getSnapshot(this._activeProcs, { rescan });
+            const snap = await this._net.getSnapshot(this._procTracker, { rescan });
             if (this._destroyed || !this._isOpen || token !== this._openToken)
                 return;
             this._snapshot = snap;
             this._busyText = null;
             if (!preserveError)
                 this._errorText = null;
+            // Never destroy/clobber an active inline WPA password St.Entry while the user is typing
+            if (this._passwordSsid) {
+                this._emitStateFromSnapshot(snap);
+                this._updateBanner();
+                return;
+            }
             this._renderSnapshot();
         } catch (_e) {
             if (!this._destroyed && this._isOpen && token === this._openToken) {
@@ -1280,7 +1541,8 @@ export class AeroNetworkFlyout {
                     wifiDevices: [],
                     wifiNetworks: [],
                 };
-                this._renderSnapshot();
+                if (!this._passwordSsid)
+                    this._renderSnapshot();
             }
         }
     }
@@ -1310,14 +1572,10 @@ export class AeroNetworkFlyout {
         if (!this._isOpen || this._destroyed)
             return;
 
-        if (this._glassBackdrop) {
-            this._glassBackdrop.updateGlass({
-                tintHex: this._settings.get_string('glass-tint-color'),
-                opacity: Math.min(0.78, this._settings.get_double('glass-opacity') + 0.08),
-                blurRadius: this._settings.get_int('blur-radius'),
-                streakIntensity: this._settings.get_double('streak-intensity'),
-            });
-        }
+        updateFlyoutGlassBackdrop(this._glassBackdrop, this._settings, {
+            opacityBoost: 0.08,
+            maxOpacity: 0.78,
+        });
 
         const curLang = getThemeLang(this._settings);
         if (this._lastLang && curLang !== this._lastLang) {
@@ -1341,11 +1599,11 @@ export class AeroNetworkFlyout {
         this._isOpen = false;
         this._stopPollTimer();
         this._releasePasswordGrab();
-        cancelActiveProcs(this._activeProcs);
+        this._procTracker.cancelAll();
 
-        if (this._stageKeyId) {
-            try { global.stage.disconnect(this._stageKeyId); } catch (_e) { /* ignore */ }
-            this._stageKeyId = 0;
+        if (this._disconnectEscape) {
+            this._disconnectEscape();
+            this._disconnectEscape = null;
         }
 
         this._passwordSsid = null;
@@ -1372,6 +1630,12 @@ export class AeroNetworkFlyout {
     destroy() {
         this._destroyed = true;
         this.close();
+        this._procTracker.cancelAll({ includePreserved: true });
+        if (this._disconnectMonitorsChanged) {
+            this._disconnectMonitorsChanged();
+            this._disconnectMonitorsChanged = null;
+        }
+        this._activeMonitor = null;
         this._anchorActor = null;
         this._onBeforeOpen = null;
         this._onStateChanged = null;

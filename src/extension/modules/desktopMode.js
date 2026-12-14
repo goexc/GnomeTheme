@@ -2,12 +2,14 @@
 // 1. Skips GNOME Shell's startup Activities Overview so login lands directly on the clean Aero7 desktop.
 // 2. Hides the redundant stock GNOME Dash dock.
 // 3. Intercepts global.display 'overlay-key' (Windows/Super key tap) to open/close Aero7 Start Menu.
+// 4. Suppresses GNOME Shell's AppFavorites pin/unpin top banner notifications (Win7 has none).
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 
@@ -31,6 +33,9 @@ export class AeroDesktopMode {
         this._hadFocusedWindow = false;
         this._lastWindowLostFocusUs = 0;
         this._lastShutdownTriggerUs = 0;
+        this._favInstance = null;
+        this._origFavShowNotification = null;
+        this._favHadOwnShowNotification = false;
         this._destroyed = false;
     }
 
@@ -79,6 +84,9 @@ export class AeroDesktopMode {
 
         // 5. Handle Alt+F4 when desktop is focused (no normal application window focused)
         this._connectDesktopAltF4();
+
+        // 6. Suppress stock GNOME AppFavorites pin/unpin top banner notifications (Win7 has none)
+        this._suppressFavoriteNotifications();
     }
 
     _connectDesktopAltF4() {
@@ -99,7 +107,7 @@ export class AeroDesktopMode {
             this._stageKeyPressId = global.stage.connect('key-press-event', (_stage, event) => {
                 if (this._destroyed || Main.overview?.visible || Main.modalCount > 0)
                     return Clutter.EVENT_PROPAGATE;
-                if (Main.screenShield?.locked || Main.sessionMode?.currentMode === 'lock-screen')
+                if (Main.screenShield?.locked || Main.sessionMode?.currentMode === 'unlock-dialog')
                     return Clutter.EVENT_PROPAGATE;
 
                 const sym = event.get_key_symbol();
@@ -228,7 +236,7 @@ export class AeroDesktopMode {
         if (this._launchAeroBin('aero7-taskmgr', [], 'org.aero7.TaskManager.desktop'))
             return;
         try {
-            GLib.spawn_command_line_async('gnome-system-monitor');
+            GLib.spawn_async(null, ['gnome-system-monitor'], null, GLib.SpawnFlags.SEARCH_PATH, null);
         } catch (e) {
             logError(e, '[Aero7-Glass] Failed to launch fallback Task Manager');
         }
@@ -337,6 +345,36 @@ export class AeroDesktopMode {
         }
     }
 
+    _suppressFavoriteNotifications() {
+        if (this._origFavShowNotification)
+            return;
+        try {
+            const favs = AppFavorites.getAppFavorites();
+            if (favs && typeof favs._showNotification === 'function') {
+                this._favInstance = favs;
+                this._favHadOwnShowNotification = Object.prototype.hasOwnProperty.call(favs, '_showNotification');
+                this._origFavShowNotification = favs._showNotification;
+                favs._showNotification = () => {};
+            }
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Could not suppress AppFavorites pin/unpin notifications');
+        }
+    }
+
+    _restoreFavoriteNotifications() {
+        if (this._favInstance && this._origFavShowNotification) {
+            try {
+                if (this._favHadOwnShowNotification)
+                    this._favInstance._showNotification = this._origFavShowNotification;
+                else
+                    delete this._favInstance._showNotification;
+            } catch (_e) { /* ignore */ }
+        }
+        this._favInstance = null;
+        this._origFavShowNotification = null;
+        this._favHadOwnShowNotification = false;
+    }
+
     _restoreStartupHooks() {
         if (this._origHasOverview !== null && Main.sessionMode) {
             Main.sessionMode.hasOverview = this._origHasOverview;
@@ -379,6 +417,7 @@ export class AeroDesktopMode {
             try { Main.wm.removeKeybinding('explorer-shortcut'); } catch (_e) { /* ignore */ }
             this._explorerKeyAdded = false;
         }
+        this._restoreFavoriteNotifications();
         this._restoreStartupHooks();
         this._restoreDash();
     }

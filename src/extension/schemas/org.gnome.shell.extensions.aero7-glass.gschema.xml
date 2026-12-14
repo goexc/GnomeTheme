@@ -174,8 +174,8 @@
     <key name="ui-scale-factor" type="d">
       <default>1.25</default>
       <range min="0.75" max="2.00"/>
-      <summary>Explicit Windows 7 DPI scale factor (1.00=100%, 1.25=125%, 1.50=150%) applied when compositor runs at 1x</summary>
-      <description>Mirror of Windows 7 Control Panel Display LogPixels scaling. Controls taskbar, Start Menu, desktop icons, Alt+Tab, and Lock Screen size independently of viewport resolution whenever Wayland compositor scale is 1.0x.</description>
+      <summary>Explicit Windows 7 UI geometry scale factor (ADR-0003: 1.25 default on 100% integer compositor)</summary>
+      <description>Mirror of Windows 7 Control Panel Display LogPixels geometry scaling (ADR-0003: 1.25 = Win7 125% UI rendered natively at 100% integer Wayland scale). Controls taskbar, Start Menu, desktop icons, Alt+Tab, window glass bands, and Lock Screen independently of decoupled text-scaling-factor.</description>
     </key>
     <key name="multi-monitor-taskbar-mode" type="s">
       <default>'primary-only'</default>

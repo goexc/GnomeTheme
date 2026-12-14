@@ -38,6 +38,40 @@ export class AeroFlip3D {
         this._captionReserve = 0;
         this._keybindingAdded = false;
         this._signals = [];
+        this._winWatchSignals = [];
+        this._monCanvas = null;
+    }
+
+    _clearWinWatchSignals() {
+        for (const [obj, id] of this._winWatchSignals) {
+            try { obj?.disconnect?.(id); } catch (_e) { /* ignore */ }
+        }
+        this._winWatchSignals = [];
+    }
+
+    _pruneCard(entry, clone) {
+        try {
+            if (clone && !clone.is_finalized?.())
+                clone.source = null;
+        } catch (_e) { /* ignore */ }
+        if (!this._isOpen)
+            return;
+        const idx = this._windows.indexOf(entry);
+        if (idx < 0)
+            return;
+        this._windows.splice(idx, 1);
+        const [item] = this._cards.splice(idx, 1);
+        try {
+            if (item?.card && !item.card.is_finalized?.())
+                item.card.destroy();
+        } catch (_e) { /* ignore */ }
+        if (this._cards.length === 0) {
+            this.close(false, true);
+            return;
+        }
+        if (this._activeIndex >= this._cards.length)
+            this._activeIndex = this._cards.length - 1;
+        this._layoutCascade(true);
     }
 
     get isOpen() {
@@ -56,6 +90,42 @@ export class AeroFlip3D {
                 return uri;
         } catch (_e) {
             // Ignore
+        }
+        return null;
+    }
+
+    _resolveMonitorBackgroundActor(targetMonitor) {
+        try {
+            const bgGroup = Main.layoutManager?._backgroundGroup;
+            if (!bgGroup || bgGroup.is_finalized?.())
+                return null;
+            if (Number.isInteger(targetMonitor?.index)) {
+                const monBg = bgGroup.get_child_at_index?.(targetMonitor.index);
+                if (monBg && !monBg.is_finalized?.()) {
+                    const [mw, mh] = monBg.get_size();
+                    if (mw > 0 && mh > 0) {
+                        return {
+                            actor: monBg,
+                            offsetX: 0,
+                            offsetY: 0,
+                            width: targetMonitor.width,
+                            height: targetMonitor.height,
+                        };
+                    }
+                }
+            }
+            const [gw, gh] = bgGroup.get_size();
+            if (gw > 0 && gh > 0) {
+                return {
+                    actor: bgGroup,
+                    offsetX: -(targetMonitor?.x || 0),
+                    offsetY: -(targetMonitor?.y || 0),
+                    width: gw,
+                    height: gh,
+                };
+            }
+        } catch (_e) {
+            // Fall back to URI wallpaper or dark scrim
         }
         return null;
     }
@@ -153,25 +223,40 @@ export class AeroFlip3D {
         this._windows = entries;
         this._activeIndex = wins.length > 1 ? 1 : 0;
 
+        const stageW = Math.max(global.stage.width || 0, targetMonitor.x + targetMonitor.width);
+        const stageH = Math.max(global.stage.height || 0, targetMonitor.y + targetMonitor.height);
         this._overlay = new St.Widget({
             style_class: 'aero7-flip3d-overlay',
+            layout_manager: new Clutter.FixedLayout(),
+            x: 0,
+            y: 0,
+            width: stageW,
+            height: stageH,
+            clip_to_allocation: true,
+            reactive: true,
+            can_focus: true,
+        });
+
+        this._monCanvas = new St.Widget({
             layout_manager: new Clutter.FixedLayout(),
             x: targetMonitor.x,
             y: targetMonitor.y,
             width: targetMonitor.width,
             height: targetMonitor.height,
             clip_to_allocation: true,
-            reactive: true,
-            can_focus: true,
+            reactive: false,
         });
+        this._overlay.add_child(this._monCanvas);
 
-        // Mask flat 2D windows behind the 3D cascade within the safe work area (above taskbar if present)
+        // Mask flat 2D windows behind the 3D cascade within the safe work area (above taskbar if present).
+        // M16.2: Reuse Main.layoutManager._backgroundGroup via zero-decode Clutter.Clone (avoids CPU PNG/JPG
+        // decode hitch on Win+Tab open and eliminates St CSS `background-size: cover` parser warnings).
         const wallUri = this._getWallpaperUri();
         const workRelY = Math.max(0, workArea.y - targetMonitor.y);
         const backdropH = Math.max(100, workArea.height);
-        if (wallUri) {
-            const safeUri = wallUri.replace(/"/g, '%22');
-            const wallBackdrop = new St.Widget({
+        const bgInfo = this._resolveMonitorBackgroundActor(targetMonitor);
+        if (bgInfo) {
+            const wallClip = new St.Widget({
                 x: 0,
                 y: workRelY,
                 width: targetMonitor.width,
@@ -179,9 +264,16 @@ export class AeroFlip3D {
                 clip_to_allocation: true,
                 x_align: Clutter.ActorAlign.START,
                 y_align: Clutter.ActorAlign.START,
-                style: `background-image: url("${safeUri}"); background-size: cover; background-position: center;`,
             });
-            this._overlay.add_child(wallBackdrop);
+            const wallClone = new Clutter.Clone({
+                source: bgInfo.actor,
+                x: bgInfo.offsetX,
+                y: bgInfo.offsetY - workRelY,
+                width: bgInfo.width,
+                height: bgInfo.height,
+            });
+            wallClip.add_child(wallClone);
+            this._monCanvas.add_child(wallClip);
             const scrim = new St.Widget({
                 x: 0,
                 y: workRelY,
@@ -191,7 +283,30 @@ export class AeroFlip3D {
                 y_align: Clutter.ActorAlign.START,
                 style: 'background-color: rgba(6, 18, 34, 0.30);',
             });
-            this._overlay.add_child(scrim);
+            this._monCanvas.add_child(scrim);
+        } else if (wallUri) {
+            const safeUri = wallUri.replace(/"/g, '%22');
+            const wallBackdrop = new St.Widget({
+                x: 0,
+                y: workRelY,
+                width: targetMonitor.width,
+                height: backdropH,
+                clip_to_allocation: true,
+                x_align: Clutter.ActorAlign.START,
+                y_align: Clutter.ActorAlign.START,
+                style: `background-image: url("${safeUri}"); background-size: ${targetMonitor.width}px ${backdropH}px; background-position: center;`,
+            });
+            this._monCanvas.add_child(wallBackdrop);
+            const scrim = new St.Widget({
+                x: 0,
+                y: workRelY,
+                width: targetMonitor.width,
+                height: backdropH,
+                x_align: Clutter.ActorAlign.START,
+                y_align: Clutter.ActorAlign.START,
+                style: 'background-color: rgba(6, 18, 34, 0.30);',
+            });
+            this._monCanvas.add_child(scrim);
         } else {
             const scrim = new St.Widget({
                 x: 0,
@@ -202,7 +317,7 @@ export class AeroFlip3D {
                 y_align: Clutter.ActorAlign.START,
                 style: 'background-color: rgba(6, 18, 34, 0.46);',
             });
-            this._overlay.add_child(scrim);
+            this._monCanvas.add_child(scrim);
         }
 
         this._overlay.connect('button-press-event', () => {
@@ -318,7 +433,47 @@ export class AeroFlip3D {
             });
             let previewW = Math.round(maxCardW * 0.72);
             let previewH = Math.round(maxCardH * 0.68);
-            if (isDesktop && wallUri) {
+            const srcActor = isDesktop ? (bgInfo?.actor || Main.layoutManager._backgroundGroup) : winActor;
+            if (srcActor && !srcActor.is_finalized?.()) {
+                let [aw, ah] = srcActor.get_size();
+                if ((aw <= 0 || ah <= 0) && win) {
+                    try {
+                        const fr = win.get_frame_rect();
+                        aw = fr.width;
+                        ah = fr.height;
+                    } catch (_e) {
+                        aw = 0;
+                        ah = 0;
+                    }
+                }
+                const srcW = isDesktop ? targetMonitor.width : (aw > 0 ? aw : targetMonitor.width);
+                const srcH = isDesktop ? targetMonitor.height : (ah > 0 ? ah : targetMonitor.height);
+                const fitted = fitAspectSize(srcW, srcH, maxCardW, maxCardH, {
+                    minW: minPreviewW,
+                    minH: minPreviewH,
+                });
+                previewW = fitted.width;
+                previewH = fitted.height;
+                const clone = new Clutter.Clone({
+                    source: srcActor,
+                    width: previewW,
+                    height: previewH,
+                });
+                previewBin.set_child(clone);
+                if (!isDesktop && win) {
+                    const onGone = () => this._pruneCard(entry, clone);
+                    try {
+                        const id1 = win.connect('unmanaged', onGone);
+                        if (id1)
+                            this._winWatchSignals.push([win, id1]);
+                    } catch (_e) { /* ignore */ }
+                    try {
+                        const id2 = srcActor.connect('destroy', onGone);
+                        if (id2)
+                            this._winWatchSignals.push([srcActor, id2]);
+                    } catch (_e) { /* ignore */ }
+                }
+            } else if (isDesktop && wallUri) {
                 const safeUri = wallUri.replace(/"/g, '%22');
                 const fitted = fitAspectSize(targetMonitor.width, targetMonitor.height, maxCardW, maxCardH, {
                     minW: minPreviewW,
@@ -329,62 +484,23 @@ export class AeroFlip3D {
                 previewBin.set_child(new St.Widget({
                     width: previewW,
                     height: previewH,
-                    style: `background-image: url("${safeUri}"); background-size: cover; background-position: center;`,
+                    style: `background-image: url("${safeUri}"); background-size: ${previewW}px ${previewH}px; background-position: center;`,
                 }));
             } else {
-                let srcActor = isDesktop ? Main.layoutManager._backgroundGroup : winActor;
-                if (isDesktop && srcActor && Number.isInteger(targetMonitor.index)) {
-                    try {
-                        const monBg = srcActor.get_child_at_index?.(targetMonitor.index);
-                        if (monBg && !monBg.is_finalized?.()) {
-                            const [mw, mh] = monBg.get_size();
-                            if (mw > 0 && mh > 0)
-                                srcActor = monBg;
-                        }
-                    } catch (_e) {
-                        // Keep full background group
-                    }
-                }
-                if (srcActor && !srcActor.is_finalized?.()) {
-                    let [aw, ah] = srcActor.get_size();
-                    if ((aw <= 0 || ah <= 0) && win) {
-                        try {
-                            const fr = win.get_frame_rect();
-                            aw = fr.width;
-                            ah = fr.height;
-                        } catch (_e) {
-                            aw = 0;
-                            ah = 0;
-                        }
-                    }
-                    const srcW = aw > 0 ? aw : targetMonitor.width;
-                    const srcH = ah > 0 ? ah : targetMonitor.height;
-                    const fitted = fitAspectSize(srcW, srcH, maxCardW, maxCardH, {
-                        minW: minPreviewW,
-                        minH: minPreviewH,
-                    });
-                    previewW = fitted.width;
-                    previewH = fitted.height;
-                    previewBin.set_child(new Clutter.Clone({
-                        source: srcActor,
-                        width: previewW,
-                        height: previewH,
-                    }));
-                } else {
-                    const fitted = fitAspectSize(targetMonitor.width, targetMonitor.height, Math.round(maxCardW * 0.72), Math.round(maxCardH * 0.68), {
-                        minW: minPreviewW,
-                        minH: minPreviewH,
-                    });
-                    previewW = fitted.width;
-                    previewH = fitted.height;
-                    previewBin.set_child(new St.Widget({ width: previewW, height: previewH }));
-                }
+                const fitted = fitAspectSize(targetMonitor.width, targetMonitor.height, Math.round(maxCardW * 0.72), Math.round(maxCardH * 0.68), {
+                    minW: minPreviewW,
+                    minH: minPreviewH,
+                });
+                previewW = fitted.width;
+                previewH = fitted.height;
+                previewBin.set_child(new St.Widget({ width: previewW, height: previewH }));
             }
             card.add_child(previewBin);
 
-            const idx = i;
             card.connect('button-press-event', () => {
-                this._activeIndex = idx;
+                const curIdx = this._windows.indexOf(entry);
+                if (curIdx >= 0)
+                    this._activeIndex = curIdx;
                 this.close(true);
                 return Clutter.EVENT_STOP;
             });
@@ -396,7 +512,7 @@ export class AeroFlip3D {
                 estW: previewW + Math.round(16 * stageScale),
                 estH: previewH + headerEstH + Math.round(16 * stageScale),
             });
-            this._overlay.add_child(card);
+            this._monCanvas.add_child(card);
         }
 
         // Bottom Aero glass title pill + hint positioned safely inside monitor work area
@@ -422,7 +538,7 @@ export class AeroFlip3D {
         const clampedPill = clampRectToMonitor(desiredPillX, desiredPillY, pillW, pillH, targetMonitor, workInsets, margin);
         captionPill.set_size(clampedPill.width, clampedPill.height);
         captionPill.set_position(clampedPill.x - targetMonitor.x, clampedPill.y - targetMonitor.y);
-        this._overlay.add_child(captionPill);
+        this._monCanvas.add_child(captionPill);
 
         Main.uiGroup.add_child(this._overlay);
         this._overlay.opacity = 0;
@@ -434,9 +550,15 @@ export class AeroFlip3D {
 
         try {
             this._grab = Main.pushModal(this._overlay, { actionMode: Shell.ActionMode.SYSTEM_MODAL });
+            if (!this._grab) {
+                this.close(false, true);
+                return;
+            }
             this._overlay.grab_key_focus();
         } catch (_e) {
             this._grab = null;
+            this.close(false, true);
+            return;
         }
 
         this._layoutCascade(false);
@@ -511,7 +633,7 @@ export class AeroFlip3D {
             const item = this._cards[idx];
             const { card } = item;
             card.show();
-            this._overlay.set_child_above_sibling(card, null);
+            this._monCanvas?.set_child_above_sibling(card, null);
 
             let cardW = item.estW || frontW;
             let cardH = item.estH || frontH;
@@ -571,6 +693,7 @@ export class AeroFlip3D {
         if (!this._isOpen)
             return;
         this._isOpen = false;
+        this._clearWinWatchSignals();
 
         const targetEntry = activateSelected ? this._windows[this._activeIndex] : null;
 
@@ -611,6 +734,7 @@ export class AeroFlip3D {
         this._cards = [];
         this._windows = [];
         this._titleLabel = null;
+        this._monCanvas = null;
         this._activeMonitor = null;
         this._activeWorkArea = null;
         this._activeMetrics = null;
@@ -626,7 +750,11 @@ export class AeroFlip3D {
                         w.minimize();
                 }
             } else if (targetEntry.win) {
-                Main.activateWindow(targetEntry.win);
+                try {
+                    Main.activateWindow(targetEntry.win);
+                } catch (_e) {
+                    // Window closed concurrently
+                }
             }
         }
     }

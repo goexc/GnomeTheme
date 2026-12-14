@@ -45,7 +45,7 @@ export function resolveExplicitDpiScale(settings, fallback = 1.25) {
  *
  * Path 2 — Unscaled 1.0x Compositor (effectiveScale <= 1.05):
  *   Never interpolate from `logicalHeight`! Honor explicit `explicitScale` (`ui-scale-factor`:
- *   1.00 = 100%, 1.25 = 125% default, 1.50 = 150%), matching Windows 7 `LogPixels`.
+ *   1.00 = 100% 96-DPI baseline default, 1.25 = 125%, 1.50 = 150%), matching Windows 7 `LogPixels`.
  *   Viewport height is ONLY used downstream as an overflow upper-bound clamp on tiny screens.
  */
 export function computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale = 1.0, explicitScale = 1.25) {
@@ -56,7 +56,7 @@ export function computeLogicalDensity(logicalWidth, logicalHeight, effectiveScal
     if (scale > 1.05)
         return h < 640 ? 0.90 : 1.00;
 
-    // Path 2: explicit Win7 DPI scale decoupled from resolution (only safety-clamp on tiny <640px screens)
+    // Path 2 (ADR-0003): 100% integer compositor -> honor explicit Win7 125% UI baseline (default 1.25)
     const target = Number.isFinite(explicitScale) && explicitScale > 0
         ? clamp(explicitScale, 0.75, 1.50)
         : 1.25;
@@ -384,14 +384,16 @@ export function getMonitorMetrics(monitor, settings) {
     const peekThumbWLogical = clamp(Math.round(184 * density), 160, 256);
     const peekThumbHLogical = clamp(Math.round(110 * density), 94, 152);
 
-    // Desktop icon grid metrics (anchored so density = 1.25 reproduces Win7 2K@125% exactly: 48px icon, 125px vertical pitch;
-    // density = 1.00 reproduces Win7 100% DPI: 38px logical icon, 100px vertical pitch -> 125px physical at Wayland 1.25x)
+    // Desktop icon grid metrics (anchored so density = 1.25 reproduces Win7 2K@125% SysListView32 square
+    // hover/selection box: 48px icon, 96x88 1-line box expanding up to 108px for 2-line filenames, 124px vertical pitch;
+    // density = 1.00 scales proportionally to Win7 100% DPI)
     const dScale = clamp(density / 1.25, 0.72, 1.20);
     const iconScale = clamp(density / 1.25, 0.72, 1.20);
-    const buildDeskPreset = (baseIcon, baseTileW, baseTileH, baseCellW, baseCellH, labelClass) => ({
+    const buildDeskPreset = (baseIcon, baseTileW, baseTileMinH, baseTileH, baseCellW, baseCellH, labelClass) => ({
         iconSize: toIcon(Math.round(baseIcon * iconScale)),
         iconStageSize: toStage(Math.round(baseIcon * iconScale)),
         tileW: toStage(Math.round(baseTileW * dScale)),
+        tileMinH: toStage(Math.round(baseTileMinH * dScale)),
         tileH: toStage(Math.round(baseTileH * dScale)),
         cellW: toStage(Math.round(baseCellW * dScale)),
         cellH: toStage(Math.round(baseCellH * dScale)),
@@ -403,9 +405,9 @@ export function getMonitorMetrics(monitor, settings) {
         padX: toStage(clamp(Math.round(12 * dScale), 8, 18)),
         padY: toStage(clamp(Math.round(12 * dScale), 8, 18)),
         densityLabelClass: isDense2k ? 'aero7-desktop-label-125' : '',
-        small: buildDeskPreset(32, 80, 90, 88, 100, 'aero7-desktop-label-small'),
-        medium: buildDeskPreset(48, 92, 112, 100, 125, ''),
-        large: buildDeskPreset(64, 112, 132, 120, 146, 'aero7-desktop-label-large'),
+        small: buildDeskPreset(32, 88, 76, 92, 96, 104, 'aero7-desktop-label-small'),
+        medium: buildDeskPreset(48, 96, 88, 108, 104, 124, ''),
+        large: buildDeskPreset(64, 116, 108, 128, 124, 144, 'aero7-desktop-label-large'),
     };
 
     return {
@@ -480,6 +482,24 @@ export function getMonitorMetrics(monitor, settings) {
             maxPopupWidth: Math.min(safeMonW, Math.max(toStage(220), Math.round(mon.width * 0.92))),
             maxPopupHeight: Math.min(safeMonH, Math.max(toStage(140), Math.round((mon.height - taskbarHeight) * 0.50))),
         },
+        windowGlass: {
+            classicHeaderHeight: toStage(Math.round(28.8 * density)),
+            gtkHeaderHeight: toStage(Math.round(42.4 * density)),
+            extendedHeaderHeight: toStage(Math.round(64 * density)),
+            bezelThickness: toStage(Math.round(5.6 * density)),
+            nonGtkMin: toStage(Math.round(28 * density)),
+            nonGtkMax: toStage(Math.round(44 * density)),
+        },
+        flyouts: {
+            actionCenterWidth: toStage(Math.round(310 * density)),
+            actionCenterHeight: toStage(Math.round(450 * density)),
+            networkWidth: toStage(Math.round(290 * density)),
+            networkHeight: toStage(Math.round(370 * density)),
+            volumeWidth: toStage(Math.round(126 * density)),
+            volumeHeight: toStage(Math.round(272 * density)),
+            clockWidth: toStage(Math.round(330 * density)),
+            clockHeight: toStage(Math.round(216 * density)),
+        },
         desktopIcons,
         signature: `${mon.index ?? 0}:${logicalWidth}x${logicalHeight}:${physicalWidth}x${physicalHeight}:${themeScale}:${monitorScale}:${stageScale}:${taskbarHeight}:${density.toFixed(2)}:${explicitUiScale.toFixed(2)}:${adaptiveEnabled ? 1 : 0}`,
     };
@@ -496,8 +516,8 @@ export function getMonitorWorkArea(monitor, settings) {
             x: 0,
             y: 0,
             width: 1920,
-            height: 1040,
-            taskbarHeight: 40,
+            height: 1030,
+            taskbarHeight: 50,
             hasTaskbar: true,
         };
     }

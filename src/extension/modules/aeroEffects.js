@@ -10,6 +10,7 @@ import Meta from 'gi://Meta';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import { getMonitorByIndex, getMonitorMetrics } from './displayMetrics.js';
 
 export class AeroEffectsManager {
     constructor(settings) {
@@ -51,6 +52,15 @@ export class AeroEffectsManager {
         const reversals = [];
         let cooldownUntil = 0;
 
+        let thresholdPx = 24;
+        try {
+            const mon = getMonitorByIndex(win.get_monitor?.());
+            const metrics = getMonitorMetrics(mon, this._settings);
+            thresholdPx = Math.max(16, Math.round(24 * (metrics.stageScale || 1) * (metrics.density || 1)));
+        } catch (_e) {
+            thresholdPx = 24;
+        }
+
         this._shakePollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 28, () => {
             if (!win || !win.get_compositor_private()) {
                 this._shakePollId = 0;
@@ -60,7 +70,7 @@ export class AeroEffectsManager {
             const curX = win.get_frame_rect().x;
             const dx = curX - lastX;
 
-            if (Math.abs(dx) >= 24) {
+            if (Math.abs(dx) >= thresholdPx) {
                 const dir = dx > 0 ? 1 : -1;
                 if (lastDir !== 0 && dir !== lastDir) {
                     reversals.push(now);
@@ -163,36 +173,159 @@ export class AeroEffectsManager {
         });
     }
 
+    _resolveIconGeometry(win) {
+        try {
+            if (typeof win?.get_icon_geometry !== 'function')
+                return null;
+            const res = win.get_icon_geometry();
+            if (Array.isArray(res)) {
+                const [ok, rect] = res;
+                return (ok && rect && rect.width > 0 && rect.height > 0) ? rect : null;
+            }
+            if (res && typeof res.x === 'number' && res.width > 0 && res.height > 0)
+                return res;
+        } catch (_e) {
+            // Ignore
+        }
+        return null;
+    }
+
+    _captureRestorePivot(actor) {
+        const prevPivot = actor.get_pivot_point?.();
+        return () => {
+            try {
+                if (actor && !actor.is_finalized?.()) {
+                    if (Array.isArray(prevPivot) && prevPivot.length >= 2)
+                        actor.set_pivot_point(prevPivot[0], prevPivot[1]);
+                    else if (prevPivot && typeof prevPivot.x === 'number' && typeof prevPivot.y === 'number')
+                        actor.set_pivot_point(prevPivot.x, prevPivot.y);
+                    else
+                        actor.set_pivot_point(0, 0);
+                }
+            } catch (_e) { /* ignore */ }
+        };
+    }
+
+    _isAnimatableWindow(win) {
+        if (!win)
+            return false;
+        const t = win.get_window_type?.();
+        return t === Meta.WindowType.NORMAL || t === Meta.WindowType.DIALOG;
+    }
+
     _hookWindowAnimations() {
-        // Non-destructive subtle Aero scale-in polish when new normal windows map
+        // M16.3: Unified Win7 DWM window open / close / minimize / unminimize easing curves,
+        // coordinated with AeroWindowGlassManager so frosted glass scales & fades in lockstep.
         const mapId = global.window_manager.connect('map', (_wm, actor) => {
             if (!this._settings.get_boolean('enable-window-animations'))
                 return;
             const win = actor?.meta_window;
-            if (!win || win.get_window_type() !== Meta.WindowType.NORMAL)
+            if (!this._isAnimatableWindow(win))
                 return;
 
             try {
+                const restorePivot = this._captureRestorePivot(actor);
                 actor.set_pivot_point(0.5, 0.5);
-                actor.scale_x = 0.94;
-                actor.scale_y = 0.94;
-                actor.opacity = 60;
+                actor.scale_x = 0.95;
+                actor.scale_y = 0.95;
+                actor.opacity = 12;
                 actor.ease({
                     scale_x: 1.0,
                     scale_y: 1.0,
                     opacity: 255,
-                    duration: 185,
-                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    duration: 190,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    onStopped: restorePivot,
                 });
             } catch (_e) {
                 // Keep window animation strictly fail-safe
             }
         });
         this._signals.push([global.window_manager, mapId]);
+
+        const destroyId = global.window_manager.connect('destroy', (_wm, actor) => {
+            if (!this._settings.get_boolean('enable-window-animations'))
+                return;
+            const win = actor?.meta_window;
+            if (!this._isAnimatableWindow(win))
+                return;
+
+            try {
+                const restorePivot = this._captureRestorePivot(actor);
+                actor.set_pivot_point(0.5, 0.5);
+                actor.ease({
+                    scale_x: 0.94,
+                    scale_y: 0.94,
+                    opacity: 0,
+                    duration: 155,
+                    mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+                    onStopped: restorePivot,
+                });
+            } catch (_e) {
+                // Keep close animation strictly fail-safe
+            }
+        });
+        this._signals.push([global.window_manager, destroyId]);
+
+        const minimizeId = global.window_manager.connect('minimize', (_wm, actor) => {
+            if (!this._settings.get_boolean('enable-window-animations'))
+                return;
+            const win = actor?.meta_window;
+            if (!this._isAnimatableWindow(win))
+                return;
+
+            try {
+                const geom = this._resolveIconGeometry(win);
+                const easeParams = {
+                    scale_x: 0.14,
+                    scale_y: 0.14,
+                    opacity: 0,
+                    duration: 195,
+                    mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+                };
+                if (geom) {
+                    easeParams.x = Math.round(geom.x + geom.width * 0.15);
+                    easeParams.y = Math.round(geom.y);
+                }
+                actor.ease(easeParams);
+            } catch (_e) {
+                // Keep minimize animation strictly fail-safe
+            }
+        });
+        this._signals.push([global.window_manager, minimizeId]);
+
+        const unminimizeId = global.window_manager.connect('unminimize', (_wm, actor) => {
+            if (!this._settings.get_boolean('enable-window-animations'))
+                return;
+            const win = actor?.meta_window;
+            if (!this._isAnimatableWindow(win))
+                return;
+
+            try {
+                const frameRect = win.get_frame_rect?.();
+                const easeParams = {
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    opacity: 255,
+                    duration: 215,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                };
+                if (frameRect && frameRect.width > 0 && frameRect.height > 0) {
+                    easeParams.x = frameRect.x;
+                    easeParams.y = frameRect.y;
+                }
+                actor.ease(easeParams);
+            } catch (_e) {
+                // Keep unminimize animation strictly fail-safe
+            }
+        });
+        this._signals.push([global.window_manager, unminimizeId]);
     }
 
     destroy() {
         this._stopShakeWatch();
+        this._shakenWin = null;
+        this._shakeMinimized = [];
 
         for (const [obj, id] of this._signals) {
             try {

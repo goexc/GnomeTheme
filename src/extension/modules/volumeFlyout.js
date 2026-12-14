@@ -14,14 +14,27 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { getMonitorMetrics } from './displayMetrics.js';
-import { createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
+import {
+    connectMonitorsChangedAutoClose,
+    connectStageEscapeDismiss,
+    createFlyoutGlassBackdrop,
+    createFlyoutOverlay,
+    positionFlyoutPopup,
+    resolveFlyoutMonitor,
+    updateFlyoutGlassBackdrop,
+} from './shared/glassFlyoutBase.js';
+import {
+    DEFAULT_CMD_TIMEOUT_MS,
+    ProcessTracker,
+    runAsyncCommand,
+} from './shared/processUtils.js';
 
 const POLL_INTERVAL_MS = 1500;
 const DRAG_THROTTLE_MS = 45;
 const SCROLL_STEP = 5;
 const SOUND_DEBOUNCE_MS = 160;
-const CMD_TIMEOUT_MS = 4000;
+const CMD_TIMEOUT_MS = DEFAULT_CMD_TIMEOUT_MS;
 
 function clampPct(value) {
     const n = Math.round(Number(value));
@@ -30,108 +43,274 @@ function clampPct(value) {
     return Math.max(0, Math.min(100, n));
 }
 
-function runAsyncCommand(argv, activeProcs, timeoutMs = CMD_TIMEOUT_MS) {
-    return new Promise((resolve) => {
-        if (!argv || argv.length === 0) {
-            resolve({ ok: false, stdout: '', stderr: 'empty argv', exitStatus: -1, cancelled: false });
-            return;
-        }
-
-        const cancellable = new Gio.Cancellable();
-        let proc = null;
-        let entry = null;
-        let settled = false;
-
-        const finish = (result) => {
-            if (settled)
-                return;
-            settled = true;
-            if (entry) {
-                if (entry.timeoutId) {
-                    GLib.Source.remove(entry.timeoutId);
-                    entry.timeoutId = 0;
-                }
-                activeProcs.delete(entry);
-            }
-            resolve(result);
-        };
-
-        try {
-            const launcher = new Gio.SubprocessLauncher({
-                flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-            });
-            launcher.setenv('LC_ALL', 'C.UTF-8', true);
-            launcher.setenv('LANG', 'C.UTF-8', true);
-            proc = launcher.spawnv(argv);
-        } catch (e) {
-            finish({ ok: false, stdout: '', stderr: String(e), exitStatus: -1, cancelled: false });
-            return;
-        }
-
-        entry = { proc, cancellable, timeoutId: 0 };
-        activeProcs.add(entry);
-
-        entry.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeoutMs, () => {
-            entry.timeoutId = 0;
-            try { cancellable.cancel(); } catch (_e) { /* ignore */ }
-            try { proc.force_exit(); } catch (_e) { /* ignore */ }
-            finish({ ok: false, stdout: '', stderr: 'timeout', exitStatus: -1, cancelled: true });
-            return GLib.SOURCE_REMOVE;
-        });
-
-        try {
-            proc.communicate_utf8_async(null, cancellable, (p, res) => {
-                try {
-                    const [, stdout, stderr] = p.communicate_utf8_finish(res);
-                    const ok = p.get_successful();
-                    const exitStatus = p.get_if_exited() ? p.get_exit_status() : -1;
-                    finish({
-                        ok,
-                        stdout: stdout || '',
-                        stderr: stderr || '',
-                        exitStatus,
-                        cancelled: cancellable.is_cancelled(),
-                    });
-                } catch (e) {
-                    finish({
-                        ok: false,
-                        stdout: '',
-                        stderr: String(e),
-                        exitStatus: -1,
-                        cancelled: cancellable.is_cancelled(),
-                    });
-                }
-            });
-        } catch (e) {
-            try { proc.force_exit(); } catch (_e2) { /* ignore */ }
-            finish({ ok: false, stdout: '', stderr: String(e), exitStatus: -1, cancelled: false });
-        }
-    });
-}
-
-function cancelActiveProcs(activeProcs) {
-    for (const entry of [...activeProcs]) {
-        if (entry.timeoutId) {
-            try { GLib.Source.remove(entry.timeoutId); } catch (_e) { /* ignore */ }
-            entry.timeoutId = 0;
-        }
-        try { entry.cancellable.cancel(); } catch (_e) { /* ignore */ }
-        try { entry.proc.force_exit(); } catch (_e) { /* ignore */ }
-        activeProcs.delete(entry);
-    }
-}
-
 /**
- * PipeWire (wpctl) + PulseAudio (pactl) async audio controller.
- * Falls back cleanly across wpctl/pactl and degrades gracefully when audio daemons are absent.
+ * Native event-driven Gvc.MixerControl audio controller with graceful async
+ * PipeWire (wpctl) + PulseAudio (pactl) fallback when libgvc is unavailable.
  */
 class AudioController {
-    constructor() {
+    constructor(onExternalChange = null) {
+        this._onExternalChange = onExternalChange;
         this._wpctlPath = null;
         this._pactlPath = null;
         this._canberraPath = null;
         this._probed = false;
         this._lastFeedbackUs = 0;
+
+        // Native GNOME Shell Gvc.MixerControl state
+        this._gvcMod = null;
+        this._gvcControl = null;
+        this._gvcReady = false;
+        this._gvcInitStarted = false;
+        this._gvcControlSignals = [];
+        this._gvcSink = null;
+        this._gvcSinkSignals = [];
+        this._gvcStreamSignals = new Map(); // streamId -> { stream, ids }
+        this._destroyed = false;
+    }
+
+    isGvcReady() {
+        return Boolean(this._gvcReady && this._gvcControl && !this._destroyed);
+    }
+
+    initGvc() {
+        if (this._gvcInitStarted || this._destroyed)
+            return;
+        this._gvcInitStarted = true;
+        import('gi://Gvc').then((mod) => {
+            if (this._destroyed)
+                return;
+            const Gvc = mod?.default || mod;
+            if (!Gvc || typeof Gvc.MixerControl !== 'function')
+                return;
+            this._gvcMod = Gvc;
+            const control = new Gvc.MixerControl({ name: 'Aero7 Glass Volume Control' });
+            this._gvcControl = control;
+
+            const sub = (sig, fn) => {
+                try {
+                    const id = control.connect(sig, fn);
+                    if (id)
+                        this._gvcControlSignals.push([control, id]);
+                } catch (_e) {
+                    // Ignore minor signal differences
+                }
+            };
+
+            sub('state-changed', (_c, newState) => {
+                const readyState = Gvc.MixerControlState?.READY ?? 1;
+                this._gvcReady = newState === readyState;
+                if (this._gvcReady) {
+                    this._bindGvcDefaultSink();
+                    this._bindAllGvcSinkInputs();
+                    this._notifyExternalChange();
+                } else {
+                    this._unbindGvcDefaultSink();
+                    this._unbindAllGvcSinkInputs();
+                }
+            });
+
+            sub('default-sink-changed', () => {
+                this._bindGvcDefaultSink();
+                this._notifyExternalChange();
+            });
+
+            sub('stream-added', (_c, id) => {
+                this._bindGvcStreamById(id);
+                this._notifyExternalChange();
+            });
+
+            sub('stream-removed', (_c, id) => {
+                this._unbindGvcStreamById(id);
+                this._notifyExternalChange();
+            });
+
+            control.open();
+            const readyState = Gvc.MixerControlState?.READY ?? 1;
+            if (typeof control.get_state === 'function' && control.get_state() === readyState) {
+                this._gvcReady = true;
+                this._bindGvcDefaultSink();
+                this._bindAllGvcSinkInputs();
+                this._notifyExternalChange();
+            }
+        }).catch(() => {
+            this._gvcReady = false;
+        });
+    }
+
+    _notifyExternalChange() {
+        if (!this._destroyed && this._onExternalChange)
+            this._onExternalChange();
+    }
+
+    _unbindGvcDefaultSink() {
+        if (this._gvcSink) {
+            for (const id of this._gvcSinkSignals) {
+                try { this._gvcSink.disconnect(id); } catch (_e) { /* ignore */ }
+            }
+        }
+        this._gvcSinkSignals = [];
+        this._gvcSink = null;
+    }
+
+    _bindGvcDefaultSink() {
+        this._unbindGvcDefaultSink();
+        if (!this._gvcControl || this._destroyed)
+            return;
+        let sink = null;
+        try {
+            sink = this._gvcControl.get_default_sink();
+        } catch (_e) {
+            sink = null;
+        }
+        if (!sink)
+            return;
+        this._gvcSink = sink;
+        for (const sig of ['notify::volume', 'notify::is-muted', 'notify::description']) {
+            try {
+                const id = sink.connect(sig, () => this._notifyExternalChange());
+                if (id)
+                    this._gvcSinkSignals.push(id);
+            } catch (_e) { /* ignore */ }
+        }
+    }
+
+    _unbindGvcStreamById(id) {
+        const key = String(id);
+        const rec = this._gvcStreamSignals.get(key);
+        if (!rec)
+            return;
+        this._gvcStreamSignals.delete(key);
+        for (const sid of rec.ids) {
+            try { rec.stream.disconnect(sid); } catch (_e) { /* ignore */ }
+        }
+    }
+
+    _unbindAllGvcSinkInputs() {
+        for (const key of [...this._gvcStreamSignals.keys()])
+            this._unbindGvcStreamById(key);
+        this._gvcStreamSignals.clear();
+    }
+
+    _bindGvcStream(stream) {
+        if (!stream || this._destroyed)
+            return;
+        const Gvc = this._gvcMod;
+        if (Gvc?.MixerSinkInput && !(stream instanceof Gvc.MixerSinkInput))
+            return;
+        if (stream.is_event_stream)
+            return;
+        const key = String(stream.id);
+        if (this._gvcStreamSignals.has(key))
+            return;
+        const ids = [];
+        for (const sig of ['notify::volume', 'notify::is-muted', 'notify::name']) {
+            try {
+                const sid = stream.connect(sig, () => this._notifyExternalChange());
+                if (sid)
+                    ids.push(sid);
+            } catch (_e) { /* ignore */ }
+        }
+        this._gvcStreamSignals.set(key, { stream, ids });
+    }
+
+    _bindGvcStreamById(id) {
+        if (!this._gvcControl || this._destroyed)
+            return;
+        try {
+            const stream = this._gvcControl.lookup_stream_id(id);
+            if (stream)
+                this._bindGvcStream(stream);
+        } catch (_e) { /* ignore */ }
+    }
+
+    _bindAllGvcSinkInputs() {
+        this._unbindAllGvcSinkInputs();
+        if (!this._gvcControl || this._destroyed)
+            return;
+        try {
+            const inputs = this._gvcControl.get_sink_inputs() || [];
+            for (const s of inputs)
+                this._bindGvcStream(s);
+        } catch (_e) { /* ignore */ }
+    }
+
+    getGvcMasterState() {
+        if (!this.isGvcReady())
+            return null;
+        let sink = null;
+        try {
+            sink = this._gvcControl.get_default_sink();
+        } catch (_e) {
+            sink = null;
+        }
+        if (!sink) {
+            return {
+                available: false,
+                backend: 'gvc',
+                volume: 0,
+                muted: false,
+                deviceName: null,
+            };
+        }
+        const maxNorm = Math.max(1, this._gvcControl.get_vol_max_norm() || 65536);
+        const volume = clampPct(Math.round(((sink.volume || 0) / maxNorm) * 100));
+        const muted = Boolean(sink.is_muted);
+        const deviceName = (sink.description || sink.name || '').trim() || null;
+        return {
+            available: true,
+            backend: 'gvc',
+            volume,
+            muted,
+            deviceName,
+        };
+    }
+
+    listGvcAppStreams() {
+        if (!this.isGvcReady())
+            return null;
+        const maxNorm = Math.max(1, this._gvcControl.get_vol_max_norm() || 65536);
+        let inputs = [];
+        try {
+            inputs = this._gvcControl.get_sink_inputs() || [];
+        } catch (_e) {
+            inputs = [];
+        }
+        const out = [];
+        for (const s of inputs) {
+            if (!s || s.is_event_stream)
+                continue;
+            const name = (s.name || s.description || '').trim();
+            if (!name || /canberra|libcanberra|gnome-shell/i.test(name))
+                continue;
+            out.push({
+                id: String(s.id),
+                backend: 'gvc',
+                name,
+                iconName: (s.icon_name || '').trim(),
+                binary: (s.application_id || '').trim(),
+                volume: clampPct(Math.round(((s.volume || 0) / maxNorm) * 100)),
+                muted: Boolean(s.is_muted),
+                gvcStream: s,
+            });
+        }
+        return out;
+    }
+
+    destroy() {
+        this._destroyed = true;
+        this._gvcReady = false;
+        this._onExternalChange = null;
+        this._unbindGvcDefaultSink();
+        this._unbindAllGvcSinkInputs();
+        for (const [obj, id] of this._gvcControlSignals) {
+            try { obj.disconnect(id); } catch (_e) { /* ignore */ }
+        }
+        this._gvcControlSignals = [];
+        if (this._gvcControl) {
+            try { this._gvcControl.close(); } catch (_e) { /* ignore */ }
+            this._gvcControl = null;
+        }
+        this._gvcMod = null;
     }
 
     _probe() {
@@ -143,14 +322,19 @@ class AudioController {
         try { this._canberraPath = GLib.find_program_in_path('canberra-gtk-play'); } catch (_e) { this._canberraPath = null; }
     }
 
-    async getMasterState(activeProcs) {
+    async getMasterState(procTracker) {
+        const gvcMaster = this.getGvcMasterState();
+        if (gvcMaster !== null)
+            return gvcMaster;
+
         this._probe();
+        const queryOpts = { tracker: procTracker, timeoutMs: CMD_TIMEOUT_MS };
 
         // 1. Prefer native PipeWire WirePlumber CLI (wpctl)
         if (this._wpctlPath) {
             const [volRes, inspectRes] = await Promise.all([
-                runAsyncCommand([this._wpctlPath, 'get-volume', '@DEFAULT_AUDIO_SINK@'], activeProcs),
-                runAsyncCommand([this._wpctlPath, 'inspect', '@DEFAULT_AUDIO_SINK@'], activeProcs),
+                runAsyncCommand([this._wpctlPath, 'get-volume', '@DEFAULT_AUDIO_SINK@'], queryOpts),
+                runAsyncCommand([this._wpctlPath, 'inspect', '@DEFAULT_AUDIO_SINK@'], queryOpts),
             ]);
             if (volRes.ok) {
                 const parsed = this._parseWpctlVolume(volRes.stdout);
@@ -170,10 +354,10 @@ class AudioController {
         // 2. Fallback to PulseAudio / pipewire-pulse CLI (pactl)
         if (this._pactlPath) {
             const [volRes, muteRes, sinkNameRes, sinksRes] = await Promise.all([
-                runAsyncCommand([this._pactlPath, 'get-sink-volume', '@DEFAULT_SINK@'], activeProcs),
-                runAsyncCommand([this._pactlPath, 'get-sink-mute', '@DEFAULT_SINK@'], activeProcs),
-                runAsyncCommand([this._pactlPath, 'get-default-sink'], activeProcs),
-                runAsyncCommand([this._pactlPath, 'list', 'sinks'], activeProcs),
+                runAsyncCommand([this._pactlPath, 'get-sink-volume', '@DEFAULT_SINK@'], queryOpts),
+                runAsyncCommand([this._pactlPath, 'get-sink-mute', '@DEFAULT_SINK@'], queryOpts),
+                runAsyncCommand([this._pactlPath, 'get-default-sink'], queryOpts),
+                runAsyncCommand([this._pactlPath, 'list', 'sinks'], queryOpts),
             ]);
             if (volRes.ok) {
                 const mVol = volRes.stdout.match(/(\d+)%/);
@@ -200,14 +384,28 @@ class AudioController {
         };
     }
 
-    async setMasterVolume(activeProcs, pct) {
-        this._probe();
+    async setMasterVolume(procTracker, pct) {
         const clamped = clampPct(pct);
+        if (this.isGvcReady()) {
+            try {
+                const sink = this._gvcControl.get_default_sink();
+                if (sink) {
+                    const maxNorm = Math.max(1, this._gvcControl.get_vol_max_norm() || 65536);
+                    sink.volume = Math.round((clamped / 100) * maxNorm);
+                    sink.push_volume();
+                    return true;
+                }
+            } catch (_e) {
+                // Fall back to CLI below
+            }
+        }
+        this._probe();
+        const mutateOpts = { tracker: procTracker, timeoutMs: CMD_TIMEOUT_MS, cancelable: false, preserveOnClose: true };
         if (this._wpctlPath) {
             const scalar = (clamped / 100).toFixed(2);
             const res = await runAsyncCommand(
                 [this._wpctlPath, 'set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', scalar],
-                activeProcs
+                mutateOpts
             );
             if (res.ok)
                 return true;
@@ -215,20 +413,32 @@ class AudioController {
         if (this._pactlPath) {
             const res = await runAsyncCommand(
                 [this._pactlPath, 'set-sink-volume', '@DEFAULT_SINK@', `${clamped}%`],
-                activeProcs
+                mutateOpts
             );
             return res.ok;
         }
         return false;
     }
 
-    async setMasterMute(activeProcs, muted) {
+    async setMasterMute(procTracker, muted) {
+        if (this.isGvcReady()) {
+            try {
+                const sink = this._gvcControl.get_default_sink();
+                if (sink) {
+                    sink.change_is_muted(Boolean(muted));
+                    return true;
+                }
+            } catch (_e) {
+                // Fall back to CLI below
+            }
+        }
         this._probe();
         const flag = muted ? '1' : '0';
+        const mutateOpts = { tracker: procTracker, timeoutMs: CMD_TIMEOUT_MS, cancelable: false, preserveOnClose: true };
         if (this._wpctlPath) {
             const res = await runAsyncCommand(
                 [this._wpctlPath, 'set-mute', '@DEFAULT_AUDIO_SINK@', flag],
-                activeProcs
+                mutateOpts
             );
             if (res.ok)
                 return true;
@@ -236,30 +446,35 @@ class AudioController {
         if (this._pactlPath) {
             const res = await runAsyncCommand(
                 [this._pactlPath, 'set-sink-mute', '@DEFAULT_SINK@', flag],
-                activeProcs
+                mutateOpts
             );
             return res.ok;
         }
         return false;
     }
 
-    async listAppStreams(activeProcs) {
+    async listAppStreams(procTracker) {
+        const gvcStreams = this.listGvcAppStreams();
+        if (gvcStreams !== null)
+            return gvcStreams;
+
         this._probe();
+        const queryOpts = { tracker: procTracker, timeoutMs: CMD_TIMEOUT_MS };
 
         // 1. Primary: pactl list sink-inputs (richest per-app metadata: name, binary, icon, volume, mute)
         if (this._pactlPath) {
-            const res = await runAsyncCommand([this._pactlPath, 'list', 'sink-inputs'], activeProcs);
+            const res = await runAsyncCommand([this._pactlPath, 'list', 'sink-inputs'], queryOpts);
             if (res.ok)
                 return this._parsePactlSinkInputs(res.stdout);
         }
 
         // 2. Fallback: wpctl status Streams section + per-stream wpctl get-volume
         if (this._wpctlPath) {
-            const statusRes = await runAsyncCommand([this._wpctlPath, 'status'], activeProcs);
+            const statusRes = await runAsyncCommand([this._wpctlPath, 'status'], queryOpts);
             if (statusRes.ok) {
                 const rawStreams = this._parseWpctlStreamIds(statusRes.stdout);
                 const detailed = await Promise.all(rawStreams.map(async (item) => {
-                    const volRes = await runAsyncCommand([this._wpctlPath, 'get-volume', item.id], activeProcs);
+                    const volRes = await runAsyncCommand([this._wpctlPath, 'get-volume', item.id], queryOpts);
                     const parsed = volRes.ok ? this._parseWpctlVolume(volRes.stdout) : null;
                     if (!parsed)
                         return null;
@@ -280,13 +495,24 @@ class AudioController {
         return [];
     }
 
-    async setAppVolume(activeProcs, stream, pct) {
-        this._probe();
+    async setAppVolume(procTracker, stream, pct) {
         const clamped = clampPct(pct);
+        if (stream.backend === 'gvc' && stream.gvcStream && this.isGvcReady()) {
+            try {
+                const maxNorm = Math.max(1, this._gvcControl.get_vol_max_norm() || 65536);
+                stream.gvcStream.volume = Math.round((clamped / 100) * maxNorm);
+                stream.gvcStream.push_volume();
+                return true;
+            } catch (_e) {
+                return false;
+            }
+        }
+        this._probe();
+        const mutateOpts = { tracker: procTracker, timeoutMs: CMD_TIMEOUT_MS, cancelable: false, preserveOnClose: true };
         if (stream.backend === 'pactl' && this._pactlPath) {
             const res = await runAsyncCommand(
                 [this._pactlPath, 'set-sink-input-volume', String(stream.id), `${clamped}%`],
-                activeProcs
+                mutateOpts
             );
             return res.ok;
         }
@@ -294,27 +520,36 @@ class AudioController {
             const scalar = (clamped / 100).toFixed(2);
             const res = await runAsyncCommand(
                 [this._wpctlPath, 'set-volume', '-l', '1.0', String(stream.id), scalar],
-                activeProcs
+                mutateOpts
             );
             return res.ok;
         }
         return false;
     }
 
-    async setAppMute(activeProcs, stream, muted) {
+    async setAppMute(procTracker, stream, muted) {
+        if (stream.backend === 'gvc' && stream.gvcStream && this.isGvcReady()) {
+            try {
+                stream.gvcStream.change_is_muted(Boolean(muted));
+                return true;
+            } catch (_e) {
+                return false;
+            }
+        }
         this._probe();
         const flag = muted ? '1' : '0';
+        const mutateOpts = { tracker: procTracker, timeoutMs: CMD_TIMEOUT_MS, cancelable: false, preserveOnClose: true };
         if (stream.backend === 'pactl' && this._pactlPath) {
             const res = await runAsyncCommand(
                 [this._pactlPath, 'set-sink-input-mute', String(stream.id), flag],
-                activeProcs
+                mutateOpts
             );
             return res.ok;
         }
         if (stream.backend === 'wpctl' && this._wpctlPath) {
             const res = await runAsyncCommand(
                 [this._wpctlPath, 'set-mute', String(stream.id), flag],
-                activeProcs
+                mutateOpts
             );
             return res.ok;
         }
@@ -826,7 +1061,7 @@ export class AeroVolumeFlyout {
         this._settings = settings;
         this._onBeforeOpen = callbacks.onBeforeOpen || null;
         this._onStateChanged = callbacks.onStateChanged || null;
-        this._audio = new AudioController();
+        this._audio = new AudioController(() => this._onAudioSignal());
         this._appSystem = Shell.AppSystem.get_default();
 
         this._isOpen = false;
@@ -834,14 +1069,15 @@ export class AeroVolumeFlyout {
         this._mixerExpanded = false;
         this._openToken = 0;
         this._anchorActor = null;
+        this._activeMonitor = null;
         this._lastLang = null;
 
         this._overlay = null;
         this._root = null;
         this._glassBackdrop = null;
-        this._stageKeyId = 0;
+        this._disconnectEscape = null;
         this._pollTimerId = 0;
-        this._activeProcs = new Set();
+        this._procTracker = new ProcessTracker();
 
         // Master UI refs
         this._deviceIcon = null;
@@ -869,6 +1105,67 @@ export class AeroVolumeFlyout {
         };
         this._appStreams = [];
         this._lastStreamsSig = '';
+
+        this._disconnectMonitorsChanged = connectMonitorsChangedAutoClose(() => {
+            if (this._isOpen)
+                this.close();
+        });
+
+        // Start native event-driven Gvc.MixerControl immediately (zero-poll live tray sync)
+        this._audio.initGvc();
+    }
+
+    _onAudioSignal() {
+        if (this._destroyed)
+            return;
+        const master = this._audio.getGvcMasterState();
+        if (!master)
+            return;
+        this._stopPollTimer();
+        if (!this._masterSlider?.isDragging) {
+            this._masterState = master;
+            if (this._isOpen)
+                this._applyMasterUi();
+            else if (this._onStateChanged)
+                this._onStateChanged({ available: master.available, volume: master.volume, muted: master.muted });
+        }
+        if (this._isOpen && this._mixerExpanded && master.available) {
+            const streams = this._audio.listGvcAppStreams() || [];
+            const sig = streams
+                .map((s) => `${s.backend}:${s.id}:${s.name}:${s.volume}:${s.muted ? 1 : 0}`)
+                .join('|');
+            if (sig !== this._lastStreamsSig) {
+                this._appStreams = streams;
+                this._lastStreamsSig = sig;
+                this._renderAppStreams();
+                this._layoutPopup();
+            }
+        }
+    }
+
+    syncInitialState() {
+        if (this._destroyed)
+            return;
+        const gvcMaster = this._audio.getGvcMasterState();
+        if (gvcMaster) {
+            this._masterState = gvcMaster;
+            this._onStateChanged?.({
+                available: gvcMaster.available,
+                volume: gvcMaster.volume,
+                muted: gvcMaster.muted,
+            });
+            return;
+        }
+        this._audio.getMasterState(this._procTracker).then((master) => {
+            if (this._destroyed || !master)
+                return;
+            this._masterState = master;
+            this._onStateChanged?.({
+                available: master.available,
+                volume: master.volume,
+                muted: master.muted,
+            });
+        }).catch(() => { /* ignore */ });
     }
 
     get isOpen() {
@@ -894,7 +1191,7 @@ export class AeroVolumeFlyout {
     open(anchorActor = null, { expandMixer = false } = {}) {
         if (this._destroyed)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = resolveFlyoutMonitor(anchorActor);
         if (!monitor)
             return;
 
@@ -905,23 +1202,12 @@ export class AeroVolumeFlyout {
         this._isOpen = true;
         this._mixerExpanded = Boolean(expandMixer);
         this._anchorActor = anchorActor;
+        this._activeMonitor = monitor;
         this._lastLang = getThemeLang(this._settings);
         const token = ++this._openToken;
 
-        const barH = getMonitorMetrics(monitor, this._settings).taskbarHeight;
-
         // Outside-click backdrop (leaves taskbar unobstructed for 1-click flyout switching)
-        this._overlay = new St.Widget({
-            x: monitor.x,
-            y: monitor.y,
-            width: monitor.width,
-            height: Math.max(1, monitor.height - barH),
-            reactive: true,
-        });
-        this._overlay.connect('button-press-event', () => {
-            this.close();
-            return Clutter.EVENT_STOP;
-        });
+        this._overlay = createFlyoutOverlay(monitor, this._settings, () => this.close());
         Main.uiGroup.add_child(this._overlay);
 
         this._root = new St.Widget({
@@ -930,13 +1216,10 @@ export class AeroVolumeFlyout {
             reactive: true,
         });
 
-        this._glassBackdrop = createGlassBackdrop({
-            styleClass: 'aero7-quick-glass',
-            blurRadius: this._settings.get_int('blur-radius'),
+        this._glassBackdrop = createFlyoutGlassBackdrop(this._settings, {
+            opacityBoost: 0.08,
+            maxOpacity: 0.78,
             brightness: 0.94,
-            tintHex: this._settings.get_string('glass-tint-color'),
-            opacity: Math.min(0.78, this._settings.get_double('glass-opacity') + 0.08),
-            streakIntensity: this._settings.get_double('streak-intensity'),
             glossSplit: 0.28,
             rimStrength: 0.86,
             radius: 7.0,
@@ -1159,18 +1442,13 @@ export class AeroVolumeFlyout {
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
 
-        // Escape key dismisses cleanly
-        this._stageKeyId = global.stage.connect('key-press-event', (_stage, ev) => {
-            if (ev.get_key_symbol() === Clutter.KEY_Escape) {
-                this.close();
-                return Clutter.EVENT_STOP;
-            }
-            return Clutter.EVENT_PROPAGATE;
-        });
+        // Escape key dismisses cleanly via captured-event regardless of focus actor
+        this._disconnectEscape = connectStageEscapeDismiss(() => this.close());
 
-        // Async initial read + live periodic refresh while open
+        // Initial read + fallback periodic refresh only when Gvc.MixerControl is unavailable
         this._refreshAudioState(token);
-        this._startPollTimer();
+        if (!this._audio.isGvcReady())
+            this._startPollTimer();
     }
 
     _setMixerExpanded(expanded) {
@@ -1200,34 +1478,38 @@ export class AeroVolumeFlyout {
     _layoutPopup() {
         if (!this._root)
             return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = resolveFlyoutMonitor(this._anchorActor, this._activeMonitor);
         if (!monitor)
             return;
-        const barH = getMonitorMetrics(monitor, this._settings).taskbarHeight;
+        const metrics = getMonitorMetrics(monitor, this._settings);
+        const barH = metrics.taskbarHeight;
+        const baseW = metrics.flyouts?.volumeWidth || metrics.toStage(Math.round(126 * metrics.density));
+        const baseH = metrics.flyouts?.volumeHeight || metrics.toStage(Math.round(272 * metrics.density));
 
-        let popW = 140;
+        let popW = Math.max(baseW, metrics.toStage(Math.round(126 * metrics.density)));
         if (this._mixerExpanded) {
             const visibleApps = Math.max(1, Math.min(4, this._appStreams.length));
-            const mixerW = this._appStreams.length > 0 ? Math.max(210, visibleApps * 102 + 24) : 230;
-            popW = Math.min(monitor.width - 24, 146 + mixerW);
+            const appColW = metrics.toStage(Math.round(96 * metrics.density));
+            const mixerW = this._appStreams.length > 0
+                ? Math.max(metrics.toStage(Math.round(190 * metrics.density)), visibleApps * appColW + metrics.toStage(20))
+                : metrics.toStage(Math.round(205 * metrics.density));
+            popW = Math.min(monitor.width - 24, popW + metrics.toStage(12) + mixerW);
         }
         const hasBanner = Boolean(this._statusBanner && this._statusBanner.visible);
-        const popH = Math.min(monitor.height - barH - 20, hasBanner ? 344 : 318);
+        const bannerExtra = hasBanner ? metrics.toStage(Math.round(24 * metrics.density)) : 0;
+        const popH = Math.min(monitor.height - barH - 20, baseH + bannerExtra);
 
-        this._root.set_size(popW, popH);
-        if (this._glassBackdrop?.actor)
-            this._glassBackdrop.actor.set_size(popW, popH);
-
-        // Anchor smoothly above the volume tray icon (right-clamped cleanly to monitor edge)
-        let targetX = monitor.x + monitor.width - popW - 10;
-        if (!this._mixerExpanded && this._anchorActor && this._anchorActor.get_stage()) {
-            const [ax] = this._anchorActor.get_transformed_position();
-            const [aw] = this._anchorActor.get_transformed_size();
-            targetX = Math.round(ax + aw / 2 - popW / 2);
-        }
-        const x = Math.max(monitor.x + 8, Math.min(targetX, monitor.x + monitor.width - popW - 8));
-        const y = Math.max(monitor.y + 8, monitor.y + monitor.height - barH - popH - 6);
-        this._root.set_position(x, y);
+        positionFlyoutPopup(this._root, this._glassBackdrop, {
+            monitor,
+            settings: this._settings,
+            anchorActor: this._anchorActor,
+            width: popW,
+            height: popH,
+            centerOnAnchor: !this._mixerExpanded,
+            edgeMargin: 8,
+            bottomGap: 6,
+            rightFallbackPad: 10,
+        });
     }
 
     _volumeIconName(pct, muted) {
@@ -1305,8 +1587,8 @@ export class AeroVolumeFlyout {
         const token = this._openToken;
         (async () => {
             if (wasMuted && pct > 0)
-                await this._audio.setMasterMute(this._activeProcs, false);
-            await this._audio.setMasterVolume(this._activeProcs, pct);
+                await this._audio.setMasterMute(this._procTracker, false);
+            await this._audio.setMasterVolume(this._procTracker, pct);
             if (isCommit && !this._destroyed && token === this._openToken && !this._masterState.muted && pct > 0)
                 this._audio.playVolumeFeedback();
         })().catch(() => { /* ignore */ });
@@ -1320,7 +1602,7 @@ export class AeroVolumeFlyout {
         this._applyMasterUi();
 
         const token = this._openToken;
-        this._audio.setMasterMute(this._activeProcs, nextMuted).then(() => {
+        this._audio.setMasterMute(this._procTracker, nextMuted).then(() => {
             if (!this._destroyed && token === this._openToken && !nextMuted && this._masterState.volume > 0)
                 this._audio.playVolumeFeedback();
         }).catch(() => { /* ignore */ });
@@ -1468,14 +1750,14 @@ export class AeroVolumeFlyout {
                     syncStripUi();
                     (async () => {
                         if (wasMuted && pct > 0)
-                            await this._audio.setAppMute(this._activeProcs, stream, false);
-                        await this._audio.setAppVolume(this._activeProcs, stream, pct);
+                            await this._audio.setAppMute(this._procTracker, stream, false);
+                        await this._audio.setAppVolume(this._procTracker, stream, pct);
                     })().catch(() => { /* ignore */ });
                 },
                 onCommit: (pct) => {
                     stream.volume = clampPct(pct);
                     syncStripUi();
-                    this._audio.setAppVolume(this._activeProcs, stream, pct).catch(() => { /* ignore */ });
+                    this._audio.setAppVolume(this._procTracker, stream, pct).catch(() => { /* ignore */ });
                 },
             });
             this._appSliders.push(slider);
@@ -1484,7 +1766,7 @@ export class AeroVolumeFlyout {
             muteBtn.connect('clicked', () => {
                 stream.muted = !stream.muted;
                 syncStripUi();
-                this._audio.setAppMute(this._activeProcs, stream, stream.muted).catch(() => { /* ignore */ });
+                this._audio.setAppMute(this._procTracker, stream, stream.muted).catch(() => { /* ignore */ });
             });
             col.add_child(muteBtn);
 
@@ -1494,7 +1776,7 @@ export class AeroVolumeFlyout {
 
     async _refreshAudioState(token) {
         try {
-            const master = await this._audio.getMasterState(this._activeProcs);
+            const master = await this._audio.getMasterState(this._procTracker);
             if (this._destroyed || !this._isOpen || token !== this._openToken)
                 return;
 
@@ -1504,7 +1786,7 @@ export class AeroVolumeFlyout {
             }
 
             if (this._mixerExpanded && master.available) {
-                const streams = await this._audio.listAppStreams(this._activeProcs);
+                const streams = await this._audio.listAppStreams(this._procTracker);
                 if (this._destroyed || !this._isOpen || token !== this._openToken)
                     return;
                 const sig = streams
@@ -1527,8 +1809,10 @@ export class AeroVolumeFlyout {
 
     _startPollTimer() {
         this._stopPollTimer();
+        if (this._audio.isGvcReady())
+            return;
         this._pollTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_INTERVAL_MS, () => {
-            if (this._destroyed || !this._isOpen) {
+            if (this._destroyed || !this._isOpen || this._audio.isGvcReady()) {
                 this._pollTimerId = 0;
                 return GLib.SOURCE_REMOVE;
             }
@@ -1549,14 +1833,10 @@ export class AeroVolumeFlyout {
         if (!this._isOpen || this._destroyed)
             return;
 
-        if (this._glassBackdrop) {
-            this._glassBackdrop.updateGlass({
-                tintHex: this._settings.get_string('glass-tint-color'),
-                opacity: Math.min(0.78, this._settings.get_double('glass-opacity') + 0.08),
-                blurRadius: this._settings.get_int('blur-radius'),
-                streakIntensity: this._settings.get_double('streak-intensity'),
-            });
-        }
+        updateFlyoutGlassBackdrop(this._glassBackdrop, this._settings, {
+            opacityBoost: 0.08,
+            maxOpacity: 0.78,
+        });
 
         const curLang = getThemeLang(this._settings);
         if (this._lastLang && curLang !== this._lastLang) {
@@ -1574,11 +1854,11 @@ export class AeroVolumeFlyout {
         this._isOpen = false;
         this._lastStreamsSig = '';
         this._stopPollTimer();
-        cancelActiveProcs(this._activeProcs);
+        this._procTracker.cancelAll();
 
-        if (this._stageKeyId) {
-            try { global.stage.disconnect(this._stageKeyId); } catch (_e) { /* ignore */ }
-            this._stageKeyId = 0;
+        if (this._disconnectEscape) {
+            this._disconnectEscape();
+            this._disconnectEscape = null;
         }
 
         if (this._masterSlider) {
@@ -1615,6 +1895,16 @@ export class AeroVolumeFlyout {
     destroy() {
         this._destroyed = true;
         this.close();
+        this._procTracker.cancelAll({ includePreserved: true });
+        if (this._disconnectMonitorsChanged) {
+            this._disconnectMonitorsChanged();
+            this._disconnectMonitorsChanged = null;
+        }
+        if (this._audio) {
+            this._audio.destroy();
+            this._audio = null;
+        }
+        this._activeMonitor = null;
         this._anchorActor = null;
         this._onBeforeOpen = null;
         this._onStateChanged = null;

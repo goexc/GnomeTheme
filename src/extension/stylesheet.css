@@ -74,8 +74,9 @@
     text-shadow: 0 1px 3px rgba(0, 10, 22, 0.96);
 }
 
+/* ADR-0003: Text scales independently via text-scaling-factor; -125 classes adjust layout/shadow only (no double font scaling) */
 .aero7-task-btn-label-125 {
-    font-size: 10pt;
+    font-size: 9pt;
 }
 
 /* === RIGHT SYSTEM TRAY & CLOCK === */
@@ -146,7 +147,7 @@
 
 .aero7-clock-box-125 .aero7-clock-time,
 .aero7-clock-box-125 .aero7-clock-date {
-    font-size: 10pt;
+    font-size: 9pt;
 }
 
 /* === SHOW DESKTOP AERO PEEK STRIP (Cairo-sculpted crystal glass) === */
@@ -275,7 +276,8 @@
     border-radius: 2px;
 }
 
-.aero7-start-app-btn:hover {
+.aero7-start-app-btn:hover,
+.aero7-start-app-btn.keyboard-selected {
     border: 1px solid #7da2ce;
     background-gradient-direction: vertical;
     background-gradient-start: #dcecfd;
@@ -292,27 +294,27 @@
 }
 
 .aero7-start-app-label {
-    font-size: 9.6pt;
+    font-size: 9pt;
     color: #000000;
 }
 
 .aero7-start-menu-125 .aero7-start-app-label {
-    font-size: 11.0pt;
+    font-size: 9pt;
 }
 
 .aero7-start-allprog-label {
-    font-size: 9.2pt;
+    font-size: 8.8pt;
     color: #000000;
 }
 
 .aero7-start-menu-125 .aero7-start-allprog-label {
-    font-size: 10.5pt;
+    font-size: 8.8pt;
 }
 
 .aero7-start-empty-label {
     padding: 16px 8px;
     color: #5b6a7a;
-    font-size: 9.2pt;
+    font-size: 8.8pt;
 }
 
 .aero7-start-left-sep {
@@ -331,13 +333,13 @@
     border-radius: 3px;
     border: 1px solid transparent;
     color: #000000;
-    font-size: 9.6pt;
+    font-size: 9pt;
     font-weight: 500;
 }
 
 .aero7-start-menu-125 .aero7-start-all-programs-btn {
     padding: 5px 9px;
-    font-size: 10.8pt;
+    font-size: 9pt;
 }
 
 .aero7-start-all-programs-btn:hover {
@@ -366,7 +368,7 @@
     border: 1px solid #7f9db9;
     border-top-color: #5d7c9c;
     background-color: #ffffff;
-    box-shadow: inset 0 1px 2px rgba(20, 48, 82, 0.16), 0 1px 0 rgba(255, 255, 255, 0.72);
+    box-shadow: inset 0 1px 2px rgba(20, 48, 82, 0.16);
 }
 
 .aero7-start-search-entry,
@@ -386,7 +388,7 @@
 .aero7-start-menu-125 .aero7-start-search-entry,
 .aero7-start-menu-125 .aero7-start-search-entry:focus,
 .aero7-start-menu-125 .aero7-start-search-entry:hover {
-    font-size: 10.6pt;
+    font-size: 9pt;
 }
 
 .aero7-start-search-entry StLabel.hint-text {
@@ -452,13 +454,13 @@
 .aero7-start-place-label {
     padding: 3px 10px;
     color: #ffffff;
-    font-size: 9.8pt;
+    font-size: 9pt;
     font-weight: 500;
     text-shadow: none;
 }
 
 .aero7-start-menu-125 .aero7-start-place-label {
-    font-size: 11.0pt;
+    font-size: 9pt;
 }
 
 /* Fine tapered Win7 dual-line etched glass group divider (Cairo-painted) */
@@ -500,13 +502,13 @@
 
 .aero7-start-shutdown-label {
     color: #ffffff;
-    font-size: 9.6pt;
+    font-size: 9pt;
     font-weight: 500;
     text-shadow: none;
 }
 
 .aero7-start-menu-125 .aero7-start-shutdown-label {
-    font-size: 10.8pt;
+    font-size: 9pt;
 }
 
 .aero7-start-power-sub-btn,
@@ -529,7 +531,7 @@
     border-radius: 2px;
     border: 1px solid #979797;
     background-color: #f0f0f0;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92), 2px 4px 14px rgba(0, 12, 28, 0.40);
+    box-shadow: 2px 4px 14px rgba(0, 12, 28, 0.40);
 }
 
 .aero7-power-menu-item {
@@ -538,7 +540,7 @@
     border: 1px solid transparent;
     background-color: transparent;
     color: #16181c;
-    font-size: 10.2pt;
+    font-size: 9pt;
 }
 
 .aero7-power-menu-item:hover {
@@ -558,7 +560,7 @@
 
 .aero7-power-menu-label {
     color: #16181c;
-    font-size: 10.2pt;
+    font-size: 9pt;
 }
 
 .aero7-power-menu-sep {
@@ -601,33 +603,35 @@
 }
 
 .aero7-peek-card-header {
-    spacing: 6px;
-    max-width: 216px;
+    spacing: 5px;
+    padding: 0;
+    margin: 0;
 }
 
 .aero7-peek-card-title {
-    font-size: 8.8pt;
+    min-width: 0;
+    font-size: 8.5pt;
     color: #ffffff;
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
 
 .aero7-peek-close-btn {
-    width: 20px;
-    height: 18px;
+    padding: 0;
+    margin: 0;
+    border: none;
     border-radius: 3px;
-    color: #ffffff;
-    font-size: 10pt;
-    font-weight: 700;
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    background-color: rgba(180, 40, 32, 0.52);
+    background-color: transparent;
+    background-gradient-direction: none;
+    box-shadow: none;
+    transition-duration: 90ms;
 }
 
 .aero7-peek-close-btn:hover {
-    border-color: #ffd0cc;
-    background-gradient-direction: vertical;
-    background-gradient-start: #ff8a7e;
-    background-gradient-end: #cf1f15;
-    box-shadow: 0 0 8px rgba(255, 86, 68, 0.9);
+    box-shadow: 0 0 8px rgba(255, 76, 48, 0.88);
+}
+
+.aero7-peek-close-btn:active {
+    box-shadow: 0 0 4px rgba(180, 32, 12, 0.68);
 }
 
 .aero7-peek-preview-frame {
@@ -681,20 +685,20 @@
 }
 
 .aero7-quick-time-big {
-    font-size: 22pt;
+    font-size: 18pt;
     font-weight: 300;
     color: #ffffff;
     text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
 }
 
 .aero7-quick-date-big {
-    font-size: 9.5pt;
+    font-size: 9pt;
     color: rgba(235, 246, 255, 0.95);
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
 
 .aero7-quick-section-title {
-    font-size: 8.8pt;
+    font-size: 8.5pt;
     font-weight: 600;
     color: #ffffff;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
@@ -796,28 +800,28 @@
 
 /* === LIVE CAIRO ANALOG CLOCK & CALENDAR FLYOUT === */
 .aero7-clock-flyout-frame {
-    padding: 8px;
+    padding: 6px;
 }
 
 .aero7-clock-flyout-body {
-    padding: 10px;
-    spacing: 10px;
+    padding: 8px;
+    spacing: 8px;
     border-radius: 4px;
     background-color: rgba(255, 255, 255, 0.96);
     border: 1px solid rgba(20, 48, 78, 0.42);
 }
 
 .aero7-cal-col {
-    spacing: 4px;
+    spacing: 3px;
 }
 
 .aero7-cal-nav {
-    padding-bottom: 4px;
+    padding-bottom: 3px;
 }
 
 .aero7-cal-nav-btn {
-    width: 24px;
-    height: 22px;
+    width: 22px;
+    height: 20px;
     border-radius: 3px;
     color: #1c3a5c;
     border: 1px solid transparent;
@@ -829,7 +833,7 @@
 }
 
 .aero7-cal-title {
-    font-size: 9.2pt;
+    font-size: 9pt;
     font-weight: 600;
     color: #143252;
 }
@@ -842,9 +846,9 @@
 }
 
 .aero7-cal-day {
-    font-size: 8.8pt;
+    font-size: 8.5pt;
     color: #162230;
-    padding: 3px 0;
+    padding: 2px 0;
     border-radius: 3px;
     border: 1px solid transparent;
 }
@@ -870,13 +874,13 @@
 }
 
 .aero7-analog-digital {
-    font-size: 11.5pt;
+    font-size: 10pt;
     font-weight: 600;
     color: #153152;
 }
 
 .aero7-analog-weekday {
-    font-size: 8.8pt;
+    font-size: 8.5pt;
     color: #4a627c;
 }
 
@@ -901,7 +905,7 @@
 }
 
 .aero7-flip3d-card-title {
-    font-size: 9.2pt;
+    font-size: 9pt;
     font-weight: 500;
     color: #ffffff;
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
@@ -924,7 +928,7 @@
 }
 
 .aero7-flip3d-active-title {
-    font-size: 11pt;
+    font-size: 9.5pt;
     font-weight: 600;
     color: #ffffff;
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
@@ -942,34 +946,35 @@
 }
 
 .aero7-desktop-tile {
-    padding: 6px 4px 4px 4px;
-    spacing: 5px;
+    padding: 5px 4px 5px 4px;
+    spacing: 4px;
     border-radius: 3px;
     border: 1px solid transparent;
     background-color: transparent;
 }
 
 .aero7-desktop-tile:hover {
-    border: 1px solid rgba(190, 226, 255, 0.72);
+    border: 1px solid rgba(190, 226, 255, 0.78);
     background-gradient-direction: vertical;
-    background-gradient-start: rgba(228, 245, 255, 0.28);
+    background-gradient-start: rgba(228, 245, 255, 0.26);
     background-gradient-end: rgba(154, 210, 255, 0.16);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
 }
 
 .aero7-desktop-tile.selected {
-    border: 1px solid rgba(140, 204, 255, 0.94);
+    border: 1px solid rgba(146, 206, 255, 0.92);
     background-gradient-direction: vertical;
     background-gradient-start: rgba(176, 224, 255, 0.44);
     background-gradient-end: rgba(84, 168, 242, 0.36);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.74), 0 1px 4px rgba(0, 22, 48, 0.26);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
 }
 
 .aero7-desktop-tile.selected:hover {
-    border: 1px solid rgba(178, 224, 255, 0.98);
+    border: 1px solid rgba(178, 224, 255, 0.96);
     background-gradient-direction: vertical;
     background-gradient-start: rgba(196, 234, 255, 0.52);
     background-gradient-end: rgba(98, 178, 248, 0.44);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.50);
 }
 
 .aero7-desktop-tile.drop-target {
@@ -977,12 +982,12 @@
     background-gradient-direction: vertical;
     background-gradient-start: rgba(120, 214, 255, 0.50);
     background-gradient-end: rgba(48, 146, 232, 0.48);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 0 10px rgba(102, 206, 255, 0.65);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.56);
 }
 
 .aero7-desktop-tile-ghost {
-    padding: 6px 4px 4px 4px;
-    spacing: 5px;
+    padding: 5px 4px 5px 4px;
+    spacing: 4px;
     border-radius: 3px;
     border: 1px solid rgba(164, 218, 255, 0.86);
     background-gradient-direction: vertical;
@@ -995,7 +1000,7 @@
     border-radius: 3px;
     border: 1px solid rgba(206, 236, 255, 0.78);
     background-color: rgba(120, 196, 255, 0.16);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
 }
 
 .aero7-desktop-marquee {
@@ -1035,16 +1040,16 @@
 }
 
 .aero7-desktop-label-125 {
-    font-size: 10.5pt;
+    font-size: 9pt;
     text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.98);
 }
 
 .aero7-desktop-label-125.aero7-desktop-label-small {
-    font-size: 9.6pt;
+    font-size: 8.4pt;
 }
 
 .aero7-desktop-label-125.aero7-desktop-label-large {
-    font-size: 11pt;
+    font-size: 9.6pt;
 }
 
 /* === CLASSIC WINDOWS 7 DESKTOP CONTEXT MENU === */
@@ -1113,19 +1118,19 @@
 }
 
 .aero7-rename-title {
-    font-size: 9.8pt;
+    font-size: 9pt;
     font-weight: 600;
     color: #133254;
 }
 
 .aero7-rename-entry {
-    padding: 5px 8px;
+    padding: 4px 7px;
     border-radius: 2px;
     border: 1px solid #569de5;
     background-color: #ffffff;
     color: #141c24;
     caret-color: #141c24;
-    font-size: 9.2pt;
+    font-size: 9pt;
 }
 
 .aero7-rename-btn {
@@ -1255,7 +1260,7 @@
 }
 
 .aero7-vol-pct-label {
-    font-size: 9.6pt;
+    font-size: 9pt;
     font-weight: 700;
     color: #12375c;
 }
@@ -1265,7 +1270,7 @@
 }
 
 .aero7-vol-app-pct {
-    font-size: 8.8pt;
+    font-size: 8.5pt;
 }
 
 .aero7-vol-slider-canvas {
@@ -1361,7 +1366,7 @@
 }
 
 .aero7-net-title {
-    font-size: 9.8pt;
+    font-size: 9pt;
     font-weight: 700;
     color: #143252;
 }
@@ -1651,7 +1656,7 @@
 }
 
 .aero7-ac-header-title {
-    font-size: 9.6pt;
+    font-size: 9pt;
     font-weight: 700;
     color: #14365c;
 }
@@ -1793,7 +1798,7 @@
     border: 1px solid transparent;
     background-color: transparent;
     color: #60748a;
-    font-size: 10pt;
+    font-size: 9pt;
     font-weight: 700;
 }
 
@@ -1824,7 +1829,7 @@
 .aero7-ac-swatch-btn {
     border-radius: 4px;
     border: 1px solid rgba(20, 48, 78, 0.45);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58), 0 1px 3px rgba(0, 0, 0, 0.22);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58);
 }
 
 .aero7-ac-swatch-btn:hover {
@@ -1834,7 +1839,7 @@
 
 .aero7-ac-swatch-btn.active {
     border: 2px solid #0e4c8a;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92), 0 0 6px rgba(42, 134, 224, 0.72);
+    box-shadow: 0 0 6px rgba(42, 134, 224, 0.72);
 }
 
 .aero7-ac-control-row {
@@ -2015,7 +2020,7 @@
 }
 
 .aero7-bat-pct-title {
-    font-size: 9.8pt;
+    font-size: 9pt;
     font-weight: 700;
     color: #132c48;
 }
@@ -2063,7 +2068,7 @@
 }
 
 .aero7-bat-radio {
-    font-size: 10pt;
+    font-size: 9pt;
     color: #6c8196;
 }
 
@@ -2102,7 +2107,7 @@
 }
 
 .aero7-ime-header-title {
-    font-size: 9.4pt;
+    font-size: 9pt;
     font-weight: 700;
     color: #14365c;
 }
@@ -2175,7 +2180,7 @@
 }
 
 .aero7-ime-check {
-    font-size: 10pt;
+    font-size: 9pt;
     font-weight: 700;
     color: #1660ad;
 }
@@ -2217,7 +2222,7 @@
 }
 
 .aero7-alttab-active-title {
-    font-size: 10.5pt;
+    font-size: 9.5pt;
     font-weight: 700;
     color: #ffffff;
     text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
@@ -2254,10 +2259,11 @@
 
 .aero7-alttab-card.selected {
     border: 1px solid rgba(158, 224, 255, 0.96);
+    border-top-color: rgba(240, 250, 255, 0.98);
     background-gradient-direction: vertical;
     background-gradient-start: rgba(216, 244, 255, 0.46);
     background-gradient-end: rgba(72, 164, 244, 0.28);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 14px rgba(102, 198, 255, 0.74);
+    box-shadow: 0 0 14px rgba(102, 198, 255, 0.74);
 }
 
 .aero7-alttab-card-header {
@@ -2270,7 +2276,7 @@
 }
 
 .aero7-alttab-card-title {
-    font-size: 8.6pt;
+    font-size: 8.5pt;
     color: #ffffff;
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
 }
