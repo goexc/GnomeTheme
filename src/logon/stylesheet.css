@@ -17,7 +17,7 @@
   box-shadow: none;
   margin-top: 0px;
   spacing: 0px;
-  font-family: Segoe UI, Noto Sans, Noto Sans CJK SC, sans-serif;
+  font-family: Segoe UI, Microsoft YaHei, Selawik, Noto Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif;
 }
 
 .aero7-gdm-dialog .login-dialog-prompt-entry-area,
@@ -42,8 +42,18 @@
   text-shadow: 0 1px 6px rgba(0, 8, 22, 0.94);
 }
 
+/* ADR-0003 — Win7 125% UI baseline typography on 100% integer compositor */
+.aero7-lock-username {
+  font-size: 24px;
+}
+
+.aero7-gdm-tile-username {
+  font-size: 16px;
+}
+
 .aero7-lock-status {
   color: rgba(236, 246, 255, 0.92);
+  font-size: 13.5px;
   font-weight: 400;
   text-shadow: 0 1px 3px rgba(0, 8, 22, 0.90);
 }
@@ -59,7 +69,8 @@
   border-color: transparent;
   background-color: transparent;
   background-gradient-direction: none;
-  font-family: Segoe UI, DejaVu Sans, Noto Sans, Noto Sans CJK SC, sans-serif;
+  font-family: Segoe UI, Microsoft YaHei, Selawik, Noto Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif;
+  font-size: 15px;
   color: #000000;
   caret-color: transparent;
   caret-size: 1px;
