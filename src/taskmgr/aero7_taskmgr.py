@@ -29,6 +29,8 @@ Features:
 
 from __future__ import annotations
 
+import dataclasses
+import math
 import os
 import shutil
 import signal
@@ -38,8 +40,9 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -65,17 +68,25 @@ from win10_table import ColumnDef, TableRow, Win10Table, Win10TabStrip  # noqa: 
 
 try:
     from aero7_window import (  # noqa: E402
+        GLASS_GSETTINGS_KEYS,
         Aero7DialogWindow,
+        Win32MenuPopover,
         ensure_aero7_css,
+        ensure_dynamic_glass_sync,
         make_color_icon,
+        refresh_dynamic_glass_css,
         show_aero7_confirm_dialog,
     )
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps" / "common"))
     from aero7_window import (  # noqa: E402
+        GLASS_GSETTINGS_KEYS,
         Aero7DialogWindow,
+        Win32MenuPopover,
         ensure_aero7_css,
+        ensure_dynamic_glass_sync,
         make_color_icon,
+        refresh_dynamic_glass_css,
         show_aero7_confirm_dialog,
     )
 
@@ -90,6 +101,161 @@ SPEED_INTERVALS_MS = {
 }
 
 USERS_POLL_INTERVAL_SEC = 5.0
+
+TAB_ALIASES: dict[str, str] = {
+    "processes": "processes",
+    "proc": "processes",
+    "process": "processes",
+    "performance": "performance",
+    "perf": "performance",
+    "startup": "startup",
+    "users": "users",
+    "user": "users",
+    "details": "details",
+    "detail": "details",
+    "services": "services",
+    "service": "services",
+    "svc": "services",
+}
+
+PERF_CARD_ALIASES: dict[str, str] = {
+    "cpu": "cpu",
+    "memory": "memory",
+    "mem": "memory",
+    "ram": "memory",
+    "disk": "disk",
+    "network": "network",
+    "net": "network",
+    "gpu": "gpu",
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class TaskMgrCliOptions:
+    tab: str | None = None
+    compact: bool | None = None
+    perf_card: str | None = None
+
+
+def parse_cli_args(argv: Sequence[str]) -> TaskMgrCliOptions:
+    """Parse Task Manager CLI arguments (supports both `--tab X` and `--tab=X`)."""
+    tab: str | None = None
+    compact: bool | None = None
+    perf_card: str | None = None
+
+    args = [str(a) for a in argv]
+    idx = 0
+    n = len(args)
+    while idx < n:
+        arg = args[idx]
+        if arg in ("--tab", "-t"):
+            if idx + 1 < n:
+                cand = args[idx + 1].strip().lower()
+                resolved = TAB_ALIASES.get(cand)
+                if resolved in VALID_TABS:
+                    tab = resolved
+                idx += 2
+                continue
+        elif arg.startswith("--tab=") or arg.startswith("-t="):
+            cand = arg.split("=", 1)[1].strip().lower()
+            resolved = TAB_ALIASES.get(cand)
+            if resolved in VALID_TABS:
+                tab = resolved
+        elif arg in ("--perf-card", "--card"):
+            if idx + 1 < n:
+                cand = args[idx + 1].strip().lower()
+                if cand in PERF_CARD_ALIASES:
+                    perf_card = PERF_CARD_ALIASES[cand]
+                elif cand.startswith(("disk:", "net:", "gpu:")):
+                    perf_card = cand
+                idx += 2
+                continue
+        elif arg.startswith("--perf-card=") or arg.startswith("--card="):
+            cand = arg.split("=", 1)[1].strip().lower()
+            if cand in PERF_CARD_ALIASES:
+                perf_card = PERF_CARD_ALIASES[cand]
+            elif cand.startswith(("disk:", "net:", "gpu:")):
+                perf_card = cand
+        elif arg in ("--compact", "--fewer-details"):
+            compact = True
+        elif arg in ("--detailed", "--more-details"):
+            compact = False
+        idx += 1
+
+    if perf_card is not None and tab is None:
+        tab = "performance"
+
+    return TaskMgrCliOptions(tab=tab, compact=compact, perf_card=perf_card)
+
+
+class _Win10ChevronCircle(Gtk.DrawingArea):
+    """Mathematically centered 18x18 Win10 footer disclosure chevron circle (^ / v)."""
+
+    def __init__(self, point_up: bool = True) -> None:
+        super().__init__()
+        self._point_up = bool(point_up)
+        self._hovered = False
+        self.add_css_class("win10-chevron-circle-canvas")
+        self.set_content_width(18)
+        self.set_content_height(18)
+        self.set_size_request(18, 18)
+        self.set_valign(Gtk.Align.CENTER)
+        self.set_draw_func(self._on_draw)
+
+    def set_point_up(self, point_up: bool) -> None:
+        val = bool(point_up)
+        if self._point_up != val:
+            self._point_up = val
+            self.queue_draw()
+
+    def set_hovered(self, hovered: bool) -> None:
+        val = bool(hovered)
+        if self._hovered != val:
+            self._hovered = val
+            self.queue_draw()
+
+    def _on_draw(self, _area, cr, w: int, h: int) -> None:
+        cx = w / 2.0
+        cy = h / 2.0
+        r = max(5.5, min(w, h) / 2.0 - 1.0)
+        aa = getattr(cairo, "ANTIALIAS_BEST", cairo.ANTIALIAS_DEFAULT)
+        cr.set_antialias(aa)
+
+        # Clean white interior fill
+        cr.arc(cx, cy, r, 0.0, math.tau)
+        if self._hovered:
+            cr.set_source_rgb(0.945, 0.980, 1.0)
+        else:
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.fill()
+
+        # Crisp 1px outer ring
+        cr.arc(cx, cy, r, 0.0, math.tau)
+        if self._hovered:
+            cr.set_source_rgb(0.0, 0.471, 0.843)  # #0078D7
+        else:
+            cr.set_source_rgb(0.463, 0.463, 0.463)  # #767676
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+        # Crisp centered chevron (^ for Fewer details, v for More details)
+        if self._hovered:
+            cr.set_source_rgb(0.0, 0.471, 0.843)
+        else:
+            cr.set_source_rgb(0.20, 0.20, 0.20)
+        cr.set_line_width(1.25)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.new_path()
+        if self._point_up:
+            cr.move_to(cx - 3.3, cy + 1.5)
+            cr.line_to(cx, cy - 1.9)
+            cr.line_to(cx + 3.3, cy + 1.5)
+        else:
+            cr.move_to(cx - 3.3, cy - 1.5)
+            cr.line_to(cx, cy + 1.9)
+            cr.line_to(cx + 3.3, cy - 1.5)
+        cr.stroke()
 
 
 def _zero_dq() -> deque[float]:
@@ -120,11 +286,13 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         app: Gtk.Application,
         initial_tab: str | None = None,
         start_compact: bool | None = None,
+        initial_perf_card: str | None = None,
     ) -> None:
         super().__init__(application=app)
         self._initializing: bool = True
         self._prefs: TaskMgrPrefs = load_prefs()
         self._prefs_save_id: int = 0
+        self._gsettings_signal_ids: list[tuple[Any, int]] = []
 
         self._saved_size: tuple[int, int] = (self._prefs.window_width, self._prefs.window_height)
         self._is_maximized: bool = self._prefs.maximized
@@ -134,11 +302,18 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
         self.gsettings = load_aero7_gsettings()
         self.i18n = I18n(self.gsettings)
+        ensure_dynamic_glass_sync(self.gsettings)
         if self.gsettings is not None:
-            try:
-                self.gsettings.connect("changed::theme-language", self._on_lang_changed)
-            except Exception:
-                pass
+            for sig_key, cb in (
+                ("changed::theme-language", self._on_lang_changed),
+                *((f"changed::{k}", self._on_glass_setting_changed) for k in GLASS_GSETTINGS_KEYS),
+            ):
+                try:
+                    hid = self.gsettings.connect(sig_key, cb)
+                    if hid:
+                        self._gsettings_signal_ids.append((self.gsettings, int(hid)))
+                except Exception:
+                    pass
 
         self.telemetry = backend.SystemTelemetry(lang=self.i18n.lang)
 
@@ -155,6 +330,8 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         else:
             self.compact_mode = self._prefs.compact_mode
 
+        self._initial_perf_card: str | None = initial_perf_card
+
         self.summary_view: bool = False
         self.update_speed: str = self._prefs.update_speed
         self.always_on_top: bool = self._prefs.always_on_top
@@ -168,7 +345,7 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         self._filter_text: str = ""
         self._expanded_groups: set[str] = set()
         self._expanded_users: set[str] = set()
-        self._active_popover: Gtk.Popover | None = None
+        self._active_popover: Win32MenuPopover | None = None
         self._active_menu_btn: Gtk.Button | None = None
 
         # Telemetry & Ring Buffers
@@ -219,12 +396,14 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         if self.always_on_top:
             GLib.idle_add(self._apply_always_on_top_idle)
 
-        # Track window geometry, maximize state & active-focus Ctrl-pause safety
+        # Track window geometry, maximize state & active-focus frame/Ctrl-pause sync
         self.connect("notify::default-width", self._on_window_geometry_changed)
         self.connect("notify::default-height", self._on_window_geometry_changed)
         self.connect("notify::maximized", self._on_window_maximized_changed)
         self.connect("notify::is-active", self._on_window_active_changed)
         self.connect("close-request", self._on_close_request)
+        self.connect("destroy", self._on_destroy_cleanup)
+        self._on_window_active_changed()
 
         self._initializing = False
 
@@ -344,8 +523,22 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self._is_maximized = bool(self.is_maximized())
             self._schedule_save_prefs()
 
+    def _on_glass_setting_changed(self, settings: Gio.Settings, _key: str = "") -> None:
+        refresh_dynamic_glass_css(settings=settings)
+
     def _on_window_active_changed(self, *_args: Any) -> None:
-        if not self.is_active() and self._ctrl_paused:
+        active = bool(self.is_active())
+        if active:
+            self.remove_css_class("aero7-tm-inactive")
+        else:
+            self.add_css_class("aero7-tm-inactive")
+        if hasattr(self, "tabstrip") and hasattr(self.tabstrip, "set_window_active"):
+            self.tabstrip.set_window_active(active)
+        if hasattr(self, "proc_table"):
+            for tbl in self._table_registry().values():
+                if hasattr(tbl, "set_window_active"):
+                    tbl.set_window_active(active)
+        if not active and self._ctrl_paused:
             self._ctrl_paused = False
             self._sync_paused_badge()
 
@@ -466,14 +659,19 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         self.btn_details_toggle = Gtk.Button()
         self.btn_details_toggle.add_css_class("flat")
         self.btn_details_toggle.add_css_class("win10-details-toggle")
-        tog_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        self.lbl_chev = Gtk.Label(label="⌃")
-        self.lbl_chev.add_css_class("win10-chevron-circle")
-        self.lbl_chev.set_valign(Gtk.Align.CENTER)
+        self.btn_details_toggle.set_valign(Gtk.Align.CENTER)
+        tog_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        tog_box.set_valign(Gtk.Align.CENTER)
+        self.chev_icon = _Win10ChevronCircle(point_up=True)
         self.lbl_details_toggle = Gtk.Label(label=self._t("footer.fewer"))
-        tog_box.append(self.lbl_chev)
+        self.lbl_details_toggle.set_valign(Gtk.Align.CENTER)
+        tog_box.append(self.chev_icon)
         tog_box.append(self.lbl_details_toggle)
         self.btn_details_toggle.set_child(tog_box)
+        tog_mot = Gtk.EventControllerMotion()
+        tog_mot.connect("enter", lambda *_a: self.chev_icon.set_hovered(True))
+        tog_mot.connect("leave", lambda *_a: self.chev_icon.set_hovered(False))
+        self.btn_details_toggle.add_controller(tog_mot)
         self.btn_details_toggle.connect("clicked", lambda _b: self._apply_compact_mode(not self.compact_mode))
         self.footer.append(self.btn_details_toggle)
 
@@ -481,10 +679,12 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         self.lbl_paused.add_css_class("win10-paused-badge")
         self.lbl_paused.set_hexpand(True)
         self.lbl_paused.set_halign(Gtk.Align.CENTER)
+        self.lbl_paused.set_valign(Gtk.Align.CENTER)
         self.footer.append(self.lbl_paused)
 
         self.btn_secondary_action = Gtk.Button(label=self._t("footer.disconnect"))
         self.btn_secondary_action.add_css_class("win10-action-btn")
+        self.btn_secondary_action.set_valign(Gtk.Align.CENTER)
         self.btn_secondary_action.set_visible(False)
         self.btn_secondary_action.set_sensitive(False)
         self.btn_secondary_action.connect("clicked", self._on_secondary_action_clicked)
@@ -492,6 +692,7 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
         self.btn_primary_action = Gtk.Button(label=self._t("footer.end_task"))
         self.btn_primary_action.add_css_class("win10-action-btn")
+        self.btn_primary_action.set_valign(Gtk.Align.CENTER)
         self.btn_primary_action.set_sensitive(False)
         self.btn_primary_action.connect("clicked", self._on_primary_action_clicked)
         self.footer.append(self.btn_primary_action)
@@ -594,16 +795,18 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         widget.add_controller(click)
 
     def _make_perf_header(self) -> tuple[Gtk.Box, Gtk.Label, Gtk.Label]:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        row.set_margin_bottom(8)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row.set_margin_bottom(6)
         lbl_title = Gtk.Label(label="")
         lbl_title.add_css_class("win10-perf-big-title")
         lbl_title.set_halign(Gtk.Align.START)
+        lbl_title.set_valign(Gtk.Align.END)
         lbl_model = Gtk.Label(label="")
         lbl_model.add_css_class("win10-perf-hw-model")
         lbl_model.set_hexpand(True)
         lbl_model.set_halign(Gtk.Align.END)
-        lbl_model.set_valign(Gtk.Align.CENTER)
+        lbl_model.set_valign(Gtk.Align.END)
+        lbl_model.set_margin_bottom(3)
         lbl_model.set_ellipsize(Pango.EllipsizeMode.END)
         row.append(lbl_title)
         row.append(lbl_model)
@@ -611,9 +814,11 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _make_stat_tile(self, title: str, small: bool = False, accent_css: str = "") -> tuple[Gtk.Box, Gtk.Label, Gtk.Label]:
         outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        outer.set_valign(Gtk.Align.START)
         if accent_css:
             bar = Gtk.Box()
             bar.add_css_class(accent_css)
+            bar.set_vexpand(True)
             outer.append(bar)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         lbl_k = Gtk.Label(label=title)
@@ -629,8 +834,10 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _make_spec_table(self, keys: list[str]) -> tuple[Gtk.Grid, dict[str, tuple[Gtk.Label, Gtk.Label]]]:
         grid = Gtk.Grid()
+        grid.add_css_class("win10-spec-grid")
         grid.set_row_spacing(3)
         grid.set_column_spacing(14)
+        grid.set_valign(Gtk.Align.START)
         refs: dict[str, tuple[Gtk.Label, Gtk.Label]] = {}
         for r, k in enumerate(keys):
             lk = Gtk.Label(label=self._t(k))
@@ -1122,13 +1329,13 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
                 if w > 500 and h > 420:
                     self._saved_size = (w, h)
             self.main_stack.set_visible_child_name("compact")
-            self.lbl_chev.set_text("⌄")
+            self.chev_icon.set_point_up(False)
             self.lbl_details_toggle.set_text(self._t("footer.more"))
             self.set_default_size(430, 410)
             self._render_compact_apps()
         else:
             self.main_stack.set_visible_child_name(self.active_tab)
-            self.lbl_chev.set_text("⌃")
+            self.chev_icon.set_point_up(True)
             self.lbl_details_toggle.set_text(self._t("footer.fewer"))
             self.set_default_size(*self._saved_size)
             if self._is_maximized:
@@ -1996,9 +2203,30 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
                     "sub2": lsub2,
                 }
 
-            if self._selected_perf_key not in self._perf_cards:
-                self._selected_perf_key = "cpu"
-            self._select_perf_card(self._selected_perf_key, persist=False)
+            if self._initial_perf_card:
+                self._select_perf_card_prefix(self._initial_perf_card, persist=False)
+                self._initial_perf_card = None
+            else:
+                if self._selected_perf_key not in self._perf_cards:
+                    self._selected_perf_key = "cpu"
+                self._select_perf_card(self._selected_perf_key, persist=False)
+
+    def _select_perf_card_prefix(self, spec: str, persist: bool = True) -> None:
+        cand = (spec or "").strip().lower()
+        if not cand or not self._perf_cards:
+            return
+        target: str | None = None
+        if cand in self._perf_cards:
+            target = cand
+        else:
+            prefix_map = {"disk": "disk:", "network": "net:", "net": "net:", "gpu": "gpu:"}
+            pfx = prefix_map.get(cand, cand)
+            for k in self._perf_sidebar_keys:
+                if k == pfx or k.startswith(pfx):
+                    target = k
+                    break
+        if target is not None:
+            self._select_perf_card(target, persist=persist)
 
     def _select_perf_card(self, key: str, persist: bool = True) -> None:
         self._selected_perf_key = key
@@ -2354,114 +2582,57 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self._kill_pid(row.payload.pid, force=False)
 
     # -----------------------------------------------------------------------
-    # Sharp Win10 Popover Menu Helper (Crash-free GTK4 unparent on close)
+    # Reusable M12 Win32MenuPopover Helper (Crash-free GTK4 unparent on close)
     # -----------------------------------------------------------------------
 
     def _on_menubar_hover(self, btn: Gtk.Button, handler: Callable[[Gtk.Button], None]) -> None:
         if self._active_popover is not None and self._active_menu_btn is not None and self._active_menu_btn is not btn:
             handler(btn)
 
-    def _show_popover_menu(
-        self,
-        parent: Gtk.Widget,
-        items: list[tuple[str, Callable[[], None] | None, bool]],
-        point: tuple[float, float] | None = None,
-        menu_btn: Gtk.Button | None = None,
-    ) -> None:
-        if self._active_popover is not None:
+    def _defer_action(self, cb: Callable[[], Any]) -> Callable[[], None]:
+        return lambda fn=cb: GLib.idle_add(lambda: (fn(), False)[1])
+
+    def _close_active_popover(self) -> None:
+        pop = self._active_popover
+        self._active_popover = None
+        if pop is not None:
             try:
-                self._active_popover.popdown()
+                pop.close_submenus()
             except Exception:
                 pass
-            self._active_popover = None
+            try:
+                pop.popdown()
+            except Exception:
+                pass
         if self._active_menu_btn is not None:
-            self._active_menu_btn.remove_css_class("open")
+            try:
+                self._active_menu_btn.remove_css_class("open")
+            except Exception:
+                pass
             self._active_menu_btn = None
 
-        pop = Gtk.Popover()
-        pop.add_css_class("win10-popover")
-        pop.set_has_arrow(False)
+    def _make_win32_menu(
+        self,
+        parent: Gtk.Widget,
+        *,
+        min_width: int = 204,
+        menu_btn: Gtk.Button | None = None,
+    ) -> Win32MenuPopover:
+        self._close_active_popover()
+        pop = Win32MenuPopover(
+            parent,
+            extra_class="win10-win32-menu",
+            min_width=min_width,
+        )
         pop.set_autohide(True)
-        pop.set_parent(parent)
-        if point is not None:
-            rect = Gdk.Rectangle()
-            rect.x = int(point[0])
-            rect.y = int(point[1])
-            rect.width = 1
-            rect.height = 1
-            pop.set_pointing_to(rect)
-            pop.set_position(Gtk.PositionType.BOTTOM)
-            pop.set_halign(Gtk.Align.START)
-        else:
-            pop.set_position(Gtk.PositionType.BOTTOM)
-            pop.set_halign(Gtk.Align.START)
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        for label, cb, enabled in items:
-            if label == "---":
-                sep = Gtk.Box()
-                sep.add_css_class("win10-pop-sep")
-                box.append(sep)
-                continue
-            if label.startswith("##"):
-                hdr = Gtk.Label(label=label[2:])
-                hdr.add_css_class("win10-pop-header")
-                hdr.set_halign(Gtk.Align.START)
-                box.append(hdr)
-                continue
-
-            mark = ""
-            text = label
-            if text.startswith("✓ "):
-                mark = "✓"
-                text = text[2:]
-            elif text.startswith("● "):
-                mark = "●"
-                text = text[2:]
-            elif text.startswith("   "):
-                text = text[3:]
-
-            shortcut = ""
-            if "\t" in text:
-                text, shortcut = text.split("\t", 1)
-
-            btn = Gtk.Button()
-            btn.add_css_class("flat")
-            btn.add_css_class("win10-pop-item")
-            btn.set_sensitive(enabled and cb is not None)
-
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-            gutter = Gtk.Label(label=mark)
-            gutter.add_css_class("win10-pop-gutter")
-            gutter.set_xalign(0.5)
-            row.append(gutter)
-
-            lbl = Gtk.Label(label=text)
-            lbl.set_halign(Gtk.Align.START)
-            lbl.set_hexpand(True)
-            row.append(lbl)
-
-            if shortcut:
-                sc = Gtk.Label(label=shortcut)
-                sc.add_css_class("win10-pop-shortcut")
-                sc.set_halign(Gtk.Align.END)
-                row.append(sc)
-
-            btn.set_child(row)
-            if cb is not None:
-                def _wrap(_b, fn=cb, p=pop) -> None:
-                    p.popdown()
-                    GLib.idle_add(lambda: (fn(), False)[1])
-                btn.connect("clicked", _wrap)
-            box.append(btn)
-
-        pop.set_child(box)
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        pop.set_halign(Gtk.Align.START)
 
         if menu_btn is not None:
             menu_btn.add_css_class("open")
             self._active_menu_btn = menu_btn
 
-        def _cleanup(p: Gtk.Popover, mb: Gtk.Button | None = menu_btn) -> None:
+        def _cleanup(p: Win32MenuPopover, mb: Gtk.Button | None = menu_btn) -> None:
             if self._active_popover is p:
                 self._active_popover = None
             if mb is not None and self._active_menu_btn is mb:
@@ -2471,23 +2642,28 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
         pop.connect("closed", _cleanup)
         self._active_popover = pop
-        pop.popup()
+        return pop
 
     # -----------------------------------------------------------------------
-    # Top Menu Bar Popovers (File / Options / View)
+    # Top Menu Bar Popovers (File / Options / View via Win32MenuPopover)
     # -----------------------------------------------------------------------
 
     def _open_file_menu(self, anchor: Gtk.Button) -> None:
-        self._show_popover_menu(anchor, [
-            (self._t("menu.file.run"), self._show_run_task_dialog, True),
-            ("---", None, False),
-            (f"{self._t('menu.file.exit')}\tAlt+F4", lambda: self.close(), True),
-        ], menu_btn=anchor)
+        pop = self._make_win32_menu(anchor, min_width=210, menu_btn=anchor)
+        pop.add_item(
+            self._t("menu.file.run"),
+            self._defer_action(self._show_run_task_dialog),
+            icon_name="system-run",
+        )
+        pop.add_separator()
+        pop.add_item(
+            self._t("menu.file.exit"),
+            self._defer_action(self.close),
+            shortcut="Alt+F4",
+        )
+        pop.popup()
 
     def _open_options_menu(self, anchor: Gtk.Button) -> None:
-        def chk(flag: bool, key: str) -> str:
-            return f"{'✓ ' if flag else '   '}{self._t(key)}"
-
         def toggle_ontop() -> None:
             self.always_on_top = not self.always_on_top
             self._apply_always_on_top()
@@ -2501,19 +2677,25 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self.hide_when_minimized = not self.hide_when_minimized
             self._schedule_save_prefs()
 
-        self._show_popover_menu(anchor, [
-            (chk(self.always_on_top, "menu.opt.ontop"), toggle_ontop, True),
-            (chk(self.minimize_on_use, "menu.opt.min_on_use"), toggle_min_use, True),
-            (chk(self.hide_when_minimized, "menu.opt.hide_min"), toggle_hide_min, True),
-        ], menu_btn=anchor)
+        pop = self._make_win32_menu(anchor, min_width=214, menu_btn=anchor)
+        pop.add_item(
+            self._t("menu.opt.ontop"),
+            self._defer_action(toggle_ontop),
+            checked=self.always_on_top,
+        )
+        pop.add_item(
+            self._t("menu.opt.min_on_use"),
+            self._defer_action(toggle_min_use),
+            checked=self.minimize_on_use,
+        )
+        pop.add_item(
+            self._t("menu.opt.hide_min"),
+            self._defer_action(toggle_hide_min),
+            checked=self.hide_when_minimized,
+        )
+        pop.popup()
 
     def _open_view_menu(self, anchor: Gtk.Button) -> None:
-        def chk(flag: bool, key: str) -> str:
-            return f"{'✓ ' if flag else '   '}{self._t(key)}"
-
-        def rad(flag: bool, key: str) -> str:
-            return f"{'● ' if flag else '   '}{self._t(key)}"
-
         def refresh_now() -> None:
             self._sample_and_render(force=True)
             if self.active_tab == "services":
@@ -2554,172 +2736,223 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self._render_active_tables()
             self._schedule_save_prefs()
 
-        self._show_popover_menu(anchor, [
-            (f"{self._t('menu.view.refresh')}\tF5", refresh_now, True),
-            ("---", None, False),
-            (f"##{self._t('menu.view.speed')}", None, False),
-            (rad(self.update_speed == "high", "menu.view.speed_high"), lambda: set_speed("high"), True),
-            (rad(self.update_speed == "normal", "menu.view.speed_normal"), lambda: set_speed("normal"), True),
-            (rad(self.update_speed == "low", "menu.view.speed_low"), lambda: set_speed("low"), True),
-            (rad(self.update_speed == "paused", "menu.view.speed_paused"), lambda: set_speed("paused"), True),
-            ("---", None, False),
-            (chk(self.group_by_type, "menu.view.group_type"), toggle_group, True),
-            (self._t("menu.view.expand_all"), expand_all, True),
-            (self._t("menu.view.collapse_all"), collapse_all, True),
-            ("---", None, False),
-            (rad(not self.mem_as_percent, "menu.view.mem_values"), lambda: set_mem_pct(False), True),
-            (rad(self.mem_as_percent, "menu.view.mem_percents"), lambda: set_mem_pct(True), True),
-            ("---", None, False),
-            (f"{self._t('menu.view.filter')}\tCtrl+F", lambda: self._toggle_filter_bar(not self.filter_bar.get_visible()), True),
-            (self._t("menu.view.summary_view"), self._toggle_summary_view, True),
-        ], menu_btn=anchor)
+        def build_speed_submenu(sub: Win32MenuPopover) -> None:
+            for sp_key, i18n_key in (
+                ("high", "menu.view.speed_high"),
+                ("normal", "menu.view.speed_normal"),
+                ("low", "menu.view.speed_low"),
+                ("paused", "menu.view.speed_paused"),
+            ):
+                sub.add_item(
+                    self._t(i18n_key),
+                    self._defer_action(lambda s=sp_key: set_speed(s)),
+                    checked=(self.update_speed == sp_key),
+                    radio=True,
+                )
+
+        pop = self._make_win32_menu(anchor, min_width=236, menu_btn=anchor)
+        pop.add_item(
+            self._t("menu.view.refresh"),
+            self._defer_action(refresh_now),
+            shortcut="F5",
+        )
+        pop.add_submenu(self._t("menu.view.speed"), build_speed_submenu)
+        pop.add_separator()
+        pop.add_item(
+            self._t("menu.view.group_type"),
+            self._defer_action(toggle_group),
+            checked=self.group_by_type,
+        )
+        pop.add_item(self._t("menu.view.expand_all"), self._defer_action(expand_all))
+        pop.add_item(self._t("menu.view.collapse_all"), self._defer_action(collapse_all))
+        pop.add_separator()
+        pop.add_item(
+            self._t("menu.view.mem_values"),
+            self._defer_action(lambda: set_mem_pct(False)),
+            checked=(not self.mem_as_percent),
+            radio=True,
+        )
+        pop.add_item(
+            self._t("menu.view.mem_percents"),
+            self._defer_action(lambda: set_mem_pct(True)),
+            checked=self.mem_as_percent,
+            radio=True,
+        )
+        pop.add_separator()
+        pop.add_item(
+            self._t("menu.view.filter"),
+            self._defer_action(lambda: self._toggle_filter_bar(not self.filter_bar.get_visible())),
+            shortcut="Ctrl+F",
+            checked=self.filter_bar.get_visible(),
+        )
+        pop.add_item(
+            self._t("menu.view.summary_view"),
+            self._defer_action(self._toggle_summary_view),
+            checked=self.summary_view,
+        )
+        pop.popup()
 
     # -----------------------------------------------------------------------
     # Context Menus (Processes, Performance, Startup, Users, Details, Services)
     # -----------------------------------------------------------------------
 
-    def _priority_menu_items(self, proc: backend.ProcessInfo) -> list[tuple[str, Callable[[], None] | None, bool]]:
+    def _populate_priority_submenu(self, sub: Win32MenuPopover, proc: backend.ProcessInfo) -> None:
         def set_prio(val: int, pid: int = proc.pid) -> None:
             threading.Thread(
                 target=lambda: self._run_bg_action(lambda: self.telemetry.set_process_nice(pid, val)),
                 daemon=True,
             ).start()
 
-        return [
-            (f"##{self._t('ctx.set_priority')}", None, False),
-            (f"{'● ' if proc.nice <= -15 else '   '}{self._t('ctx.prio.realtime')}", lambda: set_prio(-20), True),
-            (f"{'● ' if -14 <= proc.nice <= -8 else '   '}{self._t('ctx.prio.high')}", lambda: set_prio(-10), True),
-            (f"{'● ' if -7 <= proc.nice <= -2 else '   '}{self._t('ctx.prio.above')}", lambda: set_prio(-5), True),
-            (f"{'● ' if -1 <= proc.nice <= 2 else '   '}{self._t('ctx.prio.normal')}", lambda: set_prio(0), True),
-            (f"{'● ' if 3 <= proc.nice <= 10 else '   '}{self._t('ctx.prio.below')}", lambda: set_prio(5), True),
-            (f"{'● ' if proc.nice > 10 else '   '}{self._t('ctx.prio.low')}", lambda: set_prio(15), True),
-        ]
+        specs = (
+            ("ctx.prio.realtime", -20, proc.nice <= -15),
+            ("ctx.prio.high", -10, -14 <= proc.nice <= -8),
+            ("ctx.prio.above", -5, -7 <= proc.nice <= -2),
+            ("ctx.prio.normal", 0, -1 <= proc.nice <= 2),
+            ("ctx.prio.below", 5, 3 <= proc.nice <= 10),
+            ("ctx.prio.low", 15, proc.nice > 10),
+        )
+        for key, nice_val, is_cur in specs:
+            sub.add_item(
+                self._t(key),
+                self._defer_action(lambda v=nice_val: set_prio(v)),
+                checked=is_cur,
+                radio=True,
+            )
 
     def _on_proc_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
-        items: list[tuple[str, Callable[[], None] | None, bool]] = []
         if isinstance(row.payload, backend.ProcessGroup):
             grp = row.payload
             lead = grp.children[0] if grp.children else None
+            pop = self._make_win32_menu(widget, min_width=220)
             if len(grp.children) > 1:
                 lbl = self._t("ctx.collapse") if row.expanded else self._t("ctx.expand")
-                items.append((lbl, lambda r=row: self._on_proc_toggle_expand(r), True))
-                items.append(("---", None, False))
-            items.append((self._t("ctx.end_task"), lambda g=grp: self._kill_group(g, force=False), True))
-            items.append((self._t("ctx.force_kill"), lambda g=grp: self._kill_group(g, force=True), True))
+                pop.add_item(lbl, self._defer_action(lambda r=row: self._on_proc_toggle_expand(r)), bold=True)
+                pop.add_separator()
+            pop.add_item(self._t("ctx.end_task"), self._defer_action(lambda g=grp: self._kill_group(g, force=False)))
+            pop.add_item(self._t("ctx.force_kill"), self._defer_action(lambda g=grp: self._kill_group(g, force=True)))
             if lead:
-                items.append(("---", None, False))
-                items.append((self._t("ctx.goto_details"), lambda pid=lead.pid: self._goto_details_pid(pid), True))
-                items.append(("---", None, False))
-                items.extend(self._priority_menu_items(lead))
-                items.append(("---", None, False))
-                items.append((self._t("ctx.set_affinity"), lambda p=lead: self._show_affinity_dialog(p), True))
-                items.append((self._t("ctx.open_location"), lambda p=lead: self._open_location(p.exe_path), bool(lead.exe_path)))
-                items.append((self._t("ctx.properties"), lambda p=lead: self._show_properties_dialog(p), True))
+                pop.add_separator()
+                pop.add_item(self._t("ctx.goto_details"), self._defer_action(lambda pid=lead.pid: self._goto_details_pid(pid)))
+                pop.add_submenu(self._t("ctx.set_priority"), lambda sub, p=lead: self._populate_priority_submenu(sub, p))
+                pop.add_item(self._t("ctx.set_affinity"), self._defer_action(lambda p=lead: self._show_affinity_dialog(p)))
+                pop.add_separator()
+                pop.add_item(
+                    self._t("ctx.open_location"),
+                    self._defer_action(lambda p=lead: self._open_location(p.exe_path)),
+                    sensitive=bool(lead.exe_path),
+                )
+                pop.add_item(self._t("ctx.properties"), self._defer_action(lambda p=lead: self._show_properties_dialog(p)))
+            pop.popup_at(x, y)
         elif isinstance(row.payload, backend.ProcessInfo):
             p = row.payload
-            items = [
-                (self._t("ctx.end_task"), lambda proc=p: self._kill_pid(proc.pid, force=False), True),
-                (self._t("ctx.force_kill"), lambda proc=p: self._kill_pid(proc.pid, force=True), True),
-                (self._t("ctx.end_tree"), lambda proc=p: self._kill_tree(proc.pid), True),
-                ("---", None, False),
-                (self._t("ctx.resume") if p.is_suspended else self._t("ctx.suspend"),
-                 lambda proc=p: self._suspend_resume(proc.pid, not proc.is_suspended), True),
-                (self._t("ctx.goto_details"), lambda pid=p.pid: self._goto_details_pid(pid), True),
-                ("---", None, False),
-            ]
-            items.extend(self._priority_menu_items(p))
-            items.extend([
-                ("---", None, False),
-                (self._t("ctx.set_affinity"), lambda proc=p: self._show_affinity_dialog(proc), True),
-                (self._t("ctx.open_location"), lambda proc=p: self._open_location(proc.exe_path), bool(p.exe_path)),
-                (self._t("ctx.properties"), lambda proc=p: self._show_properties_dialog(proc), True),
-            ])
-        if items:
-            self._show_popover_menu(widget, items, point=(x, y))
+            pop = self._make_win32_menu(widget, min_width=220)
+            pop.add_item(self._t("ctx.end_task"), self._defer_action(lambda proc=p: self._kill_pid(proc.pid, force=False)))
+            pop.add_item(self._t("ctx.force_kill"), self._defer_action(lambda proc=p: self._kill_pid(proc.pid, force=True)))
+            pop.add_item(self._t("ctx.end_tree"), self._defer_action(lambda proc=p: self._kill_tree(proc.pid)))
+            pop.add_separator()
+            pop.add_item(
+                self._t("ctx.resume") if p.is_suspended else self._t("ctx.suspend"),
+                self._defer_action(lambda proc=p: self._suspend_resume(proc.pid, not proc.is_suspended)),
+            )
+            pop.add_item(self._t("ctx.goto_details"), self._defer_action(lambda pid=p.pid: self._goto_details_pid(pid)))
+            pop.add_separator()
+            pop.add_submenu(self._t("ctx.set_priority"), lambda sub, proc=p: self._populate_priority_submenu(sub, proc))
+            pop.add_item(self._t("ctx.set_affinity"), self._defer_action(lambda proc=p: self._show_affinity_dialog(proc)))
+            pop.add_separator()
+            pop.add_item(
+                self._t("ctx.open_location"),
+                self._defer_action(lambda proc=p: self._open_location(proc.exe_path)),
+                sensitive=bool(p.exe_path),
+            )
+            pop.add_item(self._t("ctx.properties"), self._defer_action(lambda proc=p: self._show_properties_dialog(proc)))
+            pop.popup_at(x, y)
 
     def _on_users_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
-        items: list[tuple[str, Callable[[], None] | None, bool]] = []
         if isinstance(row.payload, backend.UserSessionItem):
             u = row.payload
+            pop = self._make_win32_menu(widget, min_width=204)
             if row.expandable:
                 lbl = self._t("ctx.collapse") if row.expanded else self._t("ctx.expand")
-                items.append((lbl, lambda r=row: self._on_users_toggle_expand(r), True))
-                items.append(("---", None, False))
-            items.extend([
-                (self._t("ctx.user.disconnect"), lambda usr=u: self._run_user_session_action(usr, "disconnect"), True),
-                (self._t("ctx.user.logoff"), lambda usr=u: self._confirm_logoff_user(usr), True),
-                ("---", None, False),
-                (self._t("ctx.user.refresh"), lambda: self._load_users_async(force=True), True),
-            ])
+                pop.add_item(lbl, self._defer_action(lambda r=row: self._on_users_toggle_expand(r)), bold=True)
+                pop.add_separator()
+            pop.add_item(self._t("ctx.user.disconnect"), self._defer_action(lambda usr=u: self._run_user_session_action(usr, "disconnect")))
+            pop.add_item(self._t("ctx.user.logoff"), self._defer_action(lambda usr=u: self._confirm_logoff_user(usr)))
+            pop.add_separator()
+            pop.add_item(self._t("ctx.user.refresh"), self._defer_action(lambda: self._load_users_async(force=True)))
+            pop.popup_at(x, y)
         elif isinstance(row.payload, backend.ProcessInfo):
             p = row.payload
-            items = [
-                (self._t("ctx.end_task"), lambda proc=p: self._kill_pid(proc.pid, force=False), True),
-                (self._t("ctx.force_kill"), lambda proc=p: self._kill_pid(proc.pid, force=True), True),
-                ("---", None, False),
-                (self._t("ctx.goto_details"), lambda pid=p.pid: self._goto_details_pid(pid), True),
-                ("---", None, False),
-            ]
-            items.extend(self._priority_menu_items(p))
-            items.extend([
-                ("---", None, False),
-                (self._t("ctx.set_affinity"), lambda proc=p: self._show_affinity_dialog(proc), True),
-                (self._t("ctx.open_location"), lambda proc=p: self._open_location(proc.exe_path), bool(p.exe_path)),
-                (self._t("ctx.properties"), lambda proc=p: self._show_properties_dialog(proc), True),
-            ])
-        if items:
-            self._show_popover_menu(widget, items, point=(x, y))
+            pop = self._make_win32_menu(widget, min_width=220)
+            pop.add_item(self._t("ctx.end_task"), self._defer_action(lambda proc=p: self._kill_pid(proc.pid, force=False)))
+            pop.add_item(self._t("ctx.force_kill"), self._defer_action(lambda proc=p: self._kill_pid(proc.pid, force=True)))
+            pop.add_separator()
+            pop.add_item(self._t("ctx.goto_details"), self._defer_action(lambda pid=p.pid: self._goto_details_pid(pid)))
+            pop.add_submenu(self._t("ctx.set_priority"), lambda sub, proc=p: self._populate_priority_submenu(sub, proc))
+            pop.add_item(self._t("ctx.set_affinity"), self._defer_action(lambda proc=p: self._show_affinity_dialog(proc)))
+            pop.add_separator()
+            pop.add_item(
+                self._t("ctx.open_location"),
+                self._defer_action(lambda proc=p: self._open_location(proc.exe_path)),
+                sensitive=bool(p.exe_path),
+            )
+            pop.add_item(self._t("ctx.properties"), self._defer_action(lambda proc=p: self._show_properties_dialog(proc)))
+            pop.popup_at(x, y)
 
     def _on_details_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
         if not isinstance(row.payload, backend.ProcessInfo):
             return
         p = row.payload
-
-        items: list[tuple[str, Callable[[], None] | None, bool]] = [
-            (self._t("ctx.end_task"), lambda: self._kill_pid(p.pid, force=False), True),
-            (self._t("ctx.force_kill"), lambda: self._kill_pid(p.pid, force=True), True),
-            (self._t("ctx.end_tree"), lambda: self._kill_tree(p.pid), True),
-            ("---", None, False),
-            (self._t("ctx.resume") if p.is_suspended else self._t("ctx.suspend"),
-             lambda: self._suspend_resume(p.pid, not p.is_suspended), True),
-            ("---", None, False),
-        ]
-        items.extend(self._priority_menu_items(p))
-        items.extend([
-            ("---", None, False),
-            (self._t("ctx.set_affinity"), lambda: self._show_affinity_dialog(p), True),
-            (self._t("ctx.open_location"), lambda: self._open_location(p.exe_path), bool(p.exe_path)),
-            (self._t("ctx.properties"), lambda: self._show_properties_dialog(p), True),
-        ])
-        self._show_popover_menu(widget, items, point=(x, y))
+        pop = self._make_win32_menu(widget, min_width=220)
+        pop.add_item(self._t("ctx.end_task"), self._defer_action(lambda: self._kill_pid(p.pid, force=False)))
+        pop.add_item(self._t("ctx.force_kill"), self._defer_action(lambda: self._kill_pid(p.pid, force=True)))
+        pop.add_item(self._t("ctx.end_tree"), self._defer_action(lambda: self._kill_tree(p.pid)))
+        pop.add_separator()
+        pop.add_item(
+            self._t("ctx.resume") if p.is_suspended else self._t("ctx.suspend"),
+            self._defer_action(lambda: self._suspend_resume(p.pid, not p.is_suspended)),
+        )
+        pop.add_separator()
+        pop.add_submenu(self._t("ctx.set_priority"), lambda sub, proc=p: self._populate_priority_submenu(sub, proc))
+        pop.add_item(self._t("ctx.set_affinity"), self._defer_action(lambda: self._show_affinity_dialog(p)))
+        pop.add_separator()
+        pop.add_item(
+            self._t("ctx.open_location"),
+            self._defer_action(lambda: self._open_location(p.exe_path)),
+            sensitive=bool(p.exe_path),
+        )
+        pop.add_item(self._t("ctx.properties"), self._defer_action(lambda: self._show_properties_dialog(p)))
+        pop.popup_at(x, y)
 
     def _on_startup_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
         if not isinstance(row.payload, backend.StartupItem):
             return
         it = row.payload
         lbl = self._t("footer.disable") if it.enabled else self._t("footer.enable")
-        self._show_popover_menu(widget, [
-            (lbl, lambda: self._toggle_startup_item(it), True),
-            ("---", None, False),
-            (self._t("ctx.open_location"), lambda: self._open_location(it.source_path), True),
-        ], point=(x, y))
+        pop = self._make_win32_menu(widget, min_width=204)
+        pop.add_item(lbl, self._defer_action(lambda: self._toggle_startup_item(it)), bold=True)
+        pop.add_separator()
+        pop.add_item(self._t("ctx.open_location"), self._defer_action(lambda: self._open_location(it.source_path)))
+        pop.popup_at(x, y)
 
     def _on_services_context_menu(self, row: TableRow, widget: Gtk.Widget, x: float, y: float) -> None:
         if not isinstance(row.payload, backend.ServiceItem):
             return
         svc = row.payload
         running = svc.status == "running"
-        items: list[tuple[str, Callable[[], None] | None, bool]] = [
-            (self._t("ctx.svc.start"), lambda: self._run_service_action(svc, "start"), not running),
-            (self._t("ctx.svc.stop"), lambda: self._run_service_action(svc, "stop"), running),
-            (self._t("ctx.svc.restart"), lambda: self._run_service_action(svc, "restart"), True),
-            ("---", None, False),
-            (self._t("ctx.svc.goto_details"), lambda: self._goto_details_pid(svc.pid), svc.pid > 0),
-        ]
-        self._show_popover_menu(widget, items, point=(x, y))
+        pop = self._make_win32_menu(widget, min_width=204)
+        pop.add_item(self._t("ctx.svc.start"), self._defer_action(lambda: self._run_service_action(svc, "start")), sensitive=(not running))
+        pop.add_item(self._t("ctx.svc.stop"), self._defer_action(lambda: self._run_service_action(svc, "stop")), sensitive=running)
+        pop.add_item(self._t("ctx.svc.restart"), self._defer_action(lambda: self._run_service_action(svc, "restart")))
+        pop.add_separator()
+        pop.add_item(
+            self._t("ctx.svc.goto_details"),
+            self._defer_action(lambda: self._goto_details_pid(svc.pid)),
+            sensitive=(svc.pid > 0),
+        )
+        pop.popup_at(x, y)
 
     def _open_perf_graph_context(self, widget: Gtk.Widget, x: float, y: float, is_cpu: bool = False) -> None:
-        items: list[tuple[str, Callable[[], None] | None, bool]] = []
+        pop = self._make_win32_menu(widget, min_width=216)
         if is_cpu:
             def set_logical(val: bool) -> None:
                 self.cpu_logical_view = val
@@ -2733,16 +2966,32 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
                 if self._snapshot:
                     self._render_perf_cpu(self._snapshot)
 
-            items.extend([
-                (f"{'● ' if not self.cpu_logical_view else '   '}{self._t('ctx.perf.overall')}", lambda: set_logical(False), True),
-                (f"{'● ' if self.cpu_logical_view else '   '}{self._t('ctx.perf.logical')}", lambda: set_logical(True), True),
-                ("---", None, False),
-                (f"{'✓ ' if self.cpu_show_kernel else '   '}{self._t('ctx.perf.kernel')}", toggle_kern, True),
-                ("---", None, False),
-            ])
-        items.append((f"{'✓ ' if self.summary_view else '   '}{self._t('ctx.perf.summary')}", self._toggle_summary_view, True))
-        items.append((self._t("ctx.perf.copy"), self._copy_perf_summary, True))
-        self._show_popover_menu(widget, items, point=(x, y))
+            pop.add_item(
+                self._t("ctx.perf.overall"),
+                self._defer_action(lambda: set_logical(False)),
+                checked=(not self.cpu_logical_view),
+                radio=True,
+            )
+            pop.add_item(
+                self._t("ctx.perf.logical"),
+                self._defer_action(lambda: set_logical(True)),
+                checked=self.cpu_logical_view,
+                radio=True,
+            )
+            pop.add_separator()
+            pop.add_item(
+                self._t("ctx.perf.kernel"),
+                self._defer_action(toggle_kern),
+                checked=self.cpu_show_kernel,
+            )
+            pop.add_separator()
+        pop.add_item(
+            self._t("ctx.perf.summary"),
+            self._defer_action(self._toggle_summary_view),
+            checked=self.summary_view,
+        )
+        pop.add_item(self._t("ctx.perf.copy"), self._defer_action(self._copy_perf_summary))
+        pop.popup_at(x, y)
 
     # -----------------------------------------------------------------------
     # Actions Execution (Non-blocking Threads + Crisp Feedback)
@@ -3190,10 +3439,27 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _on_close_request(self, *_args: Any) -> bool:
         self._save_prefs_now()
+        self._close_active_popover()
         if self._timer_id:
             GLib.Source.remove(self._timer_id)
             self._timer_id = 0
         return False
+
+    def _on_destroy_cleanup(self, *_args: Any) -> None:
+        self._close_active_popover()
+        if self._timer_id:
+            try:
+                GLib.Source.remove(self._timer_id)
+            except Exception:
+                pass
+            self._timer_id = 0
+        handles = self._gsettings_signal_ids
+        self._gsettings_signal_ids = []
+        for gs, hid in handles:
+            try:
+                gs.disconnect(hid)
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -3236,28 +3502,27 @@ class Aero7TaskManagerApp(Gtk.Application):
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
         self._ensure_css()
         argv = command_line.get_arguments()[1:]
-        tab: str | None = None
-        compact: bool | None = None
-        for arg in argv:
-            if arg.startswith("--tab="):
-                cand = arg.split("=", 1)[1].strip().lower()
-                if cand in VALID_TABS:
-                    tab = cand
-            elif arg == "--compact":
-                compact = True
-            elif arg == "--detailed":
-                compact = False
+        opts = parse_cli_args(argv)
 
         if self._win is None:
-            self._win = Aero7TaskManagerWindow(self, initial_tab=tab, start_compact=compact)
+            self._win = Aero7TaskManagerWindow(
+                self,
+                initial_tab=opts.tab,
+                start_compact=opts.compact,
+                initial_perf_card=opts.perf_card,
+            )
             self._win.connect("destroy", self._on_win_destroy)
         else:
-            if compact is not None and compact != self._win.compact_mode:
-                self._win._apply_compact_mode(compact)
-            if tab in VALID_TABS:
-                if self._win.compact_mode and compact is None:
-                    self._win._apply_compact_mode(False)
-                self._win._switch_tab(tab)
+            if self._win.summary_view and (opts.tab is not None or opts.compact is not None):
+                self._win._toggle_summary_view()
+            if opts.compact is not None and opts.compact != self._win.compact_mode:
+                self._win._apply_compact_mode(opts.compact, persist=False)
+            if opts.tab in VALID_TABS:
+                if self._win.compact_mode and opts.compact is None:
+                    self._win._apply_compact_mode(False, persist=False)
+                self._win._switch_tab(opts.tab, persist=False)
+            if opts.perf_card:
+                self._win._select_perf_card_prefix(opts.perf_card, persist=False)
         self._win.present()
         return 0
 

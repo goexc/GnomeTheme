@@ -33,8 +33,23 @@ from gi.repository import Gdk, GdkPixbuf, Gtk, Pango, PangoCairo  # noqa: E402
 
 ROW_HEIGHT = 24
 SECTION_HEIGHT = 27
-HEADER_HEIGHT_TWO_LINE = 46
-HEADER_HEIGHT_SINGLE = 26
+HEADER_HEIGHT_TWO_LINE = 52
+HEADER_HEIGHT_SINGLE = 28
+
+# Authentic Windows 10 Task Manager 4-tier amber heatmap palette
+HEATMAP_BASE_CREAM: tuple[float, float, float, float] = (1.000, 0.980, 0.902, 1.0)  # #FFFAE6
+HEATMAP_TIERS_HEX: tuple[str, str, str, str] = (
+    "#FFF4C4",
+    "#FFE793",
+    "#FFD666",
+    "#FFC04D",
+)
+HEATMAP_TIERS_RGBA: tuple[tuple[float, float, float, float], ...] = (
+    (1.000, 0.957, 0.769, 1.0),  # Tier 1: #FFF4C4
+    (1.000, 0.906, 0.576, 1.0),  # Tier 2: #FFE793
+    (1.000, 0.839, 0.400, 1.0),  # Tier 3: #FFD666
+    (1.000, 0.753, 0.302, 1.0),  # Tier 4: #FFC04D
+)
 
 
 @dataclasses.dataclass
@@ -153,31 +168,33 @@ _ICON_CACHE = _IconSurfaceCache()
 
 def _heatmap_rgba(heat: float, is_header: bool = False) -> tuple[float, float, float, float]:
     """
-    Authentic Windows 10 Task Manager 4-tier amber/orange heatmap palette.
-    Even at 0%, Win10 metric cells carry a subtle warm cream tint (#FFFAE6).
+    Authentic Windows 10 Task Manager 4-tier amber heatmap palette:
+      Tier 1: #FFF4C4 | Tier 2: #FFE793 | Tier 3: #FFD666 | Tier 4: #FFC04D
+    Even at 0%, Win10 metric body cells carry a subtle warm cream base (#FFFAE6),
+    while 0% summary headers stay crisp white (#FFFFFF).
     """
     h = max(0.0, min(1.0, heat))
     if is_header:
         if h < 0.05:
             return (1.0, 1.0, 1.0, 1.0)
-        if h < 0.30:
-            return (1.0, 0.976, 0.878, 1.0)      # #FFF9E0
-        if h < 0.60:
-            return (1.0, 0.929, 0.690, 1.0)      # #FFEDB0
-        if h < 0.85:
-            return (0.996, 0.827, 0.455, 1.0)    # #FED374
-        return (0.960, 0.655, 0.365, 1.0)        # #F5A75D
+        if h < 0.25:
+            return HEATMAP_TIERS_RGBA[0]  # #FFF4C4
+        if h < 0.55:
+            return HEATMAP_TIERS_RGBA[1]  # #FFE793
+        if h < 0.80:
+            return HEATMAP_TIERS_RGBA[2]  # #FFD666
+        return HEATMAP_TIERS_RGBA[3]      # #FFC04D
 
     # Body heatmap cells
     if h < 0.008:
-        return (1.0, 0.980, 0.902, 1.0)          # #FFFAE6 (classic Win10 0% cream base)
+        return HEATMAP_BASE_CREAM         # #FFFAE6 (classic Win10 0% cream base)
     if h < 0.12:
-        return (1.0, 0.953, 0.788, 1.0)          # #FFF3C9
+        return HEATMAP_TIERS_RGBA[0]      # #FFF4C4
     if h < 0.35:
-        return (1.0, 0.902, 0.592, 1.0)          # #FFE697
+        return HEATMAP_TIERS_RGBA[1]      # #FFE793
     if h < 0.65:
-        return (0.996, 0.812, 0.400, 1.0)        # #FECF66
-    return (0.961, 0.635, 0.314, 1.0)            # #F5A250
+        return HEATMAP_TIERS_RGBA[2]      # #FFD666
+    return HEATMAP_TIERS_RGBA[3]          # #FFC04D
 
 
 def _draw_fallback_icon(cr, kind: str, x: float, y: float) -> None:
@@ -280,6 +297,7 @@ class Win10Table(Gtk.Box):
         self.hover_row_idx: int = -1
         self.hover_chevron_idx: int = -1
         self.hover_header_idx: int = -1
+        self._window_active: bool = True
         self._resize_col_idx: int = -1
         self._resize_start_x: float = 0.0
         self._resize_orig_w: int = 0
@@ -356,7 +374,7 @@ class Win10Table(Gtk.Box):
         bk.connect("key-pressed", self._on_body_key)
         self.body_area.add_controller(bk)
 
-        self.body_area.connect("resize", lambda *_a: self._sync_adjustments())
+        self.body_area.connect("resize", lambda *_a: (self._sync_adjustments(), self.header_area.queue_draw()))
 
     # -----------------------------------------------------------------------
     # Public Data API
@@ -379,6 +397,13 @@ class Win10Table(Gtk.Box):
         self.sort_key = key
         self.sort_asc = asc
         self.header_area.queue_draw()
+
+    def set_window_active(self, active: bool) -> None:
+        val = bool(active)
+        if self._window_active != val:
+            self._window_active = val
+            self.header_area.queue_draw()
+            self.body_area.queue_draw()
 
     def get_column_widths(self) -> dict[str, int]:
         return {c.key: int(c.width) for c in self.columns}
@@ -484,8 +509,14 @@ class Win10Table(Gtk.Box):
     # Header Mouse Interaction (Sort + Column Resizing)
     # -----------------------------------------------------------------------
 
+    def _header_viewport_width(self) -> float:
+        bw = self.body_area.get_width()
+        if bw > 0:
+            return float(bw)
+        return float(self.header_area.get_width())
+
     def _hit_splitter(self, x: float) -> int:
-        bounds = self._col_bounds(float(self.header_area.get_width()))
+        bounds = self._col_bounds(self._header_viewport_width())
         for idx, (_x0, x1) in enumerate(bounds):
             if abs(x - x1) <= 4.5:
                 return idx
@@ -503,7 +534,7 @@ class Win10Table(Gtk.Box):
             return
 
         self.header_area.set_cursor(None)
-        bounds = self._col_bounds(float(self.header_area.get_width()))
+        bounds = self._col_bounds(self._header_viewport_width())
         hit = -1
         for idx, (x0, x1) in enumerate(bounds):
             if x0 <= x < x1:
@@ -525,7 +556,7 @@ class Win10Table(Gtk.Box):
         if sp >= 0:
             self._resize_col_idx = sp
             self._resize_start_x = x
-            bounds = self._col_bounds(float(self.header_area.get_width()))
+            bounds = self._col_bounds(self._header_viewport_width())
             self._resize_orig_w = int(bounds[sp][1] - bounds[sp][0])
             self.header_area.set_cursor(Gdk.Cursor.new_from_name("col-resize"))
         else:
@@ -550,7 +581,7 @@ class Win10Table(Gtk.Box):
         # Click without drag -> sort column
         if abs(offset_x) < 5.0:
             x = self._resize_start_x
-            bounds = self._col_bounds(float(self.header_area.get_width()))
+            bounds = self._col_bounds(self._header_viewport_width())
             for idx, (x0, x1) in enumerate(bounds):
                 if x0 <= x < x1:
                     col = self.columns[idx]
@@ -717,76 +748,110 @@ class Win10Table(Gtk.Box):
         cr.rectangle(0, 0, w, h)
         cr.fill()
 
-        bounds = self._col_bounds(float(w))
+        aa_none = getattr(cairo, "ANTIALIAS_NONE", cairo.ANTIALIAS_DEFAULT)
+        aa_best = getattr(cairo, "ANTIALIAS_BEST", cairo.ANTIALIAS_DEFAULT)
+
+        body_w = self._header_viewport_width()
+        bounds = self._col_bounds(body_w)
+        last_idx = len(self.columns) - 1
         for idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
             cw = x1 - x0
-            if x1 < 0 or x0 > w or cw <= 1:
+            if x1 < 0 or x0 > body_w or cw <= 1:
                 continue
 
             # Column header background (live global heatmap or hover blue)
+            has_heat_bg = False
             if idx == self.hover_header_idx:
                 cr.set_source_rgb(0.851, 0.922, 0.976)  # #D9EBF9 Win10 header hover
             elif col.is_heatmap and self.two_line_header:
-                cr.set_source_rgba(*_heatmap_rgba(col.header_heat, is_header=True))
+                rgba = _heatmap_rgba(col.header_heat, is_header=True)
+                has_heat_bg = col.header_heat >= 0.05
+                cr.set_source_rgba(*rgba)
             else:
                 cr.set_source_rgb(1.0, 1.0, 1.0)
             cr.rectangle(x0, 0, cw, h - 1)
             cr.fill()
 
-            # Win10 centered top sort triangle (^ / v)
+            # Win10 centered top sort chevron (^ / v) with clean top breathing room
             if col.key == self.sort_key:
+                cr.save()
+                cr.set_antialias(aa_best)
                 cx = math.floor(x0 + cw / 2.0) + 0.5
-                cy = 4.5
-                cr.set_source_rgb(0.32, 0.36, 0.42)
-                cr.set_line_width(1.1)
+                cy = 7.5 if self.two_line_header else 5.0
+                cr.set_source_rgb(0.28, 0.32, 0.38)
+                cr.set_line_width(1.15)
+                cr.set_line_cap(cairo.LINE_CAP_ROUND)
+                cr.set_line_join(cairo.LINE_JOIN_ROUND)
                 cr.new_path()
                 if self.sort_asc:
-                    cr.move_to(cx - 3.2, cy + 2.2)
-                    cr.line_to(cx, cy - 1.0)
-                    cr.line_to(cx + 3.2, cy + 2.2)
+                    cr.move_to(cx - 3.2, cy + 1.6)
+                    cr.line_to(cx, cy - 1.6)
+                    cr.line_to(cx + 3.2, cy + 1.6)
                 else:
-                    cr.move_to(cx - 3.2, cy - 1.0)
-                    cr.line_to(cx, cy + 2.2)
-                    cr.line_to(cx + 3.2, cy - 1.0)
+                    cr.move_to(cx - 3.2, cy - 1.6)
+                    cr.line_to(cx, cy + 1.6)
+                    cr.line_to(cx + 3.2, cy - 1.6)
                 cr.stroke()
+                cr.restore()
 
             # Text labels
             pad = 8.0
             avail = max(8.0, cw - pad * 2)
             if self.two_line_header and col.is_heatmap:
                 lay_m = self._make_layout(cr, col.header_metric, 13.0, avail, align="right", weight=Pango.Weight.NORMAL)
-                cr.set_source_rgb(0.11, 0.11, 0.11)
-                cr.move_to(x0 + pad, 7.0)
+                cr.set_source_rgb(0.09, 0.09, 0.09)
+                cr.move_to(x0 + pad, 11.5)
                 PangoCairo.show_layout(cr, lay_m)
 
                 lay_t = self._make_layout(cr, col.title, 8.4, avail, align="right", weight=Pango.Weight.NORMAL)
-                cr.set_source_rgb(0.32, 0.34, 0.36)
-                cr.move_to(x0 + pad, h - 17.5)
+                cr.set_source_rgb(0.29, 0.31, 0.34)
+                cr.move_to(x0 + pad, h - 18.0)
                 PangoCairo.show_layout(cr, lay_t)
             else:
                 lay = self._make_layout(cr, col.title, 8.6, avail, align=col.align)
                 _, th = lay.get_pixel_size()
-                ty = (h - 17.5) if self.two_line_header else ((h - th) / 2.0)
-                cr.set_source_rgb(0.28, 0.30, 0.33)
+                if self.two_line_header:
+                    ty = h - 18.0
+                else:
+                    ty = (h - th) / 2.0 + (2.0 if col.key == self.sort_key else 0.5)
+                cr.set_source_rgb(0.26, 0.28, 0.31)
                 cr.move_to(x0 + pad, ty)
                 PangoCairo.show_layout(cr, lay)
 
-            # Crisp 1px vertical column divider
-            sx = math.floor(x1) - 0.5
-            cr.set_source_rgb(0.898, 0.898, 0.898)  # #E5E5E5
-            cr.set_line_width(1.0)
-            cr.move_to(sx, 2.0)
-            cr.line_to(sx, h - 2.0)
-            cr.stroke()
+            # Crisp 0.5px pixel-aligned full-height vertical column divider
+            if idx < last_idx or body_w < float(w) - 1.0:
+                cr.save()
+                cr.set_antialias(aa_none)
+                sx = math.floor(x1) - 0.5
+                next_heat = (
+                    idx < last_idx
+                    and self.two_line_header
+                    and self.columns[idx + 1].is_heatmap
+                    and self.columns[idx + 1].header_heat >= 0.05
+                )
+                if has_heat_bg or next_heat:
+                    cr.set_source_rgba(0.32, 0.27, 0.16, 0.22)
+                else:
+                    cr.set_source_rgb(0.863, 0.863, 0.863)  # #DCDCDC
+                cr.set_line_width(1.0)
+                cr.move_to(sx, 0.0)
+                cr.line_to(sx, h - 1.0)
+                cr.stroke()
+                cr.restore()
 
         # Crisp 1px bottom hairline separating header from table body
-        cr.set_source_rgb(0.851, 0.851, 0.851)  # #D9D9D9
+        cr.save()
+        cr.set_antialias(aa_none)
+        cr.set_source_rgb(0.835, 0.835, 0.835)  # #D5D5D5
         cr.set_line_width(1.0)
-        cr.move_to(0, h - 0.5)
-        cr.line_to(w, h - 0.5)
+        cr.move_to(0.0, h - 0.5)
+        cr.line_to(float(w), h - 0.5)
         cr.stroke()
+        cr.restore()
 
     def _draw_body(self, _area, cr, w: int, h: int) -> None:
+        aa_none = getattr(cairo, "ANTIALIAS_NONE", cairo.ANTIALIAS_DEFAULT)
+
         # Pure white viewport base
         cr.set_source_rgb(1.0, 1.0, 1.0)
         cr.rectangle(0, 0, w, h)
@@ -794,13 +859,34 @@ class Win10Table(Gtk.Box):
 
         bounds = self._col_bounds(float(w))
         scroll_y = self.vadj.get_value()
+        last_idx = len(self.columns) - 1
+        first_heat_idx = next((i for i, c in enumerate(self.columns) if c.is_heatmap), -1)
 
-        # Paint metric column cream backdrop continuously down the viewport (authentic Win10 look!)
-        for col, (x0, x1) in zip(self.columns, bounds):
+        # Paint metric column cream backdrop + vertical hairlines continuously down viewport
+        for idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
             if col.is_heatmap and x1 > 0 and x0 < w:
                 cr.set_source_rgba(*_heatmap_rgba(0.0))
                 cr.rectangle(x0, 0, x1 - x0, h)
                 cr.fill()
+
+        if first_heat_idx >= 0:
+            cr.save()
+            cr.set_antialias(aa_none)
+            cr.set_source_rgba(0.79, 0.75, 0.65, 0.52)
+            cr.set_line_width(1.0)
+            for idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
+                if not col.is_heatmap or x1 < 0 or x0 > w:
+                    continue
+                if idx == first_heat_idx:
+                    lx = math.floor(x0) - 0.5
+                    cr.move_to(lx, 0.0)
+                    cr.line_to(lx, float(h))
+                if idx < last_idx:
+                    rx = math.floor(x1) - 0.5
+                    cr.move_to(rx, 0.0)
+                    cr.line_to(rx, float(h))
+            cr.stroke()
+            cr.restore()
 
         if not self.rows:
             return
@@ -836,17 +922,20 @@ class Win10Table(Gtk.Box):
                     cr.rectangle(x0, ry, cw, rh)
                     cr.fill()
 
-            # 2. Win10 translucent Selection / Hover overlay
+            # 2. Win10 translucent Selection / Hover overlay (active vs unfocused sync)
             if is_sel:
-                cr.set_source_rgba(0.800, 0.910, 1.0, 0.78)  # #CCE8FF alpha blend
+                if self._window_active:
+                    cr.set_source_rgba(0.800, 0.910, 1.0, 0.80)  # #CCE8FF active selection
+                else:
+                    cr.set_source_rgba(0.855, 0.875, 0.900, 0.78)  # Unfocused Win10 slate selection
                 cr.rectangle(0, ry, w, rh)
                 cr.fill()
             elif is_hov:
-                cr.set_source_rgba(0.898, 0.953, 1.0, 0.72)  # #E5F3FF alpha blend
+                cr.set_source_rgba(0.898, 0.953, 1.0, 0.74)  # #E5F3FF hover blend
                 cr.rectangle(0, ry, w, rh)
                 cr.fill()
 
-            # 3. Column cells + subtle vertical separators
+            # 3. Column cells + aligned 0.5px vertical hairlines
             for c_idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
                 cw = x1 - x0
                 if x1 < 0 or x0 > w or cw <= 1:
@@ -866,32 +955,49 @@ class Win10Table(Gtk.Box):
                         cr.move_to(x0 + pad, ry + (rh - th) / 2.0)
                         PangoCairo.show_layout(cr, lay)
 
-                # Subtle vertical cell borders (Win10 faint hairlines on heatmap grid)
+                # Subtle pixel-aligned vertical borders on heatmap grid (matching header dividers)
                 if col.is_heatmap:
-                    sx = math.floor(x1) - 0.5
-                    cr.set_source_rgba(0.88, 0.85, 0.78, 0.55)
+                    cr.save()
+                    cr.set_antialias(aa_none)
+                    cr.set_source_rgba(0.76, 0.72, 0.62, 0.55)
                     cr.set_line_width(1.0)
-                    cr.move_to(sx, ry)
-                    cr.line_to(sx, ry + rh)
+                    if c_idx == first_heat_idx:
+                        lx = math.floor(x0) - 0.5
+                        cr.move_to(lx, ry)
+                        cr.line_to(lx, ry + rh)
+                    if c_idx < last_idx:
+                        sx = math.floor(x1) - 0.5
+                        cr.move_to(sx, ry)
+                        cr.line_to(sx, ry + rh)
                     cr.stroke()
+                    cr.restore()
 
-            # Crisp faint bottom hairline under heatmap cells
+            # Crisp faint bottom hairline under heatmap rows
             if self.two_line_header and not is_sel:
-                cr.set_source_rgba(0.93, 0.93, 0.93, 0.65)
+                cr.save()
+                cr.set_antialias(aa_none)
+                cr.set_source_rgba(0.92, 0.92, 0.92, 0.70)
                 cr.set_line_width(1.0)
                 cr.move_to(0, math.floor(ry + rh) - 0.5)
                 cr.line_to(w, math.floor(ry + rh) - 0.5)
                 cr.stroke()
+                cr.restore()
 
-            # 4. Crisp 1px Win10 selection frame (#99D1FF)
+            # 4. Crisp 1px Win10 selection frame (#99D1FF active / #C6CBD2 unfocused)
             if is_sel:
-                cr.set_source_rgb(0.600, 0.820, 1.0)  # #99D1FF
+                cr.save()
+                cr.set_antialias(aa_none)
+                if self._window_active:
+                    cr.set_source_rgb(0.600, 0.820, 1.0)  # #99D1FF
+                else:
+                    cr.set_source_rgb(0.776, 0.796, 0.824)  # #C6CBD2
                 cr.set_line_width(1.0)
                 cr.move_to(0, math.floor(ry) + 0.5)
                 cr.line_to(w, math.floor(ry) + 0.5)
                 cr.move_to(0, math.floor(ry + rh) - 0.5)
                 cr.line_to(w, math.floor(ry + rh) - 0.5)
                 cr.stroke()
+                cr.restore()
 
     def _draw_section_row(self, cr, row: TableRow, ry: float, rh: float, w: float) -> None:
         # Pure white spanning section header (covers metric cream cleanly just like Win10!)
@@ -994,11 +1100,12 @@ class Win10TabStrip(Gtk.DrawingArea):
         self.active_id: str = active_id
         self.on_change = on_change
         self._hover_id: str | None = None
+        self._window_active: bool = True
         self._tab_rects: list[tuple[str, float, float]] = []  # (id, x0, x1)
 
         self.set_hexpand(True)
-        self.set_size_request(240, 27)
-        self.set_content_height(27)
+        self.set_size_request(240, 28)
+        self.set_content_height(28)
         self.set_draw_func(self._on_draw)
 
         motion = Gtk.EventControllerMotion()
@@ -1020,8 +1127,14 @@ class Win10TabStrip(Gtk.DrawingArea):
         self.tabs = [(tid, labels.get(tid, lbl)) for tid, lbl in self.tabs]
         self.queue_draw()
 
+    def set_window_active(self, active: bool) -> None:
+        val = bool(active)
+        if self._window_active != val:
+            self._window_active = val
+            self.queue_draw()
+
     def _hit_tab(self, x: float, y: float) -> str | None:
-        if y < 2.0 or y > 27.0:
+        if y < 2.0 or y > 28.0:
             return None
         for tid, x0, x1 in self._tab_rects:
             if x0 <= x < x1:
@@ -1087,8 +1200,9 @@ class Win10TabStrip(Gtk.DrawingArea):
         self._tab_rects = rects
 
         base_y = float(h) - 0.5
-        inact_top = 4.5
-        act_top = 2.5
+        inact_top = 5.5
+        act_top = 3.5
+        aa_none = getattr(cairo, "ANTIALIAS_NONE", cairo.ANTIALIAS_DEFAULT)
 
         # 2. Draw all inactive tabs first
         for tid, x0, x1 in rects:
@@ -1099,11 +1213,13 @@ class Win10TabStrip(Gtk.DrawingArea):
             bx1 = math.floor(x1) - 0.5
             bw = max(2.0, bx1 - bx0)
 
-            # Fill (#F0F0F0 normal, #D8EAF9 Win10 hover)
+            # Fill (#F3F3F3 normal, #D8EAF9 Win10 hover)
+            cr.save()
+            cr.set_antialias(aa_none)
             if is_hot:
                 cr.set_source_rgb(0.847, 0.918, 0.976)  # #D8EAF9
             else:
-                cr.set_source_rgb(0.941, 0.941, 0.941)  # #F0F0F0
+                cr.set_source_rgb(0.953, 0.953, 0.953)  # #F3F3F3
             cr.rectangle(bx0, inact_top, bw, base_y - inact_top)
             cr.fill()
 
@@ -1111,7 +1227,7 @@ class Win10TabStrip(Gtk.DrawingArea):
             if is_hot:
                 cr.set_source_rgb(0.494, 0.706, 0.918)  # #7EB4EA
             else:
-                cr.set_source_rgb(0.851, 0.851, 0.851)  # #D9D9D9
+                cr.set_source_rgb(0.835, 0.835, 0.835)  # #D5D5D5
             cr.set_line_width(1.0)
             cr.new_path()
             cr.move_to(bx0, base_y)
@@ -1119,18 +1235,22 @@ class Win10TabStrip(Gtk.DrawingArea):
             cr.line_to(bx1, inact_top)
             cr.line_to(bx1, base_y)
             cr.stroke()
+            cr.restore()
 
             lay, tw, th = layouts[tid]
-            cr.set_source_rgb(0.10, 0.10, 0.10)
+            cr.set_source_rgb(0.16, 0.16, 0.16) if self._window_active else cr.set_source_rgb(0.36, 0.36, 0.36)
             cr.move_to(bx0 + (bw - tw) / 2.0, inact_top + ((base_y - inact_top) - th) / 2.0)
             PangoCairo.show_layout(cr, lay)
 
-        # 3. Full-width 1px #D9D9D9 baseline separating tab strip from page content
-        cr.set_source_rgb(0.851, 0.851, 0.851)
+        # 3. Full-width 1px #D0D0D0 baseline separating tab strip from white page content
+        cr.save()
+        cr.set_antialias(aa_none)
+        cr.set_source_rgb(0.816, 0.816, 0.816)  # #D0D0D0
         cr.set_line_width(1.0)
         cr.move_to(0.0, base_y)
         cr.line_to(float(w), base_y)
         cr.stroke()
+        cr.restore()
 
         # 4. Draw Active Tab LAST: elevated +2px taller, widened +/-1px, pure white erasing baseline!
         for tid, x0, x1 in rects:
@@ -1140,13 +1260,15 @@ class Win10TabStrip(Gtk.DrawingArea):
             bx1 = math.floor(x1) + 0.5
             bw = max(2.0, bx1 - bx0)
 
-            # Pure white body extending all the way to y = h (seamlessly covers baseline!)
+            # Pure white body strictly inside border extending all the way to y = h (zero seam!)
+            cr.save()
+            cr.set_antialias(aa_none)
             cr.set_source_rgb(1.0, 1.0, 1.0)
-            cr.rectangle(bx0, act_top, bw, float(h) - act_top)
+            cr.rectangle(bx0 + 0.5, act_top + 0.5, max(1.0, bw - 1.0), float(h) - act_top)
             cr.fill()
 
-            # Crisp 1px top, left, right #D9D9D9 borders (open bottom!)
-            cr.set_source_rgb(0.851, 0.851, 0.851)
+            # Crisp 1px top, left, right #CBCBCB borders (open bottom merging into content!)
+            cr.set_source_rgb(0.796, 0.796, 0.796)  # #CBCBCB
             cr.set_line_width(1.0)
             cr.new_path()
             cr.move_to(bx0, float(h))
@@ -1154,9 +1276,10 @@ class Win10TabStrip(Gtk.DrawingArea):
             cr.line_to(bx1, act_top)
             cr.line_to(bx1, float(h))
             cr.stroke()
+            cr.restore()
 
             lay, tw, th = layouts[tid]
-            cr.set_source_rgb(0.0, 0.0, 0.0)
+            cr.set_source_rgb(0.0, 0.0, 0.0) if self._window_active else cr.set_source_rgb(0.28, 0.28, 0.28)
             cr.move_to(bx0 + (bw - tw) / 2.0, act_top + ((base_y - act_top) - th) / 2.0)
             PangoCairo.show_layout(cr, lay)
             break

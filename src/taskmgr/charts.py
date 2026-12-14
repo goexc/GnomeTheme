@@ -166,38 +166,49 @@ def _draw_series_box(
     if w < 6 or h < 6:
         return
 
-    # Crisp pixel-aligned outer rect
+    aa_none = getattr(cairo, "ANTIALIAS_NONE", cairo.ANTIALIAS_DEFAULT)
+    aa_best = getattr(cairo, "ANTIALIAS_BEST", cairo.ANTIALIAS_DEFAULT)
+
+    # Crisp 0.5px pixel-aligned outer rect
     bx = math.floor(x) + 0.5
     by = math.floor(y) + 0.5
-    bw = math.floor(w) - 1.0
-    bh = math.floor(h) - 1.0
+    bw = max(2.0, math.floor(w) - 1.0)
+    bh = max(2.0, math.floor(h) - 1.0)
 
     # Pure white background inside chart box
     cr.save()
+    cr.set_antialias(aa_none)
     cr.set_source_rgb(1.0, 1.0, 1.0)
     cr.rectangle(bx, by, bw, bh)
     cr.fill()
 
-    # Clip strictly to inner canvas
-    cr.rectangle(bx + 0.5, by + 0.5, max(1.0, bw - 1.0), max(1.0, bh - 1.0))
+    # Clip strictly to inner canvas (inside 1px outer frame)
+    inner_x = bx + 0.5
+    inner_y = by + 0.5
+    inner_w = max(1.0, bw - 1.0)
+    inner_h = max(1.0, bh - 1.0)
+    cr.rectangle(inner_x, inner_y, inner_w, inner_h)
     cr.clip()
 
-    # 1. Scrolling Background Grid (signature Win10 live vector grid)
+    # 1. 0.5px Pixel-Aligned Scrolling Auxiliary Grid (signature Win10 live vector grid)
     if not mini and grid_rows > 0 and grid_cols > 0:
+        cr.set_antialias(aa_none)
         cr.set_source_rgba(*palette["grid"])
         cr.set_line_width(1.0)
         for i in range(1, grid_rows):
-            gy = math.floor(by + bh * (i / grid_rows)) + 0.5
-            cr.move_to(bx, gy)
-            cr.line_to(bx + bw, gy)
+            gy = math.floor(by + bh * (i / float(grid_rows))) + 0.5
+            if by + 1.0 < gy < by + bh - 1.0:
+                cr.move_to(bx, gy)
+                cr.line_to(bx + bw, gy)
         step_x = bw / float(grid_cols)
         tick_px = bw / float(HISTORY_LEN - 1)
         shift_px = (scroll_tick * tick_px) % step_x
         vx = bx + bw - shift_px
-        while vx > bx:
+        while vx > bx + 1.0:
             gx = math.floor(vx) + 0.5
-            cr.move_to(gx, by)
-            cr.line_to(gx, by + bh)
+            if bx + 1.0 < gx < bx + bw - 1.0:
+                cr.move_to(gx, by)
+                cr.line_to(gx, by + bh)
             vx -= step_x
         cr.stroke()
 
@@ -209,26 +220,36 @@ def _draw_series_box(
         pts: list[tuple[float, float]] = []
         span = HISTORY_LEN - 1
         start_idx = max(0, HISTORY_LEN - n)
+        y_top = by + 1.0
+        y_bot = by + bh - (0.35 if mini else 0.75)
+        usable_h = max(1.0, y_bot - y_top)
         for i, val in enumerate(series):
-            px = bx + ((start_idx + i) / float(span)) * bw
+            px = inner_x + ((start_idx + i) / float(span)) * inner_w
             norm = max(0.0, min(1.0, val / denom))
-            py = by + bh - norm * (bh - 1.5)
+            py = y_bot - norm * usable_h
             pts.append((px, py))
         return pts
 
-    # 2. Primary translucent area fill + razor-sharp stroke
+    # 2. Primary translucent vertical gradient fill + anti-aliased polyline stroke
     pts1 = build_points(primary)
     if len(pts1) >= 2:
+        cr.set_antialias(aa_best)
         cr.new_path()
         cr.move_to(pts1[0][0], by + bh)
         for px, py in pts1:
             cr.line_to(px, py)
         cr.line_to(pts1[-1][0], by + bh)
         cr.close_path()
-        cr.set_source_rgba(*palette["fill"])
+
+        fr, fg, fb, fa = palette["fill"]
+        grad = cairo.LinearGradient(0.0, by, 0.0, by + bh)
+        grad.add_color_stop_rgba(0.0, fr, fg, fb, min(0.36, fa * 1.45))
+        grad.add_color_stop_rgba(0.55, fr, fg, fb, fa)
+        grad.add_color_stop_rgba(1.0, fr, fg, fb, max(0.04, fa * 0.45))
+        cr.set_source(grad)
         cr.fill()
 
-        # Optional CPU Kernel-Times darker shaded overlay
+        # Optional CPU Kernel-Times darker shaded vertical gradient overlay
         if kernel_overlay and len(kernel_overlay) >= 2:
             ptsk = build_points(kernel_overlay)
             cr.new_path()
@@ -237,7 +258,11 @@ def _draw_series_box(
                 cr.line_to(px, py)
             cr.line_to(ptsk[-1][0], by + bh)
             cr.close_path()
-            cr.set_source_rgba(*palette.get("kernel_fill", palette["fill"]))
+            kr, kg, kb, ka = palette.get("kernel_fill", palette["fill"])
+            kgrad = cairo.LinearGradient(0.0, by, 0.0, by + bh)
+            kgrad.add_color_stop_rgba(0.0, kr, kg, kb, min(0.42, ka * 1.18))
+            kgrad.add_color_stop_rgba(1.0, kr, kg, kb, max(0.08, ka * 0.55))
+            cr.set_source(kgrad)
             cr.fill()
 
             cr.new_path()
@@ -245,7 +270,9 @@ def _draw_series_box(
             for px, py in ptsk[1:]:
                 cr.line_to(px, py)
             cr.set_source_rgba(*palette.get("kernel_stroke", palette["stroke"]))
-            cr.set_line_width(1.0)
+            cr.set_line_width(1.05)
+            cr.set_line_join(cairo.LINE_JOIN_ROUND)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
             cr.set_dash([3.0, 2.0])
             cr.stroke()
             cr.set_dash([])
@@ -255,19 +282,23 @@ def _draw_series_box(
         for px, py in pts1[1:]:
             cr.line_to(px, py)
         cr.set_source_rgba(*palette["stroke"])
-        cr.set_line_width(1.15 if mini else 1.35)
+        cr.set_line_width(1.2 if mini else 1.4)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
         cr.stroke()
 
-    # 3. Optional Secondary Series (Network Send / Disk Write dashed line)
+    # 3. Optional Secondary Series (Network Send / Disk Write anti-aliased dashed line)
     if secondary and len(secondary) >= 2:
         pts2 = build_points(secondary)
+        cr.set_antialias(aa_best)
         cr.new_path()
         cr.move_to(*pts2[0])
         for px, py in pts2[1:]:
             cr.line_to(px, py)
         cr.set_source_rgba(*palette.get("sec_stroke", palette["stroke"]))
-        cr.set_line_width(1.0 if mini else 1.25)
+        cr.set_line_width(1.05 if mini else 1.3)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
         if secondary_dashed:
             cr.set_dash([3.0, 2.0] if mini else [4.0, 3.0])
         cr.stroke()
@@ -275,8 +306,9 @@ def _draw_series_box(
 
     cr.restore()
 
-    # 4. Crisp 1px hardware-tinted Win10 outer border
+    # 4. Crisp 0.5px pixel-aligned 1px hardware-tinted Win10 outer border
     cr.save()
+    cr.set_antialias(aa_none)
     cr.set_source_rgba(*palette["border"])
     cr.set_line_width(1.0)
     cr.rectangle(bx, by, bw, bh)
@@ -392,15 +424,15 @@ class PerfGraphCanvas(Gtk.DrawingArea):
 
     def _on_draw(self, _area, cr, w: int, h: int) -> None:
         pal = PALETTES.get(self.theme_key, PALETTES["cpu"])
-        top_pad = 16.0 if not self.compact_labels else 15.0
-        bot_pad = 16.0 if not self.compact_labels else 4.0
-        font_sz = 8.2 if not self.compact_labels else 7.8
-        muted = (0.40, 0.40, 0.40, 1.0)
+        top_pad = 18.0 if not self.compact_labels else 17.0
+        bot_pad = 18.0 if not self.compact_labels else 4.0
+        font_sz = 8.2 if not self.compact_labels else 7.9
+        muted = (0.38, 0.38, 0.38, 1.0)
 
         if self.label_tl:
-            _draw_text(cr, self.label_tl, 0.0, 0.0, size_pt=font_sz, color=muted)
+            _draw_text(cr, self.label_tl, 0.0, 0.5, size_pt=font_sz, color=muted)
         if self.label_tr:
-            _draw_text(cr, self.label_tr, float(w), 0.0, size_pt=font_sz, color=muted, align=Pango.Alignment.RIGHT)
+            _draw_text(cr, self.label_tr, float(w), 0.5, size_pt=font_sz, color=muted, align=Pango.Alignment.RIGHT)
 
         gh = max(24.0, float(h) - top_pad - bot_pad)
         _draw_series_box(
@@ -422,7 +454,7 @@ class PerfGraphCanvas(Gtk.DrawingArea):
         )
 
         if not self.compact_labels:
-            by_lbl = top_pad + gh + 2.0
+            by_lbl = top_pad + gh + 2.5
             if self.label_bl:
                 _draw_text(cr, self.label_bl, 0.0, by_lbl, size_pt=font_sz, color=muted)
             if self.label_br:
@@ -469,12 +501,12 @@ class MultiCoreGridCanvas(Gtk.DrawingArea):
     def _on_draw(self, _area, cr, w: int, h: int) -> None:
         n = max(1, len(self.core_series))
         pal = PALETTES["cpu"]
-        muted = (0.40, 0.40, 0.40, 1.0)
-        top_pad = 16.0
-        bot_pad = 16.0
+        muted = (0.38, 0.38, 0.38, 1.0)
+        top_pad = 18.0
+        bot_pad = 18.0
 
-        _draw_text(cr, self.label_tl, 0.0, 0.0, size_pt=8.2, color=muted)
-        _draw_text(cr, self.label_tr, float(w), 0.0, size_pt=8.2, color=muted, align=Pango.Alignment.RIGHT)
+        _draw_text(cr, self.label_tl, 0.0, 0.5, size_pt=8.2, color=muted)
+        _draw_text(cr, self.label_tr, float(w), 0.5, size_pt=8.2, color=muted, align=Pango.Alignment.RIGHT)
 
         # Compute optimal Win10 grid geometry (e.g. 2x2, 4x2, 4x4, 6x4, 8x4)
         cols = math.ceil(math.sqrt(n * 1.45))
@@ -490,8 +522,8 @@ class MultiCoreGridCanvas(Gtk.DrawingArea):
         for idx in range(n):
             r = idx // cols
             c = idx % cols
-            cx = c * (cell_w + gap)
-            cy = top_pad + r * (cell_h + gap)
+            cx = math.floor(c * (cell_w + gap))
+            cy = math.floor(top_pad + r * (cell_h + gap))
             prim = self.core_series[idx] if idx < len(self.core_series) else [0.0] * HISTORY_LEN
             krn = self.core_kernel[idx] if (self.show_kernel and idx < len(self.core_kernel)) else None
             _draw_series_box(
@@ -516,10 +548,10 @@ class MultiCoreGridCanvas(Gtk.DrawingArea):
                     cx + 4.0,
                     cy + 2.0,
                     size_pt=7.2,
-                    color=(0.35, 0.45, 0.55, 0.85),
+                    color=(0.32, 0.43, 0.54, 0.88),
                 )
 
-        by_lbl = top_pad + avail_h + 2.0
+        by_lbl = top_pad + avail_h + 2.5
         _draw_text(cr, self.label_bl, 0.0, by_lbl, size_pt=8.2, color=muted)
         _draw_text(cr, self.label_br, float(w), by_lbl, size_pt=8.2, color=muted, align=Pango.Alignment.RIGHT)
 
@@ -592,13 +624,14 @@ class MemoryCompositionBar(Gtk.DrawingArea):
             self.queue_draw()
 
     def _on_draw(self, _area, cr, w: int, h: int) -> None:
+        aa_none = getattr(cairo, "ANTIALIAS_NONE", cairo.ANTIALIAS_DEFAULT)
         pal = PALETTES["memory"]
-        _draw_text(cr, self.title, 0.0, 0.0, size_pt=8.4, color=(0.38, 0.38, 0.38, 1.0))
+        _draw_text(cr, self.title, 0.0, 0.5, size_pt=8.4, color=(0.38, 0.38, 0.38, 1.0))
 
         bx = 0.5
-        by = 18.5
-        bw = max(20.0, float(w) - 1.0)
-        bh = max(16.0, float(h) - 21.0)
+        by = 19.5
+        bw = max(20.0, math.floor(float(w)) - 1.0)
+        bh = max(16.0, math.floor(float(h)) - 22.0)
 
         # Normalize proportions cleanly so total fills 100% of bar width
         s_use = self.in_use_bytes
@@ -615,6 +648,8 @@ class MemoryCompositionBar(Gtk.DrawingArea):
         ]
 
         # White base
+        cr.save()
+        cr.set_antialias(aa_none)
         cr.set_source_rgb(1.0, 1.0, 1.0)
         cr.rectangle(bx, by, bw, bh)
         cr.fill()
@@ -624,7 +659,14 @@ class MemoryCompositionBar(Gtk.DrawingArea):
         for idx, (val, lbl, rgba) in enumerate(segs):
             sw = (val / denom) * bw
             if sw > 0.5:
-                cr.set_source_rgba(*rgba)
+                r, g, b, a = rgba
+                if idx < 3:
+                    sgrad = cairo.LinearGradient(0.0, by, 0.0, by + bh)
+                    sgrad.add_color_stop_rgba(0.0, r, g, b, min(0.45, a * 1.15))
+                    sgrad.add_color_stop_rgba(1.0, r, g, b, max(0.05, a * 0.78))
+                    cr.set_source(sgrad)
+                else:
+                    cr.set_source_rgba(r, g, b, a)
                 cr.rectangle(cx, by, sw, bh)
                 cr.fill()
 
@@ -634,7 +676,7 @@ class MemoryCompositionBar(Gtk.DrawingArea):
                     cr.rectangle(cx, by, sw, bh)
                     cr.fill()
 
-                # Crisp vertical separator between segments
+                # Crisp 0.5px vertical separator between segments
                 if cx > bx + 1.0:
                     sx = math.floor(cx) + 0.5
                     cr.set_source_rgba(*pal["border"])
@@ -646,8 +688,9 @@ class MemoryCompositionBar(Gtk.DrawingArea):
             self._seg_rects.append((cx, cx + sw, lbl, val))
             cx += sw
 
-        # Outer 1px Win10 purple border
+        # Outer 0.5px pixel-aligned 1px Win10 purple border
         cr.set_source_rgba(*pal["border"])
         cr.set_line_width(1.0)
         cr.rectangle(bx, by, bw, bh)
         cr.stroke()
+        cr.restore()
