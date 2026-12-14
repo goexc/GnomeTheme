@@ -25,6 +25,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import zlib
 from collections import deque
@@ -71,6 +72,66 @@ def png_dimensions(data: bytes) -> tuple[int, int]:
     return 0, 0
 
 
+def _bitmask_shift_bits(mask: int) -> tuple[int, int]:
+    if mask == 0:
+        return 0, 0
+    lsb = mask & -mask
+    shift = lsb.bit_length() - 1
+    bits = (mask >> shift).bit_length()
+    return shift, bits
+
+
+def _extract_bitfield_channel(val: int, mask: int, shift: int, bits: int) -> int:
+    if mask == 0 or bits <= 0:
+        return 0
+    raw = (val & mask) >> shift
+    if bits == 8:
+        return raw & 0xFF
+    max_v = (1 << bits) - 1
+    return (raw * 255 + (max_v >> 1)) // max_v
+
+
+def _parse_dib_bitfields(
+    dib: bytes,
+    bi_size: int,
+    bpp: int,
+    compression: int,
+) -> tuple[int, int, int, int, int, bool] | None:
+    """
+    Parse optional BI_BITFIELDS masks for 16/32bpp DIBs.
+    Returns (extra_mask_bytes, r_mask, g_mask, b_mask, a_mask, use_bitfields) or None if invalid/truncated.
+    """
+    if bi_size > len(dib):
+        return None
+    if compression == 3:  # BI_BITFIELDS
+        if bpp not in (16, 32):
+            return None
+        if bi_size == 40:
+            if len(dib) < 52:
+                return None
+            r_mask, g_mask, b_mask = struct.unpack_from("<III", dib, 40)
+            a_mask = 0
+            extra_bytes = 12
+        elif bi_size >= 52:
+            r_mask, g_mask, b_mask = struct.unpack_from("<III", dib, 40)
+            a_mask = struct.unpack_from("<I", dib, 52)[0] if bi_size >= 56 else 0
+            extra_bytes = 0
+        else:
+            return None
+        is_std_32 = (
+            bpp == 32
+            and r_mask == 0x00FF0000
+            and g_mask == 0x0000FF00
+            and b_mask == 0x000000FF
+            and a_mask in (0, 0xFF000000)
+        )
+        return extra_bytes, r_mask, g_mask, b_mask, a_mask, (not is_std_32)
+    if bpp == 16:
+        # Standard 16bpp BI_RGB uses X1R5G5B5
+        return 0, 0x7C00, 0x03E0, 0x001F, 0, True
+    return 0, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000, False
+
+
 def decode_dib_to_rgba(dib: bytes) -> tuple[int, int, list[bytes]] | None:
     """Decode a Windows ICO/CUR DIB (BITMAPINFOHEADER + XOR + AND mask) to top-down RGBA rows."""
     if len(dib) < 40:
@@ -78,19 +139,38 @@ def decode_dib_to_rgba(dib: bytes) -> tuple[int, int, list[bytes]] | None:
     bi_size, bi_w, bi_h_raw, _planes, bpp, compression = struct.unpack_from("<IiiHHI", dib, 0)
     if bi_size < 40 or compression not in (0, 3) or bi_w <= 0:
         return None
+    if bpp not in (1, 4, 8, 16, 24, 32):
+        return None
     # In ICO/CUR DIBs, biHeight is 2x the actual image height (XOR + AND masks)
     top_down = bi_h_raw < 0
     bi_h = abs(bi_h_raw) // 2 if abs(bi_h_raw) >= 2 else abs(bi_h_raw)
     if bi_h <= 0 or bi_w > 512 or bi_h > 512:
         return None
 
+    bf = _parse_dib_bitfields(dib, bi_size, bpp, compression)
+    if bf is None:
+        return None
+    extra_mask_bytes, r_mask, g_mask, b_mask, a_mask, use_bitfields = bf
+    r_sh, r_bits = _bitmask_shift_bits(r_mask)
+    g_sh, g_bits = _bitmask_shift_bits(g_mask)
+    b_sh, b_bits = _bitmask_shift_bits(b_mask)
+    a_sh, a_bits = _bitmask_shift_bits(a_mask)
+    unused_top_alpha = (
+        bpp == 32
+        and a_mask == 0
+        and ((r_mask | g_mask | b_mask) & 0xFF000000) == 0
+    )
+
     clr_used = struct.unpack_from("<I", dib, 32)[0]
     palette_count = 0
     if bpp <= 8:
-        palette_count = clr_used if clr_used > 0 else (1 << bpp)
-    palette_off = bi_size
+        max_colors = 1 << bpp
+        if clr_used > max_colors:
+            return None
+        palette_count = clr_used if clr_used > 0 else max_colors
+    palette_off = bi_size + extra_mask_bytes
     pixel_off = palette_off + palette_count * 4
-    if pixel_off > len(dib):
+    if palette_off > len(dib) or pixel_off > len(dib):
         return None
 
     palette: list[tuple[int, int, int]] = []
@@ -109,7 +189,17 @@ def decode_dib_to_rgba(dib: bytes) -> tuple[int, int, list[bytes]] | None:
         for y in range(bi_h):
             row_start = pixel_off + y * xor_stride
             for x in range(bi_w):
-                if dib[row_start + x * 4 + 3] != 0:
+                off = row_start + x * 4
+                if not use_bitfields:
+                    al = dib[off + 3]
+                elif a_mask != 0:
+                    px = struct.unpack_from("<I", dib, off)[0]
+                    al = _extract_bitfield_channel(px, a_mask, a_sh, a_bits)
+                elif unused_top_alpha:
+                    al = dib[off + 3]
+                else:
+                    al = 0
+                if al != 0:
                     has_alpha_channel = True
                     break
             if has_alpha_channel:
@@ -130,7 +220,19 @@ def decode_dib_to_rgba(dib: bytes) -> tuple[int, int, list[bytes]] | None:
             if bpp == 32:
                 off = row_start + x * 4
                 if off + 4 <= len(dib):
-                    b, g, r, al = dib[off], dib[off + 1], dib[off + 2], dib[off + 3]
+                    if not use_bitfields:
+                        b, g, r, al = dib[off], dib[off + 1], dib[off + 2], dib[off + 3]
+                    else:
+                        px = struct.unpack_from("<I", dib, off)[0]
+                        r = _extract_bitfield_channel(px, r_mask, r_sh, r_bits)
+                        g = _extract_bitfield_channel(px, g_mask, g_sh, g_bits)
+                        b = _extract_bitfield_channel(px, b_mask, b_sh, b_bits)
+                        if a_mask != 0:
+                            al = _extract_bitfield_channel(px, a_mask, a_sh, a_bits)
+                        elif unused_top_alpha:
+                            al = dib[off + 3]
+                        else:
+                            al = 255
                     a = al if has_alpha_channel else 255
                 else:
                     r = g = b = a = 0
@@ -138,6 +240,17 @@ def decode_dib_to_rgba(dib: bytes) -> tuple[int, int, list[bytes]] | None:
                 off = row_start + x * 3
                 if off + 3 <= len(dib):
                     b, g, r = dib[off], dib[off + 1], dib[off + 2]
+                else:
+                    r = g = b = 0
+            elif bpp == 16:
+                off = row_start + x * 2
+                if off + 2 <= len(dib):
+                    px = struct.unpack_from("<H", dib, off)[0]
+                    r = _extract_bitfield_channel(px, r_mask, r_sh, r_bits)
+                    g = _extract_bitfield_channel(px, g_mask, g_sh, g_bits)
+                    b = _extract_bitfield_channel(px, b_mask, b_sh, b_bits)
+                    if a_mask != 0:
+                        a = _extract_bitfield_channel(px, a_mask, a_sh, a_bits)
                 else:
                     r = g = b = 0
             elif bpp == 8:
@@ -220,7 +333,7 @@ def decode_rt_bitmap_to_png(
     unpremultiply: bool | None = None,
     clean_zero_alpha: bool = False,
 ) -> tuple[int, int, bytes] | None:
-    """Decode a Windows RT_BITMAP DIB (1x biHeight, straight or premultiplied BGRA/BGR) into lossless RGBA PNG."""
+    """Decode a Windows RT_BITMAP DIB (1x biHeight, 16/24/32bpp BGRA/BGR/BI_BITFIELDS) into lossless RGBA PNG."""
     if len(dib) < 40:
         return None
     bi_size, bi_w, bi_h_raw, _planes, bpp, compression = struct.unpack_from("<IiiHHI", dib, 0)
@@ -230,11 +343,25 @@ def decode_rt_bitmap_to_png(
     bi_h = abs(bi_h_raw)
     if bi_w > 2048 or bi_h > 2048:
         return None
-    if bpp not in (24, 32):
+    if bpp not in (16, 24, 32):
         return None
 
+    bf = _parse_dib_bitfields(dib, bi_size, bpp, compression)
+    if bf is None:
+        return None
+    extra_mask_bytes, r_mask, g_mask, b_mask, a_mask, use_bitfields = bf
+    r_sh, r_bits = _bitmask_shift_bits(r_mask)
+    g_sh, g_bits = _bitmask_shift_bits(g_mask)
+    b_sh, b_bits = _bitmask_shift_bits(b_mask)
+    a_sh, a_bits = _bitmask_shift_bits(a_mask)
+    unused_top_alpha = (
+        bpp == 32
+        and a_mask == 0
+        and ((r_mask | g_mask | b_mask) & 0xFF000000) == 0
+    )
+
     stride = ((bi_w * bpp + 31) // 32) * 4
-    pixel_off = bi_size
+    pixel_off = bi_size + extra_mask_bytes
     if pixel_off + stride * bi_h > len(dib):
         return None
 
@@ -247,7 +374,19 @@ def decode_rt_bitmap_to_png(
             rs = pixel_off + y * stride
             for x in range(bi_w):
                 off = rs + x * 4
-                b, g, r, a = dib[off], dib[off + 1], dib[off + 2], dib[off + 3]
+                if not use_bitfields:
+                    b, g, r, a = dib[off], dib[off + 1], dib[off + 2], dib[off + 3]
+                else:
+                    px = struct.unpack_from("<I", dib, off)[0]
+                    r = _extract_bitfield_channel(px, r_mask, r_sh, r_bits)
+                    g = _extract_bitfield_channel(px, g_mask, g_sh, g_bits)
+                    b = _extract_bitfield_channel(px, b_mask, b_sh, b_bits)
+                    if a_mask != 0:
+                        a = _extract_bitfield_channel(px, a_mask, a_sh, a_bits)
+                    elif unused_top_alpha:
+                        a = dib[off + 3]
+                    else:
+                        a = 0
                 if a != 0:
                     has_alpha = True
                 if 0 < a < 255:
@@ -269,7 +408,19 @@ def decode_rt_bitmap_to_png(
         if bpp == 32:
             for x in range(bi_w):
                 off = row_start + x * 4
-                b, g, r, a = dib[off], dib[off + 1], dib[off + 2], dib[off + 3]
+                if not use_bitfields:
+                    b, g, r, a = dib[off], dib[off + 1], dib[off + 2], dib[off + 3]
+                else:
+                    px = struct.unpack_from("<I", dib, off)[0]
+                    r = _extract_bitfield_channel(px, r_mask, r_sh, r_bits)
+                    g = _extract_bitfield_channel(px, g_mask, g_sh, g_bits)
+                    b = _extract_bitfield_channel(px, b_mask, b_sh, b_bits)
+                    if a_mask != 0:
+                        a = _extract_bitfield_channel(px, a_mask, a_sh, a_bits)
+                    elif unused_top_alpha:
+                        a = dib[off + 3]
+                    else:
+                        a = 255
                 if not has_alpha:
                     a = 255
                 elif is_premultiplied:
@@ -282,6 +433,19 @@ def decode_rt_bitmap_to_png(
                         b = min(255, (b * 255 + half) // a)
                 elif clean_zero_alpha and a == 0:
                     r = g = b = 0
+                o = x * 4
+                out[o] = r
+                out[o + 1] = g
+                out[o + 2] = b
+                out[o + 3] = a
+        elif bpp == 16:
+            for x in range(bi_w):
+                off = row_start + x * 2
+                px = struct.unpack_from("<H", dib, off)[0]
+                r = _extract_bitfield_channel(px, r_mask, r_sh, r_bits)
+                g = _extract_bitfield_channel(px, g_mask, g_sh, g_bits)
+                b = _extract_bitfield_channel(px, b_mask, b_sh, b_bits)
+                a = _extract_bitfield_channel(px, a_mask, a_sh, a_bits) if a_mask != 0 else 255
                 o = x * 4
                 out[o] = r
                 out[o + 1] = g
@@ -526,19 +690,26 @@ def decode_png_to_rgba(png_bytes: bytes) -> tuple[int, int, list[bytes]] | None:
     """Minimal pure-Python decoder for standard 8-bit RGBA/RGB PNG frames (used for PNG-encoded CUR/ANI)."""
     if png_bytes[:8] != PNG_MAGIC:
         return None
+    max_raw_bytes = 128 * 1024 * 1024
     pos = 8
     w = h = bit_depth = color_type = 0
     idat = bytearray()
     while pos + 8 <= len(png_bytes):
         length = struct.unpack_from(">I", png_bytes, pos)[0]
+        if pos + 12 + length > len(png_bytes):
+            return None
         ctype = png_bytes[pos + 4 : pos + 8]
         chunk = png_bytes[pos + 8 : pos + 8 + length]
         pos += 12 + length
         if ctype == b"IHDR":
+            if length != 13:
+                return None
             w, h, bit_depth, color_type, _comp, _flt, interlace = struct.unpack(">IIBBBBB", chunk)
             if bit_depth != 8 or color_type not in (2, 6) or interlace != 0:
                 return None
         elif ctype == b"IDAT":
+            if len(idat) + length > max_raw_bytes:
+                return None
             idat.extend(chunk)
         elif ctype == b"IEND":
             break
@@ -546,8 +717,21 @@ def decode_png_to_rgba(png_bytes: bytes) -> tuple[int, int, list[bytes]] | None:
         return None
     bpp = 4 if color_type == 6 else 3
     stride = w * bpp
-    raw = zlib.decompress(bytes(idat))
-    if len(raw) < h * (stride + 1):
+    expected_raw = h * (stride + 1)
+    if expected_raw > max_raw_bytes:
+        return None
+    try:
+        decomp = zlib.decompressobj()
+        raw = decomp.decompress(bytes(idat), max_raw_bytes + 1)
+        if decomp.unconsumed_tail or len(raw) > max_raw_bytes:
+            return None
+        if not decomp.eof:
+            raw += decomp.flush()
+            if len(raw) > max_raw_bytes:
+                return None
+    except zlib.error:
+        return None
+    if len(raw) < expected_raw:
         return None
 
     def paeth(a: int, b: int, c: int) -> int:
@@ -563,6 +747,8 @@ def decode_png_to_rgba(png_bytes: bytes) -> tuple[int, int, list[bytes]] | None:
     for _y in range(h):
         flt = raw[off]
         off += 1
+        if flt not in (0, 1, 2, 3, 4):
+            return None
         cur = bytearray(raw[off : off + stride])
         off += stride
         for i in range(stride):
@@ -608,9 +794,8 @@ class PEResourceReader:
         self._parse()
 
     def _rva_to_offset(self, rva: int) -> int | None:
-        for vaddr, vsize, raw_ptr, raw_size in self.sections:
-            span = max(vsize, raw_size)
-            if vaddr <= rva < vaddr + span:
+        for vaddr, _vsize, raw_ptr, raw_size in self.sections:
+            if raw_size > 0 and vaddr <= rva < vaddr + raw_size:
                 off = raw_ptr + (rva - vaddr)
                 if 0 <= off < len(self.data):
                     return off
@@ -625,15 +810,25 @@ class PEResourceReader:
             return
         _mach, num_sec, _ts, _sym, _nsym, opt_size, _chars = struct.unpack_from("<HHIIIHH", d, pe_off + 4)
         opt_off = pe_off + 24
+        if opt_size < 2 or opt_off + 2 > len(d):
+            return
         magic = struct.unpack_from("<H", d, opt_off)[0]
         if magic == 0x10B:  # PE32
+            num_rva_off = opt_off + 92
             dd_off = opt_off + 96
         elif magic == 0x20B:  # PE32+
+            num_rva_off = opt_off + 108
             dd_off = opt_off + 112
         else:
             return
+        opt_end = min(len(d), opt_off + opt_size)
+        if num_rva_off + 4 > opt_end:
+            return
+        num_rva_and_sizes = struct.unpack_from("<I", d, num_rva_off)[0]
+        if num_rva_and_sizes <= 2:
+            return
         # Resource directory is DataDirectory[2]
-        if dd_off + 24 > len(d):
+        if dd_off + 24 > len(d) or dd_off + 24 > opt_end:
             return
         self.rsrc_rva, rsrc_size = struct.unpack_from("<II", d, dd_off + 16)
         if self.rsrc_rva == 0 or rsrc_size == 0:
@@ -841,8 +1036,92 @@ def _rgba_rows_to_xcur_argb(w: int, h: int, rows: list[bytes]) -> list[int]:
     return out
 
 
-DEFAULT_CUR_SIZES: tuple[int, ...] = (32, 48, 64, 96, 128)
-DEFAULT_ANI_SIZES: tuple[int, ...] = (32, 48, 64)
+DEFAULT_CUR_SIZES: tuple[int, ...] = (24, 32, 48, 64, 96, 128)
+DEFAULT_ANI_SIZES: tuple[int, ...] = (24, 32, 48, 64)
+
+
+def _resize_xcur_argb(
+    src_w: int,
+    src_h: int,
+    src_hx: int,
+    src_hy: int,
+    src_px: list[int],
+    dst_sz: int,
+) -> tuple[int, int, int, int, list[int]]:
+    """Resize a premultiplied ARGB32 cursor frame to `dst_sz x dst_sz` (exact 2x2 box or bilinear)."""
+    if src_w == dst_sz and src_h == dst_sz:
+        return src_w, src_h, src_hx, src_hy, list(src_px)
+
+    out = [0] * (dst_sz * dst_sz)
+    if src_w == dst_sz * 2 and src_h == dst_sz * 2:
+        for y in range(dst_sz):
+            sy = y * 2
+            r0 = sy * src_w
+            r1 = (sy + 1) * src_w
+            drow = y * dst_sz
+            for x in range(dst_sz):
+                sx = x * 2
+                p00 = src_px[r0 + sx]
+                p10 = src_px[r0 + sx + 1]
+                p01 = src_px[r1 + sx]
+                p11 = src_px[r1 + sx + 1]
+                a = (((p00 >> 24) & 0xFF) + ((p10 >> 24) & 0xFF) + ((p01 >> 24) & 0xFF) + ((p11 >> 24) & 0xFF) + 2) >> 2
+                if a == 0:
+                    continue
+                r = (((p00 >> 16) & 0xFF) + ((p10 >> 16) & 0xFF) + ((p01 >> 16) & 0xFF) + ((p11 >> 16) & 0xFF) + 2) >> 2
+                g = (((p00 >> 8) & 0xFF) + ((p10 >> 8) & 0xFF) + ((p01 >> 8) & 0xFF) + ((p11 >> 8) & 0xFF) + 2) >> 2
+                b = ((p00 & 0xFF) + (p10 & 0xFF) + (p01 & 0xFF) + (p11 & 0xFF) + 2) >> 2
+                out[drow + x] = (a << 24) | (min(a, r) << 16) | (min(a, g) << 8) | min(a, b)
+    else:
+        scale_x = src_w / float(dst_sz)
+        scale_y = src_h / float(dst_sz)
+        for y in range(dst_sz):
+            fy = (y + 0.5) * scale_y - 0.5
+            y0 = max(0, min(src_h - 1, int(fy)))
+            y1 = max(0, min(src_h - 1, y0 + 1))
+            wy = max(0.0, min(1.0, fy - y0))
+            wy0 = 1.0 - wy
+            r0 = y0 * src_w
+            r1 = y1 * src_w
+            drow = y * dst_sz
+            for x in range(dst_sz):
+                fx = (x + 0.5) * scale_x - 0.5
+                x0 = max(0, min(src_w - 1, int(fx)))
+                x1 = max(0, min(src_w - 1, x0 + 1))
+                wx = max(0.0, min(1.0, fx - x0))
+                wx0 = 1.0 - wx
+                w00 = wx0 * wy0
+                w10 = wx * wy0
+                w01 = wx0 * wy
+                w11 = wx * wy
+                p00 = src_px[r0 + x0]
+                p10 = src_px[r0 + x1]
+                p01 = src_px[r1 + x0]
+                p11 = src_px[r1 + x1]
+                a = int(round(
+                    ((p00 >> 24) & 0xFF) * w00 + ((p10 >> 24) & 0xFF) * w10
+                    + ((p01 >> 24) & 0xFF) * w01 + ((p11 >> 24) & 0xFF) * w11
+                ))
+                if a <= 0:
+                    continue
+                a = min(255, a)
+                r = min(a, int(round(
+                    ((p00 >> 16) & 0xFF) * w00 + ((p10 >> 16) & 0xFF) * w10
+                    + ((p01 >> 16) & 0xFF) * w01 + ((p11 >> 16) & 0xFF) * w11
+                )))
+                g = min(a, int(round(
+                    ((p00 >> 8) & 0xFF) * w00 + ((p10 >> 8) & 0xFF) * w10
+                    + ((p01 >> 8) & 0xFF) * w01 + ((p11 >> 8) & 0xFF) * w11
+                )))
+                b = min(a, int(round(
+                    (p00 & 0xFF) * w00 + (p10 & 0xFF) * w10
+                    + (p01 & 0xFF) * w01 + (p11 & 0xFF) * w11
+                )))
+                out[drow + x] = (a << 24) | (r << 16) | (g << 8) | b
+
+    nhx = max(0, min(dst_sz - 1, int(round(src_hx * dst_sz / float(src_w)))))
+    nhy = max(0, min(dst_sz - 1, int(round(src_hy * dst_sz / float(src_h)))))
+    return dst_sz, dst_sz, nhx, nhy, out
 
 
 def _cur_payload_quality(payload: bytes) -> int:
@@ -902,11 +1181,25 @@ def _parse_cur_blob_all_sizes(
         best_sz = min(by_size.keys(), key=lambda s: (abs(s - 32), -s))
         wanted = [best_sz]
 
-    results: list[tuple[int, int, int, int, list[int]]] = []
+    results_by_sz: dict[int, tuple[int, int, int, int, list[int]]] = {}
     for sz in sorted(set(wanted)):
         _score, dw, dh, hx, hy, rows = by_size[sz]
-        results.append((dw, dh, hx, hy, _rgba_rows_to_xcur_argb(dw, dh, rows)))
-    return results
+        results_by_sz[dw] = (dw, dh, hx, hy, _rgba_rows_to_xcur_argb(dw, dh, rows))
+
+    # Synthesize 24px (exact 2x2 downsample from 48px) and 64px (clean upscale from 48px)
+    # when requested so GTK4/Wayland never logs cursor-size integer-multiple warnings.
+    for synth_sz, pref_sources in ((24, (48, 32)), (64, (48, 32))):
+        if synth_sz in target_sizes and synth_sz not in results_by_sz:
+            src_frame = None
+            for cand_sz in pref_sources:
+                if cand_sz in results_by_sz:
+                    src_frame = results_by_sz[cand_sz]
+                    break
+            if src_frame is not None:
+                sw, sh, shx, shy, spx = src_frame
+                results_by_sz[synth_sz] = _resize_xcur_argb(sw, sh, shx, shy, spx, synth_sz)
+
+    return [results_by_sz[sz] for sz in sorted(results_by_sz.keys())]
 
 
 def _parse_cur_blob(blob: bytes, target_size: int = 32) -> tuple[int, int, int, int, list[int]] | None:
@@ -1373,7 +1666,28 @@ CURSOR_SCHEME_ALIASES: dict[str, str] = {
     "windows 默认(特大)(系统方案)": "Windows Aero XL)",
 }
 
-# Default scheme fallback filenames: "Windows 默认(大)(系统方案)" (Windows Aero L)
+# Per-scheme Windows 7 Aero fallback cursor filenames (Standard, Large, Extra Large)
+WINDOWS_CURSOR_MAP_STANDARD: dict[str, list[str]] = {
+    "left_ptr": ["aero_arrow.cur", "aero_arrow_l.cur"],
+    "hand2": ["aero_link.cur", "aero_link_l.cur"],
+    "watch": ["aero_busy.ani", "aero_busy_l.ani"],
+    "left_ptr_watch": ["aero_working.ani", "aero_working_l.ani"],
+    "sb_h_double_arrow": ["aero_ew.cur", "aero_ew_l.cur"],
+    "sb_v_double_arrow": ["aero_ns.cur", "aero_ns_l.cur"],
+    "nwse-resize": ["aero_nwse.cur", "aero_nwse_l.cur"],
+    "nesw-resize": ["aero_nesw.cur", "aero_nesw_l.cur"],
+    "fleur": ["aero_move.cur", "aero_move_l.cur"],
+    "not-allowed": ["aero_unavail.cur", "aero_unavail_l.cur"],
+    "help": ["aero_helpsel.cur", "aero_helpsel_l.cur"],
+    "up_arrow": ["aero_up.cur", "aero_up_l.cur"],
+    "pencil": ["aero_pen.cur", "aero_pen_l.cur"],
+    "pin": ["aero_pin.cur", "aero_pin_l.cur"],
+    "person": ["aero_person.cur", "aero_person_l.cur"],
+    "xterm": ["beam_r.cur", "beam_rm.cur", "libeam.cur"],
+    "crosshair": ["cross_r.cur", "cross_rm.cur", "lcross.cur"],
+}
+
+# "Windows Aero (Large) (system scheme)" ("Windows Aero L")
 WINDOWS_CURSOR_MAP: dict[str, list[str]] = {
     "left_ptr": ["aero_arrow_l.cur", "aero_arrow.cur"],
     "hand2": ["aero_link_l.cur", "aero_link.cur"],
@@ -1394,6 +1708,40 @@ WINDOWS_CURSOR_MAP: dict[str, list[str]] = {
     "xterm": ["beam_rm.cur", "beam_m.cur", "beam_r.cur", "libeam.cur"],
     "crosshair": ["cross_rm.cur", "cross_m.cur", "cross_r.cur", "lcross.cur"],
 }
+
+# "Windows Aero (Extra Large) (system scheme)" ("Windows Aero XL)")
+WINDOWS_CURSOR_MAP_XL: dict[str, list[str]] = {
+    "left_ptr": ["aero_arrow_xl.cur", "aero_arrow_l.cur", "aero_arrow.cur"],
+    "hand2": ["aero_link_xl.cur", "aero_link_l.cur", "aero_link.cur"],
+    "watch": ["aero_busy_xl.ani", "aero_busy_l.ani", "aero_busy.ani"],
+    "left_ptr_watch": ["aero_working_xl.ani", "aero_working_l.ani", "aero_working.ani"],
+    "sb_h_double_arrow": ["aero_ew_xl.cur", "aero_ew_l.cur", "aero_ew.cur"],
+    "sb_v_double_arrow": ["aero_ns_xl.cur", "aero_ns_l.cur", "aero_ns.cur"],
+    "nwse-resize": ["aero_nwse_xl.cur", "aero_nwse_l.cur", "aero_nwse.cur"],
+    "nesw-resize": ["aero_nesw_xl.cur", "aero_nesw_l.cur", "aero_nesw.cur"],
+    "fleur": ["aero_move_xl.cur", "aero_move_l.cur", "aero_move.cur"],
+    "not-allowed": ["aero_unavail_xl.cur", "aero_unavail_l.cur", "aero_unavail.cur"],
+    "help": ["aero_helpsel_xl.cur", "aero_helpsel_l.cur", "aero_helpsel.cur"],
+    "up_arrow": ["aero_up_xl.cur", "aero_up_l.cur", "aero_up.cur"],
+    "pencil": ["aero_pen_xl.cur", "aero_pen_l.cur", "aero_pen.cur"],
+    "pin": ["aero_pin_xl.cur", "aero_pin_l.cur", "aero_pin.cur"],
+    "person": ["aero_person_xl.cur", "aero_person_l.cur", "aero_person.cur"],
+    "xterm": ["beam_rl.cur", "beam_l.cur", "beam_rm.cur", "libeam.cur"],
+    "crosshair": ["cross_rl.cur", "cross_l.cur", "cross_rm.cur", "lcross.cur"],
+}
+
+WINDOWS_CURSOR_MAPS_BY_SCHEME: dict[str, dict[str, list[str]]] = {
+    "Windows Aero": WINDOWS_CURSOR_MAP_STANDARD,
+    "Windows Aero L": WINDOWS_CURSOR_MAP,
+    "Windows Aero XL)": WINDOWS_CURSOR_MAP_XL,
+}
+
+# Official 3-scheme Aero7 BYOA cursor suite: (xcursor_theme_id, win_scheme_name, raw_archive_dir)
+AERO7_CURSOR_THEME_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Aero7-Cursors", "Windows Aero", "windows-aero-raw"),
+    ("Aero7-Cursors-Large", "Windows Aero L", "windows-aero-large-raw"),
+    ("Aero7-Cursors-XL", "Windows Aero XL)", "windows-aero-xl-raw"),
+)
 
 SCHEME_EMPTY_SLOT_DEFAULTS: dict[str, dict[str, list[str]]] = {
     "Windows Aero": {
@@ -1518,6 +1866,127 @@ def read_windows_cursor_scheme(scheme_name: str, windows_dir: Path) -> tuple[str
     return reg_name, resolved
 
 
+# Preferred locales scanned for localized basebrd.dll.mui logon watermarks before dynamic <locale> discovery
+PREFERRED_BRANDING_LOCALES: tuple[str, ...] = ("zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR")
+LOCALE_DIR_RE = re.compile(r"^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$", re.IGNORECASE)
+
+
+def _decode_reg_text(reg_path: Path) -> str:
+    raw = reg_path.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw.decode("utf-8-sig", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
+def parse_cursor_schemes_reg(
+    reg_path: Path,
+    scheme_name: str,
+    cursor_search: list[Path],
+) -> tuple[str, dict[str, Path]]:
+    """
+    Parse a Windows `reg.exe export` file (`cursor-schemes-hklm.reg`) for a requested
+    cursor scheme and resolve each slot's cursor filename case-insensitively under `cursor_search`.
+    """
+    reg_name = normalize_cursor_scheme_name(scheme_name)
+    resolved: dict[str, Path] = {}
+    if not reg_path.is_file():
+        return reg_name, resolved
+    try:
+        text = _decode_reg_text(reg_path)
+    except OSError:
+        return reg_name, resolved
+
+    # Reassemble lines split with Windows .reg trailing backslash continuation
+    logical_lines: list[str] = []
+    buf = ""
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not buf:
+            if not stripped or stripped.startswith(";"):
+                continue
+            if stripped.endswith("\\"):
+                buf = stripped[:-1].rstrip()
+            else:
+                logical_lines.append(stripped)
+        else:
+            if stripped.endswith("\\"):
+                buf += stripped[:-1].rstrip()
+            else:
+                buf += stripped
+                logical_lines.append(buf)
+                buf = ""
+    if buf:
+        logical_lines.append(buf)
+
+    schemes: dict[str, str] = {}
+    in_schemes_section = False
+    saw_any_section = False
+    for line in logical_lines:
+        if line.startswith("[") and line.endswith("]"):
+            saw_any_section = True
+            in_schemes_section = line.lower().rstrip("]").endswith(r"\cursors\schemes")
+            continue
+        if saw_any_section and not in_schemes_section:
+            continue
+        m = re.match(r'^"((?:[^"\\]|\\.)*)"\s*=\s*(.+)$', line)
+        if not m:
+            continue
+        key_name = m.group(1).replace(r"\\", "\\").replace(r'\"', '"')
+        rhs = m.group(2).strip()
+        val_str: str | None = None
+        if rhs.lower().startswith("hex(2):"):
+            hex_body = rhs.split(":", 1)[1].strip()
+            hex_tokens = [tok.strip() for tok in hex_body.split(",") if tok.strip()]
+            try:
+                raw_bytes = bytes(int(tok, 16) for tok in hex_tokens)
+                val_str = raw_bytes.decode("utf-16-le", errors="ignore").rstrip("\x00")
+            except ValueError:
+                val_str = None
+        elif rhs.startswith('"') and rhs.endswith('"') and len(rhs) >= 2:
+            val_str = rhs[1:-1].replace(r"\\", "\\").replace(r'\"', '"')
+        if val_str:
+            schemes[key_name] = val_str
+
+    if not schemes:
+        return reg_name, resolved
+
+    raw_val: str | None = None
+    target_names = {reg_name.lower(), scheme_name.strip().lower()}
+    for k, v in schemes.items():
+        if k.lower() in target_names or normalize_cursor_scheme_name(k).lower() == reg_name.lower():
+            reg_name = k
+            raw_val = v
+            break
+
+    if not raw_val:
+        return reg_name, resolved
+
+    mui_idx = raw_val.find(",@")
+    csv_part = raw_val[:mui_idx] if mui_idx >= 0 else raw_val
+    parts = csv_part.split(",")
+
+    for idx, slot in enumerate(WINDOWS_SCHEME_SLOTS):
+        if idx >= len(parts):
+            break
+        entry = parts[idx].strip()
+        if not entry:
+            continue
+        leaf = entry.replace("\\", "/").rsplit("/", 1)[-1].strip()
+        if not leaf:
+            continue
+        for cd in cursor_search:
+            if not cd.is_dir():
+                continue
+            cand = _find_case_insensitive(cd, leaf)
+            if cand is not None:
+                resolved[slot] = cand
+                break
+
+    return reg_name, resolved
+
+
 def _find_case_insensitive(directory: Path, filename: str) -> Path | None:
     direct = directory / filename
     if direct.is_file():
@@ -1530,6 +1999,43 @@ def _find_case_insensitive(directory: Path, filename: str) -> Path | None:
     except OSError:
         return None
     return None
+
+
+def _find_file_ci(root: Path, rel_posix: str) -> Path | None:
+    """Resolve a multi-segment relative POSIX file path case-insensitively on any filesystem."""
+    parts = [p for p in rel_posix.replace("\\", "/").split("/") if p]
+    if not parts:
+        return None
+    parent = _resolve_relative_dir_ci(root, "/".join(parts[:-1])) if len(parts) > 1 else root
+    if parent is None:
+        return None
+    return _find_case_insensitive(parent, parts[-1])
+
+
+def find_files_ci(
+    directory: Path,
+    suffixes: tuple[str, ...] | set[str] | list[str],
+    recursive: bool = True,
+) -> list[Path]:
+    """Find files under `directory` matching any extension case-insensitively (.ICO/.TTF/.CUR/.ANI/.BMP/.WAV)."""
+    if not directory.is_dir():
+        return []
+    norm_exts = {s.lower() if s.startswith(".") else f".{s.lower()}" for s in suffixes}
+    iterator = directory.rglob("*") if recursive else directory.iterdir()
+    matched: list[Path] = []
+    try:
+        for p in iterator:
+            if p.is_file() and p.suffix.lower() in norm_exts:
+                matched.append(p)
+    except OSError:
+        return []
+    matched.sort(
+        key=lambda p: (
+            p.parent.relative_to(directory).as_posix().lower(),
+            _natural_sort_key(p),
+        )
+    )
+    return matched
 
 
 def resolve_binary(name: str, source_dirs: list[Path]) -> Path | None:
@@ -1581,7 +2087,10 @@ def _rmtree_force(path: Path) -> None:
             pass
         func(fpath)
 
-    shutil.rmtree(path, onexc=_handle_err)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_handle_err)
+    else:
+        shutil.rmtree(path, onerror=_handle_err)
 
 
 def _natural_sort_key(path: Path) -> tuple[Any, ...]:
@@ -1596,9 +2105,12 @@ def _find_subdir_case_insensitive(parent: Path, name: str) -> Path | None:
     if direct.is_dir():
         return direct
     target = name.lower()
-    for child in parent.iterdir():
-        if child.is_dir() and child.name.lower() == target:
-            return child
+    try:
+        for child in parent.iterdir():
+            if child.is_dir() and child.name.lower() == target:
+                return child
+    except OSError:
+        return None
     return None
 
 
@@ -1667,6 +2179,19 @@ def extract_logon_sprites(
     return extracted
 
 
+def _is_valid_mui_candidate(cand: Path, min_size: int = 12000) -> bool:
+    try:
+        sz = cand.stat().st_size
+        if sz > min_size:
+            return True
+        if sz >= 64:
+            with cand.open("rb") as fh:
+                return fh.read(2) == b"MZ"
+    except OSError:
+        return False
+    return False
+
+
 def resolve_localized_basebrd_mui(
     source_dir: Path | None,
     windows_dir: Path,
@@ -1683,6 +2208,7 @@ def resolve_localized_basebrd_mui(
         locale,
     )
     roots: list[Path] = [source_dir] if source_dir is not None else [windows_dir]
+    fallback: Path | None = None
     for root in roots:
         if not root.exists():
             continue
@@ -1691,18 +2217,97 @@ def resolve_localized_basebrd_mui(
             if sub is None:
                 continue
             cand = _find_case_insensitive(sub, "basebrd.dll.mui")
-            if cand and cand.stat().st_size > 12000:
-                return cand
-    return None
+            if not cand:
+                continue
+            try:
+                if cand.stat().st_size > 12000:
+                    return cand
+                if fallback is None and _is_valid_mui_candidate(cand, min_size=12000):
+                    fallback = cand
+            except OSError:
+                continue
+    return fallback
+
+
+def discover_localized_basebrd_muis(
+    source_dir: Path | None,
+    windows_dir: Path,
+    preferred_locales: tuple[str, ...] = PREFERRED_BRANDING_LOCALES,
+) -> dict[str, Path]:
+    """
+    Discover localized `basebrd.dll.mui` files across preferred locales
+    (`zh-CN`, `zh-TW`, `en-US`, `ja-JP`, `ko-KR`) and any additional `<locale>/basebrd.dll.mui`
+    subdirectories present under the source tree.
+    """
+    discovered: dict[str, Path] = {}
+    seen_lower: set[str] = set()
+
+    for loc in preferred_locales:
+        cand = resolve_localized_basebrd_mui(source_dir, windows_dir, locale=loc)
+        if cand is not None:
+            discovered[loc] = cand
+            seen_lower.add(loc.lower())
+
+    roots: list[Path] = [source_dir] if source_dir is not None else [windows_dir]
+    base_rel_dirs = ("Windows/Branding/Basebrd", "Branding/Basebrd", "Basebrd", "")
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for rel in base_rel_dirs:
+            parent = _resolve_relative_dir_ci(root, rel) if rel else root
+            if parent is None or not parent.is_dir():
+                continue
+            try:
+                children = sorted((c for c in parent.iterdir() if c.is_dir()), key=lambda p: p.name.lower())
+            except OSError:
+                continue
+            for child in children:
+                loc_name = child.name
+                loc_low = loc_name.lower()
+                if loc_low in seen_lower or not LOCALE_DIR_RE.match(loc_name):
+                    continue
+                cand = _find_case_insensitive(child, "basebrd.dll.mui")
+                if cand is not None and _is_valid_mui_candidate(cand, min_size=12000):
+                    discovered[loc_name] = cand
+                    seen_lower.add(loc_low)
+
+    return discovered
+
+
+def _copy_theme_wallpaper_dir(src_dir: Path, dst_dir: Path) -> int:
+    img_files = find_files_ci(src_dir, (".jpg", ".jpeg", ".png", ".bmp"), recursive=False)
+    if not img_files:
+        return 0
+    if dst_dir.exists():
+        _rmtree_force(dst_dir)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for img_path in img_files:
+        ext = img_path.suffix.lower()
+        if ext == ".bmp":
+            dec = decode_bmp_file_to_rgba(img_path)
+            if dec:
+                bw, bh, brows = dec
+                (dst_dir / f"{img_path.stem}.png").write_bytes(encode_rgba_png(bw, bh, brows))
+                copied += 1
+        else:
+            dst_file = dst_dir / img_path.name
+            shutil.copy2(img_path, dst_file)
+            _make_writable(dst_file)
+            copied += 1
+    return copied
 
 
 def extract_theme_wallpapers(source_dir: Path, wallpapers_out: Path) -> dict[str, int]:
     """
     Batch-extract all 7 frozen Windows 7 Aero theme wallpaper groups (including MCT-CN China)
-    into `<wallpapers_out>/themes/<theme_id>/`.
+    plus any additional regional `MCT-*` or `Web/Wallpaper/<Theme>` groups into
+    `<wallpapers_out>/themes/<theme_id>/`.
     """
     themes_root = wallpapers_out / "themes"
     counts: dict[str, int] = {}
+    visited_dirs: set[Path] = set()
+
     for theme_id, rel_candidates in WINDOWS_THEME_WALLPAPER_MAP:
         src_dir = None
         for rel_cand in rel_candidates:
@@ -1712,35 +2317,56 @@ def extract_theme_wallpapers(source_dir: Path, wallpapers_out: Path) -> dict[str
                 break
         if src_dir is None:
             continue
-
-        img_files = [
-            p for p in sorted(src_dir.iterdir(), key=_natural_sort_key)
-            if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp")
-        ]
-        if not img_files:
-            continue
-
-        dst_dir = themes_root / theme_id
-        if dst_dir.exists():
-            _rmtree_force(dst_dir)
-        dst_dir.mkdir(parents=True, exist_ok=True)
-
-        copied = 0
-        for img_path in img_files:
-            ext = img_path.suffix.lower()
-            if ext == ".bmp":
-                dec = decode_bmp_file_to_rgba(img_path)
-                if dec:
-                    bw, bh, brows = dec
-                    (dst_dir / f"{img_path.stem}.png").write_bytes(encode_rgba_png(bw, bh, brows))
-                    copied += 1
-            else:
-                dst_file = dst_dir / img_path.name
-                shutil.copy2(img_path, dst_file)
-                _make_writable(dst_file)
-                copied += 1
+        visited_dirs.add(src_dir.resolve())
+        copied = _copy_theme_wallpaper_dir(src_dir, themes_root / theme_id)
         if copied > 0:
             counts[theme_id] = copied
+
+    # Generalized regional MCT-* wallpaper discovery (e.g. MCT-JP, MCT-US, MCT-GB, MCT-DE, MCT-TW, MCT-KR)
+    for mct_rel in ("Windows/Globalization/MCT", "Globalization/MCT"):
+        mct_root = _resolve_relative_dir_ci(source_dir, mct_rel)
+        if mct_root is None or not mct_root.is_dir():
+            continue
+        try:
+            mct_children = sorted((c for c in mct_root.iterdir() if c.is_dir()), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for mct_child in mct_children:
+            wp_dir = _find_subdir_case_insensitive(mct_child, "Wallpaper")
+            if wp_dir is None:
+                continue
+            wp_resolved = wp_dir.resolve()
+            if wp_resolved in visited_dirs:
+                continue
+            visited_dirs.add(wp_resolved)
+            theme_slug = re.sub(r"[^a-z0-9_-]+", "-", mct_child.name.lower()).strip("-")
+            if not theme_slug or theme_slug in counts:
+                continue
+            copied = _copy_theme_wallpaper_dir(wp_dir, themes_root / theme_slug)
+            if copied > 0:
+                counts[theme_slug] = copied
+
+    # Generalized additional Web/Wallpaper/<Theme> subdirectory discovery
+    for wp_rel in ("Windows/Web/Wallpaper", "Web/Wallpaper"):
+        wp_root = _resolve_relative_dir_ci(source_dir, wp_rel)
+        if wp_root is None or not wp_root.is_dir():
+            continue
+        try:
+            wp_children = sorted((c for c in wp_root.iterdir() if c.is_dir()), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for wp_child in wp_children:
+            child_resolved = wp_child.resolve()
+            if child_resolved in visited_dirs:
+                continue
+            visited_dirs.add(child_resolved)
+            theme_slug = re.sub(r"[^a-z0-9_-]+", "-", wp_child.name.lower()).strip("-")
+            if not theme_slug or theme_slug in counts:
+                continue
+            copied = _copy_theme_wallpaper_dir(wp_child, themes_root / theme_slug)
+            if copied > 0:
+                counts[theme_slug] = copied
+
     return counts
 
 
@@ -1809,22 +2435,24 @@ def convert_windows_assets(
 
     search_dirs: list[Path] = []
     if source_dir:
-        search_dirs.extend([
-            source_dir,
-            source_dir / "SystemResources",
-            source_dir / "System32",
-            source_dir / "Windows" / "SystemResources",
-            source_dir / "Windows" / "System32",
-            source_dir / "Windows" / "Branding" / "Basebrd",
-            source_dir / "Branding" / "Basebrd",
-            source_dir / "Windows",
-            source_dir / "Internet Explorer",
-            source_dir / "Program Files" / "Internet Explorer",
-            source_dir / "Program Files" / "Windows Photo Viewer",
-            source_dir / "Program Files" / "Windows Sidebar",
-            source_dir / "Program Files" / "Windows Media Player",
-            source_dir / "Program Files" / "Windows NT" / "Accessories",
-        ])
+        search_dirs.append(source_dir)
+        for rel_sub in (
+            "SystemResources",
+            "System32",
+            "Windows/SystemResources",
+            "Windows/System32",
+            "Windows/Branding/Basebrd",
+            "Branding/Basebrd",
+            "Windows",
+            "Internet Explorer",
+            "Program Files/Internet Explorer",
+            "Program Files/Windows Photo Viewer",
+            "Program Files/Windows Sidebar",
+            "Program Files/Windows Media Player",
+            "Program Files/Windows NT/Accessories",
+        ):
+            resolved_sub = _resolve_relative_dir_ci(source_dir, rel_sub)
+            search_dirs.append(resolved_sub if resolved_sub is not None else (source_dir / Path(*rel_sub.split("/"))))
     else:
         search_dirs.extend([
             windows_dir / "SystemResources",
@@ -1855,6 +2483,7 @@ def convert_windows_assets(
     extracted_theme_wallpapers: dict[str, int] = {}
     extracted_logon_brand = False
     extracted_logon_brand_zh = False
+    extracted_logon_brands: list[str] = []
     extracted_fonts = 0
     extracted_sounds = 0
     extracted_theme_sounds: dict[str, int] = {}
@@ -1916,10 +2545,11 @@ def convert_windows_assets(
                     (sz_dir / f"{target_name}.png").write_bytes(frames[max_sz])
                     written_files += 1
 
-        # Also support loose .ico overrides if user placed any in <source_dir>/ico/
-        if source_dir and (source_dir / "ico").is_dir():
-            for ico_file in (source_dir / "ico").rglob("*.ico"):
-                rel = ico_file.relative_to(source_dir / "ico")
+        # Also support loose .ico/.ICO overrides if user placed any in <source_dir>/ico/
+        ico_override_dir = _find_subdir_case_insensitive(source_dir, "ico") if source_dir else None
+        if ico_override_dir is not None:
+            for ico_file in find_files_ci(ico_override_dir, (".ico",), recursive=True):
+                rel = ico_file.relative_to(ico_override_dir)
                 cat = rel.parts[0] if len(rel.parts) > 1 else "places"
                 name = ico_file.stem
                 frames = extract_ico_file_pngs(ico_file)
@@ -1933,8 +2563,17 @@ def convert_windows_assets(
 
     # Extract authentic Windows 7 Aero Navigation Bar bitmaps from ExplorerFrame.dll(.mun)
     if include_ui:
+        # Clean managed output directories before regenerating so partial re-runs leave zero stale files
+        for managed_sub in ("ui", "tray", "logon"):
+            managed_dir = out_dir / managed_sub
+            if managed_dir.exists():
+                _rmtree_force(managed_dir)
+        if source_dir is not None:
+            fonts_managed = out_dir / "fonts"
+            if fonts_managed.exists():
+                _rmtree_force(fonts_managed)
+
         nav_out = out_dir / "ui" / "nav-bar"
-        nav_out.mkdir(parents=True, exist_ok=True)
         for out_name, bin_name, bmp_id in WINDOWS_NAV_BITMAP_MAP:
             reader = get_reader(bin_name)
             if not reader:
@@ -1945,6 +2584,7 @@ def convert_windows_assets(
                 missing.append(f"ui/nav-bar/{out_name} ({reader.path.name} RT_BITMAP={bmp_id} empty)")
                 continue
             _bw, _bh, png_bytes = decoded
+            nav_out.mkdir(parents=True, exist_ok=True)
             (nav_out / out_name).write_bytes(png_bytes)
             extracted_ui_bitmaps += 1
 
@@ -1997,7 +2637,6 @@ def convert_windows_assets(
 
         # Extract authentic Windows 7 white system tray PNGs (Action Center Flag, Network, Volume) + Flip 3D icon
         tray_out = out_dir / "tray"
-        tray_out.mkdir(parents=True, exist_ok=True)
         for tray_stem, candidates, sz_1x, sz_2x in WINDOWS_TRAY_ICON_MAP:
             frames = {}
             for bin_name, grp_id in candidates:
@@ -2011,6 +2650,7 @@ def convert_windows_assets(
                 cands_str = ", ".join(f"{b}#{g}" for b, g in candidates)
                 missing.append(f"tray/{tray_stem}.png (none found among: {cands_str})")
                 continue
+            tray_out.mkdir(parents=True, exist_ok=True)
             pick_1x = sz_1x if sz_1x in frames else min(frames.keys(), key=lambda s: abs(s - sz_1x))
             (tray_out / f"{tray_stem}.png").write_bytes(frames[pick_1x])
             pick_2x = sz_2x if sz_2x in frames else max(frames.keys())
@@ -2054,10 +2694,13 @@ def convert_windows_assets(
             # Default Windows 7 User Account Picture (orange gerbera daisy: user.bmp)
             avatar_cands: list[Path] = []
             if source_dir:
-                avatar_cands.extend([
-                    source_dir / "ProgramData" / "Microsoft" / "User Account Pictures" / "user.bmp",
-                    source_dir / "User Account Pictures" / "user.bmp",
-                ])
+                for av_rel in (
+                    "ProgramData/Microsoft/User Account Pictures/user.bmp",
+                    "User Account Pictures/user.bmp",
+                ):
+                    av_found = _find_file_ci(source_dir, av_rel)
+                    if av_found is not None:
+                        avatar_cands.append(av_found)
             else:
                 avatar_cands.append(Path("C:/ProgramData/Microsoft/User Account Pictures/user.bmp"))
 
@@ -2087,10 +2730,13 @@ def convert_windows_assets(
         # Extract full Windows 7 User Account Pictures library -> local-assets/avatars/*.png
         avatar_dir_cands: list[Path] = []
         if source_dir:
-            avatar_dir_cands.extend([
-                source_dir / "ProgramData" / "Microsoft" / "User Account Pictures",
-                source_dir / "User Account Pictures",
-            ])
+            for av_dir_rel in (
+                "ProgramData/Microsoft/User Account Pictures",
+                "User Account Pictures",
+            ):
+                resolved_av = _resolve_relative_dir_ci(source_dir, av_dir_rel)
+                if resolved_av is not None:
+                    avatar_dir_cands.append(resolved_av)
         else:
             avatar_dir_cands.append(Path("C:/ProgramData/Microsoft/User Account Pictures"))
 
@@ -2180,19 +2826,33 @@ def convert_windows_assets(
                 extracted_logon_brand = True
                 extracted_ui_bitmaps += 1
 
-        # Prefer localized zh-CN/basebrd.dll.mui #1120 ("Windows 7 旗舰版") -> aero7-logon-brand-zh.png
-        # while retaining English aero7-logon-brand.png from basebrd.dll above.
-        zh_mui_path = resolve_localized_basebrd_mui(source_dir, windows_dir, locale="zh-CN")
-        if zh_mui_path is not None:
-            if zh_mui_path not in reader_cache:
-                reader_cache[zh_mui_path] = PEResourceReader(zh_mui_path)
-            zh_brd_reader = reader_cache[zh_mui_path]
-            if extract_logon_brand_png(zh_brd_reader, out_dir / "wallpapers" / "aero7-logon-brand-zh.png"):
-                extracted_logon_brand_zh = True
-                extracted_ui_bitmaps += 1
-                if not extracted_logon_brand:
-                    if extract_logon_brand_png(zh_brd_reader, out_dir / "wallpapers" / "aero7-logon-brand.png"):
-                        extracted_logon_brand = True
+        # Discover localized basebrd.dll.mui across zh-CN, zh-TW, en-US, ja-JP, ko-KR, and any <locale>/basebrd.dll.mui
+        localized_muis = discover_localized_basebrd_muis(source_dir, windows_dir)
+        for loc_code, mui_path in localized_muis.items():
+            if mui_path not in reader_cache:
+                reader_cache[mui_path] = PEResourceReader(mui_path)
+            loc_brd_reader = reader_cache[mui_path]
+            loc_low = loc_code.lower()
+            loc_extracted = False
+
+            if loc_low == "zh-cn" or (loc_low.startswith("zh-") and not extracted_logon_brand_zh):
+                if extract_logon_brand_png(loc_brd_reader, out_dir / "wallpapers" / "aero7-logon-brand-zh.png"):
+                    extracted_logon_brand_zh = True
+                    extracted_ui_bitmaps += 1
+                    loc_extracted = True
+            if loc_low != "zh-cn":
+                if extract_logon_brand_png(loc_brd_reader, out_dir / "wallpapers" / f"aero7-logon-brand-{loc_low}.png"):
+                    extracted_ui_bitmaps += 1
+                    loc_extracted = True
+
+            if not extracted_logon_brand and (loc_low == "en-us" or loc_extracted):
+                if extract_logon_brand_png(loc_brd_reader, out_dir / "wallpapers" / "aero7-logon-brand.png"):
+                    extracted_logon_brand = True
+                    extracted_ui_bitmaps += 1
+                    loc_extracted = True
+
+            if loc_extracted:
+                extracted_logon_brands.append(loc_code)
 
         # Extract full Windows 7 LogonUI / AuthUI sprite suite from authui.dll -> local-assets/logon/
         authui_reader = get_reader("authui.dll")
@@ -2200,21 +2860,24 @@ def convert_windows_assets(
             extracted_logon_sprites = extract_logon_sprites(authui_reader, out_dir / "logon")
             extracted_ui_bitmaps += extracted_logon_sprites
 
-        # Extract authentic Windows 7 Ultimate Desktop Wallpaper (img0.jpg) & Logon Background (imageres.dll IMAGE #5036)
+        # Extract authentic Windows 7 Ultimate Desktop Wallpaper (img0.jpg) & Logon Background
         wp_out = out_dir / "wallpapers"
         desk_cands: list[Path] = []
         if source_dir:
-            desk_cands.extend([
-                source_dir / "Windows" / "Web" / "Wallpaper" / "Windows" / "img0.jpg",
-                source_dir / "Web" / "Wallpaper" / "Windows" / "img0.jpg",
-            ])
+            for desk_rel in (
+                "Windows/Web/Wallpaper/Windows/img0.jpg",
+                "Web/Wallpaper/Windows/img0.jpg",
+            ):
+                desk_found = _find_file_ci(source_dir, desk_rel)
+                if desk_found is not None:
+                    desk_cands.append(desk_found)
         for wp_src in desk_cands:
             if wp_src.is_file():
                 if convert_jpeg_bytes_to_png(wp_src.read_bytes(), wp_out / "aero7-desktop.png"):
                     extracted_wallpapers += 1
                 break
 
-        # Batch-extract all 7 Win7 Aero theme wallpaper groups (including MCT-CN China if present)
+        # Batch-extract all 7 Win7 Aero theme wallpaper groups (+ regional MCT-* & custom theme dirs)
         if source_dir:
             extracted_theme_wallpapers = extract_theme_wallpapers(source_dir, wp_out)
             extracted_wallpapers += sum(extracted_theme_wallpapers.values())
@@ -2231,30 +2894,103 @@ def convert_windows_assets(
                     (logon_out / "glyph-warning.png").write_bytes(warn_png)
                     extracted_logon_sprites += 1
                     extracted_ui_bitmaps += 1
-        if im_reader and source_dir is not None:
+
+        # Logon background priority in --source mode:
+        #   1. Explicit OEM custom override: oobe/info/backgrounds/backgroundDefault.{jpg,jpeg,png,bmp}
+        #   2. HiDPI imageres.dll IMAGE #5036/#5034/#5035/#5031 (1920x1200 aurora)
+        #   3. Fallback oobe/background.bmp
+        extracted_logon_bg = False
+        if source_dir is not None:
+            for bg_rel in (
+                "Windows/System32/oobe/info/backgrounds/backgroundDefault.png",
+                "System32/oobe/info/backgrounds/backgroundDefault.png",
+                "oobe/info/backgrounds/backgroundDefault.png",
+                "Windows/System32/oobe/info/backgrounds/backgroundDefault.jpg",
+                "System32/oobe/info/backgrounds/backgroundDefault.jpg",
+                "oobe/info/backgrounds/backgroundDefault.jpg",
+                "Windows/System32/oobe/info/backgrounds/backgroundDefault.jpeg",
+                "System32/oobe/info/backgrounds/backgroundDefault.jpeg",
+                "oobe/info/backgrounds/backgroundDefault.jpeg",
+                "Windows/System32/oobe/info/backgrounds/backgroundDefault.bmp",
+                "System32/oobe/info/backgrounds/backgroundDefault.bmp",
+                "oobe/info/backgrounds/backgroundDefault.bmp",
+            ):
+                oem_bg = _find_file_ci(source_dir, bg_rel)
+                if oem_bg is None:
+                    continue
+                ext = oem_bg.suffix.lower()
+                if ext == ".png":
+                    wp_out.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(oem_bg, wp_out / "aero7-logon.png")
+                    _make_writable(wp_out / "aero7-logon.png")
+                    extracted_logon_bg = True
+                elif ext == ".bmp":
+                    dec_bg = decode_bmp_file_to_rgba(oem_bg)
+                    if dec_bg:
+                        bw, bh, brows = dec_bg
+                        wp_out.mkdir(parents=True, exist_ok=True)
+                        (wp_out / "aero7-logon.png").write_bytes(encode_rgba_png(bw, bh, brows))
+                        extracted_logon_bg = True
+                else:
+                    if convert_jpeg_bytes_to_png(oem_bg.read_bytes(), wp_out / "aero7-logon.png"):
+                        extracted_logon_bg = True
+                if extracted_logon_bg:
+                    extracted_wallpapers += 1
+                    break
+
+        if not extracted_logon_bg and im_reader and source_dir is not None:
             for logon_id in (5036, 5034, 5035, 5031):
                 jpg_blob = im_reader.extract_named_resource("IMAGE", logon_id)
                 if jpg_blob and jpg_blob[:3] == b"\xff\xd8\xff":
                     if convert_jpeg_bytes_to_png(jpg_blob, wp_out / "aero7-logon.png"):
                         extracted_wallpapers += 1
+                        extracted_logon_bg = True
                     break
 
-        # Copy native Windows 7 Segoe UI font family when available in --source
+        if not extracted_logon_bg and source_dir is not None:
+            for oobe_bmp_rel in (
+                "Windows/System32/oobe/background.bmp",
+                "System32/oobe/background.bmp",
+                "oobe/background.bmp",
+            ):
+                oobe_bmp = _find_file_ci(source_dir, oobe_bmp_rel)
+                if oobe_bmp is None:
+                    continue
+                dec_bg = decode_bmp_file_to_rgba(oobe_bmp)
+                if dec_bg:
+                    bw, bh, brows = dec_bg
+                    wp_out.mkdir(parents=True, exist_ok=True)
+                    (wp_out / "aero7-logon.png").write_bytes(encode_rgba_png(bw, bh, brows))
+                    extracted_wallpapers += 1
+                    extracted_logon_bg = True
+                    break
+
+        # Copy native Windows 7 UI font families (Segoe UI, Microsoft YaHei, Consolas, SimSun; .ttf/.ttc)
         if source_dir:
-            fonts_src = source_dir / "Windows" / "Fonts"
-            if fonts_src.is_dir():
-                fonts_out = out_dir / "fonts"
-                fonts_out.mkdir(parents=True, exist_ok=True)
-                for fpath in sorted(fonts_src.glob("*.ttf")):
-                    shutil.copy2(fpath, fonts_out / fpath.name)
-                    extracted_fonts += 1
+            fonts_src = (
+                _resolve_relative_dir_ci(source_dir, "Windows/Fonts")
+                or _resolve_relative_dir_ci(source_dir, "Fonts")
+            )
+            if fonts_src is not None and fonts_src.is_dir():
+                font_files = find_files_ci(fonts_src, (".ttf", ".ttc"), recursive=False)
+                if font_files:
+                    fonts_out = out_dir / "fonts"
+                    fonts_out.mkdir(parents=True, exist_ok=True)
+                    for fpath in font_files:
+                        dst_font = fonts_out / fpath.name.lower()
+                        shutil.copy2(fpath, dst_font)
+                        _make_writable(dst_font)
+                        extracted_fonts += 1
 
         # Build Freedesktop XDG Sound Theme (Aero7-Sounds) from Windows/Media/*.wav + imageres.dll WAVE #5080 startup chime
         if source_dir:
-            media_src = source_dir / "Windows" / "Media"
+            media_src = (
+                _resolve_relative_dir_ci(source_dir, "Windows/Media")
+                or _resolve_relative_dir_ci(source_dir, "Media")
+            )
             sound_theme_root = out_dir / "sounds" / "Aero7-Sounds"
             stereo_dir = sound_theme_root / "stereo"
-            if media_src.is_dir() or im_reader is not None:
+            if (media_src is not None and media_src.is_dir()) or im_reader is not None:
                 if sound_theme_root.exists():
                     _rmtree_force(sound_theme_root)
                 if im_reader is not None:
@@ -2264,7 +3000,7 @@ def convert_windows_assets(
                         (stereo_dir / "system-ready.wav").write_bytes(startup_wav)
                         (stereo_dir / "service-login.wav").write_bytes(startup_wav)
                         extracted_sounds += 2
-                if media_src.is_dir():
+                if media_src is not None and media_src.is_dir():
                     for xdg_id, wav_name in WINDOWS_SOUND_MAP:
                         src_wav = _find_case_insensitive(media_src, wav_name)
                         if src_wav:
@@ -2282,131 +3018,175 @@ def convert_windows_assets(
                         "[stereo]\n"
                         "OutputProfile=stereo\n",
                     )
-                if media_src.is_dir():
+                if media_src is not None and media_src.is_dir():
                     extracted_theme_sounds = extract_theme_sound_schemes(media_src, out_dir / "sounds")
 
-    # Convert Windows System Cursor Scheme (.cur & animated .ani) -> Multi-size Linux XCursor
+    # Convert Windows System Cursor Schemes (.cur & animated .ani) -> Multi-size Linux XCursors
+    # Extracts all 3 official Windows 7 Aero schemes (Standard, Large, Extra Large) when present.
     converted_cursors = 0
     written_cursor_files = 0
     cursor_records: list[dict[str, Any]] = []
+    cursor_schemes_summary: dict[str, dict[str, int]] = {}
     resolved_scheme_name = normalize_cursor_scheme_name(cursor_scheme)
 
     if include_cursors:
         cursor_search: list[Path] = []
         if source_dir:
-            cursor_search.extend([source_dir / "Cursors", source_dir / "Windows" / "Cursors", source_dir])
+            for cur_rel in ("Cursors", "Windows/Cursors"):
+                resolved_cur = _resolve_relative_dir_ci(source_dir, cur_rel)
+                if resolved_cur is not None:
+                    cursor_search.append(resolved_cur)
+            cursor_search.append(source_dir)
         else:
             cursor_search.append(windows_dir / "Cursors")
 
-        # When reading from local Windows, dynamically inspect the requested Windows Registry scheme
-        registry_slots: dict[str, Path] = {}
-        if source_dir is None:
-            resolved_scheme_name, registry_slots = read_windows_cursor_scheme(cursor_scheme, windows_dir)
-
-        scheme_xname_files: dict[str, Path] = {}
-        for slot, p in registry_slots.items():
-            xname = SLOT_TO_XCURSOR.get(slot)
-            if xname:
-                scheme_xname_files[xname] = p
-
-        empty_slot_overrides = SCHEME_EMPTY_SLOT_DEFAULTS.get(resolved_scheme_name, {})
-
-        cur_theme_root = out_dir / "cursors" / "Aero7-Cursors"
-        cur_out = cur_theme_root / "cursors"
-        raw_out = out_dir / "cursors" / "windows-default-large-raw"
-        if cur_theme_root.exists():
-            _rmtree_force(cur_theme_root)
-        cur_out.mkdir(parents=True, exist_ok=True)
-        if raw_out.exists():
-            _rmtree_force(raw_out)
-        raw_out.mkdir(parents=True, exist_ok=True)
-
-        scheme_label = resolved_scheme_name if resolved_scheme_name.lower().startswith("windows") else f"Windows {resolved_scheme_name}"
-        _write_lf(
-            cur_theme_root / "index.theme",
-            "[Icon Theme]\n"
-            "Name=Aero7-Cursors\n"
-            f"Comment={scheme_label} system cursor scheme converted to multi-size XCursor\n"
-            "Inherits=Adwaita\n",
-        )
-        _write_lf(
-            cur_theme_root / "cursor.theme",
-            "[Icon Theme]\n"
-            "Inherits=Aero7-Cursors\n",
-        )
-
-        for xname, fallback_cands in WINDOWS_CURSOR_MAP.items():
-            found_file: Path | None = scheme_xname_files.get(xname)
-            if found_file is None:
-                cands = empty_slot_overrides.get(xname, fallback_cands)
-                for cd in cursor_search:
-                    if not cd.exists():
-                        continue
-                    for wc in cands:
-                        p = _find_case_insensitive(cd, wc)
-                        if p:
-                            found_file = p
-                            break
-                    if found_file:
-                        break
-            if not found_file:
-                # pin & person cursors were introduced in Windows 10 and do not exist on Windows 7
-                if xname not in ("pin", "person"):
-                    missing.append(f"cursor/{xname} (no source cursor found)")
-                continue
-
-            # Archive original Windows .cur / .ani file locally (gitignored)
-            raw_copy = raw_out / found_file.name
-            if not raw_copy.exists():
-                shutil.copy2(found_file, raw_copy)
-
-            dst = cur_out / xname
-            is_ani = found_file.suffix.lower() == ".ani"
-            if is_ani:
-                ani_summary = convert_ani_to_xcursor(found_file, dst, target_sizes=DEFAULT_ANI_SIZES)
-                ok = bool(ani_summary)
-                sizes_info = [f"{sz}px({fc}f)" for sz, fc in ani_summary]
-            else:
-                cur_sizes = convert_cur_to_xcursor(found_file, dst, target_sizes=DEFAULT_CUR_SIZES)
-                ok = bool(cur_sizes)
-                sizes_info = [f"{sz}px" for sz in cur_sizes]
-
-            if ok:
-                converted_cursors += 1
-                written_cursor_files += 1
-                raw_xcur = dst.read_bytes()
-                all_aliases = sorted(
-                    (set(cursor_aliases.get(xname, [])) | set(EXTRA_CURSOR_ALIASES.get(xname, []))) - {xname}
-                )
-                for alias in all_aliases:
-                    (cur_out / alias).write_bytes(raw_xcur)
-                    written_cursor_files += 1
-                cursor_records.append({
-                    "xcursor": xname,
-                    "source": str(found_file),
-                    "raw_copy": found_file.name,
-                    "animated": is_ani,
-                    "sizes": sizes_info,
-                    "aliases": all_aliases,
-                })
-            else:
-                missing.append(f"cursor/{xname} (failed to decode {found_file.name})")
-
-        _write_lf(
-            raw_out / "scheme-manifest.json",
-            json.dumps(
-                {
-                    "scheme": resolved_scheme_name,
-                    "registry_matched_slots": len(registry_slots),
-                    "canonical_cursors": converted_cursors,
-                    "total_xcursor_files": written_cursor_files,
-                    "cursors": cursor_records,
-                },
-                indent=2,
-                ensure_ascii=False,
+        reg_cand = (
+            (
+                _find_file_ci(source_dir, "Registry/cursor-schemes-hklm.reg")
+                or _find_file_ci(source_dir, "cursor-schemes-hklm.reg")
             )
-            + "\n",
+            if source_dir is not None
+            else None
         )
+
+        # Build target scheme list: standard Aero7-Cursors uses requested scheme (defaulting to
+        # "Windows Aero" when the caller kept the standard default), plus always build Large & XL.
+        theme_specs = list(AERO7_CURSOR_THEME_SPECS)
+        if resolved_scheme_name not in WINDOWS_CURSOR_MAPS_BY_SCHEME:
+            theme_specs[0] = ("Aero7-Cursors", resolved_scheme_name, "windows-aero-raw")
+
+        for theme_id, target_scheme_name, raw_subdir in theme_specs:
+            registry_slots: dict[str, Path] = {}
+            if source_dir is None:
+                eff_scheme_name, registry_slots = read_windows_cursor_scheme(target_scheme_name, windows_dir)
+            elif reg_cand is not None:
+                eff_scheme_name, registry_slots = parse_cursor_schemes_reg(
+                    reg_cand, target_scheme_name, cursor_search
+                )
+            else:
+                eff_scheme_name = normalize_cursor_scheme_name(target_scheme_name)
+
+            scheme_xname_files: dict[str, Path] = {}
+            for slot, p in registry_slots.items():
+                xname = SLOT_TO_XCURSOR.get(slot)
+                if xname:
+                    scheme_xname_files[xname] = p
+
+            fallback_map = WINDOWS_CURSOR_MAPS_BY_SCHEME.get(eff_scheme_name, WINDOWS_CURSOR_MAP)
+            empty_slot_overrides = SCHEME_EMPTY_SLOT_DEFAULTS.get(eff_scheme_name, {})
+
+            cur_theme_root = out_dir / "cursors" / theme_id
+            cur_out = cur_theme_root / "cursors"
+            raw_out = out_dir / "cursors" / raw_subdir
+            if cur_theme_root.exists():
+                _rmtree_force(cur_theme_root)
+            cur_out.mkdir(parents=True, exist_ok=True)
+            if raw_out.exists():
+                _rmtree_force(raw_out)
+            raw_out.mkdir(parents=True, exist_ok=True)
+
+            scheme_label = (
+                eff_scheme_name
+                if eff_scheme_name.lower().startswith("windows")
+                else f"Windows {eff_scheme_name}"
+            )
+            _write_lf(
+                cur_theme_root / "index.theme",
+                "[Icon Theme]\n"
+                f"Name={theme_id}\n"
+                f"Comment={scheme_label} system cursor scheme converted to multi-size XCursor\n"
+                "Inherits=Adwaita\n",
+            )
+            _write_lf(
+                cur_theme_root / "cursor.theme",
+                "[Icon Theme]\n"
+                f"Inherits={theme_id}\n",
+            )
+
+            theme_converted = 0
+            theme_written = 0
+            theme_records: list[dict[str, Any]] = []
+
+            for xname, fallback_cands in fallback_map.items():
+                found_file: Path | None = scheme_xname_files.get(xname)
+                if found_file is None:
+                    cands = empty_slot_overrides.get(xname, fallback_cands)
+                    for cd in cursor_search:
+                        if not cd.exists():
+                            continue
+                        for wc in cands:
+                            p = _find_case_insensitive(cd, wc)
+                            if p:
+                                found_file = p
+                                break
+                        if found_file:
+                            break
+                if not found_file:
+                    if xname not in ("pin", "person"):
+                        missing.append(f"cursor/{theme_id}/{xname} (no source cursor found)")
+                    continue
+
+                raw_copy = raw_out / found_file.name
+                if not raw_copy.exists():
+                    shutil.copy2(found_file, raw_copy)
+
+                dst = cur_out / xname
+                is_ani = found_file.suffix.lower() == ".ani"
+                if is_ani:
+                    ani_summary = convert_ani_to_xcursor(found_file, dst, target_sizes=DEFAULT_ANI_SIZES)
+                    ok = bool(ani_summary)
+                    sizes_info = [f"{sz}px({fc}f)" for sz, fc in ani_summary]
+                else:
+                    cur_sizes = convert_cur_to_xcursor(found_file, dst, target_sizes=DEFAULT_CUR_SIZES)
+                    ok = bool(cur_sizes)
+                    sizes_info = [f"{sz}px" for sz in cur_sizes]
+
+                if ok:
+                    theme_converted += 1
+                    theme_written += 1
+                    raw_xcur = dst.read_bytes()
+                    all_aliases = sorted(
+                        (set(cursor_aliases.get(xname, [])) | set(EXTRA_CURSOR_ALIASES.get(xname, []))) - {xname}
+                    )
+                    for alias in all_aliases:
+                        (cur_out / alias).write_bytes(raw_xcur)
+                        theme_written += 1
+                    theme_records.append({
+                        "xcursor": xname,
+                        "source": str(found_file),
+                        "raw_copy": found_file.name,
+                        "animated": is_ani,
+                        "sizes": sizes_info,
+                        "aliases": all_aliases,
+                    })
+                else:
+                    missing.append(f"cursor/{theme_id}/{xname} (failed to decode {found_file.name})")
+
+            _write_lf(
+                raw_out / "scheme-manifest.json",
+                json.dumps(
+                    {
+                        "theme_id": theme_id,
+                        "scheme": eff_scheme_name,
+                        "registry_matched_slots": len(registry_slots),
+                        "canonical_cursors": theme_converted,
+                        "total_xcursor_files": theme_written,
+                        "cursors": theme_records,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                + "\n",
+            )
+            cursor_schemes_summary[theme_id] = {
+                "canonical": theme_converted,
+                "total_files": theme_written,
+            }
+            converted_cursors += theme_converted
+            written_cursor_files += theme_written
+            if theme_id == "Aero7-Cursors":
+                resolved_scheme_name = eff_scheme_name
+                cursor_records = theme_records
 
     return {
         "extracted_icons": extracted_icons,
@@ -2417,6 +3197,7 @@ def convert_windows_assets(
         "extracted_theme_wallpapers": extracted_theme_wallpapers,
         "extracted_logon_brand": extracted_logon_brand,
         "extracted_logon_brand_zh": extracted_logon_brand_zh,
+        "extracted_logon_brands": extracted_logon_brands,
         "extracted_fonts": extracted_fonts,
         "extracted_sounds": extracted_sounds,
         "extracted_theme_sounds": extracted_theme_sounds,
@@ -2424,6 +3205,7 @@ def convert_windows_assets(
         "converted_cursors": converted_cursors,
         "written_cursor_files": written_cursor_files,
         "cursor_scheme": resolved_scheme_name,
+        "cursor_schemes": cursor_schemes_summary,
         "cursor_records": cursor_records,
         "missing": missing,
         "sources_used": [str(p) for p in reader_cache.keys()],
@@ -2441,8 +3223,8 @@ def main() -> None:
     parser.add_argument(
         "--cursor-scheme",
         type=str,
-        default="Windows Aero L",
-        help="Windows cursor scheme name (default: 'Windows Aero L' = 'Windows 默认(大)(系统方案)')",
+        default="Windows Aero",
+        help="Primary Windows cursor scheme name (default: 'Windows Aero'; Large & XL Aero companions are always generated too)",
     )
     parser.add_argument("--inspect-dir", type=Path, default=None, help="Optional directory to save one largest PNG per mapped icon for visual verification")
     args = parser.parse_args()

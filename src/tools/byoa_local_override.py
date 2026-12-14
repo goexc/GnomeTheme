@@ -37,6 +37,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -73,7 +74,10 @@ def _rmtree_force(path: Path) -> None:
             pass
         func(fpath)
 
-    shutil.rmtree(path, onexc=_handle_err)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_handle_err)
+    else:
+        shutil.rmtree(path, onerror=_handle_err)
 
 
 def merge_tree(src: Path, dst: Path) -> list[Path]:
@@ -236,6 +240,7 @@ def rebuild_icon_theme_index(icon_root: Path, overridden_pngs: set[tuple[str, st
     for cat, stem in overridden_pngs:
         svg_candidate = icon_root / "scalable" / cat / f"{stem}.svg"
         if svg_candidate.is_file():
+            _make_writable(svg_candidate)
             svg_candidate.unlink()
             removed_svgs += 1
 
@@ -359,11 +364,13 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
     if overridden_pngs:
         removed_svgs = rebuild_icon_theme_index(icon_dst, overridden_pngs)
 
-    cur_src = local_assets / "cursors" / "Aero7-Cursors"
-    cur_dst = dist / "cursors" / "Aero7-Cursors"
-    if (cur_src / "cursors").is_dir() and (cur_dst / "cursors").is_dir():
-        shutil.rmtree(cur_dst / "cursors")
-    total += len(merge_tree(cur_src, cur_dst))
+    for cur_theme in ("Aero7-Cursors", "Aero7-Cursors-Large", "Aero7-Cursors-XL"):
+        cur_src = local_assets / "cursors" / cur_theme
+        cur_dst = dist / "cursors" / cur_theme
+        if (cur_src / "cursors").is_dir():
+            if (cur_dst / "cursors").is_dir():
+                _rmtree_force(cur_dst / "cursors")
+            total += len(merge_tree(cur_src, cur_dst))
 
     media_stats = apply_local_media_overrides(local_assets, dist)
     total += (
@@ -386,7 +393,10 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
         if av_src.is_file():
             av_dst = dist / "apps" / "common" / "assets" / av_name
             av_dst.parent.mkdir(parents=True, exist_ok=True)
+            if av_dst.exists():
+                _make_writable(av_dst)
             shutil.copy2(av_src, av_dst)
+            _make_writable(av_dst)
             total += 1
     total += len(
         merge_tree(

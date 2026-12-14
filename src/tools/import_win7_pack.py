@@ -20,8 +20,10 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import re
 import shutil
+import stat
 import struct
 import sys
 import zipfile
@@ -89,15 +91,20 @@ def decode_rt_bitmap_extended(dib: bytes) -> tuple[int, int, bytes] | None:
     clr_used = struct.unpack_from("<I", dib, 32)[0]
     palette_count = 0
     if bpp <= 8:
-        palette_count = clr_used if clr_used > 0 else (1 << bpp)
+        max_colors = 1 << bpp
+        if clr_used > max_colors:
+            return None
+        palette_count = clr_used if clr_used > 0 else max_colors
     elif compression == 3 and bi_size == 40:
         # BI_BITFIELDS has 3 DWORD masks after BITMAPINFOHEADER
+        if len(dib) < 52:
+            return None
         bi_size = 52
 
     palette_off = bi_size
     pixel_off = palette_off + palette_count * 4
     stride = ((bi_w * bpp + 31) // 32) * 4
-    if pixel_off + stride * bi_h > len(dib):
+    if palette_off > len(dib) or pixel_off + stride * bi_h > len(dib):
         return None
 
     palette: list[tuple[int, int, int]] = []
@@ -274,20 +281,52 @@ def render_cursor_preview_png(cur_path: Path) -> tuple[int, int, bytes, bool, in
 
 
 # ---------------------------------------------------------------------------
-# 2. Safe ZIP Unpacker
+# 2. Safe ZIP Unpacker & Read-Only-Safe Filesystem Helpers
 # ---------------------------------------------------------------------------
+
+MAX_ZIP_TOTAL_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+MAX_ZIP_FILE_BYTES = 256 * 1024 * 1024        # 256 MiB
+
+
+def _make_writable(path: Path) -> None:
+    try:
+        os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
+    except OSError:
+        pass
+
+
+def _rmtree_force(path: Path) -> None:
+    if not path.exists():
+        return
+
+    def _handle_err(func: Any, fpath: str, _exc: Any) -> None:
+        try:
+            os.chmod(fpath, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+        func(fpath)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_handle_err)
+    else:
+        shutil.rmtree(path, onerror=_handle_err)
+
 
 def safe_unpack_zip(zip_path: Path, dest_dir: Path, merge: bool = False) -> int:
     if dest_dir.exists() and not merge:
-        shutil.rmtree(dest_dir)
+        _rmtree_force(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_resolved = dest_dir.resolve()
     has_manifest = (dest_resolved / "manifest.json").is_file()
     count = 0
+    total_written = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
         for info in zf.infolist():
             if info.is_dir():
                 continue
+            unix_mode = (info.external_attr >> 16) & 0o170000
+            if unix_mode == 0o120000:
+                raise RuntimeError(f"Unsafe ZIP symlink entry detected: {info.filename}")
             rel = info.filename.replace("\\", "/").lstrip("/")
             if not rel:
                 continue
@@ -298,9 +337,37 @@ def safe_unpack_zip(zip_path: Path, dest_dir: Path, merge: bool = False) -> int:
                 target.relative_to(dest_resolved)
             except ValueError as exc:
                 raise RuntimeError(f"Unsafe ZIP path detected: {info.filename}") from exc
+            if info.file_size > MAX_ZIP_FILE_BYTES:
+                raise RuntimeError(
+                    f"ZIP entry exceeds max allowed size ({MAX_ZIP_FILE_BYTES} bytes): {info.filename}"
+                )
             target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info, "r") as src_f, target.open("wb") as dst_f:
-                shutil.copyfileobj(src_f, dst_f)
+            if target.exists():
+                _make_writable(target)
+            file_written = 0
+            try:
+                with zf.open(info, "r") as src_f, target.open("wb") as dst_f:
+                    while True:
+                        chunk = src_f.read(65536)
+                        if not chunk:
+                            break
+                        file_written += len(chunk)
+                        total_written += len(chunk)
+                        if file_written > MAX_ZIP_FILE_BYTES:
+                            raise RuntimeError(
+                                f"ZIP entry exceeds max allowed size ({MAX_ZIP_FILE_BYTES} bytes): {info.filename}"
+                            )
+                        if total_written > MAX_ZIP_TOTAL_BYTES:
+                            raise RuntimeError(
+                                f"ZIP archive exceeds max total unpacked size ({MAX_ZIP_TOTAL_BYTES} bytes)"
+                            )
+                        dst_f.write(chunk)
+            except BaseException:
+                try:
+                    target.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
             count += 1
     return count
 
@@ -320,12 +387,12 @@ def extract_reference_catalog(
     all_bitmaps: bool = False,
 ) -> dict[str, Any]:
     if ref_dir.exists():
-        shutil.rmtree(ref_dir)
+        _rmtree_force(ref_dir)
     ref_dir.mkdir(parents=True, exist_ok=True)
 
     manifest_info: dict[str, Any] = {}
-    manifest_file = source_root / "manifest.json"
-    if manifest_file.is_file():
+    manifest_file = wac._find_case_insensitive(source_root, "manifest.json")
+    if manifest_file is not None and manifest_file.is_file():
         try:
             manifest_info = json.loads(manifest_file.read_text(encoding="utf-8-sig"))
         except Exception:
@@ -333,14 +400,9 @@ def extract_reference_catalog(
 
     items: list[dict[str, Any]] = []
 
-    # Discover PE binaries (.dll, .exe, .cpl, .msstyles, .mun)
-    pe_exts = {".dll", ".exe", ".cpl", ".msstyles", ".mun"}
-    pe_files: list[Path] = []
-    for p in sorted(source_root.rglob("*")):
-        if not p.is_file():
-            continue
-        if p.suffix.lower() in pe_exts:
-            pe_files.append(p)
+    # Discover PE binaries (.dll, .exe, .cpl, .msstyles, .mun) case-insensitively
+    pe_exts = (".dll", ".exe", ".cpl", ".msstyles", ".mun")
+    pe_files: list[Path] = wac.find_files_ci(source_root, pe_exts, recursive=True)
 
     # Prefer .mun over empty stub .dll when both exist (e.g. if tested on Win10/11)
     mun_bases = {
@@ -433,12 +495,16 @@ def extract_reference_catalog(
         if reader.bitmaps and (all_bitmaps or display_bin.lower() in UI_BITMAP_BINARIES):
             bmp_dir = ref_dir / "bitmaps" / bin_slug
             bmp_dir.mkdir(parents=True, exist_ok=True)
-            for bmp_id in sorted(reader.bitmaps.keys()):
+            for bmp_id in sorted(
+                reader.bitmaps.keys(),
+                key=lambda x: (0, x) if isinstance(x, int) else (1, str(x)),
+            ):
                 dec = decode_rt_bitmap_extended(reader.bitmaps[bmp_id])
                 if not dec:
                     continue
                 bw, bh, png_bytes = dec
-                out_name = f"bmp_{bmp_id}_{bw}x{bh}.png"
+                bmp_slug = str(bmp_id) if isinstance(bmp_id, int) else _safe_slug(str(bmp_id))
+                out_name = f"bmp_{bmp_slug}_{bw}x{bh}.png"
                 out_file = bmp_dir / out_name
                 out_file.write_bytes(png_bytes)
                 items.append({
@@ -453,14 +519,15 @@ def extract_reference_catalog(
                     "preview": out_file.relative_to(ref_dir).as_posix(),
                 })
 
-    # D) Cursors previews (.cur / .ani)
-    cursors_src = source_root / "Windows" / "Cursors"
-    if cursors_src.is_dir():
+    # D) Cursors previews (.cur / .ani, case-insensitive lookup)
+    cursors_src = (
+        wac._resolve_relative_dir_ci(source_root, "Windows/Cursors")
+        or wac._resolve_relative_dir_ci(source_root, "Cursors")
+    )
+    if cursors_src is not None and cursors_src.is_dir():
         cur_prev_dir = ref_dir / "cursors"
         cur_prev_dir.mkdir(parents=True, exist_ok=True)
-        for cf in sorted(cursors_src.rglob("*")):
-            if not cf.is_file() or cf.suffix.lower() not in (".cur", ".ani"):
-                continue
+        for cf in wac.find_files_ci(cursors_src, (".cur", ".ani"), recursive=True):
             try:
                 res = render_cursor_preview_png(cf)
             except Exception:
@@ -482,24 +549,27 @@ def extract_reference_catalog(
                 "preview": out_file.relative_to(ref_dir).as_posix(),
             })
 
-    # E) Avatars, Gadgets & Wallpapers previews
-    media_roots = [
-        ("avatar", "User Account Pictures", source_root / "ProgramData" / "Microsoft" / "User Account Pictures"),
-        ("gadget", "Windows Sidebar Gadgets", source_root / "Program Files" / "Windows Sidebar" / "Gadgets"),
-        ("wallpaper", "Wallpapers", source_root / "Windows" / "Web" / "Wallpaper"),
-        ("wallpaper", "OOBE Logon Background", source_root / "Windows" / "System32" / "oobe"),
+    # E) Avatars, Gadgets & Wallpapers previews (case-insensitive paths + regional MCT themes)
+    media_root_specs = [
+        ("avatar", "User Account Pictures", ("ProgramData/Microsoft/User Account Pictures", "User Account Pictures")),
+        ("gadget", "Windows Sidebar Gadgets", ("Program Files/Windows Sidebar/Gadgets", "Windows Sidebar/Gadgets")),
+        ("wallpaper", "Wallpapers", ("Windows/Web/Wallpaper", "Web/Wallpaper")),
+        ("wallpaper", "Regional MCT Wallpapers", ("Windows/Globalization/MCT", "Globalization/MCT")),
+        ("wallpaper", "OOBE Logon Background", ("Windows/System32/oobe", "System32/oobe", "oobe")),
     ]
-    for kind, src_label, mroot in media_roots:
-        if not mroot.is_dir():
+    for kind, src_label, rel_cands in media_root_specs:
+        mroot = None
+        for rel_c in rel_cands:
+            resolved_m = wac._resolve_relative_dir_ci(source_root, rel_c)
+            if resolved_m is not None:
+                mroot = resolved_m
+                break
+        if mroot is None or not mroot.is_dir():
             continue
         out_sub = ref_dir / f"{kind}s"
         out_sub.mkdir(parents=True, exist_ok=True)
-        for mf in sorted(mroot.rglob("*")):
-            if not mf.is_file():
-                continue
+        for mf in wac.find_files_ci(mroot, (".png", ".jpg", ".jpeg", ".bmp", ".gif"), recursive=True):
             ext = mf.suffix.lower()
-            if ext not in (".png", ".jpg", ".jpeg", ".bmp", ".gif"):
-                continue
             rel_sub = mf.relative_to(mroot)
             slug = _safe_slug("_".join(rel_sub.parts))
             if ext == ".bmp":
