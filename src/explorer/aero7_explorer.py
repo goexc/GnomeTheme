@@ -19,9 +19,12 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import urllib.parse
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Callable
 
 import gi
 
@@ -68,14 +71,45 @@ except ImportError:
         show_aero7_prompt_dialog,
     )
 
+try:
+    from aero7_window import Win32MenuPopover as _SharedWin32MenuPopover  # noqa: E402
+except ImportError:
+    _SharedWin32MenuPopover = None
+
+try:
+    from folder_options_dialog import (  # noqa: E402
+        Aero7FolderOptionsDialog as _SharedFolderOptionsDialog,
+        FolderOptionsState,
+        default_folder_options,
+    )
+except ImportError:
+    _SharedFolderOptionsDialog = None
+
+    @dataclass
+    class FolderOptionsState:
+        show_hidden: bool = False
+        hide_extensions: bool = False
+        show_menu_bar: bool = False
+        show_status_bar: bool = False
+        show_nav_pane: bool = True
+        show_details_pane: bool = True
+        show_preview_pane: bool = False
+        single_click_open: bool = False
+        show_file_icon_on_thumb: bool = True
+
+    def default_folder_options() -> FolderOptionsState:
+        return FolderOptionsState()
+
 APP_ID = "org.aero7.Explorer"
 VIEW_MODES = [
-    ("extra_large", 128, "view.extra_large"),
-    ("large", 80, "view.large"),
+    ("extra_large", 256, "view.extra_large"),
+    ("large", 96, "view.large"),
     ("medium", 48, "view.medium"),
-    ("small", 24, "view.small"),
+    ("small", 16, "view.small"),
+    ("list", 16, "view.list"),
+    ("details", 16, "view.details"),
     ("tiles", 48, "view.tiles"),
-    ("details", 20, "view.details"),
+    ("content", 32, "view.content"),
 ]
 
 VIEW_MODE_ICONS: dict[str, str] = {
@@ -83,8 +117,10 @@ VIEW_MODE_ICONS: dict[str, str] = {
     "large": "aero7-view-large",
     "medium": "aero7-view-medium",
     "small": "aero7-view-small",
-    "tiles": "aero7-view-tiles",
+    "list": "aero7-view-small",
     "details": "aero7-view-details",
+    "tiles": "aero7-view-tiles",
+    "content": "aero7-view-tiles",
 }
 
 # Shared in-app Cut/Copy clipboard state
@@ -104,6 +140,236 @@ def make_color_icon(icon_name: str, pixel_size: int, css_class: str = "aero7-fil
     img.set_pixel_size(pixel_size)
     img.add_css_class(css_class)
     return img
+
+
+class _FallbackWin32MenuPopover(Gtk.Popover):
+    """Contract-compatible Win32 28px-gutter menu fallback when Track E1 Win32MenuPopover is absent."""
+
+    def __init__(self, anchor: Gtk.Widget, *, extra_class: str = "", min_width: int = 180) -> None:
+        super().__init__()
+        self.add_css_class("aero7-popover")
+        self.add_css_class("aero7-win32-menu")
+        for cls in extra_class.split():
+            if cls:
+                self.add_css_class(cls)
+        self.set_has_arrow(False)
+        self.set_halign(Gtk.Align.START)
+        self.set_parent(anchor)
+
+        self._min_width = max(120, int(min_width))
+        self._box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self._box.set_size_request(self._min_width, -1)
+        self._open_sub: _FallbackWin32MenuPopover | None = None
+        self._open_sub_btn: Gtk.Button | None = None
+        self._parent_menu: _FallbackWin32MenuPopover | None = None
+        self._item_count = 0
+        self._scroll_wrapped = False
+        self.set_child(self._box)
+        self.connect("closed", self._on_self_closed)
+
+    def _on_self_closed(self, *_args) -> None:
+        self._close_submenu()
+
+    def _close_submenu(self) -> None:
+        sp = self._open_sub
+        if sp is not None:
+            self._open_sub = None
+            self._open_sub_btn = None
+            try:
+                sp.popdown()
+                sp.unparent()
+            except Exception:
+                pass
+
+    def _popdown_chain(self) -> None:
+        self._close_submenu()
+        try:
+            self.popdown()
+        except Exception:
+            pass
+        if self._parent_menu is not None:
+            self._parent_menu._popdown_chain()
+
+    def add_separator(self) -> None:
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        sep.add_css_class("aero7-menu-sep")
+        self._box.append(sep)
+
+    def add_item(
+        self,
+        label: str,
+        callback: Callable[[], None] | None = None,
+        *,
+        icon_name: str | None = None,
+        shortcut: str = "",
+        sensitive: bool = True,
+        checked: bool = False,
+        radio: bool = False,
+        bold: bool = False,
+        on_hover: Callable[[], None] | None = None,
+    ) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-menu-row")
+        if bold or (radio and checked):
+            btn.add_css_class("active-mode")
+        btn.set_sensitive(sensitive)
+        btn.set_focus_on_click(False)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        gutter = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        gutter.add_css_class("aero7-menu-gutter")
+        gutter.set_size_request(28, 22)
+        gutter.set_hexpand(False)
+        gutter.set_halign(Gtk.Align.START)
+        gutter.set_valign(Gtk.Align.CENTER)
+
+        if checked:
+            badge = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            badge.add_css_class("aero7-menu-check-badge")
+            badge.set_size_request(20, 20)
+            badge.set_halign(Gtk.Align.CENTER)
+            badge.set_valign(Gtk.Align.CENTER)
+            if radio and icon_name:
+                ico = make_color_icon(icon_name, 16, "aero7-nav-icon")
+                ico.set_hexpand(True)
+                ico.set_vexpand(True)
+                ico.set_halign(Gtk.Align.CENTER)
+                ico.set_valign(Gtk.Align.CENTER)
+                badge.append(ico)
+            else:
+                glyph = Gtk.Label(label="●" if radio else "✓")
+                glyph.add_css_class("aero7-menu-radio-glyph" if radio else "aero7-menu-check-glyph")
+                glyph.set_hexpand(True)
+                glyph.set_vexpand(True)
+                glyph.set_xalign(0.5)
+                glyph.set_halign(Gtk.Align.CENTER)
+                glyph.set_valign(Gtk.Align.CENTER)
+                badge.append(glyph)
+            badge.set_margin_start(3)
+            gutter.append(badge)
+        elif icon_name:
+            ico = make_color_icon(icon_name, 16, "aero7-nav-icon")
+            ico.set_margin_start(5)
+            ico.set_halign(Gtk.Align.CENTER)
+            ico.set_valign(Gtk.Align.CENTER)
+            gutter.append(ico)
+
+        row.append(gutter)
+
+        lbl = Gtk.Label(label=label, xalign=0.0)
+        lbl.add_css_class("aero7-menu-label")
+        lbl.set_hexpand(True)
+        row.append(lbl)
+
+        if shortcut:
+            sl = Gtk.Label(label=shortcut, xalign=1.0)
+            sl.add_css_class("aero7-menu-shortcut")
+            row.append(sl)
+
+        btn.set_child(row)
+
+        def _on_enter(*_args) -> None:
+            self._close_submenu()
+            if on_hover is not None:
+                on_hover()
+
+        mot = Gtk.EventControllerMotion()
+        mot.connect("enter", _on_enter)
+        btn.add_controller(mot)
+
+        if sensitive and callback is not None:
+            def _on_clicked(_b: Gtk.Button) -> None:
+                self._popdown_chain()
+                callback()
+
+            btn.connect("clicked", _on_clicked)
+
+        self._box.append(btn)
+        self._item_count += 1
+        return btn
+
+    def add_submenu(
+        self,
+        label: str,
+        builder: Callable[[Any], None],
+        *,
+        icon_name: str | None = None,
+        sensitive: bool = True,
+    ) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-menu-row")
+        btn.set_sensitive(sensitive)
+        btn.set_focus_on_click(False)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        gutter = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        gutter.add_css_class("aero7-menu-gutter")
+        gutter.set_size_request(28, 22)
+        gutter.set_hexpand(False)
+        gutter.set_halign(Gtk.Align.START)
+        gutter.set_valign(Gtk.Align.CENTER)
+        if icon_name:
+            ico = make_color_icon(icon_name, 16, "aero7-nav-icon")
+            ico.set_margin_start(5)
+            ico.set_halign(Gtk.Align.CENTER)
+            ico.set_valign(Gtk.Align.CENTER)
+            gutter.append(ico)
+        row.append(gutter)
+
+        lbl = Gtk.Label(label=label, xalign=0.0)
+        lbl.add_css_class("aero7-menu-label")
+        lbl.set_hexpand(True)
+        row.append(lbl)
+
+        arr = Gtk.Label(label="▸", xalign=1.0)
+        arr.add_css_class("aero7-menu-subarrow")
+        row.append(arr)
+        btn.set_child(row)
+
+        def _open_sub() -> None:
+            if not sensitive:
+                return
+            if self._open_sub is not None and self._open_sub_btn is btn:
+                return
+            self._close_submenu()
+            sub = _FallbackWin32MenuPopover(btn, extra_class="aero7-submenu-popover", min_width=168)
+            sub.set_autohide(False)
+            sub.set_position(Gtk.PositionType.RIGHT)
+            sub._parent_menu = self
+            builder(sub)
+            self._open_sub = sub
+            self._open_sub_btn = btn
+            sub.popup_at()
+
+        if sensitive:
+            mot = Gtk.EventControllerMotion()
+            mot.connect("enter", lambda *_a: _open_sub())
+            btn.add_controller(mot)
+            btn.connect("clicked", lambda _b: _open_sub())
+
+        self._box.append(btn)
+        self._item_count += 1
+        return btn
+
+    def popup_at(self, x: float | None = None, y: float | None = None) -> None:
+        if self._item_count > 14 and not self._scroll_wrapped:
+            self._scroll_wrapped = True
+            self.set_child(None)
+            sc = Gtk.ScrolledWindow()
+            sc.add_css_class("aero7-submenu-scroll")
+            sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            sc.set_propagate_natural_height(True)
+            sc.set_max_content_height(380)
+            sc.set_child(self._box)
+            self.set_child(sc)
+        if x is not None and y is not None:
+            rect = Gdk.Rectangle()
+            rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+            self.set_pointing_to(rect)
+        self.popup()
+
+
+_MenuPopoverCls = _SharedWin32MenuPopover if _SharedWin32MenuPopover is not None else _FallbackWin32MenuPopover
 
 
 class Aero7ExplorerWindow(Gtk.ApplicationWindow):
@@ -134,10 +400,18 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.view_mode: str = initial_view if any(m[0] == initial_view for m in VIEW_MODES) else "large"
         self.sort_by: str = "name"
         self.sort_asc: bool = True
+        self.group_by: str = "none"
         self.show_hidden: bool = False
+        self.hide_extensions: bool = False
+        self.show_menu_bar: bool = False
+        self._menu_bar_temp_visible: bool = False
+        self._alt_only_pressed: bool = False
+        self.show_status_bar: bool = False
         self.show_nav_pane: bool = True
         self.show_preview_pane: bool = show_preview
         self.show_details_pane: bool = True
+        self.single_click_open: bool = False
+        self.show_file_icon_on_thumb: bool = True
         self.search_query: str = ""
 
         self.entries: list[fs.FileEntry] = []
@@ -148,19 +422,38 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self._widget_by_uri: dict[str, Gtk.Widget] = {}
         self._active_flow: Gtk.FlowBox | None = None
         self._active_listbox: Gtk.ListBox | None = None
+        self._active_group_flows: list[Gtk.FlowBox] = []
+        self._active_group_lists: list[Gtk.ListBox] = []
+        self._drive_cards: list[tuple[fs.DriveEntry, Gtk.Widget]] = []
         self._file_monitor: Gio.FileMonitor | None = None
         self._reload_timer_id: int = 0
         self._active_popover: Gtk.Popover | None = None
         self._active_op_dialogs: list[Aero7ProgressDialog] = []
         self.thumbnailer = AsyncThumbnailer()
         self._grid_thumb_gen: int = 0
+        self._details_height: int = 66
+        self._details_drag_start_h: int = 66
+        self.visible_cols: list[str] = ["name", "mtime", "type", "size"]
+        self.col_widths: dict[str, int] = {
+            "name": 260,
+            "mtime": 158,
+            "type": 146,
+            "size": 98,
+            "perms": 96,
+        }
+        self._computer_summary: dict[str, str] = fs.get_computer_summary()
 
-        # Tree group expanded state
+        # Tree & content group expanded state
         self.group_expanded = {
             "favorites": True,
             "libraries": True,
             "computer": True,
         }
+        self._computer_group_expanded = {
+            "hard": True,
+            "removable": True,
+        }
+        self._group_collapsed: set[str] = set()
 
         # Rubber-band marquee drag state
         self._drag_active: bool = False
@@ -168,9 +461,17 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self._drag_cur: tuple[float, float] = (0.0, 0.0)
 
         self.connect("close-request", self._on_window_close)
+        self.connect("notify::is-active", self._on_window_active_changed)
         self._build_ui()
         self._install_shortcuts()
         self.navigate(self.current_uri, record_history=True)
+
+    def _on_window_active_changed(self, *_args) -> None:
+        if hasattr(self, "nav_bar") and hasattr(self.nav_bar, "set_backdrop"):
+            try:
+                self.nav_bar.set_backdrop(not self.is_active())
+            except Exception:
+                pass
 
     def _on_window_close(self, *_args) -> bool:
         if self._reload_timer_id:
@@ -281,6 +582,9 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.search_entry.set_hexpand(True)
         self.search_entry.set_width_chars(18)
         self.search_entry.connect("changed", self._on_search_changed)
+        search_key = Gtk.EventControllerKey()
+        search_key.connect("key-pressed", self._on_search_entry_key)
+        self.search_entry.add_controller(search_key)
         search_box.append(self.search_entry)
 
         self.btn_search_icon = Gtk.Button()
@@ -308,7 +612,14 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.client_frame.set_hexpand(True)
         self.set_child(self.client_frame)
 
-        # 2a. Iconic Windows 7 Ice-Blue Gloss Command Bar (38px)
+        # 2a-0. Classic Windows 7 22px Menu Bar (hidden by default; Organize -> Layout -> Menu bar or Alt)
+        self.menu_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.menu_bar.add_css_class("aero7-menu-bar")
+        self.menu_bar.set_visible(False)
+        self.client_frame.append(self.menu_bar)
+        self._rebuild_menu_bar()
+
+        # 2a. Iconic Windows 7 Ice-Blue Gloss Command Bar (39px)
         self.command_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         self.command_bar.add_css_class("aero7-command-bar")
         self.client_frame.append(self.command_bar)
@@ -321,12 +632,12 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.command_bar.append(self.cmd_right_box)
         self._build_command_bar_right()
 
-        # 2b. Main Split Area: Left Nav Tree (200px default) | Center File View | Optional Right Preview Pane
+        # 2b. Main Split Area: Left Nav Tree (198px default) | Center File View | Optional Right Preview Pane
         self.main_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         self.main_paned.add_css_class("aero7-main-paned")
         self.main_paned.set_vexpand(True)
         self.main_paned.set_hexpand(True)
-        self.main_paned.set_position(200)
+        self.main_paned.set_position(198)
         self.main_paned.set_shrink_start_child(False)
         self.main_paned.set_shrink_end_child(False)
         self.client_frame.append(self.main_paned)
@@ -334,9 +645,13 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.nav_scroll = Gtk.ScrolledWindow()
         self.nav_scroll.add_css_class("aero7-nav-scroll")
         self.nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.nav_scroll.set_size_request(180, -1)
+        self.nav_scroll.set_size_request(164, -1)
         self.nav_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.nav_box.add_css_class("aero7-nav-pane")
+        nav_motion = Gtk.EventControllerMotion()
+        nav_motion.connect("enter", lambda *_a: self.nav_box.add_css_class("nav-hovered"))
+        nav_motion.connect("leave", lambda *_a: self.nav_box.remove_css_class("nav-hovered"))
+        self.nav_scroll.add_controller(nav_motion)
         self.nav_scroll.set_child(self.nav_box)
         self.main_paned.set_start_child(self.nav_scroll)
 
@@ -386,25 +701,52 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.preview_box.set_visible(self.show_preview_pane)
         self.content_paned.set_end_child(self.preview_box)
 
-        # 2c. Iconic Windows 7 Bottom Ice-Blue Gloss Details Pane (65px authentic 2K@125% proportions)
-        self.details_pane = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        # 2c. Iconic Windows 7 Bottom Ice-Blue Gloss Details Pane (66px flush to 9px glass bezel + top drag resize)
+        self.details_pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.details_pane.add_css_class("aero7-details-pane")
+        self.details_pane.set_vexpand(False)
+        self.details_pane.set_vexpand_set(True)
         self.details_pane.set_valign(Gtk.Align.END)
+        self.details_pane.set_size_request(-1, self._details_height)
         self.client_frame.append(self.details_pane)
+
+        self.details_grip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self.details_grip.add_css_class("aero7-details-grip")
+        self.details_grip.set_size_request(-1, 4)
+        self.details_grip.set_hexpand(True)
+        self.details_grip.set_cursor_from_name("ns-resize")
+        grip_drag = Gtk.GestureDrag()
+        grip_drag.set_button(1)
+        grip_drag.connect("drag-begin", self._on_details_grip_begin)
+        grip_drag.connect("drag-update", self._on_details_grip_update)
+        self.details_grip.add_controller(grip_drag)
+        grip_dbl = Gtk.GestureClick()
+        grip_dbl.set_button(1)
+        grip_dbl.connect("pressed", self._on_details_grip_click)
+        self.details_grip.add_controller(grip_dbl)
+        self.details_pane.append(self.details_grip)
+
+        self.details_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        self.details_inner.add_css_class("aero7-details-inner")
+        self.details_inner.set_hexpand(True)
+        self.details_inner.set_vexpand(True)
+        self.details_inner.set_valign(Gtk.Align.CENTER)
+        self.details_pane.append(self.details_inner)
 
         self.details_icon_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         self.details_icon_box.set_valign(Gtk.Align.CENTER)
-        self.details_pane.append(self.details_icon_box)
+        self.details_inner.append(self.details_icon_box)
 
         self.details_meta_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
         self.details_meta_box.set_hexpand(True)
         self.details_meta_box.set_valign(Gtk.Align.CENTER)
-        self.details_pane.append(self.details_meta_box)
+        self.details_inner.append(self.details_meta_box)
 
-        # 2d. Classic Windows 7 Bottom Status Bar (item count, multi-selection total size, free space)
+        # 2d. Classic Windows 7 Bottom Status Bar (hidden by default; toggle via View -> Status bar or Folder Options)
         self.status_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.status_bar.add_css_class("aero7-status-bar")
         self.status_bar.set_valign(Gtk.Align.END)
+        self.status_bar.set_visible(self.show_status_bar)
         self.client_frame.append(self.status_bar)
 
         self.status_left_lbl = Gtk.Label(label="", xalign=0.0)
@@ -447,11 +789,68 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
     def _sync_view_mode_icon(self) -> None:
         icon_name = VIEW_MODE_ICONS.get(self.view_mode, "aero7-view-large")
-        self.btn_views.set_child(make_color_icon(icon_name, 18, "aero7-bar-icon"))
+        self.btn_views.set_child(make_color_icon(icon_name, 18, "aero7-bar-icon", fallback="aero7-view-large"))
 
     def _sync_preview_icon(self) -> None:
         icon_name = "aero7-preview-pane" if self.show_preview_pane else "aero7-preview-pane-off"
         self.btn_preview.set_child(make_color_icon(icon_name, 18, "aero7-bar-icon"))
+
+    def _on_details_grip_begin(self, _gesture, _x: float, _y: float) -> None:
+        cur_h = self.details_pane.get_height()
+        self._details_drag_start_h = max(66, cur_h if cur_h > 0 else self._details_height)
+
+    def _on_details_grip_update(self, _gesture, _offset_x: float, offset_y: float) -> None:
+        new_h = max(66, min(260, int(round(self._details_drag_start_h - offset_y))))
+        if new_h != self._details_height:
+            self._details_height = new_h
+            self.details_pane.set_size_request(-1, new_h)
+
+    def _on_details_grip_click(self, _gesture, n_press: int, _x: float, _y: float) -> None:
+        if n_press == 2:
+            self._details_height = 66
+            self.details_pane.set_size_request(-1, 66)
+
+    def _sync_menu_bar_visibility(self) -> None:
+        self.menu_bar.set_visible(self.show_menu_bar or self._menu_bar_temp_visible)
+
+    def _dismiss_temp_menu_bar(self) -> None:
+        if self._menu_bar_temp_visible and not self.show_menu_bar:
+            self._menu_bar_temp_visible = False
+            self._sync_menu_bar_visibility()
+
+    def _rebuild_menu_bar(self) -> None:
+        while child := self.menu_bar.get_first_child():
+            self.menu_bar.remove(child)
+        t = self.i18n.t
+        menus = [
+            ("file", t("menu.file"), self._show_menubar_file),
+            ("edit", t("menu.edit"), self._show_menubar_edit),
+            ("view", t("menu.view"), self._show_menubar_view),
+            ("tools", t("menu.tools"), self._show_menubar_tools),
+            ("help", t("menu.help"), self._show_menubar_help),
+        ]
+        for _mid, label, handler in menus:
+            btn = Gtk.Button(label=label)
+            btn.add_css_class("aero7-menubar-btn")
+            btn.set_focus_on_click(False)
+            btn.connect("clicked", handler)
+            self.menu_bar.append(btn)
+
+    def _make_cmd_btn(self, label: str, callback: Callable[[Gtk.Button], None], *, dropdown: bool = False) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-cmd-btn")
+        btn.set_focus_on_click(False)
+        if dropdown:
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            inner.append(Gtk.Label(label=label))
+            arrow = make_color_icon("aero7-addr-dropdown", 12, "aero7-bar-icon")
+            arrow.set_valign(Gtk.Align.CENTER)
+            inner.append(arrow)
+            btn.set_child(inner)
+        else:
+            btn.set_label(label)
+        btn.connect("clicked", callback)
+        return btn
 
     def _build_command_bar_right(self) -> None:
         while child := self.cmd_right_box.get_first_child():
@@ -496,72 +895,72 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
         t = self.i18n.t
 
-        # Always first: "组织" + crisp Win7 dropdown arrow
-        btn_org = Gtk.Button()
-        btn_org.add_css_class("aero7-cmd-btn")
-        org_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        org_inner.append(Gtk.Label(label=t("cmd.organize")))
-        org_arrow = make_color_icon("aero7-addr-dropdown", 12, "aero7-bar-icon")
-        org_arrow.set_valign(Gtk.Align.CENTER)
-        org_inner.append(org_arrow)
-        btn_org.set_child(org_inner)
-        btn_org.connect("clicked", self._show_organize_popover)
-        self.cmd_left_box.append(btn_org)
+        # Always first: "组织 ▾"
+        self.cmd_left_box.append(self._make_cmd_btn(t("cmd.organize"), self._show_organize_popover, dropdown=True))
 
         sep = Gtk.Box()
         sep.add_css_class("aero7-cmd-sep")
         self.cmd_left_box.append(sep)
 
         if self.current_uri == fs.TRASH_URI:
-            btn_empty = Gtk.Button(label=t("cmd.empty_trash"))
-            btn_empty.add_css_class("aero7-cmd-btn")
-            btn_empty.connect("clicked", lambda _b: self._confirm_empty_trash())
-            self.cmd_left_box.append(btn_empty)
-
+            self.cmd_left_box.append(self._make_cmd_btn(t("cmd.empty_trash"), lambda _b: self._confirm_empty_trash()))
             restore_lbl = t("cmd.restore_sel") if self.selected_entries else t("cmd.restore_all")
-            btn_restore = Gtk.Button(label=restore_lbl)
-            btn_restore.add_css_class("aero7-cmd-btn")
-            btn_restore.connect("clicked", lambda _b: self._restore_trash_action())
-            self.cmd_left_box.append(btn_restore)
+            self.cmd_left_box.append(self._make_cmd_btn(restore_lbl, lambda _b: self._restore_trash_action()))
         elif self.current_uri == fs.COMPUTER_URI:
-            btn_cp = Gtk.Button(label=t("cmd.control_panel"))
-            btn_cp.add_css_class("aero7-cmd-btn")
-            btn_cp.connect("clicked", lambda _b: fs.open_control_panel())
-            self.cmd_left_box.append(btn_cp)
+            # 1:1 Win7 Computer Command Bar (win7_ref_c_explorer.png)
+            self.cmd_left_box.append(self._make_cmd_btn(t("cmd.system_props"), lambda _b: fs.open_control_panel("system")))
+            self.cmd_left_box.append(self._make_cmd_btn(t("cmd.uninstall_prog"), lambda _b: fs.open_control_panel("programs")))
+            self.cmd_left_box.append(self._make_cmd_btn(t("cmd.map_drive"), lambda _b: self._prompt_map_network_drive()))
+            self.cmd_left_box.append(self._make_cmd_btn(t("cmd.control_panel"), lambda _b: fs.open_control_panel()))
+        elif self.current_uri == fs.NETWORK_URI:
+            self.cmd_left_box.append(self._make_cmd_btn(t("cmd.map_drive"), lambda _b: self._prompt_map_network_drive()))
+            self.cmd_left_box.append(self._make_cmd_btn(t("cmd.control_panel"), lambda _b: fs.open_control_panel("network")))
         else:
-            if self.selected_entries:
-                btn_open = Gtk.Button(label=t("cmd.open"))
-                btn_open.add_css_class("aero7-cmd-btn")
-                btn_open.connect("clicked", lambda _b: self._open_selected())
-                self.cmd_left_box.append(btn_open)
-
-                btn_copy = Gtk.Button(label=t("cmd.copy"))
-                btn_copy.add_css_class("aero7-cmd-btn")
-                btn_copy.connect("clicked", lambda _b: self._copy_selected(cut=False))
-                self.cmd_left_box.append(btn_copy)
-
-                btn_del = Gtk.Button(label=t("cmd.delete"))
-                btn_del.add_css_class("aero7-cmd-btn")
-                btn_del.connect("clicked", lambda _b: self._delete_selected(permanent=False))
-                self.cmd_left_box.append(btn_del)
-
             cur_path = self._current_local_path()
-            if cur_path:
-                btn_new = Gtk.Button(label=t("cmd.new_folder"))
-                btn_new.add_css_class("aero7-cmd-btn")
-                btn_new.connect("clicked", lambda _b: self._create_new_builtin("folder"))
-                self.cmd_left_box.append(btn_new)
+            folder_kind = fs.classify_folder_kind(cur_path, self.xdg, self.entries)
+            sel_has_image = any(
+                not e.is_dir and (Path(e.name).suffix.lower() in fs.IMAGE_EXTS or e.content_type.startswith("image/"))
+                for e in self.selected_entries
+            )
+            sel_has_media = any(
+                not e.is_dir
+                and (
+                    Path(e.name).suffix.lower() in (fs.AUDIO_EXTS | fs.VIDEO_EXTS)
+                    or e.content_type.startswith(("audio/", "video/"))
+                )
+                for e in self.selected_entries
+            )
 
-                btn_term = Gtk.Button(label=t("cmd.open_terminal"))
-                btn_term.add_css_class("aero7-cmd-btn")
-                btn_term.connect("clicked", lambda _b: fs.open_terminal_in(cur_path))
-                self.cmd_left_box.append(btn_term)
+            if self.selected_entries:
+                self.cmd_left_box.append(self._make_cmd_btn(t("cmd.open"), lambda _b: self._open_selected()))
+
+            if folder_kind == "pictures" or sel_has_image:
+                self.cmd_left_box.append(self._make_cmd_btn(t("cmd.slideshow"), lambda _b: self._run_slideshow()))
+            if folder_kind in ("music", "videos") or sel_has_media:
+                self.cmd_left_box.append(self._make_cmd_btn(t("cmd.play_all"), lambda _b: self._run_play_all()))
+
+            if cur_path:
+                if not self.selected_entries:
+                    self.cmd_left_box.append(
+                        self._make_cmd_btn(t("cmd.include_lib"), self._show_include_library_popover, dropdown=True)
+                    )
+                self.cmd_left_box.append(
+                    self._make_cmd_btn(t("cmd.share_with"), self._show_share_popover, dropdown=True)
+                )
+                self.cmd_left_box.append(
+                    self._make_cmd_btn(t("cmd.new_folder"), lambda _b: self._create_new_builtin("folder"))
+                )
+                self.cmd_left_box.append(
+                    self._make_cmd_btn(t("cmd.open_terminal"), lambda _b, p=cur_path: fs.open_terminal_in(p))
+                )
 
             if len(self.selected_entries) == 1:
-                btn_props = Gtk.Button(label=t("cmd.properties"))
-                btn_props.add_css_class("aero7-cmd-btn")
-                btn_props.connect("clicked", lambda _b: self._show_properties_dialog(self.selected_entries[0]))
-                self.cmd_left_box.append(btn_props)
+                self.cmd_left_box.append(
+                    self._make_cmd_btn(
+                        t("cmd.properties"),
+                        lambda _b: self._show_properties_dialog(self.selected_entries[0]),
+                    )
+                )
 
     # ------------------------------------------------------------------
     # LEFT COLOR-ICON COLLAPSIBLE NAVIGATION TREE
@@ -595,7 +994,10 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             expanded = self.group_expanded.get(key, True)
             exp_btn = Gtk.Button(label="◢" if expanded else "▷")
             exp_btn.add_css_class("aero7-nav-expander")
+            if expanded:
+                exp_btn.add_css_class("expanded")
             exp_btn.set_valign(Gtk.Align.CENTER)
+            exp_btn.set_focus_on_click(False)
             exp_btn.connect("clicked", lambda _b, k=key: self._toggle_nav_group(k))
             row.append(exp_btn)
 
@@ -603,9 +1005,10 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             grp_btn.add_css_class("aero7-nav-group-btn")
             grp_btn.set_hexpand(True)
             grp_btn.set_valign(Gtk.Align.CENTER)
-            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            grp_btn.set_focus_on_click(False)
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             inner.set_valign(Gtk.Align.CENTER)
-            gico = make_color_icon(icon, 20, "aero7-nav-icon", fallback=fallback_icon)
+            gico = make_color_icon(icon, 16, "aero7-nav-icon", fallback=fallback_icon)
             gico.set_valign(Gtk.Align.CENTER)
             inner.append(gico)
             lbl = Gtk.Label(label=label, xalign=0.0)
@@ -625,11 +1028,12 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                     btn = Gtk.Button()
                     btn.add_css_class("aero7-nav-item")
                     btn.add_css_class("child-item")
+                    btn.set_focus_on_click(False)
                     if self.current_uri.rstrip("/") == iuri.rstrip("/"):
                         btn.add_css_class("active")
-                    cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+                    cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                     cbox.set_valign(Gtk.Align.CENTER)
-                    cico = make_color_icon(iicon, 20, "aero7-nav-icon", fallback=ifallback)
+                    cico = make_color_icon(iicon, 16, "aero7-nav-icon", fallback=ifallback)
                     cico.set_valign(Gtk.Align.CENTER)
                     cbox.append(cico)
                     clbl = Gtk.Label(label=ilabel, xalign=0.0)
@@ -691,15 +1095,16 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             if self.current_uri == uri:
                 row.add_css_class("active")
             spacer = Gtk.Box()
-            spacer.set_size_request(16, -1)
+            spacer.set_size_request(14, -1)
             row.append(spacer)
             btn = Gtk.Button()
             btn.add_css_class("aero7-nav-group-btn")
             btn.set_hexpand(True)
             btn.set_valign(Gtk.Align.CENTER)
-            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+            btn.set_focus_on_click(False)
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             inner.set_valign(Gtk.Align.CENTER)
-            nico = make_color_icon(icon, 20, "aero7-nav-icon")
+            nico = make_color_icon(icon, 16, "aero7-nav-icon")
             nico.set_valign(Gtk.Align.CENTER)
             inner.append(nico)
             nlbl = Gtk.Label(label=label, xalign=0.0)
@@ -910,19 +1315,33 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             else:
                 crumbs.append((self.current_uri, self.current_uri, None))
 
+        # Authentic Windows 7 leading root chevron (▸ Desktop / Home / Libraries / Computer / Network / Trash)
+        root_chev = Gtk.Button(label="▸")
+        root_chev.add_css_class("aero7-crumb-chev")
+        root_chev.set_focus_on_click(False)
+        root_chev.connect("clicked", self._show_root_crumb_dropdown)
+        self.crumb_box.append(root_chev)
+
         for idx, (lbl, uri, sub_path) in enumerate(crumbs):
             is_last = idx == len(crumbs) - 1
+            next_uri = crumbs[idx + 1][1] if idx + 1 < len(crumbs) else None
             btn = Gtk.Button(label=lbl)
             btn.add_css_class("aero7-crumb-btn")
+            btn.set_focus_on_click(False)
             if is_last:
                 btn.add_css_class("current")
             btn.connect("clicked", lambda _b, u=uri: self.navigate(u))
             self.crumb_box.append(btn)
 
-            if not is_last or sub_path is not None:
+            has_sub_menu = (not is_last) or (sub_path is not None) or (uri == fs.COMPUTER_URI)
+            if has_sub_menu:
                 chev = Gtk.Button(label="▸")
                 chev.add_css_class("aero7-crumb-chev")
-                chev.connect("clicked", lambda b, sp=sub_path, u=uri: self._show_crumb_dropdown(b, sp, u))
+                chev.set_focus_on_click(False)
+                chev.connect(
+                    "clicked",
+                    lambda b, sp=sub_path, u=uri, nu=next_uri: self._show_crumb_dropdown(b, sp, u, active_uri=nu),
+                )
                 self.crumb_box.append(chev)
 
         # Spacer filling rest of address bar so clicking blank space opens path entry
@@ -930,34 +1349,70 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         filler.set_hexpand(True)
         self.crumb_box.append(filler)
 
-    def _show_crumb_dropdown(self, anchor: Gtk.Widget, local_path: str | None, uri: str) -> None:
+    def _show_root_crumb_dropdown(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        xdg = self.xdg
+        trash_icon = "user-trash-full" if fs.is_trash_full() else "user-trash"
+        roots = [
+            (t("place.desktop"), "user-desktop", xdg["desktop"].as_uri()),
+            (t("place.home"), "user-home", xdg["home"].as_uri()),
+            (t("place.documents"), "aero7-lib-documents", xdg["documents"].as_uri()),
+            (t("place.pictures"), "aero7-lib-pictures", xdg["pictures"].as_uri()),
+            (t("place.music"), "aero7-lib-music", xdg["music"].as_uri()),
+            (t("place.videos"), "aero7-lib-videos", xdg["videos"].as_uri()),
+            (t("nav.computer"), "computer", fs.COMPUTER_URI),
+            (t("nav.network"), "network-workgroup", fs.NETWORK_URI),
+            (t("nav.trash"), trash_icon, fs.TRASH_URI),
+        ]
+        pop = self._new_win32_menu(anchor, min_width=190)
+        for name, icon, target_uri in roots:
+            is_cur = self.current_uri.rstrip("/") == target_uri.rstrip("/")
+            pop.add_item(
+                name,
+                lambda u=target_uri: self.navigate(u),
+                icon_name=icon,
+                bold=is_cur,
+            )
+        anchor.add_css_class("menu-open")
+        if isinstance(anchor, Gtk.Button):
+            anchor.set_label("▾")
+
+        def _on_closed(_p: Gtk.Popover) -> None:
+            anchor.remove_css_class("menu-open")
+            if isinstance(anchor, Gtk.Button):
+                anchor.set_label("▸")
+
+        pop.connect("closed", _on_closed)
+        pop.popup_at()
+
+    def _show_crumb_dropdown(
+        self,
+        anchor: Gtk.Widget,
+        local_path: str | None,
+        uri: str,
+        *,
+        active_uri: str | None = None,
+    ) -> None:
         items: list[tuple[str, str, str]] = []
         if uri == fs.COMPUTER_URI:
             hard, rem = fs.list_computer_drives(self.i18n.t("place.root"))
             for d in hard + rem:
                 items.append((d.name, d.icon_name, d.uri))
         elif local_path:
-            for name, sub_uri in fs.list_subdirectories(local_path):
+            for name, sub_uri in fs.list_subdirectories(local_path, limit=24, show_hidden=self.show_hidden):
                 items.append((name, "folder", sub_uri))
         if not items:
             return
 
-        pop = self._make_popover(anchor)
-        scroll = Gtk.ScrolledWindow()
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_max_content_height(320)
-        scroll.set_propagate_natural_height(True)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        pop = self._new_win32_menu(anchor, min_width=190)
         for name, icon, target_uri in items:
-            self._add_menu_item(
-                box,
+            is_active = bool(active_uri and target_uri.rstrip("/") == active_uri.rstrip("/"))
+            pop.add_item(
                 name,
                 lambda u=target_uri: self.navigate(u),
-                pop,
                 icon_name=icon,
+                bold=is_active,
             )
-        scroll.set_child(box)
-        pop.set_child(scroll)
         anchor.add_css_class("menu-open")
         if isinstance(anchor, Gtk.Button):
             anchor.set_label("▾")
@@ -968,7 +1423,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                 anchor.set_label("▸")
 
         pop.connect("closed", _on_crumb_closed)
-        pop.popup()
+        pop.popup_at()
 
     def _on_addr_blank_click(self, _gesture, _n_press, x, _y) -> None:
         # Activate path entry when clicking empty area right of breadcrumbs
@@ -1001,18 +1456,27 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
     # ------------------------------------------------------------------
 
     def _on_search_changed(self, entry: Gtk.Entry) -> None:
-        q = entry.get_text().strip().lower()
+        raw = entry.get_text()
+        q = raw.strip().lower()
         self.search_query = q
+        has_text = bool(raw)
         self.btn_search_icon.set_child(
-            make_color_icon("aero7-search-clear" if q else "aero7-search-lens", 16, "aero7-bar-icon")
+            make_color_icon("aero7-search-clear" if has_text else "aero7-search-lens", 16, "aero7-bar-icon")
         )
+        self.btn_search_icon.set_tooltip_text(self.i18n.t("tip.clear_search") if has_text else "")
         if self.current_uri != fs.COMPUTER_URI:
             self._apply_filter_and_sort()
             self._render_file_view()
             self._update_details_pane()
 
+    def _on_search_entry_key(self, _ctrl, keyval: int, _keycode: int, _state: Gdk.ModifierType) -> bool:
+        if keyval == Gdk.KEY_Escape and self.search_entry.get_text():
+            self.search_entry.set_text("")
+            return True
+        return False
+
     def _on_search_icon_clicked(self, _btn) -> None:
-        if self.search_query:
+        if self.search_entry.get_text():
             self.search_entry.set_text("")
         else:
             self.search_entry.grab_focus()
@@ -1043,51 +1507,104 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
     # MAIN CONTENT RENDERERS (ICON / TILES / DETAILS / COMPUTER DRIVES)
     # ------------------------------------------------------------------
 
+    def _entry_label(self, entry: fs.FileEntry) -> str:
+        return fs.format_display_label(entry, hide_extensions=self.hide_extensions)
+
+    def _make_collapsible_section_header(
+        self,
+        title_str: str,
+        expanded: bool,
+        on_toggle: Callable[[], None],
+    ) -> Gtk.Box:
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        hdr.add_css_class("aero7-section-header")
+
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-section-toggle")
+        btn.set_focus_on_click(False)
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        arrow = Gtk.Label(label="◢" if expanded else "▷")
+        arrow.add_css_class("aero7-section-arrow")
+        inner.append(arrow)
+        lbl = Gtk.Label(label=title_str, xalign=0.0)
+        lbl.add_css_class("aero7-section-title")
+        inner.append(lbl)
+        btn.set_child(inner)
+        btn.connect("clicked", lambda _b: on_toggle())
+        hdr.append(btn)
+
+        rule = Gtk.Box()
+        rule.add_css_class("aero7-section-rule")
+        rule.set_hexpand(True)
+        rule.set_valign(Gtk.Align.CENTER)
+        hdr.append(rule)
+        return hdr
+
     def _render_computer_view(self) -> None:
         self._grid_thumb_gen = self.thumbnailer.begin_generation("grid")
         self._entry_by_widget.clear()
         self._widget_by_uri.clear()
         self._active_flow = None
         self._active_listbox = None
+        self._active_group_flows = []
+        self._active_group_lists = []
+        self._drive_cards = []
+        self.content_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+
         t = self.i18n.t
         hard, rem = fs.list_computer_drives(t("place.root"))
 
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         page.add_css_class("aero7-computer-page")
 
-        def add_section(title_str: str, drives: list[fs.DriveEntry]) -> None:
+        def toggle_comp_group(gkey: str) -> None:
+            self._computer_group_expanded[gkey] = not self._computer_group_expanded.get(gkey, True)
+            self._render_computer_view()
+
+        def add_section(gkey: str, title_str: str, drives: list[fs.DriveEntry]) -> None:
             if not drives:
                 return
-            hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            lbl = Gtk.Label(label=title_str, xalign=0.0)
-            lbl.add_css_class("aero7-section-title")
-            hdr.append(lbl)
-            rule = Gtk.Box()
-            rule.add_css_class("aero7-section-rule")
-            rule.set_hexpand(True)
-            rule.set_valign(Gtk.Align.CENTER)
-            hdr.append(rule)
-            page.append(hdr)
+            expanded = self._computer_group_expanded.get(gkey, True)
+            page.append(
+                self._make_collapsible_section_header(
+                    title_str,
+                    expanded,
+                    lambda k=gkey: toggle_comp_group(k),
+                )
+            )
+            if not expanded:
+                return
 
             flow = Gtk.FlowBox()
             flow.set_selection_mode(Gtk.SelectionMode.NONE)
-            flow.set_column_spacing(10)
+            flow.set_column_spacing(12)
             flow.set_row_spacing(8)
             flow.set_halign(Gtk.Align.START)
+            flow.set_margin_start(14)
 
             for drv in drives:
-                card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
                 card.add_css_class("aero7-drive-tile")
-                card.append(make_color_icon(drv.icon_name, 48, "aero7-file-icon"))
+                if self.single_click_open:
+                    card.add_css_class("single-click-open")
+                if self.selected_drive is not None and self.selected_drive.uri == drv.uri:
+                    card.add_css_class("selected")
+                ico = make_color_icon(drv.icon_name, 48, "aero7-file-icon")
+                ico.set_valign(Gtk.Align.CENTER)
+                card.append(ico)
 
-                info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+                info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
                 info_col.set_valign(Gtk.Align.CENTER)
                 name_lbl = Gtk.Label(label=drv.name, xalign=0.0)
                 name_lbl.add_css_class("aero7-file-label")
+                name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                name_lbl.set_max_width_chars(26)
                 info_col.append(name_lbl)
 
                 pbar = Gtk.ProgressBar()
                 pbar.add_css_class("aero7-drive-bar")
+                pbar.set_size_request(150, 15)
+                pbar.set_halign(Gtk.Align.START)
                 frac = drv.used_fraction
                 if frac >= 0.90:
                     pbar.add_css_class("critical")
@@ -1104,20 +1621,81 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                 card.append(info_col)
 
                 click = Gtk.GestureClick()
+                click.set_button(1)
                 click.connect("pressed", self._on_drive_tile_click, drv, card)
                 card.add_controller(click)
+                self._drive_cards.append((drv, card))
                 flow.append(card)
             page.append(flow)
 
-        add_section(t("computer.hard_drives", n=len(hard)), hard)
-        add_section(t("computer.removable", n=len(rem)), rem)
+        add_section("hard", t("computer.hard_drives", n=len(hard)), hard)
+        add_section("removable", t("computer.removable", n=len(rem)), rem)
         self.content_scroll.set_child(page)
 
     def _on_drive_tile_click(self, _gesture, n_press, _x, _y, drv: fs.DriveEntry, card: Gtk.Widget) -> None:
         self.selected_drive = drv
+        for _d, w in self._drive_cards:
+            if w is card:
+                w.add_css_class("selected")
+            else:
+                w.remove_css_class("selected")
         self._update_details_pane()
-        if n_press == 2:
+        if (self.single_click_open and n_press == 1) or n_press == 2:
             self.navigate(drv.uri)
+
+    def _partition_entries_into_groups(self, entries: list[fs.FileEntry]) -> list[tuple[str, str, list[fs.FileEntry]]]:
+        t = self.i18n.t
+        buckets: dict[str, tuple[str, list[fs.FileEntry]]] = {}
+
+        def add_bucket(key: str, label: str, entry: fs.FileEntry) -> None:
+            if key not in buckets:
+                buckets[key] = (label, [])
+            buckets[key][1].append(entry)
+
+        for e in entries:
+            if self.group_by == "type":
+                lbl = t(e.type_key)
+                add_bucket(f"type:{e.type_key}", lbl, e)
+            elif self.group_by == "mtime":
+                if e.mtime > 0:
+                    ym = fs.format_mtime(e.mtime)[:7]
+                    add_bucket(f"mtime:{ym}", ym, e)
+                else:
+                    add_bucket("mtime:other", t("group.other"), e)
+            elif self.group_by == "size":
+                if e.is_dir:
+                    add_bucket("size:0_dir", t("group.folders"), e)
+                elif e.size <= 0:
+                    add_bucket("size:1_empty", t("group.size_empty"), e)
+                elif e.size < 10 * 1024:
+                    add_bucket("size:2_tiny", t("group.size_tiny"), e)
+                elif e.size < 100 * 1024:
+                    add_bucket("size:3_small", t("group.size_small"), e)
+                elif e.size < 1024 * 1024:
+                    add_bucket("size:4_medium", t("group.size_medium"), e)
+                elif e.size < 16 * 1024 * 1024:
+                    add_bucket("size:5_large", t("group.size_large"), e)
+                else:
+                    add_bucket("size:6_huge", t("group.size_huge"), e)
+            else:
+                # group_by == "name"
+                if e.is_dir:
+                    add_bucket("name:0_dir", t("group.folders"), e)
+                else:
+                    ch = (e.display_name[:1] or "").upper()
+                    if "0" <= ch <= "9":
+                        add_bucket("name:1_09", "0 - 9", e)
+                    elif "A" <= ch <= "H":
+                        add_bucket("name:2_ah", "A - H", e)
+                    elif "I" <= ch <= "P":
+                        add_bucket("name:3_ip", "I - P", e)
+                    elif "Q" <= ch <= "Z":
+                        add_bucket("name:4_qz", "Q - Z", e)
+                    else:
+                        add_bucket("name:5_other", t("group.other"), e)
+
+        keys = sorted(buckets.keys(), reverse=(self.group_by == "mtime"))
+        return [(k, buckets[k][0], buckets[k][1]) for k in keys]
 
     def _render_file_view(self) -> None:
         self._grid_thumb_gen = self.thumbnailer.begin_generation("grid")
@@ -1125,7 +1703,14 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self._widget_by_uri.clear()
         self._active_flow = None
         self._active_listbox = None
+        self._active_group_flows = []
+        self._active_group_lists = []
         self.selected_entries = []
+
+        if self.view_mode == "list" and self.group_by == "none":
+            self.content_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        else:
+            self.content_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
 
         if not self.filtered_entries:
             msg_key = "empty.folder"
@@ -1142,65 +1727,150 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             self.content_scroll.set_child(empty)
             return
 
+        if self.group_by != "none":
+            self._render_grouped_view()
+            return
+
         if self.view_mode == "details":
             self._render_details_view()
+        elif self.view_mode == "content":
+            self._render_content_view()
+        elif self.view_mode == "list":
+            self._render_list_view()
         else:
             self._render_flow_view()
 
-    def _render_flow_view(self) -> None:
-        icon_px = dict((m[0], m[1]) for m in VIEW_MODES).get(self.view_mode, 80)
+    def _render_grouped_view(self) -> None:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.add_css_class("aero7-grouped-page")
+        groups = self._partition_entries_into_groups(self.filtered_entries)
+
+        def toggle_group(gkey: str) -> None:
+            if gkey in self._group_collapsed:
+                self._group_collapsed.remove(gkey)
+            else:
+                self._group_collapsed.add(gkey)
+            self._render_file_view()
+
+        for gkey, glabel, gentries in groups:
+            expanded = gkey not in self._group_collapsed
+            page.append(
+                self._make_collapsible_section_header(
+                    f"{glabel} ({len(gentries)})",
+                    expanded,
+                    lambda k=gkey: toggle_group(k),
+                )
+            )
+            if not expanded:
+                continue
+            if self.view_mode == "details":
+                sub = self._build_details_widget(gentries, grouped=True)
+                page.append(sub)
+            elif self.view_mode == "content":
+                lb = self._build_content_listbox(gentries, grouped=True)
+                page.append(lb)
+            else:
+                flow = self._build_flow_widget(gentries, grouped=True)
+                page.append(flow)
+
+        self.content_scroll.set_child(page)
+
+    def _build_flow_widget(self, entries: list[fs.FileEntry], *, grouped: bool = False) -> Gtk.FlowBox:
+        icon_px = dict((m[0], m[1]) for m in VIEW_MODES).get(self.view_mode, 96)
         is_tiles = self.view_mode == "tiles"
         is_small = self.view_mode == "small"
+        is_list = self.view_mode == "list"
 
         flow = Gtk.FlowBox()
         flow.add_css_class("aero7-icon-flow")
-        flow.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
-        flow.set_activate_on_single_click(False)
-        flow.set_homogeneous(True)
-        flow.set_valign(Gtk.Align.START)
-        flow.set_row_spacing(6 if is_small else 10)
-        flow.set_column_spacing(8 if is_small else 12)
-        flow.set_min_children_per_line(1)
-        flow.set_max_children_per_line(18)
+        if self.single_click_open:
+            flow.add_css_class("single-click-open")
+        if is_list:
+            flow.add_css_class("aero7-list-flow")
+            if not grouped:
+                flow.set_orientation(Gtk.Orientation.VERTICAL)
+                flow.set_vexpand(True)
+                flow.set_halign(Gtk.Align.START)
+                flow.set_valign(Gtk.Align.FILL)
+            else:
+                flow.set_valign(Gtk.Align.START)
+        else:
+            flow.set_valign(Gtk.Align.START)
 
-        for entry in self.filtered_entries:
-            if is_tiles or is_small:
-                item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                item.set_size_request(210 if is_tiles else 170, -1)
-                item.append(self._make_entry_visual(entry, icon_px, scope="grid", generation=self._grid_thumb_gen))
+        flow.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
+        flow.set_activate_on_single_click(self.single_click_open)
+        flow.set_homogeneous(True)
+        if is_list or is_small:
+            flow.set_row_spacing(2)
+            flow.set_column_spacing(10)
+            flow.set_min_children_per_line(1)
+            flow.set_max_children_per_line(40 if is_list else 18)
+        elif is_tiles:
+            flow.set_row_spacing(6)
+            flow.set_column_spacing(10)
+            flow.set_min_children_per_line(1)
+            flow.set_max_children_per_line(12)
+        else:
+            flow.set_row_spacing(12 if icon_px >= 96 else 8)
+            flow.set_column_spacing(14 if icon_px >= 96 else 10)
+            flow.set_min_children_per_line(1)
+            flow.set_max_children_per_line(4 if icon_px >= 256 else 16)
+
+        for entry in entries:
+            disp = self._entry_label(entry)
+            if is_list or is_small:
+                item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                item.set_size_request(192 if is_list else 166, 22)
+                item.set_valign(Gtk.Align.CENTER)
+                ico = make_color_icon(entry.icon_name, 16, "aero7-file-icon")
+                ico.set_valign(Gtk.Align.CENTER)
+                item.append(ico)
+                lbl = Gtk.Label(label=disp, xalign=0.0)
+                lbl.add_css_class("aero7-file-label")
+                lbl.set_valign(Gtk.Align.CENTER)
+                lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                lbl.set_max_width_chars(24 if is_list else 20)
+                item.append(lbl)
+            elif is_tiles:
+                item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                item.set_size_request(234, 54)
+                vis = self._make_entry_visual(entry, icon_px, scope="grid", generation=self._grid_thumb_gen)
+                vis.set_valign(Gtk.Align.CENTER)
+                item.append(vis)
                 col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
                 col.set_valign(Gtk.Align.CENTER)
-                lbl = Gtk.Label(label=entry.display_name, xalign=0.0)
+                lbl = Gtk.Label(label=disp, xalign=0.0)
                 lbl.add_css_class("aero7-file-label")
                 lbl.set_ellipsize(Pango.EllipsizeMode.END)
                 lbl.set_max_width_chars(22)
                 col.append(lbl)
-                if is_tiles:
-                    sub = self.i18n.t(entry.type_key)
-                    if not entry.is_dir and entry.size > 0:
-                        sub = f"{sub}  ·  {fs.format_size(entry.size)}"
-                    slbl = Gtk.Label(label=sub, xalign=0.0)
+                tlbl = Gtk.Label(label=self.i18n.t(entry.type_key), xalign=0.0)
+                tlbl.add_css_class("aero7-file-sublabel")
+                tlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                col.append(tlbl)
+                if not entry.is_dir:
+                    slbl = Gtk.Label(label=fs.format_size(entry.size), xalign=0.0)
                     slbl.add_css_class("aero7-file-sublabel")
                     slbl.set_ellipsize(Pango.EllipsizeMode.END)
                     col.append(slbl)
                 item.append(col)
             else:
-                cell_w = max(84, icon_px + 26)
-                item = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                cell_w = 276 if icon_px >= 256 else (112 if icon_px >= 96 else 86)
+                item = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5 if icon_px >= 96 else 4)
                 item.set_size_request(cell_w, -1)
                 item.set_halign(Gtk.Align.CENTER)
                 vis = self._make_entry_visual(entry, icon_px, scope="grid", generation=self._grid_thumb_gen)
                 vis.set_halign(Gtk.Align.CENTER)
                 item.append(vis)
 
-                lbl = Gtk.Label(label=entry.display_name)
+                lbl = Gtk.Label(label=disp)
                 lbl.add_css_class("aero7-file-label")
                 lbl.set_justify(Gtk.Justification.CENTER)
                 lbl.set_wrap(True)
                 lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
                 lbl.set_lines(2)
                 lbl.set_ellipsize(Pango.EllipsizeMode.END)
-                lbl.set_max_width_chars(14 if icon_px >= 80 else 12)
+                lbl.set_max_width_chars(26 if icon_px >= 256 else (14 if icon_px >= 96 else 12))
                 item.append(lbl)
 
             child = Gtk.FlowBoxChild()
@@ -1208,7 +1878,6 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             self._entry_by_widget[child] = entry
             self._widget_by_uri[entry.uri] = child
 
-            # Right-click context menu on item
             rc = Gtk.GestureClick()
             rc.set_button(3)
             rc.connect("pressed", self._on_item_right_click, entry, flow, child)
@@ -1218,8 +1887,105 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
         flow.connect("selected-children-changed", self._on_flow_selection_changed)
         flow.connect("child-activated", self._on_flow_activated)
-        self._active_flow = flow
+        if grouped:
+            self._active_group_flows.append(flow)
+        else:
+            self._active_flow = flow
+        return flow
+
+    def _render_flow_view(self) -> None:
+        flow = self._build_flow_widget(self.filtered_entries, grouped=False)
         self.content_scroll.set_child(flow)
+
+    def _render_list_view(self) -> None:
+        flow = self._build_flow_widget(self.filtered_entries, grouped=False)
+        self.content_scroll.set_child(flow)
+
+    def _build_content_listbox(self, entries: list[fs.FileEntry], *, grouped: bool = False) -> Gtk.ListBox:
+        t = self.i18n.t
+        lb = Gtk.ListBox()
+        lb.add_css_class("aero7-content-list")
+        if self.single_click_open:
+            lb.add_css_class("single-click-open")
+        lb.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
+        lb.set_activate_on_single_click(self.single_click_open)
+
+        for entry in entries:
+            row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            row_box.add_css_class("aero7-content-row")
+            row_box.set_valign(Gtk.Align.CENTER)
+
+            vis = self._make_entry_visual(entry, 32, scope="grid", generation=self._grid_thumb_gen)
+            vis.set_valign(Gtk.Align.CENTER)
+            row_box.append(vis)
+
+            left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            left_col.set_hexpand(True)
+            left_col.set_valign(Gtk.Align.CENTER)
+            nlbl = Gtk.Label(label=self._entry_label(entry), xalign=0.0)
+            nlbl.add_css_class("aero7-file-label")
+            nlbl.set_ellipsize(Pango.EllipsizeMode.END)
+            left_col.append(nlbl)
+
+            type_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            tk = Gtk.Label(label=t("details.type_lbl"), xalign=0.0)
+            tk.add_css_class("aero7-content-key")
+            tv = Gtk.Label(label=t(entry.type_key), xalign=0.0)
+            tv.add_css_class("aero7-file-sublabel")
+            tv.set_ellipsize(Pango.EllipsizeMode.END)
+            type_row.append(tk)
+            type_row.append(tv)
+            left_col.append(type_row)
+            row_box.append(left_col)
+
+            right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            right_col.set_size_request(230, -1)
+            right_col.set_valign(Gtk.Align.CENTER)
+
+            mod_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            mk = Gtk.Label(label=t("details.mod_lbl"), xalign=0.0)
+            mk.add_css_class("aero7-content-key")
+            mv = Gtk.Label(label=fs.format_mtime(entry.mtime) or "—", xalign=0.0)
+            mv.add_css_class("aero7-content-val")
+            mv.set_ellipsize(Pango.EllipsizeMode.END)
+            mod_row.append(mk)
+            mod_row.append(mv)
+            right_col.append(mod_row)
+
+            if not entry.is_dir:
+                sz_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+                sk = Gtk.Label(label=t("details.size_lbl"), xalign=0.0)
+                sk.add_css_class("aero7-content-key")
+                sv = Gtk.Label(label=fs.format_size(entry.size), xalign=0.0)
+                sv.add_css_class("aero7-content-val")
+                sz_row.append(sk)
+                sz_row.append(sv)
+                right_col.append(sz_row)
+            row_box.append(right_col)
+
+            row = Gtk.ListBoxRow()
+            row.set_child(row_box)
+            self._entry_by_widget[row] = entry
+            self._widget_by_uri[entry.uri] = row
+
+            rc = Gtk.GestureClick()
+            rc.set_button(3)
+            rc.connect("pressed", self._on_details_right_click, entry, lb, row)
+            row.add_controller(rc)
+
+            lb.append(row)
+
+        lb.connect("selected-rows-changed", self._on_details_selection_changed)
+        lb.connect("row-activated", self._on_details_activated)
+        if grouped:
+            self._active_group_lists.append(lb)
+        else:
+            self._active_listbox = lb
+        return lb
+
+    def _render_content_view(self) -> None:
+        lb = self._build_content_listbox(self.filtered_entries, grouped=False)
+        self.content_scroll.set_child(lb)
 
     def _make_thumb_frame(
         self,
@@ -1228,6 +1994,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         *,
         is_video: bool = False,
         expand_v: bool = False,
+        icon_name: str | None = None,
     ) -> Gtk.Widget:
         pic = Gtk.Picture.new_for_paintable(tex)
         pic.set_can_shrink(True)
@@ -1258,6 +2025,15 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             badge.set_can_target(False)
             ov.add_overlay(badge)
             frame.append(ov)
+        elif (not is_video) and self.show_file_icon_on_thumb and icon_name and target_px >= 48 and not expand_v:
+            ov = Gtk.Overlay()
+            ov.set_child(pic)
+            badge_ico = make_color_icon(icon_name, 16, "aero7-thumb-type-badge")
+            badge_ico.set_halign(Gtk.Align.END)
+            badge_ico.set_valign(Gtk.Align.END)
+            badge_ico.set_can_target(False)
+            ov.add_overlay(badge_ico)
+            frame.append(ov)
         else:
             frame.append(pic)
         return frame
@@ -1271,7 +2047,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         generation: int | None = None,
     ) -> Gtk.Widget:
         if (
-            icon_px >= 42
+            icon_px >= 32
             and not entry.is_dir
             and entry.path
             and classify_media_kind(entry.path, entry.content_type) is not None
@@ -1279,7 +2055,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             is_vid = is_video_file(entry.path, entry.content_type)
             cached_tex = self.thumbnailer.lookup_memory(entry.path, entry.mtime, icon_px)
             if cached_tex is not None:
-                return self._make_thumb_frame(cached_tex, icon_px, is_video=is_vid)
+                return self._make_thumb_frame(cached_tex, icon_px, is_video=is_vid, icon_name=entry.icon_name)
 
             stack = Gtk.Stack()
             stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
@@ -1299,7 +2075,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                         return
                     if stack.get_child_by_name("thumb") is not None:
                         return
-                    frame = self._make_thumb_frame(tex, icon_px, is_video=is_vid)
+                    frame = self._make_thumb_frame(tex, icon_px, is_video=is_vid, icon_name=entry.icon_name)
                     stack.add_named(frame, "thumb")
                     stack.set_visible_child_name("thumb")
                 except Exception:
@@ -1318,86 +2094,171 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             return stack
         return make_color_icon(entry.icon_name, icon_px, "aero7-file-icon")
 
-    def _render_details_view(self) -> None:
+    def _build_details_widget(self, entries: list[fs.FileEntry], *, grouped: bool = False) -> Gtk.Box:
         t = self.i18n.t
         wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
-        # Sortable crisp Win7 Column Headers (aligned to row column geometry)
+        all_col_defs = {
+            "name": (t("col.name"), True),
+            "mtime": (t("col.modified"), False),
+            "type": (t("col.type"), False),
+            "size": (t("col.size"), False),
+            "perms": (t("col.perms"), False),
+        }
+        active_cols = [c for c in self.visible_cols if c in all_col_defs]
+        if "name" not in active_cols:
+            active_cols.insert(0, "name")
+
+        col_cells: dict[str, list[Gtk.Widget]] = {k: [] for k in active_cols}
+
+        # 3D silver-gray Win7 Column Headers with live resize handles + right-click column chooser
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         hdr.add_css_class("aero7-details-header")
-        cols = [
-            ("name", t("col.name"), True, 220),
-            ("mtime", t("col.modified"), False, 158),
-            ("type", t("col.type"), False, 146),
-            ("size", t("col.size"), False, 98),
-        ]
-        for key, label, expand, min_w in cols:
+        hdr_rc = Gtk.GestureClick()
+        hdr_rc.set_button(3)
+        hdr_rc.connect("pressed", lambda g, _n, x, y: (g.set_state(Gtk.EventSequenceState.CLAIMED), self._show_columns_menu(hdr, x, y)))
+        hdr.add_controller(hdr_rc)
+
+        for idx, key in enumerate(active_cols):
+            label, expand = all_col_defs[key]
+            width = self.col_widths.get(key, 140)
             arrow = (" ▲" if self.sort_asc else " ▼") if self.sort_by == key else ""
             btn = Gtk.Button(label=f"{label}{arrow}")
             btn.add_css_class("aero7-col-btn")
             btn.add_css_class(f"col-{key}")
+            btn.set_focus_on_click(False)
             if self.sort_by == key:
                 btn.add_css_class("sorted")
             hdr_lbl = btn.get_child()
             if hdr_lbl is not None:
                 hdr_lbl.set_xalign(0.0 if key != "size" else 1.0)
                 hdr_lbl.set_valign(Gtk.Align.CENTER)
-            btn.set_size_request(min_w, -1)
-            btn.set_hexpand(expand)
+            btn.set_size_request(width, -1)
+            btn.set_hexpand(expand and len(active_cols) == 1)
             btn.set_halign(Gtk.Align.FILL)
-            btn.connect("clicked", lambda _b, k=key: self._toggle_sort(k))
+            if key in ("name", "mtime", "type", "size"):
+                btn.connect("clicked", lambda _b, k=key: self._toggle_sort(k))
+            col_cells[key].append(btn)
             hdr.append(btn)
+
+            # Live column-width drag handle
+            resizer = Gtk.Box()
+            resizer.add_css_class("aero7-col-resizer")
+            resizer.set_size_request(5, -1)
+            resizer.set_cursor_from_name("col-resize")
+            drag = Gtk.GestureDrag()
+            drag.set_button(1)
+            start_w_ref = [width]
+
+            def _on_col_drag_begin(_g, _x, _y, k=key, b=btn, ref=start_w_ref) -> None:
+                cur = b.get_width()
+                ref[0] = cur if cur > 0 else self.col_widths.get(k, 140)
+
+            def _on_col_drag_update(_g, ox, _oy, k=key, ref=start_w_ref) -> None:
+                nw = max(64, min(620, int(round(ref[0] + ox))))
+                if nw != self.col_widths.get(k):
+                    self.col_widths[k] = nw
+                    for w in col_cells[k]:
+                        w.set_size_request(nw, -1)
+
+            drag.connect("drag-begin", _on_col_drag_begin)
+            drag.connect("drag-update", _on_col_drag_update)
+            resizer.add_controller(drag)
+            hdr.append(resizer)
+
+        hdr_tail = Gtk.Box()
+        hdr_tail.set_hexpand(True)
+        hdr.append(hdr_tail)
         wrapper.append(hdr)
 
         lb = Gtk.ListBox()
         lb.add_css_class("aero7-details-list")
+        if self.single_click_open:
+            lb.add_css_class("single-click-open")
         lb.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
-        lb.set_activate_on_single_click(False)
+        lb.set_activate_on_single_click(self.single_click_open)
 
-        for entry in self.filtered_entries:
+        for entry in entries:
             row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-            row_box.set_valign(Gtk.Align.CENTER)
+            row_box.set_valign(Gtk.Align.FILL)
 
-            name_cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-            name_cell.set_hexpand(True)
-            name_cell.set_size_request(212, -1)
-            name_cell.set_valign(Gtk.Align.CENTER)
-            name_cell.set_margin_start(2)
-            name_cell.set_margin_end(6)
-            eico = make_color_icon(entry.icon_name, 20, "aero7-nav-icon")
-            eico.set_valign(Gtk.Align.CENTER)
-            name_cell.append(eico)
-            nlbl = Gtk.Label(label=entry.display_name, xalign=0.0)
-            nlbl.add_css_class("aero7-file-label")
-            nlbl.set_valign(Gtk.Align.CENTER)
-            nlbl.set_ellipsize(Pango.EllipsizeMode.END)
-            name_cell.append(nlbl)
-            row_box.append(name_cell)
+            for key in active_cols:
+                width = self.col_widths.get(key, 140)
+                is_sorted_col = (self.sort_by == key)
+                if key == "name":
+                    name_cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                    name_cell.add_css_class("aero7-details-name-cell")
+                    if is_sorted_col:
+                        name_cell.add_css_class("sorted-col")
+                    name_cell.set_size_request(width, -1)
+                    name_cell.set_valign(Gtk.Align.FILL)
+                    eico = make_color_icon(entry.icon_name, 16, "aero7-nav-icon")
+                    eico.set_valign(Gtk.Align.CENTER)
+                    name_cell.append(eico)
+                    nlbl = Gtk.Label(label=self._entry_label(entry), xalign=0.0)
+                    nlbl.add_css_class("aero7-file-label")
+                    nlbl.set_valign(Gtk.Align.CENTER)
+                    nlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    name_cell.append(nlbl)
+                    col_cells[key].append(name_cell)
+                    row_box.append(name_cell)
+                elif key == "mtime":
+                    mlbl = Gtk.Label(label=fs.format_mtime(entry.mtime), xalign=0.0)
+                    mlbl.add_css_class("aero7-file-sublabel")
+                    mlbl.add_css_class("aero7-details-cell")
+                    if is_sorted_col:
+                        mlbl.add_css_class("sorted-col")
+                    mlbl.set_valign(Gtk.Align.FILL)
+                    mlbl.set_size_request(width, -1)
+                    mlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    col_cells[key].append(mlbl)
+                    row_box.append(mlbl)
+                elif key == "type":
+                    tlbl = Gtk.Label(label=t(entry.type_key), xalign=0.0)
+                    tlbl.add_css_class("aero7-file-sublabel")
+                    tlbl.add_css_class("aero7-details-cell")
+                    if is_sorted_col:
+                        tlbl.add_css_class("sorted-col")
+                    tlbl.set_valign(Gtk.Align.FILL)
+                    tlbl.set_size_request(width, -1)
+                    tlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    col_cells[key].append(tlbl)
+                    row_box.append(tlbl)
+                elif key == "size":
+                    sz_txt = "" if entry.is_dir else fs.format_size(entry.size)
+                    slbl = Gtk.Label(label=sz_txt, xalign=1.0)
+                    slbl.add_css_class("aero7-file-sublabel")
+                    slbl.add_css_class("aero7-details-cell-size")
+                    if is_sorted_col:
+                        slbl.add_css_class("sorted-col")
+                    slbl.set_valign(Gtk.Align.FILL)
+                    slbl.set_size_request(width, -1)
+                    slbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    col_cells[key].append(slbl)
+                    row_box.append(slbl)
+                elif key == "perms":
+                    perm_str = ""
+                    if entry.path:
+                        try:
+                            perm_str = stat.filemode(os.lstat(entry.path).st_mode)[1:]
+                        except OSError:
+                            perm_str = ""
+                    plbl = Gtk.Label(label=perm_str, xalign=0.0)
+                    plbl.add_css_class("aero7-file-sublabel")
+                    plbl.add_css_class("aero7-details-cell")
+                    plbl.set_valign(Gtk.Align.FILL)
+                    plbl.set_size_request(width, -1)
+                    plbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    col_cells[key].append(plbl)
+                    row_box.append(plbl)
 
-            mlbl = Gtk.Label(label=fs.format_mtime(entry.mtime), xalign=0.0)
-            mlbl.add_css_class("aero7-file-sublabel")
-            mlbl.add_css_class("aero7-details-cell")
-            mlbl.set_valign(Gtk.Align.CENTER)
-            mlbl.set_size_request(158, -1)
-            mlbl.set_ellipsize(Pango.EllipsizeMode.END)
-            row_box.append(mlbl)
+                spacer = Gtk.Box()
+                spacer.set_size_request(5, -1)
+                row_box.append(spacer)
 
-            tlbl = Gtk.Label(label=t(entry.type_key), xalign=0.0)
-            tlbl.add_css_class("aero7-file-sublabel")
-            tlbl.add_css_class("aero7-details-cell")
-            tlbl.set_valign(Gtk.Align.CENTER)
-            tlbl.set_size_request(146, -1)
-            tlbl.set_ellipsize(Pango.EllipsizeMode.END)
-            row_box.append(tlbl)
-
-            sz_txt = "" if entry.is_dir else fs.format_size(entry.size)
-            slbl = Gtk.Label(label=sz_txt, xalign=1.0)
-            slbl.add_css_class("aero7-file-sublabel")
-            slbl.add_css_class("aero7-details-cell-size")
-            slbl.set_valign(Gtk.Align.CENTER)
-            slbl.set_size_request(90, -1)
-            slbl.set_ellipsize(Pango.EllipsizeMode.END)
-            row_box.append(slbl)
+            row_tail = Gtk.Box()
+            row_tail.set_hexpand(True)
+            row_box.append(row_tail)
 
             row = Gtk.ListBoxRow()
             row.set_child(row_box)
@@ -1413,10 +2274,48 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
         lb.connect("selected-rows-changed", self._on_details_selection_changed)
         lb.connect("row-activated", self._on_details_activated)
-        self._active_flow = None
-        self._active_listbox = lb
+        if grouped:
+            self._active_group_lists.append(lb)
+        else:
+            self._active_listbox = lb
         wrapper.append(lb)
+        return wrapper
+
+    def _render_details_view(self) -> None:
+        wrapper = self._build_details_widget(self.filtered_entries, grouped=False)
         self.content_scroll.set_child(wrapper)
+
+    def _show_columns_menu(self, anchor: Gtk.Widget, x: float, y: float) -> None:
+        t = self.i18n.t
+        pop = self._new_win32_menu(anchor, min_width=190)
+        pop.add_item(t("col.name"), None, checked=True, sensitive=False)
+        for col_key, i18n_key in (
+            ("mtime", "col.modified"),
+            ("type", "col.type"),
+            ("size", "col.size"),
+            ("perms", "col.perms"),
+        ):
+            shown = col_key in self.visible_cols
+
+            def _toggle_col(k: str = col_key) -> None:
+                if k in self.visible_cols:
+                    self.visible_cols = [c for c in self.visible_cols if c != k]
+                else:
+                    order = ["name", "mtime", "type", "size", "perms"]
+                    cur = set(self.visible_cols) | {k}
+                    self.visible_cols = [c for c in order if c in cur]
+                if self.view_mode == "details" and self.current_uri != fs.COMPUTER_URI:
+                    self._render_file_view()
+
+            pop.add_item(t(i18n_key), _toggle_col, checked=shown)
+        pop.add_separator()
+        pop.add_item(t("cmd.size_col_fit"), self._reset_column_widths)
+        pop.popup_at(x, y)
+
+    def _reset_column_widths(self) -> None:
+        self.col_widths = {"name": 260, "mtime": 158, "type": 146, "size": 98, "perms": 96}
+        if self.view_mode == "details" and self.current_uri != fs.COMPUTER_URI:
+            self._render_file_view()
 
     def _toggle_sort(self, col_key: str) -> None:
         if self.sort_by == col_key:
@@ -1437,7 +2336,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
     # ------------------------------------------------------------------
 
     def _on_marquee_begin(self, _gesture, x: float, y: float) -> None:
-        if self.current_uri == fs.COMPUTER_URI or self.view_mode == "details":
+        if self.current_uri == fs.COMPUTER_URI or self.view_mode in ("details", "content") or self.group_by != "none":
             return
         flow = getattr(self, "_active_flow", None)
         if not isinstance(flow, Gtk.FlowBox):
@@ -1509,9 +2408,17 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
     # ------------------------------------------------------------------
 
     def _on_flow_selection_changed(self, flow: Gtk.FlowBox) -> None:
-        self.selected_entries = [
-            self._entry_by_widget[c] for c in flow.get_selected_children() if c in self._entry_by_widget
-        ]
+        if self._active_group_flows:
+            sel: list[fs.FileEntry] = []
+            for gf in self._active_group_flows:
+                for c in gf.get_selected_children():
+                    if c in self._entry_by_widget:
+                        sel.append(self._entry_by_widget[c])
+            self.selected_entries = sel
+        else:
+            self.selected_entries = [
+                self._entry_by_widget[c] for c in flow.get_selected_children() if c in self._entry_by_widget
+            ]
         self._rebuild_command_bar_left()
         self._update_details_pane()
         self._update_preview_pane()
@@ -1522,9 +2429,17 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             self._activate_entry(entry)
 
     def _on_details_selection_changed(self, lb: Gtk.ListBox) -> None:
-        self.selected_entries = [
-            self._entry_by_widget[r] for r in lb.get_selected_rows() if r in self._entry_by_widget
-        ]
+        if self._active_group_lists:
+            sel: list[fs.FileEntry] = []
+            for gl in self._active_group_lists:
+                for r in gl.get_selected_rows():
+                    if r in self._entry_by_widget:
+                        sel.append(self._entry_by_widget[r])
+            self.selected_entries = sel
+        else:
+            self.selected_entries = [
+                self._entry_by_widget[r] for r in lb.get_selected_rows() if r in self._entry_by_widget
+            ]
         self._rebuild_command_bar_left()
         self._update_details_pane()
         self._update_preview_pane()
@@ -1578,12 +2493,13 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         entry = self._entry_by_widget.get(widget)
         if entry is None:
             return None
-        if isinstance(self._active_flow, Gtk.FlowBox) and isinstance(widget, Gtk.FlowBoxChild):
-            self._active_flow.unselect_all()
-            self._active_flow.select_child(widget)
-        elif isinstance(self._active_listbox, Gtk.ListBox) and isinstance(widget, Gtk.ListBoxRow):
-            self._active_listbox.unselect_all()
-            self._active_listbox.select_row(widget)
+        parent = widget.get_parent()
+        if isinstance(parent, Gtk.FlowBox) and isinstance(widget, Gtk.FlowBoxChild):
+            parent.unselect_all()
+            parent.select_child(widget)
+        elif isinstance(parent, Gtk.ListBox) and isinstance(widget, Gtk.ListBoxRow):
+            parent.unselect_all()
+            parent.select_row(widget)
         self.selected_entries = [entry]
         GLib.idle_add(self._scroll_widget_into_view, widget)
         return entry
@@ -1597,11 +2513,12 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             entry = self._entry_by_widget.get(widget)
             if entry is None:
                 continue
-            if isinstance(self._active_flow, Gtk.FlowBox) and isinstance(widget, Gtk.FlowBoxChild):
-                self._active_flow.select_child(widget)
+            parent = widget.get_parent()
+            if isinstance(parent, Gtk.FlowBox) and isinstance(widget, Gtk.FlowBoxChild):
+                parent.select_child(widget)
                 restored.append(entry)
-            elif isinstance(self._active_listbox, Gtk.ListBox) and isinstance(widget, Gtk.ListBoxRow):
-                self._active_listbox.select_row(widget)
+            elif isinstance(parent, Gtk.ListBox) and isinstance(widget, Gtk.ListBoxRow):
+                parent.select_row(widget)
                 restored.append(entry)
         self.selected_entries = restored
 
@@ -1664,7 +2581,9 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.status_right_lbl.set_text(right_text)
 
     def _update_details_pane(self) -> None:
-        self._update_status_bar()
+        self.status_bar.set_visible(self.show_status_bar)
+        if self.show_status_bar:
+            self._update_status_bar()
         details_gen = self.thumbnailer.begin_generation("details")
         self.details_pane.set_visible(self.show_details_pane)
         if not self.show_details_pane:
@@ -1739,17 +2658,24 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                     )
             else:
                 self.details_icon_box.append(make_color_icon("computer", 48, "aero7-details-icon"))
-                hard, rem = fs.list_computer_drives(t("place.root"))
-                total_d = len(hard) + len(rem)
-                cnt_txt = t("details.one_item") if total_d == 1 else t("details.items", n=total_d)
-                add_primary_col(cnt_txt, t("nav.computer"))
+                info = self._computer_summary
+                hostname = info.get("hostname") or t("nav.computer")
+                add_primary_col(hostname, None, max_chars=28)
+                col1: list[tuple[str, str]] = []
+                if info.get("workgroup"):
+                    col1.append((t("details.workgroup_lbl"), info["workgroup"]))
+                if info.get("processor"):
+                    col1.append((t("details.processor_lbl"), info["processor"]))
+                add_kv_col(col1, max_chars=30)
+                if info.get("memory"):
+                    add_kv_col([(t("details.memory_lbl"), info["memory"])], max_chars=20)
             return
 
-        # Case 2: Single file/folder selected (65px details pane with 48px preview icon + two-row metadata)
+        # Case 2: Single file/folder selected (66px details pane with 48px preview icon + two-row metadata)
         if len(self.selected_entries) == 1:
             e = self.selected_entries[0]
             self.details_icon_box.append(self._make_entry_visual(e, 48, scope="details", generation=details_gen))
-            add_primary_col(e.display_name, t(e.type_key))
+            add_primary_col(self._entry_label(e), t(e.type_key))
 
             meta_col1: list[tuple[str, str]] = [(t("details.mod_lbl"), fs.format_mtime(e.mtime) or "—")]
             if not e.is_dir:
@@ -1872,7 +2798,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             return
 
         e = self.selected_entries[0]
-        title = Gtk.Label(label=e.display_name, xalign=0.0)
+        title = Gtk.Label(label=self._entry_label(e), xalign=0.0)
         title.add_css_class("aero7-preview-title")
         title.set_ellipsize(Pango.EllipsizeMode.END)
         self.preview_box.append(title)
@@ -1976,6 +2902,24 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
     # ------------------------------------------------------------------
     # POPOVERS: HISTORY, ORGANIZE, WIN7 VERTICAL VIEW SLIDER, CONTEXT MENU
     # ------------------------------------------------------------------
+
+    def _new_win32_menu(
+        self,
+        parent: Gtk.Widget,
+        *,
+        extra_class: str = "",
+        min_width: int = 180,
+    ):
+        if self._active_popover is not None:
+            try:
+                self._active_popover.popdown()
+                self._active_popover.unparent()
+            except Exception:
+                pass
+            self._active_popover = None
+        pop = _MenuPopoverCls(parent, extra_class=extra_class, min_width=min_width)
+        self._active_popover = pop
+        return pop
 
     def _make_popover(self, parent: Gtk.Widget, extra_class: str | None = None) -> Gtk.Popover:
         if self._active_popover is not None:
@@ -2134,26 +3078,21 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
 
     def _show_address_dropdown(self, anchor: Gtk.Widget) -> None:
         """Authentic Windows 7 Address Bar right-side Previous & Quick Locations dropdown."""
-        pop = self._make_popover(anchor)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        pop = self._new_win32_menu(anchor, min_width=204)
 
         seen_uris: set[str] = set()
-        # Show visited history locations first (most recent on top)
         for idx in range(len(self.history) - 1, -1, -1):
             uri = self.history[idx]
             if uri in seen_uris:
                 continue
             seen_uris.add(uri)
-            self._add_menu_item(
-                box,
+            pop.add_item(
                 self._display_name_for_uri(uri),
                 lambda i=idx: self._jump_history(i),
-                pop,
                 icon_name=self._icon_for_uri(uri),
-                active=(idx == self.history_idx),
+                bold=(idx == self.history_idx),
             )
 
-        # Quick standard Windows 7 locations below a crisp separator
         quick_uris = [
             fs.COMPUTER_URI,
             self.xdg["home"].as_uri(),
@@ -2164,32 +3103,279 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         extras = [u for u in quick_uris if u not in seen_uris]
         if extras:
             if seen_uris:
-                self._add_menu_sep(box)
+                pop.add_separator()
             for uri in extras:
-                self._add_menu_item(
-                    box,
+                pop.add_item(
                     self._display_name_for_uri(uri),
                     lambda u=uri: self.navigate(u),
-                    pop,
                     icon_name=self._icon_for_uri(uri),
-                    active=(uri == self.current_uri),
+                    bold=(uri == self.current_uri),
                 )
 
-        pop.set_child(box)
         anchor.add_css_class("menu-open")
         pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
-        pop.popup()
+        pop.popup_at()
 
     def _jump_history(self, idx: int) -> None:
         if 0 <= idx < len(self.history):
             self.history_idx = idx
             self.navigate(self.history[idx], record_history=False)
 
+    def _populate_layout_submenu(self, sub) -> None:
+        t = self.i18n.t
+        sub.add_item(t("cmd.show_menu_bar"), self._toggle_menu_bar, checked=self.show_menu_bar)
+        sub.add_item(t("cmd.show_details"), self._toggle_details_pane, checked=self.show_details_pane)
+        sub.add_item(
+            t("cmd.show_preview"),
+            lambda: self.btn_preview.set_active(not self.show_preview_pane),
+            checked=self.show_preview_pane,
+        )
+        sub.add_item(t("cmd.show_nav"), self._toggle_nav_pane, checked=self.show_nav_pane)
+
+    def _populate_view_submenu(self, sub) -> None:
+        t = self.i18n.t
+        for mode_id, _px, i18n_key in VIEW_MODES:
+            sub.add_item(
+                t(i18n_key),
+                lambda m=mode_id: self._set_view_mode(m),
+                icon_name=VIEW_MODE_ICONS.get(mode_id),
+                checked=(self.view_mode == mode_id),
+                radio=True,
+            )
+
+    def _populate_sort_submenu(self, sub) -> None:
+        t = self.i18n.t
+        for skey, lbl_key in (
+            ("name", "sort.name"),
+            ("mtime", "sort.modified"),
+            ("type", "sort.type"),
+            ("size", "sort.size"),
+        ):
+            sub.add_item(
+                t(lbl_key),
+                lambda k=skey: self._set_sort_field(k),
+                checked=(self.sort_by == skey),
+                radio=True,
+            )
+        sub.add_separator()
+        sub.add_item(t("sort.ascending"), lambda: self._set_sort_order(True), checked=self.sort_asc, radio=True)
+        sub.add_item(t("sort.descending"), lambda: self._set_sort_order(False), checked=not self.sort_asc, radio=True)
+
+    def _populate_group_submenu(self, sub) -> None:
+        t = self.i18n.t
+        for gkey, lbl_key in (
+            ("none", "group.none"),
+            ("name", "sort.name"),
+            ("mtime", "sort.modified"),
+            ("type", "sort.type"),
+            ("size", "sort.size"),
+        ):
+            sub.add_item(
+                t(lbl_key),
+                lambda k=gkey: self._set_group_by(k),
+                checked=(self.group_by == gkey),
+                radio=True,
+            )
+
+    def _populate_new_submenu(self, sub) -> None:
+        t = self.i18n.t
+        sub.add_item(t("new.folder"), lambda: self._create_new_builtin("folder"), icon_name="folder", shortcut="Ctrl+Shift+N")
+        sub.add_item(t("new.desktop_shortcut"), lambda: self._create_new_builtin("desktop"), icon_name="application-x-executable")
+        sub.add_separator()
+        sub.add_item(t("new.text_doc"), lambda: self._create_new_builtin("txt"), icon_name="text-x-generic")
+        sub.add_item(t("new.markdown_doc"), lambda: self._create_new_builtin("md"), icon_name="org.gnome.TextEditor")
+        sub.add_item(t("new.shell_script"), lambda: self._create_new_builtin("sh"), icon_name="text-x-script")
+        user_templates = fs.list_xdg_templates(limit=24)
+        if user_templates:
+            sub.add_separator()
+            for tmpl in user_templates:
+                sub.add_item(
+                    tmpl.name,
+                    lambda tp=tmpl.path: self._create_new_from_template(tp),
+                    icon_name=tmpl.icon_name,
+                )
+
+    def _show_include_library_popover(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        cur_p = self._current_local_path()
+        if not cur_p:
+            return
+        cur_name = Path(cur_p).name or cur_p
+        pop = self._new_win32_menu(anchor, min_width=184)
+        libs = [
+            (t("place.documents"), "aero7-lib-documents", self.xdg["documents"]),
+            (t("place.music"), "aero7-lib-music", self.xdg["music"]),
+            (t("place.pictures"), "aero7-lib-pictures", self.xdg["pictures"]),
+            (t("place.videos"), "aero7-lib-videos", self.xdg["videos"]),
+        ]
+        for lib_name, icon, lib_dir in libs:
+            def _include(ln=lib_name, ld=lib_dir) -> None:
+                try:
+                    ld.mkdir(parents=True, exist_ok=True)
+                    link_dest = fs.unique_dest_path(ld, cur_name)
+                    if Path(cur_p).resolve() != ld.resolve():
+                        os.symlink(cur_p, link_dest)
+                except OSError:
+                    pass
+                show_aero7_info_dialog(
+                    self,
+                    title=t("cmd.include_lib"),
+                    message=t("cmd.include_lib_added", name=cur_name, lib=ln),
+                    icon_name="aero7-libraries",
+                    ok_label=t("dlg.ok"),
+                )
+
+            pop.add_item(lib_name, _include, icon_name=icon)
+        anchor.add_css_class("menu-open")
+        pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+        pop.popup_at()
+
+    def _show_share_popover(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        target_path = (
+            self.selected_entries[0].path
+            if len(self.selected_entries) == 1 and self.selected_entries[0].path
+            else self._current_local_path()
+        )
+        if not target_path:
+            return
+
+        def _copy_and_notify() -> None:
+            self._copy_text_to_clipboard(target_path)
+            show_aero7_info_dialog(
+                self,
+                title=t("cmd.share_with"),
+                message=t("cmd.share_copied", path=target_path),
+                icon_name="network-workgroup",
+                ok_label=t("dlg.ok"),
+            )
+
+        pop = self._new_win32_menu(anchor, min_width=196)
+        pop.add_item(t("cmd.share_nobody"), lambda: None, icon_name="changes-prevent")
+        pop.add_separator()
+        pop.add_item(t("cmd.share_read"), _copy_and_notify, icon_name="network-workgroup")
+        pop.add_item(t("cmd.share_readwrite"), _copy_and_notify, icon_name="folder-publicshare")
+        pop.add_separator()
+        pop.add_item(t("cmd.copy_path"), self._copy_selected_paths, icon_name="aero7-cmd-copy")
+        anchor.add_css_class("menu-open")
+        pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+        pop.popup_at()
+
+    def _show_menubar_file(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        cur_p = self._current_local_path()
+        has_sel = bool(self.selected_entries)
+        can_rename = len(self.selected_entries) == 1 and self.current_uri != fs.TRASH_URI
+        can_props = len(self.selected_entries) == 1
+        pop = self._new_win32_menu(anchor, min_width=206)
+        pop.add_item(t("cmd.open"), lambda: (self._dismiss_temp_menu_bar(), self._open_selected()), sensitive=has_sel, bold=has_sel)
+        pop.add_item(t("cmd.open_new_win"), lambda: (self._dismiss_temp_menu_bar(), self._open_in_new_window()), icon_name="folder")
+        if cur_p:
+            pop.add_item(
+                t("cmd.open_terminal"),
+                lambda p=cur_p: (self._dismiss_temp_menu_bar(), fs.open_terminal_in(p)),
+                icon_name="utilities-terminal",
+            )
+            pop.add_separator()
+            pop.add_submenu(t("cmd.new"), self._populate_new_submenu)
+        pop.add_separator()
+        pop.add_item(
+            t("cmd.delete"),
+            lambda: (self._dismiss_temp_menu_bar(), self._delete_selected(False)),
+            icon_name="aero7-cmd-delete-x",
+            shortcut="Del",
+            sensitive=has_sel,
+        )
+        pop.add_item(
+            t("cmd.rename"),
+            lambda: (self._dismiss_temp_menu_bar(), self._prompt_rename()),
+            shortcut="F2",
+            sensitive=can_rename,
+        )
+        pop.add_item(
+            t("cmd.properties"),
+            lambda: (self._dismiss_temp_menu_bar(), self._show_properties_dialog(self.selected_entries[0])) if self.selected_entries else None,
+            shortcut="Alt+Enter",
+            sensitive=can_props,
+        )
+        pop.add_separator()
+        pop.add_item(t("cmd.close"), self.close, shortcut="Ctrl+W")
+        anchor.add_css_class("menu-open")
+        pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+        pop.popup_at()
+
+    def _show_menubar_edit(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        has_sel = bool(self.selected_entries)
+        can_edit = has_sel and self.current_uri != fs.TRASH_URI
+        can_paste = bool(_CLIPBOARD_URIS and self._current_local_path())
+        can_select = self.current_uri != fs.COMPUTER_URI
+        pop = self._new_win32_menu(anchor, min_width=200)
+        pop.add_item(t("cmd.undo"), None, shortcut="Ctrl+Z", sensitive=False)
+        pop.add_item(t("cmd.redo"), None, shortcut="Ctrl+Y", sensitive=False)
+        pop.add_separator()
+        pop.add_item(t("cmd.cut"), lambda: (self._dismiss_temp_menu_bar(), self._copy_selected(True)), icon_name="aero7-cmd-cut", shortcut="Ctrl+X", sensitive=can_edit)
+        pop.add_item(t("cmd.copy"), lambda: (self._dismiss_temp_menu_bar(), self._copy_selected(False)), icon_name="aero7-cmd-copy", shortcut="Ctrl+C", sensitive=can_edit)
+        pop.add_item(t("cmd.paste"), lambda: (self._dismiss_temp_menu_bar(), self._paste_here()), icon_name="aero7-cmd-paste", shortcut="Ctrl+V", sensitive=can_paste)
+        pop.add_item(t("cmd.copy_path"), lambda: (self._dismiss_temp_menu_bar(), self._copy_selected_paths()), sensitive=bool(has_sel or self._current_local_path()))
+        pop.add_separator()
+        pop.add_item(t("cmd.select_all"), lambda: (self._dismiss_temp_menu_bar(), self._select_all()), shortcut="Ctrl+A", sensitive=can_select)
+        pop.add_item(t("cmd.invert_selection"), lambda: (self._dismiss_temp_menu_bar(), self._invert_selection()), sensitive=can_select)
+        anchor.add_css_class("menu-open")
+        pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+        pop.popup_at()
+
+    def _show_menubar_view(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        pop = self._new_win32_menu(anchor, min_width=212)
+        pop.add_item(t("cmd.show_status_bar"), lambda: (self._dismiss_temp_menu_bar(), self._toggle_status_bar()), checked=self.show_status_bar)
+        pop.add_submenu(t("cmd.layout"), self._populate_layout_submenu, icon_name="aero7-cmd-layout")
+        pop.add_separator()
+        for mode_id, _px, i18n_key in VIEW_MODES:
+            pop.add_item(
+                t(i18n_key),
+                lambda m=mode_id: (self._dismiss_temp_menu_bar(), self._set_view_mode(m)),
+                icon_name=VIEW_MODE_ICONS.get(mode_id),
+                checked=(self.view_mode == mode_id),
+                radio=True,
+            )
+        pop.add_separator()
+        pop.add_submenu(t("sort.by"), self._populate_sort_submenu)
+        pop.add_submenu(t("cmd.group_by"), self._populate_group_submenu)
+        pop.add_item(t("cmd.show_hidden"), lambda: (self._dismiss_temp_menu_bar(), self._toggle_hidden()), shortcut="Ctrl+H", checked=self.show_hidden)
+        pop.add_separator()
+        pop.add_item(t("cmd.menu_go_up"), lambda: (self._dismiss_temp_menu_bar(), self.go_up()), shortcut="Alt+Up")
+        pop.add_item(t("tip.refresh"), lambda: (self._dismiss_temp_menu_bar(), self.reload()), icon_name="aero7-addr-refresh", shortcut="F5")
+        anchor.add_css_class("menu-open")
+        pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+        pop.popup_at()
+
+    def _show_menubar_tools(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        cur_p = self._current_local_path()
+        pop = self._new_win32_menu(anchor, min_width=216)
+        pop.add_item(t("cmd.map_drive"), lambda: (self._dismiss_temp_menu_bar(), self._prompt_map_network_drive()), icon_name="network-workgroup")
+        pop.add_item(t("cmd.control_panel"), lambda: (self._dismiss_temp_menu_bar(), fs.open_control_panel()), icon_name="preferences-system")
+        if cur_p:
+            pop.add_item(t("cmd.open_terminal"), lambda p=cur_p: (self._dismiss_temp_menu_bar(), fs.open_terminal_in(p)), icon_name="utilities-terminal")
+        pop.add_separator()
+        pop.add_item(t("cmd.folder_options"), lambda: (self._dismiss_temp_menu_bar(), self._show_folder_options_dialog()), icon_name="folder")
+        anchor.add_css_class("menu-open")
+        pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+        pop.popup_at()
+
+    def _show_menubar_help(self, anchor: Gtk.Widget) -> None:
+        t = self.i18n.t
+        pop = self._new_win32_menu(anchor, min_width=196)
+        pop.add_item(t("tip.help"), lambda: (self._dismiss_temp_menu_bar(), self._show_about_dialog()), icon_name="aero7-help-orb")
+        anchor.add_css_class("menu-open")
+        pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+        pop.popup_at()
+
     def _show_organize_popover(self, anchor: Gtk.Widget) -> None:
         """Authentic 1:1 Windows 7 Ultimate 'Organize' dropdown menu + cascading 'Layout' submenu."""
         t = self.i18n.t
-        pop = self._make_popover(anchor, extra_class="aero7-organize-popover")
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        pop = self._new_win32_menu(anchor, extra_class="aero7-organize-popover", min_width=196)
 
         has_sel = bool(self.selected_entries)
         can_edit = has_sel and self.current_uri != fs.TRASH_URI
@@ -2198,157 +3384,96 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         can_props = len(self.selected_entries) == 1
         can_select_all = self.current_uri != fs.COMPUTER_URI
 
-        layout_sub: list[Gtk.Popover | None] = [None]
-
-        def close_layout_sub() -> None:
-            sp = layout_sub[0]
-            if sp is not None:
-                try:
-                    sp.popdown()
-                    sp.unparent()
-                except Exception:
-                    pass
-                layout_sub[0] = None
-
-        def open_layout_sub(parent_btn: Gtk.Button) -> None:
-            if layout_sub[0] is not None:
-                return
-            sp = Gtk.Popover()
-            sp.add_css_class("aero7-popover")
-            sp.add_css_class("aero7-submenu-popover")
-            sp.set_has_arrow(False)
-            sp.set_autohide(False)
-            sp.set_position(Gtk.PositionType.RIGHT)
-            sp.set_halign(Gtk.Align.START)
-            sp.set_parent(parent_btn)
-
-            sbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-
-            def run_sub(fn) -> None:
-                close_layout_sub()
-                pop.popdown()
-                fn()
-
-            self._add_menu_item(
-                sbox, t("cmd.show_details"), lambda: run_sub(self._toggle_details_pane), sp,
-                checked=self.show_details_pane,
-            )
-            self._add_menu_item(
-                sbox, t("cmd.show_preview"),
-                lambda: run_sub(lambda: self.btn_preview.set_active(not self.show_preview_pane)),
-                sp,
-                checked=self.show_preview_pane,
-            )
-            self._add_menu_item(
-                sbox, t("cmd.show_nav"), lambda: run_sub(self._toggle_nav_pane), sp,
-                checked=self.show_nav_pane,
-            )
-            sp.set_child(sbox)
-            layout_sub[0] = sp
-            sp.popup()
-
-        # 1. Edit block: Cut, Copy, Paste, Undo, Redo (matching Win7 Ultimate Organize exactly)
-        self._add_menu_item(
-            box, t("cmd.cut"), lambda: self._copy_selected(cut=True), pop,
-            icon_name="aero7-cmd-cut", sensitive=can_edit, on_hover=close_layout_sub,
-        )
-        self._add_menu_item(
-            box, t("cmd.copy"), lambda: self._copy_selected(cut=False), pop,
-            icon_name="aero7-cmd-copy", sensitive=can_edit, on_hover=close_layout_sub,
-        )
-        self._add_menu_item(
-            box, t("cmd.paste"), self._paste_here, pop,
-            icon_name="aero7-cmd-paste", sensitive=can_paste, on_hover=close_layout_sub,
-        )
-        self._add_menu_item(
-            box, t("cmd.undo"), None, pop, sensitive=False, on_hover=close_layout_sub,
-        )
-        self._add_menu_item(
-            box, t("cmd.redo"), None, pop, sensitive=False, on_hover=close_layout_sub,
-        )
-        self._add_menu_sep(box)
+        # 1. Edit block: Cut, Copy, Paste, Undo, Redo
+        pop.add_item(t("cmd.cut"), lambda: self._copy_selected(cut=True), icon_name="aero7-cmd-cut", shortcut="Ctrl+X", sensitive=can_edit)
+        pop.add_item(t("cmd.copy"), lambda: self._copy_selected(cut=False), icon_name="aero7-cmd-copy", shortcut="Ctrl+C", sensitive=can_edit)
+        pop.add_item(t("cmd.paste"), self._paste_here, icon_name="aero7-cmd-paste", shortcut="Ctrl+V", sensitive=can_paste)
+        pop.add_item(t("cmd.undo"), None, sensitive=False)
+        pop.add_item(t("cmd.redo"), None, sensitive=False)
+        pop.add_separator()
 
         # 2. Selection block
-        self._add_menu_item(
-            box, t("cmd.select_all"), self._select_all, pop,
-            sensitive=can_select_all, on_hover=close_layout_sub,
-        )
-        self._add_menu_sep(box)
+        pop.add_item(t("cmd.select_all"), self._select_all, shortcut="Ctrl+A", sensitive=can_select_all)
+        pop.add_separator()
 
-        # 3. Layout submenu + Folder & Search Options
-        layout_btn_ref: list[Gtk.Button | None] = [None]
-        layout_btn = self._add_menu_item(
-            box, t("cmd.layout"),
-            lambda: open_layout_sub(layout_btn_ref[0]) if layout_btn_ref[0] is not None else None,
-            pop,
-            icon_name="aero7-cmd-layout",
-            submenu_arrow=True,
-            on_hover=lambda: open_layout_sub(layout_btn_ref[0]) if layout_btn_ref[0] is not None else None,
-        )
-        layout_btn_ref[0] = layout_btn
-        self._add_menu_item(
-            box, t("cmd.folder_options"), self._show_folder_options_dialog, pop,
-            on_hover=close_layout_sub,
-        )
-        self._add_menu_sep(box)
+        # 3. Layout submenu (Menu bar / Details / Preview / Navigation) + Folder & Search Options
+        pop.add_submenu(t("cmd.layout"), self._populate_layout_submenu, icon_name="aero7-cmd-layout")
+        pop.add_item(t("cmd.folder_options"), self._show_folder_options_dialog)
+        pop.add_separator()
 
         # 4. File item actions: Delete (Win7 red X), Rename, Properties
-        self._add_menu_item(
-            box, t("cmd.delete"), lambda: self._delete_selected(False), pop,
-            icon_name="aero7-cmd-delete-x", sensitive=has_sel, on_hover=close_layout_sub,
-        )
-        self._add_menu_item(
-            box, t("cmd.rename"), self._prompt_rename, pop,
-            sensitive=can_rename, on_hover=close_layout_sub,
-        )
-        self._add_menu_item(
-            box, t("cmd.properties"),
+        pop.add_item(t("cmd.delete"), lambda: self._delete_selected(False), icon_name="aero7-cmd-delete-x", shortcut="Del", sensitive=has_sel)
+        pop.add_item(t("cmd.rename"), self._prompt_rename, shortcut="F2", sensitive=can_rename)
+        pop.add_item(
+            t("cmd.properties"),
             lambda: self._show_properties_dialog(self.selected_entries[0]) if self.selected_entries else None,
-            pop,
-            sensitive=can_props, on_hover=close_layout_sub,
+            sensitive=can_props,
         )
-        self._add_menu_sep(box)
+        pop.add_separator()
 
         # 5. Close window
-        self._add_menu_item(
-            box, t("cmd.close"), self.close, pop, on_hover=close_layout_sub,
-        )
+        pop.add_item(t("cmd.close"), self.close)
 
-        pop.set_child(box)
         anchor.add_css_class("menu-open")
-        pop.connect("closed", lambda _p: (close_layout_sub(), anchor.remove_css_class("menu-open")))
-        pop.popup()
+        pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+        pop.popup_at()
 
     def _show_view_slider_popover(self, anchor: Gtk.Widget) -> None:
-        """Authentic Windows 7 Explorer View-Mode Vertical Slider Popover!"""
+        """Authentic Windows 7 Explorer 8-Step View-Mode Vertical Tick Slider Popover."""
         t = self.i18n.t
         pop = self._make_popover(anchor, extra_class="aero7-view-popover")
         outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
 
-        # Left vertical slider (0..5 matching VIEW_MODES top-to-bottom)
         cur_idx = next((i for i, m in enumerate(VIEW_MODES) if m[0] == self.view_mode), 1)
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.VERTICAL, 0, len(VIEW_MODES) - 1, 1)
         scale.set_draw_value(False)
-        scale.set_size_request(24, 156)
+        scale.set_size_request(26, 208)
         scale.set_value(cur_idx)
         for i in range(len(VIEW_MODES)):
             scale.add_mark(i, Gtk.PositionType.RIGHT, None)
-        scale.connect("value-changed", lambda sc: self._set_view_mode(VIEW_MODES[int(round(sc.get_value()))][0]))
+
+        updating = [False]
+        mode_btns: list[tuple[str, Gtk.Button]] = []
+
+        def _sync_mode_buttons(active_mode: str) -> None:
+            for mid, b in mode_btns:
+                if mid == active_mode:
+                    b.add_css_class("active-mode")
+                else:
+                    b.remove_css_class("active-mode")
+
+        def _on_scale_changed(sc: Gtk.Scale) -> None:
+            if updating[0]:
+                return
+            idx = max(0, min(len(VIEW_MODES) - 1, int(round(sc.get_value()))))
+            target_mode = VIEW_MODES[idx][0]
+            if target_mode != self.view_mode:
+                self._set_view_mode(target_mode)
+                _sync_mode_buttons(target_mode)
+
+        scale.connect("value-changed", _on_scale_changed)
         outer.append(scale)
 
-        # Right mode buttons with authentic Windows 7 view icons
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        for mode_id, _px, i18n_key in VIEW_MODES:
+        for idx, (mode_id, _px, i18n_key) in enumerate(VIEW_MODES):
             active = mode_id == self.view_mode
-            self._add_menu_item(
+
+            def _pick(m=mode_id, i=idx) -> None:
+                updating[0] = True
+                scale.set_value(i)
+                updating[0] = False
+                self._set_view_mode(m)
+
+            b = self._add_menu_item(
                 col,
                 t(i18n_key),
-                lambda m=mode_id: self._set_view_mode(m),
+                _pick,
                 pop,
                 icon_name=VIEW_MODE_ICONS.get(mode_id),
                 radio=True,
                 active=active,
             )
+            mode_btns.append((mode_id, b))
         outer.append(col)
         pop.set_child(outer)
         anchor.add_css_class("menu-open")
@@ -2369,7 +3494,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
             self._update_preview_pane()
 
     def _cycle_view_mode(self) -> None:
-        order = ["large", "medium", "details", "tiles", "extra_large", "small"]
+        order = [m[0] for m in VIEW_MODES]
         idx = (order.index(self.view_mode) + 1) % len(order) if self.view_mode in order else 0
         self._set_view_mode(order[idx])
 
@@ -2388,42 +3513,50 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self._show_context_menu(row, x, y, on_item=True)
 
     def _on_background_right_click(self, _gesture, _n, x, y) -> None:
-        if self.current_uri == fs.COMPUTER_URI:
-            return
         self._show_context_menu(self.content_scroll, x, y, on_item=False)
 
     def _show_context_menu(self, anchor: Gtk.Widget, x: float, y: float, on_item: bool) -> None:
         t = self.i18n.t
-        pop = self._make_popover(anchor)
-        rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
-        pop.set_pointing_to(rect)
+        pop = self._new_win32_menu(anchor, min_width=206)
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        if self.current_uri == fs.COMPUTER_URI and not on_item:
+            pop.add_item(t("tip.refresh"), self.reload, icon_name="aero7-addr-refresh", shortcut="F5")
+            pop.add_separator()
+            pop.add_item(t("cmd.map_drive"), self._prompt_map_network_drive, icon_name="network-workgroup")
+            pop.add_item(t("cmd.control_panel"), lambda: fs.open_control_panel(), icon_name="preferences-system")
+            pop.add_separator()
+            pop.add_item(t("cmd.system_props"), lambda: fs.open_control_panel("system"), icon_name="computer")
+            pop.popup_at(x, y)
+            return
+
         if on_item and self.selected_entries:
             if self.current_uri == fs.TRASH_URI:
-                self._add_menu_item(box, t("cmd.restore_sel"), self._restore_trash_action, pop)
-                self._add_menu_item(box, t("cmd.delete_perm"), lambda: self._delete_selected(True), pop, icon_name="aero7-cmd-delete-x")
+                pop.add_item(t("cmd.restore_sel"), self._restore_trash_action, bold=True)
+                pop.add_item(t("cmd.delete_perm"), lambda: self._delete_selected(True), icon_name="aero7-cmd-delete-x")
             else:
-                self._add_menu_item(box, t("cmd.open"), self._open_selected, pop, active=True)
+                pop.add_item(t("cmd.open"), self._open_selected, bold=True)
                 if len(self.selected_entries) == 1 and self.selected_entries[0].is_dir and self.selected_entries[0].path:
-                    self._add_menu_item(box, t("cmd.open_terminal"), lambda: fs.open_terminal_in(self.selected_entries[0].path), pop, icon_name="utilities-terminal")
-                self._add_menu_sep(box)
-                self._add_menu_item(box, t("cmd.cut"), lambda: self._copy_selected(True), pop, icon_name="aero7-cmd-cut", shortcut="Ctrl+X")
-                self._add_menu_item(box, t("cmd.copy"), lambda: self._copy_selected(False), pop, icon_name="aero7-cmd-copy", shortcut="Ctrl+C")
+                    pop.add_item(
+                        t("cmd.open_new_win"),
+                        lambda u=self.selected_entries[0].uri: self._open_in_new_window(u),
+                        icon_name="folder",
+                    )
+                    pop.add_item(
+                        t("cmd.open_terminal"),
+                        lambda p=self.selected_entries[0].path: fs.open_terminal_in(p),
+                        icon_name="utilities-terminal",
+                    )
+                pop.add_separator()
+                pop.add_item(t("cmd.cut"), lambda: self._copy_selected(True), icon_name="aero7-cmd-cut", shortcut="Ctrl+X")
+                pop.add_item(t("cmd.copy"), lambda: self._copy_selected(False), icon_name="aero7-cmd-copy", shortcut="Ctrl+C")
+                pop.add_item(t("cmd.copy_path"), self._copy_selected_paths)
                 if len(self.selected_entries) == 1:
-                    self._add_menu_item(box, t("cmd.rename"), self._prompt_rename, pop, icon_name="aero7-cmd-rename", shortcut="F2")
-                self._add_menu_item(box, t("cmd.delete"), lambda: self._delete_selected(False), pop, icon_name="aero7-cmd-delete-x", shortcut="Del")
+                    pop.add_item(t("cmd.rename"), self._prompt_rename, icon_name="aero7-cmd-rename", shortcut="F2")
+                pop.add_item(t("cmd.delete"), lambda: self._delete_selected(False), icon_name="aero7-cmd-delete-x", shortcut="Del")
                 local_sel = [e for e in self.selected_entries if e.path]
                 if local_sel:
-                    self._add_menu_sep(box)
-                    self._add_menu_item(
-                        box,
-                        t("cmd.compress_zip"),
-                        self._compress_selected_to_zip,
-                        pop,
-                        icon_name="application-x-archive",
-                    )
+                    pop.add_separator()
+                    pop.add_item(t("cmd.compress_zip"), self._compress_selected_to_zip, icon_name="application-x-archive")
                     if (
                         len(self.selected_entries) == 1
                         and not self.selected_entries[0].is_dir
@@ -2432,168 +3565,68 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
                     ):
                         arc_path = self.selected_entries[0].path
                         sub_name = arch.archive_extract_folder_name(Path(arc_path))
-                        self._add_menu_item(
-                            box,
+                        pop.add_item(
                             t("cmd.extract_here"),
                             lambda p=arc_path: self._extract_archive(p, to_subfolder=False),
-                            pop,
                             icon_name="application-x-archive",
                         )
-                        self._add_menu_item(
-                            box,
+                        pop.add_item(
                             t("cmd.extract_subfolder", name=sub_name),
                             lambda p=arc_path: self._extract_archive(p, to_subfolder=True),
-                            pop,
                             icon_name="folder",
                         )
                 if len(self.selected_entries) == 1:
-                    self._add_menu_sep(box)
-                    self._add_menu_item(box, t("cmd.properties"), lambda: self._show_properties_dialog(self.selected_entries[0]), pop)
+                    pop.add_separator()
+                    pop.add_item(
+                        t("cmd.properties"),
+                        lambda: self._show_properties_dialog(self.selected_entries[0]),
+                        shortcut="Alt+Enter",
+                    )
         else:
-            new_sub: list[Gtk.Popover | None] = [None]
-
-            def close_new_sub() -> None:
-                sp = new_sub[0]
-                if sp is not None:
-                    try:
-                        sp.popdown()
-                        sp.unparent()
-                    except Exception:
-                        pass
-                    new_sub[0] = None
-
-            def open_new_sub(parent_btn: Gtk.Button) -> None:
-                if new_sub[0] is not None:
-                    return
-                sp = Gtk.Popover()
-                sp.add_css_class("aero7-popover")
-                sp.add_css_class("aero7-submenu-popover")
-                sp.set_has_arrow(False)
-                sp.set_autohide(False)
-                sp.set_position(Gtk.PositionType.RIGHT)
-                sp.set_halign(Gtk.Align.START)
-                sp.set_parent(parent_btn)
-
-                sbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-
-                def run_new(fn) -> None:
-                    close_new_sub()
-                    pop.popdown()
-                    fn()
-
-                # Built-in Windows 7 + Linux power-user creation items
-                self._add_menu_item(
-                    sbox,
-                    t("new.folder"),
-                    lambda: run_new(lambda: self._create_new_builtin("folder")),
-                    sp,
-                    icon_name="folder",
-                    shortcut="Ctrl+Shift+N",
-                )
-                self._add_menu_item(
-                    sbox,
-                    t("new.desktop_shortcut"),
-                    lambda: run_new(lambda: self._create_new_builtin("desktop")),
-                    sp,
-                    icon_name="application-x-executable",
-                )
-                self._add_menu_sep(sbox)
-                self._add_menu_item(
-                    sbox,
-                    t("new.text_doc"),
-                    lambda: run_new(lambda: self._create_new_builtin("txt")),
-                    sp,
-                    icon_name="text-x-generic",
-                )
-                self._add_menu_item(
-                    sbox,
-                    t("new.markdown_doc"),
-                    lambda: run_new(lambda: self._create_new_builtin("md")),
-                    sp,
-                    icon_name="org.gnome.TextEditor",
-                )
-                self._add_menu_item(
-                    sbox,
-                    t("new.shell_script"),
-                    lambda: run_new(lambda: self._create_new_builtin("sh")),
-                    sp,
-                    icon_name="text-x-script",
-                )
-
-                # Dynamic XDG user templates (~/Templates or XDG_TEMPLATES_DIR)
-                user_templates = fs.list_xdg_templates(limit=24)
-                if user_templates:
-                    self._add_menu_sep(sbox)
-                    for tmpl in user_templates:
-                        self._add_menu_item(
-                            sbox,
-                            tmpl.name,
-                            lambda tp=tmpl.path: run_new(lambda p=tp: self._create_new_from_template(p)),
-                            sp,
-                            icon_name=tmpl.icon_name,
-                        )
-
-                if len(user_templates) > 8:
-                    sc = Gtk.ScrolledWindow()
-                    sc.add_css_class("aero7-submenu-scroll")
-                    sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-                    sc.set_propagate_natural_height(True)
-                    sc.set_max_content_height(420)
-                    sc.set_child(sbox)
-                    sp.set_child(sc)
-                else:
-                    sp.set_child(sbox)
-
-                new_sub[0] = sp
-                sp.popup()
-
-            self._add_menu_item(
-                box, t("tip.refresh"), self.reload, pop,
-                icon_name="aero7-addr-refresh", shortcut="F5", on_hover=close_new_sub,
-            )
+            # Authentic Win7 background right-click: View (8 modes) / Sort by / Group by / Refresh / Paste / New / Terminal
+            pop.add_submenu(t("cmd.view_menu"), self._populate_view_submenu)
+            pop.add_submenu(t("sort.by"), self._populate_sort_submenu)
+            pop.add_submenu(t("cmd.group_by"), self._populate_group_submenu)
+            pop.add_item(t("tip.refresh"), self.reload, icon_name="aero7-addr-refresh", shortcut="F5")
             cur_p = self._current_local_path()
             if cur_p:
-                self._add_menu_sep(box)
-                self._add_menu_item(
-                    box, t("cmd.paste"), self._paste_here, pop,
-                    icon_name="aero7-cmd-paste", shortcut="Ctrl+V",
-                    sensitive=bool(_CLIPBOARD_URIS), on_hover=close_new_sub,
+                pop.add_separator()
+                pop.add_item(
+                    t("cmd.paste"),
+                    self._paste_here,
+                    icon_name="aero7-cmd-paste",
+                    shortcut="Ctrl+V",
+                    sensitive=bool(_CLIPBOARD_URIS),
                 )
-                self._add_menu_sep(box)
-                new_btn_ref: list[Gtk.Button | None] = [None]
-                new_btn = self._add_menu_item(
-                    box,
-                    t("cmd.new"),
-                    lambda: open_new_sub(new_btn_ref[0]) if new_btn_ref[0] is not None else None,
-                    pop,
-                    submenu_arrow=True,
-                    on_hover=lambda: open_new_sub(new_btn_ref[0]) if new_btn_ref[0] is not None else None,
+                pop.add_separator()
+                pop.add_submenu(t("cmd.new"), self._populate_new_submenu)
+                pop.add_separator()
+                pop.add_item(
+                    t("cmd.open_terminal"),
+                    lambda p=cur_p: fs.open_terminal_in(p),
+                    icon_name="utilities-terminal",
                 )
-                new_btn_ref[0] = new_btn
-                self._add_menu_sep(box)
-                self._add_menu_item(
-                    box, t("cmd.open_terminal"), lambda: fs.open_terminal_in(cur_p), pop,
-                    icon_name="utilities-terminal", on_hover=close_new_sub,
+                pop.add_item(
+                    t("cmd.properties"),
+                    lambda p=cur_p: self._show_current_folder_properties(p),
                 )
-            self._add_menu_sep(box)
-            for skey, lbl_key in (("name", "sort.name"), ("mtime", "sort.modified"), ("type", "sort.type"), ("size", "sort.size")):
-                self._add_menu_item(
-                    box,
-                    f"{t('sort.by')}: {t(lbl_key)}",
-                    lambda k=skey: self._toggle_sort(k),
-                    pop,
-                    radio=True,
-                    active=(self.sort_by == skey),
-                    on_hover=close_new_sub,
-                )
-            pop.connect("closed", lambda _p: close_new_sub())
 
-        pop.set_child(box)
-        pop.popup()
+        pop.popup_at(x, y)
 
     # ------------------------------------------------------------------
     # FILE OPERATIONS & WINDOWS 7 STYLE DIALOGS
     # ------------------------------------------------------------------
+
+    def _toggle_menu_bar(self) -> None:
+        self.show_menu_bar = not self.show_menu_bar
+        self._menu_bar_temp_visible = False
+        self._sync_menu_bar_visibility()
+
+    def _toggle_status_bar(self) -> None:
+        self.show_status_bar = not self.show_status_bar
+        self.status_bar.set_visible(self.show_status_bar)
+        if self.show_status_bar:
+            self._update_status_bar()
 
     def _toggle_nav_pane(self) -> None:
         self.show_nav_pane = not self.show_nav_pane
@@ -2607,11 +3640,169 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
         self.show_hidden = not self.show_hidden
         self.reload()
 
+    def _set_sort_field(self, col_key: str) -> None:
+        if self.sort_by == col_key:
+            return
+        self.sort_by = col_key
+        prev_uris = [e.uri for e in self.selected_entries]
+        self._apply_filter_and_sort()
+        self._render_file_view()
+        if prev_uris:
+            self._restore_selection_uris(prev_uris)
+        self._update_details_pane()
+
+    def _set_sort_order(self, asc: bool) -> None:
+        if self.sort_asc == asc:
+            return
+        self.sort_asc = asc
+        prev_uris = [e.uri for e in self.selected_entries]
+        self._apply_filter_and_sort()
+        self._render_file_view()
+        if prev_uris:
+            self._restore_selection_uris(prev_uris)
+        self._update_details_pane()
+
+    def _set_group_by(self, group_key: str) -> None:
+        if self.group_by == group_key:
+            return
+        self.group_by = group_key
+        self._group_collapsed.clear()
+        if self.current_uri != fs.COMPUTER_URI:
+            prev_uris = [e.uri for e in self.selected_entries]
+            self._render_file_view()
+            if prev_uris:
+                self._restore_selection_uris(prev_uris)
+            self._update_details_pane()
+
     def _select_all(self) -> None:
-        if self.view_mode == "details" and hasattr(self, "_active_listbox") and self._active_listbox:
+        if self._active_group_lists:
+            for gl in self._active_group_lists:
+                gl.select_all()
+        elif self._active_group_flows:
+            for gf in self._active_group_flows:
+                gf.select_all()
+        elif self._active_listbox is not None:
             self._active_listbox.select_all()
-        elif hasattr(self, "_active_flow") and self._active_flow:
+        elif self._active_flow is not None:
             self._active_flow.select_all()
+
+    def _invert_selection(self) -> None:
+        if self._active_listbox is not None:
+            lb = self._active_listbox
+            row = lb.get_first_child()
+            while row is not None:
+                if isinstance(row, Gtk.ListBoxRow):
+                    if row.is_selected():
+                        lb.unselect_row(row)
+                    else:
+                        lb.select_row(row)
+                row = row.get_next_sibling()
+        elif self._active_flow is not None:
+            fl = self._active_flow
+            child = fl.get_first_child()
+            while child is not None:
+                if isinstance(child, Gtk.FlowBoxChild):
+                    if child.is_selected():
+                        fl.unselect_child(child)
+                    else:
+                        fl.select_child(child)
+                child = child.get_next_sibling()
+
+    def _copy_text_to_clipboard(self, text: str) -> None:
+        display = Gdk.Display.get_default()
+        if display is not None:
+            try:
+                display.get_clipboard().set(text)
+            except Exception:
+                pass
+
+    def _copy_selected_paths(self) -> None:
+        if self.selected_entries:
+            paths = [e.path or e.uri for e in self.selected_entries]
+            self._copy_text_to_clipboard("\n".join(paths))
+        else:
+            cur_p = self._current_local_path() or self.current_uri
+            self._copy_text_to_clipboard(cur_p)
+
+    def _open_in_new_window(self, uri: str | None = None) -> None:
+        target = uri or (
+            self.selected_entries[0].uri
+            if len(self.selected_entries) == 1 and self.selected_entries[0].is_dir
+            else self.current_uri
+        )
+        app = self.get_application()
+        if app is not None:
+            win = Aero7ExplorerWindow(app, initial_uri=target, initial_view=self.view_mode, show_preview=self.show_preview_pane)
+            win.present()
+
+    def _run_slideshow(self) -> None:
+        cur_p = self._current_local_path() or ""
+        sel_paths = [e.path for e in self.selected_entries if e.path and not e.is_dir]
+        if not fs.open_slideshow_in(cur_p, sel_paths or None):
+            t = self.i18n.t
+            show_aero7_info_dialog(self, title=t("cmd.slideshow"), message=t("details.no_media"), icon_name="image-x-generic", ok_label=t("dlg.ok"))
+
+    def _run_play_all(self) -> None:
+        cur_p = self._current_local_path() or ""
+        sel_paths = [e.path for e in self.selected_entries if e.path and not e.is_dir]
+        if not fs.play_all_media_in(cur_p, sel_paths or None):
+            t = self.i18n.t
+            show_aero7_info_dialog(self, title=t("cmd.play_all"), message=t("details.no_media"), icon_name="audio-x-generic", ok_label=t("dlg.ok"))
+
+    def _prompt_map_network_drive(self) -> None:
+        t = self.i18n.t
+
+        def _on_uri(raw: str) -> None:
+            uri = raw.strip()
+            if not uri:
+                return
+
+            def _done(ok: bool, info: str) -> None:
+                if ok:
+                    self.navigate(info)
+                else:
+                    show_aero7_info_dialog(
+                        self,
+                        title=t("cmd.map_drive_title"),
+                        message=t("cmd.map_drive_error", error=info),
+                        icon_name="dialog-error",
+                        ok_label=t("dlg.ok"),
+                    )
+
+            fs.mount_network_location(uri, on_done=_done)
+
+        show_aero7_prompt_dialog(
+            self,
+            title=t("cmd.map_drive_title"),
+            default_text="smb://",
+            on_ok=_on_uri,
+            prompt_label=t("cmd.map_drive_prompt"),
+            icon_name="network-workgroup",
+            ok_label=t("dlg.ok"),
+            cancel_label=t("dlg.cancel"),
+        )
+
+    def _show_current_folder_properties(self, local_path: str) -> None:
+        p = Path(local_path)
+        try:
+            st = p.stat()
+            mtime = st.st_mtime
+        except OSError:
+            mtime = 0.0
+        entry = fs.FileEntry(
+            name=p.name or local_path,
+            display_name=p.name or local_path,
+            uri=p.as_uri(),
+            path=local_path,
+            is_dir=True,
+            is_hidden=p.name.startswith("."),
+            size=0,
+            mtime=mtime,
+            content_type="inode/directory",
+            icon_name=fs.special_folder_icon(p, self.xdg),
+            type_key="type.folder",
+        )
+        self._show_properties_dialog(entry)
 
     def _copy_selected(self, cut: bool) -> None:
         global _CLIPBOARD_URIS, _CLIPBOARD_IS_CUT
@@ -2947,62 +4138,189 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
     def _show_properties_dialog(self, entry: fs.FileEntry) -> None:
         Aero7PropertiesDialog(self, entry, self.i18n, on_changed=self.reload)
 
+    def _get_folder_options_state(self) -> FolderOptionsState:
+        return FolderOptionsState(
+            show_hidden=self.show_hidden,
+            hide_extensions=self.hide_extensions,
+            show_menu_bar=self.show_menu_bar,
+            show_status_bar=self.show_status_bar,
+            show_nav_pane=self.show_nav_pane,
+            show_details_pane=self.show_details_pane,
+            show_preview_pane=self.show_preview_pane,
+            single_click_open=self.single_click_open,
+            show_file_icon_on_thumb=self.show_file_icon_on_thumb,
+        )
+
+    def _apply_folder_options(self, state: FolderOptionsState) -> None:
+        need_reload = state.show_hidden != self.show_hidden
+        need_rerender = (
+            state.hide_extensions != self.hide_extensions
+            or state.single_click_open != self.single_click_open
+            or state.show_file_icon_on_thumb != self.show_file_icon_on_thumb
+        )
+        self.show_hidden = bool(state.show_hidden)
+        self.hide_extensions = bool(state.hide_extensions)
+        self.single_click_open = bool(state.single_click_open)
+        self.show_file_icon_on_thumb = bool(state.show_file_icon_on_thumb)
+
+        if bool(state.show_menu_bar) != self.show_menu_bar:
+            self.show_menu_bar = bool(state.show_menu_bar)
+            self._menu_bar_temp_visible = False
+            self._sync_menu_bar_visibility()
+        if bool(state.show_status_bar) != self.show_status_bar:
+            self.show_status_bar = bool(state.show_status_bar)
+            self.status_bar.set_visible(self.show_status_bar)
+            if self.show_status_bar:
+                self._update_status_bar()
+        if bool(state.show_nav_pane) != self.show_nav_pane:
+            self._toggle_nav_pane()
+        if bool(state.show_preview_pane) != self.show_preview_pane:
+            self.btn_preview.set_active(bool(state.show_preview_pane))
+        if bool(state.show_details_pane) != self.show_details_pane:
+            self._toggle_details_pane()
+
+        if need_reload:
+            self.reload(preserve_selection=True)
+        elif need_rerender:
+            if self.current_uri == fs.COMPUTER_URI:
+                self._render_computer_view()
+            else:
+                prev_uris = [e.uri for e in self.selected_entries]
+                self._render_file_view()
+                if prev_uris:
+                    self._restore_selection_uris(prev_uris)
+            self._update_details_pane()
+            self._update_preview_pane()
+
     def _show_folder_options_dialog(self) -> None:
-        """Authentic Windows 7 'Folder Options' Aero7DialogWindow."""
+        """Delegate to Track E3 Aero7FolderOptionsDialog when present; graceful 2-tab fallback otherwise."""
+        if _SharedFolderOptionsDialog is not None:
+            _SharedFolderOptionsDialog(
+                self,
+                self._get_folder_options_state(),
+                self.i18n,
+                on_apply=self._apply_folder_options,
+            )
+            return
+
         t = self.i18n.t
+        cur = self._get_folder_options_state()
         dlg = Aero7DialogWindow(
             self,
             title=t("dlg.folder_opts_title"),
             icon_name="folder",
-            width=408,
+            width=436,
             modal=True,
             resizable=False,
-            white_client=True,
+            white_client=False,
         )
 
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        body.add_css_class("aero7-dialog-body")
-        body.set_vexpand(True)
+        nb = Gtk.Notebook()
+        nb.add_css_class("aero7-tabs")
+        nb.set_margin_start(8)
+        nb.set_margin_end(8)
+        nb.set_margin_top(8)
+        nb.set_vexpand(True)
 
-        hdr1 = Gtk.Label(label=t("dlg.folder_opts_hidden_hdr"), xalign=0.0)
-        hdr1.add_css_class("aero7-section-title")
-        body.append(hdr1)
+        # Tab 1: General
+        gen_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        gen_box.add_css_class("aero7-dialog-body")
+        lbl_click = Gtk.Label(label=t("fopt.click_group"), xalign=0.0)
+        lbl_click.add_css_class("aero7-section-title")
+        gen_box.append(lbl_click)
 
-        chk_hidden = Gtk.CheckButton(label=t("dlg.folder_opts_show_hidden"))
-        chk_hidden.set_active(self.show_hidden)
-        body.append(chk_hidden)
+        rb_single = Gtk.CheckButton(label=t("fopt.single_click"))
+        rb_double = Gtk.CheckButton(label=t("fopt.double_click"))
+        rb_double.set_group(rb_single)
+        rb_single.set_active(cur.single_click_open)
+        rb_double.set_active(not cur.single_click_open)
+        gen_box.append(rb_single)
+        gen_box.append(rb_double)
 
-        body.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-
-        hdr2 = Gtk.Label(label=t("dlg.folder_opts_panes_hdr"), xalign=0.0)
-        hdr2.add_css_class("aero7-section-title")
-        body.append(hdr2)
+        gen_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        lbl_nav = Gtk.Label(label=t("fopt.nav_group"), xalign=0.0)
+        lbl_nav.add_css_class("aero7-section-title")
+        gen_box.append(lbl_nav)
 
         chk_nav = Gtk.CheckButton(label=t("cmd.show_nav"))
-        chk_nav.set_active(self.show_nav_pane)
-        body.append(chk_nav)
+        chk_nav.set_active(cur.show_nav_pane)
+        gen_box.append(chk_nav)
 
         chk_prev = Gtk.CheckButton(label=t("cmd.show_preview"))
-        chk_prev.set_active(self.show_preview_pane)
-        body.append(chk_prev)
+        chk_prev.set_active(cur.show_preview_pane)
+        gen_box.append(chk_prev)
 
         chk_det = Gtk.CheckButton(label=t("cmd.show_details"))
-        chk_det.set_active(self.show_details_pane)
-        body.append(chk_det)
+        chk_det.set_active(cur.show_details_pane)
+        gen_box.append(chk_det)
 
-        dlg.client_box.append(body)
+        nb.append_page(gen_box, Gtk.Label(label=t("fopt.tab_general")))
+
+        # Tab 2: View
+        view_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        view_box.add_css_class("aero7-dialog-body")
+        lbl_adv = Gtk.Label(label=t("fopt.adv_group"), xalign=0.0)
+        lbl_adv.add_css_class("aero7-section-title")
+        view_box.append(lbl_adv)
+
+        chk_hidden = Gtk.CheckButton(label=t("dlg.folder_opts_show_hidden"))
+        chk_hidden.set_active(cur.show_hidden)
+        view_box.append(chk_hidden)
+
+        chk_hide_ext = Gtk.CheckButton(label=t("fopt.hide_ext"))
+        chk_hide_ext.set_active(cur.hide_extensions)
+        view_box.append(chk_hide_ext)
+
+        chk_menu = Gtk.CheckButton(label=t("fopt.always_menu"))
+        chk_menu.set_active(cur.show_menu_bar)
+        view_box.append(chk_menu)
+
+        chk_status = Gtk.CheckButton(label=t("fopt.show_status"))
+        chk_status.set_active(cur.show_status_bar)
+        view_box.append(chk_status)
+
+        chk_thumb_ico = Gtk.CheckButton(label=t("fopt.thumb_icon"))
+        chk_thumb_ico.set_active(cur.show_file_icon_on_thumb)
+        view_box.append(chk_thumb_ico)
+
+        btn_restore = Gtk.Button(label=t("fopt.restore_defaults"))
+        btn_restore.add_css_class("aero7-btn")
+        btn_restore.set_halign(Gtk.Align.END)
+
+        def _restore_defaults(_b) -> None:
+            d = default_folder_options()
+            rb_single.set_active(d.single_click_open)
+            rb_double.set_active(not d.single_click_open)
+            chk_nav.set_active(d.show_nav_pane)
+            chk_prev.set_active(d.show_preview_pane)
+            chk_det.set_active(d.show_details_pane)
+            chk_hidden.set_active(d.show_hidden)
+            chk_hide_ext.set_active(d.hide_extensions)
+            chk_menu.set_active(d.show_menu_bar)
+            chk_status.set_active(d.show_status_bar)
+            chk_thumb_ico.set_active(d.show_file_icon_on_thumb)
+
+        btn_restore.connect("clicked", _restore_defaults)
+        view_box.append(btn_restore)
+
+        nb.append_page(view_box, Gtk.Label(label=t("fopt.tab_view")))
+        dlg.client_box.append(nb)
+
+        def _collect_state() -> FolderOptionsState:
+            return FolderOptionsState(
+                show_hidden=chk_hidden.get_active(),
+                hide_extensions=chk_hide_ext.get_active(),
+                show_menu_bar=chk_menu.get_active(),
+                show_status_bar=chk_status.get_active(),
+                show_nav_pane=chk_nav.get_active(),
+                show_details_pane=chk_det.get_active(),
+                show_preview_pane=chk_prev.get_active(),
+                single_click_open=rb_single.get_active(),
+                show_file_icon_on_thumb=chk_thumb_ico.get_active(),
+            )
 
         def apply_opts() -> None:
-            need_reload = (chk_hidden.get_active() != self.show_hidden)
-            self.show_hidden = chk_hidden.get_active()
-            if chk_nav.get_active() != self.show_nav_pane:
-                self._toggle_nav_pane()
-            if chk_prev.get_active() != self.show_preview_pane:
-                self.btn_preview.set_active(chk_prev.get_active())
-            if chk_det.get_active() != self.show_details_pane:
-                self._toggle_details_pane()
-            if need_reload:
-                self.reload()
+            self._apply_folder_options(_collect_state())
 
         def on_ok() -> None:
             apply_opts()
@@ -3055,14 +4373,34 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
     def _install_shortcuts(self) -> None:
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect("key-pressed", self._on_window_key)
+        key_ctrl.connect("key-released", self._on_window_key_release)
         self.add_controller(key_ctrl)
 
+    def _on_window_key_release(self, _ctrl, keyval: int, _keycode: int, _state: Gdk.ModifierType) -> None:
+        if keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R) and self._alt_only_pressed:
+            self._alt_only_pressed = False
+            if not self.show_menu_bar:
+                self._menu_bar_temp_visible = not self._menu_bar_temp_visible
+                self._sync_menu_bar_visibility()
+
     def _on_window_key(self, _ctrl, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
+        if keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R):
+            self._alt_only_pressed = True
+            return False
+        self._alt_only_pressed = False
+
         focus = self.get_focus()
         in_text = isinstance(focus, (Gtk.Entry, Gtk.Text, Gtk.TextView))
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
         alt = bool(state & Gdk.ModifierType.ALT_MASK)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+
+        if keyval == Gdk.KEY_Escape and self._menu_bar_temp_visible and not self.show_menu_bar:
+            self._dismiss_temp_menu_bar()
+            return True
+        if ctrl and keyval in (Gdk.KEY_w, Gdk.KEY_W):
+            self.close()
+            return True
 
         if alt and keyval == Gdk.KEY_Left:
             self.go_back()
@@ -3125,6 +4463,7 @@ class Aero7ExplorerWindow(Gtk.ApplicationWindow):
     def _on_lang_changed(self, *_args) -> None:
         self.i18n.refresh()
         self._apply_tooltips()
+        self._rebuild_menu_bar()
         self.reload()
 
 
@@ -3154,16 +4493,29 @@ class Aero7ExplorerApp(Gtk.Application):
         target_uri: str | None = None
         view_mode = "large"
         show_preview = False
+        show_menu_bar = False
+        show_status_bar = False
 
         for arg in argv:
             if arg.startswith("--view="):
                 view_mode = arg.split("=", 1)[1].strip()
             elif arg == "--preview":
                 show_preview = True
+            elif arg == "--menu-bar":
+                show_menu_bar = True
+            elif arg == "--status-bar":
+                show_status_bar = True
             elif not arg.startswith("-"):
                 target_uri = arg
 
+        if target_uri and target_uri.strip().lower().rstrip("/") in ("computer:", "computer:/", "computer://"):
+            target_uri = fs.COMPUTER_URI
+
         win = Aero7ExplorerWindow(self, initial_uri=target_uri, initial_view=view_mode, show_preview=show_preview)
+        if show_menu_bar:
+            win._toggle_menu_bar()
+        if show_status_bar:
+            win._toggle_status_bar()
         win.present()
         return 0
 

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import datetime
 import os
+import platform
 import shutil
+import socket
 import stat
 import subprocess
 import threading
@@ -36,6 +38,18 @@ AUDIO_EXTS = {".mp3", ".flac", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".opus", 
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".flv", ".m4v", ".mpg", ".mpeg", ".ts", ".3gp", ".ogv"}
 SCRIPT_EXTS = {".sh", ".bash", ".zsh", ".py", ".js", ".ts", ".pl", ".rb", ".run", ".AppImage"}
 TEXT_EXTS = {".txt", ".md", ".log", ".json", ".xml", ".yaml", ".yml", ".ini", ".conf", ".cfg", ".css", ".html", ".c", ".h", ".cpp", ".rs", ".go", ".java"}
+KNOWN_HIDE_EXTS = (
+    ARCHIVE_EXTS
+    | IMAGE_EXTS
+    | AUDIO_EXTS
+    | VIDEO_EXTS
+    | SCRIPT_EXTS
+    | TEXT_EXTS
+    | {
+        ".pdf", ".desktop", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+        ".odt", ".ods", ".odp", ".csv", ".rtf", ".iso", ".exe", ".msi",
+    }
+)
 
 
 @dataclass
@@ -332,18 +346,25 @@ def list_directory(uri: str, show_hidden: bool = False) -> list[FileEntry]:
             break
         name = info.get_name() or ""
         display = info.get_display_name() or name
-        is_hidden = info.get_is_hidden() or name.startswith(".")
+        is_hidden = (
+            (info.get_is_hidden() if info.has_attribute("standard::is-hidden") else False)
+            or name.startswith(".")
+        )
         if is_hidden and not show_hidden and not uri.startswith("trash:"):
             continue
         ftype = info.get_file_type()
         is_dir = ftype == Gio.FileType.DIRECTORY
-        size = int(info.get_size()) if not is_dir else 0
+        size = (
+            int(info.get_size())
+            if (not is_dir and info.has_attribute("standard::size"))
+            else 0
+        )
         try:
             dt = info.get_modification_date_time()
             mtime = float(dt.to_unix()) if dt else 0.0
         except Exception:
             mtime = 0.0
-        ctype = info.get_content_type() or ""
+        ctype = (info.get_content_type() or "") if info.has_attribute("standard::content-type") else ""
         child = enum.get_child(info)
         c_uri = child.get_uri()
         c_path = child.get_path()
@@ -510,15 +531,113 @@ def list_computer_drives(root_label: str = "Local Disk (/)") -> tuple[list[Drive
     return hard, removable
 
 
-def list_subdirectories(path: str, limit: int = 36) -> list[tuple[str, str]]:
-    """Return sorted [(display_name, uri)] of immediate visible subfolders for breadcrumb dropdowns."""
+def format_display_label(entry: FileEntry, hide_extensions: bool = False) -> str:
+    """Return display label honoring Windows 7 'Hide extensions for known file types'."""
+    name = entry.display_name
+    if not hide_extensions or entry.is_dir or not name:
+        return name
+    p = Path(name)
+    suffix = p.suffix.lower()
+    if suffix and p.stem and not name.startswith(".") and suffix in KNOWN_HIDE_EXTS:
+        return name[: -len(p.suffix)]
+    return name
+
+
+def classify_folder_kind(
+    path: str | None,
+    xdg: dict[str, Path],
+    entries: list[FileEntry] | None = None,
+) -> str:
+    """Classify local folder into 'pictures', 'music', 'videos', 'documents', or 'folder'."""
+    if path:
+        try:
+            rp = Path(path).resolve()
+        except OSError:
+            rp = Path(path)
+        for key in ("pictures", "music", "videos", "documents"):
+            target = xdg.get(key)
+            if target is None:
+                continue
+            try:
+                rt = target.resolve()
+            except OSError:
+                rt = target
+            if rp == rt or rt in rp.parents:
+                return key
+    if entries:
+        files = [e for e in entries if not e.is_dir]
+        if files:
+            img_n = sum(1 for e in files if Path(e.name).suffix.lower() in IMAGE_EXTS or e.content_type.startswith("image/"))
+            aud_n = sum(1 for e in files if Path(e.name).suffix.lower() in AUDIO_EXTS or e.content_type.startswith("audio/"))
+            if img_n > 0 and img_n * 10 >= len(files) * 6:
+                return "pictures"
+            if aud_n > 0 and aud_n * 10 >= len(files) * 6:
+                return "music"
+    return "folder"
+
+
+def get_computer_summary() -> dict[str, str]:
+    """Read host, workgroup, memory, and CPU summary for Computer Details Pane."""
+    hostname = socket.gethostname() or "Linux"
+    workgroup = "WORKGROUP"
+    smb_conf = Path("/etc/samba/smb.conf")
+    if smb_conf.is_file():
+        try:
+            for line in smb_conf.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if s.lower().startswith("workgroup") and "=" in s:
+                    val = s.split("=", 1)[1].strip()
+                    if val:
+                        workgroup = val
+                        break
+        except OSError:
+            pass
+
+    memory = ""
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        try:
+            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("MemTotal:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        kb = int(parts[1])
+                        gb = kb / (1024.0 * 1024.0)
+                        memory = f"{gb:.2f} GB"
+                    break
+        except Exception:
+            pass
+
+    processor = ""
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.is_file():
+        try:
+            for line in cpuinfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.lower().startswith("model name") and ":" in line:
+                    processor = line.split(":", 1)[1].strip()
+                    break
+        except OSError:
+            pass
+    if not processor:
+        processor = platform.processor() or platform.machine() or ""
+
+    return {
+        "hostname": hostname,
+        "workgroup": workgroup,
+        "memory": memory,
+        "processor": processor,
+    }
+
+
+def list_subdirectories(path: str, limit: int = 36, show_hidden: bool = False) -> list[tuple[str, str]]:
+    """Return sorted [(display_name, uri)] of immediate subfolders for breadcrumb dropdowns."""
     out: list[tuple[str, str]] = []
     p = Path(path)
     if not p.is_dir():
         return out
     try:
         for child in sorted(p.iterdir(), key=lambda c: c.name.lower()):
-            if child.name.startswith("."):
+            if not show_hidden and child.name.startswith("."):
                 continue
             if child.is_dir():
                 out.append((child.name, child.as_uri()))
@@ -832,11 +951,14 @@ def open_terminal_in(path: str) -> None:
                 pass
 
 
-def open_control_panel() -> None:
+def open_control_panel(page: str | None = None) -> None:
     local_cp = Path.home() / ".local/bin/aero7-control-panel"
     if local_cp.is_file() and os.access(local_cp, os.X_OK):
+        cmd = [str(local_cp)]
+        if page:
+            cmd.extend(["--page", page])
         try:
-            subprocess.Popen([str(local_cp)], start_new_session=True)
+            subprocess.Popen(cmd, start_new_session=True)
             return
         except Exception:
             pass
@@ -847,3 +969,116 @@ def open_control_panel() -> None:
                 return
             except Exception:
                 pass
+
+
+def open_slideshow_in(path: str, selected_paths: list[str] | None = None) -> bool:
+    """Launch Aero7 Photo Viewer slideshow for selected images or images in `path`."""
+    images: list[Path] = []
+    if selected_paths:
+        for sp in selected_paths:
+            p = Path(sp)
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTS:
+                images.append(p)
+    if not images and path:
+        d = Path(path)
+        if d.is_dir():
+            try:
+                images = sorted(
+                    (c for c in d.iterdir() if c.is_file() and c.suffix.lower() in IMAGE_EXTS),
+                    key=lambda c: c.name.lower(),
+                )
+            except OSError:
+                images = []
+    if not images:
+        return False
+
+    first = images[0]
+    local_pv = Path.home() / ".local/bin/aero7-photo-viewer"
+    if local_pv.is_file() and os.access(local_pv, os.X_OK):
+        try:
+            subprocess.Popen([str(local_pv), "--slideshow", str(first)], start_new_session=True)
+            return True
+        except Exception:
+            pass
+    open_entry_default(first.as_uri())
+    return True
+
+
+def play_all_media_in(path: str, selected_paths: list[str] | None = None) -> bool:
+    """Play all audio/video files in selection or directory via installed media player."""
+    media_exts = AUDIO_EXTS | VIDEO_EXTS
+    tracks: list[Path] = []
+    if selected_paths:
+        for sp in selected_paths:
+            p = Path(sp)
+            if p.is_file() and p.suffix.lower() in media_exts:
+                tracks.append(p)
+    if not tracks and path:
+        d = Path(path)
+        if d.is_dir():
+            try:
+                tracks = sorted(
+                    (c for c in d.iterdir() if c.is_file() and c.suffix.lower() in media_exts),
+                    key=lambda c: c.name.lower(),
+                )
+            except OSError:
+                tracks = []
+    if not tracks:
+        return False
+
+    args = [str(t) for t in tracks[:64]]
+    candidates = [
+        str(Path.home() / ".local/bin/potplayer-linux"),
+        "potplayer-linux",
+        "rhythmbox",
+        "totem",
+        "vlc",
+        "mpv",
+    ]
+    for bin_name in candidates:
+        resolved = bin_name if Path(bin_name).is_file() else shutil.which(bin_name)
+        if resolved and os.access(resolved, os.X_OK):
+            try:
+                subprocess.Popen([resolved, *args], start_new_session=True)
+                return True
+            except Exception:
+                pass
+    open_entry_default(tracks[0].as_uri())
+    return True
+
+
+def mount_network_location(
+    uri: str,
+    on_done: Callable[[bool, str], None] | None = None,
+) -> None:
+    """Asynchronously mount a Gio network location (smb://, sftp://, ftp://, dav://, nfs://)."""
+    clean = uri.strip()
+    if not clean:
+        if on_done:
+            on_done(False, "Empty address")
+        return
+    try:
+        gfile = Gio.File.new_for_uri(clean)
+    except Exception as exc:
+        if on_done:
+            on_done(False, str(exc))
+        return
+
+    def _finish(src_file, res) -> None:
+        try:
+            src_file.mount_enclosing_volume_finish(res)
+            if on_done:
+                on_done(True, clean)
+        except Exception as exc:
+            msg = str(exc)
+            if "already mounted" in msg.lower():
+                if on_done:
+                    on_done(True, clean)
+            elif on_done:
+                on_done(False, msg)
+
+    try:
+        gfile.mount_enclosing_volume(Gio.MountMountFlags.NONE, None, None, _finish)
+    except Exception as exc:
+        if on_done:
+            on_done(False, str(exc))
