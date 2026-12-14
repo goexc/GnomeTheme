@@ -532,6 +532,8 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "disp.session_fmt": "Session: {session}  •  Displays: {count}",
         "disp.fractional_on": "Fractional scaling: Enabled",
         "disp.fractional_off": "Fractional scaling: Standard integer",
+        "disp.enable_fractional_chk": "Enable native Wayland fractional scaling (125% / 150% system-wide DPI, recommended)",
+        "disp.notice_fractional_toggled": "Wayland fractional scaling updated (re-login if 125% / 150% is not yet listed).",
         "disp.no_monitors": "No monitor information was reported by GDK.",
         "disp.resolution": "Resolution:",
         "disp.logical_fmt": "{phys_w} × {phys_h}  (Logical {log_w} × {log_h})",
@@ -879,6 +881,8 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "disp.session_fmt": "显示会话：{session}  •  显示器数量：{count}",
         "disp.fractional_on": "分数缩放：已启用",
         "disp.fractional_off": "分数缩放：标准整数倍",
+        "disp.enable_fractional_chk": "启用 Wayland 原生分数缩放（125% / 150% 全局 DPI 对齐，推荐）",
+        "disp.notice_fractional_toggled": "已更新 Wayland 原生分数缩放开关（若 125% / 150% 未立即生效，注销重登后生效）。",
         "disp.no_monitors": "GDK 未返回显示器信息。",
         "disp.resolution": "分辨率：",
         "disp.logical_fmt": "{phys_w} × {phys_h}  （逻辑 {log_w} × {log_h}）",
@@ -1226,6 +1230,8 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "disp.session_fmt": "顯示工作階段：{session}  •  顯示器數量：{count}",
         "disp.fractional_on": "分數縮放：已啟用",
         "disp.fractional_off": "分數縮放：標準整數倍",
+        "disp.enable_fractional_chk": "啟用 Wayland 原生分數縮放（125% / 150% 全域 DPI 對齊，建議）",
+        "disp.notice_fractional_toggled": "已更新 Wayland 原生分數縮放開關（若 125% / 150% 尚未套用，登出重登後生效）。",
         "disp.no_monitors": "GDK 未回報顯示器資訊。",
         "disp.resolution": "解析度：",
         "disp.logical_fmt": "{phys_w} × {phys_h}  （邏輯 {log_w} × {log_h}）",
@@ -1573,6 +1579,8 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "disp.session_fmt": "セッション: {session}  •  ディスプレイ数: {count}",
         "disp.fractional_on": "分数スケーリング: 有効",
         "disp.fractional_off": "分数スケーリング: 標準整数",
+        "disp.enable_fractional_chk": "ネイティブ Wayland 分数スケーリングを有効にする (125% / 150% システム全体 DPI・推奨)",
+        "disp.notice_fractional_toggled": "Wayland 分数スケーリング設定を更新しました（即時反映されない場合は再ログイン後に適用）。",
         "disp.no_monitors": "GDK からモニター情報を取得できませんでした。",
         "disp.resolution": "解像度:",
         "disp.logical_fmt": "{phys_w} × {phys_h}  （論理 {log_w} × {log_h}）",
@@ -1920,6 +1928,8 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "disp.session_fmt": "세션: {session}  •  디스플레이: {count}개",
         "disp.fractional_on": "소수점 배율: 사용함",
         "disp.fractional_off": "소수점 배율: 표준 정수",
+        "disp.enable_fractional_chk": "네이티브 Wayland 소수점 배율 활성화 (125% / 150% 시스템 전체 DPI, 권장)",
+        "disp.notice_fractional_toggled": "Wayland 소수점 배율 설정이 업데이트되었습니다 (즉시 반영되지 않으면 다시 로그인하세요).",
         "disp.no_monitors": "GDK에서 모니터 정보를 보고하지 않았습니다.",
         "disp.resolution": "해상도:",
         "disp.logical_fmt": "{phys_w} × {phys_h}  (논리 {log_w} × {log_h})",
@@ -3497,9 +3507,13 @@ def _probe_mutter_display_config() -> dict[str, dict[str, Any]]:
                 "product": str(spec[2]) if len(spec) > 2 else "",
                 "primary": False,
                 "scale": None,
+                "supported_scales": [],
                 "phys_w": 0,
                 "phys_h": 0,
                 "refresh": 0.0,
+                "lm_x": 0,
+                "lm_y": 0,
+                "lm_transform": 0,
             }
             for mode in modes:
                 m_props = mode[6] if len(mode) > 6 and isinstance(mode[6], dict) else {}
@@ -3507,13 +3521,20 @@ def _probe_mutter_display_config() -> dict[str, dict[str, Any]]:
                     entry["phys_w"] = int(mode[1])
                     entry["phys_h"] = int(mode[2])
                     entry["refresh"] = float(mode[3])
+                    raw_scales = mode[5] if len(mode) > 5 and isinstance(mode[5], (list, tuple)) else ()
+                    entry["supported_scales"] = [
+                        round(float(s), 4) for s in raw_scales if isinstance(s, (int, float)) and float(s) > 0
+                    ]
                     break
             info[connector] = entry
 
         for lm in logical_monitors:
             if len(lm) < 6:
                 continue
+            lm_x = int(lm[0])
+            lm_y = int(lm[1])
             scale = float(lm[2])
+            lm_transform = int(lm[3])
             is_primary = bool(lm[4])
             lm_mons = lm[5]
             for mspec in lm_mons:
@@ -3521,6 +3542,9 @@ def _probe_mutter_display_config() -> dict[str, dict[str, Any]]:
                 if conn in info:
                     info[conn]["primary"] = is_primary
                     info[conn]["scale"] = scale
+                    info[conn]["lm_x"] = lm_x
+                    info[conn]["lm_y"] = lm_y
+                    info[conn]["lm_transform"] = lm_transform
     except Exception:
         pass
     return info
@@ -3616,14 +3640,19 @@ def collect_display_info() -> dict[str, Any]:
             is_primary = idx == 0
 
             mm = mutter_map.get(conn)
+            supported_scales: list[float] = [1.0, 2.0]
+            lm_transform = 0
             if mm:
                 if mm.get("phys_w") and mm.get("phys_h"):
                     phys_w = int(mm["phys_w"])
                     phys_h = int(mm["phys_h"])
                 if mm.get("scale"):
                     scale_val = float(mm["scale"])
+                if mm.get("supported_scales"):
+                    supported_scales = [float(s) for s in mm["supported_scales"]]
                 if mm.get("refresh") and float(mm["refresh"]) > 0:
                     refresh_hz = float(mm["refresh"])
+                lm_transform = int(mm.get("lm_transform", 0) or 0)
                 is_primary = bool(mm.get("primary"))
 
             monitors_out.append(
@@ -3638,6 +3667,8 @@ def collect_display_info() -> dict[str, Any]:
                     "phys_w": phys_w,
                     "phys_h": phys_h,
                     "scale": scale_val,
+                    "supported_scales": supported_scales,
+                    "transform": lm_transform,
                     "refresh_hz": refresh_hz,
                     "w_mm": w_mm,
                     "h_mm": h_mm,
@@ -3665,6 +3696,160 @@ def collect_display_info() -> dict[str, Any]:
         "fractional": fractional,
         "session": session,
     }
+
+
+_GDCTL_TRANSFORM_NAMES: dict[int, str] = {
+    0: "normal",
+    1: "90",
+    2: "180",
+    3: "270",
+    4: "flipped",
+    5: "flipped-90",
+    6: "flipped-180",
+    7: "flipped-270",
+}
+
+
+def build_gdctl_scale_argv(
+    monitors: Sequence[Mapping[str, Any]],
+    target_scale: float,
+    *,
+    persistent: bool = True,
+) -> list[str] | None:
+    """
+    Build a topology-preserving `gdctl set` command to apply `target_scale` to the primary monitor.
+    Returns None when no monitors exist or when the primary monitor's current mode does not
+    advertise a matching compositor scale (within ±0.025).
+    """
+    if not monitors:
+        return None
+    primary = next((m for m in monitors if m.get("primary")), monitors[0])
+    supported = [float(s) for s in (primary.get("supported_scales") or (1.0,))]
+    matched: float | None = None
+    best_diff = 0.025
+    for cand in supported:
+        diff = abs(cand - float(target_scale))
+        if diff <= best_diff:
+            best_diff = diff
+            matched = cand
+    if matched is None:
+        return None
+
+    argv: list[str] = ["gdctl", "set"]
+    if persistent:
+        argv.append("-P")
+    for mon in monitors:
+        conn = str(mon.get("connector") or "").strip()
+        if not conn:
+            continue
+        is_prim = bool(mon is primary or mon.get("primary"))
+        use_scale = matched if is_prim else float(mon.get("scale") or 1.0)
+        argv.extend(["-L", "-M", conn, "--scale", f"{use_scale:g}"])
+        if is_prim:
+            argv.append("--primary")
+        t_name = _GDCTL_TRANSFORM_NAMES.get(int(mon.get("transform", 0) or 0), "normal")
+        if t_name != "normal":
+            argv.extend(["--transform", t_name])
+        if len(monitors) > 1:
+            argv.extend(["--x", str(int(mon.get("x", 0))), "--y", str(int(mon.get("y", 0)))])
+    return argv if "-M" in argv else None
+
+
+def resolve_unified_display_scale(
+    dinfo: Mapping[str, Any],
+    iface_gs: Any,
+    aero7_gs: Any,
+) -> tuple[float, str]:
+    """
+    Resolve the single active Windows 7-style DPI scale across Path 1 (native Wayland compositor
+    scale) and Path 2 (explicit Aero7 `ui-scale-factor` / `text-scaling-factor`).
+    """
+    monitors = dinfo.get("monitors") or []
+    if monitors:
+        prim = next((m for m in monitors if m.get("primary")), monitors[0])
+        comp_scale = float(prim.get("scale") or 1.0)
+        if comp_scale > 1.05:
+            return max(0.75, min(2.0, round(comp_scale, 2))), "compositor"
+
+    if aero7_gs is not None and _schema_has_key(aero7_gs, "ui-scale-factor"):
+        try:
+            ui_val = float(aero7_gs.get_double("ui-scale-factor"))
+            if 0.75 <= ui_val <= 2.0:
+                return round(ui_val, 2), "explicit-dpi"
+        except Exception:
+            pass
+
+    if iface_gs is not None and _schema_has_key(iface_gs, "text-scaling-factor"):
+        try:
+            ts = float(iface_gs.get_double("text-scaling-factor"))
+            if 0.75 <= ts <= 2.0:
+                return round(ts, 2), "text"
+        except Exception:
+            pass
+    return 1.25, "explicit-dpi"
+
+
+def set_mutter_fractional_scaling_enabled(enabled: bool) -> bool:
+    """Toggle `scale-monitor-framebuffer` + `xwayland-native-scaling` while preserving other flags."""
+    mutter_gs = load_gsettings_schema("org.gnome.mutter")
+    if mutter_gs is None or not _schema_has_key(mutter_gs, "experimental-features"):
+        return False
+    try:
+        feats = list(mutter_gs.get_strv("experimental-features"))
+        wanted = ("scale-monitor-framebuffer", "xwayland-native-scaling")
+        if enabled:
+            for f in wanted:
+                if f not in feats:
+                    feats.append(f)
+        else:
+            feats = [f for f in feats if f not in wanted]
+        mutter_gs.set_strv("experimental-features", feats)
+        return True
+    except Exception:
+        return False
+
+
+def apply_unified_display_scale(
+    target_scale: float,
+    dinfo: Mapping[str, Any],
+    iface_gs: Any,
+    aero7_gs: Any,
+) -> tuple[str, float]:
+    """
+    Apply Windows 7 dual-track DPI scaling:
+      - Always persist explicit `ui-scale-factor` (Path 2 resolution-independent Shell lock).
+      - When Wayland fractional/native compositor scaling supports `target_scale`, apply it via
+        `gdctl set -P` (Path 1) and reset `text-scaling-factor = 1.0` to prevent double scaling.
+      - Otherwise keep compositor at 1.0x and sync `text-scaling-factor` cleanly.
+    """
+    val = max(0.75, min(2.0, round(float(target_scale), 2)))
+
+    if aero7_gs is not None and _schema_has_key(aero7_gs, "ui-scale-factor"):
+        try:
+            aero7_gs.set_double("ui-scale-factor", val)
+        except Exception:
+            pass
+
+    has_gdctl = shutil.which("gdctl") is not None
+    monitors = dinfo.get("monitors") or []
+    if has_gdctl and monitors:
+        argv = build_gdctl_scale_argv(monitors, val, persistent=True)
+        if argv is not None and (dinfo.get("fractional") or abs(val - round(val)) < 0.02):
+            rc, _out, _err = _run_cmd(argv, timeout=3.0)
+            if rc == 0:
+                if iface_gs is not None and _schema_has_key(iface_gs, "text-scaling-factor"):
+                    try:
+                        iface_gs.set_double("text-scaling-factor", 1.0)
+                    except Exception:
+                        pass
+                return "compositor", val
+
+    if iface_gs is not None and _schema_has_key(iface_gs, "text-scaling-factor"):
+        try:
+            iface_gs.set_double("text-scaling-factor", val)
+        except Exception:
+            pass
+    return "explicit-dpi", val
 
 
 def make_monitor_topology_widget(monitors: list[dict[str, Any]]) -> Gtk.DrawingArea:
@@ -7925,13 +8110,9 @@ def rebuild_display_page(win: Any) -> None:
     pane.append(intro)
 
     has_iface = _schema_has_key(iface_gs, "text-scaling-factor")
-    applied_scale = 1.0
-    if has_iface and iface_gs is not None:
-        try:
-            applied_scale = float(iface_gs.get_double("text-scaling-factor"))
-        except Exception:
-            applied_scale = 1.0
-    applied_scale = max(0.75, min(2.0, round(applied_scale, 2)))
+    has_aero_dpi = win.gsettings is not None and _schema_has_key(win.gsettings, "ui-scale-factor")
+    can_scale = has_iface or has_aero_dpi
+    applied_scale, _scale_mode = resolve_unified_display_scale(dinfo, iface_gs, win.gsettings)
 
     applied_ref: list[float] = [applied_scale]
     pending_ref: list[float] = [applied_scale]
@@ -7965,7 +8146,7 @@ def rebuild_display_page(win: Any) -> None:
     for mk in (0.75, 1.00, 1.25, 1.50, 1.75, 2.00):
         scale_slider.add_mark(mk, Gtk.PositionType.BOTTOM, None)
     scale_slider.set_value(applied_scale)
-    scale_slider.set_sensitive(has_iface)
+    scale_slider.set_sensitive(can_scale)
 
     scale_val_lbl = Gtk.Label(label=f"{int(round(applied_scale * 100))}%", xalign=1.0)
     scale_val_lbl.add_css_class("cp-slider-val")
@@ -7988,7 +8169,7 @@ def rebuild_display_page(win: Any) -> None:
                 if abs(clamped - pf) < 0.02:
                     rad.set_active(True)
             preview_da.queue_draw()
-            apply_btn.set_sensitive(has_iface and abs(clamped - applied_ref[0]) >= 0.01)
+            apply_btn.set_sensitive(can_scale and abs(clamped - applied_ref[0]) >= 0.01)
         finally:
             win._syncing = prev
 
@@ -8003,7 +8184,7 @@ def rebuild_display_page(win: Any) -> None:
         else:
             rad.set_group(group_leader)
         rad.set_active(abs(applied_scale - preset_val) < 0.02)
-        rad.set_sensitive(has_iface)
+        rad.set_sensitive(can_scale)
 
         def _on_preset_toggled(btn: Gtk.CheckButton, pv: float = preset_val) -> None:
             if win._syncing or not btn.get_active():
@@ -8052,18 +8233,34 @@ def rebuild_display_page(win: Any) -> None:
 
     def _commit_text_scale(*_args: Any) -> None:
         val = pending_ref[0]
-        if has_iface and iface_gs is not None:
-            try:
-                iface_gs.set_double("text-scaling-factor", val)
-            except Exception:
-                return
-        applied_ref[0] = val
+        latest_dinfo = collect_display_info()
+        mode_used, applied_val = apply_unified_display_scale(val, latest_dinfo, iface_gs, win.gsettings)
+        applied_ref[0] = applied_val
         apply_btn.set_sensitive(False)
-        win._show_notice(t("disp.notice_scale_applied", pct=int(round(val * 100))))
+        win._show_notice(t("disp.notice_scale_applied", pct=int(round(applied_val * 100))))
+        if mode_used == "compositor":
+            GLib.timeout_add(350, lambda: (rebuild_display_page(win), False)[1])
 
     apply_btn.connect("clicked", _commit_text_scale)
     apply_row.append(apply_btn)
     pane.append(apply_row)
+
+    # Path 1 native Wayland fractional scaling toggle (clean Win7 checkbox directly under session bar)
+    mutter_gs_chk = load_gsettings_schema("org.gnome.mutter")
+    if mutter_gs_chk is not None and _schema_has_key(mutter_gs_chk, "experimental-features"):
+        frac_chk = Gtk.CheckButton(label=t("disp.enable_fractional_chk"))
+        frac_chk.set_active(bool(dinfo["fractional"]))
+        frac_chk.set_margin_top(2)
+
+        def _on_frac_toggled(cb: Gtk.CheckButton) -> None:
+            if win._syncing:
+                return
+            if set_mutter_fractional_scaling_enabled(cb.get_active()):
+                win._show_notice(t("disp.notice_fractional_toggled"))
+                GLib.timeout_add(250, lambda: (rebuild_display_page(win), False)[1])
+
+        frac_chk.connect("toggled", _on_frac_toggled)
+        pane.append(frac_chk)
 
     # Flat Custom Text Size (DPI) fine-tune row (no card wrapper)
     srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -8076,7 +8273,7 @@ def rebuild_display_page(win: Any) -> None:
 
     btn_reset_sc = Gtk.Button(label=t("disp.scale_reset"))
     btn_reset_sc.add_css_class("aero7-win7-btn")
-    btn_reset_sc.set_sensitive(has_iface)
+    btn_reset_sc.set_sensitive(can_scale)
     btn_reset_sc.connect("clicked", lambda _b: (_sync_scale_ui(1.0, from_slider=False), _commit_text_scale()))
     srow.append(btn_reset_sc)
     pane.append(srow)
