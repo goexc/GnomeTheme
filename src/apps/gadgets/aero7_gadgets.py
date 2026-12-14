@@ -18,6 +18,7 @@ CLI Modes:
 from __future__ import annotations
 
 import datetime
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -566,7 +567,7 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             preview = ClockGadget(
                 self.i18n,
                 face_index=self.app_ref.config.clock_face,
-                size=84,
+                size=68,
                 interactive=False,
             )
         elif gid == "cpumeter":
@@ -581,19 +582,19 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             preview = CalendarGadget(
                 self.i18n,
                 expanded=False,
-                compact_size=(82, 84),
+                compact_size=(66, 68),
                 interactive=False,
             )
         elif gid == "slideshow":
             area = Gtk.DrawingArea()
-            area.set_content_width(94)
-            area.set_content_height(78)
+            area.set_content_width(76)
+            area.set_content_height(64)
             area.set_draw_func(self._draw_slideshow_tile)
             preview = area
         else:
             area = Gtk.DrawingArea()
-            area.set_content_width(84)
-            area.set_content_height(84)
+            area.set_content_width(68)
+            area.set_content_height(68)
             area.set_draw_func(self._draw_sticky_tile)
             preview = area
 
@@ -993,6 +994,7 @@ class Aero7GadgetsApp(Gtk.Application):
         self._gallery: GadgetsGalleryWindow | None = None
         self._showcase: ShowcaseStripWindow | None = None
         self._floating: dict[str, FloatingGadgetWindow] = {}
+        self._shutting_down: bool = False
 
         if self.gsettings is not None:
             try:
@@ -1240,11 +1242,42 @@ class Aero7GadgetsApp(Gtk.Application):
                 all_notes = self.notes_store.load()
                 if len(all_notes) > 1:
                     self.notes_store.delete_note(nid)
-        self._sync_active_config()
+        if not self._shutting_down:
+            self._sync_active_config()
+        elif self._gallery is not None:
+            self._gallery.sync_active_badges()
 
-    def close_all_floating(self) -> None:
+    def close_all_floating(self, *, preserve_active: bool = False) -> None:
+        prev_shutting_down = self._shutting_down
+        if preserve_active:
+            self._shutting_down = True
+        try:
+            for win in list(self._floating.values()):
+                win.close()
+        finally:
+            self._shutting_down = prev_shutting_down
+
+    def do_startup(self) -> None:
+        super().do_startup()
+        if hasattr(GLib, "unix_signal_add") and hasattr(signal, "SIGTERM"):
+            try:
+                GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, self._on_sigterm)
+            except Exception:
+                pass
+
+    def _on_sigterm(self) -> bool:
+        self._shutting_down = True
+        self.quit()
+        return False
+
+    def do_shutdown(self) -> None:
+        # Preserve persisted active_gadgets across session logout / app shutdown so
+        # next-login `--restore` restores the user's open desktop gadgets.
+        self._shutting_down = True
         for win in list(self._floating.values()):
-            win.close()
+            if isinstance(win.gadget, StickyNoteGadget):
+                win.gadget.flush_save()
+        super().do_shutdown()
 
     # --- GTK Application Activation & CLI Dispatch ---
 
@@ -1267,9 +1300,13 @@ class Aero7GadgetsApp(Gtk.Application):
         requested_gadgets: list[str] = list(parsed["requested_gadgets"])
 
         if close_all:
-            self.close_all_floating()
-            if self._showcase is not None:
-                self._showcase.close()
+            self._shutting_down = True
+            try:
+                self.close_all_floating(preserve_active=True)
+                if self._showcase is not None:
+                    self._showcase.close()
+            finally:
+                self._shutting_down = False
             return 0
 
         did_action = False

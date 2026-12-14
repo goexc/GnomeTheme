@@ -1,9 +1,9 @@
 /* ==========================================================================
    Aero7 Photo Viewer - 1:1 Windows 7 Ultimate Photo Viewer GTK4 Stylesheet
-   Loaded at priority 815 on top of shared aero7_chrome.css (priority 810).
+   Loaded at APP_CSS_PRIORITY (812) on top of shared aero7_chrome.css (810).
    ========================================================================== */
 
-/* 1. Top Ice-Blue Gloss Command Bar (32px authentic Win7 Photo Viewer proportions) */
+/* 1. Top Ice-Blue Gloss Command Bar (36px outer height, Win7 125%) */
 .pv-command-bar {
   min-height: 32px;
   padding: 2px 8px;
@@ -29,7 +29,7 @@ button.pv-cmd-btn {
   background-image: none;
   box-shadow: none;
   color: #1c3556;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
   transition: all 90ms ease;
 }
@@ -133,24 +133,24 @@ window.pv-slideshow .pv-canvas-stage {
 
 .pv-empty-title {
   color: #4f647c;
-  font-size: 11.2pt;
+  font-size: 10pt;
   font-weight: 400;
 }
 
 .pv-empty-sub {
   color: #677b92;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
 }
 
 button.pv-empty-open-link {
-  font-size: 9.3pt;
+  font-size: 9pt;
   padding: 2px 6px;
 }
 
 .pv-error-text {
   color: #55687d;
-  font-size: 9.6pt;
+  font-size: 9pt;
   font-weight: 400;
 }
 
@@ -168,7 +168,7 @@ button.pv-empty-open-link {
   font-size: 8.8pt;
 }
 
-/* 3. Iconic Windows 7 Bottom Floating Pale Ice-Blue Aero Glass Control Bar (~54px) */
+/* 3. Iconic Windows 7 Bottom Floating Pale Ice-Blue Aero Glass Control Bar (54px, Win7 125%) */
 .pv-footer {
   min-height: 54px;
   padding: 0 14px;
@@ -186,13 +186,13 @@ button.pv-empty-open-link {
 
 .pv-status-label {
   color: #365270;
-  font-size: 8.5pt;
+  font-size: 8.2pt;
   font-weight: 400;
 }
 
 .pv-meta-label {
   color: #466280;
-  font-size: 8.3pt;
+  font-size: 8pt;
   font-weight: 400;
 }
 
@@ -438,7 +438,7 @@ button.pv-nav-next.pv-sprite-btn {
   margin: 1px 0;
 }
 
-/* Center Oversized Glossy Crystal-Blue Circular Play Slideshow Orb (44x44px) */
+/* Center Oversized Glossy Crystal-Blue Circular Play Slideshow Orb (44x44px, Win7 125%) */
 button.pv-play-orb {
   min-width: 44px;
   min-height: 44px;
@@ -532,7 +532,7 @@ popover.pv-zoom-popover > contents {
   background-color: #f4f8fd;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    2px 4px 12px rgba(8, 28, 56, 0.28);
+    2px 4px 14px rgba(8, 28, 56, 0.28);
 }
 
 popover.pv-info-popover > contents {
@@ -542,7 +542,7 @@ popover.pv-info-popover > contents {
   background-color: #f5f7fa;
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.95),
-    2px 4px 12px rgba(0, 0, 0, 0.26);
+    2px 4px 14px rgba(0, 0, 0, 0.26);
 }
 
 .pv-zoom-readout {
@@ -726,18 +726,18 @@ button.pv-hud-play:hover {
 
 .pv-crop-size {
   color: #103258;
-  font-size: 8.9pt;
+  font-size: 8.5pt;
   font-weight: 600;
   padding-right: 4px;
 }
 
 .pv-crop-hint {
   color: #426182;
-  font-size: 8.5pt;
+  font-size: 8.2pt;
 }
 
 button.pv-crop-action {
-  min-height: 24px;
-  padding: 0 10px;
-  font-size: 8.7pt;
+  min-height: 21px;
+  padding: 0 8px;
+  font-size: 8.5pt;
 }

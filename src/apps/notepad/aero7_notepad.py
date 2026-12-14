@@ -14,7 +14,11 @@ Architecture:
 from __future__ import annotations
 
 import json
+import os
+import re
+import stat
 import sys
+import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -34,6 +38,7 @@ from common.aero7_window import (  # noqa: E402
     Aero7AppWindow,
     Aero7DialogWindow,
     BaseI18n,
+    DYNAMIC_GLASS_CSS_PRIORITY,
     Win32MenuPopover,
     make_color_icon,
 )
@@ -45,7 +50,7 @@ PREFS_PATH = Path.home() / ".config/aero7-notepad/prefs.json"
 
 DEFAULT_FONT_FAMILY = "Consolas"
 DEFAULT_FONT_STYLE = "regular"
-DEFAULT_FONT_SIZE = 11
+DEFAULT_FONT_SIZE = 10
 CLASSIC_FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72]
 
 FONT_STYLE_DEFS: list[tuple[str, str, str, int]] = [
@@ -60,7 +65,7 @@ ZOOM_MAX = 500
 ZOOM_STEP = 10
 
 LARGE_FILE_THRESHOLD = 2 * 1024 * 1024  # 2 MiB
-INSERT_CHUNK_CHARS = 160_000
+INSERT_CHUNK_CHARS = 40_000
 CJK_SCORE_SAMPLE_CHARS = 65_536
 
 STATUS_ENCODINGS = ["UTF-8", "UTF-8-BOM", "GBK", "Shift-JIS", "Latin-1"]
@@ -171,6 +176,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "Bold Italic",
         "err.open_failed": "Could not open file:\n{error}",
         "err.save_failed": "Could not save file:\n{error}",
+        "warn.encoding_loss": "This file contains characters that cannot be represented in {encoding}.\nSave as UTF-8 instead to preserve all characters?",
+        "btn.save_utf8": "Save as UTF-8",
         "err.print_failed": "Could not print document:\n{error}",
         "print.page_footer": "Page {page} of {total}",
         "title.read_only": "[Read-Only]",
@@ -293,6 +300,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "粗偏斜体",
         "err.open_failed": "无法打开文件：\n{error}",
         "err.save_failed": "无法保存文件：\n{error}",
+        "warn.encoding_loss": "此文件包含无法以 {encoding} 编码表示的字符。\n是否改用 UTF-8 编码保存以保留所有字符？",
+        "btn.save_utf8": "以 UTF-8 保存",
         "err.print_failed": "无法打印文档：\n{error}",
         "print.page_footer": "第 {page} 页，共 {total} 页",
         "title.read_only": "[只读]",
@@ -415,6 +424,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "粗斜體",
         "err.open_failed": "無法開啟檔案：\n{error}",
         "err.save_failed": "無法儲存檔案：\n{error}",
+        "warn.encoding_loss": "此檔案包含無法以 {encoding} 編碼表示的字元。\n是否改用 UTF-8 編碼儲存以保留所有字元？",
+        "btn.save_utf8": "以 UTF-8 儲存",
         "err.print_failed": "無法列印文件：\n{error}",
         "print.page_footer": "第 {page} 頁，共 {total} 頁",
         "title.read_only": "[唯讀]",
@@ -537,6 +548,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "太字 斜体",
         "err.open_failed": "ファイルを開けませんでした:\n{error}",
         "err.save_failed": "ファイルを保存できませんでした:\n{error}",
+        "warn.encoding_loss": "このファイルには {encoding} で表現できない文字が含まれています。\nすべての文字を保持するため UTF-8 として保存しますか？",
+        "btn.save_utf8": "UTF-8 で保存",
         "err.print_failed": "ドキュメントを印刷できませんでした:\n{error}",
         "print.page_footer": "{page} / {total} ページ",
         "title.read_only": "[読み取り専用]",
@@ -659,6 +672,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "font.style_bold_italic": "굵은 기울임꼴",
         "err.open_failed": "파일을 열 수 없습니다:\n{error}",
         "err.save_failed": "파일을 저장할 수 없습니다:\n{error}",
+        "warn.encoding_loss": "이 파일에는 {encoding} 인코딩으로 표현할 수 없는 문자가 포함되어 있습니다.\n모든 문자를 유지하기 위해 UTF-8로 저장하시겠습니까?",
+        "btn.save_utf8": "UTF-8로 저장",
         "err.print_failed": "문서를 인쇄할 수 없습니다:\n{error}",
         "print.page_footer": "{page} / {total} 페이지",
         "title.read_only": "[읽기 전용]",
@@ -696,9 +711,27 @@ def _format_file_size(nbytes: int) -> str:
     return f"{nbytes} B"
 
 
+def _find_first_non_ascii(text: str) -> int:
+    """Return index of the first non-ASCII character in text, or -1 if pure ASCII."""
+    n = len(text)
+    pos = 0
+    step = CJK_SCORE_SAMPLE_CHARS
+    while pos < n:
+        end = min(n, pos + step)
+        if not text[pos:end].isascii():
+            for idx in range(pos, end):
+                if ord(text[idx]) >= 0x80:
+                    return idx
+        pos = end
+    return -1
+
+
 def _score_cjk_decode(text: str, is_sjis: bool) -> int:
+    start = _find_first_non_ascii(text)
+    if start < 0:
+        return 0
     score = 0
-    for ch in text[:CJK_SCORE_SAMPLE_CHARS]:
+    for ch in text[start : start + CJK_SCORE_SAMPLE_CHARS]:
         cp = ord(ch)
         if cp < 0x80:
             continue
@@ -763,11 +796,13 @@ def detect_and_decode(raw: bytes, prefer_ja: bool = False) -> tuple[str, str]:
 
 def detect_line_ending(text: str) -> str:
     crlf = text.count("\r\n")
-    cr = text.count("\r") - crlf
-    lf = text.count("\n") - crlf
-    if crlf > 0 and crlf >= lf:
+    cr_only = text.count("\r") - crlf
+    lf_only = text.count("\n") - crlf
+    if crlf == 0 and cr_only == 0 and lf_only == 0:
+        return "LF"
+    if crlf > 0 and crlf >= lf_only and crlf >= cr_only:
         return "CRLF"
-    if cr > 0 and lf == 0 and crlf == 0:
+    if cr_only > lf_only:
         return "CR"
     return "LF"
 
@@ -785,8 +820,8 @@ def apply_line_ending(text: str, eol: str) -> str:
     return clean
 
 
-def encode_text(text: str, encoding_label: str) -> tuple[bytes, str]:
-    """Encode text using the chosen label; falls back to UTF-8 if chars don't fit."""
+def encode_text(text: str, encoding_label: str, *, strict: bool = False) -> tuple[bytes, str]:
+    """Encode text using the chosen label; raises UnicodeEncodeError when strict=True."""
     try:
         if encoding_label == "UTF-8":
             return text.encode("utf-8"), "UTF-8"
@@ -803,8 +838,54 @@ def encode_text(text: str, encoding_label: str) -> tuple[bytes, str]:
         if encoding_label == "Latin-1":
             return text.encode("latin-1"), "Latin-1"
     except UnicodeEncodeError:
-        pass
+        if strict:
+            raise
     return text.encode("utf-8"), "UTF-8"
+
+
+def can_encode_text(text: str, encoding_label: str) -> bool:
+    """Return True if text can be losslessly represented in encoding_label."""
+    try:
+        encode_text(text, encoding_label, strict=True)
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _atomic_write_bytes(path: Path, payload: bytes) -> None:
+    """Atomically write bytes via a sibling temp file, fsync, preserve mode, and os.replace()."""
+    orig_mode: int | None = None
+    try:
+        orig_mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError:
+        orig_mode = None
+
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent),
+        prefix=".aero7-notepad-",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        if orig_mode is not None:
+            try:
+                os.chmod(tmp_path, orig_mode)
+            except OSError:
+                pass
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def load_css_string(provider: Gtk.CssProvider, css: str) -> None:
@@ -929,16 +1010,19 @@ def show_save_changes_dialog(
     doc_name: str,
     on_save: Callable[[], None],
     on_dont_save: Callable[[], None],
+    on_closed: Callable[[], None] | None = None,
 ) -> None:
     dlg = Aero7DialogWindow(
         parent,
         title=i18n.t("app.title"),
         icon_name=APP_ICON,
-        width=400,
+        width=336,
         modal=True,
         white_client=False,
     )
     dlg.client_box.add_css_class("notepad-dialog-client")
+    if on_closed is not None:
+        dlg.connect("destroy", lambda *_a: on_closed())
 
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     body.add_css_class("notepad-dialog-body")
@@ -965,6 +1049,53 @@ def show_save_changes_dialog(
     btns = dlg.add_footer_buttons([
         (i18n.t("save_prompt.save"), _choose_save, True),
         (i18n.t("save_prompt.dont_save"), _choose_dont, False),
+        (i18n.t("btn.cancel"), dlg.close, False),
+    ])
+    dlg.present()
+    btns[0].grab_focus()
+
+
+def show_encoding_loss_dialog(
+    parent: Gtk.Window,
+    i18n: BaseI18n,
+    encoding_label: str,
+    on_save_utf8: Callable[[], None],
+) -> None:
+    dlg = Aero7DialogWindow(
+        parent,
+        title=i18n.t("app.title"),
+        icon_name=APP_ICON,
+        width=420,
+        modal=True,
+        white_client=False,
+    )
+    dlg.client_box.add_css_class("notepad-dialog-client")
+
+    body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    body.add_css_class("notepad-dialog-body")
+    body.set_valign(Gtk.Align.CENTER)
+
+    icon = make_color_icon("dialog-warning", 32, "aero7-app-icon")
+    icon.set_valign(Gtk.Align.START)
+    body.append(icon)
+
+    lbl = Gtk.Label(
+        label=i18n.t("warn.encoding_loss", encoding=encoding_label),
+        xalign=0.0,
+    )
+    lbl.add_css_class("notepad-dialog-label")
+    lbl.set_wrap(True)
+    lbl.set_max_width_chars(44)
+    lbl.set_hexpand(True)
+    body.append(lbl)
+    dlg.client_box.append(body)
+
+    def _choose_utf8() -> None:
+        dlg.close()
+        on_save_utf8()
+
+    btns = dlg.add_footer_buttons([
+        (i18n.t("btn.save_utf8"), _choose_utf8, True),
         (i18n.t("btn.cancel"), dlg.close, False),
     ])
     dlg.present()
@@ -1366,7 +1497,7 @@ class Aero7FontDialog(Aero7DialogWindow):
             Gtk.StyleContext.add_provider_for_display(
                 display,
                 self._preview_provider,
-                Gtk.STYLE_PROVIDER_PRIORITY_USER + 25,
+                DYNAMIC_GLASS_CSS_PRIORITY,
             )
         self.connect("destroy", self._on_destroy)
 
@@ -1802,7 +1933,12 @@ class Aero7PageSetupDialog(Aero7DialogWindow):
         self.ent_footer = Gtk.Entry()
         self.ent_footer.add_css_class("notepad-entry")
         self.ent_footer.set_hexpand(True)
-        self.ent_footer.set_text(self.editor._page_footer or i18n.t("pagesetup.default_footer"))
+        initial_footer = (
+            i18n.t("pagesetup.default_footer")
+            if self.editor._page_footer is None
+            else self.editor._page_footer
+        )
+        self.ent_footer.set_text(initial_footer)
 
         hf_grid.attach(lbl_h, 0, 0, 1, 1)
         hf_grid.attach(self.ent_header, 1, 0, 1, 1)
@@ -2047,17 +2183,27 @@ class Aero7SaveAsDialog(Aero7DialogWindow):
         folder = Path(folder_txt).expanduser() if folder_txt else Path.home()
         target = Path(name_txt).expanduser() if Path(name_txt).is_absolute() else (folder / name_txt)
 
+        chosen_enc = self.editor.encoding
         enc_idx = int(self.dd_enc.get_selected())
         if 0 <= enc_idx < len(STATUS_ENCODINGS):
-            self.editor.encoding = STATUS_ENCODINGS[enc_idx]
+            chosen_enc = STATUS_ENCODINGS[enc_idx]
+        chosen_eol = self.editor.line_ending
         eol_idx = int(self.dd_eol.get_selected())
         if 0 <= eol_idx < len(self._eol_codes):
-            self.editor.line_ending = self._eol_codes[eol_idx]
+            chosen_eol = self._eol_codes[eol_idx]
 
-        if self.editor._write_to_path(target):
+        def _after_save() -> None:
             self.close()
             if self._on_saved is not None:
                 self._on_saved()
+
+        self.editor._write_to_path(
+            target,
+            encoding=chosen_enc,
+            line_ending=chosen_eol,
+            on_saved=_after_save,
+            dialog_parent=self,
+        )
 
 
 class Aero7AboutDialog(Aero7DialogWindow):
@@ -2139,6 +2285,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
             extra_css=CSS_PATH,
         )
         self.add_css_class("aero7-notepad-window")
+        self.set_size_request(360, 240)
 
         self.i18n = BaseI18n(STRINGS, self.gsettings)
         self._prefs = load_prefs()
@@ -2161,6 +2308,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self._find_dialog: Aero7FindDialog | None = None
         self._replace_dialog: Aero7ReplaceDialog | None = None
         self._force_close: bool = False
+        self._closing_prompt_open: bool = False
         self._open_menu_btn: Gtk.Button | None = None
         self._active_win32_menu: Win32MenuPopover | None = None
 
@@ -2176,7 +2324,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
             "bottom": 25.0,
         }
         self._page_header: str = "&f"
-        self._page_footer: str = ""
+        self._page_footer: str | None = None
 
         # Large-file (>2 MiB) async loading & read-only protection state
         self._load_gen: int = 0
@@ -2198,7 +2346,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
             Gtk.StyleContext.add_provider_for_display(
                 display,
                 self._font_provider,
-                Gtk.STYLE_PROVIDER_PRIORITY_USER + 20,
+                DYNAMIC_GLASS_CSS_PRIORITY,
             )
 
         self._build_menubar()
@@ -2374,8 +2522,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
         # Classic Win7 3-row diagonal dotted resize grip (SBARS_SIZEGRIP)
         self.status_grip = Gtk.DrawingArea()
         self.status_grip.add_css_class("notepad-status-grip")
-        self.status_grip.set_content_width(16)
-        self.status_grip.set_content_height(21)
+        self.status_grip.set_content_width(14)
+        self.status_grip.set_content_height(19)
         self.status_grip.set_valign(Gtk.Align.END)
         self.status_grip.set_draw_func(self._draw_status_grip)
 
@@ -2798,8 +2946,15 @@ class Aero7NotepadWindow(Aero7AppWindow):
         if restore_empty and was_loading:
             self._reset_document()
 
-    def _confirm_unsaved(self, on_proceed: Callable[[], None]) -> None:
+    def _confirm_unsaved(
+        self,
+        on_proceed: Callable[[], None],
+        *,
+        on_closed: Callable[[], None] | None = None,
+    ) -> None:
         if not self.buffer.get_modified():
+            if on_closed is not None:
+                on_closed()
             on_proceed()
             return
         show_save_changes_dialog(
@@ -2808,6 +2963,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
             self._display_doc_name(),
             on_save=lambda: self.action_save(on_saved=on_proceed),
             on_dont_save=on_proceed,
+            on_closed=on_closed,
         )
 
     def action_new(self) -> None:
@@ -3058,7 +3214,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
                 return False
             return True
 
-        self._chunk_idle_id = GLib.idle_add(_insert_slice)
+        self._chunk_idle_id = GLib.idle_add(_insert_slice, priority=GLib.PRIORITY_LOW)
         return False
 
     def _finish_large_file_load(
@@ -3123,12 +3279,41 @@ class Aero7NotepadWindow(Aero7AppWindow):
             desc.set_style(Pango.Style.ITALIC)
         return desc
 
+    @staticmethod
+    def _expand_print_tokens(
+        template: str,
+        *,
+        doc_name: str,
+        page_num: int,
+        now: datetime,
+    ) -> str:
+        """Single-pass Windows Notepad print header/footer token substitution."""
+        date_str = now.strftime("%Y-%m-%d")
+        time_str = now.strftime("%H:%M")
+
+        def _replace(match: re.Match[str]) -> str:
+            tok = match.group(1).lower()
+            if tok == "&":
+                return "&"
+            if tok == "f":
+                return doc_name
+            if tok == "p":
+                return str(page_num)
+            if tok == "d":
+                return date_str
+            if tok == "t":
+                return time_str
+            return match.group(0)
+
+        return re.sub(r"&([fFpPdDtT&])", _replace, template)
+
     def action_print(self) -> None:
         if self._loading_active:
             return
         start, end = self.buffer.get_bounds()
         full_text = self.buffer.get_text(start, end, True)
         doc_name = self._display_doc_name()
+        print_now = datetime.now()
         body_font = self._build_print_font_desc()
         hf_font = Pango.FontDescription.from_string("Sans 9")
 
@@ -3230,7 +3415,12 @@ class Aero7NotepadWindow(Aero7AppWindow):
 
             # 1. Classic top filename/template header + hairline divider
             hdr_tpl = self._page_header if self._page_header is not None else "&f"
-            hdr_text = hdr_tpl.replace("&f", doc_name).replace("&p", str(page_nr + 1))
+            hdr_text = self._expand_print_tokens(
+                hdr_tpl,
+                doc_name=doc_name,
+                page_num=page_nr + 1,
+                now=print_now,
+            )
             hdr_layout = context.create_pango_layout()
             hdr_layout.set_font_description(hf_font)
             hdr_layout.set_width(int(max(36.0, page_w) * Pango.SCALE))
@@ -3268,8 +3458,13 @@ class Aero7NotepadWindow(Aero7AppWindow):
             cr.line_to(page_w, ftr_rule_y)
             cr.stroke()
 
-            if self._page_footer:
-                ftr_text = self._page_footer.replace("&f", doc_name).replace("&p", str(page_nr + 1))
+            if self._page_footer is not None:
+                ftr_text = self._expand_print_tokens(
+                    self._page_footer,
+                    doc_name=doc_name,
+                    page_num=page_nr + 1,
+                    now=print_now,
+                )
             else:
                 ftr_text = self.i18n.t("print.page_footer", page=page_nr + 1, total=len(pages))
             ftr_layout = context.create_pango_layout()
@@ -3320,25 +3515,57 @@ class Aero7NotepadWindow(Aero7AppWindow):
         if self.current_path is None:
             self.action_save_as(on_saved=on_saved)
             return
-        if self._write_to_path(self.current_path) and on_saved is not None:
-            on_saved()
+        self._write_to_path(self.current_path, on_saved=on_saved)
 
     def action_save_as(self, on_saved: Callable[[], None] | None = None) -> None:
         if self._loading_active:
             return
         Aero7SaveAsDialog(self, on_saved=on_saved)
 
-    def _write_to_path(self, path: Path) -> bool:
+    def _write_to_path(
+        self,
+        path: Path,
+        *,
+        encoding: str | None = None,
+        line_ending: str | None = None,
+        on_saved: Callable[[], None] | None = None,
+        allow_utf8_fallback: bool = False,
+        dialog_parent: Gtk.Window | None = None,
+    ) -> bool:
         start, end = self.buffer.get_bounds()
         text = self.buffer.get_text(start, end, True)
-        with_eol = apply_line_ending(text, self.line_ending)
-        payload, actual_enc = encode_text(with_eol, self.encoding)
+        target_enc = encoding if encoding is not None else self.encoding
+        target_eol = line_ending if line_ending is not None else self.line_ending
+        with_eol = apply_line_ending(text, target_eol)
+        parent_win = dialog_parent if dialog_parent is not None else self
 
         try:
-            path.write_bytes(payload)
+            payload, actual_enc = encode_text(
+                with_eol,
+                target_enc,
+                strict=not allow_utf8_fallback,
+            )
+        except UnicodeEncodeError:
+            show_encoding_loss_dialog(
+                parent_win,
+                self.i18n,
+                target_enc,
+                on_save_utf8=lambda: self._write_to_path(
+                    path,
+                    encoding="UTF-8",
+                    line_ending=target_eol,
+                    on_saved=on_saved,
+                    allow_utf8_fallback=True,
+                    dialog_parent=dialog_parent,
+                ),
+            )
+            return False
+
+        try:
+            _atomic_write_bytes(path, payload)
         except OSError as exc:
             show_info_dialog(
-                self,
+                parent_win,
                 self.i18n,
                 self.i18n.t("app.title"),
                 self.i18n.t("err.save_failed", error=str(exc)),
@@ -3348,20 +3575,30 @@ class Aero7NotepadWindow(Aero7AppWindow):
 
         self.current_path = path
         self.encoding = actual_enc
+        self.line_ending = target_eol
         self.buffer.set_modified(False)
         self._update_title()
         self._update_status_all()
+        if on_saved is not None:
+            on_saved()
         return True
 
     def _on_close_request(self, _win: Gtk.Window) -> bool:
         if self._force_close or not self.buffer.get_modified():
             return False
+        if self._closing_prompt_open:
+            return True
+        self._closing_prompt_open = True
+
+        def _on_prompt_closed() -> None:
+            self._closing_prompt_open = False
 
         def _finish_close() -> None:
+            self._closing_prompt_open = False
             self._force_close = True
             self.close()
 
-        self._confirm_unsaved(_finish_close)
+        self._confirm_unsaved(_finish_close, on_closed=_on_prompt_closed)
         return True
 
     def _on_window_destroy(self, _win: Gtk.Widget) -> None:

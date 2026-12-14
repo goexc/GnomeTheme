@@ -1,9 +1,9 @@
 /* ==========================================================================
    Aero7 Snipping Tool - 1:1 Windows 7 Ultimate SnippingTool.exe GTK4 CSS
-   Loaded at priority 815 on top of shared aero7_chrome.css (priority 810).
+   Loaded at APP_CSS_PRIORITY (812) on top of shared aero7_chrome.css (810).
    ========================================================================== */
 
-/* 0. Editor Compact Single-Row Win7 Menubar (22px cool silver-blue strip) */
+/* 0. Editor Compact Single-Row Win7 Menubar (cool silver-blue strip, Win7 125%) */
 window.aero7-snipping-window .aero7-menubar.sn-menubar {
   min-height: 22px;
   padding: 0 3px;
@@ -25,7 +25,7 @@ window.aero7-snipping-window button.aero7-menu-btn {
   margin: 1px 0;
   border-radius: 2px;
   color: #000000;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
 }
 
@@ -35,10 +35,10 @@ window.aero7-snipping-window .aero7-statusbar.sn-statusbar {
   background-color: #eef3fa;
   background-image: linear-gradient(to bottom, #f7fafe 0%, #e7eff8 100%);
   border-top: 1px solid #c2d2e4;
-  font-size: 8.8pt;
+  font-size: 8.5pt;
 }
 
-/* 1. Authentic Windows 7 Ice-Blue Gloss Snipping Toolbar (Compact & Editor) */
+/* 1. Authentic Windows 7 Ice-Blue Gloss Snipping Toolbar (Compact & Editor, Win7 125%) */
 .sn-toolbar {
   min-height: 31px;
   padding: 2px 6px;
@@ -68,7 +68,7 @@ window.aero7-snipping-window .aero7-statusbar.sn-statusbar {
   min-width: 0;
   padding: 0 5px;
   margin: 0;
-  font-size: 9.0pt;
+  font-size: 8.5pt;
 }
 
 .sn-toolbar-compact button.sn-split-main {
@@ -92,7 +92,7 @@ button.sn-tb-btn {
   background-image: none;
   box-shadow: none;
   color: #16304e;
-  font-size: 9pt;
+  font-size: 8.5pt;
   font-weight: 400;
   transition: all 90ms ease;
 }
@@ -174,7 +174,7 @@ button.sn-split-main:checked {
   box-shadow: 1px 0 0 rgba(255, 255, 255, 0.78);
 }
 
-/* 2. Compact Capture Launcher Pure-White 2-Line Instruction Strip + 18px Blue '?' Orb */
+/* 2. Compact Capture Launcher Pure-White 2-Line Instruction Strip + 16px Blue '?' Orb */
 .sn-instruction-strip {
   padding: 7px 7px 6px 11px;
   background-color: #ffffff;
@@ -184,7 +184,7 @@ button.sn-split-main:checked {
 
 .sn-instruction-text {
   color: #162434;
-  font-size: 9.1pt;
+  font-size: 8.5pt;
   font-weight: 400;
 }
 
@@ -259,13 +259,13 @@ scrolledwindow.sn-canvas-scroll > viewport {
 
 .sn-empty-title {
   color: #365272;
-  font-size: 11.4pt;
+  font-size: 10pt;
   font-weight: 500;
 }
 
 .sn-empty-sub {
   color: #5b728b;
-  font-size: 9.0pt;
+  font-size: 8.5pt;
 }
 
 /* Floating Aero Toast Notification */
@@ -338,7 +338,7 @@ frame.sn-win7-groupbox > box {
 
 .sn-opt-label {
   color: #101820;
-  font-size: 9.0pt;
+  font-size: 8.5pt;
 }
 
 button.sn-color-chip {
@@ -356,7 +356,7 @@ button.sn-color-chip {
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
   color: #101820;
-  font-size: 8.8pt;
+  font-size: 8.5pt;
   transition: all 90ms ease;
 }
 

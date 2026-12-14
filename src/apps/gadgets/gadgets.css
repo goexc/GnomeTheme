@@ -1,6 +1,6 @@
 /* ==========================================================================
    Aero7 Desktop Gadgets Suite (org.aero7.Gadgets)
-   Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 15 (815).
+   Loaded at APP_CSS_PRIORITY (812) via ensure_aero7_css / Aero7AppWindow.
    Strictly valid GTK 4.16 CSS (zero deprecated or web-only properties).
    ========================================================================== */
 
@@ -245,8 +245,8 @@ button.aero7-sticky-hdr-btn.close:hover {
 textview.gadget-note-view {
   background-color: transparent;
   background-image: none;
-  font-family: "Segoe UI", "Noto Sans CJK SC", "Noto Sans", "Cantarell", sans-serif;
-  font-size: 9.8pt;
+  font-family: "Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans", "Cantarell", sans-serif;
+  font-size: 9pt;
   font-weight: 400;
 }
 
@@ -346,7 +346,7 @@ window.aero7-gadgets-window .aero7-app-client.gadgets-gallery-surface {
     0 0 0 1px rgba(255, 255, 255, 0.52);
 }
 
-/* Top Strip: [◀ 第 1 页，共 1 页 ▶] + Right Win7 Search Box */
+/* Top Strip: [◀ 第 1 页，共 1 页 ▶] + Right Win7 Search Box (Win7 125%) */
 .gadgets-topbar {
   min-height: 36px;
   padding: 7px 14px 5px 14px;
@@ -372,7 +372,7 @@ button.gadgets-page-btn {
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
   color: #1c4a7a;
-  font-size: 7.4pt;
+  font-size: 7pt;
   font-weight: 700;
   transition: all 90ms ease-out;
 }
@@ -409,7 +409,7 @@ button.gadgets-page-btn:disabled {
 
 label.gadgets-page-label {
   color: #162a40;
-  font-size: 9.6pt;
+  font-size: 9pt;
   font-weight: 400;
   padding: 0 2px;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.72);
@@ -451,7 +451,7 @@ entry.gadgets-search-entry:focus-within {
   box-shadow: none;
   outline: none;
   color: #101c28;
-  font-size: 9.3pt;
+  font-size: 8.6pt;
 }
 
 entry.gadgets-search-entry > text > placeholder {
@@ -535,7 +535,7 @@ flowboxchild.gadgets-tile:selected {
 
 .gadgets-tile-name {
   color: #0e1e30;
-  font-size: 9.5pt;
+  font-size: 8.8pt;
   font-weight: 400;
   margin-top: 3px;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.74);
@@ -582,19 +582,19 @@ flowboxchild.gadgets-tile:selected {
 
 .gadgets-footer-title {
   color: #0e2c4e;
-  font-size: 10.2pt;
+  font-size: 9.4pt;
   font-weight: 600;
 }
 
 .gadgets-footer-vendor {
   color: #4a637d;
-  font-size: 8.5pt;
+  font-size: 8pt;
   font-weight: 400;
 }
 
 .gadgets-footer-desc {
   color: #1c3046;
-  font-size: 9.1pt;
+  font-size: 8.5pt;
   font-weight: 400;
 }
 
@@ -603,13 +603,13 @@ window.aero7-gadgets-window button.aero7-win7-btn.gadgets-footer-btn {
   min-height: 25px;
   padding: 1px 10px;
   border-radius: 2px;
-  font-size: 9.4pt;
+  font-size: 8.8pt;
 }
 
 checkbutton.gadgets-autostart-check {
   margin-top: 2px;
   color: #16304c;
-  font-size: 9pt;
+  font-size: 8.5pt;
   font-weight: 400;
 }
 
@@ -636,7 +636,7 @@ button.gadgets-details-toggle {
   background-image: none;
   box-shadow: none;
   color: #122840;
-  font-size: 9.4pt;
+  font-size: 8.8pt;
   font-weight: 400;
   transition: all 90ms ease-out;
 }
@@ -664,13 +664,13 @@ label.gadgets-chevron-circle {
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
   color: #164478;
-  font-size: 9.6pt;
+  font-size: 8.8pt;
   font-weight: 700;
 }
 
 label.gadgets-details-toggle-lbl {
   color: #122840;
-  font-size: 9.4pt;
+  font-size: 8.8pt;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.74);
 }
 
@@ -691,7 +691,7 @@ button.gadgets-link-btn {
   background-image: none;
   box-shadow: none;
   color: #0058a8;
-  font-size: 9.3pt;
+  font-size: 8.6pt;
   font-weight: 400;
   transition: all 90ms ease-out;
 }
@@ -708,7 +708,7 @@ button.gadgets-link-btn:hover {
 
 label.gadgets-link-label {
   color: inherit;
-  font-size: 9.3pt;
+  font-size: 8.6pt;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.68);
 }
 
@@ -798,7 +798,7 @@ dropdown.aero7-slide-dropdown > button {
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
   color: #122030;
-  font-size: 9pt;
+  font-size: 8.6pt;
 }
 
 dropdown.aero7-slide-dropdown > button:hover {

@@ -1,10 +1,10 @@
 /* ==========================================================================
    Aero7 Calculator - 1:1 Windows 7 Ultimate calc.exe Native GTK4 Stylesheet
-   Loaded at priority 815 via Aero7AppWindow(..., extra_css=calc.css).
+   Loaded at APP_CSS_PRIORITY (812) via Aero7AppWindow(..., extra_css=calc.css).
    Strictly valid GTK 4.16 CSS (zero deprecated or web-only properties).
    ========================================================================== */
 
-/* 0. Classic Compact Single-Row Win7 Menubar (22px cool silver-blue gradient) */
+/* 0. Classic Compact Single-Row Win7 Menubar (cool silver-blue gradient, Win7 125%) */
 window.aero7-calc-window .aero7-menubar.calc-menubar {
   min-height: 22px;
   padding: 0 3px;
@@ -26,7 +26,7 @@ window.aero7-calc-window button.aero7-menu-btn {
   margin: 1px 0;
   border-radius: 2px;
   color: #000000;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
 }
 
@@ -67,7 +67,7 @@ scrolledwindow.calc-history-pane {
 
 label.calc-history-empty {
   color: #637992;
-  font-size: 8.6pt;
+  font-size: 8pt;
   padding: 8px 4px;
 }
 
@@ -88,13 +88,13 @@ button.calc-history-item:hover {
 
 label.calc-history-expr {
   color: #546c86;
-  font-size: 8.2pt;
+  font-size: 7.5pt;
 }
 
 label.calc-history-res {
   color: #0e243e;
-  font-family: "Consolas", "Segoe UI", monospace;
-  font-size: 10pt;
+  font-family: "Consolas", "Segoe UI", "Microsoft YaHei", monospace;
+  font-size: 9pt;
   font-weight: 600;
 }
 
@@ -119,16 +119,16 @@ label.calc-history-res {
 
 .calc-lcd-history {
   color: #465d78;
-  font-family: "Segoe UI", "Cantarell", "Noto Sans", sans-serif;
-  font-size: 8.8pt;
+  font-family: "Segoe UI", "Microsoft YaHei", "Cantarell", "Noto Sans", sans-serif;
+  font-size: 8pt;
   font-weight: 400;
   min-height: 15px;
 }
 
 .calc-lcd-mem {
   color: #1e395b;
-  font-family: "Segoe UI", "Cantarell", sans-serif;
-  font-size: 9pt;
+  font-family: "Segoe UI", "Microsoft YaHei", "Cantarell", sans-serif;
+  font-size: 8.5pt;
   font-weight: 700;
   padding-right: 4px;
   padding-bottom: 2px;
@@ -136,29 +136,29 @@ label.calc-history-res {
 
 .calc-lcd-value {
   color: #000000;
-  font-family: "Consolas", "Segoe UI", "DejaVu Sans Mono", monospace;
+  font-family: "Consolas", "Segoe UI", "Microsoft YaHei", "DejaVu Sans Mono", monospace;
   font-weight: 400;
-  font-size: 20pt;
-}
-
-.calc-lcd-value.lcd-sz-xl {
-  font-size: 20pt;
-}
-
-.calc-lcd-value.lcd-sz-lg {
   font-size: 16pt;
 }
 
-.calc-lcd-value.lcd-sz-md {
+.calc-lcd-value.lcd-sz-xl {
+  font-size: 16pt;
+}
+
+.calc-lcd-value.lcd-sz-lg {
   font-size: 13pt;
 }
 
+.calc-lcd-value.lcd-sz-md {
+  font-size: 11pt;
+}
+
 .calc-lcd-value.lcd-sz-sm {
-  font-size: 10.8pt;
+  font-size: 9pt;
 }
 
 .calc-lcd-value.lcd-sz-xs {
-  font-size: 9.2pt;
+  font-size: 8pt;
 }
 
 /* 3. Interactive 64-Bit Programmer Binary Bit-Panel */
@@ -193,7 +193,7 @@ window.aero7-calc-window button.calc-bit-btn {
   box-shadow: none;
   color: #1e395b;
   font-family: "Consolas", "DejaVu Sans Mono", monospace;
-  font-size: 9pt;
+  font-size: 8pt;
   font-weight: 400;
   transition: all 60ms ease-out;
 }
@@ -222,12 +222,12 @@ window.aero7-calc-window button.calc-bit-btn:disabled {
 
 .calc-bit-idx {
   color: #5d738d;
-  font-family: "Segoe UI", "Cantarell", sans-serif;
-  font-size: 7.6pt;
+  font-family: "Segoe UI", "Microsoft YaHei", "Cantarell", sans-serif;
+  font-size: 7pt;
   font-weight: 400;
 }
 
-/* 4. Authentic Windows 7 3-Tier Sculpted Glass Keycaps */
+/* 4. Authentic Windows 7 3-Tier Sculpted Glass Keycaps (Win7 125%) */
 window.aero7-calc-window button.calc-key {
   min-width: 36px;
   min-height: 27px;
@@ -236,13 +236,13 @@ window.aero7-calc-window button.calc-key {
   border-radius: 2px;
   border: 1px solid #8797aa;
   color: #1e395b;
-  font-family: "Segoe UI", "Cantarell", "Noto Sans", sans-serif;
-  font-size: 9.5pt;
+  font-family: "Segoe UI", "Microsoft YaHei", "Cantarell", "Noto Sans", sans-serif;
+  font-size: 8.5pt;
   font-weight: 400;
   transition: all 70ms ease-out;
 }
 
-/* Tier 1: Snow-White High-Gloss Digit Keys (0-9, .) (#F7FAFE -> #EBF1F8 + 12pt) */
+/* Tier 1: Snow-White High-Gloss Digit Keys (0-9, .) (#F7FAFE -> #EBF1F8) */
 window.aero7-calc-window button.calc-key.calc-digit {
   border-color: #8797aa;
   background-color: #f7fafe;
@@ -257,12 +257,12 @@ window.aero7-calc-window button.calc-key.calc-digit {
     inset 0 1px 0 #ffffff,
     inset 0 0 0 1px rgba(255, 255, 255, 0.90);
   color: #1e395b;
-  font-size: 12pt;
+  font-size: 10.5pt;
   font-weight: 400;
 }
 
 window.aero7-calc-window button.calc-key.calc-digit.calc-dot {
-  font-size: 12pt;
+  font-size: 10.5pt;
   font-weight: 600;
 }
 
@@ -287,22 +287,22 @@ window.aero7-calc-window button.calc-key.calc-hex {
 }
 
 window.aero7-calc-window button.calc-key.calc-op {
-  font-size: 11pt;
+  font-size: 9.5pt;
   font-weight: 400;
 }
 
 window.aero7-calc-window button.calc-key.calc-fn {
-  font-size: 8.9pt;
+  font-size: 8pt;
   font-weight: 400;
 }
 
 window.aero7-calc-window button.calc-key.calc-hex {
-  font-size: 10.2pt;
+  font-size: 9pt;
   font-weight: 500;
 }
 
 window.aero7-calc-window button.calc-key.calc-eq {
-  font-size: 13.5pt;
+  font-size: 11.5pt;
   font-weight: 600;
   color: #1e395b;
 }
@@ -321,7 +321,7 @@ window.aero7-calc-window button.calc-key.calc-mem {
     inset 0 1px 0 rgba(255, 255, 255, 0.62),
     inset 0 0 0 1px rgba(255, 255, 255, 0.24);
   color: #1e395b;
-  font-size: 8.8pt;
+  font-size: 8pt;
   font-weight: 400;
 }
 
@@ -429,7 +429,7 @@ window.aero7-calc-window button.calc-key.calc-hex:disabled {
 
 window.aero7-calc-window checkbutton.calc-radio {
   color: #1e395b;
-  font-size: 8.6pt;
+  font-size: 8pt;
   font-weight: 400;
   padding: 0 2px;
   min-height: 18px;
@@ -437,7 +437,7 @@ window.aero7-calc-window checkbutton.calc-radio {
 
 window.aero7-calc-window checkbutton.calc-radio.calc-prog-radio {
   min-height: 17px;
-  font-size: 8.5pt;
+  font-size: 7.8pt;
 }
 
 window.aero7-calc-window checkbutton.calc-radio > radio {
@@ -486,14 +486,14 @@ window.aero7-calc-window checkbutton.calc-radio > radio:checked {
 
 .calc-side-title {
   color: #1e395b;
-  font-size: 9pt;
+  font-size: 8.5pt;
   font-weight: 600;
   margin-bottom: 2px;
 }
 
 .calc-side-label {
   color: #324c6b;
-  font-size: 8.4pt;
+  font-size: 8pt;
   font-weight: 400;
   margin-top: 2px;
 }
@@ -506,8 +506,8 @@ entry.calc-side-entry {
   background-color: #ffffff;
   background-image: none;
   color: #102032;
-  font-family: "Consolas", "Segoe UI", monospace;
-  font-size: 9.6pt;
+  font-family: "Consolas", "Segoe UI", "Microsoft YaHei", monospace;
+  font-size: 8.8pt;
   box-shadow: inset 0 1px 2px rgba(30, 57, 91, 0.08);
 }
 
@@ -532,7 +532,7 @@ dropdown.calc-dropdown > button {
     #eff4fa 100%
   );
   color: #172b42;
-  font-size: 8.6pt;
+  font-size: 8pt;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
@@ -561,7 +561,7 @@ button.calc-mini-btn {
     #e8f0f9 100%
   );
   color: #1e395b;
-  font-size: 8.6pt;
+  font-size: 8pt;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
@@ -584,7 +584,7 @@ button.calc-date-btn {
   background-color: #ffffff;
   background-image: linear-gradient(to bottom, #ffffff 0%, #f5f9fe 100%);
   color: #14263b;
-  font-size: 8.9pt;
+  font-size: 8.2pt;
   box-shadow: inset 0 1px 1px rgba(24, 48, 78, 0.08);
 }
 
@@ -604,13 +604,13 @@ button.calc-date-btn:hover {
 
 .calc-result-main {
   color: #122842;
-  font-size: 9.4pt;
+  font-size: 8.6pt;
   font-weight: 600;
 }
 
 .calc-result-sub {
   color: #46607d;
-  font-size: 8.4pt;
+  font-size: 7.8pt;
   font-weight: 400;
 }
 
@@ -620,7 +620,7 @@ spinbutton.calc-spin {
   border: 1px solid #8e9cad;
   background-color: #ffffff;
   color: #102032;
-  font-size: 8.8pt;
+  font-size: 8pt;
 }
 
 /* 7. Menu Separator inside Aero7 Popover */
@@ -644,16 +644,16 @@ separator.calc-menu-sep {
 
 .calc-about-title {
   color: #0e3a6e;
-  font-size: 13pt;
+  font-size: 11pt;
   font-weight: 600;
 }
 
 .calc-about-version {
   color: #4a627d;
-  font-size: 8.6pt;
+  font-size: 8pt;
 }
 
 .calc-about-desc {
   color: #1f2e3e;
-  font-size: 8.8pt;
+  font-size: 8.5pt;
 }

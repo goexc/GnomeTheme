@@ -13,6 +13,7 @@ import json
 import os
 import random
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -131,6 +132,10 @@ def write_text_atomic(path: Path, content: str) -> bool:
 
 
 def default_gadgets_bin_path(home: Path | None = None) -> str:
+    if home is None:
+        found = shutil.which("aero7-gadgets")
+        if found:
+            return Path(found).as_posix()
     base = home if home is not None else Path.home()
     return (base / ".local" / "bin" / "aero7-gadgets").as_posix()
 

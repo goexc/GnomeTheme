@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Aero7 Shut Down Windows - 1:1 Windows 7 Ultimate (2K@125%) Dialog CSS
-   Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 15 (815) by Aero7DialogWindow.
+   Aero7 Shut Down Windows - 1:1 Windows 7 Ultimate (ADR-0003 Win7 125% @ 100% Scale) Dialog CSS
+   Loaded at APP_CSS_PRIORITY (812) by Aero7DialogWindow.
    ========================================================================== */
 
 /* Top Seamless #F0F0F0 Brand Banner (90px, unified with dialog surface) */
@@ -24,12 +24,12 @@ drawingarea.aero7-shutdown-icon {
 
 label.aero7-shutdown-prompt {
   color: #000000;
-  font-size: 10.5pt;
+  font-size: 9pt;
   font-weight: 400;
   margin-bottom: 8px;
 }
 
-/* Classic Windows 7 DropDown / ComboBox (CBS_DROPDOWNLIST, ~420x27px, ~96px right margin) */
+/* Classic Windows 7 DropDown / ComboBox (CBS_DROPDOWNLIST, ~420x27px, 78px right margin) */
 dropdown.aero7-shutdown-dropdown {
   margin: 0 78px 0 0;
   padding: 0;
@@ -51,7 +51,7 @@ dropdown.aero7-shutdown-dropdown > button {
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
   color: #000000;
-  font-size: 10.2pt;
+  font-size: 9pt;
   font-weight: 400;
   transition: border-color 100ms ease, box-shadow 100ms ease;
 }
@@ -102,7 +102,7 @@ dropdown.aero7-shutdown-dropdown > button:checked:focus-visible {
 dropdown.aero7-shutdown-dropdown > button label,
 label.aero7-shutdown-dd-selected-label {
   color: #000000;
-  font-size: 10.2pt;
+  font-size: 9pt;
   font-weight: 400;
   padding: 0;
   margin: 0;
@@ -181,7 +181,7 @@ popover.aero7-shutdown-dropdown-popover listview > row {
   box-shadow: none;
   outline: none;
   color: #000000;
-  font-size: 10.2pt;
+  font-size: 9pt;
   font-weight: 400;
   transition: none;
 }
@@ -228,7 +228,7 @@ dropdown.aero7-shutdown-dropdown > popover listview > row label,
 popover.aero7-shutdown-dropdown-popover listview > row label,
 label.aero7-shutdown-dd-item-label {
   color: inherit;
-  font-size: 10.2pt;
+  font-size: 9pt;
   font-weight: 400;
   padding: 0;
   margin: 0;
@@ -238,7 +238,7 @@ label.aero7-shutdown-dd-item-label {
 label.aero7-shutdown-desc {
   margin-top: 12px;
   color: #000000;
-  font-size: 10.2pt;
+  font-size: 9pt;
   font-weight: 400;
 }
 
@@ -253,7 +253,7 @@ label.aero7-shutdown-desc {
   min-height: 27px;
   padding: 0 12px;
   border-radius: 3px;
-  font-size: 10.2pt;
+  font-size: 9pt;
   color: #000000;
 }
 
@@ -333,20 +333,20 @@ label.aero7-shutdown-desc {
 
 label.aero7-shutdown-help-item-title {
   color: #0e3a6e;
-  font-size: 9.8pt;
+  font-size: 9pt;
   font-weight: 600;
 }
 
 label.aero7-shutdown-help-item-desc {
   margin-left: 10px;
   color: #24303c;
-  font-size: 9.4pt;
+  font-size: 8.5pt;
   font-weight: 400;
 }
 
 label.aero7-shutdown-help-tip {
   margin-top: 2px;
   color: #4b5c6e;
-  font-size: 9pt;
+  font-size: 8.5pt;
   font-weight: 400;
 }

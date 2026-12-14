@@ -25,6 +25,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -45,6 +46,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo  # n
 _GADGETS_HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_GADGETS_HERE.parent))
 sys.path.insert(0, str(_GADGETS_HERE))
+from common.aero7_pixbuf import pixbuf_to_cairo_surface  # noqa: E402
 from common.aero7_window import (  # noqa: E402
     Aero7DialogWindow,
     BaseI18n,
@@ -1230,14 +1232,15 @@ def _add_pop_item(
 # ---------------------------------------------------------------------------
 
 
-def draw_clock_artwork(
+def draw_clock_dial_static(
     cr: cairo.Context,
     w: float,
     h: float,
     face_index: int,
-    now: datetime.datetime,
+    *,
+    day: int = 1,
 ) -> None:
-    """Render museum-grade Windows 7 Analog Clock scaled cleanly into (w, h)."""
+    """Render static clock bezel, dial background, ticks, and numerals into (w, h)."""
     base = 156.0
     scale = min(w / base, h / base)
     cr.save()
@@ -1548,7 +1551,7 @@ def draw_clock_artwork(
         cr.stroke()
         _draw_pango_text(
             cr,
-            f"{now.day:02d}",
+            f"{day:02d}",
             cx,
             dy_box + dh / 2.0,
             8.2,
@@ -1556,6 +1559,27 @@ def draw_clock_artwork(
             family="Consolas, DejaVu Sans Mono, monospace",
             weight=Pango.Weight.BOLD,
         )
+
+    cr.restore()
+
+
+def draw_clock_hands_and_glare(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    face_index: int,
+    now: datetime.datetime,
+) -> None:
+    """Render dynamic clock hands, center hub pin, and sapphire dome glare into (w, h)."""
+    base = 156.0
+    scale = min(w / base, h / base)
+    cr.save()
+    cr.translate((w - base * scale) / 2.0, (h - base * scale) / 2.0)
+    cr.scale(scale, scale)
+
+    cx, cy = 78.0, 76.0
+    r_face = 56.2
+    face = face_index % CLOCK_FACE_COUNT
 
     # 5. Clock hands (with realistic cast drop shadow on dial)
     sec = now.second
@@ -1715,6 +1739,18 @@ def draw_clock_artwork(
     cr.restore()
 
 
+def draw_clock_artwork(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    face_index: int,
+    now: datetime.datetime,
+) -> None:
+    """Render museum-grade Windows 7 Analog Clock scaled cleanly into (w, h)."""
+    draw_clock_dial_static(cr, w, h, face_index, day=now.day)
+    draw_clock_hands_and_glare(cr, w, h, face_index, now)
+
+
 class ClockGadget(Gtk.Box):
     """Interactive 156x156 Windows 7 Analog Clock gadget with 4 classic faces."""
 
@@ -1739,6 +1775,8 @@ class ClockGadget(Gtk.Box):
         self._on_close = on_close
         self._timer_id = 0
         self._last_sec = -1
+        self._dial_cache_surface: cairo.ImageSurface | None = None
+        self._dial_cache_key: tuple[int, int, int, int] | None = None
 
         self.area = Gtk.DrawingArea()
         self.area.set_content_width(size)
@@ -1758,13 +1796,15 @@ class ClockGadget(Gtk.Box):
     def _on_map(self, *_args) -> None:
         if self._timer_id == 0:
             self._last_sec = -1
-            self._timer_id = GLib.timeout_add(200, self._on_tick)
+            self._timer_id = GLib.timeout_add(1000, self._on_tick)
             self.area.queue_draw()
 
     def _on_unmap(self, *_args) -> None:
         if self._timer_id:
             GLib.source_remove(self._timer_id)
             self._timer_id = 0
+        self._dial_cache_surface = None
+        self._dial_cache_key = None
 
     def _on_tick(self) -> bool:
         sec = datetime.datetime.now().second
@@ -1774,10 +1814,27 @@ class ClockGadget(Gtk.Box):
         return True
 
     def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
-        draw_clock_artwork(cr, float(w), float(h), self.face_index, datetime.datetime.now())
+        now = datetime.datetime.now()
+        face = self.face_index % CLOCK_FACE_COUNT
+        day_key = now.day if face == 3 else 0
+        cache_key = (w, h, face, day_key)
+        if (self._dial_cache_surface is None or self._dial_cache_key != cache_key) and w > 0 and h > 0:
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+            dcr = cairo.Context(surf)
+            draw_clock_dial_static(dcr, float(w), float(h), face, day=now.day)
+            self._dial_cache_surface = surf
+            self._dial_cache_key = cache_key
+        if self._dial_cache_surface is not None:
+            cr.set_source_surface(self._dial_cache_surface, 0.0, 0.0)
+            cr.paint()
+            draw_clock_hands_and_glare(cr, float(w), float(h), face, now)
+        else:
+            draw_clock_artwork(cr, float(w), float(h), face, now)
 
     def set_face(self, idx: int) -> None:
         self.face_index = idx % CLOCK_FACE_COUNT
+        self._dial_cache_surface = None
+        self._dial_cache_key = None
         self.area.queue_draw()
         if self._on_face_changed:
             self._on_face_changed(self.face_index)
@@ -1809,18 +1866,17 @@ class ClockGadget(Gtk.Box):
 # ---------------------------------------------------------------------------
 
 
-def _draw_tachometer_dial(
+def _draw_tachometer_dial_static(
     cr: cairo.Context,
     cx: float,
     cy: float,
     r: float,
-    pct: float,
     *,
     is_primary: bool,
     style_index: int,
     label_text: str,
 ) -> None:
-    pct = max(0.0, min(100.0, pct))
+    """Render static bezel, recessed cavity, tracks, ticks, numerals, and label for one gauge."""
     start_deg = 140.0
     sweep_deg = 260.0
     start_rad = math.radians(start_deg)
@@ -1867,9 +1923,8 @@ def _draw_tachometer_dial(
     cr.set_line_width(3.4 if is_primary else 2.6)
     cr.stroke()
 
-    # Colored danger / telemetry arc
+    # Static danger / graduated telemetry arc
     if is_primary:
-        # Glowing crimson redline zone (80% - 100%)
         red_start = math.radians(start_deg + sweep_deg * 0.80)
         cr.arc(cx, cy, arc_r, red_start, end_rad)
         cr.set_source_rgba(1.0, 0.18, 0.14, 0.34)
@@ -1879,26 +1934,7 @@ def _draw_tachometer_dial(
         cr.set_source_rgba(1.0, 0.24, 0.18, 0.96)
         cr.set_line_width(3.2)
         cr.stroke()
-
-        # Active load sweep glow from 0% to current pct
-        if pct > 0.5:
-            val_rad = math.radians(start_deg + sweep_deg * (pct / 100.0))
-            if pct >= 80.0:
-                glow_col = (1.0, 0.28, 0.20)
-            elif pct >= 55.0:
-                glow_col = (1.0, 0.64, 0.18)
-            else:
-                glow_col = (0.24, 0.78, 1.0)
-            cr.arc(cx, cy, arc_r, start_rad, val_rad)
-            cr.set_source_rgba(*glow_col, 0.28)
-            cr.set_line_width(6.0)
-            cr.stroke()
-            cr.arc(cx, cy, arc_r, start_rad, val_rad)
-            cr.set_source_rgba(*glow_col, 0.86)
-            cr.set_line_width(2.4)
-            cr.stroke()
     else:
-        # Secondary RAM dial: cyan -> amber -> crimson graduated arc
         seg1 = math.radians(start_deg + sweep_deg * 0.68)
         seg2 = math.radians(start_deg + sweep_deg * 0.84)
         cr.arc(cx, cy, arc_r, start_rad, seg1)
@@ -1933,7 +1969,7 @@ def _draw_tachometer_dial(
         cr.line_to(cx + ca * t_out, cy + sa * t_out)
         cr.stroke()
 
-    # Scale numerals on primary CPU dial
+    # Scale numerals & fixed channel label
     if is_primary:
         num_r = r - 14.6
         for val in (0, 20, 40, 60, 80, 100):
@@ -1948,10 +1984,6 @@ def _draw_tachometer_dial(
                 col,
                 weight=Pango.Weight.BOLD,
             )
-
-    # Recessed digital LCD percentage badge at bottom notch of dial
-    pct_int = int(round(pct))
-    if is_primary:
         bx, by, bw, bh = cx - 14.5, cy + 21.0, 29.0, 12.5
         _rounded_rect(cr, bx, by, bw, bh, 3.0)
         cr.set_source_rgba(0.01, 0.03, 0.06, 0.88)
@@ -1959,16 +1991,6 @@ def _draw_tachometer_dial(
         cr.set_source_rgba(0.32, 0.72, 1.0, 0.45)
         cr.set_line_width(0.8)
         cr.stroke()
-        _draw_pango_text(
-            cr,
-            f"{pct_int}%",
-            cx,
-            by + bh / 2.0,
-            8.8,
-            (0.95, 0.99, 1.0, 0.98),
-            family="Consolas, DejaVu Sans Mono, monospace",
-            weight=Pango.Weight.BOLD,
-        )
         _draw_pango_text(
             cr,
             label_text,
@@ -1981,21 +2003,72 @@ def _draw_tachometer_dial(
     else:
         _draw_pango_text(
             cr,
+            label_text,
+            cx,
+            cy - 7.4,
+            6.0,
+            (0.62, 0.84, 0.98, 0.88),
+            weight=Pango.Weight.BOLD,
+        )
+
+
+def _draw_tachometer_dial_dynamic(
+    cr: cairo.Context,
+    cx: float,
+    cy: float,
+    r: float,
+    pct: float,
+    *,
+    is_primary: bool,
+    style_index: int,
+) -> None:
+    """Render dynamic load arc, digital readout, luminous needle, and hub cap for one gauge."""
+    pct = max(0.0, min(100.0, pct))
+    start_deg = 140.0
+    sweep_deg = 260.0
+    start_rad = math.radians(start_deg)
+    arc_r = r - (5.2 if is_primary else 4.0)
+
+    if is_primary and pct > 0.5:
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        val_rad = math.radians(start_deg + sweep_deg * (pct / 100.0))
+        if pct >= 80.0:
+            glow_col = (1.0, 0.28, 0.20)
+        elif pct >= 55.0:
+            glow_col = (1.0, 0.64, 0.18)
+        else:
+            glow_col = (0.24, 0.78, 1.0)
+        cr.arc(cx, cy, arc_r, start_rad, val_rad)
+        cr.set_source_rgba(*glow_col, 0.28)
+        cr.set_line_width(6.0)
+        cr.stroke()
+        cr.arc(cx, cy, arc_r, start_rad, val_rad)
+        cr.set_source_rgba(*glow_col, 0.86)
+        cr.set_line_width(2.4)
+        cr.stroke()
+
+    pct_int = int(round(pct))
+    if is_primary:
+        by, bh = cy + 21.0, 12.5
+        _draw_pango_text(
+            cr,
+            f"{pct_int}%",
+            cx,
+            by + bh / 2.0,
+            8.8,
+            (0.95, 0.99, 1.0, 0.98),
+            family="Consolas, DejaVu Sans Mono, monospace",
+            weight=Pango.Weight.BOLD,
+        )
+    else:
+        _draw_pango_text(
+            cr,
             f"{pct_int}%",
             cx,
             cy + 13.8,
             7.8,
             (0.88, 0.96, 1.0, 0.96),
             family="Consolas, DejaVu Sans Mono, monospace",
-            weight=Pango.Weight.BOLD,
-        )
-        _draw_pango_text(
-            cr,
-            label_text,
-            cx,
-            cy - 7.4,
-            6.0,
-            (0.62, 0.84, 0.98, 0.88),
             weight=Pango.Weight.BOLD,
         )
 
@@ -2063,15 +2136,32 @@ def _draw_tachometer_dial(
     cr.stroke()
 
 
-def draw_cpumeter_artwork(
+def _draw_tachometer_dial(
+    cr: cairo.Context,
+    cx: float,
+    cy: float,
+    r: float,
+    pct: float,
+    *,
+    is_primary: bool,
+    style_index: int,
+    label_text: str,
+) -> None:
+    _draw_tachometer_dial_static(
+        cr, cx, cy, r, is_primary=is_primary, style_index=style_index, label_text=label_text
+    )
+    _draw_tachometer_dial_dynamic(
+        cr, cx, cy, r, pct, is_primary=is_primary, style_index=style_index
+    )
+
+
+def draw_cpumeter_shell_static(
     cr: cairo.Context,
     w: float,
     h: float,
-    cpu_pct: float,
-    ram_pct: float,
     style_index: int = 0,
 ) -> None:
-    """Render iconic Windows 7 dual-dial retro speedometer scaled cleanly into (w, h)."""
+    """Render static CPU meter housing, brushed body, and gauge scales into (w, h)."""
     bw, bh = 166.0, 138.0
     scale = min(w / bw, h / bh)
     cr.save()
@@ -2125,7 +2215,7 @@ def draw_cpumeter_artwork(
     cr.set_source(body)
     cr.fill()
 
-    # Subtle horizontal brushed-metal lines clipped to inner body
+    # Subtle horizontal brushed-metal lines + static gauge faces clipped to inner body
     cr.save()
     _rounded_rect(cr, ix, iy, iw, ih, ir)
     cr.clip()
@@ -2135,6 +2225,51 @@ def draw_cpumeter_artwork(
         cr.move_to(ix, sy)
         cr.line_to(ix + iw, sy)
         cr.stroke()
+
+    _draw_tachometer_dial_static(
+        cr, 59.0, 70.0, 40.5, is_primary=True, style_index=style, label_text="CPU"
+    )
+    _draw_tachometer_dial_static(
+        cr, 125.0, 82.0, 24.5, is_primary=False, style_index=style, label_text="RAM"
+    )
+    cr.restore()
+
+    # Subtle inner bright top lip + outer micro specular gleam
+    _rounded_rect(cr, ix + 0.6, iy + 0.6, iw - 1.2, ih - 1.2, ir - 0.5)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.28)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    _rounded_rect(cr, hx + 1.6, hy + 1.5, hw - 3.2, hh - 3.0, hr - 1.4)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.42 if style != 2 else 0.56)
+    cr.set_line_width(0.85)
+    cr.stroke()
+
+    cr.restore()
+
+
+def draw_cpumeter_dynamic(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    cpu_pct: float,
+    ram_pct: float,
+    style_index: int = 0,
+) -> None:
+    """Render dynamic LED, load sweep, needles, LCD digits, and top glass sheen."""
+    bw, bh = 166.0, 138.0
+    scale = min(w / bw, h / bh)
+    cr.save()
+    cr.translate((w - bw * scale) / 2.0, (h - bh * scale) / 2.0)
+    cr.scale(scale, scale)
+
+    style = style_index % CPU_STYLE_COUNT
+    hx, hy, hw, hh, hr = 9.0, 12.0, 148.0, 114.0, 24.0
+    ix, iy, iw, ih, ir = hx + 3.0, hy + 3.0, hw - 6.0, hh - 6.0, hr - 2.5
+
+    cr.save()
+    _rounded_rect(cr, ix, iy, iw, ih, ir)
+    cr.clip()
 
     # Status LED jewel in upper-right contour
     lx, ly = hx + hw - 26.0, hy + 21.0
@@ -2157,29 +2292,14 @@ def draw_cpumeter_artwork(
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.90)
     cr.fill()
 
-    # 4. Left Large CPU Speedometer Dial + Right Smaller RAM Dial
-    _draw_tachometer_dial(
-        cr,
-        59.0,
-        70.0,
-        40.5,
-        cpu_pct,
-        is_primary=True,
-        style_index=style,
-        label_text="CPU",
+    _draw_tachometer_dial_dynamic(
+        cr, 59.0, 70.0, 40.5, cpu_pct, is_primary=True, style_index=style
     )
-    _draw_tachometer_dial(
-        cr,
-        125.0,
-        82.0,
-        24.5,
-        ram_pct,
-        is_primary=False,
-        style_index=style,
-        label_text="RAM",
+    _draw_tachometer_dial_dynamic(
+        cr, 125.0, 82.0, 24.5, ram_pct, is_primary=False, style_index=style
     )
 
-    # 5. Classic Windows 7 curved top specular glass reflection across entire housing
+    # Classic Windows 7 curved top specular glass reflection across entire housing
     cr.move_to(ix, iy)
     cr.line_to(ix + iw, iy)
     cr.line_to(ix + iw, iy + ih * 0.34)
@@ -2200,18 +2320,20 @@ def draw_cpumeter_artwork(
     cr.fill()
     cr.restore()
 
-    # Subtle inner bright top lip + outer micro specular gleam
-    _rounded_rect(cr, ix + 0.6, iy + 0.6, iw - 1.2, ih - 1.2, ir - 0.5)
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.28)
-    cr.set_line_width(1.0)
-    cr.stroke()
-
-    _rounded_rect(cr, hx + 1.6, hy + 1.5, hw - 3.2, hh - 3.0, hr - 1.4)
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.42 if style != 2 else 0.56)
-    cr.set_line_width(0.85)
-    cr.stroke()
-
     cr.restore()
+
+
+def draw_cpumeter_artwork(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    cpu_pct: float,
+    ram_pct: float,
+    style_index: int = 0,
+) -> None:
+    """Render iconic Windows 7 dual-dial retro speedometer scaled cleanly into (w, h)."""
+    draw_cpumeter_shell_static(cr, w, h, style_index)
+    draw_cpumeter_dynamic(cr, w, h, cpu_pct, ram_pct, style_index)
 
 
 class CpuMeterGadget(Gtk.Box):
@@ -2245,6 +2367,8 @@ class CpuMeterGadget(Gtk.Box):
         self._ram_disp = reader.ram_pct
         self._anim_id = 0
         self._subscribed = False
+        self._shell_cache_surface: cairo.ImageSurface | None = None
+        self._shell_cache_key: tuple[int, int, int] | None = None
 
         self.area = Gtk.DrawingArea()
         self.area.set_content_width(width)
@@ -2273,18 +2397,28 @@ class CpuMeterGadget(Gtk.Box):
         if self._anim_id:
             GLib.source_remove(self._anim_id)
             self._anim_id = 0
+        self._shell_cache_surface = None
+        self._shell_cache_key = None
 
     def _on_metrics(self, cpu: float, ram: float) -> None:
         self._cpu_target = cpu
         self._ram_target = ram
-        if self._anim_id == 0:
-            self._anim_id = GLib.timeout_add(50, self._on_anim_tick)
-        self.area.queue_draw()
+        d_cpu = abs(self._cpu_target - self._cpu_disp)
+        d_ram = abs(self._ram_target - self._ram_disp)
+        # Only run the 50ms needle-easing timer on meaningful >1% deltas
+        if d_cpu > 1.0 or d_ram > 1.0:
+            if self._anim_id == 0:
+                self._anim_id = GLib.timeout_add(50, self._on_anim_tick)
+            self.area.queue_draw()
+        elif d_cpu > 0.01 or d_ram > 0.01:
+            self._cpu_disp = self._cpu_target
+            self._ram_disp = self._ram_target
+            self.area.queue_draw()
 
     def _on_anim_tick(self) -> bool:
         d_cpu = self._cpu_target - self._cpu_disp
         d_ram = self._ram_target - self._ram_disp
-        if abs(d_cpu) < 0.25 and abs(d_ram) < 0.25:
+        if abs(d_cpu) <= 0.5 and abs(d_ram) <= 0.5:
             self._cpu_disp = self._cpu_target
             self._ram_disp = self._ram_target
             self.area.queue_draw()
@@ -2296,10 +2430,25 @@ class CpuMeterGadget(Gtk.Box):
         return True
 
     def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
-        draw_cpumeter_artwork(cr, float(w), float(h), self._cpu_disp, self._ram_disp, self.style_index)
+        style = self.style_index % CPU_STYLE_COUNT
+        cache_key = (w, h, style)
+        if (self._shell_cache_surface is None or self._shell_cache_key != cache_key) and w > 0 and h > 0:
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+            scr = cairo.Context(surf)
+            draw_cpumeter_shell_static(scr, float(w), float(h), style)
+            self._shell_cache_surface = surf
+            self._shell_cache_key = cache_key
+        if self._shell_cache_surface is not None:
+            cr.set_source_surface(self._shell_cache_surface, 0.0, 0.0)
+            cr.paint()
+            draw_cpumeter_dynamic(cr, float(w), float(h), self._cpu_disp, self._ram_disp, style)
+        else:
+            draw_cpumeter_artwork(cr, float(w), float(h), self._cpu_disp, self._ram_disp, style)
 
     def set_style(self, idx: int) -> None:
         self.style_index = idx % CPU_STYLE_COUNT
+        self._shell_cache_surface = None
+        self._shell_cache_key = None
         self.area.queue_draw()
         if self._on_style_changed:
             self._on_style_changed(self.style_index)
@@ -3205,16 +3354,8 @@ class StickyNoteGadget(Gtk.Box):
 # ---------------------------------------------------------------------------
 
 
-def _pixbuf_to_cairo_surface(pixbuf: GdkPixbuf.Pixbuf) -> cairo.ImageSurface | None:
-    """Convert a GdkPixbuf.Pixbuf into a Cairo ImageSurface without GTK3 helpers."""
-    for keys, vals in ((["compression"], ["0"]), ([], [])):
-        try:
-            ok, data = pixbuf.save_to_bufferv("png", keys, vals)
-            if ok and data:
-                return cairo.ImageSurface.create_from_png(io.BytesIO(data))
-        except Exception:
-            continue
-    return None
+# Backward-compatible private alias for SlideShowGadget callers
+_pixbuf_to_cairo_surface = pixbuf_to_cairo_surface
 
 
 def _load_photo_surface(path: Path, max_edge: int = 384) -> cairo.ImageSurface | None:
@@ -3829,6 +3970,8 @@ class SlideShowGadget(Gtk.Box):
         self._fade_timer_id: int = 0
         self._ctrl_leave_timer_id: int = 0
         self._options_dialog: SlideShowOptionsDialog | None = None
+        self._destroyed: bool = False
+        self._load_gen: int = 0
 
         self.overlay = Gtk.Overlay()
         self.overlay.set_halign(Gtk.Align.CENTER)
@@ -3932,6 +4075,8 @@ class SlideShowGadget(Gtk.Box):
         self._stop_timers()
 
     def _on_destroy(self, *_args) -> None:
+        self._destroyed = True
+        self._load_gen += 1
         self._stop_timers()
         if self._options_dialog is not None:
             try:
@@ -3970,14 +4115,34 @@ class SlideShowGadget(Gtk.Box):
         self._step_slide(forward=True, animate=True)
         return True
 
-    # --- Folder scanning & smooth cross-fade transitions ---
+    # --- Async folder scanning & photo loading + smooth cross-fade transitions ---
 
     def reload_folder(self, *, animate: bool = False) -> None:
-        images = scan_image_folder(self.folder)
+        self._load_gen += 1
+        gen = self._load_gen
+        folder = self.folder
+
+        def _scan_worker() -> None:
+            try:
+                images = scan_image_folder(folder)
+            except Exception:
+                images = []
+            GLib.idle_add(self._on_folder_scanned, gen, images, animate)
+
+        threading.Thread(
+            target=_scan_worker,
+            name="aero7-gadget-slide-scan",
+            daemon=True,
+        ).start()
+
+    def _on_folder_scanned(self, gen: int, images: list[Path], animate: bool) -> bool:
+        if self._destroyed or gen != self._load_gen:
+            return False
         self._deck.set_shuffle(self.shuffle)
         self._deck.set_images(images, preserve_current=self._current_path)
         self._display_current(animate=animate, step_forward_on_fail=True)
         self._restart_slide_timer()
+        return False
 
     def _display_current(self, *, animate: bool = True, step_forward_on_fail: bool = True) -> None:
         total = self._deck.count()
@@ -3986,27 +4151,85 @@ class SlideShowGadget(Gtk.Box):
             self._sync_controls_and_tooltip()
             return
 
-        attempts = min(total, 8)
-        loaded_surf: cairo.ImageSurface | None = None
-        loaded_path: Path | None = None
-        for idx in range(attempts):
-            cand = self._deck.current()
-            if cand is None:
-                break
-            surf = _load_photo_surface(cand)
-            if surf is not None:
-                loaded_surf = surf
-                loaded_path = cand
-                break
-            if total <= 1 or idx + 1 >= attempts:
-                break
+        order = self._deck._order
+        images = self._deck.images
+        cursor = self._deck._cursor
+        n = len(order)
+        if n == 0 or cursor < 0 or cursor >= n:
+            self._transition_to(None, None, animate=animate)
+            self._sync_controls_and_tooltip()
+            return
+
+        attempts = min(n, 8)
+        direction = 1 if step_forward_on_fail else -1
+        candidates: list[tuple[int, Path]] = [
+            (step, images[order[(cursor + step * direction) % n]])
+            for step in range(attempts)
+        ]
+
+        self._load_gen += 1
+        gen = self._load_gen
+
+        def _decode_worker() -> None:
+            loaded_step = 0
+            loaded_path: Path | None = None
+            loaded_surf: cairo.ImageSurface | None = None
+            needs_main_decode = False
+            for step, cand in candidates:
+                if self._destroyed or gen != self._load_gen:
+                    return
+                if cand.suffix.lower() in (".svg", ".svgz"):
+                    loaded_step = step
+                    loaded_path = cand
+                    needs_main_decode = True
+                    break
+                surf = _load_photo_surface(cand)
+                if surf is not None:
+                    loaded_step = step
+                    loaded_path = cand
+                    loaded_surf = surf
+                    break
+            GLib.idle_add(
+                self._on_photo_loaded,
+                gen,
+                loaded_step,
+                loaded_path,
+                loaded_surf,
+                needs_main_decode,
+                step_forward_on_fail,
+                animate,
+            )
+
+        threading.Thread(
+            target=_decode_worker,
+            name="aero7-gadget-slide-decode",
+            daemon=True,
+        ).start()
+
+    def _on_photo_loaded(
+        self,
+        gen: int,
+        step: int,
+        loaded_path: Path | None,
+        loaded_surf: cairo.ImageSurface | None,
+        needs_main_decode: bool,
+        step_forward_on_fail: bool,
+        animate: bool,
+    ) -> bool:
+        if self._destroyed or gen != self._load_gen:
+            return False
+        if needs_main_decode and loaded_path is not None:
+            loaded_surf = _load_photo_surface(loaded_path)
+            if loaded_surf is None:
+                loaded_path = None
+        for _ in range(step):
             if step_forward_on_fail:
                 self._deck.next_image()
             else:
                 self._deck.prev_image()
-
         self._transition_to(loaded_path, loaded_surf, animate=animate)
         self._sync_controls_and_tooltip()
+        return False
 
     def _transition_to(
         self,

@@ -4,7 +4,7 @@ Aero7 Shut Down Windows - 1:1 Windows 7 Ultimate Classic Shut Down / Log Off Dia
 Engineered natively for AlmaLinux 10 (GNOME 47-49 / GTK 4.16 / PyGObject / Cairo).
 
 Features:
-  - Authentic 628x310 (2K@125%) Windows 7 Ultimate "Shut Down Windows" dialog
+  - Authentic 628x310 (ADR-0003 Win7 125% @ 100% scale) Windows 7 Ultimate "Shut Down Windows" dialog
     built on shared Aero7DialogWindow (frosted glass outer bezel, pure-text
     titlebar with zero caption control buttons, live dynamic glass tinting)
   - 90px seamless #f0f0f0 brand banner (matching the dialog body with no white
@@ -38,6 +38,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 from typing import Any
 
 try:
@@ -367,14 +369,27 @@ def save_last_action(action: str, prefs_path: Path = PREFS_PATH) -> bool:
     norm = normalize_action(action)
     if norm not in ACTIONS:
         return False
+    tmp_path: str | None = None
     try:
         prefs_path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps({"last_action": norm}, ensure_ascii=False, indent=2) + "\n"
-        tmp_path = prefs_path.with_suffix(".json.tmp")
-        tmp_path.write_text(payload, encoding="utf-8", newline="\n")
+        fd, tmp_path = tempfile.mkstemp(
+            dir=str(prefs_path.parent),
+            prefix=".aero7-shutdown-prefs-",
+            suffix=".tmp",
+        )
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(payload)
+            fh.flush()
         os.replace(tmp_path, prefs_path)
+        tmp_path = None
         return True
     except Exception:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
         return False
 
 
@@ -423,8 +438,8 @@ def describe_action_plan(action: str) -> list[str]:
             "CLI systemctl suspend",
         ],
         "switch-user": [
-            "CLI gdmflexiserver",
             "DBus(session) org.gnome.ScreenSaver.Lock() + DBus(system) org.gnome.DisplayManager.LocalDisplayFactory.CreateTransientDisplay()",
+            "CLI gdmflexiserver",
             "CLI loginctl lock-session",
         ],
     }
@@ -472,14 +487,20 @@ def _run_cli_command(cmd: list[str], *, detached: bool = False) -> tuple[bool, s
     full_cmd = [exe, *cmd[1:]]
     try:
         if detached:
-            subprocess.Popen(
+            proc = subprocess.Popen(
                 full_cmd,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
-            return True, " ".join(cmd)
+            try:
+                rc = proc.wait(timeout=0.35)
+            except subprocess.TimeoutExpired:
+                return True, " ".join(cmd)
+            if rc == 0:
+                return True, " ".join(cmd)
+            return False, f"{' '.join(cmd)}: exit {rc}"
         proc = subprocess.run(
             full_cmd,
             stdin=subprocess.DEVNULL,
@@ -630,14 +651,7 @@ def execute_power_action(action: str, *, dry_run: bool = False) -> ActionResult:
         errors.append(info)
 
     elif norm == "switch-user":
-        gdm_flex = _find_gdmflexiserver()
-        if gdm_flex:
-            ok, info = _run_cli_command([gdm_flex], detached=True)
-            if ok:
-                return ActionResult(True, norm, info, info)
-            errors.append(info)
-
-        # Lock current session and request a GDM transient greeter display if exposed
+        # Prefer D-Bus first so a failing/unsupported detached CLI never dead-ends fallback.
         lock_ok, lock_info = _dbus_call_sync(
             "session",
             "org.gnome.ScreenSaver",
@@ -671,6 +685,13 @@ def execute_power_action(action: str, *, dry_run: bool = False) -> ActionResult:
         if ok:
             return ActionResult(True, norm, info, info)
         errors.append(info)
+
+        gdm_flex = _find_gdmflexiserver()
+        if gdm_flex:
+            ok, info = _run_cli_command([gdm_flex], detached=True)
+            if ok:
+                return ActionResult(True, norm, info, info)
+            errors.append(info)
 
         if lock_ok:
             return ActionResult(True, norm, lock_info, lock_info)
@@ -1024,8 +1045,8 @@ def _draw_brand_banner(
             bx0, by0, bw, bh = byoa_bbox if byoa_bbox is not None else (0, 0, sw, sh)
             bw_f = float(max(1, bw))
             bh_f = float(max(1, bh))
-            max_w = max(16.0, w - 48.0)
-            max_h = max(16.0, h - 22.0)
+            max_w = max(16.0, w - 38.0)
+            max_h = max(16.0, h - 16.0)
 
             # Locale-aware CJK edition overlay when only unlocalized English BYOA banner is present
             if (
@@ -1100,10 +1121,10 @@ def _draw_brand_banner(
             return
 
     # 100% clean-room Aero7 Glass brand banner drawn directly on #f0f0f0 with localized edition
-    emblem_scale = 1.24
+    emblem_scale = 1.0
     emblem_w = 43.0 * emblem_scale
     emblem_h = 37.0 * emblem_scale
-    gap = 12.0
+    gap = 10.0
 
     layout = PangoCairo.create_layout(cr)
     safe_edition = GLib.markup_escape_text(edition_text or "Ultimate") if GLib is not None else (edition_text or "Ultimate")
@@ -1116,14 +1137,14 @@ def _draw_brand_banner(
             else "Segoe UI, Selawik, Cantarell, Noto Sans, Sans"
         )
     )
-    edition_size = "18500" if lang in ("zh-CN", "zh-TW") else "17500"
+    edition_size = "14800" if lang in ("zh-CN", "zh-TW") else "14000"
     markup = (
         '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
-        'size="28000" weight="semibold" foreground="#101419">Aero</span>'
+        'size="22400" weight="semibold" foreground="#101419">Aero</span>'
         '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
-        'size="29500" weight="light" foreground="#1a222b">7</span>'
+        'size="23600" weight="light" foreground="#1a222b">7</span>'
         '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
-        'size="24500" weight="light" foreground="#25303d"> Glass</span>'
+        'size="19600" weight="light" foreground="#25303d"> Glass</span>'
         f'<span font_family="{edition_font}" '
         f'size="{edition_size}" weight="light" foreground="#4b5a6b">  {safe_edition}</span>'
     )
@@ -1132,7 +1153,7 @@ def _draw_brand_banner(
     text_w = float(logical.width)
     total_w = emblem_w + gap + text_w
 
-    max_content_w = max(80.0, w - 56.0)
+    max_content_w = max(80.0, w - 44.0)
     fit_scale = min(1.0, max_content_w / max(1.0, total_w))
 
     cr.save()
@@ -1320,7 +1341,7 @@ class Aero7ShutdownHelpDialog(Aero7DialogWindow):
             parent=parent,
             title=i18n.t("help.title"),
             icon_name="dialog-information",
-            width=440,
+            width=352,
             height=-1,
             modal=True,
             resizable=False,
@@ -1341,7 +1362,7 @@ class Aero7ShutdownHelpDialog(Aero7DialogWindow):
         self.apply_language()
 
     def _build_ui(self) -> None:
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         body.add_css_class("aero7-dialog-body")
         body.add_css_class("aero7-shutdown-help-body")
         body.set_hexpand(True)
@@ -1358,7 +1379,7 @@ class Aero7ShutdownHelpDialog(Aero7DialogWindow):
         self._intro_lbl.set_max_width_chars(50)
         body.append(self._intro_lbl)
 
-        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         list_box.add_css_class("aero7-shutdown-help-list")
         for action_id in ACTIONS:
             row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
@@ -1432,6 +1453,7 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self._dry_run: bool = dry_run
         self._updating_ui: bool = False
         self._busy: bool = False
+        self._destroyed: bool = False
         self._help_dialog: Aero7ShutdownHelpDialog | None = None
         self._dropdown_popover: Any = None
         self._dropdown_scrolled: Any = None
@@ -1655,7 +1677,7 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.client_box.append(self.banner_area)
 
         # 2. Middle Selection Area (#f0f0f0 classic dialog gray)
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
         body.add_css_class("aero7-shutdown-body")
         body.set_hexpand(True)
         body.set_vexpand(True)
@@ -1705,8 +1727,8 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         body.append(right_col)
         self.client_box.append(body)
 
-        # 3. Bottom Right-Aligned Classic Button Strip (seamless #f0f0f0, 98x27 buttons, 10px spacing)
-        actions_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        # 3. Bottom Right-Aligned Classic Button Strip (seamless #f0f0f0, 78x22 buttons, 8px spacing)
+        actions_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         actions_bar.add_css_class("aero7-shutdown-actions")
         actions_bar.set_hexpand(True)
         actions_bar.set_halign(Gtk.Align.FILL)
@@ -1718,11 +1740,13 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.btn_ok = Gtk.Button()
         self.btn_ok.add_css_class("aero7-win7-btn")
         self.btn_ok.add_css_class("primary")
+        self.btn_ok.set_use_underline(True)
         self.btn_ok.connect("clicked", self._on_ok_clicked)
         actions_bar.append(self.btn_ok)
 
         self.btn_cancel = Gtk.Button()
         self.btn_cancel.add_css_class("aero7-win7-btn")
+        self.btn_cancel.set_use_underline(True)
         self.btn_cancel.connect("clicked", lambda _b: self.close())
         actions_bar.append(self.btn_cancel)
 
@@ -1960,34 +1984,77 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.btn_cancel.set_sensitive(sensitive)
         self.btn_help.set_sensitive(sensitive)
 
+    def _set_busy_state(self, busy: bool) -> None:
+        self._busy = busy
+        self._set_controls_sensitive(not busy)
+        try:
+            self.set_cursor_from_name("progress" if busy else "default")
+        except Exception:
+            pass
+
     def _on_ok_clicked(self, *_args: Any) -> None:
         if self._busy:
             return
-        self._busy = True
-        self._set_controls_sensitive(False)
+        self._set_busy_state(True)
 
         action_id = self._selected_action
-        if not self._dry_run:
-            save_last_action(action_id)
+        dry_run = self._dry_run
 
-        result = execute_power_action(action_id, dry_run=self._dry_run)
+        def _worker() -> None:
+            try:
+                result = execute_power_action(action_id, dry_run=dry_run)
+                if result.ok and not dry_run:
+                    save_last_action(action_id)
+            except Exception as exc:
+                result = ActionResult(False, action_id, "exception", str(exc), dry_run=dry_run)
+            if GLib is not None:
+                GLib.idle_add(self._on_power_action_done, action_id, result)
+            else:
+                self._on_power_action_done(action_id, result)
+
+        threading.Thread(
+            target=_worker,
+            name="aero7-shutdown-exec",
+            daemon=True,
+        ).start()
+
+    def _on_power_action_done(self, action_id: str, result: ActionResult) -> bool:
+        if self._destroyed:
+            return False
         if result.ok:
+            self._set_busy_state(False)
             self.close()
-            return
+            return False
 
-        self._busy = False
-        self._set_controls_sensitive(True)
+        self._set_busy_state(False)
         action_label = self.i18n.t(f"action.{action_id}.label")
+        title = self.i18n.t("err.title")
+        heading = self.i18n.t("err.heading", action=action_label)
+        detail_msg = self.i18n.t("err.detail", detail=result.detail)
+
         if show_aero7_info_dialog is not None:
             show_aero7_info_dialog(
                 self,
-                title=self.i18n.t("err.title"),
-                heading=self.i18n.t("err.heading", action=action_label),
-                message=self.i18n.t("err.detail", detail=result.detail),
+                title=title,
+                heading=heading,
+                message=detail_msg,
                 icon_name="dialog-error",
                 ok_label=self.i18n.t("btn.ok"),
-                width=420,
+                width=340,
             )
+        else:
+            print(f"[aero7-shutdown] {heading}: {result.detail}", file=sys.stderr, flush=True)
+            if Gtk is not None and hasattr(Gtk, "AlertDialog"):
+                try:
+                    alert = Gtk.AlertDialog()
+                    alert.set_message(heading)
+                    alert.set_detail(detail_msg)
+                    alert.show(self)
+                    return False
+                except Exception:
+                    pass
+            self.desc_label.set_text(f"{heading}: {result.detail}")
+        return False
 
     def _on_help_clicked(self, *_args: Any) -> None:
         if self._help_dialog is not None:
@@ -2004,6 +2071,7 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self._help_dialog = None
 
     def _on_shutdown_destroy(self, *_args: Any) -> None:
+        self._destroyed = True
         self._dropdown_popover = None
         self._dropdown_scrolled = None
         if self._help_dialog is not None:

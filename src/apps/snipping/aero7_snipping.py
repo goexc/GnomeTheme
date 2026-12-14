@@ -3,9 +3,9 @@
 Aero7 Snipping Tool - 1:1 Native GTK4 Windows 7 Ultimate SnippingTool.exe for AlmaLinux 10
 
 Features:
-  - Authentic Aero7AppWindow 4-sided crystal glass frame + 30px titlebar
+  - Authentic Aero7AppWindow 4-sided crystal glass frame + 36px titlebar (ADR-0003 Win7 125%)
   - Two authentic states inside one smooth window:
-      1. Compact Capture Launcher (336x152, Minimize + Close chrome):
+      1. Compact Capture Launcher (348x120, Minimize + Close chrome):
          Win7 ice-blue gloss toolbar (New split button with 4 capture modes,
          Delay 0s/1s/2s/3s/5s, Cancel, Options) + crisp pure-white two-line
          instruction strip with live delay countdown and classic Win7 blue
@@ -51,6 +51,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.aero7_pixbuf import pixbuf_to_cairo_surface  # noqa: E402
 from common.aero7_window import (  # noqa: E402
     Aero7AppWindow,
     Aero7DialogWindow,
@@ -58,6 +59,7 @@ from common.aero7_window import (  # noqa: E402
     BaseI18n,
     Win32MenuPopover,
     make_color_icon,
+    snap_logical_dimension,
 )
 
 APP_ID = "org.aero7.SnippingTool"
@@ -65,6 +67,7 @@ COMPACT_W = 348
 COMPACT_H = 120
 EDITOR_DEFAULT_W = 860
 EDITOR_DEFAULT_H = 580
+MAX_UNDO_STACK = 100
 
 MODE_RECT = "rect"
 MODE_FREEFORM = "freeform"
@@ -73,6 +76,7 @@ MODE_FULLSCREEN = "fullscreen"
 
 CAPTURE_MODES = (MODE_RECT, MODE_FREEFORM, MODE_WINDOW, MODE_FULLSCREEN)
 DELAY_OPTIONS = (0, 1, 2, 3, 5)
+PORTAL_RESPONSE_TIMEOUT_SEC = 30
 
 PEN_COLORS: dict[str, tuple[float, float, float]] = {
     "red": (0xE0 / 255.0, 0x1E / 255.0, 0x1E / 255.0),
@@ -176,6 +180,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "instr.capturing": "Capturing screen...",
         "instr.cancelled": "Snip cancelled. Click New to try again.",
         "instr.portal_err": "Screen capture unavailable: {detail}",
+        "instr.portal_timeout": "Screenshot portal timed out after 30 seconds",
         "instr.load_err": "Could not open image: {detail}",
         "editor.empty_title": "Snipping Tool Editor",
         "editor.empty_sub": "Click New to capture the screen, or drop an image file here to annotate.",
@@ -305,6 +310,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "instr.capturing": "正在捕获屏幕...",
         "instr.cancelled": "已取消截图。单击「新建」重新捕获。",
         "instr.portal_err": "无法捕获屏幕: {detail}",
+        "instr.portal_timeout": "截图服务响应超时（30 秒）",
         "instr.load_err": "无法打开图片: {detail}",
         "editor.empty_title": "截图工具批注编辑器",
         "editor.empty_sub": "单击「新建」捕获屏幕，或将图片拖放到此处进行批注。",
@@ -434,6 +440,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "instr.capturing": "正在擷取螢幕...",
         "instr.cancelled": "已取消剪取。按一下「新增」重新開始。",
         "instr.portal_err": "無法擷取螢幕: {detail}",
+        "instr.portal_timeout": "螢幕擷取服務回應逾時（30 秒）",
         "instr.load_err": "無法開啟圖片: {detail}",
         "editor.empty_title": "剪取工具標記編輯器",
         "editor.empty_sub": "按一下「新增」擷取螢幕，或將圖片拖放至此處進行標記。",
@@ -563,6 +570,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "instr.capturing": "画面をキャプチャしています...",
         "instr.cancelled": "切り取りをキャンセルしました。",
         "instr.portal_err": "画面キャプチャを利用できません: {detail}",
+        "instr.portal_timeout": "スクリーンショットの応答がタイムアウトしました（30秒）",
         "instr.load_err": "画像を開けませんでした: {detail}",
         "editor.empty_title": "Snipping Tool エディター",
         "editor.empty_sub": "[新規作成] で画面をキャプチャするか、画像ファイルをここにドロップしてください。",
@@ -692,6 +700,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "instr.capturing": "화면 캡처 중...",
         "instr.cancelled": "캡처가 취소되었습니다.",
         "instr.portal_err": "화면 캡처를 사용할 수 없습니다: {detail}",
+        "instr.portal_timeout": "스크린샷 포털 응답 시간이 초과되었습니다(30초)",
         "instr.load_err": "이미지를 열 수 없습니다: {detail}",
         "editor.empty_title": "캡처 도구 주석 편집기",
         "editor.empty_sub": "[새로 만들기]로 화면을 캡처하거나 이미지 파일을 여기에 끌어다 놓으세요.",
@@ -1041,18 +1050,6 @@ def draw_stroke(cr: cairo.Context, stroke: Stroke) -> None:
 # ---------------------------------------------------------------------------
 
 
-def pixbuf_to_cairo_surface(pixbuf: GdkPixbuf.Pixbuf) -> cairo.ImageSurface | None:
-    """Convert any GdkPixbuf.Pixbuf to a Cairo ImageSurface purely via C PNG buffer."""
-    for keys, vals in ((["compression"], ["0"]), ([], [])):
-        try:
-            ok, data = pixbuf.save_to_bufferv("png", keys, vals)
-            if ok and data:
-                return cairo.ImageSurface.create_from_png(io.BytesIO(data))
-        except Exception:
-            continue
-    return None
-
-
 def cairo_surface_to_png_bytes(surface: cairo.ImageSurface) -> bytes:
     buf = io.BytesIO()
     surface.write_to_png(buf)
@@ -1068,6 +1065,16 @@ def cairo_surface_to_pixbuf(surface: cairo.ImageSurface) -> GdkPixbuf.Pixbuf:
     if pb is None:
         raise RuntimeError("GdkPixbufLoader returned None")
     return pb
+
+
+def _has_writable_pixbuf_format(fmt_name: str) -> bool:
+    try:
+        for fmt in GdkPixbuf.Pixbuf.get_formats():
+            if fmt.get_name() == fmt_name and fmt.is_writable():
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def uri_to_local_path(uri: str) -> Path | None:
@@ -1605,6 +1612,7 @@ class Aero7CropOverlay(Gtk.Window):
         hint_text: str,
         on_complete: Callable[[cairo.ImageSurface, list[tuple[float, float]] | None], None],
         on_cancel: Callable[[], None],
+        target_monitor: Gdk.Monitor | None = None,
     ) -> None:
         super().__init__(application=app)
         self.add_css_class("sn-crop-overlay")
@@ -1615,6 +1623,11 @@ class Aero7CropOverlay(Gtk.Window):
         self._full_surface = full_surface
         self._pb_w = full_pixbuf.get_width()
         self._pb_h = full_pixbuf.get_height()
+        self._target_monitor = target_monitor
+        self._src_x = 0
+        self._src_y = 0
+        self._src_w = self._pb_w
+        self._src_h = self._pb_h
         self._mode = mode  # MODE_RECT | MODE_FREEFORM
         self._hint_text = hint_text
         self._on_complete = on_complete
@@ -1663,8 +1676,126 @@ class Aero7CropOverlay(Gtk.Window):
         self.add_controller(key_ctrl)
 
         self.connect("close-request", self._on_close_request)
-        self.connect("map", lambda _w: self.area.grab_focus())
-        self.fullscreen()
+        self.connect("map", self._on_overlay_mapped)
+        self._update_monitor_region()
+        if target_monitor is not None and hasattr(self, "fullscreen_on_monitor"):
+            try:
+                self.fullscreen_on_monitor(target_monitor)
+            except Exception:
+                self.fullscreen()
+        else:
+            self.fullscreen()
+
+    def _on_overlay_mapped(self, _w: Gtk.Widget) -> None:
+        self._update_monitor_region()
+        self.area.grab_focus()
+        self.area.queue_draw()
+
+    def _update_monitor_region(self) -> None:
+        """Map stitched multi-monitor portal screenshots to the active monitor sub-region."""
+        if self._pb_w <= 0 or self._pb_h <= 0:
+            return
+        self._src_x = 0
+        self._src_y = 0
+        self._src_w = self._pb_w
+        self._src_h = self._pb_h
+
+        try:
+            display = self.get_display() or Gdk.Display.get_default()
+            if display is None:
+                return
+            monitors_model = display.get_monitors()
+            n_mon = monitors_model.get_n_items() if monitors_model is not None else 0
+            if n_mon <= 1:
+                return
+
+            monitors: list[Gdk.Monitor] = []
+            for idx in range(n_mon):
+                mon = monitors_model.get_item(idx)
+                if mon is not None:
+                    monitors.append(mon)
+            if len(monitors) <= 1:
+                return
+
+            active_mon: Gdk.Monitor | None = None
+            native_surf = self.get_surface()
+            if native_surf is not None:
+                try:
+                    active_mon = display.get_monitor_at_surface(native_surf)
+                except Exception:
+                    active_mon = None
+            if active_mon is None and self._target_monitor is not None and self._target_monitor in monitors:
+                active_mon = self._target_monitor
+            if active_mon is None:
+                active_mon = monitors[0]
+
+            geoms = [m.get_geometry() for m in monitors]
+            min_x = min(g.x for g in geoms)
+            min_y = min(g.y for g in geoms)
+            max_x = max(g.x + g.width for g in geoms)
+            max_y = max(g.y + g.height for g in geoms)
+            total_w = max_x - min_x
+            total_h = max_y - min_y
+
+            ag = active_mon.get_geometry()
+            if total_w <= 0 or total_h <= 0 or ag.width <= 0 or ag.height <= 0:
+                return
+            if total_w == ag.width and total_h == ag.height:
+                return
+
+            mon_scale = 1.0
+            try:
+                mon_scale = float(active_mon.get_scale()) if hasattr(active_mon, "get_scale") else float(active_mon.get_scale_factor())
+            except Exception:
+                mon_scale = 1.0
+            mon_scale = max(1.0, mon_scale)
+            mon_phys_w = ag.width * mon_scale
+            mon_phys_h = ag.height * mon_scale
+
+            img_aspect = self._pb_w / float(self._pb_h)
+            total_aspect = total_w / float(total_h)
+            mon_aspect = ag.width / float(ag.height)
+
+            is_multi_desktop_capture = (
+                self._pb_w > mon_phys_w * 1.15
+                or self._pb_h > mon_phys_h * 1.15
+                or (
+                    abs(img_aspect - total_aspect) < abs(img_aspect - mon_aspect)
+                    and abs(img_aspect - total_aspect) / max(total_aspect, 1e-6) < 0.12
+                )
+            )
+            if not is_multi_desktop_capture:
+                return
+
+            rel_x = (ag.x - min_x) / float(total_w)
+            rel_y = (ag.y - min_y) / float(total_h)
+            rel_w = ag.width / float(total_w)
+            rel_h = ag.height / float(total_h)
+
+            sx = max(0, min(self._pb_w - 1, int(round(rel_x * self._pb_w))))
+            sy = max(0, min(self._pb_h - 1, int(round(rel_y * self._pb_h))))
+            sw = max(1, min(self._pb_w - sx, int(round(rel_w * self._pb_w))))
+            sh = max(1, min(self._pb_h - sy, int(round(rel_h * self._pb_h))))
+
+            self._src_x = sx
+            self._src_y = sy
+            self._src_w = sw
+            self._src_h = sh
+        except Exception:
+            self._src_x = 0
+            self._src_y = 0
+            self._src_w = self._pb_w
+            self._src_h = self._pb_h
+
+    def dismiss_silently(self) -> None:
+        """Close the overlay without queueing an asynchronous cancel callback."""
+        if self._finished:
+            return
+        self._finished = True
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def _on_key_pressed(
         self,
@@ -1726,8 +1857,9 @@ class Aero7CropOverlay(Gtk.Window):
         self._cur_x = nx
         self._cur_y = ny
 
-        scale_x = self._pb_w / float(w)
-        scale_y = self._pb_h / float(h)
+        sx, sy, sw, sh = self._src_x, self._src_y, self._src_w, self._src_h
+        scale_x = sw / float(w)
+        scale_y = sh / float(h)
 
         if self._mode == MODE_RECT:
             x1 = min(self._start_x, nx)
@@ -1737,10 +1869,10 @@ class Aero7CropOverlay(Gtk.Window):
             if (x2 - x1) < 4.0 or (y2 - y1) < 4.0:
                 self.area.queue_draw()
                 return
-            px = max(0, min(self._pb_w - 1, int(round(x1 * scale_x))))
-            py = max(0, min(self._pb_h - 1, int(round(y1 * scale_y))))
-            pw = max(1, min(self._pb_w - px, int(round((x2 - x1) * scale_x))))
-            ph = max(1, min(self._pb_h - py, int(round((y2 - y1) * scale_y))))
+            px = max(sx, min(sx + sw - 1, sx + int(round(x1 * scale_x))))
+            py = max(sy, min(sy + sh - 1, sy + int(round(y1 * scale_y))))
+            pw = max(1, min(sx + sw - px, int(round((x2 - x1) * scale_x))))
+            ph = max(1, min(sy + sh - py, int(round((y2 - y1) * scale_y))))
             cropped_pb = self._full_pixbuf.new_subpixbuf(px, py, pw, ph).copy()
             surf = pixbuf_to_cairo_surface(cropped_pb)
             if surf is None:
@@ -1756,15 +1888,15 @@ class Aero7CropOverlay(Gtk.Window):
                 return
             img_pts = [
                 (
-                    max(0.0, min(float(self._pb_w), px * scale_x)),
-                    max(0.0, min(float(self._pb_h), py * scale_y)),
+                    max(float(sx), min(float(sx + sw), sx + px * scale_x)),
+                    max(float(sy), min(float(sy + sh), sy + py * scale_y)),
                 )
                 for (px, py) in self._free_pts
             ]
-            min_x = max(0, int(math.floor(min(p[0] for p in img_pts))))
-            min_y = max(0, int(math.floor(min(p[1] for p in img_pts))))
-            max_x = min(self._pb_w, int(math.ceil(max(p[0] for p in img_pts))))
-            max_y = min(self._pb_h, int(math.ceil(max(p[1] for p in img_pts))))
+            min_x = max(sx, int(math.floor(min(p[0] for p in img_pts))))
+            min_y = max(sy, int(math.floor(min(p[1] for p in img_pts))))
+            max_x = min(sx + sw, int(math.ceil(max(p[0] for p in img_pts))))
+            max_y = min(sy + sh, int(math.ceil(max(p[1] for p in img_pts))))
             pw = max_x - min_x
             ph = max_y - min_y
             if pw < 4 or ph < 4:
@@ -1803,19 +1935,21 @@ class Aero7CropOverlay(Gtk.Window):
         cr.close_path()
 
     def _draw(self, _widget: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
-        if w <= 0 or h <= 0:
+        if w <= 0 or h <= 0 or self._src_w <= 0 or self._src_h <= 0:
             return
 
-        # 1. Paint frozen desktop at full screen
+        sx, sy, sw, sh = self._src_x, self._src_y, self._src_w, self._src_h
+
+        # 1. Paint frozen desktop slice for the active monitor at full screen
         cr.save()
-        cr.scale(w / float(self._pb_w), h / float(self._pb_h))
-        cr.set_source_surface(self._full_surface, 0, 0)
+        cr.scale(w / float(sw), h / float(sh))
+        cr.set_source_surface(self._full_surface, -sx, -sy)
         cr.get_source().set_filter(cairo.FILTER_BILINEAR)
         cr.paint()
         cr.restore()
 
-        scale_x = self._pb_w / float(w)
-        scale_y = self._pb_h / float(h)
+        scale_x = sw / float(w)
+        scale_y = sh / float(h)
 
         # 2. Paint Win7 milky-white veil rgba(255,255,255,0.44), punching clear hole in selection
         cr.save()
@@ -1979,6 +2113,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._freeform_poly: list[tuple[float, float]] | None = None
         self.strokes: list[Stroke] = []
         self._active_stroke: Stroke | None = None
+        self._ink_cache_surface: cairo.ImageSurface | None = None
+        self._ink_cache_dirty: bool = True
         self._undo_stack: list[tuple[Any, ...]] = []
         self._redo_stack: list[tuple[Any, ...]] = []
 
@@ -1986,6 +2122,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._drag_start_x = 0.0
         self._drag_start_y = 0.0
         self._eraser_prev: tuple[float, float] | None = None
+        self._eraser_drag_removed: list[tuple[int, Stroke]] = []
         self._img_origin_x = 0.0
         self._img_origin_y = 0.0
 
@@ -1996,9 +2133,12 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._toast_timer = 0
         self._capture_in_progress = False
         self._capture_seq = 0
+        self._portal_active_seq = 0
+        self._portal_timeout_id = 0
         self._portal_sub_id = 0
         self._portal_conn: Gio.DBusConnection | None = None
         self._portal_req_path: str | None = None
+        self._capture_monitor: Gdk.Monitor | None = None
         self._crop_overlay: Aero7CropOverlay | None = None
         self._compact_status_key = "instr.idle"
         self._compact_status_kwargs: dict[str, Any] = {}
@@ -2116,15 +2256,17 @@ class Aero7SnippingWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def _install_dynamic_max_button(self) -> None:
-        overlay = self.titlebar_handle.get_child()
-        cap_wrap: Gtk.Box | None = None
-        if overlay is not None:
-            child = overlay.get_first_child()
-            while child is not None:
-                if child.has_css_class("aero7-caption-wrap") and isinstance(child, Gtk.Box):
-                    cap_wrap = child
-                    break
-                child = child.get_next_sibling()
+        cap_wrap: Gtk.Box | None = getattr(self, "caption_wrap", None)
+        if not isinstance(cap_wrap, Gtk.Box):
+            cap_wrap = None
+            container = getattr(self, "titlebar_overlay", None) or self.titlebar_handle.get_child()
+            if container is not None:
+                child = container.get_first_child()
+                while child is not None:
+                    if child.has_css_class("aero7-caption-wrap") and isinstance(child, Gtk.Box):
+                        cap_wrap = child
+                        break
+                    child = child.get_next_sibling()
         if cap_wrap is None:
             return
         first_btn = cap_wrap.get_first_child()
@@ -2226,8 +2368,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
         self.compact_view.append(tb)
 
-        # Crisp pure-white balanced 2-line instruction strip + classic Win7 18px blue circular '?' orb
-        strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # Crisp pure-white balanced 2-line instruction strip + classic Win7 16px blue circular '?' orb
+        strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         strip.add_css_class("sn-instruction-strip")
         strip.set_hexpand(True)
         strip.set_vexpand(True)
@@ -2240,7 +2382,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.lbl_instruction.set_wrap(True)
         self.lbl_instruction.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self.lbl_instruction.set_lines(2)
-        self.lbl_instruction.set_max_width_chars(40)
+        self.lbl_instruction.set_max_width_chars(34)
         strip.append(self.lbl_instruction)
 
         self.btn_compact_help = Gtk.Button()
@@ -2248,7 +2390,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_compact_help.set_halign(Gtk.Align.END)
         self.btn_compact_help.set_valign(Gtk.Align.END)
         self.btn_compact_help.set_focus_on_click(False)
-        self.btn_compact_help.set_child(make_snip_glyph("help", 18, 18))
+        self.btn_compact_help.set_child(make_snip_glyph("help", 16, 16))
         self.btn_compact_help.connect("clicked", lambda _b: self._show_about_dialog())
         strip.append(self.btn_compact_help)
 
@@ -2559,15 +2701,15 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.client_box.append(self.editor_view)
 
     # ------------------------------------------------------------------
-    # Smooth Two-State Window Switching (Compact 336x152 <-> Editor 860x580)
+    # Smooth Two-State Window Switching (Compact 348x120 <-> Editor 860x580, Win7 125%)
     # ------------------------------------------------------------------
 
     def _compute_editor_window_size(self) -> tuple[int, int]:
         if self._base_surface is None or self._img_w <= 0 or self._img_h <= 0:
             return (EDITOR_DEFAULT_W, EDITOR_DEFAULT_H)
 
-        max_w = 1160
-        max_h = 740
+        max_w = 960
+        max_h = 620
         try:
             display = Gdk.Display.get_default()
             if display is not None:
@@ -2576,16 +2718,16 @@ class Aero7SnippingWindow(Aero7AppWindow):
                     mon = monitors.get_item(0)
                     if mon is not None:
                         geom = mon.get_geometry()
-                        max_w = max(720, min(1240, int(geom.width * 0.82)))
-                        max_h = max(480, min(820, int(geom.height * 0.82)))
+                        max_w = max(580, min(1040, int(geom.width * 0.82)))
+                        max_h = max(380, min(700, int(geom.height * 0.82)))
         except Exception:
             pass
 
-        pad_w = 88
-        pad_h = 166
-        w = max(680, min(max_w, self._img_w + pad_w))
-        h = max(460, min(max_h, self._img_h + pad_h))
-        return (w, h)
+        pad_w = 70
+        pad_h = 136
+        w = max(540, min(max_w, self._img_w + pad_w))
+        h = max(380, min(max_h, self._img_h + pad_h))
+        return (snap_logical_dimension(w), snap_logical_dimension(h))
 
     def _apply_window_mode(self, mode: str, resize: bool = True) -> None:
         self.window_mode = mode
@@ -3187,6 +3329,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
             or self._capture_in_progress
             or self._crop_overlay is not None
         )
+        # Advance sequence immediately so any queued idle/async callbacks from the aborted capture become no-ops
+        self._capture_seq += 1
         self._cancel_countdown_only()
 
         if self._capture_delay_timer:
@@ -3199,7 +3343,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         if self._crop_overlay is not None:
             ov = self._crop_overlay
             self._crop_overlay = None
-            ov._cancel()
+            ov.dismiss_silently()
 
         self._abort_portal_request()
         self._capture_in_progress = False
@@ -3213,17 +3357,14 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._sync_ui_state()
 
     def _abort_portal_request(self) -> None:
-        if self._portal_conn is not None and self._portal_sub_id:
+        conn = self._portal_conn
+        req_path = self._portal_req_path
+        self._cleanup_portal_state()
+        if conn is not None and req_path:
             try:
-                self._portal_conn.signal_unsubscribe(self._portal_sub_id)
-            except Exception:
-                pass
-        self._portal_sub_id = 0
-        if self._portal_conn is not None and self._portal_req_path:
-            try:
-                self._portal_conn.call(
+                conn.call(
                     "org.freedesktop.portal.Desktop",
-                    self._portal_req_path,
+                    req_path,
                     "org.freedesktop.portal.Request",
                     "Close",
                     None,
@@ -3235,13 +3376,23 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 )
             except Exception:
                 pass
-        self._portal_req_path = None
-        self._portal_conn = None
 
     def _begin_portal_capture(self) -> None:
+        self._capture_seq += 1
+        capture_seq = self._capture_seq
         self._capture_in_progress = True
         self._set_compact_status("instr.capturing", style="countdown")
         self._sync_ui_state()
+
+        # Record the monitor our window is currently on before hiding for capture
+        self._capture_monitor = None
+        try:
+            display = self.get_display()
+            native_surf = self.get_surface()
+            if display is not None and native_surf is not None:
+                self._capture_monitor = display.get_monitor_at_surface(native_surf)
+        except Exception:
+            self._capture_monitor = None
 
         # Dismiss any active popover before hiding
         if self._active_popover is not None:
@@ -3255,12 +3406,18 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
         def _fire_dbus() -> bool:
             self._capture_delay_timer = 0
-            self._invoke_screenshot_portal()
+            if capture_seq != self._capture_seq or not self._capture_in_progress:
+                return False
+            self._invoke_screenshot_portal(capture_seq)
             return False
 
         self._capture_delay_timer = GLib.timeout_add(220, _fire_dbus)
 
-    def _invoke_screenshot_portal(self) -> None:
+    def _invoke_screenshot_portal(self, capture_seq: int | None = None) -> None:
+        if capture_seq is None:
+            self._capture_seq += 1
+            capture_seq = self._capture_seq
+
         try:
             conn = get_session_bus(self.get_application())
             unique_name = conn.get_unique_name() or ""
@@ -3271,23 +3428,26 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._finish_capture_error(str(exc))
             return
 
-        self._capture_seq += 1
-        token = f"aero7_snip_{os.getpid()}_{self._capture_seq}"
+        token = f"aero7_snip_{os.getpid()}_{capture_seq}"
         expected_path = f"/org/freedesktop/portal/desktop/request/{sender_token}/{token}"
         interactive = self.capture_mode == MODE_WINDOW
 
+        self._cleanup_portal_state()
         self._portal_conn = conn
         self._portal_req_path = expected_path
+        self._portal_active_seq = capture_seq
 
-        def _on_portal_response(
-            _c: Gio.DBusConnection,
-            _sender: str,
-            _obj_path: str,
-            _iface: str,
-            _signal: str,
-            params: GLib.Variant,
-        ) -> None:
-            self._cleanup_portal_sub()
+        handled = False
+        call_finished = False
+        early_responses: dict[str, GLib.Variant] = {}
+
+        def _dispatch_portal_response(params: GLib.Variant) -> None:
+            nonlocal handled
+            if handled or self._portal_active_seq != capture_seq:
+                return
+            handled = True
+            early_responses.clear()
+            self._cleanup_portal_state()
             try:
                 code, results = params.unpack()
             except Exception as exc:
@@ -3298,7 +3458,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 uri = results.get("uri", "")
                 local_path = uri_to_local_path(str(uri))
                 if local_path is not None and local_path.is_file():
-                    self._handle_portal_image(local_path)
+                    self._handle_portal_image(local_path, capture_seq)
                 else:
                     self._finish_capture_error(f"Missing screenshot URI: {uri}")
             elif code == 1:
@@ -3306,15 +3466,46 @@ class Aero7SnippingWindow(Aero7AppWindow):
             else:
                 self._finish_capture_error(f"portal response code {code}")
 
-        # Subscribe BEFORE calling Screenshot to eliminate signal race condition
+        def _on_portal_response(
+            _c: Gio.DBusConnection,
+            _sender: str,
+            obj_path: str,
+            _iface: str,
+            _signal: str,
+            params: GLib.Variant,
+        ) -> None:
+            if handled or self._portal_active_seq != capture_seq:
+                return
+            if obj_path == self._portal_req_path:
+                _dispatch_portal_response(params)
+            elif not call_finished and obj_path:
+                # Buffer an early Response on a legacy portal's alternate request path until call_finish reports actual_path
+                early_responses[obj_path] = params
+
+        def _on_portal_response_timeout() -> bool:
+            nonlocal handled
+            self._portal_timeout_id = 0
+            if handled or self._portal_active_seq != capture_seq:
+                return False
+            handled = True
+            early_responses.clear()
+            self._abort_portal_request()
+            self._finish_capture_error(self.i18n.t("instr.portal_timeout"))
+            return False
+
+        # Subscribe BEFORE calling Screenshot (object_path=None catches both expected_path and legacy alternate paths)
         self._portal_sub_id = conn.signal_subscribe(
             "org.freedesktop.portal.Desktop",
             "org.freedesktop.portal.Request",
             "Response",
-            expected_path,
+            None,
             None,
             Gio.DBusSignalFlags.NONE,
             _on_portal_response,
+        )
+        self._portal_timeout_id = GLib.timeout_add_seconds(
+            PORTAL_RESPONSE_TIMEOUT_SEC,
+            _on_portal_response_timeout,
         )
 
         options: dict[str, GLib.Variant] = {
@@ -3324,25 +3515,29 @@ class Aero7SnippingWindow(Aero7AppWindow):
         }
 
         def _on_call_done(source: Gio.DBusConnection, res: Gio.AsyncResult) -> None:
+            nonlocal handled, call_finished
+            call_finished = True
+            if handled or self._portal_active_seq != capture_seq:
+                early_responses.clear()
+                return
             try:
                 ret = source.call_finish(res)
                 if ret is not None:
                     actual_path = ret.unpack()[0]
-                    if actual_path and actual_path != self._portal_req_path and self._portal_conn is not None:
-                        if self._portal_sub_id:
-                            self._portal_conn.signal_unsubscribe(self._portal_sub_id)
+                    if actual_path and actual_path != self._portal_req_path:
                         self._portal_req_path = actual_path
-                        self._portal_sub_id = self._portal_conn.signal_subscribe(
-                            "org.freedesktop.portal.Desktop",
-                            "org.freedesktop.portal.Request",
-                            "Response",
-                            actual_path,
-                            None,
-                            Gio.DBusSignalFlags.NONE,
-                            _on_portal_response,
-                        )
+                    if actual_path and actual_path in early_responses:
+                        cached = early_responses.pop(actual_path)
+                        early_responses.clear()
+                        _dispatch_portal_response(cached)
+                        return
+                early_responses.clear()
             except Exception as exc:
-                self._cleanup_portal_sub()
+                if handled or self._portal_active_seq != capture_seq:
+                    return
+                handled = True
+                early_responses.clear()
+                self._cleanup_portal_state()
                 self._finish_capture_error(str(exc))
 
         try:
@@ -3354,15 +3549,24 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 GLib.Variant("(sa{sv})", ("", options)),
                 GLib.VariantType.new("(o)"),
                 Gio.DBusCallFlags.NONE,
-                30000,
+                PORTAL_RESPONSE_TIMEOUT_SEC * 1000,
                 None,
                 _on_call_done,
             )
         except Exception as exc:
-            self._cleanup_portal_sub()
-            self._finish_capture_error(str(exc))
+            if not handled and self._portal_active_seq == capture_seq:
+                handled = True
+                early_responses.clear()
+                self._cleanup_portal_state()
+                self._finish_capture_error(str(exc))
 
-    def _cleanup_portal_sub(self) -> None:
+    def _cleanup_portal_state(self) -> None:
+        if self._portal_timeout_id:
+            try:
+                GLib.source_remove(self._portal_timeout_id)
+            except Exception:
+                pass
+            self._portal_timeout_id = 0
         if self._portal_conn is not None and self._portal_sub_id:
             try:
                 self._portal_conn.signal_unsubscribe(self._portal_sub_id)
@@ -3371,8 +3575,14 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._portal_sub_id = 0
         self._portal_req_path = None
         self._portal_conn = None
+        self._portal_active_seq = 0
 
-    def _handle_portal_image(self, img_path: Path) -> None:
+    def _cleanup_portal_sub(self) -> None:
+        self._cleanup_portal_state()
+
+    def _handle_portal_image(self, img_path: Path, capture_seq: int | None = None) -> None:
+        if capture_seq is not None and capture_seq != self._capture_seq:
+            return
         try:
             pb = GdkPixbuf.Pixbuf.new_from_file(str(img_path))
             if pb is None:
@@ -3394,15 +3604,21 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 self._finish_capture_error("No active Gtk.Application")
                 return
 
+            active_seq = self._capture_seq
+
             def _on_crop_done(
                 cropped_surface: cairo.ImageSurface,
                 poly: list[tuple[float, float]] | None,
             ) -> bool:
+                if active_seq != self._capture_seq:
+                    return False
                 self._crop_overlay = None
                 self._complete_capture_surface(cropped_surface, poly)
                 return False
 
             def _on_crop_cancel() -> bool:
+                if active_seq != self._capture_seq:
+                    return False
                 self._crop_overlay = None
                 self._finish_capture_cancelled()
                 return False
@@ -3415,6 +3631,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 hint_text=hint,
                 on_complete=_on_crop_done,
                 on_cancel=_on_crop_cancel,
+                target_monitor=self._capture_monitor,
             )
             self._crop_overlay.present()
         else:
@@ -3493,6 +3710,9 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._freeform_poly = freeform_poly
         self.strokes.clear()
         self._active_stroke = None
+        self._eraser_drag_removed.clear()
+        self._ink_cache_surface = None
+        self._ink_cache_dirty = True
         self._undo_stack.clear()
         self._redo_stack.clear()
 
@@ -3615,6 +3835,20 @@ class Aero7SnippingWindow(Aero7AppWindow):
             f_jpg.add_pattern("*.JPEG")
             filters.append(f_jpg)
 
+            if _has_writable_pixbuf_format("bmp"):
+                f_bmp = Gtk.FileFilter()
+                f_bmp.set_name("BMP Image (*.bmp)")
+                f_bmp.add_pattern("*.bmp")
+                f_bmp.add_pattern("*.BMP")
+                filters.append(f_bmp)
+
+            if _has_writable_pixbuf_format("webp"):
+                f_webp = Gtk.FileFilter()
+                f_webp.set_name("WebP Image (*.webp)")
+                f_webp.add_pattern("*.webp")
+                f_webp.add_pattern("*.WEBP")
+                filters.append(f_webp)
+
             f_all = Gtk.FileFilter()
             f_all.set_name(t("filter.all"))
             f_all.add_pattern("*")
@@ -3630,22 +3864,9 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 gf = dialog.save_finish(res)
                 if gf is None or not gf.get_path():
                     return
-                dest = Path(gf.get_path())
-                ext = dest.suffix.lower()
-                if not ext:
-                    dest = dest.with_suffix(".png")
-                    ext = ".png"
-                if ext in (".jpg", ".jpeg"):
-                    surf = self._render_flattened_surface(opaque_white_bg=True)
-                    if surf is None:
-                        return
-                    pb = cairo_surface_to_pixbuf(surf)
-                    pb.savev(str(dest), "jpeg", ["quality"], ["95"])
-                else:
-                    surf = self._render_flattened_surface(opaque_white_bg=False)
-                    if surf is None:
-                        return
-                    surf.write_to_png(str(dest))
+                dest = self._save_snip_to_path(Path(gf.get_path()))
+                if dest is None:
+                    return
                 self._source_path = dest
                 self._update_window_title()
                 self._show_toast(t("toast.saved", name=dest.name))
@@ -3656,6 +3877,55 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 self._show_toast(t("toast.save_err", detail=str(exc)), duration_ms=3200)
 
         fd.save(self, None, _on_done)
+
+    def _save_snip_to_path(self, dest: Path) -> Path | None:
+        """Dispatch real format encoding for PNG, JPEG (alpha-flattened), BMP, and WebP."""
+        ext = dest.suffix.lower()
+        if not ext:
+            dest = dest.with_suffix(".png")
+            ext = ".png"
+
+        if ext in (".jpg", ".jpeg"):
+            surf = self._render_flattened_surface(opaque_white_bg=True)
+            if surf is None:
+                return None
+            pb = cairo_surface_to_pixbuf(surf)
+            pb.savev(str(dest), "jpeg", ["quality"], ["95"])
+            return dest
+
+        if ext == ".bmp":
+            if _has_writable_pixbuf_format("bmp"):
+                surf = self._render_flattened_surface(opaque_white_bg=True)
+                if surf is None:
+                    return None
+                pb = cairo_surface_to_pixbuf(surf)
+                pb.savev(str(dest), "bmp", [], [])
+                return dest
+            dest = dest.with_suffix(".png")
+            ext = ".png"
+
+        if ext == ".webp":
+            if _has_writable_pixbuf_format("webp"):
+                surf = self._render_flattened_surface(opaque_white_bg=False)
+                if surf is None:
+                    return None
+                pb = cairo_surface_to_pixbuf(surf)
+                try:
+                    pb.savev(str(dest), "webp", ["quality"], ["92"])
+                except Exception:
+                    pb.savev(str(dest), "webp", [], [])
+                return dest
+            dest = dest.with_suffix(".png")
+            ext = ".png"
+
+        if ext != ".png":
+            dest = dest.with_name(f"{dest.name}.png")
+
+        surf = self._render_flattened_surface(opaque_white_bg=False)
+        if surf is None:
+            return None
+        surf.write_to_png(str(dest))
+        return dest
 
     def _open_image_dialog(self) -> None:
         t = self.i18n.t
@@ -3709,6 +3979,45 @@ class Aero7SnippingWindow(Aero7AppWindow):
     # Editor Canvas Rendering & Real-Time Vector Annotation / Stroke Eraser
     # ------------------------------------------------------------------
 
+    def _invalidate_ink_cache(self) -> None:
+        self._ink_cache_dirty = True
+
+    def _ensure_ink_cache(self) -> cairo.ImageSurface | None:
+        """Render completed strokes once to an offscreen ARGB32 surface until invalidated."""
+        if self._img_w <= 0 or self._img_h <= 0 or not self.strokes:
+            self._ink_cache_surface = None
+            self._ink_cache_dirty = False
+            return None
+        if (
+            not self._ink_cache_dirty
+            and self._ink_cache_surface is not None
+            and self._ink_cache_surface.get_width() == self._img_w
+            and self._ink_cache_surface.get_height() == self._img_h
+        ):
+            return self._ink_cache_surface
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, self._img_w, self._img_h)
+        icr = cairo.Context(surf)
+        for st in self.strokes:
+            draw_stroke(icr, st)
+        self._ink_cache_surface = surf
+        self._ink_cache_dirty = False
+        return surf
+
+    def _push_undo(self, entry: tuple[Any, ...]) -> None:
+        self._undo_stack.append(entry)
+        if len(self._undo_stack) > MAX_UNDO_STACK:
+            del self._undo_stack[:-MAX_UNDO_STACK]
+
+    def _push_redo(self, entry: tuple[Any, ...]) -> None:
+        self._redo_stack.append(entry)
+        if len(self._redo_stack) > MAX_UNDO_STACK:
+            del self._redo_stack[:-MAX_UNDO_STACK]
+
+    def _commit_eraser_batch(self) -> None:
+        if self._eraser_drag_removed:
+            self._push_undo(("erase_batch", list(self._eraser_drag_removed)))
+            self._eraser_drag_removed.clear()
+
     def _draw_editor_canvas(self, _widget: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
         # Soft Win7 ice-blue workspace background (#eef3fa)
         cr.set_source_rgb(0xEE / 255.0, 0xF3 / 255.0, 0xFA / 255.0)
@@ -3742,7 +4051,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         cr.fill()
         cr.restore()
 
-        # Base screenshot + real-time vector ink strokes clipped strictly to image bounds
+        # Base screenshot + cached completed ink + live active stroke clipped to image bounds
         cr.save()
         cr.translate(img_x, img_y)
         cr.rectangle(0, 0, self._img_w, self._img_h)
@@ -3750,8 +4059,10 @@ class Aero7SnippingWindow(Aero7AppWindow):
         cr.set_source_surface(self._base_surface, 0, 0)
         cr.paint()
 
-        for st in self.strokes:
-            draw_stroke(cr, st)
+        ink_cache = self._ensure_ink_cache()
+        if ink_cache is not None:
+            cr.set_source_surface(ink_cache, 0, 0)
+            cr.paint()
         if self._active_stroke is not None:
             draw_stroke(cr, self._active_stroke)
         cr.restore()
@@ -3804,6 +4115,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         ix, iy = self._widget_to_image(start_x, start_y)
 
         if self.active_tool == "eraser":
+            self._eraser_drag_removed = []
             self._eraser_prev = (ix, iy)
             self._erase_strokes_along(ix, iy, ix, iy)
             return
@@ -3869,6 +4181,10 @@ class Aero7SnippingWindow(Aero7AppWindow):
     def _on_canvas_drag_end(self, _gesture: Gtk.GestureDrag, offset_x: float, offset_y: float) -> None:
         if self.active_tool == "eraser":
             self._eraser_prev = None
+            if self._eraser_drag_removed:
+                self._commit_eraser_batch()
+                self._sync_ui_state()
+                self._update_editor_status()
             return
 
         if self._active_stroke is None:
@@ -3893,7 +4209,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 finished.points.append((cx, cy))
 
         self.strokes.append(finished)
-        self._undo_stack.append(("add", finished))
+        self._invalidate_ink_cache()
+        self._push_undo(("add", finished))
         self._redo_stack.clear()
         self._sync_ui_state()
         self._update_editor_status()
@@ -3905,10 +4222,11 @@ class Aero7SnippingWindow(Aero7AppWindow):
             st = self.strokes[idx]
             if stroke_hit_test(st, x1, y1, x2, y2):
                 removed = self.strokes.pop(idx)
-                self._undo_stack.append(("erase", idx, removed))
+                self._eraser_drag_removed.append((idx, removed))
                 self._redo_stack.clear()
                 erased_any = True
         if erased_any:
+            self._invalidate_ink_cache()
             self._sync_ui_state()
             self._update_editor_status()
             self.canvas.queue_draw()
@@ -3918,6 +4236,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def undo(self) -> None:
+        self._commit_eraser_batch()
         if not self._undo_stack:
             return
         action = self._undo_stack.pop()
@@ -3930,17 +4249,24 @@ class Aero7SnippingWindow(Aero7AppWindow):
             except ValueError:
                 if self.strokes:
                     self.strokes.pop()
-            self._redo_stack.append(("add", st))
+            self._push_redo(("add", st))
         elif kind == "erase":
             idx, st = action[1], action[2]
             insert_at = max(0, min(len(self.strokes), idx))
             self.strokes.insert(insert_at, st)
-            self._redo_stack.append(("erase", insert_at, st))
+            self._push_redo(("erase", insert_at, st))
+        elif kind == "erase_batch":
+            batch: list[tuple[int, Stroke]] = action[1]
+            for idx, st in reversed(batch):
+                insert_at = max(0, min(len(self.strokes), idx))
+                self.strokes.insert(insert_at, st)
+            self._push_redo(("erase_batch", list(batch)))
         elif kind == "clear":
             old_strokes: list[Stroke] = action[1]
             self.strokes = list(old_strokes)
-            self._redo_stack.append(("clear", list(old_strokes)))
+            self._push_redo(("clear", list(old_strokes)))
 
+        self._invalidate_ink_cache()
         self._sync_ui_state()
         self._update_editor_status()
         self.canvas.queue_draw()
@@ -3953,30 +4279,45 @@ class Aero7SnippingWindow(Aero7AppWindow):
         if kind == "add":
             st: Stroke = action[1]
             self.strokes.append(st)
-            self._undo_stack.append(("add", st))
+            self._push_undo(("add", st))
         elif kind == "erase":
             idx, st = action[1], action[2]
             try:
                 cur_idx = self.strokes.index(st)
                 self.strokes.pop(cur_idx)
-                self._undo_stack.append(("erase", cur_idx, st))
+                self._push_undo(("erase", cur_idx, st))
             except ValueError:
                 pass
+        elif kind == "erase_batch":
+            batch: list[tuple[int, Stroke]] = action[1]
+            re_removed: list[tuple[int, Stroke]] = []
+            for _idx, st in batch:
+                try:
+                    cur_idx = self.strokes.index(st)
+                    self.strokes.pop(cur_idx)
+                    re_removed.append((cur_idx, st))
+                except ValueError:
+                    pass
+            if re_removed:
+                self._push_undo(("erase_batch", re_removed))
         elif kind == "clear":
             old = list(self.strokes)
             self.strokes.clear()
-            self._undo_stack.append(("clear", old))
+            self._push_undo(("clear", old))
 
+        self._invalidate_ink_cache()
         self._sync_ui_state()
         self._update_editor_status()
         self.canvas.queue_draw()
 
     def clear_annotations(self) -> None:
+        self._commit_eraser_batch()
         if not self.strokes:
             return
         old = list(self.strokes)
         self.strokes.clear()
-        self._undo_stack.append(("clear", old))
+        self._invalidate_ink_cache()
+        self._push_undo(("clear", old))
         self._redo_stack.clear()
         self._sync_ui_state()
         self._update_editor_status()
@@ -4291,6 +4632,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._crop_overlay = None
         self._abort_portal_request()
         self._close_popover()
+        self._ink_cache_surface = None
+        self._ink_cache_dirty = True
         if self.gsettings is not None and self._lang_sig_id:
             try:
                 self.gsettings.disconnect(self._lang_sig_id)

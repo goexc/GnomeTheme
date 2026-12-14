@@ -47,6 +47,7 @@ from common.aero7_window import (  # noqa: E402
     BaseI18n,
     Win32MenuPopover,
     make_color_icon,
+    snap_logical_dimension,
 )
 
 APP_ID = "org.aero7.Calculator"
@@ -1122,7 +1123,7 @@ class CalcEngine:
             return
         if self.mode == "programmer":
             raw = self.entry_str.strip()
-            if not raw or raw == "-":
+            if not raw or raw in ("-", "-0"):
                 self.current_int = 0
                 return
             try:
@@ -1403,7 +1404,12 @@ class CalcEngine:
                 self.typing = True
                 self.current_token = None
             else:
-                candidate = ("" if self.entry_str == "0" else self.entry_str) + ch
+                if self.entry_str == "0":
+                    candidate = ch
+                elif self.entry_str == "-0":
+                    candidate = "-" + ch
+                else:
+                    candidate = self.entry_str + ch
                 # Enforce active word bit width while typing
                 try:
                     val = int(candidate, self.prog_base)
@@ -1527,6 +1533,34 @@ class CalcEngine:
             self._sync_entry_to_value()
             return
         if self.mode == "programmer":
+            if self.prog_base == 10:
+                if self.typing:
+                    if self.entry_str == "0":
+                        self.entry_str = "-0"
+                    elif self.entry_str == "-0":
+                        self.entry_str = "0"
+                    elif self.entry_str.startswith("-"):
+                        pos_part = self.entry_str[1:]
+                        max_s = (1 << (self.prog_bits - 1)) - 1
+                        try:
+                            if int(pos_part, 10) <= max_s:
+                                self.entry_str = pos_part
+                        except ValueError:
+                            pass
+                    else:
+                        self.entry_str = "-" + self.entry_str
+                    self._sync_entry_to_value()
+                    self.current_dec = Decimal(self.current_int)
+                    return
+                if self.current_int == 0:
+                    if self.just_evaluated:
+                        self.history_text = ""
+                        self.just_evaluated = False
+                    self.entry_str = "-0"
+                    self.typing = True
+                    self.current_token = None
+                    self._sync_entry_to_value()
+                    return
             self._sync_entry_to_value()
             self.current_int = self._to_signed(-self.current_int)
             self.current_dec = Decimal(self.current_int)
@@ -1570,7 +1604,7 @@ class CalcEngine:
             if op == "Mod":
                 if b == 0:
                     raise CalcError("err.div_zero")
-                return self._check_dec_range(a % b)
+                return self._check_dec_range(CALC_CTX.remainder(a, b))
             if op == "pow":
                 if a == 0 and b == 0:
                     return Decimal(1)
@@ -1896,9 +1930,11 @@ class CalcEngine:
                         raise CalcError("err.overflow")
                     res = self._check_dec_range(Decimal(math.factorial(n)))
                 else:
-                    fx = float(x)
-                    if fx > 170.0:
+                    if x > Decimal(170):
                         raise CalcError("err.overflow")
+                    if x < Decimal(-170):
+                        raise CalcError("err.invalid")
+                    fx = float(x)
                     res = _snap_trig_float(math.gamma(fx + 1.0))
                 label = f"fact({src_tok})"
             elif fn == "ln":
@@ -1930,40 +1966,59 @@ class CalcEngine:
                     res = x.to_integral_value(rounding="ROUND_DOWN")
                     label = f"int({src_tok})"
             elif fn == "dms":
-                fx = float(x)
-                sign = -1.0 if fx < 0 else 1.0
-                afx = abs(fx)
+                sign = Decimal(-1) if x < 0 else Decimal(1)
+                ax = abs(x)
                 if inv:
-                    d_i = math.floor(afx)
-                    rem = (afx - d_i) * 100.0
-                    m_i = math.floor(rem + 1e-12)
-                    s_f = (rem - m_i) * 100.0
-                    deg_val = sign * (d_i + m_i / 60.0 + s_f / 3600.0)
-                    res = _snap_trig_float(deg_val)
+                    d_i = ax.to_integral_value(rounding="ROUND_DOWN")
+                    rem = CALC_CTX.multiply(CALC_CTX.subtract(ax, d_i), Decimal(100))
+                    m_i = rem.to_integral_value(rounding="ROUND_DOWN")
+                    s_f = CALC_CTX.multiply(CALC_CTX.subtract(rem, m_i), Decimal(100))
+                    deg_val = CALC_CTX.multiply(
+                        sign,
+                        CALC_CTX.add(
+                            CALC_CTX.add(d_i, CALC_CTX.divide(m_i, Decimal(60))),
+                            CALC_CTX.divide(s_f, Decimal(3600)),
+                        ),
+                    )
+                    res = self._check_dec_range(deg_val)
                     label = f"degrees({src_tok})"
                 else:
-                    d_i = math.floor(afx)
-                    m_full = (afx - d_i) * 60.0
-                    m_i = math.floor(m_full + 1e-12)
-                    s_f = (m_full - m_i) * 60.0
-                    dms_val = sign * (d_i + m_i / 100.0 + s_f / 10000.0)
-                    res = _snap_trig_float(dms_val)
+                    d_i = ax.to_integral_value(rounding="ROUND_DOWN")
+                    m_full = CALC_CTX.multiply(CALC_CTX.subtract(ax, d_i), Decimal(60))
+                    m_i = m_full.to_integral_value(rounding="ROUND_DOWN")
+                    s_f = CALC_CTX.multiply(CALC_CTX.subtract(m_full, m_i), Decimal(60))
+                    if s_f >= Decimal(60):
+                        s_f = CALC_CTX.subtract(s_f, Decimal(60))
+                        m_i = CALC_CTX.add(m_i, Decimal(1))
+                    if m_i >= Decimal(60):
+                        m_i = CALC_CTX.subtract(m_i, Decimal(60))
+                        d_i = CALC_CTX.add(d_i, Decimal(1))
+                    dms_val = CALC_CTX.multiply(
+                        sign,
+                        CALC_CTX.add(
+                            CALC_CTX.add(d_i, CALC_CTX.divide(m_i, Decimal(100))),
+                            CALC_CTX.divide(s_f, Decimal(10000)),
+                        ),
+                    )
+                    res = self._check_dec_range(dms_val)
                     label = f"dms({src_tok})"
             elif fn in ("sin", "cos", "tan"):
-                fx = float(x)
                 if inv:
                     if fn == "sin":
-                        if fx < -1.0 or fx > 1.0:
+                        if x < Decimal(-1) or x > Decimal(1):
                             raise CalcError("err.invalid")
-                        rad = math.asin(fx)
+                        rad = math.asin(float(x))
                         label = f"sin⁻¹({src_tok})"
                     elif fn == "cos":
-                        if fx < -1.0 or fx > 1.0:
+                        if x < Decimal(-1) or x > Decimal(1):
                             raise CalcError("err.invalid")
-                        rad = math.acos(fx)
+                        rad = math.acos(float(x))
                         label = f"cos⁻¹({src_tok})"
                     else:
-                        rad = math.atan(fx)
+                        if abs(x) > Decimal("1e308"):
+                            rad = (math.pi / 2.0) if x > 0 else (-math.pi / 2.0)
+                        else:
+                            rad = math.atan(float(x))
                         label = f"tan⁻¹({src_tok})"
                     if self.angle_mode == "deg":
                         out = math.degrees(rad)
@@ -1973,42 +2028,85 @@ class CalcEngine:
                         out = rad
                     res = _snap_trig_float(out)
                 else:
+                    # Range-reduce in Decimal under CALC_CTX before converting to float
                     if self.angle_mode == "deg":
-                        norm_deg = fx % 360.0
+                        period = Decimal(360)
+                        rem = CALC_CTX.remainder(x, period)
+                        if rem < 0:
+                            rem = CALC_CTX.add(rem, period)
+                        norm_deg = float(rem)
                         if fn == "tan" and (abs(norm_deg - 90.0) < 1e-12 or abs(norm_deg - 270.0) < 1e-12):
                             raise CalcError("err.invalid")
                         rad = math.radians(norm_deg)
                     elif self.angle_mode == "grad":
-                        norm_grad = fx % 400.0
+                        period = Decimal(400)
+                        rem = CALC_CTX.remainder(x, period)
+                        if rem < 0:
+                            rem = CALC_CTX.add(rem, period)
+                        norm_grad = float(rem)
                         if fn == "tan" and (abs(norm_grad - 100.0) < 1e-12 or abs(norm_grad - 300.0) < 1e-12):
                             raise CalcError("err.invalid")
                         rad = norm_grad * math.pi / 200.0
                     else:
-                        rad = fx
+                        two_pi = CALC_CTX.multiply(PI_DEC, Decimal(2))
+                        rem = CALC_CTX.remainder(x, two_pi)
+                        if rem < 0:
+                            rem = CALC_CTX.add(rem, two_pi)
+                        rad = float(rem)
                         if fn == "tan" and abs(math.cos(rad)) < 1e-15:
                             raise CalcError("err.invalid")
                     out = getattr(math, fn)(rad)
                     res = _snap_trig_float(out)
                     label = f"{fn}({src_tok})"
             elif fn in ("sinh", "cosh", "tanh"):
-                fx = float(x)
                 try:
                     if inv:
                         if fn == "sinh":
-                            res = _snap_trig_float(math.asinh(fx))
+                            if abs(x) > Decimal("1e150"):
+                                ln_val = CALC_CTX.add(CALC_CTX.ln(abs(x)), CALC_CTX.ln(Decimal(2)))
+                                res = self._check_dec_range(-ln_val if x < 0 else ln_val)
+                            else:
+                                res = _snap_trig_float(math.asinh(float(x)))
                             label = f"sinh⁻¹({src_tok})"
                         elif fn == "cosh":
-                            if fx < 1.0:
+                            if x < Decimal(1):
                                 raise CalcError("err.invalid")
-                            res = _snap_trig_float(math.acosh(fx))
+                            if x > Decimal("1e150"):
+                                res = self._check_dec_range(
+                                    CALC_CTX.add(CALC_CTX.ln(x), CALC_CTX.ln(Decimal(2)))
+                                )
+                            else:
+                                res = _snap_trig_float(math.acosh(float(x)))
                             label = f"cosh⁻¹({src_tok})"
                         else:
-                            if fx <= -1.0 or fx >= 1.0:
+                            if x <= Decimal(-1) or x >= Decimal(1):
                                 raise CalcError("err.invalid")
-                            res = _snap_trig_float(math.atanh(fx))
+                            res = _snap_trig_float(math.atanh(float(x)))
                             label = f"tanh⁻¹({src_tok})"
                     else:
-                        res = _snap_trig_float(getattr(math, fn)(fx))
+                        if fn == "tanh":
+                            if x >= Decimal(40):
+                                res = Decimal(1)
+                            elif x <= Decimal(-40):
+                                res = Decimal(-1)
+                            else:
+                                res = _snap_trig_float(math.tanh(float(x)))
+                        elif abs(x) > Decimal(709):
+                            # Use high-precision Decimal exp up to MAX_ABS_DEC; cleanly overflows beyond
+                            if abs(x) > Decimal(23050):
+                                raise CalcError("err.overflow")
+                            ex = CALC_CTX.exp(x)
+                            enx = CALC_CTX.exp(-x)
+                            if fn == "sinh":
+                                res = self._check_dec_range(
+                                    CALC_CTX.divide(CALC_CTX.subtract(ex, enx), Decimal(2))
+                                )
+                            else:
+                                res = self._check_dec_range(
+                                    CALC_CTX.divide(CALC_CTX.add(ex, enx), Decimal(2))
+                                )
+                        else:
+                            res = _snap_trig_float(getattr(math, fn)(float(x)))
                         label = f"{fn}({src_tok})"
                 except OverflowError as exc:
                     raise CalcError("err.overflow") from exc
@@ -2086,9 +2184,12 @@ class CalcEngine:
             return
         try:
             self._sync_entry_to_value()
-            cur = Decimal(self.current_int) if self.mode == "programmer" else self.current_dec
             base = self.memory if self.memory is not None else Decimal(0)
-            self.memory = self._check_dec_range(CALC_CTX.add(base, cur))
+            if self.mode == "programmer":
+                base_int = self._to_signed(int(base))
+                self.memory = Decimal(self._to_signed(base_int + self.current_int))
+            else:
+                self.memory = self._check_dec_range(CALC_CTX.add(base, self.current_dec))
             self.typing = False
             self.exp_entering = False
         except CalcError as err:
@@ -2099,9 +2200,12 @@ class CalcEngine:
             return
         try:
             self._sync_entry_to_value()
-            cur = Decimal(self.current_int) if self.mode == "programmer" else self.current_dec
             base = self.memory if self.memory is not None else Decimal(0)
-            self.memory = self._check_dec_range(CALC_CTX.subtract(base, cur))
+            if self.mode == "programmer":
+                base_int = self._to_signed(int(base))
+                self.memory = Decimal(self._to_signed(base_int - self.current_int))
+            else:
+                self.memory = self._check_dec_range(CALC_CTX.subtract(base, self.current_dec))
             self.typing = False
             self.exp_entering = False
         except CalcError as err:
@@ -2251,7 +2355,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.client_box.append(self.root_body)
 
         # Main Calculator Column
-        self.main_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        self.main_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.main_col.add_css_class("calc-main-col")
         self.main_col.set_hexpand(True)
         self.main_col.set_vexpand(True)
@@ -2267,7 +2371,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self._build_bit_panel()
 
         # 2d. Keypad Area (Left Mode Extensions + Standard 5x6 Pad)
-        self.keypad_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        self.keypad_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.keypad_row.set_hexpand(True)
         self.keypad_row.set_vexpand(True)
         self.main_col.append(self.keypad_row)
@@ -2283,8 +2387,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.history_scroll = Gtk.ScrolledWindow()
         self.history_scroll.add_css_class("calc-history-pane")
         self.history_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.history_scroll.set_min_content_height(74)
-        self.history_scroll.set_max_content_height(74)
+        self.history_scroll.set_min_content_height(60)
+        self.history_scroll.set_max_content_height(60)
         self.history_scroll.set_hexpand(True)
         self.history_scroll.set_visible(False)
 
@@ -2483,8 +2587,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         sci_grid = Gtk.Grid()
         sci_grid.set_row_homogeneous(True)
         sci_grid.set_column_homogeneous(True)
-        sci_grid.set_row_spacing(5)
-        sci_grid.set_column_spacing(5)
+        sci_grid.set_row_spacing(4)
+        sci_grid.set_column_spacing(4)
         sci_grid.set_hexpand(True)
         sci_grid.set_vexpand(True)
         sci_grid.attach(angle_frame, 0, 0, 5, 1)
@@ -2537,13 +2641,13 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.keypad_row.append(self.sci_box)
 
     def _build_programmer_pad(self) -> None:
-        self.prog_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        self.prog_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.prog_box.set_hexpand(True)
         self.prog_box.set_vexpand(True)
         self.prog_box.set_visible(False)
 
         # Far-left vertical selector strip (Hex/Dec/Oct/Bin + Qword/Dword/Word/Byte)
-        radio_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        radio_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         radio_col.set_vexpand(True)
         radio_col.set_size_request(82, -1)
 
@@ -2601,8 +2705,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         prog_grid = Gtk.Grid()
         prog_grid.set_row_homogeneous(True)
         prog_grid.set_column_homogeneous(True)
-        prog_grid.set_row_spacing(5)
-        prog_grid.set_column_spacing(5)
+        prog_grid.set_row_spacing(4)
+        prog_grid.set_column_spacing(4)
         prog_grid.set_hexpand(True)
         prog_grid.set_vexpand(True)
 
@@ -2647,8 +2751,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.std_grid = Gtk.Grid()
         self.std_grid.set_row_homogeneous(True)
         self.std_grid.set_column_homogeneous(True)
-        self.std_grid.set_row_spacing(5)
-        self.std_grid.set_column_spacing(5)
+        self.std_grid.set_row_spacing(4)
+        self.std_grid.set_column_spacing(4)
         self.std_grid.set_hexpand(True)
         self.std_grid.set_vexpand(True)
 
@@ -2704,7 +2808,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def _build_side_panel(self) -> None:
-        self.side_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self.side_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.side_panel.add_css_class("calc-side-panel")
         self.side_panel.set_size_request(226, -1)
         self.side_panel.set_vexpand(True)
@@ -3132,17 +3236,17 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             self,
             title=self._t("about.title"),
             icon_name="org.gnome.Calculator",
-            width=404,
+            width=336,
             modal=True,
             resizable=False,
             white_client=True,
         )
 
-        banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         banner.add_css_class("calc-about-banner")
         banner.set_vexpand(True)
 
-        ico = make_color_icon("org.gnome.Calculator", 48, "aero7-app-icon")
+        ico = make_color_icon("org.gnome.Calculator", 40, "aero7-app-icon")
         ico.set_valign(Gtk.Align.START)
         banner.append(ico)
 
@@ -3205,21 +3309,21 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self._update_window_size()
 
     def _update_window_size(self) -> None:
-        # Calibrated to Win7 Ultimate SP1 2K@125% proportions (compact landscape keys):
-        # Standard ~278x376, Scientific ~522x376, Programmer ~522x456
+        # Calibrated to Win7 Ultimate SP1 125% UI baseline on 100% integer screen (ADR-0003):
+        # Standard 278x376, Scientific 524x376, Programmer 524x464
         has_side = self.side_panel_mode != "none"
-        side_w = 240 if has_side else 0
+        side_w = 236 if has_side else 0
         hist_h = 82 if self.show_history else 0
         if self.engine.mode == "standard":
             w = 278 + side_w
             h = (394 if has_side else 376) + hist_h
         elif self.engine.mode == "scientific":
-            w = 522 + side_w
+            w = 524 + side_w
             h = (394 if has_side else 376) + hist_h
         else:
-            w = 522 + side_w
-            h = 456 + hist_h
-        self.set_default_size(w, h)
+            w = 524 + side_w
+            h = 464 + hist_h
+        self.set_default_size(snap_logical_dimension(w), snap_logical_dimension(h))
 
     def _toggle_digit_grouping(self) -> None:
         self.engine.digit_grouping = not self.engine.digit_grouping

@@ -3,14 +3,14 @@
 Aero7 Photo Viewer - 1:1 Native GTK4 Windows 7 Ultimate Photo Viewer for AlmaLinux 10
 
 Features:
-  - Authentic Aero7AppWindow 4-sided crystal glass frame + 30px titlebar
-  - 31px Windows 7 Ice-Blue Gloss Command Bar (File, Open, Rotate, Info, Slideshow, Help)
+  - Authentic Aero7AppWindow 4-sided crystal glass frame + 36px titlebar (ADR-0003 Win7 125%)
+  - 36px Windows 7 Ice-Blue Gloss Command Bar (File, Open, Rotate, Info, Slideshow, Help)
   - Soft-ice-blue (#eef3fa) high-quality Cairo photo canvas supporting PNG, JPEG, WebP,
     GIF, BMP, SVG, TIFF, ICO with Win7 drop shadow, EXIF auto-orientation, fit-to-window,
     cursor-centered mouse-wheel zoom (10%-800%), click-and-drag panning, real 90° rotation,
     and automatic natural-sorted sibling folder browsing
-  - Iconic 58px Windows 7 bottom floating frosted-glass control capsule with protruding
-    42x42 crystal-blue circular Play Slideshow orb, vertical Win7 zoom slider popover
+  - Iconic 54px Windows 7 bottom floating frosted-glass control capsule with protruding
+    44x44 crystal-blue circular Play Slideshow orb, vertical Win7 zoom slider popover
     (10%-400% + Actual Size 1:1 + Fit to Window), Prev/Next, Rotate CCW/CW, Delete to Trash
   - Fullscreen dark (#080c12) Slideshow Mode with 3.5s auto-advance, smooth cross-fade,
     auto-hiding dark glass HUD, and Escape exit
@@ -46,6 +46,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.aero7_pixbuf import pixbuf_to_cairo_surface  # noqa: E402
 from common.aero7_window import (  # noqa: E402
     Aero7AppWindow,
     Aero7DialogWindow,
@@ -68,6 +69,8 @@ HUD_HIDE_MS = 2600
 PRELOAD_RADIUS = 2
 PRELOAD_CACHE_MAX = 7
 PRELOAD_MAX_BYTES = 64 * 1024 * 1024
+PRELOAD_MAX_DECODED_BYTES = 256 * 1024 * 1024
+PRELOAD_SINGLE_MAX_DECODED_BYTES = 128 * 1024 * 1024
 CROP_HANDLE_RADIUS = 7.0
 CROP_MIN_PX = 4
 
@@ -698,22 +701,9 @@ def _detect_format(path: Path) -> str:
     return FORMAT_LABELS.get(path.suffix.lower(), path.suffix.lstrip(".").upper() or "IMAGE")
 
 
-def pixbuf_to_cairo_surface(pixbuf: GdkPixbuf.Pixbuf) -> cairo.ImageSurface | None:
-    """Convert any GdkPixbuf.Pixbuf to a premultiplied Cairo ImageSurface purely in C."""
-    for keys, vals in ((["compression"], ["0"]), ([], [])):
-        try:
-            ok, data = pixbuf.save_to_bufferv("png", keys, vals)
-            if ok and data:
-                return cairo.ImageSurface.create_from_png(io.BytesIO(data))
-        except Exception:
-            continue
-    return None
-
-
 @dataclass
 class _DecodedImage:
     pixbuf: GdkPixbuf.Pixbuf
-    surface: cairo.ImageSurface
     img_w: int
     img_h: int
     has_alpha: bool
@@ -721,10 +711,11 @@ class _DecodedImage:
     file_mtime: float
     mtime_ns: int
     file_format: str
+    decoded_bytes: int
 
 
 def _decode_image_bundle(path: Path) -> _DecodedImage:
-    """Decode an image file into an EXIF-oriented GdkPixbuf + Cairo surface (thread-safe)."""
+    """Decode an image file into an EXIF-oriented GdkPixbuf (thread-safe; Cairo surface built lazily)."""
     st = path.stat()
     pb = GdkPixbuf.Pixbuf.new_from_file(str(path))
     if pb is None:
@@ -735,19 +726,18 @@ def _decode_image_bundle(path: Path) -> _DecodedImage:
             pb = oriented
     except Exception:
         pass
-    surface = pixbuf_to_cairo_surface(pb)
-    if surface is None:
-        raise RuntimeError("Failed to create Cairo surface")
+    img_w = pb.get_width()
+    img_h = pb.get_height()
     return _DecodedImage(
         pixbuf=pb,
-        surface=surface,
-        img_w=pb.get_width(),
-        img_h=pb.get_height(),
+        img_w=img_w,
+        img_h=img_h,
         has_alpha=bool(pb.get_has_alpha()),
         file_size=st.st_size,
         file_mtime=st.st_mtime,
         mtime_ns=st.st_mtime_ns,
         file_format=_detect_format(path),
+        decoded_bytes=max(1, img_w * img_h * 4),
     )
 
 
@@ -792,61 +782,104 @@ def _save_pixbuf_as_format(
     dest: Path,
     webp_unsupported_msg: str,
 ) -> None:
-    """Export a GdkPixbuf as PNG, JPEG, WebP, or BMP with zero third-party Python dependencies."""
+    """Atomically export a GdkPixbuf as PNG, JPEG, WebP, or BMP with zero third-party Python dependencies."""
     ext_low = dest.suffix.lower()
-    if ext_low in (".jpg", ".jpeg"):
-        rgb = _flatten_pixbuf_for_jpeg(pb)
-        rgb.savev(str(dest), "jpeg", ["quality"], ["95"])
-        return
-    if ext_low == ".bmp":
-        pb.savev(str(dest), "bmp", [], [])
-        return
-    if ext_low == ".webp":
-        if _has_writable_pixbuf_format("webp"):
-            for opts, vals in ((["quality"], ["92"]), ([], [])):
-                try:
-                    pb.savev(str(dest), "webp", opts, vals)
-                    return
-                except Exception:
-                    continue
-        cwebp = shutil.which("cwebp")
-        ffmpeg = shutil.which("ffmpeg")
-        magick = shutil.which("magick") or shutil.which("convert")
-        if cwebp or ffmpeg or magick:
-            tmp_path: str | None = None
-            try:
-                with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
-                    tmp_path = tf.name
-                pb.savev(tmp_path, "png", [], [])
-                if cwebp:
-                    cmd = [cwebp, "-quiet", "-q", "92", tmp_path, "-o", str(dest)]
-                elif ffmpeg:
-                    cmd = [ffmpeg, "-y", "-loglevel", "error", "-i", tmp_path, "-quality", "92", str(dest)]
-                else:
-                    cmd = [magick, tmp_path, "-quality", "92", str(dest)]
-                proc = subprocess.run(cmd, capture_output=True, text=True)
-                if proc.returncode == 0 and dest.is_file():
-                    return
-                err_msg = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-                raise RuntimeError(err_msg)
-            finally:
-                if tmp_path:
+    orig_mode: int | None = None
+    try:
+        orig_mode = dest.stat().st_mode & 0o7777
+    except OSError:
+        orig_mode = None
+
+    fd, tmp_dest_name = tempfile.mkstemp(
+        dir=str(dest.parent),
+        prefix=f".aero7-pv-{dest.stem[:24]}-",
+        suffix=ext_low or ".png",
+    )
+    os.close(fd)
+    tmp_dest = Path(tmp_dest_name)
+    replaced = False
+
+    try:
+        if ext_low in (".jpg", ".jpeg"):
+            rgb = _flatten_pixbuf_for_jpeg(pb)
+            rgb.savev(str(tmp_dest), "jpeg", ["quality"], ["95"])
+        elif ext_low == ".bmp":
+            pb.savev(str(tmp_dest), "bmp", [], [])
+        elif ext_low == ".webp":
+            saved_webp = False
+            if _has_writable_pixbuf_format("webp"):
+                for opts, vals in ((["quality"], ["92"]), ([], [])):
                     try:
-                        os.unlink(tmp_path)
-                    except OSError:
-                        pass
-        raise RuntimeError(webp_unsupported_msg)
-    pb.savev(str(dest), "png", [], [])
+                        pb.savev(str(tmp_dest), "webp", opts, vals)
+                        saved_webp = True
+                        break
+                    except Exception:
+                        continue
+            if not saved_webp:
+                cwebp = shutil.which("cwebp")
+                ffmpeg = shutil.which("ffmpeg")
+                magick = shutil.which("magick") or shutil.which("convert")
+                if not (cwebp or ffmpeg or magick):
+                    raise RuntimeError(webp_unsupported_msg)
+                tmp_png: str | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                        tmp_png = tf.name
+                    pb.savev(tmp_png, "png", [], [])
+                    if cwebp:
+                        cmd = [cwebp, "-quiet", "-q", "92", tmp_png, "-o", str(tmp_dest)]
+                    elif ffmpeg:
+                        cmd = [ffmpeg, "-y", "-loglevel", "error", "-i", tmp_png, "-quality", "92", str(tmp_dest)]
+                    else:
+                        cmd = [magick, tmp_png, "-quality", "92", str(tmp_dest)]
+                    proc = subprocess.run(cmd, capture_output=True, text=True)
+                    if proc.returncode != 0 or not tmp_dest.is_file() or tmp_dest.stat().st_size == 0:
+                        err_msg = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+                        raise RuntimeError(err_msg)
+                finally:
+                    if tmp_png:
+                        try:
+                            os.unlink(tmp_png)
+                        except OSError:
+                            pass
+        else:
+            pb.savev(str(tmp_dest), "png", [], [])
+
+        if orig_mode is not None:
+            try:
+                os.chmod(tmp_dest, orig_mode)
+            except OSError:
+                pass
+        os.replace(tmp_dest, dest)
+        replaced = True
+    finally:
+        if not replaced:
+            try:
+                tmp_dest.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 class PhotoPreloadCache:
     """
     Thread-safe LRU cache with background asynchronous preloading for +/-2 adjacent
-    sibling images. Automatically invalidates stale files, deletions, and directory changes.
+    sibling images, bounded by both entry count and total decoded RGBA byte budget.
+    Automatically invalidates stale files, deletions, and directory changes.
     """
 
-    def __init__(self, max_entries: int = PRELOAD_CACHE_MAX) -> None:
+    def __init__(
+        self,
+        max_entries: int = PRELOAD_CACHE_MAX,
+        max_decoded_bytes: int = PRELOAD_MAX_DECODED_BYTES,
+        single_max_decoded_bytes: int = PRELOAD_SINGLE_MAX_DECODED_BYTES,
+    ) -> None:
         self._max_entries = max(3, max_entries)
+        self._max_decoded_bytes = max(16 * 1024 * 1024, max_decoded_bytes)
+        self._single_max_decoded_bytes = min(
+            self._max_decoded_bytes,
+            max(8 * 1024 * 1024, single_max_decoded_bytes),
+        )
+        self._total_decoded_bytes = 0
         self._lock = threading.Lock()
         self._cache: OrderedDict[Path, _DecodedImage] = OrderedDict()
         self._inflight: set[Path] = set()
@@ -868,7 +901,9 @@ class PhotoPreloadCache:
             if entry is None:
                 return None
             if entry.mtime_ns != st.st_mtime_ns or entry.file_size != st.st_size:
-                self._cache.pop(path, None)
+                popped = self._cache.pop(path, None)
+                if popped is not None:
+                    self._total_decoded_bytes = max(0, self._total_decoded_bytes - popped.decoded_bytes)
                 return None
             self._cache.move_to_end(path)
             return entry
@@ -879,26 +914,41 @@ class PhotoPreloadCache:
                 return
             if expected_gen is not None and expected_gen != self._gen:
                 return
+            prev = self._cache.pop(path, None)
+            if prev is not None:
+                self._total_decoded_bytes = max(0, self._total_decoded_bytes - prev.decoded_bytes)
+            if entry.decoded_bytes > self._single_max_decoded_bytes or entry.decoded_bytes > self._max_decoded_bytes:
+                return
             self._cache[path] = entry
+            self._total_decoded_bytes += entry.decoded_bytes
             self._cache.move_to_end(path)
-            while len(self._cache) > self._max_entries:
-                self._cache.popitem(last=False)
+            while self._cache and (
+                len(self._cache) > self._max_entries
+                or self._total_decoded_bytes > self._max_decoded_bytes
+            ):
+                _, evicted = self._cache.popitem(last=False)
+                self._total_decoded_bytes = max(0, self._total_decoded_bytes - evicted.decoded_bytes)
 
     def evict(self, path: Path) -> None:
         with self._lock:
-            self._cache.pop(path, None)
+            popped = self._cache.pop(path, None)
+            if popped is not None:
+                self._total_decoded_bytes = max(0, self._total_decoded_bytes - popped.decoded_bytes)
             self._inflight.discard(path)
 
     def prune(self, valid_paths: set[Path]) -> None:
         with self._lock:
             stale = [p for p in self._cache if p not in valid_paths]
             for p in stale:
-                self._cache.pop(p, None)
+                popped = self._cache.pop(p, None)
+                if popped is not None:
+                    self._total_decoded_bytes = max(0, self._total_decoded_bytes - popped.decoded_bytes)
 
     def invalidate_all(self) -> None:
         with self._lock:
             self._gen += 1
             self._cache.clear()
+            self._total_decoded_bytes = 0
             self._inflight.clear()
 
     def schedule_neighbors(
@@ -921,6 +971,9 @@ class PhotoPreloadCache:
                     targets.append(cand)
 
         for target in targets:
+            # Skip SVG/SVGZ background decoding: librsvg/Pango/Fontconfig is not thread-safe
+            if target.suffix.lower() in (".svg", ".svgz"):
+                continue
             try:
                 st = target.stat()
             except OSError:
@@ -954,9 +1007,19 @@ class PhotoPreloadCache:
 
     def _worker_decode(self, path: Path, gen: int) -> None:
         try:
+            # Never invoke librsvg/Pango/Fontconfig on background worker threads
+            if path.suffix.lower() in (".svg", ".svgz"):
+                return
             with self._lock:
                 if self._closed or gen != self._gen:
                     return
+            # Fast header-only dimension pre-check so ultra-high-MP images skip full background decode
+            try:
+                _fmt, hdr_w, hdr_h = GdkPixbuf.Pixbuf.get_file_info(str(path))
+                if hdr_w > 0 and hdr_h > 0 and (hdr_w * hdr_h * 4) > self._single_max_decoded_bytes:
+                    return
+            except Exception:
+                pass
             bundle = _decode_image_bundle(path)
             self.put(path, bundle, expected_gen=gen)
         except Exception:
@@ -970,6 +1033,7 @@ class PhotoPreloadCache:
             self._closed = True
             self._gen += 1
             self._cache.clear()
+            self._total_decoded_bytes = 0
             self._inflight.clear()
         try:
             self._executor.shutdown(wait=False, cancel_futures=True)
@@ -1526,6 +1590,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         # Background asynchronous LRU preload cache for +/-2 sibling photos
         self._preload_cache = PhotoPreloadCache(max_entries=PRELOAD_CACHE_MAX)
         self._cache_dir: Path | None = None
+        # Scaled display surface cache keyed by (surface_id, draw_w, draw_h)
+        self._display_cache: OrderedDict[tuple[int, int, int], cairo.ImageSurface] = OrderedDict()
 
         # Non-destructive interactive crop mode state (in image pixel coordinates)
         self.crop_mode: bool = False
@@ -1578,7 +1644,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def _build_command_bar(self) -> None:
-        # 1:1 Windows 7 Photo Viewer top ice-blue command bar (32px compact strip)
+        # 1:1 Windows 7 Photo Viewer top ice-blue command bar (36px outer height @ Win7 125%)
         self.cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         self.cmd_bar.add_css_class("pv-command-bar")
 
@@ -1624,7 +1690,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_help.add_css_class("pv-help-orb")
         self.btn_help.set_valign(Gtk.Align.CENTER)
         self.btn_help.set_focus_on_click(False)
-        self.btn_help.set_child(make_win7_glyph("help", 18, 18))
+        self.btn_help.set_child(make_win7_glyph("help", 16, 16))
         self.btn_help.connect("clicked", lambda _b: self._show_about_dialog())
         self.cmd_bar.append(self.btn_help)
 
@@ -1819,7 +1885,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.client_box.append(self.stage_overlay)
 
     def _build_footer_bar(self) -> None:
-        """Iconic ~54px Windows 7 Bottom Pale Ice-Blue Aero Glass Control Bar."""
+        """Iconic 54px Windows 7 Bottom Pale Ice-Blue Aero Glass Control Bar (Win7 125%)."""
         self.footer_bar = Gtk.CenterBox()
         self.footer_bar.add_css_class("pv-footer")
 
@@ -1827,11 +1893,11 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.status_lbl = Gtk.Label(xalign=0.0)
         self.status_lbl.add_css_class("pv-status-label")
         self.status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        self.status_lbl.set_max_width_chars(34)
+        self.status_lbl.set_max_width_chars(30)
         self.status_lbl.set_valign(Gtk.Align.CENTER)
         self.footer_bar.set_start_widget(self.status_lbl)
 
-        # Centerpiece: Symmetric ~30px Sculpted Silver-Wing Capsule + Centered 44px Protruding Play Orb
+        # Centerpiece: Symmetric 30px Sculpted Silver-Wing Capsule + Centered 44px Protruding Play Orb
         capsule_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         capsule_row.add_css_class("pv-capsule-row")
         capsule_row.set_halign(Gtk.Align.CENTER)
@@ -1845,8 +1911,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_zoom_pop = Gtk.Button()
         self.btn_zoom_pop.add_css_class("pv-cap-tool")
         self.btn_zoom_pop.set_focus_on_click(False)
-        if attach_win7_sprite_button(self.btn_zoom_pop, "pv-zoom.png", 40, 26) is None:
-            self.btn_zoom_pop.set_child(make_win7_glyph("zoom", 22, 16))
+        if attach_win7_sprite_button(self.btn_zoom_pop, "pv-zoom.png", 32, 22) is None:
+            self.btn_zoom_pop.set_child(make_win7_glyph("zoom", 18, 14))
         self.btn_zoom_pop.connect("clicked", self._show_zoom_popover)
         cap_left.append(self.btn_zoom_pop)
 
@@ -1856,19 +1922,19 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.fit_glyph = attach_win7_sprite_button(
             self.btn_fit_toggle,
             "pv-actual.png",
-            30,
-            26,
+            24,
+            22,
             alt_sprite_file="pv-fit.png",
             use_alt_cb=lambda: not self.fit_mode,
         )
         if self.fit_glyph is None:
-            self.fit_glyph = make_win7_glyph("actual_fit", 18, 16, state_cb=lambda: self.fit_mode)
+            self.fit_glyph = make_win7_glyph("actual_fit", 15, 14, state_cb=lambda: self.fit_mode)
             self.btn_fit_toggle.set_child(self.fit_glyph)
         self.btn_fit_toggle.connect("clicked", lambda _b: self.toggle_actual_fit())
         cap_left.append(self.btn_fit_toggle)
         capsule_row.append(cap_left)
 
-        # Center Trio Overlay: symmetric [◀ | gap | ▶] + sculpted collar + dead-centered 44px Play Orb
+        # Center Trio Overlay: symmetric [◀ | gap | ▶] + sculpted collar + dead-centered 36px Play Orb
         trio_overlay = Gtk.Overlay()
         trio_overlay.add_css_class("pv-trio-overlay")
         trio_overlay.set_valign(Gtk.Align.CENTER)
@@ -1882,8 +1948,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_prev = Gtk.Button()
         self.btn_prev.add_css_class("pv-nav-prev")
         self.btn_prev.set_focus_on_click(False)
-        if attach_win7_sprite_button(self.btn_prev, "pv-prev.png", 54, 26) is None:
-            self.btn_prev.set_child(make_win7_glyph("prev", 16, 16))
+        if attach_win7_sprite_button(self.btn_prev, "pv-prev.png", 44, 22) is None:
+            self.btn_prev.set_child(make_win7_glyph("prev", 14, 14))
         self.btn_prev.connect("clicked", lambda _b: self.go_prev())
         cap_mid.append(self.btn_prev)
 
@@ -1896,14 +1962,14 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_next = Gtk.Button()
         self.btn_next.add_css_class("pv-nav-next")
         self.btn_next.set_focus_on_click(False)
-        if attach_win7_sprite_button(self.btn_next, "pv-next.png", 54, 26) is None:
-            self.btn_next.set_child(make_win7_glyph("next", 16, 16))
+        if attach_win7_sprite_button(self.btn_next, "pv-next.png", 44, 22) is None:
+            self.btn_next.set_child(make_win7_glyph("next", 14, 14))
         self.btn_next.connect("clicked", lambda _b: self.go_next())
         cap_mid.append(self.btn_next)
 
         trio_overlay.set_child(cap_mid)
 
-        # Sculpted circular silver-glass outer collar wrapping the protruding 44px Play Orb
+        # Sculpted circular silver-glass outer collar wrapping the protruding 36px Play Orb
         orb_collar = Gtk.Box()
         orb_collar.add_css_class("pv-orb-collar")
         orb_collar.set_halign(Gtk.Align.CENTER)
@@ -1911,7 +1977,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         orb_collar.set_can_target(False)
         trio_overlay.add_overlay(orb_collar)
 
-        # Oversized Protruding Crystal-Blue Play Slideshow Orb (44px, strictly vertically centered)
+        # Oversized Protruding Crystal-Blue Play Slideshow Orb (36px, strictly vertically centered)
         self.btn_play_orb = Gtk.Button()
         self.btn_play_orb.add_css_class("pv-play-orb")
         self.btn_play_orb.set_halign(Gtk.Align.CENTER)
@@ -1920,15 +1986,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.play_orb_glyph = attach_win7_sprite_button(
             self.btn_play_orb,
             "pv-play-orb.png",
-            44,
-            45,
+            36,
+            37,
             src_y_crop=(5, 57),
         )
         if self.play_orb_glyph is None:
             self.play_orb_glyph = make_win7_glyph(
                 "play_orb",
-                42,
-                42,
+                34,
+                34,
                 state_cb=lambda: self.slideshow_active and not self.slideshow_paused,
             )
             self.btn_play_orb.set_child(self.play_orb_glyph)
@@ -1944,16 +2010,16 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_rot_ccw = Gtk.Button()
         self.btn_rot_ccw.add_css_class("pv-cap-tool")
         self.btn_rot_ccw.set_focus_on_click(False)
-        if attach_win7_sprite_button(self.btn_rot_ccw, "pv-rot-ccw.png", 28, 26) is None:
-            self.btn_rot_ccw.set_child(make_win7_glyph("rot_ccw", 18, 16))
+        if attach_win7_sprite_button(self.btn_rot_ccw, "pv-rot-ccw.png", 23, 22) is None:
+            self.btn_rot_ccw.set_child(make_win7_glyph("rot_ccw", 15, 14))
         self.btn_rot_ccw.connect("clicked", lambda _b: self.rotate_ccw())
         cap_right.append(self.btn_rot_ccw)
 
         self.btn_rot_cw = Gtk.Button()
         self.btn_rot_cw.add_css_class("pv-cap-tool")
         self.btn_rot_cw.set_focus_on_click(False)
-        if attach_win7_sprite_button(self.btn_rot_cw, "pv-rot-cw.png", 28, 26) is None:
-            self.btn_rot_cw.set_child(make_win7_glyph("rot_cw", 18, 16))
+        if attach_win7_sprite_button(self.btn_rot_cw, "pv-rot-cw.png", 23, 22) is None:
+            self.btn_rot_cw.set_child(make_win7_glyph("rot_cw", 15, 14))
         self.btn_rot_cw.connect("clicked", lambda _b: self.rotate_cw())
         cap_right.append(self.btn_rot_cw)
 
@@ -1965,8 +2031,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.btn_delete.add_css_class("pv-cap-tool")
         self.btn_delete.add_css_class("pv-cap-delete")
         self.btn_delete.set_focus_on_click(False)
-        if attach_win7_sprite_button(self.btn_delete, "pv-delete.png", 28, 26) is None:
-            self.btn_delete.set_child(make_win7_glyph("delete", 16, 16))
+        if attach_win7_sprite_button(self.btn_delete, "pv-delete.png", 23, 22) is None:
+            self.btn_delete.set_child(make_win7_glyph("delete", 14, 14))
         self.btn_delete.connect("clicked", lambda _b: self._confirm_trash_current())
         cap_right.append(self.btn_delete)
         capsule_row.append(cap_right)
@@ -2145,6 +2211,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._cancel_timer("_hud_hide_timer")
         self._cancel_timer("_toast_timer")
         self._cancel_timer("_fade_timer")
+        self._display_cache.clear()
         self._preload_cache.shutdown()
         self._close_popover()
         return False
@@ -2226,32 +2293,35 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         prev_meta = (self._img_w, self._img_h, self._has_alpha)
 
         bundle = self._preload_cache.get(target)
-        if bundle is None:
-            try:
+        try:
+            if bundle is None:
                 bundle = _decode_image_bundle(target)
-            except Exception as exc:
-                self._preload_cache.evict(target)
-                self.current_path = target
-                self._pixbuf = None
-                self._cairo_surface = None
-                self._img_w = 0
-                self._img_h = 0
-                self._has_alpha = False
-                self.rotation_deg = 0
-                self.empty_card.set_visible(False)
-                self.error_lbl.set_text(
-                    self.i18n.t("err.load_failed", name=target.name, detail=str(exc))
-                )
-                self.error_card.set_visible(True)
-                self._update_title_and_status()
-                self._sync_controls()
-                self.canvas.queue_draw()
-                return False
-            self._preload_cache.put(target, bundle)
+                self._preload_cache.put(target, bundle)
+            surface = pixbuf_to_cairo_surface(bundle.pixbuf)
+            if surface is None:
+                raise RuntimeError("Failed to create Cairo surface")
+        except Exception as exc:
+            self._preload_cache.evict(target)
+            self.current_path = target
+            self._pixbuf = None
+            self._cairo_surface = None
+            self._img_w = 0
+            self._img_h = 0
+            self._has_alpha = False
+            self.rotation_deg = 0
+            self.empty_card.set_visible(False)
+            self.error_lbl.set_text(
+                self.i18n.t("err.load_failed", name=target.name, detail=str(exc))
+            )
+            self.error_card.set_visible(True)
+            self._update_title_and_status()
+            self._sync_controls()
+            self.canvas.queue_draw()
+            return False
 
         self.current_path = target
         self._pixbuf = bundle.pixbuf
-        self._cairo_surface = bundle.surface
+        self._cairo_surface = surface
         self._img_w = bundle.img_w
         self._img_h = bundle.img_h
         self._has_alpha = bundle.has_alpha
@@ -2269,11 +2339,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.error_card.set_visible(False)
 
         if animate_fade and prev_surface is not None and prev_meta[0] > 0:
+            keep_ids = {id(prev_surface), id(surface)}
+            for k in [k for k in self._display_cache if k[0] not in keep_ids]:
+                self._display_cache.pop(k, None)
             self._start_fade_transition(prev_surface, prev_meta)
         else:
             self._cancel_timer("_fade_timer")
             self._fade_from_surface = None
             self._fade_alpha = 1.0
+            self._display_cache.clear()
 
         self._update_title_and_status()
         self._sync_controls()
@@ -2294,6 +2368,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._pixbuf = None
         self._cairo_surface = None
         self._fade_from_surface = None
+        self._display_cache.clear()
         self._img_w = 0
         self._img_h = 0
         self._has_alpha = False
@@ -2352,6 +2427,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             return
         self._pixbuf = rotated
         self._cairo_surface = surf
+        self._display_cache.clear()
         self._img_w = rotated.get_width()
         self._img_h = rotated.get_height()
         self.rotation_deg = (self.rotation_deg + delta_deg) % 360
@@ -2425,6 +2501,43 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             y0 = round(y0)
         return x0, y0, draw_w, draw_h
 
+    def _get_scaled_display_surface(
+        self,
+        surf: cairo.ImageSurface,
+        iw: int,
+        ih: int,
+        draw_w: int,
+        draw_h: int,
+        scale: float,
+    ) -> cairo.ImageSurface | None:
+        """Cache a high-quality downscaled ImageSurface keyed by (surface_id, draw_w, draw_h)."""
+        if draw_w <= 0 or draw_h <= 0 or iw <= 0 or ih <= 0:
+            return None
+        if scale >= 0.999 or draw_w > 4096 or draw_h > 4096:
+            return None
+        surf_id = id(surf)
+        key = (surf_id, draw_w, draw_h)
+        cached = self._display_cache.get(key)
+        if cached is not None:
+            self._display_cache.move_to_end(key)
+            return cached
+        # Evict any stale target size for this same source surface
+        for old_k in [k for k in self._display_cache if k[0] == surf_id]:
+            self._display_cache.pop(old_k, None)
+        try:
+            scaled = cairo.ImageSurface(cairo.FORMAT_ARGB32, draw_w, draw_h)
+            sctx = cairo.Context(scaled)
+            sctx.scale(float(draw_w) / float(iw), float(draw_h) / float(ih))
+            sctx.set_source_surface(surf, 0.0, 0.0)
+            sctx.get_source().set_filter(cairo.FILTER_BEST)
+            sctx.paint()
+        except Exception:
+            return None
+        self._display_cache[key] = scaled
+        while len(self._display_cache) > 2:
+            self._display_cache.popitem(last=False)
+        return scaled
+
     def _paint_photo_surface(
         self,
         cr: cairo.Context,
@@ -2470,16 +2583,23 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             cr.set_source(self._checker_dark if self.slideshow_active else self._checker_light)
             cr.paint_with_alpha(alpha)
 
-        cr.translate(x0, y0)
-        cr.scale(scale, scale)
-        cr.set_source_surface(surf, 0.0, 0.0)
-        pat = cr.get_source()
-        if scale < 0.999:
-            pat.set_filter(cairo.FILTER_BEST)
-        elif scale > 3.5:
-            pat.set_filter(cairo.FILTER_NEAREST)
+        target_w = max(1, int(round(draw_w)))
+        target_h = max(1, int(round(draw_h)))
+        cached_surf = self._get_scaled_display_surface(surf, iw, ih, target_w, target_h, scale)
+        if cached_surf is not None:
+            cr.set_source_surface(cached_surf, x0, y0)
+            cr.get_source().set_filter(cairo.FILTER_NEAREST)
         else:
-            pat.set_filter(cairo.FILTER_BILINEAR)
+            cr.translate(x0, y0)
+            cr.scale(scale, scale)
+            cr.set_source_surface(surf, 0.0, 0.0)
+            pat = cr.get_source()
+            if scale < 0.999:
+                pat.set_filter(cairo.FILTER_BEST)
+            elif scale > 3.5:
+                pat.set_filter(cairo.FILTER_NEAREST)
+            else:
+                pat.set_filter(cairo.FILTER_BILINEAR)
 
         if alpha < 0.999:
             cr.paint_with_alpha(alpha)
@@ -2564,7 +2684,11 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self._fade_alpha = min(1.0, self._fade_alpha + step_inc)
             self.canvas.queue_draw()
             if self._fade_alpha >= 0.999:
+                old_fade = self._fade_from_surface
                 self._fade_from_surface = None
+                if old_fade is not None:
+                    for k in [k for k in self._display_cache if k[0] == id(old_fade)]:
+                        self._display_cache.pop(k, None)
                 self._fade_timer = 0
                 return False
             return True
@@ -2587,6 +2711,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         self.fit_mode = False
         self.zoom = clamped
+        self._display_cache.clear()
         self._clamp_pan(vw, vh, clamped)
         self._last_reported_pct = -1
         self._update_status_only()
@@ -2606,6 +2731,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.fit_mode = True
         self.pan_x = 0.0
         self.pan_y = 0.0
+        self._display_cache.clear()
         self._last_reported_pct = -1
         self._update_status_only()
         self._update_canvas_cursor()
@@ -2620,6 +2746,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.zoom = 1.0
         self.pan_x = 0.0
         self.pan_y = 0.0
+        self._display_cache.clear()
         self._last_reported_pct = -1
         self._update_status_only()
         self._update_canvas_cursor()
@@ -3227,7 +3354,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.pan_x = 0.0
         self.pan_y = 0.0
         self.add_css_class("pv-slideshow")
-        self.titlebar_handle.set_visible(False)
+        (self.get_titlebar() or self.titlebar_handle).set_visible(False)
         self.cmd_bar.set_visible(False)
         self.footer_bar.set_visible(False)
         self.fullscreen()
@@ -3245,7 +3372,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.slideshow_paused = False
         self.slideshow_hud.set_visible(False)
         self.remove_css_class("pv-slideshow")
-        self.titlebar_handle.set_visible(True)
+        (self.get_titlebar() or self.titlebar_handle).set_visible(True)
         self.cmd_bar.set_visible(True)
         self.footer_bar.set_visible(True)
         if call_unfullscreen and self.is_fullscreen():
@@ -3681,14 +3808,17 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
     def _save_rotated_copy_dialog(self) -> None:
         if self._pixbuf is None or self.current_path is None:
             return
+        # Snapshot active image & path before launching async dialog so switching photos mid-dialog never saves the wrong image
+        source_pixbuf = self._pixbuf
+        source_path = self.current_path
         t = self.i18n.t
         fd = Gtk.FileDialog()
         fd.set_title(t("dlg.save_title"))
         try:
-            fd.set_initial_folder(Gio.File.new_for_path(str(self.current_path.parent)))
-            stem = self.current_path.stem
-            ext = self.current_path.suffix.lower()
-            out_ext = ext if ext in (".png", ".jpg", ".jpeg", ".bmp") else ".png"
+            fd.set_initial_folder(Gio.File.new_for_path(str(source_path.parent)))
+            stem = source_path.stem
+            ext = source_path.suffix.lower()
+            out_ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") else ".png"
             fd.set_initial_name(f"{stem}_rotated{out_ext}")
         except Exception:
             pass
@@ -3696,29 +3826,28 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         def _on_done(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
             try:
                 gf = dialog.save_finish(res)
-                if gf is None or not gf.get_path() or self._pixbuf is None:
+                if gf is None or not gf.get_path():
                     return
                 dest = Path(gf.get_path())
-                ext_low = dest.suffix.lower()
-                if ext_low in (".jpg", ".jpeg"):
-                    fmt, opts, vals = "jpeg", ["quality"], ["95"]
-                elif ext_low == ".bmp":
-                    fmt, opts, vals = "bmp", [], []
-                else:
-                    fmt, opts, vals = "png", [], []
-                self._pixbuf.savev(str(dest), fmt, opts, vals)
+                _save_pixbuf_as_format(source_pixbuf, dest, t("err.webp_unsupported"))
                 try:
                     self._preload_cache.evict(dest.resolve())
                 except Exception:
                     pass
                 self._show_toast(t("toast.saved", name=dest.name))
-                if dest.parent.resolve() == self.current_path.parent.resolve():
-                    self.siblings = self._scan_siblings(self.current_path)
+                active_path = self.current_path
+                if active_path is not None:
                     try:
-                        self.current_index = self.siblings.index(self.current_path.resolve())
-                    except ValueError:
+                        if dest.parent.resolve() == active_path.parent.resolve():
+                            self.siblings = self._scan_siblings(active_path)
+                            try:
+                                self.current_index = self.siblings.index(active_path.resolve())
+                            except ValueError:
+                                pass
+                            self._update_status_only()
+                            self._sync_controls()
+                    except Exception:
                         pass
-                    self._update_status_only()
             except GLib.Error as exc:
                 if "Dismissed" not in str(exc):
                     self._show_toast(t("err.save_failed", detail=str(exc)))
@@ -3732,10 +3861,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             return
         folder = self.current_path.parent
         explorer_bin = Path.home() / ".local/bin/aero7-explorer"
+        explorer_cmd: str | None = (
+            str(explorer_bin)
+            if explorer_bin.is_file() and os.access(explorer_bin, os.X_OK)
+            else shutil.which("aero7-explorer")
+        )
         try:
-            if explorer_bin.is_file() and os.access(explorer_bin, os.X_OK):
+            if explorer_cmd:
                 subprocess.Popen(
-                    [str(explorer_bin), folder.as_uri()],
+                    [explorer_cmd, folder.as_uri()],
                     start_new_session=True,
                 )
             else:

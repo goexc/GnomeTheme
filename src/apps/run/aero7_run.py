@@ -4,9 +4,9 @@ Aero7 Run - 1:1 Windows 7 Ultimate Run Dialog (Win+R / Super+R)
 Engineered natively for AlmaLinux 10 (GNOME 47-49 / GTK 4.16 / PyGObject).
 
 Features:
-  - Authentic fixed 424x204 Windows 7 Ultimate Run dialog with Aero7 frosted glass
-    frame and single crystal-red [x] close button
-  - Pure-white upper content area with 36x36 color icon, wrapped Windows 7 prompt,
+  - Authentic fixed 504x252 (ADR-0003 Win7 125% @ 100% scale) Windows 7 Ultimate Run dialog with
+    Aero7 frosted glass frame and single crystal-red [x] close button
+  - Pure-white upper content area with 40x40 color icon, wrapped Windows 7 prompt,
     editable history ComboBox (persistent MRU in ~/.config/aero7-run-history.json,
     inline dropdown popover, Up/Down arrow history cycling, Tab completion), and
     subtle inline error banner for unknown commands
@@ -27,6 +27,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -171,20 +173,26 @@ def load_history() -> list[str]:
 
 
 def save_history(items: list[str]) -> None:
+    tmp_path: str | None = None
     try:
         HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(items[:MAX_HISTORY], ensure_ascii=False, indent=2) + "\n"
-        tmp = HISTORY_PATH.with_suffix(".json.tmp")
-        tmp.write_text(payload, encoding="utf-8")
-        os.replace(tmp, HISTORY_PATH)
+        fd, tmp_path = tempfile.mkstemp(
+            dir=str(HISTORY_PATH.parent),
+            prefix=".aero7-run-hist-",
+            suffix=".tmp",
+        )
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(payload)
+            fh.flush()
+        os.replace(tmp_path, HISTORY_PATH)
+        tmp_path = None
     except Exception:
-        try:
-            HISTORY_PATH.write_text(
-                json.dumps(items[:MAX_HISTORY], ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def record_history(items: list[str], command: str) -> list[str]:
@@ -237,6 +245,7 @@ _WIN_ALIASES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "gadgets": (("~/.local/bin/aero7-gadgets", "aero7-gadgets"), ()),
     "sidebar": (("~/.local/bin/aero7-gadgets", "aero7-gadgets"), ("--showcase",)),
     "stikynot": (("~/.local/bin/aero7-gadgets", "aero7-gadgets"), ("--gadget=notes",)),
+    "shutdown": (("~/.local/bin/aero7-shutdown", "aero7-shutdown"), ()),
     "eventvwr": (("gnome-logs",), ()),
     "eventvwr.msc": (("gnome-logs",), ()),
     "charmap": (("gnome-characters",), ()),
@@ -294,6 +303,7 @@ _COMPLETION_ALIASES: tuple[str, ...] = (
     "gadgets",
     "sidebar",
     "stikynot",
+    "shutdown",
     "sysdm.cpl",
     "appwiz.cpl",
     "ncpa.cpl",
@@ -354,16 +364,17 @@ def _spawn_detached(argv: list[str], *, as_admin: bool = False) -> None:
     cmd = list(argv)
     if as_admin and os.geteuid() != 0:
         pkexec = shutil.which("pkexec")
-        if pkexec:
-            env_pairs: list[str] = []
-            for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"):
-                val = os.environ.get(key)
-                if val:
-                    env_pairs.append(f"{key}={val}")
-            if env_pairs:
-                cmd = [pkexec, "env", *env_pairs, *cmd]
-            else:
-                cmd = [pkexec, *cmd]
+        if not pkexec:
+            raise RuntimeError(
+                "pkexec is not installed; cannot launch with administrative privileges."
+            )
+        env_pairs: list[str] = []
+        # Never forward unprivileged user's XDG_RUNTIME_DIR to a root process.
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"):
+            val = os.environ.get(key)
+            if val:
+                env_pairs.append(f"{key}={val}")
+        cmd = [pkexec, "env", *env_pairs, "--", *cmd]
     subprocess.Popen(
         cmd,
         start_new_session=True,
@@ -883,8 +894,9 @@ class Aero7RunWindow(Aero7AppWindow):
         self._last_error: tuple[str, dict[str, str]] | None = None
         self._history_pop: Win32MenuPopover | None = None
 
-        # Tab-completion state
+        # Tab-completion state (populated asynchronously off the GTK main thread)
         self._path_commands_cache: list[str] | None = None
+        self._path_scan_started: bool = False
         self._tab_matches: list[str] = []
         self._tab_index: int = -1
 
@@ -892,6 +904,7 @@ class Aero7RunWindow(Aero7AppWindow):
         self._install_controllers()
         self._apply_language()
         self.apply_prefill(prefill)
+        self._start_path_scan_async()
 
         self.connect("close-request", self._on_close_request)
         self.connect("destroy", self._on_destroy)
@@ -907,14 +920,14 @@ class Aero7RunWindow(Aero7AppWindow):
         body.set_hexpand(True)
         body.set_vexpand(True)
 
-        # Row 1: Crisp 32x32 Cairo Win7 Run icon + wrapped two-line instruction prompt
-        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        # Row 1: Crisp 40x40 Cairo Win7 Run icon (Win7 125%) + wrapped two-line instruction prompt
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         top_row.set_hexpand(True)
 
         self.hero_icon = Gtk.DrawingArea()
         self.hero_icon.add_css_class("aero7-run-hero-icon")
-        self.hero_icon.set_content_width(32)
-        self.hero_icon.set_content_height(32)
+        self.hero_icon.set_content_width(40)
+        self.hero_icon.set_content_height(40)
         self.hero_icon.set_valign(Gtk.Align.START)
         self.hero_icon.set_draw_func(lambda _a, cr, w, h: _draw_run_hero_icon(cr, w, h))
         top_row.append(self.hero_icon)
@@ -923,7 +936,7 @@ class Aero7RunWindow(Aero7AppWindow):
         self.desc_label.add_css_class("aero7-run-desc")
         self.desc_label.set_wrap(True)
         self.desc_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self.desc_label.set_max_width_chars(46)
+        self.desc_label.set_max_width_chars(44)
         self.desc_label.set_hexpand(True)
         top_row.append(self.desc_label)
         body.append(top_row)
@@ -932,7 +945,7 @@ class Aero7RunWindow(Aero7AppWindow):
         label_col_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
 
         # Row 2: Open(O): label + Authentic Windows 7 Editable History ComboBox
-        input_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        input_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         input_row.add_css_class("aero7-run-input-row")
         input_row.set_hexpand(True)
 
@@ -968,7 +981,7 @@ class Aero7RunWindow(Aero7AppWindow):
         body.append(input_row)
 
         # Row 3: Optional Win7 Administrative Privileges Shield Row (aligned beneath ComboBox)
-        admin_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        admin_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         admin_row.add_css_class("aero7-run-admin-row")
         admin_row.set_hexpand(True)
 
@@ -980,7 +993,7 @@ class Aero7RunWindow(Aero7AppWindow):
         self.admin_check.add_css_class("aero7-run-admin-check")
         self.admin_check.set_valign(Gtk.Align.CENTER)
 
-        admin_content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        admin_content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         admin_content.set_valign(Gtk.Align.CENTER)
 
         self.shield_area = Gtk.DrawingArea()
@@ -1032,7 +1045,7 @@ class Aero7RunWindow(Aero7AppWindow):
         footer.add_css_class("aero7-run-footer")
         footer.set_hexpand(True)
 
-        btn_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         btn_strip.set_halign(Gtk.Align.END)
         btn_strip.set_hexpand(True)
 
@@ -1335,6 +1348,24 @@ class Aero7RunWindow(Aero7AppWindow):
         self._reset_tab_state()
         return False
 
+    def _start_path_scan_async(self) -> None:
+        if self._path_scan_started or self._path_commands_cache is not None:
+            return
+        self._path_scan_started = True
+
+        def _worker() -> None:
+            try:
+                cmds = _scan_path_commands()
+            except Exception:
+                cmds = []
+            self._path_commands_cache = cmds
+
+        threading.Thread(
+            target=_worker,
+            name="aero7-run-path-scan",
+            daemon=True,
+        ).start()
+
     def _reset_tab_state(self) -> None:
         self._tab_matches = []
         self._tab_index = -1
@@ -1367,9 +1398,11 @@ class Aero7RunWindow(Aero7AppWindow):
                 _add(alias)
 
         if " " not in text:
-            if self._path_commands_cache is None:
-                self._path_commands_cache = _scan_path_commands()
-            for cmd in self._path_commands_cache:
+            cached = self._path_commands_cache
+            if cached is None:
+                self._start_path_scan_async()
+                cached = ()
+            for cmd in cached:
                 if cmd.lower().startswith(low):
                     _add(cmd)
                     if len(results) >= 60:
