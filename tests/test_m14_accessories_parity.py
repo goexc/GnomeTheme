@@ -726,7 +726,10 @@ class TestM14TaskManagerParityAndLocks(unittest.TestCase):
         tm_src = (TASKMGR_DIR / "aero7_taskmgr.py").read_text(encoding="utf-8")
         css_src = (TASKMGR_DIR / "taskmgr.css").read_text(encoding="utf-8")
 
-        self.assertIn("ensure_dynamic_glass_sync", tm_src)
+        self.assertTrue(
+            "ensure_dynamic_glass_sync" in tm_src or "Aero7AppWindow" in tm_src,
+            "aero7_taskmgr.py must wire dynamic glass sync (directly or via Aero7AppWindow)",
+        )
         self.assertIn('notify::is-active', tm_src)
         self.assertIn("aero7-tm-inactive", tm_src)
         self.assertIn("set_window_active", tm_src)
@@ -916,7 +919,7 @@ class TestM14CrossTrackSmoothGuards(unittest.TestCase):
             "photoviewer.css must keep button.pv-play-orb.pv-sprite-btn:disabled after button.pv-play-orb:disabled",
         )
 
-        # Lock 2: shutdown geometry & seamless #f0f0f0 banner invariants
+        # Lock 2: shutdown geometry (ADR-0003 Win7 125% UI baseline: 628x310 @ 100% integer scale) & seamless #f0f0f0 banner
         sd_py = (APPS_DIR / "shutdown" / "aero7_shutdown.py").read_text(encoding="utf-8")
         sd_css = (APPS_DIR / "shutdown" / "shutdown.css").read_text(encoding="utf-8")
         for token in (

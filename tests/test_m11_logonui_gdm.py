@@ -119,10 +119,11 @@ class TestM11TokensAndStCssCompliance(unittest.TestCase):
             )
 
     def test_m11_2k_125_token_ruler_values(self) -> None:
+        """ADR-0003: Win7 125% UI tokens rendered natively at 100% integer Wayland scale."""
         gdm = self.tokens["gdm"]
         ls = self.tokens["lockscreen"]
 
-        # M11.0 authui.dll #12238 (2K@125% big crystal avatar) & #12233-12237 (horizontal tiles)
+        # authui.dll #12238 (Win7 125% big crystal avatar 238px) & #12233-12237 tiles
         self.assertEqual(ls["avatar_canvas_size"], "238px")
         self.assertEqual(ls["avatar_frame_size"], "186px")
         self.assertEqual(ls["avatar_inner_size"], "157px")
@@ -134,7 +135,7 @@ class TestM11TokensAndStCssCompliance(unittest.TestCase):
         self.assertEqual(gdm["tile_spacing"], "28px")
         self.assertEqual(gdm["tile_username_size"], "16px")
 
-        # Password field ruler (calibrated 1:1 to Win7 Ultimate SP1 Lock Screen @ 125% DPI)
+        # Password field ruler (Win7 125% native 281x32px on 100% integer screen)
         self.assertEqual(ls["entry_width"], "281px")
         self.assertEqual(ls["entry_height"], "32px")
         self.assertEqual(ls["entry_border"], "#666666")
@@ -144,7 +145,7 @@ class TestM11TokensAndStCssCompliance(unittest.TestCase):
         self.assertNotIn("0 0 14px", ls["entry_focus_shadow"])
         self.assertNotIn("0 0 14px", gdm["entry_focus_shadow"])
 
-        # Submit, Switch User, Ease of Access, Split Power button geometry (Win7 Lock Screen 125% DPI)
+        # Submit, Switch User, Ease of Access, Split Power button geometry (Win7 125% baseline)
         self.assertEqual(ls["submit_width"], "38px")
         self.assertEqual(ls["submit_height"], "38px")
         self.assertEqual(ls["switch_user_min_width"], "145px")
@@ -227,7 +228,7 @@ class TestM11TokensAndStCssCompliance(unittest.TestCase):
                 ".aero7-logon-user-tile-name",
             ):
                 self.assertIn(cls_name, css, f"{label} missing horizontal tile class {cls_name}")
-            self.assertIn("spacing: 28px;", css, f"{label} missing 28px horizontal tile spacing")
+            self.assertIn("spacing: 28px;", css, f"{label} missing 28px (Win7 125% baseline) horizontal tile spacing")
 
 
 class TestM11BuildLogonExtensionAndNoByoa(unittest.TestCase):
@@ -598,11 +599,11 @@ class TestM11LogonCoreAndStCssCompliance(unittest.TestCase):
         self.assertEqual(offenders, [], "GNOME 49 St CSS rejects comma-separated shadows:\n" + "\n".join(offenders))
 
     def test_gdm_user_wall_async_loading_guard_present(self) -> None:
-        core_path = REPO_ROOT / "src" / "logon" / "logonCore.js"
-        text = core_path.read_text(encoding="utf-8")
+        logon_dir = REPO_ROOT / "src" / "logon"
+        text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(logon_dir.glob("logon*.js")))
         self.assertIn("_unhideStockActor(actor)", text)
-        self.assertIn("this._unhideStockActor(dialog._userList)", text)
-        self.assertIn("this._unhideStockActor(dialog._notListedButton)", text)
+        self.assertIn("_unhideStockActor(dialog._userList)", text)
+        self.assertIn("_unhideStockActor(dialog._notListedButton)", text)
 
     def test_zero_negative_margins_and_invalid_st_background_props(self) -> None:
         """Guards against GNOME 49 StThemeNode uint32 underflow (negative margin) and unsupported bg props."""
@@ -648,31 +649,32 @@ class TestM11LogonCoreAndStCssCompliance(unittest.TestCase):
         self.assertEqual(sprite_map.get("edit-focus.png"), 11001)
         self.assertEqual(sprite_map.get("edit-disabled.png"), 11000)
 
-        core = (REPO_ROOT / "src" / "logon" / "logonCore.js").read_text(encoding="utf-8")
-        self.assertIn("_drawNineSliceSurface(", core)
-        self.assertIn("_paintWin7EditBox(", core)
-        self.assertIn("_wrapWin7EditFrame(", core)
-        self.assertIn("_buildCapsLockBalloon(", core)
-        self.assertIn("_paintWarningGlyph(", core)
+        logon_dir = REPO_ROOT / "src" / "logon"
+        core = "\n".join(p.read_text(encoding="utf-8") for p in sorted(logon_dir.glob("logon*.js")))
+        self.assertIn("drawNineSliceSurface(", core)
+        self.assertIn("paintWin7EditBox(", core)
+        self.assertIn("wrapWin7EditFrame(", core)
+        self.assertIn("buildCapsLockBalloon(", core)
+        self.assertIn("paintWarningGlyph(", core)
         self.assertIn("orb-arrow-normal.png", core)
-        self.assertIn("_buildOtherUserForm(", core)
-        self.assertIn("_submitOtherUserForm(", core)
+        self.assertIn("buildOtherUserForm(", core)
+        self.assertIn("submitOtherUserForm(", core)
         self.assertIn("empty: isOther", core)
         self.assertIn("empty: isOtherTile", core)
-        self.assertIn("this._t('switchUser')", core)
+        self.assertIn("_t('switchUser')", core)
         self.assertIn("aero7-win32-logon-menu", core)
-        # M11.5 Round 2: 1px crisp blinking caret (530ms), unscaled 9-slice edit frame, Lock Screen 125% geometry
+        # M11.5 Round 2: 1px crisp blinking caret (530ms), unscaled 9-slice edit frame, Lock Screen 96-DPI geometry
         self.assertIn("caret-size: 1px;", core)
-        self.assertIn("_startCaretBlink(", core)
-        self.assertIn("_stopCaretBlink(", core)
-        self.assertIn("_paintWin7CaretOverlay(", core)
+        self.assertIn("startCaretBlink(", core)
+        self.assertIn("stopCaretBlink(", core)
+        self.assertIn("paintWin7CaretOverlay(", core)
         self.assertIn("get_cursor_rect", core)
         self.assertIn("set_cursor_size(1)", core)
         self.assertIn("scaleSlices: false", core)
         self.assertIn("authPrompt._entryArea.x_expand = false;", core)
         self.assertIn("switchMinW: _clamp(px(116)", core)
         self.assertIn("switchHeight: _clamp(px(28.8)", core)
-        for css_rel in ("src/gdm/gdm-overlay.css.tmpl", "src/themes/gnome-shell/gnome-shell.css.tmpl", "src/logon/stylesheet.css"):
+        for css_rel in ("src/themes/gnome-shell/_logon-shared.css.tmpl", "src/logon/stylesheet.css"):
             css_txt = (REPO_ROOT / css_rel).read_text(encoding="utf-8")
             self.assertIn("caret-size: 1px", css_txt, f"Missing 1px caret-size in {css_rel}")
 

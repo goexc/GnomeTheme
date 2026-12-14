@@ -781,6 +781,7 @@ class TestM12ContractStaticGuardrails(unittest.TestCase):
                     )
 
     def test_m12_9px_crystal_bezel_and_mutter_sync(self) -> None:
+        # ADR-0003: Win7 125% 7px glass bezel (+ 1px outer + 1px inner = 9px) rendered at 100% integer scale
         metrics = self.tokens["metrics"]
         self.assertEqual(metrics["window_bezel_width"], "7px")
         self.assertEqual(metrics["glass_border_outer"], "1px")
@@ -791,8 +792,8 @@ class TestM12ContractStaticGuardrails(unittest.TestCase):
         self.assertIn("padding: 0 7px 7px 7px;", self.gtk4_css)
 
         wg_text = WINDOW_GLASS_JS.read_text(encoding="utf-8")
-        self.assertRegex(wg_text, r"BEZEL_THICKNESS\s*=\s*8\b")
-        self.assertRegex(wg_text, r"EXTENDED_HEADER_BAND_HEIGHT\s*=\s*80\b")
+        self.assertRegex(wg_text, r"BEZEL_BASE\s*=\s*6\b")
+        self.assertRegex(wg_text, r"EXTENDED_HEADER_BASE\s*=\s*64\b")
 
     def test_gtk4_css_strict_compliance_across_suite_and_e3_dialogs(self) -> None:
         # Collect all GTK4 CSS sources including E3 embedded dialog stylesheets

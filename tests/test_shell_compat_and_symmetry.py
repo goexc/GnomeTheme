@@ -817,6 +817,7 @@ class TestShutdownDialogVisualParityGuards(unittest.TestCase):
         src = raw.decode("utf-8")
         consts = self._extract_module_constants(src)
 
+        # ADR-0003: Win7 125% UI baseline rendered at 100% integer scale (628x310, banner 90, icon 40)
         self.assertEqual(consts.get("DIALOG_WIDTH"), 628)
         self.assertEqual(consts.get("DIALOG_HEIGHT"), 310)
         self.assertEqual(consts.get("BANNER_HEIGHT"), 90)
@@ -837,7 +838,7 @@ class TestShutdownDialogVisualParityGuards(unittest.TestCase):
         self.assertIn("set_list_factory(", src)
         self.assertIn("set_has_arrow(False)", src)
         self.assertIn("_sync_dropdown_popup_width", src)
-        self.assertIn("spacing=10", src)
+        self.assertIn("spacing=8", src)
         self.assertNotIn("_draw_banner_divider", src)
 
     def test_shutdown_css_seamless_banner_combobox_and_buttons(self) -> None:
@@ -856,14 +857,14 @@ class TestShutdownDialogVisualParityGuards(unittest.TestCase):
         self.assertIn("button:checked", css)
         self.assertIn("border-color: #2c628b;", css)
 
-        # Arrowless sharp 0px #646464 popover + 1px padding + 21px rows + solid #3399ff white-text highlight
+        # Arrowless sharp 0px #646464 popover + 1px padding + 21px rows (Win7 125%) + solid #3399ff white-text highlight
         self.assertIn("padding: 1px;", css)
         self.assertIn("border-radius: 0;", css)
         self.assertIn("border: 1px solid #646464;", css)
         self.assertIn("min-height: 21px;", css)
         self.assertIn("background-color: #3399ff;", css)
 
-        # Bottom three pushbuttons calibrated to 98x27
+        # Bottom three pushbuttons calibrated to 98x27 (Win7 125% baseline)
         self.assertIn("min-width: 98px;", css)
         self.assertIn("min-height: 27px;", css)
 
@@ -894,12 +895,13 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
         )
 
     def test_v14_sound_4tab_dialog_and_start_menu_place_parity(self) -> None:
-        hw_src = (REPO_ROOT / "src" / "apps" / "controlpanel" / "pages_hardware.py").read_text(encoding="utf-8")
-        pers_src = (REPO_ROOT / "src" / "apps" / "controlpanel" / "pages_personalize.py").read_text(encoding="utf-8")
-        cp_src = (REPO_ROOT / "src" / "apps" / "controlpanel" / "aero7_control_panel.py").read_text(encoding="utf-8")
+        cp_root = REPO_ROOT / "src" / "apps" / "controlpanel"
+        sound_dlg_src = (cp_root / "dialogs" / "sound_dialog.py").read_text(encoding="utf-8")
+        pers_be_src = (cp_root / "backend" / "personalize_backend.py").read_text(encoding="utf-8")
+        sys_be_src = (cp_root / "backend" / "system_backend.py").read_text(encoding="utf-8")
         sm_src = (REPO_ROOT / "src" / "extension" / "modules" / "startMenu.js").read_text(encoding="utf-8")
 
-        tree_hw = ast.parse(hw_src)
+        tree_hw = ast.parse(sound_dlg_src)
         funcs = {
             n.name: [a.arg for a in n.args.args] + [a.arg for a in n.args.kwonlyargs]
             for n in tree_hw.body
@@ -909,12 +911,12 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
         self.assertEqual(funcs["open_sound_properties_dialog"], ["parent_win", "initial_tab", "on_applied"])
 
         # M10.1/M10.3 invariants: GTK4-safe Cairo helper, crisp Win7 blur defaults, no Screen Saver
-        self.assertNotIn("cairo_set_source_pixbuf", pers_src)
-        self.assertEqual(set(re.findall(r'"blur_radius"\s*:\s*(\d+)', pers_src)), {"10"})
-        self.assertEqual(set(re.findall(r'"window_blur_radius"\s*:\s*(\d+)', pers_src)), {"6"})
+        self.assertNotIn("cairo_set_source_pixbuf", pers_be_src)
+        self.assertEqual(set(re.findall(r'"blur_radius"\s*:\s*(\d+)', pers_be_src)), {"10"})
+        self.assertEqual(set(re.findall(r'"window_blur_radius"\s*:\s*(\d+)', pers_be_src)), {"6"})
 
         # EL10 /usr/sbin/ip fallback for non-root desktop PATH
-        self.assertIn("/usr/sbin/ip", cp_src)
+        self.assertIn("/usr/sbin/ip", sys_be_src)
 
         # Start Menu right-column PlacesList hover == pressed parity (no vertical shift on press)
         self.assertNotIn("placeLabel.translation_y", sm_src)
@@ -1039,7 +1041,7 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
             self.assertIn(marker, gs_src, f"glassShader.js missing required marker `{marker}`")
         self.assertNotIn("bottomFade", gs_src, "glassShader.js must keep Start Menu bottom bevel symmetric with top")
 
-        # 3. Start Menu sits flush above taskbar with symmetric 8px@2K framePad & hard bottom clip
+        # 3. Start Menu sits flush above taskbar with symmetric 8px (Win7 125%) framePad & hard bottom clip
         self.assertIn("set_clip(-4, -18, menuW + 32, totalH + 18)", sm_src)
         self.assertIn("verticalFade: true", sm_src)
         self.assertIn("Math.round(6.4 * density)", dm_src)
@@ -1131,15 +1133,174 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
         self.assertIn("gsettings reset org.gnome.mutter experimental-features", uninst_src)
 
         # Control Panel Display page wires both Path 1 (gdctl / Mutter) and Path 2 (ui-scale-factor)
-        hw_src = (REPO_ROOT / "src" / "apps" / "controlpanel" / "pages_hardware.py").read_text(encoding="utf-8")
+        cp_root = REPO_ROOT / "src" / "apps" / "controlpanel"
+        hw_combined = (
+            (cp_root / "backend" / "hardware_backend.py").read_text(encoding="utf-8")
+            + "\n"
+            + (cp_root / "pages" / "hardware_pages.py").read_text(encoding="utf-8")
+            + "\n"
+            + (cp_root / "cp_i18n.py").read_text(encoding="utf-8")
+        )
         for sym in (
             "def build_gdctl_scale_argv(",
             "def resolve_unified_display_scale(",
             "def set_mutter_fractional_scaling_enabled(",
             "def apply_unified_display_scale(",
-            "disp.enable_fractional_chk",
+            "def enforce_integer_100_screen_scale(",
+            "CURATED_TEXT_SCALE_PRESETS",
         ):
-            self.assertIn(sym, hw_src, f"pages_hardware.py missing dual-track DPI symbol `{sym}`")
+            self.assertIn(sym, hw_combined, f"Control Panel hardware package missing dual-track DPI symbol `{sym}`")
+
+    def test_taskbar_pin_unpin_suppresses_gnome_top_notifications(self) -> None:
+        """
+        Regression guard: Win7 has no top-of-screen toast when pinning/unpinning apps to the
+        taskbar. Verify both layers:
+          1. `taskbarJumpList.js` updates `favorite-apps` silently via `setAppPinnedSilently()`
+             instead of calling `favs.addFavorite()` / `favs.removeFavorite()` directly.
+          2. `desktopMode.js` defensively silences `AppFavorites._showNotification` while enabled
+             and restores exact prototype/own-property state on `destroy()`.
+        """
+        jl_src = _strip_js_comments((EXT_DIR / "modules" / "shared" / "taskbarJumpList.js").read_text(encoding="utf-8"))
+        dm_src = _strip_js_comments((EXT_DIR / "modules" / "desktopMode.js").read_text(encoding="utf-8"))
+
+        self.assertIn("export function setAppPinnedSilently(", jl_src)
+        self.assertIn("setAppPinnedSilently(appId, false)", jl_src)
+        self.assertIn("setAppPinnedSilently(appId, true)", jl_src)
+        # Jump List click handlers must not invoke notifying addFavorite/removeFavorite directly
+        self.assertNotIn("() => favs.removeFavorite(appId)", jl_src)
+        self.assertNotIn("() => favs.addFavorite(appId)", jl_src)
+        self.assertIn("settings.set_strv(favKey,", jl_src)
+        self.assertIn("Shell.AppSystem.get_default().lookup_app(appId)", jl_src)
+
+        self.assertIn("_suppressFavoriteNotifications()", dm_src)
+        self.assertIn("_restoreFavoriteNotifications()", dm_src)
+        self.assertIn("favs._showNotification = () => {}", dm_src)
+        self.assertIn("delete this._favInstance._showNotification", dm_src)
+
+        # Runtime behavioral test via Node.js when available in environment
+        import shutil
+        import subprocess
+        node_bin = shutil.which("node")
+        if not node_bin:
+            return
+
+        # Extract setAppPinnedSilently function body from taskbarJumpList.js and test its runtime logic
+        jl_raw = (EXT_DIR / "modules" / "shared" / "taskbarJumpList.js").read_text(encoding="utf-8")
+        m_fn = re.search(
+            r"export\s+(function\s+setAppPinnedSilently\(.*?\n\})\n\nexport\s+class\s+AeroTaskbarMenuHost",
+            jl_raw,
+            re.S,
+        )
+        self.assertIsNotNone(m_fn, "Could not locate setAppPinnedSilently function in taskbarJumpList.js")
+
+        dm_raw = (EXT_DIR / "modules" / "desktopMode.js").read_text(encoding="utf-8")
+        m_sup = re.search(
+            r"(    _suppressFavoriteNotifications\(\)\s*\{.*?\n    \})\n\n    _restoreStartupHooks\(\)",
+            dm_raw,
+            re.S,
+        )
+        self.assertIsNotNone(m_sup, "Could not locate favorite notification suppression methods in desktopMode.js")
+
+        harness = f"""
+const assert = require('assert');
+let favList = ['org.aero7.Explorer.desktop'];
+let writable = true;
+let notificationsShown = 0;
+let changedEvents = 0;
+const installedApps = new Set(['org.aero7.Explorer.desktop', 'firefox.desktop', 'blocked.desktop']);
+
+class MockAppFavorites {{
+    constructor() {{
+        this.FAVORITE_APPS_KEY = 'favorite-apps';
+        this._parentalControlsManager = {{ shouldShowApp: (info) => info !== 'blocked.desktop' }};
+    }}
+    isFavorite(id) {{ return favList.includes(id); }}
+    addFavorite(id) {{
+        if (!favList.includes(id)) favList.push(id);
+        this._showNotification(id + ' pinned');
+    }}
+    removeFavorite(id) {{
+        favList = favList.filter(x => x !== id);
+        this._showNotification(id + ' unpinned');
+    }}
+    _showNotification(_msg) {{ notificationsShown++; }}
+}}
+
+const favSingleton = new MockAppFavorites();
+const AppFavorites = {{ getAppFavorites: () => favSingleton }};
+const Shell = {{
+    AppSystem: {{
+        get_default: () => ({{
+            lookup_app: (id) => installedApps.has(id) ? {{ app_info: id }} : null,
+        }}),
+    }},
+}};
+global.settings = {{
+    is_writable: () => writable,
+    get_strv: (k) => k === 'favorite-apps' ? [...favList] : [],
+    set_strv: (k, arr) => {{
+        if (k === 'favorite-apps') {{
+            favList = [...arr];
+            changedEvents++;
+        }}
+    }},
+}};
+function logError(e) {{ throw e; }}
+
+{m_fn.group(1)}
+
+// 1. Silent pin adds app, fires GSettings change, emits 0 notifications
+assert.strictEqual(setAppPinnedSilently('firefox.desktop', true), true);
+assert.deepStrictEqual(favList, ['org.aero7.Explorer.desktop', 'firefox.desktop']);
+assert.strictEqual(changedEvents, 1);
+assert.strictEqual(notificationsShown, 0);
+
+// 2. Duplicate pin is a no-op
+assert.strictEqual(setAppPinnedSilently('firefox.desktop', true), false);
+assert.strictEqual(changedEvents, 1);
+
+// 3. Unknown or parental-control-blocked apps are rejected cleanly
+assert.strictEqual(setAppPinnedSilently('nonexistent.desktop', true), false);
+assert.strictEqual(setAppPinnedSilently('blocked.desktop', true), false);
+assert.strictEqual(changedEvents, 1);
+
+// 4. Silent unpin removes app, fires GSettings change, emits 0 notifications
+assert.strictEqual(setAppPinnedSilently('firefox.desktop', false), true);
+assert.deepStrictEqual(favList, ['org.aero7.Explorer.desktop']);
+assert.strictEqual(changedEvents, 2);
+assert.strictEqual(notificationsShown, 0);
+
+// 5. Read-only GSettings is respected safely
+writable = false;
+assert.strictEqual(setAppPinnedSilently('firefox.desktop', true), false);
+assert.strictEqual(setAppPinnedSilently('org.aero7.Explorer.desktop', false), false);
+writable = true;
+
+// 6. DesktopMode suppression silences stock GNOME AppFavorites notifications and restores prototype cleanly
+class HarnessDesktopMode {{
+    constructor() {{
+        this._favInstance = null;
+        this._origFavShowNotification = null;
+        this._favHadOwnShowNotification = false;
+    }}
+    {m_sup.group(1)}
+}}
+const dm = new HarnessDesktopMode();
+assert.strictEqual(Object.prototype.hasOwnProperty.call(favSingleton, '_showNotification'), false);
+dm._suppressFavoriteNotifications();
+favSingleton.addFavorite('firefox.desktop');
+favSingleton.removeFavorite('firefox.desktop');
+assert.strictEqual(notificationsShown, 0);
+
+dm._restoreFavoriteNotifications();
+assert.strictEqual(Object.prototype.hasOwnProperty.call(favSingleton, '_showNotification'), false);
+favSingleton.addFavorite('firefox.desktop');
+assert.strictEqual(notificationsShown, 1);
+console.log('OK');
+"""
+        proc = subprocess.run([node_bin, "-e", harness], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, f"Node runtime verification failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("OK", proc.stdout)
 
 
 if __name__ == "__main__":

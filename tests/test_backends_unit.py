@@ -400,13 +400,18 @@ class TestWinAssetConverterCodecs(unittest.TestCase):
             xcur_path = Path(td) / "left_ptr"
             cur_path.write_bytes(cur_bytes)
             written_sizes = self.wac.convert_cur_to_xcursor(cur_path, xcur_path)
-            self.assertEqual(written_sizes, [32, 48])
+            # M17.1 standard/large/XL multi-size ladder includes 24, 32, 48, 64px
+            self.assertEqual(written_sizes, [24, 32, 48, 64])
 
             raw = xcur_path.read_bytes()
             magic, hdr_sz, version, ntoc = struct.unpack_from("<4sIII", raw, 0)
-            self.assertEqual((magic, hdr_sz, version, ntoc), (b"Xcur", 16, 0x00010000, 2))
-            # Verify first TOC entry & image chunk header (32x32, hotspot 4,5)
-            ctype, nominal, off = struct.unpack_from("<III", raw, 16)
+            self.assertEqual((magic, hdr_sz, version, ntoc), (b"Xcur", 16, 0x00010000, 4))
+            # Verify 32px TOC entry & image chunk header (32x32, hotspot 4,5)
+            toc_entries = [struct.unpack_from("<III", raw, 16 + i * 12) for i in range(ntoc)]
+            entry_32 = next((e for e in toc_entries if e[1] == 32), None)
+            self.assertIsNotNone(entry_32)
+            assert entry_32 is not None
+            ctype, nominal, off = entry_32
             self.assertEqual((ctype, nominal), (0xFFFD0002, 32))
             ch_hdr, ch_type, ch_sub, ch_ver, cw, ch, hx, hy, delay = struct.unpack_from("<9I", raw, off)
             self.assertEqual((ch_hdr, ch_type, ch_sub, ch_ver, cw, ch, hx, hy, delay), (36, 0xFFFD0002, 32, 1, 32, 32, 4, 5, 0))
@@ -420,14 +425,16 @@ class TestWinAssetConverterCodecs(unittest.TestCase):
             ani_path.write_bytes(_make_ani_blob([f0, f1], jif_rate=4, rates=[3, 6, 3], seq=[0, 1, 0]))
 
             summary = self.wac.convert_ani_to_xcursor(ani_path, ani_out)
-            self.assertEqual(summary, [(32, 3)])
+            # M17.1 multi-size ladder synthesizes 24px & 64px companions around 32px
+            self.assertIn((32, 3), summary)
             ani_raw = ani_out.read_bytes()
             _, _, _, ani_ntoc = struct.unpack_from("<4sIII", ani_raw, 0)
-            self.assertEqual(ani_ntoc, 3)
+            self.assertEqual(ani_ntoc, sum(cnt for _sz, cnt in summary))
             delays = []
-            for idx in range(3):
-                _, _, chunk_off = struct.unpack_from("<III", ani_raw, 16 + idx * 12)
-                delays.append(struct.unpack_from("<I", ani_raw, chunk_off + 32)[0])
+            for idx in range(ani_ntoc):
+                _, nominal_sz, chunk_off = struct.unpack_from("<III", ani_raw, 16 + idx * 12)
+                if nominal_sz == 32:
+                    delays.append(struct.unpack_from("<I", ani_raw, chunk_off + 32)[0])
             self.assertEqual(delays, [50, 100, 50])
 
     def test_normalize_cursor_scheme_name(self) -> None:

@@ -494,6 +494,7 @@ class TestShutdownDialogM85RegressionGuard(unittest.TestCase):
         return mod
 
     def test_shutdown_dimensions_action_order_aliases_and_i18n(self) -> None:
+        # ADR-0003: Win7 125% UI baseline (628x310, banner 90 @ 100% integer scale)
         mod = self._load_shutdown_module()
         self.assertEqual(mod.DIALOG_WIDTH, 628)
         self.assertEqual(mod.DIALOG_HEIGHT, 310)
@@ -553,7 +554,7 @@ class TestShutdownDialogM85RegressionGuard(unittest.TestCase):
         self.assertIn("Gtk.PositionType.BOTTOM", py_src)
         self.assertIn("set_size_request(", py_src)
 
-        # 1:1 Win7 CBS_DROPDOWNLIST & bottom button CSS checks
+        # 1:1 Win7 CBS_DROPDOWNLIST & bottom button CSS checks (ADR-0003 Win7 125% baseline)
         self.assertIn("border: 1px solid #646464;", css_src)
         self.assertIn("border-radius: 0;", css_src)
         self.assertIn("min-height: 21px;", css_src)

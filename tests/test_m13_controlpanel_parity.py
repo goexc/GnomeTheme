@@ -384,11 +384,11 @@ class TestDisplaySessionAndHardwareModels(unittest.TestCase):
         self.assertEqual(len(self.hw.BUILTIN_SOUND_SCHEMES), 8)
         self.assertEqual(self.hw.BUILTIN_SOUND_SCHEMES[0][0], self.hw.NO_SOUNDS_SCHEME_ID)
         self.assertEqual(self.hw.BUILTIN_SOUND_SCHEMES[1][0], "Aero7-Sounds")
-        # 19 Program events, 15 Win7 cursor roles, 3 cursor sizes, 3 Display presets
+        # 19 Program events, 15 Win7 cursor roles, 3 cursor sizes, 5 curated integer-pixel Display text presets (ADR-0003)
         self.assertEqual(len(self.hw.SOUND_EVENTS), 19)
         self.assertEqual(len(self.hw.CURSOR_ROLES_15), 15)
         self.assertEqual(self.hw.CURSOR_SIZES, (24, 32, 48))
-        self.assertEqual([p[0] for p in self.hw.TEXT_SCALE_PRESETS], [1.0, 1.25, 1.5])
+        self.assertEqual([p[0] for p in self.hw.TEXT_SCALE_PRESETS], [1.0, 1.166667, 1.25, 1.333333, 1.5])
         # Double-click slider monotonic inverse mapping (0=Slow/900ms -> 10=Fast/180ms)
         slow_ms = self.hw.slider_to_double_click_ms(0.0)
         fast_ms = self.hw.slider_to_double_click_ms(10.0)
@@ -458,17 +458,17 @@ class TestDisplaySessionAndHardwareModels(unittest.TestCase):
                 return self._data[k]
 
         aero_gs = _FakeGs({"ui-scale-factor": 1.25})
-        iface_gs = _FakeGs({"text-scaling-factor": 1.0})
+        iface_gs = _FakeGs({"text-scaling-factor": 1.25})
 
-        # Path 1 active (compositor 1.5x) wins over explicit 1.25
+        # ADR-0003: text scaling is strictly decoupled from compositor scale and snapped to curated crisp presets
         self.assertEqual(
             self.hw.resolve_unified_display_scale({"monitors": [dict(mons_single[0], scale=1.5)]}, iface_gs, aero_gs),
-            (1.5, "compositor"),
+            (1.25, "text-decoupled"),
         )
-        # Path 2 active (compositor 1.0x) reads explicit ui-scale-factor=1.25
+        iface_gs_100 = _FakeGs({"text-scaling-factor": 1.0})
         self.assertEqual(
-            self.hw.resolve_unified_display_scale({"monitors": mons_single}, iface_gs, aero_gs),
-            (1.25, "explicit-dpi"),
+            self.hw.resolve_unified_display_scale({"monitors": mons_single}, iface_gs_100, aero_gs),
+            (1.0, "text-decoupled"),
         )
 
 
@@ -479,18 +479,25 @@ class TestDisplaySessionAndHardwareModels(unittest.TestCase):
 class TestTrackC3HardwareUIParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.hw_src = HW_PY.read_text(encoding="utf-8")
-        cls.hw_tree = ast.parse(cls.hw_src)
+        cls.sound_dlg_src = (CP_DIR / "dialogs" / "sound_dialog.py").read_text(encoding="utf-8")
+        cls.sound_dlg_tree = ast.parse(cls.sound_dlg_src)
+        cls.mouse_dlg_src = (CP_DIR / "dialogs" / "mouse_dialog.py").read_text(encoding="utf-8")
+        cls.mouse_dlg_tree = ast.parse(cls.mouse_dlg_src)
+        cls.hw_pages_src = (CP_DIR / "pages" / "hardware_pages.py").read_text(encoding="utf-8")
+        cls.hw_pages_tree = ast.parse(cls.hw_pages_src)
+        cls.hw_backend_src = (CP_DIR / "backend" / "hardware_backend.py").read_text(encoding="utf-8")
+        cls.hw_backend_tree = ast.parse(cls.hw_backend_src)
+        cls.dialogs_css_src = (CP_DIR / "controlpanel_dialogs.css").read_text(encoding="utf-8")
 
     def test_sound_dialog_propsheet_dimensions_4tabs_and_sounds_layout(self) -> None:
-        cls_node = _get_ast_class(self.hw_tree, "Aero7SoundPropertiesDialog")
+        cls_node = _get_ast_class(self.sound_dlg_tree, "Aero7SoundPropertiesDialog")
         self.assertIsNotNone(cls_node)
         assert cls_node is not None
         base_names = [b.id for b in cls_node.bases if isinstance(b, ast.Name)]
         self.assertIn("Aero7PropertySheetDialog", base_names)
 
         # Verify dimensions (418x472), 4 tabs added via add_tab(), and dirty/cancel hooks
-        cls_seg = ast.get_source_segment(self.hw_src, cls_node) or ""
+        cls_seg = ast.get_source_segment(self.sound_dlg_src, cls_node) or ""
         self.assertIn("width=418", cls_seg)
         self.assertIn("height=472", cls_seg)
         self.assertEqual(cls_seg.count("self.add_tab("), 4)
@@ -498,12 +505,10 @@ class TestTrackC3HardwareUIParity(unittest.TestCase):
         self.assertIsNotNone(_get_ast_method(cls_node, "_handle_cancel"))
 
         # Verify Sounds tab 1:1 ordering matching win7_ref_b3_sound_schemes.png:
-        #   Sound Scheme(H) + Save As(V)... + Delete(D) inline -> helper hint ->
-        #   Program Events(E) tree -> Play Windows Startup sound(P) -> Sounds(S) + Test(T) + Browse(B)...
         sounds_m = _get_ast_method(cls_node, "_build_sounds_tab")
         self.assertIsNotNone(sounds_m)
         assert sounds_m is not None
-        s_seg = ast.get_source_segment(self.hw_src, sounds_m) or ""
+        s_seg = ast.get_source_segment(self.sound_dlg_src, sounds_m) or ""
         idx_scheme_row = s_seg.find("sch_row.append(sch_dd)")
         idx_save_inline = s_seg.find("sch_row.append(btn_save_as)")
         idx_del_inline = s_seg.find("sch_row.append(btn_del)")
@@ -518,13 +523,13 @@ class TestTrackC3HardwareUIParity(unittest.TestCase):
         )
 
     def test_mouse_dialog_propsheet_dimensions_4tabs_and_pointers_layout(self) -> None:
-        cls_node = _get_ast_class(self.hw_tree, "Aero7MousePropertiesDialog")
+        cls_node = _get_ast_class(self.mouse_dlg_tree, "Aero7MousePropertiesDialog")
         self.assertIsNotNone(cls_node)
         assert cls_node is not None
         base_names = [b.id for b in cls_node.bases if isinstance(b, ast.Name)]
         self.assertIn("Aero7PropertySheetDialog", base_names)
 
-        cls_seg = ast.get_source_segment(self.hw_src, cls_node) or ""
+        cls_seg = ast.get_source_segment(self.mouse_dlg_src, cls_node) or ""
         self.assertIn("width=418", cls_seg)
         self.assertIn("height=485", cls_seg)
         self.assertEqual(cls_seg.count("self.add_tab("), 4)
@@ -535,13 +540,13 @@ class TestTrackC3HardwareUIParity(unittest.TestCase):
         # Default initial_tab must remain "pointers"
         init_m = _get_ast_method(cls_node, "__init__")
         assert init_m is not None
-        init_seg = ast.get_source_segment(self.hw_src, init_m) or ""
+        init_seg = ast.get_source_segment(self.mouse_dlg_src, init_m) or ""
         self.assertIn('initial_tab: str | int = "pointers"', init_seg)
 
         # Pointers tab: 64x64 preview box + 15 roles + Use Default + Browse + 2 checkboxes
         ptr_m = _get_ast_method(cls_node, "_build_pointers_tab")
         assert ptr_m is not None
-        p_seg = ast.get_source_segment(self.hw_src, ptr_m) or ""
+        p_seg = ast.get_source_segment(self.mouse_dlg_src, ptr_m) or ""
         self.assertIn("prev_frame.set_size_request(64, 64)", p_seg)
         self.assertIn("CURSOR_ROLES_15", p_seg)
         self.assertIn("mouse.dlg.enable_shadow", p_seg)
@@ -549,18 +554,19 @@ class TestTrackC3HardwareUIParity(unittest.TestCase):
         self.assertIn("mouse.dlg.btn_use_default", p_seg)
         self.assertIn("mouse.dlg.btn_browse", p_seg)
 
-        # Guard GTK4 real CSS element name `list` (not GTK3 `listbox`) for #3399ff Win7 row selection
-        self.assertIn("list.mp-role-list > row:selected", self.hw_src)
-        self.assertIn("list.sp-tree-list > row:selected", self.hw_src)
-        self.assertIn("list.sp-device-list > row:selected", self.hw_src)
-        self.assertNotIn("listbox.mp-role-list", self.hw_src)
-        self.assertNotIn("listbox.sp-tree-list", self.hw_src)
+        # Guard GTK4 real CSS element name `list` (not GTK3 `listbox`) in externalized controlpanel_dialogs.css
+        self.assertIn("list.mp-role-list > row:selected", self.dialogs_css_src)
+        self.assertIn("list.sp-tree-list > row:selected", self.dialogs_css_src)
+        self.assertIn("list.sp-device-list > row:selected", self.dialogs_css_src)
+        self.assertNotIn("listbox.mp-role-list", self.dialogs_css_src)
+        self.assertNotIn("listbox.sp-tree-list", self.dialogs_css_src)
 
     def test_embedded_sound_mouse_display_and_defaults_parity(self) -> None:
-        funcs = {n.name: n for n in self.hw_tree.body if isinstance(n, ast.FunctionDef)}
+        funcs = {n.name: n for n in self.hw_pages_tree.body if isinstance(n, ast.FunctionDef)}
+        be_funcs = {n.name: n for n in self.hw_backend_tree.body if isinstance(n, ast.FunctionDef)}
 
         # 1. Sound page: full-color Win7 Cairo icons & direct 0/1/2/3 tab links
-        snd_seg = ast.get_source_segment(self.hw_src, funcs["rebuild_sound_page"]) or ""
+        snd_seg = ast.get_source_segment(self.hw_pages_src, funcs["rebuild_sound_page"]) or ""
         self.assertIn('_make_win7_hw_cairo_icon("sound_schemes"', snd_seg)
         self.assertIn('_make_win7_hw_cairo_icon("sound_devices"', snd_seg)
         self.assertIn('_make_win7_hw_cairo_icon("sound_volume"', snd_seg)
@@ -571,13 +577,13 @@ class TestTrackC3HardwareUIParity(unittest.TestCase):
         self.assertIn('("snd.hub.comm_link", 3)', snd_seg)
 
         # 2. Mouse page: spacious 24/32/48 px radio buttons
-        mouse_seg = ast.get_source_segment(self.hw_src, funcs["rebuild_mouse_page"]) or ""
+        mouse_seg = ast.get_source_segment(self.hw_pages_src, funcs["rebuild_mouse_page"]) or ""
         self.assertIn("sz_radios_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=22)", mouse_seg)
         self.assertIn('rb.add_css_class("hw-win7-radio")', mouse_seg)
 
         # 3. Display page: Wayland session helper + 3 radios + inline Preview rule + right Apply(A)
-        disp_seg = ast.get_source_segment(self.hw_src, funcs["rebuild_display_page"]) or ""
-        collect_seg = ast.get_source_segment(self.hw_src, funcs["collect_display_info"]) or ""
+        disp_seg = ast.get_source_segment(self.hw_pages_src, funcs["rebuild_display_page"]) or ""
+        collect_seg = ast.get_source_segment(self.hw_backend_src, be_funcs["collect_display_info"]) or ""
         self.assertIn("detect_display_session_type(", collect_seg)
         self.assertIn('rad.add_css_class("hw-win7-radio")', disp_seg)
         self.assertIn("Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)", disp_seg)
@@ -585,7 +591,7 @@ class TestTrackC3HardwareUIParity(unittest.TestCase):
         self.assertIn("_make_display_scale_preview_widget(", disp_seg)
 
         # 4. Default Programs: 32px full-color Win7 icons, zero broken "applications-multimedia"
-        defp_seg = ast.get_source_segment(self.hw_src, funcs["rebuild_default_programs_page"]) or ""
+        defp_seg = ast.get_source_segment(self.hw_pages_src, funcs["rebuild_default_programs_page"]) or ""
         self.assertNotIn('"applications-multimedia"', defp_seg)
         self.assertIn('_make_win7_hw_cairo_icon("default_access", 32)', defp_seg)
         self.assertEqual(defp_seg.count("icon_size=32"), 4)
@@ -625,14 +631,14 @@ class TestTrackC3HardwareUIParity(unittest.TestCase):
 class TestM13ControlPanelContractGuardrails(unittest.TestCase):
     def test_controlpanel_files_pure_unix_lf_and_zero_third_party_imports(self) -> None:
         checked_files = (
-            CP_MAIN_PY,
-            CP_CSS,
-            PERS_PY,
-            HW_PY,
+            *sorted(CP_DIR.rglob("*.py")),
+            *sorted(CP_DIR.glob("*.css")),
             CONTRACT_DOC,
             Path(__file__).resolve(),
         )
         for path in checked_files:
+            if "__pycache__" in path.parts:
+                continue
             self.assertTrue(path.is_file(), f"Missing required file: {path}")
             self.assertNotIn(b"\r\n", path.read_bytes(), f"{path.name} must use pure Unix LF")
 
@@ -641,13 +647,18 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
             "gi",
             "cairo",
             "common",
+            "controlpanel",
+            "cp_i18n",
             "pages_hardware",
             "pages_personalize",
             "aero7_control_panel",
             "aero7_window",
             "aero7_nav_bar",
+            "aero7_pixbuf",
         }
-        for py in (CP_MAIN_PY, PERS_PY, HW_PY):
+        for py in sorted(CP_DIR.rglob("*.py")):
+            if "__pycache__" in py.parts:
+                continue
             tree = ast.parse(py.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -665,20 +676,14 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
                     )
 
     def test_gtk4_css_strict_zero_illegal_properties(self) -> None:
+        dialogs_css = CP_DIR / "controlpanel_dialogs.css"
+        tokens_css = COMMON_DIR / "aero7_tokens.css"
         css_bundles: list[tuple[str, str]] = [
             ("controlpanel.css", CP_CSS.read_text(encoding="utf-8")),
+            ("controlpanel_dialogs.css", dialogs_css.read_text(encoding="utf-8")),
             ("aero7_chrome.css", CHROME_CSS.read_text(encoding="utf-8")),
+            ("aero7_tokens.css", tokens_css.read_text(encoding="utf-8")),
         ]
-        for label, py_path, var_name in (
-            ("pages_hardware._HW_LOCAL_CSS", HW_PY, "_HW_LOCAL_CSS"),
-            ("pages_hardware._MOUSE_PROPS_LOCAL_CSS", HW_PY, "_MOUSE_PROPS_LOCAL_CSS"),
-            ("pages_personalize._B2_SCOPED_CSS", PERS_PY, "_B2_SCOPED_CSS"),
-            ("pages_personalize._B2_FALLBACK_CSS", PERS_PY, "_B2_FALLBACK_CSS"),
-        ):
-            val = _extract_top_level_str_constant(py_path, var_name)
-            if val is not None:
-                css_bundles.append((label, val))
-
         self.assertGreaterEqual(len(css_bundles), 4)
 
         forbidden_gtk4 = (
@@ -709,12 +714,9 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
                 )
 
     def test_all_three_controlpanel_i18n_dicts_strict_5lang_parity(self) -> None:
-        for py_path, dict_name in (
-            (CP_MAIN_PY, "CP_STRINGS"),
-            (PERS_PY, "PERS_STRINGS"),
-            (HW_PY, "HW_STRINGS"),
-        ):
-            key_map = _extract_top_level_str_dict_keys(py_path, dict_name)
+        cp_i18n_py = CP_DIR / "cp_i18n.py"
+        for dict_name in ("CP_STRINGS", "PERS_STRINGS", "HW_STRINGS"):
+            key_map = _extract_top_level_str_dict_keys(cp_i18n_py, dict_name)
             self.assertEqual(set(key_map.keys()), set(LANGS), f"{dict_name} missing languages")
             en_keys = key_map["en"]
             self.assertGreater(len(en_keys), 50, f"{dict_name} unexpectedly small")
@@ -722,23 +724,27 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
                 self.assertEqual(
                     key_map[lg],
                     en_keys,
-                    f"{py_path.name} {dict_name}[{lg!r}] keys out of sync with 'en'",
+                    f"cp_i18n.py {dict_name}[{lg!r}] keys out of sync with 'en'",
                 )
 
     def test_frozen_cross_track_public_exports_contract(self) -> None:
-        """Enforce M13 Contract §1.3 stable cross-track imports & methods across all 3 tracks."""
-        hw_tree = ast.parse(HW_PY.read_text(encoding="utf-8"))
-        hw_defs = {
-            n.name
-            for n in hw_tree.body
-            if isinstance(n, (ast.FunctionDef, ast.ClassDef))
-        }
-        hw_vars = {
-            (n.target.id if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) else n.targets[0].id)
-            for n in hw_tree.body
-            if (isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name))
-            or (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name))
-        }
+        """Enforce M13 Contract §1.3 stable cross-track public facade exports across modular package."""
+        def _module_exported_names(py_path: Path) -> set[str]:
+            tree = ast.parse(py_path.read_text(encoding="utf-8"))
+            names: set[str] = set()
+            for n in tree.body:
+                if isinstance(n, (ast.FunctionDef, ast.ClassDef)):
+                    names.add(n.name)
+                elif isinstance(n, ast.ImportFrom):
+                    for a in n.names:
+                        names.add(a.asname or a.name)
+                elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+                    names.add(n.target.id)
+                elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                    names.add(n.targets[0].id)
+            return names
+
+        hw_exports = _module_exported_names(HW_PY)
         for sym in (
             "cleanup_hardware_timers",
             "rebuild_default_programs_page",
@@ -751,22 +757,11 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
             "get_active_sound_scheme_summary",
             "apply_sound_scheme",
             "detect_display_session_type",
+            "HW_STRINGS",
         ):
-            self.assertIn(sym, hw_defs, f"pages_hardware.py missing frozen symbol {sym}")
-        self.assertIn("HW_STRINGS", hw_vars)
+            self.assertIn(sym, hw_exports, f"pages_hardware.py missing frozen symbol {sym}")
 
-        pers_tree = ast.parse(PERS_PY.read_text(encoding="utf-8"))
-        pers_defs = {
-            n.name
-            for n in pers_tree.body
-            if isinstance(n, (ast.FunctionDef, ast.ClassDef))
-        }
-        pers_vars = {
-            (n.target.id if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) else n.targets[0].id)
-            for n in pers_tree.body
-            if (isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name))
-            or (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name))
-        }
+        pers_exports = _module_exported_names(PERS_PY)
         for sym in (
             "_schema_has_key",
             "cleanup_personalize_timers",
@@ -777,9 +772,9 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
             "rebuild_users_page",
             "rebuild_window_color_page",
             "sync_personalization_from_gsettings",
+            "PERS_STRINGS",
         ):
-            self.assertIn(sym, pers_defs, f"pages_personalize.py missing frozen symbol {sym}")
-        self.assertIn("PERS_STRINGS", pers_vars)
+            self.assertIn(sym, pers_exports, f"pages_personalize.py missing frozen symbol {sym}")
 
         cp_tree = ast.parse(CP_MAIN_PY.read_text(encoding="utf-8"))
         cp_cls = _get_ast_class(cp_tree, "Aero7ControlPanelWindow")
@@ -800,7 +795,7 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
 
     def test_personalization_permanent_no_screensaver_lock(self) -> None:
         """Enforce M13 Contract §1.1: Personalization strictly has NO Screen Saver entry/dialog."""
-        pers_keys = _extract_top_level_str_dict_keys(PERS_PY, "PERS_STRINGS")
+        pers_keys = _extract_top_level_str_dict_keys(CP_DIR / "cp_i18n.py", "PERS_STRINGS")
         for lg, keys in pers_keys.items():
             for k in keys:
                 self.assertNotRegex(
@@ -809,19 +804,22 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
                     f"Forbidden screen saver i18n key '{k}' in PERS_STRINGS[{lg!r}]",
                 )
 
-        pers_tree = ast.parse(PERS_PY.read_text(encoding="utf-8"))
-        for node in ast.walk(pers_tree):
-            if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-                self.assertNotRegex(
-                    node.name,
-                    r"screen.?saver",
-                    f"Forbidden screen saver symbol '{node.name}' in pages_personalize.py",
-                )
+        for py in sorted(CP_DIR.rglob("*.py")):
+            if "__pycache__" in py.parts:
+                continue
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                    self.assertNotRegex(
+                        node.name,
+                        r"screen.?saver",
+                        f"Forbidden screen saver symbol '{node.name}' in {py.name}",
+                    )
 
     def test_cross_track_m12_primitives_and_c1_c2_merged_contracts(self) -> None:
         """
         Post-merge M13 integration guard: unconditionally enforce M12 shared primitives
-        and Track C1 / C2 / C3 parity contracts across all Control Panel modules.
+        and Track C1 / C2 / C3 parity contracts across the modular Control Panel package.
         """
         # 1. Shared M12 primitives in src/apps/common/
         win_tree = ast.parse(AERO7_WINDOW_PY.read_text(encoding="utf-8"))
@@ -833,34 +831,37 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
         assert nav_cls is not None
         self.assertIsNotNone(_get_ast_method(nav_cls, "set_backdrop"))
 
-        # 2. Track C1 hard post-merge guards (`aero7_control_panel.py`)
+        # 2. Track C1 hard post-merge guards (shell + dialogs/region_dialog.py + backend/system_backend.py)
         cp_src = CP_MAIN_PY.read_text(encoding="utf-8")
-        cp_tree = ast.parse(cp_src)
-        cp_defs = {n.name: n for n in cp_tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+        sys_be_src = (CP_DIR / "backend" / "system_backend.py").read_text(encoding="utf-8")
+        region_src = (CP_DIR / "dialogs" / "region_dialog.py").read_text(encoding="utf-8")
 
-        self.assertIn("open_region_properties_dialog", cp_defs, "Track C1 missing open_region_properties_dialog")
-        self.assertIn("Aero7PropertySheetDialog", cp_src, "Track C1 missing Aero7PropertySheetDialog import/use")
+        self.assertIn("open_region_properties_dialog", cp_src, "Track C1 missing open_region_properties_dialog")
+        self.assertIn("Aero7PropertySheetDialog", region_src, "Track C1 missing Aero7PropertySheetDialog import/use")
         self.assertRegex(
-            cp_src,
+            region_src,
             r"class\s+\w*Region\w*Dialog\s*\(\s*Aero7PropertySheetDialog\s*\)",
             "Track C1 Region modal must inherit Aero7PropertySheetDialog",
         )
-        self.assertIn("PAGE_ALIASES", cp_src, "Track C1 missing PAGE_ALIASES")
-        self.assertIn("resolve_page_alias", cp_defs, "Track C1 missing resolve_page_alias()")
+        self.assertIn("PAGE_ALIASES", cp_src + sys_be_src, "Track C1 missing PAGE_ALIASES")
+        self.assertIn("resolve_page_alias", cp_src, "Track C1 missing resolve_page_alias re-export")
+        self.assertIn("def resolve_page_alias(", cp_src + sys_be_src, "Track C1 missing resolve_page_alias()")
         for alias in ("personalize", "wallpaper", "wincolor", "defaults"):
-            self.assertIn(f'"{alias}"', cp_src, f"Track C1 PAGE_ALIASES missing '{alias}'")
+            self.assertIn(f'"{alias}"', cp_src + sys_be_src, f"Track C1 PAGE_ALIASES missing '{alias}'")
         self.assertIn("Win32MenuPopover", cp_src, "Track C1 missing Win32MenuPopover adoption")
         self.assertIn("set_backdrop", cp_src, "Track C1 missing nav_bar.set_backdrop() sync")
 
-        # 3. Track C2 hard post-merge guards (`pages_personalize.py`)
-        pers_src = PERS_PY.read_text(encoding="utf-8")
-        pers_tree = ast.parse(pers_src)
-        self.assertIn("Aero7PropertySheetDialog", pers_src, "Track C2 missing Aero7PropertySheetDialog")
-        self.assertIn("Win32MenuPopover", pers_src, "Track C2 missing Win32MenuPopover")
+        # 3. Track C2 hard post-merge guards (dialogs/deskicons_dialog.py + pages/accounts_fonts_pages.py + pages/personalize_pages.py)
+        desk_src = (CP_DIR / "dialogs" / "deskicons_dialog.py").read_text(encoding="utf-8")
+        acct_src = (CP_DIR / "pages" / "accounts_fonts_pages.py").read_text(encoding="utf-8")
+        pers_pages_src = (CP_DIR / "pages" / "personalize_pages.py").read_text(encoding="utf-8")
+        desk_tree = ast.parse(desk_src)
+        self.assertIn("Aero7PropertySheetDialog", desk_src, "Track C2 missing Aero7PropertySheetDialog")
+        self.assertIn("Win32MenuPopover", pers_pages_src + acct_src, "Track C2 missing Win32MenuPopover")
         desk_cls = next(
             (
                 n
-                for n in pers_tree.body
+                for n in desk_tree.body
                 if isinstance(n, ast.ClassDef) and "DesktopIcon" in n.name
             ),
             None,
@@ -873,7 +874,7 @@ class TestM13ControlPanelContractGuardrails(unittest.TestCase):
             bases,
             f"Track C2 {desk_cls.name} must inherit Aero7PropertySheetDialog",
         )
-        self.assertIn("cp-b2-user-card", pers_src, "Track C2 missing simplified Win7 User Accounts glass card")
+        self.assertIn("cp-b2-user-card", acct_src, "Track C2 missing simplified Win7 User Accounts glass card")
 
 
 if __name__ == "__main__":
