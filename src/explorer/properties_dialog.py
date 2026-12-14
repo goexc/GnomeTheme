@@ -1,24 +1,36 @@
 #!/usr/bin/env python3
 """
-Aero7 Explorer - Enhanced Windows 7 Dual-Tab File & Folder Properties Dialog
+Aero7 Explorer - Classic Windows 7 Three-Tab File & Folder Properties Dialog
+('General' / 'Permissions' / 'Details')
 
 Provides:
-  - Pure-Python POSIX permission reading/building/chmod helpers & iterative
-    directory size/file/folder counting (zero third-party pip dependencies).
-  - `Aero7PropertiesDialog(Aero7DialogWindow)`:
-      * Classic Windows 7 "General" / "Permissions" dual-tab notebook (.aero7-tabs)
-      * Background asynchronous recursive size + file/folder count calculation
-        for directories with live throttled UI updates & clean cancel on close
-      * Interactive Owner / Group / Others Read/Write/Execute permission matrix
-        + classic "Allow executing file as program" toggle for regular files
-      * Classic Win7 OK / Cancel / Apply footer with dirty-state tracking.
+  - Pure-Python POSIX metadata, disk-usage estimation, permission matrix helpers,
+    read-only/hidden attribute helpers, and iterative directory stats calculation
+    (zero third-party pip dependencies).
+  - Pure-Python stdlib image dimension parser (`parse_image_dimensions`) for
+    PNG / JPEG / GIF / BMP / WebP headers (zero Pillow dependency) and
+    `read_detail_rows(path, meta, i18n)` backing the Win7 'Details' tab.
+  - `Aero7PropertiesDialog`:
+      * Inherits `Aero7PropertySheetDialog` when exported by `aero7_window.py`
+        (Track E1), seamlessly degrading to `Aero7DialogWindow` otherwise.
+      * Classic Win32 #F0F0F0 Property Sheet with flush white-faced top tabs,
+        Win32 blue-title GroupBoxes, and bottom right-aligned OK / Cancel / Apply(A).
+      * Tab 1 ('General'): 32px icon + editable filename entry, Type/Location/Size
+        (with exact bytes)/Size on disk/Contains/Timestamps, and Read-only/Hidden
+        attributes synchronized with Permissions & filename.
+      * Tab 2 ('Permissions'): Owner/Group, interactive 3x3 Owner/Group/Others
+        Read/Write/Execute matrix, and quick executable toggle.
+      * Tab 3 ('Details'): Classic two-column scrollable Property | Value table.
 """
 
 from __future__ import annotations
 
 import datetime
+import inspect
+import mimetypes
 import os
 import stat
+import struct
 import sys
 import threading
 import time
@@ -33,31 +45,39 @@ except ImportError:  # Windows / non-POSIX dev hosts
     grp = None  # type: ignore[assignment]
     pwd = None  # type: ignore[assignment]
 
+_HAS_GTK = False
+_HAS_PROPSHEET_BASE = False
+_PROPS_CSS_LOADED = False
+
 try:
     import gi
 
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
     gi.require_version("Gio", "2.0")
-    from gi.repository import GLib, Gtk, Pango  # noqa: E402
+    from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
     try:
-        from aero7_window import (  # noqa: E402
-            Aero7DialogWindow,
-            make_color_icon,
-            show_aero7_info_dialog,
-        )
+        import aero7_window as _a7w  # noqa: E402
     except ImportError:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps" / "common"))
-        from aero7_window import (  # noqa: E402
-            Aero7DialogWindow,
-            make_color_icon,
-            show_aero7_info_dialog,
-        )
+        import aero7_window as _a7w  # noqa: E402
+
+    Aero7DialogWindow = _a7w.Aero7DialogWindow
+    make_color_icon = _a7w.make_color_icon
+    show_aero7_info_dialog = _a7w.show_aero7_info_dialog
+    _PropSheetCls = getattr(_a7w, "Aero7PropertySheetDialog", None)
+    if _PropSheetCls is not None:
+        _BasePropertySheetDialog = _PropSheetCls
+        _HAS_PROPSHEET_BASE = True
+    else:
+        _BasePropertySheetDialog = Aero7DialogWindow
+        _HAS_PROPSHEET_BASE = False
 
     _HAS_GTK = True
 except Exception:
     _HAS_GTK = False
+    _HAS_PROPSHEET_BASE = False
 
 
 ROLE_BITS: tuple[tuple[str, tuple[int, int, int]], ...] = (
@@ -65,6 +85,460 @@ ROLE_BITS: tuple[tuple[str, tuple[int, int, int]], ...] = (
     ("group", (stat.S_IRGRP, stat.S_IWGRP, stat.S_IXGRP)),
     ("others", (stat.S_IROTH, stat.S_IWOTH, stat.S_IXOTH)),
 )
+
+_ALL_WRITE_BITS = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
+
+# 5-language fallback table for M12 keys when Track E2 i18n keys are not yet merged
+# or when called headlessly with a minimal stub i18n object.
+_FALLBACK_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "dlg.ok": "OK",
+        "dlg.cancel": "Cancel",
+        "dlg.apply": "Apply(A)",
+        "dlg.props_title": "{name} Properties",
+        "dlg.rename_error_title": "Cannot Rename",
+        "dlg.rename_error_msg": "Could not rename \"{name}\":\n{error}",
+        "col.name": "Name",
+        "col.type": "Type",
+        "details.type_lbl": "Type:",
+        "details.loc_lbl": "Location:",
+        "details.size_lbl": "Size:",
+        "details.mod_lbl": "Modified:",
+        "details.perms_lbl": "Permissions:",
+        "props.tab_general": "General",
+        "props.tab_permissions": "Permissions",
+        "props.tab_details": "Details",
+        "props.col_property": "Property",
+        "props.col_value": "Value",
+        "props.dimensions": "Dimensions",
+        "props.width": "Width",
+        "props.height": "Height",
+        "props.mime_type": "MIME type",
+        "props.detail_name": "Name",
+        "props.detail_type": "Item type",
+        "props.detail_folder": "Folder path",
+        "props.size_on_disk_lbl": "Size on disk:",
+        "props.contains_lbl": "Contains:",
+        "props.contains_val": "{files} Files, {folders} Folders",
+        "props.size_bytes": "{human} ({exact} bytes)",
+        "props.created_lbl": "Created:",
+        "props.accessed_lbl": "Accessed:",
+        "props.attributes_lbl": "Attributes:",
+        "props.attr_readonly": "Read-only(R)",
+        "props.attr_hidden": "Hidden(H)",
+        "props.attr_normal": "Normal",
+        "props.owner_group_hdr": "Ownership",
+        "props.owner_lbl": "Owner:",
+        "props.group_lbl": "Group:",
+        "props.perm_matrix_hdr": "Access permissions",
+        "props.col_role": "Role",
+        "props.col_read": "Read",
+        "props.col_write": "Write",
+        "props.col_exec": "Execute",
+        "props.role_owner": "Owner",
+        "props.role_group": "Group",
+        "props.role_others": "Others",
+        "props.allow_exec": "Allow executing file as program",
+        "props.readonly_note": "You do not have permission to change permissions for this item.",
+        "props.chmod_error_title": "Permission Error",
+        "props.chmod_error_msg": "Could not update permissions:\n{error}",
+        "props.calculating": "Calculating...",
+        "props.details_empty": "No detailed metadata available for this item.",
+        "props.invalid_name": "File name cannot be empty or contain path separators.",
+        "props.name_exists": "An item named \"{name}\" already exists in this location.",
+        "type.folder": "File folder",
+        "type.file": "File",
+    },
+    "zh-CN": {
+        "dlg.ok": "确定",
+        "dlg.cancel": "取消",
+        "dlg.apply": "应用(A)",
+        "dlg.props_title": "{name} 属性",
+        "dlg.rename_error_title": "无法重命名",
+        "dlg.rename_error_msg": "无法重命名“{name}”：\n{error}",
+        "col.name": "名称",
+        "col.type": "类型",
+        "details.type_lbl": "类型:",
+        "details.loc_lbl": "位置:",
+        "details.size_lbl": "大小:",
+        "details.mod_lbl": "修改时间:",
+        "details.perms_lbl": "权限:",
+        "props.tab_general": "常规",
+        "props.tab_permissions": "权限",
+        "props.tab_details": "详细信息",
+        "props.col_property": "属性",
+        "props.col_value": "值",
+        "props.dimensions": "分辨率",
+        "props.width": "宽度",
+        "props.height": "高度",
+        "props.mime_type": "MIME 类型",
+        "props.detail_name": "名称",
+        "props.detail_type": "项目类型",
+        "props.detail_folder": "文件夹路径",
+        "props.size_on_disk_lbl": "占用空间:",
+        "props.contains_lbl": "包含:",
+        "props.contains_val": "{files} 个文件，{folders} 个文件夹",
+        "props.size_bytes": "{human} ({exact} 字节)",
+        "props.created_lbl": "创建时间:",
+        "props.accessed_lbl": "访问时间:",
+        "props.attributes_lbl": "属性:",
+        "props.attr_readonly": "只读(R)",
+        "props.attr_hidden": "隐藏(H)",
+        "props.attr_normal": "常规",
+        "props.owner_group_hdr": "所有者与用户组",
+        "props.owner_lbl": "所有者:",
+        "props.group_lbl": "所属组:",
+        "props.perm_matrix_hdr": "访问权限",
+        "props.col_role": "对象",
+        "props.col_read": "读取",
+        "props.col_write": "写入",
+        "props.col_exec": "执行",
+        "props.role_owner": "所有者",
+        "props.role_group": "用户组",
+        "props.role_others": "其他用户",
+        "props.allow_exec": "允许作为程序执行文件",
+        "props.readonly_note": "您没有更改此项目权限的权限。",
+        "props.chmod_error_title": "权限错误",
+        "props.chmod_error_msg": "无法更新权限：\n{error}",
+        "props.calculating": "正在计算...",
+        "props.details_empty": "此项目没有可用的详细元数据。",
+        "props.invalid_name": "文件名不能为空或包含路径分隔符。",
+        "props.name_exists": "此位置已存在名为“{name}”的项目。",
+        "type.folder": "文件夹",
+        "type.file": "文件",
+    },
+    "zh-TW": {
+        "dlg.ok": "確定",
+        "dlg.cancel": "取消",
+        "dlg.apply": "套用(A)",
+        "dlg.props_title": "{name} 內容",
+        "dlg.rename_error_title": "無法重新命名",
+        "dlg.rename_error_msg": "無法重新命名「{name}」：\n{error}",
+        "col.name": "名稱",
+        "col.type": "類型",
+        "details.type_lbl": "類型:",
+        "details.loc_lbl": "位置:",
+        "details.size_lbl": "大小:",
+        "details.mod_lbl": "修改日期:",
+        "details.perms_lbl": "權限:",
+        "props.tab_general": "一般",
+        "props.tab_permissions": "權限",
+        "props.tab_details": "詳細資料",
+        "props.col_property": "內容",
+        "props.col_value": "值",
+        "props.dimensions": "尺寸",
+        "props.width": "寬度",
+        "props.height": "高度",
+        "props.mime_type": "MIME 類型",
+        "props.detail_name": "名稱",
+        "props.detail_type": "項目類型",
+        "props.detail_folder": "資料夾路徑",
+        "props.size_on_disk_lbl": "磁碟大小:",
+        "props.contains_lbl": "包含:",
+        "props.contains_val": "{files} 個檔案，{folders} 個資料夾",
+        "props.size_bytes": "{human} ({exact} 位元組)",
+        "props.created_lbl": "建立日期:",
+        "props.accessed_lbl": "存取日期:",
+        "props.attributes_lbl": "屬性:",
+        "props.attr_readonly": "唯讀(R)",
+        "props.attr_hidden": "隱藏(H)",
+        "props.attr_normal": "一般",
+        "props.owner_group_hdr": "擁有權",
+        "props.owner_lbl": "擁有者:",
+        "props.group_lbl": "群組:",
+        "props.perm_matrix_hdr": "存取權限",
+        "props.col_role": "對象",
+        "props.col_read": "讀取",
+        "props.col_write": "寫入",
+        "props.col_exec": "執行",
+        "props.role_owner": "擁有者",
+        "props.role_group": "群組",
+        "props.role_others": "其他使用者",
+        "props.allow_exec": "允許檔案作為程式執行",
+        "props.readonly_note": "您沒有變更此項目權限的權限。",
+        "props.chmod_error_title": "權限錯誤",
+        "props.chmod_error_msg": "無法更新權限：\n{error}",
+        "props.calculating": "正在計算...",
+        "props.details_empty": "此項目沒有可用的詳細中繼資料。",
+        "props.invalid_name": "檔案名稱不可為空或包含路徑分隔符號。",
+        "props.name_exists": "此位置已存在名為「{name}」的項目。",
+        "type.folder": "檔案資料夾",
+        "type.file": "檔案",
+    },
+    "ja": {
+        "dlg.ok": "OK",
+        "dlg.cancel": "キャンセル",
+        "dlg.apply": "適用(A)",
+        "dlg.props_title": "{name} のプロパティ",
+        "dlg.rename_error_title": "名前を変更できません",
+        "dlg.rename_error_msg": "「{name}」の名前を変更できませんでした:\n{error}",
+        "col.name": "名前",
+        "col.type": "種類",
+        "details.type_lbl": "種類:",
+        "details.loc_lbl": "場所:",
+        "details.size_lbl": "サイズ:",
+        "details.mod_lbl": "更新日時:",
+        "details.perms_lbl": "アクセス権:",
+        "props.tab_general": "全般",
+        "props.tab_permissions": "アクセス権",
+        "props.tab_details": "詳細",
+        "props.col_property": "プロパティ",
+        "props.col_value": "値",
+        "props.dimensions": "大きさ",
+        "props.width": "幅",
+        "props.height": "高さ",
+        "props.mime_type": "MIME の種類",
+        "props.detail_name": "名前",
+        "props.detail_type": "項目の種類",
+        "props.detail_folder": "フォルダー パス",
+        "props.size_on_disk_lbl": "ディスク上のサイズ:",
+        "props.contains_lbl": "内容:",
+        "props.contains_val": "ファイル: {files}、フォルダー: {folders}",
+        "props.size_bytes": "{human} ({exact} バイト)",
+        "props.created_lbl": "作成日時:",
+        "props.accessed_lbl": "アクセス日時:",
+        "props.attributes_lbl": "属性:",
+        "props.attr_readonly": "読み取り専用(R)",
+        "props.attr_hidden": "隠しファイル(H)",
+        "props.attr_normal": "標準",
+        "props.owner_group_hdr": "所有者",
+        "props.owner_lbl": "所有者:",
+        "props.group_lbl": "グループ:",
+        "props.perm_matrix_hdr": "アクセス権",
+        "props.col_role": "対象",
+        "props.col_read": "読み取り",
+        "props.col_write": "書き込み",
+        "props.col_exec": "実行",
+        "props.role_owner": "所有者",
+        "props.role_group": "グループ",
+        "props.role_others": "その他",
+        "props.allow_exec": "プログラムとして実行可能",
+        "props.readonly_note": "この項目のアクセス権を変更する権限がありません。",
+        "props.chmod_error_title": "アクセス権エラー",
+        "props.chmod_error_msg": "アクセス権を更新できませんでした:\n{error}",
+        "props.calculating": "計算中...",
+        "props.details_empty": "この項目の詳細メタデータはありません。",
+        "props.invalid_name": "ファイル名を空にしたり、パス区切り文字を含めることはできません。",
+        "props.name_exists": "この場所には既に「{name}」が存在します。",
+        "type.folder": "ファイル フォルダー",
+        "type.file": "ファイル",
+    },
+    "ko": {
+        "dlg.ok": "확인",
+        "dlg.cancel": "취소",
+        "dlg.apply": "적용(A)",
+        "dlg.props_title": "{name} 속성",
+        "dlg.rename_error_title": "이름을 바꿀 수 없음",
+        "dlg.rename_error_msg": "\"{name}\"의 이름을 바꿀 수 없습니다:\n{error}",
+        "col.name": "이름",
+        "col.type": "유형",
+        "details.type_lbl": "파일 형식:",
+        "details.loc_lbl": "위치:",
+        "details.size_lbl": "크기:",
+        "details.mod_lbl": "수정한 날짜:",
+        "details.perms_lbl": "권한:",
+        "props.tab_general": "일반",
+        "props.tab_permissions": "권한",
+        "props.tab_details": "자세히",
+        "props.col_property": "속성",
+        "props.col_value": "값",
+        "props.dimensions": "크기(해상도)",
+        "props.width": "너비",
+        "props.height": "높이",
+        "props.mime_type": "MIME 형식",
+        "props.detail_name": "이름",
+        "props.detail_type": "항목 유형",
+        "props.detail_folder": "폴더 경로",
+        "props.size_on_disk_lbl": "디스크 할당 크기:",
+        "props.contains_lbl": "내용:",
+        "props.contains_val": "파일 {files}개, 폴더 {folders}개",
+        "props.size_bytes": "{human} ({exact} 바이트)",
+        "props.created_lbl": "만든 날짜:",
+        "props.accessed_lbl": "액세스한 날짜:",
+        "props.attributes_lbl": "특성:",
+        "props.attr_readonly": "읽기 전용(R)",
+        "props.attr_hidden": "숨김(H)",
+        "props.attr_normal": "일반",
+        "props.owner_group_hdr": "소유권",
+        "props.owner_lbl": "소유자:",
+        "props.group_lbl": "그룹:",
+        "props.perm_matrix_hdr": "액세스 권한",
+        "props.col_role": "대상",
+        "props.col_read": "읽기",
+        "props.col_write": "쓰기",
+        "props.col_exec": "실행",
+        "props.role_owner": "소유자",
+        "props.role_group": "그룹",
+        "props.role_others": "기타",
+        "props.allow_exec": "파일을 프로그램으로 실행 허용",
+        "props.readonly_note": "이 항목의 권한을 변경할 수 있는 권한이 없습니다.",
+        "props.chmod_error_title": "권한 오류",
+        "props.chmod_error_msg": "권한을 업데이트할 수 없습니다:\n{error}",
+        "props.calculating": "계산 중...",
+        "props.details_empty": "이 항목에 대한 자세한 메타데이터가 없습니다.",
+        "props.invalid_name": "파일 이름은 비워 두거나 경로 구분 기호를 포함할 수 없습니다.",
+        "props.name_exists": "이 위치에 \"{name}\" 항목이 이미 있습니다.",
+        "type.folder": "파일 폴더",
+        "type.file": "파일",
+    },
+}
+
+_EXT_MIME_FALLBACK: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".jpe": "image/jpeg",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+    ".dib": "image/bmp",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+    ".json": "application/json",
+    ".xml": "application/xml",
+    ".yaml": "application/x-yaml",
+    ".yml": "application/x-yaml",
+    ".toml": "application/toml",
+    ".ini": "text/plain",
+    ".cfg": "text/plain",
+    ".conf": "text/plain",
+    ".py": "text/x-python",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".ts": "text/typescript",
+    ".sh": "application/x-shellscript",
+    ".bash": "application/x-shellscript",
+    ".css": "text/css",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".desktop": "application/x-desktop",
+    ".zip": "application/zip",
+    ".tar": "application/x-tar",
+    ".gz": "application/gzip",
+    ".tgz": "application/gzip",
+    ".bz2": "application/x-bzip2",
+    ".xz": "application/x-xz",
+    ".7z": "application/x-7z-compressed",
+    ".pdf": "application/pdf",
+    ".mp3": "audio/mpeg",
+    ".flac": "audio/flac",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".mp4": "video/mp4",
+    ".mkv": "video/x-matroska",
+    ".webm": "video/webm",
+}
+
+_PROPS_EXTRA_CSS = """
+.aero7-props-sheet-wrap {
+  padding: 10px 11px 6px 11px;
+  background-color: #f0f0f0;
+}
+
+.aero7-props-page {
+  padding: 13px 15px;
+  background-color: #ffffff;
+  color: #101820;
+}
+
+.aero7-props-details-header {
+  padding: 4px 8px;
+  background-color: #f5f7fa;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #f1f4f8 50%, #e5ebf2 100%);
+  border-bottom: 1px solid #c6d0dc;
+}
+
+label.aero7-props-details-col {
+  color: #243850;
+  font-size: 9.2pt;
+  font-weight: 600;
+}
+
+.aero7-props-details-row {
+  padding: 4px 8px;
+  border-bottom: 1px solid #eef2f6;
+  background-color: #ffffff;
+}
+
+.aero7-props-details-row.alt {
+  background-color: #fafcfe;
+}
+
+label.aero7-props-details-key {
+  color: #4c5d70;
+  font-size: 9.3pt;
+}
+
+label.aero7-props-details-val {
+  color: #101820;
+  font-size: 9.3pt;
+}
+
+.aero7-props-group-inner {
+  padding: 8px 10px 9px 10px;
+}
+
+.aero7-props-attr-row checkbutton {
+  font-size: 9.6pt;
+}
+"""
+
+
+def _ensure_props_css() -> None:
+    global _PROPS_CSS_LOADED
+    if _PROPS_CSS_LOADED or not _HAS_GTK:
+        return
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    provider = Gtk.CssProvider()
+    provider.load_from_string(_PROPS_EXTRA_CSS)
+    Gtk.StyleContext.add_provider_for_display(display, provider, 816)
+    _PROPS_CSS_LOADED = True
+
+
+def _normalize_lang_code(code: str | None) -> str:
+    if not code:
+        return "en"
+    low = str(code).lower().replace("_", "-")
+    if low.startswith("zh-tw") or low.startswith("zh-hk") or low.startswith("zh-hant"):
+        return "zh-TW"
+    if low.startswith("zh"):
+        return "zh-CN"
+    if low.startswith("ja"):
+        return "ja"
+    if low.startswith("ko"):
+        return "ko"
+    return "en"
+
+
+def _tr(i18n: Any, key: str, **kwargs: Any) -> str:
+    """Resolve i18n key via i18n.t() first, falling back to 5-language defaults."""
+    if i18n is not None and hasattr(i18n, "t"):
+        try:
+            res = i18n.t(key, **kwargs)
+            if isinstance(res, str) and res and res != key:
+                return res
+        except Exception:
+            pass
+    lang = _normalize_lang_code(getattr(i18n, "lang", "en") if i18n is not None else "en")
+    table = _FALLBACK_STRINGS.get(lang, _FALLBACK_STRINGS["en"])
+    raw = table.get(key) or _FALLBACK_STRINGS["en"].get(key) or key
+    if kwargs:
+        try:
+            return raw.format(**kwargs)
+        except Exception:
+            return raw
+    return raw
+
+
+def _strip_colon(label: str) -> str:
+    return label.rstrip(":： ").strip()
 
 
 @dataclass
@@ -81,6 +555,8 @@ class PosixFileMeta:
     owner: str
     group: str
     can_chmod: bool
+    ctime: float = 0.0
+    size_on_disk: int = 0
 
 
 def format_size(size: int) -> str:
@@ -105,6 +581,21 @@ def format_mtime(ts: float) -> str:
         return "—"
 
 
+def compute_size_on_disk(logical_size: int, st: os.stat_result | None = None) -> int:
+    """
+    Estimate physical disk allocation in bytes:
+      - Uses POSIX st_blocks * 512 when available and meaningful.
+      - Falls back to 4 KiB cluster-aligned allocation on non-POSIX hosts.
+    """
+    if logical_size <= 0:
+        return 0
+    if st is not None:
+        blocks = getattr(st, "st_blocks", None)
+        if isinstance(blocks, int) and blocks > 0:
+            return blocks * 512
+    return ((logical_size + 4095) // 4096) * 4096
+
+
 def compute_dir_stats(
     root_path: str | Path,
     cancel_event: threading.Event | None = None,
@@ -115,7 +606,31 @@ def compute_dir_stats(
     Iteratively calculate (total_bytes, file_count, folder_count) under root_path.
     Does not follow symlinks (prevents infinite cycles) and stops immediately on cancel_event.
     """
+    def _wrap_progress(total_b: int, _disk_b: int, files: int, folders: int) -> None:
+        if on_progress is not None:
+            on_progress(total_b, files, folders)
+
+    total_bytes, _disk_bytes, file_count, folder_count = compute_dir_stats_with_disk(
+        root_path,
+        cancel_event=cancel_event,
+        on_progress=_wrap_progress if on_progress is not None else None,
+        progress_interval=progress_interval,
+    )
+    return total_bytes, file_count, folder_count
+
+
+def compute_dir_stats_with_disk(
+    root_path: str | Path,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[int, int, int, int], None] | None = None,
+    progress_interval: float = 0.08,
+) -> tuple[int, int, int, int]:
+    """
+    Iteratively calculate (total_bytes, total_disk_bytes, file_count, folder_count)
+    under root_path without following symlinks.
+    """
     total_bytes = 0
+    total_disk_bytes = 0
     file_count = 0
     folder_count = 0
     stack: list[str] = [str(root_path)]
@@ -134,7 +649,9 @@ def compute_dir_stats(
                         if entry.is_symlink():
                             file_count += 1
                             try:
-                                total_bytes += entry.stat(follow_symlinks=False).st_size
+                                st = entry.stat(follow_symlinks=False)
+                                total_bytes += st.st_size
+                                total_disk_bytes += compute_size_on_disk(st.st_size, st)
                             except OSError:
                                 pass
                         elif entry.is_dir(follow_symlinks=False):
@@ -143,7 +660,9 @@ def compute_dir_stats(
                         else:
                             file_count += 1
                             try:
-                                total_bytes += entry.stat(follow_symlinks=False).st_size
+                                st = entry.stat(follow_symlinks=False)
+                                total_bytes += st.st_size
+                                total_disk_bytes += compute_size_on_disk(st.st_size, st)
                             except OSError:
                                 pass
                     except OSError:
@@ -152,13 +671,13 @@ def compute_dir_stats(
                         now = time.monotonic()
                         if now - last_emit >= progress_interval:
                             last_emit = now
-                            on_progress(total_bytes, file_count, folder_count)
+                            on_progress(total_bytes, total_disk_bytes, file_count, folder_count)
         except OSError:
             continue
 
     if on_progress is not None and (cancel_event is None or not cancel_event.is_set()):
-        on_progress(total_bytes, file_count, folder_count)
-    return total_bytes, file_count, folder_count
+        on_progress(total_bytes, total_disk_bytes, file_count, folder_count)
+    return total_bytes, total_disk_bytes, file_count, folder_count
 
 
 def read_posix_meta(path: str | Path | None) -> PosixFileMeta | None:
@@ -198,10 +717,15 @@ def read_posix_meta(path: str | Path | None) -> PosixFileMeta | None:
     if stat.S_ISLNK(st.st_mode):
         can_chmod = False
 
+    is_dir = stat.S_ISDIR(st.st_mode)
+    logical_size = 0 if is_dir else st.st_size
+    birth = getattr(st, "st_birthtime", None)
+    ctime = float(birth) if isinstance(birth, (int, float)) and birth > 0 else float(st.st_ctime)
+
     return PosixFileMeta(
         exists=True,
-        is_dir=stat.S_ISDIR(st.st_mode),
-        size=0 if stat.S_ISDIR(st.st_mode) else st.st_size,
+        is_dir=is_dir,
+        size=logical_size,
         mtime=st.st_mtime,
         atime=st.st_atime,
         raw_mode=st.st_mode,
@@ -211,6 +735,8 @@ def read_posix_meta(path: str | Path | None) -> PosixFileMeta | None:
         owner=owner_name,
         group=group_name,
         can_chmod=can_chmod,
+        ctime=ctime,
+        size_on_disk=0 if is_dir else compute_size_on_disk(logical_size, st),
     )
 
 
@@ -239,11 +765,264 @@ def format_mode_preview(raw_mode: int, new_imode: int) -> tuple[str, str]:
     return sym, f"{new_imode:04o}"
 
 
+def is_readonly_mode(imode: int) -> bool:
+    """True when all POSIX write bits (owner/group/others) are cleared."""
+    return (imode & _ALL_WRITE_BITS) == 0
+
+
+def apply_readonly_to_mode(imode: int, readonly: bool) -> int:
+    """Return updated permission mode with read-only state applied cleanly."""
+    if readonly:
+        return imode & ~_ALL_WRITE_BITS
+    return imode | stat.S_IWUSR
+
+
+def is_hidden_name(name: str) -> bool:
+    """True for POSIX dotfile names (excluding '.' and '..')."""
+    return bool(name) and name.startswith(".") and name not in (".", "..")
+
+
+def toggle_hidden_name(name: str, hidden: bool) -> str:
+    """Return filename with leading dot toggled according to hidden flag."""
+    if not name or name in (".", ".."):
+        return name
+    if hidden:
+        return name if name.startswith(".") else f".{name}"
+    stripped = name.lstrip(".")
+    return stripped if stripped else name
+
+
+def guess_mime_type(path: str | Path, is_dir: bool = False) -> str:
+    """Guess MIME type using Python stdlib mimetypes + clean extension fallbacks."""
+    if is_dir:
+        return "inode/directory"
+    p = Path(path)
+    low_name = p.name.lower()
+    if low_name.endswith(".tar.gz") or low_name.endswith(".tgz"):
+        return "application/gzip"
+    if low_name.endswith(".tar.bz2") or low_name.endswith(".tbz2"):
+        return "application/x-bzip2"
+    if low_name.endswith(".tar.xz") or low_name.endswith(".txz"):
+        return "application/x-xz"
+    ext = p.suffix.lower()
+    if ext in _EXT_MIME_FALLBACK:
+        return _EXT_MIME_FALLBACK[ext]
+    guessed, _encoding = mimetypes.guess_type(str(p))
+    if guessed:
+        return guessed
+    return "application/octet-stream"
+
+
+def _parse_jpeg_dimensions(fp: Any) -> tuple[int, int] | None:
+    """Incrementally scan JPEG segments to extract (width, height) from SOF markers."""
+    sof_markers = {
+        0xC0, 0xC1, 0xC2, 0xC3,
+        0xC5, 0xC6, 0xC7,
+        0xC9, 0xCA, 0xCB,
+        0xCD, 0xCE, 0xCF,
+    }
+    fp.seek(2)
+    max_segments = 512
+    for _ in range(max_segments):
+        byte = fp.read(1)
+        if not byte:
+            return None
+        # Find 0xFF marker prefix
+        while byte != b"\xff":
+            byte = fp.read(1)
+            if not byte:
+                return None
+        # Skip repeated 0xFF fill bytes
+        while byte == b"\xff":
+            byte = fp.read(1)
+            if not byte:
+                return None
+        marker = byte[0]
+        if marker in (0xD9, 0xDA):  # EOI or SOS (compressed entropy data starts)
+            return None
+        if marker == 0x00 or marker == 0x01 or (0xD0 <= marker <= 0xD8):
+            continue
+        len_bytes = fp.read(2)
+        if len(len_bytes) < 2:
+            return None
+        seg_len = struct.unpack(">H", len_bytes)[0]
+        if seg_len < 2:
+            return None
+        if marker in sof_markers:
+            if seg_len < 7:
+                return None
+            sof = fp.read(5)
+            if len(sof) < 5:
+                return None
+            height, width = struct.unpack(">HH", sof[1:5])
+            if width > 0 and height > 0:
+                return (width, height)
+            return None
+        fp.seek(seg_len - 2, os.SEEK_CUR)
+    return None
+
+
+def _parse_webp_dimensions(head: bytes) -> tuple[int, int] | None:
+    """Parse RIFF WEBP (VP8 / VP8L / VP8X) dimensions from header bytes."""
+    if len(head) < 25 or head[:4] != b"RIFF" or head[8:12] != b"WEBP":
+        return None
+    chunk = head[12:16]
+    if chunk == b"VP8X" and len(head) >= 30:
+        w = 1 + int.from_bytes(head[24:27], "little")
+        h = 1 + int.from_bytes(head[27:30], "little")
+        return (w, h) if (w > 0 and h > 0) else None
+    if chunk == b"VP8L" and len(head) >= 25 and head[20] == 0x2F:
+        bits = struct.unpack("<I", head[21:25])[0]
+        w = (bits & 0x3FFF) + 1
+        h = ((bits >> 14) & 0x3FFF) + 1
+        return (w, h) if (w > 0 and h > 0) else None
+    if chunk == b"VP8 " and len(head) >= 30 and head[23:26] == b"\x9d\x01\x2a":
+        raw_w, raw_h = struct.unpack("<HH", head[26:30])
+        w = raw_w & 0x3FFF
+        h = raw_h & 0x3FFF
+        return (w, h) if (w > 0 and h > 0) else None
+    return None
+
+
+def parse_image_dimensions(path: str | Path | None) -> tuple[int, int] | None:
+    """
+    Pure-stdlib image header parser returning (width, height) for PNG, JPEG, GIF,
+    BMP, and WebP files without Pillow or external dependencies.
+    Returns None if unreadable, non-image, or malformed.
+    """
+    if not path:
+        return None
+    p = Path(path)
+    try:
+        if not p.is_file():
+            return None
+        with open(p, "rb") as fp:
+            head = fp.read(32)
+            if len(head) < 10:
+                return None
+
+            # PNG: 8-byte signature + length(4) + 'IHDR'(4) + width(4) + height(4)
+            if head.startswith(b"\x89PNG\r\n\x1a\n") and len(head) >= 24 and head[12:16] == b"IHDR":
+                w, h = struct.unpack(">II", head[16:24])
+                return (w, h) if (w > 0 and h > 0) else None
+
+            # GIF: 'GIF87a' / 'GIF89a' + little-endian uint16 width, height
+            if head[:6] in (b"GIF87a", b"GIF89a"):
+                w, h = struct.unpack("<HH", head[6:10])
+                return (w, h) if (w > 0 and h > 0) else None
+
+            # BMP: 'BM' + 14-byte file header + DIB header
+            if head[:2] == b"BM" and len(head) >= 22:
+                dib_size = struct.unpack("<I", head[14:18])[0]
+                if dib_size == 12:
+                    w, h = struct.unpack("<HH", head[18:22])
+                    return (w, h) if (w > 0 and h > 0) else None
+                if dib_size >= 40 and len(head) >= 26:
+                    w, h = struct.unpack("<ii", head[18:26])
+                    h = abs(h)
+                    return (w, h) if (w > 0 and h > 0) else None
+                return None
+
+            # WebP: RIFF....WEBP
+            if head[:4] == b"RIFF" and len(head) >= 16 and head[8:12] == b"WEBP":
+                return _parse_webp_dimensions(head)
+
+            # JPEG: 0xFF 0xD8 SOI marker
+            if head[:2] == b"\xff\xd8":
+                return _parse_jpeg_dimensions(fp)
+    except OSError:
+        return None
+    except Exception:
+        return None
+    return None
+
+
+def read_detail_rows(
+    path: str | Path | None,
+    meta: PosixFileMeta | None,
+    i18n: Any,
+) -> list[tuple[str, str]]:
+    """
+    Build classic Windows 7 'Details' tab two-column (Property, Value) rows.
+    Uses pure Python stdlib (zero Pillow / GTK dependencies), including PNG/JPEG/GIF/BMP/WebP
+    header dimension parsing (e.g. '2560 × 1440').
+    """
+    if meta is None and path:
+        meta = read_posix_meta(path)
+    if not path and meta is None:
+        return []
+
+    rows: list[tuple[str, str]] = []
+    p = Path(path) if path else None
+    is_dir = bool(meta.is_dir) if meta is not None else bool(p and p.is_dir())
+
+    if p is not None:
+        rows.append((_strip_colon(_tr(i18n, "props.detail_name")), p.name or str(p)))
+        if is_dir:
+            item_type = _tr(i18n, "type.folder")
+        else:
+            ext = p.suffix
+            base_type = _tr(i18n, "type.file")
+            item_type = f"{ext.lstrip('.').upper()} {base_type} ({ext})" if ext else base_type
+        rows.append((_strip_colon(_tr(i18n, "props.detail_type")), item_type))
+        rows.append((_strip_colon(_tr(i18n, "props.detail_folder")), str(p.parent)))
+        rows.append((_strip_colon(_tr(i18n, "props.mime_type")), guess_mime_type(p, is_dir=is_dir)))
+
+        if not is_dir:
+            dims = parse_image_dimensions(p)
+            if dims is not None:
+                w, h = dims
+                rows.append((_strip_colon(_tr(i18n, "props.dimensions")), f"{w} × {h}"))
+                rows.append((_strip_colon(_tr(i18n, "props.width")), f"{w} px"))
+                rows.append((_strip_colon(_tr(i18n, "props.height")), f"{h} px"))
+
+    if meta is not None:
+        if not is_dir:
+            rows.append(
+                (
+                    _strip_colon(_tr(i18n, "details.size_lbl")),
+                    _tr(i18n, "props.size_bytes", human=format_size(meta.size), exact=f"{meta.size:,}"),
+                )
+            )
+            disk_sz = meta.size_on_disk if meta.size_on_disk > 0 else compute_size_on_disk(meta.size)
+            rows.append(
+                (
+                    _strip_colon(_tr(i18n, "props.size_on_disk_lbl")),
+                    _tr(i18n, "props.size_bytes", human=format_size(disk_sz), exact=f"{disk_sz:,}"),
+                )
+            )
+        if meta.ctime > 0:
+            rows.append((_strip_colon(_tr(i18n, "props.created_lbl")), format_mtime(meta.ctime)))
+        if meta.mtime > 0:
+            rows.append((_strip_colon(_tr(i18n, "details.mod_lbl")), format_mtime(meta.mtime)))
+        if meta.atime > 0:
+            rows.append((_strip_colon(_tr(i18n, "props.accessed_lbl")), format_mtime(meta.atime)))
+
+        rows.append((_strip_colon(_tr(i18n, "props.owner_lbl")), meta.owner))
+        rows.append((_strip_colon(_tr(i18n, "props.group_lbl")), meta.group))
+        rows.append((_strip_colon(_tr(i18n, "details.perms_lbl")), f"{meta.symbolic} ({meta.octal})"))
+
+        attr_parts: list[str] = []
+        if is_readonly_mode(meta.imode):
+            attr_parts.append(_tr(i18n, "props.attr_readonly").replace("(R)", "").strip())
+        if p is not None and is_hidden_name(p.name):
+            attr_parts.append(_tr(i18n, "props.attr_hidden").replace("(H)", "").strip())
+        attr_val = ", ".join(attr_parts) if attr_parts else _tr(i18n, "props.attr_normal")
+        rows.append((_strip_colon(_tr(i18n, "props.attributes_lbl")), attr_val))
+
+    return rows
+
+
 if _HAS_GTK:
 
-    class Aero7PropertiesDialog(Aero7DialogWindow):
+    class Aero7PropertiesDialog(_BasePropertySheetDialog):
         """
-        Classic Windows 7 Ultimate Dual-Tab ('General' / 'Permissions') Properties Dialog.
+        Classic Windows 7 Ultimate Three-Tab ('General' / 'Permissions' / 'Details')
+        Properties Dialog.
+
+        Inherits `Aero7PropertySheetDialog` when provided by Track E1 (`aero7_window.py`),
+        and seamlessly falls back to `Aero7DialogWindow` with equivalent Win32 #F0F0F0
+        Property Sheet chrome otherwise.
         """
 
         def __init__(
@@ -253,33 +1032,64 @@ if _HAS_GTK:
             i18n: Any,
             on_changed: Callable[[], None] | None = None,
         ) -> None:
+            _ensure_props_css()
             self.entry = entry
             self.i18n = i18n
-            self.t = i18n.t
             self._on_changed = on_changed
 
-            super().__init__(
-                parent,
-                title=self.t("dlg.props_title", name=entry.display_name),
-                icon_name=entry.icon_name or "system-file-manager",
-                width=428,
-                height=-1,
-                modal=True,
-                resizable=False,
-                white_client=False,
-                close_on_escape=True,
-            )
+            title_text = self._t("dlg.props_title", name=entry.display_name)
+            icon_name = entry.icon_name or "system-file-manager"
+
+            init_kwargs: dict[str, Any] = {
+                "title": title_text,
+                "icon_name": icon_name,
+                "width": 438,
+                "height": -1,
+                "modal": True,
+                "resizable": False,
+                "white_client": False,
+                "close_on_escape": True,
+            }
+            if _HAS_PROPSHEET_BASE:
+                sig_params = inspect.signature(_BasePropertySheetDialog.__init__).parameters
+                optional_map = {
+                    "ok_label": self._t("dlg.ok"),
+                    "cancel_label": self._t("dlg.cancel"),
+                    "apply_label": self._t("dlg.apply"),
+                    "show_close_button": True,
+                }
+                for k, v in optional_map.items():
+                    if k in sig_params:
+                        init_kwargs[k] = v
+                filtered = {k: v for k, v in init_kwargs.items() if k in sig_params}
+                super().__init__(parent, **filtered)
+            else:
+                super().__init__(parent, **init_kwargs)
 
             self._cancel_event = threading.Event()
             self._alive = True
-            self._syncing_perms = False
+            self._syncing_state = False
             self._meta = read_posix_meta(entry.path)
             self._disk_imode = self._meta.imode if self._meta else 0
+            self._orig_name = (
+                Path(entry.path).name
+                if entry.path
+                else (getattr(entry, "name", "") or entry.display_name)
+            )
+            self._can_rename = self._check_can_rename(entry.path)
+
             self._perm_checks: dict[str, tuple[Gtk.CheckButton, Gtk.CheckButton, Gtk.CheckButton]] = {}
             self._chk_exec_program: Gtk.CheckButton | None = None
+            self._chk_readonly: Gtk.CheckButton | None = None
+            self._chk_hidden: Gtk.CheckButton | None = None
+            self._name_entry: Gtk.Entry | None = None
+            self._details_rows_box: Gtk.Box | None = None
             self._btn_apply: Gtk.Button | None = None
 
-            self._build_ui()
+            self._setup_sheet_chrome()
+            self._populate_tabs()
+            self._sync_footer_labels()
+
             self.connect("close-request", self._on_close_request)
             self.connect("destroy", self._on_destroy)
 
@@ -288,63 +1098,118 @@ if _HAS_GTK:
 
             self.present()
 
-        def _build_ui(self) -> None:
-            t = self.t
+        def _t(self, key: str, **kwargs: Any) -> str:
+            return _tr(self.i18n, key, **kwargs)
+
+        @staticmethod
+        def _check_can_rename(path_str: str | None) -> bool:
+            if not path_str:
+                return False
+            p = Path(path_str)
+            if str(p) == str(p.parent):
+                return False
+            return p.parent.is_dir() and os.access(str(p.parent), os.W_OK)
+
+        def _setup_sheet_chrome(self) -> None:
+            """Ensure Win32 Property Sheet notebook & OK/Cancel/Apply footer exist."""
+            if _HAS_PROPSHEET_BASE and hasattr(self, "notebook") and hasattr(self, "add_tab"):
+                self.notebook.add_css_class("aero7-props-notebook")
+                self._btn_apply = getattr(self, "btn_apply", None)
+                return
+
+            self.client_box.add_css_class("aero7-win7-propsheet")
             wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            wrap.add_css_class("aero7-props-wrap")
+            wrap.add_css_class("aero7-props-sheet-wrap")
             wrap.set_vexpand(True)
 
             self.notebook = Gtk.Notebook()
             self.notebook.add_css_class("aero7-tabs")
+            self.notebook.add_css_class("aero7-propsheet-tabs")
             self.notebook.add_css_class("aero7-props-notebook")
             self.notebook.set_vexpand(True)
-
-            general_page = self._build_general_tab()
-            perms_page = self._build_permissions_tab()
-
-            self.notebook.append_page(general_page, Gtk.Label(label=t("props.tab_general")))
-            self.notebook.append_page(perms_page, Gtk.Label(label=t("props.tab_permissions")))
-
             wrap.append(self.notebook)
             self.client_box.append(wrap)
 
             btns = self.add_footer_buttons(
                 [
-                    (t("dlg.ok"), self._on_ok, True),
-                    (t("dlg.cancel"), self.close, False),
-                    (t("dlg.apply"), self._on_apply, False),
+                    (self._t("dlg.ok"), self._on_ok, True),
+                    (self._t("dlg.cancel"), self.close, False),
+                    (self._t("dlg.apply"), self._on_apply, False),
                 ]
             )
-            self._btn_apply = btns[2]
-            self._btn_apply.set_sensitive(False)
-            btns[0].grab_focus()
+            self.btn_ok, self.btn_cancel, self.btn_apply = btns[0], btns[1], btns[2]
+            self._btn_apply = self.btn_apply
+            self.btn_apply.set_sensitive(False)
+            self.btn_ok.grab_focus()
+
+        def _sync_footer_labels(self) -> None:
+            for attr, key in (("btn_ok", "dlg.ok"), ("btn_cancel", "dlg.cancel"), ("btn_apply", "dlg.apply")):
+                btn = getattr(self, attr, None)
+                if isinstance(btn, Gtk.Button):
+                    btn.set_label(self._t(key))
+            if self._btn_apply is None:
+                self._btn_apply = getattr(self, "btn_apply", None)
+            self._set_sheet_dirty(False)
+
+        def _add_sheet_tab(self, title: str, content: Gtk.Widget) -> int:
+            if _HAS_PROPSHEET_BASE and hasattr(super(), "add_tab"):
+                return int(super().add_tab(title, content))
+            return int(self.notebook.append_page(content, Gtk.Label(label=title)))
+
+        def _make_sheet_groupbox(self, title: str) -> tuple[Gtk.Widget, Gtk.Box]:
+            if _HAS_PROPSHEET_BASE and hasattr(super(), "make_groupbox"):
+                return super().make_groupbox(title)
+            frame = Gtk.Frame()
+            frame.add_css_class("cp-win7-groupbox")
+            lbl = Gtk.Label(label=f" {title} ")
+            lbl.add_css_class("cp-win7-group-title")
+            frame.set_label_widget(lbl)
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            inner.add_css_class("aero7-props-group-inner")
+            frame.set_child(inner)
+            return frame, inner
+
+        def _set_sheet_dirty(self, dirty: bool) -> None:
+            if _HAS_PROPSHEET_BASE and hasattr(super(), "set_dirty"):
+                super().set_dirty(dirty)
+            if self._btn_apply is not None:
+                self._btn_apply.set_sensitive(bool(dirty))
+
+        def _populate_tabs(self) -> None:
+            self._add_sheet_tab(self._t("props.tab_general"), self._build_general_tab())
+            self._add_sheet_tab(self._t("props.tab_permissions"), self._build_permissions_tab())
+            self._add_sheet_tab(self._t("props.tab_details"), self._build_details_tab())
 
         def _build_general_tab(self) -> Gtk.Widget:
-            t = self.t
+            t = self._t
             entry = self.entry
             meta = self._meta
 
-            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11)
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
             page.add_css_class("aero7-props-page")
 
-            # Header with 48px icon + full display name
+            # Classic Win7 top row: 32px icon + editable filename entry
             hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            ico = make_color_icon(entry.icon_name or "text-x-generic", 48, "aero7-file-icon")
+            ico = make_color_icon(entry.icon_name or "text-x-generic", 32, "aero7-file-icon")
             ico.set_valign(Gtk.Align.CENTER)
             hdr.append(ico)
 
-            nlbl = Gtk.Label(label=entry.display_name, xalign=0.0)
-            nlbl.add_css_class("aero7-details-primary")
-            nlbl.set_selectable(True)
-            nlbl.set_wrap(True)
-            nlbl.set_max_width_chars(34)
-            nlbl.set_hexpand(True)
-            hdr.append(nlbl)
+            name_entry = Gtk.Entry()
+            name_entry.add_css_class("aero7-dialog-entry")
+            name_entry.set_text(self._orig_name)
+            name_entry.set_hexpand(True)
+            name_entry.set_valign(Gtk.Align.CENTER)
+            name_entry.set_editable(self._can_rename)
+            name_entry.set_sensitive(True)
+            name_entry.connect("changed", self._on_name_changed)
+            name_entry.connect("activate", lambda _e: self._on_ok())
+            self._name_entry = name_entry
+            hdr.append(name_entry)
             page.append(hdr)
 
             page.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
-            grid = Gtk.Grid(column_spacing=14, row_spacing=7)
+            grid = Gtk.Grid(column_spacing=14, row_spacing=6)
             row_idx = 0
 
             def _add_row(key_text: str, val_text: str) -> Gtk.Label:
@@ -363,7 +1228,15 @@ if _HAS_GTK:
                 row_idx += 1
                 return vl
 
-            # File type with extension suffix hint
+            def _add_sep() -> None:
+                nonlocal row_idx
+                sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+                sep.set_margin_top(2)
+                sep.set_margin_bottom(2)
+                grid.attach(sep, 0, row_idx, 2, 1)
+                row_idx += 1
+
+            # Type + Location
             type_label = t(entry.type_key)
             if not entry.is_dir and entry.name:
                 ext = Path(entry.name).suffix
@@ -374,45 +1247,76 @@ if _HAS_GTK:
             loc_val = str(Path(entry.path).parent) if entry.path else entry.uri
             _add_row(t("details.loc_lbl"), loc_val)
 
+            # Size + Size on disk + Contains (folders)
             if entry.is_dir:
                 init_size = t("props.calculating") if entry.path else "—"
                 self.lbl_size_val = _add_row(t("details.size_lbl"), init_size)
-                init_contains = t("props.calculating") if entry.path else "—"
-                self.lbl_contains_val: Gtk.Label | None = _add_row(t("props.contains_lbl"), init_contains)
+                self.lbl_size_on_disk_val = _add_row(t("props.size_on_disk_lbl"), init_size)
+                self.lbl_contains_val: Gtk.Label | None = _add_row(t("props.contains_lbl"), init_size)
             else:
                 sz = meta.size if meta else max(0, entry.size)
-                size_text = t("props.size_bytes", human=format_size(sz), exact=f"{sz:,}")
-                self.lbl_size_val = _add_row(t("details.size_lbl"), size_text)
+                disk_sz = meta.size_on_disk if meta else compute_size_on_disk(sz)
+                self.lbl_size_val = _add_row(
+                    t("details.size_lbl"),
+                    t("props.size_bytes", human=format_size(sz), exact=f"{sz:,}"),
+                )
+                self.lbl_size_on_disk_val = _add_row(
+                    t("props.size_on_disk_lbl"),
+                    t("props.size_bytes", human=format_size(disk_sz), exact=f"{disk_sz:,}"),
+                )
                 self.lbl_contains_val = None
 
-            sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-            sep.set_margin_top(2)
-            sep.set_margin_bottom(2)
-            grid.attach(sep, 0, row_idx, 2, 1)
-            row_idx += 1
+            _add_sep()
 
+            # Timestamps (Created / Modified / Accessed)
+            if meta is not None and meta.ctime > 0:
+                _add_row(t("props.created_lbl"), format_mtime(meta.ctime))
             mtime = meta.mtime if meta else entry.mtime
             _add_row(t("details.mod_lbl"), format_mtime(mtime))
             if meta is not None:
                 _add_row(t("props.accessed_lbl"), format_mtime(meta.atime))
 
-            self.lbl_general_perms = _add_row(
-                t("details.perms_lbl"),
-                f"{meta.symbolic} ({meta.octal})" if meta else "—",
-            )
+            _add_sep()
+
+            # Classic Win7 Attributes row: Read-only(R) & Hidden(H)
+            attr_kl = Gtk.Label(label=t("props.attributes_lbl"), xalign=0.0)
+            attr_kl.add_css_class("aero7-details-key")
+            attr_kl.set_valign(Gtk.Align.CENTER)
+
+            attr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+            attr_box.add_css_class("aero7-props-attr-row")
+
+            can_chmod = bool(meta and meta.can_chmod and entry.path)
+            chk_ro = Gtk.CheckButton(label=t("props.attr_readonly"))
+            chk_ro.set_active(bool(meta and is_readonly_mode(meta.imode)))
+            chk_ro.set_sensitive(can_chmod)
+            chk_ro.connect("toggled", self._on_readonly_toggled)
+            self._chk_readonly = chk_ro
+            attr_box.append(chk_ro)
+
+            chk_hid = Gtk.CheckButton(label=t("props.attr_hidden"))
+            chk_hid.set_active(is_hidden_name(self._orig_name))
+            chk_hid.set_sensitive(self._can_rename)
+            chk_hid.connect("toggled", self._on_hidden_toggled)
+            self._chk_hidden = chk_hid
+            attr_box.append(chk_hid)
+
+            grid.attach(attr_kl, 0, row_idx, 1, 1)
+            grid.attach(attr_box, 1, row_idx, 1, 1)
+            row_idx += 1
 
             page.append(grid)
             return page
 
         def _build_permissions_tab(self) -> Gtk.Widget:
-            t = self.t
+            t = self._t
             entry = self.entry
             meta = self._meta
 
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
             page.add_css_class("aero7-props-page")
 
-            # Compact header with icon + name + live octal/symbolic badge
+            # Compact header with 32px icon + name + live octal/symbolic badge
             hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             ico = make_color_icon(entry.icon_name or "text-x-generic", 32, "aero7-file-icon")
             ico.set_valign(Gtk.Align.CENTER)
@@ -420,10 +1324,10 @@ if _HAS_GTK:
 
             hcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             hcol.set_hexpand(True)
-            nlbl = Gtk.Label(label=entry.display_name, xalign=0.0)
-            nlbl.add_css_class("aero7-details-primary")
-            nlbl.set_ellipsize(Pango.EllipsizeMode.END)
-            hcol.append(nlbl)
+            self.lbl_perm_name = Gtk.Label(label=self._orig_name, xalign=0.0)
+            self.lbl_perm_name.add_css_class("aero7-details-primary")
+            self.lbl_perm_name.set_ellipsize(Pango.EllipsizeMode.END)
+            hcol.append(self.lbl_perm_name)
 
             mode_str = f"{meta.symbolic}  ({meta.octal})" if meta else "—"
             self.lbl_perm_badge = Gtk.Label(label=mode_str, xalign=0.0)
@@ -433,10 +1337,9 @@ if _HAS_GTK:
             hdr.append(hcol)
             page.append(hdr)
 
-            page.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-
-            # Owner / Group metadata
-            og_grid = Gtk.Grid(column_spacing=14, row_spacing=5)
+            # Owner / Group Win32 GroupBox
+            og_frame, og_inner = self._make_sheet_groupbox(t("props.owner_group_hdr"))
+            og_grid = Gtk.Grid(column_spacing=14, row_spacing=4)
             for idx, (k_key, val_txt) in enumerate(
                 (
                     ("props.owner_lbl", meta.owner if meta else "—"),
@@ -450,13 +1353,11 @@ if _HAS_GTK:
                 vl.set_selectable(True)
                 og_grid.attach(kl, 0, idx, 1, 1)
                 og_grid.attach(vl, 1, idx, 1, 1)
-            page.append(og_grid)
+            og_inner.append(og_grid)
+            page.append(og_frame)
 
-            # Access permissions 3x3 matrix
-            sec_hdr = Gtk.Label(label=t("props.perm_matrix_hdr"), xalign=0.0)
-            sec_hdr.add_css_class("aero7-section-title")
-            page.append(sec_hdr)
-
+            # Access permissions 3x3 matrix inside Win32 GroupBox
+            perm_frame, perm_inner = self._make_sheet_groupbox(t("props.perm_matrix_hdr"))
             matrix_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             matrix_frame.add_css_class("aero7-perm-matrix")
 
@@ -475,7 +1376,7 @@ if _HAS_GTK:
                 if c_idx == 0:
                     hl.set_hexpand(True)
                 else:
-                    hl.set_size_request(58, -1)
+                    hl.set_size_request(56, -1)
                 mgrid.attach(hl, c_idx, 0, 1, 1)
 
             editable = bool(meta and meta.can_chmod and entry.path)
@@ -506,7 +1407,7 @@ if _HAS_GTK:
                 self._perm_checks[role] = (row_chks[0], row_chks[1], row_chks[2])
 
             matrix_frame.append(mgrid)
-            page.append(matrix_frame)
+            perm_inner.append(matrix_frame)
 
             # Classic Linux/Win7 quick executable toggle for regular files
             if not entry.is_dir:
@@ -515,7 +1416,9 @@ if _HAS_GTK:
                 chk_exec.set_sensitive(editable)
                 chk_exec.connect("toggled", self._on_exec_quick_toggled)
                 self._chk_exec_program = chk_exec
-                page.append(chk_exec)
+                perm_inner.append(chk_exec)
+
+            page.append(perm_frame)
 
             if not editable:
                 note = Gtk.Label(label=t("props.readonly_note"), xalign=0.0)
@@ -526,6 +1429,86 @@ if _HAS_GTK:
 
             return page
 
+        def _build_details_tab(self) -> Gtk.Widget:
+            """Build classic Windows 7 'Details' tab two-column scrollable property table."""
+            t = self._t
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            page.add_css_class("aero7-props-page")
+
+            table_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            table_frame.add_css_class("cp-win7-sunken-list")
+            table_frame.set_vexpand(True)
+
+            # Column header strip: Property | Value
+            hdr_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            hdr_bar.add_css_class("aero7-props-details-header")
+
+            lbl_prop = Gtk.Label(label=t("props.col_property"), xalign=0.0)
+            lbl_prop.add_css_class("aero7-props-details-col")
+            lbl_prop.set_size_request(132, -1)
+            hdr_bar.append(lbl_prop)
+
+            lbl_val = Gtk.Label(label=t("props.col_value"), xalign=0.0)
+            lbl_val.add_css_class("aero7-props-details-col")
+            lbl_val.set_hexpand(True)
+            hdr_bar.append(lbl_val)
+            table_frame.append(hdr_bar)
+
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.set_min_content_height(265)
+            scroll.set_vexpand(True)
+
+            rows_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            self._details_rows_box = rows_box
+            scroll.set_child(rows_box)
+            table_frame.append(scroll)
+
+            self._populate_details_rows()
+            page.append(table_frame)
+            return page
+
+        def _populate_details_rows(self) -> None:
+            if self._details_rows_box is None:
+                return
+            child = self._details_rows_box.get_first_child()
+            while child is not None:
+                nxt = child.get_next_sibling()
+                self._details_rows_box.remove(child)
+                child = nxt
+
+            rows = read_detail_rows(self.entry.path, self._meta, self.i18n)
+            if not rows:
+                empty_lbl = Gtk.Label(label=self._t("props.details_empty"), xalign=0.0)
+                empty_lbl.add_css_class("aero7-props-details-key")
+                empty_lbl.set_margin_start(10)
+                empty_lbl.set_margin_top(10)
+                self._details_rows_box.append(empty_lbl)
+                return
+
+            for idx, (prop_key, prop_val) in enumerate(rows):
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                row.add_css_class("aero7-props-details-row")
+                if idx % 2 == 1:
+                    row.add_css_class("alt")
+
+                kl = Gtk.Label(label=prop_key, xalign=0.0)
+                kl.add_css_class("aero7-props-details-key")
+                kl.set_size_request(132, -1)
+                kl.set_valign(Gtk.Align.START)
+                kl.set_ellipsize(Pango.EllipsizeMode.END)
+                row.append(kl)
+
+                vl = Gtk.Label(label=prop_val, xalign=0.0)
+                vl.add_css_class("aero7-props-details-val")
+                vl.set_hexpand(True)
+                vl.set_selectable(True)
+                vl.set_wrap(True)
+                vl.set_max_width_chars(32)
+                row.append(vl)
+
+                self._details_rows_box.append(row)
+
         def _collect_pending_imode(self) -> int:
             if not self._meta:
                 return 0
@@ -534,31 +1517,83 @@ if _HAS_GTK:
                 matrix[role] = (cr.get_active(), cw.get_active(), cx.get_active())
             return build_mode_from_matrix(self._disk_imode, matrix)
 
-        def _refresh_perm_preview(self) -> None:
-            if not self._meta:
+        def _pending_name(self) -> str:
+            if self._name_entry is None:
+                return self._orig_name
+            return self._name_entry.get_text().strip()
+
+        def _is_dirty(self) -> bool:
+            name_dirty = self._can_rename and (self._pending_name() != self._orig_name)
+            perm_dirty = bool(
+                self._meta
+                and self._meta.can_chmod
+                and self.entry.path
+                and self._collect_pending_imode() != self._disk_imode
+            )
+            return name_dirty or perm_dirty
+
+        def _refresh_dirty_and_preview(self) -> None:
+            if self._meta is not None:
+                pending = self._collect_pending_imode()
+                sym, oct_str = format_mode_preview(self._meta.raw_mode, pending)
+                self.lbl_perm_badge.set_text(f"{sym}  ({oct_str})")
+                if self._chk_readonly is not None:
+                    self._chk_readonly.set_active(is_readonly_mode(pending))
+            self._set_sheet_dirty(self._is_dirty())
+
+        def _on_name_changed(self, _entry: Gtk.Entry) -> None:
+            if self._syncing_state:
                 return
-            pending = self._collect_pending_imode()
-            sym, oct_str = format_mode_preview(self._meta.raw_mode, pending)
-            self.lbl_perm_badge.set_text(f"{sym}  ({oct_str})")
-            if self._btn_apply is not None:
-                self._btn_apply.set_sensitive(pending != self._disk_imode)
+            self._syncing_state = True
+            try:
+                if self._chk_hidden is not None:
+                    self._chk_hidden.set_active(is_hidden_name(self._pending_name()))
+                self._set_sheet_dirty(self._is_dirty())
+            finally:
+                self._syncing_state = False
+
+        def _on_hidden_toggled(self, chk: Gtk.CheckButton) -> None:
+            if self._syncing_state or self._name_entry is None or not self._can_rename:
+                return
+            self._syncing_state = True
+            try:
+                cur = self._pending_name() or self._orig_name
+                updated = toggle_hidden_name(cur, chk.get_active())
+                self._name_entry.set_text(updated)
+                self._set_sheet_dirty(self._is_dirty())
+            finally:
+                self._syncing_state = False
+
+        def _on_readonly_toggled(self, chk: Gtk.CheckButton) -> None:
+            if self._syncing_state or not self._meta:
+                return
+            self._syncing_state = True
+            try:
+                pending = self._collect_pending_imode()
+                updated = apply_readonly_to_mode(pending, chk.get_active())
+                for role, (_r_bit, w_bit, _x_bit) in ROLE_BITS:
+                    if role in self._perm_checks:
+                        self._perm_checks[role][1].set_active(bool(updated & w_bit))
+                self._refresh_dirty_and_preview()
+            finally:
+                self._syncing_state = False
 
         def _on_matrix_toggled(self, _chk: Gtk.CheckButton) -> None:
-            if self._syncing_perms:
+            if self._syncing_state:
                 return
-            self._syncing_perms = True
+            self._syncing_state = True
             try:
                 if self._chk_exec_program is not None and "owner" in self._perm_checks:
                     owner_exec = self._perm_checks["owner"][2].get_active()
                     self._chk_exec_program.set_active(owner_exec)
-                self._refresh_perm_preview()
+                self._refresh_dirty_and_preview()
             finally:
-                self._syncing_perms = False
+                self._syncing_state = False
 
         def _on_exec_quick_toggled(self, chk: Gtk.CheckButton) -> None:
-            if self._syncing_perms:
+            if self._syncing_state:
                 return
-            self._syncing_perms = True
+            self._syncing_state = True
             try:
                 want_exec = chk.get_active()
                 if want_exec:
@@ -568,50 +1603,111 @@ if _HAS_GTK:
                     for role in ("owner", "group", "others"):
                         if role in self._perm_checks:
                             self._perm_checks[role][2].set_active(False)
-                self._refresh_perm_preview()
+                self._refresh_dirty_and_preview()
             finally:
-                self._syncing_perms = False
+                self._syncing_state = False
 
-        def _apply_permissions(self) -> bool:
-            if not self._meta or not self._meta.can_chmod or not self.entry.path:
-                return True
-            pending = self._collect_pending_imode()
-            if pending == self._disk_imode:
-                return True
-            try:
-                os.chmod(self.entry.path, pending)
-            except OSError as exc:
-                show_aero7_info_dialog(
-                    self,
-                    title=self.t("props.chmod_error_title"),
-                    message=self.t("props.chmod_error_msg", error=str(exc)),
-                    icon_name="dialog-error",
-                    ok_label=self.t("dlg.ok"),
-                )
-                return False
+        def on_apply_changes(self) -> bool:
+            """
+            Apply pending rename and/or permission changes.
+            Invoked both by `Aero7PropertySheetDialog` (Track E1) and fallback footer.
+            """
+            changed_any = False
 
-            self._disk_imode = pending
-            sym, oct_str = format_mode_preview(self._meta.raw_mode, pending)
-            self.lbl_perm_badge.set_text(f"{sym}  ({oct_str})")
-            self.lbl_general_perms.set_text(f"{sym} ({oct_str})")
-            if self._btn_apply is not None:
-                self._btn_apply.set_sensitive(False)
-            if self._on_changed is not None:
-                try:
-                    self._on_changed()
-                except Exception:
-                    pass
+            # 1. Apply filename rename (including Hidden dot toggle)
+            if self._can_rename and self.entry.path:
+                new_name = self._pending_name()
+                if new_name != self._orig_name:
+                    if not new_name or "/" in new_name or "\\" in new_name or "\x00" in new_name or new_name in (".", ".."):
+                        show_aero7_info_dialog(
+                            self,
+                            title=self._t("dlg.rename_error_title"),
+                            message=self._t("props.invalid_name"),
+                            icon_name="dialog-error",
+                            ok_label=self._t("dlg.ok"),
+                        )
+                        return False
+                    old_path = Path(self.entry.path)
+                    new_path = old_path.parent / new_name
+                    if new_path.exists() or new_path.is_symlink():
+                        show_aero7_info_dialog(
+                            self,
+                            title=self._t("dlg.rename_error_title"),
+                            message=self._t("props.name_exists", name=new_name),
+                            icon_name="dialog-error",
+                            ok_label=self._t("dlg.ok"),
+                        )
+                        return False
+                    try:
+                        os.rename(old_path, new_path)
+                    except OSError as exc:
+                        show_aero7_info_dialog(
+                            self,
+                            title=self._t("dlg.rename_error_title"),
+                            message=self._t("dlg.rename_error_msg", name=self._orig_name, error=str(exc)),
+                            icon_name="dialog-error",
+                            ok_label=self._t("dlg.ok"),
+                        )
+                        return False
+
+                    self._orig_name = new_name
+                    self.entry.path = str(new_path)
+                    self.entry.name = new_name
+                    self.entry.display_name = new_name
+                    self.entry.is_hidden = is_hidden_name(new_name)
+                    try:
+                        self.entry.uri = new_path.as_uri()
+                    except Exception:
+                        pass
+                    self.set_dialog_title(self._t("dlg.props_title", name=new_name))
+                    if hasattr(self, "lbl_perm_name"):
+                        self.lbl_perm_name.set_text(new_name)
+                    changed_any = True
+
+            # 2. Apply POSIX permission updates
+            if self._meta and self._meta.can_chmod and self.entry.path:
+                pending = self._collect_pending_imode()
+                if pending != self._disk_imode:
+                    try:
+                        os.chmod(self.entry.path, pending)
+                    except OSError as exc:
+                        show_aero7_info_dialog(
+                            self,
+                            title=self._t("props.chmod_error_title"),
+                            message=self._t("props.chmod_error_msg", error=str(exc)),
+                            icon_name="dialog-error",
+                            ok_label=self._t("dlg.ok"),
+                        )
+                        return False
+                    self._disk_imode = pending
+                    changed_any = True
+
+            if changed_any:
+                self._meta = read_posix_meta(self.entry.path)
+                if self._meta is not None:
+                    self._disk_imode = self._meta.imode
+                    self.lbl_perm_badge.set_text(f"{self._meta.symbolic}  ({self._meta.octal})")
+                self._populate_details_rows()
+                self._set_sheet_dirty(False)
+                if self._on_changed is not None:
+                    try:
+                        self._on_changed()
+                    except Exception:
+                        pass
+            else:
+                self._set_sheet_dirty(False)
+
             return True
 
         def _on_apply(self) -> None:
-            self._apply_permissions()
+            self.on_apply_changes()
 
         def _on_ok(self) -> None:
-            if self._apply_permissions():
+            if self.on_apply_changes():
                 self.close()
 
         def _start_dir_stats_worker(self, dir_path: str) -> None:
-            def _push_ui(total_bytes: int, files: int, folders: int) -> None:
+            def _push_ui(total_bytes: int, disk_bytes: int, files: int, folders: int) -> None:
                 if self._cancel_event.is_set():
                     return
 
@@ -619,18 +1715,21 @@ if _HAS_GTK:
                     if not self._alive or self._cancel_event.is_set():
                         return False
                     self.lbl_size_val.set_text(
-                        self.t("props.size_bytes", human=format_size(total_bytes), exact=f"{total_bytes:,}")
+                        self._t("props.size_bytes", human=format_size(total_bytes), exact=f"{total_bytes:,}")
+                    )
+                    self.lbl_size_on_disk_val.set_text(
+                        self._t("props.size_bytes", human=format_size(disk_bytes), exact=f"{disk_bytes:,}")
                     )
                     if self.lbl_contains_val is not None:
                         self.lbl_contains_val.set_text(
-                            self.t("props.contains_val", files=files, folders=folders)
+                            self._t("props.contains_val", files=files, folders=folders)
                         )
                     return False
 
                 GLib.idle_add(_apply_labels)
 
             def _run() -> None:
-                compute_dir_stats(
+                compute_dir_stats_with_disk(
                     dir_path,
                     cancel_event=self._cancel_event,
                     on_progress=_push_ui,

@@ -8,6 +8,7 @@ Zero third-party dependencies (uses Python stdlib zipfile + tarfile only).
 
 from __future__ import annotations
 
+import inspect
 import os
 import stat
 import tarfile
@@ -147,6 +148,37 @@ def safe_member_target(dest_base: Path, member_name: str) -> Path | None:
     if common != base_resolved or candidate == base_resolved:
         return None
     return Path(candidate)
+
+
+def _resolve_archive_conflict(
+    ctx: Any,
+    *,
+    src_name: str,
+    src_size: int,
+    src_mtime: float,
+    dest_path: Path,
+    src_path: Path | None = None,
+    remaining_conflicts: int = 0,
+) -> str:
+    """Call ctx.resolve_conflict while keeping backward compatibility with 5-arg stubs."""
+    fn = ctx.resolve_conflict
+    kwargs: dict[str, Any] = {
+        "src_name": src_name,
+        "src_size": src_size,
+        "src_mtime": src_mtime,
+        "dest_path": dest_path,
+        "is_dir": False,
+    }
+    try:
+        params = inspect.signature(fn).parameters
+        accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if accepts_var_kw or "src_path" in params:
+            kwargs["src_path"] = src_path
+        if accepts_var_kw or "remaining_conflicts" in params:
+            kwargs["remaining_conflicts"] = max(0, int(remaining_conflicts))
+    except (TypeError, ValueError):
+        pass
+    return str(fn(**kwargs))
 
 
 def _clamp_zip_datetime(dt: tuple[int, int, int, int, int, int]) -> tuple[int, int, int, int, int, int]:
@@ -295,6 +327,7 @@ def compress_to_zip_worker(
                         except OSError:
                             zinfo.date_time = (1980, 1, 1, 0, 0, 0)
                         zf.writestr(zinfo, b"")
+                        ctx.item_done()
                     else:
                         zinfo = zipfile.ZipInfo.from_file(src_p, arcname)
                         zinfo.date_time = _clamp_zip_datetime(zinfo.date_time)
@@ -340,6 +373,13 @@ def _extract_zip(
         total_bytes = sum(max(0, i.file_size) for i in file_infos)
         ctx.set_totals(total_items=max(len(file_infos), 1), total_bytes=total_bytes)
 
+        # Pre-count colliding file members so Conflict dialog shows "next N conflicts"
+        pending_conflicts = 0
+        for fi in file_infos:
+            cand = safe_member_target(dest_dir, fi.filename)
+            if cand is not None and (cand.exists() or cand.is_symlink()):
+                pending_conflicts += 1
+
         for info in infos:
             ctx.wait_if_paused()
             if ctx.is_cancelled():
@@ -370,13 +410,16 @@ def _extract_zip(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 final_target = target
                 if final_target.exists() or final_target.is_symlink():
+                    pending_conflicts = max(0, pending_conflicts - 1)
                     src_mtime = _zip_info_mtime(info)
-                    decision = ctx.resolve_conflict(
+                    decision = _resolve_archive_conflict(
+                        ctx,
                         src_name=target.name,
                         src_size=max(0, info.file_size),
                         src_mtime=src_mtime,
                         dest_path=final_target,
-                        is_dir=False,
+                        src_path=archive_path / info.filename,
+                        remaining_conflicts=pending_conflicts,
                     )
                     if decision == "cancel":
                         break
@@ -428,6 +471,9 @@ def _extract_zip(
                 ctx.record_error(f"{info.filename}: {exc}")
                 ctx.item_done()
 
+        if not file_infos and not ctx.is_cancelled():
+            ctx.item_done()
+
 
 def _extract_tar(
     archive_path: Path,
@@ -439,6 +485,12 @@ def _extract_tar(
         file_members = [m for m in members if m.isfile()]
         total_bytes = sum(max(0, m.size) for m in file_members)
         ctx.set_totals(total_items=max(len(file_members), 1), total_bytes=total_bytes)
+
+        pending_conflicts = 0
+        for fm in file_members:
+            cand = safe_member_target(dest_dir, fm.name)
+            if cand is not None and (cand.exists() or cand.is_symlink()):
+                pending_conflicts += 1
 
         for member in members:
             ctx.wait_if_paused()
@@ -491,12 +543,15 @@ def _extract_tar(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 final_target = target
                 if final_target.exists() or final_target.is_symlink():
-                    decision = ctx.resolve_conflict(
+                    pending_conflicts = max(0, pending_conflicts - 1)
+                    decision = _resolve_archive_conflict(
+                        ctx,
                         src_name=target.name,
                         src_size=max(0, member.size),
                         src_mtime=float(member.mtime or 0.0),
                         dest_path=final_target,
-                        is_dir=False,
+                        src_path=archive_path / member.name,
+                        remaining_conflicts=pending_conflicts,
                     )
                     if decision == "cancel":
                         break
@@ -549,6 +604,9 @@ def _extract_tar(
             except Exception as exc:
                 ctx.record_error(f"{member.name}: {exc}")
                 ctx.item_done()
+
+        if not file_members and not ctx.is_cancelled():
+            ctx.item_done()
 
 
 def extract_archive_worker(

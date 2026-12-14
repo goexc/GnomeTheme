@@ -34,6 +34,363 @@ import archive_helper as arch
 
 CHUNK_SIZE = 256 * 1024  # 256 KiB per streaming chunk
 
+_PROGRESS_CSS_LOADED = False
+
+# 5-language Win7 Progress & Conflict Dialog fallback strings
+_FALLBACK_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "dlg.cancel": "Cancel",
+        "cmd.close": "Close",
+        "op.more_details": "More details",
+        "op.fewer_details": "Hide details",
+        "op.pause": "Pause",
+        "op.resume": "Resume",
+        "op.scanning": "Discovering items...",
+        "op.paused": "Paused",
+        "op.cancelling": "Cancelling...",
+        "op.calculating": "Calculating...",
+        "op.lbl_name": "Name:",
+        "op.lbl_from": "From:",
+        "op.lbl_to": "To:",
+        "op.lbl_transferred": "Transferred:",
+        "op.lbl_items_left": "Items remaining:",
+        "op.lbl_speed": "Speed:",
+        "op.lbl_eta": "Time remaining:",
+        "op.completed_errors": "Completed with {n} error(s)",
+        "conflict.title_copy": "Copy File",
+        "conflict.title_move": "Move File",
+        "conflict.heading": "There is already a file with the same name in this location.",
+        "conflict.heading_click_keep": "Click the file you want to keep",
+        "conflict.replace_title_copy": "Copy and Replace",
+        "conflict.replace_title_move": "Move and Replace",
+        "conflict.replace_desc_copy": "Replace the file in the destination folder with the file you are copying:",
+        "conflict.replace_desc_move": "Replace the file in the destination folder with the file you are moving:",
+        "conflict.skip_title_copy": "Don't copy",
+        "conflict.skip_title_move": "Don't move",
+        "conflict.skip_desc": "No files will be changed. Leave this file in the destination folder:",
+        "conflict.keep_title_copy": "Copy, but keep both files",
+        "conflict.keep_title_move": "Move, but keep both files",
+        "conflict.keep_desc_copy": "The file you are copying will be renamed \"{renamed}\"",
+        "conflict.keep_desc_move": "The file you are moving will be renamed \"{renamed}\"",
+        "conflict.apply_next_n": "Do this for the next {n} conflicts",
+        "conflict.apply_all": "Do this for all remaining conflicts",
+        "conflict.size_fmt": "Size: {size}",
+        "conflict.modified_fmt": "Date modified: {mtime}",
+    },
+    "zh-CN": {
+        "dlg.cancel": "取消",
+        "cmd.close": "关闭",
+        "op.more_details": "详细信息",
+        "op.fewer_details": "隐藏详细信息",
+        "op.pause": "暂停",
+        "op.resume": "继续",
+        "op.scanning": "正在发现项目...",
+        "op.paused": "已暂停",
+        "op.cancelling": "正在取消...",
+        "op.calculating": "正在计算...",
+        "op.lbl_name": "名称:",
+        "op.lbl_from": "从:",
+        "op.lbl_to": "到:",
+        "op.lbl_transferred": "已传输:",
+        "op.lbl_items_left": "剩余项目:",
+        "op.lbl_speed": "速度:",
+        "op.lbl_eta": "剩余时间:",
+        "op.completed_errors": "已完成，但出现 {n} 个错误",
+        "conflict.title_copy": "复制文件",
+        "conflict.title_move": "移动文件",
+        "conflict.heading": "此位置已存在同名文件。",
+        "conflict.heading_click_keep": "单击要保留的文件",
+        "conflict.replace_title_copy": "复制和替换",
+        "conflict.replace_title_move": "移动和替换",
+        "conflict.replace_desc_copy": "用正在复制的文件替换目标文件夹中的文件:",
+        "conflict.replace_desc_move": "用正在移动的文件替换目标文件夹中的文件:",
+        "conflict.skip_title_copy": "不要复制",
+        "conflict.skip_title_move": "不要移动",
+        "conflict.skip_desc": "不会更改任何文件。将此文件保留在目标文件夹中:",
+        "conflict.keep_title_copy": "复制，但保留这两个文件",
+        "conflict.keep_title_move": "移动，但保留这两个文件",
+        "conflict.keep_desc_copy": "正在复制的文件将被重命名为“{renamed}”",
+        "conflict.keep_desc_move": "正在移动的文件将被重命名为“{renamed}”",
+        "conflict.apply_next_n": "对下 {n} 个冲突执行此操作",
+        "conflict.apply_all": "对后续所有冲突执行此操作",
+        "conflict.size_fmt": "大小: {size}",
+        "conflict.modified_fmt": "修改日期: {mtime}",
+    },
+    "zh-TW": {
+        "dlg.cancel": "取消",
+        "cmd.close": "關閉",
+        "op.more_details": "詳細資訊",
+        "op.fewer_details": "隱藏詳細資訊",
+        "op.pause": "暫停",
+        "op.resume": "繼續",
+        "op.scanning": "正在探索項目...",
+        "op.paused": "已暫停",
+        "op.cancelling": "正在取消...",
+        "op.calculating": "正在計算...",
+        "op.lbl_name": "名稱:",
+        "op.lbl_from": "從:",
+        "op.lbl_to": "到:",
+        "op.lbl_transferred": "已傳輸:",
+        "op.lbl_items_left": "剩餘項目:",
+        "op.lbl_speed": "速度:",
+        "op.lbl_eta": "剩餘時間:",
+        "op.completed_errors": "已完成，但發生 {n} 個錯誤",
+        "conflict.title_copy": "複製檔案",
+        "conflict.title_move": "移動檔案",
+        "conflict.heading": "這個位置已經有同名的檔案。",
+        "conflict.heading_click_keep": "按一下您要保留的檔案",
+        "conflict.replace_title_copy": "複製並取代",
+        "conflict.replace_title_move": "移動並取代",
+        "conflict.replace_desc_copy": "以您正在複製的檔案取代目的地資料夾中的檔案:",
+        "conflict.replace_desc_move": "以您正在移動的檔案取代目的地資料夾中的檔案:",
+        "conflict.skip_title_copy": "不要複製",
+        "conflict.skip_title_move": "不要移動",
+        "conflict.skip_desc": "不會變更任何檔案。保留目的地資料夾中的這個檔案:",
+        "conflict.keep_title_copy": "複製，但保留這兩個檔案",
+        "conflict.keep_title_move": "移動，但保留這兩個檔案",
+        "conflict.keep_desc_copy": "您正在複製的檔案將重新命名為「{renamed}」",
+        "conflict.keep_desc_move": "您正在移動的檔案將重新命名為「{renamed}」",
+        "conflict.apply_next_n": "對接下來的 {n} 個衝突執行此動作",
+        "conflict.apply_all": "對所有剩餘的衝突執行此動作",
+        "conflict.size_fmt": "大小: {size}",
+        "conflict.modified_fmt": "修改日期: {mtime}",
+    },
+    "ja": {
+        "dlg.cancel": "キャンセル",
+        "cmd.close": "閉じる",
+        "op.more_details": "詳細情報",
+        "op.fewer_details": "詳細情報を隠す",
+        "op.pause": "一時停止",
+        "op.resume": "再開",
+        "op.scanning": "項目を検出しています...",
+        "op.paused": "一時停止中",
+        "op.cancelling": "キャンセルしています...",
+        "op.calculating": "計算中...",
+        "op.lbl_name": "名前:",
+        "op.lbl_from": "コピー元:",
+        "op.lbl_to": "コピー先:",
+        "op.lbl_transferred": "転送済み:",
+        "op.lbl_items_left": "残りの項目:",
+        "op.lbl_speed": "速度:",
+        "op.lbl_eta": "残り時間:",
+        "op.completed_errors": "{n} 件のエラーで完了しました",
+        "conflict.title_copy": "ファイルのコピー",
+        "conflict.title_move": "ファイルの移動",
+        "conflict.heading": "この場所には同じ名前のファイルが既にあります。",
+        "conflict.heading_click_keep": "残すファイルをクリックしてください",
+        "conflict.replace_title_copy": "コピーして置き換える",
+        "conflict.replace_title_move": "移動して置き換える",
+        "conflict.replace_desc_copy": "コピー先のフォルダーのファイルをコピーするファイルで置き換えます:",
+        "conflict.replace_desc_move": "移動先のフォルダーのファイルを移動するファイルで置き換えます:",
+        "conflict.skip_title_copy": "コピーしない",
+        "conflict.skip_title_move": "移動しない",
+        "conflict.skip_desc": "ファイルは変更されません。コピー先のフォルダーのファイルをそのまま残します:",
+        "conflict.keep_title_copy": "コピーするが、両方のファイルを保持する",
+        "conflict.keep_title_move": "移動するが、両方のファイルを保持する",
+        "conflict.keep_desc_copy": "コピーするファイルの名前は「{renamed}」に変更されます",
+        "conflict.keep_desc_move": "移動するファイルの名前は「{renamed}」に変更されます",
+        "conflict.apply_next_n": "次の {n} 個の競合に同じ処理を行う",
+        "conflict.apply_all": "残りのすべての競合に同じ処理を行う",
+        "conflict.size_fmt": "サイズ: {size}",
+        "conflict.modified_fmt": "更新日時: {mtime}",
+    },
+    "ko": {
+        "dlg.cancel": "취소",
+        "cmd.close": "닫기",
+        "op.more_details": "자세히",
+        "op.fewer_details": "간단히",
+        "op.pause": "일시 중지",
+        "op.resume": "계속",
+        "op.scanning": "항목 검색 중...",
+        "op.paused": "일시 중지됨",
+        "op.cancelling": "취소 중...",
+        "op.calculating": "계산 중...",
+        "op.lbl_name": "이름:",
+        "op.lbl_from": "원본:",
+        "op.lbl_to": "대상:",
+        "op.lbl_transferred": "전송됨:",
+        "op.lbl_items_left": "남은 항목:",
+        "op.lbl_speed": "속도:",
+        "op.lbl_eta": "남은 시간:",
+        "op.completed_errors": "{n}개의 오류와 함께 완료됨",
+        "conflict.title_copy": "파일 복사",
+        "conflict.title_move": "파일 이동",
+        "conflict.heading": "이 위치에 같은 이름의 파일이 이미 있습니다.",
+        "conflict.heading_click_keep": "유지할 파일을 클릭하십시오",
+        "conflict.replace_title_copy": "복사하고 바꾸기",
+        "conflict.replace_title_move": "이동하고 바꾸기",
+        "conflict.replace_desc_copy": "대상 폴더의 파일을 복사 중인 파일로 바꿉니다:",
+        "conflict.replace_desc_move": "대상 폴더의 파일을 이동 중인 파일로 바꿉니다:",
+        "conflict.skip_title_copy": "복사 안 함",
+        "conflict.skip_title_move": "이동 안 함",
+        "conflict.skip_desc": "파일이 변경되지 않습니다. 대상 폴더에 이 파일을 그대로 둡니다:",
+        "conflict.keep_title_copy": "복사하지만 두 파일 모두 유지",
+        "conflict.keep_title_move": "이동하지만 두 파일 모두 유지",
+        "conflict.keep_desc_copy": "복사 중인 파일의 이름이 \"{renamed}\"(으)로 바뀝니다",
+        "conflict.keep_desc_move": "이동 중인 파일의 이름이 \"{renamed}\"(으)로 바뀝니다",
+        "conflict.apply_next_n": "다음 {n}개의 충돌에 대해 이 작업 수행",
+        "conflict.apply_all": "남은 모든 충돌에 대해 이 작업 수행",
+        "conflict.size_fmt": "크기: {size}",
+        "conflict.modified_fmt": "수정한 날짜: {mtime}",
+    },
+}
+
+_PROGRESS_EXTRA_CSS = """
+/* Authentic Win7 40px emerald-aqua luminous fade-glow progress header */
+.aero7-op-banner {
+  min-height: 40px;
+  padding: 6px 14px;
+  background-color: #167a72;
+  background-image:
+    linear-gradient(
+      112deg,
+      rgba(255, 255, 255, 0.28) 0%,
+      rgba(255, 255, 255, 0.08) 42%,
+      rgba(255, 255, 255, 0.0) 47%,
+      rgba(162, 255, 220, 0.22) 100%
+    ),
+    linear-gradient(
+      to right,
+      #0a5268 0%,
+      #147e74 36%,
+      #2eb482 74%,
+      #78dbb2 100%
+    );
+  border-bottom: 1px solid #0e4f5f;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+.aero7-op-banner.paused {
+  background-color: #a47812;
+  background-image:
+    linear-gradient(
+      112deg,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.05) 46%,
+      rgba(255, 238, 170, 0.22) 100%
+    ),
+    linear-gradient(to right, #7a540c 0%, #b88818 52%, #e0ba48 100%);
+  border-bottom-color: #6b480a;
+}
+
+.aero7-op-banner.error {
+  background-color: #a4241c;
+  background-image:
+    linear-gradient(
+      112deg,
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(255, 255, 255, 0.04) 46%,
+      rgba(255, 188, 180, 0.20) 100%
+    ),
+    linear-gradient(to right, #781612 0%, #b42820 52%, #de564c 100%);
+  border-bottom-color: #66120e;
+}
+
+/* Win7 Command-Link Conflict File Preview Tile */
+.aero7-conflict-file-tile {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 2px;
+  border: 1px solid #dce6f2;
+  background-color: rgba(246, 250, 255, 0.85);
+}
+
+label.aero7-conflict-fname {
+  color: #101820;
+  font-size: 9.8pt;
+  font-weight: 600;
+}
+
+label.aero7-conflict-fpath {
+  color: #3d5166;
+  font-size: 8.8pt;
+}
+
+label.aero7-conflict-fmeta {
+  color: #4a5c70;
+  font-size: 8.8pt;
+}
+"""
+
+
+def _ensure_progress_css() -> None:
+    global _PROGRESS_CSS_LOADED
+    if _PROGRESS_CSS_LOADED or not _HAS_GTK:
+        return
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    provider = Gtk.CssProvider()
+    provider.load_from_string(_PROGRESS_EXTRA_CSS)
+    Gtk.StyleContext.add_provider_for_display(display, provider, 816)
+    _PROGRESS_CSS_LOADED = True
+
+
+def _normalize_lang_code(code: str | None) -> str:
+    if not code:
+        return "en"
+    low = str(code).lower().replace("_", "-")
+    if low.startswith("zh-tw") or low.startswith("zh-hk") or low.startswith("zh-hant"):
+        return "zh-TW"
+    if low.startswith("zh"):
+        return "zh-CN"
+    if low.startswith("ja"):
+        return "ja"
+    if low.startswith("ko"):
+        return "ko"
+    return "en"
+
+
+def _tr(i18n: Any, key: str, **kwargs: Any) -> str:
+    """Resolve key through i18n.t() first, falling back to 5-language defaults."""
+    if i18n is not None and hasattr(i18n, "t"):
+        try:
+            res = i18n.t(key, **kwargs)
+            if isinstance(res, str) and res and res != key:
+                return res
+        except Exception:
+            pass
+    lang = _normalize_lang_code(getattr(i18n, "lang", "en") if i18n is not None else "en")
+    table = _FALLBACK_STRINGS.get(lang, _FALLBACK_STRINGS["en"])
+    raw = table.get(key) or _FALLBACK_STRINGS["en"].get(key) or key
+    if kwargs:
+        try:
+            return raw.format(**kwargs)
+        except Exception:
+            return raw
+    return raw
+
+
+def classify_conflict_icon(name: str, is_dir: bool = False) -> str:
+    """Return a freedesktop icon name suited for Win7 conflict file preview tiles."""
+    if is_dir:
+        return "folder"
+    low = (name or "").lower()
+    if any(low.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".ico")):
+        return "image-x-generic"
+    if any(low.endswith(ext) for ext in (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac")):
+        return "audio-x-generic"
+    if any(low.endswith(ext) for ext in (".mp4", ".mkv", ".avi", ".webm", ".mov")):
+        return "video-x-generic"
+    if any(low.endswith(ext) for ext in (".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar")):
+        return "package-x-generic"
+    if any(low.endswith(ext) for ext in (".sh", ".py", ".js", ".ts", ".bash")):
+        return "text-x-script"
+    return "text-x-generic"
+
+
+def progress_bar_state(snap: ProgressSnapshot) -> str:
+    """Map ProgressSnapshot to canonical visual state: 'error'|'paused'|'scanning'|'done'|'running'."""
+    if snap.errors:
+        return "error"
+    if snap.phase == "paused":
+        return "paused"
+    if snap.phase == "scanning":
+        return "scanning"
+    if snap.phase == "done":
+        return "done"
+    return "running"
+
 try:
     import gi
 
@@ -121,6 +478,10 @@ class ConflictInfo:
     dest_mtime: float
     renamed_preview: str
     is_dir: bool = False
+    src_path: Path | None = None
+    op_kind: str = "copy"
+    remaining_conflicts: int = 0
+    icon_name: str = ""
 
 
 @dataclass
@@ -191,6 +552,7 @@ class OperationContext:
         self._moved_uris: list[str] = []
 
         self._apply_all_policy: str | None = None
+        self._pending_conflicts: int = 0
 
         self._start_time = time.monotonic()
         self._pause_started: float | None = None
@@ -307,6 +669,10 @@ class OperationContext:
                 moved_uris=list(self._moved_uris),
             )
 
+    def set_pending_conflicts(self, count: int) -> None:
+        with self._lock:
+            self._pending_conflicts = max(0, int(count))
+
     def resolve_conflict(
         self,
         src_name: str,
@@ -314,6 +680,9 @@ class OperationContext:
         src_mtime: float,
         dest_path: Path,
         is_dir: bool = False,
+        *,
+        src_path: Path | None = None,
+        remaining_conflicts: int | None = None,
     ) -> str:
         """
         Return one of: 'replace' | 'skip' | 'keep_both' | 'cancel'.
@@ -322,6 +691,13 @@ class OperationContext:
         if self._cancel_event.is_set():
             return "cancel"
         with self._lock:
+            if self._pending_conflicts > 0:
+                self._pending_conflicts -= 1
+            rem_count = (
+                max(0, int(remaining_conflicts))
+                if remaining_conflicts is not None
+                else self._pending_conflicts
+            )
             if self._apply_all_policy is not None:
                 return self._apply_all_policy
 
@@ -347,6 +723,10 @@ class OperationContext:
             dest_mtime=dest_mtime,
             renamed_preview=preview,
             is_dir=is_dir,
+            src_path=src_path,
+            op_kind=self.op_kind,
+            remaining_conflicts=rem_count,
+            icon_name=classify_conflict_icon(src_name, is_dir),
         )
 
         # Exclude interactive decision wait time from speed / ETA measurements
@@ -583,6 +963,7 @@ def _copy_or_move_file(
             src_mtime=src_mtime,
             dest_path=final_dest,
             is_dir=False,
+            src_path=src,
         )
         if decision == "cancel":
             return False
@@ -693,6 +1074,7 @@ def _copy_or_move_dir(
             src_mtime=src_mtime,
             dest_path=dest_dir,
             is_dir=True,
+            src_path=src_dir,
         )
         if decision == "cancel" or decision == "skip":
             return False
@@ -754,6 +1136,50 @@ def _copy_or_move_dir(
     return all_ok
 
 
+def _count_copy_move_conflicts(
+    src_items: list[tuple[str, Path]],
+    dest_dir: Path,
+    is_cancelled: Callable[[], bool],
+) -> int:
+    """Estimate colliding file entries before copy/move so conflict dialog shows N remaining."""
+    conflicts = 0
+    for _uri, src_p in src_items:
+        if is_cancelled():
+            break
+        target = dest_dir / src_p.name
+        if os.path.abspath(str(src_p)) == os.path.abspath(str(target)):
+            continue
+        if src_p.is_dir() and not src_p.is_symlink():
+            if not target.exists():
+                continue
+            if not target.is_dir():
+                conflicts += 1
+                continue
+            stack: list[tuple[Path, Path]] = [(src_p, target)]
+            while stack:
+                if is_cancelled():
+                    break
+                cur_s, cur_d = stack.pop()
+                try:
+                    with os.scandir(cur_s) as it:
+                        for ent in it:
+                            if is_cancelled():
+                                break
+                            cs = Path(ent.path)
+                            cd = cur_d / ent.name
+                            if not (cd.exists() or cd.is_symlink()):
+                                continue
+                            if ent.is_dir(follow_symlinks=False) and cd.is_dir() and not cd.is_symlink():
+                                stack.append((cs, cd))
+                            else:
+                                conflicts += 1
+                except OSError:
+                    continue
+        elif target.exists() or target.is_symlink():
+            conflicts += 1
+    return conflicts
+
+
 def copy_move_worker(
     src_items: list[tuple[str, Path]],
     dest_dir: Path,
@@ -769,6 +1195,7 @@ def copy_move_worker(
     total_items, total_bytes = _scan_path_totals(paths, ctx.is_cancelled)
     if ctx.is_cancelled():
         return
+    ctx.set_pending_conflicts(_count_copy_move_conflicts(src_items, dest_dir, ctx.is_cancelled))
     ctx.set_totals(total_items=max(total_items, 1), total_bytes=total_bytes)
 
     for uri, src_p in src_items:
@@ -944,8 +1371,11 @@ if _HAS_GTK:
 
     class Aero7ConflictDialog(Aero7DialogWindow):
         """
-        Authentic Windows 7 Aero Glass file conflict dialog with Command-Link
-        cards: Replace / Skip / Keep both + "Do this for all remaining conflicts".
+        Authentic Windows 7 'Copy File / Move File' Three-Card Command-Link Conflict Dialog:
+          1. Copy and Replace (with embedded source file icon / folder path / size / modified date)
+          2. Don't copy (with embedded destination file icon / folder path / size / modified date)
+          3. Copy, but keep both files (with auto-renamed preview)
+          + Footer checkbox: 'Do this for the next N conflicts' / 'Do this for all remaining conflicts'
         """
 
         def __init__(
@@ -955,12 +1385,16 @@ if _HAS_GTK:
             i18n: Any,
             on_decision: Callable[[str, bool], None],
         ) -> None:
-            t = i18n.t
+            _ensure_progress_css()
+            self.i18n = i18n
+            is_move = info.op_kind == "move"
+
+            title_key = "conflict.title_move" if is_move else "conflict.title_copy"
             super().__init__(
                 parent,
-                title=t("conflict.title"),
+                title=self._t(title_key),
                 icon_name="dialog-warning",
-                width=468,
+                width=486,
                 modal=True,
                 resizable=False,
                 white_client=True,
@@ -969,83 +1403,73 @@ if _HAS_GTK:
             self._on_decision = on_decision
             self._resolved = False
 
-            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
             body.add_css_class("aero7-dialog-body")
             body.set_vexpand(True)
 
-            # Heading & subtitle
-            hdr = Gtk.Label(label=t("conflict.heading"), xalign=0.0)
+            # Win7 heading + instruction subheading
+            hdr = Gtk.Label(label=self._t("conflict.heading"), xalign=0.0)
             hdr.add_css_class("aero7-dialog-heading")
             hdr.set_wrap(True)
-            hdr.set_max_width_chars(46)
+            hdr.set_max_width_chars(48)
             body.append(hdr)
 
-            sub = Gtk.Label(label=t("conflict.sub", name=info.src_name), xalign=0.0)
+            sub = Gtk.Label(label=self._t("conflict.heading_click_keep"), xalign=0.0)
             sub.add_css_class("aero7-dialog-sub")
             sub.set_wrap(True)
             sub.set_max_width_chars(50)
             body.append(sub)
 
-            # Side-by-side Source vs Destination metadata comparison card
-            cmp_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            cmp_box.add_css_class("aero7-conflict-compare")
-            cmp_box.set_homogeneous(True)
+            icon_name = info.icon_name or classify_conflict_icon(info.src_name, info.is_dir)
+            src_dir_str = str(info.src_path.parent) if info.src_path is not None else ""
+            dst_dir_str = str(info.dest_path.parent)
 
-            icon_name = "folder" if info.is_dir else "text-x-generic"
-            for role_key, sz, mt in (
-                ("conflict.source_lbl", info.src_size, info.src_mtime),
-                ("conflict.dest_lbl", info.dest_size, info.dest_mtime),
-            ):
-                card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                card.add_css_class("aero7-conflict-card")
-                ico = make_color_icon(icon_name, 32, "aero7-app-icon")
-                ico.set_valign(Gtk.Align.START)
-                card.append(ico)
+            # Three Win7 large Command-Link cards
+            choices_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
 
-                meta = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                rlbl = Gtk.Label(label=t(role_key), xalign=0.0)
-                rlbl.add_css_class("aero7-conflict-role")
-                meta.append(rlbl)
-
-                slbl = Gtk.Label(label=format_size(sz), xalign=0.0)
-                slbl.add_css_class("aero7-details-val")
-                meta.append(slbl)
-
-                mlbl = Gtk.Label(label=format_mtime(mt), xalign=0.0)
-                mlbl.add_css_class("aero7-details-key")
-                meta.append(mlbl)
-
-                card.append(meta)
-                cmp_box.append(card)
-            body.append(cmp_box)
-
-            # Three Win7 Command-Link choice buttons
-            choices_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            self._chk_all = Gtk.CheckButton(label=t("conflict.apply_all"))
-
-            choice_specs = [
-                ("replace", t("conflict.replace_title"), t("conflict.replace_desc"), "emblem-synchronizing-symbolic"),
-                ("skip", t("conflict.skip_title"), t("conflict.skip_desc"), "go-next-symbolic"),
+            choice_specs: list[tuple[str, str, str, str, tuple[str, str, int, float] | None]] = [
+                (
+                    "replace",
+                    self._t("conflict.replace_title_move" if is_move else "conflict.replace_title_copy"),
+                    self._t("conflict.replace_desc_move" if is_move else "conflict.replace_desc_copy"),
+                    "go-next-symbolic",
+                    (info.src_name, src_dir_str, info.src_size, info.src_mtime),
+                ),
+                (
+                    "skip",
+                    self._t("conflict.skip_title_move" if is_move else "conflict.skip_title_copy"),
+                    self._t("conflict.skip_desc"),
+                    "go-next-symbolic",
+                    (info.dest_path.name, dst_dir_str, info.dest_size, info.dest_mtime),
+                ),
                 (
                     "keep_both",
-                    t("conflict.keep_title"),
-                    t("conflict.keep_desc", renamed=info.renamed_preview),
-                    "document-new-symbolic",
+                    self._t("conflict.keep_title_move" if is_move else "conflict.keep_title_copy"),
+                    self._t(
+                        "conflict.keep_desc_move" if is_move else "conflict.keep_desc_copy",
+                        renamed=info.renamed_preview,
+                    ),
+                    "go-next-symbolic",
+                    None,
                 ),
             ]
+
             first_btn: Gtk.Button | None = None
-            for action, title_txt, desc_txt, sym_icon in choice_specs:
+            for action, title_txt, desc_txt, sym_icon, file_meta in choice_specs:
                 btn = Gtk.Button()
                 btn.add_css_class("aero7-cmdlink-btn")
                 row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+
                 arrow = Gtk.Image.new_from_icon_name(sym_icon)
                 arrow.set_pixel_size(18)
                 arrow.add_css_class("aero7-cmdlink-arrow")
-                arrow.set_valign(Gtk.Align.CENTER)
+                arrow.set_valign(Gtk.Align.START)
+                arrow.set_margin_top(2)
                 row.append(arrow)
 
                 col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
                 col.set_hexpand(True)
+
                 tl = Gtk.Label(label=title_txt, xalign=0.0)
                 tl.add_css_class("aero7-cmdlink-title")
                 tl.set_wrap(True)
@@ -1054,8 +1478,13 @@ if _HAS_GTK:
                 dl = Gtk.Label(label=desc_txt, xalign=0.0)
                 dl.add_css_class("aero7-cmdlink-desc")
                 dl.set_wrap(True)
-                dl.set_max_width_chars(46)
+                dl.set_max_width_chars(48)
                 col.append(dl)
+
+                if file_meta is not None:
+                    fname, fdir, fsize, fmtime = file_meta
+                    tile = self._build_file_preview_tile(icon_name, fname, fdir, fsize, fmtime)
+                    col.append(tile)
 
                 row.append(col)
                 btn.set_child(row)
@@ -1067,7 +1496,13 @@ if _HAS_GTK:
             body.append(choices_box)
             self.client_box.append(body)
 
-            # Footer: Apply-to-all checkbox on left, Cancel on right
+            # Footer: 'Do this for the next N conflicts' on left, Cancel on right
+            if info.remaining_conflicts > 0:
+                chk_label = self._t("conflict.apply_next_n", n=info.remaining_conflicts)
+            else:
+                chk_label = self._t("conflict.apply_all")
+            self._chk_all = Gtk.CheckButton(label=chk_label)
+
             footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             footer.add_css_class("aero7-dialog-footer")
             footer.set_hexpand(True)
@@ -1075,7 +1510,7 @@ if _HAS_GTK:
             self._chk_all.set_halign(Gtk.Align.START)
             footer.append(self._chk_all)
 
-            btn_cancel = Gtk.Button(label=t("dlg.cancel"))
+            btn_cancel = Gtk.Button(label=self._t("dlg.cancel"))
             btn_cancel.add_css_class("aero7-win7-btn")
             btn_cancel.connect("clicked", lambda _b: self._finish("cancel"))
             footer.append(btn_cancel)
@@ -1085,6 +1520,47 @@ if _HAS_GTK:
             self.present()
             if first_btn is not None:
                 first_btn.grab_focus()
+
+        def _t(self, key: str, **kwargs: Any) -> str:
+            return _tr(self.i18n, key, **kwargs)
+
+        def _build_file_preview_tile(
+            self,
+            icon_name: str,
+            fname: str,
+            folder_path: str,
+            size_bytes: int,
+            mtime: float,
+        ) -> Gtk.Box:
+            tile = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
+            tile.add_css_class("aero7-conflict-file-tile")
+
+            ico = make_color_icon(icon_name, 32, "aero7-app-icon")
+            ico.set_valign(Gtk.Align.CENTER)
+            tile.append(ico)
+
+            meta = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            meta.set_hexpand(True)
+
+            nlbl = Gtk.Label(label=fname, xalign=0.0)
+            nlbl.add_css_class("aero7-conflict-fname")
+            nlbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            meta.append(nlbl)
+
+            if folder_path:
+                plbl = Gtk.Label(label=folder_path, xalign=0.0)
+                plbl.add_css_class("aero7-conflict-fpath")
+                plbl.set_ellipsize(Pango.EllipsizeMode.START)
+                meta.append(plbl)
+
+            info_line = f"{self._t('conflict.size_fmt', size=format_size(size_bytes))}   {self._t('conflict.modified_fmt', mtime=format_mtime(mtime))}"
+            mlbl = Gtk.Label(label=info_line, xalign=0.0)
+            mlbl.add_css_class("aero7-conflict-fmeta")
+            mlbl.set_ellipsize(Pango.EllipsizeMode.END)
+            meta.append(mlbl)
+
+            tile.append(meta)
+            return tile
 
         def _finish(self, action: str) -> None:
             if self._resolved:
@@ -1128,8 +1604,9 @@ if _HAS_GTK:
             dst_label: str = "",
             on_complete: Callable[[OperationResult], None] | None = None,
         ) -> None:
+            _ensure_progress_css()
             self.i18n = i18n
-            self.t = i18n.t
+            self.t = lambda key, **kw: _tr(self.i18n, key, **kw)
             self.op_kind = op_kind
             self._worker_fn = worker_fn
             self._on_complete = on_complete
@@ -1156,6 +1633,7 @@ if _HAS_GTK:
             self._auto_close_id = 0
             self._active_conflict_dlg: Aero7ConflictDialog | None = None
             self._speed_history: list[float] = [0.0] * 48
+            self._last_visual_state: str = "scanning"
 
             self.ctx = OperationContext(
                 op_kind=op_kind,
@@ -1172,11 +1650,11 @@ if _HAS_GTK:
         def _build_ui(self, op_icon: str) -> None:
             t = self.t
 
-            # 1. Classic Windows 7 Aqua-Green Glossy Header Banner
-            self.banner_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            # 1. Classic Windows 7 40px Aqua-Green Luminous Fade-Glow Header Band
+            self.banner_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             self.banner_box.add_css_class("aero7-op-banner")
 
-            banner_ico = make_color_icon(op_icon, 32, "aero7-app-icon")
+            banner_ico = make_color_icon(op_icon, 24, "aero7-app-icon")
             banner_ico.set_valign(Gtk.Align.CENTER)
             self.banner_box.append(banner_ico)
 
@@ -1447,6 +1925,25 @@ if _HAS_GTK:
             self._speed_history = hist
             t = self.t
 
+            # Sync 3D progress bar & 40px header visual state (running green / paused amber / error red)
+            vstate = progress_bar_state(snap)
+            self._last_visual_state = vstate
+            if vstate == "error":
+                self.progress_bar.remove_css_class("paused")
+                self.progress_bar.add_css_class("error")
+                self.banner_box.remove_css_class("paused")
+                self.banner_box.add_css_class("error")
+            elif vstate == "paused":
+                self.progress_bar.remove_css_class("error")
+                self.progress_bar.add_css_class("paused")
+                self.banner_box.remove_css_class("error")
+                self.banner_box.add_css_class("paused")
+            else:
+                self.progress_bar.remove_css_class("paused")
+                self.progress_bar.remove_css_class("error")
+                self.banner_box.remove_css_class("paused")
+                self.banner_box.remove_css_class("error")
+
             if snap.phase == "scanning":
                 self.progress_bar.pulse()
                 self.lbl_banner_title.set_text(t("op.scanning"))
@@ -1546,7 +2043,9 @@ if _HAS_GTK:
                     cr.line_to(px, py)
                 cr.line_to(w, h)
                 cr.close_path()
-                if self.ctx.is_paused():
+                if self._last_visual_state == "error":
+                    cr.set_source_rgba(0.84, 0.20, 0.16, 0.26)
+                elif self.ctx.is_paused():
                     cr.set_source_rgba(0.86, 0.68, 0.14, 0.28)
                 else:
                     cr.set_source_rgba(0.14, 0.74, 0.28, 0.24)
@@ -1556,7 +2055,9 @@ if _HAS_GTK:
                 cr.move_to(pts[0][0], pts[0][1])
                 for px, py in pts[1:]:
                     cr.line_to(px, py)
-                if self.ctx.is_paused():
+                if self._last_visual_state == "error":
+                    cr.set_source_rgb(0.76, 0.14, 0.10)
+                elif self.ctx.is_paused():
                     cr.set_source_rgb(0.76, 0.56, 0.08)
                 else:
                     cr.set_source_rgb(0.05, 0.62, 0.18)
