@@ -1,0 +1,187 @@
+# Aero7 Glass Suite 性能实测台账（Performance Benchmark Log）
+
+> **治理约定**：
+> 1. **主实测环境（2026-12-14 切换）**：已正式弃用 AlmaLinux 测试虚拟机，所有新增功能、视觉校准与性能优化均直接在 **局域网裸金属物理机（AlmaLinux 10.3 + NVIDIA GTX 750 Ti + `2560×1440 @ 74.6Hz`）** 完成实测并在此记录性能指标（原 VMware VM 基线保留为历史对照参考）。
+> 2. **隐私与凭据隔离**：本文档入 Git 跟踪，**严禁**记录任何内网 IP、账号密码、本地绝对路径或生产宿主私有业务名称（机器连接信息统一由 gitignored `deploy.local.json` 管理）。
+
+---
+
+## 一、主基准环境画像（脱敏）
+
+| 维度 | 主开发与实测环境：AlmaLinux 10.3 局域网裸金属物理机 | 历史归档对照：已停用 AlmaLinux VMware VM |
+| :--- | :--- | :--- |
+| **机器形态** | 裸金属物理机（无 Hypervisor） | VMware Workstation 虚拟化（已于 2026-12-14 停用） |
+| **CPU / 内存** | `Intel Core i5-4460` (`4C/4T @ 3.20GHz`) / `7.7 GiB` 内存 | `4 vCPU` (`i7-8700K`) / `7.5 GiB` 可用内存 |
+| **操作系统与内核** | AlmaLinux 10.3 (`6.12.0-264.25.1.el10_3.x86_64`) | AlmaLinux 10.3 (`6.12.0-264.24.1.el10_3.x86_64`) |
+| **图形硬件与驱动** | `NVIDIA GeForce GTX 750 Ti` (`PCI 10de:1380`，**NVIDIA `580.178.04` 闭源 Maxwell 驱动**，`nvidia-drm modeset=Y fbdev=Y`，GLES 3.2 + Vulkan 1.4.312) | VMware SVGA II (`vmwgfx 2.21.0` + `Mesa 26.1.1` `SVGA3D; LLVM;`) |
+| **桌面栈与显示** | `GNOME Shell 49.5` + `Mutter 49.4` + `GDM 47.0` + `GTK 4.16.7` + `Libadwaita 1.6.10` (Wayland `HDMI-A-1 2560×1440@74.6Hz`，`graphical.target`，Aero7 全量套件已部署) | `GNOME Shell 49.5` + `Mutter 49.4` + `GTK 4.16.7` + `Libadwaita 1.6.10` (Wayland `2560×1440@60Hz`) |
+
+---
+
+## 二、标准采集指标项（每次实测必录）
+
+1. **渲染与同步能力**：`GL_RENDERER`、`DRM_IOCTL_WAIT_VBLANK`、`DRM_CAP_SYNCOBJ`、`EGL_KHR_swap_buffers_with_damage` / `EGL_KHR_partial_update`、显示分辨率与缩放比。
+2. **Shell 着色器与日志健康度**：`journalctl` 中 `Over 50 separate fragment/vertex shaders / programs` 出现次数、`Invalid sequence for VSYNC` 告警、`Ignoring length property` CSS 告警、JS 未捕获异常与 disposed Actor 报错数。
+3. **进程资源基线**：`gnome-shell` 空闲与高频交互期 `%CPU` / `RSS (MiB)`；原生 GTK4 应用（`aero7_explorer` 等）使用的 `GSK` 渲染后端（是否触发 `libvulkan_lvp.so` 探测）、冷启动耗时与 `RSS`。
+4. **高频交互体感与帧稳定性**：
+   - 开始菜单开关首帧延迟与淡入顺滑度；
+   - 任务栏悬停 Hot-Track 横滑与 Aero Peek 切窗响应；
+   - `2560×1440` 带毛玻璃标题栏窗口拖动/缩放帧流畅度；
+   - `Super+Tab` Flip 3D 打开与滚轮/键盘切换流畅度；
+   - 窗口打开/最小化/还原动效同步度（玻璃层有无闪现跳变）。
+
+---
+
+## 三、历史实测记录（按时间倒序）
+
+### [M17.4 & M18 精修合流] 2026-12-14 — 桌面图标框 1:1 校准与 10 大 GTK4 应用 / 文档 / 契约深度补齐
+
+#### 主环境：AlmaLinux 10.3 局域网裸金属物理机（`2560×1440 @ 74.60Hz` / Wayland **`100% (1.0×)` 整数直出** / NVIDIA GTX 750 Ti）
+- **M17.4 桌面图标悬停/选中框近正方形动态高度与四边等粗边框校准**：
+  - `displayMetrics.js` & `desktopIcons.js` 为三档图标引入动态 `tileMinH`（单行近正方形高亮框）与 `tileH`（双行上限）：小 `88×76..92`（cell `96×104`）、中 `96×88..108`（cell `104×124`，高宽比 `0.917`）、大 `116×108..128`（cell `124×144`），同步改造拖拽幽灵、落点命中、吸附预览与框选矩形读取 `_getTileHeight()`；
+  - `stylesheet.css` 去除造成顶边双倍偏粗的 `border-top-color` 与 `inset 0 1px 0`，改为对称内边距（`5px 4px 5px 4px`）+ 均匀四边 `1px` 细边框与单层 `inset 0 0 0 1px` 柔和内高光。
+- **M18 深度补齐与全量验真（20 应用文件 + 9 文档 + 6 项新增契约）**：
+  - 精查全部 10 款原生 GTK4 应用与共享框体，收尾清理 14 处 `9.1–9.6pt → 9pt` 防双重缩放残项、对齐 Explorer 导航/预览/细节栏图标（`200px`/`280px`/`44px`）、TaskMgr 精简/摘要尺寸（`436×412`/`400×276`，严守 Win10 六标签锁）、Control Panel 导航行间距（`34px 1px 7px 1px`）与程序页细节栏（`66px`/`40px`）、PhotoViewer 弹窗阴影（`mod 4 == 0`）、Run `40×40` 英雄图标与 `16px` UAC 复选框及 Calc/Snipping `snap_logical_dimension(4)`；
+  - 新增 `tests/test_adr0003_integer_scale_and_crisp_fonts.py`（6/6）与 `TestM174DesktopIconSquareAndUniformBorder`（3/3），并同步 9 份治理/README/Skill 文档至 ADR-0003 L10–L12。
+- **自动化验证与实机无损抓图遥测**：
+  - 本地门禁：`preflight.py --scope all --strict-i18n` **PASSED (`errors=0, warnings=0`)**；根目录全量自动化测试 **`265/265 OK`**（1 项仅限 Linux 跳过）；
+  - 物理机 `--with-gdm` 全量部署（`Segoe=1, YaHei=1, Consolas=1`，用户级 15 枚 + GDM 系统级 15 枚，独显原生 Vulkan 保留）与 `verify`：**PASSED (`failures=0`)**；
+  - `ffmpeg -f kmsgrab` 实采桌面、控制面板、资源管理器、关闭 Windows 弹窗 4 组 `2560×1440` 无损帧及 2×/3× 最近邻局部放大核验：`Microsoft YaHei` / `Segoe UI` 笔画精准落于 1 物理像素，1px 边框与 Win32 虚线焦点框锐利无糊边；
+  - 物理机进程与硬件遥测：`gnome-shell` 空闲 **`0.3% CPU` / `RSS 321.5 MiB`**；GPU `NVIDIA GeForce GTX 750 Ti`（`580.178.04`）空闲 **`0%` / `156 / 2048 MiB` 显存 / `22°C` / `P8` (`1.29W`)**；`journalctl` 0 新增 JS/CSS/Shader/disposed 报错；全部在线宿主服务保持 `active` 零扰动（Wayland Shell 扩展 M17.4 更新将于下次重登激活）。
+
+### [M18] 2026-12-14 — ADR-0003 100% 整数物理缩放锁、Win7 125% UI 几何基准与独立清晰字体管线（M18.1–M18.4 全量验收）
+
+#### 主环境：AlmaLinux 10.3 局域网裸金属物理机（`2560×1440 @ 74.60Hz` / Wayland **`100% (1.0×)` 整数直出** / NVIDIA GTX 750 Ti）
+- **100% 整数缩放锁与 Win7 125% UI 逻辑基准（L10 + L11）**：
+  - `install.sh` 与控制面板关闭 `scale-monitor-framebuffer` / `xwayland-native-scaling`，经 `gdctl show` / `gdctl set -P --scale 1` 将物理外接屏锁定至 **`Scale: 1.0`**（`2560×1440 @ 74.60Hz` 原生 1:1 像素直出，彻底消除 Wayland 分数缩放合成器双线性重采样模糊与高倍超采样 GPU 开销）；
+  - Tokens（`tokens/aero7-tokens.json`）、系统主题（GTK4/GTK3/Shell/GDM）、Shell 扩展（`taskbar-height=50`、`ui-scale-factor=1.25`、`bezel=7px`、`headerbar=36/53/80px`、`caption=34/34/56×24px`）、LogonUI 及全部 **10 大原生 GTK4 应用**统一以 **Windows 7 125% Aero Glass 物理标尺**作为 `100%` 逻辑基准（资源管理器 `1160×740` + 125% 原生 `Win7NavBar`、控制面板 `1120×720`、任务管理器 `940×640`、照片查看器 `1040×700`、计算器 `278×376`/`524×464`、记事本 `860×580`、运行 `504×252`、截图 `348×120`、小工具 `636×348`、关闭 Windows `628×310`）。
+- **文字解耦 + 5 档精确整数清晰字号 + BYOA `Segoe UI / Microsoft YaHei / Consolas` 管线（L12）**：
+  - 全仓 442+ 处 CSS `font-size` 严守纯净 `9pt` 基准（并中和 Shell `.aero7-*-125` 历史字号预乘，0 双重缩放），由 `org.gnome.desktop.interface text-scaling-factor` 独立控制，并在控制面板「显示」与「字体」页锁定仅开放 **5 档精确整数 DPI / 像素字高预设**（`100%/96 DPI/12px`、`117%/112 DPI/14px`、**`125%/120 DPI/15px` [2K 推荐默认]**、`133%/128 DPI/16px`、`150%/144 DPI/18px`），彻底移除无级字号滑块与任意 `SpinButton`；
+  - 净室 Fontconfig 规则 `65-aero7-win7-fonts.conf`（用户 `~/.config/fontconfig/conf.d/` + GDM `/etc/fonts/conf.d/`）联合 `~/.config/environment.d/90-aero7-fonts.conf`（`FREETYPE_PROPERTIES=truetype:interpreter-version=40`）与 BYOA 15 枚 Win7 字体（`segoeui*.ttf` / `msyh*.ttf` / `consola*.ttf` / `simsun.ttc`）部署生效；
+  - 物理机实测 `fc-match` 验证：
+    - `sans-serif:lang=zh-cn` → `Microsoft YaHei (msyh.ttf) hintstyle=3 (hintfull) embeddedbitmap=False` → `Segoe UI (segoeui.ttf) hintstyle=3` → `Noto Sans CJK SC hintstyle=1 (hintslight)`；
+    - `Segoe UI:lang=zh-cn` → `Segoe UI (segoeui.ttf) hintstyle=3` → `Microsoft YaHei (msyh.ttf) hintstyle=3`；
+    - `monospace` → `Consolas (consola.ttf) hintstyle=3 embeddedbitmap=False`；
+  - 物理机实测 GSettings 与显示器验证：`gdctl show` **`Scale: 1.0`**、`experimental-features=@as []`、`font-name='Segoe UI 9'`、`monospace-font-name='Consolas 9'`、`text-scaling-factor=1.25`、`font-antialiasing='rgba'`、`font-hinting='full'`、`taskbar-height=50`、`ui-scale-factor=1.25`。
+- **物理机 2K 无损 `kmsgrab` 视觉与 2×/3× 像素放大验收**：
+  - 实采 `2560×1440` 无损帧覆盖控制面板「显示」页、控制面板「字体」多字号预览页、资源管理器（含 125% 原生导航球与详情窗格）、任务管理器（Aero7 毛玻璃外框 + Win10 六标签）及桌面图标/任务栏时钟区域；
+  - 2×/3× 最近邻像素放大复检确认：中文字形（`Microsoft YaHei`）与拉丁/等宽字形（`Segoe UI` / `Consolas`）横竖笔画 1 物理像素锐利对齐、ClearType RGB 次像素清晰无糊边，全部 5 档离散预览字号与 `10/12/16/22pt` 样本均无发虚重影，窗口比例、导航球与按钮零截断零错位。
+- **自动化验证与宿主健康度**：
+  - 本地门禁：`preflight.py --scope all --strict-i18n` **PASSED (`errors=0, warnings=0`)**；全仓单元测试 `python -m unittest discover -s tests` **`256/256` 全绿（`1` Linux 沙箱跳过，含新增 `tests/test_m18_crisp_fonts_and_integer_scale.py` 7/7）**；
+  - 物理机全量 `--with-gdm` 部署与远端 `verify`：**PASSED (`failures=0`)**（15/15 GTK4 CSS 0 错 0 警、15/15 应用模块导入通过、15 枚 BYOA 字体落盘、扩展 `ACTIVE 1.8.0 (10)`、`journalctl` 0 新增 JS/CSS 错误、M11 LogonUI/GDM 完整）；
+  - 物理机硬件与服务遥测：`gnome-shell` 空闲 **`0.4% CPU` / `RSS 374–391 MiB`**；GPU `NVIDIA GeForce GTX 750 Ti`（`580.178.04`）空闲 **`0%` 利用率 / `158 / 2048 MiB` 显存 / `21°C` / `P8` (`1.28W`)**；既有全部在线宿主服务保持 `active` 零扰动。
+  - 注：GTK4 应用、Fontconfig、BYOA 字体、GSettings 与显示器 `Scale: 1.0` 已即时生效；Wayland GNOME Shell ESM 扩展模块更新已落盘，将于下次桌面会话重新登录时完整激活。
+
+### [M16] 2026-12-14 — 渲染管线重构、动作特效丝滑度与性能深度优化（M16.1–M16.5）
+
+#### 主环境：AlmaLinux 10.3 局域网裸金属物理机（`2560×1440 @ 74.60Hz` / NVIDIA GTX 750 Ti）
+- **M16.1 着色器类级静态缓存与 CSS/生命周期告警清零**：
+  - 优化前基线（同台物理机实测捕获）：`journalctl` 出现 **3 次** `Over 50 separate fragment/vertex shaders / programs have been generated` 告警，并存在 `Ignoring length property that isn't a number`（St CSS 不支持 `background-size: cover`）；
+  - 重构 `glassShader.js` 全部 3 个着色器类（`AeroGlassShaderEffect`、`AeroWindowGlassShaderEffect`、`AeroCornerClipEffect`）覆写 `vfunc_get_static_shader_source()`（0 处逐实例 `set_shader_source()`），`AeroGlassShaderEffect` 接入 `vfunc_set_actor()` 信号脏标记按需刷新 `_resolveTargetMetrics()`；清零 `startMenu.js`、`altTabSwitcher.js`、`flip3d.js` 中所有 `background-size: cover`；
+  - 物理机实测对已部署 `glassShader.js` 直连真实 `Mutter-17 / Clutter-17 / Cogl-17` typelib 批量实例化 **180 个着色器对象（3 类 × 60）**：`GJS_SHADER_PROBE_OK instances=180 static_glsl_chars=14486`，0 告警 0 异常。
+- **M16.2–M16.3 / M16.5 高频交互与动效热路径优化**：
+  - `startMenu.js` 与 `aeroPeek.js` 升级为常驻池化复用（关闭/隐藏时 `setSuspended(true)` 停用 `Shell.BlurEffect` + `AeroGlassShaderEffect` 达 0 GPU 模糊开销，分辨率/DPI/语言变更与 `disable()` 严格销毁）；
+  - `taskbar.js` Hot-Track 改为预烘焙 `hotTrackSprite` + `motion-event` 纯 GPU `translation_x` 平移（0 CPU Cairo 重绘），并接入 M16.5 空桌面无遮挡窗口时的预模糊壁纸 `Clutter.Clone`（`Shell.BlurMode.ACTOR`）静态缓存管线，窗口进入任务栏区域或开始拖拽瞬间切回实时 `BACKGROUND` 模糊；
+  - `flip3d.js` 改为零解码 `Clutter.Clone` 复用 `Main.layoutManager._backgroundGroup`；
+  - `windowGlass.js` 接入 `grab-op-begin`/`grab-op-end` 拖拽缩放实时模糊降载与打开/关闭平滑缩放同步，协同 `aeroEffects.js` 统一 Win7 DWM `map` / `destroy` / `minimize` / `unminimize`（读取 `get_icon_geometry()`）三次缓动曲线。
+- **M16.4 软件 Vulkan 对称护栏与调优文档**：
+  - 物理机全量 `--with-gdm` 部署实测输出：`Hardware Vulkan GPU detected (nvidia) -> keeping native GTK4 Vulkan renderer`，确认 `~/.config/environment.d/90-aero7-gsk.conf` 未误写，完整保留独显原生 `GskVulkanRenderer`；`uninstall.sh` 同步补齐 `.aero7-backup` 对称恢复；沉淀 [docs/PERFORMANCE_TUNING.md](PERFORMANCE_TUNING.md)。
+- **自动化验证与实机遥测**：
+  - 本地门禁：`preflight.py --scope all --strict-i18n` **PASSED (`errors=0, warnings=0`)**，全量 M16 修改文件 `0 CRLF`、`0` 密钥/内网地址泄露；新增 `tests/test_m16_performance_and_motion.py` **12/12 OK**（联合 M17 8/8 + Release/Compat 15/15 共 **35/35 全绿**）；
+  - 物理机远端 `verify`：**PASSED (`failures=0`)**（15/15 GTK4 CSS 0 错 0 警、15/15 应用模块通过、扩展 `ACTIVE 1.8.0 (10)`、`journalctl` 0 JS/CSS/Shader/disposed 报错）；
+  - 物理机进程与硬件遥测：`gnome-shell` 空闲 **`0.4% CPU` / `RSS 359.9 MiB`**；GPU `NVIDIA GeForce GTX 750 Ti`（`580.178.04`）空闲 **`0%` 利用率 / `158 / 2048 MiB` 显存 / `21°C` / `P8` (`1.29W`)**；`aero7-explorer` 实测冷启 **`RSS 214.6 MiB`、`maps_hw_gpu=True`、`0` stderr 告警**；全部在线宿主服务保持 `active` 零扰动。
+  - 注：Wayland 下 GNOME Shell ESM 扩展模块更新已落盘部署，将于下次桌面会话重新登录时激活生效。
+
+### [M17] 2026-12-14 — 物理机 2K@125% 实测视觉与交互保真精修（M17.1 / M17.2 / M17.3）
+
+#### 主环境：AlmaLinux 10.3 局域网裸金属物理机（`2560×1440 @ 74.60Hz` / Wayland `125%` 缩放）
+- **M17.1 三档 Windows Aero 系统鼠标指针方案（开源 + BYOA 双轨）**：
+  - 实测提取全部 3 套 Win7 Aero 光标方案（`Aero7-Cursors` 标准 `12×19px`、`Aero7-Cursors-Large` 大号 `16×25px`、`Aero7-Cursors-XL` 特大号 `19×30px` @ 32px 画布），共 `45` 个规范指针 / `339` 枚多尺寸二进制 XCursor（内嵌 `24 / 32 / 48 / 64px` 帧），对称部署至用户级（`~/.local/share/icons` + `~/.icons`）与 GDM 系统级（`/usr/share/icons`）；
+  - 控制面板「鼠标 属性 → 指针」及鼠标页实测按 Win7 原序呈现三套 5 语言本地化系统方案，切换时同步更新 `cursor-theme` 与 `cursor-size=32`，此前全量 GTK4 应用启动的 `Gdk-WARNING: cursor image size (32) not an integer multiple of theme size (24)` 警告 **彻底清零（0 warnings）**。
+- **M17.2 125% Wayland 分数缩放下 GTK4 文字模糊根治**：
+  - 通过 `WAYLAND_DEBUG=client` 与 8 组实时 A/B 对照定位到两大根因：① 原 CSD 外阴影（`0 18px 46px` / `0 14px 36px` / `0 4px 12px` / `0 6px 18px`）在 GTK 4.16 中产生 `mod 4 == 2` 外扩像素（`+130 / +102 / +34 / +50`），叠加上自动高度弹窗非 4 倍数逻辑尺寸（如 `1026×706` / `548×645`），迫使 Mutter 对整个窗口表面执行双线性重采样（`1283→1282.5`、`883→882.5`、`807→806.25`）；② GTK 4.16 默认 `gtk-font-rendering=automatic` + `hintslight` 在分数缩放下削弱了中英文字形横竖笔画对齐；
+  - 修正全部 CSD 窗口/弹窗阴影模糊半径为 `mod 4 == 0`（`0 18px 48px` `+136`、`0 14px 40px` `+112`、`0 4px 14px` `+40`、`0 6px 20px` `+56`），在 `Aero7AppWindow` / `Aero7DialogWindow` 引入 `snap_logical_dimension(quantum=4)` 自动网格对齐与 `Gtk.FontRendering.MANUAL` + `gtk-hint-font-metrics=true`，并在 `install.sh` / `uninstall.sh` 对称接入 `~/.config/gtk-4.0/settings.ini` 与 `font-hinting='full'`；
+  - 实机 `WAYLAND_DEBUG=client` 复测：控制面板最终表面 `1032×712`（`mod4=(0,0)`，`1290×890` 整数缓冲 **`exact125=True`**、`0` 警告），鼠标属性最终表面 `556×636`（`mod4=(0,0)`，`695×795` 整数缓冲 **`exact125=True`**、`0` 警告）；3× 无损局部放大对照确认中英文文字与 1px 控件边框全部恢复锐利 1 物理像素对齐。
+- **M17.3 底部任务栏图标悬停 1:1 Windows 7 像素校准**：
+  - 实测测量 `aero.msstyles` `IMAGE_1014` 第 8/9 帧像素分布，将 `taskbar.js` 未运行固定图标悬停（`!state.isRunning && hoverActive`）与运行态瓷砖彻底分离：取消误绘的封闭四边玻璃框，改为仅绘竖向居中渐隐的 2px 雕蚀左右微边框（暗边峰值 `0.28` + 白边峰值 `0.36`）+ 柔和不截断顶边的 Hot-Track 径向辉光；
+  - 同步 `extension` 后 `journalctl` **0 新增 JS/CSS 错误**（Wayland 扩展 ESM 模块变更将在下次桌面重登时热激活生效）。
+- **自动化验证与宿主健康度**：
+  - `preflight.py --scope all --strict-i18n`：**PASSED (`errors=0, warnings=0`)**；
+  - 单元测试：新增 `tests/test_m17_baremetal_visual_parity.py`（8/8 OK），核心回归 5 套件合计 **90/90 通过（1 Linux 沙箱跳过）**，纯净室双次构建确定性与 XCursor 帧校验全通过；
+  - 物理机遥测（部署与实测后）：GPU `NVIDIA GeForce GTX 750 Ti`（驱动 `580.178.04`）空闲利用率 `0%`、显存 `317 / 2048 MiB`、温度 `25°C`，既有全部在线服务均为 `active` 零扰动。
+
+### [Wave12-P3] 2026-12-14 — Wave 12 Phase 3（测试金字塔现代化 + CI + 确定性发包 + 跨升级安全收官）
+
+#### 阶段一：AlmaLinux 10.3 测试虚拟机（已验证通过；按用户指示不使用物理机）
+- **工程质量与预检门禁**：
+  - `preflight.py --scope all --strict-i18n`（含 61 Py / 5 `.sh` `bash -n` / 6 模板 / 15 独立 CSS / 32 JS / 16 i18n 190 参数化 `{placeholder}` 键）：**PASSED (`errors=0, warnings=0`)**，全套预检耗时 `<2s`；
+  - 确定性发包：`packaging/build_release.py --version 1.8.0` 连续双次构建产出字节级一致 `.tar.gz`（820 成员、固定 `SOURCE_DATE_EPOCH`、`SHA256SUMS` 100% 相同）。
+- **全仓自动化测试与真实 Linux 运行时闭环**：
+  - 本地套件：Aero7 `229` + `potplayer-linux` `58` + `wgestures-linux` `66 + 22` = **375 项自动化测试全绿**；
+  - AlmaLinux 10.3 虚拟机实测：`remote_ops.ps1 -Action deploy -WithGdm` + `-Action verify`（**15/15 GTK4 CSS 0 错 0 警**、**15/15 应用模块通过**、`failures=0`，验证 `.aero7-backup.meta` 与 `pre-install-favorite-apps.txt` 正常落盘）；
+  - AlmaLinux 10.3 非 root 用户真实 POSIX 验证：`test_wave12_phase3_runtime_and_ci.py` **22/22 OK（0 skip，含真 `install.sh`+`uninstall.sh` 隔离 `$HOME` 沙箱实跑）**、`wgestures-linux/inputd` C11 测试（`WERROR=0` 与 `WERROR=1` 均通过）及真 `liblua-5.4.so` 沙箱测试全通过。
+
+### [Wave12-P2] 2026-12-14 — Wave 12 Phase 2（六大巨石模块化拆解 + 单源 Token/CSS 收敛 + 伴生子项目优化）
+
+#### 阶段一：AlmaLinux 10.3 测试虚拟机（已验证通过；按用户指示跳过物理机）
+- **构建与资产生成加速**：
+  - `generate_assets.py` 拆分模块化并支持 BYOA 覆盖跳过后，`generate_all_assets(skip_sounds=True, skip_cursors=True)` 由 `4.399s` 降至 **`0.916s`（4.8× 加速）**；
+  - 完整 `src/scripts/build.py`（含 BYOA 113 光标 + 41 壁纸 + 174 音效 + 37 Logon 精灵 + 单源 403 条 `@define-color` 编译）耗时 **`1.95s`**；纯净室发版预演审计 `747` 文件、`482` 文本文件 `0 CRLF`、`0` 违规。
+- **GTK4 CSS 与应用底座收敛**：
+  - 全套原生应用统一继承 `Aero7AppWindow`，CSS 优先级由 10 层（`809..822`）收束为严格 3 层（`810 / 812 / 815`），27.3 KB 控制面板内联 Python CSS 全部清零迁出；
+  - 实机 `remote_ops.ps1 -Action verify`：**15/15 GTK4 CSS 0 解析错误 / 0 警告**（含新建 `aero7_tokens.css`、`controlpanel_dialogs.css`、`shutdown.css`），**15/15 核心应用模块 import 通过**（单源 `common/` 零 3× 拷贝），扩展 `ACTIVE 1.8.0 (10)`，`journalctl` **0 JS ERROR**。
+- **2560×1440 @ 1.25× 实机视觉闭环与运行时**：
+  - 4 场景无损验证（资源管理器、控制面板个性化页、控制面板 `mmsys.cpl` 4 标签声音弹窗、任务管理器）：1:1 Win7 视觉零回归、无裁切，期间 `journalctl` **0 告警 / 0 报错**；任务管理器实机显示 `任务管理器 182.6 MiB`，精简模式改为原位差量更新零控件重建；
+  - 伴生子项目：`potplayer-linux` 58/58 通过（OSD 隐藏期零 400ms 轮询、F5 异步硬件探测、Wayland 安全进度条预览）；`wgestures-linux` 66/66 + 22/22 通过（激活屏独立画布、`strokePreserve`、`PangoLayout` 缓存、4 档自适应轮询）。
+
+### [Wave12-P1] 2026-12-14 — Wave 12 Phase 1（ADR-0002 DPI 方案 A 100% 96-DPI 基准 + 全栈异步化）
+
+#### 阶段一：AlmaLinux 10.3 测试虚拟机（已验证通过）
+- **显示与 DPI 缩放契约（ADR-0002 方案 A 实机闭环）**：
+  - 显示模式：`2560×1440 @ 60.0Hz`，Mutter 49 原生逻辑缩放 `1.25×`（逻辑桌面 `2048×1152`，已持久化至 `~/.config/monitors.xml`）；
+  - 单一缩放真源：`experimental-features=['scale-monitor-framebuffer', 'xwayland-native-scaling']`、`text-scaling-factor=1.0`、`ui-scale-factor=1.0`、`taskbar-height=40`、`font-name='Segoe UI 9'`、`cursor-size=24`（零双重缩放）。
+- **自动化验证与日志健康度**：
+  - 本地预检：`preflight.py --scope all --strict-i18n` `errors=0, warnings=0`；全仓纯 Unix LF（`0 CRLF`）；
+  - 自动化单测：Aero7 主套件 + PotPlayer + WGestures 全通过（含 `Wave 12 Phase 1` 9 项运行时契约与 `gdctl -P` 全局作用域参数序测试）；
+  - 远程 `verify`：`failures=0`（12 份 GTK4 CSS 0 报错/0 警告，12/12 应用 import 通过，扩展 `ACTIVE 1.8.0 (10)`，GDM/LogonUI 74 精灵完整）；
+  - 4 场景 `2560×1440 @ 1.25×` 真机截图闭环（资源管理器、控制面板显示页、关机对话框、任务管理器）：比例 1:1 锐利无裁切、控制面板显示页准确回读 `中等(M) - 125%` 预览、`journalctl` 期间 `0` JS/GTK/CSS 告警及 `0` disposed `St.DrawingArea` 报错。
+- **进程与运行时观察**：
+  - `aero7_explorer` 完整启动并关闭周期实测内存峰值 `124.9 MiB`（`systemd` scope 统计，较 Baseline-0 `≈210 MiB` 明显收敛）；
+  - `aero7_taskmgr` 后台单线程池异步采样稳定，界面零阻塞（实机显示 `任务管理器 183.1 MiB`，`GNOME Shell` 空闲 `0.0% CPU / 445.0 MiB`）。
+  - 注：Wayland 下 GNOME Shell ES 模块新源码（含 `taskbar.js` / `windowGlass.js` / `displayMetrics.js` / `volumeFlyout.js` / `trayExtrasFlyout.js`）已落盘部署，将于下次桌面会话重新登录时加载生效。
+
+#### 阶段二：AlmaLinux 10.3 局域网物理机（待桌面环境就绪与用户确认）
+- **状态**：沿用前检结论，当前仍为 `multi-user.target` + `nomodeset` 无桌面状态，未对生产物理机做任何写入或服务扰动；待用户确认开放物理机桌面初始化后补采 Phase 1 阶段二实测数据。
+
+### [Baseline-0] 2026-12-14 — M16 优化前基线采集（v1.8.0 + Wave 12 Phase 0）
+
+#### [历史归档对照] 已停用 AlmaLinux 10.3 VMware 测试虚拟机（2026-12-14 归档）
+- **渲染器与 DRM/EGL 能力**：
+  - `GL_VENDOR`: `VMware, Inc.` | `GL_RENDERER`: `SVGA3D; build: RELEASE; LLVM;` | `GL_VERSION`: `OpenGL ES 3.1 Mesa 26.1.1`
+  - `DRM_IOCTL_WAIT_VBLANK`: **不支持 (`Errno 95`)** | `DRM_CAP_SYNCOBJ`: `0` | `DRM_CAP_PAGE_FLIP_TARGET`: `0`
+  - `EGL_EXT_buffer_age`: `True` | `EGL_KHR_swap_buffers_with_damage`: `False` | `EGL_KHR_partial_update`: `False`
+  - 显示模式：`2560×1440 @ 60.0Hz`，逻辑缩放 `1.0`，`experimental-features`: `['scale-monitor-framebuffer', 'xwayland-native-scaling']`
+- **进程与后端基线**：
+  - `gnome-shell` 空闲：`1.1% CPU`，`RSS ≈ 378 MiB`（运行 ~3 小时后）
+  - `aero7_explorer.py`：`RSS ≈ 210 MiB`，内存映射包含 `libvulkan_lvp.so`（GTK 4.16 启动枚举软件 Vulkan ICD 后回退 NGL/GLES）
+  - 当前扩展玻璃参数：`blur-radius=10`、`window-blur-radius=6`、`enable-window-glass=true`、`enable-window-animations=true`
+- **实测捕获问题日志（优化前对照靶点）**：
+  - 触发 `Over 50 separate fragment shaders / vertex shaders / programs have been generated`（`glassShader.js` 逐实例 `set_shader_source()` 导致）
+  - 触发 `Invalid sequence for VSYNC frame info`（`vmwgfx` 无真 VBlank）
+  - 触发多条 `Ignoring length property that isn't a number at line 1, col 142`
+  - 触发 `Object St.DrawingArea ... has been already disposed`（`taskbar.js:2350`）
+- **动作特效体感基线**：窗口拖动、开始菜单首次展开、Aero Peek 横滑切换与窗口打开玻璃显隐存在可感知顿挫/延迟。
+
+#### 主环境：AlmaLinux 10.3 局域网裸金属物理机（驱动、Wayland 75Hz 与 Aero7 全量套件已就绪）
+- **状态**：`已完成 Aero7 全量部署（含 BYOA 与 --with-gdm），待桌面会话注销重登一次完成 Wayland 新扩展加载后补采 Aero7 交互态基线`。
+- **渲染器与 DRM/EGL/Vulkan 能力（实测，与 VMware VM 形成鲜明对照）**：
+  - `GL_VENDOR`: `NVIDIA Corporation` | `GL_RENDERER`: `NVIDIA GeForce GTX 750 Ti/PCIe/SSE2` | `GL_VERSION`: `OpenGL ES 3.2 NVIDIA 580.178.04`
+  - `Vulkan`: 硬件独显 `Vulkan 1.4.312`（`NVIDIA GeForce GTX 750 Ti`，`PHYSICAL_DEVICE_TYPE_DISCRETE_GPU`）
+  - `DRM_CAP_SYNCOBJ`: **`1`** | `DRM_CAP_SYNCOBJ_TIMELINE`: **`1`** | `DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP`: **`1`** | `DRM_CAP_CRTC_IN_VBLANK_EVENT`: **`1`** | `DRM_CAP_ADDFB2_MODIFIERS`: **`1`**（VMware `vmwgfx` 以上关键显式同步能力均为 `0`）
+  - `EGL_EXT_buffer_age`: **`True`** | `EGL_KHR_swap_buffers_with_damage`: **`True`** | `EGL_KHR_partial_update`: **`True`** | `EGL_ANDROID_native_fence_sync`: **`True`**（VMware `svga` 不支持局部脏区刷新）
+  - 显示输出：`HDMI-A-1` 实测运行在 **`2560×1440 @ 74.60Hz`**（逻辑缩放 `1.0`），GDM 47 / `gnome-shell 49.5` 使用 `/dev/dri/card1 (nvidia-drm)` atomic KMS + GBM 硬件渲染器，零 VSYNC 报错。
+- **进程与硬件资源基线（用户桌面已登录态，Aero7 扩展重登前）**：
+  - `gnome-shell` 空闲：`1.8% CPU`，`RSS ≈ 310 MiB`（显存 `127 MiB`）；
+  - GPU 温度 `21°C`、自动节能 `P8`（`1.25W / 100W`）、总显存占用 `147 MiB / 2048 MiB`；
+  - 系统内存占用 `1.4 GiB / 7.7 GiB`（可用 `6.3 GiB`，Swap `0 B`）。
+- **部署清单核验**：默认目标已切换至 `graphical.target`，全部 10 大原生 GTK4 应用、主题、图标、光标、BYOA 字体/音效/头像及 GDM 零特权扩展（含 `.aero7-backup` 备份）全部就位，用户目录零 root 权限残留，全部生产服务正常运行。
