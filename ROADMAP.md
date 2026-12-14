@@ -406,9 +406,9 @@
 - [x] **M13.5 Control Panel 双机 2K@125% 全页验收与回归护栏**：
   - 新增 15 项用例的 [tests/test_m13_controlpanel_parity.py](tests/test_m13_controlpanel_parity.py)，完成 AlmaLinux 10.3 全 17 屏实机 Wayland 无损抓图验收（12 份外部 CSS + 5 段 27KB 内联 CSS 均 0 错误 0 警告）、5 语言严格对齐与 149/149 单元测试全绿。
 
-### M14：v1.8 专项迭代（经典桌面附件工具群 1:1 深度复刻 & 任务管理器像素收口） — `待启动`
-- [ ] **M14.0 双机 2K@125% 取证与附件群像素契约冻结**：
-  - 实抓 Win7 照片查看器、计算器（标准/科学/程序员 + 换算侧板）、记事本（含查找/字体弹窗）、截图工具（启动条 + 编辑器）、运行、桌面小工具（库 + 5 款小工具）、关闭 Windows，以及 Win10 任务管理器（6 标签）2K@125% 原图，建立 `docs/M14_ACCESSORIES_PARITY_CONTRACT.md`。
+### M14：v1.8 专项迭代（经典桌面附件工具群 1:1 深度复刻 & 任务管理器像素收口） — `进行中（M14.0 契约已冻结，四路并行 A1/A2/A3/A4 待分发）`
+- [x] **M14.0 双机 2K@125% 取证与附件群像素契约冻结**：
+  - 已完成 Windows 7 旗舰版 SP1（`2560×1440 @ 125%`，`win7_ref_c_*.png` 及截图工具/关闭 Windows 真机原图）与 AlmaLinux 10.3（9 屏实机基线 `build/captures/m14_ref/alma_*.png`）逐应用像素对比与源码架构盘点，冻结四路零冲突文件边界与既有回归守卫至 [docs/M14_ACCESSORIES_PARITY_CONTRACT.md](docs/M14_ACCESSORIES_PARITY_CONTRACT.md)。
 - [ ] **M14.1 照片查看器（`src/apps/photoviewer/`）& 截图工具（`src/apps/snipping/`）1:1 复刻**：
   - **照片查看器**：顶部冰蓝命令栏、纯净 `#EEF3FA` 画布、底部悬浮毛玻璃三段控制胶囊严格对齐 `PhotoViewer.dll` 精灵位置与凸出式大圆蓝幻灯片播放球、全屏暗色 HUD；
   - **截图工具**：紧凑启动浮窗（仅最小化+关闭、单行工具栏 + 提示语 + 蓝色 `?`）与截屏后批注编辑器（经典 22px 菜单栏 + 冰蓝工具栏 + 真实选区白雾红框反馈）。
@@ -460,6 +460,7 @@
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表。
 - **变更历史**：
+  - `2026-12-14 (M14 / v1.8 启动 + M14.0 差距契约冻结)`：在 `v1.7.0` 基线上正式开启 **M14（经典桌面附件工具群 1:1 深度复刻 & 任务管理器 Win10 内部锁像素收口）**，完成 Win7 旗舰版 SP1（`2K@125%`）与 AlmaLinux 10.3 全 8 款应用 9 屏基线逐像素对比及源码架构审计，落盘冻结契约 [docs/M14_ACCESSORIES_PARITY_CONTRACT.md](docs/M14_ACCESSORIES_PARITY_CONTRACT.md) 并拆解四路零冲突并行轨道（`Track A1 / A2 / A3 / A4`）。
   - `2026-12-14 (v1.7.0 / M13 Control Panel 全页与四大 .cpl 弹窗 1:1 复刻发布收口)`：完成 **M13（Track C1/C2/C3）** 全部三路零冲突并行开发、联调收口与 AlmaLinux 10.3 全 17 屏 Wayland 实机 2K@125% 无损验收（统一接入 M12 `Win32MenuPopover`/`Aero7PropertySheetDialog`/`nav_bar.set_backdrop()` 与 `PAGE_ALIASES`、`--dialog region|sound|sounds|mouse|deskicons` 直达入口；校准控制面板主页三视图、系统极光边栏 + 四色球/WEI `7.9`、网络无卡片 3 节点拓扑、程序和功能动态命令栏 + 5 列 `ColumnView` + 底部详情栏、去卡片单选电源计划；精修个性化 7 大 Aero 主题单行排布（严守永久无屏保红线）、桌面背景悬停/勾选显隐复选框与 44px 预览位置下拉、窗口颜色 16 块玻璃色块与 HSV 混合器、精简 2 列用户帐户名片与 9×4 精确齐底更改图片向导；统一四大经典 `.cpl` 模态属性表——`intl.cpl` 区域和语言、`desk.cpl` 桌面图标、`mmsys.cpl` 4 标签声音与 `main.cpl` 4 标签鼠标属性；修复显示页 Wayland 会话检测并精修默认程序入口；新增 15 项 `test_m13_controlpanel_parity.py` 回归护栏，实机 12 份外部 CSS + 5 段 27KB 内联 CSS 均 0 错误 0 警告）。版本号统一升级至 **`1.7.0`**（主扩展 `version=9`，系统 GDM 扩展 `version=4`），通过预检、149/149 单元测试、677 文件纯净室离线发行包校验与 EL10 `.src.rpm`/`.noarch.rpm` 构建验收，正式发布 `v1.7.0`。
   - `2026-12-14 (M13 / v1.7 启动 + M13.0 差距契约冻结)`：在 `v1.6.0` 基线上正式开启 **M13（控制面板 Control Panel 全量主页、子页与 Win32 属性弹窗 1:1 深度复刻）**，完成 Win7 旗舰版 SP1（`2K@125%`）与 AlmaLinux 10.3 12 屏基线逐像素对比及三文件架构盘点，落盘冻结契约 [docs/M13_CONTROLPANEL_PARITY_CONTRACT.md](docs/M13_CONTROLPANEL_PARITY_CONTRACT.md) 并按真实文件边界拆解三路零冲突并行轨道（`Track C1 / C2 / C3`）。
   - `2026-12-14 (v1.6.0 / M12 Explorer & 公共底座 1:1 复刻 + 开始菜单/GDM 专项修复发布收口)`：完成 **M12（Track E1/E2/E3）** 全部三路零冲突并行开发、联调集成与 AlmaLinux 10.3 六场景 Wayland 实机验真（公共 `Win32MenuPopover` 与 `Aero7PropertySheetDialog` 基类、`Win7NavBar.set_backdrop()`、Explorer `66px` 贴底详细信息窗格、22px 经典菜单栏、8 档视图滑块、动态上下文命令栏、悬停浮现 `▷/◢` 导航树、计算机蓝色分组头与磁盘条、`computer:///` CLI 映射与 `Gio.FileInfo.has_attribute` 防护、3 标签属性窗 + 2 标签文件夹选项弹窗与 22 项 M12 回归单测）；同期 1:1 重构开始菜单「所有程序」为 Win7 紧凑 `20px` 列表与 Cairo 精绘 `21px` 经典 Aero 滚动条（`▲/▼` 步进按钮、4 段银灰/冰蓝高光滑块、`4px` 节距 3 道防滑刻线 `≡`、`Clutter-17` 舞台嵌套抓取拖拽与模态滚轮/键盘翻页），并将 `Aero7-Cursors` 对称纳入 `/usr/share/icons/Aero7-Cursors` 与 GDM `dconf` 彻底修复锁屏/登录页黑色光标及 `logonCore.js` `notify::allocation` 告警。版本号统一升级至 **`1.6.0`**（主扩展 `version=8`，系统 GDM 扩展 `version=3`），通过预检、134/134 单元测试、洁净离线发版包校验与 EL10 `.src.rpm`/`.noarch.rpm` 构建验收，正式发布 `v1.6.0`。
