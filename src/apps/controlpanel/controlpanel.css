@@ -1,10 +1,10 @@
 /* ==========================================================================
    Aero7 Control Panel - 1:1 Windows 7 Ultimate Control Panel GTK4 Stylesheet
-   Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 15 (815) via ensure_aero7_css.
-   Matches Aero7 Explorer's 60px Aero glass navigation bar pixel-for-pixel.
+   Loaded at APP_CSS_PRIORITY (812) via ensure_aero7_css.
+   Matches Aero7 Explorer's 75px/80px extended Aero glass navigation bar pixel-for-pixel.
    ========================================================================== */
 
-/* 1. Outer 4-Sided Translucent Crystal Glass Window Frame (7px glass + 1px outer + 1px client = 9px Win7 125% bezel) */
+/* 1. Outer 4-Sided Translucent Crystal Glass Window Frame (7px glass + 1px outer + 1px client = 9px Win7 125% bezel @ 100% Scale) */
 window.csd.aero7-cp-window,
 window.background.csd.aero7-cp-window {
   border-radius: 7px 7px 6px 6px;
@@ -14,16 +14,16 @@ window.background.csd.aero7-cp-window {
   background-image: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.34) 0px,
-    rgba(218, 238, 255, 0.22) 32px,
-    rgba(148, 198, 240, 0.25) 35px,
-    rgba(182, 218, 248, 0.30) 80px,
+    rgba(218, 238, 255, 0.22) 26px,
+    rgba(148, 198, 240, 0.25) 28px,
+    rgba(182, 218, 248, 0.30) 64px,
     rgba(176, 214, 246, 0.26) 100%
   );
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.88),
-    0 18px 46px rgba(7, 19, 34, 0.56),
-    0 6px 16px rgba(0, 0, 0, 0.34),
-    0 1px 3px rgba(0, 0, 0, 0.24);
+    0 14px 40px rgba(7, 19, 34, 0.56),
+    0 5px 13px rgba(0, 0, 0, 0.34),
+    0 1px 2px rgba(0, 0, 0, 0.24);
   color: #141b24;
 }
 
@@ -37,19 +37,23 @@ window.background.csd.aero7-cp-window:backdrop {
   );
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.58),
-    0 4px 12px rgba(0, 0, 0, 0.14),
+    0 4px 14px rgba(0, 0, 0, 0.14),
     0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 window.csd.aero7-cp-window.maximized,
 window.csd.aero7-cp-window.tiled,
-window.csd.aero7-cp-window.fullscreen {
+window.csd.aero7-cp-window.fullscreen,
+window.csd.aero7-cp-window.maximized:backdrop,
+window.csd.aero7-cp-window.tiled:backdrop,
+window.csd.aero7-cp-window.fullscreen:backdrop {
   border-radius: 0;
   padding: 0;
   border: none;
+  box-shadow: none;
 }
 
-/* Override generic gtk.css 47px window.csd > * rule so our 60px top glass bar stays crystal clear */
+/* Override generic gtk.css window.csd > * rule so our 75px/80px top glass bar stays crystal clear */
 window.csd.aero7-cp-window > *,
 window.csd.aero7-cp-window > widget {
   background-color: transparent;
@@ -58,7 +62,7 @@ window.csd.aero7-cp-window > widget {
   box-shadow: none;
 }
 
-/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (75px 2K@125% Win7 proportions) */
+/* 2. Top Translucent Aero Glass Titlebar + Navigation Row (75px/80px ADR-0003 Win7 125% proportions) */
 window.aero7-cp-window .aero7-titlebar {
   min-height: 75px;
   padding: 0;
@@ -73,10 +77,26 @@ window.aero7-cp-window .aero7-nav-row {
   padding: 34px 1px 7px 1px;
 }
 
-/* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right (34 / 34 / 56 x 25px) */
+window.aero7-cp-window.maximized .aero7-nav-row,
+window.aero7-cp-window.tiled .aero7-nav-row {
+  padding: 34px 8px 7px 8px;
+}
+
+/* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right (34 / 34 / 56 x 24px @ Win7 125%) */
 window.aero7-cp-window .aero7-caption-wrap {
   margin: 0 1px 0 0;
   padding: 0;
+}
+
+window.aero7-cp-window.maximized .aero7-caption-wrap,
+window.aero7-cp-window.tiled .aero7-caption-wrap {
+  margin: 0;
+}
+
+window.aero7-cp-window.maximized .aero7-caption-wrap windowcontrols > button.close,
+window.aero7-cp-window.tiled .aero7-caption-wrap windowcontrols > button.close {
+  border-right-width: 0;
+  border-radius: 0;
 }
 
 window.aero7-cp-window .aero7-caption-wrap windowcontrols {
@@ -87,7 +107,7 @@ window.aero7-cp-window .aero7-caption-wrap windowcontrols {
 
 window.aero7-cp-window .aero7-caption-wrap windowcontrols > button {
   min-width: 34px;
-  min-height: 25px;
+  min-height: 24px;
   padding: 0;
   margin: 0;
 }
@@ -115,7 +135,7 @@ window.aero7-cp-window button.aero7-nav-hit:focus-visible,
 window.aero7-cp-window button.aero7-nav-hit:disabled,
 window.aero7-cp-window button.aero7-nav-hit:backdrop {
   min-width: 0;
-  min-height: 29px;
+  min-height: 0;
   padding: 0;
   margin: 0;
   border: none;
@@ -171,14 +191,14 @@ window.aero7-cp-window button.aero7-crumb-chev {
   background-image: none;
   box-shadow: none;
   color: #101e2e;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
 }
 
 window.aero7-cp-window button.aero7-crumb-chev {
   min-width: 13px;
   padding: 0 2px;
-  font-size: 8.2pt;
+  font-size: 7.8pt;
   color: #36506e;
 }
 
@@ -306,7 +326,7 @@ window.aero7-cp-window entry.aero7-search-entry {
   background-image: none;
   box-shadow: none;
   color: #101c28;
-  font-size: 9.1pt;
+  font-size: 9pt;
 }
 
 window.aero7-cp-window entry.aero7-search-entry > text > placeholder {
@@ -360,7 +380,7 @@ window.aero7-cp-window .aero7-client-frame {
 
 label.cp-home-heading {
   color: #003399;
-  font-size: 14pt;
+  font-size: 12pt;
   font-weight: 400;
 }
 
@@ -419,7 +439,7 @@ button.cp-cat-title-btn {
   background-image: none;
   box-shadow: none;
   color: #006e12;
-  font-size: 11.5pt;
+  font-size: 10pt;
   font-weight: 400;
 }
 
@@ -588,13 +608,13 @@ label.cp-sidebar-section {
 
 label.cp-page-title {
   color: #003399;
-  font-size: 13pt;
+  font-size: 11.5pt;
   font-weight: 400;
 }
 
 label.cp-page-subtitle {
   color: #465668;
-  font-size: 8.9pt;
+  font-size: 8.8pt;
 }
 
 /* Classic Win7 Inline Baseline-Aligned Blue-Ruled Section Header */
@@ -661,7 +681,7 @@ label.cp-field-val {
 
 label.cp-field-val-strong {
   color: #0c1d32;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 600;
 }
 
@@ -680,7 +700,7 @@ label.cp-field-val-strong {
 
 label.cp-sys-banner-title {
   color: #ffffff;
-  font-size: 14.5pt;
+  font-size: 12.5pt;
   font-weight: 600;
   text-shadow: 0 1px 3px rgba(6, 36, 76, 0.65);
 }
@@ -867,7 +887,7 @@ label.cp-slider-val {
   font-weight: 600;
 }
 
-/* 12. Programs & Features Page (36px Ice-Blue Command Bar + Sortable ColumnView + 66px Details Pane) */
+/* 12. Programs & Features Page (36px Ice-Blue Command Bar + Sortable ColumnView + 66px Details Pane @ Win7 125%) */
 .cp-sub-toolbar {
   min-height: 36px;
   padding: 2px 10px;
@@ -989,12 +1009,12 @@ columnview.cp-pkg-view > listview > row:selected {
   );
   border-top: none;
   color: #1e395b;
-  font-size: 8.8pt;
+  font-size: 8.6pt;
 }
 
 label.cp-details-primary {
   color: #163050;
-  font-size: 9.4pt;
+  font-size: 9pt;
   font-weight: 500;
 }
 
@@ -1107,7 +1127,7 @@ label.cp-net-kv-key {
 
 checkbutton.cp-radio {
   color: #142230;
-  font-size: 9.4pt;
+  font-size: 9pt;
   font-weight: 400;
   min-height: 20px;
 }
@@ -1145,7 +1165,7 @@ checkbutton.cp-radio:checked > radio {
   );
 }
 
-/* Win7 Styled DropDowns (CBS_DROPDOWNLIST metallic baseline) */
+/* Win7 Styled DropDowns (CBS_DROPDOWNLIST metallic baseline @ Win7 125%) */
 dropdown.cp-dropdown > button {
   min-height: 24px;
   min-width: 170px;
@@ -1161,7 +1181,7 @@ dropdown.cp-dropdown > button {
     #cfcfcf 100%
   );
   color: #101820;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
@@ -1200,13 +1220,13 @@ dropdown.cp-dropdown > button:disabled {
 /* Live Digital Clock Readout */
 label.cp-clock-time {
   color: #0b346b;
-  font-size: 20pt;
+  font-size: 16pt;
   font-weight: 600;
 }
 
 label.cp-clock-date {
   color: #2f4660;
-  font-size: 9.8pt;
+  font-size: 9pt;
 }
 
 /* Iconic Windows 7 Translucent Portrait Avatar Frame */
@@ -1227,7 +1247,7 @@ label.cp-clock-date {
 
 label.cp-user-fullname {
   color: #003399;
-  font-size: 13pt;
+  font-size: 11.5pt;
   font-weight: 600;
 }
 
@@ -1317,13 +1337,13 @@ label.cp-event-badge.ready {
 }
 
 button.cp-play-btn {
-  min-height: 24px;
-  padding: 2px 10px;
+  min-height: 21px;
+  padding: 1px 8px;
   font-size: 8.5pt;
 }
 
 .cp-text-preview-box {
-  padding: 10px 14px;
+  padding: 8px 11px;
   border-radius: 2px;
   border: 1px solid #c4d6e8;
   background-color: #ffffff;
@@ -1331,8 +1351,8 @@ button.cp-play-btn {
 }
 
 button.cp-size-btn {
-  min-height: 28px;
-  padding: 3px 12px;
+  min-height: 23px;
+  padding: 2px 10px;
   border-radius: 3px;
   border: 1px solid #b8cae0;
   background-color: #f7faff;
@@ -1607,7 +1627,7 @@ label.cp-font-pin-badge {
 /* 18. M9 Personalization Hub, Desktop Background, Window Color, Desktop Icons & Change Picture */
 window.aero7-cp-window checkbutton {
   color: #141c24;
-  font-size: 9.4pt;
+  font-size: 9pt;
 }
 
 window.aero7-cp-window checkbutton > check {
@@ -1674,7 +1694,7 @@ button.cp-inline-link-btn {
   background-image: none;
   box-shadow: none;
   color: #0066cc;
-  font-size: 9.1pt;
+  font-size: 9pt;
   font-weight: 400;
 }
 
@@ -1873,29 +1893,7 @@ button.cp-wc-mixer-toggle {
   background-color: #ffffff;
 }
 
-/* M9.7 Desktop Icon Settings Modal Dialog */
-.cp-dicons-dialog-outer {
-  padding: 10px 12px 8px 12px;
-  background-color: #f0f0f0;
-}
-
-notebook.cp-dicons-notebook > header {
-  background-color: #f0f0f0;
-  border-bottom: 1px solid #898c95;
-  padding: 2px 2px 0 2px;
-}
-
-notebook.cp-dicons-notebook > stack {
-  border: 1px solid #898c95;
-  border-top: none;
-  background-color: #ffffff;
-}
-
-.cp-dicons-tab-sheet {
-  padding: 12px 14px 14px 14px;
-  background-color: #ffffff;
-}
-
+/* Win7 GroupBox helper shared across sub-pages */
 .cp-win7-groupbox {
   padding: 8px 10px 9px 10px;
   border-radius: 3px;
@@ -1921,69 +1919,8 @@ frame.cp-win7-groupbox > label,
 label.cp-win7-group-title,
 .cp-win7-group-title {
   color: #0046d5;
-  font-size: 9.5pt;
+  font-size: 9pt;
   font-weight: 400;
-}
-
-.cp-dicons-list-scroll {
-  border-top: 1px solid #828790;
-  border-left: 1px solid #828790;
-  border-right: 1px solid #c8cfd8;
-  border-bottom: 1px solid #c8cfd8;
-  border-radius: 0;
-  background-color: #ffffff;
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.06);
-}
-
-button.cp-dicons-slot-btn {
-  min-width: 68px;
-  padding: 5px 4px;
-  border-radius: 2px;
-  border: 1px solid transparent;
-  background-color: transparent;
-  background-image: none;
-  box-shadow: none;
-}
-
-button.cp-dicons-slot-btn:hover {
-  border-color: #9ec8f0;
-  background-color: #eef7ff;
-}
-
-button.cp-dicons-slot-btn.selected {
-  border-color: #3399ff;
-  background-color: #cde8ff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
-}
-
-label.cp-dicons-slot-lbl {
-  color: #141c24;
-  font-size: 8.4pt;
-}
-
-.cp-dicons-picker-scroll {
-  border: 1px solid #828790;
-  border-radius: 1px;
-  background-color: #ffffff;
-}
-
-button.cp-dicons-picker-tile {
-  padding: 6px;
-  border-radius: 2px;
-  border: 1px solid transparent;
-  background-color: transparent;
-  background-image: none;
-  box-shadow: none;
-}
-
-button.cp-dicons-picker-tile:hover {
-  border-color: #8abce8;
-  background-color: #edf7ff;
-}
-
-button.cp-dicons-picker-tile.selected {
-  border-color: #2678d0;
-  background-color: #cde8ff;
 }
 
 /* M9.7 Change Account Picture 1:1 Standalone Wizard Page */
@@ -1998,13 +1935,13 @@ button.cp-dicons-picker-tile.selected {
 }
 
 label.cp-chgpic-title {
-  font-size: 13.5pt;
+  font-size: 11.5pt;
   color: #003399;
 }
 
 label.cp-chgpic-username {
   color: #121c28;
-  font-size: 10.6pt;
+  font-size: 9.5pt;
   font-weight: 600;
 }
 
@@ -2015,7 +1952,7 @@ label.cp-chgpic-meta {
 
 label.cp-chgpic-hint {
   color: #1a2430;
-  font-size: 9.2pt;
+  font-size: 9pt;
   margin-top: 2px;
 }
 
@@ -2149,7 +2086,7 @@ button.cp-win7-link,
   background-image: none;
   box-shadow: none;
   color: #0066cc;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
 }
 
@@ -2352,23 +2289,784 @@ button.cp-win7-expand-btn:hover {
   background-image: linear-gradient(to bottom, #f0f9ff 0%, #cde9fc 100%);
 }
 
-/* 4-Tab Region and Language Modal Property Sheet (intl.cpl) */
-window.cp-region-props-dialog .aero7-propsheet-page {
-  padding: 10px 12px;
+/* ==========================================================================
+   20. Core Sub-Page Helpers (Extracted from aero7_control_panel.py)
+   ========================================================================== */
+button.cp-win7-cat-title > label {
+  color: #006e12;
+  font-size: 9.8pt;
+  font-weight: 500;
 }
 
-window.cp-region-props-dialog frame.aero7-propsheet-groupbox {
-  border: 1px solid #d5dfe5;
-  border-radius: 3px;
+button.cp-win7-cat-title:hover > label {
+  color: #008818;
+  text-decoration-line: underline;
 }
 
-window.cp-region-props-dialog dropdown.cp-dropdown > button {
-  min-height: 22px;
-  min-width: 120px;
-  padding: 1px 7px;
+button.cp-win7-cmd-btn {
+  min-height: 21px;
+  padding: 1px 8px;
+  margin: 1px 1px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #1c324a;
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+button.cp-win7-cmd-btn:hover {
+  border-color: #8abce6;
+  background-image: linear-gradient(to bottom, #f6fbff 0%, #ddf0fe 50%, #cde7fd 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color: #0c2642;
+}
+
+button.cp-win7-cmd-btn:disabled {
+  color: #8896a4;
+}
+
+.cp-win7-cmd-sep {
+  min-width: 1px;
+  min-height: 16px;
+  margin: 4px 4px;
+  background-color: #c2d2e4;
+}
+
+.cp-win7-tab-sheet {
+  padding: 14px 16px 14px 16px;
+  background-color: #ffffff;
+}
+
+.cp-win7-divider {
+  min-height: 1px;
+  margin: 8px 0;
+  background-color: #e2ebf4;
+}
+
+/* ==========================================================================
+   21. Scoped Personalization, Accounts & Fonts Sub-Pages (Extracted from pages_personalize.py)
+   ========================================================================== */
+.cp-b2-pers-pane {
+  background-color: #ffffff;
+  padding: 11px 14px 10px 14px;
+}
+
+.cp-b2-gallery-frame {
+  border: 1px solid #c6d0dc;
+  border-radius: 0;
+  background-color: #ffffff;
+  box-shadow: none;
+}
+
+.cp-b2-gallery-inner {
+  padding: 6px 6px 8px 6px;
+  background-color: #ffffff;
+}
+
+label.cp-b2-group-title {
+  color: #003399;
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+.cp-b2-group-rule {
+  min-height: 1px;
+  background-color: #dce4ec;
+  background-image: none;
+}
+
+button.cp-win7-theme-tile.cp-b2-theme-tile {
+  min-width: 92px;
+  padding: 3px 2px 3px 2px;
+}
+
+label.cp-b2-theme-title {
+  color: #1e1e1e;
+  font-size: 8.5pt;
+  font-weight: 400;
+}
+
+.cp-b2-bottom-bar {
+  padding: 5px 6px 2px 6px;
+}
+
+button.cp-win7-bottom-tile.cp-b2-bottom-tile {
+  padding: 5px 10px 4px 10px;
+}
+
+.cp-b2-action-footer {
+  min-height: 40px;
+  padding: 8px 18px;
+  background-color: #f0f0f0;
+  border-top: 1px solid #dfdfdf;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+button.aero7-win7-btn.cp-b2-compact-btn {
+  min-height: 21px;
+  min-width: 72px;
+  padding: 1px 8px;
   font-size: 9pt;
 }
 
-window.cp-region-props-dialog label.cp-field-key {
-  min-width: 112px;
+dropdown.cp-dropdown.cp-b2-compact-dd > button {
+  min-height: 21px;
+  min-width: 128px;
+  padding: 1px 6px;
+  font-size: 9pt;
+}
+
+.cp-b2-bg-pane {
+  background-color: #ffffff;
+  padding: 12px 18px 10px 18px;
+}
+
+.cp-b2-bg-scroll {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.05);
+}
+
+.cp-b2-bg-inner {
+  padding: 10px 12px 14px 12px;
+  background-color: #ffffff;
+}
+
+button.cp-b2-bg-group-btn {
+  min-height: 22px;
+  min-width: 0;
+  padding: 1px 6px 1px 2px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-b2-bg-group-btn:hover {
+  border-color: #b8d6fb;
+  background-color: #eef6ff;
+}
+
+label.cp-b2-bg-tri {
+  color: #364c66;
+  font-size: 8.2pt;
+  min-width: 12px;
+}
+
+.cp-b2-bg-tile-wrap {
+  padding: 4px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  transition: background-color 90ms ease, border-color 90ms ease;
+}
+
+.cp-b2-bg-tile-wrap:hover {
+  border-color: #9ec8f0;
+  background-color: #eef6ff;
+  background-image: linear-gradient(to bottom, #f6fbff 0%, #e4f2ff 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.90);
+}
+
+.cp-b2-bg-tile-wrap.selected {
+  border-color: #3399ff;
+  background-color: #d6ebff;
+  background-image: linear-gradient(to bottom, #eaf5ff 0%, #cce6ff 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.90), 0 0 4px rgba(51, 153, 255, 0.34);
+}
+
+button.cp-b2-bg-tile-btn {
+  padding: 0;
+  border-radius: 0;
+  border: 1px solid #a2aebc;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-b2-bg-tile-btn:hover {
+  border-color: #4690d8;
+}
+
+.cp-b2-bg-tile-wrap checkbutton.cp-b2-bg-tile-check {
+  opacity: 0;
+  transition: opacity 90ms ease;
+}
+
+.cp-b2-bg-tile-wrap:hover checkbutton.cp-b2-bg-tile-check,
+.cp-b2-bg-tile-wrap.selected checkbutton.cp-b2-bg-tile-check,
+.cp-b2-bg-tile-wrap checkbutton.cp-b2-bg-tile-check:checked {
+  opacity: 1;
+}
+
+checkbutton.cp-b2-bg-tile-check > check {
+  min-width: 14px;
+  min-height: 14px;
+  margin-right: 0;
+  border-radius: 1px;
+  border: 1px solid #4c749c;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #f4f8fc 0%, #ffffff 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+
+checkbutton.cp-b2-bg-tile-check > check:checked {
+  border-color: #2b74b8;
+  background-color: #e6f4ff;
+  background-image: linear-gradient(to bottom, #e4f4ff 0%, #ffffff 100%);
+  color: #165ca8;
+  -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+  -gtk-icon-size: 12px;
+}
+
+button.cp-b2-pos-combo {
+  min-height: 36px;
+  min-width: 150px;
+  padding: 3px 6px 3px 4px;
+  border-radius: 2px;
+  border: 1px solid #707070;
+  background-color: #ececec;
+  background-image: linear-gradient(
+    to bottom,
+    #f6f6f6 0%,
+    #eeeeee 47%,
+    #e0e0e0 50%,
+    #d2d2d2 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color: #101820;
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+button.cp-b2-pos-combo:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 47%,
+    #bee6fd 50%,
+    #a7d9f5 100%
+  );
+}
+
+button.cp-b2-pos-combo:active,
+button.cp-b2-pos-combo.open {
+  border-color: #2c628b;
+  background-image: linear-gradient(
+    to bottom,
+    #e5f4fc 0%,
+    #c4e5f6 47%,
+    #98d1ef 50%,
+    #68b3db 100%
+  );
+}
+
+button.cp-b2-pos-combo:disabled {
+  border-color: #adb2b5;
+  background-color: #f4f4f4;
+  background-image: none;
+  color: #838a92;
+  box-shadow: none;
+}
+
+label.cp-b2-pos-arrow {
+  color: #18222c;
+  font-size: 8.6pt;
+}
+
+button.cp-b2-pos-combo:disabled label.cp-b2-pos-arrow {
+  color: #838a92;
+}
+
+popover.cp-b2-pos-popover > contents {
+  padding: 2px;
+  border-radius: 0;
+  border: 1px solid #7a8a9a;
+  background-color: #ffffff;
+  background-image: none;
+  box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.24);
+}
+
+button.cp-b2-pos-item {
+  min-height: 40px;
+  padding: 3px 10px 3px 5px;
+  border-radius: 1px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #101820;
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+button.cp-b2-pos-item:hover {
+  border-color: #7da2ce;
+  background-color: #e4f2ff;
+  background-image: linear-gradient(to bottom, #eef7ff 0%, #cfe6fd 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.88);
+}
+
+button.cp-b2-pos-item.selected {
+  border-color: #3399ff;
+  background-color: #3399ff;
+  background-image: none;
+  color: #ffffff;
+}
+
+button.cp-b2-pos-item.selected label {
+  color: #ffffff;
+}
+
+.cp-b2-wc-pane {
+  background-color: #ffffff;
+  padding: 14px 22px 12px 22px;
+}
+
+.cp-b2-wc-column {
+  background-color: transparent;
+}
+
+button.cp-b2-swatch-btn {
+  padding: 4px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  transition: all 90ms ease;
+}
+
+button.cp-b2-swatch-btn:hover {
+  border-color: #7eb8ea;
+  background-color: #eef7ff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92);
+}
+
+button.cp-b2-swatch-btn.selected {
+  border-color: #3399ff;
+  background-color: #d6ecff;
+  background-image: linear-gradient(to bottom, #ecf6ff 0%, #cce6ff 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.92),
+    0 0 5px rgba(51, 153, 255, 0.45);
+}
+
+label.cp-b2-wc-tip {
+  color: #364452;
+  font-size: 8.8pt;
+  font-weight: 400;
+}
+
+scale.cp-b2-win7-scale trough {
+  min-height: 4px;
+  min-width: 4px;
+  border-radius: 1px;
+  border: 1px solid #b4bcc4;
+  background-color: #e7eaee;
+  background-image: none;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.12);
+}
+
+scale.cp-b2-win7-scale highlight,
+scale.cp-b2-win7-scale trough > highlight,
+scale.cp-b2-win7-scale contents > trough > highlight {
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+scale.cp-b2-win7-scale slider,
+scale.cp-b2-win7-scale trough > slider,
+scale.cp-b2-win7-scale contents > trough > slider {
+  min-width: 10px;
+  min-height: 17px;
+  margin: -7px 0;
+  border-radius: 2px 2px 6px 6px;
+  border: 1px solid #86909c;
+  background-color: #e8ecef;
+  background-image: linear-gradient(
+    to bottom,
+    #f8f9fa 0%,
+    #eaedf0 46%,
+    #d8dde3 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+scale.cp-b2-win7-scale slider:hover,
+scale.cp-b2-win7-scale trough > slider:hover {
+  border-color: #3c7fb1;
+  background-color: #e6f4ff;
+  background-image: linear-gradient(
+    to bottom,
+    #f4fbff 0%,
+    #e4f3ff 48%,
+    #c4e4fc 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 3px rgba(51, 153, 255, 0.42);
+}
+
+scale.cp-b2-win7-scale slider:active,
+scale.cp-b2-win7-scale trough > slider:active {
+  border-color: #2c628b;
+  background-image: linear-gradient(
+    to bottom,
+    #e5f4fc 0%,
+    #c4e5f6 48%,
+    #98d1ef 52%,
+    #68b3db 100%
+  );
+}
+
+button.cp-b2-mixer-toggle {
+  min-height: 22px;
+  padding: 2px 6px 2px 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #141c24;
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+button.cp-b2-mixer-toggle:hover {
+  color: #0066cc;
+}
+
+.cp-b2-mixer-pane {
+  padding: 6px 0 4px 0;
+  background-color: transparent;
+  border: none;
+}
+
+label.cp-b2-wc-label {
+  color: #141c24;
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+label.cp-b2-wc-val {
+  color: #465668;
+  font-size: 8.6pt;
+  font-weight: 400;
+  min-width: 38px;
+}
+
+.cp-b2-users-pane {
+  background-color: #ffffff;
+  padding: 14px 22px 16px 20px;
+}
+
+button.cp-b2-user-card {
+  min-width: 176px;
+  min-height: 72px;
+  padding: 7px 13px 7px 8px;
+  border-radius: 3px;
+  border: 1px solid #d4e4f4;
+  background-color: #f4f9ff;
+  background-image: linear-gradient(
+    to bottom,
+    #f8fbff 0%,
+    #eef6fe 52%,
+    #e6f0fc 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+button.cp-b2-user-card:hover {
+  border-color: #7eb4e6;
+  background-image: linear-gradient(
+    to bottom,
+    #f9fdff 0%,
+    #e2f1fe 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.95),
+    0 0 4px rgba(51, 153, 255, 0.28);
+}
+
+button.cp-b2-user-card:active {
+  border-color: #5b9bd5;
+  background-image: linear-gradient(to bottom, #e6f3ff 0%, #d4e9fd 100%);
+}
+
+label.cp-b2-user-card-name {
+  color: #0d1620;
+  font-size: 9.5pt;
+  font-weight: 600;
+}
+
+label.cp-b2-user-card-meta {
+  color: #364250;
+  font-size: 8.5pt;
+  font-weight: 400;
+}
+
+.cp-b2-chgpic-column {
+  padding: 16px 22px 14px 22px;
+  background-color: #ffffff;
+}
+
+button.cp-b2-chgpic-tile {
+  padding: 2px;
+  border-radius: 2px;
+  border: 2px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  transition: all 80ms ease;
+}
+
+button.cp-b2-chgpic-tile:hover {
+  border-color: #7eb8ea;
+  background-color: #edf7ff;
+}
+
+button.cp-b2-chgpic-tile.selected {
+  border-color: #3399ff;
+  background-color: #cde8ff;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.90),
+    0 0 5px rgba(51, 153, 255, 0.48);
+}
+
+.cp-b2-fonts-pane {
+  background-color: #ffffff;
+  padding: 14px 20px 16px 20px;
+}
+
+.cp-b2-fonts-section {
+  padding: 4px 0 6px 0;
+  border: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+.cp-b2-font-canvas-frame {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.05);
+}
+
+/* ==========================================================================
+   22. De-Cardified Win7 Hardware Sub-Pages & Radio Primitives (Extracted from pages_hardware.py)
+   ========================================================================== */
+checkbutton.hw-win7-radio {
+  padding: 2px 4px 2px 0;
+  color: #141c24;
+  font-size: 9pt;
+}
+
+checkbutton.hw-win7-radio > radio {
+  min-width: 14px;
+  min-height: 14px;
+  margin-right: 7px;
+  border-radius: 999px;
+  border: 1px solid #8e8f8f;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #e6e9ed 0%, #ffffff 100%);
+  color: transparent;
+  -gtk-icon-source: none;
+}
+
+checkbutton.hw-win7-radio:hover > radio {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #def1fd 0%, #ffffff 100%);
+}
+
+checkbutton.hw-win7-radio > radio:checked {
+  border-color: #3c7fb1;
+  color: transparent;
+  -gtk-icon-source: none;
+  background-image: radial-gradient(
+    circle at 38% 36%,
+    #78c8ff 0%,
+    #2484d8 30%,
+    #1458a4 44%,
+    #ffffff 50%,
+    #f2f7fc 100%
+  );
+}
+
+.hw-win7-action-entry {
+  padding: 3px 2px;
+  background-color: transparent;
+  border: none;
+}
+
+button.hw-win7-action-link {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #0066cc;
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+button.hw-win7-action-link:hover {
+  color: #3399ff;
+  text-decoration-line: underline;
+  background-color: transparent;
+  background-image: none;
+  border: none;
+}
+
+button.hw-win7-action-link:hover label {
+  color: #3399ff;
+  text-decoration-line: underline;
+}
+
+label.hw-win7-action-desc {
+  color: #2b3440;
+  font-size: 8.7pt;
+}
+
+label.hw-win7-meta-text {
+  color: #5a6a7c;
+  font-size: 8.4pt;
+}
+
+.hw-win7-hrule {
+  min-height: 1px;
+  margin-top: 8px;
+  margin-bottom: 8px;
+  background-color: #d6dfee;
+}
+
+.hw-win7-flat-block {
+  padding: 4px 0 8px 0;
+  background-color: transparent;
+  border: none;
+}
+
+label.hw-disp-preview-hdr {
+  color: #1e395b;
+  font-size: 9.2pt;
+  font-weight: 400;
+}
+
+.hw-win7-preview-rule {
+  min-height: 1px;
+  background-color: #c4d2e2;
+}
+
+label.hw-disp-scale-100 {
+  color: #101820;
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+label.hw-disp-scale-117 {
+  color: #101820;
+  font-size: 9.5pt;
+  font-weight: 400;
+}
+
+label.hw-disp-scale-125 {
+  color: #101820;
+  font-size: 10pt;
+  font-weight: 500;
+}
+
+label.hw-disp-scale-133 {
+  color: #101820;
+  font-size: 10.6pt;
+  font-weight: 400;
+}
+
+label.hw-disp-scale-150 {
+  color: #101820;
+  font-size: 11.5pt;
+  font-weight: 400;
+}
+
+.hw-win7-assoc-frame {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+}
+
+.hw-win7-assoc-hdr {
+  padding: 4px 10px;
+  background-color: #f3f6fa;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #eef2f7 100%);
+  border-bottom: 1px solid #d0d8e2;
+}
+
+.hw-win7-assoc-hdr-sep {
+  min-width: 1px;
+  background-color: #d0d8e2;
+}
+
+label.hw-win7-assoc-hdr-lbl {
+  color: #3e4e60;
+  font-size: 8.5pt;
+  font-weight: 600;
+}
+
+.hw-win7-assoc-row {
+  padding: 5px 10px;
+  border-bottom: 1px solid #edf2f7;
+  background-color: #ffffff;
+}
+
+.hw-win7-assoc-row:last-child {
+  border-bottom: none;
+}
+
+.hw-win7-assoc-row:hover {
+  background-color: #f2f8ff;
+}
+
+.hw-win7-cursor-strip {
+  padding: 8px 10px;
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+}
+
+.hw-win7-cursor-cell {
+  padding: 4px 6px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+}
+
+.hw-win7-cursor-cell:hover {
+  border-color: #8abce8;
+  background-color: #edf6ff;
 }

@@ -1,0 +1,419 @@
+/* ==========================================================================
+   Aero7 Control Panel - Classic Win32 .cpl Modal Property Sheets Stylesheet
+   Covers: Region & Language (intl.cpl), Desktop Icon Settings (desk.cpl),
+           Sound Properties (mmsys.cpl), and Mouse Properties (main.cpl).
+   Loaded via load_app_css() at canonical APP_CSS_PRIORITY (812).
+   Strictly GTK 4.16 valid CSS (zero web-only properties).
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Region and Language 4-Tab Modal Property Sheet (intl.cpl)
+   -------------------------------------------------------------------------- */
+window.cp-region-props-dialog .aero7-propsheet-page {
+  padding: 10px 12px;
+}
+
+window.cp-region-props-dialog frame.aero7-propsheet-groupbox {
+  border: 1px solid #d5dfe5;
+  border-radius: 3px;
+}
+
+window.cp-region-props-dialog dropdown.cp-dropdown > button {
+  min-height: 21px;
+  min-width: 110px;
+  padding: 1px 6px;
+  font-size: 9pt;
+}
+
+window.cp-region-props-dialog label.cp-field-key {
+  min-width: 96px;
+}
+
+/* --------------------------------------------------------------------------
+   2. Desktop Icon Settings Modal Property Sheet (desk.cpl)
+   -------------------------------------------------------------------------- */
+.cp-dicons-dialog-outer {
+  padding: 10px 12px 8px 12px;
+  background-color: #f0f0f0;
+}
+
+notebook.cp-dicons-notebook > header {
+  background-color: #f0f0f0;
+  border-bottom: 1px solid #898c95;
+  padding: 2px 2px 0 2px;
+}
+
+notebook.cp-dicons-notebook > stack {
+  border: 1px solid #898c95;
+  border-top: none;
+  background-color: #ffffff;
+}
+
+.cp-dicons-tab-sheet {
+  padding: 12px 14px 14px 14px;
+  background-color: #ffffff;
+}
+
+.cp-dicons-list-scroll {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.06);
+}
+
+button.cp-dicons-slot-btn {
+  min-width: 68px;
+  padding: 5px 4px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-dicons-slot-btn:hover {
+  border-color: #9ec8f0;
+  background-color: #eef7ff;
+}
+
+button.cp-dicons-slot-btn.selected {
+  border-color: #3399ff;
+  background-color: #cde8ff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+label.cp-dicons-slot-lbl {
+  color: #141c24;
+  font-size: 8.4pt;
+}
+
+.cp-dicons-picker-scroll {
+  border: 1px solid #828790;
+  border-radius: 1px;
+  background-color: #ffffff;
+}
+
+button.cp-dicons-picker-tile {
+  padding: 6px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-dicons-picker-tile:hover {
+  border-color: #8abce8;
+  background-color: #edf7ff;
+}
+
+button.cp-dicons-picker-tile.selected {
+  border-color: #2678d0;
+  background-color: #cde8ff;
+}
+
+.cp-b2-dicons-sheet {
+  padding: 10px 12px 10px 12px;
+  background-color: #ffffff;
+}
+
+.cp-b2-dicons-group-inner {
+  padding: 6px 10px 10px 10px;
+}
+
+button.cp-b2-dicons-slot {
+  min-width: 66px;
+  padding: 5px 2px 4px 2px;
+  border-radius: 1px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-b2-dicons-slot:hover {
+  border-color: #a4ccf2;
+  background-color: #eef7ff;
+}
+
+button.cp-b2-dicons-slot.selected {
+  border-color: #3399ff;
+  background-color: #cde8ff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.72);
+}
+
+/* --------------------------------------------------------------------------
+   3. Sound Properties 4-Tab Modal Property Sheet (mmsys.cpl)
+   -------------------------------------------------------------------------- */
+window.aero7-sound-props-dialog .aero7-win7-propsheet {
+  padding: 8px 10px 8px 10px;
+}
+
+window.aero7-sound-props-dialog .sp-tab-body {
+  padding: 10px 12px 10px 12px;
+  background-color: #ffffff;
+  color: #141c24;
+}
+
+window.aero7-sound-props-dialog label.sp-desc {
+  color: #141c24;
+  font-size: 8.8pt;
+}
+
+window.aero7-sound-props-dialog label.sp-field-lbl {
+  color: #141c24;
+  font-size: 8.8pt;
+  font-weight: 400;
+}
+
+window.aero7-sound-props-dialog label.sp-dev-title {
+  color: #101820;
+  font-size: 9.0pt;
+  font-weight: 400;
+}
+
+window.aero7-sound-props-dialog label.sp-dev-sub {
+  color: #4c5866;
+  font-size: 8.3pt;
+  font-weight: 400;
+}
+
+window.aero7-sound-props-dialog .sp-sunken-scroll {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+}
+
+window.aero7-sound-props-dialog list.sp-device-list,
+window.aero7-sound-props-dialog .sp-device-list {
+  background-color: #ffffff;
+  color: #101820;
+}
+
+window.aero7-sound-props-dialog list.sp-device-list > row {
+  padding: 5px 8px;
+  border-bottom: 1px solid #f0f3f7;
+  background-color: #ffffff;
+  background-image: none;
+  color: #101820;
+}
+
+window.aero7-sound-props-dialog list.sp-device-list > row:hover {
+  background-color: #edf6ff;
+  background-image: none;
+}
+
+window.aero7-sound-props-dialog list.sp-device-list > row:selected,
+window.aero7-sound-props-dialog list.sp-device-list > row:selected:hover {
+  background-color: #cde6ff;
+  background-image: none;
+  color: #0b1420;
+  border: 1px solid #84bce8;
+}
+
+window.aero7-sound-props-dialog list.sp-device-list > row:selected label.sp-dev-title,
+window.aero7-sound-props-dialog list.sp-device-list > row:selected label.sp-dev-sub {
+  color: #0b1420;
+}
+
+window.aero7-sound-props-dialog list.sp-tree-list,
+window.aero7-sound-props-dialog .sp-tree-list {
+  background-color: #ffffff;
+  color: #101820;
+}
+
+window.aero7-sound-props-dialog list.sp-tree-list > row {
+  min-height: 19px;
+  padding: 0 5px;
+  background-color: #ffffff;
+  background-image: none;
+  color: #101820;
+}
+
+window.aero7-sound-props-dialog list.sp-tree-list > row:hover {
+  background-color: #edf6ff;
+  background-image: none;
+}
+
+window.aero7-sound-props-dialog list.sp-tree-list > row:selected,
+window.aero7-sound-props-dialog list.sp-tree-list > row:selected:hover {
+  background-color: #3399ff;
+  background-image: none;
+  color: #ffffff;
+}
+
+window.aero7-sound-props-dialog list.sp-tree-list > row:selected label {
+  color: #ffffff;
+}
+
+window.aero7-sound-props-dialog dropdown.sp-dropdown > button {
+  min-height: 21px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid #7f9db9;
+  background-color: #ffffff;
+  background-image: linear-gradient(
+    to bottom,
+    #f8fafc 0%,
+    #eef3f8 48%,
+    #e2eaf2 52%,
+    #f0f5fa 100%
+  );
+  color: #101820;
+  font-size: 8.8pt;
+}
+
+window.aero7-sound-props-dialog dropdown.sp-dropdown > button:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 48%,
+    #bee6fd 52%,
+    #a7d9f5 100%
+  );
+}
+
+window.aero7-sound-props-dialog button.sp-btn {
+  min-width: 68px;
+  min-height: 21px;
+  padding: 1px 7px;
+  font-size: 8.8pt;
+}
+
+window.aero7-sound-props-dialog button.sp-btn-wide {
+  min-width: 82px;
+  min-height: 21px;
+  padding: 1px 7px;
+  font-size: 8.8pt;
+}
+
+window.aero7-sound-props-dialog checkbutton.sp-comm-radio {
+  padding: 2px 0;
+  color: #141c24;
+  font-size: 8.8pt;
+}
+
+/* --------------------------------------------------------------------------
+   4. Mouse Properties 4-Tab Modal Property Sheet (main.cpl)
+   -------------------------------------------------------------------------- */
+window.aero7-mouse-props-dialog .aero7-win7-propsheet {
+  padding: 8px 10px 8px 10px;
+}
+
+window.aero7-mouse-props-dialog .mp-tab-body {
+  padding: 9px 11px 9px 11px;
+  background-color: #ffffff;
+  color: #141c24;
+}
+
+window.aero7-mouse-props-dialog .aero7-propsheet-group-inner {
+  padding: 6px 9px 7px 9px;
+}
+
+window.aero7-mouse-props-dialog label.mp-desc {
+  color: #1e2730;
+  font-size: 8.7pt;
+}
+
+window.aero7-mouse-props-dialog label.mp-hint {
+  color: #546476;
+  font-size: 8.1pt;
+}
+
+window.aero7-mouse-props-dialog .mp-preview-frame,
+window.aero7-mouse-props-dialog .mp-dblclick-frame {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+  padding: 1px;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.06);
+}
+
+window.aero7-mouse-props-dialog .mp-list-scroll {
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
+  background-color: #ffffff;
+}
+
+window.aero7-mouse-props-dialog list.mp-role-list,
+window.aero7-mouse-props-dialog .mp-role-list {
+  background-color: #ffffff;
+  color: #101820;
+}
+
+window.aero7-mouse-props-dialog list.mp-role-list > row {
+  min-height: 20px;
+  padding: 0 6px;
+  background-color: #ffffff;
+  background-image: none;
+  color: #101820;
+}
+
+window.aero7-mouse-props-dialog list.mp-role-list > row:hover {
+  background-color: #eaf4ff;
+  background-image: none;
+}
+
+window.aero7-mouse-props-dialog list.mp-role-list > row:selected,
+window.aero7-mouse-props-dialog list.mp-role-list > row:selected:hover {
+  background-color: #3399ff;
+  background-image: none;
+  color: #ffffff;
+}
+
+window.aero7-mouse-props-dialog list.mp-role-list > row:selected label {
+  color: #ffffff;
+}
+
+window.aero7-mouse-props-dialog dropdown.mp-dropdown > button {
+  min-height: 21px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid #7f9db9;
+  background-color: #ffffff;
+  background-image: linear-gradient(
+    to bottom,
+    #f8fafc 0%,
+    #eef3f8 48%,
+    #e2eaf2 52%,
+    #f0f5fa 100%
+  );
+  color: #101820;
+  font-size: 8.8pt;
+}
+
+window.aero7-mouse-props-dialog dropdown.mp-dropdown > button:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 48%,
+    #bee6fd 52%,
+    #a7d9f5 100%
+  );
+}
+
+window.aero7-mouse-props-dialog button.mp-btn {
+  min-width: 68px;
+  min-height: 21px;
+  padding: 1px 7px;
+  font-size: 8.8pt;
+}
+
+window.aero7-mouse-props-dialog spinbutton.mp-spin {
+  min-height: 21px;
+  font-size: 9pt;
+}
