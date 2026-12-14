@@ -1,34 +1,40 @@
 /* ==========================================================================
    Aero7 Run - 1:1 Windows 7 Ultimate Run Dialog (Win+R) Stylesheet
    Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 15 (815) by Aero7AppWindow.
+   Strictly valid GTK 4.16 CSS (0 errors, 0 warnings).
    ========================================================================== */
 
-/* Top Pure-White Content Area (486x236 Win7 2K@125% Calibration) */
-.aero7-run-body {
-  padding: 18px 18px 14px 16px;
-  background-color: #ffffff;
+/* Text-only Win7 Run titlebar alignment (icon hidden, single red [x] close) */
+window.aero7-run-window .aero7-app-title-left {
+  padding-left: 5px;
 }
 
-.aero7-run-hero-icon {
-  -gtk-icon-style: regular;
-  margin-top: 2px;
+/* Top Pure-White Content Area (504x252 Win7 2K@125% Two-Tone Split) */
+window.aero7-run-window .aero7-run-body {
+  padding: 18px 18px 14px 16px;
+  background-color: #ffffff;
+  background-image: none;
+}
+
+drawingarea.aero7-run-hero-icon {
+  margin-top: 1px;
 }
 
 label.aero7-run-desc {
   color: #000000;
-  font-size: 9.5pt;
+  font-size: 9.8pt;
   font-weight: 400;
 }
 
-/* Row 2: Open: + Editable History ComboBox */
+/* Row 2: Open(O): + Authentic Windows 7 Editable History ComboBox */
 .aero7-run-input-row {
-  margin-top: 18px;
+  margin-top: 16px;
 }
 
 label.aero7-run-open-label {
-  min-width: 48px;
+  min-width: 52px;
   color: #000000;
-  font-size: 9.5pt;
+  font-size: 9.8pt;
   font-weight: 400;
 }
 
@@ -76,12 +82,12 @@ entry.aero7-run-entry:focus-within {
   box-shadow: none;
   outline: none;
   color: #000000;
-  font-size: 9.5pt;
+  font-size: 9.8pt;
 }
 
 entry.aero7-run-entry > text {
   background-color: transparent;
-  color: #101820;
+  color: #000000;
 }
 
 entry.aero7-run-entry > text > selection {
@@ -91,8 +97,8 @@ entry.aero7-run-entry > text > selection {
 
 /* Inline Win7 ComboBox Dropdown Arrow Button */
 button.aero7-run-drop-btn {
-  min-width: 19px;
-  min-height: 20px;
+  min-width: 20px;
+  min-height: 21px;
   padding: 0;
   margin: 1px;
   border-radius: 1px;
@@ -102,7 +108,7 @@ button.aero7-run-drop-btn {
   box-shadow: none;
   outline: none;
   color: #202c38;
-  font-size: 8.4pt;
+  font-size: 8.6pt;
   transition: all 90ms ease;
 }
 
@@ -131,48 +137,39 @@ button.aero7-run-drop-btn.open {
   box-shadow: inset 0 1px 1px rgba(24, 72, 120, 0.16);
 }
 
-/* Win7 ComboBox History Dropdown Popover (0px sharp Win32 list) */
-popover.aero7-run-history-pop > contents {
-  padding: 1px;
-  border-radius: 0;
-  border: 1px solid #646464;
-  background-color: #ffffff;
-  box-shadow: 0 4px 10px rgba(8, 24, 48, 0.22);
+/* Row 3: Optional Win7 Administrative Privileges Shield Row */
+.aero7-run-admin-row {
+  margin-top: 10px;
 }
 
-button.aero7-run-hist-item {
-  min-height: 22px;
-  padding: 1px 6px;
+window.aero7-run-window checkbutton.aero7-run-admin-check {
+  padding: 0;
   margin: 0;
-  border-radius: 0;
-  border: 1px solid transparent;
-  background-color: transparent;
-  background-image: none;
-  box-shadow: none;
-  outline: none;
   color: #000000;
   font-size: 9.3pt;
   font-weight: 400;
 }
 
-button.aero7-run-hist-item:hover,
-button.aero7-run-hist-item:focus {
-  background-color: #3399ff;
-  background-image: none;
-  border-color: #3399ff;
-  color: #ffffff;
+window.aero7-run-window checkbutton.aero7-run-admin-check > check {
+  min-width: 14px;
+  min-height: 14px;
+  margin-right: 6px;
 }
 
-label.aero7-run-hist-empty {
-  padding: 6px 8px;
-  color: #728294;
-  font-size: 8.4pt;
-  font-style: italic;
+label.aero7-run-admin-label {
+  color: #141c24;
+  font-size: 9.3pt;
+  font-weight: 400;
+}
+
+/* Win32MenuPopover History List Alignment */
+popover.aero7-win32-menu.aero7-run-history-pop {
+  margin-top: 1px;
 }
 
 /* Subtle Inline Error Banner (shown only on invalid/not-found command) */
 .aero7-run-error {
-  margin-top: 10px;
+  margin-top: 8px;
   padding: 5px 8px;
   border-radius: 2px;
   border: 1px solid #e4a4a4;
@@ -186,30 +183,42 @@ label.aero7-run-hist-empty {
 
 label.aero7-run-error-text {
   color: #9e1818;
-  font-size: 8.3pt;
+  font-size: 8.5pt;
   font-weight: 400;
 }
 
-/* Bottom Classic #F0F0F0 Action Bar & Compact 88x25px Win7 Dialog Buttons */
+/* Bottom Classic #F0F0F0 Action Footer + 1px #DFDFDF Hairline & 92x26px Buttons */
 window.aero7-run-window .aero7-dialog-footer.aero7-run-footer {
-  padding: 12px 14px;
+  padding: 13px 16px;
   background-color: #f0f0f0;
+  background-image: none;
   border-top: 1px solid #dfdfdf;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
 }
 
 window.aero7-run-window button.aero7-win7-btn.aero7-run-btn {
-  min-width: 88px;
-  min-height: 25px;
-  padding: 1px 10px;
+  min-width: 92px;
+  min-height: 26px;
+  padding: 1px 12px;
   border-radius: 2px;
-  font-size: 9.5pt;
+  font-size: 9.8pt;
+  color: #000000;
 }
 
-window.aero7-run-window button.aero7-win7-btn.aero7-run-btn.primary {
+window.aero7-run-window button.aero7-win7-btn.aero7-run-btn.primary:not(:disabled) {
   border-color: #3c7fb1;
   box-shadow:
     inset 0 0 0 1px rgba(68, 182, 255, 0.86),
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
     0 0 2px rgba(60, 148, 224, 0.36);
+}
+
+window.aero7-run-window button.aero7-win7-btn.aero7-run-btn:disabled,
+window.aero7-run-window button.aero7-win7-btn.aero7-run-btn.primary:disabled {
+  opacity: 1;
+  color: #838a92;
+  border-color: #adb2b5;
+  background-color: #f4f4f4;
+  background-image: none;
+  box-shadow: none;
 }

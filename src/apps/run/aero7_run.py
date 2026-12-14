@@ -21,6 +21,7 @@ Features:
 from __future__ import annotations
 
 import json
+import math
 import os
 import shlex
 import shutil
@@ -30,6 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -40,7 +42,11 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from common.aero7_window import Aero7AppWindow, BaseI18n, make_color_icon  # noqa: E402
+from common.aero7_window import (  # noqa: E402
+    Aero7AppWindow,
+    BaseI18n,
+    Win32MenuPopover,
+)
 
 
 APP_ID = "org.aero7.Run"
@@ -60,7 +66,9 @@ RUN_STRINGS: dict[str, dict[str, str]] = {
         "btn.ok": "OK",
         "btn.cancel": "Cancel",
         "btn.browse": "_Browse...",
+        "admin_toggle": "Create this task with administrative privileges.",
         "history.empty": "No recent commands",
+        "history.clear": "Clear Recent History",
         "browse.title": "Browse",
         "browse.filter.all": "All Files (*)",
         "browse.filter.programs": "Programs & Scripts",
@@ -69,12 +77,14 @@ RUN_STRINGS: dict[str, dict[str, str]] = {
     },
     "zh-CN": {
         "title": "运行",
-        "desc": "请键入程序、文件夹、文档或 Internet 资源的名称，Aero7 将为您打开它。",
+        "desc": "Aero7 将根据您所输入的名称，为您打开相应的程序、文件夹、文档或 Internet 资源。",
         "open_label": "打开(_O):",
         "btn.ok": "确定",
         "btn.cancel": "取消",
         "btn.browse": "浏览(_B)...",
+        "admin_toggle": "使用管理权限创建此任务。",
         "history.empty": "无最近运行记录",
+        "history.clear": "清除历史记录",
         "browse.title": "浏览",
         "browse.filter.all": "所有文件 (*)",
         "browse.filter.programs": "程序和脚本",
@@ -88,7 +98,9 @@ RUN_STRINGS: dict[str, dict[str, str]] = {
         "btn.ok": "確定",
         "btn.cancel": "取消",
         "btn.browse": "瀏覽(_B)...",
+        "admin_toggle": "以系統管理權限建立此工作。",
         "history.empty": "沒有最近的執行紀錄",
+        "history.clear": "清除最近紀錄",
         "browse.title": "瀏覽",
         "browse.filter.all": "所有檔案 (*)",
         "browse.filter.programs": "程式與指令碼",
@@ -102,7 +114,9 @@ RUN_STRINGS: dict[str, dict[str, str]] = {
         "btn.ok": "OK",
         "btn.cancel": "キャンセル",
         "btn.browse": "参照(_B)...",
+        "admin_toggle": "このタスクに管理者特権を付与して作成します。",
         "history.empty": "最近の履歴はありません",
+        "history.clear": "最近の履歴をクリア",
         "browse.title": "参照",
         "browse.filter.all": "すべてのファイル (*)",
         "browse.filter.programs": "プログラムとスクリプト",
@@ -116,7 +130,9 @@ RUN_STRINGS: dict[str, dict[str, str]] = {
         "btn.ok": "확인",
         "btn.cancel": "취소",
         "btn.browse": "찾아보기(_B)...",
+        "admin_toggle": "관리자 권한으로 이 작업을 만듭니다.",
         "history.empty": "최근 실행 기록이 없습니다",
+        "history.clear": "최근 실행 기록 지우기",
         "browse.title": "찾아보기",
         "browse.filter.all": "모든 파일 (*)",
         "browse.filter.programs": "프로그램 및 스크립트",
@@ -334,9 +350,22 @@ def _resolve_first(candidates: tuple[str, ...]) -> str | None:
     return None
 
 
-def _spawn_detached(argv: list[str]) -> None:
+def _spawn_detached(argv: list[str], *, as_admin: bool = False) -> None:
+    cmd = list(argv)
+    if as_admin and os.geteuid() != 0:
+        pkexec = shutil.which("pkexec")
+        if pkexec:
+            env_pairs: list[str] = []
+            for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"):
+                val = os.environ.get(key)
+                if val:
+                    env_pairs.append(f"{key}={val}")
+            if env_pairs:
+                cmd = [pkexec, "env", *env_pairs, *cmd]
+            else:
+                cmd = [pkexec, *cmd]
     subprocess.Popen(
-        argv,
+        cmd,
         start_new_session=True,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -344,14 +373,19 @@ def _spawn_detached(argv: list[str]) -> None:
     )
 
 
-def _open_in_explorer(target: str, fallback_uri: str | None = None) -> tuple[bool, str | None, dict[str, str]]:
+def _open_in_explorer(
+    target: str,
+    fallback_uri: str | None = None,
+    *,
+    as_admin: bool = False,
+) -> tuple[bool, str | None, dict[str, str]]:
     exe = _resolve_first(_EXPLORER_CANDIDATES)
     if exe:
         arg = target
         if target == "aero7://computer" and Path(exe).name == "nautilus":
             arg = "computer:///"
         try:
-            _spawn_detached([exe, arg])
+            _spawn_detached([exe, arg], as_admin=as_admin)
             return (True, None, {})
         except Exception as exc:
             return (False, "err.launch_failed", {"cmd": target, "detail": str(exc)})
@@ -363,7 +397,13 @@ def _open_in_explorer(target: str, fallback_uri: str | None = None) -> tuple[boo
         return (False, "err.launch_failed", {"cmd": target, "detail": str(exc)})
 
 
-def _launch_local_file(path: Path, extra_args: list[str], raw_cmd: str) -> tuple[bool, str | None, dict[str, str]]:
+def _launch_local_file(
+    path: Path,
+    extra_args: list[str],
+    raw_cmd: str,
+    *,
+    as_admin: bool = False,
+) -> tuple[bool, str | None, dict[str, str]]:
     suffix = path.suffix.lower()
     if suffix == ".desktop":
         try:
@@ -377,7 +417,7 @@ def _launch_local_file(path: Path, extra_args: list[str], raw_cmd: str) -> tuple
     is_exec = os.access(path, os.X_OK) and (suffix not in _NON_EXEC_EXTS or bool(extra_args))
     if is_exec:
         try:
-            _spawn_detached([str(path), *extra_args])
+            _spawn_detached([str(path), *extra_args], as_admin=as_admin)
             return (True, None, {})
         except Exception as exc:
             return (False, "err.launch_failed", {"cmd": raw_cmd, "detail": str(exc)})
@@ -390,7 +430,7 @@ def _launch_local_file(path: Path, extra_args: list[str], raw_cmd: str) -> tuple
         return (False, "err.launch_failed", {"cmd": raw_cmd, "detail": str(exc)})
 
 
-def resolve_and_launch(raw_input: str) -> tuple[bool, str | None, dict[str, str]]:
+def resolve_and_launch(raw_input: str, *, as_admin: bool = False) -> tuple[bool, str | None, dict[str, str]]:
     """
     Resolve Windows 7 aliases, shell: URIs, directories, URLs, local files, or
     Linux CLI commands and launch them cleanly on AlmaLinux 10.
@@ -406,16 +446,16 @@ def resolve_and_launch(raw_input: str) -> tuple[bool, str | None, dict[str, str]
     if low in _SHELL_URI_ALIASES:
         target = _SHELL_URI_ALIASES[low]
         fallback = "trash:///" if target == "trash:///" else None
-        return _open_in_explorer(target, fallback_uri=fallback)
+        return _open_in_explorer(target, fallback_uri=fallback, as_admin=as_admin)
 
     if low in _SHELL_DIR_ALIASES:
         folder = Path(os.path.expanduser(_SHELL_DIR_ALIASES[low]))
         if folder.is_dir():
-            return _open_in_explorer(str(folder), fallback_uri=folder.resolve().as_uri())
+            return _open_in_explorer(str(folder), fallback_uri=folder.resolve().as_uri(), as_admin=as_admin)
         return (False, "err.not_found", {"cmd": raw})
 
     if low.startswith("aero7://"):
-        return _open_in_explorer(raw)
+        return _open_in_explorer(raw, as_admin=as_admin)
 
     # 2. Standard URLs (https://, http://, file://, ftp://, mailto:)
     if any(low.startswith(scheme) for scheme in _URI_SCHEMES) and not any(ch.isspace() for ch in raw):
@@ -430,9 +470,9 @@ def resolve_and_launch(raw_input: str) -> tuple[bool, str | None, dict[str, str]
     if _looks_like_path(unquoted):
         expanded = Path(os.path.expanduser(unquoted))
         if expanded.is_dir():
-            return _open_in_explorer(str(expanded), fallback_uri=expanded.resolve().as_uri())
+            return _open_in_explorer(str(expanded), fallback_uri=expanded.resolve().as_uri(), as_admin=as_admin)
         if expanded.is_file():
-            return _launch_local_file(expanded, [], raw)
+            return _launch_local_file(expanded, [], raw, as_admin=as_admin)
 
     # 4. Tokenize into command + arguments
     try:
@@ -454,7 +494,7 @@ def resolve_and_launch(raw_input: str) -> tuple[bool, str | None, dict[str, str]
         exe = _resolve_first(candidates)
         if exe:
             try:
-                _spawn_detached([exe, *prefix_args, *extra_args])
+                _spawn_detached([exe, *prefix_args, *extra_args], as_admin=as_admin)
                 return (True, None, {})
             except Exception as exc:
                 return (False, "err.launch_failed", {"cmd": raw, "detail": str(exc)})
@@ -464,16 +504,16 @@ def resolve_and_launch(raw_input: str) -> tuple[bool, str | None, dict[str, str]
     if _looks_like_path(cmd_token):
         expanded = Path(os.path.expanduser(cmd_token))
         if expanded.is_dir() and not extra_args:
-            return _open_in_explorer(str(expanded), fallback_uri=expanded.resolve().as_uri())
+            return _open_in_explorer(str(expanded), fallback_uri=expanded.resolve().as_uri(), as_admin=as_admin)
         if expanded.is_file():
-            return _launch_local_file(expanded, extra_args, raw)
+            return _launch_local_file(expanded, extra_args, raw, as_admin=as_admin)
         return (False, "err.not_found", {"cmd": raw})
 
     # 7. Standard Linux CLI command in ~/.local/bin or $PATH
     exe = _resolve_executable(cmd_token)
     if exe:
         try:
-            _spawn_detached([exe, *extra_args])
+            _spawn_detached([exe, *extra_args], as_admin=as_admin)
             return (True, None, {})
         except Exception as exc:
             return (False, "err.launch_failed", {"cmd": raw, "detail": str(exc)})
@@ -601,6 +641,205 @@ def _longest_common_prefix(items: list[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Clean-Room Cairo Artwork: Classic Win7 32x32 Run Icon & 16x16 UAC Shield
+# ---------------------------------------------------------------------------
+
+def _rrect(cr: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:
+    r = min(r, w * 0.5, h * 0.5)
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi * 0.5, 0.0)
+    cr.arc(x + w - r, y + h - r, r, 0.0, math.pi * 0.5)
+    cr.arc(x + r, y + h - r, r, math.pi * 0.5, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, math.pi * 1.5)
+    cr.close_path()
+
+
+def _draw_run_hero_icon(cr: cairo.Context, width: int, height: int) -> None:
+    """Draw a razor-sharp 32x32 Windows 7 Run dialog miniature glass window icon."""
+    cr.save()
+    scale = min(float(width), float(height)) / 32.0
+    ox = (float(width) - 32.0 * scale) * 0.5
+    oy = (float(height) - 32.0 * scale) * 0.5
+    cr.translate(ox, oy)
+    cr.scale(scale, scale)
+
+    # Soft grounded shadow beneath the flying window
+    sh = cairo.RadialGradient(18.5, 27.5, 1.0, 18.5, 27.5, 12.0)
+    sh.add_color_stop_rgba(0.0, 0.08, 0.18, 0.34, 0.28)
+    sh.add_color_stop_rgba(1.0, 0.08, 0.18, 0.34, 0.0)
+    cr.save()
+    cr.translate(18.5, 27.5)
+    cr.scale(1.0, 0.24)
+    cr.set_source(sh)
+    cr.arc(0.0, 0.0, 12.0, 0.0, math.tau)
+    cr.fill()
+    cr.restore()
+
+    # Left luminous cyan motion streaks (signature Win7 Run speed trails)
+    for y_pos, x_start, x_end, alpha in (
+        (10.0, 1.5, 9.2, 0.72),
+        (14.5, 0.6, 8.8, 0.88),
+        (19.0, 2.2, 8.6, 0.68),
+        (23.2, 4.0, 8.8, 0.44),
+    ):
+        streak = cairo.LinearGradient(x_start, y_pos, x_end, y_pos)
+        streak.add_color_stop_rgba(0.0, 0.38, 0.76, 0.98, 0.0)
+        streak.add_color_stop_rgba(0.55, 0.24, 0.68, 0.96, alpha)
+        streak.add_color_stop_rgba(1.0, 0.14, 0.48, 0.84, alpha * 0.85)
+        cr.set_source(streak)
+        cr.set_line_width(1.65)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.move_to(x_start, y_pos)
+        cr.line_to(x_end, y_pos)
+        cr.stroke()
+
+    # Miniature Aero glass application window (outer rounded frame)
+    wx, wy, ww, wh = 7.5, 5.2, 22.8, 20.6
+    _rrect(cr, wx, wy, ww, wh, 2.4)
+    frame_grad = cairo.LinearGradient(wx, wy, wx, wy + wh)
+    frame_grad.add_color_stop_rgb(0.0, 0.56, 0.79, 0.97)
+    frame_grad.add_color_stop_rgb(0.28, 0.24, 0.55, 0.86)
+    frame_grad.add_color_stop_rgb(0.32, 0.16, 0.46, 0.78)
+    frame_grad.add_color_stop_rgb(1.0, 0.74, 0.85, 0.95)
+    cr.set_source(frame_grad)
+    cr.fill_preserve()
+
+    # Outer crisp steel-blue border
+    cr.set_source_rgba(0.12, 0.31, 0.54, 0.95)
+    cr.set_line_width(0.95)
+    cr.stroke()
+
+    # Glossy diagonal glass sheen over titlebar
+    cr.save()
+    _rrect(cr, wx + 0.6, wy + 0.6, ww - 1.2, 6.2, 1.8)
+    cr.clip()
+    gloss = cairo.LinearGradient(wx, wy, wx, wy + 6.5)
+    gloss.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.76)
+    gloss.add_color_stop_rgba(0.52, 1.0, 1.0, 1.0, 0.24)
+    gloss.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+    cr.set_source(gloss)
+    cr.rectangle(wx, wy, ww, 6.5)
+    cr.fill()
+    cr.restore()
+
+    # Miniature ruby-red close capsule in upper-right of mini titlebar
+    _rrect(cr, wx + ww - 5.8, wy + 1.0, 4.4, 2.7, 0.8)
+    cr.set_source_rgb(0.84, 0.26, 0.20)
+    cr.fill()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.72)
+    cr.rectangle(wx + ww - 5.2, wy + 1.2, 3.2, 0.7)
+    cr.fill()
+
+    # Crisp white inner client canvas
+    cx, cy, cw, ch = wx + 2.0, wy + 6.2, ww - 4.0, wh - 8.2
+    cr.set_source_rgb(0.99, 0.995, 1.0)
+    cr.rectangle(cx, cy, cw, ch)
+    cr.fill()
+    cr.set_source_rgba(0.28, 0.45, 0.64, 0.65)
+    cr.set_line_width(0.75)
+    cr.rectangle(cx, cy, cw, ch)
+    cr.stroke()
+
+    # Subtle blue toolbar strip + miniature content rows inside window
+    bar_grad = cairo.LinearGradient(cx, cy, cx, cy + 3.0)
+    bar_grad.add_color_stop_rgb(0.0, 0.88, 0.94, 0.99)
+    bar_grad.add_color_stop_rgb(1.0, 0.78, 0.88, 0.97)
+    cr.set_source(bar_grad)
+    cr.rectangle(cx + 0.5, cy + 0.5, cw - 1.0, 2.6)
+    cr.fill()
+
+    # Crisp dark-slate command prompt / document lines
+    cr.set_source_rgba(0.22, 0.42, 0.66, 0.82)
+    cr.rectangle(cx + 2.0, cy + 4.8, 2.2, 2.0)
+    cr.fill()
+    cr.set_source_rgba(0.32, 0.44, 0.58, 0.78)
+    cr.rectangle(cx + 5.2, cy + 5.2, cw - 7.4, 1.2)
+    cr.fill()
+    cr.set_source_rgba(0.46, 0.58, 0.72, 0.62)
+    cr.rectangle(cx + 2.0, cy + 8.2, cw - 5.4, 1.2)
+    cr.fill()
+
+    cr.restore()
+
+
+def _draw_uac_shield(cr: cairo.Context, width: int, height: int) -> None:
+    """Draw a crisp 16x16 Windows 7 4-quadrant blue/gold UAC security shield."""
+    cr.save()
+    scale = min(float(width), float(height)) / 16.0
+    ox = (float(width) - 16.0 * scale) * 0.5
+    oy = (float(height) - 16.0 * scale) * 0.5
+    cr.translate(ox, oy)
+    cr.scale(scale, scale)
+
+    def _shield_path(inset: float = 0.0) -> None:
+        x0 = 2.0 + inset
+        x1 = 14.0 - inset
+        mx = 8.0
+        top = 1.4 + inset * 0.7
+        mid = 7.8
+        bot = 14.6 - inset * 0.9
+        cr.new_path()
+        cr.move_to(mx, top)
+        cr.curve_to(mx + 2.2, top + 0.7, x1 - 1.0, top + 1.0, x1, top + 1.1)
+        cr.line_to(x1, mid)
+        cr.curve_to(x1, mid + 3.2, mx + 2.6, bot - 1.3, mx, bot)
+        cr.curve_to(mx - 2.6, bot - 1.3, x0, mid + 3.2, x0, mid)
+        cr.line_to(x0, top + 1.1)
+        cr.curve_to(x0 + 1.0, top + 1.0, mx - 2.2, top + 0.7, mx, top)
+        cr.close_path()
+
+    # Metallic outer shield rim
+    _shield_path(0.0)
+    rim = cairo.LinearGradient(2.0, 1.4, 14.0, 14.6)
+    rim.add_color_stop_rgb(0.0, 0.88, 0.92, 0.96)
+    rim.add_color_stop_rgb(0.5, 0.56, 0.63, 0.71)
+    rim.add_color_stop_rgb(1.0, 0.34, 0.40, 0.48)
+    cr.set_source(rim)
+    cr.fill()
+
+    # Clipped inner 4-quadrant Win7 blue/gold shield fill
+    cr.save()
+    _shield_path(1.05)
+    cr.clip()
+
+    # Top-left & bottom-right: cobalt blue
+    b_grad = cairo.LinearGradient(2.0, 2.0, 14.0, 14.0)
+    b_grad.add_color_stop_rgb(0.0, 0.32, 0.68, 0.98)
+    b_grad.add_color_stop_rgb(1.0, 0.08, 0.38, 0.78)
+    cr.set_source(b_grad)
+    cr.rectangle(1.0, 1.0, 7.0, 6.8)
+    cr.fill()
+    cr.rectangle(8.0, 7.8, 7.0, 7.6)
+    cr.fill()
+
+    # Top-right & bottom-left: warm gold
+    g_grad = cairo.LinearGradient(2.0, 2.0, 14.0, 14.0)
+    g_grad.add_color_stop_rgb(0.0, 0.99, 0.88, 0.32)
+    g_grad.add_color_stop_rgb(1.0, 0.86, 0.64, 0.06)
+    cr.set_source(g_grad)
+    cr.rectangle(8.0, 1.0, 7.0, 6.8)
+    cr.fill()
+    cr.rectangle(1.0, 7.8, 7.0, 7.6)
+    cr.fill()
+
+    # Subtle white glass specular sheen across upper half
+    sheen = cairo.LinearGradient(0.0, 1.5, 0.0, 8.0)
+    sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.56)
+    sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+    cr.set_source(sheen)
+    cr.rectangle(1.0, 1.0, 14.0, 7.0)
+    cr.fill()
+    cr.restore()
+
+    # Crisp dark outline
+    _shield_path(0.0)
+    cr.set_source_rgba(0.24, 0.31, 0.40, 0.88)
+    cr.set_line_width(0.75)
+    cr.stroke()
+    cr.restore()
+
+
+# ---------------------------------------------------------------------------
 # Aero7 Run Dialog Window (1:1 Windows 7 Ultimate Win+R)
 # ---------------------------------------------------------------------------
 
@@ -610,8 +849,8 @@ class Aero7RunWindow(Aero7AppWindow):
             app=app,
             title="Run",
             icon_name="system-run",
-            width=486,
-            height=236,
+            width=504,
+            height=252,
             show_min=False,
             show_max=False,
             white_client=True,
@@ -619,7 +858,11 @@ class Aero7RunWindow(Aero7AppWindow):
         )
         self.add_css_class("aero7-run-window")
         self.set_resizable(False)
-        self.set_size_request(486, 236)
+        self.set_size_request(504, 252)
+
+        # Authentic Win7 Run dialog titlebar: text + single red [×] close button only
+        if hasattr(self, "title_icon") and self.title_icon is not None:
+            self.title_icon.set_visible(False)
 
         self.i18n = BaseI18n(RUN_STRINGS, self.gsettings)
         self._gsettings_handler_id: int = 0
@@ -638,6 +881,7 @@ class Aero7RunWindow(Aero7AppWindow):
         self._suppress_change: bool = False
         self._pop_closed_at: float = 0.0
         self._last_error: tuple[str, dict[str, str]] | None = None
+        self._history_pop: Win32MenuPopover | None = None
 
         # Tab-completion state
         self._path_commands_cache: list[str] | None = None
@@ -657,35 +901,37 @@ class Aero7RunWindow(Aero7AppWindow):
     # -----------------------------------------------------------------------
 
     def _build_ui(self) -> None:
-        # 1. Top Pure-White Content Area
+        # 1. Top Pure-White Content Area (#FFFFFF)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         body.add_css_class("aero7-run-body")
         body.set_hexpand(True)
         body.set_vexpand(True)
 
-        # Row 1: 32x32 color icon + wrapped two-line Windows 7 instruction prompt
+        # Row 1: Crisp 32x32 Cairo Win7 Run icon + wrapped two-line instruction prompt
         top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         top_row.set_hexpand(True)
 
-        self.hero_icon = make_color_icon(
-            "system-run",
-            32,
-            "aero7-run-hero-icon",
-            fallback="utilities-terminal",
-        )
+        self.hero_icon = Gtk.DrawingArea()
+        self.hero_icon.add_css_class("aero7-run-hero-icon")
+        self.hero_icon.set_content_width(32)
+        self.hero_icon.set_content_height(32)
         self.hero_icon.set_valign(Gtk.Align.START)
+        self.hero_icon.set_draw_func(lambda _a, cr, w, h: _draw_run_hero_icon(cr, w, h))
         top_row.append(self.hero_icon)
 
         self.desc_label = Gtk.Label(xalign=0.0, yalign=0.0)
         self.desc_label.add_css_class("aero7-run-desc")
         self.desc_label.set_wrap(True)
         self.desc_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self.desc_label.set_max_width_chars(50)
+        self.desc_label.set_max_width_chars(46)
         self.desc_label.set_hexpand(True)
         top_row.append(self.desc_label)
         body.append(top_row)
 
-        # Row 2: Open: label + Authentic Windows 7 Editable History ComboBox
+        # Shared horizontal SizeGroup keeps the optional admin shield row aligned with ComboBox
+        label_col_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+
+        # Row 2: Open(O): label + Authentic Windows 7 Editable History ComboBox
         input_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         input_row.add_css_class("aero7-run-input-row")
         input_row.set_hexpand(True)
@@ -694,6 +940,7 @@ class Aero7RunWindow(Aero7AppWindow):
         self.open_label.add_css_class("aero7-run-open-label")
         self.open_label.set_use_underline(True)
         self.open_label.set_valign(Gtk.Align.CENTER)
+        label_col_group.add_widget(self.open_label)
         input_row.append(self.open_label)
 
         self.combo_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -720,24 +967,42 @@ class Aero7RunWindow(Aero7AppWindow):
         input_row.append(self.combo_box)
         body.append(input_row)
 
-        # Inline History Dropdown Popover anchored cleanly to combo_box
-        self._history_pop: Gtk.Popover | None = Gtk.Popover()
-        self._history_pop.add_css_class("aero7-run-history-pop")
-        self._history_pop.set_has_arrow(False)
-        self._history_pop.set_autohide(True)
-        self._history_pop.set_position(Gtk.PositionType.BOTTOM)
-        self._history_pop.set_parent(self.combo_box)
-        self._history_pop.connect("closed", self._on_history_pop_closed)
+        # Row 3: Optional Win7 Administrative Privileges Shield Row (aligned beneath ComboBox)
+        admin_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        admin_row.add_css_class("aero7-run-admin-row")
+        admin_row.set_hexpand(True)
 
-        self._hist_scroll = Gtk.ScrolledWindow()
-        self._hist_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self._hist_scroll.set_propagate_natural_height(True)
-        self._hist_scroll.set_propagate_natural_width(False)
-        self._hist_scroll.set_max_content_height(188)
+        admin_spacer = Gtk.Box()
+        label_col_group.add_widget(admin_spacer)
+        admin_row.append(admin_spacer)
 
-        self._history_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self._hist_scroll.set_child(self._history_list)
-        self._history_pop.set_child(self._hist_scroll)
+        self.admin_check = Gtk.CheckButton()
+        self.admin_check.add_css_class("aero7-run-admin-check")
+        self.admin_check.set_valign(Gtk.Align.CENTER)
+
+        admin_content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        admin_content.set_valign(Gtk.Align.CENTER)
+
+        self.shield_area = Gtk.DrawingArea()
+        self.shield_area.add_css_class("aero7-run-shield-icon")
+        self.shield_area.set_content_width(16)
+        self.shield_area.set_content_height(16)
+        self.shield_area.set_valign(Gtk.Align.CENTER)
+        self.shield_area.set_draw_func(lambda _a, cr, w, h: _draw_uac_shield(cr, w, h))
+        admin_content.append(self.shield_area)
+
+        self.admin_label = Gtk.Label(xalign=0.0)
+        self.admin_label.add_css_class("aero7-run-admin-label")
+        self.admin_label.set_valign(Gtk.Align.CENTER)
+        self.admin_label.set_ellipsize(Pango.EllipsizeMode.END)
+        admin_content.append(self.admin_label)
+
+        self.admin_check.set_child(admin_content)
+        if os.geteuid() == 0:
+            self.admin_check.set_active(True)
+            self.admin_check.set_sensitive(False)
+        admin_row.append(self.admin_check)
+        body.append(admin_row)
 
         # Subtle Inline Red Error Banner (hidden by default)
         self.error_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -761,7 +1026,7 @@ class Aero7RunWindow(Aero7AppWindow):
 
         self.client_box.append(body)
 
-        # 2. Bottom Classic Gray Dialog Footer (#f0f0f0 + 1px #dfdfdf hairline)
+        # 2. Bottom Classic Gray Dialog Footer (#F0F0F0 + 1px #DFDFDF hairline)
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         footer.add_css_class("aero7-dialog-footer")
         footer.add_css_class("aero7-run-footer")
@@ -818,6 +1083,7 @@ class Aero7RunWindow(Aero7AppWindow):
         self.set_aero_title(self.i18n.t("title"))
         self.desc_label.set_text(self.i18n.t("desc"))
         self.open_label.set_text_with_mnemonic(self.i18n.t("open_label"))
+        self.admin_label.set_text(self.i18n.t("admin_toggle"))
         self.ok_btn.set_label(self.i18n.t("btn.ok"))
         self.cancel_btn.set_label(self.i18n.t("btn.cancel"))
         self.browse_btn.set_label(self.i18n.t("btn.browse"))
@@ -897,50 +1163,82 @@ class Aero7RunWindow(Aero7AppWindow):
             self.error_box.set_visible(False)
 
     # -----------------------------------------------------------------------
-    # History Dropdown Popover
+    # History Dropdown Popover (Win32MenuPopover)
     # -----------------------------------------------------------------------
 
-    def _rebuild_history_popover(self) -> None:
-        child = self._history_list.get_first_child()
-        while child is not None:
-            nxt = child.get_next_sibling()
-            self._history_list.remove(child)
-            child = nxt
-
-        if not self.history:
-            empty_lbl = Gtk.Label(label=self.i18n.t("history.empty"), xalign=0.0)
-            empty_lbl.add_css_class("aero7-run-hist-empty")
-            self._history_list.append(empty_lbl)
-            return
-
-        for idx, cmd in enumerate(self.history):
-            btn = Gtk.Button()
-            btn.add_css_class("aero7-run-hist-item")
-            lbl = Gtk.Label(label=cmd, xalign=0.0)
-            lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            lbl.set_max_width_chars(38)
-            lbl.set_hexpand(True)
-            btn.set_child(lbl)
-            btn.connect("clicked", self._on_history_item_picked, idx, cmd)
-            self._history_list.append(btn)
+    def _dispose_history_popover(self) -> None:
+        pop = self._history_pop
+        self._history_pop = None
+        if pop is not None:
+            try:
+                pop.close_submenus()
+                pop.popdown()
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
 
     def _toggle_history_popover(self) -> None:
-        if self._history_pop is None:
-            return
-        if self._history_pop.is_visible():
+        if self._history_pop is not None and self._history_pop.is_visible():
             self._history_pop.popdown()
             return
+
+        self._dispose_history_popover()
         self.history = load_history()
-        self._rebuild_history_popover()
+
         width = self.combo_box.get_width()
-        if width > 40:
-            inner_w = max(width - 4, 240)
-            self._hist_scroll.set_min_content_width(inner_w)
-            self._hist_scroll.set_max_content_width(inner_w)
-            self._history_pop.set_size_request(width, -1)
+        pop_w = max(width, 260) if width > 40 else 360
+        pop = Win32MenuPopover(
+            self.combo_box,
+            extra_class="aero7-run-history-pop",
+            min_width=pop_w,
+        )
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        pop.set_autohide(True)
+        pop.connect("closed", self._on_history_pop_closed)
+
+        if not self.history:
+            pop.add_item(
+                self.i18n.t("history.empty"),
+                None,
+                sensitive=False,
+            )
+        else:
+            shown = self.history[:12]
+            for idx, cmd in enumerate(shown):
+                btn = pop.add_item(
+                    cmd,
+                    lambda i=idx, c=cmd: self._on_history_item_picked(i, c),
+                    icon_name="system-run",
+                    bold=(idx == self._hist_index),
+                )
+                row = btn.get_child()
+                if row is not None:
+                    child = row.get_first_child()
+                    while child is not None:
+                        if isinstance(child, Gtk.Label) and child.has_css_class("aero7-menu-label"):
+                            child.set_ellipsize(Pango.EllipsizeMode.END)
+                            child.set_max_width_chars(44)
+                            break
+                        child = child.get_next_sibling()
+            pop.add_separator()
+            pop.add_item(
+                self.i18n.t("history.clear"),
+                self._on_clear_history,
+                icon_name="edit-clear-symbolic",
+            )
+
+        self._history_pop = pop
         self.drop_btn.add_css_class("open")
-        self._history_pop.popup()
+        pop.popup()
         self._sync_combo_focus()
+
+    def _on_clear_history(self) -> None:
+        self.history = []
+        self._hist_index = -1
+        save_history([])
+        self._reset_tab_state()
+        self.entry.grab_focus()
 
     def _on_drop_clicked(self, *_args: Any) -> None:
         # Guard against GTK4 autohide closing on press and clicked firing on release
@@ -953,9 +1251,7 @@ class Aero7RunWindow(Aero7AppWindow):
         self.drop_btn.remove_css_class("open")
         self._sync_combo_focus()
 
-    def _on_history_item_picked(self, _btn: Gtk.Button, idx: int, cmd: str) -> None:
-        if self._history_pop is not None:
-            self._history_pop.popdown()
+    def _on_history_item_picked(self, idx: int, cmd: str) -> None:
         self._hist_index = idx
         self._reset_tab_state()
         self._hide_error()
@@ -1125,7 +1421,8 @@ class Aero7RunWindow(Aero7AppWindow):
         if self._history_pop is not None and self._history_pop.is_visible():
             self._history_pop.popdown()
 
-        ok, err_key, err_kwargs = resolve_and_launch(raw)
+        as_admin = bool(self.admin_check.get_active())
+        ok, err_key, err_kwargs = resolve_and_launch(raw, as_admin=as_admin)
         if ok:
             self.history = record_history(self.history, raw)
             self.close()
@@ -1206,13 +1503,7 @@ class Aero7RunWindow(Aero7AppWindow):
             except Exception:
                 pass
             self._gsettings_handler_id = 0
-        if self._history_pop is not None:
-            try:
-                self._history_pop.popdown()
-                self._history_pop.unparent()
-            except Exception:
-                pass
-            self._history_pop = None
+        self._dispose_history_popover()
 
     def _on_close_request(self, *_args: Any) -> bool:
         self._cleanup_resources()

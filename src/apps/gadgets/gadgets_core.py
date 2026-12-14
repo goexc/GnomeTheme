@@ -595,3 +595,55 @@ class SlideShowDeck:
             return self.images[self._order[0]]
         self._cursor = (self._cursor - 1) % n
         return self.images[self._order[self._cursor]]
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python CLI Argument Parser (--launch-gadget / --gadget / --gallery ...)
+# ---------------------------------------------------------------------------
+
+
+def parse_gadgets_cli_args(argv: list[str]) -> dict[str, Any]:
+    """Parse CLI arguments for aero7-gadgets without requiring GTK."""
+    open_gallery = False
+    open_showcase = False
+    restore = False
+    close_all = False
+    requested_gadgets: list[str] = []
+
+    def _collect_tokens(raw_val: str) -> None:
+        for tok in raw_val.split(","):
+            tok = tok.strip().lower()
+            if tok:
+                requested_gadgets.append(tok)
+
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--gallery", "-g"):
+            open_gallery = True
+        elif arg in ("--showcase", "-s"):
+            open_showcase = True
+        elif arg == "--restore":
+            restore = True
+        elif arg == "--close-all":
+            close_all = True
+        elif arg.startswith("--launch-gadget="):
+            _collect_tokens(arg.split("=", 1)[1])
+        elif arg == "--launch-gadget" and i + 1 < len(argv):
+            i += 1
+            _collect_tokens(argv[i])
+        elif arg.startswith("--gadget="):
+            _collect_tokens(arg.split("=", 1)[1])
+        elif arg == "--gadget" and i + 1 < len(argv):
+            i += 1
+            _collect_tokens(argv[i])
+        i += 1
+
+    return {
+        "open_gallery": open_gallery,
+        "open_showcase": open_showcase,
+        "restore": restore,
+        "close_all": close_all,
+        "requested_gadgets": requested_gadgets,
+    }
+

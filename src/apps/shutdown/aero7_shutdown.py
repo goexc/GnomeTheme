@@ -149,6 +149,7 @@ ACTION_ALIASES: dict[str, str] = {
 SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
     "en": {
         "title": "Shut Down Windows",
+        "banner.edition": "Ultimate",
         "prompt": "_What do you want the computer to do?",
         "action.switch-user.label": "Switch user",
         "action.switch-user.desc": "Switches users without closing your programs.",
@@ -174,6 +175,7 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
     },
     "zh-CN": {
         "title": "关闭 Windows",
+        "banner.edition": "旗舰版",
         "prompt": "希望计算机做什么(_W)?",
         "action.switch-user.label": "切换用户",
         "action.switch-user.desc": "在不关闭程序的情况下切换用户。",
@@ -199,6 +201,7 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
     },
     "zh-TW": {
         "title": "關閉 Windows",
+        "banner.edition": "旗艦版",
         "prompt": "您要電腦執行什麼動作(_W)?",
         "action.switch-user.label": "切換使用者",
         "action.switch-user.desc": "在不關閉程式的情況下切換使用者。",
@@ -224,6 +227,7 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
     },
     "ja": {
         "title": "Windows のシャットダウン",
+        "banner.edition": "Ultimate",
         "prompt": "実行する操作を選んでください(_W):",
         "action.switch-user.label": "ユーザーの切り替え",
         "action.switch-user.desc": "プログラムを閉じないでユーザーを切り替えます。",
@@ -249,6 +253,7 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
     },
     "ko": {
         "title": "Windows 종료",
+        "banner.edition": "Ultimate",
         "prompt": "컴퓨터에서 수행할 작업을 선택하십시오(_W).",
         "action.switch-user.label": "사용자 전환",
         "action.switch-user.desc": "프로그램을 닫지 않고 사용자를 전환합니다.",
@@ -894,14 +899,116 @@ def _draw_aero7_crystal_emblem(cr: Any, ox: float, oy: float) -> None:
     cr.restore()
 
 
+def _resolve_byoa_banner_path(lang: str) -> tuple[Path | None, bool]:
+    """Resolve locale-specific BYOA shutdown banner first, falling back to generic BYOA banner."""
+    assets_dir = BYOA_BANNER_PATH.parent
+    norm = (lang or "en").strip()
+    candidates: list[Path] = []
+    if norm:
+        candidates.append(assets_dir / f"shutdown-banner-{norm}.png")
+        candidates.append(assets_dir / f"shutdown-banner-{norm.lower()}.png")
+    if norm == "zh-CN":
+        candidates.append(assets_dir / "shutdown-banner-zh.png")
+    elif norm == "zh-TW":
+        candidates.append(assets_dir / "shutdown-banner-zh-hant.png")
+
+    for cand in candidates:
+        if cand.is_file():
+            return (cand, True)
+    if BYOA_BANNER_PATH.is_file():
+        return (BYOA_BANNER_PATH, False)
+    return (None, False)
+
+
+def _detect_byoa_edition_split(
+    surface: Any,
+    bbox: tuple[int, int, int, int],
+) -> tuple[int, int, int, int, int] | None:
+    """
+    Detect the rightmost >=8px vertical blank gap separating '[flag] Windows 7'
+    from the trailing English edition word ('Ultimate') in an unlocalized BYOA
+    basebrd banner so zh-CN/zh-TW can localize the edition seamlessly.
+
+    Returns `(prefix_end_x, gap_width, ed_top_y, ed_bot_y, ed_height)` or None.
+    """
+    if not _HAS_GTK or cairo is None or surface is None:
+        return None
+    bx0, by0, bw, bh = bbox
+    if bw < 120 or bh < 20:
+        return None
+    try:
+        if surface.get_format() != cairo.FORMAT_ARGB32:
+            return None
+        surface.flush()
+        sw = int(surface.get_width())
+        sh = int(surface.get_height())
+        stride = int(surface.get_stride())
+        raw = bytes(surface.get_data())
+        alpha_off = 3 if sys.byteorder == "little" else 0
+        x_end = min(sw - 1, bx0 + bw - 1)
+        y_end = min(sh - 1, by0 + bh - 1)
+
+        col_has = [False] * bw
+        col_miny = [sh] * bw
+        col_maxy = [-1] * bw
+        for y in range(by0, y_end + 1):
+            row_start = y * stride
+            for dx in range(bw):
+                x = bx0 + dx
+                if x > x_end:
+                    break
+                if raw[row_start + x * 4 + alpha_off] > 12:
+                    col_has[dx] = True
+                    if y < col_miny[dx]:
+                        col_miny[dx] = y
+                    if y > col_maxy[dx]:
+                        col_maxy[dx] = y
+
+        gaps: list[tuple[int, int, int]] = []
+        in_gap = False
+        g_start = 0
+        for dx in range(bw):
+            if not col_has[dx] and not in_gap:
+                in_gap = True
+                g_start = dx
+            elif col_has[dx] and in_gap:
+                in_gap = False
+                g_len = dx - g_start
+                if g_len >= 8:
+                    gaps.append((g_start, dx - 1, g_len))
+
+        if not gaps:
+            return None
+        # Pick the rightmost wide gap (between '7' and 'Ultimate')
+        g_start, g_end, g_len = gaps[-1]
+        prefix_w = g_start
+        suffix_w = bw - (g_end + 1)
+        if not (0.50 * bw <= prefix_w <= 0.84 * bw):
+            return None
+        if not (0.14 * bw <= suffix_w <= 0.44 * bw):
+            return None
+
+        ed_top = min((col_miny[dx] for dx in range(g_end + 1, bw) if col_has[dx]), default=by0)
+        ed_bot = max((col_maxy[dx] for dx in range(g_end + 1, bw) if col_has[dx]), default=y_end)
+        ed_h = max(12, ed_bot - ed_top + 1)
+        return (bx0 + g_start - 1, g_len, ed_top, ed_bot, ed_h)
+    except Exception:
+        return None
+
+
 def _draw_brand_banner(
     cr: Any,
     width: int,
     height: int,
     byoa_surface: Any,
     byoa_bbox: tuple[int, int, int, int] | None = None,
+    *,
+    lang: str = "en",
+    edition_text: str = "Ultimate",
+    byoa_is_localized: bool = False,
+    byoa_edition_split: tuple[int, int, int, int, int] | None = None,
 ) -> None:
-    """Paint the 90px seamless #f0f0f0 brand banner (BYOA PNG or clean-room Cairo, no divider)."""
+    """Paint the 90px seamless #f0f0f0 brand banner (locale-aware BYOA PNG or clean-room Cairo)."""
     w = float(width)
     h = float(height)
 
@@ -919,6 +1026,63 @@ def _draw_brand_banner(
             bh_f = float(max(1, bh))
             max_w = max(16.0, w - 48.0)
             max_h = max(16.0, h - 22.0)
+
+            # Locale-aware CJK edition overlay when only unlocalized English BYOA banner is present
+            if (
+                not byoa_is_localized
+                and lang in ("zh-CN", "zh-TW")
+                and byoa_edition_split is not None
+                and PangoCairo is not None
+                and edition_text
+            ):
+                prefix_end_x, gap_px, ed_top_y, ed_bot_y, ed_h = byoa_edition_split
+                prefix_w = float(max(1, prefix_end_x - bx0 + 1))
+                gap_f = float(max(10, gap_px))
+
+                # Size CJK edition text in source-banner coordinate space to match 'Ultimate' ink height
+                layout = PangoCairo.create_layout(cr)
+                safe_ed = GLib.markup_escape_text(edition_text) if GLib is not None else edition_text
+                pango_size = int(round(max(18000.0, min(34000.0, ed_h * 740.0))))
+                font_fam = (
+                    "Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, WenQuanYi Micro Hei, Sans"
+                    if lang == "zh-CN"
+                    else "Microsoft JhengHei, Noto Sans CJK TC, Source Han Sans TC, Noto Sans CJK SC, Sans"
+                )
+                layout.set_markup(
+                    f'<span font_family="{font_fam}" size="{pango_size}" '
+                    f'weight="light" foreground="#12161c">{safe_ed}</span>',
+                    -1,
+                )
+                ink, logical = layout.get_pixel_extents()
+                ed_w = float(max(logical.width, ink.x + ink.width))
+                total_src_w = prefix_w + gap_f + ed_w
+                scale = min(max_w / max(1.0, total_src_w), max_h / bh_f, 1.0)
+                draw_w = total_src_w * scale
+                draw_h = bh_f * scale
+                dx = (w - draw_w) * 0.5
+                dy = (h - draw_h) * 0.5 + 2.0
+
+                cr.save()
+                cr.translate(dx, dy)
+                cr.scale(scale, scale)
+
+                # 1. Draw crisp BYOA '[4-pane flag] Windows® 7' prefix
+                cr.save()
+                cr.rectangle(0.0, 0.0, prefix_w, bh_f)
+                cr.clip()
+                cr.set_source_surface(byoa_surface, -float(bx0), -float(by0))
+                cr.get_source().set_filter(cairo.FILTER_BEST)
+                cr.paint()
+                cr.restore()
+
+                # 2. Align localized '旗舰版' / '旗艦版' optically to the 'Windows 7' baseline
+                target_mid_y = float(ed_top_y - by0) + float(ed_h) * 0.50
+                ink_mid_y = float(ink.y) + float(ink.height) * 0.50
+                cr.move_to(prefix_w + gap_f - float(ink.x), target_mid_y - ink_mid_y)
+                PangoCairo.show_layout(cr, layout)
+                cr.restore()
+                return
+
             scale = min(max_w / bw_f, max_h / bh_f, 1.0)
             draw_w = bw_f * scale
             draw_h = bh_f * scale
@@ -935,13 +1099,24 @@ def _draw_brand_banner(
             cr.restore()
             return
 
-    # 100% clean-room Aero7 Glass Ultimate brand banner drawn directly on #f0f0f0
+    # 100% clean-room Aero7 Glass brand banner drawn directly on #f0f0f0 with localized edition
     emblem_scale = 1.24
     emblem_w = 43.0 * emblem_scale
     emblem_h = 37.0 * emblem_scale
     gap = 12.0
 
     layout = PangoCairo.create_layout(cr)
+    safe_edition = GLib.markup_escape_text(edition_text or "Ultimate") if GLib is not None else (edition_text or "Ultimate")
+    edition_font = (
+        "Microsoft YaHei, Noto Sans CJK SC, Noto Sans, Sans"
+        if lang == "zh-CN"
+        else (
+            "Microsoft JhengHei, Noto Sans CJK TC, Noto Sans, Sans"
+            if lang == "zh-TW"
+            else "Segoe UI, Selawik, Cantarell, Noto Sans, Sans"
+        )
+    )
+    edition_size = "18500" if lang in ("zh-CN", "zh-TW") else "17500"
     markup = (
         '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
         'size="28000" weight="semibold" foreground="#101419">Aero</span>'
@@ -949,8 +1124,8 @@ def _draw_brand_banner(
         'size="29500" weight="light" foreground="#1a222b">7</span>'
         '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
         'size="24500" weight="light" foreground="#25303d"> Glass</span>'
-        '<span font_family="Segoe UI, Selawik, Cantarell, Noto Sans, Sans" '
-        'size="17500" weight="light" foreground="#4b5a6b">  Ultimate</span>'
+        f'<span font_family="{edition_font}" '
+        f'size="{edition_size}" weight="light" foreground="#4b5a6b">  {safe_edition}</span>'
     )
     layout.set_markup(markup, -1)
     ink, logical = layout.get_pixel_extents()
@@ -1260,12 +1435,11 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self._help_dialog: Aero7ShutdownHelpDialog | None = None
         self._dropdown_popover: Any = None
         self._dropdown_scrolled: Any = None
-        self._byoa_surface = _load_png_surface(BYOA_BANNER_PATH)
-        self._byoa_bbox = (
-            _measure_surface_content_bbox(self._byoa_surface)
-            if self._byoa_surface is not None
-            else None
-        )
+        self._byoa_path: Path | None = None
+        self._byoa_surface: Any = None
+        self._byoa_bbox: tuple[int, int, int, int] | None = None
+        self._byoa_is_localized: bool = False
+        self._byoa_edition_split: tuple[int, int, int, int, int] | None = None
 
         dialog_kwargs: dict[str, Any] = {
             "parent": None,
@@ -1297,6 +1471,7 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.gsettings = self._glass_gsettings
         self.i18n = BaseI18n(SHUTDOWN_STRINGS, self.gsettings)
         self.connect_gsettings_signal("changed::theme-language", self._on_lang_changed)
+        self._refresh_banner_surface()
 
         self._selected_action: str = resolve_initial_action(initial_action)
 
@@ -1501,6 +1676,8 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.prompt_label = Gtk.Label(xalign=0.0)
         self.prompt_label.add_css_class("aero7-shutdown-prompt")
         self.prompt_label.set_use_underline(True)
+        self.prompt_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.prompt_label.set_hexpand(True)
         right_col.append(self.prompt_label)
 
         self.action_dropdown = Gtk.DropDown(
@@ -1518,8 +1695,11 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.desc_label.add_css_class("aero7-shutdown-desc")
         self.desc_label.set_wrap(True)
         self.desc_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.desc_label.set_lines(2)
+        self.desc_label.set_ellipsize(Pango.EllipsizeMode.END)
         self.desc_label.set_max_width_chars(56)
         self.desc_label.set_hexpand(True)
+        self.desc_label.set_vexpand(True)
         right_col.append(self.desc_label)
 
         body.append(right_col)
@@ -1559,8 +1739,36 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
     # Cairo Drawing Callbacks
     # -----------------------------------------------------------------------
 
+    def _refresh_banner_surface(self) -> None:
+        """Load locale-aware BYOA banner surface & edition split metadata when language changes."""
+        path, is_localized = _resolve_byoa_banner_path(self.i18n.lang)
+        if path != self._byoa_path or is_localized != self._byoa_is_localized:
+            self._byoa_path = path
+            self._byoa_is_localized = is_localized
+            self._byoa_surface = _load_png_surface(path) if path is not None else None
+            self._byoa_bbox = (
+                _measure_surface_content_bbox(self._byoa_surface)
+                if self._byoa_surface is not None
+                else None
+            )
+            self._byoa_edition_split = (
+                _detect_byoa_edition_split(self._byoa_surface, self._byoa_bbox)
+                if (self._byoa_surface is not None and self._byoa_bbox is not None and not is_localized)
+                else None
+            )
+
     def _on_draw_banner(self, _area: Gtk.DrawingArea, cr: Any, width: int, height: int) -> None:
-        _draw_brand_banner(cr, width, height, self._byoa_surface, self._byoa_bbox)
+        _draw_brand_banner(
+            cr,
+            width,
+            height,
+            self._byoa_surface,
+            self._byoa_bbox,
+            lang=self.i18n.lang,
+            edition_text=self.i18n.t("banner.edition"),
+            byoa_is_localized=self._byoa_is_localized,
+            byoa_edition_split=self._byoa_edition_split,
+        )
 
     def _on_draw_icon(self, _area: Gtk.DrawingArea, cr: Any, width: int, height: int) -> None:
         _draw_computer_icon(cr, width, height)
@@ -1578,6 +1786,7 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.action_dropdown.add_controller(dd_key)
 
         win_key = Gtk.EventControllerKey()
+        win_key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         win_key.connect("key-pressed", self._on_window_key_pressed)
         self.add_controller(win_key)
 
@@ -1662,6 +1871,13 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         if not mods and keyval == Gdk.KEY_F1:
             self._on_help_clicked()
             return True
+        if mods == Gdk.ModifierType.ALT_MASK:
+            if keyval in (Gdk.KEY_w, Gdk.KEY_W):
+                self.focus_primary_control()
+                return True
+            if keyval in (Gdk.KEY_h, Gdk.KEY_H):
+                self._on_help_clicked()
+                return True
         return False
 
     # -----------------------------------------------------------------------
@@ -1691,6 +1907,8 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         finally:
             self._updating_ui = False
 
+        self._refresh_banner_surface()
+        self.banner_area.queue_draw()
         self._update_description()
         if self._help_dialog is not None:
             self._help_dialog.apply_language()
@@ -1725,8 +1943,12 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         self.focus_primary_control()
 
     def focus_primary_control(self) -> None:
-        """Focus the action dropdown on open (just like native Windows 7)."""
-        self.action_dropdown.grab_focus()
+        """Focus the action dropdown toggle on open/Alt+W (just like native Windows 7)."""
+        toggle = self._find_dropdown_toggle()
+        if toggle is not None and hasattr(toggle, "grab_focus"):
+            toggle.grab_focus()
+        else:
+            self.action_dropdown.grab_focus()
 
     # -----------------------------------------------------------------------
     # Button Handlers (OK / Help) & Clean Teardown

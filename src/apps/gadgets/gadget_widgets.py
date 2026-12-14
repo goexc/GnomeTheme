@@ -45,7 +45,12 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo  # n
 _GADGETS_HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_GADGETS_HERE.parent))
 sys.path.insert(0, str(_GADGETS_HERE))
-from common.aero7_window import Aero7DialogWindow, BaseI18n, ensure_aero7_css  # noqa: E402
+from common.aero7_window import (  # noqa: E402
+    Aero7DialogWindow,
+    BaseI18n,
+    Win32MenuPopover,
+    ensure_aero7_css,
+)
 from gadgets_core import (  # noqa: E402
     CLOCK_FACE_COUNT,
     CPU_STYLE_COUNT,
@@ -138,7 +143,14 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.launch_all": "Launch All",
         "gallery.showcase": "Showcase Strip",
         "gallery.close_all": "Close All",
-        "gallery.search_placeholder": "Search gadgets...",
+        "gallery.search_placeholder": "Search gadgets",
+        "gallery.page_indicator": "Page {cur} of {total}",
+        "gallery.prev_page": "Previous page",
+        "gallery.next_page": "Next page",
+        "gallery.show_details": "Show details",
+        "gallery.hide_details": "Hide details",
+        "gallery.more_actions": "More options",
+        "gallery.clear_search": "Clear search",
         "gallery.running": "Active",
         "gallery.empty_search": "No gadgets match your search.",
         "gallery.vendor": "Aero7 Ultimate · Native Cairo Glass",
@@ -181,6 +193,7 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
             "• Drag the top strip to move"
         ),
         "tip.close": "Close gadget",
+        "tip.drag": "Drag gadget",
         "tip.cycle_style": "Switch style",
         "tip.cycle_face": "Switch clock face",
         "tip.cycle_color": "Switch note color",
@@ -196,6 +209,12 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_open": "Open current picture",
         "menu.gallery": "Open Gadgets Gallery...",
         "menu.close": "Close Gadget",
+        "menu.add": "Add",
+        "menu.show": "Show",
+        "menu.launch_all": "Launch All Gadgets",
+        "menu.showcase": "Open Showcase Strip",
+        "menu.close_all": "Close All Gadgets",
+        "menu.autostart": "Restore at Login",
         "menu.new_note": "New Sticky Note",
         "menu.cal_expand": "Monthly Calendar View",
         "menu.cal_compact": "Compact Tear-Off View",
@@ -254,7 +273,14 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.launch_all": "全部启动",
         "gallery.showcase": "侧边展示栏",
         "gallery.close_all": "全部关闭",
-        "gallery.search_placeholder": "搜索小工具...",
+        "gallery.search_placeholder": "搜索小工具",
+        "gallery.page_indicator": "第 {cur} 页，共 {total} 页",
+        "gallery.prev_page": "上一页",
+        "gallery.next_page": "下一页",
+        "gallery.show_details": "显示详细信息",
+        "gallery.hide_details": "隐藏详细信息",
+        "gallery.more_actions": "更多操作",
+        "gallery.clear_search": "清除搜索",
         "gallery.running": "运行中",
         "gallery.empty_search": "未找到匹配的桌面小工具。",
         "gallery.vendor": "Aero7 旗舰版 · 原生 Cairo 琉璃绘制",
@@ -297,6 +323,7 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
             "• 拖动顶部标题条即可自由移动"
         ),
         "tip.close": "关闭小工具",
+        "tip.drag": "拖动小工具",
         "tip.cycle_style": "切换外观样式",
         "tip.cycle_face": "切换时钟表盘",
         "tip.cycle_color": "切换便笺配色",
@@ -312,6 +339,12 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_open": "打开当前图片",
         "menu.gallery": "打开桌面小工具库...",
         "menu.close": "关闭小工具",
+        "menu.add": "添加",
+        "menu.show": "显示",
+        "menu.launch_all": "全部启动",
+        "menu.showcase": "侧边展示栏",
+        "menu.close_all": "全部关闭",
+        "menu.autostart": "登录时自动恢复",
         "menu.new_note": "新建便笺",
         "menu.cal_expand": "展开月历视图",
         "menu.cal_compact": "紧凑日撕视图",
@@ -370,7 +403,14 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.launch_all": "全部啟動",
         "gallery.showcase": "側邊展示欄",
         "gallery.close_all": "全部關閉",
-        "gallery.search_placeholder": "搜尋小工具...",
+        "gallery.search_placeholder": "搜尋小工具",
+        "gallery.page_indicator": "第 {cur} 頁，共 {total} 頁",
+        "gallery.prev_page": "上一頁",
+        "gallery.next_page": "下一頁",
+        "gallery.show_details": "顯示詳細資料",
+        "gallery.hide_details": "隱藏詳細資料",
+        "gallery.more_actions": "更多選項",
+        "gallery.clear_search": "清除搜尋",
         "gallery.running": "執行中",
         "gallery.empty_search": "找不到符合的桌面小工具。",
         "gallery.vendor": "Aero7 旗艦版 · 原生 Cairo 琉璃繪製",
@@ -413,6 +453,7 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
             "• 拖曳頂部標題條即可自由移動"
         ),
         "tip.close": "關閉小工具",
+        "tip.drag": "拖曳小工具",
         "tip.cycle_style": "切換外觀樣式",
         "tip.cycle_face": "切換時鐘錶面",
         "tip.cycle_color": "切換便箋配色",
@@ -428,6 +469,12 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_open": "開啟目前圖片",
         "menu.gallery": "開啟桌面小工具庫...",
         "menu.close": "關閉小工具",
+        "menu.add": "新增",
+        "menu.show": "顯示",
+        "menu.launch_all": "全部啟動",
+        "menu.showcase": "側邊展示欄",
+        "menu.close_all": "全部關閉",
+        "menu.autostart": "登入時自動還原",
         "menu.new_note": "新增便箋",
         "menu.cal_expand": "展開月曆檢視",
         "menu.cal_compact": "精簡撕頁檢視",
@@ -486,7 +533,14 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.launch_all": "すべて起動",
         "gallery.showcase": "サイドバー表示",
         "gallery.close_all": "すべて閉じる",
-        "gallery.search_placeholder": "ガジェットを検索...",
+        "gallery.search_placeholder": "ガジェットを検索",
+        "gallery.page_indicator": "{cur} / {total} ページ",
+        "gallery.prev_page": "前のページ",
+        "gallery.next_page": "次のページ",
+        "gallery.show_details": "詳細の表示",
+        "gallery.hide_details": "詳細の非表示",
+        "gallery.more_actions": "その他の操作",
+        "gallery.clear_search": "検索をクリア",
         "gallery.running": "実行中",
         "gallery.empty_search": "一致するガジェットが見つかりません。",
         "gallery.vendor": "Aero7 Ultimate · ネイティブ Cairo ガラス",
@@ -529,6 +583,7 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
             "• 上部バーをドラッグして移動"
         ),
         "tip.close": "ガジェットを閉じる",
+        "tip.drag": "ガジェットを移動",
         "tip.cycle_style": "スタイルを切り替え",
         "tip.cycle_face": "文字盤を切り替え",
         "tip.cycle_color": "付箋の色を切り替え",
@@ -544,6 +599,12 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_open": "現在の画像を開く",
         "menu.gallery": "ガジェット ギャラリーを開く...",
         "menu.close": "ガジェットを閉じる",
+        "menu.add": "追加",
+        "menu.show": "表示",
+        "menu.launch_all": "すべて起動",
+        "menu.showcase": "サイドバー表示",
+        "menu.close_all": "すべて閉じる",
+        "menu.autostart": "ログイン時に自動復元",
         "menu.new_note": "新しい付箋",
         "menu.cal_expand": "月間カレンダー表示",
         "menu.cal_compact": "コンパクト日めくり表示",
@@ -602,7 +663,14 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.launch_all": "모두 실행",
         "gallery.showcase": "사이드바 스트립",
         "gallery.close_all": "모두 닫기",
-        "gallery.search_placeholder": "가젯 검색...",
+        "gallery.search_placeholder": "가젯 검색",
+        "gallery.page_indicator": "{total}페이지 중 {cur}페이지",
+        "gallery.prev_page": "이전 페이지",
+        "gallery.next_page": "다음 페이지",
+        "gallery.show_details": "자세히 보기",
+        "gallery.hide_details": "자세히 숨기기",
+        "gallery.more_actions": "추가 옵션",
+        "gallery.clear_search": "검색 지우기",
         "gallery.running": "실행 중",
         "gallery.empty_search": "검색과 일치하는 가젯이 없습니다.",
         "gallery.vendor": "Aero7 Ultimate · 네이티브 Cairo 글래스",
@@ -645,6 +713,7 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
             "• 상단 바를 드래그하여 자유롭게 이동"
         ),
         "tip.close": "가젯 닫기",
+        "tip.drag": "가젯 이동",
         "tip.cycle_style": "스타일 전환",
         "tip.cycle_face": "시계 스타일 전환",
         "tip.cycle_color": "메모 색상 전환",
@@ -660,6 +729,12 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_open": "현재 사진 열기",
         "menu.gallery": "가젯 갤러리 열기...",
         "menu.close": "가젯 닫기",
+        "menu.add": "추가",
+        "menu.show": "표시",
+        "menu.launch_all": "모두 실행",
+        "menu.showcase": "사이드바 스트립",
+        "menu.close_all": "모두 닫기",
+        "menu.autostart": "로그인 시 자동 복원",
         "menu.new_note": "새 스티커 메모",
         "menu.cal_expand": "월간 달력 보기",
         "menu.cal_compact": "컴팩트 일력 보기",
@@ -1072,36 +1147,32 @@ def _hex_to_rgb(hex_color: str) -> tuple[float, float, float]:
 
 def _attach_context_popover(
     widget: Gtk.Widget,
-    builder: Callable[[Gtk.Popover, Gtk.Box], None],
+    builder: Callable[[Win32MenuPopover], None],
 ) -> Gtk.GestureClick:
-    """Attach a right-click gesture opening an authentic Windows 7 Aero popover."""
-    state: dict[str, Gtk.Popover | None] = {"pop": None}
+    """Attach a right-click gesture opening an authentic Win7 Win32MenuPopover."""
+    state: dict[str, Win32MenuPopover | None] = {"pop": None}
+
+    def _dispose_pop(*_args: Any) -> None:
+        old = state["pop"]
+        state["pop"] = None
+        if old is not None:
+            try:
+                old.close_submenus()
+                old.popdown()
+                if old.get_parent() is not None:
+                    old.unparent()
+            except Exception:
+                pass
 
     def _on_pressed(gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        old = state["pop"]
-        if old is not None:
-            try:
-                old.popdown()
-                old.unparent()
-            except Exception:
-                pass
-        pop = Gtk.Popover()
-        pop.add_css_class("aero7-popover")
-        pop.set_has_arrow(False)
-        pop.set_parent(widget)
-        rect = Gdk.Rectangle()
-        rect.x = int(x)
-        rect.y = int(y)
-        rect.width = 1
-        rect.height = 1
-        pop.set_pointing_to(rect)
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        builder(pop, box)
-        pop.set_child(box)
+        _dispose_pop()
+        pop = Win32MenuPopover(widget, min_width=184)
+        builder(pop)
         state["pop"] = pop
-        pop.popup()
+        pop.popup_at(x, y)
+
+    widget.connect("destroy", _dispose_pop)
 
     click = Gtk.GestureClick()
     click.set_button(3)
@@ -1111,45 +1182,47 @@ def _attach_context_popover(
 
 
 def _add_pop_item(
-    pop: Gtk.Popover,
-    box: Gtk.Box,
+    pop: Win32MenuPopover,
     label: str,
     callback: Callable[[], Any],
     *,
     checked: bool | None = None,
+    radio: bool = False,
+    bold: bool = False,
+    icon_name: str | None = None,
     swatch_hex: str | None = None,
-) -> None:
-    btn = Gtk.Button()
-    btn.add_css_class("aero7-menu-row")
-    if checked is True:
-        btn.add_css_class("active-mode")
-    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-
+    sensitive: bool = True,
+) -> Gtk.Button:
+    btn = pop.add_item(
+        label,
+        callback,
+        icon_name=icon_name,
+        sensitive=sensitive,
+        checked=bool(checked is True),
+        radio=radio,
+        bold=bold,
+    )
     if swatch_hex is not None:
         dot = Gtk.DrawingArea()
         dot.set_content_width(12)
         dot.set_content_height(12)
         dot.set_valign(Gtk.Align.CENTER)
+        dot.add_css_class("aero7-menu-swatch")
         r, g, b = _hex_to_rgb(swatch_hex)
 
         def _draw_dot(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
-            _rounded_rect(cr, 1.0, 1.0, w - 2.0, h - 2.0, 2.5)
+            _rounded_rect(cr, 1.0, 1.0, w - 2.0, h - 2.0, 2.0)
             cr.set_source_rgb(r, g, b)
             cr.fill_preserve()
-            cr.set_source_rgba(0.15, 0.22, 0.30, 0.55)
+            cr.set_source_rgba(0.15, 0.22, 0.30, 0.58)
             cr.set_line_width(1.0)
             cr.stroke()
 
         dot.set_draw_func(_draw_dot)
-        row.append(dot)
-
-    prefix = "✓ " if checked is True else ("   " if checked is False else "")
-    lbl = Gtk.Label(label=f"{prefix}{label}", xalign=0.0)
-    lbl.set_hexpand(True)
-    row.append(lbl)
-    btn.set_child(row)
-    btn.connect("clicked", lambda _b: (pop.popdown(), callback()))
-    box.append(btn)
+        row = btn.get_child()
+        if isinstance(row, Gtk.Box):
+            row.append(dot)
+    return btn
 
 
 # ---------------------------------------------------------------------------
@@ -1628,10 +1701,14 @@ def draw_clock_artwork(
     cr.set_source(glare)
     cr.fill()
 
-    # Subtle bottom-right inner rim reflection
+    # Subtle bottom-right inner rim reflection + top inner sapphire gleam
     cr.arc(cx, cy, r_face - 1.2, math.radians(24), math.radians(118))
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.26 if face != 2 else 0.46)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.30 if face != 2 else 0.50)
     cr.set_line_width(1.6)
+    cr.stroke()
+    cr.arc(cx, cy, r_face - 0.8, math.radians(205), math.radians(335))
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.44 if face != 3 else 0.28)
+    cr.set_line_width(1.0)
     cr.stroke()
     cr.restore()
 
@@ -1711,20 +1788,20 @@ class ClockGadget(Gtk.Box):
     def refresh_i18n(self) -> None:
         self.area.queue_draw()
 
-    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+    def _build_context_menu(self, pop: Win32MenuPopover) -> None:
         for i in range(CLOCK_FACE_COUNT):
             _add_pop_item(
                 pop,
-                box,
                 self.i18n.t(f"clock.face.{i}"),
                 lambda idx=i: self.set_face(idx),
                 checked=(self.face_index == i),
+                radio=True,
             )
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        pop.add_separator()
         if self._on_open_gallery:
-            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+            _add_pop_item(pop, self.i18n.t("menu.gallery"), self._on_open_gallery, icon_name="aero7-gadgets")
         if self._on_close:
-            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._on_close)
+            _add_pop_item(pop, self.i18n.t("menu.close"), self._on_close, icon_name="window-close-symbolic")
 
 
 # ---------------------------------------------------------------------------
@@ -2123,10 +2200,15 @@ def draw_cpumeter_artwork(
     cr.fill()
     cr.restore()
 
-    # Subtle inner bright top lip
+    # Subtle inner bright top lip + outer micro specular gleam
     _rounded_rect(cr, ix + 0.6, iy + 0.6, iw - 1.2, ih - 1.2, ir - 0.5)
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.28)
     cr.set_line_width(1.0)
+    cr.stroke()
+
+    _rounded_rect(cr, hx + 1.6, hy + 1.5, hw - 3.2, hh - 3.0, hr - 1.4)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.42 if style != 2 else 0.56)
+    cr.set_line_width(0.85)
     cr.stroke()
 
     cr.restore()
@@ -2228,20 +2310,20 @@ class CpuMeterGadget(Gtk.Box):
     def refresh_i18n(self) -> None:
         self.area.queue_draw()
 
-    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+    def _build_context_menu(self, pop: Win32MenuPopover) -> None:
         for i in range(CPU_STYLE_COUNT):
             _add_pop_item(
                 pop,
-                box,
                 self.i18n.t(f"cpu.style.{i}"),
                 lambda idx=i: self.set_style(idx),
                 checked=(self.style_index == i),
+                radio=True,
             )
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        pop.add_separator()
         if self._on_open_gallery:
-            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+            _add_pop_item(pop, self.i18n.t("menu.gallery"), self._on_open_gallery, icon_name="aero7-gadgets")
         if self._on_close:
-            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._on_close)
+            _add_pop_item(pop, self.i18n.t("menu.close"), self._on_close, icon_name="window-close-symbolic")
 
 
 # ---------------------------------------------------------------------------
@@ -2834,27 +2916,27 @@ class CalendarGadget(Gtk.Box):
     def refresh_i18n(self) -> None:
         self.area.queue_draw()
 
-    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+    def _build_context_menu(self, pop: Win32MenuPopover) -> None:
         _add_pop_item(
             pop,
-            box,
             self.i18n.t("menu.cal_compact"),
             lambda: self.set_expanded(False),
             checked=(not self.expanded),
+            radio=True,
         )
         _add_pop_item(
             pop,
-            box,
             self.i18n.t("menu.cal_expand"),
             lambda: self.set_expanded(True),
             checked=self.expanded,
+            radio=True,
         )
-        _add_pop_item(pop, box, self.i18n.t("menu.cal_today"), self.jump_today)
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        _add_pop_item(pop, self.i18n.t("menu.cal_today"), self.jump_today, icon_name="go-jump-symbolic")
+        pop.add_separator()
         if self._on_open_gallery:
-            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+            _add_pop_item(pop, self.i18n.t("menu.gallery"), self._on_open_gallery, icon_name="aero7-gadgets")
         if self._on_close:
-            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._on_close)
+            _add_pop_item(pop, self.i18n.t("menu.close"), self._on_close, icon_name="window-close-symbolic")
 
 
 # ---------------------------------------------------------------------------
@@ -3099,23 +3181,23 @@ class StickyNoteGadget(Gtk.Box):
         if self.btn_close is not None:
             self.btn_close.set_tooltip_text(self.i18n.t("tip.close"))
 
-    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+    def _build_context_menu(self, pop: Win32MenuPopover) -> None:
         for col_key in STICKY_COLOR_ORDER:
             _add_pop_item(
                 pop,
-                box,
                 self.i18n.t(f"note.color.{col_key}"),
                 lambda c=col_key: self.set_color(c),
                 checked=(self.color == col_key),
+                radio=True,
                 swatch_hex=STICKY_PALETTES[col_key]["swatch"],
             )
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        pop.add_separator()
         if self._on_new_note:
-            _add_pop_item(pop, box, self.i18n.t("menu.new_note"), self._trigger_new_note)
+            _add_pop_item(pop, self.i18n.t("menu.new_note"), self._trigger_new_note, icon_name="list-add-symbolic")
         if self._on_open_gallery:
-            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+            _add_pop_item(pop, self.i18n.t("menu.gallery"), self._on_open_gallery, icon_name="aero7-gadgets")
         if self._on_close:
-            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._trigger_close)
+            _add_pop_item(pop, self.i18n.t("menu.close"), self._trigger_close, icon_name="window-close-symbolic")
 
 
 # ---------------------------------------------------------------------------
@@ -4117,27 +4199,32 @@ class SlideShowGadget(Gtk.Box):
             self._options_dialog.set_dialog_title(self.i18n.t("slideshow.opt_title"))
         self.area.queue_draw()
 
-    def _build_context_menu(self, pop: Gtk.Popover, box: Gtk.Box) -> None:
+    def _build_context_menu(self, pop: Win32MenuPopover) -> None:
         if self._deck.count() > 1:
-            _add_pop_item(pop, box, self.i18n.t("menu.slide_prev"), self.prev_slide)
+            _add_pop_item(pop, self.i18n.t("menu.slide_prev"), self.prev_slide, icon_name="go-previous-symbolic")
             _add_pop_item(
                 pop,
-                box,
                 self.i18n.t("menu.slide_resume" if self._paused else "menu.slide_pause"),
                 self.toggle_pause,
+                icon_name="media-playback-start-symbolic" if self._paused else "media-playback-pause-symbolic",
             )
-            _add_pop_item(pop, box, self.i18n.t("menu.slide_next"), self.next_slide)
+            _add_pop_item(pop, self.i18n.t("menu.slide_next"), self.next_slide, icon_name="go-next-symbolic")
         if self._current_path is not None:
-            _add_pop_item(pop, box, self.i18n.t("menu.slide_open"), self.open_current_image)
+            _add_pop_item(pop, self.i18n.t("menu.slide_open"), self.open_current_image, icon_name="image-x-generic")
         if self._deck.count() > 0 or self._current_path is not None:
-            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-        _add_pop_item(pop, box, self.i18n.t("menu.slide_options"), self.open_options_dialog)
-        _add_pop_item(pop, box, self.i18n.t("menu.slide_reload"), lambda: self.reload_folder(animate=True))
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            pop.add_separator()
+        _add_pop_item(pop, self.i18n.t("menu.slide_options"), self.open_options_dialog, icon_name="emblem-system-symbolic")
+        _add_pop_item(
+            pop,
+            self.i18n.t("menu.slide_reload"),
+            lambda: self.reload_folder(animate=True),
+            icon_name="view-refresh-symbolic",
+        )
+        pop.add_separator()
         if self._on_open_gallery:
-            _add_pop_item(pop, box, self.i18n.t("menu.gallery"), self._on_open_gallery)
+            _add_pop_item(pop, self.i18n.t("menu.gallery"), self._on_open_gallery, icon_name="aero7-gadgets")
         if self._on_close:
-            _add_pop_item(pop, box, self.i18n.t("menu.close"), self._on_close)
+            _add_pop_item(pop, self.i18n.t("menu.close"), self._on_close, icon_name="window-close-symbolic")
 
 
 # ---------------------------------------------------------------------------
@@ -4206,6 +4293,24 @@ class GadgetHoverContainer(Gtk.Box):
             self.btn_add.connect("clicked", lambda _b: on_new_note())
             self.pill.append(self.btn_add)
 
+        # Authentic Windows 7 8-dot draggable grip handle at bottom of hover pill
+        self.drag_grip: Gtk.WindowHandle | None = None
+        if show_close:
+            grip_sep = Gtk.Box()
+            grip_sep.add_css_class("aero7-pill-sep")
+            self.pill.append(grip_sep)
+
+            grip_lbl = Gtk.Label(label="⋮⋮")
+            grip_lbl.add_css_class("aero7-pill-grip-dots")
+            grip_lbl.set_halign(Gtk.Align.CENTER)
+            grip_lbl.set_valign(Gtk.Align.CENTER)
+
+            grip_handle = Gtk.WindowHandle()
+            grip_handle.add_css_class("aero7-pill-grip")
+            grip_handle.set_child(grip_lbl)
+            self.drag_grip = grip_handle
+            self.pill.append(grip_handle)
+
         self.append(self.pill)
 
         motion = Gtk.EventControllerMotion()
@@ -4252,6 +4357,8 @@ class GadgetHoverContainer(Gtk.Box):
             self.btn_style.set_tooltip_text(self.i18n.t(tip_key))
         if self.btn_add is not None:
             self.btn_add.set_tooltip_text(self.i18n.t("tip.new_note"))
+        if self.drag_grip is not None:
+            self.drag_grip.set_tooltip_text(self.i18n.t("tip.drag"))
 
 
 class FloatingGadgetWindow(Gtk.ApplicationWindow):

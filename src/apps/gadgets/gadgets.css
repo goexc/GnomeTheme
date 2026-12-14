@@ -41,7 +41,7 @@ window.csd.aero7-gadget-float > widget,
 }
 
 /* --------------------------------------------------------------------------
-   2. Iconic Windows 7 Hover Side Mini-Toolbar Pill ([×], [⚙], [+])
+   2. Iconic Windows 7 Hover Side Mini-Toolbar Pill ([×], [⚙], [+], [⋮⋮])
    -------------------------------------------------------------------------- */
 .aero7-gadget-pill {
   min-width: 22px;
@@ -49,22 +49,52 @@ window.csd.aero7-gadget-float > widget,
   margin-top: 8px;
   border-radius: 5px;
   border: 1px solid rgba(16, 36, 62, 0.72);
-  background-color: rgba(20, 34, 52, 0.72);
+  background-color: rgba(18, 32, 50, 0.68);
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(36, 56, 82, 0.74) 48%,
-    rgba(16, 28, 46, 0.82) 100%
+    rgba(255, 255, 255, 0.32) 0%,
+    rgba(40, 62, 92, 0.72) 46%,
+    rgba(14, 26, 44, 0.84) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    0 3px 10px rgba(0, 8, 22, 0.40);
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16),
+    0 3px 10px rgba(0, 8, 22, 0.42);
   opacity: 0;
   transition: opacity 140ms ease-out;
 }
 
 .aero7-gadget-pill.revealed {
   opacity: 1;
+}
+
+.aero7-pill-sep {
+  min-height: 1px;
+  margin: 1px 2px;
+  background-color: rgba(255, 255, 255, 0.24);
+}
+
+.aero7-pill-grip {
+  min-width: 18px;
+  min-height: 16px;
+  border-radius: 2px;
+  background-color: transparent;
+}
+
+.aero7-pill-grip:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+label.aero7-pill-grip-dots {
+  color: rgba(226, 240, 255, 0.82);
+  font-size: 8.2pt;
+  font-weight: 700;
+  letter-spacing: -1px;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.75);
+}
+
+drawingarea.aero7-menu-swatch {
+  margin-left: 8px;
 }
 
 button.aero7-pill-btn {
@@ -300,111 +330,174 @@ textview.gadget-note-view text {
 }
 
 /* --------------------------------------------------------------------------
-   5. Windows 7 Desktop Gadgets Gallery Window (Calibrated to Win7 2K@125%)
+   5. Windows 7 Desktop Gadgets Gallery Window (1:1 Win7 Ice-Blue Glass Gallery)
    -------------------------------------------------------------------------- */
-.gadgets-cmdbar {
-  min-height: 34px;
-  padding: 3px 8px;
-  background-color: #e6effa;
+window.aero7-gadgets-window .aero7-app-client.gadgets-gallery-surface {
+  background-color: #dcedfa;
+  background-image: linear-gradient(
+    158deg,
+    #f2f7fd 0%,
+    #e2effb 36%,
+    #d2e4f6 72%,
+    #c6dcf2 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.90),
+    0 0 0 1px rgba(255, 255, 255, 0.52);
+}
+
+/* Top Strip: [◀ 第 1 页，共 1 页 ▶] + Right Win7 Search Box */
+.gadgets-topbar {
+  min-height: 36px;
+  padding: 7px 14px 5px 14px;
+  background-color: transparent;
+  background-image: none;
+  border-bottom: 1px solid rgba(146, 178, 210, 0.44);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.62);
+}
+
+button.gadgets-page-btn {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(92, 134, 178, 0.72);
+  background-color: rgba(242, 248, 255, 0.85);
   background-image: linear-gradient(
     to bottom,
-    #fafcfe 0%,
-    #ecf4fc 47%,
-    #dce8f6 50%,
-    #e8f2fc 100%
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(222, 238, 252, 0.86) 50%,
+    rgba(196, 222, 248, 0.88) 100%
   );
-  border-bottom: 1px solid #b5c8dd;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  color: #1c4a7a;
+  font-size: 7.4pt;
+  font-weight: 700;
+  transition: all 90ms ease-out;
 }
 
-.gadgets-cmd-sep {
-  min-width: 1px;
-  min-height: 17px;
-  margin: 4px 3px;
-  background-color: rgba(134, 162, 194, 0.56);
-  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.78);
+button.gadgets-page-btn:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #f6fcff 0%,
+    #d6eefc 50%,
+    #b2dcfb 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 4px rgba(74, 178, 252, 0.48);
+  color: #0b3a6e;
 }
 
-button.gadgets-cmd-btn {
-  min-height: 25px;
-  padding: 0 9px;
+button.gadgets-page-btn:active {
+  border-color: #2c628b;
+  background-image: linear-gradient(to bottom, #cce7fa 0%, #98ccf4 100%);
+}
+
+button.gadgets-page-btn:disabled {
+  opacity: 0.48;
+  border-color: rgba(132, 158, 184, 0.56);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(246, 250, 255, 0.72) 0%,
+    rgba(224, 234, 246, 0.66) 100%
+  );
+  color: #6b8096;
+}
+
+label.gadgets-page-label {
+  color: #162a40;
+  font-size: 9.6pt;
+  font-weight: 400;
+  padding: 0 2px;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+/* Authentic Win7 Recessed Search Box (Right-Aligned Magnifying Glass) */
+.gadgets-search-box {
+  min-height: 24px;
+  padding: 0 3px 0 4px;
+  border-radius: 2px;
+  border: 1px solid #8ea6bf;
+  border-top-color: #6d89a8;
+  background-color: rgba(255, 255, 255, 0.94);
+  background-image: none;
+  box-shadow:
+    inset 0 1px 2px rgba(24, 48, 80, 0.10),
+    0 1px 0 rgba(255, 255, 255, 0.76);
+  transition: border-color 100ms ease, box-shadow 100ms ease;
+}
+
+.gadgets-search-box:focus-within {
+  border-color: #3c86cc;
+  background-color: #ffffff;
+  box-shadow:
+    inset 0 1px 2px rgba(24, 48, 80, 0.08),
+    0 0 4px rgba(72, 168, 245, 0.48);
+}
+
+entry.gadgets-search-entry,
+entry.gadgets-search-entry:hover,
+entry.gadgets-search-entry:focus-within {
+  min-height: 22px;
+  padding: 0 4px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  outline: none;
+  color: #101c28;
+  font-size: 9.3pt;
+}
+
+entry.gadgets-search-entry > text > placeholder {
+  color: #5e7288;
+  font-style: italic;
+}
+
+image.gadgets-search-icon {
+  color: #2f68a6;
+  margin: 0 4px 0 2px;
+}
+
+button.gadgets-search-clear {
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 0 2px;
   border-radius: 2px;
   border: 1px solid transparent;
   background-color: transparent;
   background-image: none;
   box-shadow: none;
-  color: #1e395b;
-  font-size: 9.2pt;
-  font-weight: 400;
-  transition: all 90ms ease-out;
+  color: #4a6684;
+  font-size: 9.6pt;
+  font-weight: 700;
 }
 
-button.gadgets-cmd-btn.primary {
+button.gadgets-search-clear:hover {
   border-color: #8ab4de;
-  background-image: linear-gradient(
-    to bottom,
-    #f6fbff 0%,
-    #e0f0fc 47%,
-    #cae5fa 50%,
-    #def1fd 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
-  color: #0d3a6b;
-  font-weight: 500;
+  background-color: #e6f3ff;
+  color: #0e3a6e;
 }
 
-button.gadgets-cmd-btn:hover {
-  border-color: #6ea4d6;
-  background-image: linear-gradient(
-    to bottom,
-    #fafdff 0%,
-    #e0f2ff 47%,
-    #c6e4fc 50%,
-    #dcf0ff 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 0 3px rgba(82, 180, 255, 0.34);
-}
-
-button.gadgets-cmd-btn:active {
-  border-color: #3672a8;
-  background-image: linear-gradient(to bottom, #cce7fa 0%, #9fd2f5 100%);
-}
-
-button.gadgets-cmd-btn:disabled {
-  opacity: 0.48;
-}
-
-searchentry.gadgets-search {
-  min-height: 24px;
-  padding: 0 6px;
-  border-radius: 2px;
-  border: 1px solid #8ea6bf;
-  border-top-color: #7893b0;
-  background-color: #ffffff;
+/* Middle Ice-Blue Frosted Glass Icon Grid */
+.gadgets-grid-wrap,
+.gadgets-grid-scroll,
+.gadgets-grid-scroll > viewport {
+  background-color: transparent;
   background-image: none;
-  color: #101c28;
-  font-size: 9.2pt;
-  box-shadow:
-    inset 0 1px 2px rgba(24, 48, 80, 0.08),
-    0 1px 0 rgba(255, 255, 255, 0.72);
-}
-
-searchentry.gadgets-search:focus-within {
-  border-color: #3c86cc;
-  box-shadow:
-    inset 0 1px 2px rgba(24, 48, 80, 0.08),
-    0 0 3px rgba(72, 168, 245, 0.45);
-}
-
-.gadgets-grid-wrap {
-  background-color: #ffffff;
+  border: none;
 }
 
 flowbox.gadgets-flowbox {
-  padding: 14px 16px;
-  background-color: #ffffff;
+  padding: 14px 16px 12px 16px;
+  background-color: transparent;
+  background-image: none;
 }
 
 flowboxchild.gadgets-tile {
@@ -417,34 +510,35 @@ flowboxchild.gadgets-tile {
 }
 
 flowboxchild.gadgets-tile:hover {
-  border-color: #a8d2f8;
+  border-color: rgba(114, 174, 232, 0.88);
   background-image: linear-gradient(
     to bottom,
-    #f8fcff 0%,
-    #e6f4ff 50%,
-    #dcedfe 100%
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(222, 240, 255, 0.62) 50%,
+    rgba(198, 228, 254, 0.68) 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 flowboxchild.gadgets-tile:selected {
-  border-color: #6ea8dc;
+  border-color: #5c9cd8;
   background-image: linear-gradient(
     to bottom,
-    #ebf6ff 0%,
-    #d2eafe 48%,
-    #bee0fc 100%
+    rgba(246, 252, 255, 0.86) 0%,
+    rgba(208, 234, 254, 0.82) 48%,
+    rgba(182, 220, 252, 0.86) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.56);
 }
 
 .gadgets-tile-name {
-  color: #101e2e;
-  font-size: 9.4pt;
+  color: #0e1e30;
+  font-size: 9.5pt;
   font-weight: 400;
-  margin-top: 2px;
+  margin-top: 3px;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.74);
 }
 
 .gadgets-active-badge {
@@ -460,24 +554,30 @@ flowboxchild.gadgets-tile:selected {
 }
 
 .gadgets-empty-label {
-  color: #5b6e82;
-  font-size: 9.6pt;
+  color: #36506c;
+  font-size: 9.8pt;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.75);
 }
 
-/* Bottom Windows 7 Details Footer (matches Win7 Explorer Details Pane palette) */
-.gadgets-footer {
-  min-height: 72px;
-  padding: 9px 14px;
-  background-color: #f1f5fb;
+/* Smooth Collapsible Details Drawer (revealed by "Show details") */
+.gadgets-details-drawer {
+  padding: 9px 14px 8px 14px;
+  background-color: rgba(240, 247, 254, 0.84);
   background-image: linear-gradient(
     to bottom,
-    #dce6f4 0%,
-    #ebf2fa 14%,
-    #f1f5fb 42%,
-    #e6effa 100%
+    rgba(220, 234, 248, 0.76) 0%,
+    rgba(242, 248, 255, 0.88) 22%,
+    rgba(232, 242, 252, 0.86) 100%
   );
-  border-top: 1px solid #b5c9e0;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  border-top: 1px solid rgba(146, 178, 210, 0.62);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+}
+
+.gadgets-footer {
+  padding: 0;
+  background-color: transparent;
+  background-image: none;
+  border: none;
 }
 
 .gadgets-footer-title {
@@ -487,14 +587,14 @@ flowboxchild.gadgets-tile:selected {
 }
 
 .gadgets-footer-vendor {
-  color: #526a84;
-  font-size: 8.4pt;
+  color: #4a637d;
+  font-size: 8.5pt;
   font-weight: 400;
 }
 
 .gadgets-footer-desc {
-  color: #1e3248;
-  font-size: 9pt;
+  color: #1c3046;
+  font-size: 9.1pt;
   font-weight: 400;
 }
 
@@ -506,24 +606,114 @@ window.aero7-gadgets-window button.aero7-win7-btn.gadgets-footer-btn {
   font-size: 9.4pt;
 }
 
-/* Bottom Login Autostart Restoration Strip */
-.gadgets-autostart-bar {
-  min-height: 28px;
-  padding: 4px 14px;
-  background-color: #eff4fa;
-  background-image: linear-gradient(
-    to bottom,
-    #f7faff 0%,
-    #e8f0f9 100%
-  );
-  border-top: 1px solid #c4d4e6;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
-}
-
 checkbutton.gadgets-autostart-check {
+  margin-top: 2px;
   color: #16304c;
   font-size: 9pt;
   font-weight: 400;
+}
+
+/* Compact Win7 Bottom Bar: [⌄ 显示详细信息] + Right Quick Action Links */
+.gadgets-bottombar {
+  min-height: 34px;
+  padding: 4px 14px 6px 14px;
+  background-color: rgba(214, 230, 246, 0.45);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(236, 245, 254, 0.56) 0%,
+    rgba(202, 224, 246, 0.52) 100%
+  );
+  border-top: 1px solid rgba(142, 174, 208, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.80);
+}
+
+button.gadgets-details-toggle {
+  min-height: 24px;
+  padding: 1px 6px 1px 2px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #122840;
+  font-size: 9.4pt;
+  font-weight: 400;
+  transition: all 90ms ease-out;
+}
+
+button.gadgets-details-toggle:hover {
+  border-color: rgba(114, 172, 228, 0.78);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.76) 0%,
+    rgba(214, 236, 255, 0.68) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+label.gadgets-chevron-circle {
+  min-width: 19px;
+  min-height: 19px;
+  border-radius: 999px;
+  border: 1px solid #6e94ba;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #e2effc 50%,
+    #c6def6 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  color: #164478;
+  font-size: 9.6pt;
+  font-weight: 700;
+}
+
+label.gadgets-details-toggle-lbl {
+  color: #122840;
+  font-size: 9.4pt;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.74);
+}
+
+.gadgets-bottom-sep {
+  min-width: 1px;
+  min-height: 14px;
+  margin: 0 2px;
+  background-color: rgba(120, 152, 186, 0.52);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.72);
+}
+
+button.gadgets-link-btn {
+  min-height: 24px;
+  padding: 1px 7px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #0058a8;
+  font-size: 9.3pt;
+  font-weight: 400;
+  transition: all 90ms ease-out;
+}
+
+button.gadgets-link-btn:hover {
+  border-color: rgba(114, 172, 228, 0.72);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(216, 236, 255, 0.64) 100%
+  );
+  color: #004080;
+}
+
+label.gadgets-link-label {
+  color: inherit;
+  font-size: 9.3pt;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.68);
+}
+
+.gadgets-link-icon {
+  -gtk-icon-style: regular;
 }
 
 /* --------------------------------------------------------------------------

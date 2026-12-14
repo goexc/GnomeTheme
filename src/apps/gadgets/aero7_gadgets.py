@@ -7,8 +7,10 @@ Showcase Strip, and 5 Floating Cairo Glass Gadgets for AlmaLinux 10.
 CLI Modes:
   aero7-gadgets                           Open Windows 7 Desktop Gadgets Gallery
   aero7-gadgets --gallery                 Open Windows 7 Desktop Gadgets Gallery
-  aero7-gadgets --gadget=clock|cpumeter|calendar|notes|slideshow|all
+  aero7-gadgets --launch-gadget clock|cpu|calendar|notes|slideshow|all
                                           Launch one, comma-separated, or all floating gadgets
+  aero7-gadgets --gadget=clock|cpumeter|calendar|notes|slideshow|all
+                                          Alias for --launch-gadget
   aero7-gadgets --showcase                Open vertical frameless glass Showcase Strip
   aero7-gadgets --restore                 Restore active gadgets from ~/.config/aero7-gadgets.json
 """
@@ -35,6 +37,7 @@ sys.path.insert(0, str(_HERE))
 from common.aero7_window import (  # noqa: E402
     Aero7AppWindow,
     BaseI18n,
+    Win32MenuPopover,
     ensure_aero7_css,
     load_aero7_gsettings,
     make_color_icon,
@@ -48,6 +51,7 @@ from gadgets_core import (  # noqa: E402
     GadgetsConfig,
     is_autostart_enabled,
     normalize_slideshow_interval,
+    parse_gadgets_cli_args,
     set_autostart_enabled,
 )
 from gadget_widgets import (  # noqa: E402
@@ -263,12 +267,14 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
 
 
 # ---------------------------------------------------------------------------
-# Windows 7 Ultimate Desktop Gadgets Gallery (Aero7AppWindow, 580x420)
+# Windows 7 Ultimate Desktop Gadgets Gallery (1:1 Win7 Pagination + Glass Grid)
 # ---------------------------------------------------------------------------
+
+GALLERY_PAGE_SIZE = 8
 
 
 class GadgetsGalleryWindow(Aero7AppWindow):
-    """Authentic Windows 7 Desktop Gadgets Gallery with live Cairo preview grid."""
+    """Authentic Windows 7 Desktop Gadgets Gallery with ice-blue glass grid & collapsible details."""
 
     def __init__(self, app: "Aero7GadgetsApp") -> None:
         self.app_ref = app
@@ -277,18 +283,25 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             app=app,
             title=self.i18n.t("gallery.title"),
             icon_name="aero7-gadgets",
-            width=648,
-            height=468,
+            width=636,
+            height=348,
             show_min=True,
-            show_max=True,
-            white_client=True,
+            show_max=False,
+            white_client=False,
             extra_css=GADGETS_CSS_PATH,
         )
         self.add_css_class("aero7-gadgets-window")
-        self.set_size_request(540, 388)
+        self.client_box.add_css_class("gadgets-gallery-surface")
+        self.set_size_request(540, 304)
 
         self._selected_id: str = "clock"
+        self._details_expanded: bool = False
+        self._current_page: int = 1
+        self._total_pages: int = 1
+        self._filtered_ids: list[str] = list(GADGET_ORDER)
         self._syncing_autostart: bool = False
+        self._gallery_menu: Win32MenuPopover | None = None
+
         self._tiles: dict[str, Gtk.FlowBoxChild] = {}
         self._tile_labels: dict[str, Gtk.Label] = {}
         self._tile_badges: dict[str, Gtk.Label] = {}
@@ -299,58 +312,79 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         self._apply_i18n()
         self.sync_autostart_state()
         self.sync_active_badges()
+        self._apply_filter_and_pagination()
         self._select_gadget("clock")
         self.connect("close-request", self._on_close_request)
+        self.connect("destroy", self._on_destroy)
 
     def _build_ui(self) -> None:
-        # 1. Top Windows 7 Ice-Blue Gloss Command Bar + Recessed Search Box
-        cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        cmd_bar.add_css_class("gadgets-cmdbar")
+        # 1. Authentic Win7 Top Strip: Left [◀ 第 1 页，共 1 页 ▶] + Right Win7 Search Box
+        top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        top_bar.add_css_class("gadgets-topbar")
 
-        self.btn_add = Gtk.Button()
-        self.btn_add.add_css_class("gadgets-cmd-btn")
-        self.btn_add.add_css_class("primary")
-        self.btn_add.connect("clicked", lambda _b: self._launch_selected())
-        cmd_bar.append(self.btn_add)
+        pager_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        pager_box.add_css_class("gadgets-pager")
+        pager_box.set_valign(Gtk.Align.CENTER)
 
-        cmd_sep = Gtk.Box()
-        cmd_sep.add_css_class("gadgets-cmd-sep")
-        cmd_bar.append(cmd_sep)
+        self.btn_prev_page = Gtk.Button(label="◀")
+        self.btn_prev_page.add_css_class("gadgets-page-btn")
+        self.btn_prev_page.set_valign(Gtk.Align.CENTER)
+        self.btn_prev_page.connect("clicked", lambda _b: self._shift_page(-1))
+        pager_box.append(self.btn_prev_page)
 
-        self.btn_launch_all = Gtk.Button()
-        self.btn_launch_all.add_css_class("gadgets-cmd-btn")
-        self.btn_launch_all.connect("clicked", lambda _b: self.app_ref.launch_all_gadgets())
-        cmd_bar.append(self.btn_launch_all)
+        self.page_label = Gtk.Label()
+        self.page_label.add_css_class("gadgets-page-label")
+        self.page_label.set_valign(Gtk.Align.CENTER)
+        pager_box.append(self.page_label)
 
-        self.btn_showcase = Gtk.Button()
-        self.btn_showcase.add_css_class("gadgets-cmd-btn")
-        self.btn_showcase.connect("clicked", lambda _b: self.app_ref.open_showcase())
-        cmd_bar.append(self.btn_showcase)
+        self.btn_next_page = Gtk.Button(label="▶")
+        self.btn_next_page.add_css_class("gadgets-page-btn")
+        self.btn_next_page.set_valign(Gtk.Align.CENTER)
+        self.btn_next_page.connect("clicked", lambda _b: self._shift_page(1))
+        pager_box.append(self.btn_next_page)
 
-        self.btn_close_all = Gtk.Button()
-        self.btn_close_all.add_css_class("gadgets-cmd-btn")
-        self.btn_close_all.connect("clicked", lambda _b: self.app_ref.close_all_floating())
-        cmd_bar.append(self.btn_close_all)
+        top_bar.append(pager_box)
 
         spacer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         spacer.set_hexpand(True)
-        cmd_bar.append(spacer)
+        top_bar.append(spacer)
 
-        self.search_entry = Gtk.SearchEntry()
-        self.search_entry.add_css_class("gadgets-search")
-        self.search_entry.set_size_request(176, -1)
-        self.search_entry.connect("search-changed", self._on_search_changed)
-        cmd_bar.append(self.search_entry)
+        # Classic Win7 Recessed Search Box (right-aligned magnifying glass + clear button)
+        self.search_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.search_box.add_css_class("gadgets-search-box")
+        self.search_box.set_size_request(196, -1)
+        self.search_box.set_valign(Gtk.Align.CENTER)
 
-        self.client_box.append(cmd_bar)
+        self.search_entry = Gtk.Entry()
+        self.search_entry.add_css_class("gadgets-search-entry")
+        self.search_entry.set_hexpand(True)
+        self.search_entry.connect("changed", self._on_search_changed)
+        self.search_box.append(self.search_entry)
 
-        # 2. Crisp White Grid of Live Cairo Gadget Previews
+        self.btn_search_clear = Gtk.Button(label="×")
+        self.btn_search_clear.add_css_class("gadgets-search-clear")
+        self.btn_search_clear.set_focusable(False)
+        self.btn_search_clear.set_visible(False)
+        self.btn_search_clear.connect("clicked", self._on_clear_search)
+        self.search_box.append(self.btn_search_clear)
+
+        self.search_icon = Gtk.Image.new_from_icon_name("system-search-symbolic")
+        self.search_icon.set_pixel_size(14)
+        self.search_icon.add_css_class("gadgets-search-icon")
+        self.search_icon.set_valign(Gtk.Align.CENTER)
+        self.search_box.append(self.search_icon)
+
+        top_bar.append(self.search_box)
+        self.client_box.append(top_bar)
+
+        # 2. Pale Ice-Blue Frosted Glass Large-Icon Grid (right-click Win32MenuPopover)
         self.content_stack = Gtk.Stack()
         self.content_stack.set_hexpand(True)
         self.content_stack.set_vexpand(True)
         self.content_stack.add_css_class("gadgets-grid-wrap")
 
         scroll = Gtk.ScrolledWindow()
+        scroll.add_css_class("gadgets-grid-scroll")
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_hexpand(True)
         scroll.set_vexpand(True)
@@ -373,6 +407,12 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             self._tiles[gid] = child
             self.flow.append(child)
 
+        # Right-click background context menu (Win32MenuPopover)
+        bg_rclick = Gtk.GestureClick()
+        bg_rclick.set_button(3)
+        bg_rclick.connect("pressed", self._on_grid_right_click)
+        self.flow.add_controller(bg_rclick)
+
         scroll.set_child(self.flow)
         self.content_stack.add_named(scroll, "grid")
 
@@ -385,14 +425,22 @@ class GadgetsGalleryWindow(Aero7AppWindow):
 
         self.client_box.append(self.content_stack)
 
-        # 3. Bottom Windows 7 Details / Description Footer
+        # 3. Collapsible Win7 Details Drawer (hidden by default; smooth slide reveal)
+        self.details_revealer = Gtk.Revealer()
+        self.details_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.details_revealer.set_transition_duration(180)
+        self.details_revealer.set_reveal_child(False)
+
+        details_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        details_panel.add_css_class("gadgets-details-drawer")
+
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         footer.add_css_class("gadgets-footer")
 
         self.footer_thumb_stack = Gtk.Stack()
         self.footer_thumb_stack.set_valign(Gtk.Align.CENTER)
         for gid in GADGET_ORDER:
-            area = self._make_static_thumb(gid, 48)
+            area = self._make_static_thumb(gid, 46)
             self._footer_thumbs[gid] = area
             self.footer_thumb_stack.add_named(area, gid)
         footer.append(self.footer_thumb_stack)
@@ -429,20 +477,74 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         self.btn_footer_add.connect("clicked", lambda _b: self._launch_selected())
         footer.append(self.btn_footer_add)
 
-        self.client_box.append(footer)
-
-        # 4. Bottom Login Autostart Restoration Strip (~/.config/autostart/aero7-gadgets-restore.desktop)
-        autostart_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        autostart_bar.add_css_class("gadgets-autostart-bar")
+        details_panel.append(footer)
 
         self.chk_autostart = Gtk.CheckButton()
         self.chk_autostart.add_css_class("gadgets-autostart-check")
         self.chk_autostart.set_halign(Gtk.Align.START)
         self.chk_autostart.set_valign(Gtk.Align.CENTER)
         self.chk_autostart.connect("toggled", self._on_autostart_toggled)
-        autostart_bar.append(self.chk_autostart)
+        details_panel.append(self.chk_autostart)
 
-        self.client_box.append(autostart_bar)
+        self.details_revealer.set_child(details_panel)
+        self.client_box.append(self.details_revealer)
+
+        # 4. Compact Win7 Bottom Bar: Left [⌄ 显示详细信息] + Right Quick Action Links
+        bottom_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bottom_bar.add_css_class("gadgets-bottombar")
+
+        self.btn_details_toggle = Gtk.Button()
+        self.btn_details_toggle.add_css_class("gadgets-details-toggle")
+        self.btn_details_toggle.set_valign(Gtk.Align.CENTER)
+        self.btn_details_toggle.connect("clicked", self._on_toggle_details)
+
+        toggle_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        toggle_row.set_valign(Gtk.Align.CENTER)
+
+        self.chevron_badge = Gtk.Label(label="⌄")
+        self.chevron_badge.add_css_class("gadgets-chevron-circle")
+        self.chevron_badge.set_halign(Gtk.Align.CENTER)
+        self.chevron_badge.set_valign(Gtk.Align.CENTER)
+        toggle_row.append(self.chevron_badge)
+
+        self.lbl_details_toggle = Gtk.Label(xalign=0.0)
+        self.lbl_details_toggle.add_css_class("gadgets-details-toggle-lbl")
+        toggle_row.append(self.lbl_details_toggle)
+
+        self.btn_details_toggle.set_child(toggle_row)
+        bottom_bar.append(self.btn_details_toggle)
+
+        bottom_spacer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        bottom_spacer.set_hexpand(True)
+        bottom_bar.append(bottom_spacer)
+
+        # Right-side quick actions (Win7 blue link style + Win32MenuPopover for extras)
+        self.btn_launch_all = Gtk.Button()
+        self.btn_launch_all.add_css_class("gadgets-link-btn")
+        self.btn_launch_all.set_valign(Gtk.Align.CENTER)
+        self.btn_launch_all.connect("clicked", lambda _b: self.app_ref.launch_all_gadgets())
+
+        launch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        launch_ico = make_color_icon("aero7-gadgets", 15, "gadgets-link-icon", fallback="preferences-desktop-wallpaper")
+        launch_row.append(launch_ico)
+        self.lbl_launch_all = Gtk.Label()
+        self.lbl_launch_all.add_css_class("gadgets-link-label")
+        launch_row.append(self.lbl_launch_all)
+        self.btn_launch_all.set_child(launch_row)
+        bottom_bar.append(self.btn_launch_all)
+
+        link_sep = Gtk.Box()
+        link_sep.add_css_class("gadgets-bottom-sep")
+        link_sep.set_valign(Gtk.Align.CENTER)
+        bottom_bar.append(link_sep)
+
+        self.btn_more_actions = Gtk.Button()
+        self.btn_more_actions.add_css_class("gadgets-link-btn")
+        self.btn_more_actions.set_valign(Gtk.Align.CENTER)
+        self.btn_more_actions.connect("clicked", self._on_more_actions_clicked)
+        bottom_bar.append(self.btn_more_actions)
+
+        self.client_box.append(bottom_bar)
 
     def _create_gadget_tile(self, gid: str) -> Gtk.FlowBoxChild:
         child = Gtk.FlowBoxChild()
@@ -457,41 +559,41 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         overlay = Gtk.Overlay()
         overlay.set_halign(Gtk.Align.CENTER)
         overlay.set_valign(Gtk.Align.CENTER)
-        overlay.set_size_request(92, 86)
+        overlay.set_size_request(94, 88)
 
         preview: Gtk.Widget
         if gid == "clock":
             preview = ClockGadget(
                 self.i18n,
                 face_index=self.app_ref.config.clock_face,
-                size=82,
+                size=84,
                 interactive=False,
             )
         elif gid == "cpumeter":
             preview = CpuMeterGadget(
                 self.i18n,
                 style_index=self.app_ref.config.cpu_style,
-                width=90,
-                height=76,
+                width=92,
+                height=78,
                 interactive=False,
             )
         elif gid == "calendar":
             preview = CalendarGadget(
                 self.i18n,
                 expanded=False,
-                compact_size=(80, 82),
+                compact_size=(82, 84),
                 interactive=False,
             )
         elif gid == "slideshow":
             area = Gtk.DrawingArea()
-            area.set_content_width(92)
+            area.set_content_width(94)
             area.set_content_height(78)
             area.set_draw_func(self._draw_slideshow_tile)
             preview = area
         else:
             area = Gtk.DrawingArea()
-            area.set_content_width(82)
-            area.set_content_height(82)
+            area.set_content_width(84)
+            area.set_content_height(84)
             area.set_draw_func(self._draw_sticky_tile)
             preview = area
 
@@ -516,6 +618,12 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         lbl.set_ellipsize(Pango.EllipsizeMode.END)
         self._tile_labels[gid] = lbl
         box.append(lbl)
+
+        # Tile-level right-click selects tile & opens Win32MenuPopover
+        tile_rclick = Gtk.GestureClick()
+        tile_rclick.set_button(3)
+        tile_rclick.connect("pressed", self._on_tile_right_click, gid, child)
+        child.add_controller(tile_rclick)
 
         child.set_child(box)
         return child
@@ -558,6 +666,133 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         area.set_draw_func(_draw)
         return area
 
+    # --- Gallery Win32MenuPopover Context & Quick Actions Menu ---
+
+    def _dispose_gallery_menu(self) -> None:
+        pop = self._gallery_menu
+        self._gallery_menu = None
+        if pop is not None:
+            try:
+                pop.close_submenus()
+                pop.popdown()
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+    def _popup_gallery_menu(
+        self,
+        anchor: Gtk.Widget,
+        *,
+        x: float | None = None,
+        y: float | None = None,
+        gid: str | None = None,
+        position: Gtk.PositionType | None = None,
+    ) -> None:
+        self._dispose_gallery_menu()
+        pop = Win32MenuPopover(anchor, min_width=204)
+        if position is not None:
+            pop.set_position(position)
+
+        target_gid = gid or self._selected_id
+        if target_gid in GADGET_ORDER:
+            running = self.app_ref.is_gadget_running(target_gid)
+            add_lbl = self.i18n.t("menu.show") if (running and target_gid != "notes") else self.i18n.t("menu.add")
+            pop.add_item(
+                add_lbl,
+                lambda g=target_gid: self._launch_gadget_id(g),
+                icon_name="list-add-symbolic",
+                bold=True,
+            )
+            pop.add_separator()
+
+        pop.add_item(
+            self.i18n.t("menu.launch_all"),
+            self.app_ref.launch_all_gadgets,
+            icon_name="aero7-gadgets",
+        )
+        pop.add_item(
+            self.i18n.t("menu.showcase"),
+            self.app_ref.open_showcase,
+            icon_name="view-sidebar-symbolic",
+        )
+        pop.add_item(
+            self.i18n.t("menu.close_all"),
+            self.app_ref.close_all_floating,
+            icon_name="window-close-symbolic",
+            sensitive=self.app_ref.has_any_floating(),
+        )
+        pop.add_separator()
+        autostart_on = is_autostart_enabled(AUTOSTART_DESKTOP_PATH)
+        pop.add_item(
+            self.i18n.t("menu.autostart"),
+            lambda cur=autostart_on: self._set_autostart_from_menu(not cur),
+            checked=autostart_on,
+        )
+        details_key = "gallery.hide_details" if self._details_expanded else "gallery.show_details"
+        pop.add_item(
+            self.i18n.t(details_key),
+            self._on_toggle_details,
+            checked=self._details_expanded,
+        )
+
+        self._gallery_menu = pop
+        pop.popup_at(x, y)
+
+    def _on_tile_right_click(
+        self,
+        gesture: Gtk.GestureClick,
+        _n: int,
+        x: float,
+        y: float,
+        gid: str,
+        child: Gtk.FlowBoxChild,
+    ) -> None:
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self._select_gadget(gid)
+        self._popup_gallery_menu(child, x=x, y=y, gid=gid)
+
+    def _on_grid_right_click(
+        self,
+        gesture: Gtk.GestureClick,
+        _n: int,
+        x: float,
+        y: float,
+    ) -> None:
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self._popup_gallery_menu(self.flow, x=x, y=y, gid=self._selected_id)
+
+    def _on_more_actions_clicked(self, btn: Gtk.Button) -> None:
+        self._dispose_gallery_menu()
+        pop = Win32MenuPopover(btn, min_width=204)
+        pop.set_position(Gtk.PositionType.TOP)
+        pop.add_item(
+            self.i18n.t("menu.showcase"),
+            self.app_ref.open_showcase,
+            icon_name="view-sidebar-symbolic",
+        )
+        pop.add_item(
+            self.i18n.t("menu.close_all"),
+            self.app_ref.close_all_floating,
+            icon_name="window-close-symbolic",
+            sensitive=self.app_ref.has_any_floating(),
+        )
+        pop.add_separator()
+        autostart_on = is_autostart_enabled(AUTOSTART_DESKTOP_PATH)
+        pop.add_item(
+            self.i18n.t("menu.autostart"),
+            lambda cur=autostart_on: self._set_autostart_from_menu(not cur),
+            checked=autostart_on,
+        )
+        self._gallery_menu = pop
+        pop.popup()
+
+    def _set_autostart_from_menu(self, desired: bool) -> None:
+        set_autostart_enabled(desired, AUTOSTART_DESKTOP_PATH)
+        self.sync_autostart_state()
+
+    # --- Selection, Pagination, Filtering & Collapsible Details ---
+
     def _select_gadget(self, gid: str) -> None:
         if gid not in self._tiles:
             return
@@ -578,16 +813,45 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             self._selected_id = gid
             self._launch_selected()
 
-    def _launch_selected(self) -> None:
-        if self._selected_id == "notes":
+    def _launch_gadget_id(self, gid: str) -> None:
+        if gid == "notes":
             self.app_ref.launch_gadget("notes", spawn_extra_if_open=True)
         else:
-            self.app_ref.launch_gadget(self._selected_id)
+            self.app_ref.launch_gadget(gid)
 
-    def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
-        q = entry.get_text().strip().lower()
-        visible_count = 0
-        first_visible: str | None = None
+    def _launch_selected(self) -> None:
+        self._launch_gadget_id(self._selected_id)
+
+    def _on_toggle_details(self, *_args: Any) -> None:
+        self._details_expanded = not self._details_expanded
+        self.details_revealer.set_reveal_child(self._details_expanded)
+        self._sync_details_toggle_ui()
+
+    def _sync_details_toggle_ui(self) -> None:
+        self.chevron_badge.set_text("⌃" if self._details_expanded else "⌄")
+        key = "gallery.hide_details" if self._details_expanded else "gallery.show_details"
+        self.lbl_details_toggle.set_text(self.i18n.t(key))
+
+    def _shift_page(self, delta: int) -> None:
+        nxt = max(1, min(self._total_pages, self._current_page + delta))
+        if nxt != self._current_page:
+            self._current_page = nxt
+            self._apply_filter_and_pagination()
+
+    def _on_clear_search(self, *_args: Any) -> None:
+        self.search_entry.set_text("")
+        self.search_entry.grab_focus()
+
+    def _on_search_changed(self, entry: Gtk.Entry) -> None:
+        has_q = bool(entry.get_text())
+        self.btn_search_clear.set_visible(has_q)
+        self.search_icon.set_visible(not has_q)
+        self._current_page = 1
+        self._apply_filter_and_pagination()
+
+    def _apply_filter_and_pagination(self) -> None:
+        q = self.search_entry.get_text().strip().lower()
+        matched: list[str] = []
         for gid in GADGET_ORDER:
             haystack = " ".join(
                 [
@@ -597,19 +861,33 @@ class GadgetsGalleryWindow(Aero7AppWindow):
                     self.i18n.t(f"gadget.{gid}.kw"),
                 ]
             ).lower()
-            match = (not q) or (q in haystack)
-            self._tiles[gid].set_visible(match)
-            if match:
-                visible_count += 1
-                if first_visible is None:
-                    first_visible = gid
+            if (not q) or (q in haystack):
+                matched.append(gid)
 
-        if visible_count == 0:
+        self._filtered_ids = matched
+        total = max(1, (len(matched) + GALLERY_PAGE_SIZE - 1) // GALLERY_PAGE_SIZE)
+        self._total_pages = total
+        self._current_page = max(1, min(self._current_page, total))
+
+        start = (self._current_page - 1) * GALLERY_PAGE_SIZE
+        page_slice = set(matched[start : start + GALLERY_PAGE_SIZE])
+
+        for gid in GADGET_ORDER:
+            self._tiles[gid].set_visible(gid in page_slice)
+
+        self.page_label.set_text(
+            self.i18n.t("gallery.page_indicator", cur=self._current_page, total=self._total_pages)
+        )
+        self.btn_prev_page.set_sensitive(self._current_page > 1)
+        self.btn_next_page.set_sensitive(self._current_page < self._total_pages)
+
+        if not matched:
             self.content_stack.set_visible_child_name("empty")
         else:
             self.content_stack.set_visible_child_name("grid")
-            if not self._tiles[self._selected_id].get_visible() and first_visible is not None:
-                self._select_gadget(first_visible)
+            if self._selected_id not in page_slice:
+                first_on_page = matched[start]
+                self._select_gadget(first_on_page)
 
     def _update_footer(self) -> None:
         gid = self._selected_id
@@ -622,12 +900,9 @@ class GadgetsGalleryWindow(Aero7AppWindow):
 
         is_running = self.app_ref.is_gadget_running(gid)
         btn_text = self.i18n.t("gallery.focus") if (is_running and gid != "notes") else self.i18n.t("gallery.add")
-        self.btn_add.set_label(f"+ {btn_text}" if not is_running or gid == "notes" else btn_text)
         self.btn_footer_add.set_label(btn_text)
 
     def sync_active_badges(self) -> None:
-        any_open = self.app_ref.has_any_floating()
-        self.btn_close_all.set_sensitive(any_open)
         running_txt = self.i18n.t("gallery.running")
         for gid, badge in self._tile_badges.items():
             active = self.app_ref.is_gadget_running(gid)
@@ -668,27 +943,35 @@ class GadgetsGalleryWindow(Aero7AppWindow):
 
     def _apply_i18n(self) -> None:
         self.set_aero_title(self.i18n.t("gallery.title"))
-        self.btn_launch_all.set_label(self.i18n.t("gallery.launch_all"))
-        self.btn_showcase.set_label(self.i18n.t("gallery.showcase"))
-        self.btn_close_all.set_label(self.i18n.t("gallery.close_all"))
+        self.btn_prev_page.set_tooltip_text(self.i18n.t("gallery.prev_page"))
+        self.btn_next_page.set_tooltip_text(self.i18n.t("gallery.next_page"))
+        self.lbl_launch_all.set_text(self.i18n.t("gallery.launch_all"))
+        self.btn_more_actions.set_label(f"{self.i18n.t('gallery.more_actions')} ▾")
         self.search_entry.set_placeholder_text(self.i18n.t("gallery.search_placeholder"))
+        self.btn_search_clear.set_tooltip_text(self.i18n.t("gallery.clear_search"))
         self.empty_label.set_text(self.i18n.t("gallery.empty_search"))
         self.chk_autostart.set_label(self.i18n.t("gallery.autostart"))
         self.chk_autostart.set_tooltip_text(self.i18n.t("gallery.autostart_tip"))
+        self._sync_details_toggle_ui()
         for gid, lbl in self._tile_labels.items():
             lbl.set_text(self.i18n.t(f"gadget.{gid}.name"))
         for prev in self._tile_previews.values():
             if hasattr(prev, "refresh_i18n"):
                 prev.refresh_i18n()
+        self._apply_filter_and_pagination()
         self.sync_active_badges()
         self._update_footer()
 
     def refresh_i18n(self) -> None:
         self._apply_i18n()
 
-    def _on_close_request(self, *_args) -> bool:
+    def _on_close_request(self, *_args: Any) -> bool:
+        self._dispose_gallery_menu()
         self.app_ref.on_gallery_closed()
         return False
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._dispose_gallery_menu()
 
 
 # ---------------------------------------------------------------------------
@@ -976,36 +1259,12 @@ class Aero7GadgetsApp(Gtk.Application):
             self.open_gallery()
             return 0
 
-        open_gallery = False
-        open_showcase = False
-        restore = False
-        close_all = False
-        requested_gadgets: list[str] = []
-
-        i = 0
-        while i < len(argv):
-            arg = argv[i]
-            if arg in ("--gallery", "-g"):
-                open_gallery = True
-            elif arg in ("--showcase", "-s"):
-                open_showcase = True
-            elif arg == "--restore":
-                restore = True
-            elif arg == "--close-all":
-                close_all = True
-            elif arg.startswith("--gadget="):
-                raw_val = arg.split("=", 1)[1]
-                for tok in raw_val.split(","):
-                    tok = tok.strip().lower()
-                    if tok:
-                        requested_gadgets.append(tok)
-            elif arg == "--gadget" and i + 1 < len(argv):
-                i += 1
-                for tok in argv[i].split(","):
-                    tok = tok.strip().lower()
-                    if tok:
-                        requested_gadgets.append(tok)
-            i += 1
+        parsed = parse_gadgets_cli_args(argv)
+        open_gallery = bool(parsed["open_gallery"])
+        open_showcase = bool(parsed["open_showcase"])
+        restore = bool(parsed["restore"])
+        close_all = bool(parsed["close_all"])
+        requested_gadgets: list[str] = list(parsed["requested_gadgets"])
 
         if close_all:
             self.close_all_floating()
