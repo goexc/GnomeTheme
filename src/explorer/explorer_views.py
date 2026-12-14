@@ -1,0 +1,1728 @@
+#!/usr/bin/env python3
+"""
+Aero7 Explorer - Main Content Views, Computer Drives Canvas, Marquee & Drag-and-Drop
+
+Extracted from aero7_explorer.py to isolate canvas rendering and interaction helpers:
+  - Computer grouped drives canvas with Win7 capacity bars & click/drop handling
+  - Grouping & collapsible Win7 section headers
+  - Flow / Icon / Tiles / List / Content / Details view builders & thumbnail frames
+  - Cairo rubber-band marquee selection & selection/scroll synchronization
+  - GTK4 DragSource (`Gdk.FileList` + `text/uri-list`) and DropTarget helpers
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gio", "2.0")
+
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
+
+
+def _bootstrap_common_path() -> None:
+    here = Path(__file__).resolve().parent
+    candidates = (
+        here.parent / "apps" / "common",
+        Path.home() / ".local" / "share" / "aero7-apps" / "common",
+        Path("/usr/share/aero7-glass-suite/apps/common"),
+        here,
+    )
+    for cand in reversed(candidates):
+        if cand.is_dir():
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+
+
+_bootstrap_common_path()
+
+import fs_backend as fs  # noqa: E402
+from aero7_window import make_color_icon  # noqa: E402
+from progress_dialog import copy_move_worker, delete_worker  # noqa: E402
+from thumbnailer import classify_media_kind, is_video_file  # noqa: E402
+
+
+# ------------------------------------------------------------------
+# Native GTK4 Drag-and-Drop Helpers (Headless/Mock-Safe)
+# ------------------------------------------------------------------
+
+def parse_uri_list_text(raw_text: str) -> list[str]:
+    """Extract valid file:// URIs (or existing POSIX paths) from a text/uri-list payload."""
+    uris: list[str] = []
+    for line in raw_text.splitlines():
+        ln = line.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        if ln.startswith("file://"):
+            uris.append(ln)
+        elif ln.startswith("/"):
+            p = Path(ln)
+            if p.exists() or p.is_symlink():
+                uris.append(p.as_uri())
+    return uris
+
+
+def extract_dropped_uris(value: Any) -> list[str]:
+    """Normalize a GTK4 DropTarget payload (`Gdk.FileList`, `Gio.File`, or `text/uri-list`) to URIs."""
+    if value is None:
+        return []
+    if hasattr(value, "get_files"):
+        try:
+            files = value.get_files()
+            out: list[str] = []
+            for gf in files or ():
+                if gf is not None and hasattr(gf, "get_uri"):
+                    uri = gf.get_uri()
+                    if uri:
+                        out.append(str(uri))
+            return out
+        except Exception:
+            return []
+    if hasattr(value, "get_uri"):
+        try:
+            uri = value.get_uri()
+            return [str(uri)] if uri else []
+        except Exception:
+            return []
+    if isinstance(value, bytes):
+        return parse_uri_list_text(value.decode("utf-8", errors="replace"))
+    if hasattr(value, "get_data"):
+        try:
+            data = value.get_data()
+            if isinstance(data, (bytes, bytearray)):
+                return parse_uri_list_text(bytes(data).decode("utf-8", errors="replace"))
+        except Exception:
+            return []
+    if isinstance(value, str):
+        return parse_uri_list_text(value)
+    if isinstance(value, (list, tuple)):
+        out = []
+        for item in value:
+            out.extend(extract_dropped_uris(item))
+        return out
+    return []
+
+
+def determine_drop_is_move(src_paths: list[Path], dest_dir: Path, offered_actions: Any = None) -> bool:
+    """
+    Resolve Win7 drag-and-drop Move vs Copy semantics:
+      - Explicit Copy-only (Ctrl held): Copy (`False`)
+      - Explicit Move-only (Shift held): Move (`True`)
+      - Default unmodified drag (`COPY | MOVE`): Move on same filesystem, Copy across filesystems
+    """
+    drag_action_cls = getattr(Gdk, "DragAction", None)
+    if drag_action_cls is not None and offered_actions is not None:
+        copy_flag = getattr(drag_action_cls, "COPY", 0)
+        move_flag = getattr(drag_action_cls, "MOVE", 0)
+        try:
+            has_copy = bool(offered_actions & copy_flag)
+            has_move = bool(offered_actions & move_flag)
+            if has_copy and not has_move:
+                return False
+            if has_move and not has_copy:
+                return True
+        except Exception:
+            pass
+
+    if src_paths:
+        try:
+            dst_dev = os.stat(dest_dir).st_dev
+            src_dev = os.lstat(src_paths[0]).st_dev
+            return src_dev == dst_dev
+        except OSError:
+            return True
+    return True
+
+
+def _build_uri_drag_content(drag_uris: list[str]) -> Any:
+    """Build a union Gdk.ContentProvider exporting both Gdk.FileList and text/uri-list."""
+    cp_cls = getattr(Gdk, "ContentProvider", None)
+    if cp_cls is None or not drag_uris:
+        return None
+    providers: list[Any] = []
+
+    flist_cls = getattr(Gdk, "FileList", None)
+    if flist_cls is not None and hasattr(Gio, "File") and hasattr(Gio.File, "new_for_uri"):
+        try:
+            gfiles = [Gio.File.new_for_uri(u) for u in drag_uris]
+            if hasattr(flist_cls, "new_from_list"):
+                flist = flist_cls.new_from_list(gfiles)
+            elif hasattr(flist_cls, "new_from_array"):
+                flist = flist_cls.new_from_array(gfiles)
+            else:
+                flist = None
+            if flist is not None:
+                if hasattr(GObject, "Value"):
+                    val = GObject.Value(flist_cls, flist)
+                    providers.append(cp_cls.new_for_value(val))
+                else:
+                    providers.append(cp_cls.new_for_value(flist))
+        except Exception:
+            pass
+
+    if hasattr(cp_cls, "new_for_bytes") and hasattr(GLib, "Bytes"):
+        try:
+            uri_bytes = ("\r\n".join(drag_uris) + "\r\n").encode("utf-8")
+            providers.append(cp_cls.new_for_bytes("text/uri-list", GLib.Bytes.new(uri_bytes)))
+        except Exception:
+            pass
+
+    if not providers:
+        return None
+    if len(providers) == 1:
+        return providers[0]
+    try:
+        return cp_cls.new_union(providers)
+    except Exception:
+        return providers[0]
+
+
+def attach_drag_source(win: Any, widget: Gtk.Widget, entry: fs.FileEntry) -> None:
+    """Attach a GTK4 DragSource exporting selected item(s) as Gdk.FileList + text/uri-list."""
+    if not (hasattr(Gtk, "DragSource") and hasattr(Gdk, "DragAction") and hasattr(Gdk, "ContentProvider")):
+        return
+    if not entry.uri or not entry.uri.startswith("file://"):
+        return
+    try:
+        src = Gtk.DragSource()
+        src.set_actions(Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+
+        def _on_prepare(_source: Any, _x: float, _y: float) -> Any:
+            if any(e.uri == entry.uri for e in win.selected_entries):
+                uris = [e.uri for e in win.selected_entries if e.uri and e.uri.startswith("file://")]
+            else:
+                uris = [entry.uri]
+            if not uris:
+                return None
+            return _build_uri_drag_content(uris)
+
+        def _on_drag_begin(source: Any, _drag: Any) -> None:
+            try:
+                display = Gdk.Display.get_default()
+                if display is None:
+                    return
+                theme = Gtk.IconTheme.get_for_display(display)
+                if theme is None:
+                    return
+                paintable = theme.lookup_icon(
+                    entry.icon_name or "text-x-generic",
+                    None,
+                    32,
+                    1,
+                    Gtk.TextDirection.NONE,
+                    Gtk.IconLookupFlags(0),
+                )
+                if paintable is not None:
+                    source.set_icon(paintable, 16, 16)
+            except Exception:
+                pass
+
+        src.connect("prepare", _on_prepare)
+        src.connect("drag-begin", _on_drag_begin)
+        widget.add_controller(src)
+    except Exception:
+        pass
+
+
+def attach_drop_target(
+    win: Any,
+    widget: Gtk.Widget,
+    dest_uri: str | None,
+    *,
+    highlight: bool = True,
+) -> None:
+    """
+    Attach a GTK4 DropTarget accepting Gdk.FileList / text/uri-list onto a folder tile,
+    navigation tree item, drive tile, or background canvas (`dest_uri=None` -> current folder).
+    """
+    if not (hasattr(Gtk, "DropTarget") and hasattr(Gdk, "DragAction")):
+        return
+    if dest_uri is not None and not (dest_uri.startswith("file://") or dest_uri == fs.TRASH_URI):
+        return
+    try:
+        actions = Gdk.DragAction.MOVE | Gdk.DragAction.COPY
+        type_none = getattr(GObject, "TYPE_NONE", None)
+        if type_none is not None and hasattr(Gtk.DropTarget, "new"):
+            dt = Gtk.DropTarget.new(type_none, actions)
+        else:
+            dt = Gtk.DropTarget()
+            if hasattr(dt, "set_actions"):
+                dt.set_actions(actions)
+
+        gtypes: list[Any] = []
+        if hasattr(Gdk, "FileList"):
+            gtypes.append(Gdk.FileList)
+        type_str = getattr(GObject, "TYPE_STRING", str)
+        gtypes.append(type_str)
+        if hasattr(dt, "set_gtypes"):
+            dt.set_gtypes(gtypes)
+
+        def _pick_action(target: Any) -> Any:
+            drop = target.get_current_drop() if hasattr(target, "get_current_drop") else None
+            offered = drop.get_actions() if (drop is not None and hasattr(drop, "get_actions")) else actions
+            if offered & Gdk.DragAction.MOVE:
+                return Gdk.DragAction.MOVE
+            if offered & Gdk.DragAction.COPY:
+                return Gdk.DragAction.COPY
+            return Gdk.DragAction.COPY
+
+        def _on_enter(target: Any, _x: float, _y: float) -> Any:
+            resolved = dest_uri if dest_uri is not None else win.current_uri
+            if not (resolved.startswith("file://") or resolved == fs.TRASH_URI):
+                return Gdk.DragAction(0)
+            if highlight:
+                widget.add_css_class("aero7-drop-target")
+            return _pick_action(target)
+
+        def _on_leave(_target: Any) -> None:
+            if highlight:
+                widget.remove_css_class("aero7-drop-target")
+
+        def _on_drop(target: Any, value: Any, _x: float, _y: float) -> bool:
+            if highlight:
+                widget.remove_css_class("aero7-drop-target")
+            resolved = dest_uri if dest_uri is not None else win.current_uri
+            uris = extract_dropped_uris(value)
+            if not uris:
+                return False
+            drop = target.get_current_drop() if hasattr(target, "get_current_drop") else None
+            offered = drop.get_actions() if (drop is not None and hasattr(drop, "get_actions")) else actions
+            return bool(win._execute_drop_uris(uris, resolved, offered_actions=offered))
+
+        dt.connect("enter", _on_enter)
+        dt.connect("leave", _on_leave)
+        dt.connect("drop", _on_drop)
+        widget.add_controller(dt)
+    except Exception:
+        pass
+
+
+def execute_drop_uris(
+    win: Any,
+    uris: list[str],
+    dest_uri: str,
+    *,
+    offered_actions: Any = None,
+) -> bool:
+    """Handle files dropped onto a folder tile/row, navigation item, drive, or Recycle Bin."""
+    if not uris or not dest_uri:
+        return False
+
+    if dest_uri == fs.TRASH_URI:
+        specs: list[tuple[str, str | None, str, bool]] = []
+        for uri in uris:
+            if not uri.startswith("file://"):
+                continue
+            p_str = Gio.File.new_for_uri(uri).get_path()
+            if not p_str:
+                continue
+            p = Path(p_str)
+            specs.append((uri, p_str, p.name or p_str, p.is_dir()))
+        if not specs:
+            return False
+        src_label = Path(specs[0][1]).parent.name if specs[0][1] else win._display_name_for_uri(win.current_uri)
+        win._launch_progress_op(
+            "trash",
+            lambda ctx: delete_worker(specs, False, ctx),
+            src_label=src_label,
+            dst_label=win.i18n.t("nav.trash"),
+            on_complete=lambda _res: win.reload() if not win._destroyed else None,
+        )
+        return True
+
+    if not dest_uri.startswith("file://"):
+        return False
+    dest_path_str = Gio.File.new_for_uri(dest_uri).get_path()
+    if not dest_path_str:
+        return False
+    dest_dir = Path(dest_path_str)
+    if not dest_dir.is_dir():
+        return False
+
+    raw_items: list[tuple[str, Path]] = []
+    for uri in uris:
+        if not uri.startswith("file://"):
+            continue
+        sp = Gio.File.new_for_uri(uri).get_path()
+        if sp:
+            raw_items.append((uri, Path(sp)))
+    if not raw_items:
+        return False
+
+    is_move = determine_drop_is_move([p for _u, p in raw_items], dest_dir, offered_actions)
+    try:
+        dest_resolved = dest_dir.resolve()
+    except OSError:
+        dest_resolved = dest_dir
+
+    src_items: list[tuple[str, Path]] = []
+    for uri, sp in raw_items:
+        try:
+            sp_resolved = sp.resolve()
+        except OSError:
+            sp_resolved = sp
+        if sp_resolved == dest_resolved:
+            continue
+        if is_move and sp.parent.resolve() == dest_resolved:
+            continue
+        if sp.is_dir() and dest_resolved.is_relative_to(sp_resolved):
+            continue
+        src_items.append((uri, sp))
+
+    if not src_items:
+        return False
+
+    src_label = src_items[0][1].parent.name or str(src_items[0][1].parent)
+    dst_label = dest_dir.name or str(dest_dir)
+    win._launch_progress_op(
+        "move" if is_move else "copy",
+        lambda ctx: copy_move_worker(src_items, dest_dir, is_move, ctx),
+        src_label=src_label,
+        dst_label=dst_label,
+        on_complete=lambda _res: win.reload() if not win._destroyed else None,
+    )
+    return True
+
+
+def refresh_file_view_preserving_selection(
+    win: Any,
+    *,
+    resort: bool = False,
+    update_preview: bool = False,
+) -> None:
+    """Re-sort (optional) and re-render the current file view while keeping selection intact."""
+    if win.current_uri == fs.COMPUTER_URI:
+        return
+    prev_uris = [e.uri for e in win.selected_entries]
+    if resort:
+        win._apply_filter_and_sort()
+    render_file_view(win)
+    if prev_uris:
+        restore_selection_uris(win, prev_uris)
+    win._update_details_pane()
+    if update_preview:
+        win._update_preview_pane()
+
+
+# ------------------------------------------------------------------
+# Main Split Pane, Navigation Tree & Breadcrumb Bar Builders
+# ------------------------------------------------------------------
+
+def build_main_paned(win: Any) -> None:
+    """Build Left Nav Tree | Center File View (+ Marquee & Drop Target) | Right Preview Pane."""
+    win.main_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    win.main_paned.add_css_class("aero7-main-paned")
+    win.main_paned.set_vexpand(True)
+    win.main_paned.set_hexpand(True)
+    win.main_paned.set_position(200)
+    win.main_paned.set_shrink_start_child(False)
+    win.main_paned.set_shrink_end_child(False)
+    win.client_frame.append(win.main_paned)
+
+    win.nav_scroll = Gtk.ScrolledWindow()
+    win.nav_scroll.add_css_class("aero7-nav-scroll")
+    win.nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    win.nav_scroll.set_size_request(196, -1)
+    win.nav_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    win.nav_box.add_css_class("aero7-nav-pane")
+    nav_motion = Gtk.EventControllerMotion()
+    nav_motion.connect("enter", lambda *_a: win.nav_box.add_css_class("nav-hovered"))
+    nav_motion.connect("leave", lambda *_a: win.nav_box.remove_css_class("nav-hovered"))
+    win.nav_scroll.add_controller(nav_motion)
+    win.nav_scroll.set_child(win.nav_box)
+    win.main_paned.set_start_child(win.nav_scroll)
+
+    win.content_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    win.content_paned.add_css_class("aero7-main-paned")
+    win.content_paned.set_hexpand(True)
+    win.content_paned.set_vexpand(True)
+    win.content_paned.set_resize_start_child(True)
+    win.content_paned.set_resize_end_child(False)
+    win.main_paned.set_end_child(win.content_paned)
+
+    win.content_overlay = Gtk.Overlay()
+    win.content_overlay.set_hexpand(True)
+    win.content_overlay.set_vexpand(True)
+    win.content_paned.set_start_child(win.content_overlay)
+
+    win.content_scroll = Gtk.ScrolledWindow()
+    win.content_scroll.add_css_class("aero7-content-scroll")
+    win.content_scroll.set_hexpand(True)
+    win.content_scroll.set_vexpand(True)
+    win.content_overlay.set_child(win.content_scroll)
+
+    bg_click = Gtk.GestureClick()
+    bg_click.set_button(3)
+    bg_click.connect("pressed", win._on_background_right_click)
+    win.content_scroll.add_controller(bg_click)
+
+    marquee_drag = Gtk.GestureDrag()
+    marquee_drag.set_button(1)
+    marquee_drag.connect("drag-begin", lambda g, x, y: on_marquee_begin(win, g, x, y))
+    marquee_drag.connect("drag-update", lambda g, ox, oy: on_marquee_update(win, g, ox, oy))
+    marquee_drag.connect("drag-end", lambda *a: on_marquee_end(win, *a))
+    win.content_scroll.add_controller(marquee_drag)
+
+    attach_drop_target(win, win.content_scroll, None, highlight=False)
+
+    win.marquee_area = Gtk.DrawingArea()
+    win.marquee_area.set_can_target(False)
+    win.marquee_area.set_draw_func(lambda area, cr, w, h: draw_marquee(win, area, cr, w, h))
+    win.content_overlay.add_overlay(win.marquee_area)
+
+    win.preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    win.preview_box.add_css_class("aero7-preview-pane")
+    win.preview_box.set_size_request(280, -1)
+    win.preview_box.set_visible(win.show_preview_pane)
+    win.content_paned.set_end_child(win.preview_box)
+
+
+def rebuild_nav_tree(win: Any) -> None:
+    """Build Win7 collapsible Favorites / Libraries / Computer / Network / Trash nav tree with DropTargets."""
+    while child := win.nav_box.get_first_child():
+        win.nav_box.remove(child)
+
+    t = win.i18n.t
+    xdg = win.xdg
+    trash_icon = "user-trash-full" if fs.is_trash_full() else "user-trash"
+
+    def add_group(
+        key: str,
+        label: str,
+        icon: str,
+        fallback_icon: str,
+        target_uri: str | None,
+        items: list[tuple[str, str, str, str]],
+        *,
+        spaced: bool = False,
+    ) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        row.add_css_class("aero7-nav-group-row")
+        if spaced:
+            row.add_css_class("nav-group-spaced")
+        if target_uri and win.current_uri == target_uri:
+            row.add_css_class("active")
+
+        expanded = win.group_expanded.get(key, True)
+        exp_btn = Gtk.Button(label="◢" if expanded else "▷")
+        exp_btn.add_css_class("aero7-nav-expander")
+        if expanded:
+            exp_btn.add_css_class("expanded")
+        exp_btn.set_valign(Gtk.Align.CENTER)
+        exp_btn.set_focus_on_click(False)
+        exp_btn.connect("clicked", lambda _b, k=key: win._toggle_nav_group(k))
+        row.append(exp_btn)
+
+        grp_btn = Gtk.Button()
+        grp_btn.add_css_class("aero7-nav-group-btn")
+        grp_btn.set_hexpand(True)
+        grp_btn.set_valign(Gtk.Align.CENTER)
+        grp_btn.set_focus_on_click(False)
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        inner.set_valign(Gtk.Align.CENTER)
+        gico = make_color_icon(icon, 16, "aero7-nav-icon", fallback=fallback_icon)
+        gico.set_valign(Gtk.Align.CENTER)
+        inner.append(gico)
+        lbl = Gtk.Label(label=label, xalign=0.0)
+        lbl.set_valign(Gtk.Align.CENTER)
+        lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        inner.append(lbl)
+        grp_btn.set_child(inner)
+        if target_uri:
+            grp_btn.connect("clicked", lambda _b, u=target_uri: win.navigate(u))
+        else:
+            grp_btn.connect("clicked", lambda _b, k=key: win._toggle_nav_group(k))
+        row.append(grp_btn)
+        win.nav_box.append(row)
+
+        if expanded:
+            for ilabel, iicon, ifallback, iuri in items:
+                btn = Gtk.Button()
+                btn.add_css_class("aero7-nav-item")
+                btn.add_css_class("child-item")
+                btn.set_focus_on_click(False)
+                if win.current_uri.rstrip("/") == iuri.rstrip("/"):
+                    btn.add_css_class("active")
+                cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                cbox.set_valign(Gtk.Align.CENTER)
+                cico = make_color_icon(iicon, 16, "aero7-nav-icon", fallback=ifallback)
+                cico.set_valign(Gtk.Align.CENTER)
+                cbox.append(cico)
+                clbl = Gtk.Label(label=ilabel, xalign=0.0)
+                clbl.set_valign(Gtk.Align.CENTER)
+                clbl.set_ellipsize(Pango.EllipsizeMode.END)
+                cbox.append(clbl)
+                btn.set_child(cbox)
+                btn.connect("clicked", lambda _b, u=iuri: win.navigate(u))
+                if iuri.startswith("file://"):
+                    attach_drop_target(win, btn, iuri)
+                win.nav_box.append(btn)
+
+    add_group(
+        "favorites",
+        t("nav.favorites"),
+        "user-bookmarks",
+        "starred",
+        None,
+        [
+            (t("place.desktop"), "user-desktop", "user-desktop", xdg["desktop"].as_uri()),
+            (t("place.downloads"), "folder-download", "folder-download", xdg["downloads"].as_uri()),
+            (t("place.recent"), "folder-saved-search", "folder-saved-search", fs.RECENT_URI),
+        ],
+        spaced=False,
+    )
+    add_group(
+        "libraries",
+        t("nav.libraries"),
+        "aero7-libraries",
+        "folder-documents",
+        None,
+        [
+            (t("place.documents"), "aero7-lib-documents", "folder-documents", xdg["documents"].as_uri()),
+            (t("place.music"), "aero7-lib-music", "folder-music", xdg["music"].as_uri()),
+            (t("place.pictures"), "aero7-lib-pictures", "folder-pictures", xdg["pictures"].as_uri()),
+            (t("place.videos"), "aero7-lib-videos", "folder-videos", xdg["videos"].as_uri()),
+        ],
+        spaced=True,
+    )
+
+    hard, rem = fs.list_computer_drives(t("place.root"))
+    comp_items: list[tuple[str, str, str, str]] = [
+        (f"{t('place.home')} ({xdg['home'].name})", "user-home", "user-home", xdg["home"].as_uri()),
+    ]
+    for drv in hard + rem:
+        comp_items.append((drv.name, drv.icon_name, "drive-harddisk", drv.uri))
+    add_group("computer", t("nav.computer"), "computer", "computer", fs.COMPUTER_URI, comp_items, spaced=True)
+
+    for label, icon, uri, gap_cls in (
+        (t("nav.network"), "network-workgroup", fs.NETWORK_URI, "nav-group-spaced"),
+        (t("nav.trash"), trash_icon, fs.TRASH_URI, "nav-group-subspaced"),
+    ):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        row.add_css_class("aero7-nav-group-row")
+        row.add_css_class(gap_cls)
+        if win.current_uri == uri:
+            row.add_css_class("active")
+        spacer = Gtk.Box()
+        spacer.set_size_request(14, -1)
+        row.append(spacer)
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-nav-group-btn")
+        btn.set_hexpand(True)
+        btn.set_valign(Gtk.Align.CENTER)
+        btn.set_focus_on_click(False)
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        inner.set_valign(Gtk.Align.CENTER)
+        nico = make_color_icon(icon, 16, "aero7-nav-icon")
+        nico.set_valign(Gtk.Align.CENTER)
+        inner.append(nico)
+        nlbl = Gtk.Label(label=label, xalign=0.0)
+        nlbl.set_valign(Gtk.Align.CENTER)
+        nlbl.set_ellipsize(Pango.EllipsizeMode.END)
+        inner.append(nlbl)
+        btn.set_child(inner)
+        btn.connect("clicked", lambda _b, u=uri: win.navigate(u))
+        if uri == fs.TRASH_URI:
+            attach_drop_target(win, btn, fs.TRASH_URI)
+        row.append(btn)
+        win.nav_box.append(row)
+
+
+def rebuild_breadcrumbs(win: Any) -> None:
+    """Build Win7 Address Bar clickable breadcrumb segments & dropdown chevrons."""
+    while child := win.crumb_box.get_first_child():
+        win.crumb_box.remove(child)
+
+    t = win.i18n.t
+    crumbs: list[tuple[str, str, str | None]] = []
+
+    if win.current_uri == fs.COMPUTER_URI:
+        crumbs.append((t("nav.computer"), fs.COMPUTER_URI, None))
+    elif win.current_uri == fs.TRASH_URI:
+        crumbs.append((t("nav.trash"), fs.TRASH_URI, None))
+    elif win.current_uri == fs.RECENT_URI:
+        crumbs.append((t("nav.favorites"), fs.RECENT_URI, None))
+        crumbs.append((t("place.recent"), fs.RECENT_URI, None))
+    elif win.current_uri == fs.NETWORK_URI:
+        crumbs.append((t("nav.network"), fs.NETWORK_URI, None))
+    else:
+        p_str = win._current_local_path()
+        if p_str:
+            rp = Path(p_str)
+            home = win.xdg["home"]
+            try:
+                rel_home = rp.relative_to(home)
+                crumbs.append((t("place.home"), home.as_uri(), str(home)))
+                acc = home
+                for part in rel_home.parts:
+                    acc = acc / part
+                    crumbs.append((part, acc.as_uri(), str(acc)))
+            except ValueError:
+                crumbs.append((t("nav.computer"), fs.COMPUTER_URI, None))
+                crumbs.append((t("place.root"), "file:///", "/"))
+                acc = Path("/")
+                for part in rp.parts[1:]:
+                    acc = acc / part
+                    crumbs.append((part, acc.as_uri(), str(acc)))
+        else:
+            crumbs.append((win.current_uri, win.current_uri, None))
+
+    root_chev = Gtk.Button(label="▸")
+    root_chev.add_css_class("aero7-crumb-chev")
+    root_chev.set_focus_on_click(False)
+    root_chev.connect("clicked", win._show_root_crumb_dropdown)
+    win.crumb_box.append(root_chev)
+
+    for idx, (lbl, uri, sub_path) in enumerate(crumbs):
+        is_last = idx == len(crumbs) - 1
+        next_uri = crumbs[idx + 1][1] if idx + 1 < len(crumbs) else None
+        btn = Gtk.Button(label=lbl)
+        btn.add_css_class("aero7-crumb-btn")
+        btn.set_focus_on_click(False)
+        if is_last:
+            btn.add_css_class("current")
+        btn.connect("clicked", lambda _b, u=uri: win.navigate(u))
+        win.crumb_box.append(btn)
+
+        has_sub_menu = (not is_last) or (sub_path is not None) or (uri == fs.COMPUTER_URI)
+        if has_sub_menu:
+            chev = Gtk.Button(label="▸")
+            chev.add_css_class("aero7-crumb-chev")
+            chev.set_focus_on_click(False)
+            chev.connect(
+                "clicked",
+                lambda b, sp=sub_path, u=uri, nu=next_uri: win._show_crumb_dropdown(b, sp, u, active_uri=nu),
+            )
+            win.crumb_box.append(chev)
+
+    filler = Gtk.Box()
+    filler.set_hexpand(True)
+    win.crumb_box.append(filler)
+
+
+# ------------------------------------------------------------------
+# Main Content Renderers (Computer Drives / Icon / Tiles / List / Content / Details)
+# ------------------------------------------------------------------
+
+def make_collapsible_section_header(
+    title_str: str,
+    expanded: bool,
+    on_toggle: Callable[[], None],
+) -> Gtk.Box:
+    hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    hdr.add_css_class("aero7-section-header")
+
+    btn = Gtk.Button()
+    btn.add_css_class("aero7-section-toggle")
+    btn.set_focus_on_click(False)
+    inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+    arrow = Gtk.Label(label="◢" if expanded else "▷")
+    arrow.add_css_class("aero7-section-arrow")
+    inner.append(arrow)
+    lbl = Gtk.Label(label=title_str, xalign=0.0)
+    lbl.add_css_class("aero7-section-title")
+    inner.append(lbl)
+    btn.set_child(inner)
+    btn.connect("clicked", lambda _b: on_toggle())
+    hdr.append(btn)
+
+    rule = Gtk.Box()
+    rule.add_css_class("aero7-section-rule")
+    rule.set_hexpand(True)
+    rule.set_valign(Gtk.Align.CENTER)
+    hdr.append(rule)
+    return hdr
+
+
+def render_computer_view(win: Any) -> None:
+    win._grid_thumb_gen = win.thumbnailer.begin_generation("grid")
+    win._entry_by_widget.clear()
+    win._widget_by_uri.clear()
+    win._active_flow = None
+    win._active_listbox = None
+    win._active_group_flows = []
+    win._active_group_lists = []
+    win._drive_cards = []
+    win.content_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+
+    t = win.i18n.t
+    hard, rem = fs.list_computer_drives(t("place.root"))
+
+    page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    page.add_css_class("aero7-computer-page")
+
+    def toggle_comp_group(gkey: str) -> None:
+        win._computer_group_expanded[gkey] = not win._computer_group_expanded.get(gkey, True)
+        render_computer_view(win)
+
+    def add_section(gkey: str, title_str: str, drives: list[fs.DriveEntry]) -> None:
+        if not drives:
+            return
+        expanded = win._computer_group_expanded.get(gkey, True)
+        page.append(
+            make_collapsible_section_header(
+                title_str,
+                expanded,
+                lambda k=gkey: toggle_comp_group(k),
+            )
+        )
+        if not expanded:
+            return
+
+        flow = Gtk.FlowBox()
+        flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        flow.set_column_spacing(12)
+        flow.set_row_spacing(8)
+        flow.set_halign(Gtk.Align.START)
+        flow.set_margin_start(14)
+
+        for drv in drives:
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            card.add_css_class("aero7-drive-tile")
+            if win.single_click_open:
+                card.add_css_class("single-click-open")
+            if win.selected_drive is not None and win.selected_drive.uri == drv.uri:
+                card.add_css_class("selected")
+            ico = make_color_icon(drv.icon_name, 48, "aero7-file-icon")
+            ico.set_valign(Gtk.Align.CENTER)
+            card.append(ico)
+
+            info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            info_col.set_valign(Gtk.Align.CENTER)
+            name_lbl = Gtk.Label(label=drv.name, xalign=0.0)
+            name_lbl.add_css_class("aero7-file-label")
+            name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            name_lbl.set_max_width_chars(26)
+            info_col.append(name_lbl)
+
+            pbar = Gtk.ProgressBar()
+            pbar.add_css_class("aero7-drive-bar")
+            pbar.set_size_request(150, 15)
+            pbar.set_halign(Gtk.Align.START)
+            frac = drv.used_fraction
+            if frac >= 0.90:
+                pbar.add_css_class("critical")
+            pbar.set_fraction(frac)
+            info_col.append(pbar)
+
+            space_lbl = Gtk.Label(
+                label=t("computer.free_of", free=fs.format_size(drv.free_bytes), total=fs.format_size(drv.total_bytes)),
+                xalign=0.0,
+            )
+            space_lbl.add_css_class("aero7-file-sublabel")
+            info_col.append(space_lbl)
+
+            card.append(info_col)
+
+            click = Gtk.GestureClick()
+            click.set_button(1)
+            click.connect("pressed", lambda g, n, x, y, d=drv, c=card: on_drive_tile_click(win, g, n, x, y, d, c))
+            card.add_controller(click)
+            attach_drop_target(win, card, drv.uri)
+            win._drive_cards.append((drv, card))
+            flow.append(card)
+        page.append(flow)
+
+    add_section("hard", t("computer.hard_drives", n=len(hard)), hard)
+    add_section("removable", t("computer.removable", n=len(rem)), rem)
+    win.content_scroll.set_child(page)
+
+
+def on_drive_tile_click(
+    win: Any,
+    _gesture: Any,
+    n_press: int,
+    _x: float,
+    _y: float,
+    drv: fs.DriveEntry,
+    card: Gtk.Widget,
+) -> None:
+    win.selected_drive = drv
+    for _d, w in win._drive_cards:
+        if w is card:
+            w.add_css_class("selected")
+        else:
+            w.remove_css_class("selected")
+    win._update_details_pane()
+    if (win.single_click_open and n_press == 1) or n_press == 2:
+        if win.open_in_new_window:
+            win._open_in_new_window(drv.uri)
+        else:
+            win.navigate(drv.uri)
+
+
+def partition_entries_into_groups(win: Any, entries: list[fs.FileEntry]) -> list[tuple[str, str, list[fs.FileEntry]]]:
+    t = win.i18n.t
+    buckets: dict[str, tuple[str, list[fs.FileEntry]]] = {}
+
+    def add_bucket(key: str, label: str, entry: fs.FileEntry) -> None:
+        if key not in buckets:
+            buckets[key] = (label, [])
+        buckets[key][1].append(entry)
+
+    for e in entries:
+        if win.group_by == "type":
+            lbl = t(e.type_key)
+            add_bucket(f"type:{e.type_key}", lbl, e)
+        elif win.group_by == "mtime":
+            if e.mtime > 0:
+                ym = fs.format_mtime(e.mtime)[:7]
+                add_bucket(f"mtime:{ym}", ym, e)
+            else:
+                add_bucket("mtime:other", t("group.other"), e)
+        elif win.group_by == "size":
+            if e.is_dir:
+                add_bucket("size:0_dir", t("group.folders"), e)
+            elif e.size <= 0:
+                add_bucket("size:1_empty", t("group.size_empty"), e)
+            elif e.size < 10 * 1024:
+                add_bucket("size:2_tiny", t("group.size_tiny"), e)
+            elif e.size < 100 * 1024:
+                add_bucket("size:3_small", t("group.size_small"), e)
+            elif e.size < 1024 * 1024:
+                add_bucket("size:4_medium", t("group.size_medium"), e)
+            elif e.size < 16 * 1024 * 1024:
+                add_bucket("size:5_large", t("group.size_large"), e)
+            else:
+                add_bucket("size:6_huge", t("group.size_huge"), e)
+        else:
+            if e.is_dir:
+                add_bucket("name:0_dir", t("group.folders"), e)
+            else:
+                ch = (e.display_name[:1] or "").upper()
+                if "0" <= ch <= "9":
+                    add_bucket("name:1_09", "0 - 9", e)
+                elif "A" <= ch <= "H":
+                    add_bucket("name:2_ah", "A - H", e)
+                elif "I" <= ch <= "P":
+                    add_bucket("name:3_ip", "I - P", e)
+                elif "Q" <= ch <= "Z":
+                    add_bucket("name:4_qz", "Q - Z", e)
+                else:
+                    add_bucket("name:5_other", t("group.other"), e)
+
+    keys = sorted(buckets.keys(), reverse=(win.group_by == "mtime"))
+    return [(k, buckets[k][0], buckets[k][1]) for k in keys]
+
+
+def render_file_view(win: Any) -> None:
+    win._grid_thumb_gen = win.thumbnailer.begin_generation("grid")
+    win._entry_by_widget.clear()
+    win._widget_by_uri.clear()
+    win._active_flow = None
+    win._active_listbox = None
+    win._active_group_flows = []
+    win._active_group_lists = []
+    win.selected_entries = []
+
+    if win.view_mode == "list" and win.group_by == "none":
+        win.content_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+    else:
+        win.content_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+
+    if not win.filtered_entries:
+        msg_key = "empty.folder"
+        if win.search_query:
+            msg_key = "empty.search"
+        elif win.current_uri == fs.TRASH_URI:
+            msg_key = "empty.trash"
+        elif win.current_uri == fs.NETWORK_URI:
+            msg_key = "empty.network"
+        empty = Gtk.Label(label=win.i18n.t(msg_key))
+        empty.add_css_class("aero7-empty-label")
+        empty.set_valign(Gtk.Align.START)
+        empty.set_halign(Gtk.Align.CENTER)
+        win.content_scroll.set_child(empty)
+        return
+
+    if win.group_by != "none":
+        render_grouped_view(win)
+        return
+
+    if win.view_mode == "details":
+        render_details_view(win)
+    elif win.view_mode == "content":
+        render_content_view(win)
+    elif win.view_mode == "list":
+        render_list_view(win)
+    else:
+        render_flow_view(win)
+
+
+def render_grouped_view(win: Any) -> None:
+    page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    page.add_css_class("aero7-grouped-page")
+    groups = partition_entries_into_groups(win, win.filtered_entries)
+
+    def toggle_group(gkey: str) -> None:
+        if gkey in win._group_collapsed:
+            win._group_collapsed.remove(gkey)
+        else:
+            win._group_collapsed.add(gkey)
+        render_file_view(win)
+
+    for gkey, glabel, gentries in groups:
+        expanded = gkey not in win._group_collapsed
+        page.append(
+            make_collapsible_section_header(
+                f"{glabel} ({len(gentries)})",
+                expanded,
+                lambda k=gkey: toggle_group(k),
+            )
+        )
+        if not expanded:
+            continue
+        if win.view_mode == "details":
+            page.append(build_details_widget(win, gentries, grouped=True))
+        elif win.view_mode == "content":
+            page.append(build_content_listbox(win, gentries, grouped=True))
+        else:
+            page.append(build_flow_widget(win, gentries, grouped=True))
+
+    win.content_scroll.set_child(page)
+
+
+def make_thumb_frame(
+    win: Any,
+    tex: Gdk.Texture,
+    target_px: int,
+    *,
+    is_video: bool = False,
+    expand_v: bool = False,
+    icon_name: str | None = None,
+) -> Gtk.Widget:
+    pic = Gtk.Picture.new_for_paintable(tex)
+    pic.set_can_shrink(True)
+    if hasattr(pic, "set_content_fit"):
+        pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+    if expand_v:
+        pic.set_vexpand(True)
+        pic.set_size_request(min(target_px, 180), min(target_px, 160))
+    else:
+        pic.set_size_request(target_px, target_px)
+
+    frame = Gtk.Box()
+    frame.add_css_class("aero7-thumb-frame")
+    if is_video:
+        frame.add_css_class("aero7-video-thumb")
+    frame.set_halign(Gtk.Align.CENTER)
+    frame.set_valign(Gtk.Align.CENTER)
+    if expand_v:
+        frame.set_vexpand(True)
+
+    if is_video and target_px >= 48:
+        ov = Gtk.Overlay()
+        ov.set_child(pic)
+        badge = Gtk.Label(label="▶")
+        badge.add_css_class("aero7-video-badge")
+        badge.set_halign(Gtk.Align.END)
+        badge.set_valign(Gtk.Align.END)
+        badge.set_can_target(False)
+        ov.add_overlay(badge)
+        frame.append(ov)
+    elif (not is_video) and win.show_file_icon_on_thumb and icon_name and target_px >= 48 and not expand_v:
+        ov = Gtk.Overlay()
+        ov.set_child(pic)
+        badge_ico = make_color_icon(icon_name, 16, "aero7-thumb-type-badge")
+        badge_ico.set_halign(Gtk.Align.END)
+        badge_ico.set_valign(Gtk.Align.END)
+        badge_ico.set_can_target(False)
+        ov.add_overlay(badge_ico)
+        frame.append(ov)
+    else:
+        frame.append(pic)
+    return frame
+
+
+def make_entry_visual(
+    win: Any,
+    entry: fs.FileEntry,
+    icon_px: int,
+    *,
+    scope: str = "grid",
+    generation: int | None = None,
+) -> Gtk.Widget:
+    if (
+        icon_px >= 32
+        and not entry.is_dir
+        and entry.path
+        and classify_media_kind(entry.path, entry.content_type) is not None
+    ):
+        is_vid = is_video_file(entry.path, entry.content_type)
+        cached_tex = win.thumbnailer.lookup_memory(entry.path, entry.mtime, icon_px)
+        if cached_tex is not None:
+            return make_thumb_frame(win, cached_tex, icon_px, is_video=is_vid, icon_name=entry.icon_name)
+
+        stack = Gtk.Stack()
+        stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        stack.set_transition_duration(120)
+        stack.set_size_request(icon_px, icon_px)
+        stack.set_halign(Gtk.Align.CENTER)
+        stack.set_valign(Gtk.Align.CENTER)
+        placeholder = make_color_icon(entry.icon_name, icon_px, "aero7-file-icon")
+        stack.add_named(placeholder, "icon")
+        stack.set_visible_child_name("icon")
+
+        def _on_thumb_ready(tex: Gdk.Texture | None) -> None:
+            if tex is None:
+                return
+            try:
+                if stack.get_root() is None:
+                    return
+                if stack.get_child_by_name("thumb") is not None:
+                    return
+                frame = make_thumb_frame(win, tex, icon_px, is_video=is_vid, icon_name=entry.icon_name)
+                stack.add_named(frame, "thumb")
+                stack.set_visible_child_name("thumb")
+            except Exception:
+                pass
+
+        win.thumbnailer.request_async(
+            entry.path,
+            entry.mtime,
+            icon_px,
+            _on_thumb_ready,
+            file_size=entry.size,
+            content_type=entry.content_type,
+            scope=scope,
+            generation=generation,
+        )
+        return stack
+    return make_color_icon(entry.icon_name, icon_px, "aero7-file-icon")
+
+
+def build_flow_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool = False) -> Gtk.FlowBox:
+    icon_px = dict((m[0], m[1]) for m in win.VIEW_MODES).get(win.view_mode, 96)
+    is_tiles = win.view_mode == "tiles"
+    is_small = win.view_mode == "small"
+    is_list = win.view_mode == "list"
+
+    flow = Gtk.FlowBox()
+    flow.add_css_class("aero7-icon-flow")
+    if win.single_click_open:
+        flow.add_css_class("single-click-open")
+    if is_list:
+        flow.add_css_class("aero7-list-flow")
+        if not grouped:
+            flow.set_orientation(Gtk.Orientation.VERTICAL)
+            flow.set_vexpand(True)
+            flow.set_halign(Gtk.Align.START)
+            flow.set_valign(Gtk.Align.FILL)
+        else:
+            flow.set_valign(Gtk.Align.START)
+    else:
+        flow.set_valign(Gtk.Align.START)
+
+    flow.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
+    flow.set_activate_on_single_click(win.single_click_open)
+    flow.set_homogeneous(True)
+    if is_list or is_small:
+        flow.set_row_spacing(2)
+        flow.set_column_spacing(10)
+        flow.set_min_children_per_line(1)
+        flow.set_max_children_per_line(40 if is_list else 18)
+    elif is_tiles:
+        flow.set_row_spacing(6)
+        flow.set_column_spacing(10)
+        flow.set_min_children_per_line(1)
+        flow.set_max_children_per_line(12)
+    else:
+        flow.set_row_spacing(12 if icon_px >= 96 else 8)
+        flow.set_column_spacing(14 if icon_px >= 96 else 10)
+        flow.set_min_children_per_line(1)
+        flow.set_max_children_per_line(4 if icon_px >= 256 else 16)
+
+    for entry in entries:
+        disp = win._entry_label(entry)
+        if is_list or is_small:
+            item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            item.set_size_request(192 if is_list else 166, 22)
+            item.set_valign(Gtk.Align.CENTER)
+            ico = make_color_icon(entry.icon_name, 16, "aero7-file-icon")
+            ico.set_valign(Gtk.Align.CENTER)
+            item.append(ico)
+            lbl = Gtk.Label(label=disp, xalign=0.0)
+            lbl.add_css_class("aero7-file-label")
+            lbl.set_valign(Gtk.Align.CENTER)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_max_width_chars(24 if is_list else 20)
+            item.append(lbl)
+        elif is_tiles:
+            item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            item.set_size_request(234, 54)
+            vis = make_entry_visual(win, entry, icon_px, scope="grid", generation=win._grid_thumb_gen)
+            vis.set_valign(Gtk.Align.CENTER)
+            item.append(vis)
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            col.set_valign(Gtk.Align.CENTER)
+            lbl = Gtk.Label(label=disp, xalign=0.0)
+            lbl.add_css_class("aero7-file-label")
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_max_width_chars(22)
+            col.append(lbl)
+            tlbl = Gtk.Label(label=win.i18n.t(entry.type_key), xalign=0.0)
+            tlbl.add_css_class("aero7-file-sublabel")
+            tlbl.set_ellipsize(Pango.EllipsizeMode.END)
+            col.append(tlbl)
+            if not entry.is_dir:
+                slbl = Gtk.Label(label=fs.format_size(entry.size), xalign=0.0)
+                slbl.add_css_class("aero7-file-sublabel")
+                slbl.set_ellipsize(Pango.EllipsizeMode.END)
+                col.append(slbl)
+            item.append(col)
+        else:
+            cell_w = 276 if icon_px >= 256 else (112 if icon_px >= 96 else 86)
+            item = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5 if icon_px >= 96 else 4)
+            item.set_size_request(cell_w, -1)
+            item.set_halign(Gtk.Align.CENTER)
+            vis = make_entry_visual(win, entry, icon_px, scope="grid", generation=win._grid_thumb_gen)
+            vis.set_halign(Gtk.Align.CENTER)
+            item.append(vis)
+
+            lbl = Gtk.Label(label=disp)
+            lbl.add_css_class("aero7-file-label")
+            lbl.set_justify(Gtk.Justification.CENTER)
+            lbl.set_wrap(True)
+            lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            lbl.set_lines(2)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_max_width_chars(26 if icon_px >= 256 else (14 if icon_px >= 96 else 12))
+            item.append(lbl)
+
+        child = Gtk.FlowBoxChild()
+        child.set_child(item)
+        win._entry_by_widget[child] = entry
+        win._widget_by_uri[entry.uri] = child
+
+        rc = Gtk.GestureClick()
+        rc.set_button(3)
+        rc.connect("pressed", win._on_item_right_click, entry, flow, child)
+        child.add_controller(rc)
+
+        attach_drag_source(win, child, entry)
+        if entry.is_dir and entry.path and win.current_uri != fs.TRASH_URI:
+            attach_drop_target(win, child, entry.uri)
+
+        flow.append(child)
+
+    flow.connect("selected-children-changed", win._on_flow_selection_changed)
+    flow.connect("child-activated", win._on_flow_activated)
+    if grouped:
+        win._active_group_flows.append(flow)
+    else:
+        win._active_flow = flow
+    return flow
+
+
+def render_flow_view(win: Any) -> None:
+    win.content_scroll.set_child(build_flow_widget(win, win.filtered_entries, grouped=False))
+
+
+def render_list_view(win: Any) -> None:
+    win.content_scroll.set_child(build_flow_widget(win, win.filtered_entries, grouped=False))
+
+
+def build_content_listbox(win: Any, entries: list[fs.FileEntry], *, grouped: bool = False) -> Gtk.ListBox:
+    t = win.i18n.t
+    lb = Gtk.ListBox()
+    lb.add_css_class("aero7-content-list")
+    if win.single_click_open:
+        lb.add_css_class("single-click-open")
+    lb.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
+    lb.set_activate_on_single_click(win.single_click_open)
+
+    for entry in entries:
+        row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row_box.add_css_class("aero7-content-row")
+        row_box.set_valign(Gtk.Align.CENTER)
+
+        vis = make_entry_visual(win, entry, 32, scope="grid", generation=win._grid_thumb_gen)
+        vis.set_valign(Gtk.Align.CENTER)
+        row_box.append(vis)
+
+        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        left_col.set_hexpand(True)
+        left_col.set_valign(Gtk.Align.CENTER)
+        nlbl = Gtk.Label(label=win._entry_label(entry), xalign=0.0)
+        nlbl.add_css_class("aero7-file-label")
+        nlbl.set_ellipsize(Pango.EllipsizeMode.END)
+        left_col.append(nlbl)
+
+        type_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        tk = Gtk.Label(label=t("details.type_lbl"), xalign=0.0)
+        tk.add_css_class("aero7-content-key")
+        tv = Gtk.Label(label=t(entry.type_key), xalign=0.0)
+        tv.add_css_class("aero7-file-sublabel")
+        tv.set_ellipsize(Pango.EllipsizeMode.END)
+        type_row.append(tk)
+        type_row.append(tv)
+        left_col.append(type_row)
+        row_box.append(left_col)
+
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        right_col.set_size_request(230, -1)
+        right_col.set_valign(Gtk.Align.CENTER)
+
+        mod_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        mk = Gtk.Label(label=t("details.mod_lbl"), xalign=0.0)
+        mk.add_css_class("aero7-content-key")
+        mv = Gtk.Label(label=fs.format_mtime(entry.mtime) or "—", xalign=0.0)
+        mv.add_css_class("aero7-content-val")
+        mv.set_ellipsize(Pango.EllipsizeMode.END)
+        mod_row.append(mk)
+        mod_row.append(mv)
+        right_col.append(mod_row)
+
+        if not entry.is_dir:
+            sz_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            sk = Gtk.Label(label=t("details.size_lbl"), xalign=0.0)
+            sk.add_css_class("aero7-content-key")
+            sv = Gtk.Label(label=fs.format_size(entry.size), xalign=0.0)
+            sv.add_css_class("aero7-content-val")
+            sz_row.append(sk)
+            sz_row.append(sv)
+            right_col.append(sz_row)
+        row_box.append(right_col)
+
+        row = Gtk.ListBoxRow()
+        row.set_child(row_box)
+        win._entry_by_widget[row] = entry
+        win._widget_by_uri[entry.uri] = row
+
+        rc = Gtk.GestureClick()
+        rc.set_button(3)
+        rc.connect("pressed", win._on_details_right_click, entry, lb, row)
+        row.add_controller(rc)
+
+        attach_drag_source(win, row, entry)
+        if entry.is_dir and entry.path and win.current_uri != fs.TRASH_URI:
+            attach_drop_target(win, row, entry.uri)
+
+        lb.append(row)
+
+    lb.connect("selected-rows-changed", win._on_details_selection_changed)
+    lb.connect("row-activated", win._on_details_activated)
+    if grouped:
+        win._active_group_lists.append(lb)
+    else:
+        win._active_listbox = lb
+    return lb
+
+
+def render_content_view(win: Any) -> None:
+    win.content_scroll.set_child(build_content_listbox(win, win.filtered_entries, grouped=False))
+
+
+def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool = False) -> Gtk.Box:
+    t = win.i18n.t
+    wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+    all_col_defs = {
+        "name": (t("col.name"), True),
+        "mtime": (t("col.modified"), False),
+        "type": (t("col.type"), False),
+        "size": (t("col.size"), False),
+        "perms": (t("col.perms"), False),
+    }
+    active_cols = [c for c in win.visible_cols if c in all_col_defs]
+    if "name" not in active_cols:
+        active_cols.insert(0, "name")
+
+    col_cells: dict[str, list[Gtk.Widget]] = {k: [] for k in active_cols}
+
+    hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    hdr.add_css_class("aero7-details-header")
+    hdr_rc = Gtk.GestureClick()
+    hdr_rc.set_button(3)
+    hdr_rc.connect("pressed", lambda g, _n, x, y: (g.set_state(Gtk.EventSequenceState.CLAIMED), win._show_columns_menu(hdr, x, y)))
+    hdr.add_controller(hdr_rc)
+
+    for key in active_cols:
+        label, expand = all_col_defs[key]
+        width = win.col_widths.get(key, 140)
+        arrow = (" ▲" if win.sort_asc else " ▼") if win.sort_by == key else ""
+        btn = Gtk.Button(label=f"{label}{arrow}")
+        btn.add_css_class("aero7-col-btn")
+        btn.add_css_class(f"col-{key}")
+        btn.set_focus_on_click(False)
+        if win.sort_by == key:
+            btn.add_css_class("sorted")
+        hdr_lbl = btn.get_child()
+        if hdr_lbl is not None:
+            hdr_lbl.set_xalign(0.0 if key != "size" else 1.0)
+            hdr_lbl.set_valign(Gtk.Align.CENTER)
+        btn.set_size_request(width, -1)
+        btn.set_hexpand(expand and len(active_cols) == 1)
+        btn.set_halign(Gtk.Align.FILL)
+        if key in ("name", "mtime", "type", "size"):
+            btn.connect("clicked", lambda _b, k=key: win._toggle_sort(k))
+        col_cells[key].append(btn)
+        hdr.append(btn)
+
+        resizer = Gtk.Box()
+        resizer.add_css_class("aero7-col-resizer")
+        resizer.set_size_request(5, -1)
+        resizer.set_cursor_from_name("col-resize")
+        drag = Gtk.GestureDrag()
+        drag.set_button(1)
+        start_w_ref = [width]
+
+        def _on_col_drag_begin(_g: Any, _x: float, _y: float, k: str = key, b: Gtk.Button = btn, ref: list[int] = start_w_ref) -> None:
+            cur = b.get_width()
+            ref[0] = cur if cur > 0 else win.col_widths.get(k, 140)
+
+        def _on_col_drag_update(_g: Any, ox: float, _oy: float, k: str = key, ref: list[int] = start_w_ref) -> None:
+            nw = max(64, min(620, int(round(ref[0] + ox))))
+            if nw != win.col_widths.get(k):
+                win.col_widths[k] = nw
+                for w in col_cells[k]:
+                    w.set_size_request(nw, -1)
+
+        drag.connect("drag-begin", _on_col_drag_begin)
+        drag.connect("drag-update", _on_col_drag_update)
+        resizer.add_controller(drag)
+        hdr.append(resizer)
+
+    hdr_tail = Gtk.Box()
+    hdr_tail.set_hexpand(True)
+    hdr.append(hdr_tail)
+    wrapper.append(hdr)
+
+    lb = Gtk.ListBox()
+    lb.add_css_class("aero7-details-list")
+    if win.single_click_open:
+        lb.add_css_class("single-click-open")
+    lb.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
+    lb.set_activate_on_single_click(win.single_click_open)
+
+    for entry in entries:
+        row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        row_box.set_valign(Gtk.Align.FILL)
+
+        for key in active_cols:
+            width = win.col_widths.get(key, 140)
+            is_sorted_col = win.sort_by == key
+            if key == "name":
+                name_cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                name_cell.add_css_class("aero7-details-name-cell")
+                if is_sorted_col:
+                    name_cell.add_css_class("sorted-col")
+                name_cell.set_size_request(width, -1)
+                name_cell.set_valign(Gtk.Align.FILL)
+                eico = make_color_icon(entry.icon_name, 16, "aero7-nav-icon")
+                eico.set_valign(Gtk.Align.CENTER)
+                name_cell.append(eico)
+                nlbl = Gtk.Label(label=win._entry_label(entry), xalign=0.0)
+                nlbl.add_css_class("aero7-file-label")
+                nlbl.set_valign(Gtk.Align.CENTER)
+                nlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                name_cell.append(nlbl)
+                col_cells[key].append(name_cell)
+                row_box.append(name_cell)
+            elif key == "mtime":
+                mlbl = Gtk.Label(label=fs.format_mtime(entry.mtime), xalign=0.0)
+                mlbl.add_css_class("aero7-file-sublabel")
+                mlbl.add_css_class("aero7-details-cell")
+                if is_sorted_col:
+                    mlbl.add_css_class("sorted-col")
+                mlbl.set_valign(Gtk.Align.FILL)
+                mlbl.set_size_request(width, -1)
+                mlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                col_cells[key].append(mlbl)
+                row_box.append(mlbl)
+            elif key == "type":
+                tlbl = Gtk.Label(label=t(entry.type_key), xalign=0.0)
+                tlbl.add_css_class("aero7-file-sublabel")
+                tlbl.add_css_class("aero7-details-cell")
+                if is_sorted_col:
+                    tlbl.add_css_class("sorted-col")
+                tlbl.set_valign(Gtk.Align.FILL)
+                tlbl.set_size_request(width, -1)
+                tlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                col_cells[key].append(tlbl)
+                row_box.append(tlbl)
+            elif key == "size":
+                sz_txt = "" if entry.is_dir else fs.format_size(entry.size)
+                slbl = Gtk.Label(label=sz_txt, xalign=1.0)
+                slbl.add_css_class("aero7-file-sublabel")
+                slbl.add_css_class("aero7-details-cell-size")
+                if is_sorted_col:
+                    slbl.add_css_class("sorted-col")
+                slbl.set_valign(Gtk.Align.FILL)
+                slbl.set_size_request(width, -1)
+                slbl.set_ellipsize(Pango.EllipsizeMode.END)
+                col_cells[key].append(slbl)
+                row_box.append(slbl)
+            elif key == "perms":
+                perm_str = ""
+                if entry.path:
+                    try:
+                        perm_str = stat.filemode(os.lstat(entry.path).st_mode)[1:]
+                    except OSError:
+                        perm_str = ""
+                plbl = Gtk.Label(label=perm_str, xalign=0.0)
+                plbl.add_css_class("aero7-file-sublabel")
+                plbl.add_css_class("aero7-details-cell")
+                if is_sorted_col:
+                    plbl.add_css_class("sorted-col")
+                plbl.set_valign(Gtk.Align.FILL)
+                plbl.set_size_request(width, -1)
+                plbl.set_ellipsize(Pango.EllipsizeMode.END)
+                col_cells[key].append(plbl)
+                row_box.append(plbl)
+
+            spacer = Gtk.Box()
+            spacer.set_size_request(5, -1)
+            row_box.append(spacer)
+
+        row_tail = Gtk.Box()
+        row_tail.set_hexpand(True)
+        row_box.append(row_tail)
+
+        row = Gtk.ListBoxRow()
+        row.set_child(row_box)
+        win._entry_by_widget[row] = entry
+        win._widget_by_uri[entry.uri] = row
+
+        rc = Gtk.GestureClick()
+        rc.set_button(3)
+        rc.connect("pressed", win._on_details_right_click, entry, lb, row)
+        row.add_controller(rc)
+
+        attach_drag_source(win, row, entry)
+        if entry.is_dir and entry.path and win.current_uri != fs.TRASH_URI:
+            attach_drop_target(win, row, entry.uri)
+
+        lb.append(row)
+
+    lb.connect("selected-rows-changed", win._on_details_selection_changed)
+    lb.connect("row-activated", win._on_details_activated)
+    if grouped:
+        win._active_group_lists.append(lb)
+    else:
+        win._active_listbox = lb
+    wrapper.append(lb)
+    return wrapper
+
+
+def render_details_view(win: Any) -> None:
+    win.content_scroll.set_child(build_details_widget(win, win.filtered_entries, grouped=False))
+
+
+# ------------------------------------------------------------------
+# Rubber-Band Marquee & Selection Helpers
+# ------------------------------------------------------------------
+
+def on_marquee_begin(win: Any, _gesture: Any, x: float, y: float) -> None:
+    if win.current_uri == fs.COMPUTER_URI or win.view_mode in ("details", "content") or win.group_by != "none":
+        return
+    flow = getattr(win, "_active_flow", None)
+    if not isinstance(flow, Gtk.FlowBox):
+        return
+    adj_v = win.content_scroll.get_vadjustment().get_value()
+    adj_h = win.content_scroll.get_hadjustment().get_value()
+    child = flow.get_child_at_pos(int(x + adj_h), int(y + adj_v))
+    if child is not None:
+        return
+    win._drag_active = True
+    win._drag_start = (x, y)
+    win._drag_cur = (x, y)
+    flow.unselect_all()
+    win.marquee_area.queue_draw()
+
+
+def on_marquee_update(win: Any, _gesture: Any, offset_x: float, offset_y: float) -> None:
+    if not win._drag_active:
+        return
+    sx, sy = win._drag_start
+    cx, cy = sx + offset_x, sy + offset_y
+    win._drag_cur = (cx, cy)
+    win.marquee_area.queue_draw()
+
+    flow = getattr(win, "_active_flow", None)
+    if not isinstance(flow, Gtk.FlowBox):
+        return
+    adj_v = win.content_scroll.get_vadjustment().get_value()
+    adj_h = win.content_scroll.get_hadjustment().get_value()
+    rx1, rx2 = min(sx, cx) + adj_h, max(sx, cx) + adj_h
+    ry1, ry2 = min(sy, cy) + adj_v, max(sy, cy) + adj_v
+
+    child = flow.get_first_child()
+    while child is not None:
+        alloc = child.get_allocation()
+        cx1, cy1 = alloc.x, alloc.y
+        cx2, cy2 = cx1 + alloc.width, cy1 + alloc.height
+        hit = not (cx2 < rx1 or cx1 > rx2 or cy2 < ry1 or cy1 > ry2)
+        if hit:
+            flow.select_child(child)
+        else:
+            flow.unselect_child(child)
+        child = child.get_next_sibling()
+
+
+def on_marquee_end(win: Any, *_args: Any) -> None:
+    if win._drag_active:
+        win._drag_active = False
+        win.marquee_area.queue_draw()
+
+
+def draw_marquee(win: Any, _area: Any, cr: Any, _w: int, _h: int) -> None:
+    if not win._drag_active:
+        return
+    sx, sy = win._drag_start
+    cx, cy = win._drag_cur
+    x, y = min(sx, cx), min(sy, cy)
+    w, h = abs(cx - sx), abs(cy - sy)
+    if w < 3 or h < 3:
+        return
+    cr.set_source_rgba(0.20, 0.60, 1.0, 0.24)
+    cr.rectangle(x, y, w, h)
+    cr.fill()
+    cr.set_source_rgba(0.16, 0.52, 0.90, 0.88)
+    cr.set_line_width(1.0)
+    cr.rectangle(x + 0.5, y + 0.5, w - 1.0, h - 1.0)
+    cr.stroke()
+
+
+def on_flow_selection_changed(win: Any, flow: Gtk.FlowBox) -> None:
+    if win._active_group_flows:
+        sel: list[fs.FileEntry] = []
+        for gf in win._active_group_flows:
+            for c in gf.get_selected_children():
+                if c in win._entry_by_widget:
+                    sel.append(win._entry_by_widget[c])
+        win.selected_entries = sel
+    else:
+        win.selected_entries = [
+            win._entry_by_widget[c] for c in flow.get_selected_children() if c in win._entry_by_widget
+        ]
+    win._rebuild_command_bar_left()
+    win._update_details_pane()
+    win._update_preview_pane()
+
+
+def on_details_selection_changed(win: Any, lb: Gtk.ListBox) -> None:
+    if win._active_group_lists:
+        sel: list[fs.FileEntry] = []
+        for gl in win._active_group_lists:
+            for r in gl.get_selected_rows():
+                if r in win._entry_by_widget:
+                    sel.append(win._entry_by_widget[r])
+        win.selected_entries = sel
+    else:
+        win.selected_entries = [
+            win._entry_by_widget[r] for r in lb.get_selected_rows() if r in win._entry_by_widget
+        ]
+    win._rebuild_command_bar_left()
+    win._update_details_pane()
+    win._update_preview_pane()
+
+
+def scroll_widget_into_view(win: Any, widget: Gtk.Widget) -> bool:
+    try:
+        if widget.get_root() is None:
+            return False
+        widget.grab_focus()
+        parent = widget.get_parent()
+        if parent is None:
+            return False
+        ok, rect = widget.compute_bounds(parent)
+        if not ok:
+            return False
+        vadj = win.content_scroll.get_vadjustment()
+        if vadj is None:
+            return False
+        top = rect.get_y()
+        bottom = top + rect.get_height()
+        cur = vadj.get_value()
+        page = vadj.get_page_size()
+        if page > 0:
+            if top < cur:
+                vadj.set_value(max(0.0, top - 12.0))
+            elif bottom > cur + page:
+                vadj.set_value(max(0.0, bottom - page + 12.0))
+    except Exception:
+        pass
+    return False
+
+
+def select_and_scroll_to_uri(win: Any, target_uri: str) -> fs.FileEntry | None:
+    widget = win._widget_by_uri.get(target_uri)
+    if widget is None:
+        return None
+    entry = win._entry_by_widget.get(widget)
+    if entry is None:
+        return None
+    parent = widget.get_parent()
+    if isinstance(parent, Gtk.FlowBox) and isinstance(widget, Gtk.FlowBoxChild):
+        parent.unselect_all()
+        parent.select_child(widget)
+    elif isinstance(parent, Gtk.ListBox) and isinstance(widget, Gtk.ListBoxRow):
+        parent.unselect_all()
+        parent.select_row(widget)
+    win.selected_entries = [entry]
+    GLib.idle_add(scroll_widget_into_view, win, widget)
+    return entry
+
+
+def restore_selection_uris(win: Any, uris: list[str]) -> None:
+    restored: list[fs.FileEntry] = []
+    for uri in uris:
+        widget = win._widget_by_uri.get(uri)
+        if widget is None:
+            continue
+        entry = win._entry_by_widget.get(widget)
+        if entry is None:
+            continue
+        parent = widget.get_parent()
+        if isinstance(parent, Gtk.FlowBox) and isinstance(widget, Gtk.FlowBoxChild):
+            parent.select_child(widget)
+            restored.append(entry)
+        elif isinstance(parent, Gtk.ListBox) and isinstance(widget, Gtk.ListBoxRow):
+            parent.select_row(widget)
+            restored.append(entry)
+    win.selected_entries = restored
+
+
+def select_all(win: Any) -> None:
+    if win._active_group_lists:
+        for gl in win._active_group_lists:
+            gl.select_all()
+    elif win._active_group_flows:
+        for gf in win._active_group_flows:
+            gf.select_all()
+    elif win._active_listbox is not None:
+        win._active_listbox.select_all()
+    elif win._active_flow is not None:
+        win._active_flow.select_all()
+
+
+def invert_selection(win: Any) -> None:
+    if win._active_listbox is not None:
+        lb = win._active_listbox
+        row = lb.get_first_child()
+        while row is not None:
+            if isinstance(row, Gtk.ListBoxRow):
+                if row.is_selected():
+                    lb.unselect_row(row)
+                else:
+                    lb.select_row(row)
+            row = row.get_next_sibling()
+    elif win._active_flow is not None:
+        fl = win._active_flow
+        child = fl.get_first_child()
+        while child is not None:
+            if isinstance(child, Gtk.FlowBoxChild):
+                if child.is_selected():
+                    fl.unselect_child(child)
+                else:
+                    fl.select_child(child)
+            child = child.get_next_sibling()

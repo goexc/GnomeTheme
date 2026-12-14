@@ -18,6 +18,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 CHUNK_SIZE = 256 * 1024  # 256 KiB streaming I/O buffer
+MAX_EXTRACTED_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB decompression bomb safety cap
+
+
+class ArchiveExtractionLimitError(ValueError):
+    """Raised when actual decompressed bytes exceed the configured safety limit."""
 
 SUPPORTED_TAR_SUFFIXES: tuple[str, ...] = (
     ".tar.gz",
@@ -113,10 +118,98 @@ def default_zip_target(src_paths: list[Path], dest_dir: Path) -> Path:
     return unique_dest_path(dest_dir, candidate, is_dir_hint=False)
 
 
-def safe_member_target(dest_base: Path, member_name: str) -> Path | None:
+def _is_within_dir(base_real: str, candidate_real: str) -> bool:
+    """Return True iff candidate_real equals base_real or lies inside base_real."""
+    b = os.path.normcase(base_real)
+    c = os.path.normcase(candidate_real)
+    if c == b:
+        return True
+    prefix = b if b.endswith(os.sep) else b + os.sep
+    return c.startswith(prefix)
+
+
+def _assert_no_symlink_escape(
+    dest_dir: Path,
+    target: Path,
+    *,
+    allow_target_symlink: bool = False,
+) -> Path:
+    """
+    Verify that target and every existing ancestor up to target.parent stay
+    strictly inside os.path.realpath(dest_dir) after symlink resolution.
+    Raises ValueError on any symlink or lexical escape attempt.
+    """
+    try:
+        dest_real = os.path.realpath(str(dest_dir))
+        dest_abs = os.path.abspath(str(dest_dir))
+        target_abs = os.path.abspath(str(target))
+    except OSError as exc:
+        raise ValueError(f"Unsafe archive target path: {target}") from exc
+
+    if _is_within_dir(dest_real, target_abs):
+        rel = os.path.relpath(target_abs, dest_real)
+    elif _is_within_dir(dest_abs, target_abs):
+        rel = os.path.relpath(target_abs, dest_abs)
+    else:
+        raise ValueError(f"Unsafe archive target outside destination: {target}")
+
+    if rel in ("", ".") or rel == ".." or rel.startswith(".." + os.sep):
+        raise ValueError(f"Unsafe archive target outside destination: {target}")
+
+    parts = [p for p in Path(rel).parts if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        raise ValueError(f"Unsafe archive target outside destination: {target}")
+
+    cur = dest_real
+    for part in parts[:-1]:
+        cur = os.path.join(cur, part)
+        try:
+            real_cur = os.path.realpath(cur)
+        except OSError as exc:
+            raise ValueError(f"Unsafe archive ancestor path: {target}") from exc
+        if not _is_within_dir(dest_real, real_cur):
+            raise ValueError(f"Symlink escape detected in ancestor of {target}")
+
+    cur_target = os.path.join(cur, parts[-1])
+    if not allow_target_symlink:
+        try:
+            real_target = os.path.realpath(cur_target)
+        except OSError as exc:
+            raise ValueError(f"Unsafe archive target path: {target}") from exc
+        if real_target == dest_real or not _is_within_dir(dest_real, real_target):
+            raise ValueError(f"Symlink escape detected for archive target {target}")
+    return Path(cur_target)
+
+
+def _open_file_nofollow_wb(path: Path):
+    """Open a regular file for writing without ever following a symlink."""
+    if path.is_symlink():
+        path.unlink()
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_TRUNC
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = os.open(str(path), flags, 0o644)
+    try:
+        return os.fdopen(fd, "wb")
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def safe_member_target(
+    dest_base: Path,
+    member_name: str,
+    *,
+    is_symlink_member: bool = False,
+) -> Path | None:
     """
     Resolve an archive member path inside dest_base while blocking Zip/Tar Slip
-    path traversal (absolute paths, Windows drive letters, '..' escapes, NUL bytes).
+    path traversal (absolute paths, Windows drive letters, '..' escapes, NUL bytes,
+    and symlink-based escapes across existing ancestors).
     Returns None if the member path is unsafe or empty.
     """
     if not member_name or "\x00" in member_name:
@@ -147,6 +240,24 @@ def safe_member_target(dest_base: Path, member_name: str) -> Path | None:
         return None
     if common != base_resolved or candidate == base_resolved:
         return None
+
+    try:
+        dest_real = os.path.realpath(str(dest_base))
+        cur = dest_real
+        for part in parts[:-1]:
+            cur = os.path.join(cur, part)
+            if os.path.lexists(cur):
+                real_cur = os.path.realpath(cur)
+                if not _is_within_dir(dest_real, real_cur):
+                    return None
+        cur_target = os.path.join(cur, parts[-1])
+        if not is_symlink_member:
+            real_target = os.path.realpath(cur_target)
+            if real_target == dest_real or not _is_within_dir(dest_real, real_target):
+                return None
+    except OSError:
+        return None
+
     return Path(candidate)
 
 
@@ -366,7 +477,10 @@ def _extract_zip(
     archive_path: Path,
     dest_dir: Path,
     ctx: Any,
+    *,
+    max_extracted_bytes: int = MAX_EXTRACTED_BYTES,
 ) -> None:
+    extracted_bytes = 0
     with zipfile.ZipFile(archive_path, "r") as zf:
         infos = zf.infolist()
         file_infos = [i for i in infos if not i.is_dir()]
@@ -395,8 +509,9 @@ def _extract_zip(
 
             if info.is_dir():
                 try:
+                    _assert_no_symlink_escape(dest_dir, target)
                     target.mkdir(parents=True, exist_ok=True)
-                except OSError as exc:
+                except (OSError, ValueError) as exc:
                     ctx.record_error(f"{info.filename}: {exc}")
                 continue
 
@@ -407,6 +522,7 @@ def _extract_zip(
             )
 
             try:
+                _assert_no_symlink_escape(dest_dir, target)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 final_target = target
                 if final_target.exists() or final_target.is_symlink():
@@ -435,7 +551,9 @@ def _extract_zip(
                             ctx.item_done()
                             continue
 
-                with zf.open(info, "r") as in_f, open(final_target, "wb") as out_f:
+                _assert_no_symlink_escape(dest_dir, final_target)
+                bomb_error: ArchiveExtractionLimitError | None = None
+                with zf.open(info, "r") as in_f, _open_file_nofollow_wb(final_target) as out_f:
                     while True:
                         ctx.wait_if_paused()
                         if ctx.is_cancelled():
@@ -443,8 +561,21 @@ def _extract_zip(
                         buf = in_f.read(CHUNK_SIZE)
                         if not buf:
                             break
+                        extracted_bytes += len(buf)
+                        if max_extracted_bytes > 0 and extracted_bytes > max_extracted_bytes:
+                            bomb_error = ArchiveExtractionLimitError(
+                                f"Archive extraction exceeded limit of {max_extracted_bytes} bytes"
+                            )
+                            break
                         out_f.write(buf)
                         ctx.add_bytes(len(buf))
+
+                if bomb_error is not None:
+                    try:
+                        final_target.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise bomb_error
 
                 if ctx.is_cancelled():
                     try:
@@ -455,18 +586,20 @@ def _extract_zip(
 
                 # Restore safe permission bits & mtime if stored in Unix ZIP metadata
                 unix_mode = (info.external_attr >> 16) & 0o777
-                if unix_mode:
+                if unix_mode and not final_target.is_symlink():
                     try:
                         os.chmod(final_target, unix_mode)
                     except OSError:
                         pass
                 mtime = _zip_info_mtime(info)
-                if mtime > 0:
+                if mtime > 0 and not final_target.is_symlink():
                     try:
                         os.utime(final_target, (mtime, mtime))
                     except OSError:
                         pass
                 ctx.item_done()
+            except ArchiveExtractionLimitError:
+                raise
             except Exception as exc:
                 ctx.record_error(f"{info.filename}: {exc}")
                 ctx.item_done()
@@ -479,7 +612,11 @@ def _extract_tar(
     archive_path: Path,
     dest_dir: Path,
     ctx: Any,
+    *,
+    max_extracted_bytes: int = MAX_EXTRACTED_BYTES,
 ) -> None:
+    extracted_bytes = 0
+    dest_real = os.path.realpath(str(dest_dir))
     with tarfile.open(archive_path, "r:*") as tf:
         members = tf.getmembers()
         file_members = [m for m in members if m.isfile()]
@@ -497,7 +634,7 @@ def _extract_tar(
             if ctx.is_cancelled():
                 break
 
-            target = safe_member_target(dest_dir, member.name)
+            target = safe_member_target(dest_dir, member.name, is_symlink_member=member.issym())
             if target is None:
                 cleaned = member.name.replace("\\", "/").strip("/")
                 if cleaned not in ("", "."):
@@ -506,27 +643,47 @@ def _extract_tar(
 
             if member.isdir():
                 try:
+                    _assert_no_symlink_escape(dest_dir, target)
                     target.mkdir(parents=True, exist_ok=True)
-                except OSError as exc:
+                except (OSError, ValueError) as exc:
                     ctx.record_error(f"{member.name}: {exc}")
                 continue
 
             if member.issym():
-                # Allow relative symlinks only if resolved target remains inside dest_dir
+                # Allow relative symlinks only if resolved target (from realpath(parent)) stays inside dest_real
                 try:
                     link_target = member.linkname
-                    if not link_target or os.path.isabs(link_target):
+                    norm_link = (link_target or "").replace("\\", "/")
+                    has_drive = len(norm_link) >= 2 and norm_link[1] == ":" and norm_link[0].isalpha()
+                    if (
+                        not link_target
+                        or "\x00" in link_target
+                        or os.path.isabs(link_target)
+                        or norm_link.startswith("/")
+                        or has_drive
+                    ):
                         ctx.record_error(ctx.t("op.err_unsafe_archive_path", name=member.name))
                         continue
-                    resolved_link = os.path.abspath(os.path.join(str(target.parent), link_target))
-                    base_abs = os.path.abspath(str(dest_dir))
-                    if os.path.commonpath([base_abs, resolved_link]) != base_abs:
+                    _assert_no_symlink_escape(dest_dir, target, allow_target_symlink=True)
+                    real_parent = os.path.realpath(str(target.parent))
+                    if not _is_within_dir(dest_real, real_parent):
+                        ctx.record_error(ctx.t("op.err_unsafe_archive_path", name=member.name))
+                        continue
+                    resolved_link = os.path.realpath(os.path.join(real_parent, link_target))
+                    if not _is_within_dir(dest_real, resolved_link):
                         ctx.record_error(ctx.t("op.err_unsafe_archive_path", name=member.name))
                         continue
                     target.parent.mkdir(parents=True, exist_ok=True)
+                    real_parent_after = os.path.realpath(str(target.parent))
+                    resolved_link_after = os.path.realpath(os.path.join(real_parent_after, link_target))
+                    if not _is_within_dir(dest_real, real_parent_after) or not _is_within_dir(
+                        dest_real, resolved_link_after
+                    ):
+                        ctx.record_error(ctx.t("op.err_unsafe_archive_path", name=member.name))
+                        continue
                     if not target.exists() and not target.is_symlink():
                         os.symlink(link_target, target)
-                except OSError as exc:
+                except (OSError, ValueError) as exc:
                     ctx.record_error(f"{member.name}: {exc}")
                 continue
 
@@ -540,6 +697,7 @@ def _extract_tar(
             )
 
             try:
+                _assert_no_symlink_escape(dest_dir, target)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 final_target = target
                 if final_target.exists() or final_target.is_symlink():
@@ -567,11 +725,13 @@ def _extract_tar(
                             ctx.item_done()
                             continue
 
+                _assert_no_symlink_escape(dest_dir, final_target)
                 in_f = tf.extractfile(member)
                 if in_f is None:
                     ctx.item_done()
                     continue
-                with in_f, open(final_target, "wb") as out_f:
+                bomb_error: ArchiveExtractionLimitError | None = None
+                with in_f, _open_file_nofollow_wb(final_target) as out_f:
                     while True:
                         ctx.wait_if_paused()
                         if ctx.is_cancelled():
@@ -579,8 +739,21 @@ def _extract_tar(
                         buf = in_f.read(CHUNK_SIZE)
                         if not buf:
                             break
+                        extracted_bytes += len(buf)
+                        if max_extracted_bytes > 0 and extracted_bytes > max_extracted_bytes:
+                            bomb_error = ArchiveExtractionLimitError(
+                                f"Archive extraction exceeded limit of {max_extracted_bytes} bytes"
+                            )
+                            break
                         out_f.write(buf)
                         ctx.add_bytes(len(buf))
+
+                if bomb_error is not None:
+                    try:
+                        final_target.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise bomb_error
 
                 if ctx.is_cancelled():
                     try:
@@ -590,17 +763,19 @@ def _extract_tar(
                     break
 
                 safe_mode = member.mode & 0o777
-                if safe_mode:
+                if safe_mode and not final_target.is_symlink():
                     try:
                         os.chmod(final_target, safe_mode)
                     except OSError:
                         pass
-                if member.mtime > 0:
+                if member.mtime > 0 and not final_target.is_symlink():
                     try:
                         os.utime(final_target, (member.mtime, member.mtime))
                     except OSError:
                         pass
                 ctx.item_done()
+            except ArchiveExtractionLimitError:
+                raise
             except Exception as exc:
                 ctx.record_error(f"{member.name}: {exc}")
                 ctx.item_done()
@@ -614,6 +789,8 @@ def extract_archive_worker(
     dest_dir: Path,
     to_subfolder: bool,
     ctx: Any,
+    *,
+    max_extracted_bytes: int = MAX_EXTRACTED_BYTES,
 ) -> Path:
     """
     Async worker extracting .zip or .tar.* into dest_dir (or a new subfolder inside it).
@@ -633,9 +810,9 @@ def extract_archive_worker(
 
     try:
         if is_zip_archive(archive_path):
-            _extract_zip(archive_path, actual_dest, ctx)
+            _extract_zip(archive_path, actual_dest, ctx, max_extracted_bytes=max_extracted_bytes)
         elif is_tar_archive(archive_path):
-            _extract_tar(archive_path, actual_dest, ctx)
+            _extract_tar(archive_path, actual_dest, ctx, max_extracted_bytes=max_extracted_bytes)
         else:
             ctx.record_error(f"Unsupported archive format: {archive_path.name}")
     except Exception as exc:

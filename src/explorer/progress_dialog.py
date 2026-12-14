@@ -24,6 +24,7 @@ import os
 import shutil
 import stat
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -34,7 +35,23 @@ import archive_helper as arch
 
 CHUNK_SIZE = 256 * 1024  # 256 KiB per streaming chunk
 
+def _bootstrap_common_path() -> None:
+    here = Path(__file__).resolve().parent
+    candidates = (
+        here.parent / "apps" / "common",
+        Path.home() / ".local" / "share" / "aero7-apps" / "common",
+        Path("/usr/share/aero7-glass-suite/apps/common"),
+        here,
+    )
+    for cand in reversed(candidates):
+        if cand.is_dir():
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+
+
 _PROGRESS_CSS_LOADED = False
+_AERO7_WINDOW_MOD: Any = None
 
 # 5-language Win7 Progress & Conflict Dialog fallback strings
 _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
@@ -235,94 +252,21 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
     },
 }
 
-_PROGRESS_EXTRA_CSS = """
-/* Authentic Win7 40px emerald-aqua luminous fade-glow progress header */
-.aero7-op-banner {
-  min-height: 40px;
-  padding: 6px 14px;
-  background-color: #167a72;
-  background-image:
-    linear-gradient(
-      112deg,
-      rgba(255, 255, 255, 0.28) 0%,
-      rgba(255, 255, 255, 0.08) 42%,
-      rgba(255, 255, 255, 0.0) 47%,
-      rgba(162, 255, 220, 0.22) 100%
-    ),
-    linear-gradient(
-      to right,
-      #0a5268 0%,
-      #147e74 36%,
-      #2eb482 74%,
-      #78dbb2 100%
-    );
-  border-bottom: 1px solid #0e4f5f;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
-}
-
-.aero7-op-banner.paused {
-  background-color: #a47812;
-  background-image:
-    linear-gradient(
-      112deg,
-      rgba(255, 255, 255, 0.24) 0%,
-      rgba(255, 255, 255, 0.05) 46%,
-      rgba(255, 238, 170, 0.22) 100%
-    ),
-    linear-gradient(to right, #7a540c 0%, #b88818 52%, #e0ba48 100%);
-  border-bottom-color: #6b480a;
-}
-
-.aero7-op-banner.error {
-  background-color: #a4241c;
-  background-image:
-    linear-gradient(
-      112deg,
-      rgba(255, 255, 255, 0.22) 0%,
-      rgba(255, 255, 255, 0.04) 46%,
-      rgba(255, 188, 180, 0.20) 100%
-    ),
-    linear-gradient(to right, #781612 0%, #b42820 52%, #de564c 100%);
-  border-bottom-color: #66120e;
-}
-
-/* Win7 Command-Link Conflict File Preview Tile */
-.aero7-conflict-file-tile {
-  margin-top: 6px;
-  padding: 6px 8px;
-  border-radius: 2px;
-  border: 1px solid #dce6f2;
-  background-color: rgba(246, 250, 255, 0.85);
-}
-
-label.aero7-conflict-fname {
-  color: #101820;
-  font-size: 9.8pt;
-  font-weight: 600;
-}
-
-label.aero7-conflict-fpath {
-  color: #3d5166;
-  font-size: 8.8pt;
-}
-
-label.aero7-conflict-fmeta {
-  color: #4a5c70;
-  font-size: 8.8pt;
-}
-"""
+# Progress & Conflict dialog styles now live in explorer.css (loaded at canonical APP_CSS_PRIORITY = 812)
+_PROGRESS_EXTRA_CSS = ""
 
 
 def _ensure_progress_css() -> None:
     global _PROGRESS_CSS_LOADED
     if _PROGRESS_CSS_LOADED or not _HAS_GTK:
         return
-    display = Gdk.Display.get_default()
-    if display is None:
-        return
-    provider = Gtk.CssProvider()
-    provider.load_from_string(_PROGRESS_EXTRA_CSS)
-    Gtk.StyleContext.add_provider_for_display(display, provider, 816)
+    css_path = Path(__file__).resolve().parent / "explorer.css"
+    ensure_fn = getattr(_AERO7_WINDOW_MOD, "ensure_aero7_css", None)
+    if callable(ensure_fn):
+        ensure_fn(css_path if css_path.is_file() else None)
+    load_fn = getattr(_AERO7_WINDOW_MOD, "load_app_css", None)
+    if callable(load_fn) and css_path.is_file():
+        load_fn(css_path)
     _PROGRESS_CSS_LOADED = True
 
 
@@ -399,11 +343,12 @@ try:
     gi.require_version("Gio", "2.0")
     from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-    try:
-        from aero7_window import Aero7DialogWindow, make_color_icon  # noqa: E402
-    except ImportError:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps" / "common"))
-        from aero7_window import Aero7DialogWindow, make_color_icon  # noqa: E402
+    _bootstrap_common_path()
+    import aero7_window as _a7w  # noqa: E402
+
+    _AERO7_WINDOW_MOD = _a7w
+    Aero7DialogWindow = _a7w.Aero7DialogWindow
+    make_color_icon = _a7w.make_color_icon
 
     _HAS_GTK = True
 except Exception:
@@ -871,11 +816,17 @@ def _scan_path_totals(
 
 
 def _is_same_or_subpath(parent_dir: Path, candidate: Path) -> bool:
-    """True if candidate equals parent_dir or lies inside parent_dir."""
+    """True if candidate equals parent_dir or lies inside parent_dir (resolving symlinks)."""
     try:
-        p_abs = os.path.abspath(str(parent_dir))
-        c_abs = os.path.abspath(str(candidate))
-        return os.path.commonpath([p_abs, c_abs]) == p_abs
+        try:
+            p_real = os.path.realpath(str(parent_dir))
+        except OSError:
+            p_real = os.path.abspath(str(parent_dir))
+        try:
+            c_real = os.path.realpath(str(candidate))
+        except OSError:
+            c_real = os.path.abspath(str(candidate))
+        return os.path.commonpath([p_real, c_real]) == p_real
     except ValueError:
         return False
 
@@ -885,31 +836,45 @@ def _copy_single_file_chunked(
     dest: Path,
     ctx: OperationContext,
 ) -> bool:
-    """Stream src -> dest in CHUNK_SIZE blocks, preserving stat metadata."""
+    """Stream src into a sibling temp file, then atomically replace dest on completion."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(dest.parent),
+        prefix=".aero7-copy-",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
     completed = False
     try:
-        with open(src, "rb") as in_f, open(dest, "wb") as out_f:
-            while True:
-                ctx.wait_if_paused()
-                if ctx.is_cancelled():
-                    break
-                buf = in_f.read(CHUNK_SIZE)
-                if not buf:
-                    break
-                out_f.write(buf)
-                ctx.add_bytes(len(buf))
+        try:
+            out_f = os.fdopen(fd, "wb")
+        except Exception:
+            os.close(fd)
+            raise
+        with out_f:
+            with open(src, "rb") as in_f:
+                while True:
+                    ctx.wait_if_paused()
+                    if ctx.is_cancelled():
+                        break
+                    buf = in_f.read(CHUNK_SIZE)
+                    if not buf:
+                        break
+                    out_f.write(buf)
+                    ctx.add_bytes(len(buf))
+            if not ctx.is_cancelled():
+                out_f.flush()
         if not ctx.is_cancelled():
             try:
-                shutil.copystat(src, dest, follow_symlinks=False)
+                shutil.copystat(src, tmp_path, follow_symlinks=False)
             except OSError:
                 pass
+            os.replace(str(tmp_path), str(dest))
             completed = True
     finally:
         if not completed:
             try:
-                if dest.exists():
-                    dest.unlink()
+                tmp_path.unlink(missing_ok=True)
             except OSError:
                 pass
     return completed
@@ -996,14 +961,15 @@ def _copy_or_move_file(
         if is_move:
             final_dest.parent.mkdir(parents=True, exist_ok=True)
             try:
-                os.replace(src, final_dest)
+                # os.replace atomically replaces a destination symlink itself rather than following it
+                os.replace(str(src), str(final_dest))
                 ctx.add_bytes(src_size)
                 ctx.item_done()
                 return True
             except OSError as exc:
                 if exc.errno != errno.EXDEV:
                     raise
-                # Cross-filesystem move: chunked copy then unlink source
+                # Cross-filesystem move: atomic chunked copy then unlink source
                 ok = _copy_single_file_chunked(src, final_dest, ctx)
                 if ok:
                     src.unlink()
@@ -1061,8 +1027,8 @@ def _copy_or_move_dir(
                 # Fall through to recursive merge/copy if rename rejected
                 pass
 
-    # If destination exists as a regular file/symlink, prompt conflict
-    if (dest_dir.exists() or dest_dir.is_symlink()) and not dest_dir.is_dir():
+    # If destination exists as a symlink (including symlink-to-directory) or regular file, prompt conflict
+    if dest_dir.is_symlink() or (dest_dir.exists() and not dest_dir.is_dir()):
         try:
             st = src_dir.stat()
             src_mtime = st.st_mtime
@@ -1150,9 +1116,9 @@ def _count_copy_move_conflicts(
         if os.path.abspath(str(src_p)) == os.path.abspath(str(target)):
             continue
         if src_p.is_dir() and not src_p.is_symlink():
-            if not target.exists():
+            if not target.exists() and not target.is_symlink():
                 continue
-            if not target.is_dir():
+            if target.is_symlink() or not target.is_dir():
                 conflicts += 1
                 continue
             stack: list[tuple[Path, Path]] = [(src_p, target)]
@@ -1628,6 +1594,8 @@ if _HAS_GTK:
                 close_on_escape=False,
             )
 
+            self._parent_win = parent
+            self._destroyed = False
             self._finished = False
             self._poll_id = 0
             self._auto_close_id = 0
@@ -1835,7 +1803,7 @@ if _HAS_GTK:
             holder: dict[str, Any] = {"action": "cancel", "apply_all": False}
 
             def _present_prompt() -> bool:
-                if self.ctx.is_cancelled() or self._finished:
+                if self._destroyed or self.ctx.is_cancelled() or self._finished:
                     done_ev.set()
                     return False
 
@@ -1903,6 +1871,9 @@ if _HAS_GTK:
             return False
 
         def _on_destroy(self, *_args: Any) -> None:
+            self._destroyed = True
+            if not self._finished:
+                self.ctx.cancel()
             if self._poll_id:
                 try:
                     GLib.source_remove(self._poll_id)
@@ -1917,7 +1888,7 @@ if _HAS_GTK:
                 self._auto_close_id = 0
 
         def _poll_progress(self) -> bool:
-            if self._finished:
+            if self._destroyed or self._finished:
                 self._poll_id = 0
                 return False
 
@@ -2089,11 +2060,14 @@ if _HAS_GTK:
                     pass
                 self._poll_id = 0
 
-            if self._on_complete is not None:
+            if self._on_complete is not None and not getattr(self._parent_win, "_destroyed", False):
                 try:
                     self._on_complete(result)
                 except Exception:
                     pass
+
+            if self._destroyed:
+                return False
 
             if result.errors and not result.cancelled:
                 self.progress_bar.set_fraction(1.0)
@@ -2124,6 +2098,8 @@ if _HAS_GTK:
 
         def _auto_close(self) -> bool:
             self._auto_close_id = 0
+            if self._destroyed:
+                return False
             try:
                 self.close()
             except Exception:

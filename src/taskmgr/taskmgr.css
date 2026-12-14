@@ -1,10 +1,10 @@
 /* ==========================================================================
    Aero7 Task Manager - Aero7 Crystal Glass Frame + 1:1 Windows 10 Interior
-   Loaded at GTK_STYLE_PROVIDER_PRIORITY_USER + 20 so Win10 interior widgets
-   stay 100% razor-sharp without inheriting global Aero7 Win7 pushbutton CSS.
+   Loaded at canonical APP_CSS_PRIORITY (812) so Win10 interior widgets stay
+   100% razor-sharp above chrome (810) while dynamic glass (815) tints the frame.
    ========================================================================== */
 
-/* 1. Outer 4-Sided Translucent Aero7 Crystal Glass Frame (7px glass + 1px outer + 1px client = 9px Win7 125% bezel) */
+/* 1. Outer 4-Sided Translucent Aero7 Crystal Glass Frame (7px glass + 1px outer + 1px client = 9px Win7 125% bezel @ 100% Scale) */
 window.csd.aero7-taskmgr-window,
 window.background.csd.aero7-taskmgr-window {
   border-radius: 7px 7px 6px 6px;
@@ -14,17 +14,17 @@ window.background.csd.aero7-taskmgr-window {
   background-image: linear-gradient(
     to bottom,
     rgba(237, 243, 249, 0.22) 0px,
-    rgba(165, 196, 226, 0.13) 28px,
-    rgba(87, 143, 199, 0.19) 30px,
+    rgba(165, 196, 226, 0.13) 22px,
+    rgba(87, 143, 199, 0.19) 24px,
     rgba(110, 158, 207, 0.22) 100%
   );
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.86),
-    0 18px 46px rgba(7, 19, 34, 0.56),
-    0 6px 16px rgba(0, 0, 0, 0.34),
-    0 1px 3px rgba(0, 0, 0, 0.24);
+    0 14px 40px rgba(7, 19, 34, 0.56),
+    0 5px 13px rgba(0, 0, 0, 0.34),
+    0 1px 2px rgba(0, 0, 0, 0.24);
   color: #141b24;
-  font-family: "Segoe UI", "Noto Sans", sans-serif;
+  font-family: "Segoe UI", "Microsoft YaHei", "Noto Sans", sans-serif;
 }
 
 window.csd.aero7-taskmgr-window:backdrop,
@@ -39,19 +39,23 @@ window.background.csd.aero7-taskmgr-window.aero7-tm-inactive {
   );
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.58),
-    0 4px 12px rgba(0, 0, 0, 0.14),
+    0 4px 14px rgba(0, 0, 0, 0.14),
     0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
 window.csd.aero7-taskmgr-window.maximized,
 window.csd.aero7-taskmgr-window.tiled,
-window.csd.aero7-taskmgr-window.fullscreen {
+window.csd.aero7-taskmgr-window.fullscreen,
+window.csd.aero7-taskmgr-window.maximized:backdrop,
+window.csd.aero7-taskmgr-window.tiled:backdrop,
+window.csd.aero7-taskmgr-window.fullscreen:backdrop {
   border-radius: 0;
   padding: 0;
   border: none;
+  box-shadow: none;
 }
 
-/* Override global ~/.config/gtk-4.0/gtk.css 47px cutout gradient cleanly */
+/* Override global ~/.config/gtk-4.0/gtk.css 53px cutout gradient cleanly */
 window.csd.aero7-taskmgr-window > *,
 window.csd.aero7-taskmgr-window > widget {
   background-color: transparent;
@@ -60,7 +64,7 @@ window.csd.aero7-taskmgr-window > widget {
   box-shadow: none;
 }
 
-/* 2. Top Translucent Aero7 Glass Titlebar (36px 2K@125%, glowing Win7 title + flush caption capsule) */
+/* 2. Top Translucent Aero7 Glass Titlebar (36px Win7 125%, glowing Win7 title + flush caption capsule) */
 window.aero7-taskmgr-window .aero7-tm-titlebar {
   min-height: 36px;
   padding: 0;
@@ -82,7 +86,7 @@ window.aero7-taskmgr-window .aero7-tm-titlebar {
 
 .aero7-tm-title-label {
   color: #081523;
-  font-size: 10.6pt;
+  font-size: 9pt;
   font-weight: 500;
   text-shadow:
     0 0 6px rgba(255, 255, 255, 0.98),
@@ -98,10 +102,21 @@ window.aero7-taskmgr-window.aero7-tm-inactive .aero7-tm-title-label {
     0 0 10px rgba(255, 255, 255, 0.75);
 }
 
-/* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right (34 / 34 / 56 x 25px) */
+/* Flush-top zero-gap Win7 crystal caption capsule at y=0 top-right (34 / 34 / 56 x 24px @ Win7 125%) */
 window.aero7-taskmgr-window .aero7-caption-wrap {
   margin: 0 1px 0 0;
   padding: 0;
+}
+
+window.aero7-taskmgr-window.maximized .aero7-caption-wrap,
+window.aero7-taskmgr-window.tiled .aero7-caption-wrap {
+  margin: 0;
+}
+
+window.aero7-taskmgr-window.maximized .aero7-caption-wrap windowcontrols > button.close,
+window.aero7-taskmgr-window.tiled .aero7-caption-wrap windowcontrols > button.close {
+  border-right-width: 0;
+  border-radius: 0;
 }
 
 window.aero7-taskmgr-window .aero7-caption-wrap windowcontrols {
@@ -112,7 +127,7 @@ window.aero7-taskmgr-window .aero7-caption-wrap windowcontrols {
 
 window.aero7-taskmgr-window .aero7-caption-wrap windowcontrols > button {
   min-width: 34px;
-  min-height: 25px;
+  min-height: 24px;
   padding: 0;
   margin: 0;
 }
@@ -180,7 +195,7 @@ window.aero7-taskmgr-window.aero7-tm-inactive .aero7-tm-client {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.44);
 }
 
-/* 4. Authentic Windows 10 Top Menu Bar (23px crisp flat strip @ 2K@125%, File / Options / View) */
+/* 4. Authentic Windows 10 Top Menu Bar (23px crisp flat strip @ Win7 125%, File / Options / View) */
 window.aero7-taskmgr-window .win10-menubar {
   min-height: 23px;
   padding: 0 3px;
@@ -203,7 +218,7 @@ window.aero7-taskmgr-window button.text-button.win10-menu-btn {
   background-image: none;
   box-shadow: none;
   color: #1a1a1a;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
   outline: none;
   transition: none;
@@ -250,7 +265,7 @@ window.aero7-taskmgr-window entry.win10-filter-entry {
   background-image: none;
   box-shadow: none;
   color: #111111;
-  font-size: 8.7pt;
+  font-size: 8.5pt;
 }
 
 window.aero7-taskmgr-window entry.win10-filter-entry:focus-within {
@@ -371,13 +386,13 @@ window.aero7-taskmgr-window.aero7-tm-inactive button.win10-perf-card.selected {
 
 .win10-card-title {
   color: #111111;
-  font-size: 10.2pt;
+  font-size: 9.5pt;
   font-weight: 500;
 }
 
 .win10-card-sub {
   color: #555555;
-  font-size: 8.5pt;
+  font-size: 8pt;
   font-weight: 400;
 }
 
@@ -388,31 +403,31 @@ window.aero7-taskmgr-window.aero7-tm-inactive button.win10-perf-card.selected {
 
 .win10-perf-big-title {
   color: #111111;
-  font-size: 18.5pt;
+  font-size: 16pt;
   font-weight: 400;
 }
 
 .win10-perf-hw-model {
   color: #333333;
-  font-size: 10pt;
+  font-size: 9pt;
   font-weight: 400;
 }
 
 .win10-stat-label {
   color: #666666;
-  font-size: 8.6pt;
+  font-size: 8.2pt;
   font-weight: 400;
 }
 
 .win10-stat-value {
   color: #111111;
-  font-size: 15.6pt;
+  font-size: 14pt;
   font-weight: 400;
 }
 
 .win10-stat-value-sm {
   color: #111111;
-  font-size: 13pt;
+  font-size: 11.5pt;
   font-weight: 400;
 }
 
@@ -422,12 +437,12 @@ window.aero7-taskmgr-window.aero7-tm-inactive button.win10-perf-card.selected {
 
 .win10-spec-key {
   color: #666666;
-  font-size: 8.8pt;
+  font-size: 8.2pt;
 }
 
 .win10-spec-val {
   color: #111111;
-  font-size: 8.9pt;
+  font-size: 8.4pt;
   font-weight: 500;
 }
 
@@ -455,7 +470,7 @@ window.aero7-taskmgr-window.aero7-tm-inactive button.win10-perf-card.selected {
   margin: 3px 7px 3px 0;
 }
 
-/* 9. Authentic Windows 10 Bottom Footer Bar (40px @ 2K@125%, #F0F0F0) */
+/* 9. Authentic Windows 10 Bottom Footer Bar (40px @ Win7 125%, #F0F0F0) */
 window.aero7-taskmgr-window .win10-footer {
   min-height: 40px;
   padding: 6px 12px;
@@ -473,7 +488,7 @@ window.aero7-taskmgr-window button.win10-details-toggle {
   background-image: none;
   box-shadow: none;
   color: #1a1a1a;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
   transition: none;
 }
@@ -503,7 +518,7 @@ window.win10-dialog button.text-button.win10-action-btn {
   background-image: none;
   box-shadow: none;
   color: #111111;
-  font-size: 9.2pt;
+  font-size: 9pt;
   font-weight: 400;
   transition: background-color 80ms ease, border-color 80ms ease;
 }
@@ -566,7 +581,7 @@ window.aero7-taskmgr-window button.text-button.win10-action-btn:disabled {
   background-image: none;
   box-shadow: none;
   color: #1a1a1a;
-  font-size: 9.4pt;
+  font-size: 9pt;
 }
 
 .win10-compact-list row:hover {
@@ -585,28 +600,28 @@ window.aero7-taskmgr-window button.text-button.win10-action-btn:disabled {
 
 .win10-compact-empty {
   color: #666666;
-  font-size: 9.2pt;
+  font-size: 9pt;
   padding: 24px;
 }
 
 /* 11. M12 Win32MenuPopover Compact Density Tuning for Task Manager */
 popover.aero7-win32-menu.win10-win32-menu button.aero7-win32-menu-row {
   min-height: 23px;
-  font-size: 9.3pt;
+  font-size: 9pt;
 }
 
 popover.aero7-win32-menu.win10-win32-menu label.aero7-menu-label {
-  font-size: 9.3pt;
+  font-size: 9pt;
 }
 
 popover.aero7-win32-menu.win10-win32-menu label.aero7-menu-shortcut {
-  font-size: 8.5pt;
+  font-size: 8.2pt;
 }
 
 /* 12. Win10 Modal Dialogs (Aero7 Glass Frame + Crisp Win10 Interior) */
 window.win10-dialog {
   color: #111111;
-  font-family: "Segoe UI", "Noto Sans", sans-serif;
+  font-family: "Segoe UI", "Microsoft YaHei", "Noto Sans", sans-serif;
 }
 
 .win10-dlg-body {
@@ -629,7 +644,7 @@ window.win10-dialog entry.win10-dlg-entry {
   background-image: none;
   box-shadow: none;
   color: #111111;
-  font-size: 8.8pt;
+  font-size: 8.5pt;
 }
 
 window.win10-dialog entry.win10-dlg-entry:focus-within {

@@ -45,6 +45,21 @@ except ImportError:  # Windows / non-POSIX dev hosts
     grp = None  # type: ignore[assignment]
     pwd = None  # type: ignore[assignment]
 
+def _bootstrap_common_path() -> None:
+    here = Path(__file__).resolve().parent
+    candidates = (
+        here.parent / "apps" / "common",
+        Path.home() / ".local" / "share" / "aero7-apps" / "common",
+        Path("/usr/share/aero7-glass-suite/apps/common"),
+        here,
+    )
+    for cand in reversed(candidates):
+        if cand.is_dir():
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+
+
 _HAS_GTK = False
 _HAS_PROPSHEET_BASE = False
 _PROPS_CSS_LOADED = False
@@ -57,11 +72,8 @@ try:
     gi.require_version("Gio", "2.0")
     from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-    try:
-        import aero7_window as _a7w  # noqa: E402
-    except ImportError:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps" / "common"))
-        import aero7_window as _a7w  # noqa: E402
+    _bootstrap_common_path()
+    import aero7_window as _a7w  # noqa: E402
 
     Aero7DialogWindow = _a7w.Aero7DialogWindow
     make_color_icon = _a7w.make_color_icon
@@ -434,71 +446,21 @@ _EXT_MIME_FALLBACK: dict[str, str] = {
     ".webm": "video/webm",
 }
 
-_PROPS_EXTRA_CSS = """
-.aero7-props-sheet-wrap {
-  padding: 10px 11px 6px 11px;
-  background-color: #f0f0f0;
-}
-
-.aero7-props-page {
-  padding: 13px 15px;
-  background-color: #ffffff;
-  color: #101820;
-}
-
-.aero7-props-details-header {
-  padding: 4px 8px;
-  background-color: #f5f7fa;
-  background-image: linear-gradient(to bottom, #ffffff 0%, #f1f4f8 50%, #e5ebf2 100%);
-  border-bottom: 1px solid #c6d0dc;
-}
-
-label.aero7-props-details-col {
-  color: #243850;
-  font-size: 9.2pt;
-  font-weight: 600;
-}
-
-.aero7-props-details-row {
-  padding: 4px 8px;
-  border-bottom: 1px solid #eef2f6;
-  background-color: #ffffff;
-}
-
-.aero7-props-details-row.alt {
-  background-color: #fafcfe;
-}
-
-label.aero7-props-details-key {
-  color: #4c5d70;
-  font-size: 9.3pt;
-}
-
-label.aero7-props-details-val {
-  color: #101820;
-  font-size: 9.3pt;
-}
-
-.aero7-props-group-inner {
-  padding: 8px 10px 9px 10px;
-}
-
-.aero7-props-attr-row checkbutton {
-  font-size: 9.6pt;
-}
-"""
+# Properties dialog styles now live in explorer.css (loaded at canonical APP_CSS_PRIORITY = 812)
+_PROPS_EXTRA_CSS = ""
 
 
 def _ensure_props_css() -> None:
     global _PROPS_CSS_LOADED
     if _PROPS_CSS_LOADED or not _HAS_GTK:
         return
-    display = Gdk.Display.get_default()
-    if display is None:
-        return
-    provider = Gtk.CssProvider()
-    provider.load_from_string(_PROPS_EXTRA_CSS)
-    Gtk.StyleContext.add_provider_for_display(display, provider, 816)
+    css_path = Path(__file__).resolve().parent / "explorer.css"
+    ensure_fn = getattr(_a7w, "ensure_aero7_css", None)
+    if callable(ensure_fn):
+        ensure_fn(css_path if css_path.is_file() else None)
+    load_fn = getattr(_a7w, "load_app_css", None)
+    if callable(load_fn) and css_path.is_file():
+        load_fn(css_path)
     _PROPS_CSS_LOADED = True
 
 

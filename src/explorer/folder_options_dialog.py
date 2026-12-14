@@ -29,6 +29,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+def _bootstrap_common_path() -> None:
+    here = Path(__file__).resolve().parent
+    candidates = (
+        here.parent / "apps" / "common",
+        Path.home() / ".local" / "share" / "aero7-apps" / "common",
+        Path("/usr/share/aero7-glass-suite/apps/common"),
+        here,
+    )
+    for cand in reversed(candidates):
+        if cand.is_dir():
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+
+
 _HAS_GTK = False
 _HAS_PROPSHEET_BASE = False
 _FOPT_CSS_LOADED = False
@@ -41,11 +56,8 @@ try:
     gi.require_version("Gio", "2.0")
     from gi.repository import Gdk, Gtk  # noqa: E402
 
-    try:
-        import aero7_window as _a7w  # noqa: E402
-    except ImportError:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps" / "common"))
-        import aero7_window as _a7w  # noqa: E402
+    _bootstrap_common_path()
+    import aero7_window as _a7w  # noqa: E402
 
     Aero7DialogWindow = _a7w.Aero7DialogWindow
     make_color_icon = _a7w.make_color_icon
@@ -74,6 +86,7 @@ class FolderOptionsState:
     show_preview_pane: bool = False
     single_click_open: bool = False
     show_file_icon_on_thumb: bool = True
+    open_in_new_window: bool = False
 
 
 def default_folder_options() -> FolderOptionsState:
@@ -88,6 +101,7 @@ def default_folder_options() -> FolderOptionsState:
         show_preview_pane=False,
         single_click_open=False,
         show_file_icon_on_thumb=True,
+        open_in_new_window=False,
     )
 
 
@@ -292,64 +306,21 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
     },
 }
 
-_FOPT_EXTRA_CSS = """
-.aero7-fopt-sheet-wrap {
-  padding: 10px 11px 6px 11px;
-  background-color: #f0f0f0;
-}
-
-.aero7-fopt-page {
-  padding: 12px 14px;
-  background-color: #ffffff;
-  color: #101820;
-}
-
-.aero7-fopt-group-inner {
-  padding: 8px 10px 9px 10px;
-}
-
-label.aero7-fopt-desc {
-  color: #24303e;
-  font-size: 9.2pt;
-}
-
-label.aero7-fopt-adv-hdr {
-  color: #101820;
-  font-size: 9.4pt;
-  font-weight: 400;
-}
-
-.aero7-fopt-tree-box {
-  padding: 4px 6px;
-  background-color: #ffffff;
-}
-
-.aero7-fopt-tree-row {
-  padding: 2px 4px;
-}
-
-label.aero7-fopt-branch-lbl {
-  color: #101820;
-  font-size: 9.4pt;
-  font-weight: 500;
-}
-
-.aero7-fopt-tree-box checkbutton {
-  font-size: 9.4pt;
-}
-"""
+# Folder Options styles now live in explorer.css (loaded at canonical APP_CSS_PRIORITY = 812)
+_FOPT_EXTRA_CSS = ""
 
 
 def _ensure_fopt_css() -> None:
     global _FOPT_CSS_LOADED
     if _FOPT_CSS_LOADED or not _HAS_GTK:
         return
-    display = Gdk.Display.get_default()
-    if display is None:
-        return
-    provider = Gtk.CssProvider()
-    provider.load_from_string(_FOPT_EXTRA_CSS)
-    Gtk.StyleContext.add_provider_for_display(display, provider, 816)
+    css_path = Path(__file__).resolve().parent / "explorer.css"
+    ensure_fn = getattr(_a7w, "ensure_aero7_css", None)
+    if callable(ensure_fn):
+        ensure_fn(css_path if css_path.is_file() else None)
+    load_fn = getattr(_a7w, "load_app_css", None)
+    if callable(load_fn) and css_path.is_file():
+        load_fn(css_path)
     _FOPT_CSS_LOADED = True
 
 
@@ -545,7 +516,8 @@ if _HAS_GTK:
             rb_same = Gtk.CheckButton(label=t("fopt.browse_same_window"))
             rb_new = Gtk.CheckButton(label=t("fopt.browse_new_window"))
             rb_new.set_group(rb_same)
-            rb_same.set_active(True)
+            rb_same.connect("toggled", self._on_browse_mode_toggled)
+            rb_new.connect("toggled", self._on_browse_mode_toggled)
             self._rb_same_window = rb_same
             self._rb_new_window = rb_new
             col_browse.append(rb_same)
@@ -698,8 +670,9 @@ if _HAS_GTK:
                 if self._rb_show_hidden is not None and self._rb_hide_hidden is not None:
                     self._rb_show_hidden.set_active(bool(st.show_hidden))
                     self._rb_hide_hidden.set_active(not bool(st.show_hidden))
-                if self._rb_same_window is not None:
-                    self._rb_same_window.set_active(True)
+                if self._rb_same_window is not None and self._rb_new_window is not None:
+                    self._rb_new_window.set_active(bool(st.open_in_new_window))
+                    self._rb_same_window.set_active(not bool(st.open_in_new_window))
             finally:
                 self._syncing_controls = False
             self._update_dirty()
@@ -719,6 +692,12 @@ if _HAS_GTK:
                         w.set_active(bool(active))
             finally:
                 self._syncing_controls = False
+            self._update_dirty()
+
+        def _on_browse_mode_toggled(self, _btn: Gtk.CheckButton) -> None:
+            if self._syncing_controls or self._rb_new_window is None:
+                return
+            self._staged_state.open_in_new_window = bool(self._rb_new_window.get_active())
             self._update_dirty()
 
         def _on_click_mode_toggled(self, _btn: Gtk.CheckButton) -> None:

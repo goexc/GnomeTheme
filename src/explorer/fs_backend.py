@@ -650,14 +650,15 @@ def list_subdirectories(path: str, limit: int = 36, show_hidden: bool = False) -
 
 def unique_dest_path(dest_dir: Path, name: str) -> Path:
     cand = dest_dir / name
-    if not cand.exists():
+    if not cand.exists() and not cand.is_symlink():
         return cand
-    stem = cand.stem if not cand.is_dir() else name
-    suffix = cand.suffix if not cand.is_dir() else ""
+    is_dir = cand.is_dir() and not cand.is_symlink()
+    stem = cand.stem if not is_dir else name
+    suffix = cand.suffix if not is_dir else ""
     idx = 2
     while True:
         cand = dest_dir / f"{stem} ({idx}){suffix}"
-        if not cand.exists():
+        if not cand.exists() and not cand.is_symlink():
             return cand
         idx += 1
 
@@ -861,6 +862,37 @@ def trash_entries(entries: list[FileEntry]) -> int:
     return count
 
 
+def _gio_delete_recursive(gfile: Gio.File) -> None:
+    """Recursively delete a Gio.File so non-empty folders in trash:/// or GVFS succeed."""
+    try:
+        info = gfile.query_info(
+            "standard::type",
+            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+            None,
+        )
+        if info.get_file_type() == Gio.FileType.DIRECTORY:
+            enum = gfile.enumerate_children(
+                "standard::name,standard::type",
+                Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+                None,
+            )
+            try:
+                while True:
+                    child_info = enum.next_file(None)
+                    if child_info is None:
+                        break
+                    child = gfile.get_child(child_info.get_name())
+                    if child_info.get_file_type() == Gio.FileType.DIRECTORY:
+                        _gio_delete_recursive(child)
+                    else:
+                        child.delete(None)
+            finally:
+                enum.close(None)
+    except Exception:
+        pass
+    gfile.delete(None)
+
+
 def delete_permanently(entries: list[FileEntry]) -> int:
     count = 0
     for e in entries:
@@ -868,17 +900,19 @@ def delete_permanently(entries: list[FileEntry]) -> int:
             if e.path and Path(e.path).is_dir() and not Path(e.path).is_symlink():
                 shutil.rmtree(e.path)
             else:
-                Gio.File.new_for_uri(e.uri).delete(None)
+                _gio_delete_recursive(Gio.File.new_for_uri(e.uri))
             count += 1
         except Exception:
             pass
     return count
 
 
-def restore_from_trash(entries: list[FileEntry]) -> int:
+def restore_from_trash_detailed(entries: list[FileEntry]) -> tuple[int, list[str]]:
     count = 0
+    errors: list[str] = []
     for e in entries:
         if not e.trash_orig_path:
+            errors.append(f"{e.display_name}: original path unavailable")
             continue
         try:
             src = Gio.File.new_for_uri(e.uri)
@@ -888,8 +922,13 @@ def restore_from_trash(entries: list[FileEntry]) -> int:
             dst = Gio.File.new_for_path(str(dst_path))
             src.move(dst, Gio.FileCopyFlags.NONE, None, None, None)
             count += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            errors.append(f"{e.display_name}: {exc}")
+    return count, errors
+
+
+def restore_from_trash(entries: list[FileEntry]) -> int:
+    count, _errors = restore_from_trash_detailed(entries)
     return count
 
 

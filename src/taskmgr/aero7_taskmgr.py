@@ -4,8 +4,8 @@ Aero7 Task Manager - 1:1 Windows 10 Task Manager with Aero7 Crystal Glass Frame
 Engineered natively for AlmaLinux 10 (GNOME 47-49 / GTK 4.16 / PyGObject / Cairo).
 
 Features:
-  - Aero7 4-sided 6px translucent crystal glass window frame + glowing 30px titlebar
-    (auto-paired with Mutter real-time Gaussian blur + screen-space parallax shader)
+  - Aero7 4-sided 7px translucent crystal glass frame (9px bezel) + glowing 36px titlebar
+    (ADR-0003 Win7 125% @ 100% scale, paired with Mutter real-time blur + parallax shader)
   - 1:1 Windows 10 interior: File/Options/View menu bar, sharp 1px 6-tab strip
     (Processes, Performance, Startup, Users, Details, Services), Compact/Detailed mode
     toggle, Summary View (double-click any Performance graph), Ctrl+F live filter,
@@ -39,6 +39,7 @@ import sys
 import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -51,6 +52,23 @@ gi.require_version("Gio", "2.0")
 gi.require_version("Pango", "1.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+
+def _bootstrap_common_path() -> None:
+    here = Path(__file__).resolve().parent
+    candidates = (
+        here.parent / "apps" / "common",
+        Path.home() / ".local" / "share" / "aero7-apps" / "common",
+        Path("/usr/share/aero7-glass-suite/apps/common"),
+        here,
+    )
+    for cand in reversed(candidates):
+        if cand.is_dir():
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+
+
+_bootstrap_common_path()
 
 import sys_backend as backend  # noqa: E402
 from charts import (  # noqa: E402
@@ -66,29 +84,16 @@ from i18n import I18n, load_aero7_gsettings  # noqa: E402
 from prefs import VALID_TABS, TaskMgrPrefs, load_prefs, save_prefs  # noqa: E402
 from win10_table import ColumnDef, TableRow, Win10Table, Win10TabStrip  # noqa: E402
 
-try:
-    from aero7_window import (  # noqa: E402
-        GLASS_GSETTINGS_KEYS,
-        Aero7DialogWindow,
-        Win32MenuPopover,
-        ensure_aero7_css,
-        ensure_dynamic_glass_sync,
-        make_color_icon,
-        refresh_dynamic_glass_css,
-        show_aero7_confirm_dialog,
-    )
-except ImportError:
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps" / "common"))
-    from aero7_window import (  # noqa: E402
-        GLASS_GSETTINGS_KEYS,
-        Aero7DialogWindow,
-        Win32MenuPopover,
-        ensure_aero7_css,
-        ensure_dynamic_glass_sync,
-        make_color_icon,
-        refresh_dynamic_glass_css,
-        show_aero7_confirm_dialog,
-    )
+from aero7_window import (  # noqa: E402
+    Aero7AppWindow,
+    Aero7DialogWindow,
+    Win32MenuPopover,
+    ensure_aero7_css,
+    load_app_css,
+    make_color_icon,
+    show_aero7_confirm_dialog,
+    snap_logical_dimension,
+)
 
 
 APP_ID = "org.aero7.TaskManager"
@@ -280,7 +285,7 @@ def _nice_to_label(nice: int, i18n: I18n) -> str:
 # Main Task Manager Window
 # ---------------------------------------------------------------------------
 
-class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
+class Aero7TaskManagerWindow(Aero7AppWindow):
     def __init__(
         self,
         app: Gtk.Application,
@@ -288,34 +293,42 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         start_compact: bool | None = None,
         initial_perf_card: str | None = None,
     ) -> None:
-        super().__init__(application=app)
         self._initializing: bool = True
+        self._destroyed: bool = False
         self._prefs: TaskMgrPrefs = load_prefs()
         self._prefs_save_id: int = 0
-        self._gsettings_signal_ids: list[tuple[Any, int]] = []
+        self._warmup_id: int = 0
 
         self._saved_size: tuple[int, int] = (self._prefs.window_width, self._prefs.window_height)
         self._is_maximized: bool = self._prefs.maximized
-        self.set_default_size(*self._saved_size)
-        self.set_size_request(360, 240)
-        self.add_css_class("aero7-taskmgr-window")
+        super().__init__(
+            app,
+            title="Task Manager",
+            icon_name="utilities-system-monitor",
+            width=self._saved_size[0],
+            height=self._saved_size[1],
+            extra_css=Path(__file__).resolve().parent / "taskmgr.css",
+            custom_titlebar=True,
+            custom_client=True,
+            window_css_class="aero7-taskmgr-window",
+            add_default_window_class=False,
+        )
+        self.set_size_request(560, 400)
 
-        self.gsettings = load_aero7_gsettings()
+        if self.gsettings is None:
+            self.gsettings = load_aero7_gsettings()
         self.i18n = I18n(self.gsettings)
-        ensure_dynamic_glass_sync(self.gsettings)
-        if self.gsettings is not None:
-            for sig_key, cb in (
-                ("changed::theme-language", self._on_lang_changed),
-                *((f"changed::{k}", self._on_glass_setting_changed) for k in GLASS_GSETTINGS_KEYS),
-            ):
-                try:
-                    hid = self.gsettings.connect(sig_key, cb)
-                    if hid:
-                        self._gsettings_signal_ids.append((self.gsettings, int(hid)))
-                except Exception:
-                    pass
+        self.connect_gsettings_signal("changed::theme-language", self._on_lang_changed)
 
-        self.telemetry = backend.SystemTelemetry(lang=self.i18n.lang)
+        self._telemetry_executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="aero7-tm-telemetry",
+        )
+        self._sample_inflight: bool = False
+        self._sample_pending_force: bool = False
+        self._startup_req_seq: int = 0
+        self._desktop_index_seq: int = 0
+        self.telemetry = backend.SystemTelemetry(lang=self.i18n.lang, defer_desktop_index=True)
 
         # UI State (CLI flags override persisted prefs when explicitly supplied)
         if initial_tab and initial_tab in VALID_TABS:
@@ -407,9 +420,10 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
         self._initializing = False
 
-        # Immediate initial sample + warm-up second tick shortly after so CPU deltas appear fast
+        # Async desktop-index warm + initial sample + warm-up second tick so CPU deltas appear fast
+        self._reload_desktop_index_async(self.i18n.lang, set_lang=False)
         self._sample_and_render()
-        GLib.timeout_add(350, self._warmup_tick)
+        self._warmup_id = GLib.timeout_add(350, self._warmup_tick)
         self._restart_timer()
 
     def _t(self, key: str, **kwargs: Any) -> str:
@@ -472,6 +486,8 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _flush_prefs_timer(self) -> bool:
         self._prefs_save_id = 0
+        if self._destroyed:
+            return False
         self._save_prefs_now()
         return False
 
@@ -479,15 +495,21 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         if self._prefs_save_id:
             GLib.Source.remove(self._prefs_save_id)
             self._prefs_save_id = 0
+        if self._destroyed:
+            return
         self._prefs = self._capture_prefs()
         save_prefs(self._prefs)
 
     def _restore_maximized_idle(self) -> bool:
+        if self._destroyed:
+            return False
         if not self.compact_mode and not self.summary_view:
             self.maximize()
         return False
 
     def _apply_always_on_top_idle(self) -> bool:
+        if self._destroyed:
+            return False
         self._apply_always_on_top()
         return False
 
@@ -523,9 +545,6 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self._is_maximized = bool(self.is_maximized())
             self._schedule_save_prefs()
 
-    def _on_glass_setting_changed(self, settings: Gio.Settings, _key: str = "") -> None:
-        refresh_dynamic_glass_css(settings=settings)
-
     def _on_window_active_changed(self, *_args: Any) -> None:
         active = bool(self.is_active())
         if active:
@@ -548,33 +567,35 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _build_ui(self) -> None:
         # 1. Translucent Aero7 Crystal Glass Titlebar (30px + flush-top Win7 caption capsule)
-        self.titlebar_handle = Gtk.WindowHandle()
-        self.titlebar_handle.add_css_class("aero7-tm-titlebar")
+        self.titlebar_overlay = Gtk.Overlay()
+        self.titlebar_overlay.add_css_class("aero7-tm-titlebar")
 
-        title_overlay = Gtk.Overlay()
-        self.titlebar_handle.set_child(title_overlay)
+        self.titlebar_handle = Gtk.WindowHandle()
+        self.titlebar_handle.set_hexpand(True)
+        self.titlebar_handle.set_vexpand(True)
+        self.titlebar_overlay.set_child(self.titlebar_handle)
 
         title_left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         title_left.add_css_class("aero7-tm-title-left")
         title_left.set_valign(Gtk.Align.CENTER)
         title_left.set_halign(Gtk.Align.START)
 
-        title_icon = make_color_icon("utilities-system-monitor", 18, "aero7-tm-title-icon")
+        title_icon = make_color_icon("utilities-system-monitor", 16, "aero7-tm-title-icon")
         title_left.append(title_icon)
 
         self.title_label = Gtk.Label(label=self._t("app.title"))
         self.title_label.add_css_class("aero7-tm-title-label")
         title_left.append(self.title_label)
-        title_overlay.set_child(title_left)
+        self.titlebar_handle.set_child(title_left)
 
         caption_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         caption_wrap.add_css_class("aero7-caption-wrap")
         caption_wrap.set_halign(Gtk.Align.END)
         caption_wrap.set_valign(Gtk.Align.START)
         caption_wrap.append(Gtk.WindowControls(side=Gtk.PackType.END))
-        title_overlay.add_overlay(caption_wrap)
+        self.titlebar_overlay.add_overlay(caption_wrap)
 
-        self.set_titlebar(self.titlebar_handle)
+        self.set_titlebar(self.titlebar_overlay)
 
         # 2. Etched Double-Bevel Solid Opaque Win10 Client Interior
         self.client_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -715,6 +736,10 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         self.compact_list.connect("row-selected", lambda *_a: self._sync_footer_action())
         sc.set_child(self.compact_list)
         self._compact_row_groups: dict[Gtk.ListBoxRow, backend.ProcessGroup] = {}
+        self._compact_rows_by_key: dict[str, tuple[Gtk.ListBoxRow, Gtk.Image, Gtk.Label, str, str]] = {}
+        self._compact_row_order: list[str] = []
+        self._compact_empty_row: Gtk.ListBoxRow | None = None
+        self._compact_empty_lbl: Gtk.Label | None = None
         self.main_stack.add_named(sc, "compact")
 
     # -----------------------------------------------------------------------
@@ -723,13 +748,13 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _build_processes_page(self) -> None:
         self.proc_cols = [
-            ColumnDef("name", self._t("col.name"), 316, min_width=140, align="left", is_heatmap=False),
-            ColumnDef("status", self._t("col.status"), 78, min_width=56, align="left", is_heatmap=False),
-            ColumnDef("cpu", self._t("col.cpu"), 78, min_width=64, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("memory", self._t("col.memory"), 94, min_width=70, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("disk", self._t("col.disk"), 86, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("network", self._t("col.network"), 86, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("gpu", self._t("col.gpu"), 72, min_width=58, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("name", self._t("col.name"), 252, min_width=120, align="left", is_heatmap=False),
+            ColumnDef("status", self._t("col.status"), 66, min_width=48, align="left", is_heatmap=False),
+            ColumnDef("cpu", self._t("col.cpu"), 64, min_width=54, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("memory", self._t("col.memory"), 76, min_width=60, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("disk", self._t("col.disk"), 70, min_width=56, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("network", self._t("col.network"), 70, min_width=56, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("gpu", self._t("col.gpu"), 58, min_width=48, align="right", is_heatmap=True, header_metric="0%"),
         ]
         self.proc_table = Win10Table(
             self.proc_cols,
@@ -1114,11 +1139,11 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         box.append(self.lbl_startup_bios)
 
         self.startup_cols = [
-            ColumnDef("name", self._t("col.name"), 260, min_width=130),
-            ColumnDef("publisher", self._t("col.publisher"), 160, min_width=90),
-            ColumnDef("status", self._t("col.status"), 96, min_width=70),
-            ColumnDef("impact", self._t("col.impact"), 110, min_width=80),
-            ColumnDef("command", self._t("col.command"), 260, min_width=120),
+            ColumnDef("name", self._t("col.name"), 208, min_width=110),
+            ColumnDef("publisher", self._t("col.publisher"), 128, min_width=80),
+            ColumnDef("status", self._t("col.status"), 78, min_width=60),
+            ColumnDef("impact", self._t("col.impact"), 88, min_width=68),
+            ColumnDef("command", self._t("col.command"), 208, min_width=100),
         ]
         self.startup_table = Win10Table(
             self.startup_cols,
@@ -1137,14 +1162,14 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _build_users_page(self) -> None:
         self.users_cols = [
-            ColumnDef("user", self._t("col.user"), 225, min_width=120, align="left", is_heatmap=False),
-            ColumnDef("sid", self._t("col.session_id"), 54, min_width=44, align="right", is_heatmap=False),
-            ColumnDef("status", self._t("col.status"), 86, min_width=64, align="left", is_heatmap=False),
-            ColumnDef("session", self._t("col.session"), 132, min_width=78, align="left", is_heatmap=False),
-            ColumnDef("cpu", self._t("col.cpu"), 76, min_width=62, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("memory", self._t("col.memory"), 92, min_width=70, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("disk", self._t("col.disk"), 84, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("network", self._t("col.network"), 84, min_width=66, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("user", self._t("col.user"), 180, min_width=100, align="left", is_heatmap=False),
+            ColumnDef("sid", self._t("col.session_id"), 46, min_width=38, align="right", is_heatmap=False),
+            ColumnDef("status", self._t("col.status"), 70, min_width=54, align="left", is_heatmap=False),
+            ColumnDef("session", self._t("col.session"), 106, min_width=66, align="left", is_heatmap=False),
+            ColumnDef("cpu", self._t("col.cpu"), 62, min_width=52, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("memory", self._t("col.memory"), 74, min_width=58, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("disk", self._t("col.disk"), 68, min_width=54, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("network", self._t("col.network"), 68, min_width=54, align="right", is_heatmap=True, header_metric="0%"),
         ]
         self.users_table = Win10Table(
             self.users_cols,
@@ -1165,15 +1190,15 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _build_details_page(self) -> None:
         self.details_cols = [
-            ColumnDef("name", self._t("col.name"), 195, min_width=120),
-            ColumnDef("pid", self._t("col.pid"), 68, min_width=52, align="right"),
-            ColumnDef("status", self._t("col.status"), 84, min_width=64),
-            ColumnDef("user", self._t("col.user"), 96, min_width=72),
-            ColumnDef("cpu", self._t("col.cpu"), 62, min_width=52, align="right"),
-            ColumnDef("memory", self._t("col.memory"), 96, min_width=74, align="right"),
-            ColumnDef("threads", self._t("col.threads"), 62, min_width=52, align="right"),
-            ColumnDef("nice", self._t("col.nice"), 82, min_width=62),
-            ColumnDef("description", self._t("col.description"), 260, min_width=120),
+            ColumnDef("name", self._t("col.name"), 156, min_width=100),
+            ColumnDef("pid", self._t("col.pid"), 56, min_width=44, align="right"),
+            ColumnDef("status", self._t("col.status"), 68, min_width=52),
+            ColumnDef("user", self._t("col.user"), 78, min_width=60),
+            ColumnDef("cpu", self._t("col.cpu"), 52, min_width=44, align="right"),
+            ColumnDef("memory", self._t("col.memory"), 78, min_width=60, align="right"),
+            ColumnDef("threads", self._t("col.threads"), 52, min_width=44, align="right"),
+            ColumnDef("nice", self._t("col.nice"), 66, min_width=52),
+            ColumnDef("description", self._t("col.description"), 208, min_width=100),
         ]
         self.details_table = Win10Table(
             self.details_cols,
@@ -1193,12 +1218,12 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _build_services_page(self) -> None:
         self.services_cols = [
-            ColumnDef("name", self._t("col.name"), 195, min_width=120),
-            ColumnDef("pid", self._t("col.pid"), 68, min_width=52, align="right"),
-            ColumnDef("description", self._t("col.description"), 340, min_width=150),
-            ColumnDef("status", self._t("col.status"), 90, min_width=68),
-            ColumnDef("startup", self._t("col.startup_type"), 88, min_width=68),
-            ColumnDef("group", self._t("col.group"), 84, min_width=64),
+            ColumnDef("name", self._t("col.name"), 156, min_width=100),
+            ColumnDef("pid", self._t("col.pid"), 56, min_width=44, align="right"),
+            ColumnDef("description", self._t("col.description"), 272, min_width=120),
+            ColumnDef("status", self._t("col.status"), 74, min_width=56),
+            ColumnDef("startup", self._t("col.startup_type"), 72, min_width=56),
+            ColumnDef("group", self._t("col.group"), 68, min_width=52),
         ]
         self.services_table = Win10Table(
             self.services_cols,
@@ -1331,13 +1356,18 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self.main_stack.set_visible_child_name("compact")
             self.chev_icon.set_point_up(False)
             self.lbl_details_toggle.set_text(self._t("footer.more"))
-            self.set_default_size(430, 410)
+            self.set_size_request(360, 260)
+            self.set_default_size(436, 412)
             self._render_compact_apps()
         else:
             self.main_stack.set_visible_child_name(self.active_tab)
             self.chev_icon.set_point_up(True)
             self.lbl_details_toggle.set_text(self._t("footer.fewer"))
-            self.set_default_size(*self._saved_size)
+            self.set_size_request(560, 400)
+            self.set_default_size(
+                snap_logical_dimension(self._saved_size[0]),
+                snap_logical_dimension(self._saved_size[1]),
+            )
             if self._is_maximized:
                 self.maximize()
             self._render_active_tables()
@@ -1367,7 +1397,8 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
                 box.set_visible(False)
             if self.is_maximized():
                 self.unmaximize()
-            self.set_default_size(390, 265)
+            self.set_size_request(320, 220)
+            self.set_default_size(400, 276)
         else:
             self.menubar.set_visible(True)
             self.tabstrip.set_visible(True)
@@ -1376,7 +1407,11 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             for box in (self.cpu_bottom, self.mem_bottom, self.disk_bottom, self.net_bottom, self.gpu_bottom):
                 box.set_visible(True)
             self._switch_tab("performance", persist=False)
-            self.set_default_size(*self._saved_size)
+            self.set_size_request(560, 400)
+            self.set_default_size(
+                snap_logical_dimension(self._saved_size[0]),
+                snap_logical_dimension(self._saved_size[1]),
+            )
             if self._is_maximized:
                 self.maximize()
 
@@ -1389,7 +1424,8 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         if self.compact_mode:
             btn.set_visible(True)
             btn.set_label(self._t("footer.end_task"))
-            btn.set_sensitive(self.compact_list.get_selected_row() is not None)
+            sel_row = self.compact_list.get_selected_row()
+            btn.set_sensitive(sel_row is not None and sel_row in self._compact_row_groups)
             return
 
         if self.active_tab == "processes":
@@ -1478,6 +1514,9 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
     # -----------------------------------------------------------------------
 
     def _warmup_tick(self) -> bool:
+        self._warmup_id = 0
+        if self._destroyed:
+            return False
         self._sample_and_render(force=True)
         return False
 
@@ -1485,20 +1524,89 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         if self._timer_id:
             GLib.Source.remove(self._timer_id)
             self._timer_id = 0
+        if self._destroyed:
+            return
         ms = SPEED_INTERVALS_MS.get(self.update_speed, 1000)
         if ms > 0:
             self._timer_id = GLib.timeout_add(ms, self._on_timer_tick)
         self._sync_paused_badge()
 
     def _on_timer_tick(self) -> bool:
+        if self._destroyed:
+            self._timer_id = 0
+            return False
         if not self._ctrl_paused:
             self._sample_and_render()
         return True
 
+    def _reload_desktop_index_async(self, lang: str, *, set_lang: bool = False) -> None:
+        if self._destroyed:
+            return
+        self._desktop_index_seq += 1
+        seq = self._desktop_index_seq
+
+        def _worker() -> None:
+            if self._destroyed or seq != self._desktop_index_seq:
+                return
+            try:
+                if set_lang:
+                    self.telemetry.set_language(lang)
+                else:
+                    self.telemetry.reload_desktop_index(lang)
+            except Exception:
+                pass
+            GLib.idle_add(self._on_desktop_index_loaded, seq)
+
+        try:
+            self._telemetry_executor.submit(_worker)
+        except RuntimeError:
+            pass
+
+    def _on_desktop_index_loaded(self, seq: int) -> bool:
+        if self._destroyed or seq != self._desktop_index_seq:
+            return False
+        self._sample_and_render(force=True)
+        return False
+
     def _sample_and_render(self, force: bool = False) -> None:
+        if self._destroyed:
+            return
         if self._ctrl_paused and not force:
             return
-        snap = self.telemetry.sample()
+        if self._sample_inflight:
+            if force:
+                self._sample_pending_force = True
+            return
+        self._sample_inflight = True
+
+        def _worker() -> None:
+            if self._destroyed:
+                return
+            try:
+                snap = self.telemetry.sample()
+            except Exception:
+                snap = None
+            GLib.idle_add(self._on_sample_complete, snap)
+
+        try:
+            self._telemetry_executor.submit(_worker)
+        except RuntimeError:
+            self._sample_inflight = False
+
+    def _on_sample_complete(self, snap: backend.TelemetrySnapshot | None) -> bool:
+        self._sample_inflight = False
+        if self._destroyed:
+            return False
+        if snap is not None:
+            self._render_snapshot(snap)
+        if self._sample_pending_force:
+            self._sample_pending_force = False
+            self._sample_and_render(force=True)
+        return False
+
+    def _render_snapshot(self, snap: backend.TelemetrySnapshot) -> None:
+        if self._destroyed:
+            return
         self._snapshot = snap
         self._tick_count += 1
         self._push_history(snap)
@@ -1562,43 +1670,103 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
     def _render_compact_apps(self) -> None:
         if not self._snapshot:
             return
-        sel_key = None
-        sel_row = self.compact_list.get_selected_row()
-        if sel_row and sel_row in self._compact_row_groups:
-            sel_key = self._compact_row_groups[sel_row].key
-
-        child = self.compact_list.get_first_child()
-        while child is not None:
-            nxt = child.get_next_sibling()
-            self.compact_list.remove(child)
-            child = nxt
-        self._compact_row_groups.clear()
 
         apps = [g for g in self._snapshot.groups if g.category == "apps"]
         apps.sort(key=lambda g: g.display_name.lower())
+
         if not apps:
-            lbl = Gtk.Label(label=self._t("compact.no_apps"))
-            lbl.add_css_class("win10-compact-empty")
-            self.compact_list.append(lbl)
+            if self._compact_rows_by_key:
+                for row, _img, _lbl, _ico, _txt in list(self._compact_rows_by_key.values()):
+                    self.compact_list.remove(row)
+                self._compact_rows_by_key.clear()
+                self._compact_row_groups.clear()
+                self._compact_row_order.clear()
+            empty_text = self._t("compact.no_apps")
+            if self._compact_empty_row is None:
+                empty_row = Gtk.ListBoxRow()
+                empty_row.set_selectable(False)
+                empty_row.set_activatable(False)
+                lbl = Gtk.Label(label=empty_text)
+                lbl.add_css_class("win10-compact-empty")
+                empty_row.set_child(lbl)
+                self.compact_list.append(empty_row)
+                self._compact_empty_row = empty_row
+                self._compact_empty_lbl = lbl
+            elif self._compact_empty_lbl is not None and self._compact_empty_lbl.get_label() != empty_text:
+                self._compact_empty_lbl.set_label(empty_text)
             self._sync_footer_action()
             return
 
+        if self._compact_empty_row is not None:
+            self.compact_list.remove(self._compact_empty_row)
+            self._compact_empty_row = None
+            self._compact_empty_lbl = None
+
+        # Build unique stable keys per running app group (guarding rare duplicate keys)
+        desired_keys: list[str] = []
+        groups_by_key: dict[str, backend.ProcessGroup] = {}
         for g in apps:
-            row = Gtk.ListBoxRow()
-            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            img = Gtk.Image.new_from_icon_name(g.icon_name or "application-x-executable")
-            img.set_pixel_size(18)
-            hbox.append(img)
-            lbl = Gtk.Label(label=g.display_name)
-            lbl.set_halign(Gtk.Align.START)
-            lbl.set_hexpand(True)
-            lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            hbox.append(lbl)
-            row.set_child(hbox)
-            self.compact_list.append(row)
-            self._compact_row_groups[row] = g
-            if g.key == sel_key:
-                self.compact_list.select_row(row)
+            row_key = g.key
+            if row_key in groups_by_key:
+                pid_tag = g.pids[0] if g.pids else len(desired_keys)
+                row_key = f"{row_key}#{pid_tag}"
+            desired_keys.append(row_key)
+            groups_by_key[row_key] = g
+
+        # 1. Remove rows for exited apps only
+        for old_key in [k for k in self._compact_rows_by_key if k not in groups_by_key]:
+            row, _img, _lbl, _ico, _txt = self._compact_rows_by_key.pop(old_key)
+            self._compact_row_groups.pop(row, None)
+            self.compact_list.remove(row)
+        cur_order = [k for k in self._compact_row_order if k in groups_by_key]
+
+        # 2. Update surviving rows in place and insert newly launched apps at sorted index
+        for idx, row_key in enumerate(desired_keys):
+            g = groups_by_key[row_key]
+            icon_name = g.icon_name or "application-x-executable"
+            disp_name = g.display_name
+            existing = self._compact_rows_by_key.get(row_key)
+            if existing is not None:
+                row, img, lbl, prev_ico, prev_txt = existing
+                self._compact_row_groups[row] = g
+                if icon_name != prev_ico:
+                    img.set_from_icon_name(icon_name)
+                if disp_name != prev_txt:
+                    lbl.set_label(disp_name)
+                if icon_name != prev_ico or disp_name != prev_txt:
+                    self._compact_rows_by_key[row_key] = (row, img, lbl, icon_name, disp_name)
+            else:
+                row = Gtk.ListBoxRow()
+                hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                img = Gtk.Image.new_from_icon_name(icon_name)
+                img.set_pixel_size(16)
+                hbox.append(img)
+                lbl = Gtk.Label(label=disp_name)
+                lbl.set_halign(Gtk.Align.START)
+                lbl.set_hexpand(True)
+                lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                hbox.append(lbl)
+                row.set_child(hbox)
+                self.compact_list.insert(row, idx)
+                self._compact_rows_by_key[row_key] = (row, img, lbl, icon_name, disp_name)
+                self._compact_row_groups[row] = g
+                cur_order.insert(idx, row_key)
+
+        # 3. Reposition only rows whose sort rank shifted (e.g. dynamic title change)
+        if cur_order != desired_keys:
+            sel_row = self.compact_list.get_selected_row()
+            for idx, row_key in enumerate(desired_keys):
+                if cur_order[idx] != row_key:
+                    row = self._compact_rows_by_key[row_key][0]
+                    was_sel = row is sel_row
+                    self.compact_list.remove(row)
+                    self.compact_list.insert(row, idx)
+                    if was_sel:
+                        self.compact_list.select_row(row)
+                    cur_order.remove(row_key)
+                    cur_order.insert(idx, row_key)
+
+        self._compact_row_order = desired_keys
         self._sync_footer_action()
 
     def _render_active_tables(self) -> None:
@@ -1774,6 +1942,8 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
 
     def _on_users_loaded(self, items: list[backend.UserSessionItem]) -> bool:
         self._users_loading = False
+        if self._destroyed:
+            return False
         self._user_sessions = items
         if self.active_tab == "users" and self._snapshot is not None:
             self._render_users_table(self._snapshot)
@@ -2011,22 +2181,46 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         self._sync_footer_action()
 
     def _reload_startup(self) -> None:
+        if self._destroyed:
+            return
         self._startup_loaded = True
-        self._startup_items = self.telemetry.list_startup_items()
-        # Show real systemd boot time in Win10's "Last BIOS time" slot
-        boot_txt = ""
-        try:
-            out = subprocess.check_output(["systemd-analyze", "time"], stderr=subprocess.DEVNULL, text=True, timeout=1.0)
-            if "=" in out:
-                boot_txt = out.split("=")[-1].strip().splitlines()[0]
-        except Exception:
-            pass
+        self._startup_req_seq += 1
+        seq = self._startup_req_seq
+
+        def _worker() -> None:
+            if self._destroyed:
+                return
+            items = self.telemetry.list_startup_items()
+            # Show real systemd boot time in Win10's "Last BIOS time" slot
+            boot_txt = ""
+            try:
+                out = subprocess.check_output(
+                    ["systemd-analyze", "time"],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=1.0,
+                    env=backend._c_env(),
+                )
+                if "=" in out:
+                    boot_txt = out.split("=")[-1].strip().splitlines()[0]
+            except Exception:
+                pass
+            GLib.idle_add(self._on_startup_loaded, seq, items, boot_txt)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_startup_loaded(self, seq: int, items: list[backend.StartupItem], boot_txt: str) -> bool:
+        if self._destroyed or seq != self._startup_req_seq:
+            return False
+        self._startup_items = items
         if boot_txt:
             self.lbl_startup_bios.set_text(f"{self._t('startup.last_bios')} {boot_txt}")
             self.lbl_startup_bios.set_visible(True)
         else:
             self.lbl_startup_bios.set_visible(False)
-        self._render_startup_table()
+        if self.active_tab == "startup":
+            self._render_startup_table()
+        return False
 
     def _render_startup_table(self) -> None:
         flt = self._filter_text
@@ -2090,6 +2284,8 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_services_loaded(self, items: list[backend.ServiceItem]) -> bool:
+        if self._destroyed:
+            return False
         self._service_items = items
         if self.active_tab == "services":
             self._render_services_table()
@@ -2327,7 +2523,10 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             if n:
                 self._render_perf_net(n)
         elif sel.startswith("gpu:"):
-            idx = int(sel.split(":", 1)[1])
+            try:
+                idx = int(sel.split(":", 1)[1])
+            except ValueError:
+                idx = -1
             g = next((x for x in snap.gpus if x.index == idx), None)
             if g:
                 self._render_perf_gpu(g)
@@ -3001,6 +3200,8 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         ok, err = fn()
 
         def _finish() -> bool:
+            if self._destroyed:
+                return False
             if not ok and err:
                 self._show_error(err)
             if on_done:
@@ -3141,7 +3342,7 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self,
             title=self._t("dlg.run.title"),
             icon_name="utilities-system-monitor",
-            width=444,
+            width=360,
             modal=True,
             resizable=False,
             white_client=True,
@@ -3214,8 +3415,8 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self,
             title=self._t("dlg.affinity.title"),
             icon_name="utilities-system-monitor",
-            width=364,
-            height=352,
+            width=300,
+            height=290,
             modal=True,
             resizable=True,
             white_client=True,
@@ -3233,7 +3434,7 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         sc = Gtk.ScrolledWindow()
         sc.add_css_class("win10-affinity-scroll")
         sc.set_vexpand(True)
-        sc.set_min_content_height(176)
+        sc.set_min_content_height(144)
         cbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         sc.set_child(cbox)
         body.append(sc)
@@ -3297,7 +3498,7 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self,
             title=f"{proc.display_name} — {self._t('dlg.props.title')}",
             icon_name="utilities-system-monitor",
-            width=476,
+            width=390,
             modal=True,
             resizable=False,
             white_client=True,
@@ -3353,7 +3554,7 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
             self,
             title=self._t("dlg.error.title"),
             icon_name="dialog-warning",
-            width=404,
+            width=336,
             modal=True,
             resizable=False,
             white_client=True,
@@ -3363,7 +3564,7 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         body.add_css_class("win10-dlg-body")
         body.set_vexpand(True)
-        img = make_color_icon("dialog-warning", 36, "aero7-app-icon")
+        img = make_color_icon("dialog-warning", 32, "aero7-app-icon")
         img.set_valign(Gtk.Align.START)
         body.append(img)
         lbl = Gtk.Label(label=message)
@@ -3430,36 +3631,49 @@ class Aero7TaskManagerWindow(Gtk.ApplicationWindow):
         self._sync_paused_badge()
 
     def _on_lang_changed(self, *_args: Any) -> None:
+        if self._destroyed:
+            return
         lang = self.i18n.refresh()
-        self.telemetry.set_language(lang)
         self._apply_language()
-        self._render_active_tables()
+        if self.compact_mode:
+            self._render_compact_apps()
+        else:
+            self._render_active_tables()
         if self._snapshot:
             self._render_performance(self._snapshot)
+        self._reload_desktop_index_async(lang, set_lang=True)
+        if self._startup_loaded:
+            self._reload_startup()
 
     def _on_close_request(self, *_args: Any) -> bool:
         self._save_prefs_now()
         self._close_active_popover()
-        if self._timer_id:
-            GLib.Source.remove(self._timer_id)
-            self._timer_id = 0
+        for attr in ("_timer_id", "_warmup_id", "_prefs_save_id"):
+            sid = getattr(self, attr, 0)
+            if sid:
+                try:
+                    GLib.Source.remove(sid)
+                except Exception:
+                    pass
+                setattr(self, attr, 0)
         return False
 
     def _on_destroy_cleanup(self, *_args: Any) -> None:
+        self._destroyed = True
         self._close_active_popover()
-        if self._timer_id:
-            try:
-                GLib.Source.remove(self._timer_id)
-            except Exception:
-                pass
-            self._timer_id = 0
-        handles = self._gsettings_signal_ids
-        self._gsettings_signal_ids = []
-        for gs, hid in handles:
-            try:
-                gs.disconnect(hid)
-            except Exception:
-                pass
+        for attr in ("_timer_id", "_warmup_id", "_prefs_save_id"):
+            sid = getattr(self, attr, 0)
+            if sid:
+                try:
+                    GLib.Source.remove(sid)
+                except Exception:
+                    pass
+                setattr(self, attr, 0)
+        try:
+            self._telemetry_executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+        self.disconnect_gsettings_signals()
 
 
 # ---------------------------------------------------------------------------
@@ -3479,18 +3693,10 @@ class Aero7TaskManagerApp(Gtk.Application):
         if self._css_loaded:
             return
         self._css_loaded = True
-        ensure_aero7_css()
         css_path = Path(__file__).resolve().parent / "taskmgr.css"
+        ensure_aero7_css(css_path if css_path.is_file() else None)
         if css_path.is_file():
-            provider = Gtk.CssProvider()
-            provider.load_from_path(str(css_path))
-            display = Gdk.Display.get_default()
-            if display is not None:
-                Gtk.StyleContext.add_provider_for_display(
-                    display,
-                    provider,
-                    Gtk.STYLE_PROVIDER_PRIORITY_USER + 20,
-                )
+            load_app_css(css_path)
 
     def do_activate(self) -> None:
         self._ensure_css()

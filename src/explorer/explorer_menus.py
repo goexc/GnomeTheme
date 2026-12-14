@@ -1,0 +1,1044 @@
+#!/usr/bin/env python3
+"""
+Aero7 Explorer - Win32 Menus, Context Menus, Breadcrumb Dropdowns & View Slider
+
+Extracted from aero7_explorer.py to keep the main window shell modular and lean.
+Handles:
+  - Win32MenuPopover factory & popover lifecycle
+  - Breadcrumb root & subfolder dropdown menus
+  - Back/Forward history dropdown & Address Bar quick-locations dropdown
+  - Organize, Include-in-Library, Share-with, and 8-step Vertical View Slider popovers
+  - Classic Win7 Menu Bar dropdowns (File / Edit / View / Tools / Help)
+  - Details column chooser menu & item/background right-click context menus
+  - Shared Layout / View / Sort / Group / "New ▸" (builtin + XDG Templates) submenus
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gio", "2.0")
+
+from gi.repository import Gtk  # noqa: E402
+
+
+def _bootstrap_common_path() -> None:
+    here = Path(__file__).resolve().parent
+    candidates = (
+        here.parent / "apps" / "common",
+        Path.home() / ".local" / "share" / "aero7-apps" / "common",
+        Path("/usr/share/aero7-glass-suite/apps/common"),
+        here,
+    )
+    for cand in reversed(candidates):
+        if cand.is_dir():
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+
+
+_bootstrap_common_path()
+
+import archive_helper as arch  # noqa: E402
+import fs_backend as fs  # noqa: E402
+from aero7_window import (  # noqa: E402
+    Aero7DialogWindow,
+    Win32MenuPopover,
+    make_color_icon,
+    show_aero7_info_dialog,
+    show_aero7_prompt_dialog,
+)
+
+
+def _close_active_popover(win: Any) -> None:
+    pop = getattr(win, "_active_popover", None)
+    if pop is not None:
+        try:
+            pop.popdown()
+            pop.unparent()
+        except Exception:
+            pass
+        win._active_popover = None
+
+
+def new_win32_menu(
+    win: Any,
+    parent: Gtk.Widget,
+    *,
+    extra_class: str = "",
+    min_width: int = 180,
+) -> Win32MenuPopover:
+    _close_active_popover(win)
+    pop = Win32MenuPopover(parent, extra_class=extra_class, min_width=min_width)
+    win._active_popover = pop
+    return pop
+
+
+def make_popover(win: Any, parent: Gtk.Widget, extra_class: str | None = None) -> Gtk.Popover:
+    _close_active_popover(win)
+    pop = Gtk.Popover()
+    pop.add_css_class("aero7-popover")
+    if extra_class:
+        pop.add_css_class(extra_class)
+    pop.set_has_arrow(False)
+    pop.set_halign(Gtk.Align.START)
+    pop.set_parent(parent)
+    win._active_popover = pop
+    return pop
+
+
+def _add_slider_mode_row(
+    box: Gtk.Box,
+    label: str,
+    callback: Callable[[], None],
+    pop: Gtk.Popover,
+    *,
+    icon_name: str | None = None,
+    active: bool = False,
+) -> Gtk.Button:
+    """Compact Win7 radio row used alongside the 8-step vertical view-mode slider."""
+    btn = Gtk.Button()
+    btn.add_css_class("aero7-menu-row")
+    if active:
+        btn.add_css_class("active-mode")
+    btn.set_focus_on_click(False)
+
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    gutter = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+    gutter.add_css_class("aero7-menu-gutter")
+    gutter.set_size_request(26, 22)
+    gutter.set_hexpand(False)
+    gutter.set_halign(Gtk.Align.START)
+    gutter.set_valign(Gtk.Align.CENTER)
+
+    if active:
+        badge = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        badge.add_css_class("aero7-menu-check-badge")
+        badge.set_size_request(20, 20)
+        badge.set_hexpand(False)
+        badge.set_halign(Gtk.Align.CENTER)
+        badge.set_valign(Gtk.Align.CENTER)
+        if icon_name:
+            ico = make_color_icon(icon_name, 16, "aero7-nav-icon")
+            ico.set_hexpand(True)
+            ico.set_vexpand(True)
+            ico.set_halign(Gtk.Align.CENTER)
+            ico.set_valign(Gtk.Align.CENTER)
+            badge.append(ico)
+        else:
+            glyph = Gtk.Label(label="●")
+            glyph.add_css_class("aero7-menu-radio-glyph")
+            glyph.set_hexpand(True)
+            glyph.set_vexpand(True)
+            glyph.set_xalign(0.5)
+            glyph.set_halign(Gtk.Align.CENTER)
+            glyph.set_valign(Gtk.Align.CENTER)
+            badge.append(glyph)
+        badge.set_margin_start(3)
+        gutter.append(badge)
+    elif icon_name:
+        ico = make_color_icon(icon_name, 18, "aero7-nav-icon")
+        ico.set_margin_start(4)
+        ico.set_halign(Gtk.Align.CENTER)
+        ico.set_valign(Gtk.Align.CENTER)
+        gutter.append(ico)
+
+    row.append(gutter)
+
+    lbl = Gtk.Label(label=label, xalign=0.0)
+    lbl.add_css_class("aero7-menu-label")
+    lbl.set_hexpand(True)
+    row.append(lbl)
+
+    btn.set_child(row)
+    btn.connect("clicked", lambda _b: (pop.popdown(), callback()))
+    box.append(btn)
+    return btn
+
+
+# ------------------------------------------------------------------
+# Classic Win7 Menu Bar & Dynamic Command Bar Builders
+# ------------------------------------------------------------------
+
+def rebuild_menu_bar(win: Any) -> None:
+    while child := win.menu_bar.get_first_child():
+        win.menu_bar.remove(child)
+    t = win.i18n.t
+    menus = [
+        ("file", t("menu.file"), lambda b: show_menubar_file(win, b)),
+        ("edit", t("menu.edit"), lambda b: show_menubar_edit(win, b)),
+        ("view", t("menu.view"), lambda b: show_menubar_view(win, b)),
+        ("tools", t("menu.tools"), lambda b: show_menubar_tools(win, b)),
+        ("help", t("menu.help"), lambda b: show_menubar_help(win, b)),
+    ]
+    for _mid, label, handler in menus:
+        btn = Gtk.Button(label=label)
+        btn.add_css_class("aero7-menubar-btn")
+        btn.set_focus_on_click(False)
+        btn.connect("clicked", handler)
+        win.menu_bar.append(btn)
+
+
+def make_cmd_btn(label: str, callback: Callable[[Gtk.Button], None], *, dropdown: bool = False) -> Gtk.Button:
+    btn = Gtk.Button()
+    btn.add_css_class("aero7-cmd-btn")
+    btn.set_focus_on_click(False)
+    if dropdown:
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        inner.append(Gtk.Label(label=label))
+        arrow = make_color_icon("aero7-addr-dropdown", 12, "aero7-bar-icon")
+        arrow.set_valign(Gtk.Align.CENTER)
+        inner.append(arrow)
+        btn.set_child(inner)
+    else:
+        btn.set_label(label)
+    btn.connect("clicked", callback)
+    return btn
+
+
+def build_command_bar_right(win: Any) -> None:
+    while child := win.cmd_right_box.get_first_child():
+        win.cmd_right_box.remove(child)
+
+    view_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    view_group.add_css_class("aero7-split-btn")
+
+    win.btn_views = Gtk.Button()
+    win.btn_views.add_css_class("aero7-split-main")
+    win._sync_view_mode_icon()
+    win.btn_views.connect("clicked", lambda _b: win._cycle_view_mode())
+    view_group.append(win.btn_views)
+
+    win.btn_views_drop = Gtk.Button()
+    win.btn_views_drop.add_css_class("aero7-split-drop")
+    win.btn_views_drop.set_child(make_color_icon("aero7-addr-dropdown", 12, "aero7-bar-icon"))
+    win.btn_views_drop.connect("clicked", lambda b: show_view_slider_popover(win, b))
+    view_group.append(win.btn_views_drop)
+    win.cmd_right_box.append(view_group)
+
+    win.btn_preview = Gtk.ToggleButton()
+    win.btn_preview.add_css_class("aero7-cmd-icon-btn")
+    win.btn_preview.set_active(win.show_preview_pane)
+    win._sync_preview_icon()
+    win.btn_preview.connect("toggled", win._on_preview_toggled)
+    win.cmd_right_box.append(win.btn_preview)
+
+    win.btn_help = Gtk.Button()
+    win.btn_help.add_css_class("aero7-cmd-icon-btn")
+    win.btn_help.add_css_class("aero7-help-btn")
+    win.btn_help.set_child(make_color_icon("aero7-help-orb", 18, "aero7-bar-icon"))
+    win.btn_help.connect("clicked", lambda _b: win._show_about_dialog())
+    win.cmd_right_box.append(win.btn_help)
+
+
+def rebuild_command_bar_left(win: Any) -> None:
+    while child := win.cmd_left_box.get_first_child():
+        win.cmd_left_box.remove(child)
+
+    t = win.i18n.t
+    win.cmd_left_box.append(make_cmd_btn(t("cmd.organize"), lambda b: show_organize_popover(win, b), dropdown=True))
+
+    sep = Gtk.Box()
+    sep.add_css_class("aero7-cmd-sep")
+    win.cmd_left_box.append(sep)
+
+    if win.current_uri == fs.TRASH_URI:
+        win.cmd_left_box.append(make_cmd_btn(t("cmd.empty_trash"), lambda _b: win._confirm_empty_trash()))
+        restore_lbl = t("cmd.restore_sel") if win.selected_entries else t("cmd.restore_all")
+        win.cmd_left_box.append(make_cmd_btn(restore_lbl, lambda _b: win._restore_trash_action()))
+    elif win.current_uri == fs.COMPUTER_URI:
+        win.cmd_left_box.append(make_cmd_btn(t("cmd.system_props"), lambda _b: fs.open_control_panel("system")))
+        win.cmd_left_box.append(make_cmd_btn(t("cmd.uninstall_prog"), lambda _b: fs.open_control_panel("programs")))
+        win.cmd_left_box.append(make_cmd_btn(t("cmd.map_drive"), lambda _b: win._prompt_map_network_drive()))
+        win.cmd_left_box.append(make_cmd_btn(t("cmd.control_panel"), lambda _b: fs.open_control_panel()))
+    elif win.current_uri == fs.NETWORK_URI:
+        win.cmd_left_box.append(make_cmd_btn(t("cmd.map_drive"), lambda _b: win._prompt_map_network_drive()))
+        win.cmd_left_box.append(make_cmd_btn(t("cmd.control_panel"), lambda _b: fs.open_control_panel("network")))
+    else:
+        cur_path = win._current_local_path()
+        folder_kind = fs.classify_folder_kind(cur_path, win.xdg, win.entries)
+        sel_has_image = any(
+            not e.is_dir and (Path(e.name).suffix.lower() in fs.IMAGE_EXTS or e.content_type.startswith("image/"))
+            for e in win.selected_entries
+        )
+        sel_has_media = any(
+            not e.is_dir
+            and (
+                Path(e.name).suffix.lower() in (fs.AUDIO_EXTS | fs.VIDEO_EXTS)
+                or e.content_type.startswith(("audio/", "video/"))
+            )
+            for e in win.selected_entries
+        )
+
+        if win.selected_entries:
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.open"), lambda _b: win._open_selected()))
+        if folder_kind == "pictures" or sel_has_image:
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.slideshow"), lambda _b: win._run_slideshow()))
+        if folder_kind in ("music", "videos") or sel_has_media:
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.play_all"), lambda _b: win._run_play_all()))
+
+        if cur_path:
+            if not win.selected_entries:
+                win.cmd_left_box.append(
+                    make_cmd_btn(t("cmd.include_lib"), lambda b: show_include_library_popover(win, b), dropdown=True)
+                )
+            win.cmd_left_box.append(
+                make_cmd_btn(t("cmd.share_with"), lambda b: show_share_popover(win, b), dropdown=True)
+            )
+            win.cmd_left_box.append(
+                make_cmd_btn(t("cmd.new_folder"), lambda _b: win._create_new_builtin("folder"))
+            )
+            win.cmd_left_box.append(
+                make_cmd_btn(t("cmd.open_terminal"), lambda _b, p=cur_path: fs.open_terminal_in(p))
+            )
+
+        if len(win.selected_entries) == 1:
+            win.cmd_left_box.append(
+                make_cmd_btn(
+                    t("cmd.properties"),
+                    lambda _b: win._show_properties_dialog(win.selected_entries[0]),
+                )
+            )
+
+
+# ------------------------------------------------------------------
+# Breadcrumb, History & Address Bar Dropdowns
+# ------------------------------------------------------------------
+
+def show_root_crumb_dropdown(win: Any, anchor: Gtk.Widget) -> None:
+    t = win.i18n.t
+    xdg = win.xdg
+    trash_icon = "user-trash-full" if fs.is_trash_full() else "user-trash"
+    roots = [
+        (t("place.desktop"), "user-desktop", xdg["desktop"].as_uri()),
+        (t("place.home"), "user-home", xdg["home"].as_uri()),
+        (t("place.documents"), "aero7-lib-documents", xdg["documents"].as_uri()),
+        (t("place.pictures"), "aero7-lib-pictures", xdg["pictures"].as_uri()),
+        (t("place.music"), "aero7-lib-music", xdg["music"].as_uri()),
+        (t("place.videos"), "aero7-lib-videos", xdg["videos"].as_uri()),
+        (t("nav.computer"), "computer", fs.COMPUTER_URI),
+        (t("nav.network"), "network-workgroup", fs.NETWORK_URI),
+        (t("nav.trash"), trash_icon, fs.TRASH_URI),
+    ]
+    pop = new_win32_menu(win, anchor, min_width=190)
+    for name, icon, target_uri in roots:
+        is_cur = win.current_uri.rstrip("/") == target_uri.rstrip("/")
+        pop.add_item(
+            name,
+            lambda u=target_uri: win.navigate(u),
+            icon_name=icon,
+            bold=is_cur,
+        )
+    anchor.add_css_class("menu-open")
+    if isinstance(anchor, Gtk.Button):
+        anchor.set_label("▾")
+
+    def _on_closed(_p: Gtk.Popover) -> None:
+        anchor.remove_css_class("menu-open")
+        if isinstance(anchor, Gtk.Button):
+            anchor.set_label("▸")
+
+    pop.connect("closed", _on_closed)
+    pop.popup_at()
+
+
+def show_crumb_dropdown(
+    win: Any,
+    anchor: Gtk.Widget,
+    local_path: str | None,
+    uri: str,
+    *,
+    active_uri: str | None = None,
+) -> None:
+    items: list[tuple[str, str, str]] = []
+    if uri == fs.COMPUTER_URI:
+        hard, rem = fs.list_computer_drives(win.i18n.t("place.root"))
+        for d in hard + rem:
+            items.append((d.name, d.icon_name, d.uri))
+    elif local_path:
+        for name, sub_uri in fs.list_subdirectories(local_path, limit=24, show_hidden=win.show_hidden):
+            items.append((name, "folder", sub_uri))
+    if not items:
+        return
+
+    pop = new_win32_menu(win, anchor, min_width=190)
+    for name, icon, target_uri in items:
+        is_active = bool(active_uri and target_uri.rstrip("/") == active_uri.rstrip("/"))
+        pop.add_item(
+            name,
+            lambda u=target_uri: win.navigate(u),
+            icon_name=icon,
+            bold=is_active,
+        )
+    anchor.add_css_class("menu-open")
+    if isinstance(anchor, Gtk.Button):
+        anchor.set_label("▾")
+
+    def _on_crumb_closed(_p: Gtk.Popover) -> None:
+        anchor.remove_css_class("menu-open")
+        if isinstance(anchor, Gtk.Button):
+            anchor.set_label("▸")
+
+    pop.connect("closed", _on_crumb_closed)
+    pop.popup_at()
+
+
+def show_history_popover(win: Any, _anchor: Gtk.Widget) -> None:
+    """Authentic Windows 7 Back/Forward right-chevron 'Recent Pages' dropdown menu."""
+    if not win.history:
+        return
+    pop = make_popover(win, win.nav_bar, extra_class="aero7-history-popover")
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+    for idx in range(len(win.history) - 1, -1, -1):
+        uri = win.history[idx]
+        is_cur = idx == win.history_idx
+        btn = Gtk.Button()
+        btn.add_css_class("aero7-history-row")
+        if is_cur:
+            btn.add_css_class("current-page")
+        btn.set_focus_on_click(False)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        chk = Gtk.Label(label="✓" if is_cur else "", xalign=0.5)
+        chk.add_css_class("aero7-history-check")
+        chk.set_size_request(22, 20)
+        chk.set_hexpand(False)
+        row.append(chk)
+
+        lbl = Gtk.Label(label=win._display_name_for_uri(uri), xalign=0.0)
+        lbl.add_css_class("aero7-history-label")
+        lbl.set_hexpand(True)
+        row.append(lbl)
+
+        btn.set_child(row)
+        btn.connect("clicked", lambda _b, i=idx, p=pop: (p.popdown(), win._jump_history(i)))
+        box.append(btn)
+
+    pop.set_child(box)
+    win.nav_bar.set_history_open(True)
+    pop.connect("closed", lambda _p: win.nav_bar.set_history_open(False))
+    pop.popup()
+
+
+def show_address_dropdown(win: Any, anchor: Gtk.Widget) -> None:
+    """Authentic Windows 7 Address Bar right-side Previous & Quick Locations dropdown."""
+    pop = new_win32_menu(win, anchor, min_width=204)
+
+    seen_uris: set[str] = set()
+    for idx in range(len(win.history) - 1, -1, -1):
+        uri = win.history[idx]
+        if uri in seen_uris:
+            continue
+        seen_uris.add(uri)
+        pop.add_item(
+            win._display_name_for_uri(uri),
+            lambda i=idx: win._jump_history(i),
+            icon_name=win._icon_for_uri(uri),
+            bold=(idx == win.history_idx),
+        )
+
+    quick_uris = [
+        fs.COMPUTER_URI,
+        win.xdg["home"].as_uri(),
+        win.xdg["desktop"].as_uri(),
+        win.xdg["downloads"].as_uri(),
+        fs.TRASH_URI,
+    ]
+    extras = [u for u in quick_uris if u not in seen_uris]
+    if extras:
+        if seen_uris:
+            pop.add_separator()
+        for uri in extras:
+            pop.add_item(
+                win._display_name_for_uri(uri),
+                lambda u=uri: win.navigate(u),
+                icon_name=win._icon_for_uri(uri),
+                bold=(uri == win.current_uri),
+            )
+
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
+
+
+def show_columns_menu(win: Any, anchor: Gtk.Widget, x: float, y: float) -> None:
+    t = win.i18n.t
+    pop = new_win32_menu(win, anchor, min_width=190)
+    pop.add_item(t("col.name"), None, checked=True, sensitive=False)
+    for col_key, i18n_key in (
+        ("mtime", "col.modified"),
+        ("type", "col.type"),
+        ("size", "col.size"),
+        ("perms", "col.perms"),
+    ):
+        shown = col_key in win.visible_cols
+
+        def _toggle_col(k: str = col_key) -> None:
+            if k in win.visible_cols:
+                win.visible_cols = [c for c in win.visible_cols if c != k]
+            else:
+                order = ["name", "mtime", "type", "size", "perms"]
+                cur = set(win.visible_cols) | {k}
+                win.visible_cols = [c for c in order if c in cur]
+            if win.view_mode == "details" and win.current_uri != fs.COMPUTER_URI:
+                win._render_file_view()
+
+        pop.add_item(t(i18n_key), _toggle_col, checked=shown)
+    pop.add_separator()
+    pop.add_item(t("cmd.size_col_fit"), win._reset_column_widths)
+    pop.popup_at(x, y)
+
+
+# ------------------------------------------------------------------
+# Shared Cascading Submenus (Layout / View / Sort / Group / New ▸)
+# ------------------------------------------------------------------
+
+def populate_layout_submenu(win: Any, sub: Any) -> None:
+    t = win.i18n.t
+    sub.add_item(t("cmd.show_menu_bar"), win._toggle_menu_bar, checked=win.show_menu_bar)
+    sub.add_item(t("cmd.show_details"), win._toggle_details_pane, checked=win.show_details_pane)
+    sub.add_item(
+        t("cmd.show_preview"),
+        lambda: win.btn_preview.set_active(not win.show_preview_pane),
+        checked=win.show_preview_pane,
+    )
+    sub.add_item(t("cmd.show_nav"), win._toggle_nav_pane, checked=win.show_nav_pane)
+
+
+def populate_view_submenu(win: Any, sub: Any) -> None:
+    t = win.i18n.t
+    for mode_id, _px, i18n_key in win.VIEW_MODES:
+        sub.add_item(
+            t(i18n_key),
+            lambda m=mode_id: win._set_view_mode(m),
+            icon_name=win.VIEW_MODE_ICONS.get(mode_id),
+            checked=(win.view_mode == mode_id),
+            radio=True,
+        )
+
+
+def populate_sort_submenu(win: Any, sub: Any) -> None:
+    t = win.i18n.t
+    for skey, lbl_key in (
+        ("name", "sort.name"),
+        ("mtime", "sort.modified"),
+        ("type", "sort.type"),
+        ("size", "sort.size"),
+    ):
+        sub.add_item(
+            t(lbl_key),
+            lambda k=skey: win._set_sort_field(k),
+            checked=(win.sort_by == skey),
+            radio=True,
+        )
+    sub.add_separator()
+    sub.add_item(t("sort.ascending"), lambda: win._set_sort_order(True), checked=win.sort_asc, radio=True)
+    sub.add_item(t("sort.descending"), lambda: win._set_sort_order(False), checked=not win.sort_asc, radio=True)
+
+
+def populate_group_submenu(win: Any, sub: Any) -> None:
+    t = win.i18n.t
+    for gkey, lbl_key in (
+        ("none", "group.none"),
+        ("name", "sort.name"),
+        ("mtime", "sort.modified"),
+        ("type", "sort.type"),
+        ("size", "sort.size"),
+    ):
+        sub.add_item(
+            t(lbl_key),
+            lambda k=gkey: win._set_group_by(k),
+            checked=(win.group_by == gkey),
+            radio=True,
+        )
+
+
+def populate_new_submenu(win: Any, sub: Any) -> None:
+    t = win.i18n.t
+    sub.add_item(t("new.folder"), lambda: win._create_new_builtin("folder"), icon_name="folder", shortcut="Ctrl+Shift+N")
+    sub.add_item(t("new.desktop_shortcut"), lambda: win._create_new_builtin("desktop"), icon_name="application-x-executable")
+    sub.add_separator()
+    sub.add_item(t("new.text_doc"), lambda: win._create_new_builtin("txt"), icon_name="text-x-generic")
+    sub.add_item(t("new.markdown_doc"), lambda: win._create_new_builtin("md"), icon_name="org.gnome.TextEditor")
+    sub.add_item(t("new.shell_script"), lambda: win._create_new_builtin("sh"), icon_name="text-x-script")
+    user_templates = fs.list_xdg_templates(limit=24)
+    if user_templates:
+        sub.add_separator()
+        for tmpl in user_templates:
+            sub.add_item(
+                tmpl.name,
+                lambda tp=tmpl.path: win._create_new_from_template(tp),
+                icon_name=tmpl.icon_name,
+            )
+
+
+# ------------------------------------------------------------------
+# Command Bar & Menu Bar Popovers
+# ------------------------------------------------------------------
+
+def show_include_library_popover(win: Any, anchor: Gtk.Widget) -> None:
+    t = win.i18n.t
+    cur_p = win._current_local_path()
+    if not cur_p:
+        return
+    cur_name = Path(cur_p).name or cur_p
+    pop = new_win32_menu(win, anchor, min_width=184)
+    libs = [
+        (t("place.documents"), "aero7-lib-documents", win.xdg["documents"]),
+        (t("place.music"), "aero7-lib-music", win.xdg["music"]),
+        (t("place.pictures"), "aero7-lib-pictures", win.xdg["pictures"]),
+        (t("place.videos"), "aero7-lib-videos", win.xdg["videos"]),
+    ]
+    for lib_name, icon, lib_dir in libs:
+        def _include(ln=lib_name, ld=lib_dir) -> None:
+            try:
+                ld.mkdir(parents=True, exist_ok=True)
+                link_dest = fs.unique_dest_path(ld, cur_name)
+                if Path(cur_p).resolve() != ld.resolve():
+                    os.symlink(cur_p, link_dest)
+            except OSError:
+                pass
+            show_aero7_info_dialog(
+                win,
+                title=t("cmd.include_lib"),
+                message=t("cmd.include_lib_added", name=cur_name, lib=ln),
+                icon_name="aero7-libraries",
+                ok_label=t("dlg.ok"),
+            )
+
+        pop.add_item(lib_name, _include, icon_name=icon)
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
+
+
+def show_share_popover(win: Any, anchor: Gtk.Widget) -> None:
+    t = win.i18n.t
+    target_path = (
+        win.selected_entries[0].path
+        if len(win.selected_entries) == 1 and win.selected_entries[0].path
+        else win._current_local_path()
+    )
+    if not target_path:
+        return
+
+    def _copy_and_notify() -> None:
+        win._copy_text_to_clipboard(target_path)
+        show_aero7_info_dialog(
+            win,
+            title=t("cmd.share_with"),
+            message=t("cmd.share_copied", path=target_path),
+            icon_name="network-workgroup",
+            ok_label=t("dlg.ok"),
+        )
+
+    pop = new_win32_menu(win, anchor, min_width=196)
+    pop.add_item(t("cmd.share_nobody"), lambda: None, icon_name="changes-prevent")
+    pop.add_separator()
+    pop.add_item(t("cmd.share_read"), _copy_and_notify, icon_name="network-workgroup")
+    pop.add_item(t("cmd.share_readwrite"), _copy_and_notify, icon_name="folder-publicshare")
+    pop.add_separator()
+    pop.add_item(t("cmd.copy_path"), win._copy_selected_paths, icon_name="aero7-cmd-copy")
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
+
+
+def show_menubar_file(win: Any, anchor: Gtk.Widget) -> None:
+    t = win.i18n.t
+    cur_p = win._current_local_path()
+    has_sel = bool(win.selected_entries)
+    can_rename = len(win.selected_entries) == 1 and win.current_uri != fs.TRASH_URI
+    can_props = len(win.selected_entries) == 1
+    pop = new_win32_menu(win, anchor, min_width=206)
+    pop.add_item(t("cmd.open"), lambda: (win._dismiss_temp_menu_bar(), win._open_selected()), sensitive=has_sel, bold=has_sel)
+    pop.add_item(t("cmd.open_new_win"), lambda: (win._dismiss_temp_menu_bar(), win._open_in_new_window()), icon_name="folder")
+    if cur_p:
+        pop.add_item(
+            t("cmd.open_terminal"),
+            lambda p=cur_p: (win._dismiss_temp_menu_bar(), fs.open_terminal_in(p)),
+            icon_name="utilities-terminal",
+        )
+        pop.add_separator()
+        pop.add_submenu(t("cmd.new"), lambda sub: populate_new_submenu(win, sub))
+    pop.add_separator()
+    pop.add_item(
+        t("cmd.delete"),
+        lambda: (win._dismiss_temp_menu_bar(), win._delete_selected(False)),
+        icon_name="aero7-cmd-delete-x",
+        shortcut="Del",
+        sensitive=has_sel,
+    )
+    pop.add_item(
+        t("cmd.rename"),
+        lambda: (win._dismiss_temp_menu_bar(), win._prompt_rename()),
+        shortcut="F2",
+        sensitive=can_rename,
+    )
+    pop.add_item(
+        t("cmd.properties"),
+        lambda: (win._dismiss_temp_menu_bar(), win._show_properties_dialog(win.selected_entries[0])) if win.selected_entries else None,
+        shortcut="Alt+Enter",
+        sensitive=can_props,
+    )
+    pop.add_separator()
+    pop.add_item(t("cmd.close"), win.close, shortcut="Ctrl+W")
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
+
+
+def show_menubar_edit(win: Any, anchor: Gtk.Widget) -> None:
+    t = win.i18n.t
+    has_sel = bool(win.selected_entries)
+    can_edit = has_sel and win.current_uri != fs.TRASH_URI
+    can_paste = bool(win._has_pasteable_clipboard() and win._current_local_path())
+    can_select = win.current_uri != fs.COMPUTER_URI
+    pop = new_win32_menu(win, anchor, min_width=200)
+    pop.add_item(t("cmd.undo"), None, shortcut="Ctrl+Z", sensitive=False)
+    pop.add_item(t("cmd.redo"), None, shortcut="Ctrl+Y", sensitive=False)
+    pop.add_separator()
+    pop.add_item(t("cmd.cut"), lambda: (win._dismiss_temp_menu_bar(), win._copy_selected(True)), icon_name="aero7-cmd-cut", shortcut="Ctrl+X", sensitive=can_edit)
+    pop.add_item(t("cmd.copy"), lambda: (win._dismiss_temp_menu_bar(), win._copy_selected(False)), icon_name="aero7-cmd-copy", shortcut="Ctrl+C", sensitive=can_edit)
+    pop.add_item(t("cmd.paste"), lambda: (win._dismiss_temp_menu_bar(), win._paste_here()), icon_name="aero7-cmd-paste", shortcut="Ctrl+V", sensitive=can_paste)
+    pop.add_item(t("cmd.copy_path"), lambda: (win._dismiss_temp_menu_bar(), win._copy_selected_paths()), sensitive=bool(has_sel or win._current_local_path()))
+    pop.add_separator()
+    pop.add_item(t("cmd.select_all"), lambda: (win._dismiss_temp_menu_bar(), win._select_all()), shortcut="Ctrl+A", sensitive=can_select)
+    pop.add_item(t("cmd.invert_selection"), lambda: (win._dismiss_temp_menu_bar(), win._invert_selection()), sensitive=can_select)
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
+
+
+def show_menubar_view(win: Any, anchor: Gtk.Widget) -> None:
+    t = win.i18n.t
+    pop = new_win32_menu(win, anchor, min_width=212)
+    pop.add_item(t("cmd.show_status_bar"), lambda: (win._dismiss_temp_menu_bar(), win._toggle_status_bar()), checked=win.show_status_bar)
+    pop.add_submenu(t("cmd.layout"), lambda sub: populate_layout_submenu(win, sub), icon_name="aero7-cmd-layout")
+    pop.add_separator()
+    for mode_id, _px, i18n_key in win.VIEW_MODES:
+        pop.add_item(
+            t(i18n_key),
+            lambda m=mode_id: (win._dismiss_temp_menu_bar(), win._set_view_mode(m)),
+            icon_name=win.VIEW_MODE_ICONS.get(mode_id),
+            checked=(win.view_mode == mode_id),
+            radio=True,
+        )
+    pop.add_separator()
+    pop.add_submenu(t("sort.by"), lambda sub: populate_sort_submenu(win, sub))
+    pop.add_submenu(t("cmd.group_by"), lambda sub: populate_group_submenu(win, sub))
+    pop.add_item(t("cmd.show_hidden"), lambda: (win._dismiss_temp_menu_bar(), win._toggle_hidden()), shortcut="Ctrl+H", checked=win.show_hidden)
+    pop.add_separator()
+    pop.add_item(t("cmd.menu_go_up"), lambda: (win._dismiss_temp_menu_bar(), win.go_up()), shortcut="Alt+Up")
+    pop.add_item(t("tip.refresh"), lambda: (win._dismiss_temp_menu_bar(), win.reload()), icon_name="aero7-addr-refresh", shortcut="F5")
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
+
+
+def show_menubar_tools(win: Any, anchor: Gtk.Widget) -> None:
+    t = win.i18n.t
+    cur_p = win._current_local_path()
+    pop = new_win32_menu(win, anchor, min_width=216)
+    pop.add_item(t("cmd.map_drive"), lambda: (win._dismiss_temp_menu_bar(), win._prompt_map_network_drive()), icon_name="network-workgroup")
+    pop.add_item(t("cmd.control_panel"), lambda: (win._dismiss_temp_menu_bar(), fs.open_control_panel()), icon_name="preferences-system")
+    if cur_p:
+        pop.add_item(t("cmd.open_terminal"), lambda p=cur_p: (win._dismiss_temp_menu_bar(), fs.open_terminal_in(p)), icon_name="utilities-terminal")
+    pop.add_separator()
+    pop.add_item(t("cmd.folder_options"), lambda: (win._dismiss_temp_menu_bar(), win._show_folder_options_dialog()), icon_name="folder")
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
+
+
+def show_menubar_help(win: Any, anchor: Gtk.Widget) -> None:
+    t = win.i18n.t
+    pop = new_win32_menu(win, anchor, min_width=196)
+    pop.add_item(t("tip.help"), lambda: (win._dismiss_temp_menu_bar(), win._show_about_dialog()), icon_name="aero7-help-orb")
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
+
+
+def show_organize_popover(win: Any, anchor: Gtk.Widget) -> None:
+    """Authentic 1:1 Windows 7 Ultimate 'Organize' dropdown menu + cascading 'Layout' submenu."""
+    t = win.i18n.t
+    pop = new_win32_menu(win, anchor, extra_class="aero7-organize-popover", min_width=196)
+
+    has_sel = bool(win.selected_entries)
+    can_edit = has_sel and win.current_uri != fs.TRASH_URI
+    can_paste = bool(win._has_pasteable_clipboard() and win._current_local_path())
+    can_rename = len(win.selected_entries) == 1 and win.current_uri != fs.TRASH_URI
+    can_props = len(win.selected_entries) == 1
+    can_select_all = win.current_uri != fs.COMPUTER_URI
+
+    # 1. Edit block: Cut, Copy, Paste, Undo, Redo
+    pop.add_item(t("cmd.cut"), lambda: win._copy_selected(cut=True), icon_name="aero7-cmd-cut", shortcut="Ctrl+X", sensitive=can_edit)
+    pop.add_item(t("cmd.copy"), lambda: win._copy_selected(cut=False), icon_name="aero7-cmd-copy", shortcut="Ctrl+C", sensitive=can_edit)
+    pop.add_item(t("cmd.paste"), win._paste_here, icon_name="aero7-cmd-paste", shortcut="Ctrl+V", sensitive=can_paste)
+    pop.add_item(t("cmd.undo"), None, sensitive=False)
+    pop.add_item(t("cmd.redo"), None, sensitive=False)
+    pop.add_separator()
+
+    # 2. Selection block
+    pop.add_item(t("cmd.select_all"), win._select_all, shortcut="Ctrl+A", sensitive=can_select_all)
+    pop.add_separator()
+
+    # 3. Layout submenu (Menu bar / Details / Preview / Navigation) + Folder & Search Options
+    pop.add_submenu(t("cmd.layout"), lambda sub: populate_layout_submenu(win, sub), icon_name="aero7-cmd-layout")
+    pop.add_item(t("cmd.folder_options"), win._show_folder_options_dialog)
+    pop.add_separator()
+
+    # 4. File item actions: Delete (Win7 red X), Rename, Properties
+    pop.add_item(t("cmd.delete"), lambda: win._delete_selected(False), icon_name="aero7-cmd-delete-x", shortcut="Del", sensitive=has_sel)
+    pop.add_item(t("cmd.rename"), win._prompt_rename, shortcut="F2", sensitive=can_rename)
+    pop.add_item(
+        t("cmd.properties"),
+        lambda: win._show_properties_dialog(win.selected_entries[0]) if win.selected_entries else None,
+        sensitive=can_props,
+    )
+    pop.add_separator()
+
+    # 5. Close window
+    pop.add_item(t("cmd.close"), win.close)
+
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
+
+
+def show_view_slider_popover(win: Any, anchor: Gtk.Widget) -> None:
+    """Authentic Windows 7 Explorer 8-Step View-Mode Vertical Tick Slider Popover."""
+    t = win.i18n.t
+    view_modes = win.VIEW_MODES
+    pop = make_popover(win, anchor, extra_class="aero7-view-popover")
+    outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+
+    cur_idx = next((i for i, m in enumerate(view_modes) if m[0] == win.view_mode), 1)
+    scale = Gtk.Scale.new_with_range(Gtk.Orientation.VERTICAL, 0, len(view_modes) - 1, 1)
+    scale.set_draw_value(False)
+    scale.set_size_request(26, 208)
+    scale.set_value(cur_idx)
+    for i in range(len(view_modes)):
+        scale.add_mark(i, Gtk.PositionType.RIGHT, None)
+
+    updating = [False]
+    mode_btns: list[tuple[str, Gtk.Button]] = []
+
+    def _sync_mode_buttons(active_mode: str) -> None:
+        for mid, b in mode_btns:
+            if mid == active_mode:
+                b.add_css_class("active-mode")
+            else:
+                b.remove_css_class("active-mode")
+
+    def _on_scale_changed(sc: Gtk.Scale) -> None:
+        if updating[0]:
+            return
+        idx = max(0, min(len(view_modes) - 1, int(round(sc.get_value()))))
+        target_mode = view_modes[idx][0]
+        if target_mode != win.view_mode:
+            win._set_view_mode(target_mode)
+            _sync_mode_buttons(target_mode)
+
+    scale.connect("value-changed", _on_scale_changed)
+    outer.append(scale)
+
+    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    for idx, (mode_id, _px, i18n_key) in enumerate(view_modes):
+        active = mode_id == win.view_mode
+
+        def _pick(m=mode_id, i=idx) -> None:
+            updating[0] = True
+            scale.set_value(i)
+            updating[0] = False
+            win._set_view_mode(m)
+
+        b = _add_slider_mode_row(
+            col,
+            t(i18n_key),
+            _pick,
+            pop,
+            icon_name=win.VIEW_MODE_ICONS.get(mode_id),
+            active=active,
+        )
+        mode_btns.append((mode_id, b))
+    outer.append(col)
+    pop.set_child(outer)
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup()
+
+
+def show_context_menu(win: Any, anchor: Gtk.Widget, x: float, y: float, on_item: bool) -> None:
+    t = win.i18n.t
+    pop = new_win32_menu(win, anchor, min_width=206)
+
+    if win.current_uri == fs.COMPUTER_URI and not on_item:
+        pop.add_item(t("tip.refresh"), win.reload, icon_name="aero7-addr-refresh", shortcut="F5")
+        pop.add_separator()
+        pop.add_item(t("cmd.map_drive"), win._prompt_map_network_drive, icon_name="network-workgroup")
+        pop.add_item(t("cmd.control_panel"), lambda: fs.open_control_panel(), icon_name="preferences-system")
+        pop.add_separator()
+        pop.add_item(t("cmd.system_props"), lambda: fs.open_control_panel("system"), icon_name="computer")
+        pop.popup_at(x, y)
+        return
+
+    if on_item and win.selected_entries:
+        if win.current_uri == fs.TRASH_URI:
+            pop.add_item(t("cmd.restore_sel"), win._restore_trash_action, bold=True)
+            pop.add_item(t("cmd.delete_perm"), lambda: win._delete_selected(True), icon_name="aero7-cmd-delete-x")
+        else:
+            pop.add_item(t("cmd.open"), win._open_selected, bold=True)
+            if len(win.selected_entries) == 1 and win.selected_entries[0].is_dir and win.selected_entries[0].path:
+                pop.add_item(
+                    t("cmd.open_new_win"),
+                    lambda u=win.selected_entries[0].uri: win._open_in_new_window(u),
+                    icon_name="folder",
+                )
+                pop.add_item(
+                    t("cmd.open_terminal"),
+                    lambda p=win.selected_entries[0].path: fs.open_terminal_in(p),
+                    icon_name="utilities-terminal",
+                )
+            pop.add_separator()
+            pop.add_item(t("cmd.cut"), lambda: win._copy_selected(True), icon_name="aero7-cmd-cut", shortcut="Ctrl+X")
+            pop.add_item(t("cmd.copy"), lambda: win._copy_selected(False), icon_name="aero7-cmd-copy", shortcut="Ctrl+C")
+            pop.add_item(t("cmd.copy_path"), win._copy_selected_paths)
+            if len(win.selected_entries) == 1:
+                pop.add_item(t("cmd.rename"), win._prompt_rename, icon_name="aero7-cmd-rename", shortcut="F2")
+            pop.add_item(t("cmd.delete"), lambda: win._delete_selected(False), icon_name="aero7-cmd-delete-x", shortcut="Del")
+            local_sel = [e for e in win.selected_entries if e.path]
+            if local_sel:
+                pop.add_separator()
+                pop.add_item(t("cmd.compress_zip"), win._compress_selected_to_zip, icon_name="application-x-archive")
+                if (
+                    len(win.selected_entries) == 1
+                    and not win.selected_entries[0].is_dir
+                    and win.selected_entries[0].path
+                    and arch.is_supported_archive(win.selected_entries[0].path)
+                ):
+                    arc_path = win.selected_entries[0].path
+                    sub_name = arch.archive_extract_folder_name(Path(arc_path))
+                    pop.add_item(
+                        t("cmd.extract_here"),
+                        lambda p=arc_path: win._extract_archive(p, to_subfolder=False),
+                        icon_name="application-x-archive",
+                    )
+                    pop.add_item(
+                        t("cmd.extract_subfolder", name=sub_name),
+                        lambda p=arc_path: win._extract_archive(p, to_subfolder=True),
+                        icon_name="folder",
+                    )
+            if len(win.selected_entries) == 1:
+                pop.add_separator()
+                pop.add_item(
+                    t("cmd.properties"),
+                    lambda: win._show_properties_dialog(win.selected_entries[0]),
+                    shortcut="Alt+Enter",
+                )
+    else:
+        # Authentic Win7 background right-click: View (8 modes) / Sort by / Group by / Refresh / Paste / New / Terminal
+        pop.add_submenu(t("cmd.view_menu"), lambda sub: populate_view_submenu(win, sub))
+        pop.add_submenu(t("sort.by"), lambda sub: populate_sort_submenu(win, sub))
+        pop.add_submenu(t("cmd.group_by"), lambda sub: populate_group_submenu(win, sub))
+        pop.add_item(t("tip.refresh"), win.reload, icon_name="aero7-addr-refresh", shortcut="F5")
+        cur_p = win._current_local_path()
+        if cur_p:
+            pop.add_separator()
+            pop.add_item(
+                t("cmd.paste"),
+                win._paste_here,
+                icon_name="aero7-cmd-paste",
+                shortcut="Ctrl+V",
+                sensitive=win._has_pasteable_clipboard(),
+            )
+            pop.add_separator()
+            pop.add_submenu(t("cmd.new"), lambda sub: populate_new_submenu(win, sub))
+            pop.add_separator()
+            pop.add_item(
+                t("cmd.open_terminal"),
+                lambda p=cur_p: fs.open_terminal_in(p),
+                icon_name="utilities-terminal",
+            )
+            pop.add_item(
+                t("cmd.properties"),
+                lambda p=cur_p: win._show_current_folder_properties(p),
+            )
+
+    pop.popup_at(x, y)
+
+
+def prompt_map_network_drive(win: Any) -> None:
+    t = win.i18n.t
+
+    def _on_uri(raw: str) -> None:
+        uri = raw.strip()
+        if not uri:
+            return
+
+        def _done(ok: bool, info: str) -> None:
+            if ok:
+                win.navigate(info)
+            else:
+                show_aero7_info_dialog(
+                    win,
+                    title=t("cmd.map_drive_title"),
+                    message=t("cmd.map_drive_error", error=info),
+                    icon_name="dialog-error",
+                    ok_label=t("dlg.ok"),
+                )
+
+        fs.mount_network_location(uri, on_done=_done)
+
+    show_aero7_prompt_dialog(
+        win,
+        title=t("cmd.map_drive_title"),
+        default_text="smb://",
+        on_ok=_on_uri,
+        prompt_label=t("cmd.map_drive_prompt"),
+        icon_name="network-workgroup",
+        ok_label=t("dlg.ok"),
+        cancel_label=t("dlg.cancel"),
+    )
+
+
+def show_about_dialog(win: Any) -> None:
+    t = win.i18n.t
+    dlg = Aero7DialogWindow(
+        win,
+        title=t("dlg.about_title"),
+        icon_name="system-file-manager",
+        width=430,
+        modal=True,
+        resizable=False,
+        white_client=True,
+    )
+
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+    row.add_css_class("aero7-dialog-about-banner")
+    row.set_vexpand(True)
+
+    ico = make_color_icon("system-file-manager", 48, "aero7-file-icon")
+    ico.set_valign(Gtk.Align.START)
+    row.append(ico)
+
+    lbl = Gtk.Label(label=t("dlg.about_body"), xalign=0.0)
+    lbl.add_css_class("aero7-dialog-message")
+    lbl.set_wrap(True)
+    lbl.set_max_width_chars(44)
+    lbl.set_hexpand(True)
+    row.append(lbl)
+    dlg.client_box.append(row)
+
+    btns = dlg.add_footer_buttons([(t("dlg.ok"), dlg.close, True)])
+    dlg.present()
+    btns[0].grab_focus()

@@ -434,6 +434,13 @@ def _read_text(path: Path | str, default: str = "") -> str:
         return default
 
 
+def _c_env() -> dict[str, str]:
+    """Return a copy of the process environment with LC_ALL=C for locale-safe CLI parsing."""
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    return env
+
+
 # PCI Vendor Names for DRM GPUs
 _PCI_VENDORS = {
     "0x10de": "NVIDIA",
@@ -484,7 +491,7 @@ _LOW_STARTUP_HINTS = ("accessibility", "a11y", "xdg-user-dirs", "polkit", "ssh-a
 class SystemTelemetry:
     """Stateful Linux telemetry engine calculating accurate tick deltas."""
 
-    def __init__(self, lang: str = "en") -> None:
+    def __init__(self, lang: str = "en", *, defer_desktop_index: bool = False) -> None:
         self.lang = lang
         self._is_linux = os.name == "posix" and Path("/proc/stat").is_file()
         self._clk_tck = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
@@ -496,8 +503,8 @@ class SystemTelemetry:
         self._prev_cpu: dict[str, tuple[int, int, int]] = {}
         self._prev_disk: dict[str, tuple[int, int, int, int, int, int, int]] = {}
         self._prev_net: dict[str, tuple[int, int]] = {}
-        self._prev_proc_cpu: dict[int, int] = {}
-        self._prev_proc_io: dict[int, int] = {}
+        self._prev_proc_cpu: dict[tuple[int, int], int] = {}
+        self._prev_proc_io: dict[tuple[int, int], int] = {}
         self._proc_meta_cache: dict[tuple[int, int], tuple[int, str, str, str, str, str, str, str]] = {}
 
         self._static_cpu: dict[str, Any] = {}
@@ -510,7 +517,8 @@ class SystemTelemetry:
 
         if self._is_linux:
             self._init_static_specs()
-            self.reload_desktop_index(lang)
+            if not defer_desktop_index:
+                self.reload_desktop_index(lang)
 
     def set_language(self, lang: str) -> None:
         if lang != self.lang:
@@ -672,6 +680,7 @@ class SystemTelemetry:
                     stderr=subprocess.DEVNULL,
                     text=True,
                     timeout=1.0,
+                    env=_c_env(),
                 )
                 total_slots = 0
                 used_slots = 0
@@ -1040,6 +1049,7 @@ class SystemTelemetry:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=0.8,
+                env=_c_env(),
             )
             v4: dict[str, str] = {}
             v6: dict[str, str] = {}
@@ -1119,9 +1129,7 @@ class SystemTelemetry:
 
         # 1. Try NVIDIA via nvidia-smi (fast check once)
         if self._has_nvidia_smi is None:
-            self._has_nvidia_smi = bool(
-                subprocess.run(["which", "nvidia-smi"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-            )
+            self._has_nvidia_smi = shutil.which("nvidia-smi") is not None
         if self._has_nvidia_smi:
             try:
                 out = subprocess.check_output(
@@ -1133,6 +1141,7 @@ class SystemTelemetry:
                     stderr=subprocess.DEVNULL,
                     text=True,
                     timeout=0.8,
+                    env=_c_env(),
                 )
                 for line in out.splitlines():
                     parts = [p.strip() for p in line.split(",")]
@@ -1243,8 +1252,8 @@ class SystemTelemetry:
     ) -> tuple[list[ProcessInfo], list[ProcessGroup], int]:
         proc_dir = Path("/proc")
         procs: list[ProcessInfo] = []
-        new_cpu_map: dict[int, int] = {}
-        new_io_map: dict[int, int] = {}
+        new_cpu_map: dict[tuple[int, int], int] = {}
+        new_io_map: dict[tuple[int, int], int] = {}
         seen_meta_keys: set[tuple[int, int]] = set()
         total_threads = 0
 
@@ -1272,17 +1281,19 @@ class SystemTelemetry:
             mem_bytes = rss_pages * self._page_size
             mem_pct = (mem_bytes / total_mem_bytes * 100.0) if total_mem_bytes > 0 else 0.0
 
-            # CPU % delta (Win10 displays total system CPU %, i.e. 0-100% normalized across all logical CPUs!)
+            # CPU % delta keyed by (pid, starttime) to prevent PID-reuse spikes
+            # (Win10 displays total system CPU %, i.e. 0-100% normalized across all logical CPUs!)
+            proc_key = (pid, starttime)
             tot_ticks = utime + stime
-            new_cpu_map[pid] = tot_ticks
+            new_cpu_map[proc_key] = tot_ticks
             cpu_pct = 0.0
-            if pid in self._prev_proc_cpu:
-                d_ticks = max(0, tot_ticks - self._prev_proc_cpu[pid])
+            if proc_key in self._prev_proc_cpu:
+                d_ticks = max(0, tot_ticks - self._prev_proc_cpu[proc_key])
                 cpu_pct = (d_ticks / self._clk_tck) / dt * 100.0 / max(1, logical_cpus)
                 cpu_pct = min(100.0, max(0.0, cpu_pct))
 
             # Cached static per-PID metadata (uid, cmdline, exe_path, display_name, icon, category, group_key, desc)
-            meta_key = (pid, starttime)
+            meta_key = proc_key
             seen_meta_keys.add(meta_key)
             cached_meta = self._proc_meta_cache.get(meta_key)
             if cached_meta is not None:
@@ -1374,9 +1385,9 @@ class SystemTelemetry:
                             except ValueError:
                                 pass
                     tot_io = r_b + w_b
-                    new_io_map[pid] = tot_io
-                    if pid in self._prev_proc_io:
-                        disk_bps = max(0, tot_io - self._prev_proc_io[pid]) / dt
+                    new_io_map[proc_key] = tot_io
+                    if proc_key in self._prev_proc_io:
+                        disk_bps = max(0, tot_io - self._prev_proc_io[proc_key]) / dt
 
             handles = 0
 
@@ -1531,23 +1542,58 @@ class SystemTelemetry:
             else:
                 lines = ["[Desktop Entry]", "Type=Application", f"Name={item.name}", f"Exec={item.command}"]
 
+            hidden_line = "Hidden=false" if enabled else "Hidden=true"
+            gnome_line = "X-GNOME-Autostart-enabled=true" if enabled else "X-GNOME-Autostart-enabled=false"
+
             out_lines: list[str] = []
+            in_desktop_entry = False
+            saw_desktop_entry = False
             saw_hidden = False
             saw_gnome = False
+
+            def _flush_missing_keys() -> None:
+                nonlocal saw_hidden, saw_gnome
+                trailing_blanks: list[str] = []
+                while out_lines and out_lines[-1].strip() == "":
+                    trailing_blanks.append(out_lines.pop())
+                if not saw_hidden:
+                    out_lines.append(hidden_line)
+                    saw_hidden = True
+                if not saw_gnome:
+                    out_lines.append(gnome_line)
+                    saw_gnome = True
+                for blank in reversed(trailing_blanks):
+                    out_lines.append(blank)
+
             for line in lines:
                 s = line.strip()
-                if s.startswith("Hidden="):
-                    out_lines.append("Hidden=false" if enabled else "Hidden=true")
-                    saw_hidden = True
-                elif s.startswith("X-GNOME-Autostart-enabled="):
-                    out_lines.append("X-GNOME-Autostart-enabled=true" if enabled else "X-GNOME-Autostart-enabled=false")
-                    saw_gnome = True
+                if s.startswith("[") and s.endswith("]"):
+                    if in_desktop_entry:
+                        _flush_missing_keys()
+                    in_desktop_entry = (s == "[Desktop Entry]")
+                    if in_desktop_entry:
+                        saw_desktop_entry = True
+                    out_lines.append(line)
+                elif in_desktop_entry:
+                    if s.startswith("Hidden="):
+                        if not saw_hidden:
+                            out_lines.append(hidden_line)
+                            saw_hidden = True
+                    elif s.startswith("X-GNOME-Autostart-enabled="):
+                        if not saw_gnome:
+                            out_lines.append(gnome_line)
+                            saw_gnome = True
+                    else:
+                        out_lines.append(line)
                 else:
                     out_lines.append(line)
-            if not saw_hidden:
-                out_lines.append("Hidden=false" if enabled else "Hidden=true")
-            if not saw_gnome:
-                out_lines.append("X-GNOME-Autostart-enabled=true" if enabled else "X-GNOME-Autostart-enabled=false")
+
+            if not saw_desktop_entry:
+                out_lines.append("[Desktop Entry]")
+                out_lines.append(hidden_line)
+                out_lines.append(gnome_line)
+            elif in_desktop_entry:
+                _flush_missing_keys()
 
             usr_fp.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
             item.enabled = enabled
@@ -1572,6 +1618,7 @@ class SystemTelemetry:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=2.0,
+                env=_c_env(),
             )
             for line in out_uf.splitlines():
                 parts = line.split()
@@ -1588,6 +1635,7 @@ class SystemTelemetry:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=2.5,
+                env=_c_env(),
             )
             cur_id = ""
             for line in out_p.splitlines():
@@ -1606,6 +1654,7 @@ class SystemTelemetry:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=2.5,
+                env=_c_env(),
             )
             for line in out.splitlines():
                 parts = line.split(None, 4)
@@ -1646,7 +1695,7 @@ class SystemTelemetry:
             return False, f"Invalid action: {action}"
         cmd = ["systemctl", action, unit] if os.geteuid() == 0 else ["pkexec", "systemctl", action, unit]
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30.0)
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30.0, env=_c_env())
             if res.returncode == 0:
                 return True, ""
             return False, (res.stderr or res.stdout or f"Exit code {res.returncode}").strip()
@@ -1759,7 +1808,12 @@ class SystemTelemetry:
         except ValueError as exc:
             return False, str(exc)
         if as_admin:
-            argv = ["pkexec", "env", f"DISPLAY={os.environ.get('DISPLAY', '')}", f"WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY', '')}", f"XDG_RUNTIME_DIR={os.environ.get('XDG_RUNTIME_DIR', '')}"] + argv
+            env_args = [
+                f"{k}={os.environ[k]}"
+                for k in ("DISPLAY", "WAYLAND_DISPLAY")
+                if os.environ.get(k)
+            ]
+            argv = ["pkexec", "env", *env_args, "--", *argv]
         try:
             subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True, ""
@@ -1814,6 +1868,7 @@ class SystemTelemetry:
                 capture_output=True,
                 text=True,
                 timeout=3.0,
+                env=_c_env(),
             )
             if res.returncode == 0:
                 for line in res.stdout.splitlines():
@@ -1837,6 +1892,7 @@ class SystemTelemetry:
                             capture_output=True,
                             text=True,
                             timeout=2.0,
+                            env=_c_env(),
                         )
                         if sh.returncode == 0:
                             kv = {}
@@ -1886,7 +1942,13 @@ class SystemTelemetry:
         """Run lock-session (disconnect) or terminate-session (logoff) via loginctl (with pkexec fallback)."""
         cmd_verb = "lock-session" if action == "disconnect" else "terminate-session"
         try:
-            res = subprocess.run(["loginctl", cmd_verb, session_id], capture_output=True, text=True, timeout=6.0)
+            res = subprocess.run(
+                ["loginctl", cmd_verb, session_id],
+                capture_output=True,
+                text=True,
+                timeout=6.0,
+                env=_c_env(),
+            )
             if res.returncode == 0:
                 return True, ""
             err = (res.stderr or res.stdout or f"loginctl {cmd_verb} failed").strip()
@@ -1899,6 +1961,7 @@ class SystemTelemetry:
                     capture_output=True,
                     text=True,
                     timeout=20.0,
+                    env=_c_env(),
                 )
                 if res2.returncode == 0:
                     return True, ""
