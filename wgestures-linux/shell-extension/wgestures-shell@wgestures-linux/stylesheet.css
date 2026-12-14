@@ -1,0 +1,30 @@
+/* WGestures Shell Bridge — minimal extension-scoped styles */
+
+.wgestures-tray-icon {
+    margin-left: 2px;
+    margin-right: 2px;
+}
+
+.wgestures-tray-status-item {
+    font-weight: 600;
+}
+
+.wgestures-picker-backdrop {
+    background-color: transparent;
+}
+
+.wgestures-picker-highlight {
+    border: 2px solid #1FA9E0;
+    background-color: rgba(31, 169, 224, 0.14);
+    border-radius: 3px;
+}
+
+.wgestures-picker-badge {
+    background-color: rgba(32, 36, 42, 0.88);
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 4px;
+    border: 1px solid rgba(39, 217, 248, 0.65);
+}

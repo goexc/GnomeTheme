@@ -20,3 +20,9 @@ __pycache__/
 .venv/
 .DS_Store
 Thumbs.db
+
+# Native C build artifacts (wgestures-linux/inputd)
+wgestures-linux/inputd/*.o
+wgestures-linux/inputd/wgestures-inputd
+wgestures-linux/inputd/test_*
+wgestures-linux/inputd/build/

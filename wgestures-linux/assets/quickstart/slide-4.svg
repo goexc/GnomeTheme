@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="210" viewBox="0 0 440 210">
+  <rect x="0" y="0" width="440" height="210" rx="6" fill="#EDF9FE"/>
+  <!-- Stylized Monitor -->
+  <rect x="78" y="22" width="284" height="146" rx="6" fill="#FFFFFF" stroke="#9CB7C9" stroke-width="2.5"/>
+  <rect x="88" y="32" width="264" height="126" rx="2" fill="#F5F9FC" stroke="#DCE6EE" stroke-width="1"/>
+  <!-- Monitor stand -->
+  <rect x="200" y="168" width="40" height="16" fill="#C4D4DF"/>
+  <rect x="166" y="184" width="108" height="7" rx="3" fill="#B2C5D3"/>
+  <!-- 4 Hot Corners glow circles -->
+  <circle cx="88" cy="32" r="12" fill="#27D9F8" fill-opacity="0.3"/>
+  <circle cx="88" cy="32" r="6" fill="#1FA9E0" stroke="#FFFFFF" stroke-width="2"/>
+  <circle cx="352" cy="32" r="12" fill="#27D9F8" fill-opacity="0.3"/>
+  <circle cx="352" cy="32" r="6" fill="#1FA9E0" stroke="#FFFFFF" stroke-width="2"/>
+  <circle cx="88" cy="158" r="12" fill="#27D9F8" fill-opacity="0.3"/>
+  <circle cx="88" cy="158" r="6" fill="#1FA9E0" stroke="#FFFFFF" stroke-width="2"/>
+  <circle cx="352" cy="158" r="12" fill="#27D9F8" fill-opacity="0.3"/>
+  <circle cx="352" cy="158" r="6" fill="#1FA9E0" stroke="#FFFFFF" stroke-width="2"/>
+  <!-- 4 Rub Edge wave arrows -->
+  <!-- Top edge -->
+  <path d="M 188 32 L 252 32" stroke="#FF8040" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 196 42 Q 208 36 220 42 Q 232 48 244 42" fill="none" stroke="#FF8040" stroke-width="2" stroke-linecap="round"/>
+  <!-- Bottom edge -->
+  <path d="M 188 158 L 252 158" stroke="#FF8040" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 196 148 Q 208 154 220 148 Q 232 142 244 148" fill="none" stroke="#FF8040" stroke-width="2" stroke-linecap="round"/>
+  <!-- Left edge -->
+  <path d="M 88 70 L 88 120" stroke="#FF8040" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 98 76 Q 92 86 98 96 Q 104 106 98 116" fill="none" stroke="#FF8040" stroke-width="2" stroke-linecap="round"/>
+  <!-- Right edge -->
+  <path d="M 352 70 L 352 120" stroke="#FF8040" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 342 76 Q 348 86 342 96 Q 336 106 342 116" fill="none" stroke="#FF8040" stroke-width="2" stroke-linecap="round"/>
+  <!-- Center icon badge -->
+  <rect x="166" y="76" width="108" height="38" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <circle cx="186" cy="95" r="5" fill="#1FA9E0"/>
+  <text x="197" y="99" font-family="sans-serif" font-size="11" font-weight="600" fill="#22262A">4</text>
+  <line x1="216" y1="86" x2="216" y2="104" stroke="#DCE1E8" stroke-width="1"/>
+  <rect x="228" y="92" width="16" height="6" rx="3" fill="#FF8040"/>
+  <text x="250" y="99" font-family="sans-serif" font-size="11" font-weight="600" fill="#22262A">4</text>
+</svg>

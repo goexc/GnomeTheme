@@ -1,0 +1,38 @@
+[Unit]
+Description=WGestures for Linux Input Proxy Daemon (evdev/uinput)
+Documentation=https://github.com/wgestures-linux/wgestures-linux
+After=systemd-udevd.service systemd-logind.service
+
+[Service]
+Type=simple
+User=wgestures-input
+Group=wgestures-input
+SupplementaryGroups=input
+RuntimeDirectory=wgestures
+RuntimeDirectoryMode=0755
+ExecStart=/usr/local/libexec/wgestures-inputd
+Restart=on-failure
+RestartSec=1s
+KillSignal=SIGTERM
+TimeoutStopSec=5s
+
+# Least-privilege hardening (keep /dev/uinput, /dev/input/event*, and /run/systemd readable)
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/run/wgestures
+
+[Install]
+WantedBy=multi-user.target

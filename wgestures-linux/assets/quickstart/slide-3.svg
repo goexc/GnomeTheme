@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="210" viewBox="0 0 440 210">
+  <rect x="0" y="0" width="440" height="210" rx="6" fill="#EDF9FE"/>
+  <!-- 3x2 grid of essential gesture tiles -->
+  <!-- Tile 1: Up (Copy) -->
+  <rect x="22" y="18" width="124" height="80" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <path d="M 84 68 L 84 34 M 75 43 L 84 32 L 93 43" fill="none" stroke="#1FA9E0" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="88" text-anchor="middle" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#22262A">◑ ↑  Ctrl+C</text>
+  <!-- Tile 2: Down (Paste) -->
+  <rect x="158" y="18" width="124" height="80" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <path d="M 220 32 L 220 66 M 211 57 L 220 68 L 229 57" fill="none" stroke="#1FA9E0" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="220" y="88" text-anchor="middle" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#22262A">◑ ↓  Ctrl+V</text>
+  <!-- Tile 3: Down-Right (Close) -->
+  <rect x="294" y="18" width="124" height="80" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <path d="M 338 32 L 338 62 L 372 62 M 364 55 L 374 62 L 364 69" fill="none" stroke="#1FA9E0" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="356" y="88" text-anchor="middle" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#22262A">◑ ↓ →  Ctrl+W</text>
+  <!-- Tile 4: Right-Up (Maximize) -->
+  <rect x="22" y="112" width="124" height="80" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <path d="M 64 162 L 102 128 M 90 128 L 104 127 L 102 140" fill="none" stroke="#1FA9E0" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="182" text-anchor="middle" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#22262A">◑ ↗  Max / Restore</text>
+  <!-- Tile 5: Left / Right (Back / Fwd) -->
+  <rect x="158" y="112" width="124" height="80" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <path d="M 206 144 L 182 144 M 190 137 L 180 144 L 190 151" fill="none" stroke="#1FA9E0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 234 144 L 258 144 M 250 137 L 260 144 L 250 151" fill="none" stroke="#1FA9E0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="220" y="182" text-anchor="middle" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#22262A">◑ ← / →  Nav</text>
+  <!-- Tile 6: Wheel Switch Tab -->
+  <rect x="294" y="112" width="124" height="80" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <path d="M 356 128 L 348 139 L 364 139 Z" fill="#1FA9E0"/>
+  <path d="M 356 164 L 348 153 L 364 153 Z" fill="#27D9F8"/>
+  <text x="356" y="182" text-anchor="middle" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#22262A">◑ ▲ / ▼  Tabs</text>
+</svg>

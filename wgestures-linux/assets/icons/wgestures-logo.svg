@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="wg-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#27D9F8"/>
+      <stop offset="100%" stop-color="#1496CF"/>
+    </linearGradient>
+    <linearGradient id="wg-trail" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="22" fill="url(#wg-bg)"/>
+  <rect x="8.5" y="8.5" width="111" height="111" rx="21.5" fill="none" stroke="#0E7EB0" stroke-opacity="0.35" stroke-width="1"/>
+  <!-- Soft drop trace -->
+  <path d="M 27 42 L 44 88 C 46 93 52 93 55 88 L 65 62 C 67 57 73 57 75 62 L 85 88 C 88 93 94 93 96 87 L 104 44"
+        fill="none" stroke="#0B6D9A" stroke-opacity="0.28" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" transform="translate(0,3)"/>
+  <!-- Main crisp white W gesture trail -->
+  <path d="M 27 42 L 44 88 C 46 93 52 93 55 88 L 65 62 C 67 57 73 57 75 62 L 85 88 C 88 93 94 93 96 87 L 104 44"
+        fill="none" stroke="url(#wg-trail)" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Gesture start anchor dot -->
+  <circle cx="27" cy="42" r="7.5" fill="#FFFFFF"/>
+  <circle cx="27" cy="42" r="3.5" fill="#1FA9E0"/>
+  <!-- Directional chevron tip -->
+  <path d="M 94 48 L 104 38 L 111 50" fill="none" stroke="#FFFFFF" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

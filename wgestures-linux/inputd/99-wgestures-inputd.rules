@@ -1,0 +1,9 @@
+# WGestures for Linux — Mode A least-privilege udev rules
+# Grant dedicated system group 'wgestures-input' access to /dev/uinput
+# without exposing /dev/uinput to regular desktop users.
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="wgestures-input", MODE="0660", OPTIONS+="static_node=uinput"
+
+# Grant 'wgestures-input' group read/write access to /dev/input/event* while
+# preserving the default 'input' group (wgestures-inputd.service also carries
+# SupplementaryGroups=input).
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", MODE="0660", RUN+="/usr/bin/setfacl -m g:wgestures-input:rw $devnode"

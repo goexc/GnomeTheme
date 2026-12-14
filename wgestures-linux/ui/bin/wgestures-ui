@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""WGestures for Linux — Settings UI launcher (--settings | --quickstart | --search-box)."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+
+def _bootstrap_sys_path() -> None:
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parent.parent,  # repo checkout: wgestures-linux/ui
+        Path.home() / ".local" / "share" / "wgestures-linux" / "ui",
+        Path("/usr/local/share/wgestures-linux/ui"),
+        Path("/usr/share/wgestures-linux/ui"),
+        Path.home() / ".local" / "lib" / "wgestures-linux" / "ui",
+        Path("/usr/local/lib/wgestures-linux/ui"),
+        Path("/usr/lib/wgestures-linux/ui"),
+    ]
+    env_ui = os.environ.get("WGESTURES_UI_DIR")
+    if env_ui:
+        candidates.insert(0, Path(env_ui))
+    for path in candidates:
+        if (path / "wgestures_ui" / "__init__.py").is_file():
+            s = str(path)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+            return
+
+
+def main() -> int:
+    _bootstrap_sys_path()
+    from wgestures_ui.app import main as ui_main
+
+    return ui_main(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

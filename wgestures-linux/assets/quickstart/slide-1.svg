@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="210" viewBox="0 0 440 210">
+  <rect x="0" y="0" width="440" height="210" rx="6" fill="#EDF9FE"/>
+  <!-- Stylized desktop window -->
+  <rect x="34" y="22" width="232" height="154" rx="4" fill="#FFFFFF" stroke="#C8DFEA" stroke-width="1.5"/>
+  <rect x="34" y="22" width="232" height="24" rx="4" fill="#F5F7FA" stroke="#C8DFEA" stroke-width="1.5"/>
+  <circle cx="48" cy="34" r="3.5" fill="#DCE1E8"/>
+  <circle cx="60" cy="34" r="3.5" fill="#DCE1E8"/>
+  <circle cx="72" cy="34" r="3.5" fill="#DCE1E8"/>
+  <rect x="50" y="60" width="110" height="8" rx="2" fill="#EBF0F5"/>
+  <rect x="50" y="76" width="160" height="8" rx="2" fill="#F2F5F8"/>
+  <rect x="50" y="92" width="136" height="8" rx="2" fill="#F2F5F8"/>
+  <!-- Gesture L-stroke (Down then Right) with shadow + white outline + cyan main -->
+  <path d="M 108 66 L 108 134 C 108 140 112 142 118 142 L 210 142"
+        fill="none" stroke="#18222B" stroke-opacity="0.16" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" transform="translate(0,2)"/>
+  <path d="M 108 66 L 108 134 C 108 140 112 142 118 142 L 210 142"
+        fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 108 66 L 108 134 C 108 140 112 142 118 142 L 210 142"
+        fill="none" stroke="#27D9F8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="108" cy="66" r="5" fill="#FFFFFF" stroke="#1FA9E0" stroke-width="2"/>
+  <path d="M 202 134 L 214 142 L 202 150" fill="none" stroke="#1FA9E0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Floating dark HUD pill -->
+  <rect x="108" y="156" width="88" height="26" rx="6" fill="#20242A" fill-opacity="0.88"/>
+  <text x="152" y="173" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="600" fill="#27D9F8">◑  ↓ →</text>
+  <!-- Stylized Mouse on right with highlighted Right Button -->
+  <g transform="translate(306, 36)">
+    <rect x="0" y="0" width="92" height="136" rx="44" fill="#FFFFFF" stroke="#B7CEDB" stroke-width="2"/>
+    <!-- Highlight right button area -->
+    <path d="M 46 2 L 46 58 L 90 58 L 90 44 C 90 19 72 2 46 2 Z" fill="#27D9F8" fill-opacity="0.35"/>
+    <path d="M 46 2 C 72 2 90 19 90 44 L 90 58 L 46 58 Z" fill="none" stroke="#1FA9E0" stroke-width="2"/>
+    <line x1="2" y1="58" x2="90" y2="58" stroke="#C8DFEA" stroke-width="1.5"/>
+    <line x1="46" y1="2" x2="46" y2="58" stroke="#C8DFEA" stroke-width="1.5"/>
+    <!-- Scroll wheel -->
+    <rect x="41" y="18" width="10" height="24" rx="5" fill="#DCE1E8" stroke="#A6B7C6" stroke-width="1.2"/>
+    <!-- Subtle pulse ring on right button -->
+    <circle cx="68" cy="30" r="10" fill="none" stroke="#1FA9E0" stroke-width="2" stroke-dasharray="3 2"/>
+    <circle cx="68" cy="30" r="4" fill="#1FA9E0"/>
+  </g>
+</svg>

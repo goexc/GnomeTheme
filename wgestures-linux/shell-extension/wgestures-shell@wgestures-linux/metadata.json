@@ -1,0 +1,15 @@
+{
+  "uuid": "wgestures-shell@wgestures-linux",
+  "name": "WGestures Shell Bridge",
+  "description": "GNOME Shell companion bridge for WGestures for Linux: desktop gesture trail & HUD overlay, window context introspection, hot corners, rub edges, window actions, clipboard bridge, crosshair window picker, and tray indicator.",
+  "shell-version": [
+    "47",
+    "48",
+    "49"
+  ],
+  "session-modes": [
+    "user"
+  ],
+  "version": 1,
+  "version-name": "0.1.0"
+}

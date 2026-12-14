@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="210" viewBox="0 0 440 210">
+  <rect x="0" y="0" width="440" height="210" rx="6" fill="#EDF9FE"/>
+  <!-- Decorative sweeping cyan ribbon -->
+  <path d="M 48 156 C 110 156 124 72 192 78 C 242 82 252 146 312 138 C 350 132 372 94 394 64"
+        fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round"/>
+  <path d="M 48 156 C 110 156 124 72 192 78 C 242 82 252 146 312 138 C 350 132 372 94 394 64"
+        fill="none" stroke="#27D9F8" stroke-width="5.5" stroke-linecap="round"/>
+  <circle cx="48" cy="156" r="6" fill="#FFFFFF" stroke="#1FA9E0" stroke-width="2.5"/>
+  <path d="M 382 65 L 395 62 L 394 76" fill="none" stroke="#1FA9E0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Center Ready Badge -->
+  <circle cx="220" cy="104" r="46" fill="#FFFFFF" stroke="#C4DFEC" stroke-width="2"/>
+  <circle cx="220" cy="104" r="36" fill="#1FA9E0"/>
+  <path d="M 203 105 L 215 117 L 239 91" fill="none" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Mini gesture prompt chips -->
+  <rect x="108" y="164" width="66" height="24" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <text x="141" y="180" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#1FA9E0">◑ ←</text>
+  <rect x="187" y="164" width="66" height="24" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <text x="220" y="180" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#1FA9E0">◑ →</text>
+  <rect x="266" y="164" width="66" height="24" rx="4" fill="#FFFFFF" stroke="#DCE1E8" stroke-width="1.2"/>
+  <text x="299" y="180" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#D9383A">◑ ↓ →</text>
+</svg>

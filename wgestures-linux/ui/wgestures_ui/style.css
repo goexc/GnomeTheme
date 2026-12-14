@@ -1,0 +1,805 @@
+/* WGestures for Linux — Original Light-Flat GTK 4.16 Stylesheet
+ * Strictly aligned with FEATURE_SPEC §5.1 Tokens:
+ *   Content BG: #FFFFFF | Panel/Sidebar BG: #F5F7FA
+ *   Accent:     #1FA9E0 (echoing #27D9F8 trail cyan)
+ *   Text:       #22262A | Muted: #6B7480 | Danger: #D9383A
+ *   Borders:    1px solid #DCE1E8 | Compact radius: 2-3px
+ */
+
+window.wg-window,
+window.wg-dialog {
+    background-color: #FFFFFF;
+    color: #22262A;
+    font-size: 13px;
+}
+
+window.wg-window headerbar,
+window.wg-dialog headerbar,
+window.wg-quickstart-window headerbar {
+    background-color: #F5F7FA;
+    background-image: none;
+    color: #22262A;
+    border-bottom: 1px solid #DCE1E8;
+    box-shadow: none;
+    min-height: 36px;
+    padding: 0 8px;
+}
+
+window.wg-window headerbar title,
+window.wg-dialog headerbar title,
+window.wg-quickstart-window headerbar title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #22262A;
+}
+
+window.wg-window headerbar button,
+window.wg-dialog headerbar button,
+window.wg-quickstart-window headerbar button {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    color: #49525E;
+}
+
+window.wg-window headerbar button:hover,
+window.wg-dialog headerbar button:hover,
+window.wg-quickstart-window headerbar button:hover {
+    background-color: #E7ECF2;
+    color: #22262A;
+}
+
+/* Top Flat 4-Tab Bar */
+.wg-tabbar {
+    background-color: #F5F7FA;
+    border-bottom: 1px solid #DCE1E8;
+    padding: 0 12px;
+}
+
+button.wg-tab-btn {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-bottom: 3px solid transparent;
+    border-radius: 0;
+    box-shadow: none;
+    color: #59636E;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 9px 16px 7px 16px;
+    min-height: 34px;
+    margin-bottom: -1px;
+}
+
+button.wg-tab-btn:hover {
+    background-color: #EDF2F7;
+    color: #22262A;
+}
+
+button.wg-tab-btn:checked {
+    background-color: #FFFFFF;
+    color: #138DC0;
+    font-weight: 600;
+    border-bottom: 3px solid #1FA9E0;
+}
+
+/* Surfaces & Dividers */
+.wg-content {
+    background-color: #FFFFFF;
+    color: #22262A;
+}
+
+.wg-sidebar,
+window.wg-window .wg-sidebar viewport,
+window.wg-window .wg-sidebar scrolledwindow {
+    background-color: #F5F7FA;
+    background-image: none;
+}
+
+.wg-sidebar {
+    border-right: 1px solid #DCE1E8;
+}
+
+.wg-surface-muted {
+    background-color: #F5F7FA;
+}
+
+.wg-toolbar {
+    background-color: #F5F7FA;
+    border-bottom: 1px solid #DCE1E8;
+    padding: 5px 8px;
+}
+
+.wg-toolbar-bottom {
+    background-color: #F5F7FA;
+    border-top: 1px solid #DCE1E8;
+    padding: 5px 6px;
+}
+
+.wg-app-header {
+    background-color: #FFFFFF;
+    border-bottom: 1px solid #DCE1E8;
+    padding: 8px 12px;
+}
+
+.wg-editor-pane {
+    background-color: #FAFBFD;
+    border-top: 1px solid #DCE1E8;
+    padding: 8px 12px 10px 12px;
+}
+
+.wg-table-header {
+    background-color: #F5F7FA;
+    border-bottom: 1px solid #DCE1E8;
+    padding: 5px 10px;
+}
+
+.wg-table-header label {
+    color: #5C6672;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* Typography helpers */
+.wg-title-sm {
+    font-size: 14px;
+    font-weight: 600;
+    color: #22262A;
+}
+
+.wg-title-md {
+    font-size: 16px;
+    font-weight: 600;
+    color: #22262A;
+}
+
+.wg-muted {
+    color: #6B7480;
+    font-size: 12px;
+}
+
+.wg-danger {
+    color: #D9383A;
+    font-size: 12px;
+}
+
+.wg-accent-text {
+    color: #138DC0;
+    font-weight: 600;
+}
+
+.wg-mnemonic {
+    font-family: monospace;
+    font-size: 13px;
+    font-weight: 700;
+    color: #107EAC;
+}
+
+.wg-badge {
+    background-color: #E5F6FD;
+    color: #138DC0;
+    border: 1px solid #B5E4F7;
+    border-radius: 2px;
+    padding: 1px 5px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.wg-badge-muted {
+    background-color: #E9EDF2;
+    color: #6B7480;
+    border-radius: 2px;
+    padding: 1px 5px;
+    font-size: 11px;
+}
+
+.wg-section-header {
+    border-bottom: 1px solid #DCE1E8;
+    padding-bottom: 4px;
+    margin-bottom: 6px;
+}
+
+.wg-section-header label {
+    color: #138DC0;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+/* Compact Light-Flat Buttons */
+button.wg-btn {
+    background-color: #FFFFFF;
+    background-image: none;
+    color: #22262A;
+    border: 1px solid #CFD6DF;
+    border-radius: 3px;
+    box-shadow: none;
+    padding: 4px 10px;
+    min-height: 26px;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+button.wg-btn:hover {
+    background-color: #F0F8FC;
+    border-color: #1FA9E0;
+    color: #138DC0;
+}
+
+button.wg-btn:active {
+    background-color: #E1F3FC;
+    border-color: #1490C4;
+}
+
+button.wg-btn:disabled {
+    background-color: #F5F7FA;
+    color: #A0A9B4;
+    border-color: #E2E6EC;
+}
+
+button.wg-btn-primary {
+    background-color: #1FA9E0;
+    background-image: none;
+    color: #FFFFFF;
+    border: 1px solid #1895C8;
+    border-radius: 3px;
+    box-shadow: none;
+    padding: 4px 14px;
+    min-height: 28px;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+button.wg-btn-primary:hover {
+    background-color: #1898CC;
+    border-color: #1285B5;
+}
+
+button.wg-btn-primary:active {
+    background-color: #1286B5;
+}
+
+button.wg-btn-primary:disabled {
+    background-color: #A7DCF1;
+    border-color: #97D2EA;
+    color: #F5FAFC;
+}
+
+button.wg-btn-danger {
+    background-color: #FFFFFF;
+    background-image: none;
+    color: #D9383A;
+    border: 1px solid #E5B4B5;
+    border-radius: 3px;
+    box-shadow: none;
+    padding: 4px 10px;
+    min-height: 26px;
+    font-size: 12.5px;
+}
+
+button.wg-btn-danger:hover {
+    background-color: #FDF1F1;
+    border-color: #D9383A;
+}
+
+button.wg-btn-compact {
+    padding: 2px 7px;
+    min-height: 24px;
+    min-width: 24px;
+    font-size: 12px;
+}
+
+/* MenuButton inner button */
+menubutton.wg-menubtn > button {
+    background-color: #FFFFFF;
+    background-image: none;
+    color: #22262A;
+    border: 1px solid #CFD6DF;
+    border-radius: 3px;
+    box-shadow: none;
+    padding: 4px 9px;
+    min-height: 26px;
+    font-size: 12.5px;
+}
+
+menubutton.wg-menubtn > button:hover {
+    background-color: #F0F8FC;
+    border-color: #1FA9E0;
+    color: #138DC0;
+}
+
+/* Inputs: Entry, SpinButton, DropDown, TextView */
+window.wg-window entry,
+window.wg-dialog entry,
+window.wg-search-window entry {
+    background-color: #FFFFFF;
+    background-image: none;
+    color: #22262A;
+    border: 1px solid #CFD6DF;
+    border-radius: 2px;
+    box-shadow: none;
+    min-height: 26px;
+    padding: 2px 7px;
+    caret-color: #1FA9E0;
+}
+
+window.wg-window entry:focus-within,
+window.wg-dialog entry:focus-within {
+    border-color: #1FA9E0;
+    outline: none;
+}
+
+window.wg-window spinbutton,
+window.wg-dialog spinbutton {
+    background-color: #FFFFFF;
+    background-image: none;
+    color: #22262A;
+    border: 1px solid #CFD6DF;
+    border-radius: 2px;
+    box-shadow: none;
+    min-height: 26px;
+}
+
+window.wg-window spinbutton text,
+window.wg-dialog spinbutton text {
+    background-color: #FFFFFF;
+    color: #22262A;
+    padding: 2px 6px;
+}
+
+window.wg-window spinbutton button,
+window.wg-dialog spinbutton button {
+    background-color: #F5F7FA;
+    background-image: none;
+    color: #49525E;
+    border: none;
+    border-left: 1px solid #DCE1E8;
+    border-radius: 0;
+    box-shadow: none;
+    min-width: 22px;
+}
+
+window.wg-window spinbutton button:hover,
+window.wg-dialog spinbutton button:hover {
+    background-color: #E7F6FD;
+    color: #138DC0;
+}
+
+window.wg-window dropdown > button,
+window.wg-dialog dropdown > button {
+    background-color: #FFFFFF;
+    background-image: none;
+    color: #22262A;
+    border: 1px solid #CFD6DF;
+    border-radius: 2px;
+    box-shadow: none;
+    min-height: 26px;
+    padding: 2px 8px;
+}
+
+window.wg-window dropdown > button:hover,
+window.wg-dialog dropdown > button:hover {
+    border-color: #1FA9E0;
+}
+
+window.wg-window popover > contents,
+window.wg-dialog popover > contents {
+    background-color: #FFFFFF;
+    color: #22262A;
+    border: 1px solid #CFD6DF;
+    border-radius: 3px;
+    box-shadow: 0 3px 10px rgba(24, 34, 48, 0.14);
+    padding: 4px;
+}
+
+window.wg-window popover listview,
+window.wg-dialog popover listview {
+    background-color: #FFFFFF;
+    color: #22262A;
+}
+
+window.wg-window popover listview row:hover,
+window.wg-dialog popover listview row:hover {
+    background-color: #EDF8FD;
+}
+
+window.wg-window popover listview row:selected,
+window.wg-dialog popover listview row:selected {
+    background-color: #E2F5FD;
+    color: #107EAC;
+}
+
+window.wg-window textview,
+window.wg-dialog textview {
+    background-color: #FFFFFF;
+    color: #22262A;
+    font-size: 12.5px;
+}
+
+window.wg-window textview text,
+window.wg-dialog textview text {
+    background-color: #FFFFFF;
+    color: #22262A;
+    caret-color: #1FA9E0;
+}
+
+.wg-code-frame {
+    border: 1px solid #CFD6DF;
+    border-radius: 2px;
+    background-color: #FFFFFF;
+}
+
+textview.wg-code-editor {
+    font-family: monospace;
+    font-size: 12px;
+}
+
+/* CheckButtons */
+window.wg-window checkbutton,
+window.wg-dialog checkbutton {
+    color: #22262A;
+    padding: 1px 0;
+}
+
+window.wg-window checkbutton > check,
+window.wg-dialog checkbutton > check {
+    background-color: #FFFFFF;
+    background-image: none;
+    border: 1px solid #B9C4D0;
+    border-radius: 2px;
+    min-width: 15px;
+    min-height: 15px;
+    box-shadow: none;
+}
+
+window.wg-window checkbutton > check:hover,
+window.wg-dialog checkbutton > check:hover {
+    border-color: #1FA9E0;
+}
+
+window.wg-window checkbutton > check:checked,
+window.wg-dialog checkbutton > check:checked {
+    background-color: #1FA9E0;
+    background-image: none;
+    border-color: #1691C4;
+    color: #FFFFFF;
+}
+
+/* ListBoxes (App sidebar + Gesture table; GTK4 CSS node is 'list') */
+window.wg-window list.wg-list,
+window.wg-dialog list.wg-list {
+    background-color: transparent;
+    background-image: none;
+    color: #22262A;
+}
+
+window.wg-window list.wg-list > row,
+window.wg-dialog list.wg-list > row {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    color: #22262A;
+    border: none;
+    border-bottom: 1px solid #EDF0F4;
+    border-left: 3px solid transparent;
+    padding: 5px 8px;
+}
+
+window.wg-window list.wg-list > row:hover,
+window.wg-dialog list.wg-list > row:hover {
+    background-color: #EFF7FC;
+    background-image: none;
+}
+
+window.wg-window list.wg-list > row:selected,
+window.wg-window list.wg-list > row:selected:hover,
+window.wg-window list.wg-list > row:selected:focus,
+window.wg-dialog list.wg-list > row:selected {
+    background-color: #E1F4FC;
+    background-image: none;
+    box-shadow: none;
+    color: #115E82;
+    border-left: 3px solid #1FA9E0;
+}
+
+window.wg-window list.wg-list > row:selected label,
+window.wg-dialog list.wg-list > row:selected label {
+    color: #1B2530;
+}
+
+window.wg-window list.wg-list > row:selected label.wg-mnemonic {
+    color: #0D79A6;
+}
+
+window.wg-window list.wg-list > row:selected label.wg-muted {
+    color: #465768;
+}
+
+window.wg-window list.wg-app-list > row {
+    border-bottom: 1px solid #E6EBF1;
+    padding: 6px 8px;
+}
+
+window.wg-window list.wg-app-list > row:hover {
+    background-color: #EBF2F7;
+    background-image: none;
+}
+
+window.wg-window list.wg-app-list > row:selected,
+window.wg-window list.wg-app-list > row:selected:hover,
+window.wg-window list.wg-app-list > row:selected:focus {
+    background-color: #FFFFFF;
+    background-image: none;
+    box-shadow: none;
+    color: #107EAC;
+    font-weight: 600;
+    border-left: 3px solid #1FA9E0;
+}
+
+window.wg-window list.wg-app-list > row:selected label {
+    color: #0F78A4;
+}
+
+.wg-drop-target {
+    border-top: 2px solid #1FA9E0;
+}
+
+/* Shortcut Record Button */
+button.wg-hotkey-btn {
+    background-color: #FFFFFF;
+    background-image: none;
+    color: #22262A;
+    border: 1px solid #CFD6DF;
+    border-radius: 2px;
+    box-shadow: none;
+    min-height: 28px;
+    min-width: 150px;
+    padding: 3px 10px;
+    font-family: monospace;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+button.wg-hotkey-btn:hover {
+    border-color: #1FA9E0;
+    background-color: #F4FBFE;
+}
+
+button.wg-hotkey-btn.recording {
+    background-color: #E6F8FE;
+    border: 1px solid #1FA9E0;
+    color: #107EAC;
+}
+
+/* Flat Color Swatch Button */
+button.wg-swatch-btn {
+    padding: 2px;
+    border: 1px solid #BDC7D2;
+    border-radius: 2px;
+    background-color: #FFFFFF;
+    background-image: none;
+    box-shadow: none;
+    min-width: 44px;
+    min-height: 22px;
+}
+
+button.wg-swatch-btn:hover {
+    border-color: #1FA9E0;
+}
+
+/* Lua sub-tabs */
+button.wg-subtab-btn {
+    background-color: #F5F7FA;
+    background-image: none;
+    color: #5C6672;
+    border: 1px solid #DCE1E8;
+    border-radius: 2px;
+    box-shadow: none;
+    padding: 2px 8px;
+    min-height: 22px;
+    font-size: 11.5px;
+}
+
+button.wg-subtab-btn:checked {
+    background-color: #1FA9E0;
+    border-color: #1895C8;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+/* HotZones Interactive Monitor Buttons */
+.wg-hotzone-stage {
+    background-color: #F5F7FA;
+    border: 1px solid #DCE1E8;
+    border-radius: 3px;
+    padding: 12px;
+}
+
+button.wg-zone-node {
+    background-color: #FFFFFF;
+    background-image: none;
+    color: #49525E;
+    border: 1px solid #B8C7D6;
+    border-radius: 3px;
+    box-shadow: none;
+    padding: 2px 6px;
+    min-width: 40px;
+    min-height: 24px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+button.wg-zone-node:hover {
+    border-color: #1FA9E0;
+    background-color: #EAF8FE;
+    color: #107EAC;
+}
+
+button.wg-zone-node.assigned {
+    background-color: #E3F6FD;
+    border-color: #6CCAEF;
+    color: #0E709A;
+}
+
+button.wg-zone-node:checked {
+    background-color: #1FA9E0;
+    border-color: #1182B2;
+    color: #FFFFFF;
+}
+
+/* Diagnostics Card (About Tab) */
+.wg-diag-box {
+    background-color: #F5F7FA;
+    border: 1px solid #DCE1E8;
+    border-radius: 3px;
+    padding: 10px 12px;
+}
+
+.wg-status-ok {
+    background-color: #E6F7EB;
+    color: #1B7F3A;
+    border: 1px solid #B3E2C2;
+    border-radius: 2px;
+    padding: 1px 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.wg-status-warn {
+    background-color: #FFF6E0;
+    color: #9A6400;
+    border: 1px solid #F0D28E;
+    border-radius: 2px;
+    padding: 1px 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.wg-status-off {
+    background-color: #EDF0F4;
+    color: #6B7480;
+    border: 1px solid #D4DAE2;
+    border-radius: 2px;
+    padding: 1px 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.wg-info-banner {
+    background-color: #EDF9FE;
+    border: 1px solid #BCE5F8;
+    border-radius: 2px;
+    padding: 6px 9px;
+    color: #1B5A76;
+    font-size: 12px;
+}
+
+.wg-warn-banner {
+    background-color: #FFF7E8;
+    border: 1px solid #F1D399;
+    border-radius: 2px;
+    padding: 6px 9px;
+    color: #825200;
+    font-size: 12px;
+}
+
+.wg-error-banner {
+    background-color: #FDF0F0;
+    border: 1px solid #F1BCBD;
+    border-radius: 2px;
+    padding: 6px 9px;
+    color: #B42325;
+    font-size: 12px;
+}
+
+/* EditGestureDialog Capture Box */
+.wg-capture-box {
+    background-color: #F2FBFE;
+    border: 2px dashed #27D9F8;
+    border-radius: 3px;
+    min-height: 112px;
+    padding: 12px;
+}
+
+.wg-capture-mnemonic {
+    font-family: monospace;
+    font-size: 26px;
+    font-weight: 700;
+    color: #107EAC;
+}
+
+/* SearchBox Frameless Window */
+window.wg-search-window {
+    background-color: #FFFFFF;
+    color: #22262A;
+    border: 2px solid #1FA9E0;
+    border-radius: 4px;
+}
+
+.wg-search-chip {
+    background-color: #E6F7FE;
+    color: #107EAC;
+    border: 1px solid #BCE6F8;
+    border-radius: 2px;
+    padding: 3px 8px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* QuickStart Window */
+window.wg-quickstart-window {
+    background-color: #F4FBFE;
+    color: #22262A;
+}
+
+.wg-qs-card {
+    background-color: #FFFFFF;
+    border: 1px solid #D4E6F0;
+    border-radius: 4px;
+    padding: 14px 18px;
+}
+
+.wg-qs-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #1278A4;
+}
+
+.wg-qs-body {
+    font-size: 13px;
+    color: #3A424C;
+}
+
+button.wg-qs-dot {
+    background-color: #CBE3EE;
+    background-image: none;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+    min-width: 10px;
+    min-height: 10px;
+    padding: 0;
+}
+
+button.wg-qs-dot.active {
+    background-color: #1FA9E0;
+    min-width: 22px;
+}
+
+/* Popover menu items */
+button.wg-menu-item {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 2px;
+    box-shadow: none;
+    color: #22262A;
+    padding: 5px 10px;
+    min-height: 26px;
+    font-size: 12.5px;
+}
+
+button.wg-menu-item:hover {
+    background-color: #E8F6FD;
+    color: #107EAC;
+}

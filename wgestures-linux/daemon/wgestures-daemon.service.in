@@ -1,0 +1,15 @@
+[Unit]
+Description=WGestures for Linux Core Gesture Recognition Daemon
+Documentation=https://github.com/wgestures-linux
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=@DAEMON_EXEC@
+Restart=on-failure
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=graphical-session.target
