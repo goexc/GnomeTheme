@@ -180,7 +180,7 @@ fi
 GRES="/usr/share/gnome-shell/gnome-shell-theme.gresource"
 BACKUP="${GRES}.aero7-backup"
 GDM_EXT_DST="/usr/share/gnome-shell/extensions/aero7-logon@aero7-theme"
-if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && ( -f "${BACKUP}" || -d "${GDM_EXT_DST}" || -d "/usr/share/aero7-glass/logon" || -f "/etc/dconf/db/gdm.d/99-aero7-glass" ) ) ]]; then
+if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && ( -f "${BACKUP}" || -d "${GDM_EXT_DST}" || -d "/usr/share/aero7-glass/logon" || -d "/usr/share/icons/Aero7-Cursors" || -f "/etc/dconf/db/gdm.d/99-aero7-glass" ) ) ]]; then
   if [[ "$(id -u)" -eq 0 ]]; then
     if [[ -f "${BACKUP}" ]]; then
       install -m 0644 "${BACKUP}" "${GRES}"
@@ -190,6 +190,7 @@ if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && ( -f "${BACKUP}" || -d "${
     rm -rf /usr/share/backgrounds/aero7-glass
     rm -rf /usr/share/aero7-glass/logon
     rmdir /usr/share/aero7-glass 2>/dev/null || true
+    rm -rf /usr/share/icons/Aero7-Cursors
     rm -rf /usr/share/gnome-shell/extensions/aero7-logon@aero7-theme
     if [[ -f /etc/dconf/db/gdm.d/99-aero7-glass ]]; then
       rm -f /etc/dconf/db/gdm.d/99-aero7-glass

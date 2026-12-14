@@ -138,8 +138,20 @@ export class AeroStartMenu {
         this._overlay = null;
         this._menuRoot = null;
         this._glassBackdrop = null;
+        this._leftPane = null;
         this._appScroll = null;
         this._appListBox = null;
+        this._vScrollBarCanvas = null;
+        this._vScrollAdj = null;
+        this._vScrollAdjIds = [];
+        this._sbHoverPart = null;
+        this._sbPressedPart = null;
+        this._sbDrag = null;
+        this._sbGrab = null;
+        this._sbRepeatDelayId = 0;
+        this._sbRepeatTickId = 0;
+        this._sbSyncIdleId = 0;
+        this._modalCaptureId = 0;
         this._searchEntry = null;
         this._allProgramsBtn = null;
         this._avatarFrameBg = null;
@@ -153,6 +165,8 @@ export class AeroStartMenu {
         this._avatarSize = 72;
         this._avatarIconSize = 72;
         this._appIconSize = 34;
+        this._allProgIconSize = 20;
+        this._scrollbarWidth = 21;
         this._defaultAppCap = 10;
         this._activeMonitor = null;
         this._activeMonitorIndex = -1;
@@ -430,6 +444,12 @@ export class AeroStartMenu {
             global.stage.disconnect(this._stageCaptureId);
             this._stageCaptureId = 0;
         }
+        if (this._modalCaptureId && this._modalLayer) {
+            try { this._modalLayer.disconnect(this._modalCaptureId); } catch (_e) { /* ignore */ }
+            this._modalCaptureId = 0;
+        }
+        this._teardownWin7Scrollbar();
+        this._leftPane = null;
         this._appScroll = null;
         if (this._grab) {
             try { Main.popModal(this._grab); } catch (_e) { /* ignore */ }
@@ -735,6 +755,8 @@ export class AeroStartMenu {
         this._avatarSize = avatarSize;
         this._avatarIconSize = sm.avatarIconSize;
         this._appIconSize = sm.appIconSize;
+        this._allProgIconSize = metrics.toIcon(Math.round(16 * metrics.density));
+        this._scrollbarWidth = Math.max(17, Math.round(17 * metrics.density));
         this._defaultAppCap = shellH < 435 ? 8 : 9;
 
         const glassShell = new St.Widget({
@@ -783,7 +805,10 @@ export class AeroStartMenu {
             width: leftW,
             y_expand: true,
             y_align: Clutter.ActorAlign.FILL,
+            reactive: true,
         });
+        this._leftPane = leftPane;
+        leftPane.connect('scroll-event', (_actor, event) => this._onLeftPaneScrollEvent(event));
 
         const leftBody = new St.BoxLayout({
             style_class: 'aero7-start-left-body',
@@ -792,10 +817,20 @@ export class AeroStartMenu {
             y_expand: true,
         });
 
+        const appListWrap = new St.BoxLayout({
+            style_class: 'aero7-start-app-wrap',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+            y_expand: true,
+        });
+
         const scroll = new St.ScrollView({
             style_class: 'aero7-start-scroll',
             x_expand: true,
             y_expand: true,
+            reactive: true,
+            enable_mouse_scrolling: true,
+            clip_to_allocation: true,
             overlay_scrollbars: false,
             hscrollbar_policy: St.PolicyType.NEVER,
             vscrollbar_policy: St.PolicyType.NEVER,
@@ -808,7 +843,13 @@ export class AeroStartMenu {
             x_expand: true,
         });
         scroll.set_child(this._appListBox);
-        leftBody.add_child(scroll);
+        appListWrap.add_child(scroll);
+
+        // 1:1 Win7 Aero classic vertical scrollbar (▲/▼ steppers + 4-stop glossy thumb + 3 grip lines)
+        this._vScrollBarCanvas = this._createWin7Scrollbar();
+        appListWrap.add_child(this._vScrollBarCanvas);
+        this._bindWin7ScrollbarAdjustment();
+        leftBody.add_child(appListWrap);
 
         // Win7 tapered fading horizontal hairline above "All Programs"
         let allProgSepAlive = true;
@@ -1479,9 +1520,47 @@ export class AeroStartMenu {
 
         this._searchEntry.grab_key_focus();
 
-        // Use stage captured-event so Esc closes the Start Menu reliably even while searchEntry holds key focus
+        // Capture pointer scroll & scrollbar drag release on the modal grab actor (Clutter-17 dispatches
+        // pointer events starting at the pushModal grab target _modalLayer, not global.stage)
+        this._modalCaptureId = this._modalLayer.connect('captured-event', (_actor, event) => {
+            const evType = event.type();
+            if (evType === Clutter.EventType.MOTION && this._sbDrag) {
+                const [, evY] = event.get_coords();
+                this._updateWin7ScrollbarDrag(evY);
+                return Clutter.EVENT_STOP;
+            }
+            if (evType === Clutter.EventType.BUTTON_RELEASE && (this._sbDrag || this._sbPressedPart)) {
+                this._endWin7ScrollbarInteraction(event);
+                return Clutter.EVENT_STOP;
+            }
+            if (evType === Clutter.EventType.SCROLL) {
+                if (!this._powerMenu && this._isAppListScrollable() && this._isPointInLeftPane(event)) {
+                    this._handleScrollEventToApps(event);
+                    return Clutter.EVENT_STOP;
+                }
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        // Use stage captured-event for Esc/Super, keyboard scrolling, and backup pointer capture
         this._stageCaptureId = global.stage.connect('captured-event', (_actor, event) => {
             const evType = event.type();
+            if (evType === Clutter.EventType.MOTION && this._sbDrag) {
+                const [, evY] = event.get_coords();
+                this._updateWin7ScrollbarDrag(evY);
+                return Clutter.EVENT_STOP;
+            }
+            if (evType === Clutter.EventType.BUTTON_RELEASE && (this._sbDrag || this._sbPressedPart)) {
+                this._endWin7ScrollbarInteraction(event);
+                return Clutter.EVENT_STOP;
+            }
+            if (evType === Clutter.EventType.SCROLL) {
+                if (!this._powerMenu && this._isAppListScrollable() && this._isPointInLeftPane(event)) {
+                    this._handleScrollEventToApps(event);
+                    return Clutter.EVENT_STOP;
+                }
+                return Clutter.EVENT_PROPAGATE;
+            }
             if (evType === Clutter.EventType.KEY_PRESS) {
                 const sym = event.get_key_symbol();
                 if (sym === Clutter.KEY_Escape) {
@@ -1497,6 +1576,34 @@ export class AeroStartMenu {
                     return Clutter.EVENT_STOP;
                 }
                 this._superDownAlone = false;
+                if (!this._powerMenu && this._isAppListScrollable()) {
+                    const rowStep = this._getAppRowStep();
+                    if (sym === Clutter.KEY_Down || sym === Clutter.KEY_KP_Down) {
+                        this._scrollAppsByPixels(rowStep);
+                        return Clutter.EVENT_STOP;
+                    }
+                    if (sym === Clutter.KEY_Up || sym === Clutter.KEY_KP_Up) {
+                        this._scrollAppsByPixels(-rowStep);
+                        return Clutter.EVENT_STOP;
+                    }
+                    if (sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_KP_Page_Down) {
+                        this._scrollAppsByPage(0.85);
+                        return Clutter.EVENT_STOP;
+                    }
+                    if (sym === Clutter.KEY_Page_Up || sym === Clutter.KEY_KP_Page_Up) {
+                        this._scrollAppsByPage(-0.85);
+                        return Clutter.EVENT_STOP;
+                    }
+                    const searchEmpty = (this._searchEntry?.get_text?.() || '').length === 0;
+                    if (searchEmpty && (sym === Clutter.KEY_Home || sym === Clutter.KEY_KP_Home)) {
+                        this._scrollAppsToEdge(false);
+                        return Clutter.EVENT_STOP;
+                    }
+                    if (searchEmpty && (sym === Clutter.KEY_End || sym === Clutter.KEY_KP_End)) {
+                        this._scrollAppsToEdge(true);
+                        return Clutter.EVENT_STOP;
+                    }
+                }
                 return Clutter.EVENT_PROPAGATE;
             }
             if (evType === Clutter.EventType.KEY_RELEASE) {
@@ -2209,17 +2316,18 @@ export class AeroStartMenu {
         }));
     }
 
-    _addAppRow(app) {
+    _addAppRow(app, compact = false) {
         const row = new St.BoxLayout({
             orientation: Clutter.Orientation.HORIZONTAL,
             x_expand: true,
         });
-        const icon = this._createAppIcon(app, this._appIconSize || 34);
-        icon.add_style_class_name('aero7-start-app-icon');
+        const iconSize = compact ? (this._allProgIconSize || 20) : (this._appIconSize || 34);
+        const icon = this._createAppIcon(app, iconSize);
+        icon.add_style_class_name(compact ? 'aero7-start-app-icon aero7-start-allprog-icon' : 'aero7-start-app-icon');
         row.add_child(icon);
 
         const label = new St.Label({
-            style_class: 'aero7-start-app-label',
+            style_class: compact ? 'aero7-start-app-label aero7-start-allprog-label' : 'aero7-start-app-label',
             text: app.get_name?.() || this._t('start.appFallback'),
             y_align: Clutter.ActorAlign.CENTER,
             x_expand: true,
@@ -2232,7 +2340,7 @@ export class AeroStartMenu {
             this._launchApp(app);
         };
         const btn = new St.Button({
-            style_class: 'aero7-start-app-btn',
+            style_class: compact ? 'aero7-start-app-btn aero7-start-allprog-btn' : 'aero7-start-app-btn',
             x_expand: true,
             child: row,
         });
@@ -2297,6 +2405,544 @@ export class AeroStartMenu {
         this._appListBox.add_child(btn);
     }
 
+    _isAppListScrollable() {
+        const trimmed = (this._searchEntry?.get_text?.() || '').trim();
+        return this._showAllPrograms || trimmed.length > 0;
+    }
+
+    _getAppRowStep() {
+        const trimmed = (this._searchEntry?.get_text?.() || '').trim();
+        if (this._showAllPrograms && trimmed.length === 0)
+            return Math.max(24, Math.round((this._allProgIconSize || 20) + 6));
+        return Math.max(36, Math.round((this._appIconSize || 34) + 8));
+    }
+
+    _getAppScrollVAdjustment() {
+        if (!this._appScroll)
+            return null;
+        return this._appScroll.vadjustment ?? this._appScroll.get_vadjustment?.() ?? null;
+    }
+
+    _isPointInLeftPane(event) {
+        if (!this._leftPane)
+            return false;
+        const [evX, evY] = event.get_coords();
+        const [px, py] = this._leftPane.get_transformed_position();
+        const [pw, ph] = this._leftPane.get_transformed_size();
+        return evX >= px && evX <= px + pw && evY >= py && evY <= py + ph;
+    }
+
+    _scrollAppsByPixels(deltaY) {
+        if (!Number.isFinite(deltaY) || deltaY === 0 || !this._isAppListScrollable())
+            return false;
+        const vadj = this._getAppScrollVAdjustment();
+        if (!vadj)
+            return false;
+        const lower = Number.isFinite(vadj.lower) ? vadj.lower : 0;
+        const maxVal = Math.max(lower, (vadj.upper || 0) - (vadj.page_size || 0));
+        if (maxVal <= lower)
+            return false;
+        const next = Math.max(lower, Math.min(maxVal, (vadj.value || 0) + deltaY));
+        vadj.set_value(next);
+        this._vScrollBarCanvas?.queue_repaint?.();
+        return true;
+    }
+
+    _scrollAppsByPage(pageFraction) {
+        const vadj = this._getAppScrollVAdjustment();
+        if (!vadj)
+            return false;
+        const rowStep = this._getAppRowStep();
+        const pagePx = Math.max(rowStep * 4, Math.round((vadj.page_size || 0) * Math.abs(pageFraction)));
+        return this._scrollAppsByPixels(pageFraction < 0 ? -pagePx : pagePx);
+    }
+
+    _scrollAppsToEdge(toBottom) {
+        if (!this._isAppListScrollable())
+            return false;
+        const vadj = this._getAppScrollVAdjustment();
+        if (!vadj)
+            return false;
+        const lower = Number.isFinite(vadj.lower) ? vadj.lower : 0;
+        const maxVal = Math.max(lower, (vadj.upper || 0) - (vadj.page_size || 0));
+        vadj.set_value(toBottom ? maxVal : lower);
+        this._vScrollBarCanvas?.queue_repaint?.();
+        return true;
+    }
+
+    _handleScrollEventToApps(event) {
+        if (!this._appScroll || !this._isAppListScrollable())
+            return false;
+        const dir = event.get_scroll_direction();
+        const wheelStep = Math.max(48, Math.round(this._getAppRowStep() * 3));
+        if (dir === Clutter.ScrollDirection.UP)
+            return this._scrollAppsByPixels(-wheelStep);
+        if (dir === Clutter.ScrollDirection.DOWN)
+            return this._scrollAppsByPixels(wheelStep);
+        if (dir === Clutter.ScrollDirection.SMOOTH) {
+            const [, dy] = event.get_scroll_delta();
+            if (Number.isFinite(dy) && dy !== 0)
+                return this._scrollAppsByPixels(dy * wheelStep);
+        }
+        return false;
+    }
+
+    _onLeftPaneScrollEvent(event) {
+        if (!this._appScroll || !this._isAppListScrollable())
+            return Clutter.EVENT_PROPAGATE;
+        this._handleScrollEventToApps(event);
+        return Clutter.EVENT_STOP;
+    }
+
+    _clearWin7ScrollbarTimers() {
+        if (this._sbRepeatDelayId) {
+            GLib.Source.remove(this._sbRepeatDelayId);
+            this._sbRepeatDelayId = 0;
+        }
+        if (this._sbRepeatTickId) {
+            GLib.Source.remove(this._sbRepeatTickId);
+            this._sbRepeatTickId = 0;
+        }
+        if (this._sbSyncIdleId) {
+            GLib.Source.remove(this._sbSyncIdleId);
+            this._sbSyncIdleId = 0;
+        }
+    }
+
+    _teardownWin7Scrollbar() {
+        this._clearWin7ScrollbarTimers();
+        if (this._sbGrab) {
+            try { this._sbGrab.dismiss(); } catch (_e) { /* ignore */ }
+            this._sbGrab = null;
+        }
+        if (this._vScrollAdj && this._vScrollAdjIds.length > 0) {
+            for (const sid of this._vScrollAdjIds) {
+                try { this._vScrollAdj.disconnect(sid); } catch (_e) { /* ignore */ }
+            }
+        }
+        this._vScrollAdjIds = [];
+        this._vScrollAdj = null;
+        this._vScrollBarCanvas = null;
+        this._sbHoverPart = null;
+        this._sbPressedPart = null;
+        this._sbDrag = null;
+    }
+
+    _bindWin7ScrollbarAdjustment() {
+        const vadj = this._getAppScrollVAdjustment();
+        if (!vadj)
+            return;
+        this._vScrollAdj = vadj;
+        this._vScrollAdjIds = [
+            vadj.connect('notify::value', () => this._syncWin7Scrollbar()),
+            vadj.connect('notify::upper', () => this._syncWin7Scrollbar()),
+            vadj.connect('notify::page-size', () => this._syncWin7Scrollbar()),
+        ];
+    }
+
+    _scheduleWin7ScrollbarSync() {
+        if (this._sbSyncIdleId) {
+            GLib.Source.remove(this._sbSyncIdleId);
+            this._sbSyncIdleId = 0;
+        }
+        this._sbSyncIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._sbSyncIdleId = 0;
+            this._syncWin7Scrollbar();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _syncWin7Scrollbar() {
+        const area = this._vScrollBarCanvas;
+        if (!area)
+            return;
+        const vadj = this._getAppScrollVAdjustment();
+        const lower = vadj && Number.isFinite(vadj.lower) ? vadj.lower : 0;
+        const maxVal = vadj ? Math.max(0, (vadj.upper || 0) - (vadj.page_size || 0) - lower) : 0;
+        const show = this._isAppListScrollable() && maxVal > 0.5;
+        if (area.visible !== show)
+            area.visible = show;
+        if (show)
+            area.queue_repaint();
+    }
+
+    _computeWin7ScrollbarLayout(w, h) {
+        const btnH = Math.min(w, Math.floor(h / 3));
+        const trackY = btnH + 1;
+        const trackH = Math.max(0, h - btnH * 2 - 2);
+        const vadj = this._getAppScrollVAdjustment();
+        const lower = vadj && Number.isFinite(vadj.lower) ? vadj.lower : 0;
+        const upper = vadj ? (vadj.upper || 0) : 0;
+        const page = vadj ? (vadj.page_size || 0) : 0;
+        const val = vadj ? (vadj.value || 0) : 0;
+        const span = Math.max(1, upper - lower);
+        const range = Math.max(0, upper - page - lower);
+        const minThumbH = Math.min(trackH, Math.max(24, Math.round(w * 1.45)));
+        const thumbH = range > 0
+            ? Math.max(minThumbH, Math.min(trackH, Math.round(trackH * (page / span))))
+            : trackH;
+        const travel = Math.max(0, trackH - thumbH);
+        const frac = range > 0 ? Math.max(0, Math.min(1, (val - lower) / range)) : 0;
+        const thumbY = trackY + Math.round(travel * frac);
+        return { btnH, trackY, trackH, thumbY, thumbH, travel, lower, range, val };
+    }
+
+    _hitTestWin7Scrollbar(localY, w, h) {
+        const lay = this._computeWin7ScrollbarLayout(w, h);
+        if (localY < lay.btnH)
+            return 'up';
+        if (localY >= h - lay.btnH)
+            return 'down';
+        if (localY >= lay.thumbY && localY <= lay.thumbY + lay.thumbH)
+            return 'thumb';
+        if (localY < lay.thumbY)
+            return 'track-up';
+        return 'track-down';
+    }
+
+    _startWin7ScrollbarRepeat(stepFn) {
+        if (this._sbRepeatDelayId) {
+            GLib.Source.remove(this._sbRepeatDelayId);
+            this._sbRepeatDelayId = 0;
+        }
+        if (this._sbRepeatTickId) {
+            GLib.Source.remove(this._sbRepeatTickId);
+            this._sbRepeatTickId = 0;
+        }
+        stepFn();
+        this._sbRepeatDelayId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 360, () => {
+            this._sbRepeatDelayId = 0;
+            if (!this._sbPressedPart)
+                return GLib.SOURCE_REMOVE;
+            this._sbRepeatTickId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 55, () => {
+                if (!this._sbPressedPart || !this._isOpen) {
+                    this._sbRepeatTickId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                stepFn();
+                return GLib.SOURCE_CONTINUE;
+            });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _updateWin7ScrollbarDrag(stageY) {
+        const drag = this._sbDrag;
+        if (!drag || drag.travel <= 0 || drag.range <= 0)
+            return;
+        const vadj = this._getAppScrollVAdjustment();
+        if (!vadj)
+            return;
+        const deltaPx = stageY - drag.startY;
+        const deltaVal = (deltaPx / drag.travel) * drag.range;
+        const next = Math.max(drag.lower, Math.min(drag.lower + drag.range, drag.startVal + deltaVal));
+        vadj.set_value(next);
+        this._vScrollBarCanvas?.queue_repaint?.();
+    }
+
+    _endWin7ScrollbarInteraction(event = null) {
+        if (this._sbRepeatDelayId) {
+            GLib.Source.remove(this._sbRepeatDelayId);
+            this._sbRepeatDelayId = 0;
+        }
+        if (this._sbRepeatTickId) {
+            GLib.Source.remove(this._sbRepeatTickId);
+            this._sbRepeatTickId = 0;
+        }
+        if (this._sbGrab) {
+            try { this._sbGrab.dismiss(); } catch (_e) { /* ignore */ }
+            this._sbGrab = null;
+        }
+        this._sbDrag = null;
+        this._sbPressedPart = null;
+        const area = this._vScrollBarCanvas;
+        if (event && area) {
+            const [evX, evY] = event.get_coords();
+            const [ax, ay] = area.get_transformed_position();
+            const [aw, ah] = area.get_transformed_size();
+            if (evX >= ax && evX <= ax + aw && evY >= ay && evY <= ay + ah)
+                this._sbHoverPart = this._hitTestWin7Scrollbar(evY - ay, aw, ah);
+            else
+                this._sbHoverPart = null;
+        }
+        area?.queue_repaint?.();
+    }
+
+    _createWin7Scrollbar() {
+        let alive = true;
+        const area = new St.DrawingArea({
+            style_class: 'aero7-start-win7-scrollbar',
+            width: this._scrollbarWidth || 21,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
+            reactive: true,
+            visible: false,
+        });
+        area.connect('destroy', () => { alive = false; });
+        area.connect('repaint', (a) => {
+            if (alive)
+                this._paintWin7Scrollbar(a);
+        });
+        area.connect('motion-event', (_a, event) => {
+            const [, evY] = event.get_coords();
+            if (this._sbDrag) {
+                this._updateWin7ScrollbarDrag(evY);
+                return Clutter.EVENT_STOP;
+            }
+            const [, ay] = area.get_transformed_position();
+            const [aw, ah] = area.get_transformed_size();
+            const part = this._hitTestWin7Scrollbar(evY - ay, aw, ah);
+            if (part !== this._sbHoverPart) {
+                this._sbHoverPart = part;
+                area.queue_repaint();
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        area.connect('leave-event', () => {
+            if (!this._sbDrag && this._sbHoverPart !== null) {
+                this._sbHoverPart = null;
+                area.queue_repaint();
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        area.connect('button-press-event', (_a, event) => {
+            if (event.get_button() !== Clutter.BUTTON_PRIMARY)
+                return Clutter.EVENT_PROPAGATE;
+            const [, evY] = event.get_coords();
+            const [, ay] = area.get_transformed_position();
+            const [aw, ah] = area.get_transformed_size();
+            const part = this._hitTestWin7Scrollbar(evY - ay, aw, ah);
+            this._sbPressedPart = part;
+            this._sbHoverPart = part;
+            if (this._sbGrab) {
+                try { this._sbGrab.dismiss(); } catch (_e) { /* ignore */ }
+                this._sbGrab = null;
+            }
+            try {
+                this._sbGrab = global.stage.grab(area);
+            } catch (_e) {
+                this._sbGrab = null;
+            }
+            if (part === 'thumb') {
+                const lay = this._computeWin7ScrollbarLayout(aw, ah);
+                this._sbDrag = {
+                    startY: evY,
+                    startVal: lay.val,
+                    travel: lay.travel,
+                    lower: lay.lower,
+                    range: lay.range,
+                };
+            } else if (part === 'up') {
+                this._startWin7ScrollbarRepeat(() => this._scrollAppsByPixels(-this._getAppRowStep()));
+            } else if (part === 'down') {
+                this._startWin7ScrollbarRepeat(() => this._scrollAppsByPixels(this._getAppRowStep()));
+            } else if (part === 'track-up') {
+                this._startWin7ScrollbarRepeat(() => this._scrollAppsByPage(-0.85));
+            } else if (part === 'track-down') {
+                this._startWin7ScrollbarRepeat(() => this._scrollAppsByPage(0.85));
+            }
+            area.queue_repaint();
+            return Clutter.EVENT_STOP;
+        });
+        area.connect('button-release-event', (_a, event) => {
+            this._endWin7ScrollbarInteraction(event);
+            return Clutter.EVENT_STOP;
+        });
+        area.connect('scroll-event', (_a, event) => {
+            this._handleScrollEventToApps(event);
+            return Clutter.EVENT_STOP;
+        });
+        return area;
+    }
+
+    _paintWin7Scrollbar(area) {
+        const [w, h] = area.get_surface_size();
+        if (w < 8 || h < 24)
+            return;
+        const cr = area.get_context();
+        cr.setOperator(Cairo.Operator.CLEAR);
+        cr.paint();
+        cr.setOperator(Cairo.Operator.OVER);
+
+        const lay = this._computeWin7ScrollbarLayout(w, h);
+        const barHot = this._sbHoverPart !== null || this._sbDrag !== null || this._sbPressedPart !== null;
+
+        // 1. Neutral metallic-silver vertical track (calibrated to Win7 aero.msstyles IMAGE_727)
+        const trackGrad = new Cairo.LinearGradient(0, 0, w, 0);
+        trackGrad.addColorStopRGB(0.00, 0.910, 0.910, 0.914);
+        trackGrad.addColorStopRGB(0.50, 0.969, 0.969, 0.973);
+        trackGrad.addColorStopRGB(1.00, 0.937, 0.937, 0.941);
+        cr.setSource(trackGrad);
+        cr.rectangle(0, 0, w, h);
+        cr.fill();
+
+        // Subtle left track hairline separating list from scrollbar
+        cr.setSourceRGB(0.863, 0.875, 0.890);
+        cr.rectangle(0, 0, 1, h);
+        cr.fill();
+
+        // Helper: 4-stop horizontal Aero glossy split pill (calibrated to aero.msstyles IMAGE_733)
+        const fillAeroGlossRect = (rx, ry, rw, rh, mode) => {
+            const r = 1.5;
+            const splitX = rx + rw * 0.5;
+            cr.save();
+            roundedRectPath(cr, rx, ry, rw, rh, r, r, r, r);
+            cr.clip();
+
+            const leftG = new Cairo.LinearGradient(rx, 0, splitX, 0);
+            const rightG = new Cairo.LinearGradient(splitX, 0, rx + rw, 0);
+            if (mode === 'active') {
+                leftG.addColorStopRGB(0, 0.753, 0.906, 0.976);   // #C0E7F9
+                leftG.addColorStopRGB(1, 0.710, 0.894, 0.969);   // #B5E4F7
+                rightG.addColorStopRGB(0, 0.435, 0.792, 0.941);  // #6FCAF0
+                rightG.addColorStopRGB(1, 0.400, 0.729, 0.867);  // #66BADD
+            } else if (mode === 'hover') {
+                leftG.addColorStopRGB(0, 0.863, 0.941, 0.984);   // #DCF0FB
+                leftG.addColorStopRGB(1, 0.839, 0.933, 0.984);   // #D6EEFB
+                rightG.addColorStopRGB(0, 0.663, 0.859, 0.965);  // #A9DBF6
+                rightG.addColorStopRGB(1, 0.612, 0.792, 0.890);  // #9CCAE3
+            } else if (mode === 'hot-subtle') {
+                leftG.addColorStopRGB(0, 0.961, 0.961, 0.965);
+                leftG.addColorStopRGB(1, 0.933, 0.933, 0.941);
+                rightG.addColorStopRGB(0, 0.898, 0.898, 0.906);
+                rightG.addColorStopRGB(1, 0.867, 0.867, 0.875);
+            } else {
+                leftG.addColorStopRGB(0, 0.945, 0.945, 0.949);   // #F1F1F2
+                leftG.addColorStopRGB(1, 0.914, 0.914, 0.922);   // #E9E9EB
+                rightG.addColorStopRGB(0, 0.835, 0.835, 0.847);  // #D5D5D8
+                rightG.addColorStopRGB(1, 0.753, 0.753, 0.769);  // #C0C0C4
+            }
+            cr.setSource(leftG);
+            cr.rectangle(rx, ry, rw * 0.5, rh);
+            cr.fill();
+            cr.setSource(rightG);
+            cr.rectangle(splitX, ry, rw * 0.5 + 1, rh);
+            cr.fill();
+            cr.restore();
+
+            // 1px crisp white inner highlight rim
+            roundedRectPath(cr, rx + 1.0, ry + 1.0, Math.max(2, rw - 2.0), Math.max(2, rh - 2.0), 1.0, 1.0, 1.0, 1.0);
+            if (mode === 'active')
+                cr.setSourceRGBA(0.90, 0.97, 1.0, 0.88);
+            else if (mode === 'hover')
+                cr.setSourceRGBA(0.96, 0.99, 1.0, 0.94);
+            else
+                cr.setSourceRGBA(1.0, 1.0, 1.0, 0.88);
+            cr.setLineWidth(1.0);
+            cr.stroke();
+
+            // 1px outer border
+            roundedRectPath(cr, rx, ry, rw, rh, r, r, r, r);
+            if (mode === 'active')
+                cr.setSourceRGB(0.094, 0.349, 0.541);            // #18598A
+            else if (mode === 'hover')
+                cr.setSourceRGB(0.235, 0.498, 0.694);            // #3C7FB1
+            else if (mode === 'hot-subtle')
+                cr.setSourceRGB(0.745, 0.745, 0.760);
+            else
+                cr.setSourceRGB(0.592, 0.592, 0.592);            // #979797
+            cr.setLineWidth(1.0);
+            cr.stroke();
+        };
+
+        // 2. Top ▲ and Bottom ▼ Win7 stepper buttons
+        const drawStepper = (by, isUp, partName) => {
+            const isPressed = this._sbPressedPart === partName;
+            const isHot = this._sbHoverPart === partName;
+            const bx = 1.5;
+            const bw = Math.max(6, w - 2.5);
+            const bh = Math.max(6, lay.btnH - 1.5);
+            const ry = isUp ? by + 0.5 : by + 1.0;
+
+            if (isPressed)
+                fillAeroGlossRect(bx, ry, bw, bh, 'active');
+            else if (isHot)
+                fillAeroGlossRect(bx, ry, bw, bh, 'hover');
+            else if (barHot)
+                fillAeroGlossRect(bx, ry, bw, bh, 'hot-subtle');
+
+            const cx = Math.floor(bx + bw / 2) + 0.5;
+            const cy = Math.floor(ry + bh / 2) + 0.5;
+            const halfW = Math.max(3.0, Math.round(w * 0.21));
+            const triH = Math.max(3.0, Math.round(w * 0.21));
+            cr.newPath();
+            if (isUp) {
+                cr.moveTo(cx, cy - triH * 0.55);
+                cr.lineTo(cx + halfW, cy + triH * 0.55);
+                cr.lineTo(cx - halfW, cy + triH * 0.55);
+            } else {
+                cr.moveTo(cx - halfW, cy - triH * 0.55);
+                cr.lineTo(cx + halfW, cy - triH * 0.55);
+                cr.lineTo(cx, cy + triH * 0.55);
+            }
+            cr.closePath();
+            if (isPressed)
+                cr.setSourceRGB(0.06, 0.16, 0.26);
+            else if (isHot)
+                cr.setSourceRGB(0.11, 0.24, 0.36);
+            else
+                cr.setSourceRGB(0.32, 0.32, 0.34);
+            cr.fill();
+        };
+
+        drawStepper(0, true, 'up');
+        drawStepper(h - lay.btnH, false, 'down');
+
+        // 3. Glossy Win7 Thumb with 3 center horizontal grip bars (≡)
+        if (lay.thumbH >= 10) {
+            const tx = 1.5;
+            const ty = lay.thumbY + 0.5;
+            const tw = Math.max(6, w - 2.5);
+            const th = Math.max(10, lay.thumbH - 1.0);
+            const thumbMode = (this._sbDrag !== null || this._sbPressedPart === 'thumb')
+                ? 'active'
+                : (this._sbHoverPart === 'thumb' ? 'hover' : 'normal');
+            fillAeroGlossRect(tx, ty, tw, th, thumbMode);
+
+            if (th >= 26) {
+                // Calibrated 1:1 to Win7 Ultimate SP1 2K@125% (3 distinct bars at 4px pitch: -4, 0, +4)
+                const pitch = w >= 19 ? 4 : 3;
+                const gw = Math.max(8, Math.round(tw * 0.44));
+                const gx = Math.round(tx + (tw - gw) / 2);
+                const cy = Math.round(ty + th / 2) - 1;
+                for (const off of [-pitch, 0, pitch]) {
+                    // 1px crisp dark top edge (#787777 normal)
+                    if (thumbMode === 'active')
+                        cr.setSourceRGB(0.059, 0.208, 0.341);
+                    else if (thumbMode === 'hover')
+                        cr.setSourceRGB(0.125, 0.314, 0.478);
+                    else
+                        cr.setSourceRGB(0.471, 0.467, 0.467);
+                    cr.rectangle(gx, cy + off, gw, 1);
+                    cr.fill();
+
+                    // 1px subtle bevel recess (#BEBEBE normal) when 4px pitch gives clean room
+                    if (pitch >= 4) {
+                        if (thumbMode === 'active')
+                            cr.setSourceRGB(0.282, 0.588, 0.784);
+                        else if (thumbMode === 'hover')
+                            cr.setSourceRGB(0.478, 0.690, 0.839);
+                        else
+                            cr.setSourceRGB(0.745, 0.745, 0.745);
+                        cr.rectangle(gx, cy + off + 1, gw, 1);
+                        cr.fill();
+
+                        // 1px crisp bright highlight beneath (#F4F4F5 normal)
+                        cr.setSourceRGBA(0.96, 0.96, 0.97, 0.92);
+                        cr.rectangle(gx, cy + off + 2, gw, 1);
+                        cr.fill();
+                    } else {
+                        cr.setSourceRGBA(0.96, 0.96, 0.97, 0.90);
+                        cr.rectangle(gx, cy + off + 1, gw, 1);
+                        cr.fill();
+                    }
+                }
+            }
+        }
+
+        cr.$dispose();
+    }
+
     _populateApps(query) {
         if (!this._appListBox)
             return;
@@ -2305,10 +2951,29 @@ export class AeroStartMenu {
         const trimmed = (query || '').trim().toLowerCase();
         if (this._appScroll) {
             const allowScroll = this._showAllPrograms || trimmed.length > 0;
-            this._appScroll.vscrollbar_policy = allowScroll
-                ? St.PolicyType.AUTOMATIC
+            const vPolicy = allowScroll
+                ? St.PolicyType.EXTERNAL
                 : St.PolicyType.NEVER;
+            if (typeof this._appScroll.set_policy === 'function')
+                this._appScroll.set_policy(St.PolicyType.NEVER, vPolicy);
+            else
+                this._appScroll.vscrollbar_policy = vPolicy;
+            const vadj = this._getAppScrollVAdjustment();
+            if (vadj)
+                vadj.set_value(0);
         }
+        try {
+            this._populateAppsContent(trimmed);
+        } finally {
+            const vadj = this._getAppScrollVAdjustment();
+            if (vadj)
+                vadj.set_value(0);
+            this._appScroll?.queue_relayout?.();
+            this._scheduleWin7ScrollbarSync();
+        }
+    }
+
+    _populateAppsContent(trimmed) {
         const resolveShellApps = (infos) => {
             const out = [];
             for (const info of infos) {
@@ -2394,7 +3059,7 @@ export class AeroStartMenu {
             return;
         }
 
-        // 2. All Programs alphabetical listing
+        // 2. All Programs alphabetical listing (compact 16px/20px Win7 rows)
         if (this._showAllPrograms) {
             const apps = resolveShellApps(this._appSystem.get_installed())
                 .sort((a, b) => (a.get_name?.() || '').localeCompare(b.get_name?.() || ''));
@@ -2406,7 +3071,7 @@ export class AeroStartMenu {
                 return;
             }
             for (const app of apps)
-                this._addAppRow(app);
+                this._addAppRow(app, true);
             return;
         }
 

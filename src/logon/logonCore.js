@@ -1375,7 +1375,7 @@ export class Win7LogonEngine {
             this._sub(this._authPromptSignals, entry.clutter_text, 'notify::selection-bound', () => {
                 this._queueCaretRepaint(entry);
             });
-            this._sub(this._authPromptSignals, entry.clutter_text, 'allocation-changed', () => {
+            this._sub(this._authPromptSignals, entry.clutter_text, 'notify::allocation', () => {
                 if (this._caretBlinkEntry === entry)
                     this._queueCaretRepaint(entry);
             });

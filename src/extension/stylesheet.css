@@ -194,38 +194,63 @@
     spacing: 1px;
 }
 
-/* Sleek Win7-style thin light scrollbar (only shown when All Programs or Search overflows) */
+/* Win7 Aero silver-blue vertical scrollbar (GNOME 47-49 .vhandle + legacy #vhandle compat) */
 .aero7-start-scroll StScrollBar,
 .aero7-start-left StScrollBar {
     padding: 1px 1px 1px 2px;
-    min-width: 8px;
+    min-width: 13px;
 }
 
 .aero7-start-scroll StScrollBar StBin#trough,
 .aero7-start-left StScrollBar StBin#trough {
     background-color: #f0f4fa !important;
     border: 1px solid #d5e1ee !important;
-    border-radius: 3px;
+    border-radius: 2px;
 }
 
+.aero7-start-scroll StScrollBar > .vhandle,
+.aero7-start-left StScrollBar > .vhandle,
 .aero7-start-scroll StScrollBar StButton#vhandle,
 .aero7-start-left StScrollBar StButton#vhandle {
     background-gradient-direction: horizontal;
     background-gradient-start: #f5f9fd;
-    background-gradient-end: #c9d9eb;
+    background-gradient-end: #c5d7ea;
     background-color: #d6e4f2 !important;
     border: 1px solid #8faac6 !important;
-    border-radius: 3px;
+    border-radius: 2px;
     min-height: 28px;
 }
 
+.aero7-start-scroll StScrollBar > .vhandle:hover,
+.aero7-start-left StScrollBar > .vhandle:hover,
 .aero7-start-scroll StScrollBar StButton#vhandle:hover,
 .aero7-start-left StScrollBar StButton#vhandle:hover {
     background-gradient-direction: horizontal;
     background-gradient-start: #e8f5fe;
-    background-gradient-end: #a8d4f8;
+    background-gradient-end: #a4d1f7;
     background-color: #b2d8f8 !important;
     border: 1px solid #4c8ec8 !important;
+}
+
+.aero7-start-scroll StScrollBar > .vhandle:active,
+.aero7-start-left StScrollBar > .vhandle:active,
+.aero7-start-scroll StScrollBar StButton#vhandle:active,
+.aero7-start-left StScrollBar StButton#vhandle:active {
+    background-gradient-direction: horizontal;
+    background-gradient-start: #cde7fc;
+    background-gradient-end: #7ebce8;
+    background-color: #8cc4ec !important;
+    border: 1px solid #2e72b2 !important;
+}
+
+.aero7-start-app-wrap {
+    spacing: 0;
+    padding: 0;
+}
+
+.aero7-start-win7-scrollbar {
+    margin: 0;
+    padding: 0;
 }
 
 .aero7-start-app-list {
@@ -243,6 +268,13 @@
     padding: 1px 6px;
 }
 
+/* Compact Win7 All Programs rows (20px icon @ 125%, ~25px row height matching native Win7) */
+.aero7-start-allprog-btn,
+.aero7-start-menu-125 .aero7-start-allprog-btn {
+    padding: 1px 5px;
+    border-radius: 2px;
+}
+
 .aero7-start-app-btn:hover {
     border: 1px solid #7da2ce;
     background-gradient-direction: vertical;
@@ -255,6 +287,10 @@
     margin-right: 8px;
 }
 
+.aero7-start-allprog-icon {
+    margin-right: 7px;
+}
+
 .aero7-start-app-label {
     font-size: 9.6pt;
     color: #000000;
@@ -262,6 +298,15 @@
 
 .aero7-start-menu-125 .aero7-start-app-label {
     font-size: 11.0pt;
+}
+
+.aero7-start-allprog-label {
+    font-size: 9.2pt;
+    color: #000000;
+}
+
+.aero7-start-menu-125 .aero7-start-allprog-label {
+    font-size: 10.5pt;
 }
 
 .aero7-start-empty-label {

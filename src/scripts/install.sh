@@ -455,6 +455,19 @@ if [[ "${WITH_GDM}" -eq 1 ]]; then
     echo "[Aero7-Glass] Installed system LogonUI sprites -> ${SYS_LOGON_DIR}"
   fi
 
+  # 6a-bis. Install world-readable Aero7-Cursors into /usr/share/icons/ so GDM & lockscreen use white Aero cursors
+  SYS_CURSOR_DIR="/usr/share/icons/Aero7-Cursors"
+  GDM_CURSORS_INSTALLED=0
+  if [[ -d "${DIST_DIR}/cursors/Aero7-Cursors" ]]; then
+    mkdir -p /usr/share/icons
+    rm -rf "${SYS_CURSOR_DIR}"
+    cp -r "${DIST_DIR}/cursors/Aero7-Cursors" "${SYS_CURSOR_DIR}"
+    find "${SYS_CURSOR_DIR}" -type d -exec chmod 0755 {} +
+    find "${SYS_CURSOR_DIR}" -type f -exec chmod 0644 {} +
+    GDM_CURSORS_INSTALLED=1
+    echo "[Aero7-Glass] Installed system cursor theme -> ${SYS_CURSOR_DIR}"
+  fi
+
   # 6b. Install zero-privilege system GDM extension (aero7-logon@aero7-theme)
   GDM_EXT_UUID="aero7-logon@aero7-theme"
   GDM_EXT_SRC="${DIST_DIR}/logon-extension/${GDM_EXT_UUID}"
@@ -515,6 +528,16 @@ GDMEOF
 [org/gnome/shell]
 disable-user-extensions=false
 enabled-extensions=['aero7-logon@aero7-theme']
+GDMEOF
+    fi
+    if [[ "${GDM_CURSORS_INSTALLED}" -eq 1 ]]; then
+      if [[ -s "${GDM_DCONF_FILE}" ]]; then
+        printf '\n' >> "${GDM_DCONF_FILE}"
+      fi
+      cat >> "${GDM_DCONF_FILE}" <<'GDMEOF'
+[org/gnome/desktop/interface]
+cursor-theme='Aero7-Cursors'
+cursor-size=32
 GDMEOF
     fi
     if [[ -s "${GDM_DCONF_FILE}" ]]; then
