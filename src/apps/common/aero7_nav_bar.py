@@ -2,7 +2,7 @@
 """
 Aero7 Glass - Authentic Windows 7 ExplorerFrame Navigation Bar Widget (GTK4 + Cairo)
 
-Renders the pixel-faithful Windows 7 fused navigation cluster (70x29 logical px):
+Renders the pixel-faithful Windows 7 fused navigation cluster (70x29 @ 1x / 87x36 @ Win7 125%):
   - Peanut/figure-8 recessed Aero glass capsule + integrated blue crystal history dropdown
     (ExplorerFrame.dll RT_BITMAP 280 @ 1x / 589 @ 1.25x)
   - Four-state glossy sapphire Back & Forward orbs (Normal / Hover / Disabled / Pressed)
@@ -29,9 +29,16 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
+# Authentic Windows 7 ExplorerFrame.dll geometry:
+#   - 1x tier (`large=False`): 70x29 full cluster (27px orb slot, 14px history dropdown)
+#   - 125% tier (`large=True`, ADR-0003 default for Explorer & Control Panel): 87x36 full
+#     cluster (34px orb slot, 17px history dropdown, 1:1 physical pixels on 100% integer scale).
 NAV_WIDTH = 70
 NAV_WIDTH_COMPACT = 58
 NAV_HEIGHT = 29
+NAV_BTN_SIZE = 27
+DROPDOWN_W = 14
+NAV_ROW_HEIGHT = 30
 NAV_WIDTH_LARGE = 87
 NAV_WIDTH_LARGE_COMPACT = 72
 NAV_HEIGHT_LARGE = 36
@@ -66,8 +73,32 @@ _TIER_SPEC: dict[str, dict[str, int | str]] = {
 
 _ORB_STATES = ("normal", "hover", "disabled", "pressed")
 
-# Module-level cache: tier -> {"frame": ImageSurface, "orbs": {state: ImageSurface}}
-_SPRITE_CACHE: dict[str, dict[str, object]] | None = None
+# Module-level caches:
+#   - _SPRITE_CACHE: dir_key -> tier -> {"frame": ImageSurface, "orbs": {state: ImageSurface}, ...}
+#   - _BACKDROP_TILE_CACHE: (w, h, stride, raw_bytes) -> cached desaturated ARGB32 ImageSurface
+_SPRITE_CACHE: dict[str, dict[str, dict[str, object]]] = {}
+_BACKDROP_TILE_CACHE: dict[tuple[int, int, int, bytes], cairo.ImageSurface] = {}
+_BACKDROP_TILE_CACHE_MAX = 64
+
+
+def _widget_scale_factor(widget: Any) -> float:
+    """Return exact GTK4 surface scale (including fractional 1.25x/1.5x) with integer fallback."""
+    try:
+        native = widget.get_native() if hasattr(widget, "get_native") else None
+        surface = native.get_surface() if native is not None and hasattr(native, "get_surface") else None
+        if surface is not None and hasattr(surface, "get_scale"):
+            s = float(surface.get_scale())
+            if math.isfinite(s) and s > 0.0:
+                return max(1.0, s)
+    except Exception:
+        pass
+    try:
+        s = float(widget.get_scale_factor() or 1)
+        if math.isfinite(s) and s > 0.0:
+            return max(1.0, s)
+    except Exception:
+        pass
+    return 1.0
 
 
 def _candidate_sprite_dirs(extra_dir: Path | None = None) -> list[Path]:
@@ -121,7 +152,7 @@ def choose_nav_sprite_plan(
     available_tiers: Collection[str],
     width: float,
     height: float,
-    scale_factor: int = 1,
+    scale_factor: float = 1.0,
     *,
     show_history: bool = True,
     large: bool = False,
@@ -129,17 +160,17 @@ def choose_nav_sprite_plan(
     """
     Choose the optimal ExplorerFrame sprite tier (1x vs 125x), uniform scale,
     device-pixel-snapped offset, and Cairo filter (FILTER_BEST / FILTER_GOOD)
-    for crisp, distortion-free rendering across 1080p, 2K, and 4K HiDPI displays.
+    for crisp, distortion-free rendering across 1080p@1x, 2K@1.25x, and 4K@2x displays.
     """
     tiers = set(available_tiers)
     if "1x" not in tiers and "125x" not in tiers:
         return None
 
-    sf = max(1, int(scale_factor or 1))
+    sf = max(1.0, float(scale_factor or 1.0))
     w = max(1.0, float(width))
     h = max(1.0, float(height))
-    phys_w = w * float(sf)
-    phys_h = h * float(sf)
+    phys_w = w * sf
+    phys_h = h * sf
 
     spec_1x = _TIER_SPEC["1x"]
     spec_125 = _TIER_SPEC["125x"]
@@ -168,13 +199,13 @@ def choose_nav_sprite_plan(
     fh = int(spec["fh"])
 
     scale = min(w / float(fw_draw), h / float(fh))
-    phys_ratio = scale * float(sf)
+    phys_ratio = scale * sf
     exact_1_to_1 = abs(phys_ratio - 1.0) < 1e-3
 
     raw_ox = (w - float(fw_draw) * scale) * 0.5
     raw_oy = (h - float(fh) * scale) * 0.5
-    offset_x = round(raw_ox * float(sf)) / float(sf)
-    offset_y = round(raw_oy * float(sf)) / float(sf)
+    offset_x = round(raw_ox * sf) / sf
+    offset_y = round(raw_oy * sf) / sf
 
     filter_name = "good" if exact_1_to_1 else "best"
     return {
@@ -200,26 +231,27 @@ def choose_nav_sprite_plan(
 def choose_procedural_transform(
     width: float,
     height: float,
-    scale_factor: int = 1,
+    scale_factor: float = 1.0,
     *,
     show_history: bool = True,
 ) -> tuple[float, float, float]:
     """Compute uniform scale and device-pixel-snapped (ox, oy) for procedural fallback."""
-    sf = max(1, int(scale_factor or 1))
+    sf = max(1.0, float(scale_factor or 1.0))
     w = max(1.0, float(width))
     h = max(1.0, float(height))
     base_w = float(NAV_WIDTH if show_history else NAV_WIDTH_COMPACT)
     base_h = float(NAV_HEIGHT)
     scale = min(w / base_w, h / base_h)
-    offset_x = round(((w - base_w * scale) * 0.5) * float(sf)) / float(sf)
-    offset_y = round(((h - base_h * scale) * 0.5) * float(sf)) / float(sf)
+    offset_x = round(((w - base_w * scale) * 0.5) * sf) / sf
+    offset_y = round(((h - base_h * scale) * 0.5) * sf) / sf
     return scale, offset_x, offset_y
 
 
 def _load_nav_sprites(extra_dir: Path | None = None) -> dict[str, dict[str, object]]:
-    global _SPRITE_CACHE
-    if _SPRITE_CACHE is not None and extra_dir is None:
-        return _SPRITE_CACHE
+    cache_key = str(extra_dir.resolve()) if extra_dir is not None else "__default__"
+    cached = _SPRITE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
 
     loaded: dict[str, dict[str, object]] = {}
     for sdir in _candidate_sprite_dirs(extra_dir):
@@ -268,8 +300,7 @@ def _load_nav_sprites(extra_dir: Path | None = None) -> dict[str, dict[str, obje
         if "1x" in loaded and "125x" in loaded:
             break
 
-    if extra_dir is None:
-        _SPRITE_CACHE = loaded
+    _SPRITE_CACHE[cache_key] = loaded
     return loaded
 
 
@@ -311,14 +342,27 @@ def desaturate_backdrop_rgba(
 
 
 def _make_backdrop_tile(tile: cairo.ImageSurface) -> cairo.ImageSurface:
-    """Create a cached desaturated, softened-contrast copy of an ARGB32 sprite tile."""
+    """Create and cache a desaturated, softened-contrast copy of an ARGB32 sprite tile."""
     w = tile.get_width()
     h = tile.get_height()
-    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    src_stride = tile.get_stride()
     try:
         tile.flush()
         src_data = bytes(tile.get_data())
-        src_stride = tile.get_stride()
+    except Exception:
+        src_data = None
+
+    cache_key: tuple[int, int, int, bytes] | None = None
+    if src_data is not None:
+        cache_key = (w, h, src_stride, src_data)
+        cached = _BACKDROP_TILE_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
+    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    try:
+        if src_data is None:
+            raise RuntimeError("Direct pixel buffer unavailable")
         dst_stride = out.get_stride()
         dst_buf = bytearray(dst_stride * h)
 
@@ -326,6 +370,14 @@ def _make_backdrop_tile(tile: cairo.ImageSurface) -> cairo.ImageSurface:
             b_idx, g_idx, r_idx, a_idx = 0, 1, 2, 3
         else:
             a_idx, r_idx, g_idx, b_idx = 0, 1, 2, 3
+
+        # Inline desaturate_backdrop_rgba(sat_scale=0.44, veil_mix=0.22, alpha_scale=0.92)
+        sat_scale = 0.44
+        inv_veil = 0.78
+        veil_r = 0.84 * 0.22
+        veil_g = 0.89 * 0.22
+        veil_b = 0.94 * 0.22
+        alpha_scale = 0.92
 
         for y in range(h):
             srow = y * src_stride
@@ -336,26 +388,47 @@ def _make_backdrop_tile(tile: cairo.ImageSurface) -> cairo.ImageSurface:
                 if a_byte == 0:
                     continue
                 af = a_byte / 255.0
-                # Unpremultiply ARGB32 channel values
-                rf = min(1.0, (src_data[soff + r_idx] / 255.0) / af)
-                gf = min(1.0, (src_data[soff + g_idx] / 255.0) / af)
-                bf = min(1.0, (src_data[soff + b_idx] / 255.0) / af)
+                inv_a = 1.0 / (255.0 * af)
+                rf = src_data[soff + r_idx] * inv_a
+                if rf > 1.0:
+                    rf = 1.0
+                gf = src_data[soff + g_idx] * inv_a
+                if gf > 1.0:
+                    gf = 1.0
+                bf = src_data[soff + b_idx] * inv_a
+                if bf > 1.0:
+                    bf = 1.0
 
-                r2, g2, b2, a2 = desaturate_backdrop_rgba(rf, gf, bf, af)
-                a_out = int(round(a2 * 255.0))
+                lum = 0.2126 * rf + 0.7152 * gf + 0.0722 * bf
+                r2 = (lum + (rf - lum) * sat_scale) * inv_veil + veil_r
+                g2 = (lum + (gf - lum) * sat_scale) * inv_veil + veil_g
+                b2 = (lum + (bf - lum) * sat_scale) * inv_veil + veil_b
+                if r2 < 0.0:
+                    r2 = 0.0
+                elif r2 > 1.0:
+                    r2 = 1.0
+                if g2 < 0.0:
+                    g2 = 0.0
+                elif g2 > 1.0:
+                    g2 = 1.0
+                if b2 < 0.0:
+                    b2 = 0.0
+                elif b2 > 1.0:
+                    b2 = 1.0
+
+                a_out = int(round(af * alpha_scale * 255.0))
                 if a_out <= 0:
                     continue
-                a_out = min(255, a_out)
-                af_out = a_out / 255.0
+                if a_out > 255:
+                    a_out = 255
                 doff = drow + x * 4
                 dst_buf[doff + a_idx] = a_out
-                dst_buf[doff + r_idx] = min(a_out, int(round(r2 * af_out * 255.0)))
-                dst_buf[doff + g_idx] = min(a_out, int(round(g2 * af_out * 255.0)))
-                dst_buf[doff + b_idx] = min(a_out, int(round(b2 * af_out * 255.0)))
+                dst_buf[doff + r_idx] = min(a_out, int(round(r2 * a_out)))
+                dst_buf[doff + g_idx] = min(a_out, int(round(g2 * a_out)))
+                dst_buf[doff + b_idx] = min(a_out, int(round(b2 * a_out)))
 
         out.get_data()[:] = dst_buf
         out.mark_dirty()
-        return out
     except Exception:
         # Pure-Cairo fallback if direct pixel buffer access is unavailable
         tcr = cairo.Context(out)
@@ -366,7 +439,12 @@ def _make_backdrop_tile(tile: cairo.ImageSurface) -> cairo.ImageSurface:
         tcr.set_source_rgba(0.84, 0.89, 0.94, 0.36)
         tcr.paint()
         out.flush()
-        return out
+
+    if cache_key is not None:
+        if len(_BACKDROP_TILE_CACHE) >= _BACKDROP_TILE_CACHE_MAX:
+            _BACKDROP_TILE_CACHE.pop(next(iter(_BACKDROP_TILE_CACHE)))
+        _BACKDROP_TILE_CACHE[cache_key] = out
+    return out
 
 
 def _ensure_backdrop_pack(pack: dict[str, Any]) -> None:
@@ -430,7 +508,7 @@ def _blit_tile(
 
 class Win7NavBar(Gtk.Overlay):
     """
-    Fused Windows 7 Back / Forward / Recent-Pages navigation cluster (70x29).
+    Fused Windows 7 Back / Forward / Recent-Pages navigation cluster (70x29 @ 1x / 87x36 @ large=True).
 
     Exposes `.btn_back`, `.btn_forward`, and `.btn_history` as standard Gtk.Button
     instances so callers can set sensitivity, tooltips, and anchor Gtk.Popovers directly.
@@ -486,7 +564,7 @@ class Win7NavBar(Gtk.Overlay):
         if self._large:
             bw, fw, hw = 36, (34 if self._show_history else 36), 17
         else:
-            bw, fw, hw = 29, (27 if self._show_history else 29), 14
+            bw, fw, hw = 29, (27 if self._show_history else 29), DROPDOWN_W
 
         self.btn_back = self._make_hit_button(bw, lambda _b: on_back())
         self.btn_forward = self._make_hit_button(fw, lambda _b: on_forward())
@@ -571,7 +649,7 @@ class Win7NavBar(Gtk.Overlay):
         if self._sprites:
             self._draw_native_sprites(area, cr, w, h, back_st, fwd_st, hist_st, backdrop=backdrop)
         else:
-            scale_factor = max(1, int(area.get_scale_factor() or 1))
+            scale_factor = _widget_scale_factor(area)
             scale, ox, oy = choose_procedural_transform(
                 w, h, scale_factor, show_history=self._show_history
             )
@@ -597,7 +675,7 @@ class Win7NavBar(Gtk.Overlay):
         *,
         backdrop: bool = False,
     ) -> None:
-        scale_factor = max(1, int(area.get_scale_factor() or 1))
+        scale_factor = _widget_scale_factor(area)
         plan = choose_nav_sprite_plan(
             self._sprites.keys(),
             w,

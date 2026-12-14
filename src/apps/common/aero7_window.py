@@ -3,11 +3,12 @@
 Aero7 Glass - Shared Native GTK4 Application Base & 5-Language GSettings Bridge
 
 Provides:
-  - Aero7AppWindow: pixel-locked Windows 7 4-sided 10px frosted glass frame,
+  - Aero7AppWindow: pixel-locked Windows 7 4-sided 9px frosted glass bezel
+    (7px glass + 1px outer + 1px client, ADR-0003 Win7 125% @ 100% scale),
     36px transparent titlebar (20px color icon + white-halo title + flush-top
-    zero-gap 34/34/56x25 Min/Max/Close crystal capsule), etched double-bevel
-    client frame, automatic priority-810 CSS loading, priority-812 live dynamic
-    glass tint sync, and live 5-language GSettings sync.
+    zero-gap 34/34/56x24px Min/Max/Close crystal capsule), etched double-bevel
+    client frame, automatic priority-810 shared CSS loading, priority-812 app CSS,
+    priority-815 live dynamic glass tint sync, and live 5-language GSettings sync.
   - Pure-Python Aero7 glass palette calculator & live GSettings CSS bridge
     harmonized with src/extension/modules/windowGlass.js.
   - BaseI18n: en, zh-CN, zh-TW, ja, ko dictionary helper synced to Aero7 Glass.
@@ -28,7 +29,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gio", "2.0")
 
-from gi.repository import Gdk, Gio, GObject, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 SCHEMA_ID = "org.gnome.shell.extensions.aero7-glass"
 DEFAULT_GLASS_TINT = "#246BB2"
@@ -37,10 +38,15 @@ GLASS_OPACITY_MIN = 0.10
 GLASS_OPACITY_MAX = 0.75
 GLASS_GSETTINGS_KEYS = ("glass-tint-color", "window-glass-opacity")
 
+# Strict 3-tier Aero7 GTK4 CSS cascade above system theme (800):
+#   810: shared tokens + aero7_chrome.css
+#   812: app-specific external stylesheet (explorer.css, controlpanel.css, taskmgr.css, ...)
+#   815: unified live dynamic glass tint/opacity override (GSettings-synced)
 CHROME_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 10
-DYNAMIC_GLASS_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 12
-EXTRA_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 15
-LEGACY_FRAME_GLASS_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 22
+APP_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 12
+EXTRA_CSS_PRIORITY = APP_CSS_PRIORITY
+DYNAMIC_GLASS_CSS_PRIORITY = Gtk.STYLE_PROVIDER_PRIORITY_USER + 15
+LEGACY_FRAME_GLASS_CSS_PRIORITY = DYNAMIC_GLASS_CSS_PRIORITY
 
 _CHROME_CSS_LOADED = False
 _EXTRA_CSS_LOADED: set[str] = set()
@@ -220,9 +226,9 @@ def compute_aero7_glass_palette(
     """
     Pure-Python Aero7 glass color calculator harmonized with windowGlass.js.
 
-    Derives translucent 10px outer glass frame gradients, focused border/shadow,
-    light translucent silver-ice unfocused backdrop glass, and luminous titlebar
-    soft glow while leaving all opaque app interior work areas completely untouched.
+    Derives translucent 9px outer glass bezel gradients (7px glass + 1px outer + 1px client),
+    focused border/shadow, light translucent silver-ice unfocused backdrop glass, and luminous
+    titlebar soft glow while leaving all opaque app interior work areas completely untouched.
     """
     norm_hex, tint = parse_glass_tint_hex(tint_hex)
     op = clamp_glass_opacity(opacity)
@@ -237,7 +243,7 @@ def compute_aero7_glass_palette(
     bezel_active_css = _rgb_to_rgba_css(wg_active_rgb, min(0.62, max(0.24, op + 0.14)))
     bezel_inactive_css = _rgb_to_rgba_css(wg_inactive_rgb, min(0.40, max(0.14, op * 0.56 + 0.06)))
 
-    # Focused outer 10px frame & translucent top crystal gradient stops (2K@125%)
+    # Focused outer 9px bezel & translucent top crystal gradient stops (ADR-0003 Win7 125% @ 100% scale)
     top_rgb = _mix_rgb((1.0, 1.0, 1.0), tint, 0.08)
     upper_rgb = _mix_rgb(tint, (0.96, 0.98, 1.0), 0.62)
     horizon_rgb = _mix_rgb(tint, (0.86, 0.93, 0.99), 0.28)
@@ -253,7 +259,7 @@ def compute_aero7_glass_palette(
     focused_horizon_tint = _rgb_to_rgba_css(horizon_rgb, horizon_a)
     focused_lower_bezel = _rgb_to_rgba_css(bezel_rgb, bezel_a)
 
-    # Extended-header (Explorer 80px / Control Panel 68px) slightly richer top glaze
+    # Extended-header (Explorer 80px / Control Panel 68px @ ADR-0003 Win7 125% UI) slightly richer top glaze
     ext_top = _rgb_to_rgba_css(top_rgb, min(0.44, max(0.22, top_a + 0.10)))
     ext_upper = _rgb_to_rgba_css(upper_rgb, min(0.48, max(0.12, upper_a + 0.08)))
     ext_horizon = _rgb_to_rgba_css(horizon_rgb, min(0.60, max(0.16, horizon_a + 0.06)))
@@ -273,9 +279,9 @@ def compute_aero7_glass_palette(
         "linear-gradient(\n"
         "    to bottom,\n"
         f"    {focused_top_highlight} 0px,\n"
-        f"    {focused_upper_sheen} 18px,\n"
-        f"    {focused_horizon_tint} 20px,\n"
-        f"    {focused_lower_bezel} 38px,\n"
+        f"    {focused_upper_sheen} 19px,\n"
+        f"    {focused_horizon_tint} 21px,\n"
+        f"    {focused_lower_bezel} 36px,\n"
         f"    {focused_lower_bezel} 100%\n"
         "  )"
     )
@@ -293,9 +299,9 @@ def compute_aero7_glass_palette(
         "linear-gradient(\n"
         "    to bottom,\n"
         f"    {ext_top} 0px,\n"
-        f"    {ext_upper} 36px,\n"
-        f"    {ext_horizon} 38px,\n"
-        f"    {ext_mid} 82px,\n"
+        f"    {ext_upper} 34px,\n"
+        f"    {ext_horizon} 36px,\n"
+        f"    {ext_mid} 80px,\n"
         f"    {ext_bezel} 100%\n"
         "  )"
     )
@@ -366,19 +372,19 @@ def build_aero7_dynamic_glass_css(
     opacity: float | None = DEFAULT_GLASS_OPACITY,
 ) -> str:
     """
-    Generate GTK 4.16 CSS (priority 812) for shared Aero7AppWindow / Aero7DialogWindow
-    outer 10px glass frames and titlebar halo glow. Never alters opaque interior widgets.
+    Generate GTK 4.16 CSS (priority 815) for shared Aero7AppWindow / Aero7DialogWindow
+    outer 9px glass bezels and titlebar halo glow. Never alters opaque interior widgets.
     """
     p = compute_aero7_glass_palette(tint_hex, opacity)
     return (
-        f"/* Aero7 Dynamic Glass Frame (priority 812: tint={p['tint_hex']}, opacity={p['opacity']:.2f}) */\n"
+        f"/* Aero7 Dynamic Glass Frame (priority 815: tint={p['tint_hex']}, opacity={p['opacity']:.2f}) */\n"
         "window.csd.aero7-app-window:not(.pv-slideshow),\n"
         "window.background.csd.aero7-app-window:not(.pv-slideshow) {\n"
         f"  border-color: {p['focused_border']};\n"
         f"  background-image: {p['focused_frame_bg']};\n"
         "  box-shadow:\n"
         f"    inset 0 0 0 1px {p['focused_inner_bevel']},\n"
-        f"    0 18px 46px {p['focused_shadow']},\n"
+        f"    0 18px 48px {p['focused_shadow']},\n"
         "    0 6px 16px rgba(0, 0, 0, 0.34),\n"
         "    0 1px 3px rgba(0, 0, 0, 0.24);\n"
         "}\n\n"
@@ -388,7 +394,7 @@ def build_aero7_dynamic_glass_css(
         f"  background-image: {p['unfocused_frame_bg']};\n"
         "  box-shadow:\n"
         f"    inset 0 0 0 1px {p['unfocused_inner_bevel']},\n"
-        "    0 4px 12px rgba(0, 0, 0, 0.14),\n"
+        "    0 4px 14px rgba(0, 0, 0, 0.14),\n"
         "    0 1px 3px rgba(0, 0, 0, 0.08);\n"
         "}\n\n"
         "window.csd.aero7-app-window.maximized,\n"
@@ -417,20 +423,20 @@ def build_aero7_legacy_frame_glass_css(
     opacity: float | None = DEFAULT_GLASS_OPACITY,
 ) -> str:
     """
-    Generate outer-frame-only GTK 4.16 CSS (priority 822) for the three custom-chrome
-    windows whose stylesheets hardcode static frames at 815/820 (Explorer, Control Panel,
-    and Win10 Task Manager). Strictly limited to 10px outer glass frames & titlebar halo.
+    Generate outer-frame-only GTK 4.16 CSS (priority 815) for the three custom-chrome
+    windows whose stylesheets define static frames at 812 (Explorer, Control Panel,
+    and Win10 Task Manager). Strictly limited to 9px outer glass bezels & titlebar halo.
     """
     p = compute_aero7_glass_palette(tint_hex, opacity)
     return (
-        f"/* Aero7 Dynamic Glass Companion (priority 822: tint={p['tint_hex']}, opacity={p['opacity']:.2f}) */\n"
+        f"/* Aero7 Dynamic Glass Companion (priority 815: tint={p['tint_hex']}, opacity={p['opacity']:.2f}) */\n"
         "window.csd.aero7-explorer-window,\n"
         "window.background.csd.aero7-explorer-window {\n"
         f"  border-color: {p['focused_border']};\n"
         f"  background-image: {p['focused_frame_bg_explorer']};\n"
         "  box-shadow:\n"
         "    inset 0 0 0 1px rgba(255, 255, 255, 0.880),\n"
-        f"    0 18px 46px {p['focused_shadow']},\n"
+        f"    0 18px 48px {p['focused_shadow']},\n"
         "    0 6px 16px rgba(0, 0, 0, 0.34),\n"
         "    0 1px 3px rgba(0, 0, 0, 0.24);\n"
         "}\n\n"
@@ -440,7 +446,7 @@ def build_aero7_legacy_frame_glass_css(
         f"  background-image: {p['focused_frame_bg_cp']};\n"
         "  box-shadow:\n"
         "    inset 0 0 0 1px rgba(255, 255, 255, 0.880),\n"
-        f"    0 18px 46px {p['focused_shadow']},\n"
+        f"    0 18px 48px {p['focused_shadow']},\n"
         "    0 6px 16px rgba(0, 0, 0, 0.34),\n"
         "    0 1px 3px rgba(0, 0, 0, 0.24);\n"
         "}\n\n"
@@ -450,7 +456,7 @@ def build_aero7_legacy_frame_glass_css(
         f"  background-image: {p['focused_frame_bg_taskmgr']};\n"
         "  box-shadow:\n"
         f"    inset 0 0 0 1px {p['focused_inner_bevel']},\n"
-        f"    0 18px 46px {p['focused_shadow']},\n"
+        f"    0 18px 48px {p['focused_shadow']},\n"
         "    0 6px 16px rgba(0, 0, 0, 0.34),\n"
         "    0 1px 3px rgba(0, 0, 0, 0.24);\n"
         "}\n\n"
@@ -464,7 +470,7 @@ def build_aero7_legacy_frame_glass_css(
         f"  background-image: {p['unfocused_frame_bg']};\n"
         "  box-shadow:\n"
         f"    inset 0 0 0 1px {p['unfocused_inner_bevel']},\n"
-        "    0 4px 12px rgba(0, 0, 0, 0.14),\n"
+        "    0 4px 14px rgba(0, 0, 0, 0.14),\n"
         "    0 1px 3px rgba(0, 0, 0, 0.08);\n"
         "}\n\n"
         "window.csd.aero7-explorer-window.maximized,\n"
@@ -531,9 +537,9 @@ def _on_process_glass_gsettings_changed(settings: Gio.Settings, _key: str = "") 
 
 def ensure_dynamic_glass_sync(settings: Gio.Settings | None = None) -> None:
     """
-    Register the process-wide dynamic glass Gtk.CssProvider (priority 812, plus
-    the legacy custom-frame companion at 822) and subscribe to GSettings live changes.
-    Gracefully falls back to #246BB2 / 0.26 when GSettings is unavailable.
+    Register the single process-wide dynamic glass Gtk.CssProvider (priority 815,
+    unified across standard Aero7AppWindow and flagship extended-header frames) and
+    subscribe to GSettings live changes. Falls back gracefully to #246BB2 / 0.26.
     """
     global _DYNAMIC_GLASS_PROVIDER, _LEGACY_FRAME_GLASS_PROVIDER
     global _DYNAMIC_GLASS_DISPLAY, _DYNAMIC_GLASS_SETTINGS, _DYNAMIC_GLASS_SIG_IDS
@@ -543,18 +549,20 @@ def ensure_dynamic_glass_sync(settings: Gio.Settings | None = None) -> None:
     if display is not None and (
         _DYNAMIC_GLASS_PROVIDER is None or _DYNAMIC_GLASS_DISPLAY is not display
     ):
+        if _DYNAMIC_GLASS_DISPLAY is not None and _DYNAMIC_GLASS_DISPLAY is not display:
+            for old_prov in (_DYNAMIC_GLASS_PROVIDER, _LEGACY_FRAME_GLASS_PROVIDER):
+                if old_prov is not None:
+                    try:
+                        Gtk.StyleContext.remove_provider_for_display(_DYNAMIC_GLASS_DISPLAY, old_prov)
+                    except Exception:
+                        pass
         _DYNAMIC_GLASS_PROVIDER = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_display(
             display,
             _DYNAMIC_GLASS_PROVIDER,
             DYNAMIC_GLASS_CSS_PRIORITY,
         )
-        _LEGACY_FRAME_GLASS_PROVIDER = Gtk.CssProvider()
-        Gtk.StyleContext.add_provider_for_display(
-            display,
-            _LEGACY_FRAME_GLASS_PROVIDER,
-            LEGACY_FRAME_GLASS_CSS_PRIORITY,
-        )
+        _LEGACY_FRAME_GLASS_PROVIDER = None
         _DYNAMIC_GLASS_DISPLAY = display
         _LAST_DYNAMIC_GLASS_STATE = None
 
@@ -581,7 +589,7 @@ def refresh_dynamic_glass_css(
     settings: Gio.Settings | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Recompute dynamic glass palette and update process-wide CSS providers in place."""
+    """Recompute dynamic glass palette and update the unified process-wide CSS provider in place."""
     global _LAST_DYNAMIC_GLASS_STATE
 
     if tint_hex is None or opacity is None:
@@ -599,10 +607,12 @@ def refresh_dynamic_glass_css(
 
     if _DYNAMIC_GLASS_PROVIDER is not None:
         try:
-            _load_css_string(
-                _DYNAMIC_GLASS_PROVIDER,
-                build_aero7_dynamic_glass_css(palette["tint_hex"], palette["opacity"]),
+            combined_css = (
+                build_aero7_dynamic_glass_css(palette["tint_hex"], palette["opacity"])
+                + "\n"
+                + build_aero7_legacy_frame_glass_css(palette["tint_hex"], palette["opacity"])
             )
+            _load_css_string(_DYNAMIC_GLASS_PROVIDER, combined_css)
         except Exception:
             pass
     if _LEGACY_FRAME_GLASS_PROVIDER is not None:
@@ -618,7 +628,7 @@ def refresh_dynamic_glass_css(
 
 
 def teardown_dynamic_glass_sync() -> int:
-    """Disconnect process-wide GSettings glass listeners and reset dynamic provider state."""
+    """Disconnect process-wide GSettings glass listeners, remove display CSS providers, and reset state."""
     global _DYNAMIC_GLASS_PROVIDER, _LEGACY_FRAME_GLASS_PROVIDER
     global _DYNAMIC_GLASS_DISPLAY, _DYNAMIC_GLASS_SETTINGS, _DYNAMIC_GLASS_SIG_IDS
     global _LAST_DYNAMIC_GLASS_STATE
@@ -628,6 +638,14 @@ def teardown_dynamic_glass_sync() -> int:
         for hid in _DYNAMIC_GLASS_SIG_IDS:
             if _safe_disconnect_gsettings(_DYNAMIC_GLASS_SETTINGS, hid):
                 disconnected += 1
+    display = _DYNAMIC_GLASS_DISPLAY if _DYNAMIC_GLASS_DISPLAY is not None else Gdk.Display.get_default()
+    if display is not None:
+        for prov in (_DYNAMIC_GLASS_PROVIDER, _LEGACY_FRAME_GLASS_PROVIDER):
+            if prov is not None:
+                try:
+                    Gtk.StyleContext.remove_provider_for_display(display, prov)
+                except Exception:
+                    pass
     _DYNAMIC_GLASS_SIG_IDS = []
     _DYNAMIC_GLASS_SETTINGS = None
     _DYNAMIC_GLASS_PROVIDER = None
@@ -637,14 +655,80 @@ def teardown_dynamic_glass_sync() -> int:
     return disconnected
 
 
+def load_app_css(css_path: Path | None) -> bool:
+    """Register an application-specific external stylesheet at the canonical APP_CSS_PRIORITY (812)."""
+    if css_path is None or not css_path.is_file():
+        return False
+    display = Gdk.Display.get_default()
+    if display is None:
+        return False
+    key = str(css_path.resolve())
+    if key in _EXTRA_CSS_LOADED:
+        return True
+    prov = Gtk.CssProvider()
+    prov.load_from_path(key)
+    Gtk.StyleContext.add_provider_for_display(display, prov, APP_CSS_PRIORITY)
+    _EXTRA_CSS_LOADED.add(key)
+    return True
+
+
+def snap_logical_dimension(value: int, quantum: int = 4) -> int:
+    """
+    Round positive logical window dimensions up to a multiple of 4 (`quantum=4`).
+
+    Under Wayland `scale-monitor-framebuffer` fractional scaling (125% = 5/4, 150% = 3/2,
+    175% = 7/4), pairing a multiple-of-4 content box with a multiple-of-4 CSD shadow extent
+    guarantees `wp_viewport.set_destination(W, H) * scale == integer buffer pixels`,
+    eliminating whole-window Mutter bilinear texture resampling blur.
+    """
+    iv = int(value)
+    if iv <= 0 or quantum <= 1:
+        return iv
+    rem = iv % quantum
+    return iv if rem == 0 else (iv + (quantum - rem))
+
+
+def configure_crisp_gtk4_font_rendering() -> None:
+    """
+    Opt GTK 4.16+ Aero7 windows into manual hinted font rendering so fractional scaling
+    (125%/150%) honors full FreeType/ClearType stem hinting instead of unhinted automatic blur.
+    """
+    try:
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings is None:
+            return
+        if hasattr(Gtk, "FontRendering"):
+            try:
+                gtk_settings.set_property("gtk-font-rendering", Gtk.FontRendering.MANUAL)
+            except Exception:
+                pass
+        try:
+            gtk_settings.set_property("gtk-hint-font-metrics", True)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
 def ensure_aero7_css(extra_css_path: Path | None = None) -> None:
-    """Load shared Aero7 chrome CSS (810), live dynamic glass CSS (812), and app CSS (815)."""
+    """Load shared Aero7 tokens & chrome CSS (810), app CSS (812), and live dynamic glass CSS (815)."""
     global _CHROME_CSS_LOADED
     display = Gdk.Display.get_default()
     if display is None:
         return
     if not _CHROME_CSS_LOADED:
-        chrome = Path(__file__).resolve().parent / "aero7_chrome.css"
+        configure_crisp_gtk4_font_rendering()
+        common_dir = Path(__file__).resolve().parent
+        tokens_css = common_dir / "aero7_tokens.css"
+        if tokens_css.is_file():
+            tok_prov = Gtk.CssProvider()
+            tok_prov.load_from_path(str(tokens_css))
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                tok_prov,
+                CHROME_CSS_PRIORITY,
+            )
+        chrome = common_dir / "aero7_chrome.css"
         if chrome.is_file():
             prov = Gtk.CssProvider()
             prov.load_from_path(str(chrome))
@@ -655,19 +739,10 @@ def ensure_aero7_css(extra_css_path: Path | None = None) -> None:
             )
             _CHROME_CSS_LOADED = True
 
-    ensure_dynamic_glass_sync()
+    if extra_css_path is not None:
+        load_app_css(extra_css_path)
 
-    if extra_css_path and extra_css_path.is_file():
-        key = str(extra_css_path.resolve())
-        if key not in _EXTRA_CSS_LOADED:
-            prov = Gtk.CssProvider()
-            prov.load_from_path(key)
-            Gtk.StyleContext.add_provider_for_display(
-                display,
-                prov,
-                EXTRA_CSS_PRIORITY,
-            )
-            _EXTRA_CSS_LOADED.add(key)
+    ensure_dynamic_glass_sync()
 
 
 def make_color_icon(
@@ -692,9 +767,9 @@ def make_color_icon(
 class Aero7AppWindow(Gtk.ApplicationWindow):
     """
     Base GTK4 window giving every Aero7 utility authentic Windows 7 Ultimate chrome:
-      - 10px 4-sided transparent glass outer frame (paired with Mutter 4-sided blur/shader)
+      - 9px 4-sided transparent glass bezel (7px glass + 1px outer + 1px client, ADR-0003 Win7 125% @ 100% scale)
       - 36px transparent WindowHandle titlebar with 20px color icon + luminous title
-      - Flush-top zero-gap 34/34/56x25 Min/Max/Close crystal caption capsule
+      - Flush-top zero-gap 34/34/56x24px Min/Max/Close crystal caption capsule
       - Etched double-bevel opaque client container (`self.client_box`)
     """
 
@@ -709,98 +784,108 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         show_max: bool = True,
         white_client: bool = False,
         extra_css: Path | None = None,
+        *,
+        custom_titlebar: bool = False,
+        custom_client: bool = False,
+        window_css_class: str | None = None,
+        add_default_window_class: bool = True,
     ) -> None:
         ensure_aero7_css(extra_css)
         super().__init__(application=app)
-        self.set_default_size(width, height)
-        self.add_css_class("aero7-app-window")
+        self.set_default_size(snap_logical_dimension(width), snap_logical_dimension(height))
+        if add_default_window_class:
+            self.add_css_class("aero7-app-window")
+        if window_css_class:
+            self.add_css_class(window_css_class)
         self.set_title(title)
 
-        self.gsettings = load_aero7_gsettings()
+        # Reuse the process-wide GSettings instance owned by ensure_dynamic_glass_sync();
+        # dynamic glass tint/opacity changes are already handled globally without duplicate per-window listeners.
+        self.gsettings = _DYNAMIC_GLASS_SETTINGS if _DYNAMIC_GLASS_SETTINGS is not None else load_aero7_gsettings()
         self._gsettings_signal_ids: list[tuple[Any, int]] = []
         self._active_popover: Gtk.Popover | None = None
-        ensure_dynamic_glass_sync(self.gsettings)
-        if self.gsettings is not None:
-            for key in GLASS_GSETTINGS_KEYS:
-                self.connect_gsettings_signal(
-                    f"changed::{key}",
-                    self._on_aero7_glass_setting_changed,
-                )
+        if _DYNAMIC_GLASS_SETTINGS is None and self.gsettings is not None:
+            ensure_dynamic_glass_sync(self.gsettings)
         self.connect("destroy", self._on_aero7_base_destroy)
 
-        # Top 36px transparent Aero glass titlebar
-        self.titlebar_handle = Gtk.WindowHandle()
-        self.titlebar_handle.add_css_class("aero7-app-titlebar")
+        if not custom_titlebar:
+            # Top 36px transparent Aero glass titlebar (keep caption capsule outside
+            # Gtk.WindowHandle so WindowHandle's 8px drag gesture never swallows Close clicks)
+            self.titlebar_overlay = Gtk.Overlay()
+            self.titlebar_overlay.add_css_class("aero7-app-titlebar")
 
-        title_overlay = Gtk.Overlay()
-        self.titlebar_handle.set_child(title_overlay)
+            self.titlebar_handle = Gtk.WindowHandle()
+            self.titlebar_handle.set_hexpand(True)
+            self.titlebar_handle.set_vexpand(True)
+            self.titlebar_overlay.set_child(self.titlebar_handle)
 
-        left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        left_box.add_css_class("aero7-app-title-left")
-        left_box.set_valign(Gtk.Align.CENTER)
-        left_box.set_hexpand(True)
+            left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            left_box.add_css_class("aero7-app-title-left")
+            left_box.set_valign(Gtk.Align.CENTER)
+            left_box.set_hexpand(True)
 
-        self.title_icon = make_color_icon(icon_name, 20, "aero7-app-icon")
-        left_box.append(self.title_icon)
+            self.title_icon = make_color_icon(icon_name, 20, "aero7-app-icon")
+            left_box.append(self.title_icon)
 
-        self.title_label = Gtk.Label(label=title, xalign=0.0)
-        self.title_label.add_css_class("aero7-app-title")
-        self.title_label.set_ellipsize(Pango.EllipsizeMode.END)
-        left_box.append(self.title_label)
-        title_overlay.set_child(left_box)
+            self.title_label = Gtk.Label(label=title, xalign=0.0)
+            self.title_label.add_css_class("aero7-app-title")
+            self.title_label.set_ellipsize(Pango.EllipsizeMode.END)
+            left_box.append(self.title_label)
+            self.titlebar_handle.set_child(left_box)
 
-        cap_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        cap_wrap.add_css_class("aero7-caption-wrap")
-        cap_wrap.set_halign(Gtk.Align.END)
-        cap_wrap.set_valign(Gtk.Align.START)
-        self.caption_wrap = cap_wrap
-        self.close_button: Gtk.Button | None = None
+            cap_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+            cap_wrap.add_css_class("aero7-caption-wrap")
+            cap_wrap.set_halign(Gtk.Align.END)
+            cap_wrap.set_valign(Gtk.Align.START)
+            self.caption_wrap = cap_wrap
+            self.close_button: Gtk.Button | None = None
 
-        if show_min and show_max:
-            self.win_controls = Gtk.WindowControls(side=Gtk.PackType.END)
-            cap_wrap.append(self.win_controls)
-        else:
-            btns: list[Gtk.Button] = []
-            if show_min:
-                b_min = Gtk.Button()
-                b_min.add_css_class("aero7-cap-btn")
-                b_min.set_child(Gtk.Image.new_from_icon_name("window-minimize-symbolic"))
-                b_min.connect("clicked", lambda _b: self.minimize())
-                btns.append(b_min)
-            if show_max:
-                b_max = Gtk.Button()
-                b_max.add_css_class("aero7-cap-btn")
-                b_max.set_child(Gtk.Image.new_from_icon_name("window-maximize-symbolic"))
-                b_max.connect("clicked", lambda _b: self.unmaximize() if self.is_maximized() else self.maximize())
-                btns.append(b_max)
-            b_close = Gtk.Button()
-            b_close.add_css_class("aero7-cap-btn")
-            b_close.add_css_class("close")
-            b_close.set_child(Gtk.Image.new_from_icon_name("window-close-symbolic"))
-            b_close.connect("clicked", lambda _b: self.close())
-            self.close_button = b_close
-            btns.append(b_close)
+            if show_min and show_max:
+                self.win_controls = Gtk.WindowControls(side=Gtk.PackType.END)
+                cap_wrap.append(self.win_controls)
+            else:
+                btns: list[Gtk.Button] = []
+                if show_min:
+                    b_min = Gtk.Button()
+                    b_min.add_css_class("aero7-cap-btn")
+                    b_min.set_child(Gtk.Image.new_from_icon_name("window-minimize-symbolic"))
+                    b_min.connect("clicked", lambda _b: self.minimize())
+                    btns.append(b_min)
+                if show_max:
+                    b_max = Gtk.Button()
+                    b_max.add_css_class("aero7-cap-btn")
+                    b_max.set_child(Gtk.Image.new_from_icon_name("window-maximize-symbolic"))
+                    b_max.connect("clicked", lambda _b: self.unmaximize() if self.is_maximized() else self.maximize())
+                    btns.append(b_max)
+                b_close = Gtk.Button()
+                b_close.add_css_class("aero7-cap-btn")
+                b_close.add_css_class("close")
+                b_close.set_child(Gtk.Image.new_from_icon_name("window-close-symbolic"))
+                b_close.connect("clicked", lambda _b: self.close())
+                self.close_button = b_close
+                btns.append(b_close)
 
-            for i, b in enumerate(btns):
-                if i == 0:
-                    b.add_css_class("first")
-                if i == len(btns) - 1:
-                    b.add_css_class("last")
-                else:
-                    b.add_css_class("mid")
-                cap_wrap.append(b)
+                for i, b in enumerate(btns):
+                    if i == 0:
+                        b.add_css_class("first")
+                    if i == len(btns) - 1:
+                        b.add_css_class("last")
+                    else:
+                        b.add_css_class("mid")
+                    cap_wrap.append(b)
 
-        title_overlay.add_overlay(cap_wrap)
-        self.set_titlebar(self.titlebar_handle)
+            self.titlebar_overlay.add_overlay(cap_wrap)
+            self.set_titlebar(self.titlebar_overlay)
 
-        # Solid etched double-bevel client interior
-        self.client_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.client_box.add_css_class("aero7-app-client")
-        if white_client:
-            self.client_box.add_css_class("white-bg")
-        self.client_box.set_hexpand(True)
-        self.client_box.set_vexpand(True)
-        self.set_child(self.client_box)
+        if not custom_client:
+            # Solid etched double-bevel client interior
+            self.client_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            self.client_box.add_css_class("aero7-app-client")
+            if white_client:
+                self.client_box.add_css_class("white-bg")
+            self.client_box.set_hexpand(True)
+            self.client_box.set_vexpand(True)
+            self.set_child(self.client_box)
 
     def connect_gsettings_signal(
         self,
@@ -927,7 +1012,7 @@ class Win32MenuPopover(Gtk.Popover):
     """
     Reusable authentic Windows 7 Win32 context / dropdown menu popover:
       - Arrowless, 0px outer corner radius, #F0F0F0 surface, 1px solid #979797 frame
-      - Fixed 28px left icon/check/radio gutter + #E2E3E3 / #FFFFFF double-etched vertical rule
+      - Fixed 24px left icon/check/radio gutter + #E2E3E3 / #FFFFFF double-etched vertical rule
       - Ice-blue hover capsule (#DCECFD -> #C2DCFD, 1px #7DA2CE border + inner white bevel)
       - Hover-expanding cascading submenus with automatic retraction and leak-free cleanup
     """
@@ -937,7 +1022,7 @@ class Win32MenuPopover(Gtk.Popover):
         anchor: Gtk.Widget,
         *,
         extra_class: str = "",
-        min_width: int = 180,
+        min_width: int = 160,
     ) -> None:
         super().__init__()
         self._anchor = anchor
@@ -1103,7 +1188,7 @@ class Win32MenuPopover(Gtk.Popover):
             if self._active_submenu_btn is btn and self._active_submenu is not None:
                 return
             self.close_submenus()
-            sub_min_w = max(160, self._min_width - 20) if self._min_width > 0 else 160
+            sub_min_w = max(140, self._min_width - 16) if self._min_width > 0 else 140
             sub = Win32MenuPopover(
                 btn,
                 extra_class="aero7-submenu-popover",
@@ -1214,7 +1299,7 @@ def make_dialog_footer(
     button_class: str = "aero7-win7-btn",
 ) -> tuple[Gtk.Box, list[Gtk.Button]]:
     """Build a full-width Windows 7 bottom dialog action strip with right-aligned glossy buttons."""
-    footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     footer.add_css_class(footer_class)
     footer.set_hexpand(True)
     footer.set_halign(Gtk.Align.FILL)
@@ -1239,7 +1324,7 @@ def make_dialog_footer(
 class Aero7DialogWindow(Gtk.Window):
     """
     Unified Windows 7 Ultimate Aero Glass child/modal dialog window:
-      - 10px 4-sided transparent crystal glass outer bezel (paired with Mutter blur/shader)
+      - 9px 4-sided transparent crystal glass bezel (7px glass + 1px outer + 1px client, ADR-0003 Win7 125% @ 100% scale)
       - 36px transparent WindowHandle titlebar with 20px color icon + luminous white-halo title
         + optional flush-top single crimson crystal Close button (`show_close_button=True`)
       - Exposes `self.caption_wrap` and `self.close_button` for dialogs (e.g. Shut Down Windows)
@@ -1253,7 +1338,7 @@ class Aero7DialogWindow(Gtk.Window):
         parent: Gtk.Window | None,
         title: str,
         icon_name: str = "dialog-information",
-        width: int = 400,
+        width: int = 340,
         height: int = -1,
         modal: bool = True,
         resizable: bool = False,
@@ -1269,30 +1354,35 @@ class Aero7DialogWindow(Gtk.Window):
             self.set_destroy_with_parent(True)
         self.set_modal(modal)
         self.set_resizable(resizable)
-        self.set_default_size(width, height)
+        self._requested_width = snap_logical_dimension(width)
+        self._requested_height = snap_logical_dimension(height)
+        self._fractional_grid_snapped = False
+        self.set_default_size(self._requested_width, self._requested_height)
         self.add_css_class("aero7-app-window")
         self.add_css_class("aero7-dialog-window")
         self.set_title(title)
+        self.connect("realize", self._on_dialog_realize_snap_grid)
+        self.connect("map", self._on_dialog_map_snap_grid)
 
+        # Reuse parent/process-wide GSettings; dynamic glass tint/opacity changes are already
+        # synchronized process-wide by ensure_dynamic_glass_sync().
         self._gsettings_signal_ids: list[tuple[Any, int]] = []
         parent_gs = getattr(parent, "gsettings", None) if parent is not None else None
         self._glass_gsettings: Gio.Settings | None = (
-            parent_gs if parent_gs is not None else (_DYNAMIC_GLASS_SETTINGS or load_aero7_gsettings())
+            parent_gs
+            if parent_gs is not None
+            else (_DYNAMIC_GLASS_SETTINGS if _DYNAMIC_GLASS_SETTINGS is not None else load_aero7_gsettings())
         )
-        ensure_dynamic_glass_sync(self._glass_gsettings)
-        if self._glass_gsettings is not None:
-            for key in GLASS_GSETTINGS_KEYS:
-                self.connect_gsettings_signal(
-                    f"changed::{key}",
-                    self._on_aero7_glass_setting_changed,
-                    settings=self._glass_gsettings,
-                )
+        if _DYNAMIC_GLASS_SETTINGS is None and self._glass_gsettings is not None:
+            ensure_dynamic_glass_sync(self._glass_gsettings)
         self.connect("destroy", self._on_aero7_base_destroy)
 
+        self.titlebar_overlay = Gtk.Overlay()
+        self.titlebar_overlay.add_css_class("aero7-app-titlebar")
         titlebar = Gtk.WindowHandle()
-        titlebar.add_css_class("aero7-app-titlebar")
-        overlay = Gtk.Overlay()
-        titlebar.set_child(overlay)
+        titlebar.set_hexpand(True)
+        titlebar.set_vexpand(True)
+        self.titlebar_overlay.set_child(titlebar)
 
         left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         left_box.add_css_class("aero7-app-title-left")
@@ -1306,7 +1396,7 @@ class Aero7DialogWindow(Gtk.Window):
         self.title_label.add_css_class("aero7-app-title")
         self.title_label.set_ellipsize(Pango.EllipsizeMode.END)
         left_box.append(self.title_label)
-        overlay.set_child(left_box)
+        titlebar.set_child(left_box)
 
         cap_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         cap_wrap.add_css_class("aero7-caption-wrap")
@@ -1328,8 +1418,8 @@ class Aero7DialogWindow(Gtk.Window):
         else:
             cap_wrap.set_visible(False)
 
-        overlay.add_overlay(cap_wrap)
-        self.set_titlebar(titlebar)
+        self.titlebar_overlay.add_overlay(cap_wrap)
+        self.set_titlebar(self.titlebar_overlay)
 
         self.client_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.client_box.add_css_class("aero7-app-client")
@@ -1376,6 +1466,47 @@ class Aero7DialogWindow(Gtk.Window):
 
     def _on_aero7_glass_setting_changed(self, settings: Gio.Settings, _key: str = "") -> None:
         refresh_dynamic_glass_css(settings=settings)
+
+    def _on_dialog_realize_snap_grid(self, *_args: Any) -> None:
+        """Snap auto-height / non-resizable dialog surfaces to multiple-of-4 logical pixels."""
+        if self.get_resizable() and self._requested_height > 0:
+            return
+        try:
+            min_w, nat_w, _mbw, _nbw = self.measure(Gtk.Orientation.HORIZONTAL, -1)
+            base_w = max(self._requested_width, int(min_w)) if self._requested_width > 0 else int(nat_w)
+            target_w = snap_logical_dimension(base_w)
+            min_h, nat_h, _mbh, _nbh = self.measure(Gtk.Orientation.VERTICAL, target_w)
+            base_h = max(self._requested_height, int(nat_h), int(min_h))
+            target_h = snap_logical_dimension(base_h)
+            if target_w > 0 and target_h > 0:
+                self.set_default_size(target_w, target_h)
+                if not self.get_resizable():
+                    self.set_size_request(target_w, target_h)
+        except Exception:
+            pass
+
+    def _on_dialog_map_snap_grid(self, *_args: Any) -> None:
+        if self._fractional_grid_snapped:
+            return
+
+        def _post_map_snap() -> bool:
+            if self._fractional_grid_snapped:
+                return False
+            self._fractional_grid_snapped = True
+            try:
+                cur_w = int(self.get_width())
+                cur_h = int(self.get_height())
+                if cur_w > 0 and cur_h > 0 and (cur_w % 4 != 0 or cur_h % 4 != 0):
+                    sw = snap_logical_dimension(cur_w)
+                    sh = snap_logical_dimension(cur_h)
+                    self.set_default_size(sw, sh)
+                    if not self.get_resizable():
+                        self.set_size_request(sw, sh)
+            except Exception:
+                pass
+            return False
+
+        GLib.idle_add(_post_map_snap)
 
     def _on_aero7_base_destroy(self, *_args: Any) -> None:
         self.disconnect_gsettings_signals()
@@ -1433,7 +1564,7 @@ class Aero7PropertySheetDialog(Aero7DialogWindow):
         parent: Gtk.Window | None,
         title: str,
         icon_name: str = "dialog-information",
-        width: int = 440,
+        width: int = 460,
         height: int = -1,
         modal: bool = True,
         resizable: bool = False,
@@ -1522,7 +1653,7 @@ class Aero7PropertySheetDialog(Aero7DialogWindow):
         title_lbl.add_css_class("aero7-propsheet-group-title")
         frame.set_label_widget(title_lbl)
 
-        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         inner.add_css_class("aero7-propsheet-group-inner")
         inner.set_hexpand(True)
         frame.set_child(inner)
@@ -1574,7 +1705,7 @@ def show_aero7_confirm_dialog(
     cancel_label: str = "No",
     default_cancel: bool = False,
     enable_yn_keys: bool = True,
-    width: int = 432,
+    width: int = 440,
 ) -> Aero7DialogWindow:
     """Present an authentic Windows 7 Aero Glass TaskDialog confirmation window."""
     dlg = Aero7DialogWindow(
@@ -1676,7 +1807,7 @@ def show_aero7_info_dialog(
     icon_name: str = "dialog-information",
     title_icon: str | None = None,
     ok_label: str = "OK",
-    width: int = 400,
+    width: int = 420,
 ) -> Aero7DialogWindow:
     """Present an authentic Windows 7 Aero Glass informational / error dialog."""
     dlg = Aero7DialogWindow(
@@ -1734,7 +1865,7 @@ def show_aero7_prompt_dialog(
     ok_label: str = "OK",
     cancel_label: str = "Cancel",
     select_stem: bool = True,
-    width: int = 396,
+    width: int = 400,
 ) -> Aero7DialogWindow:
     """Present an authentic Windows 7 Aero Glass text-input prompt dialog."""
     dlg = Aero7DialogWindow(
@@ -1747,7 +1878,7 @@ def show_aero7_prompt_dialog(
         white_client=True,
     )
 
-    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     body.add_css_class("aero7-dialog-body")
     body.set_vexpand(True)
 
@@ -1761,9 +1892,10 @@ def show_aero7_prompt_dialog(
     entry.add_css_class("aero7-dialog-entry")
     entry.set_text(default_text)
     if select_stem and "." in default_text and not default_text.startswith("."):
-        entry.select_region(0, len(Path(default_text).stem))
+        sel_end = len(Path(default_text).stem)
     else:
-        entry.select_region(0, -1)
+        sel_end = -1
+    entry.select_region(0, sel_end)
     body.append(entry)
     dlg.client_box.append(body)
 
@@ -1788,5 +1920,16 @@ def show_aero7_prompt_dialog(
         ]
     )
     dlg.present()
-    entry.grab_focus()
+    if hasattr(entry, "grab_focus_without_selecting"):
+        entry.grab_focus_without_selecting()
+        entry.select_region(0, sel_end)
+    else:
+        entry.grab_focus()
+
+        def _restore_selection() -> bool:
+            if entry.get_root() is not None:
+                entry.select_region(0, sel_end)
+            return False
+
+        GLib.idle_add(_restore_selection)
     return dlg
