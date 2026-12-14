@@ -2,7 +2,7 @@
   "meta": {
     "name": "Aero7-Glass",
     "display_name": "Aero7 Glass Suite",
-    "version": "1.4.0",
+    "version": "1.8.0",
     "target_os": "AlmaLinux 10.3",
     "gnome_shell_versions": ["47", "48", "49"],
     "gtk4_version": "4.16",
@@ -39,8 +39,8 @@
     "progress_bar_height": "13px",
     "shell_popup_radius": "6px",
     "shell_dash_radius": "8px",
-    "blur_radius_default": 26,
-    "window_blur_radius_default": 22,
+    "blur_radius_default": 10,
+    "window_blur_radius_default": 6,
     "glass_border_outer": "1px",
     "glass_border_inner": "1px",
     "win32_btn_min_height": "24px",
@@ -80,8 +80,8 @@
     "window_frame_border_inactive": "rgba(104, 122, 142, 0.56)",
     "window_frame_inner_bevel": "rgba(255, 255, 255, 0.84)",
     "window_frame_inner_bevel_inactive": "rgba(255, 255, 255, 0.58)",
-    "window_shadow_active": "0 18px 46px rgba(2, 12, 26, 0.56), 0 6px 16px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.24)",
-    "window_shadow_inactive": "0 4px 12px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08)",
+    "window_shadow_active": "0 18px 48px rgba(2, 12, 26, 0.56), 0 6px 16px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.24)",
+    "window_shadow_inactive": "0 4px 14px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08)",
     "window_bg": "#F4F7FB",
     "window_client_bg": "#F2F6FB",
     "window_client_outer_halo": "rgba(255, 255, 255, 0.52)",
@@ -524,12 +524,12 @@
     "text_shadow": "0 1px 4px rgba(0, 10, 24, 0.90)"
   },
   "fonts": {
-    "ui_sans": "Segoe UI, Selawik, Noto Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif",
-    "ui_size": "10.6pt",
-    "title_size": "10.8pt",
-    "dialog_heading_size": "12.8pt",
-    "dialog_body_size": "10.4pt",
-    "button_size": "10pt",
-    "mono": "Consolas, Liberation Mono, DejaVu Sans Mono, monospace"
+    "ui_sans": "Segoe UI, Microsoft YaHei, Selawik, Noto Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif",
+    "ui_size": "9pt",
+    "title_size": "9pt",
+    "dialog_heading_size": "12pt",
+    "dialog_body_size": "9pt",
+    "button_size": "9pt",
+    "mono": "Consolas, Microsoft YaHei, Liberation Mono, DejaVu Sans Mono, monospace"
   }
 }

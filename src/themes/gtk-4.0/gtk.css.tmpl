@@ -59,7 +59,7 @@ window.desktop-window .grid-item:selected {
 }
 
 /* =========================================================================
-   1. WINDOW FRAME: 9px CRYSTAL GLASS OUTER BEZEL + 53px TRANSLUCENT TOP CUTOUT (2K@125%)
+   1. WINDOW FRAME: 7px CRYSTAL GLASS OUTER BEZEL + 53px TRANSLUCENT TOP CUTOUT (ADR-0003 Win7 125% @ 100% Scale)
    ========================================================================= */
 window.csd:not(.desktop-window),
 window.background.csd:not(.desktop-window) {
@@ -106,10 +106,10 @@ window.csd.fullscreen:not(.desktop-window) {
 /* Crisp etched inner frame & SOLID OPAQUE client interior:
    - Standard GtkWindow / GtkDialog / GtkFileChooserDialog place their content child BELOW
      the direct headerbar.titlebar child, so the content child must be 100% solid opaque
-     (never punch a 47px transparent cutout into dialog bodies!).
+     (never punch a 43px transparent cutout into dialog bodies!).
    - Libadwaita AdwWindow / AdwApplicationWindow place their headerbar INSIDE a full-height
      root container (dialog-host / toolbarview / overlay-split-view / etc.), so only those
-     full-height containers keep the top 47px translucent glass cutout. */
+     full-height containers keep the top 43px translucent glass cutout. */
 window.csd:not(.desktop-window) > *:not(headerbar):not(.titlebar):not(nothing):not(dialog-host):not(toolbarview):not(toastoverlay):not(overlay-split-view):not(navigation-split-view):not(navigation-view):not(breakpointbin):not(leaflet):not(flap) {
   border-radius: 0 0 {{metrics.window_radius_inner}} {{metrics.window_radius_inner}};
   border: 1px solid {{colors.dialog_inner_border}};
@@ -165,7 +165,7 @@ window.csd:not(.desktop-window):backdrop > flap {
   box-shadow: 0 0 0 1px {{colors.window_client_outer_halo_backdrop}};
 }
 
-/* Nested content stacks/pages already sit BELOW the 47px headerbar: give them solid opaque Win7 dialog surface (no second 47px cutout!) */
+/* Nested content stacks/pages already sit BELOW the 43px headerbar: give them solid opaque Win7 dialog surface (no second 43px cutout!) */
 window.csd:not(.desktop-window) toolbarview > stack,
 window.csd:not(.desktop-window) preferencespage,
 window.csd:not(.desktop-window) preferencespage > scrolledwindow {
@@ -173,7 +173,7 @@ window.csd:not(.desktop-window) preferencespage > scrolledwindow {
   background-image: none;
 }
 
-/* Pure crisp opaque white body for Nautilus Explorer below 47px glass headerbar */
+/* Pure crisp opaque white body for Nautilus Explorer below 43px glass headerbar */
 window.nautilus-window > *,
 window.csd.nautilus-window > dialog-host,
 window.nautilus-window toastoverlay,
@@ -201,7 +201,7 @@ window.csd:not(.desktop-window) .content-pane {
   border-bottom: 1px solid rgba(56, 94, 134, 0.45);
 }
 
-/* Keep libadwaita top-bar & split-view sidebar top 47px crystal transparent edge-to-edge */
+/* Keep libadwaita top-bar & split-view sidebar top 43px crystal transparent edge-to-edge */
 toolbarview > .top-bar,
 .top-bar {
   background-color: transparent;
@@ -239,7 +239,7 @@ navigation-split-view > .content-pane,
 
 /* =========================================================================
    2. CRYSTAL AERO GLASS HEADERBAR (EXACT 53px = 52px INNER + 1px BORDER,
-      2K@125% CALIBRATED SYMMETRY & 0px LEFT/RIGHT STEP DIFF)
+      ADR-0003 Win7 125% UI @ 100% Integer Scale)
    ========================================================================= */
 headerbar,
 .titlebar:not(headerbar) {
@@ -764,7 +764,7 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
-/* Search Bar (#NautilusQueryEditor) & Location Entry: dead-center in 52px headerbar */
+/* Search Bar (#NautilusQueryEditor) & Location Entry: dead-center in 42px headerbar */
 #NautilusQueryEditor {
   min-height: {{metrics.win32_navbar_address_height}};
   padding: 0 4px;
@@ -813,7 +813,7 @@ window.nautilus-window .sidebar-pane headerbar button:hover {
 }
 
 window.nautilus-window headerbar entry {
-  min-height: 30px;
+  min-height: {{metrics.win32_navbar_address_height}};
   padding: 0 6px;
   margin: 0;
 }
@@ -1478,7 +1478,7 @@ frame > border {
 
 frame > label {
   color: {{colors.win32_groupbox_title}};
-  font-size: 9.5pt;
+  font-size: {{fonts.ui_size}};
   font-weight: 400;
   padding: 0 4px;
 }
@@ -1570,7 +1570,7 @@ frame.aero7-propsheet-groupbox > border {
 frame.aero7-propsheet-groupbox > label,
 label.aero7-propsheet-group-title {
   color: {{colors.win32_propsheet_groupbox_title}};
-  font-size: 9.5pt;
+  font-size: {{fonts.ui_size}};
   font-weight: 400;
   padding: 0 4px;
 }
@@ -1833,7 +1833,7 @@ switch > slider {
   border: 1px solid #7d90a4;
 }
 
-/* Win7 Aero Trackbar / Scale (calibrated to Win7 2K msstyles: slim 4px recessed gray track + silver shield thumb) */
+/* Win7 Aero Trackbar / Scale (calibrated to Win7 96-DPI msstyles: slim 4px recessed gray track + silver shield thumb) */
 scale > trough,
 scale.aero7-win7-scale > trough {
   min-height: {{metrics.win32_scale_trough_size}};
