@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,7 +24,140 @@ if hasattr(sys.stdout, "reconfigure"):
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SRC = REPO_ROOT / "src"
 TOKEN_RE = re.compile(r"\{\{([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)\}\}")
+INCLUDE_RE = re.compile(r"\{\{INCLUDE:([^{}]+)\}\}")
 LANGS = ("en", "zh-CN", "zh-TW", "ja", "ko")
+SHELL_SCRIPTS = (
+    REPO_ROOT / "src" / "scripts" / "install.sh",
+    REPO_ROOT / "src" / "scripts" / "uninstall.sh",
+    REPO_ROOT / "packaging" / "build_rpm.sh",
+    REPO_ROOT / "potplayer-linux" / "install.sh",
+    REPO_ROOT / "wgestures-linux" / "install.sh",
+)
+STANDALONE_CSS_DIRS = (
+    SRC / "extension",
+    SRC / "logon",
+    SRC / "apps",
+    SRC / "explorer",
+    SRC / "taskmgr",
+)
+ST_CSS_RELS = frozenset({
+    "src/extension/stylesheet.css",
+    "src/logon/stylesheet.css",
+})
+ST_BOX_SHADOW_RE = re.compile(r"(?<![a-zA-Z0-9_-])box-shadow\s*:\s*([^;{}]+?)(?:;|(?=\}))", re.IGNORECASE)
+CSS_COLOR_FN_RE = re.compile(r"\b(?:rgba?|hsla?)\s*\([^)]*\)", re.IGNORECASE)
+CSS_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+GTK4_FORBIDDEN_PROP_RE = re.compile(
+    r"(?<![a-zA-Z0-9_-])(?:(?:backdrop-filter|position|z-index|display|flex-direction|gap|cursor|background-gradient-direction)\s*:|grid-template)",
+    re.IGNORECASE,
+)
+
+
+def _extract_placeholders(text: str) -> set[str]:
+    """Extract format placeholder names from a string, ignoring escaped {{ / }}."""
+    cleaned = text.replace("{{", "").replace("}}", "")
+    names: set[str] = set()
+    for m in re.finditer(r"\{([^{}]*)\}", cleaned):
+        inner = m.group(1)
+        name = re.split(r"[!:\[\.]", inner, maxsplit=1)[0].strip()
+        names.add(name)
+    return names
+
+
+def _check_css_braces_balanced(stripped: str) -> bool:
+    depth = 0
+    for ch in stripped:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _find_bash() -> str | None:
+    which_bash = shutil.which("bash")
+    if sys.platform != "win32":
+        return which_bash
+    if which_bash and not which_bash.lower().endswith("\\system32\\bash.exe"):
+        return which_bash
+    candidates = [
+        r"C:\Program Files\Git\usr\bin\bash.exe",
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"D:\Program Files\Git\usr\bin\bash.exe",
+        r"D:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\usr\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+        r"D:\Program Files (x86)\Git\usr\bin\bash.exe",
+        r"D:\Program Files (x86)\Git\bin\bash.exe",
+    ]
+    prog = os.environ.get("ProgramFiles")
+    if prog:
+        candidates.insert(0, str(Path(prog) / "Git" / "bin" / "bash.exe"))
+        candidates.insert(0, str(Path(prog) / "Git" / "usr" / "bin" / "bash.exe"))
+    for cand in candidates:
+        if Path(cand).is_file():
+            return cand
+    return which_bash
+
+
+def _parse_js_i18n_blocks(text: str) -> tuple[dict[str, set[str]], dict[str, dict[str, str]]]:
+    """Parse 5-language JS object literal blocks (quoted or bare language/property keys)."""
+    blocks = re.findall(
+        r"^\s*(?:'(en|zh-CN|zh-TW|ja|ko)'|(en|ja|ko))\s*:\s*\{(.*?)^\s*\},?",
+        text,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    lang_keys: dict[str, set[str]] = {}
+    lang_vals: dict[str, dict[str, str]] = {}
+    for q_lg, bare_lg, body in blocks:
+        lg = q_lg or bare_lg
+        keys = set(
+            m.group(1) or m.group(2)
+            for m in re.finditer(r"^\s*(?:'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))\s*:", body, flags=re.MULTILINE)
+        )
+        vals: dict[str, str] = {}
+        for m in re.finditer(
+            r"^\s*(?:'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))\s*:\s*'((?:\\.|[^'\\])*)'",
+            body,
+            flags=re.MULTILINE,
+        ):
+            vals[m.group(1) or m.group(2)] = m.group(3)
+        for m in re.finditer(
+            r'^\s*(?:\'([^\']+)\'|([A-Za-z_][A-Za-z0-9_]*))\s*:\s*"((?:\\.|[^"\\])*)"',
+            body,
+            flags=re.MULTILINE,
+        ):
+            vals[m.group(1) or m.group(2)] = m.group(3)
+        lang_keys[lg] = keys
+        lang_vals[lg] = vals
+    return lang_keys, lang_vals
+
+
+def _expand_includes(tmpl: Path, text: str, seen: frozenset[Path] | None = None) -> tuple[str, list[str]]:
+    seen_set = seen or frozenset({tmpl.resolve()})
+    errs: list[str] = []
+
+    def _replace(match: re.Match) -> str:
+        rel_raw = match.group(1).strip()
+        if not rel_raw or rel_raw.startswith("/") or re.match(r"^[a-zA-Z]:", rel_raw):
+            errs.append(f"Invalid include '{rel_raw}' in {tmpl.relative_to(REPO_ROOT)}")
+            return ""
+        cand = (tmpl.parent / rel_raw).resolve()
+        if not cand.is_file():
+            cand = (SRC / rel_raw).resolve()
+        if not cand.is_file():
+            errs.append(f"Missing include '{rel_raw}' in {tmpl.relative_to(REPO_ROOT)}")
+            return ""
+        if cand in seen_set:
+            errs.append(f"Circular include '{rel_raw}' in {tmpl.relative_to(REPO_ROOT)}")
+            return ""
+        sub_text, sub_errs = _expand_includes(cand, cand.read_text(encoding="utf-8"), seen_set | {cand})
+        errs.extend(sub_errs)
+        return sub_text
+
+    return INCLUDE_RE.sub(_replace, text), errs
 
 
 def check_python_syntax(scope: str) -> tuple[int, int]:
@@ -62,11 +196,15 @@ def check_themes_and_tokens() -> tuple[int, int]:
     for tmpl in tmpls:
         text = tmpl.read_text(encoding="utf-8")
         rel = tmpl.relative_to(REPO_ROOT)
-        for sec, key in TOKEN_RE.findall(text):
+        expanded, inc_errs = _expand_includes(tmpl, text)
+        for ie in inc_errs:
+            fails += 1
+            print(f"[FAIL] {ie}")
+        for sec, key in TOKEN_RE.findall(expanded):
             if sec not in tokens or key not in tokens[sec]:
                 fails += 1
                 print(f"[FAIL] Unresolved token '{{{{{sec}.{key}}}}}' in {rel}")
-        rendered = TOKEN_RE.sub(lambda m: str(tokens.get(m.group(1), {}).get(m.group(2), "")), text)
+        rendered = TOKEN_RE.sub(lambda m: str(tokens.get(m.group(1), {}).get(m.group(2), "")), expanded)
         if "{{" in rendered or "}}" in rendered:
             fails += 1
             print(f"[FAIL] Leftover template marker in {rel}")
@@ -80,6 +218,78 @@ def check_themes_and_tokens() -> tuple[int, int]:
                 print(f"[FAIL] Missing window.desktop-window transparency guard in {rel}")
     if fails == 0:
         print(f"[OK]   Tokens & templates ({len(tmpls)} files)")
+    return fails, warns
+
+
+def check_standalone_css() -> tuple[int, int]:
+    fails = warns = 0
+    css_files = sorted({p for d in STANDALONE_CSS_DIRS if d.is_dir() for p in d.rglob("*.css")})
+    for css in css_files:
+        rel = css.relative_to(REPO_ROOT).as_posix()
+        raw = css.read_bytes()
+        if b"\r\n" in raw or b"\r" in raw:
+            fails += 1
+            print(f"[FAIL] CSS has CR/CRLF line endings: {rel}")
+        text = raw.decode("utf-8")
+        if "{{" in text or "}}" in text:
+            fails += 1
+            print(f"[FAIL] Unresolved template marker '{{{{'/'}}}}' in {rel}")
+        stripped = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+        if not _check_css_braces_balanced(stripped):
+            fails += 1
+            print(f"[FAIL] Unbalanced CSS braces in {rel}")
+        if rel in ST_CSS_RELS:
+            for m in ST_BOX_SHADOW_RE.finditer(stripped):
+                val = m.group(1)
+                cleaned = CSS_COLOR_FN_RE.sub("COLOR", val)
+                if "," in cleaned:
+                    fails += 1
+                    print(f"[FAIL] St CSS multi-layer box-shadow forbidden in {rel}: box-shadow: {val.strip()}")
+        else:
+            no_strings = CSS_STRING_RE.sub('""', stripped)
+            for m in GTK4_FORBIDDEN_PROP_RE.finditer(no_strings):
+                fails += 1
+                print(f"[FAIL] Invalid GTK4 web CSS property '{m.group(0).strip()}' in {rel}")
+    if fails == 0:
+        print(f"[OK]   Standalone CSS ({len(css_files)} files: LF, braces, St/GTK4 rules)")
+    return fails, warns
+
+
+def check_scripts() -> tuple[int, int]:
+    fails = warns = 0
+    existing: list[Path] = []
+    for script in SHELL_SCRIPTS:
+        rel = script.relative_to(REPO_ROOT).as_posix()
+        if not script.is_file():
+            fails += 1
+            print(f"[FAIL] Missing shell script: {rel}")
+            continue
+        existing.append(script)
+        raw = script.read_bytes()
+        if b"\r\n" in raw or b"\r" in raw:
+            fails += 1
+            print(f"[FAIL] Shell script has CR/CRLF line endings: {rel}")
+    bash = _find_bash()
+    if bash:
+        for script in existing:
+            rel = script.relative_to(REPO_ROOT).as_posix()
+            proc = subprocess.run(
+                [bash, "-n", str(script)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if proc.returncode != 0:
+                fails += 1
+                first_err = (proc.stderr or proc.stdout).strip().splitlines()[0] if (proc.stderr or proc.stdout).strip() else f"exit {proc.returncode}"
+                print(f"[FAIL] bash -n {rel}: {first_err}")
+    else:
+        warns += 1
+        print("[WARN] bash not found; skipped shell syntax check")
+    if fails == 0:
+        suffix = "LF & bash -n" if bash else "LF only"
+        print(f"[OK]   Shell scripts {suffix} ({len(existing)} files)")
     return fails, warns
 
 
@@ -102,8 +312,9 @@ def check_extension(strict_i18n: bool) -> tuple[int, int]:
             fails += 1
             print(f"[FAIL] GSettings XML {xml_file.name}: {exc}")
 
-    # JS ESM syntax
-    js_files = sorted(ext.rglob("*.js"))
+    # JS ESM syntax (desktop extension + shared src/logon GDM extension)
+    logon_dir = SRC / "logon"
+    js_files = sorted(ext.rglob("*.js")) + (sorted(logon_dir.rglob("*.js")) if logon_dir.is_dir() else [])
     node = shutil.which("node")
     if node:
         for jf in js_files:
@@ -121,28 +332,37 @@ def check_extension(strict_i18n: bool) -> tuple[int, int]:
         warns += 1
         print("[WARN] node not found; skipped JS syntax check")
 
-    # Extension i18n parity
-    i18n_js = ext / "modules" / "i18n.js"
-    if i18n_js.is_file():
+    # Extension & LogonUI i18n key + placeholder parity
+    js_i18n_targets = [ext / "modules" / "i18n.js", logon_dir / "logonConstants.js"]
+    for i18n_js in js_i18n_targets:
+        if not i18n_js.is_file():
+            continue
+        rel = i18n_js.relative_to(REPO_ROOT).as_posix()
         text = i18n_js.read_text(encoding="utf-8")
-        blocks = re.findall(
-            r"^\s*'(en|zh-CN|zh-TW|ja|ko)'\s*:\s*\{(.*?)^\s*\},",
-            text,
-            flags=re.MULTILINE | re.DOTALL,
-        )
-        lang_keys = {
-            lg: set(re.findall(r"^\s*'([^']+)'\s*:", body, flags=re.MULTILINE)) for lg, body in blocks
-        }
+        lang_keys, lang_vals = _parse_js_i18n_blocks(text)
         en_keys = lang_keys.get("en", set())
+        en_vals = lang_vals.get("en", {})
         for lg in LANGS[1:]:
             missing = en_keys - lang_keys.get(lg, set())
             if missing:
                 if lg == "zh-CN" or strict_i18n:
                     fails += 1
-                    print(f"[FAIL] extension i18n.js missing {lg} ({len(missing)} keys)")
+                    print(f"[FAIL] {rel} missing {lg} ({len(missing)} keys)")
                 else:
                     warns += 1
-                    print(f"[WARN] extension i18n.js missing {lg} ({len(missing)} keys)")
+                    print(f"[WARN] {rel} missing {lg} ({len(missing)} keys)")
+            lg_vals = lang_vals.get(lg, {})
+            for key, en_str in en_vals.items():
+                if key not in lg_vals:
+                    continue
+                en_ph = _extract_placeholders(en_str)
+                lg_ph = _extract_placeholders(lg_vals[key])
+                if lg_ph != en_ph:
+                    fails += 1
+                    print(
+                        f"[FAIL] {rel}: i18n placeholder mismatch for '{key}' in {lg} "
+                        f"(expected {sorted(en_ph)}, got {sorted(lg_ph)})"
+                    )
 
     if fails == 0:
         print(f"[OK]   Extension metadata, XML schema & JS ({len(js_files)} files)")
@@ -151,8 +371,9 @@ def check_extension(strict_i18n: bool) -> tuple[int, int]:
 
 def check_apps_i18n_and_glass(strict_i18n: bool) -> tuple[int, int]:
     fails = warns = 0
-    # 1. Python i18n dicts
+    # 1. Python i18n dicts (key parity + {placeholder} token parity)
     checked_dicts = 0
+    placeholder_keys = 0
     for base in (SRC / "apps", SRC / "explorer", SRC / "taskmgr"):
         for py in sorted(base.rglob("*.py")):
             if "__pycache__" in py.parts:
@@ -169,14 +390,22 @@ def check_apps_i18n_and_glass(strict_i18n: bool) -> tuple[int, int]:
                 if "en" not in top_keys or "zh-CN" not in top_keys:
                     continue
                 checked_dicts += 1
-                lang_map = {}
+                lang_map: dict[str, set[str]] = {}
+                lang_vals: dict[str, dict[str, str]] = {}
                 for kn, vn in zip(val.keys, val.values):
                     if isinstance(kn, ast.Constant) and isinstance(kn.value, str) and isinstance(vn, ast.Dict):
-                        lang_map[kn.value] = {
-                            ik.value for ik in vn.keys if isinstance(ik, ast.Constant) and isinstance(ik.value, str)
-                        }
+                        keys_set: set[str] = set()
+                        vals_map: dict[str, str] = {}
+                        for ik, iv in zip(vn.keys, vn.values):
+                            if isinstance(ik, ast.Constant) and isinstance(ik.value, str):
+                                keys_set.add(ik.value)
+                                if isinstance(iv, ast.Constant) and isinstance(iv.value, str):
+                                    vals_map[ik.value] = iv.value
+                        lang_map[kn.value] = keys_set
+                        lang_vals[kn.value] = vals_map
                 en_keys = lang_map.get("en", set())
-                rel = py.relative_to(REPO_ROOT)
+                en_vals = lang_vals.get("en", {})
+                rel = py.relative_to(REPO_ROOT).as_posix()
                 for lg in LANGS[1:]:
                     missing = en_keys - lang_map.get(lg, set())
                     if missing:
@@ -186,6 +415,21 @@ def check_apps_i18n_and_glass(strict_i18n: bool) -> tuple[int, int]:
                         else:
                             warns += 1
                             print(f"[WARN] {rel}: {lg} missing {len(missing)} i18n keys (fallback to en)")
+                for key, en_str in en_vals.items():
+                    en_ph = _extract_placeholders(en_str)
+                    if en_ph:
+                        placeholder_keys += 1
+                    for lg in LANGS[1:]:
+                        lg_vals = lang_vals.get(lg, {})
+                        if key not in lg_vals:
+                            continue
+                        lg_ph = _extract_placeholders(lg_vals[key])
+                        if lg_ph != en_ph:
+                            fails += 1
+                            print(
+                                f"[FAIL] {rel}: i18n placeholder mismatch for '{key}' in {lg} "
+                                f"(expected {sorted(en_ph)}, got {sorted(lg_ph)})"
+                            )
 
     # 2. Verify all .desktop.tmpl app IDs are covered by windowGlass.js GTK_ALLOW_RE
     wg_path = SRC / "extension" / "modules" / "windowGlass.js"
@@ -201,7 +445,7 @@ def check_apps_i18n_and_glass(strict_i18n: bool) -> tuple[int, int]:
                     print(f"[WARN] Desktop ID '{desktop_id}' does not match windowGlass.js GTK_ALLOW_RE")
 
     if fails == 0:
-        print(f"[OK]   App i18n parity ({checked_dicts} dicts) & windowGlass APP_ID check")
+        print(f"[OK]   App i18n parity ({checked_dicts} dicts, {placeholder_keys} parameterized keys) & windowGlass APP_ID check")
     return fails, warns
 
 
@@ -231,8 +475,12 @@ def main() -> int:
     checks = []
     if args.scope in ("all", "apps", "assets", "scripts"):
         checks.append(check_python_syntax(args.scope))
+    if args.scope in ("all", "scripts"):
+        checks.append(check_scripts())
     if args.scope in ("all", "themes"):
         checks.append(check_themes_and_tokens())
+    if args.scope in ("all", "themes", "apps", "extension"):
+        checks.append(check_standalone_css())
     if args.scope in ("all", "extension"):
         checks.append(check_extension(args.strict_i18n))
     if args.scope in ("all", "apps"):

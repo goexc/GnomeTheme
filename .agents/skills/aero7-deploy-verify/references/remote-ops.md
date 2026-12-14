@@ -6,7 +6,9 @@
 
 ```json
 {
-  "host": "<vm-ip>",
+  "host": "<target-ip>",
+  "target_type": "baremetal",
+  "capture_mode": "kmsgrab",
   "ssh_user": "root",
   "ssh_password": "<password>",
   "desktop_user": "d",
@@ -15,9 +17,6 @@
   "scp_exe": "D:\\Program Files\\Git\\usr\\bin\\scp.exe",
   "vmware": {
     "vmrun_exe": "D:\\Program Files (x86)\\VMware\\VMware Workstation\\vmrun.exe",
-    "alma_vmx": "<path-to-almalinux.vmx>",
-    "alma_guest_user": "d",
-    "alma_guest_password": "<password>",
     "win7_vmx": "<path-to-win7.vmx>",
     "win7_host": "<win7-ip>",
     "win7_guest_user": "Administrator",
@@ -64,9 +63,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-
 powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action rollback -RestoreGdm
 ```
 
-## 5. Host-Side VMware Lossless Capture & Autonomous Visual Loop
+## 5. Bare-Metal KMS / Win7 VMware Lossless Capture & Autonomous Visual Loop
 
-`remote_ops.ps1` integrates VMware Workstation (`vmrun -T ws captureScreen`) and pure-stdlib Linux `/dev/uinput` + detached Wayland launchers for zero-popup `2560×1440` PNG pixel-level comparison across both AlmaLinux 10.3 and Windows 7 reference VMs:
+`remote_ops.ps1` supports zero-popup `2560×1440` PNG pixel-level capture across the bare-metal AlmaLinux 10.3 host (via SSH `ffmpeg -f kmsgrab` when `capture_mode = "kmsgrab"` or `alma_vmx` is unset) and the Windows 7 reference VM (via VMware Workstation `vmrun -T ws captureScreen`), paired with pure-stdlib Linux `/dev/uinput` + detached Wayland launchers:
 
 ```powershell
 # Capture full lossless 2560x1440 PNG of AlmaLinux, Win7, or both (outputs to gitignored build/captures/)
@@ -81,4 +80,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-
 # Full closed loop: build + BYOA + incremental sync + remote UI trigger + lossless 2560x1440 PNG capture (+ optional Win7 capture & cleanup)
 powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action visual-loop -Target explorer -UiScene explorer -CleanupAfter -OutPath build/captures/explorer.png
 powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action visual-loop -Target apps -UiScene shutdown -ExtraArgs "--action logout" -AlsoCaptureWin7 -CleanupAfter -OutPath build/captures/shutdown.png
+```
+
+## 6. Win7 Static/Dynamic Oracle & Pure-Stdlib Visual Diff / Filmstrip Suite
+
+To eliminate manual screenshot/eyeball guesswork for both static UI and dynamic animations, `remote_ops.ps1` pairs `win7_oracle.cs` (auto-compiled inside the Win7 VM as a zero-console `/target:winexe` via built-in `.NET csc.exe`) with `visual_diff.py` (pure Python 3 stdlib, zero pip deps) and `win7_coverage_report.py`:
+
+```powershell
+# 1) Direct Win7 UxTheme.dll transition durations (ms) + SPI flags + DWM registry readout
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action win7-uxtheme
+
+# 2) Win7 DWM glass optical calibration (Black/White/1px-Step target -> invert real alpha, tint & Gaussian blur sigma)
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action win7-calibrate
+
+# 3) Automated Win7 static scene staging + Win32/DWM geometry JSON (start-menu, win-p, explorer, alt-tab, flip3d, etc.)
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action win7-scene -Win7Scene win-p -CleanupAfter
+
+# 4) High-FPS ROI dynamic motion capture on both Win7 VM & bare-metal AlmaLinux + aligned Filmstrip comparison
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action win7-motion -Win7Scene start-menu -Roi "0,760,600,680" -DurationMs 900 -TriggerDelayMs 150 -CleanupAfter
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action alma-motion -UiScene start-menu -Roi "0,760,600,680" -DurationMs 900 -TriggerDelayMs 150 -CleanupAfter
+python .agents/skills/aero7-deploy-verify/scripts/visual_diff.py filmstrip-compare --win7-manifest build/oracle/win7_motion_start-menu/motion_manifest.json --alma-manifest build/oracle/alma_motion_start-menu/motion_manifest.json --out build/oracle/dual_start-menu
+
+# 5) Static ROI 1x/3x side-by-side + error heatmap comparison
+python .agents/skills/aero7-deploy-verify/scripts/visual_diff.py compare --win7 build/captures/win7.png --alma build/captures/alma.png --roi 0,1390,600,50 --zoom 3 --out build/oracle/diff_taskbar
 ```

@@ -74,10 +74,30 @@ def check_tokens_and_css() -> int:
     errors = 0
     used_tokens: set[tuple[str, str]] = set()
 
+    include_re = re.compile(r"\{\{INCLUDE:([^{}]+)\}\}")
+
+    def _expand_inc(tmpl_path: Path, raw_text: str, seen: frozenset[Path]) -> str:
+        nonlocal errors
+
+        def _sub(match: re.Match) -> str:
+            nonlocal errors
+            rel_raw = match.group(1).strip()
+            cand = (tmpl_path.parent / rel_raw).resolve()
+            if not cand.is_file():
+                cand = (REPO_ROOT / "src" / rel_raw).resolve()
+            if not cand.is_file() or cand in seen:
+                errors += 1
+                print(f"[FAIL] Invalid/missing/circular include '{rel_raw}' in {tmpl_path.relative_to(REPO_ROOT)}")
+                return ""
+            return _expand_inc(cand, cand.read_text(encoding="utf-8"), seen | {cand})
+
+        return include_re.sub(_sub, raw_text)
+
     for tmpl in templates:
         text = tmpl.read_text(encoding="utf-8")
         rel = tmpl.relative_to(REPO_ROOT)
-        for sec, key in TOKEN_RE.findall(text):
+        expanded = _expand_inc(tmpl, text, frozenset({tmpl.resolve()}))
+        for sec, key in TOKEN_RE.findall(expanded):
             used_tokens.add((sec, key))
             if sec not in tokens or key not in tokens[sec]:
                 errors += 1
@@ -85,7 +105,7 @@ def check_tokens_and_css() -> int:
 
         rendered = TOKEN_RE.sub(
             lambda m: str(tokens.get(m.group(1), {}).get(m.group(2), "")),
-            text,
+            expanded,
         )
         if "{{" in rendered or "}}" in rendered:
             errors += 1

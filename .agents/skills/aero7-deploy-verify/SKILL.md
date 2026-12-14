@@ -2,9 +2,9 @@
 name: aero7-deploy-verify
 description: >-
   Run local pre-flight checks, build dist/ with BYOA overrides, deploy or incrementally sync
-  Aero7 Glass Suite from Windows PowerShell 5.1 to the AlmaLinux 10.3 (GNOME 49) test VM,
-  inspect remote journalctl logs, run DBus gsettings, smoke-test, or roll back GDM/theme.
-  Do NOT use for potplayer-linux local unit tests.
+  Aero7 Glass Suite from Windows PowerShell 5.1 to the AlmaLinux 10.3 (GNOME 49) target host
+  (bare-metal LAN server), inspect remote journalctl logs, run DBus gsettings, smoke-test,
+  capture lossless KMS screenshots, or roll back GDM/theme. Do NOT use for potplayer-linux local unit tests.
 ---
 
 # Aero7 Build, Pre-Flight & AlmaLinux 10.3 Remote Ops
@@ -36,13 +36,20 @@ Encapsulates Windows PowerShell 5.1 -> Git OpenSSH (`SSH_ASKPASS_REQUIRE=force`)
    powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action status
    powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action gsettings -AeroKey glass-tint-color
    ```
-4. **Autonomous Visual Closed-Loop (VMware Workstation 2560×1440 Lossless Capture + Wayland UI Trigger)**:
+4. **Autonomous Visual & Dynamic Motion Closed-Loop (Win7 Static/Dynamic Oracle + Bare-Metal KMS 60fps + Pure-Stdlib Diff)**:
    ```powershell
-   # Host-side lossless 2560x1440 capture of AlmaLinux and/or Windows 7 VM (zero Wayland popups)
+   # Zero-popup lossless 2560x1440 capture: AlmaLinux via SSH ffmpeg kmsgrab, Win7 via VMware vmrun
    powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action capture -Vm both -OutPath build/captures/compare.png
-   # One-command hot-sync + remote Wayland UI trigger (/dev/uinput or detached app) + 2560x1440 PNG capture
-   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action visual-loop -Target apps -UiScene shutdown -ExtraArgs "--action logout" -CleanupAfter -OutPath build/captures/shutdown.png
-   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action visual-loop -SkipSync -UiScene start-menu -CleanupAfter -OutPath build/captures/start.png
+   # Win7 Oracle: UxTheme transition ms + DWM/SPI readout, DWM glass optical calibration, automated scene & geometry
+   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action win7-uxtheme
+   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action win7-calibrate
+   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action win7-scene -Win7Scene start-menu -CleanupAfter
+   # Synchronized high-FPS ROI motion capture & dual-host Filmstrip comparison
+   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action win7-motion -Win7Scene start-menu -Roi "0,760,600,680" -DurationMs 900 -TriggerDelayMs 150 -CleanupAfter
+   powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aero7-deploy-verify/scripts/remote_ops.ps1 -Action alma-motion -UiScene start-menu -Roi "0,760,600,680" -DurationMs 900 -TriggerDelayMs 150 -CleanupAfter
+   python .agents/skills/aero7-deploy-verify/scripts/visual_diff.py filmstrip-compare --win7-manifest build/oracle/win7_motion_start-menu/motion_manifest.json --alma-manifest build/oracle/alma_motion_start-menu/motion_manifest.json --out build/oracle/dual_start-menu
+   # Validate & score the Win7 Aero Glass 90% coverage matrix
+   python .agents/skills/aero7-deploy-verify/scripts/win7_coverage_report.py --strict
    ```
 5. **Consult remote quirks & rollback procedures when needed**:
    - Wayland reload semantics, DBus session rules, VMware capture config, GDM rollback, troubleshooting: [remote-ops.md](./references/remote-ops.md)
