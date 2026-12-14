@@ -200,6 +200,23 @@ window.aero7-cp-window button.aero7-crumb-chev:hover {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
+window.aero7-cp-window button.aero7-crumb-btn:active,
+window.aero7-cp-window button.aero7-crumb-chev:active {
+  border-color: #5b87b8;
+  background-image: linear-gradient(
+    to bottom,
+    #d6ebfc 0%,
+    #bfe0fa 48%,
+    #a8d3f6 50%,
+    #cce6fc 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(10, 42, 76, 0.24);
+}
+
+window.aero7-cp-window .aero7-bar-icon {
+  -gtk-icon-style: regular;
+}
+
 window.aero7-cp-window button.aero7-addr-action {
   min-width: 22px;
   min-height: 22px;
@@ -214,7 +231,20 @@ window.aero7-cp-window button.aero7-addr-action {
   color: #1f4876;
 }
 
-window.aero7-cp-window button.aero7-addr-action:hover {
+window.aero7-cp-window button.aero7-addr-action.aero7-addr-drop {
+  min-width: 19px;
+  padding: 0 2px;
+  border-left-color: transparent;
+}
+
+window.aero7-cp-window:backdrop button.aero7-addr-action {
+  border-left-color: rgba(128, 152, 176, 0.34);
+  opacity: 0.76;
+}
+
+window.aero7-cp-window button.aero7-addr-action:hover,
+window.aero7-cp-window button.aero7-addr-action.aero7-addr-drop:hover {
+  border-left-color: rgba(102, 148, 194, 0.68);
   background-image: linear-gradient(
     to bottom,
     #f0f9ff 0%,
@@ -222,6 +252,20 @@ window.aero7-cp-window button.aero7-addr-action:hover {
     #bee0fb 50%,
     #def1ff 100%
   );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+window.aero7-cp-window button.aero7-addr-action:active,
+window.aero7-cp-window button.aero7-addr-action.aero7-addr-drop:active {
+  border-left-color: #5b87b8;
+  background-image: linear-gradient(
+    to bottom,
+    #d5ebfc 0%,
+    #bcdffa 48%,
+    #a2d0f6 50%,
+    #c9e4fc 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(10, 42, 76, 0.24);
 }
 
 /* 5. Recessed Translucent Crystal-White Live Search Box */
@@ -302,13 +346,28 @@ window.aero7-cp-window .aero7-client-frame {
 /* 8. Control Panel Home Page (Category & Icon Views) */
 .cp-home-canvas {
   background-color: #ffffff;
-  padding: 22px 34px 28px 34px;
+  padding: 24px 52px 28px 52px;
+}
+
+.cp-home-canvas.mode-category {
+  padding: 24px 52px 28px 52px;
+}
+
+.cp-home-canvas.mode-icons,
+.cp-home-canvas.mode-search {
+  padding: 20px 36px 24px 36px;
 }
 
 label.cp-home-heading {
   color: #003399;
-  font-size: 13.5pt;
+  font-size: 14pt;
   font-weight: 400;
+}
+
+button.cp-cat-subtask {
+  padding: 0 2px;
+  margin: 0;
+  font-size: 9pt;
 }
 
 label.cp-viewby-label {
@@ -538,26 +597,54 @@ label.cp-page-subtitle {
   font-size: 8.9pt;
 }
 
-/* Classic Win7 Blue-Ruled Section Header */
-.cp-section-header {
-  margin-top: 12px;
-  margin-bottom: 6px;
+/* Classic Win7 Inline Baseline-Aligned Blue-Ruled Section Header */
+.cp-section-header,
+.cp-section-header.cp-win7-section {
+  margin-top: 10px;
+  margin-bottom: 5px;
+  padding: 0;
+  border: none;
+  border-bottom: none;
 }
 
 label.cp-section-title {
   color: #003399;
-  font-size: 9.8pt;
-  font-weight: 600;
+  font-size: 9.5pt;
+  font-weight: 400;
 }
 
 .cp-section-rule {
   min-height: 1px;
-  background-image: linear-gradient(
-    to right,
-    #b6cde6 0%,
-    #dce8f5 75%,
-    rgba(220, 232, 245, 0.0) 100%
-  );
+  background-color: #d6dfee;
+  background-image: none;
+}
+
+/* Authentic Windows 7 18px Blue Circular '?' Help Button */
+button.cp-win7-help-btn {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 2px;
+  margin: 0;
+  border-radius: 99px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+button.cp-win7-help-btn:hover {
+  border-color: #8abce6;
+  background-image: linear-gradient(to bottom, #f5fbff 0%, #dceffd 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+button.cp-win7-help-btn:active {
+  border-color: #5c92c6;
+  background-image: linear-gradient(to bottom, #dceffd 0%, #c0e0fa 100%);
+}
+
+.cp-help-orb-icon {
+  -gtk-icon-style: regular;
 }
 
 label.cp-field-key {
@@ -780,10 +867,10 @@ label.cp-slider-val {
   font-weight: 600;
 }
 
-/* 12. Programs & Features Page (Ice-Blue Command Strip + Sortable Gtk.ColumnView) */
+/* 12. Programs & Features Page (36px Ice-Blue Command Bar + Sortable ColumnView + 66px Details Pane) */
 .cp-sub-toolbar {
-  min-height: 30px;
-  padding: 3px 10px;
+  min-height: 36px;
+  padding: 2px 10px;
   background-color: #e6effa;
   background-image: linear-gradient(
     to bottom,
@@ -792,8 +879,18 @@ label.cp-slider-val {
     #dce6f4 52%,
     #e4edf8 100%
   );
-  border-top: 1px solid #ffffff;
-  border-bottom: 1px solid #c5d4e6;
+  border-top: 1px solid #d5e2f0;
+  border-bottom: 1px solid #b8cae0;
+}
+
+.cp-prog-cmdbar {
+  min-height: 36px;
+  padding: 2px 10px;
+}
+
+button.cp-prog-view-btn {
+  min-height: 24px;
+  padding: 2px 6px;
 }
 
 entry.cp-inline-filter {
@@ -855,9 +952,17 @@ columnview.cp-pkg-view > header > button:hover {
 }
 
 columnview.cp-pkg-view > listview > row {
-  min-height: 25px;
+  min-height: 24px;
   padding: 0 4px;
   border-bottom: 1px solid #f0f4f8;
+}
+
+columnview.cp-pkg-view.density-compact > listview > row {
+  min-height: 20px;
+}
+
+columnview.cp-pkg-view.density-relaxed > listview > row {
+  min-height: 30px;
 }
 
 columnview.cp-pkg-view > listview > row:hover {
@@ -870,13 +975,39 @@ columnview.cp-pkg-view > listview > row:selected {
 }
 
 .cp-pkg-details-bar {
-  min-height: 44px;
-  padding: 8px 14px;
-  background-color: #f2f7fd;
-  background-image: linear-gradient(to bottom, #f7fbff 0%, #e9f2fb 100%);
-  border-top: 1px solid #c6d7ea;
-  color: #20344c;
+  min-height: 66px;
+  padding: 6px 16px;
+  background-color: #f1f5fb;
+  background-image: linear-gradient(
+    to bottom,
+    #d9e3f0 0px,
+    #d9e3f0 1px,
+    #e8eef7 1px,
+    #e8eef7 2px,
+    #f1f5fb 2px,
+    #e4ecf7 100%
+  );
+  border-top: none;
+  color: #1e395b;
+  font-size: 8.8pt;
+}
+
+label.cp-details-primary {
+  color: #163050;
+  font-size: 9.4pt;
+  font-weight: 500;
+}
+
+label.cp-details-meta {
+  color: #465d78;
+  font-size: 8.7pt;
+  font-weight: 400;
+}
+
+label.cp-details-sub {
+  color: #5a6d82;
   font-size: 8.6pt;
+  font-weight: 400;
 }
 
 .cp-source-tag {
@@ -927,6 +1058,14 @@ label.cp-net-node-sub {
   font-size: 8.3pt;
 }
 
+label.cp-net-kv-key {
+  min-width: 86px;
+}
+
+.cp-net-active-row {
+  padding: 1px 0;
+}
+
 /* Restrained Win7 status readout (replaces modern rounded colored pills) */
 .cp-status-pill {
   padding: 1px 6px;
@@ -967,10 +1106,15 @@ label.cp-net-node-sub {
 }
 
 checkbutton.cp-radio {
-  color: #0e2846;
-  font-size: 9.6pt;
-  font-weight: 600;
-  min-height: 22px;
+  color: #142230;
+  font-size: 9.4pt;
+  font-weight: 400;
+  min-height: 20px;
+}
+
+checkbutton.cp-radio.active-plan-radio {
+  color: #0b2442;
+  font-weight: 700;
 }
 
 checkbutton.cp-radio > radio {
@@ -2040,8 +2184,8 @@ button.cp-win7-link:disabled,
 }
 
 .cp-win7-cmdbar {
-  min-height: 30px;
-  padding: 3px 10px;
+  min-height: 36px;
+  padding: 2px 10px;
   background-color: #e6effa;
   background-image: linear-gradient(
     to bottom,
@@ -2050,12 +2194,12 @@ button.cp-win7-link:disabled,
     #dce6f4 52%,
     #e4edf8 100%
   );
-  border-top: 1px solid #ffffff;
-  border-bottom: 1px solid #c5d4e6;
+  border-top: 1px solid #d5e2f0;
+  border-bottom: 1px solid #b8cae0;
   box-shadow: none;
 }
 
-.cp-win7-cmdbar button:not(.aero7-win7-btn) {
+.cp-win7-cmdbar button:not(.aero7-win7-btn):not(.cp-win7-help-btn) {
   min-height: 24px;
   padding: 2px 9px;
   border-radius: 2px;
@@ -2068,14 +2212,14 @@ button.cp-win7-link:disabled,
   font-weight: 400;
 }
 
-.cp-win7-cmdbar button:not(.aero7-win7-btn):hover {
+.cp-win7-cmdbar button:not(.aero7-win7-btn):not(.cp-win7-help-btn):hover {
   border-color: #a6c4e2;
   background-image: linear-gradient(to bottom, #f7fbff 0%, #dceefb 50%, #cde6fb 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
   color: #102a46;
 }
 
-.cp-win7-cmdbar button:not(.aero7-win7-btn):active {
+.cp-win7-cmdbar button:not(.aero7-win7-btn):not(.cp-win7-help-btn):active {
   border-color: #7ea8d4;
   background-image: linear-gradient(to bottom, #dceefb 0%, #c2e0fa 100%);
 }
@@ -2165,29 +2309,22 @@ label.cp-win7-bottom-tile-sub,
   font-weight: 400;
 }
 
-/* 19c. System Aurora Decorative Sidebar & Network Horizontal Topology Strip (Track B-4) */
+/* 19c. System Aurora Decorative Sidebar, Network Topology & Region Property Sheet (Track C1) */
 .cp-win7-sys-sidebar {
-  min-width: 24px;
+  min-width: 206px;
   padding: 0;
-  border-radius: 2px;
-  border-right: 1px solid #9dc4e0;
-  background-color: #1f74b2;
-  background-image: linear-gradient(
-    to bottom,
-    #124f8c 0%,
-    #1b6eb2 24%,
-    #2791c2 52%,
-    #3cb1c2 78%,
-    #64c8c0 100%
-  );
-  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.36);
+  border-radius: 0;
+  border-right: 1px solid #d5dfe5;
+  background-color: #f1f5fb;
+  background-image: none;
+  box-shadow: none;
 }
 
 .cp-win7-net-topology {
-  padding: 10px 4px 14px 4px;
-  margin: 0 0 8px 0;
+  padding: 4px 4px 6px 4px;
+  margin: 0 0 2px 0;
   border: none;
-  border-bottom: 1px solid #e5ecf4;
+  border-bottom: none;
   border-radius: 0;
   background-color: #ffffff;
   background-image: none;
@@ -2197,4 +2334,41 @@ label.cp-win7-bottom-tile-sub,
 .cp-win7-net-line {
   min-height: 2px;
   background-color: #a6b9cc;
+}
+
+button.cp-win7-expand-btn {
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1px solid #9cb4cc;
+  background-image: linear-gradient(to bottom, #ffffff 0%, #e4eef9 100%);
+  color: #204a78;
+  font-size: 8.5pt;
+}
+
+button.cp-win7-expand-btn:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #f0f9ff 0%, #cde9fc 100%);
+}
+
+/* 4-Tab Region and Language Modal Property Sheet (intl.cpl) */
+window.cp-region-props-dialog .aero7-propsheet-page {
+  padding: 10px 12px;
+}
+
+window.cp-region-props-dialog frame.aero7-propsheet-groupbox {
+  border: 1px solid #d5dfe5;
+  border-radius: 3px;
+}
+
+window.cp-region-props-dialog dropdown.cp-dropdown > button {
+  min-height: 22px;
+  min-width: 120px;
+  padding: 1px 7px;
+  font-size: 9pt;
+}
+
+window.cp-region-props-dialog label.cp-field-key {
+  min-width: 112px;
 }
