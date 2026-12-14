@@ -148,7 +148,7 @@ textview.notepad-editor text selection:backdrop {
   color: #000000;
 }
 
-/* 3. Authentic Compact Classic #F0F0F0 Bottom Status Bar */
+/* 3. Authentic Minimal Win7 22px #F0F0F0 Bottom Status Bar */
 window.aero7-notepad-window .aero7-statusbar.notepad-statusbar {
   min-height: 22px;
   padding: 0;
@@ -159,21 +159,25 @@ window.aero7-notepad-window .aero7-statusbar.notepad-statusbar {
   color: #000000;
 }
 
+.notepad-status-groove {
+  min-height: 21px;
+  background-color: transparent;
+}
+
 label.notepad-status-cell {
   min-height: 21px;
   padding: 0 10px;
-  border-left: 1px solid #d4d4d4;
+  border-left: 1px solid #d0d0d0;
   box-shadow: inset 1px 0 0 #ffffff;
   color: #000000;
   font-size: 9pt;
 }
 
-label.notepad-status-cell.clickable:hover {
-  background-color: rgba(180, 214, 248, 0.38);
-  color: #0e3a6e;
+drawingarea.notepad-status-grip {
+  background-color: transparent;
 }
 
-/* 4. Classic Windows 7 Modal & Non-Modal Dialog Styling */
+/* 4. Classic Windows 7 Modal & Non-Modal #F0F0F0 Win32 Dialog Styling */
 .notepad-dialog-client {
   background-color: #f0f0f0;
   color: #101820;
@@ -183,6 +187,14 @@ label.notepad-status-cell.clickable:hover {
   padding: 12px 14px;
   background-color: #f0f0f0;
   color: #101820;
+}
+
+.notepad-save-prompt-body {
+  padding: 16px 16px 14px 16px;
+}
+
+button.aero7-win7-btn.notepad-dlg-side-btn {
+  min-width: 92px;
 }
 
 label.notepad-dialog-label {
@@ -229,34 +241,46 @@ checkbutton.notepad-check {
   font-size: 8.8pt;
 }
 
-/* Etched Windows 7 Group Box (Direction / Sample) */
-.notepad-group-box {
-  border: 1px solid #c8cfd8;
+/* Etched Windows 7 Win32 GroupBox (GTK4 Gtk.Frame draws border directly on `frame`) */
+window.aero7-dialog-window frame.notepad-win32-groupbox,
+frame.notepad-win32-groupbox {
+  padding: 0;
+  border: 1px solid #c5cdd6;
   border-radius: 3px;
-  background-color: #f4f4f4;
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75);
+}
+
+window.aero7-dialog-window frame.notepad-win32-groupbox > label,
+frame.notepad-win32-groupbox > label,
+label.notepad-group-title {
+  color: #003399;
+  font-size: 8.6pt;
+  font-weight: 400;
+  padding: 0 5px;
+  margin-left: 6px;
+}
+
+.notepad-group-inner {
   padding: 6px 10px 8px 10px;
 }
 
-label.notepad-group-title {
-  color: #003399;
-  font-size: 8.4pt;
-  font-weight: 500;
-  margin-bottom: 4px;
-}
-
-/* Win7 Font Picker List & Live Sample Box */
+/* Win7 Font Picker Sunken List (GTK4 real CSS node name `list`) & Live Sample Box */
 scrolledwindow.notepad-list-scroll {
-  border: 1px solid #828790;
-  border-radius: 1px;
+  border-top: 1px solid #828790;
+  border-left: 1px solid #828790;
+  border-right: 1px solid #c8cfd8;
+  border-bottom: 1px solid #c8cfd8;
+  border-radius: 0;
   background-color: #ffffff;
 }
 
-listbox.notepad-font-list {
+list.notepad-font-list {
   background-color: #ffffff;
   color: #101820;
 }
 
-listbox.notepad-font-list > row {
+list.notepad-font-list > row {
   min-height: 20px;
   padding: 1px 6px;
   background-color: transparent;
@@ -264,12 +288,16 @@ listbox.notepad-font-list > row {
   font-size: 8.8pt;
 }
 
-listbox.notepad-font-list > row:hover {
+list.notepad-font-list > row:hover {
   background-color: #e8f3fe;
 }
 
-listbox.notepad-font-list > row:selected {
+list.notepad-font-list > row:selected {
   background-color: #3399ff;
+  color: #ffffff;
+}
+
+list.notepad-font-list > row:selected label {
   color: #ffffff;
 }
 

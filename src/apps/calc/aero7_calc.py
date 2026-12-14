@@ -45,6 +45,7 @@ from common.aero7_window import (  # noqa: E402
     Aero7AppWindow,
     Aero7DialogWindow,
     BaseI18n,
+    Win32MenuPopover,
     make_color_icon,
 )
 
@@ -69,16 +70,19 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.standard": "Standard",
         "view.scientific": "Scientific",
         "view.programmer": "Programmer",
+        "view.history": "History",
         "view.digit_grouping": "Digit grouping",
         "view.basic": "Basic",
         "view.unit": "Unit conversion",
         "view.date": "Date calculation",
+        "history.empty": "There is no history yet",
         "edit.copy": "Copy",
         "edit.paste": "Paste",
         "edit.clear_history": "Clear History",
         "help.about": "About Aero7 Calculator",
         "sci.deg": "Degrees",
         "sci.rad": "Radians",
+        "sci.grad": "Grads",
         "prog.hex": "Hex",
         "prog.dec": "Dec",
         "prog.oct": "Oct",
@@ -202,22 +206,25 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "zh-CN": {
         "app.title": "计算器",
-        "menu.view": "查看",
-        "menu.edit": "编辑",
-        "menu.help": "帮助",
+        "menu.view": "查看(V)",
+        "menu.edit": "编辑(E)",
+        "menu.help": "帮助(H)",
         "view.standard": "标准型",
         "view.scientific": "科学型",
         "view.programmer": "程序员",
+        "view.history": "历史记录",
         "view.digit_grouping": "数字分组",
         "view.basic": "基本",
         "view.unit": "单位转换",
         "view.date": "日期计算",
+        "history.empty": "尚无历史记录",
         "edit.copy": "复制",
         "edit.paste": "粘贴",
         "edit.clear_history": "清除历史记录",
         "help.about": "关于 Aero7 计算器",
-        "sci.deg": "角度",
+        "sci.deg": "度",
         "sci.rad": "弧度",
+        "sci.grad": "梯度",
         "prog.hex": "十六进制",
         "prog.dec": "十进制",
         "prog.oct": "八进制",
@@ -341,22 +348,25 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "zh-TW": {
         "app.title": "小算盤",
-        "menu.view": "檢視",
-        "menu.edit": "編輯",
-        "menu.help": "說明",
+        "menu.view": "檢視(V)",
+        "menu.edit": "編輯(E)",
+        "menu.help": "說明(H)",
         "view.standard": "標準型",
         "view.scientific": "工程型",
         "view.programmer": "程式設計師",
+        "view.history": "歷程記錄",
         "view.digit_grouping": "數字分組",
         "view.basic": "基本",
         "view.unit": "單位轉換",
         "view.date": "日期計算",
+        "history.empty": "尚無歷程記錄",
         "edit.copy": "複製",
         "edit.paste": "貼上",
         "edit.clear_history": "清除歷程記錄",
         "help.about": "關於 Aero7 小算盤",
-        "sci.deg": "角度",
+        "sci.deg": "度",
         "sci.rad": "弳度",
+        "sci.grad": "梯度",
         "prog.hex": "十六進位",
         "prog.dec": "十進位",
         "prog.oct": "八進位",
@@ -480,22 +490,25 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "ja": {
         "app.title": "電卓",
-        "menu.view": "表示",
-        "menu.edit": "編集",
-        "menu.help": "ヘルプ",
+        "menu.view": "表示(V)",
+        "menu.edit": "編集(E)",
+        "menu.help": "ヘルプ(H)",
         "view.standard": "標準",
         "view.scientific": "関数電卓",
         "view.programmer": "プログラマ",
+        "view.history": "履歴",
         "view.digit_grouping": "桁区切り",
         "view.basic": "基本",
         "view.unit": "単位の変換",
         "view.date": "日付の計算",
+        "history.empty": "履歴はまだありません",
         "edit.copy": "コピー",
         "edit.paste": "貼り付け",
         "edit.clear_history": "履歴をクリア",
         "help.about": "Aero7 電卓について",
         "sci.deg": "度",
         "sci.rad": "ラジアン",
+        "sci.grad": "グラード",
         "prog.hex": "16進",
         "prog.dec": "10進",
         "prog.oct": "8進",
@@ -619,22 +632,25 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "ko": {
         "app.title": "계산기",
-        "menu.view": "보기",
-        "menu.edit": "편집",
-        "menu.help": "도움말",
+        "menu.view": "보기(V)",
+        "menu.edit": "편집(E)",
+        "menu.help": "도움말(H)",
         "view.standard": "일반용",
         "view.scientific": "공학용",
         "view.programmer": "프로그래머용",
+        "view.history": "기록",
         "view.digit_grouping": "자릿수 구분",
         "view.basic": "기본",
         "view.unit": "단위 변환",
         "view.date": "날짜 계산",
+        "history.empty": "기록이 없습니다",
         "edit.copy": "복사",
         "edit.paste": "붙여넣기",
         "edit.clear_history": "기록 지우기",
         "help.about": "Aero7 계산기 정보",
         "sci.deg": "도",
         "sci.rad": "라디안",
+        "sci.grad": "그라드",
         "prog.hex": "Hex",
         "prog.dec": "Dec",
         "prog.oct": "Oct",
@@ -1044,7 +1060,7 @@ class CalcEngine:
 
     def __init__(self) -> None:
         self.mode: str = "standard"  # standard | scientific | programmer
-        self.angle_mode: str = "deg"  # deg | rad
+        self.angle_mode: str = "deg"  # deg | rad | grad
         self.inv_mode: bool = False
         self.fe_mode: bool = False
         self.digit_grouping: bool = True
@@ -1066,6 +1082,7 @@ class CalcEngine:
         self.frames: list[dict[str, list[Any]]] = [{"vals": [], "ops": [], "tokens": []}]
         self.current_token: str | None = None
         self.history_text: str = ""
+        self.history_entries: list[tuple[str, str]] = []
         self.just_evaluated: bool = False
         self.last_op: str | None = None
         self.last_rhs_dec: Decimal = Decimal(0)
@@ -1356,6 +1373,17 @@ class CalcEngine:
 
     def clear_history_only(self) -> None:
         self.history_text = ""
+        self.history_entries.clear()
+
+    def _record_history_entry(self, expr: str) -> None:
+        res_txt = self.get_display_text()
+        if expr and res_txt:
+            self.history_entries.append((expr, res_txt))
+            if len(self.history_entries) > 50:
+                del self.history_entries[:-50]
+
+    def get_history_entries(self) -> list[tuple[str, str]]:
+        return list(self.history_entries)
 
     def input_digit(self, ch: str) -> None:
         ch = ch.upper()
@@ -1728,6 +1756,7 @@ class CalcEngine:
                     res = self._apply_binary_dec(self.last_op, Decimal(cur), self.last_rhs_dec)
                     self._set_current_val(res)
                 self.history_text = f"{lhs_s} {sym} {rhs_s} ="
+                self._record_history_entry(self.history_text)
                 return
 
             # Auto-close any open parentheses
@@ -1741,6 +1770,7 @@ class CalcEngine:
                 cur = self._current_val()
                 tok = self.current_token if self.current_token is not None else self._format_token_val(cur)
                 self.history_text = f"{tok} ="
+                self._record_history_entry(self.history_text)
                 self.typing = False
                 self.exp_entering = False
                 self.current_token = None
@@ -1764,6 +1794,7 @@ class CalcEngine:
             self.current_token = None
             self._set_current_val(res)
             self.history_text = f"{expr_str} ="
+            self._record_history_entry(self.history_text)
             self.just_evaluated = True
         except CalcError as err:
             self.error_key = err.key
@@ -1934,7 +1965,12 @@ class CalcEngine:
                     else:
                         rad = math.atan(fx)
                         label = f"tan⁻¹({src_tok})"
-                    out = math.degrees(rad) if self.angle_mode == "deg" else rad
+                    if self.angle_mode == "deg":
+                        out = math.degrees(rad)
+                    elif self.angle_mode == "grad":
+                        out = rad * 200.0 / math.pi
+                    else:
+                        out = rad
                     res = _snap_trig_float(out)
                 else:
                     if self.angle_mode == "deg":
@@ -1942,6 +1978,11 @@ class CalcEngine:
                         if fn == "tan" and (abs(norm_deg - 90.0) < 1e-12 or abs(norm_deg - 270.0) < 1e-12):
                             raise CalcError("err.invalid")
                         rad = math.radians(norm_deg)
+                    elif self.angle_mode == "grad":
+                        norm_grad = fx % 400.0
+                        if fn == "tan" and (abs(norm_grad - 100.0) < 1e-12 or abs(norm_grad - 300.0) < 1e-12):
+                            raise CalcError("err.invalid")
+                        rad = norm_grad * math.pi / 200.0
                     else:
                         rad = fx
                         if fn == "tan" and abs(math.cos(rad)) < 1e-15:
@@ -2121,8 +2162,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             app,
             title=self.i18n.t("app.title"),
             icon_name="org.gnome.Calculator",
-            width=282,
-            height=401,
+            width=278,
+            height=376,
             show_min=True,
             show_max=False,
             extra_css=Path(__file__).resolve().parent / "calc.css",
@@ -2131,14 +2172,13 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         # Re-bind BaseI18n to Aero7AppWindow's shared GSettings and subscribe live
         self.i18n = BaseI18n(STRINGS, self.gsettings)
         self.set_aero_title(self.i18n.t("app.title"))
-        if self.gsettings is not None:
-            try:
-                self.gsettings.connect("changed::theme-language", self._on_lang_changed)
-            except Exception:
-                pass
+        self.connect_gsettings_signal("changed::theme-language", self._on_lang_changed)
 
         self.engine = CalcEngine()
         self.side_panel_mode: str = "none"  # none | unit | date
+        self.show_history: bool = False
+        self._active_win32_menu: Win32MenuPopover | None = None
+        self._open_menu_btn: Gtk.Button | None = None
         self._key_buttons: dict[str, Gtk.Button] = {}
         self._std_buttons: dict[str, Gtk.Button] = {}
         self._sci_inv_buttons: dict[str, tuple[Gtk.Button, str, str]] = {}
@@ -2151,6 +2191,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self._date_to = datetime.date.today()
         self._date_add_base = datetime.date.today()
 
+        self.connect("destroy", self._on_calc_destroy)
+
         self._build_ui()
         self._setup_keyboard()
 
@@ -2160,12 +2202,16 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         else:
             self.set_mode("standard")
 
-        if initial_panel in ("none", "unit", "date"):
-            self.set_side_panel(initial_panel)
+        norm_panel = "unit" if initial_panel == "conversion" else initial_panel
+        if norm_panel in ("none", "unit", "date"):
+            self.set_side_panel(norm_panel)
         else:
             self.set_side_panel("none")
 
         self._refresh_display()
+
+    def _on_calc_destroy(self, *_args: Any) -> None:
+        self._close_active_win32_menu()
 
     def _t(self, key: str, **kwargs: Any) -> str:
         return self.i18n.t(key, **kwargs)
@@ -2205,19 +2251,22 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.client_box.append(self.root_body)
 
         # Main Calculator Column
-        self.main_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.main_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         self.main_col.add_css_class("calc-main-col")
         self.main_col.set_hexpand(True)
         self.main_col.set_vexpand(True)
         self.root_body.append(self.main_col)
 
-        # 2a. Iconic Recessed LCD Display
+        # 2a. Optional Collapsible Win7 History Tape (View -> History / Ctrl+H)
+        self._build_history_pane()
+
+        # 2b. Iconic Recessed LCD Display
         self._build_lcd()
 
-        # 2b. Programmer 64-Bit Interactive Bit-Panel (shown only in Programmer mode)
+        # 2c. Programmer 64-Bit Interactive Bit-Panel (shown only in Programmer mode)
         self._build_bit_panel()
 
-        # 2c. Keypad Area (Left Mode Extensions + Standard 5x6 Pad)
+        # 2d. Keypad Area (Left Mode Extensions + Standard 5x6 Pad)
         self.keypad_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         self.keypad_row.set_hexpand(True)
         self.keypad_row.set_vexpand(True)
@@ -2229,6 +2278,59 @@ class Aero7CalculatorWindow(Aero7AppWindow):
 
         # 3. Optional Right Side Panel (Unit Conversion / Date Calculation)
         self._build_side_panel()
+
+    def _build_history_pane(self) -> None:
+        self.history_scroll = Gtk.ScrolledWindow()
+        self.history_scroll.add_css_class("calc-history-pane")
+        self.history_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.history_scroll.set_min_content_height(74)
+        self.history_scroll.set_max_content_height(74)
+        self.history_scroll.set_hexpand(True)
+        self.history_scroll.set_visible(False)
+
+        self.history_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.history_list_box.add_css_class("calc-history-list")
+        self.history_scroll.set_child(self.history_list_box)
+        self.main_col.append(self.history_scroll)
+
+    def _refresh_history_pane(self) -> None:
+        child = self.history_list_box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.history_list_box.remove(child)
+            child = nxt
+
+        entries = self.engine.get_history_entries()
+        if not entries:
+            lbl = Gtk.Label(label=self._t("history.empty"), xalign=1.0)
+            lbl.add_css_class("calc-history-empty")
+            lbl.set_hexpand(True)
+            self.history_list_box.append(lbl)
+            return
+
+        for expr, res_txt in entries:
+            btn = Gtk.Button()
+            btn.add_css_class("calc-history-item")
+            btn.set_focusable(False)
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            lbl_e = Gtk.Label(label=expr, xalign=1.0)
+            lbl_e.add_css_class("calc-history-expr")
+            lbl_e.set_ellipsize(Pango.EllipsizeMode.START)
+            lbl_r = Gtk.Label(label=res_txt, xalign=1.0)
+            lbl_r.add_css_class("calc-history-res")
+            lbl_r.set_ellipsize(Pango.EllipsizeMode.START)
+            col.append(lbl_e)
+            col.append(lbl_r)
+            btn.set_child(col)
+            btn.connect(
+                "clicked",
+                lambda _b, val=res_txt: (self.engine.paste_text(val), self._refresh_display()),
+            )
+            self.history_list_box.append(btn)
+
+        vadj = self.history_scroll.get_vadjustment()
+        if vadj is not None:
+            GLib.idle_add(lambda adj=vadj: (adj.set_value(adj.get_upper()), False)[1])
 
     def _build_lcd(self) -> None:
         self.lcd_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
@@ -2346,9 +2448,10 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.sci_box.set_vexpand(True)
         self.sci_box.set_visible(False)
 
-        # Row 0 aligned with Standard MC..M- row: Degrees / Radians radio frame
-        angle_frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        # Row 0 aligned with Standard MC..M- row: Degrees / Radians / Grads radio frame
+        angle_frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         angle_frame.add_css_class("calc-radio-frame")
+        angle_frame.add_css_class("calc-angle-frame")
         angle_frame.set_halign(Gtk.Align.FILL)
         angle_frame.set_hexpand(True)
 
@@ -2356,6 +2459,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.rad_deg.add_css_class("calc-radio")
         self.rad_deg.set_focusable(False)
         self.rad_deg.set_active(True)
+        self.rad_deg.set_hexpand(True)
         self.rad_deg.connect("toggled", self._on_angle_toggled, "deg")
         angle_frame.append(self.rad_deg)
 
@@ -2363,8 +2467,17 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.rad_rad.add_css_class("calc-radio")
         self.rad_rad.set_focusable(False)
         self.rad_rad.set_group(self.rad_deg)
+        self.rad_rad.set_hexpand(True)
         self.rad_rad.connect("toggled", self._on_angle_toggled, "rad")
         angle_frame.append(self.rad_rad)
+
+        self.rad_grad = Gtk.CheckButton(label=self._t("sci.grad"))
+        self.rad_grad.add_css_class("calc-radio")
+        self.rad_grad.set_focusable(False)
+        self.rad_grad.set_group(self.rad_deg)
+        self.rad_grad.set_hexpand(True)
+        self.rad_grad.connect("toggled", self._on_angle_toggled, "grad")
+        angle_frame.append(self.rad_grad)
 
         # Wrap into a 6-row homogeneous grid so Rows 1..5 align pixel-for-pixel with Standard keypad
         sci_grid = Gtk.Grid()
@@ -2432,10 +2545,11 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         # Far-left vertical selector strip (Hex/Dec/Oct/Bin + Qword/Dword/Word/Byte)
         radio_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         radio_col.set_vexpand(True)
-        radio_col.set_size_request(84, -1)
+        radio_col.set_size_request(82, -1)
 
-        base_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        base_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         base_frame.add_css_class("calc-radio-frame")
+        base_frame.add_css_class("calc-prog-radio-frame")
         base_frame.set_vexpand(True)
         base_frame.set_valign(Gtk.Align.FILL)
 
@@ -2444,6 +2558,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         for base_val, i18n_key in ((16, "prog.hex"), (10, "prog.dec"), (8, "prog.oct"), (2, "prog.bin")):
             rb = Gtk.CheckButton(label=self._t(i18n_key))
             rb.add_css_class("calc-radio")
+            rb.add_css_class("calc-prog-radio")
             rb.set_focusable(False)
             if first_base is None:
                 first_base = rb
@@ -2456,8 +2571,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             base_frame.append(rb)
         radio_col.append(base_frame)
 
-        word_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        word_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         word_frame.add_css_class("calc-radio-frame")
+        word_frame.add_css_class("calc-prog-radio-frame")
         word_frame.set_vexpand(True)
         word_frame.set_valign(Gtk.Align.FILL)
 
@@ -2466,6 +2582,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         for bit_val, i18n_key in ((64, "prog.qword"), (32, "prog.dword"), (16, "prog.word"), (8, "prog.byte")):
             rb = Gtk.CheckButton(label=self._t(i18n_key))
             rb.add_css_class("calc-radio")
+            rb.add_css_class("calc-prog-radio")
             rb.set_focusable(False)
             if first_word is None:
                 first_word = rb
@@ -2480,7 +2597,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
 
         self.prog_box.append(radio_col)
 
-        # 3-column x 6-row Bitwise + Hex A-F grid aligned with Standard 6-row grid
+        # 3-column x 6-row Bitwise + Hex A-F grid matching 1:1 Win7 calc.exe Programmer layout
         prog_grid = Gtk.Grid()
         prog_grid.set_row_homogeneous(True)
         prog_grid.set_column_homogeneous(True)
@@ -2489,18 +2606,28 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         prog_grid.set_hexpand(True)
         prog_grid.set_vexpand(True)
 
+        # Row 0 col 0: classic disabled placeholder matching Win7 Programmer layout
+        blank_btn = Gtk.Button(label="")
+        blank_btn.add_css_class("calc-key")
+        blank_btn.add_css_class("calc-fn")
+        blank_btn.set_sensitive(False)
+        blank_btn.set_focusable(False)
+        blank_btn.set_hexpand(True)
+        blank_btn.set_vexpand(True)
+        prog_grid.attach(blank_btn, 0, 0, 1, 1)
+
         prog_ops: list[tuple[int, int, int, str, str, Callable[[], Any]]] = [
-            (0, 0, 1, "(", "prog:(", self.engine.input_open_paren),
-            (1, 0, 1, ")", "prog:)", self.engine.input_close_paren),
-            (0, 1, 1, "RoL", "prog:rol", lambda: self.engine.apply_unary("RoL")),
-            (1, 1, 1, "RoR", "prog:ror", lambda: self.engine.apply_unary("RoR")),
-            (0, 2, 1, "Or", "prog:or", lambda: self.engine.input_operator("Or")),
-            (1, 2, 1, "Xor", "prog:xor", lambda: self.engine.input_operator("Xor")),
-            (0, 3, 1, "Lsh", "prog:lsh", lambda: self.engine.input_operator("Lsh")),
-            (1, 3, 1, "Rsh", "prog:rsh", lambda: self.engine.input_operator("Rsh")),
-            (0, 4, 1, "Not", "prog:not", lambda: self.engine.apply_unary("Not")),
-            (1, 4, 1, "And", "prog:and", lambda: self.engine.input_operator("And")),
-            (0, 5, 2, "Mod", "prog:mod", lambda: self.engine.input_operator("Mod")),
+            (1, 0, 1, "Mod", "prog:mod", lambda: self.engine.input_operator("Mod")),
+            (0, 1, 1, "(", "prog:(", self.engine.input_open_paren),
+            (1, 1, 1, ")", "prog:)", self.engine.input_close_paren),
+            (0, 2, 1, "RoL", "prog:rol", lambda: self.engine.apply_unary("RoL")),
+            (1, 2, 1, "RoR", "prog:ror", lambda: self.engine.apply_unary("RoR")),
+            (0, 3, 1, "Or", "prog:or", lambda: self.engine.input_operator("Or")),
+            (1, 3, 1, "Xor", "prog:xor", lambda: self.engine.input_operator("Xor")),
+            (0, 4, 1, "Lsh", "prog:lsh", lambda: self.engine.input_operator("Lsh")),
+            (1, 4, 1, "Rsh", "prog:rsh", lambda: self.engine.input_operator("Rsh")),
+            (0, 5, 1, "Not", "prog:not", lambda: self.engine.apply_unary("Not")),
+            (1, 5, 1, "And", "prog:and", lambda: self.engine.input_operator("And")),
         ]
         for col, row, w, lbl, kid, cb in prog_ops:
             btn = self._make_key(lbl, "calc-fn", cb, key_id=kid)
@@ -2559,12 +2686,14 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             (4, 4, 1, 2, "=", "calc-eq", "=", self.engine.evaluate),
             # Row 5: 0(span 2 cols) . +
             (0, 5, 2, 1, "0", "calc-digit", "0", lambda: self.engine.input_digit("0")),
-            (2, 5, 1, 1, ".", "calc-op", ".", self.engine.input_decimal_point),
+            (2, 5, 1, 1, ".", "calc-digit", ".", self.engine.input_decimal_point),
             (3, 5, 1, 1, "+", "calc-op", "+", lambda: self.engine.input_operator("+")),
         ]
 
         for col, row, w, h, lbl, css_cls, kid, cb in std_specs:
             btn = self._make_key(lbl, css_cls, cb, key_id=kid)
+            if kid == ".":
+                btn.add_css_class("calc-dot")
             self._std_buttons[kid] = btn
             self.std_grid.attach(btn, col, row, w, h)
 
@@ -2575,9 +2704,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def _build_side_panel(self) -> None:
-        self.side_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.side_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         self.side_panel.add_css_class("calc-side-panel")
-        self.side_panel.set_size_request(232, -1)
+        self.side_panel.set_size_request(226, -1)
         self.side_panel.set_vexpand(True)
         self.side_panel.set_visible(False)
 
@@ -2864,113 +2993,138 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         pop.popup()
 
     # ------------------------------------------------------------------
-    # Menus & About Dialog
+    # Menus (Win32MenuPopover) & About Dialog
     # ------------------------------------------------------------------
 
-    def _add_sep(self, box: Gtk.Box) -> None:
-        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-        sep.add_css_class("calc-menu-sep")
-        box.append(sep)
+    def _close_active_win32_menu(self) -> None:
+        if self._open_menu_btn is not None:
+            self._open_menu_btn.remove_css_class("menu-open")
+            self._open_menu_btn = None
+        if self._active_win32_menu is not None:
+            pop = self._active_win32_menu
+            self._active_win32_menu = None
+            try:
+                pop.close_submenus()
+                pop.popdown()
+            except Exception:
+                pass
+            try:
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+    def _begin_win32_menu(self, anchor: Gtk.Widget, *, min_width: int = 196) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(anchor, min_width=min_width)
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        self._active_win32_menu = pop
+
+        if isinstance(anchor, Gtk.Button) and anchor.has_css_class("aero7-menu-btn"):
+            anchor.add_css_class("menu-open")
+            self._open_menu_btn = anchor
+
+            def _on_closed(_p: Gtk.Popover, btn: Gtk.Button = anchor) -> None:
+                btn.remove_css_class("menu-open")
+                if self._open_menu_btn is btn:
+                    self._open_menu_btn = None
+
+            pop.connect("closed", _on_closed)
+        return pop
 
     def _on_view_menu(self, btn: Gtk.Button) -> None:
-        pop = self.make_popover(btn)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        pop = self._begin_win32_menu(btn, min_width=216)
 
-        self.add_menu_row(
-            box,
+        pop.add_item(
             self._t("view.standard"),
             lambda: self.set_mode("standard"),
-            pop,
-            active=(self.engine.mode == "standard"),
             shortcut="Alt+1",
             checked=(self.engine.mode == "standard"),
+            radio=True,
         )
-        self.add_menu_row(
-            box,
+        pop.add_item(
             self._t("view.scientific"),
             lambda: self.set_mode("scientific"),
-            pop,
-            active=(self.engine.mode == "scientific"),
             shortcut="Alt+2",
             checked=(self.engine.mode == "scientific"),
+            radio=True,
         )
-        self.add_menu_row(
-            box,
+        pop.add_item(
             self._t("view.programmer"),
             lambda: self.set_mode("programmer"),
-            pop,
-            active=(self.engine.mode == "programmer"),
             shortcut="Alt+3",
             checked=(self.engine.mode == "programmer"),
+            radio=True,
         )
 
-        self._add_sep(box)
+        pop.add_separator()
 
-        self.add_menu_row(
-            box,
+        pop.add_item(
+            self._t("view.history"),
+            self._toggle_history_pane,
+            shortcut="Ctrl+H",
+            checked=self.show_history,
+        )
+        pop.add_item(
             self._t("view.digit_grouping"),
             self._toggle_digit_grouping,
-            pop,
             checked=self.engine.digit_grouping,
         )
 
-        self._add_sep(box)
+        pop.add_separator()
 
-        self.add_menu_row(
-            box,
+        pop.add_item(
             self._t("view.basic"),
             lambda: self.set_side_panel("none"),
-            pop,
-            active=(self.side_panel_mode == "none"),
+            shortcut="Ctrl+F4",
             checked=(self.side_panel_mode == "none"),
         )
-        self.add_menu_row(
-            box,
+        pop.add_item(
             self._t("view.unit"),
-            lambda: self.set_side_panel("unit"),
-            pop,
-            active=(self.side_panel_mode == "unit"),
+            lambda: self.set_side_panel("none" if self.side_panel_mode == "unit" else "unit"),
             shortcut="Ctrl+U",
             checked=(self.side_panel_mode == "unit"),
         )
-        self.add_menu_row(
-            box,
+        pop.add_item(
             self._t("view.date"),
-            lambda: self.set_side_panel("date"),
-            pop,
-            active=(self.side_panel_mode == "date"),
+            lambda: self.set_side_panel("none" if self.side_panel_mode == "date" else "date"),
             shortcut="Ctrl+E",
             checked=(self.side_panel_mode == "date"),
         )
 
-        pop.set_child(box)
         pop.popup()
 
     def _on_edit_menu(self, btn: Gtk.Button) -> None:
-        pop = self.make_popover(btn)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        self.add_menu_row(box, self._t("edit.copy"), self._do_copy, pop, shortcut="Ctrl+C")
-        self.add_menu_row(box, self._t("edit.paste"), self._do_paste, pop, shortcut="Ctrl+V")
-        self._add_sep(box)
-        self.add_menu_row(box, self._t("edit.clear_history"), self._do_clear_history, pop)
-        pop.set_child(box)
+        pop = self._begin_win32_menu(btn, min_width=196)
+        pop.add_item(self._t("edit.copy"), self._do_copy, shortcut="Ctrl+C")
+        pop.add_item(self._t("edit.paste"), self._do_paste, shortcut="Ctrl+V")
+        pop.add_separator()
+        has_hist = bool(self.engine.history_text or self.engine.history_entries)
+        pop.add_item(
+            self._t("edit.clear_history"),
+            self._do_clear_history,
+            shortcut="Ctrl+Shift+D",
+            sensitive=has_hist,
+        )
         pop.popup()
 
-    def _on_lcd_context_menu(self, _gesture: Gtk.GestureClick, _n: int, _x: float, _y: float) -> None:
-        pop = self.make_popover(self.lcd_frame)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        self.add_menu_row(box, self._t("edit.copy"), self._do_copy, pop, shortcut="Ctrl+C")
-        self.add_menu_row(box, self._t("edit.paste"), self._do_paste, pop, shortcut="Ctrl+V")
-        self._add_sep(box)
-        self.add_menu_row(box, self._t("edit.clear_history"), self._do_clear_history, pop)
-        pop.set_child(box)
-        pop.popup()
+    def _on_lcd_context_menu(self, _gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        pop = self._begin_win32_menu(self.lcd_frame, min_width=184)
+        pop.add_item(self._t("edit.copy"), self._do_copy, shortcut="Ctrl+C")
+        pop.add_item(self._t("edit.paste"), self._do_paste, shortcut="Ctrl+V")
+        pop.add_separator()
+        has_hist = bool(self.engine.history_text or self.engine.history_entries)
+        pop.add_item(
+            self._t("edit.clear_history"),
+            self._do_clear_history,
+            shortcut="Ctrl+Shift+D",
+            sensitive=has_hist,
+        )
+        pop.popup_at(x, y)
 
     def _on_help_menu(self, btn: Gtk.Button) -> None:
-        pop = self.make_popover(btn)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        self.add_menu_row(box, self._t("help.about"), self._show_about_dialog, pop)
-        pop.set_child(box)
+        pop = self._begin_win32_menu(btn, min_width=188)
+        pop.add_item(self._t("help.about"), self._show_about_dialog)
         pop.popup()
 
     def _show_about_dialog(self) -> None:
@@ -3034,28 +3188,37 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self._refresh_display()
 
     def set_side_panel(self, panel: str) -> None:
-        if panel not in ("none", "unit", "date"):
+        norm = "unit" if panel == "conversion" else panel
+        if norm not in ("none", "unit", "date"):
             return
-        self.side_panel_mode = panel
-        self.side_panel.set_visible(panel != "none")
-        self.unit_box.set_visible(panel == "unit")
-        self.date_box.set_visible(panel == "date")
+        self.side_panel_mode = norm
+        self.side_panel.set_visible(norm != "none")
+        self.unit_box.set_visible(norm == "unit")
+        self.date_box.set_visible(norm == "date")
+        self._update_window_size()
+
+    def _toggle_history_pane(self) -> None:
+        self.show_history = not self.show_history
+        self.history_scroll.set_visible(self.show_history)
+        if self.show_history:
+            self._refresh_history_pane()
         self._update_window_size()
 
     def _update_window_size(self) -> None:
-        # 1:1 Windows 7 Ultimate SP1 2K@125% GetWindowRect calibration:
-        # Standard 282x401, Scientific 526x401, Programmer 526x483
+        # Calibrated to Win7 Ultimate SP1 2K@125% proportions (compact landscape keys):
+        # Standard ~278x376, Scientific ~522x376, Programmer ~522x456
         has_side = self.side_panel_mode != "none"
-        side_w = 248 if has_side else 0
+        side_w = 240 if has_side else 0
+        hist_h = 82 if self.show_history else 0
         if self.engine.mode == "standard":
-            w = 282 + side_w
-            h = 412 if has_side else 401
+            w = 278 + side_w
+            h = (394 if has_side else 376) + hist_h
         elif self.engine.mode == "scientific":
-            w = 526 + side_w
-            h = 412 if has_side else 401
+            w = 522 + side_w
+            h = (394 if has_side else 376) + hist_h
         else:
-            w = 526 + side_w
-            h = 483
+            w = 522 + side_w
+            h = 456 + hist_h
         self.set_default_size(w, h)
 
     def _toggle_digit_grouping(self) -> None:
@@ -3151,6 +3314,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.lbl_value.set_text(disp)
         self.lbl_history.set_text(self.engine.get_history_text())
         self.lbl_mem.set_text("M" if self.engine.has_memory() else "")
+        if self.show_history:
+            self._refresh_history_pane()
 
         # Auto-shrink LCD readout font smoothly based on mode width and text length
         for cls in ("lcd-sz-xl", "lcd-sz-lg", "lcd-sz-md", "lcd-sz-sm", "lcd-sz-xs"):
@@ -3267,8 +3432,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         alt = bool(state & Gdk.ModifierType.ALT_MASK)
         mod_ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
 
-        # Global View / Panel Accelerators
+        # Global View / Panel & Menubar Mnemonic Accelerators
         if alt and not mod_ctrl:
+            lk = Gdk.keyval_to_lower(keyval)
             if keyval in (Gdk.KEY_1, Gdk.KEY_KP_1):
                 self.set_mode("standard")
                 return True
@@ -3278,9 +3444,28 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             if keyval in (Gdk.KEY_3, Gdk.KEY_KP_3):
                 self.set_mode("programmer")
                 return True
+            if lk == Gdk.KEY_v:
+                self._on_view_menu(self.btn_view)
+                return True
+            if lk == Gdk.KEY_e:
+                self._on_edit_menu(self.btn_edit)
+                return True
+            if lk == Gdk.KEY_h:
+                self._on_help_menu(self.btn_help)
+                return True
 
         if mod_ctrl and not alt:
+            shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
             lk = Gdk.keyval_to_lower(keyval)
+            if keyval == Gdk.KEY_F4:
+                self.set_side_panel("none")
+                return True
+            if lk == Gdk.KEY_h and not shift:
+                self._toggle_history_pane()
+                return True
+            if lk == Gdk.KEY_d and shift:
+                self._do_clear_history()
+                return True
             if lk == Gdk.KEY_u:
                 self.set_side_panel("none" if self.side_panel_mode == "unit" else "unit")
                 return True
@@ -3631,6 +3816,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
 
         self.rad_deg.set_label(self._t("sci.deg"))
         self.rad_rad.set_label(self._t("sci.rad"))
+        self.rad_grad.set_label(self._t("sci.grad"))
 
         for base_val, key in ((16, "prog.hex"), (10, "prog.dec"), (8, "prog.oct"), (2, "prog.bin")):
             self._base_radios[base_val].set_label(self._t(key))
@@ -3688,6 +3874,24 @@ class Aero7CalculatorWindow(Aero7AppWindow):
 # GTK4 Application Entry Point (CLI --mode & --panel support)
 # ---------------------------------------------------------------------------
 
+_CLI_MODE_ALIASES: dict[str, str] = {
+    "standard": "standard",
+    "std": "standard",
+    "scientific": "scientific",
+    "sci": "scientific",
+    "programmer": "programmer",
+    "prog": "programmer",
+}
+
+_CLI_PANEL_ALIASES: dict[str, str] = {
+    "none": "none",
+    "basic": "none",
+    "conversion": "unit",
+    "unit": "unit",
+    "date": "date",
+}
+
+
 def _parse_cli_args(argv: list[str]) -> tuple[str | None, str | None]:
     mode: str | None = None
     panel: str | None = None
@@ -3696,21 +3900,21 @@ def _parse_cli_args(argv: list[str]) -> tuple[str | None, str | None]:
         arg = argv[i].strip()
         if arg.startswith("--mode="):
             val = arg.split("=", 1)[1].strip().lower()
-            if val in ("standard", "scientific", "programmer"):
-                mode = val
+            if val in _CLI_MODE_ALIASES:
+                mode = _CLI_MODE_ALIASES[val]
         elif arg == "--mode" and i + 1 < len(argv):
             val = argv[i + 1].strip().lower()
-            if val in ("standard", "scientific", "programmer"):
-                mode = val
+            if val in _CLI_MODE_ALIASES:
+                mode = _CLI_MODE_ALIASES[val]
             i += 1
         elif arg.startswith("--panel="):
             val = arg.split("=", 1)[1].strip().lower()
-            if val in ("none", "unit", "date"):
-                panel = val
+            if val in _CLI_PANEL_ALIASES:
+                panel = _CLI_PANEL_ALIASES[val]
         elif arg == "--panel" and i + 1 < len(argv):
             val = argv[i + 1].strip().lower()
-            if val in ("none", "unit", "date"):
-                panel = val
+            if val in _CLI_PANEL_ALIASES:
+                panel = _CLI_PANEL_ALIASES[val]
             i += 1
         i += 1
     return mode, panel

@@ -32,8 +32,9 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.aero7_window import (  # noqa: E402
     Aero7AppWindow,
-    Aero7DialogWindow as _SharedAero7DialogWindow,
+    Aero7DialogWindow,
     BaseI18n,
+    Win32MenuPopover,
     make_color_icon,
 )
 
@@ -96,6 +97,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "edit.time_date": "Time/Date",
         "format.word_wrap": "Word Wrap",
         "format.font": "Font...",
+        "view.zoom": "Zoom",
         "view.zoom_in": "Zoom In",
         "view.zoom_out": "Zoom Out",
         "view.zoom_reset": "Restore Default Zoom",
@@ -105,8 +107,34 @@ STRINGS: dict[str, dict[str, str]] = {
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
         "status.eol_cr": "Macintosh (CR)",
+        "status.encoding": "Encoding",
+        "status.line_ending": "Line Ending",
+        "status.tooltip": "Encoding: {enc} | Line ending: {eol} | Zoom: {zoom}%",
         "dlg.open_title": "Open",
         "dlg.save_title": "Save As",
+        "save_as.folder": "Save in:",
+        "save_as.filename": "File name:",
+        "save_as.browse": "Browse...",
+        "save_as.encoding": "Encoding:",
+        "save_as.line_ending": "Line ending:",
+        "save_as.save": "Save",
+        "pagesetup.title": "Page Setup",
+        "pagesetup.paper": "Paper",
+        "pagesetup.size": "Size:",
+        "pagesetup.source": "Source:",
+        "pagesetup.source_auto": "Automatically Select",
+        "pagesetup.orientation": "Orientation",
+        "pagesetup.portrait": "Portrait",
+        "pagesetup.landscape": "Landscape",
+        "pagesetup.margins": "Margins (millimeters)",
+        "pagesetup.left": "Left:",
+        "pagesetup.right": "Right:",
+        "pagesetup.top": "Top:",
+        "pagesetup.bottom": "Bottom:",
+        "pagesetup.header": "Header:",
+        "pagesetup.footer": "Footer:",
+        "pagesetup.preview": "Preview",
+        "pagesetup.default_footer": "Page &p",
         "filter.txt": "Text Documents (*.txt)",
         "filter.all": "All Files (*)",
         "save_prompt.heading": "Do you want to save changes to {name}?",
@@ -164,72 +192,99 @@ STRINGS: dict[str, dict[str, str]] = {
     "zh-CN": {
         "app.title": "记事本",
         "doc.untitled": "无标题",
-        "menu.file": "文件",
-        "menu.edit": "编辑",
-        "menu.format": "格式",
-        "menu.view": "查看",
-        "menu.help": "帮助",
-        "file.new": "新建",
-        "file.new_window": "新窗口",
-        "file.open": "打开...",
-        "file.save": "保存",
-        "file.save_as": "另存为...",
-        "file.page_setup": "页面设置...",
-        "file.print": "打印...",
-        "file.exit": "退出",
-        "edit.undo": "撤销",
-        "edit.redo": "重做",
-        "edit.cut": "剪切",
-        "edit.copy": "复制",
-        "edit.paste": "粘贴",
-        "edit.delete": "删除",
-        "edit.find": "查找...",
-        "edit.find_next": "查找下一个",
-        "edit.replace": "替换...",
-        "edit.goto": "转到...",
-        "edit.select_all": "全选",
-        "edit.time_date": "时间/日期",
-        "format.word_wrap": "自动换行",
-        "format.font": "字体...",
-        "view.zoom_in": "放大",
-        "view.zoom_out": "缩小",
+        "menu.file": "文件(F)",
+        "menu.edit": "编辑(E)",
+        "menu.format": "格式(O)",
+        "menu.view": "查看(V)",
+        "menu.help": "帮助(H)",
+        "file.new": "新建(N)",
+        "file.new_window": "新窗口(W)",
+        "file.open": "打开(O)...",
+        "file.save": "保存(S)",
+        "file.save_as": "另存为(A)...",
+        "file.page_setup": "页面设置(U)...",
+        "file.print": "打印(P)...",
+        "file.exit": "退出(X)",
+        "edit.undo": "撤销(U)",
+        "edit.redo": "重做(R)",
+        "edit.cut": "剪切(T)",
+        "edit.copy": "复制(C)",
+        "edit.paste": "粘贴(P)",
+        "edit.delete": "删除(L)",
+        "edit.find": "查找(F)...",
+        "edit.find_next": "查找下一个(N)",
+        "edit.replace": "替换(R)...",
+        "edit.goto": "转到(G)...",
+        "edit.select_all": "全选(A)",
+        "edit.time_date": "时间/日期(D)",
+        "format.word_wrap": "自动换行(W)",
+        "format.font": "字体(F)...",
+        "view.zoom": "缩放(Z)",
+        "view.zoom_in": "放大(I)",
+        "view.zoom_out": "缩小(O)",
         "view.zoom_reset": "恢复默认缩放",
-        "view.status_bar": "状态栏",
-        "help.about": "关于 Aero7 记事本",
+        "view.status_bar": "状态栏(S)",
+        "help.about": "关于 Aero7 记事本(A)",
         "status.ln_col": "第 {line} 行，第 {col} 列",
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
         "status.eol_cr": "Macintosh (CR)",
+        "status.encoding": "编码",
+        "status.line_ending": "换行符",
+        "status.tooltip": "编码：{enc} | 换行符：{eol} | 缩放：{zoom}%",
         "dlg.open_title": "打开",
         "dlg.save_title": "另存为",
+        "save_as.folder": "保存位置(I):",
+        "save_as.filename": "文件名(N):",
+        "save_as.browse": "浏览(B)...",
+        "save_as.encoding": "编码(E):",
+        "save_as.line_ending": "换行符(L):",
+        "save_as.save": "保存(S)",
+        "pagesetup.title": "页面设置",
+        "pagesetup.paper": "纸张",
+        "pagesetup.size": "大小(Z):",
+        "pagesetup.source": "来源(S):",
+        "pagesetup.source_auto": "自动选择",
+        "pagesetup.orientation": "方向",
+        "pagesetup.portrait": "纵向(O)",
+        "pagesetup.landscape": "横向(A)",
+        "pagesetup.margins": "页边距(毫米)",
+        "pagesetup.left": "左(L):",
+        "pagesetup.right": "右(R):",
+        "pagesetup.top": "上(T):",
+        "pagesetup.bottom": "下(B):",
+        "pagesetup.header": "页眉(H):",
+        "pagesetup.footer": "页脚(F):",
+        "pagesetup.preview": "预览",
+        "pagesetup.default_footer": "第 &p 页",
         "filter.txt": "文本文档 (*.txt)",
         "filter.all": "所有文件 (*)",
         "save_prompt.heading": "是否将更改保存到 {name}？",
-        "save_prompt.save": "保存",
-        "save_prompt.dont_save": "不保存",
+        "save_prompt.save": "保存(S)",
+        "save_prompt.dont_save": "不保存(N)",
         "btn.cancel": "取消",
         "btn.ok": "确定",
         "find.title": "查找",
-        "find.what": "查找内容:",
-        "find.match_case": "区分大小写",
+        "find.what": "查找内容(N):",
+        "find.match_case": "区分大小写(C)",
         "find.direction": "方向",
-        "find.up": "向上",
-        "find.down": "向下",
-        "find.next": "查找下一个",
+        "find.up": "向上(U)",
+        "find.down": "向下(D)",
+        "find.next": "查找下一个(F)",
         "find.not_found": '找不到 "{query}"',
         "replace.title": "替换",
-        "replace.with": "替换为:",
-        "replace.one": "替换",
-        "replace.all": "全部替换",
+        "replace.with": "替换为(P):",
+        "replace.one": "替换(R)",
+        "replace.all": "全部替换(A)",
         "goto.title": "转到指定行",
-        "goto.label": "行号:",
+        "goto.label": "行号(L):",
         "goto.btn": "转到",
         "goto.invalid": "行号超过了总行数 ({max})。",
         "goto.nan": "请输入有效的正整数行号。",
         "font.title": "字体",
-        "font.family": "字体:",
-        "font.style": "字形:",
-        "font.size": "大小:",
+        "font.family": "字体(F):",
+        "font.style": "字形(Y):",
+        "font.size": "大小(S):",
         "font.sample": "示例",
         "font.sample_text": "AaBbYyZz 示例文字",
         "font.style_regular": "常规",
@@ -259,44 +314,71 @@ STRINGS: dict[str, dict[str, str]] = {
     "zh-TW": {
         "app.title": "記事本",
         "doc.untitled": "未命名",
-        "menu.file": "檔案",
-        "menu.edit": "編輯",
-        "menu.format": "格式",
-        "menu.view": "檢視",
-        "menu.help": "說明",
-        "file.new": "新增",
-        "file.new_window": "新視窗",
-        "file.open": "開啟舊檔...",
-        "file.save": "儲存檔案",
-        "file.save_as": "另存新檔...",
-        "file.page_setup": "版面設定...",
-        "file.print": "列印...",
-        "file.exit": "結束",
-        "edit.undo": "復原",
-        "edit.redo": "取消復原",
-        "edit.cut": "剪下",
-        "edit.copy": "複製",
-        "edit.paste": "貼上",
-        "edit.delete": "刪除",
-        "edit.find": "尋找...",
-        "edit.find_next": "找下一個",
-        "edit.replace": "取代...",
-        "edit.goto": "移至...",
-        "edit.select_all": "全選",
-        "edit.time_date": "時間/日期",
-        "format.word_wrap": "自動換行",
-        "format.font": "字型...",
-        "view.zoom_in": "放大",
-        "view.zoom_out": "縮小",
+        "menu.file": "檔案(F)",
+        "menu.edit": "編輯(E)",
+        "menu.format": "格式(O)",
+        "menu.view": "檢視(V)",
+        "menu.help": "說明(H)",
+        "file.new": "新增(N)",
+        "file.new_window": "新視窗(W)",
+        "file.open": "開啟舊檔(O)...",
+        "file.save": "儲存檔案(S)",
+        "file.save_as": "另存新檔(A)...",
+        "file.page_setup": "版面設定(U)...",
+        "file.print": "列印(P)...",
+        "file.exit": "結束(X)",
+        "edit.undo": "復原(U)",
+        "edit.redo": "取消復原(R)",
+        "edit.cut": "剪下(T)",
+        "edit.copy": "複製(C)",
+        "edit.paste": "貼上(P)",
+        "edit.delete": "刪除(L)",
+        "edit.find": "尋找(F)...",
+        "edit.find_next": "找下一個(N)",
+        "edit.replace": "取代(R)...",
+        "edit.goto": "移至(G)...",
+        "edit.select_all": "全選(A)",
+        "edit.time_date": "時間/日期(D)",
+        "format.word_wrap": "自動換行(W)",
+        "format.font": "字型(F)...",
+        "view.zoom": "縮放(Z)",
+        "view.zoom_in": "放大(I)",
+        "view.zoom_out": "縮小(O)",
         "view.zoom_reset": "還原預設縮放",
-        "view.status_bar": "狀態列",
-        "help.about": "關於 Aero7 記事本",
+        "view.status_bar": "狀態列(S)",
+        "help.about": "關於 Aero7 記事本(A)",
         "status.ln_col": "第 {line} 行，第 {col} 欄",
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
         "status.eol_cr": "Macintosh (CR)",
+        "status.encoding": "編碼",
+        "status.line_ending": "換行符號",
+        "status.tooltip": "編碼：{enc} | 換行符號：{eol} | 縮放：{zoom}%",
         "dlg.open_title": "開啟",
         "dlg.save_title": "另存新檔",
+        "save_as.folder": "儲存位置(I):",
+        "save_as.filename": "檔案名稱(N):",
+        "save_as.browse": "瀏覽(B)...",
+        "save_as.encoding": "編碼(E):",
+        "save_as.line_ending": "換行符號(L):",
+        "save_as.save": "儲存(S)",
+        "pagesetup.title": "版面設定",
+        "pagesetup.paper": "紙張",
+        "pagesetup.size": "大小(Z):",
+        "pagesetup.source": "來源(S):",
+        "pagesetup.source_auto": "自動選取",
+        "pagesetup.orientation": "方向",
+        "pagesetup.portrait": "直印(O)",
+        "pagesetup.landscape": "橫印(A)",
+        "pagesetup.margins": "邊界 (公釐)",
+        "pagesetup.left": "左(L):",
+        "pagesetup.right": "右(R):",
+        "pagesetup.top": "上(T):",
+        "pagesetup.bottom": "下(B):",
+        "pagesetup.header": "頁首(H):",
+        "pagesetup.footer": "頁尾(F):",
+        "pagesetup.preview": "預覽",
+        "pagesetup.default_footer": "第 &p 頁",
         "filter.txt": "文字文件 (*.txt)",
         "filter.all": "所有檔案 (*)",
         "save_prompt.heading": "要儲存變更到 {name} 嗎？",
@@ -354,44 +436,71 @@ STRINGS: dict[str, dict[str, str]] = {
     "ja": {
         "app.title": "メモ帳",
         "doc.untitled": "無題",
-        "menu.file": "ファイル",
-        "menu.edit": "編集",
-        "menu.format": "書式",
-        "menu.view": "表示",
-        "menu.help": "ヘルプ",
-        "file.new": "新規",
-        "file.new_window": "新しいウィンドウ",
-        "file.open": "開く...",
-        "file.save": "上書き保存",
-        "file.save_as": "名前を付けて保存...",
-        "file.page_setup": "ページ設定...",
-        "file.print": "印刷...",
-        "file.exit": "メモ帳の終了",
-        "edit.undo": "元に戻す",
-        "edit.redo": "やり直し",
-        "edit.cut": "切り取り",
-        "edit.copy": "コピー",
-        "edit.paste": "貼り付け",
-        "edit.delete": "削除",
-        "edit.find": "検索...",
-        "edit.find_next": "次を検索",
-        "edit.replace": "置換...",
-        "edit.goto": "行へ移動...",
-        "edit.select_all": "すべて選択",
-        "edit.time_date": "日付と時刻",
-        "format.word_wrap": "右端で折り返す",
-        "format.font": "フォント...",
-        "view.zoom_in": "拡大",
-        "view.zoom_out": "縮小",
+        "menu.file": "ファイル(F)",
+        "menu.edit": "編集(E)",
+        "menu.format": "書式(O)",
+        "menu.view": "表示(V)",
+        "menu.help": "ヘルプ(H)",
+        "file.new": "新規(N)",
+        "file.new_window": "新しいウィンドウ(W)",
+        "file.open": "開く(O)...",
+        "file.save": "上書き保存(S)",
+        "file.save_as": "名前を付けて保存(A)...",
+        "file.page_setup": "ページ設定(U)...",
+        "file.print": "印刷(P)...",
+        "file.exit": "メモ帳の終了(X)",
+        "edit.undo": "元に戻す(U)",
+        "edit.redo": "やり直し(R)",
+        "edit.cut": "切り取り(T)",
+        "edit.copy": "コピー(C)",
+        "edit.paste": "貼り付け(P)",
+        "edit.delete": "削除(L)",
+        "edit.find": "検索(F)...",
+        "edit.find_next": "次を検索(N)",
+        "edit.replace": "置換(R)...",
+        "edit.goto": "行へ移動(G)...",
+        "edit.select_all": "すべて選択(A)",
+        "edit.time_date": "日付と時刻(D)",
+        "format.word_wrap": "右端で折り返す(W)",
+        "format.font": "フォント(F)...",
+        "view.zoom": "ズーム(Z)",
+        "view.zoom_in": "拡大(I)",
+        "view.zoom_out": "縮小(O)",
         "view.zoom_reset": "既定の倍率に戻す",
-        "view.status_bar": "ステータス バー",
-        "help.about": "Aero7 メモ帳のバージョン情報",
+        "view.status_bar": "ステータス バー(S)",
+        "help.about": "Aero7 メモ帳のバージョン情報(A)",
         "status.ln_col": "{line} 行、{col} 列",
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
         "status.eol_cr": "Macintosh (CR)",
+        "status.encoding": "文字コード",
+        "status.line_ending": "改行コード",
+        "status.tooltip": "文字コード: {enc} | 改行: {eol} | ズーム: {zoom}%",
         "dlg.open_title": "開く",
         "dlg.save_title": "名前を付けて保存",
+        "save_as.folder": "保存場所(I):",
+        "save_as.filename": "ファイル名(N):",
+        "save_as.browse": "参照(B)...",
+        "save_as.encoding": "文字コード(E):",
+        "save_as.line_ending": "改行コード(L):",
+        "save_as.save": "保存(S)",
+        "pagesetup.title": "ページ設定",
+        "pagesetup.paper": "用紙",
+        "pagesetup.size": "サイズ(Z):",
+        "pagesetup.source": "給紙方法(S):",
+        "pagesetup.source_auto": "自動選択",
+        "pagesetup.orientation": "印刷の向き",
+        "pagesetup.portrait": "縦(O)",
+        "pagesetup.landscape": "横(A)",
+        "pagesetup.margins": "余白 (ミリメートル)",
+        "pagesetup.left": "左(L):",
+        "pagesetup.right": "右(R):",
+        "pagesetup.top": "上(T):",
+        "pagesetup.bottom": "下(B):",
+        "pagesetup.header": "ヘッダー(H):",
+        "pagesetup.footer": "フッター(F):",
+        "pagesetup.preview": "プレビュー",
+        "pagesetup.default_footer": "&p ページ",
         "filter.txt": "テキスト文書 (*.txt)",
         "filter.all": "すべてのファイル (*)",
         "save_prompt.heading": "{name} への変更内容を保存しますか?",
@@ -449,44 +558,71 @@ STRINGS: dict[str, dict[str, str]] = {
     "ko": {
         "app.title": "메모장",
         "doc.untitled": "제목 없음",
-        "menu.file": "파일",
-        "menu.edit": "편집",
-        "menu.format": "서식",
-        "menu.view": "보기",
-        "menu.help": "도움말",
-        "file.new": "새로 만들기",
-        "file.new_window": "새 창",
-        "file.open": "열기...",
-        "file.save": "저장",
-        "file.save_as": "다른 이름으로 저장...",
-        "file.page_setup": "페이지 설정...",
-        "file.print": "인쇄...",
-        "file.exit": "끝내기",
-        "edit.undo": "실행 취소",
-        "edit.redo": "다시 실행",
-        "edit.cut": "잘라내기",
-        "edit.copy": "복사",
-        "edit.paste": "붙여넣기",
-        "edit.delete": "삭제",
-        "edit.find": "찾기...",
-        "edit.find_next": "다음 찾기",
-        "edit.replace": "바꾸기...",
-        "edit.goto": "이동...",
-        "edit.select_all": "모두 선택",
-        "edit.time_date": "시간/날짜",
-        "format.word_wrap": "자동 줄 바꿈",
-        "format.font": "글꼴...",
-        "view.zoom_in": "확대",
-        "view.zoom_out": "축소",
+        "menu.file": "파일(F)",
+        "menu.edit": "편집(E)",
+        "menu.format": "서식(O)",
+        "menu.view": "보기(V)",
+        "menu.help": "도움말(H)",
+        "file.new": "새로 만들기(N)",
+        "file.new_window": "새 창(W)",
+        "file.open": "열기(O)...",
+        "file.save": "저장(S)",
+        "file.save_as": "다른 이름으로 저장(A)...",
+        "file.page_setup": "페이지 설정(U)...",
+        "file.print": "인쇄(P)...",
+        "file.exit": "끝내기(X)",
+        "edit.undo": "실행 취소(U)",
+        "edit.redo": "다시 실행(R)",
+        "edit.cut": "잘라내기(T)",
+        "edit.copy": "복사(C)",
+        "edit.paste": "붙여넣기(P)",
+        "edit.delete": "삭제(L)",
+        "edit.find": "찾기(F)...",
+        "edit.find_next": "다음 찾기(N)",
+        "edit.replace": "바꾸기(R)...",
+        "edit.goto": "이동(G)...",
+        "edit.select_all": "모두 선택(A)",
+        "edit.time_date": "시간/날짜(D)",
+        "format.word_wrap": "자동 줄 바꿈(W)",
+        "format.font": "글꼴(F)...",
+        "view.zoom": "확대/축소(Z)",
+        "view.zoom_in": "확대(I)",
+        "view.zoom_out": "축소(O)",
         "view.zoom_reset": "기본 확대/축소 복원",
-        "view.status_bar": "상태 표시줄",
-        "help.about": "Aero7 메모장 정보",
+        "view.status_bar": "상태 표시줄(S)",
+        "help.about": "Aero7 메모장 정보(A)",
         "status.ln_col": "줄 {line}, 열 {col}",
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
         "status.eol_cr": "Macintosh (CR)",
+        "status.encoding": "인코딩",
+        "status.line_ending": "줄 끝 문자",
+        "status.tooltip": "인코딩: {enc} | 줄 끝: {eol} | 확대/축소: {zoom}%",
         "dlg.open_title": "열기",
         "dlg.save_title": "다른 이름으로 저장",
+        "save_as.folder": "저장 위치(I):",
+        "save_as.filename": "파일 이름(N):",
+        "save_as.browse": "찾아보기(B)...",
+        "save_as.encoding": "인코딩(E):",
+        "save_as.line_ending": "줄 끝 문자(L):",
+        "save_as.save": "저장(S)",
+        "pagesetup.title": "페이지 설정",
+        "pagesetup.paper": "용지",
+        "pagesetup.size": "크기(Z):",
+        "pagesetup.source": "원본(S):",
+        "pagesetup.source_auto": "자동 선택",
+        "pagesetup.orientation": "방향",
+        "pagesetup.portrait": "세로(O)",
+        "pagesetup.landscape": "가로(A)",
+        "pagesetup.margins": "여백 (밀리미터)",
+        "pagesetup.left": "왼쪽(L):",
+        "pagesetup.right": "오른쪽(R):",
+        "pagesetup.top": "위쪽(T):",
+        "pagesetup.bottom": "아래쪽(B):",
+        "pagesetup.header": "머리글(H):",
+        "pagesetup.footer": "바닥글(F):",
+        "pagesetup.preview": "미리 보기",
+        "pagesetup.default_footer": "&p 페이지",
         "filter.txt": "텍스트 문서 (*.txt)",
         "filter.all": "모든 파일 (*)",
         "save_prompt.heading": "변경 내용을 {name}에 저장하시겠습니까?",
@@ -730,34 +866,23 @@ def save_prefs(prefs: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Authentic Windows 7 Aero Glass Dialog Base & Popups
+# Authentic Windows 7 Aero Glass Popups (Directly Reusing common.Aero7DialogWindow)
 # ---------------------------------------------------------------------------
 
 
-class Aero7DialogWindow(_SharedAero7DialogWindow):
-    """Notepad-scoped wrapper over the unified Aero7DialogWindow base."""
+def _make_win32_groupbox(title: str) -> tuple[Gtk.Frame, Gtk.Label, Gtk.Box]:
+    """Build an authentic Win32 etched GroupBox using Gtk.Frame with top-border caption."""
+    frame = Gtk.Frame()
+    frame.add_css_class("cp-win7-groupbox")
+    frame.add_css_class("notepad-win32-groupbox")
+    lbl = Gtk.Label(label=title, xalign=0.0)
+    lbl.add_css_class("notepad-group-title")
+    frame.set_label_widget(lbl)
 
-    def __init__(
-        self,
-        parent: Gtk.Window,
-        title: str,
-        icon_name: str = APP_ICON,
-        width: int = 380,
-        height: int = -1,
-        modal: bool = True,
-        resizable: bool = False,
-    ) -> None:
-        super().__init__(
-            parent,
-            title=title,
-            icon_name=icon_name,
-            width=width,
-            height=height,
-            modal=modal,
-            resizable=resizable,
-            white_client=False,
-        )
-        self.client_box.add_css_class("notepad-dialog-client")
+    inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    inner.add_css_class("notepad-group-inner")
+    frame.set_child(inner)
+    return frame, lbl, inner
 
 
 def show_info_dialog(
@@ -767,7 +892,15 @@ def show_info_dialog(
     message: str,
     icon_name: str = "dialog-information",
 ) -> None:
-    dlg = Aero7DialogWindow(parent, title=title, icon_name=APP_ICON, width=360, modal=True)
+    dlg = Aero7DialogWindow(
+        parent,
+        title=title,
+        icon_name=APP_ICON,
+        width=360,
+        modal=True,
+        white_client=False,
+    )
+    dlg.client_box.add_css_class("notepad-dialog-client")
 
     body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     body.add_css_class("notepad-dialog-body")
@@ -803,12 +936,13 @@ def show_save_changes_dialog(
         icon_name=APP_ICON,
         width=400,
         modal=True,
+        white_client=False,
     )
+    dlg.client_box.add_css_class("notepad-dialog-client")
 
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     body.add_css_class("notepad-dialog-body")
-    body.set_margin_top(6)
-    body.set_margin_bottom(6)
+    body.add_css_class("notepad-save-prompt-body")
 
     heading = Gtk.Label(
         label=i18n.t("save_prompt.heading", name=doc_name),
@@ -820,55 +954,36 @@ def show_save_changes_dialog(
     body.append(heading)
     dlg.client_box.append(body)
 
-    footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    footer.add_css_class("aero7-dialog-footer")
-
-    spacer = Gtk.Box()
-    spacer.set_hexpand(True)
-    footer.append(spacer)
-
-    btn_save = Gtk.Button(label=i18n.t("save_prompt.save"))
-    btn_save.add_css_class("aero7-win7-btn")
-    btn_save.add_css_class("primary")
-
-    btn_dont = Gtk.Button(label=i18n.t("save_prompt.dont_save"))
-    btn_dont.add_css_class("aero7-win7-btn")
-
-    btn_cancel = Gtk.Button(label=i18n.t("btn.cancel"))
-    btn_cancel.add_css_class("aero7-win7-btn")
-
-    def _choose_save(_b: Gtk.Button) -> None:
+    def _choose_save() -> None:
         dlg.close()
         on_save()
 
-    def _choose_dont(_b: Gtk.Button) -> None:
+    def _choose_dont() -> None:
         dlg.close()
         on_dont_save()
 
-    btn_save.connect("clicked", _choose_save)
-    btn_dont.connect("clicked", _choose_dont)
-    btn_cancel.connect("clicked", lambda _b: dlg.close())
-
-    footer.append(btn_save)
-    footer.append(btn_dont)
-    footer.append(btn_cancel)
-    dlg.client_box.append(footer)
-    dlg.set_default_widget(btn_save)
+    btns = dlg.add_footer_buttons([
+        (i18n.t("save_prompt.save"), _choose_save, True),
+        (i18n.t("save_prompt.dont_save"), _choose_dont, False),
+        (i18n.t("btn.cancel"), dlg.close, False),
+    ])
     dlg.present()
-    btn_save.grab_focus()
+    btns[0].grab_focus()
 
 
 class Aero7FindDialog(Aero7DialogWindow):
-    """Authentic Windows 7 Non-Modal Find Popup."""
+    """Authentic Windows 7 Non-Modal Find Popup (#F0F0F0 + Direction GroupBox)."""
 
     def __init__(self, editor: Aero7NotepadWindow) -> None:
         super().__init__(
             editor,
             title=editor.i18n.t("find.title"),
             icon_name=APP_ICON,
-            width=418,
+            width=414,
             modal=False,
+            white_client=False,
         )
+        self.client_box.add_css_class("notepad-dialog-client")
         self.editor = editor
         self._build_ui()
 
@@ -897,7 +1012,7 @@ class Aero7FindDialog(Aero7DialogWindow):
         find_row.append(self.entry_find)
         left.append(find_row)
 
-        opts_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        opts_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         opts_row.set_valign(Gtk.Align.END)
 
         self.chk_case = Gtk.CheckButton(label=i18n.t("find.match_case"))
@@ -908,13 +1023,7 @@ class Aero7FindDialog(Aero7DialogWindow):
         self.chk_case.connect("toggled", self._on_case_toggled)
         opts_row.append(self.chk_case)
 
-        dir_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        dir_box.add_css_class("notepad-group-box")
-
-        self.lbl_dir = Gtk.Label(label=i18n.t("find.direction"), xalign=0.0)
-        self.lbl_dir.add_css_class("notepad-group-title")
-        dir_box.append(self.lbl_dir)
-
+        dir_frame, self.lbl_dir, dir_inner = _make_win32_groupbox(i18n.t("find.direction"))
         radios = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.rad_up = Gtk.CheckButton(label=i18n.t("find.up"))
         self.rad_up.add_css_class("notepad-check")
@@ -929,8 +1038,8 @@ class Aero7FindDialog(Aero7DialogWindow):
         self.rad_down.connect("toggled", self._on_dir_toggled)
         radios.append(self.rad_up)
         radios.append(self.rad_down)
-        dir_box.append(radios)
-        opts_row.append(dir_box)
+        dir_inner.append(radios)
+        opts_row.append(dir_frame)
         left.append(opts_row)
 
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -938,16 +1047,19 @@ class Aero7FindDialog(Aero7DialogWindow):
 
         self.btn_next = Gtk.Button(label=i18n.t("find.next"))
         self.btn_next.add_css_class("aero7-win7-btn")
+        self.btn_next.add_css_class("notepad-dlg-side-btn")
         self.btn_next.add_css_class("primary")
         self.btn_next.connect("clicked", lambda _b: self._do_find())
         right.append(self.btn_next)
 
         self.btn_cancel = Gtk.Button(label=i18n.t("btn.cancel"))
         self.btn_cancel.add_css_class("aero7-win7-btn")
+        self.btn_cancel.add_css_class("notepad-dlg-side-btn")
         self.btn_cancel.connect("clicked", lambda _b: self.close())
         right.append(self.btn_cancel)
         outer.append(right)
 
+        self.set_default_widget(self.btn_next)
         self._sync_sensitivity()
 
     def _on_find_changed(self, entry: Gtk.Entry) -> None:
@@ -998,7 +1110,7 @@ class Aero7FindDialog(Aero7DialogWindow):
 
 
 class Aero7ReplaceDialog(Aero7DialogWindow):
-    """Authentic Windows 7 Non-Modal Replace Popup."""
+    """Authentic Windows 7 Non-Modal Replace Popup (#F0F0F0)."""
 
     def __init__(self, editor: Aero7NotepadWindow) -> None:
         super().__init__(
@@ -1007,7 +1119,9 @@ class Aero7ReplaceDialog(Aero7DialogWindow):
             icon_name=APP_ICON,
             width=436,
             modal=False,
+            white_client=False,
         )
+        self.client_box.add_css_class("notepad-dialog-client")
         self.editor = editor
         self._build_ui()
 
@@ -1064,26 +1178,31 @@ class Aero7ReplaceDialog(Aero7DialogWindow):
 
         self.btn_next = Gtk.Button(label=i18n.t("find.next"))
         self.btn_next.add_css_class("aero7-win7-btn")
+        self.btn_next.add_css_class("notepad-dlg-side-btn")
         self.btn_next.add_css_class("primary")
         self.btn_next.connect("clicked", lambda _b: self._do_find_next())
         right.append(self.btn_next)
 
         self.btn_replace = Gtk.Button(label=i18n.t("replace.one"))
         self.btn_replace.add_css_class("aero7-win7-btn")
+        self.btn_replace.add_css_class("notepad-dlg-side-btn")
         self.btn_replace.connect("clicked", lambda _b: self._do_replace())
         right.append(self.btn_replace)
 
         self.btn_replace_all = Gtk.Button(label=i18n.t("replace.all"))
         self.btn_replace_all.add_css_class("aero7-win7-btn")
+        self.btn_replace_all.add_css_class("notepad-dlg-side-btn")
         self.btn_replace_all.connect("clicked", lambda _b: self._do_replace_all())
         right.append(self.btn_replace_all)
 
         self.btn_cancel = Gtk.Button(label=i18n.t("btn.cancel"))
         self.btn_cancel.add_css_class("aero7-win7-btn")
+        self.btn_cancel.add_css_class("notepad-dlg-side-btn")
         self.btn_cancel.connect("clicked", lambda _b: self.close())
         right.append(self.btn_cancel)
         outer.append(right)
 
+        self.set_default_widget(self.btn_next)
         self._sync_sensitivity()
 
     def _on_find_changed(self, entry: Gtk.Entry) -> None:
@@ -1152,7 +1271,7 @@ class Aero7ReplaceDialog(Aero7DialogWindow):
 
 
 class Aero7GoToDialog(Aero7DialogWindow):
-    """Authentic Windows 7 Go To Line Dialog."""
+    """Authentic Windows 7 Go To Line Dialog (#F0F0F0)."""
 
     def __init__(self, editor: Aero7NotepadWindow) -> None:
         super().__init__(
@@ -1161,7 +1280,9 @@ class Aero7GoToDialog(Aero7DialogWindow):
             icon_name=APP_ICON,
             width=286,
             modal=True,
+            white_client=False,
         )
+        self.client_box.add_css_class("notepad-dialog-client")
         self.editor = editor
         i18n = editor.i18n
 
@@ -1187,23 +1308,10 @@ class Aero7GoToDialog(Aero7DialogWindow):
         body.append(self.err_lbl)
         self.client_box.append(body)
 
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        footer.add_css_class("aero7-dialog-footer")
-        footer.set_halign(Gtk.Align.END)
-
-        btn_go = Gtk.Button(label=i18n.t("goto.btn"))
-        btn_go.add_css_class("aero7-win7-btn")
-        btn_go.add_css_class("primary")
-        btn_go.connect("clicked", lambda _b: self._submit())
-        footer.append(btn_go)
-
-        btn_cancel = Gtk.Button(label=i18n.t("btn.cancel"))
-        btn_cancel.add_css_class("aero7-win7-btn")
-        btn_cancel.connect("clicked", lambda _b: self.close())
-        footer.append(btn_cancel)
-        self.client_box.append(footer)
-
-        self.set_default_widget(btn_go)
+        self.add_footer_buttons([
+            (i18n.t("goto.btn"), self._submit, True),
+            (i18n.t("btn.cancel"), self.close, False),
+        ])
         self.present()
         self.entry.grab_focus()
         self.entry.select_region(0, -1)
@@ -1232,7 +1340,7 @@ class Aero7GoToDialog(Aero7DialogWindow):
 
 
 class Aero7FontDialog(Aero7DialogWindow):
-    """Authentic Windows 7 Font Picker (Family / Style / Size + Live Sample)."""
+    """Authentic Windows 7 Font Picker (#F0F0F0 Family / Style / Size + Etched Sample)."""
 
     def __init__(self, editor: Aero7NotepadWindow) -> None:
         super().__init__(
@@ -1240,9 +1348,11 @@ class Aero7FontDialog(Aero7DialogWindow):
             title=editor.i18n.t("font.title"),
             icon_name=APP_ICON,
             width=470,
-            height=410,
+            height=414,
             modal=True,
+            white_client=False,
         )
+        self.client_box.add_css_class("notepad-dialog-client")
         self.editor = editor
         self._selected_family = editor.font_family
         self._selected_style = editor.font_style
@@ -1405,13 +1515,8 @@ class Aero7FontDialog(Aero7DialogWindow):
         size_col.append(size_scroll)
         cols.append(size_col)
 
-        # Live Sample Group Box
-        sample_group = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        sample_group.add_css_class("notepad-group-box")
-
-        sample_title = Gtk.Label(label=i18n.t("font.sample"), xalign=0.0)
-        sample_title.add_css_class("notepad-group-title")
-        sample_group.append(sample_title)
+        # Live Sample Etched Win32 GroupBox
+        sample_group, _sample_title, sample_inner = _make_win32_groupbox(i18n.t("font.sample"))
 
         sample_frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         sample_frame.add_css_class("notepad-sample-frame")
@@ -1425,26 +1530,14 @@ class Aero7FontDialog(Aero7DialogWindow):
         self.lbl_sample.set_valign(Gtk.Align.CENTER)
         self.lbl_sample.set_ellipsize(Pango.EllipsizeMode.END)
         sample_frame.append(self.lbl_sample)
-        sample_group.append(sample_frame)
+        sample_inner.append(sample_frame)
         body.append(sample_group)
 
-        # Win7 Dialog Footer
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        footer.add_css_class("aero7-dialog-footer")
-        footer.set_halign(Gtk.Align.END)
-
-        btn_ok = Gtk.Button(label=i18n.t("btn.ok"))
-        btn_ok.add_css_class("aero7-win7-btn")
-        btn_ok.add_css_class("primary")
-        btn_ok.connect("clicked", lambda _b: self._apply_and_close())
-        footer.append(btn_ok)
-
-        btn_cancel = Gtk.Button(label=i18n.t("btn.cancel"))
-        btn_cancel.add_css_class("aero7-win7-btn")
-        btn_cancel.connect("clicked", lambda _b: self.close())
-        footer.append(btn_cancel)
-        self.client_box.append(footer)
-        self.set_default_widget(btn_ok)
+        # Full-Width Win7 Dialog Footer
+        self.add_footer_buttons([
+            (i18n.t("btn.ok"), self._apply_and_close, True),
+            (i18n.t("btn.cancel"), self.close, False),
+        ])
 
     def _select_initial(self) -> None:
         self._syncing = True
@@ -1575,8 +1668,400 @@ class Aero7FontDialog(Aero7DialogWindow):
         self.close()
 
 
+_PAPER_SIZES: list[tuple[str, str, float, float]] = [
+    ("iso_a4", "A4 (210 x 297 mm)", 210.0, 297.0),
+    ("na_letter", "Letter (8.5 x 11 in)", 215.9, 279.4),
+    ("na_legal", "Legal (8.5 x 14 in)", 215.9, 355.6),
+    ("iso_a5", "A5 (148 x 210 mm)", 148.0, 210.0),
+    ("iso_b5", "B5 (176 x 250 mm)", 176.0, 250.0),
+]
+
+
+class Aero7PageSetupDialog(Aero7DialogWindow):
+    """Authentic Windows 7 Notepad Page Setup Dialog (#F0F0F0 + Live Cairo Page Preview)."""
+
+    def __init__(self, editor: Aero7NotepadWindow) -> None:
+        i18n = editor.i18n
+        super().__init__(
+            editor,
+            title=i18n.t("pagesetup.title"),
+            icon_name=APP_ICON,
+            width=516,
+            modal=True,
+            white_client=False,
+        )
+        self.client_box.add_css_class("notepad-dialog-client")
+        self.editor = editor
+        self._build_ui()
+        self.present()
+
+    def _build_ui(self) -> None:
+        i18n = self.editor.i18n
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        outer.add_css_class("notepad-dialog-body")
+        self.client_box.append(outer)
+
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        left.set_hexpand(True)
+        outer.append(left)
+
+        # 1. Paper GroupBox
+        paper_grp, _paper_lbl, paper_in = _make_win32_groupbox(i18n.t("pagesetup.paper"))
+        paper_grid = Gtk.Grid()
+        paper_grid.set_row_spacing(6)
+        paper_grid.set_column_spacing(10)
+
+        lbl_sz = Gtk.Label(label=i18n.t("pagesetup.size"), xalign=0.0)
+        lbl_sz.add_css_class("notepad-dialog-label")
+        self.dd_paper = Gtk.DropDown.new_from_strings([label for _k, label, _w, _h in _PAPER_SIZES])
+        self.dd_paper.set_hexpand(True)
+        sel_idx = 0
+        for idx, (key, _lbl, _w, _h) in enumerate(_PAPER_SIZES):
+            if key == self.editor._page_paper_key:
+                sel_idx = idx
+                break
+        self.dd_paper.set_selected(sel_idx)
+        self.dd_paper.connect("notify::selected", lambda *_a: self.preview_area.queue_draw())
+
+        lbl_src = Gtk.Label(label=i18n.t("pagesetup.source"), xalign=0.0)
+        lbl_src.add_css_class("notepad-dialog-label")
+        self.dd_source = Gtk.DropDown.new_from_strings([i18n.t("pagesetup.source_auto")])
+        self.dd_source.set_hexpand(True)
+        self.dd_source.set_sensitive(False)
+
+        paper_grid.attach(lbl_sz, 0, 0, 1, 1)
+        paper_grid.attach(self.dd_paper, 1, 0, 1, 1)
+        paper_grid.attach(lbl_src, 0, 1, 1, 1)
+        paper_grid.attach(self.dd_source, 1, 1, 1, 1)
+        paper_in.append(paper_grid)
+        left.append(paper_grp)
+
+        # 2. Orientation + Margins Row
+        mid_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+
+        orient_grp, _orient_lbl, orient_in = _make_win32_groupbox(i18n.t("pagesetup.orientation"))
+        self.rad_portrait = Gtk.CheckButton(label=i18n.t("pagesetup.portrait"))
+        self.rad_portrait.add_css_class("notepad-check")
+        self.rad_landscape = Gtk.CheckButton(label=i18n.t("pagesetup.landscape"))
+        self.rad_landscape.add_css_class("notepad-check")
+        self.rad_landscape.set_group(self.rad_portrait)
+        if self.editor._page_landscape:
+            self.rad_landscape.set_active(True)
+        else:
+            self.rad_portrait.set_active(True)
+        self.rad_portrait.connect("toggled", lambda *_a: self.preview_area.queue_draw())
+        self.rad_landscape.connect("toggled", lambda *_a: self.preview_area.queue_draw())
+        orient_in.append(self.rad_portrait)
+        orient_in.append(self.rad_landscape)
+        mid_row.append(orient_grp)
+
+        margin_grp, _margin_lbl, margin_in = _make_win32_groupbox(i18n.t("pagesetup.margins"))
+        margin_grp.set_hexpand(True)
+        mgrid = Gtk.Grid()
+        mgrid.set_row_spacing(5)
+        mgrid.set_column_spacing(8)
+
+        self._margin_entries: dict[str, Gtk.Entry] = {}
+        margin_specs = [
+            ("left", "pagesetup.left", 0, 0),
+            ("right", "pagesetup.right", 2, 0),
+            ("top", "pagesetup.top", 0, 1),
+            ("bottom", "pagesetup.bottom", 2, 1),
+        ]
+        for key, i18n_key, col, row in margin_specs:
+            mlbl = Gtk.Label(label=i18n.t(i18n_key), xalign=0.0)
+            mlbl.add_css_class("notepad-dialog-label")
+            ment = Gtk.Entry()
+            ment.add_css_class("notepad-entry")
+            ment.set_width_chars(6)
+            val = self.editor._page_margins_mm.get(key, 20.0)
+            ment.set_text(f"{val:g}")
+            ment.connect("changed", lambda *_a: self.preview_area.queue_draw())
+            self._margin_entries[key] = ment
+            mgrid.attach(mlbl, col, row, 1, 1)
+            mgrid.attach(ment, col + 1, row, 1, 1)
+        margin_in.append(mgrid)
+        mid_row.append(margin_grp)
+        left.append(mid_row)
+
+        # 3. Header & Footer Entries
+        hf_grid = Gtk.Grid()
+        hf_grid.set_row_spacing(6)
+        hf_grid.set_column_spacing(8)
+
+        lbl_h = Gtk.Label(label=i18n.t("pagesetup.header"), xalign=0.0)
+        lbl_h.add_css_class("notepad-dialog-label")
+        self.ent_header = Gtk.Entry()
+        self.ent_header.add_css_class("notepad-entry")
+        self.ent_header.set_hexpand(True)
+        self.ent_header.set_text(self.editor._page_header)
+
+        lbl_f = Gtk.Label(label=i18n.t("pagesetup.footer"), xalign=0.0)
+        lbl_f.add_css_class("notepad-dialog-label")
+        self.ent_footer = Gtk.Entry()
+        self.ent_footer.add_css_class("notepad-entry")
+        self.ent_footer.set_hexpand(True)
+        self.ent_footer.set_text(self.editor._page_footer or i18n.t("pagesetup.default_footer"))
+
+        hf_grid.attach(lbl_h, 0, 0, 1, 1)
+        hf_grid.attach(self.ent_header, 1, 0, 1, 1)
+        hf_grid.attach(lbl_f, 0, 1, 1, 1)
+        hf_grid.attach(self.ent_footer, 1, 1, 1, 1)
+        left.append(hf_grid)
+
+        # 4. Right Preview GroupBox
+        prev_grp, _prev_lbl, prev_in = _make_win32_groupbox(i18n.t("pagesetup.preview"))
+        self.preview_area = Gtk.DrawingArea()
+        self.preview_area.set_content_width(130)
+        self.preview_area.set_content_height(186)
+        self.preview_area.set_draw_func(self._draw_preview)
+        prev_in.append(self.preview_area)
+        outer.append(prev_grp)
+
+        self.add_footer_buttons([
+            (i18n.t("btn.ok"), self._apply_and_close, True),
+            (i18n.t("btn.cancel"), self.close, False),
+        ])
+
+    def _read_margin(self, key: str, default: float) -> float:
+        try:
+            v = float(self._margin_entries[key].get_text().strip())
+            return max(0.0, min(80.0, v))
+        except (KeyError, ValueError):
+            return default
+
+    def _draw_preview(self, _area: Gtk.DrawingArea, cr: Any, w: int, h: int) -> None:
+        landscape = self.rad_landscape.get_active()
+        idx = int(self.dd_paper.get_selected())
+        if 0 <= idx < len(_PAPER_SIZES):
+            _k, _lbl, pw_mm, ph_mm = _PAPER_SIZES[idx]
+        else:
+            pw_mm, ph_mm = 210.0, 297.0
+        if landscape:
+            pw_mm, ph_mm = ph_mm, pw_mm
+
+        avail_w = max(40.0, w - 20.0)
+        avail_h = max(40.0, h - 20.0)
+        scale = min(avail_w / pw_mm, avail_h / ph_mm)
+        sheet_w = pw_mm * scale
+        sheet_h = ph_mm * scale
+        ox = round((w - sheet_w) / 2.0) + 0.5
+        oy = round((h - sheet_h) / 2.0) + 0.5
+
+        # Crisp Win7 drop shadow + white page sheet
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.24)
+        cr.rectangle(ox + 2.5, oy + 2.5, sheet_w, sheet_h)
+        cr.fill()
+
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.rectangle(ox, oy, sheet_w, sheet_h)
+        cr.fill()
+        cr.set_source_rgb(0.45, 0.50, 0.56)
+        cr.set_line_width(1.0)
+        cr.rectangle(ox, oy, sheet_w, sheet_h)
+        cr.stroke()
+
+        ml = self._read_margin("left", 20.0) * scale
+        mr = self._read_margin("right", 20.0) * scale
+        mt = self._read_margin("top", 25.0) * scale
+        mb = self._read_margin("bottom", 25.0) * scale
+
+        ix = ox + ml
+        iy = oy + mt
+        iw = max(8.0, sheet_w - ml - mr)
+        ih = max(12.0, sheet_h - mt - mb)
+
+        # Dashed margin guide
+        cr.save()
+        cr.set_source_rgb(0.62, 0.68, 0.76)
+        cr.set_line_width(0.8)
+        cr.set_dash([2.0, 2.0])
+        cr.rectangle(ix, iy, iw, ih)
+        cr.stroke()
+        cr.restore()
+
+        # Miniature Greeked text lines
+        cr.set_source_rgb(0.54, 0.58, 0.64)
+        cr.set_line_width(1.0)
+        y = iy + 5.0
+        line_idx = 0
+        while y < iy + ih - 4.0:
+            frac = 0.72 if (line_idx % 4 == 3) else 0.94
+            cr.move_to(ix + 2.0, y)
+            cr.line_to(ix + 2.0 + max(4.0, (iw - 4.0) * frac), y)
+            cr.stroke()
+            y += 4.5
+            line_idx += 1
+
+    def _apply_and_close(self) -> None:
+        idx = int(self.dd_paper.get_selected())
+        if 0 <= idx < len(_PAPER_SIZES):
+            self.editor._page_paper_key = _PAPER_SIZES[idx][0]
+        self.editor._page_landscape = self.rad_landscape.get_active()
+        for key, default in (("left", 20.0), ("right", 20.0), ("top", 25.0), ("bottom", 25.0)):
+            self.editor._page_margins_mm[key] = self._read_margin(key, default)
+        self.editor._page_header = self.ent_header.get_text()
+        self.editor._page_footer = self.ent_footer.get_text()
+        self.editor._sync_gtk_page_setup()
+        self.close()
+
+
+class Aero7SaveAsDialog(Aero7DialogWindow):
+    """Authentic Windows 7 Save As Options Dialog preserving Encoding & Line Ending."""
+
+    def __init__(
+        self,
+        editor: Aero7NotepadWindow,
+        on_saved: Callable[[], None] | None = None,
+    ) -> None:
+        i18n = editor.i18n
+        super().__init__(
+            editor,
+            title=i18n.t("dlg.save_title"),
+            icon_name=APP_ICON,
+            width=456,
+            modal=True,
+            white_client=False,
+        )
+        self.client_box.add_css_class("notepad-dialog-client")
+        self.editor = editor
+        self._on_saved = on_saved
+        self._folder = (
+            editor.current_path.parent
+            if (editor.current_path is not None and editor.current_path.parent.is_dir())
+            else Path.home()
+        )
+        self._build_ui()
+        self.present()
+        self.ent_name.grab_focus()
+        self.ent_name.select_region(0, -1)
+
+    def _build_ui(self) -> None:
+        i18n = self.editor.i18n
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.add_css_class("notepad-dialog-body")
+        self.client_box.append(body)
+
+        grid = Gtk.Grid()
+        grid.set_row_spacing(8)
+        grid.set_column_spacing(8)
+
+        lbl_dir = Gtk.Label(label=i18n.t("save_as.folder"), xalign=0.0)
+        lbl_dir.add_css_class("notepad-dialog-label")
+        dir_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        dir_row.set_hexpand(True)
+        self.ent_dir = Gtk.Entry()
+        self.ent_dir.add_css_class("notepad-entry")
+        self.ent_dir.set_hexpand(True)
+        self.ent_dir.set_text(str(self._folder))
+        dir_row.append(self.ent_dir)
+
+        btn_browse = Gtk.Button(label=i18n.t("save_as.browse"))
+        btn_browse.add_css_class("aero7-win7-btn")
+        btn_browse.connect("clicked", lambda _b: self._browse_target())
+        dir_row.append(btn_browse)
+
+        lbl_name = Gtk.Label(label=i18n.t("save_as.filename"), xalign=0.0)
+        lbl_name.add_css_class("notepad-dialog-label")
+        self.ent_name = Gtk.Entry()
+        self.ent_name.add_css_class("notepad-entry")
+        self.ent_name.set_hexpand(True)
+        init_name = (
+            self.editor.current_path.name
+            if self.editor.current_path is not None
+            else f"{i18n.t('doc.untitled')}.txt"
+        )
+        self.ent_name.set_text(init_name)
+        self.ent_name.connect("activate", lambda _e: self._do_save())
+
+        lbl_enc = Gtk.Label(label=i18n.t("save_as.encoding"), xalign=0.0)
+        lbl_enc.add_css_class("notepad-dialog-label")
+        self.dd_enc = Gtk.DropDown.new_from_strings(STATUS_ENCODINGS)
+        self.dd_enc.set_hexpand(True)
+        try:
+            self.dd_enc.set_selected(STATUS_ENCODINGS.index(self.editor.encoding))
+        except ValueError:
+            self.dd_enc.set_selected(0)
+
+        lbl_eol = Gtk.Label(label=i18n.t("save_as.line_ending"), xalign=0.0)
+        lbl_eol.add_css_class("notepad-dialog-label")
+        self._eol_codes = ["LF", "CRLF"]
+        self.dd_eol = Gtk.DropDown.new_from_strings(
+            [i18n.t("status.eol_lf"), i18n.t("status.eol_crlf")]
+        )
+        self.dd_eol.set_hexpand(True)
+        self.dd_eol.set_selected(1 if self.editor.line_ending == "CRLF" else 0)
+
+        grid.attach(lbl_dir, 0, 0, 1, 1)
+        grid.attach(dir_row, 1, 0, 1, 1)
+        grid.attach(lbl_name, 0, 1, 1, 1)
+        grid.attach(self.ent_name, 1, 1, 1, 1)
+        grid.attach(lbl_enc, 0, 2, 1, 1)
+        grid.attach(self.dd_enc, 1, 2, 1, 1)
+        grid.attach(lbl_eol, 0, 3, 1, 1)
+        grid.attach(self.dd_eol, 1, 3, 1, 1)
+        body.append(grid)
+
+        self.add_footer_buttons([
+            (i18n.t("save_as.save"), self._do_save, True),
+            (i18n.t("btn.cancel"), self.close, False),
+        ])
+
+    def _browse_target(self) -> None:
+        dlg = Gtk.FileDialog()
+        dlg.set_title(self.editor.i18n.t("dlg.save_title"))
+        dlg.set_modal(True)
+        filters, default_filter = self.editor._make_file_filters()
+        dlg.set_filters(filters)
+        dlg.set_default_filter(default_filter)
+        cur_dir = Path(self.ent_dir.get_text().strip() or str(Path.home())).expanduser()
+        if cur_dir.is_dir():
+            dlg.set_initial_folder(Gio.File.new_for_path(str(cur_dir)))
+        cur_name = self.ent_name.get_text().strip()
+        if cur_name:
+            dlg.set_initial_name(cur_name)
+
+        def _done(source: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gfile = source.save_finish(res)
+            except GLib.Error:
+                return
+            if gfile is None:
+                return
+            local_path = gfile.get_path()
+            if not local_path:
+                return
+            p = Path(local_path)
+            self.ent_dir.set_text(str(p.parent))
+            self.ent_name.set_text(p.name)
+
+        dlg.save(self, None, _done)
+
+    def _do_save(self) -> None:
+        folder_txt = self.ent_dir.get_text().strip()
+        name_txt = self.ent_name.get_text().strip()
+        if not name_txt:
+            self.ent_name.grab_focus()
+            return
+        folder = Path(folder_txt).expanduser() if folder_txt else Path.home()
+        target = Path(name_txt).expanduser() if Path(name_txt).is_absolute() else (folder / name_txt)
+
+        enc_idx = int(self.dd_enc.get_selected())
+        if 0 <= enc_idx < len(STATUS_ENCODINGS):
+            self.editor.encoding = STATUS_ENCODINGS[enc_idx]
+        eol_idx = int(self.dd_eol.get_selected())
+        if 0 <= eol_idx < len(self._eol_codes):
+            self.editor.line_ending = self._eol_codes[eol_idx]
+
+        if self.editor._write_to_path(target):
+            self.close()
+            if self._on_saved is not None:
+                self._on_saved()
+
+
 class Aero7AboutDialog(Aero7DialogWindow):
-    """Authentic Windows 7 About Aero7 Notepad Dialog."""
+    """Authentic Windows 7 About Aero7 Notepad Dialog (#F0F0F0)."""
 
     def __init__(self, editor: Aero7NotepadWindow) -> None:
         i18n = editor.i18n
@@ -1586,7 +2071,9 @@ class Aero7AboutDialog(Aero7DialogWindow):
             icon_name=APP_ICON,
             width=420,
             modal=True,
+            white_client=False,
         )
+        self.client_box.add_css_class("notepad-dialog-client")
 
         banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         banner.add_css_class("notepad-about-banner")
@@ -1617,20 +2104,9 @@ class Aero7AboutDialog(Aero7DialogWindow):
         body.append(desc)
         self.client_box.append(body)
 
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        footer.add_css_class("aero7-dialog-footer")
-        footer.set_halign(Gtk.Align.END)
-
-        ok_btn = Gtk.Button(label=i18n.t("btn.ok"))
-        ok_btn.add_css_class("aero7-win7-btn")
-        ok_btn.add_css_class("primary")
-        ok_btn.connect("clicked", lambda _b: self.close())
-        footer.append(ok_btn)
-        self.client_box.append(footer)
-
-        self.set_default_widget(ok_btn)
+        btns = self.add_footer_buttons([(i18n.t("btn.ok"), self.close, True)])
         self.present()
-        ok_btn.grab_focus()
+        btns[0].grab_focus()
 
 
 # ---------------------------------------------------------------------------
@@ -1641,7 +2117,12 @@ class Aero7AboutDialog(Aero7DialogWindow):
 class Aero7NotepadWindow(Aero7AppWindow):
     """1:1 Windows 7 Ultimate notepad.exe window."""
 
-    def __init__(self, app: Gtk.Application, initial_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        app: Gtk.Application,
+        initial_path: Path | None = None,
+        initial_dialog: str | None = None,
+    ) -> None:
         global _WIN_COUNTER
         _WIN_COUNTER += 1
         self._win_id = _WIN_COUNTER
@@ -1681,10 +2162,21 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self._replace_dialog: Aero7ReplaceDialog | None = None
         self._force_close: bool = False
         self._open_menu_btn: Gtk.Button | None = None
+        self._active_win32_menu: Win32MenuPopover | None = None
 
-        # Session print settings persistence
+        # Session print & classic Page Setup persistence
         self._print_settings: Gtk.PrintSettings | None = None
         self._page_setup: Gtk.PageSetup | None = None
+        self._page_paper_key: str = "iso_a4"
+        self._page_landscape: bool = False
+        self._page_margins_mm: dict[str, float] = {
+            "left": 20.0,
+            "right": 20.0,
+            "top": 25.0,
+            "bottom": 25.0,
+        }
+        self._page_header: str = "&f"
+        self._page_footer: str = ""
 
         # Large-file (>2 MiB) async loading & read-only protection state
         self._load_gen: int = 0
@@ -1720,15 +2212,10 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self._apply_word_wrap()
         self.statusbar.set_visible(self.show_statusbar)
 
-        self._lang_handler_id: int | None = None
-        if self.gsettings is not None:
-            try:
-                self._lang_handler_id = self.gsettings.connect(
-                    "changed::theme-language",
-                    self._on_theme_language_changed,
-                )
-            except Exception:
-                self._lang_handler_id = None
+        self.connect_gsettings_signal(
+            "changed::theme-language",
+            self._on_theme_language_changed,
+        )
 
         self.connect("close-request", self._on_close_request)
         self.connect("destroy", self._on_window_destroy)
@@ -1742,6 +2229,28 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self._update_title()
         self._update_status_all()
         self.text_view.grab_focus()
+
+        if initial_dialog:
+            GLib.timeout_add(160, self._open_initial_dialog_once, initial_dialog)
+
+    def _open_initial_dialog_once(self, dialog_name: str) -> bool:
+        self.open_dialog_by_name(dialog_name)
+        return False
+
+    def open_dialog_by_name(self, dialog_name: str) -> None:
+        key = (dialog_name or "").strip().lower()
+        if key == "find":
+            self.action_find()
+        elif key == "replace":
+            self.action_replace()
+        elif key == "goto":
+            self.action_goto()
+        elif key == "font":
+            self.action_font()
+        elif key in ("page-setup", "pagesetup"):
+            self.action_page_setup()
+        elif key == "about":
+            self.action_about()
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -1846,43 +2355,75 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self.client_box.append(self.scrolled)
 
     def _build_statusbar(self) -> None:
+        """1:1 Windows 7 minimal 22px #F0F0F0 status bar: left groove + divider + Ln/Col + dotted grip."""
         self.statusbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.statusbar.add_css_class("aero7-statusbar")
         self.statusbar.add_css_class("notepad-statusbar")
 
-        spacer = Gtk.Box()
-        spacer.set_hexpand(True)
-        self.statusbar.append(spacer)
+        self.status_groove = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.status_groove.add_css_class("notepad-status-groove")
+        self.status_groove.set_hexpand(True)
+        self.statusbar.append(self.status_groove)
 
         self.lbl_cursor = Gtk.Label(label="Ln 1, Col 1", xalign=0.0)
         self.lbl_cursor.add_css_class("notepad-status-cell")
-        self.lbl_cursor.set_width_chars(16)
+        self.lbl_cursor.add_css_class("notepad-status-cursor")
+        self.lbl_cursor.set_size_request(192, -1)
         self.statusbar.append(self.lbl_cursor)
 
-        self.lbl_zoom = Gtk.Label(label="100%", xalign=0.0)
-        self.lbl_zoom.add_css_class("notepad-status-cell")
-        self.lbl_zoom.set_width_chars(6)
-        self.statusbar.append(self.lbl_zoom)
+        # Classic Win7 3-row diagonal dotted resize grip (SBARS_SIZEGRIP)
+        self.status_grip = Gtk.DrawingArea()
+        self.status_grip.add_css_class("notepad-status-grip")
+        self.status_grip.set_content_width(16)
+        self.status_grip.set_content_height(21)
+        self.status_grip.set_valign(Gtk.Align.END)
+        self.status_grip.set_draw_func(self._draw_status_grip)
 
-        self.lbl_eol = Gtk.Label(label="Unix (LF)", xalign=0.0)
-        self.lbl_eol.add_css_class("notepad-status-cell")
-        self.lbl_eol.add_css_class("clickable")
-        self.lbl_eol.set_width_chars(15)
-        eol_click = Gtk.GestureClick()
-        eol_click.connect("released", lambda _g, _n, _x, _y: self._open_eol_menu(self.lbl_eol))
-        self.lbl_eol.add_controller(eol_click)
-        self.statusbar.append(self.lbl_eol)
+        grip_drag = Gtk.GestureClick(button=1)
+        grip_drag.connect("pressed", self._on_grip_pressed)
+        self.status_grip.add_controller(grip_drag)
+        self.statusbar.append(self.status_grip)
 
-        self.lbl_encoding = Gtk.Label(label="UTF-8", xalign=0.0)
-        self.lbl_encoding.add_css_class("notepad-status-cell")
-        self.lbl_encoding.add_css_class("clickable")
-        self.lbl_encoding.set_width_chars(11)
-        enc_click = Gtk.GestureClick()
-        enc_click.connect("released", lambda _g, _n, _x, _y: self._open_encoding_menu(self.lbl_encoding))
-        self.lbl_encoding.add_controller(enc_click)
-        self.statusbar.append(self.lbl_encoding)
+        # Right-click context menu on status bar for optional quick Encoding/EOL switching
+        sb_rclick = Gtk.GestureClick(button=3)
+        sb_rclick.connect("pressed", self._on_statusbar_context_menu)
+        self.statusbar.add_controller(sb_rclick)
 
         self.client_box.append(self.statusbar)
+
+    def _draw_status_grip(self, _area: Gtk.DrawingArea, cr: Any, w: int, h: int) -> None:
+        # 3-row lower-right diagonal Win7 status bar grip dots (6 embossed 2x2 dots)
+        step = 4
+        base_x = w - 4
+        base_y = h - 4
+        coords = [
+            (base_x, base_y),
+            (base_x - step, base_y),
+            (base_x - 2 * step, base_y),
+            (base_x, base_y - step),
+            (base_x - step, base_y - step),
+            (base_x, base_y - 2 * step),
+        ]
+        for dx, dy in coords:
+            cr.set_source_rgb(0.62, 0.62, 0.62)
+            cr.rectangle(dx - 1, dy - 1, 2, 2)
+            cr.fill()
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.rectangle(dx, dy, 1, 1)
+            cr.fill()
+
+    def _on_grip_pressed(self, gesture: Gtk.GestureClick, _n: int, _x: float, _y: float) -> None:
+        native = self.get_native()
+        surface = native.get_surface() if native is not None else None
+        if surface is not None and isinstance(surface, Gdk.Toplevel):
+            ev = gesture.get_current_event()
+            dev = ev.get_device() if ev is not None else None
+            ts = ev.get_time() if ev is not None else Gdk.CURRENT_TIME
+            if dev is not None:
+                try:
+                    surface.begin_resize(Gdk.SurfaceEdge.SOUTH_EAST, dev, 1, 0.0, 0.0, ts)
+                except Exception:
+                    pass
 
     def _setup_shortcuts(self) -> None:
         key_ctrl = Gtk.EventControllerKey()
@@ -1898,17 +2439,32 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self.text_view.add_controller(drop)
 
     # ------------------------------------------------------------------
-    # Popover Menu Helpers
+    # Win32MenuPopover Dropdown & Context Menu Helpers
     # ------------------------------------------------------------------
 
-    def _begin_menu(self, anchor: Gtk.Widget) -> tuple[Gtk.Popover, Gtk.Box]:
+    def _close_active_win32_menu(self) -> None:
         if self._open_menu_btn is not None:
             self._open_menu_btn.remove_css_class("menu-open")
             self._open_menu_btn = None
+        if self._active_win32_menu is not None:
+            pop = self._active_win32_menu
+            self._active_win32_menu = None
+            try:
+                pop.close_submenus()
+                pop.popdown()
+            except Exception:
+                pass
+            try:
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
 
-        pop = self.make_popover(anchor)
+    def _begin_menu(self, anchor: Gtk.Widget, *, min_width: int = 196) -> Win32MenuPopover:
+        self._close_active_win32_menu()
+        pop = Win32MenuPopover(anchor, min_width=min_width)
         pop.set_position(Gtk.PositionType.BOTTOM)
-        pop.set_halign(Gtk.Align.START)
+        self._active_win32_menu = pop
 
         if isinstance(anchor, Gtk.Button) and anchor.has_css_class("aero7-menu-btn"):
             anchor.add_css_class("menu-open")
@@ -1920,69 +2476,27 @@ class Aero7NotepadWindow(Aero7AppWindow):
                     self._open_menu_btn = None
 
             pop.connect("closed", _on_closed)
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        pop.set_child(box)
-        return pop, box
-
-    def _add_menu_item(
-        self,
-        box: Gtk.Box,
-        label: str,
-        callback: Callable[[], Any],
-        pop: Gtk.Popover,
-        shortcut: str = "",
-        checked: bool | None = None,
-        sensitive: bool = True,
-    ) -> None:
-        btn = Gtk.Button()
-        btn.add_css_class("aero7-menu-row")
-        btn.set_sensitive(sensitive)
-
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        prefix = ""
-        if checked is True:
-            prefix = "\u2713 "
-        elif checked is False:
-            prefix = "   "
-        lbl = Gtk.Label(label=f"{prefix}{label}", xalign=0.0)
-        lbl.set_hexpand(True)
-        row.append(lbl)
-
-        if shortcut:
-            sl = Gtk.Label(label=shortcut, xalign=1.0)
-            sl.add_css_class("aero7-menu-shortcut")
-            row.append(sl)
-
-        btn.set_child(row)
-        if sensitive:
-            btn.connect("clicked", lambda _b: (pop.popdown(), callback()))
-        box.append(btn)
-
-    def _add_menu_sep(self, box: Gtk.Box) -> None:
-        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-        sep.add_css_class("notepad-menu-sep")
-        box.append(sep)
+        return pop
 
     def _open_file_menu(self, anchor: Gtk.Widget) -> None:
-        pop, box = self._begin_menu(anchor)
+        pop = self._begin_menu(anchor, min_width=220)
         t = self.i18n.t
         can_save = (not self._loading_active) and (not self._read_only)
         can_act = not self._loading_active
-        self._add_menu_item(box, t("file.new"), self.action_new, pop, "Ctrl+N")
-        self._add_menu_item(box, t("file.new_window"), self.action_new_window, pop, "Ctrl+Shift+N")
-        self._add_menu_item(box, t("file.open"), self.action_open, pop, "Ctrl+O")
-        self._add_menu_item(box, t("file.save"), self.action_save, pop, "Ctrl+S", sensitive=can_save)
-        self._add_menu_item(box, t("file.save_as"), self.action_save_as, pop, "Ctrl+Shift+S", sensitive=can_act)
-        self._add_menu_sep(box)
-        self._add_menu_item(box, t("file.page_setup"), self.action_page_setup, pop, sensitive=can_act)
-        self._add_menu_item(box, t("file.print"), self.action_print, pop, "Ctrl+P", sensitive=can_act)
-        self._add_menu_sep(box)
-        self._add_menu_item(box, t("file.exit"), self.close, pop, "Ctrl+Q")
+        pop.add_item(t("file.new"), self.action_new, shortcut="Ctrl+N")
+        pop.add_item(t("file.new_window"), self.action_new_window, shortcut="Ctrl+Shift+N")
+        pop.add_item(t("file.open"), self.action_open, shortcut="Ctrl+O")
+        pop.add_item(t("file.save"), self.action_save, shortcut="Ctrl+S", sensitive=can_save)
+        pop.add_item(t("file.save_as"), self.action_save_as, shortcut="Ctrl+Shift+S", sensitive=can_act)
+        pop.add_separator()
+        pop.add_item(t("file.page_setup"), self.action_page_setup, sensitive=can_act)
+        pop.add_item(t("file.print"), self.action_print, shortcut="Ctrl+P", sensitive=can_act)
+        pop.add_separator()
+        pop.add_item(t("file.exit"), self.close, shortcut="Ctrl+Q")
         pop.popup()
 
     def _open_edit_menu(self, anchor: Gtk.Widget) -> None:
-        pop, box = self._begin_menu(anchor)
+        pop = self._begin_menu(anchor, min_width=216)
         t = self.i18n.t
         editable = (not self._loading_active) and (not self._read_only)
         can_undo = editable and self.buffer.get_can_undo()
@@ -1990,103 +2504,90 @@ class Aero7NotepadWindow(Aero7AppWindow):
         has_sel = self.buffer.get_has_selection()
         has_text = (not self._loading_active) and (self.buffer.get_char_count() > 0)
 
-        self._add_menu_item(box, t("edit.undo"), self.action_undo, pop, "Ctrl+Z", sensitive=can_undo)
-        self._add_menu_item(box, t("edit.redo"), self.action_redo, pop, "Ctrl+Y", sensitive=can_redo)
-        self._add_menu_sep(box)
-        self._add_menu_item(box, t("edit.cut"), self.action_cut, pop, "Ctrl+X", sensitive=(editable and has_sel))
-        self._add_menu_item(box, t("edit.copy"), self.action_copy, pop, "Ctrl+C", sensitive=has_sel)
-        self._add_menu_item(box, t("edit.paste"), self.action_paste, pop, "Ctrl+V", sensitive=editable)
-        self._add_menu_item(box, t("edit.delete"), self.action_delete, pop, "Del", sensitive=(editable and has_sel))
-        self._add_menu_sep(box)
-        self._add_menu_item(box, t("edit.find"), self.action_find, pop, "Ctrl+F", sensitive=has_text)
-        self._add_menu_item(box, t("edit.find_next"), self.action_find_next, pop, "F3", sensitive=has_text)
-        self._add_menu_item(box, t("edit.replace"), self.action_replace, pop, "Ctrl+H", sensitive=editable)
-        self._add_menu_item(box, t("edit.goto"), self.action_goto, pop, "Ctrl+G", sensitive=(not self._loading_active))
-        self._add_menu_sep(box)
-        self._add_menu_item(box, t("edit.select_all"), self.action_select_all, pop, "Ctrl+A", sensitive=(not self._loading_active))
-        self._add_menu_item(box, t("edit.time_date"), self.action_time_date, pop, "F5", sensitive=editable)
+        pop.add_item(t("edit.undo"), self.action_undo, shortcut="Ctrl+Z", sensitive=can_undo)
+        pop.add_item(t("edit.redo"), self.action_redo, shortcut="Ctrl+Y", sensitive=can_redo)
+        pop.add_separator()
+        pop.add_item(t("edit.cut"), self.action_cut, shortcut="Ctrl+X", sensitive=(editable and has_sel))
+        pop.add_item(t("edit.copy"), self.action_copy, shortcut="Ctrl+C", sensitive=has_sel)
+        pop.add_item(t("edit.paste"), self.action_paste, shortcut="Ctrl+V", sensitive=editable)
+        pop.add_item(t("edit.delete"), self.action_delete, shortcut="Del", sensitive=(editable and has_sel))
+        pop.add_separator()
+        pop.add_item(t("edit.find"), self.action_find, shortcut="Ctrl+F", sensitive=has_text)
+        pop.add_item(t("edit.find_next"), self.action_find_next, shortcut="F3", sensitive=has_text)
+        pop.add_item(t("edit.replace"), self.action_replace, shortcut="Ctrl+H", sensitive=editable)
+        pop.add_item(t("edit.goto"), self.action_goto, shortcut="Ctrl+G", sensitive=(not self._loading_active))
+        pop.add_separator()
+        pop.add_item(t("edit.select_all"), self.action_select_all, shortcut="Ctrl+A", sensitive=(not self._loading_active))
+        pop.add_item(t("edit.time_date"), self.action_time_date, shortcut="F5", sensitive=editable)
         pop.popup()
 
     def _open_format_menu(self, anchor: Gtk.Widget) -> None:
-        pop, box = self._begin_menu(anchor)
+        pop = self._begin_menu(anchor, min_width=184)
         t = self.i18n.t
-        self._add_menu_item(
-            box,
-            t("format.word_wrap"),
-            self.action_toggle_word_wrap,
-            pop,
-            checked=self.word_wrap,
-        )
-        self._add_menu_item(box, t("format.font"), self.action_font, pop)
+        pop.add_item(t("format.word_wrap"), self.action_toggle_word_wrap, checked=self.word_wrap)
+        pop.add_item(t("format.font"), self.action_font)
         pop.popup()
 
     def _open_view_menu(self, anchor: Gtk.Widget) -> None:
-        pop, box = self._begin_menu(anchor)
+        pop = self._begin_menu(anchor, min_width=192)
         t = self.i18n.t
-        self._add_menu_item(
-            box,
-            t("view.zoom_in"),
-            self.zoom_in,
-            pop,
-            "Ctrl+Plus",
-            sensitive=self.zoom_percent < ZOOM_MAX,
-        )
-        self._add_menu_item(
-            box,
-            t("view.zoom_out"),
-            self.zoom_out,
-            pop,
-            "Ctrl+Minus",
-            sensitive=self.zoom_percent > ZOOM_MIN,
-        )
-        self._add_menu_item(
-            box,
-            t("view.zoom_reset"),
-            self.zoom_reset,
-            pop,
-            "Ctrl+0",
-            sensitive=self.zoom_percent != 100,
-        )
-        self._add_menu_sep(box)
-        self._add_menu_item(
-            box,
-            t("view.status_bar"),
-            self.action_toggle_statusbar,
-            pop,
-            checked=self.show_statusbar,
-        )
+
+        def _build_zoom(sub: Win32MenuPopover) -> None:
+            sub.add_item(
+                t("view.zoom_in"),
+                self.zoom_in,
+                shortcut="Ctrl+Plus",
+                sensitive=self.zoom_percent < ZOOM_MAX,
+            )
+            sub.add_item(
+                t("view.zoom_out"),
+                self.zoom_out,
+                shortcut="Ctrl+Minus",
+                sensitive=self.zoom_percent > ZOOM_MIN,
+            )
+            sub.add_item(
+                t("view.zoom_reset"),
+                self.zoom_reset,
+                shortcut="Ctrl+0",
+                sensitive=self.zoom_percent != 100,
+            )
+
+        pop.add_submenu(t("view.zoom"), _build_zoom)
+        pop.add_separator()
+        pop.add_item(t("view.status_bar"), self.action_toggle_statusbar, checked=self.show_statusbar)
         pop.popup()
 
     def _open_help_menu(self, anchor: Gtk.Widget) -> None:
-        pop, box = self._begin_menu(anchor)
-        self._add_menu_item(box, self.i18n.t("help.about"), self.action_about, pop)
+        pop = self._begin_menu(anchor, min_width=196)
+        pop.add_item(self.i18n.t("help.about"), self.action_about)
         pop.popup()
 
-    def _open_eol_menu(self, anchor: Gtk.Widget) -> None:
-        pop, box = self._begin_menu(anchor)
+    def _on_statusbar_context_menu(self, _gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        pop = self._begin_menu(self.statusbar, min_width=184)
         pop.set_position(Gtk.PositionType.TOP)
-        for code, key in (("LF", "status.eol_lf"), ("CRLF", "status.eol_crlf")):
-            self._add_menu_item(
-                box,
-                self.i18n.t(key),
-                lambda c=code: self._set_line_ending(c),
-                pop,
-                checked=(self.line_ending == code),
-            )
-        pop.popup()
+        t = self.i18n.t
 
-    def _open_encoding_menu(self, anchor: Gtk.Widget) -> None:
-        pop, box = self._begin_menu(anchor)
-        pop.set_position(Gtk.PositionType.TOP)
-        for enc in STATUS_ENCODINGS:
-            self._add_menu_item(
-                box,
-                enc,
-                lambda e=enc: self._set_encoding(e),
-                pop,
-                checked=(self.encoding == enc),
-            )
-        pop.popup()
+        def _build_enc(sub: Win32MenuPopover) -> None:
+            for enc in STATUS_ENCODINGS:
+                sub.add_item(
+                    enc,
+                    lambda e=enc: self._set_encoding(e),
+                    checked=(self.encoding == enc),
+                    radio=True,
+                )
+
+        def _build_eol(sub: Win32MenuPopover) -> None:
+            for code, key in (("LF", "status.eol_lf"), ("CRLF", "status.eol_crlf")):
+                sub.add_item(
+                    t(key),
+                    lambda c=code: self._set_line_ending(c),
+                    checked=(self.line_ending == code),
+                    radio=True,
+                )
+
+        pop.add_submenu(t("status.encoding"), _build_enc)
+        pop.add_submenu(t("status.line_ending"), _build_eol)
+        pop.popup_at(x, y)
 
     # ------------------------------------------------------------------
     # Keyboard, Scroll & Drag-and-Drop Handlers
@@ -2590,20 +3091,27 @@ class Aero7NotepadWindow(Aero7AppWindow):
     # Classic Paginated Printing (Gtk.PrintOperation + PangoCairo)
     # ------------------------------------------------------------------
 
+    def _sync_gtk_page_setup(self) -> None:
+        try:
+            ps = self._page_setup or Gtk.PageSetup()
+            ps.set_paper_size(Gtk.PaperSize.new(self._page_paper_key))
+            ps.set_orientation(
+                Gtk.PageOrientation.LANDSCAPE
+                if self._page_landscape
+                else Gtk.PageOrientation.PORTRAIT
+            )
+            ps.set_left_margin(self._page_margins_mm.get("left", 20.0), Gtk.Unit.MM)
+            ps.set_right_margin(self._page_margins_mm.get("right", 20.0), Gtk.Unit.MM)
+            ps.set_top_margin(self._page_margins_mm.get("top", 25.0), Gtk.Unit.MM)
+            ps.set_bottom_margin(self._page_margins_mm.get("bottom", 25.0), Gtk.Unit.MM)
+            self._page_setup = ps
+        except Exception:
+            pass
+
     def action_page_setup(self) -> None:
         if self._loading_active:
             return
-        try:
-            settings = self._print_settings or Gtk.PrintSettings()
-            self._page_setup = Gtk.print_run_page_setup_dialog(self, self._page_setup, settings)
-        except Exception as exc:
-            show_info_dialog(
-                self,
-                self.i18n,
-                self.i18n.t("app.title"),
-                self.i18n.t("err.print_failed", error=str(exc)),
-                icon_name="dialog-error",
-            )
+        Aero7PageSetupDialog(self)
 
     def _build_print_font_desc(self) -> Pango.FontDescription:
         desc = Pango.FontDescription()
@@ -2720,13 +3228,15 @@ class Aero7NotepadWindow(Aero7AppWindow):
             footer_h: float = state["footer_h"]
             body_top: float = state["body_top"]
 
-            # 1. Classic top filename header + hairline divider
+            # 1. Classic top filename/template header + hairline divider
+            hdr_tpl = self._page_header if self._page_header is not None else "&f"
+            hdr_text = hdr_tpl.replace("&f", doc_name).replace("&p", str(page_nr + 1))
             hdr_layout = context.create_pango_layout()
             hdr_layout.set_font_description(hf_font)
             hdr_layout.set_width(int(max(36.0, page_w) * Pango.SCALE))
             hdr_layout.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
             hdr_layout.set_alignment(Pango.Alignment.CENTER)
-            hdr_layout.set_text(doc_name, -1)
+            hdr_layout.set_text(hdr_text, -1)
             cr.set_source_rgb(0.22, 0.26, 0.32)
             cr.move_to(0.0, 0.0)
             PangoCairo.show_layout(cr, hdr_layout)
@@ -2758,7 +3268,10 @@ class Aero7NotepadWindow(Aero7AppWindow):
             cr.line_to(page_w, ftr_rule_y)
             cr.stroke()
 
-            ftr_text = self.i18n.t("print.page_footer", page=page_nr + 1, total=len(pages))
+            if self._page_footer:
+                ftr_text = self._page_footer.replace("&f", doc_name).replace("&p", str(page_nr + 1))
+            else:
+                ftr_text = self.i18n.t("print.page_footer", page=page_nr + 1, total=len(pages))
             ftr_layout = context.create_pango_layout()
             ftr_layout.set_font_description(hf_font)
             ftr_layout.set_width(int(max(36.0, page_w) * Pango.SCALE))
@@ -2813,35 +3326,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
     def action_save_as(self, on_saved: Callable[[], None] | None = None) -> None:
         if self._loading_active:
             return
-        dlg = Gtk.FileDialog()
-        dlg.set_title(self.i18n.t("dlg.save_title"))
-        dlg.set_modal(True)
-        filters, default_filter = self._make_file_filters()
-        dlg.set_filters(filters)
-        dlg.set_default_filter(default_filter)
-
-        if self.current_path is not None:
-            if self.current_path.parent.is_dir():
-                dlg.set_initial_folder(Gio.File.new_for_path(str(self.current_path.parent)))
-            dlg.set_initial_name(self.current_path.name)
-        else:
-            dlg.set_initial_name(f"{self.i18n.t('doc.untitled')}.txt")
-
-        def _done(source: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
-            try:
-                gfile = source.save_finish(res)
-            except GLib.Error:
-                return
-            if gfile is None:
-                return
-            local_path = gfile.get_path()
-            if not local_path:
-                return
-            target = Path(local_path)
-            if self._write_to_path(target) and on_saved is not None:
-                on_saved()
-
-        dlg.save(self, None, _done)
+        Aero7SaveAsDialog(self, on_saved=on_saved)
 
     def _write_to_path(self, path: Path) -> bool:
         start, end = self.buffer.get_bounds()
@@ -2880,13 +3365,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
         return True
 
     def _on_window_destroy(self, _win: Gtk.Widget) -> None:
+        self._close_active_win32_menu()
         self._cancel_active_load(restore_empty=False)
-        if self.gsettings is not None and self._lang_handler_id is not None:
-            try:
-                self.gsettings.disconnect(self._lang_handler_id)
-            except Exception:
-                pass
-            self._lang_handler_id = None
 
         display = Gdk.Display.get_default()
         if display is not None:
@@ -3196,25 +3676,35 @@ class Aero7NotepadWindow(Aero7AppWindow):
         line, col = self.get_cursor_line_col()
         self.lbl_cursor.set_text(self.i18n.t("status.ln_col", line=line, col=col))
 
-    def _update_status_zoom(self) -> None:
-        self.lbl_zoom.set_text(f"{self.zoom_percent}%")
-
-    def _update_status_eol(self) -> None:
+    def _update_status_tooltip(self) -> None:
+        if not hasattr(self, "statusbar"):
+            return
         eol_key = {
             "LF": "status.eol_lf",
             "CRLF": "status.eol_crlf",
             "CR": "status.eol_cr",
         }.get(self.line_ending, "status.eol_lf")
-        self.lbl_eol.set_text(self.i18n.t(eol_key))
+        tip = self.i18n.t(
+            "status.tooltip",
+            enc=self.encoding,
+            eol=self.i18n.t(eol_key),
+            zoom=self.zoom_percent,
+        )
+        self.statusbar.set_tooltip_text(tip)
+        self.lbl_cursor.set_tooltip_text(tip)
+
+    def _update_status_zoom(self) -> None:
+        self._update_status_tooltip()
+
+    def _update_status_eol(self) -> None:
+        self._update_status_tooltip()
 
     def _update_status_encoding(self) -> None:
-        self.lbl_encoding.set_text(self.encoding)
+        self._update_status_tooltip()
 
     def _update_status_all(self) -> None:
         self._update_status_cursor()
-        self._update_status_zoom()
-        self._update_status_eol()
-        self._update_status_encoding()
+        self._update_status_tooltip()
 
     def _on_theme_language_changed(self, _settings: Gio.Settings, _key: str) -> None:
         self.i18n.refresh()
@@ -3241,6 +3731,38 @@ class Aero7NotepadWindow(Aero7AppWindow):
 # ---------------------------------------------------------------------------
 
 
+_CLI_DIALOG_ALIASES: dict[str, str] = {
+    "find": "find",
+    "replace": "replace",
+    "goto": "goto",
+    "font": "font",
+    "page-setup": "page-setup",
+    "pagesetup": "page-setup",
+    "about": "about",
+}
+
+
+def _parse_cli_args(argv: list[str]) -> tuple[list[str], str | None]:
+    file_args: list[str] = []
+    dialog: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i].strip()
+        if arg.startswith("--dialog="):
+            val = arg.split("=", 1)[1].strip().lower()
+            if val in _CLI_DIALOG_ALIASES:
+                dialog = _CLI_DIALOG_ALIASES[val]
+        elif arg == "--dialog" and i + 1 < len(argv):
+            val = argv[i + 1].strip().lower()
+            if val in _CLI_DIALOG_ALIASES:
+                dialog = _CLI_DIALOG_ALIASES[val]
+            i += 1
+        elif not arg.startswith("-"):
+            file_args.append(argv[i])
+        i += 1
+    return file_args, dialog
+
+
 class Aero7NotepadApp(Gtk.Application):
     def __init__(self) -> None:
         super().__init__(
@@ -3254,10 +3776,9 @@ class Aero7NotepadApp(Gtk.Application):
 
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
         argv = command_line.get_arguments()[1:]
+        raw_files, dialog = _parse_cli_args(argv)
         targets: list[Path] = []
-        for arg in argv:
-            if arg.startswith("-"):
-                continue
+        for arg in raw_files:
             try:
                 gfile = command_line.create_file_for_arg(arg)
                 local_path = gfile.get_path()
@@ -3267,11 +3788,15 @@ class Aero7NotepadApp(Gtk.Application):
                 targets.append(Path(arg).expanduser())
 
         if not targets:
-            win = Aero7NotepadWindow(self)
+            win = Aero7NotepadWindow(self, initial_dialog=dialog)
             win.present()
         else:
-            for path in targets:
-                win = Aero7NotepadWindow(self, initial_path=path)
+            for idx, path in enumerate(targets):
+                win = Aero7NotepadWindow(
+                    self,
+                    initial_path=path,
+                    initial_dialog=(dialog if idx == 0 else None),
+                )
                 win.present()
         return 0
 
