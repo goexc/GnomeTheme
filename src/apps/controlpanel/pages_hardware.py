@@ -34,7 +34,7 @@ import threading
 import time
 import zlib
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 import cairo
 import gi
@@ -54,6 +54,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.aero7_window import (  # noqa: E402
     Aero7DialogWindow,
+    Aero7PropertySheetDialog,
     BaseI18n,
     detect_theme_language,
     load_aero7_gsettings,
@@ -723,6 +724,7 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.dlg.dev_props_engine": "Audio Engine:",
         "snd.dlg.dev_props_test": "Test Sound",
         "snd.dlg.sounds_intro": "A sound scheme is a set of sounds applied to events in Windows and programs. You can select an existing scheme or save one you have modified.",
+        "snd.dlg.sounds_change_hint": "To change sounds, click a program event in the following list and then select a sound to apply. You can save the changes as a new sound scheme.",
         "snd.dlg.scheme_accel": "Sound Scheme:",
         "snd.dlg.btn_save_as_accel": "Save As...",
         "snd.dlg.btn_delete_accel": "Delete",
@@ -885,11 +887,11 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "disp.position": "屏幕坐标：",
         "disp.physical": "物理尺寸：",
         "disp.unknown": "未知",
-        "disp.scale_100": "较小 - 100%（默认）",
+        "disp.scale_100": "较小(S) - 100% (默认)",
         "disp.scale_100_desc": "适合 1080p 及原生标准 DPI 显示器的清晰文字比例。",
-        "disp.scale_125": "中等 - 125%",
+        "disp.scale_125": "中等(M) - 125%",
         "disp.scale_125_desc": "推荐用于 2K（2560×1440）高分辨率显示器的舒适阅读比例。",
-        "disp.scale_150": "较大 - 150%",
+        "disp.scale_150": "较大(L) - 150%",
         "disp.scale_150_desc": "适合高分屏或较远观看距离的更大界面字体。",
         "disp.scale_custom_label": "微调文本缩放比例：",
         "disp.scale_reset": "恢复 100%",
@@ -1051,8 +1053,8 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.dlg.tab_recording": "录制",
         "snd.dlg.tab_sounds": "声音",
         "snd.dlg.tab_communications": "通信",
-        "snd.dlg.playback_desc": "在下面选择一个播放设备以修改其设置:",
-        "snd.dlg.recording_desc": "在下面选择一个录制设备以修改其设置:",
+        "snd.dlg.playback_desc": "选择以下播放设备来修改设置:",
+        "snd.dlg.recording_desc": "选择以下录制设备来修改设置:",
         "snd.dlg.dev_default": "默认设备",
         "snd.dlg.dev_ready": "就绪",
         "snd.dlg.dev_muted_tag": "(已静音)",
@@ -1068,14 +1070,15 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.dlg.dev_props_status": "状态:",
         "snd.dlg.dev_props_engine": "音频引擎:",
         "snd.dlg.dev_props_test": "测试音",
-        "snd.dlg.sounds_intro": "声音方案是应用于 Windows 和程序中的事件的一组声音。您可以选择现有方案或保存已修改的方案。",
-        "snd.dlg.scheme_accel": "声音方案(S):",
-        "snd.dlg.btn_save_as_accel": "另存为(A)...",
+        "snd.dlg.sounds_intro": "声音主题是应用于 Windows 和程序事件中的一组声音。您可以选择现有方案或保存修改后的方案。",
+        "snd.dlg.sounds_change_hint": "要更改声音，请单击以下列表中的程序事件，然后选择要应用的声音。您可以将更改保存为新的声音方案。",
+        "snd.dlg.scheme_accel": "声音方案(H):",
+        "snd.dlg.btn_save_as_accel": "另存为(V)...",
         "snd.dlg.btn_delete_accel": "删除(D)",
-        "snd.dlg.play_startup_accel": "播放 Windows 启动声音(W)",
-        "snd.dlg.events_accel": "程序事件(P):",
+        "snd.dlg.play_startup_accel": "播放 Windows 启动声音(P)",
+        "snd.dlg.events_accel": "程序事件(E):",
         "snd.dlg.tree_root_windows": "Windows",
-        "snd.dlg.sounds_file_accel": "声音(N):",
+        "snd.dlg.sounds_file_accel": "声音(S):",
         "snd.dlg.btn_test_t": "测试(T)",
         "snd.dlg.btn_browse_b": "浏览(B)...",
         "snd.dlg.comm_intro": "当使用计算机拨打或接听电话时，Windows 可以自动调整不同声音的音量。",
@@ -1096,7 +1099,7 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.hub.customize_events_link": "自定义事件音效...",
         "snd.hub.recording_link": "录制设备...",
         "snd.hub.comm_link": "通信设置...",
-        "disp.win7_heading": "使屏幕上的内容更易于阅读",
+        "disp.win7_heading": "使阅读屏幕上的内容更容易",
         "disp.win7_intro": "通过选择其中一个选项，可以更改屏幕上的文本大小以及其他项。",
         "disp.preview_label": "预览",
         "disp.btn_apply": "应用(A)",
@@ -1415,13 +1418,14 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.dlg.dev_props_engine": "音訊引擎:",
         "snd.dlg.dev_props_test": "測試音效",
         "snd.dlg.sounds_intro": "音效配置是一組套用到 Windows 與程式事件的音效。您可以選取現有的配置，或是儲存已修改的配置。",
-        "snd.dlg.scheme_accel": "音效配置(S):",
-        "snd.dlg.btn_save_as_accel": "另存新檔(A)...",
+        "snd.dlg.sounds_change_hint": "若要變更音效，請按一下下列清單中的程式事件，然後選取要套用的音效。您可以將變更儲存為新的音效配置。",
+        "snd.dlg.scheme_accel": "音效配置(H):",
+        "snd.dlg.btn_save_as_accel": "另存新檔(V)...",
         "snd.dlg.btn_delete_accel": "刪除(D)",
-        "snd.dlg.play_startup_accel": "播放 Windows 啟動音效(W)",
-        "snd.dlg.events_accel": "程式事件(P):",
+        "snd.dlg.play_startup_accel": "播放 Windows 啟動音效(P)",
+        "snd.dlg.events_accel": "程式事件(E):",
         "snd.dlg.tree_root_windows": "Windows",
-        "snd.dlg.sounds_file_accel": "音效(N):",
+        "snd.dlg.sounds_file_accel": "音效(S):",
         "snd.dlg.btn_test_t": "測試(T)",
         "snd.dlg.btn_browse_b": "瀏覽(B)...",
         "snd.dlg.comm_intro": "當您使用電腦撥打或接聽電話時，Windows 可以自動調整不同音效的音量。",
@@ -1761,13 +1765,14 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.dlg.dev_props_engine": "オーディオ エンジン:",
         "snd.dlg.dev_props_test": "テスト",
         "snd.dlg.sounds_intro": "サウンド設定は、Windows やプログラムのイベントに適用されるサウンドの組み合わせです。既存の設定を選択するか、変更した設定を保存できます。",
-        "snd.dlg.scheme_accel": "サウンド設定(S):",
-        "snd.dlg.btn_save_as_accel": "名前を付けて保存(A)...",
+        "snd.dlg.sounds_change_hint": "サウンドを変更するには、下の一覧でプログラム イベントをクリックし、適用するサウンドを選択します。変更内容は新しいサウンド設定として保存できます。",
+        "snd.dlg.scheme_accel": "サウンド設定(H):",
+        "snd.dlg.btn_save_as_accel": "名前を付けて保存(V)...",
         "snd.dlg.btn_delete_accel": "削除(D)",
-        "snd.dlg.play_startup_accel": "Windows スタートアップのサウンドを再生する(W)",
-        "snd.dlg.events_accel": "プログラム イベント(P):",
+        "snd.dlg.play_startup_accel": "Windows スタートアップのサウンドを再生する(P)",
+        "snd.dlg.events_accel": "プログラム イベント(E):",
         "snd.dlg.tree_root_windows": "Windows",
-        "snd.dlg.sounds_file_accel": "サウンド(N):",
+        "snd.dlg.sounds_file_accel": "サウンド(S):",
         "snd.dlg.btn_test_t": "テスト(T)",
         "snd.dlg.btn_browse_b": "参照(B)...",
         "snd.dlg.comm_intro": "PC を使用して電話をかけたり受けたりしている場合、Windows は自動的に他のサウンドの音量を調整できます。",
@@ -2107,13 +2112,14 @@ HW_STRINGS: dict[str, dict[str, str]] = {
         "snd.dlg.dev_props_engine": "오디오 엔진:",
         "snd.dlg.dev_props_test": "테스트 소리",
         "snd.dlg.sounds_intro": "소리 구성표는 Windows 및 프로그램의 이벤트에 적용되는 소리 집합입니다. 기존 구성표를 선택하거나 수정한 구성표를 저장할 수 있습니다.",
-        "snd.dlg.scheme_accel": "소리 구성표(S):",
-        "snd.dlg.btn_save_as_accel": "다른 이름으로 저장(A)...",
+        "snd.dlg.sounds_change_hint": "소리를 변경하려면 다음 목록에서 프로그램 이벤트를 클릭한 다음 적용할 소리를 선택하십시오. 변경 내용을 새 소리 구성표로 저장할 수 있습니다.",
+        "snd.dlg.scheme_accel": "소리 구성표(H):",
+        "snd.dlg.btn_save_as_accel": "다른 이름으로 저장(V)...",
         "snd.dlg.btn_delete_accel": "삭제(D)",
-        "snd.dlg.play_startup_accel": "Windows 시작 소리 재생(W)",
-        "snd.dlg.events_accel": "프로그램 이벤트(P):",
+        "snd.dlg.play_startup_accel": "Windows 시작 소리 재생(P)",
+        "snd.dlg.events_accel": "프로그램 이벤트(E):",
         "snd.dlg.tree_root_windows": "Windows",
-        "snd.dlg.sounds_file_accel": "소리(N):",
+        "snd.dlg.sounds_file_accel": "소리(S):",
         "snd.dlg.btn_test_t": "테스트(T)",
         "snd.dlg.btn_browse_b": "찾아보기(B)...",
         "snd.dlg.comm_intro": "PC를 사용하여 전화를 걸거나 받을 때 Windows에서 자동으로 다른 소리의 볼륨을 조절할 수 있습니다.",
@@ -3115,6 +3121,15 @@ def get_active_sound_scheme_summary() -> tuple[str, str]:
     return (scheme_id, label)
 
 
+def get_active_sound_scheme_id() -> str:
+    """
+    Frozen cross-track contract (M13 §1.3 -> Personalization theme matcher).
+    Returns the active sound scheme ID (e.g. 'Aero7-Sounds', '__none__', or custom ID).
+    """
+    scheme_id, _label = get_active_sound_scheme_summary()
+    return scheme_id
+
+
 def apply_sound_scheme(scheme_id: str) -> bool:
     """
     Frozen cross-track contract (M9.4 -> Personalization themes & Sound page).
@@ -3511,6 +3526,49 @@ def _probe_mutter_display_config() -> dict[str, dict[str, Any]]:
     return info
 
 
+def detect_display_session_type(
+    env: Mapping[str, str] | None = None,
+    gdk_display: Any = None,
+) -> str:
+    """
+    Detect the active graphical display session protocol accurately on GNOME Wayland / X11.
+
+    Prioritizes `WAYLAND_DISPLAY` over `XDG_SESSION_TYPE` because detached or remote-launched
+    Wayland apps (e.g., via runuser/systemd/SSH helpers) may inherit `XDG_SESSION_TYPE=tty`
+    even while connected to an active Wayland compositor (`WAYLAND_DISPLAY=wayland-0`).
+    """
+    src = os.environ if env is None else env
+    if (src.get("WAYLAND_DISPLAY") or "").strip():
+        return "Wayland"
+
+    xdg = (src.get("XDG_SESSION_TYPE") or "").strip().lower()
+    if xdg == "wayland":
+        return "Wayland"
+    if xdg == "x11":
+        return "X11"
+    if xdg == "mir":
+        return "Mir"
+
+    disp = gdk_display
+    if disp is None and env is None:
+        try:
+            disp = Gdk.Display.get_default()
+        except Exception:
+            disp = None
+    if disp is not None:
+        disp_type = type(disp).__name__.lower()
+        if "wayland" in disp_type:
+            return "Wayland"
+        if "x11" in disp_type:
+            return "X11"
+
+    if (src.get("DISPLAY") or "").strip():
+        return "X11"
+    if xdg:
+        return xdg.upper()
+    return "Wayland"
+
+
 def collect_display_info() -> dict[str, Any]:
     monitors_out: list[dict[str, Any]] = []
     mutter_map = _probe_mutter_display_config()
@@ -3601,7 +3659,7 @@ def collect_display_info() -> dict[str, Any]:
         except Exception:
             pass
 
-    session = (os.environ.get("XDG_SESSION_TYPE") or "wayland").upper()
+    session = detect_display_session_type(gdk_display=display)
     return {
         "monitors": monitors_out,
         "fractional": fractional,
@@ -3612,7 +3670,7 @@ def collect_display_info() -> dict[str, Any]:
 def make_monitor_topology_widget(monitors: list[dict[str, Any]]) -> Gtk.DrawingArea:
     """Classic Windows 7 Screen Resolution glossy blue monitor layout diagram."""
     da = Gtk.DrawingArea()
-    da.set_content_height(124)
+    da.set_content_height(110)
     da.set_hexpand(True)
 
     def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
@@ -5120,90 +5178,36 @@ _SOUND_PROPS_TAB_INDEX: dict[str, int] = {
 
 _HW_LOCAL_CSS = """
 /* Scoped Win7 Classic 4-Tab Sound Properties Dialog & De-Cardified Hardware Pages (priority 818) */
-window.aero7-sound-props-dialog .sp-shell {
-  background-color: #f0f0f0;
-  padding: 8px 10px 0 10px;
-}
-
-window.aero7-sound-props-dialog notebook.sp-notebook > header {
-  background-color: #f0f0f0;
-  border-bottom: 1px solid #898c95;
-  padding: 0 2px 0 2px;
-}
-
-window.aero7-sound-props-dialog notebook.sp-notebook > header > tabs > tab {
-  min-height: 24px;
-  padding: 2px 11px;
-  margin-right: 1px;
-  border-radius: 2px 2px 0 0;
-  border: 1px solid #898c95;
-  border-bottom: none;
-  background-color: #ebebeb;
-  background-image: linear-gradient(
-    to bottom,
-    #f2f2f2 0%,
-    #ebebeb 47%,
-    #dddddd 50%,
-    #cfcfcf 100%
-  );
-  color: #141c24;
-  font-size: 9.3pt;
-  font-weight: 400;
-}
-
-window.aero7-sound-props-dialog notebook.sp-notebook > header > tabs > tab:hover {
-  border-color: #3c7fb1;
-  background-image: linear-gradient(
-    to bottom,
-    #eaf6fd 0%,
-    #d9f0fc 47%,
-    #bee6fd 50%,
-    #a7d9f5 100%
-  );
-}
-
-window.aero7-sound-props-dialog notebook.sp-notebook > header > tabs > tab:checked {
-  background-color: #ffffff;
-  background-image: none;
-  border-color: #898c95;
-  color: #0b1420;
-  font-weight: 400;
-  margin-bottom: -1px;
-  padding-bottom: 4px;
-}
-
-window.aero7-sound-props-dialog notebook.sp-notebook > stack {
-  background-color: #ffffff;
-  border: 1px solid #898c95;
-  border-top: none;
+window.aero7-sound-props-dialog .aero7-win7-propsheet {
+  padding: 8px 10px 8px 10px;
 }
 
 window.aero7-sound-props-dialog .sp-tab-body {
-  padding: 12px 14px 12px 14px;
+  padding: 10px 12px 10px 12px;
   background-color: #ffffff;
   color: #141c24;
 }
 
 window.aero7-sound-props-dialog label.sp-desc {
   color: #141c24;
-  font-size: 9.0pt;
+  font-size: 8.8pt;
 }
 
 window.aero7-sound-props-dialog label.sp-field-lbl {
   color: #141c24;
-  font-size: 9.0pt;
+  font-size: 8.8pt;
   font-weight: 400;
 }
 
 window.aero7-sound-props-dialog label.sp-dev-title {
   color: #101820;
-  font-size: 9.2pt;
+  font-size: 9.0pt;
   font-weight: 400;
 }
 
 window.aero7-sound-props-dialog label.sp-dev-sub {
   color: #4c5866;
-  font-size: 8.4pt;
+  font-size: 8.3pt;
   font-weight: 400;
 }
 
@@ -5216,61 +5220,71 @@ window.aero7-sound-props-dialog .sp-sunken-scroll {
   background-color: #ffffff;
 }
 
-window.aero7-sound-props-dialog listbox.sp-device-list {
+window.aero7-sound-props-dialog list.sp-device-list,
+window.aero7-sound-props-dialog .sp-device-list {
   background-color: #ffffff;
   color: #101820;
 }
 
-window.aero7-sound-props-dialog listbox.sp-device-list > row {
-  padding: 6px 10px;
+window.aero7-sound-props-dialog list.sp-device-list > row {
+  padding: 5px 8px;
   border-bottom: 1px solid #f0f3f7;
   background-color: #ffffff;
+  background-image: none;
   color: #101820;
 }
 
-window.aero7-sound-props-dialog listbox.sp-device-list > row:hover {
+window.aero7-sound-props-dialog list.sp-device-list > row:hover {
   background-color: #edf6ff;
+  background-image: none;
 }
 
-window.aero7-sound-props-dialog listbox.sp-device-list > row:selected {
+window.aero7-sound-props-dialog list.sp-device-list > row:selected,
+window.aero7-sound-props-dialog list.sp-device-list > row:selected:hover {
   background-color: #cde6ff;
+  background-image: none;
   color: #0b1420;
   border: 1px solid #84bce8;
 }
 
-window.aero7-sound-props-dialog listbox.sp-device-list > row:selected label.sp-dev-title,
-window.aero7-sound-props-dialog listbox.sp-device-list > row:selected label.sp-dev-sub {
+window.aero7-sound-props-dialog list.sp-device-list > row:selected label.sp-dev-title,
+window.aero7-sound-props-dialog list.sp-device-list > row:selected label.sp-dev-sub {
   color: #0b1420;
 }
 
-window.aero7-sound-props-dialog listbox.sp-tree-list {
+window.aero7-sound-props-dialog list.sp-tree-list,
+window.aero7-sound-props-dialog .sp-tree-list {
   background-color: #ffffff;
   color: #101820;
 }
 
-window.aero7-sound-props-dialog listbox.sp-tree-list > row {
-  min-height: 20px;
-  padding: 0 6px;
+window.aero7-sound-props-dialog list.sp-tree-list > row {
+  min-height: 19px;
+  padding: 0 5px;
   background-color: #ffffff;
+  background-image: none;
   color: #101820;
 }
 
-window.aero7-sound-props-dialog listbox.sp-tree-list > row:hover {
+window.aero7-sound-props-dialog list.sp-tree-list > row:hover {
   background-color: #edf6ff;
+  background-image: none;
 }
 
-window.aero7-sound-props-dialog listbox.sp-tree-list > row:selected {
+window.aero7-sound-props-dialog list.sp-tree-list > row:selected,
+window.aero7-sound-props-dialog list.sp-tree-list > row:selected:hover {
   background-color: #3399ff;
+  background-image: none;
   color: #ffffff;
 }
 
-window.aero7-sound-props-dialog listbox.sp-tree-list > row:selected label {
+window.aero7-sound-props-dialog list.sp-tree-list > row:selected label {
   color: #ffffff;
 }
 
 window.aero7-sound-props-dialog dropdown.sp-dropdown > button {
-  min-height: 24px;
-  padding: 1px 8px;
+  min-height: 23px;
+  padding: 1px 7px;
   border-radius: 2px;
   border: 1px solid #7f9db9;
   background-color: #ffffff;
@@ -5282,7 +5296,7 @@ window.aero7-sound-props-dialog dropdown.sp-dropdown > button {
     #f0f5fa 100%
   );
   color: #101820;
-  font-size: 9.0pt;
+  font-size: 8.8pt;
 }
 
 window.aero7-sound-props-dialog dropdown.sp-dropdown > button:hover {
@@ -5296,36 +5310,67 @@ window.aero7-sound-props-dialog dropdown.sp-dropdown > button:hover {
   );
 }
 
-window.aero7-sound-props-dialog .sp-footer {
-  padding: 9px 10px 10px 10px;
-  background-color: #f0f0f0;
-  border-top: none;
-  box-shadow: none;
-}
-
 window.aero7-sound-props-dialog button.sp-btn {
-  min-width: 78px;
-  min-height: 24px;
-  padding: 2px 10px;
-  font-size: 9.0pt;
+  min-width: 72px;
+  min-height: 23px;
+  padding: 1px 8px;
+  font-size: 8.8pt;
 }
 
 window.aero7-sound-props-dialog button.sp-btn-wide {
-  min-width: 94px;
-  min-height: 24px;
-  padding: 2px 10px;
-  font-size: 9.0pt;
+  min-width: 88px;
+  min-height: 23px;
+  padding: 1px 8px;
+  font-size: 8.8pt;
 }
 
 window.aero7-sound-props-dialog checkbutton.sp-comm-radio {
   padding: 3px 0;
   color: #141c24;
-  font-size: 9.2pt;
+  font-size: 8.9pt;
+}
+
+/* Authentic Win7 Radio Buttons with clean indicator-to-label gap across Hardware pages & dialogs */
+checkbutton.hw-win7-radio {
+  padding: 2px 4px 2px 0;
+  color: #141c24;
+  font-size: 9.3pt;
+}
+
+checkbutton.hw-win7-radio > radio {
+  min-width: 14px;
+  min-height: 14px;
+  margin-right: 7px;
+  border-radius: 999px;
+  border: 1px solid #8e8f8f;
+  background-color: #ffffff;
+  background-image: linear-gradient(to bottom, #e6e9ed 0%, #ffffff 100%);
+  color: transparent;
+  -gtk-icon-source: none;
+}
+
+checkbutton.hw-win7-radio:hover > radio {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(to bottom, #def1fd 0%, #ffffff 100%);
+}
+
+checkbutton.hw-win7-radio > radio:checked {
+  border-color: #3c7fb1;
+  color: transparent;
+  -gtk-icon-source: none;
+  background-image: radial-gradient(
+    circle at 38% 36%,
+    #78c8ff 0%,
+    #2484d8 30%,
+    #1458a4 44%,
+    #ffffff 50%,
+    #f2f7fc 100%
+  );
 }
 
 /* De-Cardified Win7 Hardware Sub-Page Primitives (Sound / Display / Mouse / Default Programs) */
 .hw-win7-action-entry {
-  padding: 5px 2px;
+  padding: 3px 2px;
   background-color: transparent;
   border: none;
 }
@@ -5341,7 +5386,7 @@ button.hw-win7-action-link {
   background-image: none;
   box-shadow: none;
   color: #0066cc;
-  font-size: 10.2pt;
+  font-size: 10.0pt;
   font-weight: 400;
 }
 
@@ -5360,7 +5405,7 @@ button.hw-win7-action-link:hover label {
 
 label.hw-win7-action-desc {
   color: #2b3440;
-  font-size: 8.8pt;
+  font-size: 8.7pt;
 }
 
 label.hw-win7-meta-text {
@@ -5372,7 +5417,7 @@ label.hw-win7-meta-text {
   min-height: 1px;
   margin-top: 8px;
   margin-bottom: 8px;
-  background-color: #d8e1ec;
+  background-color: #d6dfee;
 }
 
 .hw-win7-flat-block {
@@ -5381,9 +5426,15 @@ label.hw-win7-meta-text {
   border: none;
 }
 
+label.hw-disp-preview-hdr {
+  color: #1e395b;
+  font-size: 9.2pt;
+  font-weight: 400;
+}
+
 .hw-win7-preview-rule {
   min-height: 1px;
-  background-color: #d5dfe5;
+  background-color: #c4d2e2;
 }
 
 label.hw-disp-scale-100 {
@@ -5420,6 +5471,11 @@ label.hw-disp-scale-150 {
   border-bottom: 1px solid #d0d8e2;
 }
 
+.hw-win7-assoc-hdr-sep {
+  min-width: 1px;
+  background-color: #d0d8e2;
+}
+
 label.hw-win7-assoc-hdr-lbl {
   color: #3e4e60;
   font-size: 8.5pt;
@@ -5427,7 +5483,7 @@ label.hw-win7-assoc-hdr-lbl {
 }
 
 .hw-win7-assoc-row {
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-bottom: 1px solid #edf2f7;
   background-color: #ffffff;
 }
@@ -5747,30 +5803,339 @@ def _make_sound_comm_icon() -> Gtk.DrawingArea:
     return da
 
 
-def _make_display_scale_preview_widget(get_scale: Callable[[], float]) -> Gtk.DrawingArea:
-    """1:1 Windows 7 Display page miniature desktop & scaling ruler preview (win7_ref_b3_display)."""
+def _make_win7_hw_cairo_icon(kind: str, size: int = 36) -> Gtk.DrawingArea:
+    """
+    Full-color procedural Windows 7 Aero Control Panel icon renderer (zero symbolic fallback).
+    Guaranteed crisp glossy Aero appearance in both Pure-OSS and BYOA modes for:
+      - 'sound_schemes'  : Silver metallic Win7 speaker + floating glossy cobalt-blue musical notes
+      - 'sound_devices'  : Angled Win7 glossy desktop speaker cabinet with silver woofer ring & green LED
+      - 'sound_volume'   : Glossy metallic Win7 speaker cone + vivid azure soundwave arcs
+      - 'sound_mic'      : Chrome studio microphone on dark metallic desktop stand
+      - 'default_access' : Miniature Win7 Aero window frame + emerald-green checkmark badge (win7_ref_b3_defaults)
+    """
     da = Gtk.DrawingArea()
-    da.set_content_width(214)
-    da.set_content_height(126)
-    da.set_halign(Gtk.Align.START)
+    da.set_content_width(size)
+    da.set_content_height(size)
+    da.set_halign(Gtk.Align.CENTER)
+    da.set_valign(Gtk.Align.CENTER)
+
+    def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        s = min(w, h) / 36.0
+        cr.save()
+        cr.translate((w - 36.0 * s) / 2.0, (h - 36.0 * s) / 2.0)
+        cr.scale(s, s)
+
+        if kind in ("sound_schemes", "sound_volume"):
+            # Subtle soft floor shadow
+            cr.save()
+            cr.translate(16.0, 31.5)
+            cr.scale(1.0, 0.25)
+            sh = cairo.RadialGradient(0, 0, 2, 0, 0, 12)
+            sh.add_color_stop_rgba(0.0, 0.08, 0.14, 0.24, 0.26)
+            sh.add_color_stop_rgba(1.0, 0.08, 0.14, 0.24, 0.0)
+            cr.set_source(sh)
+            cr.arc(0, 0, 12, 0, math.tau)
+            cr.fill()
+            cr.restore()
+
+            # Classic Win7 silver-grey metallic speaker cabinet & cone
+            cr.move_to(3.0, 14.0)
+            cr.line_to(9.5, 14.0)
+            cr.line_to(18.5, 7.0)
+            cr.line_to(18.5, 29.0)
+            cr.line_to(9.5, 22.5)
+            cr.line_to(3.0, 22.5)
+            cr.close_path()
+            body_g = cairo.LinearGradient(3.0, 7.0, 18.5, 29.0)
+            body_g.add_color_stop_rgb(0.0, 0.96, 0.98, 1.0)
+            body_g.add_color_stop_rgb(0.38, 0.78, 0.84, 0.90)
+            body_g.add_color_stop_rgb(0.75, 0.56, 0.64, 0.72)
+            body_g.add_color_stop_rgb(1.0, 0.42, 0.50, 0.58)
+            cr.set_source(body_g)
+            cr.fill_preserve()
+            cr.set_line_width(1.1)
+            cr.set_source_rgb(0.28, 0.36, 0.46)
+            cr.stroke()
+
+            # Front oval speaker bezel + dark slate driver dome
+            cr.save()
+            cr.translate(18.8, 18.0)
+            cr.scale(0.36, 1.0)
+            rim_g = cairo.LinearGradient(0, -10.5, 0, 10.5)
+            rim_g.add_color_stop_rgb(0.0, 0.88, 0.93, 0.98)
+            rim_g.add_color_stop_rgb(0.5, 0.44, 0.54, 0.66)
+            rim_g.add_color_stop_rgb(1.0, 0.72, 0.80, 0.88)
+            cr.arc(0, 0, 10.2, 0, math.tau)
+            cr.set_source(rim_g)
+            cr.fill_preserve()
+            cr.set_line_width(1.6)
+            cr.set_source_rgb(0.26, 0.34, 0.44)
+            cr.stroke()
+            cr.arc(0, 0, 5.2, 0, math.tau)
+            cr.set_source_rgb(0.24, 0.34, 0.46)
+            cr.fill()
+            cr.restore()
+
+            if kind == "sound_schemes":
+                # Vivid Win7 cobalt-azure paired eighth musical notes floating right
+                note_g = cairo.LinearGradient(22.0, 4.0, 33.0, 26.0)
+                note_g.add_color_stop_rgb(0.0, 0.34, 0.76, 1.0)
+                note_g.add_color_stop_rgb(0.55, 0.12, 0.50, 0.92)
+                note_g.add_color_stop_rgb(1.0, 0.06, 0.32, 0.72)
+                cr.set_source(note_g)
+                # Beam + stems
+                cr.move_to(24.5, 10.5)
+                cr.line_to(33.2, 7.6)
+                cr.line_to(33.2, 11.0)
+                cr.line_to(24.5, 13.8)
+                cr.close_path()
+                cr.fill()
+                cr.set_line_width(2.0)
+                cr.move_to(25.3, 12.2)
+                cr.line_to(25.3, 24.5)
+                cr.move_to(32.3, 9.6)
+                cr.line_to(32.3, 21.8)
+                cr.stroke()
+                # Glossy note heads
+                for nx, ny in ((23.4, 24.8), (30.4, 22.1)):
+                    cr.save()
+                    cr.translate(nx, ny)
+                    cr.rotate(-0.32)
+                    cr.scale(1.25, 0.85)
+                    cr.arc(0, 0, 2.7, 0, math.tau)
+                    cr.set_source(note_g)
+                    cr.fill_preserve()
+                    cr.set_line_width(0.75)
+                    cr.set_source_rgb(0.05, 0.24, 0.54)
+                    cr.stroke()
+                    cr.restore()
+            else:
+                # 3 glossy azure-cyan concentric soundwave arcs
+                cr.set_line_cap(cairo.LINE_CAP_ROUND)
+                for rad, lw, col in (
+                    (5.2, 2.0, (0.14, 0.62, 0.96, 0.96)),
+                    (8.8, 2.0, (0.18, 0.56, 0.92, 0.82)),
+                    (12.4, 1.8, (0.26, 0.66, 0.96, 0.56)),
+                ):
+                    cr.set_source_rgba(*col)
+                    cr.set_line_width(lw)
+                    cr.arc(19.5, 18.0, rad, -0.78, 0.78)
+                    cr.stroke()
+
+        elif kind == "sound_devices":
+            # Classic Win7 angled desktop stereo speaker enclosure (matches win7_ref_b3_sound_playback)
+            cr.save()
+            cr.translate(18.0, 32.5)
+            cr.scale(1.0, 0.24)
+            sh = cairo.RadialGradient(0, 0, 2, 0, 0, 12)
+            sh.add_color_stop_rgba(0.0, 0.08, 0.14, 0.22, 0.30)
+            sh.add_color_stop_rgba(1.0, 0.08, 0.14, 0.22, 0.0)
+            cr.set_source(sh)
+            cr.arc(0, 0, 12, 0, math.tau)
+            cr.fill()
+            cr.restore()
+
+            # Stand foot
+            cr.rectangle(11.0, 28.5, 14.0, 3.2)
+            cr.set_source_rgb(0.42, 0.48, 0.56)
+            cr.fill()
+
+            # Speaker cabinet body with rounded top
+            bx, by, bw, bh, r = 8.0, 4.0, 20.0, 25.5, 3.5
+            cr.new_sub_path()
+            cr.arc(bx + bw - r, by + r, r, -math.pi / 2, 0)
+            cr.arc(bx + bw - r, by + bh - r, r, 0, math.pi / 2)
+            cr.arc(bx + r, by + bh - r, r, math.pi / 2, math.pi)
+            cr.arc(bx + r, by + r, r, math.pi, 3 * math.pi / 2)
+            cr.close_path()
+            cab = cairo.LinearGradient(bx, by, bx + bw, by + bh)
+            cab.add_color_stop_rgb(0.0, 0.86, 0.90, 0.94)
+            cab.add_color_stop_rgb(0.32, 0.56, 0.62, 0.69)
+            cab.add_color_stop_rgb(0.85, 0.32, 0.38, 0.45)
+            cab.add_color_stop_rgb(1.0, 0.24, 0.28, 0.35)
+            cr.set_source(cab)
+            cr.fill_preserve()
+            cr.set_line_width(1.1)
+            cr.set_source_rgb(0.20, 0.25, 0.32)
+            cr.stroke()
+
+            # Tweeter cone (top)
+            cr.arc(18.0, 10.5, 3.3, 0, math.tau)
+            cr.set_source_rgb(0.20, 0.26, 0.34)
+            cr.fill_preserve()
+            cr.set_line_width(0.9)
+            cr.set_source_rgb(0.84, 0.89, 0.94)
+            cr.stroke()
+
+            # Main silver-rimmed woofer cone (bottom)
+            wg = cairo.RadialGradient(16.5, 18.8, 1.0, 18.0, 20.2, 6.8)
+            wg.add_color_stop_rgb(0.0, 0.60, 0.72, 0.86)
+            wg.add_color_stop_rgb(0.55, 0.24, 0.32, 0.42)
+            wg.add_color_stop_rgb(1.0, 0.14, 0.18, 0.26)
+            cr.arc(18.0, 20.2, 6.4, 0, math.tau)
+            cr.set_source(wg)
+            cr.fill_preserve()
+            cr.set_line_width(1.4)
+            cr.set_source_rgb(0.82, 0.88, 0.94)
+            cr.stroke()
+            # Dust cap
+            cr.arc(18.0, 20.2, 2.2, 0, math.tau)
+            cr.set_source_rgb(0.76, 0.84, 0.92)
+            cr.fill()
+            # Emerald power LED
+            cr.arc(24.2, 26.8, 1.3, 0, math.tau)
+            cr.set_source_rgb(0.20, 0.86, 0.36)
+            cr.fill()
+
+        elif kind == "sound_mic":
+            # Glossy Win7 silver-chrome desktop studio microphone
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            # Base plate
+            cr.save()
+            cr.translate(18.0, 30.2)
+            cr.scale(1.0, 0.38)
+            cr.arc(0, 0, 9.5, 0, math.tau)
+            bg = cairo.LinearGradient(-9, 0, 9, 0)
+            bg.add_color_stop_rgb(0.0, 0.38, 0.45, 0.54)
+            bg.add_color_stop_rgb(0.5, 0.68, 0.75, 0.82)
+            bg.add_color_stop_rgb(1.0, 0.30, 0.36, 0.44)
+            cr.set_source(bg)
+            cr.fill_preserve()
+            cr.set_line_width(1.5)
+            cr.set_source_rgb(0.20, 0.26, 0.34)
+            cr.stroke()
+            cr.restore()
+            # Stem & cradle
+            cr.set_source_rgb(0.36, 0.44, 0.54)
+            cr.set_line_width(2.2)
+            cr.move_to(18.0, 23.0)
+            cr.line_to(18.0, 29.0)
+            cr.stroke()
+            cr.arc(18.0, 15.5, 7.6, 0.22, math.pi - 0.22)
+            cr.set_line_width(1.8)
+            cr.stroke()
+            # Capsule body
+            cr.save()
+            cr.translate(18.0, 13.0)
+            cr.scale(0.66, 1.0)
+            mg = cairo.LinearGradient(-7, -8, 7, 8)
+            mg.add_color_stop_rgb(0.0, 0.96, 0.98, 1.0)
+            mg.add_color_stop_rgb(0.45, 0.68, 0.76, 0.86)
+            mg.add_color_stop_rgb(1.0, 0.36, 0.44, 0.56)
+            cr.arc(0, 0, 7.8, 0, math.tau)
+            cr.set_source(mg)
+            cr.fill_preserve()
+            cr.set_line_width(1.2)
+            cr.set_source_rgb(0.24, 0.32, 0.42)
+            cr.stroke()
+            cr.restore()
+            # Grille horizontal lines
+            cr.set_source_rgba(0.20, 0.28, 0.38, 0.45)
+            cr.set_line_width(0.85)
+            for gy in (9.0, 11.5, 14.0):
+                cr.move_to(14.0, gy)
+                cr.line_to(22.0, gy)
+            cr.stroke()
+
+        elif kind == "default_access":
+            # 1:1 Win7 Default Programs #4 icon: Glossy Aero mini window + emerald checkmark badge
+            wx, wy, ww, wh = 2.5, 4.0, 26.5, 22.0
+            # Soft drop shadow
+            cr.rectangle(wx + 1.5, wy + 2.0, ww, wh)
+            cr.set_source_rgba(0.08, 0.16, 0.28, 0.18)
+            cr.fill()
+            # Outer Aero window frame
+            wg = cairo.LinearGradient(wx, wy, wx, wy + wh)
+            wg.add_color_stop_rgb(0.0, 0.68, 0.85, 0.98)
+            wg.add_color_stop_rgb(0.32, 0.44, 0.70, 0.93)
+            wg.add_color_stop_rgb(1.0, 0.34, 0.58, 0.84)
+            cr.rectangle(wx, wy, ww, wh)
+            cr.set_source(wg)
+            cr.fill_preserve()
+            cr.set_line_width(1.0)
+            cr.set_source_rgb(0.20, 0.42, 0.66)
+            cr.stroke()
+            # Crisp red miniature close capsule on top-right
+            cr.rectangle(wx + ww - 6.5, wy + 1.2, 5.0, 3.6)
+            cr.set_source_rgb(0.84, 0.30, 0.24)
+            cr.fill()
+            # White interior client area
+            cr.rectangle(wx + 2.2, wy + 6.2, ww - 4.4, wh - 8.4)
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.fill_preserve()
+            cr.set_line_width(0.6)
+            cr.set_source_rgb(0.62, 0.72, 0.84)
+            cr.stroke()
+            # Mini sidebar + blue list lines inside window
+            cr.rectangle(wx + 2.5, wy + 6.5, 6.2, wh - 9.0)
+            cr.set_source_rgb(0.91, 0.95, 0.99)
+            cr.fill()
+            cr.set_source_rgb(0.26, 0.56, 0.86)
+            cr.set_line_width(1.4)
+            for ly in (13.8, 17.6, 21.4):
+                cr.move_to(wx + 10.6, ly)
+                cr.line_to(wx + ww - 4.5, ly)
+            cr.stroke()
+            # Bottom-right glossy emerald Win7 checkmark badge
+            cx, cy, r = 26.8, 25.4, 6.8
+            cr.arc(cx, cy, r + 1.0, 0, math.tau)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
+            cr.fill()
+            cg = cairo.LinearGradient(cx, cy - r, cx, cy + r)
+            cg.add_color_stop_rgb(0.0, 0.40, 0.88, 0.42)
+            cg.add_color_stop_rgb(0.48, 0.16, 0.70, 0.22)
+            cg.add_color_stop_rgb(1.0, 0.08, 0.52, 0.14)
+            cr.arc(cx, cy, r, 0, math.tau)
+            cr.set_source(cg)
+            cr.fill_preserve()
+            cr.set_line_width(0.9)
+            cr.set_source_rgb(0.08, 0.40, 0.12)
+            cr.stroke()
+            cr.arc(cx, cy - r * 0.26, r * 0.58, math.pi, math.tau)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.36)
+            cr.fill()
+            cr.set_source_rgb(1.0, 1.0, 1.0)
+            cr.set_line_width(2.1)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_join(cairo.LINE_JOIN_ROUND)
+            cr.move_to(cx - 3.3, cy + 0.1)
+            cr.line_to(cx - 0.8, cy + 2.8)
+            cr.line_to(cx + 3.6, cy - 2.6)
+            cr.stroke()
+
+        cr.restore()
+
+    da.set_draw_func(_draw)
+    return da
+
+
+def _make_display_scale_preview_widget(get_scale: Callable[[], float]) -> Gtk.DrawingArea:
+    """1:1 Windows 7 Display page miniature light-blue Aero desktop preview (win7_ref_b3_display)."""
+    da = Gtk.DrawingArea()
+    da.set_content_width(164)
+    da.set_content_height(114)
+    da.set_halign(Gtk.Align.CENTER)
     da.set_valign(Gtk.Align.START)
 
     def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
         sc = max(0.75, min(2.0, float(get_scale())))
-        # Outer thin silver Win7 preview border
+        # Proportional visual growth factor matching Win7 100% / 125% / 150% preview scaling
+        k = 0.78 + 0.28 * sc
+
+        # Outer crisp silver Win7 preview border + 2px white matte
         cr.rectangle(0.5, 0.5, w - 1, h - 1)
-        cr.set_source_rgb(0.96, 0.97, 0.99)
+        cr.set_source_rgb(0.98, 0.99, 1.0)
         cr.fill_preserve()
         cr.set_line_width(1.0)
-        cr.set_source_rgb(0.68, 0.74, 0.82)
+        cr.set_source_rgb(0.64, 0.70, 0.78)
         cr.stroke()
 
-        # Inner miniature Win7 desktop canvas (blue Aero gradient)
-        dx, dy, dw, dh = 5.0, 5.0, w - 10.0, h - 10.0
+        # Inner airy periwinkle-sky Win7 Aero miniature desktop canvas (matches win7_ref_b3_display)
+        dx, dy, dw, dh = 3.0, 3.0, w - 6.0, h - 6.0
         desk = cairo.LinearGradient(dx, dy, dx + dw, dy + dh)
-        desk.add_color_stop_rgb(0.0, 0.24, 0.44, 0.68)
-        desk.add_color_stop_rgb(0.55, 0.16, 0.34, 0.58)
-        desk.add_color_stop_rgb(1.0, 0.12, 0.26, 0.48)
+        desk.add_color_stop_rgb(0.0, 0.44, 0.56, 0.76)
+        desk.add_color_stop_rgb(0.50, 0.38, 0.50, 0.72)
+        desk.add_color_stop_rgb(1.0, 0.50, 0.63, 0.82)
         cr.save()
         cr.rectangle(dx, dy, dw, dh)
         cr.clip()
@@ -5778,103 +6143,120 @@ def _make_display_scale_preview_widget(get_scale: Callable[[], float]) -> Gtk.Dr
         cr.rectangle(dx, dy, dw, dh)
         cr.fill()
 
-        # Diagonal subtle Aero light wave
-        cr.set_source_rgba(0.65, 0.85, 1.0, 0.16)
-        cr.move_to(dx, dy + dh * 0.72)
-        cr.curve_to(dx + dw * 0.35, dy + dh * 0.45, dx + dw * 0.65, dy + dh * 0.82, dx + dw, dy + dh * 0.35)
-        cr.line_to(dx + dw, dy + dh)
-        cr.line_to(dx, dy + dh)
-        cr.close_path()
+        # Soft bright Aero sky-cyan horizon glow
+        glow = cairo.RadialGradient(
+            dx + dw * 0.74, dy + dh * 0.72, 4.0,
+            dx + dw * 0.74, dy + dh * 0.72, dw * 0.65,
+        )
+        glow.add_color_stop_rgba(0.0, 0.74, 0.88, 1.0, 0.34)
+        glow.add_color_stop_rgba(1.0, 0.74, 0.88, 1.0, 0.0)
+        cr.set_source(glow)
+        cr.rectangle(dx, dy, dw, dh)
         cr.fill()
 
-        # Miniature left desktop icons scaling visibly with sc
-        ico_s = 7.0 * (0.75 + 0.35 * sc)
-        for row_i in range(3):
-            iy = dy + 8.0 + row_i * (ico_s + 9.0)
-            if iy + ico_s < dy + dh - 14.0:
-                cr.rectangle(dx + 8.0, iy, ico_s, ico_s)
-                cr.set_source_rgba(0.94, 0.98, 1.0, 0.88)
+        tb_bot = max(9.0, min(16.0, 10.0 * k))
+
+        # Miniature left desktop icons scaling visibly with k
+        ico_s = max(5.5, 6.2 * k)
+        for row_i in range(2):
+            iy = dy + 6.0 + row_i * (ico_s + 7.0)
+            if iy + ico_s < dy + dh - tb_bot - 6.0:
+                cr.rectangle(dx + 6.0, iy, ico_s, ico_s)
+                cr.set_source_rgba(0.95, 0.98, 1.0, 0.92)
                 cr.fill()
-                cr.rectangle(dx + 8.0, iy + ico_s + 2.0, ico_s * 1.4, 2.0)
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.65)
+                cr.rectangle(dx + 6.0, iy + ico_s + 1.8, ico_s * 1.35, 1.6)
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.76)
                 cr.fill()
 
-        # Miniature Start-menu / back window
-        bw = min(dw * 0.44, 52.0 * (0.76 + 0.28 * sc))
-        bh = min(dh * 0.74, 54.0 * (0.78 + 0.24 * sc))
-        bx = dx + 28.0
-        by = dy + 10.0
-        cr.rectangle(bx, by, bw, bh)
-        cr.set_source_rgb(0.92, 0.95, 0.99)
+        # Classic Win7 miniature Start Menu rising above taskbar (left-center)
+        sm_w = min(dw * 0.44, 52.0 * k)
+        sm_h = min(dh - tb_bot - 8.0, 62.0 * k)
+        sm_x = dx + 22.0
+        sm_y = dy + dh - tb_bot - sm_h
+        # Outer Start Menu glass border
+        cr.rectangle(sm_x, sm_y, sm_w, sm_h)
+        cr.set_source_rgba(0.28, 0.40, 0.58, 0.86)
         cr.fill_preserve()
-        cr.set_source_rgb(0.28, 0.44, 0.64)
-        cr.set_line_width(1.0)
+        cr.set_line_width(0.9)
+        cr.set_source_rgb(0.84, 0.91, 0.98)
         cr.stroke()
-        # Titlebar strip on back window
-        tb_h = max(7.0, 7.5 * sc)
-        cr.rectangle(bx + 1, by + 1, bw - 2, tb_h)
-        cr.set_source_rgb(0.68, 0.82, 0.96)
-        cr.fill()
-
-        # Foreground Win7 window with scaled "Aa" text + horizontal ruler ticks
-        fw = min(dw * 0.58, 76.0 * (0.72 + 0.30 * sc))
-        fh = min(dh * 0.64, 50.0 * (0.74 + 0.28 * sc))
-        fx = dx + dw - fw - 10.0
-        fy = dy + 22.0
-        # Soft window drop shadow
-        cr.rectangle(fx + 2, fy + 2, fw, fh)
-        cr.set_source_rgba(0.0, 0.06, 0.14, 0.30)
-        cr.fill()
-        # Glass frame + white interior
-        cr.rectangle(fx, fy, fw, fh)
-        cr.set_source_rgb(0.80, 0.89, 0.97)
-        cr.fill_preserve()
-        cr.set_source_rgb(0.18, 0.34, 0.54)
-        cr.set_line_width(1.0)
-        cr.stroke()
-
-        f_tb = max(8.0, 8.5 * sc)
-        cr.rectangle(fx + 3, fy + f_tb, fw - 6, max(12.0, fh - f_tb - 3))
+        # Left white programs column inside Start Menu
+        lp_w = sm_w * 0.60
+        cr.rectangle(sm_x + 2.0, sm_y + 3.0, lp_w - 2.0, sm_h - 6.0)
         cr.set_source_rgb(1.0, 1.0, 1.0)
         cr.fill()
-        # Tiny red close button on miniature titlebar
-        cr.rectangle(fx + fw - 13, fy + 1.5, 10, max(5.0, f_tb - 3.5))
-        cr.set_source_rgb(0.80, 0.30, 0.24)
-        cr.fill()
+        # Mini item bars inside Start Menu white pane
+        bar_step = max(4.2, 5.2 * k)
+        by_cur = sm_y + 6.0
+        while by_cur < sm_y + sm_h - 6.0:
+            cr.rectangle(sm_x + 4.0, by_cur, lp_w - 8.0, max(2.0, 2.2 * k))
+            cr.set_source_rgb(0.68, 0.74, 0.82)
+            cr.fill()
+            by_cur += bar_step
 
-        # Scaled "Aa 125%" sample inside foreground window
+        # Foreground Win7 Aero Glass window overlapping Start Menu (right)
+        fw = min(dw * 0.56, 66.0 * k)
+        fh = min(dh - tb_bot - 14.0, 50.0 * k)
+        fx = dx + dw - fw - 7.0
+        fy = dy + max(10.0, (dh - tb_bot - fh) * 0.46)
+        # Soft drop shadow
+        cr.rectangle(fx + 1.8, fy + 2.0, fw, fh)
+        cr.set_source_rgba(0.08, 0.14, 0.26, 0.26)
+        cr.fill()
+        # Light translucent glass window frame
+        fg = cairo.LinearGradient(fx, fy, fx, fy + fh)
+        fg.add_color_stop_rgb(0.0, 0.88, 0.94, 0.99)
+        fg.add_color_stop_rgb(0.35, 0.74, 0.85, 0.96)
+        fg.add_color_stop_rgb(1.0, 0.68, 0.80, 0.93)
+        cr.rectangle(fx, fy, fw, fh)
+        cr.set_source(fg)
+        cr.fill_preserve()
+        cr.set_line_width(0.9)
+        cr.set_source_rgb(0.24, 0.38, 0.56)
+        cr.stroke()
+
+        f_tb = max(7.0, 7.6 * k)
+        # Tiny red close button on miniature Aero titlebar
+        cr.rectangle(fx + fw - 11.0, fy + 1.4, 8.5, max(4.0, f_tb - 3.0))
+        cr.set_source_rgb(0.84, 0.32, 0.26)
+        cr.fill()
+        # Crisp white interior pane
+        cr.rectangle(fx + 2.5, fy + f_tb, fw - 5.0, max(10.0, fh - f_tb - 2.5))
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.fill()
+        # Mini content lines & scaled scale indicator
+        cr.set_source_rgb(0.76, 0.84, 0.92)
+        cr.rectangle(fx + 2.5, fy + f_tb, fw - 5.0, max(3.5, 4.0 * k))
+        cr.fill()
         cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-        cr.set_font_size(min(18.0, max(8.5, 9.8 * sc)))
-        cr.set_source_rgb(0.08, 0.16, 0.26)
-        sample_txt = f"Aa {int(round(sc * 100))}%"
-        cr.move_to(fx + 7.0, fy + f_tb + min(fh - f_tb - 12.0, 14.0 * sc))
-        cr.show_text(sample_txt)
+        cr.set_font_size(min(13.5, max(7.2, 8.2 * sc)))
+        cr.set_source_rgb(0.14, 0.24, 0.38)
+        cr.move_to(fx + 6.0, fy + f_tb + min(fh - f_tb - 6.0, 14.0 * sc))
+        cr.show_text(f"{int(round(sc * 100))}%")
 
-        # Mini ruler tick line at bottom of foreground window
-        ry = fy + fh - 8.5
-        if ry > fy + f_tb + 8.0:
-            cr.set_source_rgb(0.46, 0.56, 0.68)
-            cr.set_line_width(0.9)
-            cr.move_to(fx + 6.0, ry)
-            cr.line_to(fx + fw - 6.0, ry)
-            step = max(5.0, 7.0 * sc)
-            tx = fx + 6.0
-            tick_i = 0
-            while tx <= fx + fw - 6.0:
-                th = 4.0 if (tick_i % 2 == 0) else 2.2
-                cr.move_to(tx, ry)
-                cr.line_to(tx, ry - th)
-                tx += step
-                tick_i += 1
-            cr.stroke()
-
-        # Miniature Aero glass taskbar at bottom of desktop preview
-        tb_bot = 11.0
+        # Miniature glossy Aero glass taskbar at bottom
+        tb_g = cairo.LinearGradient(dx, dy + dh - tb_bot, dx, dy + dh)
+        tb_g.add_color_stop_rgba(0.0, 0.34, 0.50, 0.72, 0.88)
+        tb_g.add_color_stop_rgba(1.0, 0.16, 0.30, 0.50, 0.94)
         cr.rectangle(dx, dy + dh - tb_bot, dw, tb_bot)
-        cr.set_source_rgba(0.10, 0.24, 0.42, 0.78)
+        cr.set_source(tb_g)
         cr.fill()
-        cr.arc(dx + 7.5, dy + dh - tb_bot / 2.0, 4.2, 0, math.tau)
-        cr.set_source_rgb(0.28, 0.76, 0.96)
+        cr.set_source_rgba(0.86, 0.94, 1.0, 0.72)
+        cr.set_line_width(0.8)
+        cr.move_to(dx, dy + dh - tb_bot + 0.5)
+        cr.line_to(dx + dw, dy + dh - tb_bot + 0.5)
+        cr.stroke()
+        # Start Orb
+        orb_r = max(3.4, min(5.4, tb_bot * 0.42))
+        cr.arc(dx + orb_r + 3.0, dy + dh - tb_bot / 2.0, orb_r, 0, math.tau)
+        og = cairo.RadialGradient(
+            dx + orb_r + 2.2, dy + dh - tb_bot / 2.0 - 1.2, 0.5,
+            dx + orb_r + 3.0, dy + dh - tb_bot / 2.0, orb_r,
+        )
+        og.add_color_stop_rgb(0.0, 0.54, 0.90, 1.0)
+        og.add_color_stop_rgb(0.65, 0.14, 0.56, 0.86)
+        og.add_color_stop_rgb(1.0, 0.06, 0.30, 0.56)
+        cr.set_source(og)
         cr.fill()
         cr.restore()
 
@@ -5890,13 +6272,18 @@ def _make_win7_action_entry(
     *,
     icon_size: int = 44,
     fallback: str = "preferences-system",
+    icon_widget: Gtk.Widget | None = None,
 ) -> Gtk.Box:
     """Authentic Win7 Control Panel flat action entry: color icon on left + blue link + 1-line desc."""
-    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
     row.add_css_class("hw-win7-action-entry")
     row.set_hexpand(True)
 
-    ico = make_color_icon(icon_name, icon_size, "cp-cat-icon", fallback=fallback)
+    ico: Gtk.Widget = (
+        icon_widget
+        if icon_widget is not None
+        else make_color_icon(icon_name, icon_size, "cp-cat-icon", fallback=fallback)
+    )
     ico.set_valign(Gtk.Align.START)
     ico.set_cursor_from_name("pointer")
     ico_click = Gtk.GestureClick()
@@ -5904,7 +6291,7 @@ def _make_win7_action_entry(
     ico.add_controller(ico_click)
     row.append(ico)
 
-    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
     col.set_hexpand(True)
     col.set_valign(Gtk.Align.CENTER)
 
@@ -6043,20 +6430,22 @@ def _resolve_draft_event_sound(
     return None, "none"
 
 
-class Aero7SoundPropertiesDialog(Aero7DialogWindow):
+class Aero7SoundPropertiesDialog(Aero7PropertySheetDialog):
     """
-    1:1 Windows 7 Ultimate Classic "Sound" (mmsys.cpl) 4-Tab Modal Dialog (M10.3-Sound):
-      Tab 0: Playback       (3D sunken device list, 32px icon + green checkmark badge, level meter, Configure/Set Default/Properties)
+    1:1 Windows 7 Ultimate Classic "Sound" (mmsys.cpl) 4-Tab Property Sheet Dialog (M13):
+      - Inherits shared M12 Aero7PropertySheetDialog (418x472px, single Close button, #F0F0F0 sheet,
+        4 white-surface tabs, dirty-state OK / Cancel / Apply(A) with lossless Cancel discard)
+      Tab 0: Playback       (3D sunken device list, 32px full-color icon + green checkmark badge, level meter)
       Tab 1: Recording      (symmetric microphone/input device list + Set Default/Properties)
-      Tab 2: Sounds         (Sound Scheme + Save As/Delete, Startup sound checkbox, collapsible Windows tree of 19 events, Sounds selector + Test/Browse)
+      Tab 2: Sounds         (Sound Scheme(H) + Save As(V)... + Delete(D) inline, Program Events(E) tree,
+                             Play Windows Startup sound(P), bottom Sounds(S) + green-triangle Test(T) + Browse(B)...)
       Tab 3: Communications (classic 4 radio options persisted to ~/.config/aero7-glass/sound-prefs.json)
-      Footer: OK / Cancel (lossless discard) / Apply (live commit + on_applied callback)
     """
 
     def __init__(
         self,
         parent_win: Any,
-        initial_tab: str = "sounds",
+        initial_tab: str | int = "sounds",
         on_applied: Callable[[], None] | None = None,
     ) -> None:
         _ensure_hw_local_css()
@@ -6067,7 +6456,7 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
         self._lang: str | None = getattr(parent_i18n, "lang", None)
         t = self._t
 
-        icon_name = "audio-volume-high"
+        icon_name = "audio-x-generic"
         try:
             display = Gdk.Display.get_default()
             if display is not None:
@@ -6081,18 +6470,21 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
             parent_win if isinstance(parent_win, Gtk.Window) else None,
             title=t("snd.dlg.title"),
             icon_name=icon_name,
-            width=478,
-            height=556,
+            width=418,
+            height=472,
             modal=True,
             resizable=False,
             white_client=False,
             close_on_escape=True,
             show_close_button=True,
+            ok_label=t("mouse.dlg.ok"),
+            cancel_label=t("mouse.dlg.cancel"),
+            apply_label=t("mouse.dlg.apply"),
+            show_apply=True,
         )
         self.add_css_class("aero7-sound-props-dialog")
 
         self._syncing = False
-        self._dirty = False
         self._tree_expanded = True
 
         live = _read_live_sound_state(lang=self._lang)
@@ -6117,51 +6509,17 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
         self._sound_file_dd: Gtk.DropDown | None = None
         self._sound_file_choices: list[tuple[str, Path | None]] = []
         self._btn_test_sound: Gtk.Button | None = None
-        self._btn_apply: Gtk.Button | None = None
 
-        shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        shell.add_css_class("sp-shell")
-        shell.set_hexpand(True)
-        shell.set_vexpand(True)
-        self.client_box.append(shell)
-
-        self._notebook = Gtk.Notebook()
-        self._notebook.add_css_class("aero7-tabs")
-        self._notebook.add_css_class("sp-notebook")
-        self._notebook.set_hexpand(True)
-        self._notebook.set_vexpand(True)
-        shell.append(self._notebook)
-
-        self._notebook.append_page(
-            self._build_devices_tab(is_input=False),
-            Gtk.Label(label=t("snd.dlg.tab_playback")),
-        )
-        self._notebook.append_page(
-            self._build_devices_tab(is_input=True),
-            Gtk.Label(label=t("snd.dlg.tab_recording")),
-        )
-        self._notebook.append_page(
-            self._build_sounds_tab(),
-            Gtk.Label(label=t("snd.dlg.tab_sounds")),
-        )
-        self._notebook.append_page(
-            self._build_communications_tab(),
-            Gtk.Label(label=t("snd.dlg.tab_communications")),
-        )
-
-        footer_btns = self.add_footer_buttons(
-            [
-                (t("mouse.dlg.ok"), self._on_ok, True),
-                (t("mouse.dlg.cancel"), self._on_cancel, False),
-                (t("mouse.dlg.apply"), self._on_apply, False),
-            ],
-            footer_class="sp-footer",
-            button_class="aero7-win7-btn",
-        )
-        for btn in footer_btns:
+        # Bind shared Aero7PropertySheetDialog notebook & footer buttons
+        self._notebook = self.notebook
+        self._btn_apply = self.btn_apply
+        for btn in (self.btn_ok, self.btn_cancel, self.btn_apply):
             btn.add_css_class("sp-btn")
-        self._btn_apply = footer_btns[2]
-        self._btn_apply.set_sensitive(False)
+
+        self.add_tab(t("snd.dlg.tab_playback"), self._build_devices_tab(is_input=False))
+        self.add_tab(t("snd.dlg.tab_recording"), self._build_devices_tab(is_input=True))
+        self.add_tab(t("snd.dlg.tab_sounds"), self._build_sounds_tab())
+        self.add_tab(t("snd.dlg.tab_communications"), self._build_communications_tab())
 
         self.select_tab(initial_tab)
         self.connect("destroy", self._on_dialog_destroy)
@@ -6173,13 +6531,13 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
                 return str(d["id"])
         return str(devs[0]["id"]) if devs else ""
 
-    def select_tab(self, tab_key: str) -> None:
+    def select_tab(self, tab_key: str | int) -> None:
         raw = (str(tab_key) if tab_key is not None else "sounds").strip().lower()
         if raw in ("0", "1", "2", "3"):
             idx = int(raw)
         else:
             idx = _SOUND_PROPS_TAB_INDEX.get(raw, 2)
-        self._notebook.set_current_page(idx)
+        self.notebook.set_current_page(idx)
 
     def set_on_applied(self, cb: Callable[[], None] | None) -> None:
         if cb is not None:
@@ -6188,9 +6546,7 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
     def _mark_dirty(self) -> None:
         if self._syncing:
             return
-        self._dirty = True
-        if self._btn_apply is not None:
-            self._btn_apply.set_sensitive(True)
+        self.set_dirty(True)
 
     # ------------------------------------------------------------------
     # Tabs 0 & 1: Playback (播放) & Recording (录制)
@@ -6271,7 +6627,7 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
         g1_wrap.append(g1_lbl)
         g1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         g1.add_css_class("cp-win7-groupbox")
-        g1.append(make_color_icon(icon_nm, 36, "aero7-app-icon", fallback="audio-speakers"))
+        g1.append(_make_win7_hw_cairo_icon("sound_mic" if is_input else "sound_devices", 36))
         info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         info_col.set_hexpand(True)
         n_lbl = Gtk.Label(label=friendly, xalign=0.0)
@@ -6424,7 +6780,7 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
         scroll.add_css_class("sp-sunken-scroll")
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_vexpand(True)
-        scroll.set_min_content_height(332)
+        scroll.set_min_content_height(246)
         page.append(scroll)
 
         listbox = Gtk.ListBox()
@@ -6462,16 +6818,11 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
                 hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
                 hbox.set_hexpand(True)
 
-                # 32px speaker/mic icon + bottom-right Win7 green checkmark badge overlay
+                # 32px full-color Win7 speaker/mic icon + bottom-right green checkmark badge overlay
                 ov = Gtk.Overlay()
                 ov.set_size_request(38, 38)
                 ov.set_valign(Gtk.Align.CENTER)
-                base_ico = make_color_icon(
-                    icon_nm,
-                    32,
-                    "aero7-app-icon",
-                    fallback="audio-input-microphone" if is_input else "audio-speakers",
-                )
+                base_ico = _make_win7_hw_cairo_icon("sound_mic" if is_input else "sound_devices", 32)
                 base_ico.set_halign(Gtk.Align.CENTER)
                 base_ico.set_valign(Gtk.Align.CENTER)
                 ov.set_child(base_ico)
@@ -6704,7 +7055,7 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
 
     def _build_sounds_tab(self) -> Gtk.Box:
         t = self._t
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         page.add_css_class("sp-tab-body")
 
         intro = Gtk.Label(label=t("snd.dlg.sounds_intro"), xalign=0.0)
@@ -6717,44 +7068,37 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
         sch_lbl.set_margin_top(2)
         page.append(sch_lbl)
 
+        # 1:1 win7_ref_b3_sound_schemes.png: Sound Scheme(H) dropdown + Save As(V)... + Delete(D) on ONE row
+        sch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         sch_dd = Gtk.DropDown.new_from_strings([self._format_scheme_name(sc) for sc in self._schemes])
         sch_dd.add_css_class("sp-dropdown")
         sch_dd.set_hexpand(True)
         self._scheme_dd = sch_dd
-        page.append(sch_dd)
-
-        # Right-aligned Save As(A)... & Delete(D) directly below Scheme dropdown
-        sch_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        sch_btn_row.set_halign(Gtk.Align.END)
+        sch_row.append(sch_dd)
 
         btn_save_as = Gtk.Button(label=t("snd.dlg.btn_save_as_accel"))
         btn_save_as.add_css_class("aero7-win7-btn")
         btn_save_as.add_css_class("sp-btn")
-        sch_btn_row.append(btn_save_as)
+        sch_row.append(btn_save_as)
 
         btn_del = Gtk.Button(label=t("snd.dlg.btn_delete_accel"))
         btn_del.add_css_class("aero7-win7-btn")
         btn_del.add_css_class("sp-btn")
         self._btn_del_scheme = btn_del
-        sch_btn_row.append(btn_del)
-        page.append(sch_btn_row)
+        sch_row.append(btn_del)
+        page.append(sch_row)
 
-        # Play Windows Startup sound(W) checkbox
-        startup_chk = Gtk.CheckButton(label=t("snd.dlg.play_startup_accel"))
-        startup_chk.set_active(bool(self._draft["play_startup_sound"]))
-        page.append(startup_chk)
+        # Win7 helper instruction paragraph between Scheme row and Program Events(E) tree
+        hint = Gtk.Label(label=t("snd.dlg.sounds_change_hint"), xalign=0.0)
+        hint.add_css_class("sp-desc")
+        hint.set_wrap(True)
+        hint.set_margin_top(1)
+        page.append(hint)
 
-        def _on_startup_toggled(chk: Gtk.CheckButton) -> None:
-            if self._syncing:
-                return
-            self._draft["play_startup_sound"] = chk.get_active()
-            self._mark_dirty()
-
-        startup_chk.connect("toggled", _on_startup_toggled)
-
-        # Program Events(P): collapsible Windows treeview inside 3D sunken scroll box
+        # Program Events(E): collapsible Windows treeview inside 3D sunken scroll box
         ev_lbl = Gtk.Label(label=t("snd.dlg.events_accel"), xalign=0.0)
         ev_lbl.add_css_class("sp-field-lbl")
+        ev_lbl.set_margin_top(1)
         page.append(ev_lbl)
 
         tree_scroll = Gtk.ScrolledWindow()
@@ -6762,7 +7106,7 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
         tree_scroll.add_css_class("sp-sunken-scroll")
         tree_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         tree_scroll.set_vexpand(True)
-        tree_scroll.set_min_content_height(178)
+        tree_scroll.set_min_content_height(114)
         page.append(tree_scroll)
 
         tree_lb = Gtk.ListBox()
@@ -6827,7 +7171,21 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
         if first_event_row is not None:
             tree_lb.select_row(first_event_row)
 
-        # Bottom Sounds(N): selector + Test(T) + Browse(B)...
+        # 1:1 win7_ref_b3_sound_schemes.png: Play Windows Startup sound(P) sits BELOW the events tree
+        startup_chk = Gtk.CheckButton(label=t("snd.dlg.play_startup_accel"))
+        startup_chk.set_active(bool(self._draft["play_startup_sound"]))
+        startup_chk.set_margin_top(2)
+        page.append(startup_chk)
+
+        def _on_startup_toggled(chk: Gtk.CheckButton) -> None:
+            if self._syncing:
+                return
+            self._draft["play_startup_sound"] = chk.get_active()
+            self._mark_dirty()
+
+        startup_chk.connect("toggled", _on_startup_toggled)
+
+        # Bottom Sounds(S): selector + green play-triangle Test(T) + Browse(B)...
         snd_lbl = Gtk.Label(label=t("snd.dlg.sounds_file_accel"), xalign=0.0)
         snd_lbl.add_css_class("sp-field-lbl")
         page.append(snd_lbl)
@@ -7068,6 +7426,7 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
         leader: Gtk.CheckButton | None = None
         for act_id, lbl_key in options:
             rb = Gtk.CheckButton(label=t(lbl_key))
+            rb.add_css_class("hw-win7-radio")
             rb.add_css_class("sp-comm-radio")
             if leader is None:
                 leader = rb
@@ -7161,9 +7520,7 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
         set_sound_communications_action(str(self._draft.get("communications_action") or "reduce_80"))
 
         self._applied = copy.deepcopy(self._draft)
-        self._dirty = False
-        if self._btn_apply is not None:
-            self._btn_apply.set_sensitive(False)
+        self.set_dirty(False)
 
         if callable(self._on_applied_cb):
             try:
@@ -7181,19 +7538,23 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
             except Exception:
                 pass
 
+    def on_apply_changes(self) -> bool:
+        self._apply_current_draft()
+        return True
+
+    def _handle_cancel(self) -> None:
+        self._draft = copy.deepcopy(self._applied)
+        self.set_dirty(False)
+        super()._handle_cancel()
+
     def _on_apply(self) -> None:
-        if self._dirty:
-            self._apply_current_draft()
+        self._handle_apply()
 
     def _on_ok(self) -> None:
-        if self._dirty:
-            self._apply_current_draft()
-        self.close()
+        self._handle_ok()
 
     def _on_cancel(self) -> None:
-        self._draft = copy.deepcopy(self._applied)
-        self._dirty = False
-        self.close()
+        self._handle_cancel()
 
     def _on_dialog_destroy(self, *_args: Any) -> None:
         if self._parent_win is not None and getattr(self._parent_win, "_sound_props_dlg", None) is self:
@@ -7202,13 +7563,13 @@ class Aero7SoundPropertiesDialog(Aero7DialogWindow):
 
 def open_sound_properties_dialog(
     parent_win: Any,
-    initial_tab: str = "sounds",
+    initial_tab: str | int = "sounds",
     on_applied: Callable[[], None] | None = None,
 ) -> None:
     """
-    Frozen cross-track contract (M10.3-Sound -> Personalization bottom bar & Sound sub-page).
-    Open the 1:1 Windows 7 Classic 4-tab "Sound" (mmsys.cpl) modal dialog (Aero7DialogWindow).
-    Supported initial_tab values: "playback" | "recording" | "sounds" | "communications".
+    Frozen cross-track contract (M13 -> Personalization bottom bar & Sound sub-page).
+    Open the 1:1 Windows 7 Classic 4-tab "Sound" (mmsys.cpl) modal dialog (Aero7PropertySheetDialog).
+    Supported initial_tab values: "playback" | "recording" | "sounds" | "communications" (or 0..3).
     """
     if parent_win is not None:
         existing = getattr(parent_win, "_sound_props_dlg", None)
@@ -7308,51 +7669,54 @@ def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
         pane.append(warn)
 
     # Classic Win7 Control Panel flat action hub -> direct 1-click launch to 4-tab mmsys.cpl dialog
-    hub_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    hub_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
     hub_box.set_margin_top(6)
     hub_box.append(
         _make_win7_action_entry(
             "aero7-cp-sound",
             t("snd.hub.change_sounds"),
             t("snd.hub.change_sounds_desc"),
-            lambda: open_sound_properties_dialog(win, "sounds", on_applied=_refresh_self),
-            icon_size=40,
+            lambda: open_sound_properties_dialog(win, 2, on_applied=_refresh_self),
+            icon_size=36,
             fallback="audio-x-generic",
+            icon_widget=_make_win7_hw_cairo_icon("sound_schemes", 36),
         )
     )
     hub_box.append(
         _make_win7_action_entry(
-            "audio-speakers",
+            "aero7-cp-sound",
             t("snd.hub.manage_devices"),
             t("snd.hub.manage_devices_desc"),
-            lambda: open_sound_properties_dialog(win, "playback", on_applied=_refresh_self),
-            icon_size=40,
-            fallback="audio-volume-high",
+            lambda: open_sound_properties_dialog(win, 0, on_applied=_refresh_self),
+            icon_size=36,
+            fallback="audio-x-generic",
+            icon_widget=_make_win7_hw_cairo_icon("sound_devices", 36),
         )
     )
     hub_box.append(
         _make_win7_action_entry(
-            "audio-volume-high",
+            "aero7-cp-sound",
             t("snd.hub.adjust_volume"),
             t("snd.hub.adjust_volume_desc"),
-            lambda: open_sound_properties_dialog(win, "playback", on_applied=_refresh_self),
-            icon_size=40,
-            fallback="multimedia-volume-control",
+            lambda: open_sound_properties_dialog(win, 0, on_applied=_refresh_self),
+            icon_size=36,
+            fallback="audio-x-generic",
+            icon_widget=_make_win7_hw_cairo_icon("sound_volume", 36),
         )
     )
     pane.append(hub_box)
 
-    # Direct secondary Win7 tab shortcuts (Recording / Communications)
+    # Direct secondary Win7 tab shortcuts (Recording=1 / Communications=3)
     sub_links = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-    sub_links.set_margin_start(52)
-    for lbl_k, tab_k in (
-        ("snd.hub.recording_link", "recording"),
-        ("snd.hub.comm_link", "communications"),
+    sub_links.set_margin_start(49)
+    for lbl_k, tab_idx in (
+        ("snd.hub.recording_link", 1),
+        ("snd.hub.comm_link", 3),
     ):
         lb = Gtk.Button(label=t(lbl_k))
         lb.add_css_class("cp-win7-link")
         lb.set_cursor_from_name("pointer")
-        lb.connect("clicked", lambda _b, tk=tab_k: open_sound_properties_dialog(win, tk, on_applied=_refresh_self))
+        lb.connect("clicked", lambda _b, ti=tab_idx: open_sound_properties_dialog(win, ti, on_applied=_refresh_self))
         sub_links.append(lb)
     pane.append(sub_links)
 
@@ -7573,12 +7937,13 @@ def rebuild_display_page(win: Any) -> None:
     pending_ref: list[float] = [applied_scale]
 
     # Classic Win7 2-column scaling selector (3 radio buttons on left + Preview graphic on right)
-    main_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
-    main_cols.set_margin_top(10)
-    main_cols.set_margin_bottom(6)
+    main_cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=32)
+    main_cols.set_margin_top(12)
+    main_cols.set_margin_bottom(8)
 
-    radio_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    radio_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=13)
     radio_col.set_margin_start(10)
+    radio_col.set_size_request(210, -1)
     radio_col.set_valign(Gtk.Align.START)
 
     scale_radios: dict[float, Gtk.CheckButton] = {}
@@ -7607,6 +7972,7 @@ def rebuild_display_page(win: Any) -> None:
 
     apply_btn = Gtk.Button(label=t("disp.btn_apply"))
     apply_btn.add_css_class("aero7-win7-btn")
+    apply_btn.set_size_request(82, 25)
     apply_btn.set_sensitive(False)
 
     def _sync_scale_ui(val: float, *, from_slider: bool = False) -> None:
@@ -7628,6 +7994,7 @@ def rebuild_display_page(win: Any) -> None:
 
     for preset_val, title_key, _desc_key in TEXT_SCALE_PRESETS:
         rad = Gtk.CheckButton()
+        rad.add_css_class("hw-win7-radio")
         rad_lbl = Gtk.Label(label=t(title_key), xalign=0.0)
         rad_lbl.add_css_class(scale_label_classes.get(preset_val, "hw-disp-scale-100"))
         rad.set_child(rad_lbl)
@@ -7649,14 +8016,14 @@ def rebuild_display_page(win: Any) -> None:
 
     main_cols.append(radio_col)
 
-    # Right column: "Preview" heading with thin rule + Win7 desktop/ruler preview graphic
-    prev_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    # Right column: "Preview" heading with inline extending thin rule + light-blue Aero mini desktop
+    prev_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     prev_col.set_hexpand(True)
     prev_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     prev_lbl = Gtk.Label(label=t("disp.preview_label"), xalign=0.0)
-    prev_lbl.add_css_class("cp-field-val")
+    prev_lbl.add_css_class("hw-disp-preview-hdr")
     prev_hdr.append(prev_lbl)
-    prev_rule = Gtk.Box()
+    prev_rule = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
     prev_rule.add_css_class("hw-win7-preview-rule")
     prev_rule.set_hexpand(True)
     prev_rule.set_valign(Gtk.Align.CENTER)
@@ -7666,8 +8033,8 @@ def rebuild_display_page(win: Any) -> None:
     main_cols.append(prev_col)
     pane.append(main_cols)
 
-    # Thin horizontal rule + right-aligned Win7 "Apply(A)" button matching win7_ref_b3_display.png
-    rule_sep = Gtk.Box()
+    # Thin horizontal separator line + right-aligned Win7 "Apply(A)" button matching win7_ref_b3_display.png
+    rule_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
     rule_sep.add_css_class("hw-win7-hrule")
     pane.append(rule_sep)
 
@@ -7902,93 +8269,29 @@ _MOUSE_PROPS_TAB_INDEX: dict[str, int] = {
 }
 
 _MOUSE_PROPS_LOCAL_CSS = """
-/* Scoped Win7 Classic Mouse Properties 4-Tab Dialog Stylesheet (priority 818) */
-window.aero7-mouse-props-dialog .mp-shell {
-  background-color: #f0f0f0;
-  padding: 8px 10px 0 10px;
-}
-
-window.aero7-mouse-props-dialog notebook.mp-notebook > header {
-  background-color: #f0f0f0;
-  border-bottom: 1px solid #898c95;
-  padding: 0 2px 0 2px;
-}
-
-window.aero7-mouse-props-dialog notebook.mp-notebook > header > tabs > tab {
-  min-height: 24px;
-  padding: 2px 10px;
-  margin-right: 1px;
-  border-radius: 2px 2px 0 0;
-  border: 1px solid #898c95;
-  border-bottom: none;
-  background-color: #ebebeb;
-  background-image: linear-gradient(
-    to bottom,
-    #f2f2f2 0%,
-    #ebebeb 47%,
-    #dddddd 50%,
-    #cfcfcf 100%
-  );
-  color: #141c24;
-  font-size: 9.3pt;
-  font-weight: 400;
-}
-
-window.aero7-mouse-props-dialog notebook.mp-notebook > header > tabs > tab:hover {
-  border-color: #3c7fb1;
-  background-image: linear-gradient(
-    to bottom,
-    #eaf6fd 0%,
-    #d9f0fc 47%,
-    #bee6fd 50%,
-    #a7d9f5 100%
-  );
-}
-
-window.aero7-mouse-props-dialog notebook.mp-notebook > header > tabs > tab:checked {
-  background-color: #ffffff;
-  background-image: none;
-  border-color: #898c95;
-  color: #0b1420;
-  font-weight: 400;
-  margin-bottom: -1px;
-  padding-bottom: 4px;
-}
-
-window.aero7-mouse-props-dialog notebook.mp-notebook > stack {
-  background-color: #ffffff;
-  border: 1px solid #898c95;
-  border-top: none;
+/* Scoped Win7 Classic Mouse Properties 4-Tab Property Sheet Stylesheet (priority 818) */
+window.aero7-mouse-props-dialog .aero7-win7-propsheet {
+  padding: 8px 10px 8px 10px;
 }
 
 window.aero7-mouse-props-dialog .mp-tab-body {
-  padding: 10px 12px 11px 12px;
+  padding: 9px 11px 9px 11px;
   background-color: #ffffff;
   color: #141c24;
 }
 
-window.aero7-mouse-props-dialog .mp-groupbox {
-  border: 1px solid #d5dfe5;
-  border-radius: 3px;
-  background-color: #ffffff;
-  padding: 6px 10px 8px 10px;
-}
-
-window.aero7-mouse-props-dialog label.mp-group-title {
-  color: #0046d5;
-  font-size: 9.0pt;
-  font-weight: 400;
-  margin-bottom: 1px;
+window.aero7-mouse-props-dialog .aero7-propsheet-group-inner {
+  padding: 6px 9px 7px 9px;
 }
 
 window.aero7-mouse-props-dialog label.mp-desc {
   color: #1e2730;
-  font-size: 8.8pt;
+  font-size: 8.7pt;
 }
 
 window.aero7-mouse-props-dialog label.mp-hint {
   color: #546476;
-  font-size: 8.2pt;
+  font-size: 8.1pt;
 }
 
 window.aero7-mouse-props-dialog .mp-preview-frame,
@@ -7999,7 +8302,7 @@ window.aero7-mouse-props-dialog .mp-dblclick-frame {
   border-bottom: 1px solid #c8cfd8;
   border-radius: 0;
   background-color: #ffffff;
-  padding: 3px;
+  padding: 1px;
   box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.06);
 }
 
@@ -8012,34 +8315,39 @@ window.aero7-mouse-props-dialog .mp-list-scroll {
   background-color: #ffffff;
 }
 
-window.aero7-mouse-props-dialog listbox.mp-role-list {
+window.aero7-mouse-props-dialog list.mp-role-list,
+window.aero7-mouse-props-dialog .mp-role-list {
   background-color: #ffffff;
   color: #101820;
 }
 
-window.aero7-mouse-props-dialog listbox.mp-role-list > row {
+window.aero7-mouse-props-dialog list.mp-role-list > row {
   min-height: 20px;
   padding: 0 6px;
   background-color: #ffffff;
+  background-image: none;
   color: #101820;
 }
 
-window.aero7-mouse-props-dialog listbox.mp-role-list > row:hover {
+window.aero7-mouse-props-dialog list.mp-role-list > row:hover {
   background-color: #eaf4ff;
+  background-image: none;
 }
 
-window.aero7-mouse-props-dialog listbox.mp-role-list > row:selected {
+window.aero7-mouse-props-dialog list.mp-role-list > row:selected,
+window.aero7-mouse-props-dialog list.mp-role-list > row:selected:hover {
   background-color: #3399ff;
+  background-image: none;
   color: #ffffff;
 }
 
-window.aero7-mouse-props-dialog listbox.mp-role-list > row:selected label {
+window.aero7-mouse-props-dialog list.mp-role-list > row:selected label {
   color: #ffffff;
 }
 
 window.aero7-mouse-props-dialog dropdown.mp-dropdown > button {
-  min-height: 24px;
-  padding: 1px 8px;
+  min-height: 23px;
+  padding: 1px 7px;
   border-radius: 2px;
   border: 1px solid #7f9db9;
   background-color: #ffffff;
@@ -8051,7 +8359,7 @@ window.aero7-mouse-props-dialog dropdown.mp-dropdown > button {
     #f0f5fa 100%
   );
   color: #101820;
-  font-size: 9pt;
+  font-size: 8.8pt;
 }
 
 window.aero7-mouse-props-dialog dropdown.mp-dropdown > button:hover {
@@ -8065,23 +8373,16 @@ window.aero7-mouse-props-dialog dropdown.mp-dropdown > button:hover {
   );
 }
 
-window.aero7-mouse-props-dialog .mp-footer {
-  padding: 9px 10px 10px 10px;
-  background-color: #f0f0f0;
-  border-top: none;
-  box-shadow: none;
-}
-
 window.aero7-mouse-props-dialog button.mp-btn {
-  min-width: 78px;
-  min-height: 24px;
-  padding: 2px 10px;
-  font-size: 9.1pt;
+  min-width: 72px;
+  min-height: 23px;
+  padding: 1px 8px;
+  font-size: 8.8pt;
 }
 
 window.aero7-mouse-props-dialog spinbutton.mp-spin {
-  min-height: 24px;
-  font-size: 9.2pt;
+  min-height: 23px;
+  font-size: 9.0pt;
 }
 """
 
@@ -8392,17 +8693,20 @@ def _build_cursor_scheme_catalog(t: Callable[..., str]) -> tuple[list[dict[str, 
     return catalog, disk_by_id
 
 
-class Aero7MousePropertiesDialog(Aero7DialogWindow):
+class Aero7MousePropertiesDialog(Aero7PropertySheetDialog):
     """
-    1:1 Windows 7 Ultimate Classic "Mouse Properties" 4-Tab Modal Dialog (M9.8):
+    1:1 Windows 7 Ultimate Classic "Mouse Properties" (main.cpl) 4-Tab Property Sheet Dialog (M13):
+      - Inherits shared M12 Aero7PropertySheetDialog (418x485px, single Close button, #F0F0F0 sheet,
+        4 white-surface tabs, #003399 GroupBoxes, dirty-state OK / Cancel / Apply(A) lossless rollback)
       Tab 0: Buttons         (left-handed + diagram, double-click speed + live folder test, ClickLock)
-      Tab 1: Pointers        (scheme Save As/Delete, 15 Win7 roles XCursor preview, Browse/Default)
+      Tab 1: Pointers        (default tab; Scheme GroupBox + 64x64 live XCursor preview, 15 Win7 roles
+                              2-col list with #3399FF selection, Shadow/Theme checkboxes + Use Default/Browse)
       Tab 2: Pointer Options (speed, enhance precision, snap to default, trails, hide typing, Ctrl locate)
       Tab 3: Wheel           (vertical lines / 1 screen, natural scroll, horizontal tilt chars)
-      Footer: OK / Cancel (lossless rollback of unapplied edits) / Apply (live write without closing)
     """
 
-    def __init__(self, parent_win: Any, initial_tab: str = "pointers") -> None:
+    def __init__(self, parent_win: Any, initial_tab: str | int = "pointers") -> None:
+        _ensure_hw_local_css()
         _ensure_mouse_props_css()
         self._parent_win = parent_win
         self._t = _resolve_dialog_translator(parent_win)
@@ -8422,18 +8726,21 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
             parent_win if isinstance(parent_win, Gtk.Window) else None,
             title=t("mouse.dlg.title"),
             icon_name=icon_name,
-            width=462,
-            height=566,
+            width=418,
+            height=485,
             modal=True,
             resizable=False,
             white_client=False,
             close_on_escape=True,
             show_close_button=True,
+            ok_label=t("mouse.dlg.ok"),
+            cancel_label=t("mouse.dlg.cancel"),
+            apply_label=t("mouse.dlg.apply"),
+            show_apply=True,
         )
         self.add_css_class("aero7-mouse-props-dialog")
 
         self._syncing = False
-        self._dirty = False
         self._cleanup_callbacks: list[Callable[[], None]] = []
 
         self._applied_state: dict[str, Any] = _read_live_mouse_state()
@@ -8451,74 +8758,40 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
         self._role_draw_areas: dict[str, Gtk.DrawingArea] = {}
         self._role_tag_labels: dict[str, Gtk.Label] = {}
         self._big_preview_da: Gtk.DrawingArea | None = None
-        self._btn_apply: Gtk.Button | None = None
         self._btn_use_default: Gtk.Button | None = None
         self._btn_del_scheme: Gtk.Button | None = None
         self._scheme_dd: Gtk.DropDown | None = None
 
-        shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        shell.add_css_class("mp-shell")
-        shell.set_hexpand(True)
-        shell.set_vexpand(True)
-        self.client_box.append(shell)
-
-        self._notebook = Gtk.Notebook()
-        self._notebook.add_css_class("aero7-tabs")
-        self._notebook.add_css_class("mp-notebook")
-        self._notebook.set_hexpand(True)
-        self._notebook.set_vexpand(True)
-        shell.append(self._notebook)
+        # Bind shared Aero7PropertySheetDialog notebook & footer buttons
+        self._notebook = self.notebook
+        self._btn_apply = self.btn_apply
+        for btn in (self.btn_ok, self.btn_cancel, self.btn_apply):
+            btn.add_css_class("mp-btn")
 
         # Build exactly 4 Win7 tabs (no Hardware tab)
-        self._notebook.append_page(self._build_buttons_tab(), Gtk.Label(label=t("mouse.dlg.tab_buttons")))
-        self._notebook.append_page(self._build_pointers_tab(), Gtk.Label(label=t("mouse.dlg.tab_pointers")))
-        self._notebook.append_page(
-            self._build_pointer_options_tab(),
-            Gtk.Label(label=t("mouse.dlg.tab_pointer_options")),
-        )
-        self._notebook.append_page(self._build_wheel_tab(), Gtk.Label(label=t("mouse.dlg.tab_wheel")))
-
-        # Footer: OK / Cancel / Apply
-        footer_btns = self.add_footer_buttons(
-            [
-                (t("mouse.dlg.ok"), self._on_ok, True),
-                (t("mouse.dlg.cancel"), self._on_cancel, False),
-                (t("mouse.dlg.apply"), self._on_apply, False),
-            ],
-            footer_class="mp-footer",
-            button_class="aero7-win7-btn",
-        )
-        for btn in footer_btns:
-            btn.add_css_class("mp-btn")
-        self._btn_apply = footer_btns[2]
-        self._btn_apply.set_sensitive(False)
+        self.add_tab(t("mouse.dlg.tab_buttons"), self._build_buttons_tab())
+        self.add_tab(t("mouse.dlg.tab_pointers"), self._build_pointers_tab())
+        self.add_tab(t("mouse.dlg.tab_pointer_options"), self._build_pointer_options_tab())
+        self.add_tab(t("mouse.dlg.tab_wheel"), self._build_wheel_tab())
 
         self.select_tab(initial_tab)
         self.connect("destroy", self._on_dialog_destroy)
 
-    def select_tab(self, tab_key: str) -> None:
-        idx = _MOUSE_PROPS_TAB_INDEX.get((tab_key or "pointers").strip().lower(), 1)
-        self._notebook.set_current_page(idx)
+    def select_tab(self, tab_key: str | int) -> None:
+        raw = (str(tab_key) if tab_key is not None else "pointers").strip().lower()
+        if raw in ("0", "1", "2", "3"):
+            idx = int(raw)
+        else:
+            idx = _MOUSE_PROPS_TAB_INDEX.get(raw, 1)
+        self.notebook.set_current_page(idx)
 
     def _mark_dirty(self) -> None:
         if self._syncing:
             return
-        self._dirty = True
-        if self._btn_apply is not None:
-            self._btn_apply.set_sensitive(True)
+        self.set_dirty(True)
 
     def _make_groupbox(self, title: str) -> tuple[Gtk.Box, Gtk.Box]:
-        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        wrap.set_hexpand(True)
-        title_lbl = Gtk.Label(label=title, xalign=0.0)
-        title_lbl.add_css_class("mp-group-title")
-        wrap.append(title_lbl)
-
-        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-        frame.add_css_class("mp-groupbox")
-        frame.set_hexpand(True)
-        wrap.append(frame)
-        return wrap, frame
+        return self.make_groupbox(title)
 
     # ------------------------------------------------------------------
     # Tab 0: Buttons (鼠标键)
@@ -8526,7 +8799,7 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
 
     def _build_buttons_tab(self) -> Gtk.Box:
         t = self._t
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         page.add_css_class("mp-tab-body")
 
         # Group 1: Button configuration
@@ -8711,11 +8984,11 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
 
     def _build_pointers_tab(self) -> Gtk.Box:
         t = self._t
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         page.add_css_class("mp-tab-body")
 
-        # Top row: Scheme GroupBox (left) + Large White Preview Frame (right)
-        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        # Top row: Scheme(S) GroupBox (left) + 64x64px White Sunken Live XCursor Preview Frame (right)
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         sch_wrap, sch_box = self._make_groupbox(t("mouse.dlg.grp_scheme"))
         sch_wrap.set_hexpand(True)
 
@@ -8743,14 +9016,15 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
         sch_box.append(sch_btn_row)
         top_row.append(sch_wrap)
 
-        # Right-side white preview frame for the currently selected role
+        # Right-side 64x64px white sunken preview box for the currently selected XCursor role
         prev_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         prev_wrap.set_valign(Gtk.Align.END)
         prev_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         prev_frame.add_css_class("mp-preview-frame")
+        prev_frame.set_size_request(64, 64)
         big_da = Gtk.DrawingArea()
-        big_da.set_content_width(68)
-        big_da.set_content_height(68)
+        big_da.set_content_width(60)
+        big_da.set_content_height(60)
         self._big_preview_da = big_da
 
         def _draw_big(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
@@ -8787,10 +9061,11 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
         page.append(cust_lbl)
 
         list_scroll = Gtk.ScrolledWindow()
+        list_scroll.add_css_class("cp-win7-sunken-list")
         list_scroll.add_css_class("mp-list-scroll")
         list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         list_scroll.set_vexpand(True)
-        list_scroll.set_min_content_height(220)
+        list_scroll.set_min_content_height(168)
         page.append(list_scroll)
 
         role_list = Gtk.ListBox()
@@ -8855,35 +9130,34 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
             if idx_r == 0:
                 role_list.select_row(lrow)
 
-        # Bottom controls row: checkboxes on left + Use Default / Browse... on right
-        bot_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        chk_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        chk_col.set_hexpand(True)
+        # Bottom controls matching Win7 main.cpl:
+        # Row 1: [x] Enable pointer shadow(E) on left + [Use Default(F)] [Browse(B)...] on right
+        # Row 2: [x] Allow themes to change mouse pointers(L) full-width below
+        bot_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        bot_row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 
         shadow_chk = Gtk.CheckButton(label=t("mouse.dlg.enable_shadow"))
         shadow_chk.set_active(bool(self._draft["pointer_shadow"]))
-        chk_col.append(shadow_chk)
-
-        allow_theme_chk = Gtk.CheckButton(label=t("mouse.dlg.allow_theme_cursors"))
-        allow_theme_chk.set_active(bool(self._draft["allow_theme_cursors"]))
-        chk_col.append(allow_theme_chk)
-        bot_row.append(chk_col)
-
-        btn_col = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        btn_col.set_valign(Gtk.Align.END)
+        shadow_chk.set_hexpand(True)
+        shadow_chk.set_valign(Gtk.Align.CENTER)
+        bot_row1.append(shadow_chk)
 
         btn_default = Gtk.Button(label=t("mouse.dlg.btn_use_default"))
         btn_default.add_css_class("aero7-win7-btn")
         btn_default.add_css_class("mp-btn")
-        btn_col.append(btn_default)
+        bot_row1.append(btn_default)
         self._btn_use_default = btn_default
 
         btn_browse = Gtk.Button(label=t("mouse.dlg.btn_browse"))
         btn_browse.add_css_class("aero7-win7-btn")
         btn_browse.add_css_class("mp-btn")
-        btn_col.append(btn_browse)
-        bot_row.append(btn_col)
-        page.append(bot_row)
+        bot_row1.append(btn_browse)
+        bot_wrap.append(bot_row1)
+
+        allow_theme_chk = Gtk.CheckButton(label=t("mouse.dlg.allow_theme_cursors"))
+        allow_theme_chk.set_active(bool(self._draft["allow_theme_cursors"]))
+        bot_wrap.append(allow_theme_chk)
+        page.append(bot_wrap)
 
         # Handlers
         def _on_scheme_dd(drop: Gtk.DropDown, _pspec: Any) -> None:
@@ -9066,7 +9340,7 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
 
     def _build_pointer_options_tab(self) -> Gtk.Box:
         t = self._t
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         page.add_css_class("mp-tab-body")
 
         # Group 1: Motion
@@ -9225,7 +9499,7 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
 
     def _build_wheel_tab(self) -> Gtk.Box:
         t = self._t
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
         page.add_css_class("mp-tab-body")
 
         # Group 1: Vertical Scrolling
@@ -9240,7 +9514,9 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
         g1.append(v_top)
 
         rb_lines = Gtk.CheckButton(label=t("mouse.dlg.vscroll_lines"))
+        rb_lines.add_css_class("hw-win7-radio")
         rb_screen = Gtk.CheckButton(label=t("mouse.dlg.vscroll_screen"))
+        rb_screen.add_css_class("hw-win7-radio")
         rb_screen.set_group(rb_lines)
 
         is_lines = self._draft["wheel_mode"] != "screen"
@@ -9336,9 +9612,7 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
     def _apply_current_draft(self) -> None:
         _apply_mouse_state(self._draft, self._scheme_catalog)
         self._applied_state = copy.deepcopy(self._draft)
-        self._dirty = False
-        if self._btn_apply is not None:
-            self._btn_apply.set_sensitive(False)
+        self.set_dirty(False)
         # Sync parent embedded Mouse page live if open
         pw = self._parent_win
         if pw is not None:
@@ -9350,20 +9624,24 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
             except Exception:
                 pass
 
-    def _on_apply(self) -> None:
-        if self._dirty:
-            self._apply_current_draft()
+    def on_apply_changes(self) -> bool:
+        self._apply_current_draft()
+        return True
 
-    def _on_ok(self) -> None:
-        if self._dirty:
-            self._apply_current_draft()
-        self.close()
-
-    def _on_cancel(self) -> None:
+    def _handle_cancel(self) -> None:
         # Discard all unapplied modifications cleanly without touching persisted state
         self._draft = copy.deepcopy(self._applied_state)
-        self._dirty = False
-        self.close()
+        self.set_dirty(False)
+        super()._handle_cancel()
+
+    def _on_apply(self) -> None:
+        self._handle_apply()
+
+    def _on_ok(self) -> None:
+        self._handle_ok()
+
+    def _on_cancel(self) -> None:
+        self._handle_cancel()
 
     def _on_dialog_destroy(self, *_args: Any) -> None:
         for cb in list(self._cleanup_callbacks):
@@ -9376,11 +9654,11 @@ class Aero7MousePropertiesDialog(Aero7DialogWindow):
             self._parent_win._mouse_props_dlg = None
 
 
-def open_mouse_properties_dialog(parent_win: Any, initial_tab: str = "pointers") -> None:
+def open_mouse_properties_dialog(parent_win: Any, initial_tab: str | int = "pointers") -> None:
     """
-    Frozen cross-track contract (M9.8 -> Personalization "Change mouse pointers" & Mouse sub-page).
-    Open the 1:1 Windows 7 Classic 4-tab "Mouse Properties" modal dialog (Aero7DialogWindow).
-    Supported initial_tab values: "buttons" | "pointers" | "pointer_options" | "wheel".
+    Frozen cross-track contract (M13 -> Personalization "Change mouse pointers" & Mouse sub-page).
+    Open the 1:1 Windows 7 Classic 4-tab "Mouse Properties" modal dialog (Aero7PropertySheetDialog).
+    Supported initial_tab values: "buttons" | "pointers" | "pointer_options" | "wheel" (or 0..3).
     """
     if parent_win is not None:
         existing = getattr(parent_win, "_mouse_props_dlg", None)
@@ -9701,25 +9979,32 @@ def rebuild_mouse_page(win: Any) -> None:
         th_row.append(use_a7_cur)
     cur_block.append(th_row)
 
-    # Classic Win7 radio buttons for Cursor Size (24 / 32 / 48 px)
+    # Classic Win7 radio buttons for Cursor Size (24 / 32 / 48 px) with generous horizontal breathing room
     sz_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    sz_row.set_margin_top(2)
+    sz_row.set_margin_bottom(2)
     sz_lbl = Gtk.Label(label=t("mouse.size_label"), xalign=0.0)
     sz_lbl.add_css_class("cp-field-key")
+    sz_lbl.set_valign(Gtk.Align.CENTER)
     sz_row.append(sz_lbl)
 
+    sz_radios_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=22)
+    sz_radios_box.set_valign(Gtk.Align.CENTER)
     size_keys = {24: "mouse.size_24", 32: "mouse.size_32", 48: "mouse.size_48"}
     sz_leader: Gtk.CheckButton | None = None
     size_radios: dict[int, Gtk.CheckButton] = {}
     for sz in CURSOR_SIZES:
         rb = Gtk.CheckButton(label=t(size_keys[sz]))
+        rb.add_css_class("hw-win7-radio")
         if sz_leader is None:
             sz_leader = rb
         else:
             rb.set_group(sz_leader)
         rb.set_active(cur_size == sz)
         rb.set_sensitive(has_cur_gs)
-        sz_row.append(rb)
+        sz_radios_box.append(rb)
         size_radios[sz] = rb
+    sz_row.append(sz_radios_box)
     cur_block.append(sz_row)
 
     # Recessed Win7 white cursor preview strip
@@ -9947,8 +10232,8 @@ def rebuild_default_programs_page(win: Any) -> None:
         if first_dd_ref[0] is not None:
             first_dd_ref[0].grab_focus()
 
-    # 4 Classic Win7 48px-Icon Action Entries directly on pure white canvas (no rounded white cards)
-    entries_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    # 4 Classic Win7 32px Full-Color Icon Action Entries directly on pure white canvas (win7_ref_b3_defaults.png)
+    entries_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     entries_box.set_margin_top(6)
     entries_box.append(
         _make_win7_action_entry(
@@ -9956,7 +10241,7 @@ def rebuild_default_programs_page(win: Any) -> None:
             t("defp.entry_set_default"),
             t("defp.entry_set_default_desc"),
             _focus_assoc_table,
-            icon_size=48,
+            icon_size=32,
             fallback="preferences-system",
         )
     )
@@ -9966,7 +10251,7 @@ def rebuild_default_programs_page(win: Any) -> None:
             t("defp.entry_assoc"),
             t("defp.entry_assoc_desc"),
             _focus_assoc_table,
-            icon_size=48,
+            icon_size=32,
             fallback="text-x-generic",
         )
     )
@@ -9976,18 +10261,19 @@ def rebuild_default_programs_page(win: Any) -> None:
             t("defp.entry_aero7"),
             t("defp.entry_aero7_desc"),
             _restore_aero7,
-            icon_size=48,
+            icon_size=32,
             fallback="system-file-manager",
         )
     )
     entries_box.append(
         _make_win7_action_entry(
-            "applications-multimedia",
+            "preferences-desktop-default-applications",
             t("defp.entry_access"),
             t("defp.entry_access_desc"),
             _set_potplayer if has_pot else (lambda: win._dispatch_action(("gcc", "default-apps"))),
-            icon_size=48,
-            fallback="preferences-desktop-default-applications",
+            icon_size=32,
+            fallback="preferences-system",
+            icon_widget=_make_win7_hw_cairo_icon("default_access", 32),
         )
     )
     pane.append(entries_box)
@@ -9999,12 +10285,15 @@ def rebuild_default_programs_page(win: Any) -> None:
     assoc_frame.add_css_class("hw-win7-assoc-frame")
     pane.append(assoc_frame)
 
-    hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     hdr.add_css_class("hw-win7-assoc-hdr")
     h_cat = Gtk.Label(label=t("defp.col_category"), xalign=0.0)
     h_cat.add_css_class("hw-win7-assoc-hdr-lbl")
     h_cat.set_hexpand(True)
     hdr.append(h_cat)
+    h_sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+    h_sep.add_css_class("hw-win7-assoc-hdr-sep")
+    hdr.append(h_sep)
     h_cur = Gtk.Label(label=t("defp.col_current"), xalign=0.0)
     h_cur.add_css_class("hw-win7-assoc-hdr-lbl")
     h_cur.set_size_request(230, -1)
