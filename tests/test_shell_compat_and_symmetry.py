@@ -762,7 +762,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
         self.assertNotIn(b"\r\n", raw, "packaging/aero7-glass-suite.spec must use pure Unix LF")
         spec = raw.decode("utf-8")
 
-        self.assertIn("%{!?aero7_version: %global aero7_version 1.6.0}", spec)
+        self.assertIn("%{!?aero7_version: %global aero7_version 1.7.0}", spec)
         self.assertIn("Version:        %{aero7_version}", spec)
         self.assertIn("%if 0%{?fedora}", spec)
         self.assertIn("%if 0%{?rhel}", spec)
@@ -786,7 +786,7 @@ class TestCrossDistroRpmAndCoprPackaging(unittest.TestCase):
             "fedora-41",
             "Rocky",
             "CentOS Stream 10",
-            "1.6.0",
+            "1.7.0",
         ):
             self.assertIn(kw, readme, f"packaging/README.md missing expected topic `{kw}`")
 

@@ -1,4 +1,4 @@
-%{!?aero7_version: %global aero7_version 1.6.0}
+%{!?aero7_version: %global aero7_version 1.7.0}
 %{!?aero7_release: %global aero7_release 1}
 
 Name:           aero7-glass-suite
@@ -190,6 +190,28 @@ fi
 %{_datadir}/%{name}/
 
 %changelog
+* Mon Dec 14 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.7.0-1
+- Complete M13 1:1 Windows 7 Ultimate Control Panel full parity (Tracks C1/C2/C3):
+  adopt M12 Win32MenuPopover, nav_bar.set_backdrop() inactive glass dimming,
+  canonical PAGE_ALIASES/resolve_page_alias() and direct --dialog CLI dispatch
+  for region/sound/mouse/deskicons property sheets
+- Calibrate Control Panel Home (Category 2x4 48px icons + Large/Small icon grids),
+  System (left Win7 aurora vertical banner + 4-color orb + WEI 7.9 + Genuine badge),
+  Network and Sharing Center (cardless 3-node horizontal topology), Programs and
+  Features (dynamic command bar + 5-column sortable ColumnView + bottom details
+  pane), Power Options (cardless radio plans + collapsible additional plans), and
+  4-tab Region and Language (intl.cpl) modal built on Aero7PropertySheetDialog
+- Refine Personalization hub (all 7 Aero Themes in a single horizontal row + 3
+  bottom tiles, strictly no Screen Saver), Desktop Background (hover/checked-only
+  checkboxes + 44px picture position preview combo), Window Color (16 beveled
+  glass swatches + HSV mixer), simplified 2-column User Accounts with crystal
+  glass card, 9x4 flush Change Picture wizard, and Desktop Icon Settings (desk.cpl)
+  modal built on Aero7PropertySheetDialog
+- Unify 4-tab Sound (mmsys.cpl) and 4-tab Mouse Properties (main.cpl, 15 live
+  cursor roles) modals onto Aero7PropertySheetDialog, fix Wayland session
+  detection in Display page, refine Default Programs entry hub + 6-category
+  association table, and add 15 M13 parity & GTK4 CSS/i18n guard tests (149 total)
+
 * Mon Dec 14 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.6.0-1
 - Complete M12 1:1 Windows 7 File Explorer & shared Aero7 GTK4 chrome parity
   (Tracks E1/E2/E3): reusable Win32MenuPopover with 28px guttered etched divider,
