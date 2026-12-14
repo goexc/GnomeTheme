@@ -49,7 +49,7 @@ PYTHON_EXEC="$(command -v python3)"
 if [[ "${USE_VENV}" -eq 1 ]]; then
   echo "[PotPlayer-Linux] Creating isolated virtual environment (with system-site-packages for GI/GStreamer)..."
   python3 -m venv --system-site-packages "${APP_SHARE}/venv"
-  "${APP_SHARE}/venv/bin/pip" install "PySide6-Essentials>=6.5.0"
+  "${APP_SHARE}/venv/bin/pip" install "PySide6>=6.5.0"
   PYTHON_EXEC="${APP_SHARE}/venv/bin/python3"
 elif [[ -x "${APP_SHARE}/venv/bin/python3" ]]; then
   PYTHON_EXEC="${APP_SHARE}/venv/bin/python3"

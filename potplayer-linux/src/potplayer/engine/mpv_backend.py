@@ -5,13 +5,14 @@ from __future__ import annotations
 import ctypes
 import json
 import locale
+import logging
 import os
 import threading
 from pathlib import Path
 from typing import Any, Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QImage, QOpenGLContext, QSurfaceFormat
+from PySide6.QtGui import QGuiApplication, QImage, QOpenGLContext, QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from ..core.constants import MAX_SPEED, MIN_SPEED
@@ -53,6 +54,9 @@ from .libmpv_ctypes import (
     MPV_RENDER_PARAM_INVALID,
     MPV_RENDER_PARAM_OPENGL_FBO,
     MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+    MPV_RENDER_PARAM_WL_DISPLAY,
+    MPV_RENDER_PARAM_X11_DISPLAY,
+    MPV_RENDER_UPDATE_FRAME,
     RENDER_UPDATE_CB,
     LibMpvHandle,
     MpvEventEndFile,
@@ -62,6 +66,45 @@ from .libmpv_ctypes import (
     MpvRenderParam,
     find_and_load_libmpv,
 )
+
+
+_LOG = logging.getLogger(__name__)
+
+
+def _get_native_display_param() -> Optional[tuple[int, ctypes.c_void_p]]:
+    """Retrieve native Wayland (wl_display*) or X11 (Display*) handle for VA-API/NVDEC GL interop."""
+    try:
+        app = QGuiApplication.instance()
+        if app is None:
+            return None
+        platform = (QGuiApplication.platformName() or "").lower()
+        native = app.nativeInterface()
+        if native is None:
+            return None
+        disp_fn = getattr(native, "display", None)
+        if not callable(disp_fn):
+            return None
+        raw_disp = disp_fn()
+        if not raw_disp:
+            return None
+        try:
+            ptr_val = int(raw_disp)
+        except (TypeError, ValueError):
+            ptr_val = ctypes.cast(raw_disp, ctypes.c_void_p).value or 0
+        if not ptr_val:
+            return None
+        if "wayland" in platform:
+            return (MPV_RENDER_PARAM_WL_DISPLAY, ctypes.c_void_p(ptr_val))
+        if platform == "xcb" or "x11" in platform:
+            return (MPV_RENDER_PARAM_X11_DISPLAY, ctypes.c_void_p(ptr_val))
+        cls_name = type(native).__name__
+        if "Wayland" in cls_name:
+            return (MPV_RENDER_PARAM_WL_DISPLAY, ctypes.c_void_p(ptr_val))
+        if "X11" in cls_name:
+            return (MPV_RENDER_PARAM_X11_DISPLAY, ctypes.c_void_p(ptr_val))
+    except Exception:
+        return None
+    return None
 
 
 def probe_libmpv() -> BackendProbeResult:
@@ -85,6 +128,7 @@ class MpvOpenGLWidget(QOpenGLWidget):
 
     _frameReady = Signal()
     glReady = Signal()
+    glError = Signal(str)
 
     def __init__(self, mpv: LibMpvHandle, parent=None) -> None:
         super().__init__(parent)
@@ -93,6 +137,10 @@ class MpvOpenGLWidget(QOpenGLWidget):
         self._get_proc_cb = None
         self._update_cb = None
         self._destroyed_flag = False
+        self._shutting_down = False
+        self._gl_failed = False
+        self._gl_error_msg = ""
+        self._connected_gl_ctx: Optional[QOpenGLContext] = None
 
         fmt = QSurfaceFormat.defaultFormat()
         fmt.setAlphaBufferSize(8)
@@ -101,67 +149,173 @@ class MpvOpenGLWidget(QOpenGLWidget):
         self._frameReady.connect(self._on_frame_ready, Qt.ConnectionType.QueuedConnection)
 
     def is_gl_ready(self) -> bool:
-        return self._render_ctx is not None and not self._destroyed_flag
+        return (
+            self._render_ctx is not None
+            and not self._destroyed_flag
+            and not self._shutting_down
+            and not self._gl_failed
+        )
 
     def _on_frame_ready(self) -> None:
-        if not self._destroyed_flag:
+        if self._destroyed_flag or self._shutting_down or not self._render_ctx:
+            return
+        try:
+            flags = int(self._mpv.lib.mpv_render_context_update(self._render_ctx))
+        except Exception:
+            return
+        if flags & MPV_RENDER_UPDATE_FRAME:
             self.update()
 
+    def _free_render_context(self, *, make_current: bool) -> None:
+        ctx = self._render_ctx
+        if ctx is None:
+            return
+        if make_current:
+            try:
+                self.makeCurrent()
+            except Exception:
+                pass
+        try:
+            try:
+                self._mpv.lib.mpv_render_context_set_update_callback(
+                    ctx, RENDER_UPDATE_CB(0), None
+                )
+            except Exception:
+                pass
+            try:
+                self._mpv.lib.mpv_render_context_free(ctx)
+            except Exception:
+                pass
+        finally:
+            self._render_ctx = None
+            if make_current:
+                try:
+                    self.doneCurrent()
+                except Exception:
+                    pass
+
     def initializeGL(self) -> None:
-        if self._render_ctx is not None or self._mpv.handle is None:
+        if self._shutting_down or self._mpv.handle is None:
             return
 
+        if self._render_ctx is not None:
+            self._free_render_context(make_current=False)
+
         def _get_proc_address(_ctx, name_bytes: bytes) -> int:
-            glctx = QOpenGLContext.currentContext()
-            if glctx is None:
-                return 0
-            # PySide6 getProcAddress accepts bytes / QByteArray and returns int or VoidPtr
-            addr = None
             try:
-                addr = glctx.getProcAddress(name_bytes)
-            except TypeError:
+                glctx = QOpenGLContext.currentContext()
+                if glctx is None:
+                    return 0
+                # PySide6 getProcAddress accepts bytes / QByteArray and returns int or VoidPtr
+                addr = None
                 try:
-                    addr = glctx.getProcAddress(name_bytes.decode("utf-8"))
-                except Exception:
-                    addr = None
-            if not addr:
+                    addr = glctx.getProcAddress(name_bytes)
+                except TypeError:
+                    try:
+                        addr = glctx.getProcAddress(name_bytes.decode("utf-8"))
+                    except Exception:
+                        addr = None
+                if not addr:
+                    return 0
+                try:
+                    return int(addr)
+                except (TypeError, ValueError):
+                    return ctypes.cast(addr, ctypes.c_void_p).value or 0
+            except Exception:
                 return 0
-            try:
-                return int(addr)
-            except (TypeError, ValueError):
-                return ctypes.cast(addr, ctypes.c_void_p).value or 0
 
         def _render_update(_ctx) -> None:
-            if not self._destroyed_flag:
-                self._frameReady.emit()
+            try:
+                if not self._destroyed_flag and not self._shutting_down:
+                    self._frameReady.emit()
+            except Exception:
+                pass
 
-        self._get_proc_cb = GET_PROC_ADDR_CB(_get_proc_address)
-        self._update_cb = RENDER_UPDATE_CB(_render_update)
+        try:
+            self._get_proc_cb = GET_PROC_ADDR_CB(_get_proc_address)
+            self._update_cb = RENDER_UPDATE_CB(_render_update)
 
-        gl_init = MpvOpenGLInitParams(
-            get_proc_address=self._get_proc_cb,
-            get_proc_address_ctx=None,
-            extra_exts=None,
-        )
-        api_type_buf = ctypes.create_string_buffer(MPV_RENDER_API_TYPE_OPENGL)
-        params = (MpvRenderParam * 3)(
-            MpvRenderParam(MPV_RENDER_PARAM_API_TYPE, ctypes.cast(api_type_buf, ctypes.c_void_p)),
-            MpvRenderParam(MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, ctypes.cast(ctypes.byref(gl_init), ctypes.c_void_p)),
-            MpvRenderParam(MPV_RENDER_PARAM_INVALID, None),
-        )
+            gl_init = MpvOpenGLInitParams(
+                get_proc_address=self._get_proc_cb,
+                get_proc_address_ctx=None,
+                extra_exts=None,
+            )
+            api_type_buf = ctypes.create_string_buffer(MPV_RENDER_API_TYPE_OPENGL)
+            param_list = [
+                MpvRenderParam(MPV_RENDER_PARAM_API_TYPE, ctypes.cast(api_type_buf, ctypes.c_void_p)),
+                MpvRenderParam(
+                    MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+                    ctypes.cast(ctypes.byref(gl_init), ctypes.c_void_p),
+                ),
+            ]
+            native_disp = _get_native_display_param()
+            if native_disp is not None:
+                param_type, disp_ptr = native_disp
+                param_list.append(MpvRenderParam(param_type, disp_ptr))
+            param_list.append(MpvRenderParam(MPV_RENDER_PARAM_INVALID, None))
+            params = (MpvRenderParam * len(param_list))(*param_list)
 
-        ctx_ptr = ctypes.c_void_p()
-        err = self._mpv.lib.mpv_render_context_create(ctypes.byref(ctx_ptr), self._mpv.handle, params)
-        if err < 0:
-            raise RuntimeError(f"mpv_render_context_create failed ({err}): {self._mpv.error_string(err)}")
+            ctx_ptr = ctypes.c_void_p()
+            err = int(self._mpv.lib.mpv_render_context_create(ctypes.byref(ctx_ptr), self._mpv.handle, params))
+            if err < 0 and native_disp is not None:
+                _LOG.warning(
+                    "mpv_render_context_create with native display failed (%d); retrying without display handle",
+                    err,
+                )
+                fallback_params = (MpvRenderParam * 3)(
+                    MpvRenderParam(MPV_RENDER_PARAM_API_TYPE, ctypes.cast(api_type_buf, ctypes.c_void_p)),
+                    MpvRenderParam(
+                        MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+                        ctypes.cast(ctypes.byref(gl_init), ctypes.c_void_p),
+                    ),
+                    MpvRenderParam(MPV_RENDER_PARAM_INVALID, None),
+                )
+                ctx_ptr = ctypes.c_void_p()
+                err = int(
+                    self._mpv.lib.mpv_render_context_create(
+                        ctypes.byref(ctx_ptr), self._mpv.handle, fallback_params
+                    )
+                )
+            if err < 0:
+                msg = f"mpv_render_context_create failed ({err}): {self._mpv.error_string(err)}"
+                _LOG.error(msg)
+                self._render_ctx = None
+                self._gl_failed = True
+                self._gl_error_msg = msg
+                self.glError.emit(msg)
+                return
 
-        self._render_ctx = ctx_ptr
-        self._mpv.lib.mpv_render_context_set_update_callback(self._render_ctx, self._update_cb, None)
+            self._render_ctx = ctx_ptr
+            self._destroyed_flag = False
+            self._gl_failed = False
+            self._gl_error_msg = ""
+            self._mpv.lib.mpv_render_context_set_update_callback(self._render_ctx, self._update_cb, None)
 
-        ctx = self.context()
-        if ctx is not None:
-            ctx.aboutToBeDestroyed.connect(self.release_gl_context)
-        self.glReady.emit()
+            ctx = self.context()
+            if self._connected_gl_ctx is not None and self._connected_gl_ctx is not ctx:
+                try:
+                    self._connected_gl_ctx.aboutToBeDestroyed.disconnect(self.release_gl_context)
+                except Exception:
+                    pass
+                self._connected_gl_ctx = None
+            if ctx is not None and ctx is not self._connected_gl_ctx:
+                try:
+                    ctx.aboutToBeDestroyed.disconnect(self.release_gl_context)
+                except Exception:
+                    pass
+                ctx.aboutToBeDestroyed.connect(self.release_gl_context)
+                self._connected_gl_ctx = ctx
+            self.glReady.emit()
+        except Exception as exc:
+            msg = f"initializeGL failed: {exc}"
+            _LOG.exception(msg)
+            self._render_ctx = None
+            self._gl_failed = True
+            self._gl_error_msg = msg
+            try:
+                self.glError.emit(msg)
+            except Exception:
+                pass
 
     def paintGL(self) -> None:
         glctx = QOpenGLContext.currentContext()
@@ -170,8 +324,13 @@ class MpvOpenGLWidget(QOpenGLWidget):
             funcs.glClearColor(0.0, 0.0, 0.0, 1.0)
             funcs.glClear(0x00004000)  # GL_COLOR_BUFFER_BIT
 
-        if not self._render_ctx or self._destroyed_flag:
+        if not self._render_ctx or self._destroyed_flag or self._shutting_down or self._gl_failed:
             return
+
+        try:
+            self._mpv.lib.mpv_render_context_update(self._render_ctx)
+        except Exception:
+            pass
 
         dpr = self.devicePixelRatioF()
         w = max(1, int(round(self.width() * dpr)))
@@ -186,29 +345,27 @@ class MpvOpenGLWidget(QOpenGLWidget):
             MpvRenderParam(MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, ctypes.cast(ctypes.byref(block_target), ctypes.c_void_p)),
             MpvRenderParam(MPV_RENDER_PARAM_INVALID, None),
         )
-        self._mpv.lib.mpv_render_context_render(self._render_ctx, params)
-        self._mpv.lib.mpv_render_context_report_swap(self._render_ctx)
+        try:
+            self._mpv.lib.mpv_render_context_render(self._render_ctx, params)
+            self._mpv.lib.mpv_render_context_report_swap(self._render_ctx)
+        except Exception as exc:
+            _LOG.error("mpv_render_context_render failed: %s", exc)
 
     def release_gl_context(self) -> None:
-        if self._destroyed_flag:
+        if self._destroyed_flag and self._render_ctx is None:
             return
         self._destroyed_flag = True
-        if self._render_ctx is not None:
+        if self._connected_gl_ctx is not None:
             try:
-                self.makeCurrent()
+                self._connected_gl_ctx.aboutToBeDestroyed.disconnect(self.release_gl_context)
             except Exception:
                 pass
-            try:
-                self._mpv.lib.mpv_render_context_set_update_callback(
-                    self._render_ctx, RENDER_UPDATE_CB(0), None
-                )
-                self._mpv.lib.mpv_render_context_free(self._render_ctx)
-            finally:
-                self._render_ctx = None
-                try:
-                    self.doneCurrent()
-                except Exception:
-                    pass
+            self._connected_gl_ctx = None
+        self._free_render_context(make_current=True)
+
+    def shutdown_gl(self) -> None:
+        self._shutting_down = True
+        self.release_gl_context()
 
 
 class LibMpvBackend(MediaBackend):
@@ -236,6 +393,7 @@ class LibMpvBackend(MediaBackend):
 
         self._widget = MpvOpenGLWidget(self._mpv, parent=parent)
         self._widget.glReady.connect(self._flush_deferred_load, Qt.ConnectionType.QueuedConnection)
+        self._widget.glError.connect(self._on_gl_error, Qt.ConnectionType.QueuedConnection)
         self._current_path: str = ""
         self._deferred_load: Optional[tuple[str, float, bool, float]] = None
         self._position: float = 0.0
@@ -246,6 +404,8 @@ class LibMpvBackend(MediaBackend):
         self._ab_b: float | None = None
         self._tracks: list[TrackInfo] = []
         self._chapters: list[ChapterInfo] = []
+        self._lifecycle_lock = threading.RLock()
+        self._shutting_down: bool = False
         self._stop_event = threading.Event()
         self._pending_start_time: float = 0.0
         self._pending_paused: bool = False
@@ -255,16 +415,19 @@ class LibMpvBackend(MediaBackend):
         self._audio_exclusive: bool = False
         self._audio_passthrough: bool = False
         self._audio_bit_perfect: bool = False
+        self._stats_polling_enabled: bool = False
+        self._cached_disk_path: str = ""
+        self._cached_file_size: int = 0
+        self._cached_flac_bps: int = 0
 
         self._register_observers()
         self._event_thread = threading.Thread(target=self._event_loop, name="libmpv-events", daemon=True)
         self._event_thread.start()
 
-        # Lightweight telemetry refresher (400ms) for FPS/bitrate/dropped-frames stats
+        # Throttled telemetry refresher: only runs while live Tab OSD is actually visible
         self._stats_timer = QTimer(self._widget)
         self._stats_timer.setInterval(400)
         self._stats_timer.timeout.connect(self._emit_stats)
-        self._stats_timer.start()
 
     def _configure_initial_options(self, hwdec: str, volume_max: int) -> None:
         opts = {
@@ -321,10 +484,25 @@ class LibMpvBackend(MediaBackend):
         for idx, (prop, fmt) in enumerate(observed, start=1):
             self._mpv.observe_property(prop, fmt, reply_id=idx)
 
+    def _on_gl_error(self, msg: str) -> None:
+        self.signals.errorOccurred.emit(msg)
+
     def _event_loop(self) -> None:
         lib = self._mpv.lib
-        while not self._stop_event.is_set() and self._mpv.handle:
-            ev_ptr = lib.mpv_wait_event(self._mpv.handle, 0.25)
+        while not self._stop_event.is_set():
+            with self._lifecycle_lock:
+                if self._shutting_down or self._stop_event.is_set():
+                    break
+                handle = self._mpv.handle
+                if not handle:
+                    break
+            try:
+                ev_ptr = lib.mpv_wait_event(handle, 0.25)
+            except Exception as exc:
+                _LOG.error("mpv_wait_event failed: %s", exc)
+                break
+            if self._stop_event.is_set() or self._shutting_down:
+                break
             if not ev_ptr:
                 continue
             ev = ev_ptr.contents
@@ -333,37 +511,46 @@ class LibMpvBackend(MediaBackend):
                 continue
             if eid == MPV_EVENT_SHUTDOWN:
                 break
-            if eid == MPV_EVENT_FILE_LOADED:
-                self._idle = False
-                self._refresh_tracks_and_chapters()
-                if self._pending_start_time > 0.0:
-                    t = self._pending_start_time
-                    self._pending_start_time = 0.0
-                    self.seek(t, exact=False)
-                if self._pending_paused:
-                    self._pending_paused = False
-                    self.pause()
-                self.signals.idleChanged.emit(False)
-                self.signals.fileLoaded.emit(self._current_path)
-                self._emit_video_size()
-            elif eid == MPV_EVENT_VIDEO_RECONFIG:
-                self._emit_video_size()
-            elif eid == MPV_EVENT_END_FILE:
-                reason_str = "stop"
-                if ev.data:
-                    ef = ctypes.cast(ev.data, ctypes.POINTER(MpvEventEndFile)).contents
-                    if ef.reason == MPV_END_FILE_REASON_EOF:
-                        reason_str = "eof"
-                    elif ef.reason == MPV_END_FILE_REASON_ERROR:
-                        reason_str = "error"
-                        self.signals.errorOccurred.emit(self._mpv.error_string(ef.error))
-                    elif ef.reason == MPV_END_FILE_REASON_STOP:
-                        reason_str = "stop"
-                self.signals.eofReached.emit(reason_str)
-            elif eid == MPV_EVENT_PROPERTY_CHANGE and ev.data:
-                prop = ctypes.cast(ev.data, ctypes.POINTER(MpvEventProperty)).contents
-                name = prop.name.decode("utf-8", errors="replace") if prop.name else ""
-                self._handle_property_event(name, prop.format, prop.data)
+            with self._lifecycle_lock:
+                if self._shutting_down or self._stop_event.is_set() or not self._mpv.handle:
+                    break
+                try:
+                    self._dispatch_event(eid, ev)
+                except Exception as exc:
+                    _LOG.debug("libmpv event dispatch error (%s): %s", eid, exc)
+
+    def _dispatch_event(self, eid: int, ev: Any) -> None:
+        if eid == MPV_EVENT_FILE_LOADED:
+            self._idle = False
+            self._refresh_tracks_and_chapters()
+            if self._pending_start_time > 0.0:
+                t = self._pending_start_time
+                self._pending_start_time = 0.0
+                self.seek(t, exact=False)
+            if self._pending_paused:
+                self._pending_paused = False
+                self.pause()
+            self.signals.idleChanged.emit(False)
+            self.signals.fileLoaded.emit(self._current_path)
+            self._emit_video_size()
+        elif eid == MPV_EVENT_VIDEO_RECONFIG:
+            self._emit_video_size()
+        elif eid == MPV_EVENT_END_FILE:
+            reason_str = "stop"
+            if ev.data:
+                ef = ctypes.cast(ev.data, ctypes.POINTER(MpvEventEndFile)).contents
+                if ef.reason == MPV_END_FILE_REASON_EOF:
+                    reason_str = "eof"
+                elif ef.reason == MPV_END_FILE_REASON_ERROR:
+                    reason_str = "error"
+                    self.signals.errorOccurred.emit(self._mpv.error_string(ef.error))
+                elif ef.reason == MPV_END_FILE_REASON_STOP:
+                    reason_str = "stop"
+            self.signals.eofReached.emit(reason_str)
+        elif eid == MPV_EVENT_PROPERTY_CHANGE and ev.data:
+            prop = ctypes.cast(ev.data, ctypes.POINTER(MpvEventProperty)).contents
+            name = prop.name.decode("utf-8", errors="replace") if prop.name else ""
+            self._handle_property_event(name, prop.format, prop.data)
 
     def _handle_property_event(self, name: str, fmt: int, data_ptr: Any) -> None:
         if name == "time-pos" and fmt == MPV_FORMAT_DOUBLE and data_ptr:
@@ -488,8 +675,16 @@ class LibMpvBackend(MediaBackend):
         self._chapters = chapters
         self.signals.chaptersChanged.emit(chapters)
 
+    def set_stats_polling_enabled(self, enabled: bool) -> None:
+        self._stats_polling_enabled = bool(enabled)
+        if self._stats_polling_enabled:
+            if not self._stats_timer.isActive():
+                self._stats_timer.start()
+        else:
+            self._stats_timer.stop()
+
     def _emit_stats(self) -> None:
-        if self._idle or not self._mpv.handle:
+        if not self._stats_polling_enabled or self._shutting_down or self._idle or not self._mpv.handle:
             return
         self.signals.statsUpdated.emit(self.get_stats())
 
@@ -514,6 +709,9 @@ class LibMpvBackend(MediaBackend):
         self._ab_b = None
         self._last_emitted_video_size = (0, 0)
         self._has_real_video = False
+        self._cached_disk_path = ""
+        self._cached_file_size = 0
+        self._cached_flac_bps = 0
         if not self._widget.is_gl_ready():
             self._deferred_load = (source, start_time, paused, end_time)
             return
@@ -553,6 +751,9 @@ class LibMpvBackend(MediaBackend):
         self._duration = 0.0
         self._last_emitted_video_size = (0, 0)
         self._has_real_video = False
+        self._cached_disk_path = ""
+        self._cached_file_size = 0
+        self._cached_flac_bps = 0
         self._mpv.set_property_string("start", "none")
         self._mpv.set_property_string("end", "none")
         self._mpv.command("stop")
@@ -628,6 +829,11 @@ class LibMpvBackend(MediaBackend):
             self._mpv.set_property_double("sub-border-size", float(style_cfg["outline_size"]))
         if "shadow_offset" in style_cfg:
             self._mpv.set_property_double("sub-shadow-offset", float(style_cfg["shadow_offset"]))
+        if "auto_load" in style_cfg:
+            self._mpv.set_property_string("sub-auto", "fuzzy" if bool(style_cfg["auto_load"]) else "no")
+        if "codepage" in style_cfg:
+            cp = str(style_cfg.get("codepage") or "auto").strip() or "auto"
+            self._mpv.set_property_string("sub-codepage", cp)
 
     def apply_video_adjustments(self, adj: VideoAdjustments) -> None:
         self._mpv.set_property_int("brightness", max(-100, min(100, int(adj.brightness))))
@@ -699,6 +905,15 @@ class LibMpvBackend(MediaBackend):
         self._mpv.set_property_int("vd-lavc-threads", threads)
         self._mpv.set_property_string("hwdec-codecs", "all")
 
+        shot_fmt = str(video_cfg.get("screenshot_format", "png") or "png").lower()
+        if shot_fmt in ("png", "jpg", "jpeg", "webp"):
+            self._mpv.set_property_string("screenshot-format", "jpg" if shot_fmt == "jpeg" else shot_fmt)
+        shot_q = max(1, min(100, int(video_cfg.get("screenshot_quality", 95))))
+        self._mpv.set_property_int("screenshot-jpeg-quality", shot_q)
+
+    def set_gapless_audio(self, enabled: bool) -> None:
+        self._mpv.set_property_string("gapless-audio", "yes" if enabled else "no")
+
     def get_audio_devices(self) -> list[tuple[str, str]]:
         devices: list[tuple[str, str]] = [("auto", "Auto (System Default)")]
         raw = self._mpv.get_property_string("audio-device-list")
@@ -738,6 +953,7 @@ class LibMpvBackend(MediaBackend):
             "audio-pitch-correction",
             False if self._audio_bit_perfect else bool(state.pitch_correction),
         )
+        self._mpv.set_property_string("gapless-audio", "yes" if bool(state.gapless_audio) else "no")
         af_str = build_lavfi_audio_filters(state)
         self._mpv.set_property_string("af", af_str)
 
@@ -806,17 +1022,29 @@ class LibMpvBackend(MediaBackend):
             return 64
         return 0
 
+    def _read_cached_disk_metadata(self, path: str, audio_codec: str) -> tuple[int, int]:
+        """Cache file size & FLAC STREAMINFO bit depth per loaded media path to avoid repeated disk I/O."""
+        if not path or "://" in path:
+            return (0, 0)
+        if path != self._cached_disk_path:
+            fsize = 0
+            if os.path.isfile(path):
+                try:
+                    fsize = os.path.getsize(path)
+                except OSError:
+                    fsize = 0
+            flac_bps = read_flac_bit_depth(path) if path.lower().endswith(".flac") else 0
+            self._cached_disk_path = path
+            self._cached_file_size = fsize
+            self._cached_flac_bps = flac_bps
+        bps = self._cached_flac_bps if audio_codec.lower() == "flac" else 0
+        return (self._cached_file_size, bps)
+
     def get_stats(self) -> MediaStats:
         path = self._current_path
-        fsize = 0
-        if path and "://" not in path and os.path.isfile(path):
-            try:
-                fsize = os.path.getsize(path)
-            except OSError:
-                fsize = 0
         audio_codec = self._mpv.get_property_string("audio-codec-name") or ""
         audio_fmt = self._mpv.get_property_string("audio-params/format") or ""
-        bit_depth = read_flac_bit_depth(path) if audio_codec.lower() == "flac" else 0
+        fsize, bit_depth = self._read_cached_disk_metadata(path, audio_codec)
         if bit_depth <= 0:
             bit_depth = self._infer_audio_bit_depth(audio_codec, audio_fmt)
         # Prefer actual source bit depth from track-list when available (e.g., 24-bit FLAC decoded into s32p)
@@ -902,12 +1130,39 @@ class LibMpvBackend(MediaBackend):
         return self._duration
 
     def shutdown(self) -> None:
-        if self._recording_path:
-            self.stop_recording()
-        self._stop_event.set()
+        with self._lifecycle_lock:
+            if self._shutting_down:
+                return
+            if self._recording_path:
+                self.stop_recording()
+            self._shutting_down = True
+            self._stop_event.set()
+            handle = self._mpv.handle
+
         self._stats_timer.stop()
-        self._widget.release_gl_context()
-        self._mpv.wakeup()
-        if self._event_thread.is_alive():
-            self._event_thread.join(timeout=1.0)
-        self._mpv.destroy()
+
+        # Wake mpv_wait_event immediately so libmpv-events exits promptly
+        if handle:
+            try:
+                self._mpv.wakeup()
+            except Exception:
+                pass
+
+        # Release OpenGL render context while the mpv core handle is still alive
+        self._widget.shutdown_gl()
+
+        if self._event_thread.is_alive() and threading.current_thread() is not self._event_thread:
+            if handle:
+                try:
+                    self._mpv.wakeup()
+                except Exception:
+                    pass
+            self._event_thread.join(timeout=3.0)
+
+        with self._lifecycle_lock:
+            if self._event_thread.is_alive():
+                _LOG.warning(
+                    "libmpv-events thread still alive after 3.0s join; skipping mpv_terminate_destroy to prevent UAF"
+                )
+                return
+            self._mpv.destroy()

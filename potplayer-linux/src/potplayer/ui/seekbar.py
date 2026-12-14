@@ -2,21 +2,42 @@
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 from ..core.media_types import BookmarkItem, ChapterInfo, format_timecode
 
 
-class SeekPreviewPopup(QFrame):
-    """Sharp-corner floating PotPlayer hover preview card (thumbnail + timestamp + chapter)."""
+def is_wayland_platform() -> bool:
+    """Return True when Qt is running on a Wayland display server (where global popup move() is rejected)."""
+    try:
+        pname = (QGuiApplication.platformName() or "").lower()
+        if pname:
+            return "wayland" in pname
+    except Exception:
+        pass
+    if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland":
+        return True
+    return bool(os.environ.get("WAYLAND_DISPLAY"))
 
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+
+class SeekPreviewPopup(QFrame):
+    """Sharp-corner PotPlayer hover preview card (Wayland-safe docked overlay with X11 floating fallback)."""
+
+    def __init__(self, parent=None, docked: Optional[bool] = None) -> None:
+        use_docked = is_wayland_platform() if docked is None else bool(docked)
+        self._docked_overlay = use_docked and (parent is not None)
+        if self._docked_overlay:
+            super().__init__(parent)
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.hide()
+        else:
+            super().__init__(parent, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setStyleSheet(
             """
             QFrame {
@@ -76,6 +97,32 @@ class SeekPreviewPopup(QFrame):
         else:
             self.thumb_label.hide()
         self.adjustSize()
+
+    @property
+    def is_docked_overlay(self) -> bool:
+        return self._docked_overlay
+
+    def position_for_anchor(self, container: QWidget, global_pt: QPoint, margin: int = 8) -> QPoint:
+        """Position preview safely inside container (parent-local on Wayland, global popup on X11)."""
+        w = max(1, self.width())
+        h = max(1, self.height())
+        if self._docked_overlay:
+            local_pt = container.mapFromGlobal(global_pt)
+            x = local_pt.x() - w // 2
+            y = local_pt.y() - h - margin
+            x = max(4, min(x, max(4, container.width() - w - 4)))
+            y = max(4, min(y, max(4, container.height() - h - 4)))
+            self.move(x, y)
+            self.raise_()
+            return QPoint(x, y)
+
+        x = global_pt.x() - w // 2
+        y = global_pt.y() - h - margin
+        win_left = container.mapToGlobal(QPoint(4, 0)).x()
+        win_right = container.mapToGlobal(QPoint(container.width() - 4, 0)).x()
+        x = max(win_left, min(x, win_right - w))
+        self.move(x, y)
+        return QPoint(x, y)
 
 
 class PotSeekBar(QWidget):

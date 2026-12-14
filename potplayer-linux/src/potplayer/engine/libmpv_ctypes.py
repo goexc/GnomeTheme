@@ -59,6 +59,8 @@ MPV_RENDER_PARAM_SKIP_RENDERING = 13
 
 MPV_RENDER_API_TYPE_OPENGL = b"opengl"
 
+MPV_RENDER_UPDATE_FRAME = 1
+
 
 # ---------------------------------------------------------------------------
 # C Structures
@@ -234,6 +236,9 @@ def _bind_symbols(lib: ctypes.CDLL) -> None:
         RENDER_UPDATE_CB,
         ctypes.c_void_p,
     ]
+
+    lib.mpv_render_context_update.restype = ctypes.c_uint64
+    lib.mpv_render_context_update.argtypes = [ctypes.c_void_p]
 
     lib.mpv_render_context_render.restype = ctypes.c_int
     lib.mpv_render_context_render.argtypes = [ctypes.c_void_p, ctypes.POINTER(MpvRenderParam)]

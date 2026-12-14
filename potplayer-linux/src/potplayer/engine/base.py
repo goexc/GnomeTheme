@@ -218,6 +218,14 @@ class MediaBackend(ABC):
         """Apply 4K/8K quality profile, HDR tone-mapping, 10-bit FBO, cache & decoder threads."""
         return None
 
+    def set_gapless_audio(self, enabled: bool) -> None:
+        """Enable or disable gapless audio playback between consecutive lossless tracks."""
+        return None
+
+    def set_stats_polling_enabled(self, enabled: bool) -> None:
+        """Enable periodic telemetry polling only while live stats OSD is visible."""
+        return None
+
     def get_audio_devices(self) -> list[tuple[str, str]]:
         """Return selectable audio output devices as (device_id, human_label) tuples."""
         return [("auto", "Auto (System Default)")]

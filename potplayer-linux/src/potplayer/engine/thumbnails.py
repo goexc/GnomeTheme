@@ -8,7 +8,7 @@ import subprocess
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from ..core.media_types import format_filesize, format_timecode
 
@@ -121,25 +121,21 @@ class ThumbnailPreviewWorker:
             self._cond.notify_all()
 
 
-def generate_storyboard(
+def extract_storyboard_frames(
     media_path: str,
     duration: float,
-    out_path: str,
     cols: int = 4,
     rows: int = 4,
     tile_width: int = 320,
-) -> bool:
-    """Create a PotPlayer-style labeled 4x4 thumbnail contact sheet (Alt+N) using ffmpeg + Qt QPainter."""
+) -> list[tuple[float, bytes]]:
+    """Extract raw MJPEG frame bytes via ffmpeg (worker-thread safe; zero QFont/QPainter calls)."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not os.path.isfile(media_path) or duration <= 1.0:
-        return False
+        return []
 
-    from PySide6.QtCore import QRect, Qt
-    from PySide6.QtGui import QColor, QFont, QImage, QPainter
-
-    total = cols * rows
+    total = max(1, int(cols) * int(rows))
     step = duration / (total + 1)
-    frames: list[tuple[float, QImage]] = []
+    frames: list[tuple[float, bytes]] = []
 
     for i in range(1, total + 1):
         ts = step * i
@@ -170,17 +166,44 @@ def generate_storyboard(
                 check=False,
             )
             if proc.stdout:
-                img = QImage.fromData(proc.stdout)
-                if not img.isNull():
-                    frames.append((ts, img))
+                frames.append((ts, proc.stdout))
         except Exception:
             continue
 
+    return frames
+
+
+def compose_storyboard_image(
+    media_path: str,
+    duration: float,
+    frames: list[tuple[float, Any]],
+    out_path: str,
+    cols: int = 4,
+    rows: int = 4,
+    file_size: Optional[int] = None,
+) -> bool:
+    """Compose a labeled PotPlayer storyboard image on the Qt GUI thread (safe for QFont/drawText)."""
     if not frames:
         return False
 
-    tw = frames[0][1].width()
-    th = frames[0][1].height()
+    from PySide6.QtCore import QRect, Qt
+    from PySide6.QtGui import QColor, QFont, QImage, QPainter
+
+    decoded: list[tuple[float, QImage]] = []
+    for ts, raw in frames:
+        if isinstance(raw, (bytes, bytearray, memoryview)):
+            img = QImage.fromData(bytes(raw))
+        else:
+            img = raw
+        if img is not None and not img.isNull():
+            decoded.append((ts, img))
+
+    if not decoded:
+        return False
+
+    total = max(1, int(cols) * int(rows))
+    tw = decoded[0][1].width()
+    th = decoded[0][1].height()
     gap = 8
     header_h = 62
     canvas_w = gap + cols * (tw + gap)
@@ -190,43 +213,65 @@ def generate_storyboard(
     sheet.fill(QColor(22, 24, 28))
 
     p = QPainter(sheet)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    try:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
-    # Header bar
-    p.fillRect(0, 0, canvas_w, header_h, QColor(30, 33, 39))
-    p.setPen(QColor(240, 185, 11))
-    title_font = QFont("Sans", 12, QFont.Weight.Bold)
-    p.setFont(title_font)
-    fname = Path(media_path).name
-    p.drawText(14, 26, f"PotPlayer Storyboard  —  {fname}")
+        # Header bar
+        p.fillRect(0, 0, canvas_w, header_h, QColor(30, 33, 39))
+        p.setPen(QColor(240, 185, 11))
+        title_font = QFont("Sans", 12, QFont.Weight.Bold)
+        p.setFont(title_font)
+        fname = Path(media_path).name
+        p.drawText(14, 26, f"PotPlayer Storyboard  —  {fname}")
 
-    p.setPen(QColor(185, 192, 204))
-    meta_font = QFont("Sans", 9)
-    p.setFont(meta_font)
-    fsize = format_filesize(os.path.getsize(media_path))
-    p.drawText(14, 48, f"Duration: {format_timecode(duration)}   |   File Size: {fsize}   |   Grid: {cols}×{rows}")
+        p.setPen(QColor(185, 192, 204))
+        meta_font = QFont("Sans", 9)
+        p.setFont(meta_font)
+        if file_size is None:
+            try:
+                file_size = os.path.getsize(media_path)
+            except OSError:
+                file_size = 0
+        fsize = format_filesize(file_size)
+        p.drawText(14, 48, f"Duration: {format_timecode(duration)}   |   File Size: {fsize}   |   Grid: {cols}×{rows}")
 
-    ts_font = QFont("Monospace", 9, QFont.Weight.Bold)
-    p.setFont(ts_font)
+        ts_font = QFont("Monospace", 9, QFont.Weight.Bold)
+        p.setFont(ts_font)
 
-    for idx, (ts, img) in enumerate(frames[:total]):
-        r, c = divmod(idx, cols)
-        x = gap + c * (tw + gap)
-        y = header_h + gap + r * (th + gap)
-        p.drawImage(x, y, img)
-        p.setPen(QColor(55, 60, 68))
-        p.drawRect(x, y, tw - 1, th - 1)
+        for idx, (ts, img) in enumerate(decoded[:total]):
+            r, c = divmod(idx, cols)
+            x = gap + c * (tw + gap)
+            y = header_h + gap + r * (th + gap)
+            p.drawImage(x, y, img)
+            p.setPen(QColor(55, 60, 68))
+            p.drawRect(x, y, tw - 1, th - 1)
 
-        label = format_timecode(ts)
-        badge_rect = QRect(x + tw - 70, y + th - 22, 64, 18)
-        p.fillRect(badge_rect, QColor(0, 0, 0, 185))
-        p.setPen(QColor(255, 255, 255))
-        p.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, label)
+            label = format_timecode(ts)
+            badge_rect = QRect(x + tw - 70, y + th - 22, 64, 18)
+            p.fillRect(badge_rect, QColor(0, 0, 0, 185))
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, label)
+    finally:
+        p.end()
 
-    p.end()
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-    return sheet.save(out_path)
+    return bool(sheet.save(out_path))
+
+
+def generate_storyboard(
+    media_path: str,
+    duration: float,
+    out_path: str,
+    cols: int = 4,
+    rows: int = 4,
+    tile_width: int = 320,
+) -> bool:
+    """Create a PotPlayer-style labeled 4x4 thumbnail contact sheet (Alt+N). Must be called on the Qt GUI thread."""
+    frames = extract_storyboard_frames(media_path, duration, cols=cols, rows=rows, tile_width=tile_width)
+    if not frames:
+        return False
+    return compose_storyboard_image(media_path, duration, frames, out_path, cols=cols, rows=rows)
 
 
 _COVER_FILENAMES: tuple[str, ...] = (

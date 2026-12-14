@@ -21,7 +21,7 @@ from .constants import (
     REPEAT_SEQUENTIAL,
     REPEAT_SHUFFLE,
 )
-from .cue_parser import load_cue_file
+from .cue_parser import decode_text_bytes, load_cue_file
 
 _NATURAL_RE = re.compile(r"(\d+)")
 _EPISODE_STRIP_RE = re.compile(r"[\d_\-\.\[\]\(\)\s]+")
@@ -402,7 +402,8 @@ def load_playlist_file(path: Path) -> list[PlaylistItem]:
             )
             for tr in load_cue_file(path)
         ]
-    text = path.read_text(encoding="utf-8", errors="replace")
+    raw = path.read_bytes()
+    text = decode_text_bytes(raw)
     if ext == ".dpl" or text.lstrip().startswith("DAUMPLAYLIST"):
         return parse_dpl(text, base_dir=path.parent)
     if ext == ".pls":

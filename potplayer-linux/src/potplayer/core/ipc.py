@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from typing import Callable
 
 
 def get_ipc_server_name() -> str:
-    """Per-user unique local socket identifier."""
-    uid = os.getuid() if hasattr(os, "getuid") else os.environ.get("USERNAME", "user")
-    return f"potplayer-linux-ipc-{uid}"
+    """Per-user unique local socket path preferring $XDG_RUNTIME_DIR over temp directory."""
+    raw_uid = os.getuid() if hasattr(os, "getuid") else os.environ.get("USERNAME", "user")
+    safe_uid = "".join(ch for ch in str(raw_uid) if ch.isalnum() or ch in ("-", "_")) or "user"
+    sock_name = f"potplayer-linux-ipc-{safe_uid}"
+
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if runtime_dir and os.path.isdir(runtime_dir):
+        return os.path.join(os.path.normpath(runtime_dir), sock_name)
+
+    temp_dir = tempfile.gettempdir()
+    if temp_dir and os.path.isdir(temp_dir):
+        return os.path.join(os.path.normpath(temp_dir), sock_name)
+    return sock_name
 
 
 class SingleInstanceServer:
@@ -42,6 +53,7 @@ class SingleInstanceServer:
 
         QLocalServer.removeServer(self.server_name)
         server = QLocalServer()
+        server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         if not server.listen(self.server_name):
             return False
         server.newConnection.connect(self._handle_connection)

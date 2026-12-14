@@ -176,6 +176,13 @@ class GStreamerBackend(MediaBackend):
         self._pending_start: float = 0.0
         self._pending_end: float = 0.0
         self._pending_paused: bool = False
+        self._file_loaded_emitted: bool = False
+        self._bit_perfect: bool = False
+        self._spdif_passthrough: bool = False
+        self._audio_bypass_active: bool = False
+        self._stats_polling_enabled: bool = False
+        self._cached_file_path: str = ""
+        self._cached_file_size: int = 0
         self._adj = VideoAdjustments()
 
         self._pipeline = Gst.ElementFactory.make("playbin", "potplayer_playbin")
@@ -184,6 +191,9 @@ class GStreamerBackend(MediaBackend):
 
         self._videobalance = None
         self._equalizer = None
+        self._scaletempo = None
+        self._audio_dsp_bin = None
+        self._audio_direct_sink = None
         self._build_custom_sinks()
 
         self._bus = self._pipeline.get_bus()
@@ -195,7 +205,6 @@ class GStreamerBackend(MediaBackend):
         self._stats_timer = QTimer(self._widget)
         self._stats_timer.setInterval(500)
         self._stats_timer.timeout.connect(self._emit_stats)
-        self._stats_timer.start()
 
     def _build_custom_sinks(self) -> None:
         Gst = self._Gst
@@ -240,7 +249,46 @@ class GStreamerBackend(MediaBackend):
             aghost = Gst.GhostPad.new("sink", achain[0].get_static_pad("sink"))
             abin.add_pad(aghost)
             self._equalizer = eq
+            self._scaletempo = st
+            self._audio_dsp_bin = abin
             self._pipeline.set_property("audio-sink", abin)
+
+    def _set_soft_volume_flag(self, enabled: bool) -> None:
+        try:
+            flags = int(self._pipeline.get_property("flags"))
+            GST_PLAY_FLAG_SOFT_VOLUME = 1 << 4
+            flags = (flags | GST_PLAY_FLAG_SOFT_VOLUME) if enabled else (flags & ~GST_PLAY_FLAG_SOFT_VOLUME)
+            self._pipeline.set_property("flags", flags)
+        except Exception:
+            pass
+
+    def _configure_audio_bypass(self, bypass: bool) -> None:
+        """Bypass software equalizer/scaletempo/volume elements for bit-perfect or S/PDIF passthrough."""
+        self._set_soft_volume_flag(not bypass)
+        if bypass:
+            if self._equalizer is not None:
+                for idx in range(10):
+                    try:
+                        self._equalizer.set_property(f"band{idx}", 0.0)
+                    except Exception:
+                        pass
+            if not self._audio_bypass_active:
+                direct = self._audio_direct_sink
+                if direct is None:
+                    direct = self._Gst.ElementFactory.make("autoaudiosink", "pot_direct_asink")
+                    self._audio_direct_sink = direct
+                if direct is not None:
+                    try:
+                        self._pipeline.set_property("audio-sink", direct)
+                    except Exception:
+                        pass
+        else:
+            if self._audio_bypass_active and self._audio_dsp_bin is not None:
+                try:
+                    self._pipeline.set_property("audio-sink", self._audio_dsp_bin)
+                except Exception:
+                    pass
+        self._audio_bypass_active = bypass
 
     def _on_new_sample(self, sink) -> Any:
         Gst = self._Gst
@@ -295,8 +343,10 @@ class GStreamerBackend(MediaBackend):
                 if self._pending_paused:
                     self._pending_paused = False
                     self.pause()
-                self._refresh_tracks()
-                self.signals.fileLoaded.emit(self._current_path)
+                if not self._file_loaded_emitted:
+                    self._file_loaded_emitted = True
+                    self._refresh_tracks()
+                    self.signals.fileLoaded.emit(self._current_path)
             elif mtype == Gst.MessageType.TAG:
                 tags = msg.parse_tag()
                 ok_v, vcod = tags.get_string("video-codec")
@@ -356,8 +406,16 @@ class GStreamerBackend(MediaBackend):
         self._tracks = tracks
         self.signals.tracksChanged.emit(tracks)
 
+    def set_stats_polling_enabled(self, enabled: bool) -> None:
+        self._stats_polling_enabled = bool(enabled)
+        if self._stats_polling_enabled:
+            if not self._stats_timer.isActive():
+                self._stats_timer.start()
+        else:
+            self._stats_timer.stop()
+
     def _emit_stats(self) -> None:
-        if not self._idle:
+        if self._stats_polling_enabled and not self._idle:
             self.signals.statsUpdated.emit(self.get_stats())
 
     def video_widget(self) -> QWidget:
@@ -378,6 +436,9 @@ class GStreamerBackend(MediaBackend):
         self._pending_start = max(0.0, float(start_time))
         self._pending_end = max(0.0, float(end_time))
         self._pending_paused = paused
+        self._file_loaded_emitted = False
+        self._cached_file_path = ""
+        self._cached_file_size = 0
         self._pipeline.set_property("uri", _to_uri(source))
         self._pipeline.set_state(Gst.State.PLAYING)
         self._idle = False
@@ -413,6 +474,9 @@ class GStreamerBackend(MediaBackend):
         self._video_w = 0
         self._video_h = 0
         self._current_path = ""
+        self._file_loaded_emitted = False
+        self._cached_file_path = ""
+        self._cached_file_size = 0
         self.signals.positionChanged.emit(0.0)
         self.signals.durationChanged.emit(0.0)
         self.signals.idleChanged.emit(True)
@@ -451,6 +515,10 @@ class GStreamerBackend(MediaBackend):
             self.seek(self._position, exact=False)
 
     def set_volume(self, volume: int) -> None:
+        if self._bit_perfect or self._spdif_passthrough:
+            self._volume = 100
+            self._pipeline.set_property("volume", 1.0)
+            return
         self._volume = max(0, min(200, int(volume)))
         self._pipeline.set_property("volume", self._volume / 100.0)
 
@@ -502,6 +570,12 @@ class GStreamerBackend(MediaBackend):
             self._pipeline.set_property("subtitle-font-desc", f"{font} {size}")
         except Exception:
             pass
+        codepage = str(style_cfg.get("codepage", "auto") or "auto").strip()
+        if codepage and codepage.lower() != "auto":
+            try:
+                self._pipeline.set_property("subtitle-encoding", codepage)
+            except Exception:
+                pass
 
     def apply_video_adjustments(self, adj: VideoAdjustments) -> None:
         self._adj = adj
@@ -516,11 +590,24 @@ class GStreamerBackend(MediaBackend):
                 pass
 
     def apply_audio_state(self, state: AudioState) -> None:
-        self.set_volume(state.volume)
+        self._bit_perfect = bool(state.bit_perfect)
+        self._spdif_passthrough = bool(state.spdif_passthrough)
+        bypass = self._bit_perfect or self._spdif_passthrough
+        self._configure_audio_bypass(bypass)
+
+        if bypass:
+            self._volume = 100
+            self._pipeline.set_property("volume", 1.0)
+        else:
+            self.set_volume(state.volume)
         self.set_mute(state.muted)
+
         if self._equalizer is not None:
             for idx in range(10):
-                gain = state.eq_gains[idx] if (state.eq_enabled and idx < len(state.eq_gains)) else 0.0
+                if bypass:
+                    gain = 0.0
+                else:
+                    gain = state.eq_gains[idx] if (state.eq_enabled and idx < len(state.eq_gains)) else 0.0
                 try:
                     self._equalizer.set_property(f"band{idx}", max(-24.0, min(12.0, float(gain))))
                 except Exception:
@@ -549,11 +636,16 @@ class GStreamerBackend(MediaBackend):
 
     def get_stats(self) -> MediaStats:
         fsize = 0
-        if self._current_path and "://" not in self._current_path and os.path.isfile(self._current_path):
-            try:
-                fsize = os.path.getsize(self._current_path)
-            except OSError:
-                pass
+        if self._current_path:
+            if self._current_path == self._cached_file_path:
+                fsize = self._cached_file_size
+            elif "://" not in self._current_path and os.path.isfile(self._current_path):
+                try:
+                    fsize = os.path.getsize(self._current_path)
+                except OSError:
+                    fsize = 0
+                self._cached_file_path = self._current_path
+                self._cached_file_size = fsize
         return MediaStats(
             path=self._current_path,
             filename=Path(self._current_path).name if self._current_path else "",
@@ -565,6 +657,8 @@ class GStreamerBackend(MediaBackend):
             height=self._video_h,
             hwdec_current="auto",
             audio_codec=self._audio_codec,
+            audio_exclusive=self._bit_perfect,
+            audio_passthrough=self._spdif_passthrough,
             backend_name=f"GStreamer ({self._Gst.version_string()})",
             speed=self._speed,
             volume=float(self._volume),

@@ -132,6 +132,7 @@ class FramelessPotWindow(QWidget):
         self._window_active: bool = True
         self._is_fullscreen: bool = False
         self._is_mini: bool = False
+        self._borderless_frame: bool = False
 
         self.setWindowFlags(
             Qt.WindowType.Window
@@ -157,8 +158,13 @@ class FramelessPotWindow(QWidget):
         if app is not None:
             app.installEventFilter(self._edge_filter)
 
+    def set_borderless_frame(self, borderless: bool) -> None:
+        self._borderless_frame = bool(borderless)
+        self._sync_frame_margins()
+        self.update()
+
     def _sync_frame_margins(self) -> None:
-        if self._is_fullscreen or self.isMaximized() or self._is_mini:
+        if self._is_fullscreen or self.isMaximized() or self._is_mini or self._borderless_frame:
             self._outer_layout.setContentsMargins(0, 0, 0, 0)
         else:
             self._outer_layout.setContentsMargins(1, 1, 1, 1)
@@ -192,7 +198,7 @@ class FramelessPotWindow(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor(8, 9, 11))
-        if not (self._is_fullscreen or self.isMaximized() or self._is_mini):
+        if not (self._is_fullscreen or self.isMaximized() or self._is_mini or self._borderless_frame):
             border_col = QColor(42, 46, 56) if self._window_active else QColor(26, 29, 36)
             painter.setPen(QPen(border_col, 1.0))
             painter.drawRect(0, 0, self.width() - 1, self.height() - 1)

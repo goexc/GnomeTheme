@@ -281,6 +281,7 @@ class AudioState:
     spdif_passthrough: bool = False
     bit_perfect: bool = False
     audio_device: str = "auto"
+    gapless_audio: bool = True
 
 
 def read_flac_bit_depth(path: str) -> int:
