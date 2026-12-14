@@ -169,7 +169,13 @@
     </key>
     <key name="adaptive-dpi-scaling" type="b">
       <default>true</default>
-      <summary>Automatically adapt taskbar, Start Menu, Alt+Tab, and desktop icon metrics to display resolution and DPI scale</summary>
+      <summary>Use explicit Windows 7 DPI scaling (native Wayland scale or ui-scale-factor) decoupled from viewport resolution</summary>
+    </key>
+    <key name="ui-scale-factor" type="d">
+      <default>1.25</default>
+      <range min="0.75" max="2.00"/>
+      <summary>Explicit Windows 7 DPI scale factor (1.00=100%, 1.25=125%, 1.50=150%) applied when compositor runs at 1x</summary>
+      <description>Mirror of Windows 7 Control Panel Display LogPixels scaling. Controls taskbar, Start Menu, desktop icons, Alt+Tab, and Lock Screen size independently of viewport resolution whenever Wayland compositor scale is 1.0x.</description>
     </key>
     <key name="multi-monitor-taskbar-mode" type="s">
       <default>'primary-only'</default>

@@ -12,40 +12,57 @@ function clamp(val, min, max) {
 }
 
 /**
- * Compute smooth logical density multiplier relative to 1080p @ 1x (= 1.00).
- * Anchors (unscaled physical layouts, effectiveScale <= 1.05):
- *   - 768p  (<= 800)        -> 0.90 (36px taskbar)
- *   - 1080p (1080)          -> 1.00 (40px taskbar, authentic Win7 100% DPI)
- *   - 2K@1x (1440)          -> 1.25 (50px taskbar, calibrated Win7 2K @ 125% DPI)
- *   - 4K@1x unscaled (2160) -> 1.40 (56px taskbar)
- *
- * Anti-double-scaling guard (Wayland fractional / HiDPI, effectiveScale > 1.05):
- *   - 2K@1.25x (2048x1152 logical, scale 1.25) -> 1.00 (40px logical = 50px physical)
- *   - 4K@1.5x  (2560x1440 logical, scale 1.50) -> 1.00 (40px logical = 60px physical)
- *   - 4K@2.0x  (1920x1080 logical, scale 2.00) -> 1.00 (40px logical = 80px physical)
+ * Resolve explicit Windows 7-style DPI scale factor from Aero7 GSettings (`ui-scale-factor`).
+ * Decoupled from viewport width/height so resizing a window/VM (e.g. 2560x1440 -> 2554x1244)
+ * never shrinks or distorts Start Menu / Taskbar / Desktop Icons.
  */
-function computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale = 1.0) {
-    // Guard portrait monitors so narrow screens do not inflate UI height
-    const refH = Math.min(logicalHeight, Math.round(logicalWidth * 0.75));
-    const scale = Number.isFinite(effectiveScale) && effectiveScale > 0 ? effectiveScale : 1.0;
-
-    if (scale > 1.05) {
-        if (refH <= 800)
-            return 0.90;
-        if (refH < 900)
-            return 0.90 + ((refH - 800) / 100) * 0.10;
-        return 1.00;
+export function resolveExplicitDpiScale(settings, fallback = 1.25) {
+    const safeFallback = Number.isFinite(fallback) && fallback > 0 ? clamp(fallback, 0.75, 2.0) : 1.25;
+    if (!settings)
+        return safeFallback;
+    try {
+        const schema = settings.settings_schema;
+        if (schema && typeof schema.has_key === 'function' && !schema.has_key('ui-scale-factor'))
+            return safeFallback;
+        const val = settings.get_double('ui-scale-factor');
+        if (Number.isFinite(val) && val >= 0.75 && val <= 2.0)
+            return clamp(val, 0.75, 2.0);
+    } catch (_e) {
+        // Older compiled schema in memory before relogin -> safe default
     }
+    return safeFallback;
+}
 
-    if (refH <= 800)
-        return 0.90;
-    if (refH <= 1080)
-        return 0.90 + ((refH - 800) / 280) * 0.10;
-    if (refH <= 1440)
-        return 1.00 + ((refH - 1080) / 360) * 0.25;
-    if (refH <= 2160)
-        return 1.25 + ((refH - 1440) / 720) * 0.15;
-    return 1.40;
+/**
+ * Compute resolution-independent Windows 7 DPI logical density multiplier:
+ *
+ * Path 1 — Native Wayland Compositor Scaling (effectiveScale > 1.05):
+ *   Mutter (`scale-monitor-framebuffer` 1.25x/1.50x/1.75x or integer 2x HiDPI) already scales
+ *   every logical pixel and font natively. Return constant 1.00 (anti-double-scaling guard),
+ *   so physical dimensions remain strictly `base * effectiveScale` regardless of resolution
+ *   changes (e.g. 2560x1440@1.25x -> 2048x1152 and 2554x1244@1.25x -> 2043x995 produce
+ *   identical 50px physical taskbar and 514x572px physical Start Menu).
+ *
+ * Path 2 — Unscaled 1.0x Compositor (effectiveScale <= 1.05):
+ *   Never interpolate from `logicalHeight`! Honor explicit `explicitScale` (`ui-scale-factor`:
+ *   1.00 = 100%, 1.25 = 125% default, 1.50 = 150%), matching Windows 7 `LogPixels`.
+ *   Viewport height is ONLY used downstream as an overflow upper-bound clamp on tiny screens.
+ */
+export function computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale = 1.0, explicitScale = 1.25) {
+    const scale = Number.isFinite(effectiveScale) && effectiveScale > 0 ? effectiveScale : 1.0;
+    const h = Number.isFinite(logicalHeight) && logicalHeight > 0 ? logicalHeight : 1080;
+
+    // Path 1: native Wayland fractional/HiDPI compositor scaling owns DPI
+    if (scale > 1.05)
+        return h < 640 ? 0.90 : 1.00;
+
+    // Path 2: explicit Win7 DPI scale decoupled from resolution (only safety-clamp on tiny <640px screens)
+    const target = Number.isFinite(explicitScale) && explicitScale > 0
+        ? clamp(explicitScale, 0.75, 1.50)
+        : 1.25;
+    if (h < 640)
+        return Math.min(target, 0.90);
+    return target;
 }
 
 export function getThemeScaleFactor() {
@@ -284,8 +301,9 @@ export function getMonitorMetrics(monitor, settings) {
         // Keep defaults
     }
 
+    const explicitUiScale = resolveExplicitDpiScale(settings, 1.25);
     const density = adaptiveEnabled
-        ? computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale)
+        ? computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale, explicitUiScale)
         : clamp(manualBarH / 40.0, 0.85, 1.50);
 
     const logicalTaskbarHeight = adaptiveEnabled
@@ -402,6 +420,7 @@ export function getMonitorMetrics(monitor, settings) {
         effectiveScale,
         isLogicalLayout,
         isFractional,
+        uiScaleFactor: explicitUiScale,
         density,
         isDense2k,
         adaptiveEnabled,
@@ -462,7 +481,7 @@ export function getMonitorMetrics(monitor, settings) {
             maxPopupHeight: Math.min(safeMonH, Math.max(toStage(140), Math.round((mon.height - taskbarHeight) * 0.50))),
         },
         desktopIcons,
-        signature: `${mon.index ?? 0}:${logicalWidth}x${logicalHeight}:${physicalWidth}x${physicalHeight}:${themeScale}:${monitorScale}:${stageScale}:${taskbarHeight}:${adaptiveEnabled ? 1 : 0}`,
+        signature: `${mon.index ?? 0}:${logicalWidth}x${logicalHeight}:${physicalWidth}x${physicalHeight}:${themeScale}:${monitorScale}:${stageScale}:${taskbarHeight}:${density.toFixed(2)}:${explicitUiScale.toFixed(2)}:${adaptiveEnabled ? 1 : 0}`,
     };
 }
 

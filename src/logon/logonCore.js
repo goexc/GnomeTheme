@@ -498,37 +498,43 @@ function _getAllMonitors() {
     return primary ? [primary] : [{ index: 0, x: 0, y: 0, width: 1920, height: 1080 }];
 }
 
-function _computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale = 1.0) {
-    const scale = Number.isFinite(effectiveScale) && effectiveScale > 0 ? effectiveScale : 1.0;
-
-    // Anti-double-scaling guard for Wayland fractional / HiDPI sessions
-    if (scale > 1.05) {
-        const refH = Math.min(logicalHeight, Math.round(logicalWidth * 0.75));
-        if (refH <= 800)
-            return 0.90;
-        if (refH < 900)
-            return 0.90 + ((refH - 800) / 100) * 0.10;
-        return 1.00;
+function _resolveLogonExplicitScale(settings) {
+    if (settings) {
+        try {
+            const schema = settings.settings_schema;
+            if (!schema || typeof schema.has_key !== 'function' || schema.has_key('ui-scale-factor')) {
+                const val = settings.get_double('ui-scale-factor');
+                if (Number.isFinite(val) && val >= 0.75 && val <= 2.0)
+                    return _clamp(val, 0.75, 1.50);
+            }
+        } catch (_e) {
+            // Fall through to interface/default
+        }
     }
-
-    // Treat 2K displays inside windowed VM/maximized workspaces (e.g. 2554x1244) at full 125% Win7 Lock Screen DPI
-    // while keeping true 1080p / 2560x1080 ultrawide displays at 100%.
-    if (logicalWidth >= 2400 && logicalHeight >= 1120 && logicalHeight <= 1500)
-        return 1.25;
-
-    const refH = Math.min(logicalHeight, Math.round(logicalWidth * 0.75));
-    if (refH <= 800)
-        return 0.90;
-    if (refH <= 1080)
-        return 0.90 + ((refH - 800) / 280) * 0.10;
-    if (refH <= 1440)
-        return 1.00 + ((refH - 1080) / 360) * 0.25;
-    if (refH <= 2160)
-        return 1.25 + ((refH - 1440) / 720) * 0.15;
-    return 1.40;
+    return null;
 }
 
-function _getSelfContainedMonitorMetrics(monitor) {
+function _computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale = 1.0, explicitScale = null) {
+    const scale = Number.isFinite(effectiveScale) && effectiveScale > 0 ? effectiveScale : 1.0;
+    const h = Number.isFinite(logicalHeight) && logicalHeight > 0 ? logicalHeight : 1080;
+
+    // Path 1: anti-double-scaling guard for Wayland fractional / HiDPI sessions
+    if (scale > 1.05)
+        return h < 640 ? 0.90 : 1.00;
+
+    // Path 2: explicit Win7 DPI scale decoupled from viewport height (unlock-dialog user session)
+    if (Number.isFinite(explicitScale) && explicitScale > 0) {
+        const target = _clamp(explicitScale, 0.75, 1.50);
+        return h < 640 ? Math.min(target, 0.90) : target;
+    }
+
+    // Pure GDM fallback (no user extension schema): discrete width-based Win7 DPI (immune to height crop)
+    if (logicalWidth >= 2200)
+        return h < 640 ? 0.90 : 1.25;
+    return h < 640 ? 0.90 : 1.00;
+}
+
+function _getSelfContainedMonitorMetrics(monitor, settings = null) {
     const mon = monitor || Main.layoutManager?.primaryMonitor || {
         index: 0,
         x: 0,
@@ -566,7 +572,8 @@ function _getSelfContainedMonitorMetrics(monitor) {
     const logicalWidth = isLogicalLayout ? stageWidth : Math.max(320, Math.round(stageWidth / stageScale));
     const logicalHeight = isLogicalLayout ? stageHeight : Math.max(240, Math.round(stageHeight / stageScale));
     const effectiveScale = isLogicalLayout ? monitorScale : stageScale;
-    const density = _clamp(_computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale), 0.85, 1.50);
+    const explicitScale = _resolveLogonExplicitScale(settings);
+    const density = _clamp(_computeLogicalDensity(logicalWidth, logicalHeight, effectiveScale, explicitScale), 0.75, 1.50);
     const toStage = (logicalPx) => Math.max(1, Math.round(logicalPx * stageScale));
 
     return {
@@ -1509,7 +1516,7 @@ export class Win7LogonEngine {
     // === LAYOUT METRICS (M11 CONTRACT §2.1 & §2.3) ===
 
     _getLayoutMetrics() {
-        const monInfo = _getSelfContainedMonitorMetrics(Main.layoutManager?.primaryMonitor);
+        const monInfo = _getSelfContainedMonitorMetrics(Main.layoutManager?.primaryMonitor, this._settings);
         const density = monInfo.density;
         const px = (base100) => monInfo.toStage(Math.round(base100 * density));
 
