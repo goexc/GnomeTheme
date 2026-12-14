@@ -398,6 +398,79 @@ class TestDisplaySessionAndHardwareModels(unittest.TestCase):
         mid_slider = self.hw.double_click_ms_to_slider(540)
         self.assertAlmostEqual(mid_slider, 5.0, places=1)
 
+    def test_dual_track_gdctl_scale_argv_and_unified_display_scale(self) -> None:
+        """Pure unit tests for Path 1 (`gdctl`) + Path 2 (`ui-scale-factor`) Display helpers."""
+        mons_single = [
+            {
+                "connector": "Virtual-1",
+                "primary": True,
+                "scale": 1.0,
+                "supported_scales": [1.0, 1.25, 1.5, 1.75, 2.0],
+                "x": 0,
+                "y": 0,
+                "transform": 0,
+            }
+        ]
+        argv = self.hw.build_gdctl_scale_argv(mons_single, 1.25, persistent=True)
+        self.assertEqual(argv, ["gdctl", "set", "-P", "-L", "-M", "Virtual-1", "--scale", "1.25", "--primary"])
+
+        # Unsupported fractional scale returns None (safely falls back to Path 2)
+        mons_int_only = [dict(mons_single[0], supported_scales=[1.0, 2.0])]
+        self.assertIsNone(self.hw.build_gdctl_scale_argv(mons_int_only, 1.25))
+
+        # Multi-monitor preserves secondary connector, scale, and coordinates
+        mons_dual = [
+            mons_single[0],
+            {
+                "connector": "HDMI-1",
+                "primary": False,
+                "scale": 1.0,
+                "supported_scales": [1.0, 1.25, 1.5],
+                "x": 2048,
+                "y": 0,
+                "transform": 0,
+            },
+        ]
+        argv_dual = self.hw.build_gdctl_scale_argv(mons_dual, 1.5, persistent=True)
+        assert argv_dual is not None
+        self.assertIn("Virtual-1", argv_dual)
+        self.assertIn("HDMI-1", argv_dual)
+        self.assertIn("1.5", argv_dual)
+        self.assertIn("2048", argv_dual)
+
+        # Priority: live compositor scale (>1.05) > explicit Aero7 ui-scale-factor > text-scaling-factor
+        class _FakeSchema:
+            def __init__(self, keys: set[str]) -> None:
+                self._keys = keys
+
+            def has_key(self, k: str) -> bool:
+                return k in self._keys
+
+        class _FakeGs:
+            def __init__(self, data: dict[str, float]) -> None:
+                self._data = data
+                self._schema = _FakeSchema(set(data.keys()))
+
+            def get_property(self, name: str) -> Any:
+                return self._schema if name == "settings-schema" else None
+
+            def get_double(self, k: str) -> float:
+                return self._data[k]
+
+        aero_gs = _FakeGs({"ui-scale-factor": 1.25})
+        iface_gs = _FakeGs({"text-scaling-factor": 1.0})
+
+        # Path 1 active (compositor 1.5x) wins over explicit 1.25
+        self.assertEqual(
+            self.hw.resolve_unified_display_scale({"monitors": [dict(mons_single[0], scale=1.5)]}, iface_gs, aero_gs),
+            (1.5, "compositor"),
+        )
+        # Path 2 active (compositor 1.0x) reads explicit ui-scale-factor=1.25
+        self.assertEqual(
+            self.hw.resolve_unified_display_scale({"monitors": mons_single}, iface_gs, aero_gs),
+            (1.25, "explicit-dpi"),
+        )
+
 
 # ---------------------------------------------------------------------------
 # 2. Track C3 Structural UI Parity Guards (`pages_hardware.py`)

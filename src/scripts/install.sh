@@ -304,6 +304,8 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gsettings set org.gnome.desktop.background picture-uri-dark '${DESK_URI}'"
   run_as_user "gsettings set org.gnome.desktop.background picture-options 'zoom'"
   run_as_user "gsettings set org.gnome.desktop.screensaver picture-uri '${LOGON_URI}'"
+  # Path 1: Enable native Wayland fractional scaling (125%/150% Win7 DPI parity) + crisp XWayland scaling
+  run_as_user "gsettings set org.gnome.mutter experimental-features \"['scale-monitor-framebuffer', 'xwayland-native-scaling']\"" 2>/dev/null || true
 
   # Enable User Theme extension if installed (supports both live and post-relogin activation)
   if [[ -d "/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com" ]]; then

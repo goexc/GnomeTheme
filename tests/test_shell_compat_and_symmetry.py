@@ -1098,6 +1098,49 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
         self.assertNotIn("'allocation-changed'", logon_src, "logonCore.js must use notify::allocation on Clutter-17")
         self.assertIn("'notify::allocation'", logon_src)
 
+    def test_win7_resolution_independent_dual_track_dpi_mechanism(self) -> None:
+        """
+        Regression guard: resizing viewport (e.g. 2560x1440 -> 2554x1244) must NEVER shrink
+        Start Menu / Taskbar / Desktop Icons / Lock Screen. Both Path 1 (native Wayland
+        scale-monitor-framebuffer) and Path 2 (explicit `ui-scale-factor`) stay decoupled
+        from viewport height.
+        """
+        schema_xml = (EXT_DIR / "schemas" / "org.gnome.shell.extensions.aero7-glass.gschema.xml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('<key name="ui-scale-factor" type="d">', schema_xml)
+        self.assertIn("<default>1.25</default>", schema_xml)
+
+        dm_src = _strip_js_comments((EXT_DIR / "modules" / "displayMetrics.js").read_text(encoding="utf-8"))
+        self.assertIn("export function resolveExplicitDpiScale(", dm_src)
+        self.assertIn("export function computeLogicalDensity(", dm_src)
+        self.assertIn("ui-scale-factor", dm_src)
+        # Must NEVER reintroduce viewport-height linear interpolation (caused 2560x1440 -> 2554x1244 shrink)
+        self.assertNotIn("(refH - 1080) / 360", dm_src)
+        self.assertNotIn("(refH - 800) / 280", dm_src)
+
+        logon_src = _strip_js_comments((REPO_ROOT / "src" / "logon" / "logonCore.js").read_text(encoding="utf-8"))
+        self.assertIn("_resolveLogonExplicitScale", logon_src)
+        self.assertNotIn("(refH - 1080) / 360", logon_src)
+
+        # Install / uninstall symmetrically enable & reset Mutter fractional + crisp XWayland scaling
+        inst_src = (REPO_ROOT / "src" / "scripts" / "install.sh").read_text(encoding="utf-8")
+        uninst_src = (REPO_ROOT / "src" / "scripts" / "uninstall.sh").read_text(encoding="utf-8")
+        self.assertIn("scale-monitor-framebuffer", inst_src)
+        self.assertIn("xwayland-native-scaling", inst_src)
+        self.assertIn("gsettings reset org.gnome.mutter experimental-features", uninst_src)
+
+        # Control Panel Display page wires both Path 1 (gdctl / Mutter) and Path 2 (ui-scale-factor)
+        hw_src = (REPO_ROOT / "src" / "apps" / "controlpanel" / "pages_hardware.py").read_text(encoding="utf-8")
+        for sym in (
+            "def build_gdctl_scale_argv(",
+            "def resolve_unified_display_scale(",
+            "def set_mutter_fractional_scaling_enabled(",
+            "def apply_unified_display_scale(",
+            "disp.enable_fractional_chk",
+        ):
+            self.assertIn(sym, hw_src, f"pages_hardware.py missing dual-track DPI symbol `{sym}`")
+
 
 if __name__ == "__main__":
     unittest.main()

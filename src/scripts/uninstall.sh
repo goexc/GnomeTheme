@@ -71,6 +71,7 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   run_as_user "gsettings reset org.gnome.desktop.sound theme-name" 2>/dev/null || true
   run_as_user "gsettings reset org.gnome.desktop.sound event-sounds" 2>/dev/null || true
   run_as_user "gsettings reset org.gnome.desktop.sound input-feedback-sounds" 2>/dev/null || true
+  run_as_user "gsettings reset org.gnome.mutter experimental-features" 2>/dev/null || true
   USER_THEME_SCHEMA="/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/schemas"
   if [[ -d "${USER_THEME_SCHEMA}" ]]; then
     run_as_user "gsettings --schemadir '${USER_THEME_SCHEMA}' reset org.gnome.shell.extensions.user-theme name" 2>/dev/null || true
