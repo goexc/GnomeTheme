@@ -1,4 +1,4 @@
-%{!?aero7_version: %global aero7_version 1.7.0}
+%{!?aero7_version: %global aero7_version 1.8.0}
 %{!?aero7_release: %global aero7_release 1}
 
 Name:           aero7-glass-suite
@@ -190,6 +190,32 @@ fi
 %{_datadir}/%{name}/
 
 %changelog
+* Mon Dec 14 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.8.0-1
+- Complete M14 1:1 Windows 7 Classic Desktop Accessories parity and Task Manager
+  pixel polish (Tracks A1/A2/A3/A4), concluding the M12-M14 full native-tools
+  1:1 visual & interaction parity trilogy
+- Photo Viewer & Snipping Tool (M14.1): migrate all menus to Win32MenuPopover,
+  restore cardless #EEF3FA Photo Viewer canvas and centered protruding glossy
+  blue Slideshow Play orb capsule, tighten Snipping Tool launcher (zero orphan
+  wrap, crisp colored Win7 toolbar icons), and add --mode editor CLI preview
+- Calculator & Notepad (M14.2): migrate to Win32MenuPopover, stratify 3-tier
+  Win7 glass Calculator keys (matte ice-blue memory, luminous white digits,
+  dual-half glass operators with amber-gold hover glow), calibrate gradient LCD
+  and --mode/--panel CLI (Standard/Scientific/Programmer 64-bit bit grid),
+  remove Notepad's duplicate local Aero7DialogWindow, restore minimal Win7
+  status bar, and add --dialog find|replace|goto|font CLI flags
+- Run, Desktop Gadgets & Shut Down Windows (M14.3): rebuild Run dialog with
+  authentic pure-white upper / #F0F0F0 footer split, iconless titlebar, empty-
+  entry disabled OK, and Win32MenuPopover history; overhaul Gadgets gallery to
+  Win7 translucent glass pagination/search + collapsible details footer and
+  --launch-gadget CLI; localize Shut Down Windows banner to zh-CN while
+  preserving all 628x310 / #f0f0f0 parity invariants
+- Task Manager & M14 Regression Guardrails (M14.4-14.5): preserve permanent
+  Aero7 glass frame + Win10 6-tab interior design lock, fix --tab CLI routing,
+  migrate all top/context menus to Win32MenuPopover, polish Processes 4-tier
+  amber heatmap & sort chevron clearance, snap Performance Cairo grids to 0.5px,
+  and add 18 M14 parity tests (167 total unit tests passing; 0 GTK4 CSS issues)
+
 * Mon Dec 14 2026 Aero7 Glass Suite Maintainers <maintainers@aero7-theme.invalid> - 1.7.0-1
 - Complete M13 1:1 Windows 7 Ultimate Control Panel full parity (Tracks C1/C2/C3):
   adopt M12 Win32MenuPopover, nav_bar.set_backdrop() inactive glass dimming,

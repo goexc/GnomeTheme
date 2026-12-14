@@ -12,7 +12,7 @@
     "unlock-dialog"
   ],
   "settings-schema": "org.gnome.shell.extensions.aero7-glass",
-  "version": 9,
-  "version-name": "1.7.0",
+  "version": 10,
+  "version-name": "1.8.0",
   "url": "https://github.com/goexc/GnomeTheme"
 }

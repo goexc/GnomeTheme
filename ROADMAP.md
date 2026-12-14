@@ -1,6 +1,6 @@
 # Aero7 Glass Suite 总开发路线图（Master Roadmap）
 
-> **基线日期**：2026-12-14（**Aero7 Glass Suite v1.7.0 已发布**，累计 Wave 1–10 共 **46 路并行会话**零冲突收口，完整收官 **M13（M13.0–M13.5）控制面板 Control Panel 全量主页、子页与四大经典 Win32 `.cpl` 属性弹窗 1:1 复刻**；下一阶段待启 **M14 经典桌面附件工具群 1:1 深度复刻 & 任务管理器像素收口**）  
+> **基线日期**：2026-12-14（**Aero7 Glass Suite v1.8.0 已发布**，累计 Wave 1–11 共 **50 路并行会话**零冲突收口，**M12（文件资源管理器）→ M13（控制面板）→ M14（经典附件工具群与任务管理器像素收口）全套原生桌面工具 1:1 复刻三部曲全面收官**，167/167 单元测试与全量 GTK4 CSS 0 错 0 警告达成）  
 > **配套文档**：[docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)（总开发纲要与红线）、[docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md)（发行说明）、[docs/adr/0001-architecture-and-design-locks.md](docs/adr/0001-architecture-and-design-locks.md)（架构决策记录）。
 
 ---
@@ -40,7 +40,7 @@
 
 | 模块 / 文件 | 状态 | 当前已实现能力 |
 | :--- | :---: | :--- |
-| `extension.js` + `metadata.json` + `schemas/*.gschema.xml` | `[已实现]` | 扩展总协调器（v1.7.0 / `version=9`，兼容 GNOME 47–49），支持 `"session-modes": ["user", "unlock-dialog"]` 严格模式隔离，并协同系统级零特权 GDM 扩展 `aero7-logon@aero7-theme`（`src/logon/`，`version=4`）共用统一 Win7 LogonUI 渲染引擎。 |
+| `extension.js` + `metadata.json` + `schemas/*.gschema.xml` | `[已实现]` | 扩展总协调器（v1.8.0 / `version=10`，兼容 GNOME 47–49），支持 `"session-modes": ["user", "unlock-dialog"]` 严格模式隔离，并协同系统级零特权 GDM 扩展 `aero7-logon@aero7-theme`（`src/logon/`，`version=5`）共用统一 Win7 LogonUI 渲染引擎。 |
 | `modules/glassShader.js` | `[已实现]` | 单通道 `Shell.BlurEffect` + Cogl/GLSL 毛玻璃着色器（玻璃着色、上半高光分割、宽幅斜向反光带、1px 暗外框 + 1px 亮内高光、SDF 圆角裁切、多屏视差兼容）与 Hot-Track 应用图标主色提取。 |
 | `modules/windowGlass.js` | `[已实现]` | **窗口玻璃 v2**：实时标题栏背景模糊与按所在显示器校准的屏幕空间视差斜纹、支持自定义包含/排除规则与第三方 Qt/Electron/浏览器/XWayland 兼容（默认硬排除无边框 `potplayer-linux`）、最小化/跨工作区/全屏/Overview/锁屏自动卸载省电与启停零泄漏守卫。 |
 | `modules/displayMetrics.js` | `[已实现]` | **全分辨率与异构双屏自适应缩放引擎**：基于每块显示器独立逻辑尺寸与 `scale_factor` 统一计算 1080p / 2K / 4K 与混搭双屏标尺，提供 `clampRectToMonitor()` 跨屏边界钳制。 |
@@ -406,24 +406,24 @@
 - [x] **M13.5 Control Panel 双机 2K@125% 全页验收与回归护栏**：
   - 新增 15 项用例的 [tests/test_m13_controlpanel_parity.py](tests/test_m13_controlpanel_parity.py)，完成 AlmaLinux 10.3 全 17 屏实机 Wayland 无损抓图验收（12 份外部 CSS + 5 段 27KB 内联 CSS 均 0 错误 0 警告）、5 语言严格对齐与 149/149 单元测试全绿。
 
-### M14：v1.8 专项迭代（经典桌面附件工具群 1:1 深度复刻 & 任务管理器像素收口） — `进行中（M14.0 契约已冻结，四路并行 A1/A2/A3/A4 待分发）`
+### M14：v1.8 专项迭代（经典桌面附件工具群 1:1 深度复刻 & 任务管理器像素收口） — `已完成（6/6 完成，v1.8.0 收口）`
 - [x] **M14.0 双机 2K@125% 取证与附件群像素契约冻结**：
   - 已完成 Windows 7 旗舰版 SP1（`2560×1440 @ 125%`，`win7_ref_c_*.png` 及截图工具/关闭 Windows 真机原图）与 AlmaLinux 10.3（9 屏实机基线 `build/captures/m14_ref/alma_*.png`）逐应用像素对比与源码架构盘点，冻结四路零冲突文件边界与既有回归守卫至 [docs/M14_ACCESSORIES_PARITY_CONTRACT.md](docs/M14_ACCESSORIES_PARITY_CONTRACT.md)。
-- [ ] **M14.1 照片查看器（`src/apps/photoviewer/`）& 截图工具（`src/apps/snipping/`）1:1 复刻**：
-  - **照片查看器**：顶部冰蓝命令栏、纯净 `#EEF3FA` 画布、底部悬浮毛玻璃三段控制胶囊严格对齐 `PhotoViewer.dll` 精灵位置与凸出式大圆蓝幻灯片播放球、全屏暗色 HUD；
-  - **截图工具**：紧凑启动浮窗（仅最小化+关闭、单行工具栏 + 提示语 + 蓝色 `?`）与截屏后批注编辑器（经典 22px 菜单栏 + 冰蓝工具栏 + 真实选区白雾红框反馈）。
-- [ ] **M14.2 计算器（`src/apps/calc/`）& 记事本（`src/apps/notepad/`）1:1 复刻**：
-  - **计算器**：标准 / 科学 / 程序员三模式 + 单位换算/日期计算侧板严格对齐 Win7 浅冰蓝机身、LCD 双行凹陷屏、三层质感玻璃按键与琥珀橙悬停光晕、经典 22px 菜单栏；
-  - **记事本**：极简经典 5 项单行菜单栏、Win7 细白滚动条、经典 Win32 查找/替换/转到行/字体选择/页面设置弹窗与 22px `#F0F0F0` 底部状态栏。
-- [ ] **M14.3 运行（`src/apps/run/`）、桌面小工具（`src/apps/gadgets/`）& 关闭 Windows（`src/apps/shutdown/`）精修**：
-  - **运行**：1:1 对齐 Win7 经典「运行」弹窗（仅关闭键 `×`、左侧 32px 图标 + 说明 + `打开(O):` 历史组合框 + 底部灰底三按钮）；
-  - **桌面小工具**：小工具库复用 M12 玻璃顶栏搜索框 + 大图标网格 + 底部详情窗格；5 款浮动小工具（时钟 / CPU 仪表盘 / 日历 / 便笺 / 图片幻灯片）精修表面质感与右侧悬停透明工具条；
-  - **关闭 Windows**：复核多语言文案溢出、焦点轮廓与键盘无障碍细节。
-- [ ] **M14.4 任务管理器（`src/taskmgr/`）像素收口（严守 Win10 内部永久设计锁）**：
-  - **严守永久产品规范**：保持 **Aero7 四边毛玻璃外框 + 1:1 Windows 10 六标签内部界面**（禁止回退 Win7 六标签）；
-  - 同步对齐 M12 公共外框光学与 2K@125% 紧凑排版，精修进程四级琥珀热力图与三层树缩进、性能页左侧 Cairo 折线边栏与右侧多引擎网格抗锯齿/图例排版、启动/用户/详细信息/服务表头与右键菜单。
-- [ ] **M14.5 全附件双机 2K@125% 逐图验收与回归护栏**：
-  - 新增 `tests/test_m14_accessories_parity.py`，完成 8 大独立应用双机 1:1 局部放大验收、GTK4 CSS 0 报错与全量回归测试通过。
+- [x] **M14.1 照片查看器（`src/apps/photoviewer/`）& 截图工具（`src/apps/snipping/`）1:1 复刻**：
+  - **照片查看器**：顶部冰蓝命令栏补齐 Win7 助记符与 `Win32MenuPopover`、恢复纯净 `#EEF3FA` 无卡片画布、精修底部浅冰蓝 Aero 玻璃托盘与居中对称凸出蓝晶幻灯片播放球银翼胶囊、全屏暗色 HUD 与图片信息弹窗；
+  - **截图工具**：紧凑启动浮窗消除单字折行与冗余状态行、补齐彩色 Win7 图标与 `Win32MenuPopover`，完善经典批注编辑器（22px 菜单栏 + 冰蓝工具栏 + `--mode editor` CLI 预览）与 `#F0F0F0` 选项弹窗。
+- [x] **M14.2 计算器（`src/apps/calc/`）& 记事本（`src/apps/notepad/`）1:1 复刻**：
+  - **计算器**：全面迁移 `Win32MenuPopover`、1:1 分层三套 Win7 玻璃键质感（雾冰蓝记忆键 / 雪白高光数字键 / 双段切面运算键 + 琥珀金悬停光晕）、垂直渐变 LCD、标准/科学/程序员（64 位可点二进制位格）与换算/日期侧板（支持 `--mode`/`--panel` CLI）；
+  - **记事本**：移除本地重复 `Aero7DialogWindow` 影子类统一复用公共底座与 `Win32MenuPopover`、补齐 5 项经典助记符、回归 Win7 极简 `第 1 行，第 1 列` 22px `#F0F0F0` 状态栏与经典查找/替换/转到行/字体/页面设置弹窗（支持 `--dialog` CLI）。
+- [x] **M14.3 运行（`src/apps/run/`）、桌面小工具（`src/apps/gadgets/`）& 关闭 Windows（`src/apps/shutdown/`）精修**：
+  - **运行**：1:1 落地无图标标题栏（仅单红 `×`）+ 纯白 `#FFFFFF` 上半区 / `1px #DFDFDF` 分隔 / `#F0F0F0` 页脚二分结构、空输入自动禁用「确定」与 `Win32MenuPopover` 历史下拉；
+  - **桌面小工具**：小工具库 1:1 对齐 Win7 淡冰蓝玻璃分页（`◀ 第 1 页，共 1 页 ▶`）+ 右侧搜索框 + 折叠「⌄ 显示详细信息」底栏，精修 5 款透明浮动小工具与 `Win32MenuPopover` 右键菜单（支持 `--launch-gadget` CLI）；
+  - **关闭 Windows**：在严守 `TestShutdownDialogVisualParityGuards` 全量常量的前提下落地语言感知中文横幅（`Windows® 7 旗舰版`）、5 语言文案防溢出与键盘焦点无障碍收口。
+- [x] **M14.4 任务管理器（`src/taskmgr/`）像素收口（严守 Win10 内部永久设计锁）**：
+  - **严格恪守永久产品锁**：保持 **Aero7 四边毛玻璃外框 + 1:1 Windows 10 六标签内部界面**（`进程 / 性能 / 启动 / 用户 / 详细信息 / 服务`）；
+  - 修复并完善 `--tab` / `--compact` / `--perf-card` CLI 路由、全量菜单迁移至 `Win32MenuPopover`、像素校准进程汇总表头排序箭头留白与 4 级琥珀热力图（`#FFF4C4/#FFE793/#FFD666/#FFC04D`）、性能页 `charts.py` 0.5px 像素对齐网格与抗锯齿曲线、及 `is-active` 失焦外框同步。
+- [x] **M14.5 全附件双机 2K@125% 逐图验收与回归护栏**：
+  - 新增 18 项用例的 [tests/test_m14_accessories_parity.py](tests/test_m14_accessories_parity.py) 并全部收紧为无条件硬断言，完成 AlmaLinux 10.3 全 8 款应用 15 屏实机 Wayland 无损验真（8 份外部 CSS 0 错误 0 警告）、5 语言严格一致与 167/167 单元测试全绿。
 
 ---
 
@@ -449,10 +449,10 @@
 | **M13 (v1.7) ✅** | **Track C1（控制面板壳层、主页、搜索与系统/程序/网络/电源/区域）** | `src/apps/controlpanel/aero7_control_panel.py`、`src/apps/controlpanel/controlpanel.css` | **M13.1 + M13.3/4（已完成）**：继承 M12 `Win32MenuPopover`/`Aero7PropertySheetDialog`/`set_backdrop()`、主页三视图、搜索页、系统/程序/网络/电源与 4 标签区域弹窗 1:1 复刻 |
 | **M13 (v1.7) ✅** | **Track C2（外观与个性化子链路、用户帐户、字体与桌面图标弹窗）** | `src/apps/controlpanel/pages_personalize.py` | **M13.2 + M13.3/4（已完成）**：个性化 7 主题单行排布（不含屏保）、桌面背景（去常驻白框+44px 预览位置下拉）、窗口颜色（16 色块/盾牌滑块/HSV）、简洁双栏用户帐户 + 9×4 齐底更改图片向导、字体及 `Aero7PropertySheetDialog` 版桌面图标设置弹窗 |
 | **M13 (v1.7) ✅** | **Track C3（声音/鼠标 `.cpl` 属性弹窗、显示/默认程序与 M13 测试）** | `src/apps/controlpanel/pages_hardware.py`、`tests/test_m13_controlpanel_parity.py` | **M13.3/4/5（已完成）**：`Aero7PropertySheetDialog` 版 4 标签声音/鼠标属性弹窗、显示（修复 Wayland 检测+Win7 迷你预览）、默认程序全彩入口与 15 项 M13 回归护栏 |
-| **M14 (v1.8)** | **Track A1（媒体与捕获类）** | `src/apps/photoviewer/**`、`src/apps/snipping/**` | **M14.1**：照片查看器三段玻璃胶囊/画布与截图工具启动条/批注编辑器 1:1 复刻 |
-| **M14 (v1.8)** | **Track A2（办公计算类）** | `src/apps/calc/**`、`src/apps/notepad/**` | **M14.2**：计算器三模式+侧板 LCD/玻璃键与记事本极简菜单/Win32 弹窗/状态栏 1:1 复刻 |
-| **M14 (v1.8)** | **Track A3（系统工具与小工具类）** | `src/apps/run/**`、`src/apps/gadgets/**`、`src/apps/shutdown/**` | **M14.3**：运行对话框、小工具库与 5 款浮动小工具、关闭 Windows 细节复核 |
-| **M14 (v1.8)** | **Track A4（任务管理器收口与测试）** | `src/taskmgr/**`、`tests/test_m14_accessories_parity.py` | **M14.4 + M14.5**：严守 Aero7 外框 + 1:1 Win10 内部永久锁像素收口与全附件 2K 双机回归护栏 |
+| **M14 (v1.8) ✅** | **Track A1（媒体与捕获类）** | `src/apps/photoviewer/**`、`src/apps/snipping/**` | **M14.1（已完成）**：照片查看器三段玻璃胶囊/无卡片画布/凸出播放球与截图工具无孤字启动条/批注编辑器 1:1 复刻 |
+| **M14 (v1.8) ✅** | **Track A2（办公计算类）** | `src/apps/calc/**`、`src/apps/notepad/**` | **M14.2（已完成）**：计算器三模式+侧板三层玻璃键/琥珀悬停/渐变 LCD 与记事本公共底座复用/Win32 弹窗/极简状态栏 1:1 复刻 |
+| **M14 (v1.8) ✅** | **Track A3（系统工具与小工具类）** | `src/apps/run/**`、`src/apps/gadgets/**`、`src/apps/shutdown/**` | **M14.3（已完成）**：运行白/灰二分对话框、玻璃分页小工具库与 5 款浮动小工具、关闭 Windows 中文横幅与无障碍收口 |
+| **M14 (v1.8) ✅** | **Track A4（任务管理器收口与测试）** | `src/taskmgr/**`、`tests/test_m14_accessories_parity.py` | **M14.4 + M14.5（已完成）**：严守 Aero7 外框 + 1:1 Win10 六标签永久锁像素收口、`--tab` 修复、0.5px Cairo 网格与 18 项 M14 回归护栏 |
 
 ---
 
@@ -460,6 +460,7 @@
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表。
 - **变更历史**：
+  - `2026-12-14 (v1.8.0 / M14 经典桌面附件群 1:1 复刻 & 任务管理器像素收口发布收官)`：完成 **M14（Track A1/A2/A3/A4）** 全部四路零冲突并行开发、合并后硬断言收紧与 AlmaLinux 10.3 全 8 款应用 15 屏 Wayland 2K@125% 实机验真（照片查看器冰蓝命令栏/无卡片画布/居中凸出蓝晶播放球胶囊；截图工具无孤字启动条与 `--mode editor` 批注编辑器；计算器三层 Win7 质感玻璃键/琥珀金悬停/渐变 LCD 与标准/科学/程序员 64 位二进制格；记事本移除重复本地 Dialog 影子类复用公共底座与极简 `第 1 行，第 1 列` 状态栏；运行白/灰二分无图标标题栏弹窗；桌面小工具淡冰蓝玻璃分页搜索库/折叠详情与透明无框浮动时钟；关闭 Windows 语言感知 `Windows® 7 旗舰版` 中文横幅；任务管理器在严守 Aero7 外框 + Win10 六标签永久锁下修复 `--tab` 路由、精修 4 级琥珀热力图与 0.5px Cairo 性能网格；8 款应用全量迁移 `Win32MenuPopover` 零原版 `Gtk.Popover()` 残留、8 份外部 CSS 实机 GTK 4.16.7 校验 0 错 0 警告）。版本号统一升级至 **`1.8.0`**（主扩展 `version=10`，系统 GDM 扩展 `version=5`），通过预检、167/167 单元测试、677 文件纯净室离线发行包校验与 EL10 `.src.rpm`/`.noarch.rpm` 构建验收，正式发布 **`v1.8.0`**，标志着 **M12 → M13 → M14** 全套原生桌面工具 1:1 深度复刻三部曲圆满收官。
   - `2026-12-14 (M14 / v1.8 启动 + M14.0 差距契约冻结)`：在 `v1.7.0` 基线上正式开启 **M14（经典桌面附件工具群 1:1 深度复刻 & 任务管理器 Win10 内部锁像素收口）**，完成 Win7 旗舰版 SP1（`2K@125%`）与 AlmaLinux 10.3 全 8 款应用 9 屏基线逐像素对比及源码架构审计，落盘冻结契约 [docs/M14_ACCESSORIES_PARITY_CONTRACT.md](docs/M14_ACCESSORIES_PARITY_CONTRACT.md) 并拆解四路零冲突并行轨道（`Track A1 / A2 / A3 / A4`）。
   - `2026-12-14 (v1.7.0 / M13 Control Panel 全页与四大 .cpl 弹窗 1:1 复刻发布收口)`：完成 **M13（Track C1/C2/C3）** 全部三路零冲突并行开发、联调收口与 AlmaLinux 10.3 全 17 屏 Wayland 实机 2K@125% 无损验收（统一接入 M12 `Win32MenuPopover`/`Aero7PropertySheetDialog`/`nav_bar.set_backdrop()` 与 `PAGE_ALIASES`、`--dialog region|sound|sounds|mouse|deskicons` 直达入口；校准控制面板主页三视图、系统极光边栏 + 四色球/WEI `7.9`、网络无卡片 3 节点拓扑、程序和功能动态命令栏 + 5 列 `ColumnView` + 底部详情栏、去卡片单选电源计划；精修个性化 7 大 Aero 主题单行排布（严守永久无屏保红线）、桌面背景悬停/勾选显隐复选框与 44px 预览位置下拉、窗口颜色 16 块玻璃色块与 HSV 混合器、精简 2 列用户帐户名片与 9×4 精确齐底更改图片向导；统一四大经典 `.cpl` 模态属性表——`intl.cpl` 区域和语言、`desk.cpl` 桌面图标、`mmsys.cpl` 4 标签声音与 `main.cpl` 4 标签鼠标属性；修复显示页 Wayland 会话检测并精修默认程序入口；新增 15 项 `test_m13_controlpanel_parity.py` 回归护栏，实机 12 份外部 CSS + 5 段 27KB 内联 CSS 均 0 错误 0 警告）。版本号统一升级至 **`1.7.0`**（主扩展 `version=9`，系统 GDM 扩展 `version=4`），通过预检、149/149 单元测试、677 文件纯净室离线发行包校验与 EL10 `.src.rpm`/`.noarch.rpm` 构建验收，正式发布 `v1.7.0`。
   - `2026-12-14 (M13 / v1.7 启动 + M13.0 差距契约冻结)`：在 `v1.6.0` 基线上正式开启 **M13（控制面板 Control Panel 全量主页、子页与 Win32 属性弹窗 1:1 深度复刻）**，完成 Win7 旗舰版 SP1（`2K@125%`）与 AlmaLinux 10.3 12 屏基线逐像素对比及三文件架构盘点，落盘冻结契约 [docs/M13_CONTROLPANEL_PARITY_CONTRACT.md](docs/M13_CONTROLPANEL_PARITY_CONTRACT.md) 并按真实文件边界拆解三路零冲突并行轨道（`Track C1 / C2 / C3`）。
