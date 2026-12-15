@@ -34,6 +34,66 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [实验分支 `aero7-dwm/` PoC-2 + PoC-3 全阶段连续通关（GPU 动效 / 硬件 3D Flip 3D / 交互玻璃壳层 / 六窗异构生态压测）] 2026-12-15
+
+#### 1. 构建、回归与主线零耦合门禁（`aero7-dwm v0.3.0`）
+- **构建与单测（AlmaLinux 10.3 原生 `rustc 1.97.1` + `smithay 0.7.0`）**：
+  - `cargo test --offline`：**`9/9` 单元测试全绿（`0.00s`）**，覆盖 8 方向 SSD 缩放命中、Win7 `225ms/1000ms` 悬停余晖动力学、Aero Snap 2K 几何、Flip 3D 循环索引、任务栏/开始菜单命中与 `aero_dwm_v1` 边距逻辑；
+  - `cargo build --release --bins --offline`：**0 错 0 警**（`1m 07s`），产出 `/usr/local/bin/aero7-dwm`（**`11 MiB`**）与 `/usr/local/bin/aero7-dwm-demo`（**`984 KiB`**）；
+  - 主线零耦合门禁（策略 A）：`preflight.py --scope all --strict-i18n` 保持 **`errors=0, warnings=0`**，零修改主线 GNOME 套件。
+
+#### 2. PoC-2 裸金属实测（GPU 动效引擎 + 硬件 3D Flip 3D + 交互式毛玻璃壳层 / `2560×1440 @ 74.598Hz`）
+- **光学与交互升级**：在 `AERO_GLASS_FRAME_TEX_SHADER` 中接入标定 Win7 SP1 非对称 RGB 透射（Active `[0.631, 0.743, 0.852]` / Backdrop `[0.915, 0.925, 0.935]`）、`225ms` 淡入 / `1000ms` 淡出三联键平滑发光余晖、8 方向 SSD 边框缩放、拖边 Aero Snap 玻璃波纹预览与 `200ms` 弹性最大化/还原形变（对齐 Win7 SP1 `183–220ms` 区间）。
+- **交互式原生玻璃壳层（`shell_ui.rs`）**：实机验证 50px FBO 模糊 Superbar 动态渲染所有运行窗口的发光胶囊按钮 + 系统托盘信号格 + 实时两行 Win7 时钟（`HH:MM / YYYY/MM/DD`），点击 Start Orb 展开带真实多 Pass FBO 模糊与柔和外投影的双栏中文开始菜单；4 窗同屏 + 开始菜单开启态显存 **`215 MiB / 2048 MiB`**、GPU **`15%`**、`glxgears` 满刷 **`74.599 FPS`**。
+- **硬件 3D 透视 Flip 3D (`Super+Tab`) + 64 窗 LRU 缩略图缓存（`512×320`）**：实机验证 4 路真实窗口（含 XWayland 3D `glxgears`、GTK4 `aero7-explorer`、Win10 `aero7-taskmgr`、`aero7-dwm-demo`）以 GPU 3D 透视梯形矩阵平滑叠层呈现并带发光白光晕悬浮标题，稳定 **`74.397 FPS`（782 帧 / 10.5s）**。
+
+#### 3. PoC-3 六窗异构生态压力测试（最终 Go / No-Go 门禁）
+- **协议全量在线**：`zwp_text_input_manager_v3`（中文输入法）、`zwlr_layer_shell_v1`、`xdg_activation_v1`（4 次实测激活聚焦命中）、`zwp_primary_selection_v1`、`wp_viewporter`、`wp_single_pixel_buffer_v1`、`linux-drm-syncobj-v1` Explicit Sync、`aero_dwm_manager_v1`、XWayland `24.1.9` + Wayland↔X11 双向剪贴板桥接全部上线。
+- **六路异构桌面应用同屏高压实测**（`glxgears` XWayland 3D + `potplayer-linux` Qt6/libmpv OpenGL FBO + `aero7-explorer` GTK4 + `aero7-taskmgr` GTK4 + `ptyxis` 系统 GTK4 终端 + `aero7-dwm-demo` `aero_dwm_v1` 94px 扩展玻璃）：
+  - **14.0 秒实测提交 `1041 帧` = `74.36 FPS`**，XWayland `glxgears` 稳锁 **`74.598 FPS` 垂直同步零掉帧**；
+  - 6 大应用 + 多 Pass FBO 模糊金字塔 + 离线缩略图缓存 + XWayland 整机显存总占用仅 **`297 MiB / 2048 MiB`（仅占 GTX 750 Ti 显存 14.5%）**，GPU 占用 **`12%`**（任务管理器实机实时读数 `CPU 25% / RAM 31% / GPU 13%`）；
+  - 全程零闪屏、零焦点丢失、零段错误；定时退出 `chvt 2` 后秒级无损恢复 `tty2` GNOME 49 Aero7 主桌面及 5 项受保护宿主生产服务。**RFC 阶段门禁结论：全线 Go（PoC-0 → PoC-3 全部达标）。**
+
+### [实验分支 `aero7-dwm/` PoC-1 — 真多 Pass FBO Dual-Kawase 毛玻璃 + `aero_dwm_v1` 玻璃延展 + XWayland 24.1.9 裸金属实测] 2026-12-15
+
+#### 1. 构建、测试与主线隔离门禁
+- **编译与体积（AlmaLinux 10.3 原生 `rustc 1.97.1` + `smithay 0.7.0` + `xwayland` + `wayland-scanner 0.31`）**：
+  - `cargo test --offline`：**`5/5` 单元测试全绿**（含 `ExtendedFrameMargins` 导航栏延展与 Sheet-of-Glass 逻辑测试，`0.00s`）；
+  - `cargo build --release --bins --offline`：**零错误、零警告**（`59s` 增量 / `1m 54s` 全量），产出双二进制：`/usr/local/bin/aero7-dwm`（**`9.7 MiB`**）与原生 `aero_dwm_v1` 演示客户端 `/usr/local/bin/aero7-dwm-demo`（**`984 KiB`**）；
+  - 主线零耦合门禁：`preflight.py --scope all --strict-i18n` 保持 **`errors=0, warnings=0`**。
+
+#### 2. 裸金属 DRM/KMS 实测（NVIDIA GeForce GTX 750 Ti / `tty3` / `2560×1440 @ 74.598Hz` Scale `1.0`）
+- **真多 Pass 离屏 FBO Dual-Kawase 毛玻璃管线（`blur.rs` + `shaders.rs`）**：
+  - 逐窗自底向上渲染半分辨率离屏 `scene_tex`（`1280×720`），在每个玻璃窗口前执行 3-Pass Dual-Kawase 金字塔模糊（`1280×720 → 640×360 → 320×180 → 640×360`），实现**壁纸 + 所有下层动态窗口的真实光学折射模糊且零自模糊回环**；底部 50px Win7 Superbar 独立执行一次全场景 Dual-Kawase 模糊实时折射极光光带。
+- **自定义 `aero_dwm_v1` 协议 + Pango/Cairo Win7 发光标题**：
+  - 实测广播 `aero_dwm_manager_v1 (v1)`，`aero7-dwm-demo` 绑定并调用 `extend_frame_into_client_area(0, 0, 58, 0)`、实时接收 `WM_DWMCOLORIZATIONCOLORCHANGED (ARGB=0xC43360C8, intensity=62%)`；实机 `2560×1440` 抓图确认 `36px` 标题栏与 `58px` 客户端导航栏连成 **`94px` 零接缝连续真毛玻璃带**，背后 `aero7-explorer` 文件夹与页面内容清晰可见柔和光学模糊，且合成器动态 Pango/Cairo 渲染的标题文字具备正宗 Win7 白色径向光晕与柔和外投影。
+- **Rootless XWayland `24.1.9` + `X11Wm` 实测**：
+  - 自动在 `:2` 拉起 XWayland 并启动 `X11Wm`，传统 X11/GLX 3D 应用 `glxgears` 自动套用原生 FBO 毛玻璃 SSD 边框（`uses_ssd=true`、`glxgears` 发光标题）并满刷新率运行 **`373 帧 / 5.0s = 74.599 FPS`**；
+- **裸金属帧率与硬件资源占用（三路异构客户端同屏：`glxgears` X11 + `aero7-explorer` GTK4 + `aero7-dwm-demo` `aero_dwm_v1`）**：
+  - 16.000 秒提交 **`1192 帧` = `74.50 FPS`（硬件 VSync 满刷零掉帧、零闪烁、零退出恐慌）**；
+  - `linux-drm-syncobj-v1` Explicit Sync (`syncobj_enabled=true`) + `zwp_linux_dmabuf_v1` Render feedback 全开；
+  - 整套合成器 + FBO 模糊金字塔 + XWayland + 3 路客户端总显存占用仅 **`235 MiB / 2048 MiB`**，GPU 占用 **`13%`**；
+  - Nested Winit 后端针对 NVIDIA `egl-wayland` 无表面上下文限制自动启用兼容玻璃像素回退，同样验证三路客户端 + `aero_dwm_v1` 扩展玻璃 + XWayland 正常渲染；定时退出 `chvt 2` 后秒级无损恢复 `tty2` GNOME 49 Aero7 主桌面及全部 5 项在线宿主生产服务。
+
+### [实验分支 `aero7-dwm/` PoC-0 — Smithay 0.7.0 双后端裸金属实测（Option A 零耦合并行）] 2026-12-15
+
+#### 1. 构建、测试与主线隔离门禁
+- **编译与体积（AlmaLinux 10.3 原生 `rustc 1.97.1 / cargo 1.97.1` + `smithay 0.7.0`）**：
+  - 首次全量 `cargo test --offline`：`51.40s`，单元测试 `3/3` 通过（`0.00s`）；
+  - 首次全量 `cargo build --release --offline`（`opt-level = 3`, `lto = "thin"`）：`2m 17s`，零错误零警告，产出独立可执行文件 `/usr/local/bin/aero7-dwm` 体积仅 **`8.7 MiB`**；增量重编 ~`51s`；
+  - 独立目录隔离验收：主线 Aero7 GNOME 套件 `preflight.py --scope all --strict-i18n` 保持 **`errors=0, warnings=0`**，零反向耦合。
+
+#### 2. Nested Winit 嵌套合成器实测（运行于现有 GNOME 49 Wayland 会话内）
+- **配置与客户端**：`aero7-dwm --nested --width 1920 --height 1080 --socket wayland-aero7`，同屏拉起 3 路原生 Wayland 客户端（`aero7-notepad`、`ptyxis --standalone`、Qt6 `PySide6` 原生 SSD 客户端）。
+- **实测表现**：4 套 Aero7 Glass GLES 100/3.2 着色器（`wallpaper`、`aero_frame`、`taskbar`、`cursor`）启动期一次性编译通过；Qt6 客户端实测协商 `zxdg_decoration_manager_v1 -> Mode::ServerSide` 并精确包裹在合成器原生 Win7 蓝宝石毛玻璃 SSD 边框（8px 圆角 + 屏幕空间斜向反光条纹 + 猩红 Close 胶囊键）内；15 秒稳态输出 **`868 帧 (~57.9 FPS)`**，零报错优雅退出。
+
+#### 3. 裸金属 DRM/KMS 独立会话实测（NVIDIA GeForce GTX 750 Ti / `tty3` / 零重启与 GNOME `tty2` VT 共存）
+- **显示与显式同步栈**：通过 `LibSeatSession (seat0)` 接管 `/dev/dri/card1`（`nvidia-drm_gbm.so`），自动探测并锁定 **`HDMI-A-1 2560×1440 @ 74.598Hz`（Scale `1.0`，`Xrgb8888` 主扫描平面）**；成功启用 **`linux-drm-syncobj-v1` Explicit Sync（`syncobj_enabled=true`）** 与 **`zwp_linux_dmabuf_v1` 默认 DMA-BUF feedback（Render node）**，零 `EINVAL` / 零闪烁 / 零光标平面报错。
+- **帧率与硬件资源实测（3 路真机 Wayland 客户端同屏：`ptyxis` + `aero7-explorer` + Qt6 原生 SSD 窗口）**：
+  - 16.000 秒实测提交 **`1194 帧` = `74.625 FPS`（100.0% 硬件 VSync 满刷零掉帧）**；
+  - 整套独立合成器 + 3 路真实客户端显存总占用仅 **`225 MiB / 2048 MiB`**，GPU 占用 **`5%`**；
+  - 定时优雅退出后 `chvt 2` 秒级恢复 GNOME 49 Aero7 主桌面（`aero7-glass@aero7-theme` `State: ACTIVE`，`org.aero7.ShellBridge` 在线，所有在线宿主生产服务保持 `active` 零中断）；已部署共存会话入口 `/usr/share/wayland-sessions/aero7-dwm.desktop`。
+
 ### [M17.4 & M18 精修合流] 2026-12-14 — 桌面图标框 1:1 校准与 10 大 GTK4 应用 / 文档 / 契约深度补齐
 
 #### 主环境：AlmaLinux 10.3 局域网裸金属物理机（`2560×1440 @ 74.60Hz` / Wayland **`100% (1.0×)` 整数直出** / NVIDIA GTX 750 Ti）

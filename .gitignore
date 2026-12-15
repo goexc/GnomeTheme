@@ -26,3 +26,6 @@ wgestures-linux/inputd/*.o
 wgestures-linux/inputd/wgestures-inputd
 wgestures-linux/inputd/test_*
 wgestures-linux/inputd/build/
+
+# Experimental Rust compositor build artifacts (aero7-dwm)
+aero7-dwm/target/

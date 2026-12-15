@@ -17,7 +17,7 @@ GIT_ADD_RE = re.compile(
 )
 FORCE_FLAG_RE = re.compile(r"(?:^|\s)(?:--force(?:=\S+)?|-[a-zA-Z]*f[a-zA-Z]*)(?=$|[\s\"'])")
 FORBIDDEN_PATH_RE = re.compile(
-    r"(?:^|[\s\"'/\\])(?:AGENTS\.md|deploy\.local[^\s\"']*|extracted(?:[/\\][^\s\"']*)?|local-assets(?:[/\\][^\s\"']*)?|dist(?:[/\\][^\s\"']*)?|\S+\.zip|\.env(?:\.\S+)?|\S+\.(?:key|pem))(?=$|[\s\"'])",
+    r"(?:^|[\s\"'/\\])(?:AGENTS\.md|deploy\.local[^\s\"']*|extracted(?:[/\\][^\s\"']*)?|local-assets(?:[/\\][^\s\"']*)?|dist(?:[/\\][^\s\"']*)?|aero7-dwm[/\\]target(?:[/\\][^\s\"']*)?|\S+\.zip|\.env(?:\.\S+)?|\S+\.(?:key|pem))(?=$|[\s\"'])",
     re.IGNORECASE,
 )
 

@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 MONOLITH_LINE_THRESHOLD = 1200
-SOURCE_EXTS = {".py", ".js", ".css", ".tmpl"}
+SOURCE_EXTS = {".py", ".js", ".css", ".tmpl", ".rs"}
 
 
 def emit(decision: str, reason: str | None = None) -> None:
@@ -26,6 +26,8 @@ def suggest_outline_cmd(path: Path) -> str:
     ext = path.suffix.lower()
     if ext == ".js":
         return f"python .agents/skills/aero7-shell-extension/scripts/js_outline.py \"{path}\""
+    if ext == ".rs":
+        return f"python .agents/skills/aero7-dwm-compositor/scripts/rs_outline.py \"{path}\""
     if ext in (".css", ".tmpl"):
         return f"python .agents/skills/aero7-theme-tokens/scripts/css_section_map.py \"{path}\""
     return f"python .agents/skills/aero7-gtk4-apps/scripts/py_outline.py \"{path}\" --classes-only"

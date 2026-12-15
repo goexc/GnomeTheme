@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="aero_dwm_v1">
+  <copyright>
+    Copyright (C) 2026 Aero7 Glass Suite Contributors
+    SPDX-License-Identifier: GPL-3.0-or-later
+  </copyright>
+
+  <interface name="aero_dwm_manager_v1" version="1">
+    <description summary="Windows 7 DWM-inspired compositor extension for native Aero Glass integration">
+      Allows cooperative Wayland clients (such as Aero7 Explorer, Control Panel, Task Manager,
+      and the Aero7 shell) to request true compositor-rendered frosted glass frame extension,
+      blur-behind regions, window flags, and live colorization notifications.
+      Standard third-party Wayland/XWayland applications require no knowledge of this protocol
+      and automatically receive native server-side Aero7 Glass window frames via xdg-decoration.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="get_surface_dwm">
+      <description summary="bind DWM glass controls to a wl_surface"/>
+      <arg name="id" type="new_id" interface="aero_dwm_surface_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="aero_dwm_surface_v1" version="1">
+    <description summary="per-surface Aero7 DWM glass frame extension and optical controls"/>
+
+    <request name="destroy" type="destructor"/>
+
+    <request name="extend_frame_into_client_area">
+      <description summary="1:1 equivalent of Win7 DwmExtendFrameIntoClientArea">
+        Extends the compositor's 2-pass frosted Aero Glass backdrop into the client surface
+        by the specified logical pixel margins (pass -1 on all edges for sheet-of-glass).
+      </description>
+      <arg name="left" type="int"/>
+      <arg name="right" type="int"/>
+      <arg name="top" type="int"/>
+      <arg name="bottom" type="int"/>
+    </request>
+
+    <request name="set_blur_behind">
+      <description summary="1:1 equivalent of Win7 DwmEnableBlurBehindWindow">
+        Enables or disables real frosted glass blur behind a wl_region (or entire surface if null).
+      </description>
+      <arg name="enable" type="uint"/>
+      <arg name="region" type="object" interface="wl_region" allow-null="true"/>
+    </request>
+
+    <request name="set_window_flags">
+      <description summary="set Wayland-native DWM window flags replacing D-Bus workarounds">
+        Bitmask flags: bit 0 = always_on_top, bit 1 = skip_taskbar, bit 2 = disable_peek.
+      </description>
+      <arg name="flags" type="uint"/>
+      <arg name="corner_radius_px" type="int"/>
+    </request>
+
+    <event name="colorization_changed">
+      <description summary="1:1 equivalent of Win7 WM_DWMCOLORIZATIONCOLORCHANGED">
+        Broadcast whenever the Aero7 Glass tint color, opacity, or transparency toggle changes.
+      </description>
+      <arg name="argb" type="uint"/>
+      <arg name="opaque_blend" type="uint"/>
+      <arg name="intensity_pct" type="uint"/>
+    </event>
+  </interface>
+</protocol>
