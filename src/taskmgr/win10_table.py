@@ -62,6 +62,8 @@ class ColumnDef:
     is_heatmap: bool = False   # Win10 metric column (amber heatmap + 2-line header %)
     header_metric: str = ""    # e.g. "14%"
     header_heat: float = 0.0   # 0.0 .. 1.0 global load heat for header tint
+    visible: bool = True       # Column visibility (toggled via Select columns...)
+    locked: bool = False       # Locked primary column (cannot be hidden)
 
 
 @dataclasses.dataclass
@@ -269,6 +271,7 @@ class Win10Table(Gtk.Box):
         on_activate: Callable[[TableRow], None] | None = None,
         on_delete_key: Callable[[TableRow], None] | None = None,
         on_col_resize: Callable[[], None] | None = None,
+        on_header_context_menu: Callable[[Gtk.Widget, float, float], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add_css_class("win10-table-root")
@@ -286,6 +289,7 @@ class Win10Table(Gtk.Box):
         self.on_activate = on_activate
         self.on_delete_key = on_delete_key
         self.on_col_resize = on_col_resize
+        self.on_header_context_menu = on_header_context_menu
 
         self.rows: list[TableRow] = []
         self._row_offsets: list[int] = []
@@ -299,6 +303,7 @@ class Win10Table(Gtk.Box):
         self.hover_header_idx: int = -1
         self._window_active: bool = True
         self._resize_col_idx: int = -1
+        self._resize_col: ColumnDef | None = None
         self._resize_start_x: float = 0.0
         self._resize_orig_w: int = 0
 
@@ -350,10 +355,16 @@ class Win10Table(Gtk.Box):
         self.header_area.add_controller(hm)
 
         hd = Gtk.GestureDrag()
+        hd.set_button(1)
         hd.connect("drag-begin", self._on_header_drag_begin)
         hd.connect("drag-update", self._on_header_drag_update)
         hd.connect("drag-end", self._on_header_drag_end)
         self.header_area.add_controller(hd)
+
+        hc = Gtk.GestureClick()
+        hc.set_button(3)
+        hc.connect("pressed", self._on_header_right_click)
+        self.header_area.add_controller(hc)
 
         # Body motion, click, scroll, keyboard
         bm = Gtk.EventControllerMotion()
@@ -405,6 +416,10 @@ class Win10Table(Gtk.Box):
             self.header_area.queue_draw()
             self.body_area.queue_draw()
 
+    def _visible_columns(self) -> list[ColumnDef]:
+        vis = [c for c in self.columns if c.visible]
+        return vis if vis else self.columns[:1]
+
     def get_column_widths(self) -> dict[str, int]:
         return {c.key: int(c.width) for c in self.columns}
 
@@ -421,6 +436,30 @@ class Win10Table(Gtk.Box):
             self._sync_adjustments()
             self.header_area.queue_draw()
             self.body_area.queue_draw()
+
+    def get_column_visibility(self) -> dict[str, bool]:
+        return {c.key: bool(c.visible) for c in self.columns}
+
+    def apply_column_visibility(self, visibility: dict[str, bool]) -> None:
+        changed = False
+        for idx, c in enumerate(self.columns):
+            if idx == 0 or c.locked:
+                if not c.visible:
+                    c.visible = True
+                    changed = True
+                continue
+            if c.key in visibility and isinstance(visibility[c.key], bool):
+                if c.visible != visibility[c.key]:
+                    c.visible = visibility[c.key]
+                    changed = True
+        if changed:
+            self.hover_header_idx = -1
+            self._sync_adjustments()
+            self.header_area.queue_draw()
+            self.body_area.queue_draw()
+
+    def set_column_visible(self, key: str, visible: bool) -> None:
+        self.apply_column_visibility({key: bool(visible)})
 
     def get_selected_row(self) -> TableRow | None:
         if self.selected_id is None:
@@ -452,7 +491,8 @@ class Win10Table(Gtk.Box):
         if self.vadj.get_value() > upper_v - vh:
             self.vadj.set_value(max(0, upper_v - vh))
 
-        tot_w = sum(c.width for c in self.columns)
+        vis_cols = self._visible_columns()
+        tot_w = sum(c.width for c in vis_cols)
         need_h = tot_w > vw + 2
         self.hscroll.set_visible(need_h)
         if need_h:
@@ -464,13 +504,14 @@ class Win10Table(Gtk.Box):
             self.hadj.set_value(0)
 
     def _col_bounds(self, viewport_w: float) -> list[tuple[float, float]]:
-        """Compute (x0, x1) for each column; first column stretches to fill spare space cleanly."""
-        tot = sum(c.width for c in self.columns)
+        """Compute (x0, x1) for each visible column; first column stretches to fill spare space cleanly."""
+        vis_cols = self._visible_columns()
+        tot = sum(c.width for c in vis_cols)
         extra = max(0.0, viewport_w - tot)
         hx = self.hadj.get_value()
         bounds: list[tuple[float, float]] = []
         cx = -hx
-        for idx, col in enumerate(self.columns):
+        for idx, col in enumerate(vis_cols):
             cw = float(col.width) + (extra if idx == 0 else 0.0)
             bounds.append((cx, cx + cw))
             cx += cw
@@ -551,29 +592,37 @@ class Win10Table(Gtk.Box):
             self.hover_header_idx = -1
             self.header_area.queue_draw()
 
+    def _on_header_right_click(self, _gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
+        if self.on_header_context_menu:
+            self.on_header_context_menu(self.header_area, x, y)
+
     def _on_header_drag_begin(self, _gesture, x: float, _y: float) -> None:
+        vis_cols = self._visible_columns()
         sp = self._hit_splitter(x)
-        if sp >= 0:
+        if 0 <= sp < len(vis_cols):
             self._resize_col_idx = sp
+            self._resize_col = vis_cols[sp]
             self._resize_start_x = x
             bounds = self._col_bounds(self._header_viewport_width())
             self._resize_orig_w = int(bounds[sp][1] - bounds[sp][0])
             self.header_area.set_cursor(Gdk.Cursor.new_from_name("col-resize"))
         else:
             self._resize_col_idx = -1
+            self._resize_col = None
             self._resize_start_x = x
 
     def _on_header_drag_update(self, _gesture, offset_x: float, _offset_y: float) -> None:
-        if self._resize_col_idx >= 0:
-            col = self.columns[self._resize_col_idx]
+        if self._resize_col is not None:
+            col = self._resize_col
             col.width = max(col.min_width, min(1600, int(self._resize_orig_w + offset_x)))
             self._sync_adjustments()
             self.header_area.queue_draw()
             self.body_area.queue_draw()
 
     def _on_header_drag_end(self, _gesture, offset_x: float, _offset_y: float) -> None:
-        if self._resize_col_idx >= 0:
+        if self._resize_col is not None or self._resize_col_idx >= 0:
             self._resize_col_idx = -1
+            self._resize_col = None
             self.header_area.set_cursor(None)
             if self.on_col_resize:
                 self.on_col_resize()
@@ -581,10 +630,11 @@ class Win10Table(Gtk.Box):
         # Click without drag -> sort column
         if abs(offset_x) < 5.0:
             x = self._resize_start_x
+            vis_cols = self._visible_columns()
             bounds = self._col_bounds(self._header_viewport_width())
             for idx, (x0, x1) in enumerate(bounds):
-                if x0 <= x < x1:
-                    col = self.columns[idx]
+                if x0 <= x < x1 and idx < len(vis_cols):
+                    col = vis_cols[idx]
                     if self.sort_key == col.key:
                         self.sort_asc = not self.sort_asc
                     else:
@@ -664,7 +714,7 @@ class Win10Table(Gtk.Box):
         self.vadj.set_value(max(0.0, min(max_v, val)))
         return True
 
-    def _on_body_key(self, _ctrl, keyval: int, _keycode: int, _state: Gdk.ModifierType) -> bool:
+    def _on_body_key(self, _ctrl, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
         selectable = [i for i, r in enumerate(self.rows) if r.kind != "section"]
         if not selectable:
             return False
@@ -698,6 +748,30 @@ class Win10Table(Gtk.Box):
             return True
         if keyval == Gdk.KEY_End:
             self.select_row_id(self.rows[selectable[-1]].row_id, scroll_into_view=True)
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and cur_pos >= 0:
+            row = self.rows[selectable[cur_pos]]
+            if row.expandable and self.on_toggle_expand:
+                self.on_toggle_expand(row)
+                return True
+            if self.on_activate:
+                self.on_activate(row)
+                return True
+        if (
+            (keyval == Gdk.KEY_Menu or (keyval == Gdk.KEY_F10 and bool(state & Gdk.ModifierType.SHIFT_MASK)))
+            and cur_pos >= 0
+            and self.on_context_menu
+        ):
+            row_idx = selectable[cur_pos]
+            row = self.rows[row_idx]
+            self._ensure_row_visible(row_idx)
+            ry = self._row_offsets[row_idx] - self.vadj.get_value()
+            rh = SECTION_HEIGHT if row.kind == "section" else ROW_HEIGHT
+            bw = max(80.0, float(self.body_area.get_width()))
+            bh = max(float(ROW_HEIGHT), float(self.body_area.get_height()))
+            px = min(max(24.0, bw * 0.25), 140.0)
+            py = max(4.0, min(bh - 4.0, ry + rh * 0.5))
+            self.on_context_menu(row, self.body_area, px, py)
             return True
         if keyval == Gdk.KEY_Right and cur_pos >= 0:
             row = self.rows[selectable[cur_pos]]
@@ -752,9 +826,10 @@ class Win10Table(Gtk.Box):
         aa_best = getattr(cairo, "ANTIALIAS_BEST", cairo.ANTIALIAS_DEFAULT)
 
         body_w = self._header_viewport_width()
+        vis_cols = self._visible_columns()
         bounds = self._col_bounds(body_w)
-        last_idx = len(self.columns) - 1
-        for idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
+        last_idx = len(vis_cols) - 1
+        for idx, (col, (x0, x1)) in enumerate(zip(vis_cols, bounds)):
             cw = x1 - x0
             if x1 < 0 or x0 > body_w or cw <= 1:
                 continue
@@ -826,8 +901,8 @@ class Win10Table(Gtk.Box):
                 next_heat = (
                     idx < last_idx
                     and self.two_line_header
-                    and self.columns[idx + 1].is_heatmap
-                    and self.columns[idx + 1].header_heat >= 0.05
+                    and vis_cols[idx + 1].is_heatmap
+                    and vis_cols[idx + 1].header_heat >= 0.05
                 )
                 if has_heat_bg or next_heat:
                     cr.set_source_rgba(0.32, 0.27, 0.16, 0.22)
@@ -857,13 +932,14 @@ class Win10Table(Gtk.Box):
         cr.rectangle(0, 0, w, h)
         cr.fill()
 
+        vis_cols = self._visible_columns()
         bounds = self._col_bounds(float(w))
         scroll_y = self.vadj.get_value()
-        last_idx = len(self.columns) - 1
-        first_heat_idx = next((i for i, c in enumerate(self.columns) if c.is_heatmap), -1)
+        last_idx = len(vis_cols) - 1
+        first_heat_idx = next((i for i, c in enumerate(vis_cols) if c.is_heatmap), -1)
 
         # Paint metric column cream backdrop + vertical hairlines continuously down viewport
-        for idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
+        for idx, (col, (x0, x1)) in enumerate(zip(vis_cols, bounds)):
             if col.is_heatmap and x1 > 0 and x0 < w:
                 cr.set_source_rgba(*_heatmap_rgba(0.0))
                 cr.rectangle(x0, 0, x1 - x0, h)
@@ -874,7 +950,7 @@ class Win10Table(Gtk.Box):
             cr.set_antialias(aa_none)
             cr.set_source_rgba(0.79, 0.75, 0.65, 0.52)
             cr.set_line_width(1.0)
-            for idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
+            for idx, (col, (x0, x1)) in enumerate(zip(vis_cols, bounds)):
                 if not col.is_heatmap or x1 < 0 or x0 > w:
                     continue
                 if idx == first_heat_idx:
@@ -912,7 +988,7 @@ class Win10Table(Gtk.Box):
             is_hov = (idx == self.hover_row_idx)
 
             # 1. Per-column heatmap fills
-            for col, (x0, x1) in zip(self.columns, bounds):
+            for col, (x0, x1) in zip(vis_cols, bounds):
                 cw = x1 - x0
                 if x1 < 0 or x0 > w or cw <= 0:
                     continue
@@ -936,7 +1012,7 @@ class Win10Table(Gtk.Box):
                 cr.fill()
 
             # 3. Column cells + aligned 0.5px vertical hairlines
-            for c_idx, (col, (x0, x1)) in enumerate(zip(self.columns, bounds)):
+            for c_idx, (col, (x0, x1)) in enumerate(zip(vis_cols, bounds)):
                 cw = x1 - x0
                 if x1 < 0 or x0 > w or cw <= 1:
                     continue
@@ -1104,6 +1180,7 @@ class Win10TabStrip(Gtk.DrawingArea):
         self._tab_rects: list[tuple[str, float, float]] = []  # (id, x0, x1)
 
         self.set_hexpand(True)
+        self.set_focusable(True)
         self.set_size_request(240, 28)
         self.set_content_height(28)
         self.set_draw_func(self._on_draw)
@@ -1117,6 +1194,12 @@ class Win10TabStrip(Gtk.DrawingArea):
         click.set_button(1)
         click.connect("pressed", self._on_pressed)
         self.add_controller(click)
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+
+        self.connect("notify::has-focus", lambda *_a: self.queue_draw())
 
     def set_active(self, tab_id: str) -> None:
         if self.active_id != tab_id:
@@ -1153,12 +1236,42 @@ class Win10TabStrip(Gtk.DrawingArea):
             self.queue_draw()
 
     def _on_pressed(self, _gesture, _n_press: int, x: float, y: float) -> None:
+        self.grab_focus()
         hit = self._hit_tab(x, y)
         if hit is not None and hit != self.active_id:
             self.active_id = hit
             self.queue_draw()
             if self.on_change:
                 self.on_change(hit)
+
+    def _on_key_pressed(self, _ctrl, keyval: int, _keycode: int, _state: Gdk.ModifierType) -> bool:
+        if not self.tabs:
+            return False
+        ids = [tid for tid, _lbl in self.tabs]
+        try:
+            cur = ids.index(self.active_id)
+        except ValueError:
+            cur = 0
+
+        nxt_idx: int | None = None
+        if keyval == Gdk.KEY_Right:
+            nxt_idx = (cur + 1) % len(ids)
+        elif keyval == Gdk.KEY_Left:
+            nxt_idx = (cur - 1) % len(ids)
+        elif keyval == Gdk.KEY_Home:
+            nxt_idx = 0
+        elif keyval == Gdk.KEY_End:
+            nxt_idx = len(ids) - 1
+
+        if nxt_idx is not None:
+            nxt_id = ids[nxt_idx]
+            if nxt_id != self.active_id:
+                self.active_id = nxt_id
+                self.queue_draw()
+                if self.on_change:
+                    self.on_change(nxt_id)
+            return True
+        return False
 
     def _make_tab_layout(self, cr, text: str) -> Pango.Layout:
         lay = PangoCairo.create_layout(cr)
@@ -1282,4 +1395,14 @@ class Win10TabStrip(Gtk.DrawingArea):
             cr.set_source_rgb(0.0, 0.0, 0.0) if self._window_active else cr.set_source_rgb(0.28, 0.28, 0.28)
             cr.move_to(bx0 + (bw - tw) / 2.0, act_top + ((base_y - act_top) - th) / 2.0)
             PangoCairo.show_layout(cr, lay)
+
+            if self.has_focus():
+                cr.save()
+                cr.set_antialias(aa_none)
+                cr.set_source_rgba(0.18, 0.36, 0.56, 0.72)
+                cr.set_line_width(1.0)
+                cr.set_dash([1.0, 1.0], 0.0)
+                cr.rectangle(bx0 + 2.5, act_top + 2.5, max(2.0, bw - 5.0), max(2.0, (base_y - act_top) - 4.0))
+                cr.stroke()
+                cr.restore()
             break

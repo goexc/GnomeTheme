@@ -25,8 +25,10 @@ import {
 } from './displayMetrics.js';
 import { createGlassBackdrop, getAppHotTrackRgb } from './glassShader.js';
 import { AeroNetworkFlyout, launchNetworkAndSharingCenter } from './networkFlyout.js';
+import { extractIconDominantRgb } from './shared/iconDominantColor.js';
 import { AeroClockFlyout } from './shared/taskbarClockFlyout.js';
 import { AeroTaskbarMenuHost } from './shared/taskbarJumpList.js';
+import { AeroLauncherEntryWatcher } from './shared/taskbarLauncherEntry.js';
 import {
     AeroBatteryTray,
     AeroHiddenIconsFlyout,
@@ -60,6 +62,7 @@ export class AeroTaskbar {
         this._flipBtn = null;
         this._flipIcon = null;
         this._flipSep = null;
+        this._windowBridge = null;
         this._taskListBox = null;
         this._tray = null;
         this._clockBox = null;
@@ -88,6 +91,12 @@ export class AeroTaskbar {
         this._clockTimerId = 0;
         this._clockIsFast = false;
         this._lastTimeText = '';
+        this._launcherWatcher = null;
+        this._balloonManager = null;
+        this._edgeTrigger = null;
+        this._autoHideTimerId = 0;
+        this._autoHidden = false;
+        this._barResizeDragging = false;
         this._lastDateText = '';
         this._hotTrackEnabled = true;
         this._taskOrderIds = [];
@@ -528,6 +537,13 @@ export class AeroTaskbar {
             },
             onStateChanged: (state) => this._updateInputMethodTrayState(state),
         });
+        if (this._balloonManager)
+            this._actionCenterFlyout?.setBalloonManager?.(this._balloonManager);
+
+        this._launcherWatcher = new AeroLauncherEntryWatcher((appId) => {
+            this._onLauncherEntryChanged(appId);
+        });
+        this._launcherWatcher.enable();
 
         this._buildBar();
         this._syncSecondaryBars();
@@ -617,6 +633,186 @@ export class AeroTaskbar {
         cr.$dispose();
     }
 
+    _getTaskbarPosition() {
+        try {
+            return this._settings.get_string('taskbar-position') === 'top' ? 'top' : 'bottom';
+        } catch (_e) {
+            return 'bottom';
+        }
+    }
+
+    _isSmallIconsMode() {
+        try {
+            return this._settings.get_boolean('taskbar-small-icons');
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _isTaskbarAutoHide() {
+        try {
+            return this._settings.get_boolean('taskbar-auto-hide');
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _isTaskbarLocked() {
+        try {
+            return this._settings.get_boolean('taskbar-locked');
+        } catch (_e) {
+            return true;
+        }
+    }
+
+    _getTaskbarRows() {
+        try {
+            return Math.max(1, Math.min(3, this._settings.get_int('taskbar-rows')));
+        } catch (_e) {
+            return 1;
+        }
+    }
+
+    _computeEffectiveBarLayout(monitor, metrics) {
+        const baseH = metrics.taskbarHeight || 50;
+        const rowH = this._isSmallIconsMode() ? Math.max(30, Math.round(baseH * 0.78)) : baseH;
+        const rows = this._getTaskbarRows();
+        const barH = rowH * rows;
+        const pos = this._getTaskbarPosition();
+        const monX = monitor ? monitor.x : 0;
+        const monY = monitor ? monitor.y : 0;
+        const monW = monitor ? monitor.width : 1920;
+        const monH = monitor ? monitor.height : 1080;
+        const barY = pos === 'top' ? monY : (monY + monH - barH);
+        return { barX: monX, barY, barW: monW, barH, rowH, rows, position: pos };
+    }
+
+    _syncAutoHideChrome(monitor, layout) {
+        if (!this._bar || !monitor)
+            return;
+        const autoHide = this._isTaskbarAutoHide();
+        if (this._autoHideTimerId) {
+            GLib.Source.remove(this._autoHideTimerId);
+            this._autoHideTimerId = 0;
+        }
+        if (this._edgeTrigger) {
+            try { Main.layoutManager.removeChrome(this._edgeTrigger); } catch (_e) { /* ignore */ }
+            try { this._edgeTrigger.destroy(); } catch (_e) { /* ignore */ }
+            this._edgeTrigger = null;
+        }
+        if (!autoHide) {
+            this._autoHidden = false;
+            this._bar.translation_y = 0;
+            this._bar.opacity = 255;
+            return;
+        }
+        const sensorY = layout.position === 'top' ? monitor.y : (monitor.y + monitor.height - 2);
+        const sensor = new St.Widget({
+            style_class: 'aero7-taskbar-edge-trigger',
+            x: monitor.x,
+            y: sensorY,
+            width: monitor.width,
+            height: 2,
+            reactive: true,
+        });
+        sensor.connect('enter-event', () => {
+            this._revealAutoHiddenBar();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        Main.layoutManager.addChrome(sensor, { affectsStruts: false, trackFullscreen: true });
+        this._edgeTrigger = sensor;
+        this._scheduleAutoHideBar(450);
+    }
+
+    _revealAutoHiddenBar() {
+        if (this._autoHideTimerId) {
+            GLib.Source.remove(this._autoHideTimerId);
+            this._autoHideTimerId = 0;
+        }
+        if (!this._bar || !this._autoHidden)
+            return;
+        this._autoHidden = false;
+        this._bar.ease({
+            translation_y: 0,
+            opacity: 255,
+            duration: 160,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
+    }
+
+    _scheduleAutoHideBar(delayMs = 550) {
+        if (this._destroyed || !this._isTaskbarAutoHide() || !this._bar)
+            return;
+        if (this._autoHideTimerId) {
+            GLib.Source.remove(this._autoHideTimerId);
+            this._autoHideTimerId = 0;
+        }
+        this._autoHideTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+            this._autoHideTimerId = 0;
+            if (this._destroyed || !this._bar || !this._isTaskbarAutoHide() || this._startMenuOpen)
+                return GLib.SOURCE_REMOVE;
+            const pos = this._getTaskbarPosition();
+            const offset = pos === 'top' ? -(this._bar.height - 2) : (this._bar.height - 2);
+            this._autoHidden = true;
+            this._bar.ease({
+                translation_y: offset,
+                opacity: 10,
+                duration: 210,
+                mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+            });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _onLauncherEntryChanged(_appId) {
+        if (this._destroyed || !this._taskBtnMap)
+            return;
+        for (const btn of this._taskBtnMap.values()) {
+            try {
+                btn?._aeroSyncLauncherState?.();
+            } catch (_e) { /* ignore */ }
+        }
+    }
+
+    setBalloonManager(mgr) {
+        this._balloonManager = mgr || null;
+        this._actionCenterFlyout?.setBalloonManager?.(this._balloonManager);
+    }
+
+    setWindowBridge(bridge) {
+        this._windowBridge = bridge || null;
+        this._queueRefresh?.();
+    }
+
+    _isWindowHiddenFromTaskbar(win) {
+        return Boolean(!win || win.skip_taskbar || this._windowBridge?.isWindowHiddenFromTaskbar?.(win));
+    }
+
+    getActionCenterAnchor() {
+        return this._actionBtn || this._tray || this._bar || null;
+    }
+
+    _reorderFavoriteApp(draggedAppId, targetIndex) {
+        try {
+            const favsObj = AppFavorites.getAppFavorites();
+            const ids = favsObj.getFavorites().map(a => a.get_id());
+            const fromIdx = ids.indexOf(draggedAppId);
+            if (fromIdx < 0)
+                return false;
+            const clamped = Math.max(0, Math.min(ids.length - 1, targetIndex));
+            if (clamped === fromIdx)
+                return false;
+            ids.splice(fromIdx, 1);
+            ids.splice(clamped, 0, draggedAppId);
+            const shellSettings = new Gio.Settings({ schema_id: 'org.gnome.shell' });
+            shellSettings.set_strv('favorite-apps', ids);
+            this._scheduleRefresh();
+            return true;
+        } catch (_e) {
+            return false;
+        }
+    }
+
     updateSettings() {
         this._hotTrackEnabled = this._settings.get_boolean('enable-hot-track-glow');
         const prevMode = this._taskbarMode;
@@ -629,15 +825,17 @@ export class AeroTaskbar {
         this._showTaskbarFlip3d = nextShowFlip;
         const monitor = Main.layoutManager.primaryMonitor;
         const metrics = getMonitorMetrics(monitor, this._settings);
-        const h = metrics.taskbarHeight;
+        const layout = this._computeEffectiveBarLayout(monitor, metrics);
+        const h = layout.barH;
 
         if (this._bar && monitor) {
-            this._bar.set_size(monitor.width, h);
-            this._bar.set_position(monitor.x, monitor.y + monitor.height - h);
+            this._bar.set_size(layout.barW, h);
+            this._bar.set_position(layout.barX, layout.barY);
             if (this._glassBackdrop?.actor)
-                this._glassBackdrop.actor.set_size(monitor.width, h);
+                this._glassBackdrop.actor.set_size(layout.barW, h);
             if (this._content)
-                this._content.set_size(monitor.width, h);
+                this._content.set_size(layout.barW, h);
+            this._syncAutoHideChrome(monitor, layout);
             if (this._startOrbCtrl)
                 this._startOrbCtrl.updateLayout(metrics);
             else if (this._startIcon)
@@ -845,17 +1043,59 @@ export class AeroTaskbar {
     _buildBar() {
         const monitor = Main.layoutManager.primaryMonitor;
         const metrics = getMonitorMetrics(monitor, this._settings);
-        const barH = metrics.taskbarHeight;
-        const barW = monitor ? monitor.width : 1920;
+        const layout = this._computeEffectiveBarLayout(monitor, metrics);
+        const barH = layout.barH;
+        const barW = layout.barW;
 
         this._bar = new St.Widget({
             style_class: 'aero7-taskbar-root',
             layout_manager: new Clutter.BinLayout(),
-            x: monitor ? monitor.x : 0,
-            y: monitor ? (monitor.y + monitor.height - barH) : 0,
+            x: layout.barX,
+            y: layout.barY,
             width: barW,
             height: barH,
             reactive: true,
+        });
+        this._bar.connect('enter-event', () => {
+            this._revealAutoHiddenBar();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._bar.connect('leave-event', () => {
+            this._scheduleAutoHideBar(550);
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._bar.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() !== 1 || this._isTaskbarLocked())
+                return Clutter.EVENT_PROPAGATE;
+            const [, sy] = event.get_coords();
+            const [, by] = this._bar.get_transformed_position();
+            const pos = this._getTaskbarPosition();
+            const nearEdge = pos === 'top' ? Math.abs(sy - (by + this._bar.height)) <= 6 : Math.abs(sy - by) <= 6;
+            if (!nearEdge)
+                return Clutter.EVENT_PROPAGATE;
+            this._barResizeDragging = true;
+            this._barResizeStartY = sy;
+            this._barResizeStartRows = this._getTaskbarRows();
+            return Clutter.EVENT_STOP;
+        });
+        this._bar.connect('motion-event', (_actor, event) => {
+            if (!this._barResizeDragging)
+                return Clutter.EVENT_PROPAGATE;
+            const [, sy] = event.get_coords();
+            const pos = this._getTaskbarPosition();
+            const dy = pos === 'top' ? (sy - this._barResizeStartY) : (this._barResizeStartY - sy);
+            const step = Math.max(28, Math.round((this._taskBarH || 50) / Math.max(1, this._barResizeStartRows)));
+            const targetRows = Math.max(1, Math.min(3, this._barResizeStartRows + Math.round(dy / step)));
+            if (targetRows !== this._getTaskbarRows())
+                this._settings.set_int('taskbar-rows', targetRows);
+            return Clutter.EVENT_STOP;
+        });
+        this._bar.connect('button-release-event', () => {
+            if (this._barResizeDragging) {
+                this._barResizeDragging = false;
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
         });
 
         this._glassBackdrop = createGlassBackdrop({
@@ -949,7 +1189,8 @@ export class AeroTaskbar {
             return Clutter.EVENT_PROPAGATE;
         });
         this._taskListBox.connect('destroy', () => {
-            this._taskListBox = null;
+            this._windowBridge = null;
+        this._taskListBox = null;
             this._destroyed = true;
             this._taskBtnMap.clear();
             this._taskOrderIds = [];
@@ -1830,7 +2071,7 @@ export class AeroTaskbar {
 
         const getWindowsForApp = (app) => {
             let wins = app.get_windows().filter(w =>
-                !w.skip_taskbar &&
+                !this._isWindowHiddenFromTaskbar(w) &&
                 (w.get_window_type() === Meta.WindowType.NORMAL ||
                  w.get_window_type() === Meta.WindowType.DIALOG)
             );
@@ -2055,6 +2296,7 @@ export class AeroTaskbar {
             needGeomSync = true;
         }
 
+        target.orderedSlotItems = items;
         return needGeomSync;
     }
 
@@ -2080,12 +2322,14 @@ export class AeroTaskbar {
             taskOrderIds: this._taskOrderIds,
             taskBtnMap: this._taskBtnMap,
             metricsSig: this._primaryMetricsSig,
+            orderedSlotItems: [],
         };
         let needGeomSync = this._refreshBarTasks(
             primaryTarget, primaryMonitor, mode, true, favs, running, focusedApp, focusedWin, combineMode
         );
         this._taskOrderIds = primaryTarget.taskOrderIds;
         this._primaryMetricsSig = primaryTarget.metricsSig;
+        this._primarySlotItems = primaryTarget.orderedSlotItems || [];
         this._taskBarH = primaryMetrics.taskbarHeight;
 
         const monitors = getAllMonitors();
@@ -2138,6 +2382,7 @@ export class AeroTaskbar {
             isRunning,
             isFocused,
             isMulti: initialMulti,
+            winCount: isExpanded ? 1 : wins.length,
             isExpanded,
             width: initialW,
         };
@@ -2156,7 +2401,21 @@ export class AeroTaskbar {
         });
         container._aeroWindows = state.wins;
 
-        const rgb = getAppHotTrackRgb(app);
+        const rgb = extractIconDominantRgb(app, getAppHotTrackRgb(app));
+        const appId = app.get_id();
+        const badgeLabel = new St.Label({
+            style_class: 'aero7-task-badge',
+            text: '',
+            visible: false,
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.START,
+            x_expand: true,
+            y_expand: true,
+        });
+        let pressStartX = 0;
+        let pressStartY = 0;
+        let pressActive = false;
+        let dragConsumed = false;
         let hoverActive = false;
         let pointerX = Math.round(state.width / 2);
         let lastPaintedX = -9999;
@@ -2309,11 +2568,23 @@ export class AeroTaskbar {
             cr.paint();
             cr.setOperator(Cairo.Operator.OVER);
 
-            const tileW = state.isMulti ? Math.max(10, w - 5) : w;
+            const isTriple = !state.isExpanded && (state.winCount || state.wins.length) >= 3;
+            const stackPad = isTriple ? 8 : (state.isMulti ? 5 : 0);
+            const tileW = Math.max(10, w - stackPad);
             const padY = 1;
             const tileH = Math.max(10, h - padY * 2);
 
-            // Multi-window stacked glass right-edge card peek (authentic Win7 stack!)
+            // Multi-window stacked glass right-edge card peek (authentic Win7 2-layer & 3-layer stack!)
+            if (isTriple) {
+                cr.save();
+                drawRoundedRect(cr, tileW + 1.5, padY + 1.0, 5, tileH - 2, 2.5);
+                cr.setSourceRGBA(1.0, 1.0, 1.0, state.isFocused ? 0.30 : 0.10);
+                cr.fillPreserve();
+                cr.setSourceRGBA(0.0, 0.06, 0.14, state.isFocused ? 0.56 : 0.30);
+                cr.setLineWidth(1.0);
+                cr.stroke();
+                cr.restore();
+            }
             if (state.isMulti) {
                 cr.save();
                 drawRoundedRect(cr, tileW - 2, padY + 0.5, 5, tileH - 1, 2.5);
@@ -2324,6 +2595,8 @@ export class AeroTaskbar {
                 cr.stroke();
                 cr.restore();
             }
+
+            const launcherState = this._launcherWatcher?.getStateForApp?.(appId) || null;
 
             // Authentic Windows 7 TaskBand2::TaskItemButton state separation:
             //   1. Unrunning pinned hover (!state.isRunning && hoverActive):
@@ -2470,10 +2743,67 @@ export class AeroTaskbar {
                 cr.stroke();
             }
 
+            // M20 TB-07: Taskbar button progress bar overlay (normal green / paused amber / error crimson / indeterminate)
+            if (launcherState?.progressVisible) {
+                const pVal = launcherState.state === 'indeterminate'
+                    ? 0.42
+                    : Math.max(0.03, Math.min(1.0, Number(launcherState.progress) || 0));
+                const fillW = Math.max(4, Math.round((tileW - 4) * pVal));
+                let cTop = [0.22, 0.88, 0.32, 0.62];
+                let cBot = [0.06, 0.60, 0.16, 0.72];
+                if (launcherState.state === 'paused') {
+                    cTop = [0.98, 0.82, 0.18, 0.68];
+                    cBot = [0.84, 0.58, 0.04, 0.76];
+                } else if (launcherState.state === 'error') {
+                    cTop = [0.96, 0.30, 0.24, 0.70];
+                    cBot = [0.74, 0.10, 0.08, 0.80];
+                }
+                cr.save();
+                drawRoundedRect(cr, 2, padY + 2, fillW, tileH - 4, 2.0);
+                const pGrad = new Cairo.LinearGradient(0, padY + 2, 0, padY + tileH - 2);
+                pGrad.addColorStopRGBA(0.0, cTop[0], cTop[1], cTop[2], cTop[3]);
+                pGrad.addColorStopRGBA(1.0, cBot[0], cBot[1], cBot[2], cBot[3]);
+                cr.setSource(pGrad);
+                cr.fill();
+                cr.restore();
+            }
+
+            // M20 TB-07: Demands-attention / urgent Win7 amber-orange glow overlay
+            if (launcherState?.urgent) {
+                cr.save();
+                drawRoundedRect(cr, 1, padY + 1, tileW - 2, tileH - 2, 2.5);
+                const uGrad = new Cairo.LinearGradient(0, padY + 1, 0, padY + tileH - 1);
+                uGrad.addColorStopRGBA(0.0, 1.0, 0.74, 0.30, 0.78);
+                uGrad.addColorStopRGBA(0.5, 0.96, 0.48, 0.08, 0.66);
+                uGrad.addColorStopRGBA(1.0, 1.0, 0.64, 0.18, 0.76);
+                cr.setSource(uGrad);
+                cr.fill();
+                cr.restore();
+            }
+
             cr.$dispose();
         });
         container.add_child(hotTrackClip);
         container.add_child(tileCanvas);
+        container.add_child(badgeLabel);
+
+        const syncLauncherVisual = () => {
+            const st = this._launcherWatcher?.getStateForApp?.(appId) || null;
+            if (st?.countVisible && st.count > 0) {
+                badgeLabel.text = st.count > 99 ? '99+' : String(st.count);
+                badgeLabel.visible = true;
+            } else {
+                badgeLabel.visible = false;
+            }
+            if (isCanvasUsable()) {
+                if (st?.progressVisible || st?.urgent)
+                    tileCanvas.visible = true;
+                if (tileCanvas.visible)
+                    tileCanvas.queue_repaint();
+            }
+        };
+        container._aeroSyncLauncherState = syncLauncherVisual;
+        syncLauncherVisual();
 
         let contentWrap = null;
         let titleLabel = null;
@@ -2586,10 +2916,12 @@ export class AeroTaskbar {
                 ? Math.round(nextWidth)
                 : (state.isExpanded ? state.width : (nextMulti ? multiW : baseW));
             const widthChanged = resolvedW !== state.width || nextMulti !== state.isMulti;
+            const nextWinCount = state.isExpanded ? 1 : nextWins.length;
             const visualChanged =
                 nextRunning !== state.isRunning ||
                 nextFocused !== state.isFocused ||
                 nextMulti !== state.isMulti ||
+                nextWinCount !== state.winCount ||
                 widthChanged;
 
             state.wins = nextWins;
@@ -2598,6 +2930,7 @@ export class AeroTaskbar {
             state.isRunning = nextRunning;
             state.isFocused = nextFocused;
             state.isMulti = nextMulti;
+            state.winCount = nextWinCount;
             state.width = resolvedW;
             container._aeroWindows = nextWins;
 
@@ -2653,9 +2986,29 @@ export class AeroTaskbar {
         });
 
         container.connect('motion-event', (_actor, event) => {
-            if (!isCanvasUsable() || !hoverActive || !this._hotTrackEnabled)
+            if (!isCanvasUsable())
                 return Clutter.EVENT_PROPAGATE;
-            const [sx] = event.get_coords();
+            const [sx, sy] = event.get_coords();
+            if (pressActive && !dragConsumed) {
+                const dx = sx - pressStartX;
+                const dy = sy - pressStartY;
+                const pos = this._getTaskbarPosition();
+                const pullTowardDesktop = pos === 'top' ? dy : -dy;
+                // M20 TB-08: Authentic Win7 drag-upwards Jump List gesture
+                if (pullTowardDesktop >= 28 && Math.abs(dy) > Math.abs(dx)) {
+                    dragConsumed = true;
+                    pressActive = false;
+                    this._openJumpList(app, state.wins, container, monitor);
+                    return Clutter.EVENT_STOP;
+                }
+                // M20 TB-04: Horizontal drag-to-reorder visual feedback
+                if (Math.abs(dx) >= 18) {
+                    container.translation_x = Math.max(-180, Math.min(180, dx));
+                    return Clutter.EVENT_STOP;
+                }
+            }
+            if (!hoverActive || !this._hotTrackEnabled)
+                return Clutter.EVENT_PROPAGATE;
             const [ax] = container.get_transformed_position();
             const nextX = Math.round(sx - ax);
             if (Math.abs(nextX - lastPaintedX) < 1)
@@ -2673,7 +3026,8 @@ export class AeroTaskbar {
             syncHotTrackVisibility();
             if (isCanvasUsable() && tileCanvas && !tileCanvas.is_finalized?.()) {
                 try {
-                    tileCanvas.visible = Boolean(state.isRunning);
+                    const st = this._launcherWatcher?.getStateForApp?.(appId) || null;
+                    tileCanvas.visible = Boolean(state.isRunning || st?.progressVisible || st?.urgent);
                     if (tileCanvas.visible)
                         tileCanvas.queue_repaint();
                 } catch (_e) {
@@ -2703,22 +3057,54 @@ export class AeroTaskbar {
                 return Clutter.EVENT_STOP;
             }
             if (btn === 1) {
-                if (!state.isRunning) {
-                    app.activate();
-                } else if (curWins.length === 1) {
-                    const w = curWins[0];
-                    if (w.has_focus() && !w.minimized)
-                        w.minimize();
-                    else
-                        Main.activateWindow(w);
-                } else {
-                    const activeIdx = curWins.findIndex(w => w.has_focus());
-                    const nextWin = curWins[(activeIdx + 1) % curWins.length];
-                    Main.activateWindow(nextWin);
-                }
+                const [sx, sy] = event.get_coords();
+                pressStartX = sx;
+                pressStartY = sy;
+                pressActive = true;
+                dragConsumed = false;
                 return Clutter.EVENT_STOP;
             }
             return Clutter.EVENT_PROPAGATE;
+        });
+
+        container.connect('button-release-event', (_actor, event) => {
+            if (event.get_button() !== 1 || !pressActive)
+                return Clutter.EVENT_PROPAGATE;
+            pressActive = false;
+            const [sx] = event.get_coords();
+            const dx = sx - pressStartX;
+            container.translation_x = 0;
+
+            if (dragConsumed) {
+                dragConsumed = false;
+                return Clutter.EVENT_STOP;
+            }
+            if (Math.abs(dx) >= 24) {
+                const slots = this._primarySlotItems || [];
+                const curSlotIdx = slots.findIndex(it => it.key === itemKey);
+                if (curSlotIdx >= 0) {
+                    const deltaSlots = Math.round(dx / Math.max(36, state.width));
+                    if (deltaSlots !== 0)
+                        this._reorderFavoriteApp(appId, curSlotIdx + deltaSlots);
+                }
+                return Clutter.EVENT_STOP;
+            }
+
+            const curWins = state.wins;
+            if (!state.isRunning) {
+                app.activate();
+            } else if (curWins.length === 1) {
+                const w = curWins[0];
+                if (w.has_focus() && !w.minimized)
+                    w.minimize();
+                else
+                    Main.activateWindow(w);
+            } else {
+                const activeIdx = curWins.findIndex(w => w.has_focus());
+                const nextWin = curWins[(activeIdx + 1) % curWins.length];
+                Main.activateWindow(nextWin);
+            }
+            return Clutter.EVENT_STOP;
         });
 
         return container;
@@ -3046,6 +3432,119 @@ export class AeroTaskbar {
         this._clockFlyout?.updateTick(now, lang);
     }
 
+    toggleShowDesktop() {
+        if (!this._destroyed)
+            this._toggleShowDesktop();
+    }
+
+    activateTaskSlot(slotIndex, mode = 'activate') {
+        if (this._destroyed || !Number.isInteger(slotIndex) || slotIndex < 0)
+            return false;
+        const slots = this._primarySlotItems || [];
+        if (slotIndex >= slots.length)
+            return false;
+        const slot = slots[slotIndex];
+        if (!slot?.app)
+            return false;
+
+        const btn = this._taskBtnMap?.get(slot.key) || null;
+        const app = slot.app;
+        const liveWins = (slot.singleWin ? [slot.singleWin] : app.get_windows()).filter(w =>
+            !this._isWindowHiddenFromTaskbar(w) &&
+            (w.get_window_type?.() === Meta.WindowType.NORMAL ||
+             w.get_window_type?.() === Meta.WindowType.DIALOG)
+        );
+
+        if (mode === 'jump-list') {
+            if (btn)
+                this._openJumpList(app, liveWins, btn, Main.layoutManager.primaryMonitor);
+            return true;
+        }
+
+        if (mode === 'new-window') {
+            try {
+                if (typeof app.can_open_new_window === 'function' && app.can_open_new_window())
+                    app.open_new_window(-1);
+                else
+                    app.activate();
+            } catch (_e) {
+                app.activate?.();
+            }
+            return true;
+        }
+
+        if (liveWins.length === 0) {
+            app.activate?.();
+            return true;
+        }
+
+        const focusWin = global.display?.focus_window || null;
+        if (mode === 'cycle' || liveWins.length > 1) {
+            const curIdx = liveWins.indexOf(focusWin);
+            const nextWin = liveWins[(curIdx + 1) % liveWins.length];
+            if (nextWin.minimized)
+                nextWin.unminimize();
+            Main.activateWindow(nextWin);
+            return true;
+        }
+
+        const targetWin = liveWins[0];
+        if (targetWin === focusWin && !targetWin.minimized) {
+            targetWin.minimize();
+        } else {
+            if (targetWin.minimized)
+                targetWin.unminimize();
+            Main.activateWindow(targetWin);
+        }
+        return true;
+    }
+
+    cycleTaskbarPreview() {
+        if (this._destroyed)
+            return false;
+        const slots = this._primarySlotItems || [];
+        if (slots.length === 0)
+            return false;
+
+        this._winTCycleIdx = ((this._winTCycleIdx ?? -1) + 1) % slots.length;
+        const slot = slots[this._winTCycleIdx];
+        const btn = this._taskBtnMap?.get(slot.key) || null;
+        if (!btn)
+            return false;
+
+        const liveWins = (slot.singleWin ? [slot.singleWin] : (slot.app?.get_windows?.() || [])).filter(w =>
+            !this._isWindowHiddenFromTaskbar(w) &&
+            (w.get_window_type?.() === Meta.WindowType.NORMAL ||
+             w.get_window_type?.() === Meta.WindowType.DIALOG)
+        );
+        try {
+            btn.grab_key_focus?.();
+        } catch (_e) { /* ignore */ }
+        if (liveWins.length > 0 && this._peekManager && this._settings?.get_boolean('enable-aero-peek')) {
+            this._peekManager.showForApp?.(slot.app, liveWins, btn, Main.layoutManager.primaryMonitor);
+        }
+        return true;
+    }
+
+    focusSystemTray() {
+        if (this._destroyed)
+            return false;
+        if (this._chevronBtn && this._hiddenIconsFlyout) {
+            try {
+                this._chevronBtn.grab_key_focus?.();
+                this._hiddenIconsFlyout.toggle?.(this._chevronBtn, Main.layoutManager.primaryMonitor);
+                return true;
+            } catch (_e) { /* ignore */ }
+        }
+        if (this._tray) {
+            try {
+                this._tray.grab_key_focus?.();
+                return true;
+            } catch (_e) { /* ignore */ }
+        }
+        return false;
+    }
+
     _toggleShowDesktop() {
         const ws = global.workspace_manager.get_active_workspace();
         const wins = ws.list_windows().filter(w =>
@@ -3078,6 +3577,18 @@ export class AeroTaskbar {
 
     destroy() {
         this._destroyed = true;
+        if (this._autoHideTimerId) {
+            GLib.Source.remove(this._autoHideTimerId);
+            this._autoHideTimerId = 0;
+        }
+        if (this._edgeTrigger) {
+            try { Main.layoutManager.removeChrome(this._edgeTrigger); } catch (_e) { /* ignore */ }
+            try { this._edgeTrigger.destroy(); } catch (_e) { /* ignore */ }
+            this._edgeTrigger = null;
+        }
+        this._launcherWatcher?.destroy();
+        this._launcherWatcher = null;
+        this._balloonManager = null;
         this._cancelShowDesktopPeekTimer();
         this._closeFlyout();
         this._clockFlyout?.destroy();
@@ -3131,6 +3642,7 @@ export class AeroTaskbar {
         }
         this._signals = [];
 
+        this._windowBridge = null;
         this._taskListBox = null;
         this._tray = null;
         this._content = null;

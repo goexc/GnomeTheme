@@ -6,11 +6,14 @@
 
 | File | LOC | Exports / Purpose |
 | :--- | ---: | :--- |
-| `aero7_window.py` | 1,849 | Unified **`Aero7AppWindow`** (inherited by all main windows, including Explorer, Task Manager, Control Panel & classic accessories), `Aero7DialogWindow`, `Aero7PropertySheetDialog` (multi-tab Win32 `.cpl`/Properties sheet), `Win32MenuPopover` (28px icon gutter + etched separator), `BaseI18n`, `normalize_lang()`, `load_aero7_gsettings()`, `detect_theme_language()`, `load_app_css()`, `ensure_aero7_css()`, `ensure_dynamic_glass_sync()`, `refresh_dynamic_glass_css()`, `teardown_dynamic_glass_sync()`, `make_color_icon()`, `make_dialog_footer()`, `show_aero7_confirm_dialog()`, `show_aero7_info_dialog()`, `show_aero7_prompt_dialog()` |
+| `aero7_window.py` | 2,605 | Unified **`Aero7AppWindow`** (inherited by all main windows, including Explorer, Task Manager, Control Panel & classic accessories; hosts dual-compositor `aero_dwm_v1` probe + GNOME `org.aero7.ShellBridge` fallback), `Aero7DialogWindow`, `Aero7PropertySheetDialog` (multi-tab Win32 `.cpl`/Properties sheet), `Win32MenuPopover` (28px icon gutter, keyboard/mnemonic nav, diagonal grace, `Alt+Space` system menu), `BaseI18n`, `normalize_lang()`, `load_aero7_gsettings()`, `detect_theme_language()`, `load_app_css()`, `ensure_aero7_css()`, `ensure_dynamic_glass_sync()`, `refresh_dynamic_glass_css()`, `teardown_dynamic_glass_sync()`, `make_color_icon()`, `make_dialog_footer()`, `show_aero7_confirm_dialog()`, `show_aero7_info_dialog()`, `show_aero7_prompt_dialog()` |
+| `aero7_dialogs.py` | 1,433 | M21 Win32 common dialogs: full `Aero7TaskDialog` (CommandLink, collapsible details, verification checkbox) + `Aero7AboutWindowsDialog` (`winver` with Wayland session detection) |
+| `aero7_controls.py` | 1,044 | M21 Win32 interactive primitives: `Win32SplitButton`, `Win32ComboBox`, `Win32MenuBarController` |
+| `open_with_dialog.py` | 710 | M22 native Win7 "Open With" application picker dialog shared by Explorer |
 | `aero7_nav_bar.py` | 932 | `Win7NavBar`, `choose_nav_sprite_plan()`, `choose_procedural_transform()`, `desaturate_backdrop_rgba()`: Win7 fused aqua Back/Forward orbs, history chevron, fractional-DPI-aware `ExplorerFrame` sprite selection (`assets/nav-bar/`) with procedural Cairo fallback, `set_backdrop()` sync, breadcrumb address bar & instant search box |
 | `aero7_pixbuf.py` | 98 | `texture_to_cairo_surface()`, `pixbuf_to_cairo_surface()`: zero-PNG-roundtrip `Gdk.TextureDownloader` / RGBA pixel bridge shared by Photo Viewer, Snipping Tool, Desktop Gadgets & Control Panel (`personalize_backend.py`) |
-| `aero7_tokens.css` | 412 | Compiled single-source GTK 4.16 `@define-color` stylesheet (403 semantic tokens compiled from `tokens/aero7-tokens.json` via `build.py:compile_gtk_tokens_css()`), loaded at priority **`810`** before `aero7_chrome.css` |
-| `aero7_chrome.css` | 1,735 | Shared Win7 125% logical geometry 4-sided **9px total bezel** (`7px` frosted glass padding + `1px` outer + `1px` client border), `36px` classic / `75px` extended titlebar, flush-top `34/34/56 × 24px` Min/Max/Close crystal capsule (`:backdrop` red fade-out), pure `9pt` text base, Win32 GroupBox, buttons, menus & property sheet base styles (priority **`810`**) |
+| `aero7_tokens.css` | 427 | Compiled single-source GTK 4.16 `@define-color` stylesheet (403 semantic tokens compiled from `tokens/aero7-tokens.json` via `build.py:compile_gtk_tokens_css()`), loaded at priority **`810`** before `aero7_chrome.css` |
+| `aero7_chrome.css` | 2,229 | Shared Win7 125% logical geometry 4-sided **9px total bezel** (`7px` frosted glass padding + `1px` outer + `1px` client border), `36px` classic / `75px` extended titlebar, flush-top `34/34/56 × 24px` Min/Max/Close crystal capsule (`:backdrop` red fade-out), pure `9pt` text base, Win32 GroupBox, buttons (2000ms default pulse), tooltips, focus dots, menus & property sheet base styles (priority **`810`**) |
 
 ### Canonical 3-Tier GTK4 CSS Priority Cascade (`aero7_window.py`)
 
@@ -59,8 +62,9 @@ All 27.3 KB of legacy Python inline CSS has been extracted into external `contro
   - `hardware_backend.py` (4,805), `personalize_backend.py` (3,978, uses `aero7_pixbuf.py`), `system_backend.py` (1,518), `__init__.py` (6)
 - **`pages/`** (6,793 LOC):
   - `personalize_pages.py` (1,920 — 7 Aero themes, Desktop Background, Window Color 16-swatch/HSV; **no screensaver**), `system_pages.py` (1,778), `hardware_pages.py` (1,532), `accounts_fonts_pages.py` (1,064), `home_pages.py` (487), `__init__.py` (12)
-- **`dialogs/`** (3,334 LOC — all based on `Aero7PropertySheetDialog`):
-  - `sound_dialog.py` (1,245, `mmsys.cpl` 4-tab), `mouse_dialog.py` (1,044, `main.cpl` 4-tab), `region_dialog.py` (559, `intl.cpl` 4-tab), `deskicons_dialog.py` (475, `desk.cpl`), `__init__.py` (11)
+- **`dialogs/`** (8 `.cpl` / Win7 native dialogs — based on `Aero7PropertySheetDialog` / `Aero7DialogWindow`):
+  - `sound_dialog.py` (1,245, `mmsys.cpl` 4-tab), `mouse_dialog.py` (1,055, `main.cpl` 4-tab), `region_dialog.py` (709, `intl.cpl` 4-tab), `deskicons_dialog.py` (475, `desk.cpl`)
+  - M20–M23 additions: `taskbar_props_dialog.py` (1,442, 3-tab Taskbar & Start Menu Properties), `timedate_dialog.py` (1,334, `timedate.cpl`), `keyboard_dialog.py` (1,033, `main.cpl` Keyboard), `fontview_dialog.py` (976, `aero7-fontview` + `org.aero7.FontViewer.desktop.tmpl` for `.ttf/.otf/.ttc`), `__init__.py` (11)
 
 ### 3.2 Explorer 4-Module UI Split (`src/explorer/`)
 

@@ -36,7 +36,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 try:
     import grp
@@ -160,6 +160,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.name_exists": "An item named \"{name}\" already exists in this location.",
         "type.folder": "File folder",
         "type.file": "File",
+        "props.multi_title": "Properties",
+        "props.multi_summary": "{files} Files, {folders} Folders",
+        "props.multi_selected_items": "{count} items selected",
+        "props.multi_types": "Multiple Types",
+        "props.all_of_type": "All of type {type}",
+        "props.multi_locations": "Multiple locations",
+        "props.all_in_location": "All in {loc}",
     },
     "zh-CN": {
         "dlg.ok": "确定",
@@ -218,6 +225,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.name_exists": "此位置已存在名为“{name}”的项目。",
         "type.folder": "文件夹",
         "type.file": "文件",
+        "props.multi_title": "属性",
+        "props.multi_summary": "{files} 个文件，{folders} 个文件夹",
+        "props.multi_selected_items": "已选择 {count} 个项目",
+        "props.multi_types": "多种类型",
+        "props.all_of_type": "全部为 {type}",
+        "props.multi_locations": "多个位置",
+        "props.all_in_location": "全部位于 {loc}",
     },
     "zh-TW": {
         "dlg.ok": "確定",
@@ -276,6 +290,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.name_exists": "此位置已存在名為「{name}」的項目。",
         "type.folder": "檔案資料夾",
         "type.file": "檔案",
+        "props.multi_title": "內容",
+        "props.multi_summary": "{files} 個檔案，{folders} 個資料夾",
+        "props.multi_selected_items": "已選取 {count} 個項目",
+        "props.multi_types": "多種類型",
+        "props.all_of_type": "全部為 {type}",
+        "props.multi_locations": "多個位置",
+        "props.all_in_location": "全部位於 {loc}",
     },
     "ja": {
         "dlg.ok": "OK",
@@ -334,6 +355,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.name_exists": "この場所には既に「{name}」が存在します。",
         "type.folder": "ファイル フォルダー",
         "type.file": "ファイル",
+        "props.multi_title": "プロパティ",
+        "props.multi_summary": "ファイル: {files}、フォルダー: {folders}",
+        "props.multi_selected_items": "{count} 個の項目を選択",
+        "props.multi_types": "複数の種類",
+        "props.all_of_type": "すべて {type}",
+        "props.multi_locations": "複数の場所",
+        "props.all_in_location": "すべて {loc} 内",
     },
     "ko": {
         "dlg.ok": "확인",
@@ -392,6 +420,13 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.name_exists": "이 위치에 \"{name}\" 항목이 이미 있습니다.",
         "type.folder": "파일 폴더",
         "type.file": "파일",
+        "props.multi_title": "속성",
+        "props.multi_summary": "파일 {files}개, 폴더 {folders}개",
+        "props.multi_selected_items": "{count}개 항목 선택됨",
+        "props.multi_types": "여러 유형",
+        "props.all_of_type": "모두 {type}",
+        "props.multi_locations": "여러 위치",
+        "props.all_in_location": "모두 {loc}에 있음",
     },
 }
 
@@ -975,6 +1010,174 @@ def read_detail_rows(
     return rows
 
 
+@dataclass
+class MultiItemSummary:
+    """Aggregated metadata summary for multi-selection Win7 Properties dialog."""
+
+    item_count: int
+    file_count: int
+    folder_count: int
+    total_bytes: int
+    total_size_on_disk: int
+    common_location: str
+    type_summary: str
+    has_dirs: bool
+    paths: tuple[str, ...]
+
+
+def aggregate_entries_summary(
+    entries: Sequence[Any],
+    i18n: Any = None,
+    *,
+    recursive: bool = False,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[int, int, int, int], None] | None = None,
+) -> MultiItemSummary:
+    """
+    Aggregate item count, combined file/folder counts, total size, size on disk,
+    common location, and type label for a multi-item selection.
+
+    Works headlessly with `fs.FileEntry`, duck-typed entries, or `Path`/`str` items.
+    When `recursive=True`, directory entries are traversed iteratively (cancellable)
+    so total bytes and nested file/folder counts match Windows 7 Properties.
+    """
+    file_count = 0
+    folder_count = 0
+    total_bytes = 0
+    total_disk = 0
+    parents: set[str] = set()
+    type_keys: set[str] = set()
+    paths: list[str] = []
+    dir_paths: list[str] = []
+
+    for item in entries:
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        if isinstance(item, (str, Path)):
+            p = Path(item)
+            path_str: str | None = str(p)
+            try:
+                st = p.lstat()
+                is_dir = stat.S_ISDIR(st.st_mode)
+                sz = 0 if is_dir else st.st_size
+                disk_sz = 0 if is_dir else compute_size_on_disk(sz, st)
+            except OSError:
+                is_dir = p.is_dir()
+                sz = 0
+                disk_sz = 0
+            type_key = "type.folder" if is_dir else "type.file"
+            uri_str = ""
+        else:
+            path_str = getattr(item, "path", None)
+            is_dir = bool(getattr(item, "is_dir", False))
+            type_key = str(getattr(item, "type_key", "type.folder" if is_dir else "type.file"))
+            uri_str = str(getattr(item, "uri", "") or "")
+            sz = 0
+            disk_sz = 0
+            if not is_dir:
+                if path_str:
+                    try:
+                        st = os.lstat(path_str)
+                        sz = st.st_size
+                        disk_sz = compute_size_on_disk(sz, st)
+                    except OSError:
+                        sz = max(0, int(getattr(item, "size", 0) or 0))
+                        disk_sz = compute_size_on_disk(sz)
+                else:
+                    sz = max(0, int(getattr(item, "size", 0) or 0))
+                    disk_sz = compute_size_on_disk(sz)
+
+        type_keys.add(type_key)
+        if path_str:
+            paths.append(path_str)
+            parents.add(str(Path(path_str).parent))
+        elif uri_str:
+            parents.add(uri_str.rsplit("/", 1)[0] or uri_str)
+
+        if is_dir:
+            folder_count += 1
+            if path_str:
+                dir_paths.append(path_str)
+        else:
+            file_count += 1
+            total_bytes += sz
+            total_disk += disk_sz
+
+    if recursive and dir_paths:
+        base_bytes = total_bytes
+        base_disk = total_disk
+        base_files = file_count
+        base_folders = folder_count
+        acc_bytes = 0
+        acc_disk = 0
+        acc_files = 0
+        acc_folders = 0
+        for dp in dir_paths:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+
+            def _sub_progress(
+                sb: int,
+                sd: int,
+                sf: int,
+                sdir: int,
+                _ab: int = acc_bytes,
+                _ad: int = acc_disk,
+                _af: int = acc_files,
+                _adir: int = acc_folders,
+            ) -> None:
+                if on_progress is not None:
+                    on_progress(
+                        base_bytes + _ab + sb,
+                        base_disk + _ad + sd,
+                        base_files + _af + sf,
+                        base_folders + _adir + sdir,
+                    )
+
+            sb, sd, sf, sdir = compute_dir_stats_with_disk(
+                dp,
+                cancel_event=cancel_event,
+                on_progress=_sub_progress if on_progress is not None else None,
+            )
+            acc_bytes += sb
+            acc_disk += sd
+            acc_files += sf
+            acc_folders += sdir
+
+        total_bytes = base_bytes + acc_bytes
+        total_disk = base_disk + acc_disk
+        file_count = base_files + acc_files
+        folder_count = base_folders + acc_folders
+        if on_progress is not None and (cancel_event is None or not cancel_event.is_set()):
+            on_progress(total_bytes, total_disk, file_count, folder_count)
+
+    if len(parents) == 1:
+        only_parent = next(iter(parents))
+        common_location = _tr(i18n, "props.all_in_location", loc=only_parent)
+    elif len(parents) > 1:
+        common_location = _tr(i18n, "props.multi_locations")
+    else:
+        common_location = "—"
+
+    if len(type_keys) == 1:
+        only_tk = next(iter(type_keys))
+        type_summary = _tr(i18n, "props.all_of_type", type=_tr(i18n, only_tk))
+    else:
+        type_summary = _tr(i18n, "props.multi_types")
+
+    return MultiItemSummary(
+        item_count=len(entries),
+        file_count=file_count,
+        folder_count=folder_count,
+        total_bytes=total_bytes,
+        total_size_on_disk=total_disk,
+        common_location=common_location,
+        type_summary=type_summary,
+        has_dirs=bool(dir_paths),
+        paths=tuple(paths),
+    )
+
+
 if _HAS_GTK:
 
     class Aero7PropertiesDialog(_BasePropertySheetDialog):
@@ -995,12 +1198,36 @@ if _HAS_GTK:
             on_changed: Callable[[], None] | None = None,
         ) -> None:
             _ensure_props_css()
-            self.entry = entry
             self.i18n = i18n
             self._on_changed = on_changed
 
-            title_text = self._t("dlg.props_title", name=entry.display_name)
-            icon_name = entry.icon_name or "system-file-manager"
+            if isinstance(entry, (list, tuple)):
+                entry_list = list(entry)
+                if len(entry_list) == 1:
+                    self._multi_entries: list[Any] = []
+                    self.entry = entry_list[0]
+                    self._is_multi = False
+                else:
+                    self._multi_entries = entry_list
+                    self.entry = entry_list[0] if entry_list else None
+                    self._is_multi = True
+            else:
+                self._multi_entries = []
+                self.entry = entry
+                self._is_multi = False
+
+            if self._is_multi:
+                self._multi_summary: MultiItemSummary | None = aggregate_entries_summary(
+                    self._multi_entries,
+                    self.i18n,
+                    recursive=False,
+                )
+                title_text = self._t("props.multi_title")
+                icon_name = "folder" if self._multi_summary.folder_count else "text-x-generic"
+            else:
+                self._multi_summary = None
+                title_text = self._t("dlg.props_title", name=self.entry.display_name)
+                icon_name = self.entry.icon_name or "system-file-manager"
 
             init_kwargs: dict[str, Any] = {
                 "title": title_text,
@@ -1031,14 +1258,22 @@ if _HAS_GTK:
             self._cancel_event = threading.Event()
             self._alive = True
             self._syncing_state = False
-            self._meta = read_posix_meta(entry.path)
-            self._disk_imode = self._meta.imode if self._meta else 0
-            self._orig_name = (
-                Path(entry.path).name
-                if entry.path
-                else (getattr(entry, "name", "") or entry.display_name)
-            )
-            self._can_rename = self._check_can_rename(entry.path)
+            self._multi_ro_initial: bool | None = None
+            self._multi_ro_dirty: bool = False
+            if self._is_multi:
+                self._meta = None
+                self._disk_imode = 0
+                self._orig_name = ""
+                self._can_rename = False
+            else:
+                self._meta = read_posix_meta(self.entry.path)
+                self._disk_imode = self._meta.imode if self._meta else 0
+                self._orig_name = (
+                    Path(self.entry.path).name
+                    if self.entry.path
+                    else (getattr(self.entry, "name", "") or self.entry.display_name)
+                )
+                self._can_rename = self._check_can_rename(self.entry.path)
 
             self._perm_checks: dict[str, tuple[Gtk.CheckButton, Gtk.CheckButton, Gtk.CheckButton]] = {}
             self._chk_exec_program: Gtk.CheckButton | None = None
@@ -1047,6 +1282,7 @@ if _HAS_GTK:
             self._name_entry: Gtk.Entry | None = None
             self._details_rows_box: Gtk.Box | None = None
             self._btn_apply: Gtk.Button | None = None
+            self.lbl_multi_summary_hdr: Gtk.Label | None = None
 
             self._setup_sheet_chrome()
             self._populate_tabs()
@@ -1055,8 +1291,10 @@ if _HAS_GTK:
             self.connect("close-request", self._on_close_request)
             self.connect("destroy", self._on_destroy)
 
-            if entry.is_dir and entry.path:
-                self._start_dir_stats_worker(entry.path)
+            if self._is_multi and self._multi_summary and self._multi_summary.has_dirs:
+                self._start_multi_stats_worker()
+            elif not self._is_multi and self.entry.is_dir and self.entry.path:
+                self._start_dir_stats_worker(self.entry.path)
 
             self.present()
 
@@ -1138,9 +1376,140 @@ if _HAS_GTK:
                 self._btn_apply.set_sensitive(bool(dirty))
 
         def _populate_tabs(self) -> None:
+            if self._is_multi:
+                self._add_sheet_tab(self._t("props.tab_general"), self._build_multi_general_tab())
+                return
             self._add_sheet_tab(self._t("props.tab_general"), self._build_general_tab())
             self._add_sheet_tab(self._t("props.tab_permissions"), self._build_permissions_tab())
             self._add_sheet_tab(self._t("props.tab_details"), self._build_details_tab())
+
+        def _build_multi_general_tab(self) -> Gtk.Widget:
+            t = self._t
+            summary = self._multi_summary or aggregate_entries_summary(self._multi_entries, self.i18n)
+
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            page.add_css_class("aero7-props-page")
+
+            hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            ico_name = "folder" if summary.folder_count else "text-x-generic"
+            ico = make_color_icon(ico_name, 32, "aero7-file-icon")
+            ico.set_valign(Gtk.Align.CENTER)
+            hdr.append(ico)
+
+            hcol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            hcol.set_hexpand(True)
+            hcol.set_valign(Gtk.Align.CENTER)
+            lbl_sum = Gtk.Label(
+                label=t("props.multi_summary", files=summary.file_count, folders=summary.folder_count),
+                xalign=0.0,
+            )
+            lbl_sum.add_css_class("aero7-details-primary")
+            self.lbl_multi_summary_hdr = lbl_sum
+            hcol.append(lbl_sum)
+
+            lbl_cnt = Gtk.Label(
+                label=t("props.multi_selected_items", count=summary.item_count),
+                xalign=0.0,
+            )
+            lbl_cnt.add_css_class("aero7-details-sub")
+            hcol.append(lbl_cnt)
+            hdr.append(hcol)
+            page.append(hdr)
+
+            page.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+
+            grid = Gtk.Grid(column_spacing=14, row_spacing=6)
+            row_idx = 0
+
+            def _add_row(key_text: str, val_text: str) -> Gtk.Label:
+                nonlocal row_idx
+                kl = Gtk.Label(label=key_text, xalign=0.0)
+                kl.add_css_class("aero7-details-key")
+                kl.set_valign(Gtk.Align.START)
+                vl = Gtk.Label(label=val_text, xalign=0.0)
+                vl.add_css_class("aero7-details-val")
+                vl.set_selectable(True)
+                vl.set_wrap(True)
+                vl.set_max_width_chars(36)
+                vl.set_hexpand(True)
+                grid.attach(kl, 0, row_idx, 1, 1)
+                grid.attach(vl, 1, row_idx, 1, 1)
+                row_idx += 1
+                return vl
+
+            _add_row(t("details.type_lbl"), summary.type_summary)
+            _add_row(t("details.loc_lbl"), summary.common_location)
+
+            if summary.has_dirs:
+                init_sz = t("props.calculating")
+                self.lbl_size_val = _add_row(t("details.size_lbl"), init_sz)
+                self.lbl_size_on_disk_val = _add_row(t("props.size_on_disk_lbl"), init_sz)
+                self.lbl_contains_val = _add_row(t("props.contains_lbl"), init_sz)
+            else:
+                self.lbl_size_val = _add_row(
+                    t("details.size_lbl"),
+                    t("props.size_bytes", human=format_size(summary.total_bytes), exact=f"{summary.total_bytes:,}"),
+                )
+                self.lbl_size_on_disk_val = _add_row(
+                    t("props.size_on_disk_lbl"),
+                    t(
+                        "props.size_bytes",
+                        human=format_size(summary.total_size_on_disk),
+                        exact=f"{summary.total_size_on_disk:,}",
+                    ),
+                )
+                self.lbl_contains_val = _add_row(
+                    t("props.contains_lbl"),
+                    t("props.contains_val", files=summary.file_count, folders=summary.folder_count),
+                )
+
+            sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            sep.set_margin_top(2)
+            sep.set_margin_bottom(2)
+            grid.attach(sep, 0, row_idx, 2, 1)
+            row_idx += 1
+
+            # Batch Read-only attribute across selected writable local items
+            metas = [m for p in summary.paths if (m := read_posix_meta(p)) is not None and m.can_chmod]
+            attr_kl = Gtk.Label(label=t("props.attributes_lbl"), xalign=0.0)
+            attr_kl.add_css_class("aero7-details-key")
+            attr_kl.set_valign(Gtk.Align.CENTER)
+
+            attr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+            attr_box.add_css_class("aero7-props-attr-row")
+
+            chk_ro = Gtk.CheckButton(label=t("props.attr_readonly"))
+            if metas:
+                ro_states = {is_readonly_mode(m.imode) for m in metas}
+                if len(ro_states) == 1:
+                    val = next(iter(ro_states))
+                    chk_ro.set_active(val)
+                    self._multi_ro_initial = val
+                else:
+                    chk_ro.set_inconsistent(True)
+                    self._multi_ro_initial = None
+                chk_ro.set_sensitive(True)
+            else:
+                chk_ro.set_sensitive(False)
+            chk_ro.connect("toggled", self._on_multi_readonly_toggled)
+            self._chk_readonly = chk_ro
+            attr_box.append(chk_ro)
+
+            grid.attach(attr_kl, 0, row_idx, 1, 1)
+            grid.attach(attr_box, 1, row_idx, 1, 1)
+
+            page.append(grid)
+            return page
+
+        def _on_multi_readonly_toggled(self, chk: Gtk.CheckButton) -> None:
+            if self._syncing_state:
+                return
+            if chk.get_inconsistent():
+                chk.set_inconsistent(False)
+            self._multi_ro_dirty = (
+                self._multi_ro_initial is None or chk.get_active() != self._multi_ro_initial
+            )
+            self._set_sheet_dirty(self._multi_ro_dirty)
 
         def _build_general_tab(self) -> Gtk.Widget:
             t = self._t
@@ -1485,6 +1854,8 @@ if _HAS_GTK:
             return self._name_entry.get_text().strip()
 
         def _is_dirty(self) -> bool:
+            if self._is_multi:
+                return bool(self._multi_ro_dirty)
             name_dirty = self._can_rename and (self._pending_name() != self._orig_name)
             perm_dirty = bool(
                 self._meta
@@ -1574,6 +1945,40 @@ if _HAS_GTK:
             Apply pending rename and/or permission changes.
             Invoked both by `Aero7PropertySheetDialog` (Track E1) and fallback footer.
             """
+            if self._is_multi:
+                if self._multi_ro_dirty and self._chk_readonly is not None and self._multi_summary:
+                    want_ro = self._chk_readonly.get_active()
+                    changed_any = False
+                    for p_str in self._multi_summary.paths:
+                        m = read_posix_meta(p_str)
+                        if m is None or not m.can_chmod:
+                            continue
+                        new_imode = apply_readonly_to_mode(m.imode, want_ro)
+                        if new_imode != m.imode:
+                            try:
+                                os.chmod(p_str, new_imode)
+                                changed_any = True
+                            except OSError as exc:
+                                show_aero7_info_dialog(
+                                    self,
+                                    title=self._t("props.chmod_error_title"),
+                                    message=self._t("props.chmod_error_msg", error=str(exc)),
+                                    icon_name="dialog-error",
+                                    ok_label=self._t("dlg.ok"),
+                                )
+                                return False
+                    self._multi_ro_initial = want_ro
+                    self._multi_ro_dirty = False
+                    self._set_sheet_dirty(False)
+                    if changed_any and self._on_changed is not None:
+                        try:
+                            self._on_changed()
+                        except Exception:
+                            pass
+                else:
+                    self._set_sheet_dirty(False)
+                return True
+
             changed_any = False
 
             # 1. Apply filename rename (including Hidden dot toggle)
@@ -1667,6 +2072,45 @@ if _HAS_GTK:
         def _on_ok(self) -> None:
             if self.on_apply_changes():
                 self.close()
+
+        def _start_multi_stats_worker(self) -> None:
+            entries_snap = list(self._multi_entries)
+
+            def _push_ui(total_bytes: int, disk_bytes: int, files: int, folders: int) -> None:
+                if self._cancel_event.is_set():
+                    return
+
+                def _apply_labels() -> bool:
+                    if not self._alive or self._cancel_event.is_set():
+                        return False
+                    self.lbl_size_val.set_text(
+                        self._t("props.size_bytes", human=format_size(total_bytes), exact=f"{total_bytes:,}")
+                    )
+                    self.lbl_size_on_disk_val.set_text(
+                        self._t("props.size_bytes", human=format_size(disk_bytes), exact=f"{disk_bytes:,}")
+                    )
+                    if self.lbl_contains_val is not None:
+                        self.lbl_contains_val.set_text(
+                            self._t("props.contains_val", files=files, folders=folders)
+                        )
+                    if self.lbl_multi_summary_hdr is not None:
+                        self.lbl_multi_summary_hdr.set_text(
+                            self._t("props.multi_summary", files=files, folders=folders)
+                        )
+                    return False
+
+                GLib.idle_add(_apply_labels)
+
+            def _run() -> None:
+                aggregate_entries_summary(
+                    entries_snap,
+                    self.i18n,
+                    recursive=True,
+                    cancel_event=self._cancel_event,
+                    on_progress=_push_ui,
+                )
+
+            threading.Thread(target=_run, name="aero7-multi-stats", daemon=True).start()
 
         def _start_dir_stats_worker(self, dir_path: str) -> None:
             def _push_ui(total_bytes: int, disk_bytes: int, files: int, folders: int) -> None:

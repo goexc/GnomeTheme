@@ -17,13 +17,26 @@ Architecture:
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import importlib
+import json
 import os
+import re
+import shutil
+import stat
 import sys
+import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
+
+try:
+    import cairo
+except Exception:
+    cairo = None  # type: ignore[assignment]
 
 import gi
 
@@ -86,6 +99,8 @@ from aero7_window import (  # noqa: E402
 _menus = importlib.import_module("explorer_menus")
 _preview = importlib.import_module("explorer_preview")
 _views = importlib.import_module("explorer_views")
+_open_with = importlib.import_module("open_with_dialog")
+show_open_with_dialog = _open_with.show_open_with_dialog
 
 
 APP_ID = "org.aero7.Explorer"
@@ -115,6 +130,771 @@ VIEW_MODE_ICONS: dict[str, str] = {
 _CLIPBOARD_URIS: list[str] = []
 _CLIPBOARD_IS_CUT: bool = False
 
+# ---------------------------------------------------------------------------
+# Preferences Persistence (Atomic JSON: ~/.config/aero7-explorer/prefs.json)
+# ---------------------------------------------------------------------------
+
+EXPLORER_PREFS_VERSION = 1
+VALID_VIEW_MODES: tuple[str, ...] = tuple(m[0] for m in VIEW_MODES)
+VALID_SORT_COLS: tuple[str, ...] = ("name", "mtime", "type", "size")
+VALID_VISIBLE_COLS: tuple[str, ...] = ("name", "mtime", "type", "size", "perms")
+VALID_GROUP_BY: tuple[str, ...] = ("none", "name", "mtime", "type", "size")
+DEFAULT_COL_WIDTHS: dict[str, int] = {
+    "name": 210,
+    "mtime": 128,
+    "type": 118,
+    "size": 80,
+    "perms": 78,
+}
+
+
+def _clamp_int(val: Any, lo: int, hi: int, default: int) -> int:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return default
+    return max(lo, min(hi, int(round(val))))
+
+
+def _as_bool(val: Any, default: bool) -> bool:
+    return val if isinstance(val, bool) else default
+
+
+@dataclasses.dataclass
+class ExplorerPrefs:
+    """Persisted user preferences for Aero7 Explorer."""
+
+    view_mode: str = "large"
+    show_hidden: bool = False
+    hide_extensions: bool = False
+    show_nav_pane: bool = True
+    show_preview_pane: bool = False
+    show_details_pane: bool = True
+    show_status_bar: bool = False
+    show_menu_bar: bool = False
+    window_width: int = 1160
+    window_height: int = 740
+    details_column_widths: dict[str, int] = dataclasses.field(
+        default_factory=lambda: dict(DEFAULT_COL_WIDTHS)
+    )
+    sort_col: str = "name"
+    sort_asc: bool = True
+    single_click_open: bool = False
+    show_file_icon_on_thumb: bool = True
+    open_in_new_window: bool = False
+    visible_cols: list[str] = dataclasses.field(
+        default_factory=lambda: ["name", "mtime", "type", "size"]
+    )
+    group_by: str = "none"
+
+    def to_dict(self) -> dict[str, Any]:
+        clean_widths: dict[str, int] = dict(DEFAULT_COL_WIDTHS)
+        for k, v in (self.details_column_widths or {}).items():
+            if k in VALID_VISIBLE_COLS:
+                clean_widths[k] = _clamp_int(v, 64, 620, DEFAULT_COL_WIDTHS[k])
+        clean_cols = [c for c in (self.visible_cols or []) if c in VALID_VISIBLE_COLS]
+        if "name" not in clean_cols:
+            clean_cols.insert(0, "name")
+        return {
+            "version": EXPLORER_PREFS_VERSION,
+            "view_mode": self.view_mode if self.view_mode in VALID_VIEW_MODES else "large",
+            "show_hidden": bool(self.show_hidden),
+            "hide_extensions": bool(self.hide_extensions),
+            "show_nav_pane": bool(self.show_nav_pane),
+            "show_preview_pane": bool(self.show_preview_pane),
+            "show_details_pane": bool(self.show_details_pane),
+            "show_status_bar": bool(self.show_status_bar),
+            "show_menu_bar": bool(self.show_menu_bar),
+            "window_width": _clamp_int(self.window_width, 780, 4096, 1160),
+            "window_height": _clamp_int(self.window_height, 500, 2560, 740),
+            "details_column_widths": clean_widths,
+            "sort_col": self.sort_col if self.sort_col in VALID_SORT_COLS else "name",
+            "sort_asc": bool(self.sort_asc),
+            "single_click_open": bool(self.single_click_open),
+            "show_file_icon_on_thumb": bool(self.show_file_icon_on_thumb),
+            "open_in_new_window": bool(self.open_in_new_window),
+            "visible_cols": clean_cols,
+            "group_by": self.group_by if self.group_by in VALID_GROUP_BY else "none",
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "ExplorerPrefs":
+        if not isinstance(data, dict):
+            return cls()
+        vm = data.get("view_mode", "large")
+        if not isinstance(vm, str) or vm not in VALID_VIEW_MODES:
+            vm = "large"
+        sc = data.get("sort_col", "name")
+        if not isinstance(sc, str) or sc not in VALID_SORT_COLS:
+            sc = "name"
+        gb = data.get("group_by", "none")
+        if not isinstance(gb, str) or gb not in VALID_GROUP_BY:
+            gb = "none"
+        raw_widths = data.get("details_column_widths")
+        widths = dict(DEFAULT_COL_WIDTHS)
+        if isinstance(raw_widths, dict):
+            for k, v in raw_widths.items():
+                if k in VALID_VISIBLE_COLS:
+                    widths[k] = _clamp_int(v, 64, 620, DEFAULT_COL_WIDTHS[k])
+        raw_cols = data.get("visible_cols")
+        if isinstance(raw_cols, list):
+            vcols = [c for c in raw_cols if isinstance(c, str) and c in VALID_VISIBLE_COLS]
+            if "name" not in vcols:
+                vcols.insert(0, "name")
+        else:
+            vcols = ["name", "mtime", "type", "size"]
+        return cls(
+            view_mode=vm,
+            show_hidden=_as_bool(data.get("show_hidden"), False),
+            hide_extensions=_as_bool(data.get("hide_extensions"), False),
+            show_nav_pane=_as_bool(data.get("show_nav_pane"), True),
+            show_preview_pane=_as_bool(data.get("show_preview_pane"), False),
+            show_details_pane=_as_bool(data.get("show_details_pane"), True),
+            show_status_bar=_as_bool(data.get("show_status_bar"), False),
+            show_menu_bar=_as_bool(data.get("show_menu_bar"), False),
+            window_width=_clamp_int(data.get("window_width"), 780, 4096, 1160),
+            window_height=_clamp_int(data.get("window_height"), 500, 2560, 740),
+            details_column_widths=widths,
+            sort_col=sc,
+            sort_asc=_as_bool(data.get("sort_asc"), True),
+            single_click_open=_as_bool(data.get("single_click_open"), False),
+            show_file_icon_on_thumb=_as_bool(data.get("show_file_icon_on_thumb"), True),
+            open_in_new_window=_as_bool(data.get("open_in_new_window"), False),
+            visible_cols=vcols,
+            group_by=gb,
+        )
+
+
+def default_explorer_prefs_path() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "aero7-explorer" / "prefs.json"
+
+
+def load_explorer_prefs(path: Path | None = None) -> ExplorerPrefs:
+    target = path or default_explorer_prefs_path()
+    try:
+        raw = target.read_text(encoding="utf-8")
+        if not raw.strip():
+            return ExplorerPrefs()
+        return ExplorerPrefs.from_dict(json.loads(raw))
+    except Exception:
+        return ExplorerPrefs()
+
+
+def save_explorer_prefs(prefs: ExplorerPrefs, path: Path | None = None) -> bool:
+    """Atomically write Explorer preferences JSON via temp file + fsync + os.replace."""
+    target = path or default_explorer_prefs_path()
+    tmp_path: Path | None = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(prefs.to_dict(), indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".prefs.",
+            suffix=".tmp",
+            dir=str(target.parent),
+            text=True,
+        )
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(payload)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, target)
+        tmp_path = None
+        return True
+    except Exception:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return False
+
+
+def step_view_mode(current_mode: str, delta: int) -> str:
+    """Step through Win7 VIEW_MODES on Ctrl+MouseWheel (delta<0 zooms larger, delta>0 zooms smaller)."""
+    order = list(VALID_VIEW_MODES)
+    idx = order.index(current_mode) if current_mode in order else 1
+    step = -1 if delta < 0 else (1 if delta > 0 else 0)
+    nxt = max(0, min(len(order) - 1, idx + step))
+    return order[nxt]
+
+
+# ---------------------------------------------------------------------------
+# File Operations Undo / Redo Stack (Rename / Move / New Folder / Trash)
+# ---------------------------------------------------------------------------
+
+@dataclasses.dataclass(frozen=True)
+class UndoRecord:
+    """Immutable journal entry representing one reversible Explorer filesystem action."""
+
+    kind: str  # "rename" | "move" | "new_folder" | "trash"
+    pairs: tuple[tuple[str, str], ...]
+    label: str = ""
+
+
+class FileUndoStack:
+    """
+    Bounded undo/redo stack tracking rename, move, new folder, and trash operations.
+
+    Uses pure Python stdlib filesystem calls for rename/move/new_folder and pluggable
+    `trash_fn` / `restore_trash_fn` hooks for Recycle Bin integration.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_depth: int = 50,
+        trash_fn: Callable[[Path], bool] | None = None,
+        restore_trash_fn: Callable[[str], bool] | None = None,
+    ) -> None:
+        self._max_depth = max(1, int(max_depth))
+        self._undo: list[UndoRecord] = []
+        self._redo: list[UndoRecord] = []
+        self._trash_fn = trash_fn
+        self._restore_trash_fn = restore_trash_fn
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
+    @property
+    def can_redo(self) -> bool:
+        return bool(self._redo)
+
+    def peek_undo(self) -> UndoRecord | None:
+        return self._undo[-1] if self._undo else None
+
+    def peek_redo(self) -> UndoRecord | None:
+        return self._redo[-1] if self._redo else None
+
+    def clear(self) -> None:
+        self._undo.clear()
+        self._redo.clear()
+
+    def push(self, record: UndoRecord) -> None:
+        if not record.pairs:
+            return
+        self._undo.append(record)
+        if len(self._undo) > self._max_depth:
+            del self._undo[:-self._max_depth]
+        self._redo.clear()
+
+    def record_rename(self, old_path: str | Path, new_path: str | Path) -> None:
+        op, np = str(old_path), str(new_path)
+        if op and np and op != np:
+            self.push(UndoRecord(kind="rename", pairs=((op, np),), label=Path(np).name))
+
+    def record_move(self, moves: Sequence[tuple[str | Path, str | Path]]) -> None:
+        clean = tuple((str(s), str(d)) for s, d in moves if s and d and str(s) != str(d))
+        if clean:
+            self.push(UndoRecord(kind="move", pairs=clean, label=Path(clean[0][1]).name))
+
+    def record_new_folder(self, created_path: str | Path) -> None:
+        cp = str(created_path)
+        if cp:
+            self.push(UndoRecord(kind="new_folder", pairs=(("", cp),), label=Path(cp).name))
+
+    def record_trash(self, orig_paths: Sequence[str | Path]) -> None:
+        clean = tuple((str(p), "") for p in orig_paths if p)
+        if clean:
+            self.push(UndoRecord(kind="trash", pairs=clean, label=Path(clean[0][0]).name))
+
+    def undo(self) -> tuple[bool, str]:
+        if not self._undo:
+            return False, ""
+        rec = self._undo.pop()
+        try:
+            if rec.kind == "rename":
+                old_p, new_p = Path(rec.pairs[0][0]), Path(rec.pairs[0][1])
+                if not new_p.exists() and not new_p.is_symlink():
+                    return False, f"Not found: {new_p.name}"
+                if old_p.exists() or old_p.is_symlink():
+                    return False, f"Already exists: {old_p.name}"
+                os.rename(new_p, old_p)
+            elif rec.kind == "move":
+                moved_back = 0
+                for src_s, dst_s in reversed(rec.pairs):
+                    src_p, dst_p = Path(src_s), Path(dst_s)
+                    if not dst_p.exists() and not dst_p.is_symlink():
+                        continue
+                    if src_p.exists() or src_p.is_symlink():
+                        return False, f"Already exists: {src_p.name}"
+                    src_p.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(dst_p), str(src_p))
+                    moved_back += 1
+                if moved_back == 0:
+                    return False, "Moved items no longer exist"
+            elif rec.kind == "new_folder":
+                folder_p = Path(rec.pairs[0][1])
+                if not folder_p.exists():
+                    return False, f"Not found: {folder_p.name}"
+                if not folder_p.is_dir():
+                    return False, f"Not a directory: {folder_p.name}"
+                try:
+                    folder_p.rmdir()
+                except OSError:
+                    if self._trash_fn is not None and self._trash_fn(folder_p):
+                        pass
+                    else:
+                        return False, f"Folder is not empty: {folder_p.name}"
+            elif rec.kind == "trash":
+                if self._restore_trash_fn is None:
+                    return False, "Trash restore handler unavailable"
+                restored = 0
+                for orig_s, _u in reversed(rec.pairs):
+                    if self._restore_trash_fn(orig_s):
+                        restored += 1
+                if restored == 0:
+                    return False, "Could not restore trashed items"
+            else:
+                return False, f"Unsupported undo kind: {rec.kind}"
+        except Exception as exc:
+            return False, str(exc)
+
+        self._redo.append(rec)
+        return True, ""
+
+    def redo(self) -> tuple[bool, str]:
+        if not self._redo:
+            return False, ""
+        rec = self._redo.pop()
+        try:
+            if rec.kind == "rename":
+                old_p, new_p = Path(rec.pairs[0][0]), Path(rec.pairs[0][1])
+                if not old_p.exists() and not old_p.is_symlink():
+                    return False, f"Not found: {old_p.name}"
+                if new_p.exists() or new_p.is_symlink():
+                    return False, f"Already exists: {new_p.name}"
+                os.rename(old_p, new_p)
+            elif rec.kind == "move":
+                moved_fwd = 0
+                for src_s, dst_s in rec.pairs:
+                    src_p, dst_p = Path(src_s), Path(dst_s)
+                    if not src_p.exists() and not src_p.is_symlink():
+                        continue
+                    if dst_p.exists() or dst_p.is_symlink():
+                        return False, f"Already exists: {dst_p.name}"
+                    dst_p.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(src_p), str(dst_p))
+                    moved_fwd += 1
+                if moved_fwd == 0:
+                    return False, "Source items no longer exist"
+            elif rec.kind == "new_folder":
+                folder_p = Path(rec.pairs[0][1])
+                if folder_p.exists():
+                    return False, f"Already exists: {folder_p.name}"
+                folder_p.mkdir(parents=False, exist_ok=False)
+            elif rec.kind == "trash":
+                if self._trash_fn is None:
+                    return False, "Trash handler unavailable"
+                trashed = 0
+                for orig_s, _u in rec.pairs:
+                    p = Path(orig_s)
+                    if (p.exists() or p.is_symlink()) and self._trash_fn(p):
+                        trashed += 1
+                if trashed == 0:
+                    return False, "Could not recycle items"
+            else:
+                return False, f"Unsupported redo kind: {rec.kind}"
+        except Exception as exc:
+            return False, str(exc)
+
+        self._undo.append(rec)
+        return True, ""
+
+
+# ---------------------------------------------------------------------------
+# Win7 Search Query Parser (ext:, kind:, size:) & Async Recursive Scanner
+# ---------------------------------------------------------------------------
+
+_SIZE_UNIT_MULT: dict[str, int] = {
+    "": 1,
+    "b": 1,
+    "k": 1024,
+    "kb": 1024,
+    "m": 1024 ** 2,
+    "mb": 1024 ** 2,
+    "g": 1024 ** 3,
+    "gb": 1024 ** 3,
+    "t": 1024 ** 4,
+    "tb": 1024 ** 4,
+}
+
+_SIZE_PRESETS: dict[str, tuple[int | None, int | None, bool, bool]] = {
+    "empty": (0, 0, True, True),
+    "tiny": (1, 10 * 1024, True, True),
+    "small": (10 * 1024, 100 * 1024, False, True),
+    "medium": (100 * 1024, 1024 * 1024, False, True),
+    "large": (1024 * 1024, 16 * 1024 * 1024, False, True),
+    "huge": (16 * 1024 * 1024, 128 * 1024 * 1024, False, True),
+    "gigantic": (128 * 1024 * 1024, None, False, True),
+}
+
+_KIND_ALIASES: dict[str, str] = {
+    "folder": "folder",
+    "folders": "folder",
+    "dir": "folder",
+    "directory": "folder",
+    "picture": "image",
+    "pictures": "image",
+    "photo": "image",
+    "photos": "image",
+    "image": "image",
+    "images": "image",
+    "music": "audio",
+    "audio": "audio",
+    "song": "audio",
+    "songs": "audio",
+    "video": "video",
+    "videos": "video",
+    "movie": "video",
+    "movies": "video",
+    "document": "document",
+    "documents": "document",
+    "doc": "document",
+    "docs": "document",
+    "text": "document",
+    "archive": "archive",
+    "archives": "archive",
+    "zip": "archive",
+    "compressed": "archive",
+    "script": "script",
+    "scripts": "script",
+    "program": "script",
+    "programs": "script",
+    "executable": "script",
+}
+
+_SIZE_NUM_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*(b|kb|k|mb|m|gb|g|tb|t)?$", re.IGNORECASE)
+_QUERY_TOKEN_RE = re.compile(r'"([^"]*)"|(\S+)')
+_SEARCH_SKIP_ROOT_DIRS = frozenset({"/proc", "/sys", "/dev", "/run"})
+
+
+@dataclasses.dataclass(frozen=True)
+class SizeFilter:
+    min_bytes: int | None = None
+    max_bytes: int | None = None
+    min_inclusive: bool = True
+    max_inclusive: bool = True
+
+    def matches(self, size_bytes: int) -> bool:
+        if self.min_bytes is not None:
+            if self.min_inclusive:
+                if size_bytes < self.min_bytes:
+                    return False
+            elif size_bytes <= self.min_bytes:
+                return False
+        if self.max_bytes is not None:
+            if self.max_inclusive:
+                if size_bytes > self.max_bytes:
+                    return False
+            elif size_bytes >= self.max_bytes:
+                return False
+        return True
+
+
+@dataclasses.dataclass(frozen=True)
+class SearchQuery:
+    raw: str = ""
+    text_terms: tuple[str, ...] = ()
+    extensions: frozenset[str] = frozenset()
+    kinds: frozenset[str] = frozenset()
+    size_filters: tuple[SizeFilter, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.text_terms or self.extensions or self.kinds or self.size_filters)
+
+    @property
+    def has_filters(self) -> bool:
+        return bool(self.extensions or self.kinds or self.size_filters)
+
+
+def _parse_size_scalar(expr: str) -> int | None:
+    m = _SIZE_NUM_RE.match(expr.strip())
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = (m.group(2) or "").lower()
+    mult = _SIZE_UNIT_MULT.get(unit, 1)
+    return int(round(val * mult))
+
+
+def _parse_size_token(val: str) -> SizeFilter | None:
+    low = val.strip().lower()
+    if not low:
+        return None
+    if low in _SIZE_PRESETS:
+        lo, hi, lo_inc, hi_inc = _SIZE_PRESETS[low]
+        return SizeFilter(min_bytes=lo, max_bytes=hi, min_inclusive=lo_inc, max_inclusive=hi_inc)
+    if ".." in low:
+        left_s, right_s = low.split("..", 1)
+        lo = _parse_size_scalar(left_s) if left_s.strip() else None
+        hi = _parse_size_scalar(right_s) if right_s.strip() else None
+        if lo is not None or hi is not None:
+            return SizeFilter(min_bytes=lo, max_bytes=hi, min_inclusive=True, max_inclusive=True)
+        return None
+    for op in (">=", "<=", ">", "<", "="):
+        if low.startswith(op):
+            num = _parse_size_scalar(low[len(op) :])
+            if num is None:
+                return None
+            if op == ">=":
+                return SizeFilter(min_bytes=num, min_inclusive=True)
+            if op == ">":
+                return SizeFilter(min_bytes=num, min_inclusive=False)
+            if op == "<=":
+                return SizeFilter(max_bytes=num, max_inclusive=True)
+            if op == "<":
+                return SizeFilter(max_bytes=num, max_inclusive=False)
+            return SizeFilter(min_bytes=num, max_bytes=num, min_inclusive=True, max_inclusive=True)
+    exact = _parse_size_scalar(low)
+    if exact is not None:
+        return SizeFilter(min_bytes=exact, max_bytes=exact, min_inclusive=True, max_inclusive=True)
+    return None
+
+
+def parse_search_query(raw: str) -> SearchQuery:
+    """
+    Parse a Windows 7 Explorer search string supporting free-text terms, quoted
+    phrases, and Win7 filter tokens: `ext:`, `kind:`, and `size:`.
+    """
+    text_terms: list[str] = []
+    exts: set[str] = set()
+    kinds: set[str] = set()
+    sizes: list[SizeFilter] = []
+
+    for m in _QUERY_TOKEN_RE.finditer(raw or ""):
+        quoted, bare = m.group(1), m.group(2)
+        if quoted is not None:
+            q = quoted.strip().lower()
+            if q:
+                text_terms.append(q)
+            continue
+        tok = (bare or "").strip()
+        if not tok:
+            continue
+        low = tok.lower()
+        if low.startswith("ext:"):
+            rhs = low[4:].strip()
+            for part in rhs.split(","):
+                cleaned = part.strip().lstrip("*").lstrip(".")
+                if cleaned:
+                    exts.add(cleaned)
+        elif low.startswith("kind:"):
+            rhs = low[5:].strip()
+            for part in rhs.split(","):
+                mapped = _KIND_ALIASES.get(part.strip())
+                if mapped:
+                    kinds.add(mapped)
+        elif low.startswith("size:"):
+            sf = _parse_size_token(low[5:])
+            if sf is not None:
+                sizes.append(sf)
+        else:
+            text_terms.append(low)
+
+    return SearchQuery(
+        raw=raw or "",
+        text_terms=tuple(text_terms),
+        extensions=frozenset(exts),
+        kinds=frozenset(kinds),
+        size_filters=tuple(sizes),
+    )
+
+
+def _entry_kind(entry: Any) -> str:
+    if bool(getattr(entry, "is_dir", False)):
+        return "folder"
+    tk = str(getattr(entry, "type_key", "") or "").lower()
+    if tk == "type.image":
+        return "image"
+    if tk == "type.audio":
+        return "audio"
+    if tk == "type.video":
+        return "video"
+    if tk == "type.document":
+        return "document"
+    if tk == "type.archive":
+        return "archive"
+    if tk == "type.script":
+        return "script"
+    ct = str(getattr(entry, "content_type", "") or "").lower()
+    if ct.startswith("image/"):
+        return "image"
+    if ct.startswith("audio/"):
+        return "audio"
+    if ct.startswith("video/"):
+        return "video"
+    name = str(getattr(entry, "name", "") or getattr(entry, "display_name", "") or "")
+    ext = Path(name).suffix.lower()
+    if ext in fs.IMAGE_EXTS:
+        return "image"
+    if ext in fs.AUDIO_EXTS:
+        return "audio"
+    if ext in fs.VIDEO_EXTS:
+        return "video"
+    if ext in fs.ARCHIVE_EXTS:
+        return "archive"
+    if ext in fs.SCRIPT_EXTS:
+        return "script"
+    if ext in fs.TEXT_EXTS or ext in {".pdf", ".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", ".ppt", ".pptx"}:
+        return "document"
+    return "file"
+
+
+def matches_search_query(entry: Any, query: SearchQuery) -> bool:
+    """Return True if a FileEntry (or duck-typed entry) matches all criteria in `query`."""
+    if query.is_empty:
+        return True
+    name = str(getattr(entry, "display_name", "") or getattr(entry, "name", "") or "")
+    name_low = name.lower()
+    for term in query.text_terms:
+        if term not in name_low:
+            return False
+
+    is_dir = bool(getattr(entry, "is_dir", False))
+    if query.extensions:
+        if is_dir:
+            return False
+        ext = Path(str(getattr(entry, "name", "") or name)).suffix.lower().lstrip(".")
+        if ext not in query.extensions:
+            return False
+
+    if query.kinds:
+        if _entry_kind(entry) not in query.kinds:
+            return False
+
+    if query.size_filters:
+        if is_dir and "folder" not in query.kinds:
+            return False
+        sz = max(0, int(getattr(entry, "size", 0) or 0))
+        for sf in query.size_filters:
+            if not sf.matches(sz):
+                return False
+
+    return True
+
+
+def _build_local_file_entry(de: os.DirEntry[str], xdg: dict[str, Path]) -> fs.FileEntry | None:
+    try:
+        st = de.stat(follow_symlinks=False)
+    except OSError:
+        return None
+    is_dir = stat.S_ISDIR(st.st_mode)
+    name = de.name
+    p = Path(de.path)
+    if is_dir:
+        try:
+            icon_name = fs.special_folder_icon(p, xdg)
+        except Exception:
+            icon_name = "folder"
+        type_key = "type.folder"
+        content_type = "inode/directory"
+        size = 0
+    else:
+        try:
+            icon_name, type_key = fs.classify_file_icon(name, False, p, xdg, "")
+        except Exception:
+            icon_name, type_key = "text-x-generic", "type.file"
+        content_type = ""
+        size = st.st_size
+    try:
+        uri = p.as_uri()
+    except ValueError:
+        uri = f"file://{de.path}"
+    return fs.FileEntry(
+        name=name,
+        display_name=name,
+        uri=uri,
+        path=de.path,
+        is_dir=is_dir,
+        is_hidden=name.startswith("."),
+        size=size,
+        mtime=st.st_mtime,
+        content_type=content_type,
+        icon_name=icon_name,
+        type_key=type_key,
+    )
+
+
+def scan_directory_recursive(
+    root_dir: str | Path,
+    query: SearchQuery,
+    *,
+    show_hidden: bool = False,
+    xdg: dict[str, Path] | None = None,
+    max_results: int = 500,
+    max_visited: int = 25000,
+    max_depth: int = 12,
+    cancel_event: threading.Event | None = None,
+    on_batch: Callable[[list[fs.FileEntry], int, bool], None] | None = None,
+    batch_interval: float = 0.12,
+) -> list[fs.FileEntry]:
+    """
+    BFS recursive subfolder search with result/visited/depth caps and cooperative
+    cancellation. Streams incremental result batches via `on_batch(results, visited, done)`.
+    """
+    root_path = Path(root_dir)
+    if not root_path.is_dir():
+        if on_batch is not None:
+            on_batch([], 0, True)
+        return []
+
+    xdg_dirs = xdg if xdg is not None else fs.get_xdg_dirs()
+    results: list[fs.FileEntry] = []
+    visited = 0
+    last_emit = time.monotonic()
+    queue: collections.deque[tuple[Path, int]] = collections.deque([(root_path, 0)])
+
+    while queue:
+        if cancel_event is not None and cancel_event.is_set():
+            return results
+        cur_dir, depth = queue.popleft()
+        cur_str = str(cur_dir)
+        if depth > 0 and cur_str in _SEARCH_SKIP_ROOT_DIRS:
+            continue
+        try:
+            with os.scandir(cur_dir) as it:
+                for de in it:
+                    if cancel_event is not None and cancel_event.is_set():
+                        return results
+                    if not show_hidden and de.name.startswith("."):
+                        continue
+                    visited += 1
+                    entry = _build_local_file_entry(de, xdg_dirs)
+                    if entry is not None:
+                        if matches_search_query(entry, query):
+                            results.append(entry)
+                            if len(results) >= max_results:
+                                if on_batch is not None:
+                                    on_batch(list(results), visited, True)
+                                return results
+                        if entry.is_dir and depth < max_depth:
+                            try:
+                                if not de.is_symlink():
+                                    queue.append((Path(de.path), depth + 1))
+                            except OSError:
+                                pass
+                    if visited >= max_visited:
+                        if on_batch is not None:
+                            on_batch(list(results), visited, True)
+                        return results
+                    if on_batch is not None:
+                        now = time.monotonic()
+                        if now - last_emit >= batch_interval:
+                            last_emit = now
+                            on_batch(list(results), visited, False)
+        except OSError:
+            continue
+
+    if on_batch is not None and (cancel_event is None or not cancel_event.is_set()):
+        on_batch(list(results), visited, True)
+    return results
+
 
 def make_color_icon(
     icon_name: str,
@@ -133,16 +913,17 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self,
         app: Gtk.Application,
         initial_uri: str | None = None,
-        initial_view: str = "large",
-        show_preview: bool = False,
-        open_in_new_window: bool = False,
+        initial_view: str | None = None,
+        show_preview: bool | None = None,
+        open_in_new_window: bool | None = None,
     ) -> None:
+        self._prefs = load_explorer_prefs()
         super().__init__(
             app,
             title="Explorer",
             icon_name="system-file-manager",
-            width=1160,
-            height=740,
+            width=self._prefs.window_width,
+            height=self._prefs.window_height,
             extra_css=Path(__file__).resolve().parent / "explorer.css",
             custom_titlebar=True,
             custom_client=True,
@@ -161,25 +942,41 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.current_uri: str = initial_uri or self.xdg["home"].as_uri()
         self.history: list[str] = []
         self.history_idx: int = -1
-        self.view_mode: str = initial_view if any(m[0] == initial_view for m in VIEW_MODES) else "large"
-        self.sort_by: str = "name"
-        self.sort_asc: bool = True
-        self.group_by: str = "none"
+        chosen_view = initial_view if (initial_view and any(m[0] == initial_view for m in VIEW_MODES)) else self._prefs.view_mode
+        self.view_mode: str = chosen_view if any(m[0] == chosen_view for m in VIEW_MODES) else "large"
+        self.sort_by: str = self._prefs.sort_col
+        self.sort_asc: bool = self._prefs.sort_asc
+        self.group_by: str = self._prefs.group_by
 
-        defaults = default_folder_options()
-        self.show_hidden: bool = defaults.show_hidden
-        self.hide_extensions: bool = defaults.hide_extensions
-        self.show_menu_bar: bool = defaults.show_menu_bar
+        self.show_hidden: bool = self._prefs.show_hidden
+        self.hide_extensions: bool = self._prefs.hide_extensions
+        self.show_menu_bar: bool = self._prefs.show_menu_bar
         self._menu_bar_temp_visible: bool = False
         self._alt_only_pressed: bool = False
-        self.show_status_bar: bool = defaults.show_status_bar
-        self.show_nav_pane: bool = defaults.show_nav_pane
-        self.show_preview_pane: bool = show_preview
-        self.show_details_pane: bool = defaults.show_details_pane
-        self.single_click_open: bool = defaults.single_click_open
-        self.show_file_icon_on_thumb: bool = defaults.show_file_icon_on_thumb
-        self.open_in_new_window: bool = bool(open_in_new_window)
+        self.show_status_bar: bool = self._prefs.show_status_bar
+        self.show_nav_pane: bool = self._prefs.show_nav_pane
+        self.show_preview_pane: bool = self._prefs.show_preview_pane if show_preview is None else bool(show_preview)
+        self.show_details_pane: bool = self._prefs.show_details_pane
+        self.single_click_open: bool = self._prefs.single_click_open
+        self.show_file_icon_on_thumb: bool = self._prefs.show_file_icon_on_thumb
+        self.open_in_new_window: bool = self._prefs.open_in_new_window if open_in_new_window is None else bool(open_in_new_window)
         self.search_query: str = ""
+        self._parsed_search: SearchQuery = SearchQuery()
+        self._search_results: list[fs.FileEntry] | None = None
+        self._search_cancel_event: threading.Event | None = None
+        self._search_gen: int = 0
+        self._addr_scan_active: bool = False
+        self._addr_scan_fading: bool = False
+        self._addr_scan_phase: float = 0.0
+        self._addr_scan_fraction: float = 0.0
+        self._addr_scan_alpha: float = 0.0
+        self._addr_scan_timer_id: int = 0
+        self._prefs_save_timer_id: int = 0
+
+        self.undo_stack = FileUndoStack(
+            trash_fn=self._undo_trash_path,
+            restore_trash_fn=self._undo_restore_trash_path,
+        )
 
         self.entries: list[fs.FileEntry] = []
         self.filtered_entries: list[fs.FileEntry] = []
@@ -187,6 +984,8 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.selected_drive: fs.DriveEntry | None = None
         self._entry_by_widget: dict[Gtk.Widget, fs.FileEntry] = {}
         self._widget_by_uri: dict[str, Gtk.Widget] = {}
+        self._label_by_uri: dict[str, Gtk.Label] = {}
+        self._inline_rename_state: dict[str, Any] | None = None
         self._active_flow: Gtk.FlowBox | None = None
         self._active_listbox: Gtk.ListBox | None = None
         self._active_group_flows: list[Gtk.FlowBox] = []
@@ -206,14 +1005,8 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self._grid_thumb_gen: int = 0
         self._details_height: int = 66
         self._details_drag_start_h: int = 66
-        self.visible_cols: list[str] = ["name", "mtime", "type", "size"]
-        self.col_widths: dict[str, int] = {
-            "name": 210,
-            "mtime": 128,
-            "type": 118,
-            "size": 80,
-            "perms": 78,
-        }
+        self.visible_cols: list[str] = list(self._prefs.visible_cols)
+        self.col_widths: dict[str, int] = dict(self._prefs.details_column_widths)
         self._computer_summary: dict[str, str] = fs.get_computer_summary()
 
         # Tree & content group expanded state
@@ -247,9 +1040,69 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             except Exception:
                 pass
 
+    def _collect_current_prefs(self) -> ExplorerPrefs:
+        w = self._prefs.window_width
+        h = self._prefs.window_height
+        try:
+            if not self.is_maximized() and not self.is_fullscreen():
+                cur_w = int(self.get_width())
+                cur_h = int(self.get_height())
+                if cur_w >= 780 and cur_h >= 500:
+                    w, h = cur_w, cur_h
+        except Exception:
+            pass
+        return ExplorerPrefs(
+            view_mode=self.view_mode,
+            show_hidden=self.show_hidden,
+            hide_extensions=self.hide_extensions,
+            show_nav_pane=self.show_nav_pane,
+            show_preview_pane=self.show_preview_pane,
+            show_details_pane=self.show_details_pane,
+            show_status_bar=self.show_status_bar,
+            show_menu_bar=self.show_menu_bar,
+            window_width=w,
+            window_height=h,
+            details_column_widths=dict(self.col_widths),
+            sort_col=self.sort_by,
+            sort_asc=self.sort_asc,
+            single_click_open=self.single_click_open,
+            show_file_icon_on_thumb=self.show_file_icon_on_thumb,
+            open_in_new_window=self.open_in_new_window,
+            visible_cols=list(self.visible_cols),
+            group_by=self.group_by,
+        )
+
+    def _save_prefs_now(self) -> None:
+        if self._prefs_save_timer_id:
+            try:
+                GLib.source_remove(self._prefs_save_timer_id)
+            except Exception:
+                pass
+            self._prefs_save_timer_id = 0
+        self._prefs = self._collect_current_prefs()
+        save_explorer_prefs(self._prefs)
+
+    def _schedule_save_prefs(self) -> None:
+        if self._destroyed:
+            return
+        if self._prefs_save_timer_id:
+            try:
+                GLib.source_remove(self._prefs_save_timer_id)
+            except Exception:
+                pass
+        self._prefs_save_timer_id = GLib.timeout_add(300, self._on_prefs_save_timer)
+
+    def _on_prefs_save_timer(self) -> bool:
+        self._prefs_save_timer_id = 0
+        if not self._destroyed:
+            self._prefs = self._collect_current_prefs()
+            save_explorer_prefs(self._prefs)
+        return False
+
     def _cleanup_resources(self) -> None:
         self._destroyed = True
-        for attr in ("_reload_timer_id", "_search_debounce_id"):
+        self._cancel_active_search()
+        for attr in ("_reload_timer_id", "_search_debounce_id", "_addr_scan_timer_id", "_prefs_save_timer_id"):
             sid = getattr(self, attr, 0)
             if sid:
                 try:
@@ -274,6 +1127,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             pass
 
     def _on_window_close(self, *_args: Any) -> bool:
+        self._save_prefs_now()
         self._cleanup_resources()
         return False
 
@@ -317,10 +1171,23 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         nav_row.append(self.nav_bar)
 
         # Recessed Translucent Crystal-White Breadcrumb Address Bar (25px @ Win7 125%)
+        # Wrapped in Gtk.Overlay for animated Win7 green scan progress sweep (zero inline CSS)
+        self.addr_overlay = Gtk.Overlay()
+        self.addr_overlay.set_hexpand(True)
+        self.addr_overlay.set_valign(Gtk.Align.CENTER)
+
         self.addr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.addr_box.add_css_class("aero7-address-box")
         self.addr_box.set_hexpand(True)
         self.addr_box.set_valign(Gtk.Align.CENTER)
+        self.addr_overlay.set_child(self.addr_box)
+
+        self.addr_progress_area = Gtk.DrawingArea()
+        self.addr_progress_area.set_can_target(False)
+        self.addr_progress_area.set_hexpand(True)
+        self.addr_progress_area.set_vexpand(True)
+        self.addr_progress_area.set_draw_func(self._draw_addr_scan_progress)
+        self.addr_overlay.add_overlay(self.addr_progress_area)
 
         self.addr_icon = make_color_icon("folder", 16, "aero7-address-icon")
         self.addr_icon.set_valign(Gtk.Align.CENTER)
@@ -364,7 +1231,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.btn_refresh.set_child(make_color_icon("aero7-addr-refresh", 16, "aero7-bar-icon"))
         self.btn_refresh.connect("clicked", lambda _b: self.reload())
         self.addr_box.append(self.btn_refresh)
-        nav_row.append(self.addr_box)
+        nav_row.append(self.addr_overlay)
 
         # Recessed Translucent Crystal-White Instant Search Box (side-by-side, 240px default width)
         search_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -434,6 +1301,9 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         _preview.build_details_and_status_panes(self)
 
         self._apply_tooltips()
+        self._sync_menu_bar_visibility()
+        self.nav_scroll.set_visible(self.show_nav_pane)
+        self.status_bar.set_visible(self.show_status_bar)
         self._rebuild_nav_tree()
         self._rebuild_command_bar_left()
         self._update_preview_pane()
@@ -544,6 +1414,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                 self.history.append(uri)
                 self.history_idx = len(self.history) - 1
 
+        self._cancel_active_search()
         self.current_uri = uri
         self.selected_entries = []
         self.selected_drive = None
@@ -551,6 +1422,8 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         if self.search_entry.get_text():
             self.search_entry.set_text("")
         self.search_query = ""
+        self._parsed_search = SearchQuery()
+        self._search_results = None
 
         self._setup_file_monitor()
         self.reload()
@@ -630,17 +1503,21 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self._rebuild_nav_tree()
 
         if self.current_uri == fs.COMPUTER_URI:
+            self._cancel_active_search()
             self.entries = []
             self.filtered_entries = []
             self._render_computer_view()
         else:
             self.entries = fs.list_directory(self.current_uri, show_hidden=self.show_hidden)
-            self._apply_filter_and_sort()
-            self._render_file_view()
-            if select_uri:
-                self._select_and_scroll_to_uri(select_uri)
-            elif prev_selected_uris:
-                self._restore_selection_uris(prev_selected_uris)
+            if self.search_query and self._current_local_path():
+                self._start_recursive_search()
+            else:
+                self._apply_filter_and_sort()
+                self._render_file_view()
+                if select_uri:
+                    self._select_and_scroll_to_uri(select_uri)
+                elif prev_selected_uris:
+                    self._restore_selection_uris(prev_selected_uris)
 
         self._rebuild_command_bar_left()
         self._update_details_pane()
@@ -675,12 +1552,171 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         return False
 
     # ------------------------------------------------------------------
-    # SEARCH, FILTER & SORT
+    # SEARCH, FILTER, SORT & GREEN ADDRESS-BAR SCAN PROGRESS
     # ------------------------------------------------------------------
+
+    def _draw_addr_scan_progress(self, _area: Any, cr: Any, w: int, h: int) -> None:
+        if (not self._addr_scan_active and not self._addr_scan_fading) or self._addr_scan_alpha <= 0.01:
+            return
+        if w <= 2 or h <= 2:
+            return
+        fill_w = max(2.0, min(float(w - 2), float(w - 2) * self._addr_scan_fraction))
+        a = max(0.0, min(1.0, self._addr_scan_alpha))
+        x0, y0, bh = 1.0, 1.0, float(h - 2)
+
+        # Classic Win7 translucent emerald glass fill across address bar
+        if cairo is not None:
+            grad = cairo.LinearGradient(0.0, y0, 0.0, y0 + bh)
+            grad.add_color_stop_rgba(0.0, 0.42, 0.90, 0.48, 0.34 * a)
+            grad.add_color_stop_rgba(0.48, 0.20, 0.78, 0.28, 0.28 * a)
+            grad.add_color_stop_rgba(0.52, 0.08, 0.68, 0.16, 0.32 * a)
+            grad.add_color_stop_rgba(1.0, 0.28, 0.84, 0.34, 0.24 * a)
+            cr.set_source(grad)
+        else:
+            cr.set_source_rgba(0.18, 0.78, 0.28, 0.30 * a)
+        cr.rectangle(x0, y0, fill_w, bh)
+        cr.fill()
+
+        # Leading luminous highlight sweep band
+        if self._addr_scan_active and fill_w > 16.0:
+            sheen_w = min(76.0, fill_w * 0.45)
+            sx = x0 + (fill_w + sheen_w) * self._addr_scan_phase - sheen_w
+            cr.save()
+            cr.rectangle(x0, y0, fill_w, bh)
+            cr.clip()
+            if cairo is not None:
+                sg = cairo.LinearGradient(sx, 0.0, sx + sheen_w, 0.0)
+                sg.add_color_stop_rgba(0.0, 0.72, 1.0, 0.76, 0.0)
+                sg.add_color_stop_rgba(0.5, 0.82, 1.0, 0.86, 0.42 * a)
+                sg.add_color_stop_rgba(1.0, 0.72, 1.0, 0.76, 0.0)
+                cr.set_source(sg)
+            else:
+                cr.set_source_rgba(0.75, 1.0, 0.80, 0.32 * a)
+            cr.rectangle(sx, y0, sheen_w, bh)
+            cr.fill()
+            cr.restore()
+
+        # Subtle right-edge green glow line
+        cr.set_source_rgba(0.10, 0.68, 0.18, 0.55 * a)
+        cr.set_line_width(1.0)
+        cr.move_to(x0 + fill_w - 0.5, y0)
+        cr.line_to(x0 + fill_w - 0.5, y0 + bh)
+        cr.stroke()
+
+    def _start_addr_scan_progress(self) -> None:
+        self._addr_scan_active = True
+        self._addr_scan_fading = False
+        self._addr_scan_phase = 0.0
+        self._addr_scan_fraction = 0.08
+        self._addr_scan_alpha = 1.0
+        if not self._addr_scan_timer_id and not self._destroyed:
+            self._addr_scan_timer_id = GLib.timeout_add(33, self._on_addr_scan_tick)
+        if hasattr(self, "addr_progress_area"):
+            self.addr_progress_area.queue_draw()
+
+    def _finish_addr_scan_progress(self) -> None:
+        if not self._addr_scan_active and not self._addr_scan_fading:
+            return
+        self._addr_scan_active = False
+        self._addr_scan_fading = True
+        self._addr_scan_fraction = 1.0
+        if not self._addr_scan_timer_id and not self._destroyed:
+            self._addr_scan_timer_id = GLib.timeout_add(33, self._on_addr_scan_tick)
+        if hasattr(self, "addr_progress_area"):
+            self.addr_progress_area.queue_draw()
+
+    def _stop_addr_scan_progress(self) -> None:
+        self._addr_scan_active = False
+        self._addr_scan_fading = False
+        self._addr_scan_alpha = 0.0
+        self._addr_scan_fraction = 0.0
+        if self._addr_scan_timer_id:
+            try:
+                GLib.source_remove(self._addr_scan_timer_id)
+            except Exception:
+                pass
+            self._addr_scan_timer_id = 0
+        if hasattr(self, "addr_progress_area"):
+            self.addr_progress_area.queue_draw()
+
+    def _on_addr_scan_tick(self) -> bool:
+        if self._destroyed:
+            self._addr_scan_timer_id = 0
+            return False
+        if self._addr_scan_active:
+            self._addr_scan_phase = (self._addr_scan_phase + 0.032) % 1.0
+            self._addr_scan_fraction += (0.92 - self._addr_scan_fraction) * 0.06
+            if hasattr(self, "addr_progress_area"):
+                self.addr_progress_area.queue_draw()
+            return True
+        if self._addr_scan_fading:
+            self._addr_scan_alpha = max(0.0, self._addr_scan_alpha - 0.18)
+            if hasattr(self, "addr_progress_area"):
+                self.addr_progress_area.queue_draw()
+            if self._addr_scan_alpha > 0.01:
+                return True
+            self._addr_scan_fading = False
+        self._addr_scan_timer_id = 0
+        return False
+
+    def _cancel_active_search(self) -> None:
+        self._search_gen += 1
+        if self._search_cancel_event is not None:
+            self._search_cancel_event.set()
+            self._search_cancel_event = None
+        self._stop_addr_scan_progress()
+
+    def _start_recursive_search(self) -> None:
+        self._cancel_active_search()
+        cur_p = self._current_local_path()
+        query = self._parsed_search
+        if not cur_p or query.is_empty:
+            self._search_results = None
+            self._apply_filter_and_sort()
+            self._render_file_view()
+            self._update_details_pane()
+            return
+
+        gen = self._search_gen
+        cancel_ev = threading.Event()
+        self._search_cancel_event = cancel_ev
+        # Immediate first-level pass so instant matches appear with zero perceived latency
+        self._search_results = [e for e in self.entries if matches_search_query(e, query)]
+        self._apply_filter_and_sort()
+        self._render_file_view()
+        self._update_details_pane()
+        self._start_addr_scan_progress()
+
+        show_hid = self.show_hidden
+        xdg_snap = dict(self.xdg)
+
+        def _deliver(batch: list[fs.FileEntry], _visited: int, done: bool) -> bool:
+            if self._destroyed or self._search_gen != gen or cancel_ev.is_set():
+                return False
+            self._search_results = batch
+            self._apply_filter_and_sort()
+            self._render_file_view()
+            self._update_details_pane()
+            if done:
+                self._finish_addr_scan_progress()
+            return False
+
+        def _worker() -> None:
+            scan_directory_recursive(
+                cur_p,
+                query,
+                show_hidden=show_hid,
+                xdg=xdg_snap,
+                cancel_event=cancel_ev,
+                on_batch=lambda items, vis, done: GLib.idle_add(_deliver, items, vis, done),
+            )
+
+        threading.Thread(target=_worker, name="aero7-exp-search", daemon=True).start()
 
     def _on_search_changed(self, entry: Gtk.Entry) -> None:
         raw = entry.get_text()
         self.search_query = raw.strip().lower()
+        self._parsed_search = parse_search_query(raw)
         has_text = bool(raw)
         self.btn_search_icon.set_child(
             make_color_icon("aero7-search-clear" if has_text else "aero7-search-lens", 14, "aero7-bar-icon")
@@ -692,17 +1728,25 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             except Exception:
                 pass
             self._search_debounce_id = 0
+        if not has_text:
+            self._cancel_active_search()
+            self._search_results = None
         if self.current_uri != fs.COMPUTER_URI and not self._destroyed:
-            self._search_debounce_id = GLib.timeout_add(150, self._on_search_debounce_fire)
+            self._search_debounce_id = GLib.timeout_add(160, self._on_search_debounce_fire)
 
     def _on_search_debounce_fire(self) -> bool:
         self._search_debounce_id = 0
         if self._destroyed:
             return False
         if self.current_uri != fs.COMPUTER_URI:
-            self._apply_filter_and_sort()
-            self._render_file_view()
-            self._update_details_pane()
+            if not self._parsed_search.is_empty and self._current_local_path():
+                self._start_recursive_search()
+            else:
+                self._cancel_active_search()
+                self._search_results = None
+                self._apply_filter_and_sort()
+                self._render_file_view()
+                self._update_details_pane()
         return False
 
     def _on_search_entry_key(self, _ctrl: Any, keyval: int, _keycode: int, _state: Gdk.ModifierType) -> bool:
@@ -718,8 +1762,13 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self.search_entry.grab_focus()
 
     def _apply_filter_and_sort(self) -> None:
-        q = self.search_query
-        items = [e for e in self.entries if not q or q in e.display_name.lower()]
+        query = self._parsed_search
+        if not query.is_empty and self._search_results is not None:
+            items = list(self._search_results)
+        elif not query.is_empty:
+            items = [e for e in self.entries if matches_search_query(e, query)]
+        else:
+            items = list(self.entries)
 
         def sort_val(e: fs.FileEntry) -> Any:
             if self.sort_by == "mtime":
@@ -756,6 +1805,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
 
     def _reset_column_widths(self) -> None:
         self.col_widths = {"name": 260, "mtime": 158, "type": 146, "size": 98, "perms": 96}
+        self._schedule_save_prefs()
         if self.view_mode == "details" and self.current_uri != fs.COMPUTER_URI:
             self._render_file_view()
 
@@ -765,6 +1815,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         else:
             self.sort_by = col_key
             self.sort_asc = True
+        self._schedule_save_prefs()
         _views.refresh_file_view_preserving_selection(self, resort=True, update_preview=True)
 
     def _on_flow_selection_changed(self, flow: Gtk.FlowBox) -> None:
@@ -816,6 +1867,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
 
     def _on_preview_toggled(self, btn: Gtk.ToggleButton) -> None:
         _preview.on_preview_toggled(self, btn)
+        self._schedule_save_prefs()
 
     def _update_preview_pane(self) -> None:
         _preview.update_preview_pane(self)
@@ -856,7 +1908,25 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             return
         self.view_mode = mode
         self._sync_view_mode_icon()
+        self._schedule_save_prefs()
         _views.refresh_file_view_preserving_selection(self, resort=False, update_preview=True)
+
+    def _on_content_ctrl_scroll(self, ctrl: Any, _dx: float, dy: float) -> bool:
+        try:
+            state = ctrl.get_current_event_state()
+        except Exception:
+            state = 0
+        if not (state & Gdk.ModifierType.CONTROL_MASK):
+            return False
+        if self.current_uri == fs.COMPUTER_URI or dy == 0:
+            return False
+        next_mode = step_view_mode(self.view_mode, 1 if dy > 0 else -1)
+        if next_mode != self.view_mode:
+            self._set_view_mode(next_mode)
+        return True
+
+    def _show_drive_context_menu(self, anchor: Gtk.Widget, x: float, y: float, drv: fs.DriveEntry) -> None:
+        _menus.show_drive_context_menu(self, anchor, x, y, drv)
 
     def _cycle_view_mode(self) -> None:
         order = [m[0] for m in VIEW_MODES]
@@ -891,35 +1961,42 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.show_menu_bar = not self.show_menu_bar
         self._menu_bar_temp_visible = False
         self._sync_menu_bar_visibility()
+        self._schedule_save_prefs()
 
     def _toggle_status_bar(self) -> None:
         self.show_status_bar = not self.show_status_bar
         self.status_bar.set_visible(self.show_status_bar)
         if self.show_status_bar:
             self._update_status_bar()
+        self._schedule_save_prefs()
 
     def _toggle_nav_pane(self) -> None:
         self.show_nav_pane = not self.show_nav_pane
         self.nav_scroll.set_visible(self.show_nav_pane)
+        self._schedule_save_prefs()
 
     def _toggle_details_pane(self) -> None:
         self.show_details_pane = not self.show_details_pane
         self._update_details_pane()
+        self._schedule_save_prefs()
 
     def _toggle_hidden(self) -> None:
         self.show_hidden = not self.show_hidden
+        self._schedule_save_prefs()
         self.reload()
 
     def _set_sort_field(self, col_key: str) -> None:
         if self.sort_by == col_key:
             return
         self.sort_by = col_key
+        self._schedule_save_prefs()
         _views.refresh_file_view_preserving_selection(self, resort=True)
 
     def _set_sort_order(self, asc: bool) -> None:
         if self.sort_asc == asc:
             return
         self.sort_asc = asc
+        self._schedule_save_prefs()
         _views.refresh_file_view_preserving_selection(self, resort=True)
 
     def _set_group_by(self, group_key: str) -> None:
@@ -927,6 +2004,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             return
         self.group_by = group_key
         self._group_collapsed.clear()
+        self._schedule_save_prefs()
         _views.refresh_file_view_preserving_selection(self, resort=False)
 
     def _copy_text_to_clipboard(self, text: str) -> None:
@@ -1134,6 +2212,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
 
         src_label = src_items[0][1].parent.name or str(src_items[0][1].parent)
         dst_label = dest_dir.name or str(dest_dir)
+        move_pairs = [(str(sp), str(dest_dir / sp.name)) for _u, sp in src_items] if is_cut else []
 
         def _on_done(result: OperationResult) -> None:
             global _CLIPBOARD_URIS, _CLIPBOARD_IS_CUT
@@ -1142,6 +2221,8 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                 _CLIPBOARD_URIS = [u for u in _CLIPBOARD_URIS if u not in moved_set]
                 if not _CLIPBOARD_URIS:
                     _CLIPBOARD_IS_CUT = False
+            if is_cut and move_pairs:
+                self._record_undo_move_completed(move_pairs)
             if not self._destroyed:
                 self.reload()
 
@@ -1213,12 +2294,20 @@ class Aero7ExplorerWindow(Aero7AppWindow):
 
         def _run_delete(is_perm: bool) -> None:
             specs = [(e.uri, e.path, e.display_name, e.is_dir) for e in targets]
+            local_paths = [e.path for e in targets if e.path] if not is_perm else []
+
+            def _on_del_done(_res: Any) -> None:
+                if not is_perm and local_paths:
+                    self._record_undo_trash_completed(local_paths)
+                if not self._destroyed:
+                    self.reload()
+
             self._launch_progress_op(
                 "delete" if is_perm else "trash",
                 lambda ctx: delete_worker(specs, is_perm, ctx),
                 src_label=src_label,
                 dst_label="" if is_perm else self.i18n.t("nav.trash"),
-                on_complete=lambda _res: self.reload(),
+                on_complete=_on_del_done,
             )
 
         if permanent or self.current_uri == fs.TRASH_URI:
@@ -1435,6 +2524,8 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                 ok_label=t("dlg.ok"),
             )
             return
+        if kind == "folder":
+            self.undo_stack.record_new_folder(created)
         self._finish_create_and_rename(created)
 
     def _create_new_from_template(self, template_path: Path) -> None:
@@ -1461,6 +2552,240 @@ class Aero7ExplorerWindow(Aero7AppWindow):
     def _prompt_new_file(self) -> None:
         self._create_new_builtin("txt")
 
+    def _undo_trash_path(self, path: Path) -> bool:
+        try:
+            Gio.File.new_for_path(str(path)).trash(None)
+            return True
+        except Exception:
+            return False
+
+    def _undo_restore_trash_path(self, orig_path: str) -> bool:
+        try:
+            trash_root = Gio.File.new_for_uri(fs.TRASH_URI)
+            enum = trash_root.enumerate_children(
+                "standard::name,trash::orig-path",
+                Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+                None,
+            )
+            match_child = None
+            try:
+                while True:
+                    info = enum.next_file(None)
+                    if info is None:
+                        break
+                    if info.get_attribute_byte_string("trash::orig-path") == orig_path:
+                        match_child = enum.get_child(info)
+            finally:
+                try:
+                    enum.close(None)
+                except Exception:
+                    pass
+            if match_child is None:
+                return False
+            dest = Path(orig_path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            match_child.move(
+                Gio.File.new_for_path(str(dest)),
+                Gio.FileCopyFlags.NOFOLLOW_SYMLINKS,
+                None,
+                None,
+                None,
+            )
+            return True
+        except Exception:
+            return False
+
+    def _record_undo_move_completed(self, candidate_pairs: list[tuple[str, str]]) -> None:
+        done = [
+            (src_s, dst_s)
+            for src_s, dst_s in candidate_pairs
+            if (not Path(src_s).exists() and not Path(src_s).is_symlink())
+            and (Path(dst_s).exists() or Path(dst_s).is_symlink())
+        ]
+        if done:
+            self.undo_stack.record_move(done)
+
+    def _record_undo_trash_completed(self, candidate_paths: list[str]) -> None:
+        done = [p for p in candidate_paths if not Path(p).exists() and not Path(p).is_symlink()]
+        if done:
+            self.undo_stack.record_trash(done)
+
+    def _undo_action(self) -> None:
+        if not self.undo_stack.can_undo:
+            return
+        ok, err = self.undo_stack.undo()
+        if not ok and err:
+            show_aero7_info_dialog(
+                self,
+                title=_menus._tr(self.i18n, "undo.error_title"),
+                message=err,
+                icon_name="dialog-error",
+                ok_label=self.i18n.t("dlg.ok"),
+            )
+        if not self._destroyed:
+            self.reload()
+
+    def _redo_action(self) -> None:
+        if not self.undo_stack.can_redo:
+            return
+        ok, err = self.undo_stack.redo()
+        if not ok and err:
+            show_aero7_info_dialog(
+                self,
+                title=_menus._tr(self.i18n, "undo.error_title"),
+                message=err,
+                icon_name="dialog-error",
+                ok_label=self.i18n.t("dlg.ok"),
+            )
+        if not self._destroyed:
+            self.reload()
+
+    def _show_open_with_dialog(self, entry: fs.FileEntry) -> None:
+        target = entry.path or entry.uri
+        if not target:
+            return
+        show_open_with_dialog(
+            self,
+            target,
+            mime_type=entry.content_type or None,
+            i18n=self.i18n,
+        )
+
+    def _create_shortcut_in_dir(self, entries: list[fs.FileEntry], dest_dir: Path) -> Path | None:
+        last_created: Path | None = None
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
+        for entry in entries:
+            if not entry.path:
+                continue
+            src = Path(entry.path)
+            if not src.exists() and not src.is_symlink():
+                continue
+            base_name = (
+                f"{src.name} - Shortcut"
+                if entry.is_dir or not src.suffix
+                else f"{src.stem} - Shortcut{src.suffix}"
+            )
+            link_path = fs.unique_dest_path(dest_dir, base_name)
+            try:
+                os.symlink(str(src), str(link_path))
+                last_created = link_path
+            except OSError:
+                # Fallback to XDG .desktop Link file on filesystems without symlink support
+                try:
+                    desk_path = fs.unique_dest_path(dest_dir, f"{src.name}.desktop")
+                    desk_body = (
+                        "[Desktop Entry]\n"
+                        "Version=1.0\n"
+                        "Type=Link\n"
+                        f"Name={src.name}\n"
+                        f"URL={src.resolve().as_uri()}\n"
+                        f"Icon={entry.icon_name or 'folder'}\n"
+                    )
+                    desk_path.write_bytes(desk_body.encode("utf-8"))
+                    last_created = desk_path
+                except Exception as exc:
+                    show_aero7_info_dialog(
+                        self,
+                        title=_menus._tr(self.i18n, "cmd.shortcut_error_title"),
+                        message=_menus._tr(self.i18n, "cmd.shortcut_error_msg", name=entry.display_name, error=str(exc)),
+                        icon_name="dialog-error",
+                        ok_label=self.i18n.t("dlg.ok"),
+                    )
+        return last_created
+
+    def _create_shortcut_for_selected(self) -> None:
+        cur_p = self._current_local_path()
+        if not cur_p or not self.selected_entries:
+            return
+        created = self._create_shortcut_in_dir(list(self.selected_entries), Path(cur_p))
+        if created is not None:
+            self.reload(select_uri=created.as_uri())
+
+    def _send_selected_to_desktop_shortcut(self) -> None:
+        if not self.selected_entries:
+            return
+        desktop_dir = self.xdg.get("desktop") or (Path.home() / "Desktop")
+        created = self._create_shortcut_in_dir(list(self.selected_entries), desktop_dir)
+        cur_p = self._current_local_path()
+        if created is not None and cur_p:
+            try:
+                if Path(cur_p).resolve() == desktop_dir.resolve():
+                    self.reload(select_uri=created.as_uri())
+            except OSError:
+                pass
+
+    def _eject_drive(self, drv: fs.DriveEntry) -> None:
+        try:
+            vm = Gio.VolumeMonitor.get()
+            target_mount = None
+            for m in vm.get_mounts():
+                root = m.get_root()
+                if root is not None and root.get_path() == drv.mount_path:
+                    target_mount = m
+                    break
+            if target_mount is None:
+                return
+
+            def _on_done(obj: Any, res: Any, is_eject: bool) -> None:
+                try:
+                    if is_eject:
+                        obj.eject_with_operation_finish(res)
+                    else:
+                        obj.unmount_with_operation_finish(res)
+                    if not self._destroyed:
+                        self.selected_drive = None
+                        self.reload()
+                except Exception as exc:
+                    if not self._destroyed:
+                        show_aero7_info_dialog(
+                            self,
+                            title=_menus._tr(self.i18n, "cmd.eject_error_title"),
+                            message=_menus._tr(self.i18n, "cmd.eject_error_msg", name=drv.name, error=str(exc)),
+                            icon_name="dialog-error",
+                            ok_label=self.i18n.t("dlg.ok"),
+                        )
+
+            if target_mount.can_eject():
+                target_mount.eject_with_operation(
+                    Gio.MountUnmountFlags.NONE, None, None, lambda o, r: _on_done(o, r, True)
+                )
+            elif target_mount.can_unmount():
+                target_mount.unmount_with_operation(
+                    Gio.MountUnmountFlags.NONE, None, None, lambda o, r: _on_done(o, r, False)
+                )
+        except Exception as exc:
+            show_aero7_info_dialog(
+                self,
+                title=_menus._tr(self.i18n, "cmd.eject_error_title"),
+                message=_menus._tr(self.i18n, "cmd.eject_error_msg", name=drv.name, error=str(exc)),
+                icon_name="dialog-error",
+                ok_label=self.i18n.t("dlg.ok"),
+            )
+
+    def _show_drive_properties(self, drv: fs.DriveEntry) -> None:
+        p = Path(drv.mount_path)
+        try:
+            mtime = p.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        entry = fs.FileEntry(
+            name=drv.name,
+            display_name=drv.name,
+            uri=drv.uri,
+            path=drv.mount_path,
+            is_dir=True,
+            is_hidden=False,
+            size=drv.used_bytes,
+            mtime=mtime,
+            content_type="inode/directory",
+            icon_name=drv.icon_name,
+            type_key="type.removable" if drv.is_removable else "type.drive",
+        )
+        self._show_properties_dialog(entry)
+
     def _prompt_rename(self, entry: fs.FileEntry | None = None) -> None:
         if entry is None:
             if len(self.selected_entries) != 1:
@@ -1471,6 +2796,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         if self.current_uri == fs.TRASH_URI:
             return
         t = self.i18n.t
+        old_path = target.path
 
         def _do_rename(new_name: str) -> None:
             try:
@@ -1484,9 +2810,16 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                     ok_label=t("dlg.ok"),
                 )
                 return
-            if target.path:
-                self.thumbnailer.invalidate_path(target.path)
+            if old_path:
+                self.thumbnailer.invalidate_path(old_path)
+                new_local = Gio.File.new_for_uri(new_uri).get_path() if new_uri else str(Path(old_path).parent / new_name)
+                if new_local:
+                    self.undo_stack.record_rename(old_path, new_local)
             self.reload(select_uri=new_uri or target.uri)
+
+        # Prefer authentic Win7 in-place inline Gtk.Entry rename; fall back cleanly if widget unavailable
+        if _views.begin_inline_rename(self, target, _do_rename):
+            return
 
         self._prompt_text_dialog(
             t("dlg.rename_title"),
@@ -1495,8 +2828,15 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             icon_name=target.icon_name or "document-edit",
         )
 
-    def _show_properties_dialog(self, entry: fs.FileEntry) -> None:
-        Aero7PropertiesDialog(self, entry, self.i18n, on_changed=self.reload)
+    def _show_properties_dialog(self, entry_or_entries: fs.FileEntry | Sequence[fs.FileEntry]) -> None:
+        if isinstance(entry_or_entries, (list, tuple)):
+            items = list(entry_or_entries)
+            if not items:
+                return
+            payload: Any = items[0] if len(items) == 1 else items
+        else:
+            payload = entry_or_entries
+        Aero7PropertiesDialog(self, payload, self.i18n, on_changed=self.reload)
 
     def _get_folder_options_state(self) -> FolderOptionsState:
         return FolderOptionsState(
@@ -1553,6 +2893,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                     self._restore_selection_uris(prev_uris)
             self._update_details_pane()
             self._update_preview_pane()
+        self._schedule_save_prefs()
 
     def _show_folder_options_dialog(self) -> None:
         Aero7FolderOptionsDialog(
@@ -1582,6 +2923,74 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                 self._menu_bar_temp_visible = not self._menu_bar_temp_visible
                 self._sync_menu_bar_visibility()
 
+    def _toggle_fullscreen(self) -> None:
+        try:
+            if self.is_fullscreen():
+                self.unfullscreen()
+            else:
+                self.fullscreen()
+        except Exception:
+            pass
+
+    def _cycle_focus_pane(self, *, reverse: bool = False) -> None:
+        """Cycle keyboard focus across Explorer panes (F6 / Shift+F6)."""
+        canvas_target: Gtk.Widget | None = (
+            self._active_listbox
+            or self._active_flow
+            or (self._active_group_lists[0] if self._active_group_lists else None)
+            or (self._active_group_flows[0] if self._active_group_flows else None)
+            or self.content_scroll
+        )
+        candidates: list[tuple[Gtk.Widget, Gtk.Widget]] = []
+        if self.show_nav_pane:
+            candidates.append((self.nav_scroll, self.nav_box))
+        if canvas_target is not None:
+            candidates.append((self.content_scroll, canvas_target))
+        candidates.append((self.addr_box, self.btn_addr_drop))
+        candidates.append((self.search_entry, self.search_entry))
+        if self.cmd_left_box.get_first_child() is not None:
+            candidates.append((self.cmd_left_box, self.cmd_left_box.get_first_child()))
+
+        if not candidates:
+            return
+        focus = self.get_focus()
+        cur_idx = -1
+        for idx, (container, _target) in enumerate(candidates):
+            if focus is not None and (focus is container or focus.is_ancestor(container)):
+                cur_idx = idx
+                break
+        step = -1 if reverse else 1
+        nxt_idx = (cur_idx + step) % len(candidates) if cur_idx >= 0 else 0
+        target = candidates[nxt_idx][1]
+        if target is self.nav_box:
+            try:
+                if self.nav_box.child_focus(Gtk.DirectionType.TAB_FORWARD):
+                    return
+            except Exception:
+                pass
+        try:
+            target.grab_focus()
+        except Exception:
+            pass
+
+    def _open_keyboard_context_menu(self) -> None:
+        """Open Win7 context menu via Shift+F10 or Menu key."""
+        if self.current_uri == fs.COMPUTER_URI:
+            if self.selected_drive is not None:
+                for drv, card in self._drive_cards:
+                    if drv.uri == self.selected_drive.uri:
+                        self._show_drive_context_menu(card, 24.0, 24.0, drv)
+                        return
+            self._show_context_menu(self.content_scroll, 32.0, 32.0, on_item=False)
+            return
+
+        if self.selected_entries:
+            anchor = self._widget_by_uri.get(self.selected_entries[0].uri)
+            if anchor is not None:
+                self._show_context_menu(anchor, 24.0, 16.0, on_item=True)
+                return
+        self._show_context_menu(self.content_scroll, 32.0, 32.0, on_item=False)
+
     def _on_window_key(self, _ctrl: Any, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
         if keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R):
             self._alt_only_pressed = True
@@ -1600,6 +3009,9 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         if ctrl and keyval in (Gdk.KEY_w, Gdk.KEY_W):
             self.close()
             return True
+        if keyval == Gdk.KEY_F11:
+            self._toggle_fullscreen()
+            return True
         if alt and keyval == Gdk.KEY_Left:
             self.go_back()
             return True
@@ -1615,14 +3027,25 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         if (ctrl and keyval in (Gdk.KEY_l, Gdk.KEY_L)) or (alt and keyval in (Gdk.KEY_d, Gdk.KEY_D)):
             self._on_addr_blank_click(None, 1, 0, 0)
             return True
-        if ctrl and keyval in (Gdk.KEY_f, Gdk.KEY_F):
+        if keyval == Gdk.KEY_F4 and not alt:
+            self._show_address_dropdown(self.btn_addr_drop)
+            return True
+        if keyval == Gdk.KEY_F3 or (ctrl and keyval in (Gdk.KEY_f, Gdk.KEY_F, Gdk.KEY_e, Gdk.KEY_E)):
             self.search_entry.grab_focus()
+            if self.search_entry.get_text():
+                self.search_entry.select_region(0, -1)
+            return True
+        if keyval == Gdk.KEY_F6:
+            self._cycle_focus_pane(reverse=shift)
             return True
         if alt and keyval in (Gdk.KEY_p, Gdk.KEY_P):
             self.btn_preview.set_active(not self.show_preview_pane)
             return True
         if ctrl and shift and keyval in (Gdk.KEY_n, Gdk.KEY_N):
             self._create_new_builtin("folder")
+            return True
+        if ctrl and not shift and keyval in (Gdk.KEY_n, Gdk.KEY_N):
+            self._open_in_new_window(self.current_uri)
             return True
         if ctrl and keyval in (Gdk.KEY_h, Gdk.KEY_H):
             self._toggle_hidden()
@@ -1631,6 +3054,18 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         if in_text:
             return False
 
+        if keyval == Gdk.KEY_Menu or (shift and keyval == Gdk.KEY_F10):
+            self._open_keyboard_context_menu()
+            return True
+        if ctrl and shift and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
+            self._redo_action()
+            return True
+        if ctrl and not shift and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
+            self._undo_action()
+            return True
+        if ctrl and not shift and keyval in (Gdk.KEY_y, Gdk.KEY_Y):
+            self._redo_action()
+            return True
         if keyval == Gdk.KEY_BackSpace:
             self.go_back()
             return True
@@ -1641,8 +3076,10 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self._delete_selected(permanent=shift)
             return True
         if alt and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-            if len(self.selected_entries) == 1:
-                self._show_properties_dialog(self.selected_entries[0])
+            if self.current_uri == fs.COMPUTER_URI and self.selected_drive is not None:
+                self._show_drive_properties(self.selected_drive)
+            elif self.selected_entries:
+                self._show_properties_dialog(self.selected_entries)
             return True
         if ctrl and keyval in (Gdk.KEY_c, Gdk.KEY_C):
             self._copy_selected(cut=False)
@@ -1693,8 +3130,8 @@ class Aero7ExplorerApp(Gtk.Application):
         self._ensure_css()
         argv = command_line.get_arguments()[1:]
         target_uri: str | None = None
-        view_mode = "large"
-        show_preview = False
+        view_mode: str | None = None
+        show_preview: bool | None = None
         show_menu_bar = False
         show_status_bar = False
 
@@ -1725,9 +3162,9 @@ class Aero7ExplorerApp(Gtk.Application):
             target_uri = fs.COMPUTER_URI
 
         win = Aero7ExplorerWindow(self, initial_uri=target_uri, initial_view=view_mode, show_preview=show_preview)
-        if show_menu_bar:
+        if show_menu_bar and not win.show_menu_bar:
             win._toggle_menu_bar()
-        if show_status_bar:
+        if show_status_bar and not win.show_status_bar:
             win._toggle_status_bar()
         win.present()
         return 0

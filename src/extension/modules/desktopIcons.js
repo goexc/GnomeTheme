@@ -22,6 +22,7 @@ import {
     getMonitorWorkArea,
 } from './displayMetrics.js';
 import { getThemeLang, t } from './i18n.js';
+import { cycleNextWallpaperOnce } from './shared/wallpaperSlideshow.js';
 
 const ICON_METRICS = {
     small: {
@@ -117,6 +118,11 @@ export class AeroDesktopIcons {
         this._ctxKeyId = 0;
         this._renameLayer = null;
         this._renameGrab = null;
+        this._slideshowManager = null;
+    }
+
+    setSlideshowManager(mgr) {
+        this._slideshowManager = mgr || null;
     }
 
     _t(key, vars = null) {
@@ -523,6 +529,92 @@ export class AeroDesktopIcons {
                 }
             });
         });
+    }
+
+    _copyFileAsync(srcFile, dstFile, cancellable) {
+        return new Promise((resolve, reject) => {
+            try {
+                srcFile.copy_async(
+                    dstFile,
+                    Gio.FileCopyFlags.NONE,
+                    GLib.PRIORITY_DEFAULT,
+                    cancellable,
+                    null,
+                    (src, res) => {
+                        try {
+                            resolve(src.copy_finish(res));
+                        } catch (e) {
+                            reject(e);
+                        }
+                    }
+                );
+            } catch (e) {
+                reject(e);
+            }
+        });
+    }
+
+    _queryFileInfoAsync(file, attrs, cancellable) {
+        return new Promise((resolve, reject) => {
+            file.query_info_async(
+                attrs,
+                Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+                GLib.PRIORITY_DEFAULT,
+                cancellable,
+                (src, res) => {
+                    try {
+                        resolve(src.query_info_finish(res));
+                    } catch (e) {
+                        reject(e);
+                    }
+                }
+            );
+        });
+    }
+
+    async _copyRecursiveAsync(srcFile, dstFile, cancellable, depth = 0) {
+        if (this._destroyed || cancellable?.is_cancelled?.() || depth > 32)
+            return false;
+
+        const info = await this._queryFileInfoAsync(srcFile, 'standard::type', cancellable);
+        const ftype = info ? info.get_file_type() : Gio.FileType.REGULAR;
+        if (ftype !== Gio.FileType.DIRECTORY) {
+            await this._copyFileAsync(srcFile, dstFile, cancellable);
+            return true;
+        }
+
+        // Prevent copying a directory into itself
+        const srcPath = srcFile.get_path();
+        const dstPath = dstFile.get_path();
+        if (srcPath && dstPath && (dstPath === srcPath || dstPath.startsWith(`${srcPath}/`)))
+            return false;
+
+        await this._makeDirAsync(dstFile, cancellable);
+        let enumerator = null;
+        try {
+            enumerator = await this._enumerateChildrenAsync(srcFile, 'standard::name', cancellable);
+            while (!this._destroyed && !cancellable?.is_cancelled?.()) {
+                const batch = await this._nextFilesAsync(enumerator, 64, cancellable);
+                if (!batch || batch.length === 0)
+                    break;
+                for (const childInfo of batch) {
+                    if (this._destroyed || cancellable?.is_cancelled?.())
+                        return false;
+                    const childName = childInfo.get_name();
+                    if (!childName)
+                        continue;
+                    await this._copyRecursiveAsync(
+                        srcFile.get_child(childName),
+                        dstFile.get_child(childName),
+                        cancellable,
+                        depth + 1
+                    );
+                }
+            }
+        } finally {
+            this._closeEnumeratorAsync(enumerator);
+        }
+        return true;
     }
 
     async _loadPositionsAsync() {
@@ -2043,6 +2135,276 @@ export class AeroDesktopIcons {
         this._layoutAllTiles(true);
     }
 
+    // === Clipboard Paste & Wallpaper Slideshow Helpers (SM-07) ===
+
+    _probeClipboardMimeTypes() {
+        const result = {
+            hasGnomeCopiedFiles: false,
+            hasUriList: false,
+            hasText: false,
+            canPaste: false,
+        };
+        try {
+            const clipboard = St.Clipboard.get_default();
+            if (!clipboard || typeof clipboard.get_mimetypes !== 'function')
+                return result;
+            const mimes = clipboard.get_mimetypes(St.ClipboardType.CLIPBOARD) || [];
+            for (const m of mimes) {
+                const lower = String(m || '').toLowerCase();
+                if (lower === 'x-special/gnome-copied-files')
+                    result.hasGnomeCopiedFiles = true;
+                else if (lower === 'text/uri-list')
+                    result.hasUriList = true;
+                else if (
+                    lower === 'text/plain;charset=utf-8' ||
+                    lower === 'text/plain' ||
+                    lower === 'utf8_string' ||
+                    lower === 'string'
+                )
+                    result.hasText = true;
+            }
+            result.canPaste = result.hasGnomeCopiedFiles || result.hasUriList || result.hasText;
+        } catch (_e) {
+            result.canPaste = false;
+        }
+        return result;
+    }
+
+    _readClipboardContentAsync(clipboard, mimetype) {
+        return new Promise((resolve) => {
+            try {
+                clipboard.get_content(St.ClipboardType.CLIPBOARD, mimetype, (_cb, bytes) => {
+                    try {
+                        if (!bytes) {
+                            resolve('');
+                            return;
+                        }
+                        const data = typeof bytes.get_data === 'function' ? bytes.get_data() : bytes;
+                        if (!data || data.length === 0) {
+                            resolve('');
+                            return;
+                        }
+                        resolve(new TextDecoder('utf-8').decode(data));
+                    } catch (_e) {
+                        resolve('');
+                    }
+                });
+            } catch (_e) {
+                resolve('');
+            }
+        });
+    }
+
+    _readClipboardTextAsync(clipboard) {
+        return new Promise((resolve) => {
+            try {
+                clipboard.get_text(St.ClipboardType.CLIPBOARD, (_cb, text) => {
+                    resolve(typeof text === 'string' ? text : '');
+                });
+            } catch (_e) {
+                resolve('');
+            }
+        });
+    }
+
+    _parseClipboardFileEntries(rawText, isGnomeCopiedFormat = false) {
+        const result = { mode: 'copy', files: [] };
+        if (!rawText || typeof rawText !== 'string')
+            return result;
+
+        const lines = rawText
+            .split(/\r?\n/)
+            .map(l => l.trim())
+            .filter(l => l.length > 0 && !l.startsWith('#'));
+        if (lines.length === 0)
+            return result;
+
+        let startIdx = 0;
+        if (isGnomeCopiedFormat) {
+            const first = lines[0].toLowerCase();
+            if (first === 'cut' || first === 'copy') {
+                result.mode = first;
+                startIdx = 1;
+            }
+        }
+
+        const seenPaths = new Set();
+        const candidateLines = lines.slice(startIdx);
+        for (const line of candidateLines) {
+            let file = null;
+            if (line.startsWith('file://')) {
+                try {
+                    file = Gio.File.new_for_uri(line);
+                } catch (_e) {
+                    file = null;
+                }
+            } else if (!isGnomeCopiedFormat && line.startsWith('/') && GLib.file_test(line, GLib.FileTest.EXISTS)) {
+                file = Gio.File.new_for_path(line);
+            } else if (!isGnomeCopiedFormat) {
+                // Non-path line in plain text -> do not treat as file URI list
+                return { mode: 'copy', files: [] };
+            }
+
+            const path = file?.get_path?.();
+            if (file && path && !seenPaths.has(path) && GLib.file_test(path, GLib.FileTest.EXISTS)) {
+                seenPaths.add(path);
+                result.files.push(file);
+            }
+        }
+        return result;
+    }
+
+    _pasteFromClipboard(clickStageX, clickStageY) {
+        this._pasteFromClipboardAsync(clickStageX, clickStageY).catch((e) => {
+            if (!this._isCancelledError(e))
+                logError(e, '[Aero7-Glass] Failed pasting clipboard contents to Desktop');
+        });
+    }
+
+    async _pasteFromClipboardAsync(clickStageX, clickStageY) {
+        const cancellable = this._ioCancellable;
+        const clipboard = St.Clipboard.get_default();
+        if (!clipboard || this._destroyed)
+            return;
+
+        const clipInfo = this._probeClipboardMimeTypes();
+        let parsed = { mode: 'copy', files: [] };
+        let fallbackPlainText = '';
+
+        if (clipInfo.hasGnomeCopiedFiles) {
+            const raw = await this._readClipboardContentAsync(clipboard, 'x-special/gnome-copied-files');
+            parsed = this._parseClipboardFileEntries(raw, true);
+        }
+        if (parsed.files.length === 0 && clipInfo.hasUriList) {
+            const raw = await this._readClipboardContentAsync(clipboard, 'text/uri-list');
+            parsed = this._parseClipboardFileEntries(raw, false);
+        }
+        if (parsed.files.length === 0 && clipInfo.hasText) {
+            const text = await this._readClipboardTextAsync(clipboard);
+            if (text && text.trim().length > 0) {
+                const textParsed = this._parseClipboardFileEntries(text, false);
+                if (textParsed.files.length > 0)
+                    parsed = textParsed;
+                else
+                    fallbackPlainText = text;
+            }
+        }
+
+        if (this._destroyed || cancellable?.is_cancelled?.())
+            return;
+
+        const tileMinH = this._grid.metrics.tileMinH || this._grid.metrics.tileH;
+        const lx = Math.max(PAD_X, clickStageX - this._workArea.x - this._grid.metrics.tileW / 2);
+        const ly = Math.max(PAD_Y, clickStageY - this._workArea.y - tileMinH / 2);
+        const desiredCell = this._pixelsToCell(lx, ly);
+        const occupied = this._buildOccupiedSetExcluding([]);
+
+        if (parsed.files.length > 0) {
+            GLib.mkdir_with_parents(this._desktopDirPath, 0o755);
+            const pastedIds = [];
+
+            for (const srcFile of parsed.files) {
+                if (this._destroyed || cancellable?.is_cancelled?.())
+                    return;
+                const srcPath = srcFile.get_path();
+                if (!srcPath)
+                    continue;
+
+                const baseName = GLib.path_get_basename(srcPath);
+                if (!baseName)
+                    continue;
+
+                const dstPath = this._uniqueChildPath(this._desktopDirPath, baseName);
+                const rawName = GLib.path_get_basename(dstPath);
+                const dstFile = Gio.File.new_for_path(dstPath);
+
+                const slot = this._findNearestFreeCell(desiredCell.col, desiredCell.row, occupied);
+                occupied.add(`${slot.col},${slot.row}`);
+                const px = this._cellToPixels(slot.col, slot.row);
+                this._positions[`file:${rawName}`] = { col: slot.col, row: slot.row, x: px.x, y: px.y };
+
+                try {
+                    if (parsed.mode === 'cut') {
+                        try {
+                            await this._moveFileAsync(srcFile, dstFile, cancellable);
+                        } catch (moveErr) {
+                            if (this._isCancelledError(moveErr))
+                                return;
+                            const copied = await this._copyRecursiveAsync(srcFile, dstFile, cancellable);
+                            if (copied) {
+                                try { await this._deleteFileAsync(srcFile, cancellable); } catch (_e) { /* keep safe */ }
+                            }
+                        }
+                    } else {
+                        await this._copyRecursiveAsync(srcFile, dstFile, cancellable);
+                    }
+                    pastedIds.push(`file:${rawName}`);
+                } catch (e) {
+                    if (this._isCancelledError(e))
+                        return;
+                    delete this._positions[`file:${rawName}`];
+                    logError(e, `[Aero7-Glass] Failed pasting ${srcPath} to Desktop`);
+                }
+            }
+
+            if (pastedIds.length > 0 && !this._destroyed) {
+                this._savePositions();
+                this._selectedIds.clear();
+                for (const id of pastedIds)
+                    this._selectedIds.add(id);
+                this.refresh();
+            }
+            return;
+        }
+
+        if (fallbackPlainText) {
+            GLib.mkdir_with_parents(this._desktopDirPath, 0o755);
+            const baseName = this._t('desktop.newTextDefault');
+            const targetPath = this._uniqueChildPath(this._desktopDirPath, baseName);
+            const rawName = GLib.path_get_basename(targetPath);
+
+            const slot = this._findNearestFreeCell(desiredCell.col, desiredCell.row, occupied);
+            const px = this._cellToPixels(slot.col, slot.row);
+            this._positions[`file:${rawName}`] = { col: slot.col, row: slot.row, x: px.x, y: px.y };
+            this._savePositions();
+
+            const targetFile = Gio.File.new_for_path(targetPath);
+            const bytes = new TextEncoder().encode(fallbackPlainText);
+            await this._replaceContentsAsync(targetFile, bytes, cancellable);
+
+            if (!this._destroyed) {
+                this._selectedIds.clear();
+                this._selectedIds.add(`file:${rawName}`);
+                this.refresh();
+            }
+        }
+    }
+
+    _triggerNextDesktopBackground() {
+        try {
+            if (typeof this._slideshowManager?.nextWallpaper === 'function') {
+                Promise.resolve(this._slideshowManager.nextWallpaper()).catch((e) => {
+                    if (!this._isCancelledError(e))
+                        logError(e, '[Aero7-Glass] Failed switching to next desktop background');
+                });
+                return;
+            }
+            if (typeof this._slideshowManager === 'function') {
+                Promise.resolve(this._slideshowManager()).catch((e) => {
+                    if (!this._isCancelledError(e))
+                        logError(e, '[Aero7-Glass] Failed switching to next desktop background');
+                });
+                return;
+            }
+            cycleNextWallpaperOnce(this._settings, this._ioCancellable).catch((e) => {
+                if (!this._isCancelledError(e))
+                    logError(e, '[Aero7-Glass] Fallback wallpaper rotation failed');
+            });
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Could not trigger next desktop background');
+        }
+    }
+
     // === Programmatic Helpers (also used for live verification) ===
 
     moveItemToCell(id, col, row) {
@@ -2099,11 +2461,13 @@ export class AeroDesktopIcons {
                 continue;
             }
 
+            const isDisabled = Boolean(entry.disabled);
             const btn = new St.Button({
                 style_class: entry.isDefault ? 'aero7-ctx-item aero7-ctx-item-default' : 'aero7-ctx-item',
                 x_expand: true,
-                reactive: true,
-                track_hover: true,
+                reactive: !isDisabled,
+                can_focus: !isDisabled,
+                track_hover: !isDisabled,
             });
             const row = new St.BoxLayout({
                 orientation: Clutter.Orientation.HORIZONTAL,
@@ -2122,6 +2486,7 @@ export class AeroDesktopIcons {
                 text: entry.label,
                 x_expand: true,
                 y_align: Clutter.ActorAlign.CENTER,
+                ...(isDisabled ? { style: 'color: #8d8d8d;' } : {}),
             });
             row.add_child(lbl);
 
@@ -2130,31 +2495,34 @@ export class AeroDesktopIcons {
                     style_class: 'aero7-ctx-arrow',
                     text: '▸',
                     y_align: Clutter.ActorAlign.CENTER,
+                    ...(isDisabled ? { style: 'color: #9e9e9e;' } : {}),
                 }));
             }
 
             btn.set_child(row);
 
-            if (entry.submenu) {
-                btn.connect('enter-event', () => {
-                    this._openSubMenu(card, btn, entry.submenu);
-                    return Clutter.EVENT_PROPAGATE;
-                });
-                btn.connect('clicked', () => {
-                    this._openSubMenu(card, btn, entry.submenu);
-                });
-            } else {
-                btn.connect('enter-event', () => {
-                    if (this._ctxSubMenu && this._ctxSubMenu._ownerCard === card) {
-                        this._ctxSubMenu.destroy();
-                        this._ctxSubMenu = null;
-                    }
-                    return Clutter.EVENT_PROPAGATE;
-                });
-                btn.connect('clicked', () => {
-                    this._closeContextMenu();
-                    entry.onClick?.();
-                });
+            if (!isDisabled) {
+                if (entry.submenu) {
+                    btn.connect('enter-event', () => {
+                        this._openSubMenu(card, btn, entry.submenu);
+                        return Clutter.EVENT_PROPAGATE;
+                    });
+                    btn.connect('clicked', () => {
+                        this._openSubMenu(card, btn, entry.submenu);
+                    });
+                } else {
+                    btn.connect('enter-event', () => {
+                        if (this._ctxSubMenu && this._ctxSubMenu._ownerCard === card) {
+                            this._ctxSubMenu.destroy();
+                            this._ctxSubMenu = null;
+                        }
+                        return Clutter.EVENT_PROPAGATE;
+                    });
+                    btn.connect('clicked', () => {
+                        this._closeContextMenu();
+                        entry.onClick?.();
+                    });
+                }
             }
 
             card.add_child(btn);
@@ -2256,6 +2624,7 @@ export class AeroDesktopIcons {
         const autoArr = this._settings.get_boolean('desktop-auto-arrange');
         const alignGrid = this._settings.get_boolean('desktop-align-to-grid');
         const showIcons = this._settings.get_boolean('enable-desktop-icons');
+        const clipState = this._probeClipboardMimeTypes();
 
         const entries = [
             {
@@ -2310,6 +2679,12 @@ export class AeroDesktopIcons {
             },
             { sep: true },
             {
+                label: this._t('desktop.paste'),
+                disabled: !clipState.canPaste,
+                onClick: () => this._pasteFromClipboard(stageX, stageY),
+            },
+            { sep: true },
+            {
                 label: this._t('desktop.new'),
                 submenu: [
                     {
@@ -2323,6 +2698,14 @@ export class AeroDesktopIcons {
                 ],
             },
             { sep: true },
+            {
+                label: this._t('desktop.nextBackground'),
+                onClick: () => this._triggerNextDesktopBackground(),
+            },
+            {
+                label: this._t('desktop.screenResolution'),
+                onClick: () => this._launchLocalBin('aero7-control-panel', ['--page=display'], ['gnome-control-center', 'display']),
+            },
             {
                 label: this._t('desktop.gadgets'),
                 onClick: () => this._launchLocalBin('aero7-gadgets'),
@@ -2558,5 +2941,6 @@ export class AeroDesktopIcons {
         this._tileMap.clear();
         this._itemMap.clear();
         this._selectedIds.clear();
+        this._slideshowManager = null;
     }
 }

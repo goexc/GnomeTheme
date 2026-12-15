@@ -1,9 +1,10 @@
 # Aero7 Glass Suite 总开发路线图（Master Roadmap）
 
-> **当前版本**：**`v1.8.0`（Wave 12 全面加固版）** ｜ **更新日期**：2026-12-14  
+> **当前版本**：**`v1.8.0 + M19–M24`（Win7 Aero Glass 96.19% 功能覆盖率 + 裸金属重登双机视觉/60fps 动效精修收官）** ｜ **更新日期**：2026-12-15  
 > **目标平台**：AlmaLinux 10.3 / EL10 & Fedora（GNOME Shell 47–49 / Mutter 49.4 / Wayland / GTK 4.16 / Libadwaita 1.6 / GDM 47）  
 > **配套文档**：
 > - [docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)（总开发纲要、并行协作与物理机实测门禁）
+> - [docs/WIN7_AERO_COVERAGE_MATRIX.md](docs/WIN7_AERO_COVERAGE_MATRIX.md) ｜ [docs/win7_aero_matrix.json](docs/win7_aero_matrix.json)（Windows 7 Aero Glass 90% 功能覆盖率审计矩阵与机器可读账本）
 > - [docs/ROADMAP_ARCHIVE.md](docs/ROADMAP_ARCHIVE.md)（M0–M14 已完结里程碑与 Wave 12 之前历史变更逐字归档）
 > - [ADR-0001](docs/adr/0001-architecture-and-design-locks.md)（永久架构与视觉设计锁 L1–L5）
 > - [ADR-0002](docs/adr/0002-dpi-baseline-and-wave12-remediation.md)（Wave 12 整改决策 L7–L9；L6 已被 ADR-0003 取代）
@@ -31,7 +32,8 @@
   - **M15 / Wave 12**：Phase 0（P0 止血热修）、Phase 1（DPI 基准整理 + 异步化）、Phase 2（六大巨石模块化拆解 + 单源 Token 编译）、Phase 3（测试金字塔 / CI / 文档 / 确定性发包闭环）**全部完成并验收**
   - **M16（渲染管线、动作特效与性能优化专项）**：**已完成并验收（2026-12-14，`M16.1–M16.5` 全量交付物理机实测通过）**
   - **M17（物理机 2K 实测视觉与交互保真精修）**：**全部完成并验收（2026-12-14，`M17.1–M17.4` 全项收口）**（已完成 Aero 大/特大指针系统方案、GTK4 文字锐度修复、任务栏图标悬停左右微边框 1:1 校准、桌面图标悬停/选中框近正方形动态高度与四边等粗边框 1:1 校准）
-  - **M18（ADR-0003 收口：100% 整数物理缩放锁、Win7 125% UI 逻辑基准与清晰字体管线）**：**全部完成并验收（2026-12-14，`M18.1–M18.4` 全量交付并在局域网裸金属 2K 物理机 `1.0×` 整数缩放实测通过，全仓 265/265 单元测试全绿）**
+  - **M18（ADR-0003 收口：100% 整数物理缩放锁、Win7 125% UI 逻辑基准与清晰字体管线）**：**全部完成并验收（2026-12-14，`M18.1–M18.4` 全量交付并在局域网裸金属 2K 物理机 `1.0×` 整数缩放实测通过，全仓 270/270 单元测试全绿）**
+  - **M19–M23（Windows 7 Aero Glass 90%+ 规范驱动多模块并行冲刺期）**：**M19–M23 全部 4 期（Wave 1–4）开发与本地全仓 348/348 单元测试已完结（2026-12-15）** — 基于 [WIN7_AERO_COVERAGE_MATRIX.md](docs/WIN7_AERO_COVERAGE_MATRIX.md) 与 Win7 静态/动态/光学自动取证闭环，有效范围覆盖率已从 **`68.52%` → `74.13%` (M19) → `83.77%` (M20) → `92.05%` (M21 🎯 突破 90%) → `96.19%` (M22+M23)**（含平台边界项全量口径亦达 **`91.89%`**，`missing = 0`），正在进入裸金属物理机全量部署、自主重登与双机静态/60fps 动态真机核验阶段。
 
 ---
 
@@ -169,31 +171,76 @@
   - 从本地 Win7 Ultimate SP1 参考机提取 `msyh.ttf` / `msyhbd.ttf` / `consola*.ttf` / `simsun.ttc` 并经 `win_asset_converter.py`（新增 `.ttc` 支持）汇总全部 15 枚 Win7 字体至 gitignored `local-assets/fonts/`；优化 `65-aero7-win7-fonts.conf` 规则优先级，物理机 `fc-match` 实测确认 `sans-serif:lang=zh-cn` 命中 `Microsoft YaHei (hintfull)` + `Segoe UI (hintfull)` + `Noto Sans CJK SC (hintslight)`、`monospace` 命中 `Consolas (hintfull)`；
   - 修正 `install.sh` 对 Mutter 49 树状 `gdctl show` 输出的解析并在局域网裸金属物理机完成 `--with-gdm` 全量部署，确认 `gdctl show` 为 **`Scale: 1.0`**、`text-scaling-factor=1.25 (120 DPI / 15px)`、`verify` `failures=0`；经 `kmsgrab` 无损采集控制面板「显示」/「字体」、资源管理器、任务管理器及任务栏/桌面图标并做 **2×/3× 像素放大验收**，中英文字形与 125% UI 比例 1:1 锐利达标，已留痕至 [docs/PERFORMANCE_LOG.md](docs/PERFORMANCE_LOG.md)。
 
+### M19–M23：Windows 7 Aero Glass 90%+ 规范驱动冲刺期（`68.52% → 74.13% → 83.77% → 92.05% → 96.19% [当前]`） — `✅ Wave 1–4 全部开发完成（2026-12-15）`
+> **协同治理与已锁定范围决策（2026-12-15）**：
+> - **推进节奏**：稳健逐期 **`Wave 1 (M19 ✅) → Wave 2 (M20 ✅) → Wave 3 (M21 ✅，突破 90%) → Wave 4 (M22 + M23 并发 ✅)`**，每期严格执行 **Gate 0（Win7 Oracle 取证 + 契约与枢纽预冻结）→ 3–5 路文件互斥并行 Track → Gate 1（枢纽接线收口 + 全仓预检/单测 + 覆盖率刷新）**；
+> - **范围锁定**：`TB-05` 在 M20 交付**底/顶双边停靠 + 自动隐藏 + 小图标模式 + 锁定/解锁多行调高**（左/右竖向任务栏拆出后置）；新增原生弹窗统一挂载于 `src/apps/controlpanel/dialogs/` 与 `src/apps/common/`（仅 `fontview` 暴露独立 CLI 包装器 `aero7-fontview` 与字体 MIME 关联）；
+> - **实时量化验收**：每期完成后同步更新 [docs/win7_aero_matrix.json](docs/win7_aero_matrix.json) 并运行 `python .agents/skills/aero7-deploy-verify/scripts/win7_coverage_report.py --strict`（实测达 **`96.19%`**）。
+
+#### M19：DWM 特效完备、全量 Win7 快捷键与 `Win+P` 投影玻璃浮层（实测 `68.52% → 74.13%`，`+5.61 pt`，`dwm_effects` 达 `97.00%`） — `✅ 已完成并同步物理机（2026-12-15）`
+- [x] **M19.1（Track M19-A：`DWM-03 / DWM-04 / DWM-06`）**：在 `aeroEffects.js` / `windowGlass.js` / `aeroPeek.js` 补齐窗口最大化/还原 `size-change` 195ms DWM 弹性玻璃过渡动画与 `_sizeChangingActors` 同步、上下边缘双击垂直拉伸（Aero Stretch，`set_maximize_flags` GNOME 49 / `maximize` 47–48 兼容）与 `Win+Down` 二段行为（先还原、再最小化）、以及 `Win+Space` 键盘 Aero Peek 透视桌面与最小化窗缩略图实体克隆预览。
+- [x] **M19.2（Track M19-B：`DWM-07 / DWM-08 / DWM-10`）**：升级 `flip3d.js`（支持按住 `Super+Tab` 松开提交 + 独立 `Win+Ctrl+Tab` 驻留）与 `altTabSwitcher.js`（接管 `cycle-windows`/`cycle-windows-backward` 实现 `Alt+Esc` 瞬时 Z-Order 轮换）；新建独立 `src/extension/modules/win7Shortcuts.js` 集中承载 `Win+1..9`（含 Shift/Ctrl/Alt）、`Win+T`、`Win+B`、`Win+Home`、`Win+D`、`Win+M`/`Win+Shift+M`、`Win+Pause`、`Win+G`，并经 `taskbar.js` 与 `extension.js` 完成零泄漏对称接线。
+- [x] **M19.3（Track M19-C：`DWM-09` & 回归守卫）**：对照 Win7 Oracle 真源（`DisplaySwitchUIWnd` `882×186px @ 125%`）新建 `src/extension/modules/displaySwitchFlyout.js` 实现 1:1 `Win+P` 4 卡片毛玻璃居中浮层（Cairo 矢量图标 + Mutter `DisplayConfig` D-Bus 异步查询/切换 + 5 语言 `winp.*` 文案 + `.aero7-winp-*` 纯 `9pt` 单阴影 CSS）；新建 `tests/test_m19_dwm_and_shortcuts.py`（14/14，含 Node.js ESM 真运行时测试）并同步裸金属物理机通过 `verify` (`failures=0`)。
+
+#### M20：任务栏 Superbar 深度交互、进度/角标/提醒、原生 3 标签属性与经典气球通知（实测 `74.13% → 83.77%`，`+9.64 pt`） — `✅ 已完成（2026-12-15）`
+- [x] **M20.1（Track M20-A：`TB-03 / TB-06 / TB-07`）**：新建 `shared/taskbarLauncherEntry.js`（`Unity.LauncherEntry` 绿/黄/红/不定态进度条与计数角标 + `demands-attention` 橙色闪烁）、`shared/mprisThumbnailBar.js`（缩略图 MPRIS 控制栏）、`shared/iconDominantColor.js`（图标像素主色提取）及 `aeroPeek.js` 超 6 窗竖排文本列表回退。
+- [x] **M20.2（Track M20-B：`TB-08 / TB-09` 菜单侧）**：升级 `shared/taskbarJumpList.js` 支持 `recently-used.xbel` 最近文档、`.desktop Actions` 任务段、单条目固定，以及任务栏右键层叠/堆叠/并排窗口与锁定任务栏。
+- [x] **M20.3（Track M20-C：`TB-12 / SM-07`）**：新建 `shared/balloonTip.js`（托盘区尖角语音气球通知）与 `shared/wallpaperSlideshow.js`（壁纸幻灯片定时轮换引擎），桌面右键补齐「屏幕分辨率」「粘贴」「下一个桌面背景」。
+- [x] **M20.4（Track M20-D：`TB-09 / SM-05 / TB-12` 弹窗侧 + Gate 1 `TB-02 / TB-04 / TB-05`）**：新建 `controlpanel/dialogs/taskbar_props_dialog.py` 原生 3 标签「任务栏和「开始」菜单属性」（含 3 态通知区域图标管理）；收口期在 `taskbar.js` 落地 3 层右缘叠片、按钮拖拽重排、底/顶双边停靠、自动隐藏、小图标与锁定多行调高（左/右竖排后置）及上拉 Jump List 手势。
+
+#### M21：Win32 控件动效精修、公共原语补全与开始菜单深度交互（实测 `83.77% → 92.05%` 🎯 突破 90%，`+8.28 pt`） — `✅ 已完成（2026-12-15）`
+- [x] **M21.1（Track M21-A：`CTL-02 / CTL-03 / CTL-04 / CTL-05 / CTL-06`）**：按 `win7_uxtheme.json` 实测毫秒值（`225/1000/635/1275/750ms`）落地默认按钮 2000ms 蓝色脉冲呼吸动画、Win7 浅渐变 `#767676` Tooltip、`1px dotted` 焦点虚线框、GTK3 进度条扫光与 `.paused`/`.error` 态、通用 `searchentry`/GTK3 ComboBox/步进滚动条与 `filechooser` 样式。
+- [x] **M21.2（Track M21-B：`CTL-07 / CTL-08`）**：新建 `common/aero7_dialogs.py`（完整 `Aero7TaskDialog` 含 CommandLink/详情展开/验证框 + `Aero7AboutWindowsDialog (winver)`）与 `common/aero7_controls.py`（`Win32SplitButton`/`Win32ComboBox`/`Win32MenuBarController`）；升级 `Win32MenuPopover` 全键盘导航/助记符/对角移动宽限与 `Alt+Space` 系统菜单。
+- [x] **M21.3（Track M21-C：`SM-02 / SM-03 / SM-04`）**：新建 `shared/startMenuTree.js` 实现开始菜单「所有程序」分类折叠文件夹树、条目右键菜单、独立固定列表/频率 MFU/拖拽固定/新程序淡橙高亮，以及搜索匹配词 Pango 加粗高亮与直接运行命令。
+- [x] **M21.4（Track M21-D：`APP-09` & M21 测试）**：修复 `aero7_run.py` `mmsys.cpl` 指向原生声音弹窗，补齐 `main.cpl`/`services.msc`/`msconfig`/`resmon`/`fonts`/`dpiscaling`/`shell:*` 别名、`%VAR%` 展开、`Ctrl+Shift+Enter` 提权运行与 `winver` 接线。
+
+#### M22：文件资源管理器与任务管理器（Win10 锁）日用深度交互收口（实测 `92.05% → 93.42%`，`+1.37 pt`） — `✅ 已完成（2026-12-15）`
+- [x] **M22.1（Track M22-A：`APP-02`）**：Explorer 补齐偏好/列宽持久化、`Ctrl+Z/Y` 撤销重做栈、异步递归搜索与地址栏绿条、内联 F2 重命名、驱动器右键、多选聚合属性、Details 框选、原生 `Open With` / `Send To` 与全套快捷键。
+- [x] **M22.2（Track M22-B：`APP-03`）**：TaskMgr（严守 Win10 六标签永久锁）修复 `Hide when minimized` 与经 `org.aero7.ShellBridge` D-Bus 实现 Wayland 原生 `Always on top`、补齐列头「选择列」、内存/磁盘/网络独立数值/百分比切换、性能/服务底链与完整键盘助记符。
+
+#### M23：控制面板去 GNOME 外跳化与 7 大经典附件终极打磨（实测 `93.42% → 96.19%`，`+2.77 pt`） — `✅ 已完成（2026-12-15）`
+- [x] **M23.1（Track M23-A：`APP-05 / TB-11`）**：新建原生 `timedate_dialog.py`、`keyboard_dialog.py`、`fontview_dialog.py`（含 `aero7-fontview` 包装器与 `.ttf/.otf/.ttc` MIME 对称注册）、显示页原生 `gdctl` 分辨率/刷新率切换（锁定 `--scale 1`）、`intl.cpl` 持久化及任务栏时钟飞出链接与月/年/十年三级缩放。
+- [x] **M23.2（Track M23-B：`APP-06 / APP-10 / APP-12`）**：PhotoViewer 修复 `Ctrl+C` 复制图像纹理、补动态 GIF/EXIF/设为壁纸/幻灯片菜单/旋转保存提示；Snipping 补未保存关闭确认/打印/发送截图/隐藏提示与凿尖画笔；Shutdown 补收起态下拉首字母快选（`S/R/L/U`）。
+- [x] **M23.3（Track M23-C：`APP-07 / APP-08 / APP-11`）**：Calc 补 `Alt+4` 统计模式/科学程序员全快捷键/历史编辑/持久化；Notepad 补 `.LOG` 自动时间戳与 `Win32MenuPopover` 编辑器右键；Gadgets 补透明度/置顶/Wayland 坐标 `org.aero7.ShellBridge` 持久化/时钟 8 表盘与选项弹窗。
+
+#### M24：裸金属双机实测静态、光学与 60fps 动效 1:1 复刻精修 — `✅ 已完成并在裸金属重登复验（2026-12-15）`
+> **立项依据**：完成 M19–M23 全量部署并在裸金属物理机自主注销/经 GDM Win7 LogonUI 重新登录后，对照 Windows 7 Ultimate SP1（`2560×1440 @ 125%`）完成 14 组无损静态场景、2×/3× 像素局部放大及 6 组 60fps 双机 Filmstrip 审计，收敛出以下 7 项明确可执行的视觉、光学与动效差距并全量落地：
+- [x] **M24.1（开始菜单新程序高亮去误报 & 实时 5 语言应用名）**：修复 `startMenuTree.js` 刚部署即把内置 `org.aero7.*` 应用标橙的问题（引入 `baselineMs` 基准与内置系统应用排除，且 `startMenu.js` 仅对非固定真实新装应用高亮），并新增 `resolveLocalizedAppName()` 按 `theme-language` 动态读取 `.desktop` 的 `Name[zh_CN/zh_TW/ja/ko]` 消除左栏英文/右栏中文混排；将 `.aero7-start-new-program` 调柔至 Win7 淡香槟金（`#fffaf0 → #fee9bd`）。
+- [x] **M24.2（`Win+P` 玻璃外框、卡片高度、分隔线与淡入时长 1:1 校准）**：对照 `win7_win-p.png` 将 `displaySwitchFlyout.js` 外框增厚至 Win7 `10px` 透亮毛玻璃（`FRAME_PAD_96DPI=8.0`）、默认隐藏底部提示文案释放 4 张竖卡片完整高度、增补卡片间 `#d6dde6` 1px 竖向细分隔线与更大 `104×64` Cairo 图标，选中卡渐变调至 `#e3f0fd → #b7d6f5`，弹出时长收紧至 `80ms`。
+- [x] **M24.3（光学毛玻璃 & 开始菜单比例精修）**：对照 `win7_optics_report.json` 与 3× 局部对比图，柔和化 `glassShader.js` 任务栏顶边 1px 白色内高光（`0.58` 混色 / `0.36` 透明度），提升开始菜单/飞出玻璃蓝宝石通透度（去灰暗泥感），并将开始菜单头像外框调至 Win7 `73px`、壳高 `590px`、时钟飞出外框扩至 `8px`。
+- [x] **M24.4（动效时长 & 原生弹窗细节收口）**：收紧开始菜单开关淡入至 `75ms`、`aeroEffects.js` 最大化/还原至 `175ms` 对齐 Win7 DWM 节奏；修复 `timedate_dialog.py` 日期星期名 5 语言本地化（消除 `(Tuesday)`）与 `aero7_dialogs.py` `winver` 在 `WAYLAND_DISPLAY` 下准确识别 `GNOME 49 (Wayland)`。
+
 ---
 
-## 五、活跃并行工作轨道（M16、M17 & M18 零冲突分轨）
+## 五、活跃并行工作轨道（M19–M23 零冲突分轨矩阵）
 
-> 历史 M1–M14 已收口并行分轨表见 [docs/ROADMAP_ARCHIVE.md#historical-tracks](docs/ROADMAP_ARCHIVE.md#historical-tracks)。**协同提示**：`Track Fix-4` 仅限桌面图标区块，`M18` 三条并行轨道按「应用代码 / 测试与文档 / BYOA 与实机验收」完全切分，与 `Track Fix-4` 零文件冲突。
+> 历史 M1–M14 已收口并行分轨表见 [docs/ROADMAP_ARCHIVE.md#historical-tracks](docs/ROADMAP_ARCHIVE.md#historical-tracks)；M16–M18 已全量完结收口（详见上文与变更历史）。  
+> **枢纽文件串行红线**：`gschema.xml`、`extension.js`、`i18n.js`、`stylesheet.css`、`aero7-tokens.json`、`aero7_window.py`、`build.py`/`install.sh`、`ROADMAP.md` 由协调者在 **Gate 0 预冻结** 与 **Gate 1 统一接线**，严禁并发 Track 同时修改。
 
-| 阶段 | 并行轨道 | 独占修改文件边界 | 对应任务与验收要点 |
+| 阶段 | 并行轨道 | 独占修改/新建文件边界 | 对应条目与验收要点 |
 | :--- | :--- | :--- | :--- |
-| **M16（已收口）** | **Track Perf-1（着色器缓存与窗口动效）** | `src/extension/modules/glassShader.js`、`src/extension/modules/windowGlass.js`、`src/extension/modules/aeroEffects.js` | **M16.1（Shader）+ M16.3 + M16.5（管线）**：`vfunc_get_static_shader_source()` 类级缓存、按需 `_resolveTargetMetrics`、拖动/缩放模糊自适应降载、窗口打开/关闭/最小化/还原 DWM 动效与 P2 预模糊壁纸缓存 |
-| **M16（已收口）** | **Track Perf-2（Shell 弹窗复用与热路径）** | `src/extension/modules/startMenu.js`、`src/extension/modules/aeroPeek.js`、`src/extension/modules/taskbar.js`、`src/extension/modules/flip3d.js`、`src/extension/modules/altTabSwitcher.js` | **M16.1（日志清零）+ M16.2**：Start Menu / Aero Peek 池化常驻复用、Taskbar Hot-Track 纯 GPU 化、Flip 3D 显存背景 `Clutter.Clone` 复用与 St CSS `background-size: cover` 告警清零 |
-| **M16（已收口）** | **Track Perf-3（运行调优、文档与回归测试）** | `src/scripts/install.sh`、`src/scripts/uninstall.sh`、`docs/PERFORMANCE_TUNING.md`、`docs/PERFORMANCE_LOG.md`、`tests/test_m16_performance_and_motion.py` | **M16.4 + M16.5（守卫）**：无硬件 Vulkan 时对称配置 `GSK_RENDERER=ngl`、沉淀物理机/虚拟化性能调优文档、维护物理机性能实测台账、落地着色器缓存与启停零泄漏性能回归守卫测试 |
-| **M17（已完成）** | **Track Fix-1（大/特大 Aero 指针系统方案）** | `src/assets/generators/cursors_sounds.py`、`src/tools/win_asset_converter.py`、`src/tools/byoa_local_override.py`、`src/scripts/build.py`、`src/apps/controlpanel/backend/hardware_backend.py`、`src/apps/controlpanel/dialogs/mouse_dialog.py`、`src/apps/controlpanel/pages/hardware_pages.py`、`src/apps/controlpanel/cp_i18n.py` | **M17.1（已完成）**：开源 + BYOA 双轨补齐 `Aero7-Cursors-Large` / `Aero7-Cursors-XL` 主题包与安装回滚对称，在鼠标属性中完整呈现「大」「特大」系统方案（5 语言） |
-| **M17（已完成）** | **Track Fix-2（125% 分数缩放 GTK4 文字锐度）** | `tokens/aero7-tokens.json`、`src/apps/common/aero7_window.py`、`src/apps/common/aero7_chrome.css`、`src/apps/controlpanel/controlpanel.css`、`src/explorer/explorer.css`、`src/taskmgr/taskmgr.css`、`src/scripts/install.sh`、`src/scripts/uninstall.sh` | **M17.2（已完成）**：全量 CSD 阴影 `mod 4 == 0` 对齐 + 窗口网格对齐 + GTK 4.16 手动 Hinting 对称固化，根治 125% 文字模糊 |
-| **M17（已完成）** | **Track Fix-3（任务栏悬停效果 1:1 校准）** | `src/extension/modules/taskbar.js` | **M17.3（已完成）**：对照 Win7 `aero.msstyles` `IMAGE_1014` 区分「未运行固定图标悬停（隐约左右渐隐边框 + Hot-Track 光晕）」与「运行/聚焦选中块」 |
-| **M17（已完成）** | **Track Fix-4（桌面图标悬停框比例与边框校准）** | `src/extension/modules/desktopIcons.js`、`src/extension/modules/displayMetrics.js`、`src/extension/stylesheet.css`、`tests/test_m17_baremetal_visual_parity.py` | **M17.4（已完成）**：桌面图标三档近正方形动态高度（`88×76` / `96×88` / `116×108`，双行展开无裁切）+ 四边等粗 1px 细边框与单层 `inset 0 0 0 1px` 对称内高光 |
-| **M18（已收口）** | **Track ADR3-1（10 大 GTK4 应用 125% 基准对齐）** | `src/apps/**/*.py`、`src/apps/**/*.css`、`src/explorer/`、`src/taskmgr/` | **M18.1（已完成）**：将全部 10 大原生 GTK4 应用默认窗口尺寸（含 Shutdown `628×310` / `90px` 横幅）、侧栏/图标/控件间距对齐 Win7 125% 基准，严守 `9pt` 防双重缩放与控制面板 5 档离散字号 UI |
-| **M18（已收口）** | **Track ADR3-2（ADR-0003 测试契约与治理文档同步）** | `tests/test_m18_*.py`、`tests/test_shell_compat_and_symmetry.py`、`tests/test_release_and_compat.py`、`tests/test_wave12_phase1_dpi_and_async.py`、`tests/test_m12_*.py`、`tests/test_m13_*.py`、`tests/test_m14_*.py`、`AGENTS.md`、`docs/DEVELOPMENT_CHARTER.md`、`README.md`、`.agents/skills/*/references/` | **M18.2 + M18.3（已完成）**：将旧 ADR-0002 96-DPI 断言切换为 ADR-0003 L10–L12 契约守卫并新增 `test_m18`（全仓 256/256 全绿）；同步所有治理规范、README 与浏览器/Qt/1080p 适配指南 |
-| **M18（已收口）** | **Track ADR3-3（BYOA 字体补齐与物理机 100% 实机验收）** | `src/tools/win_asset_converter.py`、`src/themes/fontconfig/65-aero7-win7-fonts.conf`、`local-assets/fonts/`（gitignored）、`docs/PERFORMANCE_LOG.md` | **M18.4（已完成）**：提取本地 BYOA 15 枚 Win7 字体（含 `msyh*`/`consola*`/`simsun.ttc`），确认物理机 `2560×1440 @ 100% (1.0×)` + `text-scaling-factor=1.25` + `fc-match` 分级 Hinting 生效，完成 2×/3× 无损抓图验收并留痕 |
+| **Wave 1: M19（已收口）** | **Track M19-A（DWM 动效与 Snap/Peek）** | `src/extension/modules/aeroEffects.js`、`src/extension/modules/aeroPeek.js`、`src/extension/modules/windowGlass.js` | `DWM-03 / DWM-04 / DWM-06`（已完成）：最大化 `size-change` 玻璃过渡、垂直拉伸、`Win+Down` 二段最小化、`Win+Space` Peek 与最小化窗预览 |
+| **Wave 1: M19（已收口）** | **Track M19-B（切窗与全局快捷键总线）** | `src/extension/modules/win7Shortcuts.js`（新建）、`src/extension/modules/flip3d.js`、`src/extension/modules/altTabSwitcher.js`、`src/extension/modules/desktopMode.js` | `DWM-07 / DWM-08 / DWM-10`（已完成）：Flip 3D 按住释放与 `Win+Ctrl+Tab`、`Alt+Esc` 轮换、`Win+1..9/T/B/Home/D/M/Pause/G` 全局键绑与零泄漏清理 |
+| **Wave 1: M19（已收口）** | **Track M19-C（`Win+P` 投影浮层与测试）** | `src/extension/modules/displaySwitchFlyout.js`（新建）、`tests/test_m19_dwm_and_shortcuts.py`（新建） | `DWM-09`（已完成）：1:1 `882×186px @ 125%` 4 卡片毛玻璃浮层、Mutter `DisplayConfig` D-Bus 切换与 M19 全项单元测试（14/14） |
+| **Wave 2: M20** | **Track M20-A（进度/提醒/MPRIS/主色）** | `src/extension/modules/shared/{taskbarLauncherEntry,mprisThumbnailBar,iconDominantColor}.js`（新建）、`src/extension/modules/aeroPeek.js` | `TB-03 / TB-06 / TB-07`：`LauncherEntry` 进度角标与橙色闪烁、MPRIS 缩略图栏、图标主色提取、超 6 窗列表回退 |
+| **Wave 2: M20** | **Track M20-B（Jump List 与窗口排列）** | `src/extension/modules/shared/taskbarJumpList.js` | `TB-08 / TB-09`：最近文档/Tasks/单项固定、层叠/堆叠/并排窗口、锁定任务栏 |
+| **Wave 2: M20** | **Track M20-C（气球通知与壁纸幻灯片）** | `src/extension/modules/shared/{balloonTip,wallpaperSlideshow}.js`（新建）、`actionCenterFlyout.js`、`desktopIcons.js` | `TB-12 / SM-07`：尖角 Balloon Tip、壁纸幻灯片引擎、桌面右键分辨率/粘贴/下一张壁纸 |
+| **Wave 2: M20** | **Track M20-D（原生任务栏属性 & 测试）** | `src/apps/controlpanel/dialogs/taskbar_props_dialog.py`（新建）、`pages/home_pages.py`、`tests/test_m20_*.py`（新建）；Gate 1 收口 `taskbar.js` | `TB-09 / SM-05 / TB-02 / TB-04 / TB-05`：原生 3 标签属性弹窗 + 3 层叠片、拖拽重排、底/顶停靠、自动隐藏、小图标、锁定多行调高 |
+| **Wave 3: M21** | **Track M21-A（Win32 控件 CSS 与动效）** | `src/themes/{gtk-4.0,gtk-3.0,gnome-shell}/*.tmpl`、`src/apps/common/aero7_chrome.css` | `CTL-02..06`：默认按钮蓝光呼吸脉冲、Tooltip、焦点虚线框、GTK3 进度条与黄/红态、FileChooser |
+| **Wave 3: M21** | **Track M21-B（公共 Win32 对话框与原语）** | `src/apps/common/{aero7_dialogs,aero7_controls}.py`（新建）、`aero7_window.py`（Gate 1 收口） | `CTL-07 / CTL-08`：完整 `TaskDialog`/`winver`/`SplitButton`/`ComboBox`/`MenuBarController`、`Win32MenuPopover` 键盘导航与 `Alt+Space` |
+| **Wave 3: M21** | **Track M21-C（开始菜单树/右键/搜索）** | `src/extension/modules/shared/startMenuTree.js`（新建）、`src/extension/modules/startMenu.js` | `SM-02 / SM-03 / SM-04`：所有程序文件夹树、右键菜单、独立置顶/MFU/新程序高亮、搜索加粗高亮与直接运行 |
+| **Wave 3: M21** | **Track M21-D（Run 升级与 M21 测试）** | `src/apps/run/aero7_run.py`、`tests/test_m21_*.py`（新建） | `APP-09`：修 `mmsys.cpl`、补全别名与 `%VAR%`、`Ctrl+Shift+Enter` 提权、接入 `winver` |
+| **Wave 4: M22+M23** | **Track M22-A/B + Track M23-A/B/C（5 轨并发）** | `src/explorer/`、`src/taskmgr/`、`src/apps/controlpanel/dialogs/{timedate,keyboard,fontview}_dialog.py`、`src/apps/{photoviewer,snipping,shutdown,calc,notepad,gadgets}/` | `APP-02/03/05..12 / TB-11`：10 大原生应用日用深度交互、去 GNOME 外跳化与 `fontview` 字体查看安装全收口 |
 
 ---
 
 ## 六、路线图维护与近期变更记录
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表；更早的 Wave 12 之前变更记录（`v1.8.0 / M14` 至首期基线 `9116b8e`）已完整归档至 [docs/ROADMAP_ARCHIVE.md#historical-changelog](docs/ROADMAP_ARCHIVE.md#historical-changelog)。
-- **近期变更历史（Wave 12、M16、M17 & M18）**：
+- **近期变更历史（M19、M18、M17、M16 & Wave 12）**：
+  - `2026-12-15 (M24 裸金属全量部署、自主注销重登与 Win7 双机静态/60fps 动效审计精修收官)`：在局域网裸金属物理机完成 M19–M23 全量 `--with-gdm` 部署并优雅注销桌面会话、抓拍验证真实 GDM Win7 LogonUI 后自主重登激活全部新版 Wayland ESM 模块（`org.aero7.ShellBridge` 在线、`Scale: 1.0`、5 项在线宿主服务零中断）；对标 Win7 SP1（`2560×1440 @ 125%`）完成 14 组静态场景、2×/3× 像素局部放大与 6 组 60fps 双机 Filmstrip 审计，并立即立项执行 **M24（M24.1–M24.4）**：① 清零开始菜单刚部署时的 6 项橙色新程序误报并实现 `resolveLocalizedAppName()` `.desktop` 5 语言实时中文应用名对齐；② 将 `Win+P` 浮层升级至 10px 透亮毛玻璃外框 + 4 张全高卡片 + 竖向细分隔线 + 80ms 淡入（`within_8px` 像素一致率 `+10.15 pt`，60fps 实测活跃时长 `16.7ms` 对齐 Win7 `25.3ms`）；③ 柔和化任务栏顶边 1px 白色内高光、提升开始菜单/飞出玻璃蓝宝石通透度并校准 73px 头像/590px 菜单高/8px 时钟飞出框；④ 收紧开始菜单（75ms）与最大化/还原（175ms）动效，修复 `timedate.cpl` 星期名 5 语言本地化与 `winver` `WAYLAND_DISPLAY` 会话探测；同步物理机再次重登复验 `verify` `failures=0`、`journalctl` 0 错 0 警，详录见 [docs/PERFORMANCE_LOG.md](docs/PERFORMANCE_LOG.md)。
+  - `2026-12-15 (Wave 2–4 M20–M23 全量多轨并发收口：Win7 Aero Glass 有效覆盖率 74.13% → 96.19%，348/348 单测全绿)`：按 Gate 0/1 稳健逐期完成 **Wave 2 (`M20`)**、**Wave 3 (`M21`)** 与 **Wave 4 (`M22 + M23`)** 共 13 条零冲突并行轨道：① **M20** 落地 `taskbarLauncherEntry.js` / `mprisThumbnailBar.js` / `iconDominantColor.js` / `balloonTip.js` / `wallpaperSlideshow.js`、Jump List XBEL/Tasks/单条目固定、窗口层叠/堆叠/并排排列、3 层叠片/拖拽重排/底顶停靠/自动隐藏/小图标/多行调高及原生 3 标签 `taskbar_props_dialog.py`（覆盖率 `83.77%`）；② **M21** 按 Win7 `UxTheme.dll` 毫秒实测落地 2000ms 默认按钮蓝光脉冲呼吸、Win7 浅灰渐变 Tooltip、焦点虚线框、GTK3 进度条扫光与 `.paused/.error`、公共 `aero7_dialogs.py`（`Aero7TaskDialog` / `winver`）与 `aero7_controls.py`、`startMenuTree.js` 分类折叠树/6 项右键/独立置顶与 72h 新程序高亮/Pango 加粗搜索及 `aero7_run.py` 别名提权升级（覆盖率 **`92.05%` 🎯 突破 90%**）；③ **M22+M23** 落地 `org.aero7.ShellBridge` Wayland 窗口管理 D-Bus 桥接、Explorer 偏好持久化/撤销栈/递归绿条搜索/内联 F2/`open_with_dialog.py`/多选属性、TaskMgr Win10 锁内 `Always on top`/`Hide when minimized` SNI/选择列/多维百分比、原生 `timedate_dialog.py`/`keyboard_dialog.py`/`fontview_dialog.py`（含 `aero7-fontview` 对称安装与 MIME）、时钟飞出三级日历缩放与 7 大经典附件终极打磨（覆盖率跃升至 **`96.19%`**，`missing=0`，全仓 `preflight.py --strict-i18n` 0 错 0 警、`348/348` 单元测试全绿）。
+  - `2026-12-15 (建立 Win7 90% 覆盖率规范矩阵 + 静态/动态/光学 Oracle 闭环 + Wave 1 M19 三轨并行收口：覆盖率 68.52% → 74.13%)`：① 落地 [docs/win7_aero_matrix.json](docs/win7_aero_matrix.json)、[docs/WIN7_AERO_COVERAGE_MATRIX.md](docs/WIN7_AERO_COVERAGE_MATRIX.md) 与 `win7_coverage_report.py`，将 Aero7 主套件按官方 WUXG/DWM/Win7 手册拆为 6 大域 57 有效项（+4 平台边界）并冻结 M19–M23 冲刺路线图；② 落地零第三方依赖的 Win7 Oracle（`win7_oracle.cs`）、纯 stdlib 图像对比/Filmstrip/玻璃光学反演分析器（`visual_diff.py`）与 `remote_ops.ps1` 60fps 裸金属动态采集闭环，实测直读 Win7 `UxTheme.dll` 毫秒过渡（PushButton `225/1000/150/1000ms`）与 DWM Active/Backdrop 光学反演（$\alpha \approx 0.258 / 0.075$、$\sigma \approx 3.45 / 2.8\text{ px}$）；③ 按 Gate 0 契约（[docs/M19_DWM_SHORTCUTS_CONTRACT.md](docs/M19_DWM_SHORTCUTS_CONTRACT.md)）三轨零冲突并行交付 **M19（M19.1–M19.3）**：最大化/还原 195ms DWM 玻璃过渡、垂直拉伸与 `Win+Down` 二段最小化、`Win+Space` Aero Peek 与最小化窗实体预览、Flip 3D 按住释放与 `Win+Ctrl+Tab`、`Alt+Esc` 瞬时 Z-Order 轮换、`win7Shortcuts.js` 全套 `Win+1..9/T/B/Home/D/M/Pause/G` 以及 1:1 `882×186@125%` `displaySwitchFlyout.js` (`Win+P` + Mutter `DisplayConfig` D-Bus)；④ 新增 `tests/test_win7_oracle_and_coverage.py`（4/4）与 `tests/test_m19_dwm_and_shortcuts.py`（14/14），全仓 `preflight.py --strict-i18n` 0 错 0 警、`js_outline.py --check` 27/27 JS 全绿、同步裸金属物理机 `verify` `failures=0`（Wayland Shell 扩展 ESM 更新于下次会话重登激活），覆盖率跃升至 **`74.13%`**（`dwm_effects` 达 **`97.00%`**）。
   - `2026-12-14 (M17.4 与 M18 四轨并行收口：桌面图标正方形等粗边框校准 + 10 大 GTK4 应用与 9 份 Skill/治理文档深度精修 + 物理机 2K@100% 实机验收)`：并行完成 **M17.4（`Track Fix-4`）** 与 **M18 深度精修（`Track ADR3-1/2/3`）** 并完成裸金属物理机全量 `--with-gdm` 部署与实机验收：① 桌面图标三档升级动态近正方形高亮框（小 `88×76` / 中 `96×88` / 大 `116×108`，双行展开无裁切），去除 `border-top-color` 与 `inset 0 1px 0` 改用均匀四边 `1px` 细边框 + 单层 `inset 0 0 0 1px` 内高光；② 审计并精修全部 10 款原生 GTK4 应用与共享框体（20 文件），清零 14 处 `9.1–9.6pt` 防双重缩放残项、对齐 Explorer/ControlPanel/TaskMgr/Run/PhotoViewer/Calc/Snipping 125% 细节几何与 `mod 4 == 0` 弹窗阴影；③ 新增 `tests/test_adr0003_integer_scale_and_crisp_fonts.py`（6/6）与 `TestM174DesktopIconSquareAndUniformBorder`（3/3），并同步 9 份治理与 Skill 文档至 ADR-0003 L10–L12；④ 全仓 `preflight.py --strict-i18n` 0 错 0 警、`265/265` 单元测试全绿（1 Linux 跳过），物理机 `verify` `failures=0`、15 枚 BYOA 字体全量就位、4 场景 `kmsgrab` 2×/3× 放大像素锐度验收通过并留痕至 `docs/PERFORMANCE_LOG.md`。
   - `2026-12-14 (M18 全量收口：ADR-0003 100% 整数物理缩放锁、Win7 125% UI 几何基准与独立清晰字体管线实机验收)`：完成 **M18.1–M18.4** 并在局域网裸金属物理机（`2560×1440 @ 74.6Hz` / **`Scale: 1.0`**）全量 `--with-gdm` 部署与实测收口：① Tokens、系统主题、Shell 扩展（`taskbar-height=50` / `ui-scale-factor=1.25`，中和 `.aero7-*-125` 字号防双重缩放）、LogonUI 及全部 10 大原生 GTK4 应用全量对齐 Win7 125% 逻辑尺寸；② 控制面板「显示」与「字体」页彻底移除无级滑块、分数缩放开关与任意 `SpinButton`，锁定仅开放 5 档精确整数清晰字号（`100%/12px`、`117%/14px`、**`125%/15px` [2K 推荐]**、`133%/16px`、`150%/18px`）+ 屏幕 100% 整数锁定状态与一键复位；③ 提取本地 BYOA 15 枚 Win7 字体（`segoeui*`/`msyh*`/`consola*`/`simsun.ttc`），优化净室 `65-aero7-win7-fonts.conf`（`fc-match` 实测确认中文走 `Microsoft YaHei (hintfull)` + `Segoe UI (hintfull)`、等宽走 `Consolas (hintfull)`、开源回退 `Noto Sans CJK SC (hintslight)`）并修正 `install.sh` Mutter 49 `gdctl show` 解析锁定 `Scale: 1.0`；④ 新增 `tests/test_m18_crisp_fonts_and_integer_scale.py`（7/7）并完成全仓测试与文档同步，`preflight.py --strict-i18n` 0 错 0 警、`256/256` 单元测试全绿、物理机 `verify` `failures=0` 且 2×/3× `kmsgrab` 无损像素锐度验收通过，已留痕至 `docs/PERFORMANCE_LOG.md`。
   - `2026-12-14 (新增 M18：ADR-0003 100% 整数物理缩放锁、Win7 125% UI 逻辑基准与清晰字体管线 4 项收尾任务)`：正式将 [ADR-0003](docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）纳入路线图永久架构设计锁表（取代 ADR-0002 L6），并在 **M18** 下增补 4 项待启动收尾任务（**`M18.1`–`M18.4`**）与 3 条零冲突并行轨道（`Track ADR3-1 / ADR3-2 / ADR3-3`）：涵盖 10 大原生 GTK4 应用默认窗口与内部控件 125% 基准对齐、自动化测试守卫切换至 ADR-0003、治理文档与使用边界同步，以及本地 BYOA 微软雅黑/Consolas 提取与物理机 `2560×1440 @ 100%` 整数缩放 3× 无损抓图验收。

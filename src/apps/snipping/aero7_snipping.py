@@ -34,7 +34,10 @@ import io
 import json
 import math
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,6 +68,7 @@ from common.aero7_window import (  # noqa: E402
 APP_ID = "org.aero7.SnippingTool"
 COMPACT_W = 348
 COMPACT_H = 120
+COMPACT_COLLAPSED_H = 78
 EDITOR_DEFAULT_W = 860
 EDITOR_DEFAULT_H = 580
 MAX_UNDO_STACK = 100
@@ -106,6 +110,7 @@ BORDER_COLORS: dict[str, tuple[float, float, float]] = {
 }
 
 PEN_WIDTHS = (2, 4, 7)
+PEN_TIPS = ("round", "chisel")
 
 HIGHLIGHTER_RGB = (1.0, 0xEB / 255.0, 0.0)
 HIGHLIGHTER_ALPHA = 0.42
@@ -149,6 +154,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.new_snip": "New Snip",
         "menu.open_image": "Open Image...",
         "menu.save_as": "Save As...",
+        "menu.send_email": "Send To E-mail Recipient...",
+        "menu.print": "Print...",
         "menu.exit": "Exit",
         "menu.copy": "Copy",
         "menu.undo": "Undo",
@@ -170,6 +177,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "pen.w2": "Thin (2 px)",
         "pen.w4": "Medium (4 px)",
         "pen.w7": "Thick (7 px)",
+        "pen.hdr_tip": "Tip Shape",
+        "pen.tip_round": "Round tip",
+        "pen.tip_chisel": "Chisel tip",
         "color.red": "Red",
         "color.blue": "Blue",
         "color.black": "Black",
@@ -190,10 +200,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "crop.hint_freeform": "Draw a free-form shape around an object  ·  Press Esc or right-click to cancel",
         "opt.title": "Snipping Tool Options",
         "opt.sec_app": "Application",
+        "opt.hide_instr": "Hide instruction text",
         "opt.auto_copy": "Always copy snips to the Clipboard",
+        "opt.prompt_save": "Prompt to save snips before exiting",
         "opt.sec_sel": "Selection",
         "opt.show_border": "Show selection ink after snips are captured",
         "opt.ink_color": "Ink color:",
+        "opt.pen_tip": "Pen tip:",
         "opt.ok": "OK",
         "opt.cancel": "Cancel",
         "dlg.save_title": "Save Snip As",
@@ -202,6 +215,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.color_hex": "Hex color (#RRGGBB):",
         "dlg.color_invalid": "Please enter a valid #RRGGBB color.",
         "dlg.default_name": "Capture",
+        "dlg.unsaved_title": "Snipping Tool",
+        "dlg.unsaved_heading": "Do you want to save changes to the snip?",
+        "dlg.unsaved_body": "Your current snip or annotations have not been saved yet.",
+        "dlg.unsaved_yes": "Yes",
+        "dlg.unsaved_no": "No",
         "filter.png": "PNG Image (*.png)",
         "filter.jpeg": "JPEG Image (*.jpg, *.jpeg)",
         "filter.images": "Image Files (*.png, *.jpg, *.webp, *.bmp)",
@@ -212,7 +230,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "Native GTK4 + Cairo screen capture and ink annotation tool for AlmaLinux 10.\n\n"
             "Shortcuts:\n"
             "  Ctrl+N — New Snip   ·   Ctrl+O — Open Image\n"
-            "  Ctrl+S — Save As    ·   Ctrl+C — Copy to Clipboard\n"
+            "  Ctrl+S — Save As    ·   Ctrl+C — Copy   ·   Ctrl+P — Print\n"
             "  Ctrl+Z / Ctrl+Y — Undo / Redo\n"
             "  1 / 2 / 3 — Pen / Highlighter / Eraser\n"
             "  4 / 5 — Rectangle / Arrow   ·   Esc — Cancel"
@@ -221,6 +239,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "toast.auto_copied": "Snip captured and copied to Clipboard",
         "toast.saved": "Saved: {name}",
         "toast.cleared": "Annotations cleared",
+        "toast.printed": "Sent snip to printer",
+        "toast.print_err": "Could not print snip: {detail}",
+        "toast.email_launched": "Opened e-mail client with attached snip",
+        "toast.email_err": "Could not launch e-mail client: {detail}",
         "toast.save_err": "Failed to save image: {detail}",
         "toast.copy_err": "Failed to copy to Clipboard: {detail}",
         "toast.countdown_esc": "Capturing in {sec}s... (Esc to cancel)",
@@ -238,6 +260,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.options": "Snipping Tool Options",
         "tip.save": "Save Snip (Ctrl+S)",
         "tip.copy": "Copy to Clipboard (Ctrl+C)",
+        "tip.send_email": "Send Snip via E-mail",
+        "tip.print": "Print Snip (Ctrl+P)",
         "tip.pen": "Pen tool (1)",
         "tip.pen_menu": "Pen color and thickness",
         "tip.rect": "Rectangle annotation (4)",
@@ -279,6 +303,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.new_snip": "新建截图",
         "menu.open_image": "打开图片...",
         "menu.save_as": "另存为...",
+        "menu.send_email": "发送到电子邮件收件人...",
+        "menu.print": "打印...",
         "menu.exit": "退出",
         "menu.copy": "复制",
         "menu.undo": "撤销",
@@ -300,6 +326,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "pen.w2": "细 (2 px)",
         "pen.w4": "中 (4 px)",
         "pen.w7": "粗 (7 px)",
+        "pen.hdr_tip": "笔尖形状",
+        "pen.tip_round": "圆头笔尖",
+        "pen.tip_chisel": "扁头笔尖",
         "color.red": "红色",
         "color.blue": "蓝色",
         "color.black": "黑色",
@@ -320,10 +349,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "crop.hint_freeform": "拖动鼠标绘制任意形状截图区域  ·  按 Esc 或右键取消",
         "opt.title": "截图工具选项",
         "opt.sec_app": "应用程序",
+        "opt.hide_instr": "隐藏说明文本",
         "opt.auto_copy": "自动复制到剪贴板",
+        "opt.prompt_save": "退出前提示保存截图",
         "opt.sec_sel": "选择",
         "opt.show_border": "截图周围显示选择墨迹边框",
         "opt.ink_color": "墨迹颜色:",
+        "opt.pen_tip": "笔尖形状:",
         "opt.ok": "确定",
         "opt.cancel": "取消",
         "dlg.save_title": "另存为",
@@ -332,6 +364,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.color_hex": "十六进制颜色 (#RRGGBB):",
         "dlg.color_invalid": "请输入有效的 #RRGGBB 颜色值。",
         "dlg.default_name": "捕获",
+        "dlg.unsaved_title": "截图工具",
+        "dlg.unsaved_heading": "是否要保存对截图所做的更改？",
+        "dlg.unsaved_body": "当前的截图或批注尚未保存。",
+        "dlg.unsaved_yes": "是(Y)",
+        "dlg.unsaved_no": "否(N)",
         "filter.png": "PNG 图像 (*.png)",
         "filter.jpeg": "JPEG 图像 (*.jpg, *.jpeg)",
         "filter.images": "图像文件 (*.png, *.jpg, *.webp, *.bmp)",
@@ -342,7 +379,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "面向 AlmaLinux 10 的原生 GTK4 + Cairo 屏幕捕获与墨迹批注工具。\n\n"
             "快捷键:\n"
             "  Ctrl+N — 新建截图   ·   Ctrl+O — 打开图片\n"
-            "  Ctrl+S — 另存为     ·   Ctrl+C — 复制到剪贴板\n"
+            "  Ctrl+S — 另存为     ·   Ctrl+C — 复制   ·   Ctrl+P — 打印\n"
             "  Ctrl+Z / Ctrl+Y — 撤销 / 重做\n"
             "  1 / 2 / 3 — 笔 / 荧光笔 / 橡皮擦\n"
             "  4 / 5 — 矩形 / 箭头   ·   Esc — 取消"
@@ -351,6 +388,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "toast.auto_copied": "截图完成，已自动复制到剪贴板",
         "toast.saved": "已保存: {name}",
         "toast.cleared": "已清空所有批注",
+        "toast.printed": "已发送截图至打印机",
+        "toast.print_err": "无法打印截图: {detail}",
+        "toast.email_launched": "已打开电子邮件客户端并附加截图",
+        "toast.email_err": "无法启动电子邮件客户端: {detail}",
         "toast.save_err": "保存图片失败: {detail}",
         "toast.copy_err": "复制到剪贴板失败: {detail}",
         "toast.countdown_esc": "将在 {sec} 秒后捕获... (按 Esc 取消)",
@@ -368,6 +409,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.options": "截图工具选项",
         "tip.save": "保存截图 (Ctrl+S)",
         "tip.copy": "复制到剪贴板 (Ctrl+C)",
+        "tip.send_email": "通过电子邮件发送截图",
+        "tip.print": "打印截图 (Ctrl+P)",
         "tip.pen": "笔工具 (1)",
         "tip.pen_menu": "选择笔颜色与粗细",
         "tip.rect": "矩形标注 (4)",
@@ -409,6 +452,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.new_snip": "新增剪取",
         "menu.open_image": "開啟圖片...",
         "menu.save_as": "另存新檔...",
+        "menu.send_email": "傳送至電子郵件收件者...",
+        "menu.print": "列印...",
         "menu.exit": "結束",
         "menu.copy": "複製",
         "menu.undo": "復原",
@@ -430,6 +475,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "pen.w2": "細 (2 px)",
         "pen.w4": "中 (4 px)",
         "pen.w7": "粗 (7 px)",
+        "pen.hdr_tip": "筆尖形狀",
+        "pen.tip_round": "圓頭筆尖",
+        "pen.tip_chisel": "扁頭筆尖",
         "color.red": "紅色",
         "color.blue": "藍色",
         "color.black": "黑色",
@@ -450,10 +498,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "crop.hint_freeform": "拖曳滑鼠繪製任意形狀區域  ·  按 Esc 或右鍵取消",
         "opt.title": "剪取工具選項",
         "opt.sec_app": "應用程式",
+        "opt.hide_instr": "隱藏指示文字",
         "opt.auto_copy": "永遠將剪取複製到剪貼簿",
+        "opt.prompt_save": "結束前提示儲存剪取",
         "opt.sec_sel": "選取項目",
         "opt.show_border": "擷取剪取後顯示選取筆跡邊框",
         "opt.ink_color": "筆跡色彩:",
+        "opt.pen_tip": "筆尖形狀:",
         "opt.ok": "確定",
         "opt.cancel": "取消",
         "dlg.save_title": "另存新檔",
@@ -462,6 +513,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.color_hex": "十六進位色彩 (#RRGGBB):",
         "dlg.color_invalid": "請輸入有效的 #RRGGBB 色彩值。",
         "dlg.default_name": "擷取",
+        "dlg.unsaved_title": "剪取工具",
+        "dlg.unsaved_heading": "是否要儲存對剪取所做的變更？",
+        "dlg.unsaved_body": "目前的剪取或筆跡尚未儲存。",
+        "dlg.unsaved_yes": "是(Y)",
+        "dlg.unsaved_no": "否(N)",
         "filter.png": "PNG 影像 (*.png)",
         "filter.jpeg": "JPEG 影像 (*.jpg, *.jpeg)",
         "filter.images": "影像檔案 (*.png, *.jpg, *.webp, *.bmp)",
@@ -472,7 +528,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "專為 AlmaLinux 10 打造的原生 GTK4 + Cairo 螢幕擷取與標記工具。\n\n"
             "快速鍵:\n"
             "  Ctrl+N — 新增剪取   ·   Ctrl+O — 開啟圖片\n"
-            "  Ctrl+S — 另存新檔   ·   Ctrl+C — 複製到剪貼簿\n"
+            "  Ctrl+S — 另存新檔   ·   Ctrl+C — 複製   ·   Ctrl+P — 列印\n"
             "  Ctrl+Z / Ctrl+Y — 復原 / 重做\n"
             "  1 / 2 / 3 — 畫筆 / 螢光筆 / 橡皮擦\n"
             "  4 / 5 — 矩形 / 箭頭   ·   Esc — 取消"
@@ -481,6 +537,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "toast.auto_copied": "擷取完成，已自動複製到剪貼簿",
         "toast.saved": "已儲存: {name}",
         "toast.cleared": "已清除所有筆跡",
+        "toast.printed": "已將剪取送出至印表機",
+        "toast.print_err": "無法列印剪取: {detail}",
+        "toast.email_launched": "已開啟電子郵件用戶端並附加剪取",
+        "toast.email_err": "無法啟動電子郵件用戶端: {detail}",
         "toast.save_err": "儲存圖片失敗: {detail}",
         "toast.copy_err": "複製到剪貼簿失敗: {detail}",
         "toast.countdown_esc": "將於 {sec} 秒後擷取... (按 Esc 取消)",
@@ -498,6 +558,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.options": "剪取工具選項",
         "tip.save": "儲存剪取 (Ctrl+S)",
         "tip.copy": "複製到剪貼簿 (Ctrl+C)",
+        "tip.send_email": "透過電子郵件傳送剪取",
+        "tip.print": "列印剪取 (Ctrl+P)",
         "tip.pen": "畫筆工具 (1)",
         "tip.pen_menu": "選擇畫筆色彩與粗細",
         "tip.rect": "矩形標記 (4)",
@@ -539,6 +601,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.new_snip": "新規切り取り",
         "menu.open_image": "画像を開く...",
         "menu.save_as": "名前を付けて保存...",
+        "menu.send_email": "電子メールの受信者へ送信...",
+        "menu.print": "印刷...",
         "menu.exit": "終了",
         "menu.copy": "コピー",
         "menu.undo": "元に戻す",
@@ -560,6 +624,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "pen.w2": "細 (2 px)",
         "pen.w4": "中 (4 px)",
         "pen.w7": "太 (7 px)",
+        "pen.hdr_tip": "ペン先の形状",
+        "pen.tip_round": "丸いペン先",
+        "pen.tip_chisel": "平ペン先",
         "color.red": "赤",
         "color.blue": "青",
         "color.black": "黒",
@@ -580,10 +647,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "crop.hint_freeform": "ドラッグして自由な形を描画  ·  Esc キーまたは右クリックでキャンセル",
         "opt.title": "Snipping Tool オプション",
         "opt.sec_app": "アプリケーション",
+        "opt.hide_instr": "説明テキストを非表示にする",
         "opt.auto_copy": "切り取り領域を常にクリップボードにコピーする",
+        "opt.prompt_save": "終了する前に切り取り領域を保存するかどうかを確認する",
         "opt.sec_sel": "選択",
         "opt.show_border": "切り取り後に選択インクの枠線を表示する",
         "opt.ink_color": "インクの色:",
+        "opt.pen_tip": "ペン先:",
         "opt.ok": "OK",
         "opt.cancel": "キャンセル",
         "dlg.save_title": "名前を付けて保存",
@@ -592,6 +662,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.color_hex": "16 進数カラー (#RRGGBB):",
         "dlg.color_invalid": "有効な #RRGGBB 形式の色を入力してください。",
         "dlg.default_name": "キャプチャ",
+        "dlg.unsaved_title": "Snipping Tool",
+        "dlg.unsaved_heading": "切り取り領域への変更を保存しますか？",
+        "dlg.unsaved_body": "現在の切り取り領域または注釈はまだ保存されていません。",
+        "dlg.unsaved_yes": "はい(Y)",
+        "dlg.unsaved_no": "いいえ(N)",
         "filter.png": "PNG 画像 (*.png)",
         "filter.jpeg": "JPEG 画像 (*.jpg, *.jpeg)",
         "filter.images": "画像ファイル (*.png, *.jpg, *.webp, *.bmp)",
@@ -602,7 +677,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "AlmaLinux 10 向けネイティブ GTK4 + Cairo 画面キャプチャ＆注釈ツール。\n\n"
             "ショートカット:\n"
             "  Ctrl+N — 新規切り取り   ·   Ctrl+O — 画像を開く\n"
-            "  Ctrl+S — 名前を付けて保存   ·   Ctrl+C — コピー\n"
+            "  Ctrl+S — 保存   ·   Ctrl+C — コピー   ·   Ctrl+P — 印刷\n"
             "  Ctrl+Z / Ctrl+Y — 元に戻す / やり直し\n"
             "  1 / 2 / 3 — ペン / 蛍光ペン / 消しゴム\n"
             "  4 / 5 — 四角形 / 矢印   ·   Esc — キャンセル"
@@ -611,6 +686,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "toast.auto_copied": "キャプチャしてクリップボードにコピーしました",
         "toast.saved": "保存しました: {name}",
         "toast.cleared": "注釈をすべて消去しました",
+        "toast.printed": "切り取り領域をプリンターに送信しました",
+        "toast.print_err": "印刷できませんでした: {detail}",
+        "toast.email_launched": "画像を添付してメール クライアントを開きました",
+        "toast.email_err": "メール クライアントを起動できませんでした: {detail}",
         "toast.save_err": "保存に失敗しました: {detail}",
         "toast.copy_err": "コピーに失敗しました: {detail}",
         "toast.countdown_esc": "{sec} 秒後にキャプチャ... (Esc でキャンセル)",
@@ -628,6 +707,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.options": "Snipping Tool オプション",
         "tip.save": "切り取り領域を保存 (Ctrl+S)",
         "tip.copy": "クリップボードにコピー (Ctrl+C)",
+        "tip.send_email": "切り取り領域をメールで送信",
+        "tip.print": "切り取り領域を印刷 (Ctrl+P)",
         "tip.pen": "ペン (1)",
         "tip.pen_menu": "ペンの色と太さを変更",
         "tip.rect": "四角形注釈 (4)",
@@ -669,6 +750,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.new_snip": "새 캡처",
         "menu.open_image": "이미지 열기...",
         "menu.save_as": "다른 이름으로 저장...",
+        "menu.send_email": "전자 메일 받는 사람으로 보내기...",
+        "menu.print": "인쇄...",
         "menu.exit": "끝내기",
         "menu.copy": "복사",
         "menu.undo": "실행 취소",
@@ -690,6 +773,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "pen.w2": "얇게 (2 px)",
         "pen.w4": "보통 (4 px)",
         "pen.w7": "굵게 (7 px)",
+        "pen.hdr_tip": "펜촉 모양",
+        "pen.tip_round": "둥근 펜촉",
+        "pen.tip_chisel": "납작한 펜촉",
         "color.red": "빨간색",
         "color.blue": "파란색",
         "color.black": "검은색",
@@ -710,10 +796,13 @@ STRINGS: dict[str, dict[str, str]] = {
         "crop.hint_freeform": "드래그하여 자유형 영역 그리기  ·  Esc 또는 오른쪽 클릭으로 취소",
         "opt.title": "캡처 도구 옵션",
         "opt.sec_app": "응용 프로그램",
+        "opt.hide_instr": "설명 텍스트 숨기기",
         "opt.auto_copy": "항상 캡처를 클립보드에 복사",
+        "opt.prompt_save": "끝내기 전에 캡처를 저장할지 확인",
         "opt.sec_sel": "선택",
         "opt.show_border": "캡처 후 주위에 선택 잉크 테두리 표시",
         "opt.ink_color": "잉크 색:",
+        "opt.pen_tip": "펜촉:",
         "opt.ok": "확인",
         "opt.cancel": "취소",
         "dlg.save_title": "다른 이름으로 저장",
@@ -722,6 +811,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.color_hex": "16진수 색상 (#RRGGBB):",
         "dlg.color_invalid": "올바른 #RRGGBB 색상을 입력하세요.",
         "dlg.default_name": "캡처",
+        "dlg.unsaved_title": "캡처 도구",
+        "dlg.unsaved_heading": "캡처의 변경 내용을 저장하시겠습니까?",
+        "dlg.unsaved_body": "현재 캡처 또는 주석이 아직 저장되지 않았습니다.",
+        "dlg.unsaved_yes": "예(Y)",
+        "dlg.unsaved_no": "아니요(N)",
         "filter.png": "PNG 이미지 (*.png)",
         "filter.jpeg": "JPEG 이미지 (*.jpg, *.jpeg)",
         "filter.images": "이미지 파일 (*.png, *.jpg, *.webp, *.bmp)",
@@ -732,7 +826,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "AlmaLinux 10용 네이티브 GTK4 + Cairo 화면 캡처 및 잉크 주석 도구입니다.\n\n"
             "단축키:\n"
             "  Ctrl+N — 새 캡처   ·   Ctrl+O — 이미지 열기\n"
-            "  Ctrl+S — 저장      ·   Ctrl+C — 클립보드에 복사\n"
+            "  Ctrl+S — 저장   ·   Ctrl+C — 복사   ·   Ctrl+P — 인쇄\n"
             "  Ctrl+Z / Ctrl+Y — 실행 취소 / 다시 실행\n"
             "  1 / 2 / 3 — 펜 / 형광펜 / 지우개\n"
             "  4 / 5 — 사각형 / 화살표   ·   Esc — 취소"
@@ -741,6 +835,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "toast.auto_copied": "캡처 완료, 클립보드에 자동 복사됨",
         "toast.saved": "저장됨: {name}",
         "toast.cleared": "모든 주석을 지웠습니다",
+        "toast.printed": "캡처를 프린터로 보냈습니다",
+        "toast.print_err": "캡처를 인쇄할 수 없습니다: {detail}",
+        "toast.email_launched": "캡처를 첨부하여 전자 메일 클라이언트를 열었습니다",
+        "toast.email_err": "전자 메일 클라이언트를 실행할 수 없습니다: {detail}",
         "toast.save_err": "이미지 저장 실패: {detail}",
         "toast.copy_err": "클립보드 복사 실패: {detail}",
         "toast.countdown_esc": "{sec}초 후 캡처... (Esc로 취소)",
@@ -758,6 +856,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "tip.options": "캡처 도구 옵션",
         "tip.save": "캡처 저장 (Ctrl+S)",
         "tip.copy": "클립보드에 복사 (Ctrl+C)",
+        "tip.send_email": "전자 메일로 캡처 보내기",
+        "tip.print": "캡처 인쇄 (Ctrl+P)",
         "tip.pen": "펜 도구 (1)",
         "tip.pen_menu": "펜 색 및 굵기 선택",
         "tip.rect": "사각형 주석 (4)",
@@ -784,6 +884,7 @@ class Stroke:
     alpha: float
     width: float
     points: list[tuple[float, float]] = field(default_factory=list)
+    tip: str = "round"  # "round" | "chisel" (for pen strokes)
 
 
 def _rgb_to_hex(rgb: tuple[float, float, float]) -> str:
@@ -1013,35 +1114,73 @@ def draw_stroke(cr: cairo.Context, stroke: Stroke) -> None:
                 cr.line_to(px, py)
             cr.stroke()
     else:
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
-        cr.set_line_join(cairo.LINE_JOIN_ROUND)
-        if len(pts) == 1:
-            cr.arc(pts[0][0], pts[0][1], stroke.width * 0.5, 0.0, 2.0 * math.pi)
-            cr.fill()
-        elif len(pts) == 2:
-            cr.move_to(pts[0][0], pts[0][1])
-            cr.line_to(pts[1][0], pts[1][1])
-            cr.stroke()
+        is_chisel = getattr(stroke, "tip", "round") == "chisel"
+        if is_chisel:
+            if len(pts) == 1:
+                cr.translate(pts[0][0], pts[0][1])
+                cr.rotate(-math.pi / 4.0)
+                w_major = stroke.width * 1.55
+                w_minor = max(1.2, stroke.width * 0.42)
+                cr.rectangle(-w_major * 0.5, -w_minor * 0.5, w_major, w_minor)
+                cr.fill()
+            else:
+                cr.move_to(pts[0][0], pts[0][1])
+                if len(pts) == 2:
+                    cr.line_to(pts[1][0], pts[1][1])
+                else:
+                    for i in range(1, len(pts) - 1):
+                        cx, cy = pts[i]
+                        nx, ny = pts[i + 1]
+                        mx = 0.5 * (cx + nx)
+                        my = 0.5 * (cy + ny)
+                        px, py = (
+                            (0.5 * (pts[i - 1][0] + cx), 0.5 * (pts[i - 1][1] + cy))
+                            if i > 1
+                            else pts[0]
+                        )
+                        c1x = px + (2.0 / 3.0) * (cx - px)
+                        c1y = py + (2.0 / 3.0) * (cy - py)
+                        c2x = mx + (2.0 / 3.0) * (cx - mx)
+                        c2y = my + (2.0 / 3.0) * (cy - my)
+                        cr.curve_to(c1x, c1y, c2x, c2y, mx, my)
+                    cr.line_to(pts[-1][0], pts[-1][1])
+                # Anisotropic 45-degree calligraphy nib matrix applied at stroke time
+                cr.rotate(-math.pi / 4.0)
+                cr.scale(1.0, 0.28)
+                cr.set_line_width(stroke.width * 1.55)
+                cr.set_line_cap(cairo.LINE_CAP_SQUARE)
+                cr.set_line_join(getattr(cairo, "LINE_JOIN_BEVEL", cairo.LINE_JOIN_MITER))
+                cr.stroke()
         else:
-            # Quadratic midpoint smoothing converted to cubic Bezier for crisp Win7 ink
-            cr.move_to(pts[0][0], pts[0][1])
-            for i in range(1, len(pts) - 1):
-                cx, cy = pts[i]
-                nx, ny = pts[i + 1]
-                mx = 0.5 * (cx + nx)
-                my = 0.5 * (cy + ny)
-                px, py = (
-                    (0.5 * (pts[i - 1][0] + cx), 0.5 * (pts[i - 1][1] + cy))
-                    if i > 1
-                    else pts[0]
-                )
-                c1x = px + (2.0 / 3.0) * (cx - px)
-                c1y = py + (2.0 / 3.0) * (cy - py)
-                c2x = mx + (2.0 / 3.0) * (cx - mx)
-                c2y = my + (2.0 / 3.0) * (cy - my)
-                cr.curve_to(c1x, c1y, c2x, c2y, mx, my)
-            cr.line_to(pts[-1][0], pts[-1][1])
-            cr.stroke()
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_join(cairo.LINE_JOIN_ROUND)
+            if len(pts) == 1:
+                cr.arc(pts[0][0], pts[0][1], stroke.width * 0.5, 0.0, 2.0 * math.pi)
+                cr.fill()
+            elif len(pts) == 2:
+                cr.move_to(pts[0][0], pts[0][1])
+                cr.line_to(pts[1][0], pts[1][1])
+                cr.stroke()
+            else:
+                # Quadratic midpoint smoothing converted to cubic Bezier for crisp Win7 ink
+                cr.move_to(pts[0][0], pts[0][1])
+                for i in range(1, len(pts) - 1):
+                    cx, cy = pts[i]
+                    nx, ny = pts[i + 1]
+                    mx = 0.5 * (cx + nx)
+                    my = 0.5 * (cy + ny)
+                    px, py = (
+                        (0.5 * (pts[i - 1][0] + cx), 0.5 * (pts[i - 1][1] + cy))
+                        if i > 1
+                        else pts[0]
+                    )
+                    c1x = px + (2.0 / 3.0) * (cx - px)
+                    c1y = py + (2.0 / 3.0) * (cy - py)
+                    c2x = mx + (2.0 / 3.0) * (cx - mx)
+                    c2y = my + (2.0 / 3.0) * (cy - my)
+                    cr.curve_to(c1x, c1y, c2x, c2y, mx, my)
+                cr.line_to(pts[-1][0], pts[-1][1])
+                cr.stroke()
     cr.restore()
 
 
@@ -1582,6 +1721,75 @@ def make_snip_glyph(
             cr.arc(cx + 0.05 * s, cy + 4.15 * s, 1.15 * s, 0.0, math.tau)
             cr.fill()
 
+        elif kind == "send_email":
+            # Classic Win7 Aero glossy cream/blue envelope
+            env = cairo.LinearGradient(1.5, 3.0, 1.5, 13.5)
+            env.add_color_stop_rgba(0.0, 1.0, 0.99, 0.94, 0.99 * alpha)
+            env.add_color_stop_rgba(1.0, 0.86, 0.92, 0.98, 0.99 * alpha)
+            cr.rectangle(1.5, 3.0, 13.0, 10.0)
+            cr.set_source(env)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.24, 0.44, 0.68, 0.95 * alpha)
+            cr.set_line_width(1.1)
+            cr.stroke()
+
+            # Envelope bottom diagonals & upper flap
+            cr.set_source_rgba(0.52, 0.66, 0.82, 0.78 * alpha)
+            cr.set_line_width(0.95)
+            cr.move_to(2.0, 12.5)
+            cr.line_to(6.2, 8.2)
+            cr.move_to(14.0, 12.5)
+            cr.line_to(9.8, 8.2)
+            cr.stroke()
+
+            cr.move_to(1.8, 3.3)
+            cr.line_to(8.0, 9.0)
+            cr.line_to(14.2, 3.3)
+            cr.set_source_rgba(0.18, 0.40, 0.66, 0.96 * alpha)
+            cr.set_line_width(1.15)
+            cr.stroke()
+
+        elif kind == "print":
+            # Classic Win7 silver-blue desktop printer + crisp white paper sheet
+            cr.rectangle(4.0, 1.5, 8.0, 4.5)
+            cr.set_source_rgba(0.98, 0.99, 1.0, 0.98 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.42, 0.52, 0.64, 0.95 * alpha)
+            cr.set_line_width(0.9)
+            cr.stroke()
+
+            body_grad = cairo.LinearGradient(1.5, 5.5, 1.5, 11.8)
+            body_grad.add_color_stop_rgba(0.0, 0.88, 0.93, 0.98, 0.99 * alpha)
+            body_grad.add_color_stop_rgba(0.5, 0.70, 0.79, 0.89, 0.99 * alpha)
+            body_grad.add_color_stop_rgba(1.0, 0.56, 0.66, 0.78, 0.99 * alpha)
+            cr.rectangle(1.5, 5.5, 13.0, 6.2)
+            cr.set_source(body_grad)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.24, 0.36, 0.50, 0.96 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+            # Green status LED
+            cr.arc(12.3, 7.6, 0.95, 0.0, math.tau)
+            cr.set_source_rgba(0.18, 0.78, 0.32, 0.98 * alpha)
+            cr.fill()
+
+            # Output paper tray
+            cr.rectangle(4.2, 9.8, 7.6, 4.7)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.99 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.36, 0.48, 0.62, 0.95 * alpha)
+            cr.set_line_width(0.95)
+            cr.stroke()
+
+            cr.set_source_rgba(0.46, 0.56, 0.68, 0.85 * alpha)
+            cr.set_line_width(0.8)
+            cr.move_to(5.6, 11.4)
+            cr.line_to(10.4, 11.4)
+            cr.move_to(5.6, 12.9)
+            cr.line_to(9.4, 12.9)
+            cr.stroke()
+
         if scaled_16 and (w != 16 or h != 16) and w > 0 and h > 0:
             cr.restore()
 
@@ -2088,12 +2296,15 @@ class Aero7SnippingWindow(Aero7AppWindow):
         initial_mode: str | None = None,
     ) -> None:
         # Load saved options first
+        self.opt_hide_instruction = False
         self.opt_auto_copy = True
+        self.opt_prompt_save = True
         self.opt_show_border = True
         self.opt_border_color = "red"
         self.pen_color_key = "red"  # "red" | "blue" | "black" | "custom"
         self.pen_custom_rgb: tuple[float, float, float] = PEN_COLORS["red"]
         self.pen_width = 4  # 2 | 4 | 7
+        self.pen_tip = "round"  # "round" | "chisel"
         self._load_user_options()
 
         # Core application state
@@ -2117,6 +2328,11 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._ink_cache_dirty: bool = True
         self._undo_stack: list[tuple[Any, ...]] = []
         self._redo_stack: list[tuple[Any, ...]] = []
+        self._dirty_snip: bool = False
+        self._save_prompt_open: bool = False
+        self._force_closing: bool = False
+        self._print_settings: Gtk.PrintSettings | None = None
+        self._page_setup: Gtk.PageSetup | None = None
 
         # Canvas drag tracking (image coordinates)
         self._drag_start_x = 0.0
@@ -2145,7 +2361,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._compact_status_style = ""  # "" | "countdown" | "warn"
 
         init_w = EDITOR_DEFAULT_W if self.window_mode == "editor" else COMPACT_W
-        init_h = EDITOR_DEFAULT_H if self.window_mode == "editor" else COMPACT_H
+        compact_h = COMPACT_COLLAPSED_H if self.opt_hide_instruction else COMPACT_H
+        init_h = EDITOR_DEFAULT_H if self.window_mode == "editor" else compact_h
 
         super().__init__(
             app=app,
@@ -2213,7 +2430,9 @@ class Aero7SnippingWindow(Aero7AppWindow):
             if CONFIG_PATH.is_file():
                 data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
+                    self.opt_hide_instruction = bool(data.get("hide_instruction", False))
                     self.opt_auto_copy = bool(data.get("auto_copy", True))
+                    self.opt_prompt_save = bool(data.get("prompt_save", True))
                     self.opt_show_border = bool(data.get("show_border", True))
                     bc = str(data.get("border_color", "red"))
                     if bc in BORDER_COLORS:
@@ -2228,6 +2447,9 @@ class Aero7SnippingWindow(Aero7AppWindow):
                     pw = int(data.get("pen_width", 4))
                     if pw in PEN_WIDTHS:
                         self.pen_width = pw
+                    pt = str(data.get("pen_tip", "round"))
+                    if pt in PEN_TIPS:
+                        self.pen_tip = pt
         except Exception:
             pass
 
@@ -2237,12 +2459,15 @@ class Aero7SnippingWindow(Aero7AppWindow):
             CONFIG_PATH.write_text(
                 json.dumps(
                     {
+                        "hide_instruction": self.opt_hide_instruction,
                         "auto_copy": self.opt_auto_copy,
+                        "prompt_save": self.opt_prompt_save,
                         "show_border": self.opt_show_border,
                         "border_color": self.opt_border_color,
                         "pen_color_key": self.pen_color_key,
                         "pen_custom_hex": _rgb_to_hex(self.pen_custom_rgb),
                         "pen_width": self.pen_width,
+                        "pen_tip": self.pen_tip,
                     },
                     indent=2,
                 ),
@@ -2374,6 +2599,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         strip.set_hexpand(True)
         strip.set_vexpand(True)
         strip.set_valign(Gtk.Align.FILL)
+        self.compact_instruction_strip = strip
 
         self.lbl_instruction = Gtk.Label(xalign=0.0)
         self.lbl_instruction.add_css_class("sn-instruction-text")
@@ -2482,6 +2708,22 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_copy.set_child(copy_inner)
         self.btn_copy.connect("clicked", lambda _b: self.copy_to_clipboard(show_toast=True))
         etb.append(self.btn_copy)
+
+        # Send Snip (E-mail)
+        self.btn_send_email = Gtk.Button()
+        self.btn_send_email.add_css_class("sn-tb-btn")
+        self.btn_send_email.set_focus_on_click(False)
+        self.btn_send_email.set_child(make_snip_glyph("send_email", 16, 16))
+        self.btn_send_email.connect("clicked", lambda _b: self.send_snip_email())
+        etb.append(self.btn_send_email)
+
+        # Print Snip (Ctrl+P)
+        self.btn_print = Gtk.Button()
+        self.btn_print.add_css_class("sn-tb-btn")
+        self.btn_print.set_focus_on_click(False)
+        self.btn_print.set_child(make_snip_glyph("print", 16, 16))
+        self.btn_print.connect("clicked", lambda _b: self.print_snip())
+        etb.append(self.btn_print)
 
         # Separator
         sep1 = Gtk.Box()
@@ -2749,13 +2991,23 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 tw, th = self._compute_editor_window_size()
                 self.set_default_size(tw, th)
         else:
-            self.compact_view.set_size_request(COMPACT_W - 20, COMPACT_H - 46)
             self.set_resizable(False)
-            if resize:
-                self.set_default_size(COMPACT_W, COMPACT_H)
+            self._apply_instruction_visibility(resize=resize)
 
         self._update_canvas_cursor()
         self._sync_ui_state()
+
+    def _apply_instruction_visibility(self, resize: bool = True) -> None:
+        hide = bool(self.opt_hide_instruction)
+        self.compact_instruction_strip.set_visible(not hide)
+        if self.window_mode == "compact":
+            target_h = COMPACT_COLLAPSED_H if hide else COMPACT_H
+            if hide:
+                self.compact_view.set_size_request(COMPACT_W - 20, -1)
+            else:
+                self.compact_view.set_size_request(COMPACT_W - 20, COMPACT_H - 46)
+            if resize:
+                self.set_default_size(COMPACT_W, target_h)
 
     # ------------------------------------------------------------------
     # Win32MenuPopover Dropdowns & Classic Win7 Menus
@@ -2953,12 +3205,27 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 bold=(self.pen_width == w),
             )
 
+        pop.add_separator()
+
+        hdr3 = Gtk.Label(label=t("pen.hdr_tip"), xalign=0.0)
+        hdr3.add_css_class("sn-pop-header")
+        pop.menu_box.append(hdr3)
+
+        for tip in PEN_TIPS:
+            pop.add_item(
+                t(f"pen.tip_{tip}"),
+                lambda tp=tip: self._select_pen_tip(tp),
+                checked=(self.pen_tip == tip),
+                radio=True,
+                bold=(self.pen_tip == tip),
+            )
+
         pop.popup()
 
     def _show_file_menu(self, anchor: Gtk.Widget) -> None:
         t = self.i18n.t
         has_img = self._base_surface is not None
-        pop = self._make_win32_menu(anchor, min_width=196)
+        pop = self._make_win32_menu(anchor, min_width=220)
         pop.add_item(
             t("menu.new_snip"),
             self.start_capture,
@@ -2976,6 +3243,19 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self.save_snip_dialog,
             icon_name="document-save-as",
             shortcut="Ctrl+S",
+            sensitive=has_img,
+        )
+        pop.add_item(
+            t("menu.send_email"),
+            self.send_snip_email,
+            icon_name="mail-send",
+            sensitive=has_img,
+        )
+        pop.add_item(
+            t("menu.print"),
+            self.print_snip,
+            icon_name="document-print",
+            shortcut="Ctrl+P",
             sensitive=has_img,
         )
         pop.add_separator()
@@ -3267,6 +3547,14 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._save_user_options()
             self._update_editor_status()
 
+    def _select_pen_tip(self, tip: str) -> None:
+        if tip in PEN_TIPS:
+            self.pen_tip = tip
+            if self.active_tool != "pen":
+                self._set_active_tool("pen")
+            self._save_user_options()
+            self._update_editor_status()
+
     def _update_canvas_cursor(self) -> None:
         try:
             if self._base_surface is None:
@@ -3283,6 +3571,13 @@ class Aero7SnippingWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def start_capture(self) -> None:
+        if self._capture_in_progress:
+            return
+        if self._confirm_discard_unsaved_snip(self._start_capture_direct):
+            return
+        self._start_capture_direct()
+
+    def _start_capture_direct(self) -> None:
         if self._capture_in_progress:
             return
         self._cancel_countdown_only()
@@ -3715,6 +4010,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._ink_cache_dirty = True
         self._undo_stack.clear()
         self._redo_stack.clear()
+        # Newly captured snips (source_path is None) start dirty; opened files start clean until annotated
+        self._dirty_snip = source_path is None
 
         self.canvas.set_content_width(self._img_w + 48)
         self.canvas.set_content_height(self._img_h + 48)
@@ -3793,7 +4090,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 self._show_toast(self.i18n.t("toast.copy_err", detail=str(exc)), duration_ms=3000)
             return False
 
-    def save_snip_dialog(self) -> None:
+    def save_snip_dialog(self, on_saved: Callable[[], None] | None = None) -> None:
         if self._base_surface is None:
             return
         t = self.i18n.t
@@ -3868,8 +4165,11 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 if dest is None:
                     return
                 self._source_path = dest
+                self._dirty_snip = False
                 self._update_window_title()
                 self._show_toast(t("toast.saved", name=dest.name))
+                if on_saved is not None:
+                    on_saved()
             except GLib.Error as exc:
                 if "Dismissed" not in str(exc):
                     self._show_toast(t("toast.save_err", detail=str(exc)), duration_ms=3200)
@@ -3877,6 +4177,215 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 self._show_toast(t("toast.save_err", detail=str(exc)), duration_ms=3200)
 
         fd.save(self, None, _on_done)
+
+    def print_snip(self) -> None:
+        """Print the flattened annotated snip via native GTK4 Gtk.PrintOperation."""
+        surf = self._render_flattened_surface(opaque_white_bg=True)
+        if surf is None:
+            return
+        t = self.i18n.t
+        iw = surf.get_width()
+        ih = surf.get_height()
+        if iw <= 0 or ih <= 0:
+            return
+        job_name = self._source_path.name if self._source_path is not None else t("app.title")
+
+        op = Gtk.PrintOperation()
+        op.set_job_name(job_name)
+        op.set_n_pages(1)
+        op.set_use_full_page(False)
+        op.set_unit(Gtk.Unit.POINTS)
+        op.set_embed_page_setup(True)
+        op.set_show_progress(True)
+
+        if self._print_settings is not None:
+            op.set_print_settings(self._print_settings)
+        if self._page_setup is not None:
+            op.set_default_page_setup(self._page_setup)
+        elif iw > ih:
+            setup = Gtk.PageSetup()
+            setup.set_orientation(Gtk.PageOrientation.LANDSCAPE)
+            op.set_default_page_setup(setup)
+
+        def _on_draw_page(
+            _print_op: Gtk.PrintOperation,
+            context: Gtk.PrintContext,
+            _page_nr: int,
+        ) -> None:
+            cr = context.get_cairo_context()
+            page_w = float(context.get_width())
+            page_h = float(context.get_height())
+            if page_w <= 0.0 or page_h <= 0.0:
+                return
+            scale = min(page_w / float(iw), page_h / float(ih))
+            draw_w = iw * scale
+            draw_h = ih * scale
+            x0 = (page_w - draw_w) * 0.5
+            y0 = (page_h - draw_h) * 0.5
+            cr.save()
+            cr.translate(x0, y0)
+            cr.scale(scale, scale)
+            cr.set_source_surface(surf, 0.0, 0.0)
+            cr.get_source().set_filter(cairo.FILTER_BEST)
+            cr.paint()
+            cr.restore()
+
+        op.connect("draw-page", _on_draw_page)
+        try:
+            res = op.run(Gtk.PrintOperationAction.PRINT_DIALOG, self)
+            if res == Gtk.PrintOperationResult.APPLY:
+                self._print_settings = op.get_print_settings()
+                self._page_setup = op.get_default_page_setup()
+                self._show_toast(t("toast.printed"))
+            elif res == Gtk.PrintOperationResult.ERROR:
+                self._show_toast(t("toast.print_err", detail="Print operation error"), duration_ms=3200)
+        except GLib.Error as exc:
+            self._show_toast(t("toast.print_err", detail=str(exc)), duration_ms=3200)
+        except Exception as exc:
+            self._show_toast(t("toast.print_err", detail=str(exc)), duration_ms=3200)
+
+    def send_snip_email(self) -> bool:
+        """Export flattened snip PNG to a temp attachment and launch xdg-email --attach."""
+        surf = self._render_flattened_surface(opaque_white_bg=False)
+        if surf is None:
+            return False
+        t = self.i18n.t
+        xdg_email = shutil.which("xdg-email")
+        if not xdg_email:
+            self._show_toast(t("toast.email_err", detail="xdg-email not found"), duration_ms=3200)
+            return False
+        try:
+            stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            tmp_dir = Path(tempfile.gettempdir()) / "aero7-snipping-email"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            attach_path = tmp_dir / f"{t('dlg.default_name')}_{stamp}.png"
+            surf.write_to_png(str(attach_path))
+            subject = self._source_path.name if self._source_path is not None else t("app.title")
+            subprocess.Popen(
+                [xdg_email, "--subject", subject, "--attach", str(attach_path)],
+                start_new_session=True,
+            )
+            self._show_toast(t("toast.email_launched"))
+            return True
+        except Exception as exc:
+            self._show_toast(t("toast.email_err", detail=str(exc)), duration_ms=3200)
+            return False
+
+    def _confirm_discard_unsaved_snip(self, on_continue: Callable[[], None]) -> bool:
+        """Prompt to save unsaved snip before closing/discarding when opt_prompt_save is enabled."""
+        if (
+            not self.__dict__.get("opt_prompt_save", True)
+            or not self.__dict__.get("_dirty_snip", False)
+            or self._base_surface is None
+            or self.__dict__.get("_save_prompt_open", False)
+        ):
+            return False
+        t = self.i18n.t
+        self._save_prompt_open = True
+        dlg = Aero7DialogWindow(
+            self,
+            title=t("dlg.unsaved_title"),
+            icon_name="accessories-screenshot",
+            width=430,
+            modal=True,
+            resizable=False,
+            white_client=True,
+        )
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body.add_css_class("aero7-dialog-body")
+        body.set_vexpand(True)
+
+        ico = make_color_icon("dialog-warning", 42, "aero7-app-icon")
+        ico.set_valign(Gtk.Align.START)
+        body.append(ico)
+
+        text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        text_col.set_hexpand(True)
+        text_col.set_valign(Gtk.Align.CENTER)
+
+        hdr = Gtk.Label(label=t("dlg.unsaved_heading"), xalign=0.0)
+        hdr.add_css_class("aero7-dialog-heading")
+        hdr.set_wrap(True)
+        hdr.set_max_width_chars(42)
+        text_col.append(hdr)
+
+        sub = Gtk.Label(label=t("dlg.unsaved_body"), xalign=0.0)
+        sub.add_css_class("aero7-dialog-sub")
+        sub.set_wrap(True)
+        sub.set_max_width_chars(44)
+        text_col.append(sub)
+
+        body.append(text_col)
+        dlg.client_box.append(body)
+
+        done = [False]
+
+        def _clear_flag() -> None:
+            self._save_prompt_open = False
+
+        def _do_yes() -> None:
+            if done[0]:
+                return
+            done[0] = True
+            _clear_flag()
+            dlg.close()
+            self.save_snip_dialog(on_saved=on_continue)
+
+        def _do_no() -> None:
+            if done[0]:
+                return
+            done[0] = True
+            _clear_flag()
+            dlg.close()
+            self._dirty_snip = False
+            on_continue()
+
+        def _do_cancel() -> None:
+            if done[0]:
+                return
+            done[0] = True
+            _clear_flag()
+            dlg.close()
+
+        dlg.connect("destroy", lambda *_a: _clear_flag())
+        btns = dlg.add_footer_buttons(
+            [
+                (t("dlg.unsaved_yes"), _do_yes, True),
+                (t("dlg.unsaved_no"), _do_no, False),
+                (t("opt.cancel"), _do_cancel, False),
+            ]
+        )
+
+        kc = Gtk.EventControllerKey()
+
+        def _on_prompt_key(
+            _c: Gtk.EventControllerKey,
+            kv: int,
+            _kc: int,
+            st: Gdk.ModifierType,
+        ) -> bool:
+            mods = st & (
+                Gdk.ModifierType.CONTROL_MASK
+                | Gdk.ModifierType.ALT_MASK
+                | Gdk.ModifierType.SUPER_MASK
+            )
+            if mods:
+                return False
+            if kv in (Gdk.KEY_y, Gdk.KEY_Y):
+                _do_yes()
+                return True
+            if kv in (Gdk.KEY_n, Gdk.KEY_N):
+                _do_no()
+                return True
+            return False
+
+        kc.connect("key-pressed", _on_prompt_key)
+        dlg.add_controller(kc)
+
+        dlg.present()
+        btns[0].grab_focus()
+        return True
 
     def _save_snip_to_path(self, dest: Path) -> Path | None:
         """Dispatch real format encoding for PNG, JPEG (alpha-flattened), BMP, and WebP."""
@@ -3928,6 +4437,11 @@ class Aero7SnippingWindow(Aero7AppWindow):
         return dest
 
     def _open_image_dialog(self) -> None:
+        if self._confirm_discard_unsaved_snip(self._open_image_dialog_direct):
+            return
+        self._open_image_dialog_direct()
+
+    def _open_image_dialog_direct(self) -> None:
         t = self.i18n.t
         fd = Gtk.FileDialog()
         fd.set_title(t("dlg.open_title"))
@@ -3972,6 +4486,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
             if p:
                 path = Path(p)
         if path is not None and path.is_file():
+            if self._confirm_discard_unsaved_snip(lambda p=path: self.open_image_file(p)):
+                return True
             return self.open_image_file(path)
         return False
 
@@ -4107,6 +4623,12 @@ class Aero7SnippingWindow(Aero7AppWindow):
             max(0.0, min(float(self._img_h), iy)),
         )
 
+    def _mark_snip_dirty(self) -> None:
+        self._dirty_snip = True
+        i18n = self.__dict__.get("i18n")
+        if i18n is not None and hasattr(i18n, "t"):
+            self._update_window_title()
+
     def _on_canvas_drag_begin(self, _gesture: Gtk.GestureDrag, start_x: float, start_y: float) -> None:
         if self._base_surface is None:
             return
@@ -4148,6 +4670,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 alpha=1.0,
                 width=float(self.pen_width),
                 points=[(cx, cy)],
+                tip=self.__dict__.get("pen_tip", "round"),
             )
         self.canvas.queue_draw()
 
@@ -4212,6 +4735,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._invalidate_ink_cache()
         self._push_undo(("add", finished))
         self._redo_stack.clear()
+        self._mark_snip_dirty()
         self._sync_ui_state()
         self._update_editor_status()
         self.canvas.queue_draw()
@@ -4227,6 +4751,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 erased_any = True
         if erased_any:
             self._invalidate_ink_cache()
+            self._mark_snip_dirty()
             self._sync_ui_state()
             self._update_editor_status()
             self.canvas.queue_draw()
@@ -4267,6 +4792,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._push_redo(("clear", list(old_strokes)))
 
         self._invalidate_ink_cache()
+        self._mark_snip_dirty()
         self._sync_ui_state()
         self._update_editor_status()
         self.canvas.queue_draw()
@@ -4306,6 +4832,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
             self._push_undo(("clear", old))
 
         self._invalidate_ink_cache()
+        self._mark_snip_dirty()
         self._sync_ui_state()
         self._update_editor_status()
         self.canvas.queue_draw()
@@ -4319,6 +4846,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._invalidate_ink_cache()
         self._push_undo(("clear", old))
         self._redo_stack.clear()
+        self._mark_snip_dirty()
         self._sync_ui_state()
         self._update_editor_status()
         self.canvas.queue_draw()
@@ -4351,12 +4879,20 @@ class Aero7SnippingWindow(Aero7AppWindow):
         if isinstance(app_frame, Gtk.Frame):
             app_frame.add_css_class("sn-win7-groupbox")
 
+        chk_hide_instr = Gtk.CheckButton(label=t("opt.hide_instr"))
+        chk_hide_instr.set_active(self.opt_hide_instruction)
+        grp_app.append(chk_hide_instr)
+
         chk_auto_copy = Gtk.CheckButton(label=t("opt.auto_copy"))
         chk_auto_copy.set_active(self.opt_auto_copy)
         grp_app.append(chk_auto_copy)
+
+        chk_prompt_save = Gtk.CheckButton(label=t("opt.prompt_save"))
+        chk_prompt_save.set_active(self.opt_prompt_save)
+        grp_app.append(chk_prompt_save)
         body.append(grp_app_outer)
 
-        # Group 2: Selection Ink Border (classic #F0F0F0 Win32 GroupBox)
+        # Group 2: Selection Ink Border & Pen Tip (classic #F0F0F0 Win32 GroupBox)
         grp_sel_outer, grp_sel = Aero7PropertySheetDialog.make_groupbox(t("opt.sec_sel"))
         sel_frame = grp_sel_outer.get_first_child()
         if isinstance(sel_frame, Gtk.Frame):
@@ -4412,14 +4948,55 @@ class Aero7SnippingWindow(Aero7AppWindow):
         _sync_color_sensitivity()
 
         grp_sel.append(color_row)
+
+        tip_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tip_row.set_margin_top(6)
+        lbl_tip = Gtk.Label(label=t("opt.pen_tip"), xalign=0.0)
+        lbl_tip.add_css_class("sn-opt-label")
+        tip_row.append(lbl_tip)
+
+        chosen_tip = [self.pen_tip]
+        tip_chips: dict[str, Gtk.ToggleButton] = {}
+        syncing_tips = [False]
+
+        def _on_tip_toggled(btn: Gtk.ToggleButton, tkey: str) -> None:
+            if syncing_tips[0]:
+                return
+            if not btn.get_active():
+                syncing_tips[0] = True
+                btn.set_active(True)
+                syncing_tips[0] = False
+                return
+            chosen_tip[0] = tkey
+            syncing_tips[0] = True
+            for k, other in tip_chips.items():
+                if k != tkey:
+                    other.set_active(False)
+            syncing_tips[0] = False
+
+        for tkey in PEN_TIPS:
+            tchip = Gtk.ToggleButton(label=t(f"pen.tip_{tkey}"))
+            tchip.add_css_class("sn-color-chip")
+            tchip.set_focus_on_click(False)
+            tchip.set_active(tkey == self.pen_tip)
+            tchip.connect("toggled", _on_tip_toggled, tkey)
+            tip_chips[tkey] = tchip
+            tip_row.append(tchip)
+
+        grp_sel.append(tip_row)
         body.append(grp_sel_outer)
         dlg.client_box.append(body)
 
         def _apply_and_close(*_a) -> None:
+            self.opt_hide_instruction = chk_hide_instr.get_active()
             self.opt_auto_copy = chk_auto_copy.get_active()
+            self.opt_prompt_save = chk_prompt_save.get_active()
             self.opt_show_border = chk_border.get_active()
             self.opt_border_color = chosen_color[0]
+            self.pen_tip = chosen_tip[0]
             self._save_user_options()
+            self._apply_instruction_visibility(resize=True)
+            self._update_editor_status()
             self.canvas.queue_draw()
             dlg.close()
 
@@ -4546,6 +5123,11 @@ class Aero7SnippingWindow(Aero7AppWindow):
                     self.save_snip_dialog()
                 return True
 
+            if key == Gdk.KEY_p:
+                if self._base_surface is not None:
+                    self.print_snip()
+                return True
+
             if key == Gdk.KEY_c:
                 if self._base_surface is not None:
                     self.copy_to_clipboard(show_toast=True)
@@ -4610,6 +5192,15 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self._toast_timer = GLib.timeout_add(duration_ms, _hide)
 
     def _on_close_request(self, *_args) -> bool:
+        if not self.__dict__.get("_force_closing", False):
+            def _finish_close() -> None:
+                self._force_closing = True
+                self._dirty_snip = False
+                self.close()
+
+            if self._confirm_discard_unsaved_snip(_finish_close):
+                return True
+
         self._cancel_countdown_only()
         if self._capture_delay_timer:
             try:
@@ -4688,8 +5279,11 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
     def _update_window_title(self) -> None:
         t = self.i18n.t
+        dirty = "*" if (self.__dict__.get("_dirty_snip", False) and self._base_surface is not None) else ""
         if self.window_mode == "editor" and self._source_path is not None:
-            self.set_aero_title(f"{self._source_path.name} - {t('app.title')}")
+            self.set_aero_title(f"{dirty}{self._source_path.name} - {t('app.title')}")
+        elif self.window_mode == "editor" and dirty:
+            self.set_aero_title(f"{dirty}{t('app.title')}")
         else:
             self.set_aero_title(t("app.title"))
 
@@ -4717,11 +5311,13 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 w=self.pen_width,
             )
         else:
-            tool_txt = t(
+            base_pen = t(
                 "status.tool_pen",
                 color=self._current_pen_color_label(),
                 w=self.pen_width,
             )
+            tip_key = self.__dict__.get("pen_tip", "round")
+            tool_txt = f"{base_pen} · {t(f'pen.tip_{tip_key}')}"
         self.sb_tool.set_text(tool_txt)
         self.sb_strokes.set_text(t("status.strokes", n=len(self.strokes)))
 
@@ -4738,6 +5334,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_ed_new_arrow.set_sensitive(not busy)
         self.btn_save.set_sensitive(has_img)
         self.btn_copy.set_sensitive(has_img)
+        self.btn_send_email.set_sensitive(has_img)
+        self.btn_print.set_sensitive(has_img)
         self.btn_tool_pen.set_sensitive(has_img)
         self.btn_pen_arrow.set_sensitive(has_img)
         self.btn_tool_rect.set_sensitive(has_img)
@@ -4786,6 +5384,8 @@ class Aero7SnippingWindow(Aero7AppWindow):
         self.btn_ed_new_arrow.set_tooltip_text(t("tip.new_mode"))
         self.btn_save.set_tooltip_text(t("tip.save"))
         self.btn_copy.set_tooltip_text(t("tip.copy"))
+        self.btn_send_email.set_tooltip_text(t("tip.send_email"))
+        self.btn_print.set_tooltip_text(t("tip.print"))
         self.btn_tool_pen.set_tooltip_text(t("tip.pen"))
         self.btn_pen_arrow.set_tooltip_text(t("tip.pen_menu"))
         self.btn_tool_rect.set_tooltip_text(t("tip.rect"))

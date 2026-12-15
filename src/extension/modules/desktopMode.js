@@ -212,11 +212,21 @@ export class AeroDesktopMode {
         }
     }
 
-    _launchAeroBin(binName, args, fallbackDesktopId) {
+    launchAeroBin(binName, args = [], fallbackDesktopId = null) {
+        return this._launchAeroBin(binName, Array.isArray(args) ? args : [], fallbackDesktopId);
+    }
+
+    _launchAeroBin(binName, args = [], fallbackDesktopId = null) {
         try {
+            const safeArgs = Array.isArray(args) ? args : [];
             const localBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', binName]);
             if (GLib.file_test(localBin, GLib.FileTest.IS_EXECUTABLE)) {
-                GLib.spawn_async(null, [localBin, ...args], null, GLib.SpawnFlags.DEFAULT, null);
+                GLib.spawn_async(null, [localBin, ...safeArgs], null, GLib.SpawnFlags.DEFAULT, null);
+                return true;
+            }
+            const pathBin = GLib.find_program_in_path(binName);
+            if (pathBin) {
+                GLib.spawn_async(null, [pathBin, ...safeArgs], null, GLib.SpawnFlags.DEFAULT, null);
                 return true;
             }
             if (fallbackDesktopId) {

@@ -14,6 +14,7 @@ import {
     getThemeLang,
     getWeekdayFullName,
     getWeekdayShortNames,
+    t,
 } from '../i18n.js';
 import {
     connectMonitorsChangedAutoClose,
@@ -24,6 +25,7 @@ import {
     resolveFlyoutMonitor,
     updateFlyoutGlassBackdrop,
 } from './glassFlyoutBase.js';
+import { launchAeroApp } from './processUtils.js';
 
 export class AeroClockFlyout {
     constructor(settings, callbacks = {}) {
@@ -44,8 +46,13 @@ export class AeroClockFlyout {
         this._weekdayLabel = null;
         this._calYear = 0;
         this._calMonth = 0;
+        this._calDecadeStart = 2020;
+        this._calViewMode = 'month'; // 'month' | 'year' | 'decade'
+        this._calColW = 196;
         this._calGridHost = null;
+        this._calTitleBtn = null;
         this._calTitleLabel = null;
+        this._changeDateTimeBtn = null;
         this._disconnectEscape = null;
 
         this._disconnectMonitorsChanged = connectMonitorsChangedAutoClose(() => {
@@ -82,14 +89,17 @@ export class AeroClockFlyout {
         const metrics = getMonitorMetrics(monitor, this._settings);
         const barH = metrics.taskbarHeight;
         const popW = Math.min(monitor.width - 16, metrics.flyouts?.clockWidth || metrics.toStage(Math.round(330 * metrics.density)));
-        const popH = Math.min(monitor.height - barH - 16, metrics.flyouts?.clockHeight || metrics.toStage(Math.round(216 * metrics.density)));
+        const basePopH = metrics.flyouts?.clockHeight || metrics.toStage(Math.round(216 * metrics.density));
+        const footerExtraH = metrics.toStage(Math.round(34 * metrics.density));
+        const popH = Math.min(monitor.height - barH - 16, basePopH + footerExtraH);
         const calColW = Math.max(156, Math.round(popW * 0.54));
         const analogColW = Math.max(116, Math.round(popW * 0.40));
-        const analogSize = Math.max(88, Math.min(Math.round(popH * 0.54), Math.round(analogColW * 0.84)));
+        const analogSize = Math.max(88, Math.min(Math.round(basePopH * 0.54), Math.round(analogColW * 0.84)));
 
         this._isOpen = true;
         this._monitorIndex = monitor.index;
         this._lastLang = getThemeLang(this._settings);
+        this._calColW = calColW;
 
         this._overlay = createFlyoutOverlay(monitor, this._settings, () => this.close());
         Main.uiGroup.add_child(this._overlay);
@@ -98,6 +108,8 @@ export class AeroClockFlyout {
         const now = GLib.DateTime.new_now_local();
         this._calYear = now.get_year();
         this._calMonth = now.get_month();
+        this._calDecadeStart = Math.floor(this._calYear / 10) * 10;
+        this._calViewMode = 'month';
 
         const root = new St.Widget({
             style_class: 'aero7-quick-popup-root',
@@ -118,14 +130,25 @@ export class AeroClockFlyout {
         const shellFrame = new St.BoxLayout({
             style_class: 'aero7-clock-flyout-frame',
             orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            y_expand: true,
+        });
+
+        const cardBody = new St.BoxLayout({
+            style_class: 'aero7-vol-flyout-body',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            y_expand: true,
         });
 
         const innerWhite = new St.BoxLayout({
-            style_class: 'aero7-clock-flyout-body',
+            style_class: 'aero7-clock-flyout-frame',
             orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+            y_expand: true,
         });
 
-        // LEFT: Interactive Monthly Calendar
+        // LEFT: Interactive Monthly / Year / Decade Calendar
         const calCol = new St.BoxLayout({
             style_class: 'aero7-cal-col',
             orientation: Clutter.Orientation.VERTICAL,
@@ -138,31 +161,28 @@ export class AeroClockFlyout {
             x_expand: true,
         });
         const prevBtn = new St.Button({ style_class: 'aero7-cal-nav-btn', label: '◂' });
-        prevBtn.connect('clicked', () => {
-            this._calMonth -= 1;
-            if (this._calMonth < 1) {
-                this._calMonth = 12;
-                this._calYear -= 1;
-            }
-            this._renderCalendarGrid();
-        });
+        prevBtn.connect('clicked', () => this._stepCalendar(-1));
+
         this._calTitleLabel = new St.Label({
             style_class: 'aero7-cal-title',
             x_expand: true,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        const nextBtn = new St.Button({ style_class: 'aero7-cal-nav-btn', label: '▸' });
-        nextBtn.connect('clicked', () => {
-            this._calMonth += 1;
-            if (this._calMonth > 12) {
-                this._calMonth = 1;
-                this._calYear += 1;
-            }
-            this._renderCalendarGrid();
+        this._calTitleBtn = new St.Button({
+            style_class: 'aero7-flyout-link-btn',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: this._calTitleLabel,
         });
+        this._calTitleBtn.connect('clicked', () => this._zoomOutCalendar());
+
+        const nextBtn = new St.Button({ style_class: 'aero7-cal-nav-btn', label: '▸' });
+        nextBtn.connect('clicked', () => this._stepCalendar(1));
+
         calNav.add_child(prevBtn);
-        calNav.add_child(this._calTitleLabel);
+        calNav.add_child(this._calTitleBtn);
         calNav.add_child(nextBtn);
         calCol.add_child(calNav);
 
@@ -170,6 +190,7 @@ export class AeroClockFlyout {
             style_class: 'aero7-cal-grid',
             orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
+            y_expand: true,
         });
         calCol.add_child(this._calGridHost);
         this._renderCalendarGrid();
@@ -207,7 +228,31 @@ export class AeroClockFlyout {
         analogCol.add_child(this._weekdayLabel);
 
         innerWhite.add_child(analogCol);
-        shellFrame.add_child(innerWhite);
+        cardBody.add_child(innerWhite);
+
+        // BOTTOM: Authentic Win7 "Change date and time settings..." footer link
+        const footer = new St.BoxLayout({
+            style_class: 'aero7-flyout-footer',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+        });
+        this._changeDateTimeBtn = new St.Button({
+            style_class: 'aero7-flyout-link-btn',
+            label: t(this._lastLang, 'clock.changeDateTime'),
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._changeDateTimeBtn.connect('clicked', () => {
+            this.close();
+            if (!launchAeroApp('aero7-control-panel', null, null, ['--dialog=timedate'])) {
+                launchAeroApp(null, 'org.aero7.ControlPanel.desktop', 'gnome-control-center datetime');
+            }
+        });
+        footer.add_child(this._changeDateTimeBtn);
+        cardBody.add_child(footer);
+
+        shellFrame.add_child(cardBody);
         root.add_child(shellFrame);
 
         this._root = root;
@@ -255,6 +300,37 @@ export class AeroClockFlyout {
             const now = GLib.DateTime.new_now_local();
             if (this._weekdayLabel)
                 this._weekdayLabel.text = getWeekdayFullName(curLang, now.get_day_of_week());
+            if (this._changeDateTimeBtn)
+                this._changeDateTimeBtn.label = t(curLang, 'clock.changeDateTime');
+        }
+    }
+
+    _stepCalendar(delta) {
+        if (this._calViewMode === 'month') {
+            this._calMonth += delta;
+            if (this._calMonth < 1) {
+                this._calMonth = 12;
+                this._calYear = Math.max(1900, this._calYear - 1);
+            } else if (this._calMonth > 12) {
+                this._calMonth = 1;
+                this._calYear = Math.min(2999, this._calYear + 1);
+            }
+        } else if (this._calViewMode === 'year') {
+            this._calYear = Math.max(1900, Math.min(2999, this._calYear + delta));
+        } else {
+            this._calDecadeStart = Math.max(1900, Math.min(2990, this._calDecadeStart + delta * 10));
+        }
+        this._renderCalendarGrid();
+    }
+
+    _zoomOutCalendar() {
+        if (this._calViewMode === 'month') {
+            this._calViewMode = 'year';
+            this._renderCalendarGrid();
+        } else if (this._calViewMode === 'year') {
+            this._calDecadeStart = Math.floor(this._calYear / 10) * 10;
+            this._calViewMode = 'decade';
+            this._renderCalendarGrid();
         }
     }
 
@@ -264,14 +340,29 @@ export class AeroClockFlyout {
         this._calGridHost.destroy_all_children();
 
         const lang = getThemeLang(this._settings);
+        const today = GLib.DateTime.new_now_local();
+
+        if (this._calViewMode === 'year') {
+            this._renderYearGrid(lang, today);
+            return;
+        }
+        if (this._calViewMode === 'decade') {
+            this._renderDecadeGrid(today);
+            return;
+        }
+        this._renderMonthGrid(lang, today);
+    }
+
+    _renderMonthGrid(lang, today) {
         this._calTitleLabel.text = formatCalendarHeader(lang, this._calYear, this._calMonth);
 
+        const cellW = Math.max(22, Math.floor((this._calColW - 2) / 7));
         const daysHdr = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL });
         for (const d of getWeekdayShortNames(lang)) {
             daysHdr.add_child(new St.Label({
                 style_class: 'aero7-cal-dow',
                 text: d,
-                width: 28,
+                width: cellW,
                 x_align: Clutter.ActorAlign.CENTER,
             }));
         }
@@ -284,7 +375,6 @@ export class AeroClockFlyout {
         const prevYear = this._calMonth === 1 ? this._calYear - 1 : this._calYear;
         const daysInPrev = GLib.Date.get_days_in_month(prevMonth, prevYear);
 
-        const today = GLib.DateTime.new_now_local();
         const isCurrentMonth = today.get_year() === this._calYear && today.get_month() === this._calMonth;
         const todayDay = today.get_day_of_month();
 
@@ -298,14 +388,14 @@ export class AeroClockFlyout {
                     row.add_child(new St.Label({
                         style_class: 'aero7-cal-day other-month',
                         text: String(prevNum),
-                        width: 28,
+                        width: cellW,
                         x_align: Clutter.ActorAlign.CENTER,
                     }));
                 } else if (day > daysInMonth) {
                     row.add_child(new St.Label({
                         style_class: 'aero7-cal-day other-month',
                         text: String(nextDay++),
-                        width: 28,
+                        width: cellW,
                         x_align: Clutter.ActorAlign.CENTER,
                     }));
                 } else {
@@ -313,11 +403,95 @@ export class AeroClockFlyout {
                     row.add_child(new St.Label({
                         style_class: isToday ? 'aero7-cal-day today' : 'aero7-cal-day',
                         text: String(day),
-                        width: 28,
+                        width: cellW,
                         x_align: Clutter.ActorAlign.CENTER,
                     }));
                     day += 1;
                 }
+            }
+            this._calGridHost.add_child(row);
+        }
+    }
+
+    _renderYearGrid(lang, today) {
+        if (lang === 'zh-CN' || lang === 'zh-TW' || lang === 'ja')
+            this._calTitleLabel.text = `${this._calYear}年`;
+        else if (lang === 'ko')
+            this._calTitleLabel.text = `${this._calYear}년`;
+        else
+            this._calTitleLabel.text = String(this._calYear);
+
+        const rawMonths = t(lang, 'cal.months');
+        const months = Array.isArray(rawMonths) && rawMonths.length === 12
+            ? rawMonths
+            : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const tileW = Math.max(38, Math.floor((this._calColW - 4) / 4));
+        const tileH = 38;
+        const curY = today.get_year();
+        const curM = today.get_month();
+
+        for (let r = 0; r < 3; r++) {
+            const row = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL });
+            for (let c = 0; c < 4; c++) {
+                const mNum = r * 4 + c + 1;
+                const fullName = String(months[mNum - 1] || mNum);
+                const shortLabel = lang === 'en' && fullName.length > 3 ? fullName.slice(0, 3) : fullName;
+                const isNow = this._calYear === curY && mNum === curM;
+                const btn = new St.Button({
+                    style_class: isNow ? 'aero7-cal-day today' : 'aero7-flyout-link-btn aero7-cal-day',
+                    label: shortLabel,
+                    width: tileW,
+                    height: tileH,
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                btn.connect('clicked', () => {
+                    this._calMonth = mNum;
+                    this._calViewMode = 'month';
+                    this._renderCalendarGrid();
+                });
+                row.add_child(btn);
+            }
+            this._calGridHost.add_child(row);
+        }
+    }
+
+    _renderDecadeGrid(today) {
+        const start = this._calDecadeStart;
+        this._calTitleLabel.text = `${start} - ${start + 9}`;
+
+        const tileW = Math.max(38, Math.floor((this._calColW - 4) / 4));
+        const tileH = 38;
+        const curY = today.get_year();
+
+        for (let r = 0; r < 3; r++) {
+            const row = new St.BoxLayout({ orientation: Clutter.Orientation.HORIZONTAL });
+            for (let c = 0; c < 4; c++) {
+                const idx = r * 4 + c;
+                const yr = start - 1 + idx;
+                const isOuter = idx === 0 || idx === 11;
+                const isNow = yr === curY;
+                let styleClass = 'aero7-flyout-link-btn aero7-cal-day';
+                if (isNow)
+                    styleClass = 'aero7-cal-day today';
+                else if (isOuter)
+                    styleClass = 'aero7-flyout-link-btn aero7-cal-day other-month';
+
+                const btn = new St.Button({
+                    style_class: styleClass,
+                    label: String(yr),
+                    width: tileW,
+                    height: tileH,
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                btn.connect('clicked', () => {
+                    this._calYear = yr;
+                    this._calDecadeStart = Math.floor(yr / 10) * 10;
+                    this._calViewMode = 'year';
+                    this._renderCalendarGrid();
+                });
+                row.add_child(btn);
             }
             this._calGridHost.add_child(row);
         }
@@ -439,7 +613,10 @@ export class AeroClockFlyout {
         this._digitalLabel = null;
         this._weekdayLabel = null;
         this._calGridHost = null;
+        this._calTitleBtn = null;
         this._calTitleLabel = null;
+        this._changeDateTimeBtn = null;
+        this._calViewMode = 'month';
         this._glassBackdrop = null;
 
         if (this._disconnectEscape) {

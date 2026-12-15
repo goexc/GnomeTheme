@@ -29,8 +29,7 @@ class TestWin7CoverageMatrix(unittest.TestCase):
 
         summary = win7_coverage_report.compute_summary(data)
         self.assertGreaterEqual(summary["in_scope_items"], 45)
-        self.assertGreater(summary["effective_coverage_pct"], 50.0)
-        self.assertLess(summary["effective_coverage_pct"], 90.0)
+        self.assertGreaterEqual(summary["effective_coverage_pct"], 90.0)
         # Milestone plan M19-M23 must surpass the 90% target realistically
         final_ms = summary["milestones"][-1]
         self.assertGreaterEqual(final_ms["cumulative_realistic_pct"], 90.0)

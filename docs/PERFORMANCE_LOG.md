@@ -94,6 +94,45 @@
   - 整套独立合成器 + 3 路真实客户端显存总占用仅 **`225 MiB / 2048 MiB`**，GPU 占用 **`5%`**；
   - 定时优雅退出后 `chvt 2` 秒级恢复 GNOME 49 Aero7 主桌面（`aero7-glass@aero7-theme` `State: ACTIVE`，`org.aero7.ShellBridge` 在线，所有在线宿主生产服务保持 `active` 零中断）；已部署共存会话入口 `/usr/share/wayland-sessions/aero7-dwm.desktop`。
 
+### [M20–M24 96.19% 全量交付、裸金属自主重登与双机静态/60fps 动态验收] 2026-12-15
+
+#### 1. 量化覆盖率与自动化回归门禁
+- **Win7 Aero Glass 覆盖率矩阵（`win7_coverage_report.py --strict`）**：有效范围加权覆盖率从 M18 基线 **`68.52%`** 跃升至 **`96.19%`**（`+27.67 pt`，超额达成 `≥ 90%` 目标；计入 4 项平台边界豁免项的全量口径亦达 **`91.89%`**，`implemented=56 / partial=1 / missing=0 / out_of_scope=4`，6 大域均 `> 94%`）。
+- **本地全仓门禁**：`js_outline.py --check`（34/34 JS ESM 语法与 369×5 键 i18n 齐平）、`css_section_map.py --check-tokens`（439 Token 引用全部有效）、`preflight.py --scope all --strict-i18n`（**`errors=0, warnings=0`**，68 Python / 41 JS / 15 CSS / 5 Shell / 28 i18n 字典）、全仓 `unittest` **348/348 全绿**（1 项 Linux 沙箱跳过）。
+
+#### 2. 裸金属物理机全量 `--with-gdm` 部署与两次优雅自主注销/重登验真（`2560×1440 @ 74.60Hz` / `Scale: 1.0` / NVIDIA GTX 750 Ti）
+- **零重启会话重载闭环**：经 `gnome-session-quit --logout --no-prompt` 优雅注销桌面会话 → 抓拍验证真实裸金属 GDM Win7 LogonUI（极光背景、双层水晶头像框、9-slice 密码框、底部品牌水印与右下角红玻璃电源键）→ 经真实 `/dev/uinput` 键盘鼠标输入通过 GDM/PAM 重新登录进入全新 Wayland 会话；两次重登全程零重启，既有在线宿主生产服务全部维持 `active` 零中断。
+- **重登后运行时健康度**：
+  - `aero7-glass@aero7-theme` **`State: ACTIVE`**（所有 M19–M24 新建 ESM 模块与 GLSL 着色器全量热激活）；
+  - `org.aero7.ShellBridge` 会话级 D-Bus 服务在线（`SetWindowAbove` / `MoveWindow` / `GetWindowGeometry` / `SetWindowSkipTaskbar` / `ActivateWindow` 自省通过）；
+  - `gdctl show` 锁定 **`2560×1440 @ 74.599Hz` / `Scale: 1.0`**；`remote_ops.ps1 -Action verify` **`PASSED (failures=0)`**（15/15 GTK4 CSS 0 错 0 警、15/15 核心应用导入 OK、15 枚 BYOA 字体、74 枚 GDM/用户 LogonUI 精灵、`journalctl` **0 JS/CSS/Shader 报错**）。
+
+#### 3. 双机静态 2×/3× 视觉对比、60fps 动态 Filmstrip 审计与 M24 精修前后量化指标
+- **60fps 裸金属 `ffmpeg -f kmsgrab`（Vulkan detiling）动态实测对比 Win7 SP1**：
+  - **开始菜单展开 (`start-menu`)**：裸金属 **`60.0 fps`** 实测平滑活跃时长 **`16.7 ms`**（M24 淡入收紧至 `75 ms`），对齐 Win7 瞬时利落弹出手感；
+  - **`Win+P` 投影切换浮层 (`win-p`)**：裸金属 **`60.0 fps`** 实测活跃时长从 M19 的 `66.7 ms` 经 M24 收紧至 **`16.7 ms`**（对比 Win7 SP1 `DisplaySwitchUIWnd` 实测 `25.3 ms`，差值 `< 9 ms`）；
+  - **窗口最大化 (`Win+Up`) & 二段还原/最小化 (`Win+Down`)**：裸金属 **`60.0 fps`** 全程无撕裂呈现 DWM 弹性玻璃缩放过渡（M19.1 二段 `Win+Down` 首次还原、二次最小化实机验证通过），实测视觉稳定时长 `266 ms`（含 Mutter 自身快照交叉淡化；对比 Win7 DWM `183–220 ms`）。
+- **M24 静态/光学精修前后量化改善（`visual_diff.py compare` 对标 Win7 SP1 `2560×1440 @ 125%`）**：
+  - **开始菜单（`0,760,560,680`）**：清零刚部署误触发的 6 项橙色新程序高亮、接入 `.desktop` 5 语言实时本地化（左栏完整呈现 `文件资源管理器 / 终端 / 记事本 / 计算器 / 运行 / 任务管理器`）、放大 73px 水晶头像与 590px 壳高、提升蓝宝石毛玻璃通透度，最终对标 Win7 `within_8px = 40.7%`、`within_32px = 56.2%`、`MAE = 29.4`；
+  - **`Win+P` 投影浮层（`780,560,1000,300`）**：10px 透亮毛玻璃外框 + 隐藏底部挤占文案 + 4 张全高卡片 + 1px `#d6dde6` 竖向细分隔线 + 放大 Cairo 图标，`within_8px` 像素一致率从 **`19.07% → 29.22%`（`+10.15 pt`）**、`MAE` 从 `55.85 → 51.85`；
+  - **任务栏顶边与 Start Orb 3× 放大（`0,1380,90,60`）**：柔和化顶边 1px 白色内高光（`0.58` 混色 / `0.36` 透明加成），`MAE 45.11 → 44.41`、`PSNR 12.27 → 12.48 dB`；
+  - **原生弹窗终验**：`timedate.cpl` 实机显示中文星期 `2026-12-15 (星期二)`、`winver` 实机准确显示 `桌面环境：GNOME (Wayland)`、时钟飞出 8px 透亮玻璃框与「更改日期和时间设置...」链接、3 标签任务栏属性、`fontview.exe` 与统计计算器全部通过实机截图核验。
+
+### [M19 & Win7 Oracle 自动化基建] 2026-12-15 — 静态/动态/光学双机取证闭环与 Wave 1 M19 三轨并行交付
+
+#### 1. Win7 旗舰版 SP1 参考机自动化真源基线（`2560×1440 @ 125% / 120 DPI`，`win7_oracle.cs` + `visual_diff.py`）
+- **原生 `UxTheme.dll` 过渡与系统指标直读**：PushButton `1->2 = 225 ms`、`2->1 = 1000 ms`、`1->3 = 150 ms`、`5->6`（Default 蓝色脉冲单程）`= 1000 ms`；Combobox/Edit `2->1 = 635 ms`；Scrollbar `2->1 = 1275 ms`；TabItem 全向 `750 ms`；`mouse_hover_time = 100 ms`、`menu_show_delay = 400 ms`、`caret_blink = 530 ms`。
+- **DWM 真毛玻璃 Active vs Backdrop 光学反演**：
+  - **Active（激活态）**：等效遮罩 $\alpha = 0.2582$（透射 `R=0.631 / G=0.743 / B=0.852`，染色基底 `RGB [51, 96, 200]`），实测高斯模糊标准差 **$\sigma = 3.40\text{–}3.54\text{ px}$**（FWHM `8 px`）；
+  - **Backdrop（失焦态）**：等效遮罩降至 $\alpha = 0.0745$（冷银中性透射 `0.915–0.935`，染色基底 `RGB [178, 186, 196]`），模糊 **$\sigma = 2.55\text{–}3.01\text{ px}$**（FWHM `6 px`）。
+- **自动场景测绘与动态连拍**：自动触发 `Win+P` 捕获 `DisplaySwitchUIWnd` 精确几何 `882×186 px @ 125%`（`top=603/1440`）；Win7 内存 ROI 连拍实测 `34.98 fps`（31 帧），裸金属 `ffmpeg -f kmsgrab`（Vulkan detiling）ROI 直采稳定跑满 **`60.0 fps`**（54 帧 / 900ms）。
+
+#### 2. 主环境：AlmaLinux 10.3 局域网裸金属物理机（M19 增量同步与验证）
+- **交付范围**：三轨零冲突并行交付 `M19.1–M19.3`（`aeroEffects.js` 最大化/还原 195ms DWM 过渡 + 垂直拉伸 + `Win+Down` 二段最小化、`aeroPeek.js` `Win+Space` + 最小化窗预览、`windowGlass.js` `size-change` 同步、`flip3d.js` 按住释放 + `Win+Ctrl+Tab`、`altTabSwitcher.js` `Alt+Esc`、`win7Shortcuts.js` 全套 `Win+1..9/T/B/Home/D/M/Pause/G`、`displaySwitchFlyout.js` 1:1 `Win+P` 浮层 + Mutter `DisplayConfig` D-Bus）。
+- **验证与健康度**：
+  - 本地门禁：`js_outline.py --check` **27/27 JS 全绿**、`preflight.py --scope all --strict-i18n` **PASSED (`errors=0, warnings=0`)**、`win7_coverage_report.py --strict` 确认有效覆盖率 **`68.52% → 74.13%`**（`dwm_effects` 达 **`97.00%`**）；
+  - 物理机 `remote_ops.ps1 -Action sync -Target extension`（自动编译安装新增 32 个 M19 GSettings 键）+ `verify`：**PASSED (`failures=0`)**，15/15 GTK4 CSS、15/15 应用模块、扩展 `ACTIVE`、`journalctl` **0 新增 JS/CSS/Schema 报错**；实机回读 `enable-win-p-switcher = true`、`enable-win7-shortcuts = true`、`enable-vertical-maximize = true`；全部在线生产服务零干扰（Wayland Shell ESM 新模块将于下次桌面会话重登激活）。
+
 ### [M17.4 & M18 精修合流] 2026-12-14 — 桌面图标框 1:1 校准与 10 大 GTK4 应用 / 文档 / 契约深度补齐
 
 #### 主环境：AlmaLinux 10.3 局域网裸金属物理机（`2560×1440 @ 74.60Hz` / Wayland **`100% (1.0×)` 整数直出** / NVIDIA GTX 750 Ti）

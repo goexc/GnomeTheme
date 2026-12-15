@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import calendar
 import datetime
+import json
 import math
+import os
 import re
 import sys
 from decimal import (
@@ -51,6 +53,9 @@ from common.aero7_window import (  # noqa: E402
 )
 
 APP_ID = "org.aero7.Calculator"
+CALC_PREFS_PATH = Path.home() / ".config" / "aero7-calc" / "prefs.json"
+VALID_MODES: tuple[str, ...] = ("standard", "scientific", "programmer", "statistics")
+VALID_PANELS: tuple[str, ...] = ("none", "unit", "date")
 CALC_CTX = Context(prec=34, rounding=ROUND_HALF_EVEN)
 PI_DEC = Decimal("3.141592653589793238462643383279503")
 E_DEC = Decimal("2.718281828459045235360287471352662")
@@ -71,12 +76,22 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.standard": "Standard",
         "view.scientific": "Scientific",
         "view.programmer": "Programmer",
+        "view.statistics": "Statistics",
         "view.history": "History",
         "view.digit_grouping": "Digit grouping",
         "view.basic": "Basic",
         "view.unit": "Unit conversion",
         "view.date": "Date calculation",
         "history.empty": "There is no history yet",
+        "history.copy": "Copy",
+        "history.edit": "Edit",
+        "history.clear": "Clear",
+        "stat.add": "Add",
+        "stat.cad": "CAD",
+        "stat.count": "C = {n}",
+        "stat.empty": "No data yet",
+        "stat.remove": "Remove item",
+        "stat.clear_all": "Clear All Data",
         "edit.copy": "Copy",
         "edit.paste": "Paste",
         "edit.clear_history": "Clear History",
@@ -213,12 +228,22 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.standard": "标准型",
         "view.scientific": "科学型",
         "view.programmer": "程序员",
+        "view.statistics": "统计信息",
         "view.history": "历史记录",
         "view.digit_grouping": "数字分组",
         "view.basic": "基本",
         "view.unit": "单位转换",
         "view.date": "日期计算",
         "history.empty": "尚无历史记录",
+        "history.copy": "复制",
+        "history.edit": "编辑",
+        "history.clear": "清除",
+        "stat.add": "添加",
+        "stat.cad": "CAD",
+        "stat.count": "C = {n}",
+        "stat.empty": "暂无数据",
+        "stat.remove": "移除此项",
+        "stat.clear_all": "清除所有数据",
         "edit.copy": "复制",
         "edit.paste": "粘贴",
         "edit.clear_history": "清除历史记录",
@@ -355,12 +380,22 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.standard": "標準型",
         "view.scientific": "工程型",
         "view.programmer": "程式設計師",
+        "view.statistics": "統計資料",
         "view.history": "歷程記錄",
         "view.digit_grouping": "數字分組",
         "view.basic": "基本",
         "view.unit": "單位轉換",
         "view.date": "日期計算",
         "history.empty": "尚無歷程記錄",
+        "history.copy": "複製",
+        "history.edit": "編輯",
+        "history.clear": "清除",
+        "stat.add": "新增",
+        "stat.cad": "CAD",
+        "stat.count": "C = {n}",
+        "stat.empty": "尚無資料",
+        "stat.remove": "移除此項目",
+        "stat.clear_all": "清除所有資料",
         "edit.copy": "複製",
         "edit.paste": "貼上",
         "edit.clear_history": "清除歷程記錄",
@@ -497,12 +532,22 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.standard": "標準",
         "view.scientific": "関数電卓",
         "view.programmer": "プログラマ",
+        "view.statistics": "統計",
         "view.history": "履歴",
         "view.digit_grouping": "桁区切り",
         "view.basic": "基本",
         "view.unit": "単位の変換",
         "view.date": "日付の計算",
         "history.empty": "履歴はまだありません",
+        "history.copy": "コピー",
+        "history.edit": "編集",
+        "history.clear": "クリア",
+        "stat.add": "追加",
+        "stat.cad": "CAD",
+        "stat.count": "C = {n}",
+        "stat.empty": "データがありません",
+        "stat.remove": "項目を削除",
+        "stat.clear_all": "すべてのデータをクリア",
         "edit.copy": "コピー",
         "edit.paste": "貼り付け",
         "edit.clear_history": "履歴をクリア",
@@ -639,12 +684,22 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.standard": "일반용",
         "view.scientific": "공학용",
         "view.programmer": "프로그래머용",
+        "view.statistics": "통계용",
         "view.history": "기록",
         "view.digit_grouping": "자릿수 구분",
         "view.basic": "기본",
         "view.unit": "단위 변환",
         "view.date": "날짜 계산",
         "history.empty": "기록이 없습니다",
+        "history.copy": "복사",
+        "history.edit": "편집",
+        "history.clear": "지우기",
+        "stat.add": "추가",
+        "stat.cad": "CAD",
+        "stat.count": "C = {n}",
+        "stat.empty": "데이터 없음",
+        "stat.remove": "항목 제거",
+        "stat.clear_all": "모든 데이터 지우기",
         "edit.copy": "복사",
         "edit.paste": "붙여넣기",
         "edit.clear_history": "기록 지우기",
@@ -983,13 +1038,363 @@ def add_or_subtract_date(
 
 
 # ---------------------------------------------------------------------------
-# Full-Precision Calculator Engine (Standard / Scientific / Programmer)
+# Preferences Persistence (~/.config/aero7-calc/prefs.json) & Statistics Engine
 # ---------------------------------------------------------------------------
+
+
+def default_calc_prefs() -> dict[str, Any]:
+    return {
+        "mode": "standard",
+        "digit_grouping": True,
+        "show_history": False,
+        "side_panel": "none",
+        "angle_mode": "deg",
+        "prog_base": 10,
+        "prog_bits": 64,
+        "history": [],
+    }
+
+
+def load_calc_prefs(path: Path = CALC_PREFS_PATH) -> dict[str, Any]:
+    """Load persisted Calculator preferences with strict validation and safe fallback."""
+    prefs = default_calc_prefs()
+    try:
+        if not path.is_file():
+            return prefs
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return prefs
+    except Exception:
+        return prefs
+
+    mode = str(raw.get("mode", "standard")).strip().lower()
+    if mode in VALID_MODES:
+        prefs["mode"] = mode
+
+    if "digit_grouping" in raw:
+        prefs["digit_grouping"] = bool(raw["digit_grouping"])
+    if "show_history" in raw:
+        prefs["show_history"] = bool(raw["show_history"])
+
+    panel = str(raw.get("side_panel", "none")).strip().lower()
+    if panel == "conversion":
+        panel = "unit"
+    if panel in VALID_PANELS:
+        prefs["side_panel"] = panel
+
+    angle = str(raw.get("angle_mode", "deg")).strip().lower()
+    if angle in ("deg", "rad", "grad"):
+        prefs["angle_mode"] = angle
+
+    try:
+        pbase = int(raw.get("prog_base", 10))
+        if pbase in (16, 10, 8, 2):
+            prefs["prog_base"] = pbase
+    except Exception:
+        pass
+
+    try:
+        pbits = int(raw.get("prog_bits", 64))
+        if pbits in (64, 32, 16, 8):
+            prefs["prog_bits"] = pbits
+    except Exception:
+        pass
+
+    hist_raw = raw.get("history")
+    if isinstance(hist_raw, list):
+        clean_hist: list[list[str]] = []
+        for entry in hist_raw[-50:]:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                e_str = str(entry[0]).strip()
+                r_str = str(entry[1]).strip()
+                if e_str and r_str:
+                    clean_hist.append([e_str, r_str])
+        prefs["history"] = clean_hist
+
+    return prefs
+
+
+def save_calc_prefs(prefs: dict[str, Any], path: Path = CALC_PREFS_PATH) -> bool:
+    """Atomically persist Calculator preferences to ~/.config/aero7-calc/prefs.json (LF)."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = default_calc_prefs()
+        if isinstance(prefs, dict):
+            mode = str(prefs.get("mode", "standard")).strip().lower()
+            if mode in VALID_MODES:
+                payload["mode"] = mode
+            payload["digit_grouping"] = bool(prefs.get("digit_grouping", True))
+            payload["show_history"] = bool(prefs.get("show_history", False))
+            panel = str(prefs.get("side_panel", "none")).strip().lower()
+            if panel == "conversion":
+                panel = "unit"
+            if panel in VALID_PANELS:
+                payload["side_panel"] = panel
+            angle = str(prefs.get("angle_mode", "deg")).strip().lower()
+            if angle in ("deg", "rad", "grad"):
+                payload["angle_mode"] = angle
+            try:
+                pbase = int(prefs.get("prog_base", 10))
+                if pbase in (16, 10, 8, 2):
+                    payload["prog_base"] = pbase
+            except Exception:
+                pass
+            try:
+                pbits = int(prefs.get("prog_bits", 64))
+                if pbits in (64, 32, 16, 8):
+                    payload["prog_bits"] = pbits
+            except Exception:
+                pass
+            hist = prefs.get("history", [])
+            if isinstance(hist, list):
+                payload["history"] = [
+                    [str(item[0]), str(item[1])]
+                    for item in hist[-50:]
+                    if isinstance(item, (list, tuple)) and len(item) == 2 and str(item[0]).strip()
+                ]
+        with tmp.open("w", encoding="utf-8", newline="\n") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        return False
+
 
 class CalcError(Exception):
     def __init__(self, key: str) -> None:
         super().__init__(key)
         self.key = key
+
+
+_EXPR_TOKEN_RE = re.compile(
+    r"\s*(?:(\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([+\-*/^()]))"
+)
+
+
+def evaluate_decimal_expression(expr: str) -> Decimal:
+    """Safely evaluate an arithmetic expression string using 34-digit Decimal (no eval())."""
+    cleaned = (
+        expr.strip()
+        .replace(",", "")
+        .replace("×", "*")
+        .replace("÷", "/")
+        .replace("−", "-")
+        .replace("=", "")
+    )
+    if not cleaned:
+        raise CalcError("err.invalid")
+
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    while pos < len(cleaned):
+        m = _EXPR_TOKEN_RE.match(cleaned, pos)
+        if not m:
+            raise CalcError("err.invalid")
+        if m.group(1) is not None:
+            tokens.append(("NUM", m.group(1)))
+        else:
+            tokens.append(("OP", m.group(2)))
+        pos = m.end()
+    if not tokens:
+        raise CalcError("err.invalid")
+
+    idx = 0
+
+    def _peek() -> tuple[str, str] | None:
+        return tokens[idx] if idx < len(tokens) else None
+
+    def _consume() -> tuple[str, str]:
+        nonlocal idx
+        tok = tokens[idx]
+        idx += 1
+        return tok
+
+    def _parse_expr() -> Decimal:
+        val = _parse_term()
+        while True:
+            tok = _peek()
+            if tok is not None and tok[0] == "OP" and tok[1] in ("+", "-"):
+                _consume()
+                rhs = _parse_term()
+                val = CALC_CTX.add(val, rhs) if tok[1] == "+" else CALC_CTX.subtract(val, rhs)
+            else:
+                break
+        return val
+
+    def _parse_term() -> Decimal:
+        val = _parse_power()
+        while True:
+            tok = _peek()
+            if tok is not None and tok[0] == "OP" and tok[1] in ("*", "/"):
+                _consume()
+                rhs = _parse_power()
+                if tok[1] == "*":
+                    val = CALC_CTX.multiply(val, rhs)
+                else:
+                    if rhs == 0:
+                        raise CalcError("err.div_zero")
+                    val = CALC_CTX.divide(val, rhs)
+            else:
+                break
+        return val
+
+    def _parse_power() -> Decimal:
+        base = _parse_unary()
+        tok = _peek()
+        if tok is not None and tok[0] == "OP" and tok[1] == "^":
+            _consume()
+            exp = _parse_power()
+            try:
+                if exp == exp.to_integral_value() and abs(exp) <= Decimal(10000):
+                    return CALC_CTX.power(base, exp)
+                return Decimal(str(math.pow(float(base), float(exp))))
+            except (InvalidOperation, DivisionByZero, Overflow, ValueError, OverflowError):
+                raise CalcError("err.overflow")
+        return base
+
+    def _parse_unary() -> Decimal:
+        tok = _peek()
+        if tok is not None and tok[0] == "OP" and tok[1] in ("+", "-"):
+            _consume()
+            val = _parse_unary()
+            return -val if tok[1] == "-" else val
+        return _parse_primary()
+
+    def _parse_primary() -> Decimal:
+        tok = _peek()
+        if tok is None:
+            raise CalcError("err.invalid")
+        if tok[0] == "NUM":
+            _consume()
+            try:
+                return CALC_CTX.plus(Decimal(tok[1]))
+            except InvalidOperation:
+                raise CalcError("err.invalid")
+        if tok == ("OP", "("):
+            _consume()
+            val = _parse_expr()
+            closing = _peek()
+            if closing != ("OP", ")"):
+                raise CalcError("err.invalid")
+            _consume()
+            return val
+        raise CalcError("err.invalid")
+
+    result = _parse_expr()
+    if idx != len(tokens):
+        raise CalcError("err.invalid")
+    if result.is_nan():
+        raise CalcError("err.undefined")
+    if result.is_infinite() or abs(result) > MAX_ABS_DEC:
+        raise CalcError("err.overflow")
+    return CALC_CTX.plus(result)
+
+
+class StatisticsEngine:
+    """Pure 34-digit Decimal dataset engine for Windows 7 Statistics mode (Alt+4)."""
+
+    def __init__(self, values: list[Decimal | int | float | str] | None = None) -> None:
+        self._values: list[Decimal] = []
+        if values:
+            for item in values:
+                self.add(item)
+
+    def add(self, value: Decimal | int | float | str) -> Decimal:
+        try:
+            d = value if isinstance(value, Decimal) else Decimal(str(value))
+            if d.is_nan() or d.is_infinite():
+                raise CalcError("err.invalid")
+            d = CALC_CTX.plus(d)
+        except InvalidOperation:
+            raise CalcError("err.invalid")
+        self._values.append(d)
+        return d
+
+    def clear(self) -> None:
+        self._values.clear()
+
+    def remove_at(self, index: int) -> bool:
+        if 0 <= index < len(self._values):
+            self._values.pop(index)
+            return True
+        return False
+
+    def count(self) -> int:
+        return len(self._values)
+
+    @property
+    def values(self) -> list[Decimal]:
+        return list(self._values)
+
+    def sum_x(self) -> Decimal:
+        """Σx — Sum of all dataset values."""
+        if not self._values:
+            raise CalcError("err.invalid")
+        total = Decimal(0)
+        for v in self._values:
+            total = CALC_CTX.add(total, v)
+        return total
+
+    def sum_x2(self) -> Decimal:
+        """Σx² — Sum of squares of all dataset values."""
+        if not self._values:
+            raise CalcError("err.invalid")
+        total = Decimal(0)
+        for v in self._values:
+            total = CALC_CTX.add(total, CALC_CTX.multiply(v, v))
+        return total
+
+    def mean(self) -> Decimal:
+        """x̄ — Arithmetic mean (Σx / n)."""
+        n = len(self._values)
+        if n == 0:
+            raise CalcError("err.invalid")
+        return CALC_CTX.divide(self.sum_x(), Decimal(n))
+
+    def mean_sq(self) -> Decimal:
+        """x̄² — Mean of squares (Σx² / n, matching Win7 Calculator Statistics mode)."""
+        n = len(self._values)
+        if n == 0:
+            raise CalcError("err.invalid")
+        return CALC_CTX.divide(self.sum_x2(), Decimal(n))
+
+    def _sum_squared_deviations(self) -> Decimal:
+        mu = self.mean()
+        acc = Decimal(0)
+        for v in self._values:
+            diff = CALC_CTX.subtract(v, mu)
+            acc = CALC_CTX.add(acc, CALC_CTX.multiply(diff, diff))
+        return acc
+
+    def stdev_pop(self) -> Decimal:
+        """σn — Population standard deviation sqrt(Σ(x - x̄)² / n)."""
+        n = len(self._values)
+        if n == 0:
+            raise CalcError("err.invalid")
+        if n == 1:
+            return Decimal(0)
+        var = CALC_CTX.divide(self._sum_squared_deviations(), Decimal(n))
+        return CALC_CTX.sqrt(var)
+
+    def stdev_sample(self) -> Decimal:
+        """σn-1 — Sample standard deviation sqrt(Σ(x - x̄)² / (n - 1))."""
+        n = len(self._values)
+        if n < 2:
+            raise CalcError("err.invalid")
+        var = CALC_CTX.divide(self._sum_squared_deviations(), Decimal(n - 1))
+        return CALC_CTX.sqrt(var)
+
+
+# ---------------------------------------------------------------------------
+# Full-Precision Calculator Engine (Standard / Scientific / Programmer / Statistics)
+# ---------------------------------------------------------------------------
 
 
 def _group_digits(s: str, step: int, sep: str) -> str:
@@ -1060,7 +1465,7 @@ class CalcEngine:
     }
 
     def __init__(self) -> None:
-        self.mode: str = "standard"  # standard | scientific | programmer
+        self.mode: str = "standard"  # standard | scientific | programmer | statistics
         self.angle_mode: str = "deg"  # deg | rad | grad
         self.inv_mode: bool = False
         self.fe_mode: bool = False
@@ -1068,6 +1473,7 @@ class CalcEngine:
 
         self.prog_base: int = 10  # 16 | 10 | 8 | 2
         self.prog_bits: int = 64  # 64 | 32 | 16 | 8
+        self.stats = StatisticsEngine()
 
         self.memory: Decimal | None = None
         self.error_key: str | None = None
@@ -1177,7 +1583,7 @@ class CalcEngine:
     # --- Mode & Settings Switching ---
 
     def set_mode(self, new_mode: str) -> None:
-        if new_mode not in ("standard", "scientific", "programmer"):
+        if new_mode not in VALID_MODES:
             return
         if new_mode == self.mode:
             return
@@ -2249,6 +2655,79 @@ class CalcEngine:
         self.current_token = None
         return True
 
+    # --- Statistics Mode & History Editing Helpers ---
+
+    def add_stat_value(self) -> Decimal | None:
+        """Add current LCD value into the Statistics dataset."""
+        if self.error_key is not None:
+            self.clear_all()
+            return None
+        val = self._current_val()
+        dec_val = Decimal(val) if not isinstance(val, Decimal) else val
+        try:
+            added = self.stats.add(dec_val)
+        except CalcError as err:
+            self.error_key = err.key
+            return None
+        self.typing = False
+        self.exp_entering = False
+        self.entry_str = "0"
+        self.just_evaluated = True
+        return added
+
+    def apply_stat(self, op: str) -> None:
+        """Execute a Win7 Statistics function (x̄, x̄², Σx, Σx², σn, σn-1, CAD)."""
+        if op == "cad":
+            self.stats.clear()
+            self.error_key = None
+            return
+        if self.error_key is not None:
+            self.clear_all()
+        op_map: dict[str, tuple[str, Callable[[], Decimal]]] = {
+            "mean": ("x̄", self.stats.mean),
+            "mean_sq": ("x̄²", self.stats.mean_sq),
+            "sum_x": ("Σx", self.stats.sum_x),
+            "sum_x2": ("Σx²", self.stats.sum_x2),
+            "stdev_pop": ("σn", self.stats.stdev_pop),
+            "stdev_sample": ("σn-1", self.stats.stdev_sample),
+        }
+        entry = op_map.get(op)
+        if entry is None:
+            return
+        sym, fn = entry
+        try:
+            res = self._check_dec_range(fn())
+            self._set_current_val(res)
+            expr = f"{sym}(n={self.stats.count()})"
+            self.history_text = f"{expr} ="
+            self.just_evaluated = True
+            self._record_history_entry(expr)
+        except CalcError as err:
+            self.error_key = err.key
+
+    def edit_history_entry(self, index: int, new_expr: str) -> bool:
+        """Re-evaluate an edited history expression and update LCD & history tape."""
+        if not (0 <= index < len(self.history_entries)):
+            return False
+        expr_clean = new_expr.strip()
+        if not expr_clean:
+            return False
+        try:
+            res = self._check_dec_range(evaluate_decimal_expression(expr_clean))
+        except CalcError as err:
+            self.error_key = err.key
+            return False
+        self.error_key = None
+        if self.mode == "programmer":
+            self._set_current_val(int(res))
+        else:
+            self._set_current_val(res)
+        res_txt = self.get_display_text()
+        self.history_entries[index] = (expr_clean, res_txt)
+        self.history_text = f"{expr_clean} ="
+        self.just_evaluated = True
+        return True
+
 
 # ---------------------------------------------------------------------------
 # Main Aero7 Calculator Window
@@ -2258,8 +2737,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
     def __init__(
         self,
         app: Gtk.Application,
-        initial_mode: str = "standard",
-        initial_panel: str = "none",
+        initial_mode: str | None = None,
+        initial_panel: str | None = None,
     ) -> None:
         self.i18n = BaseI18n(STRINGS)
         super().__init__(
@@ -2278,9 +2757,23 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.set_aero_title(self.i18n.t("app.title"))
         self.connect_gsettings_signal("changed::theme-language", self._on_lang_changed)
 
+        self._loading_prefs: bool = True
+        self._prefs_path: Path = CALC_PREFS_PATH
+        saved_prefs = load_calc_prefs(self._prefs_path)
+
         self.engine = CalcEngine()
+        self.engine.digit_grouping = bool(saved_prefs.get("digit_grouping", True))
+        self.engine.angle_mode = str(saved_prefs.get("angle_mode", "deg"))
+        self.engine.prog_base = int(saved_prefs.get("prog_base", 10))
+        self.engine.prog_bits = int(saved_prefs.get("prog_bits", 64))
+        self.engine.history_entries = [
+            (str(e), str(r)) for e, r in saved_prefs.get("history", [])
+        ]
+        self._last_saved_hist_len: int = len(self.engine.history_entries)
+        self._editing_history_idx: int | None = None
+
         self.side_panel_mode: str = "none"  # none | unit | date
-        self.show_history: bool = False
+        self.show_history: bool = bool(saved_prefs.get("show_history", False))
         self._active_win32_menu: Win32MenuPopover | None = None
         self._open_menu_btn: Gtk.Button | None = None
         self._key_buttons: dict[str, Gtk.Button] = {}
@@ -2300,21 +2793,52 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self._build_ui()
         self._setup_keyboard()
 
-        # Apply initial CLI mode & side panel
-        if initial_mode in ("standard", "scientific", "programmer"):
-            self.set_mode(initial_mode)
+        # Sync Scientific & Programmer radio buttons to persisted settings
+        angle_radios = {"deg": self.rad_deg, "rad": self.rad_rad, "grad": self.rad_grad}
+        angle_radios.get(self.engine.angle_mode, self.rad_deg).set_active(True)
+        if self.engine.prog_base in self._base_radios:
+            self._base_radios[self.engine.prog_base].set_active(True)
+        if self.engine.prog_bits in self._word_radios:
+            self._word_radios[self.engine.prog_bits].set_active(True)
+        self.history_scroll.set_visible(self.show_history)
+
+        # Apply initial CLI mode & side panel (falling back to persisted prefs)
+        target_mode = initial_mode if initial_mode is not None else str(saved_prefs.get("mode", "standard"))
+        if target_mode in VALID_MODES:
+            self.set_mode(target_mode)
         else:
             self.set_mode("standard")
 
-        norm_panel = "unit" if initial_panel == "conversion" else initial_panel
-        if norm_panel in ("none", "unit", "date"):
+        raw_panel = initial_panel if initial_panel is not None else str(saved_prefs.get("side_panel", "none"))
+        norm_panel = "unit" if raw_panel == "conversion" else raw_panel
+        if norm_panel in VALID_PANELS:
             self.set_side_panel(norm_panel)
         else:
             self.set_side_panel("none")
 
+        self._loading_prefs = False
         self._refresh_display()
 
+    def _save_prefs(self) -> None:
+        if self._loading_prefs:
+            return
+        save_calc_prefs(
+            {
+                "mode": self.engine.mode,
+                "digit_grouping": self.engine.digit_grouping,
+                "show_history": self.show_history,
+                "side_panel": self.side_panel_mode,
+                "angle_mode": self.engine.angle_mode,
+                "prog_base": self.engine.prog_base,
+                "prog_bits": self.engine.prog_bits,
+                "history": [[e, r] for e, r in self.engine.get_history_entries()],
+            },
+            self._prefs_path,
+        )
+        self._last_saved_hist_len = len(self.engine.history_entries)
+
     def _on_calc_destroy(self, *_args: Any) -> None:
+        self._save_prefs()
         self._close_active_win32_menu()
 
     def _t(self, key: str, **kwargs: Any) -> str:
@@ -2370,6 +2894,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         # 2c. Programmer 64-Bit Interactive Bit-Panel (shown only in Programmer mode)
         self._build_bit_panel()
 
+        # 2c-bis. Statistics Dataset Box (shown only in Statistics mode / Alt+4)
+        self._build_statistics_dataset()
+
         # 2d. Keypad Area (Left Mode Extensions + Standard 5x6 Pad)
         self.keypad_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.keypad_row.set_hexpand(True)
@@ -2378,6 +2905,7 @@ class Aero7CalculatorWindow(Aero7AppWindow):
 
         self._build_scientific_pad()
         self._build_programmer_pad()
+        self._build_statistics_pad()
         self._build_standard_pad()
 
         # 3. Optional Right Side Panel (Unit Conversion / Date Calculation)
@@ -2395,9 +2923,77 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self.history_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.history_list_box.add_css_class("calc-history-list")
         self.history_scroll.set_child(self.history_list_box)
+
+        bg_rclick = Gtk.GestureClick(button=3)
+        bg_rclick.connect("pressed", self._on_history_bg_context_menu)
+        self.history_scroll.add_controller(bg_rclick)
+
         self.main_col.append(self.history_scroll)
 
-    def _refresh_history_pane(self) -> None:
+    def _on_history_bg_context_menu(
+        self,
+        gesture: Gtk.GestureClick,
+        _n: int,
+        x: float,
+        y: float,
+    ) -> None:
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        pop = self._begin_win32_menu(self.history_scroll, min_width=168)
+        has_hist = bool(self.engine.history_entries or self.engine.history_text)
+        pop.add_item(
+            self._t("history.clear"),
+            self._do_clear_history,
+            shortcut="Ctrl+Shift+D",
+            sensitive=has_hist,
+        )
+        pop.popup_at(x, y)
+
+    def _on_history_item_context_menu(
+        self,
+        gesture: Gtk.GestureClick,
+        _n: int,
+        x: float,
+        y: float,
+        idx: int,
+        expr: str,
+        res_txt: str,
+    ) -> None:
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        anchor = gesture.get_widget() or self.history_scroll
+        pop = self._begin_win32_menu(anchor, min_width=168)
+        pop.add_item(
+            self._t("history.copy"),
+            lambda e=expr, r=res_txt: self._copy_text_to_clipboard(f"{e} = {r}"),
+            shortcut="Ctrl+C",
+        )
+        pop.add_item(
+            self._t("history.edit"),
+            lambda i=idx, e=expr: self._begin_history_inline_edit(i, e),
+        )
+        pop.add_separator()
+        pop.add_item(
+            self._t("history.clear"),
+            self._do_clear_history,
+            shortcut="Ctrl+Shift+D",
+        )
+        pop.popup_at(x, y)
+
+    def _begin_history_inline_edit(self, idx: int, expr: str) -> None:
+        self._editing_history_idx = idx
+        self._refresh_history_pane(edit_prefill=expr)
+
+    def _commit_history_inline_edit(self, idx: int, new_expr: str) -> None:
+        self._editing_history_idx = None
+        if self.engine.edit_history_entry(idx, new_expr):
+            self._save_prefs()
+        self._refresh_display()
+
+    def _cancel_history_inline_edit(self) -> None:
+        if self._editing_history_idx is not None:
+            self._editing_history_idx = None
+            self._refresh_history_pane()
+
+    def _refresh_history_pane(self, edit_prefill: str | None = None) -> None:
         child = self.history_list_box.get_first_child()
         while child is not None:
             nxt = child.get_next_sibling()
@@ -2406,13 +3002,43 @@ class Aero7CalculatorWindow(Aero7AppWindow):
 
         entries = self.engine.get_history_entries()
         if not entries:
+            self._editing_history_idx = None
             lbl = Gtk.Label(label=self._t("history.empty"), xalign=1.0)
             lbl.add_css_class("calc-history-empty")
             lbl.set_hexpand(True)
             self.history_list_box.append(lbl)
             return
 
-        for expr, res_txt in entries:
+        edit_entry_to_focus: Gtk.Entry | None = None
+        for idx, (expr, res_txt) in enumerate(entries):
+            if self._editing_history_idx == idx:
+                entry = Gtk.Entry()
+                entry.add_css_class("calc-side-entry")
+                entry.set_hexpand(True)
+                entry.set_text(edit_prefill if edit_prefill is not None else expr)
+                entry.connect(
+                    "activate",
+                    lambda ent, i=idx: self._commit_history_inline_edit(i, ent.get_text()),
+                )
+                kctrl = Gtk.EventControllerKey()
+
+                def _on_edit_key(
+                    _c: Gtk.EventControllerKey,
+                    keyval: int,
+                    _kc: int,
+                    _st: Gdk.ModifierType,
+                ) -> bool:
+                    if keyval == Gdk.KEY_Escape:
+                        self._cancel_history_inline_edit()
+                        return True
+                    return False
+
+                kctrl.connect("key-pressed", _on_edit_key)
+                entry.add_controller(kctrl)
+                self.history_list_box.append(entry)
+                edit_entry_to_focus = entry
+                continue
+
             btn = Gtk.Button()
             btn.add_css_class("calc-history-item")
             btn.set_focusable(False)
@@ -2426,13 +3052,180 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             col.append(lbl_e)
             col.append(lbl_r)
             btn.set_child(col)
-            btn.connect(
-                "clicked",
-                lambda _b, val=res_txt: (self.engine.paste_text(val), self._refresh_display()),
+
+            # Single-click loads value; double-click triggers inline expression edit
+            lclick = Gtk.GestureClick(button=1)
+
+            def _on_item_click(
+                _g: Gtk.GestureClick,
+                n_press: int,
+                _x: float,
+                _y: float,
+                i: int = idx,
+                e: str = expr,
+                v: str = res_txt,
+            ) -> None:
+                if n_press == 2:
+                    self._begin_history_inline_edit(i, e)
+                elif n_press == 1:
+                    self.engine.paste_text(v)
+                    self._refresh_display()
+
+            lclick.connect("pressed", _on_item_click)
+            btn.add_controller(lclick)
+
+            # Right-click opens Win32MenuPopover (Copy / Edit / Clear)
+            rclick = Gtk.GestureClick(button=3)
+            rclick.connect(
+                "pressed",
+                lambda g, n, x, y, i=idx, e=expr, r=res_txt: self._on_history_item_context_menu(
+                    g, n, x, y, i, e, r
+                ),
             )
+            btn.add_controller(rclick)
+
             self.history_list_box.append(btn)
 
+        if edit_entry_to_focus is not None:
+            def _focus_edit(ent: Gtk.Entry = edit_entry_to_focus) -> bool:
+                ent.grab_focus()
+                ent.select_region(0, -1)
+                return False
+
+            GLib.idle_add(_focus_edit)
+            return
+
         vadj = self.history_scroll.get_vadjustment()
+        if vadj is not None:
+            GLib.idle_add(lambda adj=vadj: (adj.set_value(adj.get_upper()), False)[1])
+
+    def _build_statistics_dataset(self) -> None:
+        self.stat_dataset_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.stat_dataset_box.set_hexpand(True)
+        self.stat_dataset_box.set_visible(False)
+
+        self.lbl_stat_count = Gtk.Label(label=self._t("stat.count", n=0), xalign=1.0)
+        self.lbl_stat_count.add_css_class("calc-side-label")
+        self.stat_dataset_box.append(self.lbl_stat_count)
+
+        self.stat_dataset_scroll = Gtk.ScrolledWindow()
+        self.stat_dataset_scroll.add_css_class("calc-history-pane")
+        self.stat_dataset_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.stat_dataset_scroll.set_min_content_height(66)
+        self.stat_dataset_scroll.set_max_content_height(66)
+        self.stat_dataset_scroll.set_hexpand(True)
+
+        self.stat_dataset_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.stat_dataset_list.add_css_class("calc-history-list")
+        self.stat_dataset_scroll.set_child(self.stat_dataset_list)
+        self.stat_dataset_box.append(self.stat_dataset_scroll)
+
+        self.main_col.append(self.stat_dataset_box)
+
+    def _build_statistics_pad(self) -> None:
+        self.stat_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.stat_box.set_hexpand(True)
+        self.stat_box.set_vexpand(True)
+        self.stat_box.set_visible(False)
+
+        stat_grid = Gtk.Grid()
+        stat_grid.set_row_homogeneous(True)
+        stat_grid.set_column_homogeneous(True)
+        stat_grid.set_row_spacing(4)
+        stat_grid.set_column_spacing(4)
+        stat_grid.set_hexpand(True)
+        stat_grid.set_vexpand(True)
+
+        # Classic Win7 Statistics left pad (2 cols x 6 rows aligned with Standard 5x6 grid)
+        stat_specs: list[tuple[int, int, int, str, str, Callable[[], Any]]] = [
+            (0, 0, 1, "x̄", "stat:mean", lambda: self._run_stat_op("mean")),
+            (1, 0, 1, "x̄²", "stat:mean_sq", lambda: self._run_stat_op("mean_sq")),
+            (0, 1, 1, "Σx", "stat:sum_x", lambda: self._run_stat_op("sum_x")),
+            (1, 1, 1, "Σx²", "stat:sum_x2", lambda: self._run_stat_op("sum_x2")),
+            (0, 2, 1, "σn", "stat:stdev_pop", lambda: self._run_stat_op("stdev_pop")),
+            (1, 2, 1, "σn-1", "stat:stdev_sample", lambda: self._run_stat_op("stdev_sample")),
+            (0, 3, 2, self._t("stat.cad"), "stat:cad", lambda: self._run_stat_op("cad")),
+            (0, 4, 2, self._t("stat.add"), "stat:add", self._on_stat_add),
+        ]
+        for col, row, w, lbl, kid, cb in stat_specs:
+            btn = self._make_key(lbl, "calc-fn", cb, key_id=kid)
+            stat_grid.attach(btn, col, row, w, 1)
+
+        self.btn_stat_cad = self._key_buttons["stat:cad"]
+        self.btn_stat_add = self._key_buttons["stat:add"]
+
+        self.stat_box.append(stat_grid)
+        self.keypad_row.append(self.stat_box)
+
+    def _on_stat_add(self) -> None:
+        self.engine.add_stat_value()
+        self._refresh_stat_dataset()
+
+    def _run_stat_op(self, op: str) -> None:
+        self.engine.apply_stat(op)
+        self._refresh_stat_dataset()
+
+    def _on_stat_item_context_menu(
+        self,
+        gesture: Gtk.GestureClick,
+        _n: int,
+        x: float,
+        y: float,
+        idx: int,
+    ) -> None:
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        anchor = gesture.get_widget() or self.stat_dataset_scroll
+        pop = self._begin_win32_menu(anchor, min_width=172)
+        pop.add_item(
+            self._t("stat.remove"),
+            lambda i=idx: (self.engine.stats.remove_at(i), self._refresh_stat_dataset()),
+        )
+        pop.add_separator()
+        pop.add_item(
+            self._t("stat.clear_all"),
+            lambda: self._invoke_action(lambda: self._run_stat_op("cad")),
+        )
+        pop.popup_at(x, y)
+
+    def _refresh_stat_dataset(self) -> None:
+        vals = self.engine.stats.values
+        self.lbl_stat_count.set_text(self._t("stat.count", n=len(vals)))
+
+        child = self.stat_dataset_list.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.stat_dataset_list.remove(child)
+            child = nxt
+
+        if not vals:
+            lbl = Gtk.Label(label=self._t("stat.empty"), xalign=1.0)
+            lbl.add_css_class("calc-history-empty")
+            lbl.set_hexpand(True)
+            self.stat_dataset_list.append(lbl)
+            return
+
+        for idx, dec_val in enumerate(vals):
+            formatted = self.engine._format_dec_value(dec_val, grouped=self.engine.digit_grouping)
+            btn = Gtk.Button()
+            btn.add_css_class("calc-history-item")
+            btn.set_focusable(False)
+            lbl = Gtk.Label(label=f"{idx + 1}:  {formatted}", xalign=1.0)
+            lbl.add_css_class("calc-history-res")
+            lbl.set_ellipsize(Pango.EllipsizeMode.START)
+            btn.set_child(lbl)
+            btn.connect(
+                "clicked",
+                lambda _b, val=str(dec_val): (self.engine.paste_text(val), self._refresh_display()),
+            )
+            rclick = Gtk.GestureClick(button=3)
+            rclick.connect(
+                "pressed",
+                lambda g, n, x, y, i=idx: self._on_stat_item_context_menu(g, n, x, y, i),
+            )
+            btn.add_controller(rclick)
+            self.stat_dataset_list.append(btn)
+
+        vadj = self.stat_dataset_scroll.get_vadjustment()
         if vadj is not None:
             GLib.idle_add(lambda adj=vadj: (adj.set_value(adj.get_upper()), False)[1])
 
@@ -3160,6 +3953,13 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             checked=(self.engine.mode == "programmer"),
             radio=True,
         )
+        pop.add_item(
+            self._t("view.statistics"),
+            lambda: self.set_mode("statistics"),
+            shortcut="Alt+4",
+            checked=(self.engine.mode == "statistics"),
+            radio=True,
+        )
 
         pop.add_separator()
 
@@ -3279,27 +4079,33 @@ class Aero7CalculatorWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def set_mode(self, mode: str) -> None:
-        if mode not in ("standard", "scientific", "programmer"):
+        if mode not in VALID_MODES:
             return
         self.engine.set_mode(mode)
         self.sci_box.set_visible(mode == "scientific")
         self.prog_box.set_visible(mode == "programmer")
         self.bit_panel.set_visible(mode == "programmer")
+        self.stat_box.set_visible(mode == "statistics")
+        self.stat_dataset_box.set_visible(mode == "statistics")
+        if mode == "statistics":
+            self._refresh_stat_dataset()
         self._sync_inv_labels()
         self._sync_fe_style()
         self._sync_key_sensitivities()
         self._update_window_size()
         self._refresh_display()
+        self._save_prefs()
 
     def set_side_panel(self, panel: str) -> None:
         norm = "unit" if panel == "conversion" else panel
-        if norm not in ("none", "unit", "date"):
+        if norm not in VALID_PANELS:
             return
         self.side_panel_mode = norm
         self.side_panel.set_visible(norm != "none")
         self.unit_box.set_visible(norm == "unit")
         self.date_box.set_visible(norm == "date")
         self._update_window_size()
+        self._save_prefs()
 
     def _toggle_history_pane(self) -> None:
         self.show_history = not self.show_history
@@ -3307,10 +4113,11 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         if self.show_history:
             self._refresh_history_pane()
         self._update_window_size()
+        self._save_prefs()
 
     def _update_window_size(self) -> None:
         # Calibrated to Win7 Ultimate SP1 125% UI baseline on 100% integer screen (ADR-0003):
-        # Standard 278x376, Scientific 524x376, Programmer 524x464
+        # Standard 278x376, Scientific 524x376, Programmer 524x464, Statistics 424x464
         has_side = self.side_panel_mode != "none"
         side_w = 236 if has_side else 0
         hist_h = 82 if self.show_history else 0
@@ -3320,6 +4127,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         elif self.engine.mode == "scientific":
             w = 524 + side_w
             h = (394 if has_side else 376) + hist_h
+        elif self.engine.mode == "statistics":
+            w = 424 + side_w
+            h = 464 + hist_h
         else:
             w = 524 + side_w
             h = 464 + hist_h
@@ -3328,6 +4138,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
     def _toggle_digit_grouping(self) -> None:
         self.engine.digit_grouping = not self.engine.digit_grouping
         self._refresh_display()
+        if self.engine.mode == "statistics":
+            self._refresh_stat_dataset()
+        self._save_prefs()
 
     # ------------------------------------------------------------------
     # Calculator Actions & Visual Refresh
@@ -3340,6 +4153,8 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         self._sync_inv_labels()
         self._sync_fe_style()
         self._refresh_display()
+        if len(self.engine.history_entries) != self._last_saved_hist_len:
+            self._save_prefs()
 
     def _run_sci_unary(self, fn: str) -> None:
         self.engine.apply_unary(fn)
@@ -3373,17 +4188,20 @@ class Aero7CalculatorWindow(Aero7AppWindow):
     def _on_angle_toggled(self, btn: Gtk.CheckButton, angle: str) -> None:
         if btn.get_active():
             self.engine.angle_mode = angle
+            self._save_prefs()
 
     def _on_base_toggled(self, btn: Gtk.CheckButton, base: int) -> None:
         if btn.get_active():
             self.engine.set_prog_base(base)
             self._sync_key_sensitivities()
             self._refresh_display()
+            self._save_prefs()
 
     def _on_word_toggled(self, btn: Gtk.CheckButton, bits: int) -> None:
         if btn.get_active():
             self.engine.set_prog_bits(bits)
             self._refresh_display()
+            self._save_prefs()
 
     def _on_bit_toggle(self, bit_idx: int) -> None:
         if self._focus_is_text_entry():
@@ -3470,14 +4288,16 @@ class Aero7CalculatorWindow(Aero7AppWindow):
     # Clipboard & Clear History
     # ------------------------------------------------------------------
 
-    def _do_copy(self) -> None:
-        text = self.engine.get_copy_text()
+    def _copy_text_to_clipboard(self, text: str) -> None:
         if not text:
             return
         try:
             self.get_clipboard().set(text)
         except Exception:
             pass
+
+    def _do_copy(self) -> None:
+        self._copy_text_to_clipboard(self.engine.get_copy_text())
 
     def _do_paste(self) -> None:
         try:
@@ -3494,8 +4314,10 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             self._refresh_display()
 
     def _do_clear_history(self) -> None:
+        self._editing_history_idx = None
         self.engine.clear_history_only()
         self._refresh_display()
+        self._save_prefs()
 
     # ------------------------------------------------------------------
     # Keyboard Controller & Physical Key Flash
@@ -3547,6 +4369,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
                 return True
             if keyval in (Gdk.KEY_3, Gdk.KEY_KP_3):
                 self.set_mode("programmer")
+                return True
+            if keyval in (Gdk.KEY_4, Gdk.KEY_KP_4):
+                self.set_mode("statistics")
                 return True
             if lk == Gdk.KEY_v:
                 self._on_view_menu(self.btn_view)
@@ -3711,6 +4536,126 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             self._flash_key("RECIP")
             self._invoke_action(lambda: self.engine.apply_unary("recip"))
             return True
+
+        lk_plain = Gdk.keyval_to_lower(keyval)
+
+        # Win7 Programmer mode shortcuts (F2-F8, F12, &, |, ~, ^, <, >)
+        if self.engine.mode == "programmer":
+            prog_word_keys = {
+                Gdk.KEY_F12: 64,
+                Gdk.KEY_F2: 32,
+                Gdk.KEY_F3: 16,
+                Gdk.KEY_F4: 8,
+            }
+            if keyval in prog_word_keys:
+                bits = prog_word_keys[keyval]
+                self._word_radios[bits].set_active(True)
+                return True
+            prog_base_keys = {
+                Gdk.KEY_F5: 16,
+                Gdk.KEY_F6: 10,
+                Gdk.KEY_F7: 8,
+                Gdk.KEY_F8: 2,
+            }
+            if keyval in prog_base_keys:
+                base = prog_base_keys[keyval]
+                self._base_radios[base].set_active(True)
+                return True
+            if keyval == Gdk.KEY_ampersand:
+                self._flash_key("prog:and")
+                self._invoke_action(lambda: self.engine.input_operator("And"))
+                return True
+            if keyval == Gdk.KEY_bar:
+                self._flash_key("prog:or")
+                self._invoke_action(lambda: self.engine.input_operator("Or"))
+                return True
+            if keyval == Gdk.KEY_asciitilde:
+                self._flash_key("prog:not")
+                self._invoke_action(lambda: self.engine.apply_unary("Not"))
+                return True
+            if keyval == Gdk.KEY_asciicircum:
+                self._flash_key("prog:xor")
+                self._invoke_action(lambda: self.engine.input_operator("Xor"))
+                return True
+            if keyval == Gdk.KEY_less:
+                self._flash_key("prog:lsh")
+                self._invoke_action(lambda: self.engine.input_operator("Lsh"))
+                return True
+            if keyval == Gdk.KEY_greater:
+                self._flash_key("prog:rsh")
+                self._invoke_action(lambda: self.engine.input_operator("Rsh"))
+                return True
+
+        # Win7 Scientific mode shortcuts (F3-F5, i, v, s, o, t, n, l, p, y, #)
+        if self.engine.mode == "scientific":
+            if keyval == Gdk.KEY_F3:
+                self.rad_deg.set_active(True)
+                return True
+            if keyval == Gdk.KEY_F4:
+                self.rad_rad.set_active(True)
+                return True
+            if keyval == Gdk.KEY_F5:
+                self.rad_grad.set_active(True)
+                return True
+            if lk_plain == Gdk.KEY_i:
+                self._flash_key("sci:inv")
+                self._invoke_action(self._toggle_inv)
+                return True
+            if lk_plain == Gdk.KEY_v:
+                self._flash_key("sci:fe")
+                self._invoke_action(self._toggle_fe)
+                return True
+            if lk_plain == Gdk.KEY_s:
+                self._flash_key("sci:sin")
+                self._invoke_action(lambda: self._run_sci_unary("sin"))
+                return True
+            if lk_plain == Gdk.KEY_o:
+                self._flash_key("sci:cos")
+                self._invoke_action(lambda: self._run_sci_unary("cos"))
+                return True
+            if lk_plain == Gdk.KEY_t:
+                self._flash_key("sci:tan")
+                self._invoke_action(lambda: self._run_sci_unary("tan"))
+                return True
+            if lk_plain == Gdk.KEY_n:
+                self._flash_key("sci:ln")
+                self._invoke_action(lambda: self._run_sci_unary("ln"))
+                return True
+            if lk_plain == Gdk.KEY_l:
+                self._flash_key("sci:log")
+                self._invoke_action(lambda: self._run_sci_unary("log"))
+                return True
+            if lk_plain == Gdk.KEY_p:
+                self._flash_key("sci:pi")
+                self._invoke_action(lambda: self._run_sci_const("pi"))
+                return True
+            if lk_plain == Gdk.KEY_y:
+                self._flash_key("sci:pow")
+                self._invoke_action(lambda: self.engine.input_operator("pow"))
+                return True
+            if keyval == Gdk.KEY_numbersign:
+                self._flash_key("sci:cube")
+                self._invoke_action(lambda: self._run_sci_unary("cube"))
+                return True
+
+        # Win7 Statistics mode shortcuts (Insert=Add, d=CAD, a=Mean, s=Sum)
+        if self.engine.mode == "statistics":
+            if keyval in (Gdk.KEY_Insert, Gdk.KEY_KP_Insert):
+                self._flash_key("stat:add")
+                self._invoke_action(self._on_stat_add)
+                return True
+            if lk_plain == Gdk.KEY_d:
+                self._flash_key("stat:cad")
+                self._invoke_action(lambda: self._run_stat_op("cad"))
+                return True
+            if lk_plain == Gdk.KEY_a:
+                self._flash_key("stat:mean")
+                self._invoke_action(lambda: self._run_stat_op("mean"))
+                return True
+            if lk_plain == Gdk.KEY_s:
+                self._flash_key("stat:sum_x")
+                self._invoke_action(lambda: self._run_stat_op("sum_x"))
+                return True
 
         return False
 
@@ -3971,6 +4916,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
 
         self._update_date_diff()
         self._update_date_addsub()
+        self.btn_stat_add.set_label(self._t("stat.add"))
+        self.btn_stat_cad.set_label(self._t("stat.cad"))
+        self._refresh_stat_dataset()
         self._refresh_display()
 
 
@@ -3985,6 +4933,9 @@ _CLI_MODE_ALIASES: dict[str, str] = {
     "sci": "scientific",
     "programmer": "programmer",
     "prog": "programmer",
+    "statistics": "statistics",
+    "stat": "statistics",
+    "stats": "statistics",
 }
 
 _CLI_PANEL_ALIASES: dict[str, str] = {
@@ -4044,8 +4995,8 @@ class Aero7CalculatorApp(Gtk.Application):
         if self._win is None:
             self._win = Aero7CalculatorWindow(
                 self,
-                initial_mode=mode or "standard",
-                initial_panel=panel or "none",
+                initial_mode=mode,
+                initial_panel=panel,
             )
             self._win.connect("destroy", self._on_win_destroy)
         else:

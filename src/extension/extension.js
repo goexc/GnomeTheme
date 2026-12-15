@@ -14,6 +14,11 @@ import { AeroFlip3D } from './modules/flip3d.js';
 import { AeroAltTabSwitcher } from './modules/altTabSwitcher.js';
 import { AeroDesktopMode } from './modules/desktopMode.js';
 import { AeroDesktopIcons } from './modules/desktopIcons.js';
+import { AeroDisplaySwitchFlyout } from './modules/displaySwitchFlyout.js';
+import { AeroWin7Shortcuts } from './modules/win7Shortcuts.js';
+import { AeroBalloonTipManager } from './modules/shared/balloonTip.js';
+import { AeroWallpaperSlideshow } from './modules/shared/wallpaperSlideshow.js';
+import { AeroShellWindowBridge } from './modules/shared/windowBridgeDbus.js';
 
 export default class Aero7GlassExtension extends Extension {
     _isUnlockDialogMode() {
@@ -28,6 +33,21 @@ export default class Aero7GlassExtension extends Extension {
 
     _destroyDesktopManagers() {
         this._desktopActive = false;
+
+        this._windowBridge?.destroy();
+        this._windowBridge = null;
+
+        this._wallpaperSlideshow?.destroy();
+        this._wallpaperSlideshow = null;
+
+        this._balloonTips?.destroy();
+        this._balloonTips = null;
+
+        this._win7Shortcuts?.destroy();
+        this._win7Shortcuts = null;
+
+        this._displaySwitch?.destroy();
+        this._displaySwitch = null;
 
         this._desktopIcons?.destroy();
         this._desktopIcons = null;
@@ -89,16 +109,48 @@ export default class Aero7GlassExtension extends Extension {
             );
             this._windowGlass = new AeroWindowGlassManager(this._settings);
             this._effects = new AeroEffectsManager(this._settings);
+            this._displaySwitch = new AeroDisplaySwitchFlyout(this._settings);
+            this._win7Shortcuts = new AeroWin7Shortcuts(this._settings, this._buildWin7ShortcutCallbacks());
+            this._balloonTips = new AeroBalloonTipManager(this._settings);
+            this._wallpaperSlideshow = new AeroWallpaperSlideshow(this._settings);
+            this._windowBridge = new AeroShellWindowBridge(() => this._taskbar?._queueRefresh?.());
 
             this._taskbar.enable();
+            this._taskbar.setWindowBridge(this._windowBridge);
+            this._balloonTips.enable(() => this._taskbar?.getActionCenterAnchor?.() || null);
+            this._taskbar.setBalloonManager(this._balloonTips);
+            this._wallpaperSlideshow.enable();
+            this._desktopIcons.setSlideshowManager(this._wallpaperSlideshow);
+            this._windowBridge.enable();
             this._flip3d.enable();
             this._altTabSwitcher.enable();
             this._windowGlass.enable();
             this._effects.enable();
+            this._win7Shortcuts.enable();
+            this._displaySwitch.enable();
         } catch (err) {
             logError(err, '[Aero7-Glass] Partial desktop manager initialization failed; rolling back');
             this._destroyDesktopManagers();
         }
+    }
+
+    _buildWin7ShortcutCallbacks() {
+        return {
+            toggleShowDesktop: () => this._taskbar?.toggleShowDesktop(),
+            activateTaskSlot: (slotIdx, mode) => this._taskbar?.activateTaskSlot(slotIdx, mode),
+            cycleTaskbarPreview: () => this._taskbar?.cycleTaskbarPreview(),
+            focusSystemTray: () => this._taskbar?.focusSystemTray(),
+            triggerAeroHome: (win) => this._effects?.triggerAeroHome(win),
+            startDesktopPeek: () => this._peekManager?.startDesktopPeek(),
+            endDesktopPeek: () => this._peekManager?.endDesktopPeek(),
+            toggleDisplaySwitch: () => {
+                if (this._displaySwitch?.isOpen)
+                    this._displaySwitch.cycleNext();
+                else
+                    this._displaySwitch?.open();
+            },
+            launchAeroBin: (bin, args, desktopId) => this._desktopMode?.launchAeroBin(bin, args, desktopId),
+        };
     }
 
     _dispatchSettingChanged(key) {
@@ -111,6 +163,11 @@ export default class Aero7GlassExtension extends Extension {
             this._windowGlass?.updateSettings();
             this._flip3d?.updateSettings();
             this._altTabSwitcher?.updateSettings();
+            this._effects?.updateSettings?.();
+            this._displaySwitch?.updateSettings();
+            this._win7Shortcuts?.updateSettings();
+            this._balloonTips?.updateSettings();
+            this._wallpaperSlideshow?.updateSettings();
             this._lockStyler?.updateSettings();
             return;
         }
@@ -135,6 +192,7 @@ export default class Aero7GlassExtension extends Extension {
             this._peekManager?.updateSettings();
             this._windowGlass?.updateSettings();
             this._altTabSwitcher?.updateSettings();
+            this._displaySwitch?.updateSettings();
             this._lockStyler?.updateSettings();
             return;
         }
@@ -152,6 +210,7 @@ export default class Aero7GlassExtension extends Extension {
             this._windowGlass?.updateSettings();
             this._peekManager?.updateSettings();
             this._altTabSwitcher?.updateSettings();
+            this._displaySwitch?.updateSettings();
             return;
         }
 
@@ -159,13 +218,29 @@ export default class Aero7GlassExtension extends Extension {
             key.startsWith('taskbar-') ||
             key === 'show-taskbar-flip3d-button' ||
             key === 'multi-monitor-taskbar-mode' ||
-            key === 'pinned-sni-ids'
+            key === 'pinned-sni-ids' ||
+            key === 'tray-icon-visibility'
         ) {
             this._taskbar?.updateSettings();
-            if (key === 'taskbar-height' || key === 'multi-monitor-taskbar-mode') {
+            if (key === 'taskbar-height' || key === 'taskbar-position' || key === 'taskbar-rows' || key === 'taskbar-small-icons' || key === 'multi-monitor-taskbar-mode') {
                 this._startMenu?.updateSettings();
                 this._desktopIcons?.updateSettings();
             }
+            return;
+        }
+
+        if (key === 'start-menu-power-action' || key === 'start-menu-pinned-apps') {
+            this._startMenu?.updateSettings();
+            return;
+        }
+
+        if (key === 'enable-balloon-tips') {
+            this._balloonTips?.updateSettings();
+            return;
+        }
+
+        if (key.startsWith('wallpaper-slideshow-')) {
+            this._wallpaperSlideshow?.updateSettings();
             return;
         }
 
@@ -188,15 +263,45 @@ export default class Aero7GlassExtension extends Extension {
 
         if (key === 'enable-aero-peek') {
             this._peekManager?.updateSettings();
+            this._win7Shortcuts?.updateSettings();
             return;
         }
 
-        if (key === 'enable-flip3d' || key === 'flip3d-shortcut') {
+        if (key === 'enable-flip3d' || key === 'flip3d-shortcut' || key === 'flip3d-sticky-shortcut') {
             this._flip3d?.updateSettings();
             return;
         }
 
         if (key === 'enable-alt-tab-switcher') {
+            this._altTabSwitcher?.updateSettings();
+            return;
+        }
+
+        if (key === 'enable-vertical-maximize') {
+            this._effects?.updateSettings?.();
+            return;
+        }
+
+        if (key === 'enable-win-p-switcher' || key === 'display-switch-shortcut') {
+            this._displaySwitch?.updateSettings();
+            this._win7Shortcuts?.updateSettings();
+            return;
+        }
+
+        if (
+            key === 'enable-win7-shortcuts' ||
+            key === 'aero-peek-shortcut' ||
+            key === 'show-desktop-shortcut' ||
+            key === 'minimize-all-shortcut' ||
+            key === 'restore-all-shortcut' ||
+            key === 'aero-home-shortcut' ||
+            key === 'taskbar-cycle-shortcut' ||
+            key === 'tray-focus-shortcut' ||
+            key === 'system-props-shortcut' ||
+            key === 'gadgets-front-shortcut' ||
+            key.startsWith('taskbar-slot-')
+        ) {
+            this._win7Shortcuts?.updateSettings();
             this._altTabSwitcher?.updateSettings();
             return;
         }
@@ -210,6 +315,7 @@ export default class Aero7GlassExtension extends Extension {
             this._desktopIcons?.updateSettings();
             this._taskbar?.updateSettings();
             this._startMenu?.updateSettings();
+            this._displaySwitch?.updateSettings();
             return;
         }
 
@@ -264,6 +370,11 @@ export default class Aero7GlassExtension extends Extension {
         this._taskbar = null;
         this._windowGlass = null;
         this._effects = null;
+        this._displaySwitch = null;
+        this._win7Shortcuts = null;
+        this._balloonTips = null;
+        this._wallpaperSlideshow = null;
+        this._windowBridge = null;
 
         // Always enable lock-screen styler (the ONLY module allowed in unlock-dialog mode)
         try {
@@ -304,12 +415,25 @@ export default class Aero7GlassExtension extends Extension {
                 );
                 this._windowGlass = new AeroWindowGlassManager(this._settings);
                 this._effects = new AeroEffectsManager(this._settings);
+                this._displaySwitch = new AeroDisplaySwitchFlyout(this._settings);
+                this._win7Shortcuts = new AeroWin7Shortcuts(this._settings, this._buildWin7ShortcutCallbacks());
+                this._balloonTips = new AeroBalloonTipManager(this._settings);
+                this._wallpaperSlideshow = new AeroWallpaperSlideshow(this._settings);
+                this._windowBridge = new AeroShellWindowBridge(() => this._taskbar?._queueRefresh?.());
 
                 this._taskbar.enable();
+                this._taskbar.setWindowBridge(this._windowBridge);
+                this._balloonTips.enable(() => this._taskbar?.getActionCenterAnchor?.() || null);
+                this._taskbar.setBalloonManager(this._balloonTips);
+                this._wallpaperSlideshow.enable();
+                this._desktopIcons.setSlideshowManager(this._wallpaperSlideshow);
+                this._windowBridge.enable();
                 this._flip3d.enable();
                 this._altTabSwitcher.enable();
                 this._windowGlass.enable();
                 this._effects.enable();
+                this._win7Shortcuts.enable();
+                this._displaySwitch.enable();
             } catch (err) {
                 logError(err, '[Aero7-Glass] Partial desktop manager initialization failed; rolling back');
                 this._destroyDesktopManagers();
@@ -343,6 +467,21 @@ export default class Aero7GlassExtension extends Extension {
         }
 
         this._desktopActive = false;
+
+        this._windowBridge?.destroy();
+        this._windowBridge = null;
+
+        this._wallpaperSlideshow?.destroy();
+        this._wallpaperSlideshow = null;
+
+        this._balloonTips?.destroy();
+        this._balloonTips = null;
+
+        this._win7Shortcuts?.destroy();
+        this._win7Shortcuts = null;
+
+        this._displaySwitch?.destroy();
+        this._displaySwitch = null;
 
         this._desktopIcons?.destroy();
         this._desktopIcons = null;

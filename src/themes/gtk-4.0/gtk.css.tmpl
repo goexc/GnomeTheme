@@ -983,7 +983,7 @@ combobox > box > button.combo {
     {{colors.btn_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  transition: all 100ms ease;
+  transition: all 225ms ease-out;
 }
 
 dialog button:not(.flat):not(.circular):hover,
@@ -1002,6 +1002,7 @@ combobox > box > button.combo:hover {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
     0 0 5px {{colors.btn_hover_glow}};
+  transition: all 225ms ease-out;
 }
 
 dialog button:not(.flat):not(.circular):active,
@@ -1022,6 +1023,7 @@ combobox > box > button.combo:checked {
     {{colors.btn_active_bot}} 100%
   );
   box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.28);
+  transition: all 150ms ease-out;
 }
 
 dialog button:not(.flat):not(.circular):disabled,
@@ -1050,12 +1052,49 @@ combobox > box > button.combo:disabled arrow {
   color: {{colors.btn_disabled_fg}};
 }
 
+@keyframes aero7-default-btn-pulse {
+  0% {
+    box-shadow:
+      inset 0 0 0 1px {{colors.win32_btn_default_inner}},
+      inset 0 1px 0 rgba(255, 255, 255, 0.94),
+      0 0 1px rgba(60, 214, 250, 0.22);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 2px {{colors.btn_default_glow}},
+      inset 0 1px 0 rgba(255, 255, 255, 0.98),
+      0 0 6px {{colors.btn_default_glow}};
+  }
+  100% {
+    box-shadow:
+      inset 0 0 0 1px {{colors.win32_btn_default_inner}},
+      inset 0 1px 0 rgba(255, 255, 255, 0.94),
+      0 0 1px rgba(60, 214, 250, 0.22);
+  }
+}
+
 dialog button.default:not(.flat):not(.circular),
 button.text-button.default:not(.flat):not(.titlebutton) {
   border-color: {{colors.btn_hover_border}};
   box-shadow:
     inset 0 0 0 1px {{colors.win32_btn_default_inner}},
     inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+button.default:not(:disabled):not(:backdrop),
+button.suggested-action:not(:disabled):not(:backdrop) {
+  animation: aero7-default-btn-pulse 2.0s ease-in-out infinite;
+}
+
+button.default:hover,
+button.default:active,
+button.default:backdrop,
+window:backdrop button.default,
+button.suggested-action:hover,
+button.suggested-action:active,
+button.suggested-action:backdrop,
+window:backdrop button.suggested-action {
+  animation: none;
 }
 
 button.suggested-action {
@@ -1069,6 +1108,7 @@ button.suggested-action {
     {{colors.accent_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+  transition: all 225ms ease-out;
 }
 
 button.suggested-action:hover {
@@ -1083,6 +1123,7 @@ button.suggested-action:hover {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
     0 0 8px {{colors.accent_hover_glow}};
+  transition: all 225ms ease-out;
 }
 
 button.suggested-action:active {
@@ -1094,6 +1135,7 @@ button.suggested-action:active {
     {{colors.caption_active_bot}} 100%
   );
   box-shadow: inset 0 1px 2px rgba(8, 34, 62, 0.36);
+  transition: all 150ms ease-out;
 }
 
 button.destructive-action {
@@ -1109,6 +1151,7 @@ button.destructive-action {
     {{colors.destructive_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+  transition: all 225ms ease-out;
 }
 
 button.destructive-action:hover {
@@ -1123,6 +1166,7 @@ button.destructive-action:hover {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.74),
     0 0 8px {{colors.destructive_glow}};
+  transition: all 225ms ease-out;
 }
 
 button.destructive-action:active {
@@ -1132,6 +1176,7 @@ button.destructive-action:active {
     {{colors.destructive_active_mid}} 52%,
     {{colors.destructive_active_bot}} 100%
   );
+  transition: all 150ms ease-out;
 }
 
 /* =========================================================================
@@ -1415,6 +1460,55 @@ spinbutton:not(.vertical) {
   background-color: {{colors.entry_bg}};
   color: {{colors.text_primary}};
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
+}
+
+/* Dedicated Windows 7 SearchEntry (GtkSearchEntry) */
+searchentry {
+  min-height: {{metrics.win32_control_height}};
+  padding: 1px 6px;
+  border-radius: {{metrics.entry_radius}};
+  border: 1px solid {{colors.entry_border}};
+  border-top-color: #7f9db9;
+  background-color: {{colors.entry_bg}};
+  background-image: none;
+  color: {{colors.text_primary}};
+  font-size: {{fonts.ui_size}};
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
+}
+
+searchentry:hover {
+  border-color: {{colors.entry_hover_border}};
+}
+
+searchentry:focus-within {
+  border-color: {{colors.entry_focus_border}};
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.05),
+    0 0 4px {{colors.entry_focus_glow}};
+}
+
+searchentry:disabled {
+  border-color: {{colors.btn_disabled_border}};
+  background-color: {{colors.btn_disabled_bg}};
+  color: {{colors.btn_disabled_fg}};
+  box-shadow: none;
+}
+
+searchentry > text > placeholder {
+  color: {{colors.win32_muted_fg}};
+  font-style: italic;
+}
+
+searchentry > image {
+  color: #4f7298;
+  min-width: 14px;
+  min-height: 14px;
+}
+
+searchentry > image:hover {
+  color: {{colors.accent_link}};
 }
 
 spinbutton:not(.vertical) > button {
@@ -1682,6 +1776,37 @@ window:backdrop progressbar > trough > progress {
   background-size: 100% 100%;
 }
 
+/* Win7 Paused (Amber) & Error (Crimson) ProgressBar States */
+progressbar.paused > trough > progress,
+progressbar.paused:backdrop > trough > progress,
+window:backdrop progressbar.paused > trough > progress {
+  animation: none;
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.progress_paused_top}} 0%,
+    {{colors.progress_paused_mid_a}} 46%,
+    {{colors.progress_paused_mid_b}} 50%,
+    {{colors.progress_paused_bot}} 100%
+  );
+  background-size: 100% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+progressbar.error > trough > progress,
+progressbar.error:backdrop > trough > progress,
+window:backdrop progressbar.error > trough > progress {
+  animation: none;
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.progress_error_top}} 0%,
+    {{colors.progress_error_mid_a}} 46%,
+    {{colors.progress_error_mid_b}} 50%,
+    {{colors.progress_error_bot}} 100%
+  );
+  background-size: 100% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68);
+}
+
 popover > contents {
   border-radius: {{metrics.popover_radius}};
   border: 1px solid {{colors.menu_border}};
@@ -1706,6 +1831,67 @@ popover modelbutton:hover {
 popover separator {
   background-color: {{colors.sidebar_border}};
   margin: 3px 6px;
+}
+
+/* Generic GTK4 Popover Menu: Authentic Win7 28px Icon-Gutter Double Etched Rule */
+popover.menu > contents {
+  padding: 2px;
+  border-radius: {{metrics.win32_menu_radius}};
+  border: 1px solid {{colors.win32_menu_border}};
+  background-color: {{colors.win32_menu_bg}};
+  background-image: linear-gradient(
+    to right,
+    {{colors.win32_menu_bg}} 0px,
+    {{colors.win32_menu_bg}} {{metrics.win32_menu_gutter_width}},
+    {{colors.win32_menu_gutter_line_dark}} {{metrics.win32_menu_gutter_width}},
+    {{colors.win32_menu_gutter_line_dark}} 29px,
+    {{colors.win32_menu_gutter_line_light}} 29px,
+    {{colors.win32_menu_gutter_line_light}} 30px,
+    {{colors.win32_menu_bg}} 30px,
+    {{colors.win32_menu_bg}} 100%
+  );
+  color: {{colors.text_primary}};
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.96),
+    2px 3px 8px rgba(0, 0, 0, 0.28);
+}
+
+popover.menu modelbutton {
+  min-height: 24px;
+  padding: 2px 12px 2px 34px;
+  border-radius: {{metrics.menu_radius}};
+  border: 1px solid transparent;
+  color: {{colors.text_primary}};
+}
+
+popover.menu modelbutton > check,
+popover.menu modelbutton > radio {
+  margin-left: -28px;
+  margin-right: 12px;
+}
+
+popover.menu modelbutton:hover {
+  border-color: {{colors.win32_menu_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.win32_menu_hover_top}} 0%,
+    {{colors.win32_menu_hover_bot}} 100%
+  );
+  box-shadow: inset 0 0 0 1px {{colors.win32_menu_hover_inner}};
+  color: {{colors.selection_fg}};
+}
+
+popover.menu modelbutton:disabled {
+  color: {{colors.win32_menu_disabled_fg}};
+}
+
+popover.menu separator {
+  min-height: 1px;
+  margin: 3px 2px 3px {{metrics.win32_menu_gutter_width}};
+  padding: 0;
+  border: none;
+  background-color: {{colors.win32_menu_sep}};
+  box-shadow: 0 1px 0 {{colors.win32_menu_sep_highlight}};
 }
 
 /* Authentic Windows 7 Win32 Context / Dropdown Menu (Win32MenuPopover token baseline) */
@@ -1969,7 +2155,7 @@ scrollbar.vertical slider {
     {{colors.scrollbar_thumb_c}} 50%,
     {{colors.scrollbar_thumb_d}} 100%
   );
-  transition: all 100ms ease;
+  transition: all 225ms ease-out;
 }
 
 scrollbar:not(.overlay-indicator) slider,
@@ -2137,4 +2323,172 @@ checkbutton > radio:disabled {
   border-color: {{colors.check_disabled_border}};
   background-color: #f9f9f9;
   background-image: none;
+}
+
+/* =========================================================================
+   8. WIN7 CLASSIC TOOLTIP, DOTTED KEYBOARD FOCUS & FILECHOOSER (M21)
+   ========================================================================= */
+tooltip,
+tooltip.background {
+  padding: 3px 7px;
+  border-radius: 3px;
+  border: 1px solid {{colors.tooltip_border}};
+  background-color: {{colors.tooltip_bg_top}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.tooltip_bg_top}} 0%,
+    {{colors.tooltip_bg_bot}} 100%
+  );
+  color: {{colors.tooltip_fg}};
+  font-size: 8.5pt;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    2px 3px 8px rgba(0, 0, 0, 0.24);
+}
+
+tooltip > box,
+tooltip.background > box {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
+
+tooltip label,
+tooltip.background label {
+  color: {{colors.tooltip_fg}};
+  font-size: 8.5pt;
+  text-shadow: none;
+}
+
+/* Win7 Dotted Keyboard Focus Rectangle (:focus-visible) */
+button:not(.titlebutton):focus-visible,
+checkbutton:focus-visible,
+checkbutton > check:focus-visible,
+checkbutton > radio:focus-visible,
+notebook > header > tabs > tab:focus-visible,
+tabbar tab:focus-visible,
+list > row:focus-visible,
+listview > row:focus-visible,
+row:focus-visible,
+dropdown > button:focus-visible,
+combobox > box > button.combo:focus-visible,
+scale:focus-visible,
+switch:focus-visible {
+  outline: 1px dotted {{colors.focus_dotted_color}};
+  outline-offset: -3px;
+}
+
+/* Dedicated Windows 7 FileChooser Styling (White Sidebar + Ice-Blue Pathbar + #F0F0F0 Action Bar) */
+filechooser {
+  background-color: {{colors.view_bg}};
+  color: {{colors.text_primary}};
+}
+
+filechooser placessidebar,
+filechooser placessidebar > viewport,
+filechooser placessidebar list,
+filechooser placessidebar listview {
+  background-color: {{colors.sidebar_bg}};
+  background-image: none;
+  border-right: 1px solid {{colors.sidebar_border}};
+  color: {{colors.text_primary}};
+}
+
+filechooser placessidebar row:hover {
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.selection_hover_top}} 0%,
+    {{colors.selection_hover_bot}} 100%
+  );
+  box-shadow: inset 0 0 0 1px {{colors.selection_hover_border}};
+}
+
+filechooser placessidebar row:selected {
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.selection_top}} 0%,
+    {{colors.selection_bot}} 100%
+  );
+  box-shadow: inset 0 0 0 1px {{colors.selection_border}};
+  color: {{colors.selection_fg}};
+}
+
+filechooser #pathbarbox,
+filechooser .path-bar,
+filechooser pathbar {
+  min-height: 30px;
+  padding: 2px 6px;
+  background-color: {{colors.commandbar_mid}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.commandbar_top}} 0%,
+    {{colors.commandbar_mid}} 48%,
+    {{colors.commandbar_mid_b}} 52%,
+    {{colors.commandbar_bot}} 100%
+  );
+  border-bottom: 1px solid {{colors.commandbar_border}};
+  color: {{colors.text_primary}};
+}
+
+filechooser #pathbarbox button,
+filechooser .path-bar button,
+filechooser pathbar button {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: {{metrics.win32_btn_radius}};
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: {{colors.text_primary}};
+  font-size: {{fonts.ui_size}};
+  transition: all 225ms ease-out;
+}
+
+filechooser #pathbarbox button:hover,
+filechooser .path-bar button:hover,
+filechooser pathbar button:hover {
+  border-color: {{colors.selection_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.selection_hover_top}} 0%,
+    {{colors.selection_hover_bot}} 100%
+  );
+}
+
+filechooser #pathbarbox button:checked,
+filechooser #pathbarbox button:active,
+filechooser .path-bar button:checked,
+filechooser .path-bar button:active,
+filechooser pathbar button:checked,
+filechooser pathbar button:active {
+  border-color: {{colors.selection_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.selection_top}} 0%,
+    {{colors.selection_bot}} 100%
+  );
+  color: {{colors.selection_fg}};
+  transition: all 150ms ease-out;
+}
+
+filechooser scrolledwindow,
+filechooser columnview,
+filechooser gridview,
+filechooser listview {
+  background-color: {{colors.view_bg}};
+  color: {{colors.text_primary}};
+}
+
+filechooser actionbar,
+filechooser actionbar > revealer > box,
+filechooser .dialog-action-box,
+window.filechooser .dialog-action-area {
+  background-color: {{colors.dialog_footer_bg}};
+  background-image: none;
+  border-top: 1px solid {{colors.dialog_footer_border}};
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  padding: 8px 12px;
 }

@@ -378,6 +378,24 @@ EOF
   install_aero_app "snipping"     "aero7_snipping.py"      "aero7-snipping"      "org.aero7.SnippingTool"
   install_aero_app "shutdown"     "aero7_shutdown.py"      "aero7-shutdown"      "org.aero7.Shutdown"
 
+  # Standalone Windows 7 Font Viewer CLI wrapper + MIME desktop entry (M23 Option A)
+  FONTVIEW_SCRIPT="${AERO_APPS_DIR}/controlpanel/dialogs/fontview_dialog.py"
+  FONTVIEW_BIN="${TARGET_HOME}/.local/bin/aero7-fontview"
+  FONTVIEW_TMPL="${AERO_APPS_DIR}/controlpanel/org.aero7.FontViewer.desktop.tmpl"
+  if [[ -f "${FONTVIEW_SCRIPT}" ]]; then
+    chmod +x "${FONTVIEW_SCRIPT}"
+    cat > "${FONTVIEW_BIN}" <<EOF
+#!/usr/bin/env bash
+export PYTHONPATH="${AERO_COMMON_DIR}\${PYTHONPATH:+:\${PYTHONPATH}}"
+exec python3 "${FONTVIEW_SCRIPT}" "\$@"
+EOF
+    chmod +x "${FONTVIEW_BIN}"
+    if [[ -f "${FONTVIEW_TMPL}" ]]; then
+      sed "s|{{BIN_PATH}}|${FONTVIEW_BIN}|g" "${FONTVIEW_TMPL}" > "${APPS_DIR}/org.aero7.FontViewer.desktop"
+      rm -f "${FONTVIEW_TMPL}"
+    fi
+  fi
+
   if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
   fi
@@ -633,6 +651,11 @@ PY
   fi
   if [[ -f "${APPS_DIR}/org.aero7.Notepad.desktop" ]]; then
     run_as_user "gio mime text/plain org.aero7.Notepad.desktop" 2>/dev/null || true
+  fi
+  if [[ -f "${APPS_DIR}/org.aero7.FontViewer.desktop" ]]; then
+    for mt in font/ttf font/otf font/collection application/x-font-ttf application/x-font-otf; do
+      run_as_user "gio mime ${mt} org.aero7.FontViewer.desktop" 2>/dev/null || true
+    done
   fi
   if [[ "${WITH_POTPLAYER_MIME}" -eq 1 ]]; then
     if [[ -f "${APPS_DIR}/org.potplayer.Linux.desktop" ]]; then

@@ -23,8 +23,10 @@ import datetime
 import io
 import math
 import os
+import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -63,6 +65,9 @@ MAX_ZOOM = 8.00
 SLIDER_MIN_PCT = 10.0
 SLIDER_MAX_PCT = 400.0
 SLIDESHOW_INTERVAL_MS = 3500
+SLIDESHOW_SPEED_SLOW_MS = 6000
+SLIDESHOW_SPEED_MEDIUM_MS = 3500
+SLIDESHOW_SPEED_FAST_MS = 1500
 FADE_STEPS = 10
 FADE_FRAME_MS = 16
 HUD_HIDE_MS = 2600
@@ -119,11 +124,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.slideshow": "Slideshow",
         "menu.open_file": "Open...",
         "menu.open_folder": "Open containing folder",
+        "menu.copy_image": "Copy",
         "menu.copy_path": "Copy image path",
+        "menu.set_wallpaper": "Set as desktop background",
         "menu.crop": "Crop & Save As...",
         "menu.print": "Print...",
         "menu.page_setup": "Page Setup...",
         "menu.save_rotated": "Save rotated copy...",
+        "menu.save_copy": "Save a Copy...",
         "menu.delete": "Delete",
         "menu.properties": "Properties",
         "menu.exit": "Exit",
@@ -139,6 +147,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.rot_ccw": "Rotate Counter-Clockwise",
         "menu.rot_cw": "Rotate Clockwise",
         "menu.slideshow": "Play Slideshow",
+        "ss.pause": "Pause",
+        "ss.resume": "Play",
+        "ss.speed": "Slide Show Speed",
+        "ss.speed_slow": "Slow (6s)",
+        "ss.speed_medium": "Medium (3.5s)",
+        "ss.speed_fast": "Fast (1.5s)",
+        "ss.shuffle": "Shuffle",
+        "ss.loop": "Loop",
+        "ss.exit": "Exit",
         "tip.zoom": "Change image size (Mouse Wheel / + / -)",
         "tip.actual": "Actual Size (1:1)",
         "tip.fit": "Fit to Window (0)",
@@ -182,10 +199,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "info.zoom": "Zoom:",
         "info.path": "Full path:",
         "info.more_props": "Properties...",
+        "exif.section": "Camera & EXIF",
+        "exif.make": "Camera maker:",
+        "exif.model": "Camera model:",
+        "exif.date_taken": "Date taken:",
+        "exif.exposure": "Exposure time:",
+        "exif.fnumber": "F-stop:",
+        "exif.iso": "ISO speed:",
+        "exif.focal_length": "Focal length:",
         "dlg.props_title": "{name} Properties",
         "dlg.delete_title": "Delete File",
         "dlg.delete_body": "Are you sure you want to move \"{name}\" to the Trash?",
         "dlg.delete_btn": "Move to Trash",
+        "dlg.perm_delete_title": "Delete File Permanently",
+        "dlg.perm_delete_body": "Are you sure you want to permanently delete \"{name}\"?\nThis action cannot be undone.",
+        "dlg.perm_delete_btn": "Delete Permanently",
+        "dlg.rot_unsaved_title": "Unsaved Rotation",
+        "dlg.rot_unsaved_heading": "Do you want to save the rotated copy of \"{name}\"?",
+        "dlg.rot_unsaved_body": "This image has been rotated by {deg}°. Your rotation will be lost if you don't save a copy.",
+        "dlg.rot_save": "Save Copy...",
+        "dlg.rot_discard": "Don't Save",
         "dlg.cancel": "Cancel",
         "dlg.ok": "OK",
         "dlg.about_title": "About Windows Photo Viewer",
@@ -194,22 +227,28 @@ STRINGS: dict[str, dict[str, str]] = {
             "Native GTK4 + Cairo photo viewer for AlmaLinux 10.\n\n"
             "Shortcuts:\n"
             "  Left / Right — Previous / Next photo\n"
-            "  Mouse Wheel / + / - — Zoom (10%–800%)\n"
-            "  0 / 1 — Fit to Window / Actual Size (1:1)\n"
-            "  Ctrl+, / Ctrl+. — Rotate Left / Right\n"
-            "  Ctrl+Shift+X — Crop & Save As   ·   Ctrl+P — Print\n"
-            "  F11 — Slideshow (3.5s)   ·   Del — Trash   ·   Esc — Exit"
+            "  Mouse Wheel / Ctrl++ / Ctrl+- — Zoom (10%–800%)\n"
+            "  Ctrl+0 / 1 — Fit to Window / Actual Size (1:1)\n"
+            "  Ctrl+, / Ctrl+. — Rotate Left / Right   ·   Ctrl+S — Save Copy\n"
+            "  Ctrl+C — Copy Image   ·   Ctrl+Shift+X — Crop   ·   Ctrl+P — Print\n"
+            "  F11 — Slideshow   ·   Del / Shift+Del — Trash / Permanent Delete"
         ),
         "toast.copied": "Copied image path to clipboard",
+        "toast.copied_image": "Copied image to clipboard",
+        "toast.wallpaper_set": "Set \"{name}\" as desktop background",
         "toast.saved": "Saved rotated copy: {name}",
         "toast.crop_saved": "Saved cropped image: {name}",
         "toast.printed": "Sent \"{name}\" to printer",
         "toast.trashed": "Moved \"{name}\" to Trash",
+        "toast.perm_deleted": "Permanently deleted \"{name}\"",
         "toast.no_gimp": "GIMP is not installed on this system",
         "toast.no_images": "No supported images found in folder",
         "err.load_failed": "Windows Photo Viewer can't open this picture:\n{name}\n{detail}",
         "err.trash_failed": "Could not move file to Trash: {detail}",
+        "err.perm_delete_failed": "Could not permanently delete file: {detail}",
         "err.save_failed": "Could not save rotated copy: {detail}",
+        "err.copy_failed": "Could not copy image to clipboard: {detail}",
+        "err.wallpaper_failed": "Could not set desktop background: {detail}",
         "err.crop_too_small": "Selected crop region is too small",
         "err.crop_save_failed": "Could not save cropped image: {detail}",
         "err.webp_unsupported": "WebP export requires gdk-pixbuf WebP support or cwebp/ffmpeg",
@@ -228,11 +267,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.slideshow": "幻灯片放映",
         "menu.open_file": "打开...",
         "menu.open_folder": "打开所在文件夹",
+        "menu.copy_image": "复制",
         "menu.copy_path": "复制图片路径",
+        "menu.set_wallpaper": "设为桌面背景",
         "menu.crop": "裁剪并另存为...",
         "menu.print": "打印...",
         "menu.page_setup": "页面设置...",
         "menu.save_rotated": "保存旋转后的副本...",
+        "menu.save_copy": "保存副本...",
         "menu.delete": "删除",
         "menu.properties": "属性",
         "menu.exit": "退出",
@@ -248,6 +290,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.rot_ccw": "逆时针旋转",
         "menu.rot_cw": "顺时针旋转",
         "menu.slideshow": "播放幻灯片",
+        "ss.pause": "暂停",
+        "ss.resume": "播放",
+        "ss.speed": "幻灯片放映速度",
+        "ss.speed_slow": "慢 (6 秒)",
+        "ss.speed_medium": "中 (3.5 秒)",
+        "ss.speed_fast": "快 (1.5 秒)",
+        "ss.shuffle": "无序播放",
+        "ss.loop": "循环播放",
+        "ss.exit": "退出",
         "tip.zoom": "更改图像大小 (滚轮 / + / -)",
         "tip.actual": "实际大小 (1:1)",
         "tip.fit": "适应窗口 (0)",
@@ -291,10 +342,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "info.zoom": "缩放比例:",
         "info.path": "完整路径:",
         "info.more_props": "属性...",
+        "exif.section": "相机与 EXIF 信息",
+        "exif.make": "照相机制造商:",
+        "exif.model": "照相机型号:",
+        "exif.date_taken": "拍摄日期:",
+        "exif.exposure": "曝光时间:",
+        "exif.fnumber": "光圈值:",
+        "exif.iso": "ISO 速度:",
+        "exif.focal_length": "焦距:",
         "dlg.props_title": "{name} 属性",
         "dlg.delete_title": "删除文件",
         "dlg.delete_body": "确定要将“{name}”移至回收站吗？",
         "dlg.delete_btn": "移至回收站",
+        "dlg.perm_delete_title": "永久删除文件",
+        "dlg.perm_delete_body": "确定要永久删除“{name}”吗？\n此操作无法撤销。",
+        "dlg.perm_delete_btn": "永久删除",
+        "dlg.rot_unsaved_title": "未保存的旋转更改",
+        "dlg.rot_unsaved_heading": "是否要保存“{name}”旋转后的副本？",
+        "dlg.rot_unsaved_body": "此图片已旋转 {deg}°。如果不保存副本，当前的旋转更改将会丢失。",
+        "dlg.rot_save": "保存副本...",
+        "dlg.rot_discard": "不保存",
         "dlg.cancel": "取消",
         "dlg.ok": "确定",
         "dlg.about_title": "关于 Windows 照片查看器",
@@ -303,22 +370,28 @@ STRINGS: dict[str, dict[str, str]] = {
             "面向 AlmaLinux 10 的原生 GTK4 + Cairo 照片查看器。\n\n"
             "快捷键:\n"
             "  ← / → — 上一张 / 下一张\n"
-            "  滚轮 / + / - — 缩放 (10%–800%)\n"
-            "  0 / 1 — 适应窗口 / 实际大小 (1:1)\n"
-            "  Ctrl+, / Ctrl+. — 向左 / 向右旋转\n"
-            "  Ctrl+Shift+X — 裁剪并另存为   ·   Ctrl+P — 打印\n"
-            "  F11 — 幻灯片放映 (3.5秒)   ·   Del — 回收站   ·   Esc — 退出"
+            "  滚轮 / Ctrl++ / Ctrl+- — 缩放 (10%–800%)\n"
+            "  Ctrl+0 / 1 — 适应窗口 / 实际大小 (1:1)\n"
+            "  Ctrl+, / Ctrl+. — 向左 / 向右旋转   ·   Ctrl+S — 保存副本\n"
+            "  Ctrl+C — 复制图片   ·   Ctrl+Shift+X — 裁剪   ·   Ctrl+P — 打印\n"
+            "  F11 — 幻灯片放映   ·   Del / Shift+Del — 回收站 / 永久删除"
         ),
         "toast.copied": "已复制图片路径到剪贴板",
+        "toast.copied_image": "已复制图片到剪贴板",
+        "toast.wallpaper_set": "已将“{name}”设为桌面背景",
         "toast.saved": "已保存旋转后的副本: {name}",
         "toast.crop_saved": "已保存裁剪图片: {name}",
         "toast.printed": "已发送“{name}”至打印机",
         "toast.trashed": "已将“{name}”移至回收站",
+        "toast.perm_deleted": "已永久删除“{name}”",
         "toast.no_gimp": "当前系统未安装 GIMP",
         "toast.no_images": "该文件夹中没有受支持的图片",
         "err.load_failed": "Windows 照片查看器无法打开此图片:\n{name}\n{detail}",
         "err.trash_failed": "无法移至回收站: {detail}",
+        "err.perm_delete_failed": "无法永久删除文件: {detail}",
         "err.save_failed": "无法保存旋转后的副本: {detail}",
+        "err.copy_failed": "无法复制图片到剪贴板: {detail}",
+        "err.wallpaper_failed": "无法设置桌面背景: {detail}",
         "err.crop_too_small": "所选裁剪区域过小",
         "err.crop_save_failed": "无法保存裁剪图片: {detail}",
         "err.webp_unsupported": "当前环境缺少 WebP 编码支持（需 gdk-pixbuf WebP 模块或 cwebp/ffmpeg）",
@@ -337,11 +410,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.slideshow": "投影片放映",
         "menu.open_file": "開啟...",
         "menu.open_folder": "開啟所在資料夾",
+        "menu.copy_image": "複製",
         "menu.copy_path": "複製圖片路徑",
+        "menu.set_wallpaper": "設成桌面背景",
         "menu.crop": "裁剪並另存新檔...",
         "menu.print": "列印...",
         "menu.page_setup": "設定列印格式...",
         "menu.save_rotated": "儲存旋轉後的複本...",
+        "menu.save_copy": "儲存複本...",
         "menu.delete": "刪除",
         "menu.properties": "內容",
         "menu.exit": "結束",
@@ -357,6 +433,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.rot_ccw": "逆時針旋轉",
         "menu.rot_cw": "順時針旋轉",
         "menu.slideshow": "播放投影片",
+        "ss.pause": "暫停",
+        "ss.resume": "播放",
+        "ss.speed": "投影片放映速度",
+        "ss.speed_slow": "慢 (6 秒)",
+        "ss.speed_medium": "中 (3.5 秒)",
+        "ss.speed_fast": "快 (1.5 秒)",
+        "ss.shuffle": "隨機播放",
+        "ss.loop": "循環播放",
+        "ss.exit": "結束",
         "tip.zoom": "變更影像大小 (滾輪 / + / -)",
         "tip.actual": "實際大小 (1:1)",
         "tip.fit": "符合視窗 (0)",
@@ -400,10 +485,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "info.zoom": "縮放比例:",
         "info.path": "完整路徑:",
         "info.more_props": "內容...",
+        "exif.section": "相機與 EXIF 資訊",
+        "exif.make": "相機製造商:",
+        "exif.model": "相機型號:",
+        "exif.date_taken": "拍攝日期:",
+        "exif.exposure": "曝光時間:",
+        "exif.fnumber": "光圈值:",
+        "exif.iso": "ISO 速度:",
+        "exif.focal_length": "焦距:",
         "dlg.props_title": "{name} 內容",
         "dlg.delete_title": "刪除檔案",
         "dlg.delete_body": "確定要將「{name}」移至資源回收筒嗎？",
         "dlg.delete_btn": "移至資源回收筒",
+        "dlg.perm_delete_title": "永久刪除檔案",
+        "dlg.perm_delete_body": "確定要永久刪除「{name}」嗎？\n此動作無法復原。",
+        "dlg.perm_delete_btn": "永久刪除",
+        "dlg.rot_unsaved_title": "未儲存的旋轉變更",
+        "dlg.rot_unsaved_heading": "是否要儲存「{name}」旋轉後的複本？",
+        "dlg.rot_unsaved_body": "此圖片已旋轉 {deg}°。如果不儲存複本，目前的旋轉變更將會遺失。",
+        "dlg.rot_save": "儲存複本...",
+        "dlg.rot_discard": "不儲存",
         "dlg.cancel": "取消",
         "dlg.ok": "確定",
         "dlg.about_title": "關於 Windows 相片檢視器",
@@ -412,22 +513,28 @@ STRINGS: dict[str, dict[str, str]] = {
             "專為 AlmaLinux 10 打造的原生 GTK4 + Cairo 相片檢視器。\n\n"
             "快速鍵:\n"
             "  ← / → — 上一張 / 下一張\n"
-            "  滾輪 / + / - — 縮放 (10%–800%)\n"
-            "  0 / 1 — 符合視窗 / 實際大小 (1:1)\n"
-            "  Ctrl+, / Ctrl+. — 向左 / 向右旋轉\n"
-            "  Ctrl+Shift+X — 裁剪並另存新檔   ·   Ctrl+P — 列印\n"
-            "  F11 — 投影片放映 (3.5秒)   ·   Del — 回收筒   ·   Esc — 結束"
+            "  滾輪 / Ctrl++ / Ctrl+- — 縮放 (10%–800%)\n"
+            "  Ctrl+0 / 1 — 符合視窗 / 實際大小 (1:1)\n"
+            "  Ctrl+, / Ctrl+. — 向左 / 向右旋轉   ·   Ctrl+S — 儲存複本\n"
+            "  Ctrl+C — 複製圖片   ·   Ctrl+Shift+X — 裁剪   ·   Ctrl+P — 列印\n"
+            "  F11 — 投影片放映   ·   Del / Shift+Del — 回收筒 / 永久刪除"
         ),
         "toast.copied": "已複製圖片路徑至剪貼簿",
+        "toast.copied_image": "已複製圖片至剪貼簿",
+        "toast.wallpaper_set": "已將「{name}」設成桌面背景",
         "toast.saved": "已儲存旋轉後的複本: {name}",
         "toast.crop_saved": "已儲存裁剪圖片: {name}",
         "toast.printed": "已將「{name}」送出至印表機",
         "toast.trashed": "已將「{name}」移至資源回收筒",
+        "toast.perm_deleted": "已永久刪除「{name}」",
         "toast.no_gimp": "系統未安裝 GIMP",
         "toast.no_images": "此資料夾中找不到受支援的圖片",
         "err.load_failed": "Windows 相片檢視器無法開啟這張圖片:\n{name}\n{detail}",
         "err.trash_failed": "無法移至資源回收筒: {detail}",
+        "err.perm_delete_failed": "無法永久刪除檔案: {detail}",
         "err.save_failed": "無法儲存旋轉後的複本: {detail}",
+        "err.copy_failed": "無法複製圖片至剪貼簿: {detail}",
+        "err.wallpaper_failed": "無法設定桌面背景: {detail}",
         "err.crop_too_small": "選取的裁剪區域過小",
         "err.crop_save_failed": "無法儲存裁剪圖片: {detail}",
         "err.webp_unsupported": "目前環境缺少 WebP 編碼支援（需 gdk-pixbuf WebP 模組或 cwebp/ffmpeg）",
@@ -446,11 +553,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.slideshow": "スライド ショー",
         "menu.open_file": "開く...",
         "menu.open_folder": "保存先のフォルダーを開く",
+        "menu.copy_image": "コピー",
         "menu.copy_path": "画像のパスをコピー",
+        "menu.set_wallpaper": "デスクトップの背景として設定",
         "menu.crop": "トリミングして保存...",
         "menu.print": "印刷...",
         "menu.page_setup": "ページ設定...",
         "menu.save_rotated": "回転したコピーを保存...",
+        "menu.save_copy": "コピーを保存...",
         "menu.delete": "削除",
         "menu.properties": "プロパティ",
         "menu.exit": "終了",
@@ -466,6 +576,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.rot_ccw": "反時計回りに回転",
         "menu.rot_cw": "時計回りに回転",
         "menu.slideshow": "スライド ショーの再生",
+        "ss.pause": "一時停止",
+        "ss.resume": "再生",
+        "ss.speed": "スライド ショーの速度",
+        "ss.speed_slow": "遅い (6 秒)",
+        "ss.speed_medium": "普通 (3.5 秒)",
+        "ss.speed_fast": "速い (1.5 秒)",
+        "ss.shuffle": "シャッフル",
+        "ss.loop": "繰り返し",
+        "ss.exit": "終了",
         "tip.zoom": "画像のサイズを変更 (ホイール / + / -)",
         "tip.actual": "実際のサイズ (1:1)",
         "tip.fit": "ウィンドウに合わせる (0)",
@@ -509,10 +628,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "info.zoom": "拡大率:",
         "info.path": "フル パス:",
         "info.more_props": "プロパティ...",
+        "exif.section": "カメラと EXIF 情報",
+        "exif.make": "カメラの製造元:",
+        "exif.model": "カメラのモデル:",
+        "exif.date_taken": "撮影日時:",
+        "exif.exposure": "露出時間:",
+        "exif.fnumber": "絞り値:",
+        "exif.iso": "ISO 速度:",
+        "exif.focal_length": "焦点距離:",
         "dlg.props_title": "{name} のプロパティ",
         "dlg.delete_title": "ファイルの削除",
         "dlg.delete_body": "「{name}」をごみ箱に移動しますか？",
         "dlg.delete_btn": "ごみ箱へ移動",
+        "dlg.perm_delete_title": "ファイルの完全な削除",
+        "dlg.perm_delete_body": "「{name}」を完全に削除しますか？\nこの操作は元に戻せません。",
+        "dlg.perm_delete_btn": "完全に削除",
+        "dlg.rot_unsaved_title": "未保存の回転変更",
+        "dlg.rot_unsaved_heading": "「{name}」の回転したコピーを保存しますか？",
+        "dlg.rot_unsaved_body": "この画像は {deg}° 回転されています。コピーを保存しないと回転の変更は失われます。",
+        "dlg.rot_save": "コピーを保存...",
+        "dlg.rot_discard": "保存しない",
         "dlg.cancel": "キャンセル",
         "dlg.ok": "OK",
         "dlg.about_title": "Windows フォト ビューアーについて",
@@ -521,22 +656,28 @@ STRINGS: dict[str, dict[str, str]] = {
             "AlmaLinux 10 向けネイティブ GTK4 + Cairo フォト ビューアー。\n\n"
             "ショートカット:\n"
             "  ← / → — 前 / 次の画像\n"
-            "  ホイール / + / - — 拡大・縮小 (10%–800%)\n"
-            "  0 / 1 — ウィンドウに合わせる / 実際のサイズ (1:1)\n"
-            "  Ctrl+, / Ctrl+. — 左 / 右に回転\n"
-            "  Ctrl+Shift+X — トリミングして保存   ·   Ctrl+P — 印刷\n"
-            "  F11 — スライド ショー (3.5秒)   ·   Del — 削除   ·   Esc — 終了"
+            "  ホイール / Ctrl++ / Ctrl+- — 拡大・縮小 (10%–800%)\n"
+            "  Ctrl+0 / 1 — ウィンドウに合わせる / 実際のサイズ (1:1)\n"
+            "  Ctrl+, / Ctrl+. — 左 / 右に回転   ·   Ctrl+S — コピーを保存\n"
+            "  Ctrl+C — 画像をコピー   ·   Ctrl+Shift+X — トリミング   ·   Ctrl+P — 印刷\n"
+            "  F11 — スライド ショー   ·   Del / Shift+Del — ごみ箱 / 完全削除"
         ),
         "toast.copied": "画像のパスをクリップボードにコピーしました",
+        "toast.copied_image": "画像をクリップボードにコピーしました",
+        "toast.wallpaper_set": "「{name}」をデスクトップの背景に設定しました",
         "toast.saved": "回転したコピーを保存しました: {name}",
         "toast.crop_saved": "トリミング画像を保存しました: {name}",
         "toast.printed": "「{name}」をプリンターに送信しました",
         "toast.trashed": "「{name}」をごみ箱に移動しました",
+        "toast.perm_deleted": "「{name}」を完全に削除しました",
         "toast.no_gimp": "GIMP がインストールされていません",
         "toast.no_images": "フォルダー内に対応画像が見つかりません",
         "err.load_failed": "Windows フォト ビューアーでこの画像を開けません:\n{name}\n{detail}",
         "err.trash_failed": "ごみ箱へ移動できませんでした: {detail}",
+        "err.perm_delete_failed": "ファイルを完全に削除できませんでした: {detail}",
         "err.save_failed": "コピーを保存できませんでした: {detail}",
+        "err.copy_failed": "画像をクリップボードにコピーできませんでした: {detail}",
+        "err.wallpaper_failed": "デスクトップの背景を設定できませんでした: {detail}",
         "err.crop_too_small": "選択されたトリミング範囲が小さすぎます",
         "err.crop_save_failed": "トリミング画像を保存できませんでした: {detail}",
         "err.webp_unsupported": "WebP 書き出しには gdk-pixbuf WebP または cwebp/ffmpeg が必要です",
@@ -555,11 +696,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "cmd.slideshow": "슬라이드 쇼",
         "menu.open_file": "열기...",
         "menu.open_folder": "포함된 폴더 열기",
+        "menu.copy_image": "복사",
         "menu.copy_path": "이미지 경로 복사",
+        "menu.set_wallpaper": "바탕 화면 배경으로 설정",
         "menu.crop": "자르기 및 다른 이름으로 저장...",
         "menu.print": "인쇄...",
         "menu.page_setup": "페이지 설정...",
         "menu.save_rotated": "회전된 사본 저장...",
+        "menu.save_copy": "사본 저장...",
         "menu.delete": "삭제",
         "menu.properties": "속성",
         "menu.exit": "끝내기",
@@ -575,6 +719,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu.rot_ccw": "시계 반대 방향으로 회전",
         "menu.rot_cw": "시계 방향으로 회전",
         "menu.slideshow": "슬라이드 쇼 재생",
+        "ss.pause": "일시 정지",
+        "ss.resume": "재생",
+        "ss.speed": "슬라이드 쇼 속도",
+        "ss.speed_slow": "느리게 (6초)",
+        "ss.speed_medium": "보통 (3.5초)",
+        "ss.speed_fast": "빠르게 (1.5초)",
+        "ss.shuffle": "순서 섞기",
+        "ss.loop": "반복",
+        "ss.exit": "끝내기",
         "tip.zoom": "이미지 크기 변경 (마우스 휠 / + / -)",
         "tip.actual": "실제 크기 (1:1)",
         "tip.fit": "창에 맞춤 (0)",
@@ -618,10 +771,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "info.zoom": "배율:",
         "info.path": "전체 경로:",
         "info.more_props": "속성...",
+        "exif.section": "카메라 및 EXIF 정보",
+        "exif.make": "카메라 제조업체:",
+        "exif.model": "카메라 모델:",
+        "exif.date_taken": "찍은 날짜:",
+        "exif.exposure": "노출 시간:",
+        "exif.fnumber": "조리개 값:",
+        "exif.iso": "ISO 감도:",
+        "exif.focal_length": "초점 거리:",
         "dlg.props_title": "{name} 속성",
         "dlg.delete_title": "파일 삭제",
         "dlg.delete_body": "\"{name}\" 파일을 휴지통으로 이동하시겠습니까?",
         "dlg.delete_btn": "휴지통으로 이동",
+        "dlg.perm_delete_title": "파일 영구 삭제",
+        "dlg.perm_delete_body": "\"{name}\" 파일을 영구적으로 삭제하시겠습니까?\n이 작업은 실행 취소할 수 없습니다.",
+        "dlg.perm_delete_btn": "영구 삭제",
+        "dlg.rot_unsaved_title": "저장되지 않은 회전 변경 사항",
+        "dlg.rot_unsaved_heading": "\"{name}\"의 회전된 사본을 저장하시겠습니까?",
+        "dlg.rot_unsaved_body": "이 이미지가 {deg}° 회전되었습니다. 사본을 저장하지 않으면 회전 변경 사항이 손실됩니다.",
+        "dlg.rot_save": "사본 저장...",
+        "dlg.rot_discard": "저장 안 함",
         "dlg.cancel": "취소",
         "dlg.ok": "확인",
         "dlg.about_title": "Windows 사진 뷰어 정보",
@@ -630,22 +799,28 @@ STRINGS: dict[str, dict[str, str]] = {
             "AlmaLinux 10용 네이티브 GTK4 + Cairo 사진 뷰어입니다.\n\n"
             "단축키:\n"
             "  ← / → — 이전 / 다음 사진\n"
-            "  마우스 휠 / + / - — 확대/축소 (10%–800%)\n"
-            "  0 / 1 — 창에 맞춤 / 실제 크기 (1:1)\n"
-            "  Ctrl+, / Ctrl+. — 왼쪽 / 오른쪽 회전\n"
-            "  Ctrl+Shift+X — 자르기 및 저장   ·   Ctrl+P — 인쇄\n"
-            "  F11 — 슬라이드 쇼 (3.5초)   ·   Del — 휴지통   ·   Esc — 종료"
+            "  마우스 휠 / Ctrl++ / Ctrl+- — 확대/축소 (10%–800%)\n"
+            "  Ctrl+0 / 1 — 창에 맞춤 / 실제 크기 (1:1)\n"
+            "  Ctrl+, / Ctrl+. — 왼쪽 / 오른쪽 회전   ·   Ctrl+S — 사본 저장\n"
+            "  Ctrl+C — 이미지 복사   ·   Ctrl+Shift+X — 자르기   ·   Ctrl+P — 인쇄\n"
+            "  F11 — 슬라이드 쇼   ·   Del / Shift+Del — 휴지통 / 영구 삭제"
         ),
         "toast.copied": "이미지 경로를 클립보드에 복사했습니다",
+        "toast.copied_image": "이미지를 클립보드에 복사했습니다",
+        "toast.wallpaper_set": "\"{name}\"을(를) 바탕 화면 배경으로 설정했습니다",
         "toast.saved": "회전된 사본을 저장했습니다: {name}",
         "toast.crop_saved": "자른 이미지를 저장했습니다: {name}",
         "toast.printed": "\"{name}\" 인쇄 작업을 보냈습니다",
         "toast.trashed": "\"{name}\" 파일을 휴지통으로 이동했습니다",
+        "toast.perm_deleted": "\"{name}\" 파일을 영구적으로 삭제했습니다",
         "toast.no_gimp": "시스템에 GIMP가 설치되어 있지 않습니다",
         "toast.no_images": "폴더에 지원하는 이미지가 없습니다",
         "err.load_failed": "Windows 사진 뷰어에서 이 사진을 열 수 없습니다:\n{name}\n{detail}",
         "err.trash_failed": "휴지통으로 이동할 수 없습니다: {detail}",
+        "err.perm_delete_failed": "파일을 영구적으로 삭제할 수 없습니다: {detail}",
         "err.save_failed": "회전된 사본을 저장할 수 없습니다: {detail}",
+        "err.copy_failed": "이미지를 클립보드에 복사할 수 없습니다: {detail}",
+        "err.wallpaper_failed": "바탕 화면 배경을 설정할 수 없습니다: {detail}",
         "err.crop_too_small": "선택한 자르기 영역이 너무 작습니다",
         "err.crop_save_failed": "자른 이미지를 저장할 수 없습니다: {detail}",
         "err.webp_unsupported": "WebP 내보내기는 gdk-pixbuf WebP 지원 또는 cwebp/ffmpeg가 필요합니다",
@@ -699,6 +874,227 @@ def _detect_format(path: Path) -> str:
     except Exception:
         pass
     return FORMAT_LABELS.get(path.suffix.lower(), path.suffix.lstrip(".").upper() or "IMAGE")
+
+
+_EXIF_TYPE_SIZES: dict[int, int] = {
+    1: 1,   # BYTE
+    2: 1,   # ASCII
+    3: 2,   # SHORT
+    4: 4,   # LONG
+    5: 8,   # RATIONAL
+    7: 1,   # UNDEFINED
+    9: 4,   # SLONG
+    10: 8,  # SRATIONAL
+}
+
+
+def _read_tiff_ifd(tiff: bytes, endian: str, offset: int, wanted: set[int]) -> dict[int, object]:
+    """Safely parse selected tags from a single TIFF/EXIF IFD inside ``tiff``."""
+    out: dict[int, object] = {}
+    n_bytes = len(tiff)
+    if offset < 0 or offset + 2 > n_bytes:
+        return out
+    entry_count = struct.unpack_from(endian + "H", tiff, offset)[0]
+    max_entries = min(entry_count, (n_bytes - offset - 2) // 12)
+    for idx in range(max_entries):
+        entry_off = offset + 2 + idx * 12
+        tag, typ, cnt = struct.unpack_from(endian + "HHI", tiff, entry_off)
+        if tag not in wanted or cnt <= 0:
+            continue
+        unit = _EXIF_TYPE_SIZES.get(typ)
+        if unit is None:
+            continue
+        byte_len = cnt * unit
+        if byte_len > 65536:
+            continue
+        val_field = tiff[entry_off + 8 : entry_off + 12]
+        if byte_len <= 4:
+            raw = val_field[:byte_len]
+        else:
+            val_off = struct.unpack_from(endian + "I", val_field, 0)[0]
+            if val_off < 0 or val_off + byte_len > n_bytes:
+                continue
+            raw = tiff[val_off : val_off + byte_len]
+        if typ == 2:
+            txt = raw.split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
+            if txt:
+                out[tag] = txt
+        elif typ == 3:
+            vals = struct.unpack_from(endian + f"{cnt}H", raw, 0)
+            out[tag] = vals[0] if cnt == 1 else vals
+        elif typ == 4:
+            vals = struct.unpack_from(endian + f"{cnt}I", raw, 0)
+            out[tag] = vals[0] if cnt == 1 else vals
+        elif typ == 5:
+            vals = [struct.unpack_from(endian + "II", raw, i * 8) for i in range(cnt)]
+            out[tag] = vals[0] if cnt == 1 else vals
+        elif typ == 9:
+            vals = struct.unpack_from(endian + f"{cnt}i", raw, 0)
+            out[tag] = vals[0] if cnt == 1 else vals
+        elif typ == 10:
+            vals = [struct.unpack_from(endian + "ii", raw, i * 8) for i in range(cnt)]
+            out[tag] = vals[0] if cnt == 1 else vals
+    return out
+
+
+def _format_exif_exposure(val: object) -> str:
+    if not isinstance(val, tuple) or len(val) != 2:
+        return ""
+    num, den = val
+    if not isinstance(num, int) or not isinstance(den, int) or den == 0 or num <= 0:
+        return ""
+    sec = num / den
+    if sec < 0.5:
+        inv = round(den / num)
+        if inv >= 2 and abs((1.0 / inv) - sec) / sec < 0.03:
+            return f"1/{inv} s"
+        return f"{sec:.3g} s"
+    if abs(sec - round(sec)) < 1e-4:
+        return f"{int(round(sec))} s"
+    return f"{round(sec, 2):g} s"
+
+
+def _format_exif_fnumber(val: object) -> str:
+    if not isinstance(val, tuple) or len(val) != 2:
+        return ""
+    num, den = val
+    if not isinstance(num, int) or not isinstance(den, int) or den == 0 or num <= 0:
+        return ""
+    return f"f/{round(num / den, 1):g}"
+
+
+def _format_exif_focal(val: object) -> str:
+    if not isinstance(val, tuple) or len(val) != 2:
+        return ""
+    num, den = val
+    if not isinstance(num, int) or not isinstance(den, int) or den == 0 or num <= 0:
+        return ""
+    return f"{round(num / den, 1):g} mm"
+
+
+def _format_exif_datetime(raw: str) -> str:
+    s = raw.strip()
+    if re.match(r"^\d{4}:\d{2}:\d{2}\s", s):
+        return s[:4] + "-" + s[5:7] + "-" + s[8:]
+    return s
+
+
+def parse_jpeg_exif(path: Path | str) -> dict[str, str]:
+    """Pure-stdlib JPEG APP1 Exif IFD parser returning human-readable camera metadata."""
+    result: dict[str, str] = {}
+    try:
+        p = Path(path)
+        if not p.is_file():
+            return result
+        with p.open("rb") as fh:
+            if fh.read(2) != b"\xff\xd8":
+                return result
+            tiff_data: bytes | None = None
+            while True:
+                b = fh.read(1)
+                if not b or b != b"\xff":
+                    break
+                while b == b"\xff":
+                    b = fh.read(1)
+                    if not b:
+                        break
+                if not b:
+                    break
+                marker = b[0]
+                if marker in (0xD9, 0xDA):  # EOI / SOS
+                    break
+                if marker in (0x00, 0x01) or (0xD0 <= marker <= 0xD7):
+                    continue
+                len_bytes = fh.read(2)
+                if len(len_bytes) < 2:
+                    break
+                seg_len = struct.unpack(">H", len_bytes)[0]
+                if seg_len < 2:
+                    break
+                payload_len = seg_len - 2
+                if marker == 0xE1:
+                    payload = fh.read(payload_len)
+                    if payload.startswith(b"Exif\x00\x00"):
+                        tiff_data = payload[6:]
+                        break
+                else:
+                    fh.seek(payload_len, os.SEEK_CUR)
+    except Exception:
+        return result
+
+    if not tiff_data or len(tiff_data) < 8:
+        return result
+
+    order = tiff_data[:2]
+    if order == b"II":
+        endian = "<"
+    elif order == b"MM":
+        endian = ">"
+    else:
+        return result
+
+    try:
+        magic, ifd0_off = struct.unpack_from(endian + "HI", tiff_data, 2)
+        if magic != 42:
+            return result
+        ifd0 = _read_tiff_ifd(tiff_data, endian, ifd0_off, {0x010F, 0x0110, 0x0132, 0x8769})
+        make = ifd0.get(0x010F)
+        if isinstance(make, str) and make:
+            result["Make"] = make
+        model = ifd0.get(0x0110)
+        if isinstance(model, str) and model:
+            result["Model"] = model
+
+        exif_off = ifd0.get(0x8769)
+        exif_ifd: dict[int, object] = {}
+        if isinstance(exif_off, int):
+            exif_ifd = _read_tiff_ifd(
+                tiff_data,
+                endian,
+                exif_off,
+                {0x9003, 0x829A, 0x829D, 0x8827, 0x920A},
+            )
+
+        dt_orig = exif_ifd.get(0x9003) or ifd0.get(0x0132)
+        if isinstance(dt_orig, str) and dt_orig:
+            result["DateTimeOriginal"] = _format_exif_datetime(dt_orig)
+
+        exp = _format_exif_exposure(exif_ifd.get(0x829A))
+        if exp:
+            result["ExposureTime"] = exp
+
+        fnum = _format_exif_fnumber(exif_ifd.get(0x829D))
+        if fnum:
+            result["FNumber"] = fnum
+
+        iso_raw = exif_ifd.get(0x8827)
+        if isinstance(iso_raw, tuple) and iso_raw:
+            iso_raw = iso_raw[0]
+        if isinstance(iso_raw, int) and iso_raw > 0:
+            result["ISOSpeedRatings"] = f"ISO {iso_raw}"
+
+        focal = _format_exif_focal(exif_ifd.get(0x920A))
+        if focal:
+            result["FocalLength"] = focal
+    except Exception:
+        pass
+    return result
+
+
+def _rotate_pixbuf_by_deg(pb: GdkPixbuf.Pixbuf, deg: int) -> GdkPixbuf.Pixbuf:
+    rot_deg = deg % 360
+    if rot_deg == 0:
+        return pb
+    rot_map = {
+        90: GdkPixbuf.PixbufRotation.CLOCKWISE,
+        180: GdkPixbuf.PixbufRotation.UPSIDEDOWN,
+        270: GdkPixbuf.PixbufRotation.COUNTERCLOCKWISE,
+    }
+    angle = rot_map.get(rot_deg)
+    if angle is None:
+        return pb
+    out = pb.rotate_simple(angle)
+    return out if out is not None else pb
 
 
 @dataclass
@@ -1575,7 +1971,16 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._file_size: int = 0
         self._file_mtime: float = 0.0
         self._file_format: str = ""
+        self._exif_data: dict[str, str] = {}
         self.rotation_deg: int = 0
+        self._rotation_dirty: bool = False
+        self._rot_prompt_open: bool = False
+        self._force_closing: bool = False
+
+        # Multi-frame animation playback (GIF / WebP)
+        self._anim: GdkPixbuf.PixbufAnimation | None = None
+        self._anim_iter: GdkPixbuf.PixbufAnimationIter | None = None
+        self._anim_timer: int = 0
 
         self.fit_mode: bool = True
         self.zoom: float = 1.0
@@ -1613,6 +2018,10 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         # Slideshow & animation state
         self.slideshow_active: bool = False
         self.slideshow_paused: bool = False
+        self.slideshow_interval_ms: int = SLIDESHOW_INTERVAL_MS
+        self.slideshow_shuffle: bool = False
+        self.slideshow_loop: bool = True
+        self._slideshow_order: list[int] = []
         self._slideshow_timer: int = 0
         self._hud_hide_timer: int = 0
         self._toast_timer: int = 0
@@ -2111,8 +2520,28 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self.close()
             return True
 
+        if ctrl and keyval in (Gdk.KEY_s, Gdk.KEY_S):
+            if self._pixbuf is not None and self.current_path is not None:
+                if self.crop_mode:
+                    self._save_cropped_copy_dialog()
+                else:
+                    self._save_rotated_copy_dialog()
+            return True
+
         if ctrl and keyval in (Gdk.KEY_c, Gdk.KEY_C):
-            self._copy_current_path()
+            self._copy_current_image()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_0, Gdk.KEY_KP_0):
+            self.set_fit_mode()
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+            self.zoom_step(1.25)
+            return True
+
+        if ctrl and keyval in (Gdk.KEY_minus, Gdk.KEY_underscore, Gdk.KEY_KP_Subtract):
+            self.zoom_step(0.80)
             return True
 
         if alt and not ctrl and not self.slideshow_active:
@@ -2143,6 +2572,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             Gdk.KEY_Home,
             Gdk.KEY_End,
             Gdk.KEY_Delete,
+            Gdk.KEY_KP_Delete,
         ):
             return True
 
@@ -2155,11 +2585,11 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             return True
 
         if keyval == Gdk.KEY_Home and self.siblings:
-            self._load_sibling_index(0)
+            self._request_sibling_index(0)
             return True
 
         if keyval == Gdk.KEY_End and self.siblings:
-            self._load_sibling_index(len(self.siblings) - 1)
+            self._request_sibling_index(len(self.siblings) - 1)
             return True
 
         if keyval == Gdk.KEY_space and self.slideshow_active:
@@ -2190,7 +2620,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self.rotate_cw()
             return True
 
-        if keyval == Gdk.KEY_Delete:
+        if shift and not ctrl and not alt and keyval in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete):
+            if self.current_path and not self.slideshow_active:
+                self._confirm_permanent_delete_current()
+            return True
+
+        if not shift and keyval in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete):
             if self.current_path and not self.slideshow_active:
                 self._confirm_trash_current()
             return True
@@ -2207,6 +2642,16 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             setattr(self, attr, 0)
 
     def _on_close_request(self, *_args) -> bool:
+        if not self._force_closing and self._rotation_dirty and self._pixbuf is not None:
+            def _finish_close() -> None:
+                self._force_closing = True
+                self._rotation_dirty = False
+                self.close()
+
+            if self._confirm_unsaved_rotation(_finish_close):
+                return True
+
+        self._stop_animation()
         self._cancel_timer("_slideshow_timer")
         self._cancel_timer("_hud_hide_timer")
         self._cancel_timer("_toast_timer")
@@ -2247,7 +2692,53 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         found.sort(key=_natural_sort_key)
         return found
 
+    def _stop_animation(self) -> None:
+        self._cancel_timer("_anim_timer")
+        self._anim = None
+        self._anim_iter = None
+
+    def _schedule_next_anim_frame(self) -> None:
+        self._cancel_timer("_anim_timer")
+        if self._anim_iter is None:
+            return
+        try:
+            delay_ms = int(self._anim_iter.get_delay_time())
+        except Exception:
+            self._stop_animation()
+            return
+        if delay_ms < 0:
+            return
+        delay_ms = max(20, min(delay_ms, 60_000))
+        self._anim_timer = GLib.timeout_add(delay_ms, self._on_anim_frame_tick)
+
+    def _on_anim_frame_tick(self) -> bool:
+        self._anim_timer = 0
+        if self._anim_iter is None:
+            return False
+        try:
+            changed = self._anim_iter.advance(None)
+            if changed:
+                raw_pb = self._anim_iter.get_pixbuf()
+                if raw_pb is not None:
+                    pb = raw_pb.copy() if hasattr(raw_pb, "copy") else raw_pb
+                    if self.rotation_deg:
+                        pb = _rotate_pixbuf_by_deg(pb, self.rotation_deg)
+                    surf = pixbuf_to_cairo_surface(pb)
+                    if surf is not None:
+                        self._pixbuf = pb
+                        self._cairo_surface = surf
+                        self._img_w = pb.get_width()
+                        self._img_h = pb.get_height()
+                        self._display_cache.clear()
+                        self.canvas.queue_draw()
+        except Exception:
+            self._stop_animation()
+            return False
+        self._schedule_next_anim_frame()
+        return False
+
     def load_path(self, raw_path: Path, rescan: bool = True, animate_fade: bool = False) -> bool:
+        self._stop_animation()
         if self.crop_mode:
             self._exit_crop_mode()
         try:
@@ -2293,22 +2784,50 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         prev_meta = (self._img_w, self._img_h, self._has_alpha)
 
         bundle = self._preload_cache.get(target)
+        anim: GdkPixbuf.PixbufAnimation | None = None
+        anim_iter: GdkPixbuf.PixbufAnimationIter | None = None
         try:
             if bundle is None:
                 bundle = _decode_image_bundle(target)
                 self._preload_cache.put(target, bundle)
-            surface = pixbuf_to_cairo_surface(bundle.pixbuf)
+            pb = bundle.pixbuf
+            img_w = bundle.img_w
+            img_h = bundle.img_h
+            has_alpha = bundle.has_alpha
+
+            # Detect animated GIF / WebP multi-frame streams via GdkPixbufAnimation
+            if target.suffix.lower() in (".gif", ".webp"):
+                try:
+                    cand = GdkPixbuf.PixbufAnimation.new_from_file(str(target))
+                    if cand is not None and not cand.is_static_image():
+                        cand_iter = cand.get_iter(None)
+                        raw_frame = cand_iter.get_pixbuf() if cand_iter is not None else None
+                        if raw_frame is not None:
+                            anim = cand
+                            anim_iter = cand_iter
+                            pb = raw_frame.copy() if hasattr(raw_frame, "copy") else raw_frame
+                            img_w = pb.get_width()
+                            img_h = pb.get_height()
+                            has_alpha = bool(pb.get_has_alpha())
+                except Exception:
+                    anim = None
+                    anim_iter = None
+
+            surface = pixbuf_to_cairo_surface(pb)
             if surface is None:
                 raise RuntimeError("Failed to create Cairo surface")
         except Exception as exc:
             self._preload_cache.evict(target)
+            self._stop_animation()
             self.current_path = target
             self._pixbuf = None
             self._cairo_surface = None
             self._img_w = 0
             self._img_h = 0
             self._has_alpha = False
+            self._exif_data = {}
             self.rotation_deg = 0
+            self._rotation_dirty = False
             self.empty_card.set_visible(False)
             self.error_lbl.set_text(
                 self.i18n.t("err.load_failed", name=target.name, detail=str(exc))
@@ -2320,12 +2839,14 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             return False
 
         self.current_path = target
-        self._pixbuf = bundle.pixbuf
+        self._pixbuf = pb
         self._cairo_surface = surface
-        self._img_w = bundle.img_w
-        self._img_h = bundle.img_h
-        self._has_alpha = bundle.has_alpha
+        self._img_w = img_w
+        self._img_h = img_h
+        self._has_alpha = has_alpha
+        self._exif_data = parse_jpeg_exif(target) if target.suffix.lower() in (".jpg", ".jpeg") else {}
         self.rotation_deg = 0
+        self._rotation_dirty = False
         self.fit_mode = True
         self.zoom = 1.0
         self.pan_x = 0.0
@@ -2349,6 +2870,11 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self._fade_alpha = 1.0
             self._display_cache.clear()
 
+        if anim is not None and anim_iter is not None:
+            self._anim = anim
+            self._anim_iter = anim_iter
+            self._schedule_next_anim_frame()
+
         self._update_title_and_status()
         self._sync_controls()
         self._update_canvas_cursor()
@@ -2357,6 +2883,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         return True
 
     def _clear_to_empty(self) -> None:
+        self._stop_animation()
         self._cancel_timer("_fade_timer")
         if self.crop_mode:
             self._exit_crop_mode()
@@ -2375,7 +2902,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._file_size = 0
         self._file_mtime = 0.0
         self._file_format = ""
+        self._exif_data = {}
         self.rotation_deg = 0
+        self._rotation_dirty = False
         self.fit_mode = True
         self.zoom = 1.0
         self.pan_x = 0.0
@@ -2389,6 +2918,101 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._update_canvas_cursor()
         self.canvas.queue_draw()
 
+    def _confirm_unsaved_rotation(self, on_continue: Callable[[], None]) -> bool:
+        """If the current photo has an unsaved rotation, offer Save Copy / Don't Save / Cancel."""
+        if (
+            not self._rotation_dirty
+            or self._pixbuf is None
+            or self.current_path is None
+            or self._rot_prompt_open
+        ):
+            return False
+        t = self.i18n.t
+        self._rot_prompt_open = True
+        dlg = Aero7DialogWindow(
+            self,
+            title=t("dlg.rot_unsaved_title"),
+            icon_name="object-rotate-right",
+            width=448,
+            modal=True,
+            resizable=False,
+            white_client=True,
+        )
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        body.add_css_class("aero7-dialog-body")
+        body.set_vexpand(True)
+
+        icon = make_color_icon("dialog-warning", 42, "aero7-app-icon")
+        icon.set_valign(Gtk.Align.START)
+        body.append(icon)
+
+        text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        text_col.set_hexpand(True)
+        text_col.set_valign(Gtk.Align.CENTER)
+
+        hdr = Gtk.Label(
+            label=t("dlg.rot_unsaved_heading", name=self.current_path.name),
+            xalign=0.0,
+        )
+        hdr.add_css_class("aero7-dialog-heading")
+        hdr.set_wrap(True)
+        hdr.set_max_width_chars(44)
+        text_col.append(hdr)
+
+        msg = Gtk.Label(
+            label=t("dlg.rot_unsaved_body", deg=self.rotation_deg),
+            xalign=0.0,
+        )
+        msg.add_css_class("aero7-dialog-sub")
+        msg.set_wrap(True)
+        msg.set_max_width_chars(46)
+        text_col.append(msg)
+
+        body.append(text_col)
+        dlg.client_box.append(body)
+
+        done = [False]
+
+        def _finish_prompt() -> None:
+            self._rot_prompt_open = False
+
+        def _do_save() -> None:
+            if done[0]:
+                return
+            done[0] = True
+            _finish_prompt()
+            dlg.close()
+            self._save_rotated_copy_dialog(on_saved=on_continue)
+
+        def _do_discard() -> None:
+            if done[0]:
+                return
+            done[0] = True
+            _finish_prompt()
+            dlg.close()
+            self._rotation_dirty = False
+            on_continue()
+
+        def _do_cancel() -> None:
+            if done[0]:
+                return
+            done[0] = True
+            _finish_prompt()
+            dlg.close()
+
+        dlg.connect("destroy", lambda *_a: _finish_prompt())
+        btns = dlg.add_footer_buttons(
+            [
+                (t("dlg.rot_save"), _do_save, True),
+                (t("dlg.rot_discard"), _do_discard, False),
+                (t("dlg.cancel"), _do_cancel, False),
+            ]
+        )
+        dlg.present()
+        btns[0].grab_focus()
+        return True
+
     def _load_sibling_index(self, idx: int, animate_fade: bool = False) -> None:
         if not self.siblings:
             return
@@ -2396,19 +3020,47 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.current_index = idx
         self.load_path(self.siblings[idx], rescan=False, animate_fade=animate_fade)
 
+    def _request_sibling_index(self, idx: int, animate_fade: bool = False) -> None:
+        if not self.siblings:
+            return
+        target_idx = idx % len(self.siblings)
+        if target_idx == self.current_index and self._pixbuf is not None:
+            return
+
+        def _do() -> None:
+            self._load_sibling_index(target_idx, animate_fade=animate_fade)
+
+        if not self.slideshow_active and self._confirm_unsaved_rotation(_do):
+            return
+        _do()
+
     def go_prev(self) -> None:
         if len(self.siblings) <= 1:
             return
-        self._load_sibling_index(self.current_index - 1, animate_fade=self.slideshow_active)
-        if self.slideshow_active and not self.slideshow_paused:
-            self._reset_slideshow_timer()
+        target_idx = (self.current_index - 1) % len(self.siblings)
+
+        def _do() -> None:
+            self._load_sibling_index(target_idx, animate_fade=self.slideshow_active)
+            if self.slideshow_active and not self.slideshow_paused:
+                self._reset_slideshow_timer()
+
+        if not self.slideshow_active and self._confirm_unsaved_rotation(_do):
+            return
+        _do()
 
     def go_next(self) -> None:
         if len(self.siblings) <= 1:
             return
-        self._load_sibling_index(self.current_index + 1, animate_fade=self.slideshow_active)
-        if self.slideshow_active and not self.slideshow_paused:
-            self._reset_slideshow_timer()
+        target_idx = (self.current_index + 1) % len(self.siblings)
+
+        def _do() -> None:
+            self._load_sibling_index(target_idx, animate_fade=self.slideshow_active)
+            if self.slideshow_active and not self.slideshow_paused:
+                self._reset_slideshow_timer()
+
+        if not self.slideshow_active and self._confirm_unsaved_rotation(_do):
+            return
+        _do()
 
     def rotate_ccw(self) -> None:
         self._apply_rotation(GdkPixbuf.PixbufRotation.COUNTERCLOCKWISE, -90)
@@ -2431,6 +3083,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self._img_w = rotated.get_width()
         self._img_h = rotated.get_height()
         self.rotation_deg = (self.rotation_deg + delta_deg) % 360
+        self._rotation_dirty = self.rotation_deg != 0
         self.pan_x = 0.0
         self.pan_y = 0.0
         self._last_reported_pct = -1
@@ -2837,7 +3490,10 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                 self.toggle_actual_fit()
 
     def _on_canvas_right_click(self, _gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
-        self._show_canvas_context_menu(x, y)
+        if self.slideshow_active:
+            self._show_slideshow_context_menu(x, y)
+        else:
+            self._show_canvas_context_menu(x, y)
 
     # ------------------------------------------------------------------
     # Non-Destructive Interactive Crop Mode & Export (PNG / JPEG / WebP)
@@ -3328,7 +3984,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             if p:
                 path = Path(p)
         if path is not None:
-            self.load_path(path, rescan=True)
+            def _do_load() -> None:
+                self.load_path(path, rescan=True)
+
+            if not self.slideshow_active and self._confirm_unsaved_rotation(_do_load):
+                return True
+            _do_load()
             return True
         return False
 
@@ -3350,6 +4011,10 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self._exit_crop_mode()
         self.slideshow_active = True
         self.slideshow_paused = False
+        if self.slideshow_shuffle:
+            self._rebuild_slideshow_order()
+        else:
+            self._slideshow_order = []
         self.fit_mode = True
         self.pan_x = 0.0
         self.pan_y = 0.0
@@ -3382,17 +4047,90 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         self.play_orb_glyph.queue_draw()
         self.canvas.queue_draw()
 
+    def _rebuild_slideshow_order(self) -> None:
+        n = len(self.siblings)
+        if n <= 1:
+            self._slideshow_order = list(range(n))
+            return
+        rest = [i for i in range(n) if i != self.current_index]
+        random.shuffle(rest)
+        if 0 <= self.current_index < n:
+            self._slideshow_order = [self.current_index, *rest]
+        else:
+            self._slideshow_order = rest
+
+    def _set_slideshow_speed(self, interval_ms: int) -> None:
+        self.slideshow_interval_ms = max(500, int(interval_ms))
+        if self.slideshow_active and not self.slideshow_paused:
+            self._reset_slideshow_timer()
+
+    def _toggle_slideshow_shuffle(self) -> None:
+        self.slideshow_shuffle = not self.slideshow_shuffle
+        if self.slideshow_shuffle:
+            self._rebuild_slideshow_order()
+        else:
+            self._slideshow_order = []
+
+    def _toggle_slideshow_loop(self) -> None:
+        self.slideshow_loop = not self.slideshow_loop
+
     def _reset_slideshow_timer(self) -> None:
         self._cancel_timer("_slideshow_timer")
         if self.slideshow_active and not self.slideshow_paused and len(self.siblings) > 1:
-            self._slideshow_timer = GLib.timeout_add(SLIDESHOW_INTERVAL_MS, self._on_slideshow_tick)
+            self._slideshow_timer = GLib.timeout_add(
+                self.slideshow_interval_ms,
+                self._on_slideshow_tick,
+            )
+
+    def _advance_slideshow(self) -> bool:
+        n = len(self.siblings)
+        if n <= 1:
+            return False
+        if self.slideshow_shuffle:
+            if len(self._slideshow_order) != n:
+                self._rebuild_slideshow_order()
+            try:
+                pos = self._slideshow_order.index(self.current_index)
+            except ValueError:
+                pos = 0
+            if pos + 1 < len(self._slideshow_order):
+                self._load_sibling_index(self._slideshow_order[pos + 1], animate_fade=True)
+                return True
+            if not self.slideshow_loop:
+                self.slideshow_paused = True
+                self._cancel_timer("_slideshow_timer")
+                self._update_hud_state()
+                self._reveal_slideshow_hud()
+                return False
+            order = list(range(n))
+            random.shuffle(order)
+            if order[0] == self.current_index and n > 1:
+                order[0], order[-1] = order[-1], order[0]
+            self._slideshow_order = order
+            self._load_sibling_index(order[0], animate_fade=True)
+            return True
+
+        if self.current_index + 1 < n:
+            self._load_sibling_index(self.current_index + 1, animate_fade=True)
+            return True
+        if not self.slideshow_loop:
+            self.slideshow_paused = True
+            self._cancel_timer("_slideshow_timer")
+            self._update_hud_state()
+            self._reveal_slideshow_hud()
+            return False
+        self._load_sibling_index(0, animate_fade=True)
+        return True
 
     def _on_slideshow_tick(self) -> bool:
         if not self.slideshow_active or self.slideshow_paused or len(self.siblings) <= 1:
             self._slideshow_timer = 0
             return False
-        self._load_sibling_index(self.current_index + 1, animate_fade=True)
+        advanced = self._advance_slideshow()
         self._update_hud_state()
+        if not advanced:
+            self._slideshow_timer = 0
+            return False
         return True
 
     def _toggle_slideshow_pause(self) -> None:
@@ -3402,9 +4140,78 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         if self.slideshow_paused:
             self._cancel_timer("_slideshow_timer")
         else:
+            # If user unpauses at the last photo while Loop is off, wrap cleanly to restart
+            n = len(self.siblings)
+            if not self.slideshow_loop and n > 1:
+                at_end = False
+                if self.slideshow_shuffle and len(self._slideshow_order) == n:
+                    at_end = self._slideshow_order[-1] == self.current_index
+                elif not self.slideshow_shuffle:
+                    at_end = self.current_index >= n - 1
+                if at_end:
+                    if self.slideshow_shuffle:
+                        order = list(range(n))
+                        random.shuffle(order)
+                        self._slideshow_order = order
+                        self._load_sibling_index(order[0], animate_fade=True)
+                    else:
+                        self._load_sibling_index(0, animate_fade=True)
             self._reset_slideshow_timer()
         self._update_hud_state()
         self._reveal_slideshow_hud()
+
+    def _show_slideshow_context_menu(self, x: float, y: float) -> None:
+        t = self.i18n.t
+        pop = self._make_win32_menu(self.canvas, min_width=214)
+        pop.add_item(
+            t("ss.resume") if self.slideshow_paused else t("ss.pause"),
+            self._toggle_slideshow_pause,
+            icon_name="media-playback-start" if self.slideshow_paused else "media-playback-pause",
+            shortcut="Space",
+            bold=True,
+        )
+        pop.add_separator()
+        pop.add_item(
+            t("ss.shuffle"),
+            self._toggle_slideshow_shuffle,
+            checked=self.slideshow_shuffle,
+        )
+        pop.add_item(
+            t("ss.loop"),
+            self._toggle_slideshow_loop,
+            checked=self.slideshow_loop,
+        )
+        pop.add_separator()
+
+        def _build_speed_submenu(sub: Win32MenuPopover) -> None:
+            sub.add_item(
+                t("ss.speed_slow"),
+                lambda: self._set_slideshow_speed(SLIDESHOW_SPEED_SLOW_MS),
+                radio=True,
+                checked=(self.slideshow_interval_ms == SLIDESHOW_SPEED_SLOW_MS),
+            )
+            sub.add_item(
+                t("ss.speed_medium"),
+                lambda: self._set_slideshow_speed(SLIDESHOW_SPEED_MEDIUM_MS),
+                radio=True,
+                checked=(self.slideshow_interval_ms == SLIDESHOW_SPEED_MEDIUM_MS),
+            )
+            sub.add_item(
+                t("ss.speed_fast"),
+                lambda: self._set_slideshow_speed(SLIDESHOW_SPEED_FAST_MS),
+                radio=True,
+                checked=(self.slideshow_interval_ms == SLIDESHOW_SPEED_FAST_MS),
+            )
+
+        pop.add_submenu(t("ss.speed"), _build_speed_submenu)
+        pop.add_separator()
+        pop.add_item(
+            t("ss.exit"),
+            self._stop_slideshow,
+            icon_name="application-exit",
+            shortcut="Esc",
+        )
+        pop.popup_at(x, y)
 
     def _reveal_slideshow_hud(self) -> None:
         if not self.slideshow_active:
@@ -3474,11 +4281,23 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             sensitive=has_file,
         )
         pop.add_item(
+            t("menu.copy_image"),
+            self._copy_current_image,
+            icon_name="edit-copy",
+            shortcut="Ctrl+C",
+            sensitive=has_img,
+        )
+        pop.add_item(
             t("menu.copy_path"),
             self._copy_current_path,
             icon_name="edit-copy",
-            shortcut="Ctrl+C",
             sensitive=has_file,
+        )
+        pop.add_item(
+            t("menu.set_wallpaper"),
+            self._set_as_desktop_background,
+            icon_name="preferences-desktop-wallpaper",
+            sensitive=has_img,
         )
         pop.add_separator()
         pop.add_item(
@@ -3495,11 +4314,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             shortcut="Ctrl+P",
             sensitive=has_img,
         )
-        if self.rotation_deg != 0 and has_img:
+        if has_img:
             pop.add_item(
-                t("menu.save_rotated"),
+                t("menu.save_rotated") if self.rotation_deg != 0 else t("menu.save_copy"),
                 self._save_rotated_copy_dialog,
                 icon_name="document-save-as",
+                shortcut="Ctrl+S",
             )
         pop.add_separator()
         pop.add_item(
@@ -3625,6 +4445,20 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             grid.attach(vl, 1, idx, 1, 1)
         outer.append(grid)
 
+        exif_rows = self._exif_display_rows()
+        if exif_rows:
+            outer.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            exif_grid = Gtk.Grid(column_spacing=14, row_spacing=4)
+            for idx, (k, v) in enumerate(exif_rows):
+                kl = Gtk.Label(label=k, xalign=0.0)
+                kl.add_css_class("pv-info-key")
+                vl = Gtk.Label(label=v, xalign=0.0)
+                vl.add_css_class("pv-info-val")
+                vl.set_selectable(True)
+                exif_grid.attach(kl, 0, idx, 1, 1)
+                exif_grid.attach(vl, 1, idx, 1, 1)
+            outer.append(exif_grid)
+
         outer.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         self.add_menu_row(outer, t("info.more_props"), self._show_properties_dialog, pop, shortcut="Alt+Enter")
 
@@ -3745,7 +4579,9 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             pop.add_item(t("menu.print"), self._print_current_image, icon_name="document-print", shortcut="Ctrl+P", sensitive=has_img)
             pop.add_separator()
             pop.add_item(t("menu.open_folder"), self._open_containing_folder, icon_name="folder-open")
-            pop.add_item(t("menu.copy_path"), self._copy_current_path, icon_name="edit-copy", shortcut="Ctrl+C")
+            pop.add_item(t("menu.copy_image"), self._copy_current_image, icon_name="edit-copy", shortcut="Ctrl+C", sensitive=has_img)
+            pop.add_item(t("menu.copy_path"), self._copy_current_path, icon_name="edit-copy")
+            pop.add_item(t("menu.set_wallpaper"), self._set_as_desktop_background, icon_name="preferences-desktop-wallpaper", sensitive=has_img)
             pop.add_item(t("menu.delete"), self._confirm_trash_current, icon_name="user-trash", shortcut="Del")
             pop.add_item(t("menu.properties"), self._show_properties_dialog, icon_name="document-properties", shortcut="Alt+Enter")
 
@@ -3756,6 +4592,11 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
     # ------------------------------------------------------------------
 
     def _open_file_dialog(self) -> None:
+        if not self.slideshow_active and self._confirm_unsaved_rotation(self._open_file_dialog_direct):
+            return
+        self._open_file_dialog_direct()
+
+    def _open_file_dialog_direct(self) -> None:
         t = self.i18n.t
         fd = Gtk.FileDialog()
         fd.set_title(t("dlg.open_title"))
@@ -3805,12 +4646,13 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
 
         fd.open(self, None, _on_done)
 
-    def _save_rotated_copy_dialog(self) -> None:
+    def _save_rotated_copy_dialog(self, on_saved: Callable[[], None] | None = None) -> None:
         if self._pixbuf is None or self.current_path is None:
             return
         # Snapshot active image & path before launching async dialog so switching photos mid-dialog never saves the wrong image
         source_pixbuf = self._pixbuf
         source_path = self.current_path
+        was_rotated = self.rotation_deg != 0
         t = self.i18n.t
         fd = Gtk.FileDialog()
         fd.set_title(t("dlg.save_title"))
@@ -3819,7 +4661,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             stem = source_path.stem
             ext = source_path.suffix.lower()
             out_ext = ext if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp") else ".png"
-            fd.set_initial_name(f"{stem}_rotated{out_ext}")
+            suffix = "_rotated" if was_rotated else "_copy"
+            fd.set_initial_name(f"{stem}{suffix}{out_ext}")
         except Exception:
             pass
 
@@ -3834,6 +4677,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                     self._preload_cache.evict(dest.resolve())
                 except Exception:
                     pass
+                if self.current_path == source_path:
+                    self._rotation_dirty = False
                 self._show_toast(t("toast.saved", name=dest.name))
                 active_path = self.current_path
                 if active_path is not None:
@@ -3848,6 +4693,8 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                             self._sync_controls()
                     except Exception:
                         pass
+                if on_saved is not None:
+                    on_saved()
             except GLib.Error as exc:
                 if "Dismissed" not in str(exc):
                     self._show_toast(t("err.save_failed", detail=str(exc)))
@@ -3877,6 +4724,34 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         except Exception as exc:
             self._show_toast(self.i18n.t("err.open_failed", detail=str(exc)))
 
+    def _copy_current_image(self) -> bool:
+        """Copy real Gdk.Texture image pixels (including current rotation/frame) to clipboard."""
+        if self._cairo_surface is None and self._pixbuf is None:
+            return False
+        display = Gdk.Display.get_default()
+        if display is None:
+            return False
+        try:
+            texture: Gdk.Texture | None = None
+            if self._cairo_surface is not None:
+                buf = io.BytesIO()
+                self._cairo_surface.write_to_png(buf)
+                texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(buf.getvalue()))
+            elif self._pixbuf is not None:
+                texture = Gdk.Texture.new_for_pixbuf(self._pixbuf)
+            if texture is None:
+                return False
+            clipboard = display.get_clipboard()
+            if hasattr(clipboard, "set_texture"):
+                clipboard.set_texture(texture)
+            else:
+                clipboard.set_content(Gdk.ContentProvider.new_for_value(texture))
+            self._show_toast(self.i18n.t("toast.copied_image"))
+            return True
+        except Exception as exc:
+            self._show_toast(self.i18n.t("err.copy_failed", detail=str(exc)))
+            return False
+
     def _copy_current_path(self) -> None:
         if self.current_path is None:
             return
@@ -3884,6 +4759,39 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         if display is not None:
             display.get_clipboard().set(str(self.current_path))
             self._show_toast(self.i18n.t("toast.copied"))
+
+    def _set_as_desktop_background(self) -> None:
+        if self.current_path is None or not self.current_path.is_file():
+            return
+        t = self.i18n.t
+        try:
+            uri = self.current_path.resolve().as_uri()
+            schema_src = Gio.SettingsSchemaSource.get_default()
+            schema = (
+                schema_src.lookup("org.gnome.desktop.background", True)
+                if schema_src is not None
+                else None
+            )
+            if schema is not None:
+                bg = Gio.Settings.new("org.gnome.desktop.background")
+                bg.set_string("picture-uri", uri)
+                if schema.has_key("picture-uri-dark"):
+                    bg.set_string("picture-uri-dark", uri)
+                Gio.Settings.sync()
+            else:
+                subprocess.run(
+                    ["gsettings", "set", "org.gnome.desktop.background", "picture-uri", uri],
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    ["gsettings", "set", "org.gnome.desktop.background", "picture-uri-dark", uri],
+                    check=False,
+                    capture_output=True,
+                )
+            self._show_toast(t("toast.wallpaper_set", name=self.current_path.name))
+        except Exception as exc:
+            self._show_toast(t("err.wallpaper_failed", detail=str(exc)))
 
     def _open_with_default_app(self) -> None:
         if self.current_path is None:
@@ -3972,6 +4880,63 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         else:
             self._clear_to_empty()
 
+    def _confirm_permanent_delete_current(self) -> None:
+        if self.current_path is None:
+            return
+        target = self.current_path
+        t = self.i18n.t
+        show_aero7_confirm_dialog(
+            self,
+            title=t("dlg.perm_delete_title"),
+            message=t("dlg.perm_delete_body", name=target.name),
+            on_confirm=lambda: self._permanent_delete_path(target),
+            icon_name="dialog-warning",
+            title_icon="dialog-warning",
+            confirm_label=t("dlg.perm_delete_btn"),
+            cancel_label=t("dlg.cancel"),
+            default_cancel=True,
+            enable_yn_keys=False,
+            width=430,
+        )
+
+    def _permanent_delete_path(self, target: Path) -> None:
+        t = self.i18n.t
+        try:
+            target.unlink()
+        except Exception as exc:
+            self._show_toast(t("err.perm_delete_failed", detail=str(exc)))
+            return
+
+        self._preload_cache.evict(target)
+        self._show_toast(t("toast.perm_deleted", name=target.name))
+        old_idx = self.current_index
+        self.siblings = [p for p in self.siblings if p != target]
+        if self.siblings:
+            next_idx = min(max(0, old_idx), len(self.siblings) - 1)
+            self._load_sibling_index(next_idx)
+        else:
+            self._clear_to_empty()
+
+    def _exif_display_rows(self) -> list[tuple[str, str]]:
+        if not self._exif_data:
+            return []
+        t = self.i18n.t
+        mapping = (
+            ("Make", "exif.make"),
+            ("Model", "exif.model"),
+            ("DateTimeOriginal", "exif.date_taken"),
+            ("ExposureTime", "exif.exposure"),
+            ("FNumber", "exif.fnumber"),
+            ("ISOSpeedRatings", "exif.iso"),
+            ("FocalLength", "exif.focal_length"),
+        )
+        rows: list[tuple[str, str]] = []
+        for tag_key, i18n_key in mapping:
+            val = self._exif_data.get(tag_key)
+            if val:
+                rows.append((t(i18n_key), val))
+        return rows
+
     def _show_properties_dialog(self) -> None:
         if self.current_path is None:
             return
@@ -4033,6 +4998,28 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             grid.attach(vl, 1, idx, 1, 1)
         grp_inner.append(grid)
         content.append(grp_outer)
+
+        exif_rows = self._exif_display_rows()
+        if exif_rows:
+            exif_outer, exif_inner = Aero7PropertySheetDialog.make_groupbox(t("exif.section"))
+            exif_frame = exif_outer.get_first_child()
+            if isinstance(exif_frame, Gtk.Frame):
+                exif_frame.add_css_class("pv-win7-groupbox")
+            exif_grid = Gtk.Grid(column_spacing=14, row_spacing=5)
+            for idx, (k, v) in enumerate(exif_rows):
+                kl = Gtk.Label(label=k, xalign=0.0)
+                kl.add_css_class("pv-info-key")
+                kl.set_valign(Gtk.Align.START)
+                vl = Gtk.Label(label=v, xalign=0.0)
+                vl.add_css_class("pv-info-val")
+                vl.set_selectable(True)
+                vl.set_wrap(True)
+                vl.set_max_width_chars(36)
+                exif_grid.attach(kl, 0, idx, 1, 1)
+                exif_grid.attach(vl, 1, idx, 1, 1)
+            exif_inner.append(exif_grid)
+            content.append(exif_outer)
+
         dlg.client_box.append(content)
 
         btns = dlg.add_footer_buttons([(t("dlg.ok"), dlg.close, True)])

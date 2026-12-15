@@ -6,9 +6,12 @@ Aero7 Control Panel - Classic 4-Tab Region and Language Modal Property Sheet (`i
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import sys
-from typing import Any
+import tempfile
+from pathlib import Path
+from typing import Any, Callable
 
 import gi
 
@@ -35,6 +38,137 @@ from ..backend.system_backend import (  # noqa: E402
     format_region_preview,
     make_uac_shield_icon,
 )
+
+
+REGION_PREFS_PATH = Path.home() / ".config" / "aero7-glass" / "region-prefs.json"
+_FIRST_DAY_NAMES: tuple[str, str] = ("sunday", "monday")
+
+
+def _clamp_idx(val: Any, length: int, default: int = 0) -> int:
+    try:
+        iv = int(val)
+    except Exception:
+        iv = default
+    return max(0, min(length - 1, iv))
+
+
+def load_region_prefs(path: Path | None = None) -> dict[str, Any]:
+    """Load persisted `intl.cpl` region format and location preferences from JSON."""
+    target = path if path is not None else REGION_PREFS_PATH
+    try:
+        if not target.is_file():
+            return {}
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return {}
+    except Exception:
+        return {}
+
+    out: dict[str, Any] = {}
+    loc_codes = [code for code, _lbl in _REGION_LOCATIONS]
+
+    sd = raw.get("short_date")
+    if isinstance(sd, str) and sd in _REGION_SHORT_DATE_PATTERNS:
+        out["short_date"] = sd
+        out["sd_idx"] = _REGION_SHORT_DATE_PATTERNS.index(sd)
+    elif "sd_idx" in raw:
+        idx = _clamp_idx(raw["sd_idx"], len(_REGION_SHORT_DATE_PATTERNS))
+        out["sd_idx"] = idx
+        out["short_date"] = _REGION_SHORT_DATE_PATTERNS[idx]
+
+    ld = raw.get("long_date")
+    if isinstance(ld, str) and ld in _REGION_LONG_DATE_PATTERNS:
+        out["long_date"] = ld
+        out["ld_idx"] = _REGION_LONG_DATE_PATTERNS.index(ld)
+    elif "ld_idx" in raw:
+        idx = _clamp_idx(raw["ld_idx"], len(_REGION_LONG_DATE_PATTERNS))
+        out["ld_idx"] = idx
+        out["long_date"] = _REGION_LONG_DATE_PATTERNS[idx]
+
+    st = raw.get("short_time")
+    if isinstance(st, str) and st in _REGION_SHORT_TIME_PATTERNS:
+        out["short_time"] = st
+        out["st_idx"] = _REGION_SHORT_TIME_PATTERNS.index(st)
+    elif "st_idx" in raw:
+        idx = _clamp_idx(raw["st_idx"], len(_REGION_SHORT_TIME_PATTERNS))
+        out["st_idx"] = idx
+        out["short_time"] = _REGION_SHORT_TIME_PATTERNS[idx]
+
+    lt = raw.get("long_time")
+    if isinstance(lt, str) and lt in _REGION_LONG_TIME_PATTERNS:
+        out["long_time"] = lt
+        out["lt_idx"] = _REGION_LONG_TIME_PATTERNS.index(lt)
+    elif "lt_idx" in raw:
+        idx = _clamp_idx(raw["lt_idx"], len(_REGION_LONG_TIME_PATTERNS))
+        out["lt_idx"] = idx
+        out["long_time"] = _REGION_LONG_TIME_PATTERNS[idx]
+
+    fday = raw.get("first_day_of_week")
+    if isinstance(fday, str) and fday.strip().lower() in _FIRST_DAY_NAMES:
+        norm_fd = fday.strip().lower()
+        out["first_day_of_week"] = norm_fd
+        out["fday_idx"] = _FIRST_DAY_NAMES.index(norm_fd)
+    elif "fday_idx" in raw:
+        idx = _clamp_idx(raw["fday_idx"], len(_FIRST_DAY_NAMES))
+        out["fday_idx"] = idx
+        out["first_day_of_week"] = _FIRST_DAY_NAMES[idx]
+
+    loc = raw.get("location")
+    if isinstance(loc, str) and loc.strip().upper() in loc_codes:
+        norm_loc = loc.strip().upper()
+        out["location"] = norm_loc
+        out["loc_idx"] = loc_codes.index(norm_loc)
+    elif "loc_idx" in raw:
+        idx = _clamp_idx(raw["loc_idx"], len(loc_codes))
+        out["loc_idx"] = idx
+        out["location"] = loc_codes[idx]
+
+    return out
+
+
+def save_region_prefs(prefs: dict[str, Any], path: Path | None = None) -> bool:
+    """Atomically persist `intl.cpl` region format and location preferences to JSON."""
+    target = path if path is not None else REGION_PREFS_PATH
+    loc_codes = [code for code, _lbl in _REGION_LOCATIONS]
+
+    sd_idx = _clamp_idx(prefs.get("sd_idx", 0), len(_REGION_SHORT_DATE_PATTERNS))
+    ld_idx = _clamp_idx(prefs.get("ld_idx", 0), len(_REGION_LONG_DATE_PATTERNS))
+    st_idx = _clamp_idx(prefs.get("st_idx", 0), len(_REGION_SHORT_TIME_PATTERNS))
+    lt_idx = _clamp_idx(prefs.get("lt_idx", 0), len(_REGION_LONG_TIME_PATTERNS))
+    fday_idx = _clamp_idx(prefs.get("fday_idx", 0), len(_FIRST_DAY_NAMES))
+    loc_idx = _clamp_idx(prefs.get("loc_idx", 0), len(loc_codes))
+
+    payload = {
+        "short_date": str(prefs.get("short_date") or _REGION_SHORT_DATE_PATTERNS[sd_idx]),
+        "long_date": str(prefs.get("long_date") or _REGION_LONG_DATE_PATTERNS[ld_idx]),
+        "short_time": str(prefs.get("short_time") or _REGION_SHORT_TIME_PATTERNS[st_idx]),
+        "long_time": str(prefs.get("long_time") or _REGION_LONG_TIME_PATTERNS[lt_idx]),
+        "first_day_of_week": str(prefs.get("first_day_of_week") or _FIRST_DAY_NAMES[fday_idx]),
+        "location": str(prefs.get("location") or loc_codes[loc_idx]),
+        "sd_idx": sd_idx,
+        "ld_idx": ld_idx,
+        "st_idx": st_idx,
+        "lt_idx": lt_idx,
+        "fday_idx": fday_idx,
+        "loc_idx": loc_idx,
+    }
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".region-prefs-", suffix=".json", dir=str(target.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+                fh.write("\n")
+            os.replace(tmp_name, target)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        return True
+    except Exception:
+        return False
 
 
 class Aero7RegionPropertiesDialog(Aero7PropertySheetDialog):
@@ -89,7 +223,9 @@ class Aero7RegionPropertiesDialog(Aero7PropertySheetDialog):
         self._staged_theme_lang: str = cur_theme_lang if cur_theme_lang in LANG_CODES else "auto"
         self._staged_plugin_lang: str = cur_plugin_lang if cur_plugin_lang in LANG_CODES else "auto"
 
-        prefs = parent_win._region_prefs
+        prefs = dict(load_region_prefs())
+        if isinstance(parent_win._region_prefs, dict):
+            prefs.update(parent_win._region_prefs)
         eff_lang = parent_win.i18n.lang
         default_sd = 2 if eff_lang == "en" else (1 if eff_lang == "ko" else 0)
         default_ld = 2 if eff_lang == "en" else 0
@@ -344,7 +480,7 @@ class Aero7RegionPropertiesDialog(Aero7PropertySheetDialog):
         loc_btn_row.set_halign(Gtk.Align.END)
         btn_dt = Gtk.Button(label=t("reg.btn_datetime"))
         btn_dt.add_css_class("aero7-win7-btn")
-        btn_dt.connect("clicked", lambda _b: parent_win._dispatch_action(("gcc", "datetime")))
+        btn_dt.connect("clicked", lambda _b: parent_win._dispatch_action(("timedate_dialog", "datetime")))
         loc_btn_row.append(btn_dt)
         tab_loc.append(loc_btn_row)
         self.add_tab(t("reg.tab_location"), tab_loc)
@@ -360,7 +496,7 @@ class Aero7RegionPropertiesDialog(Aero7PropertySheetDialog):
         kb_btn_row.set_halign(Gtk.Align.START)
         btn_kb = Gtk.Button(label=t("reg.btn_keyboards"))
         btn_kb.add_css_class("aero7-win7-btn")
-        btn_kb.connect("clicked", lambda _b: parent_win._dispatch_action(("gcc", "keyboard")))
+        btn_kb.connect("clicked", lambda _b: parent_win._dispatch_action(("keyboard_dialog", "speed")))
         kb_btn_row.append(btn_kb)
         kb_inner.append(kb_btn_row)
         tab_kb.append(kb_outer)
@@ -505,14 +641,28 @@ class Aero7RegionPropertiesDialog(Aero7PropertySheetDialog):
         return True
 
     def on_apply_changes(self) -> bool:
-        self._parent_win._region_prefs = {
-            "sd_idx": self._staged_sd_idx,
-            "ld_idx": self._staged_ld_idx,
-            "st_idx": self._staged_st_idx,
-            "lt_idx": self._staged_lt_idx,
-            "fday_idx": self._staged_fday_idx,
-            "loc_idx": self._staged_loc_idx,
+        sd_idx = _clamp_idx(self._staged_sd_idx, len(_REGION_SHORT_DATE_PATTERNS))
+        ld_idx = _clamp_idx(self._staged_ld_idx, len(_REGION_LONG_DATE_PATTERNS))
+        st_idx = _clamp_idx(self._staged_st_idx, len(_REGION_SHORT_TIME_PATTERNS))
+        lt_idx = _clamp_idx(self._staged_lt_idx, len(_REGION_LONG_TIME_PATTERNS))
+        fday_idx = _clamp_idx(self._staged_fday_idx, len(_FIRST_DAY_NAMES))
+        loc_idx = _clamp_idx(self._staged_loc_idx, len(_REGION_LOCATIONS))
+        new_prefs = {
+            "short_date": _REGION_SHORT_DATE_PATTERNS[sd_idx],
+            "long_date": _REGION_LONG_DATE_PATTERNS[ld_idx],
+            "short_time": _REGION_SHORT_TIME_PATTERNS[st_idx],
+            "long_time": _REGION_LONG_TIME_PATTERNS[lt_idx],
+            "first_day_of_week": _FIRST_DAY_NAMES[fday_idx],
+            "location": _REGION_LOCATIONS[loc_idx][0],
+            "sd_idx": sd_idx,
+            "ld_idx": ld_idx,
+            "st_idx": st_idx,
+            "lt_idx": lt_idx,
+            "fday_idx": fday_idx,
+            "loc_idx": loc_idx,
         }
+        self._parent_win._region_prefs = new_prefs
+        save_region_prefs(new_prefs)
         gs = self._parent_win.gsettings
         if gs is not None:
             try:

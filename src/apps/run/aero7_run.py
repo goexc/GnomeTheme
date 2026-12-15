@@ -20,9 +20,11 @@ Features:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -234,12 +236,21 @@ _WIN_ALIASES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "msedge": (("firefox", "chromium", "google-chrome"), ()),
     "firefox": (("firefox", "chromium", "google-chrome"), ()),
     "ncpa.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=network",)),
-    "mmsys.cpl": (("gnome-control-center",), ("sound",)),
+    "mmsys.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=sound",)),
+    "main.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=mouse",)),
     "sysdm.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=system",)),
     "timedate.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=region",)),
     "intl.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=region",)),
     "powercfg.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=power",)),
-    "winver": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=system",)),
+    "nusrmgr.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=users",)),
+    "fonts": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=fonts",)),
+    "dpiscaling": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=display",)),
+    "taskbar": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--dialog=taskbar-props",)),
+    "taskbar.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--dialog=taskbar-props",)),
+    "services.msc": (("~/.local/bin/aero7-taskmgr", "aero7-taskmgr"), ("--tab=services",)),
+    "msconfig": (("~/.local/bin/aero7-taskmgr", "aero7-taskmgr"), ("--tab=startup",)),
+    "resmon": (("~/.local/bin/aero7-taskmgr", "aero7-taskmgr"), ("--tab=performance",)),
+    "winver": (("~/.local/bin/aero7-run", "aero7-run"), ("--about-windows",)),
     "appwiz.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=programs",)),
     "snippingtool": (("~/.local/bin/aero7-snipping", "aero7-snipping"), ()),
     "gadgets": (("~/.local/bin/aero7-gadgets", "aero7-gadgets"), ()),
@@ -260,6 +271,8 @@ _SHELL_URI_ALIASES: dict[str, str] = {
     "shell:mycomputerfolder": "aero7://computer",
     "computer": "aero7://computer",
     "computer:///": "aero7://computer",
+    "shell:recent": "aero7://recent",
+    "shell:network": "aero7://network",
 }
 
 _SHELL_DIR_ALIASES: dict[str, str] = {
@@ -270,6 +283,7 @@ _SHELL_DIR_ALIASES: dict[str, str] = {
     "shell:music": "~/Music",
     "shell:videos": "~/Videos",
     "shell:home": "~",
+    "shell:startup": "~/.config/autostart",
 }
 
 _URI_SCHEMES: tuple[str, ...] = (
@@ -304,9 +318,23 @@ _COMPLETION_ALIASES: tuple[str, ...] = (
     "sidebar",
     "stikynot",
     "shutdown",
+    "winver",
     "sysdm.cpl",
     "appwiz.cpl",
     "ncpa.cpl",
+    "mmsys.cpl",
+    "main.cpl",
+    "timedate.cpl",
+    "intl.cpl",
+    "powercfg.cpl",
+    "nusrmgr.cpl",
+    "taskbar",
+    "taskbar.cpl",
+    "services.msc",
+    "msconfig",
+    "resmon",
+    "fonts",
+    "dpiscaling",
     "aero7",
     "personalize",
     "desk.cpl",
@@ -315,15 +343,155 @@ _COMPLETION_ALIASES: tuple[str, ...] = (
     "firefox",
     "shell:trash",
     "shell:computer",
+    "shell:recent",
+    "shell:network",
+    "shell:startup",
     "shell:downloads",
     "shell:documents",
     "shell:desktop",
     "shell:pictures",
 )
 
+_ENV_VAR_RE = re.compile(
+    r"%(?P<win>[A-Za-z_][A-Za-z0-9_]*)%"
+    r"|\$\{(?P<brace>[A-Za-z_][A-Za-z0-9_]*)\}"
+    r"|\$(?P<posix>[A-Za-z_][A-Za-z0-9_]*)"
+)
+_TILDE_BOUNDARY_RE = re.compile(r'(^|[\s"\'])~(?=$|[/\\]|\s|["\'])')
+
+
+def _join_env_path(base: str, *parts: str) -> str:
+    if base.startswith("/"):
+        trimmed = base.rstrip("/") or "/"
+        tail = "/".join(p.strip("/") for p in parts if p)
+        return f"{trimmed}/{tail}" if trimmed != "/" else f"/{tail}"
+    return os.path.join(base, *parts)
+
+
+def expand_win7_env_vars(text: str, env: Mapping[str, str] | None = None) -> str:
+    """
+    Safely expand Windows-style `%USERPROFILE%`, `%HOME%`, `%TEMP%`, `%TMP%`,
+    `%DESKTOP%`, `%APPDATA%`, `%LOCALAPPDATA%`, arbitrary `%ENV%`, POSIX `$VAR` /
+    `${VAR}`, and standalone/leading `~` before resolving commands or paths.
+    Never invokes a shell and leaves unknown variables or `$(...)` untouched.
+    """
+    if not text:
+        return text
+
+    env_map: Mapping[str, str] = os.environ if env is None else env
+    raw_home = env_map.get("HOME") or env_map.get("USERPROFILE") or str(Path.home())
+    home = raw_home.rstrip("/\\") if len(raw_home) > 1 else raw_home
+    temp_dir = (
+        env_map.get("TMPDIR")
+        or env_map.get("TEMP")
+        or env_map.get("TMP")
+        or tempfile.gettempdir()
+    )
+    tmp_dir = (
+        env_map.get("TMPDIR")
+        or env_map.get("TMP")
+        or env_map.get("TEMP")
+        or tempfile.gettempdir()
+    )
+
+    win7_vars: dict[str, str] = {
+        "USERPROFILE": home,
+        "HOME": home,
+        "TEMP": temp_dir,
+        "TMP": tmp_dir,
+        "DESKTOP": env_map.get("XDG_DESKTOP_DIR") or _join_env_path(home, "Desktop"),
+        "APPDATA": env_map.get("XDG_CONFIG_HOME") or _join_env_path(home, ".config"),
+        "LOCALAPPDATA": env_map.get("XDG_DATA_HOME") or _join_env_path(home, ".local", "share"),
+    }
+
+    def _replace_var(match: re.Match[str]) -> str:
+        win_key = match.group("win")
+        if win_key is not None:
+            upper = win_key.upper()
+            if upper in win7_vars:
+                return win7_vars[upper]
+            if win_key in env_map:
+                return env_map[win_key]
+            if upper in env_map:
+                return env_map[upper]
+            return match.group(0)
+
+        posix_key = match.group("brace") or match.group("posix")
+        if posix_key is not None:
+            if posix_key in env_map:
+                return env_map[posix_key]
+            if posix_key == "HOME":
+                return home
+            return match.group(0)
+
+        return match.group(0)
+
+    expanded = _ENV_VAR_RE.sub(_replace_var, text)
+    if "~" in expanded:
+        expanded = _TILDE_BOUNDARY_RE.sub(lambda m: f"{m.group(1)}{home}", expanded)
+    return expanded
+
+
+def _is_winver_command(raw_input: str) -> bool:
+    low = raw_input.strip().lower()
+    return low in ("winver", "winver.exe")
+
+
+def _resolve_about_windows_dialog_class() -> Any:
+    """Resolve standard native Aero7AboutWindowsDialog from common.aero7_dialogs or common.aero7_window."""
+    try:
+        from common.aero7_dialogs import Aero7AboutWindowsDialog
+        return Aero7AboutWindowsDialog
+    except ImportError:
+        pass
+    try:
+        from common.aero7_window import Aero7AboutWindowsDialog  # type: ignore[attr-defined]
+        return Aero7AboutWindowsDialog
+    except ImportError:
+        return None
+
+
+def _open_about_windows_dialog(
+    app: Gtk.Application | None = None,
+    parent: Gtk.Window | None = None,
+) -> Any | None:
+    dlg_cls = _resolve_about_windows_dialog_class()
+    if dlg_cls is None:
+        return None
+    try:
+        dlg = dlg_cls(
+            parent=parent,
+            modal=(parent is not None),
+            application=app,
+        )
+    except TypeError:
+        try:
+            dlg = dlg_cls(parent=parent)
+        except TypeError:
+            dlg = dlg_cls(parent)
+    if app is not None and hasattr(app, "add_window"):
+        try:
+            if not hasattr(dlg, "get_application") or dlg.get_application() is None:
+                app.add_window(dlg)
+        except Exception:
+            pass
+    if hasattr(dlg, "present"):
+        dlg.present()
+    if getattr(dlg, "btn_ok", None) is not None and hasattr(dlg.btn_ok, "grab_focus"):
+        try:
+            dlg.btn_ok.grab_focus()
+        except Exception:
+            pass
+    return dlg
+
 
 def _looks_like_path(text: str) -> bool:
-    return text == "~" or text.startswith(("~/", "/", "./", "../")) or "/" in text
+    return (
+        text == "~"
+        or text.startswith(("~/", "/", "./", "../"))
+        or "/" in text
+        or (os.sep != "/" and os.sep in text)
+    )
 
 
 def _strip_matching_quotes(text: str) -> str:
@@ -362,7 +530,7 @@ def _resolve_first(candidates: tuple[str, ...]) -> str | None:
 
 def _spawn_detached(argv: list[str], *, as_admin: bool = False) -> None:
     cmd = list(argv)
-    if as_admin and os.geteuid() != 0:
+    if as_admin and getattr(os, "geteuid", lambda: 1000)() != 0:
         pkexec = shutil.which("pkexec")
         if not pkexec:
             raise RuntimeError(
@@ -393,8 +561,13 @@ def _open_in_explorer(
     exe = _resolve_first(_EXPLORER_CANDIDATES)
     if exe:
         arg = target
-        if target == "aero7://computer" and Path(exe).name == "nautilus":
-            arg = "computer:///"
+        if Path(exe).name == "nautilus":
+            if target == "aero7://computer":
+                arg = "computer:///"
+            elif target == "aero7://recent":
+                arg = "recent:///"
+            elif target == "aero7://network":
+                arg = "network:///"
         try:
             _spawn_detached([exe, arg], as_admin=as_admin)
             return (True, None, {})
@@ -443,41 +616,56 @@ def _launch_local_file(
 
 def resolve_and_launch(raw_input: str, *, as_admin: bool = False) -> tuple[bool, str | None, dict[str, str]]:
     """
-    Resolve Windows 7 aliases, shell: URIs, directories, URLs, local files, or
-    Linux CLI commands and launch them cleanly on AlmaLinux 10.
+    Resolve Windows 7 aliases, `%VAR%` / `$VAR` / `~` environment variables,
+    shell: URIs, directories, URLs, local files, or Linux CLI commands and
+    launch them cleanly on AlmaLinux 10.
     Returns (success, error_i18n_key, format_kwargs).
     """
     raw = raw_input.strip()
     if not raw:
         return (False, None, {})
 
-    low = raw.lower()
+    expanded_raw = expand_win7_env_vars(raw)
+    low = expanded_raw.lower()
 
     # 1. Special Windows shell: / trash:/// / aero7:// URIs
     if low in _SHELL_URI_ALIASES:
         target = _SHELL_URI_ALIASES[low]
-        fallback = "trash:///" if target == "trash:///" else None
+        fallback = (
+            "trash:///"
+            if target == "trash:///"
+            else "recent:///"
+            if target == "aero7://recent"
+            else "network:///"
+            if target == "aero7://network"
+            else None
+        )
         return _open_in_explorer(target, fallback_uri=fallback, as_admin=as_admin)
 
     if low in _SHELL_DIR_ALIASES:
         folder = Path(os.path.expanduser(_SHELL_DIR_ALIASES[low]))
+        if low == "shell:startup" and not folder.exists():
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
         if folder.is_dir():
             return _open_in_explorer(str(folder), fallback_uri=folder.resolve().as_uri(), as_admin=as_admin)
         return (False, "err.not_found", {"cmd": raw})
 
     if low.startswith("aero7://"):
-        return _open_in_explorer(raw, as_admin=as_admin)
+        return _open_in_explorer(expanded_raw, as_admin=as_admin)
 
     # 2. Standard URLs (https://, http://, file://, ftp://, mailto:)
-    if any(low.startswith(scheme) for scheme in _URI_SCHEMES) and not any(ch.isspace() for ch in raw):
+    if any(low.startswith(scheme) for scheme in _URI_SCHEMES) and not any(ch.isspace() for ch in expanded_raw):
         try:
-            Gio.AppInfo.launch_default_for_uri(raw, None)
+            Gio.AppInfo.launch_default_for_uri(expanded_raw, None)
             return (True, None, {})
         except Exception as exc:
             return (False, "err.launch_failed", {"cmd": raw, "detail": str(exc)})
 
     # 3. Direct whole-string local directory or file path (handles spaces cleanly)
-    unquoted = _strip_matching_quotes(raw)
+    unquoted = _strip_matching_quotes(expanded_raw)
     if _looks_like_path(unquoted):
         expanded = Path(os.path.expanduser(unquoted))
         if expanded.is_dir():
@@ -487,9 +675,9 @@ def resolve_and_launch(raw_input: str, *, as_admin: bool = False) -> tuple[bool,
 
     # 4. Tokenize into command + arguments
     try:
-        tokens = shlex.split(raw)
+        tokens = shlex.split(expanded_raw)
     except ValueError:
-        tokens = raw.split()
+        tokens = expanded_raw.split()
     if not tokens:
         return (False, None, {})
 
@@ -503,6 +691,9 @@ def resolve_and_launch(raw_input: str, *, as_admin: bool = False) -> tuple[bool,
     if alias_entry is not None:
         candidates, prefix_args = alias_entry
         exe = _resolve_first(candidates)
+        if not exe and cmd_base == "winver":
+            exe = sys.executable
+            prefix_args = (str(Path(__file__).resolve()), "--about-windows")
         if exe:
             try:
                 _spawn_detached([exe, *prefix_args, *extra_args], as_admin=as_admin)
@@ -532,7 +723,7 @@ def resolve_and_launch(raw_input: str, *, as_admin: bool = False) -> tuple[bool,
     # 8. Bare "www.example.com" Internet resource shorthand
     if len(tokens) == 1 and low.startswith("www.") and "." in low[4:]:
         try:
-            Gio.AppInfo.launch_default_for_uri(f"https://{raw}", None)
+            Gio.AppInfo.launch_default_for_uri(f"https://{expanded_raw}", None)
             return (True, None, {})
         except Exception as exc:
             return (False, "err.launch_failed", {"cmd": raw, "detail": str(exc)})
@@ -589,7 +780,7 @@ def _complete_filesystem_path(raw_text: str) -> list[str]:
         token = token[1:]
 
     use_tilde = token == "~" or token.startswith("~/")
-    expanded = os.path.expanduser(token)
+    expanded = expand_win7_env_vars(token) if ("%" in token or "$" in token) else os.path.expanduser(token)
 
     if expanded.endswith(os.sep) or (token == "~"):
         parent = Path(expanded)
@@ -1011,7 +1202,7 @@ class Aero7RunWindow(Aero7AppWindow):
         admin_content.append(self.admin_label)
 
         self.admin_check.set_child(admin_content)
-        if os.geteuid() == 0:
+        if getattr(os, "geteuid", lambda: 1000)() == 0:
             self.admin_check.set_active(True)
             self.admin_check.set_sensitive(False)
         admin_row.append(self.admin_check)
@@ -1273,16 +1464,34 @@ class Aero7RunWindow(Aero7AppWindow):
         self.entry.set_position(-1)
 
     # -----------------------------------------------------------------------
-    # Keyboard Navigation: Escape, Up/Down History Cycling, Tab Completion
+    # Keyboard Navigation: Escape, Ctrl+Shift+Enter, Up/Down History, Tab
     # -----------------------------------------------------------------------
+
+    @staticmethod
+    def _is_ctrl_shift_enter(keyval: int, mods: int) -> bool:
+        has_alt = bool(mods & Gdk.ModifierType.ALT_MASK)
+        has_ctrl = bool(mods & Gdk.ModifierType.CONTROL_MASK)
+        has_shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
+        return (
+            keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+            and has_ctrl
+            and has_shift
+            and not has_alt
+        )
 
     def _on_window_key_pressed(
         self,
         _ctrl: Gtk.EventControllerKey,
         keyval: int,
         _keycode: int,
-        _state: Gdk.ModifierType,
+        state: Gdk.ModifierType,
     ) -> bool:
+        mods = state & Gtk.accelerator_get_default_mod_mask()
+        if self._is_ctrl_shift_enter(keyval, mods):
+            if self._history_pop is not None and self._history_pop.is_visible():
+                self._history_pop.popdown()
+            self._execute_current_command(force_admin=True)
+            return True
         if keyval == Gdk.KEY_Escape:
             if self._history_pop is not None and self._history_pop.is_visible():
                 self._history_pop.popdown()
@@ -1303,6 +1512,11 @@ class Aero7RunWindow(Aero7AppWindow):
         has_alt = bool(mods & Gdk.ModifierType.ALT_MASK)
         has_ctrl = bool(mods & Gdk.ModifierType.CONTROL_MASK)
         has_shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
+
+        # Classic Win7 Run shortcut: Ctrl+Shift+Enter immediately runs elevated (pkexec)
+        if self._is_ctrl_shift_enter(keyval, mods):
+            self._execute_current_command(force_admin=True)
+            return True
 
         # Classic Win7 ComboBox shortcuts: Alt+Down or F4 toggles dropdown
         if (keyval == Gdk.KEY_Down and has_alt) or (keyval == Gdk.KEY_F4 and not mods):
@@ -1447,14 +1661,22 @@ class Aero7RunWindow(Aero7AppWindow):
     # Actions: OK & Browse...
     # -----------------------------------------------------------------------
 
-    def _on_ok_clicked(self, *_args: Any) -> None:
+    def _execute_current_command(self, *, force_admin: bool = False) -> None:
         raw = self.entry.get_text().strip()
         if not raw:
             return
         if self._history_pop is not None and self._history_pop.is_visible():
             self._history_pop.popdown()
 
-        as_admin = bool(self.admin_check.get_active())
+        as_admin = bool(force_admin or self.admin_check.get_active())
+        if not as_admin and _is_winver_command(raw):
+            app = self.get_application()
+            if app is not None and hasattr(app, "_present_about_windows"):
+                if app._present_about_windows():
+                    self.history = record_history(self.history, raw)
+                    self.close()
+                    return
+
         ok, err_key, err_kwargs = resolve_and_launch(raw, as_admin=as_admin)
         if ok:
             self.history = record_history(self.history, raw)
@@ -1466,12 +1688,15 @@ class Aero7RunWindow(Aero7AppWindow):
         self.entry.grab_focus()
         self.entry.select_region(0, -1)
 
+    def _on_ok_clicked(self, *_args: Any) -> None:
+        self._execute_current_command(force_admin=False)
+
     def _on_browse_clicked(self, *_args: Any) -> None:
         dialog = Gtk.FileDialog()
         dialog.set_title(self.i18n.t("browse.title"))
         dialog.set_modal(True)
 
-        cur = _strip_matching_quotes(self.entry.get_text().strip())
+        cur = _strip_matching_quotes(expand_win7_env_vars(self.entry.get_text().strip()))
         if cur:
             try:
                 p = Path(os.path.expanduser(cur))
@@ -1547,6 +1772,65 @@ class Aero7RunWindow(Aero7AppWindow):
 
 
 # ---------------------------------------------------------------------------
+# CLI Argument Parsing & Headless `--exec` Helper
+# ---------------------------------------------------------------------------
+
+def parse_cli_args(argv: list[str]) -> dict[str, Any]:
+    """
+    Parse CLI arguments for `aero7-run`:
+      - `--prefill <text>` / `--prefill=<text>`: prefill Run dialog input
+      - `--about-windows` / `--winver`: open native About Windows dialog (`Aero7AboutWindowsDialog`)
+      - `--exec <command>` / `--exec=<command>`: headless alias + `%VAR%` resolver & launcher
+      - `--admin` / `--as-admin`: run `--exec` command with elevated `pkexec` privileges
+    """
+    prefill: str | None = None
+    exec_cmd: str | None = None
+    about_windows = False
+    as_admin = False
+
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg.startswith("--prefill="):
+            prefill = arg.split("=", 1)[1]
+        elif arg == "--prefill" and i + 1 < len(argv):
+            i += 1
+            prefill = argv[i]
+        elif arg in ("--about-windows", "--winver"):
+            about_windows = True
+        elif arg in ("--admin", "--as-admin"):
+            as_admin = True
+        elif arg.startswith("--exec="):
+            exec_cmd = arg.split("=", 1)[1]
+        elif arg == "--exec" and i + 1 < len(argv):
+            i += 1
+            exec_cmd = argv[i]
+        i += 1
+
+    return {
+        "prefill": prefill,
+        "exec_cmd": exec_cmd,
+        "about_windows": about_windows,
+        "as_admin": as_admin,
+    }
+
+
+def run_cli_exec(command: str, *, as_admin: bool = False) -> int:
+    """Headless `--exec <command>` entrypoint shared with Start Menu direct search run."""
+    ok, err_key, err_kwargs = resolve_and_launch(command, as_admin=as_admin)
+    if ok:
+        return 0
+    if err_key:
+        template = RUN_STRINGS["en"].get(err_key, "{cmd}")
+        try:
+            msg = template.format(**err_kwargs)
+        except Exception:
+            msg = f"Failed to execute: {command}"
+        print(msg, file=sys.stderr)
+    return 1
+
+
+# ---------------------------------------------------------------------------
 # Single-Instance GTK4 Application
 # ---------------------------------------------------------------------------
 
@@ -1557,6 +1841,7 @@ class Aero7RunApp(Gtk.Application):
             flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
         )
         self._win: Aero7RunWindow | None = None
+        self._about_win: Any | None = None
 
     def _present_window(self, prefill: str | None = None) -> None:
         if self._win is None:
@@ -1568,32 +1853,66 @@ class Aero7RunApp(Gtk.Application):
             self._win.apply_prefill(None)
         self._win.present()
 
+    def _present_about_windows(self) -> bool:
+        if self._about_win is not None:
+            try:
+                if not self._about_win.in_destruction():
+                    self._about_win.present()
+                    return True
+            except Exception:
+                pass
+            self._about_win = None
+
+        dlg = _open_about_windows_dialog(app=self, parent=None)
+        if dlg is not None:
+            self._about_win = dlg
+            try:
+                dlg.connect("destroy", self._on_about_win_destroy)
+            except Exception:
+                pass
+            return True
+
+        # Graceful fallback if Aero7AboutWindowsDialog is unavailable
+        exe = _resolve_first(("~/.local/bin/aero7-control-panel", "aero7-control-panel"))
+        if exe:
+            try:
+                _spawn_detached([exe, "--page=system"])
+                return True
+            except Exception:
+                pass
+        return False
+
     def do_activate(self) -> None:
         self._present_window(prefill=None)
 
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
         argv = command_line.get_arguments()[1:]
-        prefill: str | None = None
-        i = 0
-        while i < len(argv):
-            arg = argv[i]
-            if arg.startswith("--prefill="):
-                prefill = arg.split("=", 1)[1]
-            elif arg == "--prefill" and i + 1 < len(argv):
-                i += 1
-                prefill = argv[i]
-            i += 1
+        parsed = parse_cli_args(argv)
 
-        self._present_window(prefill=prefill)
+        if parsed["exec_cmd"] is not None:
+            return run_cli_exec(parsed["exec_cmd"], as_admin=bool(parsed["as_admin"]))
+
+        if parsed["about_windows"]:
+            self._present_about_windows()
+            return 0
+
+        self._present_window(prefill=parsed["prefill"])
         return 0
 
     def _on_win_destroy(self, *_args: Any) -> None:
         self._win = None
 
+    def _on_about_win_destroy(self, *_args: Any) -> None:
+        self._about_win = None
 
-def main() -> int:
+
+def main(argv: list[str] | None = None) -> int:
+    cli_argv = list(sys.argv if argv is None else argv)
+    parsed = parse_cli_args(cli_argv[1:])
+    if parsed["exec_cmd"] is not None:
+        return run_cli_exec(parsed["exec_cmd"], as_admin=bool(parsed["as_admin"]))
     app = Aero7RunApp()
-    return app.run(sys.argv)
+    return app.run(cli_argv)
 
 
 if __name__ == "__main__":

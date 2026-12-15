@@ -1,16 +1,20 @@
 // Aero7 Glass - Dynamic Window Effects:
-// 1. Aero Shake (horizontal drag wiggle minimizes/restores other windows)
+// 1. Aero Shake & Win+Home (horizontal drag wiggle / keyboard minimize-restore of other windows)
 // 2. Aero Snap Glass Ripple (translucent frosted tiling preview + water-ripple pulse)
-// 3. Subtle Aero 3D scale/fade transitions on window open
+// 3. Win7 DWM window open / close / minimize / unminimize / maximize-unmaximize elastic transitions
+// 4. Aero Stretch vertical maximize (top/bottom edge double-click) + two-stage Win+Down
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { getMonitorByIndex, getMonitorMetrics } from './displayMetrics.js';
+
+const VERTICAL_STRETCH_DBLCLICK_MS = 380;
 
 export class AeroEffectsManager {
     constructor(settings) {
@@ -21,12 +25,64 @@ export class AeroEffectsManager {
         this._shakeMinimized = [];
         this._origTileShow = null;
         this._rippleActors = new Set();
+        this._idleSourceIds = new Set();
+        this._lastResizeEdgeClick = null;
+        this._unmaximizeBound = false;
+        this._destroyed = false;
     }
 
     enable() {
+        this._destroyed = false;
         this._hookAeroShake();
+        this._hookVerticalMaximize();
         this._hookAeroSnapRipple();
         this._hookWindowAnimations();
+        this._syncUnmaximizeBinding();
+
+        try {
+            const vertKeyId = this._settings.connect('changed::enable-vertical-maximize', () => {
+                this._syncUnmaximizeBinding();
+            });
+            if (vertKeyId)
+                this._signals.push([this._settings, vertKeyId]);
+        } catch (_e) {
+            // Keep settings listener strictly fail-safe
+        }
+    }
+
+    updateSettings() {
+        if (this._destroyed)
+            return;
+        this._syncUnmaximizeBinding();
+    }
+
+    _scheduleIdle(callback) {
+        let sourceId = 0;
+        sourceId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._idleSourceIds.delete(sourceId);
+            if (!this._destroyed) {
+                try {
+                    callback();
+                } catch (_e) {
+                    // Keep deferred window op strictly fail-safe
+                }
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+        if (sourceId)
+            this._idleSourceIds.add(sourceId);
+        return sourceId;
+    }
+
+    _clearIdleSources() {
+        for (const id of this._idleSourceIds) {
+            try {
+                GLib.Source.remove(id);
+            } catch (_e) {
+                // Already removed
+            }
+        }
+        this._idleSourceIds.clear();
     }
 
     _hookAeroShake() {
@@ -98,7 +154,11 @@ export class AeroEffectsManager {
     }
 
     _triggerAeroShake(activeWin) {
-        const ws = activeWin.get_workspace() || global.workspace_manager.get_active_workspace();
+        if (!activeWin)
+            return;
+        const ws = activeWin.get_workspace?.() || global.workspace_manager.get_active_workspace();
+        if (!ws)
+            return;
         const others = ws.list_windows().filter(w =>
             w !== activeWin &&
             !w.skip_taskbar && !w.is_below?.() &&
@@ -123,6 +183,236 @@ export class AeroEffectsManager {
             this._shakeMinimized = [];
             this._shakenWin = null;
         }
+    }
+
+    /**
+     * Public Win+Home helper: shares Aero Shake's minimize/restore stack safely for normal/dialog windows.
+     */
+    triggerAeroHome(activeWin = null) {
+        if (this._destroyed)
+            return false;
+        const target = activeWin || global.display?.focus_window || null;
+        if (!target || !this._isAnimatableWindow(target))
+            return false;
+        if (target.skip_taskbar || target.is_below?.())
+            return false;
+        try {
+            this._triggerAeroShake(target);
+            return true;
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _isWindowVerticallyMaximized(win) {
+        if (!win)
+            return false;
+        try {
+            if (typeof win.maximized_vertically === 'boolean')
+                return win.maximized_vertically;
+            if (typeof win.get_maximized === 'function')
+                return Boolean(win.get_maximized() & Meta.MaximizeFlags.VERTICAL);
+            if (typeof win.is_maximized === 'function')
+                return Boolean(win.is_maximized());
+        } catch (_e) {
+            // Ignore
+        }
+        return false;
+    }
+
+    _isWindowMaximizedAny(win) {
+        if (!win)
+            return false;
+        try {
+            if (win.maximized_horizontally || win.maximized_vertically)
+                return true;
+            if (typeof win.is_maximized === 'function' && win.is_maximized())
+                return true;
+            if (typeof win.get_maximized === 'function')
+                return win.get_maximized() !== 0;
+        } catch (_e) {
+            // Ignore
+        }
+        return false;
+    }
+
+    _unmaximizeWindow(win) {
+        if (!win)
+            return false;
+        try {
+            // GNOME 49 removed flags parameter from unmaximize(); GNOME 47-48 accept Meta.MaximizeFlags.BOTH
+            if (typeof win.set_unmaximize_flags === 'function')
+                win.unmaximize();
+            else
+                win.unmaximize(Meta.MaximizeFlags.BOTH);
+            return true;
+        } catch (_e) {
+            try {
+                win.unmaximize();
+                return true;
+            } catch (_e2) {
+                return false;
+            }
+        }
+    }
+
+    /**
+     * DWM-04: Toggle vertical-only Aero Stretch maximize across GNOME 47-49.
+     */
+    toggleVerticalMaximize(win) {
+        if (!win || !this._isAnimatableWindow(win))
+            return false;
+        if (typeof win.can_maximize === 'function' && !win.can_maximize())
+            return false;
+
+        const isVert = this._isWindowVerticallyMaximized(win);
+        try {
+            if (isVert) {
+                if (typeof win.set_unmaximize_flags === 'function')
+                    win.set_unmaximize_flags(Meta.MaximizeFlags.VERTICAL);
+                else
+                    win.unmaximize(Meta.MaximizeFlags.VERTICAL);
+            } else {
+                if (typeof win.set_maximize_flags === 'function')
+                    win.set_maximize_flags(Meta.MaximizeFlags.VERTICAL);
+                else
+                    win.maximize(Meta.MaximizeFlags.VERTICAL);
+            }
+            return true;
+        } catch (_e) {
+            try {
+                if (isVert)
+                    win.unmaximize(Meta.MaximizeFlags.VERTICAL);
+                else
+                    win.maximize(Meta.MaximizeFlags.VERTICAL);
+                return true;
+            } catch (_e2) {
+                return false;
+            }
+        }
+    }
+
+    _hookVerticalMaximize() {
+        const beginId = global.display.connect('grab-op-begin', (_display, win, op) => {
+            if (!this._settings.get_boolean('enable-vertical-maximize'))
+                return;
+            if (!win || !this._isAnimatableWindow(win))
+                return;
+            if (op !== Meta.GrabOp.RESIZING_N && op !== Meta.GrabOp.RESIZING_S) {
+                this._lastResizeEdgeClick = null;
+                return;
+            }
+
+            const nowMs = GLib.get_monotonic_time() / 1000;
+            let frameH = 0;
+            try {
+                frameH = win.get_frame_rect?.()?.height ?? 0;
+            } catch (_e) {
+                frameH = 0;
+            }
+
+            const prev = this._lastResizeEdgeClick;
+            if (
+                prev &&
+                prev.win === win &&
+                prev.op === op &&
+                (nowMs - prev.timeMs) <= VERTICAL_STRETCH_DBLCLICK_MS &&
+                Math.abs(frameH - prev.frameH) <= 12
+            ) {
+                this._lastResizeEdgeClick = null;
+                const targetWin = win;
+                const edgeOp = op;
+                this._scheduleIdle(() => {
+                    if (!targetWin || !targetWin.get_compositor_private?.())
+                        return;
+                    try {
+                        if (
+                            typeof global.display?.end_grab_op === 'function' &&
+                            global.display.get_grab_op?.() === edgeOp
+                        )
+                            global.display.end_grab_op(global.get_current_time());
+                    } catch (_e) {
+                        // Ignore if grab op already completed
+                    }
+                    this.toggleVerticalMaximize(targetWin);
+                });
+                return;
+            }
+
+            this._lastResizeEdgeClick = { win, op, timeMs: nowMs, frameH };
+        });
+        this._signals.push([global.display, beginId]);
+    }
+
+    _handleUnmaximizeKeybinding(win) {
+        const target = (win && typeof win.get_window_type === 'function')
+            ? win
+            : global.display?.focus_window;
+        if (!target || !this._isAnimatableWindow(target))
+            return;
+
+        if (this._isWindowMaximizedAny(target)) {
+            this._unmaximizeWindow(target);
+            return;
+        }
+
+        if (!this._settings.get_boolean('enable-vertical-maximize'))
+            return;
+        if (target.is_fullscreen?.())
+            return;
+
+        const canMin = typeof target.can_minimize === 'function'
+            ? Boolean(target.can_minimize())
+            : true;
+        if (canMin) {
+            try {
+                target.minimize();
+            } catch (_e) {
+                // Ignore if window became unmanaged
+            }
+        }
+    }
+
+    _syncUnmaximizeBinding() {
+        if (this._destroyed)
+            return;
+        const want = this._settings.get_boolean('enable-vertical-maximize');
+        if (want && !this._unmaximizeBound) {
+            try {
+                Main.wm.setCustomKeybindingHandler(
+                    'unmaximize',
+                    Shell.ActionMode.NORMAL,
+                    (_display, win) => {
+                        if (this._destroyed)
+                            return;
+                        this._handleUnmaximizeKeybinding(win);
+                    }
+                );
+                this._unmaximizeBound = true;
+            } catch (e) {
+                logError(e, '[Aero7-Glass] Failed to bind custom unmaximize (Win+Down) handler');
+            }
+        } else if (!want && this._unmaximizeBound) {
+            this._restoreUnmaximizeBinding();
+        }
+    }
+
+    _restoreUnmaximizeBinding() {
+        if (!this._unmaximizeBound)
+            return;
+        try {
+            const stockHandler = typeof Main.wm?._handleUnmaximize === 'function'
+                ? Main.wm._handleUnmaximize.bind(Main.wm)
+                : null;
+            Main.wm.setCustomKeybindingHandler(
+                'unmaximize',
+                Shell.ActionMode.NORMAL,
+                stockHandler
+            );
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Failed to restore default unmaximize keybinding handler');
+        }
+        this._unmaximizeBound = false;
     }
 
     _hookAeroSnapRipple() {
@@ -320,10 +610,60 @@ export class AeroEffectsManager {
             }
         });
         this._signals.push([global.window_manager, unminimizeId]);
+
+        // DWM-03: Subtle Win7 DWM elastic glass transition on Maximize / Unmaximize
+        const sizeChangeId = global.window_manager.connect(
+            'size-change',
+            (_wm, actor, whichChange, oldFrameRect, _oldBufferRect) => {
+                if (!this._settings.get_boolean('enable-window-animations'))
+                    return;
+                const win = actor?.meta_window;
+                if (!actor || actor.is_finalized?.() || !this._isAnimatableWindow(win))
+                    return;
+
+                const isMaximize = whichChange === Meta.SizeChange.MAXIMIZE;
+                const isUnmaximize = whichChange === Meta.SizeChange.UNMAXIMIZE;
+                if (!isMaximize && !isUnmaximize)
+                    return;
+
+                if (oldFrameRect && (oldFrameRect.width <= 0 || oldFrameRect.height <= 0))
+                    return;
+
+                try {
+                    const restorePivot = this._captureRestorePivot(actor);
+                    const centerPivot = new Graphene.Point({ x: 0.5, y: 0.5 });
+                    if (typeof actor.set_pivot_point === 'function')
+                        actor.set_pivot_point(centerPivot.x, centerPivot.y);
+                    else
+                        actor.pivot_point = centerPivot;
+
+                    const startScale = isMaximize ? 0.96 : 1.03;
+                    const startOpacity = isMaximize ? 218 : 224;
+                    actor.scale_x = startScale;
+                    actor.scale_y = startScale;
+                    actor.opacity = startOpacity;
+                    actor.ease({
+                        scale_x: 1.0,
+                        scale_y: 1.0,
+                        opacity: 255,
+                        duration: 175,
+                        mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                        onStopped: restorePivot,
+                    });
+                } catch (_e) {
+                    // Keep maximize/unmaximize transition strictly fail-safe
+                }
+            }
+        );
+        this._signals.push([global.window_manager, sizeChangeId]);
     }
 
     destroy() {
+        this._destroyed = true;
         this._stopShakeWatch();
+        this._clearIdleSources();
+        this._lastResizeEdgeClick = null;
+        this._restoreUnmaximizeBinding();
         this._shakenWin = null;
         this._shakeMinimized = [];
 

@@ -34,6 +34,11 @@ const SWITCHER_ACTIONS = [
     'switch-windows-backward',
 ];
 
+const CYCLE_WINDOW_ACTIONS = [
+    'cycle-windows',
+    'cycle-windows-backward',
+];
+
 const RELEVANT_MOD_MASK =
     Clutter.ModifierType.MOD1_MASK |
     Clutter.ModifierType.CONTROL_MASK |
@@ -86,6 +91,7 @@ export class AeroAltTabSwitcher {
         this._isOpen = false;
         this._destroyed = false;
         this._boundActions = [];
+        this._boundCycleActions = [];
         this._signals = [];
 
         this._overlay = null;
@@ -199,6 +205,22 @@ export class AeroAltTabSwitcher {
         }
     }
 
+    _isWin7ShortcutsEnabled() {
+        try {
+            return this._settings.get_boolean('enable-win7-shortcuts');
+        } catch (_e) {
+            return true;
+        }
+    }
+
+    _getDefaultSwitcherHandler() {
+        if (typeof Main.wm._startSwitcher === 'function')
+            return Main.wm._startSwitcher.bind(Main.wm);
+        if (typeof Main.wm._startAppSwitcher === 'function')
+            return Main.wm._startAppSwitcher.bind(Main.wm);
+        return null;
+    }
+
     _syncKeybindings() {
         const want = this._settings.get_boolean('enable-alt-tab-switcher');
         if (want && this._boundActions.length === 0) {
@@ -218,18 +240,36 @@ export class AeroAltTabSwitcher {
             this.close(false, true);
             this._restoreDefaultKeybindings();
         }
+
+        this._syncCycleKeybindings();
+    }
+
+    _syncCycleKeybindings() {
+        const wantCycle = this._isWin7ShortcutsEnabled();
+        if (wantCycle && this._boundCycleActions.length === 0) {
+            for (const action of CYCLE_WINDOW_ACTIONS) {
+                try {
+                    const handler = (...args) => {
+                        const binding = args.find(a => a && typeof a.get_name === 'function') || null;
+                        const backward = Boolean(binding?.is_reversed?.()) || action.endsWith('-backward');
+                        this._cycleWindowsInstant(backward);
+                    };
+                    Main.wm.setCustomKeybindingHandler(action, Shell.ActionMode.NORMAL, handler);
+                    this._boundCycleActions.push(action);
+                } catch (e) {
+                    logError(e, `[Aero7-Glass] Failed to bind Alt+Esc cycle action: ${action}`);
+                }
+            }
+        } else if (!wantCycle && this._boundCycleActions.length > 0) {
+            this._restoreDefaultCycleKeybindings();
+        }
     }
 
     _restoreDefaultKeybindings() {
         if (this._boundActions.length === 0)
             return;
 
-        const defaultHandler = typeof Main.wm._startSwitcher === 'function'
-            ? Main.wm._startSwitcher.bind(Main.wm)
-            : (typeof Main.wm._startAppSwitcher === 'function'
-                ? Main.wm._startAppSwitcher.bind(Main.wm)
-                : null);
-
+        const defaultHandler = this._getDefaultSwitcherHandler();
         for (const action of this._boundActions) {
             try {
                 Main.wm.setCustomKeybindingHandler(action, Shell.ActionMode.NORMAL, defaultHandler);
@@ -238,6 +278,103 @@ export class AeroAltTabSwitcher {
             }
         }
         this._boundActions = [];
+    }
+
+    _restoreDefaultCycleKeybindings() {
+        if (this._boundCycleActions.length === 0)
+            return;
+
+        const defaultHandler = this._getDefaultSwitcherHandler();
+        for (const action of this._boundCycleActions) {
+            try {
+                Main.wm.setCustomKeybindingHandler(action, Shell.ActionMode.NORMAL, defaultHandler);
+            } catch (e) {
+                logError(e, `[Aero7-Glass] Failed to restore default cycle keybinding handler: ${action}`);
+            }
+        }
+        this._boundCycleActions = [];
+    }
+
+    _cycleWindowsInstant(backward = false) {
+        if (this._destroyed || this._isOpen || !this._isWin7ShortcutsEnabled())
+            return;
+
+        this._startMenu?.close(true);
+        this._peekManager?.hideThumbnailsImmediate();
+
+        const ws = global.workspace_manager.get_active_workspace();
+        if (!ws)
+            return;
+
+        const wins = global.display.get_tab_list(Meta.TabList.NORMAL, ws).filter(w =>
+            w && !w.skip_taskbar && !w.is_below?.() &&
+            (w.get_window_type() === Meta.WindowType.NORMAL ||
+             w.get_window_type() === Meta.WindowType.DIALOG)
+        );
+        if (wins.length === 0)
+            return;
+
+        // Sort into top-to-bottom Z-order (sort_windows_by_stacking returns bottom-to-top)
+        let stacked = wins;
+        if (typeof global.display.sort_windows_by_stacking === 'function') {
+            try {
+                const bottomToTop = global.display.sort_windows_by_stacking(wins);
+                if (Array.isArray(bottomToTop) && bottomToTop.length === wins.length)
+                    stacked = bottomToTop.slice().reverse();
+            } catch (_e) {
+                stacked = wins;
+            }
+        }
+
+        if (stacked.length === 1) {
+            try {
+                Main.activateWindow(stacked[0]);
+            } catch (_e) {
+                // Window closed concurrently
+            }
+            return;
+        }
+
+        const focusWin = global.display.focus_window || null;
+        const curIdx = focusWin ? stacked.indexOf(focusWin) : -1;
+
+        if (!backward) {
+            // Forward (Alt+Esc): lower the current top window to the bottom of Z-order and activate next
+            if (curIdx >= 0) {
+                const current = stacked[curIdx];
+                const nextWin = stacked[(curIdx + 1) % stacked.length];
+                try {
+                    if (!current.minimized)
+                        current.lower();
+                } catch (_e) {
+                    // Ignore lower failure
+                }
+                try {
+                    Main.activateWindow(nextWin);
+                } catch (_e) {
+                    // Window closed concurrently
+                }
+            } else {
+                try {
+                    Main.activateWindow(stacked[0]);
+                } catch (_e) {
+                    // Ignore
+                }
+            }
+        } else {
+            // Backward (Shift+Alt+Esc): bring the bottom-most window in Z-order to the front
+            const targetIdx = (curIdx === stacked.length - 1)
+                ? stacked.length - 2
+                : stacked.length - 1;
+            const targetWin = stacked[targetIdx];
+            if (targetWin) {
+                try {
+                    Main.activateWindow(targetWin);
+                } catch (_e) {
+                    // Window closed concurrently
+                }
+            }
+        }
     }
 
     _onKeybinding(actionName, binding) {
@@ -1025,6 +1162,7 @@ export class AeroAltTabSwitcher {
             this._closingOverlay = null;
         }
         this._restoreDefaultKeybindings();
+        this._restoreDefaultCycleKeybindings();
         for (const [obj, id] of this._signals) {
             try { obj.disconnect(id); } catch (_e) { /* ignore */ }
         }

@@ -31,6 +31,12 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+try:
+    from zoneinfo import ZoneInfo, available_timezones
+except ImportError:  # pragma: no cover
+    ZoneInfo = None  # type: ignore[assignment,misc]
+    available_timezones = None  # type: ignore[assignment]
+
 import cairo
 import gi
 
@@ -54,12 +60,12 @@ from common.aero7_window import (  # noqa: E402
     ensure_aero7_css,
 )
 from gadgets_core import (  # noqa: E402
-    CLOCK_FACE_COUNT,
     CPU_STYLE_COUNT,
     DEFAULT_SLIDESHOW_INTERVAL,
     GADGETS_CONFIG_PATH,
     SLIDESHOW_INTERVALS,
     STICKY_NOTES_PATH,
+    GadgetsConfig,
     SlideShowDeck,
     default_pictures_dir,
     load_json_safe,
@@ -67,6 +73,37 @@ from gadgets_core import (  # noqa: E402
     resolve_slideshow_dir,
     save_json_atomic,
     scan_image_folder,
+)
+
+CLOCK_FACE_COUNT = 8
+GADGET_OPACITY_LEVELS: tuple[int, ...] = (20, 40, 60, 80, 100)
+
+SHELL_BRIDGE_BUS_NAME = "org.gnome.Shell"
+SHELL_BRIDGE_ALT_BUS_NAME = "org.aero7.ShellBridge"
+SHELL_BRIDGE_OBJECT_PATH = "/org/aero7/ShellBridge"
+SHELL_BRIDGE_INTERFACE = "org.aero7.ShellBridge"
+
+CURATED_CLOCK_TIMEZONES: tuple[str, ...] = (
+    "UTC",
+    "America/Los_Angeles",
+    "America/Denver",
+    "America/Chicago",
+    "America/New_York",
+    "America/Sao_Paulo",
+    "Europe/London",
+    "Europe/Paris",
+    "Europe/Berlin",
+    "Europe/Moscow",
+    "Asia/Dubai",
+    "Asia/Kolkata",
+    "Asia/Bangkok",
+    "Asia/Singapore",
+    "Asia/Shanghai",
+    "Asia/Taipei",
+    "Asia/Tokyo",
+    "Asia/Seoul",
+    "Australia/Sydney",
+    "Pacific/Auckland",
 )
 
 GADGETS_DIR = _GADGETS_HERE
@@ -161,8 +198,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.autostart": "Restore desktop gadgets automatically at login",
         "gallery.autostart_tip": "Automatically restore active floating gadgets when you sign in to GNOME",
         "gadget.clock.name": "Clock",
-        "gadget.clock.desc": "Classic Windows 7 analog timepiece with 4 switchable crystal faces and live sweep seconds.",
-        "gadget.clock.kw": "clock time watch analog seconds face",
+        "gadget.clock.desc": "Classic Windows 7 analog timepiece with 8 switchable faces, time zones, and sweep seconds.",
+        "gadget.clock.kw": "clock time watch analog seconds face timezone",
         "gadget.cpumeter.name": "CPU Meter",
         "gadget.cpumeter.desc": "Retro Windows 7 dual-dial speedometer displaying live CPU and memory utilization.",
         "gadget.cpumeter.kw": "cpu ram memory monitor meter performance speedometer",
@@ -179,6 +216,10 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "clock.face.1": "Classic Roman",
         "clock.face.2": "Aero Blue Glass",
         "clock.face.3": "Dark Chrono",
+        "clock.face.4": "Traditional Square",
+        "clock.face.5": "Botanical Pearl",
+        "clock.face.6": "Novelty Mint",
+        "clock.face.7": "Studio Slate",
         "cpu.style.0": "Classic Obsidian",
         "cpu.style.1": "Brushed Chrome",
         "cpu.style.2": "Aero Sapphire",
@@ -210,7 +251,18 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_play": "Resume slide show",
         "tip.slide_open": "Open current picture",
         "menu.gallery": "Open Gadgets Gallery...",
+        "menu.opacity": "Opacity",
+        "menu.always_on_top": "Always on top",
+        "menu.clock_face": "Clock Face",
+        "menu.clock_options": "Options...",
         "menu.close": "Close Gadget",
+        "clock.opt_title": "Clock Options",
+        "clock.opt_name": "Clock Name:",
+        "clock.opt_name_placeholder": "Optional label (e.g. Local)",
+        "clock.opt_tz": "Time Zone:",
+        "clock.opt_tz_local": "System Local Time",
+        "clock.opt_show_sec": "Show the second hand",
+        "clock.opt_face_counter": "{cur} of {total} — {name}",
         "menu.add": "Add",
         "menu.show": "Show",
         "menu.launch_all": "Launch All Gadgets",
@@ -291,8 +343,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.autostart": "登录时自动恢复桌面小工具",
         "gallery.autostart_tip": "在登录 GNOME 桌面时自动恢复上次保持开启的桌面小工具",
         "gadget.clock.name": "时钟",
-        "gadget.clock.desc": "经典 Windows 7 模拟表盘时钟，支持 4 款精致表盘实时切换与秒针走时。",
-        "gadget.clock.kw": "时钟 时间 表盘 模拟 clock time",
+        "gadget.clock.desc": "经典 Windows 7 模拟表盘时钟，支持 8 款精致表盘切换、时区选择与秒针走时。",
+        "gadget.clock.kw": "时钟 时间 表盘 模拟 时区 clock time",
         "gadget.cpumeter.name": "CPU 仪表盘",
         "gadget.cpumeter.desc": "经典 Windows 7 复古双表盘仪表，实时监测 CPU 与内存使用率。",
         "gadget.cpumeter.kw": "cpu 内存 监控 仪表盘 性能 ram meter",
@@ -309,6 +361,10 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "clock.face.1": "经典罗马",
         "clock.face.2": "Aero 琉璃蓝",
         "clock.face.3": "暗黑计时",
+        "clock.face.4": "经典方框胡桃",
+        "clock.face.5": "繁花珠光粉",
+        "clock.face.6": "清新薄荷绿",
+        "clock.face.7": "极简拉丝钛",
         "cpu.style.0": "经典曜石黑",
         "cpu.style.1": "拉丝镀铬银",
         "cpu.style.2": "Aero 蓝宝石",
@@ -340,7 +396,18 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_play": "继续播放",
         "tip.slide_open": "打开当前图片",
         "menu.gallery": "打开桌面小工具库...",
+        "menu.opacity": "不透明度",
+        "menu.always_on_top": "总在最前",
+        "menu.clock_face": "时钟表盘",
+        "menu.clock_options": "选项...",
         "menu.close": "关闭小工具",
+        "clock.opt_title": "时钟选项",
+        "clock.opt_name": "时钟名称:",
+        "clock.opt_name_placeholder": "可选标签（例如：北京）",
+        "clock.opt_tz": "时区:",
+        "clock.opt_tz_local": "系统本地时间",
+        "clock.opt_show_sec": "显示秒针",
+        "clock.opt_face_counter": "第 {cur} / {total} 款 — {name}",
         "menu.add": "添加",
         "menu.show": "显示",
         "menu.launch_all": "全部启动",
@@ -421,8 +488,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.autostart": "登入時自動還原桌面小工具",
         "gallery.autostart_tip": "在登入 GNOME 桌面時自動還原上次保持開啟的桌面小工具",
         "gadget.clock.name": "時鐘",
-        "gadget.clock.desc": "經典 Windows 7 類比錶盤時鐘，支援 4 款精緻錶面即時切換與秒針走時。",
-        "gadget.clock.kw": "時鐘 時間 錶盤 類比 clock time",
+        "gadget.clock.desc": "經典 Windows 7 類比錶盤時鐘，支援 8 款精緻錶面切換、時區選擇與秒針走時。",
+        "gadget.clock.kw": "時鐘 時間 錶盤 類比 時區 clock time",
         "gadget.cpumeter.name": "CPU 儀表板",
         "gadget.cpumeter.desc": "經典 Windows 7 復古雙錶盤儀表，即時監測 CPU 與記憶體使用率。",
         "gadget.cpumeter.kw": "cpu 記憶體 監控 儀表板 效能 ram meter",
@@ -439,6 +506,10 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "clock.face.1": "經典羅馬",
         "clock.face.2": "Aero 琉璃藍",
         "clock.face.3": "暗黑計時",
+        "clock.face.4": "經典方框胡桃",
+        "clock.face.5": "繁花珠光粉",
+        "clock.face.6": "清新薄荷綠",
+        "clock.face.7": "極簡拉絲鈦",
         "cpu.style.0": "經典曜石黑",
         "cpu.style.1": "拉絲鍍鉻銀",
         "cpu.style.2": "Aero 藍寶石",
@@ -470,7 +541,18 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_play": "繼續播放",
         "tip.slide_open": "開啟目前圖片",
         "menu.gallery": "開啟桌面小工具庫...",
+        "menu.opacity": "不透明度",
+        "menu.always_on_top": "最上層顯示",
+        "menu.clock_face": "時鐘錶面",
+        "menu.clock_options": "選項...",
         "menu.close": "關閉小工具",
+        "clock.opt_title": "時鐘選項",
+        "clock.opt_name": "時鐘名稱:",
+        "clock.opt_name_placeholder": "選用標籤（例如：台北）",
+        "clock.opt_tz": "時區:",
+        "clock.opt_tz_local": "系統當地時間",
+        "clock.opt_show_sec": "顯示秒針",
+        "clock.opt_face_counter": "第 {cur} / {total} 款 — {name}",
         "menu.add": "新增",
         "menu.show": "顯示",
         "menu.launch_all": "全部啟動",
@@ -551,8 +633,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.autostart": "ログイン時にデスクトップ ガジェットを自動復元する",
         "gallery.autostart_tip": "GNOME サインイン時に前回開いていたデスクトップ ガジェットを自動的に復元します",
         "gadget.clock.name": "時計",
-        "gadget.clock.desc": "4種類のクラシック文字盤を切り替えられる Windows 7 アナログ時計です。",
-        "gadget.clock.kw": "時計 時間 アナログ clock time",
+        "gadget.clock.desc": "8種類のクラシック文字盤とタイム ゾーン設定に対応した Windows 7 アナログ時計です。",
+        "gadget.clock.kw": "時計 時間 アナログ タイムゾーン clock time",
         "gadget.cpumeter.name": "CPU メーター",
         "gadget.cpumeter.desc": "CPU とメモリの使用率をリアルタイム表示する Windows 7 デュアルメーターです。",
         "gadget.cpumeter.kw": "cpu メモリ メーター 監視 パフォーマンス ram",
@@ -569,6 +651,10 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "clock.face.1": "クラシック ローマ",
         "clock.face.2": "Aero ブルー ガラス",
         "clock.face.3": "ダーク クロノ",
+        "clock.face.4": "トラディショナル スクエア",
+        "clock.face.5": "ボタニカル パール",
+        "clock.face.6": "ノベルティ ミント",
+        "clock.face.7": "スタジオ スレート",
         "cpu.style.0": "クラシック オブシディアン",
         "cpu.style.1": "ブラッシュド クローム",
         "cpu.style.2": "Aero サファイア",
@@ -600,7 +686,18 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_play": "スライド ショーを再開",
         "tip.slide_open": "現在の画像を開く",
         "menu.gallery": "ガジェット ギャラリーを開く...",
+        "menu.opacity": "不透明度",
+        "menu.always_on_top": "常に手前に表示",
+        "menu.clock_face": "文字盤のスタイル",
+        "menu.clock_options": "オプション...",
         "menu.close": "ガジェットを閉じる",
+        "clock.opt_title": "時計のオプション",
+        "clock.opt_name": "時計の名前:",
+        "clock.opt_name_placeholder": "ラベル（例: 東京）",
+        "clock.opt_tz": "タイム ゾーン:",
+        "clock.opt_tz_local": "システム ローカル時刻",
+        "clock.opt_show_sec": "秒針を表示する",
+        "clock.opt_face_counter": "{cur} / {total} — {name}",
         "menu.add": "追加",
         "menu.show": "表示",
         "menu.launch_all": "すべて起動",
@@ -681,8 +778,8 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "gallery.autostart": "로그인 시 바탕 화면 가젯 자동 복원",
         "gallery.autostart_tip": "GNOME에 로그인할 때 마지막으로 열려 있던 바탕 화면 가젯을 자동으로 복원합니다",
         "gadget.clock.name": "시계",
-        "gadget.clock.desc": "4가지 클래식 다이얼 스타일을 지원하는 Windows 7 아날로그 시계입니다.",
-        "gadget.clock.kw": "시계 시간 아날로그 clock time",
+        "gadget.clock.desc": "8가지 클래식 다이얼 스타일과 표준 시간대 설정을 지원하는 Windows 7 아날로그 시계입니다.",
+        "gadget.clock.kw": "시계 시간 아날로그 시간대 clock time",
         "gadget.cpumeter.name": "CPU 측정기",
         "gadget.cpumeter.desc": "실시간 CPU 및 메모리 사용률을 표시하는 Windows 7 듀얼 게이지 측정기입니다.",
         "gadget.cpumeter.kw": "cpu 메모리 측정기 모니터 성능 ram",
@@ -699,6 +796,10 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "clock.face.1": "클래식 로마",
         "clock.face.2": "Aero 블루 글래스",
         "clock.face.3": "다크 크로노",
+        "clock.face.4": "클래식 스퀘어",
+        "clock.face.5": "보태니컬 펄",
+        "clock.face.6": "노벨티 민트",
+        "clock.face.7": "스튜디오 슬레이트",
         "cpu.style.0": "클래식 옵시디언",
         "cpu.style.1": "브러시드 크롬",
         "cpu.style.2": "Aero 사파이어",
@@ -730,7 +831,18 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "tip.slide_play": "슬라이드 쇼 계속",
         "tip.slide_open": "현재 사진 열기",
         "menu.gallery": "가젯 갤러리 열기...",
+        "menu.opacity": "불투명도",
+        "menu.always_on_top": "항상 위",
+        "menu.clock_face": "시계 모양",
+        "menu.clock_options": "옵션...",
         "menu.close": "가젯 닫기",
+        "clock.opt_title": "시계 옵션",
+        "clock.opt_name": "시계 이름:",
+        "clock.opt_name_placeholder": "선택적 레이블 (예: 서울)",
+        "clock.opt_tz": "표준 시간대:",
+        "clock.opt_tz_local": "시스템 현지 시간",
+        "clock.opt_show_sec": "초침 표시",
+        "clock.opt_face_counter": "{cur} / {total} — {name}",
         "menu.add": "추가",
         "menu.show": "표시",
         "menu.launch_all": "모두 실행",
@@ -1228,7 +1340,392 @@ def _add_pop_item(
 
 
 # ---------------------------------------------------------------------------
-# Gadget 1: ClockGadget (156x156px, 4 Switchable Classic Windows 7 Faces)
+# Extended Config, Time Zones, Sticky Bullets & org.aero7.ShellBridge IPC
+# ---------------------------------------------------------------------------
+
+
+def clamp_gadget_opacity(value: Any) -> float:
+    try:
+        v = float(value)
+    except Exception:
+        return 1.0
+    if v > 1.0 and v <= 100.0:
+        v = v / 100.0
+    return max(0.2, min(1.0, round(v, 2)))
+
+
+def opacity_to_percent(value: float) -> int:
+    pct = int(round(clamp_gadget_opacity(value) * 100.0))
+    return min(GADGET_OPACITY_LEVELS, key=lambda lv: abs(lv - pct))
+
+
+class Aero7GadgetsConfig(GadgetsConfig):
+    """
+    Extended GadgetsConfig persisting 8-face Clock options (name, timezone,
+    show_seconds), per-gadget opacity, always-on-top, and Wayland coordinates.
+    """
+
+    def __init__(self, path: Path = GADGETS_CONFIG_PATH, home: Path | None = None) -> None:
+        self.clock_name: str = ""
+        self.clock_timezone: str = ""
+        self.clock_show_seconds: bool = True
+        self.opacities: dict[str, float] = {}
+        self.always_on_top: dict[str, bool] = {}
+        super().__init__(path=path, home=home)
+
+    def load(self) -> None:
+        super().load()
+        raw = load_json_safe(self.path, {})
+        if not isinstance(raw, dict):
+            return
+        try:
+            self.clock_face = int(raw.get("clock_face", 0)) % CLOCK_FACE_COUNT
+        except Exception:
+            self.clock_face = 0
+
+        clk_raw = raw.get("clock_options")
+        if not isinstance(clk_raw, dict):
+            clk_raw = {}
+        name_val = clk_raw.get("name", raw.get("clock_name", ""))
+        self.clock_name = str(name_val or "").strip()[:48]
+        tz_val = clk_raw.get("timezone", raw.get("clock_timezone", ""))
+        self.clock_timezone = str(tz_val or "").strip()[:64]
+        sec_val = clk_raw.get("show_seconds", raw.get("clock_show_seconds", True))
+        self.clock_show_seconds = bool(sec_val)
+
+        op_out: dict[str, float] = {}
+        op_raw = raw.get("opacities")
+        if isinstance(op_raw, dict):
+            for k, v in op_raw.items():
+                ks = str(k).strip()
+                if ks:
+                    op_out[ks] = clamp_gadget_opacity(v)
+        self.opacities = op_out
+
+        top_out: dict[str, bool] = {}
+        top_raw = raw.get("always_on_top")
+        if isinstance(top_raw, dict):
+            for k, v in top_raw.items():
+                ks = str(k).strip()
+                if ks:
+                    top_out[ks] = bool(v)
+        self.always_on_top = top_out
+
+    def has_saved_position(self, instance_key: str) -> bool:
+        return instance_key in self.positions
+
+    def get_opacity(self, instance_key: str) -> float:
+        return self.opacities.get(instance_key, 1.0)
+
+    def set_opacity(self, instance_key: str, opacity: float) -> float:
+        clamped = clamp_gadget_opacity(opacity)
+        self.opacities[instance_key] = clamped
+        return clamped
+
+    def get_always_on_top(self, instance_key: str) -> bool:
+        return bool(self.always_on_top.get(instance_key, False))
+
+    def set_always_on_top(self, instance_key: str, above: bool) -> bool:
+        val = bool(above)
+        self.always_on_top[instance_key] = val
+        return val
+
+    def to_dict(self) -> dict[str, Any]:
+        data = super().to_dict()
+        data["clock_face"] = self.clock_face % CLOCK_FACE_COUNT
+        data["clock_options"] = {
+            "name": self.clock_name,
+            "timezone": self.clock_timezone,
+            "show_seconds": bool(self.clock_show_seconds),
+        }
+        data["opacities"] = {k: clamp_gadget_opacity(v) for k, v in self.opacities.items()}
+        data["always_on_top"] = {k: bool(v) for k, v in self.always_on_top.items()}
+        return data
+
+
+def list_clock_timezones(local_label: str = "System Local Time") -> list[tuple[str, str]]:
+    """Return selectable (iana_id, display_label) pairs using stdlib zoneinfo."""
+    items: list[tuple[str, str]] = [("", local_label)]
+    avail: set[str] = set()
+    if available_timezones is not None:
+        try:
+            avail = set(available_timezones())
+        except Exception:
+            avail = set()
+    seen: set[str] = set()
+    for tz in CURATED_CLOCK_TIMEZONES:
+        if not avail or tz in avail:
+            seen.add(tz)
+            items.append((tz, tz.replace("_", " ")))
+    if avail:
+        for tz in sorted(avail):
+            if tz in seen or "/" not in tz:
+                continue
+            if tz.startswith(("Etc/", "posix/", "right/", "SystemV/")):
+                continue
+            seen.add(tz)
+            items.append((tz, tz.replace("_", " ")))
+    return items
+
+
+def get_clock_now(timezone_name: str = "") -> datetime.datetime:
+    """Return current datetime in the specified IANA timezone (falling back to local)."""
+    tz = (timezone_name or "").strip()
+    if tz and ZoneInfo is not None:
+        try:
+            return datetime.datetime.now(ZoneInfo(tz))
+        except Exception:
+            pass
+    return datetime.datetime.now()
+
+
+def toggle_bullet_lines(text: str) -> str:
+    """Toggle `• ` bullet prefixes on all lines in a Sticky Notes text block."""
+    lines = text.split("\n")
+    non_empty = [ln for ln in lines if ln.strip()]
+    all_bulleted = bool(non_empty) and all(ln.lstrip().startswith("• ") for ln in non_empty)
+    out: list[str] = []
+    for ln in lines:
+        if not ln.strip():
+            out.append(ln)
+            continue
+        if all_bulleted:
+            idx = ln.find("• ")
+            out.append(ln[:idx] + ln[idx + 2 :] if idx != -1 else ln)
+        else:
+            if ln.lstrip().startswith("• "):
+                out.append(ln)
+            else:
+                lead_len = len(ln) - len(ln.lstrip())
+                out.append(ln[:lead_len] + "• " + ln[lead_len:])
+    return "\n".join(out)
+
+
+def _get_session_dbus_async(
+    on_bus: Callable[[Any], None],
+    *,
+    dbus_conn: Any | None = None,
+) -> None:
+    """Obtain session Gio.DBusConnection asynchronously without blocking GTK main loop."""
+    if dbus_conn is not None:
+        on_bus(dbus_conn)
+        return
+    # Support Gio.DBus.session (mocked or GJS-style binding) when present
+    dbus_ns = getattr(Gio, "DBus", None)
+    sess = getattr(dbus_ns, "session", None) if dbus_ns is not None else None
+    if sess is not None and hasattr(sess, "call"):
+        on_bus(sess)
+        return
+    bus_get = getattr(Gio, "bus_get", None)
+    bus_type = getattr(getattr(Gio, "BusType", None), "SESSION", None)
+    if bus_get is None or bus_type is None:
+        return
+
+    def _on_ready(_src: Any, res: Any) -> None:
+        try:
+            conn = Gio.bus_get_finish(res)
+        except Exception:
+            return
+        if conn is not None:
+            on_bus(conn)
+
+    try:
+        bus_get(bus_type, None, _on_ready)
+    except Exception:
+        pass
+
+
+def shell_bridge_call_async(
+    method: str,
+    params: Any,
+    *,
+    reply_type: Any = None,
+    on_result: Callable[[Any], None] | None = None,
+    dbus_conn: Any | None = None,
+) -> None:
+    """Invoke org.aero7.ShellBridge asynchronously on session bus with safe fallback."""
+    flags = getattr(getattr(Gio, "DBusCallFlags", None), "NONE", 0)
+
+    def _invoke_on_bus(conn: Any, bus_name: str, fallback_bus: str | None) -> None:
+        def _on_finish(source: Any, res: Any) -> None:
+            try:
+                reply = source.call_finish(res)
+            except Exception:
+                if fallback_bus is not None:
+                    _invoke_on_bus(conn, fallback_bus, None)
+                return
+            if on_result is not None:
+                try:
+                    on_result(reply)
+                except Exception:
+                    pass
+
+        try:
+            conn.call(
+                bus_name,
+                SHELL_BRIDGE_OBJECT_PATH,
+                SHELL_BRIDGE_INTERFACE,
+                method,
+                params,
+                reply_type,
+                flags,
+                1500,
+                None,
+                _on_finish,
+            )
+        except Exception:
+            if fallback_bus is not None:
+                _invoke_on_bus(conn, fallback_bus, None)
+
+    _get_session_dbus_async(
+        lambda conn: _invoke_on_bus(conn, SHELL_BRIDGE_BUS_NAME, SHELL_BRIDGE_ALT_BUS_NAME),
+        dbus_conn=dbus_conn,
+    )
+
+
+def shell_bridge_set_window_above(
+    window_id: str,
+    above: bool,
+    *,
+    dbus_conn: Any | None = None,
+    on_done: Callable[[bool], None] | None = None,
+) -> None:
+    """Ask Aero7 ShellBridge to toggle Mutter `always-above` for a Wayland window."""
+    if not window_id:
+        return
+    try:
+        variant = GLib.Variant("(sb)", (str(window_id), bool(above)))
+    except Exception:
+        return
+
+    def _cb(reply: Any) -> None:
+        if on_done is None:
+            return
+        ok = True
+        try:
+            unpacked = reply.unpack() if reply is not None else ()
+            if unpacked:
+                ok = bool(unpacked[0])
+        except Exception:
+            pass
+        on_done(ok)
+
+    shell_bridge_call_async("SetWindowAbove", variant, on_result=_cb, dbus_conn=dbus_conn)
+
+
+def shell_bridge_move_window(
+    window_id: str,
+    x: int,
+    y: int,
+    *,
+    dbus_conn: Any | None = None,
+    on_done: Callable[[bool], None] | None = None,
+) -> None:
+    """Ask Aero7 ShellBridge to move a Wayland window to saved (x, y) coordinates."""
+    if not window_id:
+        return
+    try:
+        variant = GLib.Variant("(sii)", (str(window_id), int(x), int(y)))
+    except Exception:
+        return
+
+    def _cb(reply: Any) -> None:
+        if on_done is None:
+            return
+        ok = True
+        try:
+            unpacked = reply.unpack() if reply is not None else ()
+            if unpacked:
+                ok = bool(unpacked[0])
+        except Exception:
+            pass
+        on_done(ok)
+
+    shell_bridge_call_async("MoveWindow", variant, on_result=_cb, dbus_conn=dbus_conn)
+
+
+def shell_bridge_get_window_geometry(
+    window_id: str,
+    callback: Callable[[int, int, int, int], None],
+    *,
+    dbus_conn: Any | None = None,
+) -> None:
+    """Query real Wayland (x, y, w, h) window geometry from org.aero7.ShellBridge."""
+    if not window_id:
+        return
+    try:
+        variant = GLib.Variant("(s)", (str(window_id),))
+    except Exception:
+        return
+
+    def _cb(reply: Any) -> None:
+        if reply is None:
+            return
+        try:
+            raw = reply.unpack()
+        except Exception:
+            return
+        if not isinstance(raw, tuple):
+            return
+        if len(raw) == 5 and isinstance(raw[0], bool):
+            ok, x, y, w, h = raw
+            if ok:
+                callback(int(x), int(y), int(w), int(h))
+        elif len(raw) >= 4 and all(isinstance(v, (int, float)) for v in raw[:4]):
+            callback(int(raw[0]), int(raw[1]), int(raw[2]), int(raw[3]))
+        elif len(raw) == 2 and all(isinstance(v, (int, float)) for v in raw):
+            callback(int(raw[0]), int(raw[1]), 0, 0)
+
+    shell_bridge_call_async("GetWindowGeometry", variant, on_result=_cb, dbus_conn=dbus_conn)
+
+
+def _resolve_floating_window(widget: Gtk.Widget) -> "FloatingGadgetWindow | None":
+    fw = getattr(widget, "_floating_win", None)
+    if isinstance(fw, FloatingGadgetWindow):
+        return fw
+    try:
+        root = widget.get_root()
+        if isinstance(root, FloatingGadgetWindow):
+            return root
+    except Exception:
+        pass
+    return None
+
+
+def _append_floating_window_menu_items(
+    widget: Gtk.Widget,
+    pop: Win32MenuPopover,
+    i18n: BaseI18n,
+) -> None:
+    """Append Win7 floating gadget `Always on top` + `Opacity (20..100%)` menu items."""
+    win = _resolve_floating_window(widget)
+    if win is None:
+        return
+
+    _add_pop_item(
+        pop,
+        i18n.t("menu.always_on_top"),
+        win.toggle_always_on_top,
+        checked=win.always_on_top,
+    )
+
+    def _build_opacity_sub(sub: Win32MenuPopover) -> None:
+        cur_pct = win.opacity_percent
+        for pct in GADGET_OPACITY_LEVELS:
+            _add_pop_item(
+                sub,
+                f"{pct}%",
+                lambda p=pct: win.set_gadget_opacity(p / 100.0),
+                checked=(cur_pct == pct),
+                radio=True,
+            )
+
+    pop.add_submenu(i18n.t("menu.opacity"), _build_opacity_sub)
+    pop.add_separator()
+
+
+# ---------------------------------------------------------------------------
+# Gadget 1: ClockGadget (156x156px, 8 Switchable Classic Windows 7 Faces)
 # ---------------------------------------------------------------------------
 
 
@@ -1239,6 +1736,7 @@ def draw_clock_dial_static(
     face_index: int,
     *,
     day: int = 1,
+    clock_name: str = "",
 ) -> None:
     """Render static clock bezel, dial background, ticks, and numerals into (w, h)."""
     base = 156.0
@@ -1252,10 +1750,23 @@ def draw_clock_dial_static(
     r_face = 56.2
     face = face_index % CLOCK_FACE_COUNT
 
-    # 1. Soft circular ambient drop shadow
-    _draw_circle_drop_shadow(cr, cx, cy, r_outer, dy=4.2, spread=9.5, alpha=0.42 if face != 2 else 0.30)
+    # 1. Soft ambient drop shadow
+    if face == 4:  # Traditional Square rounded-rect shadow
+        _draw_rrect_drop_shadow(
+            cr,
+            cx - r_outer + 3.0,
+            cy - r_outer + 3.0,
+            (r_outer - 3.0) * 2.0,
+            (r_outer - 3.0) * 2.0,
+            13.0,
+            dy=4.0,
+            layers=6,
+            max_alpha=0.34,
+        )
+    else:
+        _draw_circle_drop_shadow(cr, cx, cy, r_outer, dy=4.2, spread=9.5, alpha=0.42 if face != 2 else 0.30)
 
-    # 2. Outer metallic / glass bezel
+    # 2. Outer metallic / glass / wood / enamel bezel (8 distinct Win7 faces)
     if face == 0:  # Modern Silver
         bezel = cairo.LinearGradient(cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer)
         bezel.add_color_stop_rgb(0.00, 0.96, 0.97, 0.99)
@@ -1267,7 +1778,6 @@ def draw_clock_dial_static(
         cr.set_source(bezel)
         cr.fill()
 
-        # Crisp dark steel outer edge + specular inner bevel
         cr.arc(cx, cy, r_outer - 0.5, 0, 2 * math.pi)
         cr.set_source_rgba(0.16, 0.22, 0.29, 0.82)
         cr.set_line_width(1.1)
@@ -1278,7 +1788,6 @@ def draw_clock_dial_static(
         cr.set_line_width(1.2)
         cr.stroke()
 
-        # Inner stepped chrome ring
         inner_bez = cairo.LinearGradient(cx, cy - r_face - 4, cx, cy + r_face + 4)
         inner_bez.add_color_stop_rgb(0.0, 0.46, 0.52, 0.60)
         inner_bez.add_color_stop_rgb(0.5, 0.86, 0.90, 0.94)
@@ -1335,7 +1844,7 @@ def draw_clock_dial_static(
         cr.set_line_width(1.2)
         cr.stroke()
 
-    else:  # 3: Dark Chrono (Obsidian-Carbon)
+    elif face == 3:  # Dark Chrono (Obsidian-Carbon)
         bezel = cairo.LinearGradient(cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer)
         bezel.add_color_stop_rgb(0.00, 0.46, 0.51, 0.58)
         bezel.add_color_stop_rgb(0.28, 0.19, 0.22, 0.27)
@@ -1360,77 +1869,223 @@ def draw_clock_dial_static(
         cr.set_source_rgba(0.05, 0.07, 0.10, 0.96)
         cr.fill()
 
+    elif face == 4:  # Traditional Square (Mahogany Wood & Gilt Brass)
+        sq = r_outer - 3.0
+        _rounded_rect(cr, cx - sq, cy - sq, sq * 2.0, sq * 2.0, 13.0)
+        wood = cairo.LinearGradient(cx - sq, cy - sq, cx + sq, cy + sq)
+        wood.add_color_stop_rgb(0.00, 0.54, 0.30, 0.16)
+        wood.add_color_stop_rgb(0.32, 0.39, 0.20, 0.10)
+        wood.add_color_stop_rgb(0.68, 0.48, 0.25, 0.13)
+        wood.add_color_stop_rgb(1.00, 0.24, 0.11, 0.05)
+        cr.set_source(wood)
+        cr.fill_preserve()
+        cr.set_source_rgba(0.16, 0.07, 0.03, 0.92)
+        cr.set_line_width(1.3)
+        cr.stroke()
+
+        # Inner gilt brass molding
+        _rounded_rect(cr, cx - sq + 4.0, cy - sq + 4.0, (sq - 4.0) * 2.0, (sq - 4.0) * 2.0, 9.5)
+        cr.set_source_rgba(0.89, 0.75, 0.44, 0.72)
+        cr.set_line_width(1.4)
+        cr.stroke()
+
+        # Circular brass dial collar inside square wood housing
+        collar = cairo.LinearGradient(cx, cy - r_face - 2, cx, cy + r_face + 2)
+        collar.add_color_stop_rgb(0.0, 0.93, 0.81, 0.52)
+        collar.add_color_stop_rgb(0.5, 0.64, 0.48, 0.21)
+        collar.add_color_stop_rgb(1.0, 0.95, 0.85, 0.58)
+        cr.arc(cx, cy, r_face - 1.2, 0, 2 * math.pi)
+        cr.set_source(collar)
+        cr.fill()
+
+    elif face == 5:  # Botanical Pearl (Rose Enamel & Champagne Filigree)
+        bezel = cairo.LinearGradient(cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer)
+        bezel.add_color_stop_rgb(0.00, 0.99, 0.92, 0.94)
+        bezel.add_color_stop_rgb(0.35, 0.92, 0.72, 0.79)
+        bezel.add_color_stop_rgb(0.65, 0.79, 0.52, 0.62)
+        bezel.add_color_stop_rgb(1.00, 0.95, 0.80, 0.86)
+        cr.arc(cx, cy, r_outer, 0, 2 * math.pi)
+        cr.set_source(bezel)
+        cr.fill()
+
+        cr.arc(cx, cy, r_outer - 0.6, 0, 2 * math.pi)
+        cr.set_source_rgba(0.55, 0.30, 0.40, 0.80)
+        cr.set_line_width(1.1)
+        cr.stroke()
+
+        cr.arc(cx, cy, r_outer - 2.3, 0, 2 * math.pi)
+        cr.set_source_rgba(1.0, 0.98, 0.99, 0.85)
+        cr.set_line_width(1.2)
+        cr.stroke()
+
+        cr.arc(cx, cy, r_face + 2.4, 0, 2 * math.pi)
+        cr.set_source_rgba(0.86, 0.68, 0.74, 0.90)
+        cr.fill()
+
+    elif face == 6:  # Novelty Mint (Glossy Emerald-Teal Acrylic)
+        bezel = cairo.LinearGradient(cx, cy - r_outer, cx, cy + r_outer)
+        bezel.add_color_stop_rgb(0.00, 0.72, 0.96, 0.88)
+        bezel.add_color_stop_rgb(0.35, 0.22, 0.76, 0.64)
+        bezel.add_color_stop_rgb(0.65, 0.08, 0.56, 0.48)
+        bezel.add_color_stop_rgb(1.00, 0.28, 0.84, 0.72)
+        cr.arc(cx, cy, r_outer, 0, 2 * math.pi)
+        cr.set_source(bezel)
+        cr.fill()
+
+        cr.arc(cx, cy, r_outer - 0.6, 0, 2 * math.pi)
+        cr.set_source_rgba(0.04, 0.34, 0.28, 0.86)
+        cr.set_line_width(1.2)
+        cr.stroke()
+
+        cr.arc(cx, cy, r_outer - 2.2, 0, 2 * math.pi)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.80)
+        cr.set_line_width(1.2)
+        cr.stroke()
+
+    else:  # 7: Studio Slate (Minimalist Brushed Titanium)
+        bezel = cairo.LinearGradient(cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer)
+        bezel.add_color_stop_rgb(0.00, 0.82, 0.85, 0.89)
+        bezel.add_color_stop_rgb(0.38, 0.54, 0.58, 0.64)
+        bezel.add_color_stop_rgb(0.70, 0.72, 0.76, 0.81)
+        bezel.add_color_stop_rgb(1.00, 0.36, 0.40, 0.46)
+        cr.arc(cx, cy, r_outer, 0, 2 * math.pi)
+        cr.set_source(bezel)
+        cr.fill()
+
+        cr.arc(cx, cy, r_outer - 0.6, 0, 2 * math.pi)
+        cr.set_source_rgba(0.20, 0.23, 0.28, 0.86)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
     # 3. Dial face background
+    dial_r = r_face - 3.6 if face == 4 else (r_face + 2.0 if face == 7 else r_face)
     if face == 0:
-        dial = cairo.RadialGradient(cx, cy - 10, 4, cx, cy, r_face)
+        dial = cairo.RadialGradient(cx, cy - 10, 4, cx, cy, dial_r)
         dial.add_color_stop_rgb(0.00, 1.00, 1.00, 1.00)
         dial.add_color_stop_rgb(0.76, 0.95, 0.97, 0.99)
         dial.add_color_stop_rgb(1.00, 0.84, 0.88, 0.93)
-        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
         cr.set_source(dial)
         cr.fill()
 
-        # Soft recessed inner dial shadow
-        rim = cairo.RadialGradient(cx, cy + 2, r_face - 6, cx, cy, r_face)
+        rim = cairo.RadialGradient(cx, cy + 2, dial_r - 6, cx, cy, dial_r)
         rim.add_color_stop_rgba(0.0, 0.08, 0.15, 0.24, 0.0)
         rim.add_color_stop_rgba(1.0, 0.08, 0.15, 0.24, 0.28)
-        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
         cr.set_source(rim)
         cr.fill()
 
     elif face == 1:
-        dial = cairo.RadialGradient(cx, cy - 8, 4, cx, cy, r_face)
+        dial = cairo.RadialGradient(cx, cy - 8, 4, cx, cy, dial_r)
         dial.add_color_stop_rgb(0.00, 1.00, 0.99, 0.95)
         dial.add_color_stop_rgb(0.74, 0.97, 0.93, 0.84)
         dial.add_color_stop_rgb(1.00, 0.86, 0.78, 0.62)
-        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
         cr.set_source(dial)
         cr.fill()
 
-        # Vintage railroad minute track rings
         cr.set_source_rgba(0.42, 0.32, 0.18, 0.52)
         cr.set_line_width(0.8)
-        cr.arc(cx, cy, r_face - 3.6, 0, 2 * math.pi)
+        cr.arc(cx, cy, dial_r - 3.6, 0, 2 * math.pi)
         cr.stroke()
-        cr.arc(cx, cy, r_face - 7.0, 0, 2 * math.pi)
+        cr.arc(cx, cy, dial_r - 7.0, 0, 2 * math.pi)
         cr.stroke()
 
     elif face == 2:
-        dial = cairo.RadialGradient(cx, cy - 6, 4, cx, cy, r_face)
+        dial = cairo.RadialGradient(cx, cy - 6, 4, cx, cy, dial_r)
         dial.add_color_stop_rgba(0.00, 0.09, 0.34, 0.64, 0.74)
         dial.add_color_stop_rgba(0.68, 0.05, 0.22, 0.46, 0.80)
         dial.add_color_stop_rgba(1.00, 0.03, 0.13, 0.30, 0.88)
-        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
         cr.set_source(dial)
         cr.fill()
 
-        # Luminous lower cyan aurora caustic inside sapphire crystal
         aurora = cairo.RadialGradient(cx, cy + 36, 4, cx, cy + 34, 42)
         aurora.add_color_stop_rgba(0.0, 0.38, 0.90, 1.0, 0.46)
         aurora.add_color_stop_rgba(0.55, 0.18, 0.66, 0.98, 0.20)
         aurora.add_color_stop_rgba(1.0, 0.10, 0.44, 0.88, 0.0)
         cr.save()
-        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
         cr.clip()
         cr.set_source(aurora)
-        cr.rectangle(cx - r_face, cy - r_face, r_face * 2, r_face * 2)
+        cr.rectangle(cx - dial_r, cy - dial_r, dial_r * 2, dial_r * 2)
         cr.fill()
         cr.restore()
 
-    else:  # Dark Chrono
-        dial = cairo.RadialGradient(cx, cy - 8, 4, cx, cy, r_face)
+    elif face == 3:  # Dark Chrono
+        dial = cairo.RadialGradient(cx, cy - 8, 4, cx, cy, dial_r)
         dial.add_color_stop_rgb(0.00, 0.14, 0.17, 0.22)
         dial.add_color_stop_rgb(0.70, 0.08, 0.10, 0.14)
         dial.add_color_stop_rgb(1.00, 0.04, 0.05, 0.07)
-        cr.arc(cx, cy, r_face, 0, 2 * math.pi)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
         cr.set_source(dial)
         cr.fill()
 
-        # Subtle concentric tactical sub-ring
-        cr.arc(cx, cy, r_face - 14.0, 0, 2 * math.pi)
+        cr.arc(cx, cy, dial_r - 14.0, 0, 2 * math.pi)
         cr.set_source_rgba(0.24, 0.72, 1.0, 0.16)
         cr.set_line_width(0.8)
         cr.stroke()
+
+    elif face == 4:  # Traditional Square cream dial
+        dial = cairo.RadialGradient(cx, cy - 8, 4, cx, cy, dial_r)
+        dial.add_color_stop_rgb(0.00, 1.00, 0.99, 0.94)
+        dial.add_color_stop_rgb(0.78, 0.96, 0.93, 0.84)
+        dial.add_color_stop_rgb(1.00, 0.87, 0.81, 0.69)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
+        cr.set_source(dial)
+        cr.fill()
+
+        cr.arc(cx, cy, dial_r - 3.0, 0, 2 * math.pi)
+        cr.set_source_rgba(0.45, 0.34, 0.18, 0.45)
+        cr.set_line_width(0.8)
+        cr.stroke()
+
+    elif face == 5:  # Botanical Pearl blush dial + 8-petal floral filigree
+        dial = cairo.RadialGradient(cx, cy - 6, 4, cx, cy, dial_r)
+        dial.add_color_stop_rgb(0.00, 1.00, 0.98, 0.99)
+        dial.add_color_stop_rgb(0.70, 0.99, 0.93, 0.96)
+        dial.add_color_stop_rgb(1.00, 0.93, 0.82, 0.87)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
+        cr.set_source(dial)
+        cr.fill()
+
+        # Subtle 8-petal floral rosette motif
+        for p in range(8):
+            ang = p * math.pi / 4.0
+            cr.save()
+            cr.translate(cx, cy)
+            cr.rotate(ang)
+            cr.scale(1.0, 0.42)
+            cr.arc(16.0, 0.0, 13.0, 0, 2 * math.pi)
+            cr.set_source_rgba(0.86, 0.56, 0.67, 0.20)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.78, 0.46, 0.58, 0.30)
+            cr.set_line_width(0.7)
+            cr.stroke()
+            cr.restore()
+
+    elif face == 6:  # Novelty Mint crisp white dial + emerald ring
+        dial = cairo.RadialGradient(cx, cy - 10, 4, cx, cy, dial_r)
+        dial.add_color_stop_rgb(0.00, 1.00, 1.00, 1.00)
+        dial.add_color_stop_rgb(0.82, 0.94, 0.99, 0.97)
+        dial.add_color_stop_rgb(1.00, 0.84, 0.95, 0.91)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
+        cr.set_source(dial)
+        cr.fill()
+
+        cr.arc(cx, cy, dial_r - 2.5, 0, 2 * math.pi)
+        cr.set_source_rgba(0.10, 0.64, 0.54, 0.42)
+        cr.set_line_width(1.6)
+        cr.stroke()
+
+    else:  # 7: Studio Slate minimalist matte silver-gray dial
+        dial = cairo.RadialGradient(cx, cy - 8, 4, cx, cy, dial_r)
+        dial.add_color_stop_rgb(0.00, 0.95, 0.96, 0.98)
+        dial.add_color_stop_rgb(0.74, 0.87, 0.89, 0.92)
+        dial.add_color_stop_rgb(1.00, 0.77, 0.80, 0.85)
+        cr.arc(cx, cy, dial_r, 0, 2 * math.pi)
+        cr.set_source(dial)
+        cr.fill()
 
     # 4. Tick marks & numerals
     for i in range(60):
@@ -1440,39 +2095,65 @@ def draw_clock_dial_static(
         is_cardinal = (i % 15 == 0)
 
         if face == 0:
-            r1 = r_face - (9.5 if is_hour else 5.8)
-            r2 = r_face - 2.6
+            r1 = dial_r - (9.5 if is_hour else 5.8)
+            r2 = dial_r - 2.6
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
             cr.set_line_width(2.3 if is_cardinal else (1.7 if is_hour else 0.85))
             cr.set_source_rgba(0.11, 0.16, 0.22, 0.94 if is_hour else 0.45)
         elif face == 1:
-            r1 = r_face - (7.0 if is_hour else 6.8)
-            r2 = r_face - 3.6
+            r1 = dial_r - (7.0 if is_hour else 6.8)
+            r2 = dial_r - 3.6
             cr.set_line_cap(cairo.LINE_CAP_BUTT)
             cr.set_line_width(1.6 if is_hour else 0.7)
             cr.set_source_rgba(0.24, 0.17, 0.09, 0.88 if is_hour else 0.42)
         elif face == 2:
-            r1 = r_face - (9.4 if is_hour else 5.6)
-            r2 = r_face - 2.6
+            r1 = dial_r - (9.4 if is_hour else 5.6)
+            r2 = dial_r - 2.6
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
             cr.set_line_width(2.2 if is_cardinal else (1.6 if is_hour else 0.8))
             cr.set_source_rgba(0.76, 0.96, 1.0, 0.95 if is_hour else 0.45)
-        else:
-            r1 = r_face - (9.6 if is_hour else 5.5)
-            r2 = r_face - 2.4
+        elif face == 3:
+            r1 = dial_r - (9.6 if is_hour else 5.5)
+            r2 = dial_r - 2.4
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
             cr.set_line_width(2.3 if is_cardinal else (1.6 if is_hour else 0.8))
             if is_hour:
                 cr.set_source_rgba(0.22, 0.76, 1.0, 0.96)
             else:
                 cr.set_source_rgba(0.62, 0.70, 0.80, 0.40)
+        elif face == 4:
+            r1 = dial_r - (7.2 if is_hour else 5.0)
+            r2 = dial_r - 3.0
+            cr.set_line_cap(cairo.LINE_CAP_BUTT)
+            cr.set_line_width(1.7 if is_hour else 0.75)
+            cr.set_source_rgba(0.26, 0.16, 0.08, 0.88 if is_hour else 0.42)
+        elif face == 5:
+            if not is_hour:
+                continue
+            r1 = dial_r - (7.8 if is_cardinal else 5.4)
+            r2 = dial_r - 3.2
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_width(2.0 if is_cardinal else 1.4)
+            cr.set_source_rgba(0.66, 0.34, 0.46, 0.86)
+        elif face == 6:
+            r1 = dial_r - (9.2 if is_hour else 5.4)
+            r2 = dial_r - 3.0
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_width(2.4 if is_cardinal else (1.6 if is_hour else 0.8))
+            cr.set_source_rgba(0.06, 0.48, 0.40, 0.92 if is_hour else 0.36)
+        else:  # Studio Slate minimalist batons
+            r1 = dial_r - (12.5 if is_cardinal else (9.5 if is_hour else 4.2))
+            r2 = dial_r - 2.6
+            cr.set_line_cap(cairo.LINE_CAP_BUTT)
+            cr.set_line_width(2.6 if is_cardinal else (1.8 if is_hour else 0.7))
+            cr.set_source_rgba(0.14, 0.18, 0.24, 0.92 if is_hour else 0.34)
 
         cr.move_to(cx + ca * r1, cy + sa * r1)
         cr.line_to(cx + ca * r2, cy + sa * r2)
         cr.stroke()
 
     if face == 0:
-        num_r = r_face - 17.5
+        num_r = dial_r - 17.5
         for txt, deg in (("12", -90), ("3", 0), ("6", 90), ("9", 180)):
             rad = math.radians(deg)
             _draw_pango_text(
@@ -1494,7 +2175,7 @@ def draw_clock_dial_static(
             weight=Pango.Weight.SEMIBOLD,
         )
     elif face == 1:
-        num_r = r_face - 16.5
+        num_r = dial_r - 16.5
         for txt, deg in (("XII", -90), ("III", 0), ("VI", 90), ("IX", 180)):
             rad = math.radians(deg)
             _draw_pango_text(
@@ -1507,14 +2188,13 @@ def draw_clock_dial_static(
                 family="Georgia, Noto Serif, DejaVu Serif, serif",
                 weight=Pango.Weight.BOLD,
             )
-        # Small bronze hour pips for intermediate hours
         for hr in (1, 2, 4, 5, 7, 8, 10, 11):
             rad = math.radians(hr * 30 - 90)
             cr.arc(cx + math.cos(rad) * (num_r + 1.2), cy + math.sin(rad) * (num_r + 1.2), 1.5, 0, 2 * math.pi)
             cr.set_source_rgba(0.45, 0.31, 0.12, 0.78)
             cr.fill()
     elif face == 2:
-        num_r = r_face - 17.5
+        num_r = dial_r - 17.5
         for txt, deg in (("12", -90), ("3", 0), ("6", 90), ("9", 180)):
             rad = math.radians(deg)
             _draw_pango_text(
@@ -1528,8 +2208,8 @@ def draw_clock_dial_static(
                 shadow_rgba=(0.06, 0.45, 0.85, 0.78),
                 shadow_dy=0.8,
             )
-    else:  # Dark Chrono
-        num_r = r_face - 17.5
+    elif face == 3:  # Dark Chrono
+        num_r = dial_r - 17.5
         for txt, deg in (("12", -90), ("3", 0), ("6", 90), ("9", 180)):
             rad = math.radians(deg)
             _draw_pango_text(
@@ -1541,7 +2221,6 @@ def draw_clock_dial_static(
                 (0.88, 0.93, 0.98, 0.96),
                 weight=Pango.Weight.BOLD,
             )
-        # Miniature Swiss date aperture above 6 o'clock
         dx, dy_box, dw, dh = cx - 9.5, cy + 16.5, 19.0, 12.5
         _rounded_rect(cr, dx, dy_box, dw, dh, 2.0)
         cr.set_source_rgb(0.03, 0.04, 0.06)
@@ -1559,6 +2238,67 @@ def draw_clock_dial_static(
             family="Consolas, DejaVu Sans Mono, monospace",
             weight=Pango.Weight.BOLD,
         )
+    elif face == 4:  # Traditional Square full 1-12 serif numerals
+        num_r = dial_r - 13.5
+        for hr in range(1, 13):
+            rad = math.radians(hr * 30 - 90)
+            _draw_pango_text(
+                cr,
+                str(hr),
+                cx + math.cos(rad) * num_r,
+                cy + math.sin(rad) * num_r,
+                9.8,
+                (0.22, 0.12, 0.05, 0.96),
+                family="Georgia, Noto Serif, DejaVu Serif, serif",
+                weight=Pango.Weight.BOLD,
+            )
+    elif face == 5:  # Botanical Pearl
+        num_r = dial_r - 16.5
+        for txt, deg in (("XII", -90), ("III", 0), ("VI", 90), ("IX", 180)):
+            rad = math.radians(deg)
+            _draw_pango_text(
+                cr,
+                txt,
+                cx + math.cos(rad) * num_r,
+                cy + math.sin(rad) * num_r,
+                11.4,
+                (0.56, 0.24, 0.36, 0.94),
+                family="Georgia, Noto Serif, DejaVu Serif, serif",
+                weight=Pango.Weight.SEMIBOLD,
+            )
+    elif face == 6:  # Novelty Mint
+        num_r = dial_r - 17.5
+        for txt, deg in (("12", -90), ("3", 0), ("6", 90), ("9", 180)):
+            rad = math.radians(deg)
+            _draw_pango_text(
+                cr,
+                txt,
+                cx + math.cos(rad) * num_r,
+                cy + math.sin(rad) * num_r,
+                14.0,
+                (0.05, 0.42, 0.35, 0.96),
+                weight=Pango.Weight.BOLD,
+            )
+    # face == 7 (Studio Slate) intentionally has clean numeral-free minimalist batons
+
+    # Optional user-configured Win7 Clock Name label
+    label_txt = (clock_name or "").strip()
+    if label_txt:
+        label_y = cy - 17.5 if face == 3 else cy + 20.5
+        lbl_col = (
+            (0.92, 0.98, 1.0, 0.92)
+            if face in (2, 3)
+            else (0.18, 0.26, 0.36, 0.88)
+        )
+        _draw_pango_text(
+            cr,
+            label_txt[:18],
+            cx,
+            label_y,
+            7.8,
+            lbl_col,
+            weight=Pango.Weight.SEMIBOLD,
+        )
 
     cr.restore()
 
@@ -1569,6 +2309,8 @@ def draw_clock_hands_and_glare(
     h: float,
     face_index: int,
     now: datetime.datetime,
+    *,
+    show_seconds: bool = True,
 ) -> None:
     """Render dynamic clock hands, center hub pin, and sapphire dome glare into (w, h)."""
     base = 156.0
@@ -1583,7 +2325,7 @@ def draw_clock_hands_and_glare(
 
     # 5. Clock hands (with realistic cast drop shadow on dial)
     sec = now.second
-    minute = now.minute + sec / 60.0
+    minute = now.minute + (sec / 60.0 if show_seconds else 0.0)
     hour = (now.hour % 12) + minute / 60.0
 
     ang_hr = math.radians(hour * 30.0 - 90.0)
@@ -1600,7 +2342,6 @@ def draw_clock_hands_and_glare(
         stripe_rgba: tuple[float, float, float, float] | None = None,
         ornate_ring: bool = False,
     ) -> None:
-        # Soft cast shadow
         cr.save()
         cr.translate(cx + 1.4, cy + 2.0)
         cr.rotate(angle)
@@ -1614,7 +2355,6 @@ def draw_clock_hands_and_glare(
         cr.fill()
         cr.restore()
 
-        # Actual hand body
         cr.save()
         cr.translate(cx, cy)
         cr.rotate(angle)
@@ -1655,38 +2395,56 @@ def draw_clock_hands_and_glare(
         _draw_tapered_hand(ang_hr, 32.0, 10.0, 3.5, 1.8, (0.96, 0.99, 1.0, 0.98), (0.64, 0.92, 1.0, 0.75))
         _draw_tapered_hand(ang_min, 45.0, 12.0, 2.8, 1.3, (0.96, 0.99, 1.0, 0.98), (0.64, 0.92, 1.0, 0.75))
         sec_col = (0.42, 0.92, 1.0, 0.98)
-    else:
+    elif face == 3:
         _draw_tapered_hand(ang_hr, 31.5, 10.0, 3.8, 2.0, (0.82, 0.87, 0.93, 0.98), (0.28, 0.84, 1.0, 0.90))
         _draw_tapered_hand(ang_min, 45.0, 12.0, 3.0, 1.5, (0.86, 0.90, 0.96, 0.98), (0.28, 0.84, 1.0, 0.90))
         sec_col = (1.0, 0.20, 0.16, 0.98)
+    elif face == 4:
+        _draw_tapered_hand(ang_hr, 28.5, 8.5, 3.4, 1.4, (0.15, 0.10, 0.07, 0.98), ornate_ring=True)
+        _draw_tapered_hand(ang_min, 41.0, 10.5, 2.6, 1.1, (0.17, 0.12, 0.08, 0.98), ornate_ring=True)
+        sec_col = (0.76, 0.54, 0.16, 0.96)
+    elif face == 5:
+        _draw_tapered_hand(ang_hr, 31.0, 9.5, 3.2, 1.4, (0.58, 0.24, 0.36, 0.96), (0.98, 0.88, 0.92, 0.72))
+        _draw_tapered_hand(ang_min, 44.0, 11.5, 2.5, 1.1, (0.62, 0.28, 0.40, 0.96), (0.98, 0.88, 0.92, 0.72))
+        sec_col = (0.86, 0.42, 0.56, 0.96)
+    elif face == 6:
+        _draw_tapered_hand(ang_hr, 31.5, 10.0, 3.8, 2.0, (0.04, 0.38, 0.32, 0.98), (0.76, 0.98, 0.92, 0.72))
+        _draw_tapered_hand(ang_min, 44.5, 12.0, 3.0, 1.5, (0.05, 0.44, 0.36, 0.98), (0.76, 0.98, 0.92, 0.72))
+        sec_col = (0.96, 0.44, 0.10, 0.98)
+    else:  # 7: Studio Slate
+        _draw_tapered_hand(ang_hr, 33.0, 10.0, 3.2, 2.2, (0.12, 0.14, 0.18, 0.98))
+        _draw_tapered_hand(ang_min, 46.5, 12.0, 2.4, 1.6, (0.14, 0.17, 0.22, 0.98))
+        sec_col = (0.10, 0.46, 0.88, 0.98)
 
-    # Sweep second hand + counterweight eyelet
-    cr.save()
-    cr.translate(cx + 1.0, cy + 1.6)
-    cr.rotate(ang_sec)
-    cr.move_to(-15.0, 0.0)
-    cr.line_to(47.5, 0.0)
-    cr.set_source_rgba(0.0, 0.0, 0.0, 0.24)
-    cr.set_line_width(1.3)
-    cr.stroke()
-    cr.restore()
+    if show_seconds:
+        # Sweep second hand + counterweight eyelet
+        sec_len = 43.5 if face == 4 else 47.5
+        cr.save()
+        cr.translate(cx + 1.0, cy + 1.6)
+        cr.rotate(ang_sec)
+        cr.move_to(-15.0, 0.0)
+        cr.line_to(sec_len, 0.0)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.24)
+        cr.set_line_width(1.3)
+        cr.stroke()
+        cr.restore()
 
-    cr.save()
-    cr.translate(cx, cy)
-    cr.rotate(ang_sec)
-    cr.set_line_cap(cairo.LINE_CAP_ROUND)
-    cr.move_to(-14.5, 0.0)
-    cr.line_to(47.5, 0.0)
-    cr.set_source_rgba(*sec_col)
-    cr.set_line_width(1.35)
-    cr.stroke()
-    cr.arc(-11.0, 0.0, 2.3, 0, 2 * math.pi)
-    cr.fill()
-    cr.restore()
+        cr.save()
+        cr.translate(cx, cy)
+        cr.rotate(ang_sec)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.move_to(-14.5, 0.0)
+        cr.line_to(sec_len, 0.0)
+        cr.set_source_rgba(*sec_col)
+        cr.set_line_width(1.35)
+        cr.stroke()
+        cr.arc(-11.0, 0.0, 2.3, 0, 2 * math.pi)
+        cr.fill()
+        cr.restore()
 
     # Center sculpted hub pin
     hub = cairo.RadialGradient(cx - 1.5, cy - 1.5, 0.5, cx, cy, 4.8)
-    if face == 1:
+    if face in (1, 4):
         hub.add_color_stop_rgb(0.0, 1.0, 0.94, 0.72)
         hub.add_color_stop_rgb(0.65, 0.74, 0.54, 0.22)
         hub.add_color_stop_rgb(1.0, 0.36, 0.24, 0.08)
@@ -1694,6 +2452,10 @@ def draw_clock_hands_and_glare(
         hub.add_color_stop_rgb(0.0, 1.0, 1.0, 1.0)
         hub.add_color_stop_rgb(0.65, 0.44, 0.82, 1.0)
         hub.add_color_stop_rgb(1.0, 0.10, 0.34, 0.68)
+    elif face == 5:
+        hub.add_color_stop_rgb(0.0, 1.0, 0.96, 0.98)
+        hub.add_color_stop_rgb(0.65, 0.88, 0.62, 0.72)
+        hub.add_color_stop_rgb(1.0, 0.54, 0.24, 0.36)
     else:
         hub.add_color_stop_rgb(0.0, 1.0, 1.0, 1.0)
         hub.add_color_stop_rgb(0.65, 0.66, 0.72, 0.78)
@@ -1707,11 +2469,12 @@ def draw_clock_hands_and_glare(
     cr.fill()
 
     # 6. Curved Sapphire Glass Dome Glare
+    clip_r = r_face - 4.0 if face == 4 else r_face - 0.5
     cr.save()
-    cr.arc(cx, cy, r_face - 0.5, 0, 2 * math.pi)
+    cr.arc(cx, cy, clip_r, 0, 2 * math.pi)
     cr.clip()
 
-    glare_alpha = 0.56 if face in (2, 3) else 0.48
+    glare_alpha = 0.56 if face in (2, 3) else 0.46
     cr.save()
     cr.translate(cx - 8.0, cy - 26.0)
     cr.rotate(-0.26)
@@ -1725,12 +2488,11 @@ def draw_clock_hands_and_glare(
     cr.set_source(glare)
     cr.fill()
 
-    # Subtle bottom-right inner rim reflection + top inner sapphire gleam
-    cr.arc(cx, cy, r_face - 1.2, math.radians(24), math.radians(118))
+    cr.arc(cx, cy, clip_r - 0.8, math.radians(24), math.radians(118))
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.30 if face != 2 else 0.50)
     cr.set_line_width(1.6)
     cr.stroke()
-    cr.arc(cx, cy, r_face - 0.8, math.radians(205), math.radians(335))
+    cr.arc(cx, cy, clip_r - 0.4, math.radians(205), math.radians(335))
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.44 if face != 3 else 0.28)
     cr.set_line_width(1.0)
     cr.stroke()
@@ -1745,14 +2507,174 @@ def draw_clock_artwork(
     h: float,
     face_index: int,
     now: datetime.datetime,
+    *,
+    show_seconds: bool = True,
+    clock_name: str = "",
 ) -> None:
     """Render museum-grade Windows 7 Analog Clock scaled cleanly into (w, h)."""
-    draw_clock_dial_static(cr, w, h, face_index, day=now.day)
-    draw_clock_hands_and_glare(cr, w, h, face_index, now)
+    draw_clock_dial_static(cr, w, h, face_index, day=now.day, clock_name=clock_name)
+    draw_clock_hands_and_glare(cr, w, h, face_index, now, show_seconds=show_seconds)
+
+
+class ClockOptionsDialog(Aero7DialogWindow):
+    """Authentic Windows 7 Clock Options dialog (8 faces, Clock Name, Time Zone, Second Hand)."""
+
+    def __init__(
+        self,
+        parent: Gtk.Window | None,
+        i18n: BaseI18n,
+        *,
+        face_index: int = 0,
+        clock_name: str = "",
+        timezone_name: str = "",
+        show_seconds: bool = True,
+        on_apply: Callable[[int, str, str, bool], None],
+    ) -> None:
+        self.i18n = i18n
+        self._face_index = face_index % CLOCK_FACE_COUNT
+        self._on_apply = on_apply
+        self._tz_entries = list_clock_timezones(i18n.t("clock.opt_tz_local"))
+
+        super().__init__(
+            parent=parent,
+            title=i18n.t("clock.opt_title"),
+            icon_name="aero7-gadgets",
+            width=392,
+            height=-1,
+            modal=True,
+            resizable=False,
+            white_client=True,
+            extra_css=GADGETS_CSS_PATH,
+        )
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.add_css_class("aero7-dialog-body")
+
+        # 1. Interactive 8-Face Carousel Preview (◀ [Clock Dial] ▶)
+        face_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        face_row.set_halign(Gtk.Align.CENTER)
+
+        self.btn_prev_face = Gtk.Button(label="◀")
+        self.btn_prev_face.add_css_class("gadgets-page-btn")
+        self.btn_prev_face.set_valign(Gtk.Align.CENTER)
+        self.btn_prev_face.connect("clicked", lambda _b: self._step_face(-1))
+        face_row.append(self.btn_prev_face)
+
+        self.preview_area = Gtk.DrawingArea()
+        self.preview_area.set_content_width(112)
+        self.preview_area.set_content_height(112)
+        self.preview_area.set_draw_func(self._on_draw_preview)
+        face_row.append(self.preview_area)
+
+        self.btn_next_face = Gtk.Button(label="▶")
+        self.btn_next_face.add_css_class("gadgets-page-btn")
+        self.btn_next_face.set_valign(Gtk.Align.CENTER)
+        self.btn_next_face.connect("clicked", lambda _b: self._step_face(1))
+        face_row.append(self.btn_next_face)
+        body.append(face_row)
+
+        self.lbl_face_info = Gtk.Label(xalign=0.5)
+        self.lbl_face_info.add_css_class("aero7-dialog-sub")
+        body.append(self.lbl_face_info)
+
+        # 2. Clock Name entry
+        name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl_name = Gtk.Label(label=i18n.t("clock.opt_name"), xalign=0.0)
+        lbl_name.add_css_class("aero7-dialog-message")
+        lbl_name.set_size_request(96, -1)
+        name_row.append(lbl_name)
+
+        self.name_entry = Gtk.Entry()
+        self.name_entry.add_css_class("aero7-dialog-entry")
+        self.name_entry.set_hexpand(True)
+        self.name_entry.set_placeholder_text(i18n.t("clock.opt_name_placeholder"))
+        self.name_entry.set_text(clock_name or "")
+        self.name_entry.connect("changed", lambda _e: self.preview_area.queue_draw())
+        name_row.append(self.name_entry)
+        body.append(name_row)
+
+        # 3. Time Zone selector (stdlib zoneinfo)
+        tz_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl_tz = Gtk.Label(label=i18n.t("clock.opt_tz"), xalign=0.0)
+        lbl_tz.add_css_class("aero7-dialog-message")
+        lbl_tz.set_size_request(96, -1)
+        tz_row.append(lbl_tz)
+
+        tz_labels = [lbl for _tz_id, lbl in self._tz_entries]
+        self.tz_dropdown = Gtk.DropDown(model=Gtk.StringList.new(tz_labels))
+        self.tz_dropdown.add_css_class("aero7-slide-dropdown")
+        self.tz_dropdown.set_hexpand(True)
+        sel_tz = 0
+        for i, (tz_id, _lbl) in enumerate(self._tz_entries):
+            if tz_id == (timezone_name or ""):
+                sel_tz = i
+                break
+        self.tz_dropdown.set_selected(sel_tz)
+        self.tz_dropdown.connect("notify::selected", lambda *_a: self.preview_area.queue_draw())
+        tz_row.append(self.tz_dropdown)
+        body.append(tz_row)
+
+        # 4. Show the second hand checkbox
+        self.chk_show_sec = Gtk.CheckButton(label=i18n.t("clock.opt_show_sec"))
+        self.chk_show_sec.set_active(bool(show_seconds))
+        self.chk_show_sec.connect("toggled", lambda _c: self.preview_area.queue_draw())
+        body.append(self.chk_show_sec)
+
+        self.client_box.append(body)
+        self.add_footer_buttons(
+            [
+                (i18n.t("btn.ok"), self._on_ok_clicked, True),
+                (i18n.t("btn.cancel"), self.close, False),
+            ]
+        )
+        self._sync_face_label()
+
+    def _selected_timezone(self) -> str:
+        idx = int(self.tz_dropdown.get_selected())
+        if 0 <= idx < len(self._tz_entries):
+            return self._tz_entries[idx][0]
+        return ""
+
+    def _step_face(self, delta: int) -> None:
+        self._face_index = (self._face_index + delta) % CLOCK_FACE_COUNT
+        self._sync_face_label()
+        self.preview_area.queue_draw()
+
+    def _sync_face_label(self) -> None:
+        face_name = self.i18n.t(f"clock.face.{self._face_index}")
+        self.lbl_face_info.set_text(
+            self.i18n.t(
+                "clock.opt_face_counter",
+                cur=self._face_index + 1,
+                total=CLOCK_FACE_COUNT,
+                name=face_name,
+            )
+        )
+
+    def _on_draw_preview(self, _a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        now = get_clock_now(self._selected_timezone())
+        draw_clock_artwork(
+            cr,
+            float(w),
+            float(h),
+            self._face_index,
+            now,
+            show_seconds=bool(self.chk_show_sec.get_active()),
+            clock_name=self.name_entry.get_text().strip(),
+        )
+
+    def _on_ok_clicked(self) -> None:
+        self._on_apply(
+            self._face_index,
+            self.name_entry.get_text().strip(),
+            self._selected_timezone(),
+            bool(self.chk_show_sec.get_active()),
+        )
+        self.close()
 
 
 class ClockGadget(Gtk.Box):
-    """Interactive 156x156 Windows 7 Analog Clock gadget with 4 classic faces."""
+    """Interactive 156x156 Windows 7 Analog Clock gadget with 8 classic faces & options."""
 
     GADGET_ID = "clock"
 
@@ -1761,22 +2683,31 @@ class ClockGadget(Gtk.Box):
         i18n: BaseI18n,
         *,
         face_index: int = 0,
+        clock_name: str = "",
+        timezone_name: str = "",
+        show_seconds: bool = True,
         size: int = 156,
         interactive: bool = True,
         on_face_changed: Callable[[int], None] | None = None,
+        on_options_changed: Callable[[int, str, str, bool], None] | None = None,
         on_open_gallery: Callable[[], None] | None = None,
         on_close: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.i18n = i18n
         self.face_index = face_index % CLOCK_FACE_COUNT
+        self.clock_name = (clock_name or "").strip()
+        self.timezone_name = (timezone_name or "").strip()
+        self.show_seconds = bool(show_seconds)
         self._on_face_changed = on_face_changed
+        self._on_options_changed = on_options_changed
         self._on_open_gallery = on_open_gallery
         self._on_close = on_close
+        self._options_dialog: ClockOptionsDialog | None = None
         self._timer_id = 0
-        self._last_sec = -1
+        self._last_tick_key: tuple[int, int] = (-1, -1)
         self._dial_cache_surface: cairo.ImageSurface | None = None
-        self._dial_cache_key: tuple[int, int, int, int] | None = None
+        self._dial_cache_key: tuple[int, int, int, int, str] | None = None
 
         self.area = Gtk.DrawingArea()
         self.area.set_content_width(size)
@@ -1791,11 +2722,11 @@ class ClockGadget(Gtk.Box):
 
         self.connect("map", self._on_map)
         self.connect("unmap", self._on_unmap)
-        self.connect("destroy", self._on_unmap)
+        self.connect("destroy", self._on_destroy)
 
     def _on_map(self, *_args) -> None:
         if self._timer_id == 0:
-            self._last_sec = -1
+            self._last_tick_key = (-1, -1)
             self._timer_id = GLib.timeout_add(1000, self._on_tick)
             self.area.queue_draw()
 
@@ -1806,30 +2737,48 @@ class ClockGadget(Gtk.Box):
         self._dial_cache_surface = None
         self._dial_cache_key = None
 
+    def _on_destroy(self, *_args) -> None:
+        self._on_unmap()
+        if self._options_dialog is not None:
+            try:
+                self._options_dialog.close()
+            except Exception:
+                pass
+            self._options_dialog = None
+
     def _on_tick(self) -> bool:
-        sec = datetime.datetime.now().second
-        if sec != self._last_sec:
-            self._last_sec = sec
+        now = get_clock_now(self.timezone_name)
+        tick_key = (now.minute, now.second if self.show_seconds else 0)
+        if tick_key != self._last_tick_key:
+            self._last_tick_key = tick_key
             self.area.queue_draw()
         return True
 
     def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
-        now = datetime.datetime.now()
+        now = get_clock_now(self.timezone_name)
         face = self.face_index % CLOCK_FACE_COUNT
         day_key = now.day if face == 3 else 0
-        cache_key = (w, h, face, day_key)
+        cache_key = (w, h, face, day_key, self.clock_name)
         if (self._dial_cache_surface is None or self._dial_cache_key != cache_key) and w > 0 and h > 0:
             surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
             dcr = cairo.Context(surf)
-            draw_clock_dial_static(dcr, float(w), float(h), face, day=now.day)
+            draw_clock_dial_static(dcr, float(w), float(h), face, day=now.day, clock_name=self.clock_name)
             self._dial_cache_surface = surf
             self._dial_cache_key = cache_key
         if self._dial_cache_surface is not None:
             cr.set_source_surface(self._dial_cache_surface, 0.0, 0.0)
             cr.paint()
-            draw_clock_hands_and_glare(cr, float(w), float(h), face, now)
+            draw_clock_hands_and_glare(cr, float(w), float(h), face, now, show_seconds=self.show_seconds)
         else:
-            draw_clock_artwork(cr, float(w), float(h), face, now)
+            draw_clock_artwork(
+                cr,
+                float(w),
+                float(h),
+                face,
+                now,
+                show_seconds=self.show_seconds,
+                clock_name=self.clock_name,
+            )
 
     def set_face(self, idx: int) -> None:
         self.face_index = idx % CLOCK_FACE_COUNT
@@ -1839,22 +2788,85 @@ class ClockGadget(Gtk.Box):
         if self._on_face_changed:
             self._on_face_changed(self.face_index)
 
+    def apply_options(
+        self,
+        face_index: int,
+        clock_name: str,
+        timezone_name: str,
+        show_seconds: bool,
+        *,
+        notify: bool = True,
+    ) -> None:
+        self.face_index = face_index % CLOCK_FACE_COUNT
+        self.clock_name = (clock_name or "").strip()
+        self.timezone_name = (timezone_name or "").strip()
+        self.show_seconds = bool(show_seconds)
+        self._dial_cache_surface = None
+        self._dial_cache_key = None
+        self._last_tick_key = (-1, -1)
+        self.area.queue_draw()
+        if notify:
+            if self._on_options_changed:
+                self._on_options_changed(
+                    self.face_index,
+                    self.clock_name,
+                    self.timezone_name,
+                    self.show_seconds,
+                )
+            elif self._on_face_changed:
+                self._on_face_changed(self.face_index)
+
+    def open_options_dialog(self) -> None:
+        if self._options_dialog is not None:
+            self._options_dialog.present()
+            return
+        root = self.get_root()
+        parent = root if isinstance(root, Gtk.Window) else None
+
+        def _on_apply(face: int, name: str, tz: str, show_sec: bool) -> None:
+            self.apply_options(face, name, tz, show_sec, notify=True)
+
+        dlg = ClockOptionsDialog(
+            parent,
+            self.i18n,
+            face_index=self.face_index,
+            clock_name=self.clock_name,
+            timezone_name=self.timezone_name,
+            show_seconds=self.show_seconds,
+            on_apply=_on_apply,
+        )
+        self._options_dialog = dlg
+        dlg.connect("destroy", lambda *_a: setattr(self, "_options_dialog", None))
+        dlg.present()
+
     def cycle_style(self) -> None:
         self.set_face(self.face_index + 1)
 
     def refresh_i18n(self) -> None:
+        if self._options_dialog is not None:
+            self._options_dialog.set_dialog_title(self.i18n.t("clock.opt_title"))
         self.area.queue_draw()
 
     def _build_context_menu(self, pop: Win32MenuPopover) -> None:
-        for i in range(CLOCK_FACE_COUNT):
-            _add_pop_item(
-                pop,
-                self.i18n.t(f"clock.face.{i}"),
-                lambda idx=i: self.set_face(idx),
-                checked=(self.face_index == i),
-                radio=True,
-            )
+        def _build_faces_sub(sub: Win32MenuPopover) -> None:
+            for i in range(CLOCK_FACE_COUNT):
+                _add_pop_item(
+                    sub,
+                    self.i18n.t(f"clock.face.{i}"),
+                    lambda idx=i: self.set_face(idx),
+                    checked=(self.face_index == i),
+                    radio=True,
+                )
+
+        pop.add_submenu(self.i18n.t("menu.clock_face"), _build_faces_sub)
+        _add_pop_item(
+            pop,
+            self.i18n.t("menu.clock_options"),
+            self.open_options_dialog,
+            icon_name="emblem-system-symbolic",
+        )
         pop.add_separator()
+        _append_floating_window_menu_items(self, pop, self.i18n)
         if self._on_open_gallery:
             _add_pop_item(pop, self.i18n.t("menu.gallery"), self._on_open_gallery, icon_name="aero7-gadgets")
         if self._on_close:
@@ -2469,6 +3481,7 @@ class CpuMeterGadget(Gtk.Box):
                 radio=True,
             )
         pop.add_separator()
+        _append_floating_window_menu_items(self, pop, self.i18n)
         if self._on_open_gallery:
             _add_pop_item(pop, self.i18n.t("menu.gallery"), self._on_open_gallery, icon_name="aero7-gadgets")
         if self._on_close:
@@ -3082,6 +4095,7 @@ class CalendarGadget(Gtk.Box):
         )
         _add_pop_item(pop, self.i18n.t("menu.cal_today"), self.jump_today, icon_name="go-jump-symbolic")
         pop.add_separator()
+        _append_floating_window_menu_items(self, pop, self.i18n)
         if self._on_open_gallery:
             _add_pop_item(pop, self.i18n.t("menu.gallery"), self._on_open_gallery, icon_name="aero7-gadgets")
         if self._on_close:
@@ -3268,10 +4282,19 @@ class StickyNoteGadget(Gtk.Box):
         self.text_view.set_vexpand(True)
 
         self.buffer = self.text_view.get_buffer()
+        self._tag_bold = self.buffer.create_tag("bold", weight=Pango.Weight.BOLD)
+        self._tag_italic = self.buffer.create_tag("italic", style=Pango.Style.ITALIC)
+        self._tag_underline = self.buffer.create_tag("underline", underline=Pango.Underline.SINGLE)
         self._loading = True
         self.buffer.set_text(initial_text)
         self._loading = False
         self.buffer.connect("changed", self._on_text_changed)
+
+        # Classic Win7 Sticky Notes rich formatting shortcuts (Ctrl+B/I/U, Ctrl+Shift+L bullets)
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key_ctrl.connect("key-pressed", self._on_note_key_pressed)
+        self.text_view.add_controller(key_ctrl)
 
         scroll.set_child(self.text_view)
         self.append(scroll)
@@ -3330,6 +4353,70 @@ class StickyNoteGadget(Gtk.Box):
         if self.btn_close is not None:
             self.btn_close.set_tooltip_text(self.i18n.t("tip.close"))
 
+    def _toggle_format_tag(self, tag: Gtk.TextTag) -> None:
+        bounds = self.buffer.get_selection_bounds()
+        if not bounds:
+            ins = self.buffer.get_iter_at_mark(self.buffer.get_insert())
+            start = ins.copy()
+            end = ins.copy()
+            start.set_line_offset(0)
+            if not end.ends_line():
+                end.forward_to_line_end()
+        else:
+            start, end = bounds
+        if start.compare(end) == 0:
+            return
+        if start.has_tag(tag):
+            self.buffer.remove_tag(tag, start, end)
+        else:
+            self.buffer.apply_tag(tag, start, end)
+
+    def _toggle_bullets_shortcut(self) -> None:
+        bounds = self.buffer.get_selection_bounds()
+        if bounds:
+            start, end = bounds
+        else:
+            ins = self.buffer.get_iter_at_mark(self.buffer.get_insert())
+            start = ins.copy()
+            end = ins.copy()
+        start.set_line_offset(0)
+        if not end.ends_line():
+            end.forward_to_line_end()
+        orig = self.buffer.get_text(start, end, True)
+        updated = toggle_bullet_lines(orig)
+        if updated != orig:
+            self.buffer.begin_user_action()
+            self.buffer.delete(start, end)
+            self.buffer.insert(start, updated)
+            self.buffer.end_user_action()
+
+    def _on_note_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        alt = bool(state & Gdk.ModifierType.ALT_MASK)
+        shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+        if not ctrl or alt:
+            return False
+        lk = Gdk.keyval_to_lower(keyval)
+        if not shift and lk == Gdk.KEY_b:
+            self._toggle_format_tag(self._tag_bold)
+            return True
+        if not shift and lk == Gdk.KEY_i:
+            self._toggle_format_tag(self._tag_italic)
+            return True
+        if not shift and lk == Gdk.KEY_u:
+            self._toggle_format_tag(self._tag_underline)
+            return True
+        if shift and lk == Gdk.KEY_l:
+            self._toggle_bullets_shortcut()
+            return True
+        return False
+
     def _build_context_menu(self, pop: Win32MenuPopover) -> None:
         for col_key in STICKY_COLOR_ORDER:
             _add_pop_item(
@@ -3341,6 +4428,7 @@ class StickyNoteGadget(Gtk.Box):
                 swatch_hex=STICKY_PALETTES[col_key]["swatch"],
             )
         pop.add_separator()
+        _append_floating_window_menu_items(self, pop, self.i18n)
         if self._on_new_note:
             _add_pop_item(pop, self.i18n.t("menu.new_note"), self._trigger_new_note, icon_name="list-add-symbolic")
         if self._on_open_gallery:
@@ -4444,6 +5532,7 @@ class SlideShowGadget(Gtk.Box):
             icon_name="view-refresh-symbolic",
         )
         pop.add_separator()
+        _append_floating_window_menu_items(self, pop, self.i18n)
         if self._on_open_gallery:
             _add_pop_item(pop, self.i18n.t("menu.gallery"), self._on_open_gallery, icon_name="aero7-gadgets")
         if self._on_close:
@@ -4592,6 +5681,8 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
       smoothly draggable on Wayland with zero titlebar and zero rectangular backdrop.
     - Window title always embeds `[aero7-gadget-float]` so Mutter's `windowGlass.js`
       skips rectangular glass blur behind circular/shaped gadgets.
+    - Integrates with `org.aero7.ShellBridge` over async session D-Bus for Wayland
+      `MoveWindow`, `GetWindowGeometry`, and `SetWindowAbove` (Always on top).
     """
 
     def __init__(
@@ -4603,8 +5694,13 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         *,
         instance_key: str,
         saved_position: tuple[int, int] | None = None,
+        opacity: float = 1.0,
+        always_on_top: bool = False,
         on_cycle_style: Callable[[], None] | None = None,
         on_new_note: Callable[[], None] | None = None,
+        on_opacity_changed: Callable[[str, float], None] | None = None,
+        on_always_on_top_changed: Callable[[str, bool], None] | None = None,
+        on_position_changed: Callable[[str, int, int], None] | None = None,
         on_closed: Callable[[str], None] | None = None,
     ) -> None:
         ensure_aero7_css(GADGETS_CSS_PATH)
@@ -4614,11 +5710,23 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         self.gadget = gadget
         self.instance_key = instance_key
         self.saved_position = saved_position
+        self.opacity_value: float = clamp_gadget_opacity(opacity)
+        self.always_on_top: bool = bool(always_on_top)
+        self._on_opacity_changed = on_opacity_changed
+        self._on_always_on_top_changed = on_always_on_top_changed
+        self._on_position_changed = on_position_changed
         self._on_closed = on_closed
+        self._spawn_pos_timer_id: int = 0
+        self._geom_sync_timer_id: int = 0
+        self._spawn_applied: bool = False
+
+        # Bind back-reference so gadget context menus always resolve this window
+        setattr(gadget, "_floating_win", self)
 
         self.set_decorated(False)
         self.set_resizable(False)
         self.add_css_class("aero7-gadget-float")
+        self.set_opacity(self.opacity_value)
 
         self.host = GadgetHoverContainer(
             gadget,
@@ -4632,19 +5740,154 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         )
         self.set_child(self.host)
 
+        # Debounced Wayland geometry sync after drags / focus transitions
+        self.connect("notify::is-active", self._on_active_changed)
+        mot = Gtk.EventControllerMotion()
+        mot.connect("leave", self._on_pointer_leave_window)
+        self.add_controller(mot)
+
         self.refresh_i18n()
+        self.connect("map", self._on_map)
         self.connect("close-request", self._on_close_request)
+        self.connect("destroy", self._on_destroy)
+
+    @property
+    def opacity_percent(self) -> int:
+        return opacity_to_percent(self.opacity_value)
+
+    def _get_dbus_conn(self) -> Any | None:
+        try:
+            app = self.get_application()
+            if app is not None and hasattr(app, "get_dbus_connection"):
+                return app.get_dbus_connection()
+        except Exception:
+            pass
+        return None
+
+    def shell_window_id(self) -> str:
+        title = ""
+        try:
+            title = self.get_title() or ""
+        except Exception:
+            title = ""
+        return title or f"{self.instance_key} {FLOAT_TITLE_TAG}"
+
+    def set_gadget_opacity(self, opacity: float, *, persist: bool = True) -> None:
+        self.opacity_value = clamp_gadget_opacity(opacity)
+        try:
+            self.set_opacity(self.opacity_value)
+        except Exception:
+            pass
+        if persist and self._on_opacity_changed:
+            self._on_opacity_changed(self.instance_key, self.opacity_value)
+
+    def set_always_on_top(self, above: bool, *, persist: bool = True) -> None:
+        self.always_on_top = bool(above)
+        shell_bridge_set_window_above(
+            self.shell_window_id(),
+            self.always_on_top,
+            dbus_conn=self._get_dbus_conn(),
+        )
+        if persist and self._on_always_on_top_changed:
+            self._on_always_on_top_changed(self.instance_key, self.always_on_top)
+
+    def toggle_always_on_top(self) -> None:
+        self.set_always_on_top(not self.always_on_top, persist=True)
+
+    def sync_position_from_shell(self) -> None:
+        """Query live Wayland coordinates from org.aero7.ShellBridge and persist them."""
+
+        def _on_geom(x: int, y: int, _w: int, _h: int) -> None:
+            self.saved_position = (x, y)
+            if self._on_position_changed:
+                self._on_position_changed(self.instance_key, x, y)
+
+        shell_bridge_get_window_geometry(
+            self.shell_window_id(),
+            _on_geom,
+            dbus_conn=self._get_dbus_conn(),
+        )
+
+    def _schedule_geom_sync(self, delay_ms: int = 350) -> None:
+        if self._geom_sync_timer_id:
+            try:
+                GLib.source_remove(self._geom_sync_timer_id)
+            except Exception:
+                pass
+            self._geom_sync_timer_id = 0
+
+        def _run() -> bool:
+            self._geom_sync_timer_id = 0
+            self.sync_position_from_shell()
+            return False
+
+        self._geom_sync_timer_id = GLib.timeout_add(delay_ms, _run)
+
+    def _on_map(self, *_args: Any) -> None:
+        if self._spawn_applied:
+            return
+        self._spawn_applied = True
+        if self._spawn_pos_timer_id:
+            try:
+                GLib.source_remove(self._spawn_pos_timer_id)
+            except Exception:
+                pass
+            self._spawn_pos_timer_id = 0
+
+        def _apply_initial_shell_state() -> bool:
+            self._spawn_pos_timer_id = 0
+            win_id = self.shell_window_id()
+            conn = self._get_dbus_conn()
+            if self.saved_position is not None:
+                sx, sy = self.saved_position
+                shell_bridge_move_window(win_id, sx, sy, dbus_conn=conn)
+            if self.always_on_top:
+                shell_bridge_set_window_above(win_id, True, dbus_conn=conn)
+            return False
+
+        self._spawn_pos_timer_id = GLib.timeout_add(120, _apply_initial_shell_state)
+
+    def _on_active_changed(self, *_args: Any) -> None:
+        if self._spawn_applied:
+            self._schedule_geom_sync(320)
+
+    def _on_pointer_leave_window(self, *_args: Any) -> None:
+        if self._spawn_applied:
+            self._schedule_geom_sync(420)
+
+    def _clear_timers(self) -> None:
+        if self._spawn_pos_timer_id:
+            try:
+                GLib.source_remove(self._spawn_pos_timer_id)
+            except Exception:
+                pass
+            self._spawn_pos_timer_id = 0
+        if self._geom_sync_timer_id:
+            try:
+                GLib.source_remove(self._geom_sync_timer_id)
+            except Exception:
+                pass
+            self._geom_sync_timer_id = 0
 
     def _on_close_request(self, *_args) -> bool:
+        self._clear_timers()
+        self.sync_position_from_shell()
         if isinstance(self.gadget, StickyNoteGadget):
             self.gadget.flush_save()
         if self._on_closed:
             self._on_closed(self.instance_key)
         return False
 
+    def _on_destroy(self, *_args: Any) -> None:
+        self._clear_timers()
+
     def refresh_i18n(self) -> None:
         name = self.i18n.t(f"gadget.{self.gadget_kind}.name")
-        self.set_title(f"{name} {FLOAT_TITLE_TAG}")
+        if self.instance_key.startswith("notes:"):
+            short_id = self.instance_key.split(":", 1)[1][:6]
+            self.set_title(f"{name} [{short_id}] {FLOAT_TITLE_TAG}")
+        else:
+            self.set_title(f"{name} {FLOAT_TITLE_TAG}")
         self.host.refresh_i18n()
         if hasattr(self.gadget, "refresh_i18n"):
             self.gadget.refresh_i18n()

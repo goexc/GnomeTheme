@@ -338,11 +338,11 @@ export function getMonitorMetrics(monitor, settings) {
     const smPadLogical = clamp(Math.round(6.4 * density), 6, 9);
     const smGapLogical = clamp(Math.round(1.6 * density), 2, 3);
     const smRightPadLeftLogical = Math.max(4, smPadLogical - 2);
-    const smAvatarLogical = clamp(Math.round(54.4 * density), 48, 76);
-    const smAvatarOverhangLogical = clamp(Math.round(24 * density), 20, 34);
+    const smAvatarLogical = clamp(Math.round(58.4 * density), 52, 80);
+    const smAvatarOverhangLogical = clamp(Math.round(26 * density), 22, 36);
     const smAppIconLogical = clamp(Math.round(32 * density), 28, 44);
     const smMaxShellHLogical = Math.max(380, logicalHeight - logicalTaskbarHeight - smAvatarOverhangLogical - 20);
-    const smTargetShellHLogical = clamp(Math.round(457.6 * density), 410, 660);
+    const smTargetShellHLogical = clamp(Math.round(472 * density), 424, 672);
     const smShellHLogical = Math.min(smTargetShellHLogical, smMaxShellHLogical);
     const smSearchBoxHLogical = clamp(Math.round(28 * density), 24, 40);
     const smPowerMainWLogical = clamp(Math.round(68.8 * density), 62, 98);

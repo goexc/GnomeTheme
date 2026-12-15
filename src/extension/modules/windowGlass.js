@@ -505,6 +505,7 @@ export class AeroWindowGlassManager {
         this._entries = new Map(); // MetaWindowActor -> entry
         this._pendingIdentityWatches = new Map(); // MetaWindowActor -> late-identity watcher
         this._grabbedActors = new Set(); // M16.3: actors undergoing interactive move/resize
+        this._sizeChangingActors = new Map(); // M19-A: actors in maximize/unmaximize size-change transition
         this._closingContainers = new Set(); // M16.3: containers running close fade-out
         this._signals = [];
         this._enabled = false;
@@ -675,6 +676,19 @@ export class AeroWindowGlassManager {
             if (entry)
                 this._syncEntry(entry);
         });
+        sub(global.window_manager, 'size-change', (_wm, actor, whichChange) => {
+            if (!actor || actor.is_finalized?.())
+                return;
+            if (
+                whichChange !== Meta.SizeChange.MAXIMIZE &&
+                whichChange !== Meta.SizeChange.UNMAXIMIZE
+            )
+                return;
+            this._markSizeChange(actor);
+            const entry = this._entries.get(actor);
+            if (entry)
+                this._syncEntry(entry);
+        });
         sub(global.display, 'restacked', () => this._syncAllZOrder());
         sub(global.display, 'notify::focus-window', () => this._syncAll());
         sub(global.workspace_manager, 'active-workspace-changed', () => {
@@ -704,6 +718,37 @@ export class AeroWindowGlassManager {
             for (const actor of global.get_window_actors())
                 this._trackActor(actor);
         }
+    }
+
+    _clearSizeChange(actor) {
+        const tid = this._sizeChangingActors.get(actor);
+        if (tid) {
+            try { GLib.Source.remove(tid); } catch (_e) { /* ignore */ }
+        }
+        this._sizeChangingActors.delete(actor);
+    }
+
+    _clearAllSizeChanges() {
+        for (const tid of this._sizeChangingActors.values()) {
+            if (tid) {
+                try { GLib.Source.remove(tid); } catch (_e) { /* ignore */ }
+            }
+        }
+        this._sizeChangingActors.clear();
+    }
+
+    _markSizeChange(actor) {
+        if (!actor || actor.is_finalized?.())
+            return;
+        this._clearSizeChange(actor);
+        const tid = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 280, () => {
+            this._sizeChangingActors.delete(actor);
+            const entry = this._entries.get(actor);
+            if (entry && !entry.destroyed)
+                this._syncEntry(entry);
+            return GLib.SOURCE_REMOVE;
+        });
+        this._sizeChangingActors.set(actor, tid);
     }
 
     _refreshAllWorkspaceMembership() {
@@ -1123,6 +1168,8 @@ export class AeroWindowGlassManager {
             lastScaleY: 1.0,
             lastTransX: 0,
             lastTransY: 0,
+            lastPvX: 0,
+            lastPvY: 0,
             winSignals: [],
             actorSignals: [],
         };
@@ -1135,6 +1182,8 @@ export class AeroWindowGlassManager {
             'notify::fullscreen',
             'notify::appears-focused',
             'notify::shaded',
+            'notify::maximized-horizontally',
+            'notify::maximized-vertically',
         ]) {
             try {
                 entry.winSignals.push(win.connect(sig, onUpdate));
@@ -1233,16 +1282,21 @@ export class AeroWindowGlassManager {
                 isFullscreen ||
                 isShaded;
 
-            // M16.3: Mirror mild DWM open/close scale transitions (0.86..1.15) directly onto the
-            // glass container instead of hard-hiding it, eliminating the map glass pop-in flash.
-            // Hide only during extreme transforms (minimize fly-away, Overview zoom).
+            // M16.3 + M19-A: Mirror mild DWM open/close/maximize/unmaximize scale transitions
+            // (0.86..1.15) directly onto the glass container instead of hard-hiding it, eliminating
+            // map and size-change glass flicker. Hide only during extreme transforms (minimize
+            // fly-away, Overview zoom).
             const sx = actor.scale_x ?? 1.0;
             const sy = actor.scale_y ?? 1.0;
             const tx = actor.translation_x ?? 0;
             const ty = actor.translation_y ?? 0;
+            const isSizeChanging = this._sizeChangingActors.has(actor);
+            const scaleInSyncRange =
+                sx >= 0.86 && sy >= 0.86 && sx <= 1.15 && sy <= 1.15;
+            const transLimit = isSizeChanging && scaleInSyncRange ? 4096 : 24;
             const extremeTransform =
-                sx < 0.86 || sy < 0.86 || sx > 1.15 || sy > 1.15 ||
-                Math.abs(tx) > 24 || Math.abs(ty) > 24;
+                !scaleInSyncRange ||
+                Math.abs(tx) > transLimit || Math.abs(ty) > transLimit;
 
             const shouldShow =
                 !hardSuspended &&
@@ -1324,11 +1378,15 @@ export class AeroWindowGlassManager {
             const maxChanged = maximized !== entry.lastMaximized;
             const focusChanged = focused !== entry.lastFocused;
             const grabChanged = isGrabbed !== entry.lastGrabbed;
+            const isScaled = Math.abs(sx - 1.0) > 0.0005 || Math.abs(sy - 1.0) > 0.0005;
+            const [pvX, pvY] = isScaled ? this._readPivotPoint(actor) : [0, 0];
             const transformChanged =
                 sx !== entry.lastScaleX ||
                 sy !== entry.lastScaleY ||
                 tx !== entry.lastTransX ||
-                ty !== entry.lastTransY;
+                ty !== entry.lastTransY ||
+                pvX !== entry.lastPvX ||
+                pvY !== entry.lastPvY;
             const becameVisible = !entry.lastVisible;
             const needsEffectRestore =
                 (hasBlur && (!entry.blurEffect || !entry.blurEffect.enabled)) ||
@@ -1405,8 +1463,7 @@ export class AeroWindowGlassManager {
             }
 
             if (transformChanged || sizeChanged || maxChanged || becameVisible) {
-                if (Math.abs(sx - 1.0) > 0.0005 || Math.abs(sy - 1.0) > 0.0005) {
-                    const [pvX, pvY] = this._readPivotPoint(actor);
+                if (isScaled) {
                     const adjPvY = contH > 0 && contH !== bh ? (pvY * bh) / contH : pvY;
                     container.set_pivot_point(pvX, adjPvY);
                 } else {
@@ -1461,6 +1518,8 @@ export class AeroWindowGlassManager {
             entry.lastScaleY = sy;
             entry.lastTransX = tx;
             entry.lastTransY = ty;
+            entry.lastPvX = pvX;
+            entry.lastPvY = pvY;
             entry.lastCfgVersion = this._cfgVersion;
             entry.lastX = bx;
             entry.lastY = by;
@@ -1552,6 +1611,7 @@ export class AeroWindowGlassManager {
 
     _untrackActor(actor, animateClose = false) {
         this._grabbedActors.delete(actor);
+        this._clearSizeChange(actor);
         this._clearPendingIdentityWatch(actor);
         const entry = this._entries.get(actor);
         if (!entry)
@@ -1664,6 +1724,7 @@ export class AeroWindowGlassManager {
 
     _clearAllEntries() {
         this._clearAllPendingIdentityWatches();
+        this._clearAllSizeChanges();
         this._grabbedActors.clear();
         for (const item of [...this._closingContainers])
             this._destroyClosingContainer(item);

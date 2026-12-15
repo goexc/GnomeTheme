@@ -32,12 +32,14 @@ from __future__ import annotations
 import dataclasses
 import math
 import os
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -91,12 +93,410 @@ from aero7_window import (  # noqa: E402
     ensure_aero7_css,
     load_app_css,
     make_color_icon,
+    parse_win32_mnemonic,
     show_aero7_confirm_dialog,
     snap_logical_dimension,
 )
 
 
 APP_ID = "org.aero7.TaskManager"
+
+SHELL_BRIDGE_BUS = "org.aero7.ShellBridge"
+SHELL_BRIDGE_PATH = "/org/aero7/ShellBridge"
+SHELL_BRIDGE_IFACE = "org.aero7.ShellBridge"
+
+_SNI_WATCHER_BUS = "org.kde.StatusNotifierWatcher"
+_SNI_WATCHER_PATH = "/StatusNotifierWatcher"
+_SNI_WATCHER_IFACE = "org.kde.StatusNotifierWatcher"
+_SNI_ITEM_IFACE = "org.kde.StatusNotifierItem"
+_SNI_ITEM_PATH = "/StatusNotifierItem"
+_SNI_ITEM_XML = """
+<node>
+  <interface name="org.kde.StatusNotifierItem">
+    <method name="Activate">
+      <arg name="x" type="i" direction="in"/>
+      <arg name="y" type="i" direction="in"/>
+    </method>
+    <method name="SecondaryActivate">
+      <arg name="x" type="i" direction="in"/>
+      <arg name="y" type="i" direction="in"/>
+    </method>
+    <method name="ContextMenu">
+      <arg name="x" type="i" direction="in"/>
+      <arg name="y" type="i" direction="in"/>
+    </method>
+    <method name="Scroll">
+      <arg name="delta" type="i" direction="in"/>
+      <arg name="orientation" type="s" direction="in"/>
+    </method>
+    <property name="Category" type="s" access="read"/>
+    <property name="Id" type="s" access="read"/>
+    <property name="Title" type="s" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <property name="IconName" type="s" access="read"/>
+    <property name="ItemIsMenu" type="b" access="read"/>
+    <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+    <signal name="NewTitle"/>
+    <signal name="NewIcon"/>
+    <signal name="NewToolTip"/>
+    <signal name="NewStatus">
+      <arg name="status" type="s"/>
+    </signal>
+  </interface>
+</node>
+"""
+
+_EXTRA_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "col.ppid": "PPID",
+        "col.type": "Type",
+        "col.cmdline": "Command line",
+        "type.app": "App",
+        "type.background": "Background process",
+        "type.system": "System process",
+        "ctx.select_columns": "Select columns...",
+        "ctx.switch_to": "Switch to",
+        "ctx.restart_proc": "Restart",
+        "ctx.search_online": "Search online",
+        "menu.opt.default_tab": "Set default tab",
+        "menu.opt.default_tab_last": "Last active tab",
+        "menu.view.display_values": "Display values",
+        "menu.view.val_values": "Values",
+        "menu.view.val_percents": "Percents",
+        "footer.open_resmon": "Open Resource Monitor",
+        "dlg.columns.title": "Select columns",
+        "dlg.columns.desc": "Select the columns that will appear on the {tab} page of Task Manager.",
+        "dlg.columns.reset": "Reset defaults",
+        "dlg.resmon.title": "Resource Monitor",
+        "dlg.resmon.summary": "Live system telemetry snapshot (CPU / Memory / Disk / Network)",
+        "dlg.services.title": "Services",
+        "dlg.services.desc": "Systemd service details (select a service on the Services tab to inspect it).",
+        "dlg.services.refresh": "Refresh",
+        "tray.tooltip": "CPU: {cpu}%  Memory: {mem}%",
+        "err.no_switch_window": "No visible application window was found for \"{name}\".",
+        "err.cannot_restart": "Unable to determine the launch command for \"{name}\".",
+    },
+    "zh-CN": {
+        "col.ppid": "父 PID",
+        "col.type": "类型",
+        "col.cmdline": "命令行",
+        "type.app": "应用",
+        "type.background": "后台进程",
+        "type.system": "系统进程",
+        "ctx.select_columns": "选择列...",
+        "ctx.switch_to": "切换至",
+        "ctx.restart_proc": "重新启动",
+        "ctx.search_online": "联机搜索",
+        "menu.opt.default_tab": "设置默认选项卡",
+        "menu.opt.default_tab_last": "上次使用的选项卡",
+        "menu.view.display_values": "显示值",
+        "menu.view.val_values": "数值",
+        "menu.view.val_percents": "百分比",
+        "footer.open_resmon": "打开资源监视器",
+        "dlg.columns.title": "选择列",
+        "dlg.columns.desc": "选择要在任务管理器“{tab}”页中显示的列。",
+        "dlg.columns.reset": "恢复默认",
+        "dlg.resmon.title": "资源监视器",
+        "dlg.resmon.summary": "实时系统遥测概览（CPU / 内存 / 磁盘 / 网络）",
+        "dlg.services.title": "服务",
+        "dlg.services.desc": "systemd 服务详情（可在“服务”选项卡选中某项后查看）。",
+        "dlg.services.refresh": "刷新",
+        "tray.tooltip": "CPU: {cpu}%  内存: {mem}%",
+        "err.no_switch_window": "未找到与“{name}”关联的可见应用窗口。",
+        "err.cannot_restart": "无法获取“{name}”的启动命令以重新启动。",
+    },
+    "zh-TW": {
+        "col.ppid": "父 PID",
+        "col.type": "類型",
+        "col.cmdline": "命令列",
+        "type.app": "應用程式",
+        "type.background": "背景處理程序",
+        "type.system": "系統處理程序",
+        "ctx.select_columns": "選取欄...",
+        "ctx.switch_to": "切換至",
+        "ctx.restart_proc": "重新啟動",
+        "ctx.search_online": "線上搜尋",
+        "menu.opt.default_tab": "設定預設索引標籤",
+        "menu.opt.default_tab_last": "上次使用的索引標籤",
+        "menu.view.display_values": "顯示值",
+        "menu.view.val_values": "數值",
+        "menu.view.val_percents": "百分比",
+        "footer.open_resmon": "開啟資源監視器",
+        "dlg.columns.title": "選取欄",
+        "dlg.columns.desc": "選取要顯示在工作管理員「{tab}」頁面上的欄。",
+        "dlg.columns.reset": "重設預設值",
+        "dlg.resmon.title": "資源監視器",
+        "dlg.resmon.summary": "即時系統遙測摘要（CPU / 記憶體 / 磁碟 / 網路）",
+        "dlg.services.title": "服務",
+        "dlg.services.desc": "systemd 服務詳細資訊（在「服務」索引標籤選取項目以檢視）。",
+        "dlg.services.refresh": "重新整理",
+        "tray.tooltip": "CPU: {cpu}%  記憶體: {mem}%",
+        "err.no_switch_window": "找不到「{name}」的可見應用程式視窗。",
+        "err.cannot_restart": "無法取得「{name}」的啟動命令以重新啟動。",
+    },
+    "ja": {
+        "col.ppid": "親 PID",
+        "col.type": "種類",
+        "col.cmdline": "コマンド ライン",
+        "type.app": "アプリ",
+        "type.background": "バックグラウンド プロセス",
+        "type.system": "システム プロセス",
+        "ctx.select_columns": "列の選択...",
+        "ctx.switch_to": "切り替え",
+        "ctx.restart_proc": "再起動",
+        "ctx.search_online": "オンラインで検索",
+        "menu.opt.default_tab": "既定のタブの設定",
+        "menu.opt.default_tab_last": "最後に使用したタブ",
+        "menu.view.display_values": "値の表示",
+        "menu.view.val_values": "値",
+        "menu.view.val_percents": "パーセント",
+        "footer.open_resmon": "リソース モニターを開く",
+        "dlg.columns.title": "列の選択",
+        "dlg.columns.desc": "タスク マネージャーの「{tab}」ページに表示する列を選択してください。",
+        "dlg.columns.reset": "既定値に戻す",
+        "dlg.resmon.title": "リソース モニター",
+        "dlg.resmon.summary": "ライブ システム テレメトリ概要 (CPU / メモリ / ディスク / ネットワーク)",
+        "dlg.services.title": "サービス",
+        "dlg.services.desc": "systemd サービス詳細 (「サービス」タブで項目を選択して確認できます)。",
+        "dlg.services.refresh": "最新の情報に更新",
+        "tray.tooltip": "CPU: {cpu}%  メモリ: {mem}%",
+        "err.no_switch_window": "「{name}」の表示中のアプリケーション ウィンドウが見つかりませんでした。",
+        "err.cannot_restart": "「{name}」を再起動するための起動コマンドを取得できませんでした。",
+    },
+    "ko": {
+        "col.ppid": "부모 PID",
+        "col.type": "유형",
+        "col.cmdline": "명령줄",
+        "type.app": "앱",
+        "type.background": "백그라운드 프로세스",
+        "type.system": "시스템 프로세스",
+        "ctx.select_columns": "열 선택...",
+        "ctx.switch_to": "전환",
+        "ctx.restart_proc": "다시 시작",
+        "ctx.search_online": "온라인 검색",
+        "menu.opt.default_tab": "기본 탭 설정",
+        "menu.opt.default_tab_last": "마지막 활성 탭",
+        "menu.view.display_values": "값 표시",
+        "menu.view.val_values": "값",
+        "menu.view.val_percents": "백분율",
+        "footer.open_resmon": "리소스 모니터 열기",
+        "dlg.columns.title": "열 선택",
+        "dlg.columns.desc": "작업 관리자의 \"{tab}\" 페이지에 표시할 열을 선택합니다.",
+        "dlg.columns.reset": "기본값 복원",
+        "dlg.resmon.title": "리소스 모니터",
+        "dlg.resmon.summary": "실시간 시스템 텔레메트리 요약 (CPU / 메모리 / 디스크 / 네트워크)",
+        "dlg.services.title": "서비스",
+        "dlg.services.desc": "systemd 서비스 세부 정보 (\"서비스\" 탭에서 항목을 선택하여 확인할 수 있습니다).",
+        "dlg.services.refresh": "새로 고침",
+        "tray.tooltip": "CPU: {cpu}%  메모리: {mem}%",
+        "err.no_switch_window": "\"{name}\"의 표시된 응용 프로그램 창을 찾을 수 없습니다.",
+        "err.cannot_restart": "\"{name}\"을(를) 다시 시작할 실행 명령을 확인할 수 없습니다.",
+    },
+}
+
+_DEFAULT_COL_VISIBILITY: dict[str, dict[str, bool]] = {
+    "processes": {
+        "name": True,
+        "pid": False,
+        "type": False,
+        "status": True,
+        "cpu": True,
+        "memory": True,
+        "disk": True,
+        "network": True,
+        "gpu": True,
+        "cmdline": False,
+    },
+    "details": {
+        "name": True,
+        "pid": True,
+        "ppid": False,
+        "status": True,
+        "user": True,
+        "cpu": True,
+        "memory": True,
+        "threads": True,
+        "nice": True,
+        "description": True,
+    },
+    "startup": {
+        "name": True,
+        "publisher": True,
+        "status": True,
+        "impact": True,
+        "command": True,
+    },
+    "users": {
+        "user": True,
+        "sid": True,
+        "status": True,
+        "session": True,
+        "cpu": True,
+        "memory": True,
+        "disk": True,
+        "network": True,
+    },
+    "services": {
+        "name": True,
+        "pid": True,
+        "description": True,
+        "status": True,
+        "startup": True,
+        "group": True,
+    },
+}
+
+
+class _TaskMgrSniTray:
+    """Lightweight pure-Gio StatusNotifierItem (SNI) tray icon for Hide-when-minimized."""
+
+    def __init__(
+        self,
+        bus_getter: Callable[[], Gio.DBusConnection | None],
+        on_activate: Callable[[], None],
+    ) -> None:
+        self._bus_getter = bus_getter
+        self._on_activate = on_activate
+        self._reg_id: int = 0
+        self._conn: Gio.DBusConnection | None = None
+        self._active: bool = False
+        self._title: str = "Task Manager"
+        self._tooltip: str = ""
+        self._iface_info: Gio.DBusInterfaceInfo | None = None
+        try:
+            node_info = Gio.DBusNodeInfo.new_for_xml(_SNI_ITEM_XML)
+            if node_info and node_info.interfaces:
+                self._iface_info = node_info.interfaces[0]
+        except Exception:
+            self._iface_info = None
+
+    def show(self, title: str, tooltip: str = "") -> None:
+        self._title = title or "Task Manager"
+        self._tooltip = tooltip or ""
+        self._active = True
+        conn = self._bus_getter()
+        if conn is None or self._iface_info is None:
+            return
+        self._conn = conn
+        if not self._reg_id:
+            try:
+                self._reg_id = conn.register_object(
+                    _SNI_ITEM_PATH,
+                    self._iface_info,
+                    self._on_method_call,
+                    self._on_get_property,
+                    None,
+                )
+            except Exception:
+                self._reg_id = 0
+                return
+        try:
+            conn.call(
+                _SNI_WATCHER_BUS,
+                _SNI_WATCHER_PATH,
+                _SNI_WATCHER_IFACE,
+                "RegisterStatusNotifierItem",
+                GLib.Variant("(s)", (_SNI_ITEM_PATH,)),
+                None,
+                Gio.DBusCallFlags.NONE,
+                1200,
+                None,
+                self._on_register_done,
+            )
+        except Exception:
+            pass
+        self._emit_signal("NewStatus", GLib.Variant("(s)", ("Active",)))
+        self._emit_signal("NewToolTip", None)
+
+    def update_tooltip(self, title: str, tooltip: str) -> None:
+        if not self._active or not self._reg_id:
+            return
+        if title == self._title and tooltip == self._tooltip:
+            return
+        self._title = title or self._title
+        self._tooltip = tooltip
+        self._emit_signal("NewToolTip", None)
+
+    def hide(self) -> None:
+        self._active = False
+        if self._conn is not None and self._reg_id:
+            self._emit_signal("NewStatus", GLib.Variant("(s)", ("Passive",)))
+            try:
+                self._conn.unregister_object(self._reg_id)
+            except Exception:
+                pass
+            self._reg_id = 0
+
+    def destroy(self) -> None:
+        self.hide()
+        self._conn = None
+
+    def _emit_signal(self, name: str, params: GLib.Variant | None) -> None:
+        if self._conn is None or not self._reg_id:
+            return
+        try:
+            self._conn.emit_signal(None, _SNI_ITEM_PATH, _SNI_ITEM_IFACE, name, params)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _on_register_done(conn: Gio.DBusConnection, res: Gio.AsyncResult) -> None:
+        try:
+            conn.call_finish(res)
+        except Exception:
+            pass
+
+    def _on_method_call(
+        self,
+        _conn: Gio.DBusConnection,
+        _sender: str,
+        _obj_path: str,
+        _iface: str,
+        method_name: str,
+        _params: GLib.Variant,
+        invocation: Gio.DBusMethodInvocation,
+    ) -> None:
+        if method_name in ("Activate", "SecondaryActivate", "ContextMenu"):
+            GLib.idle_add(lambda: (self._on_activate(), False)[1])
+        try:
+            invocation.return_value(None)
+        except Exception:
+            pass
+
+    def _on_get_property(
+        self,
+        _conn: Gio.DBusConnection,
+        _sender: str,
+        _obj_path: str,
+        _iface: str,
+        prop_name: str,
+    ) -> GLib.Variant | None:
+        if prop_name == "Category":
+            return GLib.Variant("s", "SystemServices")
+        if prop_name == "Id":
+            return GLib.Variant("s", "aero7-taskmgr")
+        if prop_name == "Title":
+            return GLib.Variant("s", self._title)
+        if prop_name == "Status":
+            return GLib.Variant("s", "Active" if self._active else "Passive")
+        if prop_name == "IconName":
+            return GLib.Variant("s", "utilities-system-monitor")
+        if prop_name == "ItemIsMenu":
+            return GLib.Variant("b", False)
+        if prop_name == "ToolTip":
+            return GLib.Variant("(sa(iiay)ss)", ("utilities-system-monitor", [], self._title, self._tooltip))
+        return None
+
+
+def _format_menubar_label(text: str, fallback_mnemonic: str) -> str:
+    """Ensure a Win32 menu bar label carries an underlined mnemonic (supports _X and CJK (X))."""
+    disp, _mn, has_ul = parse_win32_mnemonic(text)
+    if has_ul:
+        return disp
+    idx = text.lower().find(fallback_mnemonic.lower())
+    if idx >= 0:
+        return f"{text[:idx]}_{text[idx:]}"
+    return text
 
 SPEED_INTERVALS_MS = {
     "high": 500,
@@ -330,9 +730,12 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self._desktop_index_seq: int = 0
         self.telemetry = backend.SystemTelemetry(lang=self.i18n.lang, defer_desktop_index=True)
 
-        # UI State (CLI flags override persisted prefs when explicitly supplied)
+        # UI State (CLI flags override persisted prefs; default_tab overrides last active_tab)
+        self.default_tab: str = self._prefs.default_tab if self._prefs.default_tab in VALID_TABS else ""
         if initial_tab and initial_tab in VALID_TABS:
             self.active_tab: str = initial_tab
+        elif self.default_tab in VALID_TABS:
+            self.active_tab = self.default_tab
         else:
             self.active_tab = self._prefs.active_tab if self._prefs.active_tab in VALID_TABS else "processes"
 
@@ -350,6 +753,8 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self.always_on_top: bool = self._prefs.always_on_top
         self.group_by_type: bool = self._prefs.group_by_type
         self.mem_as_percent: bool = self._prefs.mem_as_percent
+        self.disk_as_percent: bool = self._prefs.disk_as_percent
+        self.net_as_percent: bool = self._prefs.net_as_percent
         self.minimize_on_use: bool = self._prefs.minimize_on_use
         self.hide_when_minimized: bool = self._prefs.hide_when_minimized
         self.cpu_logical_view: bool = self._prefs.cpu_logical_view
@@ -360,6 +765,16 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self._expanded_users: set[str] = set()
         self._active_popover: Win32MenuPopover | None = None
         self._active_menu_btn: Gtk.Button | None = None
+
+        # Wayland D-Bus ShellBridge & Hide-When-Minimized Tray State
+        self._session_bus: Gio.DBusConnection | None = None
+        self._watched_surface: Any = None
+        self._surface_state_sig_id: int = 0
+        self._last_minimized_state: bool = False
+        self._hidden_to_tray: bool = False
+        self._tray_hold_active: bool = False
+        self._always_on_top_retry_id: int = 0
+        self._sni_tray = _TaskMgrSniTray(self._get_session_bus, self._restore_from_tray)
 
         # Telemetry & Ring Buffers
         self._tick_count: int = 0
@@ -397,6 +812,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self._services_sort = ("name", True)
 
         self._build_ui()
+        self._apply_saved_column_visibility()
         self._apply_saved_column_widths()
         self._install_shortcuts()
         self._apply_language()
@@ -409,7 +825,9 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         if self.always_on_top:
             GLib.idle_add(self._apply_always_on_top_idle)
 
-        # Track window geometry, maximize state & active-focus frame/Ctrl-pause sync
+        # Track window geometry, maximize state, Wayland surface state & active-focus sync
+        self.connect("realize", self._on_window_realized)
+        self.connect("map", self._on_window_mapped)
         self.connect("notify::default-width", self._on_window_geometry_changed)
         self.connect("notify::default-height", self._on_window_geometry_changed)
         self.connect("notify::maximized", self._on_window_maximized_changed)
@@ -427,6 +845,20 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self._restart_timer()
 
     def _t(self, key: str, **kwargs: Any) -> str:
+        if key in _EXTRA_STRINGS["en"]:
+            lang = self.i18n.lang
+            table = _EXTRA_STRINGS.get(lang, _EXTRA_STRINGS["en"])
+            val = table.get(key)
+            if val is None and lang == "zh-TW":
+                val = _EXTRA_STRINGS["zh-CN"].get(key)
+            if val is None:
+                val = _EXTRA_STRINGS["en"][key]
+            if kwargs:
+                try:
+                    return val.format(**kwargs)
+                except Exception:
+                    return val
+            return val
         return self.i18n.t(key, **kwargs)
 
     # -----------------------------------------------------------------------
@@ -442,6 +874,14 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             "services": self.services_table,
         }
 
+    def _apply_saved_column_visibility(self) -> None:
+        if not self._prefs.column_visibility:
+            return
+        for name, tbl in self._table_registry().items():
+            vis = self._prefs.column_visibility.get(name)
+            if vis:
+                tbl.apply_column_visibility(vis)
+
     def _apply_saved_column_widths(self) -> None:
         if not self._prefs.column_widths:
             return
@@ -452,6 +892,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
 
     def _capture_prefs(self) -> TaskMgrPrefs:
         col_widths = {name: tbl.get_column_widths() for name, tbl in self._table_registry().items()}
+        col_vis = {name: tbl.get_column_visibility() for name, tbl in self._table_registry().items()}
         w, h = self._saved_size
         if not self.is_maximized() and not self.compact_mode and not self.summary_view:
             cw, ch = self.get_width(), self.get_height()
@@ -464,7 +905,9 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             maximized=bool(self._is_maximized if self.compact_mode or self.summary_view else self.is_maximized()),
             compact_mode=bool(self.compact_mode),
             active_tab=self.active_tab if self.active_tab in VALID_TABS else "processes",
+            default_tab=self.default_tab if self.default_tab in VALID_TABS else "",
             column_widths=col_widths,
+            column_visibility=col_vis,
             update_speed=self.update_speed,
             always_on_top=bool(self.always_on_top),
             minimize_on_use=bool(self.minimize_on_use),
@@ -473,6 +916,8 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             cpu_logical_view=bool(self.cpu_logical_view),
             group_by_type=bool(self.group_by_type),
             mem_as_percent=bool(self.mem_as_percent),
+            disk_as_percent=bool(self.disk_as_percent),
+            net_as_percent=bool(self.net_as_percent),
             selected_perf_key=self._selected_perf_key,
         )
 
@@ -507,14 +952,77 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             self.maximize()
         return False
 
+    def _get_session_bus(self) -> Gio.DBusConnection | None:
+        if self._session_bus is not None and not self._session_bus.is_closed():
+            return self._session_bus
+        app = self.get_application()
+        if app is not None:
+            try:
+                conn = app.get_dbus_connection()
+                if conn is not None and not conn.is_closed():
+                    self._session_bus = conn
+                    return conn
+            except Exception:
+                pass
+        try:
+            self._session_bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            return self._session_bus
+        except Exception:
+            return None
+
+    def _call_shell_bridge(
+        self,
+        method: str,
+        variant_sig: str,
+        args: tuple[Any, ...],
+        on_result: Callable[[Any], None] | None = None,
+    ) -> None:
+        """Invoke org.aero7.ShellBridge asynchronously via session D-Bus without blocking UI."""
+        conn = self._get_session_bus()
+        if conn is None:
+            if on_result:
+                GLib.idle_add(lambda: (on_result(None), False)[1])
+            return
+
+        def _done(c: Gio.DBusConnection, res: Gio.AsyncResult) -> None:
+            val: Any = None
+            try:
+                reply = c.call_finish(res)
+                if reply is not None:
+                    unpacked = reply.unpack()
+                    val = unpacked[0] if isinstance(unpacked, tuple) and len(unpacked) == 1 else unpacked
+            except Exception:
+                val = None
+            if on_result and not self._destroyed:
+                on_result(val)
+
+        try:
+            conn.call(
+                SHELL_BRIDGE_BUS,
+                SHELL_BRIDGE_PATH,
+                SHELL_BRIDGE_IFACE,
+                method,
+                GLib.Variant(variant_sig, args),
+                None,
+                Gio.DBusCallFlags.NONE,
+                1500,
+                None,
+                _done,
+            )
+        except Exception:
+            if on_result:
+                GLib.idle_add(lambda: (on_result(None), False)[1])
+
     def _apply_always_on_top_idle(self) -> bool:
+        self._always_on_top_retry_id = 0
         if self._destroyed:
             return False
         self._apply_always_on_top()
         return False
 
     def _apply_always_on_top(self) -> None:
-        """Apply best-effort keep-above hint on X11/XWayland; persisted on Wayland without error."""
+        """Apply Always on top via Wayland org.aero7.ShellBridge with X11 wmctrl fallback."""
+        self._call_shell_bridge("SetWindowAbove", "(sb)", (APP_ID, bool(self.always_on_top)))
         try:
             surf = self.get_surface()
             if surf is not None and hasattr(surf, "get_xid"):
@@ -529,6 +1037,122 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                     )
         except Exception:
             pass
+
+    def _disconnect_surface_watch(self) -> None:
+        if self._watched_surface is not None and self._surface_state_sig_id:
+            try:
+                self._watched_surface.disconnect(self._surface_state_sig_id)
+            except Exception:
+                pass
+        self._watched_surface = None
+        self._surface_state_sig_id = 0
+
+    def _on_window_realized(self, *_args: Any) -> None:
+        surf = self.get_surface()
+        if surf is None or surf is self._watched_surface:
+            return
+        self._disconnect_surface_watch()
+        self._watched_surface = surf
+        try:
+            if hasattr(surf, "get_state"):
+                self._last_minimized_state = bool(surf.get_state() & Gdk.ToplevelState.MINIMIZED)
+            self._surface_state_sig_id = surf.connect("notify::state", self._on_surface_state_changed)
+        except Exception:
+            self._surface_state_sig_id = 0
+
+    def _on_window_mapped(self, *_args: Any) -> None:
+        self._on_window_realized()
+        if self.always_on_top and not self._destroyed:
+            if self._always_on_top_retry_id:
+                try:
+                    GLib.Source.remove(self._always_on_top_retry_id)
+                except Exception:
+                    pass
+            self._always_on_top_retry_id = GLib.timeout_add(120, self._apply_always_on_top_idle)
+
+    def _on_surface_state_changed(self, surf: Any, _pspec: Any) -> None:
+        if self._destroyed or not hasattr(surf, "get_state"):
+            return
+        try:
+            is_min = bool(surf.get_state() & Gdk.ToplevelState.MINIMIZED)
+        except Exception:
+            return
+        was_min = self._last_minimized_state
+        self._last_minimized_state = is_min
+        if is_min and not was_min and self.hide_when_minimized and not self._hidden_to_tray:
+            GLib.idle_add(self._hide_to_tray)
+        elif not is_min and was_min and self._hidden_to_tray:
+            self._restore_from_tray()
+
+    def _tray_tooltip_text(self) -> str:
+        if self._snapshot is not None:
+            return self._t(
+                "tray.tooltip",
+                cpu=f"{self._snapshot.cpu.total_pct:.0f}",
+                mem=f"{self._snapshot.memory.in_use_pct:.0f}",
+            )
+        return self._t("app.title")
+
+    def _hide_to_tray(self) -> bool:
+        if self._destroyed or not self.hide_when_minimized or self._hidden_to_tray:
+            return False
+        self._hidden_to_tray = True
+        self._close_active_popover()
+        app = self.get_application()
+        if app is not None and not self._tray_hold_active:
+            try:
+                app.hold()
+                self._tray_hold_active = True
+            except Exception:
+                pass
+        self._sni_tray.show(self._t("app.title"), self._tray_tooltip_text())
+        self._call_shell_bridge("SetWindowSkipTaskbar", "(sb)", (APP_ID, True))
+        try:
+            self.set_visible(False)
+        except Exception:
+            pass
+        return False
+
+    def _restore_from_tray(self) -> None:
+        if self._destroyed:
+            return
+        was_hidden = self._hidden_to_tray
+        self._hidden_to_tray = False
+        self._last_minimized_state = False
+        self._sni_tray.hide()
+        try:
+            self.set_visible(True)
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "unminimize"):
+                self.unminimize()
+        except Exception:
+            pass
+        self.present()
+        self._call_shell_bridge("SetWindowSkipTaskbar", "(sb)", (APP_ID, False))
+        if self.always_on_top:
+            if self._always_on_top_retry_id:
+                try:
+                    GLib.Source.remove(self._always_on_top_retry_id)
+                except Exception:
+                    pass
+            self._always_on_top_retry_id = GLib.timeout_add(140, self._apply_always_on_top_idle)
+        if self._tray_hold_active:
+            app = self.get_application()
+            if app is not None:
+                try:
+                    app.release()
+                except Exception:
+                    pass
+            self._tray_hold_active = False
+        if was_hidden and self._snapshot is not None:
+            if self.compact_mode:
+                self._render_compact_apps()
+            elif self.active_tab == "performance":
+                self._render_performance(self._snapshot)
+            else:
+                self._render_active_tables()
 
     def _on_window_geometry_changed(self, *_args: Any) -> None:
         if self._initializing or self.is_maximized() or self.compact_mode or self.summary_view:
@@ -604,19 +1228,21 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self.client_frame.set_vexpand(True)
         self.set_child(self.client_frame)
 
-        # 2a. Classic Win10 Menu Bar (File / Options / View with hover-switching & open state)
+        # 2a. Classic Win10 Menu Bar (File / Options / View with hover-switching, mnemonics & open state)
         self.menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.menubar.add_css_class("win10-menubar")
-        self.btn_menu_file = Gtk.Button(label=self._t("menu.file"))
-        self.btn_menu_opt = Gtk.Button(label=self._t("menu.options"))
-        self.btn_menu_view = Gtk.Button(label=self._t("menu.view"))
+        self.btn_menu_file = Gtk.Button(label=_format_menubar_label(self._t("menu.file"), "f"))
+        self.btn_menu_opt = Gtk.Button(label=_format_menubar_label(self._t("menu.options"), "o"))
+        self.btn_menu_view = Gtk.Button(label=_format_menubar_label(self._t("menu.view"), "v"))
 
         menu_specs = [
             (self.btn_menu_file, self._open_file_menu),
             (self.btn_menu_opt, self._open_options_menu),
             (self.btn_menu_view, self._open_view_menu),
         ]
+        self._menubar_specs = menu_specs
         for btn, handler in menu_specs:
+            btn.set_use_underline(True)
             btn.add_css_class("flat")
             btn.add_css_class("win10-menu-btn")
             btn.connect("clicked", lambda b, fn=handler: fn(b))
@@ -734,6 +1360,9 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self.compact_list.add_css_class("win10-compact-list")
         self.compact_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.compact_list.connect("row-selected", lambda *_a: self._sync_footer_action())
+        ckey = Gtk.EventControllerKey()
+        ckey.connect("key-pressed", self._on_compact_key_pressed)
+        self.compact_list.add_controller(ckey)
         sc.set_child(self.compact_list)
         self._compact_row_groups: dict[Gtk.ListBoxRow, backend.ProcessGroup] = {}
         self._compact_rows_by_key: dict[str, tuple[Gtk.ListBoxRow, Gtk.Image, Gtk.Label, str, str]] = {}
@@ -742,19 +1371,53 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self._compact_empty_lbl: Gtk.Label | None = None
         self.main_stack.add_named(sc, "compact")
 
+    def _on_compact_key_pressed(self, _ctrl, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
+        lrow = self.compact_list.get_selected_row()
+        grp = self._compact_row_groups.get(lrow) if lrow is not None else None
+        if grp is None:
+            return False
+        if keyval == Gdk.KEY_Delete:
+            self._kill_group(grp, force=False)
+            return True
+        if keyval == Gdk.KEY_Menu or (keyval == Gdk.KEY_F10 and bool(state & Gdk.ModifierType.SHIFT_MASK)):
+            lead = grp.children[0] if grp.children else None
+            pop = self._make_win32_menu(lrow, min_width=204)
+            if lead:
+                pop.add_item(
+                    self._t("ctx.switch_to"),
+                    self._defer_action(lambda p=lead, nm=grp.display_name: self._switch_to_process(p, nm)),
+                    bold=True,
+                )
+            pop.add_item(self._t("ctx.end_task"), self._defer_action(lambda g=grp: self._kill_group(g, force=False)))
+            if lead:
+                pop.add_item(self._t("ctx.restart_proc"), self._defer_action(lambda g=grp: self._restart_process(g)))
+                pop.add_separator()
+                pop.add_item(self._t("ctx.goto_details"), self._defer_action(lambda pid=lead.pid: self._goto_details_pid(pid)))
+                pop.add_item(
+                    self._t("ctx.search_online"),
+                    self._defer_action(lambda nm=grp.display_name, cm=lead.comm: self._search_online(nm, cm)),
+                )
+            pop.popup()
+            pop.focus_first_item()
+            return True
+        return False
+
     # -----------------------------------------------------------------------
     # Page 1: Processes Tab (1:1 Win10 Heatmap & Collapsible 3-Tier Tree)
     # -----------------------------------------------------------------------
 
     def _build_processes_page(self) -> None:
         self.proc_cols = [
-            ColumnDef("name", self._t("col.name"), 252, min_width=120, align="left", is_heatmap=False),
-            ColumnDef("status", self._t("col.status"), 66, min_width=48, align="left", is_heatmap=False),
-            ColumnDef("cpu", self._t("col.cpu"), 64, min_width=54, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("memory", self._t("col.memory"), 76, min_width=60, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("disk", self._t("col.disk"), 70, min_width=56, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("network", self._t("col.network"), 70, min_width=56, align="right", is_heatmap=True, header_metric="0%"),
-            ColumnDef("gpu", self._t("col.gpu"), 58, min_width=48, align="right", is_heatmap=True, header_metric="0%"),
+            ColumnDef("name", self._t("col.name"), 252, min_width=120, align="left", is_heatmap=False, visible=True, locked=True),
+            ColumnDef("pid", self._t("col.pid"), 58, min_width=46, align="right", is_heatmap=False, visible=False),
+            ColumnDef("type", self._t("col.type"), 118, min_width=76, align="left", is_heatmap=False, visible=False),
+            ColumnDef("status", self._t("col.status"), 66, min_width=48, align="left", is_heatmap=False, visible=True),
+            ColumnDef("cpu", self._t("col.cpu"), 64, min_width=54, align="right", is_heatmap=True, header_metric="0%", visible=True),
+            ColumnDef("memory", self._t("col.memory"), 76, min_width=60, align="right", is_heatmap=True, header_metric="0%", visible=True),
+            ColumnDef("disk", self._t("col.disk"), 70, min_width=56, align="right", is_heatmap=True, header_metric="0%", visible=True),
+            ColumnDef("network", self._t("col.network"), 70, min_width=56, align="right", is_heatmap=True, header_metric="0%", visible=True),
+            ColumnDef("gpu", self._t("col.gpu"), 58, min_width=48, align="right", is_heatmap=True, header_metric="0%", visible=True),
+            ColumnDef("cmdline", self._t("col.cmdline"), 220, min_width=100, align="left", is_heatmap=False, visible=False),
         ]
         self.proc_table = Win10Table(
             self.proc_cols,
@@ -765,6 +1428,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             on_context_menu=self._on_proc_context_menu,
             on_delete_key=lambda r: self._kill_from_row(r, force=False),
             on_col_resize=self._schedule_save_prefs,
+            on_header_context_menu=lambda w, x, y: self._on_table_header_context_menu("processes", w, x, y),
         )
         self.proc_table.set_sort("cpu", False)
         self.main_stack.add_named(self.proc_table, "processes")
@@ -773,7 +1437,34 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
     # Page 2: Performance Tab (Sidebar Sparklines + Live Cairo Detail Views)
     # -----------------------------------------------------------------------
 
+    def _make_footer_link_button(
+        self,
+        icon_name: str,
+        label_text: str,
+        on_click: Callable[[], None],
+    ) -> tuple[Gtk.Button, Gtk.Label]:
+        btn = Gtk.Button()
+        btn.add_css_class("flat")
+        btn.add_css_class("win10-details-toggle")
+        btn.set_halign(Gtk.Align.START)
+        btn.set_valign(Gtk.Align.CENTER)
+        inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        inner.set_valign(Gtk.Align.CENTER)
+        inner.append(make_color_icon(icon_name, 16, "aero7-app-icon"))
+        lbl = Gtk.Label()
+        lbl.set_markup(f'<span foreground="#0066cc">{GLib.markup_escape_text(label_text)}</span>')
+        lbl.set_valign(Gtk.Align.CENTER)
+        inner.append(lbl)
+        btn.set_child(inner)
+        btn.connect("clicked", lambda _b: on_click())
+        return btn, lbl
+
     def _build_performance_page(self) -> None:
+        self.perf_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.perf_page.add_css_class("win10-perf-root")
+        self.perf_page.set_hexpand(True)
+        self.perf_page.set_vexpand(True)
+
         self.perf_root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.perf_root.add_css_class("win10-perf-root")
         self.perf_root.set_hexpand(True)
@@ -803,7 +1494,23 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self._build_perf_net_pane()
         self._build_perf_gpu_pane()
 
-        self.main_stack.add_named(self.perf_root, "performance")
+        self.perf_page.append(self.perf_root)
+
+        # Authentic Win10 bottom-left "Open Resource Monitor" link strip
+        self.perf_link_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.perf_link_bar.set_margin_start(10)
+        self.perf_link_bar.set_margin_end(10)
+        self.perf_link_bar.set_margin_top(4)
+        self.perf_link_bar.set_margin_bottom(6)
+        self.btn_open_resmon, self.lbl_open_resmon = self._make_footer_link_button(
+            "utilities-system-monitor",
+            self._t("footer.open_resmon"),
+            self._open_resource_monitor,
+        )
+        self.perf_link_bar.append(self.btn_open_resmon)
+        self.perf_page.append(self.perf_link_bar)
+
+        self.main_stack.add_named(self.perf_page, "performance")
 
     def _attach_graph_gestures(self, widget: Gtk.Widget, is_cpu: bool = False) -> None:
         click = Gtk.GestureClick()
@@ -1139,7 +1846,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         box.append(self.lbl_startup_bios)
 
         self.startup_cols = [
-            ColumnDef("name", self._t("col.name"), 208, min_width=110),
+            ColumnDef("name", self._t("col.name"), 208, min_width=110, locked=True),
             ColumnDef("publisher", self._t("col.publisher"), 128, min_width=80),
             ColumnDef("status", self._t("col.status"), 78, min_width=60),
             ColumnDef("impact", self._t("col.impact"), 88, min_width=68),
@@ -1152,6 +1859,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             on_select=lambda _r: self._sync_footer_action(),
             on_context_menu=self._on_startup_context_menu,
             on_col_resize=self._schedule_save_prefs,
+            on_header_context_menu=lambda w, x, y: self._on_table_header_context_menu("startup", w, x, y),
         )
         box.append(self.startup_table)
         self.main_stack.add_named(box, "startup")
@@ -1162,7 +1870,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
 
     def _build_users_page(self) -> None:
         self.users_cols = [
-            ColumnDef("user", self._t("col.user"), 180, min_width=100, align="left", is_heatmap=False),
+            ColumnDef("user", self._t("col.user"), 180, min_width=100, align="left", is_heatmap=False, locked=True),
             ColumnDef("sid", self._t("col.session_id"), 46, min_width=38, align="right", is_heatmap=False),
             ColumnDef("status", self._t("col.status"), 70, min_width=54, align="left", is_heatmap=False),
             ColumnDef("session", self._t("col.session"), 106, min_width=66, align="left", is_heatmap=False),
@@ -1180,6 +1888,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             on_context_menu=self._on_users_context_menu,
             on_delete_key=self._on_users_delete_key,
             on_col_resize=self._schedule_save_prefs,
+            on_header_context_menu=lambda w, x, y: self._on_table_header_context_menu("users", w, x, y),
         )
         self.users_table.set_sort("user", True)
         self.main_stack.add_named(self.users_table, "users")
@@ -1190,15 +1899,16 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
 
     def _build_details_page(self) -> None:
         self.details_cols = [
-            ColumnDef("name", self._t("col.name"), 156, min_width=100),
-            ColumnDef("pid", self._t("col.pid"), 56, min_width=44, align="right"),
-            ColumnDef("status", self._t("col.status"), 68, min_width=52),
-            ColumnDef("user", self._t("col.user"), 78, min_width=60),
-            ColumnDef("cpu", self._t("col.cpu"), 52, min_width=44, align="right"),
-            ColumnDef("memory", self._t("col.memory"), 78, min_width=60, align="right"),
-            ColumnDef("threads", self._t("col.threads"), 52, min_width=44, align="right"),
-            ColumnDef("nice", self._t("col.nice"), 66, min_width=52),
-            ColumnDef("description", self._t("col.description"), 208, min_width=100),
+            ColumnDef("name", self._t("col.name"), 156, min_width=100, visible=True, locked=True),
+            ColumnDef("pid", self._t("col.pid"), 56, min_width=44, align="right", visible=True),
+            ColumnDef("ppid", self._t("col.ppid"), 58, min_width=44, align="right", visible=False),
+            ColumnDef("status", self._t("col.status"), 68, min_width=52, visible=True),
+            ColumnDef("user", self._t("col.user"), 78, min_width=60, visible=True),
+            ColumnDef("cpu", self._t("col.cpu"), 52, min_width=44, align="right", visible=True),
+            ColumnDef("memory", self._t("col.memory"), 78, min_width=60, align="right", visible=True),
+            ColumnDef("threads", self._t("col.threads"), 52, min_width=44, align="right", visible=True),
+            ColumnDef("nice", self._t("col.nice"), 66, min_width=52, visible=True),
+            ColumnDef("description", self._t("col.description"), 208, min_width=100, visible=True),
         ]
         self.details_table = Win10Table(
             self.details_cols,
@@ -1208,6 +1918,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             on_context_menu=self._on_details_context_menu,
             on_delete_key=lambda r: self._kill_from_row(r, force=False),
             on_col_resize=self._schedule_save_prefs,
+            on_header_context_menu=lambda w, x, y: self._on_table_header_context_menu("details", w, x, y),
         )
         self.details_table.set_sort("cpu", False)
         self.main_stack.add_named(self.details_table, "details")
@@ -1217,8 +1928,13 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
     # -----------------------------------------------------------------------
 
     def _build_services_page(self) -> None:
+        self.services_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.services_page.add_css_class("win10-perf-root")
+        self.services_page.set_hexpand(True)
+        self.services_page.set_vexpand(True)
+
         self.services_cols = [
-            ColumnDef("name", self._t("col.name"), 156, min_width=100),
+            ColumnDef("name", self._t("col.name"), 156, min_width=100, locked=True),
             ColumnDef("pid", self._t("col.pid"), 56, min_width=44, align="right"),
             ColumnDef("description", self._t("col.description"), 272, min_width=120),
             ColumnDef("status", self._t("col.status"), 74, min_width=56),
@@ -1232,8 +1948,25 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             on_select=lambda _r: self._sync_footer_action(),
             on_context_menu=self._on_services_context_menu,
             on_col_resize=self._schedule_save_prefs,
+            on_header_context_menu=lambda w, x, y: self._on_table_header_context_menu("services", w, x, y),
         )
-        self.main_stack.add_named(self.services_table, "services")
+        self.services_page.append(self.services_table)
+
+        # Authentic Win10 bottom-left "Open Services" link strip
+        self.services_link_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.services_link_bar.set_margin_start(10)
+        self.services_link_bar.set_margin_end(10)
+        self.services_link_bar.set_margin_top(4)
+        self.services_link_bar.set_margin_bottom(6)
+        self.btn_open_services, self.lbl_open_services = self._make_footer_link_button(
+            "preferences-system",
+            self._t("footer.open_services"),
+            self._open_services_console,
+        )
+        self.services_link_bar.append(self.btn_open_services)
+        self.services_page.append(self.services_link_bar)
+
+        self.main_stack.add_named(self.services_page, "services")
 
     # -----------------------------------------------------------------------
     # Keyboard Shortcuts + Authentic Win10 Ctrl-Hold Pause
@@ -1248,11 +1981,31 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
 
     def _on_key_pressed(self, _ctrl, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        alt = bool(state & Gdk.ModifierType.ALT_MASK)
         if keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
             if not self._ctrl_paused:
                 self._ctrl_paused = True
                 self._sync_paused_badge()
             return False
+
+        if alt and not ctrl:
+            if not self.compact_mode and not self.summary_view:
+                if keyval in (Gdk.KEY_f, Gdk.KEY_F):
+                    self._open_file_menu(self.btn_menu_file, focus_first=True)
+                    return True
+                if keyval in (Gdk.KEY_o, Gdk.KEY_O):
+                    self._open_options_menu(self.btn_menu_opt, focus_first=True)
+                    return True
+                if keyval in (Gdk.KEY_v, Gdk.KEY_V):
+                    self._open_view_menu(self.btn_menu_view, focus_first=True)
+                    return True
+            if keyval in (Gdk.KEY_d, Gdk.KEY_D) and not self.summary_view:
+                self._apply_compact_mode(not self.compact_mode)
+                return True
+            if keyval in (Gdk.KEY_e, Gdk.KEY_E):
+                if self.btn_primary_action.get_visible() and self.btn_primary_action.get_sensitive():
+                    self._on_primary_action_clicked()
+                    return True
 
         if keyval == Gdk.KEY_F5:
             self._sample_and_render(force=True)
@@ -1392,6 +2145,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             self.tabstrip.set_visible(False)
             self.filter_bar.set_visible(False)
             self.footer.set_visible(False)
+            self.perf_link_bar.set_visible(False)
             self.perf_sidebar_scroll.set_visible(False)
             for box in (self.cpu_bottom, self.mem_bottom, self.disk_bottom, self.net_bottom, self.gpu_bottom):
                 box.set_visible(False)
@@ -1403,6 +2157,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             self.menubar.set_visible(True)
             self.tabstrip.set_visible(True)
             self.footer.set_visible(True)
+            self.perf_link_bar.set_visible(True)
             self.perf_sidebar_scroll.set_visible(True)
             for box in (self.cpu_bottom, self.mem_bottom, self.disk_bottom, self.net_bottom, self.gpu_bottom):
                 box.set_visible(True)
@@ -1611,6 +2366,11 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self._tick_count += 1
         self._push_history(snap)
 
+        if self._hidden_to_tray:
+            if self._tick_count % 2 == 0:
+                self._sni_tray.update_tooltip(self._t("app.title"), self._tray_tooltip_text())
+            return
+
         if self.compact_mode:
             self._render_compact_apps()
         elif self.active_tab == "performance":
@@ -1783,6 +2543,37 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         elif self.active_tab == "services":
             self._render_services_table()
 
+    def _format_proc_type(self, category: str) -> str:
+        if category == "apps":
+            return self._t("type.app")
+        if category == "system":
+            return self._t("type.system")
+        return self._t("type.background")
+
+    def _format_disk_cell(self, disk_bps: float, snap: backend.TelemetrySnapshot, total_disk_bps: float) -> str:
+        if self.disk_as_percent:
+            if disk_bps <= 0.0:
+                return "0.0%"
+            if total_disk_bps > 0.0:
+                base_pct = snap.total_disk_pct if snap.total_disk_pct > 0.0 else min(100.0, (total_disk_bps / (100.0 * 1024.0 * 1024.0)) * 100.0)
+                pct = max(0.0, min(100.0, (disk_bps / total_disk_bps) * base_pct))
+            else:
+                pct = 0.0
+            return f"{pct:.1f}%"
+        return f"{disk_bps / (1024.0 * 1024.0):.1f} MB/s"
+
+    def _format_net_cell(self, net_bps: float, snap: backend.TelemetrySnapshot, total_net_bps: float) -> str:
+        if self.net_as_percent:
+            if net_bps <= 0.0:
+                return "0.0%"
+            if total_net_bps > 0.0:
+                base_pct = snap.total_net_pct if snap.total_net_pct > 0.0 else min(100.0, (total_net_bps / 1_000_000_000.0) * 100.0)
+                pct = max(0.0, min(100.0, (net_bps / total_net_bps) * base_pct))
+            else:
+                pct = 0.0
+            return f"{pct:.1f}%"
+        return f"{net_bps / 1_000_000.0:.1f} Mbps"
+
     def _render_processes_table(self, snap: backend.TelemetrySnapshot) -> None:
         # Update 2-line Win10 global heatmap headers
         col_map = {c.key: c for c in self.proc_cols}
@@ -1797,12 +2588,25 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         col_map["gpu"].header_metric = f"{round(snap.total_gpu_pct)}%"
         col_map["gpu"].header_heat = snap.total_gpu_pct / 100.0
 
+        total_disk_bps = max(
+            sum(d.read_bps + d.write_bps for d in snap.disks),
+            sum(p.disk_bps for p in snap.processes),
+        )
+        total_net_bps = max(
+            sum(n.send_bps + n.recv_bps for n in snap.networks),
+            sum(p.net_bps for p in snap.processes),
+        )
+
         sort_key, sort_asc = self._proc_sort
         flt = self._filter_text
 
         def group_sort_val(g: backend.ProcessGroup) -> Any:
             if sort_key == "name":
                 return g.display_name.lower()
+            if sort_key == "pid":
+                return g.lead_pid
+            if sort_key == "type":
+                return {"apps": 0, "background": 1, "system": 2}.get(g.category, 3)
             if sort_key == "status":
                 return g.status_text
             if sort_key == "cpu":
@@ -1815,28 +2619,36 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                 return g.net_bps
             if sort_key == "gpu":
                 return g.gpu_pct
+            if sort_key == "cmdline":
+                lead = g.children[0] if g.children else None
+                return (lead.cmdline or lead.exe_path or g.display_name).lower() if lead else g.display_name.lower()
             return g.cpu_pct
 
         def make_group_row(g: backend.ProcessGroup) -> TableRow:
             is_multi = len(g.children) > 1
             expanded = is_multi and (g.key in self._expanded_groups)
+            lead = g.children[0] if g.children else None
             mem_txt = f"{g.mem_pct:.1f}%" if self.mem_as_percent else backend.format_mb(g.mem_bytes)
             disk_mb = g.disk_bps / (1024.0 * 1024.0)
             net_mbps = g.net_bps / 1_000_000.0
             status_lbl = self._t("status.suspended") if g.status_text == "suspended" else ""
             icon_nm = g.icon_name if g.category == "apps" else ""
             fb = "app" if g.category == "apps" else ("sys" if g.category == "system" else "bg")
+            cmdline_txt = (lead.cmdline or lead.exe_path or g.display_name) if lead else g.display_name
             return TableRow(
                 row_id=f"grp:{g.key}",
                 kind="group",
                 cells={
                     "name": g.display_name,
+                    "pid": str(g.lead_pid) if g.lead_pid > 0 else "",
+                    "type": self._format_proc_type(g.category),
                     "status": status_lbl,
                     "cpu": f"{g.cpu_pct:.1f}%",
                     "memory": mem_txt,
-                    "disk": f"{disk_mb:.1f} MB/s",
-                    "network": f"{net_mbps:.1f} Mbps",
+                    "disk": self._format_disk_cell(g.disk_bps, snap, total_disk_bps),
+                    "network": self._format_net_cell(g.net_bps, snap, total_net_bps),
                     "gpu": f"{g.gpu_pct:.1f}%",
+                    "cmdline": cmdline_txt,
                 },
                 heats={
                     "cpu": min(1.0, g.cpu_pct / 45.0),
@@ -1857,25 +2669,29 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         def make_child_row(p: backend.ProcessInfo) -> TableRow:
             mem_txt = f"{p.mem_pct:.1f}%" if self.mem_as_percent else backend.format_mb(p.mem_bytes)
             disk_mb = p.disk_bps / (1024.0 * 1024.0)
+            net_mbps = p.net_bps / 1_000_000.0
             fb = "app" if p.category == "apps" else ("sys" if p.category == "system" else "bg")
             return TableRow(
                 row_id=f"pid:{p.pid}",
                 kind="child",
                 cells={
                     "name": f"{p.comm} (PID {p.pid})",
+                    "pid": str(p.pid),
+                    "type": self._format_proc_type(p.category),
                     "status": self._t("status.suspended") if p.is_suspended else "",
                     "cpu": f"{p.cpu_pct:.1f}%",
                     "memory": mem_txt,
-                    "disk": f"{disk_mb:.1f} MB/s",
-                    "network": "0.0 Mbps",
-                    "gpu": "0.0%",
+                    "disk": self._format_disk_cell(p.disk_bps, snap, total_disk_bps),
+                    "network": self._format_net_cell(p.net_bps, snap, total_net_bps),
+                    "gpu": f"{p.gpu_pct:.1f}%",
+                    "cmdline": p.cmdline or p.exe_path or p.comm,
                 },
                 heats={
                     "cpu": min(1.0, p.cpu_pct / 45.0),
                     "memory": min(1.0, p.mem_bytes / max(1, snap.memory.total_bytes * 0.25)),
                     "disk": min(1.0, disk_mb / 40.0),
-                    "network": 0.0,
-                    "gpu": 0.0,
+                    "network": min(1.0, net_mbps / 25.0),
+                    "gpu": min(1.0, p.gpu_pct / 50.0),
                 },
                 icon_name=p.icon_name if p.category == "apps" else "",
                 icon_fallback=fb,
@@ -2031,6 +2847,15 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
 
         entries.sort(key=sort_key_fn, reverse=(not s_asc))
 
+        total_disk_bps = max(
+            sum(d.read_bps + d.write_bps for d in snap.disks),
+            sum(p.disk_bps for p in snap.processes),
+        )
+        total_net_bps = max(
+            sum(n.send_bps + n.recv_bps for n in snap.networks),
+            sum(p.net_bps for p in snap.processes),
+        )
+
         rows: list[TableRow] = []
         for u, u_procs, cpu_s, mem_s, mem_pct_s, disk_s, net_s in entries:
             sid_key = f"{u.user}:{u.session_id}"
@@ -2067,8 +2892,8 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                     "session": u.session_type,
                     "cpu": f"{cpu_s:.1f}%",
                     "memory": mem_txt,
-                    "disk": f"{disk_mb:.1f} MB/s",
-                    "network": f"{net_mbps:.1f} Mbps",
+                    "disk": self._format_disk_cell(disk_s, snap, total_disk_bps),
+                    "network": self._format_net_cell(net_s, snap, total_net_bps),
                 },
                 heats={
                     "cpu": min(1.0, cpu_s / 45.0),
@@ -2103,8 +2928,8 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                             "session": p.comm,
                             "cpu": f"{p.cpu_pct:.1f}%",
                             "memory": pmem_txt,
-                            "disk": f"{pdisk_mb:.1f} MB/s",
-                            "network": f"{pnet_mbps:.1f} Mbps",
+                            "disk": self._format_disk_cell(p.disk_bps, snap, total_disk_bps),
+                            "network": self._format_net_cell(p.net_bps, snap, total_net_bps),
                         },
                         heats={
                             "cpu": min(1.0, p.cpu_pct / 45.0),
@@ -2137,6 +2962,8 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                 return p.comm.lower()
             if sk == "pid":
                 return p.pid
+            if sk == "ppid":
+                return p.ppid
             if sk == "status":
                 return p.state
             if sk == "user":
@@ -2165,6 +2992,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                 cells={
                     "name": p.comm,
                     "pid": str(p.pid),
+                    "ppid": str(p.ppid),
                     "status": st_lbl,
                     "user": p.user,
                     "cpu": f"{round(p.cpu_pct):02d}" if p.cpu_pct < 10 else f"{round(p.cpu_pct)}",
@@ -2830,6 +3658,17 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         if menu_btn is not None:
             menu_btn.add_css_class("open")
             self._active_menu_btn = menu_btn
+            specs = getattr(self, "_menubar_specs", None) or []
+            btn_list = [b for b, _fn in specs]
+            if menu_btn in btn_list:
+                cur_idx = btn_list.index(menu_btn)
+
+                def _nav(delta: int, idx: int = cur_idx) -> bool:
+                    target_btn, target_fn = specs[(idx + delta) % len(specs)]
+                    GLib.idle_add(lambda b=target_btn, fn=target_fn: (fn(b, focus_first=True), False)[1])
+                    return True
+
+                pop.set_horizontal_nav_callbacks(lambda: _nav(-1), lambda: _nav(1))
 
         def _cleanup(p: Win32MenuPopover, mb: Gtk.Button | None = menu_btn) -> None:
             if self._active_popover is p:
@@ -2847,7 +3686,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
     # Top Menu Bar Popovers (File / Options / View via Win32MenuPopover)
     # -----------------------------------------------------------------------
 
-    def _open_file_menu(self, anchor: Gtk.Button) -> None:
+    def _open_file_menu(self, anchor: Gtk.Button, *, focus_first: bool = False) -> None:
         pop = self._make_win32_menu(anchor, min_width=210, menu_btn=anchor)
         pop.add_item(
             self._t("menu.file.run"),
@@ -2861,8 +3700,10 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             shortcut="Alt+F4",
         )
         pop.popup()
+        if focus_first:
+            pop.focus_first_item()
 
-    def _open_options_menu(self, anchor: Gtk.Button) -> None:
+    def _open_options_menu(self, anchor: Gtk.Button, *, focus_first: bool = False) -> None:
         def toggle_ontop() -> None:
             self.always_on_top = not self.always_on_top
             self._apply_always_on_top()
@@ -2874,9 +3715,31 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
 
         def toggle_hide_min() -> None:
             self.hide_when_minimized = not self.hide_when_minimized
+            if not self.hide_when_minimized and self._hidden_to_tray:
+                self._restore_from_tray()
             self._schedule_save_prefs()
 
-        pop = self._make_win32_menu(anchor, min_width=214, menu_btn=anchor)
+        def set_default_tab(tab_id: str) -> None:
+            self.default_tab = tab_id if tab_id in VALID_TABS else ""
+            self._schedule_save_prefs()
+
+        def build_default_tab_submenu(sub: Win32MenuPopover) -> None:
+            sub.add_item(
+                self._t("menu.opt.default_tab_last"),
+                self._defer_action(lambda: set_default_tab("")),
+                checked=(not self.default_tab),
+                radio=True,
+            )
+            sub.add_separator()
+            for tab_id in VALID_TABS:
+                sub.add_item(
+                    self._t(f"tab.{tab_id}"),
+                    self._defer_action(lambda tid=tab_id: set_default_tab(tid)),
+                    checked=(self.default_tab == tab_id),
+                    radio=True,
+                )
+
+        pop = self._make_win32_menu(anchor, min_width=220, menu_btn=anchor)
         pop.add_item(
             self._t("menu.opt.ontop"),
             self._defer_action(toggle_ontop),
@@ -2892,9 +3755,41 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             self._defer_action(toggle_hide_min),
             checked=self.hide_when_minimized,
         )
+        pop.add_separator()
+        pop.add_submenu(self._t("menu.opt.default_tab"), build_default_tab_submenu)
         pop.popup()
+        if focus_first:
+            pop.focus_first_item()
 
-    def _open_view_menu(self, anchor: Gtk.Button) -> None:
+    def _populate_display_values_submenu(self, sub: Win32MenuPopover) -> None:
+        def set_unit(attr: str, as_pct: bool) -> None:
+            setattr(self, attr, bool(as_pct))
+            self._render_active_tables()
+            self._schedule_save_prefs()
+
+        def add_metric_sub(title_key: str, attr: str) -> None:
+            def _build(leaf: Win32MenuPopover, a: str = attr) -> None:
+                is_pct = bool(getattr(self, a))
+                leaf.add_item(
+                    self._t("menu.view.val_values"),
+                    self._defer_action(lambda: set_unit(a, False)),
+                    checked=(not is_pct),
+                    radio=True,
+                )
+                leaf.add_item(
+                    self._t("menu.view.val_percents"),
+                    self._defer_action(lambda: set_unit(a, True)),
+                    checked=is_pct,
+                    radio=True,
+                )
+
+            sub.add_submenu(self._t(title_key), _build)
+
+        add_metric_sub("col.memory", "mem_as_percent")
+        add_metric_sub("col.disk", "disk_as_percent")
+        add_metric_sub("col.network", "net_as_percent")
+
+    def _open_view_menu(self, anchor: Gtk.Button, *, focus_first: bool = False) -> None:
         def refresh_now() -> None:
             self._sample_and_render(force=True)
             if self.active_tab == "services":
@@ -2930,11 +3825,6 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                 self._expanded_groups.clear()
                 self._render_active_tables()
 
-        def set_mem_pct(flag: bool) -> None:
-            self.mem_as_percent = flag
-            self._render_active_tables()
-            self._schedule_save_prefs()
-
         def build_speed_submenu(sub: Win32MenuPopover) -> None:
             for sp_key, i18n_key in (
                 ("high", "menu.view.speed_high"),
@@ -2965,17 +3855,12 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         pop.add_item(self._t("menu.view.expand_all"), self._defer_action(expand_all))
         pop.add_item(self._t("menu.view.collapse_all"), self._defer_action(collapse_all))
         pop.add_separator()
+        pop.add_submenu(self._t("menu.view.display_values"), self._populate_display_values_submenu)
+        has_table = self.active_tab in self._table_registry()
         pop.add_item(
-            self._t("menu.view.mem_values"),
-            self._defer_action(lambda: set_mem_pct(False)),
-            checked=(not self.mem_as_percent),
-            radio=True,
-        )
-        pop.add_item(
-            self._t("menu.view.mem_percents"),
-            self._defer_action(lambda: set_mem_pct(True)),
-            checked=self.mem_as_percent,
-            radio=True,
+            self._t("ctx.select_columns"),
+            self._defer_action(lambda t=self.active_tab: self._show_select_columns_dialog(t)),
+            sensitive=has_table,
         )
         pop.add_separator()
         pop.add_item(
@@ -2990,6 +3875,33 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             checked=self.summary_view,
         )
         pop.popup()
+        if focus_first:
+            pop.focus_first_item()
+
+    def _on_table_header_context_menu(self, table_name: str, widget: Gtk.Widget, x: float, y: float) -> None:
+        tbl = self._table_registry().get(table_name)
+        if tbl is None:
+            return
+        pop = self._make_win32_menu(widget, min_width=216)
+        for idx, col in enumerate(tbl.columns):
+            if idx == 0 or col.locked:
+                continue
+
+            def _toggle(t: Win10Table = tbl, key: str = col.key, cur: bool = col.visible) -> None:
+                t.set_column_visible(key, not cur)
+                self._schedule_save_prefs()
+
+            pop.add_item(col.title, self._defer_action(_toggle), checked=col.visible)
+        pop.add_separator()
+        if table_name in ("processes", "users"):
+            pop.add_submenu(self._t("menu.view.display_values"), self._populate_display_values_submenu)
+            pop.add_separator()
+        pop.add_item(
+            self._t("ctx.select_columns"),
+            self._defer_action(lambda tn=table_name: self._show_select_columns_dialog(tn)),
+            bold=True,
+        )
+        pop.popup_at(x, y)
 
     # -----------------------------------------------------------------------
     # Context Menus (Processes, Performance, Startup, Users, Details, Services)
@@ -3027,9 +3939,16 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                 lbl = self._t("ctx.collapse") if row.expanded else self._t("ctx.expand")
                 pop.add_item(lbl, self._defer_action(lambda r=row: self._on_proc_toggle_expand(r)), bold=True)
                 pop.add_separator()
+            if lead:
+                pop.add_item(
+                    self._t("ctx.switch_to"),
+                    self._defer_action(lambda p=lead, nm=grp.display_name: self._switch_to_process(p, nm)),
+                    bold=(len(grp.children) <= 1 and grp.category == "apps"),
+                )
             pop.add_item(self._t("ctx.end_task"), self._defer_action(lambda g=grp: self._kill_group(g, force=False)))
             pop.add_item(self._t("ctx.force_kill"), self._defer_action(lambda g=grp: self._kill_group(g, force=True)))
             if lead:
+                pop.add_item(self._t("ctx.restart_proc"), self._defer_action(lambda g=grp: self._restart_process(g)))
                 pop.add_separator()
                 pop.add_item(self._t("ctx.goto_details"), self._defer_action(lambda pid=lead.pid: self._goto_details_pid(pid)))
                 pop.add_submenu(self._t("ctx.set_priority"), lambda sub, p=lead: self._populate_priority_submenu(sub, p))
@@ -3040,14 +3959,23 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                     self._defer_action(lambda p=lead: self._open_location(p.exe_path)),
                     sensitive=bool(lead.exe_path),
                 )
+                pop.add_item(
+                    self._t("ctx.search_online"),
+                    self._defer_action(lambda nm=grp.display_name, cm=lead.comm: self._search_online(nm, cm)),
+                )
                 pop.add_item(self._t("ctx.properties"), self._defer_action(lambda p=lead: self._show_properties_dialog(p)))
             pop.popup_at(x, y)
         elif isinstance(row.payload, backend.ProcessInfo):
             p = row.payload
             pop = self._make_win32_menu(widget, min_width=220)
+            pop.add_item(
+                self._t("ctx.switch_to"),
+                self._defer_action(lambda proc=p: self._switch_to_process(proc, proc.display_name)),
+            )
             pop.add_item(self._t("ctx.end_task"), self._defer_action(lambda proc=p: self._kill_pid(proc.pid, force=False)))
             pop.add_item(self._t("ctx.force_kill"), self._defer_action(lambda proc=p: self._kill_pid(proc.pid, force=True)))
             pop.add_item(self._t("ctx.end_tree"), self._defer_action(lambda proc=p: self._kill_tree(proc.pid)))
+            pop.add_item(self._t("ctx.restart_proc"), self._defer_action(lambda proc=p: self._restart_process(proc)))
             pop.add_separator()
             pop.add_item(
                 self._t("ctx.resume") if p.is_suspended else self._t("ctx.suspend"),
@@ -3062,6 +3990,10 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                 self._t("ctx.open_location"),
                 self._defer_action(lambda proc=p: self._open_location(proc.exe_path)),
                 sensitive=bool(p.exe_path),
+            )
+            pop.add_item(
+                self._t("ctx.search_online"),
+                self._defer_action(lambda nm=p.display_name, cm=p.comm: self._search_online(nm, cm)),
             )
             pop.add_item(self._t("ctx.properties"), self._defer_action(lambda proc=p: self._show_properties_dialog(proc)))
             pop.popup_at(x, y)
@@ -3309,6 +4241,250 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         elif self.minimize_on_use:
             self.minimize()
 
+    def _switch_to_process(self, proc: backend.ProcessInfo, display_name: str = "") -> None:
+        """Activate a process's window on Wayland via org.aero7.ShellBridge (with X11 fallback)."""
+        query = (display_name or proc.display_name or proc.comm or "").strip()
+        target_pid = int(proc.pid)
+
+        def _after_bridge(ok: Any) -> None:
+            if ok is True:
+                if self.minimize_on_use:
+                    self.minimize()
+                return
+            threading.Thread(
+                target=lambda: self._switch_to_x11_fallback(target_pid, query, proc.comm),
+                daemon=True,
+            ).start()
+
+        self._call_shell_bridge("ActivateWindow", "(si)", (query, target_pid), on_result=_after_bridge)
+
+    def _switch_to_x11_fallback(self, pid: int, query: str, comm: str) -> None:
+        activated = False
+        wmctrl = shutil.which("wmctrl")
+        if wmctrl:
+            try:
+                out = subprocess.check_output(
+                    [wmctrl, "-l", "-p"],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=1.5,
+                )
+                wid = ""
+                q_low = (query or comm or "").lower()
+                for line in out.splitlines():
+                    parts = line.split(None, 4)
+                    if len(parts) < 3:
+                        continue
+                    if parts[2].isdigit() and int(parts[2]) == pid:
+                        wid = parts[0]
+                        break
+                    if not wid and q_low and len(parts) >= 5 and q_low in parts[4].lower():
+                        wid = parts[0]
+                if wid:
+                    res = subprocess.run(
+                        [wmctrl, "-i", "-a", wid],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=1.5,
+                    )
+                    activated = res.returncode == 0
+            except Exception:
+                pass
+        if not activated:
+            xdotool = shutil.which("xdotool")
+            if xdotool and pid > 0:
+                try:
+                    res = subprocess.run(
+                        [xdotool, "search", "--pid", str(pid), "windowactivate"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=1.5,
+                    )
+                    activated = res.returncode == 0
+                except Exception:
+                    pass
+
+        def _finish() -> bool:
+            if self._destroyed:
+                return False
+            if activated:
+                if self.minimize_on_use:
+                    self.minimize()
+            else:
+                self._show_error(self._t("err.no_switch_window", name=query or comm or str(pid)))
+            return False
+
+        GLib.idle_add(_finish)
+
+    @staticmethod
+    def _read_proc_launch_spec(proc: backend.ProcessInfo) -> tuple[list[str], str | None]:
+        argv: list[str] = []
+        try:
+            raw = Path(f"/proc/{proc.pid}/cmdline").read_bytes()
+            if raw:
+                parts = [p.decode("utf-8", errors="replace") for p in raw.split(b"\x00") if p]
+                if parts:
+                    argv = parts
+        except OSError:
+            pass
+        if not argv and proc.cmdline:
+            try:
+                argv = shlex.split(proc.cmdline)
+            except ValueError:
+                argv = [proc.cmdline]
+        if not argv and proc.exe_path:
+            argv = [proc.exe_path]
+        cwd: str | None = None
+        try:
+            link = os.readlink(f"/proc/{proc.pid}/cwd")
+            if link and os.path.isdir(link):
+                cwd = link
+        except OSError:
+            cwd = None
+        return argv, cwd
+
+    def _restart_process(self, target: backend.ProcessGroup | backend.ProcessInfo) -> None:
+        """Terminate and relaunch a user process or process group cleanly in a background thread."""
+        if isinstance(target, backend.ProcessGroup):
+            ordered = sorted(target.children, key=lambda c: c.pid)
+            rep = next((c for c in ordered if c.cmdline or c.exe_path), ordered[0] if ordered else None)
+            pids = [c.pid for c in ordered]
+            label = target.display_name
+        else:
+            rep = target
+            pids = [target.pid]
+            label = target.display_name or target.comm
+
+        if rep is None:
+            self._show_error(self._t("err.cannot_restart", name=label))
+            return
+
+        argv, cwd = self._read_proc_launch_spec(rep)
+        if not argv:
+            self._show_error(self._t("err.cannot_restart", name=label))
+            return
+
+        # If restarting Task Manager itself, spawn replacement before closing cleanly
+        if os.getpid() in pids:
+            try:
+                subprocess.Popen(
+                    argv,
+                    cwd=cwd or str(Path.home()),
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                self.close()
+            except OSError as exc:
+                self._show_error(str(exc))
+            return
+
+        def _work() -> tuple[bool, str]:
+            ok_any = False
+            last_err = ""
+            for pid in pids:
+                ok, err = self.telemetry.signal_process(pid, signal.SIGTERM)
+                if ok:
+                    ok_any = True
+                elif err:
+                    last_err = err
+            if not ok_any and last_err:
+                return False, last_err
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                alive = False
+                for pid in pids:
+                    try:
+                        os.kill(pid, 0)
+                        alive = True
+                        break
+                    except ProcessLookupError:
+                        continue
+                    except PermissionError:
+                        alive = True
+                        break
+                if not alive:
+                    break
+                time.sleep(0.1)
+            try:
+                subprocess.Popen(
+                    argv,
+                    cwd=cwd or str(Path.home()),
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return True, ""
+            except OSError as exc:
+                return False, str(exc)
+
+        threading.Thread(target=lambda: self._run_bg_action(_work), daemon=True).start()
+
+    def _search_online(self, name: str, comm: str = "") -> None:
+        base = (name or comm or "").strip()
+        if not base:
+            return
+        query = f"{base} {comm}".strip() if (comm and comm.lower() not in base.lower()) else base
+        url = f"https://www.google.com/search?q={urllib.parse.quote_plus(query)}"
+        launched = False
+        try:
+            launched = bool(Gio.AppInfo.launch_default_for_uri(url, None))
+        except Exception:
+            launched = False
+        if not launched:
+            xdg_open = shutil.which("xdg-open")
+            if xdg_open:
+                try:
+                    subprocess.Popen(
+                        [xdg_open, url],
+                        start_new_session=True,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    launched = True
+                except OSError:
+                    pass
+        if launched and self.minimize_on_use:
+            self.minimize()
+
+    def _open_resource_monitor(self) -> None:
+        for cand in ("gnome-system-monitor", "missioncenter", "plasma-systemmonitor"):
+            exe = shutil.which(cand)
+            if exe:
+                try:
+                    subprocess.Popen(
+                        [exe],
+                        start_new_session=True,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    if self.minimize_on_use:
+                        self.minimize()
+                    return
+                except OSError:
+                    pass
+        self._show_resource_monitor_dialog()
+
+    def _open_services_console(self) -> None:
+        for cand in ("systemd-manager", "systemdgenie"):
+            exe = shutil.which(cand)
+            if exe:
+                try:
+                    subprocess.Popen(
+                        [exe],
+                        start_new_session=True,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    if self.minimize_on_use:
+                        self.minimize()
+                    return
+                except OSError:
+                    pass
+        self._show_services_console_dialog()
+
     def _copy_perf_summary(self) -> None:
         if not self._snapshot:
             return
@@ -3549,6 +4725,230 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         dlg.present()
         btns[0].grab_focus()
 
+    def _show_select_columns_dialog(self, table_name: str) -> None:
+        tbl = self._table_registry().get(table_name)
+        if tbl is None:
+            return
+        dlg = Aero7DialogWindow(
+            self,
+            title=self._t("dlg.columns.title"),
+            icon_name="utilities-system-monitor",
+            width=330,
+            height=340,
+            modal=True,
+            resizable=True,
+            white_client=True,
+        )
+        dlg.add_css_class("win10-dialog")
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.add_css_class("win10-dlg-body")
+        body.set_vexpand(True)
+
+        tab_title = self._t(f"tab.{table_name}") if table_name in VALID_TABS else table_name
+        lbl = Gtk.Label(label=self._t("dlg.columns.desc", tab=tab_title))
+        lbl.set_wrap(True)
+        lbl.set_xalign(0.0)
+        body.append(lbl)
+
+        sc = Gtk.ScrolledWindow()
+        sc.add_css_class("win10-affinity-scroll")
+        sc.set_vexpand(True)
+        sc.set_min_content_height(172)
+        cbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        sc.set_child(cbox)
+        body.append(sc)
+
+        checks: dict[str, Gtk.CheckButton] = {}
+        for idx, col in enumerate(tbl.columns):
+            cb = Gtk.CheckButton(label=col.title)
+            cb.set_active(bool(col.visible))
+            if idx == 0 or col.locked:
+                cb.set_active(True)
+                cb.set_sensitive(False)
+            checks[col.key] = cb
+            cbox.append(cb)
+        dlg.client_box.append(body)
+
+        def do_reset() -> None:
+            defaults = _DEFAULT_COL_VISIBILITY.get(table_name, {})
+            for idx, col in enumerate(tbl.columns):
+                cb = checks[col.key]
+                if idx == 0 or col.locked:
+                    cb.set_active(True)
+                else:
+                    cb.set_active(bool(defaults.get(col.key, True)))
+
+        def do_apply() -> None:
+            vis = {k: bool(cb.get_active()) for k, cb in checks.items()}
+            tbl.apply_column_visibility(vis)
+            self._schedule_save_prefs()
+            dlg.close()
+
+        btns = dlg.add_footer_buttons(
+            [
+                (self._t("dlg.ok"), do_apply, True),
+                (self._t("dlg.cancel"), dlg.close, False),
+                (self._t("dlg.columns.reset"), do_reset, False),
+            ],
+            footer_class="win10-dlg-footer",
+            button_class="win10-action-btn",
+        )
+        dlg.present()
+        btns[0].grab_focus()
+
+    def _show_resource_monitor_dialog(self) -> None:
+        dlg = Aero7DialogWindow(
+            self,
+            title=self._t("dlg.resmon.title"),
+            icon_name="utilities-system-monitor",
+            width=460,
+            height=360,
+            modal=True,
+            resizable=True,
+            white_client=True,
+        )
+        dlg.add_css_class("win10-dialog")
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.add_css_class("win10-dlg-body")
+        body.set_vexpand(True)
+
+        hdr = Gtk.Label(label=self._t("dlg.resmon.summary"))
+        hdr.set_xalign(0.0)
+        hdr.set_wrap(True)
+        body.append(hdr)
+
+        sc = Gtk.ScrolledWindow()
+        sc.add_css_class("win10-affinity-scroll")
+        sc.set_vexpand(True)
+        tv = Gtk.TextView()
+        tv.set_editable(False)
+        tv.set_monospace(True)
+        tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        sc.set_child(tv)
+        body.append(sc)
+        dlg.client_box.append(body)
+
+        lines: list[str] = []
+        snap = self._snapshot
+        if snap is not None:
+            lines.append(
+                f"CPU: {snap.cpu.model_name}\n"
+                f"  Utilization: {snap.cpu.total_pct:.1f}%  Speed: {snap.cpu.cur_speed_ghz:.2f} GHz  "
+                f"Processes: {snap.cpu.process_count}  Threads: {snap.cpu.thread_count}"
+            )
+            lines.append(
+                f"Memory: {backend.format_gb(snap.memory.in_use_bytes)} / {backend.format_gb(snap.memory.total_bytes)} "
+                f"({snap.memory.in_use_pct:.1f}%)  Cached: {backend.format_gb(snap.memory.cached_bytes)}"
+            )
+            for d in snap.disks:
+                lines.append(
+                    f"Disk {d.index} ({d.mount_label}): {d.active_pct:.0f}%  "
+                    f"R {backend.format_bps_rate(d.read_bps)} / W {backend.format_bps_rate(d.write_bps)}"
+                )
+            for n in snap.networks:
+                lines.append(
+                    f"Network {n.iface}: Send {backend.format_net_bits(n.send_bps)} / "
+                    f"Recv {backend.format_net_bits(n.recv_bps)}"
+                )
+            top_cpu = sorted(snap.processes, key=lambda p: p.cpu_pct, reverse=True)[:8]
+            if top_cpu:
+                lines.append("")
+                lines.append("Top Processes (CPU / Memory):")
+                for p in top_cpu:
+                    lines.append(
+                        f"  PID {p.pid:<6}  {p.cpu_pct:5.1f}%  {backend.format_mb(p.mem_bytes):>9}  {p.display_name}"
+                    )
+        tv.get_buffer().set_text("\n".join(lines) if lines else "—")
+
+        btns = dlg.add_footer_buttons(
+            [(self._t("dlg.ok"), dlg.close, True)],
+            footer_class="win10-dlg-footer",
+            button_class="win10-action-btn",
+        )
+        dlg.present()
+        btns[0].grab_focus()
+
+    def _show_services_console_dialog(self) -> None:
+        sel = self.services_table.get_selected_row()
+        svc = sel.payload if (sel and isinstance(sel.payload, backend.ServiceItem)) else None
+        title = f"{svc.name} — {self._t('dlg.services.title')}" if svc else self._t("dlg.services.title")
+        dlg = Aero7DialogWindow(
+            self,
+            title=title,
+            icon_name="preferences-system",
+            width=520,
+            height=380,
+            modal=True,
+            resizable=True,
+            white_client=True,
+        )
+        dlg.add_css_class("win10-dialog")
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.add_css_class("win10-dlg-body")
+        body.set_vexpand(True)
+
+        desc = Gtk.Label(label=self._t("dlg.services.desc"))
+        desc.set_xalign(0.0)
+        desc.set_wrap(True)
+        body.append(desc)
+
+        sc = Gtk.ScrolledWindow()
+        sc.add_css_class("win10-affinity-scroll")
+        sc.set_vexpand(True)
+        tv = Gtk.TextView()
+        tv.set_editable(False)
+        tv.set_monospace(True)
+        tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        sc.set_child(tv)
+        body.append(sc)
+        dlg.client_box.append(body)
+
+        closed_flag = [False]
+        dlg.connect("destroy", lambda *_a: closed_flag.__setitem__(0, True))
+
+        def _load_status() -> None:
+            def _worker() -> None:
+                cmd = (
+                    ["systemctl", "status", "--no-pager", svc.unit]
+                    if svc
+                    else ["systemctl", "list-units", "--type=service", "--no-pager", "--no-legend"]
+                )
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=3.0,
+                        env=backend._c_env(),
+                    )
+                    out = (proc.stdout or proc.stderr or "").strip() or "—"
+                except Exception as exc:
+                    out = str(exc)
+
+                def _apply() -> bool:
+                    if not closed_flag[0]:
+                        tv.get_buffer().set_text(out)
+                    return False
+
+                GLib.idle_add(_apply)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        _load_status()
+        btns = dlg.add_footer_buttons(
+            [
+                (self._t("dlg.services.refresh"), _load_status, False),
+                (self._t("dlg.ok"), dlg.close, True),
+            ],
+            footer_class="win10-dlg-footer",
+            button_class="win10-action-btn",
+        )
+        dlg.present()
+        btns[-1].grab_focus()
+
     def _show_error(self, message: str) -> None:
         dlg = Aero7DialogWindow(
             self,
@@ -3590,9 +4990,9 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
     def _apply_language(self) -> None:
         self.set_title(self._t("app.title"))
         self.title_label.set_text(self._t("app.title"))
-        self.btn_menu_file.set_label(self._t("menu.file"))
-        self.btn_menu_opt.set_label(self._t("menu.options"))
-        self.btn_menu_view.set_label(self._t("menu.view"))
+        self.btn_menu_file.set_label(_format_menubar_label(self._t("menu.file"), "f"))
+        self.btn_menu_opt.set_label(_format_menubar_label(self._t("menu.options"), "o"))
+        self.btn_menu_view.set_label(_format_menubar_label(self._t("menu.view"), "v"))
         self.tabstrip.set_labels({
             "processes": self._t("tab.processes"),
             "performance": self._t("tab.performance"),
@@ -3603,18 +5003,45 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         })
         self.filter_entry.set_placeholder_text(self._t("filter.placeholder"))
         self.lbl_details_toggle.set_text(self._t("footer.more" if self.compact_mode else "footer.fewer"))
+        self.lbl_open_resmon.set_markup(
+            f'<span foreground="#0066cc">{GLib.markup_escape_text(self._t("footer.open_resmon"))}</span>'
+        )
+        self.lbl_open_services.set_markup(
+            f'<span foreground="#0066cc">{GLib.markup_escape_text(self._t("footer.open_services"))}</span>'
+        )
 
-        # Update column headers across all 5 tables
-        for c, k in zip(self.proc_cols, ("col.name", "col.status", "col.cpu", "col.memory", "col.disk", "col.network", "col.gpu")):
-            c.title = self._t(k)
-        for c, k in zip(self.startup_cols, ("col.name", "col.publisher", "col.status", "col.impact", "col.command")):
-            c.title = self._t(k)
-        for c, k in zip(self.users_cols, ("col.user", "col.session_id", "col.status", "col.session", "col.cpu", "col.memory", "col.disk", "col.network")):
-            c.title = self._t(k)
-        for c, k in zip(self.details_cols, ("col.name", "col.pid", "col.status", "col.user", "col.cpu", "col.memory", "col.threads", "col.nice", "col.description")):
-            c.title = self._t(k)
-        for c, k in zip(self.services_cols, ("col.name", "col.pid", "col.description", "col.status", "col.startup_type", "col.group")):
-            c.title = self._t(k)
+        # Update column headers across all 5 tables by column key
+        col_key_map = {
+            "name": "col.name",
+            "pid": "col.pid",
+            "ppid": "col.ppid",
+            "type": "col.type",
+            "status": "col.status",
+            "cpu": "col.cpu",
+            "memory": "col.memory",
+            "disk": "col.disk",
+            "network": "col.network",
+            "gpu": "col.gpu",
+            "cmdline": "col.cmdline",
+            "publisher": "col.publisher",
+            "impact": "col.impact",
+            "command": "col.command",
+            "user": "col.user",
+            "sid": "col.session_id",
+            "session": "col.session",
+            "threads": "col.threads",
+            "nice": "col.nice",
+            "description": "col.description",
+            "startup": "col.startup_type",
+            "group": "col.group",
+        }
+        for cols in (self.proc_cols, self.startup_cols, self.users_cols, self.details_cols, self.services_cols):
+            for c in cols:
+                i18n_key = col_key_map.get(c.key)
+                if i18n_key:
+                    c.title = self._t(i18n_key)
+        for tbl in self._table_registry().values():
+            tbl.header_area.queue_draw()
 
         # Update Performance stat/spec labels
         for ref_dict in (
@@ -3648,7 +5075,17 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
     def _on_close_request(self, *_args: Any) -> bool:
         self._save_prefs_now()
         self._close_active_popover()
-        for attr in ("_timer_id", "_warmup_id", "_prefs_save_id"):
+        self._sni_tray.destroy()
+        self._disconnect_surface_watch()
+        if self._tray_hold_active:
+            app = self.get_application()
+            if app is not None:
+                try:
+                    app.release()
+                except Exception:
+                    pass
+            self._tray_hold_active = False
+        for attr in ("_timer_id", "_warmup_id", "_prefs_save_id", "_always_on_top_retry_id"):
             sid = getattr(self, attr, 0)
             if sid:
                 try:
@@ -3661,7 +5098,17 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
     def _on_destroy_cleanup(self, *_args: Any) -> None:
         self._destroyed = True
         self._close_active_popover()
-        for attr in ("_timer_id", "_warmup_id", "_prefs_save_id"):
+        self._sni_tray.destroy()
+        self._disconnect_surface_watch()
+        if self._tray_hold_active:
+            app = self.get_application()
+            if app is not None:
+                try:
+                    app.release()
+                except Exception:
+                    pass
+            self._tray_hold_active = False
+        for attr in ("_timer_id", "_warmup_id", "_prefs_save_id", "_always_on_top_retry_id"):
             sid = getattr(self, attr, 0)
             if sid:
                 try:
@@ -3703,7 +5150,10 @@ class Aero7TaskManagerApp(Gtk.Application):
         if self._win is None:
             self._win = Aero7TaskManagerWindow(self)
             self._win.connect("destroy", self._on_win_destroy)
-        self._win.present()
+        if self._win._hidden_to_tray or not self._win.get_visible():
+            self._win._restore_from_tray()
+        else:
+            self._win.present()
 
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
         self._ensure_css()
@@ -3719,6 +5169,8 @@ class Aero7TaskManagerApp(Gtk.Application):
             )
             self._win.connect("destroy", self._on_win_destroy)
         else:
+            if self._win._hidden_to_tray or not self._win.get_visible():
+                self._win._restore_from_tray()
             if self._win.summary_view and (opts.tab is not None or opts.compact is not None):
                 self._win._toggle_summary_view()
             if opts.compact is not None and opts.compact != self._win.compact_mode:

@@ -47,9 +47,8 @@ stage {
   background-color: rgba(255, 255, 255, 0.22);
 }
 
-/* Alt+Tab Switcher & OSD Volume/Brightness Glass Cards */
+/* Alt+Tab Switcher & Workspace Glass Cards */
 .switcher-list,
-.osd-window,
 .resize-popup,
 .workspace-switcher-container {
   border-radius: {{metrics.window_radius_outer}};
@@ -103,7 +102,7 @@ stage {
   background-gradient-end: {{colors.shell_btn_bot}};
   color: {{colors.text_on_glass}};
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  transition-duration: 120ms;
+  transition-duration: 225ms;
 }
 
 .modal-dialog-linked-button:hover,
@@ -115,6 +114,7 @@ stage {
   background-gradient-start: {{colors.shell_btn_hover_top}};
   background-gradient-end: {{colors.shell_btn_hover_bot}};
   box-shadow: {{colors.shell_btn_hover_glow}};
+  transition-duration: 225ms;
 }
 
 .modal-dialog-linked-button:active,
@@ -124,6 +124,7 @@ stage {
   background-gradient-start: {{gdm.btn_active_top}};
   background-gradient-end: {{gdm.btn_active_bot}};
   box-shadow: inset 0 1px 2px rgba(0, 14, 34, 0.42);
+  transition-duration: 150ms;
 }
 
 .modal-dialog-linked-button.destructive-action,
@@ -170,6 +171,25 @@ stage {
   background-gradient-start: {{colors.shell_dash_top}};
   background-gradient-end: {{colors.shell_dash_bot}};
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+/* Win7 Classic Tooltips & OSD Labels (St CSS compliant: vertical gradient, single box-shadow, <=9pt) */
+.dash-label,
+.osd-window,
+.aero7-tooltip {
+  border-radius: 3px;
+  border: 1px solid {{colors.tooltip_border}};
+  background-gradient-direction: vertical;
+  background-gradient-start: {{colors.tooltip_bg_top}};
+  background-gradient-end: {{colors.tooltip_bg_bot}};
+  color: {{colors.tooltip_fg}};
+  font-size: 8.5pt;
+  padding: 4px 8px;
+  box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.24);
+}
+
+.osd-window {
+  padding: 12px 16px;
 }
 
 /* === WINDOWS 7 AUTHUI LOCK SCREEN & UNLOCK DIALOG (96-DPI 100% Baseline) === */

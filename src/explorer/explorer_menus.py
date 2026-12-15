@@ -15,6 +15,7 @@ Handles:
 
 from __future__ import annotations
 
+import importlib
 import os
 import sys
 from pathlib import Path
@@ -55,6 +56,157 @@ from aero7_window import (  # noqa: E402
     show_aero7_info_dialog,
     show_aero7_prompt_dialog,
 )
+
+_open_with = importlib.import_module("open_with_dialog")
+
+
+# 5-language localization table for M22 Explorer power-menu items (100% key parity)
+_M22_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "cmd.open_with": "Open with",
+        "cmd.choose_default_program": "Choose default program...",
+        "cmd.send_to": "Send to",
+        "cmd.send_to_desktop": "Desktop (create shortcut)",
+        "cmd.send_to_zip": "Compressed (zipped) folder",
+        "cmd.create_shortcut": "Create shortcut",
+        "cmd.eject": "Eject",
+        "cmd.eject_error_title": "Cannot Eject Device",
+        "cmd.eject_error_msg": "Could not eject \"{name}\":\n{error}",
+        "cmd.shortcut_error_title": "Cannot Create Shortcut",
+        "cmd.shortcut_error_msg": "Could not create shortcut for \"{name}\":\n{error}",
+        "cmd.undo_action": "Undo {action}",
+        "cmd.redo_action": "Redo {action}",
+        "undo.rename": "Rename",
+        "undo.move": "Move",
+        "undo.new_folder": "New Folder",
+        "undo.trash": "Delete",
+        "undo.error_title": "Undo / Redo Error",
+        "search.scanning": "Searching... ({n} found)",
+    },
+    "zh-CN": {
+        "cmd.open_with": "打开方式",
+        "cmd.choose_default_program": "选择默认程序...",
+        "cmd.send_to": "发送到",
+        "cmd.send_to_desktop": "桌面快捷方式",
+        "cmd.send_to_zip": "压缩(zipped)文件夹",
+        "cmd.create_shortcut": "创建快捷方式",
+        "cmd.eject": "弹出",
+        "cmd.eject_error_title": "无法弹出设备",
+        "cmd.eject_error_msg": "无法弹出“{name}”：\n{error}",
+        "cmd.shortcut_error_title": "无法创建快捷方式",
+        "cmd.shortcut_error_msg": "无法为“{name}”创建快捷方式：\n{error}",
+        "cmd.undo_action": "撤销 {action}",
+        "cmd.redo_action": "重做 {action}",
+        "undo.rename": "重命名",
+        "undo.move": "移动",
+        "undo.new_folder": "新建文件夹",
+        "undo.trash": "删除",
+        "undo.error_title": "撤销 / 重做失败",
+        "search.scanning": "正在搜索... (已找到 {n} 项)",
+    },
+    "zh-TW": {
+        "cmd.open_with": "開啟檔案",
+        "cmd.choose_default_program": "選擇預設程式...",
+        "cmd.send_to": "傳送到",
+        "cmd.send_to_desktop": "桌面 (建立捷徑)",
+        "cmd.send_to_zip": "壓縮的 (zipped) 資料夾",
+        "cmd.create_shortcut": "建立捷徑",
+        "cmd.eject": "退出",
+        "cmd.eject_error_title": "無法退出裝置",
+        "cmd.eject_error_msg": "無法退出「{name}」：\n{error}",
+        "cmd.shortcut_error_title": "無法建立捷徑",
+        "cmd.shortcut_error_msg": "無法為「{name}」建立捷徑：\n{error}",
+        "cmd.undo_action": "復原 {action}",
+        "cmd.redo_action": "重做 {action}",
+        "undo.rename": "重新命名",
+        "undo.move": "移動",
+        "undo.new_folder": "新增資料夾",
+        "undo.trash": "刪除",
+        "undo.error_title": "復原 / 重做失敗",
+        "search.scanning": "正在搜尋... (已找到 {n} 個項目)",
+    },
+    "ja": {
+        "cmd.open_with": "プログラムから開く",
+        "cmd.choose_default_program": "既定のプログラムの選択...",
+        "cmd.send_to": "送る",
+        "cmd.send_to_desktop": "デスクトップ (ショートカットを作成)",
+        "cmd.send_to_zip": "圧縮 (zip 形式) フォルダー",
+        "cmd.create_shortcut": "ショートカットの作成",
+        "cmd.eject": "取り出し",
+        "cmd.eject_error_title": "デバイスを取り出せません",
+        "cmd.eject_error_msg": "「{name}」を取り出せませんでした:\n{error}",
+        "cmd.shortcut_error_title": "ショートカットを作成できません",
+        "cmd.shortcut_error_msg": "「{name}」のショートカットを作成できませんでした:\n{error}",
+        "cmd.undo_action": "元に戻す ({action})",
+        "cmd.redo_action": "やり直し ({action})",
+        "undo.rename": "名前の変更",
+        "undo.move": "移動",
+        "undo.new_folder": "新しいフォルダー",
+        "undo.trash": "削除",
+        "undo.error_title": "元に戻す / やり直しエラー",
+        "search.scanning": "検索中... ({n} 件一致)",
+    },
+    "ko": {
+        "cmd.open_with": "연결 프로그램",
+        "cmd.choose_default_program": "기본 프로그램 선택...",
+        "cmd.send_to": "보내기",
+        "cmd.send_to_desktop": "바탕 화면에 바로 가기 만들기",
+        "cmd.send_to_zip": "압축(ZIP) 폴더",
+        "cmd.create_shortcut": "바로 가기 만들기",
+        "cmd.eject": "꺼내기",
+        "cmd.eject_error_title": "장치를 꺼낼 수 없음",
+        "cmd.eject_error_msg": "\"{name}\" 장치를 꺼낼 수 없습니다:\n{error}",
+        "cmd.shortcut_error_title": "바로 가기를 만들 수 없음",
+        "cmd.shortcut_error_msg": "\"{name}\"의 바로 가기를 만들 수 없습니다:\n{error}",
+        "cmd.undo_action": "실행 취소 ({action})",
+        "cmd.redo_action": "다시 실행 ({action})",
+        "undo.rename": "이름 바꾸기",
+        "undo.move": "이동",
+        "undo.new_folder": "새 폴더",
+        "undo.trash": "삭제",
+        "undo.error_title": "실행 취소 / 다시 실행 오류",
+        "search.scanning": "검색 중... ({n}개 찾음)",
+    },
+}
+
+
+def _tr(i18n: Any, key: str, **kwargs: Any) -> str:
+    if i18n is not None and hasattr(i18n, "t"):
+        try:
+            res = i18n.t(key, **kwargs)
+            if res != key:
+                return str(res)
+        except Exception:
+            pass
+    lang = str(getattr(i18n, "lang", "en") or "en")
+    tbl = _M22_STRINGS.get(lang) or _M22_STRINGS["en"]
+    raw = tbl.get(key) or _M22_STRINGS["en"].get(key) or key
+    if kwargs:
+        try:
+            return raw.format(**kwargs)
+        except Exception:
+            return raw
+    return raw
+
+
+def _undo_menu_label(win: Any) -> str:
+    t = win.i18n.t
+    stack = getattr(win, "undo_stack", None)
+    rec = stack.peek_undo() if stack is not None else None
+    if rec is None:
+        return t("cmd.undo")
+    act = _tr(win.i18n, f"undo.{rec.kind}")
+    return _tr(win.i18n, "cmd.undo_action", action=act)
+
+
+def _redo_menu_label(win: Any) -> str:
+    t = win.i18n.t
+    stack = getattr(win, "undo_stack", None)
+    rec = stack.peek_redo() if stack is not None else None
+    if rec is None:
+        return t("cmd.redo")
+    act = _tr(win.i18n, f"undo.{rec.kind}")
+    return _tr(win.i18n, "cmd.redo_action", action=act)
 
 
 def _close_active_popover(win: Any) -> None:
@@ -299,11 +451,11 @@ def rebuild_command_bar_left(win: Any) -> None:
                 make_cmd_btn(t("cmd.open_terminal"), lambda _b, p=cur_path: fs.open_terminal_in(p))
             )
 
-        if len(win.selected_entries) == 1:
+        if len(win.selected_entries) >= 1:
             win.cmd_left_box.append(
                 make_cmd_btn(
                     t("cmd.properties"),
-                    lambda _b: win._show_properties_dialog(win.selected_entries[0]),
+                    lambda _b: win._show_properties_dialog(win.selected_entries),
                 )
             )
 
@@ -490,6 +642,8 @@ def show_columns_menu(win: Any, anchor: Gtk.Widget, x: float, y: float) -> None:
                 win.visible_cols = [c for c in order if c in cur]
             if win.view_mode == "details" and win.current_uri != fs.COMPUTER_URI:
                 win._render_file_view()
+            if hasattr(win, "_schedule_save_prefs"):
+                win._schedule_save_prefs()
 
         pop.add_item(t(i18n_key), _toggle_col, checked=shown)
     pop.add_separator()
@@ -580,6 +734,50 @@ def populate_new_submenu(win: Any, sub: Any) -> None:
             )
 
 
+def populate_open_with_submenu(win: Any, sub: Any, entry: fs.FileEntry) -> None:
+    target = entry.path or entry.uri
+    mime = _open_with.guess_file_mime_type(target, entry.content_type or None)
+    recommended, _other = _open_with.collect_apps_for_mime(mime)
+    shown = 0
+    for app in recommended[:8]:
+        app_lbl = _open_with._app_info_label(app)
+        icon_name = "application-x-executable"
+        try:
+            gicon = app.get_icon()
+            if gicon is not None and hasattr(gicon, "get_names"):
+                names = gicon.get_names() or []
+                if names:
+                    icon_name = str(names[0])
+        except Exception:
+            pass
+        sub.add_item(
+            app_lbl,
+            lambda a=app, tgt=target, m=mime: _open_with.launch_with_app(a, tgt, m, set_default=False),
+            icon_name=icon_name,
+        )
+        shown += 1
+    if shown > 0:
+        sub.add_separator()
+    sub.add_item(
+        _tr(win.i18n, "cmd.choose_default_program"),
+        lambda e=entry: win._show_open_with_dialog(e),
+        icon_name="applications-other",
+    )
+
+
+def populate_send_to_submenu(win: Any, sub: Any) -> None:
+    sub.add_item(
+        _tr(win.i18n, "cmd.send_to_desktop"),
+        win._send_selected_to_desktop_shortcut,
+        icon_name="user-desktop",
+    )
+    sub.add_item(
+        _tr(win.i18n, "cmd.send_to_zip"),
+        win._compress_selected_to_zip,
+        icon_name="application-x-archive",
+    )
+
+
 # ------------------------------------------------------------------
 # Command Bar & Menu Bar Popovers
 # ------------------------------------------------------------------
@@ -657,10 +855,10 @@ def show_menubar_file(win: Any, anchor: Gtk.Widget) -> None:
     cur_p = win._current_local_path()
     has_sel = bool(win.selected_entries)
     can_rename = len(win.selected_entries) == 1 and win.current_uri != fs.TRASH_URI
-    can_props = len(win.selected_entries) == 1
+    can_props = bool(win.selected_entries)
     pop = new_win32_menu(win, anchor, min_width=206)
     pop.add_item(t("cmd.open"), lambda: (win._dismiss_temp_menu_bar(), win._open_selected()), sensitive=has_sel, bold=has_sel)
-    pop.add_item(t("cmd.open_new_win"), lambda: (win._dismiss_temp_menu_bar(), win._open_in_new_window()), icon_name="folder")
+    pop.add_item(t("cmd.open_new_win"), lambda: (win._dismiss_temp_menu_bar(), win._open_in_new_window()), icon_name="folder", shortcut="Ctrl+N")
     if cur_p:
         pop.add_item(
             t("cmd.open_terminal"),
@@ -685,7 +883,7 @@ def show_menubar_file(win: Any, anchor: Gtk.Widget) -> None:
     )
     pop.add_item(
         t("cmd.properties"),
-        lambda: (win._dismiss_temp_menu_bar(), win._show_properties_dialog(win.selected_entries[0])) if win.selected_entries else None,
+        lambda: (win._dismiss_temp_menu_bar(), win._show_properties_dialog(win.selected_entries)) if win.selected_entries else None,
         shortcut="Alt+Enter",
         sensitive=can_props,
     )
@@ -702,9 +900,22 @@ def show_menubar_edit(win: Any, anchor: Gtk.Widget) -> None:
     can_edit = has_sel and win.current_uri != fs.TRASH_URI
     can_paste = bool(win._has_pasteable_clipboard() and win._current_local_path())
     can_select = win.current_uri != fs.COMPUTER_URI
-    pop = new_win32_menu(win, anchor, min_width=200)
-    pop.add_item(t("cmd.undo"), None, shortcut="Ctrl+Z", sensitive=False)
-    pop.add_item(t("cmd.redo"), None, shortcut="Ctrl+Y", sensitive=False)
+    stack = getattr(win, "undo_stack", None)
+    can_undo = bool(stack is not None and stack.can_undo)
+    can_redo = bool(stack is not None and stack.can_redo)
+    pop = new_win32_menu(win, anchor, min_width=206)
+    pop.add_item(
+        _undo_menu_label(win),
+        lambda: (win._dismiss_temp_menu_bar(), win._undo_action()),
+        shortcut="Ctrl+Z",
+        sensitive=can_undo,
+    )
+    pop.add_item(
+        _redo_menu_label(win),
+        lambda: (win._dismiss_temp_menu_bar(), win._redo_action()),
+        shortcut="Ctrl+Y",
+        sensitive=can_redo,
+    )
     pop.add_separator()
     pop.add_item(t("cmd.cut"), lambda: (win._dismiss_temp_menu_bar(), win._copy_selected(True)), icon_name="aero7-cmd-cut", shortcut="Ctrl+X", sensitive=can_edit)
     pop.add_item(t("cmd.copy"), lambda: (win._dismiss_temp_menu_bar(), win._copy_selected(False)), icon_name="aero7-cmd-copy", shortcut="Ctrl+C", sensitive=can_edit)
@@ -777,15 +988,18 @@ def show_organize_popover(win: Any, anchor: Gtk.Widget) -> None:
     can_edit = has_sel and win.current_uri != fs.TRASH_URI
     can_paste = bool(win._has_pasteable_clipboard() and win._current_local_path())
     can_rename = len(win.selected_entries) == 1 and win.current_uri != fs.TRASH_URI
-    can_props = len(win.selected_entries) == 1
+    can_props = bool(win.selected_entries)
     can_select_all = win.current_uri != fs.COMPUTER_URI
+    stack = getattr(win, "undo_stack", None)
+    can_undo = bool(stack is not None and stack.can_undo)
+    can_redo = bool(stack is not None and stack.can_redo)
 
     # 1. Edit block: Cut, Copy, Paste, Undo, Redo
     pop.add_item(t("cmd.cut"), lambda: win._copy_selected(cut=True), icon_name="aero7-cmd-cut", shortcut="Ctrl+X", sensitive=can_edit)
     pop.add_item(t("cmd.copy"), lambda: win._copy_selected(cut=False), icon_name="aero7-cmd-copy", shortcut="Ctrl+C", sensitive=can_edit)
     pop.add_item(t("cmd.paste"), win._paste_here, icon_name="aero7-cmd-paste", shortcut="Ctrl+V", sensitive=can_paste)
-    pop.add_item(t("cmd.undo"), None, sensitive=False)
-    pop.add_item(t("cmd.redo"), None, sensitive=False)
+    pop.add_item(_undo_menu_label(win), win._undo_action, shortcut="Ctrl+Z", sensitive=can_undo)
+    pop.add_item(_redo_menu_label(win), win._redo_action, shortcut="Ctrl+Y", sensitive=can_redo)
     pop.add_separator()
 
     # 2. Selection block
@@ -802,7 +1016,8 @@ def show_organize_popover(win: Any, anchor: Gtk.Widget) -> None:
     pop.add_item(t("cmd.rename"), win._prompt_rename, shortcut="F2", sensitive=can_rename)
     pop.add_item(
         t("cmd.properties"),
-        lambda: win._show_properties_dialog(win.selected_entries[0]) if win.selected_entries else None,
+        lambda: win._show_properties_dialog(win.selected_entries) if win.selected_entries else None,
+        shortcut="Alt+Enter",
         sensitive=can_props,
     )
     pop.add_separator()
@@ -878,6 +1093,38 @@ def show_view_slider_popover(win: Any, anchor: Gtk.Widget) -> None:
     pop.popup()
 
 
+def show_drive_context_menu(
+    win: Any,
+    anchor: Gtk.Widget,
+    x: float,
+    y: float,
+    drv: fs.DriveEntry,
+) -> None:
+    """Classic Windows 7 Computer-view drive tile right-click context menu."""
+    t = win.i18n.t
+    pop = new_win32_menu(win, anchor, min_width=204)
+    pop.add_item(t("cmd.open"), lambda u=drv.uri: win.navigate(u), bold=True)
+    pop.add_item(
+        t("cmd.open_new_win"),
+        lambda u=drv.uri: win._open_in_new_window(u),
+        icon_name="folder",
+    )
+    if drv.is_removable:
+        pop.add_separator()
+        pop.add_item(
+            _tr(win.i18n, "cmd.eject"),
+            lambda d=drv: win._eject_drive(d),
+            icon_name="media-eject",
+        )
+    pop.add_separator()
+    pop.add_item(
+        t("cmd.properties"),
+        lambda d=drv: win._show_drive_properties(d),
+        shortcut="Alt+Enter",
+    )
+    pop.popup_at(x, y)
+
+
 def show_context_menu(win: Any, anchor: Gtk.Widget, x: float, y: float, on_item: bool) -> None:
     t = win.i18n.t
     pop = new_win32_menu(win, anchor, min_width=206)
@@ -898,25 +1145,48 @@ def show_context_menu(win: Any, anchor: Gtk.Widget, x: float, y: float, on_item:
             pop.add_item(t("cmd.delete_perm"), lambda: win._delete_selected(True), icon_name="aero7-cmd-delete-x")
         else:
             pop.add_item(t("cmd.open"), win._open_selected, bold=True)
-            if len(win.selected_entries) == 1 and win.selected_entries[0].is_dir and win.selected_entries[0].path:
-                pop.add_item(
-                    t("cmd.open_new_win"),
-                    lambda u=win.selected_entries[0].uri: win._open_in_new_window(u),
-                    icon_name="folder",
+            if len(win.selected_entries) == 1:
+                only = win.selected_entries[0]
+                if only.is_dir and only.path:
+                    pop.add_item(
+                        t("cmd.open_new_win"),
+                        lambda u=only.uri: win._open_in_new_window(u),
+                        icon_name="folder",
+                    )
+                    pop.add_item(
+                        t("cmd.open_terminal"),
+                        lambda p=only.path: fs.open_terminal_in(p),
+                        icon_name="utilities-terminal",
+                    )
+                elif not only.is_dir:
+                    pop.add_submenu(
+                        _tr(win.i18n, "cmd.open_with"),
+                        lambda sub, e=only: populate_open_with_submenu(win, sub, e),
+                        icon_name="applications-other",
+                    )
+
+            local_sel = [e for e in win.selected_entries if e.path]
+            if local_sel:
+                pop.add_separator()
+                pop.add_submenu(
+                    _tr(win.i18n, "cmd.send_to"),
+                    lambda sub: populate_send_to_submenu(win, sub),
                 )
-                pop.add_item(
-                    t("cmd.open_terminal"),
-                    lambda p=win.selected_entries[0].path: fs.open_terminal_in(p),
-                    icon_name="utilities-terminal",
-                )
+
             pop.add_separator()
             pop.add_item(t("cmd.cut"), lambda: win._copy_selected(True), icon_name="aero7-cmd-cut", shortcut="Ctrl+X")
             pop.add_item(t("cmd.copy"), lambda: win._copy_selected(False), icon_name="aero7-cmd-copy", shortcut="Ctrl+C")
             pop.add_item(t("cmd.copy_path"), win._copy_selected_paths)
+            pop.add_separator()
+            if local_sel:
+                pop.add_item(
+                    _tr(win.i18n, "cmd.create_shortcut"),
+                    win._create_shortcut_for_selected,
+                    icon_name="insert-link",
+                )
+            pop.add_item(t("cmd.delete"), lambda: win._delete_selected(False), icon_name="aero7-cmd-delete-x", shortcut="Del")
             if len(win.selected_entries) == 1:
                 pop.add_item(t("cmd.rename"), win._prompt_rename, icon_name="aero7-cmd-rename", shortcut="F2")
-            pop.add_item(t("cmd.delete"), lambda: win._delete_selected(False), icon_name="aero7-cmd-delete-x", shortcut="Del")
-            local_sel = [e for e in win.selected_entries if e.path]
             if local_sel:
                 pop.add_separator()
                 pop.add_item(t("cmd.compress_zip"), win._compress_selected_to_zip, icon_name="application-x-archive")
@@ -938,20 +1208,23 @@ def show_context_menu(win: Any, anchor: Gtk.Widget, x: float, y: float, on_item:
                         lambda p=arc_path: win._extract_archive(p, to_subfolder=True),
                         icon_name="folder",
                     )
-            if len(win.selected_entries) == 1:
+            if win.selected_entries:
                 pop.add_separator()
                 pop.add_item(
                     t("cmd.properties"),
-                    lambda: win._show_properties_dialog(win.selected_entries[0]),
+                    lambda: win._show_properties_dialog(win.selected_entries),
                     shortcut="Alt+Enter",
                 )
     else:
-        # Authentic Win7 background right-click: View (8 modes) / Sort by / Group by / Refresh / Paste / New / Terminal
+        # Authentic Win7 background right-click: View (8 modes) / Sort by / Group by / Refresh / Paste / Undo / New / Terminal
         pop.add_submenu(t("cmd.view_menu"), lambda sub: populate_view_submenu(win, sub))
         pop.add_submenu(t("sort.by"), lambda sub: populate_sort_submenu(win, sub))
         pop.add_submenu(t("cmd.group_by"), lambda sub: populate_group_submenu(win, sub))
         pop.add_item(t("tip.refresh"), win.reload, icon_name="aero7-addr-refresh", shortcut="F5")
         cur_p = win._current_local_path()
+        stack = getattr(win, "undo_stack", None)
+        can_undo = bool(stack is not None and stack.can_undo)
+        can_redo = bool(stack is not None and stack.can_redo)
         if cur_p:
             pop.add_separator()
             pop.add_item(
@@ -961,6 +1234,10 @@ def show_context_menu(win: Any, anchor: Gtk.Widget, x: float, y: float, on_item:
                 shortcut="Ctrl+V",
                 sensitive=win._has_pasteable_clipboard(),
             )
+            if can_undo:
+                pop.add_item(_undo_menu_label(win), win._undo_action, shortcut="Ctrl+Z")
+            if can_redo:
+                pop.add_item(_redo_menu_label(win), win._redo_action, shortcut="Ctrl+Y")
             pop.add_separator()
             pop.add_submenu(t("cmd.new"), lambda sub: populate_new_submenu(win, sub))
             pop.add_separator()

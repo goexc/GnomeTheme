@@ -69,6 +69,8 @@ export class AeroActionCenterFlyout {
         this._settings = settings;
         this._onBeforeOpen = callbacks.onBeforeOpen || null;
         this._onStateChanged = callbacks.onStateChanged || null;
+        this._balloonManager = callbacks.balloonManager || null;
+        this._seenNotifications = new WeakSet();
 
         this._isOpen = false;
         this._destroyed = false;
@@ -107,6 +109,10 @@ export class AeroActionCenterFlyout {
         return this._isOpen;
     }
 
+    setBalloonManager(mgr) {
+        this._balloonManager = mgr || null;
+    }
+
     _t(key, vars = null) {
         return t(getThemeLang(this._settings), key, vars);
     }
@@ -138,6 +144,15 @@ export class AeroActionCenterFlyout {
             };
             attachTraySig('source-added', (_tray, source) => {
                 this._trackSource(source);
+                const notifs = Array.isArray(source?.notifications) ? source.notifications : [];
+                if (notifs.length > 0) {
+                    const latest = notifs[notifs.length - 1];
+                    for (let i = 0; i < notifs.length - 1; i++) {
+                        if (notifs[i] && typeof notifs[i] === 'object')
+                            this._seenNotifications.add(notifs[i]);
+                    }
+                    this._handleIncomingNotification(source, latest);
+                }
                 this._scheduleNotifyUpdate();
             });
             attachTraySig('source-removed', (_tray, source) => {
@@ -147,8 +162,14 @@ export class AeroActionCenterFlyout {
             attachTraySig('queue-changed', () => this._scheduleNotifyUpdate());
 
             const existing = this._getTraySources();
-            for (const source of existing)
+            for (const source of existing) {
+                const existingNotifs = Array.isArray(source?.notifications) ? source.notifications : [];
+                for (const n of existingNotifs) {
+                    if (n && typeof n === 'object')
+                        this._seenNotifications.add(n);
+                }
                 this._trackSource(source);
+            }
         }
 
         this._emitStateSummary();
@@ -180,7 +201,14 @@ export class AeroActionCenterFlyout {
                 // Ignore unsupported signal
             }
         };
-        sub('notification-added', () => this._scheduleNotifyUpdate());
+        sub('notification-added', (_src, notif) => {
+            const addedNotif = notif ||
+                (Array.isArray(source.notifications) && source.notifications.length > 0
+                    ? source.notifications[source.notifications.length - 1]
+                    : null);
+            this._handleIncomingNotification(source, addedNotif);
+            this._scheduleNotifyUpdate();
+        });
         sub('notification-removed', () => this._scheduleNotifyUpdate());
         sub('notify::count', () => this._scheduleNotifyUpdate());
         sub('destroy', () => {
@@ -188,6 +216,43 @@ export class AeroActionCenterFlyout {
             this._scheduleNotifyUpdate();
         });
         this._sourceSignals.set(source, ids);
+    }
+
+    _handleIncomingNotification(source, notif) {
+        if (this._destroyed || !notif)
+            return;
+        if (typeof notif === 'object') {
+            if (this._seenNotifications.has(notif))
+                return;
+            this._seenNotifications.add(notif);
+        }
+        if (!this._balloonManager || this._isOpen || this.isDoNotDisturb())
+            return;
+
+        const title = String(notif.title || source?.title || '').trim();
+        const body = String(notif.body || notif.bannerBodyText || '').replace(/\s+/g, ' ').trim();
+        if (!title && !body)
+            return;
+
+        let gicon = null;
+        try {
+            gicon = notif.gicon || source?.icon || source?.app?.get_icon?.() || null;
+        } catch (_e) {
+            gicon = null;
+        }
+        const iconName = notif.iconName || source?.iconName || 'dialog-information-symbolic';
+
+        try {
+            this._balloonManager.showBalloon({
+                title,
+                body,
+                iconName,
+                gicon,
+                onClick: () => this._activateNotification({ source, notif }),
+            });
+        } catch (e) {
+            logError(e, '[Aero7-Glass] Failed forwarding notification to balloon tip');
+        }
     }
 
     _untrackSource(source) {
@@ -422,6 +487,7 @@ export class AeroActionCenterFlyout {
         if (this._onBeforeOpen)
             this._onBeforeOpen();
         this.close();
+        this._balloonManager?.dismiss?.(true);
 
         this._isOpen = true;
         this._anchorActor = anchorActor;
@@ -912,5 +978,6 @@ export class AeroActionCenterFlyout {
         this._anchorActor = null;
         this._onBeforeOpen = null;
         this._onStateChanged = null;
+        this._balloonManager = null;
     }
 }

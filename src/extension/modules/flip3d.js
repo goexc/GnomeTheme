@@ -20,10 +20,52 @@ import {
 } from './displayMetrics.js';
 import { getThemeLang, t } from './i18n.js';
 
+const SUPER_MOD_MASK =
+    Clutter.ModifierType.SUPER_MASK |
+    Clutter.ModifierType.MOD4_MASK;
+
+const RELEVANT_MOD_MASK =
+    Clutter.ModifierType.MOD1_MASK |
+    Clutter.ModifierType.CONTROL_MASK |
+    Clutter.ModifierType.SUPER_MASK |
+    Clutter.ModifierType.META_MASK |
+    Clutter.ModifierType.MOD4_MASK;
+
+function extractHoldModifierMask(rawMask) {
+    const filtered = (rawMask || 0) & RELEVANT_MOD_MASK;
+    if (!filtered || (filtered & SUPER_MOD_MASK))
+        return SUPER_MOD_MASK;
+    if (filtered & Clutter.ModifierType.MOD1_MASK)
+        return Clutter.ModifierType.MOD1_MASK;
+    if (filtered & Clutter.ModifierType.CONTROL_MASK)
+        return Clutter.ModifierType.CONTROL_MASK;
+    if (filtered & Clutter.ModifierType.META_MASK)
+        return Clutter.ModifierType.META_MASK | SUPER_MOD_MASK;
+    return filtered;
+}
+
+function isKeySymbolForHoldModifier(sym, modMask) {
+    if ((modMask & SUPER_MOD_MASK) &&
+        (sym === Clutter.KEY_Super_L || sym === Clutter.KEY_Super_R))
+        return true;
+    if ((modMask & Clutter.ModifierType.MOD1_MASK) &&
+        (sym === Clutter.KEY_Alt_L || sym === Clutter.KEY_Alt_R ||
+         sym === Clutter.KEY_Meta_L || sym === Clutter.KEY_Meta_R ||
+         sym === Clutter.KEY_ISO_Level3_Shift))
+        return true;
+    if ((modMask & Clutter.ModifierType.CONTROL_MASK) &&
+        (sym === Clutter.KEY_Control_L || sym === Clutter.KEY_Control_R))
+        return true;
+    return false;
+}
+
 export class AeroFlip3D {
     constructor(settings) {
         this._settings = settings;
         this._isOpen = false;
+        this._stickyMode = false;
+        this._fromKeybinding = false;
+        this._holdModifierMask = 0;
         this._overlay = null;
         this._closingOverlay = null;
         this._grab = null;
@@ -37,6 +79,7 @@ export class AeroFlip3D {
         this._activeInsets = null;
         this._captionReserve = 0;
         this._keybindingAdded = false;
+        this._stickyKeybindingAdded = false;
         this._signals = [];
         this._winWatchSignals = [];
         this._monCanvas = null;
@@ -150,20 +193,50 @@ export class AeroFlip3D {
 
     _syncKeybinding() {
         const want = this._settings.get_boolean('enable-flip3d');
-        if (want && !this._keybindingAdded) {
-            try {
-                Main.wm.addKeybinding(
-                    'flip3d-shortcut',
-                    this._settings,
-                    Meta.KeyBindingFlags.NONE,
-                    Shell.ActionMode.NORMAL,
-                    () => this.toggle()
-                );
-                this._keybindingAdded = true;
-            } catch (e) {
-                logError(e, '[Aero7-Glass] Could not register Flip 3D keybinding');
+        if (want) {
+            if (!this._keybindingAdded) {
+                try {
+                    Main.wm.addKeybinding(
+                        'flip3d-shortcut',
+                        this._settings,
+                        Meta.KeyBindingFlags.NONE,
+                        Shell.ActionMode.NORMAL,
+                        (...args) => {
+                            const binding = args.find(a => a && typeof a.get_name === 'function') || null;
+                            this._onShortcutActivated(false, binding);
+                        }
+                    );
+                    this._keybindingAdded = true;
+                } catch (e) {
+                    logError(e, '[Aero7-Glass] Could not register Flip 3D keybinding');
+                }
             }
-        } else if (!want && this._keybindingAdded) {
+            if (!this._stickyKeybindingAdded) {
+                try {
+                    Main.wm.addKeybinding(
+                        'flip3d-sticky-shortcut',
+                        this._settings,
+                        Meta.KeyBindingFlags.IGNORE_AUTOREPEAT ?? Meta.KeyBindingFlags.NONE,
+                        Shell.ActionMode.NORMAL,
+                        (...args) => {
+                            const binding = args.find(a => a && typeof a.get_name === 'function') || null;
+                            this._onShortcutActivated(true, binding);
+                        }
+                    );
+                    this._stickyKeybindingAdded = true;
+                } catch (e) {
+                    logError(e, '[Aero7-Glass] Could not register sticky Flip 3D keybinding');
+                }
+            }
+        } else {
+            if (this._isOpen)
+                this.close(false, true);
+            this._removeKeybindings();
+        }
+    }
+
+    _removeKeybindings() {
+        if (this._keybindingAdded) {
             try {
                 Main.wm.removeKeybinding('flip3d-shortcut');
             } catch (_e) {
@@ -171,16 +244,71 @@ export class AeroFlip3D {
             }
             this._keybindingAdded = false;
         }
+        if (this._stickyKeybindingAdded) {
+            try {
+                Main.wm.removeKeybinding('flip3d-sticky-shortcut');
+            } catch (_e) {
+                // Ignore
+            }
+            this._stickyKeybindingAdded = false;
+        }
     }
 
-    toggle(monitor = null) {
-        if (this._isOpen)
+    _onShortcutActivated(stickyMode, binding) {
+        if (this._isOpen) {
+            if (stickyMode) {
+                if (!this._stickyMode) {
+                    this._stickyMode = true;
+                    this._fromKeybinding = false;
+                    this._holdModifierMask = 0;
+                } else {
+                    this.close(false);
+                }
+            } else {
+                const backward = Boolean(binding?.is_reversed?.());
+                this._cycle(backward ? -1 : 1);
+            }
+            return;
+        }
+
+        const rawMask = typeof binding?.get_mask === 'function'
+            ? binding.get_mask()
+            : SUPER_MOD_MASK;
+        this._openInternal(stickyMode, null, {
+            fromKeybinding: true,
+            modifierMask: extractHoldModifierMask(rawMask),
+        });
+    }
+
+    toggle(stickyMode = false, monitor = null) {
+        // Backward compatibility: Quick Launch taskbar button may pass a Monitor object as arg 1.
+        let resolvedSticky = Boolean(stickyMode);
+        let resolvedMonitor = monitor;
+        if (stickyMode && typeof stickyMode === 'object') {
+            resolvedMonitor = stickyMode;
+            resolvedSticky = true;
+        }
+        if (this._isOpen) {
             this.close(false);
-        else
-            this.open(monitor);
+        } else {
+            this.open(resolvedSticky, resolvedMonitor);
+        }
     }
 
-    open(monitor = null) {
+    open(stickyMode = false, monitor = null) {
+        let resolvedSticky = Boolean(stickyMode);
+        let resolvedMonitor = monitor;
+        if (stickyMode && typeof stickyMode === 'object') {
+            resolvedMonitor = stickyMode;
+            resolvedSticky = true;
+        }
+        this._openInternal(resolvedSticky, resolvedMonitor, {
+            fromKeybinding: false,
+            modifierMask: SUPER_MOD_MASK,
+        });
+    }
+
+    _openInternal(stickyMode = false, monitor = null, options = {}) {
         if (this._isOpen)
             return;
 
@@ -206,6 +334,11 @@ export class AeroFlip3D {
             return;
 
         this._isOpen = true;
+        this._stickyMode = Boolean(stickyMode);
+        this._fromKeybinding = Boolean(options.fromKeybinding);
+        this._holdModifierMask = this._stickyMode
+            ? 0
+            : (options.modifierMask || SUPER_MOD_MASK);
         this._activeMonitor = targetMonitor;
         const workArea = getMonitorWorkArea(targetMonitor, this._settings);
         const metrics = getMonitorMetrics(targetMonitor, this._settings);
@@ -360,6 +493,8 @@ export class AeroFlip3D {
             }
             return Clutter.EVENT_STOP;
         });
+
+        this._overlay.connect('key-release-event', (_actor, event) => this._onKeyRelease(event));
 
         // Build 3D tilted live Clutter.Clone cards sized proportionally to targetMonitor's safe canvas
         this._cards = [];
@@ -561,7 +696,62 @@ export class AeroFlip3D {
             return;
         }
 
+        // Fast Win+Tab tap in hold-Super mode: if Super was already released before modal grab
+        // settled, commit the newly selected front card immediately without flashing the cascade.
+        if (!this._stickyMode && this._fromKeybinding && this._holdModifierMask) {
+            try {
+                const [, , curMods] = global.get_pointer();
+                if ((curMods & this._holdModifierMask) === 0) {
+                    this.close(true, true);
+                    return;
+                }
+            } catch (_e) {
+                // Keep Flip 3D open if pointer modifier query is unavailable
+            }
+        }
+
         this._layoutCascade(false);
+    }
+
+    _onKeyRelease(event) {
+        if (!this._isOpen || this._stickyMode)
+            return Clutter.EVENT_PROPAGATE;
+
+        const sym = event.get_key_symbol();
+        if (
+            sym === Clutter.KEY_Super_L ||
+            sym === Clutter.KEY_Super_R ||
+            (this._holdModifierMask && isKeySymbolForHoldModifier(sym, this._holdModifierMask))
+        ) {
+            this.close(true);
+            return Clutter.EVENT_STOP;
+        }
+
+        if (this._fromKeybinding && this._holdModifierMask) {
+            try {
+                const [, , mods] = global.get_pointer();
+                if ((mods & this._holdModifierMask) === 0) {
+                    this.close(true);
+                    return Clutter.EVENT_STOP;
+                }
+            } catch (_e) {
+                // Ignore pointer query failure
+            }
+        }
+
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _releaseModalGrab() {
+        if (!this._grab)
+            return;
+        const grab = this._grab;
+        this._grab = null;
+        try {
+            Main.popModal(grab);
+        } catch (_e) {
+            // Already popped
+        }
     }
 
     _cycle(delta) {
@@ -690,21 +880,19 @@ export class AeroFlip3D {
     }
 
     close(activateSelected, immediate = false) {
-        if (!this._isOpen)
+        if (!this._isOpen) {
+            this._releaseModalGrab();
             return;
+        }
         this._isOpen = false;
+        this._stickyMode = false;
+        this._fromKeybinding = false;
+        this._holdModifierMask = 0;
         this._clearWinWatchSignals();
 
         const targetEntry = activateSelected ? this._windows[this._activeIndex] : null;
 
-        if (this._grab) {
-            try {
-                Main.popModal(this._grab);
-            } catch (_e) {
-                // Already popped
-            }
-            this._grab = null;
-        }
+        this._releaseModalGrab();
 
         if (this._overlay) {
             const ov = this._overlay;
@@ -761,6 +949,7 @@ export class AeroFlip3D {
 
     destroy() {
         this.close(false, true);
+        this._releaseModalGrab();
         if (this._closingOverlay) {
             try {
                 this._closingOverlay.remove_all_transitions();
@@ -770,14 +959,7 @@ export class AeroFlip3D {
             }
             this._closingOverlay = null;
         }
-        if (this._keybindingAdded) {
-            try {
-                Main.wm.removeKeybinding('flip3d-shortcut');
-            } catch (_e) {
-                // Ignore
-            }
-            this._keybindingAdded = false;
-        }
+        this._removeKeybindings();
         for (const [obj, id] of this._signals) {
             try { obj.disconnect(id); } catch (_e) { /* ignore */ }
         }

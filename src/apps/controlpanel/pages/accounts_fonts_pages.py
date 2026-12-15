@@ -19,7 +19,13 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from common.aero7_window import BaseI18n  # noqa: E402
 from .. import ensure_controlpanel_css  # noqa: E402
+from ..dialogs.fontview_dialog import (  # noqa: E402
+    install_font_file,
+    open_font_viewer_window,
+    run_fc_cache_async,
+)
 from ..backend.hardware_backend import (  # noqa: E402
     CURATED_MONO_FONT_SIZES,
     CURATED_TEXT_SCALE_PRESETS,
@@ -51,6 +57,59 @@ from ..backend.personalize_backend import (  # noqa: E402
     save_avatar_as_face,
     sync_accounts_service_avatar_async,
 )
+
+
+# ---------------------------------------------------------------------------
+# Self-Contained 5-Language Font Viewer & Installer Labels (Zero cp_i18n Edits)
+# ---------------------------------------------------------------------------
+
+_FONTS_EXTRA_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "fnt.btn_install": "Install Font...",
+        "fnt.btn_preview": "Preview",
+        "fnt.dialog_title": "Install Font",
+        "fnt.filter_fonts": "Font Files (*.ttf, *.otf, *.ttc)",
+        "fnt.notice_installed": "Installed font '{name}' to ~/.local/share/fonts/ and updated font cache.",
+        "fnt.notice_install_err": "Could not install font: {err}",
+        "fnt.row_tooltip": "Double-click to open in Aero7 Font Viewer",
+    },
+    "zh-CN": {
+        "fnt.btn_install": "安装字体...",
+        "fnt.btn_preview": "预览",
+        "fnt.dialog_title": "安装字体",
+        "fnt.filter_fonts": "字体文件 (*.ttf, *.otf, *.ttc)",
+        "fnt.notice_installed": "已将字体“{name}”安装至 ~/.local/share/fonts/ 并刷新字体缓存。",
+        "fnt.notice_install_err": "无法安装字体：{err}",
+        "fnt.row_tooltip": "双击在 Aero7 字体查看器中打开",
+    },
+    "zh-TW": {
+        "fnt.btn_install": "安裝字型...",
+        "fnt.btn_preview": "預覽",
+        "fnt.dialog_title": "安裝字型",
+        "fnt.filter_fonts": "字型檔案 (*.ttf, *.otf, *.ttc)",
+        "fnt.notice_installed": "已將字型「{name}」安裝至 ~/.local/share/fonts/ 並更新字型快取。",
+        "fnt.notice_install_err": "無法安裝字型：{err}",
+        "fnt.row_tooltip": "連按兩下以在 Aero7 字型檢視器中開啟",
+    },
+    "ja": {
+        "fnt.btn_install": "フォントをインストール...",
+        "fnt.btn_preview": "プレビュー",
+        "fnt.dialog_title": "フォントのインストール",
+        "fnt.filter_fonts": "フォント ファイル (*.ttf, *.otf, *.ttc)",
+        "fnt.notice_installed": "フォント '{name}' を ~/.local/share/fonts/ にインストールし、キャッシュを更新しました。",
+        "fnt.notice_install_err": "フォントをインストールできませんでした: {err}",
+        "fnt.row_tooltip": "ダブルクリックで Aero7 フォント ビューアーを開く",
+    },
+    "ko": {
+        "fnt.btn_install": "글꼴 설치...",
+        "fnt.btn_preview": "미리 보기",
+        "fnt.dialog_title": "글꼴 설치",
+        "fnt.filter_fonts": "글꼴 파일 (*.ttf, *.otf, *.ttc)",
+        "fnt.notice_installed": "'{name}' 글꼴을 ~/.local/share/fonts/에 설치하고 글꼴 캐시를 업데이트했습니다.",
+        "fnt.notice_install_err": "글꼴을 설치할 수 없습니다: {err}",
+        "fnt.row_tooltip": "두 번 클릭하여 Aero7 글꼴 뷰어에서 열기",
+    },
+}
 
 
 def rebuild_users_page(win: Any, collect_user_info_fn: Callable[[], dict[str, Any]]) -> None:
@@ -433,6 +492,7 @@ def rebuild_fonts_page(win: Any, force_rescan: bool = False) -> None:
     container = win._page_containers["fonts"]
     _clear_box(container)
     t = win.i18n.t
+    ft = BaseI18n(_FONTS_EXTRA_STRINGS, getattr(win, "gsettings", None)).t
     iface_gs = _load_gsettings("org.gnome.desktop.interface")
     has_iface = iface_gs is not None
 
@@ -442,10 +502,53 @@ def rebuild_fonts_page(win: Any, force_rescan: bool = False) -> None:
     if force_rescan:
         win._font_cache = None
 
+    def _on_install_font_clicked(*_args: Any) -> None:
+        dlg = Gtk.FileDialog()
+        dlg.set_title(ft("fnt.dialog_title"))
+        flt = Gtk.FileFilter()
+        flt.set_name(ft("fnt.filter_fonts"))
+        for pat in ("*.ttf", "*.TTF", "*.otf", "*.OTF", "*.ttc", "*.TTC"):
+            flt.add_pattern(pat)
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(flt)
+        dlg.set_filters(store)
+        dlg.set_default_filter(flt)
+
+        def _on_chosen(dialog: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                gfile = dialog.open_finish(res)
+            except Exception:
+                return
+            if gfile is None:
+                return
+            fpath = gfile.get_path()
+            if not fpath:
+                return
+            src_p = Path(fpath)
+            ok, dst_p, err = install_font_file(src_p)
+            if not ok or dst_p is None:
+                win._show_notice(ft("fnt.notice_install_err", err=err))
+                return
+
+            def _after_cache(cache_ok: bool, cache_err: str) -> None:
+                if getattr(win, "_destroyed", False):
+                    return
+                if cache_ok:
+                    win._show_notice(ft("fnt.notice_installed", name=dst_p.name))
+                else:
+                    win._show_notice(ft("fnt.notice_install_err", err=cache_err))
+                if getattr(win, "current_page", "") == "fonts":
+                    rebuild_fonts_page(win, force_rescan=True)
+
+            run_fc_cache_async(_after_cache)
+
+        dlg.open(win if isinstance(win, Gtk.Window) else None, None, _on_chosen)
+
     shell, pane = win._make_subpage_shell(
         "fonts",
         primary_links=[
             (t("app.fonts"), lambda: None, True),
+            (ft("fnt.btn_install"), _on_install_font_clicked, False),
             (t("app.personalization"), lambda: win.navigate("personalization"), False),
             (t("app.display"), lambda: win.navigate("display"), False),
             (t("fnt.btn_refresh"), lambda: rebuild_fonts_page(win, force_rescan=True), False),
@@ -930,6 +1033,17 @@ def rebuild_fonts_page(win: Any, force_rescan: bool = False) -> None:
         bar.append(tb)
         tab_buttons.append((tab_id, tb))
 
+    btn_install_font = Gtk.Button(label=ft("fnt.btn_install"))
+    btn_install_font.add_css_class("aero7-win7-btn")
+    btn_install_font.add_css_class("cp-b2-compact-btn")
+    btn_install_font.connect("clicked", _on_install_font_clicked)
+    bar.append(btn_install_font)
+
+    btn_preview_font = Gtk.Button(label=ft("fnt.btn_preview"))
+    btn_preview_font.add_css_class("aero7-win7-btn")
+    btn_preview_font.add_css_class("cp-b2-compact-btn")
+    bar.append(btn_preview_font)
+
     count_lbl = Gtk.Label(label=t("fnt.loading"), xalign=1.0)
     count_lbl.add_css_class("cp-page-subtitle")
     count_lbl.set_valign(Gtk.Align.CENTER)
@@ -949,11 +1063,28 @@ def rebuild_fonts_page(win: Any, force_rescan: bool = False) -> None:
     font_listbox = Gtk.ListBox()
     font_listbox.add_css_class("cp-font-listbox")
     font_listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+    font_listbox.set_activate_on_single_click(False)
     list_scroll.set_child(font_listbox)
 
     row_meta_map: dict[Gtk.ListBoxRow, dict[str, Any]] = {}
+    selected_rec_ref: list[dict[str, Any] | None] = [None]
+
+    def _open_viewer_for_record(rec: dict[str, Any] | None) -> None:
+        if rec is None:
+            return
+        open_font_viewer_window(
+            win,
+            font_path=rec.get("sample_file") or None,
+            font_family=rec.get("family") or None,
+            on_installed=lambda: (
+                rebuild_fonts_page(win, force_rescan=True)
+                if (not getattr(win, "_destroyed", False) and getattr(win, "current_page", "") == "fonts")
+                else None
+            ),
+        )
 
     def _select_font_record(rec: dict[str, Any]) -> None:
+        selected_rec_ref[0] = rec
         font_state["family"] = rec["family"]
         sf = rec.get("sample_file", "")
         file_lbl.set_text(f"{t('fnt.file_label')} {sf}" if sf else "")
@@ -966,7 +1097,16 @@ def rebuild_fonts_page(win: Any, force_rescan: bool = False) -> None:
         if rec is not None:
             _select_font_record(rec)
 
+    def _on_row_activated(_lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+        if row is None:
+            return
+        rec = row_meta_map.get(row)
+        if rec is not None:
+            _open_viewer_for_record(rec)
+
     font_listbox.connect("row-selected", _on_row_selected)
+    font_listbox.connect("row-activated", _on_row_activated)
+    btn_preview_font.connect("clicked", lambda _b: _open_viewer_for_record(selected_rec_ref[0]))
 
     def _render_font_rows() -> None:
         _clear_listbox(font_listbox)
@@ -1008,6 +1148,7 @@ def rebuild_fonts_page(win: Any, force_rescan: bool = False) -> None:
         for rec in filtered:
             row = Gtk.ListBoxRow()
             row.add_css_class("cp-font-row")
+            row.set_tooltip_text(ft("fnt.row_tooltip"))
             if rec["is_pinned"]:
                 row.add_css_class("pinned")
 

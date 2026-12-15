@@ -107,6 +107,9 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   for mt in image/png image/jpeg image/webp image/gif image/bmp image/svg+xml; do
     run_as_user "gio mime ${mt} org.gnome.Loupe.desktop" 2>/dev/null || true
   done
+  for mt in font/ttf font/otf font/collection application/x-font-ttf application/x-font-otf; do
+    run_as_user "gio mime ${mt} org.gnome.font-viewer.desktop" 2>/dev/null || true
+  done
   # Symmetrically restore PotPlayer video MIME defaults only when requested and currently bound to PotPlayer
   # (never uninstalls or modifies standalone potplayer-linux files)
   if [[ "${RESTORE_POTPLAYER_MIME}" -eq 1 ]]; then
@@ -224,6 +227,7 @@ rm -rf \
   "${TARGET_HOME}/.local/bin/aero7-gadgets" \
   "${TARGET_HOME}/.local/bin/aero7-snipping" \
   "${TARGET_HOME}/.local/bin/aero7-shutdown" \
+  "${TARGET_HOME}/.local/bin/aero7-fontview" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Explorer.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.TaskManager.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.TaskMgr.desktop" \
@@ -234,7 +238,8 @@ rm -rf \
   "${TARGET_HOME}/.local/share/applications/org.aero7.ControlPanel.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.Gadgets.desktop" \
   "${TARGET_HOME}/.local/share/applications/org.aero7.SnippingTool.desktop" \
-  "${TARGET_HOME}/.local/share/applications/org.aero7.Shutdown.desktop"
+  "${TARGET_HOME}/.local/share/applications/org.aero7.Shutdown.desktop" \
+  "${TARGET_HOME}/.local/share/applications/org.aero7.FontViewer.desktop"
 
 # Symmetrically sweep any additional Aero7-Sounds* theme directories
 rm -rf "${TARGET_HOME}/.local/share/sounds"/Aero7-Sounds*

@@ -793,6 +793,13 @@ button.aero7-menu-btn:hover {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
+button.aero7-menu-btn.menu-open,
+button.aero7-menu-btn:active {
+  border-color: #6b94c4;
+  background-image: linear-gradient(to bottom, #dcecfd 0%, #bdd8fb 100%);
+  box-shadow: inset 0 1px 1px rgba(12, 52, 88, 0.18);
+}
+
 /* 5. Classic Windows 7 Popover Menu */
 popover.aero7-popover > contents {
   padding: 4px;
@@ -999,6 +1006,27 @@ popover.aero7-win32-menu separator.aero7-menu-sep {
 }
 
 /* 7. Classic Windows 7 Glossy Pushbuttons & Dialog Action Strip (Win32 78x24px baseline) */
+@keyframes aero7-default-btn-pulse {
+  0% {
+    box-shadow:
+      inset 0 0 0 1px #bee6fd,
+      inset 0 1px 0 rgba(255, 255, 255, 0.94),
+      0 0 1px rgba(60, 214, 250, 0.22);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 2px @aero7_colors_btn_default_glow,
+      inset 0 1px 0 rgba(255, 255, 255, 0.98),
+      0 0 6px @aero7_colors_btn_default_glow;
+  }
+  100% {
+    box-shadow:
+      inset 0 0 0 1px #bee6fd,
+      inset 0 1px 0 rgba(255, 255, 255, 0.94),
+      0 0 1px rgba(60, 214, 250, 0.22);
+  }
+}
+
 button.aero7-win7-btn {
   min-height: 24px;
   min-width: 78px;
@@ -1017,7 +1045,7 @@ button.aero7-win7-btn {
     #cfcfcf 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  transition: all 100ms ease;
+  transition: all 225ms ease-out;
 }
 
 button.aero7-win7-btn:hover {
@@ -1030,12 +1058,14 @@ button.aero7-win7-btn:hover {
     #a7d9f5 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 0 3px rgba(84, 184, 255, 0.42);
+  transition: all 225ms ease-out;
 }
 
 button.aero7-win7-btn:active {
   border-color: #2c628b;
   background-image: linear-gradient(to bottom, #e5f4fc 0%, #c4e5f6 47%, #98d1ef 50%, #68b3db 100%);
   box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.26);
+  transition: all 150ms ease-out;
 }
 
 button.aero7-win7-btn.primary,
@@ -1044,9 +1074,35 @@ button.aero7-win7-btn.default {
   box-shadow: inset 0 0 0 1px #bee6fd, inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
+button.aero7-win7-btn.primary:not(:disabled):not(:backdrop),
+button.aero7-win7-btn.default:not(:disabled):not(:backdrop),
+button.default:not(:disabled):not(:backdrop),
+button.suggested-action:not(:disabled):not(:backdrop) {
+  animation: aero7-default-btn-pulse 2.0s ease-in-out infinite;
+}
+
+button.aero7-win7-btn.primary:hover,
+button.aero7-win7-btn.primary:active,
+button.aero7-win7-btn.primary:backdrop,
+button.aero7-win7-btn.default:hover,
+button.aero7-win7-btn.default:active,
+button.aero7-win7-btn.default:backdrop,
+button.default:hover,
+button.default:active,
+button.default:backdrop,
+button.suggested-action:hover,
+button.suggested-action:active,
+button.suggested-action:backdrop,
+window:backdrop button.aero7-win7-btn.primary,
+window:backdrop button.aero7-win7-btn.default,
+window:backdrop button.default,
+window:backdrop button.suggested-action {
+  animation: none;
+}
+
 button.aero7-win7-btn:focus-visible {
-  outline: 1px dotted #1f4f7a;
-  outline-offset: -4px;
+  outline: 1px dotted #333333;
+  outline-offset: -3px;
   border-color: #3c7fb1;
 }
 
@@ -1732,4 +1788,442 @@ button.cp-win7-link:disabled,
   color: #46586c;
   font-size: 8.5pt;
   font-weight: 400;
+}
+
+/* 11. M21 Win32 Controls: Classic Tooltip, Dotted Keyboard Focus, Progress States, CommandLink, SplitButton & Winver */
+tooltip,
+tooltip.background {
+  padding: 3px 7px;
+  border-radius: 3px;
+  border: 1px solid #767676;
+  background-color: #ffffff;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #e4e5f0 100%
+  );
+  color: #2b2b2b;
+  font-size: 8.5pt;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    2px 3px 8px rgba(0, 0, 0, 0.24);
+}
+
+tooltip > box,
+tooltip.background > box {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
+
+tooltip label,
+tooltip.background label {
+  color: #2b2b2b;
+  font-size: 8.5pt;
+  text-shadow: none;
+}
+
+/* Win7 Dotted Keyboard Focus Rectangle (:focus-visible) */
+window.aero7-app-window button:not(.aero7-cap-btn):not(.aero7-nav-hit):focus-visible,
+window.aero7-dialog-window button:not(.aero7-cap-btn):focus-visible,
+window.aero7-app-window checkbutton:focus-visible,
+window.aero7-dialog-window checkbutton:focus-visible,
+window.aero7-app-window checkbutton > check:focus-visible,
+window.aero7-dialog-window checkbutton > check:focus-visible,
+window.aero7-app-window checkbutton > radio:focus-visible,
+window.aero7-dialog-window checkbutton > radio:focus-visible,
+notebook.aero7-tabs > header > tabs > tab:focus-visible,
+window.aero7-app-window listview > row:focus-visible,
+window.aero7-app-window listbox > row:focus-visible,
+window.aero7-dialog-window listview > row:focus-visible,
+window.aero7-dialog-window listbox > row:focus-visible,
+.cp-win7-sunken-list listview > row:focus-visible,
+.cp-win7-sunken-list listbox > row:focus-visible {
+  outline: 1px dotted #333333;
+  outline-offset: -3px;
+}
+
+/* Win7 ProgressBar Paused (Amber) & Error (Crimson) States inside Native Apps & TaskDialogs */
+window.aero7-app-window progressbar > trough,
+window.aero7-dialog-window progressbar > trough {
+  min-height: 15px;
+  border-radius: 2px;
+  border: 1px solid #a6b4c2;
+  background-image: linear-gradient(to bottom, #e0e5ea 0%, #f4f7fa 100%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+progressbar.paused > trough > progress,
+progressbar.paused:backdrop > trough > progress,
+window.aero7-app-window progressbar.paused > trough > progress,
+window.aero7-dialog-window progressbar.paused > trough > progress {
+  animation: none;
+  background-image: linear-gradient(
+    to bottom,
+    #fdf3b3 0%,
+    #f4dc46 46%,
+    #daad06 50%,
+    #f0d22e 100%
+  );
+  background-size: 100% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+progressbar.error > trough > progress,
+progressbar.error:backdrop > trough > progress,
+window.aero7-app-window progressbar.error > trough > progress,
+window.aero7-dialog-window progressbar.error > trough > progress {
+  animation: none;
+  background-image: linear-gradient(
+    to bottom,
+    #fab6b0 0%,
+    #e84c3d 46%,
+    #c81e12 50%,
+    #dc3a2e 100%
+  );
+  background-size: 100% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68);
+}
+
+/* Win7 SearchEntry inside Native Aero7 Apps */
+window.aero7-app-window searchentry,
+window.aero7-dialog-window searchentry {
+  min-height: 24px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid #abadb3;
+  border-top-color: #7f9db9;
+  background-color: #ffffff;
+  background-image: none;
+  color: #101820;
+  font-size: 9pt;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
+}
+
+window.aero7-app-window searchentry:hover,
+window.aero7-dialog-window searchentry:hover {
+  border-color: #7eb4ea;
+}
+
+window.aero7-app-window searchentry:focus-within,
+window.aero7-dialog-window searchentry:focus-within {
+  border-color: #3c7fb1;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.04),
+    0 0 4px rgba(84, 184, 255, 0.48);
+}
+
+/* TaskDialog CommandLink (Win7 comctl32 BS_COMMANDLINK) */
+button.aero7-command-link,
+.aero7-command-link,
+button.aero7-cmdlink-btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  margin: 2px 0;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #003399;
+  font-size: 9pt;
+  font-weight: 400;
+  transition: all 225ms ease-out;
+}
+
+button.aero7-command-link.default,
+.aero7-command-link.default {
+  border-color: #c6dcf0;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #f6fafe 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.94);
+}
+
+button.aero7-command-link:hover,
+.aero7-command-link:hover,
+button.aero7-cmdlink-btn:hover {
+  border-color: #b8d6fb;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #f1f7fd 48%,
+    #e4f0fb 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 3px rgba(84, 184, 255, 0.28);
+  transition: all 225ms ease-out;
+}
+
+button.aero7-command-link:active,
+.aero7-command-link:active,
+button.aero7-cmdlink-btn:active {
+  border-color: #7da2ce;
+  background-image: linear-gradient(
+    to bottom,
+    #e8f3fd 0%,
+    #d4e8fa 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.16);
+  transition: all 150ms ease-out;
+}
+
+button.aero7-command-link:focus-visible,
+.aero7-command-link:focus-visible {
+  outline: 1px dotted #333333;
+  outline-offset: -3px;
+  border-color: #b8d6fb;
+}
+
+button.aero7-command-link:disabled,
+.aero7-command-link:disabled {
+  border-color: transparent;
+  background-color: transparent;
+  background-image: none;
+  color: #838a92;
+  box-shadow: none;
+}
+
+.aero7-command-link-arrow {
+  color: #2b8a3e;
+  font-size: 9pt;
+  font-weight: 700;
+  min-width: 18px;
+  margin-right: 6px;
+}
+
+.aero7-command-link-title,
+.aero7-cmdlink-title {
+  color: #003399;
+  font-size: 9pt;
+  font-weight: 600;
+}
+
+button.aero7-command-link:hover .aero7-command-link-title,
+.aero7-command-link:hover .aero7-command-link-title {
+  color: #0046d5;
+}
+
+.aero7-command-link-note,
+.aero7-cmdlink-desc {
+  color: #465768;
+  font-size: 8.5pt;
+  font-weight: 400;
+}
+
+.aero7-taskdialog-details {
+  margin-top: 8px;
+  padding: 6px 8px;
+}
+
+.aero7-taskdialog-footer-strip {
+  padding: 7px 14px;
+  border-top: 1px solid #dfdfdf;
+  background-color: #f0f0f0;
+}
+
+/* Win32 SplitButton (BS_SPLITBUTTON) & Win32ComboBox */
+.aero7-split-btn {
+  border-radius: 2px;
+  background-color: transparent;
+  background-image: none;
+}
+
+.aero7-split-btn > button,
+button.aero7-win7-btn.aero7-split-main,
+button.aero7-win7-btn.aero7-split-drop,
+button.aero7-split-btn-main,
+button.aero7-split-btn-primary,
+button.aero7-split-btn-arrow,
+button.aero7-split-btn-drop,
+button.aero7-split-btn-dropdown {
+  min-height: 24px;
+  border: 1px solid #707070;
+  color: #101820;
+  font-size: 9pt;
+  font-weight: 400;
+  background-color: #ececec;
+  background-image: linear-gradient(
+    to bottom,
+    #f2f2f2 0%,
+    #ebebeb 47%,
+    #dddddd 50%,
+    #cfcfcf 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  transition: all 225ms ease-out;
+}
+
+.aero7-split-btn > button:first-child,
+button.aero7-win7-btn.aero7-split-main,
+button.aero7-split-btn-main,
+button.aero7-split-btn-primary {
+  min-width: 62px;
+  padding: 2px 10px;
+  border-radius: 2px 0 0 2px;
+  border-right: none;
+}
+
+.aero7-split-divider {
+  min-width: 1px;
+  background-color: #969696;
+}
+
+.aero7-split-btn > button:last-child,
+button.aero7-win7-btn.aero7-split-drop,
+button.aero7-split-btn-arrow,
+button.aero7-split-btn-drop,
+button.aero7-split-btn-dropdown {
+  min-width: 18px;
+  padding: 2px 5px;
+  border-radius: 0 2px 2px 0;
+  border-left: 1px solid #969696;
+}
+
+.aero7-split-arrow,
+.aero7-win32-combo-arrow {
+  color: #1c242c;
+  font-size: 8pt;
+}
+
+.aero7-split-btn > button:hover,
+button.aero7-win7-btn.aero7-split-main:hover,
+button.aero7-win7-btn.aero7-split-drop:hover,
+button.aero7-split-btn-main:hover,
+button.aero7-split-btn-primary:hover,
+button.aero7-split-btn-arrow:hover,
+button.aero7-split-btn-drop:hover,
+button.aero7-split-btn-dropdown:hover {
+  border-color: #3c7fb1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf6fd 0%,
+    #d9f0fc 47%,
+    #bee6fd 50%,
+    #a7d9f5 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 0 3px rgba(84, 184, 255, 0.42);
+  transition: all 225ms ease-out;
+}
+
+.aero7-split-btn > button:active,
+.aero7-split-btn > button:checked,
+button.aero7-win7-btn.aero7-split-main:active,
+button.aero7-win7-btn.aero7-split-drop:active,
+button.aero7-win7-btn.aero7-split-drop.menu-open,
+button.aero7-split-btn-main:active,
+button.aero7-split-btn-arrow:active,
+button.aero7-split-btn-arrow:checked,
+button.aero7-split-btn-drop:active,
+button.aero7-split-btn-drop:checked,
+button.aero7-win7-btn.aero7-win32-combo-btn.menu-open {
+  border-color: #2c628b;
+  background-image: linear-gradient(
+    to bottom,
+    #e5f4fc 0%,
+    #c4e5f6 47%,
+    #98d1ef 50%,
+    #68b3db 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.26);
+  transition: all 150ms ease-out;
+}
+
+button.aero7-win7-btn.aero7-win32-combo-btn {
+  min-width: 72px;
+  padding: 2px 8px;
+}
+
+.aero7-split-btn > button:focus-visible,
+button.aero7-win7-btn.aero7-win32-combo-btn:focus-visible {
+  outline: 1px dotted #333333;
+  outline-offset: -3px;
+  border-color: #3c7fb1;
+}
+
+.aero7-split-btn > button:disabled {
+  border-color: #adb2b5;
+  background-color: #f4f4f4;
+  background-image: none;
+  color: #838a92;
+  box-shadow: none;
+}
+
+/* Winver (About Windows 7 Dialog) */
+.aero7-winver-dialog {
+  background-color: #ffffff;
+  color: #141b24;
+}
+
+.aero7-winver-banner {
+  padding: 16px 22px 12px 22px;
+  background-color: #ffffff;
+  background-image: linear-gradient(
+    to bottom,
+    #ffffff 0%,
+    #f3f8fe 72%,
+    #e4effb 100%
+  );
+}
+
+.aero7-winver-divider {
+  min-height: 2px;
+  margin: 0 18px;
+  background-color: #7da2ce;
+  background-image: linear-gradient(
+    to right,
+    #3a8ad8 0%,
+    #86c5f8 48%,
+    #dce9f7 100%
+  );
+}
+
+.aero7-winver-body {
+  padding: 14px 22px 16px 22px;
+  background-color: #ffffff;
+  color: #141b24;
+  font-size: 9pt;
+}
+
+.aero7-winver-product,
+.aero7-winver-title {
+  color: #003399;
+  font-size: 11pt;
+  font-weight: 400;
+}
+
+.aero7-winver-details {
+  padding: 4px 0 8px 0;
+  color: #141b24;
+  font-size: 9pt;
+}
+
+.aero7-winver-notice {
+  color: #465768;
+  font-size: 8.5pt;
+}
+
+.aero7-winver-license {
+  padding: 6px 0 2px 0;
+  color: #141b24;
+  font-size: 9pt;
+}
+
+.aero7-winver-license-entry {
+  padding-left: 14px;
+  color: #141b24;
+  font-size: 9pt;
+}
+
+.aero7-winver-footer {
+  padding: 10px 16px;
+  background-color: #f0f0f0;
+  border-top: 1px solid #dfdfdf;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
 }

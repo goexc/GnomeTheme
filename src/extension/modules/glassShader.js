@@ -127,12 +127,12 @@ const AERO_GLASS_FRAGMENT_SHADER = `
             float streaks = (w1 * 0.22 + w2 * 0.14) * u_streak * mix(1.0, 1.25, u_opaque_mode);
 
             vec3 rgb = tbBase * (1.0 - lowerSettle) + vec3(0.92, 0.97, 1.0) * (topSheen + upperSoft + streaks + bottomBounce);
-            rgb = mix(rgb, vec3(0.96, 0.99, 1.0), clamp(innerEdgeWhite * 0.92, 0.0, 0.95));
-            rgb = mix(rgb, vec3(0.015, 0.055, 0.11), outerEdgeDark * 0.90);
+            rgb = mix(rgb, vec3(0.94, 0.985, 1.0), clamp(innerEdgeWhite * 0.58, 0.0, 0.72));
+            rgb = mix(rgb, vec3(0.015, 0.055, 0.11), outerEdgeDark * 0.84);
             rgb = clamp(rgb, 0.0, 1.0);
 
             float glassAlpha = clamp(
-                u_opacity * 0.82 + topSheen * 0.16 + streaks * 0.15 + innerEdgeWhite * 0.66 + outerEdgeDark * 0.68,
+                u_opacity * 0.82 + topSheen * 0.16 + streaks * 0.15 + innerEdgeWhite * 0.36 + outerEdgeDark * 0.60,
                 0.20,
                 0.88
             );
@@ -144,13 +144,13 @@ const AERO_GLASS_FRAGMENT_SHADER = `
                 : glassPremul;
             cogl_color_out = composed * shapeAlpha * cogl_color_in;
         } else {
-            // Windows 7 Start Menu & Flyout Glass:
-            // Luminous deep smoked neutral grey-blue refractive glass with crisp dual bevels.
+            // Windows 7 Start Menu & Flyout Glass (M24 calibrated to Win7 SP1 DWM optics):
+            // Luminous sapphire-sky translucent refractive glass with crisp bright inner specular bevel.
             float tintLuma = dot(tint, vec3(0.299, 0.587, 0.114));
-            vec3 mutedTint = mix(vec3(tintLuma), tint, 0.42);
-            vec3 smokyGlassBase = mix(vec3(0.075, 0.125, 0.185), mutedTint * 0.60, 0.46);
-            vec3 solidTint = mix(vec3(tintLuma), tint, 0.66);
-            vec3 smokySolidBase = mix(vec3(0.15, 0.24, 0.35), solidTint * 0.70, clamp(0.44 + u_opacity * 0.58, 0.44, 0.86));
+            vec3 mutedTint = mix(vec3(tintLuma), tint, 0.64);
+            vec3 smokyGlassBase = mix(vec3(0.11, 0.21, 0.34), mutedTint * 0.78, 0.58);
+            vec3 solidTint = mix(vec3(tintLuma), tint, 0.72);
+            vec3 smokySolidBase = mix(vec3(0.18, 0.30, 0.44), solidTint * 0.78, clamp(0.46 + u_opacity * 0.56, 0.46, 0.88));
             vec3 smokyBase = mix(smokyGlassBase, smokySolidBase, u_opaque_mode);
 
             float bgLuma = dot(bg.rgb, vec3(0.299, 0.587, 0.114));
@@ -188,13 +188,13 @@ const AERO_GLASS_FRAGMENT_SHADER = `
             rgb = clamp(rgb, 0.0, 1.0);
 
             float effBrightSmoke = brightSmoke * (1.0 - vertBottomClear * 0.50);
-            float baseGlassAlpha = u_opacity * 1.04 + vertMidSmoke * 0.16 + effBrightSmoke * 0.21 + horizonSheen * 0.20 + streaks * 0.18;
+            float baseGlassAlpha = u_opacity * 0.88 + vertMidSmoke * 0.09 + effBrightSmoke * 0.17 + horizonSheen * 0.18 + streaks * 0.16;
             if (u_vert_fade > 0.5)
-                baseGlassAlpha *= mix(1.0, 0.30, vertBottomClear) * (1.0 - vertTopFrost * 0.45);
+                baseGlassAlpha *= mix(1.0, 0.34, vertBottomClear) * (1.0 - vertTopFrost * 0.42);
             float glassAlpha = clamp(
-                baseGlassAlpha + innerEdgeWhite * 0.64 + outerEdgeDark * 0.66,
-                0.12,
-                0.90
+                baseGlassAlpha + innerEdgeWhite * 0.58 + outerEdgeDark * 0.58,
+                0.14,
+                0.86
             );
             float alpha = mix(glassAlpha, 0.985, u_opaque_mode);
 

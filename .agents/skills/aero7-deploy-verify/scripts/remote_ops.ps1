@@ -922,6 +922,12 @@ try:
         try:
             t0[0] = time.monotonic()
             def _delayed_fire():
+                # Wait until ffmpeg finishes Vulkan/KMS init and writes frame_0000.png
+                f0 = work_dir / "frame_0000.png"
+                deadline = time.monotonic() + 2.5
+                while not f0.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                t0[0] = time.monotonic()
                 wait_s = max(0.0, trigger_delay_ms / 1000.0)
                 if wait_s > 0:
                     time.sleep(wait_s)

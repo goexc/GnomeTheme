@@ -14,15 +14,49 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gtk, Pango  # noqa: E402
 
-from common.aero7_window import make_color_icon  # noqa: E402
+from common.aero7_window import BaseI18n, make_color_icon  # noqa: E402
 from ..backend.system_backend import (  # noqa: E402
     clear_box,
     highlight_search_markup,
 )
 
 
+_HOME_EXTRA_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "app.timedate": "Date and Time",
+        "app.keyboard": "Keyboard",
+        "cat.hardware.keyboard": "Keyboard repeat and cursor blink speed",
+    },
+    "zh-CN": {
+        "app.timedate": "日期和时间",
+        "app.keyboard": "键盘",
+        "cat.hardware.keyboard": "键盘重复速度和光标闪烁速度",
+    },
+    "zh-TW": {
+        "app.timedate": "日期和時間",
+        "app.keyboard": "鍵盤",
+        "cat.hardware.keyboard": "鍵盤重複速率與游標閃爍速率",
+    },
+    "ja": {
+        "app.timedate": "日付と時刻",
+        "app.keyboard": "キーボード",
+        "cat.hardware.keyboard": "キーボードの反復速度とカーソル点滅速度",
+    },
+    "ko": {
+        "app.timedate": "날짜 및 시간",
+        "app.keyboard": "키보드",
+        "cat.hardware.keyboard": "키보드 반복 속도 및 커서 깜박임 속도",
+    },
+}
+
+
+def _home_extra_t(win: Any) -> Any:
+    return BaseI18n(_HOME_EXTRA_STRINGS, getattr(win, "gsettings", None)).t
+
+
 def category_specs(win: Any) -> list[dict[str, Any]]:
     t = win.i18n.t
+    et = _home_extra_t(win)
     return [
         # Left column (rows 0..3)
         {
@@ -75,6 +109,7 @@ def category_specs(win: Any) -> list[dict[str, Any]]:
                 (t("cat.hardware.sound"), ("sound_dialog", "sounds")),
                 (t("cat.hardware.display"), ("page", "display")),
                 (t("cat.hardware.mouse"), ("page", "mouse")),
+                (et("cat.hardware.keyboard"), ("keyboard_dialog", "speed")),
             ],
         },
         {
@@ -129,14 +164,16 @@ def category_specs(win: Any) -> list[dict[str, Any]]:
                 "appearance personalization theme aero glass color blur opacity wallpaper slideshow "
                 "desktop background window color icons architecture characters landscapes nature scenes china "
                 "fonts typeface segoe selawik consolas noto antialiasing hinting cleartype gadgets "
+                "taskbar start menu superbar notification area tray icons balloon auto-hide lock peek "
                 "外观 个性化 玻璃 颜色 透明度 主题 建筑 人物 风景 自然 场景 中国 桌面背景 窗口颜色 桌面图标 壁纸 幻灯片 字体 抗锯齿 微调 小工具 "
-                "外觀 佈景主題 投影片 字型 フォント スライドショー 글꼴 슬라이드"
+                "任务栏 开始菜单 通知区域 托盘图标 气球 自动隐藏 锁定 "
+                "外觀 佈景主題 投影片 字型 工作列 開始功能表 フォント スライドショー タスクバー スタートメニュー 글꼴 슬라이드 작업 표시줄 시작 메뉴"
             ),
             "tasks": [
                 (t("cat.appearance.theme"), ("page", "personalization")),
                 (t("cat.appearance.bg"), ("page", "desktop_background")),
                 (t("cat.appearance.fonts"), ("page", "fonts")),
-                (t("cat.appearance.prefs"), ("app", "aero7-prefs")),
+                (t("pers.sidebar.taskbar_start"), ("taskbar_dialog", "taskbar")),
             ],
         },
         {
@@ -150,7 +187,7 @@ def category_specs(win: Any) -> list[dict[str, Any]]:
             "keywords": "clock language region date time timezone locale ntp 时钟 语言 区域 日期 时间 时区",
             "tasks": [
                 (t("cat.clock.lang"), ("page", "region")),
-                (t("cat.clock.time"), ("page", "region")),
+                (t("cat.clock.time"), ("timedate_dialog", "datetime")),
             ],
         },
         {
@@ -171,12 +208,15 @@ def category_specs(win: Any) -> list[dict[str, Any]]:
 
 def applet_specs(win: Any) -> list[dict[str, Any]]:
     t = win.i18n.t
+    et = _home_extra_t(win)
     return [
         {"id": "system", "title": t("app.system"), "icon": "aero7-cp-system", "fallback": "computer", "action": ("page", "system"), "kw": "system cpu ram os kernel info 系统 信息"},
         {"id": "personalization", "title": t("app.personalization"), "icon": "aero7-cp-personalization", "fallback": "preferences-desktop-wallpaper", "action": ("page", "personalization"), "kw": "personalization aero glass theme color blur wallpaper slideshow custom 外观 个性化 主题 壁纸 幻灯片 佈景主題 スライドショー 테마"},
+        {"id": "taskbar", "title": t("pers.sidebar.taskbar_start"), "icon": "aero7-cp-appearance", "fallback": "preferences-desktop-wallpaper", "action": ("taskbar_dialog", "taskbar"), "kw": "taskbar start menu superbar notification area tray icons balloon peek auto-hide lock 任务栏 开始菜单 通知区域 托盘图标 气球 自动隐藏 锁定 工作列 開始功能表 タスクバー スタートメニュー 작업 표시줄 시작 메뉴"},
         {"id": "programs", "title": t("app.programs"), "icon": "aero7-cp-programs", "fallback": "system-software-install", "action": ("page", "programs"), "kw": "programs features rpm flatpak uninstall 程序 软件 卸载"},
         {"id": "network", "title": t("app.network"), "icon": "aero7-cp-network", "fallback": "network-workgroup", "action": ("page", "network"), "kw": "network sharing internet ip mac wifi 网络 共享"},
         {"id": "power", "title": t("app.power"), "icon": "aero7-cp-power", "fallback": "preferences-system", "action": ("page", "power"), "kw": "power battery sleep idle balanced 电源 节能 性能"},
+        {"id": "timedate", "title": et("app.timedate"), "icon": "aero7-cp-clock", "fallback": "preferences-system-time", "action": ("timedate_dialog", "datetime"), "kw": "date time clock timezone ntp additional clocks 日期 时间 时钟 时区 附加时钟 日期和時間 日付と時刻 날짜 시간"},
         {"id": "region", "title": t("app.region"), "icon": "aero7-cp-clock", "fallback": "web-browser", "action": ("page", "region"), "kw": "region language clock time timezone 区域 语言 时钟"},
         {"id": "users", "title": t("app.users"), "icon": "aero7-cp-users", "fallback": "system-users", "action": ("page", "users"), "kw": "users account admin password avatar picture face gdm 用户 账户 头像 图片 頭像 アバター 사진"},
         {"id": "fonts", "title": t("app.fonts"), "icon": "aero7-cp-fonts", "fallback": "preferences-desktop-font", "action": ("page", "fonts"), "kw": "fonts typeface family segoe ui selawik consolas noto sans monospace antialiasing hinting cleartype 字体 字体管理 等宽 抗锯齿 微调 字型 フォント 글꼴"},
@@ -186,6 +226,7 @@ def applet_specs(win: Any) -> list[dict[str, Any]]:
         {"id": "sound", "title": t("app.sound"), "icon": "aero7-cp-sound", "fallback": "audio-x-generic", "action": ("sound_dialog", "playback"), "kw": "sound audio volume mute speaker mic pipewire wpctl pactl event scheme aero7-sounds 声音 音量 静音 音效 扬声器 麦克风 音效 サウンド 音量 소리 볼륨"},
         {"id": "display", "title": t("app.display"), "icon": "aero7-cp-display", "fallback": "preferences-desktop-wallpaper", "action": ("page", "display"), "kw": "display monitor screen resolution scale dpi text scaling night light 显示 分辨率 缩放 夜间模式 顯示 解析度 夜燈 ディスプレイ 解像度 夜間モード 디스플레이 해상도 야간 모드"},
         {"id": "mouse", "title": t("app.mouse"), "icon": "aero7-cp-mouse", "fallback": "preferences-system", "action": ("page", "mouse"), "kw": "mouse pointer cursor theme size speed natural scroll left handed keyboard aero7-cursors adwaita 鼠标 指针 光标 速度 自然滚动 左手 键盘 滑鼠 指標 マウス ポインター カーソル 마우스 포인터 커서"},
+        {"id": "keyboard", "title": et("app.keyboard"), "icon": "input-keyboard", "fallback": "input-keyboard", "action": ("keyboard_dialog", "speed"), "kw": "keyboard repeat delay rate cursor blink hardware 键盘 重复 延迟 光标 闪烁 鍵盤 キーボード 키보드"},
         {"id": "default_programs", "title": t("app.default_programs"), "icon": "aero7-cp-defaults", "fallback": "system-software-install", "action": ("page", "default_programs"), "kw": "default programs mime file association browser file manager editor photo video audio potplayer explorer notepad 默认程序 文件关联 浏览器 编辑器 图片 视频 音频 預設程式 既定のプログラム 기본 프로그램"},
         {"id": "printers", "title": t("app.printers"), "icon": "aero7-cp-printers", "fallback": "printer", "action": ("gcc", "printers"), "kw": "printer devices scan 打印机 设备"},
         {"id": "bluetooth", "title": t("app.bluetooth"), "icon": "aero7-cp-bluetooth", "fallback": "network-workgroup", "action": ("gcc", "bluetooth"), "kw": "bluetooth wireless devices 蓝牙"},

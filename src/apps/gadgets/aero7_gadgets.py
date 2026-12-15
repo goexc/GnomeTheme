@@ -45,20 +45,20 @@ from common.aero7_window import (  # noqa: E402
 )
 from gadgets_core import (  # noqa: E402
     AUTOSTART_DESKTOP_PATH,
-    CLOCK_FACE_COUNT,
     CPU_STYLE_COUNT,
     GADGET_ALIASES,
     GADGET_ORDER,
-    GadgetsConfig,
     is_autostart_enabled,
     normalize_slideshow_interval,
     parse_gadgets_cli_args,
     set_autostart_enabled,
 )
 from gadget_widgets import (  # noqa: E402
+    CLOCK_FACE_COUNT,
     FLOAT_TITLE_TAG,
     GADGET_STRINGS,
     GADGETS_CSS_PATH,
+    Aero7GadgetsConfig,
     CalendarGadget,
     ClockGadget,
     CpuMeterGadget,
@@ -72,6 +72,7 @@ from gadget_widgets import (  # noqa: E402
     draw_cpumeter_artwork,
     draw_slideshow_preview_artwork,
     draw_sticky_preview_artwork,
+    get_clock_now,
     get_metrics_reader,
 )
 
@@ -133,8 +134,12 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         self.clock_gadget = ClockGadget(
             self.i18n,
             face_index=app.config.clock_face,
+            clock_name=app.config.clock_name,
+            timezone_name=app.config.clock_timezone,
+            show_seconds=app.config.clock_show_seconds,
             size=138,
             on_face_changed=app.on_clock_face_changed,
+            on_options_changed=app.on_clock_options_changed,
             on_open_gallery=app.open_gallery,
             on_close=self.close,
         )
@@ -247,6 +252,21 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         self.refresh_i18n()
         self.connect("close-request", self._on_close_request)
 
+    def sync_clock_options(
+        self,
+        face_index: int,
+        clock_name: str,
+        timezone_name: str,
+        show_seconds: bool,
+    ) -> None:
+        self.clock_gadget.apply_options(
+            face_index,
+            clock_name,
+            timezone_name,
+            show_seconds,
+            notify=False,
+        )
+
     def sync_slideshow_settings(self, folder: str, interval: int, shuffle: bool) -> None:
         self.slideshow_gadget.apply_settings(folder, interval, shuffle, notify=False)
 
@@ -310,6 +330,7 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         self._footer_thumbs: dict[str, Gtk.DrawingArea] = {}
 
         self._build_ui()
+        self._setup_keyboard()
         self._apply_i18n()
         self.sync_autostart_state()
         self.sync_active_badges()
@@ -317,6 +338,49 @@ class GadgetsGalleryWindow(Aero7AppWindow):
         self._select_gadget("clock")
         self.connect("close-request", self._on_close_request)
         self.connect("destroy", self._on_destroy)
+
+    def _setup_keyboard(self) -> None:
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+
+    def _on_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        alt = bool(state & Gdk.ModifierType.ALT_MASK)
+        lk = Gdk.keyval_to_lower(keyval)
+
+        # Ctrl+F: focus search box
+        if ctrl and not alt and lk == Gdk.KEY_f:
+            self.search_entry.grab_focus()
+            self.search_entry.select_region(0, -1)
+            return True
+
+        # Esc: clear active search (or return focus from search box to grid)
+        if not ctrl and not alt and keyval == Gdk.KEY_Escape:
+            if self.search_entry.get_text():
+                self._on_clear_search()
+                self.flow.grab_focus()
+                return True
+            if self.search_entry.has_focus():
+                self.flow.grab_focus()
+                return True
+            return False
+
+        # Enter: add/show currently selected gadget (when filtered list is non-empty)
+        if not ctrl and not alt and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            if self._filtered_ids and self._selected_id in self._filtered_ids:
+                self._launch_selected()
+                return True
+            return False
+
+        return False
 
     def _build_ui(self) -> None:
         # 1. Authentic Win7 Top Strip: Left [◀ 第 1 页，共 1 页 ▶] + Right Win7 Search Box
@@ -567,6 +631,9 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             preview = ClockGadget(
                 self.i18n,
                 face_index=self.app_ref.config.clock_face,
+                clock_name=self.app_ref.config.clock_name,
+                timezone_name=self.app_ref.config.clock_timezone,
+                show_seconds=self.app_ref.config.clock_show_seconds,
                 size=68,
                 interactive=False,
             )
@@ -644,7 +711,15 @@ class GadgetsGalleryWindow(Aero7AppWindow):
 
         def _draw(_a: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
             if gid == "clock":
-                draw_clock_artwork(cr, float(w), float(h), self.app_ref.config.clock_face, datetime.datetime.now())
+                draw_clock_artwork(
+                    cr,
+                    float(w),
+                    float(h),
+                    self.app_ref.config.clock_face,
+                    get_clock_now(self.app_ref.config.clock_timezone),
+                    show_seconds=self.app_ref.config.clock_show_seconds,
+                    clock_name=self.app_ref.config.clock_name,
+                )
             elif gid == "cpumeter":
                 reader = get_metrics_reader()
                 draw_cpumeter_artwork(
@@ -914,8 +989,13 @@ class GadgetsGalleryWindow(Aero7AppWindow):
     def sync_preview_styles(self) -> None:
         clk = self._tile_previews.get("clock")
         if isinstance(clk, ClockGadget):
-            clk.face_index = self.app_ref.config.clock_face
-            clk.area.queue_draw()
+            clk.apply_options(
+                self.app_ref.config.clock_face,
+                self.app_ref.config.clock_name,
+                self.app_ref.config.clock_timezone,
+                self.app_ref.config.clock_show_seconds,
+                notify=False,
+            )
         cpu = self._tile_previews.get("cpumeter")
         if isinstance(cpu, CpuMeterGadget):
             cpu.style_index = self.app_ref.config.cpu_style
@@ -988,7 +1068,7 @@ class Aero7GadgetsApp(Gtk.Application):
         )
         self.gsettings = load_aero7_gsettings()
         self.i18n = BaseI18n(GADGET_STRINGS, self.gsettings)
-        self.config = GadgetsConfig()
+        self.config = Aero7GadgetsConfig()
         self.notes_store = StickyNotesStore()
 
         self._gallery: GadgetsGalleryWindow | None = None
@@ -1018,8 +1098,58 @@ class Aero7GadgetsApp(Gtk.Application):
     def on_clock_face_changed(self, face_idx: int) -> None:
         self.config.clock_face = face_idx % CLOCK_FACE_COUNT
         self.config.save()
+        if self._showcase is not None:
+            self._showcase.sync_clock_options(
+                self.config.clock_face,
+                self.config.clock_name,
+                self.config.clock_timezone,
+                self.config.clock_show_seconds,
+            )
         if self._gallery is not None:
             self._gallery.sync_preview_styles()
+
+    def on_clock_options_changed(
+        self,
+        face_idx: int,
+        clock_name: str,
+        timezone_name: str,
+        show_seconds: bool,
+    ) -> None:
+        self.config.clock_face = face_idx % CLOCK_FACE_COUNT
+        self.config.clock_name = (clock_name or "").strip()
+        self.config.clock_timezone = (timezone_name or "").strip()
+        self.config.clock_show_seconds = bool(show_seconds)
+        self.config.save()
+        win = self._floating.get("clock")
+        if win is not None and isinstance(win.gadget, ClockGadget):
+            win.gadget.apply_options(
+                self.config.clock_face,
+                self.config.clock_name,
+                self.config.clock_timezone,
+                self.config.clock_show_seconds,
+                notify=False,
+            )
+        if self._showcase is not None:
+            self._showcase.sync_clock_options(
+                self.config.clock_face,
+                self.config.clock_name,
+                self.config.clock_timezone,
+                self.config.clock_show_seconds,
+            )
+        if self._gallery is not None:
+            self._gallery.sync_preview_styles()
+
+    def on_gadget_opacity_changed(self, instance_key: str, opacity: float) -> None:
+        self.config.set_opacity(instance_key, opacity)
+        self.config.save()
+
+    def on_gadget_always_on_top_changed(self, instance_key: str, above: bool) -> None:
+        self.config.set_always_on_top(instance_key, above)
+        self.config.save()
+
+    def on_gadget_position_changed(self, instance_key: str, x: int, y: int) -> None:
+        self.config.set_position(instance_key, x, y)
+        self.config.save()
 
     def on_cpu_style_changed(self, style_idx: int) -> None:
         self.config.cpu_style = style_idx % CPU_STYLE_COUNT
@@ -1122,8 +1252,12 @@ class Aero7GadgetsApp(Gtk.Application):
             widget = ClockGadget(
                 self.i18n,
                 face_index=self.config.clock_face,
+                clock_name=self.config.clock_name,
+                timezone_name=self.config.clock_timezone,
+                show_seconds=self.config.clock_show_seconds,
                 size=156,
                 on_face_changed=self.on_clock_face_changed,
+                on_options_changed=self.on_clock_options_changed,
                 on_open_gallery=self.open_gallery,
                 on_close=lambda: self._close_instance("clock"),
             )
@@ -1172,7 +1306,12 @@ class Aero7GadgetsApp(Gtk.Application):
             widget,
             instance_key=norm,
             saved_position=saved_pos,
+            opacity=self.config.get_opacity(norm),
+            always_on_top=self.config.get_always_on_top(norm),
             on_cycle_style=cycle_cb,
+            on_opacity_changed=self.on_gadget_opacity_changed,
+            on_always_on_top_changed=self.on_gadget_always_on_top_changed,
+            on_position_changed=self.on_gadget_position_changed,
             on_closed=self._on_floating_closed,
         )
         self._floating[norm] = win
@@ -1208,8 +1347,13 @@ class Aero7GadgetsApp(Gtk.Application):
             note_widget,
             instance_key=key,
             saved_position=saved_pos,
+            opacity=self.config.get_opacity(key),
+            always_on_top=self.config.get_always_on_top(key),
             on_cycle_style=note_widget.cycle_style,
             on_new_note=self.spawn_new_sticky_note,
+            on_opacity_changed=self.on_gadget_opacity_changed,
+            on_always_on_top_changed=self.on_gadget_always_on_top_changed,
+            on_position_changed=self.on_gadget_position_changed,
             on_closed=self._on_floating_closed,
         )
         self._floating[key] = win

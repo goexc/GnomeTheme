@@ -6,12 +6,12 @@ Stores user preferences atomically in ~/.config/aero7-taskmgr/prefs.json
 (honoring XDG_CONFIG_HOME when set) using zero third-party dependencies:
   - Window dimensions & maximized state
   - Compact ("Fewer details") vs Detailed mode
-  - Active tab (processes / performance / startup / users / details / services)
-  - Per-table column widths
+  - Active tab & optional default startup tab (processes / performance / startup / users / details / services)
+  - Per-table column widths & per-table column visibility
   - Update speed (high / normal / low / paused)
   - Always on top, Minimize on use, Hide when minimized
   - Performance CPU view mode (overall / logical), Show kernel times, selected card
-  - Processes grouping (group_by_type) and memory display unit (mem_as_percent)
+  - Processes grouping (group_by_type) and independent resource display units (mem/disk/net_as_percent)
 """
 
 from __future__ import annotations
@@ -38,7 +38,9 @@ class TaskMgrPrefs:
     maximized: bool = False
     compact_mode: bool = False
     active_tab: str = "processes"
+    default_tab: str = ""
     column_widths: dict[str, dict[str, int]] = dataclasses.field(default_factory=dict)
+    column_visibility: dict[str, dict[str, bool]] = dataclasses.field(default_factory=dict)
     update_speed: str = "normal"
     always_on_top: bool = False
     minimize_on_use: bool = False
@@ -47,6 +49,8 @@ class TaskMgrPrefs:
     cpu_logical_view: bool = False
     group_by_type: bool = True
     mem_as_percent: bool = False
+    disk_as_percent: bool = False
+    net_as_percent: bool = False
     selected_perf_key: str = "cpu"
 
     def to_dict(self) -> dict[str, Any]:
@@ -61,6 +65,17 @@ class TaskMgrPrefs:
                 if entry:
                     clean_cols[tname] = entry
 
+        clean_vis: dict[str, dict[str, bool]] = {}
+        for tname, vmap in self.column_visibility.items():
+            if tname in VALID_TABLES and isinstance(vmap, dict):
+                ventry = {
+                    str(k): bool(v)
+                    for k, v in vmap.items()
+                    if isinstance(k, str) and isinstance(v, bool)
+                }
+                if ventry:
+                    clean_vis[tname] = ventry
+
         return {
             "version": PREFS_VERSION,
             "window_width": _clamp_int(self.window_width, 360, 4096, 940),
@@ -68,7 +83,9 @@ class TaskMgrPrefs:
             "maximized": bool(self.maximized),
             "compact_mode": bool(self.compact_mode),
             "active_tab": self.active_tab if self.active_tab in VALID_TABS else "processes",
+            "default_tab": self.default_tab if self.default_tab in VALID_TABS else "",
             "column_widths": clean_cols,
+            "column_visibility": clean_vis,
             "update_speed": self.update_speed if self.update_speed in VALID_SPEEDS else "normal",
             "always_on_top": bool(self.always_on_top),
             "minimize_on_use": bool(self.minimize_on_use),
@@ -77,6 +94,8 @@ class TaskMgrPrefs:
             "cpu_view_mode": "logical" if self.cpu_logical_view else "overall",
             "group_by_type": bool(self.group_by_type),
             "mem_as_percent": bool(self.mem_as_percent),
+            "disk_as_percent": bool(self.disk_as_percent),
+            "net_as_percent": bool(self.net_as_percent),
             "selected_perf_key": str(self.selected_perf_key or "cpu"),
         }
 
@@ -88,6 +107,9 @@ class TaskMgrPrefs:
         active_tab = data.get("active_tab", "processes")
         if not isinstance(active_tab, str) or active_tab not in VALID_TABS:
             active_tab = "processes"
+
+        raw_default_tab = data.get("default_tab", "")
+        default_tab = raw_default_tab if isinstance(raw_default_tab, str) and raw_default_tab in VALID_TABS else ""
 
         speed = data.get("update_speed", "normal")
         if not isinstance(speed, str) or speed not in VALID_SPEEDS:
@@ -112,6 +134,18 @@ class TaskMgrPrefs:
                     if parsed:
                         col_widths[tname] = parsed
 
+        raw_vis = data.get("column_visibility")
+        col_visibility: dict[str, dict[str, bool]] = {}
+        if isinstance(raw_vis, dict):
+            for tname, vmap in raw_vis.items():
+                if tname in VALID_TABLES and isinstance(vmap, dict):
+                    vparsed: dict[str, bool] = {}
+                    for k, v in vmap.items():
+                        if isinstance(k, str) and isinstance(v, bool):
+                            vparsed[k] = v
+                    if vparsed:
+                        col_visibility[tname] = vparsed
+
         sel_perf = data.get("selected_perf_key", "cpu")
         if not isinstance(sel_perf, str) or not sel_perf.strip():
             sel_perf = "cpu"
@@ -122,7 +156,9 @@ class TaskMgrPrefs:
             maximized=_as_bool(data.get("maximized"), False),
             compact_mode=_as_bool(data.get("compact_mode"), False),
             active_tab=active_tab,
+            default_tab=default_tab,
             column_widths=col_widths,
+            column_visibility=col_visibility,
             update_speed=speed,
             always_on_top=_as_bool(data.get("always_on_top"), False),
             minimize_on_use=_as_bool(data.get("minimize_on_use"), False),
@@ -131,6 +167,8 @@ class TaskMgrPrefs:
             cpu_logical_view=cpu_logical,
             group_by_type=_as_bool(data.get("group_by_type"), True),
             mem_as_percent=_as_bool(data.get("mem_as_percent"), False),
+            disk_as_percent=_as_bool(data.get("disk_as_percent"), False),
+            net_as_percent=_as_bool(data.get("net_as_percent"), False),
             selected_perf_key=sel_perf,
         )
 

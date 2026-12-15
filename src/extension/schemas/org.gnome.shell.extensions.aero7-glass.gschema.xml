@@ -212,5 +212,145 @@
       <default>[]</default>
       <summary>Pinned StatusNotifierItem (SNI/AppIndicator) tray item IDs displayed directly on the taskbar</summary>
     </key>
+    <key name="enable-vertical-maximize" type="b">
+      <default>true</default>
+      <summary>Enable Windows 7 Aero Stretch vertical maximize and two-stage Win+Down restore/minimize</summary>
+    </key>
+    <key name="enable-win-p-switcher" type="b">
+      <default>true</default>
+      <summary>Enable Windows 7 Win+P frosted glass projector display switcher flyout</summary>
+    </key>
+    <key name="enable-win7-shortcuts" type="b">
+      <default>true</default>
+      <summary>Enable extended Windows 7 global shortcuts (Win+1..9, Win+T/B/Home/D/M/Pause/G, Alt+Esc)</summary>
+    </key>
+    <key name="flip3d-sticky-shortcut" type="as">
+      <default>['&lt;Super&gt;&lt;Primary&gt;Tab']</default>
+      <summary>Keyboard shortcut to launch sticky Flip 3D (Win+Ctrl+Tab)</summary>
+    </key>
+    <key name="aero-peek-shortcut" type="as">
+      <default>['&lt;Super&gt;space']</default>
+      <summary>Keyboard shortcut for temporary Aero Peek desktop preview (Win+Space)</summary>
+    </key>
+    <key name="display-switch-shortcut" type="as">
+      <default>['&lt;Super&gt;p']</default>
+      <summary>Keyboard shortcut to open the Win+P Display Switch glass flyout</summary>
+    </key>
+    <key name="show-desktop-shortcut" type="as">
+      <default>['&lt;Super&gt;d']</default>
+      <summary>Keyboard shortcut to toggle Show Desktop (Win+D)</summary>
+    </key>
+    <key name="minimize-all-shortcut" type="as">
+      <default>['&lt;Super&gt;m']</default>
+      <summary>Keyboard shortcut to minimize all windows (Win+M)</summary>
+    </key>
+    <key name="restore-all-shortcut" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;m']</default>
+      <summary>Keyboard shortcut to restore minimized windows (Win+Shift+M)</summary>
+    </key>
+    <key name="aero-home-shortcut" type="as">
+      <default>['&lt;Super&gt;Home']</default>
+      <summary>Keyboard shortcut to minimize/restore all inactive windows (Win+Home)</summary>
+    </key>
+    <key name="taskbar-cycle-shortcut" type="as">
+      <default>['&lt;Super&gt;t']</default>
+      <summary>Keyboard shortcut to cycle through taskbar button previews (Win+T)</summary>
+    </key>
+    <key name="tray-focus-shortcut" type="as">
+      <default>['&lt;Super&gt;b']</default>
+      <summary>Keyboard shortcut to focus the notification area (Win+B)</summary>
+    </key>
+    <key name="system-props-shortcut" type="as">
+      <default>['&lt;Super&gt;Pause']</default>
+      <summary>Keyboard shortcut to open System Properties (Win+Pause)</summary>
+    </key>
+    <key name="gadgets-front-shortcut" type="as">
+      <default>['&lt;Super&gt;g']</default>
+      <summary>Keyboard shortcut to bring desktop gadgets to the front (Win+G)</summary>
+    </key>
+    <key name="taskbar-slot-shift-1" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;1']</default><summary>Open new instance of taskbar slot 1</summary></key>
+    <key name="taskbar-slot-shift-2" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;2']</default><summary>Open new instance of taskbar slot 2</summary></key>
+    <key name="taskbar-slot-shift-3" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;3']</default><summary>Open new instance of taskbar slot 3</summary></key>
+    <key name="taskbar-slot-shift-4" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;4']</default><summary>Open new instance of taskbar slot 4</summary></key>
+    <key name="taskbar-slot-shift-5" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;5']</default><summary>Open new instance of taskbar slot 5</summary></key>
+    <key name="taskbar-slot-shift-6" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;6']</default><summary>Open new instance of taskbar slot 6</summary></key>
+    <key name="taskbar-slot-shift-7" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;7']</default><summary>Open new instance of taskbar slot 7</summary></key>
+    <key name="taskbar-slot-shift-8" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;8']</default><summary>Open new instance of taskbar slot 8</summary></key>
+    <key name="taskbar-slot-shift-9" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;9']</default><summary>Open new instance of taskbar slot 9</summary></key>
+    <key name="taskbar-slot-alt-1" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;1']</default><summary>Open Jump List for taskbar slot 1</summary></key>
+    <key name="taskbar-slot-alt-2" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;2']</default><summary>Open Jump List for taskbar slot 2</summary></key>
+    <key name="taskbar-slot-alt-3" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;3']</default><summary>Open Jump List for taskbar slot 3</summary></key>
+    <key name="taskbar-slot-alt-4" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;4']</default><summary>Open Jump List for taskbar slot 4</summary></key>
+    <key name="taskbar-slot-alt-5" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;5']</default><summary>Open Jump List for taskbar slot 5</summary></key>
+    <key name="taskbar-slot-alt-6" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;6']</default><summary>Open Jump List for taskbar slot 6</summary></key>
+    <key name="taskbar-slot-alt-7" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;7']</default><summary>Open Jump List for taskbar slot 7</summary></key>
+    <key name="taskbar-slot-alt-8" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;8']</default><summary>Open Jump List for taskbar slot 8</summary></key>
+    <key name="taskbar-slot-alt-9" type="as"><default>['&lt;Super&gt;&lt;Alt&gt;9']</default><summary>Open Jump List for taskbar slot 9</summary></key>
+    <key name="taskbar-position" type="s">
+      <default>'bottom'</default>
+      <choices>
+        <choice value="bottom"/>
+        <choice value="top"/>
+      </choices>
+      <summary>Taskbar edge placement: bottom or top</summary>
+    </key>
+    <key name="taskbar-auto-hide" type="b">
+      <default>false</default>
+      <summary>Automatically hide the taskbar and reveal via 2px edge sensor</summary>
+    </key>
+    <key name="taskbar-small-icons" type="b">
+      <default>false</default>
+      <summary>Use compact small icons on the taskbar</summary>
+    </key>
+    <key name="taskbar-locked" type="b">
+      <default>true</default>
+      <summary>Lock the taskbar to prevent resizing or accidental changes</summary>
+    </key>
+    <key name="taskbar-rows" type="i">
+      <default>1</default>
+      <range min="1" max="3"/>
+      <summary>Number of taskbar rows when unlocked and resized (1 to 3)</summary>
+    </key>
+    <key name="start-menu-power-action" type="s">
+      <default>'shutdown'</default>
+      <choices>
+        <choice value="shutdown"/>
+        <choice value="switch-user"/>
+        <choice value="log-off"/>
+        <choice value="lock"/>
+        <choice value="restart"/>
+        <choice value="sleep"/>
+      </choices>
+      <summary>Default primary power button action on the Start Menu</summary>
+    </key>
+    <key name="enable-balloon-tips" type="b">
+      <default>true</default>
+      <summary>Display classic Windows 7 pointed balloon tips in the notification area</summary>
+    </key>
+    <key name="tray-icon-visibility" type="s">
+      <default>'{}'</default>
+      <summary>JSON map of notification area icon IDs to visibility mode (show, hide, notifications-only)</summary>
+    </key>
+    <key name="wallpaper-slideshow-enabled" type="b">
+      <default>false</default>
+      <summary>Enable automatic desktop wallpaper slideshow rotation</summary>
+    </key>
+    <key name="wallpaper-slideshow-interval-sec" type="i">
+      <default>1800</default>
+      <range min="10" max="86400"/>
+      <summary>Wallpaper slideshow rotation interval in seconds</summary>
+    </key>
+    <key name="wallpaper-slideshow-shuffle" type="b">
+      <default>false</default>
+      <summary>Shuffle wallpaper slideshow order</summary>
+    </key>
+    <key name="wallpaper-slideshow-folder" type="s">
+      <default>''</default>
+      <summary>Custom folder path for desktop wallpaper slideshow</summary>
+    </key>
+    <key name="start-menu-pinned-apps" type="as">
+      <default>[]</default>
+      <summary>Dedicated Start Menu left-pane pinned application desktop IDs (empty falls back to favorite-apps)</summary>
+    </key>
   </schema>
 </schemalist>

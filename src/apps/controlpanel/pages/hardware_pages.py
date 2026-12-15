@@ -9,9 +9,12 @@ Aero7 Control Panel - Hardware & Default Programs Sub-Pages:
 
 from __future__ import annotations
 
+import re
+import shutil
+import subprocess
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 import cairo
 import gi
@@ -21,9 +24,9 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gio", "2.0")
 gi.require_version("Pango", "1.0")
 
-from gi.repository import GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
-from common.aero7_window import make_color_icon  # noqa: E402
+from common.aero7_window import BaseI18n, make_color_icon  # noqa: E402
 from .. import ensure_controlpanel_css  # noqa: E402
 from ..backend.hardware_backend import (  # noqa: E402
     ACCEL_PROFILES,
@@ -76,6 +79,446 @@ from ..backend.hardware_backend import (  # noqa: E402
 )
 from ..dialogs.mouse_dialog import open_mouse_properties_dialog  # noqa: E402
 from ..dialogs.sound_dialog import open_sound_properties_dialog  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# Self-Contained 5-Language Display Mode & Orientation Labels (Zero cp_i18n Edits)
+# ---------------------------------------------------------------------------
+
+_DISPLAY_MODE_STRINGS: dict[str, dict[str, str]] = {
+    "en": {
+        "res.sec_title": "Screen Resolution, Refresh Rate & Orientation",
+        "res.display_lbl": "Display:",
+        "res.resolution_lbl": "Resolution:",
+        "res.refresh_lbl": "Refresh rate:",
+        "res.orientation_lbl": "Orientation:",
+        "res.recommended": "(Recommended)",
+        "res.scale_lock_note": "Physical scale stays locked at 100% (1.0x integer) per ADR-0003.",
+        "res.btn_apply": "Apply Resolution",
+        "res.unavailable": "gdctl is unavailable; open GNOME Display Settings to change resolution.",
+        "res.orient.normal": "Landscape",
+        "res.orient.90": "Portrait",
+        "res.orient.180": "Landscape (flipped)",
+        "res.orient.270": "Portrait (flipped)",
+        "res.notice_applied": "Applied {mode} ({orient}) at 100% integer scale on {conn}.",
+        "res.notice_failed": "Could not apply display mode: {err}",
+    },
+    "zh-CN": {
+        "res.sec_title": "屏幕分辨率、刷新率与方向",
+        "res.display_lbl": "显示器:",
+        "res.resolution_lbl": "分辨率:",
+        "res.refresh_lbl": "刷新率:",
+        "res.orientation_lbl": "方向:",
+        "res.recommended": "(推荐)",
+        "res.scale_lock_note": "依据 ADR-0003，物理显示缩放将始终锁定为 100% (1.0× 整数缩放)。",
+        "res.btn_apply": "应用分辨率",
+        "res.unavailable": "未检测到 gdctl；请打开 GNOME 显示设置调整分辨率。",
+        "res.orient.normal": "横向",
+        "res.orient.90": "纵向",
+        "res.orient.180": "横向(翻转)",
+        "res.orient.270": "纵向(翻转)",
+        "res.notice_applied": "已在 {conn} 应用 {mode} ({orient})，保持 100% 整数缩放。",
+        "res.notice_failed": "无法应用显示模式：{err}",
+    },
+    "zh-TW": {
+        "res.sec_title": "螢幕解析度、更新頻率與方向",
+        "res.display_lbl": "顯示器:",
+        "res.resolution_lbl": "解析度:",
+        "res.refresh_lbl": "更新頻率:",
+        "res.orientation_lbl": "方向:",
+        "res.recommended": "(建議)",
+        "res.scale_lock_note": "依據 ADR-0003，實體顯示縮放將維持鎖定在 100% (1.0× 整數縮放)。",
+        "res.btn_apply": "套用解析度",
+        "res.unavailable": "找不到 gdctl；請開啟 GNOME 顯示設定調整解析度。",
+        "res.orient.normal": "橫向",
+        "res.orient.90": "直向",
+        "res.orient.180": "橫向(翻轉)",
+        "res.orient.270": "直向(翻轉)",
+        "res.notice_applied": "已在 {conn} 套用 {mode} ({orient})，維持 100% 整數縮放。",
+        "res.notice_failed": "無法套用顯示模式：{err}",
+    },
+    "ja": {
+        "res.sec_title": "画面の解像度、リフレッシュ レート、向き",
+        "res.display_lbl": "ディスプレイ:",
+        "res.resolution_lbl": "解像度:",
+        "res.refresh_lbl": "リフレッシュ レート:",
+        "res.orientation_lbl": "向き:",
+        "res.recommended": "(推奨)",
+        "res.scale_lock_note": "ADR-0003 に従い、物理スケールは 100% (1.0× 整数) にロックされます。",
+        "res.btn_apply": "解像度を適用",
+        "res.unavailable": "gdctl が利用できません。GNOME ディスプレイ設定を使用してください。",
+        "res.orient.normal": "横",
+        "res.orient.90": "縦",
+        "res.orient.180": "横 (反対向き)",
+        "res.orient.270": "縦 (反対向き)",
+        "res.notice_applied": "{conn} に {mode} ({orient}) を 100% 整数スケールで適用しました。",
+        "res.notice_failed": "ディスプレイ モードを適用できませんでした: {err}",
+    },
+    "ko": {
+        "res.sec_title": "화면 해상도, 주사율 및 방향",
+        "res.display_lbl": "디스플레이:",
+        "res.resolution_lbl": "해상도:",
+        "res.refresh_lbl": "주사율:",
+        "res.orientation_lbl": "방향:",
+        "res.recommended": "(권장)",
+        "res.scale_lock_note": "ADR-0003에 따라 물리적 배율은 100% (1.0× 정수)로 고정됩니다.",
+        "res.btn_apply": "해상도 적용",
+        "res.unavailable": "gdctl을 사용할 수 없습니다. GNOME 디스플레이 설정에서 변경하십시오.",
+        "res.orient.normal": "가로",
+        "res.orient.90": "세로",
+        "res.orient.180": "가로(대칭 이동)",
+        "res.orient.270": "세로(대칭 이동)",
+        "res.notice_applied": "{conn}에 {mode} ({orient}) 모드를 100% 정수 배율로 적용했습니다.",
+        "res.notice_failed": "디스플레이 모드를 적용할 수 없습니다: {err}",
+    },
+}
+
+_GDCTL_ORIENTATIONS: tuple[tuple[str, str], ...] = (
+    ("normal", "res.orient.normal"),
+    ("90", "res.orient.90"),
+    ("180", "res.orient.180"),
+    ("270", "res.orient.270"),
+)
+
+_GDCTL_TRANSFORM_INT_TO_STR: dict[int, str] = {
+    0: "normal",
+    1: "90",
+    2: "180",
+    3: "270",
+}
+
+_GDCTL_MODE_RE = re.compile(r"(\d+)x(\d+)@([0-9]+(?:\.[0-9]+)?)")
+
+
+def parse_gdctl_show_output(stdout: str) -> dict[str, Any]:
+    """
+    Parse Mutter 48/49 `gdctl show` / `gdctl show --modes` tree output.
+    Returns `{"monitors": {connector: {...}}, "logical_monitors": [...]}`.
+    """
+    monitors: dict[str, dict[str, Any]] = {}
+    logical_monitors: list[dict[str, Any]] = []
+
+    section = ""
+    cur_mon: dict[str, Any] | None = None
+    in_current_mode = False
+    cur_lm: dict[str, Any] | None = None
+    in_lm_mons = False
+
+    for raw_line in (stdout or "").splitlines():
+        cleaned = re.sub(r"^[\s│├└─|`+-]+", "", raw_line).strip()
+        if not cleaned:
+            continue
+        if cleaned.startswith("Monitors:") and section != "logical":
+            section = "monitors"
+            cur_mon = None
+            in_current_mode = False
+            continue
+        if cleaned.startswith("Logical monitors:"):
+            section = "logical"
+            cur_mon = None
+            in_current_mode = False
+            cur_lm = None
+            in_lm_mons = False
+            continue
+
+        if section == "monitors":
+            m_mon = re.match(r"Monitor\s+([A-Za-z][A-Za-z0-9._-]+)(?:\s*\((.*?)\))?", cleaned)
+            if m_mon:
+                conn = m_mon.group(1)
+                title = (m_mon.group(2) or conn).strip()
+                cur_mon = {
+                    "connector": conn,
+                    "title": title,
+                    "current_mode": "",
+                    "preferred_mode": "",
+                    "modes": [],
+                    "transform": "normal",
+                    "primary": False,
+                    "x": 0,
+                    "y": 0,
+                }
+                monitors[conn] = cur_mon
+                in_current_mode = False
+                continue
+            if cur_mon is None:
+                continue
+            if cleaned.startswith("Current mode"):
+                in_current_mode = True
+                continue
+            if cleaned.startswith(("Preferences", "Modes", "Vendor:", "Product:", "Serial:")):
+                in_current_mode = False
+                continue
+            m_mode = _GDCTL_MODE_RE.search(cleaned)
+            if m_mode:
+                w = int(m_mode.group(1))
+                h = int(m_mode.group(2))
+                hz_str = m_mode.group(3)
+                mode_id = f"{w}x{h}@{hz_str}"
+                low = cleaned.lower()
+                is_cur = in_current_mode or "current" in low
+                is_pref = "preferred" in low
+                if is_cur:
+                    cur_mon["current_mode"] = mode_id
+                if is_pref:
+                    cur_mon["preferred_mode"] = mode_id
+                existing = next((x for x in cur_mon["modes"] if x["id"] == mode_id), None)
+                if existing is None:
+                    cur_mon["modes"].append(
+                        {
+                            "id": mode_id,
+                            "width": w,
+                            "height": h,
+                            "refresh_hz": float(hz_str),
+                            "is_current": is_cur,
+                            "is_preferred": is_pref,
+                        }
+                    )
+                else:
+                    if is_cur:
+                        existing["is_current"] = True
+                    if is_pref:
+                        existing["is_preferred"] = True
+                if in_current_mode:
+                    in_current_mode = False
+                continue
+
+        elif section == "logical":
+            if re.match(r"Logical monitor #\d+", cleaned):
+                cur_lm = {
+                    "x": 0,
+                    "y": 0,
+                    "scale": 1.0,
+                    "transform": "normal",
+                    "primary": False,
+                    "connectors": [],
+                }
+                logical_monitors.append(cur_lm)
+                in_lm_mons = False
+                continue
+            if cur_lm is None:
+                continue
+            m_pos = re.search(r"Position:\s*\((-?\d+),\s*(-?\d+)\)", cleaned)
+            if m_pos:
+                cur_lm["x"] = int(m_pos.group(1))
+                cur_lm["y"] = int(m_pos.group(2))
+                continue
+            m_sc = re.search(r"Scale:\s*([0-9.]+)", cleaned)
+            if m_sc:
+                cur_lm["scale"] = float(m_sc.group(1))
+                continue
+            m_tr = re.search(r"Transform:\s*([A-Za-z0-9_-]+)", cleaned)
+            if m_tr:
+                cur_lm["transform"] = m_tr.group(1).strip().lower()
+                continue
+            if "Primary: yes" in cleaned:
+                cur_lm["primary"] = True
+                continue
+            if re.match(r"Monitors:\s*\(\d+\)", cleaned):
+                in_lm_mons = True
+                continue
+            if in_lm_mons:
+                m_conn = re.match(r"([A-Za-z][A-Za-z0-9._-]+)\s*(?:\(|$)", cleaned)
+                if m_conn:
+                    conn = m_conn.group(1)
+                    cur_lm["connectors"].append(conn)
+                    if conn in monitors:
+                        monitors[conn]["transform"] = cur_lm["transform"]
+                        monitors[conn]["primary"] = cur_lm["primary"]
+                        monitors[conn]["x"] = cur_lm["x"]
+                        monitors[conn]["y"] = cur_lm["y"]
+
+    return {"monitors": monitors, "logical_monitors": logical_monitors}
+
+
+def _probe_mutter_all_modes() -> dict[str, list[dict[str, Any]]]:
+    """Optional D-Bus fallback to collect every mode per connector from Mutter DisplayConfig."""
+    modes_by_conn: dict[str, list[dict[str, Any]]] = {}
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        res = bus.call_sync(
+            "org.gnome.Mutter.DisplayConfig",
+            "/org/gnome/Mutter/DisplayConfig",
+            "org.gnome.Mutter.DisplayConfig",
+            "GetCurrentState",
+            None,
+            None,
+            Gio.DBusCallFlags.NONE,
+            400,
+            None,
+        )
+        if res is None:
+            return modes_by_conn
+        unpacked = res.unpack()
+        if not isinstance(unpacked, tuple) or len(unpacked) < 2:
+            return modes_by_conn
+        for mon in unpacked[1]:
+            spec, modes = mon[0], mon[1]
+            conn = str(spec[0])
+            out: list[dict[str, Any]] = []
+            for mode in modes:
+                m_id = str(mode[0])
+                w = int(mode[1])
+                h = int(mode[2])
+                hz = float(mode[3])
+                m_props = mode[6] if len(mode) > 6 and isinstance(mode[6], dict) else {}
+                out.append(
+                    {
+                        "id": m_id,
+                        "width": w,
+                        "height": h,
+                        "refresh_hz": hz,
+                        "is_current": bool(m_props.get("is-current")),
+                        "is_preferred": bool(m_props.get("is-preferred")),
+                    }
+                )
+            if out:
+                modes_by_conn[conn] = out
+    except Exception:
+        pass
+    return modes_by_conn
+
+
+def collect_gdctl_display_modes(
+    monitors_fallback: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Query `gdctl show --modes` (with `gdctl show` & Mutter D-Bus enrichment)."""
+    has_gdctl = bool(shutil.which("gdctl"))
+    parsed: dict[str, Any] = {"monitors": {}, "logical_monitors": []}
+    if has_gdctl:
+        for cmd in (["gdctl", "show", "--modes"], ["gdctl", "show"]):
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout:
+                    parsed = parse_gdctl_show_output(proc.stdout)
+                    break
+            except Exception:
+                continue
+
+    dbus_modes = _probe_mutter_all_modes()
+    for conn, dmodes in dbus_modes.items():
+        if conn not in parsed["monitors"]:
+            parsed["monitors"][conn] = {
+                "connector": conn,
+                "title": conn,
+                "current_mode": "",
+                "preferred_mode": "",
+                "modes": [],
+                "transform": "normal",
+                "primary": False,
+                "x": 0,
+                "y": 0,
+            }
+        mon_rec = parsed["monitors"][conn]
+        if len(dmodes) > len(mon_rec["modes"]):
+            mon_rec["modes"] = dmodes
+        for dm in dmodes:
+            if dm.get("is_current") and not mon_rec["current_mode"]:
+                mon_rec["current_mode"] = dm["id"]
+            if dm.get("is_preferred") and not mon_rec["preferred_mode"]:
+                mon_rec["preferred_mode"] = dm["id"]
+
+    # Ensure every monitor from collect_display_info() is represented
+    for fb in monitors_fallback or ():
+        conn = str(fb.get("connector") or "").strip()
+        if not conn:
+            continue
+        if conn not in parsed["monitors"]:
+            w = int(fb.get("phys_w") or fb.get("log_w") or 0)
+            h = int(fb.get("phys_h") or fb.get("log_h") or 0)
+            hz = float(fb.get("refresh_hz") or 60.0)
+            mid = f"{w}x{h}@{hz:.3f}" if (w > 0 and h > 0) else ""
+            tr = _GDCTL_TRANSFORM_INT_TO_STR.get(int(fb.get("transform", 0) or 0), "normal")
+            parsed["monitors"][conn] = {
+                "connector": conn,
+                "title": str(fb.get("title") or conn),
+                "current_mode": mid,
+                "preferred_mode": mid,
+                "modes": (
+                    [{"id": mid, "width": w, "height": h, "refresh_hz": hz, "is_current": True, "is_preferred": True}]
+                    if mid
+                    else []
+                ),
+                "transform": tr,
+                "primary": bool(fb.get("primary")),
+                "x": int(fb.get("x", 0)),
+                "y": int(fb.get("y", 0)),
+            }
+
+    parsed["has_gdctl"] = has_gdctl
+    return parsed
+
+
+def build_gdctl_mode_argv(
+    gdctl_state: Mapping[str, Any],
+    target_connector: str,
+    mode_id: str,
+    transform: str = "normal",
+    *,
+    persistent: bool = True,
+) -> list[str] | None:
+    """
+    Build a `gdctl set -P ... --scale 1` command for changing resolution/refresh/orientation
+    while strictly preserving ADR-0003 100% integer physical scale lock across all monitors.
+    """
+    conn_target = (target_connector or "").strip()
+    mode_clean = (mode_id or "").strip()
+    if not conn_target or not mode_clean:
+        return None
+
+    tr_clean = (transform or "normal").strip().lower()
+    if tr_clean not in ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"):
+        tr_clean = "normal"
+
+    argv: list[str] = ["gdctl", "set"]
+    if persistent:
+        argv.append("-P")
+
+    lms = list(gdctl_state.get("logical_monitors") or [])
+    mons_map = gdctl_state.get("monitors") or {}
+    found_target = False
+
+    if lms:
+        for lm in lms:
+            conns = [str(c).strip() for c in (lm.get("connectors") or []) if str(c).strip()]
+            if not conns:
+                continue
+            has_target = conn_target in conns
+            if has_target:
+                found_target = True
+            argv.append("-L")
+            for c in conns:
+                argv.extend(["-M", c])
+                if c == conn_target:
+                    argv.extend(["--mode", mode_clean])
+                else:
+                    cur_m = str((mons_map.get(c) or {}).get("current_mode") or "").strip()
+                    if cur_m:
+                        argv.extend(["--mode", cur_m])
+            # ADR-0003 strict invariant: ALWAYS lock Wayland physical scale to 1 (100% integer)
+            argv.extend(["--scale", "1"])
+            if lm.get("primary"):
+                argv.append("--primary")
+            use_tr = tr_clean if has_target else str(lm.get("transform") or "normal").strip().lower()
+            if use_tr and use_tr != "normal":
+                argv.extend(["--transform", use_tr])
+            if len(lms) > 1:
+                argv.extend(["--x", str(int(lm.get("x", 0))), "--y", str(int(lm.get("y", 0)))])
+
+    if not found_target:
+        argv = ["gdctl", "set"]
+        if persistent:
+            argv.append("-P")
+        argv.extend(["-L", "-M", conn_target, "--mode", mode_clean, "--scale", "1", "--primary"])
+        if tr_clean != "normal":
+            argv.extend(["--transform", tr_clean])
+
+    return argv
 
 
 def rebuild_sound_page(win: Any, *, from_personalization: bool = False) -> None:
@@ -614,6 +1057,254 @@ def rebuild_display_page(win: Any) -> None:
                 )
             )
             pane.append(mblock)
+
+    # Section 2b: Native Resolution / Refresh Rate / Orientation Selector (`gdctl set -P --scale 1`, ADR-0003)
+    mt = BaseI18n(_DISPLAY_MODE_STRINGS, getattr(win, "gsettings", None)).t
+    pane.append(win._make_section_header(mt("res.sec_title")))
+
+    gdctl_state = collect_gdctl_display_modes(monitors)
+    mode_block = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+    mode_block.add_css_class("hw-win7-flat-block")
+
+    has_gdctl = bool(gdctl_state.get("has_gdctl"))
+    avail_conns = [
+        c for c, rec in (gdctl_state.get("monitors") or {}).items()
+        if rec.get("modes")
+    ]
+
+    if not has_gdctl:
+        gd_warn = Gtk.Label(label=mt("res.unavailable"), xalign=0.0)
+        gd_warn.add_css_class("cp-notice-bar")
+        gd_warn.set_wrap(True)
+        mode_block.append(gd_warn)
+
+    if avail_conns:
+        mon_map: dict[str, dict[str, Any]] = gdctl_state["monitors"]
+        conn_labels = [
+            f"{mon_map[c].get('title') or c} ({c})" for c in avail_conns
+        ]
+        # Default to primary monitor if present
+        init_conn_idx = next(
+            (i for i, c in enumerate(avail_conns) if mon_map[c].get("primary")),
+            0,
+        )
+
+        res_grid = Gtk.Grid()
+        res_grid.set_column_spacing(12)
+        res_grid.set_row_spacing(6)
+        mode_block.append(res_grid)
+
+        def _grid_lbl(text: str, row: int) -> None:
+            lb = Gtk.Label(label=text, xalign=0.0)
+            lb.add_css_class("cp-field-key")
+            lb.set_size_request(116, -1)
+            res_grid.attach(lb, 0, row, 1, 1)
+
+        _grid_lbl(mt("res.display_lbl"), 0)
+        dd_disp = Gtk.DropDown.new_from_strings(conn_labels)
+        dd_disp.add_css_class("cp-dropdown")
+        dd_disp.set_hexpand(True)
+        dd_disp.set_selected(init_conn_idx)
+        dd_disp.set_sensitive(len(avail_conns) > 1)
+        res_grid.attach(dd_disp, 1, 0, 1, 1)
+
+        _grid_lbl(mt("res.resolution_lbl"), 1)
+        dd_res = Gtk.DropDown.new_from_strings([])
+        dd_res.add_css_class("cp-dropdown")
+        dd_res.set_hexpand(True)
+        dd_res.set_sensitive(has_gdctl)
+        res_grid.attach(dd_res, 1, 1, 1, 1)
+
+        _grid_lbl(mt("res.refresh_lbl"), 2)
+        dd_hz = Gtk.DropDown.new_from_strings([])
+        dd_hz.add_css_class("cp-dropdown")
+        dd_hz.set_hexpand(True)
+        dd_hz.set_sensitive(has_gdctl)
+        res_grid.attach(dd_hz, 1, 2, 1, 1)
+
+        _grid_lbl(mt("res.orientation_lbl"), 3)
+        orient_codes = [code for code, _k in _GDCTL_ORIENTATIONS]
+        orient_labels = [mt(k) for _code, k in _GDCTL_ORIENTATIONS]
+        dd_orient = Gtk.DropDown.new_from_strings(orient_labels)
+        dd_orient.add_css_class("cp-dropdown")
+        dd_orient.set_hexpand(True)
+        dd_orient.set_sensitive(has_gdctl)
+        res_grid.attach(dd_orient, 1, 3, 1, 1)
+
+        res_act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        res_act_row.set_margin_top(4)
+        lock_note = Gtk.Label(label=mt("res.scale_lock_note"), xalign=0.0)
+        lock_note.add_css_class("hw-win7-meta-text")
+        lock_note.set_hexpand(True)
+        lock_note.set_wrap(True)
+        lock_note.set_valign(Gtk.Align.CENTER)
+        res_act_row.append(lock_note)
+
+        btn_apply_res = Gtk.Button(label=mt("res.btn_apply"))
+        btn_apply_res.add_css_class("aero7-win7-btn")
+        btn_apply_res.set_sensitive(False)
+        res_act_row.append(btn_apply_res)
+        mode_block.append(res_act_row)
+
+        mode_ui_state: dict[str, Any] = {
+            "syncing": False,
+            "conn": avail_conns[init_conn_idx],
+            "res_list": [],       # list of (w, h)
+            "hz_modes": [],       # list of mode dicts for active (w, h)
+            "applied_mode_id": "",
+            "applied_orient": "normal",
+        }
+
+        def _update_apply_sensitivity() -> None:
+            if not has_gdctl:
+                btn_apply_res.set_sensitive(False)
+                return
+            hz_idx = int(dd_hz.get_selected())
+            or_idx = int(dd_orient.get_selected())
+            hz_modes = mode_ui_state["hz_modes"]
+            sel_mode_id = hz_modes[hz_idx]["id"] if 0 <= hz_idx < len(hz_modes) else ""
+            sel_orient = orient_codes[or_idx] if 0 <= or_idx < len(orient_codes) else "normal"
+            dirty = bool(sel_mode_id) and (
+                sel_mode_id != mode_ui_state["applied_mode_id"]
+                or sel_orient != mode_ui_state["applied_orient"]
+            )
+            btn_apply_res.set_sensitive(dirty)
+
+        def _populate_hz_for_res(res_wh: tuple[int, int], prefer_mode_id: str = "") -> None:
+            conn = mode_ui_state["conn"]
+            modes = mon_map[conn]["modes"]
+            matching = [m for m in modes if (m["width"], m["height"]) == res_wh]
+            matching.sort(key=lambda m: float(m["refresh_hz"]), reverse=True)
+            mode_ui_state["hz_modes"] = matching
+            labels = [f"{float(m['refresh_hz']):.2f} Hz" for m in matching]
+            sel_i = 0
+            if prefer_mode_id:
+                sel_i = next((i for i, m in enumerate(matching) if m["id"] == prefer_mode_id), 0)
+            dd_hz.set_model(Gtk.StringList.new(labels))
+            if matching:
+                dd_hz.set_selected(sel_i)
+
+        def _populate_for_connector(conn: str) -> None:
+            mode_ui_state["syncing"] = True
+            try:
+                mode_ui_state["conn"] = conn
+                rec = mon_map[conn]
+                modes = rec["modes"]
+                cur_id = rec.get("current_mode") or (modes[0]["id"] if modes else "")
+                pref_id = rec.get("preferred_mode") or ""
+                cur_orient = str(rec.get("transform") or "normal").lower()
+                if cur_orient not in orient_codes:
+                    cur_orient = "normal"
+                mode_ui_state["applied_mode_id"] = cur_id
+                mode_ui_state["applied_orient"] = cur_orient
+
+                pref_wh = next(
+                    ((m["width"], m["height"]) for m in modes if m["id"] == pref_id),
+                    None,
+                )
+                cur_wh = next(
+                    ((m["width"], m["height"]) for m in modes if m["id"] == cur_id),
+                    None,
+                )
+                unique_wh: list[tuple[int, int]] = []
+                seen_wh: set[tuple[int, int]] = set()
+                for m in sorted(modes, key=lambda x: (x["width"] * x["height"], x["width"]), reverse=True):
+                    wh = (int(m["width"]), int(m["height"]))
+                    if wh not in seen_wh:
+                        seen_wh.add(wh)
+                        unique_wh.append(wh)
+
+                mode_ui_state["res_list"] = unique_wh
+                res_labels = [
+                    f"{w} × {h} {mt('res.recommended')}" if (w, h) == pref_wh else f"{w} × {h}"
+                    for w, h in unique_wh
+                ]
+                dd_res.set_model(Gtk.StringList.new(res_labels))
+                res_idx = unique_wh.index(cur_wh) if cur_wh in unique_wh else 0
+                if unique_wh:
+                    dd_res.set_selected(res_idx)
+                    _populate_hz_for_res(unique_wh[res_idx], prefer_mode_id=cur_id)
+                dd_orient.set_selected(orient_codes.index(cur_orient))
+            finally:
+                mode_ui_state["syncing"] = False
+            _update_apply_sensitivity()
+
+        def _on_disp_changed(dd: Gtk.DropDown, _pspec: Any) -> None:
+            if mode_ui_state["syncing"]:
+                return
+            idx = int(dd.get_selected())
+            if 0 <= idx < len(avail_conns):
+                _populate_for_connector(avail_conns[idx])
+
+        def _on_res_changed(dd: Gtk.DropDown, _pspec: Any) -> None:
+            if mode_ui_state["syncing"]:
+                return
+            idx = int(dd.get_selected())
+            rlist = mode_ui_state["res_list"]
+            if 0 <= idx < len(rlist):
+                mode_ui_state["syncing"] = True
+                try:
+                    _populate_hz_for_res(rlist[idx])
+                finally:
+                    mode_ui_state["syncing"] = False
+                _update_apply_sensitivity()
+
+        def _on_hz_or_orient_changed(_dd: Gtk.DropDown, _pspec: Any) -> None:
+            if mode_ui_state["syncing"]:
+                return
+            _update_apply_sensitivity()
+
+        def _on_apply_resolution(_btn: Gtk.Button) -> None:
+            hz_idx = int(dd_hz.get_selected())
+            or_idx = int(dd_orient.get_selected())
+            hz_modes = mode_ui_state["hz_modes"]
+            if not (0 <= hz_idx < len(hz_modes)):
+                return
+            sel_mode = hz_modes[hz_idx]["id"]
+            sel_orient = orient_codes[or_idx] if 0 <= or_idx < len(orient_codes) else "normal"
+            sel_orient_lbl = orient_labels[or_idx] if 0 <= or_idx < len(orient_labels) else sel_orient
+            conn = mode_ui_state["conn"]
+            argv = build_gdctl_mode_argv(gdctl_state, conn, sel_mode, sel_orient, persistent=True)
+            if not argv:
+                return
+            btn_apply_res.set_sensitive(False)
+
+            def _worker() -> None:
+                try:
+                    proc = subprocess.run(argv, capture_output=True, text=True, timeout=6, check=False)
+                    ok = proc.returncode == 0
+                    err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+                except Exception as exc:
+                    ok = False
+                    err = str(exc)
+
+                def _done() -> bool:
+                    if getattr(win, "_destroyed", False):
+                        return False
+                    if ok:
+                        mode_ui_state["applied_mode_id"] = sel_mode
+                        mode_ui_state["applied_orient"] = sel_orient
+                        win._show_notice(
+                            mt("res.notice_applied", mode=sel_mode, orient=sel_orient_lbl, conn=conn)
+                        )
+                        _schedule_display_refresh("display_mode_refresh", 450)
+                    else:
+                        btn_apply_res.set_sensitive(True)
+                        win._show_notice(mt("res.notice_failed", err=err.splitlines()[0] if err else "error"))
+                    return False
+
+                GLib.idle_add(_done)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        _populate_for_connector(avail_conns[init_conn_idx])
+        dd_disp.connect("notify::selected", _on_disp_changed)
+        dd_res.connect("notify::selected", _on_res_changed)
+        dd_hz.connect("notify::selected", _on_hz_or_orient_changed)
+        dd_orient.connect("notify::selected", _on_hz_or_orient_changed)
+        btn_apply_res.connect("clicked", _on_apply_resolution)
+
+    pane.append(mode_block)
 
     # Section 3: Night Light (flat Win7 checkboxes + shield slider — zero cards or modern switches)
     pane.append(win._make_section_header(t("disp.sec_nightlight")))

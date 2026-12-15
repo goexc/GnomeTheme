@@ -800,7 +800,7 @@
 
 /* === LIVE CAIRO ANALOG CLOCK & CALENDAR FLYOUT === */
 .aero7-clock-flyout-frame {
-    padding: 6px;
+    padding: 8px;
 }
 
 .aero7-clock-flyout-body {
@@ -2307,6 +2307,246 @@
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88);
     padding-top: 2px;
 }
+
+/* ============================================================================
+ * M19: Win+P Display Switch / Projector Glass Flyout (1:1 DisplaySwitchUIWnd)
+ * Pure 9pt font-size baseline (ADR-0003 L12) & single box-shadow (GNOME 49 St)
+ * ============================================================================ */
+.aero7-winp-shell {
+    border-radius: 8px;
+    border: 1px solid rgba(36, 72, 112, 0.58);
+    box-shadow: 0 12px 32px rgba(0, 12, 28, 0.48);
+}
+
+.aero7-winp-inner {
+    border-radius: 3px;
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffffff;
+    background-gradient-end: #f6f9fd;
+    border: 1px solid rgba(72, 110, 148, 0.42);
+    padding: 6px;
+    spacing: 2px;
+}
+
+.aero7-winp-cards-row {
+    spacing: 2px;
+}
+
+.aero7-winp-divider {
+    width: 1px;
+    background-color: #d6dde6;
+    margin: 14px 2px;
+}
+
+.aero7-winp-card {
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background-color: transparent;
+    padding: 12px 8px 10px 8px;
+    spacing: 8px;
+    transition-duration: 120ms;
+}
+
+.aero7-winp-card:hover {
+    border: 1px solid rgba(125, 162, 206, 0.78);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(240, 248, 255, 0.96);
+    background-gradient-end: rgba(214, 234, 252, 0.96);
+}
+
+.aero7-winp-card.selected {
+    border: 1px solid #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #e3f0fd;
+    background-gradient-end: #b7d6f5;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.86);
+}
+
+.aero7-winp-card.active-mode {
+    border: 1px solid rgba(72, 134, 198, 0.88);
+}
+
+.aero7-winp-card-label {
+    font-size: 9pt;
+    color: #1e395b;
+    font-weight: 500;
+    text-align: center;
+}
+
+.aero7-winp-card.selected .aero7-winp-card-label {
+    color: #0e2444;
+    font-weight: 600;
+}
+
+.aero7-winp-status-hint {
+    font-size: 8.2pt;
+    color: #4b617a;
+    text-align: center;
+    padding-top: 2px;
+}
+
+/* ============================================================================
+ * M20: Taskbar Superbar List Fallback, MPRIS Toolbar, Badges & Balloon Tips
+ * Pure 9pt font-size baseline (ADR-0003 L12) & single box-shadow (GNOME 49 St)
+ * ============================================================================ */
+.aero7-peek-list-shell {
+    padding: 6px;
+    spacing: 2px;
+    min-width: 240px;
+    max-width: 340px;
+}
+
+.aero7-peek-list-row {
+    border-radius: 3px;
+    border: 1px solid transparent;
+    padding: 4px 6px;
+    spacing: 8px;
+}
+
+.aero7-peek-list-row:hover {
+    border: 1px solid rgba(180, 220, 255, 0.80);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(255, 255, 255, 0.36);
+    background-gradient-end: rgba(176, 218, 255, 0.24);
+}
+
+.aero7-peek-list-title {
+    font-size: 9pt;
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.90);
+}
+
+.aero7-peek-mpris-bar {
+    spacing: 4px;
+    padding-top: 4px;
+}
+
+.aero7-peek-mpris-btn {
+    width: 26px;
+    height: 22px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    background-color: rgba(20, 42, 68, 0.42);
+    color: #ffffff;
+    font-size: 8.5pt;
+}
+
+.aero7-peek-mpris-btn:hover {
+    border: 1px solid rgba(220, 244, 255, 0.92);
+    background-color: rgba(70, 152, 224, 0.65);
+}
+
+.aero7-task-badge {
+    border-radius: 8px;
+    background-color: #d62d20;
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    color: #ffffff;
+    font-size: 7.5pt;
+    font-weight: 700;
+    padding: 0 4px;
+    min-width: 14px;
+    text-align: center;
+}
+
+.aero7-balloon-container {
+    background-color: transparent;
+}
+
+.aero7-balloon-title {
+    font-size: 9pt;
+    font-weight: 700;
+    color: #003399;
+}
+
+.aero7-balloon-body {
+    font-size: 8.6pt;
+    color: #2b2b2b;
+}
+
+.aero7-balloon-close {
+    width: 16px;
+    height: 16px;
+    border-radius: 2px;
+    color: #555555;
+    font-size: 8pt;
+}
+
+.aero7-balloon-close:hover {
+    background-color: #d9463e;
+    color: #ffffff;
+}
+
+.aero7-taskbar-edge-trigger {
+    background-color: transparent;
+}
+
+/* ============================================================================
+ * M21: Start Menu Folder Tree, Newly Installed Highlight & Win7 Shell Tooltip
+ * Pure 9pt font-size baseline (ADR-0003 L12) & single box-shadow (GNOME 49 St)
+ * ============================================================================ */
+.aero7-start-new-program {
+    background-gradient-direction: vertical;
+    background-gradient-start: #fffaf0;
+    background-gradient-end: #fee9bd;
+    border: 1px solid #e6c687;
+    border-radius: 3px;
+}
+
+.aero7-start-folder-row {
+    padding: 4px 8px;
+    spacing: 8px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+}
+
+.aero7-start-folder-row:hover {
+    border: 1px solid #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #edf5fd;
+    background-gradient-end: #d4e7fb;
+}
+
+.aero7-start-folder-child {
+    padding-left: 20px;
+}
+
+.aero7-start-ctx-menu {
+    background-color: #f0f0f0;
+    border: 1px solid #979797;
+    border-radius: 0;
+    padding: 2px;
+    box-shadow: 2px 4px 12px rgba(0, 0, 0, 0.32);
+}
+
+.aero7-start-ctx-item {
+    padding: 4px 12px 4px 28px;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    color: #1b1b1b;
+    font-size: 9pt;
+}
+
+.aero7-start-ctx-item:hover {
+    border: 1px solid #7da2ce;
+    background-gradient-direction: vertical;
+    background-gradient-start: #dcecfd;
+    background-gradient-end: #c2dcfd;
+}
+
+.aero7-tooltip {
+    background-gradient-direction: vertical;
+    background-gradient-start: #ffffff;
+    background-gradient-end: #e4e5f0;
+    border: 1px solid #767676;
+    border-radius: 3px;
+    color: #2b2b2b;
+    font-size: 8.5pt;
+    padding: 4px 8px;
+    box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.24);
+}
+
+
+
 
 
 

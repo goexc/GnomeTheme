@@ -14,6 +14,7 @@ Architecture:
 from __future__ import annotations
 
 import json
+import locale
 import os
 import re
 import stat
@@ -107,7 +108,17 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.zoom_out": "Zoom Out",
         "view.zoom_reset": "Restore Default Zoom",
         "view.status_bar": "Status Bar",
+        "help.view_help": "View Help",
         "help.about": "About Aero7 Notepad",
+        "help.dialog_title": "Notepad Help",
+        "help.dialog_body": (
+            "Aero7 Notepad Quick Reference:\n\n"
+            "• .LOG Auto-Timestamp: Start a file with .LOG on line 1 to append the current time and date every time it is opened.\n"
+            "• Time/Date (F5): Insert the locale-formatted time and date at the cursor.\n"
+            "• Find / Replace / Go To: Ctrl+F, Ctrl+H, F3 / Shift+F3, Ctrl+G.\n"
+            "• Zoom: Ctrl++ / Ctrl+- / Ctrl+0 or Ctrl + Mouse Wheel.\n"
+            "• Encoding & Line Endings: Right-click the status bar or use Save As."
+        ),
         "status.ln_col": "Ln {line}, Col {col}",
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
@@ -231,7 +242,17 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.zoom_out": "缩小(O)",
         "view.zoom_reset": "恢复默认缩放",
         "view.status_bar": "状态栏(S)",
+        "help.view_help": "查看帮助(H)",
         "help.about": "关于 Aero7 记事本(A)",
+        "help.dialog_title": "记事本帮助",
+        "help.dialog_body": (
+            "Aero7 记事本快捷参考：\n\n"
+            "• .LOG 自动时间戳：在文档第一行单独写入 .LOG，每次重新打开时会自动在末尾追加当前时间与日期。\n"
+            "• 时间/日期 (F5)：在光标位置插入按区域格式化的时间与日期。\n"
+            "• 查找 / 替换 / 转到：Ctrl+F、Ctrl+H、F3 / Shift+F3、Ctrl+G。\n"
+            "• 缩放：Ctrl++ / Ctrl+- / Ctrl+0 或按住 Ctrl 滚动鼠标滚轮。\n"
+            "• 编码与换行符：右键点击状态栏或通过「另存为」快速切换。"
+        ),
         "status.ln_col": "第 {line} 行，第 {col} 列",
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
@@ -355,7 +376,17 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.zoom_out": "縮小(O)",
         "view.zoom_reset": "還原預設縮放",
         "view.status_bar": "狀態列(S)",
+        "help.view_help": "檢視說明(H)",
         "help.about": "關於 Aero7 記事本(A)",
+        "help.dialog_title": "記事本說明",
+        "help.dialog_body": (
+            "Aero7 記事本快速參考：\n\n"
+            "• .LOG 自動時間戳記：在檔案第一行單獨輸入 .LOG，每次重新開啟時會自動於檔尾附加目前時間與日期。\n"
+            "• 時間/日期 (F5)：於游標處插入依地區格式化的時間與日期。\n"
+            "• 尋找 / 取代 / 移至：Ctrl+F、Ctrl+H、F3 / Shift+F3、Ctrl+G。\n"
+            "• 縮放：Ctrl++ / Ctrl+- / Ctrl+0 或按住 Ctrl 滾動滑鼠滾輪。\n"
+            "• 編碼與換行字元：右鍵點擊狀態列或於「另存新檔」切換。"
+        ),
         "status.ln_col": "第 {line} 行，第 {col} 欄",
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
@@ -479,7 +510,17 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.zoom_out": "縮小(O)",
         "view.zoom_reset": "既定の倍率に戻す",
         "view.status_bar": "ステータス バー(S)",
+        "help.view_help": "ヘルプの表示(H)",
         "help.about": "Aero7 メモ帳のバージョン情報(A)",
+        "help.dialog_title": "メモ帳のヘルプ",
+        "help.dialog_body": (
+            "Aero7 メモ帳 クイック リファレンス:\n\n"
+            "• .LOG 自動タイムスタンプ: 1 行目に .LOG と記述すると、ファイルを開くたびに末尾へ現在の日時を自動追記します。\n"
+            "• 日付と時刻 (F5): カーソル位置にロケール形式の日時を挿入します。\n"
+            "• 検索 / 置換 / 行へ移動: Ctrl+F、Ctrl+H、F3 / Shift+F3、Ctrl+G。\n"
+            "• 拡大/縮小: Ctrl++ / Ctrl+- / Ctrl+0 または Ctrl + マウスホイール。\n"
+            "• 文字コードと改行: ステータス バーの右クリックまたは「名前を付けて保存」で変更できます。"
+        ),
         "status.ln_col": "{line} 行、{col} 列",
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
@@ -603,7 +644,17 @@ STRINGS: dict[str, dict[str, str]] = {
         "view.zoom_out": "축소(O)",
         "view.zoom_reset": "기본 확대/축소 복원",
         "view.status_bar": "상태 표시줄(S)",
+        "help.view_help": "도움말 보기(H)",
         "help.about": "Aero7 메모장 정보(A)",
+        "help.dialog_title": "메모장 도움말",
+        "help.dialog_body": (
+            "Aero7 메모장 빠른 안내:\n\n"
+            "• .LOG 자동 타임스탬프: 첫 줄에 .LOG 만 입력하면 파일을 열 때마다 문서 끝에 현재 시간과 날짜가 자동 추가됩니다.\n"
+            "• 시간/날짜 (F5): 커서 위치에 로캘 형식의 시간과 날짜를 삽입합니다.\n"
+            "• 찾기 / 바꾸기 / 이동: Ctrl+F, Ctrl+H, F3 / Shift+F3, Ctrl+G.\n"
+            "• 확대/축소: Ctrl++ / Ctrl+- / Ctrl+0 또는 Ctrl + 마우스 휠.\n"
+            "• 인코딩 및 줄 바꿈: 상태 표시줄 우클릭 또는 다른 이름으로 저장에서 변경할 수 있습니다."
+        ),
         "status.ln_col": "줄 {line}, 열 {col}",
         "status.eol_lf": "Unix (LF)",
         "status.eol_crlf": "Windows (CRLF)",
@@ -818,6 +869,56 @@ def apply_line_ending(text: str, eol: str) -> str:
     if eol == "CR":
         return clean.replace("\n", "\r")
     return clean
+
+
+def format_win7_time_date(now: datetime | None = None, *, lang: str | None = None) -> str:
+    """Format a Windows 7 Notepad locale-aware time/date stamp (HH:MM YYYY/MM/DD or %H:%M %x)."""
+    dt = now if now is not None else datetime.now()
+    if lang in ("zh-CN", "zh-TW", "ja", "ko"):
+        return dt.strftime("%H:%M %Y/%m/%d")
+    try:
+        loc_name = locale.getlocale(locale.LC_TIME)[0] or ""
+    except Exception:
+        loc_name = ""
+    loc_low = loc_name.lower()
+    if (
+        not loc_name
+        or loc_low in ("c", "posix")
+        or loc_low.startswith(("zh", "ja", "ko", "chinese", "japanese", "korean"))
+    ):
+        return dt.strftime("%H:%M %Y/%m/%d")
+    try:
+        formatted = dt.strftime("%H:%M %x")
+        if formatted and "%" not in formatted:
+            return formatted
+    except Exception:
+        pass
+    return dt.strftime("%H:%M %Y/%m/%d")
+
+
+def apply_dot_log_if_needed(
+    text: str,
+    now: datetime | None = None,
+    *,
+    lang: str | None = None,
+) -> tuple[str, bool]:
+    """
+    Classic Windows 7 Notepad `.LOG` auto-timestamp behavior.
+
+    When the first line of `text` is strictly `.LOG` (case-sensitive), appends a
+    newline + locale-formatted time/date stamp + trailing newline at EOF and returns
+    `(updated_text, True)`. Otherwise returns `(text, False)` unchanged.
+    """
+    if not text:
+        return text, False
+    nl_idx = text.find("\n")
+    first_line = text if nl_idx == -1 else text[:nl_idx]
+    if first_line.endswith("\r"):
+        first_line = first_line[:-1]
+    if first_line != ".LOG":
+        return text, False
+    stamp = format_win7_time_date(now=now, lang=lang)
+    return f"{text}\n{stamp}\n", True
 
 
 def encode_text(text: str, encoding_label: str, *, strict: bool = False) -> tuple[bytes, str]:
@@ -2494,6 +2595,12 @@ class Aero7NotepadWindow(Aero7AppWindow):
         scroll_ctrl.connect("scroll", self._on_editor_scroll)
         self.text_view.add_controller(scroll_ctrl)
 
+        # Replace GTK4 stock TextView context menu with authentic Win32MenuPopover
+        editor_rclick = Gtk.GestureClick(button=3)
+        editor_rclick.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        editor_rclick.connect("pressed", self._on_editor_context_menu)
+        self.text_view.add_controller(editor_rclick)
+
         self.scrolled = Gtk.ScrolledWindow()
         self.scrolled.add_css_class("notepad-scroll")
         self.scrolled.set_overlay_scrolling(False)
@@ -2707,8 +2814,40 @@ class Aero7NotepadWindow(Aero7AppWindow):
 
     def _open_help_menu(self, anchor: Gtk.Widget) -> None:
         pop = self._begin_menu(anchor, min_width=196)
+        pop.add_item(self.i18n.t("help.view_help"), self.action_view_help, shortcut="F1")
+        pop.add_separator()
         pop.add_item(self.i18n.t("help.about"), self.action_about)
         pop.popup()
+
+    def _open_editor_context_menu(self, x: float | None = None, y: float | None = None) -> None:
+        """Open authentic Windows 7 Win32MenuPopover right-click menu for the text editor."""
+        pop = self._begin_menu(self.text_view, min_width=196)
+        t = self.i18n.t
+        editable = (not self._loading_active) and (not self._read_only)
+        can_undo = editable and self.buffer.get_can_undo()
+        has_sel = self.buffer.get_has_selection()
+        has_text = (not self._loading_active) and (self.buffer.get_char_count() > 0)
+
+        pop.add_item(t("edit.undo"), self.action_undo, shortcut="Ctrl+Z", sensitive=can_undo)
+        pop.add_separator()
+        pop.add_item(t("edit.cut"), self.action_cut, shortcut="Ctrl+X", sensitive=(editable and has_sel))
+        pop.add_item(t("edit.copy"), self.action_copy, shortcut="Ctrl+C", sensitive=has_sel)
+        pop.add_item(t("edit.paste"), self.action_paste, shortcut="Ctrl+V", sensitive=editable)
+        pop.add_item(t("edit.delete"), self.action_delete, shortcut="Del", sensitive=(editable and has_sel))
+        pop.add_separator()
+        pop.add_item(t("edit.select_all"), self.action_select_all, shortcut="Ctrl+A", sensitive=has_text)
+        pop.popup_at(x, y)
+
+    def _on_editor_context_menu(
+        self,
+        gesture: Gtk.GestureClick,
+        _n: int,
+        x: float,
+        y: float,
+    ) -> None:
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self.text_view.grab_focus()
+        self._open_editor_context_menu(x, y)
 
     def _on_statusbar_context_menu(self, _gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
         pop = self._begin_menu(self.statusbar, min_width=184)
@@ -2759,11 +2898,17 @@ class Aero7NotepadWindow(Aero7AppWindow):
         key = Gdk.keyval_to_lower(keyval)
 
         if not ctrl and not alt:
+            if keyval == Gdk.KEY_F1 and not shift:
+                self.action_view_help()
+                return True
             if keyval == Gdk.KEY_F3:
                 self.action_find_next(reverse=shift)
                 return True
             if keyval == Gdk.KEY_F5 and not shift:
                 self.action_time_date()
+                return True
+            if keyval == Gdk.KEY_Menu or (keyval == Gdk.KEY_F10 and shift):
+                self._open_editor_context_menu()
                 return True
 
         if alt and not ctrl and not shift:
@@ -3070,6 +3215,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
         text, encoding = detect_and_decode(raw, prefer_ja=(self.i18n.lang == "ja"))
         eol = detect_line_ending(text)
         normalized = normalize_to_lf(text)
+        normalized, dot_log_applied = apply_dot_log_if_needed(normalized, lang=self.i18n.lang)
 
         self._large_file_mode = False
         self._large_file_size = 0
@@ -3080,8 +3226,13 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self.buffer.begin_irreversible_action()
         self.buffer.set_text(normalized)
         self.buffer.end_irreversible_action()
-        self.buffer.place_cursor(self.buffer.get_start_iter())
-        self.buffer.set_modified(False)
+        if dot_log_applied:
+            self.buffer.place_cursor(self.buffer.get_end_iter())
+            self.text_view.scroll_mark_onscreen(self.buffer.get_insert())
+            self.buffer.set_modified(True)
+        else:
+            self.buffer.place_cursor(self.buffer.get_start_iter())
+            self.buffer.set_modified(False)
 
         self.current_path = path
         self.encoding = encoding
@@ -3649,7 +3800,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
     def action_time_date(self) -> None:
         if self._read_only or self._loading_active:
             return
-        stamp = datetime.now().strftime("%H:%M %Y/%m/%d")
+        stamp = format_win7_time_date(lang=self.i18n.lang)
         self.buffer.begin_user_action()
         self.buffer.delete_selection(True, True)
         ins = self.buffer.get_iter_at_mark(self.buffer.get_insert())
@@ -3887,6 +4038,15 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self.statusbar.set_visible(self.show_statusbar)
         self._prefs["show_statusbar"] = self.show_statusbar
         save_prefs(self._prefs)
+
+    def action_view_help(self) -> None:
+        show_info_dialog(
+            self,
+            self.i18n,
+            self.i18n.t("help.dialog_title"),
+            self.i18n.t("help.dialog_body"),
+            icon_name="dialog-information",
+        )
 
     def action_about(self) -> None:
         Aero7AboutDialog(self)

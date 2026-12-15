@@ -170,7 +170,7 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "help.title": "Shut Down Windows - Help",
         "help.heading": "Choosing a power or session option",
         "help.intro": "Select an option from the list and click OK to perform it:",
-        "help.shortcuts": "Shortcuts: Up/Down changes selection, Enter confirms, Esc cancels, Alt+W focuses the list.",
+        "help.shortcuts": "Shortcuts: Up/Down or S/R/L/U changes selection, Enter confirms, Esc cancels, Alt+W focuses the list.",
         "err.title": "Shut Down Windows",
         "err.heading": "Unable to complete \"{action}\"",
         "err.detail": "The system session or power service could not complete this request:\n{detail}",
@@ -196,7 +196,7 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "help.title": "电源与会话选项帮助",
         "help.heading": "选择电源或会话选项",
         "help.intro": "从下拉列表中选择一项操作，然后点击“确定”立即执行：",
-        "help.shortcuts": "快捷键：方向键切换选项，Enter 确认执行，Esc 取消关闭，Alt+W 定位到下拉框。",
+        "help.shortcuts": "快捷键：方向键或 S/R/L/U 快速切换选项，Enter 确认执行，Esc 取消关闭，Alt+W 定位到下拉框。",
         "err.title": "关闭 Windows",
         "err.heading": "无法执行“{action}”",
         "err.detail": "系统会话或电源服务未能完成该请求：\n{detail}",
@@ -222,7 +222,7 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "help.title": "電源與工作階段選項說明",
         "help.heading": "選擇電源或工作階段選項",
         "help.intro": "從下拉式清單中選擇一項動作，然後按一下「確定」以執行：",
-        "help.shortcuts": "快速鍵：方向鍵切換選項，Enter 確認，Esc 取消，Alt+W 聚焦清單。",
+        "help.shortcuts": "快速鍵：方向鍵或 S/R/L/U 切換選項，Enter 確認，Esc 取消，Alt+W 聚焦清單。",
         "err.title": "關閉 Windows",
         "err.heading": "無法執行「{action}」",
         "err.detail": "系統工作階段或電源服務無法完成此要求：\n{detail}",
@@ -248,7 +248,7 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "help.title": "電源オプションのヘルプ",
         "help.heading": "電源およびセッション オプションの選択",
         "help.intro": "一覧から操作を選択し、[OK] をクリックして実行します:",
-        "help.shortcuts": "ショートカット: 上下キーで選択、Enter で実行、Esc でキャンセル、Alt+W で一覧に移動します。",
+        "help.shortcuts": "ショートカット: 上下キーまたは S/R/L/U で選択、Enter で実行、Esc でキャンセル、Alt+W で一覧に移動します。",
         "err.title": "Windows のシャットダウン",
         "err.heading": "「{action}」を実行できませんでした",
         "err.detail": "システム セッションまたは電源サービスで要求を完了できませんでした:\n{detail}",
@@ -274,7 +274,7 @@ SHUTDOWN_STRINGS: dict[str, dict[str, str]] = {
         "help.title": "전원 및 세션 옵션 도움말",
         "help.heading": "전원 또는 세션 옵션 선택",
         "help.intro": "목록에서 작업을 선택한 다음 [확인]을 클릭하여 실행합니다:",
-        "help.shortcuts": "단축키: 위/아래 화살표로 선택 변경, Enter로 확인, Esc로 취소, Alt+W로 목록 포커스.",
+        "help.shortcuts": "단축키: 위/아래 화살표 또는 S/R/L/U로 선택 변경, Enter로 확인, Esc로 취소, Alt+W로 목록 포커스.",
         "err.title": "Windows 종료",
         "err.heading": "\"{action}\" 작업을 완료할 수 없습니다",
         "err.detail": "시스템 세션 또는 전원 서비스에서 요청을 처리하지 못했습니다:\n{detail}",
@@ -1877,6 +1877,23 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
             return True
         if keyval in (Gdk.KEY_End, Gdk.KEY_KP_End):
             self.action_dropdown.set_selected(len(ACTIONS) - 1)
+            return True
+
+        # Classic Win7 Alt+F4 ComboBox first-letter type-ahead when closed:
+        # S toggles Shut down <-> Sleep, R -> Restart, L -> Log off, U -> Switch user.
+        current_action = ACTIONS[cur] if 0 <= cur < len(ACTIONS) else self._selected_action
+        if keyval in (Gdk.KEY_s, Gdk.KEY_S):
+            target = "sleep" if current_action == "shutdown" else "shutdown"
+            self.action_dropdown.set_selected(ACTIONS.index(target))
+            return True
+        if keyval in (Gdk.KEY_r, Gdk.KEY_R):
+            self.action_dropdown.set_selected(ACTIONS.index("restart"))
+            return True
+        if keyval in (Gdk.KEY_l, Gdk.KEY_L):
+            self.action_dropdown.set_selected(ACTIONS.index("logout"))
+            return True
+        if keyval in (Gdk.KEY_u, Gdk.KEY_U):
+            self.action_dropdown.set_selected(ACTIONS.index("switch-user"))
             return True
         return False
 

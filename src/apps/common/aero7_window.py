@@ -17,9 +17,13 @@ Provides:
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import locale
 import math
 import os
+import re
+import sys
 from pathlib import Path
 from typing import Any, Callable
 
@@ -804,9 +808,17 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         self.gsettings = _DYNAMIC_GLASS_SETTINGS if _DYNAMIC_GLASS_SETTINGS is not None else load_aero7_gsettings()
         self._gsettings_signal_ids: list[tuple[Any, int]] = []
         self._active_popover: Gtk.Popover | None = None
+        self._system_menu_popover: Win32MenuPopover | None = None
+        self._show_min = bool(show_min)
+        self._show_max = bool(show_max)
         if _DYNAMIC_GLASS_SETTINGS is None and self.gsettings is not None:
             ensure_dynamic_glass_sync(self.gsettings)
         self.connect("destroy", self._on_aero7_base_destroy)
+
+        # Classic Win32 Alt+Space system window menu keyboard trigger
+        self._sysmenu_key_ctrl = Gtk.EventControllerKey()
+        self._sysmenu_key_ctrl.connect("key-pressed", self._on_system_menu_key)
+        self.add_controller(self._sysmenu_key_ctrl)
 
         if not custom_titlebar:
             # Top 36px transparent Aero glass titlebar (keep caption capsule outside
@@ -825,6 +837,12 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             left_box.set_hexpand(True)
 
             self.title_icon = make_color_icon(icon_name, 20, "aero7-app-icon")
+            self._title_icon_click = Gtk.GestureClick()
+            self._title_icon_click.set_button(0)
+            if hasattr(Gtk, "PropagationPhase"):
+                self._title_icon_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            self._title_icon_click.connect("pressed", self._on_title_icon_pressed)
+            self.title_icon.add_controller(self._title_icon_click)
             left_box.append(self.title_icon)
 
             self.title_label = Gtk.Label(label=title, xalign=0.0)
@@ -921,6 +939,7 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
 
     def _on_aero7_base_destroy(self, *_args: Any) -> None:
         self.disconnect_gsettings_signals()
+        self.close_system_menu()
         if self._active_popover is not None:
             try:
                 self._active_popover.popdown()
@@ -928,6 +947,198 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             except Exception:
                 pass
             self._active_popover = None
+
+    def _on_title_icon_pressed(
+        self,
+        gesture: Gtk.GestureClick,
+        n_press: int,
+        _x: float,
+        _y: float,
+    ) -> None:
+        """Classic Win32 titlebar icon: double-click closes window, right-click opens system menu."""
+        try:
+            button = int(gesture.get_current_button())
+        except Exception:
+            button = 1
+        if button == 1 and n_press == 2:
+            if hasattr(Gtk, "EventSequenceState"):
+                try:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                except Exception:
+                    pass
+            self.close_system_menu()
+            self.close()
+        elif button == 3 and n_press == 1:
+            if hasattr(Gtk, "EventSequenceState"):
+                try:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                except Exception:
+                    pass
+            self.open_system_menu(focus_first=False)
+
+    def _on_system_menu_key(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        """Open the classic Win32 system window menu on Alt+Space."""
+        key_space = getattr(Gdk, "KEY_space", 0x020)
+        if keyval != key_space:
+            return False
+        mod_type = getattr(Gdk, "ModifierType", None)
+        if mod_type is None:
+            return False
+        alt_mask = int(getattr(mod_type, "ALT_MASK", 0))
+        ctrl_mask = int(getattr(mod_type, "CONTROL_MASK", 0))
+        super_mask = int(getattr(mod_type, "SUPER_MASK", 0))
+        state_i = int(state)
+        if (state_i & alt_mask) and not (state_i & (ctrl_mask | super_mask)):
+            self.open_system_menu(focus_first=True)
+            return True
+        return False
+
+    def _begin_system_window_move(self) -> None:
+        """Best-effort native window move trigger from the system menu."""
+        try:
+            surface = self.get_surface()
+            display = self.get_display()
+            seat = display.get_default_seat() if display is not None else None
+            pointer = seat.get_pointer() if seat is not None else None
+            if surface is not None and pointer is not None and hasattr(surface, "begin_move"):
+                surface.begin_move(pointer, 1, 24.0, 16.0, Gdk.CURRENT_TIME)
+        except Exception:
+            pass
+
+    def _begin_system_window_resize(self) -> None:
+        """Best-effort native window resize trigger from the system menu."""
+        try:
+            surface = self.get_surface()
+            display = self.get_display()
+            seat = display.get_default_seat() if display is not None else None
+            pointer = seat.get_pointer() if seat is not None else None
+            if surface is not None and pointer is not None and hasattr(surface, "begin_resize"):
+                edge = getattr(Gdk.SurfaceEdge, "SOUTH_EAST", None)
+                if edge is not None:
+                    surface.begin_resize(edge, pointer, 1, float(self.get_width()), float(self.get_height()), Gdk.CURRENT_TIME)
+        except Exception:
+            pass
+
+    def close_system_menu(self) -> None:
+        """Dismiss and unparent any open Alt+Space system window menu."""
+        pop = self._system_menu_popover
+        self._system_menu_popover = None
+        if pop is not None:
+            try:
+                pop.close_submenus()
+            except Exception:
+                pass
+            try:
+                pop.popdown()
+            except Exception:
+                pass
+            try:
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+    def open_system_menu(self, *, focus_first: bool = True) -> Win32MenuPopover:
+        """Open the classic Windows 7 Alt+Space system window menu anchored at top-left titlebar."""
+        self.close_system_menu()
+        lang = detect_theme_language(self.gsettings)
+        labels = _SYSTEM_MENU_LABELS.get(lang, _SYSTEM_MENU_LABELS["en"])
+
+        anchor: Gtk.Widget | None = getattr(self, "title_icon", None)
+        use_point = False
+        if anchor is None:
+            anchor = getattr(self, "titlebar_overlay", None) or self.get_titlebar() or self.get_child() or self
+            use_point = True
+
+        pop = Win32MenuPopover(
+            anchor,
+            extra_class="aero7-system-window-menu",
+            min_width=176,
+        )
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        pop.set_halign(Gtk.Align.START)
+
+        try:
+            is_max = bool(self.is_maximized())
+        except Exception:
+            is_max = False
+        try:
+            is_fs = bool(self.is_fullscreen())
+        except Exception:
+            is_fs = False
+        try:
+            is_resizable = bool(self.get_resizable())
+        except Exception:
+            is_resizable = True
+
+        def _do_restore() -> None:
+            if is_fs:
+                self.unfullscreen()
+            if is_max:
+                self.unmaximize()
+
+        pop.add_item(
+            labels["restore"],
+            _do_restore,
+            icon_name="window-restore-symbolic",
+            sensitive=(is_max or is_fs),
+        )
+        pop.add_item(
+            labels["move"],
+            self._begin_system_window_move,
+            sensitive=(not is_max and not is_fs),
+        )
+        pop.add_item(
+            labels["size"],
+            self._begin_system_window_resize,
+            sensitive=(not is_max and not is_fs and is_resizable),
+        )
+        pop.add_item(
+            labels["minimize"],
+            self.minimize,
+            icon_name="window-minimize-symbolic",
+            sensitive=self._show_min,
+        )
+        pop.add_item(
+            labels["maximize"],
+            self.maximize,
+            icon_name="window-maximize-symbolic",
+            sensitive=(self._show_max and not is_max and not is_fs),
+        )
+        pop.add_separator()
+        pop.add_item(
+            labels["close"],
+            self.close,
+            icon_name="window-close-symbolic",
+            shortcut="Alt+F4",
+            bold=True,
+        )
+
+        self._system_menu_popover = pop
+
+        def _on_sys_closed(_p: Gtk.Popover) -> None:
+            if self._system_menu_popover is pop:
+                self._system_menu_popover = None
+            try:
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+        pop.connect("closed", _on_sys_closed)
+        if use_point:
+            pop.popup_at(8, 34)
+        else:
+            pop.popup()
+        if focus_first:
+            pop.focus_first_item()
+        return pop
 
     def set_aero_title(self, title: str) -> None:
         self.set_title(title)
@@ -1008,14 +1219,112 @@ _PROPSHEET_BUTTON_LABELS: dict[str, dict[str, str]] = {
 }
 
 
+_SYSTEM_MENU_LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "restore": "_Restore",
+        "move": "_Move",
+        "size": "_Size",
+        "minimize": "Mi_nimize",
+        "maximize": "Ma_ximize",
+        "close": "_Close",
+    },
+    "zh-CN": {
+        "restore": "还原(_R)",
+        "move": "移动(_M)",
+        "size": "大小(_S)",
+        "minimize": "最小化(_N)",
+        "maximize": "最大化(_X)",
+        "close": "关闭(_C)",
+    },
+    "zh-TW": {
+        "restore": "還原(_R)",
+        "move": "移動(_M)",
+        "size": "大小(_S)",
+        "minimize": "最小化(_N)",
+        "maximize": "最大化(_X)",
+        "close": "關閉(_C)",
+    },
+    "ja": {
+        "restore": "元のサイズに戻す(_R)",
+        "move": "移動(_M)",
+        "size": "サイズ変更(_S)",
+        "minimize": "最小化(_N)",
+        "maximize": "最大化(_X)",
+        "close": "閉じる(_C)",
+    },
+    "ko": {
+        "restore": "이전 크기로(_R)",
+        "move": "이동(_M)",
+        "size": "크기 조정(_S)",
+        "minimize": "최소화(_N)",
+        "maximize": "최대화(_X)",
+        "close": "닫기(_C)",
+    },
+}
+
+_WIN32_PAREN_MNEMONIC_RE = re.compile(r"\(([A-Za-z0-9])\)(?=\s*(?:\.\.\.|…)?\s*$)")
+
+
+def parse_win32_mnemonic(label: str) -> tuple[str, str | None, bool]:
+    """
+    Parse a Win32 or GTK menu label for an underlined mnemonic letter.
+
+    Supports both `_X` (`_Open`, `E_xit`, `打开(_O)`) and parenthesized `(X)`
+    (`Close (C)`, `退出(X)`, `另存为(A)...`), honoring `__` as a literal `_`.
+    Returns `(display_label, lowercase_mnemonic_or_None, use_underline)`.
+    """
+    if not label:
+        return ("", None, False)
+    i = 0
+    n = len(label)
+    while i < n:
+        if label[i] == "_":
+            if i + 1 < n and label[i + 1] == "_":
+                i += 2
+                continue
+            if i + 1 < n and label[i + 1].isalnum():
+                return (label, label[i + 1].lower(), True)
+        i += 1
+
+    m = _WIN32_PAREN_MNEMONIC_RE.search(label)
+    if m:
+        ch = m.group(1)
+        prefix = label[: m.start()].replace("_", "__")
+        suffix = label[m.end() :].replace("_", "__")
+        return (f"{prefix}(_{ch}){suffix}", ch.lower(), True)
+
+    return (label, None, False)
+
+
+def _keyval_to_mnemonic_char(keyval: int) -> str:
+    """Convert a GDK keyval into a lowercase alphanumeric mnemonic key, or ''."""
+    try:
+        uni = int(Gdk.keyval_to_unicode(keyval))
+        if uni > 0:
+            ch = chr(uni)
+            if ch.isalnum():
+                return ch.lower()
+    except Exception:
+        pass
+    if 0x30 <= keyval <= 0x39 or 0x41 <= keyval <= 0x5A or 0x61 <= keyval <= 0x7A:
+        return chr(keyval).lower()
+    return ""
+
+
 class Win32MenuPopover(Gtk.Popover):
     """
     Reusable authentic Windows 7 Win32 context / dropdown menu popover:
       - Arrowless, 0px outer corner radius, #F0F0F0 surface, 1px solid #979797 frame
       - Fixed 24px left icon/check/radio gutter + #E2E3E3 / #FFFFFF double-etched vertical rule
       - Ice-blue hover capsule (#DCECFD -> #C2DCFD, 1px #7DA2CE border + inner white bevel)
-      - Hover-expanding cascading submenus with automatic retraction and leak-free cleanup
+      - Full keyboard navigation: Up/Down/Home/End across enabled items (skipping separators
+        and disabled rows), Right opens submenu, Left/Escape closes submenu, underlined `_X`
+        and `(X)` mnemonic activation
+      - Diagonal hover grace timer (220ms GLib.timeout_add, tracked & cleaned on close/destroy)
+        preventing open submenus from collapsing when moving pointer diagonally across siblings
     """
+
+    SUBMENU_HOVER_GRACE_MS = 220
 
     def __init__(
         self,
@@ -1030,6 +1339,12 @@ class Win32MenuPopover(Gtk.Popover):
         self._parent_menu: Win32MenuPopover | None = None
         self._active_submenu: Win32MenuPopover | None = None
         self._active_submenu_btn: Gtk.Button | None = None
+        self._menu_entries: list[dict[str, Any]] = []
+        self._focused_btn: Gtk.Button | None = None
+        self._submenu_close_timer_id: int = 0
+        self._pointer_inside: bool = False
+        self._on_navigate_left: Callable[[], bool] | None = None
+        self._on_navigate_right: Callable[[], bool] | None = None
 
         self.set_has_arrow(False)
         self.set_halign(Gtk.Align.START)
@@ -1044,10 +1359,263 @@ class Win32MenuPopover(Gtk.Popover):
             self.menu_box.set_size_request(self._min_width, -1)
         self.set_child(self.menu_box)
 
+        # Track pointer presence inside this popover for diagonal submenu hover grace
+        pop_mot = Gtk.EventControllerMotion()
+        pop_mot.connect("enter", self._on_popover_pointer_enter)
+        pop_mot.connect("leave", self._on_popover_pointer_leave)
+        self.add_controller(pop_mot)
+
+        # Full Win32 keyboard navigation & mnemonic controller
+        self._key_ctrl = Gtk.EventControllerKey()
+        self._key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(self._key_ctrl)
+
         if anchor is not None:
             self.set_parent(anchor)
 
         self.connect("closed", self._on_closed)
+        self.connect("destroy", self._on_destroy)
+
+    def set_horizontal_nav_callbacks(
+        self,
+        on_left: Callable[[], bool] | None,
+        on_right: Callable[[], bool] | None,
+    ) -> None:
+        """Register optional sibling menu bar Left/Right callbacks (used by Win32MenuBarController)."""
+        self._on_navigate_left = on_left
+        self._on_navigate_right = on_right
+
+    def _on_popover_pointer_enter(self, *_args: Any) -> None:
+        self._pointer_inside = True
+        self._cancel_ancestor_grace_timers()
+
+    def _on_popover_pointer_leave(self, *_args: Any) -> None:
+        self._pointer_inside = False
+
+    def _is_pointer_inside_tree(self) -> bool:
+        if self._pointer_inside:
+            return True
+        if self._active_submenu is not None:
+            return self._active_submenu._is_pointer_inside_tree()
+        return False
+
+    def _cancel_submenu_grace_timer(self) -> None:
+        if self._submenu_close_timer_id:
+            try:
+                GLib.source_remove(self._submenu_close_timer_id)
+            except Exception:
+                pass
+            self._submenu_close_timer_id = 0
+
+    def _cancel_ancestor_grace_timers(self) -> None:
+        cur: Win32MenuPopover | None = self._parent_menu
+        while cur is not None:
+            cur._cancel_submenu_grace_timer()
+            cur = cur._parent_menu
+
+    def _schedule_submenu_close(
+        self,
+        after_close: Callable[[], Any] | None = None,
+    ) -> None:
+        """Defer collapsing an open submenu by 220ms so diagonal pointer motion lands safely."""
+        self._cancel_submenu_grace_timer()
+
+        def _on_grace_timeout() -> bool:
+            self._submenu_close_timer_id = 0
+            sub = self._active_submenu
+            if sub is not None and sub._is_pointer_inside_tree():
+                return False
+            self.close_submenus()
+            if after_close is not None:
+                after_close()
+            return False
+
+        self._submenu_close_timer_id = int(
+            GLib.timeout_add(self.SUBMENU_HOVER_GRACE_MS, _on_grace_timeout)
+        )
+
+    def _enabled_entries(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for entry in self._menu_entries:
+            btn = entry["button"]
+            try:
+                if not btn.get_sensitive() or not btn.get_visible():
+                    continue
+            except Exception:
+                if not entry.get("sensitive", True):
+                    continue
+            out.append(entry)
+        return out
+
+    def get_enabled_items(self) -> list[Gtk.Button]:
+        """Return enabled, visible menu item buttons (excluding separators and disabled items)."""
+        return [entry["button"] for entry in self._enabled_entries()]
+
+    def _current_focused_entry(self) -> dict[str, Any] | None:
+        enabled = self._enabled_entries()
+        if self._focused_btn is not None:
+            for entry in enabled:
+                if entry["button"] is self._focused_btn:
+                    return entry
+        for entry in enabled:
+            try:
+                if entry["button"].has_focus():
+                    self._focused_btn = entry["button"]
+                    return entry
+            except Exception:
+                pass
+        return None
+
+    def _focus_entry(self, entry: dict[str, Any]) -> bool:
+        btn = entry["button"]
+        self._focused_btn = btn
+        try:
+            btn.grab_focus()
+        except Exception:
+            pass
+        return True
+
+    def focus_first_item(self) -> bool:
+        """Move keyboard focus to the first enabled item in the menu."""
+        enabled = self._enabled_entries()
+        if not enabled:
+            return False
+        return self._focus_entry(enabled[0])
+
+    def focus_last_item(self) -> bool:
+        """Move keyboard focus to the last enabled item in the menu."""
+        enabled = self._enabled_entries()
+        if not enabled:
+            return False
+        return self._focus_entry(enabled[-1])
+
+    def move_focus(self, delta: int) -> bool:
+        """Move focus up/down across enabled items, wrapping cleanly and skipping separators/disabled."""
+        enabled = self._enabled_entries()
+        if not enabled:
+            return False
+        cur = self._current_focused_entry()
+        if cur is None:
+            target = enabled[0] if delta >= 0 else enabled[-1]
+            return self._focus_entry(target)
+        idx = enabled.index(cur)
+        nxt = (idx + delta) % len(enabled)
+        return self._focus_entry(enabled[nxt])
+
+    def _activate_entry(self, entry: dict[str, Any]) -> bool:
+        if entry["is_submenu"] and entry["open_submenu"] is not None:
+            entry["open_submenu"](True)
+            return True
+        cb = entry.get("callback")
+        self._dismiss_hierarchy()
+        if cb is not None:
+            cb()
+        return True
+
+    def activate_mnemonic(self, char: str) -> bool:
+        """Activate (or cycle through) enabled menu rows matching underlined mnemonic `char`."""
+        ch = (char or "").strip().lower()
+        if not ch:
+            return False
+        enabled = self._enabled_entries()
+        matches = [e for e in enabled if e.get("mnemonic") == ch]
+        if not matches:
+            return False
+        if len(matches) == 1:
+            self._focus_entry(matches[0])
+            return self._activate_entry(matches[0])
+        cur = self._current_focused_entry()
+        if cur in matches:
+            nxt_idx = (matches.index(cur) + 1) % len(matches)
+            return self._focus_entry(matches[nxt_idx])
+        return self._focus_entry(matches[0])
+
+    def _close_self_submenu_and_restore_focus(self) -> bool:
+        parent = self._parent_menu
+        if parent is None:
+            return False
+        trigger_btn = parent._active_submenu_btn
+        parent.close_submenus()
+        if trigger_btn is not None:
+            parent._focused_btn = trigger_btn
+            try:
+                trigger_btn.grab_focus()
+            except Exception:
+                pass
+        return True
+
+    def _on_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        key_down = getattr(Gdk, "KEY_Down", 0xFF54)
+        key_kp_down = getattr(Gdk, "KEY_KP_Down", 0xFF99)
+        key_up = getattr(Gdk, "KEY_Up", 0xFF52)
+        key_kp_up = getattr(Gdk, "KEY_KP_Up", 0xFF97)
+        key_home = getattr(Gdk, "KEY_Home", 0xFF50)
+        key_kp_home = getattr(Gdk, "KEY_KP_Home", 0xFF95)
+        key_end = getattr(Gdk, "KEY_End", 0xFF57)
+        key_kp_end = getattr(Gdk, "KEY_KP_End", 0xFF9C)
+        key_right = getattr(Gdk, "KEY_Right", 0xFF53)
+        key_kp_right = getattr(Gdk, "KEY_KP_Right", 0xFF98)
+        key_left = getattr(Gdk, "KEY_Left", 0xFF51)
+        key_kp_left = getattr(Gdk, "KEY_KP_Left", 0xFF96)
+        key_escape = getattr(Gdk, "KEY_Escape", 0xFF1B)
+        key_return = getattr(Gdk, "KEY_Return", 0xFF0D)
+        key_kp_enter = getattr(Gdk, "KEY_KP_Enter", 0xFF8D)
+        key_space = getattr(Gdk, "KEY_space", 0x020)
+
+        if keyval in (key_down, key_kp_down):
+            return self.move_focus(1)
+        if keyval in (key_up, key_kp_up):
+            return self.move_focus(-1)
+        if keyval in (key_home, key_kp_home):
+            return self.focus_first_item()
+        if keyval in (key_end, key_kp_end):
+            return self.focus_last_item()
+
+        if keyval in (key_right, key_kp_right):
+            cur = self._current_focused_entry()
+            if cur is not None and cur["is_submenu"] and cur["open_submenu"] is not None:
+                cur["open_submenu"](True)
+                return True
+            if self._on_navigate_right is not None:
+                return bool(self._on_navigate_right())
+            return False
+
+        if keyval in (key_left, key_kp_left):
+            if self._parent_menu is not None:
+                return self._close_self_submenu_and_restore_focus()
+            if self._on_navigate_left is not None:
+                return bool(self._on_navigate_left())
+            return False
+
+        if keyval == key_escape:
+            if self._parent_menu is not None:
+                return self._close_self_submenu_and_restore_focus()
+            self.close_submenus()
+            self.popdown()
+            return True
+
+        if keyval in (key_return, key_kp_enter, key_space):
+            cur = self._current_focused_entry()
+            if cur is not None:
+                return self._activate_entry(cur)
+            return False
+
+        # Underlined mnemonic letter activation (bare key or Alt+key; ignore Ctrl/Super)
+        mod_type = getattr(Gdk, "ModifierType", None)
+        ctrl_mask = int(getattr(mod_type, "CONTROL_MASK", 0)) if mod_type else 0
+        super_mask = int(getattr(mod_type, "SUPER_MASK", 0)) if mod_type else 0
+        if not (int(state) & (ctrl_mask | super_mask)):
+            ch = _keyval_to_mnemonic_char(keyval)
+            if ch and self.activate_mnemonic(ch):
+                return True
+
+        return False
 
     def _build_gutter(
         self,
@@ -1108,7 +1676,13 @@ class Win32MenuPopover(Gtk.Popover):
         radio: bool = False,
         bold: bool = False,
         on_hover: Callable[[], Any] | None = None,
+        use_underline: bool = True,
     ) -> Gtk.Button:
+        if use_underline:
+            display_label, mnemonic, has_underline = parse_win32_mnemonic(label)
+        else:
+            display_label, mnemonic, has_underline = (label, None, False)
+
         btn = Gtk.Button()
         btn.add_css_class("aero7-menu-row")
         btn.add_css_class("aero7-win32-menu-row")
@@ -1121,7 +1695,9 @@ class Win32MenuPopover(Gtk.Popover):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         row.append(self._build_gutter(icon_name=icon_name, checked=checked, radio=radio))
 
-        lbl = Gtk.Label(label=label, xalign=0.0)
+        lbl = Gtk.Label(label=display_label, xalign=0.0)
+        if has_underline:
+            lbl.set_use_underline(True)
         lbl.add_css_class("aero7-menu-label")
         lbl.set_hexpand(True)
         row.append(lbl)
@@ -1136,9 +1712,16 @@ class Win32MenuPopover(Gtk.Popover):
         mot = Gtk.EventControllerMotion()
 
         def _on_enter(*_args: Any) -> None:
-            self.close_submenus()
-            if on_hover is not None:
-                on_hover()
+            self._pointer_inside = True
+            self._cancel_ancestor_grace_timers()
+            if btn.get_sensitive():
+                self._focused_btn = btn
+            if self._active_submenu is not None:
+                self._schedule_submenu_close(after_close=on_hover)
+            else:
+                self._cancel_submenu_grace_timer()
+                if on_hover is not None:
+                    on_hover()
 
         mot.connect("enter", _on_enter)
         btn.add_controller(mot)
@@ -1150,6 +1733,17 @@ class Win32MenuPopover(Gtk.Popover):
 
             btn.connect("clicked", _on_clicked)
 
+        self._menu_entries.append(
+            {
+                "button": btn,
+                "label": label,
+                "mnemonic": mnemonic,
+                "sensitive": bool(sensitive),
+                "is_submenu": False,
+                "open_submenu": None,
+                "callback": callback if sensitive else None,
+            }
+        )
         self.menu_box.append(btn)
         return btn
 
@@ -1160,7 +1754,13 @@ class Win32MenuPopover(Gtk.Popover):
         *,
         icon_name: str | None = None,
         sensitive: bool = True,
+        use_underline: bool = True,
     ) -> Gtk.Button:
+        if use_underline:
+            display_label, mnemonic, has_underline = parse_win32_mnemonic(label)
+        else:
+            display_label, mnemonic, has_underline = (label, None, False)
+
         btn = Gtk.Button()
         btn.add_css_class("aero7-menu-row")
         btn.add_css_class("aero7-win32-menu-row")
@@ -1171,7 +1771,9 @@ class Win32MenuPopover(Gtk.Popover):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         row.append(self._build_gutter(icon_name=icon_name))
 
-        lbl = Gtk.Label(label=label, xalign=0.0)
+        lbl = Gtk.Label(label=display_label, xalign=0.0)
+        if has_underline:
+            lbl.set_use_underline(True)
         lbl.add_css_class("aero7-menu-label")
         lbl.set_hexpand(True)
         row.append(lbl)
@@ -1182,10 +1784,13 @@ class Win32MenuPopover(Gtk.Popover):
 
         btn.set_child(row)
 
-        def _open_submenu(*_args: Any) -> None:
+        def _open_submenu(focus_first: bool = False) -> None:
             if not btn.get_sensitive():
                 return
+            self._cancel_submenu_grace_timer()
             if self._active_submenu_btn is btn and self._active_submenu is not None:
+                if focus_first:
+                    self._active_submenu.focus_first_item()
                 return
             self.close_submenus()
             sub_min_w = max(140, self._min_width - 16) if self._min_width > 0 else 140
@@ -1197,22 +1802,6 @@ class Win32MenuPopover(Gtk.Popover):
             sub._parent_menu = self
             sub.set_autohide(False)
             sub.set_position(Gtk.PositionType.RIGHT)
-
-            key_ctrl = Gtk.EventControllerKey()
-
-            def _on_sub_key(
-                _ctrl: Gtk.EventControllerKey,
-                keyval: int,
-                _keycode: int,
-                _state: Gdk.ModifierType,
-            ) -> bool:
-                if keyval in (Gdk.KEY_Escape, Gdk.KEY_Left):
-                    self.close_submenus()
-                    return True
-                return False
-
-            key_ctrl.connect("key-pressed", _on_sub_key)
-            sub.add_controller(key_ctrl)
 
             try:
                 builder(sub)
@@ -1228,13 +1817,40 @@ class Win32MenuPopover(Gtk.Popover):
             self._active_submenu_btn = btn
             btn.add_css_class("submenu-open")
             sub.popup()
+            if focus_first:
+                sub.focus_first_item()
 
         mot = Gtk.EventControllerMotion()
-        mot.connect("enter", _open_submenu)
+
+        def _on_sub_enter(*_args: Any) -> None:
+            self._pointer_inside = True
+            self._cancel_ancestor_grace_timers()
+            if btn.get_sensitive():
+                self._focused_btn = btn
+            if self._active_submenu_btn is btn and self._active_submenu is not None:
+                self._cancel_submenu_grace_timer()
+                return
+            if self._active_submenu is not None:
+                self._schedule_submenu_close(after_close=lambda: _open_submenu(False))
+            else:
+                _open_submenu(False)
+
+        mot.connect("enter", _on_sub_enter)
         btn.add_controller(mot)
         if sensitive:
-            btn.connect("clicked", _open_submenu)
+            btn.connect("clicked", lambda _b: _open_submenu(False))
 
+        self._menu_entries.append(
+            {
+                "button": btn,
+                "label": label,
+                "mnemonic": mnemonic,
+                "sensitive": bool(sensitive),
+                "is_submenu": True,
+                "open_submenu": _open_submenu,
+                "callback": None,
+            }
+        )
         self.menu_box.append(btn)
         return btn
 
@@ -1245,6 +1861,7 @@ class Win32MenuPopover(Gtk.Popover):
         self.menu_box.append(sep)
 
     def close_submenus(self) -> None:
+        self._cancel_submenu_grace_timer()
         sub = self._active_submenu
         btn = self._active_submenu_btn
         self._active_submenu = None
@@ -1277,9 +1894,17 @@ class Win32MenuPopover(Gtk.Popover):
             pass
 
     def _on_closed(self, *_args: Any) -> None:
+        self._pointer_inside = False
+        self._focused_btn = None
+        self.close_submenus()
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._pointer_inside = False
+        self._cancel_submenu_grace_timer()
         self.close_submenus()
 
     def popup_at(self, x: float | None = None, y: float | None = None) -> None:
+        self._focused_btn = None
         if x is not None and y is not None:
             rect = Gdk.Rectangle()
             rect.x = int(round(x))
@@ -1933,3 +2558,48 @@ def show_aero7_prompt_dialog(
 
         GLib.idle_add(_restore_selection)
     return dlg
+
+
+# ---------------------------------------------------------------------------
+# Re-exports of Shared M21 Dialog & Control Primitives (100% Backward-Compat)
+# ---------------------------------------------------------------------------
+
+def _load_sibling_module(mod_leaf: str) -> Any:
+    """Import a sibling module in src/apps/common across package, flat, and spec-loaded topologies."""
+    pkg = __package__
+    if pkg and pkg in sys.modules:
+        full_name = f"{pkg}.{mod_leaf}"
+        if full_name in sys.modules:
+            return sys.modules[full_name]
+        return importlib.import_module(f".{mod_leaf}", pkg)
+    if not pkg:
+        if mod_leaf in sys.modules:
+            return sys.modules[mod_leaf]
+        try:
+            return importlib.import_module(mod_leaf)
+        except ImportError:
+            pass
+    full_name = f"{pkg}.{mod_leaf}" if pkg else mod_leaf
+    if full_name in sys.modules:
+        return sys.modules[full_name]
+    sibling_path = Path(__file__).resolve().parent / f"{mod_leaf}.py"
+    spec = importlib.util.spec_from_file_location(full_name, sibling_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to locate sibling module {sibling_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[full_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_dialogs_mod = _load_sibling_module("aero7_dialogs")
+if hasattr(_dialogs_mod, "Aero7TaskDialog"):
+    Aero7TaskDialog = _dialogs_mod.Aero7TaskDialog
+    Aero7AboutWindowsDialog = _dialogs_mod.Aero7AboutWindowsDialog
+    show_about_windows_dialog = _dialogs_mod.show_about_windows_dialog
+
+_controls_mod = _load_sibling_module("aero7_controls")
+if hasattr(_controls_mod, "Win32SplitButton"):
+    Win32SplitButton = _controls_mod.Win32SplitButton
+    Win32ComboBox = _controls_mod.Win32ComboBox
+    Win32MenuBarController = _controls_mod.Win32MenuBarController

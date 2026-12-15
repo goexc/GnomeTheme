@@ -107,12 +107,29 @@ from controlpanel.backend.system_backend import (  # noqa: E402, F401
     spawn_detached,
 )
 from controlpanel.dialogs.deskicons_dialog import open_desktop_icons_dialog  # noqa: E402
+from controlpanel.dialogs.fontview_dialog import (  # noqa: E402, F401
+    Aero7FontViewerWindow,
+    open_font_viewer_window,
+)
+from controlpanel.dialogs.keyboard_dialog import (  # noqa: E402, F401
+    Aero7KeyboardPropertiesDialog,
+    open_keyboard_properties_dialog,
+)
 from controlpanel.dialogs.mouse_dialog import open_mouse_properties_dialog  # noqa: E402
 from controlpanel.dialogs.region_dialog import (  # noqa: E402, F401
     Aero7RegionPropertiesDialog,
+    load_region_prefs,
     open_region_properties_dialog,
 )
 from controlpanel.dialogs.sound_dialog import open_sound_properties_dialog  # noqa: E402
+from controlpanel.dialogs.taskbar_props_dialog import (  # noqa: E402, F401
+    Aero7TaskbarPropertiesDialog,
+    open_taskbar_properties_dialog,
+)
+from controlpanel.dialogs.timedate_dialog import (  # noqa: E402, F401
+    Aero7DateTimeDialog,
+    open_timedate_properties_dialog,
+)
 from controlpanel.pages.accounts_fonts_pages import (  # noqa: E402
     rebuild_change_picture_page,
     rebuild_fonts_page,
@@ -216,7 +233,11 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         self._power_show_plan_settings: bool = False
         self._region_active_tab: int = 0
         self._region_props_dlg: Any = None
-        self._region_prefs: dict[str, Any] = {}
+        self._taskbar_props_dlg: Any = None
+        self._timedate_props_dlg: Any = None
+        self._keyboard_props_dlg: Any = None
+        self._font_viewer_wins: list[Any] = []
+        self._region_prefs: dict[str, Any] = load_region_prefs()
         self._pers_widgets: dict[str, Any] = {}
         self._reg_widgets: dict[str, Any] = {}
         self._prog_widgets: dict[str, Any] = {}
@@ -459,10 +480,34 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         if kind == "sound_dialog":
             self._open_sound_dialog_or_page(initial_tab=target or "playback", fallback_page="sound")
             return
+        if kind == "taskbar_dialog":
+            tab_map = {"taskbar": 0, "start": 1, "start_menu": 1, "toolbars": 2}
+            tab_idx = tab_map.get((target or "taskbar").strip().lower(), 0)
+            self.open_taskbar_properties_dialog(initial_tab=tab_idx)
+            return
+        if kind == "timedate_dialog":
+            tab_map = {"datetime": 0, "date": 0, "clocks": 1, "additional": 1, "ntp": 2, "internet": 2}
+            tab_idx = tab_map.get((target or "datetime").strip().lower(), 0)
+            self.open_timedate_properties_dialog(initial_tab=tab_idx)
+            return
+        if kind == "keyboard_dialog":
+            tab_map = {"speed": 0, "hardware": 1}
+            tab_idx = tab_map.get((target or "speed").strip().lower(), 0)
+            self.open_keyboard_properties_dialog(initial_tab=tab_idx)
+            return
+        if kind == "fontview":
+            self.open_font_viewer_window(font_path=target or None)
+            return
         if kind == "page":
             self.navigate(target, record_history=True)
             return
         if kind == "gcc":
+            if target == "datetime":
+                self.open_timedate_properties_dialog(0)
+                return
+            if target == "keyboard":
+                self.open_keyboard_properties_dialog(0)
+                return
             ok, cmd = spawn_detached(("gnome-control-center",), (target,))
             if not ok:
                 self._show_notice(self.i18n.t("notice.launch_missing", cmd=cmd))
@@ -1401,6 +1446,52 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
     def open_region_properties_dialog(self, initial_tab: int = 0) -> Aero7RegionPropertiesDialog:
         return open_region_properties_dialog(self, initial_tab=initial_tab)
 
+    def open_taskbar_properties_dialog(self, initial_tab: int = 0) -> Aero7TaskbarPropertiesDialog:
+        return open_taskbar_properties_dialog(self, initial_tab=initial_tab)
+
+    def open_timedate_properties_dialog(self, initial_tab: int = 0) -> Aero7DateTimeDialog:
+        return open_timedate_properties_dialog(self, initial_tab=initial_tab)
+
+    def open_keyboard_properties_dialog(self, initial_tab: int = 0) -> Aero7KeyboardPropertiesDialog:
+        return open_keyboard_properties_dialog(self, initial_tab=initial_tab)
+
+    def open_font_viewer_window(
+        self,
+        font_path: str | Path | None = None,
+        font_family: str | None = None,
+        on_installed: Callable[[], None] | None = None,
+    ) -> Aero7FontViewerWindow:
+        return open_font_viewer_window(
+            self,
+            font_path=font_path,
+            font_family=font_family,
+            on_installed=on_installed,
+        )
+
+    def navigate_up(self) -> None:
+        """Navigate one level up in the Control Panel breadcrumb hierarchy (`Alt+Up`)."""
+        if self.search_query:
+            self._go_home_clear(self.view_mode)
+            return
+        if self.current_page in ("desktop_background", "window_color", "personalization_sound"):
+            self.navigate("personalization", record_history=True)
+            return
+        if self.current_page == "change_picture":
+            self.navigate(self._change_picture_return_page or "users", record_history=True)
+            return
+        if self.current_page != "home":
+            self.navigate("home", record_history=True)
+
+    def _is_text_input_focused(self) -> bool:
+        focus = self.get_focus()
+        if focus is None:
+            return False
+        text_types = (Gtk.Editable, Gtk.Entry, Gtk.Text, Gtk.TextView, Gtk.SpinButton)
+        if isinstance(focus, text_types):
+            return True
+        parent = focus.get_parent() if hasattr(focus, "get_parent") else None
+        return isinstance(parent, text_types)
+
     def _rebuild_region_page(self) -> None:
         rebuild_region_page(self)
 
@@ -1553,8 +1644,22 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         if alt and keyval == Gdk.KEY_Right:
             self.go_forward()
             return True
+        if alt and keyval == Gdk.KEY_Up:
+            self.navigate_up()
+            return True
         if alt and keyval == Gdk.KEY_Home:
             self._go_home_clear("category")
+            return True
+        if (alt and not ctrl and keyval in (Gdk.KEY_d, Gdk.KEY_D)) or (
+            ctrl and not alt and keyval in (Gdk.KEY_l, Gdk.KEY_L)
+        ):
+            self._show_address_dropdown(self.btn_addr_drop)
+            return True
+        if keyval == Gdk.KEY_BackSpace and not ctrl and not alt and not self._is_text_input_focused():
+            self.go_back()
+            return True
+        if keyval == Gdk.KEY_F1 and not ctrl and not alt:
+            self._show_page_help(self.current_page)
             return True
         if keyval == Gdk.KEY_F5:
             self.refresh_current_page()
@@ -1585,6 +1690,30 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             except Exception:
                 pass
             self._region_props_dlg = None
+        if self._taskbar_props_dlg is not None:
+            try:
+                self._taskbar_props_dlg.close()
+            except Exception:
+                pass
+            self._taskbar_props_dlg = None
+        if self._timedate_props_dlg is not None:
+            try:
+                self._timedate_props_dlg.close()
+            except Exception:
+                pass
+            self._timedate_props_dlg = None
+        if self._keyboard_props_dlg is not None:
+            try:
+                self._keyboard_props_dlg.close()
+            except Exception:
+                pass
+            self._keyboard_props_dlg = None
+        for fv in list(self._font_viewer_wins):
+            try:
+                fv.close()
+            except Exception:
+                pass
+        self._font_viewer_wins.clear()
         self._close_popover()
 
     def _on_close_request(self, _win: Gtk.Window) -> bool:
@@ -1623,19 +1752,40 @@ class Aero7ControlPanelApp(Gtk.Application):
         req_page: str | None = None
         req_view: str | None = None
         req_dialog: str | None = None
+        req_font_path: str | None = None
 
+        taskbar_aliases = ("taskbar", "taskbar-props", "taskbar_props", "taskbar-properties", "taskbar_properties")
+        timedate_aliases = ("timedate", "timedate.cpl", "datetime", "date-time", "date_time", "clock")
+        keyboard_aliases = ("keyboard", "keyboard.cpl", "kb")
+        fontview_aliases = ("fontview", "fontview.exe", "font-viewer", "font_viewer")
         i = 0
         while i < len(argv):
             arg = argv[i].strip()
             if arg.startswith("--page="):
-                cand = resolve_page_alias(arg.split("=", 1)[1])
-                if cand is not None:
-                    req_page = cand
+                raw_page = arg.split("=", 1)[1].strip().lower()
+                if raw_page in taskbar_aliases:
+                    req_dialog = "taskbar-props"
+                elif raw_page in timedate_aliases:
+                    req_dialog = "timedate"
+                elif raw_page in keyboard_aliases:
+                    req_dialog = "keyboard"
+                else:
+                    cand = resolve_page_alias(raw_page)
+                    if cand is not None:
+                        req_page = cand
             elif arg == "--page" and i + 1 < len(argv):
                 i += 1
-                cand = resolve_page_alias(argv[i])
-                if cand is not None:
-                    req_page = cand
+                raw_page = argv[i].strip().lower()
+                if raw_page in taskbar_aliases:
+                    req_dialog = "taskbar-props"
+                elif raw_page in timedate_aliases:
+                    req_dialog = "timedate"
+                elif raw_page in keyboard_aliases:
+                    req_dialog = "keyboard"
+                else:
+                    cand = resolve_page_alias(raw_page)
+                    if cand is not None:
+                        req_page = cand
             elif arg.startswith("--view="):
                 cand_v = arg.split("=", 1)[1].strip().lower()
                 if cand_v in VALID_VIEWS:
@@ -1645,15 +1795,43 @@ class Aero7ControlPanelApp(Gtk.Application):
                 cand_v = argv[i].strip().lower()
                 if cand_v in VALID_VIEWS:
                     req_view = cand_v
+            elif arg.startswith("--font="):
+                req_font_path = arg.split("=", 1)[1].strip()
+            elif arg == "--font" and i + 1 < len(argv):
+                i += 1
+                req_font_path = argv[i].strip()
             elif arg.startswith("--dialog="):
-                req_dialog = arg.split("=", 1)[1].strip().lower()
+                raw_dlg = arg.split("=", 1)[1].strip()
+                if raw_dlg.lower().startswith("fontview:"):
+                    req_dialog = "fontview"
+                    req_font_path = raw_dlg.split(":", 1)[1].strip() or req_font_path
+                else:
+                    req_dialog = raw_dlg.lower()
             elif arg == "--dialog" and i + 1 < len(argv):
                 i += 1
-                req_dialog = argv[i].strip().lower()
-            elif not arg.startswith("-") and req_page is None:
-                cand = resolve_page_alias(arg)
-                if cand is not None:
-                    req_page = cand
+                raw_dlg = argv[i].strip()
+                if raw_dlg.lower().startswith("fontview:"):
+                    req_dialog = "fontview"
+                    req_font_path = raw_dlg.split(":", 1)[1].strip() or req_font_path
+                else:
+                    req_dialog = raw_dlg.lower()
+            elif not arg.startswith("-"):
+                raw_arg = arg.lower()
+                if raw_arg.endswith((".ttf", ".otf", ".ttc")):
+                    req_font_path = arg
+                    if req_dialog is None:
+                        req_dialog = "fontview"
+                elif req_page is None:
+                    if raw_arg in taskbar_aliases:
+                        req_dialog = "taskbar-props"
+                    elif raw_arg in timedate_aliases:
+                        req_dialog = "timedate"
+                    elif raw_arg in keyboard_aliases:
+                        req_dialog = "keyboard"
+                    else:
+                        cand = resolve_page_alias(arg)
+                        if cand is not None:
+                            req_page = cand
             i += 1
 
         existing = self._find_main_window()
@@ -1672,6 +1850,14 @@ class Aero7ControlPanelApp(Gtk.Application):
 
         if req_dialog in ("region", "intl", "intl.cpl"):
             GLib.idle_add(lambda w=win: (w.open_region_properties_dialog(0), False)[1])
+        elif req_dialog in timedate_aliases:
+            GLib.idle_add(lambda w=win: (w.open_timedate_properties_dialog(0), False)[1])
+        elif req_dialog in keyboard_aliases:
+            GLib.idle_add(lambda w=win: (w.open_keyboard_properties_dialog(0), False)[1])
+        elif req_dialog in fontview_aliases:
+            GLib.idle_add(
+                lambda w=win, fp=req_font_path: (w.open_font_viewer_window(font_path=fp), False)[1]
+            )
         elif req_dialog in ("sound", "mmsys", "mmsys.cpl"):
             GLib.idle_add(
                 lambda w=win: (
@@ -1696,6 +1882,10 @@ class Aero7ControlPanelApp(Gtk.Application):
         elif req_dialog in ("deskicons", "desktop_icons", "desk.cpl"):
             GLib.idle_add(
                 lambda w=win: (open_desktop_icons_dialog(w), False)[1]
+            )
+        elif req_dialog in taskbar_aliases:
+            GLib.idle_add(
+                lambda w=win: (w.open_taskbar_properties_dialog(0), False)[1]
             )
         return 0
 

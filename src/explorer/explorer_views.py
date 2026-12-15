@@ -195,7 +195,18 @@ def attach_drag_source(win: Any, widget: Gtk.Widget, entry: fs.FileEntry) -> Non
         src = Gtk.DragSource()
         src.set_actions(Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
 
-        def _on_prepare(_source: Any, _x: float, _y: float) -> Any:
+        def _on_prepare(_source: Any, x: float, _y: float) -> Any:
+            if getattr(win, "_inline_rename_state", None) is not None:
+                return None
+            if getattr(win, "_drag_active", False):
+                return None
+            # In Details/Content views, dragging from blank whitespace past the primary text
+            # column on an unselected row starts rubber-band marquee selection instead of DnD.
+            if not any(e.uri == entry.uri for e in win.selected_entries):
+                if win.view_mode == "details" and x > float(win.col_widths.get("name", 210)):
+                    return None
+                if win.view_mode == "content" and x > 260.0:
+                    return None
             if any(e.uri == entry.uri for e in win.selected_entries):
                 uris = [e.uri for e in win.selected_entries if e.uri and e.uri.startswith("file://")]
             else:
@@ -329,12 +340,20 @@ def execute_drop_uris(
         if not specs:
             return False
         src_label = Path(specs[0][1]).parent.name if specs[0][1] else win._display_name_for_uri(win.current_uri)
+        trashed_paths = [p_str for _u, p_str, _nm, _d in specs if p_str]
+
+        def _on_trash_done(_res: Any) -> None:
+            if trashed_paths and hasattr(win, "_record_undo_trash_completed"):
+                win._record_undo_trash_completed(trashed_paths)
+            if not win._destroyed:
+                win.reload()
+
         win._launch_progress_op(
             "trash",
             lambda ctx: delete_worker(specs, False, ctx),
             src_label=src_label,
             dst_label=win.i18n.t("nav.trash"),
-            on_complete=lambda _res: win.reload() if not win._destroyed else None,
+            on_complete=_on_trash_done,
         )
         return True
 
@@ -382,12 +401,20 @@ def execute_drop_uris(
 
     src_label = src_items[0][1].parent.name or str(src_items[0][1].parent)
     dst_label = dest_dir.name or str(dest_dir)
+    move_pairs = [(str(sp), str(dest_dir / sp.name)) for _u, sp in src_items] if is_move else []
+
+    def _on_drop_done(_res: Any) -> None:
+        if is_move and move_pairs and hasattr(win, "_record_undo_move_completed"):
+            win._record_undo_move_completed(move_pairs)
+        if not win._destroyed:
+            win.reload()
+
     win._launch_progress_op(
         "move" if is_move else "copy",
         lambda ctx: copy_move_worker(src_items, dest_dir, is_move, ctx),
         src_label=src_label,
         dst_label=dst_label,
-        on_complete=lambda _res: win.reload() if not win._destroyed else None,
+        on_complete=_on_drop_done,
     )
     return True
 
@@ -470,6 +497,17 @@ def build_main_paned(win: Any) -> None:
     marquee_drag.connect("drag-update", lambda g, ox, oy: on_marquee_update(win, g, ox, oy))
     marquee_drag.connect("drag-end", lambda *a: on_marquee_end(win, *a))
     win.content_scroll.add_controller(marquee_drag)
+
+    # Ctrl+MouseWheel view-mode stepping (CAPTURE so ScrolledWindow does not consume it)
+    if hasattr(Gtk, "EventControllerScroll") and hasattr(Gtk, "EventControllerScrollFlags"):
+        try:
+            scroll_ctrl = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+            if hasattr(Gtk, "PropagationPhase"):
+                scroll_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            scroll_ctrl.connect("scroll", win._on_content_ctrl_scroll)
+            win.content_scroll.add_controller(scroll_ctrl)
+        except Exception:
+            pass
 
     attach_drop_target(win, win.content_scroll, None, highlight=False)
 
@@ -743,9 +781,12 @@ def make_collapsible_section_header(
 
 
 def render_computer_view(win: Any) -> None:
+    cancel_inline_rename(win)
     win._grid_thumb_gen = win.thumbnailer.begin_generation("grid")
     win._entry_by_widget.clear()
     win._widget_by_uri.clear()
+    if hasattr(win, "_label_by_uri"):
+        win._label_by_uri.clear()
     win._active_flow = None
     win._active_listbox = None
     win._active_group_flows = []
@@ -826,6 +867,12 @@ def render_computer_view(win: Any) -> None:
             click.set_button(1)
             click.connect("pressed", lambda g, n, x, y, d=drv, c=card: on_drive_tile_click(win, g, n, x, y, d, c))
             card.add_controller(click)
+
+            rclick = Gtk.GestureClick()
+            rclick.set_button(3)
+            rclick.connect("pressed", lambda g, n, x, y, d=drv, c=card: on_drive_tile_right_click(win, g, n, x, y, d, c))
+            card.add_controller(rclick)
+
             attach_drop_target(win, card, drv.uri)
             win._drive_cards.append((drv, card))
             flow.append(card)
@@ -857,6 +904,26 @@ def on_drive_tile_click(
             win._open_in_new_window(drv.uri)
         else:
             win.navigate(drv.uri)
+
+
+def on_drive_tile_right_click(
+    win: Any,
+    gesture: Any,
+    _n_press: int,
+    x: float,
+    y: float,
+    drv: fs.DriveEntry,
+    card: Gtk.Widget,
+) -> None:
+    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+    win.selected_drive = drv
+    for _d, w in win._drive_cards:
+        if w is card:
+            w.add_css_class("selected")
+        else:
+            w.remove_css_class("selected")
+    win._update_details_pane()
+    win._show_drive_context_menu(card, x, y, drv)
 
 
 def partition_entries_into_groups(win: Any, entries: list[fs.FileEntry]) -> list[tuple[str, str, list[fs.FileEntry]]]:
@@ -914,9 +981,12 @@ def partition_entries_into_groups(win: Any, entries: list[fs.FileEntry]) -> list
 
 
 def render_file_view(win: Any) -> None:
+    cancel_inline_rename(win)
     win._grid_thumb_gen = win.thumbnailer.begin_generation("grid")
     win._entry_by_widget.clear()
     win._widget_by_uri.clear()
+    if hasattr(win, "_label_by_uri"):
+        win._label_by_uri.clear()
     win._active_flow = None
     win._active_listbox = None
     win._active_group_flows = []
@@ -1201,6 +1271,8 @@ def build_flow_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool = 
         child.set_child(item)
         win._entry_by_widget[child] = entry
         win._widget_by_uri[entry.uri] = child
+        if hasattr(win, "_label_by_uri"):
+            win._label_by_uri[entry.uri] = lbl
 
         rc = Gtk.GestureClick()
         rc.set_button(3)
@@ -1296,6 +1368,8 @@ def build_content_listbox(win: Any, entries: list[fs.FileEntry], *, grouped: boo
         row.set_child(row_box)
         win._entry_by_widget[row] = entry
         win._widget_by_uri[entry.uri] = row
+        if hasattr(win, "_label_by_uri"):
+            win._label_by_uri[entry.uri] = nlbl
 
         rc = Gtk.GestureClick()
         rc.set_button(3)
@@ -1386,8 +1460,13 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
                 for w in col_cells[k]:
                     w.set_size_request(nw, -1)
 
+        def _on_col_drag_end(*_a: Any) -> None:
+            if hasattr(win, "_schedule_save_prefs"):
+                win._schedule_save_prefs()
+
         drag.connect("drag-begin", _on_col_drag_begin)
         drag.connect("drag-update", _on_col_drag_update)
+        drag.connect("drag-end", _on_col_drag_end)
         resizer.add_controller(drag)
         hdr.append(resizer)
 
@@ -1406,6 +1485,7 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
     for entry in entries:
         row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         row_box.set_valign(Gtk.Align.FILL)
+        row_name_lbl: Gtk.Label | None = None
 
         for key in active_cols:
             width = win.col_widths.get(key, 140)
@@ -1425,6 +1505,7 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
                 nlbl.set_valign(Gtk.Align.CENTER)
                 nlbl.set_ellipsize(Pango.EllipsizeMode.END)
                 name_cell.append(nlbl)
+                row_name_lbl = nlbl
                 col_cells[key].append(name_cell)
                 row_box.append(name_cell)
             elif key == "mtime":
@@ -1491,6 +1572,8 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
         row.set_child(row_box)
         win._entry_by_widget[row] = entry
         win._widget_by_uri[entry.uri] = row
+        if row_name_lbl is not None and hasattr(win, "_label_by_uri"):
+            win._label_by_uri[entry.uri] = row_name_lbl
 
         rc = Gtk.GestureClick()
         rc.set_button(3)
@@ -1518,24 +1601,245 @@ def render_details_view(win: Any) -> None:
 
 
 # ------------------------------------------------------------------
+# In-Place Inline F2 Rename Helpers
+# ------------------------------------------------------------------
+
+def compute_rename_stem_end(name: str, is_dir: bool = False) -> int:
+    """Return Win7 rename pre-selection end index (stem for regular files, full name for dirs)."""
+    if not name or is_dir:
+        return len(name)
+    if name.startswith(".") and name.count(".") == 1:
+        return len(name)
+    dot = name.rfind(".")
+    return dot if dot > 0 else len(name)
+
+
+def cancel_inline_rename(win: Any) -> None:
+    """Cancel and clean up any active inline F2 rename entry without committing."""
+    state = getattr(win, "_inline_rename_state", None)
+    if not state:
+        return
+    win._inline_rename_state = None
+    state["done"] = True
+    edit = state.get("entry_widget")
+    lbl = state.get("label_widget")
+    parent = state.get("parent_box")
+    if parent is not None and edit is not None:
+        try:
+            parent.remove(edit)
+        except Exception:
+            pass
+    if lbl is not None:
+        try:
+            lbl.set_visible(True)
+        except Exception:
+            pass
+
+
+def begin_inline_rename(
+    win: Any,
+    entry: fs.FileEntry,
+    on_commit: Callable[[str], None],
+    on_cancel: Callable[[], None] | None = None,
+) -> bool:
+    """
+    Swap the target item's `Gtk.Label` with an inline `Gtk.Entry` for Win7 F2 rename.
+
+    Returns True when inline editing started; returns False when the item widget
+    is unavailable/unmapped so the caller can fall back cleanly to a prompt dialog.
+    """
+    cancel_inline_rename(win)
+    lbl_map = getattr(win, "_label_by_uri", None)
+    if not isinstance(lbl_map, dict):
+        return False
+    lbl = lbl_map.get(entry.uri)
+    if lbl is None:
+        return False
+    try:
+        parent = lbl.get_parent()
+        if not isinstance(parent, Gtk.Box) or lbl.get_root() is None or not lbl.get_visible():
+            return False
+    except Exception:
+        return False
+
+    orig_name = entry.display_name or entry.name
+    edit = Gtk.Entry()
+    edit.add_css_class("aero7-dialog-entry")
+    edit.set_text(orig_name)
+    edit.set_hexpand(win.view_mode in ("details", "content", "tiles", "list", "small"))
+    if win.view_mode in ("extra_large", "large", "medium"):
+        edit.set_width_chars(min(max(len(orig_name) + 2, 10), 22))
+        edit.set_halign(Gtk.Align.CENTER)
+    else:
+        edit.set_valign(Gtk.Align.CENTER)
+
+    state: dict[str, Any] = {
+        "done": False,
+        "entry_widget": edit,
+        "label_widget": lbl,
+        "parent_box": parent,
+        "uri": entry.uri,
+    }
+    win._inline_rename_state = state
+
+    def _teardown() -> None:
+        if getattr(win, "_inline_rename_state", None) is state:
+            win._inline_rename_state = None
+        try:
+            parent.remove(edit)
+        except Exception:
+            pass
+        try:
+            lbl.set_visible(True)
+        except Exception:
+            pass
+
+    def _finish(commit: bool) -> None:
+        if state["done"]:
+            return
+        state["done"] = True
+        new_text = edit.get_text().strip()
+        _teardown()
+        if commit and new_text and new_text != orig_name:
+            on_commit(new_text)
+        elif on_cancel is not None:
+            on_cancel()
+
+    edit.connect("activate", lambda _e: _finish(True))
+
+    key_ctrl = Gtk.EventControllerKey()
+
+    def _on_key(_c: Any, keyval: int, _kc: int, _st: Any) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            _finish(False)
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            _finish(True)
+            return True
+        return False
+
+    key_ctrl.connect("key-pressed", _on_key)
+    edit.add_controller(key_ctrl)
+
+    focus_ctrl = Gtk.EventControllerFocus()
+    entered = [False]
+    focus_ctrl.connect("enter", lambda _c: entered.__setitem__(0, True))
+    focus_ctrl.connect("leave", lambda _c: _finish(True) if entered[0] else None)
+    edit.add_controller(focus_ctrl)
+
+    lbl.set_visible(False)
+    parent.insert_child_after(edit, lbl)
+
+    stem_end = compute_rename_stem_end(orig_name, entry.is_dir)
+
+    def _focus_and_select() -> bool:
+        if state["done"] or edit.get_root() is None:
+            return False
+        edit.grab_focus()
+        edit.select_region(0, stem_end)
+        return False
+
+    GLib.idle_add(_focus_and_select)
+    return True
+
+
+# ------------------------------------------------------------------
 # Rubber-Band Marquee & Selection Helpers
 # ------------------------------------------------------------------
 
+def _widget_bounds_in_scroll(win: Any, widget: Gtk.Widget) -> tuple[float, float, float, float] | None:
+    try:
+        ok, rect = widget.compute_bounds(win.content_scroll)
+        if ok:
+            x = float(rect.get_x())
+            y = float(rect.get_y())
+            return x, y, x + float(rect.get_width()), y + float(rect.get_height())
+    except Exception:
+        pass
+    try:
+        alloc = widget.get_allocation()
+        adj_v = win.content_scroll.get_vadjustment().get_value()
+        adj_h = win.content_scroll.get_hadjustment().get_value()
+        x = float(alloc.x) - float(adj_h)
+        y = float(alloc.y) - float(adj_v)
+        return x, y, x + float(alloc.width), y + float(alloc.height)
+    except Exception:
+        return None
+
+
+def _all_active_flows(win: Any) -> list[Gtk.FlowBox]:
+    flows: list[Gtk.FlowBox] = []
+    af = getattr(win, "_active_flow", None)
+    if isinstance(af, Gtk.FlowBox):
+        flows.append(af)
+    for gf in getattr(win, "_active_group_flows", []):
+        if isinstance(gf, Gtk.FlowBox):
+            flows.append(gf)
+    return flows
+
+
+def _all_active_listboxes(win: Any) -> list[Gtk.ListBox]:
+    lists: list[Gtk.ListBox] = []
+    al = getattr(win, "_active_listbox", None)
+    if isinstance(al, Gtk.ListBox):
+        lists.append(al)
+    for gl in getattr(win, "_active_group_lists", []):
+        if isinstance(gl, Gtk.ListBox):
+            lists.append(gl)
+    return lists
+
+
 def on_marquee_begin(win: Any, _gesture: Any, x: float, y: float) -> None:
-    if win.current_uri == fs.COMPUTER_URI or win.view_mode in ("details", "content") or win.group_by != "none":
+    if win.current_uri == fs.COMPUTER_URI or getattr(win, "_inline_rename_state", None) is not None:
         return
-    flow = getattr(win, "_active_flow", None)
-    if not isinstance(flow, Gtk.FlowBox):
+
+    flows = _all_active_flows(win)
+    listboxes = _all_active_listboxes(win)
+    if not flows and not listboxes:
         return
-    adj_v = win.content_scroll.get_vadjustment().get_value()
-    adj_h = win.content_scroll.get_hadjustment().get_value()
-    child = flow.get_child_at_pos(int(x + adj_h), int(y + adj_v))
-    if child is not None:
+
+    if flows:
+        for fl in flows:
+            child = fl.get_first_child()
+            while child is not None:
+                b = _widget_bounds_in_scroll(win, child)
+                if b is not None and b[0] <= x <= b[2] and b[1] <= y <= b[3]:
+                    return
+                child = child.get_next_sibling()
+        win._drag_active = True
+        win._drag_start = (x, y)
+        win._drag_cur = (x, y)
+        for fl in flows:
+            fl.unselect_all()
+        win.marquee_area.queue_draw()
         return
+
+    # Details & Content ListBox marquee selection
+    name_col_w = float(win.col_widths.get("name", 210))
+    for lb in listboxes:
+        lb_bounds = _widget_bounds_in_scroll(win, lb)
+        # Do not hijack clicks on the Details column header / resizers above the list
+        if win.view_mode == "details" and lb_bounds is not None and y < lb_bounds[1]:
+            return
+        row = lb.get_first_child()
+        while row is not None:
+            b = _widget_bounds_in_scroll(win, row)
+            if b is not None and b[0] <= x <= b[2] and b[1] <= y <= b[3]:
+                # Keep normal row click / DnD when starting on a selected row or inside Name cell;
+                # allow marquee start in empty space below rows or right-hand whitespace.
+                if isinstance(row, Gtk.ListBoxRow) and row.is_selected():
+                    return
+                if win.view_mode == "details" and (x - b[0]) <= name_col_w:
+                    return
+                if win.view_mode == "content" and (x - b[0]) <= 260.0:
+                    return
+            row = row.get_next_sibling()
+
     win._drag_active = True
     win._drag_start = (x, y)
     win._drag_cur = (x, y)
-    flow.unselect_all()
+    for lb in listboxes:
+        lb.unselect_all()
     win.marquee_area.queue_draw()
 
 
@@ -1547,25 +1851,31 @@ def on_marquee_update(win: Any, _gesture: Any, offset_x: float, offset_y: float)
     win._drag_cur = (cx, cy)
     win.marquee_area.queue_draw()
 
-    flow = getattr(win, "_active_flow", None)
-    if not isinstance(flow, Gtk.FlowBox):
-        return
-    adj_v = win.content_scroll.get_vadjustment().get_value()
-    adj_h = win.content_scroll.get_hadjustment().get_value()
-    rx1, rx2 = min(sx, cx) + adj_h, max(sx, cx) + adj_h
-    ry1, ry2 = min(sy, cy) + adj_v, max(sy, cy) + adj_v
+    rx1, rx2 = min(sx, cx), max(sx, cx)
+    ry1, ry2 = min(sy, cy), max(sy, cy)
 
-    child = flow.get_first_child()
-    while child is not None:
-        alloc = child.get_allocation()
-        cx1, cy1 = alloc.x, alloc.y
-        cx2, cy2 = cx1 + alloc.width, cy1 + alloc.height
-        hit = not (cx2 < rx1 or cx1 > rx2 or cy2 < ry1 or cy1 > ry2)
-        if hit:
-            flow.select_child(child)
-        else:
-            flow.unselect_child(child)
-        child = child.get_next_sibling()
+    for fl in _all_active_flows(win):
+        child = fl.get_first_child()
+        while child is not None:
+            b = _widget_bounds_in_scroll(win, child)
+            hit = b is not None and not (b[2] < rx1 or b[0] > rx2 or b[3] < ry1 or b[1] > ry2)
+            if hit:
+                fl.select_child(child)
+            else:
+                fl.unselect_child(child)
+            child = child.get_next_sibling()
+
+    for lb in _all_active_listboxes(win):
+        row = lb.get_first_child()
+        while row is not None:
+            if isinstance(row, Gtk.ListBoxRow):
+                b = _widget_bounds_in_scroll(win, row)
+                hit = b is not None and not (b[2] < rx1 or b[0] > rx2 or b[3] < ry1 or b[1] > ry2)
+                if hit:
+                    lb.select_row(row)
+                else:
+                    lb.unselect_row(row)
+            row = row.get_next_sibling()
 
 
 def on_marquee_end(win: Any, *_args: Any) -> None:

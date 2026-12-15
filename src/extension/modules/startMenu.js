@@ -23,8 +23,22 @@ import {
 } from './displayMetrics.js';
 import { createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
+import {
+    StartMenuMfuStore,
+    buildAdminExecArgv,
+    buildAllProgramsTree,
+    getDesktopFilePath,
+    getStartPinnedIds,
+    highlightMatchMarkup,
+    isAppPinnedToStartMenu,
+    isDirectRunQuery,
+    pinAppToStartMenu,
+    reorderStartPinned,
+    resolveLocalizedAppName,
+    unpinAppFromStartMenu,
+} from './shared/startMenuTree.js';
+import { setAppPinnedSilently } from './shared/taskbarJumpList.js';
 
-const RECENT_APPS_MAX = 20;
 const RECENT_APPS_DISPLAY_MAX = 5;
 const SEARCH_FILE_SCAN_LIMIT = 350;
 
@@ -199,14 +213,15 @@ export class AeroStartMenu {
         this._resolveUserFaceUri();
         this._setupFaceMonitors();
 
-        // Persistent recent apps + per-session file search cache
-        this._recentAppsPath = GLib.build_filenamev([
-            GLib.get_home_dir(),
-            '.config',
-            'aero7-glass',
-            'recent-apps.json',
-        ]);
-        this._recentApps = this._loadRecentApps();
+        // Persistent frequency-weighted MFU & newly installed detector + per-session file search cache
+        this._mfuStore = new StartMenuMfuStore();
+        this._expandedFolders = new Set();
+        this._ctxMenu = null;
+        this._dragState = null;
+        this._pinnedRows = [];
+        this._pinnedSepActor = null;
+        this._allProgLbl = null;
+        this._pinnedSettingsSigId = 0;
         this._searchFileCache = null;
         this._searchDebounceId = 0;
         this._searchScanCancellable = null;
@@ -220,6 +235,16 @@ export class AeroStartMenu {
         this._pooledBarH = 0;
         this._pooledTotalH = 0;
         this._pooledMenuW = 0;
+        try {
+            if (this._settings?.settings_schema?.has_key?.('start-menu-pinned-apps')) {
+                this._pinnedSettingsSigId = this._settings.connect('changed::start-menu-pinned-apps', () => {
+                    if (this._isOpen && !this._destroyed && !this._showAllPrograms)
+                        this._populateApps(this._searchEntry?.get_text?.() || '');
+                });
+            }
+        } catch (_e) {
+            this._pinnedSettingsSigId = 0;
+        }
         try {
             this._monitorsChangedId = Main.layoutManager.connect('monitors-changed', () => {
                 if (this._isOpen)
@@ -326,61 +351,8 @@ export class AeroStartMenu {
         });
     }
 
-    _loadRecentApps() {
-        try {
-            if (!GLib.file_test(this._recentAppsPath, GLib.FileTest.IS_REGULAR))
-                return [];
-            const [ok, bytes] = GLib.file_get_contents(this._recentAppsPath);
-            if (!ok || !bytes)
-                return [];
-            const parsed = JSON.parse(new TextDecoder('utf-8').decode(bytes));
-            const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.apps) ? parsed.apps : []);
-            const cleaned = [];
-            const seen = new Set();
-            for (const item of rawList) {
-                const id = typeof item === 'string' ? item : item?.id;
-                if (!id || typeof id !== 'string' || seen.has(id))
-                    continue;
-                seen.add(id);
-                cleaned.push({
-                    id,
-                    lastUsed: Number(item?.lastUsed) || 0,
-                    count: Math.max(1, Number(item?.count) || 1),
-                });
-                if (cleaned.length >= RECENT_APPS_MAX)
-                    break;
-            }
-            return cleaned;
-        } catch (_e) {
-            return [];
-        }
-    }
-
-    _saveRecentApps() {
-        try {
-            const dir = GLib.path_get_dirname(this._recentAppsPath);
-            GLib.mkdir_with_parents(dir, 0o755);
-            const payload = JSON.stringify({
-                version: 1,
-                apps: this._recentApps.slice(0, RECENT_APPS_MAX),
-            }, null, 2) + '\n';
-            GLib.file_set_contents(this._recentAppsPath, payload);
-        } catch (_e) {
-            // Non-fatal persistence failure
-        }
-    }
-
     _recordRecentApp(app) {
-        const id = app?.get_id?.();
-        if (!id || typeof id !== 'string')
-            return;
-        const existing = this._recentApps.find(r => r.id === id);
-        const nextCount = (existing?.count || 0) + 1;
-        this._recentApps = [
-            { id, lastUsed: Date.now(), count: nextCount },
-            ...this._recentApps.filter(r => r.id !== id),
-        ].slice(0, RECENT_APPS_MAX);
-        this._saveRecentApps();
+        this._mfuStore?.recordLaunch(app);
     }
 
     _loadAssetIcon(name) {
@@ -447,6 +419,10 @@ export class AeroStartMenu {
     _destroyPooledMenu() {
         this._pooledValid = false;
         this._pooledMonIndex = -1;
+        this._closeContextMenu();
+        this._cancelAppDrag();
+        this._pinnedRows = [];
+        this._pinnedSepActor = null;
         if (this._closingMenuRoot || this._closingLayer) {
             try { this._closingMenuRoot?.remove_all_transitions(); } catch (_e) { /* ignore */ }
             try { this._closingMenuRoot?.destroy(); } catch (_e) { /* ignore */ }
@@ -513,6 +489,8 @@ export class AeroStartMenu {
 
         this._isOpen = true;
         this._showAllPrograms = false;
+        this._expandedFolders.clear();
+        this._mfuStore?.clearMtimeCache?.();
         this._activeMonitor = targetMonitor;
         this._activeMonitorIndex = targetMonitor.index ?? 0;
 
@@ -571,6 +549,11 @@ export class AeroStartMenu {
         this._selectedRowIdx = -1;
         this._clearPowerTimers();
         this._closePowerMenu();
+        this._closeContextMenu();
+        this._cancelAppDrag();
+        this._expandedFolders.clear();
+        this._pinnedRows = [];
+        this._pinnedSepActor = null;
         this._rightPaneHovered = false;
 
         if (this._stageCaptureId) {
@@ -606,7 +589,7 @@ export class AeroStartMenu {
                 this._closingLayer = layer;
                 root.ease({
                     opacity: 0,
-                    duration: 110,
+                    duration: 75,
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                     onComplete: () => {
                         if (this._closingMenuRoot === root)
@@ -852,6 +835,10 @@ export class AeroStartMenu {
             reactive: true,
         });
         this._overlay.connect('button-press-event', () => {
+            if (this._ctxMenu) {
+                this._closeContextMenu();
+                return Clutter.EVENT_STOP;
+            }
             this.close();
             return Clutter.EVENT_STOP;
         });
@@ -899,12 +886,12 @@ export class AeroStartMenu {
         this._glassBackdrop = createGlassBackdrop({
             styleClass: 'aero7-start-glass-backdrop',
             blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.94,
+            brightness: 0.98,
             tintHex: this._settings.get_string('glass-tint-color'),
-            opacity: Math.min(0.76, this._settings.get_double('glass-opacity') + 0.08),
+            opacity: Math.min(0.68, this._settings.get_double('glass-opacity') + 0.02),
             streakIntensity: this._settings.get_double('streak-intensity'),
             glossSplit: 0.28,
-            rimStrength: 0.88,
+            rimStrength: 0.92,
             radius: 8.0,
             topOnly: true,
             verticalFade: true,
@@ -1019,20 +1006,25 @@ export class AeroStartMenu {
         });
         leftBody.add_child(allProgSep);
 
+        this._allProgLbl = new St.Label({
+            text: this._t('start.allPrograms'),
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
         this._allProgramsBtn = new St.Button({
             style_class: 'aero7-start-all-programs-btn',
             x_expand: true,
             x_align: Clutter.ActorAlign.FILL,
-            child: new St.Label({
-                text: this._t('start.allPrograms'),
-                x_expand: true,
-                x_align: Clutter.ActorAlign.START,
-                y_align: Clutter.ActorAlign.CENTER,
-            }),
+            child: this._allProgLbl,
         });
         this._allProgramsBtn.connect('clicked', () => {
+            this._closeContextMenu();
+            this._cancelAppDrag();
             this._showAllPrograms = !this._showAllPrograms;
-            this._allProgramsBtn.child.text = this._showAllPrograms
+            if (!this._showAllPrograms)
+                this._expandedFolders.clear();
+            this._allProgLbl.text = this._showAllPrograms
                 ? this._t('start.back')
                 : this._t('start.allPrograms');
             this._populateApps(this._searchEntry.get_text());
@@ -1061,7 +1053,9 @@ export class AeroStartMenu {
         });
         this._searchEntry.clutter_text.connect('key-press-event', (_text, event) => {
             if (event.get_key_symbol() === Clutter.KEY_Escape) {
-                if (this._powerMenu)
+                if (this._ctxMenu)
+                    this._closeContextMenu();
+                else if (this._powerMenu)
                     this._closePowerMenu();
                 else
                     this.close();
@@ -1372,13 +1366,30 @@ export class AeroStartMenu {
             y_expand: false,
         });
 
+        const getConfiguredPowerMeta = () => {
+            let act = 'shutdown';
+            try { act = this._settings.get_string('start-menu-power-action') || 'shutdown'; } catch (_e) { act = 'shutdown'; }
+            const map = {
+                'shutdown': { labelKey: 'start.shutdown', action: 'shutdown', fn: () => this._systemActions.activatePowerOff() },
+                'switch-user': { labelKey: 'start.switchUser', action: 'switch-user', fn: () => this._systemActions.activateSwitchUser() },
+                'log-off': { labelKey: 'start.logOff', action: 'log-off', fn: () => this._systemActions.activateLogout() },
+                'lock': { labelKey: 'start.lock', action: 'lock', fn: () => this._systemActions.activateLockScreen() },
+                'restart': { labelKey: 'start.restart', action: 'restart', fn: () => this._systemActions.activateRestart() },
+                'sleep': { labelKey: 'start.sleep', action: 'sleep', fn: () => this._systemActions.activateSuspend() },
+            };
+            return map[act] || map['shutdown'];
+        };
+
+        const initialPwr = getConfiguredPowerMeta();
         const shutdownLabel = new St.Label({
             style_class: 'aero7-start-shutdown-label',
-            text: this._t('start.shutdown'),
+            text: this._t(initialPwr.labelKey),
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
         });
         shutdownLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._shutdownBtnLabel = shutdownLabel;
+        this._getConfiguredPowerMeta = getConfiguredPowerMeta;
 
         const shutdownBtn = new St.Button({
             style_class: 'aero7-start-shutdown-btn',
@@ -1460,7 +1471,8 @@ export class AeroStartMenu {
         });
         shutdownBtn.connect('clicked', () => {
             this.close();
-            this._triggerPowerAction('shutdown', () => this._systemActions.activatePowerOff());
+            const meta = getConfiguredPowerMeta();
+            this._triggerPowerAction(meta.action, meta.fn);
         });
 
         chevronBtn.connect('notify::hover', () => {
@@ -1661,7 +1673,7 @@ export class AeroStartMenu {
         this._menuRoot.translation_y = 0;
         this._menuRoot.ease({
             opacity: 255,
-            duration: 120,
+            duration: 75,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
 
@@ -1679,10 +1691,28 @@ export class AeroStartMenu {
 
         this._searchEntry?.grab_key_focus();
 
-        // Capture pointer scroll & scrollbar drag release on the modal grab actor (Clutter-17 dispatches
-        // pointer events starting at the pushModal grab target _modalLayer, not global.stage)
+        // Capture pointer scroll, app drag-to-pin, context menu dismissal & scrollbar drag release
+        // on the modal grab actor (Clutter-17 dispatches pointer events starting at _modalLayer)
         this._modalCaptureId = this._modalLayer.connect('captured-event', (_actor, event) => {
             const evType = event.type();
+            if (evType === Clutter.EventType.MOTION && this._dragState) {
+                const [evX, evY] = event.get_coords();
+                if (this._updateAppDrag(evX, evY))
+                    return Clutter.EVENT_STOP;
+            }
+            if (evType === Clutter.EventType.BUTTON_RELEASE && this._dragState) {
+                if (this._finishAppDrag())
+                    return Clutter.EVENT_STOP;
+            }
+            if (evType === Clutter.EventType.BUTTON_PRESS && this._ctxMenu) {
+                const [evX, evY] = event.get_coords();
+                if (!this._isPointInActor(this._ctxMenu, evX, evY)) {
+                    this._closeContextMenu();
+                    if (event.get_button() === 3 && this._isPointInLeftPane(event))
+                        return Clutter.EVENT_PROPAGATE;
+                    return Clutter.EVENT_STOP;
+                }
+            }
             if (evType === Clutter.EventType.MOTION && this._sbDrag) {
                 const [, evY] = event.get_coords();
                 this._updateWin7ScrollbarDrag(evY);
@@ -1693,7 +1723,7 @@ export class AeroStartMenu {
                 return Clutter.EVENT_STOP;
             }
             if (evType === Clutter.EventType.SCROLL) {
-                if (!this._powerMenu && this._isAppListScrollable() && this._isPointInLeftPane(event)) {
+                if (!this._powerMenu && !this._ctxMenu && this._isAppListScrollable() && this._isPointInLeftPane(event)) {
                     this._handleScrollEventToApps(event);
                     return Clutter.EVENT_STOP;
                 }
@@ -1704,6 +1734,15 @@ export class AeroStartMenu {
         // Use stage captured-event for Esc/Super, keyboard scrolling, and backup pointer capture
         this._stageCaptureId = global.stage.connect('captured-event', (_actor, event) => {
             const evType = event.type();
+            if (evType === Clutter.EventType.MOTION && this._dragState) {
+                const [evX, evY] = event.get_coords();
+                if (this._updateAppDrag(evX, evY))
+                    return Clutter.EVENT_STOP;
+            }
+            if (evType === Clutter.EventType.BUTTON_RELEASE && this._dragState) {
+                if (this._finishAppDrag())
+                    return Clutter.EVENT_STOP;
+            }
             if (evType === Clutter.EventType.MOTION && this._sbDrag) {
                 const [, evY] = event.get_coords();
                 this._updateWin7ScrollbarDrag(evY);
@@ -1714,7 +1753,7 @@ export class AeroStartMenu {
                 return Clutter.EVENT_STOP;
             }
             if (evType === Clutter.EventType.SCROLL) {
-                if (!this._powerMenu && this._isAppListScrollable() && this._isPointInLeftPane(event)) {
+                if (!this._powerMenu && !this._ctxMenu && this._isAppListScrollable() && this._isPointInLeftPane(event)) {
                     this._handleScrollEventToApps(event);
                     return Clutter.EVENT_STOP;
                 }
@@ -1723,6 +1762,14 @@ export class AeroStartMenu {
             if (evType === Clutter.EventType.KEY_PRESS) {
                 const sym = event.get_key_symbol();
                 if (sym === Clutter.KEY_Escape) {
+                    if (this._dragState) {
+                        this._cancelAppDrag();
+                        return Clutter.EVENT_STOP;
+                    }
+                    if (this._ctxMenu) {
+                        this._closeContextMenu();
+                        return Clutter.EVENT_STOP;
+                    }
                     if (this._powerMenu) {
                         this._closePowerMenu();
                         return Clutter.EVENT_STOP;
@@ -1735,7 +1782,7 @@ export class AeroStartMenu {
                     return Clutter.EVENT_STOP;
                 }
                 this._superDownAlone = false;
-                if (!this._powerMenu) {
+                if (!this._powerMenu && !this._ctxMenu) {
                     if (sym === Clutter.KEY_Down || sym === Clutter.KEY_KP_Down) {
                         if (this._activatableRows.length > 0) {
                             this._moveSelectedRow(1);
@@ -1748,6 +1795,21 @@ export class AeroStartMenu {
                             return Clutter.EVENT_STOP;
                         }
                     }
+                    const searchEmpty = (this._searchEntry?.get_text?.() || '').length === 0;
+                    if (this._showAllPrograms && searchEmpty && this._selectedRowIdx >= 0) {
+                        const selRow = this._activatableRows[this._selectedRowIdx];
+                        const folderId = selRow?._aeroFolderId;
+                        if (folderId) {
+                            if (sym === Clutter.KEY_Right && !this._expandedFolders.has(folderId)) {
+                                this._toggleAllProgramsFolder(folderId);
+                                return Clutter.EVENT_STOP;
+                            }
+                            if (sym === Clutter.KEY_Left && this._expandedFolders.has(folderId)) {
+                                this._toggleAllProgramsFolder(folderId);
+                                return Clutter.EVENT_STOP;
+                            }
+                        }
+                    }
                     if (this._isAppListScrollable()) {
                         if (sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_KP_Page_Down) {
                             this._scrollAppsByPage(0.85);
@@ -1757,7 +1819,6 @@ export class AeroStartMenu {
                             this._scrollAppsByPage(-0.85);
                             return Clutter.EVENT_STOP;
                         }
-                        const searchEmpty = (this._searchEntry?.get_text?.() || '').length === 0;
                         if (searchEmpty && (sym === Clutter.KEY_Home || sym === Clutter.KEY_KP_Home)) {
                             this._scrollAppsToEdge(false);
                             return Clutter.EVENT_STOP;
@@ -2220,6 +2281,8 @@ export class AeroStartMenu {
     }
 
     _openPowerMenu(anchor, openedByHover = false) {
+        this._closeContextMenu();
+        this._cancelAppDrag();
         if (this._powerMenu)
             this._closePowerMenu();
 
@@ -2566,6 +2629,505 @@ export class AeroStartMenu {
         }
     }
 
+    _isPointInActor(actor, x, y) {
+        if (!actor || actor.is_finalized?.() || !actor.visible)
+            return false;
+        try {
+            const [ax, ay] = actor.get_transformed_position();
+            const [aw, ah] = actor.get_transformed_size();
+            return x >= ax && x <= ax + aw && y >= ay && y <= ay + ah;
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _closeContextMenu() {
+        if (this._ctxMenu) {
+            try { this._ctxMenu.remove_all_transitions(); } catch (_e) { /* ignore */ }
+            try { this._ctxMenu.destroy(); } catch (_e) { /* ignore */ }
+            this._ctxMenu = null;
+        }
+    }
+
+    _runAppAsAdmin(app) {
+        const argv = buildAdminExecArgv(app);
+        if (!argv || argv.length === 0)
+            return false;
+        try {
+            GLib.spawn_async(null, argv, null, GLib.SpawnFlags.SEARCH_PATH, null);
+            return true;
+        } catch (e) {
+            logError(e, `[Aero7-Glass] Run as administrator failed for ${app?.get_id?.() || 'app'}`);
+            return false;
+        }
+    }
+
+    _openAppFileLocation(app) {
+        let targetPath = getDesktopFilePath(app);
+        if (!targetPath) {
+            try {
+                const info = app?.get_app_info?.() || app?.app_info || app;
+                const execBin = info?.get_executable?.();
+                if (execBin) {
+                    targetPath = execBin.startsWith('/')
+                        ? execBin
+                        : GLib.find_program_in_path(execBin);
+                }
+            } catch (_e) {
+                targetPath = null;
+            }
+        }
+        if (!targetPath)
+            return false;
+
+        const dirPath = GLib.path_get_dirname(targetPath);
+        if (!dirPath)
+            return false;
+
+        try {
+            const aeroExplorerBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-explorer']);
+            if (GLib.file_test(aeroExplorerBin, GLib.FileTest.IS_EXECUTABLE)) {
+                GLib.spawn_async(null, [aeroExplorerBin, dirPath], null, GLib.SpawnFlags.DEFAULT, null);
+                return true;
+            }
+            const pathExplorer = GLib.find_program_in_path('aero7-explorer');
+            if (pathExplorer) {
+                GLib.spawn_async(null, [pathExplorer, dirPath], null, GLib.SpawnFlags.DEFAULT, null);
+                return true;
+            }
+            Gio.AppInfo.launch_default_for_uri(this._toFileUri(dirPath), null);
+            return true;
+        } catch (e) {
+            logError(e, `[Aero7-Glass] Open file location failed for ${dirPath}`);
+            return false;
+        }
+    }
+
+    _openAppProperties(app) {
+        const desktopPath = getDesktopFilePath(app);
+        if (desktopPath) {
+            try {
+                const aeroExplorerBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-explorer']);
+                if (GLib.file_test(aeroExplorerBin, GLib.FileTest.IS_EXECUTABLE)) {
+                    GLib.spawn_async(null, [aeroExplorerBin, '--properties', desktopPath], null, GLib.SpawnFlags.DEFAULT, null);
+                    return true;
+                }
+                const pathExplorer = GLib.find_program_in_path('aero7-explorer');
+                if (pathExplorer) {
+                    GLib.spawn_async(null, [pathExplorer, '--properties', desktopPath], null, GLib.SpawnFlags.DEFAULT, null);
+                    return true;
+                }
+            } catch (e) {
+                logError(e, `[Aero7-Glass] Properties launch failed for ${desktopPath}`);
+            }
+        }
+
+        try {
+            const name = app?.get_name?.() || this._t('start.appFallback');
+            const info = app?.get_app_info?.() || app?.app_info || app;
+            const execLine = info?.get_commandline?.() || info?.get_executable?.() || '';
+            const details = [desktopPath, execLine].filter(Boolean).join('\n') || (app?.get_id?.() || '');
+            Main.notify(name, details);
+            return true;
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _executeDirectCommand(rawQuery) {
+        const cmd = String(rawQuery || '').trim();
+        if (!cmd)
+            return false;
+        try {
+            const localRun = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-run']);
+            if (GLib.file_test(localRun, GLib.FileTest.IS_EXECUTABLE)) {
+                GLib.spawn_async(null, [localRun, '--exec', cmd], null, GLib.SpawnFlags.DEFAULT, null);
+                return true;
+            }
+            const pathRun = GLib.find_program_in_path('aero7-run');
+            if (pathRun) {
+                GLib.spawn_async(null, [pathRun, '--exec', cmd], null, GLib.SpawnFlags.DEFAULT, null);
+                return true;
+            }
+        } catch (e) {
+            logError(e, `[Aero7-Glass] Failed to invoke aero7-run --exec for "${cmd}"`);
+        }
+
+        try {
+            if (/^(?:https?|ftps?|mailto|file):/i.test(cmd)) {
+                Gio.AppInfo.launch_default_for_uri(cmd, null);
+                return true;
+            }
+            const expanded = cmd === '~'
+                ? GLib.get_home_dir()
+                : (cmd.startsWith('~/') ? GLib.build_filenamev([GLib.get_home_dir(), cmd.slice(2)]) : cmd);
+            if (expanded.startsWith('/') && GLib.file_test(expanded, GLib.FileTest.EXISTS)) {
+                if (GLib.file_test(expanded, GLib.FileTest.IS_DIR)) {
+                    const aeroExplorerBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-explorer']);
+                    if (GLib.file_test(aeroExplorerBin, GLib.FileTest.IS_EXECUTABLE)) {
+                        GLib.spawn_async(null, [aeroExplorerBin, expanded], null, GLib.SpawnFlags.DEFAULT, null);
+                        return true;
+                    }
+                }
+                Gio.AppInfo.launch_default_for_uri(this._toFileUri(expanded), null);
+                return true;
+            }
+            GLib.spawn_command_line_async(cmd);
+            return true;
+        } catch (e) {
+            logError(e, `[Aero7-Glass] Direct command execution fallback failed for "${cmd}"`);
+            return false;
+        }
+    }
+
+    _openAppContextMenu(app, anchorBtn, event = null) {
+        if (!app)
+            return;
+        this._closeContextMenu();
+        this._closePowerMenu();
+        this._cancelAppDrag();
+
+        const appId = app.get_id?.() || '';
+        const pinnedToStart = appId ? isAppPinnedToStartMenu(this._settings, appId) : false;
+        const pinnedToTaskbar = appId ? Boolean(AppFavorites.getAppFavorites()?.isFavorite?.(appId)) : false;
+
+        const menu = new St.BoxLayout({
+            style_class: 'aero7-start-ctx-menu',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+        });
+
+        const entries = [
+            {
+                label: this._t('start.ctxOpen'),
+                primary: true,
+                fn: () => {
+                    this.close();
+                    this._launchApp(app);
+                },
+            },
+            {
+                label: this._t('start.ctxRunAdmin'),
+                fn: () => {
+                    this.close();
+                    this._runAppAsAdmin(app);
+                },
+            },
+        ];
+
+        if (appId) {
+            entries.push({ sep: true });
+            entries.push({
+                label: pinnedToStart ? this._t('start.ctxUnpinStart') : this._t('start.ctxPinStart'),
+                fn: () => {
+                    this._closeContextMenu();
+                    if (pinnedToStart)
+                        unpinAppFromStartMenu(this._settings, appId);
+                    else
+                        pinAppToStartMenu(this._settings, appId);
+                    this._populateApps(this._searchEntry?.get_text?.() || '', true);
+                },
+            });
+            entries.push({
+                label: pinnedToTaskbar ? this._t('start.ctxUnpinTaskbar') : this._t('start.ctxPinTaskbar'),
+                fn: () => {
+                    this._closeContextMenu();
+                    setAppPinnedSilently(appId, !pinnedToTaskbar);
+                },
+            });
+        }
+
+        entries.push({ sep: true });
+        entries.push({
+            label: this._t('start.ctxOpenLocation'),
+            fn: () => {
+                this.close();
+                this._openAppFileLocation(app);
+            },
+        });
+        entries.push({
+            label: this._t('start.ctxProperties'),
+            fn: () => {
+                this.close();
+                this._openAppProperties(app);
+            },
+        });
+
+        for (const item of entries) {
+            if (item.sep) {
+                menu.add_child(new St.Widget({
+                    style_class: 'aero7-power-menu-sep',
+                    x_expand: true,
+                }));
+                continue;
+            }
+            const lbl = new St.Label({
+                text: item.label,
+                x_align: Clutter.ActorAlign.START,
+                y_align: Clutter.ActorAlign.CENTER,
+                style: item.primary ? 'font-weight: bold;' : '',
+            });
+            const btn = new St.Button({
+                style_class: 'aero7-start-ctx-item',
+                x_expand: true,
+                x_align: Clutter.ActorAlign.FILL,
+                child: lbl,
+            });
+            btn.connect('clicked', () => {
+                try {
+                    item.fn();
+                } catch (e) {
+                    logError(e, `[Aero7-Glass] Start Menu context action failed: ${item.label}`);
+                }
+            });
+            menu.add_child(btn);
+        }
+
+        this._ctxMenu = menu;
+        (this._modalLayer || Main.uiGroup).add_child(menu);
+
+        let px = 0;
+        let py = 0;
+        if (event && typeof event.get_coords === 'function') {
+            [px, py] = event.get_coords();
+        } else if (anchorBtn && !anchorBtn.is_finalized?.()) {
+            const [ax, ay] = anchorBtn.get_transformed_position();
+            const [aw, ah] = anchorBtn.get_transformed_size();
+            px = ax + Math.round(aw * 0.5);
+            py = ay + Math.round(ah * 0.5);
+        }
+
+        const monitor = this._activeMonitor || Main.layoutManager.primaryMonitor;
+        const monMetrics = monitor ? getMonitorMetrics(monitor, this._settings) : null;
+        const barH = (monitor && monMetrics && monitorHasTaskbar(monitor, this._settings))
+            ? monMetrics.taskbarHeight
+            : 0;
+
+        const [, natW] = menu.get_preferred_width(-1);
+        const [, natH] = menu.get_preferred_height(-1);
+        const menuW = Math.max(196, Math.ceil(natW));
+        const menuH = Math.ceil(natH);
+
+        let finalX = Math.round(px + 2);
+        let finalY = Math.round(py + 2);
+        if (monitor) {
+            if (finalX + menuW > monitor.x + monitor.width - 6)
+                finalX = Math.round(px - menuW - 2);
+            if (finalY + menuH > monitor.y + monitor.height - barH - 6)
+                finalY = Math.round(py - menuH - 2);
+            finalX = Math.max(monitor.x + 6, Math.min(finalX, monitor.x + monitor.width - menuW - 6));
+            finalY = Math.max(monitor.y + 6, Math.min(finalY, monitor.y + monitor.height - barH - menuH - 6));
+        }
+
+        menu.set_position(finalX, finalY);
+        menu.opacity = 0;
+        menu.ease({
+            opacity: 255,
+            duration: 75,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+    }
+
+    _beginAppDragCandidate(app, btn, isPinned, event) {
+        const appId = app?.get_id?.() || '';
+        if (!appId || !event || typeof event.get_coords !== 'function')
+            return;
+        this._cancelAppDrag();
+        const [startX, startY] = event.get_coords();
+        this._dragState = {
+            app,
+            appId,
+            sourceBtn: btn,
+            isPinned: Boolean(isPinned),
+            startX,
+            startY,
+            active: false,
+            ghost: null,
+            dropIndicator: null,
+            targetIdx: -1,
+        };
+    }
+
+    _updateAppDrag(evX, evY) {
+        const drag = this._dragState;
+        if (!drag || !this._appListBox || this._appListBox.is_finalized?.())
+            return false;
+
+        if (!drag.active) {
+            const dist = Math.hypot(evX - drag.startX, evY - drag.startY);
+            if (dist < 6)
+                return false;
+            drag.active = true;
+            this._closeContextMenu();
+
+            const ghostRow = new St.BoxLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                style: 'background-color: rgba(235, 245, 255, 0.94); border: 1px solid #7da2ce; border-radius: 3px; padding: 3px 10px 3px 6px; spacing: 8px;',
+                reactive: false,
+            });
+            ghostRow.add_child(this._createAppIcon(drag.app, Math.max(20, Math.round((this._appIconSize || 34) * 0.65))));
+            const ghostLbl = new St.Label({
+                text: drag.app.get_name?.() || this._t('start.appFallback'),
+                style: 'color: #1b1b1b; font-size: 9pt;',
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            ghostRow.add_child(ghostLbl);
+            ghostRow.opacity = 215;
+            (this._modalLayer || Main.uiGroup).add_child(ghostRow);
+            drag.ghost = ghostRow;
+
+            const indicator = new St.Widget({
+                height: 2,
+                style: 'background-color: #2b7bd6; border-radius: 1px;',
+                reactive: false,
+                visible: false,
+            });
+            (this._modalLayer || Main.uiGroup).add_child(indicator);
+            drag.dropIndicator = indicator;
+        }
+
+        if (drag.ghost && !drag.ghost.is_finalized?.())
+            drag.ghost.set_position(Math.round(evX + 10), Math.round(evY - 14));
+
+        const [listX, listY] = this._appListBox.get_transformed_position();
+        const [listW] = this._appListBox.get_transformed_size();
+        const inHorizontal = evX >= listX - 24 && evX <= listX + listW + 24;
+
+        let dropTop = listY - 8;
+        let dropBottom = listY + 56;
+        if (this._pinnedSepActor && !this._pinnedSepActor.is_finalized?.()) {
+            const [, sepY] = this._pinnedSepActor.get_transformed_position();
+            const [, sepH] = this._pinnedSepActor.get_transformed_size();
+            dropBottom = sepY + sepH + 14;
+        } else if (this._pinnedRows.length > 0) {
+            const lastBtn = this._pinnedRows[this._pinnedRows.length - 1]?.btn;
+            if (lastBtn && !lastBtn.is_finalized?.()) {
+                const [, ly] = lastBtn.get_transformed_position();
+                const [, lh] = lastBtn.get_transformed_size();
+                dropBottom = ly + lh + 14;
+            }
+        }
+
+        if (inHorizontal && evY >= dropTop && evY <= dropBottom) {
+            let targetIdx = this._pinnedRows.length;
+            let lineY = listY + 2;
+            for (let i = 0; i < this._pinnedRows.length; i++) {
+                const rowBtn = this._pinnedRows[i]?.btn;
+                if (!rowBtn || rowBtn.is_finalized?.())
+                    continue;
+                const [, ry] = rowBtn.get_transformed_position();
+                const [, rh] = rowBtn.get_transformed_size();
+                if (evY < ry + rh * 0.5) {
+                    targetIdx = i;
+                    lineY = ry;
+                    break;
+                }
+                lineY = ry + rh;
+            }
+            drag.targetIdx = targetIdx;
+            if (drag.dropIndicator && !drag.dropIndicator.is_finalized?.()) {
+                drag.dropIndicator.width = Math.max(40, Math.round(listW - 8));
+                drag.dropIndicator.set_position(Math.round(listX + 4), Math.round(lineY - 1));
+                drag.dropIndicator.show();
+            }
+        } else {
+            drag.targetIdx = -1;
+            if (drag.dropIndicator && !drag.dropIndicator.is_finalized?.())
+                drag.dropIndicator.hide();
+        }
+        return true;
+    }
+
+    _finishAppDrag() {
+        const drag = this._dragState;
+        if (!drag)
+            return false;
+        const { appId, isPinned, active, targetIdx } = drag;
+        this._cancelAppDrag();
+        if (!active)
+            return false;
+
+        if (targetIdx >= 0 && appId) {
+            const changed = isPinned
+                ? reorderStartPinned(this._settings, appId, targetIdx)
+                : pinAppToStartMenu(this._settings, appId, targetIdx);
+            if (changed && this._isOpen && !this._destroyed)
+                this._populateApps('');
+        }
+        return true;
+    }
+
+    _cancelAppDrag() {
+        const drag = this._dragState;
+        this._dragState = null;
+        if (!drag)
+            return;
+        if (drag.ghost) {
+            try { drag.ghost.destroy(); } catch (_e) { /* ignore */ }
+        }
+        if (drag.dropIndicator) {
+            try { drag.dropIndicator.destroy(); } catch (_e) { /* ignore */ }
+        }
+    }
+
+    _toggleAllProgramsFolder(folderId) {
+        if (!folderId)
+            return;
+        if (this._expandedFolders.has(folderId))
+            this._expandedFolders.delete(folderId);
+        else
+            this._expandedFolders.add(folderId);
+        this._populateApps(this._searchEntry?.get_text?.() || '', true);
+    }
+
+    _addFolderRow(folder, isExpanded, hasNewChild = false) {
+        const row = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+        });
+        const iconSize = this._allProgIconSize || 20;
+        const folderIcon = new St.Icon({
+            icon_name: isExpanded ? 'folder-open' : 'folder',
+            icon_size: iconSize,
+            style_class: 'aero7-start-app-icon aero7-start-allprog-icon',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        row.add_child(folderIcon);
+
+        const label = new St.Label({
+            style_class: 'aero7-start-app-label aero7-start-allprog-label',
+            text: this._t(folder.labelKey),
+            y_align: Clutter.ActorAlign.CENTER,
+            x_expand: true,
+        });
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        row.add_child(label);
+
+        const chevron = new St.Icon({
+            icon_name: isExpanded ? 'pan-down-symbolic' : 'pan-end-symbolic',
+            icon_size: Math.max(11, Math.round(iconSize * 0.62)),
+            y_align: Clutter.ActorAlign.CENTER,
+            style: 'color: #4f647a;',
+        });
+        row.add_child(chevron);
+
+        const activate = () => this._toggleAllProgramsFolder(folder.id);
+        const btn = new St.Button({
+            style_class: (!isExpanded && hasNewChild)
+                ? 'aero7-start-folder-row aero7-start-new-program'
+                : 'aero7-start-folder-row',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            child: row,
+        });
+        btn._aeroFolderId = folder.id;
+        btn._aeroActivate = activate;
+        btn.connect('clicked', activate);
+        this._appListBox.add_child(btn);
+        this._activatableRows.push(btn);
+        return btn;
+    }
+
     _addSearchGroupHeader(text) {
         this._appListBox.add_child(new St.Label({
             style_class: 'aero7-start-group-header',
@@ -2574,7 +3136,13 @@ export class AeroStartMenu {
         }));
     }
 
-    _addAppRow(app, compact = false) {
+    _addAppRow(app, compact = false, opts = null) {
+        const options = opts && typeof opts === 'object' ? opts : {};
+        const extraClass = typeof options.extraClass === 'string' ? options.extraClass.trim() : '';
+        const highlightQuery = typeof options.highlightQuery === 'string' ? options.highlightQuery : '';
+        const isPinned = Boolean(options.isPinned);
+        const draggable = Boolean(options.draggable);
+
         const row = new St.BoxLayout({
             orientation: Clutter.Orientation.HORIZONTAL,
             x_expand: true,
@@ -2584,32 +3152,59 @@ export class AeroStartMenu {
         icon.add_style_class_name(compact ? 'aero7-start-app-icon aero7-start-allprog-icon' : 'aero7-start-app-icon');
         row.add_child(icon);
 
+        const appName = resolveLocalizedAppName(app, getThemeLang(this._settings)) || app.get_name?.() || this._t('start.appFallback');
         const label = new St.Label({
             style_class: compact ? 'aero7-start-app-label aero7-start-allprog-label' : 'aero7-start-app-label',
-            text: app.get_name?.() || this._t('start.appFallback'),
+            text: appName,
             y_align: Clutter.ActorAlign.CENTER,
             x_expand: true,
         });
         label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        if (highlightQuery) {
+            try {
+                label.clutter_text.set_markup(highlightMatchMarkup(appName, highlightQuery));
+            } catch (_e) {
+                label.text = appName;
+            }
+        }
         row.add_child(label);
 
         const activate = () => {
+            if (this._dragState?.active)
+                return;
             this.close();
             this._launchApp(app);
         };
+        const styleClasses = [compact ? 'aero7-start-app-btn aero7-start-allprog-btn' : 'aero7-start-app-btn'];
+        if (extraClass)
+            styleClasses.push(extraClass);
+        if (!isPinned && this._mfuStore?.isNewlyInstalled(app))
+            styleClasses.push('aero7-start-new-program');
+
         const btn = new St.Button({
-            style_class: compact ? 'aero7-start-app-btn aero7-start-allprog-btn' : 'aero7-start-app-btn',
+            style_class: styleClasses.join(' '),
             x_expand: true,
             child: row,
         });
         btn._aeroApp = app;
         btn._aeroActivate = activate;
+        btn.connect('button-press-event', (_actor, event) => {
+            const button = event.get_button();
+            if (button === 3) {
+                this._openAppContextMenu(app, btn, event);
+                return Clutter.EVENT_STOP;
+            }
+            if (button === 1 && draggable)
+                this._beginAppDragCandidate(app, btn, isPinned, event);
+            return Clutter.EVENT_PROPAGATE;
+        });
         btn.connect('clicked', activate);
         this._appListBox.add_child(btn);
         this._activatableRows.push(btn);
+        return btn;
     }
 
-    _addActionResultRow({ iconName, gicon = null, title, subtitle = null, onActivate }) {
+    _addActionResultRow({ iconName, gicon = null, title, subtitle = null, highlightQuery = '', onActivate }) {
         const row = new St.BoxLayout({
             orientation: Clutter.Orientation.HORIZONTAL,
             x_expand: true,
@@ -2637,6 +3232,13 @@ export class AeroStartMenu {
             x_align: Clutter.ActorAlign.START,
         });
         titleLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        if (highlightQuery) {
+            try {
+                titleLbl.clutter_text.set_markup(highlightMatchMarkup(title, highlightQuery));
+            } catch (_e) {
+                titleLbl.text = title;
+            }
+        }
         textCol.add_child(titleLbl);
 
         if (subtitle) {
@@ -2725,6 +3327,11 @@ export class AeroStartMenu {
     }
 
     _activateSelectedOrFirstRow() {
+        const rawQuery = (this._searchEntry?.get_text?.() || '').trim();
+        if (this._searchDebounceId) {
+            this._clearSearchDebounce();
+            this._populateApps(rawQuery);
+        }
         if (this._selectedRowIdx >= 0 && this._selectedRowIdx < this._activatableRows.length) {
             const selected = this._activatableRows[this._selectedRowIdx];
             if (selected && typeof selected._aeroActivate === 'function') {
@@ -2734,6 +3341,11 @@ export class AeroStartMenu {
         }
         if (this._activatableRows.length > 0 && typeof this._activatableRows[0]._aeroActivate === 'function') {
             this._activatableRows[0]._aeroActivate();
+            return;
+        }
+        if (rawQuery.length > 0 && isDirectRunQuery(rawQuery)) {
+            this.close();
+            this._executeDirectCommand(rawQuery);
             return;
         }
         if (!this._appListBox)
@@ -3284,14 +3896,22 @@ export class AeroStartMenu {
         cr.$dispose();
     }
 
-    _populateApps(query) {
+    _populateApps(query, preserveScroll = false) {
         if (!this._appListBox)
             return;
+        this._closeContextMenu();
+        this._cancelAppDrag();
+        const prevVadj = this._getAppScrollVAdjustment();
+        const savedScrollY = (preserveScroll && prevVadj) ? prevVadj.value : 0;
+
         this._appListBox.destroy_all_children();
         this._activatableRows = [];
         this._selectedRowIdx = -1;
+        this._pinnedRows = [];
+        this._pinnedSepActor = null;
 
-        const trimmed = (query || '').trim().toLowerCase();
+        const rawQuery = (query || '').trim();
+        const trimmed = rawQuery.toLowerCase();
         if (this._appScroll) {
             const allowScroll = this._showAllPrograms || trimmed.length > 0;
             const vPolicy = allowScroll
@@ -3302,23 +3922,30 @@ export class AeroStartMenu {
             else
                 this._appScroll.vscrollbar_policy = vPolicy;
             const vadj = this._getAppScrollVAdjustment();
-            if (vadj)
+            if (vadj && !preserveScroll)
                 vadj.set_value(0);
         }
         try {
-            this._populateAppsContent(trimmed);
+            this._populateAppsContent(trimmed, rawQuery);
             if (trimmed.length > 0 && this._activatableRows.length > 0)
                 this._setSelectedRow(0, false);
         } finally {
             const vadj = this._getAppScrollVAdjustment();
-            if (vadj)
-                vadj.set_value(0);
+            if (vadj) {
+                if (preserveScroll) {
+                    const maxScroll = Math.max(0, (vadj.upper || 0) - (vadj.page_size || 0));
+                    vadj.set_value(Math.max(0, Math.min(maxScroll, savedScrollY)));
+                } else {
+                    vadj.set_value(0);
+                }
+            }
             this._appScroll?.queue_relayout?.();
             this._scheduleWin7ScrollbarSync();
         }
     }
 
-    _populateAppsContent(trimmed) {
+    _populateAppsContent(trimmed, rawQuery = '') {
+        const displayQuery = rawQuery || trimmed;
         const resolveShellApps = (infos) => {
             const out = [];
             for (const info of infos) {
@@ -3331,7 +3958,7 @@ export class AeroStartMenu {
             return out;
         };
 
-        // 1. Live Grouped Search: Programs + Control Panel Sub-Pages + Desktop/Documents Files
+        // 1. Live Grouped Search: Direct Run + Bold-Highlighted Programs + Control Panel + Files (SM-04)
         if (trimmed.length > 0) {
             const allApps = resolveShellApps(this._appSystem.get_installed());
             const matchedApps = allApps.filter(a => {
@@ -3353,10 +3980,11 @@ export class AeroStartMenu {
                 .filter(f => f.nameLower.includes(trimmed))
                 .slice(0, 6);
 
-            const hasSecondary = matchedPages.length > 0 || matchedFiles.length > 0;
+            const directRun = isDirectRunQuery(displayQuery);
+            const hasSecondary = matchedPages.length > 0 || matchedFiles.length > 0 || directRun;
             const shownApps = matchedApps.slice(0, hasSecondary ? 8 : 20);
 
-            if (shownApps.length === 0 && matchedPages.length === 0 && matchedFiles.length === 0) {
+            if (!directRun && shownApps.length === 0 && matchedPages.length === 0 && matchedFiles.length === 0) {
                 this._appListBox.add_child(new St.Label({
                     style_class: 'aero7-start-empty-label',
                     text: this._t('start.noMatch'),
@@ -3364,12 +3992,37 @@ export class AeroStartMenu {
                 return;
             }
 
+            const directRunFirst = directRun && (
+                shownApps.length === 0 ||
+                displayQuery.includes('/') ||
+                displayQuery.startsWith('~') ||
+                displayQuery.includes(':') ||
+                /\s/.test(displayQuery) ||
+                /\.(?:cpl|msc|exe)$/i.test(displayQuery)
+            );
+
+            const addDirectRunSection = () => {
+                this._addSearchGroupHeader(this._t('start.runCommand'));
+                this._addActionResultRow({
+                    iconName: 'system-run',
+                    title: displayQuery,
+                    subtitle: this._t('start.runCommand'),
+                    onActivate: () => this._executeDirectCommand(displayQuery),
+                });
+            };
+
+            if (directRun && directRunFirst)
+                addDirectRunSection();
+
             if (shownApps.length > 0) {
                 if (hasSecondary)
                     this._addSearchGroupHeader(this._t('start.searchPrograms'));
                 for (const app of shownApps)
-                    this._addAppRow(app);
+                    this._addAppRow(app, false, { highlightQuery: displayQuery });
             }
+
+            if (directRun && !directRunFirst)
+                addDirectRunSection();
 
             if (matchedPages.length > 0) {
                 this._addSearchGroupHeader(this._t('start.searchControlPanel'));
@@ -3378,6 +4031,7 @@ export class AeroStartMenu {
                         iconName: p.icon,
                         title: this._t(p.titleKey),
                         subtitle: this._t('start.controlPanel'),
+                        highlightQuery: displayQuery,
                         onActivate: () => launchControlPanel(p.page),
                     });
                 }
@@ -3397,6 +4051,7 @@ export class AeroStartMenu {
                         gicon,
                         title: entry.name,
                         subtitle: entry.subtitle,
+                        highlightQuery: displayQuery,
                         onActivate: () => this._openSearchFile(entry),
                     });
                 }
@@ -3404,61 +4059,77 @@ export class AeroStartMenu {
             return;
         }
 
-        // 2. All Programs alphabetical listing (compact 16px/20px Win7 rows)
+        // 2. All Programs Hierarchical Expandable/Collapsible Win7 Category Tree (SM-03)
         if (this._showAllPrograms) {
-            const apps = resolveShellApps(this._appSystem.get_installed())
-                .sort((a, b) => (a.get_name?.() || '').localeCompare(b.get_name?.() || ''));
-            if (apps.length === 0) {
+            const apps = resolveShellApps(this._appSystem.get_installed());
+            const tree = buildAllProgramsTree(apps, getThemeLang(this._settings));
+            if (tree.topApps.length === 0 && tree.folders.length === 0) {
                 this._appListBox.add_child(new St.Label({
                     style_class: 'aero7-start-empty-label',
                     text: this._t('start.noMatch'),
                 }));
                 return;
             }
-            for (const app of apps)
+            for (const app of tree.topApps)
                 this._addAppRow(app, true);
+
+            for (const folder of tree.folders) {
+                const isExpanded = this._expandedFolders.has(folder.id);
+                const hasNewChild = folder.apps.some(a => this._mfuStore?.isNewlyInstalled(a));
+                this._addFolderRow(folder, isExpanded, hasNewChild);
+                if (isExpanded) {
+                    for (const app of folder.apps)
+                        this._addAppRow(app, true, { extraClass: 'aero7-start-folder-child' });
+                }
+            }
             return;
         }
 
-        // 3. Default Start Menu Left Pane: Clean Win7 Pinned + Recently Used (9-10 items, no blue header, no scrollbar)
+        // 3. Default Start Menu Left Pane: Independent Pinned + Frequency-Weighted MFU + New-Program Highlight (SM-02)
         const targetTotal = this._defaultAppCap || 10;
         const seen = new Set();
 
-        const rawFavs = AppFavorites.getAppFavorites().getFavorites().filter(a => {
-            const id = a?.get_id?.();
+        const pinnedIds = getStartPinnedIds(this._settings);
+        const resolvedPinned = [];
+        for (const id of pinnedIds) {
             if (!id || seen.has(id))
-                return false;
-            seen.add(id);
-            return true;
-        });
-
-        const recentResolved = [];
-        for (const rec of this._recentApps) {
-            if (recentResolved.length >= RECENT_APPS_DISPLAY_MAX)
-                break;
-            const app = this._appSystem.lookup_app(rec.id);
+                continue;
+            const app = this._appSystem.lookup_app(id);
             if (!app || (typeof app.should_show === 'function' && !app.should_show()))
                 continue;
-            const id = app.get_id?.() || rec.id;
-            if (seen.has(id))
+            const actualId = app.get_id?.() || id;
+            if (seen.has(actualId))
                 continue;
-            seen.add(id);
-            recentResolved.push(app);
+            seen.add(actualId);
+            resolvedPinned.push(app);
         }
 
-        const pinnedCap = Math.max(1, targetTotal - Math.min(recentResolved.length, 4));
-        const pinnedApps = rawFavs.slice(0, pinnedCap);
-        const recentCap = Math.max(0, targetTotal - pinnedApps.length);
-        const recentShown = recentResolved.slice(0, recentCap);
-
-        const neededExtras = Math.max(0, targetTotal - pinnedApps.length - recentShown.length);
-        const extras = neededExtras > 0
-            ? resolveShellApps(this._appSystem.get_installed())
-                .filter(a => !seen.has(a.get_id?.()))
-                .slice(0, neededExtras)
+        const mfuResolved = this._mfuStore
+            ? this._mfuStore.getRankedApps(this._appSystem, seen, RECENT_APPS_DISPLAY_MAX)
             : [];
 
-        const lowerApps = [...recentShown, ...extras];
+        const pinnedCap = Math.max(1, targetTotal - Math.min(mfuResolved.length, 4));
+        const pinnedApps = resolvedPinned.slice(0, pinnedCap);
+        const mfuCap = Math.max(0, targetTotal - pinnedApps.length);
+        const mfuShown = mfuResolved.slice(0, mfuCap);
+
+        const neededExtras = Math.max(0, targetTotal - pinnedApps.length - mfuShown.length);
+        let extras = [];
+        if (neededExtras > 0) {
+            const candidates = resolveShellApps(this._appSystem.get_installed())
+                .filter(a => !seen.has(a.get_id?.()));
+            const newlyInstalled = [];
+            const regular = [];
+            for (const app of candidates) {
+                if (this._mfuStore?.isNewlyInstalled(app))
+                    newlyInstalled.push(app);
+                else
+                    regular.push(app);
+            }
+            extras = [...newlyInstalled, ...regular].slice(0, neededExtras);
+        }
+
+        const lowerApps = [...mfuShown, ...extras];
         if (pinnedApps.length === 0 && lowerApps.length === 0) {
             this._appListBox.add_child(new St.Label({
                 style_class: 'aero7-start-empty-label',
@@ -3467,24 +4138,38 @@ export class AeroStartMenu {
             return;
         }
 
-        for (const app of pinnedApps)
-            this._addAppRow(app);
+        for (const app of pinnedApps) {
+            const btn = this._addAppRow(app, false, { isPinned: true, draggable: true });
+            this._pinnedRows.push({ btn, appId: app.get_id?.() || '' });
+        }
 
         if (pinnedApps.length > 0 && lowerApps.length > 0) {
-            this._appListBox.add_child(new St.Widget({
+            const sep = new St.Widget({
                 style_class: 'aero7-start-left-sep',
                 x_expand: true,
-            }));
+            });
+            this._pinnedSepActor = sep;
+            this._appListBox.add_child(sep);
         }
 
         for (const app of lowerApps)
-            this._addAppRow(app);
+            this._addAppRow(app, false, { isPinned: false, draggable: true });
     }
 
     destroy() {
         this._destroyed = true;
         this._clearSearchDebounce();
         this._cancelSearchFileScan();
+        this._closeContextMenu();
+        this._cancelAppDrag();
+        if (this._pinnedSettingsSigId && this._settings) {
+            try { this._settings.disconnect(this._pinnedSettingsSigId); } catch (_e) { /* ignore */ }
+            this._pinnedSettingsSigId = 0;
+        }
+        if (this._mfuStore) {
+            try { this._mfuStore.destroy(); } catch (_e) { /* ignore */ }
+            this._mfuStore = null;
+        }
         if (this._monitorsChangedId) {
             try { Main.layoutManager.disconnect(this._monitorsChangedId); } catch (_e) { /* ignore */ }
             this._monitorsChangedId = 0;
