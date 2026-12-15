@@ -1,14 +1,16 @@
 # Aero7 Glass Suite 总开发路线图（Master Roadmap）
 
-> **当前版本**：**`v1.8.0 + M19–M24`（Win7 Aero Glass 96.19% 功能覆盖率 + 裸金属重登双机视觉/60fps 动效精修收官）** ｜ **更新日期**：2026-12-15  
-> **目标平台**：AlmaLinux 10.3 / EL10 & Fedora（GNOME Shell 47–49 / Mutter 49.4 / Wayland / GTK 4.16 / Libadwaita 1.6 / GDM 47）  
+> **当前版本**：**`v1.8.0 + M19–M24`（GNOME 主线 96.19% 收官）+ `aero7-dwm v0.3.0`（精简 2A 正式立项，PoC-0..3 全通）** ｜ **更新日期**：2026-12-15  
+> **目标平台**：AlmaLinux 10.3 / EL10 & Fedora（双会话共存：GNOME Shell 47–49 / Mutter 49.4 / GTK 4.16 / GDM 47 **＋** 自研 Rust/Smithay `aero7-dwm` Wayland 合成器）  
 > **配套文档**：
 > - [docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)（总开发纲要、并行协作与物理机实测门禁）
+> - [aero7-dwm/ROADMAP.md](aero7-dwm/ROADMAP.md)（**精简 2A `aero7-dwm` 自研 DWM 合成器四阶段正式路线图：M-DWM-0 → M-DWM-4**）
 > - [docs/WIN7_AERO_COVERAGE_MATRIX.md](docs/WIN7_AERO_COVERAGE_MATRIX.md) ｜ [docs/win7_aero_matrix.json](docs/win7_aero_matrix.json)（Windows 7 Aero Glass 90% 功能覆盖率审计矩阵与机器可读账本）
 > - [docs/ROADMAP_ARCHIVE.md](docs/ROADMAP_ARCHIVE.md)（M0–M14 已完结里程碑与 Wave 12 之前历史变更逐字归档）
 > - [ADR-0001](docs/adr/0001-architecture-and-design-locks.md)（永久架构与视觉设计锁 L1–L5）
 > - [ADR-0002](docs/adr/0002-dpi-baseline-and-wave12-remediation.md)（Wave 12 整改决策 L7–L9；L6 已被 ADR-0003 取代）
 > - [ADR-0003](docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（100% 整数物理缩放锁、Win7 125% UI 逻辑基准与独立精选清晰字号 L10–L12）
+> - [ADR-0004](docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（`aero7-dwm` 精简 2A 双会话共存、方案 I 内置模块化壳层与授权跨仓 `aero_dwm_v1` 联动 L13–L16）
 > - [docs/PERFORMANCE_LOG.md](docs/PERFORMANCE_LOG.md)（局域网裸金属物理机性能实测基线台账）
 > - [docs/RELEASE_NOTES_v1.8.md](docs/RELEASE_NOTES_v1.8.md) ｜ [docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md) ｜ [packaging/README.md](packaging/README.md)
 
@@ -33,11 +35,12 @@
   - **M16（渲染管线、动作特效与性能优化专项）**：**已完成并验收（2026-12-14，`M16.1–M16.5` 全量交付物理机实测通过）**
   - **M17（物理机 2K 实测视觉与交互保真精修）**：**全部完成并验收（2026-12-14，`M17.1–M17.4` 全项收口）**（已完成 Aero 大/特大指针系统方案、GTK4 文字锐度修复、任务栏图标悬停左右微边框 1:1 校准、桌面图标悬停/选中框近正方形动态高度与四边等粗边框 1:1 校准）
   - **M18（ADR-0003 收口：100% 整数物理缩放锁、Win7 125% UI 逻辑基准与清晰字体管线）**：**全部完成并验收（2026-12-14，`M18.1–M18.4` 全量交付并在局域网裸金属 2K 物理机 `1.0×` 整数缩放实测通过，全仓 270/270 单元测试全绿）**
-  - **M19–M23（Windows 7 Aero Glass 90%+ 规范驱动多模块并行冲刺期）**：**M19–M23 全部 4 期（Wave 1–4）开发与本地全仓 348/348 单元测试已完结（2026-12-15）** — 基于 [WIN7_AERO_COVERAGE_MATRIX.md](docs/WIN7_AERO_COVERAGE_MATRIX.md) 与 Win7 静态/动态/光学自动取证闭环，有效范围覆盖率已从 **`68.52%` → `74.13%` (M19) → `83.77%` (M20) → `92.05%` (M21 🎯 突破 90%) → `96.19%` (M22+M23)**（含平台边界项全量口径亦达 **`91.89%`**，`missing = 0`），正在进入裸金属物理机全量部署、自主重登与双机静态/60fps 动态真机核验阶段。
+  - **M19–M24（Windows 7 Aero Glass 90%+ 规范驱动冲刺 + 裸金属重登双机视觉/60fps 精修）**：**全部完结验收并独立提交（`9d7d94b`，2026-12-15）** — 有效覆盖率跃升至 **`96.19%`**（`missing = 0`，`348/348` 单测全绿，裸金属两次重登 `verify` `failures = 0`）。
+  - **M-DWM（精简 2A：`aero7-dwm/` 自研 Win7 DWM Wayland 合成器正式立项）**：**PoC-0 → PoC-3 裸金属实测全线通关并独立提交（`3e2cec6`，2026-12-15）** — 经 [ADR-0004](docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md) 正式立项进入 **M-DWM-0 → M-DWM-4（Alpha / Beta / RC / GA）** 全面开发期，锁定**方案 I（合成器内模块化 Rust 壳层 + 共享 22 MiB FBO）**与**跨仓 `aero_dwm_v1` 10 大原生应用零侵入联动**，详单见 [aero7-dwm/ROADMAP.md](aero7-dwm/ROADMAP.md)。
 
 ---
 
-## 二、永久架构与视觉设计锁（ADR-0001 / ADR-0002 / ADR-0003）
+## 二、永久架构与视觉设计锁（ADR-0001 / ADR-0002 / ADR-0003 / ADR-0004）
 
 | 锁号 | 来源 | 不可违背约束 |
 | :--- | :--- | :--- |
@@ -53,6 +56,10 @@
 | **L10** | ADR-0003 | **100% 整数物理缩放锁**：锁定 Wayland 物理显示器缩放为 **`100% (1.0×)` 整数直出**，禁用 `scale-monitor-framebuffer` 分数缩放，消除合成器非整数重采样模糊与 2.5×–4× 超采样模糊开销 |
 | **L11** | ADR-0003 | **Win7 125% UI 几何作为 100% 逻辑基准**：Tokens、GTK4/GTK3/Shell/GDM 主题、Shell 扩展（`taskbar-height=50` / `ui-scale-factor=1.25`）、LogonUI 与 10 大原生 GTK4 应用的 UI 像素全部对齐 **Win7 125% 物理标尺** |
 | **L12** | ADR-0003 | **文字显示解耦 + 5 档整数清晰字号 + BYOA 字体管线**：全仓 CSS `font-size` 严守纯净 `9pt` 基准（严禁预乘 `1.25×`），独立由 `text-scaling-factor` 提供 **5 档精确整数 DPI / 像素高度预设**（`100%/12px`、`117%/14px`、`125%/15px (2K 推荐)`、`133%/16px`、`150%/18px`），配合 BYOA `Segoe UI` + `Microsoft YaHei`、`65-aero7-win7-fonts.conf` 分级 Hinting 与 FreeType v40 |
+| **L13** | ADR-0004 | **双桌面会话零破坏共存**：正式立项自研 Rust/Smithay 合成器 `aero7-dwm/`（精简 2A），与 GNOME 49 Aero7 主线在 GDM Win7 LogonUI 并列共存，严禁破坏 GNOME 主线、`potplayer-linux/` 或 `wgestures-linux/` |
+| **L14** | ADR-0004 | **授权跨仓 `aero_dwm_v1` 零侵入联动**：允许在 `src/apps/common/` 落地纯 stdlib 零 pip `aero7_dwm_bridge.py` 并在 `aero7_window.py` 运行期探测 `aero_dwm_manager_v1`，在 `aero7-dwm` 下为 10 大原生 GTK4 应用自动启用真双 Pass 导航栏玻璃延展与原生窗口标志，在 GNOME 49 下静默无操作零回归 |
+| **L15** | ADR-0004 | **双会话单源视觉/光学/配置/5 语言真相**：`aero7-dwm` 与 GNOME 主线共享 ADR-0003 几何标尺、Win7 SP1 标定光学真值（Active `α=0.2582, σ=3.45px` / Backdrop `α=0.0745, σ=2.80px`）、`tokens/aero7-tokens.json`、5 语言 i18n 与用户个性化设置 |
+| **L16** | ADR-0004 | **GTX 750 Ti（2 GiB VRAM / NVIDIA 580）硬预算 + 方案 I 壳层锁**：强制 Explicit Sync、`Xrgb8888`、共享 `22 MiB` Ping-Pong FBO、LRU 64 窗缩略图、零逐帧 `GL_TIMESTAMP`、完整 `OutputDamageTracker`（空闲 GPU `< 2%`、日用显存 `< 450 MiB`）；**壳层锁定方案 I（合成器内模块化 Rust 壳层引擎）** |
 
 ---
 
@@ -210,6 +217,15 @@
 - [x] **M24.3（光学毛玻璃 & 开始菜单比例精修）**：对照 `win7_optics_report.json` 与 3× 局部对比图，柔和化 `glassShader.js` 任务栏顶边 1px 白色内高光（`0.58` 混色 / `0.36` 透明度），提升开始菜单/飞出玻璃蓝宝石通透度（去灰暗泥感），并将开始菜单头像外框调至 Win7 `73px`、壳高 `590px`、时钟飞出外框扩至 `8px`。
 - [x] **M24.4（动效时长 & 原生弹窗细节收口）**：收紧开始菜单开关淡入至 `75ms`、`aeroEffects.js` 最大化/还原至 `175ms` 对齐 Win7 DWM 节奏；修复 `timedate_dialog.py` 日期星期名 5 语言本地化（消除 `(Tuesday)`）与 `aero7_dialogs.py` `winver` 在 `WAYLAND_DISPLAY` 下准确识别 `GNOME 49 (Wayland)`。
 
+### M-DWM（精简 2A 正式立项）：`aero7-dwm` 自研 Win7 DWM Wayland 合成器 — `M-DWM-0 奠基中（PoC-0..3 已通关，详见 aero7-dwm/ROADMAP.md）`
+> **治理与锁定决策（[ADR-0004](docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md) L13–L16）**：在保留 GNOME 49 Aero7 主线（`96.19%`）长期共存的前提下，正式将自研 Rust/Smithay 合成器 `aero7-dwm/` 推进至「日用生产级独立 Win7 DWM 桌面会话」；**壳层进程形态锁定方案 I（合成器内模块化 Rust 壳层 + 共享 22 MiB FBO）**；授权在 `src/apps/common/` 落地零侵入 `aero_dwm_v1` 桥接贯通全部 10 大原生 GTK4 应用。完整轨道拆解与量化门禁见 **[aero7-dwm/ROADMAP.md](aero7-dwm/ROADMAP.md)**。
+- [x] **PoC-0 → PoC-3（技术可行性 Go/No-Go，已独立提交 `3e2cec6`）**：双后端（Winit + GTX 750 Ti DRM/KMS Explicit Sync `74.6Hz`）、自底向上 3-Pass Dual-Kawase FBO 真毛玻璃、`aero_dwm_v1` 94px 连续玻璃演示、75fps GPU 动效与硬件 3D Flip 3D、交互玻璃 Superbar/开始菜单、XWayland `24.1.9` 与 6 路异构生态同屏压测（`74.36 FPS` / `297 MiB` VRAM / `12%` GPU / `9/9` 单测全绿）。
+- [ ] **M-DWM-0.3（Workspace 拆包奠基）**：拆分 `aero7-dwm/` 为 Cargo Workspace（`aero7-dwm-protocol` + 模块化 `aero7-dwm`），将 `state.rs`（`1,314L`）解耦至 `wm/protocols/output/shell`（单文件 `< 800L`）。
+- [ ] **M-DWM-1（Milestone Alpha — 渲染产品化、10 大原生应用贯通与壳层骨架）**：完整 `OutputDamageTracker`（空闲 GPU `< 2%`）、`ext-session-lock-v1` / 多屏 / 级联 Popup；L14 授权 `aero7_dwm_bridge.py` 贯通全部 10 款原生 GTK4 应用（Explorer/ControlPanel `75px` 无缝延展毛玻璃，GNOME 零回归）；真实 PNG/BYOA 壁纸、方案 I 桌面图标层与 5 语言/个性化配置互通；光学反演 `< 3%` / Filmstrip `< ±16ms`。
+- [ ] **M-DWM-2（Milestone Beta — 完整 Win7 日用桌面壳层与系统服务闭环）**：Superbar 完全体（三合并/Aero Peek/MPRIS/Jump List/进度与闪烁/双边停靠）、开始菜单完全体 + 全量 Win7 快捷键 + `Alt+Tab` / `Win+P`、内置 SNI 托盘 + 音量/网络/时钟/电源四大毛玻璃飞出 + 气泡通知、Win7 LogonUI 锁屏 + `systemd --user`/Polkit/音效集成与 `wgestures-linux` 零耦合适配。
+- [ ] **M-DWM-3（Milestone RC — 第三方生态深度适配、Portal 闭环与 4 小时烤机压测）**：`input-method-v2` + `text-input-v3` Fcitx5/IBus 中文输入全生态验收、双向文件拖放、`xdg-desktop-portal-aero7`（PipeWire 录屏/截图 + Win7 文件框）、全屏 Direct Scanout 与 GTX 750 Ti 4 小时连续压测（RSS 波动 `< 5%`、VRAM `< 450 MiB`）。
+- [ ] **M-DWM-4（Milestone GA — `aero7-dwm v1.0.0` 发布与双机视觉终验）**：突破 GNOME 4 项平台边界冲刺 `≥ 98%` Win7 Aero Glass 保真度；`install.sh --with-aero7-dwm` 对称安装回滚、`packaging/aero7-dwm.spec` RPM 与 CI 闭环。
+
 ---
 
 ## 五、活跃并行工作轨道（M19–M23 零冲突分轨矩阵）
@@ -237,7 +253,8 @@
 ## 六、路线图维护与近期变更记录
 
 - **更新时机**：任何里程碑条目完成、拆分或新增重大需求时，执行会话必须在收尾阶段同步勾选状态并简要记录于下表；更早的 Wave 12 之前变更记录（`v1.8.0 / M14` 至首期基线 `9116b8e`）已完整归档至 [docs/ROADMAP_ARCHIVE.md#historical-changelog](docs/ROADMAP_ARCHIVE.md#historical-changelog)。
-- **近期变更历史（M19、M18、M17、M16 & Wave 12）**：
+- **近期变更历史（M-DWM 立项、M19–M24、M18、M17、M16 & Wave 12）**：
+  - `2026-12-15 (精简 2A aero7-dwm 正式立项：PoC-0..3 与 M19–M24 独立提交 + ADR-0004 L13–L16 与方案 I 锁定)`：① 完成 `aero7-dwm/` PoC-0～PoC-3 审阅加固（`Cargo.lock`、`*.rs` LF、0 `.unwrap()`、`dwm_ops.ps1` base64/PID-1 KMS）并独立提交 `3e2cec6`；② 将 GNOME 49 主线 M19–M24（`96.19%` 覆盖率、`348/348` 单测全绿）整理为独立提交 `9d7d94b`；③ 正式批准并落盘 [ADR-0004](docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13 双会话零破坏共存、L14 授权 `src/apps/common/` 零侵入 `aero_dwm_v1` 10 大原生应用联动、L15 单源视觉/配置/5 语言、L16 GTX 750 Ti 硬预算 + **方案 I 合成器内模块化 Rust 壳层**），同步修订 [docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)、根 `ROADMAP.md` 并建立四阶段执行真相源 [aero7-dwm/ROADMAP.md](aero7-dwm/ROADMAP.md)（M-DWM-0 → M-DWM-4）。
   - `2026-12-15 (M24 裸金属全量部署、自主注销重登与 Win7 双机静态/60fps 动效审计精修收官)`：在局域网裸金属物理机完成 M19–M23 全量 `--with-gdm` 部署并优雅注销桌面会话、抓拍验证真实 GDM Win7 LogonUI 后自主重登激活全部新版 Wayland ESM 模块（`org.aero7.ShellBridge` 在线、`Scale: 1.0`、5 项在线宿主服务零中断）；对标 Win7 SP1（`2560×1440 @ 125%`）完成 14 组静态场景、2×/3× 像素局部放大与 6 组 60fps 双机 Filmstrip 审计，并立即立项执行 **M24（M24.1–M24.4）**：① 清零开始菜单刚部署时的 6 项橙色新程序误报并实现 `resolveLocalizedAppName()` `.desktop` 5 语言实时中文应用名对齐；② 将 `Win+P` 浮层升级至 10px 透亮毛玻璃外框 + 4 张全高卡片 + 竖向细分隔线 + 80ms 淡入（`within_8px` 像素一致率 `+10.15 pt`，60fps 实测活跃时长 `16.7ms` 对齐 Win7 `25.3ms`）；③ 柔和化任务栏顶边 1px 白色内高光、提升开始菜单/飞出玻璃蓝宝石通透度并校准 73px 头像/590px 菜单高/8px 时钟飞出框；④ 收紧开始菜单（75ms）与最大化/还原（175ms）动效，修复 `timedate.cpl` 星期名 5 语言本地化与 `winver` `WAYLAND_DISPLAY` 会话探测；同步物理机再次重登复验 `verify` `failures=0`、`journalctl` 0 错 0 警，详录见 [docs/PERFORMANCE_LOG.md](docs/PERFORMANCE_LOG.md)。
   - `2026-12-15 (Wave 2–4 M20–M23 全量多轨并发收口：Win7 Aero Glass 有效覆盖率 74.13% → 96.19%，348/348 单测全绿)`：按 Gate 0/1 稳健逐期完成 **Wave 2 (`M20`)**、**Wave 3 (`M21`)** 与 **Wave 4 (`M22 + M23`)** 共 13 条零冲突并行轨道：① **M20** 落地 `taskbarLauncherEntry.js` / `mprisThumbnailBar.js` / `iconDominantColor.js` / `balloonTip.js` / `wallpaperSlideshow.js`、Jump List XBEL/Tasks/单条目固定、窗口层叠/堆叠/并排排列、3 层叠片/拖拽重排/底顶停靠/自动隐藏/小图标/多行调高及原生 3 标签 `taskbar_props_dialog.py`（覆盖率 `83.77%`）；② **M21** 按 Win7 `UxTheme.dll` 毫秒实测落地 2000ms 默认按钮蓝光脉冲呼吸、Win7 浅灰渐变 Tooltip、焦点虚线框、GTK3 进度条扫光与 `.paused/.error`、公共 `aero7_dialogs.py`（`Aero7TaskDialog` / `winver`）与 `aero7_controls.py`、`startMenuTree.js` 分类折叠树/6 项右键/独立置顶与 72h 新程序高亮/Pango 加粗搜索及 `aero7_run.py` 别名提权升级（覆盖率 **`92.05%` 🎯 突破 90%**）；③ **M22+M23** 落地 `org.aero7.ShellBridge` Wayland 窗口管理 D-Bus 桥接、Explorer 偏好持久化/撤销栈/递归绿条搜索/内联 F2/`open_with_dialog.py`/多选属性、TaskMgr Win10 锁内 `Always on top`/`Hide when minimized` SNI/选择列/多维百分比、原生 `timedate_dialog.py`/`keyboard_dialog.py`/`fontview_dialog.py`（含 `aero7-fontview` 对称安装与 MIME）、时钟飞出三级日历缩放与 7 大经典附件终极打磨（覆盖率跃升至 **`96.19%`**，`missing=0`，全仓 `preflight.py --strict-i18n` 0 错 0 警、`348/348` 单元测试全绿）。
   - `2026-12-15 (建立 Win7 90% 覆盖率规范矩阵 + 静态/动态/光学 Oracle 闭环 + Wave 1 M19 三轨并行收口：覆盖率 68.52% → 74.13%)`：① 落地 [docs/win7_aero_matrix.json](docs/win7_aero_matrix.json)、[docs/WIN7_AERO_COVERAGE_MATRIX.md](docs/WIN7_AERO_COVERAGE_MATRIX.md) 与 `win7_coverage_report.py`，将 Aero7 主套件按官方 WUXG/DWM/Win7 手册拆为 6 大域 57 有效项（+4 平台边界）并冻结 M19–M23 冲刺路线图；② 落地零第三方依赖的 Win7 Oracle（`win7_oracle.cs`）、纯 stdlib 图像对比/Filmstrip/玻璃光学反演分析器（`visual_diff.py`）与 `remote_ops.ps1` 60fps 裸金属动态采集闭环，实测直读 Win7 `UxTheme.dll` 毫秒过渡（PushButton `225/1000/150/1000ms`）与 DWM Active/Backdrop 光学反演（$\alpha \approx 0.258 / 0.075$、$\sigma \approx 3.45 / 2.8\text{ px}$）；③ 按 Gate 0 契约（[docs/M19_DWM_SHORTCUTS_CONTRACT.md](docs/M19_DWM_SHORTCUTS_CONTRACT.md)）三轨零冲突并行交付 **M19（M19.1–M19.3）**：最大化/还原 195ms DWM 玻璃过渡、垂直拉伸与 `Win+Down` 二段最小化、`Win+Space` Aero Peek 与最小化窗实体预览、Flip 3D 按住释放与 `Win+Ctrl+Tab`、`Alt+Esc` 瞬时 Z-Order 轮换、`win7Shortcuts.js` 全套 `Win+1..9/T/B/Home/D/M/Pause/G` 以及 1:1 `882×186@125%` `displaySwitchFlyout.js` (`Win+P` + Mutter `DisplayConfig` D-Bus)；④ 新增 `tests/test_win7_oracle_and_coverage.py`（4/4）与 `tests/test_m19_dwm_and_shortcuts.py`（14/14），全仓 `preflight.py --strict-i18n` 0 错 0 警、`js_outline.py --check` 27/27 JS 全绿、同步裸金属物理机 `verify` `failures=0`（Wayland Shell 扩展 ESM 更新于下次会话重登激活），覆盖率跃升至 **`74.13%`**（`dwm_effects` 达 **`97.00%`**）。

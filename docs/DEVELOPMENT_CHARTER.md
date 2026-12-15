@@ -1,8 +1,8 @@
 # Aero7 Glass Suite 总开发纲要（Development Charter）
 
-> **生效日期**：2026-12-12（最近修订：2026-12-14，纳入 `wgestures-linux/` 伴生治理与 **ADR-0003 100% 整数物理缩放 + Win7 125% UI 几何 + 独立精选清晰字号 + Segoe UI/微软雅黑字体管线**）  
+> **生效日期**：2026-12-12（最近修订：2026-12-15，正式批准 **ADR-0004（L13–L16 + 方案 I 壳层架构）**，将自研 Win7 DWM Wayland 合成器 `aero7-dwm/` 立项为与 GNOME 49 共存的双桌面会话主力轨道，并授权 `src/apps/common/` 零侵入 `aero_dwm_v1` 跨仓联动）  
 > **适用范围**：本仓库内所有开发者与多会话并行开发的 AI Agent。  
-> **配套文档**：[ROADMAP.md](../ROADMAP.md)（当前已实现基线、最终目标、里程碑与并行任务轨道）、[README.md](../README.md)（项目概览与安装说明）、[ADR-0001](adr/0001-architecture-and-design-locks.md)、[ADR-0002](adr/0002-dpi-baseline-and-wave12-remediation.md)、[ADR-0003](adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)。
+> **配套文档**：[ROADMAP.md](../ROADMAP.md)（总开发路线图）、[aero7-dwm/ROADMAP.md](../aero7-dwm/ROADMAP.md)（精简 2A 四阶段执行路线图）、[README.md](../README.md)（项目概览与安装说明）、[ADR-0001](adr/0001-architecture-and-design-locks.md)、[ADR-0002](adr/0002-dpi-baseline-and-wave12-remediation.md)、[ADR-0003](adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)、[ADR-0004](adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)。
 
 ---
 
@@ -12,6 +12,7 @@
 
 - **不止是换皮主题**：目标是在保留现代 Linux / GNOME 49 / Wayland 原生稳定性、安全性与性能的前提下，在**合成器级真毛玻璃光学、经典桌面壳层交互、原生核心附件生态、系统登录/音效/个性化感官与高分屏自适应**五个维度上，达到接近原生 Windows 7 Ultimate 的日用级高保真还原（其中**任务管理器固定采用 Aero7 四边毛玻璃外框 + 1:1 Windows 10 内部界面设计**，兼顾 Aero7 视觉统一与现代信息密度）。
 - **双轨资产模型**：开源仓库内 `src/` 始终保持 **100% 原创开源实现**（开箱即用）；同时提供合法的本地 **BYOA（Bring-Your-Own-Assets）** 转换与叠加流水线，允许用户在 gitignored 本地目录叠加个人合法拥有的 Windows 7 原版素材，实现像素级校准而不污染开源仓库。
+- **双桌面会话并行架构（ADR-0004）**：在长期维护 **GNOME 49 Aero7 主线**（`96.19%` Win7 功能覆盖率）零破坏运行的同时，正式并行推进独立自研 Rust/Smithay Windows 7 DWM Wayland 合成器 **`aero7-dwm/`**（精简 2A 路线），两者在 GDM Win7 LogonUI 并列共存，共享 ADR-0003 标尺、Win7 SP1 光学真值与 10 大原生 GTK4 应用（经授权的零侵入 `aero_dwm_v1` 桥接在 `aero7-dwm` 下激活真双 Pass 导航栏玻璃延展，在 GNOME 49 下静默无操作）。
 - **独立伴生项目边界**：根目录下托管两大独立可部署子项目——媒体播放器 `potplayer-linux/`（PySide6 + libmpv/GStreamer，0px 尖锐直角无边框深色 UI）与全局鼠标手势套件 `wgestures-linux/`（C11 `evdev/uinput` 代理 + GNOME Shell 伴生扩展 + Python 3.12/Lua 5.4 + 浅色扁平 GTK4 设置界面）。两者均**不依赖 Aero7 主题套件运行**；与主套件共享仓库托管，但在运行时、依赖栈与设计语言上严格零反向耦合，仅在可选桌面集成（如 PotPlayer MIME 关联）与共存兼容性层面协同。
 
 ---
@@ -24,7 +25,7 @@
 | `src/extension/` | Shell 扩展层 | 是 | GNOME Shell 47–49 合成器扩展（Shader、任务栏、开始菜单、桌面图标、Flip 3D、Peek、窗口玻璃、多语言、设置） |
 | `src/logon/` | 系统级 LogonUI/GDM 层 | 是 | 零特权系统级 GDM 扩展 `aero7-logon@aero7-theme` 与共享 Win7 LogonUI 渲染引擎（`logonCore.js`） |
 | `src/themes/` & `src/gdm/` | 系统主题层 | 是 | GTK4/Libadwaita、GTK3、GNOME Shell、GDM 登录叠加层样式模板 |
-| `src/apps/common/` | 原生应用公共底座 | 是 | `Aero7AppWindow`、`Aero7DialogWindow`、`Aero7PropertySheetDialog`、`Win32MenuPopover`、`Win7NavBar`、`BaseI18n` 与通用玻璃框 CSS |
+| `src/apps/common/` | 原生应用公共底座 | 是 | `Aero7AppWindow`、`Aero7DialogWindow`、`Aero7PropertySheetDialog`、`Win32MenuPopover`、`Win7NavBar`、`BaseI18n`、通用玻璃框 CSS 与（ADR-0004 L14 授权）可选零 pip `aero7_dwm_bridge.py` |
 | `src/explorer/` | 原生文件管理器 | 是 | 1:1 Windows 7 文件资源管理器（独立运行，构建时复用 `apps/common`） |
 | `src/taskmgr/` | 原生任务管理器 | 是 | **Aero7 四边毛玻璃外框 + 1:1 Windows 10 风格任务管理器**（永久产品规范，构建时复用 `apps/common`） |
 | `src/apps/*` | 原生经典附件群（8 应用） | 是 | Control Panel、Photo Viewer、Calculator、Notepad、Run、Snipping Tool、Desktop Gadgets、Shutdown（共 10 大原生 GTK4 应用） |
@@ -33,10 +34,11 @@
 | `src/scripts/` | 构建与部署流水线 | 是 | `build.py`、`install.sh`、`uninstall.sh` |
 | `packaging/` & `tests/` | 发行打包与回归测试 | 是 | 纯开源离线发行包、EL10/Fedora RPM Spec 与标准库 `unittest` 回归套件 |
 | `docs/` & `ROADMAP.md` | 顶层治理文档 | 是 | 开发纲要、总开发路线图、ADR 与协作规范 |
-| `.agents/` | Agent 域级 Skill 与安全钩子 | 是 | **7 大域级 Skill**、大纲工具、`preflight.py`、`remote_ops.ps1` 与版权/大文件守卫钩子 |
+| `.agents/` | Agent 域级 Skill 与安全钩子 | 是 | **8 大域级 Skill**、大纲工具、`preflight.py`、`dwm_preflight.py`、`remote_ops.ps1`、`dwm_ops.ps1` 与版权/大文件守卫钩子 |
+| `aero7-dwm/` | 自研 Win7 DWM 合成器（精简 2A） | 是 | Rust/Smithay 0.7+ 双后端 Wayland 合成器、Dual-Kawase FBO 光学引擎、方案 I 模块化壳层、`aero_dwm_v1` 协议、XWayland 与 `aero7-dwm/ROADMAP.md` |
 | `potplayer-linux/` | 独立伴生播放器 | 是 | 独立 PySide6 播放器及 `tests/` 自动化测试套件 |
 | `wgestures-linux/` | 独立伴生鼠标手势套件 | 是 | 独立 1:1 WGestures 1.8.5.0 复刻（C11 `inputd` + GNOME Shell + Python/Lua + GTK4 UI + RPM/测试） |
-| `dist/`、`extracted/`、`local-assets/`、`*.zip`、`AGENTS.md`、`deploy.local.*` | 本地构建/参考/凭据 | **否** | `.gitignore` 严格排除，严禁强行提交 |
+| `dist/`、`aero7-dwm/target/`、`extracted/`、`local-assets/`、`*.zip`、`AGENTS.md`、`deploy.local.*` | 本地构建/参考/凭据 | **否** | `.gitignore` 严格排除，严禁强行提交 |
 
 ---
 
@@ -75,7 +77,7 @@
 
 ### 6. 范围熔断与非目标（Anti-Goals / Out-of-Scope）
 为防止多会话开发偏离方向，以下方向明确属于**非目标**，不得擅自引入：
-- 不把项目改造成 X11-only 桌面，也不放弃 GNOME 49 / Wayland 原生支持去另写独立窗口管理器。
+- 不把项目改造成 X11-only 桌面，也不放弃既有 GNOME 49 / Wayland 原生套件维护；自研 `aero7-dwm`（精简 2A）严格遵循 [ADR-0004](adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md) 与 GNOME 49 在 GDM 双会话共存、零破坏并进。
 - 不在 Aero7 套件内混入 Windows 11 圆角/Mica/Fluent 或现代扁平化极简风格；全套 Aero7 桌面壳层与附件遵循 Windows 7 Ultimate Aero Glass 拟物玻璃规范，**唯一明确例外的永久产品规范是：任务管理器（`src/taskmgr/`）采用「Aero7 四边毛玻璃外框 + 1:1 Windows 10 内部界面设计」**（进程三层折叠树与 4 级琥珀热力图、性能 Cairo 折线边栏与 CPU/内存组成/磁盘/网络/GPU 4 引擎实时网格、启动项、用户、详细信息、服务），**禁止后续会话擅自将任务管理器改回 Win7 六标签或黑底绿线示波器样式**。
 - 不强行复刻重度现代生产力套件（如浏览器、完整 Office、复杂视频剪辑软件）；核心附件生态聚焦 Windows 7 原生自带高频工具。
 - 不让 `potplayer-linux/` 或 `wgestures-linux/` 反向依赖 `aero7-glass` 扩展或 GTK4 主题；两者分别保持独立无边框深色播放器与独立浅色扁平鼠标手势套件身份。
@@ -97,8 +99,8 @@
 
 | 类型 | 涉及路径 | 并行规则 |
 | :--- | :--- | :--- |
-| **高冲突共享枢纽文件**（需谨慎最小改动） | `tokens/aero7-tokens.json`<br>`src/extension/schemas/org.gnome.shell.extensions.aero7-glass.gschema.xml`<br>`src/extension/extension.js`<br>`src/extension/stylesheet.css`<br>`src/extension/modules/i18n.js`<br>`src/apps/common/aero7_window.py`<br>`src/apps/common/aero7_chrome.css`<br>`src/scripts/build.py` / `install.sh` / `uninstall.sh` | 仅做**向后兼容的增量追加**；不得随意重命名已有 GSettings key、CSS 类名、公共 Python 函数签名或 token key；修改后必须验证全局构建不受影响。 |
-| **可独立并行模块**（低冲突） | `src/extension/modules/<单一模块>.js`<br>`src/apps/<单一应用>/`<br>`src/explorer/`<br>`src/taskmgr/`<br>`src/assets/`<br>`src/tools/`<br>`potplayer-linux/`<br>`wgestures-linux/` | 不同会话可按 [ROADMAP.md](../ROADMAP.md) 中的并行轨道分配后并行开发，严禁跨轨道顺手大改其他模块。 |
+| **高冲突共享枢纽文件**（需谨慎最小改动） | `tokens/aero7-tokens.json`<br>`src/extension/schemas/org.gnome.shell.extensions.aero7-glass.gschema.xml`<br>`src/extension/extension.js`<br>`src/extension/stylesheet.css`<br>`src/extension/modules/i18n.js`<br>`src/apps/common/aero7_window.py`<br>`src/apps/common/aero7_dwm_bridge.py`<br>`src/apps/common/aero7_chrome.css`<br>`src/scripts/build.py` / `install.sh` / `uninstall.sh`<br>`aero7-dwm/Cargo.toml` / `aero7-dwm/protocols/aero_dwm_v1.xml` | 仅做**向后兼容的增量追加**；不得随意重命名已有 GSettings key、CSS 类名、公共 Python 函数签名、token key 或 `aero_dwm_v1` v1 接口；修改后必须验证全局构建不受影响。 |
+| **可独立并行模块**（低冲突） | `src/extension/modules/<单一模块>.js`<br>`src/apps/<单一应用>/`<br>`src/explorer/`<br>`src/taskmgr/`<br>`src/assets/`<br>`src/tools/`<br>`aero7-dwm/`（非枢纽模块）<br>`potplayer-linux/`<br>`wgestures-linux/` | 不同会话可按 [ROADMAP.md](../ROADMAP.md) 与 [aero7-dwm/ROADMAP.md](../aero7-dwm/ROADMAP.md) 中的并行轨道分配后并行开发，严禁跨轨道顺手大改其他模块。 |
 
 ### 3. 单次任务完成定义（Definition of Done, DoD）
 任何实质性代码变更交付前，必须满足对应层级的验收要求：

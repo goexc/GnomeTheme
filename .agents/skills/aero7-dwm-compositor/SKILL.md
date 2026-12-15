@@ -7,9 +7,9 @@ description: >-
   GTX 750 Ti Explicit Sync. Do NOT use for GNOME Shell GJS extensions, GTK4 app internals, or potplayer-linux.
 ---
 
-# Aero7 DWM Compositor (`aero7-dwm/` — Rust / Smithay 0.7)
+# Aero7 DWM Compositor (`aero7-dwm/` — Rust / Smithay 0.7 · ADR-0004 精简 2A)
 
-Standalone, zero-reverse-coupling Wayland compositor targeting **AlmaLinux 10.3** (`Rust 1.97.1`, `Smithay 0.7.0`, `GLES 3.2 / glow`, `XWayland 24.1.9`, **NVIDIA GTX 750 Ti `GM107` / 2 GiB VRAM / `580+`** @ `2560×1440 @ 74.6Hz`). Coexists safely alongside the production GNOME 49 Aero7 mainline.
+Official dual-session Windows 7 DWM Wayland compositor targeting **AlmaLinux 10.3** (`Rust 1.97.1`, `Smithay 0.7.0`, `GLES 3.2 / glow`, `XWayland 24.1.9`, **NVIDIA GTX 750 Ti `GM107` / 2 GiB VRAM / `580+`** @ `2560×1440 @ 74.6Hz`). Coexists alongside GNOME 49 Aero7 mainline under **ADR-0004 (L13–L16)** with **Scheme I (In-Compositor Modular Rust Shell + Shared 22 MiB FBO)** locked. See [`aero7-dwm/ROADMAP.md`](../../../aero7-dwm/ROADMAP.md) and [`docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md`](../../../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md).
 
 ## Token-Saving Workflow
 
@@ -32,7 +32,7 @@ Standalone, zero-reverse-coupling Wayland compositor targeting **AlmaLinux 10.3*
 
 ## Non-Negotiable Invariants
 
-- **Zero Coupling & Coexistence**: NEVER break or couple back into GNOME 49 mainline (`src/`, `tokens/`, `tests/`) or online production services (`nginx`, `postgresql`, `photogallery@*`, `frpc-photogallery`). Always develop daily in `--nested` (Track A) and validate full-speed on spare VT `--kms` or `aero7-dwm.desktop` (Track B) with guaranteed `chvt` return.
+- **Dual-Session Coexistence & L14 Protocol Bridge (ADR-0004)**: NEVER break GNOME 49 mainline (`src/`, `tokens/`, `tests/`), `potplayer-linux/`, `wgestures-linux/`, or online production services (`nginx`, `postgresql`, `photogallery@*`, `frpc-photogallery`). Cooperative `aero_dwm_v1` integration in `src/apps/common/aero7_dwm_bridge.py` + `aero7_window.py` is authorized under L14 ONLY as an optional zero-pip runtime probe that stays a silent no-op under GNOME 49. Shell architecture is locked to **Scheme I (in-compositor modular Rust `shell/` sharing the 22 MiB FBO pyramid)**. Always develop daily in `--nested` (Track A) and validate full-speed on spare VT `--kms` or `aero7-dwm.desktop` (Track B) with guaranteed `chvt` return.
 - **GTX 750 Ti (2 GiB VRAM / NVIDIA 580) 6 Hardware Guardrails**:
   1. Keep `linux-drm-syncobj-v1` Explicit Sync (`DrmSyncobjState`) enabled for both Wayland and `XWayland 24.1.9`.
   2. Fallback GBM allocation to `DRM_FORMAT_MOD_INVALID` when `16Bx2` tiled modifiers fail on Maxwell `GM107`.
