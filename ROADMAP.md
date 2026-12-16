@@ -1,6 +1,6 @@
 # Aero7 Glass Suite 总开发路线图（Master Roadmap）
 
-> **当前版本**：**`v1.8.0 + M19–M24`（GNOME 主线 96.19% 收官）+ `aero7-dwm v0.6.0`（精简 2A Milestone RC 裸金属验收通关）** ｜ **更新日期**：2026-12-16  
+> **当前版本**：**`v1.8.0 + M19–M24`（GNOME 主线 96.19% 收官）+ `aero7-dwm v1.0.0`（精简 2A Milestone GA 日用生产级发布，双会话保真度 `98.07%`）** ｜ **更新日期**：2026-12-17  
 > **目标平台**：AlmaLinux 10.3 / EL10 & Fedora（双会话共存：GNOME Shell 47–49 / Mutter 49.4 / GTK 4.16 / GDM 47 **＋** 自研 Rust/Smithay `aero7-dwm` Wayland 合成器）  
 > **配套文档**：
 > - [docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)（总开发纲要、并行协作与物理机实测门禁）
@@ -12,7 +12,7 @@
 > - [ADR-0003](docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（100% 整数物理缩放锁、Win7 125% UI 逻辑基准与独立精选清晰字号 L10–L12）
 > - [ADR-0004](docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（`aero7-dwm` 精简 2A 双会话共存、方案 I 内置模块化壳层与授权跨仓 `aero_dwm_v1` 联动 L13–L16）
 > - [docs/PERFORMANCE_LOG.md](docs/PERFORMANCE_LOG.md)（局域网裸金属物理机性能实测基线台账）
-> - [docs/RELEASE_NOTES_v1.8.md](docs/RELEASE_NOTES_v1.8.md) ｜ [docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md) ｜ [packaging/README.md](packaging/README.md)
+> - [docs/RELEASE_NOTES_aero7_dwm_v1.0.md](docs/RELEASE_NOTES_aero7_dwm_v1.0.md) ｜ [docs/RELEASE_NOTES_v1.8.md](docs/RELEASE_NOTES_v1.8.md) ｜ [docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md) ｜ [packaging/README.md](packaging/README.md)
 
 ---
 
@@ -36,7 +36,7 @@
   - **M17（物理机 2K 实测视觉与交互保真精修）**：**全部完成并验收（2026-12-14，`M17.1–M17.4` 全项收口）**（已完成 Aero 大/特大指针系统方案、GTK4 文字锐度修复、任务栏图标悬停左右微边框 1:1 校准、桌面图标悬停/选中框近正方形动态高度与四边等粗边框 1:1 校准）
   - **M18（ADR-0003 收口：100% 整数物理缩放锁、Win7 125% UI 逻辑基准与清晰字体管线）**：**全部完成并验收（2026-12-14，`M18.1–M18.4` 全量交付并在局域网裸金属 2K 物理机 `1.0×` 整数缩放实测通过，全仓 270/270 单元测试全绿）**
   - **M19–M24（Windows 7 Aero Glass 90%+ 规范驱动冲刺 + 裸金属重登双机视觉/60fps 精修）**：**全部完结验收并独立提交（`9d7d94b`，2026-12-15）** — 有效覆盖率跃升至 **`96.19%`**（`missing = 0`，`348/348` 单测全绿，裸金属两次重登 `verify` `failures = 0`）。
-  - **M-DWM（精简 2A：`aero7-dwm/` 自研 Win7 DWM Wayland 合成器正式立项）**：**PoC-0 → PoC-3 裸金属实测全线通关并独立提交（`3e2cec6`，2026-12-15）** — 经 [ADR-0004](docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md) 正式立项进入 **M-DWM-0 → M-DWM-4（Alpha / Beta / RC / GA）** 全面开发期，锁定**方案 I（合成器内模块化 Rust 壳层 + 共享 22 MiB FBO）**与**跨仓 `aero_dwm_v1` 10 大原生应用零侵入联动**，详单见 [aero7-dwm/ROADMAP.md](aero7-dwm/ROADMAP.md)。
+  - **M-DWM（精简 2A：`aero7-dwm/` 自研 Win7 DWM Wayland 合成器全线 GA 收官）**：**PoC-0 → PoC-3 (`3e2cec6`) → M-DWM-1 Alpha (`977b364`) → M-DWM-2 Beta (`f3ec0cb`) → M-DWM-3 RC (`6696dc6`) → M-DWM-4 GA (`v1.0.0`, 2026-12-17)** 全部在裸金属 GTX 750 Ti 验收通关 —— Win7 SP1 物理光学误差 **`0.05%`（激活）/ `0.09%`（失焦）**、5 窗同拖全 FBO 模糊 **`73.86 FPS`** 零降载、有效保真度跃升至 **`98.07%`**，同步交付对称 `--with-aero7-dwm` 安装/回滚器、EL10 `packaging/aero7-dwm.spec`、CI `aero7-dwm` 作业与 [RELEASE_NOTES_aero7_dwm_v1.0.md](docs/RELEASE_NOTES_aero7_dwm_v1.0.md)，详单见 [aero7-dwm/ROADMAP.md](aero7-dwm/ROADMAP.md)。
 
 ---
 

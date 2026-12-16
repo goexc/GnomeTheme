@@ -64,7 +64,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     )?;
 
     let attrs = WindowAttributes::default()
-        .with_title("Aero7 DWM — v0.6.0 RC (IME v2/v3 + Portal IPC + Direct Scanout + XWayland)")
+        .with_title("Aero7 DWM — v1.0.0 GA (Win7 SP1 Calibrated FBO Glass + Portal + Direct Scanout + XWayland)")
         .with_inner_size(LogicalSize::new(
             cfg.nested_width as f64,
             cfg.nested_height as f64,

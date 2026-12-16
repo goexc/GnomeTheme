@@ -169,7 +169,7 @@ impl PortalIpcServer {
                 }
                 outs.push(']');
                 Some(format!(
-                    "{{\"id\":{id},\"ok\":true,\"version\":\"0.6.0\",\"outputs\":{outs}}}"
+                    "{{\"id\":{id},\"ok\":true,\"version\":\"1.0.0\",\"outputs\":{outs}}}"
                 ))
             }
             "get_settings" => Some(format!(

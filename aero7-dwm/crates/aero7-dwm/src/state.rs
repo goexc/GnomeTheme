@@ -239,7 +239,7 @@ impl Aero7DwmState {
         let xwayland_shell_state = XWaylandShellState::new::<Self>(&dh);
         let portal_ipc = PortalIpcServer::start_local();
 
-        info!("Advertised Aero7 DWM v0.6.0 RC globals (input-method-v2, text-input-v3, xdg-foreign-v2, ext-session-lock-v1, ext-idle-notify-v1, pointer-constraints, relative-pointer, fractional-scale 1.0x, wlr-layer-shell, xdg-activation, aero_dwm_v1, portal-ipc)");
+        info!("Advertised Aero7 DWM v1.0.0 GA globals (input-method-v2, text-input-v3, xdg-foreign-v2, ext-session-lock-v1, ext-idle-notify-v1, pointer-constraints, relative-pointer, fractional-scale 1.0x, wlr-layer-shell, xdg-activation, aero_dwm_v1, portal-ipc)");
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");

@@ -1,9 +1,38 @@
 {
   "schema_version": "1.0.0",
-  "target_suite": "Aero7 Glass Suite (AlmaLinux 10.3 / GNOME 49 / Wayland / GTK 4.16)",
-  "baseline_version": "v1.8.0 + M19–M23 (Win7 Aero Glass 96%+ Full Suite Parity)",
+  "target_suite": "Aero7 Glass Suite — Dual Session (AlmaLinux 10.3 / GNOME 49 + aero7-dwm v1.0.0 GA / GTK 4.16)",
+  "baseline_version": "v1.8.0 + M19–M24 (GNOME 49: 96.19%) + aero7-dwm v1.0.0 GA (98.07%)",
   "target_coverage_pct": 90.0,
-  "updated_at": "2026-12-15",
+  "updated_at": "2026-12-17",
+  "dual_session_aero7_dwm": {
+    "version": "1.0.0",
+    "milestone": "M-DWM-4 (GA)",
+    "effective_coverage_pct": 98.07,
+    "inclusive_coverage_pct": 95.34,
+    "resolved_platform_boundaries": [
+      "OOS-01: Native aero_dwm_v1 Wayland protocol implements DwmExtendFrameIntoClientArea (75px continuous Explorer/Control Panel navbars + (-1,-1,-1,-1) Sheet-of-Glass) across all 10 native GTK4 apps via aero7_dwm_bridge.py"
+    ],
+    "remaining_non_goals": [
+      "OOS-02 (closed-source Win32 COM injection; replaced by standard MPRIS / Unity LauncherEntry)",
+      "OOS-03 (Winlogon kernel SAS; replaced by Polkit / ext-session-lock-v1 PAM)",
+      "OOS-04 (Windows proprietary apps IE/WMP/BitLocker/Screensaver per ADR-0001 L2)"
+    ],
+    "optical_calibration_vs_win7_sp1": {
+      "active_max_channel_transmission_error_pct": 0.05,
+      "active_mean_alpha_error_pct": 0.0,
+      "backdrop_max_channel_transmission_error_pct": 0.09,
+      "backdrop_mean_alpha_error_pct": 0.08,
+      "five_window_full_fbo_drag_fps": 73.86
+    },
+    "domain_coverage_pct": {
+      "dwm_effects": 99.69,
+      "taskbar_tray": 97.5,
+      "start_desktop": 98.0,
+      "controls_theme": 97.8,
+      "logon_gdm": 98.0,
+      "native_apps": 97.0
+    }
+  },
   "authoritative_sources": [
     "Microsoft Windows User Experience Interaction Guidelines (Windows 7 Edition / WUXG)",
     "Windows Desktop Window Manager (DWM) & Aero Glass Technical Specification (dwmapi / aero.msstyles / UxTheme)",

@@ -245,26 +245,26 @@ void main() {
     // 3. Sample TRUE LIVE MULTI-PASS BLURRED BACKDROP behind this exact screen pixel!
     vec3 blurredBg = texture2D(tex, clamp(v_coords, vec2(0.002), vec2(0.998))).rgb;
 
-    // Win7 SP1 DWM Calibrated Asymmetric RGB Optical Transmission (`win7_optics_report.json`):
-    // Active transmits RGB(0.631, 0.743, 0.852) + alpha 0.2582 * RGB(51, 96, 200)
-    // Backdrop transmits neutral silver RGB(0.915, 0.925, 0.935) + alpha 0.0745 * RGB(178, 186, 196)
+    // Win7 SP1 DWM Calibrated Per-Channel Optical Compositing (`win7_optics_report.json`):
+    // Physically inverted law: I = frostedBg * (1 - effAlpha) + tint * effAlpha
+    //   Active default  (u_tint_alpha=0.2582): effAlpha=(0.3690, 0.2574, 0.1481), trans=(0.6310, 0.7426, 0.8519)
+    //   Backdrop        (u_focused=0.0):       effAlpha=(0.0653, 0.0732, 0.0849), trans=(0.9347, 0.9268, 0.9151)
     float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
-    vec3 frostedBg = mix(blurredBg, vec3(luma), mix(0.24, 0.12, u_focused));
-    vec3 activeTransmit = vec3(0.631, 0.743, 0.852);
-    vec3 backdropTransmit = vec3(0.915, 0.925, 0.935);
-    vec3 transmitted = frostedBg * mix(backdropTransmit, activeTransmit, u_focused);
+    vec3 frostedBg = mix(blurredBg, vec3(luma), mix(0.08, 0.04, u_focused));
+    float intensityScale = clamp(u_tint_alpha / 0.2582, 0.25, 2.2);
+    vec3 effAlphaActive = clamp(vec3(0.3690, 0.2574, 0.1481) * intensityScale, 0.04, 0.85);
+    vec3 effAlphaBackdrop = vec3(0.0653, 0.0732, 0.0849);
+    vec3 effAlpha = mix(effAlphaBackdrop, effAlphaActive, u_focused);
 
-    vec3 activeTint = u_tint_rgb;                  // Live calibrated Win7 tint (default RGB 51, 96, 200)
-    vec3 backdropTint = vec3(0.698, 0.729, 0.769); // RGB(178, 186, 196)
+    vec3 activeTint = u_tint_rgb;                     // Default Win7 SP1 RGB(51, 96, 200)
+    vec3 backdropTint = vec3(0.6976, 0.7298, 0.7675); // Calibrated Win7 SP1 RGB(177.9, 186.1, 195.7)
     vec3 tintCol = mix(backdropTint, activeTint, u_focused);
-    float tintAlpha = mix(0.14, clamp(u_tint_alpha * 1.32, 0.14, 0.58), u_focused);
-    vec3 rgb = transmitted * (1.0 - tintAlpha * 0.45) + tintCol * tintAlpha;
+    vec3 rgb = frostedBg * (vec3(1.0) - effAlpha) + tintCol * effAlpha;
 
-    // Vertical Win7 glass top sheen + subtle mid-titlebar glass crease
-    float glassBandH = max(u_title_h + u_ext_margins.z, 36.0);
-    float topSheen = pow(max(0.0001, 1.0 - clamp(px.y / max(glassBandH * 0.95, 1.0), 0.0, 1.0)), 1.9)
-                     * mix(0.14, 0.22, u_focused);
-    float glossSplit = smoothstep(20.0, 17.5, px.y) * mix(0.04, 0.09, u_focused);
+    // Vertical Win7 glass titlebar top sheen + subtle mid-titlebar glass crease
+    float topSheen = pow(max(0.0001, 1.0 - clamp(px.y / 38.0, 0.0, 1.0)), 2.2)
+                     * mix(0.05, 0.12, u_focused);
+    float glossSplit = smoothstep(20.0, 17.5, px.y) * mix(0.02, 0.045, u_focused);
 
     // Screen-space locked diagonal Win7 Aero reflection streaks (glide naturally during window drag!)
     vec2 screenPx = u_origin + elemPx;
@@ -272,9 +272,10 @@ void main() {
     float fd = fract(diag);
     float w1 = smoothstep(0.05, 0.20, fd) * (1.0 - smoothstep(0.20, 0.42, fd));
     float w2 = smoothstep(0.52, 0.62, fd) * (1.0 - smoothstep(0.62, 0.76, fd));
-    float streaks = (w1 * 0.24 + w2 * 0.14) * mix(0.38, 0.88, u_focused);
+    float bodyAtten = mix(0.18, 1.0, 1.0 - smoothstep(28.0, 76.0, px.y));
+    float streaks = (w1 * 0.10 + w2 * 0.055) * mix(0.25, 0.65, u_focused) * bodyAtten;
 
-    rgb += vec3(0.90, 0.97, 1.0) * (topSheen + glossSplit + streaks);
+    rgb = clamp(rgb + vec3(0.92, 0.97, 1.0) * (topSheen + glossSplit + streaks), 0.0, 1.0);
 
     // 4. Win7 125% top-right capsule caption buttons (Close=54, Max=34, Min=34, H=24, right inset=9)
     if (u_has_ssd > 0.5) {

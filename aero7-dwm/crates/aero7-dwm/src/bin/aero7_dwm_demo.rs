@@ -46,6 +46,7 @@ struct DemoApp {
     configured: bool,
     width: i32,
     height: i32,
+    sheet_of_glass: bool,
     colorization_argb: u32,
     intensity_pct: u32,
 
@@ -66,12 +67,13 @@ struct DemoApp {
 }
 
 impl DemoApp {
-    fn new() -> Self {
+    fn new(width: i32, height: i32, sheet_of_glass: bool) -> Self {
         Self {
             running: true,
             configured: false,
-            width: DEFAULT_W,
-            height: DEFAULT_H,
+            width,
+            height,
+            sheet_of_glass,
             colorization_argb: 0xC433_60C8,
             intensity_pct: 62,
             compositor: None,
@@ -96,7 +98,11 @@ impl DemoApp {
         };
         let w = self.width.max(420);
         let h = self.height.max(260);
-        let pixels = render_extended_glass_ui(w, h, self.colorization_argb, self.intensity_pct);
+        let pixels = if self.sheet_of_glass {
+            vec![0u8; (w * h * 4) as usize]
+        } else {
+            render_extended_glass_ui(w, h, self.colorization_argb, self.intensity_pct)
+        };
 
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -345,11 +351,32 @@ impl Dispatch<aero_dwm_surface_v1::AeroDwmSurfaceV1, ()> for DemoApp {
 }
 
 fn main() -> Result<()> {
+    let mut sheet_of_glass = false;
+    let mut req_w = DEFAULT_W;
+    let mut req_h = DEFAULT_H;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--sheet-of-glass" => sheet_of_glass = true,
+            "--width" => {
+                if let Some(v) = args.next().and_then(|s| s.parse::<i32>().ok()) {
+                    req_w = v.clamp(420, 2400);
+                }
+            }
+            "--height" => {
+                if let Some(v) = args.next().and_then(|s| s.parse::<i32>().ok()) {
+                    req_h = v.clamp(260, 1360);
+                }
+            }
+            _ => {}
+        }
+    }
+
     let conn = Connection::connect_to_env().context("failed to connect to WAYLAND_DISPLAY")?;
     let mut event_queue = conn.new_event_queue();
     let qh = event_queue.handle();
 
-    let mut app = DemoApp::new();
+    let mut app = DemoApp::new(req_w, req_h, sheet_of_glass);
     let display = conn.display();
     let _registry = display.get_registry(&qh, ());
     event_queue.roundtrip(&mut app)?;
@@ -376,10 +403,14 @@ fn main() -> Result<()> {
         app.deco = Some(deco);
     }
 
-    // Request seamless Win7 DwmExtendFrameIntoClientArea(0, 0, 58, 0) via aero_dwm_v1!
+    // Request seamless Win7 DwmExtendFrameIntoClientArea via aero_dwm_v1!
     if let Some(ref dwm_mgr) = app.dwm_mgr {
         let dwm_surface = dwm_mgr.get_surface_dwm(&wl_surface, &qh, ());
-        dwm_surface.extend_frame_into_client_area(0, 0, EXT_TOP_PX, 0);
+        if sheet_of_glass {
+            dwm_surface.extend_frame_into_client_area(-1, -1, -1, -1);
+        } else {
+            dwm_surface.extend_frame_into_client_area(0, 0, EXT_TOP_PX, 0);
+        }
         app.dwm_surface = Some(dwm_surface);
     }
 

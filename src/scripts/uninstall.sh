@@ -6,13 +6,18 @@ TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
 RESTORE_GDM=0
 FORCE_RESTORE_GDM=0
 RESTORE_POTPLAYER_MIME=0
+REMOVE_AERO7_DWM=0
+AERO7_DWM_PREFIX="${AERO7_DWM_PREFIX:-/usr/local}"
+AERO7_DWM_SYSDIR="${AERO7_DWM_SYSDIR:-/usr}"
+
+UNINSTALL_USAGE="Usage: $0 [--user <username>] [--restore-gdm] [--force] [--restore-potplayer-mime] [--remove-aero7-dwm] [--aero7-dwm-prefix <dir>] [--aero7-dwm-sysdir <dir>]"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --user)
       if [[ $# -lt 2 || -z "${2:-}" ]]; then
         echo "[ERROR] --user requires a username argument." >&2
-        echo "Usage: $0 [--user <username>] [--restore-gdm] [--force] [--restore-potplayer-mime]" >&2
+        echo "${UNINSTALL_USAGE}" >&2
         exit 1
       fi
       TARGET_USER="$2"
@@ -30,8 +35,48 @@ while [[ $# -gt 0 ]]; do
       RESTORE_POTPLAYER_MIME=1
       shift
       ;;
+    --remove-aero7-dwm|--with-aero7-dwm|--uninstall-aero7-dwm)
+      REMOVE_AERO7_DWM=1
+      shift
+      ;;
+    --aero7-dwm-prefix)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "[ERROR] --aero7-dwm-prefix requires a directory argument." >&2
+        echo "${UNINSTALL_USAGE}" >&2
+        exit 1
+      fi
+      AERO7_DWM_PREFIX="$2"
+      shift 2
+      ;;
+    --aero7-dwm-prefix=*)
+      AERO7_DWM_PREFIX="${1#*=}"
+      if [[ -z "${AERO7_DWM_PREFIX}" ]]; then
+        echo "[ERROR] --aero7-dwm-prefix requires a directory argument." >&2
+        echo "${UNINSTALL_USAGE}" >&2
+        exit 1
+      fi
+      shift
+      ;;
+    --aero7-dwm-sysdir)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "[ERROR] --aero7-dwm-sysdir requires a directory argument." >&2
+        echo "${UNINSTALL_USAGE}" >&2
+        exit 1
+      fi
+      AERO7_DWM_SYSDIR="$2"
+      shift 2
+      ;;
+    --aero7-dwm-sysdir=*)
+      AERO7_DWM_SYSDIR="${1#*=}"
+      if [[ -z "${AERO7_DWM_SYSDIR}" ]]; then
+        echo "[ERROR] --aero7-dwm-sysdir requires a directory argument." >&2
+        echo "${UNINSTALL_USAGE}" >&2
+        exit 1
+      fi
+      shift
+      ;;
     *)
-      echo "Usage: $0 [--user <username>] [--restore-gdm] [--force] [--restore-potplayer-mime]" >&2
+      echo "${UNINSTALL_USAGE}" >&2
       exit 1
       ;;
   esac
@@ -337,6 +382,30 @@ if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && ( -f "${BACKUP}" || -f "${
     echo "[Aero7-Glass] System GDM extension, LogonUI assets, and dconf overrides removed."
   else
     echo "[WARN] --restore-gdm requires root (sudo) to restore stock GDM gresource, remove system extension/assets, and run dconf update." >&2
+  fi
+fi
+
+# Optional: Symmetrically roll back standalone aero7-dwm Wayland compositor artifacts (stock GNOME files untouched)
+if [[ "${REMOVE_AERO7_DWM}" -eq 1 ]]; then
+  [[ "${AERO7_DWM_PREFIX}" != "/" ]] && AERO7_DWM_PREFIX="${AERO7_DWM_PREFIX%/}"
+  [[ "${AERO7_DWM_SYSDIR}" != "/" ]] && AERO7_DWM_SYSDIR="${AERO7_DWM_SYSDIR%/}"
+
+  if [[ "$(id -u)" -ne 0 && ( "${AERO7_DWM_PREFIX}" == "/usr/local" || "${AERO7_DWM_PREFIX}" == "/usr" || "${AERO7_DWM_SYSDIR}" == "/usr" || "${AERO7_DWM_SYSDIR}" == "/usr/local" ) ]]; then
+    echo "[WARN] --remove-aero7-dwm requires root (sudo) for default /usr/local & /usr paths (or pass --aero7-dwm-prefix & --aero7-dwm-sysdir for sandbox rollbacks)." >&2
+  else
+    rm -f \
+      "${AERO7_DWM_PREFIX}/bin/aero7-dwm" \
+      "${AERO7_DWM_PREFIX}/bin/aero7-dwm-lock" \
+      "${AERO7_DWM_PREFIX}/bin/aero7-dwm-demo" \
+      "${AERO7_DWM_PREFIX}/bin/aero7-dwm-dbus-bridge" \
+      "${AERO7_DWM_PREFIX}/bin/xdg-desktop-portal-aero7" \
+      "${AERO7_DWM_PREFIX}/bin/aero7-dwm-soak" \
+      "${AERO7_DWM_PREFIX}/bin/aero7-dwm-session" \
+      "${AERO7_DWM_SYSDIR}/share/wayland-sessions/aero7-dwm.desktop" \
+      "${AERO7_DWM_SYSDIR}/share/xdg-desktop-portal/portals/aero7.portal" \
+      "${AERO7_DWM_SYSDIR}/share/xdg-desktop-portal/aero7dwm-portals.conf" \
+      "${AERO7_DWM_SYSDIR}/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aero7.service"
+    echo "[Aero7-Glass] Removed aero7-dwm Wayland compositor binaries, session entry, and isolated portal descriptors (GNOME 49 untouched)."
   fi
 fi
 

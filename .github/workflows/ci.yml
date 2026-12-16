@@ -237,3 +237,178 @@ jobs:
 
       - name: Run wgestures-linux daemon unit tests
         run: python -m unittest discover -s wgestures-linux/daemon/tests -v
+
+  aero7-dwm:
+    name: Aero7 DWM Compositor (Rust + Python 3.12)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install native Wayland, DRM, Smithay, PAM, and GLib dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwayland-dev \
+            libudev-dev \
+            libinput-dev \
+            libseat-dev \
+            libgbm-dev \
+            libegl-dev \
+            libgles2-mesa-dev \
+            libxkbcommon-dev \
+            libpixman-1-dev \
+            libdrm-dev \
+            libpam0g-dev \
+            pkg-config \
+            libglib2.0-bin
+          rustc --version
+          cargo --version
+
+      - name: Run aero7-dwm preflight validation
+        run: python .agents/skills/aero7-dwm-compositor/scripts/dwm_preflight.py
+
+      - name: Syntax-check aero7-dwm session wrapper and soak harness
+        run: bash -n aero7-dwm/packaging/aero7-dwm-session aero7-dwm/scripts/soak_test.sh
+
+      - name: Run aero7-dwm Rust workspace unit tests
+        run: cargo test --workspace --manifest-path aero7-dwm/Cargo.toml --locked
+
+      - name: Check all aero7-dwm Rust binaries
+        run: cargo check --workspace --bins --manifest-path aero7-dwm/Cargo.toml --locked
+
+      - name: Run aero7-dwm Python 3.12 unit tests
+        run: python -m unittest discover -s aero7-dwm/tests -v
+
+      - name: Non-root install.sh --with-aero7-dwm + uninstall.sh --remove-aero7-dwm sandbox test
+        run: |
+          set -euo pipefail
+          SANDBOX_ROOT="$(mktemp -d /tmp/aero7-dwm-sandbox.XXXXXX)"
+          cleanup() {
+            rm -rf "$SANDBOX_ROOT"
+          }
+          trap cleanup EXIT
+
+          SANDBOX_HOME="$SANDBOX_ROOT/home"
+          SANDBOX_DIST="$SANDBOX_ROOT/dist"
+          SANDBOX_SRC="$SANDBOX_ROOT/aero7-dwm"
+          DWM_PREFIX="$SANDBOX_ROOT/prefix"
+          DWM_SYSDIR="$SANDBOX_ROOT/sysdir"
+          MOCK_BIN="$SANDBOX_ROOT/mock-bin"
+          mkdir -p \
+            "$SANDBOX_HOME" \
+            "$SANDBOX_SRC/target/release" \
+            "$DWM_PREFIX" \
+            "$DWM_SYSDIR/share/xdg-desktop-portal" \
+            "$MOCK_BIN"
+
+          python src/scripts/build.py --no-byoa --no-raster-wallpapers --out "$SANDBOX_DIST"
+          cp -a aero7-dwm/packaging aero7-dwm/scripts "$SANDBOX_SRC/"
+          for b in aero7-dwm aero7-dwm-lock aero7-dwm-demo; do
+            printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX_SRC/target/release/$b"
+            chmod 0755 "$SANDBOX_SRC/target/release/$b"
+          done
+
+          GNOME_PORTALS="$DWM_SYSDIR/share/xdg-desktop-portal/gnome-portals.conf"
+          printf '[preferred]\ndefault=gnome;gtk;\n' > "$GNOME_PORTALS"
+          cp "$GNOME_PORTALS" "$SANDBOX_ROOT/gnome-portals.conf.expected"
+
+          CUR_USER="$(id -un)"
+          CUR_UID="$(id -u)"
+          CUR_GID="$(id -g)"
+          cat > "$MOCK_BIN/getent" <<EOF
+          #!/usr/bin/env bash
+          if [[ "\${1:-}" == "passwd" ]]; then
+            printf '%s:x:${CUR_UID}:${CUR_GID}::${SANDBOX_HOME}:/bin/bash\n' "\${2:-${CUR_USER}}"
+            exit 0
+          fi
+          exit 0
+          EOF
+          cat > "$MOCK_BIN/gsettings" <<'EOF'
+          #!/usr/bin/env bash
+          if [[ "${1:-}" == "get" && "${2:-}" == "org.gnome.shell" && "${3:-}" == "enabled-extensions" ]]; then
+            echo "@as []"
+          elif [[ "${1:-}" == "get" && "${2:-}" == "org.gnome.shell" && "${3:-}" == "favorite-apps" ]]; then
+            echo "['org.gnome.Nautilus.desktop']"
+          elif [[ "${1:-}" == "get" && "${2:-}" == "org.gnome.mutter" && "${3:-}" == "experimental-features" ]]; then
+            echo "@as []"
+          elif [[ "${1:-}" == "get" ]]; then
+            echo "''"
+          fi
+          exit 0
+          EOF
+          for t in gio xdg-mime gnome-extensions gtk-update-icon-cache fc-cache update-desktop-database; do
+            printf '#!/usr/bin/env bash\nexit 0\n' > "$MOCK_BIN/$t"
+          done
+          chmod 0755 "$MOCK_BIN"/*
+
+          env \
+            HOME="$SANDBOX_HOME" \
+            USER="$CUR_USER" \
+            XDG_CONFIG_HOME="$SANDBOX_HOME/.config" \
+            XDG_DATA_HOME="$SANDBOX_HOME/.local/share" \
+            XDG_RUNTIME_DIR="$SANDBOX_ROOT/runtime" \
+            DBUS_SESSION_BUS_ADDRESS="" \
+            PATH="$MOCK_BIN:$PATH" \
+            bash "$SANDBOX_DIST/install.sh" \
+              --user "$CUR_USER" \
+              --with-aero7-dwm \
+              --aero7-dwm-src "$SANDBOX_SRC" \
+              --aero7-dwm-prefix "$DWM_PREFIX" \
+              --aero7-dwm-sysdir "$DWM_SYSDIR"
+
+          EXPECTED_ARTIFACTS=(
+            "$DWM_PREFIX/bin/aero7-dwm"
+            "$DWM_PREFIX/bin/aero7-dwm-lock"
+            "$DWM_PREFIX/bin/aero7-dwm-demo"
+            "$DWM_PREFIX/bin/aero7-dwm-dbus-bridge"
+            "$DWM_PREFIX/bin/xdg-desktop-portal-aero7"
+            "$DWM_PREFIX/bin/aero7-dwm-soak"
+            "$DWM_PREFIX/bin/aero7-dwm-session"
+            "$DWM_SYSDIR/share/wayland-sessions/aero7-dwm.desktop"
+            "$DWM_SYSDIR/share/xdg-desktop-portal/portals/aero7.portal"
+            "$DWM_SYSDIR/share/xdg-desktop-portal/aero7dwm-portals.conf"
+            "$DWM_SYSDIR/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aero7.service"
+          )
+          for p in "${EXPECTED_ARTIFACTS[@]}"; do
+            test -f "$p" || { echo "[FAIL] Missing installed aero7-dwm artifact: $p" >&2; exit 1; }
+          done
+          for p in "${EXPECTED_ARTIFACTS[@]:0:7}"; do
+            test -x "$p" || { echo "[FAIL] Expected executable bit on: $p" >&2; exit 1; }
+          done
+          grep -Fq "Exec=$DWM_PREFIX/bin/aero7-dwm-session" "$DWM_SYSDIR/share/wayland-sessions/aero7-dwm.desktop"
+          grep -Fq "Exec=$DWM_PREFIX/bin/xdg-desktop-portal-aero7" "$DWM_SYSDIR/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aero7.service"
+          grep -Fq "$DWM_PREFIX/bin/aero7-dwm" "$DWM_PREFIX/bin/aero7-dwm-session"
+          cmp -s "$GNOME_PORTALS" "$SANDBOX_ROOT/gnome-portals.conf.expected"
+
+          env \
+            HOME="$SANDBOX_HOME" \
+            USER="$CUR_USER" \
+            XDG_CONFIG_HOME="$SANDBOX_HOME/.config" \
+            XDG_DATA_HOME="$SANDBOX_HOME/.local/share" \
+            XDG_RUNTIME_DIR="$SANDBOX_ROOT/runtime" \
+            DBUS_SESSION_BUS_ADDRESS="" \
+            PATH="$MOCK_BIN:$PATH" \
+            bash "$SANDBOX_DIST/uninstall.sh" \
+              --user "$CUR_USER" \
+              --remove-aero7-dwm \
+              --aero7-dwm-prefix "$DWM_PREFIX" \
+              --aero7-dwm-sysdir "$DWM_SYSDIR"
+
+          for p in "${EXPECTED_ARTIFACTS[@]}"; do
+            if [[ -e "$p" || -L "$p" ]]; then
+              echo "[FAIL] Leftover aero7-dwm artifact after rollback: $p" >&2
+              exit 1
+            fi
+          done
+          cmp -s "$GNOME_PORTALS" "$SANDBOX_ROOT/gnome-portals.conf.expected"
+          echo "[OK] aero7-dwm install/uninstall sandbox symmetry & gnome-portals.conf isolation verified"

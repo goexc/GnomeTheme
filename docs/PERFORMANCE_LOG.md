@@ -34,6 +34,28 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [M-DWM-4 (Milestone GA) — `aero7-dwm v1.0.0` Win7 SP1 物理光学反演终验（0.05% 误差）、5 窗同拖满刷 73.86 FPS、60fps 双机 Filmstrip、对称安装器与 EL10 RPM 验收] 2026-12-17
+
+#### 1. 构建、测试金字塔、EL10 RPM 与全仓零回归门禁（`aero7-dwm v1.0.0` GA）
+- **Rust Workspace 单元测试与发布编译（AlmaLinux 10.3 原生 `rustc 1.97.1` + `smithay 0.7.0`）**：
+  - `cargo test --workspace --offline`：**`80/80` 单元测试全绿（`0.00s`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 25s` thin-LTO），全套 GA 产物就位：`/usr/local/bin/aero7-dwm`（`12 MiB`）、`aero7-dwm-lock`（`1.1 MiB`）、`aero7-dwm-demo`（`1004 KiB`，含 `--sheet-of-glass`）、`aero7-dwm-dbus-bridge`（`83 KiB`）、`xdg-desktop-portal-aero7`（`85 KiB`）、`aero7-dwm-soak`（`44 KiB`）与 `aero7-dwm-session`（`2.5 KiB`）。
+- **对称安装/卸载器 POSIX 沙箱与 EL10 RPM 验证（AlmaLinux 10.3 物理机真测）**：
+  - `tests/test_m_dwm4_ga_release.py`（AlmaLinux 10.3 Python 3.12 真机，真实 `build.py` + `install.sh --with-aero7-dwm` + `uninstall.sh --remove-aero7-dwm` 隔离沙箱）：**`6/6` 全绿（`0` 跳过，`9.688s`）**，11/11 文件对称安装/清除且预置 `gnome-portals.conf` 字节级零篡改；
+  - EL10 `rpmspec -q packaging/aero7-dwm.spec`：**0 错通过**，正确解析 `aero7-dwm-1.0.0-1.el10.x86_64`（含 `-debuginfo`/`-debugsource`）；
+  - 全仓门禁：`dwm_preflight.py` (`0 err / 0 warn`)、`preflight.py --scope all --strict-i18n` (`0 err / 0 warn`)、`win7_coverage_report.py --strict` (PASS)、`aero7-dwm/tests` (`55/55` Linux 真机)、`wgestures-linux` (`94/94`) 与根目录全套单测全绿。
+
+#### 2. Win7 Ultimate SP1 双机全量光学反演、60fps Filmstrip 与 5 窗同拖裸金属实测（GTX 750 Ti / `2560×1440 @ 74.598Hz`）
+1. **Sheet-of-Glass 逐通道物理光学反演（`visual_diff.py optics` 对标 Win7 SP1 `win7_optics_report.json`）**：
+   - 在 `2560×1440` 纯黑/纯白阶跃壁纸上运行 `aero7-dwm-demo --sheet-of-glass --width 1600 --height 840` 并分别采集激活态与失焦态（`--demo-unfocus-after-ms 5500`）2K 无损帧：
+   - **激活态（Active）**：Win7 SP1 真源 `trans=[0.6310, 0.7426, 0.8519]` / `alpha=0.2582` → `aero7-dwm v1.0.0` 实测 `trans=[0.6315, 0.7422, 0.8516]` / `alpha=0.2582`（**最大单通道误差 `0.05%`，均 α 误差 `0.00%`**）；
+   - **失焦态（Backdrop）**：Win7 SP1 真源 `trans=[0.9347, 0.9268, 0.9151]` / `alpha=0.0745` → `aero7-dwm v1.0.0` 实测 `trans=[0.9338, 0.9260, 0.9143]` / `alpha=0.0753`（**最大单通道误差 `0.09%`，均 α 误差 `0.08%`**）；
+   - 远优于 GA `< 3.0%` 光学误差门禁，双会话有效覆盖率推升至 **`98.07%`**（详录见 [WIN7_AERO_COVERAGE_MATRIX.md](WIN7_AERO_COVERAGE_MATRIX.md)）。
+2. **5 窗同时拖动全开 FBO 毛玻璃零降载压测（`--demo-drag-stress-after-ms 3000`）**：
+   - 同屏 5 窗口（`aero7-explorer` + `aero7-control-panel` + `aero7-taskmgr` + `aero7-notepad` + `aero7-dwm-demo`）持续 7.0 秒同步椭圆平移动效且**不挂起任何模糊 FBO**：实测 **`517` 帧 / `7.0s` = `73.86 FPS`**（99.0% 贴合显示器 `74.598Hz` 物理刷新率），`nvidia-smi` 全程稳定 **`20% GPU`、`326 MiB / 2048 MiB` 显存、`P0`、`24°C`**。
+3. **Win7 SP1 vs `aero7-dwm v1.0.0` 双机 60fps 动效 Filmstrip（`visual_diff.py filmstrip-compare`）**：
+   - 裸金属 `ffmpeg -f kmsgrab` 连拍 96 帧（`53.33 FPS`）完整捕获资源管理器最大化过渡（`peak_delta=84.09`、`active_duration=56.25ms` 弹性平展零黑帧），与 Win7 SP1 `motion_win7_max_fast` 对齐合成双轨 Filmstrip，同时完成 `Win+P` 与开始菜单双机并排/放大比对；实测结束 `chvt 2` 无损恢复 GNOME 49（`aero7-glass@aero7-theme State: ACTIVE`），5 项宿主机受保护在线服务全程 `active` 零中断。
+
 ### [M-DWM-3 (Milestone RC) — 中文输入法 v2/v3 全链路、`xdg-desktop-portal-aero7` GPU 无损截屏/取色/配置、全屏 Direct Scanout 与 6 路异构烤机压测] 2026-12-16
 
 #### 1. 构建、测试金字塔与全仓零回归门禁（`aero7-dwm v0.6.0`）

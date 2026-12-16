@@ -1,8 +1,8 @@
-# `aero7-dwm` — Windows 7 DWM-Inspired Wayland Compositor (`v0.6.0` · Milestone RC Complete)
+# `aero7-dwm` — Windows 7 DWM-Inspired Wayland Compositor (`v1.0.0` · Milestone GA)
 
 > Official dual-session Windows 7 DWM Wayland compositor built on **Smithay 0.7.0 (Rust)** for AlmaLinux 10 + NVIDIA GTX 750 Ti (`580+`), governed by [ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md) (L13–L16, Scheme I In-Compositor Modular Rust Shell) and tracked in [ROADMAP.md](ROADMAP.md).
 
-## Workspace Topology (`v0.6.0`)
+## Workspace Topology (`v1.0.0` GA)
 
 - `crates/aero7-dwm-protocol/` — Shared `wayland-scanner` server & client bindings for `protocols/aero_dwm_v1.xml`, `ExtendedFrameMargins`, `AeroWindowFlags`, and ARGB colorization helpers.
 - `crates/aero7-dwm/` — Modular Rust compositor & companion binaries (`0 .unwrap()`, `80/80` tests, `0` warnings):
@@ -22,6 +22,7 @@
 - `scripts/xdg-desktop-portal-aero7.py` (`xdg-desktop-portal-aero7`) + `packaging/{aero7.portal,aero7dwm-portals.conf,org.freedesktop.impl.portal.desktop.aero7.service}`: Zero-pip `org.freedesktop.impl.portal.desktop.aero7` backend implementing `Screenshot`, `PickColor`, `ScreenCast`, GTK4 `FileChooser`, and live `Settings` (with pure-Python lossless PNG encoder; delegates other portals to `gtk`, zero impact on GNOME).
 - `scripts/soak_test.sh` (`aero7-dwm-soak`): Reusable bare-metal endurance & leak-detection harness (`samples.csv` + `summary.json`, RSS drift / VRAM / crash / protected-service gates, guaranteed `chvt` VT recovery).
 - `packaging/aero7-dwm-session` & `packaging/aero7-dwm.desktop`: GDM coexistence session wrapper syncing `systemd --user` / D-Bus, Wayland IME (`fcitx5` / `ibus-daemon`), Polkit agent, and `Aero7-Sounds`.
+- `../packaging/aero7-dwm.spec` & `../docs/RELEASE_NOTES_aero7_dwm_v1.0.md`: Native EL10/Fedora RPM spec (`rpmspec` verified) and GA release notes; install/rollback symmetrically via `sudo bash src/scripts/install.sh --user "$USER" --with-aero7-dwm` / `sudo bash src/scripts/uninstall.sh --user "$USER" --remove-aero7-dwm`.
 
 ## Keybindings
 

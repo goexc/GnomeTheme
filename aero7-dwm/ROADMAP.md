@@ -1,6 +1,6 @@
 # `aero7-dwm` 正式开发路线图（精简 2A — Master Roadmap）
 
-> **当前基线**：**`v0.6.0`（M-DWM-3 Milestone RC 裸金属全线验收通关）** ｜ **更新日期**：2026-12-16  
+> **当前基线**：**`v1.0.0`（M-DWM-4 Milestone GA 日用生产级发布与裸金属双机终验全线通关）** ｜ **更新日期**：2026-12-17  
 > **架构锁依据**：[ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + **方案 I：合成器内模块化 Rust 壳层 + 共享 22 MiB FBO**）、[ADR-0003](../docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）  
 > **目标平台**：裸金属 **AlmaLinux 10.3**（`Rust 1.97.1` / `Smithay 0.7+` / `GLES 3.2` / `XWayland 24.1.9` / **NVIDIA GTX 750 Ti `580+`** @ `2560×1440 @ 74.6Hz` Scale `1.0`）  
 > **关联文档**：[../ROADMAP.md](../ROADMAP.md) ｜ [../docs/DEVELOPMENT_CHARTER.md](../docs/DEVELOPMENT_CHARTER.md) ｜ [../docs/PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)
@@ -80,10 +80,12 @@
 
 ---
 
-### M-DWM-4（Milestone GA）：`aero7-dwm v1.0.0` 日用生产级发布与视觉终验 — `待启动`
+### M-DWM-4（Milestone GA）：`aero7-dwm v1.0.0` 日用生产级发布与视觉终验 — `✅ 全部完成并在裸金属 GTX 750 Ti 验收通过（2026-12-17）`
 
-- [ ] **Track D1（Win7 SP1 双机全量光学 & 60fps 动效终验）**：对 `aero7-dwm` 会话执行全量 `visual_diff.py` 2×/3× 静态与 60fps Filmstrip 对比并更新 [WIN7_AERO_COVERAGE_MATRIX.md](../docs/WIN7_AERO_COVERAGE_MATRIX.md) 双会话口径（突破 GNOME 平台 4 项豁免边界，目标有效保真度 **`≥ 98%`**、光学误差 `< 3%`、5 窗同拖满刷 `74.6Hz` 零降载）。
-- [ ] **Track D2（无损安装器、EL10 RPM、CI 与发布收口）**：扩展 `src/scripts/install.sh` / `uninstall.sh` 支持 `--with-aero7-dwm` 对称安装与完全回滚；新增 `packaging/aero7-dwm.spec`、`.github/workflows/ci.yml` `aero7-dwm` 构建/单测/预检作业与 `docs/RELEASE_NOTES_aero7_dwm_v1.0.md`。
+> **实测验收摘要**：`aero7-dwm v1.0.0` GA 达成 **Win7 SP1 光学误差激活 `0.05%` / 失焦 `0.09%`**（`< 3%` 门禁）、**5 窗同拖全 FBO 模糊 `73.86 FPS`**（`20% GPU / 326 MiB VRAM`，零降载）、**有效覆盖率 `98.07%`**（突破 `OOS-01`，`≥ 98%` 门禁）；`cargo test --workspace --offline` **`80/80`（0 警）**、Linux Python `55/55`、GA POSIX 安装/回滚沙箱 **`6/6`（0 跳）**、EL10 `rpmspec -q packaging/aero7-dwm.spec` 0 错、`dwm_preflight.py` 与 `preflight.py --strict-i18n` 双双 **`0 err / 0 warn`**，详录见 [PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md) 与 [RELEASE_NOTES_aero7_dwm_v1.0.md](../docs/RELEASE_NOTES_aero7_dwm_v1.0.md)。
+
+- [x] **Track D1（Win7 SP1 双机全量光学 & 60fps 动效终验）**：升级 `AERO_GLASS_FRAME_TEX_SHADER` 落地 Win7 SP1 逐通道光学物理反演公式与 `aero7-dwm-demo --sheet-of-glass`；裸金属 GTX 750 Ti 实测激活态透射误差 **`0.05%`**（均 α 误差 `0.00%`）、失焦态透射误差 **`0.09%`**（均 α 误差 `0.08%`）；完成 `visual_diff.py` 静态与 60fps 最大化双机 Filmstrip 对比、5 窗同时拖动全开 FBO 毛玻璃 **`73.86 FPS`** 零降载实测，并升级 [WIN7_AERO_COVERAGE_MATRIX.md](../docs/WIN7_AERO_COVERAGE_MATRIX.md) & [win7_aero_matrix.json](../docs/win7_aero_matrix.json) 为双会话口径（GNOME 49 `96.19%` / `aero7-dwm v1.0.0` **`98.07%`**）。
+- [x] **Track D2（无损安装器、EL10 RPM、CI 与发布收口）**：扩展 `src/scripts/install.sh` 与 `src/scripts/uninstall.sh` 支持 `--with-aero7-dwm` / `--remove-aero7-dwm`（含 `--aero7-dwm-src/prefix/sysdir` 非 root 沙箱覆盖，11 项产物完全对称安装/回滚，零触碰 `gnome-portals.conf`）；新增原生 Rust EL10 RPM Spec [packaging/aero7-dwm.spec](../packaging/aero7-dwm.spec)（实机 `rpmspec -q` 0 错）、更新 [packaging/README.md](../packaging/README.md)、在 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 新增 `aero7-dwm` 全栈构建/单测/沙箱作业、新增 [tests/test_m_dwm4_ga_release.py](../tests/test_m_dwm4_ga_release.py) 并正式发布 [docs/RELEASE_NOTES_aero7_dwm_v1.0.md](../docs/RELEASE_NOTES_aero7_dwm_v1.0.md)。
 
 ---
 

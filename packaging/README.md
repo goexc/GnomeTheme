@@ -195,3 +195,55 @@ sudo dnf copr enable <owner>/aero7-glass-suite
 sudo dnf install -y aero7-glass-suite
 aero7-glass-setup
 ```
+
+---
+
+## 六、aero7-dwm v1.0.0 双会话安装与 EL10 RPM 打包
+
+自 **v1.0.0 GA** 起，仓库内置的独立 Windows 7 DWM 风格 Wayland 合成器 **`aero7-dwm`**（Rust / Smithay 0.7 + GLES 3.2 Dual-Kawase 真毛玻璃）支持与原生 GNOME 47–49 双会话共存，并提供源码双会话安装器开关与 EL10 / Fedora 架构原生二进制 RPM Spec（`packaging/aero7-dwm.spec`）。
+
+### 1. 双会话一键安装与对称无损回滚
+
+```bash
+# 同时安装 Aero7 Glass Suite 与 aero7-dwm 双会话（GDM 会话齿轮菜单可选 "Aero7 DWM (Win7 Glass)"）
+sudo bash ./install.sh --user "$USER" --with-aero7-dwm
+
+# 支持自定义安装前缀与系统描述符目录（适用于隔离沙箱测试，非默认系统路径无需覆盖宿主）
+bash ./install.sh --user "$USER" --with-aero7-dwm \
+  --aero7-dwm-prefix /tmp/aero7-dwm-prefix \
+  --aero7-dwm-sysdir /tmp/aero7-dwm-sysdir
+
+# 对称无损回滚：完整移除 aero7-dwm 二进制、辅助脚本、会话项与隔离 Portal 描述符
+sudo bash ./uninstall.sh --user "$USER" --remove-aero7-dwm
+```
+
+### 2. 使用 `packaging/aero7-dwm.spec` 构建 EL10 / Fedora 原生二进制 RPM
+
+`aero7-dwm` 为 Rust 原生编译产物（非 `noarch`），构建前先安装开发依赖并将 `aero7-dwm/` 归档至 `~/rpmbuild/SOURCES/`：
+
+```bash
+# 1. 安装 Rust 工具链与 Wayland / DRM / Smithay / PAM 开发依赖
+sudo dnf install -y rpm-build rpmdevtools cargo rust gcc pam-devel python3 \
+  'pkgconfig(wayland-server)' 'pkgconfig(wayland-client)' 'pkgconfig(wayland-protocols)' \
+  'pkgconfig(libudev)' 'pkgconfig(libinput)' 'pkgconfig(libseat)' 'pkgconfig(gbm)' \
+  'pkgconfig(egl)' 'pkgconfig(glesv2)' 'pkgconfig(xkbcommon)' 'pkgconfig(pixman-1)' \
+  'pkgconfig(libdrm)'
+
+# 2. 准备纯开源源码归档（如离线环境已 vendor 依赖，保持 .cargo/config.toml 即可自动 --offline 构建）
+rpmdev-setuptree
+git archive --format=tar.gz --prefix=aero7-dwm-1.0.0/ HEAD:aero7-dwm \
+  -o ~/rpmbuild/SOURCES/aero7-dwm-1.0.0.tar.gz
+
+# 3. 构建原生二进制 RPM 与 SRPM（自动运行 cargo test 与 Python 单元测试，并重写 FHS /usr/bin 路径）
+rpmbuild -ba \
+  --define "dwm_version 1.0.0" \
+  --define "dwm_release 1" \
+  packaging/aero7-dwm.spec
+```
+
+### 3. 与原版 GNOME 47–49 的零冲突共存保证
+
+- **Portal 严格隔离**：`aero7-dwm` 仅安装专属的 `aero7.portal`（`UseIn=Aero7DWM`）、`aero7dwm-portals.conf`（`default=gtk`）与 `org.freedesktop.impl.portal.desktop.aero7.service`，**绝不触碰或占有 `gnome-portals.conf`、`gnome.portal` 或原版 GNOME 会话文件**；
+- **GDM 双会话并存**：通过独立的 `/usr/share/wayland-sessions/aero7-dwm.desktop`（`DesktopNames=Aero7DWM`）注册，随时可在 GDM 登录界面与 GNOME 47–49 无缝切换；
+- **100% 净室开源**：零微软二进制、字体或受版权保护素材。
+

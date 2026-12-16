@@ -76,6 +76,8 @@ pub struct LaunchConfig {
     pub demo_search: Option<String>,
     pub demo_lock_after_ms: Option<u64>,
     pub demo_fullscreen_after_ms: Option<u64>,
+    pub demo_drag_stress_after_ms: Option<u64>,
+    pub demo_unfocus_after_ms: Option<u64>,
     pub lang_override: Option<String>,
     pub wallpaper_override: Option<String>,
 }
@@ -101,6 +103,8 @@ impl Default for LaunchConfig {
             demo_search: None,
             demo_lock_after_ms: None,
             demo_fullscreen_after_ms: None,
+            demo_drag_stress_after_ms: None,
+            demo_unfocus_after_ms: None,
             lang_override: None,
             wallpaper_override: None,
         }
@@ -199,6 +203,16 @@ impl LaunchConfig {
                 "--demo-fullscreen-after-ms" => {
                     if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
                         cfg.demo_fullscreen_after_ms = Some(v);
+                    }
+                }
+                "--demo-drag-stress-after-ms" => {
+                    if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
+                        cfg.demo_drag_stress_after_ms = Some(v);
+                    }
+                }
+                "--demo-unfocus-after-ms" => {
+                    if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
+                        cfg.demo_unfocus_after_ms = Some(v);
                     }
                 }
                 "--lang" => {
@@ -511,6 +525,10 @@ mod tests {
             "2500".into(),
             "--demo-fullscreen-after-ms".into(),
             "2700".into(),
+            "--demo-drag-stress-after-ms".into(),
+            "2000".into(),
+            "--demo-unfocus-after-ms".into(),
+            "3200".into(),
         ]);
         assert_eq!(cfg.open_flyout_after_ms, Some(("clock".into(), 2600)));
         assert_eq!(cfg.open_alttab_after_ms, Some(2800));
@@ -520,5 +538,7 @@ mod tests {
         assert_eq!(cfg.demo_search.as_deref(), Some("firefox"));
         assert_eq!(cfg.demo_lock_after_ms, Some(2500));
         assert_eq!(cfg.demo_fullscreen_after_ms, Some(2700));
+        assert_eq!(cfg.demo_drag_stress_after_ms, Some(2000));
+        assert_eq!(cfg.demo_unfocus_after_ms, Some(3200));
     }
 }

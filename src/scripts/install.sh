@@ -15,13 +15,19 @@ fi
 TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
 WITH_GDM=0
 WITH_POTPLAYER_MIME=0
+WITH_AERO7_DWM=0
+AERO7_DWM_SRC="${AERO7_DWM_SRC:-}"
+AERO7_DWM_PREFIX="${AERO7_DWM_PREFIX:-/usr/local}"
+AERO7_DWM_SYSDIR="${AERO7_DWM_SYSDIR:-/usr}"
+
+INSTALL_USAGE="Usage: $0 [--user <username>] [--with-gdm] [--with-potplayer-mime] [--with-aero7-dwm] [--aero7-dwm-src <dir>] [--aero7-dwm-prefix <dir>] [--aero7-dwm-sysdir <dir>]"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --user)
       if [[ $# -lt 2 || -z "${2:-}" ]]; then
         echo "[ERROR] --user requires a username argument." >&2
-        echo "Usage: $0 [--user <username>] [--with-gdm] [--with-potplayer-mime]" >&2
+        echo "${INSTALL_USAGE}" >&2
         exit 1
       fi
       TARGET_USER="$2"
@@ -35,9 +41,67 @@ while [[ $# -gt 0 ]]; do
       WITH_POTPLAYER_MIME=1
       shift
       ;;
+    --with-aero7-dwm)
+      WITH_AERO7_DWM=1
+      shift
+      ;;
+    --aero7-dwm-src)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "[ERROR] --aero7-dwm-src requires a directory argument." >&2
+        echo "${INSTALL_USAGE}" >&2
+        exit 1
+      fi
+      AERO7_DWM_SRC="$2"
+      shift 2
+      ;;
+    --aero7-dwm-src=*)
+      AERO7_DWM_SRC="${1#*=}"
+      if [[ -z "${AERO7_DWM_SRC}" ]]; then
+        echo "[ERROR] --aero7-dwm-src requires a directory argument." >&2
+        echo "${INSTALL_USAGE}" >&2
+        exit 1
+      fi
+      shift
+      ;;
+    --aero7-dwm-prefix)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "[ERROR] --aero7-dwm-prefix requires a directory argument." >&2
+        echo "${INSTALL_USAGE}" >&2
+        exit 1
+      fi
+      AERO7_DWM_PREFIX="$2"
+      shift 2
+      ;;
+    --aero7-dwm-prefix=*)
+      AERO7_DWM_PREFIX="${1#*=}"
+      if [[ -z "${AERO7_DWM_PREFIX}" ]]; then
+        echo "[ERROR] --aero7-dwm-prefix requires a directory argument." >&2
+        echo "${INSTALL_USAGE}" >&2
+        exit 1
+      fi
+      shift
+      ;;
+    --aero7-dwm-sysdir)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "[ERROR] --aero7-dwm-sysdir requires a directory argument." >&2
+        echo "${INSTALL_USAGE}" >&2
+        exit 1
+      fi
+      AERO7_DWM_SYSDIR="$2"
+      shift 2
+      ;;
+    --aero7-dwm-sysdir=*)
+      AERO7_DWM_SYSDIR="${1#*=}"
+      if [[ -z "${AERO7_DWM_SYSDIR}" ]]; then
+        echo "[ERROR] --aero7-dwm-sysdir requires a directory argument." >&2
+        echo "${INSTALL_USAGE}" >&2
+        exit 1
+      fi
+      shift
+      ;;
     *)
       echo "Unknown option: $1" >&2
-      echo "Usage: $0 [--user <username>] [--with-gdm] [--with-potplayer-mime]" >&2
+      echo "${INSTALL_USAGE}" >&2
       exit 1
       ;;
   esac
@@ -1016,6 +1080,132 @@ GDMEOF
   glib-compile-resources --sourcedir="${TMP_GDM}" --target="${TMP_GDM}/patched.gresource" "${XML_FILE}"
   install -m 0644 "${TMP_GDM}/patched.gresource" "${GRES}"
   echo "[Aero7-Glass] GDM login screen overlay installed safely."
+fi
+
+# 7. Optional: Install standalone aero7-dwm Wayland compositor dual-session alongside GNOME 49
+if [[ "${WITH_AERO7_DWM}" -eq 1 ]]; then
+  [[ "${AERO7_DWM_PREFIX}" != "/" ]] && AERO7_DWM_PREFIX="${AERO7_DWM_PREFIX%/}"
+  [[ "${AERO7_DWM_SYSDIR}" != "/" ]] && AERO7_DWM_SYSDIR="${AERO7_DWM_SYSDIR%/}"
+
+  if [[ "$(id -u)" -ne 0 && ( "${AERO7_DWM_PREFIX}" == "/usr/local" || "${AERO7_DWM_PREFIX}" == "/usr" || "${AERO7_DWM_SYSDIR}" == "/usr" || "${AERO7_DWM_SYSDIR}" == "/usr/local" ) ]]; then
+    echo "[ERROR] --with-aero7-dwm requires root (sudo) for default /usr/local & /usr paths (or pass --aero7-dwm-prefix & --aero7-dwm-sysdir for sandbox installs)." >&2
+    exit 1
+  fi
+
+  if [[ -z "${AERO7_DWM_SRC}" ]]; then
+    for _dwm_cand in \
+      "${SCRIPT_DIR}/../../aero7-dwm" \
+      "${DIST_DIR}/aero7-dwm" \
+      "${SCRIPT_DIR}/../aero7-dwm" \
+      "/usr/share/aero7-dwm"; do
+      if [[ -f "${_dwm_cand}/packaging/aero7-dwm.desktop" ]]; then
+        AERO7_DWM_SRC="$(cd "${_dwm_cand}" && pwd)"
+        break
+      fi
+    done
+  fi
+
+  if [[ -z "${AERO7_DWM_SRC}" || ! -d "${AERO7_DWM_SRC}" || ! -f "${AERO7_DWM_SRC}/packaging/aero7-dwm.desktop" ]]; then
+    echo "[ERROR] aero7-dwm source directory not found or missing packaging/aero7-dwm.desktop ('${AERO7_DWM_SRC:-auto-discovery failed}'). Pass --aero7-dwm-src <dir>." >&2
+    exit 1
+  fi
+
+  AERO7_DWM_BIN_SRC=""
+  for _bin_cand in "${AERO7_DWM_SRC}/target/release" "${AERO7_DWM_SRC}/bin"; do
+    if [[ -f "${_bin_cand}/aero7-dwm" ]]; then
+      AERO7_DWM_BIN_SRC="${_bin_cand}"
+      break
+    fi
+  done
+
+  if [[ -z "${AERO7_DWM_BIN_SRC}" && "${AERO7_DWM_SKIP_BUILD:-0}" != "1" && -f "${AERO7_DWM_SRC}/Cargo.toml" ]] && command -v cargo >/dev/null 2>&1; then
+    echo "[Aero7-Glass] Building aero7-dwm release binaries from ${AERO7_DWM_SRC}..."
+    if ! (cd "${AERO7_DWM_SRC}" && cargo build --release --bins --offline); then
+      echo "[Aero7-Glass] Offline cargo build unavailable; retrying release build..."
+      (cd "${AERO7_DWM_SRC}" && cargo build --release --bins)
+    fi
+    if [[ -f "${AERO7_DWM_SRC}/target/release/aero7-dwm" ]]; then
+      AERO7_DWM_BIN_SRC="${AERO7_DWM_SRC}/target/release"
+    fi
+  fi
+
+  if [[ -z "${AERO7_DWM_BIN_SRC}" ]]; then
+    for _bin_cand in "${AERO7_DWM_SRC}/target/release" "${AERO7_DWM_SRC}/bin"; do
+      if [[ -d "${_bin_cand}" ]]; then
+        AERO7_DWM_BIN_SRC="${_bin_cand}"
+        break
+      fi
+    done
+  fi
+
+  mkdir -p \
+    "${AERO7_DWM_PREFIX}/bin" \
+    "${AERO7_DWM_SYSDIR}/share/wayland-sessions" \
+    "${AERO7_DWM_SYSDIR}/share/xdg-desktop-portal/portals" \
+    "${AERO7_DWM_SYSDIR}/share/dbus-1/services"
+
+  # 7a. Install compiled Rust compositor/lock/demo binaries when present
+  AERO7_DWM_BINS_INSTALLED=0
+  for _dwm_bin in aero7-dwm aero7-dwm-lock aero7-dwm-demo; do
+    if [[ -n "${AERO7_DWM_BIN_SRC}" && -f "${AERO7_DWM_BIN_SRC}/${_dwm_bin}" ]]; then
+      install -m 0755 "${AERO7_DWM_BIN_SRC}/${_dwm_bin}" "${AERO7_DWM_PREFIX}/bin/${_dwm_bin}"
+      AERO7_DWM_BINS_INSTALLED=$((AERO7_DWM_BINS_INSTALLED + 1))
+    fi
+  done
+  if [[ "${AERO7_DWM_BINS_INSTALLED}" -eq 0 ]]; then
+    echo "[WARN] No compiled aero7-dwm binaries found in '${AERO7_DWM_SRC}/target/release' or '${AERO7_DWM_SRC}/bin'; installed scripts, session wrapper, and portal descriptors only." >&2
+  fi
+
+  # 7b. Install zero-pip helper daemons, soak script, and GDM Wayland session wrapper
+  _dwm_prefix_sed="${AERO7_DWM_PREFIX//\\/\\\\}"
+  _dwm_prefix_sed="${_dwm_prefix_sed//&/\\&}"
+  _dwm_prefix_sed="${_dwm_prefix_sed//|/\\|}"
+
+  if [[ -f "${AERO7_DWM_SRC}/scripts/aero7-dwm-dbus-bridge.py" ]]; then
+    install -m 0755 "${AERO7_DWM_SRC}/scripts/aero7-dwm-dbus-bridge.py" "${AERO7_DWM_PREFIX}/bin/aero7-dwm-dbus-bridge"
+  fi
+  if [[ -f "${AERO7_DWM_SRC}/scripts/xdg-desktop-portal-aero7.py" ]]; then
+    install -m 0755 "${AERO7_DWM_SRC}/scripts/xdg-desktop-portal-aero7.py" "${AERO7_DWM_PREFIX}/bin/xdg-desktop-portal-aero7"
+  fi
+  if [[ -f "${AERO7_DWM_SRC}/scripts/soak_test.sh" ]]; then
+    install -m 0755 "${AERO7_DWM_SRC}/scripts/soak_test.sh" "${AERO7_DWM_PREFIX}/bin/aero7-dwm-soak"
+  fi
+  if [[ -f "${AERO7_DWM_SRC}/packaging/aero7-dwm-session" ]]; then
+    install -m 0755 "${AERO7_DWM_SRC}/packaging/aero7-dwm-session" "${AERO7_DWM_PREFIX}/bin/aero7-dwm-session"
+    if [[ "${AERO7_DWM_PREFIX}" != "/usr/local" ]]; then
+      sed "s|/usr/local/bin/aero7-dwm|${_dwm_prefix_sed}/bin/aero7-dwm|g" \
+        "${AERO7_DWM_SRC}/packaging/aero7-dwm-session" > "${AERO7_DWM_PREFIX}/bin/aero7-dwm-session"
+      chmod 0755 "${AERO7_DWM_PREFIX}/bin/aero7-dwm-session"
+    fi
+  fi
+
+  # 7c. Install isolated GDM Wayland session entry (stock GNOME session entries remain untouched)
+  install -m 0644 "${AERO7_DWM_SRC}/packaging/aero7-dwm.desktop" "${AERO7_DWM_SYSDIR}/share/wayland-sessions/aero7-dwm.desktop"
+  if [[ "${AERO7_DWM_PREFIX}" != "/usr/local" ]]; then
+    sed "s|^Exec=.*|Exec=${_dwm_prefix_sed}/bin/aero7-dwm-session|" \
+      "${AERO7_DWM_SRC}/packaging/aero7-dwm.desktop" > "${AERO7_DWM_SYSDIR}/share/wayland-sessions/aero7-dwm.desktop"
+    chmod 0644 "${AERO7_DWM_SYSDIR}/share/wayland-sessions/aero7-dwm.desktop"
+  fi
+
+  # 7d. Install 3 isolated EL10 XDG Desktop Portal descriptors (dedicated Aero7DWM namespace; stock GNOME portals untouched)
+  if [[ -f "${AERO7_DWM_SRC}/packaging/aero7.portal" ]]; then
+    install -m 0644 "${AERO7_DWM_SRC}/packaging/aero7.portal" "${AERO7_DWM_SYSDIR}/share/xdg-desktop-portal/portals/aero7.portal"
+  fi
+  if [[ -f "${AERO7_DWM_SRC}/packaging/aero7dwm-portals.conf" ]]; then
+    install -m 0644 "${AERO7_DWM_SRC}/packaging/aero7dwm-portals.conf" "${AERO7_DWM_SYSDIR}/share/xdg-desktop-portal/aero7dwm-portals.conf"
+  fi
+  if [[ -f "${AERO7_DWM_SRC}/packaging/org.freedesktop.impl.portal.desktop.aero7.service" ]]; then
+    install -m 0644 "${AERO7_DWM_SRC}/packaging/org.freedesktop.impl.portal.desktop.aero7.service" \
+      "${AERO7_DWM_SYSDIR}/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aero7.service"
+    if [[ "${AERO7_DWM_PREFIX}" != "/usr/local" ]]; then
+      sed "s|^Exec=.*|Exec=${_dwm_prefix_sed}/bin/xdg-desktop-portal-aero7|" \
+        "${AERO7_DWM_SRC}/packaging/org.freedesktop.impl.portal.desktop.aero7.service" \
+        > "${AERO7_DWM_SYSDIR}/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aero7.service"
+      chmod 0644 "${AERO7_DWM_SYSDIR}/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aero7.service"
+    fi
+  fi
+
+  echo "[Aero7-Glass] Installed aero7-dwm Wayland compositor dual-session (prefix=${AERO7_DWM_PREFIX}, sysdir=${AERO7_DWM_SYSDIR}; GNOME 49 untouched)."
 fi
 
 echo "[Aero7-Glass] Installation complete!"

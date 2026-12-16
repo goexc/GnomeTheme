@@ -97,10 +97,13 @@ struct KmsRuntime {
     desktop_icons_cache: DesktopIconsCache,
     surfaces: HashMap<crtc::Handle, KmsSurface>,
     active: bool,
+    drag_stress_start: Option<std::time::Instant>,
+    drag_stress_origins: Vec<(crate::wm::AeroWindowKey, smithay::utils::Point<i32, smithay::utils::Logical>)>,
+    drag_stress_frames: u64,
 }
 
 pub fn run(cfg: LaunchConfig) -> Result<()> {
-    info!("Starting Aero7 DWM v0.6.0 RC (Bare-Metal DRM/KMS + Direct Scanout + IME v2/v3 + Portal IPC + FBO Glass + Scheme I Shell)");
+    info!("Starting Aero7 DWM v1.0.0 GA (Bare-Metal DRM/KMS + Win7 SP1 Calibrated FBO Glass + Direct Scanout + IME v2/v3 + Portal IPC + Scheme I Shell)");
 
     let mut event_loop: EventLoop<Aero7DwmState> =
         EventLoop::try_new().context("failed to create calloop EventLoop")?;
@@ -339,6 +342,9 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         desktop_icons_cache: DesktopIconsCache::new(),
         surfaces,
         active: true,
+        drag_stress_start: None,
+        drag_stress_origins: Vec::new(),
+        drag_stress_frames: 0,
     }));
 
     let mut libinput_ctx = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
@@ -539,6 +545,45 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
             })
             .map_err(|e| anyhow::anyhow!("failed to insert KMS demo-fullscreen timer: {e}"))?;
     }
+    if let Some(ms) = cfg.demo_unfocus_after_ms {
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
+                if let Some(kbd) = state.seat.get_keyboard() {
+                    kbd.set_focus(state, None, smithay::utils::SERIAL_COUNTER.next_serial());
+                }
+                state.mark_dirty();
+                info!("CLI proof hook: unfocused top window (Win7 Backdrop glass calibration state)");
+                TimeoutAction::Drop
+            })
+            .map_err(|e| anyhow::anyhow!("failed to insert KMS demo-unfocus timer: {e}"))?;
+    }
+    if let Some(ms) = cfg.demo_drag_stress_after_ms {
+        let rt_stress = runtime.clone();
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), move |_, _, state| {
+                let mut rt = rt_stress.borrow_mut();
+                rt.drag_stress_origins = state
+                    .space
+                    .elements()
+                    .filter_map(|w| {
+                        let k = Aero7DwmState::window_key(w)?;
+                        let loc = state.space.element_location(w)?;
+                        Some((k, loc))
+                    })
+                    .collect();
+                rt.drag_stress_start = Some(std::time::Instant::now());
+                rt.drag_stress_frames = 0;
+                state.mark_dirty();
+                info!(
+                    windows = rt.drag_stress_origins.len(),
+                    "CLI proof hook: started simultaneous multi-window 74.6Hz full-FBO glass drag stress"
+                );
+                TimeoutAction::Drop
+            })
+            .map_err(|e| anyhow::anyhow!("failed to insert KMS demo-drag-stress timer: {e}"))?;
+    }
     if let Some(ms) = cfg.open_flip3d_after_ms {
         event_loop
             .handle()
@@ -580,15 +625,26 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("failed to insert KMS spawn fallback timer: {e}"))?;
 
     if let Some(ms) = cfg.exit_after_ms {
+        let rt_exit = runtime.clone();
         event_loop
             .handle()
-            .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), move |_, _, state| {
+                let rt = rt_exit.borrow();
+                let stress_fps = rt
+                    .drag_stress_start
+                    .map(|t0| {
+                        let secs = t0.elapsed().as_secs_f64().max(0.001);
+                        rt.drag_stress_frames as f64 / secs
+                    })
+                    .unwrap_or(0.0);
                 info!(
                     frames = state.frame_count,
                     rendered = state.damage.rendered_frames,
                     idle_skipped = state.damage.skipped_idle_frames,
                     direct_scanout_frames = state.direct_scanout_frames,
-                    "exit-after-ms reached; shutting down bare-metal Aero7 DWM RC cleanly"
+                    drag_stress_frames = rt.drag_stress_frames,
+                    drag_stress_fps = format!("{:.2}", stress_fps),
+                    "exit-after-ms reached; shutting down bare-metal Aero7 DWM v1.0.0 GA cleanly"
                 );
                 state.loop_signal.stop();
                 TimeoutAction::Drop
@@ -613,7 +669,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         rendered = state.damage.rendered_frames,
         idle_skipped = state.damage.skipped_idle_frames,
         direct_scanout_frames = state.direct_scanout_frames,
-        "Aero7 DWM RC Bare-Metal DRM/KMS exited cleanly"
+        "Aero7 DWM v1.0.0 GA Bare-Metal DRM/KMS exited cleanly"
     );
     Ok(())
 }
@@ -621,6 +677,25 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
 fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
     if !rt.active {
         return;
+    }
+    if let Some(t0) = rt.drag_stress_start {
+        let elapsed = t0.elapsed().as_secs_f64();
+        let out = state.primary_output_size();
+        for (idx, (key, origin)) in rt.drag_stress_origins.iter().enumerate() {
+            if let Some(win) = state.find_window_by_key(key) {
+                let phase = idx as f64 * 1.15;
+                let dx = (56.0 * (elapsed * 2.4 + phase).sin()).round() as i32;
+                let dy = (34.0 * (elapsed * 1.8 + phase).cos()).round() as i32;
+                let nx = (origin.x + dx).clamp(24, (out.w - 320).max(24));
+                let ny = (origin.y + dy).clamp(44, (out.h - 240).max(44));
+                let target = smithay::utils::Point::from((nx, ny));
+                state.space.map_element(win.clone(), target, false);
+                if let Some(x11) = win.x11_surface() {
+                    let _ = x11.configure(smithay::utils::Rectangle::new(target, x11.geometry().size));
+                }
+            }
+        }
+        state.mark_dirty();
     }
     state.tick_animations();
 
@@ -698,6 +773,8 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
         let KmsRuntime {
             renderer,
             surfaces,
+            drag_stress_start,
+            drag_stress_frames,
             ..
         } = rt;
         let surf = surfaces.get_mut(&crtc).expect("crtc present");
@@ -738,6 +815,9 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
                         Ok(()) => {
                             surf.pending_vblank = true;
                             state.frame_count += 1;
+                            if drag_stress_start.is_some() {
+                                *drag_stress_frames += 1;
+                            }
                         }
                         Err(err) => {
                             warn!(?err, "DrmCompositor::queue_frame failed");

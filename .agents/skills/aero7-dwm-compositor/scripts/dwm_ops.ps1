@@ -346,7 +346,7 @@ systemd-run --unit="`$UNIT" --quiet --collect \
             "if [ -f '$RemoteBuildDir/packaging/aero7dwm-portals.conf' ]; then install -m 0644 '$RemoteBuildDir/packaging/aero7dwm-portals.conf' /usr/share/xdg-desktop-portal/aero7dwm-portals.conf; fi",
             "if [ -f '$RemoteBuildDir/packaging/org.freedesktop.impl.portal.desktop.aero7.service' ]; then install -m 0644 '$RemoteBuildDir/packaging/org.freedesktop.impl.portal.desktop.aero7.service' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aero7.service; fi",
             "install -m 0644 '$RemoteBuildDir/packaging/aero7-dwm.desktop' /usr/share/wayland-sessions/aero7-dwm.desktop",
-            "echo '[aero7-dwm] Installed aero7-dwm v0.6.0 RC + portal + soak + session + GDM aero7-dwm.desktop (GNOME session & gnome-portals.conf untouched)'"
+            "echo '[aero7-dwm] Installed aero7-dwm v1.0.0 GA + portal + soak + session + GDM aero7-dwm.desktop (GNOME session & gnome-portals.conf untouched)'"
         ) -join " && "
         Invoke-RemoteSsh -Cfg $cfg -RemoteCmd $cmd
     }
