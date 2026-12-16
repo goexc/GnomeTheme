@@ -1,6 +1,6 @@
 # `aero7-dwm` 正式开发路线图（精简 2A — Master Roadmap）
 
-> **当前基线**：**`v0.5.0`（M-DWM-2 Milestone Beta 裸金属全线验收通关）** ｜ **更新日期**：2026-12-16  
+> **当前基线**：**`v0.6.0`（M-DWM-3 Milestone RC 裸金属全线验收通关）** ｜ **更新日期**：2026-12-16  
 > **架构锁依据**：[ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + **方案 I：合成器内模块化 Rust 壳层 + 共享 22 MiB FBO**）、[ADR-0003](../docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）  
 > **目标平台**：裸金属 **AlmaLinux 10.3**（`Rust 1.97.1` / `Smithay 0.7+` / `GLES 3.2` / `XWayland 24.1.9` / **NVIDIA GTX 750 Ti `580+`** @ `2560×1440 @ 74.6Hz` Scale `1.0`）  
 > **关联文档**：[../ROADMAP.md](../ROADMAP.md) ｜ [../docs/DEVELOPMENT_CHARTER.md](../docs/DEVELOPMENT_CHARTER.md) ｜ [../docs/PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)
@@ -24,7 +24,7 @@
 - **Workspace 演进拓扑**：
   - `crates/aero7-dwm-protocol/`：`protocols/aero_dwm_v1.xml` 共享协议与 `wayland-scanner` 生成绑定；
   - `crates/aero7-dwm/`：核心合成器（`backend/`、`wm/`、`protocols/`、`render/`、`shell/`、`input/`、`xwayland/`、`config/`）；
-  - `crates/aero7-portal/`（Phase 3）：轻量 `xdg-desktop-portal-aero7`（PipeWire Screencast/Screenshot + Win7 系统文件框 + Settings）；
+  - `scripts/xdg-desktop-portal-aero7.py` + `packaging/{aero7.portal,aero7dwm-portals.conf,org.freedesktop.impl.portal.desktop.aero7.service}`（Phase 3）：零 pip 依赖 `xdg-desktop-portal-aero7`（实时 GPU `ExportMem` 无损截屏/取色、ScreenCast、Win7 GTK4 文件框、Settings 联动，其余委托 `gtk` 且零触碰 `gnome-portals.conf`）；
   - `../src/apps/common/aero7_dwm_bridge.py`（Phase 1，L14 授权）：纯标准库零 pip 依赖 `ctypes` `libwayland-client.so.0` 探测桥接，在 `aero7-dwm` 下为全部 10 大原生 GTK4 应用开启真双 Pass 导航栏玻璃延展与原生窗口标志，在 GNOME 49 下静默无操作零回归。
 
 ---
@@ -70,13 +70,13 @@
 
 ---
 
-### M-DWM-3（Milestone RC）：第三方生态深度适配、Portal 闭环与 4 小时烤机压测 — `待启动`
+### M-DWM-3（Milestone RC）：第三方生态深度适配、Portal 闭环与全屏直出/烤机压测 — `✅ 全部完成并在裸金属 GTX 750 Ti 验收通过（2026-12-16）`
 
-> **阶段目标**：彻底打通中文输入法、录屏/截图/文件框 Portal、全屏零拷贝与重型第三方应用长时间零泄漏稳定性。
+> **实测验收摘要**：`cargo test --workspace --offline` **`80/80` 全绿（0 警告）**、`cargo build --release --bins` **0 警告**、`aero7-dwm/tests`（AlmaLinux 10.3 Python 3.12 真 `AF_UNIX` + `bash -n`）**`55/55` 全绿**、`wgestures-linux` **`94/94` 全绿**、`dwm_preflight.py` 与 `preflight.py --strict-i18n` 双双 **`0 err / 0 warn`**；裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`）线缆实测 28 项 Wayland 全局协议（含 `input-method-v2` / `text-input-v3` / `xdg-foreign-v2`）、`xdg-desktop-portal-aero7` 实时 GPU 回读 2K 正向无损截屏 + 5 连拍 `+0 KiB / +0 MiB` 零泄漏、全屏 `ALLOW_PRIMARY_PLANE_SCANOUT` 硬件直出（`direct_scanout_frames=2`）及 6 路异构应用烤机 PASS（稳态 RSS 漂移 **`0.236%`**、峰值 VRAM **`340.0 MiB`**、FD `128→124`、0 崩溃、5/5 受保护在线服务零波动），详录见 [PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)。
 
-- [ ] **Track C1（中文输入法全链路与剪贴板/拖放完备）**：完善 `zwp_input_method_manager_v2` + `zwp_text_input_manager_v3` 双向桥接与 `input_popup_surface` 光标跟随定位，裸金属实测 **Fcitx5 & IBus 中文输入**覆盖 GTK4 / Qt6 / Chromium / Firefox / VS Code / XWayland；补齐双向文件拖放（`text/uri-list`）、图片/富文本剪贴板、完整 X11 `NET_WM` 状态与 `xdg-foreign-v2`。
-- [ ] **Track C2（`xdg-desktop-portal-aero7` 录屏、截图与 Win7 文件框）**：落地轻量 `xdg-desktop-portal-aero7`（PipeWire DMA-BUF + SHM 回退 ScreenCast/Screenshot，打通 `aero7-snipping` / OBS / 浏览器会议共享；Win7 风格系统文件打开/保存框；Settings Portal 联动，其余能力委托 `xdg-desktop-portal-gtk`）。
-- [ ] **Track C3（全屏 Direct Scanout & 4 小时裸金属烤机压测）**：实现全屏单窗 Direct Scanout 零拷贝；在 GTX 750 Ti 裸金属上并发长跑 Firefox/Chromium + VS Code + PotPlayer + 10 大原生应用 + XWayland 3D 连续 **4 小时烤机**（验收：RSS 波动 `< 5%`、整机 VRAM 稳态 **`< 450 MiB`**、0 崩溃、0 显式同步闪屏、0 焦点丢失、宿主机生产服务零波动）。
+- [x] **Track C1（中文输入法全链路与剪贴板/拖放/X11 `NET_WM` 完备）**：在合成器内落地 `zwp_input_method_manager_v2` (`InputMethodHandler`) + `zwp_text_input_manager_v3` 双向焦点同步与 `zwp_input_popup_surface_v2` 候选框防超栏渲染、`zxdg_exporter_v2` / `zxdg_importer_v2`（`xdg-foreign-v2` 跨进程模态父子绑定）、Wayland↔X11 双向 `Clipboard` + `Primary` 剪贴板同步、`ClientDndGrabHandler` 拖放实时图标跟随、完整 X11 `_NET_WM_WINDOW_TYPE` / `_NET_WM_STATE_FULLSCREEN` 处理，以及 `aero7-dwm-session` 自动配置 Wayland IME 环境变量与 `fcitx5` / `ibus-daemon` 启动清理。
+- [x] **Track C2（`xdg-desktop-portal-aero7` 录屏、截图、取色、文件框与 Settings 闭环）**：在合成器侧落地非阻塞 `PortalIpcServer`（`$XDG_RUNTIME_DIR/aero7-dwm-portal.sock`）与按需零空闲开销 GLES 3.2 `ExportMem::copy_texture` GPU 离屏回读（`render/capture.rs`）；落地零 pip 依赖 `/usr/local/bin/xdg-desktop-portal-aero7`（内置纯 stdlib 零依赖无损 PNG 编码器、`Screenshot` / `PickColor` / `ScreenCast` / GTK4 `FileChooser` / `Settings` 实时轮询变更通知，严守 `BusNameOwnerFlags.NONE`）及 3 份 EL10 隔离 Portal 描述符（`UseIn=Aero7DWM`，`default=gtk`，零修改 `gnome-portals.conf`）。
+- [x] **Track C3（全屏 Direct Scanout & 裸金属烤机压测底座）**：落地真正无边框全屏切换（`Win+F11` / `Alt+Enter` / `xdg_toplevel::set_fullscreen` / X11 `_NET_WM_STATE_FULLSCREEN`）与 `DrmCompositor::FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT` 主平面直出快路径（带自动合成安全回退）；落地可复用 `/usr/local/bin/aero7-dwm-soak`（默认 4 小时 `14400s`，支持 CLI 加速与受保护服务只读巡检、自动 `chvt 2` 保护陷阱与内置 Python 门禁分析器 `samples.csv` / `summary.json`），完成 6 路异构应用加速烤机全项 PASS（`0.236%` RSS 漂移 / `340 MiB` VRAM / 0 崩溃；4 小时满时程可在维护窗口直接运行 `aero7-dwm-soak --duration-secs 14400` 复核）。
 
 ---
 

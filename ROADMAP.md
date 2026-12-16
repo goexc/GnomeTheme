@@ -1,6 +1,6 @@
 # Aero7 Glass Suite 总开发路线图（Master Roadmap）
 
-> **当前版本**：**`v1.8.0 + M19–M24`（GNOME 主线 96.19% 收官）+ `aero7-dwm v0.5.0`（精简 2A Milestone Beta 裸金属验收通关）** ｜ **更新日期**：2026-12-16  
+> **当前版本**：**`v1.8.0 + M19–M24`（GNOME 主线 96.19% 收官）+ `aero7-dwm v0.6.0`（精简 2A Milestone RC 裸金属验收通关）** ｜ **更新日期**：2026-12-16  
 > **目标平台**：AlmaLinux 10.3 / EL10 & Fedora（双会话共存：GNOME Shell 47–49 / Mutter 49.4 / GTK 4.16 / GDM 47 **＋** 自研 Rust/Smithay `aero7-dwm` Wayland 合成器）  
 > **配套文档**：
 > - [docs/DEVELOPMENT_CHARTER.md](docs/DEVELOPMENT_CHARTER.md)（总开发纲要、并行协作与物理机实测门禁）

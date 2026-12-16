@@ -17,12 +17,13 @@ use smithay::{
         selection::{
             SelectionTarget,
             data_device::{clear_data_device_selection, set_data_device_selection},
+            primary_selection::{clear_primary_selection, set_primary_selection},
         },
         xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
     },
     xwayland::{
         X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
-        xwm::{Reorder, ResizeEdge, WmWindowProperty, XwmId},
+        xwm::{Reorder, ResizeEdge, WmWindowProperty, WmWindowType, XwmId},
     },
 };
 use tracing::{debug, info, warn};
@@ -141,25 +142,41 @@ impl XwmHandler for Aero7DwmState {
             geo.loc
         };
 
-        // In Smithay 0.7, `X11Surface::is_decorated()` returns true when the X11 client
-        // draws its OWN client-side decorations (Motif hints decor=0). Standard X11 apps
-        // like glxgears return false -> wrap them in native Aero7 Frosted Glass SSD frames!
-        let uses_ssd = !window.is_override_redirect() && !window.is_decorated();
+        // Track C1: Full X11 `_NET_WM_WINDOW_TYPE` & `_NET_WM_STATE` handling
+        let wtype = window.window_type();
+        let is_transient_popup = window.is_override_redirect()
+            || matches!(
+                wtype,
+                Some(
+                    WmWindowType::Tooltip
+                        | WmWindowType::PopupMenu
+                        | WmWindowType::DropdownMenu
+                        | WmWindowType::Splash
+                        | WmWindowType::Notification
+                )
+            );
+        let uses_ssd = !is_transient_popup && !window.is_decorated() && !window.is_fullscreen();
         let meta = self.window_meta.entry(key).or_default();
         meta.uses_ssd = uses_ssd;
-        meta.anim = Some(WindowAnim::opening());
+        meta.flags.skip_taskbar = is_transient_popup;
+        meta.fullscreen = window.is_fullscreen();
+        meta.anim = if is_transient_popup { None } else { Some(WindowAnim::opening()) };
 
         let win = Window::new_x11_window(window.clone());
         self.space.map_element(win.clone(), loc, true);
         let _ = window.configure(Rectangle::new(loc, geo.size));
 
-        if !window.is_override_redirect() {
+        if !is_transient_popup {
             self.focus_window(&win, SERIAL_COUNTER.next_serial());
+            if window.is_fullscreen() {
+                self.set_window_fullscreen(&win, true);
+            }
         }
         info!(
             xid,
             title = %window.title(),
             class = %window.class(),
+            ?wtype,
             ?loc,
             size = ?geo.size,
             uses_ssd,
@@ -260,8 +277,33 @@ impl XwmHandler for Aero7DwmState {
     }
 
     fn property_notify(&mut self, _xwm: XwmId, window: X11Surface, property: WmWindowProperty) {
-        if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class) {
-            debug!(xid = window.window_id(), title = %window.title(), "X11 window title updated");
+        match property {
+            WmWindowProperty::Title | WmWindowProperty::Class | WmWindowProperty::WindowType => {
+                debug!(xid = window.window_id(), title = %window.title(), "X11 window metadata updated");
+                self.mark_dirty();
+            }
+            WmWindowProperty::MotifHints => {
+                let key = AeroWindowKey::X11(window.window_id());
+                if let Some(meta) = self.window_meta.get_mut(&key) {
+                    meta.uses_ssd = !window.is_override_redirect() && !window.is_decorated() && !meta.fullscreen;
+                }
+                self.mark_dirty();
+            }
+            _ => {}
+        }
+    }
+
+    fn fullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        let key = AeroWindowKey::X11(window.window_id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            self.set_window_fullscreen(&win, true);
+        }
+    }
+
+    fn unfullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        let key = AeroWindowKey::X11(window.window_id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            self.set_window_fullscreen(&win, false);
         }
     }
 
@@ -351,14 +393,20 @@ impl XwmHandler for Aero7DwmState {
     }
 
     fn new_selection(&mut self, _xwm: XwmId, selection: SelectionTarget, mime_types: Vec<String>) {
-        if selection == SelectionTarget::Clipboard {
-            set_data_device_selection(&self.display_handle, &self.seat, mime_types, ());
+        match selection {
+            SelectionTarget::Clipboard => {
+                set_data_device_selection(&self.display_handle, &self.seat, mime_types, ());
+            }
+            SelectionTarget::Primary => {
+                set_primary_selection(&self.display_handle, &self.seat, mime_types, ());
+            }
         }
     }
 
     fn cleared_selection(&mut self, _xwm: XwmId, selection: SelectionTarget) {
-        if selection == SelectionTarget::Clipboard {
-            clear_data_device_selection(&self.display_handle, &self.seat);
+        match selection {
+            SelectionTarget::Clipboard => clear_data_device_selection(&self.display_handle, &self.seat),
+            SelectionTarget::Primary => clear_primary_selection(&self.display_handle, &self.seat),
         }
     }
 }

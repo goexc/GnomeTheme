@@ -15,11 +15,11 @@ use smithay::{
         renderer::utils::on_commit_buffer_handler,
     },
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_drm_syncobj,
-    delegate_fractional_scale, delegate_idle_notify, delegate_layer_shell, delegate_output,
-    delegate_pointer_constraints, delegate_primary_selection, delegate_relative_pointer,
-    delegate_seat, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
-    delegate_text_input_manager, delegate_viewporter, delegate_xdg_activation,
-    delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_fractional_scale, delegate_idle_notify, delegate_input_method_manager,
+    delegate_layer_shell, delegate_output, delegate_pointer_constraints,
+    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_session_lock,
+    delegate_shm, delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter,
+    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{LayerSurface as DesktopLayerSurface, PopupKind, Window, layer_map_for_output},
     input::{
         Seat, SeatHandler, SeatState,
@@ -33,10 +33,13 @@ use smithay::{
         },
         wayland_server::{
             Client, Resource,
-            protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat, wl_surface::WlSurface},
+            protocol::{
+                wl_buffer::WlBuffer, wl_data_source::WlDataSource, wl_output::WlOutput, wl_seat,
+                wl_surface::WlSurface,
+            },
         },
     },
-    utils::{Logical, Point, SERIAL_COUNTER, Serial, Size},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial, Size},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -47,6 +50,7 @@ use smithay::{
         drm_syncobj::{DrmSyncobjHandler, DrmSyncobjState},
         fractional_scale::{FractionalScaleHandler, with_fractional_scale},
         idle_notify::{IdleNotifierHandler, IdleNotifierState},
+        input_method::{InputMethodHandler, PopupSurface as ImPopupSurface},
         output::OutputHandler,
         pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint},
         selection::{
@@ -55,7 +59,9 @@ use smithay::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
                 request_data_device_client_selection,
             },
-            primary_selection::{PrimarySelectionHandler, PrimarySelectionState},
+            primary_selection::{
+                PrimarySelectionHandler, PrimarySelectionState, request_primary_client_selection,
+            },
         },
         session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker},
         shell::{
@@ -67,9 +73,11 @@ use smithay::{
             },
         },
         shm::{ShmHandler, ShmState},
+        text_input::TextInputSeat,
         xdg_activation::{
             XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
         },
+        xdg_foreign::{XdgForeignHandler, XdgForeignState},
     },
     xwayland::XWaylandClientData,
 };
@@ -296,6 +304,20 @@ impl XdgShellHandler for Aero7DwmState {
             self.minimize_window(&win);
         }
     }
+
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            self.set_window_fullscreen(&win, true);
+        }
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            self.set_window_fullscreen(&win, false);
+        }
+    }
 }
 
 impl XdgDecorationHandler for Aero7DwmState {
@@ -495,6 +517,47 @@ impl FractionalScaleHandler for Aero7DwmState {
     }
 }
 
+/// Track C1: `zwp_input_method_manager_v2` <-> `zwp_text_input_manager_v3` Chinese IME candidate popup bridge.
+impl InputMethodHandler for Aero7DwmState {
+    fn new_popup(&mut self, surface: ImPopupSurface) {
+        let _ = self.popups.track_popup(PopupKind::InputMethod(surface.clone()));
+        self.ime_popups.retain(|p| p.wl_surface() != surface.wl_surface());
+        self.ime_popups.push(surface);
+        self.mark_dirty();
+        info!("zwp_input_method_v2: mapped IME candidate popup surface");
+    }
+
+    fn dismiss_popup(&mut self, surface: ImPopupSurface) {
+        self.ime_popups.retain(|p| p.wl_surface() != surface.wl_surface());
+        self.mark_dirty();
+    }
+
+    fn popup_repositioned(&mut self, surface: ImPopupSurface) {
+        if !self.ime_popups.iter().any(|p| p.wl_surface() == surface.wl_surface()) {
+            self.ime_popups.push(surface);
+        }
+        self.mark_dirty();
+    }
+
+    fn parent_geometry(&self, parent: &WlSurface) -> Rectangle<i32, Logical> {
+        for win in self.space.elements() {
+            if Self::window_wl_surface(win).as_ref() == Some(parent) {
+                let loc = self.space.element_location(win).unwrap_or_default();
+                let sz = win.geometry().size;
+                return Rectangle::new(loc, sz);
+            }
+        }
+        Rectangle::from_size(self.primary_output_size())
+    }
+}
+
+/// Track C1: `xdg-foreign-v2` cross-process transient modal parenting (for Portal FileChooser).
+impl XdgForeignHandler for Aero7DwmState {
+    fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
+        &mut self.xdg_foreign_state
+    }
+}
+
 impl SeatHandler for Aero7DwmState {
     type KeyboardFocus = WlSurface;
     type PointerFocus = WlSurface;
@@ -504,7 +567,14 @@ impl SeatHandler for Aero7DwmState {
         &mut self.seat_state
     }
 
-    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        // Track C1: Synchronize zwp_text_input_v3 <-> zwp_input_method_v2 focus lifecycle cleanly!
+        let ti = seat.text_input();
+        ti.leave();
+        ti.set_focus(focused.cloned());
+        if focused.is_some() {
+            ti.enter();
+        }
         self.mark_dirty();
     }
 
@@ -543,7 +613,20 @@ impl SelectionHandler for Aero7DwmState {
     }
 }
 
-impl ClientDndGrabHandler for Aero7DwmState {}
+/// Track C1: Bidirectional Wayland DnD (`text/uri-list` / files / text) with live drag icon tracking.
+impl ClientDndGrabHandler for Aero7DwmState {
+    fn started(&mut self, _source: Option<WlDataSource>, icon: Option<WlSurface>, _seat: Seat<Self>) {
+        self.dnd_icon = icon;
+        self.mark_dirty();
+        debug!("Wayland client drag-and-drop started");
+    }
+
+    fn dropped(&mut self, _target: Option<WlSurface>, _validated: bool, _seat: Seat<Self>) {
+        self.dnd_icon = None;
+        self.mark_dirty();
+        debug!("Wayland client drag-and-drop completed");
+    }
+}
 
 impl ServerDndGrabHandler for Aero7DwmState {
     fn send(&mut self, _mime_type: String, _fd: OwnedFd, _seat: Seat<Self>) {}
@@ -563,15 +646,20 @@ impl PrimarySelectionHandler for Aero7DwmState {
 
 impl OutputHandler for Aero7DwmState {}
 
-/// Helper called by XWayland `XwmHandler::send_selection` to forward Wayland clipboard data to X11.
+/// Helper called by XWayland `XwmHandler::send_selection` to forward Wayland clipboard/primary data to X11.
 pub fn forward_wayland_selection_to_x11(
     state: &mut Aero7DwmState,
     ty: SelectionTarget,
     mime_type: String,
     fd: OwnedFd,
 ) {
-    if ty == SelectionTarget::Clipboard {
-        let _ = request_data_device_client_selection(&state.seat, mime_type, fd);
+    match ty {
+        SelectionTarget::Clipboard => {
+            let _ = request_data_device_client_selection(&state.seat, mime_type, fd);
+        }
+        SelectionTarget::Primary => {
+            let _ = request_primary_client_selection(&state.seat, mime_type, fd);
+        }
     }
 }
 
@@ -581,6 +669,7 @@ delegate_dmabuf!(Aero7DwmState);
 delegate_drm_syncobj!(Aero7DwmState);
 delegate_xdg_shell!(Aero7DwmState);
 delegate_xdg_decoration!(Aero7DwmState);
+delegate_xdg_foreign!(Aero7DwmState);
 delegate_layer_shell!(Aero7DwmState);
 delegate_xdg_activation!(Aero7DwmState);
 delegate_session_lock!(Aero7DwmState);
@@ -588,6 +677,7 @@ delegate_idle_notify!(Aero7DwmState);
 delegate_pointer_constraints!(Aero7DwmState);
 delegate_relative_pointer!(Aero7DwmState);
 delegate_fractional_scale!(Aero7DwmState);
+delegate_input_method_manager!(Aero7DwmState);
 delegate_text_input_manager!(Aero7DwmState);
 delegate_primary_selection!(Aero7DwmState);
 delegate_viewporter!(Aero7DwmState);

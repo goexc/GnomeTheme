@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.aero7
+Exec=/usr/local/bin/xdg-desktop-portal-aero7

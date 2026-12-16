@@ -100,7 +100,7 @@ struct KmsRuntime {
 }
 
 pub fn run(cfg: LaunchConfig) -> Result<()> {
-    info!("Starting Aero7 DWM v0.5.0 Beta (Bare-Metal DRM/KMS + Damage Skip + FBO Glass + Scheme I Shell + SNI/Flyouts + Lock + WGestures)");
+    info!("Starting Aero7 DWM v0.6.0 RC (Bare-Metal DRM/KMS + Direct Scanout + IME v2/v3 + Portal IPC + FBO Glass + Scheme I Shell)");
 
     let mut event_loop: EventLoop<Aero7DwmState> =
         EventLoop::try_new().context("failed to create calloop EventLoop")?;
@@ -527,6 +527,18 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
             })
             .map_err(|e| anyhow::anyhow!("failed to insert KMS lock timer: {e}"))?;
     }
+    if let Some(ms) = cfg.demo_fullscreen_after_ms {
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
+                if let Some(top) = state.space.elements().last().cloned() {
+                    state.set_window_fullscreen(&top, true);
+                    info!("CLI proof hook: enabled True Fullscreen Direct Scanout on top window");
+                }
+                TimeoutAction::Drop
+            })
+            .map_err(|e| anyhow::anyhow!("failed to insert KMS demo-fullscreen timer: {e}"))?;
+    }
     if let Some(ms) = cfg.open_flip3d_after_ms {
         event_loop
             .handle()
@@ -575,7 +587,8 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                     frames = state.frame_count,
                     rendered = state.damage.rendered_frames,
                     idle_skipped = state.damage.skipped_idle_frames,
-                    "exit-after-ms reached; shutting down bare-metal Aero7 DWM Beta cleanly"
+                    direct_scanout_frames = state.direct_scanout_frames,
+                    "exit-after-ms reached; shutting down bare-metal Aero7 DWM RC cleanly"
                 );
                 state.loop_signal.stop();
                 TimeoutAction::Drop
@@ -599,7 +612,8 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         frames = state.frame_count,
         rendered = state.damage.rendered_frames,
         idle_skipped = state.damage.skipped_idle_frames,
-        "Aero7 DWM Beta Bare-Metal DRM/KMS exited cleanly"
+        direct_scanout_frames = state.direct_scanout_frames,
+        "Aero7 DWM RC Bare-Metal DRM/KMS exited cleanly"
     );
     Ok(())
 }
@@ -642,7 +656,7 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
         }
 
         let output = rt.surfaces[&crtc].output.clone();
-        let elements = build_frame_elements(
+        let (elements, direct_scanout) = build_frame_elements(
             state,
             &mut rt.renderer,
             &output,
@@ -656,6 +670,31 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
             true,
         );
 
+        // Track C2: On-demand lossless GPU readback for xdg-desktop-portal-aero7 (zero cost when idle)
+        if state.portal_ipc.has_pending_capture() {
+            let out_size = state
+                .space
+                .output_geometry(&output)
+                .map(|g| g.size)
+                .unwrap_or_else(|| Size::from((2560, 1440)));
+            let scale = output.current_scale().fractional_scale();
+            match crate::render::capture::capture_elements_to_rgba(
+                &mut rt.renderer,
+                &elements,
+                out_size,
+                scale,
+            ) {
+                Ok((w, h, rgba)) => {
+                    info!(width = w, height = h, "Fulfilled xdg-desktop-portal-aero7 GPU frame capture");
+                    state.portal_ipc.complete_capture(w, h, &rgba);
+                }
+                Err(err) => {
+                    warn!(?err, "Portal GPU frame capture failed");
+                    state.portal_ipc.fail_capture(&format!("{err:#}"));
+                }
+            }
+        }
+
         let KmsRuntime {
             renderer,
             surfaces,
@@ -663,14 +702,37 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
         } = rt;
         let surf = surfaces.get_mut(&crtc).expect("crtc present");
 
-        match surf.compositor.render_frame(
-            renderer,
-            &elements,
-            [0.05, 0.14, 0.28, 1.0],
-            FrameFlags::empty(),
-        ) {
+        // Track C3: Fullscreen Direct Scanout fast-path with automatic composited fallback
+        let mut scanout_used = direct_scanout;
+        let flags = if direct_scanout {
+            FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT
+        } else {
+            FrameFlags::empty()
+        };
+        let render_res = surf
+            .compositor
+            .render_frame(renderer, &elements, [0.05, 0.14, 0.28, 1.0], flags)
+            .or_else(|err| {
+                if direct_scanout {
+                    scanout_used = false;
+                    warn!(?err, "Direct Scanout rejected by DRM atomic test; falling back to composited frame");
+                    surf.compositor.render_frame(
+                        renderer,
+                        &elements,
+                        [0.05, 0.14, 0.28, 1.0],
+                        FrameFlags::empty(),
+                    )
+                } else {
+                    Err(err)
+                }
+            });
+
+        match render_res {
             Ok(res) => {
                 any_output_rendered = true;
+                if scanout_used {
+                    state.direct_scanout_frames += 1;
+                }
                 if !res.is_empty {
                     match surf.compositor.queue_frame(()) {
                         Ok(()) => {

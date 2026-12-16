@@ -31,6 +31,7 @@ use smithay::{
         drm_syncobj::{DrmSyncobjState, supports_syncobj_eventfd},
         fractional_scale::FractionalScaleManagerState,
         idle_notify::IdleNotifierState,
+        input_method::{InputMethodManagerState, PopupSurface as ImPopupSurface},
         output::OutputManagerState,
         pointer_constraints::PointerConstraintsState,
         relative_pointer::RelativePointerManagerState,
@@ -46,6 +47,7 @@ use smithay::{
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
         xdg_activation::XdgActivationState,
+        xdg_foreign::XdgForeignState,
         xwayland_shell::XWaylandShellState,
     },
     xwayland::X11Wm,
@@ -54,6 +56,7 @@ use tracing::{info, warn};
 
 use crate::{
     config::{LaunchConfig, SsdHitRegion},
+    protocols::portal_ipc::{PortalIpcServer, PortalOutputDesc},
     render::anim::{AeroSnapZone, Flip3dState, WindowVisualTransform},
     shell::{
         ShellState,
@@ -96,7 +99,10 @@ pub struct Aero7DwmState {
     #[allow(dead_code)]
     pub fractional_scale_state: FractionalScaleManagerState,
     #[allow(dead_code)]
+    pub input_method_state: InputMethodManagerState,
+    #[allow(dead_code)]
     pub text_input_state: TextInputManagerState,
+    pub xdg_foreign_state: XdgForeignState,
     pub primary_selection_state: PrimarySelectionState,
     #[allow(dead_code)]
     pub viewporter_state: ViewporterState,
@@ -120,8 +126,11 @@ pub struct Aero7DwmState {
     // Window Manager, Scheme I Shell & Damage/Lock state
     pub space: Space<Window>,
     pub popups: PopupManager,
+    pub ime_popups: Vec<ImPopupSurface>,
+    pub dnd_icon: Option<WlSurface>,
     pub seat: Seat<Self>,
     pub pointer_location: Point<f64, Logical>,
+    pub last_pointer_move: Instant,
     pub cursor_status: CursorImageStatus,
     pub window_meta: HashMap<AeroWindowKey, AeroWindowMeta>,
     pub active_drag: Option<ActiveWindowDrag>,
@@ -136,10 +145,12 @@ pub struct Aero7DwmState {
     pub shell: ShellState,
     pub damage: DamageController,
     pub session_lock: SessionLockRuntime,
+    pub portal_ipc: PortalIpcServer,
     pub wallpaper_next_requested: bool,
 
     pub dmabuf_import_ok: bool,
     pub frame_count: u64,
+    pub direct_scanout_frames: u64,
 }
 
 impl Aero7DwmState {
@@ -209,7 +220,9 @@ impl Aero7DwmState {
         let pointer_constraints_state = PointerConstraintsState::new::<Self>(&dh);
         let relative_pointer_state = RelativePointerManagerState::new::<Self>(&dh);
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&dh);
+        let input_method_state = InputMethodManagerState::new::<Self, _>(&dh, |_| true);
         let text_input_state = TextInputManagerState::new::<Self>(&dh);
+        let xdg_foreign_state = XdgForeignState::new::<Self>(&dh);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         let viewporter_state = ViewporterState::new::<Self>(&dh);
         let single_pixel_buffer_state = SinglePixelBufferState::new::<Self>(&dh);
@@ -224,8 +237,9 @@ impl Aero7DwmState {
             init_intensity,
         );
         let xwayland_shell_state = XWaylandShellState::new::<Self>(&dh);
+        let portal_ipc = PortalIpcServer::start_local();
 
-        info!("Advertised Aero7 DWM Beta globals (ext-session-lock-v1, ext-idle-notify-v1, pointer-constraints, relative-pointer, fractional-scale 1.0x, text-input-v3, wlr-layer-shell, xdg-activation, aero_dwm_v1)");
+        info!("Advertised Aero7 DWM v0.6.0 RC globals (input-method-v2, text-input-v3, xdg-foreign-v2, ext-session-lock-v1, ext-idle-notify-v1, pointer-constraints, relative-pointer, fractional-scale 1.0x, wlr-layer-shell, xdg-activation, aero_dwm_v1, portal-ipc)");
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");
@@ -253,7 +267,9 @@ impl Aero7DwmState {
             pointer_constraints_state,
             relative_pointer_state,
             fractional_scale_state,
+            input_method_state,
             text_input_state,
+            xdg_foreign_state,
             primary_selection_state,
             viewporter_state,
             single_pixel_buffer_state,
@@ -270,8 +286,11 @@ impl Aero7DwmState {
             xdisplay: None,
             space: Space::default(),
             popups: PopupManager::default(),
+            ime_popups: Vec::new(),
+            dnd_icon: None,
             seat,
             pointer_location: Point::from((420.0, 260.0)),
+            last_pointer_move: now,
             cursor_status: CursorImageStatus::default_named(),
             window_meta: HashMap::new(),
             active_drag: None,
@@ -285,9 +304,11 @@ impl Aero7DwmState {
             shell,
             damage: DamageController::default(),
             session_lock: SessionLockRuntime::default(),
+            portal_ipc,
             wallpaper_next_requested: false,
             dmabuf_import_ok: true,
             frame_count: 0,
+            direct_scanout_frames: 0,
         })
     }
 
@@ -356,6 +377,9 @@ impl Aero7DwmState {
     }
 
     pub fn should_render_frame(&self) -> bool {
+        if self.portal_ipc.has_pending_capture() {
+            return true;
+        }
         self.damage
             .should_render(self.has_active_animations(), current_clock_minute())
     }
@@ -415,6 +439,29 @@ impl Aero7DwmState {
 
         // Poll D-Bus bridge (SNI, Notifications, wpctl, nmcli, upower, MPRIS)
         if self.shell.dbus_bridge.poll_io() {
+            self.damage.mark_dirty();
+        }
+
+        // Track C1: prune dismissed/dead IME candidate popups
+        let before_ime = self.ime_popups.len();
+        self.ime_popups.retain(|p| p.alive());
+        if self.ime_popups.len() != before_ime {
+            self.damage.mark_dirty();
+        }
+
+        // Track C2: poll xdg-desktop-portal-aero7 Unix socket IPC (zero idle overhead)
+        let portal_outputs: Vec<PortalOutputDesc> = self
+            .space
+            .outputs()
+            .filter_map(|o| {
+                let rect = self.space.output_geometry(o)?;
+                Some(PortalOutputDesc {
+                    name: o.name(),
+                    rect,
+                })
+            })
+            .collect();
+        if self.portal_ipc.poll_io(&portal_outputs, &self.shell.settings) {
             self.damage.mark_dirty();
         }
 

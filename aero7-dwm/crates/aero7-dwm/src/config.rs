@@ -75,6 +75,7 @@ pub struct LaunchConfig {
     pub demo_peek_after_ms: Option<u64>,
     pub demo_search: Option<String>,
     pub demo_lock_after_ms: Option<u64>,
+    pub demo_fullscreen_after_ms: Option<u64>,
     pub lang_override: Option<String>,
     pub wallpaper_override: Option<String>,
 }
@@ -99,6 +100,7 @@ impl Default for LaunchConfig {
             demo_peek_after_ms: None,
             demo_search: None,
             demo_lock_after_ms: None,
+            demo_fullscreen_after_ms: None,
             lang_override: None,
             wallpaper_override: None,
         }
@@ -192,6 +194,11 @@ impl LaunchConfig {
                 "--demo-lock-after-ms" => {
                     if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
                         cfg.demo_lock_after_ms = Some(v);
+                    }
+                }
+                "--demo-fullscreen-after-ms" => {
+                    if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
+                        cfg.demo_fullscreen_after_ms = Some(v);
                     }
                 }
                 "--lang" => {
@@ -502,6 +509,8 @@ mod tests {
             "firefox".into(),
             "--demo-lock-after-ms".into(),
             "2500".into(),
+            "--demo-fullscreen-after-ms".into(),
+            "2700".into(),
         ]);
         assert_eq!(cfg.open_flyout_after_ms, Some(("clock".into(), 2600)));
         assert_eq!(cfg.open_alttab_after_ms, Some(2800));
@@ -510,5 +519,6 @@ mod tests {
         assert_eq!(cfg.demo_peek_after_ms, Some(2400));
         assert_eq!(cfg.demo_search.as_deref(), Some("firefox"));
         assert_eq!(cfg.demo_lock_after_ms, Some(2500));
+        assert_eq!(cfg.demo_fullscreen_after_ms, Some(2700));
     }
 }

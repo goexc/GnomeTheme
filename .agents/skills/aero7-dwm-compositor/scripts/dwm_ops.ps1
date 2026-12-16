@@ -338,9 +338,15 @@ systemd-run --unit="`$UNIT" --quiet --collect \
             "if [ -f '$demoBin' ]; then install -m 0755 '$demoBin' /usr/local/bin/aero7-dwm-demo; fi",
             "if [ -f '$lockBin' ]; then install -m 0755 '$lockBin' /usr/local/bin/aero7-dwm-lock; fi",
             "if [ -f '$RemoteBuildDir/scripts/aero7-dwm-dbus-bridge.py' ]; then install -m 0755 '$RemoteBuildDir/scripts/aero7-dwm-dbus-bridge.py' /usr/local/bin/aero7-dwm-dbus-bridge; fi",
+            "if [ -f '$RemoteBuildDir/scripts/xdg-desktop-portal-aero7.py' ]; then install -m 0755 '$RemoteBuildDir/scripts/xdg-desktop-portal-aero7.py' /usr/local/bin/xdg-desktop-portal-aero7; fi",
+            "if [ -f '$RemoteBuildDir/scripts/soak_test.sh' ]; then install -m 0755 '$RemoteBuildDir/scripts/soak_test.sh' /usr/local/bin/aero7-dwm-soak; fi",
             "if [ -f '$RemoteBuildDir/packaging/aero7-dwm-session' ]; then install -m 0755 '$RemoteBuildDir/packaging/aero7-dwm-session' /usr/local/bin/aero7-dwm-session; fi",
+            "mkdir -p /usr/share/xdg-desktop-portal/portals /usr/share/dbus-1/services",
+            "if [ -f '$RemoteBuildDir/packaging/aero7.portal' ]; then install -m 0644 '$RemoteBuildDir/packaging/aero7.portal' /usr/share/xdg-desktop-portal/portals/aero7.portal; fi",
+            "if [ -f '$RemoteBuildDir/packaging/aero7dwm-portals.conf' ]; then install -m 0644 '$RemoteBuildDir/packaging/aero7dwm-portals.conf' /usr/share/xdg-desktop-portal/aero7dwm-portals.conf; fi",
+            "if [ -f '$RemoteBuildDir/packaging/org.freedesktop.impl.portal.desktop.aero7.service' ]; then install -m 0644 '$RemoteBuildDir/packaging/org.freedesktop.impl.portal.desktop.aero7.service' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aero7.service; fi",
             "install -m 0644 '$RemoteBuildDir/packaging/aero7-dwm.desktop' /usr/share/wayland-sessions/aero7-dwm.desktop",
-            "echo '[aero7-dwm] Installed aero7-dwm + demo + lock + dbus-bridge + session + GDM aero7-dwm.desktop (GNOME session untouched)'"
+            "echo '[aero7-dwm] Installed aero7-dwm v0.6.0 RC + portal + soak + session + GDM aero7-dwm.desktop (GNOME session & gnome-portals.conf untouched)'"
         ) -join " && "
         Invoke-RemoteSsh -Cfg $cfg -RemoteCmd $cmd
     }

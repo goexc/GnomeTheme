@@ -13,6 +13,13 @@ export GDK_BACKEND=wayland
 export QT_QPA_PLATFORM=wayland
 export MOZ_ENABLE_WAYLAND=1
 export SDL_VIDEODRIVER=wayland
+export GTK_IM_MODULE=wayland
+export QT_IM_MODULE=wayland
+if command -v fcitx5 >/dev/null 2>&1; then
+    export XMODIFIERS="@im=fcitx"
+elif command -v ibus-daemon >/dev/null 2>&1; then
+    export XMODIFIERS="@im=ibus"
+fi
 export AERO7_DWM_SESSION=1
 
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
@@ -22,7 +29,10 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
         GDK_BACKEND \
         QT_QPA_PLATFORM \
         MOZ_ENABLE_WAYLAND \
-        SDL_VIDEODRIVER >/dev/null 2>&1 || true
+        SDL_VIDEODRIVER \
+        GTK_IM_MODULE \
+        QT_IM_MODULE \
+        XMODIFIERS >/dev/null 2>&1 || true
 fi
 
 LOGIN_SOUND="${HOME:-}/.local/share/sounds/Aero7-Sounds/stereo/desktop-login.wav"
@@ -42,7 +52,20 @@ for agent in \
     fi
 done
 
+IME_PID=""
+if command -v fcitx5 >/dev/null 2>&1; then
+    fcitx5 -d >/dev/null 2>&1 &
+    IME_PID=$!
+elif command -v ibus-daemon >/dev/null 2>&1; then
+    ibus-daemon -drxR >/dev/null 2>&1 &
+    IME_PID=$!
+fi
+
 cleanup() {
+    if [[ -n "${IME_PID:-}" ]]; then
+        kill "$IME_PID" >/dev/null 2>&1 || true
+        wait "$IME_PID" >/dev/null 2>&1 || true
+    fi
     if [[ -n "${POLKIT_PID:-}" ]]; then
         kill "$POLKIT_PID" >/dev/null 2>&1 || true
         wait "$POLKIT_PID" >/dev/null 2>&1 || true

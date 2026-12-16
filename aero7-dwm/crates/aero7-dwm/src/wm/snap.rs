@@ -1,7 +1,12 @@
 //! Aero Snap, Maximize/Restore, 2-stage Win+Down Minimize, Aero Shake (`Win+Home`),
 //! `Win+M`/`Win+Shift+M`, `Win+1..9` slot activation, Show Desktop, Flip 3D & WGestures actions.
 
-use smithay::utils::{Point, Rectangle, SERIAL_COUNTER, Serial, Size};
+use smithay::{
+    desktop::WindowSurface,
+    output::Output,
+    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
+    utils::{Point, Rectangle, SERIAL_COUNTER, Serial, Size},
+};
 use tracing::info;
 
 use crate::{
@@ -300,5 +305,140 @@ impl Aero7DwmState {
             self.focus_window(&w, serial);
         }
         self.mark_dirty();
+    }
+
+    /// Track C3: Enter or exit true borderless Fullscreen mode (unlocking Direct Scanout).
+    pub fn set_window_fullscreen(&mut self, window: &smithay::desktop::Window, fullscreen: bool) {
+        let Some(key) = Self::window_key(window) else {
+            return;
+        };
+        let out_geo = self
+            .output_for_window(window)
+            .and_then(|o| self.space.output_geometry(&o))
+            .unwrap_or_else(|| Rectangle::from_size(self.primary_output_size()));
+
+        let currently_fs = self.window_meta.get(&key).map(|m| m.fullscreen).unwrap_or(false);
+        if currently_fs == fullscreen {
+            return;
+        }
+
+        let target = if fullscreen {
+            let cur_loc = self.space.element_location(window).unwrap_or_else(|| Point::from((120, 96)));
+            let cur_sz = window.geometry().size;
+            let meta = self.window_meta.entry(key.clone()).or_default();
+            meta.pre_fullscreen_rect = Some(Rectangle::new(
+                cur_loc,
+                if cur_sz.w > 0 && cur_sz.h > 0 { cur_sz } else { Size::from((920, 600)) },
+            ));
+            meta.pre_fullscreen_ssd = Some(meta.uses_ssd);
+            meta.fullscreen = true;
+            meta.uses_ssd = false;
+            meta.anim = None;
+            out_geo
+        } else {
+            let meta = self.window_meta.entry(key.clone()).or_default();
+            meta.fullscreen = false;
+            if let Some(prev_ssd) = meta.pre_fullscreen_ssd.take() {
+                meta.uses_ssd = prev_ssd;
+            }
+            meta.pre_fullscreen_rect
+                .take()
+                .unwrap_or_else(|| Rectangle::new(Point::from((120, 96)), Size::from((920, 600))))
+        };
+
+        self.space.map_element(window.clone(), target.loc, true);
+        match window.underlying_surface() {
+            WindowSurface::Wayland(tl) => {
+                tl.with_pending_state(|st| {
+                    if fullscreen {
+                        st.states.set(xdg_toplevel::State::Fullscreen);
+                    } else {
+                        st.states.unset(xdg_toplevel::State::Fullscreen);
+                    }
+                    st.size = Some(target.size);
+                });
+                tl.send_configure();
+            }
+            WindowSurface::X11(x) => {
+                let _ = x.set_fullscreen(fullscreen);
+                let _ = x.configure(target);
+            }
+        }
+        info!(fullscreen, ?target, "Toggled window Fullscreen mode");
+        self.mark_dirty();
+    }
+
+    pub fn toggle_fullscreen_window(&mut self, window: &smithay::desktop::Window) {
+        let is_fs = Self::window_key(window)
+            .and_then(|k| self.window_meta.get(&k))
+            .map(|m| m.fullscreen)
+            .unwrap_or(false);
+        self.set_window_fullscreen(window, !is_fs);
+    }
+
+    /// Track C3: Returns the unoccluded fullscreen window eligible for hardware Primary Plane
+    /// Direct Scanout on `output`, or `None` if any compositor overlay/shell/IME popup is visible.
+    pub fn direct_scanout_candidate_for_output(&self, output: &Output) -> Option<smithay::desktop::Window> {
+        let overlays_active = self.session_lock.is_locked()
+            || self.flip3d.is_visible()
+            || self.shell.start_menu.open
+            || self.shell.alttab.active
+            || self.shell.winp.active
+            || self.shell.flyout.active.is_some()
+            || self.shell.context_menu.is_some()
+            || self.shell.superbar.popup_menu.is_some()
+            || self.shell.superbar.hovered_group_id.is_some()
+            || self.shell.keyboard_peek_active
+            || !self.shell.dbus_bridge.active_toasts.is_empty()
+            || self.shell.wgestures.trail.active
+            || !self.ime_popups.is_empty()
+            || self.dnd_icon.is_some()
+            || self.snap_preview.is_some();
+
+        let out_geo = self.space.output_geometry(output)?;
+        let top = self
+            .space
+            .elements()
+            .rev()
+            .find(|w| !self.is_window_minimized(w))?
+            .clone();
+        let key = Self::window_key(&top)?;
+        let meta = self.window_meta.get(&key)?;
+        let win_loc = self.space.element_location(&top)?;
+
+        if is_direct_scanout_eligible(
+            meta.fullscreen,
+            meta.anim.is_some(),
+            overlays_active,
+            win_loc == out_geo.loc,
+        ) {
+            Some(top)
+        } else {
+            None
+        }
+    }
+}
+
+/// Pure eligibility predicate for hardware Fullscreen Direct Scanout.
+pub fn is_direct_scanout_eligible(
+    is_fullscreen: bool,
+    has_anim: bool,
+    overlays_active: bool,
+    origin_matches_output: bool,
+) -> bool {
+    is_fullscreen && !has_anim && !overlays_active && origin_matches_output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_direct_scanout_eligibility_guardrails() {
+        assert!(is_direct_scanout_eligible(true, false, false, true));
+        assert!(!is_direct_scanout_eligible(false, false, false, true));
+        assert!(!is_direct_scanout_eligible(true, true, false, true));
+        assert!(!is_direct_scanout_eligible(true, false, true, true));
+        assert!(!is_direct_scanout_eligible(true, false, false, false));
     }
 }

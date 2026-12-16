@@ -64,7 +64,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     )?;
 
     let attrs = WindowAttributes::default()
-        .with_title("Aero7 DWM — v0.4.0 Alpha (Scheme I Shell + aero_dwm_v1 + XWayland)")
+        .with_title("Aero7 DWM — v0.6.0 RC (IME v2/v3 + Portal IPC + Direct Scanout + XWayland)")
         .with_inner_size(LogicalSize::new(
             cfg.nested_width as f64,
             cfg.nested_height as f64,
@@ -258,7 +258,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                 return TimeoutAction::ToDuration(Duration::from_millis(16));
             }
 
-            let elements = build_frame_elements(
+            let (elements, _direct_scanout) = build_frame_elements(
                 state,
                 backend.renderer(),
                 &output_for_render,
@@ -271,6 +271,24 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                 true,
                 false,
             );
+
+            if state.portal_ipc.has_pending_capture() {
+                let out_size = state
+                    .space
+                    .output_geometry(&output_for_render)
+                    .map(|g| g.size)
+                    .unwrap_or_else(|| smithay::utils::Size::from((1600, 960)));
+                let scale = output_for_render.current_scale().fractional_scale();
+                match crate::render::capture::capture_elements_to_rgba(
+                    backend.renderer(),
+                    &elements,
+                    out_size,
+                    scale,
+                ) {
+                    Ok((w, h, rgba)) => state.portal_ipc.complete_capture(w, h, &rgba),
+                    Err(err) => state.portal_ipc.fail_capture(&format!("{err:#}")),
+                }
+            }
 
             let _damage = {
                 match backend.bind() {

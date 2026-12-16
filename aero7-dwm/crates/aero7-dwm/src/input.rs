@@ -74,6 +74,7 @@ fn update_pointer_focus_and_motion(
     rel_delta: Option<(Point<f64, smithay::utils::Logical>, Point<f64, smithay::utils::Logical>, u64)>,
 ) {
     clamp_pointer(state);
+    state.last_pointer_move = Instant::now();
     state.shell.wgestures.record_pointer_sample(state.pointer_location);
 
     if state.session_lock.is_locked() {
@@ -816,6 +817,7 @@ enum CompositorAction {
     SnapLeft,
     SnapRight,
     ToggleMaximize,
+    ToggleFullscreen,
     RestoreOrMinimize,
     SpawnBin(&'static str, &'static [&'static str]),
     LockScreen,
@@ -969,6 +971,9 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             if modifiers.logo && sym == Keysym::Right { return FilterResult::Intercept(CompositorAction::SnapRight); }
             if modifiers.logo && sym == Keysym::Up { return FilterResult::Intercept(CompositorAction::ToggleMaximize); }
             if modifiers.logo && sym == Keysym::Down { return FilterResult::Intercept(CompositorAction::RestoreOrMinimize); }
+            if (modifiers.logo && sym == Keysym::F11) || (modifiers.alt && sym == Keysym::Return) {
+                return FilterResult::Intercept(CompositorAction::ToggleFullscreen);
+            }
             if modifiers.logo && sym == Keysym::Return {
                 return FilterResult::Intercept(CompositorAction::SpawnBin("ptyxis", &["--standalone"]));
             }
@@ -1074,6 +1079,11 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             CompositorAction::ToggleMaximize => {
                 if let Some(top) = state.space.elements().last().cloned() {
                     state.toggle_maximize_window(&top);
+                }
+            }
+            CompositorAction::ToggleFullscreen => {
+                if let Some(top) = state.space.elements().last().cloned() {
+                    state.toggle_fullscreen_window(&top);
                 }
             }
             CompositorAction::RestoreOrMinimize => {

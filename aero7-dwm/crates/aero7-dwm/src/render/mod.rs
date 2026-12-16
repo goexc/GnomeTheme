@@ -7,6 +7,7 @@
 
 pub mod anim;
 pub mod blur;
+pub mod capture;
 pub mod shaders;
 pub mod shell_pass;
 pub mod title_text;
@@ -269,7 +270,8 @@ fn push_wallpaper_element(
     }
 }
 
-/// Build the full front-to-back render list for a given output.
+/// Build the full front-to-back render list for a given output, plus a boolean indicating
+/// whether the frame is eligible for zero-copy hardware Fullscreen Direct Scanout (Track C3).
 #[allow(clippy::too_many_arguments)]
 pub fn build_frame_elements(
     state: &mut Aero7DwmState,
@@ -283,7 +285,7 @@ pub fn build_frame_elements(
     desktop_icons_cache: &mut DesktopIconsCache,
     draw_software_cursor: bool,
     enable_fbo_blur: bool,
-) -> Vec<AeroRenderElements> {
+) -> (Vec<AeroRenderElements>, bool) {
     let out_geo = state
         .space
         .output_geometry(output)
@@ -341,7 +343,46 @@ pub fn build_frame_elements(
             )
             .cloned();
         push_wallpaper_element(&mut elements, renderer, shaders, wp_tex.as_ref(), out_geo.size, scale);
-        return elements;
+        return (elements, false);
+    }
+
+    // 0b. Track C3: Unoccluded Fullscreen Direct Scanout Fast-Path (skips blur FBO + desktop + Superbar!)
+    if let Some(fs_win) = state.direct_scanout_candidate_for_output(output) {
+        let cursor_recently_moved = state.last_pointer_move.elapsed().as_millis() < 2500;
+        if draw_software_cursor && cursor_recently_moved {
+            let cursor_area = Rectangle::new(
+                Point::from((
+                    state.pointer_location.x.round() as i32 - out_geo.loc.x,
+                    state.pointer_location.y.round() as i32 - out_geo.loc.y,
+                )),
+                Size::from((24, 24)),
+            );
+            elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
+                shaders.cursor.clone(),
+                cursor_area,
+                None,
+                1.0,
+                vec![],
+                Kind::Cursor,
+            )));
+        }
+        let bbox = fs_win.geometry();
+        let origin = Point::from((-bbox.loc.x, -bbox.loc.y));
+        if let Some(wl_surf) = Aero7DwmState::window_wl_surface(&fs_win) {
+            let fs_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                render_elements_from_surface_tree(
+                    renderer,
+                    &wl_surf,
+                    origin.to_physical_precise_round(scale),
+                    scale,
+                    1.0,
+                    Kind::Unspecified,
+                );
+            for el in fs_elems {
+                elements.push(AeroRenderElements::Surface(el));
+            }
+        }
+        return (elements, !cursor_recently_moved || !draw_software_cursor);
     }
 
     let wallpaper_tex = wallpaper_cache
@@ -368,7 +409,7 @@ pub fn build_frame_elements(
         None
     };
 
-    // 1. Topmost: Software Aero7 pointer arrow
+    // 1. Topmost: Software Aero7 pointer arrow + live Wayland DnD drag icon
     if draw_software_cursor {
         let cursor_area = Rectangle::new(
             Point::from((
@@ -385,6 +426,52 @@ pub fn build_frame_elements(
             vec![],
             Kind::Cursor,
         )));
+    }
+    if let Some(ref dnd_surf) = state.dnd_icon {
+        let dnd_loc = Point::from((
+            state.pointer_location.x.round() as i32 - out_geo.loc.x + 14,
+            state.pointer_location.y.round() as i32 - out_geo.loc.y + 14,
+        ));
+        let dnd_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            render_elements_from_surface_tree(
+                renderer,
+                dnd_surf,
+                dnd_loc.to_physical_precise_round(scale),
+                scale,
+                0.90,
+                Kind::Unspecified,
+            );
+        for el in dnd_elems {
+            elements.push(AeroRenderElements::Surface(el));
+        }
+    }
+
+    // 1b. Track C1: Chinese IME `zwp_input_popup_surface_v2` cursor-following candidate popups
+    for ime_popup in &state.ime_popups {
+        if !ime_popup.alive() {
+            continue;
+        }
+        let parent_loc = ime_popup
+            .get_parent()
+            .map(|p| p.location.loc)
+            .unwrap_or_else(|| Point::from((0, 0)));
+        let raw_loc = parent_loc + ime_popup.location();
+        let clamped_loc = Point::from((
+            (raw_loc.x - out_geo.loc.x).clamp(8, (out_geo.size.w - 120).max(8)),
+            (raw_loc.y - out_geo.loc.y).clamp(8, (out_geo.size.h - 90).max(8)),
+        ));
+        let ime_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            render_elements_from_surface_tree(
+                renderer,
+                ime_popup.wl_surface(),
+                clamped_loc.to_physical_precise_round(scale),
+                scale,
+                1.0,
+                Kind::Unspecified,
+            );
+        for el in ime_elems {
+            elements.push(AeroRenderElements::Surface(el));
+        }
     }
 
     // 2. External `wlr-layer-shell` Overlay/Top surfaces
@@ -477,7 +564,7 @@ pub fn build_frame_elements(
                 }
             }
             push_wallpaper_element(&mut elements, renderer, shaders, wallpaper_tex.as_ref(), out_geo.size, scale);
-            return elements;
+            return (elements, false);
         }
     }
 
@@ -713,5 +800,5 @@ pub fn build_frame_elements(
 
     // 6. Bottommost: Real PNG/BYOA Desktop Wallpaper
     push_wallpaper_element(&mut elements, renderer, shaders, wallpaper_tex.as_ref(), out_geo.size, scale);
-    elements
+    (elements, false)
 }

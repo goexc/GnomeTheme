@@ -34,6 +34,35 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [M-DWM-3 (Milestone RC) — 中文输入法 v2/v3 全链路、`xdg-desktop-portal-aero7` GPU 无损截屏/取色/配置、全屏 Direct Scanout 与 6 路异构烤机压测] 2026-12-16
+
+#### 1. 构建、测试金字塔与全仓零回归门禁（`aero7-dwm v0.6.0`）
+- **Rust Workspace 单元测试与发布编译（AlmaLinux 10.3 原生 `rustc 1.97.1` + `smithay 0.7.0`）**：
+  - `cargo test --workspace --offline`：**`80/80` 单元测试全绿（`0.00s`：`69` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `6` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 22s` thin-LTO），全套 RC 产物就位：`/usr/local/bin/aero7-dwm`（`12 MiB`）、`/usr/local/bin/aero7-dwm-lock`（`1.1 MiB`）、`/usr/local/bin/aero7-dwm-demo`（`998 KiB`）、`/usr/local/bin/aero7-dwm-dbus-bridge`（`83 KiB`）、`/usr/local/bin/xdg-desktop-portal-aero7`（`85 KiB`）、`/usr/local/bin/aero7-dwm-soak`（`43 KiB`）、`/usr/local/bin/aero7-dwm-session`（`2.5 KiB`）与 3 份独立 EL10 Portal 描述符（`/usr/share/xdg-desktop-portal/portals/aero7.portal`、`aero7dwm-portals.conf`、`org.freedesktop.impl.portal.desktop.aero7.service`，GNOME 原生 `gnome-portals.conf` 零触碰）。
+- **Python 契约单测与全仓预检门禁**：
+  - `aero7-dwm/tests`（AlmaLinux 10.3 Python 3.12 真机，真实 `AF_UNIX` + `bash -n`）：**`55/55` 全绿（`0.482s`：`20` D-Bus Bridge + `21` Portal Aero7 + `14` Soak Harness，0 跳过）**；
+  - `dwm_preflight.py`：**PASSED (`errors=0, warnings=0`)**（39 份 Rust 源码 + 10 份 GLSL 着色器）；
+  - `preflight.py --scope all --strict-i18n`：**PASSED (`errors=0, warnings=0`)**；
+  - `wgestures-linux` 回归：**`66/66 + 28/28 = 94/94` 全绿**。
+
+#### 2. 裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）三项 RC 核心实测遥测
+1. **Track C1（Wayland 线缆全局协议实测 + 中文输入法 / XdgForeign / XWayland）**：
+   - 真机 `libwayland-client.so.0` 线缆遍历确认全部 **28 项 Wayland 全局协议** 实时在线，含 `zwp_input_method_manager_v2 (v1)`、`zwp_text_input_manager_v3 (v1)`、`zxdg_exporter_v2 (v1)`、`zxdg_importer_v2 (v1)`、`aero_dwm_manager_v1 (v1)`、`wp_linux_drm_syncobj_manager_v1 (v1)`、`ext_session_lock_manager_v1 (v1)`、`zwlr_layer_shell_v1 (v4)`、`zwp_primary_selection_device_manager_v1 (v1)`、`xdg_activation_v1 (v1)`；`aero7-dwm-session` 自动注入 `GTK_IM_MODULE=wayland` / `QT_IM_MODULE=wayland` 并兼容拉起 `fcitx5` / `ibus-daemon`（宿主机已就绪 `ibus 1.5.32 + ibus-libpinyin 1.15.7`）。
+2. **Track C2（`xdg-desktop-portal-aero7` 实时 GPU 截屏 / 取色 / Settings 联调）**：
+   - `--self-test-settings` 实时返回 `live: true`（`color-scheme: 2`、`accent-color: [0.2, 0.376, 0.784]`、`language: zh-CN`、`taskbar-height: 50`）；
+   - `--self-test-screenshot` 通过 `$XDG_RUNTIME_DIR/aero7-dwm-portal.sock` → Rust `ExportMem::copy_texture` GPU 离屏回读 → 纯 stdlib PNG 编码器，在无 `ffmpeg/kmsgrab` 辅助下直出 **`2560×1440` 正向无损 PNG（`2.3 MiB`）**，视觉核验 0 色偏、0 倒置；
+   - `PickColor` 实测精确定位窗口像素 `(200, 100) -> (0.000, 0.000, 0.000)`（`glxgears` 黑底）与底栏毛玻璃 `(1280, 1420) -> (0.220, 0.498, 0.757)`；
+   - **5 连拍全分辨率 GPU 回读零泄漏验证**：首次回读初始化 NVIDIA 驱动一次性 `14.4 MiB` 读回暂存池（`150,332 -> 164,732 KiB`，VRAM `267 -> 282 MiB`），随后第 2–5 次连续全屏截屏 **RSS `+0 KiB`、VRAM `+0 MiB`**，证实零纹理/缓冲泄漏。
+3. **Track C3（全屏 Direct Scanout 与 6 路异构应用烤机压测）**：
+   - **Fullscreen Direct Scanout**：`aero7-explorer` 切入无边框 `2560×1440` 全屏模式，DRM/KMS 启用 `FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT` 且 NVIDIA 580 原子模式零拒接（`direct_scanout_frames=2`、`idle_skipped=533`、`frames=22`），无损 KMS 抓图确认为端到端无栏无框纯全屏；
+   - **6 路异构应用裸金属烤机（`aero7-dwm-soak --duration-secs 45`，同时运行 `aero7-explorer` + `aero7-control-panel` + `aero7-taskmgr` + `aero7-notepad` + XWayland 3D `glxgears` + `aero7-dwm-demo` + 预热与稳态中点 2 次实时 Portal 2K GPU 截屏）**：
+     - **稳态 RSS 漂移**：**`0.236%`**（`157,616 -> 157,988 KiB`，远优于 `≤ 5.0%` 门禁）；
+     - **峰值显存 VRAM**：**`340.0 MiB / 2048 MiB`**（均值 `326.44 MiB`，稳态零增长，低于 `≤ 450 MiB` 门禁 `110 MiB` 余量）；
+     - **FD / GPU / 温度 / 稳定性**：FD `128 -> 124` 零句柄泄漏、GPU 均值 `20.89%`（峰值 `25%`）、核心峰值 `26°C`、`0` 崩溃、`exit_code=0`、两次 Portal 自检全过；
+     - **双会话与在线业务无扰**：`chvt 2` 退出秒级恢复 GNOME 49（`aero7-glass@aero7-theme State: ACTIVE`），全部 5 项宿主机受保护在线服务全程 `9/9` 采样保持 `active`。
+     - 完整 4 小时烤机复验可在空窗期直接执行 `/usr/local/bin/aero7-dwm-soak --duration-secs 14400 --protect-services <csv>`。
+
 ### [M-DWM-2 (Milestone Beta) — Superbar 完全体、开始菜单实时搜索、SNI 系统托盘与四大飞出、Win7 LogonUI 锁屏与 WGestures 零耦合适配] 2026-12-16
 
 #### 1. 构建、测试金字塔与全仓零回归门禁（`aero7-dwm v0.5.0` + `wgestures-linux` 适配）
