@@ -6,6 +6,18 @@ license.workspace = true
 description = "Windows 7 DWM-inspired Wayland compositor for AlmaLinux 10 (Smithay 0.7 + Multi-Pass FBO Frosted Glass + Scheme I Shell + aero_dwm_v1 + XWayland + NVIDIA Explicit Sync)"
 default-run = "aero7-dwm"
 
+[[bin]]
+name = "aero7-dwm"
+path = "src/main.rs"
+
+[[bin]]
+name = "aero7-dwm-demo"
+path = "src/bin/aero7_dwm_demo.rs"
+
+[[bin]]
+name = "aero7-dwm-lock"
+path = "src/bin/aero7_dwm_lock.rs"
+
 [dependencies]
 aero7-dwm-protocol = { path = "../aero7-dwm-protocol" }
 anyhow = "1.0"

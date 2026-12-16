@@ -20,6 +20,7 @@ use smithay::{
 use crate::{
     config::ResizeEdges,
     render::anim::{AeroSnapZone, CaptionHoverGlow, WindowAnim},
+    shell::taskbar_state::TaskbarProgress,
 };
 
 /// Per-client Wayland state attached to each connected Wayland client.
@@ -53,6 +54,8 @@ pub struct AeroWindowMeta {
     pub saved_rect: Option<Rectangle<i32, Logical>>,
     pub hover_glow: CaptionHoverGlow,
     pub anim: Option<WindowAnim>,
+    pub taskbar_progress: TaskbarProgress,
+    pub demands_attention: bool,
 }
 
 /// Active interactive drag state for titlebar drags or client `move_request`.
@@ -73,9 +76,6 @@ pub struct ActiveWindowResize {
 }
 
 /// Event-driven scene damage & idle-skip controller (ADR-0004 L16: idle GPU < 2%).
-///
-/// Tracks whether any visual input (surface commit, pointer/key event, animation step,
-/// shell state change, clock minute rollover, or VT resume) requires a new GPU frame.
 #[derive(Debug, Clone)]
 pub struct DamageController {
     dirty: bool,
@@ -127,7 +127,7 @@ impl DamageController {
     }
 }
 
-/// Runtime state for `ext-session-lock-v1` (Track A1).
+/// Runtime state for `ext-session-lock-v1` (Track A1 & B4).
 #[derive(Default)]
 pub struct SessionLockRuntime {
     pub locked: bool,
@@ -169,21 +169,16 @@ mod tests {
     fn test_damage_controller_idle_skip_and_wakeup() {
         let mut dc = DamageController::default();
         assert!(dc.should_render(false, 100));
-        // Exhaust warmup frames
         for _ in 0..4 {
             assert!(dc.should_render(false, 100));
             dc.mark_rendered(100);
         }
-        // Scene is completely idle on same clock minute -> skip GPU work!
         assert!(!dc.should_render(false, 100));
         dc.mark_idle_skipped();
         assert_eq!(dc.skipped_idle_frames, 1);
 
-        // Active animation wakes renderer
         assert!(dc.should_render(true, 100));
-        // Clock minute rollover wakes renderer
         assert!(dc.should_render(false, 101));
-        // Explicit surface commit / input wakes renderer
         dc.mark_dirty();
         assert!(dc.should_render(false, 100));
         dc.mark_rendered(100);

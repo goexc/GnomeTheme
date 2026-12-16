@@ -329,8 +329,12 @@ impl AeroBlurPipeline {
 
         self.ensure_targets(renderer, out_phys, glass_window_count)?;
 
-        // Refresh window thumbnails when Flip 3D is open, taskbar hover Peek is active, or every 30 frames
-        if state.flip3d.is_visible() || state.hovered_taskbar_window.is_some() || state.frame_count % 30 == 0 {
+        // Refresh window thumbnails when Flip 3D / Alt+Tab / Aero Peek is active, or every 30 frames
+        if state.flip3d.is_visible()
+            || state.shell.alttab.active
+            || state.shell.superbar.hovered_group_id.is_some()
+            || state.frame_count % 30 == 0
+        {
             self.capture_window_thumbnails(state, renderer);
         }
 

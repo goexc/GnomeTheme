@@ -192,6 +192,7 @@ impl AeroSnapZone {
     }
 
     /// Compute the target client content rectangle (leaving room for SSD bezel + bottom 50px Superbar).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn client_rect(self, out: Size<i32, Logical>, uses_ssd: bool) -> Rectangle<i32, Logical> {
         let work_h = (out.h - AERO_TASKBAR_H_PX).max(240);
         let bezel = if uses_ssd { AERO_BEZEL_PX } else { 0 };

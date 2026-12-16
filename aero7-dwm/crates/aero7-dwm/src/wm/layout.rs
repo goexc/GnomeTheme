@@ -1,4 +1,5 @@
-//! Multi-output logical layout, work-area math, window rect updates, and cascading XDG popup unclamping.
+//! Multi-output logical layout, work-area math, Cascade/Stack/Side-by-Side window arrangement,
+//! `Win+P` Projection mode application, window rect updates, and cascading XDG popup unclamping.
 
 use smithay::{
     desktop::{PopupKind, Window, WindowSurface, find_popup_root_surface, get_popup_toplevel_coords},
@@ -7,10 +8,12 @@ use smithay::{
     utils::{Logical, Point, Rectangle, Size},
     wayland::shell::xdg::{PopupSurface, PositionerState},
 };
+use tracing::info;
 
 use crate::{
-    config::AERO_TASKBAR_H_PX,
+    config::{AERO_BEZEL_PX, AERO_TITLEBAR_H_PX},
     render::anim::{AeroSnapZone, WindowAnim},
+    shell::switchers::ProjectionMode,
     state::Aero7DwmState,
 };
 
@@ -50,12 +53,10 @@ pub fn clamp_point_to_outputs(
     if output_rects.is_empty() {
         return Point::from((pt.x.max(0.0), pt.y.max(0.0)));
     }
-    // If point already lies inside any output, preserve it verbatim
     let pi = Point::from((pt.x.floor() as i32, pt.y.floor() as i32));
     if output_rects.iter().any(|r| r.contains(pi)) {
         return pt;
     }
-    // Otherwise clamp to the nearest output rectangle
     let mut best = pt;
     let mut best_dist_sq = f64::MAX;
     for r in output_rects {
@@ -140,6 +141,98 @@ impl Aero7DwmState {
         self.mark_dirty();
     }
 
+    /// Apply a Win7 `Win+P` Projection Mode across connected outputs.
+    pub fn apply_projection_mode(&mut self, mode: ProjectionMode) {
+        self.shell.winp.current_mode = mode;
+        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
+        match mode {
+            ProjectionMode::Duplicate => {
+                for out in &outputs {
+                    out.change_current_state(None, None, None, Some(Point::from((0, 0))));
+                    self.space.map_output(out, (0, 0));
+                }
+            }
+            ProjectionMode::Extend | ProjectionMode::ComputerOnly | ProjectionMode::ProjectorOnly => {
+                self.relayout_outputs();
+            }
+        }
+        info!(?mode, outputs = outputs.len(), "Applied Win+P projection mode");
+        self.mark_dirty();
+    }
+
+    /// Win7 Taskbar Menu: Cascade all non-minimized windows neatly across work area.
+    pub fn arrange_windows_cascade(&mut self) {
+        let out = self.primary_output_size();
+        let (work_y, work_h) = self.shell.superbar.work_area_y(out, &self.shell.settings);
+        let wins: Vec<Window> = self
+            .space
+            .elements()
+            .filter(|w| !self.is_window_minimized(w))
+            .cloned()
+            .collect();
+        let w = (out.w as f32 * 0.54).round() as i32;
+        let h = (work_h as f32 * 0.62).round() as i32;
+        for (i, win) in wins.iter().enumerate() {
+            let x = 48 + (i as i32) * 38;
+            let y = work_y + AERO_TITLEBAR_H_PX + 24 + (i as i32) * 38;
+            self.apply_window_rect(win, Rectangle::new(Point::from((x, y)), Size::from((w, h))), false, None);
+        }
+    }
+
+    /// Win7 Taskbar Menu: Show windows stacked (horizontal rows).
+    pub fn arrange_windows_stacked(&mut self) {
+        let out = self.primary_output_size();
+        let (work_y, work_h) = self.shell.superbar.work_area_y(out, &self.shell.settings);
+        let wins: Vec<Window> = self
+            .space
+            .elements()
+            .filter(|w| !self.is_window_minimized(w))
+            .cloned()
+            .collect();
+        let n = wins.len() as i32;
+        if n == 0 {
+            return;
+        }
+        let row_h = (work_h / n).max(160);
+        for (i, win) in wins.iter().enumerate() {
+            let ssd = self.window_uses_ssd(win);
+            let bz = if ssd { AERO_BEZEL_PX } else { 0 };
+            let th = if ssd { AERO_TITLEBAR_H_PX } else { 0 };
+            let rect = Rectangle::new(
+                Point::from((bz, work_y + (i as i32) * row_h + th)),
+                Size::from(((out.w - bz * 2).max(260), (row_h - th - bz).max(100))),
+            );
+            self.apply_window_rect(win, rect, false, None);
+        }
+    }
+
+    /// Win7 Taskbar Menu: Show windows side by side (vertical columns).
+    pub fn arrange_windows_side_by_side(&mut self) {
+        let out = self.primary_output_size();
+        let (work_y, work_h) = self.shell.superbar.work_area_y(out, &self.shell.settings);
+        let wins: Vec<Window> = self
+            .space
+            .elements()
+            .filter(|w| !self.is_window_minimized(w))
+            .cloned()
+            .collect();
+        let n = wins.len() as i32;
+        if n == 0 {
+            return;
+        }
+        let col_w = (out.w / n).max(260);
+        for (i, win) in wins.iter().enumerate() {
+            let ssd = self.window_uses_ssd(win);
+            let bz = if ssd { AERO_BEZEL_PX } else { 0 };
+            let th = if ssd { AERO_TITLEBAR_H_PX } else { 0 };
+            let rect = Rectangle::new(
+                Point::from(((i as i32) * col_w + bz, work_y + th)),
+                Size::from(((col_w - bz * 2).max(220), (work_h - th - bz).max(140))),
+            );
+            self.apply_window_rect(win, rect, false, None);
+        }
+    }
+
     /// Apply a geometry change (Maximize / Restore / Aero Snap) with smooth 200ms DWM RectMorph.
     pub fn apply_window_rect(
         &mut self,
@@ -195,17 +288,17 @@ impl Aero7DwmState {
     pub fn next_cascade_location(&mut self) -> Point<i32, Logical> {
         let out_geo = self.output_geometry_at(self.pointer_location);
         let out = out_geo.size;
+        let (work_y, _) = self.shell.superbar.work_area_y(out, &self.shell.settings);
         let idx = self.cascade_index;
         self.cascade_index = (self.cascade_index + 1) % 6;
         let step_x = (out.w / 6).clamp(180, 340);
         let step_y = (out.h / 14).clamp(52, 92);
         let x = out_geo.loc.x + (76 + idx * step_x).min((out.w - 580).max(40));
-        let y = out_geo.loc.y + (74 + idx * step_y).min((out.h - 420).max(56));
+        let y = out_geo.loc.y + work_y + (74 + idx * step_y).min((out.h - 420).max(56));
         Point::from((x, y))
     }
 
-    /// Unconstrain cascading XDG popups (menus, comboboxes, Win32MenuPopover) against output bounds
-    /// so menus near screen edges flip cleanly inside the monitor above the 50px Win7 Superbar.
+    /// Unconstrain cascading XDG popups against output bounds respecting live taskbar height.
     pub fn unconstrain_popup(&self, popup: &PopupSurface, positioner: PositionerState) {
         let kind = PopupKind::Xdg(popup.clone());
         let root_surf = match find_popup_root_surface(&kind) {
@@ -241,7 +334,12 @@ impl Aero7DwmState {
             .and_then(|o| self.space.output_geometry(&o))
             .unwrap_or_else(|| Rectangle::from_size(self.primary_output_size()));
 
-        let mut target = compute_popup_target_rect(out_geo, win_loc, AERO_TASKBAR_H_PX);
+        let bar_h = if self.shell.settings.auto_hide_taskbar {
+            0
+        } else {
+            self.shell.settings.effective_taskbar_height()
+        };
+        let mut target = compute_popup_target_rect(out_geo, win_loc, bar_h);
         let popup_offset = get_popup_toplevel_coords(&kind);
         target.loc -= popup_offset;
 
@@ -272,15 +370,12 @@ mod tests {
         assert_eq!(rects[0], Rectangle::new(Point::from((0, 0)), Size::from((2560, 1440))));
         assert_eq!(rects[1], Rectangle::new(Point::from((2560, 0)), Size::from((1920, 1080))));
 
-        // Inside second monitor -> unchanged
         let inside = clamp_point_to_outputs(Point::from((3000.0, 500.0)), &rects);
         assert_eq!(inside, Point::from((3000.0, 500.0)));
 
-        // Below second monitor dead-zone (y=1300 on x=3000) -> clamps cleanly to bottom of monitor 2
         let clamped = clamp_point_to_outputs(Point::from((3000.0, 1300.0)), &rects);
         assert_eq!(clamped, Point::from((3000.0, 1079.0)));
 
-        // Negative left edge -> clamps to (0, y)
         let left_clamp = clamp_point_to_outputs(Point::from((-50.0, 400.0)), &rects);
         assert_eq!(left_clamp, Point::from((0.0, 400.0)));
     }

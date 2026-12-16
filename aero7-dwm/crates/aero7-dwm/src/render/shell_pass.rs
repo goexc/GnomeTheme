@@ -1,0 +1,371 @@
+//! Modular Scheme I Beta Shell Render Pass (keeps `render/mod.rs` concise & clean).
+//!
+//! Renders all Beta shell UI overlays front-to-back atop the compositor's shared 22 MiB Dual-Kawase
+//! FBO frosted glass pyramid (ADR-0004 L16):
+//!   - WGestures 75Hz native trail overlay
+//!   - Context Menus (Desktop, Taskbar, Jump List)
+//!   - Balloon Notification Toasts
+//!   - 5 System Tray Frosted Glass Flyouts (Volume, Network, Clock, Power, Tray Overflow)
+//!   - 1:1 `Win+P` 4-Card Projection Switcher & Classic 2D `Alt+Tab` Live Thumbnail Switcher
+//!   - 2-Column 5-Language Start Menu (+ Split Power Popup)
+//!   - Multi-Window Aero Peek Live Thumbnail Bar (+ MPRIS controls)
+//!   - Win7 Superbar (Bottom/Top edge, 50px/38px small icons, auto-hide slide)
+
+use smithay::{
+    backend::renderer::{
+        element::{
+            Kind,
+            memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+            texture::{TextureBuffer, TextureRenderElement},
+        },
+        gles::{
+            GlesRenderer, GlesTexture, Uniform,
+            element::{PixelShaderElement, TextureShaderElement},
+        },
+    },
+    utils::{Logical, Point, Rectangle, Size, Transform},
+};
+
+use crate::{
+    render::{
+        AeroRenderElements, AeroShaders,
+        blur::{AeroBlurPipeline, PreparedGlassBlurs, THUMB_H, THUMB_W},
+        push_blurred_glass_panel,
+    },
+    shell::{
+        flyouts::{FlyoutRenderer, toast_rect},
+        start_menu::{
+            StartMenuHit, StartMenuRenderer, hit_test_start_menu, shutdown_popup_rect,
+            start_menu_rect,
+        },
+        superbar::ShellUiCache,
+        switchers::{AltTabEntry, SwitcherRenderer},
+    },
+    state::Aero7DwmState,
+};
+
+/// Bundle of cached 2D Cairo/Pango shell overlay renderers owned by each backend.
+pub struct ShellRenderCaches {
+    pub ui: ShellUiCache,
+    pub start_menu: StartMenuRenderer,
+    pub switchers: SwitcherRenderer,
+    pub flyouts: FlyoutRenderer,
+}
+
+impl ShellRenderCaches {
+    pub fn new() -> Self {
+        Self {
+            ui: ShellUiCache::new(),
+            start_menu: StartMenuRenderer::new(),
+            switchers: SwitcherRenderer::new(),
+            flyouts: FlyoutRenderer::new(),
+        }
+    }
+}
+
+fn push_mem_buf(
+    elements: &mut Vec<AeroRenderElements>,
+    renderer: &mut GlesRenderer,
+    buf: &MemoryRenderBuffer,
+    loc: Point<i32, Logical>,
+    scale: f64,
+) {
+    if let Ok(el) = MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        loc.to_f64().to_physical(scale),
+        buf,
+        Some(1.0),
+        None,
+        None,
+        Kind::Unspecified,
+    ) {
+        elements.push(AeroRenderElements::Title(el));
+    }
+}
+
+fn push_glass_backdrop(
+    elements: &mut Vec<AeroRenderElements>,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    prepared_blurs: Option<&PreparedGlassBlurs>,
+    out_size: Size<i32, Logical>,
+    rect: Rectangle<i32, Logical>,
+    shadow_pad: i32,
+    radius: f32,
+    scale: f64,
+) {
+    if let Some(blurs) = prepared_blurs {
+        push_blurred_glass_panel(
+            elements,
+            renderer,
+            shaders,
+            &blurs.taskbar_blur,
+            blurs.blur_tex_size,
+            out_size,
+            rect,
+            shadow_pad,
+            radius,
+            false,
+            1.0,
+            scale,
+        );
+    } else {
+        elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
+            shaders.aero_frame_fallback.clone(),
+            rect,
+            None,
+            1.0,
+            vec![
+                Uniform::new("u_origin", [rect.loc.x as f32, rect.loc.y as f32]),
+                Uniform::new("u_shadow_pad", 0.0f32),
+                Uniform::new("u_focused", 1.0f32),
+                Uniform::new("u_hover_btn", 0.0f32),
+                Uniform::new("u_radius", radius),
+                Uniform::new("u_title_h", rect.size.h as f32),
+                Uniform::new("u_bezel", 0.0f32),
+                Uniform::new("u_ext_margins", [0.0f32; 4]),
+                Uniform::new("u_has_ssd", 0.0f32),
+            ],
+            Kind::Unspecified,
+        )));
+    }
+}
+
+fn push_live_thumb(
+    elements: &mut Vec<AeroRenderElements>,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    tex: &GlesTexture,
+    dst_rect: Rectangle<i32, Logical>,
+    selected: bool,
+    scale: f64,
+) {
+    let tbuf = TextureBuffer::from_texture(renderer, tex.clone(), 1, Transform::Normal, None);
+    let tex_el = TextureRenderElement::from_texture_buffer(
+        dst_rect.loc.to_f64().to_physical(scale),
+        &tbuf,
+        Some(1.0),
+        Some(Rectangle::from_size(Size::from((THUMB_W as f64, THUMB_H as f64)))),
+        Some(dst_rect.size),
+        Kind::Unspecified,
+    );
+    elements.push(AeroRenderElements::TexShader(TextureShaderElement::new(
+        tex_el,
+        shaders.flip3d_card.clone(),
+        vec![
+            Uniform::new("u_tilt", 0.0f32),
+            Uniform::new("u_selected", if selected { 1.0f32 } else { 0.0f32 }),
+            Uniform::new("u_depth", 0.0f32),
+        ],
+    )));
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn push_beta_shell_elements(
+    elements: &mut Vec<AeroRenderElements>,
+    state: &mut Aero7DwmState,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    prepared_blurs: Option<&PreparedGlassBlurs>,
+    blur_pipeline: &AeroBlurPipeline,
+    caches: &mut ShellRenderCaches,
+    out_size: Size<i32, Logical>,
+    scale: f64,
+) {
+    let lang = state.shell.settings.language;
+    let bar_rect = state.shell.superbar.bar_rect(out_size, &state.shell.settings);
+    let bar_h = bar_rect.size.h;
+    let edge = state.shell.settings.taskbar_edge;
+    let tint_rgb = state.shell.settings.tint_rgb_f32();
+    let tint_alpha = state.shell.settings.active_tint_alpha();
+
+    // 1. WGestures 75Hz native trail + HUD pill (topmost above everything)
+    if let Some(trail_buf) = state.shell.wgestures.render_trail_overlay(out_size) {
+        push_mem_buf(elements, renderer, trail_buf, Point::from((0, 0)), scale);
+    }
+
+    // 2. Desktop Right-Click Context Menu
+    if let Some(ref ctx_menu) = state.shell.context_menu {
+        if let Some(buf) = caches.ui.desktop_context_menu_overlay(ctx_menu, lang) {
+            push_mem_buf(elements, renderer, buf, ctx_menu.origin, scale);
+        }
+    }
+
+    // 3. Superbar Right-Click Jump List or Taskbar Context Menu
+    if let Some(ref tb_menu) = state.shell.superbar.popup_menu {
+        if let Some(buf) = caches.ui.taskbar_popup_overlay(tb_menu) {
+            push_mem_buf(elements, renderer, buf, tb_menu.rect.loc, scale);
+        }
+        if tb_menu.is_jump_list {
+            push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, tb_menu.rect, 10, 7.0, scale);
+        }
+    }
+
+    // 4. Win7 Balloon Tip / Notification Toasts
+    let toast_count = state.shell.dbus_bridge.active_toasts.len();
+    if toast_count > 0 {
+        let rendered = caches.flyouts.render_toasts(&state.shell.dbus_bridge.active_toasts);
+        for (idx, (_, buf)) in rendered.iter().enumerate() {
+            let r = toast_rect(idx, out_size, bar_h, edge);
+            push_mem_buf(elements, renderer, buf, r.loc, scale);
+        }
+    }
+
+    // 5. System Tray Frosted Glass Flyouts (Volume / Network / Clock / Power / Tray Overflow)
+    if let Some(active_fl) = state.shell.flyout.active {
+        let fl_rect = active_fl.panel_rect(out_size, bar_h, edge);
+        if let Some(buf) = caches.flyouts.render_active_flyout(
+            &state.shell.flyout,
+            &state.shell.dbus_bridge.audio,
+            &state.shell.dbus_bridge.network,
+            &state.shell.dbus_bridge.power,
+            &state.shell.dbus_bridge.sni_items,
+            &state.shell.dbus_bridge.history,
+            lang,
+        ) {
+            push_mem_buf(elements, renderer, buf, fl_rect.loc, scale);
+        }
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, fl_rect, 14, 8.0, scale);
+    }
+
+    // 6. 1:1 Win+P 4-Card Frosted Glass Projection Switcher
+    if state.shell.winp.active {
+        let wr = state.shell.winp.rect(out_size);
+        if let Some(buf) = caches.switchers.render_winp(&state.shell.winp, out_size, lang) {
+            push_mem_buf(elements, renderer, buf, wr.loc, scale);
+        }
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, wr, 16, 8.0, scale);
+    }
+
+    // 7. Classic 2D Win7 Frosted Glass Alt+Tab Live Switcher
+    if state.shell.alttab.active {
+        let (panel, cards) = state.shell.alttab.layout(out_size);
+        if let Some(buf) = caches.switchers.render_alttab_chrome(&state.shell.alttab, out_size, lang) {
+            push_mem_buf(elements, renderer, buf, panel.loc, scale);
+        }
+        // Live GPU thumbnails inside each Alt+Tab window card
+        for (i, card) in cards.iter().enumerate() {
+            if let Some(AltTabEntry::Window { key, .. }) = state.shell.alttab.entries.get(i) {
+                if let Some(tex) = blur_pipeline.thumbnails.get(key) {
+                    let inset = Rectangle::new(
+                        Point::from((card.loc.x + 8, card.loc.y + 8)),
+                        Size::from((card.size.w - 16, card.size.h - 16)),
+                    );
+                    push_live_thumb(elements, renderer, shaders, tex, inset, i == state.shell.alttab.selected_idx, scale);
+                }
+            }
+        }
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, panel, 18, 8.0, scale);
+    }
+
+    // 8. Complete 2-Column 5-Language Start Menu (+ Split Power Popup)
+    if state.shell.start_menu.open {
+        let mrect = start_menu_rect(out_size, bar_h, edge);
+        let hit = hit_test_start_menu(
+            state.pointer_location,
+            out_size,
+            bar_h,
+            edge,
+            &state.shell.start_menu,
+            lang,
+        );
+        if state.shell.start_menu.shutdown_popup_open {
+            let sp_rect = shutdown_popup_rect(mrect);
+            let hov_pwr = match hit {
+                StartMenuHit::PowerSubAction(act) => Some(act),
+                _ => None,
+            };
+            if let Some(pbuf) = caches.start_menu.render_power_popup(hov_pwr, lang) {
+                push_mem_buf(elements, renderer, pbuf, sp_rect.loc, scale);
+            }
+        }
+        let (hov_row, hov_place) = match hit {
+            StartMenuHit::LeftRow(idx) => (Some(idx), None),
+            StartMenuHit::PlaceIndex(idx) => (None, Some(idx)),
+            _ => (None, None),
+        };
+        if let Some(mbuf) = caches.start_menu.render_menu(&state.shell.start_menu, hov_row, hov_place, lang) {
+            push_mem_buf(elements, renderer, mbuf, mrect.loc, scale);
+        }
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, mrect, 16, 8.0, scale);
+    }
+
+    // 9. Multi-Window Aero Peek Hover Thumbnail Bar (with live GPU textures + MPRIS controls)
+    let groups = state.compute_superbar_groups();
+    if let Some(peek) = state.current_peek_bar_layout(&groups) {
+        let playing = state
+            .shell
+            .dbus_bridge
+            .mpris
+            .as_ref()
+            .map(|m| m.is_playing())
+            .unwrap_or(false);
+        if let Some(pbuf) = caches.ui.peek_bar_overlay(&peek, playing) {
+            push_mem_buf(elements, renderer, pbuf, peek.bar_rect.loc, scale);
+        }
+        for c in &peek.cards {
+            if let Some(tex) = blur_pipeline.thumbnails.get(&c.key) {
+                push_live_thumb(elements, renderer, shaders, tex, c.thumb_rect, c.hovered, scale);
+            }
+        }
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, peek.bar_rect, 12, 8.0, scale);
+    }
+
+    // 10. Win7 Superbar (dynamic height 50/38px, bottom/top edge, auto-hide slide)
+    let tray = state.tray_summary();
+    if let Some(bar_buf) = caches.ui.taskbar_overlay(
+        out_size,
+        bar_rect.loc.y,
+        bar_rect.size.h,
+        &state.shell.settings,
+        &groups,
+        &tray,
+    ) {
+        push_mem_buf(elements, renderer, bar_buf, bar_rect.loc, scale);
+    }
+    if let Some(blurs) = prepared_blurs {
+        let bw = blurs.blur_tex_size.w as f64;
+        let bh = blurs.blur_tex_size.h as f64;
+        let src_rect = Rectangle::new(
+            Point::from((
+                (bar_rect.loc.x as f64 * (bw / out_size.w.max(1) as f64)).clamp(0.0, bw - 1.0),
+                (bar_rect.loc.y as f64 * (bh / out_size.h.max(1) as f64)).clamp(0.0, bh - 1.0),
+            )),
+            Size::from((
+                (bar_rect.size.w as f64 * (bw / out_size.w.max(1) as f64)).clamp(1.0, bw),
+                (bar_rect.size.h as f64 * (bh / out_size.h.max(1) as f64)).clamp(1.0, bh),
+            )),
+        );
+        let uv_min = [(src_rect.loc.x / bw) as f32, (src_rect.loc.y / bh) as f32];
+        let uv_size = [(src_rect.size.w / bw) as f32, (src_rect.size.h / bh) as f32];
+        let tex_buf = TextureBuffer::from_texture(renderer, blurs.taskbar_blur.clone(), 1, Transform::Normal, None);
+        let tex_el = TextureRenderElement::from_texture_buffer(
+            bar_rect.loc.to_f64().to_physical(scale),
+            &tex_buf,
+            Some(1.0),
+            Some(src_rect),
+            Some(bar_rect.size),
+            Kind::Unspecified,
+        );
+        elements.push(AeroRenderElements::TexShader(TextureShaderElement::new(
+            tex_el,
+            shaders.aero_taskbar.clone(),
+            vec![
+                Uniform::new("u_uv_min", uv_min),
+                Uniform::new("u_uv_size", uv_size),
+                Uniform::new("u_bar_size", [bar_rect.size.w as f32, bar_rect.size.h as f32]),
+                Uniform::new("u_tint_rgb", tint_rgb),
+                Uniform::new("u_tint_alpha", tint_alpha),
+            ],
+        )));
+    } else {
+        elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
+            shaders.aero_taskbar_fallback.clone(),
+            bar_rect,
+            None,
+            1.0,
+            vec![],
+            Kind::Unspecified,
+        )));
+    }
+}

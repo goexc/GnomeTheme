@@ -1,15 +1,33 @@
-//! Scheme I In-Compositor Modular Rust Shell (ADR-0004 L16).
+//! Scheme I In-Compositor Modular Rust Shell (ADR-0004 L16 — Milestone Beta Complete).
 //!
-//! Unites Win7 Desktop Icons, 50px Interactive Superbar, 2-Column Glass Start Menu,
-//! Desktop Right-Click Context Menu, 5-Language i18n, and live GSettings/TOML personalization.
+//! Unites Win7 Desktop Icons, Complete Superbar (3 combine modes, pins, stacking, drag-reorder,
+//! Aero Peek multi-window bar, Jump List, auto-hide, small-icons, bottom/top dock),
+//! Complete 2-Column Start Menu (XDG `.desktop` scanner, live search, All Programs, split Shutdown),
+//! Classic 2D `Alt+Tab` & 1:1 `Win+P` switchers, Built-in SNI System Tray + 4 Frosted Glass Flyouts,
+//! Balloon Notifications, and native WGestures Contract 2 IPC.
 
+pub mod cairo_util;
+pub mod dbus_bridge;
 pub mod desktop;
+pub mod flyouts;
 pub mod i18n;
 pub mod settings;
+pub mod start_menu;
 pub mod superbar;
+pub mod switchers;
+pub mod taskbar_state;
+pub mod wgestures_ipc;
 
+use dbus_bridge::DbusBridgeRuntime;
 use desktop::{DesktopContextMenu, DesktopState};
+use flyouts::FlyoutState;
 use settings::{AeroSettings, SettingsWatcher};
+use start_menu::StartMenuState;
+use switchers::{AltTabState, WinPState};
+use taskbar_state::SuperbarState;
+use wgestures_ipc::WgesturesIpcServer;
+
+use crate::wm::AeroWindowKey;
 
 /// Combined Scheme I shell state owned by `Aero7DwmState`.
 pub struct ShellState {
@@ -17,6 +35,15 @@ pub struct ShellState {
     pub watcher: SettingsWatcher,
     pub desktop: DesktopState,
     pub context_menu: Option<DesktopContextMenu>,
+    pub superbar: SuperbarState,
+    pub start_menu: StartMenuState,
+    pub alttab: AltTabState,
+    pub winp: WinPState,
+    pub flyout: FlyoutState,
+    pub dbus_bridge: DbusBridgeRuntime,
+    pub wgestures: WgesturesIpcServer,
+    pub keyboard_peek_active: bool,
+    pub shake_minimized: Vec<AeroWindowKey>,
 }
 
 impl ShellState {
@@ -31,6 +58,28 @@ impl ShellState {
             watcher: SettingsWatcher::new(lang_override, wallpaper_override),
             desktop,
             context_menu: None,
+            superbar: SuperbarState::new(),
+            start_menu: StartMenuState::new(),
+            alttab: AltTabState::default(),
+            winp: WinPState::default(),
+            flyout: FlyoutState::new(),
+            dbus_bridge: DbusBridgeRuntime::start_local(),
+            wgestures: WgesturesIpcServer::start_local(),
+            keyboard_peek_active: false,
+            shake_minimized: Vec::new(),
         }
+    }
+
+    /// Close all transient popups/menus cleanly (e.g. when opening another overlay or locking).
+    pub fn close_all_popups(&mut self) {
+        self.start_menu.close_menu();
+        self.context_menu = None;
+        self.superbar.popup_menu = None;
+        self.superbar.hovered_group_id = None;
+        self.superbar.peek_wireframe_window = None;
+        self.flyout.close();
+        self.alttab.cancel();
+        self.winp.cancel();
+        self.keyboard_peek_active = false;
     }
 }

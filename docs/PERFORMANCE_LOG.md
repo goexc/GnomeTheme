@@ -34,6 +34,31 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [M-DWM-2 (Milestone Beta) — Superbar 完全体、开始菜单实时搜索、SNI 系统托盘与四大飞出、Win7 LogonUI 锁屏与 WGestures 零耦合适配] 2026-12-16
+
+#### 1. 构建、测试金字塔与全仓零回归门禁（`aero7-dwm v0.5.0` + `wgestures-linux` 适配）
+- **Rust Workspace 单元测试与发布编译（AlmaLinux 10.3 原生 `rustc 1.97.1` + `smithay 0.7.0`）**：
+  - `cargo test --workspace --offline`：**`76/76` 单元测试全绿（`0.00s`：`65` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `6` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 18s` thin-LTO），产出全套 Beta 产物：`/usr/local/bin/aero7-dwm`（`11 MiB`）、`/usr/local/bin/aero7-dwm-lock`（`1.1 MiB`）、`/usr/local/bin/aero7-dwm-demo`（`998 KiB`）、`/usr/local/bin/aero7-dwm-dbus-bridge`（`83 KiB`）、`/usr/local/bin/aero7-dwm-session`（`1.9 KiB`）与 `/usr/share/wayland-sessions/aero7-dwm.desktop`。
+- **Python 桥接、预检与伴生子项目零回归**：
+  - `dwm_preflight.py`：**PASSED (`errors=0, warnings=0`)**（37 份 Rust 源码 + 10 份内置 GLSL 着色器）；
+  - `preflight.py --scope all --strict-i18n`：**PASSED (`errors=0, warnings=0`)**；
+  - `aero7-dwm/tests/test_dbus_bridge.py`：AlmaLinux 10.3 真机 **`20/20` 全绿**（含 Linux `AF_UNIX` 实时 NDJSON 回路与 `Gio.BusNameOwnerFlags.NONE` 共存红线 AST 审计）；
+  - `wgestures-linux` 零反向耦合适配（`UnixShellBridgeClient` + `create_default_shell_client()`）：`wgestures-linux/tests` **`66/66` OK** + `wgestures-linux/daemon/tests` **`28/28` OK**（含 6 项新增 Contract 2 Unix Socket 契约测试，GNOME 49 默认 `GioShellClient` 100% 不变）。
+
+#### 2. 裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）六场景无损 KMS 实测遥测
+- **空闲与常驻服务功耗基线（含 `aero7-dwm-dbus-bridge` + `wgestures` IPC + 2K 真实 BYOA 壁纸 + Superbar）**：
+  - 10 秒静态桌面仅渲染 **`7 帧`**、跳过 **`603`** 次无变化空转帧（**`98.9%` 损伤跳过率**）；
+  - `nvidia-smi` 实测稳态回落至 **`0% GPU`、`P8` 最低功耗态、`22–23°C`、`233 MiB / 2048 MiB` 显存**（大幅优于 Beta `< 2%` 空闲 GPU 与 `< 450 MiB` 显存门禁）。
+- **六大 Beta 视觉与功能闭环真机逐帧实证（全部 `2560×1440` 无损 `kmsgrab` 核验）**：
+  1. **Superbar 完全体 + Multi-Window Aero Peek + 气泡通知**：实机运行 `aero7-explorer`（75px 真毛玻璃导航栏）+ `aero7-notepad`（36px 玻璃框），任务栏精确呈现 M17.3 未运行微边框固定位与运行发光玻璃瓷砖，悬停实时弹出 GPU `GlesTexture` Aero Peek 预览栏（含猩红 `×` 关闭键）与 Win7 淡黄圆角气泡通知（`frames=24 / idle_skipped=439`）。
+  2. **开始菜单实时搜索 + 模拟表盘时钟/月历飞出**：实时检索 XDG `.desktop` 索引（输入 `aero` 即时匹配系统桌面小工具/运行/关闭 Windows），右侧同步弹出 5 语言时钟/月历毛玻璃飞出（实时秒针模拟表盘 + 当日高亮月历 + `timedate` 跳转，`frames=12 / idle_skipped=384`）。
+  3. **经典 2D 毛玻璃 `Alt+Tab` + 真实 PipeWire 音量飞出**：居中毛玻璃框实时折射底层 `aero7-explorer` 与 `aero7-control-panel` 并展示两窗实时 GPU 缩略图 + 桌面卡；右下角音量飞出通过 `/usr/bin/wpctl` 动态读取宿主机真实硬件音量（`40%`）并渲染垂直滑轨与静音开关（`frames=26 / idle_skipped=436`）。
+  4. **1:1 `Win+P` 四卡投影飞出 + 真实 NetworkManager 网络飞出**：居中渲染 `882×186` 四卡玻璃投影面板，右下角网络飞出经 `/usr/bin/nmcli` 实时读取宿主机真实有线网卡与连接状态。
+  5. **操作中心 / 电源飞出 + 通知历史**：渲染三档电源方案单选与近期通知记录列表，与气泡通知联动更新托盘徽标。
+  6. **原生 `ext-session-lock-v1` Win7 LogonUI 锁屏（`aero7-dwm-lock`）**：在运行 `aero7-explorer` 状态下锁定会话，合成器独占呈现 `2560×1440` Win7 旗舰版 LogonUI 锁屏画面（真实 `aero7-logon.png` + `132×132` 双晶头像框 + 9-slice 密码框 + 品牌水印 + 零桌面窗口泄漏），3.2s 后完成 `unlock_and_destroy()` 无缝恢复桌面焦点（`frames=26 / idle_skipped=501`）。
+- **双会话共存与宿主业务健康复检**：每次实测结束经 `chvt 2` 秒级恢复 GNOME 49 桌面（`aero7-glass@aero7-theme` 保持 `Enabled: Yes / State: ACTIVE`），全部 5 项宿主机受保护在线服务全程保持 `active` 零中断。
+
 ### [M-DWM-0.3 + M-DWM-1 (Milestone Alpha) — Cargo Workspace 拆包、空闲损伤跳过（0% GPU）、10 大原生 GTK4 应用 `aero_dwm_v1` 贯通与 Scheme I 真实壁纸/桌面图标] 2026-12-16
 
 #### 1. 构建、模块化与全仓双栈测试门禁（`aero7-dwm v0.4.0` + Track A2 桥接）

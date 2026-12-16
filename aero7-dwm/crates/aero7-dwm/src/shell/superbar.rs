@@ -1,269 +1,82 @@
-//! Scheme I Interactive Win7 Superbar, 2-Column 5-Language Start Menu & Context Menu Overlay.
+//! Scheme I Win7 Superbar, Aero Peek Multi-Window Chrome, Jump List & Context Menu Renderers.
 //!
-//! Renders razor-sharp UTF-8 (5 languages: en/zh-CN/zh-TW/ja/ko) overlays via dynamic
-//! `OnceLock`-resident `libcairo.so.2` + `libpangocairo-1.0.so.0` directly atop the compositor's
-//! shared 22 MiB Dual-Kawase FBO frosted glass panels (ADR-0004 L15 & L16).
+//! Renders razor-sharp UTF-8 (5 languages) overlays atop the compositor's shared 22 MiB Dual-Kawase
+//! FBO frosted glass panels using `shell::cairo_util` (ADR-0004 L16).
 
 use std::{
-    ffi::{CString, c_char, c_double, c_int, c_uchar, c_void},
-    sync::OnceLock,
+    ffi::{c_char, c_int},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use libloading::Library;
 use smithay::{
-    backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
-    utils::{Logical, Point, Rectangle, Size, Transform},
+    backend::renderer::element::memory::MemoryRenderBuffer,
+    utils::{Logical, Size},
 };
 
-use crate::{
-    config::AERO_TASKBAR_H_PX,
-    shell::{
-        desktop::{CTX_MENU_W, CTX_PAD_Y, CTX_ROW_H, DESKTOP_CTX_ITEMS, DesktopContextMenu},
-        i18n::{Lang, t},
-        settings::{resolve_bin_command, user_home_dir},
+use crate::shell::{
+    cairo_util::{
+        draw_circle, draw_glass_text, draw_pango_aligned, draw_pango_text, path_rounded_rect,
+        render_to_memory_buffer,
     },
-    wm::AeroWindowKey,
+    desktop::{CTX_MENU_W, CTX_PAD_Y, CTX_ROW_H, DESKTOP_CTX_ITEMS, DesktopContextMenu},
+    i18n::{Lang, t},
+    settings::AeroSettings,
+    taskbar_state::{
+        PeekBarLayout, TaskbarGroupButton, TaskbarPopupMenu, TaskbarProgressKind,
+    },
 };
 
-/// Fixed 2-column Win7 Start Menu shell geometry anchored above the bottom-left Start Orb.
-pub const START_MENU_W: i32 = 436;
-pub const START_MENU_H: i32 = 548;
-
-/// A single clickable launcher entry inside the Win7 Start Menu left column.
-#[derive(Debug, Clone)]
-pub struct StartMenuItemSpec {
-    pub label_key: &'static str,
-    pub subtitle_key: &'static str,
-    pub accent_rgb: (f64, f64, f64),
-    pub bin_name: &'static str,
-    pub extra_args: &'static [&'static str],
-}
-
-impl StartMenuItemSpec {
-    pub fn resolved_argv(&self) -> Vec<String> {
-        let mut argv = vec![resolve_bin_command(self.bin_name)];
-        for a in self.extra_args {
-            argv.push((*a).to_string());
-        }
-        argv
-    }
-}
-
-pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
-    StartMenuItemSpec {
-        label_key: "start.item.explorer",
-        subtitle_key: "start.item.explorer_sub",
-        accent_rgb: (0.92, 0.72, 0.22),
-        bin_name: "aero7-explorer",
-        extra_args: &[],
-    },
-    StartMenuItemSpec {
-        label_key: "start.item.controlpanel",
-        subtitle_key: "start.item.controlpanel_sub",
-        accent_rgb: (0.16, 0.56, 0.84),
-        bin_name: "aero7-control-panel",
-        extra_args: &[],
-    },
-    StartMenuItemSpec {
-        label_key: "start.item.terminal",
-        subtitle_key: "start.item.terminal_sub",
-        accent_rgb: (0.16, 0.22, 0.30),
-        bin_name: "ptyxis",
-        extra_args: &["--standalone"],
-    },
-    StartMenuItemSpec {
-        label_key: "start.item.notepad",
-        subtitle_key: "start.item.notepad_sub",
-        accent_rgb: (0.28, 0.62, 0.88),
-        bin_name: "aero7-notepad",
-        extra_args: &[],
-    },
-    StartMenuItemSpec {
-        label_key: "start.item.calc",
-        subtitle_key: "start.item.calc_sub",
-        accent_rgb: (0.22, 0.50, 0.78),
-        bin_name: "aero7-calc",
-        extra_args: &[],
-    },
-    StartMenuItemSpec {
-        label_key: "start.item.taskmgr",
-        subtitle_key: "start.item.taskmgr_sub",
-        accent_rgb: (0.20, 0.64, 0.34),
-        bin_name: "aero7-taskmgr",
-        extra_args: &[],
-    },
-    StartMenuItemSpec {
-        label_key: "start.item.potplayer",
-        subtitle_key: "start.item.potplayer_sub",
-        accent_rgb: (0.94, 0.68, 0.14),
-        bin_name: "potplayer-linux",
-        extra_args: &[],
-    },
-    StartMenuItemSpec {
-        label_key: "start.item.dwm_demo",
-        subtitle_key: "start.item.dwm_demo_sub",
-        accent_rgb: (0.16, 0.48, 0.86),
-        bin_name: "aero7-dwm-demo",
-        extra_args: &[],
-    },
-];
-
-pub const START_MENU_PLACES: &[&str] = &[
-    "place.home",
-    "place.documents",
-    "place.pictures",
-    "place.music",
-    "place.computer",
-    "place.controlpanel",
-    "place.devices",
-    "place.about_dwm",
-];
-
-pub fn resolve_place_command(place_idx: usize) -> Option<Vec<String>> {
-    let explorer = resolve_bin_command("aero7-explorer");
-    let cp = resolve_bin_command("aero7-control-panel");
-    let home = user_home_dir();
-    match place_idx {
-        0 => Some(vec![explorer, home.to_string_lossy().into_owned()]),
-        1 => Some(vec![explorer, home.join("Documents").to_string_lossy().into_owned()]),
-        2 => Some(vec![explorer, home.join("Pictures").to_string_lossy().into_owned()]),
-        3 => Some(vec![explorer, home.join("Music").to_string_lossy().into_owned()]),
-        4 => Some(vec![explorer, "/".into()]),
-        5 => Some(vec![cp]),
-        6 => Some(vec![cp, "--page".into(), "hardware".into()]),
-        _ => None,
-    }
-}
-
-/// Descriptor of one live taskbar button rendered on the bottom 50px Win7 Superbar.
+/// Live system tray telemetry snapshot rendered on the right end of the Win7 Superbar.
 #[derive(Debug, Clone, PartialEq)]
-pub struct TaskbarSlot {
-    pub key: AeroWindowKey,
-    pub title: String,
-    pub rect: Rectangle<i32, Logical>,
-    pub active: bool,
-    pub minimized: bool,
-    pub hovered: bool,
+pub struct TrayRenderSummary {
+    pub volume_pct: u32,
+    pub muted: bool,
+    pub net_connected: bool,
+    pub net_wifi: bool,
+    pub has_battery: bool,
+    pub on_ac: bool,
+    pub battery_pct: u32,
+    pub sni_count: usize,
+    pub unread_notifications: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TaskbarHit {
-    StartOrb,
-    WindowSlot(AeroWindowKey),
-    ShowDesktop,
-    EmptyBar,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StartMenuHit {
-    LaunchIndex(usize),
-    PlaceIndex(usize),
-    ShutdownExit,
-    InsideMenu,
-    Outside,
-}
-
-pub fn start_menu_rect(out_size: Size<i32, Logical>) -> Rectangle<i32, Logical> {
-    let y = (out_size.h - AERO_TASKBAR_H_PX - START_MENU_H).max(16);
-    Rectangle::new(Point::from((2, y)), Size::from((START_MENU_W, START_MENU_H)))
-}
-
-pub fn compute_taskbar_slots(
-    out_size: Size<i32, Logical>,
-    windows: &[(AeroWindowKey, String, bool, bool)],
-    pointer: Point<f64, Logical>,
-) -> Vec<TaskbarSlot> {
-    let bar_y = (out_size.h - AERO_TASKBAR_H_PX).max(0);
-    let start_x = 66;
-    let right_reserved = 160;
-    let avail_w = (out_size.w - start_x - right_reserved).max(120);
-    let count = windows.len();
-    if count == 0 {
-        return Vec::new();
-    }
-    let gap = 4;
-    let slot_w = ((avail_w - gap * (count as i32 - 1)) / count as i32).clamp(88, 178);
-    let p = Point::from((pointer.x.floor() as i32, pointer.y.floor() as i32));
-
-    let mut out = Vec::with_capacity(count);
-    for (i, (key, title, active, minimized)) in windows.iter().enumerate() {
-        let x = start_x + (i as i32) * (slot_w + gap);
-        let rect = Rectangle::new(
-            Point::from((x, bar_y + 4)),
-            Size::from((slot_w, AERO_TASKBAR_H_PX - 8)),
-        );
-        out.push(TaskbarSlot {
-            key: key.clone(),
-            title: title.clone(),
-            rect,
-            active: *active,
-            minimized: *minimized,
-            hovered: rect.contains(p),
-        });
-    }
-    out
-}
-
-pub fn hit_test_taskbar(
-    pt: Point<f64, Logical>,
-    out_size: Size<i32, Logical>,
-    slots: &[TaskbarSlot],
-) -> Option<TaskbarHit> {
-    let bar_y = (out_size.h - AERO_TASKBAR_H_PX).max(0) as f64;
-    if pt.y < bar_y || pt.y > out_size.h as f64 {
-        return None;
-    }
-    if pt.x <= 56.0 {
-        return Some(TaskbarHit::StartOrb);
-    }
-    if pt.x >= (out_size.w - 16) as f64 {
-        return Some(TaskbarHit::ShowDesktop);
-    }
-    let p = Point::from((pt.x.floor() as i32, pt.y.floor() as i32));
-    for s in slots {
-        if s.rect.contains(p) {
-            return Some(TaskbarHit::WindowSlot(s.key.clone()));
+impl Default for TrayRenderSummary {
+    fn default() -> Self {
+        Self {
+            volume_pct: 65,
+            muted: false,
+            net_connected: true,
+            net_wifi: false,
+            has_battery: false,
+            on_ac: true,
+            battery_pct: 100,
+            sni_count: 0,
+            unread_notifications: 0,
         }
     }
-    Some(TaskbarHit::EmptyBar)
 }
 
-pub fn hit_test_start_menu(pt: Point<f64, Logical>, out_size: Size<i32, Logical>) -> StartMenuHit {
-    let r = start_menu_rect(out_size);
-    let p = Point::from((pt.x.floor() as i32, pt.y.floor() as i32));
-    if !r.contains(p) {
-        return StartMenuHit::Outside;
-    }
-    let lx = p.x - r.loc.x;
-    let ly = p.y - r.loc.y;
-
-    if (12..=262).contains(&lx) && (12..=484).contains(&ly) {
-        let row_h = 56;
-        let idx = ((ly - 12) / row_h) as usize;
-        if idx < START_MENU_ITEMS.len() {
-            return StartMenuHit::LaunchIndex(idx);
-        }
-    }
-    if (274..=426).contains(&lx) && (100..=404).contains(&ly) {
-        let idx = ((ly - 100) / 38) as usize;
-        if idx < START_MENU_PLACES.len() {
-            return StartMenuHit::PlaceIndex(idx);
-        }
-    }
-    if (276..=424).contains(&lx) && (496..=534).contains(&ly) {
-        return StartMenuHit::ShutdownExit;
-    }
-    StartMenuHit::InsideMenu
-}
-
-/// Format current local wall-clock time as `("HH:MM", "YYYY/MM/DD")`.
+/// Format current local wall-clock time as `("HH:MM", "YYYY/MM/DD", minute_key)`.
 pub fn format_clock_lines() -> (String, String, u64) {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let minute_key = secs / 60;
+    let (h, m, _s, year, mon, day) = local_calendar_parts();
+    (
+        format!("{h:02}:{m:02}"),
+        format!("{year:04}/{mon:02}/{day:02}"),
+        minute_key,
+    )
+}
+
+/// Return `(hour, min, sec, year, month_1_12, day_1_31)` in local timezone via `localtime_r`.
+pub fn local_calendar_parts() -> (u32, u32, u32, i32, u32, u32) {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
 
     #[repr(C)]
     struct LibcTm {
@@ -287,8 +100,8 @@ pub fn format_clock_lines() -> (String, String, u64) {
         tm_sec: 0,
         tm_min: 0,
         tm_hour: 0,
-        tm_mday: 1,
-        tm_mon: 0,
+        tm_mday: 16,
+        tm_mon: 11,
         tm_year: 126,
         tm_wday: 0,
         tm_yday: 0,
@@ -298,14 +111,20 @@ pub fn format_clock_lines() -> (String, String, u64) {
     };
     unsafe {
         if !localtime_r(&t, &mut tm).is_null() {
-            let line1 = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
-            let line2 = format!("{:04}/{:02}/{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
-            return (line1, line2, minute_key);
+            return (
+                tm.tm_hour.clamp(0, 23) as u32,
+                tm.tm_min.clamp(0, 59) as u32,
+                tm.tm_sec.clamp(0, 59) as u32,
+                tm.tm_year + 1900,
+                (tm.tm_mon + 1).clamp(1, 12) as u32,
+                tm.tm_mday.clamp(1, 31) as u32,
+            );
         }
     }
-    let hh = (secs / 3600) % 24;
-    let mm = (secs / 60) % 60;
-    (format!("{hh:02}:{mm:02}"), "2026/12/16".to_string(), minute_key)
+    let hh = ((secs / 3600) % 24) as u32;
+    let mm = ((secs / 60) % 60) as u32;
+    let ss = (secs % 60) as u32;
+    (hh, mm, ss, 2026, 12, 16)
 }
 
 pub fn current_clock_minute() -> u64 {
@@ -315,130 +134,14 @@ pub fn current_clock_minute() -> u64 {
         .unwrap_or(0)
 }
 
-// ============================================================================
-// Dynamic OnceLock Cairo/Pango Shell Overlay Renderer (Zero -devel linking)
-// ============================================================================
-
-struct ShellCairoFns {
-    surf_create: unsafe extern "C" fn(c_int, c_int, c_int) -> *mut c_void,
-    surf_flush: unsafe extern "C" fn(*mut c_void),
-    get_data: unsafe extern "C" fn(*mut c_void) -> *const c_uchar,
-    get_stride: unsafe extern "C" fn(*mut c_void) -> c_int,
-    surf_destroy: unsafe extern "C" fn(*mut c_void),
-    cr_create: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    cr_destroy: unsafe extern "C" fn(*mut c_void),
-    set_rgba: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
-    set_lw: unsafe extern "C" fn(*mut c_void, c_double),
-    rect: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
-    arc: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double, c_double),
-    fill: unsafe extern "C" fn(*mut c_void),
-    fill_preserve: unsafe extern "C" fn(*mut c_void),
-    stroke: unsafe extern "C" fn(*mut c_void),
-    move_to: unsafe extern "C" fn(*mut c_void, c_double, c_double),
-    pc_create_layout: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    pc_show_layout: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pango_set_text: unsafe extern "C" fn(*mut c_void, *const c_char, c_int),
-    pango_set_width: unsafe extern "C" fn(*mut c_void, c_int),
-    pango_set_ellipsize: unsafe extern "C" fn(*mut c_void, c_int),
-    pango_desc_from_str: unsafe extern "C" fn(*const c_char) -> *mut c_void,
-    pango_desc_free: unsafe extern "C" fn(*mut c_void),
-    pango_set_desc: unsafe extern "C" fn(*mut c_void, *const c_void),
-    g_object_unref: unsafe extern "C" fn(*mut c_void),
-}
-
-unsafe impl Send for ShellCairoFns {}
-unsafe impl Sync for ShellCairoFns {}
-
-static SHELL_CAIRO: OnceLock<Option<ShellCairoFns>> = OnceLock::new();
-
-fn cairo_fns() -> Option<&'static ShellCairoFns> {
-    SHELL_CAIRO
-        .get_or_init(|| unsafe {
-            let c = Library::new("libcairo.so.2").ok()?;
-            let pc = Library::new("libpangocairo-1.0.so.0").ok()?;
-            let p = Library::new("libpango-1.0.so.0").ok()?;
-            let g = Library::new("libgobject-2.0.so.0").ok()?;
-            let fns = ShellCairoFns {
-                surf_create: *c.get(b"cairo_image_surface_create\0").ok()?,
-                surf_flush: *c.get(b"cairo_surface_flush\0").ok()?,
-                get_data: *c.get(b"cairo_image_surface_get_data\0").ok()?,
-                get_stride: *c.get(b"cairo_image_surface_get_stride\0").ok()?,
-                surf_destroy: *c.get(b"cairo_surface_destroy\0").ok()?,
-                cr_create: *c.get(b"cairo_create\0").ok()?,
-                cr_destroy: *c.get(b"cairo_destroy\0").ok()?,
-                set_rgba: *c.get(b"cairo_set_source_rgba\0").ok()?,
-                set_lw: *c.get(b"cairo_set_line_width\0").ok()?,
-                rect: *c.get(b"cairo_rectangle\0").ok()?,
-                arc: *c.get(b"cairo_arc\0").ok()?,
-                fill: *c.get(b"cairo_fill\0").ok()?,
-                fill_preserve: *c.get(b"cairo_fill_preserve\0").ok()?,
-                stroke: *c.get(b"cairo_stroke\0").ok()?,
-                move_to: *c.get(b"cairo_move_to\0").ok()?,
-                pc_create_layout: *pc.get(b"pango_cairo_create_layout\0").ok()?,
-                pc_show_layout: *pc.get(b"pango_cairo_show_layout\0").ok()?,
-                pango_set_text: *p.get(b"pango_layout_set_text\0").ok()?,
-                pango_set_width: *p.get(b"pango_layout_set_width\0").ok()?,
-                pango_set_ellipsize: *p.get(b"pango_layout_set_ellipsize\0").ok()?,
-                pango_desc_from_str: *p.get(b"pango_font_description_from_string\0").ok()?,
-                pango_desc_free: *p.get(b"pango_font_description_free\0").ok()?,
-                pango_set_desc: *p.get(b"pango_layout_set_font_description\0").ok()?,
-                g_object_unref: *g.get(b"g_object_unref\0").ok()?,
-            };
-            std::mem::forget(c);
-            std::mem::forget(pc);
-            std::mem::forget(p);
-            std::mem::forget(g);
-            Some(fns)
-        })
-        .as_ref()
-}
-
-unsafe fn draw_pango_text(
-    f: &ShellCairoFns,
-    cr: *mut c_void,
-    text: &str,
-    font_str: &str,
-    x: f64,
-    y: f64,
-    max_w_px: i32,
-    rgba: (f64, f64, f64, f64),
-) {
-    let Ok(c_txt) = CString::new(text) else { return };
-    let Ok(c_font) = CString::new(font_str) else { return };
-    let layout = (f.pc_create_layout)(cr);
-    let desc = (f.pango_desc_from_str)(c_font.as_ptr());
-    (f.pango_set_desc)(layout, desc);
-    (f.pango_set_width)(layout, max_w_px.max(24) * 1024);
-    (f.pango_set_ellipsize)(layout, 3);
-    (f.pango_set_text)(layout, c_txt.as_ptr(), -1);
-    (f.move_to)(cr, x, y);
-    (f.set_rgba)(cr, rgba.0, rgba.1, rgba.2, rgba.3);
-    (f.pc_show_layout)(cr, layout);
-    (f.pango_desc_free)(desc);
-    (f.g_object_unref)(layout);
-}
-
-unsafe fn read_cairo_argb_buffer(f: &ShellCairoFns, surf: *mut c_void, w: i32, h: i32) -> Vec<u8> {
-    (f.surf_flush)(surf);
-    let ptr = (f.get_data)(surf);
-    let stride = (f.get_stride)(surf) as usize;
-    let row_bytes = (w as usize) * 4;
-    let mut out = vec![0u8; row_bytes * (h as usize)];
-    if !ptr.is_null() && stride >= row_bytes {
-        for y in 0..(h as usize) {
-            let src = std::slice::from_raw_parts(ptr.add(y * stride), row_bytes);
-            out[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(src);
-        }
-    }
-    out
-}
-
-/// Cached ARGB8888 overlays for the Superbar, Start Menu, and Desktop Context Menu.
+/// Cached ARGB8888 overlays for Superbar, Aero Peek Chrome, Jump List / Context Menus.
 pub struct ShellUiCache {
     last_bar_sig: String,
     bar_buf: Option<MemoryRenderBuffer>,
-    last_menu_key: Option<(Option<usize>, Option<usize>, Lang)>,
-    menu_buf: Option<MemoryRenderBuffer>,
+    last_peek_sig: String,
+    peek_buf: Option<MemoryRenderBuffer>,
+    last_tb_menu_sig: String,
+    tb_menu_buf: Option<MemoryRenderBuffer>,
     last_ctx_key: Option<(Option<usize>, Lang)>,
     ctx_buf: Option<MemoryRenderBuffer>,
 }
@@ -448,301 +151,503 @@ impl ShellUiCache {
         Self {
             last_bar_sig: String::new(),
             bar_buf: None,
-            last_menu_key: None,
-            menu_buf: None,
+            last_peek_sig: String::new(),
+            peek_buf: None,
+            last_tb_menu_sig: String::new(),
+            tb_menu_buf: None,
             last_ctx_key: None,
             ctx_buf: None,
         }
     }
 
+    /// Render the Win7 Superbar overlay: grouped/stacked/pinned tiles + progress + tray icons + clock.
     pub fn taskbar_overlay(
         &mut self,
         out_size: Size<i32, Logical>,
-        slots: &[TaskbarSlot],
+        bar_y: i32,
+        bar_h: i32,
+        settings: &AeroSettings,
+        groups: &[TaskbarGroupButton],
+        tray: &TrayRenderSummary,
     ) -> Option<&MemoryRenderBuffer> {
         let (t_line, d_line, min_key) = format_clock_lines();
-        let mut sig = format!("{}x{}|{}|", out_size.w, out_size.h, min_key);
-        for s in slots {
+        let mut sig = format!(
+            "{}x{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|",
+            out_size.w,
+            bar_h,
+            min_key,
+            settings.small_icons as u8,
+            tray.volume_pct,
+            tray.muted as u8,
+            tray.net_connected as u8,
+            tray.net_wifi as u8,
+            tray.battery_pct,
+            tray.sni_count,
+            tray.unread_notifications,
+        );
+        for g in groups {
             sig.push_str(&format!(
-                "{}:{}:{}:{}:{}|",
-                s.rect.loc.x, s.rect.size.w, s.active as u8, s.hovered as u8, s.title
+                "{}:{}:{}:{}:{}:{}:{}:{}:{:.2}:{}|",
+                g.rect.loc.x,
+                g.rect.size.w,
+                g.window_count(),
+                g.active as u8,
+                g.hovered as u8,
+                g.minimized_all as u8,
+                g.demands_attention as u8,
+                g.progress.kind as u8,
+                g.progress.fraction,
+                g.label
             ));
         }
         if sig == self.last_bar_sig && self.bar_buf.is_some() {
             return self.bar_buf.as_ref();
         }
 
-        let f = cairo_fns()?;
         let w = out_size.w.max(320);
-        let h = AERO_TASKBAR_H_PX;
-        let bar_y = (out_size.h - AERO_TASKBAR_H_PX).max(0);
+        let h = bar_h.max(36);
+        let small = settings.small_icons;
 
-        let pixels = unsafe {
-            let surf = (f.surf_create)(0, w, h);
-            if surf.is_null() {
-                return None;
-            }
-            let cr = (f.cr_create)(surf);
+        self.bar_buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
+            for g in groups {
+                let bx = g.rect.loc.x as f64;
+                let by = (g.rect.loc.y - bar_y).max(2) as f64;
+                let bw = g.rect.size.w as f64;
+                let bh = g.rect.size.h as f64;
 
-            for s in slots {
-                let bx = s.rect.loc.x as f64;
-                let by = (s.rect.loc.y - bar_y).max(3) as f64;
-                let bw = s.rect.size.w as f64;
-                let bh = s.rect.size.h as f64;
+                if g.is_running() {
+                    // Win7 2-layer / 3-layer stacked tile edges on grouped buttons!
+                    if g.window_count() >= 3 {
+                        path_rounded_rect(f, cr, bx + 6.0, by, bw - 2.0, bh, 3.0);
+                        (f.set_rgba)(cr, 0.72, 0.86, 0.98, 0.24);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.56);
+                        (f.set_lw)(cr, 1.0);
+                        (f.stroke)(cr);
+                    }
+                    if g.window_count() >= 2 {
+                        path_rounded_rect(f, cr, bx + 3.0, by, bw - 2.0, bh, 3.0);
+                        (f.set_rgba)(cr, 0.76, 0.90, 1.0, 0.30);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.68);
+                        (f.set_lw)(cr, 1.0);
+                        (f.stroke)(cr);
+                    }
 
-                let (fill_r, fill_g, fill_b, fill_a) = if s.active {
-                    (0.76, 0.90, 1.0, 0.44)
-                } else if s.hovered {
-                    (0.68, 0.86, 1.0, 0.34)
-                } else if s.minimized {
-                    (0.32, 0.44, 0.58, 0.16)
+                    let tile_w = if g.window_count() >= 3 {
+                        bw - 6.0
+                    } else if g.window_count() == 2 {
+                        bw - 3.0
+                    } else {
+                        bw
+                    };
+
+                    // Tile fill color: orange attention flash / active sapphire glow / hover hot-track
+                    let (fr, fg, fb, fa) = if g.demands_attention {
+                        (0.98, 0.52, 0.12, 0.78)
+                    } else if g.active {
+                        (0.76, 0.90, 1.0, 0.44)
+                    } else if g.hovered {
+                        (
+                            (g.accent_rgb.0 * 0.45 + 0.50).min(1.0),
+                            (g.accent_rgb.1 * 0.45 + 0.55).min(1.0),
+                            (g.accent_rgb.2 * 0.45 + 0.60).min(1.0),
+                            0.38,
+                        )
+                    } else if g.minimized_all {
+                        (0.32, 0.44, 0.58, 0.18)
+                    } else {
+                        (0.55, 0.72, 0.88, 0.24)
+                    };
+
+                    path_rounded_rect(f, cr, bx, by, tile_w, bh, 3.0);
+                    (f.set_rgba)(cr, fr, fg, fb, fa);
+                    (f.fill_preserve)(cr);
+                    (f.set_rgba)(cr, 0.92, 0.97, 1.0, if g.active { 0.84 } else { 0.54 });
+                    (f.set_lw)(cr, 1.1);
+                    (f.stroke)(cr);
+
+                    // Top glossy half-specular highlight
+                    path_rounded_rect(f, cr, bx + 1.5, by + 1.5, tile_w - 3.0, bh * 0.44, 2.0);
+                    (f.set_rgba)(cr, 1.0, 1.0, 1.0, if g.active { 0.28 } else { 0.14 });
+                    (f.fill)(cr);
+
+                    // Taskbar Progress Bar overlay (Win7 green / amber paused / red error)
+                    if g.progress.kind != TaskbarProgressKind::None {
+                        let frac = g.progress.fraction.clamp(0.05, 1.0) as f64;
+                        let (pr, pg, pb) = match g.progress.kind {
+                            TaskbarProgressKind::Normal => (0.16, 0.82, 0.28),
+                            TaskbarProgressKind::Paused => (0.94, 0.76, 0.14),
+                            TaskbarProgressKind::Error => (0.92, 0.22, 0.18),
+                            TaskbarProgressKind::None => (0.0, 0.0, 0.0),
+                        };
+                        path_rounded_rect(f, cr, bx + 2.0, by + 2.0, (tile_w - 4.0) * frac, bh - 4.0, 2.0);
+                        (f.set_rgba)(cr, pr, pg, pb, 0.48);
+                        (f.fill)(cr);
+                    }
                 } else {
-                    (0.55, 0.72, 0.88, 0.22)
-                };
-
-                (f.rect)(cr, bx, by, bw, bh);
-                (f.set_rgba)(cr, fill_r, fill_g, fill_b, fill_a);
-                (f.fill_preserve)(cr);
-                (f.set_rgba)(cr, 0.92, 0.97, 1.0, if s.active { 0.80 } else { 0.48 });
-                (f.set_lw)(cr, 1.1);
-                (f.stroke)(cr);
-
-                (f.rect)(cr, bx + 1.5, by + 1.5, bw - 3.0, bh * 0.42);
-                (f.set_rgba)(cr, 1.0, 1.0, 1.0, if s.active { 0.24 } else { 0.12 });
-                (f.fill)(cr);
-
-                (f.arc)(cr, bx + 15.0, by + bh * 0.5, 5.5, 0.0, 2.0 * std::f64::consts::PI);
-                if s.active {
-                    (f.set_rgba)(cr, 0.32, 0.82, 1.0, 0.96);
-                } else {
-                    (f.set_rgba)(cr, 0.86, 0.93, 1.0, 0.80);
+                    // M17.3 Pinned Unrunning Tile: subtle vertical glass edges + radial hot-track on hover
+                    if g.hovered {
+                        path_rounded_rect(f, cr, bx, by, bw, bh, 3.0);
+                        (f.set_rgba)(cr, g.accent_rgb.0, g.accent_rgb.1, g.accent_rgb.2, 0.34);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.65);
+                        (f.set_lw)(cr, 1.0);
+                        (f.stroke)(cr);
+                    } else {
+                        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.18);
+                        (f.set_lw)(cr, 1.0);
+                        (f.move_to)(cr, bx + 0.5, by + 4.0);
+                        (f.line_to)(cr, bx + 0.5, by + bh - 4.0);
+                        (f.move_to)(cr, bx + bw - 0.5, by + 4.0);
+                        (f.line_to)(cr, bx + bw - 0.5, by + bh - 4.0);
+                        (f.stroke)(cr);
+                    }
                 }
-                (f.fill)(cr);
 
-                draw_pango_text(
+                // App icon badge inside tile
+                let icon_sz = if small { 20.0 } else { 26.0 };
+                let (ix, iy) = if g.compact_icon_only {
+                    (bx + (bw - icon_sz) * 0.5 - if g.window_count() >= 2 { 2.0 } else { 0.0 }, by + (bh - icon_sz) * 0.5)
+                } else {
+                    (bx + 8.0, by + (bh - icon_sz) * 0.5)
+                };
+                path_rounded_rect(f, cr, ix, iy, icon_sz, icon_sz, 4.0);
+                (f.set_rgba)(cr, g.accent_rgb.0, g.accent_rgb.1, g.accent_rgb.2, 0.95);
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.78);
+                (f.set_lw)(cr, 1.0);
+                (f.stroke)(cr);
+                // Crisp monogram glyph inside icon tile
+                let mono: String = g.label.chars().take(1).collect::<String>().to_uppercase();
+                draw_pango_aligned(
                     f,
                     cr,
-                    &s.title,
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.5",
-                    bx + 27.0,
-                    by + 11.5,
-                    (s.rect.size.w - 34).max(32),
-                    (0.0, 0.04, 0.10, 0.72),
+                    &mono,
+                    if small { "Segoe UI, Sans Bold 8.5" } else { "Segoe UI, Sans Bold 10.5" },
+                    ix,
+                    iy + if small { 2.5 } else { 4.0 },
+                    icon_sz as i32,
+                    1,
+                    (1.0, 1.0, 1.0, 0.98),
                 );
-                draw_pango_text(
-                    f,
-                    cr,
-                    &s.title,
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.5",
-                    bx + 26.0,
-                    by + 10.5,
-                    (s.rect.size.w - 34).max(32),
-                    (0.98, 0.99, 1.0, 0.98),
-                );
+
+                // Label for NeverCombine / expanded tiles
+                if !g.compact_icon_only && g.rect.size.w >= 92 {
+                    draw_glass_text(
+                        f,
+                        cr,
+                        &g.label,
+                        "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.2",
+                        ix + icon_sz + 7.0,
+                        by + (bh - 18.0) * 0.5,
+                        (g.rect.size.w - icon_sz as i32 - 22).max(28),
+                        0,
+                    );
+                }
             }
 
-            let tray_x = (w - 150).max(80) as f64;
-            for i in 0..4 {
-                let bh = 4.0 + (i as f64) * 3.0;
-                (f.rect)(cr, tray_x + (i as f64) * 4.5, 31.0 - bh, 3.0, bh);
+            // ================================================================
+            // Win7 System Tray (Chevron ^ | Power | Network | Volume | Clock)
+            // ================================================================
+            let cy = h as f64 * 0.5;
+            let clock_x0 = (w - 108).max(160) as f64;
+            let vol_cx = clock_x0 - 15.0;
+            let net_cx = vol_cx - 30.0;
+            let pwr_cx = net_cx - 30.0;
+            let chev_cx = pwr_cx - 28.0;
+
+            // 1. Overflow chevron `^` + subtle SNI count dot
+            (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.90);
+            (f.set_lw)(cr, 1.8);
+            (f.move_to)(cr, chev_cx - 4.5, cy + 2.0);
+            (f.line_to)(cr, chev_cx, cy - 3.0);
+            (f.line_to)(cr, chev_cx + 4.5, cy + 2.0);
+            (f.stroke)(cr);
+            if tray.sni_count > 0 {
+                draw_circle(f, cr, chev_cx + 6.5, cy - 5.5, 3.0, (0.28, 0.84, 1.0, 0.95));
+            }
+
+            // 2. Power / Action Center icon (Battery or Flag + unread dot)
+            if tray.has_battery {
+                (f.rect)(cr, pwr_cx - 5.0, cy - 6.0, 10.0, 13.0);
+                (f.set_rgba)(cr, 0.95, 0.98, 1.0, 0.90);
+                (f.set_lw)(cr, 1.3);
+                (f.stroke)(cr);
+                (f.rect)(cr, pwr_cx - 2.5, cy - 8.5, 5.0, 2.5);
+                (f.fill)(cr);
+                let fill_h = (9.0 * (tray.battery_pct.min(100) as f64 / 100.0)).max(1.5);
+                (f.rect)(cr, pwr_cx - 3.0, cy + 5.0 - fill_h, 6.0, fill_h);
+                (f.set_rgba)(cr, 0.45, 0.96, 0.55, 0.95);
+                (f.fill)(cr);
+            } else {
+                // Classic Win7 Action Center little flag
+                (f.set_rgba)(cr, 0.95, 0.98, 1.0, 0.92);
+                (f.set_lw)(cr, 1.5);
+                (f.move_to)(cr, pwr_cx - 4.5, cy + 7.0);
+                (f.line_to)(cr, pwr_cx - 4.5, cy - 6.5);
+                (f.stroke)(cr);
+                (f.rect)(cr, pwr_cx - 4.0, cy - 6.5, 10.0, 7.0);
                 (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.88);
                 (f.fill)(cr);
             }
-            (f.arc)(cr, tray_x + 28.0, 25.0, 4.5, 0.0, 2.0 * std::f64::consts::PI);
-            (f.set_rgba)(cr, 0.92, 0.97, 1.0, 0.88);
+            if tray.unread_notifications > 0 {
+                draw_circle(f, cr, pwr_cx + 6.0, cy + 5.0, 3.5, (1.0, 0.72, 0.14, 0.98));
+            }
+
+            // 3. Network icon (4 Wi-Fi signal bars or Ethernet monitor glyph)
+            if tray.net_wifi {
+                for i in 0..4 {
+                    let bh = 3.5 + (i as f64) * 2.8;
+                    (f.rect)(cr, net_cx - 8.5 + (i as f64) * 4.5, cy + 6.5 - bh, 3.0, bh);
+                    (f.set_rgba)(cr, 0.95, 0.99, 1.0, if tray.net_connected { 0.92 } else { 0.40 });
+                    (f.fill)(cr);
+                }
+            } else {
+                (f.rect)(cr, net_cx - 7.5, cy - 6.0, 15.0, 10.0);
+                (f.set_rgba)(cr, 0.94, 0.98, 1.0, if tray.net_connected { 0.92 } else { 0.45 });
+                (f.set_lw)(cr, 1.4);
+                (f.stroke)(cr);
+                (f.rect)(cr, net_cx - 3.5, cy + 4.5, 7.0, 2.5);
+                (f.fill)(cr);
+            }
+            if !tray.net_connected {
+                draw_circle(f, cr, net_cx + 6.0, cy + 5.0, 3.5, (0.94, 0.24, 0.18, 0.98));
+            }
+
+            // 4. Volume Speaker icon + sound wave arcs (or crimson muted X)
+            (f.set_rgba)(cr, 0.95, 0.99, 1.0, 0.94);
+            (f.rect)(cr, vol_cx - 8.0, cy - 3.0, 4.5, 6.0);
             (f.fill)(cr);
+            (f.move_to)(cr, vol_cx - 3.5, cy - 3.0);
+            (f.line_to)(cr, vol_cx + 1.5, cy - 7.0);
+            (f.line_to)(cr, vol_cx + 1.5, cy + 7.0);
+            (f.line_to)(cr, vol_cx - 3.5, cy + 3.0);
+            (f.close_path)(cr);
+            (f.fill)(cr);
+            if tray.muted || tray.volume_pct == 0 {
+                (f.set_rgba)(cr, 1.0, 0.30, 0.24, 0.98);
+                (f.set_lw)(cr, 1.8);
+                (f.move_to)(cr, vol_cx + 4.0, cy - 3.5);
+                (f.line_to)(cr, vol_cx + 9.5, cy + 3.5);
+                (f.move_to)(cr, vol_cx + 9.5, cy - 3.5);
+                (f.line_to)(cr, vol_cx + 4.0, cy + 3.5);
+                (f.stroke)(cr);
+            } else {
+                (f.set_rgba)(cr, 0.92, 0.97, 1.0, 0.88);
+                (f.set_lw)(cr, 1.4);
+                (f.new_sub_path)(cr);
+                (f.arc)(cr, vol_cx + 1.5, cy, 4.2, -0.7, 0.7);
+                (f.stroke)(cr);
+                if tray.volume_pct >= 45 {
+                    (f.new_sub_path)(cr);
+                    (f.arc)(cr, vol_cx + 1.5, cy, 7.5, -0.75, 0.75);
+                    (f.stroke)(cr);
+                }
+            }
 
-            let clock_x = (w - 104).max(120) as f64;
-            draw_pango_text(f, cr, &t_line, "Segoe UI, Sans 9.5", clock_x + 17.0, 8.0, 82, (0.0, 0.0, 0.0, 0.72));
-            draw_pango_text(f, cr, &t_line, "Segoe UI, Sans 9.5", clock_x + 16.0, 7.0, 82, (0.98, 0.99, 1.0, 0.98));
-            draw_pango_text(f, cr, &d_line, "Segoe UI, Sans 8.8", clock_x + 3.0, 26.0, 88, (0.0, 0.0, 0.0, 0.72));
-            draw_pango_text(f, cr, &d_line, "Segoe UI, Sans 8.8", clock_x + 2.0, 25.0, 88, (0.94, 0.97, 1.0, 0.95));
-
-            let out = read_cairo_argb_buffer(f, surf, w, h);
-            (f.cr_destroy)(cr);
-            (f.surf_destroy)(surf);
-            out
-        };
+            // 5. Win7 2-line System Clock (or 1-line in small-icons mode)
+            if small {
+                draw_glass_text(f, cr, &t_line, "Segoe UI, Sans 9.5", clock_x0, cy - 9.0, 88, 1);
+            } else {
+                draw_glass_text(f, cr, &t_line, "Segoe UI, Sans 9.5", clock_x0, 7.0, 88, 1);
+                draw_glass_text(f, cr, &d_line, "Segoe UI, Sans 8.8", clock_x0, 25.0, 88, 1);
+            }
+        });
 
         self.last_bar_sig = sig;
-        self.bar_buf = Some(MemoryRenderBuffer::from_slice(
-            &pixels,
-            Fourcc::Argb8888,
-            Size::from((w, h)),
-            1,
-            Transform::Normal,
-            None,
-        ));
         self.bar_buf.as_ref()
     }
 
-    pub fn start_menu_overlay(
+    /// Render titles, hover borders, crimson `x` close buttons & MPRIS controls for the Aero Peek bar.
+    pub fn peek_bar_overlay(
         &mut self,
-        hovered_item: Option<usize>,
-        hovered_place: Option<usize>,
-        lang: Lang,
+        layout: &PeekBarLayout,
+        mpris_playing: bool,
     ) -> Option<&MemoryRenderBuffer> {
-        let key = (hovered_item, hovered_place, lang);
-        if self.last_menu_key == Some(key) && self.menu_buf.is_some() {
-            return self.menu_buf.as_ref();
+        let mut sig = format!(
+            "{}x{}|{}|",
+            layout.bar_rect.size.w, layout.bar_rect.size.h, mpris_playing as u8
+        );
+        for c in &layout.cards {
+            sig.push_str(&format!(
+                "{}:{}:{}|",
+                c.hovered as u8, c.close_hovered as u8, c.title
+            ));
         }
-        let f = cairo_fns()?;
-        let w = START_MENU_W;
-        let h = START_MENU_H;
+        if sig == self.last_peek_sig && self.peek_buf.is_some() {
+            return self.peek_buf.as_ref();
+        }
+        let bx = layout.bar_rect.loc.x;
+        let by = layout.bar_rect.loc.y;
+        let w = layout.bar_rect.size.w;
+        let h = layout.bar_rect.size.h;
 
-        let pixels = unsafe {
-            let surf = (f.surf_create)(0, w, h);
-            if surf.is_null() {
-                return None;
-            }
-            let cr = (f.cr_create)(surf);
+        self.peek_buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
+            for c in &layout.cards {
+                let lx = (c.card_rect.loc.x - bx) as f64;
+                let ly = (c.card_rect.loc.y - by) as f64;
+                let cw = c.card_rect.size.w as f64;
+                let ch = c.card_rect.size.h as f64;
 
-            // 1. Left White Win7 Programs Card
-            (f.rect)(cr, 12.0, 12.0, 250.0, 474.0);
-            (f.set_rgba)(cr, 0.985, 0.992, 1.0, 0.965);
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.42, 0.56, 0.72, 0.75);
-            (f.set_lw)(cr, 1.0);
-            (f.stroke)(cr);
-
-            for (idx, item) in START_MENU_ITEMS.iter().enumerate() {
-                let ry = 18.0 + (idx as f64) * 56.0;
-                if hovered_item == Some(idx) {
-                    (f.rect)(cr, 16.0, ry, 242.0, 50.0);
-                    (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.85);
+                if c.hovered {
+                    path_rounded_rect(f, cr, lx, ly, cw, ch, 5.0);
+                    (f.set_rgba)(cr, 0.72, 0.90, 1.0, 0.24);
                     (f.fill_preserve)(cr);
-                    (f.set_rgba)(cr, 0.44, 0.72, 0.96, 0.95);
-                    (f.set_lw)(cr, 1.0);
+                    (f.set_rgba)(cr, 0.92, 0.98, 1.0, 0.82);
+                    (f.set_lw)(cr, 1.2);
                     (f.stroke)(cr);
                 }
 
-                (f.rect)(cr, 24.0, ry + 8.0, 32.0, 32.0);
-                (f.set_rgba)(cr, item.accent_rgb.0, item.accent_rgb.1, item.accent_rgb.2, 0.95);
+                // Title
+                draw_glass_text(
+                    f,
+                    cr,
+                    &c.title,
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.8",
+                    lx + 8.0,
+                    ly + 5.0,
+                    (c.card_rect.size.w - 38).max(40),
+                    0,
+                );
+
+                // Crimson Win7 close button `x`
+                let clx = (c.close_rect.loc.x - bx) as f64;
+                let cly = (c.close_rect.loc.y - by) as f64;
+                path_rounded_rect(f, cr, clx, cly, 18.0, 18.0, 3.0);
+                if c.close_hovered {
+                    (f.set_rgba)(cr, 0.96, 0.24, 0.16, 0.96);
+                } else {
+                    (f.set_rgba)(cr, 0.78, 0.20, 0.16, 0.76);
+                }
                 (f.fill_preserve)(cr);
-                (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.72);
+                (f.set_rgba)(cr, 1.0, 0.95, 0.95, 0.78);
                 (f.set_lw)(cr, 1.0);
                 (f.stroke)(cr);
-
-                draw_pango_text(
-                    f,
-                    cr,
-                    t(lang, item.label_key),
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9.6",
-                    64.0,
-                    ry + 7.0,
-                    190,
-                    (0.06, 0.12, 0.20, 0.98),
-                );
-                draw_pango_text(
-                    f,
-                    cr,
-                    t(lang, item.subtitle_key),
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.2",
-                    64.0,
-                    ry + 27.0,
-                    190,
-                    (0.36, 0.44, 0.54, 0.92),
-                );
+                (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.96);
+                (f.set_lw)(cr, 1.8);
+                (f.move_to)(cr, clx + 5.0, cly + 5.0);
+                (f.line_to)(cr, clx + 13.0, cly + 13.0);
+                (f.move_to)(cr, clx + 13.0, cly + 5.0);
+                (f.line_to)(cr, clx + 5.0, cly + 13.0);
+                (f.stroke)(cr);
             }
 
-            // Bottom Win7 Search Box
-            (f.rect)(cr, 12.0, 498.0, 250.0, 34.0);
-            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.96);
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.35, 0.50, 0.68, 0.85);
-            (f.set_lw)(cr, 1.2);
-            (f.stroke)(cr);
-            draw_pango_text(
-                f,
-                cr,
-                t(lang, "start.search_placeholder"),
-                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Italic 9.5",
-                22.0,
-                506.0,
-                220,
-                (0.40, 0.48, 0.56, 0.90),
-            );
+            // Optional MPRIS Media Transport Controls
+            let draw_btn = |r: smithay::utils::Rectangle<i32, Logical>, glyph: &str| {
+                let lx = (r.loc.x - bx) as f64;
+                let ly = (r.loc.y - by) as f64;
+                path_rounded_rect(f, cr, lx, ly, r.size.w as f64, r.size.h as f64, 4.0);
+                (f.set_rgba)(cr, 0.85, 0.94, 1.0, 0.26);
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.70);
+                (f.set_lw)(cr, 1.0);
+                (f.stroke)(cr);
+                draw_glass_text(f, cr, glyph, "Segoe UI, Sans Bold 9.5", lx, ly + 3.5, r.size.w, 1);
+            };
+            if let Some(r) = layout.mpris_prev {
+                draw_btn(r, "⏮");
+            }
+            if let Some(r) = layout.mpris_play {
+                draw_btn(r, if mpris_playing { "⏸" } else { "▶" });
+            }
+            if let Some(r) = layout.mpris_next {
+                draw_btn(r, "⏭");
+            }
+        });
+        self.last_peek_sig = sig;
+        self.peek_buf.as_ref()
+    }
 
-            // 2. Right Translucent Places Column
-            (f.rect)(cr, 314.0, 18.0, 68.0, 68.0);
-            (f.set_rgba)(cr, 0.20, 0.52, 0.84, 0.88);
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.92);
-            (f.set_lw)(cr, 2.2);
-            (f.stroke)(cr);
-            (f.arc)(cr, 348.0, 42.0, 11.0, 0.0, 2.0 * std::f64::consts::PI);
-            (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.95);
-            (f.fill)(cr);
-            (f.arc)(cr, 348.0, 76.0, 20.0, std::f64::consts::PI, 2.0 * std::f64::consts::PI);
-            (f.fill)(cr);
+    /// Render right-click Jump List or Taskbar Context Menu overlay.
+    pub fn taskbar_popup_overlay(&mut self, menu: &TaskbarPopupMenu) -> Option<&MemoryRenderBuffer> {
+        let mut sig = format!(
+            "{}|{}x{}|{:?}|",
+            menu.is_jump_list as u8, menu.rect.size.w, menu.rect.size.h, menu.hovered_idx
+        );
+        for it in &menu.items {
+            sig.push_str(&format!("{}:{}:{}|", it.checked as u8, it.is_header as u8, it.label));
+        }
+        if sig == self.last_tb_menu_sig && self.tb_menu_buf.is_some() {
+            return self.tb_menu_buf.as_ref();
+        }
+        let w = menu.rect.size.w;
+        let h = menu.rect.size.h;
+        self.tb_menu_buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
+            if menu.is_jump_list {
+                // Classic Win7 Jump List white card inside frosted glass shell
+                path_rounded_rect(f, cr, 6.0, 6.0, w as f64 - 12.0, h as f64 - 12.0, 4.0);
+                (f.set_rgba)(cr, 0.985, 0.992, 1.0, 0.97);
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 0.48, 0.62, 0.78, 0.85);
+                (f.set_lw)(cr, 1.0);
+                (f.stroke)(cr);
+            } else {
+                (f.rect)(cr, 0.5, 0.5, w as f64 - 1.0, h as f64 - 1.0);
+                (f.set_rgba)(cr, 0.955, 0.958, 0.965, 0.985);
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 0.56, 0.58, 0.62, 0.96);
+                (f.set_lw)(cr, 1.0);
+                (f.stroke)(cr);
+                (f.rect)(cr, 28.0, 2.0, 1.0, h as f64 - 4.0);
+                (f.set_rgba)(cr, 0.84, 0.86, 0.88, 0.92);
+                (f.fill)(cr);
+            }
 
-            for (i, place_key) in START_MENU_PLACES.iter().enumerate() {
-                let py = 104.0 + (i as f64) * 38.0;
-                if hovered_place == Some(i) {
-                    (f.rect)(cr, 274.0, py - 5.0, 150.0, 32.0);
-                    (f.set_rgba)(cr, 0.72, 0.88, 1.0, 0.34);
+            for (idx, it) in menu.items.iter().enumerate() {
+                let ry = (TaskbarPopupMenu::PAD_Y + (idx as i32) * TaskbarPopupMenu::ROW_H) as f64;
+                if it.is_header {
+                    draw_pango_text(
+                        f,
+                        cr,
+                        &it.label,
+                        "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9.2",
+                        16.0,
+                        ry + 5.0,
+                        w - 30,
+                        (0.10, 0.32, 0.62, 0.98),
+                    );
+                    (f.rect)(cr, 16.0, ry + 24.0, w as f64 - 32.0, 1.0);
+                    (f.set_rgba)(cr, 0.78, 0.86, 0.95, 0.90);
+                    (f.fill)(cr);
+                    continue;
+                }
+                if menu.hovered_idx == Some(idx) {
+                    let pad_x = if menu.is_jump_list { 10.0 } else { 3.0 };
+                    path_rounded_rect(f, cr, pad_x, ry + 1.0, w as f64 - pad_x * 2.0, TaskbarPopupMenu::ROW_H as f64 - 2.0, 3.0);
+                    (f.set_rgba)(cr, 0.78, 0.90, 1.0, 0.88);
                     (f.fill_preserve)(cr);
-                    (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.70);
+                    (f.set_rgba)(cr, 0.45, 0.72, 0.96, 0.95);
                     (f.set_lw)(cr, 1.0);
                     (f.stroke)(cr);
                 }
-                let label = t(lang, place_key);
+                if it.checked {
+                    draw_pango_text(
+                        f,
+                        cr,
+                        "✓",
+                        "Segoe UI, Sans Bold 9.5",
+                        9.0,
+                        ry + 4.0,
+                        18,
+                        (0.08, 0.34, 0.66, 0.98),
+                    );
+                }
+                let text_x = if menu.is_jump_list { 20.0 } else { 36.0 };
                 draw_pango_text(
                     f,
                     cr,
-                    label,
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.6",
-                    283.0,
-                    py + 1.0,
-                    142,
-                    (0.0, 0.04, 0.10, 0.72),
-                );
-                draw_pango_text(
-                    f,
-                    cr,
-                    label,
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.6",
-                    282.0,
-                    py,
-                    142,
-                    (0.96, 0.98, 1.0, 0.96),
+                    &it.label,
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.1",
+                    text_x,
+                    ry + 5.0,
+                    w - text_x as i32 - 12,
+                    (0.08, 0.11, 0.16, 0.98),
                 );
             }
-
-            // Bottom-right glossy Win7 Shutdown / Exit button
-            (f.rect)(cr, 280.0, 498.0, 142.0, 34.0);
-            (f.set_rgba)(cr, 0.18, 0.36, 0.58, 0.78);
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.88, 0.95, 1.0, 0.84);
-            (f.set_lw)(cr, 1.1);
-            (f.stroke)(cr);
-            draw_pango_text(
-                f,
-                cr,
-                t(lang, "start.shutdown_exit"),
-                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.5",
-                292.0,
-                506.0,
-                126,
-                (0.98, 0.99, 1.0, 0.98),
-            );
-
-            let out = read_cairo_argb_buffer(f, surf, w, h);
-            (f.cr_destroy)(cr);
-            (f.surf_destroy)(surf);
-            out
-        };
-
-        self.last_menu_key = Some(key);
-        self.menu_buf = Some(MemoryRenderBuffer::from_slice(
-            &pixels,
-            Fourcc::Argb8888,
-            Size::from((w, h)),
-            1,
-            Transform::Normal,
-            None,
-        ));
-        self.menu_buf.as_ref()
+        });
+        self.last_tb_menu_sig = sig;
+        self.tb_menu_buf.as_ref()
     }
 
     pub fn desktop_context_menu_overlay(
@@ -754,18 +659,9 @@ impl ShellUiCache {
         if self.last_ctx_key == Some(key) && self.ctx_buf.is_some() {
             return self.ctx_buf.as_ref();
         }
-        let f = cairo_fns()?;
         let w = CTX_MENU_W;
         let h = DesktopContextMenu::height();
-
-        let pixels = unsafe {
-            let surf = (f.surf_create)(0, w, h);
-            if surf.is_null() {
-                return None;
-            }
-            let cr = (f.cr_create)(surf);
-
-            // Classic Win32 light-silver menu surface with gutter separator
+        self.ctx_buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
             (f.rect)(cr, 0.5, 0.5, w as f64 - 1.0, h as f64 - 1.0);
             (f.set_rgba)(cr, 0.95, 0.95, 0.95, 0.98);
             (f.fill_preserve)(cr);
@@ -773,7 +669,6 @@ impl ShellUiCache {
             (f.set_lw)(cr, 1.0);
             (f.stroke)(cr);
 
-            // Left Win32 icon gutter line at x = 28
             (f.rect)(cr, 28.0, 2.0, 1.0, h as f64 - 4.0);
             (f.set_rgba)(cr, 0.84, 0.84, 0.84, 0.92);
             (f.fill)(cr);
@@ -799,22 +694,8 @@ impl ShellUiCache {
                     (0.08, 0.10, 0.14, 0.98),
                 );
             }
-
-            let out = read_cairo_argb_buffer(f, surf, w, h);
-            (f.cr_destroy)(cr);
-            (f.surf_destroy)(surf);
-            out
-        };
-
+        });
         self.last_ctx_key = Some(key);
-        self.ctx_buf = Some(MemoryRenderBuffer::from_slice(
-            &pixels,
-            Fourcc::Argb8888,
-            Size::from((w, h)),
-            1,
-            Transform::Normal,
-            None,
-        ));
         self.ctx_buf.as_ref()
     }
 }
@@ -824,74 +705,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_taskbar_and_start_menu_hit_testing() {
-        let out = Size::from((2560, 1440));
-        let wins = vec![
-            (AeroWindowKey::X11(1), "glxgears".to_string(), false, false),
-            (AeroWindowKey::X11(2), "Aero7 Explorer".to_string(), true, false),
-        ];
-        let slots = compute_taskbar_slots(out, &wins, Point::from((0.0, 0.0)));
-        assert_eq!(slots.len(), 2);
-
-        assert_eq!(
-            hit_test_taskbar(Point::from((24.0, 1415.0)), out, &slots),
-            Some(TaskbarHit::StartOrb)
-        );
-        assert_eq!(
-            hit_test_taskbar(Point::from((2552.0, 1415.0)), out, &slots),
-            Some(TaskbarHit::ShowDesktop)
-        );
-        assert_eq!(
-            hit_test_taskbar(Point::from((100.0, 1415.0)), out, &slots),
-            Some(TaskbarHit::WindowSlot(AeroWindowKey::X11(1)))
-        );
-
-        let mr = start_menu_rect(out);
-        assert_eq!(
-            hit_test_start_menu(Point::from(((mr.loc.x + 80) as f64, (mr.loc.y + 30) as f64)), out),
-            StartMenuHit::LaunchIndex(0)
-        );
-        assert_eq!(
-            hit_test_start_menu(Point::from(((mr.loc.x + 310) as f64, (mr.loc.y + 115) as f64)), out),
-            StartMenuHit::PlaceIndex(0)
-        );
-        assert_eq!(
-            hit_test_start_menu(Point::from(((mr.loc.x + 340) as f64, (mr.loc.y + 512) as f64)), out),
-            StartMenuHit::ShutdownExit
-        );
-    }
-
-    #[test]
-    fn test_start_menu_dynamic_command_resolution_has_no_hardcoded_user() {
-        for item in START_MENU_ITEMS {
-            let argv = item.resolved_argv();
-            assert!(!argv.is_empty());
-            assert!(!argv[0].contains("/home/d/") || std::env::var("HOME").as_deref() == Ok("/home/d"));
-        }
-        assert!(resolve_place_command(0).is_some());
-        assert!(resolve_place_command(5).is_some());
-        assert!(resolve_place_command(99).is_none());
-    }
-
-    #[test]
-    fn test_taskbar_slot_scaling_many_windows_clamps_to_min_width() {
-        let out = Size::from((1920, 1080));
-        let wins: Vec<_> = (0..18)
-            .map(|i| (AeroWindowKey::X11(i), format!("Window {i}"), i == 0, false))
-            .collect();
-        let slots = compute_taskbar_slots(out, &wins, Point::from((0.0, 0.0)));
-        assert_eq!(slots.len(), 18);
-        assert!(slots.iter().all(|s| s.rect.size.w >= 88 && s.rect.size.w <= 178));
-        assert!(slots[0].active);
-        assert!(!slots[1].active);
-    }
-
-    #[test]
-    fn test_clock_formatting_valid() {
-        let (time_s, date_s, min_k) = format_clock_lines();
+    fn test_clock_format_and_calendar_parts_valid() {
+        let (time_s, date_s, min_key) = format_clock_lines();
         assert_eq!(time_s.len(), 5);
-        assert_eq!(&time_s[2..3], ":");
+        assert!(time_s.contains(':'));
         assert_eq!(date_s.len(), 10);
-        assert!(min_k > 0);
+        assert!(min_key > 0);
+
+        let (h, m, s, year, mon, day) = local_calendar_parts();
+        assert!(h <= 23 && m <= 59 && s <= 59);
+        assert!(year >= 2020);
+        assert!((1..=12).contains(&mon));
+        assert!((1..=31).contains(&day));
     }
 }

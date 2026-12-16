@@ -11,9 +11,13 @@ import json
 import os
 from pathlib import Path
 import py_compile
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 DAEMON_ROOT = Path(__file__).resolve().parent.parent
 if str(DAEMON_ROOT) not in sys.path:
@@ -82,7 +86,13 @@ from wgestures_daemon.key_map import (
     tokenize_send_text,
 )
 from wgestures_daemon.lua_runtime import LuaSandbox, LuaTimeoutError, is_lua54_available
-from wgestures_daemon.shell_client import MockShellClient
+from wgestures_daemon.shell_client import (
+    GioShellClient,
+    MockShellClient,
+    UnixShellBridgeClient,
+    create_default_shell_client,
+    resolve_compositor_shell_socket,
+)
 
 
 class _DummyServices:
@@ -892,6 +902,462 @@ class TestEndToEndDaemonCoordination(unittest.TestCase):
                 self.assertFalse(any(a["id"] == "app-blocked" for a in daemon.gestures["apps"]))
             finally:
                 daemon.shutdown()
+
+
+class _FakeUnixShellServer:
+    """In-process NDJSON Contract 2 mock server backed by socket.socketpair()."""
+
+    def __init__(self) -> None:
+        self.client_sock, self.server_sock = socket.socketpair()
+        self.server_sock.settimeout(0.1)
+        self.received_requests: list[dict] = []
+        self.clipboard_text: str = "init-clip"
+        self.pointer_context: dict = {
+            "x": 640,
+            "y": 480,
+            "monitor": 0,
+            "win_id": 303,
+            "pid": 4321,
+            "app_id": "org.gnome.Ptyxis",
+            "wm_class": "ptyxis",
+            "exe_path": "/usr/bin/ptyxis",
+            "display_name": "Ptyxis",
+            "icon_name": "org.gnome.Ptyxis",
+            "title": "终端 - Aero7DWM",
+            "is_fullscreen": False,
+            "is_above": False,
+            "is_maximized": False,
+            "is_desktop": False,
+        }
+        self.focused_context: dict = {
+            "x": 120,
+            "y": 90,
+            "monitor": 0,
+            "win_id": 101,
+            "pid": 1111,
+            "app_id": "org.mozilla.firefox",
+            "wm_class": "firefox",
+            "title": "Firefox",
+        }
+        self.monitors: list[dict] = [
+            {"index": 0, "x": 0, "y": 0, "width": 2560, "height": 1440, "scale": 1.0, "primary": True}
+        ]
+        self.custom_handler = None
+        self._send_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, name="fake-shell-srv", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def push_raw(self, raw: bytes) -> None:
+        with self._send_lock:
+            self.server_sock.sendall(raw)
+
+    def push_json(self, obj: dict) -> None:
+        raw = (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        self.push_raw(raw)
+
+    def close_peer(self) -> None:
+        self._stop.set()
+        try:
+            self.server_sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            self.server_sock.close()
+        except OSError:
+            pass
+
+    def stop(self) -> None:
+        self.close_peer()
+        self._thread.join(timeout=2.0)
+        try:
+            self.client_sock.close()
+        except OSError:
+            pass
+
+    def _default_response(self, req: dict) -> dict:
+        req_id = req["id"]
+        method = req["method"]
+        params = req.get("params") or {}
+        if method == "Ping":
+            return {"id": req_id, "ok": True, "result": "0.5.0-aero7-dwm"}
+        if method == "GetContextAtPointer":
+            return {"id": req_id, "ok": True, "result": self.pointer_context}
+        if method == "GetFocusedContext":
+            return {"id": req_id, "ok": True, "result": self.focused_context}
+        if method == "GetMonitorInfo":
+            return {"id": req_id, "ok": True, "result": self.monitors}
+        if method in ("BeginTrail", "SetTrailFeedback", "EndTrail", "WindowAction", "SetHotZoneConfig", "SetTrayState"):
+            return {"id": req_id, "ok": True, "result": True}
+        if method == "PickWindow":
+            return {"id": req_id, "ok": True, "result": dict(self.pointer_context)}
+        if method == "GetClipboardText":
+            return {"id": req_id, "ok": True, "result": self.clipboard_text}
+        if method == "SetClipboardText":
+            self.clipboard_text = str(params.get("text", ""))
+            return {"id": req_id, "ok": True, "result": True}
+        return {"id": req_id, "ok": False, "error": f"unknown method {method}"}
+
+    def _serve(self) -> None:
+        buf = bytearray()
+        while not self._stop.is_set():
+            try:
+                chunk = self.server_sock.recv(4096)
+            except (TimeoutError, socket.timeout):
+                continue
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf.extend(chunk)
+            while True:
+                nl = buf.find(b"\n")
+                if nl == -1:
+                    break
+                line = bytes(buf[:nl])
+                del buf[: nl + 1]
+                if not line.strip():
+                    continue
+                req = json.loads(line.decode("utf-8"))
+                self.received_requests.append(req)
+                if self.custom_handler is not None:
+                    resp = self.custom_handler(req, self)
+                else:
+                    resp = self._default_response(req)
+                if resp is not None:
+                    try:
+                        self.push_json(resp)
+                    except OSError:
+                        return
+
+
+class TestUnixShellBridgeClient(unittest.TestCase):
+    """Verify Track B4 NDJSON UnixShellBridgeClient and zero-reverse-coupling auto-discovery."""
+
+    def test_all_contract2_rpc_methods_roundtrip(self) -> None:
+        srv = _FakeUnixShellServer()
+        srv.start()
+        conn_events: list[bool] = []
+        client = UnixShellBridgeClient(sock_factory=lambda: srv.client_sock, dispatch_via_glib=False)
+        client.on_connection_changed = conn_events.append
+        client.start()
+        try:
+            self.assertTrue(client.is_connected)
+            self.assertEqual(conn_events, [True])
+
+            self.assertEqual(client.ping(), "0.5.0-aero7-dwm")
+            self.assertFalse(client.last_call_failed)
+
+            ptr = client.get_context_at_pointer()
+            self.assertEqual(ptr.win_id, 303)
+            self.assertEqual(ptr.app_id, "org.gnome.Ptyxis")
+            self.assertEqual(ptr.title, "终端 - Aero7DWM")
+            self.assertFalse(client.last_call_failed)
+
+            foc = client.get_focused_context()
+            self.assertEqual(foc.win_id, 101)
+            self.assertEqual(foc.app_id, "org.mozilla.firefox")
+
+            mons = client.get_monitor_info()
+            self.assertEqual(len(mons), 1)
+            self.assertEqual(mons[0]["width"], 2560)
+            self.assertEqual(mons[0]["height"], 1440)
+
+            self.assertTrue(client.begin_trail({"color": "#27D9F8", "show_path": True, "start_x": 10, "start_y": 20}))
+            self.assertTrue(client.set_trail_feedback({"color": "#27D9F8", "label": "复制", "recognized": True}))
+            self.assertTrue(client.end_trail(True, False))
+            self.assertTrue(client.window_action(303, "dock_left"))
+
+            picked = client.pick_window()
+            self.assertEqual(picked["win_id"], 303)
+
+            self.assertTrue(client.set_clipboard_text("你好 Aero7"))
+            self.assertEqual(client.get_clipboard_text(), "你好 Aero7")
+
+            self.assertTrue(client.set_hot_zone_config({"enable_hot_corners": True, "active_corners": ["left_top"]}))
+            self.assertTrue(client.set_tray_state(True, False, "en"))
+
+            # Verify exact Contract 2 NDJSON wire payloads sent to server
+            by_method = {req["method"]: req["params"] for req in srv.received_requests}
+            self.assertEqual(by_method["BeginTrail"], {"options": {"color": "#27D9F8", "show_path": True, "start_x": 10, "start_y": 20}})
+            self.assertEqual(by_method["SetTrailFeedback"], {"feedback": {"color": "#27D9F8", "label": "复制", "recognized": True}})
+            self.assertEqual(by_method["EndTrail"], {"fade_out": True, "flash_accent": False})
+            self.assertEqual(by_method["WindowAction"], {"win_id": 303, "op": "dock_left"})
+            self.assertEqual(by_method["SetClipboardText"], {"text": "你好 Aero7"})
+            self.assertEqual(by_method["SetHotZoneConfig"], {"config": {"enable_hot_corners": True, "active_corners": ["left_top"]}})
+            self.assertEqual(by_method["SetTrayState"], {"paused": True, "visible": False, "lang": "en"})
+        finally:
+            client.stop()
+            srv.stop()
+        self.assertFalse(client.is_connected)
+        self.assertEqual(conn_events, [True, False])
+
+    def test_async_push_events_and_reentrant_rpc_no_deadlock(self) -> None:
+        srv = _FakeUnixShellServer()
+        srv.start()
+        client = UnixShellBridgeClient(sock_factory=lambda: srv.client_sock, dispatch_via_glib=False)
+
+        active_ctxs: list[WindowContext] = []
+        strokes: list[tuple[int, int, int]] = []
+        corners: list[tuple[str, int]] = []
+        edges: list[tuple[str, int]] = []
+        tray_actions: list[str] = []
+        left_handed_vals: list[bool] = []
+        reentrant_ok = threading.Event()
+        all_done = threading.Event()
+
+        def on_stroke(x: int, y: int, ts_ms: int) -> None:
+            strokes.append((x, y, ts_ms))
+            # Re-entrant synchronous RPC inside push-event callback must NEVER deadlock!
+            if client.set_trail_feedback({"label": "UP", "recognized": True}):
+                reentrant_ok.set()
+
+        def on_left_handed(val: bool) -> None:
+            left_handed_vals.append(val)
+            all_done.set()
+
+        client.on_active_context_changed = active_ctxs.append
+        client.on_stroke_sample = on_stroke
+        client.on_hot_corner_triggered = lambda c, m: corners.append((c, m))
+        client.on_edge_rubbed = lambda e, m: edges.append((e, m))
+        client.on_tray_action = tray_actions.append
+        client.on_left_handed_changed = on_left_handed
+
+        client.start()
+        try:
+            # Also inject empty & malformed frames to verify reader resilience
+            srv.push_raw(b"\nnot-json\n")
+            srv.push_json({
+                "event": "ActiveContextChanged",
+                "data": {"win_id": 888, "app_id": "org.kde.kate", "title": "notes.txt", "is_fullscreen": True},
+            })
+            srv.push_json({"event": "StrokeSample", "x": 512, "y": 384, "ts_ms": 1734076800123})
+            srv.push_json({"event": "HotCornerTriggered", "corner": "left_bottom", "monitor_idx": 1})
+            srv.push_json({"event": "EdgeRubbed", "edge": "right", "monitor_idx": 0})
+            srv.push_json({"event": "TrayAction", "action": "toggle_pause"})
+            srv.push_json({"event": "LeftHandedChanged", "left_handed": True})
+
+            self.assertTrue(all_done.wait(timeout=2.0), "Timed out waiting for async push events")
+            self.assertTrue(reentrant_ok.wait(timeout=2.0), "Re-entrant SetTrailFeedback deadlocked or failed")
+
+            self.assertEqual(len(active_ctxs), 1)
+            self.assertEqual(active_ctxs[0].win_id, 888)
+            self.assertEqual(active_ctxs[0].app_id, "org.kde.kate")
+            self.assertTrue(active_ctxs[0].is_fullscreen)
+            self.assertEqual(strokes, [(512, 384, 1734076800123)])
+            self.assertEqual(corners, [("left_bottom", 1)])
+            self.assertEqual(edges, [("right", 0)])
+            self.assertEqual(tray_actions, ["toggle_pause"])
+            self.assertEqual(left_handed_vals, [True])
+        finally:
+            client.stop()
+            srv.stop()
+
+    def test_concurrent_out_of_order_responses_correlation(self) -> None:
+        srv = _FakeUnixShellServer()
+        held: list[dict] = []
+
+        def out_of_order_handler(req: dict, s: _FakeUnixShellServer) -> dict | None:
+            held.append(req)
+            if len(held) < 2:
+                return None
+            # Reply to 2nd request first, then 1st request
+            second, first = held[1], held[0]
+            s.push_json(s._default_response(second))
+            s.push_json(s._default_response(first))
+            return None
+
+        srv.custom_handler = out_of_order_handler
+        srv.start()
+        client = UnixShellBridgeClient(sock_factory=lambda: srv.client_sock, dispatch_via_glib=False)
+        client.start()
+        try:
+            results: dict[str, object] = {}
+
+            def call_ping() -> None:
+                results["ping"] = client.ping()
+
+            def call_clip() -> None:
+                results["clip"] = client.get_clipboard_text()
+
+            t1 = threading.Thread(target=call_ping)
+            t2 = threading.Thread(target=call_clip)
+            t1.start()
+            t2.start()
+            t1.join(timeout=2.0)
+            t2.join(timeout=2.0)
+            self.assertEqual(results["ping"], "0.5.0-aero7-dwm")
+            self.assertEqual(results["clip"], "init-clip")
+        finally:
+            client.stop()
+            srv.stop()
+
+    def test_timeout_error_and_disconnect_handling(self) -> None:
+        srv = _FakeUnixShellServer()
+
+        def flaky_handler(req: dict, s: _FakeUnixShellServer) -> dict | None:
+            if req["method"] == "GetContextAtPointer":
+                return None  # simulate hang -> client timeout
+            if req["method"] == "WindowAction":
+                return {"id": req["id"], "ok": False, "error": "window not found"}
+            if req["method"] == "PickWindow":
+                # Drop connection while RPC is in flight
+                threading.Timer(0.03, s.close_peer).start()
+                return None
+            return s._default_response(req)
+
+        srv.custom_handler = flaky_handler
+        srv.start()
+
+        disconnected = threading.Event()
+        conn_events: list[bool] = []
+
+        def on_conn(state: bool) -> None:
+            conn_events.append(state)
+            if not state:
+                disconnected.set()
+
+        client = UnixShellBridgeClient(sock_factory=lambda: srv.client_sock, dispatch_via_glib=False)
+        client.on_connection_changed = on_conn
+        client.start()
+        try:
+            # 1. Timeout marks last_call_failed=True and keeps connection healthy
+            ctx = client.get_context_at_pointer(timeout_ms=60)
+            self.assertEqual(ctx, WindowContext())
+            self.assertTrue(client.last_call_failed)
+            self.assertTrue(client.is_connected)
+
+            # 2. Subsequent healthy call resets last_call_failed=False
+            self.assertEqual(client.ping(), "0.5.0-aero7-dwm")
+            self.assertFalse(client.last_call_failed)
+
+            # 3. Server ok=False marks last_call_failed=True and returns False
+            self.assertFalse(client.window_action(999, "close"))
+            self.assertTrue(client.last_call_failed)
+
+            # 4. Abrupt peer disconnect aborts in-flight 60s PickWindow immediately
+            t0 = time.monotonic()
+            picked = client.pick_window()
+            elapsed = time.monotonic() - t0
+            self.assertEqual(picked, {"cancelled": True})
+            self.assertTrue(client.last_call_failed)
+            self.assertLess(elapsed, 2.0)
+            self.assertTrue(disconnected.wait(timeout=2.0))
+            self.assertFalse(client.is_connected)
+            self.assertEqual(conn_events, [True, False])
+
+            # 5. Calls while disconnected fail cleanly without hanging
+            self.assertEqual(client.ping(), "")
+            self.assertTrue(client.last_call_failed)
+        finally:
+            client.stop()
+            srv.stop()
+
+    def test_create_default_shell_client_selection_logic(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sock_file = Path(tmp) / "aero7-dwm-wgestures.sock"
+
+            # 1. Stock GNOME 49 default (no env override, not Aero7DWM) -> GioShellClient
+            gnome_env = {"XDG_CURRENT_DESKTOP": "GNOME", "XDG_RUNTIME_DIR": tmp}
+            self.assertIsNone(resolve_compositor_shell_socket(gnome_env))
+            self.assertIsInstance(create_default_shell_client(gnome_env), GioShellClient)
+
+            # 2. Even if socket file exists, GNOME desktop MUST stay on GioShellClient
+            sock_file.write_text("", encoding="utf-8")
+            self.assertIsNone(resolve_compositor_shell_socket(gnome_env))
+            self.assertIsInstance(create_default_shell_client(gnome_env), GioShellClient)
+
+            # 3. Aero7DWM desktop + existing socket -> UnixShellBridgeClient
+            dwm_env = {"XDG_CURRENT_DESKTOP": "Aero7DWM", "XDG_RUNTIME_DIR": tmp}
+            resolved = resolve_compositor_shell_socket(dwm_env)
+            self.assertEqual(resolved, str(sock_file))
+            dwm_client = create_default_shell_client(dwm_env)
+            self.assertIsInstance(dwm_client, UnixShellBridgeClient)
+            assert isinstance(dwm_client, UnixShellBridgeClient)
+            self.assertEqual(dwm_client.socket_path, str(sock_file))
+
+            # 4. Aero7DWM desktop when socket does NOT exist -> safe fallback to GioShellClient
+            sock_file.unlink()
+            self.assertIsNone(resolve_compositor_shell_socket(dwm_env))
+            self.assertIsInstance(create_default_shell_client(dwm_env), GioShellClient)
+
+            # 5. Explicit WGESTURES_SHELL_SOCKET overrides everything (even on GNOME)
+            override_env = {
+                "WGESTURES_SHELL_SOCKET": "/run/user/1000/custom-shell.sock",
+                "XDG_CURRENT_DESKTOP": "GNOME",
+            }
+            self.assertEqual(
+                resolve_compositor_shell_socket(override_env),
+                "/run/user/1000/custom-shell.sock",
+            )
+            override_client = create_default_shell_client(override_env)
+            self.assertIsInstance(override_client, UnixShellBridgeClient)
+            assert isinstance(override_client, UnixShellBridgeClient)
+            self.assertEqual(override_client.socket_path, "/run/user/1000/custom-shell.sock")
+
+            # 6. Whitespace-only WGESTURES_SHELL_SOCKET ignored
+            ws_env = {"WGESTURES_SHELL_SOCKET": "   ", "XDG_CURRENT_DESKTOP": "GNOME"}
+            self.assertIsNone(resolve_compositor_shell_socket(ws_env))
+            self.assertIsInstance(create_default_shell_client(ws_env), GioShellClient)
+
+            # 7. WGesturesDaemon default shell_client uses create_default_shell_client()
+            with mock.patch.dict(os.environ, override_env, clear=True):
+                daemon = WGesturesDaemon(
+                    config_dir=tmp,
+                    inputd_client=InputdClient(transport=MockInputdTransport()),
+                    enable_dbus=False,
+                )
+                try:
+                    self.assertIsInstance(daemon.shell, UnixShellBridgeClient)
+                    assert isinstance(daemon.shell, UnixShellBridgeClient)
+                    self.assertEqual(daemon.shell.socket_path, "/run/user/1000/custom-shell.sock")
+                finally:
+                    daemon.shutdown()
+
+    def test_daemon_end_to_end_with_unix_shell_bridge_client(self) -> None:
+        srv = _FakeUnixShellServer()
+        srv.start()
+        with tempfile.TemporaryDirectory() as tmp:
+            transport = MockInputdTransport()
+            inputd = InputdClient(transport=transport)
+            shell = UnixShellBridgeClient(sock_factory=lambda: srv.client_sock, dispatch_via_glib=False)
+            daemon = WGesturesDaemon(
+                config_dir=tmp,
+                inputd_client=inputd,
+                shell_client=shell,
+                synchronous_commands=True,
+                enable_dbus=False,
+            )
+            daemon.start()
+            try:
+                transport.sent_messages.clear()
+                transport.simulate_receive({"type": "trigger_down", "btn": 1, "ts": 1000})
+                transport.simulate_receive({"type": "gesture_start", "btn": 1, "dist": 6, "ts": 1010})
+                srv.push_json({"event": "StrokeSample", "x": 640, "y": 450, "ts_ms": 1020})
+
+                # Wait briefly for async StrokeSample dispatch -> parser.on_point -> SetTrailFeedback
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    if any(r["method"] == "SetTrailFeedback" for r in srv.received_requests):
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(
+                    any(r["method"] == "SetTrailFeedback" for r in srv.received_requests),
+                    "Expected SetTrailFeedback after StrokeSample",
+                )
+
+                transport.simulate_receive({"type": "trigger_up", "btn": 1, "was_gesture": True, "ts": 1050})
+                win_actions = [
+                    r["params"] for r in srv.received_requests if r["method"] == "WindowAction"
+                ]
+                self.assertIn({"win_id": 303, "op": "activate"}, win_actions)
+                injects = [m["steps"] for m in transport.sent_messages if m["type"] == "inject_keys"]
+                self.assertEqual(len(injects), 1)
+            finally:
+                daemon.shutdown()
+                srv.stop()
 
 
 if __name__ == "__main__":

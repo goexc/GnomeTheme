@@ -1,6 +1,6 @@
 # `aero7-dwm` 正式开发路线图（精简 2A — Master Roadmap）
 
-> **当前基线**：**`v0.4.0`（M-DWM-0.3 Workspace 拆包 + M-DWM-1 Milestone Alpha 裸金属全线验收通关）** ｜ **更新日期**：2026-12-16  
+> **当前基线**：**`v0.5.0`（M-DWM-2 Milestone Beta 裸金属全线验收通关）** ｜ **更新日期**：2026-12-16  
 > **架构锁依据**：[ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + **方案 I：合成器内模块化 Rust 壳层 + 共享 22 MiB FBO**）、[ADR-0003](../docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）  
 > **目标平台**：裸金属 **AlmaLinux 10.3**（`Rust 1.97.1` / `Smithay 0.7+` / `GLES 3.2` / `XWayland 24.1.9` / **NVIDIA GTX 750 Ti `580+`** @ `2560×1440 @ 74.6Hz` Scale `1.0`）  
 > **关联文档**：[../ROADMAP.md](../ROADMAP.md) ｜ [../docs/DEVELOPMENT_CHARTER.md](../docs/DEVELOPMENT_CHARTER.md) ｜ [../docs/PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)
@@ -59,14 +59,14 @@
 
 ---
 
-### M-DWM-2（Milestone Beta）：完整 Win7 日用桌面壳层与系统服务闭环 — `待启动`
+### M-DWM-2（Milestone Beta）：完整 Win7 日用桌面壳层与系统服务闭环 — `✅ 全部完成并在裸金属 GTX 750 Ti 验收通过（2026-12-16）`
 
-> **阶段目标**：补齐方案 I 内置模块化壳层的全部日用功能与系统服务联动，实现从 Win7 LogonUI 登录 `Aero7 DWM` 后全天日用闭环。
+> **实测验收摘要**：`cargo test --workspace --offline` **`76/76` 全绿（0 警告）**、`cargo build --release --bins` **0 警告**、`aero7-dwm/tests`（Linux `AF_UNIX`）**`20/20` 全绿**、`wgestures-linux` **`66/66 + 28/28` 全绿**、`dwm_preflight.py` 与 `preflight.py --strict-i18n` 双双 **`0 err / 0 warn`**；裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`）六场景无损 KMS 实证全部 Beta 功能与 **`0% GPU / P8 / 233 MiB VRAM`**（`idle_skipped=603`），详录见 [PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)。
 
-- [ ] **Track B1（Superbar 完全体）**：三合并模式（始终/满时/从不）、未运行固定图标左右微边框 + Hot-Track 径向光晕、多窗叠片、按钮拖拽重排、进度条覆盖层与橙色闪烁提醒、悬停真多窗 **Aero Peek 缩略图栏**（实时 GPU 纹理 + 最小化保活 + 红叉关闭 + 全屏线框透视 + MPRIS 控制栏）、右键 Jump List、自动隐藏、小图标、底/顶双边停靠与锁定调高（12 窗同开悬停 `74.6Hz`、显存增量 `< 24 MiB`）。
-- [ ] **Track B2（开始菜单完全体 + 全量 Win7 快捷键 + `Alt+Tab` / `Win+P`）**：异步 `.desktop` 5 语言应用索引、实时搜索（应用/控制面板即时过滤）、`所有程序` 折叠树、73px 水晶头像、关机拆分按钮（对接 `aero7-shutdown` / logind）；全套 `Win+1..9/Home/Space/E/R/L/D/M/Pause`、经典 2D 毛玻璃 `Alt+Tab`、`Win+Ctrl+Tab` 持久 Flip 3D 与 1:1 `Win+P` 投影模式玻璃浮层（首帧弹出 `< 16ms`）。
-- [ ] **Track B3（系统托盘 SNI + 四大毛玻璃飞出面板 + 通知气泡）**：内置 D-Bus `org.kde.StatusNotifierWatcher` + `DBusMenu` 托管第三方托盘图标及折叠弹出框；落地音量混音器（PipeWire/PulseAudio）、网络 Wi-Fi/以太网（NetworkManager D-Bus）、时钟与月历（模拟表盘 + 月历 + 跳转 `timedate.cpl`）、操作中心/电源（UPower/PowerProfiles）四大毛玻璃飞出面板与 `org.freedesktop.Notifications` Win7 气泡通知。
-- [ ] **Track B4（Win7 锁屏、会话守护集成与 `wgestures-linux` 适配）**：基于 `ext-session-lock-v1` 实现原生 Win7 LogonUI 锁屏与 PAM 解锁（`Win+L` / 闲置锁屏，5 轮解锁 100% 稳定）；落地 `aero7-dwm-session` 启动器同步 `systemd --user` / D-Bus / Polkit / XDG Autostart / `Aero7-Sounds` 音效；为 `wgestures-linux` 增加零反向耦合的 `aero7-dwm` 窗口上下文/轨迹适配层。
+- [x] **Track B1（Superbar 完全体）**：新建 `shell/taskbar_state.rs` + 重构 `shell/superbar.rs`（复用 `shell/cairo_util.rs`），落地三合并模式（始终/满时/从不）、未运行固定图标 M17.3 左右微边框与 Hot-Track 悬停光晕、多窗 2/3 层叠片、按钮拖拽重排、任务栏进度条与橙色提醒、悬停真多窗 **Aero Peek 缩略图栏**（实时 GPU 纹理 + 最小化保活 + 猩红 `×` 关闭 + 全屏线框透视 + MPRIS 媒体控制）、右键 Jump List（解析 `recently-used.xbel` 最近文件 + 固定/新窗口/关闭）与任务栏右键菜单（层叠/堆叠/并排/锁栏/自动隐藏/38px 小图标/底顶双边停靠）。
+- [x] **Track B2（开始菜单完全体 + 全量 Win7 快捷键 + `Alt+Tab` / `Win+P`）**：新建 `shell/start_menu.rs`（XDG `.desktop` 5 语言应用索引、交互式实时搜索框、折叠 `所有程序` 分类树、73px 双晶头像框加载 `~/.face`、拆分关机按钮与电源子菜单）与 `shell/switchers.rs`（经典 2D 毛玻璃实时缩略图 `Alt+Tab` + 1:1 `882×186` 四卡毛玻璃 `Win+P` 投影模式）；完整接线 `Win+1..9`、`Win+Home` Aero Shake、`Win+Space` 键盘 Aero Peek 线框、`Win+E/R/L/D/M/Shift+M/Pause` 与 `Win+Ctrl+Tab`。
+- [x] **Track B3（系统托盘 SNI + 四大毛玻璃飞出面板 + 通知气泡）**：新建零 pip 依赖 `scripts/aero7-dwm-dbus-bridge.py`（`Gio.BusNameOwnerFlags.NONE` 严守不抢占 GNOME 49 总线名，实现 `org.kde.StatusNotifierWatcher`、`org.freedesktop.Notifications`、MPRIS、`/usr/bin/wpctl`、`/usr/bin/nmcli`、`upower`/sysfs 与 `canberra-gtk-play`）、`shell/dbus_bridge.rs` 与 `shell/flyouts.rs`（托盘溢出弹出、音量混音滑轨、网络列表、模拟表盘时钟+交互月历、操作中心/电源方案与 Win7 淡黄圆角气泡通知，5 语言 100% 齐平）。
+- [x] **Track B4（Win7 锁屏、会话守护集成与 `wgestures-linux` 适配）**：新建原生 `ext-session-lock-v1` + `OnceLock` `libpam.so.0` 锁屏客户端 `bin/aero7_dwm_lock.rs`（`/usr/local/bin/aero7-dwm-lock`，实机加载 `aero7-logon.png` 与品牌水印，安全锁屏并零泄漏解锁）；落地 `packaging/aero7-dwm-session`（同步 `systemd --user` / D-Bus / Polkit / `Aero7-Sounds`）与更新 `aero7-dwm.desktop`；落地合成器端 `shell/wgestures_ipc.rs`（Contract 2 Unix Socket + 75Hz 原生手势轨迹渲染）并在 `wgestures-linux` 新增零反向耦合 `UnixShellBridgeClient` SPI 后端。
 
 ---
 

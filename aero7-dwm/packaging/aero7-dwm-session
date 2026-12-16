@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Aero7 DWM (Win7 Glass) GDM/Wayland Session Wrapper
+# Sets standard Wayland desktop environment variables, syncs D-Bus/systemd activation
+# environment, starts a Polkit authentication agent, plays Win7 login/logout sounds,
+# and launches the bare-metal KMS compositor cleanly.
+
+set -u
+
+export XDG_CURRENT_DESKTOP=Aero7DWM
+export XDG_SESSION_TYPE=wayland
+export XDG_SESSION_DESKTOP=aero7-dwm
+export GDK_BACKEND=wayland
+export QT_QPA_PLATFORM=wayland
+export MOZ_ENABLE_WAYLAND=1
+export SDL_VIDEODRIVER=wayland
+export AERO7_DWM_SESSION=1
+
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd \
+        XDG_CURRENT_DESKTOP \
+        XDG_SESSION_TYPE \
+        GDK_BACKEND \
+        QT_QPA_PLATFORM \
+        MOZ_ENABLE_WAYLAND \
+        SDL_VIDEODRIVER >/dev/null 2>&1 || true
+fi
+
+LOGIN_SOUND="${HOME:-}/.local/share/sounds/Aero7-Sounds/stereo/desktop-login.wav"
+if command -v canberra-gtk-play >/dev/null 2>&1 && [[ -f "$LOGIN_SOUND" ]]; then
+    canberra-gtk-play --file="$LOGIN_SOUND" --description="Aero7 DWM Login" >/dev/null 2>&1 &
+fi
+
+POLKIT_PID=""
+for agent in \
+    /usr/libexec/polkit-gnome-authentication-agent-1 \
+    /usr/libexec/xfce-polkit \
+    /usr/libexec/lxqt-policykit-agent; do
+    if [[ -x "$agent" ]]; then
+        "$agent" >/dev/null 2>&1 &
+        POLKIT_PID=$!
+        break
+    fi
+done
+
+cleanup() {
+    if [[ -n "${POLKIT_PID:-}" ]]; then
+        kill "$POLKIT_PID" >/dev/null 2>&1 || true
+        wait "$POLKIT_PID" >/dev/null 2>&1 || true
+    fi
+    local logout_sound="${HOME:-}/.local/share/sounds/Aero7-Sounds/stereo/desktop-logout.wav"
+    if command -v canberra-gtk-play >/dev/null 2>&1 && [[ -f "$logout_sound" ]]; then
+        canberra-gtk-play --file="$logout_sound" --description="Aero7 DWM Logout" >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
+
+/usr/local/bin/aero7-dwm --kms "$@"
+exit $?

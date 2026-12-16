@@ -157,7 +157,7 @@ function Sync-DwmSource {
         $u = $Cfg.desktop_user
         $syncCmd = @(
             "mkdir -p '$BuildDir'",
-            "rm -rf '$BuildDir/crates' '$BuildDir/src' '$BuildDir/protocols' '$BuildDir/packaging'",
+            "rm -rf '$BuildDir/crates' '$BuildDir/src' '$BuildDir/protocols' '$BuildDir/packaging' '$BuildDir/scripts' '$BuildDir/tests'",
             "tar -xzf /tmp/aero7-dwm-src.tar.gz -C '$BuildDir'",
             "rm -f /tmp/aero7-dwm-src.tar.gz",
             "chown -R ${u}:${u} '$BuildDir'",
@@ -331,12 +331,16 @@ systemd-run --unit="`$UNIT" --quiet --collect \
 
     "install-session" {
         Build-DwmRemote -Cfg $cfg -BuildDir $RemoteBuildDir
-        $demoBin = "$RemoteBuildDir/target/$profileDir/aero7_dwm_demo"
+        $demoBin = "$RemoteBuildDir/target/$profileDir/aero7-dwm-demo"
+        $lockBin = "$RemoteBuildDir/target/$profileDir/aero7-dwm-lock"
         $cmd = @(
             "install -m 0755 '$dwmBin' /usr/local/bin/aero7-dwm",
             "if [ -f '$demoBin' ]; then install -m 0755 '$demoBin' /usr/local/bin/aero7-dwm-demo; fi",
+            "if [ -f '$lockBin' ]; then install -m 0755 '$lockBin' /usr/local/bin/aero7-dwm-lock; fi",
+            "if [ -f '$RemoteBuildDir/scripts/aero7-dwm-dbus-bridge.py' ]; then install -m 0755 '$RemoteBuildDir/scripts/aero7-dwm-dbus-bridge.py' /usr/local/bin/aero7-dwm-dbus-bridge; fi",
+            "if [ -f '$RemoteBuildDir/packaging/aero7-dwm-session' ]; then install -m 0755 '$RemoteBuildDir/packaging/aero7-dwm-session' /usr/local/bin/aero7-dwm-session; fi",
             "install -m 0644 '$RemoteBuildDir/packaging/aero7-dwm.desktop' /usr/share/wayland-sessions/aero7-dwm.desktop",
-            "echo '[aero7-dwm] Installed /usr/local/bin/aero7-dwm + GDM session aero7-dwm.desktop (GNOME session untouched)'"
+            "echo '[aero7-dwm] Installed aero7-dwm + demo + lock + dbus-bridge + session + GDM aero7-dwm.desktop (GNOME session untouched)'"
         ) -join " && "
         Invoke-RemoteSsh -Cfg $cfg -RemoteCmd $cmd
     }

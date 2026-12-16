@@ -32,12 +32,13 @@ use crate::{
         AeroShaders, build_frame_elements,
         anim::AeroSnapZone,
         blur::AeroBlurPipeline,
+        shell_pass::ShellRenderCaches,
         title_text::TitleTextCache,
         wallpaper::WallpaperCache,
     },
     shell::{
         desktop::DesktopIconsCache,
-        superbar::{ShellUiCache, current_clock_minute},
+        superbar::current_clock_minute,
     },
     state::Aero7DwmState,
     xwayland::init_xwayland,
@@ -112,7 +113,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     let damage_tracker = OutputDamageTracker::from_output(&output);
     let blur_pipeline = AeroBlurPipeline::new();
     let title_cache = TitleTextCache::new();
-    let shell_ui = ShellUiCache::new();
+    let shell_caches = ShellRenderCaches::new();
     let wallpaper_cache = WallpaperCache::new();
     let desktop_icons_cache = DesktopIconsCache::new();
     let render_ctx = Rc::new(RefCell::new((
@@ -121,7 +122,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         shaders,
         blur_pipeline,
         title_cache,
-        shell_ui,
+        shell_caches,
         wallpaper_cache,
         desktop_icons_cache,
     )));
@@ -130,12 +131,12 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     state.queue_spawn_commands(&cfg.spawn_cmds);
     init_xwayland(&mut state, &event_loop.handle());
 
-    // Optional automated PoC-2 visual proof hooks
+    // Optional automated PoC-2/Beta visual proof hooks
     if let Some(ms) = cfg.open_start_menu_after_ms {
         event_loop
             .handle()
             .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
-                state.start_menu_open = true;
+                state.shell.start_menu.open_menu();
                 info!("CLI proof hook: opened 2-column Glass Start Menu");
                 TimeoutAction::Drop
             })
@@ -237,7 +238,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                 shaders,
                 blur_pipeline,
                 title_cache,
-                shell_ui,
+                shell_caches,
                 wallpaper_cache,
                 desktop_icons_cache,
             ) = &mut *ctx;
@@ -264,7 +265,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                 shaders,
                 blur_pipeline,
                 title_cache,
-                shell_ui,
+                shell_caches,
                 wallpaper_cache,
                 desktop_icons_cache,
                 true,

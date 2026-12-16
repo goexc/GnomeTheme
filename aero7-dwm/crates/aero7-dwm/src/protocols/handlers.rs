@@ -406,9 +406,8 @@ impl SessionLockHandler for Aero7DwmState {
 
     fn lock(&mut self, confirmation: SessionLocker) {
         self.session_lock.lock();
-        self.start_menu_open = false;
+        self.shell.close_all_popups();
         self.flip3d.close();
-        self.shell.context_menu = None;
         self.active_drag = None;
         self.active_resize = None;
         if let Some(kbd) = self.seat.get_keyboard() {

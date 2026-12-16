@@ -1,12 +1,14 @@
-//! Aero Snap, Maximize/Restore, 2-stage Win+Down Minimize, Show Desktop, and Flip 3D actions.
+//! Aero Snap, Maximize/Restore, 2-stage Win+Down Minimize, Aero Shake (`Win+Home`),
+//! `Win+M`/`Win+Shift+M`, `Win+1..9` slot activation, Show Desktop, Flip 3D & WGestures actions.
 
 use smithay::utils::{Point, Rectangle, SERIAL_COUNTER, Serial, Size};
 use tracing::info;
 
 use crate::{
-    config::AERO_TASKBAR_H_PX,
+    config::{AERO_BEZEL_PX, AERO_TITLEBAR_H_PX},
     render::anim::{AeroSnapZone, WindowAnim},
     state::Aero7DwmState,
+    wm::AeroWindowKey,
 };
 
 impl Aero7DwmState {
@@ -16,7 +18,30 @@ impl Aero7DwmState {
             .and_then(|o| self.space.output_geometry(&o))
             .unwrap_or_else(|| Rectangle::from_size(self.primary_output_size()));
         let uses_ssd = self.window_uses_ssd(window);
-        let mut target = zone.client_rect(out_geo.size, uses_ssd);
+        let (work_y, work_h) = self
+            .shell
+            .superbar
+            .work_area_y(out_geo.size, &self.shell.settings);
+        let bezel = if uses_ssd { AERO_BEZEL_PX } else { 0 };
+        let top_h = if uses_ssd { AERO_TITLEBAR_H_PX } else { 0 };
+
+        let mut target = match zone {
+            AeroSnapZone::LeftHalf => Rectangle::new(
+                Point::from((bezel, work_y + top_h)),
+                Size::from((((out_geo.size.w / 2) - bezel * 2).max(280), (work_h - top_h - bezel).max(200))),
+            ),
+            AeroSnapZone::RightHalf => {
+                let half_w = out_geo.size.w / 2;
+                Rectangle::new(
+                    Point::from((half_w + bezel, work_y + top_h)),
+                    Size::from((((out_geo.size.w - half_w) - bezel * 2).max(280), (work_h - top_h - bezel).max(200))),
+                )
+            }
+            AeroSnapZone::Maximize => Rectangle::new(
+                Point::from((bezel, work_y + top_h)),
+                Size::from(((out_geo.size.w - bezel * 2).max(320), (work_h - top_h - bezel).max(200))),
+            ),
+        };
         target.loc += out_geo.loc;
         let is_max = zone == AeroSnapZone::Maximize;
         self.apply_window_rect(window, target, is_max, if is_max { None } else { Some(zone) });
@@ -74,9 +99,10 @@ impl Aero7DwmState {
             .unwrap_or_else(|| Point::from((120, 96)));
         let cur_sz = window.geometry().size;
         let out = self.primary_output_size();
+        let bar = self.shell.superbar.bar_rect(out, &self.shell.settings);
         let slot = Rectangle::new(
-            Point::from((120, out.h - AERO_TASKBAR_H_PX)),
-            Size::from((150, 40)),
+            Point::from((120, bar.loc.y)),
+            Size::from((150, bar.size.h.max(32))),
         );
         if let Some(k) = Self::window_key(window) {
             let meta = self.window_meta.entry(k).or_default();
@@ -96,6 +122,133 @@ impl Aero7DwmState {
         if let Some(kbd) = self.seat.get_keyboard() {
             let surf = next.and_then(|w| Self::window_wl_surface(&w));
             kbd.set_focus(self, surf, SERIAL_COUNTER.next_serial());
+        }
+        self.mark_dirty();
+    }
+
+    /// Win7 `Win+Home` Aero Shake: minimize all non-focused windows (or restore them on second press).
+    pub fn toggle_aero_shake(&mut self) {
+        if !self.shell.shake_minimized.is_empty() {
+            let keys: Vec<AeroWindowKey> = self.shell.shake_minimized.drain(..).collect();
+            for k in keys {
+                if let Some(meta) = self.window_meta.get_mut(&k) {
+                    meta.minimized = false;
+                }
+            }
+            info!("Aero Shake (Win+Home): restored minimized windows");
+            self.mark_dirty();
+            return;
+        }
+        let focused = self.focused_window_key();
+        let others: Vec<_> = self
+            .space
+            .elements()
+            .filter_map(|w| {
+                let k = Self::window_key(w)?;
+                if focused.as_ref() != Some(&k) && !self.is_window_minimized(w) {
+                    Some((k, w.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (k, w) in others {
+            self.shell.shake_minimized.push(k);
+            self.minimize_window(&w);
+        }
+        info!(count = self.shell.shake_minimized.len(), "Aero Shake (Win+Home): minimized background windows");
+    }
+
+    /// Win7 `Win+M`: minimize all visible windows.
+    pub fn minimize_all_windows(&mut self) {
+        for meta in self.window_meta.values_mut() {
+            meta.minimized = true;
+        }
+        if let Some(kbd) = self.seat.get_keyboard() {
+            kbd.set_focus(self, None, SERIAL_COUNTER.next_serial());
+        }
+        self.mark_dirty();
+    }
+
+    /// Win7 `Win+Shift+M`: restore minimized windows.
+    pub fn restore_all_windows(&mut self) {
+        self.show_desktop_active = false;
+        for meta in self.window_meta.values_mut() {
+            meta.minimized = false;
+        }
+        if let Some(top) = self.space.elements().last().cloned() {
+            self.focus_window(&top, SERIAL_COUNTER.next_serial());
+        }
+        self.mark_dirty();
+    }
+
+    /// Win7 `Win+1..9`: focus/cycle/minimize Superbar slot `slot_idx` (0-based), or launch pinned app.
+    pub fn activate_superbar_slot(&mut self, slot_idx: usize, serial: Serial) {
+        let groups = self.compute_superbar_groups();
+        let Some(g) = groups.get(slot_idx).cloned() else {
+            return;
+        };
+        self.activate_superbar_group(&g, serial);
+    }
+
+    pub fn activate_superbar_group(
+        &mut self,
+        group: &crate::shell::taskbar_state::TaskbarGroupButton,
+        serial: Serial,
+    ) {
+        if group.windows.is_empty() {
+            let argv = self.shell.superbar.resolve_launch_for_app(&group.app_id);
+            self.spawn_client_command(&argv);
+            return;
+        }
+        if group.windows.len() == 1 {
+            if let Some(win) = self.find_window_by_key(&group.windows[0]) {
+                let is_focused = self.focused_window_key().as_ref() == Some(&group.windows[0]);
+                if is_focused && !self.is_window_minimized(&win) {
+                    self.minimize_window(&win);
+                } else {
+                    self.focus_window(&win, serial);
+                }
+            }
+            return;
+        }
+        // Multiple windows in group -> cycle to the next window in the group!
+        let focused = self.focused_window_key();
+        let next_idx = focused
+            .as_ref()
+            .and_then(|fk| group.windows.iter().position(|k| k == fk))
+            .map(|i| (i + 1) % group.windows.len())
+            .unwrap_or(0);
+        if let Some(win) = self.find_window_by_key(&group.windows[next_idx]) {
+            self.focus_window(&win, serial);
+        }
+    }
+
+    /// Execute a WGestures Contract 2 `WindowAction(win_id, op)` directly on compositor windows.
+    pub fn handle_wgestures_window_action(&mut self, _win_id: u32, op: &str) {
+        let target = self
+            .focused_window_key()
+            .and_then(|k| self.find_window_by_key(&k))
+            .or_else(|| self.space.elements().last().cloned());
+        let Some(win) = target else {
+            return;
+        };
+        let serial = SERIAL_COUNTER.next_serial();
+        match op {
+            "maximize_restore" => self.toggle_maximize_window(&win),
+            "minimize" => self.minimize_window(&win),
+            "close" => self.close_window(&win),
+            "dock_left" => self.snap_window(&win, AeroSnapZone::LeftHalf),
+            "dock_right" => self.snap_window(&win, AeroSnapZone::RightHalf),
+            "activate" => self.focus_window(&win, serial),
+            "toggle_top_most" => {
+                if let Some(k) = Self::window_key(&win) {
+                    let meta = self.window_meta.entry(k).or_default();
+                    meta.flags.always_on_top = !meta.flags.always_on_top;
+                    self.enforce_always_on_top_order();
+                }
+            }
+            _ => {}
         }
         self.mark_dirty();
     }
@@ -129,8 +282,7 @@ impl Aero7DwmState {
         if self.flip3d.active {
             self.flip3d.cycle(1, n);
         } else {
-            self.start_menu_open = false;
-            self.shell.context_menu = None;
+            self.shell.close_all_popups();
             self.flip3d.open(n);
             info!(windows = n, "Opened hardware 3D Perspective Flip 3D");
         }

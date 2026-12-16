@@ -33,7 +33,11 @@ from .context_matcher import ContextMatcher, WindowContext
 from .gesture_model import Gesture, GestureIntent
 from .gesture_parser import GestureParser, GestureParserCallbacks, GestureSessionInfo
 from .inputd_client import HEARTBEAT_INTERVAL_MS, InputdClient
-from .shell_client import HOT_PATH_DBUS_TIMEOUT_MS, GioShellClient, ShellBridgeClient
+from .shell_client import (
+    HOT_PATH_DBUS_TIMEOUT_MS,
+    ShellBridgeClient,
+    create_default_shell_client,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +213,7 @@ class WGesturesDaemon:
         self._inputd.on_event = self._on_inputd_event
         self._inputd.on_connection_changed = self._on_inputd_connection_changed
 
-        self._shell: ShellBridgeClient = shell_client or GioShellClient()
+        self._shell: ShellBridgeClient = shell_client or create_default_shell_client()
         self._shell.on_active_context_changed = self._on_active_context_changed
         self._shell.on_stroke_sample = self._on_stroke_sample
         self._shell.on_hot_corner_triggered = self._on_hot_corner_triggered

@@ -1,16 +1,17 @@
-//! Core `Aero7DwmState` orchestrator (M-DWM-0.3 decomposed: < 400 lines!).
+//! Core `Aero7DwmState` orchestrator (M-DWM-2 Beta — modular & clean).
 //!
-//! Domain logic is cleanly factored into:
+//! Domain logic is factored into:
 //!   - `wm/` (`focus.rs`, `layout.rs`, `snap.rs`, `DamageController`, `SessionLockRuntime`)
-//!   - `protocols/` (`aero_dwm.rs`, `handlers.rs` — full PoC-0..3 + Alpha protocol suite)
-//!   - `shell/` (`i18n.rs`, `settings.rs`, `desktop.rs`, `superbar.rs` — Scheme I modular Rust shell)
+//!   - `protocols/` (`aero_dwm.rs`, `handlers.rs` — full PoC-0..3 + Alpha/Beta protocol suite)
+//!   - `shell/` (`i18n`, `settings`, `desktop`, `taskbar_state`, `superbar`, `start_menu`,
+//!               `switchers`, `flyouts`, `dbus_bridge`, `wgestures_ipc`)
 
 use std::{
     collections::HashMap,
     ffi::OsString,
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     sync::Arc,
-    time::Instant,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use aero7_dwm_protocol::{AeroWindowFlags, ExtendedFrameMargins};
@@ -56,7 +57,11 @@ use crate::{
     render::anim::{AeroSnapZone, Flip3dState, WindowVisualTransform},
     shell::{
         ShellState,
-        superbar::{TaskbarSlot, compute_taskbar_slots, current_clock_minute},
+        flyouts::ActiveFlyout,
+        settings::resolve_bin_command,
+        superbar::{TrayRenderSummary, current_clock_minute},
+        taskbar_state::{LiveWindowInfo, PeekBarLayout, TaskbarGroupButton},
+        wgestures_ipc::{WgIncomingRequest, WgWindowContext},
     },
     wm::{
         ActiveWindowDrag, ActiveWindowResize, AeroClientState, AeroWindowKey, AeroWindowMeta,
@@ -68,12 +73,14 @@ use crate::{
 pub struct Aero7DwmState {
     pub start_time: Instant,
     pub last_tick: Instant,
+    pub last_activity: Instant,
+    pub last_clock_second: u64,
     pub display_handle: DisplayHandle,
     pub loop_handle: LoopHandle<'static, Self>,
     pub loop_signal: LoopSignal,
     pub socket_name: OsString,
 
-    // Wayland protocol globals (PoC-0..3 + Alpha Track A1)
+    // Wayland protocol globals
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
     #[allow(dead_code)]
@@ -121,9 +128,7 @@ pub struct Aero7DwmState {
     pub active_resize: Option<ActiveWindowResize>,
     pub snap_preview: Option<AeroSnapZone>,
     pub flip3d: Flip3dState,
-    pub start_menu_open: bool,
     pub show_desktop_active: bool,
-    pub hovered_taskbar_window: Option<AeroWindowKey>,
     pub cascade_index: i32,
     pub pending_spawn_cmds: Vec<Vec<String>>,
     pub spawned_children: Vec<Child>,
@@ -157,6 +162,20 @@ impl Aero7DwmState {
         let socket_name = listening_socket.socket_name().to_os_string();
         info!(socket = ?socket_name, lang = shell.settings.language.code(), "Listening on Wayland socket");
 
+        // Sync WAYLAND_DISPLAY into systemd --user ONLY inside standalone GDM Aero7DWM sessions
+        // (never during tty3 test harnesses, so tty2 GNOME session env stays 100% untouched!).
+        if std::env::var("AERO7_DWM_SESSION").as_deref() == Ok("1") {
+            let _ = Command::new("dbus-update-activation-environment")
+                .args(["--systemd", "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"])
+                .env("WAYLAND_DISPLAY", &socket_name)
+                .env("XDG_CURRENT_DESKTOP", "Aero7DWM")
+                .env("XDG_SESSION_TYPE", "wayland")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
+
         loop_handle
             .insert_source(listening_socket, move |client_stream, _, state| {
                 if let Err(err) = state
@@ -171,7 +190,6 @@ impl Aero7DwmState {
         let display_source = Generic::new(display, Interest::READ, Mode::Level);
         loop_handle
             .insert_source(display_source, |_, display, state| {
-                // SAFETY: display is owned by this calloop source and never dropped while registered
                 unsafe {
                     if let Err(err) = display.get_mut().dispatch_clients(state) {
                         warn!(?err, "Wayland display dispatch error");
@@ -207,7 +225,7 @@ impl Aero7DwmState {
         );
         let xwayland_shell_state = XWaylandShellState::new::<Self>(&dh);
 
-        info!("Advertised Alpha Wayland globals (ext-session-lock-v1, ext-idle-notify-v1, pointer-constraints, relative-pointer, fractional-scale 1.0x, text-input-v3, wlr-layer-shell, xdg-activation, aero_dwm_v1)");
+        info!("Advertised Aero7 DWM Beta globals (ext-session-lock-v1, ext-idle-notify-v1, pointer-constraints, relative-pointer, fractional-scale 1.0x, text-input-v3, wlr-layer-shell, xdg-activation, aero_dwm_v1)");
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");
@@ -219,6 +237,8 @@ impl Aero7DwmState {
         Ok(Self {
             start_time: now,
             last_tick: now,
+            last_activity: now,
+            last_clock_second: 0,
             display_handle: dh,
             loop_handle: loop_handle.clone(),
             loop_signal,
@@ -258,9 +278,7 @@ impl Aero7DwmState {
             active_resize: None,
             snap_preview: None,
             flip3d: Flip3dState::default(),
-            start_menu_open: false,
             show_desktop_active: false,
-            hovered_taskbar_window: None,
             cascade_index: 0,
             pending_spawn_cmds: Vec::new(),
             spawned_children: Vec::new(),
@@ -279,15 +297,44 @@ impl Aero7DwmState {
     }
 
     pub fn notify_user_activity(&mut self) {
+        self.last_activity = Instant::now();
         self.idle_notifier_state.notify_activity(&self.seat);
         self.damage.mark_dirty();
     }
 
-    /// True if any window morph, opening/minimizing animation, caption hover glow, or Flip 3D is active.
+    /// Launch `aero7-dwm-lock` (Win7 LogonUI `ext-session-lock-v1` client) cleanly.
+    pub fn trigger_lock_screen(&mut self, test_unlock_ms: Option<u64>) {
+        if self.session_lock.is_locked() {
+            return;
+        }
+        let bin = find_lock_binary();
+        let mut argv = vec![
+            bin,
+            "--lang".to_string(),
+            self.shell.settings.language.code().to_string(),
+        ];
+        if let Some(ms) = test_unlock_ms {
+            argv.push("--test-unlock-after-ms".to_string());
+            argv.push(ms.to_string());
+        }
+        self.shell.close_all_popups();
+        self.spawn_client_command(&argv);
+        self.mark_dirty();
+    }
+
+    /// True if any window morph, opening/minimizing animation, caption hover glow, auto-hide slide, or Flip 3D is active.
     pub fn has_active_animations(&self) -> bool {
         if self.active_drag.is_some()
             || self.active_resize.is_some()
             || self.shell.desktop.rubber_band.is_some()
+            || self.shell.superbar.drag_reorder.is_some()
+            || self.shell.flyout.volume_dragging
+        {
+            return true;
+        }
+        if self.shell.settings.auto_hide_taskbar
+            && self.shell.superbar.auto_hide_progress > 0.005
+            && self.shell.superbar.auto_hide_progress < 0.995
         {
             return true;
         }
@@ -329,9 +376,86 @@ impl Aero7DwmState {
         }
     }
 
-    /// Advance per-frame animations: 225ms/1000ms caption glow, window morphs, Flip 3D, and settings poll.
+    fn build_wg_context(&self, win: Option<&Window>) -> WgWindowContext {
+        let Some(w) = win else {
+            return WgWindowContext {
+                x: self.pointer_location.x.round() as i32,
+                y: self.pointer_location.y.round() as i32,
+                is_desktop: true,
+                ..Default::default()
+            };
+        };
+        let key = Self::window_key(w);
+        let win_id = match key {
+            Some(AeroWindowKey::X11(id)) => id,
+            Some(AeroWindowKey::Wayland(ref oid)) => oid.protocol_id(),
+            None => 0,
+        };
+        let app_id = self.window_app_id(w);
+        let is_max = key
+            .as_ref()
+            .and_then(|k| self.window_meta.get(k))
+            .map(|m| m.maximized)
+            .unwrap_or(false);
+        WgWindowContext {
+            x: self.pointer_location.x.round() as i32,
+            y: self.pointer_location.y.round() as i32,
+            win_id,
+            wm_class: app_id.clone(),
+            app_id,
+            title: self.window_title(w),
+            is_maximized: is_max,
+            is_desktop: false,
+        }
+    }
+
+    /// Advance per-frame animations, auto-hide, D-Bus bridge IPC, WGestures IPC & idle lock check.
     pub fn tick_animations(&mut self) {
         self.poll_shared_settings();
+
+        // Poll D-Bus bridge (SNI, Notifications, wpctl, nmcli, upower, MPRIS)
+        if self.shell.dbus_bridge.poll_io() {
+            self.damage.mark_dirty();
+        }
+
+        // Poll WGestures ShellBridge Contract 2 Unix socket
+        let ptr_win = self.window_under_with_ssd(self.pointer_location).map(|(w, _, _)| w);
+        let foc_win = self.focused_window_key().and_then(|k| self.find_window_by_key(&k));
+        let ptr_ctx = self.build_wg_context(ptr_win.as_ref());
+        let foc_ctx = self.build_wg_context(foc_win.as_ref());
+        let mons = self.all_output_rects();
+        let (wg_actions, wg_dirty) = self.shell.wgestures.poll_io(&ptr_ctx, &foc_ctx, &mons);
+        if wg_dirty {
+            self.damage.mark_dirty();
+        }
+        for req in wg_actions {
+            match req {
+                WgIncomingRequest::WindowAction { win_id, op } => {
+                    self.handle_wgestures_window_action(win_id, &op);
+                }
+            }
+        }
+
+        // Live second-hand tick ONLY while Clock flyout is open (preserves 0% idle GPU!)
+        if self.shell.flyout.active == Some(ActiveFlyout::Clock) {
+            let now_sec = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if now_sec != self.last_clock_second {
+                self.last_clock_second = now_sec;
+                self.damage.mark_dirty();
+            }
+        }
+
+        // Optional idle auto-lock timeout
+        if self.shell.settings.idle_lock_secs > 0
+            && !self.session_lock.is_locked()
+            && self.last_activity.elapsed().as_secs() >= self.shell.settings.idle_lock_secs
+        {
+            self.last_activity = Instant::now();
+            self.trigger_lock_screen(None);
+        }
 
         let now = Instant::now();
         let dt_ms = now
@@ -340,26 +464,42 @@ impl Aero7DwmState {
             * 1000.0;
         self.last_tick = now;
 
+        let out = self.primary_output_size();
+        let keep_bar = self.shell.start_menu.open || self.shell.flyout.active.is_some();
+        if self.shell.superbar.step_auto_hide(
+            &self.shell.settings,
+            self.pointer_location,
+            out,
+            keep_bar,
+            dt_ms,
+        ) {
+            self.damage.mark_dirty();
+        }
+
         let prev_flip = self.flip3d.open_progress;
         self.flip3d.step(dt_ms);
         if (self.flip3d.open_progress - prev_flip).abs() > 1e-4 {
             self.damage.mark_dirty();
         }
 
-        let hovered_btn: Option<(AeroWindowKey, usize)> =
-            if !self.start_menu_open && !self.flip3d.active && !self.session_lock.is_locked() {
-                self.window_under_with_ssd(self.pointer_location).and_then(|(w, _, reg)| {
-                    let k = Self::window_key(&w)?;
-                    match reg {
-                        SsdHitRegion::MinimizeButton => Some((k, 0)),
-                        SsdHitRegion::MaximizeButton => Some((k, 1)),
-                        SsdHitRegion::CloseButton => Some((k, 2)),
-                        _ => None,
-                    }
-                })
-            } else {
-                None
-            };
+        let hovered_btn: Option<(AeroWindowKey, usize)> = if !self.shell.start_menu.open
+            && !self.flip3d.active
+            && !self.shell.alttab.active
+            && !self.shell.winp.active
+            && !self.session_lock.is_locked()
+        {
+            self.window_under_with_ssd(self.pointer_location).and_then(|(w, _, reg)| {
+                let k = Self::window_key(&w)?;
+                match reg {
+                    SsdHitRegion::MinimizeButton => Some((k, 0)),
+                    SsdHitRegion::MaximizeButton => Some((k, 1)),
+                    SsdHitRegion::CloseButton => Some((k, 2)),
+                    _ => None,
+                }
+            })
+        } else {
+            None
+        };
 
         let mut any_changed = false;
         for (key, meta) in self.window_meta.iter_mut() {
@@ -401,27 +541,69 @@ impl Aero7DwmState {
             .unwrap_or([0.0, 0.0, 0.0])
     }
 
-    pub fn compute_current_taskbar_slots(&self) -> Vec<TaskbarSlot> {
+    pub fn compute_superbar_groups(&self) -> Vec<TaskbarGroupButton> {
         let out = self.primary_output_size();
         let focused = self.focused_window_key();
-        let items: Vec<(AeroWindowKey, String, bool, bool)> = self
+        let items: Vec<LiveWindowInfo> = self
             .space
             .elements()
             .filter_map(|w| {
                 let k = Self::window_key(w)?;
-                let skip = self
-                    .window_meta
-                    .get(&k)
-                    .map(|m| m.flags.skip_taskbar)
-                    .unwrap_or(false);
-                if skip {
+                let meta = self.window_meta.get(&k);
+                if meta.map(|m| m.flags.skip_taskbar).unwrap_or(false) {
                     return None;
                 }
-                let active = focused.as_ref() == Some(&k) && !self.is_window_minimized(w);
-                Some((k, self.window_title(w), active, self.is_window_minimized(w)))
+                let minimized = self.is_window_minimized(w);
+                Some(LiveWindowInfo {
+                    active: focused.as_ref() == Some(&k) && !minimized,
+                    app_id: self.window_app_id(w),
+                    title: self.window_title(w),
+                    minimized,
+                    progress: meta.map(|m| m.taskbar_progress).unwrap_or_default(),
+                    demands_attention: meta.map(|m| m.demands_attention).unwrap_or(false),
+                    key: k,
+                })
             })
             .collect();
-        compute_taskbar_slots(out, &items, self.pointer_location)
+        self.shell
+            .superbar
+            .compute_groups(out, &self.shell.settings, &items, self.pointer_location)
+    }
+
+    pub fn current_peek_bar_layout(&self, groups: &[TaskbarGroupButton]) -> Option<PeekBarLayout> {
+        let gid = self.shell.superbar.hovered_group_id.as_deref()?;
+        let group = groups.iter().find(|g| g.group_id == gid && g.is_running())?;
+        let out = self.primary_output_size();
+        let bar = self.shell.superbar.bar_rect(out, &self.shell.settings);
+        let has_mpris = self
+            .shell
+            .dbus_bridge
+            .mpris
+            .as_ref()
+            .map(|m| m.active)
+            .unwrap_or(false);
+        PeekBarLayout::compute(
+            out,
+            bar,
+            self.shell.settings.taskbar_edge,
+            group,
+            self.pointer_location,
+            has_mpris,
+        )
+    }
+
+    pub fn tray_summary(&self) -> TrayRenderSummary {
+        TrayRenderSummary {
+            volume_pct: self.shell.dbus_bridge.audio.volume_pct,
+            muted: self.shell.dbus_bridge.audio.muted,
+            net_connected: self.shell.dbus_bridge.network.connected,
+            net_wifi: self.shell.dbus_bridge.network.conn_type == "wifi",
+            has_battery: self.shell.dbus_bridge.power.has_battery,
+            on_ac: self.shell.dbus_bridge.power.on_ac,
+            battery_pct: self.shell.dbus_bridge.power.battery_pct,
+            sni_count: self.shell.dbus_bridge.sni_items.len(),
+            unread_notifications: self.shell.dbus_bridge.history.len(),
+        }
     }
 
     pub fn init_drm_syncobj(&mut self, drm_fd: DrmDeviceFd) -> bool {
@@ -570,4 +752,18 @@ impl Drop for Aero7DwmState {
     fn drop(&mut self) {
         self.cleanup_children();
     }
+}
+
+fn find_lock_binary() -> String {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in ["aero7-dwm-lock", "aero7_dwm_lock"] {
+                let sibling = dir.join(name);
+                if sibling.is_file() {
+                    return sibling.to_string_lossy().into_owned();
+                }
+            }
+        }
+    }
+    resolve_bin_command("aero7-dwm-lock")
 }

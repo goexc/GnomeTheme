@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Aero7 DWM (Experimental)
-Comment=Windows 7 DWM-inspired Wayland Compositor (Smithay 0.7 + Native SSD Aero Glass)
-Exec=/usr/local/bin/aero7-dwm --kms
+Name=Aero7 DWM (Win7 Glass)
+Comment=Windows 7 DWM-inspired Wayland Compositor (Smithay 0.7 + Native Dual-Kawase Frosted Glass)
+Exec=/usr/local/bin/aero7-dwm-session
 Type=Application
 DesktopNames=Aero7DWM
 Keywords=wayland;compositor;aero7;win7;

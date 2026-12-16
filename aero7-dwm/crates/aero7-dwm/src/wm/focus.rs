@@ -68,6 +68,27 @@ impl Aero7DwmState {
         }
     }
 
+    pub fn window_app_id(&self, window: &Window) -> String {
+        match window.underlying_surface() {
+            WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
+                states
+                    .data_map
+                    .get::<XdgToplevelSurfaceData>()
+                    .and_then(|d| d.lock().ok()?.app_id.clone())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| self.window_title(window))
+            }),
+            WindowSurface::X11(x) => {
+                let c = x.class();
+                if !c.trim().is_empty() {
+                    c
+                } else {
+                    self.window_title(window)
+                }
+            }
+        }
+    }
+
     pub fn focused_wl_surface(&self) -> Option<WlSurface> {
         self.seat.get_keyboard().and_then(|kbd| kbd.current_focus())
     }
@@ -177,6 +198,7 @@ impl Aero7DwmState {
         self.mark_dirty();
     }
 
+    #[allow(dead_code)]
     pub fn cycle_focus(&mut self, serial: Serial) {
         let windows: Vec<Window> = self.space.elements().cloned().collect();
         if windows.len() < 2 {

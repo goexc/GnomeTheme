@@ -60,12 +60,14 @@ use crate::{
         AeroShaders, build_frame_elements,
         anim::AeroSnapZone,
         blur::AeroBlurPipeline,
+        shell_pass::ShellRenderCaches,
         title_text::TitleTextCache,
         wallpaper::WallpaperCache,
     },
     shell::{
         desktop::DesktopIconsCache,
-        superbar::{ShellUiCache, current_clock_minute},
+        flyouts::ActiveFlyout,
+        superbar::current_clock_minute,
     },
     state::Aero7DwmState,
     xwayland::init_xwayland,
@@ -90,7 +92,7 @@ struct KmsRuntime {
     shaders: AeroShaders,
     blur_pipeline: AeroBlurPipeline,
     title_cache: TitleTextCache,
-    shell_ui: ShellUiCache,
+    shell_caches: ShellRenderCaches,
     wallpaper_cache: WallpaperCache,
     desktop_icons_cache: DesktopIconsCache,
     surfaces: HashMap<crtc::Handle, KmsSurface>,
@@ -98,7 +100,7 @@ struct KmsRuntime {
 }
 
 pub fn run(cfg: LaunchConfig) -> Result<()> {
-    info!("Starting Aero7 DWM v0.4.0 Alpha (Bare-Metal DRM/KMS + Damage Skip + FBO Glass + Scheme I Shell + NVIDIA Explicit Sync)");
+    info!("Starting Aero7 DWM v0.5.0 Beta (Bare-Metal DRM/KMS + Damage Skip + FBO Glass + Scheme I Shell + SNI/Flyouts + Lock + WGestures)");
 
     let mut event_loop: EventLoop<Aero7DwmState> =
         EventLoop::try_new().context("failed to create calloop EventLoop")?;
@@ -332,7 +334,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         shaders,
         blur_pipeline: AeroBlurPipeline::new(),
         title_cache: TitleTextCache::new(),
-        shell_ui: ShellUiCache::new(),
+        shell_caches: ShellRenderCaches::new(),
         wallpaper_cache: WallpaperCache::new(),
         desktop_icons_cache: DesktopIconsCache::new(),
         surfaces,
@@ -428,17 +430,102 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     state.queue_spawn_commands(&cfg.spawn_cmds);
     init_xwayland(&mut state, &event_loop.handle());
 
-    // Optional automated PoC-2 visual proof hooks
+    // Optional automated Beta visual proof hooks
     if let Some(ms) = cfg.open_start_menu_after_ms {
+        let demo_q = cfg.demo_search.clone();
         event_loop
             .handle()
-            .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
-                state.start_menu_open = true;
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), move |_, _, state| {
+                state.shell.start_menu.open_menu();
+                if let Some(ref q) = demo_q {
+                    state.shell.start_menu.search_query = q.clone();
+                }
                 state.mark_dirty();
-                info!("CLI proof hook: opened 2-column Glass Start Menu on bare-metal KMS");
+                info!(search = ?demo_q, "CLI proof hook: opened 2-column Glass Start Menu on bare-metal KMS");
                 TimeoutAction::Drop
             })
             .map_err(|e| anyhow::anyhow!("failed to insert KMS start-menu timer: {e}"))?;
+    }
+    if let Some((ref name, ms)) = cfg.open_flyout_after_ms {
+        if let Some(fl) = ActiveFlyout::from_name(name) {
+            event_loop
+                .handle()
+                .insert_source(Timer::from_duration(Duration::from_millis(ms)), move |_, _, state| {
+                    state.shell.flyout.toggle(fl);
+                    state.mark_dirty();
+                    info!(flyout = ?fl, "CLI proof hook: opened System Tray Frosted Glass Flyout");
+                    TimeoutAction::Drop
+                })
+                .map_err(|e| anyhow::anyhow!("failed to insert KMS flyout timer: {e}"))?;
+        }
+    }
+    if let Some(ms) = cfg.open_alttab_after_ms {
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
+                let wins: Vec<_> = state
+                    .space
+                    .elements()
+                    .rev()
+                    .filter_map(|w| Some((Aero7DwmState::window_key(w)?, state.window_title(w))))
+                    .collect();
+                state.shell.alttab.open(wins, false);
+                state.mark_dirty();
+                info!("CLI proof hook: opened 2D Glass Alt+Tab Switcher");
+                TimeoutAction::Drop
+            })
+            .map_err(|e| anyhow::anyhow!("failed to insert KMS alttab timer: {e}"))?;
+    }
+    if let Some(ms) = cfg.open_winp_after_ms {
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
+                state.shell.winp.open_or_cycle();
+                state.mark_dirty();
+                info!("CLI proof hook: opened 1:1 Win+P Projection Switcher");
+                TimeoutAction::Drop
+            })
+            .map_err(|e| anyhow::anyhow!("failed to insert KMS winp timer: {e}"))?;
+    }
+    if let Some(ms) = cfg.demo_notify_after_ms {
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
+                state.shell.dbus_bridge.push_notification(
+                    "Aero7 DWM",
+                    "Aero7 Glass Beta Ready",
+                    "Superbar, SNI Tray, Flyouts & Win7 LogonUI active on GTX 750 Ti",
+                    9000,
+                );
+                state.mark_dirty();
+                info!("CLI proof hook: pushed Balloon Notification Toast");
+                TimeoutAction::Drop
+            })
+            .map_err(|e| anyhow::anyhow!("failed to insert KMS notify timer: {e}"))?;
+    }
+    if let Some(ms) = cfg.demo_peek_after_ms {
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
+                let groups = state.compute_superbar_groups();
+                if let Some(g) = groups.iter().find(|g| g.is_running()) {
+                    state.shell.superbar.hovered_group_id = Some(g.group_id.clone());
+                }
+                state.mark_dirty();
+                info!("CLI proof hook: opened Multi-Window Aero Peek Thumbnail Bar");
+                TimeoutAction::Drop
+            })
+            .map_err(|e| anyhow::anyhow!("failed to insert KMS peek timer: {e}"))?;
+    }
+    if let Some(ms) = cfg.demo_lock_after_ms {
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
+                state.trigger_lock_screen(Some(3200));
+                info!("CLI proof hook: launched aero7-dwm-lock (ext-session-lock-v1)");
+                TimeoutAction::Drop
+            })
+            .map_err(|e| anyhow::anyhow!("failed to insert KMS lock timer: {e}"))?;
     }
     if let Some(ms) = cfg.open_flip3d_after_ms {
         event_loop
@@ -488,7 +575,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                     frames = state.frame_count,
                     rendered = state.damage.rendered_frames,
                     idle_skipped = state.damage.skipped_idle_frames,
-                    "exit-after-ms reached; shutting down bare-metal Aero7 DWM Alpha cleanly"
+                    "exit-after-ms reached; shutting down bare-metal Aero7 DWM Beta cleanly"
                 );
                 state.loop_signal.stop();
                 TimeoutAction::Drop
@@ -512,7 +599,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         frames = state.frame_count,
         rendered = state.damage.rendered_frames,
         idle_skipped = state.damage.skipped_idle_frames,
-        "Aero7 DWM Alpha Bare-Metal DRM/KMS exited cleanly"
+        "Aero7 DWM Beta Bare-Metal DRM/KMS exited cleanly"
     );
     Ok(())
 }
@@ -562,7 +649,7 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
             &rt.shaders,
             &mut rt.blur_pipeline,
             &mut rt.title_cache,
-            &mut rt.shell_ui,
+            &mut rt.shell_caches,
             &mut rt.wallpaper_cache,
             &mut rt.desktop_icons_cache,
             true,

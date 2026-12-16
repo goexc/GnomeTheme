@@ -68,6 +68,13 @@ pub struct LaunchConfig {
     pub open_flip3d_after_ms: Option<u64>,
     pub demo_maximize_after_ms: Option<u64>,
     pub demo_snap_left_after_ms: Option<u64>,
+    pub open_flyout_after_ms: Option<(String, u64)>,
+    pub open_alttab_after_ms: Option<u64>,
+    pub open_winp_after_ms: Option<u64>,
+    pub demo_notify_after_ms: Option<u64>,
+    pub demo_peek_after_ms: Option<u64>,
+    pub demo_search: Option<String>,
+    pub demo_lock_after_ms: Option<u64>,
     pub lang_override: Option<String>,
     pub wallpaper_override: Option<String>,
 }
@@ -85,6 +92,13 @@ impl Default for LaunchConfig {
             open_flip3d_after_ms: None,
             demo_maximize_after_ms: None,
             demo_snap_left_after_ms: None,
+            open_flyout_after_ms: None,
+            open_alttab_after_ms: None,
+            open_winp_after_ms: None,
+            demo_notify_after_ms: None,
+            demo_peek_after_ms: None,
+            demo_search: None,
+            demo_lock_after_ms: None,
             lang_override: None,
             wallpaper_override: None,
         }
@@ -139,6 +153,45 @@ impl LaunchConfig {
                 "--demo-snap-left-after-ms" => {
                     if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
                         cfg.demo_snap_left_after_ms = Some(v);
+                    }
+                }
+                "--open-flyout-after-ms" => {
+                    if let Some(raw) = iter.next() {
+                        if let Some((name, ms_s)) = raw.split_once(':') {
+                            if let Ok(ms) = ms_s.parse::<u64>() {
+                                cfg.open_flyout_after_ms = Some((name.to_string(), ms));
+                            }
+                        }
+                    }
+                }
+                "--open-alttab-after-ms" => {
+                    if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
+                        cfg.open_alttab_after_ms = Some(v);
+                    }
+                }
+                "--open-winp-after-ms" => {
+                    if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
+                        cfg.open_winp_after_ms = Some(v);
+                    }
+                }
+                "--demo-notify-after-ms" => {
+                    if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
+                        cfg.demo_notify_after_ms = Some(v);
+                    }
+                }
+                "--demo-peek-after-ms" => {
+                    if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
+                        cfg.demo_peek_after_ms = Some(v);
+                    }
+                }
+                "--demo-search" => {
+                    if let Some(v) = iter.next() {
+                        cfg.demo_search = Some(v);
+                    }
+                }
+                "--demo-lock-after-ms" => {
+                    if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
+                        cfg.demo_lock_after_ms = Some(v);
                     }
                 }
                 "--lang" => {
@@ -428,5 +481,34 @@ mod tests {
                 bottom: false,
             })
         );
+    }
+
+    #[test]
+    fn test_beta_cli_proof_flags_parsing() {
+        let cfg = LaunchConfig::parse_args(vec![
+            "aero7-dwm".into(),
+            "--kms".into(),
+            "--open-flyout-after-ms".into(),
+            "clock:2600".into(),
+            "--open-alttab-after-ms".into(),
+            "2800".into(),
+            "--open-winp-after-ms".into(),
+            "3000".into(),
+            "--demo-notify-after-ms".into(),
+            "2200".into(),
+            "--demo-peek-after-ms".into(),
+            "2400".into(),
+            "--demo-search".into(),
+            "firefox".into(),
+            "--demo-lock-after-ms".into(),
+            "2500".into(),
+        ]);
+        assert_eq!(cfg.open_flyout_after_ms, Some(("clock".into(), 2600)));
+        assert_eq!(cfg.open_alttab_after_ms, Some(2800));
+        assert_eq!(cfg.open_winp_after_ms, Some(3000));
+        assert_eq!(cfg.demo_notify_after_ms, Some(2200));
+        assert_eq!(cfg.demo_peek_after_ms, Some(2400));
+        assert_eq!(cfg.demo_search.as_deref(), Some("firefox"));
+        assert_eq!(cfg.demo_lock_after_ms, Some(2500));
     }
 }

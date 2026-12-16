@@ -1,7 +1,8 @@
-//! Shared Aero7 Glass personalization configuration (GSettings + TOML + env overrides).
+//! Shared Aero7 Glass personalization & Superbar configuration (GSettings + TOML + env overrides).
 //!
 //! Keeps `aero7-dwm` and the GNOME 49 Aero7 Control Panel 100% synchronized (ADR-0004 L15):
-//! glass tint color, glass opacity, 5-language UI setting, wallpaper URI/fit, and slideshow interval.
+//! glass tint color, glass opacity, 5-language UI setting, wallpaper URI/fit, slideshow interval,
+//! and Beta Superbar preferences (combine mode, edge docking, small icons, auto-hide, lock, pins).
 
 use std::{
     path::{Path, PathBuf},
@@ -39,6 +40,57 @@ impl WallpaperFit {
     }
 }
 
+/// Windows 7 Superbar button combine policy (Taskbar Properties).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CombineMode {
+    #[default]
+    AlwaysCombine,
+    CombineWhenFull,
+    NeverCombine,
+}
+
+impl CombineMode {
+    pub fn from_str(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "when-full" | "when_full" | "combine-when-full" | "1" => Self::CombineWhenFull,
+            "never" | "never-combine" | "2" => Self::NeverCombine,
+            _ => Self::AlwaysCombine,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::AlwaysCombine => Self::CombineWhenFull,
+            Self::CombineWhenFull => Self::NeverCombine,
+            Self::NeverCombine => Self::AlwaysCombine,
+        }
+    }
+}
+
+/// Superbar screen edge docking (Bottom default, Top supported cleanly).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TaskbarEdge {
+    #[default]
+    Bottom,
+    Top,
+}
+
+impl TaskbarEdge {
+    pub fn from_str(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "top" => Self::Top,
+            _ => Self::Bottom,
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Bottom => Self::Top,
+            Self::Top => Self::Bottom,
+        }
+    }
+}
+
 /// Live compositor & shell personalization state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AeroSettings {
@@ -50,6 +102,13 @@ pub struct AeroSettings {
     pub wallpaper_path: Option<PathBuf>,
     pub wallpaper_fit: WallpaperFit,
     pub slideshow_interval_secs: u64,
+    // Beta Track B1 Superbar controls
+    pub combine_mode: CombineMode,
+    pub taskbar_edge: TaskbarEdge,
+    pub small_icons: bool,
+    pub auto_hide_taskbar: bool,
+    pub taskbar_locked: bool,
+    pub idle_lock_secs: u64,
 }
 
 impl Default for AeroSettings {
@@ -63,11 +122,26 @@ impl Default for AeroSettings {
             wallpaper_path: None,
             wallpaper_fit: WallpaperFit::Fill,
             slideshow_interval_secs: 0,
+            combine_mode: CombineMode::AlwaysCombine,
+            taskbar_edge: TaskbarEdge::Bottom,
+            small_icons: false,
+            auto_hide_taskbar: false,
+            taskbar_locked: true,
+            idle_lock_secs: 0,
         }
     }
 }
 
 impl AeroSettings {
+    /// Effective visible taskbar height (`38px` in small-icons mode, else `taskbar_height` default `50px`).
+    pub fn effective_taskbar_height(&self) -> i32 {
+        if self.small_icons {
+            38
+        } else {
+            self.taskbar_height.clamp(38, 80)
+        }
+    }
+
     /// Load settings cleanly from shared GSettings -> `~/.config/aero7-dwm/config.toml` -> CLI/env overrides.
     pub fn load_with_overrides(
         lang_override: Option<&str>,
@@ -125,7 +199,7 @@ impl AeroSettings {
                 }
                 "taskbar_height" | "taskbar-height" => {
                     if let Ok(h) = val.parse::<i32>() {
-                        self.taskbar_height = h.clamp(36, 80);
+                        self.taskbar_height = h.clamp(38, 80);
                     }
                 }
                 "wallpaper_path" | "wallpaper" => {
@@ -137,6 +211,26 @@ impl AeroSettings {
                 "slideshow_interval_secs" => {
                     if let Ok(secs) = val.parse::<u64>() {
                         self.slideshow_interval_secs = secs;
+                    }
+                }
+                "combine_mode" | "taskbar-combine-mode" => {
+                    self.combine_mode = CombineMode::from_str(val);
+                }
+                "taskbar_edge" | "taskbar-position" => {
+                    self.taskbar_edge = TaskbarEdge::from_str(val);
+                }
+                "small_icons" | "taskbar-small-icons" => {
+                    self.small_icons = matches!(val, "true" | "1" | "yes");
+                }
+                "auto_hide_taskbar" | "taskbar-auto-hide" => {
+                    self.auto_hide_taskbar = matches!(val, "true" | "1" | "yes");
+                }
+                "taskbar_locked" | "taskbar-locked" => {
+                    self.taskbar_locked = matches!(val, "true" | "1" | "yes");
+                }
+                "idle_lock_secs" => {
+                    if let Ok(secs) = val.parse::<u64>() {
+                        self.idle_lock_secs = secs;
                     }
                 }
                 _ => {}
@@ -165,8 +259,23 @@ impl AeroSettings {
         }
         if let Some(th_s) = read_gsetting(schema, "taskbar-height") {
             if let Ok(th) = th_s.parse::<i32>() {
-                self.taskbar_height = th.clamp(36, 80);
+                self.taskbar_height = th.clamp(38, 80);
             }
+        }
+        if let Some(cm) = read_gsetting(schema, "taskbar-combine-mode") {
+            self.combine_mode = CombineMode::from_str(&cm);
+        }
+        if let Some(pos) = read_gsetting(schema, "taskbar-position") {
+            self.taskbar_edge = TaskbarEdge::from_str(&pos);
+        }
+        if let Some(si) = read_gsetting(schema, "taskbar-small-icons") {
+            self.small_icons = si == "true";
+        }
+        if let Some(ah) = read_gsetting(schema, "taskbar-auto-hide") {
+            self.auto_hide_taskbar = ah == "true";
+        }
+        if let Some(lk) = read_gsetting(schema, "taskbar-locked") {
+            self.taskbar_locked = lk == "true";
         }
         if let Some(uri) = read_gsetting("org.gnome.desktop.background", "picture-uri") {
             if let Some(path) = parse_file_uri(&uri) {
@@ -202,7 +311,7 @@ impl AeroSettings {
         (
             self.colorization_argb(),
             !self.enable_blur,
-            self.intensity_pct().min(100).max(1),
+            self.intensity_pct().clamp(1, 100),
         )
     }
 }
@@ -339,6 +448,12 @@ mod tests {
             taskbar_height = 50
             wallpaper_fit = "fit"
             slideshow_interval_secs = 300
+            combine_mode = "when_full"
+            taskbar_edge = "top"
+            small_icons = true
+            auto_hide_taskbar = true
+            taskbar_locked = false
+            idle_lock_secs = 600
             "##,
         );
         assert_eq!(s.language, Lang::Ja);
@@ -346,6 +461,13 @@ mod tests {
         assert_eq!(s.intensity_pct(), 75);
         assert_eq!(s.wallpaper_fit, WallpaperFit::Fit);
         assert_eq!(s.slideshow_interval_secs, 300);
+        assert_eq!(s.combine_mode, CombineMode::CombineWhenFull);
+        assert_eq!(s.taskbar_edge, TaskbarEdge::Top);
+        assert!(s.small_icons);
+        assert_eq!(s.effective_taskbar_height(), 38);
+        assert!(s.auto_hide_taskbar);
+        assert!(!s.taskbar_locked);
+        assert_eq!(s.idle_lock_secs, 600);
         let argb = s.colorization_argb();
         assert_eq!(argb & 0x00FF_FFFF, 0x0040_90E0);
     }
@@ -358,6 +480,10 @@ mod tests {
         assert_eq!(s.taskbar_height, 80);
         assert!(!s.enable_blur);
         assert!(s.colorization_tuple().1);
+        assert_eq!(CombineMode::AlwaysCombine.next(), CombineMode::CombineWhenFull);
+        assert_eq!(CombineMode::CombineWhenFull.next(), CombineMode::NeverCombine);
+        assert_eq!(CombineMode::NeverCombine.next(), CombineMode::AlwaysCombine);
+        assert_eq!(TaskbarEdge::Bottom.toggled(), TaskbarEdge::Top);
     }
 
     #[test]
