@@ -186,6 +186,8 @@ uniform float u_title_h;      // SSD titlebar height (36.0 px, or 0.0 for blur-o
 uniform float u_bezel;        // SSD side/bottom border thickness (9.0 px, or 0.0)
 uniform vec4 u_ext_margins;   // aero_dwm_v1 extended glass margins (left, right, top, bottom)
 uniform float u_has_ssd;      // 1.0 = draw SSD caption cluster & bevels, 0.0 = client blur-behind only
+uniform vec3 u_tint_rgb;      // Live Win7 glass tint color (ADR-0004 L15)
+uniform float u_tint_alpha;   // Live calibrated active glass tint alpha (Win7 SP1 default 0.2582)
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -252,10 +254,10 @@ void main() {
     vec3 backdropTransmit = vec3(0.915, 0.925, 0.935);
     vec3 transmitted = frostedBg * mix(backdropTransmit, activeTransmit, u_focused);
 
-    vec3 activeTint = vec3(0.200, 0.376, 0.784);   // RGB(51, 96, 200)
+    vec3 activeTint = u_tint_rgb;                  // Live calibrated Win7 tint (default RGB 51, 96, 200)
     vec3 backdropTint = vec3(0.698, 0.729, 0.769); // RGB(178, 186, 196)
     vec3 tintCol = mix(backdropTint, activeTint, u_focused);
-    float tintAlpha = mix(0.14, 0.34, u_focused);
+    float tintAlpha = mix(0.14, clamp(u_tint_alpha * 1.32, 0.14, 0.58), u_focused);
     vec3 rgb = transmitted * (1.0 - tintAlpha * 0.45) + tintCol * tintAlpha;
 
     // Vertical Win7 glass top sheen + subtle mid-titlebar glass crease
@@ -382,6 +384,8 @@ varying vec2 v_coords;
 uniform vec2 u_uv_min;
 uniform vec2 u_uv_size;
 uniform vec2 u_bar_size;
+uniform vec3 u_tint_rgb;
+uniform float u_tint_alpha;
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -396,9 +400,9 @@ void main() {
     float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
     vec3 frosted = mix(blurredBg, vec3(luma), 0.16);
 
-    // Calibrated Win7 Superbar smoked sapphire glass blend
-    vec3 tbTint = vec3(0.09, 0.24, 0.44);
-    vec3 rgb = mix(frosted, tbTint, 0.52);
+    // Calibrated Win7 Superbar smoked sapphire glass blend driven by live Aero7 tint
+    vec3 tbTint = u_tint_rgb * 0.56;
+    vec3 rgb = mix(frosted, tbTint, clamp(u_tint_alpha * 2.0, 0.32, 0.72));
 
     float topSheen = pow(max(0.0001, 1.0 - localUv.y), 1.9) * 0.22;
     float lowerSettle = smoothstep(0.45, 1.0, localUv.y) * 0.12;

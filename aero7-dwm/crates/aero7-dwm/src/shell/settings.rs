@@ -1,0 +1,393 @@
+//! Shared Aero7 Glass personalization configuration (GSettings + TOML + env overrides).
+//!
+//! Keeps `aero7-dwm` and the GNOME 49 Aero7 Control Panel 100% synchronized (ADR-0004 L15):
+//! glass tint color, glass opacity, 5-language UI setting, wallpaper URI/fit, and slideshow interval.
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
+
+use aero7_dwm_protocol::{
+    DEFAULT_WIN7_COLORIZATION_ARGB, DEFAULT_WIN7_INTENSITY_PCT, argb_from_hex_and_intensity,
+    rgb_f32_from_argb,
+};
+
+use crate::{config::AERO_TASKBAR_H_PX, shell::i18n::Lang};
+
+/// Wallpaper scaling mode matching Win7 Personalization Desktop Background options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WallpaperFit {
+    #[default]
+    Fill,
+    Fit,
+    Stretch,
+    Tile,
+    Center,
+}
+
+impl WallpaperFit {
+    pub fn from_str(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "fit" | "scaled" => Self::Fit,
+            "stretch" | "stretched" => Self::Stretch,
+            "tile" | "wallpaper" => Self::Tile,
+            "center" | "centered" => Self::Center,
+            _ => Self::Fill,
+        }
+    }
+}
+
+/// Live compositor & shell personalization state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AeroSettings {
+    pub language: Lang,
+    pub glass_tint_hex: String,
+    pub glass_opacity: f32,
+    pub enable_blur: bool,
+    pub taskbar_height: i32,
+    pub wallpaper_path: Option<PathBuf>,
+    pub wallpaper_fit: WallpaperFit,
+    pub slideshow_interval_secs: u64,
+}
+
+impl Default for AeroSettings {
+    fn default() -> Self {
+        Self {
+            language: Lang::from_env(),
+            glass_tint_hex: "#3360C8".to_string(),
+            glass_opacity: 0.62,
+            enable_blur: true,
+            taskbar_height: AERO_TASKBAR_H_PX,
+            wallpaper_path: None,
+            wallpaper_fit: WallpaperFit::Fill,
+            slideshow_interval_secs: 0,
+        }
+    }
+}
+
+impl AeroSettings {
+    /// Load settings cleanly from shared GSettings -> `~/.config/aero7-dwm/config.toml` -> CLI/env overrides.
+    pub fn load_with_overrides(
+        lang_override: Option<&str>,
+        wallpaper_override: Option<&str>,
+    ) -> Self {
+        let mut s = Self::default();
+        s.apply_gsettings();
+        if let Some(cfg_path) = user_config_path() {
+            if let Ok(content) = std::fs::read_to_string(&cfg_path) {
+                s.apply_toml_str(&content);
+            }
+        }
+        if let Ok(env_tint) = std::env::var("AERO7_DWM_TINT") {
+            if argb_from_hex_and_intensity(&env_tint, 62).is_some() {
+                s.glass_tint_hex = env_tint.trim().to_string();
+            }
+        }
+        if let Ok(env_wp) = std::env::var("AERO7_DWM_WALLPAPER") {
+            if !env_wp.trim().is_empty() {
+                s.wallpaper_path = Some(PathBuf::from(env_wp.trim()));
+            }
+        }
+        if let Some(l) = lang_override {
+            s.language = Lang::from_code(l);
+        }
+        if let Some(w) = wallpaper_override {
+            s.wallpaper_path = Some(PathBuf::from(w));
+        }
+        s
+    }
+
+    /// Lightweight zero-dependency TOML key=value parser for `~/.config/aero7-dwm/config.toml`.
+    pub fn apply_toml_str(&mut self, text: &str) {
+        for raw_line in text.lines() {
+            let line = strip_toml_comment(raw_line).trim();
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim().trim_matches('"').trim_matches('\'');
+            match key {
+                "language" | "theme-language" => self.language = Lang::from_code(val),
+                "glass_tint_hex" | "glass-tint-color" => {
+                    if argb_from_hex_and_intensity(val, 62).is_some() {
+                        self.glass_tint_hex = val.to_string();
+                    }
+                }
+                "glass_opacity" | "glass-opacity" => {
+                    if let Ok(f) = val.parse::<f32>() {
+                        self.glass_opacity = f.clamp(0.15, 0.95);
+                    }
+                }
+                "enable_blur" | "enable-blur" => {
+                    self.enable_blur = matches!(val, "true" | "1" | "yes");
+                }
+                "taskbar_height" | "taskbar-height" => {
+                    if let Ok(h) = val.parse::<i32>() {
+                        self.taskbar_height = h.clamp(36, 80);
+                    }
+                }
+                "wallpaper_path" | "wallpaper" => {
+                    if !val.is_empty() {
+                        self.wallpaper_path = Some(PathBuf::from(val));
+                    }
+                }
+                "wallpaper_fit" => self.wallpaper_fit = WallpaperFit::from_str(val),
+                "slideshow_interval_secs" => {
+                    if let Ok(secs) = val.parse::<u64>() {
+                        self.slideshow_interval_secs = secs;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Read shared `org.gnome.shell.extensions.aero7-glass` & desktop background GSettings (non-fatal).
+    pub fn apply_gsettings(&mut self) {
+        let schema = "org.gnome.shell.extensions.aero7-glass";
+        if let Some(lang) = read_gsetting(schema, "theme-language") {
+            self.language = Lang::from_code(&lang);
+        }
+        if let Some(tint) = read_gsetting(schema, "glass-tint-color") {
+            if argb_from_hex_and_intensity(&tint, 62).is_some() {
+                self.glass_tint_hex = tint;
+            }
+        }
+        if let Some(op_s) = read_gsetting(schema, "glass-opacity") {
+            if let Ok(op) = op_s.parse::<f32>() {
+                self.glass_opacity = op.clamp(0.15, 0.95);
+            }
+        }
+        if let Some(blur_s) = read_gsetting(schema, "enable-blur") {
+            self.enable_blur = blur_s == "true";
+        }
+        if let Some(th_s) = read_gsetting(schema, "taskbar-height") {
+            if let Ok(th) = th_s.parse::<i32>() {
+                self.taskbar_height = th.clamp(36, 80);
+            }
+        }
+        if let Some(uri) = read_gsetting("org.gnome.desktop.background", "picture-uri") {
+            if let Some(path) = parse_file_uri(&uri) {
+                if path.is_file() {
+                    self.wallpaper_path = Some(path);
+                }
+            }
+        }
+        if let Some(opt) = read_gsetting("org.gnome.desktop.background", "picture-options") {
+            self.wallpaper_fit = WallpaperFit::from_str(&opt);
+        }
+    }
+
+    pub fn intensity_pct(&self) -> u32 {
+        (self.glass_opacity.clamp(0.15, 0.95) * 100.0).round() as u32
+    }
+
+    pub fn colorization_argb(&self) -> u32 {
+        argb_from_hex_and_intensity(&self.glass_tint_hex, self.intensity_pct())
+            .unwrap_or(DEFAULT_WIN7_COLORIZATION_ARGB)
+    }
+
+    pub fn tint_rgb_f32(&self) -> [f32; 3] {
+        rgb_f32_from_argb(self.colorization_argb())
+    }
+
+    /// Equivalent optical active mask alpha calibrated around Win7 SP1 truth (`0.2582` at `0.62`).
+    pub fn active_tint_alpha(&self) -> f32 {
+        (0.2582 * (self.glass_opacity / 0.62)).clamp(0.08, 0.55)
+    }
+
+    pub fn colorization_tuple(&self) -> (u32, bool, u32) {
+        (
+            self.colorization_argb(),
+            !self.enable_blur,
+            self.intensity_pct().min(100).max(1),
+        )
+    }
+}
+
+/// Periodic non-blocking settings watcher for live Control Panel <-> `aero7-dwm` sync.
+pub struct SettingsWatcher {
+    last_poll: Instant,
+    poll_interval: Duration,
+    lang_override: Option<String>,
+    wallpaper_override: Option<String>,
+}
+
+impl SettingsWatcher {
+    pub fn new(lang_override: Option<String>, wallpaper_override: Option<String>) -> Self {
+        Self {
+            last_poll: Instant::now(),
+            poll_interval: Duration::from_secs(2),
+            lang_override,
+            wallpaper_override,
+        }
+    }
+
+    /// Returns `Some(new_settings)` if personalization changed since last check.
+    pub fn poll_if_due(&mut self, current: &AeroSettings) -> Option<AeroSettings> {
+        if self.last_poll.elapsed() < self.poll_interval {
+            return None;
+        }
+        self.last_poll = Instant::now();
+        let next = AeroSettings::load_with_overrides(
+            self.lang_override.as_deref(),
+            self.wallpaper_override.as_deref(),
+        );
+        if &next != current {
+            Some(next)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn user_home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
+pub fn user_config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user_home_dir().join(".config"));
+    Some(base.join("aero7-dwm").join("config.toml"))
+}
+
+/// Resolve an Aero7 or system executable cleanly without hardcoded user paths.
+pub fn resolve_bin_command(name: &str) -> String {
+    if Path::new(name).is_absolute() {
+        return name.to_string();
+    }
+    let home_bin = user_home_dir().join(".local").join("bin").join(name);
+    if home_bin.is_file() {
+        return home_bin.to_string_lossy().into_owned();
+    }
+    for prefix in ["/usr/local/bin", "/usr/bin"] {
+        let p = Path::new(prefix).join(name);
+        if p.is_file() {
+            return p.to_string_lossy().into_owned();
+        }
+    }
+    name.to_string()
+}
+
+pub fn parse_file_uri(uri: &str) -> Option<PathBuf> {
+    let cleaned = uri.trim().trim_matches('\'').trim_matches('"');
+    if let Some(rest) = cleaned.strip_prefix("file://") {
+        let decoded = rest.replace("%20", " ");
+        Some(PathBuf::from(decoded))
+    } else if cleaned.starts_with('/') {
+        Some(PathBuf::from(cleaned))
+    } else {
+        None
+    }
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    for (idx, ch) in line.char_indices() {
+        match ch {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '#' if !in_single && !in_double => return &line[..idx],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn read_gsetting(schema: &str, key: &str) -> Option<String> {
+    let out = Command::new("gsettings")
+        .args(["get", schema, key])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let trimmed = raw.trim_matches('\'').trim_matches('"').to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+#[allow(dead_code)]
+pub fn default_intensity_pct() -> u32 {
+    DEFAULT_WIN7_INTENSITY_PCT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_toml_settings_parsing_and_colorization() {
+        let mut s = AeroSettings::default();
+        s.apply_toml_str(
+            r##"
+            # Aero7 DWM config
+            language = "ja"
+            glass_tint_hex = "#4090E0"
+            glass_opacity = 0.75
+            enable_blur = true
+            taskbar_height = 50
+            wallpaper_fit = "fit"
+            slideshow_interval_secs = 300
+            "##,
+        );
+        assert_eq!(s.language, Lang::Ja);
+        assert_eq!(s.glass_tint_hex, "#4090E0");
+        assert_eq!(s.intensity_pct(), 75);
+        assert_eq!(s.wallpaper_fit, WallpaperFit::Fit);
+        assert_eq!(s.slideshow_interval_secs, 300);
+        let argb = s.colorization_argb();
+        assert_eq!(argb & 0x00FF_FFFF, 0x0040_90E0);
+    }
+
+    #[test]
+    fn test_settings_opacity_and_taskbar_clamping() {
+        let mut s = AeroSettings::default();
+        s.apply_toml_str("glass_opacity = 9.9\ntaskbar_height = 999\nenable_blur = false\n");
+        assert!((s.glass_opacity - 0.95).abs() < 1e-4);
+        assert_eq!(s.taskbar_height, 80);
+        assert!(!s.enable_blur);
+        assert!(s.colorization_tuple().1);
+    }
+
+    #[test]
+    fn test_settings_ignores_invalid_tint_and_comments() {
+        let mut s = AeroSettings::default();
+        let orig = s.glass_tint_hex.clone();
+        s.apply_toml_str("glass_tint_hex = \"not-hex\" # trailing comment\nunknown_key = 42\n");
+        assert_eq!(s.glass_tint_hex, orig);
+    }
+
+    #[test]
+    fn test_parse_file_uri_and_fit_variants() {
+        assert_eq!(
+            parse_file_uri("'file:///home/user/My%20Wallpaper.png'"),
+            Some(PathBuf::from("/home/user/My Wallpaper.png"))
+        );
+        assert_eq!(
+            parse_file_uri("/usr/share/backgrounds/aero7.png"),
+            Some(PathBuf::from("/usr/share/backgrounds/aero7.png"))
+        );
+        assert_eq!(parse_file_uri(""), None);
+        assert_eq!(WallpaperFit::from_str("zoom"), WallpaperFit::Fill);
+        assert_eq!(WallpaperFit::from_str("scaled"), WallpaperFit::Fit);
+        assert_eq!(WallpaperFit::from_str("stretched"), WallpaperFit::Stretch);
+        assert_eq!(WallpaperFit::from_str("centered"), WallpaperFit::Center);
+    }
+
+    #[test]
+    fn test_active_tint_alpha_calibrated_at_default() {
+        let s = AeroSettings::default();
+        assert!((s.active_tint_alpha() - 0.2582).abs() < 1e-4);
+    }
+}

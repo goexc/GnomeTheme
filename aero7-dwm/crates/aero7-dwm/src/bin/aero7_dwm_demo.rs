@@ -34,21 +34,8 @@ use wayland_protocols::xdg::{
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
 };
 
-/// Client-side bindings generated directly from `protocols/aero_dwm_v1.xml`.
-mod aero_dwm_client {
-    use wayland_client;
-    use wayland_client::protocol::*;
-
-    pub mod __interfaces {
-        use wayland_client::protocol::__interfaces::*;
-        wayland_scanner::generate_interfaces!("./protocols/aero_dwm_v1.xml");
-    }
-    use self::__interfaces::*;
-
-    wayland_scanner::generate_client_code!("./protocols/aero_dwm_v1.xml");
-}
-
-use aero_dwm_client::{aero_dwm_manager_v1, aero_dwm_surface_v1};
+/// Client-side bindings shared from the `aero7-dwm-protocol` workspace crate.
+use aero7_dwm_protocol::client::{aero_dwm_manager_v1, aero_dwm_surface_v1};
 
 const EXT_TOP_PX: i32 = 58;
 const DEFAULT_W: i32 = 760;
@@ -342,15 +329,17 @@ impl Dispatch<aero_dwm_surface_v1::AeroDwmSurfaceV1, ()> for DemoApp {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        let aero_dwm_surface_v1::Event::ColorizationChanged {
+        if let aero_dwm_surface_v1::Event::ColorizationChanged {
             argb,
             opaque_blend: _,
             intensity_pct,
-        } = event;
-        state.colorization_argb = argb;
-        state.intensity_pct = intensity_pct;
-        if state.configured {
-            state.redraw(qh);
+        } = event
+        {
+            state.colorization_argb = argb;
+            state.intensity_pct = intensity_pct;
+            if state.configured {
+                state.redraw(qh);
+            }
         }
     }
 }

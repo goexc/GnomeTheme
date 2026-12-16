@@ -87,6 +87,7 @@ from prefs import VALID_TABS, TaskMgrPrefs, load_prefs, save_prefs  # noqa: E402
 from win10_table import ColumnDef, TableRow, Win10Table, Win10TabStrip  # noqa: E402
 
 from aero7_window import (  # noqa: E402
+    DWM_FLAG_ALWAYS_ON_TOP,
     Aero7AppWindow,
     Aero7DialogWindow,
     Win32MenuPopover,
@@ -712,6 +713,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             custom_client=True,
             window_css_class="aero7-taskmgr-window",
             add_default_window_class=False,
+            dwm_window_flags=(DWM_FLAG_ALWAYS_ON_TOP if self._prefs.always_on_top else 0),
         )
         self.set_size_request(560, 400)
 
@@ -1021,7 +1023,10 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         return False
 
     def _apply_always_on_top(self) -> None:
-        """Apply Always on top via Wayland org.aero7.ShellBridge with X11 wmctrl fallback."""
+        """Apply Always on top via aero_dwm_v1 on aero7-dwm, or GNOME ShellBridge + X11 wmctrl fallback."""
+        dwm_updated = self.set_dwm_window_flags(always_on_top=bool(self.always_on_top))
+        if dwm_updated and self.is_dwm_native_glass_active():
+            return
         self._call_shell_bridge("SetWindowAbove", "(sb)", (APP_ID, bool(self.always_on_top)))
         try:
             surf = self.get_surface()
@@ -1106,7 +1111,9 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             except Exception:
                 pass
         self._sni_tray.show(self._t("app.title"), self._tray_tooltip_text())
-        self._call_shell_bridge("SetWindowSkipTaskbar", "(sb)", (APP_ID, True))
+        self.set_dwm_window_flags(skip_taskbar=True)
+        if not self.is_dwm_native_glass_active():
+            self._call_shell_bridge("SetWindowSkipTaskbar", "(sb)", (APP_ID, True))
         try:
             self.set_visible(False)
         except Exception:
@@ -1130,7 +1137,9 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         except Exception:
             pass
         self.present()
-        self._call_shell_bridge("SetWindowSkipTaskbar", "(sb)", (APP_ID, False))
+        self.set_dwm_window_flags(skip_taskbar=False, always_on_top=bool(self.always_on_top))
+        if not self.is_dwm_native_glass_active():
+            self._call_shell_bridge("SetWindowSkipTaskbar", "(sb)", (APP_ID, False))
         if self.always_on_top:
             if self._always_on_top_retry_id:
                 try:

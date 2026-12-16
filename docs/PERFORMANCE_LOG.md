@@ -34,6 +34,28 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [M-DWM-0.3 + M-DWM-1 (Milestone Alpha) — Cargo Workspace 拆包、空闲损伤跳过（0% GPU）、10 大原生 GTK4 应用 `aero_dwm_v1` 贯通与 Scheme I 真实壁纸/桌面图标] 2026-12-16
+
+#### 1. 构建、模块化与全仓双栈测试门禁（`aero7-dwm v0.4.0` + Track A2 桥接）
+- **Cargo Workspace 拆包（M-DWM-0.3）**：拆分为 `crates/aero7-dwm-protocol`（共享服务端/客户端绑定与几何/标志类型）与模块化 `crates/aero7-dwm`（`wm/`、`protocols/`、`shell/`、`render/`、`backend/`）；原 `state.rs`（`1,314L`）瘦身至 `573L`，全 Workspace 28 份 Rust 源码 **0 个 `>1200L` 巨石文件**、`0 .unwrap()`、`Cargo.lock` 锁定离线复现。
+- **Rust Workspace 单元测试与编译（AlmaLinux 10.3 原生 `rustc 1.97.1` + `smithay 0.7.0`）**：
+  - `cargo test --workspace --offline`：**`42/42` 单元测试全绿（`0.00s`，`36` in `aero7-dwm` + `6` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**，产出 `/usr/local/bin/aero7-dwm`（`11 MiB`）与 `/usr/local/bin/aero7-dwm-demo`（`998 KiB`）。
+- **GNOME 49 零回归与 Track A2 桥接测试**：
+  - `preflight.py --scope all --strict-i18n`：**PASSED (`errors=0, warnings=0`)**；`dwm_preflight.py`：**PASSED (`errors=0, warnings=0`)**；
+  - 新增 `tests/test_m_dwm1_alpha_bridge.py`（9/9）+ 全量原生应用回归（124/124）全绿；
+  - 裸金属 `tty2` GNOME 49 会话实机验证 `aero7_dwm_bridge.is_dwm_available() == False`（100% 静默退避），`remote_ops.ps1 -Action verify` **`PASSED (failures=0)`**。
+
+#### 2. 裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）三阶段 KMS 实测遥测
+- **Stage 1（Track A1 `DamageController` 空闲跳过 + Track A3 真实 BYOA 壁纸与 Win7 桌面图标）**：
+  - 自动读取共享 GSettings 壁纸 URI 并经 `OnceLock` `libgdk_pixbuf-2.0.so.0` 上传 `2560×1440` GPU 纹理（同时发现 `38` 张主题壁纸幻灯片池），桌面左上渲染 4 枚系统图标（`计算机 / 用户文件 / 网络 / 回收站`）及真实 50px 折射毛玻璃 Superbar；
+  - 实测 10 秒静态桌面仅渲染 **`4–5 帧`**、跳过 **`517–608`** 次无变化空转帧，`nvidia-smi` 连续 3 次采样均为 **`0% GPU`、`P8` 低功耗态、`21–22°C`、`202–230 MiB / 2048 MiB` 显存**（大幅优于 Alpha `< 2%` 空闲 GPU 门禁）。
+- **Stage 2 & 3（Track A2 10 大原生 GTK4 应用纯 stdlib `ctypes` `aero_dwm_v1` 实机贯通）**：
+  - 实机同屏启动 **资源管理器、控制面板、任务管理器（Win10 内部锁）、记事本、计算器** 及 **照片查看器、截图工具、运行、关闭 Windows**：
+    - 合成器日志精确记录 `aero7-explorer` 与 `aero7-control-panel` 绑定 `extend_frame_into_client_area(9, 9, 75, 9)`、其余原生应用与对话框绑定 `extend_frame_into_client_area(9, 9, 36, 9)`，无损 `2560×1440` 抓图实证 **75px 连续导航栏零接缝真双 Pass 毛玻璃实时折射背后壁纸与底层窗口**，且激活/失焦冷银玻璃分层精确无双框；
+    - 5 应用静态稳定态 `nvidia-smi` 回落至 **`0% GPU`、`278–293 MiB / 2048 MiB` 显存**（`idle_skipped=715–800`）；
+  - **动态高频压测（资源管理器 + XWayland 3D `glxgears` + 5 语双栏开始菜单）**：`glxgears` 稳锁 **`74.6 FPS`**（`75.148 / 73.998 FPS`），资源管理器 75px 毛玻璃导航栏实时折射旋转中的 3D 齿轮，`239 MiB / 2048 MiB` 显存、`16%` GPU；退出 `chvt 2` 后秒级恢复 GNOME 49 桌面且 5 项宿主机在线服务全部维持 `active`。
+
 ### [实验分支 `aero7-dwm/` PoC-2 + PoC-3 全阶段连续通关（GPU 动效 / 硬件 3D Flip 3D / 交互玻璃壳层 / 六窗异构生态压测）] 2026-12-15
 
 #### 1. 构建、回归与主线零耦合门禁（`aero7-dwm v0.3.0`）

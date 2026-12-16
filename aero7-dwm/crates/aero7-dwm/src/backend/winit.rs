@@ -32,8 +32,12 @@ use crate::{
         AeroShaders, build_frame_elements,
         anim::AeroSnapZone,
         blur::AeroBlurPipeline,
-        shell_ui::ShellUiCache,
         title_text::TitleTextCache,
+        wallpaper::WallpaperCache,
+    },
+    shell::{
+        desktop::DesktopIconsCache,
+        superbar::{ShellUiCache, current_clock_minute},
     },
     state::Aero7DwmState,
     xwayland::init_xwayland,
@@ -55,11 +59,11 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         display,
         &event_loop.handle(),
         event_loop.get_signal(),
-        cfg.socket_name.as_deref(),
+        &cfg,
     )?;
 
     let attrs = WindowAttributes::default()
-        .with_title("Aero7 DWM — PoC-1 (Multi-Pass FBO Glass + aero_dwm_v1 + XWayland)")
+        .with_title("Aero7 DWM — v0.4.0 Alpha (Scheme I Shell + aero_dwm_v1 + XWayland)")
         .with_inner_size(LogicalSize::new(
             cfg.nested_width as f64,
             cfg.nested_height as f64,
@@ -109,6 +113,8 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     let blur_pipeline = AeroBlurPipeline::new();
     let title_cache = TitleTextCache::new();
     let shell_ui = ShellUiCache::new();
+    let wallpaper_cache = WallpaperCache::new();
+    let desktop_icons_cache = DesktopIconsCache::new();
     let render_ctx = Rc::new(RefCell::new((
         backend,
         damage_tracker,
@@ -116,6 +122,8 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         blur_pipeline,
         title_cache,
         shell_ui,
+        wallpaper_cache,
+        desktop_icons_cache,
     )));
 
     // Queue requested CLI test clients and start XWayland (auto-flushes spawns once DISPLAY=:N is up)
@@ -223,7 +231,31 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         .insert_source(Timer::from_duration(Duration::from_millis(16)), move |_, _, state| {
             state.tick_animations();
             let mut ctx = render_ctx_tick.borrow_mut();
-            let (backend, damage_tracker, shaders, blur_pipeline, title_cache, shell_ui) = &mut *ctx;
+            let (
+                backend,
+                damage_tracker,
+                shaders,
+                blur_pipeline,
+                title_cache,
+                shell_ui,
+                wallpaper_cache,
+                desktop_icons_cache,
+            ) = &mut *ctx;
+
+            if state.wallpaper_next_requested {
+                state.wallpaper_next_requested = false;
+                if wallpaper_cache.advance_next() {
+                    state.mark_dirty();
+                }
+            }
+            if wallpaper_cache.tick_slideshow(state.shell.settings.slideshow_interval_secs) {
+                state.mark_dirty();
+            }
+
+            if !state.should_render_frame() {
+                state.damage.mark_idle_skipped();
+                return TimeoutAction::ToDuration(Duration::from_millis(16));
+            }
 
             let elements = build_frame_elements(
                 state,
@@ -233,6 +265,8 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                 blur_pipeline,
                 title_cache,
                 shell_ui,
+                wallpaper_cache,
+                desktop_icons_cache,
                 true,
                 false,
             );
@@ -275,6 +309,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                 warn!(?err, "Winit submit error");
             }
             state.frame_count += 1;
+            state.damage.mark_rendered(current_clock_minute());
 
             let elapsed = state.start_time.elapsed();
             for win in state.space.elements() {

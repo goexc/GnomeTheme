@@ -354,4 +354,63 @@ mod tests {
         }
         assert!((f.open_progress - 1.0).abs() < 1e-4);
     }
+
+    #[test]
+    fn test_window_opening_and_morph_animations_complete() {
+        let open = WindowAnim::opening();
+        let start = open.evaluate(Instant::now());
+        assert!(start.alpha >= 0.0 && start.alpha <= 1.0);
+        let after_open = open.evaluate(Instant::now() + std::time::Duration::from_millis(300));
+        assert!(after_open.finished);
+        assert!((after_open.alpha - 1.0).abs() < 1e-4);
+
+        let from = Rectangle::new(Point::from((100, 100)), Size::from((800, 500)));
+        let to = Rectangle::new(Point::from((0, 0)), Size::from((2560, 1390)));
+        let morph = WindowAnim::morph(from, to);
+        let done = morph.evaluate(Instant::now() + std::time::Duration::from_millis(260));
+        assert!(done.finished);
+        assert_eq!(done.morph_rect, Some(to));
+    }
+
+    #[test]
+    fn test_window_minimize_and_unminimize_glide() {
+        let win = Rectangle::new(Point::from((200, 140)), Size::from((900, 600)));
+        let slot = Rectangle::new(Point::from((140, 1390)), Size::from((150, 40)));
+        let min_a = WindowAnim::minimize(win, slot, true);
+        let min_end = min_a.evaluate(Instant::now() + std::time::Duration::from_millis(260));
+        assert!(min_end.finished);
+        assert!((min_end.alpha - 0.15).abs() < 0.02);
+
+        let unmin_a = WindowAnim::minimize(win, slot, false);
+        let unmin_end = unmin_a.evaluate(Instant::now() + std::time::Duration::from_millis(260));
+        assert!(unmin_end.finished);
+        assert!((unmin_end.alpha - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_csd_maximize_and_snap_rects_have_zero_ssd_inset() {
+        let out = Size::from((2560, 1440));
+        let csd_max = AeroSnapZone::Maximize.client_rect(out, false);
+        assert_eq!(csd_max.loc, Point::from((0, 0)));
+        assert_eq!(csd_max.size, Size::from((2560, 1440 - AERO_TASKBAR_H_PX)));
+        let csd_left = AeroSnapZone::LeftHalf.client_rect(out, false);
+        assert_eq!(csd_left.loc, Point::from((0, 0)));
+        assert_eq!(csd_left.size, Size::from((1280, 1440 - AERO_TASKBAR_H_PX)));
+    }
+
+    #[test]
+    fn test_flip3d_close_and_empty_deck_safe() {
+        let mut f = Flip3dState::default();
+        f.open(0);
+        assert_eq!(f.selected_idx, 0);
+        f.cycle(1, 0);
+        f.open(3);
+        f.close();
+        assert!(!f.active);
+        for _ in 0..20 {
+            f.step(16.0);
+        }
+        assert!(f.open_progress < 1e-3);
+        assert!(!f.is_visible());
+    }
 }

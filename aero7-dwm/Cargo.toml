@@ -1,35 +1,15 @@
-[package]
-name = "aero7-dwm"
-version = "0.3.0"
+[workspace]
+resolver = "2"
+members = [
+    "crates/aero7-dwm-protocol",
+    "crates/aero7-dwm",
+]
+default-members = ["crates/aero7-dwm"]
+
+[workspace.package]
+version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Experimental Windows 7 DWM-inspired Wayland compositor for AlmaLinux 10 (Smithay 0.7 + Multi-Pass FBO Frosted Glass + aero_dwm_v1 + XWayland + NVIDIA Explicit Sync)"
-default-run = "aero7-dwm"
-
-[dependencies]
-anyhow = "1.0"
-libloading = "0.8"
-smithay = { version = "0.7.0", default-features = false, features = [
-    "backend_winit",
-    "backend_drm",
-    "backend_gbm",
-    "backend_egl",
-    "backend_udev",
-    "backend_libinput",
-    "backend_session_libseat",
-    "renderer_gl",
-    "desktop",
-    "wayland_frontend",
-    "xwayland",
-    "use_system_lib",
-] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-wayland-backend = "0.3"
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
-wayland-scanner = "0.31"
-wayland-server = "0.31"
 
 [profile.release]
 opt-level = 3

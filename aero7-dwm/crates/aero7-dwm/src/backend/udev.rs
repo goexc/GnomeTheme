@@ -60,8 +60,12 @@ use crate::{
         AeroShaders, build_frame_elements,
         anim::AeroSnapZone,
         blur::AeroBlurPipeline,
-        shell_ui::ShellUiCache,
         title_text::TitleTextCache,
+        wallpaper::WallpaperCache,
+    },
+    shell::{
+        desktop::DesktopIconsCache,
+        superbar::{ShellUiCache, current_clock_minute},
     },
     state::Aero7DwmState,
     xwayland::init_xwayland,
@@ -87,12 +91,14 @@ struct KmsRuntime {
     blur_pipeline: AeroBlurPipeline,
     title_cache: TitleTextCache,
     shell_ui: ShellUiCache,
+    wallpaper_cache: WallpaperCache,
+    desktop_icons_cache: DesktopIconsCache,
     surfaces: HashMap<crtc::Handle, KmsSurface>,
     active: bool,
 }
 
 pub fn run(cfg: LaunchConfig) -> Result<()> {
-    info!("Starting Aero7 DWM PoC-1 (Bare-Metal DRM/KMS + FBO Glass + aero_dwm_v1 + XWayland + NVIDIA Explicit Sync)");
+    info!("Starting Aero7 DWM v0.4.0 Alpha (Bare-Metal DRM/KMS + Damage Skip + FBO Glass + Scheme I Shell + NVIDIA Explicit Sync)");
 
     let mut event_loop: EventLoop<Aero7DwmState> =
         EventLoop::try_new().context("failed to create calloop EventLoop")?;
@@ -103,7 +109,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         display,
         &event_loop.handle(),
         event_loop.get_signal(),
-        cfg.socket_name.as_deref(),
+        &cfg,
     )?;
 
     let (mut session, session_notifier) =
@@ -327,6 +333,8 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         blur_pipeline: AeroBlurPipeline::new(),
         title_cache: TitleTextCache::new(),
         shell_ui: ShellUiCache::new(),
+        wallpaper_cache: WallpaperCache::new(),
+        desktop_icons_cache: DesktopIconsCache::new(),
         surfaces,
         active: true,
     }));
@@ -347,9 +355,11 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     let udev_backend = UdevBackend::new(&seat_name).context("UdevBackend::new failed")?;
     event_loop
         .handle()
-        .insert_source(udev_backend, |event, _, _state| match event {
+        .insert_source(udev_backend, |event, _, state| match event {
             UdevEvent::Changed { device_id } => {
-                info!(?device_id, "Udev DRM hotplug event received");
+                info!(?device_id, "Udev DRM hotplug event received; re-laying out outputs & waking damage tracker");
+                state.relayout_outputs();
+                state.damage.force_warmup(3);
             }
             _ => {}
         })
@@ -359,7 +369,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     let mut libinput_session = libinput_ctx;
     event_loop
         .handle()
-        .insert_source(session_notifier, move |event, _, _state| match event {
+        .insert_source(session_notifier, move |event, _, state| match event {
             SessionEvent::PauseSession => {
                 info!("LibSeat PauseSession (VT switch away)");
                 libinput_session.suspend();
@@ -379,6 +389,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                     surf.pending_vblank = false;
                 }
                 rt.active = true;
+                state.damage.force_warmup(4);
             }
         })
         .map_err(|e| anyhow::anyhow!("failed to insert LibSeatSessionNotifier: {e}"))?;
@@ -423,6 +434,7 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
             .handle()
             .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
                 state.start_menu_open = true;
+                state.mark_dirty();
                 info!("CLI proof hook: opened 2-column Glass Start Menu on bare-metal KMS");
                 TimeoutAction::Drop
             })
@@ -474,7 +486,9 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
             .insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
                 info!(
                     frames = state.frame_count,
-                    "exit-after-ms reached; shutting down bare-metal Aero7 DWM PoC-1 cleanly"
+                    rendered = state.damage.rendered_frames,
+                    idle_skipped = state.damage.skipped_idle_frames,
+                    "exit-after-ms reached; shutting down bare-metal Aero7 DWM Alpha cleanly"
                 );
                 state.loop_signal.stop();
                 TimeoutAction::Drop
@@ -494,7 +508,12 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         .context("KMS event loop terminated with error")?;
 
     state.cleanup_children();
-    info!(frames = state.frame_count, "Aero7 DWM PoC-1 Bare-Metal DRM/KMS exited cleanly");
+    info!(
+        frames = state.frame_count,
+        rendered = state.damage.rendered_frames,
+        idle_skipped = state.damage.skipped_idle_frames,
+        "Aero7 DWM Alpha Bare-Metal DRM/KMS exited cleanly"
+    );
     Ok(())
 }
 
@@ -504,6 +523,26 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
     }
     state.tick_animations();
 
+    if state.wallpaper_next_requested {
+        state.wallpaper_next_requested = false;
+        if rt.wallpaper_cache.advance_next() {
+            state.mark_dirty();
+        }
+    }
+    if rt
+        .wallpaper_cache
+        .tick_slideshow(state.shell.settings.slideshow_interval_secs)
+    {
+        state.mark_dirty();
+    }
+
+    // Track A1: Event-driven idle GPU skip (skips blur FBO + DRM pageflip when scene is clean -> <2% idle GPU!)
+    if !state.should_render_frame() {
+        state.damage.mark_idle_skipped();
+        return;
+    }
+
+    let mut any_output_rendered = false;
     let crtcs: Vec<crtc::Handle> = rt.surfaces.keys().copied().collect();
     for crtc in crtcs {
         let should_render = rt
@@ -524,6 +563,8 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
             &mut rt.blur_pipeline,
             &mut rt.title_cache,
             &mut rt.shell_ui,
+            &mut rt.wallpaper_cache,
+            &mut rt.desktop_icons_cache,
             true,
             true,
         );
@@ -542,6 +583,7 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
             FrameFlags::empty(),
         ) {
             Ok(res) => {
+                any_output_rendered = true;
                 if !res.is_empty {
                     match surf.compositor.queue_frame(()) {
                         Ok(()) => {
@@ -568,6 +610,9 @@ fn render_all_kms_outputs(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
                 |_, _| Some(output.clone()),
             );
         }
+    }
+    if any_output_rendered {
+        state.damage.mark_rendered(current_clock_minute());
     }
     state.flush_clients();
 }

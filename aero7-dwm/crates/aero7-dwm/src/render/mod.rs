@@ -7,8 +7,8 @@
 pub mod anim;
 pub mod blur;
 pub mod shaders;
-pub mod shell_ui;
 pub mod title_text;
+pub mod wallpaper;
 
 use std::time::Instant;
 
@@ -18,11 +18,12 @@ use smithay::{
         element::{
             AsRenderElements, Kind,
             memory::MemoryRenderBufferRenderElement,
-            surface::WaylandSurfaceRenderElement,
+            surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             texture::{TextureBuffer, TextureRenderElement},
         },
         gles::{
-            GlesPixelProgram, GlesRenderer, GlesTexProgram, Uniform, UniformName, UniformType,
+            GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName,
+            UniformType,
             element::{PixelShaderElement, TextureShaderElement},
         },
     },
@@ -40,8 +41,12 @@ use crate::{
     },
     render::{
         blur::{AERO_SHADOW_PAD_PX, AeroBlurPipeline, THUMB_H, THUMB_W},
-        shell_ui::{ShellUiCache, StartMenuHit, hit_test_start_menu, start_menu_rect},
         title_text::TitleTextCache,
+        wallpaper::WallpaperCache,
+    },
+    shell::{
+        desktop::DesktopIconsCache,
+        superbar::{ShellUiCache, StartMenuHit, hit_test_start_menu, start_menu_rect},
     },
     state::Aero7DwmState,
 };
@@ -51,6 +56,7 @@ render_elements! {
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
     Shader=PixelShaderElement,
     TexShader=TextureShaderElement,
+    Texture=TextureRenderElement<GlesTexture>,
     Title=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
@@ -118,6 +124,8 @@ impl AeroShaders {
                 UniformName::new("u_bezel", UniformType::_1f),
                 UniformName::new("u_ext_margins", UniformType::_4f),
                 UniformName::new("u_has_ssd", UniformType::_1f),
+                UniformName::new("u_tint_rgb", UniformType::_3f),
+                UniformName::new("u_tint_alpha", UniformType::_1f),
             ],
         )?;
         let aero_taskbar = renderer.compile_custom_texture_shader(
@@ -126,6 +134,8 @@ impl AeroShaders {
                 UniformName::new("u_uv_min", UniformType::_2f),
                 UniformName::new("u_uv_size", UniformType::_2f),
                 UniformName::new("u_bar_size", UniformType::_2f),
+                UniformName::new("u_tint_rgb", UniformType::_3f),
+                UniformName::new("u_tint_alpha", UniformType::_1f),
             ],
         )?;
         let aero_glass_panel = renderer.compile_custom_texture_shader(
@@ -225,6 +235,40 @@ fn push_blurred_glass_panel(
     )));
 }
 
+/// Helper pushing either the real PNG/BYOA GPU wallpaper texture or procedural aurora shader.
+fn push_wallpaper_element(
+    elements: &mut Vec<AeroRenderElements>,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    wallpaper_tex: Option<&GlesTexture>,
+    out_size: Size<i32, smithay::utils::Logical>,
+    scale: f64,
+) {
+    if let Some(wp_tex) = wallpaper_tex {
+        let tex_buf = TextureBuffer::from_texture(renderer, wp_tex.clone(), 1, Transform::Normal, None);
+        let src = Rectangle::from_size(Size::from((out_size.w as f64, out_size.h as f64)));
+        let el = TextureRenderElement::from_texture_buffer(
+            Point::from((0.0, 0.0)).to_physical(scale),
+            &tex_buf,
+            Some(1.0),
+            Some(src),
+            Some(out_size),
+            Kind::Unspecified,
+        );
+        elements.push(AeroRenderElements::Texture(el));
+    } else {
+        let bg_area = Rectangle::new(Point::from((0, 0)), out_size);
+        elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
+            shaders.wallpaper.clone(),
+            bg_area,
+            Some(vec![bg_area]),
+            1.0,
+            vec![],
+            Kind::Unspecified,
+        )));
+    }
+}
+
 /// Build the full front-to-back render list for a given output.
 #[allow(clippy::too_many_arguments)]
 pub fn build_frame_elements(
@@ -235,6 +279,8 @@ pub fn build_frame_elements(
     blur_pipeline: &mut AeroBlurPipeline,
     title_cache: &mut TitleTextCache,
     shell_ui: &mut ShellUiCache,
+    wallpaper_cache: &mut WallpaperCache,
+    desktop_icons_cache: &mut DesktopIconsCache,
     draw_software_cursor: bool,
     enable_fbo_blur: bool,
 ) -> Vec<AeroRenderElements> {
@@ -244,9 +290,73 @@ pub fn build_frame_elements(
         .unwrap_or_else(|| Rectangle::from_size(Size::from((1600, 960))));
     let scale = output.current_scale().fractional_scale();
     let now = Instant::now();
+    let tint_rgb = state.shell.settings.tint_rgb_f32();
+    let tint_alpha = state.shell.settings.active_tint_alpha();
 
-    let prepared_blurs = if enable_fbo_blur {
-        match blur_pipeline.prepare_frame(state, renderer, output, shaders) {
+    let mut elements: Vec<AeroRenderElements> = Vec::with_capacity(64);
+
+    // 0. Exclusive `ext-session-lock-v1` Lock Screen Mode (zero normal windows or shell leaked!)
+    if state.session_lock.is_locked() {
+        if draw_software_cursor {
+            let cursor_area = Rectangle::new(
+                Point::from((
+                    state.pointer_location.x.round() as i32 - out_geo.loc.x,
+                    state.pointer_location.y.round() as i32 - out_geo.loc.y,
+                )),
+                Size::from((24, 24)),
+            );
+            elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
+                shaders.cursor.clone(),
+                cursor_area,
+                None,
+                1.0,
+                vec![],
+                Kind::Cursor,
+            )));
+        }
+        if let Some(lock_surf) = state
+            .session_lock
+            .surface_for_output(&output.name())
+            .or_else(|| state.session_lock.first_surface())
+        {
+            let lock_elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                render_elements_from_surface_tree(
+                    renderer,
+                    lock_surf.wl_surface(),
+                    Point::from((0, 0)),
+                    scale,
+                    1.0,
+                    Kind::Unspecified,
+                );
+            for el in lock_elems {
+                elements.push(AeroRenderElements::Surface(el));
+            }
+        }
+        let wp_tex = wallpaper_cache
+            .get_or_load(
+                renderer,
+                state.shell.settings.wallpaper_path.as_deref(),
+                out_geo.size,
+                state.shell.settings.wallpaper_fit,
+            )
+            .cloned();
+        push_wallpaper_element(&mut elements, renderer, shaders, wp_tex.as_ref(), out_geo.size, scale);
+        return elements;
+    }
+
+    // Load real PNG/JPG/BYOA desktop wallpaper texture (cached in VRAM)
+    let wallpaper_tex = wallpaper_cache
+        .get_or_load(
+            renderer,
+            state.shell.settings.wallpaper_path.as_deref(),
+            out_geo.size,
+            state.shell.settings.wallpaper_fit,
+        )
+        .cloned();
+
+    let effective_blur = enable_fbo_blur && state.shell.settings.enable_blur;
+    let prepared_blurs = if effective_blur {
+        match blur_pipeline.prepare_frame(state, renderer, output, shaders, wallpaper_tex.as_ref()) {
             Ok(b) => Some(b),
             Err(err) => {
                 if state.frame_count < 3 {
@@ -259,14 +369,12 @@ pub fn build_frame_elements(
         None
     };
 
-    let mut elements: Vec<AeroRenderElements> = Vec::with_capacity(64);
-
     // 1. Topmost: Software Aero7 pointer arrow
     if draw_software_cursor {
         let cursor_area = Rectangle::new(
             Point::from((
-                state.pointer_location.x.round() as i32,
-                state.pointer_location.y.round() as i32,
+                state.pointer_location.x.round() as i32 - out_geo.loc.x,
+                state.pointer_location.y.round() as i32 - out_geo.loc.y,
             )),
             Size::from((24, 24)),
         );
@@ -278,6 +386,23 @@ pub fn build_frame_elements(
             vec![],
             Kind::Cursor,
         )));
+    }
+
+    // 1a. Win7 Desktop Right-Click Context Menu (when open)
+    if let Some(ref ctx_menu) = state.shell.context_menu {
+        if let Some(ctx_buf) = shell_ui.desktop_context_menu_overlay(ctx_menu, state.shell.settings.language) {
+            if let Ok(ctx_el) = MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                ctx_menu.origin.to_f64().to_physical(scale),
+                ctx_buf,
+                Some(1.0),
+                None,
+                None,
+                Kind::Unspecified,
+            ) {
+                elements.push(AeroRenderElements::Title(ctx_el));
+            }
+        }
     }
 
     // 1b. External `wlr-layer-shell` Overlay/Top surfaces (PoC-3 protocol support!)
@@ -298,14 +423,19 @@ pub fn build_frame_elements(
         }
     }
 
-    // 2. Interactive 2-Column Frosted Glass Start Menu (if open)
+    // 2. Interactive 2-Column 5-Language Frosted Glass Start Menu (if open)
     if state.start_menu_open {
         let mrect = start_menu_rect(out_geo.size);
-        let hovered_item = match hit_test_start_menu(state.pointer_location, out_geo.size) {
-            StartMenuHit::LaunchIndex(idx) => Some(idx),
-            _ => None,
+        let (hovered_item, hovered_place) = match hit_test_start_menu(state.pointer_location, out_geo.size) {
+            StartMenuHit::LaunchIndex(idx) => (Some(idx), None),
+            StartMenuHit::PlaceIndex(idx) => (None, Some(idx)),
+            _ => (None, None),
         };
-        if let Some(menu_buf) = shell_ui.start_menu_overlay(hovered_item) {
+        if let Some(menu_buf) = shell_ui.start_menu_overlay(
+            hovered_item,
+            hovered_place,
+            state.shell.settings.language,
+        ) {
             if let Ok(menu_el) = MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
                 mrect.loc.to_f64().to_physical(scale),
@@ -481,6 +611,8 @@ pub fn build_frame_elements(
                     "u_bar_size",
                     [taskbar_area.size.w as f32, taskbar_area.size.h as f32],
                 ),
+                Uniform::new("u_tint_rgb", tint_rgb),
+                Uniform::new("u_tint_alpha", tint_alpha),
             ],
         )));
     } else {
@@ -558,16 +690,8 @@ pub fn build_frame_elements(
                 }
             }
 
-            // Bottommost wallpaper beneath Flip 3D deck
-            let bg_area = Rectangle::new(Point::from((0, 0)), out_geo.size);
-            elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
-                shaders.wallpaper.clone(),
-                bg_area,
-                Some(vec![bg_area]),
-                1.0,
-                vec![],
-                Kind::Unspecified,
-            )));
+            // Bottommost real PNG/BYOA wallpaper beneath Flip 3D deck
+            push_wallpaper_element(&mut elements, renderer, shaders, wallpaper_tex.as_ref(), out_geo.size, scale);
             return elements;
         }
     }
@@ -745,6 +869,8 @@ pub fn build_frame_elements(
                             ),
                             Uniform::new("u_ext_margins", ext_margins),
                             Uniform::new("u_has_ssd", if uses_ssd { 1.0f32 } else { 0.0f32 }),
+                            Uniform::new("u_tint_rgb", tint_rgb),
+                            Uniform::new("u_tint_alpha", tint_alpha),
                         ],
                     )));
                 }
@@ -786,16 +912,23 @@ pub fn build_frame_elements(
         }
     }
 
-    // 6. Bottommost: Win7 Aurora Desktop Wallpaper
-    let bg_area = Rectangle::new(Point::from((0, 0)), out_geo.size);
-    elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
-        shaders.wallpaper.clone(),
-        bg_area,
-        Some(vec![bg_area]),
-        1.0,
-        vec![],
-        Kind::Unspecified,
-    )));
+    // 5d. Scheme I Win7 Desktop Icons Overlay (above wallpaper, below all windows)
+    if let Some(desk_buf) = desktop_icons_cache.render_overlay(&state.shell.desktop, out_geo.size) {
+        if let Ok(desk_el) = MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            Point::from((0.0, 0.0)).to_physical(scale),
+            desk_buf,
+            Some(1.0),
+            None,
+            None,
+            Kind::Unspecified,
+        ) {
+            elements.push(AeroRenderElements::Title(desk_el));
+        }
+    }
+
+    // 6. Bottommost: Real PNG/BYOA Desktop Wallpaper (with procedural Win7 Aurora fallback)
+    push_wallpaper_element(&mut elements, renderer, shaders, wallpaper_tex.as_ref(), out_geo.size, scale);
 
     elements
 }

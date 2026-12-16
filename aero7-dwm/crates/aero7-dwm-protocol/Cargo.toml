@@ -1,0 +1,12 @@
+[package]
+name = "aero7-dwm-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared aero_dwm_v1 Wayland protocol bindings (server + client) and Win7 DWM margin/flag types"
+
+[dependencies]
+wayland-backend = "0.3"
+wayland-client = "0.31"
+wayland-scanner = "0.31"
+wayland-server = "0.31"

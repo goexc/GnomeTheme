@@ -22,17 +22,28 @@ DWM_ROOT = REPO_ROOT / "aero7-dwm"
 
 def check_cargo_toml() -> tuple[int, int]:
     fails = warns = 0
-    cargo = DWM_ROOT / "Cargo.toml"
-    if not cargo.is_file():
-        print(f"[FAIL] Missing {cargo}")
+    root_cargo = DWM_ROOT / "Cargo.toml"
+    if not root_cargo.is_file():
+        print(f"[FAIL] Missing {root_cargo}")
         return 1, 0
-    txt = cargo.read_text(encoding="utf-8")
+    root_txt = root_cargo.read_text(encoding="utf-8")
+    crate_cargo = DWM_ROOT / "crates" / "aero7-dwm" / "Cargo.toml"
+    proto_cargo = DWM_ROOT / "crates" / "aero7-dwm-protocol" / "Cargo.toml"
+    if "[workspace]" in root_txt:
+        for req_file in (crate_cargo, proto_cargo):
+            if not req_file.is_file():
+                fails += 1
+                print(f"[FAIL] Workspace missing member Cargo.toml: {req_file}")
+        txt = crate_cargo.read_text(encoding="utf-8") if crate_cargo.is_file() else ""
+    else:
+        txt = root_txt
     for req in ('name = "aero7-dwm"', "smithay", "backend_drm", "backend_gbm", "backend_egl", "backend_winit", "xwayland"):
         if req not in txt:
             fails += 1
             print(f"[FAIL] Cargo.toml missing required entry/feature: {req}")
     if fails == 0:
-        print("[OK]   Cargo.toml package & Smithay dual-backend/XWayland features")
+        mode = "Cargo Workspace (aero7-dwm + aero7-dwm-protocol)" if "[workspace]" in root_txt else "Single Crate"
+        print(f"[OK]   {mode} & Smithay dual-backend/XWayland features")
     return fails, warns
 
 
@@ -89,10 +100,11 @@ def check_desktop_and_lf() -> tuple[int, int]:
 
 def check_rust_sources_and_shaders() -> tuple[int, int]:
     fails = warns = 0
-    src_dir = DWM_ROOT / "src"
-    rs_files = sorted(src_dir.rglob("*.rs")) if src_dir.is_dir() else []
+    crates_dir = DWM_ROOT / "crates"
+    src_dir = crates_dir if crates_dir.is_dir() else (DWM_ROOT / "src")
+    rs_files = sorted(p for p in src_dir.rglob("*.rs") if "target" not in p.parts) if src_dir.is_dir() else []
     if not rs_files:
-        print("[FAIL] No Rust source files found in aero7-dwm/src/")
+        print(f"[FAIL] No Rust source files found in {src_dir}")
         return 1, 0
 
     all_text = []

@@ -31,7 +31,8 @@ use smithay::{
 use crate::{
     config::{AERO_BEZEL_PX, AERO_CORNER_RADIUS_PX, AERO_TITLEBAR_H_PX, SsdFrameGeometry},
     render::AeroShaders,
-    state::{Aero7DwmState, AeroWindowKey},
+    state::Aero7DwmState,
+    wm::AeroWindowKey,
 };
 
 /// Outer drop-shadow padding around every Win7 Aero Glass window frame (logical px).
@@ -305,6 +306,7 @@ impl AeroBlurPipeline {
         renderer: &mut GlesRenderer,
         output: &Output,
         shaders: &AeroShaders,
+        wallpaper_tex: Option<&GlesTexture>,
     ) -> Result<PreparedGlassBlurs> {
         let out_geo = state
             .space
@@ -342,26 +344,47 @@ impl AeroBlurPipeline {
         let half_phys = Size::from((half_size.w, half_size.h));
         let full_half_damage = [Rectangle::from_size(half_phys)];
 
-        // 1. Render Win7 Aurora wallpaper into `scene_tex`
+        // 1. Render real PNG/BYOA desktop wallpaper (or procedural Win7 Aurora fallback) into `scene_tex`
         {
             let scene_tex = self.scene_tex.as_mut().expect("scene_tex allocated");
-            let bg_el = PixelShaderElement::new(
-                shaders.wallpaper.clone(),
-                Rectangle::new(Point::from((0, 0)), out_geo.size),
-                None,
-                1.0,
-                vec![],
-                Kind::Unspecified,
-            );
             let mut fb = renderer.bind(scene_tex).context("bind scene_tex wallpaper failed")?;
             let mut frame = renderer
                 .render(&mut fb, half_phys, Transform::Normal)
                 .context("render scene_tex wallpaper failed")?;
-            let src = bg_el.src();
-            let dst = bg_el.geometry(half_scale);
-            bg_el
-                .draw(&mut frame, src, dst, &full_half_damage, &[])
-                .context("draw wallpaper to scene_tex failed")?;
+            if let Some(wp_tex) = wallpaper_tex {
+                let src_rect = Rectangle::from_size(Size::from((
+                    out_geo.size.w.max(1) as f64,
+                    out_geo.size.h.max(1) as f64,
+                )));
+                let dst_rect = Rectangle::from_size(half_phys);
+                frame
+                    .render_texture_from_to(
+                        wp_tex,
+                        src_rect,
+                        dst_rect,
+                        &[dst_rect],
+                        &[],
+                        Transform::Normal,
+                        1.0,
+                        None,
+                        &[],
+                    )
+                    .context("blit real wallpaper to scene_tex failed")?;
+            } else {
+                let bg_el = PixelShaderElement::new(
+                    shaders.wallpaper.clone(),
+                    Rectangle::new(Point::from((0, 0)), out_geo.size),
+                    None,
+                    1.0,
+                    vec![],
+                    Kind::Unspecified,
+                );
+                let src = bg_el.src();
+                let dst = bg_el.geometry(half_scale);
+                bg_el
+                    .draw(&mut frame, src, dst, &full_half_damage, &[])
+                    .context("draw wallpaper to scene_tex failed")?;
+            }
             let _ = frame.finish().context("finish wallpaper scene_tex failed")?;
         }
 

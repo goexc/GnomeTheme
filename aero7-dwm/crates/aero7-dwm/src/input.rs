@@ -1,12 +1,13 @@
 //! Unified input event dispatcher shared by Winit (nested) and Libinput (bare-metal KMS).
 //!
-//! PoC-2 / PoC-3 interactive capabilities:
-//!   - 8-direction interactive SSD border resizing (Wayland + XWayland)
-//!   - Titlebar dragging + drag-to-edge Aero Snap preview & commit
-//!   - Interactive Win7 Superbar (Start Orb, clickable window pills, Aero Peek hover, Show Desktop)
-//!   - Interactive 2-column Glass Start Menu launcher clicks
-//!   - Hardware 3D Perspective Flip 3D (`Super+Tab` / arrows / scroll / Enter / Esc)
-//!   - Full Win7 shortcuts: `Super+Left/Right/Up/Down`, `Super+D`, `Super+Tab`, `Alt+Tab`, `Alt+F4`, `Super+Q`
+//! Alpha capabilities:
+//!   - Activity pings to `ext-idle-notify-v1` + `DamageController::mark_dirty()`
+//!   - Exclusive lock-surface input isolation during `ext-session-lock-v1`
+//!   - Multi-output pointer clamping + `zwp-relative-pointer-v1` relative delta forwarding
+//!   - Scheme I Win7 Desktop Icons (click, double-click launch, drag grid-snap, rubber-band, right-click menu)
+//!   - 8-dir SSD resize, titlebar drag + Aero Snap, Superbar, 2-column 5-lang Start Menu, Flip 3D
+
+use std::time::Instant;
 
 use smithay::{
     backend::input::{
@@ -16,7 +17,7 @@ use smithay::{
     desktop::WindowSurface,
     input::{
         keyboard::{FilterResult, Keysym},
-        pointer::{AxisFrame, ButtonEvent, MotionEvent},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
     },
     utils::{Point, Rectangle, SERIAL_COUNTER, Size},
 };
@@ -24,19 +25,25 @@ use tracing::info;
 
 use crate::{
     config::SsdHitRegion,
-    render::{
-        anim::AeroSnapZone,
-        shell_ui::{
+    render::anim::AeroSnapZone,
+    shell::{
+        desktop::{ContextMenuAction, DesktopContextMenu},
+        settings::resolve_bin_command,
+        superbar::{
             START_MENU_ITEMS, StartMenuHit, TaskbarHit, hit_test_start_menu, hit_test_taskbar,
+            resolve_place_command,
         },
     },
-    state::{ActiveWindowDrag, ActiveWindowResize, Aero7DwmState},
+    state::Aero7DwmState,
+    wm::{ActiveWindowDrag, ActiveWindowResize, layout::clamp_point_to_outputs},
 };
 
-/// Left mouse button Linux evdev code (`BTN_LEFT = 0x110`).
+/// Linux evdev mouse button codes.
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 
 pub fn process_input_event<B: InputBackend>(state: &mut Aero7DwmState, event: InputEvent<B>) {
+    state.notify_user_activity();
     match event {
         InputEvent::Keyboard { event } => handle_keyboard::<B>(state, event),
         InputEvent::PointerMotion { event } => handle_pointer_motion::<B>(state, event),
@@ -50,13 +57,45 @@ pub fn process_input_event<B: InputBackend>(state: &mut Aero7DwmState, event: In
 }
 
 fn clamp_pointer(state: &mut Aero7DwmState) {
-    let out = state.primary_output_size();
-    state.pointer_location.x = state.pointer_location.x.clamp(0.0, (out.w - 1).max(0) as f64);
-    state.pointer_location.y = state.pointer_location.y.clamp(0.0, (out.h - 1).max(0) as f64);
+    let rects = state.all_output_rects();
+    if rects.is_empty() {
+        let out = state.primary_output_size();
+        state.pointer_location.x = state.pointer_location.x.clamp(0.0, (out.w - 1).max(0) as f64);
+        state.pointer_location.y = state.pointer_location.y.clamp(0.0, (out.h - 1).max(0) as f64);
+    } else {
+        state.pointer_location = clamp_point_to_outputs(state.pointer_location, &rects);
+    }
 }
 
-fn update_pointer_focus_and_motion(state: &mut Aero7DwmState, time_msec: u32) {
+fn update_pointer_focus_and_motion(
+    state: &mut Aero7DwmState,
+    time_msec: u32,
+    rel_delta: Option<(Point<f64, smithay::utils::Logical>, Point<f64, smithay::utils::Logical>, u64)>,
+) {
     clamp_pointer(state);
+
+    // During `ext-session-lock-v1`, forward pointer exclusively to the active LockSurface
+    if state.session_lock.is_locked() {
+        let lock_under = state
+            .session_lock
+            .first_surface()
+            .map(|s| (s.wl_surface().clone(), Point::from((0.0, 0.0))));
+        let serial = SERIAL_COUNTER.next_serial();
+        if let Some(pointer) = state.seat.get_pointer() {
+            pointer.motion(
+                state,
+                lock_under,
+                &MotionEvent {
+                    location: state.pointer_location,
+                    serial,
+                    time: time_msec,
+                },
+            );
+            pointer.frame(state);
+        }
+        return;
+    }
+
     let out = state.primary_output_size();
 
     // 1. Active 8-direction SSD border resize
@@ -114,7 +153,19 @@ fn update_pointer_focus_and_motion(state: &mut Aero7DwmState, time_msec: u32) {
         return;
     }
 
-    // 3. Track hovered Superbar window pill for Aero Peek thumbnail preview
+    // 3. Active desktop rubber-band selection drag
+    if state.shell.desktop.rubber_band.is_some() {
+        state.shell.desktop.update_rubber_band(state.pointer_location);
+        return;
+    }
+
+    // 4. Desktop right-click context menu hover tracking
+    if let Some(ref mut ctx) = state.shell.context_menu {
+        ctx.hovered_idx = ctx.hit_index(state.pointer_location);
+        return;
+    }
+
+    // 5. Track hovered Superbar window pill for Aero Peek thumbnail preview
     let slots = state.compute_current_taskbar_slots();
     state.hovered_taskbar_window = match hit_test_taskbar(state.pointer_location, out, &slots) {
         Some(TaskbarHit::WindowSlot(k)) => Some(k),
@@ -126,6 +177,13 @@ fn update_pointer_focus_and_motion(state: &mut Aero7DwmState, time_msec: u32) {
     }
 
     let under = client_surface_under(state, state.pointer_location);
+    if under.is_none() && state.hovered_taskbar_window.is_none() {
+        state.shell.desktop.update_hover(state.pointer_location);
+    } else if state.shell.desktop.hovered_idx.is_some() {
+        state.shell.desktop.hovered_idx = None;
+        state.shell.desktop.generation = state.shell.desktop.generation.wrapping_add(1);
+    }
+
     let serial = SERIAL_COUNTER.next_serial();
     if let Some(pointer) = state.seat.get_pointer() {
         pointer.motion(
@@ -137,6 +195,17 @@ fn update_pointer_focus_and_motion(state: &mut Aero7DwmState, time_msec: u32) {
                 time: time_msec,
             },
         );
+        if let Some((delta, delta_unaccel, utime)) = rel_delta {
+            pointer.relative_motion(
+                state,
+                None,
+                &RelativeMotionEvent {
+                    delta,
+                    delta_unaccel,
+                    utime,
+                },
+            );
+        }
         pointer.frame(state);
     }
 }
@@ -164,9 +233,15 @@ fn client_surface_under(
 
 fn handle_pointer_motion<B: InputBackend>(state: &mut Aero7DwmState, event: B::PointerMotionEvent) {
     let delta = event.delta();
+    let delta_unaccel = event.delta_unaccel();
+    let utime = event.time();
     state.pointer_location.x += delta.x;
     state.pointer_location.y += delta.y;
-    update_pointer_focus_and_motion(state, event.time_msec());
+    update_pointer_focus_and_motion(
+        state,
+        event.time_msec(),
+        Some((delta, delta_unaccel, utime)),
+    );
 }
 
 fn handle_pointer_motion_absolute<B: InputBackend>(
@@ -175,16 +250,69 @@ fn handle_pointer_motion_absolute<B: InputBackend>(
 ) {
     let out = state.primary_output_size();
     state.pointer_location = event.position_transformed(out);
-    update_pointer_focus_and_motion(state, event.time_msec());
+    update_pointer_focus_and_motion(state, event.time_msec(), None);
+}
+
+fn execute_context_menu_action(state: &mut Aero7DwmState, action: ContextMenuAction) {
+    let out = state.primary_output_size();
+    match action {
+        ContextMenuAction::Refresh => {
+            let lang = state.shell.settings.language;
+            state.shell.desktop.rebuild_icons(lang, out);
+            info!("Desktop refreshed from context menu");
+        }
+        ContextMenuAction::NextWallpaper => {
+            state.wallpaper_next_requested = true;
+            info!("Next desktop background requested from context menu");
+        }
+        ContextMenuAction::DisplaySettings => {
+            let argv = vec![
+                resolve_bin_command("aero7-control-panel"),
+                "--page".to_string(),
+                "display".to_string(),
+            ];
+            state.spawn_client_command(&argv);
+        }
+        ContextMenuAction::Personalize => {
+            let argv = vec![
+                resolve_bin_command("aero7-control-panel"),
+                "--page".to_string(),
+                "personalize".to_string(),
+            ];
+            state.spawn_client_command(&argv);
+        }
+        ContextMenuAction::OpenTerminal => {
+            let argv = vec![resolve_bin_command("ptyxis"), "--standalone".to_string()];
+            state.spawn_client_command(&argv);
+        }
+    }
+    state.mark_dirty();
 }
 
 fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::PointerButtonEvent) {
     let button = event.button_code();
     let btn_state = event.state();
     let serial = SERIAL_COUNTER.next_serial();
+
+    if state.session_lock.is_locked() {
+        if let Some(pointer) = state.seat.get_pointer() {
+            pointer.button(
+                state,
+                &ButtonEvent {
+                    button,
+                    state: btn_state,
+                    serial,
+                    time: event.time_msec(),
+                },
+            );
+            pointer.frame(state);
+        }
+        return;
+    }
+
     let out = state.primary_output_size();
 
-    // Complete active resize or titlebar drag (committing Aero Snap if hovering an edge!)
+    // Complete active resize, titlebar drag, or desktop icon drag/rubber-band
     if btn_state == ButtonState::Released && button == BTN_LEFT {
         if state.active_resize.is_some() {
             state.active_resize = None;
@@ -196,23 +324,44 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
             }
             return;
         }
+        if state.shell.desktop.active_drag.is_some() || state.shell.desktop.rubber_band.is_some() {
+            state.shell.desktop.handle_left_release(state.pointer_location, out);
+            return;
+        }
+    }
+
+    // Handle open Desktop Right-Click Context Menu
+    if btn_state == ButtonState::Pressed {
+        if let Some(ctx_menu) = state.shell.context_menu.take() {
+            if button == BTN_LEFT {
+                if let Some(act) = ctx_menu.hit_test(state.pointer_location) {
+                    execute_context_menu_action(state, act);
+                    return;
+                }
+            }
+        }
     }
 
     if btn_state == ButtonState::Pressed && button == BTN_LEFT {
-        // 1. Clicking inside Flip 3D confirms selection
         if state.flip3d.active {
             state.confirm_flip3d(serial);
             return;
         }
 
-        // 2. Clicking inside open 2-Column Glass Start Menu
         if state.start_menu_open {
             match hit_test_start_menu(state.pointer_location, out) {
                 StartMenuHit::LaunchIndex(idx) => {
                     state.start_menu_open = false;
                     if let Some(item) = START_MENU_ITEMS.get(idx) {
-                        let argv: Vec<String> = item.command.iter().map(|s| (*s).to_string()).collect();
-                        info!(label = item.label, "Launching app from native Aero7 Start Menu");
+                        let argv = item.resolved_argv();
+                        info!(bin = item.bin_name, "Launching app from native Aero7 Start Menu");
+                        state.spawn_client_command(&argv);
+                    }
+                    return;
+                }
+                StartMenuHit::PlaceIndex(idx) => {
+                    state.start_menu_open = false;
+                    if let Some(argv) = resolve_place_command(idx) {
                         state.spawn_client_command(&argv);
                     }
                     return;
@@ -222,17 +371,13 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                     state.loop_signal.stop();
                     return;
                 }
-                StartMenuHit::InsideMenu => {
-                    return;
-                }
+                StartMenuHit::InsideMenu => return,
                 StartMenuHit::Outside => {
                     state.start_menu_open = false;
-                    // Fall through to let the click also interact with taskbar/windows
                 }
             }
         }
 
-        // 3. Interactive Bottom 50px Win7 Superbar (Start Orb / Window Pills / Show Desktop)
         let slots = state.compute_current_taskbar_slots();
         if let Some(tb_hit) = hit_test_taskbar(state.pointer_location, out, &slots) {
             match tb_hit {
@@ -258,22 +403,18 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
             return;
         }
 
-        // 4. SSD glass frame hit regions (Close / Max / Min / 8-dir Resize / Titlebar drag / Focus)
         if let Some((win, geo, region)) = state.window_under_with_ssd(state.pointer_location) {
             state.focus_window(&win, serial);
             match region {
                 SsdHitRegion::CloseButton => {
-                    info!("SSD Aero7 Close button clicked");
                     state.close_window(&win);
                     return;
                 }
                 SsdHitRegion::MaximizeButton => {
-                    info!("SSD Aero7 Maximize/Restore button clicked");
                     state.toggle_maximize_window(&win);
                     return;
                 }
                 SsdHitRegion::MinimizeButton => {
-                    info!("SSD Aero7 Minimize button clicked");
                     state.minimize_window(&win);
                     return;
                 }
@@ -298,6 +439,27 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                 }
                 SsdHitRegion::ClientArea | SsdHitRegion::Outside | SsdHitRegion::Resize(_) => {}
             }
+        } else {
+            // Clicked empty desktop or desktop icon -> handle Scheme I desktop icons!
+            if let Some(argv) = state
+                .shell
+                .desktop
+                .handle_left_press(state.pointer_location, Instant::now())
+            {
+                state.spawn_client_command(&argv);
+            }
+            return;
+        }
+    }
+
+    // Right-click on empty desktop opens Win7 Desktop Context Menu
+    if btn_state == ButtonState::Pressed && button == BTN_RIGHT {
+        let slots = state.compute_current_taskbar_slots();
+        let on_bar = hit_test_taskbar(state.pointer_location, out, &slots).is_some();
+        let on_win = state.window_under_with_ssd(state.pointer_location).is_some();
+        if !on_bar && !on_win && !state.start_menu_open && !state.flip3d.active {
+            state.shell.context_menu = Some(DesktopContextMenu::open_at(state.pointer_location, out));
+            return;
         }
     }
 
@@ -324,8 +486,7 @@ fn handle_pointer_axis<B: InputBackend>(state: &mut Aero7DwmState, event: B::Poi
         .amount(Axis::Vertical)
         .unwrap_or_else(|| event.amount_v120(Axis::Vertical).unwrap_or(0.0) * 15.0 / 120.0);
 
-    // Mouse wheel cycles hardware 3D Flip 3D cards when Flip 3D is open!
-    if state.flip3d.active && vertical_amount.abs() > 0.1 {
+    if !state.session_lock.is_locked() && state.flip3d.active && vertical_amount.abs() > 0.1 {
         let n = state.space.elements().count();
         state.flip3d.cycle(if vertical_amount > 0.0 { 1 } else { -1 }, n);
         return;
@@ -368,6 +529,7 @@ enum CompositorAction {
     ToggleMaximize,
     RestoreOrMinimize,
     SpawnTerminal,
+    DismissContextMenu,
 }
 
 fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::KeyboardKeyEvent) {
@@ -375,8 +537,10 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
     let time = event.time_msec();
     let keycode = event.key_code();
     let key_state = event.state();
+    let is_locked = state.session_lock.is_locked();
     let flip3d_active = state.flip3d.active;
     let menu_open = state.start_menu_open;
+    let ctx_open = state.shell.context_menu.is_some();
 
     let Some(keyboard) = state.seat.get_keyboard() else {
         return;
@@ -394,7 +558,15 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             }
             let sym = keysym_handle.modified_sym();
 
-            // Active Flip 3D modal navigation
+            // Emergency dev exit (Ctrl+Alt+BackSpace) always works even if locked
+            if modifiers.ctrl && modifiers.alt && sym == Keysym::BackSpace {
+                return FilterResult::Intercept(CompositorAction::Quit);
+            }
+            // While `ext-session-lock-v1` is locked, block all desktop shortcuts and forward keys to LockSurface
+            if is_locked {
+                return FilterResult::Forward;
+            }
+
             if flip3d_active {
                 if sym == Keysym::Escape {
                     return FilterResult::Intercept(CompositorAction::Flip3dCancel);
@@ -410,29 +582,25 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                 }
             }
 
+            if ctx_open && sym == Keysym::Escape {
+                return FilterResult::Intercept(CompositorAction::DismissContextMenu);
+            }
             if menu_open && sym == Keysym::Escape {
                 return FilterResult::Intercept(CompositorAction::ToggleStartMenu);
             }
 
-            // Super+Q or Ctrl+Alt+Backspace -> clean exit
-            if (modifiers.logo && (sym == Keysym::q || sym == Keysym::Q || sym == Keysym::Escape))
-                || (modifiers.ctrl && modifiers.alt && sym == Keysym::BackSpace)
-            {
+            if modifiers.logo && (sym == Keysym::q || sym == Keysym::Q || sym == Keysym::Escape) {
                 return FilterResult::Intercept(CompositorAction::Quit);
             }
-            // Super+Tab -> Hardware 3D Flip 3D
             if modifiers.logo && (sym == Keysym::Tab || sym == Keysym::ISO_Left_Tab) {
                 return FilterResult::Intercept(CompositorAction::ToggleFlip3d);
             }
-            // Super+D -> Show Desktop (Win7 parity)
             if modifiers.logo && (sym == Keysym::d || sym == Keysym::D) {
                 return FilterResult::Intercept(CompositorAction::ShowDesktop);
             }
-            // Super+S -> Toggle Glass Start Menu
             if modifiers.logo && (sym == Keysym::s || sym == Keysym::S) {
                 return FilterResult::Intercept(CompositorAction::ToggleStartMenu);
             }
-            // Super+Left / Right / Up / Down -> Aero Snap & 2-stage Restore/Minimize
             if modifiers.logo && sym == Keysym::Left {
                 return FilterResult::Intercept(CompositorAction::SnapLeft);
             }
@@ -445,15 +613,12 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             if modifiers.logo && sym == Keysym::Down {
                 return FilterResult::Intercept(CompositorAction::RestoreOrMinimize);
             }
-            // Alt+F4 -> Close active window
             if modifiers.alt && sym == Keysym::F4 {
                 return FilterResult::Intercept(CompositorAction::CloseWindow);
             }
-            // Alt+Tab -> Cycle active window
             if modifiers.alt && (sym == Keysym::Tab || sym == Keysym::ISO_Left_Tab) {
                 return FilterResult::Intercept(CompositorAction::CycleFocus);
             }
-            // Super+Return -> Launch terminal
             if modifiers.logo && sym == Keysym::Return {
                 return FilterResult::Intercept(CompositorAction::SpawnTerminal);
             }
@@ -502,7 +667,11 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                 }
             }
             CompositorAction::SpawnTerminal => {
-                state.spawn_client_command(&["ptyxis".to_string(), "--standalone".to_string()]);
+                let argv = vec![resolve_bin_command("ptyxis"), "--standalone".to_string()];
+                state.spawn_client_command(&argv);
+            }
+            CompositorAction::DismissContextMenu => {
+                state.shell.context_menu = None;
             }
         }
     }

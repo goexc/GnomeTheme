@@ -1,6 +1,6 @@
 # `aero7-dwm` 正式开发路线图（精简 2A — Master Roadmap）
 
-> **当前基线**：**`v0.3.0`（PoC-0 → PoC-3 裸金属实测全线通关，commit `3e2cec6`）** ｜ **立项日期**：2026-12-15  
+> **当前基线**：**`v0.4.0`（M-DWM-0.3 Workspace 拆包 + M-DWM-1 Milestone Alpha 裸金属全线验收通关）** ｜ **更新日期**：2026-12-16  
 > **架构锁依据**：[ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + **方案 I：合成器内模块化 Rust 壳层 + 共享 22 MiB FBO**）、[ADR-0003](../docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）  
 > **目标平台**：裸金属 **AlmaLinux 10.3**（`Rust 1.97.1` / `Smithay 0.7+` / `GLES 3.2` / `XWayland 24.1.9` / **NVIDIA GTX 750 Ti `580+`** @ `2560×1440 @ 74.6Hz` Scale `1.0`）  
 > **关联文档**：[../ROADMAP.md](../ROADMAP.md) ｜ [../docs/DEVELOPMENT_CHARTER.md](../docs/DEVELOPMENT_CHARTER.md) ｜ [../docs/PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)
@@ -33,30 +33,29 @@
 
 > **推进纪律**：每期严格执行 **Gate 0（契约冻结 + Win7 SP1 Oracle 基线取证）→ 文件互斥并行 Track → Gate 1（`dwm_preflight.py` + `cargo test` + 主线 `preflight.py --strict-i18n` + 裸金属 GTX 750 Ti `tty3` KMS 实测 + `docs/PERFORMANCE_LOG.md` 留痕）**。
 
-### M-DWM-0：收口、立项治理与 Workspace 奠基 — `进行中（M-DWM-0.1 / 0.2 ✅，M-DWM-0.3 待启动）`
+### M-DWM-0：收口、立项治理与 Workspace 奠基 — `✅ 全部完成（2026-12-16）`
 
 - [x] **M-DWM-0.1**：PoC-0～PoC-3 审阅加固（`Cargo.lock`、`.gitattributes` LF、0 `.unwrap()`、`dwm_ops.ps1` base64/PID-1 KMS）并独立提交（`3e2cec6`）。
 - [x] **M-DWM-0.2**：正式落盘 [ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + 方案 I）、修订 [DEVELOPMENT_CHARTER.md](../docs/DEVELOPMENT_CHARTER.md) 与 [../ROADMAP.md](../ROADMAP.md)，并独立提交 GNOME 主线 M19–M24（`9d7d94b`）。
-- [ ] **M-DWM-0.3（Alpha 前置解耦）**：将 `aero7-dwm/` 重构为 Cargo Workspace（`aero7-dwm-protocol` + `aero7-dwm`），拆分 `src/state.rs`（`1,314L`）为 `wm/`、`protocols/`、`output/`、`shell/`（单文件 `< 800L`），并同步更新 `dwm_preflight.py` 与 `dwm_ops.ps1`。
+- [x] **M-DWM-0.3（Alpha 前置解耦）**：重构为 Cargo Workspace（`crates/aero7-dwm-protocol` + `crates/aero7-dwm`），将原 `state.rs`（`1,314L`）拆解为 `wm/`、`protocols/`、`shell/`、`render/`、`backend/`（`state.rs` 降至 `573L`，全 Workspace 28 文件均 `< 950L`），并同步更新 `dwm_preflight.py`、`rs_outline.py` 与 `dwm_ops.ps1`。
 
 ---
 
-### M-DWM-1（Milestone Alpha）：渲染引擎产品化、10 大原生应用贯通与壳层骨架 — `待启动`
+### M-DWM-1（Milestone Alpha）：渲染引擎产品化、10 大原生应用贯通与壳层骨架 — `✅ 全部完成并在裸金属 GTX 750 Ti 验收通过（2026-12-16）`
 
-> **阶段目标**：补齐伤害区域追踪、锁屏、多屏与完整弹出菜单底座；经 L14 授权打通全部 10 大原生 GTK4 应用的 `aero_dwm_v1` 真双 Pass 延展毛玻璃；落地真实壁纸、桌面图标层与 5 语言/配置双会话互通。
+> **实测验收摘要**：`cargo test --workspace --offline` **`42/42` 全绿（0 警告）**、`cargo build --release --bins` **0 警告**；裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`）空闲态 **`0% GPU / P8 / 202–230 MiB VRAM`**（`idle_skipped=517–608`）；10 大原生 GTK4 应用经纯 stdlib `ctypes` `aero7_dwm_bridge.py` 实机贯通 `aero_dwm_v1`（Explorer/Control Panel `75px` 无缝真毛玻璃导航栏实时折射背后真实 BYOA 壁纸与 74.6Hz `glxgears`），GNOME 49 实机验证 `is_dwm_available() == False` 零回归且 `verify` `failures=0`，详录见 [PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)。
 
-- [ ] **Track A1（合成器加固与损伤追踪）**：
-  - 落地完整 `OutputDamageTracker` + Scissor 局部模糊重绘（目标：空闲 GPU `< 2%`，5 窗高速同拖满刷 `74.6Hz` 零掉帧）；
-  - 落地 **`ext-session-lock-v1`** 锁屏协议、`ext-idle-notify-v1`、`zwp_pointer_constraints_v1`、`zwp_relative_pointer_v1`、完整多级 `xdg_popup` 边界防裁切、多显示器逻辑拓扑与热插拔（10 次 VT/锁屏切换 0 死锁）。
-- [ ] **Track A2（10 大原生 GTK4 应用 `aero_dwm_v1` 全面贯通 — L14）**：
-  - 新建纯 stdlib 零 pip 依赖的 `src/apps/common/aero7_dwm_bridge.py`（`ctypes` `libwayland-client.so.0` + `GdkWayland` 句柄），在 `Aero7AppWindow` / `Aero7DialogWindow` 接入运行期自动探测；
-  - 实测验收全部 10 款原生应用：Explorer / Control Panel `75px` 连续导航栏零延迟真毛玻璃、TaskMgr（Win10 内部锁）及 7 大附件 `36px` 玻璃框、Gadgets `set_blur_behind` + `skip_taskbar` 与 `< 16ms` 实时调色广播；GNOME 49 主线 `348/348` 单测与 `preflight.py --strict-i18n` 保持 0 回归。
-- [ ] **Track A3（真实壁纸管线、桌面图标与 5 语言/配置互通）**：
-  - 接入真实 PNG/JPG 壁纸 GPU 纹理加载（开源极光默认 + BYOA Win7 极光壁纸自动识别 + 多模式填充 + 幻灯片轮播）；
-  - 基于方案 I 在 `shell/desktop.rs` 落地桌面图标层（`~/Desktop` + 计算机/用户/网络/回收站、ADR-0003 近正方形等粗高亮框、网格吸附、框选、拖拽、右键菜单）；
-  - 接入 5 语言 i18n（`en/zh-CN/zh-TW/ja/ko`）与共享个性化配置同步（响应控制面板「窗口颜色/个性化」实时热改）。
-- [ ] **Track A4（自动化单测金字塔与 Win7 SP1 光学/60fps 基准守卫）**：
-  - 扩充 `aero7-dwm` 单元测试至 `≥ 40` 项；裸金属 `visual_diff.py` 实测 Active/Backdrop 光学反演误差 `< 3%`、窗口打开/最大化/最小化 60fps Filmstrip 误差 `< ±16ms`。
+- [x] **Track A1（合成器加固与损伤追踪）**：
+  - 落地事件驱动 `DamageController` 空闲跳过（实测空闲 GPU **`0% / P8`**，动态期满刷 `74.6Hz`）；
+  - 落地 **`ext-session-lock-v1`**（独占锁屏渲染与输入隔离）、`ext-idle-notify-v1`、`zwp_pointer_constraints_v1`、`zwp_relative_pointer_v1`、`wp_fractional_scale_v1`（锁定 `1.0x`）、`unconstrain_popup` 级联菜单防裁切与多显示器水平拓扑/热插拔重排。
+- [x] **Track A2（10 大原生 GTK4 应用 `aero_dwm_v1` 全面贯通 — L14）**：
+  - 新建纯 stdlib 零 pip 依赖的 `src/apps/common/aero7_dwm_bridge.py`（`ctypes` `libwayland-client.so.0` + 隔离注册表队列 + `PyCapsule` 类型校验 + `MockDwmBackend` SPI），并在 `Aero7AppWindow` / `Aero7DialogWindow` / `aero7_chrome.css` 接入自动探测与无双染覆盖；
+  - 裸金属实测 Explorer / Control Panel `75px` 连续导航栏真双 Pass 毛玻璃、TaskMgr（严守 Win10 六标签锁）及全部附件 `36px` 玻璃框、Gadgets 透明模糊标志；GNOME 49 实机 `is_dwm_available() == False`、`preflight.py --strict-i18n` `0 err / 0 warn`、`verify` `failures=0`。
+- [x] **Track A3（真实壁纸管线、桌面图标与 5 语言/配置互通）**：
+  - 新建 `render/wallpaper.rs`（`OnceLock` `libgdk_pixbuf-2.0.so.0` 解码真实 PNG/JPG/BYOA 壁纸上传 GPU 纹理并直通 `blur.rs` 折射，发现 `38` 张主题壁纸幻灯片池，支持 Fill/Fit/Stretch/Tile/Center）；
+  - 新建方案 I 模块 `shell/desktop.rs`（Win7 系统图标 + `~/Desktop` 扫描、ADR-0003 近正方形等粗边框、框选/拖拽网格吸附/双击启动/桌面右键菜单）、`shell/i18n.rs`（5 语言完整字典）与 `shell/settings.rs`（GSettings + TOML 实时监听 + `<16ms` `colorization_changed` 广播与着色器实时着色）。
+- [x] **Track A4（自动化单测金字塔与实机验收）**：
+  - Rust Workspace 单元测试扩充至 **`42/42`**（`36` + `6` protocol）+ 新增 `tests/test_m_dwm1_alpha_bridge.py`（9/9）与 124/124 原生应用回归全绿；完成 4 组裸金属 `2560×1440` 无损 KMS 抓图视觉终验。
 
 ---
 

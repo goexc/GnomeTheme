@@ -60,6 +60,83 @@ _DYNAMIC_GLASS_DISPLAY: Any = None
 _DYNAMIC_GLASS_SETTINGS: Gio.Settings | None = None
 _DYNAMIC_GLASS_SIG_IDS: list[int] = []
 _LAST_DYNAMIC_GLASS_STATE: tuple[str, float] | None = None
+_DWM_COLORIZATION_LISTENER_REGISTERED: bool = False
+
+
+def _load_sibling_module(mod_leaf: str) -> Any:
+    """Import a sibling module in src/apps/common across package, flat, and spec-loaded topologies."""
+    pkg = __package__
+    if pkg and pkg in sys.modules:
+        full_name = f"{pkg}.{mod_leaf}"
+        if full_name in sys.modules:
+            return sys.modules[full_name]
+        return importlib.import_module(f".{mod_leaf}", pkg)
+    if not pkg:
+        if mod_leaf in sys.modules:
+            return sys.modules[mod_leaf]
+        try:
+            return importlib.import_module(mod_leaf)
+        except ImportError:
+            pass
+    full_name = f"{pkg}.{mod_leaf}" if pkg else mod_leaf
+    if full_name in sys.modules:
+        return sys.modules[full_name]
+    sibling_path = Path(__file__).resolve().parent / f"{mod_leaf}.py"
+    spec = importlib.util.spec_from_file_location(full_name, sibling_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to locate sibling module {sibling_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[full_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+try:
+    _dwm_bridge_mod: Any = _load_sibling_module("aero7_dwm_bridge")
+except Exception:
+    _dwm_bridge_mod = None
+
+DWM_FLAG_NONE: int = int(getattr(_dwm_bridge_mod, "DWM_FLAG_NONE", 0))
+DWM_FLAG_ALWAYS_ON_TOP: int = int(getattr(_dwm_bridge_mod, "DWM_FLAG_ALWAYS_ON_TOP", 1))
+DWM_FLAG_SKIP_TASKBAR: int = int(getattr(_dwm_bridge_mod, "DWM_FLAG_SKIP_TASKBAR", 2))
+DWM_FLAG_DISABLE_PEEK: int = int(getattr(_dwm_bridge_mod, "DWM_FLAG_DISABLE_PEEK", 4))
+DEFAULT_DWM_MARGINS: tuple[int, int, int, int] = getattr(
+    _dwm_bridge_mod,
+    "DEFAULT_DWM_MARGINS",
+    (9, 9, 36, 9),
+)
+EXTENDED_NAV_DWM_MARGINS: tuple[int, int, int, int] = getattr(
+    _dwm_bridge_mod,
+    "EXTENDED_NAV_DWM_MARGINS",
+    (9, 9, 75, 9),
+)
+DEFAULT_DWM_CORNER_RADIUS: int = int(getattr(_dwm_bridge_mod, "DEFAULT_DWM_CORNER_RADIUS", 8))
+DWM_NATIVE_GLASS_CSS_CLASS: str = str(
+    getattr(_dwm_bridge_mod, "DWM_NATIVE_GLASS_CSS_CLASS", "aero7-dwm-native-glass")
+)
+
+
+def get_dwm_bridge() -> Any | None:
+    """Return the shared `AeroDwmBridge` singleton (or None if bridge module unavailable)."""
+    fn = getattr(_dwm_bridge_mod, "get_dwm_bridge", None)
+    return fn() if callable(fn) else None
+
+
+def is_dwm_available(gdk_display: Any | None = None) -> bool:
+    """Return True iff the active Wayland compositor exposes `aero_dwm_manager_v1`."""
+    fn = getattr(_dwm_bridge_mod, "is_dwm_available", None)
+    return bool(fn(gdk_display)) if callable(fn) else False
+
+
+def _on_dwm_colorization_changed(state: Any) -> None:
+    """Sync live `aero_dwm_v1.colorization_changed` tint into process-wide dynamic border/halo CSS."""
+    try:
+        tint_hex = getattr(state, "tint_hex", None)
+        glass_opacity = getattr(state, "glass_opacity", None)
+        if tint_hex:
+            refresh_dynamic_glass_css(tint_hex=tint_hex, opacity=glass_opacity)
+    except Exception:
+        pass
 
 
 def normalize_lang(code: str | None) -> str:
@@ -418,6 +495,13 @@ def build_aero7_dynamic_glass_css(
         "}\n\n"
         "window.aero7-app-window:backdrop label.aero7-app-title {\n"
         f"  text-shadow: 0 0 6px {p['titlebar_glow_backdrop']};\n"
+        "}\n\n"
+        "window.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow),\n"
+        "window.background.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow),\n"
+        "window.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow):backdrop,\n"
+        "window.background.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow):backdrop {\n"
+        "  background-color: transparent;\n"
+        "  background-image: none;\n"
         "}\n"
     )
 
@@ -508,6 +592,21 @@ def build_aero7_legacy_frame_glass_css(
         "  text-shadow:\n"
         f"    0 0 10px {p['titlebar_glow_backdrop']},\n"
         "    0 0 5px rgba(255, 255, 255, 0.850);\n"
+        "}\n\n"
+        "window.csd.aero7-explorer-window.aero7-dwm-native-glass,\n"
+        "window.background.csd.aero7-explorer-window.aero7-dwm-native-glass,\n"
+        "window.csd.aero7-explorer-window.aero7-dwm-native-glass:backdrop,\n"
+        "window.background.csd.aero7-explorer-window.aero7-dwm-native-glass:backdrop,\n"
+        "window.csd.aero7-cp-window.aero7-dwm-native-glass,\n"
+        "window.background.csd.aero7-cp-window.aero7-dwm-native-glass,\n"
+        "window.csd.aero7-cp-window.aero7-dwm-native-glass:backdrop,\n"
+        "window.background.csd.aero7-cp-window.aero7-dwm-native-glass:backdrop,\n"
+        "window.csd.aero7-taskmgr-window.aero7-dwm-native-glass,\n"
+        "window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass,\n"
+        "window.csd.aero7-taskmgr-window.aero7-dwm-native-glass:backdrop,\n"
+        "window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass:backdrop {\n"
+        "  background-color: transparent;\n"
+        "  background-image: none;\n"
         "}\n"
     )
 
@@ -547,7 +646,7 @@ def ensure_dynamic_glass_sync(settings: Gio.Settings | None = None) -> None:
     """
     global _DYNAMIC_GLASS_PROVIDER, _LEGACY_FRAME_GLASS_PROVIDER
     global _DYNAMIC_GLASS_DISPLAY, _DYNAMIC_GLASS_SETTINGS, _DYNAMIC_GLASS_SIG_IDS
-    global _LAST_DYNAMIC_GLASS_STATE
+    global _LAST_DYNAMIC_GLASS_STATE, _DWM_COLORIZATION_LISTENER_REGISTERED
 
     display = Gdk.Display.get_default()
     if display is not None and (
@@ -582,6 +681,15 @@ def ensure_dynamic_glass_sync(settings: Gio.Settings | None = None) -> None:
                         _DYNAMIC_GLASS_SIG_IDS.append(int(hid))
                 except Exception:
                     pass
+
+    if not _DWM_COLORIZATION_LISTENER_REGISTERED:
+        bridge = get_dwm_bridge()
+        if bridge is not None:
+            try:
+                bridge.add_colorization_listener(_on_dwm_colorization_changed)
+                _DWM_COLORIZATION_LISTENER_REGISTERED = True
+            except Exception:
+                pass
 
     refresh_dynamic_glass_css(settings=settings if settings is not None else _DYNAMIC_GLASS_SETTINGS)
 
@@ -635,9 +743,17 @@ def teardown_dynamic_glass_sync() -> int:
     """Disconnect process-wide GSettings glass listeners, remove display CSS providers, and reset state."""
     global _DYNAMIC_GLASS_PROVIDER, _LEGACY_FRAME_GLASS_PROVIDER
     global _DYNAMIC_GLASS_DISPLAY, _DYNAMIC_GLASS_SETTINGS, _DYNAMIC_GLASS_SIG_IDS
-    global _LAST_DYNAMIC_GLASS_STATE
+    global _LAST_DYNAMIC_GLASS_STATE, _DWM_COLORIZATION_LISTENER_REGISTERED
 
     disconnected = 0
+    if _DWM_COLORIZATION_LISTENER_REGISTERED:
+        bridge = get_dwm_bridge()
+        if bridge is not None:
+            try:
+                bridge.remove_colorization_listener(_on_dwm_colorization_changed)
+            except Exception:
+                pass
+        _DWM_COLORIZATION_LISTENER_REGISTERED = False
     if _DYNAMIC_GLASS_SETTINGS is not None:
         for hid in _DYNAMIC_GLASS_SIG_IDS:
             if _safe_disconnect_gsettings(_DYNAMIC_GLASS_SETTINGS, hid):
@@ -793,6 +909,10 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         custom_client: bool = False,
         window_css_class: str | None = None,
         add_default_window_class: bool = True,
+        dwm_extended_margins: tuple[int, int, int, int] = DEFAULT_DWM_MARGINS,
+        dwm_blur_behind: bool = False,
+        dwm_window_flags: int = DWM_FLAG_NONE,
+        dwm_corner_radius: int = DEFAULT_DWM_CORNER_RADIUS,
     ) -> None:
         ensure_aero7_css(extra_css)
         super().__init__(application=app)
@@ -802,6 +922,19 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         if window_css_class:
             self.add_css_class(window_css_class)
         self.set_title(title)
+
+        # Optional aero_dwm_v1 Wayland native glass hook (100% silent no-op on GNOME 49 / X11 / Windows)
+        self._dwm_controller: Any = None
+        ctrl_cls = getattr(_dwm_bridge_mod, "AeroDwmWindowController", None)
+        if ctrl_cls is not None:
+            self._dwm_controller = ctrl_cls(
+                self,
+                extended_margins=dwm_extended_margins,
+                blur_behind=dwm_blur_behind,
+                window_flags=dwm_window_flags,
+                corner_radius=dwm_corner_radius,
+                apply_native_glass_css=True,
+            )
 
         # Reuse the process-wide GSettings instance owned by ensure_dynamic_glass_sync();
         # dynamic glass tint/opacity changes are already handled globally without duplicate per-window listeners.
@@ -937,7 +1070,45 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
     def _on_aero7_glass_setting_changed(self, settings: Gio.Settings, _key: str = "") -> None:
         refresh_dynamic_glass_css(settings=settings)
 
+    def set_dwm_extended_margins(self, left: int, right: int, top: int, bottom: int) -> bool:
+        """Update `aero_dwm_v1.extend_frame_into_client_area` margins (no-op outside aero7-dwm)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(self._dwm_controller.set_extended_margins(left, right, top, bottom))
+
+    def set_dwm_window_flags(
+        self,
+        *,
+        always_on_top: bool | None = None,
+        skip_taskbar: bool | None = None,
+        disable_peek: bool | None = None,
+        corner_radius: int | None = None,
+    ) -> bool:
+        """Update `aero_dwm_v1.set_window_flags` bitmask (no-op outside aero7-dwm)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(
+            self._dwm_controller.set_window_flags(
+                always_on_top=always_on_top,
+                skip_taskbar=skip_taskbar,
+                disable_peek=disable_peek,
+                corner_radius=corner_radius,
+            )
+        )
+
+    def set_dwm_blur_behind(self, enabled: bool) -> bool:
+        """Toggle `aero_dwm_v1.set_blur_behind` on this window (no-op outside aero7-dwm)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(self._dwm_controller.set_blur_behind(enabled))
+
+    def is_dwm_native_glass_active(self) -> bool:
+        """Return True iff this window is actively bound to `aero7-dwm` via `aero_dwm_v1`."""
+        return bool(self._dwm_controller is not None and self._dwm_controller.is_bound)
+
     def _on_aero7_base_destroy(self, *_args: Any) -> None:
+        if self._dwm_controller is not None:
+            self._dwm_controller.detach()
         self.disconnect_gsettings_signals()
         self.close_system_menu()
         if self._active_popover is not None:
@@ -1971,6 +2142,11 @@ class Aero7DialogWindow(Gtk.Window):
         extra_css: Path | None = None,
         close_on_escape: bool = True,
         show_close_button: bool = True,
+        *,
+        dwm_extended_margins: tuple[int, int, int, int] = DEFAULT_DWM_MARGINS,
+        dwm_blur_behind: bool = False,
+        dwm_window_flags: int = DWM_FLAG_NONE,
+        dwm_corner_radius: int = DEFAULT_DWM_CORNER_RADIUS,
     ) -> None:
         ensure_aero7_css(extra_css)
         super().__init__()
@@ -1986,6 +2162,19 @@ class Aero7DialogWindow(Gtk.Window):
         self.add_css_class("aero7-app-window")
         self.add_css_class("aero7-dialog-window")
         self.set_title(title)
+
+        # Optional aero_dwm_v1 Wayland native glass hook (100% silent no-op on GNOME 49 / X11 / Windows)
+        self._dwm_controller: Any = None
+        ctrl_cls = getattr(_dwm_bridge_mod, "AeroDwmWindowController", None)
+        if ctrl_cls is not None:
+            self._dwm_controller = ctrl_cls(
+                self,
+                extended_margins=dwm_extended_margins,
+                blur_behind=dwm_blur_behind,
+                window_flags=dwm_window_flags,
+                corner_radius=dwm_corner_radius,
+                apply_native_glass_css=True,
+            )
         self.connect("realize", self._on_dialog_realize_snap_grid)
         self.connect("map", self._on_dialog_map_snap_grid)
 
@@ -2133,7 +2322,45 @@ class Aero7DialogWindow(Gtk.Window):
 
         GLib.idle_add(_post_map_snap)
 
+    def set_dwm_extended_margins(self, left: int, right: int, top: int, bottom: int) -> bool:
+        """Update `aero_dwm_v1.extend_frame_into_client_area` margins (no-op outside aero7-dwm)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(self._dwm_controller.set_extended_margins(left, right, top, bottom))
+
+    def set_dwm_window_flags(
+        self,
+        *,
+        always_on_top: bool | None = None,
+        skip_taskbar: bool | None = None,
+        disable_peek: bool | None = None,
+        corner_radius: int | None = None,
+    ) -> bool:
+        """Update `aero_dwm_v1.set_window_flags` bitmask (no-op outside aero7-dwm)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(
+            self._dwm_controller.set_window_flags(
+                always_on_top=always_on_top,
+                skip_taskbar=skip_taskbar,
+                disable_peek=disable_peek,
+                corner_radius=corner_radius,
+            )
+        )
+
+    def set_dwm_blur_behind(self, enabled: bool) -> bool:
+        """Toggle `aero_dwm_v1.set_blur_behind` on this dialog (no-op outside aero7-dwm)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(self._dwm_controller.set_blur_behind(enabled))
+
+    def is_dwm_native_glass_active(self) -> bool:
+        """Return True iff this dialog is actively bound to `aero7-dwm` via `aero_dwm_v1`."""
+        return bool(self._dwm_controller is not None and self._dwm_controller.is_bound)
+
     def _on_aero7_base_destroy(self, *_args: Any) -> None:
+        if self._dwm_controller is not None:
+            self._dwm_controller.detach()
         self.disconnect_gsettings_signals()
         self._glass_gsettings = None
 
@@ -2563,34 +2790,6 @@ def show_aero7_prompt_dialog(
 # ---------------------------------------------------------------------------
 # Re-exports of Shared M21 Dialog & Control Primitives (100% Backward-Compat)
 # ---------------------------------------------------------------------------
-
-def _load_sibling_module(mod_leaf: str) -> Any:
-    """Import a sibling module in src/apps/common across package, flat, and spec-loaded topologies."""
-    pkg = __package__
-    if pkg and pkg in sys.modules:
-        full_name = f"{pkg}.{mod_leaf}"
-        if full_name in sys.modules:
-            return sys.modules[full_name]
-        return importlib.import_module(f".{mod_leaf}", pkg)
-    if not pkg:
-        if mod_leaf in sys.modules:
-            return sys.modules[mod_leaf]
-        try:
-            return importlib.import_module(mod_leaf)
-        except ImportError:
-            pass
-    full_name = f"{pkg}.{mod_leaf}" if pkg else mod_leaf
-    if full_name in sys.modules:
-        return sys.modules[full_name]
-    sibling_path = Path(__file__).resolve().parent / f"{mod_leaf}.py"
-    spec = importlib.util.spec_from_file_location(full_name, sibling_path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Unable to locate sibling module {sibling_path}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[full_name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
 
 _dialogs_mod = _load_sibling_module("aero7_dialogs")
 if hasattr(_dialogs_mod, "Aero7TaskDialog"):

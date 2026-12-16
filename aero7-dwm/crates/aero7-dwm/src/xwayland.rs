@@ -28,10 +28,10 @@ use smithay::{
 use tracing::{debug, info, warn};
 
 use crate::{
+    protocols::handlers::forward_wayland_selection_to_x11,
     render::anim::WindowAnim,
-    state::{
-        ActiveWindowDrag, Aero7DwmState, AeroWindowKey, forward_wayland_selection_to_x11,
-    },
+    state::Aero7DwmState,
+    wm::{ActiveWindowDrag, AeroWindowKey},
 };
 
 /// Spawn `/usr/bin/Xwayland` asynchronously and attach its `XWaylandEvent` source to calloop.

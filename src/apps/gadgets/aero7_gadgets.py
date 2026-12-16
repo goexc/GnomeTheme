@@ -43,6 +43,12 @@ from common.aero7_window import (  # noqa: E402
     load_aero7_gsettings,
     make_color_icon,
 )
+from common.aero7_dwm_bridge import (  # noqa: E402
+    AeroDwmWindowController,
+    DWM_FLAG_DISABLE_PEEK,
+    DWM_FLAG_SKIP_TASKBAR,
+    build_window_flags,
+)
 from gadgets_core import (  # noqa: E402
     AUTOSTART_DESKTOP_PATH,
     CPU_STYLE_COUNT,
@@ -99,6 +105,14 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
         self.set_decorated(False)
         self.set_resizable(False)
         self.add_css_class("aero7-gadget-float")
+        self._dwm_controller = AeroDwmWindowController(
+            self,
+            extended_margins=None,
+            blur_behind=True,
+            window_flags=DWM_FLAG_SKIP_TASKBAR | DWM_FLAG_DISABLE_PEEK,
+            corner_radius=8,
+            apply_native_glass_css=True,
+        )
 
         # Subtle frosted glass sidebar column
         self.column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -1146,6 +1160,28 @@ class Aero7GadgetsApp(Gtk.Application):
     def on_gadget_always_on_top_changed(self, instance_key: str, above: bool) -> None:
         self.config.set_always_on_top(instance_key, above)
         self.config.save()
+        win = self._floating.get(instance_key)
+        ctrl = getattr(win, "_dwm_controller", None) if win is not None else None
+        if ctrl is not None:
+            ctrl.set_window_flags(always_on_top=bool(above))
+
+    def _attach_floating_dwm_bridge(self, win: FloatingGadgetWindow) -> AeroDwmWindowController:
+        """Attach opt-in `aero_dwm_v1` blur-behind + taskbar/peek/above flags on aero7-dwm."""
+        flags = build_window_flags(
+            always_on_top=bool(getattr(win, "always_on_top", False)),
+            skip_taskbar=True,
+            disable_peek=True,
+        )
+        ctrl = AeroDwmWindowController(
+            win,
+            extended_margins=None,
+            blur_behind=True,
+            window_flags=flags,
+            corner_radius=-1,
+            apply_native_glass_css=True,
+        )
+        setattr(win, "_dwm_controller", ctrl)
+        return ctrl
 
     def on_gadget_position_changed(self, instance_key: str, x: int, y: int) -> None:
         self.config.set_position(instance_key, x, y)
@@ -1314,6 +1350,7 @@ class Aero7GadgetsApp(Gtk.Application):
             on_position_changed=self.on_gadget_position_changed,
             on_closed=self._on_floating_closed,
         )
+        self._attach_floating_dwm_bridge(win)
         self._floating[norm] = win
         win.present()
         self._sync_active_config()
@@ -1356,6 +1393,7 @@ class Aero7GadgetsApp(Gtk.Application):
             on_position_changed=self.on_gadget_position_changed,
             on_closed=self._on_floating_closed,
         )
+        self._attach_floating_dwm_bridge(win)
         self._floating[key] = win
         win.present()
 

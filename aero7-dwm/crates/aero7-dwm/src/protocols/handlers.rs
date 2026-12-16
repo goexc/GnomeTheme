@@ -1,0 +1,598 @@
+//! All Smithay Wayland protocol handler implementations & delegate macros (PoC-0..PoC-3 + Alpha Track A1).
+//!
+//! Includes Alpha protocols:
+//!   - `ext-session-lock-v1` (lock screen isolation + output-sized LockSurface configure)
+//!   - `ext-idle-notify-v1` (seat idle tracking woken on every input event)
+//!   - `zwp-pointer-constraints-v1` & `zwp-relative-pointer-v1` (games / remote desktop / 3D apps)
+//!   - `wp-fractional-scale-v1` (explicit `1.0x` integer lock per ADR-0003 L10)
+//!   - Unconstrained cascading `xdg_popup` positioning above the 50px Win7 Superbar
+
+use std::os::unix::io::OwnedFd;
+
+use smithay::{
+    backend::{
+        allocator::dmabuf::Dmabuf,
+        renderer::utils::on_commit_buffer_handler,
+    },
+    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_drm_syncobj,
+    delegate_fractional_scale, delegate_idle_notify, delegate_layer_shell, delegate_output,
+    delegate_pointer_constraints, delegate_primary_selection, delegate_relative_pointer,
+    delegate_seat, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
+    delegate_text_input_manager, delegate_viewporter, delegate_xdg_activation,
+    delegate_xdg_decoration, delegate_xdg_shell,
+    desktop::{LayerSurface as DesktopLayerSurface, PopupKind, Window, layer_map_for_output},
+    input::{
+        Seat, SeatHandler, SeatState,
+        pointer::{CursorImageStatus, PointerHandle},
+    },
+    output::Output,
+    reexports::{
+        wayland_protocols::xdg::{
+            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+            shell::server::xdg_toplevel,
+        },
+        wayland_server::{
+            Client, Resource,
+            protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat, wl_surface::WlSurface},
+        },
+    },
+    utils::{Logical, Point, SERIAL_COUNTER, Serial, Size},
+    wayland::{
+        buffer::BufferHandler,
+        compositor::{
+            CompositorClientState, CompositorHandler, CompositorState, get_parent,
+            is_sync_subsurface, with_states,
+        },
+        dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        drm_syncobj::{DrmSyncobjHandler, DrmSyncobjState},
+        fractional_scale::{FractionalScaleHandler, with_fractional_scale},
+        idle_notify::{IdleNotifierHandler, IdleNotifierState},
+        output::OutputHandler,
+        pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint},
+        selection::{
+            SelectionHandler, SelectionSource, SelectionTarget,
+            data_device::{
+                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+                request_data_device_client_selection,
+            },
+            primary_selection::{PrimarySelectionHandler, PrimarySelectionState},
+        },
+        session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker},
+        shell::{
+            wlr_layer::{Layer, LayerSurface, WlrLayerShellHandler, WlrLayerShellState},
+            xdg::{
+                PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+                XdgToplevelSurfaceData,
+                decoration::XdgDecorationHandler,
+            },
+        },
+        shm::{ShmHandler, ShmState},
+        xdg_activation::{
+            XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
+        },
+    },
+    xwayland::XWaylandClientData,
+};
+use tracing::{debug, info};
+
+use crate::{
+    render::anim::WindowAnim,
+    state::Aero7DwmState,
+    wm::{ActiveWindowDrag, AeroClientState, AeroWindowKey},
+};
+
+impl CompositorHandler for Aero7DwmState {
+    fn compositor_state(&mut self) -> &mut CompositorState {
+        &mut self.compositor_state
+    }
+
+    fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        if let Some(xwl) = client.get_data::<XWaylandClientData>() {
+            return &xwl.compositor_state;
+        }
+        &client
+            .get_data::<AeroClientState>()
+            .expect("AeroClientState missing on client")
+            .compositor_state
+    }
+
+    fn commit(&mut self, surface: &WlSurface) {
+        on_commit_buffer_handler::<Self>(surface);
+        self.mark_dirty();
+
+        if !is_sync_subsurface(surface) {
+            let mut root = surface.clone();
+            while let Some(parent) = get_parent(&root) {
+                root = parent;
+            }
+            let win = self
+                .space
+                .elements()
+                .find(|w| Self::window_wl_surface(w).as_ref() == Some(&root))
+                .cloned();
+            if let Some(window) = win {
+                window.on_commit();
+                if let Some(tl) = window.toplevel() {
+                    let initial_configure_sent = with_states(surface, |states| {
+                        states
+                            .data_map
+                            .get::<XdgToplevelSurfaceData>()
+                            .map(|d| d.lock().unwrap_or_else(|e| e.into_inner()).initial_configure_sent)
+                            .unwrap_or(true)
+                    });
+                    if !initial_configure_sent {
+                        tl.send_configure();
+                    }
+                }
+            } else {
+                let outputs: Vec<Output> = self.space.outputs().cloned().collect();
+                for out in outputs {
+                    let mut map = layer_map_for_output(&out);
+                    if let Some(layer) = map
+                        .layer_for_surface(surface, smithay::desktop::WindowSurfaceType::TOPLEVEL)
+                        .cloned()
+                    {
+                        let initial = with_states(surface, |states| {
+                            states
+                                .data_map
+                                .get::<smithay::wayland::shell::wlr_layer::LayerSurfaceData>()
+                                .map(|d| d.lock().unwrap_or_else(|e| e.into_inner()).initial_configure_sent)
+                                .unwrap_or(true)
+                        });
+                        if !initial {
+                            layer.layer_surface().send_configure();
+                        }
+                        map.arrange();
+                    }
+                }
+            }
+        }
+        self.popups.commit(surface);
+    }
+}
+
+impl BufferHandler for Aero7DwmState {
+    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
+}
+
+impl ShmHandler for Aero7DwmState {
+    fn shm_state(&self) -> &ShmState {
+        &self.shm_state
+    }
+}
+
+impl DmabufHandler for Aero7DwmState {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf_state
+    }
+
+    fn dmabuf_imported(
+        &mut self,
+        _global: &DmabufGlobal,
+        _dmabuf: Dmabuf,
+        notifier: ImportNotifier,
+    ) {
+        if self.dmabuf_import_ok {
+            let _ = notifier.successful::<Self>();
+        } else {
+            notifier.failed();
+        }
+    }
+}
+
+impl DrmSyncobjHandler for Aero7DwmState {
+    fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
+        self.drm_syncobj_state.as_mut()
+    }
+}
+
+impl XdgShellHandler for Aero7DwmState {
+    fn xdg_shell_state(&mut self) -> &mut XdgShellState {
+        &mut self.xdg_shell_state
+    }
+
+    fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        let window = Window::new_wayland_window(surface.clone());
+        let loc = self.next_cascade_location();
+
+        let meta = self.window_meta.entry(key).or_default();
+        meta.anim = Some(WindowAnim::opening());
+        self.space.map_element(window.clone(), loc, true);
+
+        surface.with_pending_state(|st| {
+            st.decoration_mode = Some(DecorationMode::ServerSide);
+            st.states.set(xdg_toplevel::State::Activated);
+        });
+        surface.send_configure();
+
+        let serial = SERIAL_COUNTER.next_serial();
+        self.focus_window(&window, serial);
+        info!(?loc, "Mapped new XDG toplevel (with 175ms DWM opening spring)");
+    }
+
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        self.window_meta.remove(&key);
+        if let Some(drag) = &self.active_drag {
+            if Self::window_key(&drag.window).as_ref() == Some(&key) {
+                self.active_drag = None;
+            }
+        }
+        if let Some(res) = &self.active_resize {
+            if Self::window_key(&res.window).as_ref() == Some(&key) {
+                self.active_resize = None;
+            }
+        }
+        if let Some(win) = self.find_window_by_key(&key) {
+            self.space.unmap_elem(&win);
+        }
+        if let Some(next_top) = self.space.elements().last().cloned() {
+            self.focus_window(&next_top, SERIAL_COUNTER.next_serial());
+        }
+        self.mark_dirty();
+    }
+
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        self.unconstrain_popup(&surface, positioner);
+        if let Err(err) = self.popups.track_popup(PopupKind::Xdg(surface.clone())) {
+            debug!(?err, "Failed to track XDG popup");
+        }
+        if let Err(err) = surface.send_configure() {
+            debug!(?err, "Failed to send popup configure");
+        }
+        self.mark_dirty();
+    }
+
+    fn grab(&mut self, _surface: PopupSurface, _seat: wl_seat::WlSeat, _serial: Serial) {}
+
+    fn reposition_request(
+        &mut self,
+        surface: PopupSurface,
+        positioner: PositionerState,
+        token: u32,
+    ) {
+        self.unconstrain_popup(&surface, positioner);
+        surface.send_repositioned(token);
+        self.mark_dirty();
+    }
+
+    fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, _serial: Serial) {
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            if let Some(start_loc) = self.space.element_location(&win) {
+                self.active_drag = Some(ActiveWindowDrag {
+                    window: win,
+                    start_pointer: self.pointer_location,
+                    start_loc,
+                });
+            }
+        }
+    }
+
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            let already = self.window_meta.get(&key).map(|m| m.maximized).unwrap_or(false);
+            if !already {
+                self.toggle_maximize_window(&win);
+            }
+        }
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            let already = self.window_meta.get(&key).map(|m| m.maximized).unwrap_or(false);
+            if already {
+                self.toggle_maximize_window(&win);
+            }
+        }
+    }
+
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            self.minimize_window(&win);
+        }
+    }
+}
+
+impl XdgDecorationHandler for Aero7DwmState {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        let key = AeroWindowKey::Wayland(toplevel.wl_surface().id());
+        self.window_meta.entry(key).or_default().uses_ssd = true;
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(DecorationMode::ServerSide);
+        });
+        toplevel.send_configure();
+        info!("xdg-decoration negotiated ServerSide (native FBO frosted glass SSD enabled)");
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
+        let key = AeroWindowKey::Wayland(toplevel.wl_surface().id());
+        // Preserve CSD if an explicit ClientSide frameless/cooperative app requests it
+        let use_ssd = mode != DecorationMode::ClientSide;
+        self.window_meta.entry(key).or_default().uses_ssd = use_ssd;
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(if use_ssd {
+                DecorationMode::ServerSide
+            } else {
+                DecorationMode::ClientSide
+            });
+        });
+        toplevel.send_configure();
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        let key = AeroWindowKey::Wayland(toplevel.wl_surface().id());
+        self.window_meta.entry(key).or_default().uses_ssd = true;
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(DecorationMode::ServerSide);
+        });
+        toplevel.send_configure();
+    }
+}
+
+impl WlrLayerShellHandler for Aero7DwmState {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.layer_shell_state
+    }
+
+    fn new_layer_surface(
+        &mut self,
+        surface: LayerSurface,
+        output: Option<WlOutput>,
+        _layer: Layer,
+        namespace: String,
+    ) {
+        let target_output = output
+            .as_ref()
+            .and_then(Output::from_resource)
+            .or_else(|| self.space.outputs().next().cloned());
+        if let Some(out) = target_output {
+            let mut map = layer_map_for_output(&out);
+            let _ = map.map_layer(&DesktopLayerSurface::new(surface.clone(), namespace.clone()));
+            map.arrange();
+            surface.send_configure();
+            self.mark_dirty();
+            info!(namespace = %namespace, "Mapped wlr-layer-shell surface");
+        }
+    }
+
+    fn layer_destroyed(&mut self, surface: LayerSurface) {
+        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
+        for out in outputs {
+            let mut map = layer_map_for_output(&out);
+            let found = map
+                .layers()
+                .find(|l| l.layer_surface() == &surface)
+                .cloned();
+            if let Some(layer) = found {
+                map.unmap_layer(&layer);
+            }
+        }
+        self.mark_dirty();
+    }
+}
+
+impl XdgActivationHandler for Aero7DwmState {
+    fn activation_state(&mut self) -> &mut XdgActivationState {
+        &mut self.xdg_activation_state
+    }
+
+    fn request_activation(
+        &mut self,
+        token: XdgActivationToken,
+        _token_data: XdgActivationTokenData,
+        surface: WlSurface,
+    ) {
+        if !self.session_lock.is_locked() {
+            let key = AeroWindowKey::Wayland(surface.id());
+            if let Some(win) = self.find_window_by_key(&key) {
+                self.focus_window(&win, SERIAL_COUNTER.next_serial());
+                info!("xdg-activation raised & focused requested client window");
+            }
+        }
+        self.xdg_activation_state.remove_token(&token);
+    }
+}
+
+/// Alpha Track A1: `ext-session-lock-v1` (non-blocking lock isolation).
+impl SessionLockHandler for Aero7DwmState {
+    fn lock_state(&mut self) -> &mut SessionLockManagerState {
+        &mut self.session_lock_manager_state
+    }
+
+    fn lock(&mut self, confirmation: SessionLocker) {
+        self.session_lock.lock();
+        self.start_menu_open = false;
+        self.flip3d.close();
+        self.shell.context_menu = None;
+        self.active_drag = None;
+        self.active_resize = None;
+        if let Some(kbd) = self.seat.get_keyboard() {
+            kbd.set_focus(self, None, SERIAL_COUNTER.next_serial());
+        }
+        confirmation.lock();
+        self.mark_dirty();
+        info!("ext-session-lock-v1: session locked cleanly");
+    }
+
+    fn unlock(&mut self) {
+        self.session_lock.unlock();
+        if let Some(top) = self.space.elements().last().cloned() {
+            self.focus_window(&top, SERIAL_COUNTER.next_serial());
+        }
+        self.mark_dirty();
+        info!("ext-session-lock-v1: session unlocked and focus restored");
+    }
+
+    fn new_surface(&mut self, surface: LockSurface, wl_output: WlOutput) {
+        let out = Output::from_resource(&wl_output)
+            .or_else(|| self.space.outputs().next().cloned());
+        let (out_name, size) = match out {
+            Some(o) => {
+                let sz = self
+                    .space
+                    .output_geometry(&o)
+                    .map(|g| g.size)
+                    .unwrap_or_else(|| self.primary_output_size());
+                (o.name(), sz)
+            }
+            None => ("primary".to_string(), self.primary_output_size()),
+        };
+
+        surface.with_pending_state(|st| {
+            st.size = Some(Size::from((size.w.max(1) as u32, size.h.max(1) as u32)));
+        });
+        surface.send_configure();
+        let wl_surf = surface.wl_surface().clone();
+        self.session_lock.insert_surface(out_name.clone(), surface);
+        if let Some(kbd) = self.seat.get_keyboard() {
+            kbd.set_focus(self, Some(wl_surf), SERIAL_COUNTER.next_serial());
+        }
+        self.mark_dirty();
+        info!(output = %out_name, ?size, "Configured ext-session-lock-v1 LockSurface");
+    }
+}
+
+/// Alpha Track A1: `ext-idle-notify-v1`.
+impl IdleNotifierHandler for Aero7DwmState {
+    fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
+        &mut self.idle_notifier_state
+    }
+}
+
+/// Alpha Track A1: `zwp-pointer-constraints-v1`.
+impl PointerConstraintsHandler for Aero7DwmState {
+    fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
+        with_pointer_constraint(surface, pointer, |constraint| {
+            if let Some(c) = constraint {
+                c.activate();
+                debug!("Activated zwp-pointer-constraints-v1 lock/confine");
+            }
+        });
+    }
+
+    fn cursor_position_hint(
+        &mut self,
+        _surface: &WlSurface,
+        _pointer: &PointerHandle<Self>,
+        location: Point<f64, Logical>,
+    ) {
+        debug!(?location, "Received locked pointer cursor_position_hint");
+    }
+}
+
+/// Alpha Track A1: `wp-fractional-scale-v1` (advertises exact `1.0x` integer lock per ADR-0003 L10).
+impl FractionalScaleHandler for Aero7DwmState {
+    fn new_fractional_scale(&mut self, surface: WlSurface) {
+        with_states(&surface, |states| {
+            with_fractional_scale(states, |fs| {
+                fs.set_preferred_scale(1.0);
+            });
+        });
+    }
+}
+
+impl SeatHandler for Aero7DwmState {
+    type KeyboardFocus = WlSurface;
+    type PointerFocus = WlSurface;
+    type TouchFocus = WlSurface;
+
+    fn seat_state(&mut self) -> &mut SeatState<Self> {
+        &mut self.seat_state
+    }
+
+    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {
+        self.mark_dirty();
+    }
+
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        self.cursor_status = image;
+        self.mark_dirty();
+    }
+}
+
+impl SelectionHandler for Aero7DwmState {
+    type SelectionUserData = ();
+
+    fn new_selection(
+        &mut self,
+        ty: SelectionTarget,
+        source: Option<SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+        if let Some(ref mut xwm) = self.xwm {
+            let mimes = source.map(|s| s.mime_types());
+            let _ = xwm.new_selection(ty, mimes);
+        }
+    }
+
+    fn send_selection(
+        &mut self,
+        ty: SelectionTarget,
+        mime_type: String,
+        fd: OwnedFd,
+        _seat: Seat<Self>,
+        _user_data: &Self::SelectionUserData,
+    ) {
+        if let Some(ref mut xwm) = self.xwm {
+            let _ = xwm.send_selection(ty, mime_type, fd, self.loop_handle.clone());
+        }
+    }
+}
+
+impl ClientDndGrabHandler for Aero7DwmState {}
+
+impl ServerDndGrabHandler for Aero7DwmState {
+    fn send(&mut self, _mime_type: String, _fd: OwnedFd, _seat: Seat<Self>) {}
+}
+
+impl DataDeviceHandler for Aero7DwmState {
+    fn data_device_state(&self) -> &DataDeviceState {
+        &self.data_device_state
+    }
+}
+
+impl PrimarySelectionHandler for Aero7DwmState {
+    fn primary_selection_state(&self) -> &PrimarySelectionState {
+        &self.primary_selection_state
+    }
+}
+
+impl OutputHandler for Aero7DwmState {}
+
+/// Helper called by XWayland `XwmHandler::send_selection` to forward Wayland clipboard data to X11.
+pub fn forward_wayland_selection_to_x11(
+    state: &mut Aero7DwmState,
+    ty: SelectionTarget,
+    mime_type: String,
+    fd: OwnedFd,
+) {
+    if ty == SelectionTarget::Clipboard {
+        let _ = request_data_device_client_selection(&state.seat, mime_type, fd);
+    }
+}
+
+delegate_compositor!(Aero7DwmState);
+delegate_shm!(Aero7DwmState);
+delegate_dmabuf!(Aero7DwmState);
+delegate_drm_syncobj!(Aero7DwmState);
+delegate_xdg_shell!(Aero7DwmState);
+delegate_xdg_decoration!(Aero7DwmState);
+delegate_layer_shell!(Aero7DwmState);
+delegate_xdg_activation!(Aero7DwmState);
+delegate_session_lock!(Aero7DwmState);
+delegate_idle_notify!(Aero7DwmState);
+delegate_pointer_constraints!(Aero7DwmState);
+delegate_relative_pointer!(Aero7DwmState);
+delegate_fractional_scale!(Aero7DwmState);
+delegate_text_input_manager!(Aero7DwmState);
+delegate_primary_selection!(Aero7DwmState);
+delegate_viewporter!(Aero7DwmState);
+delegate_single_pixel_buffer!(Aero7DwmState);
+delegate_seat!(Aero7DwmState);
+delegate_data_device!(Aero7DwmState);
+delegate_output!(Aero7DwmState);

@@ -1,29 +1,31 @@
-# `aero7-dwm` — Experimental Windows 7 DWM-Inspired Wayland Compositor (PoC-0 → PoC-3 Complete)
+# `aero7-dwm` — Windows 7 DWM-Inspired Wayland Compositor (`v0.4.0` · Milestone Alpha Complete)
 
-> Standalone, zero-coupling experimental Wayland compositor built on **Smithay 0.7.0 (Rust)** for AlmaLinux 10 + NVIDIA GTX 750 Ti (`580+`), keeping the production GNOME 49 Aero7 Glass mainline (`../src/`, `../tokens/`, `../tests/`) 100% untouched.
+> Official dual-session Windows 7 DWM Wayland compositor built on **Smithay 0.7.0 (Rust)** for AlmaLinux 10 + NVIDIA GTX 750 Ti (`580+`), governed by [ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md) (L13–L16, Scheme I In-Compositor Modular Rust Shell) and tracked in [ROADMAP.md](ROADMAP.md).
 
-## Implemented Capabilities (v0.3.0 — PoC-0 through PoC-3)
+## Workspace Topology (`v0.4.0`)
 
-- **Dual Display Backends (`src/backend/udev.rs`, `src/backend/winit.rs`)**:
-  - `--kms` (Bare-Metal DRM/KMS): `LibSeatSession (seat0)` + `UdevBackend` + `LibinputInputBackend` + `GbmDevice` (`nvidia-drm_gbm.so`) + `DrmCompositor` (`Xrgb8888`, Scale `1.0` @ `2560×1440 @ 74.6Hz`) + **`linux-drm-syncobj-v1` Explicit Sync** + `zwp_linux_dmabuf_v1` Render feedback.
-  - `--nested` (Nested Winit): Fast preview window inside an existing GNOME Wayland session.
-- **Win7 DWM Multi-Pass FBO Optical Engine (`src/render/blur.rs`, `src/render/shaders.rs`)**:
-  - Bottom-to-top half-res scene rendering + 3-pass Dual-Kawase pyramid per glass window (blurs both wallpaper and all underlying live windows with zero self-blur) + full-scene blur for Superbar, Start Menu, Aero Peek & Aero Snap.
-  - Calibrated Win7 SP1 asymmetric RGB transmission (`Active [0.631, 0.743, 0.852]`, `Backdrop [0.915, 0.925, 0.935]`), screen-space locked diagonal specular streaks, soft 14px drop shadows, and `225ms` fade-in / `1000ms` afterglow caption buttons.
-- **GPU DWM Motion, 8-Dir Resize, Aero Snap & Hardware 3D Flip 3D (`src/render/anim.rs`, `src/input.rs`)**:
-  - `175ms` opening spring, `200ms` cubic-out Maximize/Restore/Aero Snap rect morph, `210ms` Minimize glide, drag-to-edge Aero Snap glass preview, 8-direction interactive SSD border resizing, 64-window LRU offscreen thumbnail cache (`512×320`), and true GPU 3D perspective homography **Flip 3D (`Super+Tab`)**.
-- **Interactive Native Frosted Glass Shell (`src/render/shell_ui.rs`, `src/render/title_text.rs`)**:
-  - Clickable 50px Win7 Superbar with live glowing window pills, Aero Peek hover thumbnails, live 2-line system clock, Show Desktop strip (`Super+D`), and a 2-column frosted glass Start Menu with real app launchers.
-- **Custom `aero_dwm_v1` + Full PoC-3 Wayland/XWayland Ecosystem (`src/protocols/aero_dwm.rs`, `src/state.rs`, `src/xwayland.rs`)**:
-  - `aero_dwm_manager_v1` (`extend_frame_into_client_area`, `set_blur_behind`, `set_window_flags`, `colorization_changed`) + companion demo client `aero7-dwm-demo`.
-  - Rootless **XWayland `24.1.9` + `X11Wm`** with bidirectional Wayland ↔ X11 clipboard, `zwp_text_input_manager_v3` (CJK IME), `zwlr_layer_shell_v1`, `xdg_activation_v1`, `zwp_primary_selection_v1`, `wp_viewporter`, and `wp_single_pixel_buffer_v1`.
+- `crates/aero7-dwm-protocol/` — Shared `wayland-scanner` server & client bindings for `protocols/aero_dwm_v1.xml`, `ExtendedFrameMargins`, `AeroWindowFlags`, and ARGB colorization helpers.
+- `crates/aero7-dwm/` — Modular Rust compositor (`0` monoliths > 950L, `0 .unwrap()`):
+  - `backend/` (`udev.rs`, `winit.rs`): Bare-metal DRM/KMS (`Xrgb8888`, Scale `1.0` @ `2560×1440 @ 74.6Hz`, `linux-drm-syncobj-v1` Explicit Sync, event-driven idle GPU skip achieving **`0% GPU / P8`** when idle) & Nested Winit dev backend.
+  - `wm/` (`mod.rs`, `focus.rs`, `layout.rs`, `snap.rs`): Focus & `always_on_top` Z-order, multi-output horizontal layout & pointer clamping, `unconstrain_popup`, Aero Snap, Maximize/Restore/Minimize, `DamageController`, and `SessionLockRuntime`.
+  - `protocols/` (`aero_dwm.rs`, `handlers.rs`): Custom `aero_dwm_v1` with live `<16ms` `broadcast_colorization`, plus `ext-session-lock-v1`, `ext-idle-notify-v1`, `zwp-pointer-constraints-v1`, `zwp-relative-pointer-v1`, `wp-fractional-scale-v1` (`1.0x`), `zwp-text-input-v3`, `zwlr-layer-shell-v1`, `xdg-activation-v1`, `zwp-primary-selection-v1`, `wp-viewporter`, `wp-single-pixel-buffer-v1`.
+  - `render/` (`mod.rs`, `blur.rs`, `shaders.rs`, `anim.rs`, `title_text.rs`, `wallpaper.rs`): Real PNG/JPG/BYOA wallpaper GPU texture loader (`OnceLock` `libgdk_pixbuf-2.0.so.0` + slideshow), bottom-to-top 3-pass Dual-Kawase FBO frosted glass over live wallpaper + underlying windows, calibrated Win7 SP1 optics with live tint uniforms, 64-window LRU thumbnail cache, and hardware 3D Flip 3D.
+  - `shell/` (`mod.rs`, `desktop.rs`, `superbar.rs`, `i18n.rs`, `settings.rs`): Scheme I in-compositor Win7 Desktop Icons (grid snap, rubber-band selection, double-click launch, right-click context menu), 50px Superbar, 2-column 5-language (`en/zh-CN/zh-TW/ja/ko`) Start Menu, and live GSettings/TOML personalization sync.
+  - `xwayland.rs`: Rootless XWayland `24.1.9` + `X11Wm` with bidirectional Wayland ↔ X11 clipboard.
+  - `bin/aero7_dwm_demo.rs`: Native `aero_dwm_v1` companion client.
+
+## Native GTK4 App Bridge (ADR-0004 L14)
+
+All 10 native Aero7 GTK4 applications (`../src/apps/common/aero7_dwm_bridge.py` + `aero7_window.py`) automatically detect `aero_dwm_manager_v1` at runtime (zero third-party pip deps, pure stdlib `ctypes` against `libwayland-client.so.0`):
+- **Explorer & Control Panel**: `extend_frame_into_client_area(9, 9, 75, 9)` for seamless 75px multi-pass FBO frosted glass behind `Win7NavBar`.
+- **TaskMgr (Win10 interior lock) & 7 Classic Accessories**: `extend_frame_into_client_area(9, 9, 36, 9)` + `set_window_flags` / `set_blur_behind`.
+- **GNOME 49 Coexistence**: Silently detects `is_dwm_available() == False` under GNOME Mutter with 100% zero behavior change.
 
 ## Keybindings
 
-- `Super + Tab`: Open / cycle true hardware 3D Perspective **Flip 3D** (`Enter` confirm, `Esc` cancel, scroll wheel / arrows navigate)
-- `Super + S` (or click Start Orb): Toggle 2-column Frosted Glass **Start Menu**
-- `Super + Left / Right`: **Aero Snap** Left / Right half with 200ms morph
-- `Super + Up / Down`: Maximize / 2-stage Restore or Minimize
+- `Super + Tab`: Open / cycle true hardware 3D Perspective **Flip 3D** (`Enter` confirm, `Esc` cancel, wheel/arrows navigate)
+- `Super + S` (or click Start Orb): Toggle 5-Language 2-Column Frosted Glass **Start Menu**
+- `Super + Left / Right / Up / Down`: **Aero Snap** / Maximize / 2-Stage Restore or Minimize
 - `Super + D` (or click bottom-right strip): **Show Desktop**
 - `Alt + Tab` / `Alt + F4`: Cycle focus / close active window
 - `Super + Return`: Launch `ptyxis` terminal

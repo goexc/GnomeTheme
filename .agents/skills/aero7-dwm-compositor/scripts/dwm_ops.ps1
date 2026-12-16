@@ -157,7 +157,7 @@ function Sync-DwmSource {
         $u = $Cfg.desktop_user
         $syncCmd = @(
             "mkdir -p '$BuildDir'",
-            "rm -rf '$BuildDir/src' '$BuildDir/protocols' '$BuildDir/packaging'",
+            "rm -rf '$BuildDir/crates' '$BuildDir/src' '$BuildDir/protocols' '$BuildDir/packaging'",
             "tar -xzf /tmp/aero7-dwm-src.tar.gz -C '$BuildDir'",
             "rm -f /tmp/aero7-dwm-src.tar.gz",
             "chown -R ${u}:${u} '$BuildDir'",
@@ -248,8 +248,8 @@ switch ($Action) {
         $script = @"
 set -e
 cd '$RemoteBuildDir'
-if ! runuser -u $u -- env HOME=/home/$u cargo test --offline; then
-    runuser -u $u -- env HOME=/home/$u cargo test
+if ! runuser -u $u -- env HOME=/home/$u cargo test --workspace --offline; then
+    runuser -u $u -- env HOME=/home/$u cargo test --workspace
 fi
 "@
         Invoke-RemoteBash -Cfg $cfg -ScriptBody $script

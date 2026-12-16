@@ -186,6 +186,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             custom_client=True,
             window_css_class="aero7-cp-window",
             add_default_window_class=False,
+            dwm_extended_margins=(9, 9, 75, 9),
         )
         load_app_css(cp_dir / "controlpanel_dialogs.css")
 

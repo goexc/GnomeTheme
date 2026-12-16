@@ -64,6 +64,34 @@ window.csd.aero7-app-window > widget {
   box-shadow: none;
 }
 
+/* 1b. Native aero7-dwm Compositor Frosted Glass Mode (ADR-0004 L14, zero CSS double-tinting) */
+window.csd.aero7-app-window.aero7-dwm-native-glass,
+window.background.csd.aero7-app-window.aero7-dwm-native-glass,
+window.csd.aero7-app-window.aero7-dwm-native-glass:backdrop,
+window.background.csd.aero7-app-window.aero7-dwm-native-glass:backdrop,
+window.csd.aero7-explorer-window.aero7-dwm-native-glass,
+window.background.csd.aero7-explorer-window.aero7-dwm-native-glass,
+window.csd.aero7-explorer-window.aero7-dwm-native-glass:backdrop,
+window.background.csd.aero7-explorer-window.aero7-dwm-native-glass:backdrop,
+window.csd.aero7-cp-window.aero7-dwm-native-glass,
+window.background.csd.aero7-cp-window.aero7-dwm-native-glass,
+window.csd.aero7-cp-window.aero7-dwm-native-glass:backdrop,
+window.background.csd.aero7-cp-window.aero7-dwm-native-glass:backdrop,
+window.csd.aero7-taskmgr-window.aero7-dwm-native-glass,
+window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass,
+window.csd.aero7-taskmgr-window.aero7-dwm-native-glass:backdrop,
+window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass:backdrop {
+  background-color: transparent;
+  background-image: none;
+}
+
+window.aero7-dwm-native-glass .aero7-app-titlebar,
+window.aero7-dwm-native-glass .aero7-titlebar,
+window.aero7-dwm-native-glass .aero7-nav-row {
+  background-color: transparent;
+  background-image: none;
+}
+
 /* 2. Classic 36px Aero Glass Titlebar (20px icon + luminous white-halo title + flush caption capsule) */
 window.aero7-app-window .aero7-app-titlebar {
   min-height: 36px;

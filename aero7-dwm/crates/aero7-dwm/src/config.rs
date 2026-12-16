@@ -68,6 +68,8 @@ pub struct LaunchConfig {
     pub open_flip3d_after_ms: Option<u64>,
     pub demo_maximize_after_ms: Option<u64>,
     pub demo_snap_left_after_ms: Option<u64>,
+    pub lang_override: Option<String>,
+    pub wallpaper_override: Option<String>,
 }
 
 impl Default for LaunchConfig {
@@ -83,6 +85,8 @@ impl Default for LaunchConfig {
             open_flip3d_after_ms: None,
             demo_maximize_after_ms: None,
             demo_snap_left_after_ms: None,
+            lang_override: None,
+            wallpaper_override: None,
         }
     }
 }
@@ -135,6 +139,20 @@ impl LaunchConfig {
                 "--demo-snap-left-after-ms" => {
                     if let Some(v) = iter.next().and_then(|s| s.parse::<u64>().ok()) {
                         cfg.demo_snap_left_after_ms = Some(v);
+                    }
+                }
+                "--lang" => {
+                    if let Some(v) = iter.next() {
+                        if !v.trim().is_empty() {
+                            cfg.lang_override = Some(v);
+                        }
+                    }
+                }
+                "--wallpaper" => {
+                    if let Some(v) = iter.next() {
+                        if !v.trim().is_empty() {
+                            cfg.wallpaper_override = Some(v);
+                        }
                     }
                 }
                 "--cmd" => {
@@ -348,5 +366,67 @@ mod tests {
         assert!((WIN7_BACKDROP_ALPHA - 0.0745).abs() < 1e-4);
         assert!(WIN7_ACTIVE_TRANSMIT_RGB[2] > WIN7_ACTIVE_TRANSMIT_RGB[1]);
         assert!(WIN7_ACTIVE_TRANSMIT_RGB[1] > WIN7_ACTIVE_TRANSMIT_RGB[0]);
+    }
+
+    #[test]
+    fn test_cli_lang_wallpaper_and_dimension_clamping() {
+        let cfg = LaunchConfig::parse_args(vec![
+            "aero7-dwm".into(),
+            "--nested".into(),
+            "--width".into(),
+            "99999".into(),
+            "--height".into(),
+            "100".into(),
+            "--lang".into(),
+            "zh-TW".into(),
+            "--wallpaper".into(),
+            "/tmp/bg.png".into(),
+            "--socket".into(),
+            "wayland-aero7".into(),
+        ]);
+        assert_eq!(cfg.mode, BackendMode::NestedWinit);
+        assert_eq!(cfg.nested_width, 3840);
+        assert_eq!(cfg.nested_height, 480);
+        assert_eq!(cfg.lang_override.as_deref(), Some("zh-TW"));
+        assert_eq!(cfg.wallpaper_override.as_deref(), Some("/tmp/bg.png"));
+        assert_eq!(cfg.socket_name.as_deref(), Some("wayland-aero7"));
+    }
+
+    #[test]
+    fn test_ssd_all_4_corners_8dir_resize() {
+        let g = SsdFrameGeometry::from_client_rect(Point::from((300, 200)), Size::from((600, 400)));
+        // Top-left corner
+        assert_eq!(
+            g.hit_test(Point::from((g.outer.loc.x as f64 + 2.0, g.outer.loc.y as f64 + 2.0))),
+            SsdHitRegion::Resize(ResizeEdges {
+                left: true,
+                right: false,
+                top: true,
+                bottom: false,
+            })
+        );
+        // Bottom-left corner
+        assert_eq!(
+            g.hit_test(Point::from((
+                g.outer.loc.x as f64 + 2.0,
+                (g.outer.loc.y + g.outer.size.h) as f64 - 2.0
+            ))),
+            SsdHitRegion::Resize(ResizeEdges {
+                left: true,
+                right: false,
+                top: false,
+                bottom: true,
+            })
+        );
+        // Top edge center
+        assert_eq!(
+            g.hit_test(Point::from(((g.outer.loc.x + 250) as f64, g.outer.loc.y as f64 + 2.0))),
+            SsdHitRegion::Resize(ResizeEdges {
+                left: false,
+                right: false,
+                top: true,
+                bottom: false,
+            })
+        );
     }
 }

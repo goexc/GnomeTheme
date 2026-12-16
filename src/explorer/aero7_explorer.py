@@ -929,6 +929,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             custom_client=True,
             window_css_class="aero7-explorer-window",
             add_default_window_class=False,
+            dwm_extended_margins=(9, 9, 75, 9),
         )
         self._destroyed: bool = False
         self.set_size_request(780, 500)

@@ -15,7 +15,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-DWM_SRC = REPO_ROOT / "aero7-dwm" / "src"
+DWM_ROOT = REPO_ROOT / "aero7-dwm"
+DWM_SRC = DWM_ROOT / "crates" if (DWM_ROOT / "crates").is_dir() else (DWM_ROOT / "src")
 
 BANNER_RE = re.compile(r"^\s*//[/!]?\s*(?:={3,}|-{3,})\s*(.+?)\s*(?:={3,}|-{3,})?\s*$")
 MOD_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[{;]")
@@ -233,11 +234,13 @@ def main() -> int:
             return 2
         rows = []
         for rs in DWM_SRC.rglob("*.rs"):
+            if "target" in rs.parts:
+                continue
             n = len(rs.read_text(encoding="utf-8", errors="replace").splitlines())
             rows.append((n, rs.relative_to(REPO_ROOT)))
         rows.sort(reverse=True)
         total = sum(n for n, _ in rows)
-        print(f"aero7-dwm/src: {len(rows)} files, {total} total lines")
+        print(f"{DWM_SRC.relative_to(REPO_ROOT)}: {len(rows)} files, {total} total lines")
         for n, rel in rows:
             flag = " [>1200L]" if n > 1200 else ""
             print(f"  {n:>5} L  {rel}{flag}")
