@@ -215,6 +215,47 @@ MSSTYLES_GTK_STRIPS: tuple[tuple[int, int, tuple[int, int, int, int], tuple[str,
     )),
     (727, 5, (0, 0, 1, 1), ("scrollbar-track-horz.png",)),
     (728, 1, (1, 1, 0, 0), ("scrollbar-track-vert.png",)),
+    # ScrollBar stepper plates (IMAGE/717, 17x340, 20 states) & 125% arrow glyphs (IMAGE/719, 16x320, 20 states)
+    (717, 20, (3, 3, 3, 3), (
+        "scrollbar-arrow-bg-up-normal.png",
+        "scrollbar-arrow-bg-up-hover.png",
+        "scrollbar-arrow-bg-up-pressed.png",
+        "scrollbar-arrow-bg-up-disabled.png",
+        "scrollbar-arrow-bg-down-normal.png",
+        "scrollbar-arrow-bg-down-hover.png",
+        "scrollbar-arrow-bg-down-pressed.png",
+        "scrollbar-arrow-bg-down-disabled.png",
+        "scrollbar-arrow-bg-left-normal.png",
+        "scrollbar-arrow-bg-left-hover.png",
+        "scrollbar-arrow-bg-left-pressed.png",
+        "scrollbar-arrow-bg-left-disabled.png",
+        "scrollbar-arrow-bg-right-normal.png",
+        "scrollbar-arrow-bg-right-hover.png",
+        "scrollbar-arrow-bg-right-pressed.png",
+        "scrollbar-arrow-bg-right-disabled.png",
+        "scrollbar-arrow-bg-up-trackhover.png",
+        "scrollbar-arrow-bg-down-trackhover.png",
+        "scrollbar-arrow-bg-left-trackhover.png",
+        "scrollbar-arrow-bg-right-trackhover.png",
+    )),
+    (719, 20, (0, 0, 0, 0), (
+        "scrollbar-arrow-up-normal.png",
+        "scrollbar-arrow-up-hover.png",
+        "scrollbar-arrow-up-pressed.png",
+        "scrollbar-arrow-up-disabled.png",
+        "scrollbar-arrow-down-normal.png",
+        "scrollbar-arrow-down-hover.png",
+        "scrollbar-arrow-down-pressed.png",
+        "scrollbar-arrow-down-disabled.png",
+        "scrollbar-arrow-left-normal.png",
+        "scrollbar-arrow-left-hover.png",
+        "scrollbar-arrow-left-pressed.png",
+        "scrollbar-arrow-left-disabled.png",
+        "scrollbar-arrow-right-normal.png",
+        "scrollbar-arrow-right-hover.png",
+        "scrollbar-arrow-right-pressed.png",
+        "scrollbar-arrow-right-disabled.png",
+    )),
     # Tab item (IMAGE/822, 5x95, 5 states)
     (822, 5, (2, 2, 2, 2), (
         "tab-normal.png",
@@ -261,10 +302,14 @@ MSSTYLES_GTK_STRIPS: tuple[tuple[int, int, tuple[int, int, int, int], tuple[str,
     (629, 1, (3, 3, 3, 3), ("listview-selected.png",)),
     (631, 1, (3, 3, 3, 3), ("listview-selected-unfocused.png",)),
     (632, 1, (3, 3, 3, 3), ("listview-hot-selected.png",)),
-    # Explorer TreeView triangle chevrons 125% DPI (IMAGE/929, 20x40, 2 states)
+    # Explorer TreeView triangle chevrons 125% DPI (IMAGE/929 normal & IMAGE/932 hot, 20x40, 2 states)
     (929, 2, (0, 0, 0, 0), (
         "treeview-chevron-closed.png",
         "treeview-chevron-open.png",
+    )),
+    (932, 2, (0, 0, 0, 0), (
+        "treeview-chevron-closed-hover.png",
+        "treeview-chevron-open-hover.png",
     )),
     # Menu sprites (IMAGE/975, 976, 979, 980, 982)
     (975, 1, (1, 1, 1, 1), ("menu-gutter.png",)),
@@ -594,7 +639,7 @@ def resolve_msstyles_path(source_dir: Path | None) -> Path | None:
 
 
 def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitions: dict[str, Any]) -> str:
-    """Generate GTK 4.16 9-slice border-image & Win7 asymmetric transition overlay CSS."""
+    """Generate GTK 4.16 interpolatable UxTheme cross-fade, 9-slice & TreeView auto-fade overlay CSS."""
     btn_t = transitions.get("Button:p1", {})
     btn_in = int(btn_t.get("normal_to_hot_ms", 225) or 225)
     btn_out = int(btn_t.get("hot_to_normal_ms", 1000) or 1000)
@@ -609,46 +654,136 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
     def bimg(name: str, l: int, r: int, t: int, b: int) -> str:
         return f'border-image: url("assets/msstyles/{name}") {t} {r} {b} {l} fill / {t}px {r}px {b}px {l}px stretch;'
 
+    btn_sel = (
+        "button:not(.flat):not(.titlebutton):not(.circular)"
+        ":not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn)"
+        ":not(.aero7-orb):not(.aero7-nav-orb):not(.aero7-calc-btn):not(.aero7-pv-btn)"
+    )
+    btn_trans_out = (
+        f"transition: background-image {btn_out}ms ease-out, background-color {btn_out}ms ease-out, "
+        f"border-color {btn_out}ms ease-out, box-shadow {btn_out}ms ease-out;"
+    )
+    btn_trans_in = (
+        f"transition: background-image {btn_in}ms ease-out, background-color {btn_in}ms ease-out, "
+        f"border-color {btn_in}ms ease-out, box-shadow {btn_in}ms ease-out;"
+    )
+    btn_trans_press = (
+        f"transition: background-image {btn_press}ms ease-out, background-color {btn_press}ms ease-out, "
+        f"border-color {btn_press}ms ease-out, box-shadow {btn_press}ms ease-out;"
+    )
+
     lines: list[str] = [
         "/* Auto-generated from local Windows 7 aero.msstyles (ADR-0005 L17) */",
         "/* Strictly gitignored local asset overlay — never committed to Git. */",
         "",
-        "/* 1. Win7 Binary-Verified UxTheme Asymmetric Transitions */",
-        f"button:not(.flat):not(.titlebutton):not(.aero7-orb):not(.aero7-nav-orb) {{ transition: all {btn_out}ms ease-out; }}",
-        f"button:not(.flat):not(.titlebutton):not(.aero7-orb):not(.aero7-nav-orb):hover {{ transition: all {btn_in}ms ease-out; }}",
-        f"button:not(.flat):not(.titlebutton):not(.aero7-orb):not(.aero7-nav-orb):active {{ transition: all {btn_press}ms ease-out; }}",
+        "/* 1. Win7 Binary-Verified UxTheme Asymmetric Interpolatable Transitions */",
+        f"spinbutton > button, notebook > header.top > tabs > tab {{ transition: all {btn_out}ms ease-out; }}",
+        f"spinbutton > button:hover, notebook > header.top > tabs > tab:hover {{ transition: all {btn_in}ms ease-out; }}",
+        f"spinbutton > button:active, notebook > header.top > tabs > tab:active {{ transition: all {btn_press}ms ease-out; }}",
+        f"{btn_sel} {{ {btn_trans_out} }}",
+        f"{btn_sel}:hover {{ {btn_trans_in} }}",
+        f"{btn_sel}:active {{ {btn_trans_press} }}",
         f"entry, textview {{ transition: border-color {edit_out}ms ease-out, box-shadow {edit_out}ms ease-out; }}",
         f"entry:hover, entry:focus-within {{ transition: border-color {edit_in}ms ease-out, box-shadow {edit_in}ms ease-out; }}",
         "",
     ]
 
     if has("btn-normal.png") and has("btn-hover.png") and has("btn-pressed.png"):
+        default_base_png = "btn-defaulted.png" if has("btn-defaulted.png") else "btn-normal.png"
+        default_anim_png = (
+            "btn-defaulted-anim.png"
+            if has("btn-defaulted-anim.png")
+            else ("btn-hover.png" if has("btn-hover.png") else default_base_png)
+        )
         lines.extend([
-            "/* 2. Win7 aero.msstyles PushButton (IMAGE/516, 9-slice 3,3,3,3) */",
-            "button:not(.flat):not(.titlebutton):not(.circular):not(.aero7-orb):not(.aero7-nav-orb):not(.aero7-calc-btn):not(.aero7-pv-btn) {",
-            "  background-image: none;",
-            "  background-color: transparent;",
+            "/* 2. Win7 aero.msstyles PushButton (IMAGE/516 — Interpolatable background-image Cross-Fade) */",
+            "/* Note: border-image is discrete in GTK4 and occludes inset box-shadow; keep 9-slice opt-in static */",
+            "button.aero7-msstyles-9slice:not(.flat):not(.titlebutton) {",
             "  border: 3px solid transparent;",
             f"  {bimg('btn-normal.png', 3, 3, 3, 3)}",
             "}",
-            "button:not(.flat):not(.titlebutton):not(.circular):not(.aero7-orb):not(.aero7-nav-orb):not(.aero7-calc-btn):not(.aero7-pv-btn):hover {",
-            f"  {bimg('btn-hover.png', 3, 3, 3, 3)}",
+            f"{btn_sel} {{",
+            "  border-image: none;",
+            "  border: 1px solid #707070;",
+            "  border-radius: 3px;",
+            "  background-color: transparent;",
+            "  background-image:",
+            "    linear-gradient(to bottom, rgba(242, 242, 242, 0.94) 0%, rgba(235, 235, 235, 0.94) 47%, rgba(221, 221, 221, 0.94) 50%, rgba(207, 207, 207, 0.94) 100%),",
+            '    url("assets/msstyles/btn-normal.png");',
+            "  background-repeat: no-repeat;",
+            "  background-size: 100% 100%;",
+            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92);",
+            f"  {btn_trans_out}",
             "}",
-            "button:not(.flat):not(.titlebutton):not(.circular):not(.aero7-orb):not(.aero7-nav-orb):not(.aero7-calc-btn):not(.aero7-pv-btn):active,",
-            "button:not(.flat):not(.titlebutton):not(.circular):not(.aero7-orb):not(.aero7-nav-orb):not(.aero7-calc-btn):not(.aero7-pv-btn):checked {",
-            f"  {bimg('btn-pressed.png', 3, 3, 3, 3)}",
+            f"{btn_sel}:hover {{",
+            "  border-image: none;",
+            "  border-color: #3c7fb1;",
+            "  background-image:",
+            "    linear-gradient(to bottom, rgba(234, 246, 253, 0.92) 0%, rgba(217, 240, 252, 0.92) 47%, rgba(190, 230, 253, 0.92) 50%, rgba(167, 217, 245, 0.92) 100%),",
+            '    url("assets/msstyles/btn-hover.png");',
+            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.96), 0 0 5px rgba(60, 214, 250, 0.55);",
+            f"  {btn_trans_in}",
+            "}",
+            f"{btn_sel}:active,",
+            f"{btn_sel}:checked {{",
+            "  border-image: none;",
+            "  border-color: #2c628b;",
+            "  background-image:",
+            "    linear-gradient(to bottom, rgba(229, 244, 252, 0.94) 0%, rgba(196, 229, 246, 0.94) 47%, rgba(152, 209, 239, 0.94) 50%, rgba(104, 179, 219, 0.94) 100%),",
+            '    url("assets/msstyles/btn-pressed.png");',
+            "  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.30);",
+            f"  {btn_trans_press}",
+            "}",
+            "@keyframes aero7-uxtheme-default-pulse {",
+            "  0% {",
+            "    border-color: #3c7fb1;",
+            "    background-image:",
+            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.84) 0%, rgba(235, 235, 235, 0.84) 47%, rgba(221, 221, 221, 0.84) 50%, rgba(207, 207, 207, 0.84) 100%),",
+            f'      url("assets/msstyles/{default_base_png}");',
+            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 2px rgba(60, 214, 250, 0.28);",
+            "  }",
+            "  50% {",
+            "    border-color: #3c7fb1;",
+            "    background-image:",
+            "      linear-gradient(to bottom, rgba(228, 244, 253, 0.72) 0%, rgba(201, 234, 252, 0.72) 47%, rgba(168, 224, 253, 0.72) 50%, rgba(116, 214, 250, 0.72) 100%),",
+            f'      url("assets/msstyles/{default_anim_png}");',
+            "    box-shadow: inset 0 0 0 2px #27d2fe, inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 0 6px rgba(39, 210, 254, 0.72);",
+            "  }",
+            "  100% {",
+            "    border-color: #3c7fb1;",
+            "    background-image:",
+            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.84) 0%, rgba(235, 235, 235, 0.84) 47%, rgba(221, 221, 221, 0.84) 50%, rgba(207, 207, 207, 0.84) 100%),",
+            f'      url("assets/msstyles/{default_base_png}");',
+            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 2px rgba(60, 214, 250, 0.28);",
+            "  }",
+            "}",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(:disabled):not(:backdrop),",
+            "button.default:not(.flat):not(.titlebutton):not(:disabled):not(:backdrop) {",
+            "  border-image: none;",
+            "  border: 1px solid #3c7fb1;",
+            "  border-radius: 3px;",
+            "  color: #000000;",
+            "  background-size: 100% 100%;",
+            "  animation: aero7-uxtheme-default-pulse 2000ms ease-in-out infinite;",
+            "}",
+            "button.suggested-action:not(.flat):not(.titlebutton):hover,",
+            "button.suggested-action:not(.flat):not(.titlebutton):active,",
+            "button.suggested-action:not(.flat):not(.titlebutton):backdrop,",
+            "button.default:not(.flat):not(.titlebutton):hover,",
+            "button.default:not(.flat):not(.titlebutton):active,",
+            "button.default:not(.flat):not(.titlebutton):backdrop {",
+            "  animation: none;",
             "}",
         ])
-        if has("btn-defaulted.png"):
-            lines.extend([
-                "button.suggested-action:not(.flat):not(.titlebutton), button.default:not(.flat):not(.titlebutton) {",
-                f"  {bimg('btn-defaulted.png', 3, 3, 3, 3)}",
-                "}",
-            ])
         if has("btn-disabled.png"):
             lines.extend([
-                "button:not(.flat):not(.titlebutton):not(.circular):not(.aero7-orb):not(.aero7-nav-orb):disabled {",
-                f"  {bimg('btn-disabled.png', 3, 3, 3, 3)}",
+                f"{btn_sel}:disabled {{",
+                "  border-image: none;",
+                "  border-color: #adb2b5;",
+                "  background-image:",
+                "    linear-gradient(to bottom, rgba(244, 244, 244, 0.96) 0%, rgba(244, 244, 244, 0.96) 100%),",
+                '    url("assets/msstyles/btn-disabled.png");',
+                "  box-shadow: none;",
                 "}",
             ])
         lines.append("")
@@ -662,6 +797,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  -gtk-icon-source: none;",
             '  background-image: url("assets/msstyles/check-unchecked-normal.png");',
             "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+            "  transition: background-image 225ms ease-out;",
             "}",
             'checkbutton:hover > check { background-image: url("assets/msstyles/check-unchecked-hover.png"); }',
             'checkbutton:active > check { background-image: url("assets/msstyles/check-unchecked-pressed.png"); }',
@@ -684,6 +820,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  -gtk-icon-source: none;",
             '  background-image: url("assets/msstyles/radio-unchecked-normal.png");',
             "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+            "  transition: background-image 225ms ease-out;",
             "}",
             'checkbutton:hover > radio { background-image: url("assets/msstyles/radio-unchecked-hover.png"); }',
             'checkbutton:active > radio { background-image: url("assets/msstyles/radio-unchecked-pressed.png"); }',
@@ -703,6 +840,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  border: none; border-radius: 0; box-shadow: none; background-color: transparent;",
             '  background-image: url("assets/msstyles/trackbar-thumb-bottom-normal.png");',
             "  background-repeat: no-repeat; background-position: center; background-size: 15px 24px;",
+            "  transition: background-image 225ms ease-out;",
             "}",
             'scale.horizontal > trough > slider:hover { background-image: url("assets/msstyles/trackbar-thumb-bottom-hover.png"); }',
             'scale.horizontal > trough > slider:active { background-image: url("assets/msstyles/trackbar-thumb-bottom-pressed.png"); }',
@@ -712,6 +850,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  border: none; border-radius: 0; box-shadow: none; background-color: transparent;",
             '  background-image: url("assets/msstyles/trackbar-thumb-right-normal.png");',
             "  background-repeat: no-repeat; background-position: center; background-size: 25px 15px;",
+            "  transition: background-image 225ms ease-out;",
             "}",
             'scale.vertical > trough > slider:hover { background-image: url("assets/msstyles/trackbar-thumb-right-hover.png"); }',
             'scale.vertical > trough > slider:active { background-image: url("assets/msstyles/trackbar-thumb-right-pressed.png"); }',
@@ -746,28 +885,34 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             f"  {bimg('scrollbar-thumb-vert-normal.png', 4, 4, 4, 4)}",
             '  background-image: url("assets/msstyles/scrollbar-gripper-vert-normal.png");',
             "  background-repeat: no-repeat; background-position: center;",
+            f"  {btn_trans_out}",
             "}",
             "scrollbar.vertical > range > trough > slider:hover {",
             f"  {bimg('scrollbar-thumb-vert-hover.png', 4, 4, 4, 4)}",
             '  background-image: url("assets/msstyles/scrollbar-gripper-vert-hover.png");',
+            f"  {btn_trans_in}",
             "}",
             "scrollbar.vertical > range > trough > slider:active {",
             f"  {bimg('scrollbar-thumb-vert-pressed.png', 4, 4, 4, 4)}",
             '  background-image: url("assets/msstyles/scrollbar-gripper-vert-pressed.png");',
+            f"  {btn_trans_press}",
             "}",
             "scrollbar.horizontal > range > trough > slider {",
             "  border: 4px solid transparent; border-radius: 0; background-color: transparent;",
             f"  {bimg('scrollbar-thumb-horz-normal.png', 4, 4, 4, 4)}",
             '  background-image: url("assets/msstyles/scrollbar-gripper-horz-normal.png");',
             "  background-repeat: no-repeat; background-position: center;",
+            f"  {btn_trans_out}",
             "}",
             "scrollbar.horizontal > range > trough > slider:hover {",
             f"  {bimg('scrollbar-thumb-horz-hover.png', 4, 4, 4, 4)}",
             '  background-image: url("assets/msstyles/scrollbar-gripper-horz-hover.png");',
+            f"  {btn_trans_in}",
             "}",
             "scrollbar.horizontal > range > trough > slider:active {",
             f"  {bimg('scrollbar-thumb-horz-pressed.png', 4, 4, 4, 4)}",
             '  background-image: url("assets/msstyles/scrollbar-gripper-horz-pressed.png");',
+            f"  {btn_trans_press}",
             "}",
             "",
         ])
@@ -800,6 +945,436 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "}",
             "",
         ])
+
+    if has("treeview-chevron-closed.png") and has("treeview-chevron-open.png"):
+        lines.extend([
+            "/* 10. Win7 Explorer TreeView Auto-Fade Expanders (TVS_EX_FADEINOUTEXPANDOS, IMAGE/929 & 932) */",
+            "listview treeexpander,",
+            "listview row treeexpander {",
+            "  opacity: 0;",
+            "  transition: opacity 500ms ease-out;",
+            "}",
+            "listview:hover treeexpander,",
+            "listview:hover row treeexpander,",
+            "listview:focus-within treeexpander,",
+            "listview row:hover treeexpander,",
+            "listview row:selected treeexpander,",
+            "treeexpander:hover,",
+            "treeexpander:focus-within {",
+            "  opacity: 1;",
+            "  transition: opacity 250ms ease-in;",
+            "}",
+            "treeexpander > image,",
+            "listview row treeexpander > image {",
+            "  min-width: 16px; min-height: 16px;",
+            "  -gtk-icon-source: none;",
+            "  color: transparent;",
+            '  background-image: url("assets/msstyles/treeview-chevron-closed.png");',
+            "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+            "  transition: background-image 250ms ease-in, opacity 500ms ease-out;",
+            "}",
+            "treeexpander:checked > image,",
+            "listview row treeexpander:checked > image {",
+            '  background-image: url("assets/msstyles/treeview-chevron-open.png");',
+            "}",
+        ])
+        if has("treeview-chevron-closed-hover.png") and has("treeview-chevron-open-hover.png"):
+            lines.extend([
+                "treeexpander:hover > image,",
+                "listview row treeexpander:hover > image {",
+                '  background-image: url("assets/msstyles/treeview-chevron-closed-hover.png");',
+                "}",
+                "treeexpander:checked:hover > image,",
+                "listview row treeexpander:checked:hover > image {",
+                '  background-image: url("assets/msstyles/treeview-chevron-open-hover.png");',
+                "}",
+            ])
+        lines.append("")
+
+    # Preserve transparent headerbar glass cutout for Mutter windowGlass.js
+    lines.extend([
+        "/* 11. Preserve Aero7 Headerbar Glass Cutout */",
+        "headerbar:not(.aero7-opaque-headerbar) {",
+        "  border-image: none;",
+        "}",
+        "",
+    ])
+
+    return "\n".join(lines) + "\n"
+
+
+def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitions: dict[str, Any]) -> str:
+    """Generate dedicated GTK 3.24 UxTheme CSS (valid GTK3 selectors only, zero GTK4-only selectors)."""
+    btn_t = transitions.get("Button:p1", {})
+    btn_in = int(btn_t.get("normal_to_hot_ms", 225) or 225)
+    btn_out = int(btn_t.get("hot_to_normal_ms", 1000) or 1000)
+    btn_press = int(btn_t.get("normal_to_pressed_ms", 150) or 150)
+    edit_t = transitions.get("Edit:p7", {})
+    edit_in = int(edit_t.get("normal_to_hot_ms", 225) or 225)
+    edit_out = int(edit_t.get("hot_to_normal_ms", 635) or 635)
+
+    def has(name: str) -> bool:
+        return name in gtk_sprites
+
+    def bimg(name: str, l: int, r: int, t: int, b: int) -> str:
+        return f'border-image: url("assets/msstyles/{name}") {t} {r} {b} {l} fill / {t}px {r}px {b}px {l}px stretch;'
+
+    btn_sel = (
+        "button:not(.flat):not(.titlebutton):not(.circular)"
+        ":not(.minimize):not(.maximize):not(.close):not(.radio):not(.check)"
+    )
+    btn_trans_out = (
+        f"transition: background-image {btn_out}ms ease-out, background-color {btn_out}ms ease-out, "
+        f"border-color {btn_out}ms ease-out, box-shadow {btn_out}ms ease-out;"
+    )
+    btn_trans_in = (
+        f"transition: background-image {btn_in}ms ease-out, background-color {btn_in}ms ease-out, "
+        f"border-color {btn_in}ms ease-out, box-shadow {btn_in}ms ease-out;"
+    )
+    btn_trans_press = (
+        f"transition: background-image {btn_press}ms ease-out, background-color {btn_press}ms ease-out, "
+        f"border-color {btn_press}ms ease-out, box-shadow {btn_press}ms ease-out;"
+    )
+
+    lines: list[str] = [
+        "/* Auto-generated GTK 3.24 overlay from local Windows 7 aero.msstyles (ADR-0005 L17) */",
+        "/* Dedicated GTK 3.24 selector set (zero GTK4-only selectors). */",
+        "",
+        "/* 1. Win7 Binary-Verified UxTheme Asymmetric Transitions (GTK3) */",
+        f"{btn_sel}, combobox > box > button.combo {{ {btn_trans_out} }}",
+        f"{btn_sel}:hover, combobox > box > button.combo:hover {{ {btn_trans_in} }}",
+        f"{btn_sel}:active, combobox > box > button.combo:active {{ {btn_trans_press} }}",
+        f"entry, textview {{ transition: border-color {edit_out}ms ease-out, box-shadow {edit_out}ms ease-out; }}",
+        f"entry:hover, entry:focus, textview:focus {{ transition: border-color {edit_in}ms ease-out, box-shadow {edit_in}ms ease-out; }}",
+        "",
+    ]
+
+    if has("btn-normal.png") and has("btn-hover.png") and has("btn-pressed.png"):
+        default_base_png = "btn-defaulted.png" if has("btn-defaulted.png") else "btn-normal.png"
+        default_anim_png = (
+            "btn-defaulted-anim.png"
+            if has("btn-defaulted-anim.png")
+            else ("btn-hover.png" if has("btn-hover.png") else default_base_png)
+        )
+        lines.extend([
+            "/* 2. Win7 aero.msstyles PushButton & ComboBox (IMAGE/516 — Interpolatable Cross-Fade) */",
+            f"{btn_sel}, combobox > box > button.combo {{",
+            "  border-image: none;",
+            "  border: 1px solid #707070;",
+            "  border-radius: 3px;",
+            "  background-color: transparent;",
+            "  background-image:",
+            "    linear-gradient(to bottom, rgba(242, 242, 242, 0.94) 0%, rgba(235, 235, 235, 0.94) 47%, rgba(221, 221, 221, 0.94) 50%, rgba(207, 207, 207, 0.94) 100%),",
+            '    url("assets/msstyles/btn-normal.png");',
+            "  background-repeat: no-repeat;",
+            "  background-size: 100% 100%;",
+            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92);",
+            f"  {btn_trans_out}",
+            "}",
+            f"{btn_sel}:hover, combobox > box > button.combo:hover {{",
+            "  border-image: none;",
+            "  border-color: #3c7fb1;",
+            "  background-image:",
+            "    linear-gradient(to bottom, rgba(234, 246, 253, 0.92) 0%, rgba(217, 240, 252, 0.92) 47%, rgba(190, 230, 253, 0.92) 50%, rgba(167, 217, 245, 0.92) 100%),",
+            '    url("assets/msstyles/btn-hover.png");',
+            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.96), 0 0 5px rgba(60, 214, 250, 0.55);",
+            f"  {btn_trans_in}",
+            "}",
+            f"{btn_sel}:active, {btn_sel}:checked, combobox > box > button.combo:active, combobox > box > button.combo:checked {{",
+            "  border-image: none;",
+            "  border-color: #2c628b;",
+            "  background-image:",
+            "    linear-gradient(to bottom, rgba(229, 244, 252, 0.94) 0%, rgba(196, 229, 246, 0.94) 47%, rgba(152, 209, 239, 0.94) 50%, rgba(104, 179, 219, 0.94) 100%),",
+            '    url("assets/msstyles/btn-pressed.png");',
+            "  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.30);",
+            f"  {btn_trans_press}",
+            "}",
+            "@keyframes aero7-uxtheme-default-pulse {",
+            "  0% {",
+            "    border-color: #3c7fb1;",
+            "    background-image:",
+            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.84) 0%, rgba(235, 235, 235, 0.84) 47%, rgba(221, 221, 221, 0.84) 50%, rgba(207, 207, 207, 0.84) 100%),",
+            f'      url("assets/msstyles/{default_base_png}");',
+            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 2px rgba(60, 214, 250, 0.28);",
+            "  }",
+            "  50% {",
+            "    border-color: #3c7fb1;",
+            "    background-image:",
+            "      linear-gradient(to bottom, rgba(228, 244, 253, 0.72) 0%, rgba(201, 234, 252, 0.72) 47%, rgba(168, 224, 253, 0.72) 50%, rgba(116, 214, 250, 0.72) 100%),",
+            f'      url("assets/msstyles/{default_anim_png}");',
+            "    box-shadow: inset 0 0 0 2px #27d2fe, inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 0 6px rgba(39, 210, 254, 0.72);",
+            "  }",
+            "  100% {",
+            "    border-color: #3c7fb1;",
+            "    background-image:",
+            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.84) 0%, rgba(235, 235, 235, 0.84) 47%, rgba(221, 221, 221, 0.84) 50%, rgba(207, 207, 207, 0.84) 100%),",
+            f'      url("assets/msstyles/{default_base_png}");',
+            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 2px rgba(60, 214, 250, 0.28);",
+            "  }",
+            "}",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(:disabled):not(:backdrop),",
+            "button.default:not(.flat):not(.titlebutton):not(:disabled):not(:backdrop) {",
+            "  border-image: none;",
+            "  border: 1px solid #3c7fb1;",
+            "  border-radius: 3px;",
+            "  color: #000000;",
+            "  background-size: 100% 100%;",
+            "  animation: aero7-uxtheme-default-pulse 2000ms ease-in-out infinite;",
+            "}",
+            "button.suggested-action:not(.flat):not(.titlebutton):hover,",
+            "button.suggested-action:not(.flat):not(.titlebutton):active,",
+            "button.suggested-action:not(.flat):not(.titlebutton):backdrop,",
+            "button.default:not(.flat):not(.titlebutton):hover,",
+            "button.default:not(.flat):not(.titlebutton):active,",
+            "button.default:not(.flat):not(.titlebutton):backdrop {",
+            "  animation: none;",
+            "}",
+        ])
+        if has("btn-disabled.png"):
+            lines.extend([
+                f"{btn_sel}:disabled, combobox > box > button.combo:disabled {{",
+                "  border-image: none;",
+                "  border-color: #adb2b5;",
+                "  background-image:",
+                "    linear-gradient(to bottom, rgba(244, 244, 244, 0.96) 0%, rgba(244, 244, 244, 0.96) 100%),",
+                '    url("assets/msstyles/btn-disabled.png");',
+                "  box-shadow: none;",
+                "}",
+            ])
+        lines.append("")
+
+    if has("check-unchecked-normal.png") and has("check-checked-normal.png"):
+        lines.extend([
+            "/* 3. Win7 aero.msstyles 125% CheckBox (GTK3 checkbutton > check) */",
+            "checkbutton > check {",
+            "  min-width: 16px; min-height: 16px;",
+            "  border: none; border-radius: 0; box-shadow: none; background-color: transparent;",
+            "  -gtk-icon-source: none;",
+            '  background-image: url("assets/msstyles/check-unchecked-normal.png");',
+            "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+            "  transition: background-image 225ms ease-out;",
+            "}",
+            'checkbutton:hover > check { background-image: url("assets/msstyles/check-unchecked-hover.png"); }',
+            'checkbutton:active > check { background-image: url("assets/msstyles/check-unchecked-pressed.png"); }',
+            'checkbutton:disabled > check { background-image: url("assets/msstyles/check-unchecked-disabled.png"); }',
+            'checkbutton > check:checked { background-image: url("assets/msstyles/check-checked-normal.png"); }',
+            'checkbutton:hover > check:checked { background-image: url("assets/msstyles/check-checked-hover.png"); }',
+            'checkbutton:active > check:checked { background-image: url("assets/msstyles/check-checked-pressed.png"); }',
+            'checkbutton:disabled > check:checked { background-image: url("assets/msstyles/check-checked-disabled.png"); }',
+            'checkbutton > check:indeterminate { background-image: url("assets/msstyles/check-mixed-normal.png"); }',
+            'checkbutton:hover > check:indeterminate { background-image: url("assets/msstyles/check-mixed-hover.png"); }',
+            "",
+        ])
+
+    if has("radio-unchecked-normal.png") and has("radio-checked-normal.png"):
+        lines.extend([
+            "/* 4. Win7 aero.msstyles 125% RadioButton (GTK3 radiobutton > radio) */",
+            "radiobutton > radio {",
+            "  min-width: 16px; min-height: 16px;",
+            "  border: none; border-radius: 0; box-shadow: none; background-color: transparent;",
+            "  -gtk-icon-source: none;",
+            '  background-image: url("assets/msstyles/radio-unchecked-normal.png");',
+            "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+            "  transition: background-image 225ms ease-out;",
+            "}",
+            'radiobutton:hover > radio { background-image: url("assets/msstyles/radio-unchecked-hover.png"); }',
+            'radiobutton:active > radio { background-image: url("assets/msstyles/radio-unchecked-pressed.png"); }',
+            'radiobutton:disabled > radio { background-image: url("assets/msstyles/radio-unchecked-disabled.png"); }',
+            'radiobutton > radio:checked { background-image: url("assets/msstyles/radio-checked-normal.png"); }',
+            'radiobutton:hover > radio:checked { background-image: url("assets/msstyles/radio-checked-hover.png"); }',
+            'radiobutton:active > radio:checked { background-image: url("assets/msstyles/radio-checked-pressed.png"); }',
+            'radiobutton:disabled > radio:checked { background-image: url("assets/msstyles/radio-checked-disabled.png"); }',
+            "",
+        ])
+
+    if has("trackbar-thumb-bottom-normal.png"):
+        lines.extend([
+            "/* 5. Win7 aero.msstyles 125% TrackBar Thumbs (GTK3 scale trough slider) */",
+            "scale.horizontal trough slider {",
+            "  min-width: 15px; min-height: 24px;",
+            "  border: none; border-radius: 0; box-shadow: none; background-color: transparent;",
+            '  background-image: url("assets/msstyles/trackbar-thumb-bottom-normal.png");',
+            "  background-repeat: no-repeat; background-position: center; background-size: 15px 24px;",
+            "  transition: background-image 225ms ease-out;",
+            "}",
+            'scale.horizontal trough slider:hover { background-image: url("assets/msstyles/trackbar-thumb-bottom-hover.png"); }',
+            'scale.horizontal trough slider:active { background-image: url("assets/msstyles/trackbar-thumb-bottom-pressed.png"); }',
+            'scale.horizontal trough slider:disabled { background-image: url("assets/msstyles/trackbar-thumb-bottom-disabled.png"); }',
+            "scale.vertical trough slider {",
+            "  min-width: 25px; min-height: 15px;",
+            "  border: none; border-radius: 0; box-shadow: none; background-color: transparent;",
+            '  background-image: url("assets/msstyles/trackbar-thumb-right-normal.png");',
+            "  background-repeat: no-repeat; background-position: center; background-size: 25px 15px;",
+            "  transition: background-image 225ms ease-out;",
+            "}",
+            'scale.vertical trough slider:hover { background-image: url("assets/msstyles/trackbar-thumb-right-hover.png"); }',
+            'scale.vertical trough slider:active { background-image: url("assets/msstyles/trackbar-thumb-right-pressed.png"); }',
+            "",
+        ])
+
+    if has("progress-trough.png") and has("progress-fill-normal.png"):
+        lines.extend([
+            "/* 6. Win7 aero.msstyles Progress Bar (GTK3 progressbar trough/progress) */",
+            "progressbar trough {",
+            "  background-image: none; background-color: transparent; border: 3px solid transparent;",
+            f"  {bimg('progress-trough.png', 3, 3, 3, 3)}",
+            "}",
+            "progressbar progress {",
+            "  background-image: none; background-color: transparent; border: 2px solid transparent;",
+            f"  {bimg('progress-fill-normal.png', 2, 2, 2, 2)}",
+            "}",
+            "progressbar.warning progress, progressbar.paused progress {",
+            f"  {bimg('progress-fill-paused.png', 2, 2, 2, 2)}",
+            "}",
+            "progressbar.error progress {",
+            f"  {bimg('progress-fill-error.png', 2, 2, 2, 2)}",
+            "}",
+            "",
+        ])
+
+    if has("scrollbar-thumb-vert-normal.png") and has("scrollbar-gripper-vert-normal.png"):
+        lines.extend([
+            "/* 7. Win7 aero.msstyles ScrollBar Thumbs, Grippers & Asymmetric Transitions (GTK3) */",
+            "scrollbar slider,",
+            "scrollbar.vertical slider {",
+            "  border: 4px solid transparent; border-radius: 0; background-color: transparent;",
+            f"  {bimg('scrollbar-thumb-vert-normal.png', 4, 4, 4, 4)}",
+            '  background-image: url("assets/msstyles/scrollbar-gripper-vert-normal.png");',
+            "  background-repeat: no-repeat; background-position: center;",
+            f"  {btn_trans_out}",
+            "}",
+            "scrollbar slider:hover,",
+            "scrollbar.vertical slider:hover {",
+            f"  {bimg('scrollbar-thumb-vert-hover.png', 4, 4, 4, 4)}",
+            '  background-image: url("assets/msstyles/scrollbar-gripper-vert-hover.png");',
+            f"  {btn_trans_in}",
+            "}",
+            "scrollbar slider:active,",
+            "scrollbar.vertical slider:active {",
+            f"  {bimg('scrollbar-thumb-vert-pressed.png', 4, 4, 4, 4)}",
+            '  background-image: url("assets/msstyles/scrollbar-gripper-vert-pressed.png");',
+            f"  {btn_trans_press}",
+            "}",
+            "scrollbar.horizontal slider {",
+            "  border: 4px solid transparent; border-radius: 0; background-color: transparent;",
+            f"  {bimg('scrollbar-thumb-horz-normal.png', 4, 4, 4, 4)}",
+            '  background-image: url("assets/msstyles/scrollbar-gripper-horz-normal.png");',
+            "  background-repeat: no-repeat; background-position: center;",
+            f"  {btn_trans_out}",
+            "}",
+            "scrollbar.horizontal slider:hover {",
+            f"  {bimg('scrollbar-thumb-horz-hover.png', 4, 4, 4, 4)}",
+            '  background-image: url("assets/msstyles/scrollbar-gripper-horz-hover.png");',
+            f"  {btn_trans_in}",
+            "}",
+            "scrollbar.horizontal slider:active {",
+            f"  {bimg('scrollbar-thumb-horz-pressed.png', 4, 4, 4, 4)}",
+            '  background-image: url("assets/msstyles/scrollbar-gripper-horz-pressed.png");',
+            f"  {btn_trans_press}",
+            "}",
+            "",
+        ])
+
+    if (
+        has("scrollbar-arrow-up-normal.png")
+        and has("scrollbar-arrow-down-normal.png")
+        and has("scrollbar-arrow-left-normal.png")
+        and has("scrollbar-arrow-right-normal.png")
+    ):
+        lines.extend([
+            "/* 7b. Win7 aero.msstyles ScrollBar Classic Stepper Sprites (GTK3 IMAGE/717 & 719) */",
+            "scrollbar button.up, scrollbar button.down, scrollbar button.left, scrollbar button.right {",
+            "  min-width: 17px; min-height: 17px;",
+            "  padding: 0; margin: 0; border-radius: 0;",
+            "  border: none; box-shadow: none; background-color: transparent;",
+            "  -gtk-icon-source: none; color: transparent;",
+            "  background-repeat: no-repeat;",
+            "  background-position: center, center;",
+            "  background-size: 16px 16px, 100% 100%;",
+            f"  {btn_trans_out}",
+            "}",
+            "scrollbar button.up:hover, scrollbar button.down:hover, scrollbar button.left:hover, scrollbar button.right:hover {",
+            f"  {btn_trans_in}",
+            "}",
+            "scrollbar button.up:active, scrollbar button.down:active, scrollbar button.left:active, scrollbar button.right:active {",
+            f"  {btn_trans_press}",
+            "}",
+        ])
+        for d in ("up", "down", "left", "right"):
+            bg_norm = f'url("assets/msstyles/scrollbar-arrow-bg-{d}-normal.png")' if has(f"scrollbar-arrow-bg-{d}-normal.png") else "none"
+            bg_trk = f'url("assets/msstyles/scrollbar-arrow-bg-{d}-trackhover.png")' if has(f"scrollbar-arrow-bg-{d}-trackhover.png") else bg_norm
+            bg_hov = f'url("assets/msstyles/scrollbar-arrow-bg-{d}-hover.png")' if has(f"scrollbar-arrow-bg-{d}-hover.png") else bg_norm
+            bg_prs = f'url("assets/msstyles/scrollbar-arrow-bg-{d}-pressed.png")' if has(f"scrollbar-arrow-bg-{d}-pressed.png") else bg_norm
+            bg_dis = f'url("assets/msstyles/scrollbar-arrow-bg-{d}-disabled.png")' if has(f"scrollbar-arrow-bg-{d}-disabled.png") else bg_norm
+            lines.extend([
+                f'scrollbar button.{d} {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-normal.png"), {bg_norm}; }}',
+                f'scrollbar:hover button.{d} {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-normal.png"), {bg_trk}; }}',
+                f'scrollbar button.{d}:hover {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-hover.png"), {bg_hov}; }}',
+                f'scrollbar button.{d}:active {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-pressed.png"), {bg_prs}; }}',
+                f'scrollbar button.{d}:disabled {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-disabled.png"), {bg_dis}; }}',
+            ])
+        lines.append("")
+
+    if has("tab-normal.png") and has("tab-selected.png"):
+        lines.extend([
+            "/* 8. Win7 aero.msstyles Notebook Tabs (GTK3) */",
+            "notebook > header.top > tabs > tab {",
+            "  background-image: none; background-color: transparent; border: 2px solid transparent;",
+            f"  {bimg('tab-normal.png', 2, 2, 2, 2)}",
+            "}",
+            "notebook > header.top > tabs > tab:hover:not(:checked) {",
+            f"  {bimg('tab-hover.png', 2, 2, 2, 2)}",
+            "}",
+            "notebook > header.top > tabs > tab:checked {",
+            f"  {bimg('tab-selected.png', 2, 2, 2, 2)}",
+            "}",
+            "",
+        ])
+
+    if has("tooltip-bg.png"):
+        lines.extend([
+            "/* 9. Win7 aero.msstyles Tooltip (GTK3) */",
+            "tooltip.background {",
+            "  background-image: none; background-color: transparent; border: 4px solid transparent;",
+            f"  {bimg('tooltip-bg.png', 4, 4, 4, 4)}",
+            "}",
+            "",
+        ])
+
+    if has("treeview-chevron-closed.png") and has("treeview-chevron-open.png"):
+        lines.extend([
+            "/* 10. Win7 Explorer TreeView Auto-Fade Expanders (GTK3 TVS_EX_FADEINOUTEXPANDOS, IMAGE/929 & 932) */",
+            "treeview.view.expander {",
+            "  min-width: 16px; min-height: 16px;",
+            "  -gtk-icon-source: none;",
+            "  color: transparent;",
+            '  background-image: url("assets/msstyles/treeview-chevron-closed.png");',
+            "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+            "  opacity: 0;",
+            "  transition: opacity 500ms ease-out, background-image 250ms ease-in;",
+            "}",
+            "scrolledwindow:hover treeview.view.expander,",
+            "scrolledwindow:focus treeview.view.expander,",
+            "treeview.view:hover.expander,",
+            "treeview.view.expander:hover,",
+            "treeview.view.expander:selected {",
+            "  opacity: 1;",
+            "  transition: opacity 250ms ease-in, background-image 250ms ease-in;",
+            "}",
+            "treeview.view.expander:checked {",
+            '  background-image: url("assets/msstyles/treeview-chevron-open.png");',
+            "}",
+        ])
+        if has("treeview-chevron-closed-hover.png") and has("treeview-chevron-open-hover.png"):
+            lines.extend([
+                "treeview.view.expander:hover {",
+                '  background-image: url("assets/msstyles/treeview-chevron-closed-hover.png");',
+                "}",
+                "treeview.view.expander:checked:hover {",
+                '  background-image: url("assets/msstyles/treeview-chevron-open-hover.png");',
+                "}",
+            ])
+        lines.append("")
 
     return "\n".join(lines) + "\n"
 
@@ -1028,11 +1603,12 @@ def compile_msstyles(
     if (shell_dir / "tray-chevron-normal.png").is_file():
         _write_bytes(atlas_dir / "tray_chevron.png", (shell_dir / "tray-chevron-normal.png").read_bytes())
 
-    # Generate CSS overlays
+    # Generate dedicated GTK4, GTK3, and GNOME Shell CSS overlays
     gtk4_css = _generate_gtk4_uxtheme_css(gtk_sprites, parser.transitions)
+    gtk3_css = _generate_gtk3_uxtheme_css(gtk_sprites, parser.transitions)
     shell_css = _generate_shell_uxtheme_css(shell_sprites)
     _write_lf(ms_root / "gtk4-uxtheme.css", gtk4_css)
-    _write_lf(ms_root / "gtk3-uxtheme.css", gtk4_css)  # GTK3 uses compatible border-image / background-image syntax
+    _write_lf(ms_root / "gtk3-uxtheme.css", gtk3_css)
     _write_lf(ms_root / "shell-uxtheme.css", shell_css)
 
     manifest = {

@@ -323,6 +323,12 @@ else
   rm -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini"
 fi
 
+if [[ -f "${TARGET_HOME}/.config/gtk-3.0/settings.ini.aero7-backup" ]]; then
+  mv -f "${TARGET_HOME}/.config/gtk-3.0/settings.ini.aero7-backup" "${TARGET_HOME}/.config/gtk-3.0/settings.ini"
+else
+  rm -f "${TARGET_HOME}/.config/gtk-3.0/settings.ini"
+fi
+
 gresource_has_aero7_marker() {
   local gres_file="$1"
   [[ -f "${gres_file}" ]] || return 1

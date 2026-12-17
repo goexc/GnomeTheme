@@ -130,3 +130,38 @@
   border-radius: 3px;
   color: #ffffff;
 }
+
+/* Centered Win7 Aero Modal Ease of Access Dialog (Win+U / Bottom-Left A11y Button) */
+.aero7-a11y-modal-dialog {
+  border-radius: 7px;
+  border: 1px solid rgba(242, 250, 255, 0.88);
+  background-gradient-direction: vertical;
+  background-gradient-start: rgba(214, 236, 255, 0.92);
+  background-gradient-end: rgba(152, 200, 238, 0.90);
+  box-shadow: 0 12px 30px rgba(0, 10, 28, 0.54);
+  font-family: Segoe UI, Microsoft YaHei, Selawik, Noto Sans, Noto Sans CJK SC, DejaVu Sans, sans-serif;
+}
+
+.aero7-a11y-modal-client {
+  background-color: #ffffff;
+  border: 1px solid #7e97b1;
+  border-radius: 2px;
+}
+
+.aero7-a11y-modal-footer {
+  background-color: #f0f0f0;
+  border-top: 1px solid #dfdfdf;
+}
+
+.aero7-a11y-checkbox-row {
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: #000000;
+}
+
+.aero7-a11y-checkbox-row:hover,
+.aero7-a11y-checkbox-row:focus {
+  border: 1px solid #a8d2fd;
+  background-color: #eef6ff;
+}

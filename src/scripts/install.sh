@@ -133,8 +133,8 @@ run_as_user() {
 
 echo "[Aero7-Glass] Installing for user '${TARGET_USER}' (UID ${TARGET_UID}, HOME ${TARGET_HOME})"
 
-# 1. Install Themes (~/.themes/Aero7-Glass and ~/.config/gtk-4.0/gtk.css)
-mkdir -p "${TARGET_HOME}/.themes" "${TARGET_HOME}/.config/gtk-4.0"
+# 1. Install Themes (~/.themes/Aero7-Glass, ~/.config/gtk-4.0, ~/.config/gtk-3.0)
+mkdir -p "${TARGET_HOME}/.themes" "${TARGET_HOME}/.config/gtk-4.0" "${TARGET_HOME}/.config/gtk-3.0"
 rm -rf "${TARGET_HOME}/.themes/Aero7-Glass"
 cp -r "${DIST_DIR}/themes/Aero7-Glass" "${TARGET_HOME}/.themes/Aero7-Glass"
 
@@ -166,6 +166,18 @@ gtk-xft-hintstyle=hintfull
 gtk-xft-rgba=rgb
 gtk-overlay-scrolling=0
 GTK4INI
+
+# 1c. Configure symmetric GTK 3.0 Win7 behavior (Alt-reveal mnemonics, always-visible scrollbars & animations)
+if [[ -f "${TARGET_HOME}/.config/gtk-3.0/settings.ini" && ! -f "${TARGET_HOME}/.config/gtk-3.0/settings.ini.aero7-backup" ]]; then
+  cp "${TARGET_HOME}/.config/gtk-3.0/settings.ini" "${TARGET_HOME}/.config/gtk-3.0/settings.ini.aero7-backup"
+fi
+cat > "${TARGET_HOME}/.config/gtk-3.0/settings.ini" <<'GTK3INI'
+[Settings]
+gtk-overlay-scrolling=0
+gtk-auto-mnemonics=1
+gtk-enable-animations=1
+gtk-hint-font-metrics=1
+GTK3INI
 
 # 2. Install Icon & XCursor Themes (Standard, Large & Extra Large Win7 Aero system schemes)
 mkdir -p "${TARGET_HOME}/.local/share/icons" "${TARGET_HOME}/.icons"
@@ -532,6 +544,7 @@ if [[ "$(id -u)" -eq 0 ]]; then
   CHOWN_DIRS=(
     "${TARGET_HOME}/.themes"
     "${TARGET_HOME}/.config/gtk-4.0"
+    "${TARGET_HOME}/.config/gtk-3.0"
     "${TARGET_HOME}/.local/share/icons"
     "${TARGET_HOME}/.icons"
     "${TARGET_HOME}/.local/share/backgrounds"

@@ -590,6 +590,8 @@ export function wrapWin7EditFrame(engine, entry, m) {
         editState.hover = Boolean(frame.hover || entry.hover);
         editState.disabled = entry.reactive === false;
         bgCanvas.queue_repaint();
+        if (engine._styledAuthPrompt && !engine._styledAuthPrompt.is_finalized?.())
+            syncCapsLockBalloon(engine, engine._styledAuthPrompt);
     };
 
     const caretCanvas = new St.DrawingArea({
@@ -748,12 +750,55 @@ export function isCapsLockActive(authPrompt) {
     return Boolean(authPrompt?._capsLockWarningLabel && authPrompt._capsLockWarningLabel.opacity > 127);
 }
 
-function positionFloatingCapsLockBalloon(engine, authPrompt) {
+function _entryHasKeyFocus(entry) {
+    if (!entry || entry.is_finalized?.())
+        return false;
+    return Boolean(entry.has_key_focus?.() || entry.clutter_text?.has_key_focus?.());
+}
+
+export function isActivePasswordFieldFocused(engine, authPrompt) {
+    if (!authPrompt || authPrompt.is_finalized?.() || authPrompt.visible === false)
+        return false;
+    if (engine._activePopupKind)
+        return false;
+    if (engine._gdmOtherUserMode) {
+        const passEntry = engine._otherUserPassEntry;
+        if (!passEntry || passEntry.is_finalized?.() || passEntry.visible === false)
+            return false;
+        if (!engine._otherUserFormBox || engine._otherUserFormBox.is_finalized?.() || !engine._otherUserFormBox.visible)
+            return false;
+        if (_entryHasKeyFocus(engine._otherUserNameEntry))
+            return false;
+        return _entryHasKeyFocus(passEntry);
+    }
+    if (authPrompt._mainBox && !authPrompt._mainBox.is_finalized?.() && !authPrompt._mainBox.visible)
+        return false;
+    if (authPrompt._entryArea && !authPrompt._entryArea.is_finalized?.() && !authPrompt._entryArea.visible)
+        return false;
+    const activeEntry = authPrompt._entry || authPrompt._passwordEntry;
+    if (!activeEntry || activeEntry.is_finalized?.() || activeEntry.visible === false)
+        return false;
+    // Never display Caps Lock balloon while username or non-password entry has focus
+    if (authPrompt._textEntry && activeEntry === authPrompt._textEntry)
+        return false;
+    const isPasswordField = Boolean(
+        (authPrompt._passwordEntry && activeEntry === authPrompt._passwordEntry) ||
+        activeEntry instanceof St.PasswordEntry ||
+        'show_peek_icon' in activeEntry
+    );
+    if (!isPasswordField)
+        return false;
+    return _entryHasKeyFocus(activeEntry);
+}
+
+export function positionFloatingCapsLockBalloon(engine, authPrompt) {
     const balloon = engine._capsLockBalloon;
     if (!balloon || balloon.is_finalized?.())
         return;
-    const anchor = authPrompt?._entryArea || authPrompt?._mainBox || authPrompt;
-    if (!anchor || anchor.is_finalized?.())
+    const anchor = engine._gdmOtherUserMode
+        ? engine._otherUserPassEntry
+        : authPrompt?._entryArea;
+    if (!anchor || anchor.is_finalized?.() || anchor.visible === false)
         return;
     try {
         const [ax, ay] = anchor.get_transformed_position();
@@ -784,7 +829,8 @@ export function syncCapsLockBalloon(engine, authPrompt) {
         return;
     const show = Boolean(
         engine._authUiState === 'input' &&
-        isCapsLockActive(authPrompt)
+        isCapsLockActive(authPrompt) &&
+        isActivePasswordFieldFocused(engine, authPrompt)
     );
     engine._capsLockBalloon.visible = show;
     if (show) {
@@ -889,6 +935,60 @@ export function setAuthUiState(engine, authPrompt, nextState, errorText = null) 
     syncCapsLockBalloon(engine, authPrompt);
 }
 
+function cancelActivePamSession(authPrompt) {
+    if (!authPrompt || authPrompt.is_finalized?.())
+        return;
+    const status = authPrompt.verificationStatus;
+    const hasActiveVerifier = Boolean(
+        status === AUTH_STATUS.VERIFYING ||
+        status === AUTH_STATUS.VERIFICATION_IN_PROGRESS ||
+        status === AUTH_STATUS.VERIFICATION_FAILED ||
+        authPrompt._userVerifier?.hasPendingMessages ||
+        authPrompt._userVerifier?._userVerifier ||
+        authPrompt._userVerifier?.serviceIsForeground
+    );
+    if (!hasActiveVerifier)
+        return;
+    try {
+        if (typeof authPrompt._userVerifier?.cancel === 'function')
+            authPrompt._userVerifier.cancel();
+        else if (typeof authPrompt.cancel === 'function' && status === AUTH_STATUS.VERIFICATION_IN_PROGRESS)
+            authPrompt.cancel();
+    } catch (err) {
+        _logOnce('pam-cancel-retry', err, 'Failed to cancel stale PAM verification session before retry');
+    }
+}
+
+export function handleAuthPromptKeyPress(engine, dialog, authPrompt, event) {
+    if (!event || engine._activePopupKind)
+        return Clutter.EVENT_PROPAGATE;
+    const sym = event.get_key_symbol();
+    if (sym !== Clutter.KEY_Escape)
+        return Clutter.EVENT_PROPAGATE;
+
+    if (engine._authUiState === 'error' && authPrompt && !authPrompt.is_finalized?.()) {
+        dismissErrorState(engine, authPrompt);
+        return Clutter.EVENT_STOP;
+    }
+
+    if (engine._mode === 'gdm' &&
+        authPrompt && !authPrompt.is_finalized?.() &&
+        authPrompt.visible !== false &&
+        !dialog?._disableUserList) {
+        engine._invokeSwitchUser(dialog);
+        return Clutter.EVENT_STOP;
+    }
+
+    if (engine._mode === 'unlock-dialog' && engine._authUiState === 'input' && authPrompt && !authPrompt.is_finalized?.()) {
+        const entry = authPrompt._entry || authPrompt._passwordEntry;
+        if (entry && !entry.is_finalized?.() && entry.text)
+            entry.text = '';
+        return Clutter.EVENT_STOP;
+    }
+
+    return Clutter.EVENT_PROPAGATE;
+}
+
 export function dismissErrorState(engine, authPrompt) {
     if (!authPrompt || authPrompt.is_finalized?.())
         return;
@@ -903,22 +1003,38 @@ export function dismissErrorState(engine, authPrompt) {
         _logOnce('clear-msg', err, 'Failed to clear AuthPrompt error message');
     }
 
-    if (engine._mode === 'gdm' && engine._gdmOtherUserMode) {
-        setAuthUiState(engine, authPrompt, 'input');
+    const wasOtherUser = Boolean(engine._mode === 'gdm' && engine._gdmOtherUserMode);
+    const dialog = engine._activeDialog;
+    const retryUser = wasOtherUser ? null : engine._resolveActiveUser?.(dialog, authPrompt);
+    const retryUserName = retryUser?.get_user_name?.() || null;
+
+    // Cleanly cancel any in-flight or stale PAM verification session before resetting/restarting
+    cancelActivePamSession(authPrompt);
+
+    if (wasOtherUser) {
+        engine._enteringOtherUserMode = true;
         try {
+            if (authPrompt.verificationStatus !== AUTH_STATUS.NOT_VERIFYING)
+                authPrompt.reset?.();
+            engine._gdmOtherUserMode = true;
+            setAuthUiState(engine, authPrompt, 'input');
             if (engine._otherUserPassEntry && !engine._otherUserPassEntry.is_finalized?.())
                 engine._otherUserPassEntry.text = '';
-            const dialog = engine._activeDialog;
             if (dialog && typeof dialog._hideUserListAskForUsernameAndBeginVerification === 'function')
                 dialog._hideUserListAskForUsernameAndBeginVerification();
+            else if (typeof authPrompt.begin === 'function' && authPrompt.verificationStatus === AUTH_STATUS.NOT_VERIFYING)
+                authPrompt.begin();
             engine._scheduleIdle(() => {
                 if (engine._gdmOtherUserMode && engine._otherUserPassEntry && !engine._otherUserPassEntry.is_finalized?.()) {
                     const target = engine._otherUserNameEntry?.text ? engine._otherUserPassEntry : engine._otherUserNameEntry;
                     target?.grab_key_focus?.();
+                    syncCapsLockBalloon(engine, authPrompt);
                 }
             });
         } catch (err) {
             _logOnce('other-user-retry', err, 'Failed to reset Other User form after error');
+        } finally {
+            engine._enteringOtherUserMode = false;
         }
         return;
     }
@@ -926,14 +1042,22 @@ export function dismissErrorState(engine, authPrompt) {
     setAuthUiState(engine, authPrompt, 'input');
 
     try {
-        if (authPrompt.verificationStatus === AUTH_STATUS.VERIFICATION_FAILED)
+        if (authPrompt.verificationStatus !== AUTH_STATUS.NOT_VERIFYING)
             authPrompt.reset?.();
+        if (authPrompt.verificationStatus === AUTH_STATUS.NOT_VERIFYING &&
+            typeof authPrompt.begin === 'function' &&
+            authPrompt.visible !== false) {
+            const targetUser = retryUserName || (engine._mode === 'unlock-dialog' ? GLib.get_user_name() : null);
+            if (targetUser)
+                authPrompt.begin({ userName: targetUser });
+        }
         const entry = authPrompt._entry || authPrompt._passwordEntry;
         if (entry && !entry.is_finalized?.()) {
             entry.text = '';
             entry.reactive = true;
             entry.grab_key_focus?.();
         }
+        syncCapsLockBalloon(engine, authPrompt);
     } catch (err) {
         _logOnce('refocus-after-err', err, 'Failed to refocus entry after error OK');
     }
@@ -1017,6 +1141,8 @@ export function styleAuthEntry(engine, entry, m, onStateChange = null) {
     if (typeof onStateChange === 'function') {
         engine._sub(engine._authPromptSignals, entry, 'notify::hover', onStateChange);
         engine._sub(engine._authPromptSignals, entry, 'notify::reactive', onStateChange);
+        engine._sub(engine._authPromptSignals, entry, 'key-focus-in', onStateChange);
+        engine._sub(engine._authPromptSignals, entry, 'key-focus-out', onStateChange);
         if (entry.clutter_text) {
             engine._sub(engine._authPromptSignals, entry.clutter_text, 'key-focus-in', onStateChange);
             engine._sub(engine._authPromptSignals, entry.clutter_text, 'key-focus-out', onStateChange);
@@ -1068,6 +1194,7 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
         entryEditState.disabled = Boolean(activeEntry && activeEntry.reactive === false);
         if (engine._entryBgCanvas && !engine._entryBgCanvas.is_finalized?.())
             engine._entryBgCanvas.queue_repaint();
+        syncCapsLockBalloon(engine, authPrompt);
     };
 
     if (authPrompt._entryArea && !authPrompt._entryArea.is_finalized?.()) {
@@ -1255,6 +1382,18 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
                 positionFloatingCapsLockBalloon(engine, authPrompt);
         });
     }
+    if (engine._otherUserFormBox && !engine._otherUserFormBox.is_finalized?.()) {
+        engine._sub(engine._authPromptSignals, engine._otherUserFormBox, 'notify::allocation', () => {
+            if (engine._capsLockBalloon && !engine._capsLockBalloon.is_finalized?.() && engine._capsLockBalloon.visible)
+                positionFloatingCapsLockBalloon(engine, authPrompt);
+        });
+    }
+    engine._sub(engine._authPromptSignals, authPrompt, 'notify::visible', () => {
+        syncCapsLockBalloon(engine, authPrompt);
+    });
+    engine._sub(engine._authPromptSignals, authPrompt, 'key-press-event', (_actor, event) => (
+        handleAuthPromptKeyPress(engine, dialog, authPrompt, event)
+    ));
 
     try {
         const keymap = Clutter.get_default_backend?.()?.get_default_seat?.()?.get_keymap?.();
@@ -1347,12 +1486,19 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
         syncAuthPromptState(engine, authPrompt);
     });
     engine._sub(engine._authPromptSignals, authPrompt, 'reset', () => {
+        engine._pendingOtherUserPassword = null;
+        if (!engine._enteringOtherUserMode)
+            engine._gdmOtherUserMode = false;
+        if (engine._otherUserPassEntry && !engine._otherUserPassEntry.is_finalized?.())
+            engine._otherUserPassEntry.text = '';
         syncEntryHint();
+        engine._refreshWin7IdentityHeader(dialog, authPrompt, m);
         if (engine._authUiState === 'error') {
             if (mainBox && !mainBox.is_finalized?.())
                 mainBox.visible = false;
             if (engine._otherUserFormBox && !engine._otherUserFormBox.is_finalized?.())
                 engine._otherUserFormBox.visible = false;
+            syncCapsLockBalloon(engine, authPrompt);
             engine._scheduleIdle(() => {
                 if (engine._authUiState === 'error' && engine._errorOkBtn && !engine._errorOkBtn.is_finalized?.())
                     engine._errorOkBtn.grab_key_focus?.();
@@ -1361,6 +1507,8 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
         }
         if (!engine._gdmOtherUserMode)
             setAuthUiState(engine, authPrompt, 'input');
+        else
+            syncCapsLockBalloon(engine, authPrompt);
     });
 
     if (authPrompt._message) {

@@ -1204,7 +1204,8 @@ scrollbar button {
   );
   color: #464e56;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.85);
-  transition: all 225ms ease-out;
+  /* Win7 UxTheme asymmetric scrollbar transition: 1000ms hover-out decay */
+  transition: all 1000ms ease-out;
 }
 
 scrollbar button:hover {
@@ -1217,6 +1218,7 @@ scrollbar button:hover {
     {{colors.scrollbar_thumb_hover_d}} 100%
   );
   color: #164878;
+  transition: all 225ms ease-out;
 }
 
 scrollbar button:active {
@@ -1276,7 +1278,8 @@ scrollbar.vertical slider {
     {{colors.scrollbar_thumb_d}} 100%
   );
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.88);
-  transition: all 225ms ease-out;
+  /* Win7 UxTheme asymmetric scrollbar transition: 1000ms hover-out decay */
+  transition: all 1000ms ease-out;
 }
 
 scrollbar.horizontal slider {
@@ -1302,6 +1305,7 @@ scrollbar.vertical slider:hover {
     {{colors.scrollbar_thumb_hover_d}} 100%
   );
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.94);
+  transition: all 225ms ease-out;
 }
 
 scrollbar.horizontal slider:hover {
@@ -1313,6 +1317,7 @@ scrollbar.horizontal slider:hover {
     {{colors.scrollbar_thumb_hover_c}} 50%,
     {{colors.scrollbar_thumb_hover_d}} 100%
   );
+  transition: all 225ms ease-out;
 }
 
 scrollbar slider:active,
@@ -1326,6 +1331,7 @@ scrollbar.vertical slider:active {
     {{colors.scrollbar_thumb_active_d}} 100%
   );
   box-shadow: inset 0 0 0 1px rgba(233, 247, 253, 0.90);
+  transition: all 150ms ease-out;
 }
 
 scrollbar.horizontal slider:active {
@@ -1337,6 +1343,22 @@ scrollbar.horizontal slider:active {
     {{colors.scrollbar_thumb_active_c}} 50%,
     {{colors.scrollbar_thumb_active_d}} 100%
   );
+  transition: all 150ms ease-out;
+}
+
+/* Win7 Explorer TreeView Auto-Fade Expanders (GTK3 TVS_EX_FADEINOUTEXPANDOS) */
+treeview.view.expander {
+  opacity: 0;
+  transition: opacity 500ms ease-out;
+}
+
+scrolledwindow:hover treeview.view.expander,
+scrolledwindow:focus treeview.view.expander,
+treeview.view:hover.expander,
+treeview.view.expander:hover,
+treeview.view.expander:selected {
+  opacity: 1;
+  transition: opacity 250ms ease-in;
 }
 
 /* =========================================================================

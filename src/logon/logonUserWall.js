@@ -159,10 +159,12 @@ export function invokeSwitchUser(engine, dialog) {
     engine._closeActivePopup();
     if (engine._mode === 'gdm') {
         engine._userChoseSwitch = true;
+        engine._enteringOtherUserMode = false;
         engine._gdmOtherUserMode = false;
         engine._pendingOtherUserPassword = null;
         if (engine._otherUserPassEntry && !engine._otherUserPassEntry.is_finalized?.())
             engine._otherUserPassEntry.text = '';
+        engine._syncCapsLockBalloon?.(dialog?._authPrompt);
         try {
             if (dialog?._authPrompt && typeof dialog._authPrompt.cancel === 'function')
                 dialog._authPrompt.cancel();
@@ -267,6 +269,19 @@ export function buildOtherUserForm(engine, dialog, authPrompt, m) {
     const submitBtn = engine._buildSubmitButton(authPrompt, m, () => {
         submitOtherUserForm(engine, dialog, authPrompt);
     });
+
+    const onOtherFormKeyPress = (_actor, event) => {
+        if (!engine._activePopupKind && event.get_key_symbol() === Clutter.KEY_Escape && !dialog?._disableUserList) {
+            invokeSwitchUser(engine, dialog);
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
+    };
+    box.connect('key-press-event', onOtherFormKeyPress);
+    nameEntry.connect('key-press-event', onOtherFormKeyPress);
+    passEntry.connect('key-press-event', onOtherFormKeyPress);
+    nameEntry.clutter_text?.connect('key-press-event', onOtherFormKeyPress);
+    passEntry.clutter_text?.connect('key-press-event', onOtherFormKeyPress);
 
     nameEntry.clutter_text?.connect('activate', () => {
         if (!passEntry.is_finalized?.()) {
@@ -405,6 +420,7 @@ export function activateGdmUserTile(engine, dialog, user, stockItem) {
 
 export function activateGdmOtherUserTile(engine, dialog) {
     engine._closeActivePopup();
+    engine._enteringOtherUserMode = true;
     engine._gdmOtherUserMode = true;
     engine._pendingOtherUserPassword = null;
     engine._renderedIdentityKey = '';
@@ -421,6 +437,8 @@ export function activateGdmOtherUserTile(engine, dialog) {
             dialog._notListedButton?.emit?.('clicked');
     } catch (err) {
         engine._tripCircuitBreaker(err, 'gdm-other-user');
+    } finally {
+        engine._enteringOtherUserMode = false;
     }
     engine._scheduleIdle(() => engine._applyIfActive(false));
 }

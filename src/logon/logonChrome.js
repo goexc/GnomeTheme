@@ -603,6 +603,7 @@ export function buildBottomChrome(engine, dialog, m, styles) {
     engine._netBtn = netBtn;
     rightZone.add_child(netBtn);
     probeLogonNetworkStatus(engine);
+    probeCanHibernate(engine);
 
     const powerSplitWrap = new St.BoxLayout({
         style_class: 'aero7-lock-power-split',
@@ -1012,6 +1013,8 @@ export function closeActivePopup(engine, { restoreFocus = false } = {}) {
             _logOnce('popup-restore-focus', err, 'Failed to restore focus after closing popup menu');
         }
     }
+    if (engine._styledAuthPrompt && !engine._styledAuthPrompt.is_finalized?.())
+        engine._syncCapsLockBalloon?.(engine._styledAuthPrompt);
 }
 
 /**
@@ -1293,6 +1296,8 @@ export function openWin32PopupMenu(engine, dialog, kind, anchor, m, { titleText 
     engine._popupReturnFocus = prevFocus;
     engine._activePopupKind = kind;
     syncCornerMenuButtonStates(engine);
+    if (engine._styledAuthPrompt && !engine._styledAuthPrompt.is_finalized?.())
+        engine._syncCapsLockBalloon?.(engine._styledAuthPrompt);
 
     const mon = m.monitor;
     const [anchorX, anchorY] = anchor.get_transformed_position();
@@ -1374,12 +1379,34 @@ export function openWin32PopupMenu(engine, dialog, kind, anchor, m, { titleText 
     }
 }
 
-export function toggleA11yMenu(engine, dialog, anchor, m) {
-    const a11yAppsGSettings = _safeNewExternalGSettings('org.gnome.desktop.a11y.applications');
-    const a11yIfaceGSettings = _safeNewExternalGSettings('org.gnome.desktop.a11y.interface');
-    const desktopIfaceGSettings = _safeNewExternalGSettings('org.gnome.desktop.interface');
+/**
+ * Centered Win7-style Aero modal Ease of Access dialog (`Win+U` or bottom-left a11y button).
+ * Binds 7 accessibility checkboxes to `org.gnome.desktop.a11y.applications`,
+ * `org.gnome.desktop.a11y.interface` / `org.gnome.desktop.interface` (`high-contrast`), and
+ * `org.gnome.desktop.a11y.keyboard`, with classic Win7 `OK` / `Cancel` / `Apply` semantics.
+ */
+export function openEaseOfAccessDialog(engine, dialog, anchor, m) {
+    if (engine._activePopupKind === 'a11y') {
+        closeActivePopup(engine, { restoreFocus: true });
+        return;
+    }
 
-    const getBool = (gs, key) => {
+    const existingFocus = global.stage?.get_key_focus?.() || null;
+    const prevFocus = (existingFocus && !engine._popupMenu?.contains?.(existingFocus))
+        ? existingFocus
+        : (anchor || null);
+    closeActivePopup(engine);
+
+    const parent = engine._resolveOverlayParent(dialog);
+    if (!parent || parent.is_finalized?.())
+        return;
+
+    const a11yAppsGs = _safeNewExternalGSettings('org.gnome.desktop.a11y.applications');
+    const a11yIfaceGs = _safeNewExternalGSettings('org.gnome.desktop.a11y.interface');
+    const a11yKbdGs = _safeNewExternalGSettings('org.gnome.desktop.a11y.keyboard');
+    const desktopIfaceGs = _safeNewExternalGSettings('org.gnome.desktop.interface');
+
+    const readBool = (gs, key) => {
         try {
             return Boolean(gs?.get_boolean(key));
         } catch (err) {
@@ -1387,64 +1414,613 @@ export function toggleA11yMenu(engine, dialog, anchor, m) {
             return false;
         }
     };
-    const toggleBool = (gs, key) => {
+    const writeBool = (gs, key, val) => {
         try {
             if (gs)
-                gs.set_boolean(key, !gs.get_boolean(key));
+                gs.set_boolean(key, Boolean(val));
         } catch (err) {
-            _logOnce(`a11y-set:${key}`, err, `Failed to toggle a11y key ${key}`);
+            _logOnce(`a11y-set:${key}`, err, `Failed to write a11y key ${key}`);
         }
     };
-    const isLargeText = () => {
+    const readHighContrast = () => {
+        if (a11yIfaceGs) {
+            try {
+                return Boolean(a11yIfaceGs.get_boolean('high-contrast'));
+            } catch (err) {
+                _logOnce('a11y-get:high-contrast', err, 'Failed to read high-contrast key');
+            }
+        }
         try {
-            return Number(desktopIfaceGSettings?.get_double('text-scaling-factor') ?? 1.0) >= 1.2;
+            const theme = String(desktopIfaceGs?.get_string('gtk-theme') || '');
+            return theme.toLowerCase().includes('highcontrast');
         } catch (err) {
-            _logOnce('a11y-text-get', err, 'Failed to read text-scaling-factor');
+            _logOnce('a11y-get:gtk-theme', err, 'Failed to read interface gtk-theme');
             return false;
         }
     };
-    const toggleLargeText = () => {
-        try {
-            if (desktopIfaceGSettings)
-                desktopIfaceGSettings.set_double('text-scaling-factor', isLargeText() ? 1.0 : 1.25);
-        } catch (err) {
-            _logOnce('a11y-text-set', err, 'Failed to toggle text-scaling-factor');
+    const writeHighContrast = (enabled) => {
+        const want = Boolean(enabled);
+        if (a11yIfaceGs)
+            writeBool(a11yIfaceGs, 'high-contrast', want);
+        if (desktopIfaceGs) {
+            try {
+                const curTheme = String(desktopIfaceGs.get_string('gtk-theme') || '');
+                if (want) {
+                    if (curTheme && !curTheme.toLowerCase().includes('highcontrast'))
+                        engine._savedPreHighContrastTheme = curTheme;
+                    if (!curTheme.toLowerCase().includes('highcontrast'))
+                        desktopIfaceGs.set_string('gtk-theme', 'HighContrast');
+                } else if (curTheme.toLowerCase().includes('highcontrast')) {
+                    desktopIfaceGs.set_string('gtk-theme', engine._savedPreHighContrastTheme || 'Aero7-Glass');
+                }
+            } catch (err) {
+                _logOnce('a11y-set:gtk-theme', err, 'Failed to sync HighContrast interface theme');
+            }
         }
     };
 
-    const items = [
+    const options = [
         {
-            label: engine._t('a11yKeyboard'),
-            checkable: true,
-            checked: getBool(a11yAppsGSettings, 'screen-keyboard-enabled'),
-            onClick: () => toggleBool(a11yAppsGSettings, 'screen-keyboard-enabled'),
-        },
-        {
-            label: engine._t('a11yHighContrast'),
-            checkable: true,
-            checked: getBool(a11yIfaceGSettings, 'high-contrast'),
-            onClick: () => toggleBool(a11yIfaceGSettings, 'high-contrast'),
-        },
-        {
-            label: engine._t('a11yLargeText'),
-            checkable: true,
-            checked: isLargeText(),
-            onClick: () => toggleLargeText(),
-        },
-        {
+            key: 'screen-reader-enabled',
             label: engine._t('a11yScreenReader'),
-            checkable: true,
-            checked: getBool(a11yAppsGSettings, 'screen-reader-enabled'),
-            onClick: () => toggleBool(a11yAppsGSettings, 'screen-reader-enabled'),
+            read: () => readBool(a11yAppsGs, 'screen-reader-enabled'),
+            apply: (v) => writeBool(a11yAppsGs, 'screen-reader-enabled', v),
         },
-    ];
-
-    openWin32PopupMenu(engine, dialog, 'a11y', anchor, m, {
-        titleText: engine._t('easeOfAccess'),
-        items,
-        alignRight: false,
-        openDownward: false,
+        {
+            key: 'screen-keyboard-enabled',
+            label: engine._t('a11yKeyboard'),
+            read: () => readBool(a11yAppsGs, 'screen-keyboard-enabled'),
+            apply: (v) => writeBool(a11yAppsGs, 'screen-keyboard-enabled', v),
+        },
+        {
+            key: 'screen-magnifier-enabled',
+            label: engine._t('a11yMagnifier'),
+            read: () => readBool(a11yAppsGs, 'screen-magnifier-enabled'),
+            apply: (v) => writeBool(a11yAppsGs, 'screen-magnifier-enabled', v),
+        },
+        {
+            key: 'high-contrast',
+            label: engine._t('a11yHighContrast'),
+            read: () => readHighContrast(),
+            apply: (v) => writeHighContrast(v),
+        },
+        {
+            key: 'stickykeys-enable',
+            label: engine._t('a11yStickyKeys'),
+            read: () => readBool(a11yKbdGs, 'stickykeys-enable'),
+            apply: (v) => writeBool(a11yKbdGs, 'stickykeys-enable', v),
+        },
+        {
+            key: 'slowkeys-enable',
+            label: engine._t('a11ySlowKeys'),
+            read: () => readBool(a11yKbdGs, 'slowkeys-enable'),
+            apply: (v) => writeBool(a11yKbdGs, 'slowkeys-enable', v),
+        },
+        {
+            key: 'bouncekeys-enable',
+            label: engine._t('a11yBounceKeys'),
+            read: () => readBool(a11yKbdGs, 'bouncekeys-enable'),
+            apply: (v) => writeBool(a11yKbdGs, 'bouncekeys-enable', v),
+        },
+    ].map((opt) => {
+        const initial = opt.read();
+        return { ...opt, initial, pending: initial };
     });
+
+    let parentX = 0;
+    let parentY = 0;
+    if (typeof parent.get_transformed_position === 'function') {
+        try {
+            const [ox, oy] = parent.get_transformed_position();
+            if (Number.isFinite(ox))
+                parentX = ox;
+            if (Number.isFinite(oy))
+                parentY = oy;
+        } catch (err) {
+            _logOnce('a11y-parent-pos', err, 'Failed to read parent position for Ease of Access modal');
+        }
+    }
+
+    const backdrop = new St.Widget({
+        style_class: 'aero7-lock-popup-backdrop aero7-a11y-modal-backdrop',
+        reactive: true,
+        x: -parentX,
+        y: -parentY,
+        width: Math.max(1, global.stage?.width ?? m.monitor.width),
+        height: Math.max(1, global.stage?.height ?? m.monitor.height),
+        style: 'background-color: rgba(0, 12, 28, 0.28);',
+    });
+    backdrop.connect('button-press-event', () => Clutter.EVENT_STOP);
+    parent.add_child(backdrop);
+    engine._popupBackdrop = engine._trackInjected(backdrop);
+
+    const scale = m.density / 1.25;
+    const dlgW = Math.round(460 * scale);
+    const bodyFont = Math.max(11, Math.round(13 * scale));
+    const titleFont = Math.max(12, Math.round(13.5 * scale));
+    const checkSz = Math.max(14, Math.round(16 * scale));
+
+    const modal = new St.BoxLayout({
+        style_class: 'aero7-a11y-modal-dialog',
+        orientation: Clutter.Orientation.VERTICAL,
+        reactive: true,
+        can_focus: true,
+        style: [
+            `width: ${dlgW}px;`,
+            'background-gradient-direction: vertical;',
+            'background-gradient-start: rgba(214, 236, 255, 0.92);',
+            'background-gradient-end: rgba(152, 200, 238, 0.90);',
+            'border: 1px solid rgba(242, 250, 255, 0.88);',
+            'border-radius: 7px;',
+            'padding: 0px 7px 7px 7px;',
+            'box-shadow: 0 12px 30px rgba(0, 10, 28, 0.54);',
+        ].join(' '),
+    });
+
+    // 1. Win7 Aero Glass Titlebar + Ruby Close Button
+    const titleBar = new St.BoxLayout({
+        style_class: 'aero7-a11y-modal-titlebar',
+        orientation: Clutter.Orientation.HORIZONTAL,
+        x_expand: true,
+        y_align: Clutter.ActorAlign.CENTER,
+        style: `height: ${Math.round(32 * scale)}px; padding: 0px 2px 0px 6px; spacing: 8px;`,
+    });
+    const titleLabel = new St.Label({
+        style_class: 'aero7-a11y-modal-title',
+        text: engine._t('easeOfAccess'),
+        x_expand: true,
+        x_align: Clutter.ActorAlign.START,
+        y_align: Clutter.ActorAlign.CENTER,
+        style: `font-size: ${titleFont}px; font-weight: 400; color: #000000; text-shadow: 0 0 6px rgba(255, 255, 255, 0.92);`,
+    });
+    const closeNormalStyle = [
+        `width: ${Math.round(42 * scale)}px;`,
+        `height: ${Math.round(20 * scale)}px;`,
+        'border-radius: 0px 0px 4px 4px;',
+        'border: 1px solid rgba(90, 24, 24, 0.72);',
+        'background-gradient-direction: vertical;',
+        'background-gradient-start: #E8968C;',
+        'background-gradient-end: #C24334;',
+        'color: #FFFFFF;',
+        `font-size: ${Math.round(13 * scale)}px;`,
+        'font-weight: 700;',
+        'padding: 0px;',
+    ].join(' ');
+    const closeHoverStyle = [
+        `width: ${Math.round(42 * scale)}px;`,
+        `height: ${Math.round(20 * scale)}px;`,
+        'border-radius: 0px 0px 4px 4px;',
+        'border: 1px solid rgba(112, 20, 16, 0.88);',
+        'background-gradient-direction: vertical;',
+        'background-gradient-start: #F8A494;',
+        'background-gradient-end: #D83824;',
+        'color: #FFFFFF;',
+        `font-size: ${Math.round(13 * scale)}px;`,
+        'font-weight: 700;',
+        'padding: 0px;',
+        'box-shadow: 0 0 8px rgba(255, 86, 68, 0.80);',
+    ].join(' ');
+    const closeBtn = new St.Button({
+        style_class: 'aero7-a11y-modal-close',
+        label: '×',
+        accessible_name: engine._t('cancel'),
+        reactive: true,
+        can_focus: false,
+        track_hover: true,
+        y_align: Clutter.ActorAlign.START,
+        style: closeNormalStyle,
+    });
+    closeBtn.connect('notify::hover', () => {
+        if (!closeBtn.is_finalized?.())
+            closeBtn.set_style(closeBtn.hover ? closeHoverStyle : closeNormalStyle);
+    });
+    titleBar.add_child(titleLabel);
+    titleBar.add_child(closeBtn);
+    modal.add_child(titleBar);
+
+    // 2. Win7 Client Interior Container (white content + #F0F0F0 footer)
+    const clientBox = new St.BoxLayout({
+        style_class: 'aero7-a11y-modal-client',
+        orientation: Clutter.Orientation.VERTICAL,
+        x_expand: true,
+        style: 'background-color: #FFFFFF; border: 1px solid #7E97B1; border-radius: 2px; padding: 0px;',
+    });
+
+    const contentBox = new St.BoxLayout({
+        style_class: 'aero7-a11y-modal-content',
+        orientation: Clutter.Orientation.VERTICAL,
+        x_expand: true,
+        style: `padding: ${Math.round(14 * scale)}px ${Math.round(16 * scale)}px ${Math.round(12 * scale)}px ${Math.round(16 * scale)}px; spacing: ${Math.round(8 * scale)}px;`,
+    });
+
+    const subtitleLbl = new St.Label({
+        style_class: 'aero7-a11y-modal-subtitle',
+        text: engine._t('a11yDialogSubtitle'),
+        x_align: Clutter.ActorAlign.START,
+        style: `font-size: ${bodyFont}px; font-weight: 400; color: #003399; margin-bottom: ${Math.round(4 * scale)}px; text-shadow: none;`,
+    });
+    subtitleLbl.clutter_text?.set_line_wrap?.(true);
+    contentBox.add_child(subtitleLbl);
+
+    let dialogClosed = false;
+    const focusables = [];
+    const checkButtons = [];
+    let applyBtn = null;
+    let okBtn = null;
+    let cancelBtn = null;
+
+    const isDirty = () => options.some((opt) => opt.pending !== opt.initial);
+
+    const win7BtnNormal = (isDefault = false, disabled = false) => [
+        `min-width: ${Math.round(78 * scale)}px;`,
+        `height: ${Math.round(25 * scale)}px;`,
+        'padding: 0px 12px;',
+        'border-radius: 3px;',
+        `border: 1px solid ${disabled ? '#ADB2B5' : (isDefault ? '#3C7FB1' : '#707070')};`,
+        'background-gradient-direction: vertical;',
+        `background-gradient-start: ${disabled ? '#F4F4F4' : '#F2F2F2'};`,
+        `background-gradient-end: ${disabled ? '#EAEAEA' : '#CFCFCF'};`,
+        `color: ${disabled ? '#838383' : '#000000'};`,
+        `font-size: ${bodyFont}px;`,
+        'text-shadow: none;',
+        isDefault && !disabled ? 'box-shadow: inset 0 0 0 1px #42D1F5;' : 'box-shadow: none;',
+    ].join(' ');
+
+    const win7BtnHover = [
+        `min-width: ${Math.round(78 * scale)}px;`,
+        `height: ${Math.round(25 * scale)}px;`,
+        'padding: 0px 12px;',
+        'border-radius: 3px;',
+        'border: 1px solid #3C7FB1;',
+        'background-gradient-direction: vertical;',
+        'background-gradient-start: #EAF6FD;',
+        'background-gradient-end: #A7D9F5;',
+        'color: #000000;',
+        `font-size: ${bodyFont}px;`,
+        'text-shadow: none;',
+        'box-shadow: 0 0 5px rgba(60, 214, 250, 0.55);',
+    ].join(' ');
+
+    const syncApplyButton = () => {
+        if (!applyBtn || applyBtn.is_finalized?.())
+            return;
+        const dirty = isDirty();
+        applyBtn.reactive = dirty;
+        applyBtn.can_focus = dirty;
+        applyBtn.set_style(dirty && applyBtn.hover ? win7BtnHover : win7BtnNormal(false, !dirty));
+    };
+
+    const rowNormalStyle = 'padding: 4px 6px; border-radius: 2px; border: 1px solid transparent; background-color: transparent;';
+    const rowFocusStyle = 'padding: 4px 6px; border-radius: 2px; border: 1px solid #A8D2FD; background-color: #EEF6FF;';
+
+    for (const opt of options) {
+        const rowInner = new St.BoxLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: `spacing: ${Math.round(9 * scale)}px;`,
+        });
+
+        const boxGlyph = new St.Label({
+            style_class: 'aero7-a11y-checkbox-box',
+            text: opt.pending ? '✓' : '',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const syncBoxStyle = (hovered) => {
+            if (boxGlyph.is_finalized?.())
+                return;
+            boxGlyph.set_text(opt.pending ? '✓' : '');
+            boxGlyph.set_style([
+                `width: ${checkSz}px;`,
+                `height: ${checkSz}px;`,
+                'border-radius: 1px;',
+                `border: 1px solid ${hovered ? '#3C7FB1' : '#707070'};`,
+                `background-color: ${hovered ? '#F2FAFF' : '#FFFFFF'};`,
+                `font-size: ${Math.max(10, Math.round(12 * scale))}px;`,
+                'font-weight: 700;',
+                'color: #164878;',
+                'text-shadow: none;',
+            ].join(' '));
+        };
+        syncBoxStyle(false);
+
+        const lbl = new St.Label({
+            style_class: 'aero7-a11y-checkbox-label',
+            text: opt.label,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: `font-size: ${bodyFont}px; font-weight: 400; color: #000000; text-shadow: none;`,
+        });
+        lbl.clutter_text?.set_line_wrap?.(true);
+
+        rowInner.add_child(boxGlyph);
+        rowInner.add_child(lbl);
+
+        const checkBtn = new St.Button({
+            style_class: 'aero7-a11y-checkbox-row',
+            accessible_name: opt.label,
+            reactive: true,
+            can_focus: true,
+            track_hover: true,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            child: rowInner,
+            style: rowNormalStyle,
+        });
+
+        const toggleOpt = () => {
+            opt.pending = !opt.pending;
+            syncBoxStyle(Boolean(checkBtn.hover || checkBtn.has_key_focus?.()));
+            syncApplyButton();
+        };
+
+        checkBtn._a11yToggle = toggleOpt;
+        checkBtn._a11yKey = opt.key;
+        checkBtn.connect('notify::hover', () => {
+            if (checkBtn.is_finalized?.())
+                return;
+            const lit = Boolean(checkBtn.hover || checkBtn.has_key_focus?.());
+            checkBtn.set_style(lit ? rowFocusStyle : rowNormalStyle);
+            syncBoxStyle(lit);
+        });
+        checkBtn.connect('key-focus-in', () => {
+            if (checkBtn.is_finalized?.())
+                return;
+            checkBtn.set_style(rowFocusStyle);
+            syncBoxStyle(true);
+        });
+        checkBtn.connect('key-focus-out', () => {
+            if (checkBtn.is_finalized?.())
+                return;
+            const lit = Boolean(checkBtn.hover);
+            checkBtn.set_style(lit ? rowFocusStyle : rowNormalStyle);
+            syncBoxStyle(lit);
+        });
+        checkBtn.connect('clicked', () => toggleOpt());
+
+        contentBox.add_child(checkBtn);
+        checkButtons.push(checkBtn);
+        focusables.push(checkBtn);
+    }
+
+    clientBox.add_child(contentBox);
+
+    // 3. Classic Win7 #F0F0F0 Action Footer (`OK` / `Cancel` / `Apply`)
+    const footer = new St.BoxLayout({
+        style_class: 'aero7-a11y-modal-footer',
+        orientation: Clutter.Orientation.HORIZONTAL,
+        x_expand: true,
+        x_align: Clutter.ActorAlign.END,
+        style: [
+            'background-color: #F0F0F0;',
+            'border-top: 1px solid #DFDFDF;',
+            `padding: ${Math.round(10 * scale)}px ${Math.round(14 * scale)}px;`,
+            `spacing: ${Math.round(8 * scale)}px;`,
+        ].join(' '),
+    });
+
+    const applyChanges = () => {
+        for (const opt of options) {
+            if (opt.pending !== opt.initial) {
+                opt.apply(opt.pending);
+                opt.initial = opt.pending;
+            }
+        }
+        syncApplyButton();
+    };
+
+    const cancelAndClose = () => {
+        if (dialogClosed)
+            return;
+        dialogClosed = true;
+        closeActivePopup(engine, { restoreFocus: true });
+    };
+
+    const okAndClose = () => {
+        if (dialogClosed)
+            return;
+        applyChanges();
+        dialogClosed = true;
+        closeActivePopup(engine, { restoreFocus: true });
+    };
+
+    const makeFooterBtn = (text, styleClass, isDefault, onClick) => {
+        const btn = new St.Button({
+            style_class: styleClass,
+            label: text,
+            reactive: true,
+            can_focus: true,
+            track_hover: true,
+            style: win7BtnNormal(isDefault, false),
+        });
+        btn.connect('notify::hover', () => {
+            if (btn.is_finalized?.() || !btn.reactive)
+                return;
+            btn.set_style(btn.hover || btn.has_key_focus?.() ? win7BtnHover : win7BtnNormal(isDefault, false));
+        });
+        btn.connect('key-focus-in', () => {
+            if (!btn.is_finalized?.() && btn.reactive)
+                btn.set_style(win7BtnHover);
+        });
+        btn.connect('key-focus-out', () => {
+            if (!btn.is_finalized?.() && btn.reactive)
+                btn.set_style(btn.hover ? win7BtnHover : win7BtnNormal(isDefault, false));
+        });
+        btn.connect('clicked', () => onClick());
+        return btn;
+    };
+
+    okBtn = makeFooterBtn(engine._t('ok'), 'aero7-a11y-btn-ok', true, okAndClose);
+    cancelBtn = makeFooterBtn(engine._t('cancel'), 'aero7-a11y-btn-cancel', false, cancelAndClose);
+    applyBtn = makeFooterBtn(engine._t('apply'), 'aero7-a11y-btn-apply', false, applyChanges);
+    syncApplyButton();
+
+    closeBtn.connect('clicked', () => cancelAndClose());
+
+    footer.add_child(okBtn);
+    footer.add_child(cancelBtn);
+    footer.add_child(applyBtn);
+    focusables.push(okBtn, cancelBtn, applyBtn);
+
+    clientBox.add_child(footer);
+    modal.add_child(clientBox);
+    parent.add_child(modal);
+
+    engine._popupMenu = engine._trackInjected(modal);
+    engine._popupReturnFocus = prevFocus;
+    engine._activePopupKind = 'a11y';
+    syncCornerMenuButtonStates(engine);
+    if (engine._styledAuthPrompt && !engine._styledAuthPrompt.is_finalized?.())
+        engine._syncCapsLockBalloon?.(engine._styledAuthPrompt);
+
+    // Center modal on primary monitor
+    const mon = m.monitor;
+    const [, natW] = modal.get_preferred_width(-1);
+    const [, natH] = modal.get_preferred_height(-1);
+    const modalW = Math.max(dlgW, Math.ceil(natW));
+    const modalH = Math.ceil(natH);
+    const relMonX = mon.x - parentX;
+    const relMonY = mon.y - parentY;
+    const px = _clamp(Math.round(relMonX + (mon.width - modalW) * 0.5), relMonX + 12, Math.max(relMonX + 12, relMonX + mon.width - modalW - 12));
+    const py = _clamp(Math.round(relMonY + (mon.height - modalH) * 0.5), relMonY + 12, Math.max(relMonY + 12, relMonY + mon.height - modalH - 12));
+    modal.set_position(px, py);
+
+    if (checkButtons.length > 0)
+        checkButtons[0].grab_key_focus?.();
+    else
+        okBtn.grab_key_focus?.();
+
+    const stepFocus = (delta) => {
+        const live = focusables.filter((w) => w && !w.is_finalized?.() && w.reactive && w.can_focus);
+        if (live.length === 0)
+            return;
+        const cur = global.stage?.get_key_focus?.() || null;
+        const idx = live.indexOf(cur);
+        const nextIdx = idx < 0 ? 0 : ((idx + delta) % live.length + live.length) % live.length;
+        live[nextIdx].grab_key_focus?.();
+    };
+
+    const handleModalKeyPress = (event) => {
+        if (dialogClosed || !engine._popupMenu || engine._popupMenu !== modal || modal.is_finalized?.())
+            return Clutter.EVENT_PROPAGATE;
+        const sym = event.get_key_symbol();
+        const mods = event.get_state?.() ?? 0;
+        if ((mods & Clutter.ModifierType.MOD4_MASK) && (sym === Clutter.KEY_u || sym === Clutter.KEY_U)) {
+            cancelAndClose();
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Escape) {
+            cancelAndClose();
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter) {
+            const focused = global.stage?.get_key_focus?.() || null;
+            if (focused === cancelBtn)
+                cancelAndClose();
+            else if (focused === applyBtn && applyBtn.reactive)
+                applyChanges();
+            else
+                okAndClose();
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_space) {
+            const focused = global.stage?.get_key_focus?.() || null;
+            if (focused && typeof focused._a11yToggle === 'function') {
+                focused._a11yToggle();
+                return Clutter.EVENT_STOP;
+            }
+            if (focused === okBtn) {
+                okAndClose();
+                return Clutter.EVENT_STOP;
+            }
+            if (focused === cancelBtn) {
+                cancelAndClose();
+                return Clutter.EVENT_STOP;
+            }
+            if (focused === applyBtn && applyBtn.reactive) {
+                applyChanges();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Down || sym === Clutter.KEY_KP_Down || sym === Clutter.KEY_Tab) {
+            stepFocus(1);
+            return Clutter.EVENT_STOP;
+        }
+        if (sym === Clutter.KEY_Up || sym === Clutter.KEY_KP_Up || sym === Clutter.KEY_ISO_Left_Tab) {
+            stepFocus(-1);
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_STOP;
+    };
+
+    modal.connect('destroy', () => {
+        dialogClosed = true;
+    });
+    modal.connect('key-press-event', (_actor, event) => handleModalKeyPress(event));
+
+    if (global.stage && typeof global.stage.connect === 'function') {
+        engine._popupStageKeyId = global.stage.connect('captured-event', (_stage, event) => {
+            if (event.type() === Clutter.EventType.KEY_PRESS)
+                return handleModalKeyPress(event);
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+}
+
+export function toggleA11yMenu(engine, dialog, anchor, m) {
+    openEaseOfAccessDialog(engine, dialog, anchor, m);
+}
+
+export function probeCanHibernate(engine, onReady = null) {
+    if (engine._canHibernateCache !== null && engine._canHibernateCache !== undefined) {
+        if (typeof onReady === 'function')
+            onReady(Boolean(engine._canHibernateCache));
+        return;
+    }
+    if (engine._canHibernateProbing)
+        return;
+    engine._canHibernateProbing = true;
+    try {
+        Gio.DBus.system.call(
+            'org.freedesktop.login1',
+            '/org/freedesktop/login1',
+            'org.freedesktop.login1.Manager',
+            'CanHibernate',
+            null,
+            new GLib.VariantType('(s)'),
+            Gio.DBusCallFlags.NONE,
+            2500,
+            null,
+            (conn, res) => {
+                engine._canHibernateProbing = false;
+                if (engine._destroyed)
+                    return;
+                let verdict = 'no';
+                try {
+                    const reply = conn.call_finish(res);
+                    const unpacked = reply?.deepUnpack?.() ?? reply?.deep_unpack?.() ?? null;
+                    if (Array.isArray(unpacked) && unpacked.length > 0)
+                        verdict = String(unpacked[0] || 'no').trim().toLowerCase();
+                } catch (err) {
+                    _logOnce('logind-can-hibernate', err, 'Failed to query org.freedesktop.login1.Manager.CanHibernate');
+                }
+                const supported = verdict === 'yes' || verdict === 'challenge';
+                engine._canHibernateCache = supported;
+                if (typeof onReady === 'function')
+                    onReady(supported);
+            }
+        );
+    } catch (err) {
+        engine._canHibernateProbing = false;
+        engine._canHibernateCache = false;
+        _logOnce('logind-can-hibernate-call', err, 'Failed to invoke org.freedesktop.login1.Manager.CanHibernate');
+        if (typeof onReady === 'function')
+            onReady(false);
+    }
 }
 
 export function callLogindPower(methodName) {
@@ -1486,12 +2062,14 @@ export function isPowerActionExplicitlyDenied(sysActions, action) {
         return sysActions.can_restart === false;
     if (action === 'sleep')
         return sysActions.can_suspend === false;
+    if (action === 'hibernate')
+        return sysActions.can_hibernate === false;
     if (action === 'shutdown')
         return sysActions.can_power_off === false;
     return false;
 }
 
-export function invokePowerAction(_engine, action) {
+export function invokePowerAction(engine, action) {
     const sysActions = getSystemActions();
     const explicitDeny = isPowerActionExplicitlyDenied(sysActions, action);
     if (explicitDeny) {
@@ -1539,6 +2117,12 @@ export function invokePowerAction(_engine, action) {
             callLogindPower('Suspend');
             return;
         }
+        if (action === 'hibernate') {
+            if (engine?._canHibernateCache === false)
+                return;
+            callLogindPower('Hibernate');
+            return;
+        }
         if (action === 'shutdown') {
             if (sysActions && typeof sysActions.activatePowerOff === 'function') {
                 sysActions.activatePowerOff();
@@ -1554,41 +2138,71 @@ export function invokePowerAction(_engine, action) {
             callLogindPower('Reboot');
         else if (action === 'sleep')
             callLogindPower('Suspend');
+        else if (action === 'hibernate')
+            callLogindPower('Hibernate');
         else if (action === 'shutdown')
             callLogindPower('PowerOff');
     }
 }
 
 export function togglePowerMenu(engine, dialog, anchor, m) {
+    const wasOpen = engine._activePopupKind === 'power';
     const sysActions = getSystemActions();
     const canRestart = !isPowerActionExplicitlyDenied(sysActions, 'restart');
     const canSleep = !isPowerActionExplicitlyDenied(sysActions, 'sleep');
     const canShutdown = !isPowerActionExplicitlyDenied(sysActions, 'shutdown');
+    const canHibernate = Boolean(engine._canHibernateCache === true && !isPowerActionExplicitlyDenied(sysActions, 'hibernate'));
 
-    const items = [
-        {
-            label: engine._t('restart'),
-            disabled: !canRestart,
-            onClick: () => invokePowerAction(engine, 'restart'),
-        },
-        {
-            label: engine._t('sleep'),
-            disabled: !canSleep,
-            onClick: () => invokePowerAction(engine, 'sleep'),
-        },
-        {
+    const buildPowerItems = (includeHibernate) => {
+        const list = [
+            {
+                label: engine._t('restart'),
+                disabled: !canRestart,
+                onClick: () => invokePowerAction(engine, 'restart'),
+            },
+            {
+                label: engine._t('sleep'),
+                disabled: !canSleep,
+                onClick: () => invokePowerAction(engine, 'sleep'),
+            },
+        ];
+        if (includeHibernate) {
+            list.push({
+                label: engine._t('hibernate'),
+                disabled: false,
+                onClick: () => invokePowerAction(engine, 'hibernate'),
+            });
+        }
+        list.push({
             label: engine._t('shutdown'),
             disabled: !canShutdown,
             onClick: () => invokePowerAction(engine, 'shutdown'),
-        },
-    ];
+        });
+        return list;
+    };
 
     openWin32PopupMenu(engine, dialog, 'power', anchor, m, {
         titleText: null,
-        items,
+        items: buildPowerItems(canHibernate),
         alignRight: true,
         openDownward: false,
     });
+
+    if (!wasOpen && engine._canHibernateCache === null) {
+        probeCanHibernate(engine, (supported) => {
+            if (!supported || engine._destroyed || engine._activePopupKind !== 'power')
+                return;
+            if (!dialog || dialog.is_finalized?.() || !anchor || anchor.is_finalized?.())
+                return;
+            closeActivePopup(engine);
+            openWin32PopupMenu(engine, dialog, 'power', anchor, m, {
+                titleText: null,
+                items: buildPowerItems(true),
+                alignRight: true,
+                openDownward: false,
+            });
+        });
+    }
 }
 
 export function toggleImeMenu(engine, dialog, anchor, m, sources) {

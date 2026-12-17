@@ -9,6 +9,7 @@
 //   - logonUserWall.js   : user identity header, GDM horizontal pillow tile wall, Switch/Other User form
 //   - logonAuthPrompt.js : AuthPrompt dressing, 9-slice entry, 1x21px 530ms caret, spinner & error views
 
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -46,6 +47,7 @@ import {
     hideTopPanel,
     isPowerActionExplicitlyDenied,
     restoreTopPanel,
+    toggleA11yMenu,
     updateImeIndicator,
 } from './logonChrome.js';
 import {
@@ -53,18 +55,22 @@ import {
     buildSwitchUserCapsule,
     buildWin7IdentityHeader,
     destroyGdmUserWall,
+    invokeSwitchUser,
     refreshWin7IdentityHeader,
+    resolveActiveUser,
     resolveUserDisplayName,
     syncGdmUserWallVisibility,
 } from './logonUserWall.js';
 import {
     buildSubmitButton,
     dressAuthPrompt,
+    handleAuthPromptKeyPress,
     queueCaretRepaint,
     removeAuthPromptInjections,
     setAuthUiState,
     stopCaretBlink,
     stopSpinnerAnimation,
+    syncCapsLockBalloon,
     wrapWin7EditFrame,
 } from './logonAuthPrompt.js';
 
@@ -166,9 +172,15 @@ export class Win7LogonEngine {
         this._gdmUserWall = null;
         this._gdmTileButtons = [];
         this._gdmOtherUserMode = false;
+        this._enteringOtherUserMode = false;
         this._userChoseSwitch = false;
         this._autoSelectedSingleUser = false;
         this._pendingOtherUserPassword = null;
+
+        // Async logind CanHibernate capability cache & HighContrast theme restore state
+        this._canHibernateCache = null;
+        this._canHibernateProbing = false;
+        this._savedPreHighContrastTheme = null;
 
         // Active popup menu (A11y / Power / IME / Session)
         this._activePopupKind = null;
@@ -624,6 +636,10 @@ export class Win7LogonEngine {
     _setAuthUiState(authPrompt, nextState, errorText = null) { return setAuthUiState(this, authPrompt, nextState, errorText); }
     _buildSwitchUserCapsule(dialog, m, styles) { return buildSwitchUserCapsule(this, dialog, m, styles); }
     _buildOtherUserForm(dialog, authPrompt, m) { return buildOtherUserForm(this, dialog, authPrompt, m); }
+    _invokeSwitchUser(dialog) { return invokeSwitchUser(this, dialog); }
+    _resolveActiveUser(dialog, authPrompt) { return resolveActiveUser(dialog, authPrompt); }
+    _syncCapsLockBalloon(authPrompt) { return syncCapsLockBalloon(this, authPrompt); }
+    _toggleA11yMenu(dialog, anchor, m) { return toggleA11yMenu(this, dialog, anchor, m); }
     _closeActivePopup(opts) { return closeActivePopup(this, opts); }
     _isPowerActionExplicitlyDenied(sysActions, action) { return isPowerActionExplicitlyDenied(sysActions, action); }
 
@@ -691,6 +707,42 @@ export class Win7LogonEngine {
                 this._sub(this._dialogSignals, dialog._userManager, 'user-removed', scheduleRefresh);
                 this._sub(this._dialogSignals, dialog._userManager, 'user-changed', scheduleRefresh);
             }
+        }
+
+        const handleDialogKeyEvent = (event) => {
+            if (!event)
+                return Clutter.EVENT_PROPAGATE;
+            const sym = event.get_key_symbol();
+            const mods = event.get_state?.() ?? 0;
+            // Authentic Win7 Win+U shortcut opens/toggles centered Ease of Access modal dialog
+            if ((mods & Clutter.ModifierType.MOD4_MASK) && (sym === Clutter.KEY_u || sym === Clutter.KEY_U)) {
+                this._toggleA11yMenu(dialog, this._a11yBtn, this._getLayoutMetrics());
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Escape && !this._activePopupKind) {
+                const promptActor = dialog._authPrompt || dialog._promptBox?._authPrompt || this._styledAuthPrompt;
+                return handleAuthPromptKeyPress(this, dialog, promptActor, event);
+            }
+            return Clutter.EVENT_PROPAGATE;
+        };
+
+        this._sub(this._dialogSignals, dialog, 'captured-event', (_actor, event) => {
+            if (event.type() === Clutter.EventType.KEY_PRESS)
+                return handleDialogKeyEvent(event);
+            return Clutter.EVENT_PROPAGATE;
+        });
+        if (this._overlayParent && this._overlayParent !== dialog) {
+            this._sub(this._dialogSignals, this._overlayParent, 'captured-event', (_actor, event) => {
+                if (event.type() === Clutter.EventType.KEY_PRESS) {
+                    const sym = event.get_key_symbol();
+                    const mods = event.get_state?.() ?? 0;
+                    if ((mods & Clutter.ModifierType.MOD4_MASK) && (sym === Clutter.KEY_u || sym === Clutter.KEY_U)) {
+                        this._toggleA11yMenu(dialog, this._a11yBtn, this._getLayoutMetrics());
+                        return Clutter.EVENT_STOP;
+                    }
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
         }
 
         const promptActor = dialog._authPrompt || dialog._promptBox?._authPrompt || null;
@@ -870,9 +922,12 @@ export class Win7LogonEngine {
         this._renderedIdentityKey = '';
         this._switchingUser = false;
         this._gdmOtherUserMode = false;
+        this._enteringOtherUserMode = false;
         this._userChoseSwitch = false;
         this._autoSelectedSingleUser = false;
         this._pendingOtherUserPassword = null;
+        this._canHibernateCache = null;
+        this._canHibernateProbing = false;
     }
 
     destroy() {
