@@ -271,7 +271,8 @@ MSSTYLES_GTK_STRIPS: tuple[tuple[int, int, tuple[int, int, int, int], tuple[str,
         "edit-disabled.png",
         "edit-focused.png",
     )),
-    # ComboBox (IMAGE/520, 7x84, 4 states) & dropdown button (IMAGE/524, 5x84, 4 states)
+    # ComboBox (IMAGE/520 7x84, IMAGE/524 editable btn 5x84, IMAGE/522 125% arrow glyph 9x20,
+    #           IMAGE/526 outer border 5x20, IMAGE/527 readonly CBS_DROPDOWNLIST 7x84)
     (520, 4, (3, 3, 3, 3), (
         "combo-normal.png",
         "combo-hover.png",
@@ -284,7 +285,26 @@ MSSTYLES_GTK_STRIPS: tuple[tuple[int, int, tuple[int, int, int, int], tuple[str,
         "combo-btn-pressed.png",
         "combo-btn-disabled.png",
     )),
-    # SpinButton up/down (IMAGE/742, 734, 8x64, 4 states)
+    (522, 4, (0, 0, 0, 0), (
+        "combo-arrow-normal.png",
+        "combo-arrow-hover.png",
+        "combo-arrow-pressed.png",
+        "combo-arrow-disabled.png",
+    )),
+    (526, 4, (2, 2, 2, 2), (
+        "combo-border-normal.png",
+        "combo-border-hover.png",
+        "combo-border-focused.png",
+        "combo-border-disabled.png",
+    )),
+    (527, 4, (3, 3, 4, 4), (
+        "combo-readonly-normal.png",
+        "combo-readonly-hover.png",
+        "combo-readonly-pressed.png",
+        "combo-readonly-disabled.png",
+    )),
+    # SpinButton up/down plates (IMAGE/742, 734, 8x64, 4 states) & 125% arrow glyphs (IMAGE/744, 736)
+    # plus horizontal up/down plates (IMAGE/746, 738) & arrow glyphs (IMAGE/747, 739)
     (742, 4, (2, 2, 2, 2), (
         "spin-up-normal.png",
         "spin-up-hover.png",
@@ -296,6 +316,42 @@ MSSTYLES_GTK_STRIPS: tuple[tuple[int, int, tuple[int, int, int, int], tuple[str,
         "spin-down-hover.png",
         "spin-down-pressed.png",
         "spin-down-disabled.png",
+    )),
+    (744, 4, (0, 0, 0, 0), (
+        "spin-up-glyph-normal.png",
+        "spin-up-glyph-hover.png",
+        "spin-up-glyph-pressed.png",
+        "spin-up-glyph-disabled.png",
+    )),
+    (736, 4, (0, 0, 0, 0), (
+        "spin-down-glyph-normal.png",
+        "spin-down-glyph-hover.png",
+        "spin-down-glyph-pressed.png",
+        "spin-down-glyph-disabled.png",
+    )),
+    (746, 4, (2, 2, 2, 2), (
+        "spin-uphorz-normal.png",
+        "spin-uphorz-hover.png",
+        "spin-uphorz-pressed.png",
+        "spin-uphorz-disabled.png",
+    )),
+    (738, 4, (2, 2, 2, 2), (
+        "spin-downhorz-normal.png",
+        "spin-downhorz-hover.png",
+        "spin-downhorz-pressed.png",
+        "spin-downhorz-disabled.png",
+    )),
+    (747, 4, (0, 0, 0, 0), (
+        "spin-uphorz-glyph-normal.png",
+        "spin-uphorz-glyph-hover.png",
+        "spin-uphorz-glyph-pressed.png",
+        "spin-uphorz-glyph-disabled.png",
+    )),
+    (739, 4, (0, 0, 0, 0), (
+        "spin-downhorz-glyph-normal.png",
+        "spin-downhorz-glyph-hover.png",
+        "spin-downhorz-glyph-pressed.png",
+        "spin-downhorz-glyph-disabled.png",
     )),
     # ListView selection items (IMAGE/629..632, 7x74)
     (630, 1, (3, 3, 3, 3), ("listview-hover.png",)),
@@ -311,25 +367,136 @@ MSSTYLES_GTK_STRIPS: tuple[tuple[int, int, tuple[int, int, int, int], tuple[str,
         "treeview-chevron-closed-hover.png",
         "treeview-chevron-open-hover.png",
     )),
-    # Menu sprites (IMAGE/975, 976, 979, 980, 982)
-    (975, 1, (1, 1, 1, 1), ("menu-gutter.png",)),
-    (976, 4, (2, 2, 2, 2), (
-        "menu-check-bg-disabled.png",
-        "menu-check-bg-normal.png",
-        "menu-check-bg-bitmap.png",
-        "menu-check-bg-hover.png",
+    # MenuBar & MenuPopup sprites (verified from aero.msstyles Menu p7..p16: IMAGE/972..982)
+    (972, 2, (1, 1, 4, 4), (
+        "menubar-bg-active.png",
+        "menubar-bg-inactive.png",
     )),
-    (979, 1, (1, 1, 0, 0), ("menu-separator.png",)),
+    (973, 6, (4, 4, 4, 4), (
+        "menubar-item-normal.png",
+        "menubar-item-hover.png",
+        "menubar-item-pressed.png",
+        "menubar-item-disabled.png",
+        "menubar-item-disabled-hover.png",
+        "menubar-item-disabled-pressed.png",
+    )),
+    (974, 1, (0, 0, 0, 0), ("menu-popup-bg.png",)),
+    (975, 1, (1, 1, 1, 1), ("menu-popup-border.png",)),
+    (977, 4, (0, 0, 0, 0), (
+        "menu-check-normal.png",
+        "menu-check-disabled.png",
+        "menu-bullet-normal.png",
+        "menu-bullet-disabled.png",
+    )),
+    (976, 4, (0, 0, 0, 0), (
+        "menu-check-96-normal.png",
+        "menu-check-96-disabled.png",
+        "menu-bullet-96-normal.png",
+        "menu-bullet-96-disabled.png",
+    )),
+    (978, 3, (3, 3, 3, 3), (
+        "menu-check-bg-disabled.png",
+        "menu-check-bg.png",
+        "menu-check-bg-bitmap.png",
+    )),
+    (979, 1, (0, 2, 0, 0), ("menu-gutter.png",)),
     (980, 4, (3, 3, 3, 3), (
         "menu-item-normal.png",
         "menu-item-hover.png",
         "menu-item-disabled.png",
         "menu-item-disabled-hover.png",
     )),
+    (981, 1, (0, 0, 3, 1), ("menu-separator.png",)),
     (982, 2, (0, 0, 0, 0), (
-        "menu-submenu-normal.png",
-        "menu-submenu-disabled.png",
+        "menu-submenu-arrow.png",
+        "menu-submenu-arrow-disabled.png",
     )),
+    # Header & ItemsView::Header (IMAGE/554, 565, 570, 571, 574, 575, 581, 586, 591, 592)
+    (574, 2, (2, 0, 4, 4), (
+        "header-bg.png",
+        "header-bg-hover.png",
+    )),
+    (554, 12, (2, 3, 4, 4), (
+        "header-normal.png",
+        "header-hover.png",
+        "header-pressed.png",
+        "header-sorted.png",
+        "header-sorted-hover.png",
+        "header-sorted-pressed.png",
+    )),
+    (571, 2, (0, 0, 0, 0), (
+        "header-sort-up.png",
+        "header-sort-down.png",
+    )),
+    (570, 2, (0, 0, 0, 0), (
+        "header-sort-up-96.png",
+        "header-sort-down-96.png",
+    )),
+    (565, 2, (3, 4, 4, 4), (
+        "header-overflow-normal.png",
+        "header-overflow-hover.png",
+    )),
+    (575, 12, (2, 2, 4, 4), (
+        "itemsview-header-normal.png",
+        "itemsview-header-hover.png",
+        "itemsview-header-pressed.png",
+        "itemsview-header-sorted.png",
+    )),
+    (581, 3, (2, 0, 4, 4), (
+        "itemsview-header-filter-normal.png",
+        "itemsview-header-filter-hover.png",
+        "itemsview-header-filter-pressed.png",
+    )),
+    (586, 2, (3, 4, 4, 4), (
+        "itemsview-header-overflow-normal.png",
+        "itemsview-header-overflow-hover.png",
+    )),
+    (592, 2, (0, 0, 0, 0), (
+        "itemsview-sort-up.png",
+        "itemsview-sort-down.png",
+    )),
+    (591, 2, (0, 0, 0, 0), (
+        "itemsview-sort-up-96.png",
+        "itemsview-sort-down-96.png",
+    )),
+    # Toolbar buttons, split buttons & 125% dropdown arrow (IMAGE/849, 852, 853, 855)
+    (849, 8, (3, 3, 4, 4), (
+        "toolbar-btn-normal.png",
+        "toolbar-btn-hover.png",
+        "toolbar-btn-pressed.png",
+        "toolbar-btn-disabled.png",
+        "toolbar-btn-checked.png",
+        "toolbar-btn-hotchecked.png",
+    )),
+    (852, 8, (3, 2, 4, 4), (
+        "toolbar-split-normal.png",
+        "toolbar-split-hover.png",
+        "toolbar-split-pressed.png",
+        "toolbar-split-disabled.png",
+        "toolbar-split-checked.png",
+        "toolbar-split-hotchecked.png",
+    )),
+    (853, 8, (1, 3, 4, 4), (
+        "toolbar-splitdrop-normal.png",
+        "toolbar-splitdrop-hover.png",
+        "toolbar-splitdrop-pressed.png",
+        "toolbar-splitdrop-disabled.png",
+        "toolbar-splitdrop-checked.png",
+        "toolbar-splitdrop-hotchecked.png",
+    )),
+    (855, 8, (0, 0, 0, 0), (
+        "toolbar-drop-arrow-normal.png",
+        "toolbar-drop-arrow-hover.png",
+        "toolbar-drop-arrow-pressed.png",
+        "toolbar-drop-arrow-disabled.png",
+    )),
+    # GroupBox etched 2px frame (Button:p4, IMAGE/515, 5x6)
+    (515, 1, (2, 2, 2, 2), ("groupbox-border.png",)),
+    # StatusBar background, pane divider & resize grip (Status:p0/p1/p3, IMAGE/819, 818, 729, 730)
+    (819, 1, (1, 1, 2, 1), ("statusbar-bg.png",)),
+    (818, 1, (0, 1, 0, 1), ("statusbar-pane.png",)),
+    (729, 8, (0, 0, 0, 0), ("statusbar-grip.png",)),
+    (730, 8, (0, 0, 0, 0), ("statusbar-grip-125.png",)),
     # Tooltip & Balloon (IMAGE/881, 882, 884 125% close)
     (881, 1, (4, 4, 4, 4), ("tooltip-bg.png",)),
     (882, 1, (4, 4, 4, 4), ("tooltip-balloon.png",)),
@@ -485,12 +652,53 @@ def crop_rgba(
     return cw, ch, [rgba_rows[y][b0:b1] for y in range(y0, y1)]
 
 
-def slice_vertical_strip(png_bytes: bytes, frame_count: int) -> list[tuple[int, int, bytes]]:
+def _unpremultiply_rgba_rows(rgba_rows: list[bytes], width: int) -> list[bytes]:
+    """Convert Win32 GdiAlphaBlend premultiplied RGBA rows to straight RGBA for PNG/Cairo/GTK."""
+    semi = 0
+    exceeds = 0
+    for row in rgba_rows:
+        for off in range(0, width * 4, 4):
+            a = row[off + 3]
+            if 0 < a < 255:
+                semi += 1
+                if row[off] > a or row[off + 1] > a or row[off + 2] > a:
+                    exceeds += 1
+                    break
+        if exceeds:
+            break
+    if semi == 0 or exceeds > 0:
+        return rgba_rows
+
+    fixed: list[bytes] = []
+    for row in rgba_rows:
+        buf = bytearray(row)
+        for off in range(0, width * 4, 4):
+            a = buf[off + 3]
+            if a == 0:
+                buf[off] = 0
+                buf[off + 1] = 0
+                buf[off + 2] = 0
+            elif a < 255:
+                buf[off] = min(255, (buf[off] * 255 + (a >> 1)) // a)
+                buf[off + 1] = min(255, (buf[off + 1] * 255 + (a >> 1)) // a)
+                buf[off + 2] = min(255, (buf[off + 2] * 255 + (a >> 1)) // a)
+        fixed.append(bytes(buf))
+    return fixed
+
+
+def slice_vertical_strip(
+    png_bytes: bytes,
+    frame_count: int,
+    *,
+    unpremultiply: bool = False,
+) -> list[tuple[int, int, bytes]]:
     """Slice a vertically stacked PNG sprite strip into `frame_count` equal PNG frames."""
     dec = decode_png_to_rgba(png_bytes)
     if not dec or frame_count <= 0:
         return []
     w, h, rgba = dec
+    if unpremultiply:
+        rgba = _unpremultiply_rgba_rows(rgba, w)
     fh = h // frame_count
     if w <= 0 or fh <= 0:
         return []
@@ -547,9 +755,14 @@ class MsStylesParser:
             prop, _ptype, cls_i, part, state, res_id, _unk, dlen = struct.unpack_from(
                 "<IIiiiIII", variant_raw, pos
             )
-            if dlen > vlen - pos - 32:
-                break
-            payload = variant_raw[pos + 32 : pos + 32 + dlen]
+            if res_id != 0:
+                payload = b""
+                step = 32
+            else:
+                if dlen > vlen - pos - 32:
+                    break
+                payload = variant_raw[pos + 32 : pos + 32 + dlen]
+                step = 32 + ((dlen + 7) & ~7)
             cname = self.classes[cls_i] if 0 <= cls_i < len(self.classes) else f"class_{cls_i}"
 
             if cls_i == dwm_class_idx:
@@ -561,21 +774,21 @@ class MsStylesParser:
                         "count": 1,
                     },
                 )
-                if prop == TMT_ATLASRECT and dlen == 16:
+                if prop == TMT_ATLASRECT and len(payload) == 16:
                     x0, y0, x1, y1 = struct.unpack("<iiii", payload)
                     rec["rect"] = [x0, y0, x1, y1]
                     rec["width"] = x1 - x0
                     rec["height"] = y1 - y0
-                elif prop == TMT_SIZINGMARGINS and dlen == 16:
+                elif prop == TMT_SIZINGMARGINS and len(payload) == 16:
                     rec["sizing_margins"] = list(struct.unpack("<iiii", payload))
-                elif prop == TMT_CONTENTMARGINS and dlen == 16:
+                elif prop == TMT_CONTENTMARGINS and len(payload) == 16:
                     rec["content_margins"] = list(struct.unpack("<iiii", payload))
-                elif prop == TMT_IMAGECOUNT and dlen == 4:
+                elif prop == TMT_IMAGECOUNT and len(payload) == 4:
                     rec["count"] = struct.unpack("<i", payload)[0]
 
-            if prop == TMT_TRANSITIONDURATIONS and dlen >= 8:
+            if prop == TMT_TRANSITIONDURATIONS and len(payload) >= 8:
                 cnt = struct.unpack_from("<I", payload, 0)[0]
-                max_ints = (dlen - 4) // 4
+                max_ints = (len(payload) - 4) // 4
                 vals = list(struct.unpack_from(f"<{min(cnt, max_ints)}I", payload, 4))
                 n_states = vals[0] if vals else 0
                 matrix = vals[1:]
@@ -594,14 +807,22 @@ class MsStylesParser:
                     info["normal_to_pressed_ms"] = matrix[2]
                 self.transitions[key] = info
 
-            if prop in (TMT_IMAGEFILE, TMT_IMAGEFILE1, TMT_IMAGEFILE2, TMT_IMAGEFILE3, TMT_GLYPHIMAGEFILE) and res_id > 0:
+            if prop in (
+                TMT_IMAGEFILE,
+                TMT_IMAGEFILE1,
+                TMT_IMAGEFILE2,
+                TMT_IMAGEFILE3,
+                TMT_IMAGEFILE4,
+                TMT_IMAGEFILE5,
+                TMT_GLYPHIMAGEFILE,
+            ) and res_id > 0:
                 crec = self.class_images.setdefault(cname, {}).setdefault(f"p{part}_s{state}", {})
                 crec[f"prop_{prop}"] = res_id
-            elif prop == TMT_SIZINGMARGINS and dlen == 16 and cname in self.class_images:
+            elif prop == TMT_SIZINGMARGINS and len(payload) == 16 and cname in self.class_images:
                 crec = self.class_images[cname].setdefault(f"p{part}_s{state}", {})
                 crec["sizing_margins"] = list(struct.unpack("<iiii", payload))
 
-            pos += 32 + ((dlen + 7) & ~7)
+            pos += step
 
     def extract_dwm_atlas_png(self) -> tuple[str, bytes] | None:
         for rtype, is_dir, type_off in self.pe._read_dir_entries(self.pe.rsrc_raw):
@@ -698,7 +919,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
         lines.extend([
             "/* 2. Win7 aero.msstyles PushButton (IMAGE/516 — Interpolatable background-image Cross-Fade) */",
             "/* Note: border-image is discrete in GTK4 and occludes inset box-shadow; keep 9-slice opt-in static */",
-            "button.aero7-msstyles-9slice:not(.flat):not(.titlebutton) {",
+            "button.aero7-msstyles-9slice:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn) {",
             "  border: 3px solid transparent;",
             f"  {bimg('btn-normal.png', 3, 3, 3, 3)}",
             "}",
@@ -708,20 +929,20 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  border-radius: 3px;",
             "  background-color: transparent;",
             "  background-image:",
-            "    linear-gradient(to bottom, rgba(242, 242, 242, 0.94) 0%, rgba(235, 235, 235, 0.94) 47%, rgba(221, 221, 221, 0.94) 50%, rgba(207, 207, 207, 0.94) 100%),",
+            "    linear-gradient(to bottom, rgba(242, 242, 242, 0.22) 0%, rgba(235, 235, 235, 0.22) 47%, rgba(221, 221, 221, 0.22) 50%, rgba(207, 207, 207, 0.22) 100%),",
             '    url("assets/msstyles/btn-normal.png");',
             "  background-repeat: no-repeat;",
             "  background-size: 100% 100%;",
-            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92);",
+            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.88);",
             f"  {btn_trans_out}",
             "}",
             f"{btn_sel}:hover {{",
             "  border-image: none;",
             "  border-color: #3c7fb1;",
             "  background-image:",
-            "    linear-gradient(to bottom, rgba(234, 246, 253, 0.92) 0%, rgba(217, 240, 252, 0.92) 47%, rgba(190, 230, 253, 0.92) 50%, rgba(167, 217, 245, 0.92) 100%),",
+            "    linear-gradient(to bottom, rgba(234, 246, 253, 0.24) 0%, rgba(217, 240, 252, 0.24) 47%, rgba(190, 230, 253, 0.24) 50%, rgba(167, 217, 245, 0.24) 100%),",
             '    url("assets/msstyles/btn-hover.png");',
-            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.96), 0 0 5px rgba(60, 214, 250, 0.55);",
+            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.94), 0 0 5px rgba(60, 214, 250, 0.55);",
             f"  {btn_trans_in}",
             "}",
             f"{btn_sel}:active,",
@@ -729,7 +950,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  border-image: none;",
             "  border-color: #2c628b;",
             "  background-image:",
-            "    linear-gradient(to bottom, rgba(229, 244, 252, 0.94) 0%, rgba(196, 229, 246, 0.94) 47%, rgba(152, 209, 239, 0.94) 50%, rgba(104, 179, 219, 0.94) 100%),",
+            "    linear-gradient(to bottom, rgba(229, 244, 252, 0.26) 0%, rgba(196, 229, 246, 0.26) 47%, rgba(152, 209, 239, 0.26) 50%, rgba(104, 179, 219, 0.26) 100%),",
             '    url("assets/msstyles/btn-pressed.png");',
             "  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.30);",
             f"  {btn_trans_press}",
@@ -738,27 +959,27 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  0% {",
             "    border-color: #3c7fb1;",
             "    background-image:",
-            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.84) 0%, rgba(235, 235, 235, 0.84) 47%, rgba(221, 221, 221, 0.84) 50%, rgba(207, 207, 207, 0.84) 100%),",
+            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.18) 0%, rgba(235, 235, 235, 0.18) 47%, rgba(221, 221, 221, 0.18) 50%, rgba(207, 207, 207, 0.18) 100%),",
             f'      url("assets/msstyles/{default_base_png}");',
-            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 2px rgba(60, 214, 250, 0.28);",
+            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 0 2px rgba(60, 214, 250, 0.28);",
             "  }",
             "  50% {",
             "    border-color: #3c7fb1;",
             "    background-image:",
-            "      linear-gradient(to bottom, rgba(228, 244, 253, 0.72) 0%, rgba(201, 234, 252, 0.72) 47%, rgba(168, 224, 253, 0.72) 50%, rgba(116, 214, 250, 0.72) 100%),",
+            "      linear-gradient(to bottom, rgba(228, 244, 253, 0.28) 0%, rgba(201, 234, 252, 0.28) 47%, rgba(168, 224, 253, 0.28) 50%, rgba(116, 214, 250, 0.28) 100%),",
             f'      url("assets/msstyles/{default_anim_png}");',
-            "    box-shadow: inset 0 0 0 2px #27d2fe, inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 0 6px rgba(39, 210, 254, 0.72);",
+            "    box-shadow: inset 0 0 0 2px #27d2fe, inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 0 6px rgba(39, 210, 254, 0.72);",
             "  }",
             "  100% {",
             "    border-color: #3c7fb1;",
             "    background-image:",
-            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.84) 0%, rgba(235, 235, 235, 0.84) 47%, rgba(221, 221, 221, 0.84) 50%, rgba(207, 207, 207, 0.84) 100%),",
+            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.18) 0%, rgba(235, 235, 235, 0.18) 47%, rgba(221, 221, 221, 0.18) 50%, rgba(207, 207, 207, 0.18) 100%),",
             f'      url("assets/msstyles/{default_base_png}");',
-            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 2px rgba(60, 214, 250, 0.28);",
+            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 0 2px rgba(60, 214, 250, 0.28);",
             "  }",
             "}",
-            "button.suggested-action:not(.flat):not(.titlebutton):not(:disabled):not(:backdrop),",
-            "button.default:not(.flat):not(.titlebutton):not(:disabled):not(:backdrop) {",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn):not(:disabled):not(:backdrop),",
+            "button.default:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn):not(:disabled):not(:backdrop) {",
             "  border-image: none;",
             "  border: 1px solid #3c7fb1;",
             "  border-radius: 3px;",
@@ -766,12 +987,12 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  background-size: 100% 100%;",
             "  animation: aero7-uxtheme-default-pulse 2000ms ease-in-out infinite;",
             "}",
-            "button.suggested-action:not(.flat):not(.titlebutton):hover,",
-            "button.suggested-action:not(.flat):not(.titlebutton):active,",
-            "button.suggested-action:not(.flat):not(.titlebutton):backdrop,",
-            "button.default:not(.flat):not(.titlebutton):hover,",
-            "button.default:not(.flat):not(.titlebutton):active,",
-            "button.default:not(.flat):not(.titlebutton):backdrop {",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn):hover,",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn):active,",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn):backdrop,",
+            "button.default:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn):hover,",
+            "button.default:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn):active,",
+            "button.default:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn):backdrop {",
             "  animation: none;",
             "}",
         ])
@@ -781,7 +1002,7 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
                 "  border-image: none;",
                 "  border-color: #adb2b5;",
                 "  background-image:",
-                "    linear-gradient(to bottom, rgba(244, 244, 244, 0.96) 0%, rgba(244, 244, 244, 0.96) 100%),",
+                "    linear-gradient(to bottom, rgba(244, 244, 244, 0.20) 0%, rgba(244, 244, 244, 0.20) 100%),",
                 '    url("assets/msstyles/btn-disabled.png");',
                 "  box-shadow: none;",
                 "}",
@@ -991,9 +1212,692 @@ def _generate_gtk4_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             ])
         lines.append("")
 
+    # 11. Menu (MenuPopup + MenuBar, IMAGE/972..982)
+    if (
+        has("menu-gutter.png")
+        or has("menu-item-hover.png")
+        or has("menu-separator.png")
+        or has("menu-check-bg.png")
+        or has("menu-submenu-arrow.png")
+        or has("menubar-bg-active.png")
+        or has("menubar-item-hover.png")
+    ):
+        lines.append("/* 11. Win7 aero.msstyles Menu (MenuPopup & MenuBar, IMAGE/972..982) */")
+        if has("menu-gutter.png"):
+            lines.extend([
+                "popover.menu > contents,",
+                "popover.aero7-win32-menu > contents {",
+                "  background-color: #f0f0f0;",
+                '  background-image: url("assets/msstyles/menu-gutter.png");',
+                "  background-repeat: repeat-y;",
+                "  background-position: 28px 0;",
+                "  background-size: 3px 100%;",
+                "}",
+            ])
+        if has("menu-item-hover.png"):
+            lines.extend([
+                "popover.menu modelbutton,",
+                "popover.aero7-win32-menu button.aero7-win32-menu-row,",
+                f"popover.aero7-win32-menu {btn_sel}.aero7-win32-menu-row {{",
+                "  border: 3px solid transparent;",
+                "  border-image: none;",
+                "}",
+                "popover.menu modelbutton:hover,",
+                "popover.aero7-win32-menu button.aero7-win32-menu-row:hover,",
+                f"popover.aero7-win32-menu {btn_sel}.aero7-win32-menu-row:hover,",
+                "popover.aero7-win32-menu button.aero7-win32-menu-row.submenu-open,",
+                f"popover.aero7-win32-menu {btn_sel}.aero7-win32-menu-row.submenu-open {{",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                f"  {bimg('menu-item-hover.png', 3, 3, 3, 3)}",
+                "  color: #0d1c2c;",
+                "}",
+            ])
+            if has("menu-item-disabled-hover.png"):
+                lines.extend([
+                    "popover.menu modelbutton:disabled:hover {",
+                    "  border: 3px solid transparent;",
+                    "  background-color: transparent;",
+                    "  background-image: none;",
+                    f"  {bimg('menu-item-disabled-hover.png', 3, 3, 3, 3)}",
+                    "}",
+                ])
+        if has("menu-separator.png"):
+            lines.extend([
+                "popover.menu separator,",
+                "popover.aero7-win32-menu separator {",
+                "  min-height: 6px;",
+                "  border: none;",
+                "  background-color: transparent;",
+                "  box-shadow: none;",
+                '  background-image: url("assets/msstyles/menu-separator.png");',
+                "  background-repeat: repeat-x;",
+                "  background-position: left center;",
+                "  background-size: 100% 6px;",
+                "}",
+            ])
+        if has("menu-check-bg.png"):
+            lines.extend([
+                "popover.menu modelbutton > check:checked,",
+                "popover.menu modelbutton > radio:checked {",
+                "  min-width: 18px; min-height: 18px;",
+                "  border: 3px solid transparent;",
+                "  border-radius: 2px;",
+                "  background-color: transparent;",
+                "  box-shadow: none;",
+                f"  {bimg('menu-check-bg.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+            if has("menu-check-normal.png"):
+                lines.extend([
+                    "popover.menu modelbutton > check:checked {",
+                    "  -gtk-icon-source: none;",
+                    '  background-image: url("assets/msstyles/menu-check-normal.png");',
+                    "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+                    "}",
+                ])
+            if has("menu-bullet-normal.png"):
+                lines.extend([
+                    "popover.menu modelbutton > radio:checked {",
+                    "  -gtk-icon-source: none;",
+                    '  background-image: url("assets/msstyles/menu-bullet-normal.png");',
+                    "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+                    "}",
+                ])
+        if has("menu-submenu-arrow.png"):
+            lines.extend([
+                "popover.menu modelbutton > arrow.right {",
+                "  min-width: 9px; min-height: 9px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/menu-submenu-arrow.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 9px 9px;",
+                "}",
+            ])
+            if has("menu-submenu-arrow-disabled.png"):
+                lines.extend([
+                    "popover.menu modelbutton:disabled > arrow.right {",
+                    '  background-image: url("assets/msstyles/menu-submenu-arrow-disabled.png");',
+                    "}",
+                ])
+        if has("menubar-bg-active.png"):
+            lines.extend([
+                "menubar {",
+                "  background-color: #e9edf6;",
+                '  background-image: url("assets/msstyles/menubar-bg-active.png");',
+                "  background-repeat: repeat-x;",
+                "  background-size: 100% 100%;",
+                "  border-bottom: 1px solid #b6bcc6;",
+                "}",
+            ])
+            if has("menubar-bg-inactive.png"):
+                lines.extend([
+                    "menubar:backdrop {",
+                    '  background-image: url("assets/msstyles/menubar-bg-inactive.png");',
+                    "}",
+                ])
+        if has("menubar-item-hover.png"):
+            lines.extend([
+                "menubar > item {",
+                "  border: 3px solid transparent;",
+                "  border-image: none;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  padding: 1px 7px;",
+                "}",
+                "menubar > item:hover {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: linear-gradient(to bottom, rgba(242, 249, 255, 0.45) 0%, rgba(206, 232, 252, 0.35) 100%);",
+                f"  {bimg('menubar-item-hover.png', 4, 4, 4, 4)}",
+                "}",
+            ])
+            if has("menubar-item-pressed.png"):
+                lines.extend([
+                    "menubar > item:active,",
+                    "menubar > item:selected {",
+                    "  border: 3px solid transparent;",
+                    "  background-color: transparent;",
+                    "  background-image: linear-gradient(to bottom, rgba(204, 232, 255, 0.48) 0%, rgba(154, 208, 248, 0.42) 100%);",
+                    f"  {bimg('menubar-item-pressed.png', 4, 4, 4, 4)}",
+                    "}",
+                ])
+        lines.append("")
+
+    # 12. Header & ItemsView::Header (IMAGE/554, 571, 574)
+    if has("header-normal.png"):
+        lines.extend([
+            "/* 12. Win7 aero.msstyles ColumnView Header (IMAGE/554 & 571) */",
+            "columnview > header > button,",
+            f"columnview > header > {btn_sel} {{",
+            "  border: 3px solid transparent;",
+            "  border-radius: 0;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            f"  {bimg('header-normal.png', 2, 3, 4, 4)}",
+            "}",
+        ])
+        if has("header-hover.png"):
+            lines.extend([
+                "columnview > header > button:hover,",
+                f"columnview > header > {btn_sel}:hover {{",
+                f"  {bimg('header-hover.png', 2, 3, 4, 4)}",
+                "}",
+            ])
+        if has("header-pressed.png"):
+            lines.extend([
+                "columnview > header > button:active,",
+                f"columnview > header > {btn_sel}:active {{",
+                f"  {bimg('header-pressed.png', 2, 3, 4, 4)}",
+                "}",
+            ])
+        if has("header-sorted.png"):
+            lines.extend([
+                "columnview > header > button.sorted,",
+                f"columnview > header > {btn_sel}.sorted,",
+                "columnview > header > button:checked,",
+                f"columnview > header > {btn_sel}:checked {{",
+                f"  {bimg('header-sorted.png', 2, 3, 4, 4)}",
+                "}",
+            ])
+            if has("header-sorted-hover.png"):
+                lines.extend([
+                    "columnview > header > button.sorted:hover,",
+                    f"columnview > header > {btn_sel}.sorted:hover {{",
+                    f"  {bimg('header-sorted-hover.png', 2, 3, 4, 4)}",
+                    "}",
+                ])
+            if has("header-sorted-pressed.png"):
+                lines.extend([
+                    "columnview > header > button.sorted:active,",
+                    f"columnview > header > {btn_sel}.sorted:active {{",
+                    f"  {bimg('header-sorted-pressed.png', 2, 3, 4, 4)}",
+                    "}",
+                ])
+        if has("header-sort-up.png") and has("header-sort-down.png"):
+            lines.extend([
+                "columnview > header > button sort-indicator.ascending {",
+                "  min-width: 16px; min-height: 6px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/header-sort-up.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 16px 6px;",
+                "}",
+                "columnview > header > button sort-indicator.descending {",
+                "  min-width: 16px; min-height: 6px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/header-sort-down.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 16px 6px;",
+                "}",
+            ])
+        lines.append("")
+
+    # 13. ItemsView::ListView Selection Pills (IMAGE/629..632)
+    if has("listview-hover.png") or has("listview-selected.png"):
+        lines.append("/* 13. Win7 aero.msstyles ItemsView::ListView Selections (IMAGE/629..632) */")
+        if has("listview-hover.png"):
+            lines.extend([
+                "listview > row:hover,",
+                "gridview > child:hover,",
+                "flowboxchild:hover,",
+                "listbox > row:hover {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                f"  {bimg('listview-hover.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("listview-selected.png"):
+            lines.extend([
+                "listview > row:selected,",
+                "gridview > child:selected,",
+                "flowboxchild:selected,",
+                "listbox > row:selected {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                "  color: #0d1c2c;",
+                f"  {bimg('listview-selected.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("listview-hot-selected.png"):
+            lines.extend([
+                "listview > row:selected:hover,",
+                "gridview > child:selected:hover,",
+                "flowboxchild:selected:hover,",
+                "listbox > row:selected:hover {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                "  color: #0d1c2c;",
+                f"  {bimg('listview-hot-selected.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("listview-selected-unfocused.png"):
+            lines.extend([
+                "listview > row:selected:backdrop,",
+                "gridview > child:selected:backdrop,",
+                "flowboxchild:selected:backdrop,",
+                "listbox > row:selected:backdrop {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                "  color: #1e1e1e;",
+                f"  {bimg('listview-selected-unfocused.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        # Preserve Win32 CBS_DROPDOWNLIST solid #3399ff selection inside GtkDropDown popovers
+        lines.extend([
+            "dropdown > popover listview > row:hover,",
+            "dropdown > popover listview > row:selected,",
+            "dropdown > popover listview > row:selected:hover {",
+            "  border: none;",
+            "  border-image: none;",
+            "  background-color: #3399ff;",
+            "  background-image: none;",
+            "  color: #ffffff;",
+            "}",
+            "",
+        ])
+
+    # 14. SpinButton Plates & Triangle Arrow Glyphs (IMAGE/742, 734, 744, 736)
+    if has("spin-up-normal.png") and has("spin-down-normal.png"):
+        lines.append("/* 14. Win7 aero.msstyles SpinButton Plates & Arrow Glyphs (IMAGE/742, 734, 744, 736) */")
+        has_spin_glyphs = has("spin-up-glyph-normal.png") and has("spin-down-glyph-normal.png")
+        if has_spin_glyphs:
+            lines.extend([
+                "spinbutton > button.up > image,",
+                "spinbutton > button.down > image,",
+                "spinbutton.vertical > button.up > image,",
+                "spinbutton.vertical > button.down > image {",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                "  opacity: 0;",
+                "}",
+            ])
+
+        def _spin_bg(direction: str, state: str, fallback_plate: str) -> str:
+            plate = f"spin-{direction}-{state}.png"
+            if not has(plate):
+                plate = fallback_plate
+            if has_spin_glyphs:
+                glyph = f"spin-{direction}-glyph-{state}.png"
+                if not has(glyph):
+                    glyph = f"spin-{direction}-glyph-normal.png"
+                return f'  background-image: url("assets/msstyles/{glyph}"), url("assets/msstyles/{plate}");'
+            return f'  background-image: url("assets/msstyles/{plate}");'
+
+        bg_size = "7px 5px, 100% 100%" if has_spin_glyphs else "100% 100%"
+        bg_pos = "center, center" if has_spin_glyphs else "center"
+        bg_rep = "no-repeat, no-repeat" if has_spin_glyphs else "no-repeat"
+        lines.extend([
+            "spinbutton > button.up,",
+            f"spinbutton > {btn_sel}.up,",
+            "spinbutton > button.down,",
+            f"spinbutton > {btn_sel}.down,",
+            "spinbutton.vertical > button.up,",
+            f"spinbutton.vertical > {btn_sel}.up,",
+            "spinbutton.vertical > button.down,",
+            f"spinbutton.vertical > {btn_sel}.down {{",
+            "  border-image: none;",
+            "  border: none;",
+            "  border-radius: 0;",
+            "  background-color: transparent;",
+            f"  background-repeat: {bg_rep};",
+            f"  background-position: {bg_pos};",
+            f"  background-size: {bg_size};",
+            "  box-shadow: none;",
+            f"  {btn_trans_out}",
+            "}",
+            "spinbutton > button.up,",
+            f"spinbutton > {btn_sel}.up,",
+            "spinbutton.vertical > button.up,",
+            f"spinbutton.vertical > {btn_sel}.up {{",
+            _spin_bg("up", "normal", "spin-up-normal.png"),
+            "}",
+            "spinbutton > button.up:hover,",
+            f"spinbutton > {btn_sel}.up:hover,",
+            "spinbutton.vertical > button.up:hover,",
+            f"spinbutton.vertical > {btn_sel}.up:hover {{",
+            _spin_bg("up", "hover", "spin-up-normal.png"),
+            f"  {btn_trans_in}",
+            "}",
+            "spinbutton > button.up:active,",
+            f"spinbutton > {btn_sel}.up:active,",
+            "spinbutton.vertical > button.up:active,",
+            f"spinbutton.vertical > {btn_sel}.up:active {{",
+            _spin_bg("up", "pressed", "spin-up-normal.png"),
+            f"  {btn_trans_press}",
+            "}",
+            "spinbutton > button.up:disabled,",
+            f"spinbutton > {btn_sel}.up:disabled,",
+            "spinbutton.vertical > button.up:disabled,",
+            f"spinbutton.vertical > {btn_sel}.up:disabled {{",
+            _spin_bg("up", "disabled", "spin-up-normal.png"),
+            "}",
+            "spinbutton > button.down,",
+            f"spinbutton > {btn_sel}.down,",
+            "spinbutton.vertical > button.down,",
+            f"spinbutton.vertical > {btn_sel}.down {{",
+            _spin_bg("down", "normal", "spin-down-normal.png"),
+            "}",
+            "spinbutton > button.down:hover,",
+            f"spinbutton > {btn_sel}.down:hover,",
+            "spinbutton.vertical > button.down:hover,",
+            f"spinbutton.vertical > {btn_sel}.down:hover {{",
+            _spin_bg("down", "hover", "spin-down-normal.png"),
+            f"  {btn_trans_in}",
+            "}",
+            "spinbutton > button.down:active,",
+            f"spinbutton > {btn_sel}.down:active,",
+            "spinbutton.vertical > button.down:active,",
+            f"spinbutton.vertical > {btn_sel}.down:active {{",
+            _spin_bg("down", "pressed", "spin-down-normal.png"),
+            f"  {btn_trans_press}",
+            "}",
+            "spinbutton > button.down:disabled,",
+            f"spinbutton > {btn_sel}.down:disabled,",
+            "spinbutton.vertical > button.down:disabled,",
+            f"spinbutton.vertical > {btn_sel}.down:disabled {{",
+            _spin_bg("down", "disabled", "spin-down-normal.png"),
+            "}",
+            "",
+        ])
+
+    # 15. ComboBox & DropDown (IMAGE/520, 524, 522, 526 + CBS_DROPDOWNLIST #3399ff focus)
+    if has("combo-normal.png"):
+        lines.extend([
+            "/* 15. Win7 aero.msstyles ComboBox / DropDown (IMAGE/520, 524, 522, 526) */",
+            "dropdown > button,",
+            f"dropdown > {btn_sel},",
+            "combobox > box > button.combo,",
+            f"combobox > box > {btn_sel}.combo {{",
+            "  border: 3px solid transparent;",
+            "  border-radius: 3px;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            f"  {bimg('combo-normal.png', 3, 3, 3, 3)}",
+            "}",
+        ])
+        if has("combo-hover.png"):
+            lines.extend([
+                "dropdown > button:hover,",
+                f"dropdown > {btn_sel}:hover,",
+                "combobox > box > button.combo:hover,",
+                f"combobox > box > {btn_sel}.combo:hover {{",
+                f"  {bimg('combo-hover.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("combo-pressed.png"):
+            lines.extend([
+                "dropdown > button:active,",
+                f"dropdown > {btn_sel}:active,",
+                "dropdown > button:checked,",
+                f"dropdown > {btn_sel}:checked,",
+                "combobox > box > button.combo:active,",
+                f"combobox > box > {btn_sel}.combo:active,",
+                "combobox > box > button.combo:checked,",
+                f"combobox > box > {btn_sel}.combo:checked {{",
+                f"  {bimg('combo-pressed.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("combo-disabled.png"):
+            lines.extend([
+                "dropdown > button:disabled,",
+                f"dropdown > {btn_sel}:disabled,",
+                "combobox > box > button.combo:disabled,",
+                f"combobox > box > {btn_sel}.combo:disabled {{",
+                f"  {bimg('combo-disabled.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        # Authentic Win7 CBS_DROPDOWNLIST focused interior #3399ff highlight plate
+        lines.extend([
+            "dropdown > button:focus > box > stack,",
+            "dropdown > button:focus-visible > box > stack,",
+            "combobox:not(.linked) > box > button.combo:focus > cellview {",
+            "  background-color: #3399ff;",
+            "  color: #ffffff;",
+            "  border-radius: 0;",
+            "}",
+            "dropdown > button:focus > box > stack label,",
+            "dropdown > button:focus-visible > box > stack label {",
+            "  color: #ffffff;",
+            "}",
+        ])
+        if has("combo-btn-normal.png"):
+            lines.extend([
+                "combobox.linked > box > button.combo,",
+                f"combobox.linked > box > {btn_sel}.combo,",
+                "combobox.linked > button.combo,",
+                f"combobox.linked > {btn_sel}.combo {{",
+                "  border: 2px solid transparent;",
+                "  border-radius: 0 2px 2px 0;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                f"  {bimg('combo-btn-normal.png', 2, 2, 2, 2)}",
+                "}",
+            ])
+            if has("combo-btn-hover.png"):
+                lines.extend([
+                    "combobox.linked > box > button.combo:hover,",
+                    f"combobox.linked > box > {btn_sel}.combo:hover,",
+                    "combobox.linked > button.combo:hover,",
+                    f"combobox.linked > {btn_sel}.combo:hover {{",
+                    f"  {bimg('combo-btn-hover.png', 2, 2, 2, 2)}",
+                    "}",
+                ])
+            if has("combo-btn-pressed.png"):
+                lines.extend([
+                    "combobox.linked > box > button.combo:active,",
+                    f"combobox.linked > box > {btn_sel}.combo:active,",
+                    "combobox.linked > box > button.combo:checked,",
+                    f"combobox.linked > box > {btn_sel}.combo:checked,",
+                    "combobox.linked > button.combo:active,",
+                    f"combobox.linked > {btn_sel}.combo:active,",
+                    "combobox.linked > button.combo:checked,",
+                    f"combobox.linked > {btn_sel}.combo:checked {{",
+                    f"  {bimg('combo-btn-pressed.png', 2, 2, 2, 2)}",
+                    "}",
+                ])
+            if has("combo-btn-disabled.png"):
+                lines.extend([
+                    "combobox.linked > box > button.combo:disabled,",
+                    f"combobox.linked > box > {btn_sel}.combo:disabled,",
+                    "combobox.linked > button.combo:disabled,",
+                    f"combobox.linked > {btn_sel}.combo:disabled {{",
+                    f"  {bimg('combo-btn-disabled.png', 2, 2, 2, 2)}",
+                    "}",
+                ])
+        if has("combo-arrow-normal.png"):
+            lines.extend([
+                "dropdown > button arrow,",
+                "combobox > box > button.combo arrow,",
+                "combobox.linked > button.combo arrow {",
+                "  min-width: 9px; min-height: 5px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/combo-arrow-normal.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 9px 5px;",
+                "}",
+            ])
+            if has("combo-arrow-hover.png"):
+                lines.extend([
+                    "dropdown > button:hover arrow,",
+                    "combobox > box > button.combo:hover arrow,",
+                    "combobox.linked > button.combo:hover arrow {",
+                    '  background-image: url("assets/msstyles/combo-arrow-hover.png");',
+                    "}",
+                ])
+            if has("combo-arrow-pressed.png"):
+                lines.extend([
+                    "dropdown > button:active arrow,",
+                    "combobox > box > button.combo:active arrow,",
+                    "combobox.linked > button.combo:active arrow {",
+                    '  background-image: url("assets/msstyles/combo-arrow-pressed.png");',
+                    "}",
+                ])
+            if has("combo-arrow-disabled.png"):
+                lines.extend([
+                    "dropdown > button:disabled arrow,",
+                    "combobox > box > button.combo:disabled arrow,",
+                    "combobox.linked > button.combo:disabled arrow {",
+                    '  background-image: url("assets/msstyles/combo-arrow-disabled.png");',
+                    "}",
+                ])
+        lines.append("")
+
+    # 16. Toolbar Borderless Glass Pills (IMAGE/849, 852, 853, 855)
+    if has("toolbar-btn-hover.png"):
+        tb_btn_a = ".toolbar button:not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn)"
+        tb_btn_b = f".toolbar {btn_sel}"
+        tb_mbtn_a = ".toolbar menubutton > button:not(.minimize):not(.maximize):not(.close):not(.aero7-cap-btn)"
+        tb_mbtn_b = f".toolbar menubutton > {btn_sel}"
+        lines.extend([
+            "/* 16. Win7 aero.msstyles Toolbar Borderless Glass Pills (IMAGE/849, 852, 853) */",
+            f"{tb_btn_a},",
+            f"{tb_btn_b},",
+            f"{tb_mbtn_a},",
+            f"{tb_mbtn_b} {{",
+            "  border: 3px solid transparent;",
+            "  border-image: none;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            "}",
+            f"{tb_btn_a}:hover,",
+            f"{tb_btn_b}:hover,",
+            f"{tb_mbtn_a}:hover,",
+            f"{tb_mbtn_b}:hover {{",
+            "  border: 3px solid transparent;",
+            "  background-color: transparent;",
+            "  background-image: linear-gradient(to bottom, rgba(242, 249, 255, 0.50) 0%, rgba(206, 232, 252, 0.40) 100%);",
+            f"  {bimg('toolbar-btn-hover.png', 3, 3, 4, 4)}",
+            "}",
+        ])
+        if has("toolbar-btn-pressed.png"):
+            lines.extend([
+                f"{tb_btn_a}:active,",
+                f"{tb_btn_b}:active,",
+                f"{tb_mbtn_a}:active,",
+                f"{tb_mbtn_b}:active {{",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: linear-gradient(to bottom, rgba(204, 232, 255, 0.52) 0%, rgba(154, 208, 248, 0.44) 100%);",
+                f"  {bimg('toolbar-btn-pressed.png', 3, 3, 4, 4)}",
+                "}",
+            ])
+        if has("toolbar-btn-checked.png"):
+            lines.extend([
+                f"{tb_btn_a}:checked,",
+                f"{tb_btn_b}:checked,",
+                f"{tb_mbtn_a}:checked,",
+                f"{tb_mbtn_b}:checked {{",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: linear-gradient(to bottom, rgba(204, 232, 255, 0.48) 0%, rgba(164, 214, 250, 0.42) 100%);",
+                f"  {bimg('toolbar-btn-checked.png', 3, 3, 4, 4)}",
+                "}",
+            ])
+        if has("toolbar-btn-hotchecked.png"):
+            lines.extend([
+                f"{tb_btn_a}:checked:hover,",
+                f"{tb_btn_b}:checked:hover,",
+                f"{tb_mbtn_a}:checked:hover,",
+                f"{tb_mbtn_b}:checked:hover {{",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: linear-gradient(to bottom, rgba(220, 240, 255, 0.56) 0%, rgba(172, 218, 252, 0.48) 100%);",
+                f"  {bimg('toolbar-btn-hotchecked.png', 3, 3, 4, 4)}",
+                "}",
+            ])
+        lines.extend([
+            f"{tb_btn_a}:disabled,",
+            f"{tb_btn_b}:disabled,",
+            f"{tb_mbtn_a}:disabled,",
+            f"{tb_mbtn_b}:disabled {{",
+            "  border-image: none;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            "  opacity: 0.55;",
+            "}",
+        ])
+        if has("toolbar-drop-arrow-normal.png"):
+            lines.extend([
+                ".toolbar menubutton > button arrow {",
+                "  min-width: 9px; min-height: 5px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/toolbar-drop-arrow-normal.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 9px 5px;",
+                "}",
+            ])
+        lines.append("")
+
+    # 17. GroupBox Etched 9-Slice Border (Button:p4, IMAGE/515 — GTK4 targets `frame` directly)
+    if has("groupbox-border.png"):
+        lines.extend([
+            "/* 17. Win7 aero.msstyles GroupBox 2px Etched Frame (Button:p4, IMAGE/515) */",
+            "frame:not(.flat):not(.aero7-no-border),",
+            "frame.aero7-propsheet-groupbox {",
+            "  border: 2px solid transparent;",
+            "  border-radius: 4px;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            '  border-image: url("assets/msstyles/groupbox-border.png") 2 2 2 2 / 2px 2px 2px 2px stretch;',
+            "}",
+            "",
+        ])
+
+    # 18. StatusBar Grip & Surface (Status:p0/p3, IMAGE/819 & 729)
+    if has("statusbar-grip.png"):
+        lines.append("/* 18. Win7 aero.msstyles StatusBar Grip (Status:p3, IMAGE/729) */")
+        if has("statusbar-bg.png"):
+            lines.extend([
+                "statusbar {",
+                "  min-height: 22px;",
+                "  padding: 2px 20px 2px 8px;",
+                "  border-top: 1px solid #d7d7d7;",
+                "  background-color: #f0f0f0;",
+                '  background-image: url("assets/msstyles/statusbar-grip.png"), url("assets/msstyles/statusbar-bg.png");',
+                "  background-repeat: no-repeat, repeat-x;",
+                "  background-position: right bottom, left top;",
+                "  background-size: 16px 16px, 100% 100%;",
+                "  color: #1e1e1e;",
+                "  font-size: 9pt;",
+                "}",
+            ])
+        else:
+            lines.extend([
+                "statusbar {",
+                "  min-height: 22px;",
+                "  padding: 2px 20px 2px 8px;",
+                "  border-top: 1px solid #d7d7d7;",
+                "  background-color: #f0f0f0;",
+                '  background-image: url("assets/msstyles/statusbar-grip.png");',
+                "  background-repeat: no-repeat;",
+                "  background-position: right bottom;",
+                "  background-size: 16px 16px;",
+                "  color: #1e1e1e;",
+                "  font-size: 9pt;",
+                "}",
+            ])
+        lines.append("")
+
     # Preserve transparent headerbar glass cutout for Mutter windowGlass.js
     lines.extend([
-        "/* 11. Preserve Aero7 Headerbar Glass Cutout */",
+        "/* 19. Preserve Aero7 Headerbar Glass Cutout */",
         "headerbar:not(.aero7-opaque-headerbar) {",
         "  border-image: none;",
         "}",
@@ -1064,27 +1968,27 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  border-radius: 3px;",
             "  background-color: transparent;",
             "  background-image:",
-            "    linear-gradient(to bottom, rgba(242, 242, 242, 0.94) 0%, rgba(235, 235, 235, 0.94) 47%, rgba(221, 221, 221, 0.94) 50%, rgba(207, 207, 207, 0.94) 100%),",
+            "    linear-gradient(to bottom, rgba(242, 242, 242, 0.22) 0%, rgba(235, 235, 235, 0.22) 47%, rgba(221, 221, 221, 0.22) 50%, rgba(207, 207, 207, 0.22) 100%),",
             '    url("assets/msstyles/btn-normal.png");',
             "  background-repeat: no-repeat;",
             "  background-size: 100% 100%;",
-            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92);",
+            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.88);",
             f"  {btn_trans_out}",
             "}",
             f"{btn_sel}:hover, combobox > box > button.combo:hover {{",
             "  border-image: none;",
             "  border-color: #3c7fb1;",
             "  background-image:",
-            "    linear-gradient(to bottom, rgba(234, 246, 253, 0.92) 0%, rgba(217, 240, 252, 0.92) 47%, rgba(190, 230, 253, 0.92) 50%, rgba(167, 217, 245, 0.92) 100%),",
+            "    linear-gradient(to bottom, rgba(234, 246, 253, 0.24) 0%, rgba(217, 240, 252, 0.24) 47%, rgba(190, 230, 253, 0.24) 50%, rgba(167, 217, 245, 0.24) 100%),",
             '    url("assets/msstyles/btn-hover.png");',
-            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.96), 0 0 5px rgba(60, 214, 250, 0.55);",
+            "  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.94), 0 0 5px rgba(60, 214, 250, 0.55);",
             f"  {btn_trans_in}",
             "}",
             f"{btn_sel}:active, {btn_sel}:checked, combobox > box > button.combo:active, combobox > box > button.combo:checked {{",
             "  border-image: none;",
             "  border-color: #2c628b;",
             "  background-image:",
-            "    linear-gradient(to bottom, rgba(229, 244, 252, 0.94) 0%, rgba(196, 229, 246, 0.94) 47%, rgba(152, 209, 239, 0.94) 50%, rgba(104, 179, 219, 0.94) 100%),",
+            "    linear-gradient(to bottom, rgba(229, 244, 252, 0.26) 0%, rgba(196, 229, 246, 0.26) 47%, rgba(152, 209, 239, 0.26) 50%, rgba(104, 179, 219, 0.26) 100%),",
             '    url("assets/msstyles/btn-pressed.png");',
             "  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.30);",
             f"  {btn_trans_press}",
@@ -1093,27 +1997,27 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  0% {",
             "    border-color: #3c7fb1;",
             "    background-image:",
-            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.84) 0%, rgba(235, 235, 235, 0.84) 47%, rgba(221, 221, 221, 0.84) 50%, rgba(207, 207, 207, 0.84) 100%),",
+            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.18) 0%, rgba(235, 235, 235, 0.18) 47%, rgba(221, 221, 221, 0.18) 50%, rgba(207, 207, 207, 0.18) 100%),",
             f'      url("assets/msstyles/{default_base_png}");',
-            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 2px rgba(60, 214, 250, 0.28);",
+            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 0 2px rgba(60, 214, 250, 0.28);",
             "  }",
             "  50% {",
             "    border-color: #3c7fb1;",
             "    background-image:",
-            "      linear-gradient(to bottom, rgba(228, 244, 253, 0.72) 0%, rgba(201, 234, 252, 0.72) 47%, rgba(168, 224, 253, 0.72) 50%, rgba(116, 214, 250, 0.72) 100%),",
+            "      linear-gradient(to bottom, rgba(228, 244, 253, 0.28) 0%, rgba(201, 234, 252, 0.28) 47%, rgba(168, 224, 253, 0.28) 50%, rgba(116, 214, 250, 0.28) 100%),",
             f'      url("assets/msstyles/{default_anim_png}");',
-            "    box-shadow: inset 0 0 0 2px #27d2fe, inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 0 6px rgba(39, 210, 254, 0.72);",
+            "    box-shadow: inset 0 0 0 2px #27d2fe, inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 0 6px rgba(39, 210, 254, 0.72);",
             "  }",
             "  100% {",
             "    border-color: #3c7fb1;",
             "    background-image:",
-            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.84) 0%, rgba(235, 235, 235, 0.84) 47%, rgba(221, 221, 221, 0.84) 50%, rgba(207, 207, 207, 0.84) 100%),",
+            "      linear-gradient(to bottom, rgba(242, 242, 242, 0.18) 0%, rgba(235, 235, 235, 0.18) 47%, rgba(221, 221, 221, 0.18) 50%, rgba(207, 207, 207, 0.18) 100%),",
             f'      url("assets/msstyles/{default_base_png}");',
-            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 2px rgba(60, 214, 250, 0.28);",
+            "    box-shadow: inset 0 0 0 1px #42d1f5, inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 0 2px rgba(60, 214, 250, 0.28);",
             "  }",
             "}",
-            "button.suggested-action:not(.flat):not(.titlebutton):not(:disabled):not(:backdrop),",
-            "button.default:not(.flat):not(.titlebutton):not(:disabled):not(:backdrop) {",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(:disabled):not(:backdrop),",
+            "button.default:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):not(:disabled):not(:backdrop) {",
             "  border-image: none;",
             "  border: 1px solid #3c7fb1;",
             "  border-radius: 3px;",
@@ -1121,12 +2025,12 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             "  background-size: 100% 100%;",
             "  animation: aero7-uxtheme-default-pulse 2000ms ease-in-out infinite;",
             "}",
-            "button.suggested-action:not(.flat):not(.titlebutton):hover,",
-            "button.suggested-action:not(.flat):not(.titlebutton):active,",
-            "button.suggested-action:not(.flat):not(.titlebutton):backdrop,",
-            "button.default:not(.flat):not(.titlebutton):hover,",
-            "button.default:not(.flat):not(.titlebutton):active,",
-            "button.default:not(.flat):not(.titlebutton):backdrop {",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):hover,",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):active,",
+            "button.suggested-action:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):backdrop,",
+            "button.default:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):hover,",
+            "button.default:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):active,",
+            "button.default:not(.flat):not(.titlebutton):not(.minimize):not(.maximize):not(.close):backdrop {",
             "  animation: none;",
             "}",
         ])
@@ -1136,7 +2040,7 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
                 "  border-image: none;",
                 "  border-color: #adb2b5;",
                 "  background-image:",
-                "    linear-gradient(to bottom, rgba(244, 244, 244, 0.96) 0%, rgba(244, 244, 244, 0.96) 100%),",
+                "    linear-gradient(to bottom, rgba(244, 244, 244, 0.20) 0%, rgba(244, 244, 244, 0.20) 100%),",
                 '    url("assets/msstyles/btn-disabled.png");',
                 "  box-shadow: none;",
                 "}",
@@ -1283,20 +2187,23 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
     ):
         lines.extend([
             "/* 7b. Win7 aero.msstyles ScrollBar Classic Stepper Sprites (GTK3 IMAGE/717 & 719) */",
-            "scrollbar button.up, scrollbar button.down, scrollbar button.left, scrollbar button.right {",
+            "scrollbar button.up, scrollbar button.down, scrollbar button.left, scrollbar button.right,",
+            f"scrollbar {btn_sel}.up, scrollbar {btn_sel}.down, scrollbar {btn_sel}.left, scrollbar {btn_sel}.right {{",
             "  min-width: 17px; min-height: 17px;",
             "  padding: 0; margin: 0; border-radius: 0;",
-            "  border: none; box-shadow: none; background-color: transparent;",
+            "  border: none; border-image: none; box-shadow: none; background-color: transparent;",
             "  -gtk-icon-source: none; color: transparent;",
             "  background-repeat: no-repeat;",
             "  background-position: center, center;",
             "  background-size: 16px 16px, 100% 100%;",
             f"  {btn_trans_out}",
             "}",
-            "scrollbar button.up:hover, scrollbar button.down:hover, scrollbar button.left:hover, scrollbar button.right:hover {",
+            "scrollbar button.up:hover, scrollbar button.down:hover, scrollbar button.left:hover, scrollbar button.right:hover,",
+            f"scrollbar {btn_sel}.up:hover, scrollbar {btn_sel}.down:hover, scrollbar {btn_sel}.left:hover, scrollbar {btn_sel}.right:hover {{",
             f"  {btn_trans_in}",
             "}",
-            "scrollbar button.up:active, scrollbar button.down:active, scrollbar button.left:active, scrollbar button.right:active {",
+            "scrollbar button.up:active, scrollbar button.down:active, scrollbar button.left:active, scrollbar button.right:active,",
+            f"scrollbar {btn_sel}.up:active, scrollbar {btn_sel}.down:active, scrollbar {btn_sel}.left:active, scrollbar {btn_sel}.right:active {{",
             f"  {btn_trans_press}",
             "}",
         ])
@@ -1307,11 +2214,11 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
             bg_prs = f'url("assets/msstyles/scrollbar-arrow-bg-{d}-pressed.png")' if has(f"scrollbar-arrow-bg-{d}-pressed.png") else bg_norm
             bg_dis = f'url("assets/msstyles/scrollbar-arrow-bg-{d}-disabled.png")' if has(f"scrollbar-arrow-bg-{d}-disabled.png") else bg_norm
             lines.extend([
-                f'scrollbar button.{d} {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-normal.png"), {bg_norm}; }}',
-                f'scrollbar:hover button.{d} {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-normal.png"), {bg_trk}; }}',
-                f'scrollbar button.{d}:hover {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-hover.png"), {bg_hov}; }}',
-                f'scrollbar button.{d}:active {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-pressed.png"), {bg_prs}; }}',
-                f'scrollbar button.{d}:disabled {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-disabled.png"), {bg_dis}; }}',
+                f'scrollbar button.{d}, scrollbar {btn_sel}.{d} {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-normal.png"), {bg_norm}; }}',
+                f'scrollbar:hover button.{d}, scrollbar:hover {btn_sel}.{d} {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-normal.png"), {bg_trk}; }}',
+                f'scrollbar button.{d}:hover, scrollbar {btn_sel}.{d}:hover {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-hover.png"), {bg_hov}; }}',
+                f'scrollbar button.{d}:active, scrollbar {btn_sel}.{d}:active {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-pressed.png"), {bg_prs}; }}',
+                f'scrollbar button.{d}:disabled, scrollbar {btn_sel}.{d}:disabled {{ background-image: url("assets/msstyles/scrollbar-arrow-{d}-disabled.png"), {bg_dis}; }}',
             ])
         lines.append("")
 
@@ -1372,6 +2279,664 @@ def _generate_gtk3_uxtheme_css(gtk_sprites: dict[str, dict[str, Any]], transitio
                 "}",
                 "treeview.view.expander:checked:hover {",
                 '  background-image: url("assets/msstyles/treeview-chevron-open-hover.png");',
+                "}",
+            ])
+        lines.append("")
+
+    # 11. Menu (MenuPopup + MenuBar, GTK3 selectors only)
+    if (
+        has("menu-gutter.png")
+        or has("menu-item-hover.png")
+        or has("menu-separator.png")
+        or has("menu-check-bg.png")
+        or has("menu-submenu-arrow.png")
+        or has("menubar-bg-active.png")
+        or has("menubar-item-hover.png")
+    ):
+        lines.append("/* 11. Win7 aero.msstyles Menu (MenuPopup & MenuBar, GTK3 IMAGE/972..982) */")
+        if has("menu-gutter.png"):
+            lines.extend([
+                "menu,",
+                ".menu,",
+                ".context-menu {",
+                "  background-color: #f0f0f0;",
+                '  background-image: url("assets/msstyles/menu-gutter.png");',
+                "  background-repeat: repeat-y;",
+                "  background-position: 28px 0;",
+                "  background-size: 3px 100%;",
+                "}",
+            ])
+        if has("menu-item-hover.png"):
+            lines.extend([
+                "menu menuitem,",
+                ".menu menuitem,",
+                ".context-menu menuitem {",
+                "  border: 3px solid transparent;",
+                "  border-image: none;",
+                "}",
+                "menu menuitem:hover,",
+                ".menu menuitem:hover,",
+                ".context-menu menuitem:hover {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                f"  {bimg('menu-item-hover.png', 3, 3, 3, 3)}",
+                "  color: #0d1c2c;",
+                "}",
+            ])
+            if has("menu-item-disabled-hover.png"):
+                lines.extend([
+                    "menu menuitem:disabled:hover {",
+                    "  border: 3px solid transparent;",
+                    "  background-color: transparent;",
+                    "  background-image: none;",
+                    f"  {bimg('menu-item-disabled-hover.png', 3, 3, 3, 3)}",
+                    "}",
+                ])
+        if has("menu-separator.png"):
+            lines.extend([
+                "menu separator,",
+                ".menu separator,",
+                ".context-menu separator {",
+                "  min-height: 6px;",
+                "  border: none;",
+                "  background-color: transparent;",
+                "  box-shadow: none;",
+                '  background-image: url("assets/msstyles/menu-separator.png");',
+                "  background-repeat: repeat-x;",
+                "  background-position: left center;",
+                "  background-size: 100% 6px;",
+                "}",
+            ])
+        if has("menu-check-bg.png"):
+            lines.extend([
+                "menu menuitem check:checked,",
+                "menu menuitem radio:checked {",
+                "  min-width: 18px; min-height: 18px;",
+                "  border: 3px solid transparent;",
+                "  border-radius: 2px;",
+                "  background-color: transparent;",
+                "  box-shadow: none;",
+                f"  {bimg('menu-check-bg.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+            if has("menu-check-normal.png"):
+                lines.extend([
+                    "menu menuitem check:checked {",
+                    "  -gtk-icon-source: none;",
+                    '  background-image: url("assets/msstyles/menu-check-normal.png");',
+                    "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+                    "}",
+                ])
+            if has("menu-bullet-normal.png"):
+                lines.extend([
+                    "menu menuitem radio:checked {",
+                    "  -gtk-icon-source: none;",
+                    '  background-image: url("assets/msstyles/menu-bullet-normal.png");',
+                    "  background-repeat: no-repeat; background-position: center; background-size: 16px 16px;",
+                    "}",
+                ])
+        if has("menu-submenu-arrow.png"):
+            lines.extend([
+                "menu menuitem arrow {",
+                "  min-width: 9px; min-height: 9px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/menu-submenu-arrow.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 9px 9px;",
+                "}",
+            ])
+            if has("menu-submenu-arrow-disabled.png"):
+                lines.extend([
+                    "menu menuitem:disabled arrow {",
+                    '  background-image: url("assets/msstyles/menu-submenu-arrow-disabled.png");',
+                    "}",
+                ])
+        if has("menubar-bg-active.png"):
+            lines.extend([
+                "menubar {",
+                "  background-color: #e9edf6;",
+                '  background-image: url("assets/msstyles/menubar-bg-active.png");',
+                "  background-repeat: repeat-x;",
+                "  background-size: 100% 100%;",
+                "  border-bottom: 1px solid #b6bcc6;",
+                "}",
+            ])
+            if has("menubar-bg-inactive.png"):
+                lines.extend([
+                    "menubar:backdrop {",
+                    '  background-image: url("assets/msstyles/menubar-bg-inactive.png");',
+                    "}",
+                ])
+        if has("menubar-item-hover.png"):
+            lines.extend([
+                "menubar > menuitem {",
+                "  border: 3px solid transparent;",
+                "  border-image: none;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  padding: 1px 7px;",
+                "}",
+                "menubar > menuitem:hover {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: linear-gradient(to bottom, rgba(242, 249, 255, 0.45) 0%, rgba(206, 232, 252, 0.35) 100%);",
+                f"  {bimg('menubar-item-hover.png', 4, 4, 4, 4)}",
+                "}",
+            ])
+            if has("menubar-item-pressed.png"):
+                lines.extend([
+                    "menubar > menuitem:active,",
+                    "menubar > menuitem:selected {",
+                    "  border: 3px solid transparent;",
+                    "  background-color: transparent;",
+                    "  background-image: linear-gradient(to bottom, rgba(204, 232, 255, 0.48) 0%, rgba(154, 208, 248, 0.42) 100%);",
+                    f"  {bimg('menubar-item-pressed.png', 4, 4, 4, 4)}",
+                    "}",
+                ])
+        # Keep GTK3 ComboBox popup menus sharp white with Win32 #3399ff highlight
+        lines.extend([
+            "combobox window.popup,",
+            "combobox menu {",
+            "  background-color: #ffffff;",
+            "  background-image: none;",
+            "  border-image: none;",
+            "}",
+            "combobox menu menuitem:hover,",
+            "combobox menu menuitem:selected {",
+            "  border: none;",
+            "  border-image: none;",
+            "  background-color: #3399ff;",
+            "  background-image: none;",
+            "  color: #ffffff;",
+            "}",
+            "",
+        ])
+
+    # 12. TreeView Header Buttons (GTK3 IMAGE/554 & 571)
+    if has("header-normal.png"):
+        lines.extend([
+            "/* 12. Win7 aero.msstyles TreeView Header (GTK3 IMAGE/554 & 571) */",
+            "treeview header button,",
+            f"treeview header {btn_sel} {{",
+            "  border: 3px solid transparent;",
+            "  border-radius: 0;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            f"  {bimg('header-normal.png', 2, 3, 4, 4)}",
+            "}",
+        ])
+        if has("header-hover.png"):
+            lines.extend([
+                "treeview header button:hover,",
+                f"treeview header {btn_sel}:hover {{",
+                f"  {bimg('header-hover.png', 2, 3, 4, 4)}",
+                "}",
+            ])
+        if has("header-pressed.png"):
+            lines.extend([
+                "treeview header button:active,",
+                f"treeview header {btn_sel}:active {{",
+                f"  {bimg('header-pressed.png', 2, 3, 4, 4)}",
+                "}",
+            ])
+        if has("header-sorted.png"):
+            lines.extend([
+                "treeview header button.sorted,",
+                f"treeview header {btn_sel}.sorted,",
+                "treeview header button:checked,",
+                f"treeview header {btn_sel}:checked {{",
+                f"  {bimg('header-sorted.png', 2, 3, 4, 4)}",
+                "}",
+            ])
+            if has("header-sorted-hover.png"):
+                lines.extend([
+                    "treeview header button.sorted:hover,",
+                    f"treeview header {btn_sel}.sorted:hover {{",
+                    f"  {bimg('header-sorted-hover.png', 2, 3, 4, 4)}",
+                    "}",
+                ])
+            if has("header-sorted-pressed.png"):
+                lines.extend([
+                    "treeview header button.sorted:active,",
+                    f"treeview header {btn_sel}.sorted:active {{",
+                    f"  {bimg('header-sorted-pressed.png', 2, 3, 4, 4)}",
+                    "}",
+                ])
+        if has("header-sort-up.png") and has("header-sort-down.png"):
+            lines.extend([
+                "treeview header button.ascending image {",
+                "  min-width: 16px; min-height: 6px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/header-sort-up.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 16px 6px;",
+                "}",
+                "treeview header button.descending image {",
+                "  min-width: 16px; min-height: 6px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/header-sort-down.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 16px 6px;",
+                "}",
+            ])
+        lines.append("")
+
+    # 13. ItemsView Selection Pills (GTK3 treeview.view, iconview, list row, listbox row)
+    if has("listview-hover.png") or has("listview-selected.png"):
+        lines.append("/* 13. Win7 aero.msstyles ItemsView Selection Pills (GTK3 IMAGE/629..632) */")
+        if has("listview-hover.png"):
+            lines.extend([
+                "treeview.view:hover,",
+                "iconview:hover,",
+                "list row:hover,",
+                "listbox row:hover {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                f"  {bimg('listview-hover.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("listview-selected.png"):
+            lines.extend([
+                "treeview.view:selected,",
+                "iconview:selected,",
+                "list row:selected,",
+                "listbox row:selected {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                "  color: #0d1c2c;",
+                f"  {bimg('listview-selected.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("listview-hot-selected.png"):
+            lines.extend([
+                "treeview.view:selected:hover,",
+                "iconview:selected:hover,",
+                "list row:selected:hover,",
+                "listbox row:selected:hover {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                "  color: #0d1c2c;",
+                f"  {bimg('listview-hot-selected.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("listview-selected-unfocused.png"):
+            lines.extend([
+                "treeview.view:selected:backdrop,",
+                "iconview:selected:backdrop,",
+                "list row:selected:backdrop,",
+                "listbox row:selected:backdrop {",
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                "  color: #1e1e1e;",
+                f"  {bimg('listview-selected-unfocused.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        lines.append("")
+
+    # 14. SpinButton Plates & Triangle Arrow Glyphs (GTK3 IMAGE/742, 734, 744, 736)
+    if has("spin-up-normal.png") and has("spin-down-normal.png"):
+        lines.append("/* 14. Win7 aero.msstyles SpinButton Plates & Arrow Glyphs (GTK3 IMAGE/742, 734, 744, 736) */")
+        has_spin_glyphs = has("spin-up-glyph-normal.png") and has("spin-down-glyph-normal.png")
+
+        def _spin3_bg(direction: str, state: str, fallback_plate: str) -> str:
+            plate = f"spin-{direction}-{state}.png"
+            if not has(plate):
+                plate = fallback_plate
+            if has_spin_glyphs:
+                glyph = f"spin-{direction}-glyph-{state}.png"
+                if not has(glyph):
+                    glyph = f"spin-{direction}-glyph-normal.png"
+                return f'  background-image: url("assets/msstyles/{glyph}"), url("assets/msstyles/{plate}");'
+            return f'  background-image: url("assets/msstyles/{plate}");'
+
+        bg_size = "7px 5px, 100% 100%" if has_spin_glyphs else "100% 100%"
+        bg_pos = "center, center" if has_spin_glyphs else "center"
+        bg_rep = "no-repeat, no-repeat" if has_spin_glyphs else "no-repeat"
+        lines.extend([
+            "spinbutton button.up,",
+            f"spinbutton {btn_sel}.up,",
+            "spinbutton button.down,",
+            f"spinbutton {btn_sel}.down,",
+            "spinbutton.vertical button.up,",
+            f"spinbutton.vertical {btn_sel}.up,",
+            "spinbutton.vertical button.down,",
+            f"spinbutton.vertical {btn_sel}.down {{",
+            "  border-image: none;",
+            "  border: none;",
+            "  border-radius: 0;",
+            "  background-color: transparent;",
+            f"  background-repeat: {bg_rep};",
+            f"  background-position: {bg_pos};",
+            f"  background-size: {bg_size};",
+            "  box-shadow: none;",
+            f"  {btn_trans_out}",
+            "}",
+        ])
+        if has_spin_glyphs:
+            lines.extend([
+                "spinbutton button.up,",
+                "spinbutton button.down,",
+                "spinbutton button.up image,",
+                "spinbutton button.down image {",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                "}",
+            ])
+        lines.extend([
+            "spinbutton button.up,",
+            f"spinbutton {btn_sel}.up,",
+            "spinbutton.vertical button.up,",
+            f"spinbutton.vertical {btn_sel}.up {{",
+            _spin3_bg("up", "normal", "spin-up-normal.png"),
+            "}",
+            "spinbutton button.up:hover,",
+            f"spinbutton {btn_sel}.up:hover,",
+            "spinbutton.vertical button.up:hover,",
+            f"spinbutton.vertical {btn_sel}.up:hover {{",
+            _spin3_bg("up", "hover", "spin-up-normal.png"),
+            f"  {btn_trans_in}",
+            "}",
+            "spinbutton button.up:active,",
+            f"spinbutton {btn_sel}.up:active,",
+            "spinbutton.vertical button.up:active,",
+            f"spinbutton.vertical {btn_sel}.up:active {{",
+            _spin3_bg("up", "pressed", "spin-up-normal.png"),
+            f"  {btn_trans_press}",
+            "}",
+            "spinbutton button.up:disabled,",
+            f"spinbutton {btn_sel}.up:disabled,",
+            "spinbutton.vertical button.up:disabled,",
+            f"spinbutton.vertical {btn_sel}.up:disabled {{",
+            _spin3_bg("up", "disabled", "spin-up-normal.png"),
+            "}",
+            "spinbutton button.down,",
+            f"spinbutton {btn_sel}.down,",
+            "spinbutton.vertical button.down,",
+            f"spinbutton.vertical {btn_sel}.down {{",
+            _spin3_bg("down", "normal", "spin-down-normal.png"),
+            "}",
+            "spinbutton button.down:hover,",
+            f"spinbutton {btn_sel}.down:hover,",
+            "spinbutton.vertical button.down:hover,",
+            f"spinbutton.vertical {btn_sel}.down:hover {{",
+            _spin3_bg("down", "hover", "spin-down-normal.png"),
+            f"  {btn_trans_in}",
+            "}",
+            "spinbutton button.down:active,",
+            f"spinbutton {btn_sel}.down:active,",
+            "spinbutton.vertical button.down:active,",
+            f"spinbutton.vertical {btn_sel}.down:active {{",
+            _spin3_bg("down", "pressed", "spin-down-normal.png"),
+            f"  {btn_trans_press}",
+            "}",
+            "spinbutton button.down:disabled,",
+            f"spinbutton {btn_sel}.down:disabled,",
+            "spinbutton.vertical button.down:disabled,",
+            f"spinbutton.vertical {btn_sel}.down:disabled {{",
+            _spin3_bg("down", "disabled", "spin-down-normal.png"),
+            "}",
+            "",
+        ])
+
+    # 15. ComboBox Plates, Split Editable Button & Arrow Glyphs (GTK3 IMAGE/520, 524, 522, 526)
+    if has("combo-normal.png"):
+        lines.extend([
+            "/* 15. Win7 aero.msstyles ComboBox Plates & Arrow Glyphs (GTK3 IMAGE/520, 524, 522, 526) */",
+            "combobox > box > button.combo,",
+            f"combobox > box > {btn_sel}.combo {{",
+            "  border: 3px solid transparent;",
+            "  border-radius: 3px;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            f"  {bimg('combo-normal.png', 3, 3, 3, 3)}",
+            "}",
+        ])
+        if has("combo-hover.png"):
+            lines.extend([
+                "combobox > box > button.combo:hover,",
+                f"combobox > box > {btn_sel}.combo:hover {{",
+                f"  {bimg('combo-hover.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("combo-pressed.png"):
+            lines.extend([
+                "combobox > box > button.combo:active,",
+                f"combobox > box > {btn_sel}.combo:active,",
+                "combobox > box > button.combo:checked,",
+                f"combobox > box > {btn_sel}.combo:checked {{",
+                f"  {bimg('combo-pressed.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        if has("combo-disabled.png"):
+            lines.extend([
+                "combobox > box > button.combo:disabled,",
+                f"combobox > box > {btn_sel}.combo:disabled {{",
+                f"  {bimg('combo-disabled.png', 3, 3, 3, 3)}",
+                "}",
+            ])
+        # Win32 non-editable ComboBox focused interior #3399ff blue highlight plate
+        lines.extend([
+            "combobox:not(.linked) > box > button.combo:focus cellview {",
+            "  background-color: #3399ff;",
+            "  color: #ffffff;",
+            "}",
+        ])
+        if has("combo-btn-normal.png"):
+            lines.extend([
+                "combobox.linked > box > button.combo,",
+                f"combobox.linked > box > {btn_sel}.combo,",
+                "combobox.linked > button.combo,",
+                f"combobox.linked > {btn_sel}.combo {{",
+                "  border: 2px solid transparent;",
+                "  border-radius: 0 2px 2px 0;",
+                "  background-color: transparent;",
+                "  background-image: none;",
+                "  box-shadow: none;",
+                f"  {bimg('combo-btn-normal.png', 2, 2, 2, 2)}",
+                "}",
+            ])
+            if has("combo-btn-hover.png"):
+                lines.extend([
+                    "combobox.linked > box > button.combo:hover,",
+                    f"combobox.linked > box > {btn_sel}.combo:hover,",
+                    "combobox.linked > button.combo:hover,",
+                    f"combobox.linked > {btn_sel}.combo:hover {{",
+                    f"  {bimg('combo-btn-hover.png', 2, 2, 2, 2)}",
+                    "}",
+                ])
+            if has("combo-btn-pressed.png"):
+                lines.extend([
+                    "combobox.linked > box > button.combo:active,",
+                    f"combobox.linked > box > {btn_sel}.combo:active,",
+                    "combobox.linked > box > button.combo:checked,",
+                    f"combobox.linked > box > {btn_sel}.combo:checked,",
+                    "combobox.linked > button.combo:active,",
+                    f"combobox.linked > {btn_sel}.combo:active,",
+                    "combobox.linked > button.combo:checked,",
+                    f"combobox.linked > {btn_sel}.combo:checked {{",
+                    f"  {bimg('combo-btn-pressed.png', 2, 2, 2, 2)}",
+                    "}",
+                ])
+            if has("combo-btn-disabled.png"):
+                lines.extend([
+                    "combobox.linked > box > button.combo:disabled,",
+                    f"combobox.linked > box > {btn_sel}.combo:disabled,",
+                    "combobox.linked > button.combo:disabled,",
+                    f"combobox.linked > {btn_sel}.combo:disabled {{",
+                    f"  {bimg('combo-btn-disabled.png', 2, 2, 2, 2)}",
+                    "}",
+                ])
+        if has("combo-arrow-normal.png"):
+            lines.extend([
+                "combobox > box > button.combo arrow,",
+                "combobox.linked > button.combo arrow {",
+                "  min-width: 9px; min-height: 5px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/combo-arrow-normal.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 9px 5px;",
+                "}",
+            ])
+            if has("combo-arrow-hover.png"):
+                lines.extend([
+                    "combobox > box > button.combo:hover arrow,",
+                    "combobox.linked > button.combo:hover arrow {",
+                    '  background-image: url("assets/msstyles/combo-arrow-hover.png");',
+                    "}",
+                ])
+            if has("combo-arrow-pressed.png"):
+                lines.extend([
+                    "combobox > box > button.combo:active arrow,",
+                    "combobox.linked > button.combo:active arrow {",
+                    '  background-image: url("assets/msstyles/combo-arrow-pressed.png");',
+                    "}",
+                ])
+            if has("combo-arrow-disabled.png"):
+                lines.extend([
+                    "combobox > box > button.combo:disabled arrow,",
+                    "combobox.linked > button.combo:disabled arrow {",
+                    '  background-image: url("assets/msstyles/combo-arrow-disabled.png");',
+                    "}",
+                ])
+        lines.append("")
+
+    # 16. Toolbar Borderless Glass Pills (GTK3 IMAGE/849, 852, 853)
+    if has("toolbar-btn-hover.png"):
+        tb3_sels = (
+            "toolbar button:not(.minimize):not(.maximize):not(.close)",
+            f"toolbar {btn_sel}",
+            ".toolbar button:not(.minimize):not(.maximize):not(.close)",
+            f".toolbar {btn_sel}",
+            "toolbar menubutton > button:not(.minimize):not(.maximize):not(.close)",
+            f"toolbar menubutton > {btn_sel}",
+            ".toolbar menubutton > button:not(.minimize):not(.maximize):not(.close)",
+            f".toolbar menubutton > {btn_sel}",
+        )
+        lines.append("/* 16. Win7 aero.msstyles Toolbar Borderless Glass Pills (GTK3 IMAGE/849, 852, 853) */")
+        lines.append(",\n".join(tb3_sels) + " {")
+        lines.extend([
+            "  border: 3px solid transparent;",
+            "  border-image: none;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            "}",
+        ])
+        lines.append(",\n".join(f"{s}:hover" for s in tb3_sels) + " {")
+        lines.extend([
+            "  border: 3px solid transparent;",
+            "  background-color: transparent;",
+            "  background-image: linear-gradient(to bottom, rgba(242, 249, 255, 0.50) 0%, rgba(206, 232, 252, 0.40) 100%);",
+            f"  {bimg('toolbar-btn-hover.png', 3, 3, 4, 4)}",
+            "}",
+        ])
+        if has("toolbar-btn-pressed.png"):
+            lines.append(",\n".join(f"{s}:active" for s in tb3_sels) + " {")
+            lines.extend([
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: linear-gradient(to bottom, rgba(204, 232, 255, 0.52) 0%, rgba(154, 208, 248, 0.44) 100%);",
+                f"  {bimg('toolbar-btn-pressed.png', 3, 3, 4, 4)}",
+                "}",
+            ])
+        if has("toolbar-btn-checked.png"):
+            lines.append(",\n".join(f"{s}:checked" for s in tb3_sels) + " {")
+            lines.extend([
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: linear-gradient(to bottom, rgba(204, 232, 255, 0.48) 0%, rgba(164, 214, 250, 0.42) 100%);",
+                f"  {bimg('toolbar-btn-checked.png', 3, 3, 4, 4)}",
+                "}",
+            ])
+        if has("toolbar-btn-hotchecked.png"):
+            lines.append(",\n".join(f"{s}:checked:hover" for s in tb3_sels) + " {")
+            lines.extend([
+                "  border: 3px solid transparent;",
+                "  background-color: transparent;",
+                "  background-image: linear-gradient(to bottom, rgba(220, 240, 255, 0.56) 0%, rgba(172, 218, 252, 0.48) 100%);",
+                f"  {bimg('toolbar-btn-hotchecked.png', 3, 3, 4, 4)}",
+                "}",
+            ])
+        lines.append(",\n".join(f"{s}:disabled" for s in tb3_sels) + " {")
+        lines.extend([
+            "  border-image: none;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            "  opacity: 0.55;",
+            "}",
+        ])
+        if has("toolbar-drop-arrow-normal.png"):
+            lines.extend([
+                "toolbar menubutton > button arrow,",
+                ".toolbar menubutton > button arrow {",
+                "  min-width: 9px; min-height: 5px;",
+                "  -gtk-icon-source: none;",
+                "  color: transparent;",
+                '  background-image: url("assets/msstyles/toolbar-drop-arrow-normal.png");',
+                "  background-repeat: no-repeat; background-position: center; background-size: 9px 5px;",
+                "}",
+            ])
+        lines.append("")
+
+    # 17. GroupBox Etched 9-Slice Border (GTK3 frame > border, Button:p4 IMAGE/515)
+    if has("groupbox-border.png"):
+        lines.extend([
+            "/* 17. Win7 aero.msstyles GroupBox 2px Etched Frame (GTK3 frame > border, IMAGE/515) */",
+            "frame > border {",
+            "  border: 2px solid transparent;",
+            "  border-radius: 4px;",
+            "  background-color: transparent;",
+            "  background-image: none;",
+            "  box-shadow: none;",
+            '  border-image: url("assets/msstyles/groupbox-border.png") 2 2 2 2 / 2px 2px 2px 2px stretch;',
+            "}",
+            "",
+        ])
+
+    # 18. StatusBar Grip & Surface (GTK3 Status:p0/p3, IMAGE/819 & 729)
+    if has("statusbar-grip.png"):
+        lines.append("/* 18. Win7 aero.msstyles StatusBar Grip (GTK3 Status:p3, IMAGE/729) */")
+        if has("statusbar-bg.png"):
+            lines.extend([
+                "statusbar {",
+                "  min-height: 22px;",
+                "  padding: 2px 20px 2px 8px;",
+                "  border-top: 1px solid #d7d7d7;",
+                "  background-color: #f0f0f0;",
+                '  background-image: url("assets/msstyles/statusbar-grip.png"), url("assets/msstyles/statusbar-bg.png");',
+                "  background-repeat: no-repeat, repeat-x;",
+                "  background-position: right bottom, left top;",
+                "  background-size: 16px 16px, 100% 100%;",
+                "  color: #1e1e1e;",
+                "  font-size: 9pt;",
+                "}",
+            ])
+        else:
+            lines.extend([
+                "statusbar {",
+                "  min-height: 22px;",
+                "  padding: 2px 20px 2px 8px;",
+                "  border-top: 1px solid #d7d7d7;",
+                "  background-color: #f0f0f0;",
+                '  background-image: url("assets/msstyles/statusbar-grip.png");',
+                "  background-repeat: no-repeat;",
+                "  background-position: right bottom;",
+                "  background-size: 16px 16px;",
+                "  color: #1e1e1e;",
+                "  font-size: 9pt;",
                 "}",
             ])
         lines.append("")
@@ -1554,7 +3119,7 @@ def compile_msstyles(
             raw = parser.extract_image_png(img_id)
             if not raw:
                 continue
-            frames = slice_vertical_strip(raw, fcnt)
+            frames = slice_vertical_strip(raw, fcnt, unpremultiply=True)
             for idx, fname in enumerate(names):
                 if idx >= len(frames):
                     break

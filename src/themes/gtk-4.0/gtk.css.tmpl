@@ -653,7 +653,8 @@ headerbar togglebutton,
 headerbar button:not(.close):not(.minimize):not(.maximize):hover,
 headerbar menubutton > button:hover,
 headerbar togglebutton:hover,
-.toolbar button:hover {
+.toolbar button:hover,
+.toolbar menubutton > button:hover {
   border-color: rgba(56, 108, 158, 0.62);
   background-image: linear-gradient(
     to bottom,
@@ -669,7 +670,13 @@ headerbar togglebutton:hover,
 
 headerbar button:not(.close):not(.minimize):not(.maximize):checked,
 headerbar button:not(.close):not(.minimize):not(.maximize):active,
-headerbar togglebutton:checked {
+headerbar menubutton > button:checked,
+headerbar menubutton > button:active,
+headerbar togglebutton:checked,
+.toolbar button:checked,
+.toolbar button:active,
+.toolbar menubutton > button:checked,
+.toolbar menubutton > button:active {
   border-color: rgba(36, 90, 144, 0.72);
   background-image: linear-gradient(
     to bottom,
@@ -677,6 +684,15 @@ headerbar togglebutton:checked {
     rgba(148, 204, 248, 0.68) 100%
   );
   box-shadow: inset 0 1px 2px rgba(10, 42, 76, 0.24);
+}
+
+.toolbar button:disabled,
+.toolbar menubutton > button:disabled {
+  border-color: transparent;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: {{colors.btn_disabled_fg}};
 }
 
 /* =========================================================================
@@ -964,7 +980,9 @@ placessidebar listview > row:selected:backdrop,
 .nautilus-grid-view gridview > child,
 .nautilus-list-view columnview > listview > row,
 listview > row,
-gridview > child {
+gridview > child,
+flowboxchild,
+listbox > row {
   border-radius: {{metrics.button_radius}};
   border: 1px solid transparent;
   transition: background 90ms ease, border-color 90ms ease;
@@ -973,7 +991,9 @@ gridview > child {
 .nautilus-grid-view gridview > child:hover,
 .nautilus-list-view columnview > listview > row:hover,
 listview > row:hover,
-gridview > child:hover {
+gridview > child:hover,
+flowboxchild:hover,
+listbox > row:hover {
   border-color: {{colors.selection_hover_border}};
   background-image: linear-gradient(to bottom, {{colors.selection_hover_top}} 0%, {{colors.selection_hover_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
@@ -983,39 +1003,39 @@ gridview > child:hover {
 .nautilus-list-view columnview > listview > row:selected,
 listview > row:selected,
 gridview > child:selected,
-flowboxchild:selected {
+flowboxchild:selected,
+listbox > row:selected {
   border-color: {{colors.selection_border}};
   color: {{colors.selection_fg}};
   background-image: linear-gradient(to bottom, {{colors.selection_top}} 0%, {{colors.selection_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
+.nautilus-grid-view gridview > child:selected:hover,
+.nautilus-list-view columnview > listview > row:selected:hover,
+listview > row:selected:hover,
+gridview > child:selected:hover,
+flowboxchild:selected:hover,
+listbox > row:selected:hover {
+  border-color: #6797ce;
+  color: {{colors.selection_fg}};
+  background-image: linear-gradient(to bottom, #d4e8fd 0%, #b1d4fb 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
 .nautilus-grid-view gridview > child:selected:backdrop,
 .nautilus-list-view columnview > listview > row:selected:backdrop,
 listview > row:selected:backdrop,
 gridview > child:selected:backdrop,
-flowboxchild:selected:backdrop {
+flowboxchild:selected:backdrop,
+listbox > row:selected:backdrop {
   border-color: {{colors.selection_unfocused_border}};
   color: {{colors.text_primary}};
   background-image: linear-gradient(to bottom, {{colors.selection_unfocused_top}} 0%, {{colors.selection_unfocused_bot}} 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
 }
 
-/* Explorer Column Headers (Classic pale icy-blue Aero table header) */
-columnview > header > button {
-  background-image: linear-gradient(to bottom, {{colors.view_bg}} 0%, #f1f6fc 100%);
-  border: none;
-  border-right: 1px solid #d6e2ef;
-  border-bottom: 1px solid #c6d6e8;
-  border-radius: 0;
-  color: #36506e;
-  font-weight: 500;
-  padding: 4px 10px;
-}
-
-columnview > header > button:hover {
-  background-image: linear-gradient(to bottom, {{colors.selection_hover_top}} 0%, {{colors.selection_hover_bot}} 100%);
-}
+/* Explorer Column Headers unified in Section 7 (`columnview > header > button`) */
 
 /* Explorer Floating Status Bar (Win7 pale icy-blue footer) */
 .floating-bar {
@@ -1125,6 +1145,19 @@ combobox > box > button.combo arrow {
 dropdown > button:disabled arrow,
 combobox > box > button.combo:disabled arrow {
   color: {{colors.btn_disabled_fg}};
+}
+
+dropdown > button:focus > box > stack,
+dropdown > button:focus-visible > box > stack,
+combobox:not(.linked) > box > button.combo:focus > cellview {
+  background-color: {{colors.dropdown_selection_bg}};
+  color: {{colors.dropdown_selection_fg}};
+  border-radius: 0;
+}
+
+dropdown > button:focus > box > stack label,
+dropdown > button:focus-visible > box > stack label {
+  color: {{colors.dropdown_selection_fg}};
 }
 
 @keyframes aero7-default-btn-pulse {
@@ -1626,6 +1659,91 @@ spinbutton:not(.vertical) > button:active {
     {{colors.btn_active_mid_b}} 50%,
     {{colors.btn_active_bot}} 100%
   );
+  transition: all 150ms ease-out;
+}
+
+spinbutton:not(.vertical) > button:disabled,
+spinbutton.vertical > button:disabled {
+  border-color: {{colors.btn_disabled_border}};
+  background-color: {{colors.btn_disabled_bg}};
+  background-image: none;
+  color: {{colors.btn_disabled_fg}};
+  box-shadow: none;
+}
+
+spinbutton:disabled {
+  border-color: {{colors.btn_disabled_border}};
+  background-color: {{colors.btn_disabled_bg}};
+  color: {{colors.btn_disabled_fg}};
+  box-shadow: none;
+}
+
+spinbutton.vertical {
+  border-radius: {{metrics.entry_radius}};
+  border: 1px solid {{colors.entry_border}};
+  border-top-color: #7f9db9;
+  background-color: {{colors.entry_bg}};
+  color: {{colors.text_primary}};
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
+  transition: border-color 635ms ease-out, box-shadow 635ms ease-out;
+}
+
+spinbutton.vertical:hover {
+  border-color: {{colors.entry_hover_border}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
+}
+
+spinbutton.vertical:focus-within {
+  border-color: {{colors.entry_focus_border}};
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.05),
+    0 0 4px {{colors.entry_focus_glow}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
+}
+
+spinbutton.vertical > button {
+  min-height: 18px;
+  min-width: 24px;
+  padding: 0;
+  border-radius: 0;
+  border: none;
+  border-top: 1px solid {{colors.entry_border}};
+  border-bottom: 1px solid {{colors.entry_border}};
+  background-color: {{colors.btn_mid_a}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_top}} 0%,
+    {{colors.btn_mid_a}} 47%,
+    {{colors.btn_mid_b}} 50%,
+    {{colors.btn_bot}} 100%
+  );
+  color: {{colors.text_primary}};
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+  transition: all 1000ms ease-out;
+}
+
+spinbutton.vertical > button:hover {
+  border-color: {{colors.btn_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_hover_top}} 0%,
+    {{colors.btn_hover_mid_a}} 47%,
+    {{colors.btn_hover_mid_b}} 50%,
+    {{colors.btn_hover_bot}} 100%
+  );
+  transition: all 225ms ease-out;
+}
+
+spinbutton.vertical > button:active {
+  border-color: {{colors.btn_active_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.btn_active_top}} 0%,
+    {{colors.btn_active_mid_a}} 47%,
+    {{colors.btn_active_mid_b}} 50%,
+    {{colors.btn_active_bot}} 100%
+  );
+  transition: all 150ms ease-out;
 }
 
 entry:hover,
@@ -1643,10 +1761,11 @@ spinbutton:not(.vertical):focus-within {
   transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
 }
 
-/* Classic Windows 7 Win32 GroupBox Frame, Links & Restrained Surface Rules */
-frame > border {
+/* Classic Windows 7 Win32 GroupBox Frame (GTK4 targets `frame` directly with 2px etched bevel) */
+frame:not(.flat) {
   border-radius: {{metrics.win32_groupbox_radius}};
   border: 1px solid {{colors.win32_groupbox_border}};
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92);
   background-color: transparent;
 }
 
@@ -1735,9 +1854,10 @@ notebook > stack {
   border-top: none;
 }
 
-frame.aero7-propsheet-groupbox > border {
+frame.aero7-propsheet-groupbox {
   border-radius: {{metrics.win32_groupbox_radius}};
   border: 1px solid {{colors.win32_groupbox_border}};
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.92);
   background-color: transparent;
 }
 
@@ -1749,7 +1869,7 @@ label.aero7-propsheet-group-title {
   padding: 0 4px;
 }
 
-/* Classic Win7 ColumnView / ListView Metallic Column Headers */
+/* Unified Win7 ColumnView / ListView Metallic Column Headers (Header:p1 + Sort Arrow) */
 columnview > header > button {
   min-height: 24px;
   padding: 2px 8px;
@@ -1767,10 +1887,13 @@ columnview > header > button {
   );
   color: {{colors.text_primary}};
   font-weight: 400;
-  box-shadow: none;
+  font-size: {{fonts.ui_size}};
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  transition: background-image 150ms ease-out;
 }
 
 columnview > header > button:hover {
+  border-right-color: #93c9e3;
   background-image: linear-gradient(
     to bottom,
     #f4fbff 0%,
@@ -1778,6 +1901,128 @@ columnview > header > button:hover {
     #c6e3fc 52%,
     #e0f2ff 100%
   );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+columnview > header > button:active {
+  border-right-color: #6ea7c7;
+  background-image: linear-gradient(
+    to bottom,
+    #cde8fb 0%,
+    #9fd4f6 48%,
+    #80c2f0 52%,
+    #a8daf8 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.24);
+}
+
+columnview > header > button.sorted,
+columnview > header > button:checked {
+  border-right-color: #a6d1e8;
+  background-image: linear-gradient(
+    to bottom,
+    #f5fbff 0%,
+    #e4f3fc 48%,
+    #d2ebfa 52%,
+    #e6f4fd 100%
+  );
+}
+
+columnview > header > button sort-indicator {
+  min-width: 12px;
+  min-height: 12px;
+  margin-left: 4px;
+  color: #5b8cb5;
+}
+
+columnview > header > button sort-indicator.ascending,
+columnview > header > button sort-indicator.descending {
+  color: #3a75a6;
+}
+
+/* Classic Win7 MenuBar & StatusBar with Diagonal Resize Grip */
+menubar {
+  min-height: 24px;
+  padding: 1px 4px;
+  background-color: #e9edf6;
+  background-image: linear-gradient(
+    to bottom,
+    #f8fafe 0%,
+    #e5eaf5 48%,
+    #d4dced 52%,
+    #e1e6f6 100%
+  );
+  border-bottom: 1px solid #b6bcc6;
+  color: {{colors.text_primary}};
+  font-size: {{fonts.ui_size}};
+}
+
+menubar > item {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: {{metrics.menu_radius}};
+  color: {{colors.text_primary}};
+  font-size: {{fonts.ui_size}};
+}
+
+menubar > item:hover {
+  border-color: {{colors.win32_menu_hover_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.win32_menu_hover_top}} 0%,
+    {{colors.win32_menu_hover_bot}} 100%
+  );
+  box-shadow: inset 0 0 0 1px {{colors.win32_menu_hover_inner}};
+}
+
+menubar > item:active,
+menubar > item:selected {
+  border-color: {{colors.selection_border}};
+  background-image: linear-gradient(
+    to bottom,
+    {{colors.selection_top}} 0%,
+    {{colors.selection_bot}} 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(12, 52, 88, 0.20);
+}
+
+menubar > item:disabled {
+  color: {{colors.win32_menu_disabled_fg}};
+}
+
+statusbar {
+  min-height: 22px;
+  padding: 2px 20px 2px 8px;
+  border-top: 1px solid {{colors.dialog_footer_border}};
+  background-color: {{colors.dialog_footer_bg}};
+  background-image: linear-gradient(
+    135deg,
+    transparent 0%,
+    transparent 54%,
+    rgba(255, 255, 255, 0.92) 54%,
+    rgba(255, 255, 255, 0.92) 60%,
+    rgba(130, 138, 148, 0.72) 60%,
+    rgba(130, 138, 148, 0.72) 66%,
+    transparent 66%,
+    transparent 70%,
+    rgba(255, 255, 255, 0.92) 70%,
+    rgba(255, 255, 255, 0.92) 76%,
+    rgba(130, 138, 148, 0.72) 76%,
+    rgba(130, 138, 148, 0.72) 82%,
+    transparent 82%,
+    transparent 86%,
+    rgba(255, 255, 255, 0.92) 86%,
+    rgba(255, 255, 255, 0.92) 92%,
+    rgba(130, 138, 148, 0.72) 92%,
+    rgba(130, 138, 148, 0.72) 98%,
+    transparent 98%
+  );
+  background-repeat: no-repeat;
+  background-position: right bottom;
+  background-size: 14px 14px;
+  color: {{colors.text_primary}};
+  font-size: {{fonts.ui_size}};
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 tabbar .box {
