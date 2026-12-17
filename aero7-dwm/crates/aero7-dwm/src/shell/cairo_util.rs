@@ -6,8 +6,47 @@
 use std::{
     ffi::{CString, c_char, c_double, c_int, c_uchar, c_void},
     path::Path,
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
 };
+
+/// Active ClearType text DPI shared across all Scheme I Cairo/Pango text renderers (ADR-0003 L12).
+/// Defaults to `120 DPI` (`125% / 15px` @ 2K 2560x1440 integer 1.0x scale).
+static CLEARTYPE_DPI: AtomicU32 = AtomicU32::new(120);
+
+/// Snap any `text-scaling-factor` cleanly onto the 5 ADR-0003 discrete integer-pixel DPI tiers.
+pub fn snap_text_scale_to_dpi(factor: f64) -> u32 {
+    const TIERS: [(f64, u32); 5] = [
+        (1.00, 96),
+        (1.166667, 112),
+        (1.25, 120),
+        (1.333333, 128),
+        (1.50, 144),
+    ];
+    let f = factor.clamp(0.90, 1.60);
+    let mut best_dpi = 120u32;
+    let mut best_diff = f64::MAX;
+    for (tf, dpi) in TIERS {
+        let diff = (f - tf).abs();
+        if diff < best_diff {
+            best_diff = diff;
+            best_dpi = dpi;
+        }
+    }
+    best_dpi
+}
+
+/// Update the process-wide ClearType DPI from `AeroSettings::text_scaling_factor`.
+pub fn set_cleartype_dpi(dpi: u32) {
+    CLEARTYPE_DPI.store(dpi.clamp(96, 144), Ordering::Relaxed);
+}
+
+/// Return the current ClearType DPI (`96`, `112`, `120`, `128`, or `144`).
+pub fn cleartype_dpi() -> u32 {
+    CLEARTYPE_DPI.load(Ordering::Relaxed)
+}
 
 use libloading::Library;
 use smithay::{
@@ -28,6 +67,8 @@ pub struct ShellCairoFns {
     pub save: unsafe extern "C" fn(*mut c_void),
     pub restore: unsafe extern "C" fn(*mut c_void),
     pub clip: unsafe extern "C" fn(*mut c_void),
+    pub translate: unsafe extern "C" fn(*mut c_void, c_double, c_double),
+    pub scale: unsafe extern "C" fn(*mut c_void, c_double, c_double),
     pub set_rgba: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
     pub set_source_surface: unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double),
     pub paint_with_alpha: unsafe extern "C" fn(*mut c_void, c_double),
@@ -41,8 +82,20 @@ pub struct ShellCairoFns {
     pub stroke: unsafe extern "C" fn(*mut c_void),
     pub move_to: unsafe extern "C" fn(*mut c_void, c_double, c_double),
     pub line_to: unsafe extern "C" fn(*mut c_void, c_double, c_double),
+    // ClearType-grade RGB subpixel + hintfull + 120 DPI Pango/Cairo font options (ADR-0003 L12)
+    pub font_options_create: unsafe extern "C" fn() -> *mut c_void,
+    pub font_options_destroy: unsafe extern "C" fn(*mut c_void),
+    pub font_options_set_antialias: unsafe extern "C" fn(*mut c_void, c_int),
+    pub font_options_set_subpixel_order: unsafe extern "C" fn(*mut c_void, c_int),
+    pub font_options_set_hint_style: unsafe extern "C" fn(*mut c_void, c_int),
+    pub font_options_set_hint_metrics: unsafe extern "C" fn(*mut c_void, c_int),
+    pub set_font_options: unsafe extern "C" fn(*mut c_void, *const c_void),
     pub pc_create_layout: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub pc_show_layout: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    pub pc_context_set_resolution: unsafe extern "C" fn(*mut c_void, c_double),
+    pub pc_context_set_font_options: unsafe extern "C" fn(*mut c_void, *const c_void),
+    pub pango_layout_get_context: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    pub pango_layout_context_changed: unsafe extern "C" fn(*mut c_void),
     pub pango_set_text: unsafe extern "C" fn(*mut c_void, *const c_char, c_int),
     pub pango_set_width: unsafe extern "C" fn(*mut c_void, c_int),
     pub pango_set_ellipsize: unsafe extern "C" fn(*mut c_void, c_int),
@@ -77,6 +130,8 @@ pub fn cairo_fns() -> Option<&'static ShellCairoFns> {
                 save: *c.get(b"cairo_save\0").ok()?,
                 restore: *c.get(b"cairo_restore\0").ok()?,
                 clip: *c.get(b"cairo_clip\0").ok()?,
+                translate: *c.get(b"cairo_translate\0").ok()?,
+                scale: *c.get(b"cairo_scale\0").ok()?,
                 set_rgba: *c.get(b"cairo_set_source_rgba\0").ok()?,
                 set_source_surface: *c.get(b"cairo_set_source_surface\0").ok()?,
                 paint_with_alpha: *c.get(b"cairo_paint_with_alpha\0").ok()?,
@@ -90,8 +145,19 @@ pub fn cairo_fns() -> Option<&'static ShellCairoFns> {
                 stroke: *c.get(b"cairo_stroke\0").ok()?,
                 move_to: *c.get(b"cairo_move_to\0").ok()?,
                 line_to: *c.get(b"cairo_line_to\0").ok()?,
+                font_options_create: *c.get(b"cairo_font_options_create\0").ok()?,
+                font_options_destroy: *c.get(b"cairo_font_options_destroy\0").ok()?,
+                font_options_set_antialias: *c.get(b"cairo_font_options_set_antialias\0").ok()?,
+                font_options_set_subpixel_order: *c.get(b"cairo_font_options_set_subpixel_order\0").ok()?,
+                font_options_set_hint_style: *c.get(b"cairo_font_options_set_hint_style\0").ok()?,
+                font_options_set_hint_metrics: *c.get(b"cairo_font_options_set_hint_metrics\0").ok()?,
+                set_font_options: *c.get(b"cairo_set_font_options\0").ok()?,
                 pc_create_layout: *pc.get(b"pango_cairo_create_layout\0").ok()?,
                 pc_show_layout: *pc.get(b"pango_cairo_show_layout\0").ok()?,
+                pc_context_set_resolution: *pc.get(b"pango_cairo_context_set_resolution\0").ok()?,
+                pc_context_set_font_options: *pc.get(b"pango_cairo_context_set_font_options\0").ok()?,
+                pango_layout_get_context: *p.get(b"pango_layout_get_context\0").ok()?,
+                pango_layout_context_changed: *p.get(b"pango_layout_context_changed\0").ok()?,
                 pango_set_text: *p.get(b"pango_layout_set_text\0").ok()?,
                 pango_set_width: *p.get(b"pango_layout_set_width\0").ok()?,
                 pango_set_ellipsize: *p.get(b"pango_layout_set_ellipsize\0").ok()?,
@@ -149,7 +215,69 @@ pub unsafe fn draw_circle(
     (f.fill)(cr);
 }
 
-/// Draw single-line ellipsized Pango text (`align`: 0=Left, 1=Center, 2=Right).
+/// Apply ClearType-grade RGB subpixel + hintfull + integer DPI (default 120 DPI) to a Cairo context.
+pub unsafe fn apply_cleartype_options(f: &ShellCairoFns, cr: *mut c_void, layout: *mut c_void) {
+    // CAIRO_ANTIALIAS_SUBPIXEL = 4, CAIRO_SUBPIXEL_ORDER_RGB = 1,
+    // CAIRO_HINT_STYLE_FULL = 4, CAIRO_HINT_METRICS_ON = 2
+    let opts = (f.font_options_create)();
+    if !opts.is_null() {
+        (f.font_options_set_antialias)(opts, 4);
+        (f.font_options_set_subpixel_order)(opts, 1);
+        (f.font_options_set_hint_style)(opts, 4);
+        (f.font_options_set_hint_metrics)(opts, 2);
+        (f.set_font_options)(cr, opts);
+        if !layout.is_null() {
+            let pctx = (f.pango_layout_get_context)(layout);
+            if !pctx.is_null() {
+                (f.pc_context_set_resolution)(pctx, cleartype_dpi() as f64);
+                (f.pc_context_set_font_options)(pctx, opts);
+                (f.pango_layout_context_changed)(layout);
+            }
+        }
+        (f.font_options_destroy)(opts);
+    }
+}
+
+/// Draw a premultiplied Cairo ARGB32 byte buffer cleanly scaled to `(dst_w, dst_h)` at `(dx, dy)`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn draw_argb32_surface(
+    f: &ShellCairoFns,
+    cr: *mut c_void,
+    src_w: i32,
+    src_h: i32,
+    argb: &[u8],
+    dx: f64,
+    dy: f64,
+    dst_w: f64,
+    dst_h: f64,
+    alpha: f64,
+) {
+    if src_w <= 0 || src_h <= 0 || dst_w <= 0.5 || dst_h <= 0.5 {
+        return;
+    }
+    let expected = (src_w as usize) * (src_h as usize) * 4;
+    if argb.len() < expected {
+        return;
+    }
+    let mut local = argb[..expected].to_vec();
+    let surf = (f.surf_create_for_data)(local.as_mut_ptr(), 0, src_w, src_h, src_w * 4);
+    if surf.is_null() {
+        return;
+    }
+    (f.save)(cr);
+    (f.translate)(cr, dx, dy);
+    let sx = dst_w / (src_w as f64);
+    let sy = dst_h / (src_h as f64);
+    if (sx - 1.0).abs() > 1e-4 || (sy - 1.0).abs() > 1e-4 {
+        (f.scale)(cr, sx, sy);
+    }
+    (f.set_source_surface)(cr, surf, 0.0, 0.0);
+    (f.paint_with_alpha)(cr, alpha.clamp(0.0, 1.0));
+    (f.restore)(cr);
+    (f.surf_destroy)(surf);
+}
+
+/// Draw single-line ellipsized Pango text (`align`: 0=Left, 1=Center, 2=Right) with ClearType DPI.
 #[allow(clippy::too_many_arguments)]
 pub unsafe fn draw_pango_aligned(
     f: &ShellCairoFns,
@@ -165,13 +293,14 @@ pub unsafe fn draw_pango_aligned(
     let Ok(c_txt) = CString::new(text) else { return };
     let Ok(c_font) = CString::new(font_str) else { return };
     let layout = (f.pc_create_layout)(cr);
+    apply_cleartype_options(f, cr, layout);
     let desc = (f.pango_desc_from_str)(c_font.as_ptr());
     (f.pango_set_desc)(layout, desc);
     (f.pango_set_width)(layout, max_w_px.max(16) * 1024);
     (f.pango_set_ellipsize)(layout, 3);
     (f.pango_set_alignment)(layout, align);
     (f.pango_set_text)(layout, c_txt.as_ptr(), -1);
-    (f.move_to)(cr, x, y);
+    (f.move_to)(cr, x.round(), y.round());
     (f.set_rgba)(cr, rgba.0, rgba.1, rgba.2, rgba.3);
     (f.pc_show_layout)(cr, layout);
     (f.pango_desc_free)(desc);
@@ -300,8 +429,13 @@ fn pixbuf_fns() -> Option<&'static PixbufAvatarFns> {
         .as_ref()
 }
 
-/// Load a square portrait image (e.g. `~/.face`) into premultiplied Cairo ARGB32 (BGRA LE) bytes.
-pub fn load_scaled_argb32_image(path: &Path, target_w: i32, target_h: i32) -> Option<(i32, i32, Vec<u8>)> {
+/// Load an image (PNG or SVG) scaled to `(target_w, target_h)` into premultiplied Cairo ARGB32 bytes.
+pub fn load_scaled_argb32_aspect(
+    path: &Path,
+    target_w: i32,
+    target_h: i32,
+    preserve_aspect: bool,
+) -> Option<(i32, i32, Vec<u8>)> {
     if !path.is_file() {
         return None;
     }
@@ -309,7 +443,13 @@ pub fn load_scaled_argb32_image(path: &Path, target_w: i32, target_h: i32) -> Op
     let c_path = CString::new(path.to_string_lossy().as_bytes()).ok()?;
     unsafe {
         let mut err: *mut c_void = std::ptr::null_mut();
-        let pb = (f.new_at_scale)(c_path.as_ptr(), target_w, target_h, 0, &mut err);
+        let pb = (f.new_at_scale)(
+            c_path.as_ptr(),
+            target_w,
+            target_h,
+            if preserve_aspect { 1 } else { 0 },
+            &mut err,
+        );
         if !err.is_null() {
             (f.g_error_free)(err);
         }
@@ -331,14 +471,36 @@ pub fn load_scaled_argb32_image(path: &Path, target_w: i32, target_h: i32) -> Op
                     let b = row[x * ch + 2] as u32;
                     let a = if ch >= 4 { row[x * ch + 3] as u32 } else { 255 };
                     let idx = (y * (w as usize) + x) * 4;
-                    out[idx] = ((b * a) / 255) as u8;
-                    out[idx + 1] = ((g * a) / 255) as u8;
-                    out[idx + 2] = ((r * a) / 255) as u8;
+                    out[idx] = ((b * a + 127) / 255) as u8;
+                    out[idx + 1] = ((g * a + 127) / 255) as u8;
+                    out[idx + 2] = ((r * a + 127) / 255) as u8;
                     out[idx + 3] = a as u8;
                 }
             }
         }
         (f.g_object_unref)(pb);
         Some((w, h, out))
+    }
+}
+
+/// Load a square portrait image (e.g. `~/.face`) into premultiplied Cairo ARGB32 (BGRA LE) bytes.
+pub fn load_scaled_argb32_image(path: &Path, target_w: i32, target_h: i32) -> Option<(i32, i32, Vec<u8>)> {
+    load_scaled_argb32_aspect(path, target_w, target_h, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_snap_text_scale_to_adr0003_cleartype_dpi_tiers() {
+        assert_eq!(snap_text_scale_to_dpi(1.00), 96);
+        assert_eq!(snap_text_scale_to_dpi(1.05), 96);
+        assert_eq!(snap_text_scale_to_dpi(1.1667), 112);
+        assert_eq!(snap_text_scale_to_dpi(1.25), 120);
+        assert_eq!(snap_text_scale_to_dpi(1.3333), 128);
+        assert_eq!(snap_text_scale_to_dpi(1.50), 144);
+        assert_eq!(snap_text_scale_to_dpi(1.90), 144);
+        assert_eq!(snap_text_scale_to_dpi(0.50), 96);
     }
 }

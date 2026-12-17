@@ -1,10 +1,15 @@
-//! GLES 100 fragment shaders for aero7-dwm PoC-1:
-//! - Pixel shaders (no `#version`, auto-prepended by Smithay): `WALLPAPER_SHADER`, `CURSOR_SHADER`
+//! GLES 100 fragment shaders for `aero7-dwm` (Win7 SP1 Calibrated Gaussian Glass & 3D Motion):
+//! - Pixel shaders (no `#version`, auto-prepended by Smithay):
+//!   - `WALLPAPER_SHADER`, `CURSOR_SHADER`, `SNAP_RIPPLE_PIXEL_SHADER`
+//!   - `AERO_FRAME_FALLBACK_PIXEL_SHADER`, `AERO_TASKBAR_FALLBACK_PIXEL_SHADER`
 //! - Texture shaders (`#version 100` + `//_DEFINES_`):
-//!   - `BLUR_DOWN_TEX_SHADER` (5-tap Dual-Kawase downsample pass)
-//!   - `BLUR_UP_TEX_SHADER` (8-tap Dual-Kawase tent upsample pass)
-//!   - `AERO_GLASS_FRAME_TEX_SHADER` (True live FBO frosted glass SSD frame + `aero_dwm_v1` extended glass + soft drop shadow + caption buttons)
-//!   - `AERO_TASKBAR_TEX_SHADER` (True live FBO frosted glass 50px Win7 Superbar + Start Orb + Show Desktop strip)
+//!   - `BLUR_GAUSS_SEP_TEX_SHADER` (2-pass hardware-bilinear 13-tap Separable Gaussian Blur: σ=3.40px / FWHM=8px)
+//!   - `AERO_GLASS_FRAME_TEX_SHADER` (4-parameter Win7 DWM physical glass + maximized dark glass + un-clipped outer caption glow bloom + translucent crystal buttons)
+//!   - `AERO_REFLECTION_OVERLAY_SHADER` (Screen-space parallax glass reflection texture overlay — clean-room default or runtime local BYOA)
+//!   - `AERO_TASKBAR_TEX_SHADER` (4-parameter translucent Win7 Superbar + maximized dark shift)
+//!   - `AERO_GLASS_PANEL_TEX_SHADER` (4-parameter Win7 frosted glass Start Menu / Flyout / Peek / Snap panel)
+//!   - `WINDOW_ANIM_3D_TEX_SHADER` (True 3D perspective X-axis tilt homography for Win7 Open / Close / Minimize / Maximize animations)
+//!   - `FLIP3D_TEX_SHADER` (True hardware 3D perspective Flip 3D card shader)
 
 /// Win7-inspired Aurora sky-blue desktop backdrop pixel shader (clean-room procedural).
 pub const WALLPAPER_SHADER: &str = r#"
@@ -72,44 +77,109 @@ void main() {
 }
 "#;
 
-/// Dual-Kawase 5-tap Downsample Texture Shader (Pass 1 & Pass 2 of FBO blur pyramid).
-pub const BLUR_DOWN_TEX_SHADER: &str = r#"#version 100
-
-//_DEFINES_
-
-#if defined(EXTERNAL)
-#extension GL_OES_EGL_image_external : require
-#endif
-
+/// M-99-4 DWM2-23: Zero-Blur Pure Transparent Crystal Glass Wireframe Shader for Win7 Aero Peek.
+/// Renders non-target windows during `Win+Space` / hover Peek as razor-sharp 100% unblurred glass sheets:
+/// 1px dark outer hairline + 1px luminous white inner crystal rim + optional 1px inner client-cavity line
+/// + subtle 4.5% icy crystal tint & diagonal 60-degree glass reflection sheen.
+pub const AERO_PEEK_WIREFRAME_PIXEL_SHADER: &str = r#"
 precision highp float;
-#if defined(EXTERNAL)
-uniform samplerExternalOES tex;
-#else
-uniform sampler2D tex;
-#endif
-
-uniform float alpha;
 varying vec2 v_coords;
-uniform vec2 u_halfpixel;
-uniform float u_offset;
-
-#if defined(DEBUG_FLAGS)
+uniform vec2 size;
+uniform float alpha;
+uniform vec2 u_origin;
+uniform float u_radius;
+uniform float u_title_h;
+uniform float u_bezel;
+uniform float u_has_ssd;
+#ifdef DEBUG_FLAGS
 uniform float tint;
 #endif
 
+float sdRoundRect(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
 void main() {
-    vec2 o = u_halfpixel * u_offset;
-    vec4 sum = texture2D(tex, clamp(v_coords, vec2(0.001), vec2(0.999))) * 4.0;
-    sum += texture2D(tex, clamp(v_coords - o, vec2(0.001), vec2(0.999)));
-    sum += texture2D(tex, clamp(v_coords + o, vec2(0.001), vec2(0.999)));
-    sum += texture2D(tex, clamp(v_coords + vec2(o.x, -o.y), vec2(0.001), vec2(0.999)));
-    sum += texture2D(tex, clamp(v_coords - vec2(o.x, -o.y), vec2(0.001), vec2(0.999)));
-    gl_FragColor = vec4((sum.rgb / 8.0) * alpha, alpha);
+    vec2 px = v_coords * size;
+    vec2 centered = px - size * 0.5;
+    float dist = sdRoundRect(centered, size * 0.5 - vec2(0.5), u_radius);
+    if (dist > 0.55) {
+        discard;
+    }
+
+    float shapeAlpha = 1.0 - smoothstep(-0.55, 0.55, dist);
+    float outerDark = smoothstep(-1.45, -0.35, dist) * (1.0 - smoothstep(-0.08, 0.55, dist));
+    float innerWhite = smoothstep(-2.60, -1.55, dist) * (1.0 - smoothstep(-1.15, -0.45, dist));
+
+    // Faint inner titlebar/client-cavity wireframe contour when SSD is active
+    float innerCav = 0.0;
+    if (u_has_ssd > 0.5 && u_title_h > 4.0) {
+        float x0 = u_bezel;
+        float x1 = size.x - u_bezel;
+        float y0 = u_title_h;
+        float y1 = size.y - u_bezel;
+        if (px.x >= x0 - 1.0 && px.x <= x1 + 1.0 && px.y >= y0 - 1.0 && px.y <= y1 + 1.0) {
+            float dx = min(abs(px.x - x0), abs(px.x - x1));
+            float dy = min(abs(px.y - y0), abs(px.y - y1));
+            if (dx < 1.0 || dy < 1.0) {
+                innerCav = 1.0;
+            }
+        }
+    }
+
+    // Subtle 60-degree (\) crystal glass reflection streak with ZERO background blur!
+    vec2 screenPx = u_origin + px;
+    float s = fract((screenPx.x * 0.866 - screenPx.y * 0.500) / 880.0);
+    float sheen = smoothstep(0.05, 0.14, s) * (1.0 - smoothstep(0.22, 0.34, s)) * 0.09
+                + smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s)) * 0.045;
+
+    vec3 rgb = vec3(0.84, 0.94, 1.0);
+    float bodyAlpha = 0.045 + sheen;
+    if (innerCav > 0.5) {
+        rgb = mix(rgb, vec3(0.95, 0.99, 1.0), 0.72);
+        bodyAlpha = max(bodyAlpha, 0.36);
+    }
+    rgb = mix(rgb, vec3(0.96, 0.995, 1.0), innerWhite * 0.95);
+    rgb = mix(rgb, vec3(0.04, 0.10, 0.19), outerDark * 0.90);
+    float outAlpha = max(bodyAlpha, max(innerWhite * 0.88, outerDark * 0.78)) * shapeAlpha * alpha;
+    gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
 }
 "#;
 
-/// Dual-Kawase 8-tap Tent Upsample Texture Shader (Pass 3 of FBO blur pyramid -> smooth Win7 DWM frost).
-pub const BLUR_UP_TEX_SHADER: &str = r#"#version 100
+/// Expanding crystal-blue Aero Snap water ripple ring (clean-room procedural).
+pub const SNAP_RIPPLE_PIXEL_SHADER: &str = r#"
+precision highp float;
+varying vec2 v_coords;
+uniform vec2 size;
+uniform float alpha;
+uniform float u_progress;
+#ifdef DEBUG_FLAGS
+uniform float tint;
+#endif
+
+void main() {
+    vec2 p = (v_coords - vec2(0.5)) * 2.0;
+    float d = length(p);
+    float r = mix(0.10, 0.94, u_progress);
+    float ringW = mix(0.12, 0.045, u_progress);
+    float outerRing = exp(-pow((d - r) / max(ringW, 0.01), 2.0));
+    float innerFill = (1.0 - smoothstep(0.0, r, d)) * 0.22 * (1.0 - u_progress);
+    float fade = (1.0 - u_progress) * (1.0 - u_progress * 0.35);
+    float a = clamp((outerRing * 0.85 + innerFill) * fade, 0.0, 1.0) * alpha;
+    if (a < 0.004) {
+        discard;
+    }
+    vec3 col = mix(vec3(0.42, 0.78, 1.0), vec3(0.92, 0.98, 1.0), outerRing * 0.72);
+    gl_FragColor = vec4(col * a, a);
+}
+"#;
+
+/// Hardware-bilinear tap-packed 13-tap Separable Gaussian Blur Texture Shader (`W/2` H + `W/2` V).
+///
+/// Exact discrete Gaussian weights for `sigma_half = 1.65 half-px` -> full-resolution `sigma = 3.40 px`,
+/// `FWHM = 8 px`, matching Windows 7 SP1 DWM's crisp frosted glass optical PSF with zero `W/8` ringing.
+pub const BLUR_GAUSS_SEP_TEX_SHADER: &str = r#"#version 100
 
 //_DEFINES_
 
@@ -126,36 +196,42 @@ uniform sampler2D tex;
 
 uniform float alpha;
 varying vec2 v_coords;
-uniform vec2 u_halfpixel;
-uniform float u_offset;
+uniform vec2 u_texel_dir;    // (1.0/w, 0.0) for horizontal pass, (0.0, 1.0/h) for vertical pass
+uniform float u_radius_scale; // 1.0 = exact Win7 SP1 active sigma=3.40px (FWHM=8px)
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
 #endif
 
 void main() {
-    vec2 o = u_halfpixel * u_offset;
-    vec4 sum = vec4(0.0);
-    sum += texture2D(tex, clamp(v_coords + vec2(-o.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
-    sum += texture2D(tex, clamp(v_coords + vec2(-o.x, o.y), vec2(0.001), vec2(0.999))) * 2.0;
-    sum += texture2D(tex, clamp(v_coords + vec2(0.0, o.y * 2.0), vec2(0.001), vec2(0.999)));
-    sum += texture2D(tex, clamp(v_coords + vec2(o.x, o.y), vec2(0.001), vec2(0.999))) * 2.0;
-    sum += texture2D(tex, clamp(v_coords + vec2(o.x * 2.0, 0.0), vec2(0.001), vec2(0.999)));
-    sum += texture2D(tex, clamp(v_coords + vec2(o.x, -o.y), vec2(0.001), vec2(0.999))) * 2.0;
-    sum += texture2D(tex, clamp(v_coords + vec2(0.0, -o.y * 2.0), vec2(0.001), vec2(0.999)));
-    sum += texture2D(tex, clamp(v_coords + vec2(-o.x, -o.y), vec2(0.001), vec2(0.999))) * 2.0;
-    gl_FragColor = vec4((sum.rgb / 12.0) * alpha, alpha);
+    vec2 stepDir = u_texel_dir * u_radius_scale;
+    vec2 lo = vec2(0.0005);
+    vec2 hi = vec2(0.9995);
+
+    vec3 sum = texture2D(tex, clamp(v_coords, lo, hi)).rgb * 0.241799;
+
+    vec2 o1 = stepDir * 1.365641;
+    sum += texture2D(tex, clamp(v_coords + o1, lo, hi)).rgb * 0.317218;
+    sum += texture2D(tex, clamp(v_coords - o1, lo, hi)).rgb * 0.317218;
+
+    vec2 o2 = stepDir * 3.216601;
+    sum += texture2D(tex, clamp(v_coords + o2, lo, hi)).rgb * 0.059106;
+    sum += texture2D(tex, clamp(v_coords - o2, lo, hi)).rgb * 0.059106;
+
+    vec2 o3 = stepDir * 5.117098;
+    sum += texture2D(tex, clamp(v_coords + o3, lo, hi)).rgb * 0.002777;
+    sum += texture2D(tex, clamp(v_coords - o3, lo, hi)).rgb * 0.002777;
+
+    gl_FragColor = vec4(sum * alpha, alpha);
 }
 "#;
 
 /// True Live FBO Frosted Glass Server-Side Window Frame + `aero_dwm_v1` Extended Glass + Soft Drop Shadow.
 ///
-/// Samples `tex` (the live multi-pass Dual-Kawase blurred backdrop behind this window), renders:
-///   1. Soft outer Win7 drop shadow inside the `u_shadow_pad` outer halo;
-///   2. Rounded Win7 glass frame (`u_radius` px) with true optical backdrop refraction & frost;
-///   3. Seamless `aero_dwm_v1` extended glass into the client area (`u_ext_margins = vec4(l, r, t, b)`);
-///   4. Screen-space locked diagonal Aero reflection streaks (`u_origin`);
-///   5. Sculpted glossy Win7 Min / Max / Crimson Close capsule buttons (when `u_has_ssd > 0.5`).
+/// Implements Windows 7 SP1 4-parameter physical glass colorization (`BlurBalance`, `AfterglowBalance`,
+/// `ColorBalance`, `ReflectionIntensity`), maximized dark-glass transition, top-left-to-bottom-right (`\`)
+/// 60-degree glass reflection, un-clipped outer caption button radial bloom halos, and authentic translucent
+/// crystal Min / Max / Restore / Ruby Close buttons with 1px glyph drop-shadows.
 pub const AERO_GLASS_FRAME_TEX_SHADER: &str = r#"#version 100
 
 //_DEFINES_
@@ -174,20 +250,373 @@ uniform sampler2D tex;
 uniform float alpha;
 varying vec2 v_coords;
 
-uniform vec2 u_uv_min;        // top-left UV of this element inside the blurred screen texture
-uniform vec2 u_uv_size;       // UV span of this element inside the blurred screen texture
-uniform vec2 u_total_size;    // element logical size including shadow pad
-uniform vec2 u_origin;        // element top-left in screen logical px (locks diagonal streaks)
-uniform float u_shadow_pad;   // outer drop shadow padding in logical px (e.g. 14.0)
-uniform float u_focused;      // 1.0 = active sapphire glass, 0.0 = backdrop silver glass
-uniform vec3 u_hover_glow;    // smooth 225ms-in / 1000ms-out glow [min, max, close]
-uniform float u_radius;       // outer corner radius (8.0 px)
-uniform float u_title_h;      // SSD titlebar height (36.0 px, or 0.0 for blur-only client)
-uniform float u_bezel;        // SSD side/bottom border thickness (9.0 px, or 0.0)
-uniform vec4 u_ext_margins;   // aero_dwm_v1 extended glass margins (left, right, top, bottom)
-uniform float u_has_ssd;      // 1.0 = draw SSD caption cluster & bevels, 0.0 = client blur-behind only
-uniform vec3 u_tint_rgb;      // Live Win7 glass tint color (ADR-0004 L15)
-uniform float u_tint_alpha;   // Live calibrated active glass tint alpha (Win7 SP1 default 0.2582)
+uniform vec2 u_uv_min;          // top-left UV of this element inside the blurred screen texture
+uniform vec2 u_uv_size;         // UV span of this element inside the blurred screen texture
+uniform vec2 u_total_size;      // element logical size including shadow pad
+uniform vec2 u_origin;          // element top-left in screen logical px (locks diagonal reflection)
+uniform float u_shadow_pad;     // outer drop shadow padding in logical px (e.g. 20.0, 0.0 maximized)
+uniform float u_focused;        // 1.0 = active glass, 0.0 = backdrop pale frost
+uniform float u_maximized;      // 1.0 = maximized dark glass + Restore glyph, 0.0 = restored
+uniform vec3 u_hover_glow;      // smooth 225ms-in / 1000ms-out glow [min, max, close]
+uniform vec4 u_btn_state;       // x=pressed(0/1/2/3), yzw=enabled_mask[min,max,close]
+uniform float u_radius;         // outer corner radius (8.0 px restored, 0.0 maximized)
+uniform float u_title_h;        // SSD titlebar height (36.0 px, or 0.0 for blur-only client)
+uniform float u_bezel;          // SSD side/bottom border thickness (9.0 px, or 0.0 maximized)
+uniform vec4 u_ext_margins;     // aero_dwm_v1 extended glass margins (left, right, top, bottom)
+uniform float u_has_ssd;        // 1.0 = draw SSD caption cluster & bevels, 0.0 = client blur-behind only
+uniform vec3 u_tint_rgb;        // Win7 glass chroma RGB (Sky default RGB(116, 184, 252))
+uniform vec4 u_glass_balances;  // (blur_bal, afterglow_bal, color_bal, refl_intensity)
+uniform float u_ext_refl;       // 1.0 = external reflection texture pass follows, 0.0 = procedural \ reflection
+
+#if defined(DEBUG_FLAGS)
+uniform float tint;
+#endif
+
+float sdRoundRect(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Distance from point p to axis-aligned box [bMin, bMax]
+float sdBox2D(vec2 p, vec2 bMin, vec2 bMax) {
+    vec2 c = (bMin + bMax) * 0.5;
+    vec2 h = (bMax - bMin) * 0.5;
+    vec2 d = abs(p - c) - h;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+// Evaluate caption glyph alpha at offset point `p` (used for both foreground glyph and 1px shadow)
+float evalCaptionGlyph(vec2 p, int kind, float isMaximized) {
+    if (kind == 2) {
+        // Close 'X' glyph (crisp 1.5px diagonal cross)
+        if (abs(p.x) <= 5.2 && abs(p.y) <= 4.4) {
+            float d1 = abs(p.x - p.y);
+            float d2 = abs(p.x + p.y);
+            return max(1.0 - smoothstep(0.85, 1.55, d1), 1.0 - smoothstep(0.85, 1.55, d2));
+        }
+        return 0.0;
+    } else if (kind == 1) {
+        if (isMaximized > 0.5) {
+            // Win7 Restore double overlapping window squares
+            vec2 f = p - vec2(-1.4, 1.4);
+            bool inFront = abs(f.x) <= 4.2 && abs(f.y) <= 3.5;
+            bool frontEdge = inFront && (abs(f.x) >= 2.8 || abs(f.y) >= 2.2 || f.y <= -1.2);
+            vec2 b = p - vec2(1.6, -1.5);
+            bool inBack = abs(b.x) <= 4.2 && abs(b.y) <= 3.5;
+            bool backEdge = inBack && !inFront && (abs(b.x) >= 2.8 || abs(b.y) >= 2.2 || b.y <= -1.2);
+            return (frontEdge || backEdge) ? 1.0 : 0.0;
+        } else {
+            // Win7 Maximize single square with thicker top titlebar stroke
+            vec2 g = abs(p);
+            if (g.x <= 5.4 && g.y <= 4.4) {
+                if (g.x >= 3.9 || g.y >= 3.0 || p.y <= -1.8) {
+                    return 1.0;
+                }
+            }
+            return 0.0;
+        }
+    } else {
+        // Win7 Minimize crisp bottom bar
+        vec2 m = p - vec2(0.0, 2.8);
+        if (abs(m.x) <= 4.8 && abs(m.y) <= 1.15) {
+            return 1.0;
+        }
+        return 0.0;
+    }
+}
+
+void main() {
+    vec2 localUv = (v_coords - u_uv_min) / max(u_uv_size, vec2(0.0001));
+    vec2 elemPx = localUv * u_total_size;
+
+    // Frame coordinates relative to the glass frame (excluding outer shadow halo)
+    vec2 frameSize = max(u_total_size - vec2(u_shadow_pad * 2.0), vec2(1.0));
+    vec2 px = elemPx - vec2(u_shadow_pad);
+    vec2 halfFrame = frameSize * 0.5;
+    vec2 centered = px - halfFrame;
+
+    // Outer rounded rectangle SDF of the actual Aero Glass window frame
+    float effRadius = (u_maximized > 0.5) ? 0.0 : u_radius;
+    float dist = sdRoundRect(centered, halfFrame - vec2(0.5), effRadius);
+
+    // 1. Outside glass frame -> authentic Win7 asymmetric dual-stage drop shadow (Active 24px / Backdrop 12px)
+    if (dist > 0.55) {
+        if (u_shadow_pad <= 0.5 || u_maximized > 0.5) {
+            discard;
+        }
+        vec2 shOffset = vec2(0.0, mix(2.0, 4.5, u_focused));
+        float sDist = sdRoundRect(centered - shOffset, halfFrame - vec2(0.5), effRadius + 1.0);
+        float spread = max(u_shadow_pad - 1.0, 1.0);
+        float edgeCutoff = 1.0 - smoothstep(spread * 0.54, spread, max(sDist, 0.0));
+        float umbra = exp(-max(sDist, 0.0) * (4.8 / spread));
+        float penumbra = exp(-max(sDist, 0.0) * (2.2 / spread));
+        float sh = (umbra * 0.66 + penumbra * 0.34) * edgeCutoff;
+        float shAlpha = sh * mix(0.24, 0.54, u_focused) * alpha;
+        if (shAlpha < 0.003) {
+            discard;
+        }
+        vec3 shCol = vec3(0.004, 0.012, 0.032);
+        gl_FragColor = vec4(shCol * shAlpha, shAlpha);
+        return;
+    }
+
+    float shapeAlpha = 1.0 - smoothstep(-0.55, 0.55, dist);
+
+    // 2. Determine inner opaque client cavity (respecting seamless `aero_dwm_v1` extended glass margins)
+    float cavX0 = u_bezel + u_ext_margins.x;
+    float cavX1 = frameSize.x - u_bezel - u_ext_margins.y;
+    float cavY0 = u_title_h + u_ext_margins.z;
+    float cavY1 = frameSize.y - u_bezel - u_ext_margins.w;
+
+    bool hasOpaqueCavity = (cavX1 > cavX0 + 2.0) && (cavY1 > cavY0 + 2.0);
+    if (hasOpaqueCavity && px.x > cavX0 && px.x < cavX1 && px.y > cavY0 && px.y < cavY1) {
+        discard;
+    }
+
+    // 3. Sample TRUE LIVE 2-PASS SEPARABLE GAUSSIAN BLURRED BACKDROP (sigma = 3.40px / FWHM = 8px)
+    vec3 blurredBg = texture2D(tex, clamp(v_coords, vec2(0.001), vec2(0.999))).rgb;
+
+    // 4-Parameter Win7 SP1 DWM Physical Glass Compositing:
+    //   I_active = B * blur_bal + (luma(B) * C_chroma) * afterglow_bal + C_chroma * color_bal + ambient
+    // Matches Win7 SP1 Sky transmission (0.631, 0.743, 0.852) to 0.1% and generalizes to all 16 Win7 colors!
+    float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
+    float blurBal = u_glass_balances.x;
+    float afterBal = u_glass_balances.y;
+    float colorBal = u_glass_balances.z;
+    float reflInt = u_glass_balances.w;
+
+    vec3 rgbActive = blurredBg * blurBal
+                   + (luma * u_tint_rgb) * afterBal
+                   + u_tint_rgb * colorBal
+                   + vec3(0.039, 0.041, 0.040);
+
+    // Calibrated Win7 SP1 Backdrop (unfocused) crystal pale frost glass:
+    // Black -> (11.6, 13.6, 16.6), White -> (250.0, 250.0, 250.0), Transmission -> (0.935, 0.927, 0.915)
+    vec3 rgbBackdrop = blurredBg * vec3(0.9347, 0.9268, 0.9151) + vec3(0.0456, 0.0534, 0.0651);
+    vec3 rgb = mix(rgbBackdrop, rgbActive, u_focused);
+
+    // Win7 Maximized Window Dark-Glass Shift (richer smoked sapphire with crisp frosted readability)
+    if (u_maximized > 0.5) {
+        vec3 darkGlass = blurredBg * (blurBal * 0.50)
+                       + (luma * u_tint_rgb) * (afterBal * 0.42)
+                       + u_tint_rgb * (colorBal * 1.45 + 0.14)
+                       + vec3(0.015, 0.035, 0.075);
+        rgb = mix(rgb, mix(darkGlass * 0.78 + vec3(0.10, 0.13, 0.17), darkGlass, u_focused), 0.76);
+    }
+
+    // Subtle Win7 upper titlebar curved sheen (gentle glass dome highlight, no harsh flat step)
+    float topSheen = pow(max(0.0001, 1.0 - clamp(px.y / 24.0, 0.0, 1.0)), 2.4)
+                     * mix(0.035, 0.095, u_focused);
+    rgb += vec3(0.94, 0.98, 1.0) * topSheen;
+
+    // Clean-room multi-shaft 60-degree top-left-to-bottom-right (\) screen-space glass reflection
+    // (automatically yields when `AERO_REFLECTION_OVERLAY_SHADER` composites the texture pass on top!)
+    if (u_ext_refl < 0.5 && reflInt > 0.01) {
+        vec2 screenPx = u_origin + elemPx;
+        // Positive dy/dx = +1.732 (60 deg top-left to bottom-right `\` matching Win7 aero.msstyles!)
+        float s = fract((screenPx.x * 0.866 - screenPx.y * 0.500) / 880.0);
+        // Organic non-uniform Win7 light-shaft profile (broad primary shaft + thin crisp specular + secondary glow)
+        float shaft1 = smoothstep(0.04, 0.14, s) * (1.0 - smoothstep(0.22, 0.34, s));
+        float crisp1 = smoothstep(0.35, 0.38, s) * (1.0 - smoothstep(0.39, 0.43, s));
+        float shaft2 = smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s));
+        float crisp2 = smoothstep(0.84, 0.865, s) * (1.0 - smoothstep(0.875, 0.90, s));
+        float vAtten = mix(0.42, 1.0, 1.0 - smoothstep(18.0, 420.0, px.y));
+        float refl = (shaft1 * 0.145 + crisp1 * 0.095 + shaft2 * 0.085 + crisp2 * 0.065)
+                     * reflInt * mix(0.38, 1.0, u_focused) * vAtten;
+        rgb += vec3(0.95, 0.985, 1.0) * refl;
+    }
+
+    // 4. Win7 125% top-right caption button cluster + UN-CLIPPED OUTER RADIAL GLOW BLOOM + 4-STATE CONCAVE CAPSULE!
+    if (u_has_ssd > 0.5) {
+        float rightInset = (u_maximized > 0.5) ? 6.0 : 9.0;
+        float closeX1 = frameSize.x - rightInset;
+        float closeX0 = closeX1 - 54.0;
+        float maxX0 = closeX0 - 34.0;
+        float minX0 = maxX0 - 34.0;
+        float btnY0 = (u_maximized > 0.5) ? 0.0 : 1.0;
+        float btnY1 = btnY0 + ((u_maximized > 0.5) ? 20.0 : 24.0);
+        bool enMin = u_btn_state.y > 0.5;
+        bool enMax = u_btn_state.z > 0.5;
+        bool enCls = u_btn_state.w > 0.5;
+        float minGlow = enMin ? u_hover_glow.x : 0.0;
+        float maxGlow = enMax ? u_hover_glow.y : 0.0;
+        float clsGlow = enCls ? u_hover_glow.z : 0.0;
+
+        // 4a. Un-clipped Win7 outer radial bloom spilling ~15px onto surrounding frosted glass!
+        if (minGlow > 0.002) {
+            float dMin = sdBox2D(px, vec2(minX0, btnY0), vec2(maxX0, btnY1));
+            if (dMin > 0.0 && dMin < 18.0) {
+                float halo = exp(-dMin * 0.22) * pow(clamp(minGlow, 0.0, 1.0), 0.85);
+                rgb += vec3(0.28, 0.82, 1.0) * (halo * 0.42);
+            }
+        }
+        if (maxGlow > 0.002) {
+            float dMax = sdBox2D(px, vec2(maxX0, btnY0), vec2(closeX0, btnY1));
+            if (dMax > 0.0 && dMax < 18.0) {
+                float halo = exp(-dMax * 0.22) * pow(clamp(maxGlow, 0.0, 1.0), 0.85);
+                rgb += vec3(0.28, 0.82, 1.0) * (halo * 0.42);
+            }
+        }
+        if (clsGlow > 0.002) {
+            float dCls = sdBox2D(px, vec2(closeX0, btnY0), vec2(closeX1, btnY1));
+            if (dCls > 0.0 && dCls < 20.0) {
+                float halo = exp(-dCls * 0.20) * pow(clamp(clsGlow, 0.0, 1.0), 0.82);
+                rgb += vec3(1.0, 0.30, 0.16) * (halo * 0.54);
+            }
+        }
+
+        // 4b. Sculpted translucent Win7 3D concave capsule buttons (Normal / Hover / Pressed / Disabled)
+        vec2 capHalf = vec2((closeX1 - minX0) * 0.5, (btnY1 - btnY0) * 0.5);
+        vec2 capCenter = vec2((minX0 + closeX1) * 0.5, (btnY0 + btnY1) * 0.5);
+        float capR = (px.y > capCenter.y) ? 3.5 : 0.5;
+        float capDist = sdRoundRect(px - capCenter, capHalf, capR);
+
+        if (capDist <= 0.75) {
+            float capMask = 1.0 - smoothstep(-0.45, 0.55, capDist);
+            bool isClose = px.x >= closeX0;
+            bool isMax = (!isClose && px.x >= maxX0);
+            int kind = isClose ? 2 : (isMax ? 1 : 0);
+            bool isEnabled = isClose ? enCls : (isMax ? enMax : enMin);
+            bool isPressed = isEnabled && ((kind == 0 && abs(u_btn_state.x - 1.0) < 0.25)
+                || (kind == 1 && abs(u_btn_state.x - 2.0) < 0.25)
+                || (kind == 2 && abs(u_btn_state.x - 3.0) < 0.25));
+
+            float localY = clamp((px.y - btnY0) / max(btnY1 - btnY0, 1.0), 0.0, 1.0);
+            float upperGloss = smoothstep(0.51, 0.45, localY);
+            float lowerCrease = smoothstep(0.46, 0.54, localY);
+
+            vec3 btnRgb = rgb;
+            if (isClose) {
+                float hov = pow(clamp(clsGlow, 0.0, 1.0), 1.25);
+                vec3 topActive = mix(vec3(0.86, 0.55, 0.50), vec3(0.99, 0.66, 0.58), hov);
+                vec3 botActive = mix(vec3(0.68, 0.16, 0.11), vec3(0.96, 0.22, 0.12), hov);
+                vec3 ember = vec3(1.0, 0.46, 0.24) * smoothstep(0.62, 1.0, localY) * (0.28 + hov * 0.42);
+                vec3 rubyFill = mix(botActive, topActive, upperGloss) + ember;
+                if (isPressed) {
+                    // Win7 Pressed Ruby Close: deeper crimson upper trough + bright lower specular lip
+                    rubyFill = mix(vec3(0.54, 0.07, 0.04), vec3(0.76, 0.22, 0.14), localY)
+                             + vec3(0.95, 0.40, 0.22) * smoothstep(0.74, 1.0, localY) * 0.32;
+                }
+
+                // Backdrop Close: 100% neutral clear glass (ADR-0001 L1 / Win7 parity), revives ruby on hover/press
+                vec3 backNeutral = mix(rgb * 0.88 + vec3(0.10, 0.12, 0.14), rgb + vec3(0.24, 0.26, 0.28), upperGloss);
+                float rubyStrength = isEnabled ? max(u_focused * 0.84, max(hov * 0.94, isPressed ? 0.98 : 0.0)) : 0.0;
+                btnRgb = mix(backNeutral, rubyFill, rubyStrength);
+                if (!isPressed) {
+                    btnRgb += vec3(1.0, 0.88, 0.84) * (pow(1.0 - localY, 3.0) * 0.24 * rubyStrength);
+                }
+            } else {
+                float hov = pow(clamp(isMax ? maxGlow : minGlow, 0.0, 1.0), 1.25);
+                vec3 glassNorm = rgb * mix(0.88, 1.06, upperGloss)
+                                 + vec3(0.92, 0.96, 1.0) * (upperGloss * 0.22 + pow(1.0 - localY, 2.8) * 0.14)
+                                 - vec3(0.06, 0.08, 0.10) * lowerCrease * 0.45;
+                vec3 hovTop = mix(rgb * 0.65 + vec3(0.32, 0.62, 0.88), vec3(0.70, 0.92, 1.0), 0.55);
+                vec3 hovBot = vec3(0.14, 0.56, 0.90) + vec3(0.22, 0.84, 1.0) * smoothstep(0.55, 1.0, localY) * 0.65;
+                vec3 glassHov = mix(hovBot, hovTop, upperGloss);
+                btnRgb = mix(glassNorm, glassHov, hov * 0.92);
+                if (isPressed) {
+                    // Win7 Pressed Min/Max: concave deep sapphire glass sink + top inner dark shadow
+                    btnRgb = mix(vec3(0.06, 0.24, 0.44), vec3(0.16, 0.48, 0.74), localY)
+                           + vec3(0.36, 0.82, 1.0) * smoothstep(0.75, 1.0, localY) * 0.25;
+                }
+            }
+
+            if (isPressed) {
+                // Concave sunken inner shadow along top edge of pressed button
+                btnRgb *= mix(0.68, 1.0, smoothstep(0.0, 0.24, localY));
+            }
+
+            // Internal vertical dividers + outer dark 1px border + luminous white inner highlight rim
+            float divLine = (abs(px.x - closeX0) < 0.65 || abs(px.x - maxX0) < 0.65) ? 1.0 : 0.0;
+            float divWhite = (abs(px.x - (closeX0 + 1.0)) < 0.55 || abs(px.x - (maxX0 + 1.0)) < 0.55 ||
+                              abs(px.x - (closeX0 - 1.0)) < 0.55 || abs(px.x - (maxX0 - 1.0)) < 0.55) ? 1.0 : 0.0;
+            btnRgb = mix(btnRgb, vec3(0.95, 0.99, 1.0), divWhite * 0.28);
+            btnRgb = mix(btnRgb, vec3(0.05, 0.10, 0.18), divLine * 0.62);
+
+            float capInnerWhite = smoothstep(-2.1, -1.2, capDist) * (1.0 - smoothstep(-0.9, -0.2, capDist));
+            float capOuterDark = smoothstep(-0.95, -0.15, capDist) * (1.0 - smoothstep(0.10, 0.75, capDist));
+            btnRgb = mix(btnRgb, vec3(0.96, 0.99, 1.0), capInnerWhite * (isPressed ? 0.28 : 0.58));
+            btnRgb = mix(btnRgb, vec3(0.04, 0.09, 0.16), capOuterDark * 0.78);
+
+            // Crisp white glyph with 1px dark drop-shadow outline (+1,+1 shift when pressed, muted when disabled)
+            vec2 gCenter = vec2(
+                isClose ? (closeX0 + closeX1) * 0.5 : (isMax ? (maxX0 + closeX0) * 0.5 : (minX0 + maxX0) * 0.5),
+                (btnY0 + btnY1) * 0.5
+            ) + (isPressed ? vec2(1.0, 1.0) : vec2(0.0, 0.0));
+            vec2 g = px - gCenter;
+            float gFg = evalCaptionGlyph(g, kind, u_maximized);
+            float gSh = max(
+                max(evalCaptionGlyph(g - vec2(0.0, 1.0), kind, u_maximized),
+                    evalCaptionGlyph(g - vec2(1.0, 0.0), kind, u_maximized)),
+                max(evalCaptionGlyph(g + vec2(1.0, 0.0), kind, u_maximized),
+                    evalCaptionGlyph(g + vec2(0.0, 1.0), kind, u_maximized))
+            );
+            float glyphVis = isEnabled
+                ? mix(0.76, 0.98, max(u_focused, max(minGlow, max(maxGlow, clsGlow))))
+                : 0.34;
+            btnRgb = mix(btnRgb, vec3(0.03, 0.06, 0.12), gSh * (1.0 - gFg) * 0.68 * glyphVis);
+            btnRgb = mix(btnRgb, vec3(1.0, 1.0, 1.0), gFg * glyphVis);
+
+            rgb = mix(rgb, btnRgb, capMask);
+        }
+
+        // Crisp 1px inner content frame border around the opaque cavity (automatically sits below extended glass)
+        if (hasOpaqueCavity && u_maximized < 0.5) {
+            float cDistX = min(abs(px.x - cavX0), abs(px.x - cavX1));
+            float cDistY = min(abs(px.y - cavY0), abs(px.y - cavY1));
+            bool nearCav = (px.x >= cavX0 - 1.5 && px.x <= cavX1 + 1.5 &&
+                            px.y >= cavY0 - 1.5 && px.y <= cavY1 + 1.5);
+            if (nearCav && (cDistX < 1.0 || cDistY < 1.0)) {
+                rgb = mix(rgb, vec3(0.06, 0.13, 0.22), 0.55);
+            }
+        }
+    }
+
+    // 5. Outer Win7 double crystal rim bevel (1px crisp dark hairline + 1px luminous white inner bevel)
+    if (u_maximized < 0.5) {
+        float outerDark = smoothstep(-1.35, -0.30, dist) * (1.0 - smoothstep(-0.05, 0.55, dist));
+        float innerWhite = smoothstep(-2.45, -1.55, dist) * (1.0 - smoothstep(-1.15, -0.45, dist));
+        rgb = mix(rgb, vec3(0.96, 0.99, 1.0), innerWhite * mix(0.68, 0.86, u_focused));
+        rgb = mix(rgb, vec3(0.02, 0.05, 0.10), outerDark * mix(0.62, 0.86, u_focused));
+    }
+    rgb = clamp(rgb, 0.0, 1.0);
+
+    float outAlpha = shapeAlpha * alpha;
+    gl_FragColor = vec4(rgb * outAlpha, outAlpha);
+}
+"#;
+
+/// Screen-space parallax glass reflection texture overlay (clean-room multi-shaft texture or runtime BYOA `reflection.png`).
+///
+/// Clips cleanly to the rounded glass window frame (excluding the opaque client cavity via `u_ext_margins`),
+/// mapping `tex` in screen coordinates so diagonal light shafts glide organically across glass during drag!
+pub const AERO_REFLECTION_OVERLAY_SHADER: &str = r#"#version 100
+
+//_DEFINES_
+
+#if defined(EXTERNAL)
+#extension GL_OES_EGL_image_external : require
+#endif
+
+precision highp float;
+#if defined(EXTERNAL)
+uniform samplerExternalOES tex;
+#else
+uniform sampler2D tex;
+#endif
+
+uniform float alpha;
+varying vec2 v_coords;
+
+uniform vec2 u_frame_size;    // glass frame size in logical px (excluding shadow pad)
+uniform vec2 u_origin;        // glass frame top-left in screen logical px
+uniform vec2 u_refl_span;     // screen-space repeat span of reflection texture (e.g. 1280x760)
+uniform float u_radius;       // outer corner radius (8.0 restored, 0.0 maximized/taskbar)
+uniform float u_title_h;      // SSD titlebar height (0.0 for taskbar/panel)
+uniform float u_bezel;        // SSD bezel width (0.0 for taskbar/panel)
+uniform vec4 u_ext_margins;   // extended glass margins (l, r, t, b)
+uniform float u_has_cavity;   // 1.0 for window frames, 0.0 for full-glass taskbar/panels
+uniform float u_refl_strength;// calibrated optical opacity (0.0..1.0)
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -199,172 +628,44 @@ float sdRoundRect(vec2 p, vec2 b, float r) {
 }
 
 void main() {
-    vec2 localUv = (v_coords - u_uv_min) / max(u_uv_size, vec2(0.0001));
-    vec2 elemPx = localUv * u_total_size;
-
-    // Frame coordinates relative to the glass frame (excluding shadow padding)
-    vec2 frameSize = max(u_total_size - vec2(u_shadow_pad * 2.0), vec2(1.0));
-    vec2 px = elemPx - vec2(u_shadow_pad);
-    vec2 halfFrame = frameSize * 0.5;
-    vec2 centered = px - halfFrame;
-
-    // Outer rounded rectangle SDF of the actual Aero Glass window frame
-    float dist = sdRoundRect(centered, halfFrame - vec2(0.5), u_radius);
-
-    // 1. Outside glass frame -> soft Win7 outer drop shadow
-    if (dist > 0.55) {
-        if (u_shadow_pad <= 0.5) {
-            discard;
-        }
-        // Subtle downward offset for realistic Win7 top-lit shadow depth
-        float sDist = sdRoundRect(centered - vec2(0.0, 2.5), halfFrame - vec2(0.5), u_radius + 1.0);
-        float spread = max(u_shadow_pad - 1.0, 1.0);
-        float sh = exp(-max(sDist, 0.0) * (2.9 / spread));
-        float shAlpha = sh * mix(0.24, 0.44, u_focused) * alpha;
-        if (shAlpha < 0.003) {
-            discard;
-        }
-        vec3 shCol = vec3(0.01, 0.03, 0.07);
-        gl_FragColor = vec4(shCol * shAlpha, shAlpha);
-        return;
-    }
-
-    float shapeAlpha = 1.0 - smoothstep(-0.55, 0.55, dist);
-
-    // 2. Determine inner opaque client cavity (respecting seamless `aero_dwm_v1` extended glass margins!)
-    float cavX0 = u_bezel + u_ext_margins.x;
-    float cavX1 = frameSize.x - u_bezel - u_ext_margins.y;
-    float cavY0 = u_title_h + u_ext_margins.z;
-    float cavY1 = frameSize.y - u_bezel - u_ext_margins.w;
-
-    bool hasOpaqueCavity = (cavX1 > cavX0 + 2.0) && (cavY1 > cavY0 + 2.0);
-    if (hasOpaqueCavity && px.x > cavX0 && px.x < cavX1 && px.y > cavY0 && px.y < cavY1) {
+    vec2 px = v_coords * u_frame_size;
+    vec2 halfFrame = u_frame_size * 0.5;
+    float dist = sdRoundRect(px - halfFrame, halfFrame - vec2(1.0), u_radius);
+    if (dist > 0.35) {
         discard;
     }
 
-    // 3. Sample TRUE LIVE MULTI-PASS BLURRED BACKDROP behind this exact screen pixel!
-    vec3 blurredBg = texture2D(tex, clamp(v_coords, vec2(0.002), vec2(0.998))).rgb;
-
-    // Win7 SP1 DWM Calibrated Per-Channel Optical Compositing (`win7_optics_report.json`):
-    // Physically inverted law: I = frostedBg * (1 - effAlpha) + tint * effAlpha
-    //   Active default  (u_tint_alpha=0.2582): effAlpha=(0.3690, 0.2574, 0.1481), trans=(0.6310, 0.7426, 0.8519)
-    //   Backdrop        (u_focused=0.0):       effAlpha=(0.0653, 0.0732, 0.0849), trans=(0.9347, 0.9268, 0.9151)
-    float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
-    vec3 frostedBg = mix(blurredBg, vec3(luma), mix(0.08, 0.04, u_focused));
-    float intensityScale = clamp(u_tint_alpha / 0.2582, 0.25, 2.2);
-    vec3 effAlphaActive = clamp(vec3(0.3690, 0.2574, 0.1481) * intensityScale, 0.04, 0.85);
-    vec3 effAlphaBackdrop = vec3(0.0653, 0.0732, 0.0849);
-    vec3 effAlpha = mix(effAlphaBackdrop, effAlphaActive, u_focused);
-
-    vec3 activeTint = u_tint_rgb;                     // Default Win7 SP1 RGB(51, 96, 200)
-    vec3 backdropTint = vec3(0.6976, 0.7298, 0.7675); // Calibrated Win7 SP1 RGB(177.9, 186.1, 195.7)
-    vec3 tintCol = mix(backdropTint, activeTint, u_focused);
-    vec3 rgb = frostedBg * (vec3(1.0) - effAlpha) + tintCol * effAlpha;
-
-    // Vertical Win7 glass titlebar top sheen + subtle mid-titlebar glass crease
-    float topSheen = pow(max(0.0001, 1.0 - clamp(px.y / 38.0, 0.0, 1.0)), 2.2)
-                     * mix(0.05, 0.12, u_focused);
-    float glossSplit = smoothstep(20.0, 17.5, px.y) * mix(0.02, 0.045, u_focused);
-
-    // Screen-space locked diagonal Win7 Aero reflection streaks (glide naturally during window drag!)
-    vec2 screenPx = u_origin + elemPx;
-    float diag = screenPx.x * 0.00105 + screenPx.y * 0.0022;
-    float fd = fract(diag);
-    float w1 = smoothstep(0.05, 0.20, fd) * (1.0 - smoothstep(0.20, 0.42, fd));
-    float w2 = smoothstep(0.52, 0.62, fd) * (1.0 - smoothstep(0.62, 0.76, fd));
-    float bodyAtten = mix(0.18, 1.0, 1.0 - smoothstep(28.0, 76.0, px.y));
-    float streaks = (w1 * 0.10 + w2 * 0.055) * mix(0.25, 0.65, u_focused) * bodyAtten;
-
-    rgb = clamp(rgb + vec3(0.92, 0.97, 1.0) * (topSheen + glossSplit + streaks), 0.0, 1.0);
-
-    // 4. Win7 125% top-right capsule caption buttons (Close=54, Max=34, Min=34, H=24, right inset=9)
-    if (u_has_ssd > 0.5) {
-        float closeX1 = frameSize.x - 9.0;
-        float closeX0 = closeX1 - 54.0;
-        float maxX0 = closeX0 - 34.0;
-        float minX0 = maxX0 - 34.0;
-        float btnY0 = 1.0;
-        float btnY1 = 25.0;
-
-        if (px.y >= btnY0 && px.y <= btnY1 && px.x >= minX0 && px.x <= closeX1) {
-            bool isClose = px.x >= closeX0;
-            bool isMax = (!isClose && px.x >= maxX0);
-            bool isMin = (!isClose && !isMax);
-
-            float localY = (px.y - btnY0) / (btnY1 - btnY0);
-            float upperHalf = smoothstep(0.52, 0.46, localY);
-
-            vec3 btnCol;
-            if (isClose) {
-                float hover = clamp(u_hover_glow.z, 0.0, 1.0);
-                vec3 cActive = mix(vec3(0.76, 0.16, 0.11), vec3(0.98, 0.28, 0.16), hover);
-                vec3 cBack = mix(vec3(0.54, 0.42, 0.44), vec3(0.92, 0.25, 0.15), hover);
-                btnCol = mix(cBack, cActive, u_focused);
-                btnCol += vec3(1.0, 0.72, 0.62) * (upperHalf * 0.26 + hover * 0.24);
-                btnCol += vec3(0.98, 0.32, 0.16) * (smoothstep(0.50, 1.0, localY) * (0.18 * u_focused + hover * 0.28));
-            } else {
-                float hover = clamp(isMax ? u_hover_glow.y : u_hover_glow.x, 0.0, 1.0);
-                vec3 bNorm = mix(vec3(0.42, 0.54, 0.68), vec3(0.22, 0.48, 0.80), u_focused);
-                vec3 bHov = vec3(0.18, 0.68, 0.99);
-                btnCol = mix(bNorm, bHov, hover);
-                btnCol += vec3(0.90, 0.98, 1.0) * (upperHalf * 0.28 + hover * 0.28);
-            }
-
-            float sep = (abs(px.x - closeX0) < 0.75 || abs(px.x - maxX0) < 0.75 ||
-                         abs(px.x - minX0) < 0.75 || abs(px.x - closeX1) < 0.75 ||
-                         abs(px.y - btnY1) < 0.85) ? 1.0 : 0.0;
-            btnCol = mix(btnCol, vec3(0.08, 0.16, 0.28), sep * 0.65);
-
-            float glyph = 0.0;
-            if (isClose) {
-                vec2 g = px - vec2((closeX0 + closeX1) * 0.5, (btnY0 + btnY1) * 0.5);
-                if (abs(g.x) <= 5.2 && abs(g.y) <= 4.5) {
-                    float d1 = abs(g.x - g.y);
-                    float d2 = abs(g.x + g.y);
-                    glyph = max(1.0 - smoothstep(0.9, 1.7, d1), 1.0 - smoothstep(0.9, 1.7, d2));
-                }
-            } else if (isMax) {
-                vec2 g = abs(px - vec2((maxX0 + closeX0) * 0.5, (btnY0 + btnY1) * 0.5));
-                if (g.x <= 5.5 && g.y <= 4.5) {
-                    bool edge = (g.x >= 4.0 || g.y >= 3.0 || (px.y - (btnY0 + btnY1) * 0.5 < -2.0));
-                    if (edge) glyph = 1.0;
-                }
-            } else if (isMin) {
-                vec2 g = px - vec2((minX0 + maxX0) * 0.5, (btnY0 + btnY1) * 0.5 + 3.0);
-                if (abs(g.x) <= 5.0 && abs(g.y) <= 1.2) {
-                    glyph = 1.0;
-                }
-            }
-            rgb = mix(rgb, mix(btnCol, vec3(1.0, 1.0, 1.0), glyph * 0.96), mix(0.84, 0.94, u_focused));
+    if (u_has_cavity > 0.5) {
+        // Keep top-right caption button capsule razor-crisp (avoid washing ruby Close button)
+        if (u_title_h > 10.0 && px.y <= 26.0 && px.x >= u_frame_size.x - 134.0) {
+            discard;
         }
-
-        // Crisp 1px inner content frame border around the opaque cavity (automatically sits below extended glass!)
-        if (hasOpaqueCavity) {
-            float cDistX = min(abs(px.x - cavX0), abs(px.x - cavX1));
-            float cDistY = min(abs(px.y - cavY0), abs(px.y - cavY1));
-            bool nearCav = (px.x >= cavX0 - 1.5 && px.x <= cavX1 + 1.5 &&
-                            px.y >= cavY0 - 1.5 && px.y <= cavY1 + 1.5);
-            if (nearCav && (cDistX < 1.0 || cDistY < 1.0)) {
-                rgb = mix(rgb, vec3(0.05, 0.14, 0.25), 0.60);
-            }
+        float cavX0 = u_bezel + u_ext_margins.x;
+        float cavX1 = u_frame_size.x - u_bezel - u_ext_margins.y;
+        float cavY0 = u_title_h + u_ext_margins.z;
+        float cavY1 = u_frame_size.y - u_bezel - u_ext_margins.w;
+        if (cavX1 > cavX0 + 2.0 && cavY1 > cavY0 + 2.0 &&
+            px.x > cavX0 && px.x < cavX1 && px.y > cavY0 && px.y < cavY1) {
+            discard;
         }
     }
 
-    // 5. Outer Win7 double crystal rim bevel (1px dark hairline + 1px luminous white inner bevel)
-    float outerDark = smoothstep(-1.45, -0.35, dist) * (1.0 - smoothstep(-0.1, 0.55, dist));
-    float innerWhite = smoothstep(-2.6, -1.65, dist) * (1.0 - smoothstep(-1.25, -0.55, dist));
-    rgb = mix(rgb, vec3(0.95, 0.99, 1.0), innerWhite * 0.88);
-    rgb = mix(rgb, vec3(0.02, 0.07, 0.14), outerDark * 0.92);
-    rgb = clamp(rgb, 0.0, 1.0);
-
-    // Since `rgb` already incorporates the true blurred backdrop, output opaque inside the glass shape
-    // with anti-aliased outer corner coverage (`shapeAlpha`)!
-    float outAlpha = shapeAlpha * alpha;
-    gl_FragColor = vec4(rgb * outAlpha, outAlpha);
+    float edgeMask = 1.0 - smoothstep(-0.6, 0.35, dist);
+    vec2 screenPx = u_origin + px;
+    // Map reflection texture seamlessly across full display dimensions (zero wrap seam, zero bottom clamp!)
+    vec2 ruv = clamp(screenPx / max(u_refl_span, vec2(1.0)), vec2(0.002), vec2(0.998));
+    vec4 sampleCol = texture2D(tex, ruv);
+    float vAtten = mix(0.65, 1.0, 1.0 - smoothstep(24.0, 900.0, px.y));
+    // Supports Win7's true dual-polarity glass reflection: luminous white light shafts AND subtle dark crystal valleys!
+    float a = clamp(sampleCol.a * u_refl_strength * vAtten * edgeMask, 0.0, 0.85) * alpha;
+    if (a < 0.003) {
+        discard;
+    }
+    gl_FragColor = vec4(sampleCol.rgb * a, a);
 }
 "#;
 
-/// True Live FBO Frosted Glass 50px Win7 Superbar Texture Shader (samples live full-scene blur!).
+/// True Live FBO Frosted Glass 50px Win7 Superbar Texture Shader (4-parameter translucent glass + maximized dark shift).
 pub const AERO_TASKBAR_TEX_SHADER: &str = r#"#version 100
 
 //_DEFINES_
@@ -386,7 +687,9 @@ uniform vec2 u_uv_min;
 uniform vec2 u_uv_size;
 uniform vec2 u_bar_size;
 uniform vec3 u_tint_rgb;
-uniform float u_tint_alpha;
+uniform vec4 u_glass_balances;  // (blur_bal, afterglow_bal, color_bal, refl_intensity)
+uniform float u_maximized;      // 1.0 = a window is maximized -> Win7 subtle dark-smoked Superbar
+uniform float u_draw_proc_orb;  // 1.0 = fallback procedural orb, 0.0 = real skin texture orb drawn on top
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -396,62 +699,82 @@ void main() {
     vec2 localUv = (v_coords - u_uv_min) / max(u_uv_size, vec2(0.0001));
     vec2 px = localUv * u_bar_size;
 
-    // Sample TRUE LIVE MULTI-PASS BLURRED SCENE behind the 50px Superbar
-    vec3 blurredBg = texture2D(tex, clamp(v_coords, vec2(0.002), vec2(0.998))).rgb;
+    // Sample TRUE LIVE 2-PASS SEPARABLE GAUSSIAN BLURRED SCENE behind the 50px Superbar
+    vec3 blurredBg = texture2D(tex, clamp(v_coords, vec2(0.001), vec2(0.999))).rgb;
     float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
-    vec3 frosted = mix(blurredBg, vec3(luma), 0.16);
 
-    // Calibrated Win7 Superbar smoked sapphire glass blend driven by live Aero7 tint
-    vec3 tbTint = u_tint_rgb * 0.56;
-    vec3 rgb = mix(frosted, tbTint, clamp(u_tint_alpha * 2.0, 0.32, 0.72));
+    float blurBal = u_glass_balances.x;
+    float afterBal = u_glass_balances.y;
+    float colorBal = u_glass_balances.z;
+    float reflInt = u_glass_balances.w;
 
-    float topSheen = pow(max(0.0001, 1.0 - localUv.y), 1.9) * 0.22;
-    float lowerSettle = smoothstep(0.45, 1.0, localUv.y) * 0.12;
-    float d = px.x * 0.00095 + px.y * 0.0040;
-    float fd = fract(d);
-    float streaks = smoothstep(0.08, 0.24, fd) * (1.0 - smoothstep(0.24, 0.44, fd)) * 0.14;
+    // Crystal translucent Win7 Superbar (shows blurred wallpaper aurora curves cleanly!)
+    vec3 rgb = blurredBg * (blurBal * 1.02)
+             + (luma * u_tint_rgb) * (afterBal * 0.85)
+             + u_tint_rgb * (colorBal * 1.15)
+             + vec3(0.020, 0.030, 0.045);
 
-    rgb = rgb * (1.0 - lowerSettle) + vec3(0.90, 0.96, 1.0) * (topSheen + streaks);
-
-    // Soft calibrated 1px dark outer + 1px translucent white inner top specular rim
-    float outerDark = 1.0 - smoothstep(0.65, 1.25, px.y);
-    float innerWhite = smoothstep(0.80, 1.18, px.y) * (1.0 - smoothstep(1.85, 2.35, px.y));
-    rgb = mix(rgb, vec3(0.94, 0.985, 1.0), innerWhite * 0.62);
-    rgb = mix(rgb, vec3(0.015, 0.055, 0.11), outerDark * 0.88);
-
-    // Glowing procedural Aero7 Start Orb on bottom-left (cx=28, cy=25, r=21)
-    vec2 orbCenter = vec2(28.0, u_bar_size.y * 0.5);
-    vec2 op = px - orbCenter;
-    float od = length(op);
-    if (od <= 21.5) {
-        float orbMask = 1.0 - smoothstep(20.2, 21.5, od);
-        vec2 on = op / 21.0;
-        vec3 orbCol = mix(vec3(0.05, 0.34, 0.62), vec3(0.16, 0.72, 0.94), clamp(on.y * 0.7 + 0.45, 0.0, 1.0));
-        float dome = smoothstep(0.05, -0.85, on.y) * (1.0 - smoothstep(0.2, 0.95, length(on - vec2(0.0, -0.35)))) * 0.65;
-        orbCol += vec3(0.92, 0.98, 1.0) * dome;
-        if (abs(on.x) < 0.48 && abs(on.y) < 0.46 && abs(on.x) > 0.05 && abs(on.y) > 0.05) {
-            if (on.x < 0.0 && on.y < 0.0) orbCol = mix(orbCol, vec3(0.94, 0.31, 0.14), 0.92);
-            else if (on.x > 0.0 && on.y < 0.0) orbCol = mix(orbCol, vec3(0.49, 0.78, 0.12), 0.92);
-            else if (on.x < 0.0 && on.y > 0.0) orbCol = mix(orbCol, vec3(0.12, 0.62, 0.96), 0.92);
-            else orbCol = mix(orbCol, vec3(0.99, 0.78, 0.08), 0.92);
-        }
-        float rim = smoothstep(18.0, 19.6, od) * (1.0 - smoothstep(19.8, 21.2, od));
-        orbCol = mix(orbCol, vec3(0.90, 0.97, 1.0), rim * 0.74);
-        rgb = mix(rgb, orbCol, orbMask);
+    if (u_maximized > 0.5) {
+        vec3 maxBar = blurredBg * (blurBal * 0.45)
+                    + (luma * u_tint_rgb) * (afterBal * 0.35)
+                    + u_tint_rgb * (colorBal * 1.2 + 0.10)
+                    + vec3(0.012, 0.025, 0.055);
+        rgb = mix(rgb, maxBar, 0.68);
     }
 
-    // Right-edge Win7 Show Desktop glass strip (14px wide)
-    if (px.x >= u_bar_size.x - 15.0) {
-        float sep = 1.0 - smoothstep(0.0, 1.4, abs(px.x - (u_bar_size.x - 15.0)));
-        rgb = mix(rgb + vec3(0.08, 0.12, 0.16), vec3(0.90, 0.96, 1.0), sep * 0.58);
+    // Authentic Win7 top half glass highlight + subtle bottom settle + `\` 60-deg diagonal sheen
+    float topSheen = pow(max(0.0001, 1.0 - localUv.y), 2.1) * 0.19;
+    float upperBand = smoothstep(0.52, 0.46, localUv.y) * 0.05;
+    float lowerSettle = smoothstep(0.50, 1.0, localUv.y) * 0.10;
+    float s = fract((px.x * 0.866 - px.y * 0.500) / 880.0);
+    float streaks = (smoothstep(0.06, 0.16, s) * (1.0 - smoothstep(0.24, 0.36, s)) * 0.11
+                   + smoothstep(0.56, 0.64, s) * (1.0 - smoothstep(0.70, 0.80, s)) * 0.06) * reflInt;
+
+    rgb = rgb * (1.0 - lowerSettle) + vec3(0.93, 0.975, 1.0) * (topSheen + upperBand + streaks);
+
+    // Crisp calibrated 1px dark outer + 1px translucent white inner top specular rim
+    float outerDark = 1.0 - smoothstep(0.65, 1.25, px.y);
+    float innerWhite = smoothstep(0.80, 1.18, px.y) * (1.0 - smoothstep(1.85, 2.35, px.y));
+    rgb = mix(rgb, vec3(0.95, 0.99, 1.0), innerWhite * 0.66);
+    rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerDark * 0.86);
+
+    // Procedural Start Orb ONLY when external Start Orb texture is unavailable
+    if (u_draw_proc_orb > 0.5) {
+        vec2 orbCenter = vec2(28.0, u_bar_size.y * 0.5);
+        vec2 op = px - orbCenter;
+        float od = length(op);
+        if (od <= 21.5) {
+            float orbMask = 1.0 - smoothstep(20.2, 21.5, od);
+            vec2 on = op / 21.0;
+            vec3 orbCol = mix(vec3(0.05, 0.34, 0.62), vec3(0.16, 0.72, 0.94), clamp(on.y * 0.7 + 0.45, 0.0, 1.0));
+            float dome = smoothstep(0.05, -0.85, on.y) * (1.0 - smoothstep(0.2, 0.95, length(on - vec2(0.0, -0.35)))) * 0.65;
+            orbCol += vec3(0.92, 0.98, 1.0) * dome;
+            if (abs(on.x) < 0.48 && abs(on.y) < 0.46 && abs(on.x) > 0.05 && abs(on.y) > 0.05) {
+                if (on.x < 0.0 && on.y < 0.0) orbCol = mix(orbCol, vec3(0.94, 0.31, 0.14), 0.92);
+                else if (on.x > 0.0 && on.y < 0.0) orbCol = mix(orbCol, vec3(0.49, 0.78, 0.12), 0.92);
+                else if (on.x < 0.0 && on.y > 0.0) orbCol = mix(orbCol, vec3(0.12, 0.62, 0.96), 0.92);
+                else orbCol = mix(orbCol, vec3(0.99, 0.78, 0.08), 0.92);
+            }
+            float rim = smoothstep(18.0, 19.6, od) * (1.0 - smoothstep(19.8, 21.2, od));
+            orbCol = mix(orbCol, vec3(0.90, 0.97, 1.0), rim * 0.74);
+            rgb = mix(rgb, orbCol, orbMask);
+        }
+    }
+
+    // Right-edge Win7 Show Desktop glass strip (15px wide with dual etched divider)
+    if (px.x >= u_bar_size.x - 16.0) {
+        float darkLine = 1.0 - smoothstep(0.0, 0.9, abs(px.x - (u_bar_size.x - 15.5)));
+        float whiteLine = 1.0 - smoothstep(0.0, 0.9, abs(px.x - (u_bar_size.x - 14.5)));
+        rgb += vec3(0.06, 0.09, 0.12);
+        rgb = mix(rgb, vec3(0.04, 0.08, 0.14), darkLine * 0.65);
+        rgb = mix(rgb, vec3(0.92, 0.97, 1.0), whiteLine * 0.56);
     }
 
     gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * alpha, alpha);
 }
 "#;
 
-/// Fallback translucent Aero7 Glass Frame pixel shader (for nested Winit on NVIDIA egl-wayland where
-/// switching to `EGL_NO_SURFACE` offscreen FBOs unlatches the host `wl_egl_window` surface).
+/// Fallback translucent Aero7 Glass Frame pixel shader (for nested Winit without offscreen FBOs).
 pub const AERO_FRAME_FALLBACK_PIXEL_SHADER: &str = r#"
 precision highp float;
 varying vec2 v_coords;
@@ -485,11 +808,11 @@ void main() {
     float dist = sdRoundRect(centered, halfFrame - vec2(0.5), u_radius);
     if (dist > 0.55) {
         if (u_shadow_pad <= 0.5) discard;
-        float sDist = sdRoundRect(centered - vec2(0.0, 2.5), halfFrame - vec2(0.5), u_radius + 1.0);
+        float sDist = sdRoundRect(centered - vec2(0.0, 3.0), halfFrame - vec2(0.5), u_radius + 1.0);
         float spread = max(u_shadow_pad - 1.0, 1.0);
-        float shAlpha = exp(-max(sDist, 0.0) * (2.9 / spread)) * mix(0.24, 0.44, u_focused) * alpha;
+        float shAlpha = exp(-max(sDist, 0.0) * (2.6 / spread)) * mix(0.24, 0.48, u_focused) * alpha;
         if (shAlpha < 0.003) discard;
-        gl_FragColor = vec4(vec3(0.01, 0.03, 0.07) * shAlpha, shAlpha);
+        gl_FragColor = vec4(vec3(0.01, 0.025, 0.055) * shAlpha, shAlpha);
         return;
     }
 
@@ -503,18 +826,18 @@ void main() {
         discard;
     }
 
-    vec3 baseCol = mix(vec3(0.46, 0.56, 0.68), vec3(0.14, 0.38, 0.74), u_focused);
+    vec3 baseCol = mix(vec3(0.58, 0.65, 0.73), vec3(0.30, 0.56, 0.88), u_focused);
     float glassBandH = max(u_title_h + u_ext_margins.z, 36.0);
-    float topSheen = pow(max(0.0001, 1.0 - clamp(px.y / max(glassBandH * 0.95, 1.0), 0.0, 1.0)), 1.9)
-                     * mix(0.14, 0.22, u_focused);
+    float topSheen = pow(max(0.0001, 1.0 - clamp(px.y / max(glassBandH * 0.95, 1.0), 0.0, 1.0)), 2.0)
+                     * mix(0.10, 0.18, u_focused);
     vec2 screenPx = u_origin + elemPx;
-    float fd = fract(screenPx.x * 0.00105 + screenPx.y * 0.0022);
-    float w1 = smoothstep(0.05, 0.20, fd) * (1.0 - smoothstep(0.20, 0.42, fd));
-    float w2 = smoothstep(0.52, 0.62, fd) * (1.0 - smoothstep(0.62, 0.76, fd));
-    float streaks = (w1 * 0.22 + w2 * 0.13) * mix(0.38, 0.85, u_focused);
+    float s = fract((screenPx.x * 0.866 - screenPx.y * 0.500) / 880.0);
+    float w1 = smoothstep(0.04, 0.14, s) * (1.0 - smoothstep(0.22, 0.34, s));
+    float w2 = smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s));
+    float streaks = (w1 * 0.20 + w2 * 0.11) * mix(0.38, 0.85, u_focused);
 
-    vec3 rgb = baseCol + vec3(0.88, 0.96, 1.0) * (topSheen + streaks);
-    float outAlpha = mix(0.58, 0.74, u_focused) * shapeAlpha * alpha;
+    vec3 rgb = baseCol + vec3(0.92, 0.97, 1.0) * (topSheen + streaks);
+    float outAlpha = mix(0.52, 0.72, u_focused) * shapeAlpha * alpha;
 
     if (u_has_ssd > 0.5) {
         float closeX1 = frameSize.x - 9.0;
@@ -527,8 +850,8 @@ void main() {
             float localY = (px.y - 1.0) / 24.0;
             float upperHalf = smoothstep(0.52, 0.46, localY);
             vec3 btnCol = isClose
-                ? mix(vec3(0.54, 0.42, 0.44), vec3(0.76, 0.16, 0.11), u_focused) + vec3(1.0, 0.68, 0.60) * (upperHalf * 0.24)
-                : mix(vec3(0.42, 0.54, 0.68), vec3(0.22, 0.48, 0.80), u_focused) + vec3(0.90, 0.97, 1.0) * (upperHalf * 0.26);
+                ? mix(vec3(0.54, 0.56, 0.60), vec3(0.78, 0.18, 0.12), u_focused) + vec3(1.0, 0.68, 0.60) * (upperHalf * 0.24)
+                : rgb + vec3(0.92, 0.97, 1.0) * (upperHalf * 0.24);
             float glyph = 0.0;
             if (isClose) {
                 vec2 g = px - vec2((closeX0 + closeX1) * 0.5, 13.0);
@@ -543,7 +866,7 @@ void main() {
                 if (abs(g.x) <= 5.0 && abs(g.y) <= 1.2) glyph = 1.0;
             }
             rgb = mix(btnCol, vec3(1.0), glyph * 0.96);
-            outAlpha = mix(0.84, 0.95, u_focused) * shapeAlpha * alpha;
+            outAlpha = mix(0.80, 0.92, u_focused) * shapeAlpha * alpha;
         }
         if (hasOpaqueCavity) {
             float cDistX = min(abs(px.x - cavX0), abs(px.x - cavX1));
@@ -584,32 +907,16 @@ void main() {
     rgb = mix(rgb, vec3(0.94, 0.985, 1.0), innerWhite * 0.58);
     rgb = mix(rgb, vec3(0.015, 0.055, 0.11), outerDark * 0.86);
 
-    vec2 op = px - vec2(28.0, size.y * 0.5);
-    float od = length(op);
-    if (od <= 21.5) {
-        float orbMask = 1.0 - smoothstep(20.2, 21.5, od);
-        vec2 on = op / 21.0;
-        vec3 orbCol = mix(vec3(0.05, 0.34, 0.62), vec3(0.16, 0.72, 0.94), clamp(on.y * 0.7 + 0.45, 0.0, 1.0));
-        float dome = smoothstep(0.05, -0.85, on.y) * (1.0 - smoothstep(0.2, 0.95, length(on - vec2(0.0, -0.35)))) * 0.65;
-        orbCol += vec3(0.92, 0.98, 1.0) * dome;
-        if (abs(on.x) < 0.48 && abs(on.y) < 0.46 && abs(on.x) > 0.05 && abs(on.y) > 0.05) {
-            if (on.x < 0.0 && on.y < 0.0) orbCol = mix(orbCol, vec3(0.94, 0.31, 0.14), 0.92);
-            else if (on.x > 0.0 && on.y < 0.0) orbCol = mix(orbCol, vec3(0.49, 0.78, 0.12), 0.92);
-            else if (on.x < 0.0 && on.y > 0.0) orbCol = mix(orbCol, vec3(0.12, 0.62, 0.96), 0.92);
-            else orbCol = mix(orbCol, vec3(0.99, 0.78, 0.08), 0.92);
-        }
-        rgb = mix(rgb, orbCol, orbMask);
-    }
     if (px.x >= size.x - 15.0) {
         float sep = 1.0 - smoothstep(0.0, 1.4, abs(px.x - (size.x - 15.0)));
         rgb = mix(rgb + vec3(0.08, 0.12, 0.16), vec3(0.90, 0.96, 1.0), sep * 0.56);
     }
-    float outAlpha = clamp(0.84 + innerWhite * 0.10 + outerDark * 0.12, 0.0, 0.96) * alpha;
+    float outAlpha = clamp(0.82 + innerWhite * 0.10 + outerDark * 0.12, 0.0, 0.95) * alpha;
     gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
 }
 "#;
 
-/// Rounded Frosted Glass Panel Texture Shader (used by Win7 Start Menu shell, Aero Peek card, and Aero Snap preview).
+/// Rounded Frosted Glass Panel Texture Shader (Start Menu, Aero Peek bar, Alt+Tab, Win+P, Flyouts, Aero Snap preview).
 pub const AERO_GLASS_PANEL_TEX_SHADER: &str = r#"#version 100
 
 //_DEFINES_
@@ -630,9 +937,12 @@ varying vec2 v_coords;
 uniform vec2 u_uv_min;
 uniform vec2 u_uv_size;
 uniform vec2 u_total_size;
+uniform vec2 u_origin;
 uniform float u_shadow_pad;
 uniform float u_radius;
 uniform float u_is_snap;
+uniform vec3 u_tint_rgb;
+uniform vec4 u_glass_balances;
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -654,40 +964,113 @@ void main() {
     if (dist > 0.55) {
         if (u_shadow_pad <= 0.5) discard;
         float sDist = sdRoundRect(centered - vec2(0.0, 3.0), panelSize * 0.5 - vec2(0.5), u_radius + 1.0);
-        float shAlpha = exp(-max(sDist, 0.0) * (2.6 / max(u_shadow_pad, 1.0))) * 0.42 * alpha;
+        float shAlpha = exp(-max(sDist, 0.0) * (2.4 / max(u_shadow_pad, 1.0))) * 0.46 * alpha;
         if (shAlpha < 0.003) discard;
-        gl_FragColor = vec4(vec3(0.01, 0.03, 0.07) * shAlpha, shAlpha);
+        gl_FragColor = vec4(vec3(0.008, 0.02, 0.05) * shAlpha, shAlpha);
         return;
     }
 
     float shapeAlpha = 1.0 - smoothstep(-0.55, 0.55, dist);
-    vec3 blurredBg = texture2D(tex, clamp(v_coords, vec2(0.002), vec2(0.998))).rgb;
+    vec3 blurredBg = texture2D(tex, clamp(v_coords, vec2(0.001), vec2(0.999))).rgb;
     float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
-    vec3 frosted = mix(blurredBg, vec3(luma), 0.16);
 
-    vec3 glassTint = (u_is_snap > 0.5) ? vec3(0.55, 0.80, 0.99) : vec3(0.11, 0.28, 0.54);
-    float blend = (u_is_snap > 0.5) ? 0.34 : 0.48;
-    vec3 rgb = mix(frosted, glassTint, blend);
+    vec3 rgb;
+    if (u_is_snap > 0.5) {
+        // Crystal translucent Aero Snap / Aero Peek glass sheet
+        rgb = mix(blurredBg, vec3(0.68, 0.86, 1.0), 0.28);
+    } else {
+        float blurBal = u_glass_balances.x;
+        float afterBal = u_glass_balances.y;
+        float colorBal = u_glass_balances.z;
+        rgb = blurredBg * (blurBal * 0.95)
+            + (luma * u_tint_rgb) * (afterBal * 0.90)
+            + u_tint_rgb * (colorBal * 1.15)
+            + vec3(0.028, 0.036, 0.048);
+    }
 
-    // Subtle Win7 glass specular diagonal sheen
-    float fd = fract((px.x * 0.0014) + (px.y * 0.0020));
-    float sheen = smoothstep(0.06, 0.22, fd) * (1.0 - smoothstep(0.22, 0.44, fd)) * 0.14;
-    rgb += vec3(0.92, 0.98, 1.0) * (sheen + pow(max(0.0001, 1.0 - localUv.y), 2.2) * 0.14);
+    // Screen-space 60-deg top-left-to-bottom-right (\) glass reflection sheen
+    vec2 screenPx = u_origin + elemPx;
+    float s = fract((screenPx.x * 0.866 - screenPx.y * 0.500) / 880.0);
+    float sheen = (smoothstep(0.05, 0.15, s) * (1.0 - smoothstep(0.23, 0.35, s)) * 0.13
+                 + smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s)) * 0.07)
+                 * u_glass_balances.w;
+    rgb += vec3(0.94, 0.985, 1.0) * (sheen + pow(max(0.0001, 1.0 - localUv.y), 2.3) * 0.12);
 
-    float outerDark = smoothstep(-1.5, -0.35, dist) * (1.0 - smoothstep(-0.1, 0.55, dist));
-    float innerWhite = smoothstep(-2.6, -1.6, dist) * (1.0 - smoothstep(-1.2, -0.5, dist));
-    rgb = mix(rgb, vec3(0.96, 0.99, 1.0), innerWhite * 0.90);
-    rgb = mix(rgb, vec3(0.02, 0.08, 0.16), outerDark * 0.88);
-    float outAlpha = ((u_is_snap > 0.5) ? 0.62 : 1.0) * shapeAlpha * alpha;
+    float outerDark = smoothstep(-1.45, -0.35, dist) * (1.0 - smoothstep(-0.08, 0.55, dist));
+    float innerWhite = smoothstep(-2.55, -1.55, dist) * (1.0 - smoothstep(-1.15, -0.45, dist));
+    rgb = mix(rgb, vec3(0.96, 0.99, 1.0), innerWhite * 0.88);
+    rgb = mix(rgb, vec3(0.02, 0.06, 0.12), outerDark * 0.86);
+    float outAlpha = ((u_is_snap > 0.5) ? 0.56 : 1.0) * shapeAlpha * alpha;
     gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
 }
 "#;
 
-/// True Hardware 3D Perspective Homography Shader for Windows 7 Flip 3D (`Super+Tab`).
+/// True GPU 3D Perspective X-Axis Tilt Homography Shader for Windows 7 Window Animations.
 ///
-/// Maps each live offscreen window snapshot texture onto a 3D perspective-foreshortened trapezoid
-/// (left edge near camera = tall, right edge deeper into screen = foreshortened), with perspective-
-/// correct texture UVs, Win7 sapphire crystal rim, and soft 3D depth shading!
+/// Replicates Win7 SP1 DWM's signature 3D perspective open/close/minimize/unminimize animation:
+/// tilts the window snapshot smoothly around its horizontal X-axis (bottom edge recedes into depth
+/// with `1/z` perspective-correct UVs, symmetric horizontal foreshortening, scale, and smooth AA).
+pub const WINDOW_ANIM_3D_TEX_SHADER: &str = r#"#version 100
+
+//_DEFINES_
+
+#if defined(EXTERNAL)
+#extension GL_OES_EGL_image_external : require
+#endif
+
+precision highp float;
+#if defined(EXTERNAL)
+uniform samplerExternalOES tex;
+#else
+uniform sampler2D tex;
+#endif
+
+uniform float alpha;
+varying vec2 v_coords;
+uniform float u_tilt_x;  // 0.0 = flat, +0.08 = bottom edge tilted backward into screen (Win7 Open/Close)
+uniform float u_scale;   // uniform scale around center (e.g. 0.93..1.0)
+
+#if defined(DEBUG_FLAGS)
+uniform float tint;
+#endif
+
+void main() {
+    // Undo uniform scale centered on the window quad
+    float invScale = 1.0 / max(u_scale, 0.15);
+    vec2 uv = (v_coords - vec2(0.5)) * invScale + vec2(0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        discard;
+    }
+
+    // 3D perspective X-axis tilt: top edge at zNear=1.0, bottom edge recedes to zFar=1.0 + tilt*2.2
+    float tilt = clamp(u_tilt_x, -0.18, 0.18);
+    float zTop = (tilt >= 0.0) ? 1.0 : (1.0 - tilt * 2.2);
+    float zBot = (tilt >= 0.0) ? (1.0 + tilt * 2.2) : 1.0;
+
+    // Perspective-correct vertical UV interpolation (`1/z`)
+    float invZ = mix(1.0 / zTop, 1.0 / zBot, uv.y);
+    float srcY = ((uv.y / zBot) / invZ);
+    float zAtY = mix(zTop, zBot, srcY);
+
+    // Horizontal foreshortening proportional to `1 / zAtY`
+    float halfW = 0.5 / zAtY;
+    float srcX = (uv.x - 0.5) / max(halfW * 2.0, 0.05) + 0.5;
+
+    if (srcX < 0.0 || srcX > 1.0 || srcY < 0.0 || srcY > 1.0) {
+        discard;
+    }
+
+    vec4 col = texture2D(tex, clamp(vec2(srcX, srcY), vec2(0.001), vec2(0.999)));
+    float aaX = smoothstep(0.0, 0.004, srcX) * (1.0 - smoothstep(0.996, 1.0, srcX));
+    float aaY = smoothstep(0.0, 0.005, srcY) * (1.0 - smoothstep(0.995, 1.0, srcY));
+    float a = col.a * aaX * aaY * alpha;
+    // Slight Win7 translucent glass sheen flash during perspective entry/exit
+    vec3 rgb = col.rgb + vec3(0.08, 0.14, 0.22) * abs(tilt) * 1.4;
+    gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * a, a);
+}
+"#;
+
+/// True Hardware 3D Perspective Homography Shader for Windows 7 Flip 3D (`Super+Tab`).
 pub const FLIP3D_TEX_SHADER: &str = r#"#version 100
 
 //_DEFINES_
@@ -716,7 +1099,7 @@ uniform float tint;
 void main() {
     vec2 uv = v_coords;
 
-    // 3D perspective trapezoid: left edge spans [0.02..0.98], right edge foreshortens inward
+    // 3D perspective trapezoid: left edge near camera = tall, right edge deeper into screen = foreshortened
     float shrink = 0.24 * clamp(u_tilt, 0.0, 1.0);
     float topEdge = mix(0.02, 0.02 + shrink * 0.72, uv.x);
     float botEdge = mix(0.98, 0.98 - shrink * 1.15, uv.x);

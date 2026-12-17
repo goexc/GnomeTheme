@@ -17,16 +17,20 @@ use smithay::{
 };
 
 use crate::shell::{
+    atlas::load_atlas_sprite,
     cairo_util::{
-        draw_circle, draw_glass_text, draw_pango_aligned, draw_pango_text,
-        load_scaled_argb32_image, path_rounded_rect, render_to_memory_buffer,
+        cleartype_dpi, draw_argb32_surface, draw_circle, draw_glass_text, draw_pango_aligned,
+        draw_pango_text, load_scaled_argb32_image, path_rounded_rect, render_to_memory_buffer,
     },
     i18n::{Lang, t},
+    icon_theme::load_theme_icon,
     settings::{TaskbarEdge, resolve_bin_command, user_home_dir},
 };
 
 pub const START_MENU_W: i32 = 446;
 pub const START_MENU_H: i32 = 560;
+/// Protrusion height (px) for the Win7 73x73 double-crystal user avatar above the top Start Menu glass rim (SM2-02).
+pub const START_MENU_AVATAR_PROTRUDE_PX: i32 = 28;
 pub const SHUTDOWN_POPUP_W: i32 = 178;
 pub const SHUTDOWN_POPUP_ROW_H: i32 = 28;
 
@@ -35,6 +39,7 @@ pub struct StartMenuItemSpec {
     pub label_key: &'static str,
     pub subtitle_key: &'static str,
     pub accent_rgb: (f64, f64, f64),
+    pub icon_name: &'static str,
     pub bin_name: &'static str,
     pub extra_args: &'static [&'static str],
 }
@@ -54,6 +59,7 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
         label_key: "start.item.explorer",
         subtitle_key: "start.item.explorer_sub",
         accent_rgb: (0.92, 0.72, 0.22),
+        icon_name: "system-file-manager",
         bin_name: "aero7-explorer",
         extra_args: &[],
     },
@@ -61,6 +67,7 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
         label_key: "start.item.controlpanel",
         subtitle_key: "start.item.controlpanel_sub",
         accent_rgb: (0.16, 0.56, 0.84),
+        icon_name: "preferences-system",
         bin_name: "aero7-control-panel",
         extra_args: &[],
     },
@@ -68,6 +75,7 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
         label_key: "start.item.terminal",
         subtitle_key: "start.item.terminal_sub",
         accent_rgb: (0.16, 0.22, 0.30),
+        icon_name: "utilities-terminal",
         bin_name: "ptyxis",
         extra_args: &["--standalone"],
     },
@@ -75,6 +83,7 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
         label_key: "start.item.notepad",
         subtitle_key: "start.item.notepad_sub",
         accent_rgb: (0.28, 0.62, 0.88),
+        icon_name: "accessories-text-editor",
         bin_name: "aero7-notepad",
         extra_args: &[],
     },
@@ -82,6 +91,7 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
         label_key: "start.item.calc",
         subtitle_key: "start.item.calc_sub",
         accent_rgb: (0.22, 0.50, 0.78),
+        icon_name: "accessories-calculator",
         bin_name: "aero7-calc",
         extra_args: &[],
     },
@@ -89,6 +99,7 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
         label_key: "start.item.taskmgr",
         subtitle_key: "start.item.taskmgr_sub",
         accent_rgb: (0.20, 0.64, 0.34),
+        icon_name: "utilities-system-monitor",
         bin_name: "aero7-taskmgr",
         extra_args: &[],
     },
@@ -96,6 +107,7 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
         label_key: "start.item.potplayer",
         subtitle_key: "start.item.potplayer_sub",
         accent_rgb: (0.94, 0.68, 0.14),
+        icon_name: "multimedia-video-player",
         bin_name: "potplayer-linux",
         extra_args: &[],
     },
@@ -103,6 +115,7 @@ pub const START_MENU_ITEMS: &[StartMenuItemSpec] = &[
         label_key: "start.item.dwm_demo",
         subtitle_key: "start.item.dwm_demo_sub",
         accent_rgb: (0.16, 0.48, 0.86),
+        icon_name: "preferences-desktop-theme",
         bin_name: "aero7-dwm-demo",
         extra_args: &[],
     },
@@ -119,6 +132,22 @@ pub const START_MENU_PLACES: &[&str] = &[
     "place.about_dwm",
 ];
 
+/// Matching 60x60 3D icons for SM2-03 150ms morphing avatar on right-column hover.
+pub const START_MENU_PLACE_ICONS: &[&str] = &[
+    "user-home",
+    "folder-documents",
+    "folder-pictures",
+    "folder-music",
+    "computer",
+    "preferences-system",
+    "printer",
+    "preferences-desktop-default-applications",
+];
+
+pub fn pinned_item_has_jumplist(idx: usize) -> bool {
+    matches!(idx, 0 | 3 | 6)
+}
+
 pub fn resolve_place_command(place_idx: usize) -> Option<Vec<String>> {
     let explorer = resolve_bin_command("aero7-explorer");
     let cp = resolve_bin_command("aero7-control-panel");
@@ -131,6 +160,7 @@ pub fn resolve_place_command(place_idx: usize) -> Option<Vec<String>> {
         4 => Some(vec![explorer, "/".into()]),
         5 => Some(vec![cp]),
         6 => Some(vec![cp, "--page".into(), "hardware".into()]),
+        7 => Some(vec![cp, "--page".into(), "programs".into()]),
         _ => None,
     }
 }
@@ -145,6 +175,7 @@ pub struct DesktopAppEntry {
     pub name_ja: Option<String>,
     pub name_ko: Option<String>,
     pub comment: String,
+    pub icon_name: String,
     pub exec_argv: Vec<String>,
     pub category_key: &'static str,
     pub keywords: String,
@@ -192,6 +223,7 @@ pub enum LeftListRow {
     SearchResult {
         label: String,
         subtitle: String,
+        icon_name: String,
         argv: Vec<String>,
         accent_rgb: (f64, f64, f64),
     },
@@ -202,6 +234,7 @@ pub enum LeftListRow {
     },
     CategoryApp {
         label: String,
+        icon_name: String,
         argv: Vec<String>,
         accent_rgb: (f64, f64, f64),
     },
@@ -210,6 +243,8 @@ pub enum LeftListRow {
 #[derive(Debug, Clone, PartialEq)]
 pub enum StartMenuHit {
     LeftRow(usize),
+    LeftJumpArrow(usize),
+    JumpListItem(usize),
     ToggleAllPrograms,
     SearchBox,
     ClearSearch,
@@ -234,6 +269,12 @@ pub struct StartMenuState {
     pub user_display_name: String,
     pub avatar_cache: Option<(i32, i32, Vec<u8>)>,
     pub avatar_checked: bool,
+    /// SM2-03: 150ms morphing avatar icon when hovering right-column Places.
+    pub morph_icon_name: Option<&'static str>,
+    pub morph_alpha: f32,
+    /// SM2-07: Active left-column pinned item index whose Jump List is expanded over the right column.
+    pub active_jumplist_app: Option<usize>,
+    pub jumplist_recent_files: Vec<String>,
 }
 
 impl StartMenuState {
@@ -253,6 +294,10 @@ impl StartMenuState {
             user_display_name,
             avatar_cache: None,
             avatar_checked: false,
+            morph_icon_name: None,
+            morph_alpha: 0.0,
+            active_jumplist_app: None,
+            jumplist_recent_files: Vec::new(),
         }
     }
 
@@ -289,6 +334,38 @@ impl StartMenuState {
         self.all_programs_mode = false;
         self.search_query.clear();
         self.selected_idx = 0;
+        self.morph_icon_name = None;
+        self.morph_alpha = 0.0;
+        self.active_jumplist_app = None;
+    }
+
+    /// Step SM2-03 150ms avatar morph animation toward `hovered_place` (`None` returns to user avatar).
+    pub fn step_avatar_morph(&mut self, hovered_place: Option<usize>, dt_ms: f32) -> bool {
+        let target_icon = hovered_place.and_then(|i| START_MENU_PLACE_ICONS.get(i).copied());
+        let step = (dt_ms.clamp(0.0, 100.0)) / 150.0;
+        let prev = self.morph_alpha;
+        if let Some(icon) = target_icon {
+            if self.morph_icon_name != Some(icon) {
+                self.morph_icon_name = Some(icon);
+                self.morph_alpha = 0.0;
+            }
+            self.morph_alpha = (self.morph_alpha + step).min(1.0);
+        } else {
+            self.morph_alpha = (self.morph_alpha - step).max(0.0);
+            if self.morph_alpha <= 0.005 {
+                self.morph_icon_name = None;
+            }
+        }
+        (self.morph_alpha - prev).abs() > 1e-4
+    }
+
+    /// Open Jump List covering the right column for a pinned app (`SM2-07`).
+    pub fn open_jumplist_for_pinned(&mut self, pinned_idx: usize) {
+        if self.active_jumplist_app == Some(pinned_idx) {
+            return;
+        }
+        self.active_jumplist_app = Some(pinned_idx);
+        self.jumplist_recent_files = crate::shell::taskbar_state::load_recent_files(6);
     }
 
     pub fn push_search_char(&mut self, ch: char) {
@@ -321,6 +398,7 @@ impl StartMenuState {
                     rows.push(LeftListRow::SearchResult {
                         label: lbl.to_string(),
                         subtitle: sub.to_string(),
+                        icon_name: item.icon_name.to_string(),
                         argv: item.resolved_argv(),
                         accent_rgb: item.accent_rgb,
                     });
@@ -350,6 +428,11 @@ impl StartMenuState {
                             } else {
                                 app.comment.clone()
                             },
+                            icon_name: if app.icon_name.is_empty() {
+                                app.id.clone()
+                            } else {
+                                app.icon_name.clone()
+                            },
                             argv: app.exec_argv.clone(),
                             accent_rgb: app.accent_rgb,
                         });
@@ -367,6 +450,7 @@ impl StartMenuState {
                     rows.push(LeftListRow::SearchResult {
                         label: format!("{}: {}", t(lang, "start.run_command"), self.search_query.trim()),
                         subtitle: parts[0].clone(),
+                        icon_name: "system-run".to_string(),
                         argv: parts,
                         accent_rgb: (0.24, 0.42, 0.64),
                     });
@@ -403,6 +487,11 @@ impl StartMenuState {
                     for app in apps.iter().take(6) {
                         rows.push(LeftListRow::CategoryApp {
                             label: app.localized_name(lang).to_string(),
+                            icon_name: if app.icon_name.is_empty() {
+                                app.id.clone()
+                            } else {
+                                app.icon_name.clone()
+                            },
                             argv: app.exec_argv.clone(),
                             accent_rgb: app.accent_rgb,
                         });
@@ -459,11 +548,13 @@ pub fn start_menu_rect(
     bar_h: i32,
     edge: TaskbarEdge,
 ) -> Rectangle<i32, Logical> {
-    let y = match edge {
-        TaskbarEdge::Bottom => (out_size.h - bar_h - START_MENU_H).max(16),
-        TaskbarEdge::Top => (bar_h + 2).min((out_size.h - START_MENU_H - 16).max(16)),
+    let (x, y) = match edge {
+        TaskbarEdge::Bottom => (2, (out_size.h - bar_h - START_MENU_H).max(START_MENU_AVATAR_PROTRUDE_PX + 8)),
+        TaskbarEdge::Top => (2, (bar_h + 2).min((out_size.h - START_MENU_H - 16).max(START_MENU_AVATAR_PROTRUDE_PX + 8))),
+        TaskbarEdge::Left => (bar_h + 2, (START_MENU_AVATAR_PROTRUDE_PX + 12).min((out_size.h - START_MENU_H - 12).max(32))),
+        TaskbarEdge::Right => ((out_size.w - bar_h - START_MENU_W - 2).max(4), (START_MENU_AVATAR_PROTRUDE_PX + 12).min((out_size.h - START_MENU_H - 12).max(32))),
     };
-    Rectangle::new(Point::from((2, y)), Size::from((START_MENU_W, START_MENU_H)))
+    Rectangle::new(Point::from((x, y)), Size::from((START_MENU_W, START_MENU_H)))
 }
 
 pub fn shutdown_popup_rect(menu_rect: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
@@ -510,12 +601,19 @@ pub fn hit_test_start_menu(
 
     let rows = menu.build_left_rows(lang);
     let compact_rows = !menu.search_query.trim().is_empty() || menu.all_programs_mode;
-    let row_h = if compact_rows { 36 } else { 52 };
+    let row_h = if compact_rows { 36 } else { 46 };
 
     // Left white list region: x=14..262, y=14..456
     if (14..=262).contains(&lx) && (14..=456).contains(&ly) {
         let idx = ((ly - 14) / row_h) as usize;
         if idx < rows.len() {
+            if !compact_rows && lx >= 228 {
+                if let Some(LeftListRow::PinnedApp(pi)) = rows.get(idx) {
+                    if pinned_item_has_jumplist(*pi) {
+                        return StartMenuHit::LeftJumpArrow(*pi);
+                    }
+                }
+            }
             return StartMenuHit::LeftRow(idx);
         }
     }
@@ -530,9 +628,17 @@ pub fn hit_test_start_menu(
         }
         return StartMenuHit::SearchBox;
     }
-    // Right translucent Places column: x=278..434, y=108..412
-    if (278..=434).contains(&lx) && (108..=412).contains(&ly) {
-        let idx = ((ly - 108) / 38) as usize;
+    // Right column: if Jump List overlay is active, hit-test its recent/task rows first (SM2-07)
+    if menu.active_jumplist_app.is_some() && (272..=436).contains(&lx) && (56..=484).contains(&ly) {
+        let jidx = ((ly - 86) / 30) as isize;
+        if jidx >= 0 {
+            return StartMenuHit::JumpListItem(jidx as usize);
+        }
+        return StartMenuHit::InsideMenu;
+    }
+    // Right translucent Places column: x=278..434, y=72..436
+    if (278..=434).contains(&lx) && (72..=436).contains(&ly) {
+        let idx = ((ly - 72) / 40) as usize;
         if idx < START_MENU_PLACES.len() {
             return StartMenuHit::PlaceIndex(idx);
         }
@@ -573,7 +679,7 @@ impl StartMenuRenderer {
         lang: Lang,
     ) -> Option<&MemoryRenderBuffer> {
         let sig = format!(
-            "{:?}|{:?}|{}|{}|{:?}|{}|{}|{}",
+            "{:?}|{:?}|{}|{}|{:?}|{}|{}|{}|{:?}|{:.2}|{:?}|{}",
             hovered_row,
             hovered_place,
             lang.code(),
@@ -581,16 +687,27 @@ impl StartMenuRenderer {
             menu.expanded_category,
             menu.search_query,
             menu.selected_idx,
-            menu.shutdown_popup_open as u8
+            menu.shutdown_popup_open as u8,
+            menu.morph_icon_name,
+            menu.morph_alpha,
+            menu.active_jumplist_app,
+            cleartype_dpi()
         );
         if sig == self.last_sig && self.menu_buf.is_some() {
             return self.menu_buf.as_ref();
         }
         let rows = menu.build_left_rows(lang);
         let compact = !menu.search_query.trim().is_empty() || menu.all_programs_mode;
-        let row_h = if compact { 36.0 } else { 52.0 };
+        let row_h = if compact { 36.0 } else { 46.0 };
+        let oy = START_MENU_AVATAR_PROTRUDE_PX as f64;
+        let total_h = START_MENU_H + START_MENU_AVATAR_PROTRUDE_PX;
 
-        self.menu_buf = render_to_memory_buffer(START_MENU_W, START_MENU_H, |f, cr| unsafe {
+        self.menu_buf = render_to_memory_buffer(START_MENU_W, total_h, |f, cr| unsafe {
+            // Translate all menu body coordinates down by `START_MENU_AVATAR_PROTRUDE_PX` (28px),
+            // leaving y=0..28 transparent above the glass rim so the 73x73 avatar frame protrudes!
+            (f.save)(cr);
+            (f.translate)(cr, 0.0, oy);
+
             // 1. Left White Win7 Programs Card
             path_rounded_rect(f, cr, 12.0, 12.0, 252.0, 482.0, 4.0);
             (f.set_rgba)(cr, 0.985, 0.992, 1.0, 0.97);
@@ -599,20 +716,38 @@ impl StartMenuRenderer {
             (f.set_lw)(cr, 1.0);
             (f.stroke)(cr);
 
+            if !menu.search_query.trim().is_empty() && !rows.is_empty() {
+                // SM2-10: Grouped Win7 search section header ("Programs")
+                draw_pango_text(
+                    f,
+                    cr,
+                    t(lang, "start.search.programs_group"),
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 8.6",
+                    22.0,
+                    15.0,
+                    220,
+                    (0.12, 0.34, 0.62, 0.96),
+                );
+                (f.rect)(cr, 92.0, 24.0, 162.0, 1.0);
+                (f.set_rgba)(cr, 0.78, 0.85, 0.94, 0.90);
+                (f.fill)(cr);
+            }
+
             if rows.is_empty() && !menu.search_query.trim().is_empty() {
                 draw_pango_text(
                     f,
                     cr,
                     t(lang, "start.no_results"),
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Italic 9.4",
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Italic 9",
                     24.0,
                     30.0,
                     224,
                     (0.36, 0.44, 0.54, 0.94),
                 );
             } else {
+                let list_top = if !menu.search_query.trim().is_empty() { 32.0 } else { 14.0 };
                 for (idx, row) in rows.iter().enumerate() {
-                    let ry = 14.0 + (idx as f64) * row_h;
+                    let ry = list_top + (idx as f64) * row_h;
                     if ry + row_h > 458.0 {
                         break;
                     }
@@ -629,49 +764,75 @@ impl StartMenuRenderer {
                     match row {
                         LeftListRow::PinnedApp(pi) => {
                             let item = &START_MENU_ITEMS[*pi];
-                            path_rounded_rect(f, cr, 24.0, ry + 9.0, 32.0, 32.0, 4.0);
-                            (f.set_rgba)(cr, item.accent_rgb.0, item.accent_rgb.1, item.accent_rgb.2, 0.95);
-                            (f.fill_preserve)(cr);
-                            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.72);
-                            (f.set_lw)(cr, 1.0);
-                            (f.stroke)(cr);
+                            if let Some(ic) = load_theme_icon(item.icon_name, 32)
+                                .or_else(|| load_theme_icon(item.bin_name, 32))
+                            {
+                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 22.0, ry + 7.0, 32.0, 32.0, 1.0);
+                            } else {
+                                path_rounded_rect(f, cr, 22.0, ry + 7.0, 32.0, 32.0, 4.0);
+                                (f.set_rgba)(cr, item.accent_rgb.0, item.accent_rgb.1, item.accent_rgb.2, 0.95);
+                                (f.fill_preserve)(cr);
+                                (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.72);
+                                (f.set_lw)(cr, 1.0);
+                                (f.stroke)(cr);
+                            }
+                            // Authentic Win7 single-line vertically centered 9pt ClearType app title
+                            let has_jl = pinned_item_has_jumplist(*pi);
                             draw_pango_text(
                                 f,
                                 cr,
                                 t(lang, item.label_key),
-                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9.4",
-                                64.0,
-                                ry + 7.0,
-                                190,
-                                (0.06, 0.12, 0.20, 0.98),
+                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+                                62.0,
+                                ry + 14.0,
+                                if has_jl { 160 } else { 192 },
+                                (0.06, 0.10, 0.16, 0.98),
                             );
-                            draw_pango_text(
-                                f,
-                                cr,
-                                t(lang, item.subtitle_key),
-                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.0",
-                                64.0,
-                                ry + 26.0,
-                                190,
-                                (0.36, 0.44, 0.54, 0.92),
-                            );
+                            if has_jl {
+                                // SM2-07: Right split Jump List chevron `▸`
+                                if highlighted || menu.active_jumplist_app == Some(*pi) {
+                                    (f.rect)(cr, 228.0, ry + 4.0, 1.0, row_h - 9.0);
+                                    (f.set_rgba)(cr, 0.56, 0.76, 0.94, 0.85);
+                                    (f.fill)(cr);
+                                }
+                                draw_pango_aligned(
+                                    f,
+                                    cr,
+                                    "▸",
+                                    "Segoe UI, Sans Bold 9",
+                                    230.0,
+                                    ry + 14.0,
+                                    26,
+                                    1,
+                                    if menu.active_jumplist_app == Some(*pi) {
+                                        (0.06, 0.34, 0.74, 0.98)
+                                    } else {
+                                        (0.32, 0.42, 0.54, 0.82)
+                                    },
+                                );
+                            }
                         }
                         LeftListRow::SearchResult {
                             label,
                             subtitle,
+                            icon_name,
                             accent_rgb,
                             ..
                         } => {
-                            path_rounded_rect(f, cr, 22.0, ry + 6.0, 22.0, 22.0, 3.0);
-                            (f.set_rgba)(cr, accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.95);
-                            (f.fill)(cr);
+                            if let Some(ic) = load_theme_icon(icon_name, 24) {
+                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 21.0, ry + 5.0, 24.0, 24.0, 1.0);
+                            } else {
+                                path_rounded_rect(f, cr, 22.0, ry + 6.0, 22.0, 22.0, 3.0);
+                                (f.set_rgba)(cr, accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.95);
+                                (f.fill)(cr);
+                            }
                             draw_pango_text(
                                 f,
                                 cr,
                                 label,
-                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9.0",
+                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9",
                                 50.0,
-                                ry + 3.0,
+                                ry + 2.0,
                                 204,
                                 (0.06, 0.12, 0.20, 0.98),
                             );
@@ -679,7 +840,7 @@ impl StartMenuRenderer {
                                 f,
                                 cr,
                                 subtitle,
-                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 7.6",
+                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 7.8",
                                 50.0,
                                 ry + 18.0,
                                 204,
@@ -693,34 +854,46 @@ impl StartMenuRenderer {
                         } => {
                             let arrow = if *expanded { "▾" } else { "▸" };
                             let txt = format!("{arrow}  {} ({count})", t(lang, cat_key));
-                            path_rounded_rect(f, cr, 22.0, ry + 8.0, 18.0, 18.0, 3.0);
-                            (f.set_rgba)(cr, 0.94, 0.76, 0.22, 0.96);
-                            (f.fill)(cr);
+                            let fld_name = if *expanded { "folder-open" } else { "folder" };
+                            if let Some(ic) = load_theme_icon(fld_name, 20)
+                                .or_else(|| load_theme_icon("folder", 20))
+                            {
+                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 21.0, ry + 7.0, 20.0, 20.0, 1.0);
+                            } else {
+                                path_rounded_rect(f, cr, 22.0, ry + 8.0, 18.0, 18.0, 3.0);
+                                (f.set_rgba)(cr, 0.94, 0.76, 0.22, 0.96);
+                                (f.fill)(cr);
+                            }
                             draw_pango_text(
                                 f,
                                 cr,
                                 &txt,
-                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9.1",
+                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9",
                                 46.0,
-                                ry + 8.0,
+                                ry + 7.0,
                                 208,
                                 (0.08, 0.20, 0.36, 0.98),
                             );
                         }
                         LeftListRow::CategoryApp {
                             label,
+                            icon_name,
                             accent_rgb,
                             ..
                         } => {
-                            draw_circle(f, cr, 38.0, ry + 17.0, 6.0, (accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.95));
+                            if let Some(ic) = load_theme_icon(icon_name, 20) {
+                                draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, 28.0, ry + 7.0, 20.0, 20.0, 1.0);
+                            } else {
+                                draw_circle(f, cr, 38.0, ry + 17.0, 6.0, (accent_rgb.0, accent_rgb.1, accent_rgb.2, 0.95));
+                            }
                             draw_pango_text(
                                 f,
                                 cr,
                                 label,
-                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.8",
-                                52.0,
-                                ry + 8.0,
-                                202,
+                                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+                                54.0,
+                                ry + 7.0,
+                                200,
                                 (0.10, 0.14, 0.20, 0.96),
                             );
                         }
@@ -797,66 +970,115 @@ impl StartMenuRenderer {
                 (f.stroke)(cr);
             }
 
-            // 2. Right Translucent Places Column + 73px Win7 Double-Crystal User Avatar Frame
-            path_rounded_rect(f, cr, 318.0, 14.0, 73.0, 73.0, 6.0);
-            (f.set_rgba)(cr, 0.92, 0.97, 1.0, 0.28);
-            (f.fill_preserve)(cr);
-            (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.88);
-            (f.set_lw)(cr, 1.8);
-            (f.stroke)(cr);
-            if let Some((aw, ah, ref argb)) = menu.avatar_cache {
-                let mut cloned = argb.clone();
-                let av_surf = (f.surf_create_for_data)(cloned.as_mut_ptr(), 0, aw, ah, aw * 4);
-                if !av_surf.is_null() {
-                    (f.save)(cr);
-                    path_rounded_rect(f, cr, 324.5, 20.5, 60.0, 60.0, 4.0);
-                    (f.clip)(cr);
-                    (f.set_source_surface)(cr, av_surf, 324.5, 20.5);
-                    (f.paint_with_alpha)(cr, 1.0);
-                    (f.restore)(cr);
-                    (f.surf_destroy)(av_surf);
-                }
-            } else {
-                path_rounded_rect(f, cr, 324.5, 20.5, 60.0, 60.0, 4.0);
-                (f.set_rgba)(cr, 0.16, 0.48, 0.82, 0.92);
-                (f.fill)(cr);
-                draw_circle(f, cr, 354.5, 42.0, 10.5, (0.96, 0.99, 1.0, 0.96));
-                (f.new_sub_path)(cr);
-                (f.arc)(cr, 354.5, 75.0, 19.0, std::f64::consts::PI, 2.0 * std::f64::consts::PI);
-                (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.95);
-                (f.fill)(cr);
-            }
-            draw_glass_text(
-                f,
-                cr,
-                &menu.user_display_name,
-                "Segoe UI, Microsoft YaHei, Sans Bold 9.2",
-                280.0,
-                89.0,
-                150,
-                1,
-            );
+            // 2. Right Column: Either active Jump List flyout (SM2-07) OR Places column with double-etched separators!
+            if let Some(jl_pi) = menu.active_jumplist_app {
+                let item = &START_MENU_ITEMS[jl_pi.min(START_MENU_ITEMS.len() - 1)];
+                path_rounded_rect(f, cr, 272.0, 56.0, 162.0, 438.0, 4.0);
+                (f.set_rgba)(cr, 0.95, 0.975, 1.0, 0.96);
+                (f.fill_preserve)(cr);
+                (f.set_rgba)(cr, 0.48, 0.64, 0.80, 0.85);
+                (f.set_lw)(cr, 1.0);
+                (f.stroke)(cr);
 
-            for (i, place_key) in START_MENU_PLACES.iter().enumerate() {
-                let py = 112.0 + (i as f64) * 38.0;
-                if hovered_place == Some(i) {
-                    path_rounded_rect(f, cr, 278.0, py - 5.0, 156.0, 32.0, 4.0);
-                    (f.set_rgba)(cr, 0.72, 0.88, 1.0, 0.34);
-                    (f.fill_preserve)(cr);
-                    (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.72);
-                    (f.set_lw)(cr, 1.0);
-                    (f.stroke)(cr);
-                }
-                draw_glass_text(
+                draw_pango_text(
                     f,
                     cr,
-                    t(lang, place_key),
-                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.4",
-                    286.0,
-                    py,
+                    t(lang, "start.jumplist.recent"),
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 8.5",
+                    282.0,
+                    64.0,
                     144,
-                    0,
+                    (0.14, 0.34, 0.60, 0.96),
                 );
+                let mut jy = 88.0;
+                for raw_path in menu.jumplist_recent_files.iter().take(6) {
+                    let title = Path::new(raw_path)
+                        .file_name()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| raw_path.clone());
+                    draw_pango_text(
+                        f,
+                        cr,
+                        &title,
+                        "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.5",
+                        284.0,
+                        jy,
+                        140,
+                        (0.10, 0.16, 0.24, 0.96),
+                    );
+                    jy += 28.0;
+                }
+                (f.rect)(cr, 282.0, 266.0, 142.0, 1.0);
+                (f.set_rgba)(cr, 0.78, 0.85, 0.92, 0.95);
+                (f.fill)(cr);
+                draw_pango_text(
+                    f,
+                    cr,
+                    t(lang, "start.jumplist.tasks"),
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 8.5",
+                    282.0,
+                    276.0,
+                    144,
+                    (0.14, 0.34, 0.60, 0.96),
+                );
+                draw_pango_text(
+                    f,
+                    cr,
+                    t(lang, item.label_key),
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.5",
+                    284.0,
+                    302.0,
+                    140,
+                    (0.08, 0.14, 0.22, 0.98),
+                );
+                draw_pango_text(
+                    f,
+                    cr,
+                    t(lang, "start.jumplist.new_window"),
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.5",
+                    284.0,
+                    330.0,
+                    140,
+                    (0.08, 0.14, 0.22, 0.98),
+                );
+            } else {
+                for (i, place_key) in START_MENU_PLACES.iter().enumerate() {
+                    let sep_shift = if i >= 5 { 14.0 } else if i >= 4 { 7.0 } else { 0.0 };
+                    let py = 74.0 + (i as f64) * 40.0 + sep_shift;
+                    // Win7 dark + light double-etched horizontal separators before Computer & Control Panel
+                    if i == 4 || i == 5 {
+                        let sy = py - 9.0;
+                        (f.rect)(cr, 282.0, sy, 148.0, 1.0);
+                        (f.set_rgba)(cr, 0.04, 0.10, 0.18, 0.44);
+                        (f.fill)(cr);
+                        (f.rect)(cr, 282.0, sy + 1.0, 148.0, 1.0);
+                        (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.34);
+                        (f.fill)(cr);
+                    }
+                    if hovered_place == Some(i) {
+                        path_rounded_rect(f, cr, 278.0, py - 5.0, 156.0, 32.0, 4.0);
+                        (f.set_rgba)(cr, 0.72, 0.88, 1.0, 0.34);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.90, 0.96, 1.0, 0.72);
+                        (f.set_lw)(cr, 1.0);
+                        (f.stroke)(cr);
+                    }
+                    let txt = if i == 0 {
+                        menu.user_display_name.as_str()
+                    } else {
+                        t(lang, place_key)
+                    };
+                    draw_glass_text(
+                        f,
+                        cr,
+                        txt,
+                        "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+                        286.0,
+                        py,
+                        144,
+                        0,
+                    );
+                }
             }
 
             // 3. Bottom-right Split Glossy Win7 Shutdown Button + Split Arrow `▸`
@@ -870,7 +1092,7 @@ impl StartMenuRenderer {
                 f,
                 cr,
                 t(lang, "start.shutdown"),
-                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.4",
+                "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
                 286.0,
                 514.0,
                 108,
@@ -884,6 +1106,55 @@ impl StartMenuRenderer {
             (f.set_lw)(cr, 1.1);
             (f.stroke)(cr);
             draw_pango_aligned(f, cr, "▸", "Segoe UI, Sans Bold 10.5", 400.0, 513.0, 34, 1, (1.0, 1.0, 1.0, 0.98));
+
+            (f.restore)(cr);
+
+            // 4. SM2-02 + SM2-03: 73x73 Protruding Double-Crystal Avatar Frame (protruding 28px above top glass edge!)
+            //    Smoothly cross-fades (150ms) between User Avatar and hovered right-column 60x60 3D Place icon!
+            let frame_x = 318.0;
+            let frame_y = 2.0;
+            let inner_x = frame_x + 6.5;
+            let inner_y = frame_y + 6.5;
+            let m_alpha = menu.morph_alpha.clamp(0.0, 1.0) as f64;
+            let user_alpha = (1.0 - m_alpha).clamp(0.0, 1.0);
+
+            if user_alpha > 0.02 {
+                if let Some((aw, ah, ref argb)) = menu.avatar_cache {
+                    (f.save)(cr);
+                    path_rounded_rect(f, cr, inner_x, inner_y, 60.0, 60.0, 4.0);
+                    (f.clip)(cr);
+                    draw_argb32_surface(f, cr, aw, ah, argb, inner_x, inner_y, 60.0, 60.0, user_alpha);
+                    (f.restore)(cr);
+                } else {
+                    path_rounded_rect(f, cr, inner_x, inner_y, 60.0, 60.0, 4.0);
+                    (f.set_rgba)(cr, 0.16, 0.48, 0.82, 0.92 * user_alpha);
+                    (f.fill)(cr);
+                    draw_circle(f, cr, inner_x + 30.0, inner_y + 21.5, 10.5, (0.96, 0.99, 1.0, 0.96 * user_alpha));
+                    (f.new_sub_path)(cr);
+                    (f.arc)(cr, inner_x + 30.0, inner_y + 54.5, 19.0, std::f64::consts::PI, 2.0 * std::f64::consts::PI);
+                    (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.95 * user_alpha);
+                    (f.fill)(cr);
+                }
+            }
+            if m_alpha > 0.02 {
+                if let Some(icon_name) = menu.morph_icon_name {
+                    if let Some(ic) = load_theme_icon(icon_name, 60) {
+                        (f.save)(cr);
+                        path_rounded_rect(f, cr, inner_x, inner_y, 60.0, 60.0, 4.0);
+                        (f.clip)(cr);
+                        draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, inner_x, inner_y, 60.0, 60.0, m_alpha);
+                        (f.restore)(cr);
+                    }
+                }
+            }
+            if let Some(frame_sp) = load_atlas_sprite("user_avatar_frame", 73, 73) {
+                draw_argb32_surface(f, cr, frame_sp.w, frame_sp.h, &frame_sp.argb, frame_x, frame_y, 73.0, 73.0, 1.0);
+            } else {
+                path_rounded_rect(f, cr, frame_x, frame_y, 73.0, 73.0, 6.0);
+                (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.88);
+                (f.set_lw)(cr, 1.8);
+                (f.stroke)(cr);
+            }
         });
         self.last_sig = sig;
         self.menu_buf.as_ref()
@@ -981,6 +1252,7 @@ pub fn parse_desktop_entry(id: &str, text: &str) -> Option<DesktopAppEntry> {
     let mut name_ja = None;
     let mut name_ko = None;
     let mut comment = String::new();
+    let mut icon_name = String::new();
     let mut exec_raw = String::new();
     let mut categories = String::new();
     let mut keywords = String::new();
@@ -1015,6 +1287,7 @@ pub fn parse_desktop_entry(id: &str, text: &str) -> Option<DesktopAppEntry> {
             "Name[ja]" => name_ja = Some(val.to_string()),
             "Name[ko]" => name_ko = Some(val.to_string()),
             "Comment" => comment = val.to_string(),
+            "Icon" => icon_name = val.to_string(),
             "Exec" => exec_raw = val.to_string(),
             "Categories" => categories = val.to_string(),
             "Keywords" => keywords = val.to_string(),
@@ -1037,6 +1310,7 @@ pub fn parse_desktop_entry(id: &str, text: &str) -> Option<DesktopAppEntry> {
         name_ja,
         name_ko,
         comment,
+        icon_name,
         exec_argv,
         category_key,
         keywords,
@@ -1219,9 +1493,40 @@ Keywords=browser;internet;
     fn test_start_menu_top_edge_rect_and_places_commands() {
         let r_top = start_menu_rect(Size::from((2560, 1440)), 38, TaskbarEdge::Top);
         assert_eq!(r_top.loc.y, 40);
-        for i in 0..7 {
+        for i in 0..8 {
             assert!(resolve_place_command(i).is_some());
         }
         assert!(resolve_place_command(99).is_none());
+    }
+
+    #[test]
+    fn test_start_menu_protruding_morph_and_jumplist() {
+        let mut sm = StartMenuState::new();
+        sm.open_menu();
+        assert_eq!(sm.morph_alpha, 0.0);
+        // Hovering Computer (index 4) advances 150ms morph cleanly to 1.0 with icon "computer"
+        assert!(sm.step_avatar_morph(Some(4), 75.0));
+        assert_eq!(sm.morph_icon_name, Some("computer"));
+        assert!((sm.morph_alpha - 0.5).abs() < 1e-4);
+        assert!(sm.step_avatar_morph(Some(4), 100.0));
+        assert!((sm.morph_alpha - 1.0).abs() < 1e-4);
+        // Leaving right column returns cleanly to user avatar (two 100ms frames = 200ms > 150ms)
+        assert!(sm.step_avatar_morph(None, 100.0));
+        assert!(sm.step_avatar_morph(None, 100.0));
+        assert_eq!(sm.morph_alpha, 0.0);
+        assert_eq!(sm.morph_icon_name, None);
+
+        // Opening Jump List for Explorer (index 0) activates right-column Jump List overlay
+        assert!(pinned_item_has_jumplist(0));
+        sm.open_jumplist_for_pinned(0);
+        assert_eq!(sm.active_jumplist_app, Some(0));
+
+        // 4-edge Start Menu rects all stay on-screen with room for 28px protruding avatar
+        let out = Size::from((2560, 1440));
+        for edge in [TaskbarEdge::Bottom, TaskbarEdge::Top, TaskbarEdge::Left, TaskbarEdge::Right] {
+            let r = start_menu_rect(out, 50, edge);
+            assert!(r.loc.y >= START_MENU_AVATAR_PROTRUDE_PX);
+            assert!(r.loc.x >= 0 && r.loc.x + r.size.w <= out.w);
+        }
     }
 }

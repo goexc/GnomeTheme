@@ -1193,6 +1193,8 @@ struct RenderParams<'a> {
     error_msg: Option<&'a str>,
     clock_time: &'a str,
     clock_date: &'a str,
+    ease_open: bool,
+    ease_flags: [bool; 4],
 }
 
 unsafe fn draw_rounded_rect(
@@ -1949,6 +1951,71 @@ fn render_lock_surface_pixels(assets: &mut LockAssets, p: &RenderParams<'_>) -> 
                     // 7. Bottom-Right Win7 Power/Accessibility/Clock Badge
                     draw_bottom_right_badge(f, cr, &layout, p.clock_time, p.clock_date);
 
+                    // 8. LOG2-11: Interactive Win7 Ease of Access Modal Dialog
+                    if p.ease_open {
+                        let mw = 408.0;
+                        let mh = 286.0;
+                        let mx = (wf - mw) * 0.5;
+                        let my = (hf - mh) * 0.5;
+                        let mbox = RectF { x: mx, y: my, w: mw, h: mh };
+                        // Dim backdrop scrim
+                        (f.set_rgba)(cr, 0.0, 0.04, 0.12, 0.42);
+                        (f.paint)(cr);
+                        // Classic Win7 Aero modal frame
+                        draw_rounded_rect(f, cr, mbox, 7.0);
+                        (f.set_rgba)(cr, 0.95, 0.97, 0.99, 0.98);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.24, 0.46, 0.72, 0.95);
+                        (f.set_lw)(cr, 1.4);
+                        (f.stroke)(cr);
+                        let title = match p.lang {
+                            LockLang::ZhCn => "轻松访问",
+                            LockLang::ZhTw => "輕鬆存取",
+                            LockLang::Ja => "コンピューターの簡単操作",
+                            LockLang::Ko => "접근성",
+                            LockLang::En => "Ease of Access",
+                        };
+                        draw_pango_text(f, cr, title, "Segoe UI, Microsoft YaHei, Sans Bold 10.5", mx + 18.0, my + 14.0, Some(360), (0.06, 0.20, 0.42, 0.98));
+                        let opts: [&str; 4] = match p.lang {
+                            LockLang::ZhCn => ["讲述人 (大声朗读屏幕文本)", "高对比度 (增强文字与边框对比)", "放大镜 (放大屏幕文本与控件)", "屏幕键盘 (使用鼠标键入密码)"],
+                            LockLang::ZhTw => ["朗讀程式", "高對比", "放大鏡", "螢幕小鍵盤"],
+                            LockLang::Ja => ["ナレーター", "ハイ コントラスト", "拡大鏡", "スクリーン キーボード"],
+                            LockLang::Ko => ["내레이터", "고대비", "돋보기", "화상 키보드"],
+                            LockLang::En => ["Narrator (Read text on screen aloud)", "High Contrast (Increase visual contrast)", "Magnifier (Make items on screen larger)", "On-Screen Keyboard (Type without keyboard)"],
+                        };
+                        for (i, lbl) in opts.iter().enumerate() {
+                            let ry = my + 56.0 + (i as f64) * 40.0;
+                            let cb = RectF { x: mx + 22.0, y: ry + 4.0, w: 16.0, h: 16.0 };
+                            draw_rounded_rect(f, cr, cb, 2.0);
+                            (f.set_rgba)(cr, 1.0, 1.0, 1.0, 1.0);
+                            (f.fill_preserve)(cr);
+                            (f.set_rgba)(cr, 0.30, 0.48, 0.68, 0.96);
+                            (f.set_lw)(cr, 1.1);
+                            (f.stroke)(cr);
+                            if p.ease_flags[i] {
+                                (f.set_rgba)(cr, 0.08, 0.44, 0.82, 0.98);
+                                (f.set_lw)(cr, 2.0);
+                                (f.move_to)(cr, cb.x + 3.0, cb.y + 8.0);
+                                (f.line_to)(cr, cb.x + 6.5, cb.y + 12.0);
+                                (f.line_to)(cr, cb.x + 13.0, cb.y + 4.0);
+                                (f.stroke)(cr);
+                            }
+                            draw_pango_text(f, cr, lbl, "Segoe UI, Microsoft YaHei, Sans 9.2", mx + 46.0, ry + 3.0, Some(340), (0.08, 0.14, 0.22, 0.98));
+                        }
+                        // OK / Cancel classic Win7 buttons
+                        let ok_rect = RectF { x: mx + mw - 186.0, y: my + mh - 44.0, w: 78.0, h: 28.0 };
+                        let can_rect = RectF { x: mx + mw - 98.0, y: my + mh - 44.0, w: 78.0, h: 28.0 };
+                        for (btn_r, lbl) in [(ok_rect, "OK"), (can_rect, "Cancel")] {
+                            draw_rounded_rect(f, cr, btn_r, 3.0);
+                            (f.set_rgba)(cr, 0.90, 0.94, 0.98, 0.98);
+                            (f.fill_preserve)(cr);
+                            (f.set_rgba)(cr, 0.44, 0.56, 0.70, 0.96);
+                            (f.set_lw)(cr, 1.0);
+                            (f.stroke)(cr);
+                            draw_pango_text(f, cr, lbl, "Segoe UI, Sans 9.0", btn_r.x + 20.0, btn_r.y + 5.0, Some(50), (0.08, 0.12, 0.18, 0.98));
+                        }
+                    }
+
                     (f.surf_flush)(surf);
                     let data_ptr = (f.get_data)(surf);
                     let stride = (f.get_stride)(surf) as usize;
@@ -2040,6 +2107,8 @@ struct LockApp {
     pointer_y: f64,
     btn_hovered: bool,
     btn_pressed: bool,
+    ease_open: bool,
+    ease_flags: [bool; 4],
     verifying: bool,
     error_msg: Option<String>,
     shm_seq: u64,
@@ -2079,6 +2148,8 @@ impl LockApp {
             pointer_y: 0.0,
             btn_hovered: false,
             btn_pressed: false,
+            ease_open: false,
+            ease_flags: [false; 4],
             verifying: false,
             error_msg: None,
             shm_seq: 0,
@@ -2149,6 +2220,8 @@ impl LockApp {
             error_msg: self.error_msg.as_deref(),
             clock_time: &clock_time,
             clock_date: &clock_date,
+            ease_open: self.ease_open,
+            ease_flags: self.ease_flags,
         };
         let pixels = render_lock_surface_pixels(&mut self.assets, &params);
 
@@ -2518,6 +2591,45 @@ impl Dispatch<wl_pointer::WlPointer, ()> for LockApp {
                 }
                 match btn_state {
                     WEnum::Value(wl_pointer::ButtonState::Pressed) => {
+                        if let Some(slot) = state.pointer_surface_idx.and_then(|i| state.surfaces.get(i)) {
+                            let layout = LockLayout::for_size(slot.width, slot.height);
+                            let px = state.pointer_x;
+                            let py = state.pointer_y;
+                            // LOG2-11: Toggle Ease of Access modal when clicking accessibility ring
+                            let a11y_x = layout.clock_badge.x + 20.0;
+                            let a11y_y = layout.clock_badge.y + layout.clock_badge.h * 0.5;
+                            if (px - a11y_x).hypot(py - a11y_y) <= 13.0 {
+                                state.ease_open = !state.ease_open;
+                                state.needs_redraw = true;
+                                return;
+                            }
+                            if state.ease_open {
+                                let mw = 408.0;
+                                let mh = 286.0;
+                                let mx = (slot.width as f64 - mw) * 0.5;
+                                let my = (slot.height as f64 - mh) * 0.5;
+                                if px >= mx && px <= mx + mw && py >= my && py <= my + mh {
+                                    for i in 0..4 {
+                                        let ry = my + 56.0 + (i as f64) * 40.0;
+                                        if py >= ry && py <= ry + 28.0 {
+                                            state.ease_flags[i] = !state.ease_flags[i];
+                                            state.needs_redraw = true;
+                                            return;
+                                        }
+                                    }
+                                    if py >= my + mh - 48.0 {
+                                        state.ease_open = false;
+                                        state.needs_redraw = true;
+                                        return;
+                                    }
+                                    return;
+                                } else {
+                                    state.ease_open = false;
+                                    state.needs_redraw = true;
+                                    return;
+                                }
+                            }
+                        }
                         if state.btn_hovered && !state.btn_pressed {
                             state.btn_pressed = true;
                             state.needs_redraw = true;

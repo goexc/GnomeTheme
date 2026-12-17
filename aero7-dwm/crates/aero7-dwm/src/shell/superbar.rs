@@ -10,16 +10,18 @@ use std::{
 
 use smithay::{
     backend::renderer::element::memory::MemoryRenderBuffer,
-    utils::{Logical, Size},
+    utils::Logical,
 };
 
 use crate::shell::{
+    atlas::load_atlas_sprite,
     cairo_util::{
-        draw_circle, draw_glass_text, draw_pango_aligned, draw_pango_text, path_rounded_rect,
-        render_to_memory_buffer,
+        cleartype_dpi, draw_argb32_surface, draw_circle, draw_glass_text, draw_pango_aligned,
+        draw_pango_text, path_rounded_rect, render_to_memory_buffer,
     },
     desktop::{CTX_MENU_W, CTX_PAD_Y, CTX_ROW_H, DESKTOP_CTX_ITEMS, DesktopContextMenu},
     i18n::{Lang, t},
+    icon_theme::load_theme_icon,
     settings::AeroSettings,
     taskbar_state::{
         PeekBarLayout, TaskbarGroupButton, TaskbarPopupMenu, TaskbarProgressKind,
@@ -160,22 +162,36 @@ impl ShellUiCache {
         }
     }
 
-    /// Render the Win7 Superbar overlay: grouped/stacked/pinned tiles + progress + tray icons + clock.
+    /// Render the Win7 Superbar overlay: grouped/stacked/pinned tiles + cursor-following Hot-Track + tray + clock.
+    #[allow(clippy::too_many_arguments)]
     pub fn taskbar_overlay(
         &mut self,
-        out_size: Size<i32, Logical>,
-        bar_y: i32,
-        bar_h: i32,
+        bar_rect: smithay::utils::Rectangle<i32, Logical>,
         settings: &AeroSettings,
         groups: &[TaskbarGroupButton],
         tray: &TrayRenderSummary,
+        pointer: smithay::utils::Point<f64, Logical>,
+        tile_hover_alpha: &std::collections::HashMap<String, f32>,
     ) -> Option<&MemoryRenderBuffer> {
         let (t_line, d_line, min_key) = format_clock_lines();
+        let bar_x = bar_rect.loc.x;
+        let bar_y = bar_rect.loc.y;
+        let w = bar_rect.size.w.max(52);
+        let h = bar_rect.size.h.max(36);
+        let vertical = settings.taskbar_edge.is_vertical();
+        // Quantize pointer X/Y to 4px buckets ONLY while inside a hovered tile so Hot-Track glides smoothly without idle churn
+        let hov_ptr_q = if groups.iter().any(|g| g.hovered) {
+            ((pointer.x / 4.0).round() as i32, (pointer.y / 4.0).round() as i32)
+        } else {
+            (-1, -1)
+        };
         let mut sig = format!(
-            "{}x{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|",
-            out_size.w,
-            bar_h,
+            "{}x{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|",
+            w,
+            h,
+            vertical as u8,
             min_key,
+            cleartype_dpi(),
             settings.small_icons as u8,
             tray.volume_pct,
             tray.muted as u8,
@@ -184,19 +200,22 @@ impl ShellUiCache {
             tray.battery_pct,
             tray.sni_count,
             tray.unread_notifications,
+            hov_ptr_q,
         );
         for g in groups {
+            let ha = tile_hover_alpha.get(&g.group_id).copied().unwrap_or(0.0);
             sig.push_str(&format!(
-                "{}:{}:{}:{}:{}:{}:{}:{}:{:.2}:{}|",
+                "{}:{}:{}:{}:{}:{}:{}:{}:{:.2}:{:.2}:{}|",
                 g.rect.loc.x,
+                g.rect.loc.y,
                 g.rect.size.w,
                 g.window_count(),
                 g.active as u8,
                 g.hovered as u8,
                 g.minimized_all as u8,
                 g.demands_attention as u8,
-                g.progress.kind as u8,
                 g.progress.fraction,
+                ha,
                 g.label
             ));
         }
@@ -204,16 +223,29 @@ impl ShellUiCache {
             return self.bar_buf.as_ref();
         }
 
-        let w = out_size.w.max(320);
-        let h = bar_h.max(36);
         let small = settings.small_icons;
 
         self.bar_buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
             for g in groups {
-                let bx = g.rect.loc.x as f64;
+                let bx = (g.rect.loc.x - bar_x).max(2) as f64;
                 let by = (g.rect.loc.y - bar_y).max(2) as f64;
                 let bw = g.rect.size.w as f64;
                 let bh = g.rect.size.h as f64;
+                let ha = tile_hover_alpha
+                    .get(&g.group_id)
+                    .copied()
+                    .unwrap_or(if g.hovered { 1.0 } else { 0.0 })
+                    .clamp(0.0, 1.0) as f64;
+
+                // Resolve real Aero7-Glass / BYOA icon once (cached in LRU) & sample live dominant RGB
+                let icon_sz_i = if small { 20 } else { 32 };
+                let icon_sz = icon_sz_i as f64;
+                let cached_icon = load_theme_icon(&g.app_id, icon_sz_i)
+                    .or_else(|| load_theme_icon(&g.label, icon_sz_i));
+                let eff_accent = cached_icon
+                    .as_ref()
+                    .map(|ic| ic.dominant_rgb)
+                    .unwrap_or(g.accent_rgb);
 
                 if g.is_running() {
                     // Win7 2-layer / 3-layer stacked tile edges on grouped buttons!
@@ -242,41 +274,63 @@ impl ShellUiCache {
                         bw
                     };
 
-                    // Tile fill color: orange attention flash / active sapphire glow / hover hot-track
+                    // Tile fill color: orange attention flash / active sapphire glow / smooth hover blend
                     let (fr, fg, fb, fa) = if g.demands_attention {
                         (0.98, 0.52, 0.12, 0.78)
                     } else if g.active {
-                        (0.76, 0.90, 1.0, 0.44)
-                    } else if g.hovered {
-                        (
-                            (g.accent_rgb.0 * 0.45 + 0.50).min(1.0),
-                            (g.accent_rgb.1 * 0.45 + 0.55).min(1.0),
-                            (g.accent_rgb.2 * 0.45 + 0.60).min(1.0),
-                            0.38,
-                        )
+                        (0.76, 0.90, 1.0, 0.44 + ha * 0.10)
                     } else if g.minimized_all {
-                        (0.32, 0.44, 0.58, 0.18)
+                        (0.32, 0.44, 0.58, 0.18 + ha * 0.16)
                     } else {
-                        (0.55, 0.72, 0.88, 0.24)
+                        (0.55, 0.72, 0.88, 0.24 + ha * 0.14)
                     };
 
                     path_rounded_rect(f, cr, bx, by, tile_w, bh, 3.0);
                     (f.set_rgba)(cr, fr, fg, fb, fa);
                     (f.fill_preserve)(cr);
-                    (f.set_rgba)(cr, 0.92, 0.97, 1.0, if g.active { 0.84 } else { 0.54 });
+                    (f.set_rgba)(cr, 0.92, 0.97, 1.0, if g.active { 0.84 } else { 0.54 + ha * 0.28 });
                     (f.set_lw)(cr, 1.1);
                     (f.stroke)(cr);
 
+                    // TB2-05 + TB2-07: Cursor-following multi-ring radial Hot-Track spotlight colored by live dominant RGB!
+                    if ha > 0.01 && !g.demands_attention {
+                        let hx = (pointer.x - bar_x as f64).clamp(bx + 8.0, bx + tile_w - 8.0);
+                        let hy = by + bh * 0.78;
+                        (f.save)(cr);
+                        path_rounded_rect(f, cr, bx + 1.0, by + 1.0, tile_w - 2.0, bh - 2.0, 2.5);
+                        (f.clip)(cr);
+                        for &(rad, strength) in &[(34.0, 0.18), (22.0, 0.26), (12.0, 0.34)] {
+                            draw_circle(
+                                f,
+                                cr,
+                                hx,
+                                hy,
+                                rad,
+                                (
+                                    (eff_accent.0 * 0.65 + 0.35).min(1.0),
+                                    (eff_accent.1 * 0.65 + 0.35).min(1.0),
+                                    (eff_accent.2 * 0.65 + 0.35).min(1.0),
+                                    strength * ha,
+                                ),
+                            );
+                        }
+                        (f.restore)(cr);
+                    }
+
                     // Top glossy half-specular highlight
                     path_rounded_rect(f, cr, bx + 1.5, by + 1.5, tile_w - 3.0, bh * 0.44, 2.0);
-                    (f.set_rgba)(cr, 1.0, 1.0, 1.0, if g.active { 0.28 } else { 0.14 });
+                    (f.set_rgba)(cr, 1.0, 1.0, 1.0, if g.active { 0.28 } else { 0.14 + ha * 0.10 });
                     (f.fill)(cr);
 
-                    // Taskbar Progress Bar overlay (Win7 green / amber paused / red error)
+                    // Taskbar Progress Bar overlay (TB2-19: Win7 green / amber paused / red error / indeterminate pulse)
                     if g.progress.kind != TaskbarProgressKind::None {
-                        let frac = g.progress.fraction.clamp(0.05, 1.0) as f64;
+                        let frac = if g.progress.kind == TaskbarProgressKind::Indeterminate {
+                            0.55
+                        } else {
+                            g.progress.fraction.clamp(0.05, 1.0) as f64
+                        };
                         let (pr, pg, pb) = match g.progress.kind {
-                            TaskbarProgressKind::Normal => (0.16, 0.82, 0.28),
+                            TaskbarProgressKind::Normal | TaskbarProgressKind::Indeterminate => (0.16, 0.82, 0.28),
                             TaskbarProgressKind::Paused => (0.94, 0.76, 0.14),
                             TaskbarProgressKind::Error => (0.92, 0.22, 0.18),
                             TaskbarProgressKind::None => (0.0, 0.0, 0.0),
@@ -286,70 +340,154 @@ impl ShellUiCache {
                         (f.fill)(cr);
                     }
                 } else {
-                    // M17.3 Pinned Unrunning Tile: subtle vertical glass edges + radial hot-track on hover
-                    if g.hovered {
-                        path_rounded_rect(f, cr, bx, by, bw, bh, 3.0);
-                        (f.set_rgba)(cr, g.accent_rgb.0, g.accent_rgb.1, g.accent_rgb.2, 0.34);
-                        (f.fill_preserve)(cr);
-                        (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.65);
-                        (f.set_lw)(cr, 1.0);
+                    // M17.3 + TB2-05/06/07: Pinned Unrunning Tile — cursor-following dominant-color Hot-Track + subtle vertical etched side lines (zero 4-sided box!)
+                    if ha > 0.01 {
+                        let hx = (pointer.x - bar_x as f64).clamp(bx + 8.0, bx + bw - 8.0);
+                        let hy = by + bh * 0.76;
+                        (f.save)(cr);
+                        path_rounded_rect(f, cr, bx + 1.0, by + 1.0, bw - 2.0, bh - 2.0, 3.0);
+                        (f.clip)(cr);
+                        for &(rad, strength) in &[(32.0, 0.16), (20.0, 0.26), (11.0, 0.34)] {
+                            draw_circle(f, cr, hx, hy, rad, (eff_accent.0, eff_accent.1, eff_accent.2, strength * ha));
+                        }
+                        (f.restore)(cr);
+                        (f.set_rgba)(cr, 0.94, 0.98, 1.0, 0.14 + ha * 0.38);
+                        (f.set_lw)(cr, 1.5);
+                        (f.move_to)(cr, bx + 0.8, by + 4.0);
+                        (f.line_to)(cr, bx + 0.8, by + bh - 4.0);
+                        (f.move_to)(cr, bx + bw - 0.8, by + 4.0);
+                        (f.line_to)(cr, bx + bw - 0.8, by + bh - 4.0);
                         (f.stroke)(cr);
                     } else {
-                        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.18);
+                        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.14);
                         (f.set_lw)(cr, 1.0);
-                        (f.move_to)(cr, bx + 0.5, by + 4.0);
-                        (f.line_to)(cr, bx + 0.5, by + bh - 4.0);
-                        (f.move_to)(cr, bx + bw - 0.5, by + 4.0);
-                        (f.line_to)(cr, bx + bw - 0.5, by + bh - 4.0);
+                        (f.move_to)(cr, bx + 0.5, by + 5.0);
+                        (f.line_to)(cr, bx + 0.5, by + bh - 5.0);
+                        (f.move_to)(cr, bx + bw - 0.5, by + 5.0);
+                        (f.line_to)(cr, bx + bw - 0.5, by + bh - 5.0);
                         (f.stroke)(cr);
                     }
                 }
 
-                // App icon badge inside tile
-                let icon_sz = if small { 20.0 } else { 26.0 };
+                // Real Aero7-Glass / BYOA app icon inside tile (graceful monogram fallback only if missing)
                 let (ix, iy) = if g.compact_icon_only {
                     (bx + (bw - icon_sz) * 0.5 - if g.window_count() >= 2 { 2.0 } else { 0.0 }, by + (bh - icon_sz) * 0.5)
                 } else {
-                    (bx + 8.0, by + (bh - icon_sz) * 0.5)
+                    (bx + 7.0, by + (bh - icon_sz) * 0.5)
                 };
-                path_rounded_rect(f, cr, ix, iy, icon_sz, icon_sz, 4.0);
-                (f.set_rgba)(cr, g.accent_rgb.0, g.accent_rgb.1, g.accent_rgb.2, 0.95);
-                (f.fill_preserve)(cr);
-                (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.78);
-                (f.set_lw)(cr, 1.0);
-                (f.stroke)(cr);
-                // Crisp monogram glyph inside icon tile
-                let mono: String = g.label.chars().take(1).collect::<String>().to_uppercase();
-                draw_pango_aligned(
-                    f,
-                    cr,
-                    &mono,
-                    if small { "Segoe UI, Sans Bold 8.5" } else { "Segoe UI, Sans Bold 10.5" },
-                    ix,
-                    iy + if small { 2.5 } else { 4.0 },
-                    icon_sz as i32,
-                    1,
-                    (1.0, 1.0, 1.0, 0.98),
-                );
+                if let Some(ref ic) = cached_icon {
+                    let draw_w = ic.w.min(icon_sz_i) as f64;
+                    let draw_h = ic.h.min(icon_sz_i) as f64;
+                    let ox = ix + (icon_sz - draw_w) * 0.5;
+                    let oy = iy + (icon_sz - draw_h) * 0.5;
+                    draw_argb32_surface(f, cr, ic.w, ic.h, &ic.argb, ox, oy, draw_w, draw_h, 1.0);
+                } else {
+                    let fb_sz = if small { 20.0 } else { 26.0 };
+                    let fx = ix + (icon_sz - fb_sz) * 0.5;
+                    let fy = iy + (icon_sz - fb_sz) * 0.5;
+                    path_rounded_rect(f, cr, fx, fy, fb_sz, fb_sz, 4.0);
+                    (f.set_rgba)(cr, eff_accent.0, eff_accent.1, eff_accent.2, 0.95);
+                    (f.fill_preserve)(cr);
+                    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.78);
+                    (f.set_lw)(cr, 1.0);
+                    (f.stroke)(cr);
+                    let mono: String = g.label.chars().take(1).collect::<String>().to_uppercase();
+                    draw_pango_aligned(
+                        f,
+                        cr,
+                        &mono,
+                        "Segoe UI, Sans Bold 9",
+                        fx,
+                        fy + if small { 2.0 } else { 4.0 },
+                        fb_sz as i32,
+                        1,
+                        (1.0, 1.0, 1.0, 0.98),
+                    );
+                }
 
-                // Label for NeverCombine / expanded tiles
+                // TB2-20: Bottom-right 16x16 Win7 Overlay Icon or numeric badge count!
+                if let Some(ref ov_name) = g.overlay_icon_name {
+                    if let Some(ov_ic) = load_theme_icon(ov_name, 16) {
+                        draw_argb32_surface(
+                            f,
+                            cr,
+                            ov_ic.w,
+                            ov_ic.h,
+                            &ov_ic.argb,
+                            ix + icon_sz - 14.0,
+                            iy + icon_sz - 14.0,
+                            16.0,
+                            16.0,
+                            1.0,
+                        );
+                    }
+                } else if g.overlay_badge_count > 0 {
+                    let bcx = ix + icon_sz - 5.0;
+                    let bcy = iy + icon_sz - 5.0;
+                    draw_circle(f, cr, bcx, bcy, 8.5, (0.98, 0.99, 1.0, 0.92));
+                    draw_circle(f, cr, bcx, bcy, 7.2, (0.86, 0.16, 0.12, 0.98));
+                    let btxt = if g.overlay_badge_count > 99 {
+                        "99+".to_string()
+                    } else {
+                        g.overlay_badge_count.to_string()
+                    };
+                    draw_pango_aligned(
+                        f,
+                        cr,
+                        &btxt,
+                        "Segoe UI, Sans Bold 7",
+                        bcx - 8.0,
+                        bcy - 5.5,
+                        16,
+                        1,
+                        (1.0, 1.0, 1.0, 0.99),
+                    );
+                }
+
+                // Label for NeverCombine / expanded tiles (ADR-0003 pure 9pt @ ClearType DPI)
                 if !g.compact_icon_only && g.rect.size.w >= 92 {
                     draw_glass_text(
                         f,
                         cr,
                         &g.label,
-                        "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.2",
-                        ix + icon_sz + 7.0,
+                        "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+                        ix + icon_sz + 6.0,
                         by + (bh - 18.0) * 0.5,
-                        (g.rect.size.w - icon_sz as i32 - 22).max(28),
+                        (g.rect.size.w - icon_sz as i32 - 20).max(28),
                         0,
                     );
                 }
             }
 
             // ================================================================
-            // Win7 System Tray (Chevron ^ | Power | Network | Volume | Clock)
+            // Win7 System Tray (Horizontal Bottom/Top OR Vertical Left/Right)
             // ================================================================
+            if vertical {
+                let cx = w as f64 * 0.5;
+                let chev_cy = (h - 166) as f64;
+                let pwr_cy = (h - 137) as f64;
+                let net_cy = (h - 107) as f64;
+                let vol_cy = (h - 77) as f64;
+                for (key, yc) in [
+                    ("tray_chevron", chev_cy),
+                    (if tray.has_battery { "tray_battery" } else { "tray_action_center" }, pwr_cy),
+                    (if tray.net_wifi { "tray_network_wifi" } else { "tray_network_wired" }, net_cy),
+                    (if tray.muted || tray.volume_pct == 0 { "tray_volume_muted" } else { "tray_volume_high" }, vol_cy),
+                ] {
+                    if let Some(sp) = load_atlas_sprite(key, 20, 20) {
+                        draw_argb32_surface(f, cr, sp.w, sp.h, &sp.argb, cx - 10.0, yc - 10.0, 20.0, 20.0, 0.96);
+                    }
+                }
+                draw_glass_text(f, cr, &t_line, "Segoe UI, Sans 9", 2.0, (h - 58) as f64, w - 4, 1);
+                draw_glass_text(f, cr, &d_line, "Segoe UI, Sans 7.2", 2.0, (h - 38) as f64, w - 4, 1);
+                // Bottom horizontal Show Desktop glass strip (15px tall)
+                (f.set_rgba)(cr, 0.92, 0.97, 1.0, 0.56);
+                (f.set_lw)(cr, 1.0);
+                (f.move_to)(cr, 2.0, (h - 15) as f64);
+                (f.line_to)(cr, (w - 2) as f64, (h - 15) as f64);
+                (f.stroke)(cr);
+                return;
+            }
             let cy = h as f64 * 0.5;
             let clock_x0 = (w - 108).max(160) as f64;
             let vol_cx = clock_x0 - 15.0;
@@ -358,18 +496,25 @@ impl ShellUiCache {
             let chev_cx = pwr_cx - 28.0;
 
             // 1. Overflow chevron `^` + subtle SNI count dot
-            (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.90);
-            (f.set_lw)(cr, 1.8);
-            (f.move_to)(cr, chev_cx - 4.5, cy + 2.0);
-            (f.line_to)(cr, chev_cx, cy - 3.0);
-            (f.line_to)(cr, chev_cx + 4.5, cy + 2.0);
-            (f.stroke)(cr);
+            if let Some(sp) = load_atlas_sprite("tray_chevron", 20, 20) {
+                draw_argb32_surface(f, cr, sp.w, sp.h, &sp.argb, chev_cx - 10.0, cy - 10.0, 20.0, 20.0, 0.96);
+            } else {
+                (f.set_rgba)(cr, 0.96, 0.99, 1.0, 0.90);
+                (f.set_lw)(cr, 1.8);
+                (f.move_to)(cr, chev_cx - 4.5, cy + 2.0);
+                (f.line_to)(cr, chev_cx, cy - 3.0);
+                (f.line_to)(cr, chev_cx + 4.5, cy + 2.0);
+                (f.stroke)(cr);
+            }
             if tray.sni_count > 0 {
                 draw_circle(f, cr, chev_cx + 6.5, cy - 5.5, 3.0, (0.28, 0.84, 1.0, 0.95));
             }
 
-            // 2. Power / Action Center icon (Battery or Flag + unread dot)
-            if tray.has_battery {
+            // 2. Power / Action Center icon (Atlas white-glyph sprite + unread badge)
+            let pwr_key = if tray.has_battery { "tray_battery" } else { "tray_action_center" };
+            if let Some(sp) = load_atlas_sprite(pwr_key, 20, 20) {
+                draw_argb32_surface(f, cr, sp.w, sp.h, &sp.argb, pwr_cx - 10.0, cy - 10.0, 20.0, 20.0, 0.96);
+            } else if tray.has_battery {
                 (f.rect)(cr, pwr_cx - 5.0, cy - 6.0, 10.0, 13.0);
                 (f.set_rgba)(cr, 0.95, 0.98, 1.0, 0.90);
                 (f.set_lw)(cr, 1.3);
@@ -381,7 +526,6 @@ impl ShellUiCache {
                 (f.set_rgba)(cr, 0.45, 0.96, 0.55, 0.95);
                 (f.fill)(cr);
             } else {
-                // Classic Win7 Action Center little flag
                 (f.set_rgba)(cr, 0.95, 0.98, 1.0, 0.92);
                 (f.set_lw)(cr, 1.5);
                 (f.move_to)(cr, pwr_cx - 4.5, cy + 7.0);
@@ -395,8 +539,12 @@ impl ShellUiCache {
                 draw_circle(f, cr, pwr_cx + 6.0, cy + 5.0, 3.5, (1.0, 0.72, 0.14, 0.98));
             }
 
-            // 3. Network icon (4 Wi-Fi signal bars or Ethernet monitor glyph)
-            if tray.net_wifi {
+            // 3. Network icon (Atlas white-glyph Ethernet/Wi-Fi sprite)
+            let net_key = if tray.net_wifi { "tray_network_wifi" } else { "tray_network_wired" };
+            if let Some(sp) = load_atlas_sprite(net_key, 20, 20) {
+                let net_a = if tray.net_connected { 0.96 } else { 0.55 };
+                draw_argb32_surface(f, cr, sp.w, sp.h, &sp.argb, net_cx - 10.0, cy - 10.0, 20.0, 20.0, net_a);
+            } else if tray.net_wifi {
                 for i in 0..4 {
                     let bh = 3.5 + (i as f64) * 2.8;
                     (f.rect)(cr, net_cx - 8.5 + (i as f64) * 4.5, cy + 6.5 - bh, 3.0, bh);
@@ -415,43 +563,48 @@ impl ShellUiCache {
                 draw_circle(f, cr, net_cx + 6.0, cy + 5.0, 3.5, (0.94, 0.24, 0.18, 0.98));
             }
 
-            // 4. Volume Speaker icon + sound wave arcs (or crimson muted X)
-            (f.set_rgba)(cr, 0.95, 0.99, 1.0, 0.94);
-            (f.rect)(cr, vol_cx - 8.0, cy - 3.0, 4.5, 6.0);
-            (f.fill)(cr);
-            (f.move_to)(cr, vol_cx - 3.5, cy - 3.0);
-            (f.line_to)(cr, vol_cx + 1.5, cy - 7.0);
-            (f.line_to)(cr, vol_cx + 1.5, cy + 7.0);
-            (f.line_to)(cr, vol_cx - 3.5, cy + 3.0);
-            (f.close_path)(cr);
-            (f.fill)(cr);
-            if tray.muted || tray.volume_pct == 0 {
-                (f.set_rgba)(cr, 1.0, 0.30, 0.24, 0.98);
-                (f.set_lw)(cr, 1.8);
-                (f.move_to)(cr, vol_cx + 4.0, cy - 3.5);
-                (f.line_to)(cr, vol_cx + 9.5, cy + 3.5);
-                (f.move_to)(cr, vol_cx + 9.5, cy - 3.5);
-                (f.line_to)(cr, vol_cx + 4.0, cy + 3.5);
-                (f.stroke)(cr);
+            // 4. Volume Speaker icon (Atlas white-glyph speaker sprite)
+            let vol_key = if tray.muted || tray.volume_pct == 0 { "tray_volume_muted" } else { "tray_volume_high" };
+            if let Some(sp) = load_atlas_sprite(vol_key, 20, 20) {
+                draw_argb32_surface(f, cr, sp.w, sp.h, &sp.argb, vol_cx - 10.0, cy - 10.0, 20.0, 20.0, 0.96);
             } else {
-                (f.set_rgba)(cr, 0.92, 0.97, 1.0, 0.88);
-                (f.set_lw)(cr, 1.4);
-                (f.new_sub_path)(cr);
-                (f.arc)(cr, vol_cx + 1.5, cy, 4.2, -0.7, 0.7);
-                (f.stroke)(cr);
-                if tray.volume_pct >= 45 {
-                    (f.new_sub_path)(cr);
-                    (f.arc)(cr, vol_cx + 1.5, cy, 7.5, -0.75, 0.75);
+                (f.set_rgba)(cr, 0.95, 0.99, 1.0, 0.94);
+                (f.rect)(cr, vol_cx - 8.0, cy - 3.0, 4.5, 6.0);
+                (f.fill)(cr);
+                (f.move_to)(cr, vol_cx - 3.5, cy - 3.0);
+                (f.line_to)(cr, vol_cx + 1.5, cy - 7.0);
+                (f.line_to)(cr, vol_cx + 1.5, cy + 7.0);
+                (f.line_to)(cr, vol_cx - 3.5, cy + 3.0);
+                (f.close_path)(cr);
+                (f.fill)(cr);
+                if tray.muted || tray.volume_pct == 0 {
+                    (f.set_rgba)(cr, 1.0, 0.30, 0.24, 0.98);
+                    (f.set_lw)(cr, 1.8);
+                    (f.move_to)(cr, vol_cx + 4.0, cy - 3.5);
+                    (f.line_to)(cr, vol_cx + 9.5, cy + 3.5);
+                    (f.move_to)(cr, vol_cx + 9.5, cy - 3.5);
+                    (f.line_to)(cr, vol_cx + 4.0, cy + 3.5);
                     (f.stroke)(cr);
+                } else {
+                    (f.set_rgba)(cr, 0.92, 0.97, 1.0, 0.88);
+                    (f.set_lw)(cr, 1.4);
+                    (f.new_sub_path)(cr);
+                    (f.arc)(cr, vol_cx + 1.5, cy, 4.2, -0.7, 0.7);
+                    (f.stroke)(cr);
+                    if tray.volume_pct >= 45 {
+                        (f.new_sub_path)(cr);
+                        (f.arc)(cr, vol_cx + 1.5, cy, 7.5, -0.75, 0.75);
+                        (f.stroke)(cr);
+                    }
                 }
             }
 
-            // 5. Win7 2-line System Clock (or 1-line in small-icons mode)
+            // 5. Win7 2-line System Clock (ADR-0003 pure 9pt @ ClearType 120 DPI)
             if small {
-                draw_glass_text(f, cr, &t_line, "Segoe UI, Sans 9.5", clock_x0, cy - 9.0, 88, 1);
+                draw_glass_text(f, cr, &t_line, "Segoe UI, Sans 9", clock_x0, cy - 9.0, 88, 1);
             } else {
-                draw_glass_text(f, cr, &t_line, "Segoe UI, Sans 9.5", clock_x0, 7.0, 88, 1);
-                draw_glass_text(f, cr, &d_line, "Segoe UI, Sans 8.8", clock_x0, 25.0, 88, 1);
+                draw_glass_text(f, cr, &t_line, "Segoe UI, Sans 9", clock_x0, 5.0, 88, 1);
+                draw_glass_text(f, cr, &d_line, "Segoe UI, Sans 8.5", clock_x0, 24.0, 88, 1);
             }
         });
 
@@ -466,8 +619,8 @@ impl ShellUiCache {
         mpris_playing: bool,
     ) -> Option<&MemoryRenderBuffer> {
         let mut sig = format!(
-            "{}x{}|{}|",
-            layout.bar_rect.size.w, layout.bar_rect.size.h, mpris_playing as u8
+            "{}x{}|{}|{}|",
+            layout.bar_rect.size.w, layout.bar_rect.size.h, layout.compact_list as u8, mpris_playing as u8
         );
         for c in &layout.cards {
             sig.push_str(&format!(

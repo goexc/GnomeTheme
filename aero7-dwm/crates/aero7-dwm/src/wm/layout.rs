@@ -141,9 +141,10 @@ impl Aero7DwmState {
         self.mark_dirty();
     }
 
-    /// Apply a Win7 `Win+P` Projection Mode across connected outputs.
+    /// Apply a Win7 `Win+P` Projection Mode across connected outputs (flags KMS backend to toggle CRTCs).
     pub fn apply_projection_mode(&mut self, mode: ProjectionMode) {
         self.shell.winp.current_mode = mode;
+        self.projection_dirty = true;
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         match mode {
             ProjectionMode::Duplicate => {
@@ -156,8 +157,32 @@ impl Aero7DwmState {
                 self.relayout_outputs();
             }
         }
-        info!(?mode, outputs = outputs.len(), "Applied Win+P projection mode");
+        info!(?mode, outputs = outputs.len(), "Applied Win+P projection mode (CRTC sync queued)");
         self.mark_dirty();
+    }
+
+    /// Migrate any windows whose center falls outside all currently mapped outputs back onto the primary output.
+    pub fn migrate_orphaned_windows_to_primary(&mut self) {
+        let rects = self.all_output_rects();
+        let Some(primary) = rects.first().copied() else {
+            return;
+        };
+        let wins: Vec<Window> = self.space.elements().cloned().collect();
+        for win in wins {
+            let Some(loc) = self.space.element_location(&win) else {
+                continue;
+            };
+            let sz = win.geometry().size;
+            let center = Point::from((loc.x + sz.w / 2, loc.y + sz.h / 2));
+            if !rects.iter().any(|r| r.contains(center)) {
+                let nx = primary.loc.x + 80;
+                let ny = primary.loc.y + 64;
+                self.space.map_element(win.clone(), (nx, ny), false);
+                if let Some(x11) = win.x11_surface() {
+                    let _ = x11.configure(Rectangle::new(Point::from((nx, ny)), sz));
+                }
+            }
+        }
     }
 
     /// Win7 Taskbar Menu: Cascade all non-minimized windows neatly across work area.

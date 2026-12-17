@@ -12,7 +12,7 @@ use smithay::{
 };
 
 use crate::{
-    config::{AERO_TASKBAR_H_PX, SsdFrameGeometry, SsdHitRegion},
+    config::{SsdFrameGeometry, SsdHitRegion},
     render::anim::WindowAnim,
     state::Aero7DwmState,
     wm::AeroWindowKey,
@@ -139,23 +139,23 @@ impl Aero7DwmState {
             .map(|m| m.minimized)
             .unwrap_or(false);
 
-        let out_h = self.primary_output_size().h;
         if let Some(ref k) = target_key {
+            let slot = if was_minimized {
+                Some(self.taskbar_slot_rect_for_window(k))
+            } else {
+                None
+            };
             if let Some(meta) = self.window_meta.get_mut(k) {
                 meta.minimized = false;
-                if was_minimized {
+                if let Some(slot_rect) = slot {
                     let cur_loc = self
                         .space
                         .element_location(window)
                         .unwrap_or_else(|| Point::from((140, 100)));
                     let cur_sz = window.geometry().size;
-                    let slot = Rectangle::new(
-                        Point::from((120, out_h - AERO_TASKBAR_H_PX)),
-                        Size::from((160, 40)),
-                    );
                     meta.anim = Some(WindowAnim::minimize(
                         Rectangle::new(cur_loc, cur_sz),
-                        slot,
+                        slot_rect,
                         false,
                     ));
                 }
@@ -248,7 +248,7 @@ impl Aero7DwmState {
             } else {
                 Size::from((640, 420))
             };
-            let geo = SsdFrameGeometry::from_client_rect(loc, size);
+            let geo = SsdFrameGeometry::from_client_rect_ex(loc, size, self.is_window_maximized(win));
             let region = if self.window_uses_ssd(win) {
                 geo.hit_test(pt)
             } else if geo

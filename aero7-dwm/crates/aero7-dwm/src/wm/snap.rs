@@ -10,13 +10,87 @@ use smithay::{
 use tracing::info;
 
 use crate::{
-    config::{AERO_BEZEL_PX, AERO_TITLEBAR_H_PX},
-    render::anim::{AeroSnapZone, WindowAnim},
+    config::{AERO_BEZEL_PX, AERO_TITLEBAR_H_PX, SsdFrameGeometry},
+    render::anim::{AeroSnapZone, SnapRippleEffect, WindowAnim},
     state::Aero7DwmState,
-    wm::AeroWindowKey,
+    wm::{ActiveWindowDrag, AeroWindowKey},
 };
 
 impl Aero7DwmState {
+    /// M-99-4 DWM2-20/22: Begin an interactive window drag capturing maximized/snapped state,
+    /// horizontal cursor grab ratio (`cursor_ratio_x`), and live Aero Shake detector.
+    pub fn begin_window_drag(&mut self, window: smithay::desktop::Window) {
+        let Some(start_loc) = self.space.element_location(&window) else {
+            return;
+        };
+        let key = Self::window_key(&window);
+        let (is_max, is_snapped, uses_ssd) = key
+            .as_ref()
+            .and_then(|k| self.window_meta.get(k))
+            .map(|m| (m.maximized, m.snapped.is_some(), m.uses_ssd))
+            .unwrap_or((false, false, false));
+        let sz = window.geometry().size;
+        let outer = if uses_ssd {
+            SsdFrameGeometry::from_client_rect_ex(start_loc, sz, is_max).outer
+        } else {
+            Rectangle::new(start_loc, sz)
+        };
+        let ratio = if outer.size.w > 1 {
+            (self.pointer_location.x - outer.loc.x as f64) / outer.size.w as f64
+        } else {
+            0.5
+        };
+        self.active_drag = Some(ActiveWindowDrag::new(
+            window,
+            self.pointer_location,
+            start_loc,
+            is_max || is_snapped,
+            ratio,
+        ));
+    }
+
+    /// M-99-4 DWM2-21: Win7 Vertical Aero Stretch (double-click top/bottom SSD resize edge).
+    /// Stretches window to full work-area height keeping X and Width untouched, or restores on second double-click.
+    pub fn toggle_vertical_stretch_window(&mut self, window: &smithay::desktop::Window) {
+        let Some(key) = Self::window_key(window) else {
+            return;
+        };
+        let is_max = self.window_meta.get(&key).map(|m| m.maximized).unwrap_or(false);
+        if is_max {
+            return;
+        }
+        if let Some(prev) = self
+            .window_meta
+            .get_mut(&key)
+            .and_then(|m| m.pre_vertical_stretch.take())
+        {
+            self.apply_window_rect(window, prev, false, None);
+            info!(?prev, "Aero Vertical Stretch restored");
+            return;
+        }
+        let out_geo = self
+            .output_for_window(window)
+            .and_then(|o| self.space.output_geometry(&o))
+            .unwrap_or_else(|| Rectangle::from_size(self.primary_output_size()));
+        let cur_loc = self.space.element_location(window).unwrap_or_else(|| Point::from((120, 96)));
+        let cur_sz = window.geometry().size;
+        let uses_ssd = self.window_uses_ssd(window);
+        let (work_y, work_h) = self
+            .shell
+            .superbar
+            .work_area_y(out_geo.size, &self.shell.settings);
+        let top_h = if uses_ssd { AERO_TITLEBAR_H_PX } else { 0 };
+        let bezel = if uses_ssd { AERO_BEZEL_PX } else { 0 };
+        if let Some(meta) = self.window_meta.get_mut(&key) {
+            meta.pre_vertical_stretch = Some(Rectangle::new(cur_loc, cur_sz));
+        }
+        let target = Rectangle::new(
+            Point::from((cur_loc.x, out_geo.loc.y + work_y + top_h)),
+            Size::from((cur_sz.w.max(240), (work_h - top_h - bezel).max(200))),
+        );
+        self.apply_window_rect(window, target, false, None);
+        info!(?target, "Aero Vertical Stretch applied");
+    }
     pub fn snap_window(&mut self, window: &smithay::desktop::Window, zone: AeroSnapZone) {
         let out_geo = self
             .output_for_window(window)
@@ -43,14 +117,23 @@ impl Aero7DwmState {
                 )
             }
             AeroSnapZone::Maximize => Rectangle::new(
-                Point::from((bezel, work_y + top_h)),
-                Size::from(((out_geo.size.w - bezel * 2).max(320), (work_h - top_h - bezel).max(200))),
+                Point::from((0, work_y + top_h)),
+                Size::from((out_geo.size.w.max(320), (work_h - top_h).max(200))),
             ),
         };
         target.loc += out_geo.loc;
         let is_max = zone == AeroSnapZone::Maximize;
+        let ripple_center = match zone {
+            AeroSnapZone::LeftHalf => Point::from((out_geo.loc.x + 12, out_geo.loc.y + work_y + work_h / 2)),
+            AeroSnapZone::RightHalf => Point::from((out_geo.loc.x + out_geo.size.w - 12, out_geo.loc.y + work_y + work_h / 2)),
+            AeroSnapZone::Maximize => Point::from((out_geo.loc.x + out_geo.size.w / 2, out_geo.loc.y + work_y + 12)),
+        };
+        if self.snap_ripples.len() >= 4 {
+            self.snap_ripples.remove(0);
+        }
+        self.snap_ripples.push(SnapRippleEffect::new(ripple_center));
         self.apply_window_rect(window, target, is_max, if is_max { None } else { Some(zone) });
-        info!(?zone, ?target, "Aero Snap applied with 200ms DWM morph");
+        info!(?zone, ?target, "Aero Snap applied with 210ms DWM morph & glass ripple");
     }
 
     pub fn toggle_maximize_window(&mut self, window: &smithay::desktop::Window) {
@@ -64,6 +147,7 @@ impl Aero7DwmState {
             .unwrap_or(false);
         if !is_max {
             self.snap_window(window, AeroSnapZone::Maximize);
+            crate::shell::flyouts::play_aero7_sound("window-maximize");
         } else {
             let restore = self
                 .window_meta
@@ -71,7 +155,8 @@ impl Aero7DwmState {
                 .and_then(|m| m.saved_rect.take())
                 .unwrap_or_else(|| Rectangle::new(Point::from((140, 100)), Size::from((920, 600))));
             self.apply_window_rect(window, restore, false, None);
-            info!(?restore, "Window restored with 200ms DWM morph");
+            crate::shell::flyouts::play_aero7_sound("window-unmaximize");
+            info!(?restore, "Window restored with 185ms DWM morph");
         }
     }
 
@@ -103,13 +188,8 @@ impl Aero7DwmState {
             .element_location(window)
             .unwrap_or_else(|| Point::from((120, 96)));
         let cur_sz = window.geometry().size;
-        let out = self.primary_output_size();
-        let bar = self.shell.superbar.bar_rect(out, &self.shell.settings);
-        let slot = Rectangle::new(
-            Point::from((120, bar.loc.y)),
-            Size::from((150, bar.size.h.max(32))),
-        );
         if let Some(k) = Self::window_key(window) {
+            let slot = self.taskbar_slot_rect_for_window(&k);
             let meta = self.window_meta.entry(k).or_default();
             meta.minimized = true;
             meta.anim = Some(WindowAnim::minimize(
@@ -128,6 +208,7 @@ impl Aero7DwmState {
             let surf = next.and_then(|w| Self::window_wl_surface(&w));
             kbd.set_focus(self, surf, SERIAL_COUNTER.next_serial());
         }
+        crate::shell::flyouts::play_aero7_sound("window-minimize");
         self.mark_dirty();
     }
 
@@ -284,12 +365,14 @@ impl Aero7DwmState {
         if n == 0 {
             return;
         }
+        // DWM2-25: Include Desktop 3D card at the back of the Flip 3D carousel (`n + 1` slots).
+        let deck_len = n + 1;
         if self.flip3d.active {
-            self.flip3d.cycle(1, n);
+            self.flip3d.cycle(1, deck_len);
         } else {
             self.shell.close_all_popups();
-            self.flip3d.open(n);
-            info!(windows = n, "Opened hardware 3D Perspective Flip 3D");
+            self.flip3d.open(deck_len);
+            info!(windows = n, deck_len, "Opened hardware 3D Perspective Flip 3D (with Desktop card)");
         }
         self.mark_dirty();
     }
@@ -299,9 +382,14 @@ impl Aero7DwmState {
             return;
         }
         let all: Vec<_> = self.space.elements().cloned().collect();
-        let chosen = all.get(self.flip3d.selected_idx).cloned();
+        let idx = self.flip3d.selected_idx;
         self.flip3d.close();
-        if let Some(w) = chosen {
+        if idx >= all.len() {
+            // Desktop card selected -> Show Desktop!
+            if !self.show_desktop_active {
+                self.toggle_show_desktop();
+            }
+        } else if let Some(w) = all.get(idx).cloned() {
             self.focus_window(&w, serial);
         }
         self.mark_dirty();

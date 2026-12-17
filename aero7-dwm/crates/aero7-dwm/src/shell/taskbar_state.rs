@@ -5,7 +5,7 @@
 //! - Multi-Window Aero Peek Thumbnail Bar Geometry, Close `x`, MPRIS Controls & Wireframe Target
 //! - Right-Click Jump List (recent files from `recently-used.xbel` + tasks) & Taskbar Context Menu
 
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
@@ -25,6 +25,7 @@ pub enum TaskbarProgressKind {
     Normal,
     Paused,
     Error,
+    Indeterminate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,6 +71,8 @@ pub struct LiveWindowInfo {
     pub minimized: bool,
     pub progress: TaskbarProgress,
     pub demands_attention: bool,
+    pub overlay_badge_count: u32,
+    pub overlay_icon_name: Option<String>,
 }
 
 /// One visual tile rendered on the Win7 Superbar (pinned unrunning, single window, or stacked group).
@@ -86,6 +89,8 @@ pub struct TaskbarGroupButton {
     pub hovered: bool,
     pub demands_attention: bool,
     pub progress: TaskbarProgress,
+    pub overlay_badge_count: u32,
+    pub overlay_icon_name: Option<String>,
     pub accent_rgb: (f64, f64, f64),
     pub rect: Rectangle<i32, Logical>,
     pub compact_icon_only: bool,
@@ -136,13 +141,14 @@ pub struct PeekCardLayout {
     pub close_hovered: bool,
 }
 
-/// Geometry of the full Aero Peek thumbnail bar (1..N cards + optional MPRIS row).
+/// Geometry of the full Aero Peek thumbnail bar (1..N cards + optional MPRIS row, or >6 compact list).
 #[derive(Debug, Clone)]
 pub struct PeekBarLayout {
     #[allow(dead_code)]
     pub group_id: String,
     pub bar_rect: Rectangle<i32, Logical>,
     pub cards: Vec<PeekCardLayout>,
+    pub compact_list: bool,
     pub mpris_prev: Option<Rectangle<i32, Logical>>,
     pub mpris_play: Option<Rectangle<i32, Logical>>,
     pub mpris_next: Option<Rectangle<i32, Logical>>,
@@ -171,23 +177,91 @@ impl PeekBarLayout {
         if anchor.windows.is_empty() {
             return None;
         }
-        let max_cards = anchor.windows.len().min(5);
+        // TB2-17: Auto-switch to Win7 compact vertical text+icon+close list when >6 windows are open!
+        let compact_list = anchor.windows.len() > 6;
+        let pad = 10;
+        let p = Point::from((pointer.x.floor() as i32, pointer.y.floor() as i32));
+
+        if compact_list {
+            let list_w = 276;
+            let row_h = 28;
+            let visible_rows = anchor.windows.len().min(12);
+            let total_w = list_w + pad * 2;
+            let total_h = pad * 2 + (visible_rows as i32) * row_h;
+            let (bx, by) = match edge {
+                TaskbarEdge::Bottom => (
+                    (anchor.rect.loc.x).clamp(8, (out_size.w - total_w - 8).max(8)),
+                    (bar_rect.loc.y - total_h - 8).max(12),
+                ),
+                TaskbarEdge::Top => (
+                    (anchor.rect.loc.x).clamp(8, (out_size.w - total_w - 8).max(8)),
+                    (bar_rect.loc.y + bar_rect.size.h + 8).min((out_size.h - total_h - 12).max(12)),
+                ),
+                TaskbarEdge::Left => (
+                    (bar_rect.loc.x + bar_rect.size.w + 8).min((out_size.w - total_w - 8).max(8)),
+                    (anchor.rect.loc.y).clamp(12, (out_size.h - total_h - 12).max(12)),
+                ),
+                TaskbarEdge::Right => (
+                    (bar_rect.loc.x - total_w - 8).max(8),
+                    (anchor.rect.loc.y).clamp(12, (out_size.h - total_h - 12).max(12)),
+                ),
+            };
+            let panel_rect = Rectangle::new(Point::from((bx, by)), Size::from((total_w, total_h)));
+            let mut cards = Vec::with_capacity(visible_rows);
+            for i in 0..visible_rows {
+                let ry = by + pad + (i as i32) * row_h;
+                let card_rect = Rectangle::new(Point::from((bx + pad, ry)), Size::from((list_w, row_h)));
+                let close_rect = Rectangle::new(Point::from((bx + pad + list_w - 22, ry + 5)), Size::from((18, 18)));
+                let title = anchor.window_titles.get(i).cloned().unwrap_or_else(|| anchor.label.clone());
+                cards.push(PeekCardLayout {
+                    key: anchor.windows[i].clone(),
+                    title,
+                    card_rect,
+                    thumb_rect: Rectangle::from_size(Size::from((0, 0))),
+                    close_rect,
+                    hovered: card_rect.contains(p),
+                    close_hovered: close_rect.contains(p),
+                });
+            }
+            return Some(Self {
+                group_id: anchor.group_id.clone(),
+                bar_rect: panel_rect,
+                cards,
+                compact_list: true,
+                mpris_prev: None,
+                mpris_play: None,
+                mpris_next: None,
+            });
+        }
+
+        let max_cards = anchor.windows.len().min(6);
         let card_w = if max_cards >= 4 { 206 } else { 228 };
         let card_h = 160;
-        let pad = 10;
         let gap = 8;
         let mpris_h = if has_mpris { 32 } else { 0 };
         let total_w = pad * 2 + (max_cards as i32) * card_w + ((max_cards as i32) - 1) * gap;
         let total_h = pad * 2 + card_h + mpris_h;
 
         let anchor_cx = anchor.rect.loc.x + anchor.rect.size.w / 2;
-        let bx = (anchor_cx - total_w / 2).clamp(8, (out_size.w - total_w - 8).max(8));
-        let by = match edge {
-            TaskbarEdge::Bottom => (bar_rect.loc.y - total_h - 8).max(12),
-            TaskbarEdge::Top => (bar_rect.loc.y + bar_rect.size.h + 8).min((out_size.h - total_h - 12).max(12)),
+        let (bx, by) = match edge {
+            TaskbarEdge::Bottom => (
+                (anchor_cx - total_w / 2).clamp(8, (out_size.w - total_w - 8).max(8)),
+                (bar_rect.loc.y - total_h - 8).max(12),
+            ),
+            TaskbarEdge::Top => (
+                (anchor_cx - total_w / 2).clamp(8, (out_size.w - total_w - 8).max(8)),
+                (bar_rect.loc.y + bar_rect.size.h + 8).min((out_size.h - total_h - 12).max(12)),
+            ),
+            TaskbarEdge::Left => (
+                (bar_rect.loc.x + bar_rect.size.w + 8).min((out_size.w - total_w - 8).max(8)),
+                (anchor.rect.loc.y).clamp(12, (out_size.h - total_h - 12).max(12)),
+            ),
+            TaskbarEdge::Right => (
+                (bar_rect.loc.x - total_w - 8).max(8),
+                (anchor.rect.loc.y).clamp(12, (out_size.h - total_h - 12).max(12)),
+            ),
         };
         let panel_rect = Rectangle::new(Point::from((bx, by)), Size::from((total_w, total_h)));
-        let p = Point::from((pointer.x.floor() as i32, pointer.y.floor() as i32));
 
         let mut cards = Vec::with_capacity(max_cards);
         for i in 0..max_cards {
@@ -234,6 +308,7 @@ impl PeekBarLayout {
             group_id: anchor.group_id.clone(),
             bar_rect: panel_rect,
             cards,
+            compact_list: false,
             mpris_prev,
             mpris_play,
             mpris_next,
@@ -323,7 +398,7 @@ impl TaskbarPopupMenu {
         let lang = settings.language;
         let dock_key = match settings.taskbar_edge {
             TaskbarEdge::Bottom => "tb.dock_top",
-            TaskbarEdge::Top => "tb.dock_bottom",
+            TaskbarEdge::Top | TaskbarEdge::Left | TaskbarEdge::Right => "tb.dock_bottom",
         };
         let items = vec![
             TaskbarMenuItem { label: t(lang, "tb.cascade").into(), action: Some(TaskbarMenuAction::CascadeWindows), checked: false, is_header: false },
@@ -414,10 +489,23 @@ impl TaskbarPopupMenu {
     ) -> Self {
         let h = Self::PAD_Y * 2 + (items.len() as i32) * Self::ROW_H;
         let bar_h = settings.effective_taskbar_height();
-        let x = (pt.x.round() as i32).clamp(6, (out_size.w - w - 6).max(6));
-        let y = match settings.taskbar_edge {
-            TaskbarEdge::Bottom => (out_size.h - bar_h - h - 6).max(8),
-            TaskbarEdge::Top => (bar_h + 6).min((out_size.h - h - 8).max(8)),
+        let (x, y) = match settings.taskbar_edge {
+            TaskbarEdge::Bottom => (
+                (pt.x.round() as i32).clamp(6, (out_size.w - w - 6).max(6)),
+                (out_size.h - bar_h - h - 6).max(8),
+            ),
+            TaskbarEdge::Top => (
+                (pt.x.round() as i32).clamp(6, (out_size.w - w - 6).max(6)),
+                (bar_h + 6).min((out_size.h - h - 8).max(8)),
+            ),
+            TaskbarEdge::Left => (
+                (bar_h + 6).min((out_size.w - w - 6).max(6)),
+                (pt.y.round() as i32).clamp(8, (out_size.h - h - 8).max(8)),
+            ),
+            TaskbarEdge::Right => (
+                (out_size.w - bar_h - w - 6).max(6),
+                (pt.y.round() as i32).clamp(8, (out_size.h - h - 8).max(8)),
+            ),
         };
         Self {
             is_jump_list,
@@ -460,6 +548,10 @@ pub struct SuperbarState {
     pub popup_menu: Option<TaskbarPopupMenu>,
     pub auto_hide_revealed: bool,
     pub auto_hide_progress: f32,
+    /// TB2-07: Smooth 225ms fade-in / 500ms fade-out per-group hover alpha for Hot-Track.
+    pub tile_hover_alpha: HashMap<String, f32>,
+    /// TB2-14: Active unlocked taskbar edge-drag multi-row resize flag.
+    pub resizing_height: bool,
 }
 
 impl SuperbarState {
@@ -475,7 +567,31 @@ impl SuperbarState {
             popup_menu: None,
             auto_hide_revealed: true,
             auto_hide_progress: 1.0,
+            tile_hover_alpha: HashMap::new(),
+            resizing_height: false,
         }
+    }
+
+    /// Step TB2-07 225ms fade-in / 500ms fade-out per-group Hot-Track hover state machine.
+    pub fn step_tile_hovers(&mut self, groups: &[TaskbarGroupButton], dt_ms: f32) -> bool {
+        let dt = dt_ms.clamp(0.0, 100.0);
+        let mut changed = false;
+        for g in groups {
+            let entry = self.tile_hover_alpha.entry(g.group_id.clone()).or_insert(0.0);
+            let prev = *entry;
+            if g.hovered {
+                *entry = (*entry + dt / 225.0).min(1.0);
+            } else {
+                *entry = (*entry - dt / 500.0).max(0.0);
+            }
+            if (*entry - prev).abs() > 1e-4 {
+                changed = true;
+            }
+        }
+        self.tile_hover_alpha.retain(|gid, val| {
+            *val > 0.002 || groups.iter().any(|g| &g.group_id == gid)
+        });
+        changed
     }
 
     pub fn toggle_pin(&mut self, app_id: &str, label: &str) {
@@ -557,6 +673,20 @@ impl SuperbarState {
                     pointer.y <= 3.0
                 }
             }
+            TaskbarEdge::Left => {
+                if self.auto_hide_revealed {
+                    pointer.x <= bar_h + 6.0
+                } else {
+                    pointer.x <= 3.0
+                }
+            }
+            TaskbarEdge::Right => {
+                if self.auto_hide_revealed {
+                    pointer.x >= (out_size.w as f64 - bar_h - 6.0)
+                } else {
+                    pointer.x >= (out_size.w as f64 - 3.0)
+                }
+            }
         };
         self.auto_hide_revealed = keep_open || near_edge || self.popup_menu.is_some();
         let dt = dt_ms.clamp(0.0, 64.0) / 170.0;
@@ -568,7 +698,7 @@ impl SuperbarState {
         (self.auto_hide_progress - prev).abs() > 1e-4
     }
 
-    /// Compute the live screen rectangle of the Superbar (respecting edge, small-icons & auto-hide).
+    /// Compute the live screen rectangle of the Superbar (all 4 edges, small-icons, multi-row & auto-hide).
     pub fn bar_rect(&self, out_size: Size<i32, Logical>, settings: &AeroSettings) -> Rectangle<i32, Logical> {
         let h = settings.effective_taskbar_height().min(out_size.h.max(38));
         let hidden_shift = if settings.auto_hide_taskbar {
@@ -576,23 +706,44 @@ impl SuperbarState {
         } else {
             0
         };
-        let y = match settings.taskbar_edge {
-            TaskbarEdge::Bottom => (out_size.h - h + hidden_shift).max(0),
-            TaskbarEdge::Top => -hidden_shift,
-        };
-        Rectangle::new(Point::from((0, y)), Size::from((out_size.w, h)))
+        match settings.taskbar_edge {
+            TaskbarEdge::Bottom => Rectangle::new(
+                Point::from((0, (out_size.h - h + hidden_shift).max(0))),
+                Size::from((out_size.w, h)),
+            ),
+            TaskbarEdge::Top => Rectangle::new(
+                Point::from((0, -hidden_shift)),
+                Size::from((out_size.w, h)),
+            ),
+            TaskbarEdge::Left => Rectangle::new(
+                Point::from((-hidden_shift, 0)),
+                Size::from((h, out_size.h)),
+            ),
+            TaskbarEdge::Right => Rectangle::new(
+                Point::from(((out_size.w - h + hidden_shift).max(0), 0)),
+                Size::from((h, out_size.h)),
+            ),
+        }
+    }
+
+    /// Compute full work-area rectangle `(x, y, w, h)` excluding visible 4-edge Superbar.
+    pub fn work_area_rect(&self, out_size: Size<i32, Logical>, settings: &AeroSettings) -> Rectangle<i32, Logical> {
+        if settings.auto_hide_taskbar {
+            return Rectangle::from_size(Size::from((out_size.w.max(320), out_size.h.max(240))));
+        }
+        let t = settings.effective_taskbar_height();
+        match settings.taskbar_edge {
+            TaskbarEdge::Bottom => Rectangle::new(Point::from((0, 0)), Size::from((out_size.w.max(320), (out_size.h - t).max(240)))),
+            TaskbarEdge::Top => Rectangle::new(Point::from((0, t)), Size::from((out_size.w.max(320), (out_size.h - t).max(240)))),
+            TaskbarEdge::Left => Rectangle::new(Point::from((t, 0)), Size::from(((out_size.w - t).max(320), out_size.h.max(240)))),
+            TaskbarEdge::Right => Rectangle::new(Point::from((0, 0)), Size::from(((out_size.w - t).max(320), out_size.h.max(240)))),
+        }
     }
 
     /// Compute work-area vertical bounds `(top_y, usable_h)` excluding visible Superbar.
     pub fn work_area_y(&self, out_size: Size<i32, Logical>, settings: &AeroSettings) -> (i32, i32) {
-        if settings.auto_hide_taskbar {
-            return (0, out_size.h.max(240));
-        }
-        let h = settings.effective_taskbar_height();
-        match settings.taskbar_edge {
-            TaskbarEdge::Bottom => (0, (out_size.h - h).max(240)),
-            TaskbarEdge::Top => (h, (out_size.h - h).max(240)),
-        }
+        let wa = self.work_area_rect(out_size, settings);
+        (wa.loc.y, wa.size.h)
     }
 
     /// Compute all Superbar group tiles respecting CombineMode, pinned apps, order & pointer hover.
@@ -633,6 +784,8 @@ impl SuperbarState {
                 hovered: false,
                 demands_attention: false,
                 progress: TaskbarProgress::default(),
+                overlay_badge_count: 0,
+                overlay_icon_name: None,
                 accent_rgb: pin.accent_rgb,
                 rect: Rectangle::default(),
                 compact_icon_only: compact,
@@ -648,6 +801,10 @@ impl SuperbarState {
                     existing.window_titles.push(win.title.clone());
                     existing.active |= win.active;
                     existing.demands_attention |= win.demands_attention;
+                    existing.overlay_badge_count = existing.overlay_badge_count.saturating_add(win.overlay_badge_count);
+                    if existing.overlay_icon_name.is_none() {
+                        existing.overlay_icon_name = win.overlay_icon_name.clone();
+                    }
                     if win.progress.kind != TaskbarProgressKind::None {
                         existing.progress = win.progress;
                     }
@@ -663,6 +820,8 @@ impl SuperbarState {
                 pin_slot.active = win.active;
                 pin_slot.demands_attention = win.demands_attention;
                 pin_slot.progress = win.progress;
+                pin_slot.overlay_badge_count = win.overlay_badge_count;
+                pin_slot.overlay_icon_name = win.overlay_icon_name.clone();
                 continue;
             }
 
@@ -683,6 +842,8 @@ impl SuperbarState {
                 hovered: false,
                 demands_attention: win.demands_attention,
                 progress: win.progress,
+                overlay_badge_count: win.overlay_badge_count,
+                overlay_icon_name: win.overlay_icon_name.clone(),
                 accent_rgb: accent_for_app_id(&norm_id),
                 rect: Rectangle::default(),
                 compact_icon_only: compact,
@@ -711,6 +872,25 @@ impl SuperbarState {
             return groups;
         }
         let gap = 4;
+        let p = Point::from((pointer.x.floor() as i32, pointer.y.floor() as i32));
+        if settings.taskbar_edge.is_vertical() {
+            // TB2-11: Vertical Left / Right docked Superbar stacked tiles
+            let tile_h = if settings.small_icons { 40 } else { 48 };
+            let pad_x = 4;
+            let tile_w = (bar.size.w - pad_x * 2).max(44);
+            let mut cur_y = bar.loc.y + 62;
+            for g in &mut groups {
+                let rect = Rectangle::new(
+                    Point::from((bar.loc.x + pad_x, cur_y)),
+                    Size::from((tile_w, tile_h)),
+                );
+                g.compact_icon_only = true;
+                g.hovered = rect.contains(p);
+                g.rect = rect;
+                cur_y += tile_h + gap;
+            }
+            return groups;
+        }
         let ideal_w = if compact {
             if settings.small_icons { 48 } else { 62 }
         } else {
@@ -718,8 +898,8 @@ impl SuperbarState {
         };
         let min_w = if compact { 44 } else { 96 };
         let max_slot = ((avail_w - gap * (count as i32 - 1)) / (count as i32)).clamp(min_w, ideal_w);
-        let p = Point::from((pointer.x.floor() as i32, pointer.y.floor() as i32));
         let pad_y = if settings.small_icons { 3 } else { 4 };
+        let row_h = (if settings.small_icons { 38 } else { settings.taskbar_height.clamp(38, 80) } - pad_y * 2).max(26);
 
         let mut cur_x = start_x;
         for g in &mut groups {
@@ -730,7 +910,7 @@ impl SuperbarState {
             };
             let rect = Rectangle::new(
                 Point::from((cur_x, bar.loc.y + pad_y)),
-                Size::from((w, (bar.size.h - pad_y * 2).max(26))),
+                Size::from((w, row_h)),
             );
             g.hovered = rect.contains(p);
             g.rect = rect;
@@ -750,6 +930,35 @@ impl SuperbarState {
         let p = Point::from((pt.x.floor() as i32, pt.y.floor() as i32));
         if !bar.contains(p) {
             return None;
+        }
+        if settings.taskbar_edge.is_vertical() {
+            if p.y <= bar.loc.y + 56 {
+                return Some(SuperbarHit::StartOrb);
+            }
+            if p.y >= out_size.h - 16 {
+                return Some(SuperbarHit::ShowDesktop);
+            }
+            if p.y >= out_size.h - 62 {
+                return Some(SuperbarHit::TrayClock);
+            }
+            if p.y >= out_size.h - 92 {
+                return Some(SuperbarHit::TrayVolume);
+            }
+            if p.y >= out_size.h - 122 {
+                return Some(SuperbarHit::TrayNetwork);
+            }
+            if p.y >= out_size.h - 152 {
+                return Some(SuperbarHit::TrayPower);
+            }
+            if p.y >= out_size.h - 180 {
+                return Some(SuperbarHit::TrayChevron);
+            }
+            for (idx, g) in groups.iter().enumerate() {
+                if g.rect.contains(p) {
+                    return Some(SuperbarHit::GroupButton(idx));
+                }
+            }
+            return Some(SuperbarHit::EmptyBar);
         }
         let orb_right = if settings.small_icons { 48 } else { 56 };
         if p.x <= orb_right {
@@ -920,6 +1129,8 @@ mod tests {
                     fraction: 0.65,
                 },
                 demands_attention: false,
+                overlay_badge_count: 3,
+                overlay_icon_name: None,
             },
             LiveWindowInfo {
                 key: AeroWindowKey::X11(102),
@@ -929,6 +1140,8 @@ mod tests {
                 minimized: false,
                 progress: TaskbarProgress::default(),
                 demands_attention: true,
+                overlay_badge_count: 0,
+                overlay_icon_name: None,
             },
             LiveWindowInfo {
                 key: AeroWindowKey::X11(201),
@@ -938,6 +1151,8 @@ mod tests {
                 minimized: false,
                 progress: TaskbarProgress::default(),
                 demands_attention: false,
+                overlay_badge_count: 0,
+                overlay_icon_name: None,
             },
         ]
     }
@@ -1111,5 +1326,50 @@ mod tests {
         let p_paused = TaskbarProgress { kind: TaskbarProgressKind::Paused, fraction: 0.4 };
         let p_err = TaskbarProgress { kind: TaskbarProgressKind::Error, fraction: 0.9 };
         assert_ne!(p_paused, p_err);
+    }
+
+    #[test]
+    fn test_4edge_taskbar_hottrack_and_gt6_compact_peek_list() {
+        let mut sb = SuperbarState::new();
+        let out = Size::from((2560, 1440));
+        let mut s = AeroSettings::default();
+        s.taskbar_edge = TaskbarEdge::Left;
+        let bl = sb.bar_rect(out, &s);
+        assert_eq!(bl.loc.x, 0);
+        assert_eq!(bl.size.h, 1440);
+        assert_eq!(bl.size.w, 68);
+        let wa = sb.work_area_rect(out, &s);
+        assert_eq!(wa.loc.x, 68);
+
+        s.taskbar_edge = TaskbarEdge::Bottom;
+        s.taskbar_rows = 2;
+        assert_eq!(s.effective_taskbar_height(), 94);
+        s.taskbar_rows = 1;
+
+        // 7 open Explorer windows triggers Win7 >6 compact vertical text list fallback (TB2-17)
+        let seven_wins: Vec<LiveWindowInfo> = (1..=7)
+            .map(|i| LiveWindowInfo {
+                key: AeroWindowKey::X11(100 + i),
+                app_id: "aero7-explorer".into(),
+                title: format!("Folder {i}"),
+                active: i == 1,
+                minimized: false,
+                progress: TaskbarProgress::default(),
+                demands_attention: false,
+                overlay_badge_count: 0,
+                overlay_icon_name: None,
+            })
+            .collect();
+        let groups = sb.compute_groups(out, &s, &seven_wins, Point::from((80.0, 1410.0)));
+        let exp = groups.iter().find(|g| g.app_id == "aero7-explorer").unwrap();
+        let peek = PeekBarLayout::compute(out, sb.bar_rect(out, &s), s.taskbar_edge, exp, Point::from((80.0, 1300.0)), false).unwrap();
+        assert!(peek.compact_list);
+        assert_eq!(peek.cards.len(), 7);
+
+        // Smooth 225ms in / 500ms out tile hover state machine (stepped at 56.25ms x2 = 112.5ms)
+        assert!(sb.step_tile_hovers(&groups, 56.25));
+        assert!(sb.step_tile_hovers(&groups, 56.25));
+        let alpha_mid = sb.tile_hover_alpha.get("aero7-explorer").copied().unwrap_or(0.0);
+        assert!(alpha_mid > 0.45 && alpha_mid < 0.55);
     }
 }

@@ -3,13 +3,16 @@
 //! Spawns `/usr/bin/Xwayland` rootlessly, wraps managed X11 windows inside native Aero7 FBO
 //! Frosted Glass SSD frames, and handles map/unmap/configure/move/maximize/close/title updates.
 
-use std::{os::unix::io::OwnedFd, process::Stdio};
+use std::{os::unix::io::OwnedFd, process::Stdio, time::Duration};
 
 use smithay::{
     delegate_xwayland_shell,
     desktop::Window,
     reexports::{
-        calloop::LoopHandle,
+        calloop::{
+            LoopHandle,
+            timer::{TimeoutAction, Timer},
+        },
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Point, Rectangle, SERIAL_COUNTER, Size},
@@ -29,11 +32,41 @@ use smithay::{
 use tracing::{debug, info, warn};
 
 use crate::{
+    config::ResizeEdges,
     protocols::handlers::forward_wayland_selection_to_x11,
     render::anim::WindowAnim,
     state::Aero7DwmState,
-    wm::{ActiveWindowDrag, AeroWindowKey},
+    wm::{ActiveWindowResize, AeroWindowKey},
 };
+
+const MAX_XWAYLAND_RESTART_ATTEMPTS: u32 = 5;
+
+/// Convert Smithay X11 `ResizeEdge` into Aero7 DWM 8-direction `ResizeEdges`.
+pub fn x11_resize_edge_to_edges(edge: ResizeEdge) -> ResizeEdges {
+    match edge {
+        ResizeEdge::Top => ResizeEdges { top: true, ..Default::default() },
+        ResizeEdge::Bottom => ResizeEdges { bottom: true, ..Default::default() },
+        ResizeEdge::Left => ResizeEdges { left: true, ..Default::default() },
+        ResizeEdge::Right => ResizeEdges { right: true, ..Default::default() },
+        ResizeEdge::TopLeft => ResizeEdges { top: true, left: true, ..Default::default() },
+        ResizeEdge::TopRight => ResizeEdges { top: true, right: true, ..Default::default() },
+        ResizeEdge::BottomLeft => ResizeEdges { bottom: true, left: true, ..Default::default() },
+        ResizeEdge::BottomRight => ResizeEdges { bottom: true, right: true, ..Default::default() },
+    }
+}
+
+/// Clamp requested X11 dimensions against ICCCM `WM_NORMAL_HINTS` `min_size` / `max_size`.
+pub fn clamp_x11_size(
+    size: Size<i32, smithay::utils::Logical>,
+    min_sz: Option<Size<i32, smithay::utils::Logical>>,
+    max_sz: Option<Size<i32, smithay::utils::Logical>>,
+) -> Size<i32, smithay::utils::Logical> {
+    let min_w = min_sz.map(|s| s.w.max(64)).unwrap_or(64);
+    let min_h = min_sz.map(|s| s.h.max(48)).unwrap_or(48);
+    let max_w = max_sz.filter(|s| s.w >= min_w).map(|s| s.w).unwrap_or(i32::MAX);
+    let max_h = max_sz.filter(|s| s.h >= min_h).map(|s| s.h).unwrap_or(i32::MAX);
+    Size::from((size.w.clamp(min_w, max_w), size.h.clamp(min_h, max_h)))
+}
 
 /// Spawn `/usr/bin/Xwayland` asynchronously and attach its `XWaylandEvent` source to calloop.
 pub fn init_xwayland(state: &mut Aero7DwmState, loop_handle: &LoopHandle<'static, Aero7DwmState>) {
@@ -60,16 +93,19 @@ pub fn init_xwayland(state: &mut Aero7DwmState, loop_handle: &LoopHandle<'static
                         Ok(wm) => {
                             state.xwm = Some(wm);
                             state.xdisplay = Some(display_number);
+                            state.xwayland_restart_attempts = 0;
                             info!(
                                 display = format!(":{display_number}"),
                                 "X11Wm active (legacy X11/GLX apps now receive native Aero7 Glass SSD frames)"
                             );
-                            // Now that DISPLAY=:N is ready, launch any queued `--cmd` clients!
+                            // Now that DISPLAY=:N is ready, launch queued `--cmd` clients & GDM session helpers!
                             state.flush_pending_spawns();
+                            state.launch_session_autostarts_once();
                         }
                         Err(err) => {
                             warn!(?err, "Failed to start X11Wm");
                             state.flush_pending_spawns();
+                            state.launch_session_autostarts_once();
                         }
                     }
                 }
@@ -78,6 +114,24 @@ pub fn init_xwayland(state: &mut Aero7DwmState, loop_handle: &LoopHandle<'static
                     state.xwm = None;
                     state.xdisplay = None;
                     state.flush_pending_spawns();
+                    state.launch_session_autostarts_once();
+                    // Track H4: Auto-restart XWayland with exponential backoff (up to 5 retries)
+                    if state.xwayland_restart_attempts < MAX_XWAYLAND_RESTART_ATTEMPTS {
+                        let attempt = state.xwayland_restart_attempts;
+                        state.xwayland_restart_attempts += 1;
+                        let delay_secs = 1u64 << attempt.min(3);
+                        let lh_retry = lh.clone();
+                        warn!(attempt = state.xwayland_restart_attempts, delay_secs, "Scheduling XWayland auto-restart");
+                        let _ = lh.insert_source(
+                            Timer::from_duration(Duration::from_secs(delay_secs)),
+                            move |_, _, st| {
+                                if st.xwm.is_none() {
+                                    init_xwayland(st, &lh_retry);
+                                }
+                                TimeoutAction::Drop
+                            },
+                        );
+                    }
                 }
             }) {
                 warn!(?err, "Failed to insert XWayland event source");
@@ -121,8 +175,21 @@ impl XwmHandler for Aero7DwmState {
         if geo.size.w <= 0 || geo.size.h <= 0 {
             geo.size = Size::from((420, 340));
         }
+        geo.size = clamp_x11_size(geo.size, window.min_size(), window.max_size());
         if geo.loc.x <= 10 && geo.loc.y <= 10 {
-            geo.loc = self.next_cascade_location();
+            // Track H4: Center ICCCM transient modal dialogs neatly over their parent X11 window
+            let centered = window
+                .is_transient_for()
+                .and_then(|parent_xid| self.find_window_by_key(&AeroWindowKey::X11(parent_xid)))
+                .and_then(|parent_win| {
+                    let ploc = self.space.element_location(&parent_win)?;
+                    let psz = parent_win.geometry().size;
+                    Some(Point::from((
+                        (ploc.x + (psz.w - geo.size.w) / 2).max(24),
+                        (ploc.y + (psz.h - geo.size.h) / 2).max(44),
+                    )))
+                });
+            geo.loc = centered.unwrap_or_else(|| self.next_cascade_location());
         }
         if let Err(err) = window.configure(geo) {
             warn!(?err, "X11 configure during map_window_request failed");
@@ -136,13 +203,14 @@ impl XwmHandler for Aero7DwmState {
         let xid = window.window_id();
         let key = AeroWindowKey::X11(xid);
         let geo = window.geometry();
+        let clamped_size = clamp_x11_size(geo.size, window.min_size(), window.max_size());
         let loc = if geo.loc.x == 0 && geo.loc.y == 0 {
             self.next_cascade_location()
         } else {
             geo.loc
         };
 
-        // Track C1: Full X11 `_NET_WM_WINDOW_TYPE` & `_NET_WM_STATE` handling
+        // Track C1 & H4: Full X11 `_NET_WM_WINDOW_TYPE`, ICCCM transient/hints & `_NET_WM_STATE` handling
         let wtype = window.window_type();
         let is_transient_popup = window.is_override_redirect()
             || matches!(
@@ -159,18 +227,25 @@ impl XwmHandler for Aero7DwmState {
         let meta = self.window_meta.entry(key).or_default();
         meta.uses_ssd = uses_ssd;
         meta.flags.skip_taskbar = is_transient_popup;
+        meta.flags.always_on_top = is_transient_popup;
+        meta.is_override_redirect = window.is_override_redirect();
+        meta.transient_parent_xid = window.is_transient_for();
+        meta.min_size = window.min_size();
+        meta.max_size = window.max_size();
         meta.fullscreen = window.is_fullscreen();
         meta.anim = if is_transient_popup { None } else { Some(WindowAnim::opening()) };
 
         let win = Window::new_x11_window(window.clone());
         self.space.map_element(win.clone(), loc, true);
-        let _ = window.configure(Rectangle::new(loc, geo.size));
+        let _ = window.configure(Rectangle::new(loc, clamped_size));
 
         if !is_transient_popup {
             self.focus_window(&win, SERIAL_COUNTER.next_serial());
             if window.is_fullscreen() {
                 self.set_window_fullscreen(&win, true);
             }
+        } else {
+            self.enforce_always_on_top_order();
         }
         info!(
             xid,
@@ -178,7 +253,7 @@ impl XwmHandler for Aero7DwmState {
             class = %window.class(),
             ?wtype,
             ?loc,
-            size = ?geo.size,
+            size = ?clamped_size,
             uses_ssd,
             "Mapped XWayland X11 window inside Aero7 DWM"
         );
@@ -190,9 +265,15 @@ impl XwmHandler for Aero7DwmState {
         let key = AeroWindowKey::X11(xid);
         let meta = self.window_meta.entry(key).or_default();
         meta.uses_ssd = false;
+        meta.is_override_redirect = true;
+        meta.flags.skip_taskbar = true;
+        meta.flags.always_on_top = true;
 
+        // Map above all regular windows without stealing focus from parent app (menus/tooltips stay open!)
         let win = Window::new_x11_window(window);
         self.space.map_element(win, geo.loc, true);
+        self.enforce_always_on_top_order();
+        self.mark_dirty();
     }
 
     fn unmapped_window(&mut self, _xwm: XwmId, window: X11Surface) {
@@ -209,6 +290,7 @@ impl XwmHandler for Aero7DwmState {
             .find(|w| Self::window_key(w).as_ref() == Some(&key))
             .cloned();
         if let Some(win) = win {
+            self.spawn_closing_ghost(&key, &win);
             self.space.unmap_elem(&win);
         }
         if !window.is_override_redirect() {
@@ -221,15 +303,16 @@ impl XwmHandler for Aero7DwmState {
 
     fn destroyed_window(&mut self, _xwm: XwmId, window: X11Surface) {
         let key = AeroWindowKey::X11(window.window_id());
-        self.window_meta.remove(&key);
         let win = self
             .space
             .elements()
             .find(|w| Self::window_key(w).as_ref() == Some(&key))
             .cloned();
         if let Some(win) = win {
+            self.spawn_closing_ghost(&key, &win);
             self.space.unmap_elem(&win);
         }
+        self.window_meta.remove(&key);
     }
 
     fn configure_request(
@@ -250,11 +333,12 @@ impl XwmHandler for Aero7DwmState {
             geo.loc.y = ny;
         }
         if let Some(nw) = w {
-            geo.size.w = (nw as i32).max(64);
+            geo.size.w = nw as i32;
         }
         if let Some(nh) = h {
-            geo.size.h = (nh as i32).max(48);
+            geo.size.h = nh as i32;
         }
+        geo.size = clamp_x11_size(geo.size, window.min_size(), window.max_size());
         let _ = window.configure(geo);
     }
 
@@ -352,10 +436,29 @@ impl XwmHandler for Aero7DwmState {
     fn resize_request(
         &mut self,
         _xwm: XwmId,
-        _window: X11Surface,
+        window: X11Surface,
         _button: u32,
-        _resize_edge: ResizeEdge,
+        resize_edge: ResizeEdge,
     ) {
+        let key = AeroWindowKey::X11(window.window_id());
+        let edges = x11_resize_edge_to_edges(resize_edge);
+        if !edges.any() {
+            return;
+        }
+        if let Some(win) = self.find_window_by_key(&key) {
+            let loc = self
+                .space
+                .element_location(&win)
+                .unwrap_or_else(|| window.geometry().loc);
+            let sz = window.geometry().size;
+            self.active_resize = Some(ActiveWindowResize {
+                window: win,
+                edges,
+                start_pointer: self.pointer_location,
+                start_rect: Rectangle::new(loc, sz),
+            });
+            self.mark_dirty();
+        }
     }
 
     fn move_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32) {
@@ -366,15 +469,7 @@ impl XwmHandler for Aero7DwmState {
             .find(|w| Self::window_key(w).as_ref() == Some(&key))
             .cloned();
         if let Some(win) = win {
-            let start_loc = self
-                .space
-                .element_location(&win)
-                .unwrap_or_else(|| Point::from((120, 96)));
-            self.active_drag = Some(ActiveWindowDrag {
-                window: win,
-                start_pointer: self.pointer_location,
-                start_loc,
-            });
+            self.begin_window_drag(win);
         }
     }
 
@@ -412,3 +507,43 @@ impl XwmHandler for Aero7DwmState {
 }
 
 delegate_xwayland_shell!(Aero7DwmState);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_x11_resize_edge_mapping_all_8_directions() {
+        assert_eq!(
+            x11_resize_edge_to_edges(ResizeEdge::TopLeft),
+            ResizeEdges { top: true, left: true, ..Default::default() }
+        );
+        assert_eq!(
+            x11_resize_edge_to_edges(ResizeEdge::BottomRight),
+            ResizeEdges { bottom: true, right: true, ..Default::default() }
+        );
+        assert_eq!(
+            x11_resize_edge_to_edges(ResizeEdge::TopRight),
+            ResizeEdges { top: true, right: true, ..Default::default() }
+        );
+        assert_eq!(
+            x11_resize_edge_to_edges(ResizeEdge::BottomLeft),
+            ResizeEdges { bottom: true, left: true, ..Default::default() }
+        );
+        assert!(x11_resize_edge_to_edges(ResizeEdge::Right).right);
+        assert!(x11_resize_edge_to_edges(ResizeEdge::Bottom).bottom);
+    }
+
+    #[test]
+    fn test_clamp_x11_size_respects_icccm_min_max_hints() {
+        let clamped = clamp_x11_size(
+            Size::from((120, 900)),
+            Some(Size::from((320, 240))),
+            Some(Size::from((800, 600))),
+        );
+        assert_eq!(clamped, Size::from((320, 600)));
+
+        let floor = clamp_x11_size(Size::from((10, 10)), None, None);
+        assert_eq!(floor, Size::from((64, 48)));
+    }
+}

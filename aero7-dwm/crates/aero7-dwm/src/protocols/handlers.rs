@@ -14,11 +14,12 @@ use smithay::{
         allocator::dmabuf::Dmabuf,
         renderer::utils::on_commit_buffer_handler,
     },
-    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_drm_syncobj,
-    delegate_fractional_scale, delegate_idle_notify, delegate_input_method_manager,
-    delegate_layer_shell, delegate_output, delegate_pointer_constraints,
-    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_session_lock,
-    delegate_shm, delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter,
+    delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
+    delegate_drm_syncobj, delegate_fractional_scale, delegate_idle_notify,
+    delegate_input_method_manager, delegate_layer_shell, delegate_output,
+    delegate_pointer_constraints, delegate_primary_selection, delegate_relative_pointer,
+    delegate_seat, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
+    delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
     delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{LayerSurface as DesktopLayerSurface, PopupKind, Window, layer_map_for_output},
     input::{
@@ -73,6 +74,7 @@ use smithay::{
             },
         },
         shm::{ShmHandler, ShmState},
+        tablet_manager::TabletSeatHandler,
         text_input::TextInputSeat,
         xdg_activation::{
             XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
@@ -86,7 +88,7 @@ use tracing::{debug, info};
 use crate::{
     render::anim::WindowAnim,
     state::Aero7DwmState,
-    wm::{ActiveWindowDrag, AeroClientState, AeroWindowKey},
+    wm::{AeroClientState, AeroWindowKey},
 };
 
 impl CompositorHandler for Aero7DwmState {
@@ -221,6 +223,21 @@ impl XdgShellHandler for Aero7DwmState {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         let key = AeroWindowKey::Wayland(surface.wl_surface().id());
+        let root_wl = surface.wl_surface().clone();
+        self.active_popup_grabs.retain(|p| {
+            if !p.alive() {
+                return false;
+            }
+            if p.get_parent_surface().as_ref() == Some(&root_wl) {
+                p.send_popup_done();
+                return false;
+            }
+            true
+        });
+        if let Some(win) = self.find_window_by_key(&key) {
+            self.spawn_closing_ghost(&key, &win);
+            self.space.unmap_elem(&win);
+        }
         self.window_meta.remove(&key);
         if let Some(drag) = &self.active_drag {
             if Self::window_key(&drag.window).as_ref() == Some(&key) {
@@ -231,9 +248,6 @@ impl XdgShellHandler for Aero7DwmState {
             if Self::window_key(&res.window).as_ref() == Some(&key) {
                 self.active_resize = None;
             }
-        }
-        if let Some(win) = self.find_window_by_key(&key) {
-            self.space.unmap_elem(&win);
         }
         if let Some(next_top) = self.space.elements().last().cloned() {
             self.focus_window(&next_top, SERIAL_COUNTER.next_serial());
@@ -252,7 +266,17 @@ impl XdgShellHandler for Aero7DwmState {
         self.mark_dirty();
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: wl_seat::WlSeat, _serial: Serial) {}
+    fn grab(&mut self, surface: PopupSurface, _seat: wl_seat::WlSeat, _serial: Serial) {
+        self.active_popup_grabs.retain(|p| p.alive());
+        if !surface.alive() {
+            return;
+        }
+        self.active_popup_grabs
+            .retain(|p| p.wl_surface() != surface.wl_surface());
+        self.active_popup_grabs.push(surface);
+        self.mark_dirty();
+        debug!(active_grabs = self.active_popup_grabs.len(), "Acquired XDG popup grab");
+    }
 
     fn reposition_request(
         &mut self,
@@ -268,13 +292,7 @@ impl XdgShellHandler for Aero7DwmState {
     fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, _serial: Serial) {
         let key = AeroWindowKey::Wayland(surface.wl_surface().id());
         if let Some(win) = self.find_window_by_key(&key) {
-            if let Some(start_loc) = self.space.element_location(&win) {
-                self.active_drag = Some(ActiveWindowDrag {
-                    window: win,
-                    start_pointer: self.pointer_location,
-                    start_loc,
-                });
-            }
+            self.begin_window_drag(win);
         }
     }
 
@@ -333,8 +351,27 @@ impl XdgDecorationHandler for Aero7DwmState {
 
     fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
         let key = AeroWindowKey::Wayland(toplevel.wl_surface().id());
-        // Preserve CSD if an explicit ClientSide frameless/cooperative app requests it
-        let use_ssd = mode != DecorationMode::ClientSide;
+        let app_id = smithay::wayland::compositor::with_states(toplevel.wl_surface(), |states| {
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .and_then(|d| d.lock().ok())
+                .and_then(|g| g.app_id.clone())
+        })
+        .unwrap_or_default();
+        let has_aero_dwm_ext = self
+            .window_meta
+            .get(&key)
+            .map(|m| m.extended_margins.is_active() || m.blur_behind)
+            .unwrap_or(false);
+        // M-99-5 CTL2-20: Global Forced SSD Policy Engine — keep native CSD ONLY for cooperative
+        // Aero7 / PotPlayer / WGestures / explicit headerbar-only apps; force authentic Win7 Aero Glass
+        // SSD frames on third-party browsers, Electron, Qt, and standard Wayland apps!
+        let use_ssd = if mode == DecorationMode::ClientSide {
+            should_force_ssd_for_app_id(&app_id, has_aero_dwm_ext)
+        } else {
+            true
+        };
         self.window_meta.entry(key).or_default().uses_ssd = use_ssd;
         toplevel.with_pending_state(|state| {
             state.decoration_mode = Some(if use_ssd {
@@ -568,12 +605,15 @@ impl SeatHandler for Aero7DwmState {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
-        // Track C1: Synchronize zwp_text_input_v3 <-> zwp_input_method_v2 focus lifecycle cleanly!
+        // Track C1 & H3: Synchronize zwp_text_input_v3 <-> zwp_input_method_v2 focus lifecycle cleanly!
         let ti = seat.text_input();
-        ti.leave();
-        ti.set_focus(focused.cloned());
-        if focused.is_some() {
-            ti.enter();
+        let prev = ti.focus();
+        if prev.as_ref() != focused {
+            ti.leave();
+            ti.set_focus(focused.cloned());
+            if focused.is_some() {
+                ti.enter();
+            }
         }
         self.mark_dirty();
     }
@@ -646,6 +686,8 @@ impl PrimarySelectionHandler for Aero7DwmState {
 
 impl OutputHandler for Aero7DwmState {}
 
+impl TabletSeatHandler for Aero7DwmState {}
+
 /// Helper called by XWayland `XwmHandler::send_selection` to forward Wayland clipboard/primary data to X11.
 pub fn forward_wayland_selection_to_x11(
     state: &mut Aero7DwmState,
@@ -663,7 +705,60 @@ pub fn forward_wayland_selection_to_x11(
     }
 }
 
+/// M-99-5 CTL2-20: Global Forced SSD Policy Engine.
+/// Preserves CSD for cooperative Aero7 native apps (which draw custom glass/navbars via `aero_dwm_v1`),
+/// frameless PotPlayer (`0px` sharp corners), WGestures GTK4 settings, and Libadwaita headerbar-only apps,
+/// while enforcing authentic Win7 Aero Glass SSD frames on third-party browsers, Electron, Qt, and XDG apps.
+pub fn should_force_ssd_for_app_id(app_id: &str, has_aero_dwm_ext: bool) -> bool {
+    if has_aero_dwm_ext {
+        return false;
+    }
+    let low = app_id.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    // Strict CSD opt-out allowlist (zero double titlebars!)
+    const CSD_ALLOWLIST: &[&str] = &[
+        "aero7-",
+        "org.aero7.",
+        "potplayer",
+        "org.potplayer.",
+        "wgestures",
+        "org.wgestures.",
+        "org.gnome.ptyxis",
+        "org.gnome.nautilus",
+        "org.gnome.settings",
+        "org.gnome.tweaks",
+    ];
+    if CSD_ALLOWLIST.iter().any(|p| low.contains(p)) {
+        return false;
+    }
+    // Explicitly force Win7 Aero Glass SSD on browsers, Electron, Qt, media & office toolkits
+    const FORCE_SSD_LIST: &[&str] = &[
+        "firefox",
+        "chromium",
+        "google-chrome",
+        "brave",
+        "electron",
+        "code",
+        "vscode",
+        "vlc",
+        "mpv",
+        "libreoffice",
+        "qt",
+        "konsole",
+        "dolphin",
+        "kate",
+        "okular",
+        "alacritty",
+        "kitty",
+        "foot",
+    ];
+    FORCE_SSD_LIST.iter().any(|p| low.contains(p))
+}
+
 delegate_compositor!(Aero7DwmState);
+delegate_cursor_shape!(Aero7DwmState);
 delegate_shm!(Aero7DwmState);
 delegate_dmabuf!(Aero7DwmState);
 delegate_drm_syncobj!(Aero7DwmState);
@@ -679,9 +774,30 @@ delegate_relative_pointer!(Aero7DwmState);
 delegate_fractional_scale!(Aero7DwmState);
 delegate_input_method_manager!(Aero7DwmState);
 delegate_text_input_manager!(Aero7DwmState);
+delegate_virtual_keyboard_manager!(Aero7DwmState);
 delegate_primary_selection!(Aero7DwmState);
 delegate_viewporter!(Aero7DwmState);
 delegate_single_pixel_buffer!(Aero7DwmState);
 delegate_seat!(Aero7DwmState);
 delegate_data_device!(Aero7DwmState);
 delegate_output!(Aero7DwmState);
+
+#[cfg(test)]
+mod tests {
+    use super::should_force_ssd_for_app_id;
+
+    #[test]
+    fn test_forced_ssd_policy_exempts_aero7_and_potplayer_forces_browsers() {
+        assert!(!should_force_ssd_for_app_id("org.aero7.Explorer", true));
+        assert!(!should_force_ssd_for_app_id("aero7-notepad", false));
+        assert!(!should_force_ssd_for_app_id("org.potplayer.Linux", false));
+        assert!(!should_force_ssd_for_app_id("wgestures-settings", false));
+        assert!(!should_force_ssd_for_app_id("org.gnome.Ptyxis", false));
+
+        assert!(should_force_ssd_for_app_id("firefox", false));
+        assert!(should_force_ssd_for_app_id("chromium-browser", false));
+        assert!(should_force_ssd_for_app_id("code-url-handler", false));
+        assert!(should_force_ssd_for_app_id("org.kde.konsole", false));
+        assert!(should_force_ssd_for_app_id("mpv", false));
+    }
+}

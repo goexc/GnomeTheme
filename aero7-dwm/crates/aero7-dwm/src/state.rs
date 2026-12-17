@@ -14,12 +14,16 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use aero7_dwm_protocol::{AeroWindowFlags, ExtendedFrameMargins};
+use aero7_dwm_protocol::{AeroWindowFlags, CaptionButtonMask, ExtendedFrameMargins, ThumbnailClip};
 use anyhow::{Context, Result};
 use smithay::{
     backend::drm::DrmDeviceFd,
     desktop::{PopupManager, Space, Window},
-    input::{Seat, SeatState, keyboard::XkbConfig, pointer::CursorImageStatus},
+    input::{
+        Seat, SeatState,
+        keyboard::XkbConfig,
+        pointer::{CursorIcon, CursorImageStatus},
+    },
     reexports::{
         calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic},
         wayland_server::{Display, DisplayHandle, Resource, protocol::wl_surface::WlSurface},
@@ -27,6 +31,7 @@ use smithay::{
     utils::{Logical, Point, Size},
     wayland::{
         compositor::CompositorState,
+        cursor_shape::CursorShapeManagerState,
         dmabuf::{DmabufGlobal, DmabufState},
         drm_syncobj::{DrmSyncobjState, supports_syncobj_eventfd},
         fractional_scale::FractionalScaleManagerState,
@@ -39,13 +44,14 @@ use smithay::{
         session_lock::SessionLockManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
-            xdg::{XdgShellState, decoration::XdgDecorationState},
+            xdg::{PopupSurface, XdgShellState, decoration::XdgDecorationState},
         },
         shm::ShmState,
         single_pixel_buffer::SinglePixelBufferState,
         socket::ListeningSocketSource,
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
+        virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
         xwayland_shell::XWaylandShellState,
@@ -56,8 +62,11 @@ use tracing::{info, warn};
 
 use crate::{
     config::{LaunchConfig, SsdHitRegion},
-    protocols::portal_ipc::{PortalIpcServer, PortalOutputDesc},
-    render::anim::{AeroSnapZone, Flip3dState, WindowVisualTransform},
+    protocols::{
+        output_mgmt::OutputManagementState,
+        portal_ipc::{PortalIpcServer, PortalOutputDesc},
+    },
+    render::anim::{AeroSnapZone, ClosingWindowGhost, Flip3dState, SnapRippleEffect, WindowVisualTransform},
     shell::{
         ShellState,
         flyouts::ActiveFlyout,
@@ -102,6 +111,10 @@ pub struct Aero7DwmState {
     pub input_method_state: InputMethodManagerState,
     #[allow(dead_code)]
     pub text_input_state: TextInputManagerState,
+    #[allow(dead_code)]
+    pub virtual_keyboard_state: VirtualKeyboardManagerState,
+    #[allow(dead_code)]
+    pub cursor_shape_state: CursorShapeManagerState,
     pub xdg_foreign_state: XdgForeignState,
     pub primary_selection_state: PrimarySelectionState,
     #[allow(dead_code)]
@@ -117,25 +130,40 @@ pub struct Aero7DwmState {
     pub dmabuf_global: Option<DmabufGlobal>,
     pub drm_syncobj_state: Option<DrmSyncobjState>,
     pub aero_dwm_protocol: crate::protocols::aero_dwm::AeroDwmProtocolState,
+    pub output_mgmt: OutputManagementState,
     pub xwayland_shell_state: XWaylandShellState,
 
     // XWayland state
     pub xwm: Option<X11Wm>,
     pub xdisplay: Option<u32>,
+    pub xwayland_restart_attempts: u32,
 
     // Window Manager, Scheme I Shell & Damage/Lock state
     pub space: Space<Window>,
     pub popups: PopupManager,
+    pub active_popup_grabs: Vec<PopupSurface>,
     pub ime_popups: Vec<ImPopupSurface>,
     pub dnd_icon: Option<WlSurface>,
     pub seat: Seat<Self>,
     pub pointer_location: Point<f64, Logical>,
     pub last_pointer_move: Instant,
     pub cursor_status: CursorImageStatus,
+    pub compositor_cursor_override: Option<CursorIcon>,
     pub window_meta: HashMap<AeroWindowKey, AeroWindowMeta>,
     pub active_drag: Option<ActiveWindowDrag>,
     pub active_resize: Option<ActiveWindowResize>,
+    pub pressed_caption_btn: Option<(AeroWindowKey, usize)>,
+    pub last_title_icon_click: Option<(AeroWindowKey, Instant)>,
+    pub last_titlebar_click: Option<(AeroWindowKey, Instant)>,
+    /// M-99-4 DWM2-21: Double-click tracker for top/bottom SSD border vertical Aero Stretch.
+    pub last_resize_edge_click: Option<(AeroWindowKey, Instant)>,
     pub snap_preview: Option<AeroSnapZone>,
+    /// M-99-4 DWM2-19: Smooth 170ms expansion progress (`0.0..=1.0`) & cursor origin for Aero Snap preview.
+    pub snap_preview_progress: f32,
+    pub snap_preview_origin: Point<i32, Logical>,
+    pub snap_ripples: Vec<SnapRippleEffect>,
+    pub next_ghost_id: u64,
+    pub closing_ghosts: Vec<ClosingWindowGhost>,
     pub flip3d: Flip3dState,
     pub show_desktop_active: bool,
     pub cascade_index: i32,
@@ -147,6 +175,11 @@ pub struct Aero7DwmState {
     pub session_lock: SessionLockRuntime,
     pub portal_ipc: PortalIpcServer,
     pub wallpaper_next_requested: bool,
+    pub input_config_dirty: bool,
+    pub xkb_config_dirty: bool,
+    pub dpms_asleep: bool,
+    pub projection_dirty: bool,
+    pub session_autostarts_launched: bool,
 
     pub dmabuf_import_ok: bool,
     pub frame_count: u64,
@@ -222,6 +255,8 @@ impl Aero7DwmState {
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&dh);
         let input_method_state = InputMethodManagerState::new::<Self, _>(&dh, |_| true);
         let text_input_state = TextInputManagerState::new::<Self>(&dh);
+        let virtual_keyboard_state = VirtualKeyboardManagerState::new::<Self, _>(&dh, |_| true);
+        let cursor_shape_state = CursorShapeManagerState::new::<Self>(&dh);
         let xdg_foreign_state = XdgForeignState::new::<Self>(&dh);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
         let viewporter_state = ViewporterState::new::<Self>(&dh);
@@ -236,15 +271,33 @@ impl Aero7DwmState {
             init_opaque,
             init_intensity,
         );
+        let output_mgmt = OutputManagementState::new(&dh);
         let xwayland_shell_state = XWaylandShellState::new::<Self>(&dh);
         let portal_ipc = PortalIpcServer::start_local();
 
-        info!("Advertised Aero7 DWM v1.0.0 GA globals (input-method-v2, text-input-v3, xdg-foreign-v2, ext-session-lock-v1, ext-idle-notify-v1, pointer-constraints, relative-pointer, fractional-scale 1.0x, wlr-layer-shell, xdg-activation, aero_dwm_v1, portal-ipc)");
+        info!("Advertised Aero7 DWM v1.1 globals (wp-cursor-shape-v1, virtual-keyboard-v1, zwlr-output-manager-v1, input-method-v2, text-input-v3, xdg-foreign-v2, ext-session-lock-v1, ext-idle-notify-v1, pointer-constraints, relative-pointer, fractional-scale 1.0x, wlr-layer-shell, xdg-activation, aero_dwm_v1, portal-ipc)");
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");
-        seat.add_keyboard(XkbConfig::default(), 250, 25)
-            .context("failed to initialize XKB keyboard")?;
+        let xkb_cfg = XkbConfig {
+            layout: &shell.settings.xkb_layout,
+            variant: &shell.settings.xkb_variant,
+            options: if shell.settings.xkb_options.is_empty() {
+                None
+            } else {
+                Some(shell.settings.xkb_options.clone())
+            },
+            ..XkbConfig::default()
+        };
+        if let Err(err) = seat.add_keyboard(
+            xkb_cfg,
+            shell.settings.kbd_repeat_delay_ms,
+            shell.settings.kbd_repeat_rate,
+        ) {
+            warn!(?err, "Configured XKB keymap failed; falling back to default XKB layout");
+            seat.add_keyboard(XkbConfig::default(), 250, 25)
+                .context("failed to initialize fallback XKB keyboard")?;
+        }
         seat.add_pointer();
 
         let now = Instant::now();
@@ -269,6 +322,8 @@ impl Aero7DwmState {
             fractional_scale_state,
             input_method_state,
             text_input_state,
+            virtual_keyboard_state,
+            cursor_shape_state,
             xdg_foreign_state,
             primary_selection_state,
             viewporter_state,
@@ -281,21 +336,34 @@ impl Aero7DwmState {
             dmabuf_global: None,
             drm_syncobj_state: None,
             aero_dwm_protocol,
+            output_mgmt,
             xwayland_shell_state,
             xwm: None,
             xdisplay: None,
+            xwayland_restart_attempts: 0,
             space: Space::default(),
             popups: PopupManager::default(),
+            active_popup_grabs: Vec::new(),
             ime_popups: Vec::new(),
             dnd_icon: None,
             seat,
             pointer_location: Point::from((420.0, 260.0)),
             last_pointer_move: now,
             cursor_status: CursorImageStatus::default_named(),
+            compositor_cursor_override: None,
             window_meta: HashMap::new(),
             active_drag: None,
             active_resize: None,
+            pressed_caption_btn: None,
+            last_title_icon_click: None,
+            last_titlebar_click: None,
+            last_resize_edge_click: None,
             snap_preview: None,
+            snap_preview_progress: 0.0,
+            snap_preview_origin: Point::from((0, 0)),
+            snap_ripples: Vec::new(),
+            next_ghost_id: 1,
+            closing_ghosts: Vec::new(),
             flip3d: Flip3dState::default(),
             show_desktop_active: false,
             cascade_index: 0,
@@ -306,6 +374,11 @@ impl Aero7DwmState {
             session_lock: SessionLockRuntime::default(),
             portal_ipc,
             wallpaper_next_requested: false,
+            input_config_dirty: true,
+            xkb_config_dirty: false,
+            dpms_asleep: false,
+            projection_dirty: false,
+            session_autostarts_launched: false,
             dmabuf_import_ok: true,
             frame_count: 0,
             direct_scanout_frames: 0,
@@ -320,7 +393,111 @@ impl Aero7DwmState {
     pub fn notify_user_activity(&mut self) {
         self.last_activity = Instant::now();
         self.idle_notifier_state.notify_activity(&self.seat);
+        if self.dpms_asleep {
+            self.dpms_asleep = false;
+            self.damage.force_warmup(4);
+        }
         self.damage.mark_dirty();
+    }
+
+    /// Dismiss all active Wayland `xdg_popup` grabs in topmost-first order (M-DWM-5 Track H2).
+    pub fn dismiss_popup_grabs(&mut self) {
+        if self.active_popup_grabs.is_empty() {
+            return;
+        }
+        let grabs: Vec<PopupSurface> = self.active_popup_grabs.drain(..).collect();
+        for popup in grabs.into_iter().rev() {
+            if popup.alive() {
+                popup.send_popup_done();
+            }
+        }
+        self.mark_dirty();
+    }
+
+    /// Apply pending XKB keymap / repeat-rate changes dynamically when settings update (Track H5).
+    pub fn apply_xkb_if_dirty(&mut self) {
+        if !self.xkb_config_dirty {
+            return;
+        }
+        self.xkb_config_dirty = false;
+        let layout = self.shell.settings.xkb_layout.clone();
+        let variant = self.shell.settings.xkb_variant.clone();
+        let options = if self.shell.settings.xkb_options.is_empty() {
+            None
+        } else {
+            Some(self.shell.settings.xkb_options.clone())
+        };
+        let delay = self.shell.settings.kbd_repeat_delay_ms;
+        let rate = self.shell.settings.kbd_repeat_rate;
+        if let Some(kbd) = self.seat.get_keyboard() {
+            let xkb = XkbConfig {
+                layout: &layout,
+                variant: &variant,
+                options,
+                ..XkbConfig::default()
+            };
+            if let Err(err) = kbd.set_xkb_config(self, xkb) {
+                warn!(?err, layout = %layout, "Dynamic XKB reload failed");
+            } else {
+                info!(layout = %layout, variant = %variant, delay, rate, "Reloaded live XKB keyboard layout");
+            }
+            kbd.change_repeat_info(rate, delay);
+        }
+    }
+
+    /// Launch standalone GDM session autostart helpers (Polkit agent & IME daemon) AFTER `WAYLAND_DISPLAY`
+    /// and XWayland `DISPLAY` are bound, avoiding the pre-socket startup race (Track H3).
+    pub fn launch_session_autostarts_once(&mut self) {
+        if self.session_autostarts_launched || std::env::var("AERO7_DWM_SESSION").as_deref() != Ok("1") {
+            return;
+        }
+        self.session_autostarts_launched = true;
+
+        // Update systemd/D-Bus activation env now that DISPLAY=:N is also ready
+        let mut sync_args = vec![
+            "--systemd",
+            "WAYLAND_DISPLAY",
+            "XDG_CURRENT_DESKTOP",
+            "XDG_SESSION_TYPE",
+        ];
+        if self.xdisplay.is_some() {
+            sync_args.push("DISPLAY");
+        }
+        let mut env_cmd = Command::new("dbus-update-activation-environment");
+        env_cmd
+            .args(&sync_args)
+            .env("WAYLAND_DISPLAY", &self.socket_name)
+            .env("XDG_CURRENT_DESKTOP", "Aero7DWM")
+            .env("XDG_SESSION_TYPE", "wayland")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(dpy) = self.xdisplay {
+            env_cmd.env("DISPLAY", format!(":{dpy}"));
+        }
+        let _ = env_cmd.spawn();
+
+        // Start Polkit authentication agent if installed
+        for agent in [
+            "/usr/libexec/polkit-gnome-authentication-agent-1",
+            "/usr/libexec/xfce-polkit",
+            "/usr/libexec/lxqt-policykit-agent",
+        ] {
+            if std::path::Path::new(agent).is_file() {
+                self.spawn_client_command(&[agent.to_string()]);
+                break;
+            }
+        }
+
+        // Start Wayland/XWayland IME daemon cleanly after sockets are live
+        if std::path::Path::new("/usr/bin/fcitx5").is_file() {
+            self.spawn_client_command(&["/usr/bin/fcitx5".to_string()]);
+        } else if std::path::Path::new("/usr/bin/ibus-daemon").is_file() {
+            self.spawn_client_command(&[
+                "/usr/bin/ibus-daemon".to_string(),
+                "-rxR".to_string(),
+            ]);
+        }
     }
 
     /// Launch `aero7-dwm-lock` (Win7 LogonUI `ext-session-lock-v1` client) cleanly.
@@ -350,6 +527,8 @@ impl Aero7DwmState {
             || self.shell.desktop.rubber_band.is_some()
             || self.shell.superbar.drag_reorder.is_some()
             || self.shell.flyout.volume_dragging
+            || !self.closing_ghosts.is_empty()
+            || !self.snap_ripples.is_empty()
         {
             return true;
         }
@@ -359,10 +538,10 @@ impl Aero7DwmState {
         {
             return true;
         }
-        if self.flip3d.active && self.flip3d.open_progress < 0.999 {
+        if self.flip3d.is_animating() {
             return true;
         }
-        if !self.flip3d.active && self.flip3d.open_progress > 0.001 {
+        if self.snap_preview.is_some() && self.snap_preview_progress < 0.999 {
             return true;
         }
         for meta in self.window_meta.values() {
@@ -389,15 +568,36 @@ impl Aero7DwmState {
         if let Some(new_settings) = self.shell.watcher.poll_if_due(&self.shell.settings) {
             let old_color = self.shell.settings.colorization_tuple();
             let new_color = new_settings.colorization_tuple();
+            let input_changed = (self.shell.settings.mouse_speed - new_settings.mouse_speed).abs() > 1e-6
+                || self.shell.settings.mouse_flat_accel != new_settings.mouse_flat_accel
+                || self.shell.settings.mouse_left_handed != new_settings.mouse_left_handed
+                || self.shell.settings.natural_scroll != new_settings.natural_scroll
+                || self.shell.settings.touchpad_tap_to_click != new_settings.touchpad_tap_to_click;
+            let xkb_changed = self.shell.settings.xkb_layout != new_settings.xkb_layout
+                || self.shell.settings.xkb_variant != new_settings.xkb_variant
+                || self.shell.settings.xkb_options != new_settings.xkb_options
+                || self.shell.settings.kbd_repeat_delay_ms != new_settings.kbd_repeat_delay_ms
+                || self.shell.settings.kbd_repeat_rate != new_settings.kbd_repeat_rate;
+
             let out_sz = self.primary_output_size();
+            crate::shell::cairo_util::set_cleartype_dpi(
+                crate::shell::cairo_util::snap_text_scale_to_dpi(new_settings.text_scaling_factor),
+            );
             self.shell.desktop.update_language(new_settings.language, out_sz);
             self.shell.settings = new_settings;
+            if input_changed {
+                self.input_config_dirty = true;
+            }
+            if xkb_changed {
+                self.xkb_config_dirty = true;
+            }
             if old_color != new_color {
                 self.aero_dwm_protocol
                     .broadcast_colorization(new_color.0, new_color.1, new_color.2);
             }
             self.mark_dirty();
         }
+        self.apply_xkb_if_dirty();
     }
 
     fn build_wg_context(&self, win: Option<&Window>) -> WgWindowContext {
@@ -442,12 +642,13 @@ impl Aero7DwmState {
             self.damage.mark_dirty();
         }
 
-        // Track C1: prune dismissed/dead IME candidate popups
+        // Track C1 & H2: prune dismissed/dead IME & grabbed XDG popups
         let before_ime = self.ime_popups.len();
         self.ime_popups.retain(|p| p.alive());
         if self.ime_popups.len() != before_ime {
             self.damage.mark_dirty();
         }
+        self.active_popup_grabs.retain(|p| p.alive());
 
         // Track C2: poll xdg-desktop-portal-aero7 Unix socket IPC (zero idle overhead)
         let portal_outputs: Vec<PortalOutputDesc> = self
@@ -522,10 +723,66 @@ impl Aero7DwmState {
         ) {
             self.damage.mark_dirty();
         }
+        // TB2-07: Smooth 225ms in / 500ms out Superbar tile hover Hot-Track state machine
+        let groups_for_hover = self.compute_superbar_groups();
+        if self.shell.superbar.step_tile_hovers(&groups_for_hover, dt_ms) {
+            self.damage.mark_dirty();
+        }
+        // SM2-03: Smooth 150ms Start Menu protruding avatar morph when hovering right-column Places
+        if self.shell.start_menu.open {
+            let bar_h = self.shell.settings.effective_taskbar_height();
+            let hit = crate::shell::start_menu::hit_test_start_menu(
+                self.pointer_location,
+                out,
+                bar_h,
+                self.shell.settings.taskbar_edge,
+                &self.shell.start_menu,
+                self.shell.settings.language,
+            );
+            let hov_place = match hit {
+                crate::shell::start_menu::StartMenuHit::PlaceIndex(idx) => Some(idx),
+                _ => None,
+            };
+            if let crate::shell::start_menu::StartMenuHit::LeftJumpArrow(pi) = hit {
+                if self.shell.start_menu.active_jumplist_app != Some(pi) {
+                    self.shell.start_menu.open_jumplist_for_pinned(pi);
+                    self.damage.mark_dirty();
+                }
+            }
+            if self.shell.start_menu.step_avatar_morph(hov_place, dt_ms) {
+                self.damage.mark_dirty();
+            }
+        }
 
         let prev_flip = self.flip3d.open_progress;
+        let prev_vis = self.flip3d.visual_idx;
         self.flip3d.step(dt_ms);
-        if (self.flip3d.open_progress - prev_flip).abs() > 1e-4 {
+        if (self.flip3d.open_progress - prev_flip).abs() > 1e-4
+            || (self.flip3d.visual_idx - prev_vis).abs() > 1e-4
+        {
+            self.damage.mark_dirty();
+        }
+        if self.snap_preview.is_some() && self.snap_preview_progress < 1.0 {
+            self.snap_preview_progress = (self.snap_preview_progress + dt_ms.clamp(0.0, 64.0) / 170.0).min(1.0);
+            self.damage.mark_dirty();
+        } else if self.snap_preview.is_none() {
+            self.snap_preview_progress = 0.0;
+        }
+
+        let bar_rect = self.shell.superbar.bar_rect(out, &self.shell.settings);
+        let orb_hov = !self.session_lock.is_locked()
+            && self.pointer_location.x >= bar_rect.loc.x as f64
+            && self.pointer_location.x <= (bar_rect.loc.x + 60) as f64
+            && self.pointer_location.y >= (bar_rect.loc.y - 6) as f64
+            && self.pointer_location.y <= (bar_rect.loc.y + bar_rect.size.h) as f64;
+        let prev_orb_a = self.shell.orb_hover_alpha;
+        let orb_step = (dt_ms.clamp(0.0, 100.0)) / 250.0;
+        if orb_hov {
+            self.shell.orb_hover_alpha = (self.shell.orb_hover_alpha + orb_step).min(1.0);
+        } else {
+            self.shell.orb_hover_alpha = (self.shell.orb_hover_alpha - orb_step).max(0.0);
+        }
+        if (self.shell.orb_hover_alpha - prev_orb_a).abs() > 1e-4 {
             self.damage.mark_dirty();
         }
 
@@ -565,6 +822,16 @@ impl Aero7DwmState {
                 }
             }
         }
+        let before_ghosts = self.closing_ghosts.len();
+        self.closing_ghosts.retain(|g| !g.evaluate(now).finished);
+        if !self.closing_ghosts.is_empty() || self.closing_ghosts.len() != before_ghosts {
+            any_changed = true;
+        }
+        let before_ripples = self.snap_ripples.len();
+        self.snap_ripples.retain(|r| r.progress(now).is_some());
+        if !self.snap_ripples.is_empty() || self.snap_ripples.len() != before_ripples {
+            any_changed = true;
+        }
         if any_changed {
             self.damage.mark_dirty();
         }
@@ -588,6 +855,78 @@ impl Aero7DwmState {
             .unwrap_or([0.0, 0.0, 0.0])
     }
 
+    /// Compute shader uniform `u_btn_state = [pressed_btn(0/1/2/3), en_min, en_max, en_close]`.
+    pub fn window_btn_state_uniform(&self, window: &Window) -> [f32; 4] {
+        let key = Self::window_key(window);
+        let pressed = if let (Some(ref k), Some((ref pk, btn_idx))) = (&key, &self.pressed_caption_btn) {
+            if pk == k {
+                // Only render sunken Pressed state while pointer remains inside the pressed button
+                let still_inside = self
+                    .window_under_with_ssd(self.pointer_location)
+                    .and_then(|(w, _, reg)| {
+                        if Self::window_key(&w).as_ref() != Some(k) {
+                            return None;
+                        }
+                        match reg {
+                            SsdHitRegion::MinimizeButton => Some(0usize),
+                            SsdHitRegion::MaximizeButton => Some(1usize),
+                            SsdHitRegion::CloseButton => Some(2usize),
+                            _ => None,
+                        }
+                    })
+                    == Some(*btn_idx);
+                if still_inside { (*btn_idx as f32) + 1.0 } else { 0.0 }
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        let (en_min, en_max, en_close) = key
+            .as_ref()
+            .and_then(|k| self.window_meta.get(k))
+            .map(|m| {
+                // M-99-5 DWM2-10: Respect explicit `aero_dwm_v1` v2 caption_button_mask first!
+                if let Some(mask) = m.caption_mask {
+                    return (
+                        if mask.minimize { 1.0f32 } else { 0.0f32 },
+                        if mask.maximize { 1.0f32 } else { 0.0f32 },
+                        if mask.close { 1.0f32 } else { 0.0f32 },
+                    );
+                }
+                // Non-resizable fixed dialogs (min_size == max_size) automatically disable Maximize
+                let fixed_sz = match (m.min_size, m.max_size) {
+                    (Some(mn), Some(mx)) if mn.w > 0 && mn.h > 0 && mn == mx => true,
+                    _ => false,
+                };
+                (1.0f32, if fixed_sz { 0.0f32 } else { 1.0f32 }, 1.0f32)
+            })
+            .unwrap_or((1.0, 1.0, 1.0));
+        [pressed, en_min, en_max, en_close]
+    }
+
+    /// Open the Win7 Window System Menu for `window` at `anchor`.
+    pub fn open_window_system_menu(&mut self, window: &Window, anchor: Point<i32, Logical>) {
+        let Some(key) = Self::window_key(window) else {
+            return;
+        };
+        let out = self.primary_output_size();
+        let is_max = self.is_window_maximized(window);
+        let btn_st = self.window_btn_state_uniform(window);
+        self.shell.close_all_popups();
+        self.shell.window_menu = Some(crate::shell::window_menu::WindowSystemMenu::open_at(
+            key,
+            anchor,
+            out,
+            is_max,
+            btn_st[1] > 0.5,
+            btn_st[2] > 0.5,
+            btn_st[3] > 0.5,
+        ));
+        crate::shell::flyouts::play_aero7_sound("menu-popup");
+        self.damage.mark_dirty();
+    }
+
     pub fn compute_superbar_groups(&self) -> Vec<TaskbarGroupButton> {
         let out = self.primary_output_size();
         let focused = self.focused_window_key();
@@ -603,11 +942,15 @@ impl Aero7DwmState {
                 let minimized = self.is_window_minimized(w);
                 Some(LiveWindowInfo {
                     active: focused.as_ref() == Some(&k) && !minimized,
-                    app_id: self.window_app_id(w),
+                    app_id: meta
+                        .and_then(|m| m.custom_icon_name.clone())
+                        .unwrap_or_else(|| self.window_app_id(w)),
                     title: self.window_title(w),
                     minimized,
                     progress: meta.map(|m| m.taskbar_progress).unwrap_or_default(),
                     demands_attention: meta.map(|m| m.demands_attention).unwrap_or(false),
+                    overlay_badge_count: meta.map(|m| m.overlay_badge_count).unwrap_or(0),
+                    overlay_icon_name: meta.and_then(|m| m.overlay_icon_name.clone()),
                     key: k,
                 })
             })
@@ -687,6 +1030,69 @@ impl Aero7DwmState {
         self.mark_dirty();
     }
 
+    pub fn set_surface_caption_mask(&mut self, surface: &WlSurface, mask: CaptionButtonMask) {
+        let key = AeroWindowKey::Wayland(surface.id());
+        self.window_meta.entry(key).or_default().caption_mask = Some(mask);
+        self.mark_dirty();
+    }
+
+    pub fn set_surface_custom_icon(&mut self, surface: &WlSurface, icon_name: String) {
+        let key = AeroWindowKey::Wayland(surface.id());
+        let trimmed = icon_name.trim().to_string();
+        self.window_meta.entry(key).or_default().custom_icon_name =
+            if trimmed.is_empty() { None } else { Some(trimmed) };
+        self.mark_dirty();
+    }
+
+    pub fn set_surface_taskbar_progress(
+        &mut self,
+        surface: &WlSurface,
+        state_code: u32,
+        value_permille: u32,
+    ) {
+        use crate::shell::taskbar_state::{TaskbarProgress, TaskbarProgressKind};
+        let kind = match state_code {
+            1 => TaskbarProgressKind::Normal,
+            2 => TaskbarProgressKind::Paused,
+            3 => TaskbarProgressKind::Error,
+            4 => TaskbarProgressKind::Indeterminate,
+            _ => TaskbarProgressKind::None,
+        };
+        let fraction = (value_permille.min(1000) as f32) / 1000.0;
+        let key = AeroWindowKey::Wayland(surface.id());
+        self.window_meta.entry(key).or_default().taskbar_progress = TaskbarProgress { kind, fraction };
+        self.mark_dirty();
+    }
+
+    pub fn set_surface_overlay_icon(
+        &mut self,
+        surface: &WlSurface,
+        icon_name: String,
+        badge_count: u32,
+    ) {
+        let key = AeroWindowKey::Wayland(surface.id());
+        let meta = self.window_meta.entry(key).or_default();
+        let trimmed = icon_name.trim().to_string();
+        meta.overlay_icon_name = if trimmed.is_empty() { None } else { Some(trimmed) };
+        meta.overlay_badge_count = badge_count;
+        self.mark_dirty();
+    }
+
+    pub fn set_surface_flash_window(&mut self, surface: &WlSurface, active: bool) {
+        let key = AeroWindowKey::Wayland(surface.id());
+        self.window_meta.entry(key).or_default().demands_attention = active;
+        if active {
+            crate::shell::flyouts::play_aero7_sound("bell-window-system");
+        }
+        self.mark_dirty();
+    }
+
+    pub fn set_surface_thumbnail_clip(&mut self, surface: &WlSurface, clip: Option<ThumbnailClip>) {
+        let key = AeroWindowKey::Wayland(surface.id());
+        self.window_meta.entry(key).or_default().thumbnail_clip = clip;
+        self.mark_dirty();
+    }
+
     pub fn window_uses_ssd(&self, window: &Window) -> bool {
         Self::window_key(window)
             .and_then(|k| self.window_meta.get(&k))
@@ -733,6 +1139,75 @@ impl Aero7DwmState {
             .unwrap_or(false)
     }
 
+    pub fn is_window_maximized(&self, window: &Window) -> bool {
+        Self::window_key(window)
+            .and_then(|k| self.window_meta.get(&k))
+            .map(|m| m.maximized)
+            .unwrap_or(false)
+    }
+
+    /// True if any visible (non-minimized) window is maximized (triggers Win7 Superbar dark glass shift).
+    pub fn any_window_maximized(&self) -> bool {
+        self.space.elements().any(|w| {
+            !self.is_window_minimized(w) && self.is_window_maximized(w)
+        })
+    }
+
+    /// Resolve a window's exact Superbar button rect for accurate minimize/unminimize flight targeting.
+    pub fn taskbar_slot_rect_for_window(
+        &self,
+        key: &AeroWindowKey,
+    ) -> smithay::utils::Rectangle<i32, Logical> {
+        let groups = self.compute_superbar_groups();
+        if let Some(g) = groups.iter().find(|g| g.windows.contains(key)) {
+            return g.rect;
+        }
+        let out = self.primary_output_size();
+        let bar = self.shell.superbar.bar_rect(out, &self.shell.settings);
+        smithay::utils::Rectangle::new(
+            Point::from((72, bar.loc.y)),
+            Size::from((120, bar.size.h.max(32))),
+        )
+    }
+
+    /// Spawn a 195ms 3D perspective closing ghost right before a normal window unmaps.
+    pub fn spawn_closing_ghost(&mut self, key: &AeroWindowKey, window: &Window) {
+        if self.is_window_minimized(window) {
+            return;
+        }
+        let meta = self.window_meta.get(key);
+        if meta.map(|m| m.is_override_redirect || m.fullscreen).unwrap_or(false) {
+            return;
+        }
+        let Some(loc) = self.space.element_location(window) else {
+            return;
+        };
+        let bbox = window.geometry();
+        if bbox.size.w < 64 || bbox.size.h < 48 {
+            return;
+        }
+        let uses_ssd = meta.map(|m| m.uses_ssd).unwrap_or(false);
+        let is_max = meta.map(|m| m.maximized).unwrap_or(false);
+        let outer_rect = if uses_ssd && !is_max {
+            crate::config::SsdFrameGeometry::from_client_rect(loc, bbox.size).outer
+        } else if uses_ssd {
+            smithay::utils::Rectangle::new(
+                Point::from((loc.x, loc.y - crate::config::AERO_TITLEBAR_H_PX)),
+                Size::from((bbox.size.w, bbox.size.h + crate::config::AERO_TITLEBAR_H_PX)),
+            )
+        } else {
+            smithay::utils::Rectangle::new(loc, bbox.size)
+        };
+        let id = self.next_ghost_id;
+        self.next_ghost_id = self.next_ghost_id.wrapping_add(1).max(1);
+        if self.closing_ghosts.len() >= 8 {
+            self.closing_ghosts.remove(0);
+        }
+        self.closing_ghosts
+            .push(ClosingWindowGhost::new(id, key.clone(), outer_rect));
+        self.mark_dirty();
+    }
+
     pub fn queue_spawn_commands(&mut self, cmds: &[Vec<String>]) {
         self.pending_spawn_cmds.extend(cmds.iter().cloned());
     }
@@ -754,6 +1229,8 @@ impl Aero7DwmState {
             .env("GDK_BACKEND", "wayland")
             .env("QT_QPA_PLATFORM", "wayland")
             .env("MOZ_ENABLE_WAYLAND", "1")
+            .env("MOZ_GTK_TITLEBAR_DECORATION", "system")
+            .env("ELECTRON_OZONE_PLATFORM_HINT", "wayland")
             .env("SDL_VIDEODRIVER", "wayland")
             .env("XDG_SESSION_TYPE", "wayland")
             .env("XDG_CURRENT_DESKTOP", "Aero7DWM");

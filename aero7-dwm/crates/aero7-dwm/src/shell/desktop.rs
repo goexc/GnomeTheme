@@ -8,22 +8,26 @@
 
 use std::{
     collections::HashSet,
-    ffi::{CString, c_char, c_double, c_int, c_uchar, c_void},
+    ffi::c_void,
     path::PathBuf,
-    sync::OnceLock,
     time::{Duration, Instant},
 };
 
-use libloading::Library;
 use smithay::{
-    backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
-    utils::{Logical, Point, Rectangle, Size, Transform},
+    backend::renderer::element::memory::MemoryRenderBuffer,
+    utils::{Logical, Point, Rectangle, Size},
 };
 
 use crate::{
     config::AERO_TASKBAR_H_PX,
     shell::{
+        atlas::load_atlas_sprite,
+        cairo_util::{
+            ShellCairoFns, cleartype_dpi, draw_argb32_surface, draw_glass_text,
+            render_to_memory_buffer,
+        },
         i18n::{Lang, t},
+        icon_theme::{load_theme_icon, mime_icon_for_filename},
         settings::{resolve_bin_command, user_home_dir},
     },
 };
@@ -58,6 +62,8 @@ pub struct DesktopIcon {
     pub id: String,
     pub label: String,
     pub kind: DesktopIconKind,
+    pub icon_name: String,
+    pub is_shortcut: bool,
     pub col: i32,
     pub row: i32,
     pub launch_cmd: Vec<String>,
@@ -71,11 +77,35 @@ impl DesktopIcon {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DesktopIconSize {
+    Large,
+    #[default]
+    Medium,
+    Small,
+}
+
+impl DesktopIconSize {
+    pub const fn icon_px(self) -> i32 {
+        match self {
+            Self::Large => 64,
+            Self::Medium => 48,
+            Self::Small => 32,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextMenuAction {
     Refresh,
     NextWallpaper,
+    ViewLarge,
+    ViewMedium,
+    ViewSmall,
+    SortByName,
+    SortByType,
     DisplaySettings,
+    Gadgets,
     Personalize,
     OpenTerminal,
 }
@@ -83,7 +113,13 @@ pub enum ContextMenuAction {
 pub const DESKTOP_CTX_ITEMS: &[(ContextMenuAction, &str)] = &[
     (ContextMenuAction::Refresh, "ctx.refresh"),
     (ContextMenuAction::NextWallpaper, "ctx.next_wallpaper"),
+    (ContextMenuAction::ViewLarge, "ctx.view_large"),
+    (ContextMenuAction::ViewMedium, "ctx.view_medium"),
+    (ContextMenuAction::ViewSmall, "ctx.view_small"),
+    (ContextMenuAction::SortByName, "ctx.sort_name"),
+    (ContextMenuAction::SortByType, "ctx.sort_type"),
     (ContextMenuAction::DisplaySettings, "ctx.display_settings"),
+    (ContextMenuAction::Gadgets, "ctx.gadgets"),
     (ContextMenuAction::Personalize, "ctx.personalize"),
     (ContextMenuAction::OpenTerminal, "ctx.open_terminal"),
 ];
@@ -161,11 +197,14 @@ pub struct DesktopIconDrag {
 /// Interactive Scheme I Win7 Desktop Icons state.
 pub struct DesktopState {
     pub icons: Vec<DesktopIcon>,
+    pub icon_size: DesktopIconSize,
     pub hovered_idx: Option<usize>,
     pub selected: HashSet<usize>,
     pub rubber_band: Option<DesktopRubberBand>,
     pub active_drag: Option<DesktopIconDrag>,
     pub last_click: Option<(usize, Instant, Point<f64, Logical>)>,
+    /// SM2-20: Active F2 inline rename state `(icon_idx, draft_text)`.
+    pub renaming: Option<(usize, String)>,
     pub generation: u64,
     pub language: Lang,
 }
@@ -175,16 +214,93 @@ impl DesktopState {
     pub fn scan(lang: Lang) -> Self {
         let mut s = Self {
             icons: Vec::new(),
+            icon_size: DesktopIconSize::Medium,
             hovered_idx: None,
             selected: HashSet::new(),
             rubber_band: None,
             active_drag: None,
             last_click: None,
+            renaming: None,
             generation: 1,
             language: lang,
         };
         s.rebuild_icons(lang, Size::from((2560, 1440)));
         s
+    }
+
+    pub fn set_icon_size(&mut self, size: DesktopIconSize) {
+        if self.icon_size != size {
+            self.icon_size = size;
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    pub fn sort_icons(&mut self, by_type: bool, out_size: Size<i32, Logical>) {
+        // Keep Win7 4 core system icons pinned first, sort ~/Desktop entries cleanly after
+        let split = self.icons.len().min(4);
+        let tail = &mut self.icons[split..];
+        if by_type {
+            tail.sort_by(|a, b| {
+                (a.kind as u8)
+                    .cmp(&(b.kind as u8))
+                    .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+            });
+        } else {
+            tail.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+        }
+        let max_rows = Self::max_rows_for_output(out_size);
+        for (idx, ic) in self.icons.iter_mut().enumerate() {
+            ic.col = (idx as i32) / max_rows;
+            ic.row = (idx as i32) % max_rows;
+        }
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Begin F2 inline rename on the currently selected desktop file/folder (system icons exempt).
+    pub fn begin_rename_selected(&mut self) -> bool {
+        let Some(&idx) = self.selected.iter().next() else {
+            return false;
+        };
+        let Some(ic) = self.icons.get(idx) else {
+            return false;
+        };
+        if matches!(
+            ic.kind,
+            DesktopIconKind::Computer
+                | DesktopIconKind::UserFolder
+                | DesktopIconKind::Network
+                | DesktopIconKind::RecycleBin
+        ) {
+            return false;
+        }
+        self.renaming = Some((idx, ic.label.clone()));
+        self.generation = self.generation.wrapping_add(1);
+        true
+    }
+
+    pub fn commit_rename(&mut self) {
+        let Some((idx, new_name)) = self.renaming.take() else {
+            return;
+        };
+        let trimmed = new_name.trim().to_string();
+        if !trimmed.is_empty() && !trimmed.contains('/') {
+            if let Some(ic) = self.icons.get_mut(idx) {
+                let desktop_dir = user_home_dir().join("Desktop");
+                let old_path = desktop_dir.join(&ic.id);
+                let new_path = desktop_dir.join(&trimmed);
+                if old_path.exists() && !new_path.exists() && std::fs::rename(&old_path, &new_path).is_ok() {
+                    ic.id = trimmed.clone();
+                }
+                ic.label = trimmed;
+            }
+        }
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub fn cancel_rename(&mut self) {
+        if self.renaming.take().is_some() {
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     pub fn max_rows_for_output(out_size: Size<i32, Logical>) -> i32 {
@@ -199,29 +315,46 @@ impl DesktopState {
         let home_str = home.to_string_lossy().into_owned();
         let trash_dir = home.join(".local/share/Trash/files");
 
-        let mut list: Vec<(String, String, DesktopIconKind, Vec<String>)> = vec![
+        let trash_has_items = std::fs::read_dir(&trash_dir)
+            .map(|mut rd| rd.next().is_some())
+            .unwrap_or(false);
+        let trash_icon = if trash_has_items {
+            "user-trash-full"
+        } else {
+            "user-trash"
+        };
+
+        let mut list: Vec<(String, String, DesktopIconKind, String, bool, Vec<String>)> = vec![
             (
                 "sys:computer".into(),
                 t(lang, "desktop.computer").into(),
                 DesktopIconKind::Computer,
+                "computer".into(),
+                false,
                 vec![explorer.clone(), "/".into()],
             ),
             (
                 "sys:user".into(),
                 t(lang, "desktop.user").into(),
                 DesktopIconKind::UserFolder,
+                "user-home".into(),
+                false,
                 vec![explorer.clone(), home_str],
             ),
             (
                 "sys:network".into(),
                 t(lang, "desktop.network").into(),
                 DesktopIconKind::Network,
+                "network-workgroup".into(),
+                false,
                 vec![resolve_bin_command("aero7-control-panel"), "--page".into(), "network".into()],
             ),
             (
                 "sys:trash".into(),
                 t(lang, "desktop.recycle_bin").into(),
                 DesktopIconKind::RecycleBin,
+                trash_icon.into(),
+                false,
                 vec![explorer.clone(), trash_dir.to_string_lossy().into_owned()],
             ),
         ];
@@ -246,26 +379,36 @@ impl DesktopState {
                     .and_then(|n| n.to_str())
                     .unwrap_or("Item")
                     .to_string();
+                let is_symlink = std::fs::symlink_metadata(&path)
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false);
                 if path.is_dir() {
                     list.push((
                         format!("dir:{name}"),
                         name,
                         DesktopIconKind::Folder,
+                        "folder".into(),
+                        is_symlink,
                         vec![explorer.clone(), path.to_string_lossy().into_owned()],
                     ));
                 } else if path.extension().and_then(|e| e.to_str()) == Some("desktop") {
-                    let (d_name, d_exec) = parse_desktop_entry(&path, &name);
+                    let (d_name, d_icon, d_exec) = parse_desktop_entry(&path, &name);
                     list.push((
                         format!("app:{name}"),
                         d_name,
                         DesktopIconKind::DesktopApp,
+                        if d_icon.is_empty() { name.clone() } else { d_icon },
+                        true,
                         d_exec,
                     ));
                 } else {
+                    let mime_ic = mime_icon_for_filename(&name).to_string();
                     list.push((
                         format!("file:{name}"),
                         name,
                         DesktopIconKind::File,
+                        mime_ic,
+                        is_symlink,
                         vec!["xdg-open".into(), path.to_string_lossy().into_owned()],
                     ));
                 }
@@ -276,13 +419,15 @@ impl DesktopState {
         self.icons = list
             .into_iter()
             .enumerate()
-            .map(|(i, (id, label, kind, launch_cmd))| {
+            .map(|(i, (id, label, kind, icon_name, is_shortcut, launch_cmd))| {
                 let col = (i as i32) / max_rows;
                 let row = (i as i32) % max_rows;
                 DesktopIcon {
                     id,
                     label,
                     kind,
+                    icon_name,
+                    is_shortcut,
                     col,
                     row,
                     launch_cmd,
@@ -425,8 +570,9 @@ fn rects_intersect(a: Rectangle<i32, Logical>, b: Rectangle<i32, Logical>) -> bo
         && a.loc.y + a.size.h > b.loc.y
 }
 
-fn parse_desktop_entry(path: &PathBuf, fallback_name: &str) -> (String, Vec<String>) {
+fn parse_desktop_entry(path: &PathBuf, fallback_name: &str) -> (String, String, Vec<String>) {
     let mut name = fallback_name.trim_end_matches(".desktop").to_string();
+    let mut icon = String::new();
     let mut exec = vec!["xdg-open".into(), path.to_string_lossy().into_owned()];
     if let Ok(txt) = std::fs::read_to_string(path) {
         let mut in_main = false;
@@ -443,6 +589,10 @@ fn parse_desktop_entry(path: &PathBuf, fallback_name: &str) -> (String, Vec<Stri
                 if !v.trim().is_empty() {
                     name = v.trim().to_string();
                 }
+            } else if let Some(v) = trimmed.strip_prefix("Icon=") {
+                if !v.trim().is_empty() {
+                    icon = v.trim().to_string();
+                }
             } else if let Some(v) = trimmed.strip_prefix("Exec=") {
                 let parts: Vec<String> = v
                     .split_whitespace()
@@ -456,93 +606,15 @@ fn parse_desktop_entry(path: &PathBuf, fallback_name: &str) -> (String, Vec<Stri
             }
         }
     }
-    (name, exec)
+    (name, icon, exec)
 }
 
 // ============================================================================
-// Cached Cairo/Pango Renderer for Desktop Icons (OnceLock resident, zero idle cost)
+// Cached Cairo/Pango Renderer for Desktop Icons (Real Aero7-Glass/BYOA Icons + ClearType 120 DPI)
 // ============================================================================
-
-struct DesktopCairoFns {
-    surf_create: unsafe extern "C" fn(c_int, c_int, c_int) -> *mut c_void,
-    surf_flush: unsafe extern "C" fn(*mut c_void),
-    get_data: unsafe extern "C" fn(*mut c_void) -> *const c_uchar,
-    get_stride: unsafe extern "C" fn(*mut c_void) -> c_int,
-    surf_destroy: unsafe extern "C" fn(*mut c_void),
-    cr_create: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    cr_destroy: unsafe extern "C" fn(*mut c_void),
-    set_rgba: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
-    set_lw: unsafe extern "C" fn(*mut c_void, c_double),
-    rect: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
-    arc: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double, c_double),
-    fill: unsafe extern "C" fn(*mut c_void),
-    fill_preserve: unsafe extern "C" fn(*mut c_void),
-    stroke: unsafe extern "C" fn(*mut c_void),
-    new_sub_path: unsafe extern "C" fn(*mut c_void),
-    move_to: unsafe extern "C" fn(*mut c_void, c_double, c_double),
-    pc_create_layout: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    pc_show_layout: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    pango_set_text: unsafe extern "C" fn(*mut c_void, *const c_char, c_int),
-    pango_set_width: unsafe extern "C" fn(*mut c_void, c_int),
-    pango_set_ellipsize: unsafe extern "C" fn(*mut c_void, c_int),
-    pango_set_align: unsafe extern "C" fn(*mut c_void, c_int),
-    pango_desc_from_str: unsafe extern "C" fn(*const c_char) -> *mut c_void,
-    pango_desc_free: unsafe extern "C" fn(*mut c_void),
-    pango_set_desc: unsafe extern "C" fn(*mut c_void, *const c_void),
-    g_object_unref: unsafe extern "C" fn(*mut c_void),
-}
-
-unsafe impl Send for DesktopCairoFns {}
-unsafe impl Sync for DesktopCairoFns {}
-
-static DESKTOP_CAIRO: OnceLock<Option<DesktopCairoFns>> = OnceLock::new();
-
-fn cairo_fns() -> Option<&'static DesktopCairoFns> {
-    DESKTOP_CAIRO
-        .get_or_init(|| unsafe {
-            let c = Library::new("libcairo.so.2").ok()?;
-            let pc = Library::new("libpangocairo-1.0.so.0").ok()?;
-            let p = Library::new("libpango-1.0.so.0").ok()?;
-            let g = Library::new("libgobject-2.0.so.0").ok()?;
-            let fns = DesktopCairoFns {
-                surf_create: *c.get(b"cairo_image_surface_create\0").ok()?,
-                surf_flush: *c.get(b"cairo_surface_flush\0").ok()?,
-                get_data: *c.get(b"cairo_image_surface_get_data\0").ok()?,
-                get_stride: *c.get(b"cairo_image_surface_get_stride\0").ok()?,
-                surf_destroy: *c.get(b"cairo_surface_destroy\0").ok()?,
-                cr_create: *c.get(b"cairo_create\0").ok()?,
-                cr_destroy: *c.get(b"cairo_destroy\0").ok()?,
-                set_rgba: *c.get(b"cairo_set_source_rgba\0").ok()?,
-                set_lw: *c.get(b"cairo_set_line_width\0").ok()?,
-                rect: *c.get(b"cairo_rectangle\0").ok()?,
-                arc: *c.get(b"cairo_arc\0").ok()?,
-                fill: *c.get(b"cairo_fill\0").ok()?,
-                fill_preserve: *c.get(b"cairo_fill_preserve\0").ok()?,
-                stroke: *c.get(b"cairo_stroke\0").ok()?,
-                new_sub_path: *c.get(b"cairo_new_sub_path\0").ok()?,
-                move_to: *c.get(b"cairo_move_to\0").ok()?,
-                pc_create_layout: *pc.get(b"pango_cairo_create_layout\0").ok()?,
-                pc_show_layout: *pc.get(b"pango_cairo_show_layout\0").ok()?,
-                pango_set_text: *p.get(b"pango_layout_set_text\0").ok()?,
-                pango_set_width: *p.get(b"pango_layout_set_width\0").ok()?,
-                pango_set_ellipsize: *p.get(b"pango_layout_set_ellipsize\0").ok()?,
-                pango_set_align: *p.get(b"pango_layout_set_alignment\0").ok()?,
-                pango_desc_from_str: *p.get(b"pango_font_description_from_string\0").ok()?,
-                pango_desc_free: *p.get(b"pango_font_description_free\0").ok()?,
-                pango_set_desc: *p.get(b"pango_layout_set_font_description\0").ok()?,
-                g_object_unref: *g.get(b"g_object_unref\0").ok()?,
-            };
-            std::mem::forget(c);
-            std::mem::forget(pc);
-            std::mem::forget(p);
-            std::mem::forget(g);
-            Some(fns)
-        })
-        .as_ref()
-}
 
 pub struct DesktopIconsCache {
-    last_key: Option<(Size<i32, Logical>, u64)>,
+    last_key: Option<(Size<i32, Logical>, u64, u32)>,
     buf: Option<MemoryRenderBuffer>,
 }
 
@@ -559,23 +631,15 @@ impl DesktopIconsCache {
         desktop: &DesktopState,
         out_size: Size<i32, Logical>,
     ) -> Option<&MemoryRenderBuffer> {
-        let key = (out_size, desktop.generation);
+        let key = (out_size, desktop.generation, cleartype_dpi());
         if self.last_key == Some(key) && self.buf.is_some() {
             return self.buf.as_ref();
         }
-        let f = cairo_fns()?;
         let w = out_size.w.max(320);
         let h = (out_size.h - AERO_TASKBAR_H_PX).max(200);
+        let shortcut_badge = load_atlas_sprite("shortcut_arrow", 18, 18);
 
-        let pixels = unsafe {
-            let surf = (f.surf_create)(0, w, h); // CAIRO_FORMAT_ARGB32
-            if surf.is_null() {
-                return None;
-            }
-            let cr = (f.cr_create)(surf);
-            let font_c = CString::new("Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9.2").ok()?;
-            let desc = (f.pango_desc_from_str)(font_c.as_ptr());
-
+        self.buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
             for (i, icon) in desktop.icons.iter().enumerate() {
                 let r = icon.tile_rect();
                 if r.loc.x + r.size.w > w || r.loc.y + r.size.h > h {
@@ -606,30 +670,85 @@ impl DesktopIconsCache {
                     (f.stroke)(cr);
                 }
 
-                // Crisp procedural Aero7 44x44 icon emblem centered in top half of tile
-                let ix = r.loc.x as f64 + (r.size.w as f64 - 44.0) * 0.5;
-                let iy = r.loc.y as f64 + 8.0;
-                draw_aero_icon_glyph(f, cr, ix, iy, icon.kind);
-
-                // Centered white Win7 desktop text with crisp dark drop shadow
-                if let Ok(c_txt) = CString::new(icon.label.as_str()) {
-                    let layout = (f.pc_create_layout)(cr);
-                    (f.pango_set_desc)(layout, desc);
-                    (f.pango_set_width)(layout, (r.size.w - 8) * 1024);
-                    (f.pango_set_ellipsize)(layout, 3); // PANGO_ELLIPSIZE_END
-                    (f.pango_set_align)(layout, 1); // PANGO_ALIGN_CENTER
-                    (f.pango_set_text)(layout, c_txt.as_ptr(), -1);
-
-                    // Drop shadow
-                    (f.move_to)(cr, r.loc.x as f64 + 5.0, r.loc.y as f64 + 59.0);
-                    (f.set_rgba)(cr, 0.0, 0.0, 0.0, 0.82);
-                    (f.pc_show_layout)(cr, layout);
-                    // Crisp white foreground
-                    (f.move_to)(cr, r.loc.x as f64 + 4.0, r.loc.y as f64 + 58.0);
-                    (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.98);
-                    (f.pc_show_layout)(cr, layout);
-                    (f.g_object_unref)(layout);
+                // Dynamic icon size (Large 64 / Medium 48 / Small 32 — SM2-21)
+                let isz_i = desktop.icon_size.icon_px();
+                let isz = isz_i as f64;
+                let ix = r.loc.x as f64 + (r.size.w as f64 - isz) * 0.5;
+                let iy = r.loc.y as f64 + if isz_i >= 64 { 2.0 } else { 6.0 };
+                if let Some(ic) = load_theme_icon(&icon.icon_name, isz_i) {
+                    let dw = ic.w.min(isz_i) as f64;
+                    let dh = ic.h.min(isz_i) as f64;
+                    draw_argb32_surface(
+                        f,
+                        cr,
+                        ic.w,
+                        ic.h,
+                        &ic.argb,
+                        ix + (isz - dw) * 0.5,
+                        iy + (isz - dh) * 0.5,
+                        dw,
+                        dh,
+                        1.0,
+                    );
+                } else {
+                    draw_aero_icon_glyph(f, cr, ix + 2.0, iy + 2.0, icon.kind);
                 }
+
+                // Classic Win7 bottom-left curved shortcut arrow overlay for .desktop & symlinks
+                if icon.is_shortcut {
+                    if let Some(ref badge) = shortcut_badge {
+                        let bsz = if isz_i <= 32 { 13.0 } else { 18.0 };
+                        draw_argb32_surface(
+                            f,
+                            cr,
+                            badge.w,
+                            badge.h,
+                            &badge.argb,
+                            ix + 1.0,
+                            iy + isz - bsz,
+                            bsz,
+                            bsz,
+                            1.0,
+                        );
+                    }
+                }
+
+                let label_y = r.loc.y as f64 + if isz_i >= 64 { 66.0 } else if isz_i <= 32 { 44.0 } else { 58.0 };
+                if let Some((ren_idx, ref draft)) = desktop.renaming {
+                    if ren_idx == i {
+                        // SM2-20: Classic Win7 white F2 inline rename edit box
+                        (f.rect)(cr, r.loc.x as f64 + 3.0, label_y - 2.0, r.size.w as f64 - 6.0, 22.0);
+                        (f.set_rgba)(cr, 1.0, 1.0, 1.0, 0.98);
+                        (f.fill_preserve)(cr);
+                        (f.set_rgba)(cr, 0.16, 0.48, 0.86, 0.98);
+                        (f.set_lw)(cr, 1.2);
+                        (f.stroke)(cr);
+                        let shown = format!("{draft}|");
+                        crate::shell::cairo_util::draw_pango_aligned(
+                            f,
+                            cr,
+                            &shown,
+                            "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+                            r.loc.x as f64 + 5.0,
+                            label_y,
+                            r.size.w - 10,
+                            1,
+                            (0.06, 0.10, 0.16, 0.98),
+                        );
+                        continue;
+                    }
+                }
+                // Centered crisp white Win7 desktop text with soft dark drop shadow (ClearType 120 DPI 9pt)
+                draw_glass_text(
+                    f,
+                    cr,
+                    &icon.label,
+                    "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 9",
+                    r.loc.x as f64 + 4.0,
+                    label_y,
+                    r.size.w - 8,
+                    1,
+                );
             }
 
             // Translucent sky-blue Win7 rubber-band selection box
@@ -642,39 +761,15 @@ impl DesktopIconsCache {
                 (f.set_lw)(cr, 1.0);
                 (f.stroke)(cr);
             }
-
-            (f.pango_desc_free)(desc);
-            (f.surf_flush)(surf);
-            let ptr = (f.get_data)(surf);
-            let stride = (f.get_stride)(surf) as usize;
-            let row_bytes = (w as usize) * 4;
-            let mut out = vec![0u8; row_bytes * (h as usize)];
-            if !ptr.is_null() && stride >= row_bytes {
-                for y in 0..(h as usize) {
-                    let src = std::slice::from_raw_parts(ptr.add(y * stride), row_bytes);
-                    out[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(src);
-                }
-            }
-            (f.cr_destroy)(cr);
-            (f.surf_destroy)(surf);
-            out
-        };
+        });
 
         self.last_key = Some(key);
-        self.buf = Some(MemoryRenderBuffer::from_slice(
-            &pixels,
-            Fourcc::Argb8888,
-            Size::from((w, h)),
-            1,
-            Transform::Normal,
-            None,
-        ));
         self.buf.as_ref()
     }
 }
 
 unsafe fn draw_aero_icon_glyph(
-    f: &DesktopCairoFns,
+    f: &ShellCairoFns,
     cr: *mut c_void,
     x: f64,
     y: f64,

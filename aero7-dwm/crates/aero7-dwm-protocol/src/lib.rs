@@ -7,6 +7,80 @@ pub const FLAG_ALWAYS_ON_TOP: u32 = 1 << 0;
 pub const FLAG_SKIP_TASKBAR: u32 = 1 << 1;
 pub const FLAG_DISABLE_PEEK: u32 = 1 << 2;
 
+/// Bitmask flags matching `aero_dwm_surface_v1::set_caption_button_mask` (v2 — DWM2-10).
+pub const CAPTION_MASK_MIN: u32 = 1 << 0;
+pub const CAPTION_MASK_MAX: u32 = 1 << 1;
+pub const CAPTION_MASK_CLOSE: u32 = 1 << 2;
+pub const CAPTION_MASK_HELP: u32 = 1 << 3;
+pub const CAPTION_MASK_ALL: u32 = CAPTION_MASK_MIN | CAPTION_MASK_MAX | CAPTION_MASK_CLOSE;
+
+/// Exact Win7 SSD caption button enable mask (`aero_dwm_v1` v2 — DWM2-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptionButtonMask {
+    pub minimize: bool,
+    pub maximize: bool,
+    pub close: bool,
+    pub help: bool,
+}
+
+impl Default for CaptionButtonMask {
+    fn default() -> Self {
+        Self::from_raw(CAPTION_MASK_ALL)
+    }
+}
+
+impl CaptionButtonMask {
+    pub const fn from_raw(mask: u32) -> Self {
+        Self {
+            minimize: (mask & CAPTION_MASK_MIN) != 0,
+            maximize: (mask & CAPTION_MASK_MAX) != 0,
+            close: (mask & CAPTION_MASK_CLOSE) != 0,
+            help: (mask & CAPTION_MASK_HELP) != 0,
+        }
+    }
+
+    pub const fn to_raw(&self) -> u32 {
+        let mut m = 0u32;
+        if self.minimize {
+            m |= CAPTION_MASK_MIN;
+        }
+        if self.maximize {
+            m |= CAPTION_MASK_MAX;
+        }
+        if self.close {
+            m |= CAPTION_MASK_CLOSE;
+        }
+        if self.help {
+            m |= CAPTION_MASK_HELP;
+        }
+        m
+    }
+}
+
+/// Optional sub-rectangle clip for Aero Peek live thumbnail preview (`aero_dwm_v1` v2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThumbnailClip {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl ThumbnailClip {
+    pub const fn from_raw(x: i32, y: i32, width: i32, height: i32) -> Option<Self> {
+        if width <= 0 || height <= 0 {
+            None
+        } else {
+            Some(Self {
+                x: if x < 0 { 0 } else { x },
+                y: if y < 0 { 0 } else { y },
+                width,
+                height,
+            })
+        }
+    }
+}
+
 /// Default calibrated Win7 Ultimate Sky Blue ARGB (`#C43360C8`, intensity 62%).
 pub const DEFAULT_WIN7_COLORIZATION_ARGB: u32 = 0xC433_60C8;
 pub const DEFAULT_WIN7_INTENSITY_PCT: u32 = 62;
@@ -95,7 +169,8 @@ impl ExtendedFrameMargins {
         ]
     }
 
-    /// Collapse left/right/bottom margins to 0 while keeping top glass margin when maximized.
+    /// Collapse left/right/bezel-only bottom margins to 0 while preserving top glass band
+    /// AND tall extended bottom glass bars (e.g. Photo Viewer 56px bottom frosted bar — APP2-14).
     pub const fn collapsed_for_maximized(&self) -> Self {
         if self.is_sheet_of_glass() {
             return *self;
@@ -104,7 +179,7 @@ impl ExtendedFrameMargins {
             left: 0,
             right: 0,
             top: self.top,
-            bottom: 0,
+            bottom: if self.bottom > 16 { self.bottom } else { 0 },
         }
     }
 }
@@ -225,5 +300,27 @@ mod tests {
         assert!((rgb[1] - 96.0 / 255.0).abs() < 1e-4);
         assert!((rgb[2] - 200.0 / 255.0).abs() < 1e-4);
         assert_eq!(argb_from_hex_and_intensity("not-a-color", 50), None);
+    }
+
+    #[test]
+    fn test_v2_caption_button_mask_and_photoviewer_bottom_glass() {
+        let calc = CaptionButtonMask::from_raw(CAPTION_MASK_MIN | CAPTION_MASK_CLOSE);
+        assert!(calc.minimize && !calc.maximize && calc.close && !calc.help);
+        assert_eq!(calc.to_raw(), CAPTION_MASK_MIN | CAPTION_MASK_CLOSE);
+
+        let run_dlg = CaptionButtonMask::from_raw(CAPTION_MASK_CLOSE);
+        assert!(!run_dlg.minimize && !run_dlg.maximize && run_dlg.close);
+
+        let help_dlg = CaptionButtonMask::from_raw(CAPTION_MASK_HELP | CAPTION_MASK_CLOSE);
+        assert!(help_dlg.help && help_dlg.close);
+
+        assert_eq!(ThumbnailClip::from_raw(0, 0, 0, 0), None);
+        assert!(ThumbnailClip::from_raw(10, 20, 320, 180).is_some());
+
+        let pv = ExtendedFrameMargins::new(9, 9, 36, 56);
+        assert_eq!(
+            pv.collapsed_for_maximized(),
+            ExtendedFrameMargins::new(0, 0, 36, 56)
+        );
     }
 }

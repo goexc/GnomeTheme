@@ -2,8 +2,8 @@
 //! (`DwmExtendFrameIntoClientArea`, `DwmEnableBlurBehindWindow`, window flags, and live colorization).
 
 use aero7_dwm_protocol::{
-    AeroWindowFlags, DEFAULT_WIN7_COLORIZATION_ARGB, DEFAULT_WIN7_INTENSITY_PCT,
-    ExtendedFrameMargins,
+    AeroWindowFlags, CaptionButtonMask, DEFAULT_WIN7_COLORIZATION_ARGB, DEFAULT_WIN7_INTENSITY_PCT,
+    ExtendedFrameMargins, ThumbnailClip,
     server::{
         aero_dwm_manager_v1::{self, AeroDwmManagerV1},
         aero_dwm_surface_v1::{self, AeroDwmSurfaceV1},
@@ -29,11 +29,11 @@ pub struct AeroDwmProtocolState {
 
 impl AeroDwmProtocolState {
     pub fn new(dh: &DisplayHandle, initial_argb: u32, opaque_blend: bool, intensity_pct: u32) -> Self {
-        let global = dh.create_global::<Aero7DwmState, AeroDwmManagerV1, ()>(1, ());
+        let global = dh.create_global::<Aero7DwmState, AeroDwmManagerV1, ()>(2, ());
         info!(
             argb = format_args!("0x{initial_argb:08X}"),
             intensity_pct,
-            "Advertised custom Wayland global `aero_dwm_manager_v1` (v1)"
+            "Advertised custom Wayland global `aero_dwm_manager_v1` (v2, backward-compatible with v1)"
         );
         Self {
             global,
@@ -150,6 +150,37 @@ impl Dispatch<AeroDwmSurfaceV1, WlSurface> for Aero7DwmState {
                 let parsed = AeroWindowFlags::from_raw(flags, corner_radius_px);
                 state.set_surface_window_flags(surface, parsed);
                 debug!(surface_id = ?surface.id(), ?parsed, "aero_dwm_v1::set_window_flags applied");
+            }
+            aero_dwm_surface_v1::Request::SetCaptionButtonMask { mask } => {
+                let parsed = CaptionButtonMask::from_raw(mask);
+                state.set_surface_caption_mask(surface, parsed);
+                debug!(surface_id = ?surface.id(), ?parsed, "aero_dwm_v1(v2)::set_caption_button_mask applied");
+            }
+            aero_dwm_surface_v1::Request::SetWindowIcon { icon_name } => {
+                state.set_surface_custom_icon(surface, icon_name);
+            }
+            aero_dwm_surface_v1::Request::SetTaskbarProgress {
+                state: pstate,
+                value_permille,
+            } => {
+                state.set_surface_taskbar_progress(surface, pstate, value_permille);
+            }
+            aero_dwm_surface_v1::Request::SetOverlayIcon {
+                icon_name,
+                badge_count,
+            } => {
+                state.set_surface_overlay_icon(surface, icon_name, badge_count);
+            }
+            aero_dwm_surface_v1::Request::FlashWindow { count, continuous } => {
+                state.set_surface_flash_window(surface, count > 0 || continuous != 0);
+            }
+            aero_dwm_surface_v1::Request::SetThumbnailClip {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                state.set_surface_thumbnail_clip(surface, ThumbnailClip::from_raw(x, y, width, height));
             }
             aero_dwm_surface_v1::Request::Destroy => {
                 state.set_surface_extended_frame(surface, ExtendedFrameMargins::default());

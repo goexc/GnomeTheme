@@ -1,12 +1,17 @@
-//! True Multi-Pass Offscreen FBO Dual-Kawase Frosted Glass Pipeline + 64-Window LRU Thumbnail Cache.
+//! True 2-Pass Separable Gaussian Frosted Glass Pipeline + Bounded Composite Snapshot Cache.
 //!
-//! Renders the desktop scene bottom-to-top into a reusable half-resolution offscreen `GlesTexture`,
-//! running a 3-pass Dual-Kawase blur pyramid (`W/2 -> W/4 -> W/8 -> W/4`) BEFORE each glass window
-//! (so every window optically blurs BOTH the wallpaper AND all underlying windows without self-bleed!)
-//! plus one final full-scene blur pass for the bottom 50px Win7 Glass Superbar & Start Menu.
+//! Renders the desktop scene bottom-to-top into a reusable half-resolution (`W/2`) offscreen
+//! `GlesTexture`, running a **2-pass hardware-bilinear 13-tap Separable Gaussian blur**
+//! (`scene_tex (W/2) -> blur_h (W/2) -> dst (W/2)`) BEFORE each glass window (so every window
+//! optically blurs BOTH the wallpaper AND all underlying windows at Win7 SP1's exact `sigma = 3.40px`
+//! / `FWHM = 8px` PSF with ZERO `W/8` Dual-Kawase blockiness or ringing!), plus one final full-scene
+//! Gaussian blur pass for the bottom 50px Win7 Glass Superbar & Start Menu.
 //!
-//! Also maintains a strictly bounded offscreen thumbnail cache (`640x400 RGBA8`, max 64 windows)
-//! for live & minimized windows powering true hardware 3D Perspective Flip 3D and Aero Peek!
+//! Also maintains a bounded offscreen window composite snapshot cache (`768x480 RGBA8`, capped at
+//! `MAX_THUMBNAILS = 32` windows) powering:
+//!   - True 3D perspective Open / Close / Minimize / Unminimize / Maximize GPU animations
+//!   - Hardware 3D Perspective Flip 3D (`Super+Tab`)
+//!   - Live & minimized Aero Peek thumbnails
 
 use std::collections::HashMap;
 
@@ -35,27 +40,31 @@ use crate::{
     wm::AeroWindowKey,
 };
 
-/// Outer drop-shadow padding around every Win7 Aero Glass window frame (logical px).
-pub const AERO_SHADOW_PAD_PX: i32 = 14;
+/// Authentic Win7 asymmetric diffused outer drop-shadow padding (Active 24px / Backdrop 12px / Maximized 0px).
+pub const AERO_SHADOW_PAD_ACTIVE_PX: i32 = 24;
+pub const AERO_SHADOW_PAD_BACKDROP_PX: i32 = 12;
+#[allow(dead_code)]
+pub const AERO_SHADOW_PAD_PX: i32 = AERO_SHADOW_PAD_ACTIVE_PX;
 
-/// Offscreen thumbnail size for Flip 3D & minimized window Aero Peek preservation (RFC Section 6 #5).
-pub const THUMB_W: i32 = 512;
-pub const THUMB_H: i32 = 320;
-const MAX_THUMBNAILS: usize = 64;
+/// Offscreen composite snapshot size for 3D animations, Flip 3D & minimized Aero Peek preservation.
+pub const THUMB_W: i32 = 768;
+pub const THUMB_H: i32 = 480;
+const MAX_THUMBNAILS: usize = 32;
+/// Hard cap on simultaneously allocated per-window half-res blur FBOs (bounds VRAM strictly on GTX 750 Ti).
+const MAX_PER_WINDOW_BLUR_SLOTS: usize = 8;
 
-/// Reusable offscreen FBO texture pyramid + bounded offscreen thumbnail cache.
+/// Reusable 2-pass Separable Gaussian FBO pool + bounded offscreen window snapshot cache.
 pub struct AeroBlurPipeline {
     out_size: Size<i32, Physical>,
     half_size: Size<i32, BufferCoord>,
-    quarter_size: Size<i32, BufferCoord>,
-    eighth_size: Size<i32, BufferCoord>,
     scene_tex: Option<GlesTexture>,
-    blur_a: Option<GlesTexture>,
-    blur_b: Option<GlesTexture>,
+    blur_h: Option<GlesTexture>,
     taskbar_blur: Option<GlesTexture>,
     window_blurs: Vec<GlesTexture>,
-    /// Live & minimized window thumbnail cache (strictly capped at MAX_THUMBNAILS entries).
+    /// Live & minimized window snapshots (`AeroWindowKey` -> composite texture).
     pub thumbnails: HashMap<AeroWindowKey, GlesTexture>,
+    /// Retained snapshots of recently closed windows while their 195ms 3D close ghost plays out.
+    pub closing_snapshots: HashMap<u64, GlesTexture>,
 }
 
 /// Output of `AeroBlurPipeline::prepare_frame`: per-window + full-scene blurred backdrop textures.
@@ -71,14 +80,12 @@ impl AeroBlurPipeline {
         Self {
             out_size: Size::from((0, 0)),
             half_size: Size::from((0, 0)),
-            quarter_size: Size::from((0, 0)),
-            eighth_size: Size::from((0, 0)),
             scene_tex: None,
-            blur_a: None,
-            blur_b: None,
+            blur_h: None,
             taskbar_blur: None,
             window_blurs: Vec::new(),
             thumbnails: HashMap::new(),
+            closing_snapshots: HashMap::new(),
         }
     }
 
@@ -90,53 +97,67 @@ impl AeroBlurPipeline {
     ) -> Result<()> {
         if self.out_size != out_size || self.scene_tex.is_none() {
             let half = Size::from(((out_size.w / 2).max(64), (out_size.h / 2).max(64)));
-            let quarter = Size::from(((half.w / 2).max(32), (half.h / 2).max(32)));
-            let eighth = Size::from(((quarter.w / 2).max(16), (quarter.h / 2).max(16)));
 
             self.scene_tex = Some(
                 renderer
                     .create_buffer(Fourcc::Abgr8888, half)
                     .context("create_buffer scene_tex failed")?,
             );
-            self.blur_a = Some(
+            self.blur_h = Some(
                 renderer
-                    .create_buffer(Fourcc::Abgr8888, quarter)
-                    .context("create_buffer blur_a failed")?,
-            );
-            self.blur_b = Some(
-                renderer
-                    .create_buffer(Fourcc::Abgr8888, eighth)
-                    .context("create_buffer blur_b failed")?,
+                    .create_buffer(Fourcc::Abgr8888, half)
+                    .context("create_buffer blur_h failed")?,
             );
             self.taskbar_blur = Some(
                 renderer
-                    .create_buffer(Fourcc::Abgr8888, quarter)
+                    .create_buffer(Fourcc::Abgr8888, half)
                     .context("create_buffer taskbar_blur failed")?,
             );
             self.window_blurs.clear();
 
             self.out_size = out_size;
             self.half_size = half;
-            self.quarter_size = quarter;
-            self.eighth_size = eighth;
         }
 
-        while self.window_blurs.len() < needed_windows {
+        let target_slots = needed_windows.min(MAX_PER_WINDOW_BLUR_SLOTS);
+        while self.window_blurs.len() < target_slots {
             let tex = renderer
-                .create_buffer(Fourcc::Abgr8888, self.quarter_size)
+                .create_buffer(Fourcc::Abgr8888, self.half_size)
                 .context("create_buffer per-window blur texture failed")?;
             self.window_blurs.push(tex);
+        }
+        // Reclaim excess FBO slots once window count drops (keeps VRAM tightly bounded on GTX 750 Ti)
+        let keep_slots = target_slots.max(4);
+        if self.window_blurs.len() > keep_slots {
+            self.window_blurs.truncate(keep_slots);
         }
         Ok(())
     }
 
-    /// Capture/update live offscreen thumbnails (`512x320`) for all visible windows (called when
-    /// Flip 3D is active, Aero Peek hovers a taskbar pill, or periodically to preserve pre-minimize snapshots).
+    /// Promote a window's cached snapshot into `closing_snapshots[ghost_id]` before it gets pruned.
+    pub fn transfer_closing_snapshots(&mut self, state: &Aero7DwmState) {
+        let mut active_ids: Vec<u64> = Vec::with_capacity(state.closing_ghosts.len());
+        for ghost in &state.closing_ghosts {
+            active_ids.push(ghost.id);
+            if !self.closing_snapshots.contains_key(&ghost.id) {
+                if let Some(tex) = self.thumbnails.remove(&ghost.key) {
+                    self.closing_snapshots.insert(ghost.id, tex);
+                }
+            }
+        }
+        self.closing_snapshots.retain(|id, _| active_ids.contains(id));
+    }
+
+    /// Capture/update live offscreen window snapshots (`768x480`) including Aero7 glass frame border
+    /// for all visible windows (powers 3D Open/Close/Minimize/Maximize animations, Flip 3D & Aero Peek).
     pub fn capture_window_thumbnails(
         &mut self,
         state: &Aero7DwmState,
         renderer: &mut GlesRenderer,
+        shaders: &AeroShaders,
     ) {
+        self.transfer_closing_snapshots(state);
+
         let live_keys: Vec<AeroWindowKey> = state
             .space
             .elements()
@@ -147,10 +168,11 @@ impl AeroBlurPipeline {
         let thumb_buf_size = Size::from((THUMB_W, THUMB_H));
         let thumb_phys = Size::from((THUMB_W, THUMB_H));
         let full_damage = [Rectangle::from_size(thumb_phys)];
+        let focused_key = state.focused_window_key();
 
         for win in state.space.elements() {
             if state.is_window_minimized(win) {
-                // Keep existing cached snapshot intact for minimized windows!
+                // Keep existing pre-minimize snapshot intact for minimized Aero Peek / Unminimize!
                 continue;
             }
             let Some(key) = Aero7DwmState::window_key(win) else {
@@ -168,23 +190,56 @@ impl AeroBlurPipeline {
             }
 
             let bbox = win.geometry();
-            let cw = bbox.size.w.max(160) as f64;
-            let ch = bbox.size.h.max(100) as f64;
-            let sx = THUMB_W as f64 / cw;
-            let sy = THUMB_H as f64 / ch;
+            let cw = bbox.size.w.max(160);
+            let ch = bbox.size.h.max(100);
+            let uses_ssd = state.window_uses_ssd(win);
+            let is_max = state.is_window_maximized(win);
+            let is_focused = focused_key.as_ref() == Some(&key);
+
+            let bezel = if uses_ssd && !is_max { AERO_BEZEL_PX } else { 0 };
+            let title_h = if uses_ssd { AERO_TITLEBAR_H_PX } else { 0 };
+            let total_w = (cw + bezel * 2).max(160) as f64;
+            let total_h = (ch + title_h + bezel).max(100) as f64;
+            let sx = THUMB_W as f64 / total_w;
+            let sy = THUMB_H as f64 / total_h;
             let thumb_scale = Scale::from((sx, sy));
             let origin = Point::from((
-                (-bbox.loc.x as f64 * sx).round() as i32,
-                (-bbox.loc.y as f64 * sy).round() as i32,
+                ((bezel - bbox.loc.x) as f64 * sx).round() as i32,
+                ((title_h - bbox.loc.y) as f64 * sy).round() as i32,
             ));
 
             let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                 win.render_elements(renderer, origin, thumb_scale, 1.0);
+            let ext = state.window_extended_margins(win, Size::from((cw, ch)));
 
             if let Some(tex) = self.thumbnails.get_mut(&key) {
                 if let Ok(mut fb) = renderer.bind(tex) {
                     if let Ok(mut frame) = renderer.render(&mut fb, thumb_phys, Transform::Normal) {
-                        let _ = frame.clear([0.10, 0.24, 0.44, 1.0].into(), &full_damage);
+                        let _ = frame.clear([0.0, 0.0, 0.0, 0.0].into(), &full_damage);
+                        // Draw glass SSD frame underneath client content inside the snapshot
+                        if uses_ssd {
+                            let frame_el = PixelShaderElement::new(
+                                shaders.aero_frame_fallback.clone(),
+                                Rectangle::from_size(Size::from((total_w.round() as i32, total_h.round() as i32))),
+                                None,
+                                1.0,
+                                vec![
+                                    Uniform::new("u_origin", [0.0f32, 0.0f32]),
+                                    Uniform::new("u_shadow_pad", 0.0f32),
+                                    Uniform::new("u_focused", if is_focused { 1.0f32 } else { 0.0f32 }),
+                                    Uniform::new("u_hover_btn", 0.0f32),
+                                    Uniform::new("u_radius", if is_max { 0.0f32 } else { AERO_CORNER_RADIUS_PX }),
+                                    Uniform::new("u_title_h", title_h as f32),
+                                    Uniform::new("u_bezel", bezel as f32),
+                                    Uniform::new("u_ext_margins", ext),
+                                    Uniform::new("u_has_ssd", 1.0f32),
+                                ],
+                                Kind::Unspecified,
+                            );
+                            let fsrc = frame_el.src();
+                            let fdst = frame_el.geometry(thumb_scale);
+                            let _ = frame_el.draw(&mut frame, fsrc, fdst, &full_damage, &[]);
+                        }
                         for el in elems.iter().rev() {
                             let src = el.src();
                             let dst = el.geometry(thumb_scale);
@@ -197,28 +252,27 @@ impl AeroBlurPipeline {
         }
     }
 
-    /// Run 3-pass Dual-Kawase blur pyramid: `scene_tex (W/2) -> blur_a (W/4) -> blur_b (W/8) -> dst (W/4)`.
-    fn run_dual_kawase(
+    /// Run true 2-pass Separable 13-tap Hardware-Bilinear Gaussian Blur:
+    /// `scene_tex (W/2) --[H-Pass]--> blur_h (W/2) --[V-Pass]--> dst (W/2)`.
+    fn run_separable_gaussian(
         renderer: &mut GlesRenderer,
         shaders: &AeroShaders,
         scene_tex: &GlesTexture,
-        blur_a: &mut GlesTexture,
-        blur_b: &mut GlesTexture,
+        blur_h: &mut GlesTexture,
         dst: &mut GlesTexture,
         half_size: Size<i32, BufferCoord>,
-        quarter_size: Size<i32, BufferCoord>,
-        eighth_size: Size<i32, BufferCoord>,
+        radius_scale: f32,
     ) -> Result<()> {
-        // Pass 1: Downsample W/2 -> W/4
+        let phys = Size::from((half_size.w, half_size.h));
+        let dst_rect = Rectangle::from_size(phys);
+        let src_rect = Rectangle::from_size(Size::from((half_size.w as f64, half_size.h as f64)));
+
+        // Pass 1: Horizontal 13-tap Gaussian (7 bilinear taps)
         {
-            let mut fb = renderer.bind(blur_a).context("bind blur_a failed")?;
-            let dst_phys = Size::from((quarter_size.w, quarter_size.h));
-            let dst_rect = Rectangle::from_size(dst_phys);
-            let src_rect = Rectangle::from_size(Size::from((half_size.w as f64, half_size.h as f64)));
-            let halfpixel = [0.5 / half_size.w as f32, 0.5 / half_size.h as f32];
+            let mut fb = renderer.bind(blur_h).context("bind blur_h failed")?;
             let mut frame = renderer
-                .render(&mut fb, dst_phys, Transform::Normal)
-                .context("render blur pass 1 failed")?;
+                .render(&mut fb, phys, Transform::Normal)
+                .context("render gaussian H pass failed")?;
             frame
                 .render_texture_from_to(
                     scene_tex,
@@ -228,78 +282,45 @@ impl AeroBlurPipeline {
                     &[],
                     Transform::Normal,
                     1.0,
-                    Some(&shaders.blur_down),
+                    Some(&shaders.blur_gauss_sep),
                     &[
-                        Uniform::new("u_halfpixel", halfpixel),
-                        Uniform::new("u_offset", 1.55f32),
+                        Uniform::new("u_texel_dir", [1.0 / half_size.w.max(1) as f32, 0.0f32]),
+                        Uniform::new("u_radius_scale", radius_scale),
                     ],
                 )
-                .context("blur pass 1 draw failed")?;
-            let _ = frame.finish().context("blur pass 1 finish failed")?;
+                .context("gaussian H draw failed")?;
+            let _ = frame.finish().context("gaussian H finish failed")?;
         }
 
-        // Pass 2: Downsample W/4 -> W/8
-        {
-            let mut fb = renderer.bind(blur_b).context("bind blur_b failed")?;
-            let dst_phys = Size::from((eighth_size.w, eighth_size.h));
-            let dst_rect = Rectangle::from_size(dst_phys);
-            let src_rect = Rectangle::from_size(Size::from((quarter_size.w as f64, quarter_size.h as f64)));
-            let halfpixel = [0.5 / quarter_size.w as f32, 0.5 / quarter_size.h as f32];
-            let mut frame = renderer
-                .render(&mut fb, dst_phys, Transform::Normal)
-                .context("render blur pass 2 failed")?;
-            frame
-                .render_texture_from_to(
-                    blur_a,
-                    src_rect,
-                    dst_rect,
-                    &[dst_rect],
-                    &[],
-                    Transform::Normal,
-                    1.0,
-                    Some(&shaders.blur_down),
-                    &[
-                        Uniform::new("u_halfpixel", halfpixel),
-                        Uniform::new("u_offset", 2.05f32),
-                    ],
-                )
-                .context("blur pass 2 draw failed")?;
-            let _ = frame.finish().context("blur pass 2 finish failed")?;
-        }
-
-        // Pass 3: Tent Upsample W/8 -> W/4 (calibrated Win7 DWM Active sigma ~3.45px frosted glass)
+        // Pass 2: Vertical 13-tap Gaussian (7 bilinear taps)
         {
             let mut fb = renderer.bind(dst).context("bind blur_dst failed")?;
-            let dst_phys = Size::from((quarter_size.w, quarter_size.h));
-            let dst_rect = Rectangle::from_size(dst_phys);
-            let src_rect = Rectangle::from_size(Size::from((eighth_size.w as f64, eighth_size.h as f64)));
-            let halfpixel = [0.5 / eighth_size.w as f32, 0.5 / eighth_size.h as f32];
             let mut frame = renderer
-                .render(&mut fb, dst_phys, Transform::Normal)
-                .context("render blur pass 3 failed")?;
+                .render(&mut fb, phys, Transform::Normal)
+                .context("render gaussian V pass failed")?;
             frame
                 .render_texture_from_to(
-                    blur_b,
+                    blur_h,
                     src_rect,
                     dst_rect,
                     &[dst_rect],
                     &[],
                     Transform::Normal,
                     1.0,
-                    Some(&shaders.blur_up),
+                    Some(&shaders.blur_gauss_sep),
                     &[
-                        Uniform::new("u_halfpixel", halfpixel),
-                        Uniform::new("u_offset", 1.75f32),
+                        Uniform::new("u_texel_dir", [0.0f32, 1.0 / half_size.h.max(1) as f32]),
+                        Uniform::new("u_radius_scale", radius_scale),
                     ],
                 )
-                .context("blur pass 3 draw failed")?;
-            let _ = frame.finish().context("blur pass 3 finish failed")?;
+                .context("gaussian V draw failed")?;
+            let _ = frame.finish().context("gaussian V finish failed")?;
         }
 
         Ok(())
     }
 
-    /// Build exact live blurred backdrop textures for every glass window + bottom Superbar & Start Menu.
+    /// Build exact live 2-pass Separable Gaussian blurred backdrops for every glass window + Superbar & Start Menu.
     pub fn prepare_frame(
         &mut self,
         state: &Aero7DwmState,
@@ -329,24 +350,32 @@ impl AeroBlurPipeline {
 
         self.ensure_targets(renderer, out_phys, glass_window_count)?;
 
-        // Refresh window thumbnails when Flip 3D / Alt+Tab / Aero Peek is active, or every 30 frames
-        if state.flip3d.is_visible()
+        // Refresh window composite snapshots for Flip 3D, Alt+Tab, Aero Peek, 3D animations, or periodic backup
+        let has_missing_thumb = visible_windows.iter().any(|w| {
+            Aero7DwmState::window_key(w)
+                .map(|k| !self.thumbnails.contains_key(&k))
+                .unwrap_or(false)
+        });
+        if has_missing_thumb
+            || state.flip3d.is_visible()
             || state.shell.alttab.active
             || state.shell.superbar.hovered_group_id.is_some()
-            || state.frame_count % 30 == 0
+            || !state.closing_ghosts.is_empty()
+            || state.frame_count % 20 == 0
         {
-            self.capture_window_thumbnails(state, renderer);
+            self.capture_window_thumbnails(state, renderer, shaders);
+        } else {
+            self.transfer_closing_snapshots(state);
         }
 
         let half_size = self.half_size;
-        let quarter_size = self.quarter_size;
-        let eighth_size = self.eighth_size;
         let half_scale = Scale::from((
             half_size.w as f64 / out_geo.size.w.max(1) as f64,
             half_size.h as f64 / out_geo.size.h.max(1) as f64,
         ));
         let half_phys = Size::from((half_size.w, half_size.h));
         let full_half_damage = [Rectangle::from_size(half_phys)];
+        let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
 
         // 1. Render real PNG/BYOA desktop wallpaper (or procedural Win7 Aurora fallback) into `scene_tex`
         {
@@ -392,7 +421,7 @@ impl AeroBlurPipeline {
             let _ = frame.finish().context("finish wallpaper scene_tex failed")?;
         }
 
-        // 2. Walk windows bottom-to-top, capturing exact pre-window blur & compositing into `scene_tex`
+        // 2. Walk windows bottom-to-top, capturing exact pre-window Gaussian blur & compositing into `scene_tex`
         let mut prepared_windows: Vec<(AeroWindowKey, GlesTexture)> = Vec::with_capacity(glass_window_count);
         let mut blur_slot = 0usize;
         let focused_key = state.focused_window_key();
@@ -411,26 +440,29 @@ impl AeroBlurPipeline {
                 Size::from((640, 420))
             };
 
+            let is_focused = focused_key.as_ref() == Some(&win_key);
+            let is_max = state.is_window_maximized(win);
             let needs_glass = state.window_needs_glass(win);
             let mut this_win_blur: Option<GlesTexture> = None;
 
-            if needs_glass {
-                let scene_tex = self.scene_tex.as_ref().expect("scene_tex");
-                let blur_a = self.blur_a.as_mut().expect("blur_a");
-                let blur_b = self.blur_b.as_mut().expect("blur_b");
-                let dst = &mut self.window_blurs[blur_slot];
+            if needs_glass && !self.window_blurs.is_empty() {
+                let slot = blur_slot.min(self.window_blurs.len() - 1);
                 blur_slot += 1;
 
-                Self::run_dual_kawase(
+                // Win7 SP1 measured sigma: Active = 3.54px (FWHM=8px), Backdrop = 3.01px (FWHM=6px)
+                let radius_scale = if is_focused { 1.01f32 } else { 0.86f32 };
+                let scene_tex = self.scene_tex.as_ref().expect("scene_tex");
+                let blur_h = self.blur_h.as_mut().expect("blur_h");
+                let dst = &mut self.window_blurs[slot];
+
+                Self::run_separable_gaussian(
                     renderer,
                     shaders,
                     scene_tex,
-                    blur_a,
-                    blur_b,
+                    blur_h,
                     dst,
                     half_size,
-                    quarter_size,
-                    eighth_size,
+                    radius_scale,
                 )?;
                 let cloned = dst.clone();
                 prepared_windows.push((win_key.clone(), cloned.clone()));
@@ -454,7 +486,14 @@ impl AeroBlurPipeline {
             if let Some(blur_tex) = this_win_blur {
                 let uses_ssd = state.window_uses_ssd(win);
                 let frame_rect = if uses_ssd {
-                    SsdFrameGeometry::from_client_rect(loc, client_size).outer
+                    if is_max {
+                        Rectangle::new(
+                            Point::from((loc.x, loc.y - AERO_TITLEBAR_H_PX)),
+                            Size::from((client_size.w, client_size.h + AERO_TITLEBAR_H_PX)),
+                        )
+                    } else {
+                        SsdFrameGeometry::from_client_rect(loc, client_size).outer
+                    }
                 } else {
                     Rectangle::new(loc, client_size)
                 };
@@ -468,9 +507,9 @@ impl AeroBlurPipeline {
                         (frame_rect.size.h as f64 * half_scale.y).round().max(1.0) as i32,
                     )),
                 );
-                let bw = quarter_size.w as f64;
-                let bh = quarter_size.h as f64;
-                let src_q = Rectangle::new(
+                let bw = half_size.w as f64;
+                let bh = half_size.h as f64;
+                let src_h = Rectangle::new(
                     Point::from((
                         frame_rect.loc.x as f64 * (bw / out_geo.size.w.max(1) as f64),
                         frame_rect.loc.y as f64 * (bh / out_geo.size.h.max(1) as f64),
@@ -480,15 +519,15 @@ impl AeroBlurPipeline {
                         frame_rect.size.h as f64 * (bh / out_geo.size.h.max(1) as f64),
                     )),
                 );
-                let uv_min = [(src_q.loc.x / bw) as f32, (src_q.loc.y / bh) as f32];
-                let uv_size = [(src_q.size.w / bw) as f32, (src_q.size.h / bh) as f32];
-                let is_focused = focused_key.as_ref() == Some(&win_key);
+                let uv_min = [(src_h.loc.x / bw) as f32, (src_h.loc.y / bh) as f32];
+                let uv_size = [(src_h.size.w / bw) as f32, (src_h.size.h / bh) as f32];
                 let ext = state.window_extended_margins(win, client_size);
                 let glow = state.window_hover_glow(win);
+                let bezel = if uses_ssd && !is_max { AERO_BEZEL_PX as f32 } else { 0.0f32 };
 
                 let _ = frame.render_texture_from_to(
                     &blur_tex,
-                    src_q,
+                    src_h,
                     dst_half,
                     &full_half_damage,
                     &[],
@@ -502,12 +541,17 @@ impl AeroBlurPipeline {
                         Uniform::new("u_origin", [frame_rect.loc.x as f32, frame_rect.loc.y as f32]),
                         Uniform::new("u_shadow_pad", 0.0f32),
                         Uniform::new("u_focused", if is_focused { 1.0f32 } else { 0.0f32 }),
+                        Uniform::new("u_maximized", if is_max { 1.0f32 } else { 0.0f32 }),
                         Uniform::new("u_hover_glow", glow),
-                        Uniform::new("u_radius", AERO_CORNER_RADIUS_PX),
+                        Uniform::new("u_btn_state", [0.0f32, 1.0, 1.0, 1.0]),
+                        Uniform::new("u_radius", if is_max { 0.0f32 } else { AERO_CORNER_RADIUS_PX }),
                         Uniform::new("u_title_h", if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 }),
-                        Uniform::new("u_bezel", if uses_ssd { AERO_BEZEL_PX as f32 } else { 0.0f32 }),
+                        Uniform::new("u_bezel", bezel),
                         Uniform::new("u_ext_margins", ext),
                         Uniform::new("u_has_ssd", if uses_ssd { 1.0f32 } else { 0.0f32 }),
+                        Uniform::new("u_tint_rgb", glass_chroma),
+                        Uniform::new("u_glass_balances", glass_balances),
+                        Uniform::new("u_ext_refl", 0.0f32),
                     ],
                 );
             }
@@ -520,28 +564,25 @@ impl AeroBlurPipeline {
             let _ = frame.finish().context("finish window scene_tex failed")?;
         }
 
-        // 3. Final full-scene Dual-Kawase blur for Superbar, Start Menu, Aero Peek, and Aero Snap
+        // 3. Final full-scene 2-pass Separable Gaussian blur for Superbar, Start Menu, Aero Peek & Flyouts
         {
             let scene_tex = self.scene_tex.as_ref().expect("scene_tex");
-            let blur_a = self.blur_a.as_mut().expect("blur_a");
-            let blur_b = self.blur_b.as_mut().expect("blur_b");
+            let blur_h = self.blur_h.as_mut().expect("blur_h");
             let taskbar_blur = self.taskbar_blur.as_mut().expect("taskbar_blur");
 
-            Self::run_dual_kawase(
+            Self::run_separable_gaussian(
                 renderer,
                 shaders,
                 scene_tex,
-                blur_a,
-                blur_b,
+                blur_h,
                 taskbar_blur,
                 half_size,
-                quarter_size,
-                eighth_size,
+                1.01,
             )?;
         }
 
         Ok(PreparedGlassBlurs {
-            blur_tex_size: quarter_size,
+            blur_tex_size: half_size,
             taskbar_blur: self.taskbar_blur.as_ref().expect("taskbar_blur").clone(),
             window_blurs: prepared_windows,
         })

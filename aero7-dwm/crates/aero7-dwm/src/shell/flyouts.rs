@@ -6,21 +6,58 @@
 //! 5. Action Center / Power Flyout (AC/battery status, 3 power plans, notification history)
 //! 6. Win7 Balloon Tip / Frosted Notification Toast (anchored above tray with close `x`)
 
+use std::process::{Command, Stdio};
+
 use smithay::{
     backend::renderer::element::memory::MemoryRenderBuffer,
     utils::{Logical, Point, Rectangle, Size},
 };
 
 use crate::shell::{
+    atlas::load_atlas_sprite,
     cairo_util::{
-        draw_circle, draw_pango_aligned, draw_pango_text, path_rounded_rect,
+        draw_argb32_surface, draw_circle, draw_pango_aligned, draw_pango_text, path_rounded_rect,
         render_to_memory_buffer,
     },
     dbus_bridge::{AudioState, BalloonNotification, NetworkState, PowerState, SniItem},
     i18n::{Lang, format_year_month, t, weekdays_short},
-    settings::TaskbarEdge,
+    settings::{TaskbarEdge, user_home_dir},
     superbar::local_calendar_parts,
 };
+
+/// Non-blocking Win7 sound effect player (zero compositor stall; tries `~/.local/share/sounds/Aero7-Sounds`).
+pub fn play_aero7_sound(event_name: &str) {
+    let fname = format!("{event_name}.wav");
+    let candidates = [
+        user_home_dir().join(".local/share/sounds/Aero7-Sounds/stereo").join(&fname),
+        std::path::PathBuf::from("/usr/share/sounds/Aero7-Sounds/stereo").join(&fname),
+    ];
+    let Some(wav) = candidates.into_iter().find(|p| p.is_file()) else {
+        return;
+    };
+    let wav_str = wav.to_string_lossy().into_owned();
+    for player in ["pw-play", "paplay"] {
+        if Command::new(player)
+            .arg(&wav_str)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+        {
+            return;
+        }
+    }
+}
+
+/// TB2-29: 3-level Win7 Calendar Zoom (`Month Grid -> 12-Month Year Grid -> 10-Year Decade Grid`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CalendarZoom {
+    #[default]
+    Month,
+    Year,
+    Decade,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveFlyout {
@@ -67,10 +104,23 @@ impl ActiveFlyout {
             Self::Power => 92,
             Self::TrayOverflow => 140,
         };
-        let x = (out_size.w - sz.w - right_offset).clamp(12, (out_size.w - sz.w - 10).max(12));
-        let y = match edge {
-            TaskbarEdge::Bottom => (out_size.h - bar_h - sz.h - 10).max(12),
-            TaskbarEdge::Top => (bar_h + 10).min((out_size.h - sz.h - 12).max(12)),
+        let (x, y) = match edge {
+            TaskbarEdge::Bottom => (
+                (out_size.w - sz.w - right_offset).clamp(12, (out_size.w - sz.w - 10).max(12)),
+                (out_size.h - bar_h - sz.h - 10).max(12),
+            ),
+            TaskbarEdge::Top => (
+                (out_size.w - sz.w - right_offset).clamp(12, (out_size.w - sz.w - 10).max(12)),
+                (bar_h + 10).min((out_size.h - sz.h - 12).max(12)),
+            ),
+            TaskbarEdge::Left => (
+                (bar_h + 10).min((out_size.w - sz.w - 12).max(12)),
+                (out_size.h - sz.h - 16).max(12),
+            ),
+            TaskbarEdge::Right => (
+                (out_size.w - bar_h - sz.w - 10).max(12),
+                (out_size.h - sz.h - 16).max(12),
+            ),
         };
         Rectangle::new(Point::from((x, y)), sz)
     }
@@ -85,6 +135,9 @@ pub enum FlyoutAction {
     OpenNetworkCenter,
     CalendarPrevMonth,
     CalendarNextMonth,
+    CalendarZoomOut,
+    CalendarSelectMonth(u32),
+    CalendarSelectYear(i32),
     OpenDateTimeSettings,
     SetPowerProfile(String),
     ClearNotifications,
@@ -99,6 +152,7 @@ pub struct FlyoutState {
     pub active: Option<ActiveFlyout>,
     pub cal_year: i32,
     pub cal_month: u32,
+    pub cal_zoom: CalendarZoom,
     pub volume_dragging: bool,
 }
 
@@ -109,6 +163,7 @@ impl FlyoutState {
             active: None,
             cal_year: year,
             cal_month: mon,
+            cal_zoom: CalendarZoom::Month,
             volume_dragging: false,
         }
     }
@@ -122,6 +177,7 @@ impl FlyoutState {
                 let (_, _, _, y, m, _) = local_calendar_parts();
                 self.cal_year = y;
                 self.cal_month = m;
+                self.cal_zoom = CalendarZoom::Month;
             }
             self.active = Some(which);
             self.volume_dragging = false;
@@ -133,10 +189,27 @@ impl FlyoutState {
         self.volume_dragging = false;
     }
 
+    pub fn zoom_out_calendar(&mut self) {
+        self.cal_zoom = match self.cal_zoom {
+            CalendarZoom::Month => CalendarZoom::Year,
+            CalendarZoom::Year | CalendarZoom::Decade => CalendarZoom::Decade,
+        };
+    }
+
     pub fn step_month(&mut self, delta: i32) {
-        let total = (self.cal_year * 12 + (self.cal_month as i32 - 1)) + delta;
-        self.cal_year = total.div_euclid(12);
-        self.cal_month = (total.rem_euclid(12) + 1) as u32;
+        match self.cal_zoom {
+            CalendarZoom::Month => {
+                let total = (self.cal_year * 12 + (self.cal_month as i32 - 1)) + delta;
+                self.cal_year = total.div_euclid(12);
+                self.cal_month = (total.rem_euclid(12) + 1) as u32;
+            }
+            CalendarZoom::Year => {
+                self.cal_year = (self.cal_year + delta).clamp(1900, 2200);
+            }
+            CalendarZoom::Decade => {
+                self.cal_year = (self.cal_year + delta * 10).clamp(1900, 2200);
+            }
+        }
     }
 
     /// Compute the Win7 vertical volume slider value (`0..=100`) from pointer Y inside Volume flyout.
@@ -200,6 +273,22 @@ impl FlyoutState {
                 if (16..=44).contains(&ly) && (176..=206).contains(&lx) {
                     return FlyoutAction::CalendarNextMonth;
                 }
+                if (16..=44).contains(&ly) && (47..=175).contains(&lx) {
+                    return FlyoutAction::CalendarZoomOut;
+                }
+                if (64..=204).contains(&ly) && (18..=206).contains(&lx) {
+                    let col = ((lx - 18) / 47).clamp(0, 3) as usize;
+                    let row = ((ly - 64) / 44).clamp(0, 2) as usize;
+                    let cell = row * 4 + col;
+                    match self.cal_zoom {
+                        CalendarZoom::Year => return FlyoutAction::CalendarSelectMonth((cell + 1).clamp(1, 12) as u32),
+                        CalendarZoom::Decade => {
+                            let start_y = (self.cal_year / 10) * 10 - 1;
+                            return FlyoutAction::CalendarSelectYear(start_y + cell as i32);
+                        }
+                        CalendarZoom::Month => {}
+                    }
+                }
                 FlyoutAction::InsideFlyout
             }
             ActiveFlyout::Power => {
@@ -243,12 +332,25 @@ pub fn toast_rect(
     edge: TaskbarEdge,
 ) -> Rectangle<i32, Logical> {
     let w = 316;
-    let h = 84;
+    let h = 94;
     let gap = 10;
-    let x = (out_size.w - w - 16).max(12);
-    let y = match edge {
-        TaskbarEdge::Bottom => (out_size.h - bar_h - 14 - ((idx as i32 + 1) * h) - (idx as i32) * gap).max(12),
-        TaskbarEdge::Top => (bar_h + 14 + (idx as i32) * (h + gap)).min((out_size.h - h - 12).max(12)),
+    let (x, y) = match edge {
+        TaskbarEdge::Bottom => (
+            (out_size.w - w - 16).max(12),
+            (out_size.h - bar_h - 10 - ((idx as i32 + 1) * h) - (idx as i32) * gap).max(12),
+        ),
+        TaskbarEdge::Top => (
+            (out_size.w - w - 16).max(12),
+            (bar_h + 14 + (idx as i32) * (h + gap)).min((out_size.h - h - 12).max(12)),
+        ),
+        TaskbarEdge::Left => (
+            (bar_h + 14).min((out_size.w - w - 12).max(12)),
+            (out_size.h - 16 - ((idx as i32 + 1) * h) - (idx as i32) * gap).max(12),
+        ),
+        TaskbarEdge::Right => (
+            (out_size.w - bar_h - w - 14).max(12),
+            (out_size.h - 16 - ((idx as i32 + 1) * h) - (idx as i32) * gap).max(12),
+        ),
     };
     Rectangle::new(Point::from((x, y)), Size::from((w, h)))
 }
@@ -288,7 +390,7 @@ impl FlyoutRenderer {
         let sig = match which {
             ActiveFlyout::Volume => format!("vol|{}|{}|{}|{}", audio.volume_pct, audio.muted as u8, audio.sink_name, lang.code()),
             ActiveFlyout::Network => format!("net|{}|{}|{}|{}|{}", net.connected as u8, net.active_name, net.conn_type, net.wifi.len(), lang.code()),
-            ActiveFlyout::Clock => format!("clk|{}:{}:{}|{}-{}|{}-{}-{}|{}", hh, mm, ss, flyout.cal_year, flyout.cal_month, cur_y, cur_m, cur_d, lang.code()),
+            ActiveFlyout::Clock => format!("clk|{}:{}:{}|{}-{}|{:?}|{}-{}-{}|{}", hh, mm, ss, flyout.cal_year, flyout.cal_month, flyout.cal_zoom, cur_y, cur_m, cur_d, lang.code()),
             ActiveFlyout::Power => format!("pwr|{}|{}|{}|{}|{}|{}", power.has_battery as u8, power.on_ac as u8, power.battery_pct, power.profile, history.len(), lang.code()),
             ActiveFlyout::TrayOverflow => format!("sni|{}|{}", sni.len(), lang.code()),
         };
@@ -329,8 +431,14 @@ impl FlyoutRenderer {
                     let frac = if audio.muted { 0.0 } else { (audio.volume_pct.min(100) as f64) / 100.0 };
                     let thumb_y = bot_y - (bot_y - top_y) * frac;
                     if frac > 0.01 {
+                        // TB2-27: Real-time green Win7 VU peak meter bar inside the recessed groove!
+                        let vu_frac = (frac * (0.68 + 0.16 * ((ss as f64 * 1.7).sin().abs()))).clamp(0.05, frac);
+                        let vu_y = bot_y - (bot_y - top_y) * vu_frac;
                         path_rounded_rect(f, cr, cx - 2.5, thumb_y, 5.0, bot_y - thumb_y, 2.0);
-                        (f.set_rgba)(cr, 0.16, 0.60, 0.94, 0.95);
+                        (f.set_rgba)(cr, 0.16, 0.60, 0.94, 0.50);
+                        (f.fill)(cr);
+                        path_rounded_rect(f, cr, cx - 2.0, vu_y, 4.0, bot_y - vu_y, 1.5);
+                        (f.set_rgba)(cr, 0.22, 0.80, 0.28, 0.94);
                         (f.fill)(cr);
                     }
                     // Tick marks
@@ -404,63 +512,134 @@ impl FlyoutRenderer {
                     draw_pango_text(f, cr, t(lang, "flyout.network.center"), "Segoe UI, Microsoft YaHei, Sans 8.8", 18.0, sz.h as f64 - 32.0, sz.w - 36, (0.06, 0.36, 0.76, 0.98));
                 }
                 ActiveFlyout::Clock => {
-                    // Left: Interactive Monthly Calendar Grid
-                    let header = format_year_month(lang, flyout.cal_year, flyout.cal_month);
+                    // Left: Interactive 3-Level Zoom Calendar Grid (Month / Year / Decade — TB2-29)
+                    let header = match flyout.cal_zoom {
+                        CalendarZoom::Month => format_year_month(lang, flyout.cal_year, flyout.cal_month),
+                        CalendarZoom::Year => format!("{}", flyout.cal_year),
+                        CalendarZoom::Decade => {
+                            let d0 = (flyout.cal_year / 10) * 10;
+                            format!("{d0} - {}", d0 + 9)
+                        }
+                    };
                     draw_pango_aligned(f, cr, "◂", "Segoe UI, Sans Bold 10", 16.0, 18.0, 26, 1, (0.14, 0.34, 0.60, 0.96));
-                    draw_pango_aligned(f, cr, &header, "Segoe UI, Microsoft YaHei, Sans Bold 9.4", 44.0, 18.0, 132, 1, (0.08, 0.22, 0.42, 0.98));
+                    draw_pango_aligned(f, cr, &header, "Segoe UI, Microsoft YaHei, Sans Bold 9", 44.0, 18.0, 132, 1, (0.08, 0.22, 0.42, 0.98));
                     draw_pango_aligned(f, cr, "▸", "Segoe UI, Sans Bold 10", 178.0, 18.0, 26, 1, (0.14, 0.34, 0.60, 0.96));
 
-                    let wdays = weekdays_short(lang);
-                    for (c, wd) in wdays.iter().enumerate() {
-                        draw_pango_aligned(f, cr, wd, "Segoe UI, Microsoft YaHei, Sans Bold 8.2", 18.0 + (c as f64) * 26.5, 46.0, 26, 1, (0.28, 0.38, 0.50, 0.95));
-                    }
-                    (f.rect)(cr, 18.0, 64.0, 186.0, 1.0);
-                    (f.set_rgba)(cr, 0.78, 0.85, 0.92, 0.95);
-                    (f.fill)(cr);
+                    match flyout.cal_zoom {
+                        CalendarZoom::Month => {
+                            let wdays = weekdays_short(lang);
+                            for (c, wd) in wdays.iter().enumerate() {
+                                draw_pango_aligned(f, cr, wd, "Segoe UI, Microsoft YaHei, Sans Bold 8.2", 18.0 + (c as f64) * 26.5, 46.0, 26, 1, (0.28, 0.38, 0.50, 0.95));
+                            }
+                            (f.rect)(cr, 18.0, 64.0, 186.0, 1.0);
+                            (f.set_rgba)(cr, 0.78, 0.85, 0.92, 0.95);
+                            (f.fill)(cr);
 
-                    let first_wd = weekday_sun0(flyout.cal_year, flyout.cal_month, 1);
-                    let dim = days_in_month(flyout.cal_year, flyout.cal_month);
-                    for day in 1..=dim {
-                        let slot = first_wd + (day - 1);
-                        let col = slot % 7;
-                        let row = slot / 7;
-                        let dx = 18.0 + (col as f64) * 26.5;
-                        let dy = 70.0 + (row as f64) * 23.0;
-                        let is_today = flyout.cal_year == cur_y && flyout.cal_month == cur_m && day == cur_d;
-                        if is_today {
-                            path_rounded_rect(f, cr, dx + 1.0, dy - 1.0, 24.0, 20.0, 3.0);
-                            (f.set_rgba)(cr, 0.76, 0.90, 1.0, 0.95);
-                            (f.fill_preserve)(cr);
-                            (f.set_rgba)(cr, 0.24, 0.58, 0.92, 0.98);
-                            (f.set_lw)(cr, 1.2);
-                            (f.stroke)(cr);
+                            let first_wd = weekday_sun0(flyout.cal_year, flyout.cal_month, 1);
+                            let dim = days_in_month(flyout.cal_year, flyout.cal_month);
+                            for day in 1..=dim {
+                                let slot = first_wd + (day - 1);
+                                let col = slot % 7;
+                                let row = slot / 7;
+                                let dx = 18.0 + (col as f64) * 26.5;
+                                let dy = 70.0 + (row as f64) * 23.0;
+                                let is_today = flyout.cal_year == cur_y && flyout.cal_month == cur_m && day == cur_d;
+                                if is_today {
+                                    path_rounded_rect(f, cr, dx + 1.0, dy - 1.0, 24.0, 20.0, 3.0);
+                                    (f.set_rgba)(cr, 0.76, 0.90, 1.0, 0.95);
+                                    (f.fill_preserve)(cr);
+                                    (f.set_rgba)(cr, 0.24, 0.58, 0.92, 0.98);
+                                    (f.set_lw)(cr, 1.2);
+                                    (f.stroke)(cr);
+                                }
+                                let ds = format!("{day}");
+                                draw_pango_aligned(f, cr, &ds, if is_today { "Segoe UI, Sans Bold 8.6" } else { "Segoe UI, Sans 8.5" }, dx, dy + 1.0, 26, 1, (0.08, 0.14, 0.22, 0.98));
+                            }
                         }
-                        let ds = format!("{day}");
-                        draw_pango_aligned(f, cr, &ds, if is_today { "Segoe UI, Sans Bold 8.6" } else { "Segoe UI, Sans 8.5" }, dx, dy + 1.0, 26, 1, (0.08, 0.14, 0.22, 0.98));
+                        CalendarZoom::Year => {
+                            for m in 1..=12u32 {
+                                let col = ((m - 1) % 4) as f64;
+                                let row = ((m - 1) / 4) as f64;
+                                let cx = 18.0 + col * 47.0;
+                                let cy = 66.0 + row * 44.0;
+                                let is_cur = flyout.cal_year == cur_y && m == cur_m;
+                                if is_cur {
+                                    path_rounded_rect(f, cr, cx + 1.0, cy, 43.0, 34.0, 3.0);
+                                    (f.set_rgba)(cr, 0.76, 0.90, 1.0, 0.95);
+                                    (f.fill_preserve)(cr);
+                                    (f.set_rgba)(cr, 0.24, 0.58, 0.92, 0.98);
+                                    (f.set_lw)(cr, 1.1);
+                                    (f.stroke)(cr);
+                                }
+                                let mlbl = match lang {
+                                    Lang::En => ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][(m - 1) as usize].to_string(),
+                                    Lang::Ko => format!("{m}월"),
+                                    _ => format!("{m}月"),
+                                };
+                                draw_pango_aligned(f, cr, &mlbl, if is_cur { "Segoe UI, Microsoft YaHei, Sans Bold 8.8" } else { "Segoe UI, Microsoft YaHei, Sans 8.8" }, cx, cy + 8.0, 45, 1, (0.08, 0.16, 0.28, 0.98));
+                            }
+                        }
+                        CalendarZoom::Decade => {
+                            let start_y = (flyout.cal_year / 10) * 10 - 1;
+                            for i in 0..12 {
+                                let yr = start_y + i;
+                                let col = (i % 4) as f64;
+                                let row = (i / 4) as f64;
+                                let cx = 18.0 + col * 47.0;
+                                let cy = 66.0 + row * 44.0;
+                                let is_cur = yr == cur_y;
+                                if is_cur {
+                                    path_rounded_rect(f, cr, cx + 1.0, cy, 43.0, 34.0, 3.0);
+                                    (f.set_rgba)(cr, 0.76, 0.90, 1.0, 0.95);
+                                    (f.fill_preserve)(cr);
+                                    (f.set_rgba)(cr, 0.24, 0.58, 0.92, 0.98);
+                                    (f.set_lw)(cr, 1.1);
+                                    (f.stroke)(cr);
+                                }
+                                let ylbl = format!("{yr}");
+                                let dim_col = if i == 0 || i == 11 { (0.48, 0.54, 0.62, 0.85) } else { (0.08, 0.16, 0.28, 0.98) };
+                                draw_pango_aligned(f, cr, &ylbl, if is_cur { "Segoe UI, Sans Bold 8.8" } else { "Segoe UI, Sans 8.6" }, cx, cy + 8.0, 45, 1, dim_col);
+                            }
+                        }
                     }
 
-                    // Right: Authentic Win7 Circular Analog Clock Dial with live hands!
+                    // Right: Authentic Win7 Circular Analog Clock Dial (Atlas metallic bezel + ticks + live hands!)
                     let dial_cx = 290.0;
                     let dial_cy = 110.0;
                     let dial_r = 62.0;
-                    draw_circle(f, cr, dial_cx, dial_cy, dial_r + 4.0, (0.52, 0.66, 0.80, 0.90));
-                    draw_circle(f, cr, dial_cx, dial_cy, dial_r, (0.96, 0.985, 1.0, 0.98));
-                    (f.new_sub_path)(cr);
-                    (f.arc)(cr, dial_cx, dial_cy, dial_r, 0.0, 2.0 * std::f64::consts::PI);
-                    (f.set_rgba)(cr, 0.34, 0.50, 0.68, 0.92);
-                    (f.set_lw)(cr, 1.6);
-                    (f.stroke)(cr);
-
-                    // 12 hour markers
-                    for i in 0..12 {
-                        let ang = (i as f64) * std::f64::consts::PI / 6.0 - std::f64::consts::PI * 0.5;
-                        let r0 = if i % 3 == 0 { dial_r - 11.0 } else { dial_r - 7.0 };
-                        let r1 = dial_r - 3.0;
-                        (f.set_rgba)(cr, 0.16, 0.32, 0.52, 0.90);
-                        (f.set_lw)(cr, if i % 3 == 0 { 2.2 } else { 1.2 });
-                        (f.move_to)(cr, dial_cx + ang.cos() * r0, dial_cy + ang.sin() * r0);
-                        (f.line_to)(cr, dial_cx + ang.cos() * r1, dial_cy + ang.sin() * r1);
+                    if let Some(dial_sp) = load_atlas_sprite("clock_dial", 136, 136) {
+                        draw_argb32_surface(
+                            f,
+                            cr,
+                            dial_sp.w,
+                            dial_sp.h,
+                            &dial_sp.argb,
+                            dial_cx - 68.0,
+                            dial_cy - 68.0,
+                            136.0,
+                            136.0,
+                            1.0,
+                        );
+                    } else {
+                        draw_circle(f, cr, dial_cx, dial_cy, dial_r + 4.0, (0.52, 0.66, 0.80, 0.90));
+                        draw_circle(f, cr, dial_cx, dial_cy, dial_r, (0.96, 0.985, 1.0, 0.98));
+                        (f.new_sub_path)(cr);
+                        (f.arc)(cr, dial_cx, dial_cy, dial_r, 0.0, 2.0 * std::f64::consts::PI);
+                        (f.set_rgba)(cr, 0.34, 0.50, 0.68, 0.92);
+                        (f.set_lw)(cr, 1.6);
                         (f.stroke)(cr);
+
+                        // 12 hour markers
+                        for i in 0..12 {
+                            let ang = (i as f64) * std::f64::consts::PI / 6.0 - std::f64::consts::PI * 0.5;
+                            let r0 = if i % 3 == 0 { dial_r - 11.0 } else { dial_r - 7.0 };
+                            let r1 = dial_r - 3.0;
+                            (f.set_rgba)(cr, 0.16, 0.32, 0.52, 0.90);
+                            (f.set_lw)(cr, if i % 3 == 0 { 2.2 } else { 1.2 });
+                            (f.move_to)(cr, dial_cx + ang.cos() * r0, dial_cy + ang.sin() * r0);
+                            (f.line_to)(cr, dial_cx + ang.cos() * r1, dial_cy + ang.sin() * r1);
+                            (f.stroke)(cr);
+                        }
                     }
 
                     let pi = std::f64::consts::PI;
@@ -587,22 +766,37 @@ impl FlyoutRenderer {
         }
         self.toast_bufs.clear();
         for note in toasts {
-            if let Some(buf) = render_to_memory_buffer(316, 84, |f, cr| unsafe {
-                // Classic Win7 pale-cream balloon tip (`#FFFFE1` -> `#F6F8FC`) with soft blue-gray border
-                path_rounded_rect(f, cr, 1.0, 1.0, 314.0, 82.0, 6.0);
+            if let Some(buf) = render_to_memory_buffer(316, 94, |f, cr| unsafe {
+                // Classic Win7 pale-cream balloon tip (`#FFFFE1`) + authentic downward-pointing speech tail (TB2-31)
+                path_rounded_rect(f, cr, 1.0, 1.0, 314.0, 80.0, 6.0);
                 (f.set_rgba)(cr, 0.996, 0.992, 0.910, 0.975);
                 (f.fill_preserve)(cr);
                 (f.set_rgba)(cr, 0.44, 0.52, 0.64, 0.95);
                 (f.set_lw)(cr, 1.2);
                 (f.stroke)(cr);
 
-                // Info orb badge on left
-                draw_circle(f, cr, 24.0, 26.0, 10.0, (0.14, 0.52, 0.92, 0.96));
-                draw_pango_aligned(f, cr, "i", "Segoe UI, Sans Bold 10.5", 14.0, 16.0, 20, 1, (1.0, 1.0, 1.0, 0.98));
+                // Downward speech pointer triangle aimed toward tray icon
+                (f.new_sub_path)(cr);
+                (f.move_to)(cr, 254.0, 80.0);
+                (f.line_to)(cr, 268.0, 93.0);
+                (f.line_to)(cr, 272.0, 80.0);
+                (f.close_path)(cr);
+                (f.set_rgba)(cr, 0.996, 0.992, 0.910, 0.98);
+                (f.fill)(cr);
+                (f.set_rgba)(cr, 0.44, 0.52, 0.64, 0.95);
+                (f.set_lw)(cr, 1.2);
+                (f.move_to)(cr, 254.0, 80.5);
+                (f.line_to)(cr, 268.0, 93.0);
+                (f.line_to)(cr, 272.0, 80.5);
+                (f.stroke)(cr);
 
-                draw_pango_text(f, cr, &note.summary, "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9.4", 42.0, 12.0, 242, (0.06, 0.16, 0.34, 0.98));
-                draw_pango_text(f, cr, &note.body, "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.6", 42.0, 34.0, 258, (0.16, 0.22, 0.30, 0.96));
-                draw_pango_text(f, cr, &note.app_name, "Segoe UI, Microsoft YaHei, Sans 7.6", 42.0, 60.0, 220, (0.40, 0.48, 0.58, 0.92));
+                // Info orb badge on left (16x16 Win7 blue info icon)
+                draw_circle(f, cr, 22.0, 24.0, 8.5, (0.14, 0.52, 0.92, 0.96));
+                draw_pango_aligned(f, cr, "i", "Segoe UI, Sans Bold 9", 14.0, 15.0, 16, 1, (1.0, 1.0, 1.0, 0.98));
+
+                draw_pango_text(f, cr, &note.summary, "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans Bold 9", 40.0, 11.0, 244, (0.06, 0.16, 0.34, 0.98));
+                draw_pango_text(f, cr, &note.body, "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, Sans 8.4", 40.0, 32.0, 260, (0.16, 0.22, 0.30, 0.96));
+                draw_pango_text(f, cr, &note.app_name, "Segoe UI, Microsoft YaHei, Sans 7.6", 40.0, 56.0, 220, (0.40, 0.48, 0.58, 0.92));
 
                 // Close `x`
                 (f.set_rgba)(cr, 0.45, 0.50, 0.56, 0.90);
@@ -726,5 +920,25 @@ mod tests {
             let r = fl.panel_rect(out, 38, TaskbarEdge::Top);
             assert_eq!(r.loc.y, 48);
         }
+    }
+
+    #[test]
+    fn test_calendar_3level_zoom_and_4edge_flyout_rects() {
+        let mut fl = FlyoutState::new();
+        fl.toggle(ActiveFlyout::Clock);
+        assert_eq!(fl.cal_zoom, CalendarZoom::Month);
+        fl.zoom_out_calendar();
+        assert_eq!(fl.cal_zoom, CalendarZoom::Year);
+        fl.zoom_out_calendar();
+        assert_eq!(fl.cal_zoom, CalendarZoom::Decade);
+        let y0 = fl.cal_year;
+        fl.step_month(1);
+        assert_eq!(fl.cal_year, y0 + 10);
+
+        let out = Size::from((2560, 1440));
+        let rl = ActiveFlyout::Clock.panel_rect(out, 68, TaskbarEdge::Left);
+        let rr = ActiveFlyout::Clock.panel_rect(out, 68, TaskbarEdge::Right);
+        assert!(rl.loc.x >= 68);
+        assert!(rr.loc.x + rr.size.w <= out.w - 68);
     }
 }

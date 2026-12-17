@@ -32,7 +32,9 @@ use crate::{
         AeroShaders, build_frame_elements,
         anim::AeroSnapZone,
         blur::AeroBlurPipeline,
+        cursor::CursorRenderCache,
         shell_pass::ShellRenderCaches,
+        skin::AeroSkinCache,
         title_text::TitleTextCache,
         wallpaper::WallpaperCache,
     },
@@ -109,6 +111,25 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     );
     output.set_preferred(mode);
     state.space.map_output(&output, (0, 0));
+    state.output_mgmt.sync_heads(
+        &state.display_handle,
+        vec![crate::protocols::output_mgmt::OutputHeadSnapshot {
+            name: "aero7-winit-0".to_string(),
+            description: "Aero7 DWM Nested Winit".to_string(),
+            phys_w_mm: 0,
+            phys_h_mm: 0,
+            enabled: true,
+            x: 0,
+            y: 0,
+            modes: vec![crate::protocols::output_mgmt::OutputModeSnapshot {
+                width: size.w,
+                height: size.h,
+                refresh_mhz: 60_000,
+                preferred: true,
+                current: true,
+            }],
+        }],
+    );
 
     let damage_tracker = OutputDamageTracker::from_output(&output);
     let blur_pipeline = AeroBlurPipeline::new();
@@ -116,6 +137,11 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
     let shell_caches = ShellRenderCaches::new();
     let wallpaper_cache = WallpaperCache::new();
     let desktop_icons_cache = DesktopIconsCache::new();
+    let cursor_cache = CursorRenderCache::new(
+        &state.shell.settings.cursor_theme,
+        state.shell.settings.cursor_size,
+    );
+    let skin_cache = AeroSkinCache::new();
     let render_ctx = Rc::new(RefCell::new((
         backend,
         damage_tracker,
@@ -125,6 +151,8 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         shell_caches,
         wallpaper_cache,
         desktop_icons_cache,
+        cursor_cache,
+        skin_cache,
     )));
 
     // Queue requested CLI test clients and start XWayland (auto-flushes spawns once DISPLAY=:N is up)
@@ -241,6 +269,8 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                 shell_caches,
                 wallpaper_cache,
                 desktop_icons_cache,
+                cursor_cache,
+                skin_cache,
             ) = &mut *ctx;
 
             if state.wallpaper_next_requested {
@@ -268,6 +298,8 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
                 shell_caches,
                 wallpaper_cache,
                 desktop_icons_cache,
+                cursor_cache,
+                skin_cache,
                 true,
                 false,
             );

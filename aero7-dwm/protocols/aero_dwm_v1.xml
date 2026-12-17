@@ -5,11 +5,12 @@
     SPDX-License-Identifier: GPL-3.0-or-later
   </copyright>
 
-  <interface name="aero_dwm_manager_v1" version="1">
+  <interface name="aero_dwm_manager_v1" version="2">
     <description summary="Windows 7 DWM-inspired compositor extension for native Aero Glass integration">
       Allows cooperative Wayland clients (such as Aero7 Explorer, Control Panel, Task Manager,
       and the Aero7 shell) to request true compositor-rendered frosted glass frame extension,
-      blur-behind regions, window flags, and live colorization notifications.
+      blur-behind regions, window flags, caption button masks, taskbar progress/overlays,
+      and live colorization notifications.
       Standard third-party Wayland/XWayland applications require no knowledge of this protocol
       and automatically receive native server-side Aero7 Glass window frames via xdg-decoration.
     </description>
@@ -23,7 +24,7 @@
     </request>
   </interface>
 
-  <interface name="aero_dwm_surface_v1" version="1">
+  <interface name="aero_dwm_surface_v1" version="2">
     <description summary="per-surface Aero7 DWM glass frame extension and optical controls"/>
 
     <request name="destroy" type="destructor"/>
@@ -53,6 +54,47 @@
       </description>
       <arg name="flags" type="uint"/>
       <arg name="corner_radius_px" type="int"/>
+    </request>
+
+    <request name="set_caption_button_mask" since="2">
+      <description summary="control exact Win7 SSD caption buttons (Min/Max/Close/Help)">
+        Bitmask: bit 0 = minimize, bit 1 = maximize/restore, bit 2 = close, bit 3 = context help [?].
+      </description>
+      <arg name="mask" type="uint"/>
+    </request>
+
+    <request name="set_window_icon" since="2">
+      <description summary="override icon theme name for SSD titlebar, Superbar, Alt+Tab, and Flip 3D"/>
+      <arg name="icon_name" type="string"/>
+    </request>
+
+    <request name="set_taskbar_progress" since="2">
+      <description summary="1:1 equivalent of Win7 ITaskbarList3::SetProgressState + SetProgressValue">
+        state: 0 = none, 1 = normal (green), 2 = paused (amber), 3 = error (crimson), 4 = indeterminate.
+        value_permille: 0..1000 progress fraction.
+      </description>
+      <arg name="state" type="uint"/>
+      <arg name="value_permille" type="uint"/>
+    </request>
+
+    <request name="set_overlay_icon" since="2">
+      <description summary="1:1 equivalent of Win7 ITaskbarList3::SetOverlayIcon + numeric badge"/>
+      <arg name="icon_name" type="string"/>
+      <arg name="badge_count" type="uint"/>
+    </request>
+
+    <request name="flash_window" since="2">
+      <description summary="1:1 equivalent of Win7 FlashWindowEx orange taskbar attention pulse"/>
+      <arg name="count" type="uint"/>
+      <arg name="continuous" type="uint"/>
+    </request>
+
+    <request name="set_thumbnail_clip" since="2">
+      <description summary="1:1 equivalent of Win7 ITaskbarList3::SetThumbnailClip (0,0,0,0 clears clip)"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
     </request>
 
     <event name="colorization_changed">

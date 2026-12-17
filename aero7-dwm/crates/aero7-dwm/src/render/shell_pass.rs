@@ -31,15 +31,17 @@ use crate::{
         AeroRenderElements, AeroShaders,
         blur::{AeroBlurPipeline, PreparedGlassBlurs, THUMB_H, THUMB_W},
         push_blurred_glass_panel,
+        skin::AeroSkinCache,
     },
     shell::{
         flyouts::{FlyoutRenderer, toast_rect},
         start_menu::{
-            StartMenuHit, StartMenuRenderer, hit_test_start_menu, shutdown_popup_rect,
-            start_menu_rect,
+            START_MENU_AVATAR_PROTRUDE_PX, StartMenuHit, StartMenuRenderer, hit_test_start_menu,
+            shutdown_popup_rect, start_menu_rect,
         },
         superbar::ShellUiCache,
         switchers::{AltTabEntry, SwitcherRenderer},
+        window_menu::WindowMenuRenderer,
     },
     state::Aero7DwmState,
 };
@@ -50,6 +52,7 @@ pub struct ShellRenderCaches {
     pub start_menu: StartMenuRenderer,
     pub switchers: SwitcherRenderer,
     pub flyouts: FlyoutRenderer,
+    pub window_menu: WindowMenuRenderer,
 }
 
 impl ShellRenderCaches {
@@ -59,6 +62,7 @@ impl ShellRenderCaches {
             start_menu: StartMenuRenderer::new(),
             switchers: SwitcherRenderer::new(),
             flyouts: FlyoutRenderer::new(),
+            window_menu: WindowMenuRenderer::new(),
         }
     }
 }
@@ -83,6 +87,7 @@ fn push_mem_buf(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_glass_backdrop(
     elements: &mut Vec<AeroRenderElements>,
     renderer: &mut GlesRenderer,
@@ -92,6 +97,8 @@ fn push_glass_backdrop(
     rect: Rectangle<i32, Logical>,
     shadow_pad: i32,
     radius: f32,
+    glass_chroma: [f32; 3],
+    glass_balances: [f32; 4],
     scale: f64,
 ) {
     if let Some(blurs) = prepared_blurs {
@@ -107,6 +114,8 @@ fn push_glass_backdrop(
             radius,
             false,
             1.0,
+            glass_chroma,
+            glass_balances,
             scale,
         );
     } else {
@@ -169,6 +178,7 @@ pub fn push_beta_shell_elements(
     prepared_blurs: Option<&PreparedGlassBlurs>,
     blur_pipeline: &AeroBlurPipeline,
     caches: &mut ShellRenderCaches,
+    skin_cache: &AeroSkinCache,
     out_size: Size<i32, Logical>,
     scale: f64,
 ) {
@@ -176,15 +186,20 @@ pub fn push_beta_shell_elements(
     let bar_rect = state.shell.superbar.bar_rect(out_size, &state.shell.settings);
     let bar_h = bar_rect.size.h;
     let edge = state.shell.settings.taskbar_edge;
-    let tint_rgb = state.shell.settings.tint_rgb_f32();
-    let tint_alpha = state.shell.settings.active_tint_alpha();
+    let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
+    let any_maximized = state.any_window_maximized();
 
     // 1. WGestures 75Hz native trail + HUD pill (topmost above everything)
     if let Some(trail_buf) = state.shell.wgestures.render_trail_overlay(out_size) {
         push_mem_buf(elements, renderer, trail_buf, Point::from((0, 0)), scale);
     }
 
-    // 2. Desktop Right-Click Context Menu
+    // 2. Desktop Right-Click Context Menu & Win7 Window System Menu
+    if let Some(ref win_menu) = state.shell.window_menu {
+        if let Some(buf) = caches.window_menu.render(win_menu, lang) {
+            push_mem_buf(elements, renderer, buf, win_menu.origin, scale);
+        }
+    }
     if let Some(ref ctx_menu) = state.shell.context_menu {
         if let Some(buf) = caches.ui.desktop_context_menu_overlay(ctx_menu, lang) {
             push_mem_buf(elements, renderer, buf, ctx_menu.origin, scale);
@@ -197,7 +212,7 @@ pub fn push_beta_shell_elements(
             push_mem_buf(elements, renderer, buf, tb_menu.rect.loc, scale);
         }
         if tb_menu.is_jump_list {
-            push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, tb_menu.rect, 10, 7.0, scale);
+            push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, tb_menu.rect, 10, 7.0, glass_chroma, glass_balances, scale);
         }
     }
 
@@ -225,7 +240,7 @@ pub fn push_beta_shell_elements(
         ) {
             push_mem_buf(elements, renderer, buf, fl_rect.loc, scale);
         }
-        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, fl_rect, 14, 8.0, scale);
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, fl_rect, 14, 8.0, glass_chroma, glass_balances, scale);
     }
 
     // 6. 1:1 Win+P 4-Card Frosted Glass Projection Switcher
@@ -234,7 +249,7 @@ pub fn push_beta_shell_elements(
         if let Some(buf) = caches.switchers.render_winp(&state.shell.winp, out_size, lang) {
             push_mem_buf(elements, renderer, buf, wr.loc, scale);
         }
-        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, wr, 16, 8.0, scale);
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, wr, 16, 8.0, glass_chroma, glass_balances, scale);
     }
 
     // 7. Classic 2D Win7 Frosted Glass Alt+Tab Live Switcher
@@ -255,7 +270,7 @@ pub fn push_beta_shell_elements(
                 }
             }
         }
-        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, panel, 18, 8.0, scale);
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, panel, 18, 8.0, glass_chroma, glass_balances, scale);
     }
 
     // 8. Complete 2-Column 5-Language Start Menu (+ Split Power Popup)
@@ -285,9 +300,10 @@ pub fn push_beta_shell_elements(
             _ => (None, None),
         };
         if let Some(mbuf) = caches.start_menu.render_menu(&state.shell.start_menu, hov_row, hov_place, lang) {
-            push_mem_buf(elements, renderer, mbuf, mrect.loc, scale);
+            let overlay_loc = Point::from((mrect.loc.x, mrect.loc.y - START_MENU_AVATAR_PROTRUDE_PX));
+            push_mem_buf(elements, renderer, mbuf, overlay_loc, scale);
         }
-        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, mrect, 16, 8.0, scale);
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, mrect, 16, 8.0, glass_chroma, glass_balances, scale);
     }
 
     // 9. Multi-Window Aero Peek Hover Thumbnail Bar (with live GPU textures + MPRIS controls)
@@ -304,22 +320,64 @@ pub fn push_beta_shell_elements(
             push_mem_buf(elements, renderer, pbuf, peek.bar_rect.loc, scale);
         }
         for c in &peek.cards {
-            if let Some(tex) = blur_pipeline.thumbnails.get(&c.key) {
-                push_live_thumb(elements, renderer, shaders, tex, c.thumb_rect, c.hovered, scale);
+            if !peek.compact_list && c.thumb_rect.size.w > 0 && c.thumb_rect.size.h > 0 {
+                if let Some(tex) = blur_pipeline.thumbnails.get(&c.key) {
+                    push_live_thumb(elements, renderer, shaders, tex, c.thumb_rect, c.hovered, scale);
+                }
             }
         }
-        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, peek.bar_rect, 12, 8.0, scale);
+        push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, peek.bar_rect, 12, 8.0, glass_chroma, glass_balances, scale);
     }
 
-    // 10. Win7 Superbar (dynamic height 50/38px, bottom/top edge, auto-hide slide)
+    // 10. Win7 Superbar (dynamic height 50/38px, bottom/top edge, auto-hide slide + real 3-state protruding Start Orb with 250ms hover cross-fade)
+    if skin_cache.has_start_orb() {
+        let draw_sz = if bar_h >= 48 { 62 } else { bar_h.clamp(38, 48) };
+        let orb_y = if bar_h >= 48 && matches!(edge, crate::shell::settings::TaskbarEdge::Bottom) {
+            bar_rect.loc.y - 6
+        } else {
+            bar_rect.loc.y + (bar_h - draw_sz) / 2
+        };
+        let orb_loc = Point::from((bar_rect.loc.x - 1, orb_y));
+        let push_orb = |els: &mut Vec<AeroRenderElements>, tex: &GlesTexture, sz: Size<i32, smithay::utils::Buffer>, a: f32| {
+            let obuf = TextureBuffer::from_texture(renderer, tex.clone(), 1, Transform::Normal, None);
+            let orb_el = TextureRenderElement::from_texture_buffer(
+                orb_loc.to_f64().to_physical(scale),
+                &obuf,
+                Some(a.clamp(0.0, 1.0)),
+                Some(Rectangle::from_size(Size::from((sz.w as f64, sz.h as f64)))),
+                Some(Size::from((draw_sz, draw_sz))),
+                Kind::Unspecified,
+            );
+            els.push(AeroRenderElements::Texture(orb_el));
+        };
+        if state.shell.start_menu.open {
+            if let Some((orb_tex, orb_sz)) = skin_cache.start_orb_for_state(true, false) {
+                push_orb(elements, orb_tex, *orb_sz, 1.0);
+            }
+        } else {
+            let ha = state.shell.orb_hover_alpha.clamp(0.0, 1.0);
+            // Front-to-back: draw hover glow layer above normal orb for silky 250ms Win7 hover cross-fade!
+            if ha > 0.01 {
+                if let Some((hov_tex, hov_sz)) = skin_cache.start_orb_for_state(false, true) {
+                    push_orb(elements, hov_tex, *hov_sz, ha);
+                }
+            }
+            if ha < 0.99 {
+                if let Some((norm_tex, norm_sz)) = skin_cache.start_orb_for_state(false, false) {
+                    push_orb(elements, norm_tex, *norm_sz, 1.0);
+                }
+            }
+        }
+    }
+
     let tray = state.tray_summary();
     if let Some(bar_buf) = caches.ui.taskbar_overlay(
-        out_size,
-        bar_rect.loc.y,
-        bar_rect.size.h,
+        bar_rect,
         &state.shell.settings,
         &groups,
         &tray,
+        state.pointer_location,
+        &state.shell.superbar.tile_hover_alpha,
     ) {
         push_mem_buf(elements, renderer, bar_buf, bar_rect.loc, scale);
     }
@@ -354,8 +412,10 @@ pub fn push_beta_shell_elements(
                 Uniform::new("u_uv_min", uv_min),
                 Uniform::new("u_uv_size", uv_size),
                 Uniform::new("u_bar_size", [bar_rect.size.w as f32, bar_rect.size.h as f32]),
-                Uniform::new("u_tint_rgb", tint_rgb),
-                Uniform::new("u_tint_alpha", tint_alpha),
+                Uniform::new("u_tint_rgb", glass_chroma),
+                Uniform::new("u_glass_balances", glass_balances),
+                Uniform::new("u_maximized", if any_maximized { 1.0f32 } else { 0.0f32 }),
+                Uniform::new("u_draw_proc_orb", if skin_cache.has_start_orb() { 0.0f32 } else { 1.0f32 }),
             ],
         )));
     } else {

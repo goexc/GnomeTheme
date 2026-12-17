@@ -1,15 +1,19 @@
-//! GLES 3.2 Aero7 DWM Beta rendering pipeline:
-//! - True Multi-Pass Offscreen FBO Dual-Kawase Frosted Glass + Win7 Asymmetric RGB Transmission
-//! - Smooth 225ms/1000ms UxTheme Caption Button Glow & 75fps DWM Window Morph Animations
-//! - True Hardware 3D Perspective Flip 3D (`Super+Tab` / `Super+Ctrl+Tab`)
-//! - Aero Peek Translucent Glass Wireframe Mode (`Win+Space` or thumbnail hover)
+//! GLES 3.2 Aero7 DWM rendering pipeline (Win7 SP1 Calibrated Separable Gaussian Glass & 3D Motion):
+//! - 2-Pass Hardware-Bilinear 13-tap Separable Gaussian FBO Blur (`sigma=3.40px / FWHM=8px`)
+//! - 4-Parameter Win7 DWM Physical Glass Colorization (`BlurBalance`, `AfterglowBalance`, `ColorBalance`, `ReflectionIntensity`)
+//! - Screen-space 60-degree (`\`) Glass Reflection Texture Pass (clean-room default or runtime local BYOA)
+//! - Un-clipped Outer Caption Button Radial Bloom Halos & Translucent Crystal Min/Max/Restore/Close Buttons
+//! - True GPU 3D Perspective X-Axis Tilt Window Storyboard Animations (Open, Close, Minimize, Unminimize)
+//! - Hardware 3D Perspective Flip 3D (`Super+Tab` / `Super+Ctrl+Tab`) & Aero Snap Glass Ripples
 //! - Modular Scheme I Shell Pass (`render/shell_pass.rs`)
 
 pub mod anim;
 pub mod blur;
 pub mod capture;
+pub mod cursor;
 pub mod shaders;
 pub mod shell_pass;
+pub mod skin;
 pub mod title_text;
 pub mod wallpaper;
 
@@ -43,8 +47,14 @@ use crate::{
         CAPTION_MIN_W, CAPTION_RIGHT_INSET, SsdFrameGeometry,
     },
     render::{
-        blur::{AERO_SHADOW_PAD_PX, AeroBlurPipeline, THUMB_H, THUMB_W},
+        anim::WindowAnim,
+        blur::{
+            AERO_SHADOW_PAD_ACTIVE_PX, AERO_SHADOW_PAD_BACKDROP_PX, AeroBlurPipeline, THUMB_H,
+            THUMB_W,
+        },
+        cursor::{CursorRenderCache, push_cursor_elements},
         shell_pass::{ShellRenderCaches, push_beta_shell_elements},
+        skin::AeroSkinCache,
         title_text::TitleTextCache,
         wallpaper::WallpaperCache,
     },
@@ -64,12 +74,16 @@ render_elements! {
 /// Pre-compiled GPU shader programs (compiled once at compositor startup; zero per-frame PSO churn).
 pub struct AeroShaders {
     pub wallpaper: GlesPixelProgram,
+    #[allow(dead_code)]
     pub cursor: GlesPixelProgram,
-    pub blur_down: GlesTexProgram,
-    pub blur_up: GlesTexProgram,
+    pub snap_ripple: GlesPixelProgram,
+    pub aero_peek_wireframe: GlesPixelProgram,
+    pub blur_gauss_sep: GlesTexProgram,
     pub aero_glass_frame: GlesTexProgram,
+    pub aero_reflection_overlay: GlesTexProgram,
     pub aero_taskbar: GlesTexProgram,
     pub aero_glass_panel: GlesTexProgram,
+    pub window_anim_3d: GlesTexProgram,
     pub flip3d_card: GlesTexProgram,
     pub aero_frame_fallback: GlesPixelProgram,
     pub aero_taskbar_fallback: GlesPixelProgram,
@@ -79,6 +93,20 @@ impl AeroShaders {
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self> {
         let wallpaper = renderer.compile_custom_pixel_shader(shaders::WALLPAPER_SHADER, &[])?;
         let cursor = renderer.compile_custom_pixel_shader(shaders::CURSOR_SHADER, &[])?;
+        let snap_ripple = renderer.compile_custom_pixel_shader(
+            shaders::SNAP_RIPPLE_PIXEL_SHADER,
+            &[UniformName::new("u_progress", UniformType::_1f)],
+        )?;
+        let aero_peek_wireframe = renderer.compile_custom_pixel_shader(
+            shaders::AERO_PEEK_WIREFRAME_PIXEL_SHADER,
+            &[
+                UniformName::new("u_origin", UniformType::_2f),
+                UniformName::new("u_radius", UniformType::_1f),
+                UniformName::new("u_title_h", UniformType::_1f),
+                UniformName::new("u_bezel", UniformType::_1f),
+                UniformName::new("u_has_ssd", UniformType::_1f),
+            ],
+        )?;
         let aero_frame_fallback = renderer.compile_custom_pixel_shader(
             shaders::AERO_FRAME_FALLBACK_PIXEL_SHADER,
             &[
@@ -96,18 +124,11 @@ impl AeroShaders {
         let aero_taskbar_fallback =
             renderer.compile_custom_pixel_shader(shaders::AERO_TASKBAR_FALLBACK_PIXEL_SHADER, &[])?;
 
-        let blur_down = renderer.compile_custom_texture_shader(
-            shaders::BLUR_DOWN_TEX_SHADER,
+        let blur_gauss_sep = renderer.compile_custom_texture_shader(
+            shaders::BLUR_GAUSS_SEP_TEX_SHADER,
             &[
-                UniformName::new("u_halfpixel", UniformType::_2f),
-                UniformName::new("u_offset", UniformType::_1f),
-            ],
-        )?;
-        let blur_up = renderer.compile_custom_texture_shader(
-            shaders::BLUR_UP_TEX_SHADER,
-            &[
-                UniformName::new("u_halfpixel", UniformType::_2f),
-                UniformName::new("u_offset", UniformType::_1f),
+                UniformName::new("u_texel_dir", UniformType::_2f),
+                UniformName::new("u_radius_scale", UniformType::_1f),
             ],
         )?;
         let aero_glass_frame = renderer.compile_custom_texture_shader(
@@ -119,14 +140,31 @@ impl AeroShaders {
                 UniformName::new("u_origin", UniformType::_2f),
                 UniformName::new("u_shadow_pad", UniformType::_1f),
                 UniformName::new("u_focused", UniformType::_1f),
+                UniformName::new("u_maximized", UniformType::_1f),
                 UniformName::new("u_hover_glow", UniformType::_3f),
+                UniformName::new("u_btn_state", UniformType::_4f),
                 UniformName::new("u_radius", UniformType::_1f),
                 UniformName::new("u_title_h", UniformType::_1f),
                 UniformName::new("u_bezel", UniformType::_1f),
                 UniformName::new("u_ext_margins", UniformType::_4f),
                 UniformName::new("u_has_ssd", UniformType::_1f),
                 UniformName::new("u_tint_rgb", UniformType::_3f),
-                UniformName::new("u_tint_alpha", UniformType::_1f),
+                UniformName::new("u_glass_balances", UniformType::_4f),
+                UniformName::new("u_ext_refl", UniformType::_1f),
+            ],
+        )?;
+        let aero_reflection_overlay = renderer.compile_custom_texture_shader(
+            shaders::AERO_REFLECTION_OVERLAY_SHADER,
+            &[
+                UniformName::new("u_frame_size", UniformType::_2f),
+                UniformName::new("u_origin", UniformType::_2f),
+                UniformName::new("u_refl_span", UniformType::_2f),
+                UniformName::new("u_radius", UniformType::_1f),
+                UniformName::new("u_title_h", UniformType::_1f),
+                UniformName::new("u_bezel", UniformType::_1f),
+                UniformName::new("u_ext_margins", UniformType::_4f),
+                UniformName::new("u_has_cavity", UniformType::_1f),
+                UniformName::new("u_refl_strength", UniformType::_1f),
             ],
         )?;
         let aero_taskbar = renderer.compile_custom_texture_shader(
@@ -136,7 +174,9 @@ impl AeroShaders {
                 UniformName::new("u_uv_size", UniformType::_2f),
                 UniformName::new("u_bar_size", UniformType::_2f),
                 UniformName::new("u_tint_rgb", UniformType::_3f),
-                UniformName::new("u_tint_alpha", UniformType::_1f),
+                UniformName::new("u_glass_balances", UniformType::_4f),
+                UniformName::new("u_maximized", UniformType::_1f),
+                UniformName::new("u_draw_proc_orb", UniformType::_1f),
             ],
         )?;
         let aero_glass_panel = renderer.compile_custom_texture_shader(
@@ -145,9 +185,19 @@ impl AeroShaders {
                 UniformName::new("u_uv_min", UniformType::_2f),
                 UniformName::new("u_uv_size", UniformType::_2f),
                 UniformName::new("u_total_size", UniformType::_2f),
+                UniformName::new("u_origin", UniformType::_2f),
                 UniformName::new("u_shadow_pad", UniformType::_1f),
                 UniformName::new("u_radius", UniformType::_1f),
                 UniformName::new("u_is_snap", UniformType::_1f),
+                UniformName::new("u_tint_rgb", UniformType::_3f),
+                UniformName::new("u_glass_balances", UniformType::_4f),
+            ],
+        )?;
+        let window_anim_3d = renderer.compile_custom_texture_shader(
+            shaders::WINDOW_ANIM_3D_TEX_SHADER,
+            &[
+                UniformName::new("u_tilt_x", UniformType::_1f),
+                UniformName::new("u_scale", UniformType::_1f),
             ],
         )?;
         let flip3d_card = renderer.compile_custom_texture_shader(
@@ -162,11 +212,14 @@ impl AeroShaders {
         Ok(Self {
             wallpaper,
             cursor,
-            blur_down,
-            blur_up,
+            snap_ripple,
+            aero_peek_wireframe,
+            blur_gauss_sep,
             aero_glass_frame,
+            aero_reflection_overlay,
             aero_taskbar,
             aero_glass_panel,
+            window_anim_3d,
             flip3d_card,
             aero_frame_fallback,
             aero_taskbar_fallback,
@@ -187,6 +240,8 @@ pub(crate) fn push_blurred_glass_panel(
     radius: f32,
     is_snap: bool,
     alpha: f32,
+    glass_chroma: [f32; 3],
+    glass_balances: [f32; 4],
     scale: f64,
 ) {
     let elem_rect = Rectangle::new(
@@ -230,9 +285,43 @@ pub(crate) fn push_blurred_glass_panel(
                 "u_total_size",
                 [elem_rect.size.w as f32, elem_rect.size.h as f32],
             ),
+            Uniform::new("u_origin", [elem_rect.loc.x as f32, elem_rect.loc.y as f32]),
             Uniform::new("u_shadow_pad", shadow_pad as f32),
             Uniform::new("u_radius", radius),
             Uniform::new("u_is_snap", if is_snap { 1.0f32 } else { 0.0f32 }),
+            Uniform::new("u_tint_rgb", glass_chroma),
+            Uniform::new("u_glass_balances", glass_balances),
+        ],
+    )));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_window_anim_3d_quad(
+    elements: &mut Vec<AeroRenderElements>,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    snap_tex: &GlesTexture,
+    dst_rect: Rectangle<i32, smithay::utils::Logical>,
+    tilt_x: f32,
+    quad_scale: f32,
+    alpha: f32,
+    scale: f64,
+) {
+    let tbuf = TextureBuffer::from_texture(renderer, snap_tex.clone(), 1, Transform::Normal, None);
+    let tex_el = TextureRenderElement::from_texture_buffer(
+        dst_rect.loc.to_f64().to_physical(scale),
+        &tbuf,
+        Some(alpha.clamp(0.0, 1.0)),
+        Some(Rectangle::from_size(Size::from((THUMB_W as f64, THUMB_H as f64)))),
+        Some(dst_rect.size),
+        Kind::Unspecified,
+    );
+    elements.push(AeroRenderElements::TexShader(TextureShaderElement::new(
+        tex_el,
+        shaders.window_anim_3d.clone(),
+        vec![
+            Uniform::new("u_tilt_x", tilt_x),
+            Uniform::new("u_scale", quad_scale),
         ],
     )));
 }
@@ -283,6 +372,8 @@ pub fn build_frame_elements(
     shell_caches: &mut ShellRenderCaches,
     wallpaper_cache: &mut WallpaperCache,
     desktop_icons_cache: &mut DesktopIconsCache,
+    cursor_cache: &mut CursorRenderCache,
+    skin_cache: &mut AeroSkinCache,
     draw_software_cursor: bool,
     enable_fbo_blur: bool,
 ) -> (Vec<AeroRenderElements>, bool) {
@@ -292,29 +383,27 @@ pub fn build_frame_elements(
         .unwrap_or_else(|| Rectangle::from_size(Size::from((1600, 960))));
     let scale = output.current_scale().fractional_scale();
     let now = Instant::now();
-    let tint_rgb = state.shell.settings.tint_rgb_f32();
-    let tint_alpha = state.shell.settings.active_tint_alpha();
+    let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
 
-    let mut elements: Vec<AeroRenderElements> = Vec::with_capacity(80);
+    skin_cache.ensure_loaded(renderer);
+
+    let mut elements: Vec<AeroRenderElements> = Vec::with_capacity(96);
 
     // 0. Exclusive `ext-session-lock-v1` Lock Screen Mode (zero normal windows or shell leaked!)
     if state.session_lock.is_locked() {
         if draw_software_cursor {
-            let cursor_area = Rectangle::new(
-                Point::from((
-                    state.pointer_location.x.round() as i32 - out_geo.loc.x,
-                    state.pointer_location.y.round() as i32 - out_geo.loc.y,
-                )),
-                Size::from((24, 24)),
-            );
-            elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
-                shaders.cursor.clone(),
-                cursor_area,
+            push_cursor_elements(
+                &mut elements,
+                renderer,
+                cursor_cache,
+                &state.cursor_status,
                 None,
-                1.0,
-                vec![],
-                Kind::Cursor,
-            )));
+                state.pointer_location,
+                out_geo.loc,
+                scale,
+                &state.shell.settings.cursor_theme,
+                state.shell.settings.cursor_size,
+            );
         }
         if let Some(lock_surf) = state
             .session_lock
@@ -349,22 +438,20 @@ pub fn build_frame_elements(
     // 0b. Track C3: Unoccluded Fullscreen Direct Scanout Fast-Path (skips blur FBO + desktop + Superbar!)
     if let Some(fs_win) = state.direct_scanout_candidate_for_output(output) {
         let cursor_recently_moved = state.last_pointer_move.elapsed().as_millis() < 2500;
-        if draw_software_cursor && cursor_recently_moved {
-            let cursor_area = Rectangle::new(
-                Point::from((
-                    state.pointer_location.x.round() as i32 - out_geo.loc.x,
-                    state.pointer_location.y.round() as i32 - out_geo.loc.y,
-                )),
-                Size::from((24, 24)),
-            );
-            elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
-                shaders.cursor.clone(),
-                cursor_area,
+        let cursor_hidden = matches!(state.cursor_status, smithay::input::pointer::CursorImageStatus::Hidden);
+        if draw_software_cursor && cursor_recently_moved && !cursor_hidden {
+            push_cursor_elements(
+                &mut elements,
+                renderer,
+                cursor_cache,
+                &state.cursor_status,
                 None,
-                1.0,
-                vec![],
-                Kind::Cursor,
-            )));
+                state.pointer_location,
+                out_geo.loc,
+                scale,
+                &state.shell.settings.cursor_theme,
+                state.shell.settings.cursor_size,
+            );
         }
         let bbox = fs_win.geometry();
         let origin = Point::from((-bbox.loc.x, -bbox.loc.y));
@@ -382,7 +469,7 @@ pub fn build_frame_elements(
                 elements.push(AeroRenderElements::Surface(el));
             }
         }
-        return (elements, !cursor_recently_moved || !draw_software_cursor);
+        return (elements, !cursor_recently_moved || cursor_hidden || !draw_software_cursor);
     }
 
     let wallpaper_tex = wallpaper_cache
@@ -406,26 +493,24 @@ pub fn build_frame_elements(
             }
         }
     } else {
+        blur_pipeline.transfer_closing_snapshots(state);
         None
     };
 
-    // 1. Topmost: Software Aero7 pointer arrow + live Wayland DnD drag icon
+    // 1. Topmost: Real XCursor / Client Surface / SSD Resize Cursor + live Wayland DnD drag icon
     if draw_software_cursor {
-        let cursor_area = Rectangle::new(
-            Point::from((
-                state.pointer_location.x.round() as i32 - out_geo.loc.x,
-                state.pointer_location.y.round() as i32 - out_geo.loc.y,
-            )),
-            Size::from((24, 24)),
+        push_cursor_elements(
+            &mut elements,
+            renderer,
+            cursor_cache,
+            &state.cursor_status,
+            state.compositor_cursor_override,
+            state.pointer_location,
+            out_geo.loc,
+            scale,
+            &state.shell.settings.cursor_theme,
+            state.shell.settings.cursor_size,
         );
-        elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
-            shaders.cursor.clone(),
-            cursor_area,
-            None,
-            1.0,
-            vec![],
-            Kind::Cursor,
-        )));
     }
     if let Some(ref dnd_surf) = state.dnd_icon {
         let dnd_loc = Point::from((
@@ -492,7 +577,7 @@ pub fn build_frame_elements(
         }
     }
 
-    // 3. Complete Modular Scheme I Beta Shell Overlays (Superbar, Start Menu, Peek Bar, Alt+Tab, Win+P, Flyouts, Toasts)
+    // 3. Complete Modular Scheme I Beta Shell Overlays (Superbar + 3-state Start Orb, Start Menu, Peek, Alt+Tab, Win+P, Flyouts)
     push_beta_shell_elements(
         &mut elements,
         state,
@@ -501,40 +586,71 @@ pub fn build_frame_elements(
         prepared_blurs.as_ref(),
         blur_pipeline,
         shell_caches,
+        skin_cache,
         out_geo.size,
         scale,
     );
 
-    // 4. TRUE HARDWARE 3D PERSPECTIVE FLIP 3D (`Super+Tab` / `Super+Ctrl+Tab`)
+    // 4. TRUE HARDWARE 3D PERSPECTIVE FLIP 3D (`Super+Tab` / `Super+Ctrl+Tab` — DWM2-25 continuous arc + Desktop card)
     if state.flip3d.is_visible() {
         let all_wins: Vec<_> = state.space.elements().cloned().collect();
         let n = all_wins.len();
         if n > 0 {
+            let deck_len = n + 1; // N live windows + 1 live Desktop 3D card at back of stack
+            let deck_f = deck_len as f32;
             let tilt = anim::ease_out_cubic(state.flip3d.open_progress);
             let card_w = ((out_geo.size.w as f32) * 0.44).round() as i32;
             let card_h = ((out_geo.size.h as f32) * 0.50).round() as i32;
-            for offset in 0..n {
-                let idx = (state.flip3d.selected_idx + offset) % n;
-                let win = &all_wins[idx];
-                let Some(key) = Aero7DwmState::window_key(win) else {
-                    continue;
+
+            // Compute continuous modular depth for every card driven by `state.flip3d.visual_idx`
+            // and sort front-to-back (depth 0.0 drawn first in Smithay front-to-back element list).
+            let mut slots: Vec<(usize, f32)> = (0..deck_len)
+                .map(|slot_idx| {
+                    let raw = (slot_idx as f32 - state.flip3d.visual_idx).rem_euclid(deck_f);
+                    // Cards wrapping just past front (`raw > deck_f - 0.85`) smoothly sweep forward out of camera
+                    let depth = if raw > deck_f - 0.85 { raw - deck_f } else { raw };
+                    (slot_idx, depth)
+                })
+                .collect();
+            slots.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+
+            for (slot_idx, depth_f) in slots {
+                let is_desktop_card = slot_idx == n;
+                let norm_depth = (depth_f.max(0.0) / deck_f).clamp(0.0, 1.0);
+                let front_exit_alpha = if depth_f < 0.0 {
+                    (1.0 + depth_f * 1.4).clamp(0.0, 1.0)
+                } else {
+                    1.0
                 };
-                let depth_f = offset as f32;
-                let norm_depth = if n > 1 { depth_f / (n as f32) } else { 0.0 };
-                let scale_d = (1.0 - depth_f * 0.10).max(0.55);
+                if front_exit_alpha < 0.02 {
+                    continue;
+                }
+                let scale_d = (1.0 - depth_f * 0.10).clamp(0.55, 1.12);
                 let cw = ((card_w as f32) * scale_d).round() as i32;
                 let ch = ((card_h as f32) * scale_d).round() as i32;
                 let base_x = (out_geo.size.w as f32 * 0.46) - depth_f * (out_geo.size.w as f32 * 0.115);
                 let base_y = (out_geo.size.h as f32 * 0.25) - depth_f * (out_geo.size.h as f32 * 0.045);
                 let card_loc = Point::from((base_x.round() as i32, base_y.round() as i32));
+                let is_front = depth_f.abs() < 0.45;
+                let card_alpha = tilt * front_exit_alpha;
 
-                let title_text = state.window_title(win);
-                if let Some(title_buf) = title_cache.get_or_render(&title_text, cw - 32, offset == 0) {
+                let (title_text, app_icon_opt) = if is_desktop_card {
+                    (crate::shell::i18n::t(state.shell.settings.language, "alttab.desktop").to_string(), Some("user-desktop".to_string()))
+                } else {
+                    let win = &all_wins[slot_idx];
+                    (state.window_title(win), Some(state.window_app_id(win)))
+                };
+                if let Some(title_buf) = title_cache.get_or_render_with_icon(
+                    &title_text,
+                    app_icon_opt.as_deref(),
+                    cw - 32,
+                    is_front,
+                ) {
                     if let Ok(t_el) = MemoryRenderBufferRenderElement::from_buffer(
                         renderer,
-                        Point::from((card_loc.x + 12, card_loc.y - 26)).to_f64().to_physical(scale),
+                        Point::from((card_loc.x + 12, card_loc.y - 30)).to_f64().to_physical(scale),
                         title_buf,
-                        Some(tilt),
+                        Some(card_alpha),
                         None,
                         None,
                         Kind::Unspecified,
@@ -542,13 +658,22 @@ pub fn build_frame_elements(
                         elements.push(AeroRenderElements::Title(t_el));
                     }
                 }
-                if let Some(thumb_tex) = blur_pipeline.thumbnails.get(&key) {
-                    let tbuf = TextureBuffer::from_texture(renderer, thumb_tex.clone(), 1, Transform::Normal, None);
+                let card_tex_and_sz = if is_desktop_card {
+                    wallpaper_tex.as_ref().map(|wt| {
+                        (wt.clone(), Size::from((out_geo.size.w as f64, out_geo.size.h as f64)))
+                    })
+                } else {
+                    Aero7DwmState::window_key(&all_wins[slot_idx])
+                        .and_then(|k| blur_pipeline.thumbnails.get(&k).cloned())
+                        .map(|t| (t, Size::from((THUMB_W as f64, THUMB_H as f64))))
+                };
+                if let Some((thumb_tex, src_sz)) = card_tex_and_sz {
+                    let tbuf = TextureBuffer::from_texture(renderer, thumb_tex, 1, Transform::Normal, None);
                     let tex_el = TextureRenderElement::from_texture_buffer(
                         card_loc.to_f64().to_physical(scale),
                         &tbuf,
-                        Some(tilt),
-                        Some(Rectangle::from_size(Size::from((THUMB_W as f64, THUMB_H as f64)))),
+                        Some(card_alpha),
+                        Some(Rectangle::from_size(src_sz)),
                         Some(Size::from((cw, ch))),
                         Kind::Unspecified,
                     );
@@ -557,7 +682,7 @@ pub fn build_frame_elements(
                         shaders.flip3d_card.clone(),
                         vec![
                             Uniform::new("u_tilt", tilt),
-                            Uniform::new("u_selected", if offset == 0 { 1.0f32 } else { 0.0f32 }),
+                            Uniform::new("u_selected", if is_front { 1.0f32 } else { 0.0f32 }),
                             Uniform::new("u_depth", norm_depth),
                         ],
                     )));
@@ -568,9 +693,36 @@ pub fn build_frame_elements(
         }
     }
 
-    // 4b. Aero Snap Translucent Glass Preview Overlay
+    // 4a. Aero Snap Expanding Crystal Water Ripples (320ms)
+    for ripple in &state.snap_ripples {
+        if let Some(prog) = ripple.progress(now) {
+            let sz = 188;
+            let rect = Rectangle::new(
+                Point::from((ripple.center.x - sz / 2, ripple.center.y - sz / 2)),
+                Size::from((sz, sz)),
+            );
+            elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
+                shaders.snap_ripple.clone(),
+                rect,
+                None,
+                0.95,
+                vec![Uniform::new("u_progress", prog)],
+                Kind::Unspecified,
+            )));
+        }
+    }
+
+    // 4b. Aero Snap Translucent Glass Preview Overlay (DWM2-19: smooth 170ms expansion from cursor edge hit!)
     if let Some(snap_zone) = state.snap_preview {
-        let prect = snap_zone.preview_rect(out_geo.size);
+        let target_rect = snap_zone.preview_rect(out_geo.size);
+        let prog = anim::ease_out_cubic(state.snap_preview_progress.clamp(0.05, 1.0));
+        let lerp_i = |a: i32, b: i32| (a as f32 + (b - a) as f32 * prog).round() as i32;
+        let ox = state.snap_preview_origin.x.clamp(0, out_geo.size.w);
+        let oy = state.snap_preview_origin.y.clamp(0, out_geo.size.h);
+        let prect = Rectangle::new(
+            Point::from((lerp_i(ox - 32, target_rect.loc.x), lerp_i(oy - 24, target_rect.loc.y))),
+            Size::from((lerp_i(64, target_rect.size.w).max(64), lerp_i(48, target_rect.size.h).max(48))),
+        );
         if let Some(ref blurs) = prepared_blurs {
             push_blurred_glass_panel(
                 &mut elements,
@@ -583,13 +735,37 @@ pub fn build_frame_elements(
                 10,
                 8.0,
                 true,
-                0.92,
+                0.92 * prog,
+                glass_chroma,
+                glass_balances,
                 scale,
             );
         }
     }
 
-    // 5. Normal Window Stack with Aero Peek Wireframe Mode (`Win+Space` or thumbnail hover!)
+    // 4c. 3D Perspective Closing Window Ghosts (195ms backward tilt + shrink + fade!)
+    for ghost in &state.closing_ghosts {
+        let tr = ghost.evaluate(now);
+        if tr.finished {
+            continue;
+        }
+        if let Some(snap_tex) = blur_pipeline.closing_snapshots.get(&ghost.id) {
+            let dst = Rectangle::new(ghost.outer_rect.loc + tr.offset, ghost.outer_rect.size);
+            push_window_anim_3d_quad(
+                &mut elements,
+                renderer,
+                shaders,
+                snap_tex,
+                dst,
+                tr.tilt_x,
+                tr.scale,
+                tr.alpha,
+                scale,
+            );
+        }
+    }
+
+    // 5. Normal Window Stack with 3D Perspective Animations & Aero Peek Wireframe Mode
     let peek_wireframe_active =
         state.shell.keyboard_peek_active || state.shell.superbar.peek_wireframe_window.is_some();
     let peek_target = state.shell.superbar.peek_wireframe_window.clone();
@@ -601,6 +777,12 @@ pub fn build_frame_elements(
             continue;
         };
         let anim_tr = state.window_anim_transform(&win_key, now);
+        let is_minimize_anim = state
+            .window_meta
+            .get(&win_key)
+            .and_then(|m| m.anim.as_ref())
+            .map(|a| matches!(a, WindowAnim::MinimizeGlide { .. }))
+            .unwrap_or(false);
         if state.is_window_minimized(&win) && anim_tr.is_none() {
             continue;
         }
@@ -625,31 +807,62 @@ pub fn build_frame_elements(
 
         let is_wireframed = peek_wireframe_active && peek_target.as_ref() != Some(&win_key);
         let uses_ssd = state.window_uses_ssd(&win);
+        let is_max = state.is_window_maximized(&win);
 
         if is_wireframed {
-            // Classic Win7 Aero Peek translucent frosted glass wireframe outline!
+            // M-99-4 DWM2-23: True ZERO-BLUR transparent crystal glass wireframe sheet!
+            // Desktop wallpaper & icons remain 100% razor-sharp unblurred straight through every peeked window.
             let frame_rect = if uses_ssd {
-                SsdFrameGeometry::from_client_rect(loc, client_size).outer
+                SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max).outer
             } else {
                 Rectangle::new(loc, client_size)
             };
-            if let Some(ref blurs) = prepared_blurs {
-                push_blurred_glass_panel(
-                    &mut elements,
-                    renderer,
-                    shaders,
-                    &blurs.taskbar_blur,
-                    blurs.blur_tex_size,
-                    out_geo.size,
-                    frame_rect,
-                    6,
-                    8.0,
-                    true,
-                    0.28,
-                    scale,
-                );
-            }
+            elements.push(AeroRenderElements::Shader(PixelShaderElement::new(
+                shaders.aero_peek_wireframe.clone(),
+                frame_rect,
+                None,
+                0.98,
+                vec![
+                    Uniform::new("u_origin", [frame_rect.loc.x as f32, frame_rect.loc.y as f32]),
+                    Uniform::new("u_radius", if is_max { 0.0f32 } else { 8.0f32 }),
+                    Uniform::new("u_title_h", if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 }),
+                    Uniform::new("u_bezel", if uses_ssd && !is_max { AERO_BEZEL_PX as f32 } else { 0.0f32 }),
+                    Uniform::new("u_has_ssd", if uses_ssd { 1.0f32 } else { 0.0f32 }),
+                ],
+                Kind::Unspecified,
+            )));
             continue;
+        }
+
+        // True GPU 3D Perspective & Full-Texture Morph Pass for Opening / Minimize / Maximize / Restore (DWM2-15/17/18)!
+        if let Some(tr) = anim_tr {
+            let is_rect_morph = tr.morph_rect.is_some();
+            if (tr.tilt_x.abs() > 0.002 || is_minimize_anim || is_rect_morph)
+                && bbox.size.w > 0
+                && bbox.size.h > 0
+            {
+                if let Some(snap_tex) = blur_pipeline.thumbnails.get(&win_key) {
+                    let outer_dst = if is_minimize_anim {
+                        Rectangle::new(loc, client_size)
+                    } else if uses_ssd {
+                        SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max).outer
+                    } else {
+                        Rectangle::new(loc, client_size)
+                    };
+                    push_window_anim_3d_quad(
+                        &mut elements,
+                        renderer,
+                        shaders,
+                        snap_tex,
+                        outer_dst,
+                        tr.tilt_x,
+                        tr.scale,
+                        tr.alpha,
+                        scale,
+                    );
+                    continue;
+                }
+            }
         }
 
         let win_alpha = base_alpha;
@@ -665,14 +878,19 @@ pub fn build_frame_elements(
         }
 
         let is_focused = focused_key.as_ref() == Some(&win_key);
+        let frame_geo = SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max);
+
         if uses_ssd {
-            let frame_geo = SsdFrameGeometry::from_client_rect(loc, client_size);
             let title_text = state.window_title(&win);
+            let app_id = state.window_app_id(&win);
             let caption_cluster_w = CAPTION_CLOSE_W + CAPTION_MAX_W + CAPTION_MIN_W + CAPTION_RIGHT_INSET + 14;
             let avail_w = frame_geo.outer.size.w - 16 - caption_cluster_w;
             if avail_w >= 64 {
-                if let Some(title_buf) = title_cache.get_or_render(&title_text, avail_w, is_focused) {
-                    let title_loc = Point::from((frame_geo.outer.loc.x + 12, frame_geo.outer.loc.y + 3));
+                if let Some(title_buf) =
+                    title_cache.get_or_render_with_icon(&title_text, Some(&app_id), avail_w, is_focused)
+                {
+                    let left_inset = if is_max { 4 } else { AERO_BEZEL_PX };
+                    let title_loc = Point::from((frame_geo.outer.loc.x + left_inset, frame_geo.outer.loc.y + 1));
                     if let Ok(title_el) = MemoryRenderBufferRenderElement::from_buffer(
                         renderer,
                         title_loc.to_f64().to_physical(scale),
@@ -690,23 +908,83 @@ pub fn build_frame_elements(
 
         if state.window_needs_glass(&win) {
             let frame_rect = if uses_ssd {
-                SsdFrameGeometry::from_client_rect(loc, client_size).outer
+                frame_geo.outer
             } else {
                 Rectangle::new(loc, client_size)
             };
-            let shadow_pad = if uses_ssd { AERO_SHADOW_PAD_PX } else { 0 };
+            let shadow_pad = if uses_ssd && !is_max {
+                if is_focused {
+                    AERO_SHADOW_PAD_ACTIVE_PX
+                } else {
+                    AERO_SHADOW_PAD_BACKDROP_PX
+                }
+            } else {
+                0
+            };
             let elem_rect = Rectangle::new(
                 Point::from((frame_rect.loc.x - shadow_pad, frame_rect.loc.y - shadow_pad)),
                 Size::from((frame_rect.size.w + shadow_pad * 2, frame_rect.size.h + shadow_pad * 2)),
             );
             let hover_glow = state.window_hover_glow(&win);
+            let btn_state = state.window_btn_state_uniform(&win);
             let ext_margins = state.window_extended_margins(&win, client_size);
-            let corner_r = state
-                .window_custom_corner_radius(&win)
-                .unwrap_or(AERO_CORNER_RADIUS_PX);
+            let corner_r = if is_max {
+                0.0
+            } else {
+                state
+                    .window_custom_corner_radius(&win)
+                    .unwrap_or(AERO_CORNER_RADIUS_PX)
+            };
+            let bezel = if uses_ssd && !is_max { AERO_BEZEL_PX as f32 } else { 0.0f32 };
+            let title_h = if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 };
 
             if let Some(ref blurs) = prepared_blurs {
                 if let Some((_, blur_tex)) = blurs.window_blurs.iter().find(|(k, _)| k == &win_key) {
+                    let has_ext_refl = skin_cache.reflection_tex.is_some() && glass_balances[3] > 0.01;
+
+                    // Front-to-back: Reflection Texture Overlay sits right ABOVE the glass frame (below Title & Surface)
+                    if has_ext_refl {
+                        if let Some((ref refl_tex, refl_sz)) = skin_cache.reflection_tex {
+                            let rbuf = TextureBuffer::from_texture(
+                                renderer,
+                                refl_tex.clone(),
+                                1,
+                                Transform::Normal,
+                                None,
+                            );
+                            let r_el = TextureRenderElement::from_texture_buffer(
+                                frame_rect.loc.to_f64().to_physical(scale),
+                                &rbuf,
+                                Some(win_alpha),
+                                Some(Rectangle::from_size(Size::from((refl_sz.w as f64, refl_sz.h as f64)))),
+                                Some(frame_rect.size),
+                                Kind::Unspecified,
+                            );
+                            // Win7 SP1 native STREAM_971 peak alpha is 22/255 = 0.086 at 50% reflection intensity!
+                            let refl_strength = (glass_balances[3] / 0.50).clamp(0.0, 2.0)
+                                * if is_focused {
+                                    if is_max { 0.075 } else { 0.092 }
+                                } else {
+                                    0.038
+                                };
+                            elements.push(AeroRenderElements::TexShader(TextureShaderElement::new(
+                                r_el,
+                                shaders.aero_reflection_overlay.clone(),
+                                vec![
+                                    Uniform::new("u_frame_size", [frame_rect.size.w as f32, frame_rect.size.h as f32]),
+                                    Uniform::new("u_origin", [frame_rect.loc.x as f32, frame_rect.loc.y as f32]),
+                                    Uniform::new("u_refl_span", [out_geo.size.w.max(1) as f32, out_geo.size.h.max(1) as f32]),
+                                    Uniform::new("u_radius", corner_r),
+                                    Uniform::new("u_title_h", title_h),
+                                    Uniform::new("u_bezel", bezel),
+                                    Uniform::new("u_ext_margins", ext_margins),
+                                    Uniform::new("u_has_cavity", 1.0f32),
+                                    Uniform::new("u_refl_strength", refl_strength),
+                                ],
+                            )));
+                        }
+                    }
+
                     let bw = blurs.blur_tex_size.w as f64;
                     let bh = blurs.blur_tex_size.h as f64;
                     let src_rect = Rectangle::new(
@@ -740,14 +1018,17 @@ pub fn build_frame_elements(
                             Uniform::new("u_origin", [elem_rect.loc.x as f32, elem_rect.loc.y as f32]),
                             Uniform::new("u_shadow_pad", shadow_pad as f32),
                             Uniform::new("u_focused", if is_focused { 1.0f32 } else { 0.0f32 }),
+                            Uniform::new("u_maximized", if is_max { 1.0f32 } else { 0.0f32 }),
                             Uniform::new("u_hover_glow", hover_glow),
+                            Uniform::new("u_btn_state", btn_state),
                             Uniform::new("u_radius", corner_r),
-                            Uniform::new("u_title_h", if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 }),
-                            Uniform::new("u_bezel", if uses_ssd { AERO_BEZEL_PX as f32 } else { 0.0f32 }),
+                            Uniform::new("u_title_h", title_h),
+                            Uniform::new("u_bezel", bezel),
                             Uniform::new("u_ext_margins", ext_margins),
                             Uniform::new("u_has_ssd", if uses_ssd { 1.0f32 } else { 0.0f32 }),
-                            Uniform::new("u_tint_rgb", tint_rgb),
-                            Uniform::new("u_tint_alpha", tint_alpha),
+                            Uniform::new("u_tint_rgb", glass_chroma),
+                            Uniform::new("u_glass_balances", glass_balances),
+                            Uniform::new("u_ext_refl", if has_ext_refl { 1.0f32 } else { 0.0f32 }),
                         ],
                     )));
                 }
@@ -772,8 +1053,8 @@ pub fn build_frame_elements(
                         Uniform::new("u_focused", if is_focused { 1.0f32 } else { 0.0f32 }),
                         Uniform::new("u_hover_btn", hover_btn),
                         Uniform::new("u_radius", corner_r),
-                        Uniform::new("u_title_h", if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 }),
-                        Uniform::new("u_bezel", if uses_ssd { AERO_BEZEL_PX as f32 } else { 0.0f32 }),
+                        Uniform::new("u_title_h", title_h),
+                        Uniform::new("u_bezel", bezel),
                         Uniform::new("u_ext_margins", ext_margins),
                         Uniform::new("u_has_ssd", if uses_ssd { 1.0f32 } else { 0.0f32 }),
                     ],

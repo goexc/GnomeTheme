@@ -35,7 +35,7 @@ pub const CAPTION_HOVER_IN_MS: f32 = 225.0;
 pub const CAPTION_HOVER_OUT_MS: f32 = 1000.0;
 
 /// 8-direction interactive resize edge bitmask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ResizeEdges {
     pub left: bool,
     pub right: bool,
@@ -253,6 +253,7 @@ pub struct SsdFrameGeometry {
     pub outer: Rectangle<i32, Logical>,
     pub client: Rectangle<i32, Logical>,
     pub titlebar: Rectangle<i32, Logical>,
+    pub title_icon: Rectangle<i32, Logical>,
     pub btn_close: Rectangle<i32, Logical>,
     pub btn_max: Rectangle<i32, Logical>,
     pub btn_min: Rectangle<i32, Logical>,
@@ -263,6 +264,7 @@ pub enum SsdHitRegion {
     CloseButton,
     MaximizeButton,
     MinimizeButton,
+    TitleIcon,
     Titlebar,
     Resize(ResizeEdges),
     ClientArea,
@@ -272,43 +274,61 @@ pub enum SsdHitRegion {
 impl SsdFrameGeometry {
     /// Compute the outer Win7 Aero Glass frame rectangle wrapping a client area located at `client_loc`.
     pub fn from_client_rect(client_loc: Point<i32, Logical>, client_size: Size<i32, Logical>) -> Self {
+        Self::from_client_rect_ex(client_loc, client_size, false)
+    }
+
+    /// Compute the outer Win7 Aero Glass frame rectangle, collapsing side/bottom bezels when maximized.
+    pub fn from_client_rect_ex(
+        client_loc: Point<i32, Logical>,
+        client_size: Size<i32, Logical>,
+        maximized: bool,
+    ) -> Self {
         let cw = client_size.w.max(160);
         let ch = client_size.h.max(80);
         let client = Rectangle::new(client_loc, Size::from((cw, ch)));
 
-        let outer_x = client_loc.x - AERO_BEZEL_PX;
+        let bezel = if maximized { 0 } else { AERO_BEZEL_PX };
+        let outer_x = client_loc.x - bezel;
         let outer_y = client_loc.y - AERO_TITLEBAR_H_PX;
-        let outer_w = cw + AERO_BEZEL_PX * 2;
-        let outer_h = ch + AERO_TITLEBAR_H_PX + AERO_BEZEL_PX;
+        let outer_w = cw + bezel * 2;
+        let outer_h = ch + AERO_TITLEBAR_H_PX + bezel;
         let outer = Rectangle::new(Point::from((outer_x, outer_y)), Size::from((outer_w, outer_h)));
 
         let titlebar = Rectangle::new(
             Point::from((outer_x, outer_y)),
             Size::from((outer_w, AERO_TITLEBAR_H_PX)),
         );
+        let title_icon = Rectangle::new(
+            Point::from((outer_x + bezel + 4, outer_y + (AERO_TITLEBAR_H_PX - 22) / 2)),
+            Size::from((22, 22)),
+        );
 
-        let close_x = outer_x + outer_w - CAPTION_RIGHT_INSET - CAPTION_CLOSE_W;
+        let right_inset = if maximized { 6 } else { CAPTION_RIGHT_INSET };
+        let top_inset = if maximized { 0 } else { CAPTION_TOP_INSET };
+        let btn_h = if maximized { 20 } else { CAPTION_BTN_H };
+        let close_x = outer_x + outer_w - right_inset - CAPTION_CLOSE_W;
         let max_x = close_x - CAPTION_MAX_W;
         let min_x = max_x - CAPTION_MIN_W;
-        let btn_y = outer_y + CAPTION_TOP_INSET;
+        let btn_y = outer_y + top_inset;
 
         let btn_close = Rectangle::new(
             Point::from((close_x, btn_y)),
-            Size::from((CAPTION_CLOSE_W, CAPTION_BTN_H)),
+            Size::from((CAPTION_CLOSE_W, btn_h)),
         );
         let btn_max = Rectangle::new(
             Point::from((max_x, btn_y)),
-            Size::from((CAPTION_MAX_W, CAPTION_BTN_H)),
+            Size::from((CAPTION_MAX_W, btn_h)),
         );
         let btn_min = Rectangle::new(
             Point::from((min_x, btn_y)),
-            Size::from((CAPTION_MIN_W, CAPTION_BTN_H)),
+            Size::from((CAPTION_MIN_W, btn_h)),
         );
 
         Self {
             outer,
             client,
             titlebar,
+            title_icon,
             btn_close,
             btn_max,
             btn_min,
@@ -328,6 +348,18 @@ impl SsdFrameGeometry {
         }
         if self.btn_min.contains(p) {
             return SsdHitRegion::MinimizeButton;
+        }
+        if self.title_icon.contains(p) {
+            return SsdHitRegion::TitleIcon;
+        }
+
+        // Maximized windows (0px side bezel) do not expose edge resize handles
+        if self.outer.loc.x == self.client.loc.x {
+            return if self.titlebar.contains(p) {
+                SsdHitRegion::Titlebar
+            } else {
+                SsdHitRegion::ClientArea
+            };
         }
 
         // 8-direction resize handles along the 9px Aero Glass bezel + top 5px resize lip
@@ -389,7 +421,13 @@ mod tests {
         assert_eq!(g.hit_test(Point::from((max_cx, close_cy))), SsdHitRegion::MaximizeButton);
         assert_eq!(g.hit_test(Point::from((min_cx, close_cy))), SsdHitRegion::MinimizeButton);
 
-        // Titlebar, Client, Left Border, Bottom-Right Corner, Outside
+        // TitleIcon (20x20 left icon), Titlebar, Client, Left Border, Bottom-Right Corner, Outside
+        let icon_cx = (g.title_icon.loc.x + g.title_icon.size.w / 2) as f64;
+        let icon_cy = (g.title_icon.loc.y + g.title_icon.size.h / 2) as f64;
+        assert_eq!(g.hit_test(Point::from((icon_cx, icon_cy))), SsdHitRegion::TitleIcon);
+        let g_max = SsdFrameGeometry::from_client_rect_ex(Point::from((0, AERO_TITLEBAR_H_PX)), Size::from((2560, 1354)), true);
+        assert_eq!(g_max.btn_close.loc.y, 0);
+        assert_eq!(g_max.btn_close.size.h, 20);
         assert_eq!(g.hit_test(Point::from((300.0, 132.0))), SsdHitRegion::Titlebar);
         assert_eq!(g.hit_test(Point::from((300.0, 300.0))), SsdHitRegion::ClientArea);
         assert_eq!(

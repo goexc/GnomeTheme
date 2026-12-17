@@ -6,11 +6,11 @@ pub mod snap;
 
 use std::collections::HashMap;
 
-use aero7_dwm_protocol::{AeroWindowFlags, ExtendedFrameMargins};
+use aero7_dwm_protocol::{AeroWindowFlags, CaptionButtonMask, ExtendedFrameMargins, ThumbnailClip};
 use smithay::{
     desktop::Window,
     reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason, ObjectId},
-    utils::{Logical, Point, Rectangle},
+    utils::{Logical, Point, Rectangle, Size},
     wayland::{
         compositor::CompositorClientState,
         session_lock::LockSurface,
@@ -19,7 +19,7 @@ use smithay::{
 
 use crate::{
     config::ResizeEdges,
-    render::anim::{AeroSnapZone, CaptionHoverGlow, WindowAnim},
+    render::anim::{AeroShakeDetector, AeroSnapZone, CaptionHoverGlow, WindowAnim},
     shell::taskbar_state::TaskbarProgress,
 };
 
@@ -55,10 +55,23 @@ pub struct AeroWindowMeta {
     pub snapped: Option<AeroSnapZone>,
     pub minimized: bool,
     pub saved_rect: Option<Rectangle<i32, Logical>>,
+    /// M-99-4 DWM2-21: Saved rect before vertical edge double-click Aero Stretch.
+    pub pre_vertical_stretch: Option<Rectangle<i32, Logical>>,
     pub hover_glow: CaptionHoverGlow,
     pub anim: Option<WindowAnim>,
     pub taskbar_progress: TaskbarProgress,
     pub demands_attention: bool,
+    /// M-99-5 DWM2-10 / DWM2-14: Optional explicit `aero_dwm_v1` v2 caption button mask, custom icon, overlay badge & thumbnail clip.
+    pub caption_mask: Option<CaptionButtonMask>,
+    pub custom_icon_name: Option<String>,
+    pub overlay_icon_name: Option<String>,
+    pub overlay_badge_count: u32,
+    pub thumbnail_clip: Option<ThumbnailClip>,
+    // M-DWM-5 (v1.1) X11/Wayland size constraints & override-redirect/transient tracking
+    pub min_size: Option<Size<i32, Logical>>,
+    pub max_size: Option<Size<i32, Logical>>,
+    pub is_override_redirect: bool,
+    pub transient_parent_xid: Option<u32>,
 }
 
 /// Active interactive drag state for titlebar drags or client `move_request`.
@@ -67,6 +80,31 @@ pub struct ActiveWindowDrag {
     pub window: Window,
     pub start_pointer: Point<f64, Logical>,
     pub start_loc: Point<i32, Logical>,
+    /// M-99-4 DWM2-20: True if drag started while maximized or Aero-snapped (unmaximizes on pull-away).
+    pub grab_was_maximized_or_snapped: bool,
+    /// M-99-4 DWM2-20: Horizontal grab ratio `[0.10..=0.90]` preserved across drag-down restore.
+    pub cursor_ratio_x: f64,
+    /// M-99-4 DWM2-22: Live mouse-drag Aero Shake reversal detector.
+    pub shake: AeroShakeDetector,
+}
+
+impl ActiveWindowDrag {
+    pub fn new(
+        window: Window,
+        start_pointer: Point<f64, Logical>,
+        start_loc: Point<i32, Logical>,
+        grab_was_maximized_or_snapped: bool,
+        cursor_ratio_x: f64,
+    ) -> Self {
+        Self {
+            window,
+            start_pointer,
+            start_loc,
+            grab_was_maximized_or_snapped,
+            cursor_ratio_x: cursor_ratio_x.clamp(0.10, 0.90),
+            shake: AeroShakeDetector::new(start_pointer.x),
+        }
+    }
 }
 
 /// Active interactive 8-direction SSD border resize state.

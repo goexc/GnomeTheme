@@ -15,18 +15,25 @@ use smithay::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
         KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
-    desktop::WindowSurface,
+    desktop::{PopupKind, PopupManager, WindowSurface, layer_map_for_output},
     input::{
         keyboard::{FilterResult, Keysym},
-        pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
+        pointer::{AxisFrame, ButtonEvent, CursorIcon, MotionEvent, RelativeMotionEvent},
     },
     utils::{Point, Rectangle, SERIAL_COUNTER, Size},
+    wayland::{
+        input_method::InputMethodSeat,
+        shell::wlr_layer::Layer,
+    },
 };
-use tracing::info;
+use tracing::{debug, info};
 
 use crate::{
     config::SsdHitRegion,
-    render::anim::AeroSnapZone,
+    render::{
+        anim::AeroSnapZone,
+        cursor::{cursor_icon_for_resize_edges, cursor_icon_for_ssd_region},
+    },
     shell::{
         desktop::{ContextMenuAction, DesktopContextMenu},
         flyouts::{ActiveFlyout, FlyoutAction, toast_rect},
@@ -37,13 +44,15 @@ use crate::{
             PeekBarHit, SuperbarHit, TaskbarDragReorder, TaskbarMenuAction, TaskbarPopupMenu,
             load_recent_files,
         },
+        window_menu::WindowMenuAction,
     },
     state::Aero7DwmState,
-    wm::{ActiveWindowDrag, ActiveWindowResize, layout::clamp_point_to_outputs},
+    wm::{ActiveWindowResize, layout::clamp_point_to_outputs},
 };
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
 
 pub fn process_input_event<B: InputBackend>(state: &mut Aero7DwmState, event: InputEvent<B>) {
     state.notify_user_activity();
@@ -122,23 +131,38 @@ fn update_pointer_focus_and_motion(
         return;
     }
 
-    // 3. Active 8-direction SSD border resize
+    // 3. Active 8-direction SSD border resize (respecting ICCCM / XDG min_size & max_size constraints)
     if let Some(res) = state.active_resize.clone() {
+        state.compositor_cursor_override = cursor_icon_for_resize_edges(res.edges);
         let dx = (state.pointer_location.x - res.start_pointer.x).round() as i32;
         let dy = (state.pointer_location.y - res.start_pointer.y).round() as i32;
+        let (min_w, min_h, max_w, max_h) = Aero7DwmState::window_key(&res.window)
+            .and_then(|k| state.window_meta.get(&k))
+            .map(|m| {
+                let min_w = m.min_size.map(|s| s.w.max(120)).unwrap_or(260);
+                let min_h = m.min_size.map(|s| s.h.max(96)).unwrap_or(160);
+                let max_w = m.max_size.map(|s| s.w.max(min_w)).unwrap_or(i32::MAX);
+                let max_h = m.max_size.map(|s| s.h.max(min_h)).unwrap_or(i32::MAX);
+                (min_w, min_h, max_w, max_h)
+            })
+            .unwrap_or((260, 160, i32::MAX, i32::MAX));
         let mut nx = res.start_rect.loc.x;
         let mut ny = res.start_rect.loc.y;
         let mut nw = res.start_rect.size.w;
         let mut nh = res.start_rect.size.h;
-        if res.edges.right { nw = (res.start_rect.size.w + dx).max(260); }
+        if res.edges.right {
+            nw = (res.start_rect.size.w + dx).clamp(min_w, max_w);
+        }
         if res.edges.left {
-            let new_w = (res.start_rect.size.w - dx).max(260);
+            let new_w = (res.start_rect.size.w - dx).clamp(min_w, max_w);
             nx = res.start_rect.loc.x + (res.start_rect.size.w - new_w);
             nw = new_w;
         }
-        if res.edges.bottom { nh = (res.start_rect.size.h + dy).max(160); }
+        if res.edges.bottom {
+            nh = (res.start_rect.size.h + dy).clamp(min_h, max_h);
+        }
         if res.edges.top {
-            let new_h = (res.start_rect.size.h - dy).max(160);
+            let new_h = (res.start_rect.size.h - dy).clamp(min_h, max_h);
             ny = res.start_rect.loc.y + (res.start_rect.size.h - new_h);
             nh = new_h;
         }
@@ -154,16 +178,89 @@ fn update_pointer_focus_and_motion(
         return;
     }
 
-    // 4. Active SSD titlebar drag + live Aero Snap edge detection
-    if let Some(drag) = state.active_drag.clone() {
-        let dx = (state.pointer_location.x - drag.start_pointer.x).round() as i32;
-        let dy = (state.pointer_location.y - drag.start_pointer.y).round() as i32;
-        let new_loc = Point::from((drag.start_loc.x + dx, drag.start_loc.y + dy));
-        if let Some(x11) = drag.window.x11_surface() {
-            let _ = x11.configure(Rectangle::new(new_loc, x11.geometry().size));
+    // 3b. TB2-14: Unlocked bottom Superbar edge-drag multi-row resize (1..=3 rows)
+    if state.shell.superbar.resizing_height {
+        state.compositor_cursor_override = Some(CursorIcon::NsResize);
+        let desired_h = (out.h as f64 - state.pointer_location.y).round() as i32;
+        let rows = if desired_h >= 118 {
+            3
+        } else if desired_h >= 72 {
+            2
+        } else {
+            1
+        };
+        if state.shell.settings.taskbar_rows != rows {
+            state.shell.settings.taskbar_rows = rows;
+            state.damage.mark_dirty();
         }
-        state.space.map_element(drag.window, new_loc, false);
-        state.snap_preview = AeroSnapZone::detect_at_edge(state.pointer_location, out);
+        return;
+    }
+
+    // 4. Active SSD titlebar drag + drag-down unmaximize (DWM2-20) + live Aero Shake (DWM2-22) + Aero Snap ripple (DWM2-19)
+    if let Some(mut drag) = state.active_drag.take() {
+        state.compositor_cursor_override = Some(CursorIcon::Grabbing);
+        let dist_sq = (state.pointer_location.x - drag.start_pointer.x).powi(2)
+            + (state.pointer_location.y - drag.start_pointer.y).powi(2);
+
+        // DWM2-20: Pulling a maximized or Aero-snapped window away (>= 12px) restores its saved rect
+        // anchored at the exact horizontal cursor ratio (`cursor_ratio_x`).
+        if drag.grab_was_maximized_or_snapped && dist_sq >= 144.0 {
+            drag.grab_was_maximized_or_snapped = false;
+            if let Some(key) = Aero7DwmState::window_key(&drag.window) {
+                let restore = state
+                    .window_meta
+                    .get_mut(&key)
+                    .and_then(|m| m.saved_rect.take())
+                    .unwrap_or_else(|| Rectangle::new(Point::from((140, 100)), Size::from((920, 600))));
+                let uses_ssd = state.window_uses_ssd(&drag.window);
+                let top_off = if uses_ssd { crate::config::AERO_TITLEBAR_H_PX } else { 0 };
+                let bezel = if uses_ssd { crate::config::AERO_BEZEL_PX } else { 0 };
+                let restored_outer_w = restore.size.w + bezel * 2;
+                let new_x = (state.pointer_location.x - restored_outer_w as f64 * drag.cursor_ratio_x).round() as i32 + bezel;
+                let new_y = (state.pointer_location.y - (top_off as f64 * 0.5)).round() as i32 + top_off;
+                let restored_rect = Rectangle::new(Point::from((new_x, new_y)), restore.size);
+                state.apply_window_rect(&drag.window, restored_rect, false, None);
+                if let Some(meta) = state.window_meta.get_mut(&key) {
+                    meta.anim = None; // Immediate cursor-locked unmaximize during drag
+                }
+                drag.start_pointer = state.pointer_location;
+                drag.start_loc = restored_rect.loc;
+            }
+        }
+
+        if !drag.grab_was_maximized_or_snapped {
+            let dx = (state.pointer_location.x - drag.start_pointer.x).round() as i32;
+            let dy = (state.pointer_location.y - drag.start_pointer.y).round() as i32;
+            let new_loc = Point::from((drag.start_loc.x + dx, drag.start_loc.y + dy));
+            if let Some(x11) = drag.window.x11_surface() {
+                let _ = x11.configure(Rectangle::new(new_loc, x11.geometry().size));
+            }
+            state.space.map_element(drag.window.clone(), new_loc, false);
+
+            // DWM2-22: Detect rapid horizontal back-and-forth Aero Shake during drag
+            if drag.shake.feed(state.pointer_location.x, Instant::now()) {
+                state.toggle_aero_shake();
+            }
+
+            // DWM2-19: Emit cursor-centered 260ms crystal water ripple & smooth preview expansion on edge hit
+            let next_snap = AeroSnapZone::detect_at_edge(state.pointer_location, out);
+            if next_snap != state.snap_preview {
+                if next_snap.is_some() {
+                    let pt = Point::from((
+                        state.pointer_location.x.round() as i32,
+                        state.pointer_location.y.round() as i32,
+                    ));
+                    if state.snap_ripples.len() >= 4 {
+                        state.snap_ripples.remove(0);
+                    }
+                    state.snap_ripples.push(crate::render::anim::SnapRippleEffect::new(pt));
+                    state.snap_preview_origin = pt;
+                    state.snap_preview_progress = 0.0;
+                }
+                state.snap_preview = next_snap;
+            }
+        }
+        state.active_drag = Some(drag);
         return;
     }
 
@@ -174,6 +271,10 @@ fn update_pointer_focus_and_motion(
     }
 
     // 6. Popup / context menus hover tracking
+    if let Some(ref mut wmenu) = state.shell.window_menu {
+        wmenu.hovered_idx = wmenu.hit_index(state.pointer_location);
+        return;
+    }
     if let Some(ref mut ctx) = state.shell.context_menu {
         ctx.hovered_idx = ctx.hit_index(state.pointer_location);
         return;
@@ -222,10 +323,33 @@ fn update_pointer_focus_and_motion(
         || state.shell.winp.active
         || state.shell.flyout.active.is_some()
     {
+        state.compositor_cursor_override = Some(CursorIcon::Default);
         return;
     }
 
-    let under = client_surface_under(state, state.pointer_location);
+    let on_superbar = state
+        .shell
+        .superbar
+        .hit_test(state.pointer_location, out, &state.shell.settings, &groups)
+        .is_some();
+
+    let under = if on_superbar {
+        state.compositor_cursor_override = Some(CursorIcon::Default);
+        None
+    } else if let Some(hit) = client_surface_under(state, state.pointer_location) {
+        // Inside an interactive Wayland/X11/popup/layer surface: check if SSD border takes precedence
+        let ssd_override = state
+            .window_under_with_ssd(state.pointer_location)
+            .and_then(|(_, _, region)| cursor_icon_for_ssd_region(region));
+        state.compositor_cursor_override = ssd_override;
+        Some(hit)
+    } else {
+        let ssd_override = state
+            .window_under_with_ssd(state.pointer_location)
+            .and_then(|(_, _, region)| cursor_icon_for_ssd_region(region));
+        state.compositor_cursor_override = ssd_override.or(Some(CursorIcon::Default));
+        None
+    };
     if under.is_none() && state.shell.superbar.hovered_group_id.is_none() {
         state.shell.desktop.update_hover(state.pointer_location);
     } else if state.shell.desktop.hovered_idx.is_some() {
@@ -243,6 +367,11 @@ fn update_pointer_focus_and_motion(
     }
 }
 
+/// Find the topmost interactive client surface under `pt`, properly honoring:
+/// 1. `wlr-layer-shell` Overlay & Top surfaces,
+/// 2. Unclipped XDG popups rooted on visible windows (menus extending outside parent window bbox!),
+/// 3. Top-to-bottom visible windows skipping minimized windows cleanly,
+/// 4. `wlr-layer-shell` Bottom & Background fallback surfaces.
 fn client_surface_under(
     state: &Aero7DwmState,
     pt: Point<f64, smithay::utils::Logical>,
@@ -250,18 +379,132 @@ fn client_surface_under(
     smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
     Point<f64, smithay::utils::Logical>,
 )> {
-    if let Some((window, loc)) = state.space.element_under(pt) {
-        if state.is_window_minimized(window) {
-            return None;
+    // 1. External wlr-layer-shell Overlay/Top layers
+    for output in state.space.outputs() {
+        let Some(out_geo) = state.space.output_geometry(output) else {
+            continue;
+        };
+        let rel_out = pt - out_geo.loc.to_f64();
+        let layer_map = layer_map_for_output(output);
+        for layer in layer_map
+            .layers_on(Layer::Overlay)
+            .chain(layer_map.layers_on(Layer::Top))
+        {
+            if let Some(geo) = layer_map.layer_geometry(layer) {
+                if let Some((surf, offset)) = layer.surface_under(
+                    rel_out - geo.loc.to_f64(),
+                    smithay::desktop::WindowSurfaceType::ALL,
+                ) {
+                    return Some((surf, (out_geo.loc + geo.loc + offset).to_f64()));
+                }
+            }
         }
+    }
+
+    // 2. Visible windows (top-to-bottom), skipping minimized windows and checking popups unclipped first!
+    for win in state.space.elements().rev() {
+        if state.is_window_minimized(win) {
+            continue;
+        }
+        let Some(loc) = state.space.element_location(win) else {
+            continue;
+        };
         let rel = pt - loc.to_f64();
+        if let Some(root_wl) = Aero7DwmState::window_wl_surface(win) {
+            let popups: Vec<(PopupKind, Point<i32, smithay::utils::Logical>)> =
+                PopupManager::popups_for_surface(&root_wl).collect();
+            for (popup, pop_offset) in popups.into_iter().rev() {
+                let pop_origin = loc + pop_offset - popup.geometry().loc;
+                let pop_rel = pt - pop_origin.to_f64();
+                if let Some((surf, sub_off)) = smithay::backend::renderer::utils::with_renderer_surface_state(
+                    popup.wl_surface(),
+                    |_| (),
+                )
+                .and_then(|()| {
+                    smithay::desktop::utils::under_from_surface_tree(
+                        popup.wl_surface(),
+                        pop_rel,
+                        (0, 0),
+                        smithay::desktop::WindowSurfaceType::ALL,
+                    )
+                }) {
+                    return Some((surf, (pop_origin + sub_off).to_f64()));
+                }
+            }
+        }
         if let Some((surf, surf_offset)) =
-            window.surface_under(rel, smithay::desktop::WindowSurfaceType::ALL)
+            win.surface_under(rel, smithay::desktop::WindowSurfaceType::ALL)
         {
             return Some((surf, (loc + surf_offset).to_f64()));
         }
     }
+
+    // 3. wlr-layer-shell Bottom/Background fallback layers
+    for output in state.space.outputs() {
+        let Some(out_geo) = state.space.output_geometry(output) else {
+            continue;
+        };
+        let rel_out = pt - out_geo.loc.to_f64();
+        let layer_map = layer_map_for_output(output);
+        for layer in layer_map
+            .layers_on(Layer::Bottom)
+            .chain(layer_map.layers_on(Layer::Background))
+        {
+            if let Some(geo) = layer_map.layer_geometry(layer) {
+                if let Some((surf, offset)) = layer.surface_under(
+                    rel_out - geo.loc.to_f64(),
+                    smithay::desktop::WindowSurfaceType::ALL,
+                ) {
+                    return Some((surf, (out_geo.loc + geo.loc + offset).to_f64()));
+                }
+            }
+        }
+    }
+
     None
+}
+
+/// Returns true if `pt` lands inside any currently grabbed `xdg_popup` surface tree.
+fn pointer_hits_active_popup_grab(
+    state: &Aero7DwmState,
+    pt: Point<f64, smithay::utils::Logical>,
+) -> bool {
+    let grabbed_surfaces: Vec<_> = state
+        .active_popup_grabs
+        .iter()
+        .filter(|p| p.alive())
+        .map(|p| p.wl_surface().clone())
+        .collect();
+    if grabbed_surfaces.is_empty() {
+        return false;
+    }
+    for win in state.space.elements().rev() {
+        if state.is_window_minimized(win) {
+            continue;
+        }
+        let Some(loc) = state.space.element_location(win) else {
+            continue;
+        };
+        let Some(root_wl) = Aero7DwmState::window_wl_surface(win) else {
+            continue;
+        };
+        for (popup, pop_offset) in PopupManager::popups_for_surface(&root_wl) {
+            if !grabbed_surfaces.iter().any(|s| s == popup.wl_surface()) {
+                continue;
+            }
+            let pop_origin = loc + pop_offset - popup.geometry().loc;
+            let pop_rel = pt - pop_origin.to_f64();
+            let geo = popup.geometry();
+            if pop_rel.x >= 0.0
+                && pop_rel.y >= 0.0
+                && pop_rel.x <= geo.size.w as f64
+                && pop_rel.y <= geo.size.h as f64
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn handle_pointer_motion<B: InputBackend>(state: &mut Aero7DwmState, event: B::PointerMotionEvent) {
@@ -290,8 +533,26 @@ fn execute_context_menu_action(state: &mut Aero7DwmState, action: ContextMenuAct
             state.shell.desktop.rebuild_icons(lang, out);
         }
         ContextMenuAction::NextWallpaper => state.wallpaper_next_requested = true,
+        ContextMenuAction::ViewLarge => {
+            state.shell.desktop.set_icon_size(crate::shell::desktop::DesktopIconSize::Large);
+        }
+        ContextMenuAction::ViewMedium => {
+            state.shell.desktop.set_icon_size(crate::shell::desktop::DesktopIconSize::Medium);
+        }
+        ContextMenuAction::ViewSmall => {
+            state.shell.desktop.set_icon_size(crate::shell::desktop::DesktopIconSize::Small);
+        }
+        ContextMenuAction::SortByName => {
+            state.shell.desktop.sort_icons(false, out);
+        }
+        ContextMenuAction::SortByType => {
+            state.shell.desktop.sort_icons(true, out);
+        }
         ContextMenuAction::DisplaySettings => {
             state.spawn_client_command(&[resolve_bin_command("aero7-control-panel"), "--page".into(), "display".into()]);
+        }
+        ContextMenuAction::Gadgets => {
+            state.spawn_client_command(&[resolve_bin_command("aero7-gadgets")]);
         }
         ContextMenuAction::Personalize => {
             state.spawn_client_command(&[resolve_bin_command("aero7-control-panel"), "--page".into(), "personalize".into()]);
@@ -390,9 +651,39 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
     let edge = state.shell.settings.taskbar_edge;
     let lang = state.shell.settings.language;
 
-    // Release drags cleanly
+    // Release drags & pressed SSD caption buttons cleanly
     if btn_state == ButtonState::Released && button == BTN_LEFT {
-        state.shell.flyout.volume_dragging = false;
+        if let Some((pressed_key, btn_idx)) = state.pressed_caption_btn.take() {
+            if let Some((win, _, reg)) = state.window_under_with_ssd(state.pointer_location) {
+                if Aero7DwmState::window_key(&win).as_ref() == Some(&pressed_key) {
+                    let matched = match (btn_idx, reg) {
+                        (0, SsdHitRegion::MinimizeButton) => Some(0),
+                        (1, SsdHitRegion::MaximizeButton) => Some(1),
+                        (2, SsdHitRegion::CloseButton) => Some(2),
+                        _ => None,
+                    };
+                    if let Some(m) = matched {
+                        let st = state.window_btn_state_uniform(&win);
+                        match m {
+                            0 if st[1] > 0.5 => state.minimize_window(&win),
+                            1 if st[2] > 0.5 => state.toggle_maximize_window(&win),
+                            2 if st[3] > 0.5 => state.close_window(&win),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if state.shell.flyout.volume_dragging {
+            state.shell.flyout.volume_dragging = false;
+            crate::shell::flyouts::play_aero7_sound("audio-volume-change");
+        }
+        if state.shell.superbar.resizing_height {
+            state.shell.superbar.resizing_height = false;
+            state.compositor_cursor_override = None;
+            return;
+        }
         if let Some(drag) = state.shell.superbar.drag_reorder.take() {
             if !drag.active {
                 let groups = state.compute_superbar_groups();
@@ -404,9 +695,11 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
         }
         if state.active_resize.is_some() {
             state.active_resize = None;
+            state.compositor_cursor_override = None;
             return;
         }
         if let Some(drag) = state.active_drag.take() {
+            state.compositor_cursor_override = None;
             if let Some(zone) = state.snap_preview.take() {
                 state.snap_window(&drag.window, zone);
             }
@@ -418,8 +711,69 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
         }
     }
 
-    // Handle open Desktop Context Menu or Taskbar/JumpList Menu
+    // Track H2: Real Wayland XDG popup grab semantics — clicking outside grabbed menus dismisses them cleanly!
+    if btn_state == ButtonState::Pressed && !state.active_popup_grabs.is_empty() {
+        state.active_popup_grabs.retain(|p| p.alive());
+        if !state.active_popup_grabs.is_empty()
+            && !pointer_hits_active_popup_grab(state, state.pointer_location)
+        {
+            debug!("Dismissing active XDG popup grab(s) on outside pointer press");
+            state.dismiss_popup_grabs();
+            return;
+        }
+    }
+
+    // Middle-click on Superbar group launches a new instance of that app (classic Win7 Superbar behavior)
+    if btn_state == ButtonState::Pressed && button == BTN_MIDDLE {
+        let groups = state.compute_superbar_groups();
+        if let Some(SuperbarHit::GroupButton(idx)) =
+            state.shell.superbar.hit_test(state.pointer_location, out, &state.shell.settings, &groups)
+        {
+            if let Some(g) = groups.get(idx) {
+                let argv = state.shell.superbar.resolve_launch_for_app(&g.app_id);
+                state.spawn_client_command(&argv);
+            }
+            return;
+        }
+    }
+
+    // Handle open Window System Menu, Desktop Context Menu, or Taskbar/JumpList Menu
     if btn_state == ButtonState::Pressed {
+        if let Some(wmenu) = state.shell.window_menu.take() {
+            if button == BTN_LEFT {
+                if let Some(act) = wmenu.hit_action(state.pointer_location) {
+                    if let Some(win) = state.find_window_by_key(&wmenu.window_key) {
+                        match act {
+                            WindowMenuAction::Restore | WindowMenuAction::Maximize => {
+                                state.toggle_maximize_window(&win);
+                            }
+                            WindowMenuAction::Minimize => state.minimize_window(&win),
+                            WindowMenuAction::Close => state.close_window(&win),
+                            WindowMenuAction::Move => {
+                                state.begin_window_drag(win);
+                            }
+                            WindowMenuAction::Size => {
+                                if let Some(loc) = state.space.element_location(&win) {
+                                    let sz = win.geometry().size;
+                                    state.active_resize = Some(ActiveWindowResize {
+                                        window: win,
+                                        edges: crate::config::ResizeEdges {
+                                            left: false,
+                                            right: true,
+                                            top: false,
+                                            bottom: true,
+                                        },
+                                        start_pointer: state.pointer_location,
+                                        start_rect: Rectangle::new(loc, sz),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         if let Some(ctx_menu) = state.shell.context_menu.take() {
             if button == BTN_LEFT {
                 if let Some(act) = ctx_menu.hit_test(state.pointer_location) {
@@ -515,6 +869,20 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                     state.shell.flyout.step_month(1);
                     return;
                 }
+                FlyoutAction::CalendarZoomOut => {
+                    state.shell.flyout.zoom_out_calendar();
+                    return;
+                }
+                FlyoutAction::CalendarSelectMonth(m) => {
+                    state.shell.flyout.cal_month = m.clamp(1, 12);
+                    state.shell.flyout.cal_zoom = crate::shell::flyouts::CalendarZoom::Month;
+                    return;
+                }
+                FlyoutAction::CalendarSelectYear(y) => {
+                    state.shell.flyout.cal_year = y.clamp(1900, 2200);
+                    state.shell.flyout.cal_zoom = crate::shell::flyouts::CalendarZoom::Year;
+                    return;
+                }
                 FlyoutAction::OpenDateTimeSettings => {
                     state.shell.flyout.close();
                     state.spawn_client_command(&[resolve_bin_command("aero7-control-panel"), "--dialog".into(), "timedate".into()]);
@@ -550,12 +918,41 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
             }
         }
 
+        // TB2-14: Unlocked bottom Superbar top-edge drag multi-row resize (1..=3 rows)
+        if !state.shell.settings.taskbar_locked
+            && state.shell.settings.taskbar_edge == crate::shell::settings::TaskbarEdge::Bottom
+        {
+            let bar = state.shell.superbar.bar_rect(out, &state.shell.settings);
+            if (state.pointer_location.y - bar.loc.y as f64).abs() <= 4.0 {
+                state.shell.superbar.resizing_height = true;
+                state.compositor_cursor_override = Some(CursorIcon::NsResize);
+                return;
+            }
+        }
+
         // Open Start Menu clicks
         if state.shell.start_menu.open {
             match hit_test_start_menu(state.pointer_location, out, bar_h, edge, &state.shell.start_menu, lang) {
                 StartMenuHit::LeftRow(idx) => {
                     if let Some(argv) = state.shell.start_menu.activate_left_row(idx, lang) {
                         state.spawn_client_command(&argv);
+                    }
+                    return;
+                }
+                StartMenuHit::LeftJumpArrow(pi) => {
+                    state.shell.start_menu.open_jumplist_for_pinned(pi);
+                    return;
+                }
+                StartMenuHit::JumpListItem(jidx) => {
+                    if let Some(path) = state.shell.start_menu.jumplist_recent_files.get(jidx).cloned() {
+                        state.shell.start_menu.close_menu();
+                        state.spawn_client_command(&["xdg-open".into(), path]);
+                    } else if let Some(pi) = state.shell.start_menu.active_jumplist_app {
+                        if let Some(item) = crate::shell::start_menu::START_MENU_ITEMS.get(pi) {
+                            let argv = item.resolved_argv();
+                            state.shell.start_menu.close_menu();
+                            state.spawn_client_command(&argv);
+                        }
                     }
                     return;
                 }
@@ -675,11 +1072,76 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
         // Window SSD & Client clicks
         if let Some((win, geo, region)) = state.window_under_with_ssd(state.pointer_location) {
             state.focus_window(&win, serial);
+            let win_key = Aero7DwmState::window_key(&win);
             match region {
-                SsdHitRegion::CloseButton => { state.close_window(&win); return; }
-                SsdHitRegion::MaximizeButton => { state.toggle_maximize_window(&win); return; }
-                SsdHitRegion::MinimizeButton => { state.minimize_window(&win); return; }
+                SsdHitRegion::CloseButton => {
+                    let st = state.window_btn_state_uniform(&win);
+                    if st[3] > 0.5 {
+                        if let Some(k) = win_key {
+                            state.pressed_caption_btn = Some((k, 2));
+                        }
+                    }
+                    return;
+                }
+                SsdHitRegion::MaximizeButton => {
+                    let st = state.window_btn_state_uniform(&win);
+                    if st[2] > 0.5 {
+                        if let Some(k) = win_key {
+                            state.pressed_caption_btn = Some((k, 1));
+                        }
+                    }
+                    return;
+                }
+                SsdHitRegion::MinimizeButton => {
+                    let st = state.window_btn_state_uniform(&win);
+                    if st[1] > 0.5 {
+                        if let Some(k) = win_key {
+                            state.pressed_caption_btn = Some((k, 0));
+                        }
+                    }
+                    return;
+                }
+                SsdHitRegion::TitleIcon => {
+                    let now = Instant::now();
+                    let is_double = match (&state.last_title_icon_click, &win_key) {
+                        (Some((prev_k, prev_t)), Some(k))
+                            if prev_k == k && now.duration_since(*prev_t).as_millis() <= 400 =>
+                        {
+                            true
+                        }
+                        _ => false,
+                    };
+                    if is_double {
+                        state.last_title_icon_click = None;
+                        state.shell.window_menu = None;
+                        state.close_window(&win);
+                    } else {
+                        state.last_title_icon_click = win_key.map(|k| (k, now));
+                        let anchor = Point::from((geo.outer.loc.x + 6, geo.outer.loc.y + crate::config::AERO_TITLEBAR_H_PX));
+                        state.open_window_system_menu(&win, anchor);
+                    }
+                    return;
+                }
                 SsdHitRegion::Resize(edges) if edges.any() => {
+                    // M-99-4 DWM2-21: Double-clicking pure top/bottom SSD border triggers Vertical Aero Stretch!
+                    let pure_vertical = (edges.top || edges.bottom) && !edges.left && !edges.right;
+                    if pure_vertical {
+                        let now = Instant::now();
+                        let is_double = match (&state.last_resize_edge_click, &win_key) {
+                            (Some((prev_k, prev_t)), Some(k))
+                                if prev_k == k && now.duration_since(*prev_t).as_millis() <= 400 =>
+                            {
+                                true
+                            }
+                            _ => false,
+                        };
+                        if is_double {
+                            state.last_resize_edge_click = None;
+                            state.toggle_vertical_stretch_window(&win);
+                            return;
+                        }
+                        state.last_resize_edge_click = win_key.map(|k| (k, now));
+                    }
                     state.active_resize = Some(ActiveWindowResize {
                         window: win,
                         edges,
@@ -689,13 +1151,22 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
                     return;
                 }
                 SsdHitRegion::Titlebar => {
-                    if let Some(start_loc) = state.space.element_location(&win) {
-                        state.active_drag = Some(ActiveWindowDrag {
-                            window: win,
-                            start_pointer: state.pointer_location,
-                            start_loc,
-                        });
+                    let now = Instant::now();
+                    let is_double = match (&state.last_titlebar_click, &win_key) {
+                        (Some((prev_k, prev_t)), Some(k))
+                            if prev_k == k && now.duration_since(*prev_t).as_millis() <= 400 =>
+                        {
+                            true
+                        }
+                        _ => false,
+                    };
+                    if is_double {
+                        state.last_titlebar_click = None;
+                        state.toggle_maximize_window(&win);
+                        return;
                     }
+                    state.last_titlebar_click = win_key.map(|k| (k, now));
+                    state.begin_window_drag(win);
                     return;
                 }
                 SsdHitRegion::ClientArea | SsdHitRegion::Outside | SsdHitRegion::Resize(_) => {}
@@ -735,8 +1206,17 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
             }
             return;
         }
-        let on_win = state.window_under_with_ssd(state.pointer_location).is_some();
-        if !on_win && !state.shell.start_menu.open && !state.flip3d.active {
+        if let Some((win, _, region)) = state.window_under_with_ssd(state.pointer_location) {
+            if matches!(region, SsdHitRegion::Titlebar | SsdHitRegion::TitleIcon) {
+                state.focus_window(&win, serial);
+                let anchor = Point::from((
+                    state.pointer_location.x.round() as i32,
+                    state.pointer_location.y.round() as i32,
+                ));
+                state.open_window_system_menu(&win, anchor);
+                return;
+            }
+        } else if !state.shell.start_menu.open && !state.flip3d.active {
             state.shell.context_menu = Some(DesktopContextMenu::open_at(state.pointer_location, out));
             return;
         }
@@ -772,7 +1252,9 @@ fn handle_pointer_axis<B: InputBackend>(state: &mut Aero7DwmState, event: B::Poi
 
     if !state.session_lock.is_locked() && state.flip3d.active && vertical_amount.abs() > 0.1 {
         let n = state.space.elements().count();
-        state.flip3d.cycle(if vertical_amount > 0.0 { 1 } else { -1 }, n);
+        if n > 0 {
+            state.flip3d.cycle(if vertical_amount > 0.0 { 1 } else { -1 }, n + 1);
+        }
         return;
     }
 
@@ -821,6 +1303,12 @@ enum CompositorAction {
     RestoreOrMinimize,
     SpawnBin(&'static str, &'static [&'static str]),
     LockScreen,
+    OpenWindowSystemMenu,
+    DesktopRenameStart,
+    DesktopRenameChar(char),
+    DesktopRenameBackspace,
+    DesktopRenameCommit,
+    DesktopRenameCancel,
     DismissPopups,
 }
 
@@ -834,10 +1322,14 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
     let alttab_active = state.shell.alttab.active;
     let winp_active = state.shell.winp.active;
     let menu_open = state.shell.start_menu.open;
+    let desktop_renaming = state.shell.desktop.renaming.is_some();
+    let desktop_has_sel = !state.shell.desktop.selected.is_empty();
     let has_popups = state.shell.context_menu.is_some()
         || state.shell.superbar.popup_menu.is_some()
         || state.shell.flyout.active.is_some();
     let kbd_peek = state.shell.keyboard_peek_active;
+    let ime_grabbed = state.seat.input_method().keyboard_grabbed();
+    let has_popup_grab = !state.active_popup_grabs.is_empty();
 
     let Some(keyboard) = state.seat.get_keyboard() else {
         return;
@@ -908,6 +1400,21 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                 if sym == Keysym::ISO_Left_Tab || sym == Keysym::Left || sym == Keysym::Up { return FilterResult::Intercept(CompositorAction::Flip3dStep(-1)); }
             }
 
+            // SM2-20: Desktop icon F2 inline rename keyboard capture
+            if desktop_renaming && !modifiers.logo && !modifiers.ctrl && !modifiers.alt {
+                if sym == Keysym::Escape { return FilterResult::Intercept(CompositorAction::DesktopRenameCancel); }
+                if sym == Keysym::Return || sym == Keysym::KP_Enter { return FilterResult::Intercept(CompositorAction::DesktopRenameCommit); }
+                if sym == Keysym::BackSpace { return FilterResult::Intercept(CompositorAction::DesktopRenameBackspace); }
+                if let Some(ch) = sym.key_char() {
+                    if !ch.is_control() {
+                        return FilterResult::Intercept(CompositorAction::DesktopRenameChar(ch));
+                    }
+                }
+            }
+            if !menu_open && !has_popups && desktop_has_sel && sym == Keysym::F2 && !modifiers.logo && !modifiers.ctrl && !modifiers.alt {
+                return FilterResult::Intercept(CompositorAction::DesktopRenameStart);
+            }
+
             // Start Menu live interactive search typing!
             if menu_open && !modifiers.logo && !modifiers.ctrl && !modifiers.alt {
                 if sym == Keysym::Escape { return FilterResult::Intercept(CompositorAction::DismissPopups); }
@@ -925,11 +1432,12 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             if has_popups && sym == Keysym::Escape {
                 return FilterResult::Intercept(CompositorAction::DismissPopups);
             }
-
-            // Win7 Global Keyboard Shortcuts
-            if modifiers.logo && (sym == Keysym::q || sym == Keysym::Q || sym == Keysym::Escape) {
-                return FilterResult::Intercept(CompositorAction::Quit);
+            if has_popup_grab && sym == Keysym::Escape {
+                // Forward Escape to client AND allow client to close its own popup cleanly
+                return FilterResult::Forward;
             }
+
+            // Win7 Global Keyboard Shortcuts (Track H2: removed destructive Win+Q / Win+Esc quit and Alt+Enter hijack!)
             if modifiers.logo && (sym == Keysym::Tab || sym == Keysym::ISO_Left_Tab) {
                 return FilterResult::Intercept(CompositorAction::ToggleFlip3d);
             }
@@ -951,7 +1459,8 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             if modifiers.logo && sym == Keysym::Home {
                 return FilterResult::Intercept(CompositorAction::AeroShake);
             }
-            if modifiers.logo && sym == Keysym::space {
+            // Track H3: Do not hijack Super+Space when Wayland IME holds keyboard grab (lets IBus/Fcitx5 switch input sources!)
+            if !ime_grabbed && modifiers.logo && sym == Keysym::space {
                 return FilterResult::Intercept(CompositorAction::PeekWireframe(true));
             }
             if modifiers.logo && (sym == Keysym::d || sym == Keysym::D) {
@@ -971,7 +1480,7 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             if modifiers.logo && sym == Keysym::Right { return FilterResult::Intercept(CompositorAction::SnapRight); }
             if modifiers.logo && sym == Keysym::Up { return FilterResult::Intercept(CompositorAction::ToggleMaximize); }
             if modifiers.logo && sym == Keysym::Down { return FilterResult::Intercept(CompositorAction::RestoreOrMinimize); }
-            if (modifiers.logo && sym == Keysym::F11) || (modifiers.alt && sym == Keysym::Return) {
+            if modifiers.logo && sym == Keysym::F11 {
                 return FilterResult::Intercept(CompositorAction::ToggleFullscreen);
             }
             if modifiers.logo && sym == Keysym::Return {
@@ -991,6 +1500,9 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             }
             if modifiers.alt && sym == Keysym::F4 {
                 return FilterResult::Intercept(CompositorAction::CloseWindow);
+            }
+            if modifiers.alt && !modifiers.ctrl && !modifiers.logo && sym == Keysym::space {
+                return FilterResult::Intercept(CompositorAction::OpenWindowSystemMenu);
             }
             if modifiers.alt && (sym == Keysym::Tab || sym == Keysym::ISO_Left_Tab) {
                 return FilterResult::Intercept(CompositorAction::AltTabOpenOrStep(sym == Keysym::ISO_Left_Tab));
@@ -1023,7 +1535,9 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             CompositorAction::ToggleFlip3d => state.toggle_flip3d(),
             CompositorAction::Flip3dStep(d) => {
                 let n = state.space.elements().count();
-                state.flip3d.cycle(d, n);
+                if n > 0 {
+                    state.flip3d.cycle(d, n + 1);
+                }
             }
             CompositorAction::Flip3dConfirm => state.confirm_flip3d(serial),
             CompositorAction::Flip3dCancel => state.flip3d.close(),
@@ -1097,6 +1611,42 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
                 state.spawn_client_command(&argv);
             }
             CompositorAction::LockScreen => state.trigger_lock_screen(None),
+            CompositorAction::OpenWindowSystemMenu => {
+                if let Some(top) = state.space.elements().last().cloned() {
+                    if let Some(loc) = state.space.element_location(&top) {
+                        let is_max = state.is_window_maximized(&top);
+                        let geo = crate::config::SsdFrameGeometry::from_client_rect_ex(
+                            loc,
+                            top.geometry().size,
+                            is_max,
+                        );
+                        let anchor = Point::from((
+                            geo.outer.loc.x + 6,
+                            geo.outer.loc.y + crate::config::AERO_TITLEBAR_H_PX,
+                        ));
+                        state.open_window_system_menu(&top, anchor);
+                    }
+                }
+            }
+            CompositorAction::DesktopRenameStart => {
+                state.shell.desktop.begin_rename_selected();
+            }
+            CompositorAction::DesktopRenameChar(ch) => {
+                if let Some((_, ref mut draft)) = state.shell.desktop.renaming {
+                    if draft.chars().count() < 64 {
+                        draft.push(ch);
+                        state.shell.desktop.generation = state.shell.desktop.generation.wrapping_add(1);
+                    }
+                }
+            }
+            CompositorAction::DesktopRenameBackspace => {
+                if let Some((_, ref mut draft)) = state.shell.desktop.renaming {
+                    draft.pop();
+                    state.shell.desktop.generation = state.shell.desktop.generation.wrapping_add(1);
+                }
+            }
+            CompositorAction::DesktopRenameCommit => state.shell.desktop.commit_rename(),
+            CompositorAction::DesktopRenameCancel => state.shell.desktop.cancel_rename(),
             CompositorAction::DismissPopups => {
                 if state.shell.start_menu.open && !state.shell.start_menu.search_query.is_empty() {
                     state.shell.start_menu.search_query.clear();

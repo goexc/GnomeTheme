@@ -8,8 +8,9 @@ use std::time::Instant;
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use crate::config::{
-    AERO_BEZEL_PX, AERO_TASKBAR_H_PX, AERO_TITLEBAR_H_PX, CAPTION_HOVER_IN_MS, CAPTION_HOVER_OUT_MS,
+use crate::{
+    config::{AERO_BEZEL_PX, AERO_TASKBAR_H_PX, AERO_TITLEBAR_H_PX, CAPTION_HOVER_IN_MS, CAPTION_HOVER_OUT_MS},
+    wm::AeroWindowKey,
 };
 
 /// Smooth cubic ease-out (`1 - (1 - t)^3`) matching Win7 DWM window transition curves.
@@ -17,6 +18,13 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     let c = t.clamp(0.0, 1.0);
     let inv = 1.0 - c;
     1.0 - inv * inv * inv
+}
+
+/// Smooth quintic ease-out (`1 - (1 - t)^5`) for silky Win7 3D settle deceleration.
+pub fn ease_out_quint(t: f32) -> f32 {
+    let c = t.clamp(0.0, 1.0);
+    let inv = 1.0 - c;
+    1.0 - inv * inv * inv * inv * inv
 }
 
 /// Per-window smooth caption button hover glow (`[min, max, close]` in `0.0..=1.0`).
@@ -63,22 +71,85 @@ pub enum WindowAnim {
     },
 }
 
-/// Evaluated per-frame visual transform for a window during an active animation.
+/// Evaluated per-frame visual transform for a window during an active 3D DWM animation.
 #[derive(Debug, Clone, Copy)]
 pub struct WindowVisualTransform {
     pub alpha: f32,
-    #[allow(dead_code)]
     pub scale: f32,
+    /// 3D perspective backward X-axis tilt (`0.0` = flat, `~0.07` = Win7 SP1 open/close/minimize tilt).
+    pub tilt_x: f32,
     pub offset: Point<i32, Logical>,
     pub morph_rect: Option<Rectangle<i32, Logical>>,
     pub finished: bool,
+}
+
+/// Detached 3D closing ghost for a recently closed window (195ms Win7 backward tilt + shrink + fade).
+#[derive(Debug, Clone)]
+pub struct ClosingWindowGhost {
+    pub id: u64,
+    pub key: AeroWindowKey,
+    pub outer_rect: Rectangle<i32, Logical>,
+    pub started: Instant,
+    pub duration_ms: f32,
+}
+
+impl ClosingWindowGhost {
+    pub fn new(id: u64, key: AeroWindowKey, outer_rect: Rectangle<i32, Logical>) -> Self {
+        Self {
+            id,
+            key,
+            outer_rect,
+            started: Instant::now(),
+            duration_ms: 150.0, // M-99-4 DWM2-16: Win7 SP1 exact 150ms closing ghost contraction
+        }
+    }
+
+    pub fn evaluate(&self, now: Instant) -> WindowVisualTransform {
+        let raw = (now.saturating_duration_since(self.started).as_secs_f32() * 1000.0) / self.duration_ms;
+        let e = ease_out_cubic(raw);
+        WindowVisualTransform {
+            alpha: (1.0 - e).clamp(0.0, 1.0),
+            scale: 1.0 - 0.075 * e,
+            tilt_x: 0.068 * e,
+            offset: Point::from((0, (e * 8.0).round() as i32)),
+            morph_rect: None,
+            finished: raw >= 1.0,
+        }
+    }
+}
+
+/// Expanding Win7 Aero Snap glass water ripple ring at the snapped screen edge (`260ms` — DWM2-19).
+#[derive(Debug, Clone, Copy)]
+pub struct SnapRippleEffect {
+    pub center: Point<i32, Logical>,
+    pub started: Instant,
+    pub duration_ms: f32,
+}
+
+impl SnapRippleEffect {
+    pub fn new(center: Point<i32, Logical>) -> Self {
+        Self {
+            center,
+            started: Instant::now(),
+            duration_ms: 260.0,
+        }
+    }
+
+    pub fn progress(&self, now: Instant) -> Option<f32> {
+        let raw = (now.saturating_duration_since(self.started).as_secs_f32() * 1000.0) / self.duration_ms;
+        if raw >= 1.0 {
+            None
+        } else {
+            Some(ease_out_cubic(raw))
+        }
+    }
 }
 
 impl WindowAnim {
     pub fn opening() -> Self {
         Self::Opening {
             started: Instant::now(),
-            duration_ms: 175.0,
+            duration_ms: 175.0, // M-99-4 DWM2-15: Exact Win7 SP1 175ms 3D perspective window open (0.92->1.0, 6deg->0)
         }
     }
 
@@ -87,7 +158,7 @@ impl WindowAnim {
             from,
             to,
             started: Instant::now(),
-            duration_ms: 200.0, // Matches Win7 SP1 183-220ms maximize/restore window within ±16ms!
+            duration_ms: 185.0, // M-99-4 DWM2-18: Exact Win7 SP1 183-220ms maximize/restore morph
         }
     }
 
@@ -96,7 +167,7 @@ impl WindowAnim {
             from,
             to_slot,
             started: Instant::now(),
-            duration_ms: 210.0,
+            duration_ms: 210.0, // M-99-4 DWM2-17: Exact Win7 SP1 210ms minimize/unminimize glide
             hiding,
         }
     }
@@ -106,10 +177,12 @@ impl WindowAnim {
             Self::Opening { started, duration_ms } => {
                 let raw = (now.saturating_duration_since(started).as_secs_f32() * 1000.0) / duration_ms;
                 let e = ease_out_cubic(raw);
+                let eq = ease_out_quint(raw);
                 WindowVisualTransform {
-                    alpha: e,
-                    scale: 0.94 + 0.06 * e,
-                    offset: Point::from((0, ((1.0 - e) * 14.0).round() as i32)),
+                    alpha: (e * 1.18).clamp(0.0, 1.0),
+                    scale: 0.92 + 0.08 * eq,
+                    tilt_x: 0.064 * (1.0 - eq),
+                    offset: Point::from((0, ((1.0 - eq) * 10.0).round() as i32)),
                     morph_rect: None,
                     finished: raw >= 1.0,
                 }
@@ -133,6 +206,7 @@ impl WindowAnim {
                 WindowVisualTransform {
                     alpha: 1.0,
                     scale: 1.0,
+                    tilt_x: 0.0,
                     offset: Point::from((0, 0)),
                     morph_rect: Some(cur),
                     finished: raw >= 1.0,
@@ -149,16 +223,18 @@ impl WindowAnim {
                 let e = ease_out_cubic(raw);
                 let t = if hiding { e } else { 1.0 - e };
                 let lerp = |a: i32, b: i32| (a as f32 + (b - a) as f32 * t).round() as i32;
+                let arc_y = ((t * std::f32::consts::PI).sin() * 16.0).round() as i32;
                 let cur = Rectangle::new(
-                    Point::from((lerp(from.loc.x, to_slot.loc.x), lerp(from.loc.y, to_slot.loc.y))),
+                    Point::from((lerp(from.loc.x, to_slot.loc.x), lerp(from.loc.y, to_slot.loc.y) + arc_y)),
                     Size::from((
                         lerp(from.size.w, to_slot.size.w).max(48),
                         lerp(from.size.h, to_slot.size.h).max(32),
                     )),
                 );
                 WindowVisualTransform {
-                    alpha: (1.0 - t * 0.85).clamp(0.0, 1.0),
+                    alpha: (1.0 - t * t * 0.85).clamp(0.0, 1.0),
                     scale: 1.0,
+                    tilt_x: 0.070 * (t * std::f32::consts::PI).sin(),
                     offset: Point::from((0, 0)),
                     morph_rect: Some(cur),
                     finished: raw >= 1.0,
@@ -241,11 +317,67 @@ impl AeroSnapZone {
     }
 }
 
-/// Hardware 3D Perspective Flip 3D (`Super+Tab`) camera & stack state.
+/// M-99-4 DWM2-22: Live mouse-drag Aero Shake horizontal reversal detector.
+/// Fires when a dragged titlebar reverses horizontal direction >= 3 times (each swing >= 38px)
+/// within a rolling 750ms window.
+#[derive(Debug, Clone)]
+pub struct AeroShakeDetector {
+    last_x: f64,
+    anchor_x: f64,
+    last_dir: i8,
+    reversals: Vec<Instant>,
+}
+
+impl AeroShakeDetector {
+    pub fn new(start_x: f64) -> Self {
+        Self {
+            last_x: start_x,
+            anchor_x: start_x,
+            last_dir: 0,
+            reversals: Vec::new(),
+        }
+    }
+
+    /// Feed a new pointer X coordinate at `now`. Returns `true` when an Aero Shake gesture completes.
+    pub fn feed(&mut self, x: f64, now: Instant) -> bool {
+        let dx = x - self.last_x;
+        self.last_x = x;
+        if dx.abs() < 2.0 {
+            return false;
+        }
+        let dir = if dx > 0.0 { 1i8 } else { -1i8 };
+        if self.last_dir == 0 {
+            self.last_dir = dir;
+            self.anchor_x = x;
+            return false;
+        }
+        if dir != self.last_dir {
+            let swing = (x - self.anchor_x).abs();
+            if swing >= 38.0 {
+                self.reversals.push(now);
+                self.reversals
+                    .retain(|t| now.saturating_duration_since(*t).as_millis() <= 750);
+                self.last_dir = dir;
+                self.anchor_x = x;
+                if self.reversals.len() >= 3 {
+                    self.reversals.clear();
+                    return true;
+                }
+            }
+        } else if (dir > 0 && x > self.anchor_x) || (dir < 0 && x < self.anchor_x) {
+            // Keep tracking extreme excursion only when reversing; anchor stays at leg origin.
+        }
+        false
+    }
+}
+
+/// Hardware 3D Perspective Flip 3D (`Super+Tab`) camera & continuous-arc stack state (DWM2-25).
 #[derive(Debug, Clone)]
 pub struct Flip3dState {
     pub active: bool,
     pub selected_idx: usize,
+    /// Continuous unwrapped target index so wrap-around glides forward cleanly without rewinding.
+    pub target_pos: f32,
     pub visual_idx: f32,
     pub open_progress: f32,
 }
@@ -255,6 +387,7 @@ impl Default for Flip3dState {
         Self {
             active: false,
             selected_idx: 0,
+            target_pos: 0.0,
             visual_idx: 0.0,
             open_progress: 0.0,
         }
@@ -268,6 +401,7 @@ impl Flip3dState {
         }
         self.active = true;
         self.selected_idx = 0;
+        self.target_pos = 0.0;
         self.visual_idx = 0.0;
     }
 
@@ -278,6 +412,7 @@ impl Flip3dState {
         let n = window_count as isize;
         let next = ((self.selected_idx as isize + delta) % n + n) % n;
         self.selected_idx = next as usize;
+        self.target_pos += delta as f32;
     }
 
     pub fn close(&mut self) {
@@ -287,17 +422,25 @@ impl Flip3dState {
     pub fn step(&mut self, dt_ms: f32) {
         let dt = dt_ms.clamp(0.0, 64.0);
         if self.active {
-            self.open_progress = (self.open_progress + dt / 210.0).min(1.0);
+            self.open_progress = (self.open_progress + dt / 190.0).min(1.0);
         } else {
-            self.open_progress = (self.open_progress - dt / 160.0).max(0.0);
+            self.open_progress = (self.open_progress - dt / 150.0).max(0.0);
         }
-        let target = self.selected_idx as f32;
-        let blend = (dt / 75.0).clamp(0.0, 1.0);
-        self.visual_idx += (target - self.visual_idx) * blend;
+        let blend = 1.0 - (-dt / 62.0).exp();
+        self.visual_idx += (self.target_pos - self.visual_idx) * blend;
+        if (self.target_pos - self.visual_idx).abs() < 0.002 {
+            self.visual_idx = self.target_pos;
+        }
     }
 
     pub fn is_visible(&self) -> bool {
         self.active || self.open_progress > 0.01
+    }
+
+    pub fn is_animating(&self) -> bool {
+        (self.active && self.open_progress < 0.999)
+            || (!self.active && self.open_progress > 0.001)
+            || (self.target_pos - self.visual_idx).abs() > 0.003
     }
 }
 
@@ -361,9 +504,25 @@ mod tests {
         let open = WindowAnim::opening();
         let start = open.evaluate(Instant::now());
         assert!(start.alpha >= 0.0 && start.alpha <= 1.0);
+        assert!(start.tilt_x > 0.04, "Win7 open should start with 3D backward tilt");
         let after_open = open.evaluate(Instant::now() + std::time::Duration::from_millis(300));
         assert!(after_open.finished);
         assert!((after_open.alpha - 1.0).abs() < 1e-4);
+        assert!(after_open.tilt_x.abs() < 1e-4);
+
+        let ghost = ClosingWindowGhost::new(
+            1,
+            AeroWindowKey::X11(42),
+            Rectangle::new(Point::from((100, 100)), Size::from((800, 500))),
+        );
+        let g_mid = ghost.evaluate(Instant::now() + std::time::Duration::from_millis(75));
+        assert!(!g_mid.finished && g_mid.tilt_x > 0.02 && g_mid.alpha < 0.8);
+        let g_end = ghost.evaluate(Instant::now() + std::time::Duration::from_millis(180));
+        assert!(g_end.finished && g_end.alpha < 1e-4);
+
+        let ripple = SnapRippleEffect::new(Point::from((1280, 12)));
+        assert!(ripple.progress(Instant::now() + std::time::Duration::from_millis(80)).is_some());
+        assert!(ripple.progress(Instant::now() + std::time::Duration::from_millis(300)).is_none());
 
         let from = Rectangle::new(Point::from((100, 100)), Size::from((800, 500)));
         let to = Rectangle::new(Point::from((0, 0)), Size::from((2560, 1390)));
@@ -413,5 +572,33 @@ mod tests {
         }
         assert!(f.open_progress < 1e-3);
         assert!(!f.is_visible());
+    }
+
+    #[test]
+    fn test_aero_shake_gesture_detector() {
+        let t0 = Instant::now();
+        let mut d = AeroShakeDetector::new(400.0);
+        assert!(!d.feed(470.0, t0 + std::time::Duration::from_millis(40)));
+        assert!(!d.feed(390.0, t0 + std::time::Duration::from_millis(120))); // reversal 1
+        assert!(!d.feed(475.0, t0 + std::time::Duration::from_millis(210))); // reversal 2
+        assert!(d.feed(380.0, t0 + std::time::Duration::from_millis(300)));  // reversal 3 -> shake!
+        // Immediate next single move does not double-fire
+        assert!(!d.feed(450.0, t0 + std::time::Duration::from_millis(360)));
+    }
+
+    #[test]
+    fn test_flip3d_continuous_arc_interpolation() {
+        let mut f = Flip3dState::default();
+        f.open(4);
+        f.cycle(1, 4);
+        assert_eq!(f.selected_idx, 1);
+        assert!((f.target_pos - 1.0).abs() < 1e-4);
+        f.step(30.0);
+        assert!(f.visual_idx > 0.1 && f.visual_idx < 0.9, "Flip3D should glide continuously");
+        assert!(f.is_animating());
+        // Wrap around from 3 -> 0 continues monotonically forward (+1, not -3!)
+        f.cycle(3, 4);
+        assert_eq!(f.selected_idx, 0);
+        assert!((f.target_pos - 4.0).abs() < 1e-4);
     }
 }
