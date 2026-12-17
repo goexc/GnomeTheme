@@ -34,10 +34,12 @@ import os
 import shutil
 import stat
 import struct
+import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
+import types
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -182,6 +184,26 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.free_space_lbl": "Free space:",
         "props.capacity_lbl": "Capacity:",
         "props.filesystem_lbl": "File system:",
+        "props.tab_security": "Security",
+        "props.sec_object_name": "Object name:",
+        "props.sec_principals_hdr": "Group or user names:",
+        "props.sec_edit_hint": "To change permissions, click Edit.",
+        "props.sec_edit_btn": "Edit...",
+        "props.sec_editing_active": "Editing unlocked — click Apply or OK to save.",
+        "props.sec_perms_for": "Permissions for {principal}",
+        "props.sec_allow": "Allow",
+        "props.sec_deny": "Deny",
+        "props.sec_perm_full": "Full control",
+        "props.sec_perm_modify": "Modify",
+        "props.sec_perm_rx": "Read & execute",
+        "props.sec_perm_read": "Read",
+        "props.sec_perm_write": "Write",
+        "props.sec_everyone": "Everyone",
+        "props.sec_kind_user": "user",
+        "props.sec_kind_group": "group",
+        "props.sec_kind_other": "other",
+        "props.sec_multi_note": "Permissions shown reflect the first selected item; changes apply to all selected items.",
+        "props.sec_perm_denied_msg": "Permission denied while updating security settings:\n{error}",
     },
     "zh-CN": {
         "dlg.ok": "确定",
@@ -254,6 +276,26 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.free_space_lbl": "可用空间:",
         "props.capacity_lbl": "容量:",
         "props.filesystem_lbl": "文件系统:",
+        "props.tab_security": "安全",
+        "props.sec_object_name": "对象名称:",
+        "props.sec_principals_hdr": "组或用户名(G):",
+        "props.sec_edit_hint": "要更改权限，请单击“编辑”。",
+        "props.sec_edit_btn": "编辑(E)...",
+        "props.sec_editing_active": "已解锁编辑 — 单击“应用”或“确定”保存。",
+        "props.sec_perms_for": "{principal} 的权限(P)",
+        "props.sec_allow": "允许",
+        "props.sec_deny": "拒绝",
+        "props.sec_perm_full": "完全控制",
+        "props.sec_perm_modify": "修改",
+        "props.sec_perm_rx": "读取和执行",
+        "props.sec_perm_read": "读取",
+        "props.sec_perm_write": "写入",
+        "props.sec_everyone": "Everyone",
+        "props.sec_kind_user": "用户",
+        "props.sec_kind_group": "组",
+        "props.sec_kind_other": "其他",
+        "props.sec_multi_note": "显示的权限基于首个所选项目；更改将应用于所有所选项目。",
+        "props.sec_perm_denied_msg": "更新安全设置时权限被拒绝：\n{error}",
     },
     "zh-TW": {
         "dlg.ok": "確定",
@@ -326,6 +368,26 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.free_space_lbl": "可用空間:",
         "props.capacity_lbl": "容量:",
         "props.filesystem_lbl": "檔案系統:",
+        "props.tab_security": "安全性",
+        "props.sec_object_name": "物件名稱:",
+        "props.sec_principals_hdr": "群組或使用者名稱(G):",
+        "props.sec_edit_hint": "若要變更權限，請按一下 [編輯]。",
+        "props.sec_edit_btn": "編輯(E)...",
+        "props.sec_editing_active": "已解鎖編輯 — 按一下 [套用] 或 [確定] 儲存。",
+        "props.sec_perms_for": "{principal} 的權限(P)",
+        "props.sec_allow": "允許",
+        "props.sec_deny": "拒絕",
+        "props.sec_perm_full": "完全控制",
+        "props.sec_perm_modify": "修改",
+        "props.sec_perm_rx": "讀取和執行",
+        "props.sec_perm_read": "讀取",
+        "props.sec_perm_write": "寫入",
+        "props.sec_everyone": "Everyone",
+        "props.sec_kind_user": "使用者",
+        "props.sec_kind_group": "群組",
+        "props.sec_kind_other": "其他",
+        "props.sec_multi_note": "顯示的權限以第一個選取項目為準；變更將套用至所有選取項目。",
+        "props.sec_perm_denied_msg": "更新安全性設定時存取被拒：\n{error}",
     },
     "ja": {
         "dlg.ok": "OK",
@@ -398,6 +460,26 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.free_space_lbl": "空き領域:",
         "props.capacity_lbl": "容量:",
         "props.filesystem_lbl": "ファイル システム:",
+        "props.tab_security": "セキュリティ",
+        "props.sec_object_name": "オブジェクト名:",
+        "props.sec_principals_hdr": "グループ名またはユーザー名(G):",
+        "props.sec_edit_hint": "アクセス許可を変更するには、[編集] をクリックします。",
+        "props.sec_edit_btn": "編集(E)...",
+        "props.sec_editing_active": "編集ロック解除済み — [適用] または [OK] で保存します。",
+        "props.sec_perms_for": "{principal} のアクセス許可(P)",
+        "props.sec_allow": "許可",
+        "props.sec_deny": "拒否",
+        "props.sec_perm_full": "フル コントロール",
+        "props.sec_perm_modify": "変更",
+        "props.sec_perm_rx": "読み取りと実行",
+        "props.sec_perm_read": "読み取り",
+        "props.sec_perm_write": "書き込み",
+        "props.sec_everyone": "Everyone",
+        "props.sec_kind_user": "ユーザー",
+        "props.sec_kind_group": "グループ",
+        "props.sec_kind_other": "その他",
+        "props.sec_multi_note": "表示されるアクセス許可は最初の選択項目に基づきます。変更は選択したすべての項目に適用されます。",
+        "props.sec_perm_denied_msg": "セキュリティ設定の更新中にアクセスが拒否されました:\n{error}",
     },
     "ko": {
         "dlg.ok": "확인",
@@ -470,6 +552,26 @@ _FALLBACK_STRINGS: dict[str, dict[str, str]] = {
         "props.free_space_lbl": "사용 가능한 공간:",
         "props.capacity_lbl": "용량:",
         "props.filesystem_lbl": "파일 시스템:",
+        "props.tab_security": "보안",
+        "props.sec_object_name": "개체 이름:",
+        "props.sec_principals_hdr": "그룹 또는 사용자 이름(G):",
+        "props.sec_edit_hint": "권한을 변경하려면 [편집]을 클릭하십시오.",
+        "props.sec_edit_btn": "편집(E)...",
+        "props.sec_editing_active": "편집 잠금 해제됨 — 저장하려면 [적용] 또는 [확인]을 클릭하십시오.",
+        "props.sec_perms_for": "{principal}의 사용 권한(P)",
+        "props.sec_allow": "허용",
+        "props.sec_deny": "거부",
+        "props.sec_perm_full": "모든 권한",
+        "props.sec_perm_modify": "수정",
+        "props.sec_perm_rx": "읽기 및 실행",
+        "props.sec_perm_read": "읽기",
+        "props.sec_perm_write": "쓰기",
+        "props.sec_everyone": "Everyone",
+        "props.sec_kind_user": "사용자",
+        "props.sec_kind_group": "그룹",
+        "props.sec_kind_other": "기타",
+        "props.sec_multi_note": "표시된 권한은 첫 번째 선택한 항목을 기준으로 하며, 변경 내용은 선택한 모든 항목에 적용됩니다.",
+        "props.sec_perm_denied_msg": "보안 설정을 업데이트하는 동안 권한이 거부되었습니다:\n{error}",
     },
 }
 
@@ -1342,12 +1444,469 @@ def draw_win7_drive_pie_chart(cr: Any, width: int, height: int, used_fraction: f
     cr.restore()
 
 
+# ---------------------------------------------------------------------------
+# Authentic Win7 Security Tab Engine (POSIX Mode Bits + getfacl / setfacl ACL)
+# ---------------------------------------------------------------------------
+
+SECURITY_PERMS: tuple[tuple[str, str], ...] = (
+    ("full_control", "props.sec_perm_full"),
+    ("modify", "props.sec_perm_modify"),
+    ("read_execute", "props.sec_perm_rx"),
+    ("read", "props.sec_perm_read"),
+    ("write", "props.sec_perm_write"),
+)
+
+
+@dataclass
+class AclPrincipal:
+    """Single POSIX/ACL principal row for the Win7 Security tab."""
+
+    kind: str  # "owner" | "group" | "other" | "named_user" | "named_group"
+    name: str
+    display_name: str
+    read: bool
+    write: bool
+    execute: bool
+    is_extended: bool = False
+    acl_spec_prefix: str = ""
+
+
+def format_rwx_perms(r: bool, w: bool, x: bool) -> str:
+    """Return 3-char POSIX permission triple such as 'rwx', 'r-x', or '---'."""
+    return ("r" if r else "-") + ("w" if w else "-") + ("x" if x else "-")
+
+
+def _parse_rwx_triple(raw: str) -> tuple[bool, bool, bool]:
+    s = (raw or "").strip().lower()
+    return ("r" in s, "w" in s, "x" in s)
+
+
+def rwx_to_security_allow_map(r: bool, w: bool, x: bool) -> dict[str, bool]:
+    """Map POSIX (r, w, x) flags to Win7 Security tab Allow checkboxes."""
+    return {
+        "full_control": bool(r and w and x),
+        "modify": bool(r and w),
+        "read_execute": bool(r and x),
+        "read": bool(r),
+        "write": bool(w),
+    }
+
+
+def apply_security_perm_toggle(
+    rwx: tuple[bool, bool, bool],
+    perm_key: str,
+    *,
+    allow: bool,
+    active: bool,
+) -> tuple[bool, bool, bool]:
+    """
+    Compute updated POSIX `(read, write, execute)` bits after toggling a Win7
+    Security tab `Allow` or `Deny` checkbox for `perm_key`.
+    """
+    r, w, x = bool(rwx[0]), bool(rwx[1]), bool(rwx[2])
+    if allow:
+        if active:
+            if perm_key == "full_control":
+                return (True, True, True)
+            if perm_key == "modify":
+                return (True, True, x)
+            if perm_key == "read_execute":
+                return (True, w, True)
+            if perm_key == "read":
+                return (True, w, x)
+            if perm_key == "write":
+                return (r, True, x)
+        else:
+            if perm_key == "full_control":
+                return (r, w, False) if (r and w and x) else (r, w, x)
+            if perm_key == "modify":
+                return (r, False, x)
+            if perm_key == "read_execute":
+                return (r, w, False)
+            if perm_key == "read":
+                return (False, w, x)
+            if perm_key == "write":
+                return (r, False, x)
+    else:
+        if active:
+            if perm_key == "full_control":
+                return (False, False, False)
+            if perm_key == "modify":
+                return (r, False, x)
+            if perm_key == "read_execute":
+                return (False, w, False)
+            if perm_key == "read":
+                return (False, w, x)
+            if perm_key == "write":
+                return (r, False, x)
+    return (r, w, x)
+
+
+def _format_principal_display(kind: str, name: str, i18n: Any = None) -> str:
+    if kind in ("owner", "named_user"):
+        return f"{name} ({_tr(i18n, 'props.sec_kind_user')})"
+    if kind in ("group", "named_group"):
+        return f"{name} ({_tr(i18n, 'props.sec_kind_group')})"
+    everyone = _tr(i18n, "props.sec_everyone")
+    return f"{everyone} ({_tr(i18n, 'props.sec_kind_other')})"
+
+
+def build_posix_principals_from_meta(
+    meta: PosixFileMeta,
+    *,
+    i18n: Any = None,
+) -> list[AclPrincipal]:
+    """Construct base Owner / Group / Everyone principals directly from `os.stat` mode bits."""
+    im = meta.imode
+    return [
+        AclPrincipal(
+            kind="owner",
+            name=meta.owner,
+            display_name=_format_principal_display("owner", meta.owner, i18n),
+            read=bool(im & stat.S_IRUSR),
+            write=bool(im & stat.S_IWUSR),
+            execute=bool(im & stat.S_IXUSR),
+            is_extended=False,
+        ),
+        AclPrincipal(
+            kind="group",
+            name=meta.group,
+            display_name=_format_principal_display("group", meta.group, i18n),
+            read=bool(im & stat.S_IRGRP),
+            write=bool(im & stat.S_IWGRP),
+            execute=bool(im & stat.S_IXGRP),
+            is_extended=False,
+        ),
+        AclPrincipal(
+            kind="other",
+            name="Everyone",
+            display_name=_format_principal_display("other", "Everyone", i18n),
+            read=bool(im & stat.S_IROTH),
+            write=bool(im & stat.S_IWOTH),
+            execute=bool(im & stat.S_IXOTH),
+            is_extended=False,
+        ),
+    ]
+
+
+def parse_getfacl_output(
+    stdout: str,
+    owner_name: str = "",
+    group_name: str = "",
+    *,
+    i18n: Any = None,
+) -> list[AclPrincipal]:
+    """
+    Parse `getfacl -p --omit-header <path>` output into ordered `AclPrincipal`
+    entries: Owner, Group, Everyone (other), plus extended named user/group ACLs.
+    """
+    owner_p: AclPrincipal | None = None
+    group_p: AclPrincipal | None = None
+    other_p: AclPrincipal | None = None
+    named_users: list[AclPrincipal] = []
+    named_groups: list[AclPrincipal] = []
+
+    for raw_line in (stdout or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("default:"):
+            continue
+        # Strip inline `#effective:...` comment after permissions field
+        if "#" in line:
+            line = line.split("#", 1)[0].strip()
+        parts = line.split(":")
+        if len(parts) < 3:
+            continue
+        tag = parts[0].strip().lower()
+        qual = parts[1].strip()
+        perm_str = parts[2].strip()
+        if tag == "mask":
+            continue
+        r, w, x = _parse_rwx_triple(perm_str)
+        if tag == "user":
+            if not qual:
+                nm = owner_name or "owner"
+                owner_p = AclPrincipal(
+                    kind="owner",
+                    name=nm,
+                    display_name=_format_principal_display("owner", nm, i18n),
+                    read=r,
+                    write=w,
+                    execute=x,
+                    is_extended=False,
+                )
+            else:
+                named_users.append(
+                    AclPrincipal(
+                        kind="named_user",
+                        name=qual,
+                        display_name=_format_principal_display("named_user", qual, i18n),
+                        read=r,
+                        write=w,
+                        execute=x,
+                        is_extended=True,
+                        acl_spec_prefix=f"u:{qual}",
+                    )
+                )
+        elif tag == "group":
+            if not qual:
+                nm = group_name or "group"
+                group_p = AclPrincipal(
+                    kind="group",
+                    name=nm,
+                    display_name=_format_principal_display("group", nm, i18n),
+                    read=r,
+                    write=w,
+                    execute=x,
+                    is_extended=False,
+                )
+            else:
+                named_groups.append(
+                    AclPrincipal(
+                        kind="named_group",
+                        name=qual,
+                        display_name=_format_principal_display("named_group", qual, i18n),
+                        read=r,
+                        write=w,
+                        execute=x,
+                        is_extended=True,
+                        acl_spec_prefix=f"g:{qual}",
+                    )
+                )
+        elif tag == "other":
+            other_p = AclPrincipal(
+                kind="other",
+                name="Everyone",
+                display_name=_format_principal_display("other", "Everyone", i18n),
+                read=r,
+                write=w,
+                execute=x,
+                is_extended=False,
+            )
+
+    ordered: list[AclPrincipal] = []
+    if owner_p is not None:
+        ordered.append(owner_p)
+    if group_p is not None:
+        ordered.append(group_p)
+    if other_p is not None:
+        ordered.append(other_p)
+    ordered.extend(named_users)
+    ordered.extend(named_groups)
+    return ordered
+
+
+def read_security_principals(
+    path: str | Path | None,
+    meta: PosixFileMeta | None = None,
+    *,
+    i18n: Any = None,
+    use_getfacl: bool = True,
+) -> list[AclPrincipal]:
+    """
+    Read POSIX + extended ACL principals for `path`.
+    Uses `getfacl -p --omit-header` when available, with clean fallback to `os.stat`.
+    """
+    m = meta if meta is not None else read_posix_meta(path)
+    if m is None:
+        return []
+    if use_getfacl and path:
+        getfacl_bin = shutil.which("getfacl")
+        if getfacl_bin:
+            try:
+                proc = subprocess.run(
+                    [getfacl_bin, "-p", "--omit-header", str(path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    parsed = parse_getfacl_output(
+                        proc.stdout,
+                        owner_name=m.owner,
+                        group_name=m.group,
+                        i18n=i18n,
+                    )
+                    if parsed:
+                        return parsed
+            except Exception:
+                pass
+    return build_posix_principals_from_meta(m, i18n=i18n)
+
+
+def compute_updated_posix_mode(
+    base_imode: int,
+    principals: Sequence[AclPrincipal],
+) -> int:
+    """
+    Preserve special POSIX bits (setuid/setgid/sticky) and compute the updated
+    9-bit rwxrwxrwx mode from Owner/Group/Other `AclPrincipal` entries.
+    """
+    special = base_imode & ~0o777
+    rwx = base_imode & 0o777
+    bit_map = {
+        "owner": (stat.S_IRUSR, stat.S_IWUSR, stat.S_IXUSR),
+        "group": (stat.S_IRGRP, stat.S_IWGRP, stat.S_IXGRP),
+        "other": (stat.S_IROTH, stat.S_IWOTH, stat.S_IXOTH),
+    }
+    for p in principals:
+        bits = bit_map.get(p.kind)
+        if bits is None:
+            continue
+        r_bit, w_bit, x_bit = bits
+        rwx &= ~(r_bit | w_bit | x_bit)
+        if p.read:
+            rwx |= r_bit
+        if p.write:
+            rwx |= w_bit
+        if p.execute:
+            rwx |= x_bit
+    return special | rwx
+
+
+def apply_security_principals(
+    path: str | Path,
+    base_imode: int,
+    principals: Sequence[AclPrincipal],
+    *,
+    setfacl_bin: str | None = None,
+) -> tuple[int, list[str]]:
+    """
+    Commit `principals` to `path` via `os.chmod` (for Owner/Group/Other) and
+    `setfacl -m` (for named POSIX ACL entries when `setfacl` is available).
+    Raises `PermissionError` / `OSError` cleanly on failure.
+    """
+    new_imode = compute_updated_posix_mode(base_imode, principals)
+    if new_imode != base_imode:
+        os.chmod(path, new_imode)
+
+    applied_acls: list[str] = []
+    ext_entries = [p for p in principals if p.is_extended and p.acl_spec_prefix]
+    if ext_entries:
+        bin_path = setfacl_bin if setfacl_bin is not None else shutil.which("setfacl")
+        if bin_path:
+            specs = [
+                f"{p.acl_spec_prefix}:{format_rwx_perms(p.read, p.write, p.execute)}"
+                for p in ext_entries
+            ]
+            proc = subprocess.run(
+                [bin_path, "-m", ",".join(specs), str(path)],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode != 0:
+                err_txt = (proc.stderr or proc.stdout or f"setfacl exited {proc.returncode}").strip()
+                raise PermissionError(err_txt)
+            applied_acls.extend(specs)
+
+    return new_imode, applied_acls
+
+
+def apply_batch_attributes(
+    paths: Sequence[str | Path],
+    *,
+    readonly: bool | None = None,
+    hidden: bool | None = None,
+    security_principals: Sequence[AclPrincipal] | None = None,
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """
+    Apply batch Read-only, Hidden (POSIX dot-prefix), and/or Security ACL updates
+    across `paths`. Never crashes on permission failures; returns `(updated_paths, errors)`.
+    """
+    updated: list[str] = []
+    errors: list[tuple[str, str]] = []
+
+    for raw in paths:
+        cur_path = Path(raw)
+        cur_str = str(cur_path)
+        item_changed = False
+
+        try:
+            if security_principals is not None:
+                meta = read_posix_meta(cur_str)
+                if meta is not None:
+                    new_imode, applied_acls = apply_security_principals(
+                        cur_str,
+                        meta.imode,
+                        security_principals,
+                    )
+                    if new_imode != meta.imode or applied_acls:
+                        item_changed = True
+
+            if readonly is not None:
+                meta = read_posix_meta(cur_str)
+                if meta is not None:
+                    new_imode = apply_readonly_to_mode(meta.imode, readonly)
+                    if new_imode != meta.imode:
+                        os.chmod(cur_str, new_imode)
+                        item_changed = True
+
+            if hidden is not None:
+                old_name = cur_path.name
+                new_name = toggle_hidden_name(old_name, hidden)
+                if new_name != old_name:
+                    target = cur_path.parent / new_name
+                    if target.exists() or target.is_symlink():
+                        errors.append((cur_str, f"Target already exists: {new_name}"))
+                    else:
+                        os.rename(cur_path, target)
+                        cur_path = target
+                        cur_str = str(target)
+                        item_changed = True
+        except OSError as exc:
+            errors.append((cur_str, str(exc)))
+            continue
+
+        if item_changed:
+            updated.append(cur_str)
+
+    return updated, errors
+
+
+def _coerce_entry_item(item: Any) -> Any:
+    """Normalize a raw `str`/`Path` into a duck-typed FileEntry-compatible object."""
+    if not isinstance(item, (str, Path)):
+        return item
+    p = Path(item)
+    try:
+        st = p.lstat()
+        is_dir = stat.S_ISDIR(st.st_mode)
+        sz = 0 if is_dir else st.st_size
+        mtime = float(st.st_mtime)
+    except OSError:
+        is_dir = p.is_dir()
+        sz = 0
+        mtime = 0.0
+    name = p.name or str(p)
+    try:
+        uri = p.resolve().as_uri()
+    except Exception:
+        uri = f"file://{p}"
+    return types.SimpleNamespace(
+        name=name,
+        display_name=name,
+        path=str(p),
+        uri=uri,
+        is_dir=is_dir,
+        is_hidden=is_hidden_name(name),
+        size=sz,
+        mtime=mtime,
+        icon_name="folder" if is_dir else "text-x-generic",
+        type_key="type.folder" if is_dir else "type.file",
+        content_type="inode/directory" if is_dir else "",
+    )
+
+
 if _HAS_GTK:
 
     class Aero7PropertiesDialog(_BasePropertySheetDialog):
         """
-        Classic Windows 7 Ultimate Three-Tab ('General' / 'Permissions' / 'Details')
-        Properties Dialog.
+        Classic Windows 7 Ultimate Multi-Tab ('General' / 'Security' / 'Permissions' / 'Details')
+        File, Folder & Batch Properties Dialog.
 
         Inherits `Aero7PropertySheetDialog` when provided by Track E1 (`aero7_window.py`),
         and seamlessly falls back to `Aero7DialogWindow` with equivalent Win32 #F0F0F0
@@ -1357,16 +1916,27 @@ if _HAS_GTK:
         def __init__(
             self,
             parent: Gtk.Window | None,
-            entry: Any,
-            i18n: Any,
+            entry: Any = None,
+            i18n: Any = None,
             on_changed: Callable[[], None] | None = None,
+            *,
+            path: str | Path | None = None,
+            paths: Sequence[str | Path] | None = None,
         ) -> None:
             _ensure_props_css()
             self.i18n = i18n
             self._on_changed = on_changed
 
-            if isinstance(entry, (list, tuple)):
-                entry_list = list(entry)
+            # Accept `entry` (FileEntry, str/Path, or Sequence), `path=...`, or `paths=...`
+            raw_source: Any = entry
+            if raw_source is None:
+                if paths is not None:
+                    raw_source = list(paths)
+                elif path is not None:
+                    raw_source = path
+
+            if isinstance(raw_source, (list, tuple)):
+                entry_list = [_coerce_entry_item(it) for it in raw_source]
                 if len(entry_list) == 1:
                     self._multi_entries: list[Any] = []
                     self.entry = entry_list[0]
@@ -1377,7 +1947,7 @@ if _HAS_GTK:
                     self._is_multi = True
             else:
                 self._multi_entries = []
-                self.entry = entry
+                self.entry = _coerce_entry_item(raw_source) if raw_source is not None else None
                 self._is_multi = False
 
             if self._is_multi:
@@ -1425,11 +1995,31 @@ if _HAS_GTK:
             self._syncing_state = False
             self._multi_ro_initial: bool | None = None
             self._multi_ro_dirty: bool = False
+            self._multi_hidden_initial: bool | None = None
+            self._multi_hidden_dirty: bool = False
+            self._sec_principals: list[AclPrincipal] = []
+            self._sec_initial_principals: list[AclPrincipal] = []
+            self._sec_selected_idx: int = 0
+            self._sec_unlocked: bool = False
+            self._sec_dirty: bool = False
+            self._sec_explicit_deny: dict[int, set[str]] = {}
+            self._sec_checks: dict[str, tuple[Gtk.CheckButton, Gtk.CheckButton]] = {}
+            self._sec_perms_hdr_lbl: Gtk.Label | None = None
+            self._sec_status_lbl: Gtk.Label | None = None
+            self._btn_sec_edit: Gtk.Button | None = None
+            self._sec_listbox: Gtk.ListBox | None = None
             if self._is_multi:
                 self._meta = None
                 self._disk_imode = 0
                 self._orig_name = ""
                 self._can_rename = False
+                first_p = (
+                    self._multi_summary.paths[0]
+                    if (self._multi_summary and self._multi_summary.paths)
+                    else None
+                )
+                self._sec_principals = read_security_principals(first_p, i18n=self.i18n)
+                self._sec_initial_principals = [replace(p) for p in self._sec_principals]
             else:
                 entry_path = getattr(self.entry, "path", None) or getattr(self.entry, "mount_path", None)
                 self._drive_info: dict[str, Any] | None = get_drive_usage_info(self.entry)
@@ -1445,6 +2035,12 @@ if _HAS_GTK:
                     )
                 )
                 self._can_rename = False if self._drive_info is not None else self._check_can_rename(entry_path)
+                self._sec_principals = read_security_principals(
+                    entry_path,
+                    self._meta,
+                    i18n=self.i18n,
+                )
+                self._sec_initial_principals = [replace(p) for p in self._sec_principals]
 
             self._perm_checks: dict[str, tuple[Gtk.CheckButton, Gtk.CheckButton, Gtk.CheckButton]] = {}
             self._chk_exec_program: Gtk.CheckButton | None = None
@@ -1554,8 +2150,10 @@ if _HAS_GTK:
         def _populate_tabs(self) -> None:
             if self._is_multi:
                 self._add_sheet_tab(self._t("props.tab_general"), self._build_multi_general_tab())
+                self._add_sheet_tab(self._t("props.tab_security"), self._build_security_tab())
                 return
             self._add_sheet_tab(self._t("props.tab_general"), self._build_general_tab())
+            self._add_sheet_tab(self._t("props.tab_security"), self._build_security_tab())
             self._add_sheet_tab(self._t("props.tab_permissions"), self._build_permissions_tab())
             self._add_sheet_tab(self._t("props.tab_details"), self._build_details_tab())
 
@@ -1671,6 +2269,25 @@ if _HAS_GTK:
             self._chk_readonly = chk_ro
             attr_box.append(chk_ro)
 
+            # Batch Hidden attribute (POSIX dotfile toggle) across selected local items
+            renameable_paths = [p for p in summary.paths if self._check_can_rename(p)]
+            chk_hid = Gtk.CheckButton(label=t("props.attr_hidden"))
+            if renameable_paths:
+                hid_states = {is_hidden_name(Path(p).name) for p in renameable_paths}
+                if len(hid_states) == 1:
+                    hval = next(iter(hid_states))
+                    chk_hid.set_active(hval)
+                    self._multi_hidden_initial = hval
+                else:
+                    chk_hid.set_inconsistent(True)
+                    self._multi_hidden_initial = None
+                chk_hid.set_sensitive(True)
+            else:
+                chk_hid.set_sensitive(False)
+            chk_hid.connect("toggled", self._on_multi_hidden_toggled)
+            self._chk_hidden = chk_hid
+            attr_box.append(chk_hid)
+
             grid.attach(attr_kl, 0, row_idx, 1, 1)
             grid.attach(attr_box, 1, row_idx, 1, 1)
 
@@ -1720,7 +2337,323 @@ if _HAS_GTK:
             self._multi_ro_dirty = (
                 self._multi_ro_initial is None or chk.get_active() != self._multi_ro_initial
             )
-            self._set_sheet_dirty(self._multi_ro_dirty)
+            self._set_sheet_dirty(self._is_dirty())
+
+        def _on_multi_hidden_toggled(self, chk: Gtk.CheckButton) -> None:
+            if self._syncing_state:
+                return
+            if chk.get_inconsistent():
+                chk.set_inconsistent(False)
+            self._multi_hidden_dirty = (
+                self._multi_hidden_initial is None or chk.get_active() != self._multi_hidden_initial
+            )
+            self._set_sheet_dirty(self._is_dirty())
+
+        def _can_edit_security(self) -> bool:
+            if self._is_multi:
+                if not self._multi_summary or not self._multi_summary.paths:
+                    return False
+                return any(
+                    (m := read_posix_meta(p)) is not None and m.can_chmod
+                    for p in self._multi_summary.paths
+                )
+            return bool(self._meta and self._meta.can_chmod and getattr(self.entry, "path", None))
+
+        def _build_security_tab(self) -> Gtk.Widget:
+            """Authentic Windows 7 Properties 'Security' tab backed by POSIX mode bits + getfacl/setfacl."""
+            t = self._t
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            page.add_css_class("aero7-props-page")
+            page.add_css_class("aero7-sec-page")
+
+            # Top Object Name row
+            obj_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            obj_kl = Gtk.Label(label=t("props.sec_object_name"), xalign=0.0)
+            obj_kl.add_css_class("aero7-details-key")
+            obj_row.append(obj_kl)
+            if self._is_multi and self._multi_summary is not None:
+                obj_txt = t(
+                    "props.multi_summary",
+                    files=self._multi_summary.file_count,
+                    folders=self._multi_summary.folder_count,
+                )
+            else:
+                obj_txt = str(
+                    getattr(self.entry, "path", None)
+                    or getattr(self.entry, "mount_path", None)
+                    or self._orig_name
+                    or "—"
+                )
+            obj_vl = Gtk.Label(label=obj_txt, xalign=0.0)
+            obj_vl.add_css_class("aero7-details-val")
+            obj_vl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            obj_vl.set_selectable(True)
+            obj_vl.set_hexpand(True)
+            obj_row.append(obj_vl)
+            page.append(obj_row)
+
+            # Group or user names list
+            princ_lbl = Gtk.Label(label=t("props.sec_principals_hdr"), xalign=0.0)
+            princ_lbl.add_css_class("aero7-sec-section-lbl")
+            page.append(princ_lbl)
+
+            princ_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            princ_frame.add_css_class("cp-win7-sunken-list")
+            princ_frame.add_css_class("aero7-sec-list-frame")
+
+            princ_scroll = Gtk.ScrolledWindow()
+            princ_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            princ_scroll.set_min_content_height(96)
+            princ_scroll.set_max_content_height(116)
+
+            lb = Gtk.ListBox()
+            lb.add_css_class("aero7-sec-principals-list")
+            lb.set_selection_mode(Gtk.SelectionMode.SINGLE)
+            self._sec_listbox = lb
+
+            for idx, princ in enumerate(self._sec_principals):
+                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                row_box.add_css_class("aero7-sec-principal-row")
+                ico_name = (
+                    "system-users"
+                    if princ.kind in ("group", "named_group", "other")
+                    else "avatar-default"
+                )
+                ico = make_color_icon(ico_name, 16, "aero7-nav-icon")
+                row_box.append(ico)
+                lbl = Gtk.Label(label=princ.display_name, xalign=0.0)
+                lbl.add_css_class("aero7-details-val")
+                lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                lbl.set_hexpand(True)
+                row_box.append(lbl)
+                row = Gtk.ListBoxRow()
+                row.set_child(row_box)
+                lb.append(row)
+
+            lb.connect("row-selected", self._on_sec_principal_selected)
+            princ_scroll.set_child(lb)
+            princ_frame.append(princ_scroll)
+            page.append(princ_frame)
+
+            # Edit... action bar
+            edit_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            edit_hint = Gtk.Label(label=t("props.sec_edit_hint"), xalign=0.0)
+            edit_hint.add_css_class("aero7-details-key")
+            edit_hint.set_hexpand(True)
+            edit_hint.set_wrap(True)
+            self._sec_status_lbl = edit_hint
+            edit_row.append(edit_hint)
+
+            btn_edit = Gtk.Button(label=t("props.sec_edit_btn"))
+            btn_edit.add_css_class("aero7-win7-btn")
+            btn_edit.set_size_request(82, -1)
+            btn_edit.set_sensitive(bool(self._sec_principals) and self._can_edit_security())
+            btn_edit.connect("clicked", self._on_sec_edit_clicked)
+            self._btn_sec_edit = btn_edit
+            edit_row.append(btn_edit)
+            page.append(edit_row)
+
+            # Bottom permissions Allow / Deny matrix
+            perms_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            perms_frame.add_css_class("cp-win7-sunken-list")
+            perms_frame.add_css_class("aero7-sec-table")
+
+            hdr_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            hdr_bar.add_css_class("aero7-props-details-header")
+            first_name = self._sec_principals[0].display_name if self._sec_principals else "—"
+            hdr_lbl = Gtk.Label(label=t("props.sec_perms_for", principal=first_name), xalign=0.0)
+            hdr_lbl.add_css_class("aero7-props-details-col")
+            hdr_lbl.set_hexpand(True)
+            hdr_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            self._sec_perms_hdr_lbl = hdr_lbl
+            hdr_bar.append(hdr_lbl)
+
+            for col_key in ("props.sec_allow", "props.sec_deny"):
+                cl = Gtk.Label(label=t(col_key), xalign=0.5)
+                cl.add_css_class("aero7-props-details-col")
+                cl.set_size_request(54, -1)
+                hdr_bar.append(cl)
+            perms_frame.append(hdr_bar)
+
+            self._sec_checks = {}
+            for r_idx, (perm_key, perm_lbl_key) in enumerate(SECURITY_PERMS):
+                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                row_box.add_css_class("aero7-sec-perm-row")
+                if r_idx % 2 == 1:
+                    row_box.add_css_class("alt")
+
+                pl = Gtk.Label(label=t(perm_lbl_key), xalign=0.0)
+                pl.add_css_class("aero7-details-val")
+                pl.set_hexpand(True)
+                row_box.append(pl)
+
+                chk_allow = Gtk.CheckButton()
+                chk_allow.set_halign(Gtk.Align.CENTER)
+                chk_allow.set_size_request(54, -1)
+                chk_allow.set_sensitive(False)
+                chk_allow.connect("toggled", self._on_sec_perm_toggled, perm_key, True)
+                row_box.append(chk_allow)
+
+                chk_deny = Gtk.CheckButton()
+                chk_deny.set_halign(Gtk.Align.CENTER)
+                chk_deny.set_size_request(54, -1)
+                chk_deny.set_sensitive(False)
+                chk_deny.connect("toggled", self._on_sec_perm_toggled, perm_key, False)
+                row_box.append(chk_deny)
+
+                self._sec_checks[perm_key] = (chk_allow, chk_deny)
+                perms_frame.append(row_box)
+
+            page.append(perms_frame)
+
+            if self._is_multi:
+                note = Gtk.Label(label=t("props.sec_multi_note"), xalign=0.0)
+                note.add_css_class("aero7-perm-note")
+                note.set_wrap(True)
+                note.set_max_width_chars(46)
+                page.append(note)
+            elif not self._can_edit_security():
+                note = Gtk.Label(label=t("props.readonly_note"), xalign=0.0)
+                note.add_css_class("aero7-perm-note")
+                note.set_wrap(True)
+                note.set_max_width_chars(46)
+                page.append(note)
+
+            if self._sec_principals:
+                first_row = lb.get_row_at_index(0)
+                if first_row is not None:
+                    lb.select_row(first_row)
+                self._refresh_security_table()
+
+            return page
+
+        def _on_sec_principal_selected(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
+            if row is None:
+                return
+            idx = row.get_index()
+            if 0 <= idx < len(self._sec_principals):
+                self._sec_selected_idx = idx
+                self._refresh_security_table()
+
+        def _on_sec_edit_clicked(self, _btn: Gtk.Button) -> None:
+            if not self._can_edit_security():
+                show_aero7_info_dialog(
+                    self,
+                    title=self._t("props.chmod_error_title"),
+                    message=self._t("props.readonly_note"),
+                    icon_name="dialog-error",
+                    ok_label=self._t("dlg.ok"),
+                )
+                return
+            self._sec_unlocked = True
+            if self._btn_sec_edit is not None:
+                self._btn_sec_edit.set_sensitive(False)
+            if self._sec_status_lbl is not None:
+                self._sec_status_lbl.set_text(self._t("props.sec_editing_active"))
+            self._refresh_security_table()
+
+        def _refresh_security_table(self) -> None:
+            if not self._sec_principals or not (0 <= self._sec_selected_idx < len(self._sec_principals)):
+                return
+            princ = self._sec_principals[self._sec_selected_idx]
+            if self._sec_perms_hdr_lbl is not None:
+                self._sec_perms_hdr_lbl.set_text(
+                    self._t("props.sec_perms_for", principal=princ.display_name)
+                )
+            allow_map = rwx_to_security_allow_map(princ.read, princ.write, princ.execute)
+            deny_set = self._sec_explicit_deny.get(self._sec_selected_idx, set())
+            can_edit = self._sec_unlocked and self._can_edit_security()
+
+            prev_sync = self._syncing_state
+            self._syncing_state = True
+            try:
+                for perm_key, (chk_allow, chk_deny) in self._sec_checks.items():
+                    is_allowed = allow_map.get(perm_key, False)
+                    chk_allow.set_active(is_allowed)
+                    chk_deny.set_active((perm_key in deny_set) and not is_allowed)
+                    chk_allow.set_sensitive(can_edit)
+                    chk_deny.set_sensitive(can_edit)
+            finally:
+                self._syncing_state = prev_sync
+
+        def _on_sec_perm_toggled(
+            self,
+            chk: Gtk.CheckButton,
+            perm_key: str,
+            is_allow: bool,
+        ) -> None:
+            if self._syncing_state or not self._sec_unlocked:
+                return
+            if not (0 <= self._sec_selected_idx < len(self._sec_principals)):
+                return
+            princ = self._sec_principals[self._sec_selected_idx]
+            active = chk.get_active()
+            deny_set = self._sec_explicit_deny.setdefault(self._sec_selected_idx, set())
+
+            new_r, new_w, new_x = apply_security_perm_toggle(
+                (princ.read, princ.write, princ.execute),
+                perm_key,
+                allow=is_allow,
+                active=active,
+            )
+            princ.read, princ.write, princ.execute = new_r, new_w, new_x
+
+            if is_allow and active:
+                if perm_key == "full_control":
+                    deny_set.clear()
+                else:
+                    deny_set.discard(perm_key)
+                    deny_set.discard("full_control")
+            elif not is_allow:
+                if active:
+                    deny_set.add(perm_key)
+                else:
+                    deny_set.discard(perm_key)
+
+            self._sec_dirty = self._has_security_diff()
+            self._refresh_security_table()
+
+            # Keep single-file Permissions matrix & Read-only checkbox synchronized
+            if not self._is_multi and princ.kind in ("owner", "group", "other"):
+                role_key = "others" if princ.kind == "other" else princ.kind
+                if role_key in self._perm_checks:
+                    self._syncing_state = True
+                    try:
+                        cr, cw, cx = self._perm_checks[role_key]
+                        cr.set_active(princ.read)
+                        cw.set_active(princ.write)
+                        cx.set_active(princ.execute)
+                        if self._chk_exec_program is not None and role_key == "owner":
+                            self._chk_exec_program.set_active(princ.execute)
+                        self._refresh_dirty_and_preview()
+                    finally:
+                        self._syncing_state = False
+                    return
+
+            self._set_sheet_dirty(self._is_dirty())
+
+        def _has_security_diff(self) -> bool:
+            if len(self._sec_principals) != len(self._sec_initial_principals):
+                return True
+            for cur, orig in zip(self._sec_principals, self._sec_initial_principals):
+                if (cur.read, cur.write, cur.execute) != (orig.read, orig.write, orig.execute):
+                    return True
+            return False
+
+        def _sync_security_from_imode(self, imode: int) -> None:
+            bit_map = {
+                "owner": (stat.S_IRUSR, stat.S_IWUSR, stat.S_IXUSR),
+                "group": (stat.S_IRGRP, stat.S_IWGRP, stat.S_IXGRP),
+                "other": (stat.S_IROTH, stat.S_IWOTH, stat.S_IXOTH),
+            }
+            for princ in self._sec_principals:
+                bits = bit_map.get(princ.kind)
+                if bits is not None:
+                    princ.read = bool(imode & bits[0])
+                    princ.write = bool(imode & bits[1])
+                    princ.execute = bool(imode & bits[2])
+            self._sec_dirty = self._has_security_diff()
+            self._refresh_security_table()
 
         def _build_general_tab(self) -> Gtk.Widget:
             t = self._t
@@ -2163,7 +3096,11 @@ if _HAS_GTK:
 
         def _is_dirty(self) -> bool:
             if self._is_multi:
-                return bool(self._multi_ro_dirty)
+                return bool(
+                    self._multi_ro_dirty
+                    or self._multi_hidden_dirty
+                    or self._sec_dirty
+                )
             name_dirty = self._can_rename and (self._pending_name() != self._orig_name)
             perm_dirty = bool(
                 self._meta
@@ -2171,15 +3108,17 @@ if _HAS_GTK:
                 and self.entry.path
                 and self._collect_pending_imode() != self._disk_imode
             )
-            return name_dirty or perm_dirty
+            return name_dirty or perm_dirty or self._sec_dirty
 
         def _refresh_dirty_and_preview(self) -> None:
             if self._meta is not None:
                 pending = self._collect_pending_imode()
                 sym, oct_str = format_mode_preview(self._meta.raw_mode, pending)
-                self.lbl_perm_badge.set_text(f"{sym}  ({oct_str})")
+                if hasattr(self, "lbl_perm_badge"):
+                    self.lbl_perm_badge.set_text(f"{sym}  ({oct_str})")
                 if self._chk_readonly is not None:
                     self._chk_readonly.set_active(is_readonly_mode(pending))
+                self._sync_security_from_imode(pending)
             self._set_sheet_dirty(self._is_dirty())
 
         def _on_name_changed(self, _entry: Gtk.Entry) -> None:
@@ -2254,31 +3193,48 @@ if _HAS_GTK:
             Invoked both by `Aero7PropertySheetDialog` (Track E1) and fallback footer.
             """
             if self._is_multi:
-                if self._multi_ro_dirty and self._chk_readonly is not None and self._multi_summary:
-                    want_ro = self._chk_readonly.get_active()
-                    changed_any = False
-                    for p_str in self._multi_summary.paths:
-                        m = read_posix_meta(p_str)
-                        if m is None or not m.can_chmod:
-                            continue
-                        new_imode = apply_readonly_to_mode(m.imode, want_ro)
-                        if new_imode != m.imode:
-                            try:
-                                os.chmod(p_str, new_imode)
-                                changed_any = True
-                            except OSError as exc:
-                                show_aero7_info_dialog(
-                                    self,
-                                    title=self._t("props.chmod_error_title"),
-                                    message=self._t("props.chmod_error_msg", error=str(exc)),
-                                    icon_name="dialog-error",
-                                    ok_label=self._t("dlg.ok"),
-                                )
-                                return False
-                    self._multi_ro_initial = want_ro
-                    self._multi_ro_dirty = False
+                if self._multi_summary and (
+                    self._multi_ro_dirty or self._multi_hidden_dirty or self._sec_dirty
+                ):
+                    want_ro = (
+                        self._chk_readonly.get_active()
+                        if (self._multi_ro_dirty and self._chk_readonly is not None)
+                        else None
+                    )
+                    want_hidden = (
+                        self._chk_hidden.get_active()
+                        if (self._multi_hidden_dirty and self._chk_hidden is not None)
+                        else None
+                    )
+                    sec_payload = self._sec_principals if self._sec_dirty else None
+                    updated_paths, errors = apply_batch_attributes(
+                        self._multi_summary.paths,
+                        readonly=want_ro,
+                        hidden=want_hidden,
+                        security_principals=sec_payload,
+                    )
+                    if errors:
+                        err_summary = "\n".join(f"{p}: {msg}" for p, msg in errors[:5])
+                        show_aero7_info_dialog(
+                            self,
+                            title=self._t("props.chmod_error_title"),
+                            message=self._t("props.sec_perm_denied_msg", error=err_summary),
+                            icon_name="dialog-error",
+                            ok_label=self._t("dlg.ok"),
+                        )
+                        if not updated_paths:
+                            return False
+                    if want_ro is not None:
+                        self._multi_ro_initial = want_ro
+                        self._multi_ro_dirty = False
+                    if want_hidden is not None:
+                        self._multi_hidden_initial = want_hidden
+                        self._multi_hidden_dirty = False
+                    if sec_payload is not None:
+                        self._sec_initial_principals = [replace(p) for p in self._sec_principals]
+                        self._sec_dirty = False
                     self._set_sheet_dirty(False)
-                    if changed_any and self._on_changed is not None:
+                    if updated_paths and self._on_changed is not None:
                         try:
                             self._on_changed()
                         except Exception:
@@ -2339,12 +3295,37 @@ if _HAS_GTK:
                         self.lbl_perm_name.set_text(new_name)
                     changed_any = True
 
-            # 2. Apply POSIX permission updates
+            # 2. Apply POSIX permission & Security ACL updates
             if self._meta and self._meta.can_chmod and self.entry.path:
                 pending = self._collect_pending_imode()
-                if pending != self._disk_imode:
+                has_mode_change = pending != self._disk_imode
+                has_sec_change = self._sec_dirty
+                if has_mode_change or has_sec_change:
                     try:
-                        os.chmod(self.entry.path, pending)
+                        if has_sec_change and self._sec_principals:
+                            new_imode, applied_acls = apply_security_principals(
+                                self.entry.path,
+                                self._disk_imode,
+                                self._sec_principals,
+                            )
+                            self._disk_imode = new_imode
+                            if applied_acls or new_imode != pending:
+                                changed_any = True
+                        if pending != self._disk_imode:
+                            os.chmod(self.entry.path, pending)
+                            self._disk_imode = pending
+                            changed_any = True
+                        elif has_mode_change:
+                            changed_any = True
+                    except PermissionError as exc:
+                        show_aero7_info_dialog(
+                            self,
+                            title=self._t("props.chmod_error_title"),
+                            message=self._t("props.sec_perm_denied_msg", error=str(exc)),
+                            icon_name="dialog-error",
+                            ok_label=self._t("dlg.ok"),
+                        )
+                        return False
                     except OSError as exc:
                         show_aero7_info_dialog(
                             self,
@@ -2354,14 +3335,21 @@ if _HAS_GTK:
                             ok_label=self._t("dlg.ok"),
                         )
                         return False
-                    self._disk_imode = pending
-                    changed_any = True
 
             if changed_any:
                 self._meta = read_posix_meta(self.entry.path)
                 if self._meta is not None:
                     self._disk_imode = self._meta.imode
-                    self.lbl_perm_badge.set_text(f"{self._meta.symbolic}  ({self._meta.octal})")
+                    if hasattr(self, "lbl_perm_badge"):
+                        self.lbl_perm_badge.set_text(f"{self._meta.symbolic}  ({self._meta.octal})")
+                self._sec_principals = read_security_principals(
+                    self.entry.path,
+                    self._meta,
+                    i18n=self.i18n,
+                )
+                self._sec_initial_principals = [replace(p) for p in self._sec_principals]
+                self._sec_dirty = False
+                self._refresh_security_table()
                 self._populate_details_rows()
                 self._set_sheet_dirty(False)
                 if self._on_changed is not None:

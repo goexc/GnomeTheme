@@ -12,6 +12,7 @@ Extracted from aero7_explorer.py to isolate canvas rendering and interaction hel
 
 from __future__ import annotations
 
+import importlib
 import os
 import stat
 import sys
@@ -49,6 +50,26 @@ import fs_backend as fs  # noqa: E402
 from aero7_window import make_color_icon  # noqa: E402
 from progress_dialog import copy_move_worker, delete_worker  # noqa: E402
 from thumbnailer import classify_media_kind, is_video_file  # noqa: E402
+
+_grouping = importlib.import_module("explorer_grouping")
+
+
+def _make_scrolled_window() -> Any:
+    """Wrap Explorer's main scroller with Aero7ScrolledWindow when available, else Gtk.ScrolledWindow."""
+    try:
+        ctrl_mod = importlib.import_module("aero7_controls")
+        scrolled_cls = getattr(ctrl_mod, "Aero7ScrolledWindow", None)
+        if scrolled_cls is not None:
+            inst = scrolled_cls()
+            if (
+                hasattr(inst, "set_child")
+                and hasattr(inst, "set_policy")
+                and hasattr(inst, "add_controller")
+            ):
+                return inst
+    except Exception:
+        pass
+    return Gtk.ScrolledWindow()
 
 
 def _find_explorer_ui_asset(*rel_parts: str) -> Path | None:
@@ -553,7 +574,7 @@ def build_main_paned(win: Any) -> None:
     win.content_overlay.set_vexpand(True)
     win.content_vbox.append(win.content_overlay)
 
-    win.content_scroll = Gtk.ScrolledWindow()
+    win.content_scroll = _make_scrolled_window()
     win.content_scroll.add_css_class("aero7-content-scroll")
     win.content_scroll.set_hexpand(True)
     win.content_scroll.set_vexpand(True)
@@ -957,12 +978,14 @@ def make_collapsible_section_header(
 ) -> Gtk.Box:
     hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
     hdr.add_css_class("aero7-section-header")
+    hdr.add_css_class("expanded" if expanded else "collapsed")
 
     btn = Gtk.Button()
     btn.add_css_class("aero7-section-toggle")
+    btn.add_css_class("expanded" if expanded else "collapsed")
     btn.set_focus_on_click(False)
     inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-    arrow = Gtk.Label(label="◢" if expanded else "▷")
+    arrow = Gtk.Label(label="◢" if expanded else "▸")
     arrow.add_css_class("aero7-section-arrow")
     inner.append(arrow)
     lbl = Gtk.Label(label=title_str, xalign=0.0)
@@ -1127,65 +1150,12 @@ def on_drive_tile_right_click(
 
 
 def partition_entries_into_groups(win: Any, entries: list[fs.FileEntry]) -> list[tuple[str, str, list[fs.FileEntry]]]:
-    t = win.i18n.t
-    buckets: dict[str, tuple[str, list[fs.FileEntry]]] = {}
-
-    def add_bucket(key: str, label: str, entry: fs.FileEntry) -> None:
-        if key not in buckets:
-            buckets[key] = (label, [])
-        buckets[key][1].append(entry)
-
-    for e in entries:
-        if win.group_by == "folder":
-            loc_str = e.source_location or (str(Path(e.path).parent) if e.path else "")
-            if loc_str:
-                p_loc = Path(loc_str)
-                lbl = f"{p_loc.name} ({loc_str})" if p_loc.name else loc_str
-                add_bucket(f"folder:{loc_str.lower()}", lbl, e)
-            else:
-                add_bucket("folder:other", t("group.other"), e)
-        elif win.group_by == "type":
-            lbl = t(e.type_key)
-            add_bucket(f"type:{e.type_key}", lbl, e)
-        elif win.group_by == "mtime":
-            if e.mtime > 0:
-                ym = fs.format_mtime(e.mtime)[:7]
-                add_bucket(f"mtime:{ym}", ym, e)
-            else:
-                add_bucket("mtime:other", t("group.other"), e)
-        elif win.group_by == "size":
-            if e.is_dir:
-                add_bucket("size:0_dir", t("group.folders"), e)
-            elif e.size <= 0:
-                add_bucket("size:1_empty", t("group.size_empty"), e)
-            elif e.size < 10 * 1024:
-                add_bucket("size:2_tiny", t("group.size_tiny"), e)
-            elif e.size < 100 * 1024:
-                add_bucket("size:3_small", t("group.size_small"), e)
-            elif e.size < 1024 * 1024:
-                add_bucket("size:4_medium", t("group.size_medium"), e)
-            elif e.size < 16 * 1024 * 1024:
-                add_bucket("size:5_large", t("group.size_large"), e)
-            else:
-                add_bucket("size:6_huge", t("group.size_huge"), e)
-        else:
-            if e.is_dir:
-                add_bucket("name:0_dir", t("group.folders"), e)
-            else:
-                ch = (e.display_name[:1] or "").upper()
-                if "0" <= ch <= "9":
-                    add_bucket("name:1_09", "0 - 9", e)
-                elif "A" <= ch <= "H":
-                    add_bucket("name:2_ah", "A - H", e)
-                elif "I" <= ch <= "P":
-                    add_bucket("name:3_ip", "I - P", e)
-                elif "Q" <= ch <= "Z":
-                    add_bucket("name:4_qz", "Q - Z", e)
-                else:
-                    add_bucket("name:5_other", t("group.other"), e)
-
-    keys = sorted(buckets.keys(), reverse=(win.group_by == "mtime"))
-    return [(k, buckets[k][0], buckets[k][1]) for k in keys]
+    buckets = _grouping.group_entries(
+        entries,
+        getattr(win, "group_by", "none"),
+        translate=win.i18n.t,
+    )
+    return [(b.key, b.label, b.entries) for b in buckets]
 
 
 def update_library_header_pane(win: Any) -> None:
@@ -1325,36 +1295,61 @@ def render_file_view(win: Any) -> None:
 
 
 def render_grouped_view(win: Any) -> None:
-    page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    page.add_css_class("aero7-grouped-page")
-    groups = partition_entries_into_groups(win, win.filtered_entries)
+    is_details = win.view_mode == "details"
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0 if is_details else 10)
+    outer.add_css_class("aero7-grouped-page")
+    if is_details:
+        outer.add_css_class("aero7-grouped-details")
+
+    buckets = _grouping.group_entries(
+        win.filtered_entries,
+        getattr(win, "group_by", "none"),
+        translate=win.i18n.t,
+    )
+    visible_plan = _grouping.filter_visible_entries(buckets, win._group_collapsed)
+
+    shared_col_cells: dict[str, list[Gtk.Widget]] | None = None
+    if is_details:
+        hdr_bar, shared_col_cells = _build_details_header_bar(win)
+        outer.append(hdr_bar)
+        sections_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sections_box.add_css_class("aero7-grouped-details-body")
+        outer.append(sections_box)
+    else:
+        sections_box = outer
 
     def toggle_group(gkey: str) -> None:
-        if gkey in win._group_collapsed:
-            win._group_collapsed.remove(gkey)
-        else:
-            win._group_collapsed.add(gkey)
+        _grouping.toggle_group_collapse(win._group_collapsed, gkey)
+        if hasattr(win, "_schedule_save_prefs"):
+            win._schedule_save_prefs()
         render_file_view(win)
 
-    for gkey, glabel, gentries in groups:
-        expanded = gkey not in win._group_collapsed
-        page.append(
+    for bucket, expanded, gentries in visible_plan:
+        sections_box.append(
             make_collapsible_section_header(
-                f"{glabel} ({len(gentries)})",
+                bucket.header_text,
                 expanded,
-                lambda k=gkey: toggle_group(k),
+                lambda k=bucket.key: toggle_group(k),
             )
         )
         if not expanded:
             continue
-        if win.view_mode == "details":
-            page.append(build_details_widget(win, gentries, grouped=True))
+        if is_details:
+            sections_box.append(
+                build_details_widget(
+                    win,
+                    gentries,
+                    grouped=True,
+                    show_header=False,
+                    shared_col_cells=shared_col_cells,
+                )
+            )
         elif win.view_mode == "content":
-            page.append(build_content_listbox(win, gentries, grouped=True))
+            sections_box.append(build_content_listbox(win, gentries, grouped=True))
         else:
-            page.append(build_flow_widget(win, gentries, grouped=True))
+            sections_box.append(build_flow_widget(win, gentries, grouped=True))
 
-    win.content_scroll.set_child(page)
+    win.content_scroll.set_child(outer)
 
 
 def make_thumb_frame(
@@ -1696,10 +1691,8 @@ def render_content_view(win: Any) -> None:
     win.content_scroll.set_child(build_content_listbox(win, win.filtered_entries, grouped=False))
 
 
-def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool = False) -> Gtk.Box:
+def _resolve_details_columns(win: Any) -> tuple[list[str], dict[str, tuple[str, bool]]]:
     t = win.i18n.t
-    wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-
     is_trash = win.current_uri == fs.TRASH_URI
     all_col_defs = {
         "name": (t("col.name"), True),
@@ -1713,8 +1706,17 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
     active_cols = [c for c in win.visible_cols if c in all_col_defs]
     if "name" not in active_cols:
         active_cols.insert(0, "name")
+    return active_cols, all_col_defs
 
-    col_cells: dict[str, list[Gtk.Widget]] = {k: [] for k in active_cols}
+
+def _build_details_header_bar(
+    win: Any,
+    col_cells: dict[str, list[Gtk.Widget]] | None = None,
+) -> tuple[Gtk.Box, dict[str, list[Gtk.Widget]]]:
+    active_cols, all_col_defs = _resolve_details_columns(win)
+    cells = col_cells if col_cells is not None else {k: [] for k in active_cols}
+    for k in active_cols:
+        cells.setdefault(k, [])
 
     hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
     hdr.add_css_class("aero7-details-header")
@@ -1742,7 +1744,7 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
         btn.set_halign(Gtk.Align.FILL)
         if key in ("name", "mtime", "type", "size", "orig_loc", "del_date"):
             btn.connect("clicked", lambda _b, k=key: win._toggle_sort(k))
-        col_cells[key].append(btn)
+        cells[key].append(btn)
         hdr.append(btn)
 
         resizer = Gtk.Box()
@@ -1761,7 +1763,7 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
             nw = max(64, min(620, int(round(ref[0] + ox))))
             if nw != win.col_widths.get(k):
                 win.col_widths[k] = nw
-                for w in col_cells[k]:
+                for w in cells[k]:
                     w.set_size_request(nw, -1)
 
         def _on_col_drag_end(*_a: Any) -> None:
@@ -1777,7 +1779,30 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
     hdr_tail = Gtk.Box()
     hdr_tail.set_hexpand(True)
     hdr.append(hdr_tail)
-    wrapper.append(hdr)
+    return hdr, cells
+
+
+def build_details_widget(
+    win: Any,
+    entries: list[fs.FileEntry],
+    *,
+    grouped: bool = False,
+    show_header: bool = True,
+    shared_col_cells: dict[str, list[Gtk.Widget]] | None = None,
+) -> Gtk.Box:
+    t = win.i18n.t
+    wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+    active_cols, _all_col_defs = _resolve_details_columns(win)
+    col_cells: dict[str, list[Gtk.Widget]] = (
+        shared_col_cells if shared_col_cells is not None else {k: [] for k in active_cols}
+    )
+    for k in active_cols:
+        col_cells.setdefault(k, [])
+
+    if show_header:
+        hdr, col_cells = _build_details_header_bar(win, col_cells)
+        wrapper.append(hdr)
 
     lb = Gtk.ListBox()
     lb.add_css_class("aero7-details-list")

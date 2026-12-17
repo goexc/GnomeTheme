@@ -1267,11 +1267,20 @@ label.aero7-content-val {
   font-size: 8.5pt;
 }
 
-/* Computer & Grouped Views: Collapsible #1E3287 Headers + Fading Blue Line + 150x15px Drive Bars @ Win7 125% */
+/* Computer & Grouped Views: Collapsible Win7 #1E395B Headers + Gradient Blue Rule + 150x15px Drive Bars @ Win7 125% */
 .aero7-computer-page,
 .aero7-grouped-page {
   background-color: #ffffff;
   padding: 12px 16px;
+}
+
+.aero7-grouped-page.aero7-grouped-details {
+  padding: 0;
+}
+
+.aero7-grouped-details-body {
+  padding: 8px 12px 12px 12px;
+  background-color: #ffffff;
 }
 
 .aero7-section-header {
@@ -1280,7 +1289,7 @@ label.aero7-content-val {
 
 button.aero7-section-toggle {
   min-height: 22px;
-  padding: 1px 4px;
+  padding: 1px 5px;
   margin: 0;
   border-radius: 2px;
   border: 1px solid transparent;
@@ -1290,17 +1299,21 @@ button.aero7-section-toggle {
 }
 
 button.aero7-section-toggle:hover {
-  border-color: #c7dff7;
-  background-image: linear-gradient(to bottom, #fafdff 0%, #edf5fe 100%);
+  border-color: #b8d6fb;
+  background-image: linear-gradient(to bottom, #fafdff 0%, #ebf4fe 100%);
 }
 
 label.aero7-section-arrow {
-  color: #526a86;
-  font-size: 7.5pt;
+  color: #1e395b;
+  font-size: 8pt;
+}
+
+button.aero7-section-toggle.collapsed label.aero7-section-arrow {
+  color: #4f6b8a;
 }
 
 .aero7-section-title {
-  color: #1e3287;
+  color: #1e395b;
   font-size: 9pt;
   font-weight: 400;
 }
@@ -1310,8 +1323,9 @@ label.aero7-section-arrow {
   background-color: transparent;
   background-image: linear-gradient(
     to right,
-    #c6d4e5 0%,
-    rgba(198, 212, 229, 0) 100%
+    #b9cde5 0%,
+    #d6e2f0 68%,
+    rgba(214, 226, 240, 0) 100%
   );
   margin-left: 6px;
 }
@@ -2387,4 +2401,62 @@ button.aero7-library-arrange-btn.menu-open {
   padding: 2px 4px;
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
+}
+
+/* ==========================================================================
+   20. Win7 Properties Security Tab (Principals List & Allow/Deny Matrix)
+   ========================================================================== */
+
+.aero7-sec-page {
+  font-size: 9pt;
+}
+
+label.aero7-sec-section-lbl {
+  color: #1e395b;
+  font-size: 9pt;
+  font-weight: 400;
+}
+
+.aero7-sec-list-frame {
+  background-color: #ffffff;
+}
+
+list.aero7-sec-principals-list {
+  background-color: #ffffff;
+}
+
+list.aero7-sec-principals-list > row {
+  padding: 2px 6px;
+  min-height: 22px;
+}
+
+list.aero7-sec-principals-list > row:selected {
+  background-color: #3399ff;
+  color: #ffffff;
+}
+
+list.aero7-sec-principals-list > row:selected label {
+  color: #ffffff;
+}
+
+.aero7-sec-principal-row {
+  padding: 1px 2px;
+}
+
+.aero7-sec-table {
+  background-color: #ffffff;
+}
+
+.aero7-sec-perm-row {
+  padding: 3px 8px;
+  border-bottom: 1px solid #eef2f6;
+  background-color: #ffffff;
+}
+
+.aero7-sec-perm-row.alt {
+  background-color: #fafcfe;
+}
+
+.aero7-sec-perm-row checkbutton > check {
+  margin-right: 0;
 }

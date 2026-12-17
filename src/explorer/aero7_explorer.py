@@ -107,6 +107,8 @@ except Exception:
 _menus = importlib.import_module("explorer_menus")
 _preview = importlib.import_module("explorer_preview")
 _views = importlib.import_module("explorer_views")
+_grouping = importlib.import_module("explorer_grouping")
+_search_idx_mod = importlib.import_module("search_index")
 _open_with = importlib.import_module("open_with_dialog")
 show_open_with_dialog = _open_with.show_open_with_dialog
 
@@ -147,7 +149,7 @@ VALID_VIEW_MODES: tuple[str, ...] = tuple(m[0] for m in VIEW_MODES)
 VALID_SORT_COLS: tuple[str, ...] = ("name", "mtime", "type", "size")
 VALID_VISIBLE_COLS: tuple[str, ...] = ("name", "mtime", "type", "size", "perms")
 TRASH_VISIBLE_COLS: tuple[str, ...] = ("name", "orig_loc", "del_date", "size", "type")
-VALID_GROUP_BY: tuple[str, ...] = ("none", "name", "mtime", "type", "size")
+VALID_GROUP_BY: tuple[str, ...] = ("none", "name", "date", "mtime", "type", "size")
 DEFAULT_COL_WIDTHS: dict[str, int] = {
     "name": 210,
     "orig_loc": 200,
@@ -195,6 +197,7 @@ class ExplorerPrefs:
         default_factory=lambda: ["name", "mtime", "type", "size"]
     )
     group_by: str = "none"
+    collapsed_groups: list[str] = dataclasses.field(default_factory=list)
     folder_type_views: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
     search_filenames_only: bool = True
     search_include_subfolders: bool = True
@@ -244,6 +247,7 @@ class ExplorerPrefs:
             "open_in_new_window": bool(self.open_in_new_window),
             "visible_cols": clean_cols,
             "group_by": self.group_by if self.group_by in VALID_GROUP_BY else "none",
+            "collapsed_groups": sorted({str(g) for g in (self.collapsed_groups or []) if isinstance(g, str) and g})[:256],
             "folder_type_views": clean_ftv,
             "search_filenames_only": bool(self.search_filenames_only),
             "search_include_subfolders": bool(self.search_include_subfolders),
@@ -279,6 +283,12 @@ class ExplorerPrefs:
                 vcols.insert(0, "name")
         else:
             vcols = ["name", "mtime", "type", "size"]
+        raw_cg = data.get("collapsed_groups")
+        cg: list[str] = (
+            sorted({str(g) for g in raw_cg if isinstance(g, str) and g})[:256]
+            if isinstance(raw_cg, list)
+            else []
+        )
         raw_ftv = data.get("folder_type_views")
         ftv: dict[str, dict[str, Any]] = {}
         if isinstance(raw_ftv, dict):
@@ -313,6 +323,7 @@ class ExplorerPrefs:
             open_in_new_window=_as_bool(data.get("open_in_new_window"), False),
             visible_cols=vcols,
             group_by=gb,
+            collapsed_groups=cg,
             folder_type_views=ftv,
             search_filenames_only=_as_bool(data.get("search_filenames_only"), True),
             search_include_subfolders=_as_bool(data.get("search_include_subfolders"), True),
@@ -1075,6 +1086,80 @@ def matches_search_query(entry: Any, query: SearchQuery) -> bool:
     return True
 
 
+def _indexed_entry_to_file_entry(hit: Any, xdg: dict[str, Path]) -> fs.FileEntry:
+    """Convert a SQLite `IndexedEntry` into a live `fs.FileEntry` for Explorer rendering."""
+    p = Path(hit.path)
+    is_dir = bool(hit.is_dir)
+    name = str(hit.name)
+    if is_dir:
+        try:
+            icon_name = fs.special_folder_icon(p, xdg)
+        except Exception:
+            icon_name = "folder"
+        type_key = "type.folder"
+        content_type = "inode/directory"
+        size = 0
+    else:
+        try:
+            icon_name, type_key = fs.classify_file_icon(name, False, p, xdg, "")
+        except Exception:
+            icon_name, type_key = "text-x-generic", "type.file"
+        content_type = ""
+        size = max(0, int(hit.size))
+    try:
+        uri = p.as_uri()
+    except ValueError:
+        uri = f"file://{hit.path}"
+    return fs.FileEntry(
+        name=name,
+        display_name=name,
+        uri=uri,
+        path=str(hit.path),
+        is_dir=is_dir,
+        is_hidden=name.startswith("."),
+        size=size,
+        mtime=float(hit.mtime),
+        content_type=content_type,
+        icon_name=icon_name,
+        type_key=type_key,
+    )
+
+
+def _merge_search_entries(
+    primary: Sequence[fs.FileEntry],
+    secondary: Sequence[fs.FileEntry],
+    *,
+    verify_primary_exists: bool = False,
+    limit: int = 500,
+) -> list[fs.FileEntry]:
+    """Deduplicate and merge SQLite indexed hits with live recursive scan entries."""
+    merged: list[fs.FileEntry] = []
+    seen: set[str] = set()
+
+    def _key(entry: fs.FileEntry) -> str:
+        return os.path.normpath(entry.path) if entry.path else entry.uri
+
+    for item in secondary:
+        k = _key(item)
+        if k not in seen:
+            seen.add(k)
+            merged.append(item)
+            if len(merged) >= limit:
+                return merged
+
+    for item in primary:
+        k = _key(item)
+        if k in seen:
+            continue
+        if verify_primary_exists and item.path and not os.path.lexists(item.path):
+            continue
+        seen.add(k)
+        merged.append(item)
+        if len(merged) >= limit:
+            return merged
+    return merged
+
+
 def _build_local_file_entry(de: os.DirEntry[str], xdg: dict[str, Path]) -> fs.FileEntry | None:
     try:
         st = de.stat(follow_symlinks=False)
@@ -1632,7 +1717,15 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             "hard": True,
             "removable": True,
         }
-        self._group_collapsed: set[str] = set()
+        self._group_collapsed: set[str] = set(self._prefs.collapsed_groups)
+
+        # Persistent incremental SQLite search index + throttled user-library warmup
+        self.search_index: Any = None
+        try:
+            self.search_index = _search_idx_mod.SearchIndex()
+            self.search_index.start_background_warmup(xdg=self.xdg)
+        except Exception:
+            self.search_index = None
 
         # Rubber-band marquee drag state
         self._drag_active: bool = False
@@ -1689,6 +1782,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             open_in_new_window=self.open_in_new_window,
             visible_cols=saved_cols,
             group_by=self.group_by,
+            collapsed_groups=sorted(self._group_collapsed),
             folder_type_views=dict(self._folder_type_views),
             search_filenames_only=self.search_filenames_only,
             search_include_subfolders=self.search_include_subfolders,
@@ -1762,6 +1856,12 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self.thumbnailer.shutdown()
         except Exception:
             pass
+        if getattr(self, "search_index", None) is not None:
+            try:
+                self.search_index.close()
+            except Exception:
+                pass
+            self.search_index = None
 
     def _on_window_close(self, *_args: Any) -> bool:
         self._save_prefs_now()
@@ -2266,7 +2366,18 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             except Exception:
                 pass
 
-    def _on_fs_changed(self, *_args: Any) -> None:
+    def _on_fs_changed(self, *args: Any) -> None:
+        idx = getattr(self, "search_index", None)
+        if idx is not None and len(args) >= 4:
+            try:
+                f1, f2, ev = args[1], args[2], args[3]
+                p1 = f1.get_path() if f1 is not None and hasattr(f1, "get_path") else None
+                p2 = f2.get_path() if f2 is not None and hasattr(f2, "get_path") else None
+                ev_name = getattr(ev, "value_nick", None) or str(ev)
+                if p1:
+                    idx.handle_fs_event(str(ev_name), p1, p2)
+            except Exception:
+                pass
         if self._reload_timer_id:
             return
         self._reload_timer_id = GLib.timeout_add(180, self._deferred_reload)
@@ -2384,6 +2495,18 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                 loaded = fs.list_directory(target_uri, show_hidden=show_hid)
             except Exception:
                 loaded = []
+            idx = getattr(self, "search_index", None)
+            if idx is not None and not cancel_ev.is_set() and not self._destroyed:
+                try:
+                    local_dir = Gio.File.new_for_uri(target_uri).get_path() if target_uri.startswith("file://") else None
+                    if local_dir:
+                        idx.upsert_directory_entries(
+                            local_dir,
+                            loaded,
+                            prune_missing=show_hid,
+                        )
+                except Exception:
+                    pass
             if not cancel_ev.is_set() and not self._destroyed:
                 GLib.idle_add(_deliver, loaded)
 
@@ -2617,21 +2740,46 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         gen = self._search_gen
         cancel_ev = threading.Event()
         self._search_cancel_event = cancel_ev
-        # Immediate first-level pass so instant matches appear with zero perceived latency
-        self._search_results = [e for e in self.entries if matches_search_query(e, query)]
+        show_hid = self.show_hidden
+        xdg_snap = dict(self.xdg)
+        idx = getattr(self, "search_index", None)
+
+        # Phase 1 (<50ms): Instant SQLite indexed hits merged with direct folder matches
+        immediate_local = [e for e in self.entries if matches_search_query(e, query)]
+        indexed_entries: list[fs.FileEntry] = []
+        if idx is not None:
+            try:
+                hits = idx.query(
+                    query.raw,
+                    root_dir=cur_p,
+                    show_hidden=show_hid,
+                    limit=500,
+                )
+                indexed_entries = [_indexed_entry_to_file_entry(h, xdg_snap) for h in hits]
+            except Exception:
+                indexed_entries = []
+
+        self._search_results = _merge_search_entries(
+            indexed_entries,
+            immediate_local,
+            verify_primary_exists=False,
+            limit=500,
+        )
         self._apply_filter_and_sort()
         self._render_file_view()
         self._update_details_pane()
         self._start_addr_scan_progress()
         self._sync_refresh_stop_button()
 
-        show_hid = self.show_hidden
-        xdg_snap = dict(self.xdg)
-
         def _deliver(batch: list[fs.FileEntry], _visited: int, done: bool) -> bool:
             if self._destroyed or self._search_gen != gen or cancel_ev.is_set():
                 return False
-            self._search_results = batch
+            self._search_results = _merge_search_entries(
+                indexed_entries,
+                batch,
+                verify_primary_exists=done,
+                limit=500,
+            )
             self._apply_filter_and_sort()
             self._render_file_view()
             self._update_details_pane()
@@ -2642,7 +2790,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             return False
 
         def _worker() -> None:
-            scan_directory_recursive(
+            live_hits = scan_directory_recursive(
                 cur_p,
                 query,
                 show_hidden=show_hid,
@@ -2650,6 +2798,19 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                 cancel_event=cancel_ev,
                 on_batch=lambda items, vis, done: GLib.idle_add(_deliver, items, vis, done),
             )
+            if idx is not None and not cancel_ev.is_set() and not self._destroyed:
+                try:
+                    for item in live_hits[:200]:
+                        if item.path:
+                            idx.upsert_entry(
+                                item.path,
+                                name=item.name,
+                                size=item.size,
+                                mtime=item.mtime,
+                                is_dir=item.is_dir,
+                            )
+                except Exception:
+                    pass
 
         threading.Thread(target=_worker, name="aero7-exp-search", daemon=True).start()
 
@@ -2983,12 +3144,16 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         _views.refresh_file_view_preserving_selection(self, resort=True)
 
     def _set_group_by(self, group_key: str) -> None:
-        if self.group_by == group_key:
+        norm_key = _grouping.normalize_group_by(group_key)
+        cur_norm = _grouping.normalize_group_by(self.group_by)
+        if cur_norm == norm_key and self.group_by == norm_key:
             return
-        self.group_by = group_key
-        self._group_collapsed.clear()
+        self.group_by = norm_key
         self._schedule_save_prefs()
         _views.refresh_file_view_preserving_selection(self, resort=False)
+
+    def _show_group_by_menu(self, anchor: Gtk.Widget) -> None:
+        _menus.show_group_by_popover(self, anchor)
 
     def _copy_text_to_clipboard(self, text: str) -> None:
         display = Gdk.Display.get_default()
@@ -3954,7 +4119,10 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             icon_name=target.icon_name or "document-edit",
         )
 
-    def _show_properties_dialog(self, entry_or_entries: fs.FileEntry | Sequence[fs.FileEntry]) -> None:
+    def _show_properties_dialog(
+        self,
+        entry_or_entries: fs.FileEntry | str | Path | Sequence[fs.FileEntry | str | Path],
+    ) -> None:
         if isinstance(entry_or_entries, (list, tuple)):
             items = list(entry_or_entries)
             if not items:

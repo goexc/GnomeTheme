@@ -1015,19 +1015,30 @@ def populate_sort_submenu(win: Any, sub: Any) -> None:
 
 def populate_group_submenu(win: Any, sub: Any) -> None:
     t = win.i18n.t
+    cur_raw = getattr(win, "group_by", "none") or "none"
+    cur_norm = "date" if cur_raw == "mtime" else cur_raw
     for gkey, lbl_key in (
         ("none", "group.none"),
         ("name", "sort.name"),
-        ("mtime", "sort.modified"),
+        ("date", "sort.modified"),
         ("type", "sort.type"),
         ("size", "sort.size"),
     ):
         sub.add_item(
             t(lbl_key),
             lambda k=gkey: win._set_group_by(k),
-            checked=(win.group_by == gkey),
+            checked=(cur_norm == gkey),
             radio=True,
         )
+
+
+def show_group_by_popover(win: Any, anchor: Gtk.Widget) -> None:
+    """Open standalone Win7 Group by menu with active radio marker (used from CommandBar View menu)."""
+    pop = new_win32_menu(win, anchor, min_width=176)
+    populate_group_submenu(win, pop)
+    anchor.add_css_class("menu-open")
+    pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+    pop.popup_at()
 
 
 def populate_new_submenu(win: Any, sub: Any) -> None:
@@ -1572,8 +1583,9 @@ def show_organize_popover(win: Any, anchor: Gtk.Widget) -> None:
     pop.add_item(t("cmd.select_all"), win._select_all, shortcut="Ctrl+A", sensitive=can_select_all)
     pop.add_separator()
 
-    # 3. Layout submenu (Menu bar / Details / Preview / Navigation) + Folder & Search Options
+    # 3. Layout & Group by submenus + Folder & Search Options
     pop.add_submenu(t("cmd.layout"), lambda sub: populate_layout_submenu(win, sub), icon_name="aero7-cmd-layout")
+    pop.add_submenu(t("cmd.group_by"), lambda sub: populate_group_submenu(win, sub))
     pop.add_item(t("cmd.folder_options"), win._show_folder_options_dialog)
     pop.add_separator()
 
@@ -1653,7 +1665,35 @@ def show_view_slider_popover(win: Any, anchor: Gtk.Widget) -> None:
         )
         mode_btns.append((mode_id, b))
     outer.append(col)
-    pop.set_child(outer)
+
+    # CommandBar View popover footer: separator + Win7 Group by quick radio menu
+    wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    wrap.append(outer)
+    wrap.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+
+    grp_btn = Gtk.Button()
+    grp_btn.add_css_class("aero7-view-mode-row")
+    grp_btn.set_focus_on_click(False)
+    grp_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    grp_lbl = Gtk.Label(label=t("cmd.group_by"), xalign=0.0)
+    grp_lbl.set_hexpand(True)
+    grp_inner.append(grp_lbl)
+    cur_gb = getattr(win, "group_by", "none") or "none"
+    if cur_gb != "none":
+        gb_dot = Gtk.Label(label="●")
+        gb_dot.add_css_class("aero7-section-arrow")
+        grp_inner.append(gb_dot)
+    grp_inner.append(Gtk.Label(label="▸"))
+    grp_btn.set_child(grp_inner)
+
+    def _open_group_from_view(_b: Gtk.Button) -> None:
+        pop.popdown()
+        show_group_by_popover(win, anchor)
+
+    grp_btn.connect("clicked", _open_group_from_view)
+    wrap.append(grp_btn)
+
+    pop.set_child(wrap)
     anchor.add_css_class("menu-open")
     pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
     pop.popup()
