@@ -34,6 +34,93 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [M-99-5 — 99.99% 计划 Phase 5 终验收官（`aero_dwm_v1` v2 向后兼容扩展协议、强制 SSD 策略、全链路事件音效、开源 Qt6/Qt5 Aero7 QSS 严豁免 `potplayer-linux`、照片查看器底部 56px 双 Pass 毛玻璃与双会话全仓零回归）裸金属实测] 2026-12-17
+- **全仓自动化测试金字塔（合计 `629` 项测试全绿，0 失败，0 警告）**：
+  - Rust Workspace `cargo test --workspace --offline`：**`104/104` 全绿（`0.01s`：`92` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 34s` thin-LTO），已安装更新至 `/usr/local/bin/aero7-dwm*` 与 `/usr/local/bin/aero7-dwm-session`；
+  - 预检门禁：`dwm_preflight.py`（45 Rust + 13 GLSL + `aero_dwm_v1.xml` v2 12 reqs/1 evt）与 `preflight.py --scope all --strict-i18n`（70 Py / 5 Shell / 6 Tmpl / 15 CSS / 41 JS / 28 i18n）双双 **`0 err / 0 warn`**；
+  - 根目录 `python -m unittest discover -s tests`：**`373/373` 全绿（`2` 仅限 Linux 沙箱跳过，含新增 `test_m99_1_metrology_and_atlas.py` 与 `test_m99_5_protocol_v2_and_qt_theme.py`，且纯净室双次发包字节级确定性校验通过）**；
+  - 伴生子项目零回归：`potplayer-linux` **`58/58` 全绿**、`wgestures-linux` **`66/66 + 28/28 = 94/94` 全绿**。
+- **150 项 Matrix v2 量化验收（`win7_coverage_report.py --v2 --strict`）**：
+  - 由 M-99-1 起始基线 `75.35%` 稳步推进至 **`97.20%`**（`+21.85pt`，**`implemented=150 / partial=0 / missing=0 / out_of_scope=3`**，六大域全线 `> 96.18%`：`logon_gdm 99.55%`、`dwm_effects 98.09%`、`controls_theme 97.21%`、`native_apps 96.81%`、`start_desktop 96.60%`、`taskbar_tray 96.18%`）。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）双会话终验**：
+  - **`aero7-dwm` v2.0 实拍（照片查看器 + 计算器 + `aero7-dwm-demo` 与 资源管理器 + 控制面板 + 任务管理器）**：实证 `aero_dwm_manager_v1 (v2)` 成功向后兼容广播、照片查看器实时应用 `extend_frame_into_client_area(9, 9, 36, 56)` 呈现底部 56px 真双 Pass 折射毛玻璃控制带、计算器经 v2 掩码精确禁用最大化按钮、Superbar 全员呈现 100% 真实高分辨率 Aero7/BYOA 图标（零字母方块）、任务管理器严守 ADR-0001 L2（Aero7 玻璃外框 + 1:1 Win10 六标签内页），稳态空闲跳帧 `idle_skipped=371/405`；
+  - **GNOME 49 零回归验证（`remote_ops.ps1 -Action deploy -SkipBuild` + `-Action verify`）**：`PASSED (failures=0)`（15/15 GTK4 CSS 0 错 0 警、15/15 核心应用导入 OK、`AeroThemeAtlas` 与开源 `aero7-qt.qss` 落盘、`aero7-glass@aero7-theme` `State: ACTIVE`、`journalctl` 0 JS 报错、既有在线宿主服务零扰动）。
+
+### [M-99-4 — 99.99% 计划 Phase 4（75Hz GPU DWM 动力学 2.0：零模糊晶边 Aero Peek 着色器、连续弧线 Flip 3D + 桌面 3D 卡、175/150/185/210ms 全纹理形变、触边 260ms 水波纹与预览展开、拖离最大化比例还原/垂直拉伸/晃动 Aero Shake）裸金属实测] 2026-12-17
+- **构建与测试门禁（AlmaLinux 10.3 `rustc` + `smithay 0.7.0`）**：
+  - `cargo test --workspace --offline`：**`102/102` 全绿（`0.01s`：`91` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `6` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 30s` thin-LTO）；`dwm_preflight.py`（45 Rust 源码 + **13 枚内嵌 GLSL 着色器**含新 `AERO_PEEK_WIREFRAME_PIXEL_SHADER`）**`0 err / 0 warn`**；
+  - `win7_coverage_report.py --v2 --strict`：由 `91.34%` 跃升至 **`93.75%`**（`+2.41pt`，`implemented=134 / partial=13 / missing=3`，`dwm_effects` 域达 **`92.06%`**）。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）3 场景 KMS 无损与满载压力实测**：
+  - **多窗全 FBO 双 Pass 高斯模糊拖拽压测（`--demo-drag-stress-after-ms 1600`，Explorer + `aero7-dwm-demo`）**：实测持续输出 **`361` 压测帧 = `73.68 FPS`**（`98.8%` 硬件 74.60Hz 满刷，总计 `393` 渲染帧 + `69` 空闲跳帧，零掉帧撕裂）；
+  - **硬件 3D Flip 3D 2.0 实拍（`--open-flip3d-after-ms 2000`，3 窗 + 1 实时桌面 3D 卡）**：实证 `visual_idx` 连续弧线插值、4 卡片真实 `20×20` 应用图标标题与末位 3D 倾斜实时桌面卡；
+  - **Aero Peek 缩略图与零模糊晶边着色器编译/实拍（`--demo-peek-after-ms 1800`）**：实证新 `AERO_PEEK_WIREFRAME_PIXEL_SHADER` 零报错编译并呈现底部毛玻璃实时缩略图预演条。
+
+### [M-99-3 — 99.99% 计划 Phase 3（Scheme I 壳层微交互深度对齐：探出 73px 头像 + 150ms 右栏动态变身 + 开始菜单 Jump List + 任务栏四边停靠/1–3 行调高/超 6 窗列表/225–500ms Hot-Track + 音量 VU 电平/三阶日历缩放/尖角气球 + 桌面 F2 重命名/三档图标 + 锁屏轻松访问）裸金属实测] 2026-12-17
+- **构建与测试门禁（AlmaLinux 10.3 `rustc` + `smithay 0.7.0`）**：
+  - `cargo test --workspace --offline`：**`100/100` 全绿（`0.01s`：`89` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `6` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 33s` thin-LTO）；`dwm_preflight.py`（45 Rust 源码 + 12 GLSL）**`0 err / 0 warn`**；
+  - `win7_coverage_report.py --v2 --strict`：由 `85.44%` 跃升至 **`91.34%`**（`+5.90pt`，`implemented=125 / partial=21 / missing=4`；`logon_gdm` 达 `99.55%`、`start_desktop` 达 `96.60%`、`taskbar_tray` 达 `95.09%`）。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）2 场景 KMS 无损抓图验收**：
+  - **开始菜单 2.0 实拍（`--open-start-menu-after-ms 1800` + `aero7-dwm-demo` + `aero7-explorer`）**：实证 `73×73` 双晶用户头像框自然探出开始菜单上边框 28px、左栏单行居中真实图标与 `▸` Jump List 触发箭头、右栏双蚀刻分隔线与「默认程序」本地化、以及 `aero7-dwm-demo` 标题栏真实 `20×20` 应用图标；
+  - **音量飞出 + 气球通知实拍（`--open-flyout-after-ms volume:1500 --demo-notify-after-ms 1700`）**：实证音量滑轨内置绿色 VU 峰值电平柱与下指尖角语音气球（Balloon Tip），空闲期智能跳帧 `idle_skipped=373/399`。
+
+### [M-99-2 — 99.99% 计划 Phase 2（DWM 物理光学 2.0：非对称 24/12/0px 投影、20px 最大化齐顶三联键、Pressed/Disabled 4 态胶囊、标题栏 20×20 应用图标 + 5 语言系统菜单、Start Orb 250ms 悬停流光与 <16ms 调色监听）裸金属实测] 2026-12-17
+- **构建与测试门禁（AlmaLinux 10.3 `rustc` + `smithay 0.7.0`）**：
+  - `cargo test --workspace --offline`：**`97/97` 全绿（`0.01s`：`86` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `6` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 30s` thin-LTO）；`dwm_preflight.py`（45 Rust 源码 + 12 GLSL）与 `preflight.py --scope all --strict-i18n` 双双 **`0 err / 0 warn`**；
+  - `win7_coverage_report.py --v2 --strict`：由 `81.90%` 跃升至 **`85.44%`**（`+3.54pt`，`implemented=96`）。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）2 场景 KMS 无损抓图验收**：
+  - **多窗叠层光学与投影实拍（Explorer + Backdrop Notepad + `aero7-dwm-demo`）**：实证三窗实时折射（Notepad 失焦毛玻璃透射底层 `aero7-dwm-demo` 蓝字、Explorer 活动毛玻璃折射 Notepad 内容），Active `24px` 非对称下沉外投影与 Backdrop `12px` 轻投影层次分明，失焦 Notepad 标题 `DTT_GLOWSIZE` 白雾光晕清晰锐利，62px Start Orb 自然向上探出 Superbar 上沿 4px（`idle_skipped=388/433`）；
+  - **最大化烟熏暗蓝玻璃实拍（`aero7-dwm-demo --demo-maximize-after-ms 1800`）**：实证 `0px` 圆角、`0px` 侧边外框、`0px` 投影、顶部 `20px` 齐顶三联键（含双层还原方框 `❐` 与猩红关闭键）及底栏同步转入 Win7 最大化烟熏毛玻璃（`idle_skipped=356/405`）。
+
+### [M-99-1 — 99.99% 计划 Phase 1（Metrology v2 计量引擎 + 150 项 Matrix v2 + 双轨 AeroThemeAtlas + 合成器真实图标/精灵/ClearType 120 DPI 字体）裸金属实测] 2026-12-17
+- **构建、单元测试与全仓零回归门禁（AlmaLinux 10.3 `rustc` + `smithay 0.7.0` + Python 3.12/3.14）**：
+  - `cargo test --workspace --offline`：**`96/96` 全绿（`0.01s`：`85` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `6` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 31s` thin-LTO），已安装更新至 `/usr/local/bin/aero7-dwm`；
+  - 预检与本地套件：`dwm_preflight.py`（44 Rust 源码 + 12 GLSL 着色器）与 `preflight.py --scope all --strict-i18n` 双双 **`0 err / 0 warn`**；新增 `tests/test_m99_1_metrology_and_atlas.py` **7/7 通过**；洁净发包 `packaging/build_release.py` 更新 `ALLOWED_ATLAS_PNGS`（严格排除 BYOA `dwm_atlas.png` 且校验 `source_mode == "clean-room"`），确定性双次归档测试全绿；
+  - `win7_coverage_report.py --v2 --strict`（150 项原子能力矩阵 + 30 黄金场景 + 12 组动效基准）：由 `75.35%` 跃升至 **`81.90%`**（`+6.55pt`，missing 由 15 项收敛至 7 项）；
+  - GNOME 49 零回归：`remote_ops.ps1 -Action deploy -SkipBuild` 落地 `~/.local/share/aero7-glass/atlas/`（混合双轨 BYOA+净室回退），`remote_ops.ps1 -Action verify` **`PASSED (failures=0)`**（15/15 GTK4 CSS 0 错 0 警、15/15 应用模块通过、扩展 `ACTIVE 1.8.0 (10)`、0 JS ERROR），全部受保护宿主机在线服务全程 `active` 零扰动。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）3 场景 KMS 无损抓图验收**：
+  - **桌面与 Superbar**：`aero7-dwm` 成功加载 `~/.local/share/aero7-glass/atlas/reflection.png`（`830×55`）与全部 3 态真实 Start Orb 精灵；桌面 4 枚系统图标渲染真实 `48×48` Aero7/BYOA 图标与 ClearType 120 DPI 锐利中文字体；Superbar 固定/运行槽位全量渲染真实 `32×32` 应用图标（清零单字母色块），右下角系统托盘切换真实 `20×20` 白底矢量精灵；空闲 VBlank 跳过 **`412/417`（98.8%）**；
+  - **开始菜单 + `aero7-explorer` / `aero7-notepad`**：左栏 8 项固定应用全部渲染真实 `32×32` 图标，右栏用户头像叠合真实 `user_avatar_frame.png` 透明水晶画框；Explorer `aero_dwm_v1` `top=75px` 无缝扩展玻璃与失焦 Notepad 中性无红关闭键同时渲染稳定（`idle_skipped=390`）；
+  - **时钟日历飞出**：完整渲染 `AeroThemeAtlas` `136×136` `clock_dial.png` 瓷白钟面、实时时/分/红秒针与 ClearType 120 DPI 中文月历（`idle_skipped=380`）。
+
+### [M-DWM-5 视觉保真深度精修 — 主线 A（毛玻璃物理光学/双极反光/标题与三联键光晕/最大化深色玻璃）+ 主线 B（3D 透视开关窗/任务栏对准最小化/Snap 水波纹）裸金属实测] 2026-12-17
+- **构建、单元测试与全仓零回归门禁（AlmaLinux 10.3 `rustc` + `smithay 0.7.0`）**：
+  - `cargo test --workspace --offline`：**`91/91` 全绿（`0.01s`：`80` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `6` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 28s` thin-LTO）；`dwm_preflight.py`（42 Rust 源码 + 12 嵌入式 GLSL 着色器）与 `preflight.py --scope all --strict-i18n` 双双 **`0 err / 0 warn`**；本地 Python 回归套件全绿；净室边界零违规（`os/` 与 `*.iso` 已纳入 `.gitignore`，本地 BYOA 皮肤资产仅运行时按需探测 `~/.local/share/aero7-glass/byoa-dwm/`，未进仓任何微软二进制或闭源贴图）。
+- **主线 A — Win7 SP1 毛玻璃光学与质感量化对照（裸金属 GTX 750 Ti / `2560×1440 @ 74.598Hz`, Scale `1.0`）**：
+  - **2-Pass 13-tap 硬件双线性可分离高斯模糊替代 3-Pass Dual-Kawase**：
+    - Active 窗口模糊核 PSF：由旧版 `FWHM=27px / σ_moment=11.47px`（过糊 3.24×）精准收敛至 **`FWHM=9px / σ_moment=3.68px`**（Win7 SP1 真源实测 `FWHM=8px / σ_moment=3.54px`，仅差 `+0.14px / 3.9%`）；
+    - Backdrop 失焦窗口模糊核 PSF：**`σ_moment=2.98px`**（Win7 SP1 真源实测 `3.01px`，误差仅 `-0.03px / 1.0%`）；
+  - **Win7 4 参数物理着色方程（`BlurBalance` + `AfterglowBalance` + `ColorBalance` + `ReflectionIntensity`）与全屏双极性 `\` 60° 斜向反光**：
+    - Active 白底玻璃 RGB 实测 **`(180.12, 212.63, 245.03)`** vs Win7 SP1 真源 `(179.84, 214.02, 246.88)`（单通道最大偏差仅 `1.85/255 = 0.72%`）；Active RGB 透射率 `(0.610, 0.719, 0.827)` 完整还原蓝通道高透非对称特征（vs Win7 `(0.631, 0.743, 0.852)`，误差 `~2.1–2.5%`）；
+    - Backdrop 失焦白底玻璃实测 **`(249.09, 249.09, 249.09)`** vs Win7 SP1 真源 `(249.96, 249.96, 249.96)`（误差 `0.34%`），RGB 透射率 `(0.920, 0.912, 0.901)`（vs Win7 `(0.935, 0.927, 0.915)`，误差 `<1.5%`）；
+  - **细节质感实机 2K 无损抓图验收**：全屏 UV 映射消除斜纹回卷接缝与底边拉伸，白底外阴影边缘平滑截断零方框残影；标题栏升级为 `3×3` 微膨胀 + 2-Pass 可分离高斯白色柔雾云（`DTT_GLOWSIZE` 质感，纯黑背景清晰锐利）；三联键升级为半透水晶按键 + 无裁切外扩柔光晕；最大化切换深邃暗蓝玻璃 + 0px 贴边 + 双层矩形还原图标 `❐`；任务栏启用本地 BYOA 3 态真 Start Orb（净室回退内置）。
+- **主线 B — 窗口 3D 透视微倾动效与裸金属性能遥测（GTX 750 Ti / `2560×1440 @ 74.598Hz`）**：
+  - 新增 `WINDOW_ANIM_3D_TEX_SHADER` 3D 透视 X 轴微倾投影与 `768×480` 含玻璃框快照关闭幽灵（`Opening 230ms` / `Closing 195ms` / `MinimizeGlide 230ms` 精准飞向真实 Superbar 槽位 / `RectMorph 210ms` / `SNAP_RIPPLE_PIXEL_SHADER 320ms` 贴边蓝玻璃水波纹）；
+  - **单窗空闲态**：GPU 利用率 **`0%`**（`196/220` VBlank 空闲跳过，稳态跳过率 `100%`）、总显存 **`247 MiB / 2048 MiB`**（相对 GNOME 49 VT2 基线 `156 MiB` 仅增 **`+91 MiB`**）；
+  - **5 窗并发满刷拖拽压测**（2 枚全玻璃 Sheet-of-Glass + 2 枚扩展玻璃窗口 + 实时 3D XWayland `glxgears`，全窗同步开启可分离高斯模糊与双极反光叠加）：`glxgears` 实测 **`74.20–74.24 FPS`**、`aero7-dwm` 5 窗同拖实测 **`72.99–73.02 FPS`**、峰值 GPU 利用率仅 **`33%`**、峰值总显存 **`278 MiB / 2048 MiB`**（远低于 `450 MiB` 门禁，因省去 Dual-Kawase `W/4` 与 `W/8` 级联贴图，显存占用反而较旧版更低）；全部受保护宿主机在线服务全程 `active` 零扰动。
+
+### [M-DWM-5 (`v1.1` 真实日用加固期 — P0/P1 全项代码落地、裸金属 31 协议线缆/真 XCursor/真 PipeWire 节点 67/XWayland OR 弹窗实机验收)] 2026-12-17
+- **构建与全仓回归门禁（AlmaLinux 10.3 `rustc 1.97.1` + `smithay 0.7.0`）**：
+  - `cargo test --workspace --offline`：**`89/89` 全绿（`0.00s`：`78` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `6` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 27s` thin-LTO），全套产物同步部署至 `/usr/local/bin/aero7-dwm*`、`/usr/local/bin/xdg-desktop-portal-aero7` 与 `/usr/local/bin/aero7-dwm-session`；
+  - Linux 端 `aero7-dwm/tests`：**`56/56` 全绿（0 跳过，`0.484s`）**；`dwm_preflight.py` 与 `preflight.py --scope all --strict-i18n` 双双 **`0 err / 0 warn`**；GNOME 49 裸金属 `verify`：**`PASSED (failures=0)`**。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）`v1.1` P0/P1 逐项真机验证**：
+  1. **Wayland 31 项全局协议实时在线**：`libwayland-client.so.0` 线缆枚举实证新增 3 项关键日用协议——**`wp_cursor_shape_manager_v1 (v2)`**、**`zwp_virtual_keyboard_manager_v1 (v1)`** 与 **`zwlr_output_manager_v1 (v4)`**（总计 **31** 项全局协议）；
+  2. **真 XCursor & 客户端光标渲染（Track H1）**：零依赖 XCursor 解析器实机加载 `/usr/share/icons/Aero7-Cursors/cursors`（113 枚，支持 `64×64` 硬件光标平面填充、客户端 `Surface`/`Hidden`/`Named` 及 SSD 8 向缩放覆盖），2K 无损抓图视觉确认真实 Win7 Aero 白黑描边带阴影指针；
+  3. **Popup Grab / 命中修复 / 快捷键安全 / IME / XWayland（Tracks H2–H4）**：落地 `XdgShellHandler::grab` 点外关闭、修复 `client_surface_under` 跳过最小化窗并支持未裁切弹窗与 `wlr-layer-shell`、移除 `Win+Q`/`Win+Esc` 误杀与 `Alt+Enter` 抢占、接入 libinput 鼠标/触控板动态配置；`aero7-dwm-session` 修正为按 `fcitx5`/`ibus-wayland`/`ibus` 智能选型并延后至 Wayland/XWayland 套接字就绪后拉起 Polkit/IME 根除竞态；XWayland 实测主窗 + `OverrideRedirect` 弹窗无焦点抢夺（`xid=4194305/4194306`）、`glxgears` 实测 `72.8–74.2 FPS`（`17% GPU / 259 MiB VRAM / 23°C`）；
+  4. **真 DRM 热插拔 / CRTC 开关屏 / DPMS / 真 PipeWire ScreenCast（Tracks H5–H6）**：落地 `UdevEvent::Changed` 动态连接器增删、`Win+P` 真实 CRTC 启停、`zwlr_output_manager_v1` 运行时切模与硬件 DPMS 息屏唤醒；实机修复 `xdg-desktop-portal-aero7` ScreenCast `close()` 管道锁死锁并切至 RAM `/dev/shm` + `queue leaky=downstream` + `wpctl status -n` 发现，实测返回**真实 PipeWire `Video/Source` 节点 ID `67`（`real=True`、`feeder_alive=true`）**，退出后 **`0` 残留 `gst-launch-1.0` 进程、`0` 残留 `/dev/shm` 文件**；5 项宿主机受保护在线服务全程 `active`，GDM `/usr/share/wayland-sessions/aero7-dwm.desktop` 已就绪待真人登录实测。
+
+### [M-DWM-4 收口复核 — `aero7-dwm v1.0.0` 裸金属 57.5 分钟长时程 6 路异构烤机（提前收口留痕，全门禁 PASS）] 2026-12-17
+- **测试配置**：物理机裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`），`aero7-dwm-soak --duration-secs 14400 --sample-interval-secs 30` 并发运行 6 路异构客户端（`aero7-explorer` + `aero7-control-panel` + `aero7-taskmgr` + `aero7-notepad` + XWayland 3D `glxgears` + `aero7-dwm-demo`）与中段真实 Portal 2K GPU 截屏自检，持续运行 **`3,452s`（57.5 分钟 / `115` 组采样）** 后按维护窗指令提前收口并执行 `--analyze-csv` 官方门禁分析：
+  - **长跑内存与零泄漏表现**：全段基线至终态 RSS 漂移 **`2.5758%`**（`152,188 → 156,108 KiB`，优于 `≤ 5.0%` 门禁）；其中在 `t=1454s` 首次触发 `xdg-desktop-portal-aero7 --self-test-screenshot`（实测直出 `1.25 MiB` 无损 2K PNG，PASS）引起 NVIDIA 驱动一次性读回缓冲分配（`+3,860 KiB` RSS / `+15 MiB` VRAM），此后 **`t=1484s → 3452s` 连续 33 分钟内 RSS 仅波动 `+60 KiB`（`0.038%`）、VRAM 恒定 `300.0 MiB`（`+0 MiB`）**，证实长时间运行零内存/显存泄漏；
+  - **显存、句柄、GPU 与帧率**：峰值 VRAM **`300.0 MiB / 2048 MiB`**（均值 `292.87 MiB`，远低于 `≤ 450 MiB` 门禁）、句柄 FD 稳定 `124–128`（峰值 `130`，零泄漏）、GPU 均值 `23.1%`（峰值 `25%`、`P0`、`29–30°C`）、XWayland `glxgears` 57 分钟全程稳锁 **`73.7–74.3 FPS`**；
+  - **稳定性与业务零干扰**：`0` 崩溃、`exit_code=0`，全部 5 项宿主机受保护在线服务 `115/115` 次采样保持 `active`，结束切回 `tty2` 后 GNOME 49（`aero7-glass@aero7-theme State: ACTIVE`）无损恢复；随后正式启动 **`M-DWM-5 (v1.1)` 真实日用加固期**。
+
 ### [M-DWM-4 (Milestone GA) — `aero7-dwm v1.0.0` Win7 SP1 物理光学反演终验（0.05% 误差）、5 窗同拖满刷 73.86 FPS、60fps 双机 Filmstrip、对称安装器与 EL10 RPM 验收] 2026-12-17
 
 #### 1. 构建、测试金字塔、EL10 RPM 与全仓零回归门禁（`aero7-dwm v1.0.0` GA）

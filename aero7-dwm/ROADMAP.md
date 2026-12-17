@@ -1,6 +1,6 @@
 # `aero7-dwm` 正式开发路线图（精简 2A — Master Roadmap）
 
-> **当前基线**：**`v1.0.0`（M-DWM-4 Milestone GA 日用生产级发布与裸金属双机终验全线通关）** ｜ **更新日期**：2026-12-17  
+> **当前基线**：**`v2.0.0`（M-DWM-4 GA + M-DWM-5 日用加固 + 99.99% 复刻专项 `M-99-1 → M-99-5` 全线通关，150 项 Matrix v2 `150/150` 全量落地）** ｜ **更新日期**：2026-12-17  
 > **架构锁依据**：[ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + **方案 I：合成器内模块化 Rust 壳层 + 共享 22 MiB FBO**）、[ADR-0003](../docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）  
 > **目标平台**：裸金属 **AlmaLinux 10.3**（`Rust 1.97.1` / `Smithay 0.7+` / `GLES 3.2` / `XWayland 24.1.9` / **NVIDIA GTX 750 Ti `580+`** @ `2560×1440 @ 74.6Hz` Scale `1.0`）  
 > **关联文档**：[../ROADMAP.md](../ROADMAP.md) ｜ [../docs/DEVELOPMENT_CHARTER.md](../docs/DEVELOPMENT_CHARTER.md) ｜ [../docs/PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)
@@ -86,6 +86,32 @@
 
 - [x] **Track D1（Win7 SP1 双机全量光学 & 60fps 动效终验）**：升级 `AERO_GLASS_FRAME_TEX_SHADER` 落地 Win7 SP1 逐通道光学物理反演公式与 `aero7-dwm-demo --sheet-of-glass`；裸金属 GTX 750 Ti 实测激活态透射误差 **`0.05%`**（均 α 误差 `0.00%`）、失焦态透射误差 **`0.09%`**（均 α 误差 `0.08%`）；完成 `visual_diff.py` 静态与 60fps 最大化双机 Filmstrip 对比、5 窗同时拖动全开 FBO 毛玻璃 **`73.86 FPS`** 零降载实测，并升级 [WIN7_AERO_COVERAGE_MATRIX.md](../docs/WIN7_AERO_COVERAGE_MATRIX.md) & [win7_aero_matrix.json](../docs/win7_aero_matrix.json) 为双会话口径（GNOME 49 `96.19%` / `aero7-dwm v1.0.0` **`98.07%`**）。
 - [x] **Track D2（无损安装器、EL10 RPM、CI 与发布收口）**：扩展 `src/scripts/install.sh` 与 `src/scripts/uninstall.sh` 支持 `--with-aero7-dwm` / `--remove-aero7-dwm`（含 `--aero7-dwm-src/prefix/sysdir` 非 root 沙箱覆盖，11 项产物完全对称安装/回滚，零触碰 `gnome-portals.conf`）；新增原生 Rust EL10 RPM Spec [packaging/aero7-dwm.spec](../packaging/aero7-dwm.spec)（实机 `rpmspec -q` 0 错）、更新 [packaging/README.md](../packaging/README.md)、在 [.github/workflows/ci.yml](../.github/workflows/ci.yml) 新增 `aero7-dwm` 全栈构建/单测/沙箱作业、新增 [tests/test_m_dwm4_ga_release.py](../tests/test_m_dwm4_ga_release.py) 并正式发布 [docs/RELEASE_NOTES_aero7_dwm_v1.0.md](../docs/RELEASE_NOTES_aero7_dwm_v1.0.md)。
+
+---
+
+### M-DWM-5（`v1.1` 真实日用加固期 / Daily-Driver Hardening） — `✅ P0/P1 代码与裸金属硬件验证全部通关（2026-12-17），GDM 会话已就绪待真人日用实测`
+
+> **实测验收摘要**：`cargo test --workspace --offline` **`89/89` 全绿（0 警）**、`cargo build --release --bins` **0 错 0 警**、Linux `aero7-dwm/tests` **`56/56` 全绿（0 跳）**、GNOME 49 `verify` **`failures=0`**；裸金属 GTX 750 Ti 实证 **31 项 Wayland 全局协议**（新增 `wp_cursor_shape_manager_v1 v2` / `zwp_virtual_keyboard_manager_v1 v1` / `zwlr_output_manager_v1 v4`）、真实 `Aero7-Cursors` XCursor 渲染、XWayland OR 弹窗与 `72.8–74.2 FPS` (`259 MiB VRAM`)、RAM `/dev/shm` + 真实 PipeWire `Video/Source` 节点 ID `67` (`real=True`) 与 `0` 进程/`0` 内存文件残留，详录见 [PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)。
+
+- [x] **Track H1（P0 — 真光标系统：`render/cursor.rs` + `render/mod.rs`）**：落地零依赖二进制 XCursor 解析器（自动读取 `Aero7-Cursors` / `Large` / `XL` / `Adwaita` 并按 `64×64` 硬件光标平面填充）、`wp_cursor_shape_manager_v1 (v2)`、完整 `CursorImageStatus`（`Hidden` / 客户端 `Surface` 含 hotspot / `Named`）及 8 向 SSD 缩放边框光标覆盖，2K 裸金属抓图视觉核验通过。
+- [x] **Track H2（P0 — Popup Grab、指针命中修复与快捷键/输入法防误杀：`protocols/handlers.rs` + `input.rs` + `backend/udev.rs`）**：落地真实 `XdgShellHandler::grab()` 点外关闭弹窗；修复 `client_surface_under()` 跳过最小化窗穿透底层窗、支持未裁切弹窗与 `wlr-layer-shell` 命中；移除 `Win+Q` / `Win+Esc` 误杀整会话与 `Alt+Enter` 抢占；新增 Superbar 中键开新窗及 libinput 鼠标加速/自然滚动/左右手/触控板轻触动态同步。
+- [x] **Track H3（P0 — 中文输入法全链路与会话启动时序：`state.rs` + `input.rs` + `protocols/handlers.rs` + `packaging/aero7-dwm-session`）**：新增 `zwp_virtual_keyboard_manager_v1 (v1)`、在 `input.rs` 保护 `input_method().keyboard_grabbed()` 不劫持 `Super+Space`、`focus_changed` 防重复 `leave`；重构 `aero7-dwm-session` 智能区分 `fcitx5`/`ibus-wayland`（Wayland）与 stock EL10 `ibus`（D-Bus/portal），并改为在 `WAYLAND_DISPLAY` + `DISPLAY` 就绪后由 `launch_session_autostarts_once()` 拉起 Polkit 与 IME 守护进程。
+- [x] **Track H4（P0 — XWayland 日用生态加固：`xwayland.rs`）**：落地 8 向 `resize_request`、Override-Redirect 弹窗恒定置顶且不抢焦点、ICCCM `transient_for` 模态居中与 `WM_NORMAL_HINTS` 最小/最大尺寸约束，以及 XWayland 异常退出指数退避自动重建（最多 5 次）；裸金属实测 X11 主窗 + OR 弹窗映射与 `74 FPS` 稳定通过。
+- [x] **Track H5（P1 — 真 DRM 热插拔、CRTC 开关屏、DPMS 息屏、输出管理与动态 XKB：`protocols/output_mgmt.rs` + `backend/udev.rs` + `wm/layout.rs` + `state.rs`）**：新增完整 `zwlr_output_manager_v1 (v4)` 服务端、动态 `UdevEvent::Changed` 连接器扫描与 `DrmSurface` 增删 + 孤立窗口迁移、`Win+P` 真实 CRTC 启停与 DPMS 硬件息屏/按键唤醒、及 GSettings/TOML 动态 XKB 布局与重复率热重载。
+- [x] **Track H6-A（P1 — PipeWire 真节点录屏流与死锁修复：`scripts/xdg-desktop-portal-aero7.py` + `tests/test_portal_aero7.py`）**：升级 ScreenCast 至 RAM `/dev/shm` 帧缓存（零磁盘落盘）+ `queue max-size-buffers=2 leaky=downstream` + `pw-dump`/`wpctl status -n` 真 PipeWire 节点发现，并修复裸金属实测发现的 `SessionManager.close()` `BufferedWriter` 管道死锁；实测返回真实 PipeWire 节点 `67 (real=True)` 且退出 `0` 残留。
+- [ ] **Track H6-B（真人 GDM 登录主力日用回归 — 需用户现场操作）**：所有 v2.0 二进制、`/usr/local/bin/aero7-dwm-session` 与 `/usr/share/wayland-sessions/aero7-dwm.desktop` 已安装就绪，注销至 GDM 选 `Aero7 DWM (Win7 Glass)` 登录后按实际办公/输入法/浏览器/影音场景执行真人日用体验并记录反馈。
+
+---
+
+### M-99（`v2.0` 99.99% Win7 Aero Glass 极致复刻专项：`M-99-1 → M-99-5`） — `✅ 五阶段全线交付并在裸金属 GTX 750 Ti 验收通关（2026-12-17）`
+
+> **实测验收摘要**：`cargo test --workspace --offline` **`104/104` 全绿（0 警）**、`cargo build --release --bins` **0 错 0 警**、根目录 Python **`373/373` 全绿**、`potplayer-linux` **`58/58`**、`wgestures-linux` **`94/94`**；150 项 [win7_aero_matrix_v2.json](../docs/win7_aero_matrix_v2.json) 达成 **`150/150 implemented`（0 partial / 0 missing，加权 `97.20%`）**；裸金属 GTX 750 Ti 2K 实测拖拽满载 **`73.68 FPS`**、空闲跳帧 `idle_skipped=371/405`，GNOME 49 `verify` **`failures=0`**，详录见 [PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)。
+
+- [x] **M-99-1（计量 v2 + 双轨 `AeroThemeAtlas` + 真实图标/精灵/ClearType 120 DPI）**：升级 `visual_diff.py`（CIE ΔE2000 / MS-SSIM / Sobel Edge IoU / DTW / AFI）与 150 项 Matrix v2；新增 `src/assets/generators/atlas.py`、BYOA `--compile-atlas` 与 `packaging/build_release.py` 洁净室白名单；落地 `shell/icon_theme.rs`、`shell/atlas.rs` 与 ClearType 120 DPI `shell/cairo_util.rs`，清除全部合成器彩色字母方块。
+- [x] **M-99-2（DWM 物理光学 2.0 & 窗口系统菜单）**：落地非对称 `24/12/0px` 外投影、最大化 `20px` 齐顶三联键、`u_btn_state` 四态（Normal/Hover/Pressed/Disabled）3D 凹面胶囊、标题栏左侧 `20×20` 真实应用图标、5 语言 Win7 窗口系统菜单（`shell/window_menu.rs`）、`<16ms` `dconf` 零子进程 `mtime` 监听、探出 4px Start Orb 与失焦标题清晰度精修。
+- [x] **M-99-3（Scheme I 壳层微交互深度对齐）**：落地探出 28px 的 `73×73` 双晶用户头像 + 150ms 右栏悬停动态变身 + 左栏单行居中与 `▸` Jump List 展开；Superbar 四边停靠（底/顶/左/右）、1–3 行解锁调高、超 6 窗竖排紧凑列表、225/500ms 主色 Hot-Track 聚光灯；音量绿色 VU 电平柱与松手音效、三阶缩放日历、尖角气球通知、桌面 `F2` 内联重命名与三档尺寸/排序、锁屏交互式轻松访问模态框。
+- [x] **M-99-4（75Hz GPU DWM 动力学 2.0）**：新增零模糊纯透明晶边 `AERO_PEEK_WIREFRAME_PIXEL_SHADER`；校准 `175ms` 3D 打开 / `150ms` 关闭快照残影 / `185ms` 全纹理最大化与还原形变 / `210ms` 最小化飞入；实现光标中心 `260ms` 触边水波纹与 `170ms` 预览平滑展开、拖离最大化按 `cursor_ratio_x` 还原、上下 SSD 边框双击垂直拉伸、鼠标晃动 `AeroShakeDetector` 与连续弧线 `Flip3dState::visual_idx`（含实时桌面 3D 卡）。
+- [x] **M-99-5（`aero_dwm_v1` v2 扩展协议、生态适配与双会话终验）**：升级 `aero_dwm_v1.xml` 至向后兼容 **v2**（6 项新请求：三联键掩码/自定义图标/任务栏进度/角标叠加/橙光闪烁/缩略图裁剪）并同步 Rust 服务端与 Python `aero7_dwm_bridge.py` / `aero7_window.py`；落地全局强制 SSD 策略（`should_force_ssd_for_app_id`）、浏览器/Electron Wayland SSD 环境变量、全链路非阻塞音效、开源洁净 `src/themes/qt/aero7-qt.qss`（严格豁免 `potplayer-linux`）与照片查看器底部 56px 真双 Pass 毛玻璃控制带（`dwm_extended_margins=(9,9,36,56)`）。
 
 ---
 
