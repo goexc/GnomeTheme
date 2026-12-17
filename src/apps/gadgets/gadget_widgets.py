@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -68,7 +69,10 @@ from common.aero7_window import (  # noqa: E402
     select_folder_dialog,
 )
 from gadgets_core import (  # noqa: E402
+    CLOCK_FACE_COUNT,
     CPU_STYLE_COUNT,
+    CURRENCY_ORDER,
+    DEFAULT_CURRENCY_RATES,
     DEFAULT_FEED_HEADLINES,
     DEFAULT_SLIDESHOW_INTERVAL,
     DEFAULT_WEATHER_FORECAST,
@@ -77,8 +81,14 @@ from gadgets_core import (  # noqa: E402
     SLIDESHOW_INTERVALS,
     STICKY_NOTES_PATH,
     GadgetsConfig,
+    PicturePuzzleState,
     SlideShowDeck,
+    convert_currency,
+    default_dwm_portal_socket,
     default_pictures_dir,
+    dwm_portal_get_window_geometry,
+    dwm_portal_move_window,
+    format_currency_amount,
     format_weather_temp,
     load_json_safe,
     normalize_slideshow_interval,
@@ -86,11 +96,12 @@ from gadgets_core import (  # noqa: E402
     resolve_slideshow_dir,
     save_json_atomic,
     scan_image_folder,
+    should_enable_dwm_blur_behind,
     snap_gadget_position,
 )
 
-CLOCK_FACE_COUNT = 8
 GADGET_OPACITY_LEVELS: tuple[int, ...] = (20, 40, 60, 80, 100)
+GADGETS_APP_ID = "org.aero7.Gadgets"
 
 SHELL_BRIDGE_BUS_NAME = "org.gnome.Shell"
 SHELL_BRIDGE_ALT_BUS_NAME = "org.aero7.ShellBridge"
@@ -352,6 +363,27 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "wshort.4": "Fr",
         "wshort.5": "Sa",
         "wshort.6": "Su",
+        "gadget.puzzle.name": "Picture Puzzle",
+        "gadget.puzzle.desc": "Slide the 4×4 scenic tiles into place to complete the picture.",
+        "gadget.puzzle.kw": "puzzle game tiles picture slide 4x4",
+        "gadget.currency.name": "Currency",
+        "gadget.currency.desc": "Convert between major world currencies offline with instant swap.",
+        "gadget.currency.kw": "currency money exchange rate converter usd eur jpy cny",
+        "tip.larger_size": "Larger size",
+        "tip.smaller_size": "Smaller size",
+        "tip.options": "Options",
+        "weather.options_title": "Weather Options",
+        "weather.city_lbl": "Location:",
+        "weather.unit_lbl": "Temperature:",
+        "feeds.options_title": "Feed Headlines Options",
+        "feeds.url_lbl": "RSS/Atom URL or local file:",
+        "feeds.url_hint": "Leave blank to use ~/.config/aero7-feeds.xml",
+        "puzzle.shuffle": "Shuffle",
+        "puzzle.hint": "Hint",
+        "puzzle.solved": "Solved!",
+        "puzzle.moves": "Moves: {n}",
+        "currency.swap": "Swap currencies",
+        "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
     "zh-CN": {
         "gallery.title": "桌面小工具",
@@ -516,6 +548,27 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "wshort.4": "五",
         "wshort.5": "六",
         "wshort.6": "日",
+        "gadget.puzzle.name": "图片拼图",
+        "gadget.puzzle.desc": "滑动 4×4 风景拼块还原完整图片，支持提示与计时。",
+        "gadget.puzzle.kw": "拼图 游戏 图片 滑动 4x4 puzzle",
+        "gadget.currency.name": "货币",
+        "gadget.currency.desc": "使用内置离线汇率即时换算主要货币，支持一键互换。",
+        "gadget.currency.kw": "货币 汇率 换算 美元 人民币 日元 欧元 currency",
+        "tip.larger_size": "放大尺寸",
+        "tip.smaller_size": "缩小尺寸",
+        "tip.options": "选项",
+        "weather.options_title": "天气选项",
+        "weather.city_lbl": "位置:",
+        "weather.unit_lbl": "温度单位:",
+        "feeds.options_title": "源标题选项",
+        "feeds.url_lbl": "RSS/Atom 网址或本地文件:",
+        "feeds.url_hint": "留空则使用 ~/.config/aero7-feeds.xml",
+        "puzzle.shuffle": "打乱",
+        "puzzle.hint": "提示",
+        "puzzle.solved": "已完成!",
+        "puzzle.moves": "步数: {n}",
+        "currency.swap": "互换货币",
+        "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
     "zh-TW": {
         "gallery.title": "桌面小工具",
@@ -680,6 +733,27 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "wshort.4": "五",
         "wshort.5": "六",
         "wshort.6": "日",
+        "gadget.puzzle.name": "圖片拼圖",
+        "gadget.puzzle.desc": "滑動 4×4 風景拼塊還原完整圖片，支援提示與計時。",
+        "gadget.puzzle.kw": "拼圖 遊戲 圖片 滑動 4x4 puzzle",
+        "gadget.currency.name": "貨幣",
+        "gadget.currency.desc": "使用內建離線匯率即時換算主要貨幣，支援一鍵互換。",
+        "gadget.currency.kw": "貨幣 匯率 換算 美元 新台幣 日圓 歐元 currency",
+        "tip.larger_size": "放大尺寸",
+        "tip.smaller_size": "縮小尺寸",
+        "tip.options": "選項",
+        "weather.options_title": "天氣選項",
+        "weather.city_lbl": "位置:",
+        "weather.unit_lbl": "溫度單位:",
+        "feeds.options_title": "摘要標題選項",
+        "feeds.url_lbl": "RSS/Atom 網址或本機檔案:",
+        "feeds.url_hint": "留空則使用 ~/.config/aero7-feeds.xml",
+        "puzzle.shuffle": "打亂",
+        "puzzle.hint": "提示",
+        "puzzle.solved": "已完成!",
+        "puzzle.moves": "步數: {n}",
+        "currency.swap": "互換貨幣",
+        "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
     "ja": {
         "gallery.title": "デスクトップ ガジェット",
@@ -844,6 +918,27 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "wshort.4": "金",
         "wshort.5": "土",
         "wshort.6": "日",
+        "gadget.puzzle.name": "ピクチャー パズル",
+        "gadget.puzzle.desc": "4×4 の風景タイルをスライドして絵を完成させます。",
+        "gadget.puzzle.kw": "パズル ゲーム 画像 タイル スライド puzzle",
+        "gadget.currency.name": "通貨",
+        "gadget.currency.desc": "オフライン為替レートで主要通貨をすばやく換算します。",
+        "gadget.currency.kw": "通貨 為替 換算 円 ドル ユーロ currency",
+        "tip.larger_size": "大きいサイズ",
+        "tip.smaller_size": "小さいサイズ",
+        "tip.options": "オプション",
+        "weather.options_title": "天気のオプション",
+        "weather.city_lbl": "場所:",
+        "weather.unit_lbl": "温度:",
+        "feeds.options_title": "フィードの見出しのオプション",
+        "feeds.url_lbl": "RSS/Atom URL またはファイル:",
+        "feeds.url_hint": "空欄の場合は ~/.config/aero7-feeds.xml を使用",
+        "puzzle.shuffle": "シャッフル",
+        "puzzle.hint": "ヒント",
+        "puzzle.solved": "完成!",
+        "puzzle.moves": "手数: {n}",
+        "currency.swap": "通貨を入れ替え",
+        "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
     "ko": {
         "gallery.title": "바탕 화면 가젯",
@@ -1008,6 +1103,27 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "wshort.4": "금",
         "wshort.5": "토",
         "wshort.6": "일",
+        "gadget.puzzle.name": "그림 퍼즐",
+        "gadget.puzzle.desc": "4×4 풍경 타일을 밀어 원래 그림을 완성합니다.",
+        "gadget.puzzle.kw": "퍼즐 게임 그림 타일 슬라이드 puzzle",
+        "gadget.currency.name": "통화",
+        "gadget.currency.desc": "오프라인 환율로 주요 통화를 빠르게 변환합니다.",
+        "gadget.currency.kw": "통화 환율 변환 달러 원 엔 유로 currency",
+        "tip.larger_size": "크게 보기",
+        "tip.smaller_size": "작게 보기",
+        "tip.options": "옵션",
+        "weather.options_title": "날씨 옵션",
+        "weather.city_lbl": "위치:",
+        "weather.unit_lbl": "온도 단위:",
+        "feeds.options_title": "피드 헤드라인 옵션",
+        "feeds.url_lbl": "RSS/Atom URL 또는 로컬 파일:",
+        "feeds.url_hint": "비워 두면 ~/.config/aero7-feeds.xml 사용",
+        "puzzle.shuffle": "섞기",
+        "puzzle.hint": "힌트",
+        "puzzle.solved": "완성!",
+        "puzzle.moves": "이동: {n}",
+        "currency.swap": "통화 바꾸기",
+        "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
 }
 
@@ -1729,10 +1845,46 @@ def shell_bridge_move_window(
     *,
     dbus_conn: Any | None = None,
     on_done: Callable[[bool], None] | None = None,
+    socket_path: Path | None = None,
 ) -> None:
-    """Ask Aero7 ShellBridge to move a Wayland window to saved (x, y) coordinates."""
+    """Move a Wayland gadget via `aero7-dwm` portal socket or `org.aero7.ShellBridge` D-Bus."""
     if not window_id:
         return
+
+    sock = socket_path if socket_path is not None else default_dwm_portal_socket()
+    try:
+        has_portal = sock.exists()
+    except OSError:
+        has_portal = False
+
+    if has_portal:
+        def _portal_worker() -> None:
+            ok = dwm_portal_move_window(GADGETS_APP_ID, str(window_id), int(x), int(y), socket_path=sock)
+            if ok:
+                if on_done is not None:
+                    GLib.idle_add(lambda: (on_done(True), False)[1])
+                return
+            GLib.idle_add(
+                lambda: (
+                    _shell_bridge_move_window_dbus(window_id, x, y, dbus_conn=dbus_conn, on_done=on_done),
+                    False,
+                )[1]
+            )
+
+        threading.Thread(target=_portal_worker, name="aero7-gadget-portal-move", daemon=True).start()
+        return
+
+    _shell_bridge_move_window_dbus(window_id, x, y, dbus_conn=dbus_conn, on_done=on_done)
+
+
+def _shell_bridge_move_window_dbus(
+    window_id: str,
+    x: int,
+    y: int,
+    *,
+    dbus_conn: Any | None = None,
+    on_done: Callable[[bool], None] | None = None,
+) -> None:
     try:
         variant = GLib.Variant("(sii)", (str(window_id), int(x), int(y)))
     except Exception:
@@ -1758,10 +1910,44 @@ def shell_bridge_get_window_geometry(
     callback: Callable[[int, int, int, int], None],
     *,
     dbus_conn: Any | None = None,
+    socket_path: Path | None = None,
 ) -> None:
-    """Query real Wayland (x, y, w, h) window geometry from org.aero7.ShellBridge."""
+    """Query real Wayland `(x, y, w, h)` geometry via `aero7-dwm` portal socket or `org.aero7.ShellBridge`."""
     if not window_id:
         return
+
+    sock = socket_path if socket_path is not None else default_dwm_portal_socket()
+    try:
+        has_portal = sock.exists()
+    except OSError:
+        has_portal = False
+
+    if has_portal:
+        def _portal_worker() -> None:
+            geom = dwm_portal_get_window_geometry(GADGETS_APP_ID, str(window_id), socket_path=sock)
+            if geom is not None:
+                gx, gy, gw, gh = geom
+                GLib.idle_add(lambda: (callback(gx, gy, gw, gh), False)[1])
+                return
+            GLib.idle_add(
+                lambda: (
+                    _shell_bridge_get_geom_dbus(window_id, callback, dbus_conn=dbus_conn),
+                    False,
+                )[1]
+            )
+
+        threading.Thread(target=_portal_worker, name="aero7-gadget-portal-geom", daemon=True).start()
+        return
+
+    _shell_bridge_get_geom_dbus(window_id, callback, dbus_conn=dbus_conn)
+
+
+def _shell_bridge_get_geom_dbus(
+    window_id: str,
+    callback: Callable[[int, int, int, int], None],
+    *,
+    dbus_conn: Any | None = None,
+) -> None:
     try:
         variant = GLib.Variant("(s)", (str(window_id),))
     except Exception:
@@ -3490,6 +3676,8 @@ class CpuMeterGadget(Gtk.Box):
         self._subscribed = False
         self._shell_cache_surface: cairo.ImageSurface | None = None
         self._shell_cache_key: tuple[int, int, int] | None = None
+        self._base_size: tuple[int, int] = (width, height)
+        self._large_size: bool = False
 
         self.area = Gtk.DrawingArea()
         self.area.set_content_width(width)
@@ -3576,6 +3764,17 @@ class CpuMeterGadget(Gtk.Box):
 
     def cycle_style(self) -> None:
         self.set_style(self.style_index + 1)
+
+    def toggle_large_size(self) -> bool:
+        self._large_size = not self._large_size
+        bw, bh = self._base_size
+        w, h = (int(round(bw * 1.35)), int(round(bh * 1.35))) if self._large_size else (bw, bh)
+        self._shell_cache_surface = None
+        self._shell_cache_key = None
+        self.area.set_content_width(w)
+        self.area.set_content_height(h)
+        self.area.queue_draw()
+        return self._large_size
 
     def refresh_i18n(self) -> None:
         self.area.queue_draw()
@@ -5154,6 +5353,8 @@ class SlideShowGadget(Gtk.Box):
         self._options_dialog: SlideShowOptionsDialog | None = None
         self._destroyed: bool = False
         self._load_gen: int = 0
+        self._base_size: tuple[int, int] = (width, height)
+        self._large_size: bool = False
 
         self.overlay = Gtk.Overlay()
         self.overlay.set_halign(Gtk.Align.CENTER)
@@ -5471,6 +5672,15 @@ class SlideShowGadget(Gtk.Box):
     def prev_slide(self) -> None:
         self._step_slide(forward=False, animate=True)
         self._restart_slide_timer()
+
+    def toggle_large_size(self) -> bool:
+        self._large_size = not self._large_size
+        bw, bh = self._base_size
+        w, h = (int(round(bw * 1.50)), int(round(bh * 1.50))) if self._large_size else (bw, bh)
+        self.area.set_content_width(w)
+        self.area.set_content_height(h)
+        self.area.queue_draw()
+        return self._large_size
 
     def toggle_pause(self) -> None:
         self._paused = not self._paused
@@ -5842,8 +6052,86 @@ def draw_weather_artwork(
     cr.restore()
 
 
+class WeatherOptionsDialog(Aero7DialogWindow):
+    """Win7-style Weather Gadget Options dialog (Location city & °C/°F unit)."""
+
+    def __init__(
+        self,
+        parent: Gtk.Window | None,
+        i18n: BaseI18n,
+        *,
+        city: str,
+        unit: str,
+        on_apply: Callable[[str, str], None],
+    ) -> None:
+        super().__init__(
+            parent,
+            title=i18n.t("weather.options_title"),
+            icon_name="weather-few-clouds",
+            width=330,
+            height=196,
+            modal=True,
+            resizable=False,
+            extra_css=GADGETS_CSS_PATH,
+        )
+        self._on_apply = on_apply
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.set_margin_start(14)
+        body.set_margin_end(14)
+        body.set_margin_top(12)
+        body.set_margin_bottom(10)
+
+        city_lbl = Gtk.Label(label=i18n.t("weather.city_lbl"), xalign=0.0)
+        city_lbl.add_css_class("aero7-dialog-message")
+        body.append(city_lbl)
+
+        self.city_entry = Gtk.Entry()
+        self.city_entry.add_css_class("aero7-dialog-entry")
+        self.city_entry.set_text(city or DEFAULT_WEATHER_PRESETS[0]["city"])
+        body.append(self.city_entry)
+
+        unit_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        unit_lbl = Gtk.Label(label=i18n.t("weather.unit_lbl"), xalign=0.0)
+        unit_row.append(unit_lbl)
+
+        self.rad_c = Gtk.CheckButton(label=i18n.t("weather.unit_c"))
+        self.rad_f = Gtk.CheckButton(label=i18n.t("weather.unit_f"))
+        self.rad_f.set_group(self.rad_c)
+        if str(unit).upper() == "F":
+            self.rad_f.set_active(True)
+        else:
+            self.rad_c.set_active(True)
+        unit_row.append(self.rad_c)
+        unit_row.append(self.rad_f)
+        body.append(unit_row)
+        self.client_box.append(body)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.add_css_class("aero7-dialog-footer")
+        footer.set_halign(Gtk.Align.END)
+
+        btn_ok = Gtk.Button(label=i18n.t("dlg.ok"))
+        btn_ok.add_css_class("aero7-win7-btn")
+        btn_ok.add_css_class("primary")
+        btn_ok.connect("clicked", self._handle_ok)
+        footer.append(btn_ok)
+
+        btn_cancel = Gtk.Button(label=i18n.t("dlg.cancel"))
+        btn_cancel.add_css_class("aero7-win7-btn")
+        btn_cancel.connect("clicked", lambda _b: self.close())
+        footer.append(btn_cancel)
+        self.client_box.append(footer)
+        self.present()
+
+    def _handle_ok(self, *_args: Any) -> None:
+        city = self.city_entry.get_text().strip() or DEFAULT_WEATHER_PRESETS[0]["city"]
+        unit = "F" if self.rad_f.get_active() else "C"
+        self.close()
+        self._on_apply(city, unit)
+
+
 class WeatherGadget(Gtk.Box):
-    """Windows 7 Aero Glass Weather Gadget (offline-safe 3-city / °C-°F forecast)."""
+    """Windows 7 Aero Glass Weather Gadget (offline-safe 3-city / custom city & °C-°F forecast)."""
 
     GADGET_ID = "weather"
 
@@ -5854,8 +6142,10 @@ class WeatherGadget(Gtk.Box):
         width: int = 166,
         height: int = 124,
         unit: str = "C",
+        city: str = "",
         preset_index: int = 0,
         interactive: bool = True,
+        on_options_changed: Callable[[str, str], None] | None = None,
         on_open_gallery: Callable[[], None] | None = None,
         on_close: Callable[[], None] | None = None,
     ) -> None:
@@ -5864,6 +6154,15 @@ class WeatherGadget(Gtk.Box):
         self.i18n = i18n
         self.unit: str = "F" if str(unit).upper() == "F" else "C"
         self.preset_index: int = int(preset_index) % len(DEFAULT_WEATHER_PRESETS)
+        self.custom_city: str = (city or "").strip()
+        if self.custom_city:
+            for idx, p in enumerate(DEFAULT_WEATHER_PRESETS):
+                if p["city"].lower() == self.custom_city.lower():
+                    self.preset_index = idx
+                    break
+        self._base_size: tuple[int, int] = (width, height)
+        self._large_size: bool = False
+        self._on_options_changed = on_options_changed
         self._on_open_gallery = on_open_gallery
         self._on_close = on_close
         self._active_menu: Win32MenuPopover | None = None
@@ -5880,15 +6179,51 @@ class WeatherGadget(Gtk.Box):
             self.add_controller(rclick)
 
     def current_forecast(self) -> dict[str, Any]:
-        return dict(DEFAULT_WEATHER_PRESETS[self.preset_index])
+        fc = dict(DEFAULT_WEATHER_PRESETS[self.preset_index])
+        if self.custom_city:
+            fc["city"] = self.custom_city
+        return fc
+
+    def apply_options(self, city: str, unit: str, *, notify: bool = True) -> None:
+        self.custom_city = (city or "").strip()
+        for idx, p in enumerate(DEFAULT_WEATHER_PRESETS):
+            if p["city"].lower() == self.custom_city.lower():
+                self.preset_index = idx
+                break
+        self.unit = "F" if str(unit).upper() == "F" else "C"
+        self.area.queue_draw()
+        if notify and self._on_options_changed is not None:
+            self._on_options_changed(self.current_forecast()["city"], self.unit)
+
+    def open_options_dialog(self) -> None:
+        root = self.get_root()
+        parent = root if isinstance(root, Gtk.Window) else None
+        WeatherOptionsDialog(
+            parent,
+            self.i18n,
+            city=self.current_forecast()["city"],
+            unit=self.unit,
+            on_apply=lambda c, u: self.apply_options(c, u, notify=True),
+        )
+
+    def toggle_large_size(self) -> bool:
+        self._large_size = not self._large_size
+        bw, bh = self._base_size
+        w, h = (int(round(bw * 1.48)), int(round(bh * 1.48))) if self._large_size else (bw, bh)
+        self.area.set_content_width(w)
+        self.area.set_content_height(h)
+        self.area.queue_draw()
+        return self._large_size
 
     def cycle_style(self) -> None:
-        self.unit = "F" if self.unit == "C" else "C"
-        self.area.queue_draw()
+        self.apply_options(self.current_forecast()["city"], "F" if self.unit == "C" else "C")
 
     def cycle_city(self) -> None:
         self.preset_index = (self.preset_index + 1) % len(DEFAULT_WEATHER_PRESETS)
+        self.custom_city = DEFAULT_WEATHER_PRESETS[self.preset_index]["city"]
         self.area.queue_draw()
+        if self._on_options_changed is not None:
+            self._on_options_changed(self.custom_city, self.unit)
 
     def refresh_i18n(self) -> None:
         self.area.queue_draw()
@@ -5906,6 +6241,8 @@ class WeatherGadget(Gtk.Box):
                 pass
         pop = Win32MenuPopover(self, min_width=190)
         t = self.i18n.t
+        pop.add_item(t("tip.options"), self.open_options_dialog)
+        pop.add_separator()
         pop.add_item(t("weather.unit_c"), lambda: self._set_unit("C"), checked=(self.unit == "C"), radio=True)
         pop.add_item(t("weather.unit_f"), lambda: self._set_unit("F"), checked=(self.unit == "F"), radio=True)
         pop.add_item(t("weather.next_city"), self.cycle_city)
@@ -5914,8 +6251,7 @@ class WeatherGadget(Gtk.Box):
         pop.popup_at(x, y)
 
     def _set_unit(self, unit: str) -> None:
-        self.unit = "F" if unit == "F" else "C"
-        self.area.queue_draw()
+        self.apply_options(self.current_forecast()["city"], unit)
 
 
 def draw_feeds_artwork(cr: cairo.Context, w: int, h: int) -> None:
@@ -5960,8 +6296,74 @@ def draw_feeds_artwork(cr: cairo.Context, w: int, h: int) -> None:
     cr.restore()
 
 
+class FeedOptionsDialog(Aero7DialogWindow):
+    """Win7-style Feed Headlines Options dialog (RSS/Atom URL or local XML path)."""
+
+    def __init__(
+        self,
+        parent: Gtk.Window | None,
+        i18n: BaseI18n,
+        *,
+        feed_url: str,
+        on_apply: Callable[[str], None],
+    ) -> None:
+        super().__init__(
+            parent,
+            title=i18n.t("feeds.options_title"),
+            icon_name="application-rss+xml",
+            width=380,
+            height=188,
+            modal=True,
+            resizable=False,
+            extra_css=GADGETS_CSS_PATH,
+        )
+        self._on_apply = on_apply
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.set_margin_start(14)
+        body.set_margin_end(14)
+        body.set_margin_top(12)
+        body.set_margin_bottom(10)
+
+        lbl = Gtk.Label(label=i18n.t("feeds.url_lbl"), xalign=0.0)
+        lbl.add_css_class("aero7-dialog-message")
+        body.append(lbl)
+
+        self.url_entry = Gtk.Entry()
+        self.url_entry.add_css_class("aero7-dialog-entry")
+        self.url_entry.set_text(feed_url or "")
+        self.url_entry.set_placeholder_text("https://example.com/rss.xml")
+        body.append(self.url_entry)
+
+        hint = Gtk.Label(label=i18n.t("feeds.url_hint"), xalign=0.0)
+        hint.add_css_class("aero7-feeds-sub")
+        body.append(hint)
+        self.client_box.append(body)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.add_css_class("aero7-dialog-footer")
+        footer.set_halign(Gtk.Align.END)
+
+        btn_ok = Gtk.Button(label=i18n.t("dlg.ok"))
+        btn_ok.add_css_class("aero7-win7-btn")
+        btn_ok.add_css_class("primary")
+        btn_ok.connect("clicked", self._handle_ok)
+        footer.append(btn_ok)
+
+        btn_cancel = Gtk.Button(label=i18n.t("dlg.cancel"))
+        btn_cancel.add_css_class("aero7-win7-btn")
+        btn_cancel.connect("clicked", lambda _b: self.close())
+        footer.append(btn_cancel)
+        self.client_box.append(footer)
+        self.present()
+
+    def _handle_ok(self, *_args: Any) -> None:
+        url = self.url_entry.get_text().strip()
+        self.close()
+        self._on_apply(url)
+
+
 class FeedHeadlinesGadget(Gtk.Box):
-    """Windows 7 Feed Headlines gadget (pure stdlib RSS/Atom XML parser + offline defaults)."""
+    """Windows 7 Feed Headlines gadget (pure stdlib RSS/Atom XML parser + URL/local options)."""
 
     GADGET_ID = "feeds"
     DEFAULT_FEED_PATH = Path.home() / ".config" / "aero7-feeds.xml"
@@ -5971,16 +6373,22 @@ class FeedHeadlinesGadget(Gtk.Box):
         i18n: BaseI18n,
         *,
         feed_path: Path | None = None,
+        feed_url: str = "",
         width: int = 196,
         height: int = 172,
+        on_options_changed: Callable[[str], None] | None = None,
         on_open_gallery: Callable[[], None] | None = None,
         on_close: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add_css_class("aero7-feeds-gadget")
+        self._base_size: tuple[int, int] = (width, height)
+        self._large_size: bool = False
         self.set_size_request(width, height)
         self.i18n = i18n
         self.feed_path = feed_path if feed_path is not None else self.DEFAULT_FEED_PATH
+        self.feed_url: str = (feed_url or "").strip()
+        self._on_options_changed = on_options_changed
         self._on_open_gallery = on_open_gallery
         self._on_close = on_close
         self._active_menu: Win32MenuPopover | None = None
@@ -6011,11 +6419,61 @@ class FeedHeadlinesGadget(Gtk.Box):
 
         self.reload_feeds()
 
+    def apply_options(self, feed_url: str, *, notify: bool = True) -> None:
+        self.feed_url = (feed_url or "").strip()
+        if notify and self._on_options_changed is not None:
+            self._on_options_changed(self.feed_url)
+        self.reload_feeds()
+
+    def open_options_dialog(self) -> None:
+        root = self.get_root()
+        parent = root if isinstance(root, Gtk.Window) else None
+        FeedOptionsDialog(
+            parent,
+            self.i18n,
+            feed_url=self.feed_url,
+            on_apply=lambda url: self.apply_options(url, notify=True),
+        )
+
+    def toggle_large_size(self) -> bool:
+        self._large_size = not self._large_size
+        bw, bh = self._base_size
+        w, h = (int(round(bw * 1.42)), int(round(bh * 1.48))) if self._large_size else (bw, bh)
+        self.set_size_request(w, h)
+        self._render_items()
+        return self._large_size
+
     def reload_feeds(self) -> None:
+        src = self.feed_url
+        if src.startswith(("http://", "https://")):
+            def _fetch_remote() -> None:
+                loaded: list[dict[str, str]] = []
+                try:
+                    req = urllib.request.Request(src, headers={"User-Agent": "Aero7-Gadgets/1.0"})
+                    with urllib.request.urlopen(req, timeout=3.0) as resp:
+                        raw = resp.read(262144).decode("utf-8", errors="replace")
+                    loaded = parse_rss_feed_xml(raw)
+                except Exception:
+                    loaded = []
+
+                def _deliver() -> bool:
+                    self.items = loaded if loaded else [dict(x) for x in DEFAULT_FEED_HEADLINES]
+                    self._render_items()
+                    return False
+
+                GLib.idle_add(_deliver)
+
+            threading.Thread(target=_fetch_remote, name="aero7-feeds-fetch", daemon=True).start()
+            if not self.items:
+                self.items = [dict(x) for x in DEFAULT_FEED_HEADLINES]
+                self._render_items()
+            return
+
         loaded: list[dict[str, str]] = []
+        target_file = Path(src).expanduser() if src else self.feed_path
         try:
-            if self.feed_path.is_file():
-                loaded = parse_rss_feed_xml(self.feed_path.read_text(encoding="utf-8", errors="replace"))
+            if target_file.is_file():
+                loaded = parse_rss_feed_xml(target_file.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             loaded = []
         self.items = loaded if loaded else [dict(x) for x in DEFAULT_FEED_HEADLINES]
@@ -6039,13 +6497,14 @@ class FeedHeadlinesGadget(Gtk.Box):
             empty.add_css_class("aero7-feeds-sub")
             self.list_box.append(empty)
             return
-        for entry in self.items[:6]:
+        max_show = 10 if self._large_size else 6
+        for entry in self.items[:max_show]:
             row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
             row.add_css_class("aero7-feeds-row")
             tlbl = Gtk.Label(label=entry.get("title", ""), xalign=0.0)
             tlbl.add_css_class("aero7-feeds-item-title")
             tlbl.set_wrap(True)
-            tlbl.set_max_width_chars(24)
+            tlbl.set_max_width_chars(34 if self._large_size else 24)
             row.append(tlbl)
             meta = " · ".join(p for p in (entry.get("source", ""), entry.get("published", "")) if p)
             if meta:
@@ -6064,7 +6523,442 @@ class FeedHeadlinesGadget(Gtk.Box):
             except Exception:
                 pass
         pop = Win32MenuPopover(self, min_width=190)
+        pop.add_item(self.i18n.t("tip.options"), self.open_options_dialog)
         pop.add_item(self.i18n.t("feeds.refresh"), self.reload_feeds)
+        _append_common_gadget_menu_items(pop, self, self.i18n, self._on_open_gallery, self._on_close)
+        self._active_menu = pop
+        pop.popup_at(x, y)
+
+
+# ---------------------------------------------------------------------------
+# Classic Win7 Picture Puzzle (4x4 Sliding Tiles) & Currency Converter Gadgets
+# ---------------------------------------------------------------------------
+
+
+def _draw_scenic_puzzle_scene(cr: cairo.Context, x: float, y: float, w: float, h: float) -> None:
+    """Procedural Win7-style sunlit alpine meadow & sky scene drawn across the 4x4 board."""
+    sky = cairo.LinearGradient(x, y, x, y + h * 0.62)
+    sky.add_color_stop_rgb(0.0, 0.14, 0.48, 0.86)
+    sky.add_color_stop_rgb(0.65, 0.48, 0.78, 0.98)
+    sky.add_color_stop_rgb(1.0, 0.84, 0.94, 1.0)
+    cr.set_source(sky)
+    cr.rectangle(x, y, w, h)
+    cr.fill()
+
+    # Warm sun glow
+    sun_x, sun_y = x + w * 0.76, y + h * 0.24
+    sun = cairo.RadialGradient(sun_x, sun_y, w * 0.02, sun_x, sun_y, w * 0.26)
+    sun.add_color_stop_rgba(0.0, 1.0, 0.99, 0.88, 0.98)
+    sun.add_color_stop_rgba(0.45, 1.0, 0.92, 0.56, 0.65)
+    sun.add_color_stop_rgba(1.0, 1.0, 0.88, 0.40, 0.0)
+    cr.set_source(sun)
+    cr.arc(sun_x, sun_y, w * 0.26, 0, math.tau)
+    cr.fill()
+
+    # Distant blue peaks
+    cr.set_source_rgb(0.32, 0.54, 0.74)
+    cr.move_to(x, y + h * 0.66)
+    cr.line_to(x + w * 0.24, y + h * 0.36)
+    cr.line_to(x + w * 0.48, y + h * 0.58)
+    cr.line_to(x + w * 0.70, y + h * 0.40)
+    cr.line_to(x + w, y + h * 0.62)
+    cr.line_to(x + w, y + h)
+    cr.line_to(x, y + h)
+    cr.close_path()
+    cr.fill()
+
+    # Lush emerald Win7 rolling hill
+    hill = cairo.LinearGradient(x, y + h * 0.56, x, y + h)
+    hill.add_color_stop_rgb(0.0, 0.42, 0.78, 0.26)
+    hill.add_color_stop_rgb(1.0, 0.14, 0.46, 0.14)
+    cr.set_source(hill)
+    cr.move_to(x, y + h * 0.68)
+    cr.curve_to(x + w * 0.30, y + h * 0.50, x + w * 0.68, y + h * 0.78, x + w, y + h * 0.62)
+    cr.line_to(x + w, y + h)
+    cr.line_to(x, y + h)
+    cr.close_path()
+    cr.fill()
+
+    # Crisp glass diagonal sheen
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.18)
+    cr.move_to(x, y)
+    cr.line_to(x + w * 0.78, y)
+    cr.line_to(x, y + h * 0.56)
+    cr.close_path()
+    cr.fill()
+
+
+def draw_puzzle_artwork(
+    cr: cairo.Context,
+    w: int,
+    h: int,
+    *,
+    state: PicturePuzzleState | None = None,
+    hint_idx: int | None = None,
+) -> None:
+    """Render Win7 Picture Puzzle 4x4 sliding tile frame and scenic tile artwork."""
+    wf, hf = float(max(1, w)), float(max(1, h))
+    board = state.tiles if state is not None else list(PicturePuzzleState.SOLVED_BOARD)
+    cr.save()
+    _rounded_rect(cr, 1.5, 1.5, wf - 3.0, hf - 3.0, 7.0)
+    frame_grad = cairo.LinearGradient(0.0, 0.0, 0.0, hf)
+    frame_grad.add_color_stop_rgb(0.0, 0.24, 0.28, 0.34)
+    frame_grad.add_color_stop_rgb(1.0, 0.12, 0.15, 0.20)
+    cr.set_source(frame_grad)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.68, 0.78, 0.90, 0.78)
+    cr.set_line_width(1.2)
+    cr.stroke()
+
+    pad = max(4.0, min(wf, hf) * 0.05)
+    board_size = max(16.0, min(wf, hf) - pad * 2.0)
+    bx = (wf - board_size) * 0.5
+    by = (hf - board_size) * 0.5
+    cell = board_size / 4.0
+
+    # Recessed dark board tray
+    cr.set_source_rgb(0.06, 0.08, 0.12)
+    cr.rectangle(bx, by, board_size, board_size)
+    cr.fill()
+
+    for idx, tile_num in enumerate(board):
+        if tile_num == 0:
+            continue
+        r, c = divmod(idx, 4)
+        gr, gc = divmod(tile_num - 1, 4)
+        tx = bx + c * cell
+        ty = by + r * cell
+        cr.save()
+        cr.rectangle(tx + 0.8, ty + 0.8, max(1.0, cell - 1.6), max(1.0, cell - 1.6))
+        cr.clip()
+        # Shift procedural scene so each tile renders its authentic cropped quadrant
+        _draw_scenic_puzzle_scene(cr, tx - gc * cell, ty - gr * cell, board_size, board_size)
+        # Subtle Win7 glossy bevel on each tile
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.42)
+        cr.set_line_width(1.0)
+        cr.rectangle(tx + 1.2, ty + 1.2, max(1.0, cell - 2.4), max(1.0, cell - 2.4))
+        cr.stroke()
+        if hint_idx is not None and idx == hint_idx:
+            cr.set_source_rgba(1.0, 0.84, 0.10, 0.96)
+            cr.set_line_width(2.4)
+            cr.rectangle(tx + 2.0, ty + 2.0, max(1.0, cell - 4.0), max(1.0, cell - 4.0))
+            cr.stroke()
+        if cell >= 24.0:
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(max(8.5, cell * 0.27))
+            txt = str(tile_num)
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.55)
+            cr.move_to(tx + 4.5, ty + cell * 0.34 + 1.0)
+            cr.show_text(txt)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.94)
+            cr.move_to(tx + 4.0, ty + cell * 0.34)
+            cr.show_text(txt)
+        cr.restore()
+    cr.restore()
+
+
+class PicturePuzzleGadget(Gtk.Box):
+    """Interactive Windows 7 4x4 Picture Puzzle gadget with shuffle, hint, and solve timer."""
+
+    GADGET_ID = "puzzle"
+
+    def __init__(
+        self,
+        i18n: BaseI18n,
+        *,
+        size: int = 152,
+        interactive: bool = True,
+        on_open_gallery: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.add_css_class("aero7-puzzle-gadget")
+        self.i18n = i18n
+        self._board_px = size
+        self._on_open_gallery = on_open_gallery
+        self._on_close = on_close
+        self._active_menu: Win32MenuPopover | None = None
+        self.state = PicturePuzzleState()
+        self.state.shuffle()
+        self._hint_idx: int | None = None
+        self._start_ts: float = time.monotonic()
+        self._elapsed_sec: int = 0
+        self._timer_id: int = 0
+
+        self.area = Gtk.DrawingArea()
+        self.area.set_content_width(size)
+        self.area.set_content_height(size)
+        self.area.set_draw_func(self._on_draw)
+        self.append(self.area)
+
+        ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        ctrl.add_css_class("aero7-puzzle-bar")
+        self.btn_shuffle = Gtk.Button(label=i18n.t("puzzle.shuffle"))
+        self.btn_shuffle.add_css_class("aero7-puzzle-btn")
+        self.btn_shuffle.connect("clicked", lambda _b: self.shuffle_board())
+        ctrl.append(self.btn_shuffle)
+
+        self.btn_hint = Gtk.Button(label=i18n.t("puzzle.hint"))
+        self.btn_hint.add_css_class("aero7-puzzle-btn")
+        self.btn_hint.connect("clicked", lambda _b: self.show_hint())
+        ctrl.append(self.btn_hint)
+
+        self.lbl_status = Gtk.Label(label="00:00", xalign=1.0)
+        self.lbl_status.add_css_class("aero7-puzzle-timer")
+        self.lbl_status.set_hexpand(True)
+        ctrl.append(self.lbl_status)
+        self.append(ctrl)
+
+        if interactive:
+            click = Gtk.GestureClick(button=1)
+            click.connect("pressed", self._on_board_click)
+            self.area.add_controller(click)
+
+            rclick = Gtk.GestureClick(button=3)
+            rclick.connect("pressed", self._on_right_click)
+            self.add_controller(rclick)
+
+            self._timer_id = GLib.timeout_add(1000, self._on_timer_tick)
+            self.connect("destroy", self._on_destroy)
+
+    def shuffle_board(self) -> None:
+        self.state.shuffle()
+        self._hint_idx = None
+        self._start_ts = time.monotonic()
+        self._elapsed_sec = 0
+        self._update_status_label()
+        self.area.queue_draw()
+
+    def show_hint(self) -> int | None:
+        self._hint_idx = self.state.hint_index()
+        self.area.queue_draw()
+        return self._hint_idx
+
+    def _update_status_label(self) -> None:
+        if self.state.is_solved():
+            self.lbl_status.set_text(self.i18n.t("puzzle.solved"))
+        else:
+            mins, secs = divmod(max(0, int(self._elapsed_sec)), 60)
+            self.lbl_status.set_text(f"{mins:02d}:{secs:02d}")
+
+    def _on_timer_tick(self) -> bool:
+        if not self.state.is_solved():
+            self._elapsed_sec = int(time.monotonic() - self._start_ts)
+            self._update_status_label()
+        return True
+
+    def _on_destroy(self, *_args: Any) -> None:
+        if self._timer_id:
+            try:
+                GLib.source_remove(self._timer_id)
+            except Exception:
+                pass
+            self._timer_id = 0
+
+    def _on_board_click(self, _g: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        w = max(1.0, float(self.area.get_width() or self._board_px))
+        h = max(1.0, float(self.area.get_height() or self._board_px))
+        pad = max(4.0, min(w, h) * 0.05)
+        bsize = max(16.0, min(w, h) - pad * 2.0)
+        bx = (w - bsize) * 0.5
+        by = (h - bsize) * 0.5
+        if bx <= x < bx + bsize and by <= y < by + bsize:
+            col = min(3, max(0, int((x - bx) / (bsize / 4.0))))
+            row = min(3, max(0, int((y - by) / (bsize / 4.0))))
+            idx = row * 4 + col
+            if self.state.move_tile(idx):
+                self._hint_idx = None
+                self._update_status_label()
+                self.area.queue_draw()
+
+    def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        draw_puzzle_artwork(cr, w, h, state=self.state, hint_idx=self._hint_idx)
+
+    def refresh_i18n(self) -> None:
+        self.btn_shuffle.set_label(self.i18n.t("puzzle.shuffle"))
+        self.btn_hint.set_label(self.i18n.t("puzzle.hint"))
+        self._update_status_label()
+
+    def _on_right_click(self, _g: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        if self._active_menu is not None:
+            try:
+                self._active_menu.popdown()
+                if self._active_menu.get_parent() is not None:
+                    self._active_menu.unparent()
+            except Exception:
+                pass
+        pop = Win32MenuPopover(self, min_width=184)
+        pop.add_item(self.i18n.t("puzzle.shuffle"), self.shuffle_board)
+        pop.add_item(self.i18n.t("puzzle.hint"), self.show_hint)
+        _append_common_gadget_menu_items(pop, self, self.i18n, self._on_open_gallery, self._on_close)
+        self._active_menu = pop
+        pop.popup_at(x, y)
+
+
+def draw_currency_artwork(cr: cairo.Context, w: int, h: int) -> None:
+    """Render Win7-style Currency Converter emerald/glass preview artwork."""
+    wf, hf = float(max(1, w)), float(max(1, h))
+    cr.save()
+    _rounded_rect(cr, 2.0, 2.0, wf - 4.0, hf - 4.0, 7.0)
+    bg = cairo.LinearGradient(0.0, 0.0, 0.0, hf)
+    bg.add_color_stop_rgba(0.0, 0.14, 0.42, 0.36, 0.96)
+    bg.add_color_stop_rgba(1.0, 0.06, 0.22, 0.20, 0.96)
+    cr.set_source(bg)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.62, 0.88, 0.82, 0.82)
+    cr.set_line_width(1.2)
+    cr.stroke()
+
+    # Gloss highlight band
+    _rounded_rect(cr, 3.0, 3.0, wf - 6.0, hf * 0.34, 5.0)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
+    cr.fill()
+
+    cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(max(11.0, hf * 0.28))
+    cr.set_source_rgba(0.92, 0.99, 0.96, 0.96)
+    cr.move_to(wf * 0.14, hf * 0.46)
+    cr.show_text("$ ⇄ €")
+
+    cr.set_font_size(max(8.0, hf * 0.16))
+    cr.set_source_rgba(0.76, 0.95, 0.88, 0.90)
+    cr.move_to(wf * 0.14, hf * 0.76)
+    cr.show_text("¥  £  ₩")
+    cr.restore()
+
+
+class CurrencyGadget(Gtk.Box):
+    """Windows 7 offline/cached Currency Converter gadget with swap and editable base/quote currencies."""
+
+    GADGET_ID = "currency"
+
+    def __init__(
+        self,
+        i18n: BaseI18n,
+        *,
+        base_currency: str = "USD",
+        quote_currency: str = "EUR",
+        width: int = 192,
+        height: int = 138,
+        on_open_gallery: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self.add_css_class("aero7-currency-gadget")
+        self.set_size_request(width, height)
+        self.i18n = i18n
+        self.base_currency = base_currency if base_currency in DEFAULT_CURRENCY_RATES else "USD"
+        self.quote_currency = quote_currency if quote_currency in DEFAULT_CURRENCY_RATES else "EUR"
+        self._on_open_gallery = on_open_gallery
+        self._on_close = on_close
+        self._active_menu: Win32MenuPopover | None = None
+        self._syncing = False
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        header.add_css_class("aero7-currency-header")
+        self.lbl_title = Gtk.Label(label=i18n.t("gadget.currency.name"), xalign=0.0)
+        self.lbl_title.add_css_class("aero7-currency-title")
+        self.lbl_title.set_hexpand(True)
+        header.append(self.lbl_title)
+
+        self.btn_swap = Gtk.Button(label="⇅")
+        self.btn_swap.add_css_class("aero7-currency-swap-btn")
+        self.btn_swap.set_tooltip_text(i18n.t("currency.swap"))
+        self.btn_swap.connect("clicked", lambda _b: self.swap_currencies())
+        header.append(self.btn_swap)
+        self.append(header)
+
+        # Row 1: Amount input + Base currency dropdown
+        row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.amount_entry = Gtk.Entry()
+        self.amount_entry.add_css_class("aero7-currency-entry")
+        self.amount_entry.set_text("100")
+        self.amount_entry.set_hexpand(True)
+        self.amount_entry.connect("changed", lambda _e: self._recalculate())
+        row1.append(self.amount_entry)
+
+        self.dd_base = Gtk.DropDown(model=Gtk.StringList.new(list(CURRENCY_ORDER)))
+        self.dd_base.add_css_class("aero7-currency-dd")
+        self.dd_base.set_selected(CURRENCY_ORDER.index(self.base_currency))
+        self.dd_base.connect("notify::selected", self._on_currency_changed)
+        row1.append(self.dd_base)
+        self.append(row1)
+
+        # Row 2: Converted output + Quote currency dropdown
+        row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.result_lbl = Gtk.Label(label="", xalign=0.0)
+        self.result_lbl.add_css_class("aero7-currency-result")
+        self.result_lbl.set_hexpand(True)
+        self.result_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        row2.append(self.result_lbl)
+
+        self.dd_quote = Gtk.DropDown(model=Gtk.StringList.new(list(CURRENCY_ORDER)))
+        self.dd_quote.add_css_class("aero7-currency-dd")
+        self.dd_quote.set_selected(CURRENCY_ORDER.index(self.quote_currency))
+        self.dd_quote.connect("notify::selected", self._on_currency_changed)
+        row2.append(self.dd_quote)
+        self.append(row2)
+
+        self.rate_lbl = Gtk.Label(label="", xalign=0.0)
+        self.rate_lbl.add_css_class("aero7-currency-rate")
+        self.append(self.rate_lbl)
+
+        rclick = Gtk.GestureClick(button=3)
+        rclick.connect("pressed", self._on_right_click)
+        self.add_controller(rclick)
+
+        self._recalculate()
+
+    def _on_currency_changed(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        bi = int(self.dd_base.get_selected())
+        qi = int(self.dd_quote.get_selected())
+        if 0 <= bi < len(CURRENCY_ORDER):
+            self.base_currency = CURRENCY_ORDER[bi]
+        if 0 <= qi < len(CURRENCY_ORDER):
+            self.quote_currency = CURRENCY_ORDER[qi]
+        self._recalculate()
+
+    def swap_currencies(self) -> None:
+        self.base_currency, self.quote_currency = self.quote_currency, self.base_currency
+        self._syncing = True
+        try:
+            self.dd_base.set_selected(CURRENCY_ORDER.index(self.base_currency))
+            self.dd_quote.set_selected(CURRENCY_ORDER.index(self.quote_currency))
+        finally:
+            self._syncing = False
+        self._recalculate()
+
+    def _recalculate(self) -> None:
+        raw = (self.amount_entry.get_text() or "").replace(",", "").strip()
+        try:
+            amt = float(raw) if raw else 0.0
+        except ValueError:
+            amt = 0.0
+        conv = convert_currency(amt, self.base_currency, self.quote_currency)
+        self.result_lbl.set_text(format_currency_amount(conv, self.quote_currency))
+        unit_rate = convert_currency(1.0, self.base_currency, self.quote_currency)
+        rate_str = f"{unit_rate:.4f}" if unit_rate < 10.0 else f"{unit_rate:.2f}"
+        self.rate_lbl.set_text(
+            self.i18n.t("currency.rate_lbl", base=self.base_currency, rate=rate_str, quote=self.quote_currency)
+        )
+
+    def refresh_i18n(self) -> None:
+        self.lbl_title.set_text(self.i18n.t("gadget.currency.name"))
+        self.btn_swap.set_tooltip_text(self.i18n.t("currency.swap"))
+        self._recalculate()
+
+    def _on_right_click(self, _g: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        if self._active_menu is not None:
+            try:
+                self._active_menu.popdown()
+                if self._active_menu.get_parent() is not None:
+                    self._active_menu.unparent()
+            except Exception:
+                pass
+        pop = Win32MenuPopover(self, min_width=184)
+        pop.add_item(self.i18n.t("currency.swap"), self.swap_currencies)
         _append_common_gadget_menu_items(pop, self, self.i18n, self._on_open_gallery, self._on_close)
         self._active_menu = pop
         pop.popup_at(x, y)
@@ -6077,8 +6971,14 @@ class FeedHeadlinesGadget(Gtk.Box):
 
 class GadgetHoverContainer(Gtk.Box):
     """
-    Wraps any gadget alongside the iconic Windows 7 translucent right-edge
-    mini-toolbar pill ([×] close, [⚙] cycle style, and [+] for Sticky Notes).
+    Wraps any gadget alongside the iconic Windows 7 `sidebar.exe` translucent right-edge
+    floating chrome buttons:
+      - Close (`×`)
+      - Larger/Smaller (`⤢`) for resizable gadgets (SlideShow, Weather, Feeds, CPU Meter, Calendar)
+      - Options wrench (`🔧`) (Clock -> ClockOptionsDialog, Weather -> WeatherOptionsDialog,
+        Feeds -> FeedOptionsDialog, SlideShow -> SlideShowOptionsDialog, etc.)
+      - New Note (`+`) for Sticky Notes
+      - Draggable grip handle (`⋮⋮`)
     """
 
     def __init__(
@@ -6090,8 +6990,11 @@ class GadgetHoverContainer(Gtk.Box):
         wrap_window_handle: bool = True,
         show_close: bool = True,
         on_cycle_style: Callable[[], None] | None = None,
+        on_toggle_size: Callable[[], Any] | None = None,
+        on_options: Callable[[], None] | None = None,
         on_new_note: Callable[[], None] | None = None,
         on_close: Callable[[], None] | None = None,
+        on_drag_finished: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
         self.add_css_class("aero7-gadget-host")
@@ -6099,11 +7002,17 @@ class GadgetHoverContainer(Gtk.Box):
         self.i18n = i18n
         self.gadget_kind = gadget_kind
         self._leave_timer_id = 0
+        self._is_large_size = False
+        self._on_drag_finished = on_drag_finished
 
         if wrap_window_handle:
             handle = Gtk.WindowHandle()
             handle.add_css_class("aero7-gadget-handle")
             handle.set_child(gadget)
+            if on_drag_finished is not None:
+                rel = Gtk.GestureClick(button=1)
+                rel.connect("released", lambda *_a: on_drag_finished())
+                handle.add_controller(rel)
             self.append(handle)
         else:
             self.append(gadget)
@@ -6114,6 +7023,7 @@ class GadgetHoverContainer(Gtk.Box):
         self.pill.set_valign(Gtk.Align.START)
         self.pill.set_can_target(False)
 
+        # 1. Close (×) button
         self.btn_close: Gtk.Button | None = None
         if show_close and on_close is not None:
             self.btn_close = Gtk.Button(label="×")
@@ -6123,15 +7033,42 @@ class GadgetHoverContainer(Gtk.Box):
             self.btn_close.connect("clicked", lambda _b: on_close())
             self.pill.append(self.btn_close)
 
-        self.btn_style: Gtk.Button | None = None
-        if on_cycle_style is not None:
-            self.btn_style = Gtk.Button(label="⚙")
-            self.btn_style.add_css_class("aero7-pill-btn")
-            style_prefix = "gadget-size" if gadget_kind == "calendar" else "gadget-options"
-            _attach_sidebar_chrome_button(self.btn_style, style_prefix, 18)
-            self.btn_style.connect("clicked", lambda _b: on_cycle_style())
-            self.pill.append(self.btn_style)
+        # 2. Larger / Smaller button (distinct Win7 sidebar.exe size button)
+        size_cb = on_toggle_size
+        if size_cb is None and gadget_kind == "calendar" and on_cycle_style is not None:
+            size_cb = on_cycle_style
+        self.btn_size: Gtk.Button | None = None
+        if size_cb is not None:
+            self.btn_size = Gtk.Button(label="⤢")
+            self.btn_size.add_css_class("aero7-pill-btn")
+            self.btn_size.add_css_class("size")
+            _attach_sidebar_chrome_button(self.btn_size, "gadget-size", 18)
 
+            def _do_toggle_size(_b: Gtk.Button, cb: Callable[[], Any] = size_cb) -> None:
+                res = cb()
+                self._is_large_size = bool(res) if isinstance(res, bool) else (not self._is_large_size)
+                self.refresh_i18n()
+
+            self.btn_size.connect("clicked", _do_toggle_size)
+            self.pill.append(self.btn_size)
+
+        # 3. Options wrench button (distinct Win7 sidebar.exe options button)
+        options_cb = on_options
+        if options_cb is None and gadget_kind != "calendar":
+            options_cb = on_cycle_style
+        self.btn_options: Gtk.Button | None = None
+        if options_cb is not None:
+            self.btn_options = Gtk.Button(label="🔧")
+            self.btn_options.add_css_class("aero7-pill-btn")
+            self.btn_options.add_css_class("options")
+            _attach_sidebar_chrome_button(self.btn_options, "gadget-options", 18)
+            self.btn_options.connect("clicked", lambda _b, cb=options_cb: cb())
+            self.pill.append(self.btn_options)
+
+        # Legacy attribute alias so existing code inspecting `btn_style` keeps working
+        self.btn_style: Gtk.Button | None = self.btn_options or self.btn_size
+
+        # 4. New Note (+) button for Sticky Notes
         self.btn_add: Gtk.Button | None = None
         if gadget_kind == "notes" and on_new_note is not None:
             self.btn_add = Gtk.Button(label="+")
@@ -6139,7 +7076,7 @@ class GadgetHoverContainer(Gtk.Box):
             self.btn_add.connect("clicked", lambda _b: on_new_note())
             self.pill.append(self.btn_add)
 
-        # Authentic Windows 7 8-dot draggable grip handle (sidebar.exe gadget-drag.png or fallback)
+        # 5. Authentic Windows 7 8-dot draggable grip handle (sidebar.exe gadget-drag.png or fallback)
         self.drag_grip: Gtk.WindowHandle | None = None
         if show_close:
             grip_sep = Gtk.Box()
@@ -6178,6 +7115,10 @@ class GadgetHoverContainer(Gtk.Box):
             grip_handle = Gtk.WindowHandle()
             grip_handle.add_css_class("aero7-pill-grip")
             grip_handle.set_child(grip_child)
+            if on_drag_finished is not None:
+                grip_rel = Gtk.GestureClick(button=1)
+                grip_rel.connect("released", lambda *_a: on_drag_finished())
+                grip_handle.add_controller(grip_rel)
             self.drag_grip = grip_handle
             self.pill.append(grip_handle)
 
@@ -6217,16 +7158,22 @@ class GadgetHoverContainer(Gtk.Box):
     def refresh_i18n(self) -> None:
         if self.btn_close is not None:
             self.btn_close.set_tooltip_text(self.i18n.t("tip.close"))
-        if self.btn_style is not None:
+        if self.btn_size is not None:
+            size_tip = "tip.smaller_size" if self._is_large_size else "tip.larger_size"
+            if self.gadget_kind == "calendar":
+                size_tip = "tip.toggle_cal"
+            self.btn_size.set_tooltip_text(self.i18n.t(size_tip))
+        if self.btn_options is not None:
             tip_key = {
-                "clock": "tip.cycle_face",
-                "calendar": "tip.toggle_cal",
+                "clock": "tip.options",
                 "notes": "tip.cycle_color",
                 "slideshow": "tip.slideshow_options",
-                "weather": "tip.toggle_unit",
-                "feeds": "tip.refresh_feeds",
-            }.get(self.gadget_kind, "tip.cycle_style")
-            self.btn_style.set_tooltip_text(self.i18n.t(tip_key))
+                "weather": "tip.options",
+                "feeds": "tip.options",
+                "puzzle": "puzzle.shuffle",
+                "currency": "currency.swap",
+            }.get(self.gadget_kind, "tip.options")
+            self.btn_options.set_tooltip_text(self.i18n.t(tip_key))
         if self.btn_add is not None:
             self.btn_add.set_tooltip_text(self.i18n.t("tip.new_note"))
         if self.drag_grip is not None:
@@ -6239,10 +7186,10 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
 
     - Uses `set_decorated(False)` + `Gtk.WindowHandle` so the entire gadget is
       smoothly draggable on Wayland with zero titlebar and zero rectangular backdrop.
-    - Window title always embeds `[aero7-gadget-float]` so Mutter's `windowGlass.js`
-      skips rectangular glass blur behind circular/shaped gadgets.
-    - Integrates with `org.aero7.ShellBridge` over async session D-Bus for Wayland
-      `MoveWindow`, `GetWindowGeometry`, and `SetWindowAbove` (Always on top).
+    - Sets `blur_behind=False` for shaped/circular gadgets (`clock`, `cpumeter`) so
+      `aero7-dwm` never paints a rectangular blur box behind round dials.
+    - Integrates with `aero7-dwm` portal socket (`get_window_geometry` / `move_window`)
+      and GNOME `org.aero7.ShellBridge` for position persistence & immediate magnetic snap.
     """
 
     def __init__(
@@ -6257,6 +7204,8 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         opacity: float = 1.0,
         always_on_top: bool = False,
         on_cycle_style: Callable[[], None] | None = None,
+        on_toggle_size: Callable[[], Any] | None = None,
+        on_options: Callable[[], None] | None = None,
         on_new_note: Callable[[], None] | None = None,
         on_opacity_changed: Callable[[str, float], None] | None = None,
         on_always_on_top_changed: Callable[[str, bool], None] | None = None,
@@ -6292,16 +7241,17 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
         self.add_css_class("aero7-gadget-float")
         self.set_opacity(self.opacity_value)
 
-        # P0 aero7-dwm integration: attach AeroDwmWindowController directly to FloatingGadgetWindow
+        # P0 aero7-dwm integration: disable rectangular blur_behind for circular/shaped gadgets (clock, cpumeter)
         dwm_flags = build_window_flags(
             always_on_top=self.always_on_top,
             skip_taskbar=True,
             disable_peek=True,
         )
+        self._dwm_blur_enabled: bool = should_enable_dwm_blur_behind(gadget_kind)
         self._dwm_controller: AeroDwmWindowController | None = AeroDwmWindowController(
             self,
             extended_margins=None,
-            blur_behind=True,
+            blur_behind=self._dwm_blur_enabled,
             window_flags=dwm_flags,
             corner_radius=-1,
             apply_native_glass_css=True,
@@ -6311,15 +7261,18 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
             gadget,
             i18n,
             gadget_kind=gadget_kind,
-            wrap_window_handle=(gadget_kind != "notes"),
+            wrap_window_handle=(gadget_kind not in ("notes", "puzzle", "currency")),
             show_close=True,
             on_cycle_style=on_cycle_style,
+            on_toggle_size=on_toggle_size,
+            on_options=on_options,
             on_new_note=on_new_note,
             on_close=self.close,
+            on_drag_finished=self._on_drag_finished,
         )
         self.set_child(self.host)
 
-        # Debounced Wayland geometry sync after drags / focus transitions
+        # Immediate drag-end & focus/leave magnetic snap sync
         self.connect("notify::is-active", self._on_active_changed)
         mot = Gtk.EventControllerMotion()
         mot.connect("leave", self._on_pointer_leave_window)
@@ -6435,13 +7388,18 @@ class FloatingGadgetWindow(Gtk.ApplicationWindow):
 
         self._spawn_pos_timer_id = GLib.timeout_add(120, _apply_initial_shell_state)
 
+    def _on_drag_finished(self) -> None:
+        """Trigger immediate post-drag magnetic screen-edge / sibling-gadget snap & save."""
+        if self._spawn_applied:
+            self._schedule_geom_sync(45)
+
     def _on_active_changed(self, *_args: Any) -> None:
         if self._spawn_applied:
-            self._schedule_geom_sync(320)
+            self._schedule_geom_sync(90)
 
     def _on_pointer_leave_window(self, *_args: Any) -> None:
         if self._spawn_applied:
-            self._schedule_geom_sync(420)
+            self._schedule_geom_sync(180)
 
     def _clear_timers(self) -> None:
         if self._spawn_pos_timer_id:

@@ -335,6 +335,24 @@ def progress_bar_state(snap: ProgressSnapshot) -> str:
         return "done"
     return "running"
 
+
+def compute_taskbar_progress_state(
+    snap: ProgressSnapshot,
+    *,
+    has_active_conflict: bool = False,
+) -> tuple[str, float]:
+    """Map ProgressSnapshot + conflict status to ITaskbarList3 / Unity.LauncherEntry (state, fraction)."""
+    frac = max(0.0, min(1.0, float(snap.fraction)))
+    if snap.errors:
+        return ("error", frac if frac > 0.0 else 1.0)
+    if has_active_conflict or snap.phase == "paused":
+        return ("paused", frac)
+    if snap.phase == "scanning":
+        return ("indeterminate", 0.0)
+    if snap.phase == "done":
+        return ("none", 0.0)
+    return ("normal", frac)
+
 try:
     import gi
 
@@ -1602,6 +1620,8 @@ if _HAS_GTK:
             self._active_conflict_dlg: Aero7ConflictDialog | None = None
             self._speed_history: list[float] = [0.0] * 48
             self._last_visual_state: str = "scanning"
+            self._taskbar_error_flashed: bool = False
+            self._taskbar_state: str = "none"
 
             self.ctx = OperationContext(
                 op_kind=op_kind,
@@ -1797,6 +1817,25 @@ if _HAS_GTK:
             th = threading.Thread(target=_runner, name=f"aero7-op-{self.op_kind}", daemon=True)
             th.start()
 
+        def _push_taskbar_progress(self, state: str, fraction: float) -> None:
+            """Forward progress state to ITaskbarList3 / aero_dwm_v1 / Unity.LauncherEntry contract."""
+            self._taskbar_state = str(state)
+            fn = getattr(self, "set_taskbar_progress", None)
+            if callable(fn):
+                try:
+                    fn(str(state), max(0.0, min(1.0, float(fraction))))
+                except Exception:
+                    pass
+
+        def _push_taskbar_flash(self, count: int = 3, continuous: bool = True) -> None:
+            """Pulse Superbar button on conflict prompt or I/O error."""
+            fn = getattr(self, "flash_taskbar_window", None)
+            if callable(fn):
+                try:
+                    fn(int(count), continuous=bool(continuous))
+                except Exception:
+                    pass
+
         def _resolve_conflict_from_worker(self, info: ConflictInfo) -> tuple[str, bool]:
             """Bridge conflict resolution safely from worker thread to GTK main thread."""
             done_ev = threading.Event()
@@ -1814,6 +1853,13 @@ if _HAS_GTK:
                     done_ev.set()
 
                 self._active_conflict_dlg = Aero7ConflictDialog(self, info, self.i18n, _on_dec)
+                try:
+                    snap, _hist = self.ctx.snapshot()
+                    frac = float(snap.fraction)
+                except Exception:
+                    frac = 0.0
+                self._push_taskbar_progress("paused", frac)
+                self._push_taskbar_flash(3, continuous=True)
                 return False
 
             GLib.idle_add(_present_prompt)
@@ -1848,9 +1894,11 @@ if _HAS_GTK:
 
         def _on_cancel_clicked(self, *_args: Any) -> None:
             if self._finished:
+                self._push_taskbar_progress("none", 0.0)
                 self.close()
                 return
             self.ctx.cancel()
+            self._push_taskbar_progress("none", 0.0)
             self.btn_pause.set_sensitive(False)
             self.btn_cancel.set_sensitive(False)
             self.lbl_current_item.set_text(self.t("op.cancelling"))
@@ -1861,6 +1909,7 @@ if _HAS_GTK:
                     pass
 
         def _on_close_request(self, *_args: Any) -> bool:
+            self._push_taskbar_progress("none", 0.0)
             if not self._finished:
                 self.ctx.cancel()
                 if self._active_conflict_dlg is not None:
@@ -1872,6 +1921,7 @@ if _HAS_GTK:
 
         def _on_destroy(self, *_args: Any) -> None:
             self._destroyed = True
+            self._push_taskbar_progress("none", 0.0)
             if not self._finished:
                 self.ctx.cancel()
             if self._poll_id:
@@ -1899,12 +1949,22 @@ if _HAS_GTK:
             # Sync 3D progress bar & 40px header visual state (running green / paused amber / error red)
             vstate = progress_bar_state(snap)
             self._last_visual_state = vstate
+            has_conflict = self._active_conflict_dlg is not None
+            tb_state, tb_frac = compute_taskbar_progress_state(
+                snap,
+                has_active_conflict=has_conflict,
+            )
+            self._push_taskbar_progress(tb_state, tb_frac)
+            if tb_state == "error" and not self._taskbar_error_flashed:
+                self._taskbar_error_flashed = True
+                self._push_taskbar_flash(3, continuous=True)
+
             if vstate == "error":
                 self.progress_bar.remove_css_class("paused")
                 self.progress_bar.add_css_class("error")
                 self.banner_box.remove_css_class("paused")
                 self.banner_box.add_css_class("error")
-            elif vstate == "paused":
+            elif vstate == "paused" or has_conflict:
                 self.progress_bar.remove_css_class("error")
                 self.progress_bar.add_css_class("paused")
                 self.banner_box.remove_css_class("error")
@@ -2070,6 +2130,10 @@ if _HAS_GTK:
                 return False
 
             if result.errors and not result.cancelled:
+                self._push_taskbar_progress("error", 1.0)
+                if not self._taskbar_error_flashed:
+                    self._taskbar_error_flashed = True
+                    self._push_taskbar_flash(3, continuous=True)
                 self.progress_bar.set_fraction(1.0)
                 self.progress_bar.remove_css_class("paused")
                 self.progress_bar.add_css_class("error")
@@ -2087,10 +2151,12 @@ if _HAS_GTK:
                 return False
 
             if result.cancelled:
+                self._push_taskbar_progress("none", 0.0)
                 self.close()
                 return False
 
             # Smoothly flash 100% completion then auto-close
+            self._push_taskbar_progress("none", 0.0)
             self.progress_bar.set_fraction(1.0)
             self.set_dialog_title(self.t("op.title_pct", pct=100, op=self._base_title))
             self._auto_close_id = GLib.timeout_add(160, self._auto_close)
@@ -2098,6 +2164,7 @@ if _HAS_GTK:
 
         def _auto_close(self) -> bool:
             self._auto_close_id = 0
+            self._push_taskbar_progress("none", 0.0)
             if self._destroyed:
                 return False
             try:

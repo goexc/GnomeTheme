@@ -1288,6 +1288,11 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self._widget_by_uri: dict[str, Gtk.Widget] = {}
         self._label_by_uri: dict[str, Gtk.Label] = {}
         self._inline_rename_state: dict[str, Any] | None = None
+        self._slow_rename_timer_id: int = 0
+        self._slow_rename_uri: str | None = None
+        self._slow_rename_armed_uri: str | None = None
+        self._type_ahead = _views.TypeAheadBuffer()
+        self._library_arrange_by: str = "folder"
         self._active_flow: Gtk.FlowBox | None = None
         self._active_listbox: Gtk.ListBox | None = None
         self._active_group_flows: list[Gtk.FlowBox] = []
@@ -1410,6 +1415,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
 
     def _cleanup_resources(self) -> None:
         self._destroyed = True
+        _views.cancel_slow_rename_timer(self)
         self._cancel_active_reload()
         self._cancel_active_search()
         self._close_path_autocomplete()
@@ -1472,6 +1478,12 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.titlebar_handle = Gtk.WindowHandle()
         self.titlebar_handle.set_hexpand(True)
         self.titlebar_handle.set_vexpand(True)
+        attach_sysmenu = getattr(self, "attach_titlebar_system_menu_gesture", None)
+        if callable(attach_sysmenu):
+            try:
+                attach_sysmenu(self.titlebar_handle)
+            except Exception:
+                pass
         self.titlebar_overlay.set_child(self.titlebar_handle)
 
         # Navigation Row: [←][→][▾]  [Crystal Address Bar]  [Crystal Search Box]
@@ -1734,12 +1746,44 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         except Exception:
             pass
 
+    def _library_display_name(self, lib: fs.LibraryDef) -> str:
+        t = self.i18n.t
+        builtin_map = {
+            "documents": "place.documents",
+            "music": "place.music",
+            "pictures": "place.pictures",
+            "videos": "place.videos",
+        }
+        key = builtin_map.get(lib.lib_id.lower())
+        if key:
+            return t(key)
+        return lib.name
+
+    def _current_write_local_path(self) -> str | None:
+        cur = self._current_local_path()
+        if cur:
+            return cur
+        if fs.is_library_uri(self.current_uri):
+            lid = fs.library_id_from_uri(self.current_uri)
+            lib = fs.get_library(lid, xdg=self.xdg) if lid else None
+            if lib is not None:
+                cand = lib.default_save_location or (lib.locations[0] if lib.locations else None)
+                if cand and Path(cand).expanduser().is_dir():
+                    return str(Path(cand).expanduser())
+        return None
+
     def _display_name_for_uri(self, uri: str) -> str:
         t = self.i18n.t
         if uri == fs.COMPUTER_URI:
             return t("nav.computer")
         if uri == fs.LIBRARIES_URI:
             return t("nav.libraries")
+        if fs.is_library_uri(uri):
+            lid = fs.library_id_from_uri(uri)
+            lib = fs.get_library(lid, xdg=self.xdg) if lid else None
+            if lib is not None:
+                return self._library_display_name(lib)
+            return lid.title() if lid else t("nav.libraries")
         if uri == fs.CONTROL_PANEL_URI:
             return t("cmd.control_panel")
         if uri == fs.RECENT_URI:
@@ -1767,6 +1811,10 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             return "computer"
         if uri == fs.LIBRARIES_URI:
             return "aero7-libraries"
+        if fs.is_library_uri(uri):
+            lid = fs.library_id_from_uri(uri)
+            lib = fs.get_library(lid, xdg=self.xdg) if lid else None
+            return lib.icon_name if lib is not None else "aero7-libraries"
         if uri == fs.CONTROL_PANEL_URI:
             return "preferences-system"
         if uri == fs.RECENT_URI:
@@ -1800,9 +1848,16 @@ class Aero7ExplorerWindow(Aero7AppWindow):
 
         self._cancel_active_reload()
         self._cancel_active_search()
+        _views.cancel_slow_rename_timer(self)
+        self._type_ahead.reset()
         self.current_uri = uri
         self.selected_entries = []
         self.selected_drive = None
+
+        if fs.is_library_uri(uri) and self._library_arrange_by == "folder":
+            self.group_by = "folder"
+        elif not fs.is_library_uri(uri) and self.group_by == "folder":
+            self.group_by = "none"
 
         # Restore saved per-folder-type view if configured via Folder Options -> Apply to Folders
         cur_p = self._current_local_path()
@@ -1836,6 +1891,9 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self.navigate(self.history[self.history_idx], record_history=False)
 
     def go_up(self) -> None:
+        if fs.is_library_uri(self.current_uri):
+            self.navigate(fs.LIBRARIES_URI)
+            return
         if self.current_uri in (fs.COMPUTER_URI, fs.LIBRARIES_URI, fs.RECENT_URI, fs.NETWORK_URI, fs.TRASH_URI):
             if self.current_uri != fs.COMPUTER_URI:
                 self.navigate(fs.COMPUTER_URI)
@@ -1932,6 +1990,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         if self.current_uri == fs.COMPUTER_URI:
             self._cancel_active_reload()
             self._cancel_active_search()
+            _views.update_library_header_pane(self)
             self.entries = []
             self.filtered_entries = []
             self._render_computer_view()
@@ -2400,6 +2459,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self._activate_entry(entry)
 
     def _activate_entry(self, entry: fs.FileEntry) -> None:
+        _views.cancel_slow_rename_timer(self)
         if entry.is_dir and self.current_uri != fs.TRASH_URI:
             if self.open_in_new_window:
                 self._open_in_new_window(entry.uri)
@@ -2608,6 +2668,75 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             win.single_click_open = self.single_click_open
             win.show_file_icon_on_thumb = self.show_file_icon_on_thumb
             win.present()
+
+    def _show_library_locations_dialog(self, lib: fs.LibraryDef) -> None:
+        _menus.show_library_locations_dialog(self, lib)
+
+    def _set_library_arrange_by(self, mode: str) -> None:
+        if mode not in ("folder", "mtime", "type", "name"):
+            return
+        self._library_arrange_by = mode
+        if mode == "folder":
+            self.group_by = "folder"
+            self.sort_by = "name"
+            self.sort_asc = True
+        elif mode == "mtime":
+            self.group_by = "mtime"
+            self.sort_by = "mtime"
+            self.sort_asc = False
+        elif mode == "type":
+            self.group_by = "type"
+            self.sort_by = "type"
+            self.sort_asc = True
+        elif mode == "name":
+            self.group_by = "name"
+            self.sort_by = "name"
+            self.sort_asc = True
+        _views.refresh_file_view_preserving_selection(self, resort=True, update_preview=True)
+
+    def _prompt_new_library(self) -> None:
+        t = self.i18n.t
+
+        def _create(name: str) -> None:
+            clean = (name or "").strip()
+            if not clean:
+                return
+            new_lib = fs.create_library(clean, xdg=self.xdg)
+            self._rebuild_nav_tree()
+            self.navigate(new_lib.uri)
+
+        self._prompt_text_dialog(
+            t("lib.new_title"),
+            t("lib.new_default"),
+            _create,
+            icon_name="aero7-libraries",
+        )
+
+    def _extract_selected_archive(self) -> None:
+        for e in self.selected_entries:
+            if e.path and _menus._is_archive_entry(e):
+                self._extract_archive(e.path, to_subfolder=True)
+                return
+
+    def _preview_selected_image(self) -> None:
+        for e in self.selected_entries:
+            if e.path and _menus._is_image_entry(e):
+                fs.open_image_preview(e.path)
+                return
+
+    def _set_selected_as_wallpaper(self) -> None:
+        t = self.i18n.t
+        for e in self.selected_entries:
+            if e.path and _menus._is_image_entry(e):
+                if fs.set_desktop_background(e.path):
+                    show_aero7_info_dialog(
+                        self,
+                        title=t("cmd.set_background"),
+                        message=t("cmd.wallpaper_set", name=e.display_name),
+                        icon_name="preferences-desktop-wallpaper",
+                        ok_label=t("dlg.ok"),
+                    )
+                return
 
     def _run_slideshow(self) -> None:
         cur_p = self._current_local_path() or ""
@@ -3073,7 +3202,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         return False
 
     def _create_new_builtin(self, kind: str) -> None:
-        cur_p = self._current_local_path()
+        cur_p = self._current_write_local_path()
         if not cur_p:
             return
         t = self.i18n.t
@@ -3700,7 +3829,54 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         if ctrl and keyval in (Gdk.KEY_a, Gdk.KEY_A):
             self._select_all()
             return True
+
+        # Win7 800ms incremental type-ahead jump when file view has focus
+        if (
+            not ctrl
+            and not alt
+            and not (state & getattr(Gdk.ModifierType, "SUPER_MASK", 0))
+            and self.current_uri != fs.COMPUTER_URI
+            and self.filtered_entries
+            and self._is_file_view_focused(focus)
+        ):
+            uc = Gdk.keyval_to_unicode(keyval)
+            ch = chr(uc) if uc and uc >= 32 else ""
+            if ch and ch.isprintable() and (ch != " " or bool(self._type_ahead.buffer)):
+                items = [(self._entry_label(e), e.uri) for e in self.filtered_entries]
+                cur_uri = self.selected_entries[0].uri if self.selected_entries else None
+                hit_uri = self._type_ahead.push(ch, items, current_uri=cur_uri)
+                if hit_uri:
+                    self._select_and_scroll_to_uri(hit_uri)
+                    self._rebuild_command_bar_left()
+                    self._update_details_pane()
+                    self._update_preview_pane()
+                    return True
         return False
+
+    def _is_file_view_focused(self, focus: Gtk.Widget | None) -> bool:
+        if focus is None:
+            return True
+        for non_canvas in (
+            getattr(self, "nav_scroll", None),
+            getattr(self, "menu_bar", None),
+            getattr(self, "command_bar", None),
+            getattr(self, "addr_box", None),
+            getattr(self, "search_entry", None),
+        ):
+            if non_canvas is not None:
+                try:
+                    if focus is non_canvas or focus.is_ancestor(non_canvas):
+                        return False
+                except Exception:
+                    pass
+        content_scroll = getattr(self, "content_scroll", None)
+        if content_scroll is not None:
+            try:
+                if focus is content_scroll or focus.is_ancestor(content_scroll):
+                    return True
+            except Exception:
+                pass
+        return True
 
     def _on_lang_changed(self, *_args: Any) -> None:
         if self._destroyed:

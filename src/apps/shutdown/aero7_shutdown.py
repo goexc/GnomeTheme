@@ -439,7 +439,7 @@ def load_last_action(prefs_path: Path = PREFS_PATH) -> str:
             data = json.loads(prefs_path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 saved = normalize_action(str(data.get("last_action", "")))
-                if saved in ACTIONS:
+                if saved in ALL_SUPPORTED_ACTIONS:
                     return saved
     except Exception:
         pass
@@ -449,7 +449,7 @@ def load_last_action(prefs_path: Path = PREFS_PATH) -> str:
 def save_last_action(action: str, prefs_path: Path = PREFS_PATH) -> bool:
     """Atomically persist last confirmed action to ~/.config/aero7-shutdown/prefs.json."""
     norm = normalize_action(action)
-    if norm not in ACTIONS:
+    if norm not in ALL_SUPPORTED_ACTIONS:
         return False
     tmp_path: str | None = None
     try:
@@ -478,7 +478,7 @@ def save_last_action(action: str, prefs_path: Path = PREFS_PATH) -> bool:
 def resolve_initial_action(cli_action: str | None, prefs_path: Path = PREFS_PATH) -> str:
     """Use explicit CLI --action if valid, otherwise restore saved preference."""
     norm = normalize_action(cli_action)
-    if norm in ACTIONS:
+    if norm in ALL_SUPPORTED_ACTIONS:
         return norm
     return load_last_action(prefs_path)
 
@@ -2162,11 +2162,14 @@ class Aero7ShutdownWindow(Aero7DialogWindow):
         action_id = self._selected_action
         dry_run = self._dry_run
 
+        # Persist chosen action strictly BEFORE executing power/session teardown
+        # so SIGTERM during logout/reboot/shutdown can never race prefs.json write.
+        if not dry_run:
+            save_last_action(action_id)
+
         def _worker() -> None:
             try:
                 result = execute_power_action(action_id, dry_run=dry_run)
-                if result.ok and not dry_run:
-                    save_last_action(action_id)
             except Exception as exc:
                 result = ActionResult(False, action_id, "exception", str(exc), dry_run=dry_run)
             if GLib is not None:

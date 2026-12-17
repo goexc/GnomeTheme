@@ -205,6 +205,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "editor.empty_open": "Open Image...",
         "crop.hint_rect": "Drag to select a rectangular region  ·  Press Esc or right-click to cancel",
         "crop.hint_freeform": "Draw a free-form shape around an object  ·  Press Esc or right-click to cancel",
+        "crop.hint_window": "Click a highlighted window to capture it (or drag a rectangle)  ·  Press Esc or right-click to cancel",
         "opt.title": "Snipping Tool Options",
         "opt.sec_app": "Application",
         "opt.hide_instr": "Hide instruction text",
@@ -354,6 +355,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "editor.empty_open": "打开图片...",
         "crop.hint_rect": "拖动鼠标选择矩形截图区域  ·  按 Esc 或右键取消",
         "crop.hint_freeform": "拖动鼠标绘制任意形状截图区域  ·  按 Esc 或右键取消",
+        "crop.hint_window": "单击红框高亮的窗口即可截图（或拖动选择矩形）  ·  按 Esc 或右键取消",
         "opt.title": "截图工具选项",
         "opt.sec_app": "应用程序",
         "opt.hide_instr": "隐藏说明文本",
@@ -503,6 +505,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "editor.empty_open": "開啟圖片...",
         "crop.hint_rect": "拖曳滑鼠選取矩形區域  ·  按 Esc 或右鍵取消",
         "crop.hint_freeform": "拖曳滑鼠繪製任意形狀區域  ·  按 Esc 或右鍵取消",
+        "crop.hint_window": "按一下紅框反白的視窗以擷取（或拖曳選取矩形）  ·  按 Esc 或右鍵取消",
         "opt.title": "剪取工具選項",
         "opt.sec_app": "應用程式",
         "opt.hide_instr": "隱藏指示文字",
@@ -652,6 +655,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "editor.empty_open": "画像を開く...",
         "crop.hint_rect": "ドラッグして四角形の領域を選択  ·  Esc キーまたは右クリックでキャンセル",
         "crop.hint_freeform": "ドラッグして自由な形を描画  ·  Esc キーまたは右クリックでキャンセル",
+        "crop.hint_window": "赤枠で強調されたウィンドウをクリックしてキャプチャ（またはドラッグ）  ·  Esc キーまたは右クリックでキャンセル",
         "opt.title": "Snipping Tool オプション",
         "opt.sec_app": "アプリケーション",
         "opt.hide_instr": "説明テキストを非表示にする",
@@ -801,6 +805,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "editor.empty_open": "이미지 열기...",
         "crop.hint_rect": "드래그하여 사각형 영역 선택  ·  Esc 또는 오른쪽 클릭으로 취소",
         "crop.hint_freeform": "드래그하여 자유형 영역 그리기  ·  Esc 또는 오른쪽 클릭으로 취소",
+        "crop.hint_window": "빨간 테두리로 강조된 창을 클릭하여 캡처(또는 드래그)  ·  Esc 또는 오른쪽 클릭으로 취소",
         "opt.title": "캡처 도구 옵션",
         "opt.sec_app": "응용 프로그램",
         "opt.hide_instr": "설명 텍스트 숨기기",
@@ -1108,6 +1113,9 @@ def draw_stroke(cr: cairo.Context, stroke: Stroke) -> None:
                 cr.close_path()
                 cr.fill()
     elif stroke.kind == "highlighter":
+        op_mul = getattr(cairo, "OPERATOR_MULTIPLY", None)
+        if op_mul is not None:
+            cr.set_operator(op_mul)
         cr.set_line_cap(cairo.LINE_CAP_SQUARE)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
         if len(pts) == 1:
@@ -1405,9 +1413,13 @@ def resolve_capture_strategy(capture_mode: str, *, dwm_active: bool) -> dict[str
         Rect/Free-form/Full-screen, and falls back to non-interactive + Win7 overlay if
         Window interactive portal is unavailable.
     """
+    overlay_mode = (
+        MODE_FREEFORM
+        if capture_mode == MODE_FREEFORM
+        else (MODE_WINDOW if capture_mode == MODE_WINDOW else MODE_RECT)
+    )
     if dwm_active:
         use_overlay = capture_mode in (MODE_RECT, MODE_FREEFORM, MODE_WINDOW)
-        overlay_mode = MODE_FREEFORM if capture_mode == MODE_FREEFORM else MODE_RECT
         return {
             "backend": "aero7_dwm_ipc",
             "portal_interactive": False,
@@ -1418,7 +1430,7 @@ def resolve_capture_strategy(capture_mode: str, *, dwm_active: bool) -> dict[str
         "backend": "xdg_portal",
         "portal_interactive": capture_mode == MODE_WINDOW,
         "use_win7_overlay": capture_mode in (MODE_RECT, MODE_FREEFORM),
-        "overlay_mode": MODE_FREEFORM if capture_mode == MODE_FREEFORM else MODE_RECT,
+        "overlay_mode": overlay_mode,
     }
 
 
@@ -1479,6 +1491,138 @@ def capture_frame_via_dwm_portal(
                 tmp_path.unlink()
         except OSError:
             pass
+
+
+def _normalize_window_rects(raw_windows: Any) -> list[dict[str, Any]]:
+    """Filter and normalize compositor window rect records for Hover-Window Snip."""
+    if not isinstance(raw_windows, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw_windows:
+        if not isinstance(item, Mapping):
+            continue
+        if bool(item.get("minimized", False)):
+            continue
+        title = str(item.get("title") or "")
+        app_id = str(item.get("app_id") or "")
+        if title.strip().lower() == "aero7 snip selection" or app_id.strip().lower() == APP_ID.lower():
+            continue
+        try:
+            x = int(round(float(item.get("x", 0))))
+            y = int(round(float(item.get("y", 0))))
+            w = int(round(float(item.get("w", 0))))
+            h = int(round(float(item.get("h", 0))))
+        except (TypeError, ValueError):
+            continue
+        if w < 4 or h < 4:
+            continue
+        out.append(
+            {
+                "id": item.get("id"),
+                "title": title,
+                "app_id": app_id,
+                "x": x,
+                "y": y,
+                "w": w,
+                "h": h,
+                "focused": bool(item.get("focused", False)),
+                "minimized": False,
+            }
+        )
+    return out
+
+
+def query_window_rects_via_dwm_portal(
+    socket_path: Path | None = None,
+    *,
+    timeout_sec: float = 1.5,
+) -> list[dict[str, Any]]:
+    """Query visible window rects from `aero7-dwm` over `$XDG_RUNTIME_DIR/aero7-dwm-portal.sock`."""
+    if not hasattr(socket, "AF_UNIX"):
+        return []
+    sock_path = socket_path if socket_path is not None else default_dwm_portal_socket()
+    try:
+        if not sock_path.exists():
+            return []
+        req_line = json.dumps({"id": 1, "cmd": "list_window_rects"}) + "\n"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cli:
+            cli.settimeout(max(0.3, float(timeout_sec)))
+            cli.connect(str(sock_path))
+            cli.sendall(req_line.encode("utf-8"))
+            chunks: list[bytes] = []
+            while True:
+                data = cli.recv(8192)
+                if not data:
+                    break
+                chunks.append(data)
+                if b"\n" in data:
+                    break
+        raw_lines = b"".join(chunks).decode("utf-8", errors="replace").splitlines()
+        if not raw_lines:
+            return []
+        reply = json.loads(raw_lines[0])
+        if not isinstance(reply, dict) or not reply.get("ok"):
+            return []
+        return _normalize_window_rects(reply.get("windows"))
+    except Exception:
+        return []
+
+
+def query_window_rects_via_shell_bridge() -> list[dict[str, Any]]:
+    """Query visible window rects from GNOME `org.aero7.ShellBridge.ListWindowRects()`."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        res = bus.call_sync(
+            "org.aero7.ShellBridge",
+            "/org/aero7/ShellBridge",
+            "org.aero7.ShellBridge",
+            "ListWindowRects",
+            None,
+            GLib.VariantType.new("(s)"),
+            Gio.DBusCallFlags.NONE,
+            1200,
+            None,
+        )
+        raw_json = res.unpack()[0] if res is not None else ""
+        if not raw_json:
+            return []
+        parsed = json.loads(raw_json)
+        if isinstance(parsed, dict):
+            return _normalize_window_rects(parsed.get("windows"))
+        return _normalize_window_rects(parsed)
+    except Exception:
+        return []
+
+
+def query_visible_window_rects(socket_path: Path | None = None) -> list[dict[str, Any]]:
+    """Query visible top-level window rects from `aero7-dwm` portal socket or GNOME ShellBridge."""
+    rects = query_window_rects_via_dwm_portal(socket_path=socket_path)
+    if rects:
+        return rects
+    return query_window_rects_via_shell_bridge()
+
+
+def hit_test_window_rect(
+    px: float,
+    py: float,
+    windows: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    """
+    Return the topmost visible non-minimized window rect containing desktop point `(px, py)`.
+    Prefers focused window when overlapping windows share hit-test priority; otherwise first
+    matching entry in compositor stacking order.
+    """
+    matches: list[dict[str, Any]] = []
+    for win in _normalize_window_rects(list(windows)):
+        x, y, w, h = win["x"], win["y"], win["w"], win["h"]
+        if x <= px < x + w and y <= py < y + h:
+            matches.append(win)
+    if not matches:
+        return None
+    for m in matches:
+        if m.get("focused"):
+            return m
+    return matches[0]
 
 
 # ---------------------------------------------------------------------------
@@ -2057,6 +2201,7 @@ class Aero7CropOverlay(Gtk.Window):
         on_complete: Callable[[cairo.ImageSurface, list[tuple[float, float]] | None], None],
         on_cancel: Callable[[], None],
         target_monitor: Gdk.Monitor | None = None,
+        window_rects: list[dict[str, Any]] | None = None,
     ) -> None:
         super().__init__(application=app)
         self.add_css_class("sn-crop-overlay")
@@ -2072,11 +2217,17 @@ class Aero7CropOverlay(Gtk.Window):
         self._src_y = 0
         self._src_w = self._pb_w
         self._src_h = self._pb_h
-        self._mode = mode  # MODE_RECT | MODE_FREEFORM
+        self._mode = mode  # MODE_RECT | MODE_FREEFORM | MODE_WINDOW
         self._hint_text = hint_text
         self._on_complete = on_complete
         self._on_cancel = on_cancel
         self._finished = False
+        self._window_rects: list[dict[str, Any]] = (
+            _normalize_window_rects(window_rects)
+            if window_rects is not None
+            else (query_visible_window_rects() if mode == MODE_WINDOW else [])
+        )
+        self._hover_win_rect: dict[str, Any] | None = None
 
         # Selection state (logical overlay coordinates)
         self._dragging = False
@@ -2093,12 +2244,20 @@ class Aero7CropOverlay(Gtk.Window):
         self.area.set_draw_func(self._draw)
         self.set_child(self.area)
 
-        # Crosshair cursor across overlay
+        # Crosshair cursor (or pointer in Window picker mode when window list is available)
+        cursor_name = "default" if (self._mode == MODE_WINDOW and self._window_rects) else "crosshair"
         try:
-            self.set_cursor_from_name("crosshair")
-            self.area.set_cursor_from_name("crosshair")
+            self.set_cursor_from_name(cursor_name)
+            self.area.set_cursor_from_name(cursor_name)
         except Exception:
             pass
+
+        # Pointer hover tracking for Win7 Hover-Window Red-Border Picker
+        if self._mode == MODE_WINDOW and self._window_rects:
+            motion = Gtk.EventControllerMotion()
+            motion.connect("motion", self._on_window_hover_motion)
+            motion.connect("leave", self._on_window_hover_leave)
+            self.area.add_controller(motion)
 
         # Left-button drag selection
         drag = Gtk.GestureDrag()
@@ -2266,6 +2425,43 @@ class Aero7CropOverlay(Gtk.Window):
         self.close()
         GLib.idle_add(self._on_cancel)
 
+    def _on_window_hover_motion(self, _ctrl: Any, x: float, y: float) -> None:
+        if self._dragging or not self._window_rects:
+            return
+        w = max(1, self.area.get_width())
+        h = max(1, self.area.get_height())
+        scale_x = self._src_w / float(w)
+        scale_y = self._src_h / float(h)
+        desk_x = self._src_x + x * scale_x
+        desk_y = self._src_y + y * scale_y
+        hit = hit_test_window_rect(desk_x, desk_y, self._window_rects)
+        if hit != self._hover_win_rect:
+            self._hover_win_rect = hit
+            self.area.queue_draw()
+
+    def _on_window_hover_leave(self, _ctrl: Any) -> None:
+        if self._hover_win_rect is not None:
+            self._hover_win_rect = None
+            self.area.queue_draw()
+
+    def _crop_desktop_rect(self, rx: int, ry: int, rw: int, rh: int) -> None:
+        sx, sy, sw, sh = self._src_x, self._src_y, self._src_w, self._src_h
+        x1 = max(sx, min(sx + sw - 1, int(rx)))
+        y1 = max(sy, min(sy + sh - 1, int(ry)))
+        x2 = max(x1 + 1, min(sx + sw, int(rx + rw)))
+        y2 = max(y1 + 1, min(sy + sh, int(ry + rh)))
+        pw = x2 - x1
+        ph = y2 - y1
+        if pw < 2 or ph < 2:
+            self._cancel()
+            return
+        cropped_pb = self._full_pixbuf.new_subpixbuf(x1, y1, pw, ph).copy()
+        surf = pixbuf_to_cairo_surface(cropped_pb)
+        if surf is None:
+            self._cancel()
+            return
+        self._finish_with(surf, None)
+
     def _on_drag_begin(self, _gesture: Gtk.GestureDrag, start_x: float, start_y: float) -> None:
         self._dragging = True
         self._start_x = start_x
@@ -2305,12 +2501,19 @@ class Aero7CropOverlay(Gtk.Window):
         scale_x = sw / float(w)
         scale_y = sh / float(h)
 
-        if self._mode == MODE_RECT:
+        if self._mode in (MODE_RECT, MODE_WINDOW):
             x1 = min(self._start_x, nx)
             y1 = min(self._start_y, ny)
             x2 = max(self._start_x, nx)
             y2 = max(self._start_y, ny)
             if (x2 - x1) < 4.0 or (y2 - y1) < 4.0:
+                if self._mode == MODE_WINDOW and self._window_rects:
+                    desk_x = sx + self._start_x * scale_x
+                    desk_y = sy + self._start_y * scale_y
+                    hit = self._hover_win_rect or hit_test_window_rect(desk_x, desk_y, self._window_rects)
+                    if hit is not None:
+                        self._crop_desktop_rect(hit["x"], hit["y"], hit["w"], hit["h"])
+                        return
                 self.area.queue_draw()
                 return
             px = max(sx, min(sx + sw - 1, sx + int(round(x1 * scale_x))))
@@ -2402,11 +2605,20 @@ class Aero7CropOverlay(Gtk.Window):
 
         has_rect = (
             self._dragging
-            and self._mode == MODE_RECT
+            and self._mode in (MODE_RECT, MODE_WINDOW)
             and abs(self._cur_x - self._start_x) >= 2.0
             and abs(self._cur_y - self._start_y) >= 2.0
         )
         has_free = self._dragging and self._mode == MODE_FREEFORM and len(self._free_pts) >= 3
+        hover_box: tuple[float, float, float, float] | None = None
+        if not has_rect and self._mode == MODE_WINDOW and self._hover_win_rect is not None:
+            hw = self._hover_win_rect
+            hx = max(0.0, (hw["x"] - sx) / scale_x)
+            hy = max(0.0, (hw["y"] - sy) / scale_y)
+            hx2 = min(float(w), (hw["x"] + hw["w"] - sx) / scale_x)
+            hy2 = min(float(h), (hw["y"] + hw["h"] - sy) / scale_y)
+            if hx2 - hx >= 2.0 and hy2 - hy >= 2.0:
+                hover_box = (hx, hy, hx2 - hx, hy2 - hy)
 
         if has_rect:
             rx = min(self._start_x, self._cur_x)
@@ -2414,6 +2626,8 @@ class Aero7CropOverlay(Gtk.Window):
             rw = abs(self._cur_x - self._start_x)
             rh = abs(self._cur_y - self._start_y)
             cr.rectangle(rx, ry, rw, rh)
+        elif hover_box is not None:
+            cr.rectangle(*hover_box)
         elif has_free:
             cr.move_to(self._free_pts[0][0], self._free_pts[0][1])
             for px, py in self._free_pts[1:]:
@@ -2424,7 +2638,7 @@ class Aero7CropOverlay(Gtk.Window):
         cr.fill()
         cr.restore()
 
-        # 3. Crisp #ff1e1e 2px red border + live W x H pixel badge
+        # 3. Crisp #ff1e1e 2px-3px red border + live W x H pixel badge
         badge_text = ""
         badge_anchor_x = 0.0
         badge_anchor_y = 0.0
@@ -2446,6 +2660,21 @@ class Aero7CropOverlay(Gtk.Window):
             badge_text = f"{px_w} × {px_h}"
             badge_anchor_x = rx
             badge_anchor_y = ry - 26.0 if ry >= 30.0 else ry + rh + 6.0
+
+        elif hover_box is not None and self._hover_win_rect is not None:
+            rx, ry, rw, rh = (round(v) for v in hover_box)
+            cr.save()
+            cr.rectangle(rx + 1.5, ry + 1.5, max(1.0, rw - 3.0), max(1.0, rh - 3.0))
+            cr.set_source_rgba(1.0, 0x1E / 255.0, 0x1E / 255.0, 0.98)
+            cr.set_line_width(3.0)
+            cr.stroke()
+            cr.restore()
+
+            w_title = str(self._hover_win_rect.get("title") or "").strip()
+            dim_txt = f"{self._hover_win_rect['w']} × {self._hover_win_rect['h']}"
+            badge_text = f"{w_title}  ({dim_txt})" if w_title else dim_txt
+            badge_anchor_x = rx
+            badge_anchor_y = ry - 26.0 if ry >= 30.0 else ry + 6.0
 
         elif self._dragging and self._mode == MODE_FREEFORM and len(self._free_pts) >= 2:
             cr.save()
@@ -3223,6 +3452,13 @@ class Aero7SnippingWindow(Aero7AppWindow):
 
         if self.btn_cap_max is not None:
             self.btn_cap_max.set_visible(is_editor)
+
+        mask_fn = getattr(self, "set_dwm_caption_button_mask", None)
+        if callable(mask_fn):
+            try:
+                mask_fn(show_min=True, show_max=is_editor, show_close=True)
+            except Exception:
+                pass
 
         if is_editor:
             self.compact_view.set_size_request(-1, -1)
@@ -4242,7 +4478,11 @@ class Aero7SnippingWindow(Aero7AppWindow):
             if force_overlay is not None
             else (self.capture_mode in (MODE_RECT, MODE_FREEFORM))
         )
-        overlay_mode = MODE_FREEFORM if self.capture_mode == MODE_FREEFORM else MODE_RECT
+        overlay_mode = (
+            MODE_FREEFORM
+            if self.capture_mode == MODE_FREEFORM
+            else (MODE_WINDOW if self.capture_mode == MODE_WINDOW else MODE_RECT)
+        )
         self._handle_captured_surface(
             pb,
             surf,
@@ -4263,9 +4503,12 @@ class Aero7SnippingWindow(Aero7AppWindow):
         if capture_seq is not None and capture_seq != self._capture_seq:
             return
         if use_overlay:
-            hint = self.i18n.t(
-                "crop.hint_freeform" if overlay_mode == MODE_FREEFORM else "crop.hint_rect"
+            hint_key = (
+                "crop.hint_freeform"
+                if overlay_mode == MODE_FREEFORM
+                else ("crop.hint_window" if overlay_mode == MODE_WINDOW else "crop.hint_rect")
             )
+            hint = self.i18n.t(hint_key)
             app = self.get_application()
             if app is None:
                 self._finish_capture_error("No active Gtk.Application")

@@ -15,8 +15,9 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import gi
 
@@ -535,10 +536,22 @@ def build_main_paned(win: Any) -> None:
     win.content_paned.set_resize_end_child(False)
     win.main_paned.set_end_child(win.content_paned)
 
+    win.content_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    win.content_vbox.set_hexpand(True)
+    win.content_vbox.set_vexpand(True)
+    win.content_paned.set_start_child(win.content_vbox)
+
+    # Win7 clean white Library Header Pane (visible only for aero7://library/<id>)
+    win.library_header_pane = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    win.library_header_pane.add_css_class("aero7-library-header")
+    win.library_header_pane.set_hexpand(True)
+    win.library_header_pane.set_visible(False)
+    win.content_vbox.append(win.library_header_pane)
+
     win.content_overlay = Gtk.Overlay()
     win.content_overlay.set_hexpand(True)
     win.content_overlay.set_vexpand(True)
-    win.content_paned.set_start_child(win.content_overlay)
+    win.content_vbox.append(win.content_overlay)
 
     win.content_scroll = Gtk.ScrolledWindow()
     win.content_scroll.add_css_class("aero7-content-scroll")
@@ -757,20 +770,19 @@ def rebuild_nav_tree(win: Any) -> None:
         spaced=False,
         recursive_children=False,
     )
+    lib_nav_items: list[tuple[str, str, str, str]] = []
+    for lib in fs.load_libraries(xdg):
+        lib_label = win._library_display_name(lib) if hasattr(win, "_library_display_name") else lib.name
+        lib_nav_items.append((lib_label, lib.icon_name, "folder-documents", lib.uri))
     add_group(
         "libraries",
         t("nav.libraries"),
         "aero7-libraries",
         "folder-documents",
         fs.LIBRARIES_URI,
-        [
-            (t("place.documents"), "aero7-lib-documents", "folder-documents", xdg["documents"].as_uri()),
-            (t("place.music"), "aero7-lib-music", "folder-music", xdg["music"].as_uri()),
-            (t("place.pictures"), "aero7-lib-pictures", "folder-pictures", xdg["pictures"].as_uri()),
-            (t("place.videos"), "aero7-lib-videos", "folder-videos", xdg["videos"].as_uri()),
-        ],
+        lib_nav_items,
         spaced=True,
-        recursive_children=True,
+        recursive_children=False,
     )
 
     hard, rem = fs.list_computer_drives(t("place.root"))
@@ -836,6 +848,9 @@ def rebuild_breadcrumbs(win: Any) -> None:
         crumbs.append((t("nav.computer"), fs.COMPUTER_URI, None))
     elif win.current_uri == fs.LIBRARIES_URI:
         crumbs.append((t("nav.libraries"), fs.LIBRARIES_URI, None))
+    elif fs.is_library_uri(win.current_uri):
+        crumbs.append((t("nav.libraries"), fs.LIBRARIES_URI, None))
+        crumbs.append((win._display_name_for_uri(win.current_uri), win.current_uri, None))
     elif win.current_uri == fs.TRASH_URI:
         crumbs.append((t("nav.trash"), fs.TRASH_URI, None))
     elif win.current_uri == fs.RECENT_URI:
@@ -1121,7 +1136,15 @@ def partition_entries_into_groups(win: Any, entries: list[fs.FileEntry]) -> list
         buckets[key][1].append(entry)
 
     for e in entries:
-        if win.group_by == "type":
+        if win.group_by == "folder":
+            loc_str = e.source_location or (str(Path(e.path).parent) if e.path else "")
+            if loc_str:
+                p_loc = Path(loc_str)
+                lbl = f"{p_loc.name} ({loc_str})" if p_loc.name else loc_str
+                add_bucket(f"folder:{loc_str.lower()}", lbl, e)
+            else:
+                add_bucket("folder:other", t("group.other"), e)
+        elif win.group_by == "type":
             lbl = t(e.type_key)
             add_bucket(f"type:{e.type_key}", lbl, e)
         elif win.group_by == "mtime":
@@ -1165,8 +1188,97 @@ def partition_entries_into_groups(win: Any, entries: list[fs.FileEntry]) -> list
     return [(k, buckets[k][0], buckets[k][1]) for k in keys]
 
 
+def update_library_header_pane(win: Any) -> None:
+    """Render/update Win7 Library Header Pane (`<Name> library` | `Includes: N locations` | `Arrange by:`)."""
+    pane = getattr(win, "library_header_pane", None)
+    if pane is None:
+        return
+    if not fs.is_library_uri(win.current_uri):
+        pane.set_visible(False)
+        return
+    lib_id = fs.library_id_from_uri(win.current_uri)
+    lib = fs.get_library(lib_id, xdg=win.xdg) if lib_id else None
+    if lib is None:
+        pane.set_visible(False)
+        return
+
+    while ch := pane.get_first_child():
+        pane.remove(ch)
+
+    t = win.i18n.t
+    lib_name = win._library_display_name(lib) if hasattr(win, "_library_display_name") else lib.name
+
+    left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    left_col.set_hexpand(True)
+    left_col.set_valign(Gtk.Align.CENTER)
+
+    title_lbl = Gtk.Label(label=t("lib.title_suffix", name=lib_name), xalign=0.0)
+    title_lbl.add_css_class("aero7-library-title")
+    title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+    left_col.append(title_lbl)
+
+    inc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    inc_row.set_valign(Gtk.Align.CENTER)
+    inc_lbl = Gtk.Label(label=t("lib.includes_lbl"), xalign=0.0)
+    inc_lbl.add_css_class("aero7-library-sub")
+    inc_row.append(inc_lbl)
+
+    n_locs = len(lib.locations)
+    loc_text = t("lib.one_location") if n_locs == 1 else t("lib.n_locations", n=n_locs)
+    loc_btn = Gtk.Button(label=loc_text)
+    loc_btn.add_css_class("aero7-library-link-btn")
+    loc_btn.set_focus_on_click(False)
+    loc_btn.connect("clicked", lambda _b, target_lib=lib: win._show_library_locations_dialog(target_lib))
+    inc_row.append(loc_btn)
+    left_col.append(inc_row)
+    pane.append(left_col)
+
+    # Right-aligned Arrange by: selector (Folder / Date modified / Type / Name)
+    arrange_mode = getattr(win, "_library_arrange_by", "folder")
+    arrange_labels = {
+        "folder": t("lib.arrange_folder"),
+        "mtime": t("sort.modified"),
+        "type": t("sort.type"),
+        "name": t("sort.name"),
+    }
+    right_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+    right_row.set_halign(Gtk.Align.END)
+    right_row.set_valign(Gtk.Align.CENTER)
+
+    arr_lbl = Gtk.Label(label=t("lib.arrange_by_lbl"), xalign=1.0)
+    arr_lbl.add_css_class("aero7-library-sub")
+    right_row.append(arr_lbl)
+
+    arr_btn = Gtk.Button()
+    arr_btn.add_css_class("aero7-library-arrange-btn")
+    arr_btn.set_focus_on_click(False)
+    arr_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    arr_inner.append(Gtk.Label(label=arrange_labels.get(arrange_mode, arrange_labels["folder"])))
+    arr_inner.append(Gtk.Label(label="▾"))
+    arr_btn.set_child(arr_inner)
+
+    def _open_arrange_menu(anchor: Gtk.Button) -> None:
+        pop = win._new_win32_menu(anchor, min_width=164)
+        for mode_id in ("folder", "mtime", "type", "name"):
+            pop.add_item(
+                arrange_labels[mode_id],
+                lambda m=mode_id: win._set_library_arrange_by(m),
+                radio=(arrange_mode == mode_id),
+            )
+        anchor.add_css_class("menu-open")
+        pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
+        pop.popup_at()
+
+    arr_btn.connect("clicked", _open_arrange_menu)
+    right_row.append(arr_btn)
+    pane.append(right_row)
+    pane.set_visible(True)
+
+
 def render_file_view(win: Any) -> None:
+    cancel_slow_rename_timer(win)
     cancel_inline_rename(win)
+    update_library_header_pane(win)
     win._grid_thumb_gen = win.thumbnailer.begin_generation("grid")
     win._entry_by_widget.clear()
     win._widget_by_uri.clear()
@@ -1464,6 +1576,8 @@ def build_flow_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool = 
         rc.connect("pressed", win._on_item_right_click, entry, flow, child)
         child.add_controller(rc)
 
+        _attach_slow_rename_click(win, child, entry)
+
         attach_drag_source(win, child, entry)
         if entry.is_dir and entry.path and win.current_uri != fs.TRASH_URI:
             attach_drop_target(win, child, entry.uri)
@@ -1560,6 +1674,8 @@ def build_content_listbox(win: Any, entries: list[fs.FileEntry], *, grouped: boo
         rc.set_button(3)
         rc.connect("pressed", win._on_details_right_click, entry, lb, row)
         row.add_controller(rc)
+
+        _attach_slow_rename_click(win, row, entry)
 
         attach_drag_source(win, row, entry)
         if entry.is_dir and entry.path and win.current_uri != fs.TRASH_URI:
@@ -1765,6 +1881,8 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
         rc.connect("pressed", win._on_details_right_click, entry, lb, row)
         row.add_controller(rc)
 
+        _attach_slow_rename_click(win, row, entry)
+
         attach_drag_source(win, row, entry)
         if entry.is_dir and entry.path and win.current_uri != fs.TRASH_URI:
             attach_drop_target(win, row, entry.uri)
@@ -1786,8 +1904,192 @@ def render_details_view(win: Any) -> None:
 
 
 # ------------------------------------------------------------------
-# In-Place Inline F2 Rename Helpers
+# In-Place Inline F2 Rename, Slow Double-Click Rename & 800ms Type-Ahead Helpers
 # ------------------------------------------------------------------
+
+SLOW_RENAME_DELAY_MS = 550
+TYPE_AHEAD_TIMEOUT_MS = 800
+
+
+class TypeAheadBuffer:
+    """
+    Windows 7 Explorer 800ms incremental type-ahead jump state machine.
+
+    - Typing distinct characters within 800ms builds a case-insensitive prefix (`r` -> `re` -> `rep`).
+    - Repeating the same single character within 800ms cycles to the next visible item starting with
+      that character, wrapping around cleanly.
+    - After 800ms of inactivity, the prefix buffer resets automatically.
+    """
+
+    def __init__(self, timeout_ms: int = TYPE_AHEAD_TIMEOUT_MS) -> None:
+        self.timeout_sec: float = max(0.05, float(timeout_ms) / 1000.0)
+        self._buffer: str = ""
+        self._last_ts: float = 0.0
+
+    @property
+    def buffer(self) -> str:
+        return self._buffer
+
+    def reset(self) -> None:
+        self._buffer = ""
+        self._last_ts = 0.0
+
+    def push(
+        self,
+        char: str,
+        items: Sequence[tuple[str, str]],
+        *,
+        current_uri: str | None = None,
+        now: float | None = None,
+    ) -> str | None:
+        """
+        Feed one printable character against ordered `(display_name, uri)` pairs.
+        Returns the matched item's URI or None if no item matches.
+        """
+        if not char or not items:
+            return None
+        ts = time.monotonic() if now is None else float(now)
+        if self._buffer and (ts - self._last_ts) > self.timeout_sec:
+            self._buffer = ""
+        self._last_ts = ts
+
+        ch = char.lower()
+        norm_items = [(str(name or "").lower(), uri) for name, uri in items]
+
+        # Repeated single character -> cycle through items starting with `ch`
+        if self._buffer == ch and len(ch) == 1:
+            matches = [uri for lname, uri in norm_items if lname.startswith(ch)]
+            if not matches:
+                return None
+            if current_uri in matches:
+                next_idx = (matches.index(current_uri) + 1) % len(matches)
+                return matches[next_idx]
+            return matches[0]
+
+        candidate = self._buffer + ch
+        for lname, uri in norm_items:
+            if lname.startswith(candidate):
+                self._buffer = candidate
+                return uri
+
+        if self._buffer and len(ch) == 1:
+            matches = [uri for lname, uri in norm_items if lname.startswith(ch)]
+            if matches:
+                self._buffer = ch
+                if current_uri in matches:
+                    return matches[(matches.index(current_uri) + 1) % len(matches)]
+                return matches[0]
+        return None
+
+
+def cancel_slow_rename_timer(win: Any) -> None:
+    """Cancel any pending 550ms slow-double-click inline rename timer."""
+    sid = getattr(win, "_slow_rename_timer_id", 0)
+    if sid:
+        try:
+            GLib.source_remove(sid)
+        except Exception:
+            pass
+        win._slow_rename_timer_id = 0
+    if hasattr(win, "_slow_rename_uri"):
+        win._slow_rename_uri = None
+
+
+def schedule_slow_inline_rename(win: Any, entry: fs.FileEntry) -> bool:
+    """Start the classic Win7 550ms inline-rename timer on an already-selected single item."""
+    cancel_slow_rename_timer(win)
+    if getattr(win, "_destroyed", False):
+        return False
+    if getattr(win, "single_click_open", False):
+        return False
+    if win.current_uri in (fs.TRASH_URI, fs.COMPUTER_URI, fs.LIBRARIES_URI, fs.NETWORK_URI):
+        return False
+    if getattr(win, "_inline_rename_state", None) is not None:
+        return False
+    sel = getattr(win, "selected_entries", [])
+    if len(sel) != 1 or sel[0].uri != entry.uri:
+        return False
+
+    win._slow_rename_uri = entry.uri
+
+    def _fire_rename() -> bool:
+        win._slow_rename_timer_id = 0
+        expected_uri = getattr(win, "_slow_rename_uri", None)
+        win._slow_rename_uri = None
+        if getattr(win, "_destroyed", False):
+            return False
+        if expected_uri != entry.uri:
+            return False
+        cur_sel = getattr(win, "selected_entries", [])
+        if len(cur_sel) != 1 or cur_sel[0].uri != entry.uri:
+            return False
+        if getattr(win, "_inline_rename_state", None) is not None:
+            return False
+        if hasattr(win, "_prompt_rename"):
+            win._prompt_rename(entry)
+        return False
+
+    try:
+        win._slow_rename_timer_id = int(GLib.timeout_add(SLOW_RENAME_DELAY_MS, _fire_rename) or 0)
+        return True
+    except Exception:
+        win._slow_rename_timer_id = 0
+        win._slow_rename_uri = None
+        return False
+
+
+def _attach_slow_rename_click(win: Any, widget: Gtk.Widget, entry: fs.FileEntry) -> None:
+    """Attach CAPTURE left-click handler implementing Win7 slow-double-click inline rename."""
+    try:
+        click = Gtk.GestureClick()
+        click.set_button(1)
+        if hasattr(Gtk, "PropagationPhase"):
+            click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+        def _on_pressed(gesture: Any, n_press: int, _x: float, _y: float) -> None:
+            if n_press >= 2:
+                cancel_slow_rename_timer(win)
+                win._slow_rename_armed_uri = None
+                return
+            if n_press == 1:
+                try:
+                    ev_state = int(gesture.get_current_event_state())
+                except Exception:
+                    ev_state = 0
+                mod_cls = getattr(Gdk, "ModifierType", None)
+                ctrl_shift = (
+                    int(getattr(mod_cls, "CONTROL_MASK", 0)) | int(getattr(mod_cls, "SHIFT_MASK", 0))
+                    if mod_cls is not None
+                    else 0
+                )
+                if ev_state & ctrl_shift:
+                    win._slow_rename_armed_uri = None
+                    cancel_slow_rename_timer(win)
+                    return
+                sel = getattr(win, "selected_entries", [])
+                if (
+                    not getattr(win, "single_click_open", False)
+                    and len(sel) == 1
+                    and sel[0].uri == entry.uri
+                    and getattr(win, "_inline_rename_state", None) is None
+                ):
+                    win._slow_rename_armed_uri = entry.uri
+                else:
+                    win._slow_rename_armed_uri = None
+                    cancel_slow_rename_timer(win)
+
+        def _on_released(_gesture: Any, n_press: int, _x: float, _y: float) -> None:
+            armed = getattr(win, "_slow_rename_armed_uri", None)
+            win._slow_rename_armed_uri = None
+            if n_press == 1 and armed == entry.uri and not getattr(win, "_drag_active", False):
+                schedule_slow_inline_rename(win, entry)
+
+        click.connect("pressed", _on_pressed)
+        click.connect("released", _on_released)
+        widget.add_controller(click)
+    except Exception:
+        pass
+
 
 def compute_rename_stem_end(name: str, is_dir: bool = False) -> int:
     """Return Win7 rename pre-selection end index (stem for regular files, full name for dirs)."""
@@ -2088,6 +2390,7 @@ def draw_marquee(win: Any, _area: Any, cr: Any, _w: int, _h: int) -> None:
 
 
 def on_flow_selection_changed(win: Any, flow: Gtk.FlowBox) -> None:
+    cancel_slow_rename_timer(win)
     if win._active_group_flows:
         sel: list[fs.FileEntry] = []
         for gf in win._active_group_flows:
@@ -2105,6 +2408,7 @@ def on_flow_selection_changed(win: Any, flow: Gtk.FlowBox) -> None:
 
 
 def on_details_selection_changed(win: Any, lb: Gtk.ListBox) -> None:
+    cancel_slow_rename_timer(win)
     if win._active_group_lists:
         sel: list[fs.FileEntry] = []
         for gl in win._active_group_lists:

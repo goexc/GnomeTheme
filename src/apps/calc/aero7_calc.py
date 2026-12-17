@@ -3278,6 +3278,9 @@ class Aero7CalculatorWindow(Aero7AppWindow):
             extra_css=Path(__file__).resolve().parent / "calc.css",
         )
         self.add_css_class("aero7-calc-window")
+        # Classic Win7 calc.exe has fixed-geometry keypad; disallow user edge drag resizing
+        # while programmatic mode switches (Standard/Scientific/Programmer/Statistics/Worksheets) resize cleanly.
+        self.set_resizable(False)
         # Re-bind BaseI18n to Aero7AppWindow's shared GSettings and subscribe live
         self.i18n = BaseI18n(STRINGS, self.gsettings)
         self.set_aero_title(self.i18n.t("app.title"))
@@ -4871,7 +4874,10 @@ class Aero7CalculatorWindow(Aero7AppWindow):
         else:
             w = 524 + side_w
             h = 464 + hist_h
-        self.set_default_size(snap_logical_dimension(w), snap_logical_dimension(h))
+        sw = snap_logical_dimension(w)
+        sh = snap_logical_dimension(h)
+        self.set_size_request(sw, sh)
+        self.set_default_size(sw, sh)
 
     def _toggle_digit_grouping(self) -> None:
         self.engine.digit_grouping = not self.engine.digit_grouping

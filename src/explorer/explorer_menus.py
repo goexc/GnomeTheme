@@ -27,7 +27,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gio", "2.0")
 
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import Gio, Gtk, Pango  # noqa: E402
 
 
 def _bootstrap_common_path() -> None:
@@ -61,8 +61,12 @@ try:
     import aero7_window as _a7w_menus  # noqa: E402
 
     Win32MenuBarController = getattr(_a7w_menus, "Win32MenuBarController", None)
+    Win32SplitButton = getattr(_a7w_menus, "Win32SplitButton", None)
+    _select_folder_dialog = getattr(_a7w_menus, "select_folder_dialog", None)
 except Exception:
     Win32MenuBarController = None  # type: ignore[assignment,misc]
+    Win32SplitButton = None  # type: ignore[assignment,misc]
+    _select_folder_dialog = None  # type: ignore[assignment]
 
 _open_with = importlib.import_module("open_with_dialog")
 
@@ -386,6 +390,18 @@ def _add_slider_mode_row(
 # Classic Win7 Menu Bar & Dynamic Command Bar Builders
 # ------------------------------------------------------------------
 
+def format_menubar_mnemonic_text(label: str, accel_char: str) -> str:
+    """Format a Win7 menubar underline string (`_File` for Latin, `文件(_F)` for CJK)."""
+    text = str(label or "")
+    ch = str(accel_char or "").strip()
+    if not text or not ch or "_" in text:
+        return text
+    idx = text.lower().find(ch.lower())
+    if idx >= 0:
+        return f"{text[:idx]}_{text[idx:]}"
+    return f"{text}(_{ch.upper()})"
+
+
 def rebuild_menu_bar(win: Any) -> None:
     prev_ctrl = getattr(win, "_menubar_ctrl", None)
     if prev_ctrl is not None:
@@ -399,18 +415,31 @@ def rebuild_menu_bar(win: Any) -> None:
         win.menu_bar.remove(child)
     t = win.i18n.t
     menus = [
-        ("file", t("menu.file"), lambda b: _build_menubar_file_popover(win, b)),
-        ("edit", t("menu.edit"), lambda b: _build_menubar_edit_popover(win, b)),
-        ("view", t("menu.view"), lambda b: _build_menubar_view_popover(win, b)),
-        ("tools", t("menu.tools"), lambda b: _build_menubar_tools_popover(win, b)),
-        ("help", t("menu.help"), lambda b: _build_menubar_help_popover(win, b)),
+        ("file", "F", t("menu.file"), lambda b: _build_menubar_file_popover(win, b)),
+        ("edit", "E", t("menu.edit"), lambda b: _build_menubar_edit_popover(win, b)),
+        ("view", "V", t("menu.view"), lambda b: _build_menubar_view_popover(win, b)),
+        ("tools", "T", t("menu.tools"), lambda b: _build_menubar_tools_popover(win, b)),
+        ("help", "H", t("menu.help"), lambda b: _build_menubar_help_popover(win, b)),
     ]
-    ctrl = Win32MenuBarController(menubar=win.menu_bar, wire_clicks=True) if Win32MenuBarController is not None else None
+    ctrl = None
+    if Win32MenuBarController is not None:
+        try:
+            ctrl = Win32MenuBarController(menubar=win.menu_bar, window=win, wire_clicks=True)
+        except TypeError:
+            ctrl = Win32MenuBarController(menubar=win.menu_bar, wire_clicks=True)
     win._menubar_ctrl = ctrl
-    for _mid, label, factory in menus:
+    uim = getattr(win, "uistate_mnemonics", None)
+    reg_fn = getattr(uim, "register_button", None) if uim is not None else None
+    for _mid, accel, label, factory in menus:
         btn = Gtk.Button(label=label)
         btn.add_css_class("aero7-menubar-btn")
         btn.set_focus_on_click(False)
+        underline_text = format_menubar_mnemonic_text(label, accel)
+        if callable(reg_fn):
+            try:
+                reg_fn(btn, underline_text)
+            except Exception:
+                pass
         win.menu_bar.append(btn)
         if ctrl is not None:
             ctrl.register(btn, factory)
@@ -470,68 +499,249 @@ def build_command_bar_right(win: Any) -> None:
     win.cmd_right_box.append(win.btn_help)
 
 
+def _is_archive_entry(entry: fs.FileEntry) -> bool:
+    if entry.is_dir:
+        return False
+    low = (entry.name or "").lower()
+    if low.endswith((".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".7z", ".rar")):
+        return True
+    try:
+        return bool(arch.is_supported_archive(entry.name))
+    except Exception:
+        return False
+
+
+def _is_image_entry(entry: fs.FileEntry) -> bool:
+    if entry.is_dir:
+        return False
+    ext = Path(entry.name).suffix.lower()
+    return ext in fs.IMAGE_EXTS or (entry.content_type or "").startswith("image/")
+
+
+def _is_media_entry(entry: fs.FileEntry) -> bool:
+    if entry.is_dir:
+        return False
+    ext = Path(entry.name).suffix.lower()
+    return ext in (fs.AUDIO_EXTS | fs.VIDEO_EXTS) or (entry.content_type or "").startswith(("audio/", "video/"))
+
+
+def compute_command_bar_actions(
+    current_uri: str,
+    selected_entries: list[fs.FileEntry],
+    *,
+    folder_kind: str = "generic",
+    is_local: bool = False,
+) -> list[str]:
+    """
+    Pure-Python Win7 FolderBand command resolver returning ordered command IDs:
+      - `organize` always leads
+      - `open_split` (`Win32SplitButton`) when any item is selected
+      - `extract_all` when an archive (`.zip`/`.tar.*`/`.7z`/`.rar`) is selected
+      - `preview` + `set_background` when an image is selected
+      - `new_library` inside `aero7://libraries`
+      - `new_folder` hidden when files are actively selected
+    """
+    actions: list[str] = ["organize"]
+    if current_uri == fs.TRASH_URI:
+        actions.extend(["empty_trash", "restore"])
+        return actions
+    if current_uri == fs.COMPUTER_URI:
+        actions.extend(["system_props", "uninstall_prog", "map_drive", "control_panel"])
+        return actions
+    if current_uri == fs.NETWORK_URI:
+        actions.extend(["map_drive", "control_panel"])
+        return actions
+    if current_uri == fs.LIBRARIES_URI:
+        if selected_entries:
+            actions.append("open_split")
+        actions.append("new_library")
+        if selected_entries:
+            actions.append("properties")
+        return actions
+
+    sel_has_archive = any(_is_archive_entry(e) for e in selected_entries)
+    sel_has_image = any(_is_image_entry(e) for e in selected_entries)
+    sel_has_media = any(_is_media_entry(e) for e in selected_entries)
+    sel_has_files = any(not e.is_dir for e in selected_entries)
+
+    if selected_entries:
+        actions.append("open_split")
+    if sel_has_archive:
+        actions.append("extract_all")
+    if sel_has_image:
+        actions.append("preview")
+        actions.append("set_background")
+    if folder_kind == "pictures" or sel_has_image:
+        actions.append("slideshow")
+    if folder_kind in ("music", "videos") or sel_has_media:
+        actions.append("play_all")
+
+    if is_local:
+        if not selected_entries:
+            actions.append("include_lib")
+        actions.append("share_with")
+        if not sel_has_files:
+            actions.append("new_folder")
+        actions.append("open_terminal")
+    elif fs.is_library_uri(current_uri):
+        if not sel_has_files:
+            actions.append("new_folder")
+
+    if selected_entries:
+        actions.append("properties")
+    return actions
+
+
+def _populate_open_split_menu(win: Any, pop: Win32MenuPopover) -> None:
+    """Populate the Command Bar Open Win32SplitButton dropdown using `Gio.AppInfo.get_all_for_type()`."""
+    t = win.i18n.t
+    if not win.selected_entries:
+        return
+    primary = win.selected_entries[0]
+    if primary.is_dir:
+        pop.add_item(t("cmd.open"), win._open_selected, icon_name="folder-open", bold=True)
+        pop.add_item(
+            t("cmd.open_new_win"),
+            lambda u=primary.uri: win._open_in_new_window(u),
+            icon_name="window-new",
+        )
+        return
+
+    target = primary.path or primary.uri
+    mime = _open_with.guess_file_mime_type(target, primary.content_type or None)
+    apps: list[Any] = []
+    seen_ids: set[str] = set()
+    try:
+        app_info_cls = getattr(Gio, "AppInfo", None)
+        if app_info_cls is not None and hasattr(app_info_cls, "get_all_for_type") and mime:
+            for app in (app_info_cls.get_all_for_type(mime) or []):
+                aid = str(app.get_id() or app.get_name() or "")
+                if aid and aid in seen_ids:
+                    continue
+                if aid:
+                    seen_ids.add(aid)
+                apps.append(app)
+    except Exception:
+        pass
+    if not apps:
+        try:
+            recommended, _other = _open_with.collect_apps_for_mime(mime)
+            apps = list(recommended)
+        except Exception:
+            apps = []
+
+    shown = 0
+    for app in apps[:8]:
+        app_lbl = _open_with._app_info_label(app)
+        icon_name = "application-x-executable"
+        try:
+            gicon = app.get_icon()
+            if gicon is not None and hasattr(gicon, "get_names"):
+                names = gicon.get_names() or []
+                if names:
+                    icon_name = str(names[0])
+        except Exception:
+            pass
+        pop.add_item(
+            app_lbl,
+            lambda a=app, tgt=target, m=mime: _open_with.launch_with_app(a, tgt, m, set_default=False),
+            icon_name=icon_name,
+            bold=(shown == 0),
+        )
+        shown += 1
+
+    if shown > 0:
+        pop.add_separator()
+    pop.add_item(
+        _tr(win.i18n, "cmd.choose_default_program"),
+        lambda e=primary: win._show_open_with_dialog(e),
+        icon_name="applications-other",
+    )
+
+
 def rebuild_command_bar_left(win: Any) -> None:
     while child := win.cmd_left_box.get_first_child():
         win.cmd_left_box.remove(child)
 
     t = win.i18n.t
-    win.cmd_left_box.append(make_cmd_btn(t("cmd.organize"), lambda b: show_organize_popover(win, b), dropdown=True))
+    cur_path = win._current_local_path()
+    folder_kind = fs.classify_folder_kind(cur_path, win.xdg, win.entries) if cur_path else "generic"
+    if fs.is_library_uri(win.current_uri):
+        lid = fs.library_id_from_uri(win.current_uri) or ""
+        if lid in ("pictures", "music", "videos", "documents"):
+            folder_kind = lid
 
-    sep = Gtk.Box()
-    sep.add_css_class("aero7-cmd-sep")
-    win.cmd_left_box.append(sep)
+    actions = compute_command_bar_actions(
+        win.current_uri,
+        win.selected_entries,
+        folder_kind=folder_kind,
+        is_local=bool(cur_path),
+    )
 
-    if win.current_uri == fs.TRASH_URI:
-        win.cmd_left_box.append(make_cmd_btn(t("cmd.empty_trash"), lambda _b: win._confirm_empty_trash()))
-        restore_lbl = t("cmd.restore_sel") if win.selected_entries else t("cmd.restore_all")
-        win.cmd_left_box.append(make_cmd_btn(restore_lbl, lambda _b: win._restore_trash_action()))
-    elif win.current_uri == fs.COMPUTER_URI:
-        win.cmd_left_box.append(make_cmd_btn(t("cmd.system_props"), lambda _b: fs.open_control_panel("system")))
-        win.cmd_left_box.append(make_cmd_btn(t("cmd.uninstall_prog"), lambda _b: fs.open_control_panel("programs")))
-        win.cmd_left_box.append(make_cmd_btn(t("cmd.map_drive"), lambda _b: win._prompt_map_network_drive()))
-        win.cmd_left_box.append(make_cmd_btn(t("cmd.control_panel"), lambda _b: fs.open_control_panel()))
-    elif win.current_uri == fs.NETWORK_URI:
-        win.cmd_left_box.append(make_cmd_btn(t("cmd.map_drive"), lambda _b: win._prompt_map_network_drive()))
-        win.cmd_left_box.append(make_cmd_btn(t("cmd.control_panel"), lambda _b: fs.open_control_panel("network")))
-    else:
-        cur_path = win._current_local_path()
-        folder_kind = fs.classify_folder_kind(cur_path, win.xdg, win.entries)
-        sel_has_image = any(
-            not e.is_dir and (Path(e.name).suffix.lower() in fs.IMAGE_EXTS or e.content_type.startswith("image/"))
-            for e in win.selected_entries
-        )
-        sel_has_media = any(
-            not e.is_dir
-            and (
-                Path(e.name).suffix.lower() in (fs.AUDIO_EXTS | fs.VIDEO_EXTS)
-                or e.content_type.startswith(("audio/", "video/"))
+    for idx, act in enumerate(actions):
+        if act == "organize":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.organize"), lambda b: show_organize_popover(win, b), dropdown=True))
+            sep = Gtk.Box()
+            sep.add_css_class("aero7-cmd-sep")
+            win.cmd_left_box.append(sep)
+        elif act == "empty_trash":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.empty_trash"), lambda _b: win._confirm_empty_trash()))
+        elif act == "restore":
+            restore_lbl = t("cmd.restore_sel") if win.selected_entries else t("cmd.restore_all")
+            win.cmd_left_box.append(make_cmd_btn(restore_lbl, lambda _b: win._restore_trash_action()))
+        elif act == "system_props":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.system_props"), lambda _b: fs.open_control_panel("system")))
+        elif act == "uninstall_prog":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.uninstall_prog"), lambda _b: fs.open_control_panel("programs")))
+        elif act == "map_drive":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.map_drive"), lambda _b: win._prompt_map_network_drive()))
+        elif act == "control_panel":
+            target_cp = "network" if win.current_uri == fs.NETWORK_URI else None
+            win.cmd_left_box.append(
+                make_cmd_btn(t("cmd.control_panel"), lambda _b, cp=target_cp: fs.open_control_panel(cp) if cp else fs.open_control_panel())
             )
-            for e in win.selected_entries
-        )
-
-        if win.selected_entries:
-            win.cmd_left_box.append(make_cmd_btn(t("cmd.open"), lambda _b: win._open_selected()))
-        if folder_kind == "pictures" or sel_has_image:
-            win.cmd_left_box.append(make_cmd_btn(t("cmd.slideshow"), lambda _b: win._run_slideshow()))
-        if folder_kind in ("music", "videos") or sel_has_media:
-            win.cmd_left_box.append(make_cmd_btn(t("cmd.play_all"), lambda _b: win._run_play_all()))
-
-        if cur_path:
-            if not win.selected_entries:
-                win.cmd_left_box.append(
-                    make_cmd_btn(t("cmd.include_lib"), lambda b: show_include_library_popover(win, b), dropdown=True)
+        elif act == "open_split":
+            if Win32SplitButton is not None:
+                split = Win32SplitButton(
+                    t("cmd.open"),
+                    on_clicked=win._open_selected,
+                    menu_builder=lambda pop: _populate_open_split_menu(win, pop),
+                    button_style="flat",
+                    extra_class="aero7-cmd-split-btn",
+                    menu_min_width=210,
                 )
+                split.main_button.add_css_class("aero7-cmd-btn")
+                split.drop_button.add_css_class("aero7-cmd-btn")
+                win.cmd_left_box.append(split)
+            else:
+                win.cmd_left_box.append(make_cmd_btn(t("cmd.open"), lambda _b: win._open_selected()))
+        elif act == "extract_all":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.extract_all"), lambda _b: win._extract_selected_archive()))
+        elif act == "preview":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.preview"), lambda _b: win._preview_selected_image()))
+        elif act == "set_background":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.set_background"), lambda _b: win._set_selected_as_wallpaper()))
+        elif act == "slideshow":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.slideshow"), lambda _b: win._run_slideshow()))
+        elif act == "play_all":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.play_all"), lambda _b: win._run_play_all()))
+        elif act == "include_lib":
+            win.cmd_left_box.append(
+                make_cmd_btn(t("cmd.include_lib"), lambda b: show_include_library_popover(win, b), dropdown=True)
+            )
+        elif act == "share_with":
             win.cmd_left_box.append(
                 make_cmd_btn(t("cmd.share_with"), lambda b: show_share_popover(win, b), dropdown=True)
             )
-            win.cmd_left_box.append(
-                make_cmd_btn(t("cmd.new_folder"), lambda _b: win._create_new_builtin("folder"))
-            )
+        elif act == "new_folder":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.new_folder"), lambda _b: win._create_new_builtin("folder")))
+        elif act == "new_library":
+            win.cmd_left_box.append(make_cmd_btn(t("cmd.new_library"), lambda _b: win._prompt_new_library()))
+        elif act == "open_terminal" and cur_path:
             win.cmd_left_box.append(
                 make_cmd_btn(t("cmd.open_terminal"), lambda _b, p=cur_path: fs.open_terminal_in(p))
             )
-
-        if len(win.selected_entries) >= 1:
+        elif act == "properties":
             win.cmd_left_box.append(
                 make_cmd_btn(
                     t("cmd.properties"),
@@ -552,10 +762,10 @@ def show_root_crumb_dropdown(win: Any, anchor: Gtk.Widget) -> None:
         (t("place.desktop"), "user-desktop", xdg["desktop"].as_uri()),
         (t("place.home"), "user-home", xdg["home"].as_uri()),
         (t("nav.libraries"), "aero7-libraries", fs.LIBRARIES_URI),
-        (t("place.documents"), "aero7-lib-documents", xdg["documents"].as_uri()),
-        (t("place.pictures"), "aero7-lib-pictures", xdg["pictures"].as_uri()),
-        (t("place.music"), "aero7-lib-music", xdg["music"].as_uri()),
-        (t("place.videos"), "aero7-lib-videos", xdg["videos"].as_uri()),
+        (t("place.documents"), "aero7-lib-documents", fs.library_uri_for_id("documents")),
+        (t("place.pictures"), "aero7-lib-pictures", fs.library_uri_for_id("pictures")),
+        (t("place.music"), "aero7-lib-music", fs.library_uri_for_id("music")),
+        (t("place.videos"), "aero7-lib-videos", fs.library_uri_for_id("videos")),
         (t("nav.computer"), "computer", fs.COMPUTER_URI),
         (t("nav.network"), "network-workgroup", fs.NETWORK_URI),
         (t("cmd.control_panel"), "preferences-system", fs.CONTROL_PANEL_URI),
@@ -873,22 +1083,15 @@ def show_include_library_popover(win: Any, anchor: Gtk.Widget) -> None:
     if not cur_p:
         return
     cur_name = Path(cur_p).name or cur_p
-    pop = new_win32_menu(win, anchor, min_width=184)
-    libs = [
-        (t("place.documents"), "aero7-lib-documents", win.xdg["documents"]),
-        (t("place.music"), "aero7-lib-music", win.xdg["music"]),
-        (t("place.pictures"), "aero7-lib-pictures", win.xdg["pictures"]),
-        (t("place.videos"), "aero7-lib-videos", win.xdg["videos"]),
-    ]
-    for lib_name, icon, lib_dir in libs:
-        def _include(ln=lib_name, ld=lib_dir) -> None:
-            try:
-                ld.mkdir(parents=True, exist_ok=True)
-                link_dest = fs.unique_dest_path(ld, cur_name)
-                if Path(cur_p).resolve() != ld.resolve():
-                    os.symlink(cur_p, link_dest)
-            except OSError:
-                pass
+    pop = new_win32_menu(win, anchor, min_width=196)
+    libs = fs.load_libraries(win.xdg)
+    for lib in libs:
+        lib_label = win._library_display_name(lib) if hasattr(win, "_library_display_name") else lib.name
+
+        def _include(lid: str = lib.lib_id, ln: str = lib_label) -> None:
+            fs.add_library_location(lid, cur_p, xdg=win.xdg)
+            if hasattr(win, "_rebuild_nav_tree"):
+                win._rebuild_nav_tree()
             show_aero7_info_dialog(
                 win,
                 title=t("cmd.include_lib"),
@@ -897,10 +1100,161 @@ def show_include_library_popover(win: Any, anchor: Gtk.Widget) -> None:
                 ok_label=t("dlg.ok"),
             )
 
-        pop.add_item(lib_name, _include, icon_name=icon)
+        pop.add_item(lib_label, _include, icon_name=lib.icon_name)
     anchor.add_css_class("menu-open")
     pop.connect("closed", lambda _p: anchor.remove_css_class("menu-open"))
     pop.popup_at()
+
+
+def show_library_locations_dialog(win: Any, lib: fs.LibraryDef) -> None:
+    """Win7-style Manage Library Locations dialog (Add / Remove backing folders in libraries.json)."""
+    t = win.i18n.t
+    lib_label = win._library_display_name(lib) if hasattr(win, "_library_display_name") else lib.name
+    dlg = Aero7DialogWindow(
+        win,
+        title=t("lib.manage_title", name=lib_label),
+        icon_name=lib.icon_name or "aero7-libraries",
+        width=460,
+        height=320,
+        modal=True,
+        resizable=False,
+        white_client=False,
+    )
+
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    body.set_margin_start(14)
+    body.set_margin_end(14)
+    body.set_margin_top(12)
+    body.set_margin_bottom(10)
+    body.set_vexpand(True)
+
+    desc = Gtk.Label(label=t("lib.manage_desc"), xalign=0.0)
+    desc.add_css_class("aero7-dialog-message")
+    body.append(desc)
+
+    mid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    mid.set_vexpand(True)
+
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_hexpand(True)
+    scroll.set_vexpand(True)
+    scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+
+    lb = Gtk.ListBox()
+    lb.add_css_class("aero7-details-list")
+    lb.set_selection_mode(Gtk.SelectionMode.SINGLE)
+    scroll.set_child(lb)
+    mid.append(scroll)
+
+    btn_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    btn_col.set_valign(Gtk.Align.START)
+
+    btn_add = Gtk.Button(label=t("lib.btn_add"))
+    btn_add.add_css_class("aero7-win7-btn")
+    btn_add.set_size_request(92, -1)
+    btn_col.append(btn_add)
+
+    btn_remove = Gtk.Button(label=t("lib.btn_remove"))
+    btn_remove.add_css_class("aero7-win7-btn")
+    btn_remove.set_size_request(92, -1)
+    btn_col.append(btn_remove)
+
+    mid.append(btn_col)
+    body.append(mid)
+    dlg.client_box.append(body)
+
+    locations_ref: list[str] = list(lib.locations)
+
+    def _populate_rows() -> None:
+        while ch := lb.get_first_child():
+            lb.remove(ch)
+        for loc in locations_ref:
+            rbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            rbox.set_margin_start(6)
+            rbox.set_margin_end(6)
+            rbox.set_margin_top(4)
+            rbox.set_margin_bottom(4)
+            rbox.append(make_color_icon("folder", 16, "aero7-nav-icon"))
+            lbl = Gtk.Label(label=loc, xalign=0.0)
+            lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            lbl.set_hexpand(True)
+            rbox.append(lbl)
+            row = Gtk.ListBoxRow()
+            row.set_child(rbox)
+            lb.append(row)
+        btn_remove.set_sensitive(bool(locations_ref))
+
+    def _on_add(_b: Gtk.Button) -> None:
+        if _select_folder_dialog is not None:
+            def _picked(folder_path: Any) -> None:
+                if not folder_path:
+                    return
+                p_str = str(folder_path)
+                if fs.add_library_location(lib.lib_id, p_str, xdg=win.xdg):
+                    refreshed = fs.get_library(lib.lib_id, xdg=win.xdg)
+                    if refreshed is not None:
+                        locations_ref[:] = list(refreshed.locations)
+                    _populate_rows()
+
+            _select_folder_dialog(
+                dlg,
+                title=t("lib.btn_add"),
+                initial_dir=str(win.xdg.get("home", Path.home())),
+                on_select=_picked,
+                i18n=win.i18n,
+            )
+        else:
+            def _typed(raw_path: str) -> None:
+                p = Path(raw_path).expanduser()
+                if p.is_dir() and fs.add_library_location(lib.lib_id, str(p), xdg=win.xdg):
+                    refreshed = fs.get_library(lib.lib_id, xdg=win.xdg)
+                    if refreshed is not None:
+                        locations_ref[:] = list(refreshed.locations)
+                    _populate_rows()
+
+            show_aero7_prompt_dialog(
+                dlg,
+                title=t("lib.btn_add"),
+                default_text=str(win.xdg.get("home", Path.home())),
+                on_ok=_typed,
+                prompt_label=t("details.loc_lbl"),
+                icon_name="folder",
+                ok_label=t("dlg.ok"),
+                cancel_label=t("dlg.cancel"),
+            )
+
+    def _on_remove(_b: Gtk.Button) -> None:
+        row = lb.get_selected_row()
+        if row is None:
+            return
+        idx = row.get_index()
+        if 0 <= idx < len(locations_ref):
+            loc_to_rm = locations_ref[idx]
+            if fs.remove_library_location(lib.lib_id, loc_to_rm, xdg=win.xdg):
+                refreshed = fs.get_library(lib.lib_id, xdg=win.xdg)
+                locations_ref[:] = list(refreshed.locations) if refreshed is not None else []
+                _populate_rows()
+
+    btn_add.connect("clicked", _on_add)
+    btn_remove.connect("clicked", _on_remove)
+    _populate_rows()
+
+    footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    footer.add_css_class("aero7-dialog-footer")
+    footer.set_halign(Gtk.Align.END)
+    btn_ok = Gtk.Button(label=t("dlg.ok"))
+    btn_ok.add_css_class("aero7-win7-btn")
+    btn_ok.add_css_class("primary")
+    btn_ok.set_size_request(78, -1)
+
+    def _on_ok(_b: Gtk.Button) -> None:
+        dlg.close()
+        win.reload()
+
+    btn_ok.connect("clicked", _on_ok)
+    footer.append(btn_ok)
+    dlg.client_box.append(footer)
+    dlg.present()
 
 
 def show_share_popover(win: Any, anchor: Gtk.Widget) -> None:

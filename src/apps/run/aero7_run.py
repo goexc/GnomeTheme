@@ -254,6 +254,9 @@ _WIN_ALIASES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "taskbar": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--dialog=taskbar-props",)),
     "taskbar.cpl": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--dialog=taskbar-props",)),
     "services.msc": (("~/.local/bin/aero7-taskmgr", "aero7-taskmgr"), ("--tab=services",)),
+    "devmgmt.msc": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=system",)),
+    "compmgmt.msc": (("~/.local/bin/aero7-control-panel", "aero7-control-panel"), ("--page=system",)),
+    "diskmgmt.msc": (("gnome-disks", "~/.local/bin/aero7-control-panel", "aero7-control-panel"), ()),
     "msconfig": (("~/.local/bin/aero7-taskmgr", "aero7-taskmgr"), ("--tab=startup",)),
     "resmon": (("~/.local/bin/aero7-taskmgr", "aero7-taskmgr"), ("--tab=performance",)),
     "winver": (("~/.local/bin/aero7-run", "aero7-run"), ("--about-windows",)),
@@ -290,6 +293,7 @@ _SHELL_DIR_ALIASES: dict[str, str] = {
     "shell:videos": "~/Videos",
     "shell:home": "~",
     "shell:startup": "~/.config/autostart",
+    "shell:sendto": "~/.local/share/aero7-explorer/SendTo",
 }
 
 _URI_SCHEMES: tuple[str, ...] = (
@@ -337,6 +341,9 @@ _COMPLETION_ALIASES: tuple[str, ...] = (
     "taskbar",
     "taskbar.cpl",
     "services.msc",
+    "devmgmt.msc",
+    "compmgmt.msc",
+    "diskmgmt.msc",
     "msconfig",
     "resmon",
     "fonts",
@@ -352,6 +359,7 @@ _COMPLETION_ALIASES: tuple[str, ...] = (
     "shell:recent",
     "shell:network",
     "shell:startup",
+    "shell:sendto",
     "shell:downloads",
     "shell:documents",
     "shell:desktop",
@@ -534,6 +542,49 @@ def _resolve_first(candidates: tuple[str, ...]) -> str | None:
     return None
 
 
+def build_elevated_env_pairs(environ: dict[str, str] | os._Environ[str] | None = None) -> list[str]:
+    """
+    Build `pkexec env ...` key=value assignments preserving Wayland/X11 session connectivity
+    WITHOUT forwarding unprivileged `XDG_RUNTIME_DIR` into root's environment.
+    When `WAYLAND_DISPLAY` is relative (e.g. `wayland-0`) and `XDG_RUNTIME_DIR` is a safe
+    absolute directory, resolves an explicit absolute socket path (`WAYLAND_DISPLAY=/run/user/.../wayland-0`)
+    which `libwayland-client` connects to directly without needing `XDG_RUNTIME_DIR`.
+    """
+    env = os.environ if environ is None else environ
+    pairs: list[str] = []
+
+    def _is_safe_val(val: str | None) -> bool:
+        return bool(val) and not any(ch in val for ch in ("\n", "\r", "\x00"))
+
+    display = env.get("DISPLAY")
+    if _is_safe_val(display):
+        pairs.append(f"DISPLAY={display}")
+
+    wayland_disp = env.get("WAYLAND_DISPLAY")
+    xdg_runtime = env.get("XDG_RUNTIME_DIR")
+    if _is_safe_val(wayland_disp):
+        assert wayland_disp is not None
+        if (
+            not wayland_disp.startswith("/")
+            and "/" not in wayland_disp
+            and ".." not in wayland_disp
+            and _is_safe_val(xdg_runtime)
+            and xdg_runtime is not None
+            and xdg_runtime.startswith("/")
+            and ".." not in xdg_runtime
+        ):
+            abs_sock = f"{xdg_runtime.rstrip('/')}/{wayland_disp}"
+            pairs.append(f"WAYLAND_DISPLAY={abs_sock}")
+        else:
+            pairs.append(f"WAYLAND_DISPLAY={wayland_disp}")
+
+    xauth = env.get("XAUTHORITY")
+    if _is_safe_val(xauth):
+        pairs.append(f"XAUTHORITY={xauth}")
+
+    return pairs
+
+
 def _spawn_detached(argv: list[str], *, as_admin: bool = False) -> None:
     cmd = list(argv)
     if as_admin and getattr(os, "geteuid", lambda: 1000)() != 0:
@@ -542,12 +593,7 @@ def _spawn_detached(argv: list[str], *, as_admin: bool = False) -> None:
             raise RuntimeError(
                 "pkexec is not installed; cannot launch with administrative privileges."
             )
-        env_pairs: list[str] = []
-        # Never forward unprivileged user's XDG_RUNTIME_DIR to a root process.
-        for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"):
-            val = os.environ.get(key)
-            if val:
-                env_pairs.append(f"{key}={val}")
+        env_pairs = build_elevated_env_pairs()
         cmd = [pkexec, "env", *env_pairs, "--", *cmd]
     subprocess.Popen(
         cmd,
@@ -650,7 +696,7 @@ def resolve_and_launch(raw_input: str, *, as_admin: bool = False) -> tuple[bool,
 
     if low in _SHELL_DIR_ALIASES:
         folder = Path(os.path.expanduser(_SHELL_DIR_ALIASES[low]))
-        if low == "shell:startup" and not folder.exists():
+        if low in ("shell:startup", "shell:sendto") and not folder.exists():
             try:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError:

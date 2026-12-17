@@ -58,6 +58,7 @@ from gadgets_core import (  # noqa: E402
     normalize_slideshow_interval,
     parse_gadgets_cli_args,
     set_autostart_enabled,
+    should_enable_dwm_blur_behind,
 )
 from gadget_widgets import (  # noqa: E402
     CLOCK_FACE_COUNT,
@@ -68,9 +69,11 @@ from gadget_widgets import (  # noqa: E402
     CalendarGadget,
     ClockGadget,
     CpuMeterGadget,
+    CurrencyGadget,
     FeedHeadlinesGadget,
     FloatingGadgetWindow,
     GadgetHoverContainer,
+    PicturePuzzleGadget,
     SlideShowGadget,
     StickyNoteGadget,
     StickyNotesStore,
@@ -78,7 +81,9 @@ from gadget_widgets import (  # noqa: E402
     draw_calendar_compact,
     draw_clock_artwork,
     draw_cpumeter_artwork,
+    draw_currency_artwork,
     draw_feeds_artwork,
+    draw_puzzle_artwork,
     draw_slideshow_preview_artwork,
     draw_sticky_preview_artwork,
     draw_weather_artwork,
@@ -167,7 +172,7 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
             gadget_kind="clock",
             wrap_window_handle=True,
             show_close=False,
-            on_cycle_style=self.clock_gadget.cycle_style,
+            on_options=self.clock_gadget.open_options_dialog,
         )
         self.clock_host.set_halign(Gtk.Align.CENTER)
         self.column.append(self.clock_host)
@@ -188,7 +193,8 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
             gadget_kind="cpumeter",
             wrap_window_handle=True,
             show_close=False,
-            on_cycle_style=self.cpu_gadget.cycle_style,
+            on_toggle_size=self.cpu_gadget.toggle_large_size,
+            on_options=self.cpu_gadget.cycle_style,
         )
         self.cpu_host.set_halign(Gtk.Align.CENTER)
         self.column.append(self.cpu_host)
@@ -209,7 +215,7 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
             gadget_kind="calendar",
             wrap_window_handle=True,
             show_close=False,
-            on_cycle_style=self.cal_gadget.cycle_style,
+            on_toggle_size=self.cal_gadget.cycle_style,
         )
         self.cal_host.set_halign(Gtk.Align.CENTER)
         self.column.append(self.cal_host)
@@ -232,7 +238,8 @@ class ShowcaseStripWindow(Gtk.ApplicationWindow):
             gadget_kind="slideshow",
             wrap_window_handle=True,
             show_close=False,
-            on_cycle_style=self.slideshow_gadget.open_options_dialog,
+            on_toggle_size=self.slideshow_gadget.toggle_large_size,
+            on_options=self.slideshow_gadget.open_options_dialog,
         )
         self.slideshow_host.set_halign(Gtk.Align.CENTER)
         self.column.append(self.slideshow_host)
@@ -690,6 +697,18 @@ class GadgetsGalleryWindow(Aero7AppWindow):
             area.set_content_height(68)
             area.set_draw_func(lambda _a, cr, w, h: draw_feeds_artwork(cr, w, h))
             preview = area
+        elif gid == "puzzle":
+            area = Gtk.DrawingArea()
+            area.set_content_width(72)
+            area.set_content_height(72)
+            area.set_draw_func(lambda _a, cr, w, h: draw_puzzle_artwork(cr, w, h))
+            preview = area
+        elif gid == "currency":
+            area = Gtk.DrawingArea()
+            area.set_content_width(78)
+            area.set_content_height(62)
+            area.set_draw_func(lambda _a, cr, w, h: draw_currency_artwork(cr, w, h))
+            preview = area
         else:
             area = Gtk.DrawingArea()
             area.set_content_width(68)
@@ -766,6 +785,14 @@ class GadgetsGalleryWindow(Aero7AppWindow):
                 draw_calendar_compact(cr, float(w), float(h), self.i18n, datetime.date.today())
             elif gid == "slideshow":
                 draw_slideshow_preview_artwork(cr, float(w), float(h))
+            elif gid == "weather":
+                draw_weather_artwork(cr, w, h, i18n=self.i18n)
+            elif gid == "feeds":
+                draw_feeds_artwork(cr, w, h)
+            elif gid == "puzzle":
+                draw_puzzle_artwork(cr, w, h)
+            elif gid == "currency":
+                draw_currency_artwork(cr, w, h)
             else:
                 notes = self.app_ref.notes_store.load(default_text=self.i18n.t("note.welcome"))
                 color = notes[0]["color"] if notes else "yellow"
@@ -1196,7 +1223,7 @@ class Aero7GadgetsApp(Gtk.Application):
         ctrl = AeroDwmWindowController(
             win,
             extended_margins=None,
-            blur_behind=True,
+            blur_behind=should_enable_dwm_blur_behind(win.gadget_kind),
             window_flags=flags,
             corner_radius=-1,
             apply_native_glass_css=True,
@@ -1243,6 +1270,15 @@ class Aero7GadgetsApp(Gtk.Application):
 
     def on_calendar_expanded_changed(self, expanded: bool) -> None:
         self.config.calendar_expanded = expanded
+        self.config.save()
+
+    def on_weather_options_changed(self, city: str, unit: str) -> None:
+        self.config.weather_city = (city or "").strip()
+        self.config.weather_unit = "F" if str(unit).upper() == "F" else "C"
+        self.config.save()
+
+    def on_feeds_options_changed(self, feed_url: str) -> None:
+        self.config.feeds_url = (feed_url or "").strip()
         self.config.save()
 
     def on_slideshow_settings_changed(self, folder: str, interval: int, shuffle: bool) -> None:
@@ -1332,6 +1368,8 @@ class Aero7GadgetsApp(Gtk.Application):
             return
 
         widget: Gtk.Widget
+        toggle_size_cb: Any = None
+        options_cb: Any = None
         if norm == "clock":
             widget = ClockGadget(
                 self.i18n,
@@ -1345,7 +1383,7 @@ class Aero7GadgetsApp(Gtk.Application):
                 on_open_gallery=self.open_gallery,
                 on_close=lambda: self._close_instance("clock"),
             )
-            cycle_cb = widget.cycle_style
+            options_cb = widget.open_options_dialog
         elif norm == "cpumeter":
             widget = CpuMeterGadget(
                 self.i18n,
@@ -1356,7 +1394,8 @@ class Aero7GadgetsApp(Gtk.Application):
                 on_open_gallery=self.open_gallery,
                 on_close=lambda: self._close_instance("cpumeter"),
             )
-            cycle_cb = widget.cycle_style
+            toggle_size_cb = widget.toggle_large_size
+            options_cb = widget.cycle_style
         elif norm == "calendar":
             widget = CalendarGadget(
                 self.i18n,
@@ -1367,25 +1406,49 @@ class Aero7GadgetsApp(Gtk.Application):
                 on_open_gallery=self.open_gallery,
                 on_close=lambda: self._close_instance("calendar"),
             )
-            cycle_cb = widget.cycle_style
+            toggle_size_cb = widget.cycle_style
         elif norm == "weather":
             widget = WeatherGadget(
                 self.i18n,
                 width=166,
                 height=124,
+                unit=getattr(self.config, "weather_unit", "C"),
+                city=getattr(self.config, "weather_city", ""),
+                on_options_changed=self.on_weather_options_changed,
                 on_open_gallery=self.open_gallery,
                 on_close=lambda: self._close_instance("weather"),
             )
-            cycle_cb = widget.cycle_style
+            toggle_size_cb = widget.toggle_large_size
+            options_cb = widget.open_options_dialog
         elif norm == "feeds":
             widget = FeedHeadlinesGadget(
                 self.i18n,
+                feed_url=getattr(self.config, "feeds_url", ""),
                 width=196,
                 height=172,
+                on_options_changed=self.on_feeds_options_changed,
                 on_open_gallery=self.open_gallery,
                 on_close=lambda: self._close_instance("feeds"),
             )
-            cycle_cb = widget.reload_feeds
+            toggle_size_cb = widget.toggle_large_size
+            options_cb = widget.open_options_dialog
+        elif norm == "puzzle":
+            widget = PicturePuzzleGadget(
+                self.i18n,
+                size=152,
+                on_open_gallery=self.open_gallery,
+                on_close=lambda: self._close_instance("puzzle"),
+            )
+            options_cb = widget.shuffle_board
+        elif norm == "currency":
+            widget = CurrencyGadget(
+                self.i18n,
+                width=196,
+                height=140,
+                on_open_gallery=self.open_gallery,
+                on_close=lambda: self._close_instance("currency"),
+            )
+            options_cb = widget.swap_currencies
         else:  # slideshow
             widget = SlideShowGadget(
                 self.i18n,
@@ -1398,7 +1461,8 @@ class Aero7GadgetsApp(Gtk.Application):
                 on_open_gallery=self.open_gallery,
                 on_close=lambda: self._close_instance("slideshow"),
             )
-            cycle_cb = widget.open_options_dialog
+            toggle_size_cb = widget.toggle_large_size
+            options_cb = widget.open_options_dialog
 
         saved_pos = self.config.ensure_position(norm)
         win = FloatingGadgetWindow(
@@ -1410,7 +1474,8 @@ class Aero7GadgetsApp(Gtk.Application):
             saved_position=saved_pos,
             opacity=self.config.get_opacity(norm),
             always_on_top=self.config.get_always_on_top(norm),
-            on_cycle_style=cycle_cb,
+            on_toggle_size=toggle_size_cb,
+            on_options=options_cb,
             on_opacity_changed=self.on_gadget_opacity_changed,
             on_always_on_top_changed=self.on_gadget_always_on_top_changed,
             on_position_changed=self.on_gadget_position_changed,

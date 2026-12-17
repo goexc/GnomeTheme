@@ -2451,6 +2451,21 @@ class Aero7AboutDialog(Aero7DialogWindow):
 # ---------------------------------------------------------------------------
 
 
+def resolve_notepad_word_wrap_state(word_wrap: bool, statusbar_pref: bool) -> dict[str, bool]:
+    """
+    Classic Win7 `notepad.exe` Word Wrap / Status Bar / Go To state machine:
+      - When `word_wrap` is ON: Status Bar is hidden, View->Status Bar is disabled, Edit->Go To... is disabled.
+      - When `word_wrap` is OFF: Status Bar restores `statusbar_pref`, and both menu items are re-enabled.
+    """
+    wrap = bool(word_wrap)
+    pref = bool(statusbar_pref)
+    return {
+        "statusbar_visible": False if wrap else pref,
+        "statusbar_sensitive": not wrap,
+        "goto_sensitive": not wrap,
+    }
+
+
 class Aero7NotepadWindow(Aero7AppWindow):
     """1:1 Windows 7 Ultimate notepad.exe window."""
 
@@ -2485,7 +2500,10 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self.encoding: str = "UTF-8"
         self.line_ending: str = "LF"
         self.word_wrap: bool = bool(self._prefs["word_wrap"])
-        self.show_statusbar: bool = bool(self._prefs["show_statusbar"])
+        self._statusbar_pref: bool = bool(self._prefs["show_statusbar"])
+        self.show_statusbar: bool = resolve_notepad_word_wrap_state(
+            self.word_wrap, self._statusbar_pref
+        )["statusbar_visible"]
         self.font_family: str = str(self._prefs["font_family"])
         self.font_style: str = str(self._prefs["font_style"])
         self.font_size: int = int(self._prefs["font_size"])
@@ -2868,7 +2886,12 @@ class Aero7NotepadWindow(Aero7AppWindow):
         pop.add_item(t("edit.find"), self.action_find, shortcut="Ctrl+F", sensitive=has_text)
         pop.add_item(t("edit.find_next"), self.action_find_next, shortcut="F3", sensitive=has_text)
         pop.add_item(t("edit.replace"), self.action_replace, shortcut="Ctrl+H", sensitive=editable)
-        pop.add_item(t("edit.goto"), self.action_goto, shortcut="Ctrl+G", sensitive=(not self._loading_active))
+        pop.add_item(
+            t("edit.goto"),
+            self.action_goto,
+            shortcut="Ctrl+G",
+            sensitive=(not self._loading_active and not self.word_wrap),
+        )
         pop.add_separator()
         pop.add_item(t("edit.select_all"), self.action_select_all, shortcut="Ctrl+A", sensitive=(not self._loading_active))
         pop.add_item(t("edit.time_date"), self.action_time_date, shortcut="F5", sensitive=editable)
@@ -2917,7 +2940,12 @@ class Aero7NotepadWindow(Aero7AppWindow):
 
         pop.add_submenu(t("view.zoom"), _build_zoom)
         pop.add_separator()
-        pop.add_item(t("view.status_bar"), self.action_toggle_statusbar, checked=self.show_statusbar)
+        pop.add_item(
+            t("view.status_bar"),
+            self.action_toggle_statusbar,
+            checked=(self.show_statusbar and not self.word_wrap),
+            sensitive=(not self.word_wrap),
+        )
         return pop
 
     def _open_view_menu(self, _anchor: Gtk.Widget | None = None) -> None:
@@ -3087,7 +3115,8 @@ class Aero7NotepadWindow(Aero7AppWindow):
                     self.action_replace()
                     return True
                 if key == Gdk.KEY_g:
-                    self.action_goto()
+                    if not self.word_wrap:
+                        self.action_goto()
                     return True
 
         return False
@@ -4145,7 +4174,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
         return count
 
     def action_goto(self) -> None:
-        if self._loading_active:
+        if self._loading_active or self.word_wrap:
             return
         Aero7GoToDialog(self)
 
@@ -4175,6 +4204,10 @@ class Aero7NotepadWindow(Aero7AppWindow):
         else:
             self.text_view.set_wrap_mode(Gtk.WrapMode.NONE)
             self.scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        st = resolve_notepad_word_wrap_state(self.word_wrap, getattr(self, "_statusbar_pref", True))
+        self.show_statusbar = st["statusbar_visible"]
+        if hasattr(self, "statusbar") and self.statusbar is not None:
+            self.statusbar.set_visible(self.show_statusbar)
 
     def action_font(self) -> None:
         Aero7FontDialog(self)
@@ -4229,9 +4262,12 @@ class Aero7NotepadWindow(Aero7AppWindow):
             self._update_status_zoom()
 
     def action_toggle_statusbar(self) -> None:
-        self.show_statusbar = not self.show_statusbar
+        if self.word_wrap:
+            return
+        self._statusbar_pref = not self._statusbar_pref
+        self.show_statusbar = self._statusbar_pref
         self.statusbar.set_visible(self.show_statusbar)
-        self._prefs["show_statusbar"] = self.show_statusbar
+        self._prefs["show_statusbar"] = self._statusbar_pref
         save_prefs(self._prefs)
 
     def action_view_help(self) -> None:

@@ -64,9 +64,28 @@ from common.aero7_window import (  # noqa: E402
 
 APP_ID = "org.aero7.PhotoViewer"
 MIN_ZOOM = 0.10
-MAX_ZOOM = 8.00
+MAX_ZOOM = 16.00
 SLIDER_MIN_PCT = 10.0
-SLIDER_MAX_PCT = 400.0
+SLIDER_MAX_PCT = 1600.0
+
+
+def slider_pos_to_zoom_pct(pos: float) -> float:
+    """
+    Windows 7 Photo Viewer piecewise logarithmic vertical zoom slider mapping:
+      0.0 -> 10%, 0.5 -> 100%, 1.0 -> 1600%.
+    """
+    p = max(0.0, min(1.0, float(pos)))
+    if p <= 0.5:
+        return SLIDER_MIN_PCT * (10.0 ** (p / 0.5))
+    return 100.0 * (16.0 ** ((p - 0.5) / 0.5))
+
+
+def zoom_pct_to_slider_pos(pct: float) -> float:
+    """Inverse of `slider_pos_to_zoom_pct`: maps 10%..1600% to 0.0..1.0 with 100% at 0.5."""
+    v = max(SLIDER_MIN_PCT, min(SLIDER_MAX_PCT, float(pct)))
+    if v <= 100.0:
+        return 0.5 * math.log(v / SLIDER_MIN_PCT, 10.0)
+    return 0.5 + 0.5 * math.log(v / 100.0, 16.0)
 SLIDESHOW_INTERVAL_MS = 3500
 SLIDESHOW_SPEED_SLOW_MS = 6000
 SLIDESHOW_SPEED_MEDIUM_MS = 3500
@@ -3152,8 +3171,12 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             self._copy_current_image()
             return True
 
-        if ctrl and keyval in (Gdk.KEY_0, Gdk.KEY_KP_0):
+        if ctrl and alt and keyval in (Gdk.KEY_0, Gdk.KEY_KP_0):
             self.set_fit_mode()
+            return True
+
+        if ctrl and not alt and keyval in (Gdk.KEY_0, Gdk.KEY_KP_0):
+            self.set_actual_size()
             return True
 
         if ctrl and keyval in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
@@ -5175,7 +5198,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         pop.popup()
 
     def _show_zoom_popover(self, anchor: Gtk.Widget) -> None:
-        """Authentic Windows 7 Photo Viewer Vertical Zoom Slider Popover (10%-400%)."""
+        """Authentic Windows 7 Photo Viewer Vertical Zoom Slider Popover (10%-1600% piecewise log)."""
         if self._cairo_surface is None:
             return
         t = self.i18n.t
@@ -5191,28 +5214,28 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
         readout.add_css_class("pv-zoom-readout")
         box.append(readout)
 
-        scale = Gtk.Scale.new_with_range(Gtk.Orientation.VERTICAL, SLIDER_MIN_PCT, SLIDER_MAX_PCT, 5.0)
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.VERTICAL, 0.0, 1.0, 0.01)
         scale.add_css_class("pv-zoom-scale")
-        scale.set_inverted(True)  # 400% at top, 10% at bottom just like Windows 7!
+        scale.set_inverted(True)  # 1600% at top, 100% midpoint, 10% at bottom just like Windows 7!
         scale.set_draw_value(False)
         scale.set_size_request(58, 152)
         scale.set_halign(Gtk.Align.CENTER)
-        scale.add_mark(10.0, Gtk.PositionType.RIGHT, None)
-        scale.add_mark(50.0, Gtk.PositionType.RIGHT, None)
-        scale.add_mark(100.0, Gtk.PositionType.RIGHT, "100%")
-        scale.add_mark(200.0, Gtk.PositionType.RIGHT, None)
-        scale.add_mark(400.0, Gtk.PositionType.RIGHT, None)
+        scale.add_mark(zoom_pct_to_slider_pos(10.0), Gtk.PositionType.RIGHT, None)
+        scale.add_mark(zoom_pct_to_slider_pos(50.0), Gtk.PositionType.RIGHT, None)
+        scale.add_mark(zoom_pct_to_slider_pos(100.0), Gtk.PositionType.RIGHT, "100%")
+        scale.add_mark(zoom_pct_to_slider_pos(400.0), Gtk.PositionType.RIGHT, None)
+        scale.add_mark(zoom_pct_to_slider_pos(1600.0), Gtk.PositionType.RIGHT, None)
 
         self._syncing_slider = True
-        scale.set_value(max(SLIDER_MIN_PCT, min(SLIDER_MAX_PCT, float(cur_pct))))
+        scale.set_value(zoom_pct_to_slider_pos(float(cur_pct)))
         self._syncing_slider = False
 
         def _on_slider_changed(sc: Gtk.Scale) -> None:
             if self._syncing_slider:
                 return
-            val = sc.get_value()
-            readout.set_text(f"{int(round(val))}%")
-            self.set_zoom(val / 100.0)
+            pct = slider_pos_to_zoom_pct(sc.get_value())
+            readout.set_text(f"{int(round(pct))}%")
+            self.set_zoom(pct / 100.0)
 
         scale.connect("value-changed", _on_slider_changed)
         box.append(scale)

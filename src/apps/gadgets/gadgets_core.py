@@ -14,8 +14,9 @@ import os
 import random
 import re
 import shutil
+import socket
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,8 @@ GADGET_ORDER: tuple[str, ...] = (
     "slideshow",
     "weather",
     "feeds",
+    "puzzle",
+    "currency",
 )
 
 GADGET_ALIASES: dict[str, str] = {
@@ -34,6 +37,7 @@ GADGET_ALIASES: dict[str, str] = {
     "time": "clock",
     "cpu": "cpumeter",
     "cpumeter": "cpumeter",
+    "cpu_meter": "cpumeter",
     "meter": "cpumeter",
     "calendar": "calendar",
     "cal": "calendar",
@@ -56,12 +60,27 @@ GADGET_ALIASES: dict[str, str] = {
     "rss": "feeds",
     "headlines": "feeds",
     "news": "feeds",
+    "puzzle": "puzzle",
+    "picturepuzzle": "puzzle",
+    "picture_puzzle": "puzzle",
+    "picture-puzzle": "puzzle",
+    "currency": "currency",
+    "fx": "currency",
+    "exchange": "currency",
+    "converter": "currency",
 }
 
-CLOCK_FACE_COUNT = 4
+CLOCK_FACE_COUNT = 8
 CPU_STYLE_COUNT = 3
+SHAPED_NO_BLUR_GADGETS: frozenset[str] = frozenset({"clock", "cpumeter", "cpu_meter"})
+RESIZABLE_GADGET_KINDS: frozenset[str] = frozenset({"slideshow", "weather", "feeds", "cpumeter", "calendar"})
 SLIDESHOW_INTERVALS: tuple[int, ...] = (5, 15, 30, 60)
 DEFAULT_SLIDESHOW_INTERVAL = 15
+
+
+def should_enable_dwm_blur_behind(gadget_kind: str) -> bool:
+    """Return False for circular/shaped gadgets (`clock`, `cpumeter`/`cpu_meter`) to avoid rectangular blur boxes."""
+    return str(gadget_kind or "").strip().lower() not in SHAPED_NO_BLUR_GADGETS
 
 SLIDESHOW_IMAGE_EXTENSIONS: frozenset[str] = frozenset(
     {
@@ -85,6 +104,8 @@ DEFAULT_GADGET_POSITIONS: dict[str, dict[str, int]] = {
     "slideshow": {"x": 224, "y": 260},
     "weather": {"x": 224, "y": 424},
     "feeds": {"x": 420, "y": 36},
+    "puzzle": {"x": 420, "y": 230},
+    "currency": {"x": 420, "y": 424},
 }
 
 GADGETS_CONFIG_PATH = Path.home() / ".config" / "aero7-gadgets.json"
@@ -305,6 +326,9 @@ class GadgetsConfig:
         self.slideshow_folder: str = default_pictures_dir(home)
         self.slideshow_interval: int = DEFAULT_SLIDESHOW_INTERVAL
         self.slideshow_shuffle: bool = False
+        self.weather_city: str = DEFAULT_WEATHER_PRESETS[0]["city"]
+        self.weather_unit: str = "C"
+        self.feeds_url: str = ""
         self.positions: dict[str, dict[str, int]] = {}
         self.load()
 
@@ -352,6 +376,18 @@ class GadgetsConfig:
 
         shuffle_raw = slide_raw.get("shuffle", raw.get("slideshow_shuffle", False))
         self.slideshow_shuffle = bool(shuffle_raw)
+
+        weather_raw = raw.get("weather")
+        if isinstance(weather_raw, dict):
+            city = str(weather_raw.get("city") or "").strip()
+            if city:
+                self.weather_city = city
+            unit = str(weather_raw.get("unit") or "C").strip().upper()
+            self.weather_unit = "F" if unit == "F" else "C"
+
+        feeds_raw = raw.get("feeds")
+        if isinstance(feeds_raw, dict):
+            self.feeds_url = str(feeds_raw.get("url") or "").strip()
 
         # Saved per-gadget window coordinates
         positions: dict[str, dict[str, int]] = {}
@@ -401,6 +437,13 @@ class GadgetsConfig:
                 "folder": self.slideshow_folder,
                 "interval": self.slideshow_interval,
                 "shuffle": self.slideshow_shuffle,
+            },
+            "weather": {
+                "city": self.weather_city,
+                "unit": self.weather_unit,
+            },
+            "feeds": {
+                "url": self.feeds_url,
             },
             "positions": {k: {"x": v["x"], "y": v["y"]} for k, v in self.positions.items()},
         }
@@ -930,5 +973,244 @@ def parse_rss_feed_xml(xml_text: str, *, max_items: int = 8) -> list[dict[str, s
             if len(items) >= cap:
                 break
     return items
+
+
+# ---------------------------------------------------------------------------
+# Classic Win7 Picture Puzzle 4x4 Sliding Tile State Machine (Pure Python)
+# ---------------------------------------------------------------------------
+
+
+class PicturePuzzleState:
+    """Interactive 4x4 sliding tile puzzle (tiles 1..15, blank slot 0)."""
+
+    GRID_SIZE = 4
+    SOLVED_BOARD: tuple[int, ...] = tuple(list(range(1, 16)) + [0])
+
+    def __init__(self, board: Sequence[int] | None = None) -> None:
+        if board is not None and len(board) == 16 and sorted(board) == list(range(16)):
+            self.tiles: list[int] = [int(v) for v in board]
+        else:
+            self.tiles = list(self.SOLVED_BOARD)
+        self.moves: int = 0
+
+    def is_solved(self) -> bool:
+        return tuple(self.tiles) == self.SOLVED_BOARD
+
+    def empty_index(self) -> int:
+        return self.tiles.index(0)
+
+    def movable_indices(self) -> list[int]:
+        blank = self.empty_index()
+        br, bc = divmod(blank, self.GRID_SIZE)
+        out: list[int] = []
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = br + dr, bc + dc
+            if 0 <= nr < self.GRID_SIZE and 0 <= nc < self.GRID_SIZE:
+                out.append(nr * self.GRID_SIZE + nc)
+        return out
+
+    def can_move(self, index: int) -> bool:
+        return 0 <= index < 16 and index in self.movable_indices()
+
+    def move_tile(self, index: int) -> bool:
+        """Slide tile at `index` into the adjacent empty slot. Returns True if moved."""
+        if not self.can_move(index):
+            return False
+        blank = self.empty_index()
+        self.tiles[blank], self.tiles[index] = self.tiles[index], self.tiles[blank]
+        self.moves += 1
+        return True
+
+    def reset_solved(self) -> None:
+        self.tiles = list(self.SOLVED_BOARD)
+        self.moves = 0
+
+    def shuffle(self, steps: int = 80, rng: random.Random | None = None) -> None:
+        """Shuffle via valid blank moves so the board is guaranteed 100% solvable."""
+        gen = rng if rng is not None else random.Random()
+        self.tiles = list(self.SOLVED_BOARD)
+        prev_blank = -1
+        for _ in range(max(12, int(steps))):
+            blank = self.empty_index()
+            cands = [idx for idx in self.movable_indices() if idx != prev_blank]
+            if not cands:
+                cands = self.movable_indices()
+            pick = gen.choice(cands)
+            self.tiles[blank], self.tiles[pick] = self.tiles[pick], self.tiles[blank]
+            prev_blank = blank
+        if self.is_solved():
+            # Guarantee at least one non-solved tile displacement
+            self.tiles[15], self.tiles[14] = self.tiles[14], self.tiles[15]
+        self.moves = 0
+
+    def hint_index(self) -> int | None:
+        """Suggest a valid adjacent tile move that reduces Manhattan distance to goal."""
+        if self.is_solved():
+            return None
+        blank = self.empty_index()
+        br, bc = divmod(blank, self.GRID_SIZE)
+        best_idx: int | None = None
+        best_gain = -999
+        for idx in self.movable_indices():
+            tile = self.tiles[idx]
+            tr, tc = divmod(idx, self.GRID_SIZE)
+            gr, gc = divmod(tile - 1, self.GRID_SIZE)
+            cur_dist = abs(tr - gr) + abs(tc - gc)
+            new_dist = abs(br - gr) + abs(bc - gc)
+            gain = cur_dist - new_dist
+            if gain > best_gain:
+                best_gain = gain
+                best_idx = idx
+        return best_idx
+
+
+# ---------------------------------------------------------------------------
+# Classic Win7 Currency Converter Offline/Cached Rates (Pure Python)
+# ---------------------------------------------------------------------------
+
+DEFAULT_CURRENCY_RATES: dict[str, float] = {
+    "USD": 1.0000,
+    "EUR": 0.9200,
+    "GBP": 0.7900,
+    "JPY": 154.00,
+    "CNY": 7.2400,
+    "KRW": 1380.0,
+    "TWD": 32.400,
+    "CAD": 1.3800,
+    "AUD": 1.5300,
+    "CHF": 0.8800,
+    "HKD": 7.8200,
+    "SGD": 1.3400,
+}
+
+CURRENCY_ORDER: tuple[str, ...] = tuple(DEFAULT_CURRENCY_RATES.keys())
+
+
+def convert_currency(
+    amount: float,
+    base: str,
+    quote: str,
+    rates: Mapping[str, float] | None = None,
+) -> float:
+    """Convert `amount` from `base` currency to `quote` currency using offline/cached USD cross-rates."""
+    tbl = rates if rates is not None else DEFAULT_CURRENCY_RATES
+    b = str(base or "").strip().upper()
+    q = str(quote or "").strip().upper()
+    rb = tbl.get(b)
+    rq = tbl.get(q)
+    if not rb or not rq or rb <= 0 or rq <= 0:
+        return 0.0
+    try:
+        val = float(amount)
+    except (TypeError, ValueError):
+        return 0.0
+    if val != val:  # NaN guard
+        return 0.0
+    return val * (float(rq) / float(rb))
+
+
+def format_currency_amount(amount: float, code: str) -> str:
+    """Format converted currency value cleanly (0 decimals for large JPY/KRW, 2 decimals otherwise)."""
+    c = str(code or "").strip().upper()
+    if c in ("JPY", "KRW") and abs(amount) >= 1.0:
+        return f"{amount:,.0f}"
+    return f"{amount:,.2f}"
+
+
+# ---------------------------------------------------------------------------
+# aero7-dwm Portal Socket Fallback (`get_window_geometry` / `move_window`)
+# ---------------------------------------------------------------------------
+
+
+def default_dwm_portal_socket(env: Mapping[str, str] | None = None) -> Path:
+    """Return `$XDG_RUNTIME_DIR/aero7-dwm-portal.sock` (falling back to `/tmp`)."""
+    src = env if env is not None else os.environ
+    rt = (src.get("XDG_RUNTIME_DIR") or "").strip() or "/tmp"
+    return Path(rt) / "aero7-dwm-portal.sock"
+
+
+def _dwm_portal_rpc(
+    payload: dict[str, Any],
+    *,
+    socket_path: Path | None = None,
+    timeout_sec: float = 0.6,
+) -> dict[str, Any] | None:
+    if not hasattr(socket, "AF_UNIX"):
+        return None
+    sock_path = socket_path if socket_path is not None else default_dwm_portal_socket()
+    try:
+        if not sock_path.exists():
+            return None
+        req = json.dumps(payload, separators=(",", ":")) + "\n"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cli:
+            cli.settimeout(max(0.2, float(timeout_sec)))
+            cli.connect(str(sock_path))
+            cli.sendall(req.encode("utf-8"))
+            chunks: list[bytes] = []
+            while True:
+                data = cli.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+                if b"\n" in data:
+                    break
+        lines = b"".join(chunks).decode("utf-8", errors="replace").splitlines()
+        if not lines:
+            return None
+        parsed = json.loads(lines[0])
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def dwm_portal_get_window_geometry(
+    app_id: str,
+    title: str,
+    *,
+    socket_path: Path | None = None,
+    timeout_sec: float = 0.6,
+) -> tuple[int, int, int, int] | None:
+    """Query `(x, y, w, h)` from `aero7-dwm` portal socket (`get_window_geometry`)."""
+    reply = _dwm_portal_rpc(
+        {"id": 1, "cmd": "get_window_geometry", "app_id": str(app_id or ""), "title": str(title or "")},
+        socket_path=socket_path,
+        timeout_sec=timeout_sec,
+    )
+    if not reply or not reply.get("ok"):
+        return None
+    try:
+        return (
+            int(round(float(reply.get("x", 0)))),
+            int(round(float(reply.get("y", 0)))),
+            int(round(float(reply.get("w", 0)))),
+            int(round(float(reply.get("h", 0)))),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def dwm_portal_move_window(
+    app_id: str,
+    title: str,
+    x: int,
+    y: int,
+    *,
+    socket_path: Path | None = None,
+    timeout_sec: float = 0.6,
+) -> bool:
+    """Move a window via `aero7-dwm` portal socket (`move_window`)."""
+    reply = _dwm_portal_rpc(
+        {
+            "id": 1,
+            "cmd": "move_window",
+            "app_id": str(app_id or ""),
+            "title": str(title or ""),
+            "x": int(round(x)),
+            "y": int(round(y)),
+        },
+        socket_path=socket_path,
+        timeout_sec=timeout_sec,
+    )
+    return bool(reply and reply.get("ok"))
 
 
