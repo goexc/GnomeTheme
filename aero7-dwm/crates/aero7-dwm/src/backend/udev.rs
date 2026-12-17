@@ -718,8 +718,22 @@ pub fn run(cfg: LaunchConfig) -> Result<()> {
         render_all_kms_outputs(&mut rt, &mut state);
     }
 
+    let rt_idle = runtime.clone();
     event_loop
-        .run(Some(Duration::from_millis(16)), &mut state, |state| {
+        .run(Some(Duration::from_millis(16)), &mut state, move |state| {
+            // Wake KMS rendering immediately on client surface commits (e.g. 75Hz live video/animation
+            // inside Aero Peek or Alt+Tab) whenever an enabled output is not waiting on VBlank!
+            if state.should_render_frame() {
+                let mut rt = rt_idle.borrow_mut();
+                let any_ready = rt.active
+                    && rt
+                        .surfaces
+                        .values()
+                        .any(|s| s.enabled && !s.dpms_off && !s.pending_vblank);
+                if any_ready {
+                    render_all_kms_outputs(&mut rt, state);
+                }
+            }
             state.flush_clients();
         })
         .context("KMS event loop terminated with error")?;
@@ -992,6 +1006,7 @@ fn rescan_drm_connectors(rt: &mut KmsRuntime, state: &mut Aero7DwmState) {
             if let Some(mut surf) = rt.surfaces.remove(&crtc) {
                 info!(connector = %surf.name, "DRM hotplug: tearing down disconnected output");
                 let _ = surf.compositor.clear();
+                rt.blur_pipeline.remove_output(&surf.name);
                 state.space.unmap_output(&surf.output);
                 state.display_handle.remove_global::<Aero7DwmState>(surf.global_id);
                 topology_changed = true;

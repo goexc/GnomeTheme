@@ -32,6 +32,10 @@ use crate::{
         blur::{AeroBlurPipeline, PreparedGlassBlurs, compute_thumbnail_uv_crop},
         push_blurred_glass_panel,
         skin::AeroSkinCache,
+        thumbnail::{
+            LIVE_THUMB_CTX_ALTTAB, LIVE_THUMB_CTX_PEEK, LiveThumbnailIdCache, ThumbnailContext,
+            ThumbnailRenderMode, push_live_zero_copy_thumbnail, select_thumbnail_render_mode,
+        },
     },
     shell::{
         flyouts::{FlyoutRenderer, toast_rect},
@@ -54,6 +58,7 @@ pub struct ShellRenderCaches {
     pub switchers: SwitcherRenderer,
     pub flyouts: FlyoutRenderer,
     pub window_menu: WindowMenuRenderer,
+    pub live_thumb_ids: LiveThumbnailIdCache,
 }
 
 impl ShellRenderCaches {
@@ -64,6 +69,7 @@ impl ShellRenderCaches {
             switchers: SwitcherRenderer::new(),
             flyouts: FlyoutRenderer::new(),
             window_menu: WindowMenuRenderer::new(),
+            live_thumb_ids: LiveThumbnailIdCache::new(),
         }
     }
 }
@@ -188,14 +194,18 @@ fn push_live_thumb(
     selected: bool,
     scale: f64,
 ) {
+    let clamped_dst = Size::from((dst_rect.size.w.max(1), dst_rect.size.h.max(1)));
     let tbuf = TextureBuffer::from_texture(renderer, tex.clone(), 1, Transform::Normal, None);
-    let full_src = Rectangle::from_size(Size::from((tex_dims.w as f64, tex_dims.h as f64)));
+    let full_src = Rectangle::from_size(Size::from((
+        tex_dims.w.max(1) as f64,
+        tex_dims.h.max(1) as f64,
+    )));
     let tex_el = TextureRenderElement::from_texture_buffer(
         dst_rect.loc.to_f64().to_physical(scale),
         &tbuf,
         Some(1.0),
         Some(full_src),
-        Some(dst_rect.size),
+        Some(clamped_dst),
         Kind::Unspecified,
     );
     elements.push(AeroRenderElements::TexShader(TextureShaderElement::new(
@@ -208,6 +218,77 @@ fn push_live_thumb(
             Uniform::new("u_uv_crop", uv_crop),
         ],
     )));
+}
+
+/// Render a single `CThumbnailVisual` card using zero-copy live `WaylandSurfaceRenderElement`
+/// for non-minimized mapped windows, falling back cleanly to the offscreen FBO snapshot for
+/// minimized windows, closing ghosts, or uncommitted surfaces.
+#[allow(clippy::too_many_arguments)]
+fn push_thumbnail_card(
+    elements: &mut Vec<AeroRenderElements>,
+    state: &Aero7DwmState,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    blur_pipeline: &AeroBlurPipeline,
+    live_thumb_ids: &mut LiveThumbnailIdCache,
+    context: ThumbnailContext,
+    key: &AeroWindowKey,
+    dst_rect: Rectangle<i32, Logical>,
+    selected: bool,
+    scale: f64,
+) {
+    if dst_rect.size.w <= 0 || dst_rect.size.h <= 0 {
+        return;
+    }
+    let meta = state.window_meta.get(key);
+    let is_min = meta.map(|m| m.minimized).unwrap_or(false);
+    let is_closing = state.closing_ghosts.iter().any(|g| &g.key == key);
+    let win_opt = state.find_window_by_key(key);
+    let (has_mapped_surface, has_valid_geo) = win_opt
+        .as_ref()
+        .map(|w| {
+            let has_surf = Aero7DwmState::window_wl_surface(w).is_some();
+            let geo = w.geometry().size;
+            (has_surf, geo.w > 0 && geo.h > 0)
+        })
+        .unwrap_or((false, false));
+
+    let mode = select_thumbnail_render_mode(
+        context,
+        is_min,
+        is_closing,
+        has_mapped_surface,
+        has_valid_geo,
+    );
+    if mode == ThumbnailRenderMode::LiveZeroCopy {
+        if let Some(ref win) = win_opt {
+            let clip = meta.and_then(|m| m.thumbnail_clip);
+            let ctx_tag = match context {
+                ThumbnailContext::AeroPeek => LIVE_THUMB_CTX_PEEK,
+                _ => LIVE_THUMB_CTX_ALTTAB,
+            };
+            if push_live_zero_copy_thumbnail(
+                elements,
+                renderer,
+                live_thumb_ids,
+                ctx_tag,
+                key,
+                win,
+                clip,
+                dst_rect,
+                scale,
+            ) {
+                return;
+            }
+        }
+    }
+
+    if let Some((tex, src_rect, tex_dims)) = blur_pipeline.thumbnail_info_for(key) {
+        let uv_crop = compute_live_window_uv_crop(state, key, src_rect, tex_dims);
+        push_live_thumb(
+            elements, renderer, shaders, tex, tex_dims, uv_crop, dst_rect, selected, scale,
+        );
+    }
 }
 
 /// Push shell overlays (layers 1..9: WGestures, Menus, Toasts, Flyouts, Win+P, Alt+Tab, Start Menu, Peek)
@@ -299,30 +380,32 @@ pub fn push_beta_shell_overlays(
         if let Some(buf) = caches.switchers.render_alttab_chrome(&state.shell.alttab, out_size, lang) {
             push_mem_buf(elements, renderer, buf, panel.loc, scale);
         }
-        // Live GPU thumbnails inside each Alt+Tab window card (honoring `thumbnail_clip` UV crop!)
+        // True Zero-Copy Live `CThumbnailVisual` inside each Alt+Tab window card
+        // (with automatic offscreen FBO fallback for minimized / closing / uncommitted windows!)
         for (i, card) in cards.iter().enumerate() {
             if let Some(AltTabEntry::Window { key, .. }) = state.shell.alttab.entries.get(i) {
-                if let Some((tex, src_rect, tex_dims)) = blur_pipeline.thumbnail_info_for(key) {
-                    let inset = Rectangle::new(
-                        Point::from((card.loc.x + 8, card.loc.y + 8)),
-                        Size::from((card.size.w - 16, card.size.h - 16)),
-                    );
-                    let uv_crop = compute_live_window_uv_crop(state, key, src_rect, tex_dims);
-                    push_live_thumb(
-                        elements,
-                        renderer,
-                        shaders,
-                        tex,
-                        tex_dims,
-                        uv_crop,
-                        inset,
-                        i == state.shell.alttab.selected_idx,
-                        scale,
-                    );
-                }
+                let inset = Rectangle::new(
+                    Point::from((card.loc.x + 8, card.loc.y + 8)),
+                    Size::from(((card.size.w - 16).max(1), (card.size.h - 16).max(1))),
+                );
+                push_thumbnail_card(
+                    elements,
+                    state,
+                    renderer,
+                    shaders,
+                    blur_pipeline,
+                    &mut caches.live_thumb_ids,
+                    ThumbnailContext::AltTab,
+                    key,
+                    inset,
+                    i == state.shell.alttab.selected_idx,
+                    scale,
+                );
             }
         }
         push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, panel, 18, 8.0, glass_chroma, glass_balances, scale);
+    } else {
+        caches.live_thumb_ids.clear_context(LIVE_THUMB_CTX_ALTTAB);
     }
 
     // 8. Complete 2-Column 5-Language Start Menu (+ Split Power Popup)
@@ -368,7 +451,7 @@ pub fn push_beta_shell_overlays(
         push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, mrect, 16, 8.0, glass_chroma, glass_balances, scale);
     }
 
-    // 9. Multi-Window Aero Peek Hover Thumbnail Bar (with live GPU textures + MPRIS controls)
+    // 9. Multi-Window Aero Peek Hover Thumbnail Bar (True Zero-Copy 75Hz Live `CThumbnailVisual` + MPRIS controls)
     let groups = state.compute_superbar_groups();
     if let Some(peek) = state.current_peek_bar_layout(&groups) {
         let playing = state
@@ -383,13 +466,28 @@ pub fn push_beta_shell_overlays(
         }
         for c in &peek.cards {
             if !peek.compact_list && c.thumb_rect.size.w > 0 && c.thumb_rect.size.h > 0 {
-                if let Some((tex, src_rect, tex_dims)) = blur_pipeline.thumbnail_info_for(&c.key) {
-                    let uv_crop = compute_live_window_uv_crop(state, &c.key, src_rect, tex_dims);
-                    push_live_thumb(elements, renderer, shaders, tex, tex_dims, uv_crop, c.thumb_rect, c.hovered, scale);
-                }
+                let thumb_dst = Rectangle::new(
+                    c.thumb_rect.loc,
+                    Size::from((c.thumb_rect.size.w.max(1), c.thumb_rect.size.h.max(1))),
+                );
+                push_thumbnail_card(
+                    elements,
+                    state,
+                    renderer,
+                    shaders,
+                    blur_pipeline,
+                    &mut caches.live_thumb_ids,
+                    ThumbnailContext::AeroPeek,
+                    &c.key,
+                    thumb_dst,
+                    c.hovered,
+                    scale,
+                );
             }
         }
         push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, peek.bar_rect, 12, 8.0, glass_chroma, glass_balances, scale);
+    } else {
+        caches.live_thumb_ids.clear_context(LIVE_THUMB_CTX_PEEK);
     }
 }
 

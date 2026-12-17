@@ -512,22 +512,77 @@ fn update_pointer_focus_and_motion(
         .is_some();
 
     let prev_cursor_override = state.compositor_cursor_override;
+    let outbound_dnd_active = state.desktop_dnd.outgoing.is_some();
     let under = if on_superbar {
-        state.compositor_cursor_override = Some(CursorIcon::Default);
+        if !outbound_dnd_active {
+            state.compositor_cursor_override = Some(CursorIcon::Default);
+        }
         None
     } else if let Some(hit) = client_surface_under(state, state.pointer_location) {
-        let ssd_override = state
-            .window_under_with_ssd(state.pointer_location)
-            .and_then(|(_, _, region)| cursor_icon_for_ssd_region(region));
-        state.compositor_cursor_override = ssd_override;
+        if !outbound_dnd_active {
+            let ssd_override = state
+                .window_under_with_ssd(state.pointer_location)
+                .and_then(|(_, _, region)| cursor_icon_for_ssd_region(region));
+            state.compositor_cursor_override = ssd_override;
+        }
         Some(hit)
     } else {
-        let ssd_override = state
-            .window_under_with_ssd(state.pointer_location)
-            .and_then(|(_, _, region)| cursor_icon_for_ssd_region(region));
-        state.compositor_cursor_override = ssd_override.or(Some(CursorIcon::Default));
+        if !outbound_dnd_active {
+            let ssd_override = state
+                .window_under_with_ssd(state.pointer_location)
+                .and_then(|(_, _, region)| cursor_icon_for_ssd_region(region));
+            state.compositor_cursor_override = ssd_override.or(Some(CursorIcon::Default));
+        }
         None
     };
+
+    // Round 4: Inbound Wayland client DnD hovering over Desktop -> show drop cursor & pre-fetch text/uri-list
+    if state.desktop_dnd.client_source.is_some() && under.is_none() && !on_superbar {
+        let ctrl_held = state
+            .seat
+            .get_keyboard()
+            .map(|k| k.modifier_state().ctrl)
+            .unwrap_or(false);
+        state.hover_client_dnd_over_desktop(ctrl_held);
+        if state.desktop_dnd.client_offers_uri_list {
+            let act = crate::state::choose_desktop_dnd_action(
+                state.desktop_dnd.client_actions,
+                ctrl_held,
+            );
+            state.compositor_cursor_override = Some(
+                if act
+                    == smithay::reexports::wayland_server::protocol::wl_data_device_manager::DndAction::Copy
+                {
+                    CursorIcon::Copy
+                } else {
+                    CursorIcon::Move
+                },
+            );
+        }
+    }
+
+    // Round 4: Outbound Desktop icon drag -> hand off to real Wayland ServerDnDGrab when crossing
+    // over a mapped client window (while preserving free-repositioning when dropped on Desktop!)
+    let serial = SERIAL_COUNTER.next_serial();
+    if let Some(drag) = state.shell.desktop.active_drag.clone() {
+        let dist = (state.pointer_location.x - drag.start_pointer.x)
+            .hypot(state.pointer_location.y - drag.start_pointer.y);
+        if state.desktop_dnd.outgoing.is_none() && dist > 12.0 && under.is_some() {
+            let paths = state.shell.desktop.dragged_filesystem_paths(&drag);
+            if !paths.is_empty() {
+                state.start_outbound_desktop_dnd(paths, drag.start_pointer, serial);
+            }
+        }
+        if let Some(ref mut out_dnd) = state.desktop_dnd.outgoing {
+            out_dnd.pointer_over_desktop = under.is_none() && !on_superbar;
+            if out_dnd.pointer_over_desktop {
+                state.compositor_cursor_override = Some(CursorIcon::Grabbing);
+            }
+        } else if dist > 12.0 && under.is_none() && !on_superbar {
+            state.compositor_cursor_override = Some(CursorIcon::Grabbing);
+        }
+    }
+
     if state.compositor_cursor_override != prev_cursor_override {
         // Cursor icon shape changed; cursor plane still updates without re-blurring scene!
         state.damage.mark_cursor_dirty();
@@ -543,7 +598,6 @@ fn update_pointer_focus_and_motion(
         state.mark_dirty();
     }
 
-    let serial = SERIAL_COUNTER.next_serial();
     if let Some(pointer) = state.seat.get_pointer() {
         pointer.motion(state, under, &MotionEvent { location: state.pointer_location, serial, time: time_msec });
         if let Some((delta, delta_unaccel, utime)) = rel_delta {
@@ -1017,7 +1071,33 @@ fn handle_pointer_button<B: InputBackend>(state: &mut Aero7DwmState, event: B::P
             }
             return;
         }
-        if state.shell.desktop.active_drag.is_some() || state.shell.desktop.rubber_band.is_some() {
+        // Round 4: Inbound Wayland client DnD drop onto Desktop (accept BEFORE `DnDGrab` unsets!)
+        if state.desktop_dnd.client_source.is_some() {
+            let groups = state.compute_superbar_groups();
+            let on_superbar = state
+                .shell
+                .superbar
+                .hit_test(state.pointer_location, out, &state.shell.settings, &groups)
+                .is_some();
+            let overlays_blocking = state.shell.start_menu.open
+                || state.shell.alttab.active
+                || state.shell.winp.active
+                || state.flip3d.active
+                || state.shell.flyout.active.is_some();
+            if !on_superbar
+                && !overlays_blocking
+                && client_surface_under(state, state.pointer_location).is_none()
+            {
+                state.try_accept_client_dnd_drop_on_desktop(mods.ctrl, out);
+            }
+            // Fall through to `pointer.button(...)` so Smithay's `DnDGrab` cleanly unsets!
+        } else if state.desktop_dnd.outgoing.is_some() {
+            // Outbound Desktop `ServerDnDGrab` is active: fall through to `pointer.button(...)`
+            // so Smithay completes `wl_data_device::drop` (or `cancelled()` if returned to Desktop)!
+        } else if state.shell.desktop.active_drag.is_some()
+            || state.shell.desktop.rubber_band.is_some()
+        {
+            state.compositor_cursor_override = None;
             state.shell.desktop.handle_left_release(state.pointer_location, out);
             return;
         }
@@ -1894,7 +1974,10 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
     let keycode = event.key_code();
     let key_state = event.state();
     let is_locked = state.session_lock.is_locked();
-    let has_active_drag_or_resize = state.active_drag.is_some() || state.active_resize.is_some();
+    let has_active_drag_or_resize = state.active_drag.is_some()
+        || state.active_resize.is_some()
+        || state.desktop_dnd.outgoing.is_some()
+        || state.shell.desktop.active_drag.is_some();
     let kbd_move_or_size = state
         .active_drag
         .as_ref()
@@ -2294,7 +2377,38 @@ fn handle_keyboard<B: InputBackend>(state: &mut Aero7DwmState, event: B::Keyboar
             CompositorAction::Quit => state.loop_signal.stop(),
             CompositorAction::CloseWindow => state.close_focused_window(),
             CompositorAction::CancelDragOrResize => {
-                state.cancel_active_drag_or_resize();
+                if state.desktop_dnd.outgoing.is_some() {
+                    if let Some(ref mut out_dnd) = state.desktop_dnd.outgoing {
+                        out_dnd.pointer_over_desktop = false;
+                    }
+                    state.shell.desktop.active_drag = None;
+                    if let Some(pointer) = state.seat.get_pointer() {
+                        pointer.motion(
+                            state,
+                            None,
+                            &MotionEvent {
+                                location: state.pointer_location,
+                                serial,
+                                time,
+                            },
+                        );
+                        pointer.button(
+                            state,
+                            &ButtonEvent {
+                                button: BTN_LEFT,
+                                state: ButtonState::Released,
+                                serial,
+                                time,
+                            },
+                        );
+                        pointer.frame(state);
+                    }
+                    state.compositor_cursor_override = None;
+                } else if state.shell.desktop.active_drag.take().is_some() {
+                    state.compositor_cursor_override = None;
+                } else {
+                    state.cancel_active_drag_or_resize();
+                }
             }
             CompositorAction::CommitKeyboardMoveResize => {
                 state.active_drag = None;

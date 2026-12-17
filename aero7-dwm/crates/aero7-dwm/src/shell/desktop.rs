@@ -10,8 +10,11 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::c_void,
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(unix)]
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use smithay::{
     backend::renderer::element::memory::MemoryRenderBuffer,
@@ -562,6 +565,36 @@ pub struct DesktopIconDrag {
     pub start_pointer: Point<f64, Logical>,
     /// True when clicking an already-selected icon inside a multi-selection (drag moves all; click narrows).
     pub collapse_to_single_if_no_drag: bool,
+}
+
+/// Classified drop target on the Aero7 desktop icon layer for Wayland `wl_data_device` drops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopDropTarget {
+    /// Dropped onto the Recycle Bin system icon -> move into FreeDesktop Trash with `.trashinfo`.
+    RecycleBin,
+    /// Dropped onto a Desktop folder (or UserFolder home directory) -> move/copy into that directory.
+    Folder {
+        #[allow(dead_code)]
+        icon_idx: usize,
+        dir_path: PathBuf,
+    },
+    /// Dropped onto an empty desktop cell -> move/copy into `~/Desktop` and place at dropped cell.
+    EmptyCell {
+        col: i32,
+        row: i32,
+        free_pos: Option<Point<i32, Logical>>,
+    },
+}
+
+/// Result summary of executing an inbound or local desktop file drop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopDropReport {
+    pub target: DesktopDropTarget,
+    pub processed_paths: Vec<PathBuf>,
+    #[allow(dead_code)]
+    pub trashed_info_files: Vec<PathBuf>,
+    #[allow(dead_code)]
+    pub trash_refreshed: bool,
 }
 
 /// Interactive Scheme I Win7 Desktop Icons state.
@@ -1931,7 +1964,11 @@ impl DesktopState {
         if let Some(drag) = self.active_drag.take() {
             let dist = (pt.x - drag.start_pointer.x).hypot(pt.y - drag.start_pointer.y);
             if dist > 12.0 {
-                self.snap_selected_to_point(drag.icon_idx, pt, out_size);
+                // If user dragged real desktop file/folder icon(s) directly onto Desktop Recycle Bin
+                // or a different Desktop Folder icon, perform the real file action cleanly!
+                if !self.try_local_icon_drop(&drag, pt, out_size) {
+                    self.snap_selected_to_point(drag.icon_idx, pt, out_size);
+                }
             } else if drag.collapse_to_single_if_no_drag {
                 self.selected.clear();
                 self.selected.insert(drag.icon_idx);
@@ -1943,6 +1980,668 @@ impl DesktopState {
             self.generation = self.generation.wrapping_add(1);
         }
     }
+
+    /// Collect exportable real filesystem paths for the icon(s) participating in an active drag
+    /// (used for outbound Wayland `wl_data_device` `text/uri-list` drags onto open app windows).
+    pub fn dragged_filesystem_paths_in(
+        &self,
+        drag: &DesktopIconDrag,
+        desktop_dir: &Path,
+    ) -> Vec<PathBuf> {
+        let mut idxs: Vec<usize> = if self.selected.contains(&drag.icon_idx) && !self.selected.is_empty() {
+            self.selected.iter().copied().collect()
+        } else {
+            vec![drag.icon_idx]
+        };
+        idxs.sort_unstable();
+        let mut out = Vec::new();
+        for idx in idxs {
+            let Some(ic) = self.icons.get(idx) else {
+                continue;
+            };
+            if matches!(
+                ic.kind,
+                DesktopIconKind::Computer
+                    | DesktopIconKind::UserFolder
+                    | DesktopIconKind::Network
+                    | DesktopIconKind::RecycleBin
+            ) {
+                continue;
+            }
+            if let Some(p) = self.icon_filesystem_path_in(idx, desktop_dir) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    pub fn dragged_filesystem_paths(&self, drag: &DesktopIconDrag) -> Vec<PathBuf> {
+        self.dragged_filesystem_paths_in(drag, &user_home_dir().join("Desktop"))
+    }
+
+    fn effective_work_area(&self, out_size: Size<i32, Logical>) -> Rectangle<i32, Logical> {
+        if self.work_area.size.w > 0 && self.work_area.size.h > 0 {
+            self.work_area
+        } else {
+            Rectangle::new(
+                Point::from((0, 0)),
+                Size::from((
+                    out_size.w.max(1),
+                    (out_size.h - AERO_TASKBAR_H_PX).max(160),
+                )),
+            )
+        }
+    }
+
+    /// Find the nearest unoccupied `(col, row)` grid cell to `(pref_col, pref_row)` inside `wa`.
+    pub fn nearest_free_grid_cell(
+        &self,
+        pref_col: i32,
+        pref_row: i32,
+        wa: Rectangle<i32, Logical>,
+    ) -> (i32, i32) {
+        let max_rows = Self::max_rows_for_work_area_sized(wa, self.icon_size);
+        let max_cols = Self::max_cols_for_work_area_sized(wa, self.icon_size);
+        let pcol = pref_col.clamp(0, max_cols - 1);
+        let prow = pref_row.clamp(0, max_rows - 1);
+        let occupied: HashSet<(i32, i32)> = self.icons.iter().map(|ic| (ic.col, ic.row)).collect();
+        if !occupied.contains(&(pcol, prow)) {
+            return (pcol, prow);
+        }
+        let mut best: Option<(i32, i32, i32)> = None;
+        for c in 0..max_cols {
+            for r in 0..max_rows {
+                if occupied.contains(&(c, r)) {
+                    continue;
+                }
+                let dist = (c - pcol).abs() + (r - prow).abs();
+                let replace = match best {
+                    None => true,
+                    Some((bd, bc, br)) => (dist, c, r) < (bd, bc, br),
+                };
+                if replace {
+                    best = Some((dist, c, r));
+                }
+            }
+        }
+        best.map(|(_, c, r)| (c, r)).unwrap_or((pcol, prow))
+    }
+
+    /// Classify what target lies under `pt` on the Desktop icon layer:
+    /// Recycle Bin icon, Desktop Folder/UserFolder icon, or Empty Desktop cell.
+    pub fn classify_drop_target_in(
+        &self,
+        pt: Point<f64, Logical>,
+        desktop_dir: &Path,
+        out_size: Size<i32, Logical>,
+    ) -> DesktopDropTarget {
+        if let Some(idx) = self.hit_test_icon(pt) {
+            if let Some(ic) = self.icons.get(idx) {
+                match ic.kind {
+                    DesktopIconKind::RecycleBin => return DesktopDropTarget::RecycleBin,
+                    DesktopIconKind::Folder | DesktopIconKind::UserFolder => {
+                        if let Some(dir_path) = self.icon_filesystem_path_in(idx, desktop_dir) {
+                            return DesktopDropTarget::Folder {
+                                icon_idx: idx,
+                                dir_path,
+                            };
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let wa = self.effective_work_area(out_size);
+        let (cell_w, cell_h) = self.icon_size.cell_size();
+        let (tile_w, tile_h) = self.icon_size.tile_size();
+        let max_rows = Self::max_rows_for_work_area_sized(wa, self.icon_size);
+        let max_cols = Self::max_cols_for_work_area_sized(wa, self.icon_size);
+        let raw_col = (((pt.x.round() as i32) - wa.loc.x - DESKTOP_MARGIN_X) / cell_w)
+            .clamp(0, max_cols - 1);
+        let raw_row = (((pt.y.round() as i32) - wa.loc.y - DESKTOP_MARGIN_Y) / cell_h)
+            .clamp(0, max_rows - 1);
+        let (col, row) = if self.auto_arrange {
+            self.first_free_grid_cell()
+        } else {
+            self.nearest_free_grid_cell(raw_col, raw_row, wa)
+        };
+        let free_pos = if !self.align_to_grid && !self.auto_arrange {
+            let max_x = (wa.loc.x + wa.size.w - tile_w).max(wa.loc.x);
+            let max_y = (wa.loc.y + wa.size.h - tile_h).max(wa.loc.y);
+            Some(Point::from((
+                (pt.x.round() as i32 - tile_w / 2).clamp(wa.loc.x, max_x),
+                (pt.y.round() as i32 - tile_h / 2).clamp(wa.loc.y, max_y),
+            )))
+        } else {
+            None
+        };
+        DesktopDropTarget::EmptyCell { col, row, free_pos }
+    }
+
+    fn remove_icon_for_desktop_path(&mut self, path: &Path, desktop_dir: &Path) -> bool {
+        if path.parent() != Some(desktop_dir) {
+            return false;
+        }
+        let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        let before = self.icons.len();
+        self.icons
+            .retain(|ic| strip_desktop_icon_id_prefix(&ic.id).1 != fname);
+        if self.icons.len() != before {
+            self.selected.clear();
+            self.anchor_idx = None;
+            self.hovered_idx = None;
+            self.generation = self.generation.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn build_icon_for_dropped_path(
+        &self,
+        dst: &Path,
+        col: i32,
+        row: i32,
+        free_pos: Option<Point<i32, Logical>>,
+    ) -> Option<DesktopIcon> {
+        let name = dst.file_name()?.to_string_lossy().into_owned();
+        if name.is_empty() {
+            return None;
+        }
+        let is_dir = dst.is_dir();
+        let is_symlink = std::fs::symlink_metadata(dst)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        let (id, label, kind, icon_name, is_shortcut, launch_cmd) = if is_dir {
+            (
+                format!("dir:{name}"),
+                name,
+                DesktopIconKind::Folder,
+                "folder".to_string(),
+                is_symlink,
+                vec![
+                    resolve_bin_command("aero7-explorer"),
+                    dst.to_string_lossy().into_owned(),
+                ],
+            )
+        } else if name.ends_with(".desktop") {
+            let (label, icon_raw, launch_cmd) = parse_desktop_entry(&dst.to_path_buf(), &name);
+            let icon_name = if icon_raw.is_empty() {
+                "application-x-executable".to_string()
+            } else {
+                icon_raw
+            };
+            (
+                format!("app:{name}"),
+                label,
+                DesktopIconKind::DesktopApp,
+                icon_name,
+                true,
+                launch_cmd,
+            )
+        } else {
+            let icon_name = mime_icon_for_filename(&name).to_string();
+            (
+                format!("file:{name}"),
+                name,
+                DesktopIconKind::File,
+                icon_name,
+                is_symlink,
+                vec!["xdg-open".into(), dst.to_string_lossy().into_owned()],
+            )
+        };
+        Some(DesktopIcon {
+            id,
+            label,
+            kind,
+            icon_name,
+            is_shortcut,
+            col,
+            row,
+            free_pos,
+            launch_cmd,
+        })
+    }
+
+    /// Execute an inbound Wayland `wl_data_device` (`text/uri-list`) file drop on the Desktop
+    /// using explicit `desktop_dir` and `trash_root` (injectable for unit tests!).
+    pub fn handle_external_file_drop_in(
+        &mut self,
+        paths: &[PathBuf],
+        drop_pt: Point<f64, Logical>,
+        force_copy: bool,
+        desktop_dir: &Path,
+        trash_root: &Path,
+        out_size: Size<i32, Logical>,
+    ) -> DesktopDropReport {
+        let target = self.classify_drop_target_in(drop_pt, desktop_dir, out_size);
+        let mut processed_paths = Vec::new();
+        let mut trashed_info_files = Vec::new();
+        let mut trash_refreshed = false;
+
+        match target.clone() {
+            DesktopDropTarget::RecycleBin => {
+                for src in paths {
+                    if !src.exists() {
+                        continue;
+                    }
+                    if let Ok((dst_file, info_file)) = move_path_to_trash_in(src, trash_root) {
+                        self.remove_icon_for_desktop_path(src, desktop_dir);
+                        processed_paths.push(dst_file);
+                        trashed_info_files.push(info_file);
+                    }
+                }
+                if !processed_paths.is_empty() {
+                    let _ = self.sync_trash_state_from_dir(&trash_root.join("files"));
+                    trash_refreshed = true;
+                    self.generation = self.generation.wrapping_add(1);
+                }
+            }
+            DesktopDropTarget::Folder { dir_path, .. } => {
+                let _ = std::fs::create_dir_all(&dir_path);
+                for src in paths {
+                    if !src.exists() || src == &dir_path || dir_path.starts_with(src) {
+                        continue;
+                    }
+                    let Some(name_os) = src.file_name() else {
+                        continue;
+                    };
+                    let name = name_os.to_string_lossy().into_owned();
+                    let mut dst = dir_path.join(&name);
+                    if !force_copy && dst == *src {
+                        continue;
+                    }
+                    if dst.exists() {
+                        dst = unique_paste_path(&dir_path, &name);
+                    }
+                    let ok = if force_copy {
+                        copy_path_recursive(src, &dst).is_ok()
+                    } else {
+                        move_or_copy_remove(src, &dst).is_ok()
+                    };
+                    if ok {
+                        if !force_copy {
+                            self.remove_icon_for_desktop_path(src, desktop_dir);
+                        }
+                        processed_paths.push(dst);
+                    }
+                }
+                if !processed_paths.is_empty() {
+                    self.generation = self.generation.wrapping_add(1);
+                }
+            }
+            DesktopDropTarget::EmptyCell { col, row, free_pos } => {
+                let _ = std::fs::create_dir_all(desktop_dir);
+                let wa = self.effective_work_area(out_size);
+                let mut newly_selected = Vec::new();
+                for (drop_idx, src) in paths.iter().enumerate() {
+                    if !src.exists() {
+                        continue;
+                    }
+                    let Some(name_os) = src.file_name() else {
+                        continue;
+                    };
+                    let name = name_os.to_string_lossy().into_owned();
+                    let mut dst = desktop_dir.join(&name);
+
+                    // Already inside ~/Desktop and move requested -> reposition existing icon cleanly!
+                    if !force_copy && dst == *src {
+                        if let Some(existing_idx) = self
+                            .icons
+                            .iter()
+                            .position(|ic| strip_desktop_icon_id_prefix(&ic.id).1 == name)
+                        {
+                            self.snap_icon_to_point(existing_idx, drop_pt, out_size);
+                            newly_selected.push(existing_idx);
+                            processed_paths.push(dst);
+                        }
+                        continue;
+                    }
+
+                    if dst.exists() {
+                        dst = unique_paste_path(desktop_dir, &name);
+                    }
+                    let ok = if force_copy {
+                        copy_path_recursive(src, &dst).is_ok()
+                    } else {
+                        move_or_copy_remove(src, &dst).is_ok()
+                    };
+                    if !ok {
+                        continue;
+                    }
+
+                    let (ic_col, ic_row) = if self.auto_arrange {
+                        self.first_free_grid_cell()
+                    } else {
+                        self.nearest_free_grid_cell(col, row + drop_idx as i32, wa)
+                    };
+                    let ic_free = free_pos.map(|fp| {
+                        let (_, cell_h) = self.icon_size.cell_size();
+                        let (tile_w, tile_h) = self.icon_size.tile_size();
+                        let max_x = (wa.loc.x + wa.size.w - tile_w).max(wa.loc.x);
+                        let max_y = (wa.loc.y + wa.size.h - tile_h).max(wa.loc.y);
+                        Point::from((
+                            fp.x.clamp(wa.loc.x, max_x),
+                            (fp.y + (drop_idx as i32) * cell_h).clamp(wa.loc.y, max_y),
+                        ))
+                    });
+                    if let Some(new_icon) =
+                        self.build_icon_for_dropped_path(&dst, ic_col, ic_row, ic_free)
+                    {
+                        self.saved_positions.insert(
+                            new_icon.id.clone(),
+                            DesktopIconPos {
+                                col: new_icon.col,
+                                row: new_icon.row,
+                                free_pos: new_icon.free_pos,
+                            },
+                        );
+                        self.icons.retain(|ic| ic.id != new_icon.id);
+                        self.icons.push(new_icon);
+                        newly_selected.push(self.icons.len() - 1);
+                    }
+                    processed_paths.push(dst);
+                }
+                if !newly_selected.is_empty() {
+                    self.selected.clear();
+                    for idx in &newly_selected {
+                        self.selected.insert(*idx);
+                    }
+                    self.anchor_idx = newly_selected.first().copied();
+                }
+                if !processed_paths.is_empty() {
+                    self.generation = self.generation.wrapping_add(1);
+                    self.persist_layout();
+                }
+            }
+        }
+
+        DesktopDropReport {
+            target,
+            processed_paths,
+            trashed_info_files,
+            trash_refreshed,
+        }
+    }
+
+    /// Execute an inbound Wayland `wl_data_device` file drop onto the real user `~/Desktop` & Trash.
+    pub fn handle_external_file_drop(
+        &mut self,
+        paths: &[PathBuf],
+        drop_pt: Point<f64, Logical>,
+        force_copy: bool,
+        out_size: Size<i32, Logical>,
+    ) -> DesktopDropReport {
+        let home = user_home_dir();
+        let desktop_dir = home.join("Desktop");
+        let trash_root = home.join(".local/share/Trash");
+        self.handle_external_file_drop_in(
+            paths,
+            drop_pt,
+            force_copy,
+            &desktop_dir,
+            &trash_root,
+            out_size,
+        )
+    }
+
+    /// Handle dragging user file/folder icons locally on the Desktop onto Recycle Bin or another Folder.
+    fn try_local_icon_drop(
+        &mut self,
+        drag: &DesktopIconDrag,
+        pt: Point<f64, Logical>,
+        out_size: Size<i32, Logical>,
+    ) -> bool {
+        let Some(target_idx) = self.hit_test_icon(pt) else {
+            return false;
+        };
+        if target_idx == drag.icon_idx || self.selected.contains(&target_idx) {
+            return false;
+        }
+        let Some(target_kind) = self.icons.get(target_idx).map(|ic| ic.kind) else {
+            return false;
+        };
+        if !matches!(
+            target_kind,
+            DesktopIconKind::RecycleBin | DesktopIconKind::Folder | DesktopIconKind::UserFolder
+        ) {
+            return false;
+        }
+        let home = user_home_dir();
+        let desktop_dir = home.join("Desktop");
+        let paths = self.dragged_filesystem_paths_in(drag, &desktop_dir);
+        if paths.is_empty() || !paths.iter().any(|p| p.exists()) {
+            return false;
+        }
+        let trash_root = home.join(".local/share/Trash");
+        let report =
+            self.handle_external_file_drop_in(&paths, pt, false, &desktop_dir, &trash_root, out_size);
+        !report.processed_paths.is_empty()
+    }
+}
+
+/// Format `SystemTime` as FreeDesktop Trash Spec v1.0 `YYYY-MM-DDTHH:MM:SS` (UTC).
+pub fn format_trash_deletion_date(now: SystemTime) -> String {
+    let secs = now
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}")
+}
+
+/// Percent-encode a filesystem path per RFC 3986 / FreeDesktop Trash & `file://` URI rules
+/// (preserves unreserved ASCII + `/`, encodes spaces, `#`, `%`, and non-ASCII UTF-8 bytes as `%XX`).
+pub fn percent_encode_uri_path(path: &Path) -> String {
+    #[cfg(unix)]
+    let raw_bytes = path.as_os_str().as_bytes();
+    #[cfg(not(unix))]
+    let raw_owned = path.to_string_lossy().into_owned();
+    #[cfg(not(unix))]
+    let raw_bytes = raw_owned.as_bytes();
+
+    let mut out = String::with_capacity(raw_bytes.len() + 16);
+    for &b in raw_bytes {
+        let keep = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/');
+        if keep {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0F) as usize] as char);
+        }
+    }
+    out
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Percent-decode an absolute `file://` path component into a `PathBuf` (UTF-8 & raw Unix bytes).
+pub fn percent_decode_uri_path(encoded: &str) -> Option<PathBuf> {
+    let bytes = encoded.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
+                decoded.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[i]);
+        i += 1;
+    }
+    while decoded.len() > 1 && decoded.last() == Some(&b'/') {
+        decoded.pop();
+    }
+    if decoded.is_empty() || decoded[0] != b'/' || decoded.contains(&0) {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        Some(PathBuf::from(std::ffi::OsString::from_vec(decoded)))
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(decoded).ok().map(PathBuf::from)
+    }
+}
+
+/// Parse an RFC 2483 `text/uri-list` payload into local filesystem `PathBuf`s:
+/// strips CRLF/LF endings and `#` comment lines, supports `file:///...`, `file://localhost/...`,
+/// and `file:/...` forms, and decodes percent-encoded UTF-8 sequences.
+pub fn parse_uri_list(raw: &str) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for line in raw.split('\n') {
+        let trimmed = line.trim_end_matches('\r').trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let path_part = if let Some(rest) = trimmed
+            .strip_prefix("file://")
+            .or_else(|| trimmed.strip_prefix("FILE://"))
+        {
+            if rest.starts_with('/') {
+                rest
+            } else if rest.len() >= 10
+                && rest[..9].eq_ignore_ascii_case("localhost")
+                && rest.as_bytes().get(9) == Some(&b'/')
+            {
+                &rest[9..]
+            } else {
+                continue;
+            }
+        } else if let Some(rest) = trimmed
+            .strip_prefix("file:/")
+            .or_else(|| trimmed.strip_prefix("FILE:/"))
+        {
+            // Preserve the leading `/` stripped by `file:/`
+            let Some(with_slash) = trimmed.get(5..) else {
+                continue;
+            };
+            if rest.is_empty() {
+                "/"
+            } else {
+                with_slash
+            }
+        } else {
+            continue;
+        };
+        if let Some(pb) = percent_decode_uri_path(path_part) {
+            paths.push(pb);
+        }
+    }
+    paths
+}
+
+/// Encode local filesystem paths into an RFC 2483 `text/uri-list` payload (`file://...\r\n`).
+pub fn encode_uri_list(paths: &[PathBuf]) -> String {
+    let mut out = String::new();
+    for p in paths {
+        let enc = percent_encode_uri_path(p);
+        if enc.starts_with('/') {
+            out.push_str("file://");
+            out.push_str(&enc);
+            out.push_str("\r\n");
+        }
+    }
+    out
+}
+
+/// Build valid FreeDesktop Trash Specification v1.0 `.trashinfo` file contents.
+pub fn build_trashinfo_contents(orig_path: &Path, deletion_date: &str) -> String {
+    let encoded_path = percent_encode_uri_path(orig_path);
+    format!("[Trash Info]\nPath={encoded_path}\nDeletionDate={deletion_date}\n")
+}
+
+fn unique_trash_basename(files_dir: &Path, info_dir: &Path, orig_name: &str) -> String {
+    let base_ok = !files_dir.join(orig_name).exists()
+        && !info_dir.join(format!("{orig_name}.trashinfo")).exists();
+    if base_ok {
+        return orig_name.to_string();
+    }
+    let p = Path::new(orig_name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(orig_name);
+    let ext = p.extension().and_then(|s| s.to_str());
+    for n in 2..10_000 {
+        let cand = match ext {
+            Some(e) => format!("{stem} ({n}).{e}"),
+            None => format!("{stem} ({n})"),
+        };
+        if !files_dir.join(&cand).exists() && !info_dir.join(format!("{cand}.trashinfo")).exists() {
+            return cand;
+        }
+    }
+    format!("{orig_name}.trashed")
+}
+
+/// Move `src` into FreeDesktop Trash (`trash_root/files/<name>` + `trash_root/info/<name>.trashinfo`),
+/// returning `(trashed_file_path, trashinfo_path)`. Rolls back `.trashinfo` if moving the payload fails.
+pub fn move_path_to_trash_in(src: &Path, trash_root: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
+    let files_dir = trash_root.join("files");
+    let info_dir = trash_root.join("info");
+    std::fs::create_dir_all(&files_dir)?;
+    std::fs::create_dir_all(&info_dir)?;
+
+    let orig_name = src
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "deleted".to_string());
+    let trash_name = unique_trash_basename(&files_dir, &info_dir, &orig_name);
+    let dst_path = files_dir.join(&trash_name);
+    let info_path = info_dir.join(format!("{trash_name}.trashinfo"));
+
+    let abs_src = if src.is_absolute() {
+        src.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(src))
+            .unwrap_or_else(|_| src.to_path_buf())
+    };
+    let deletion_date = format_trash_deletion_date(SystemTime::now());
+    let info_body = build_trashinfo_contents(&abs_src, &deletion_date);
+    std::fs::write(&info_path, info_body.as_bytes())?;
+
+    if let Err(err) = move_or_copy_remove(src, &dst_path) {
+        let _ = std::fs::remove_file(&info_path);
+        return Err(err);
+    }
+    Ok((dst_path, info_path))
+}
+
+fn move_or_copy_remove(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if std::fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    copy_path_recursive(src, dst)?;
+    remove_path_any(src)
 }
 
 fn unique_paste_path(dir: &std::path::Path, orig_name: &str) -> PathBuf {
@@ -2690,6 +3389,185 @@ mod tests {
         assert_eq!(d.empty_recycle_bin_in_dir(&trash_files, Some(&trash_info)), 1);
         assert!(!d.trash_has_items);
         assert_eq!(d.icons[trash_idx2].icon_name, "user-trash");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_uri_list_parse_and_encode_percent_decoding_comments_and_multi_uri() {
+        let payload = concat!(
+            "# comment line to ignore\r\n",
+            "   # indented comment\n",
+            "\r\n",
+            "file:///home/d/My%20Docs/Report%20%231%20%28100%25%29.txt\r\n",
+            "file://localhost/tmp/%E4%B8%AD%E6%96%87%E6%96%87%E4%BB%B6.png\n",
+            "file:/var/tmp/legacy_single_slash/\r\n",
+            "https://example.com/ignored.png\r\n",
+            "file://remotehost/share/ignored.txt\r\n",
+        );
+        let parsed = parse_uri_list(payload);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(
+            parsed[0],
+            PathBuf::from("/home/d/My Docs/Report #1 (100%).txt")
+        );
+        assert_eq!(parsed[1], PathBuf::from("/tmp/中文文件.png"));
+        assert_eq!(parsed[2], PathBuf::from("/var/tmp/legacy_single_slash"));
+
+        // Lossless encode -> parse round-trip across spaces, symbols, and CJK UTF-8
+        let encoded = encode_uri_list(&parsed);
+        assert!(encoded.contains("\r\n"));
+        assert!(encoded.contains("%20"));
+        assert!(encoded.contains("%23"));
+        assert!(encoded.contains("%25"));
+        let roundtrip = parse_uri_list(&encoded);
+        assert_eq!(roundtrip, parsed);
+
+        // FreeDesktop Trash DeletionDate epoch & .trashinfo formatting check
+        assert_eq!(format_trash_deletion_date(UNIX_EPOCH), "1970-01-01T00:00:00");
+        let ti = build_trashinfo_contents(
+            Path::new("/home/d/My Docs/测试.txt"),
+            "2026-12-17T08:45:00",
+        );
+        assert!(ti.starts_with("[Trash Info]\nPath=/home/d/My%20Docs/"));
+        assert!(ti.contains("DeletionDate=2026-12-17T08:45:00\n"));
+    }
+
+    #[test]
+    fn test_desktop_drop_target_routing_empty_cell_folder_and_recycle_bin_trashinfo() {
+        let tmp = std::env::temp_dir().join(format!("aero7_desk_dnd_{}", std::process::id()));
+        let desktop_dir = tmp.join("Desktop");
+        let src_dir = tmp.join("Source");
+        let trash_root = tmp.join("Trash");
+        let folder_on_desk = desktop_dir.join("Projects");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&desktop_dir).unwrap();
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&folder_on_desk).unwrap();
+        std::fs::create_dir_all(trash_root.join("files")).unwrap();
+        std::fs::create_dir_all(trash_root.join("info")).unwrap();
+
+        let f_empty = src_dir.join("hello world.txt");
+        let f_folder = src_dir.join("spec.md");
+        let f_trash = src_dir.join("obsolete file.log");
+        std::fs::write(&f_empty, b"drop-empty").unwrap();
+        std::fs::write(&f_folder, b"drop-folder").unwrap();
+        std::fs::write(&f_trash, b"drop-trash").unwrap();
+
+        let out = Size::from((2560, 1440));
+        let mut d = DesktopState::scan(Lang::En);
+        d.sync_trash_state_from_dir(&trash_root.join("files"));
+        assert!(!d.trash_has_items);
+
+        // Add a Desktop folder icon at (col=1, row=0)
+        let folder_idx = d.icons.len();
+        d.icons.push(DesktopIcon {
+            id: "dir:Projects".into(),
+            label: "Projects".into(),
+            kind: DesktopIconKind::Folder,
+            icon_name: "folder".into(),
+            is_shortcut: false,
+            col: 1,
+            row: 0,
+            free_pos: None,
+            launch_cmd: vec!["aero7-explorer".into(), folder_on_desk.to_string_lossy().into_owned()],
+        });
+
+        // 1. Drop onto empty desktop cell (col=3, row=2) -> moves into desktop_dir & places icon there!
+        let empty_pt = Point::from((
+            (DESKTOP_MARGIN_X + 3 * DESKTOP_CELL_W + 20) as f64,
+            (DESKTOP_MARGIN_Y + 2 * DESKTOP_CELL_H + 20) as f64,
+        ));
+        let r_empty = d.handle_external_file_drop_in(
+            std::slice::from_ref(&f_empty),
+            empty_pt,
+            false,
+            &desktop_dir,
+            &trash_root,
+            out,
+        );
+        assert!(matches!(
+            r_empty.target,
+            DesktopDropTarget::EmptyCell { col: 3, row: 2, .. }
+        ));
+        assert_eq!(r_empty.processed_paths, vec![desktop_dir.join("hello world.txt")]);
+        assert!(!f_empty.exists());
+        assert!(desktop_dir.join("hello world.txt").exists());
+        let dropped_icon = d
+            .icons
+            .iter()
+            .find(|ic| ic.id == "file:hello world.txt")
+            .expect("dropped file icon placed on desktop");
+        assert_eq!((dropped_icon.col, dropped_icon.row), (3, 2));
+
+        // Verify outbound drag path resolution extracts the newly placed file cleanly!
+        let dropped_idx = d
+            .icons
+            .iter()
+            .position(|ic| ic.id == "file:hello world.txt")
+            .unwrap();
+        let drag = DesktopIconDrag {
+            icon_idx: dropped_idx,
+            start_pointer: empty_pt,
+            collapse_to_single_if_no_drag: false,
+        };
+        let drag_paths = d.dragged_filesystem_paths_in(&drag, &desktop_dir);
+        assert_eq!(drag_paths, vec![desktop_dir.join("hello world.txt")]);
+
+        // 2. Drop onto Desktop Folder icon -> moves file into Projects/
+        let folder_rect = d.icon_tile_rect(&d.icons[folder_idx]);
+        let folder_pt = Point::from((
+            (folder_rect.loc.x + folder_rect.size.w / 2) as f64,
+            (folder_rect.loc.y + folder_rect.size.h / 2) as f64,
+        ));
+        let r_folder = d.handle_external_file_drop_in(
+            std::slice::from_ref(&f_folder),
+            folder_pt,
+            false,
+            &desktop_dir,
+            &trash_root,
+            out,
+        );
+        assert!(matches!(
+            r_folder.target,
+            DesktopDropTarget::Folder { ref dir_path, .. } if dir_path == &folder_on_desk
+        ));
+        assert!(!f_folder.exists());
+        assert!(folder_on_desk.join("spec.md").exists());
+
+        // 3. Drop onto Recycle Bin icon -> moves into Trash/files/, generates valid FreeDesktop .trashinfo,
+        //    and immediately flips Recycle Bin icon from `user-trash` to `user-trash-full`!
+        let bin_idx = d
+            .icons
+            .iter()
+            .position(|ic| ic.kind == DesktopIconKind::RecycleBin)
+            .unwrap();
+        let bin_rect = d.icon_tile_rect(&d.icons[bin_idx]);
+        let bin_pt = Point::from((
+            (bin_rect.loc.x + bin_rect.size.w / 2) as f64,
+            (bin_rect.loc.y + bin_rect.size.h / 2) as f64,
+        ));
+        let r_trash = d.handle_external_file_drop_in(
+            std::slice::from_ref(&f_trash),
+            bin_pt,
+            false,
+            &desktop_dir,
+            &trash_root,
+            out,
+        );
+        assert_eq!(r_trash.target, DesktopDropTarget::RecycleBin);
+        assert!(r_trash.trash_refreshed);
+        assert!(!f_trash.exists());
+        assert!(trash_root.join("files/obsolete file.log").exists());
+        assert_eq!(r_trash.trashed_info_files.len(), 1);
+        let info_path = &r_trash.trashed_info_files[0];
+        assert!(info_path.exists());
+        let info_text = std::fs::read_to_string(info_path).unwrap();
+        assert!(info_text.starts_with("[Trash Info]\n"));
+        assert!(info_text.contains("obsolete%20file.log"));
+        assert!(info_text.contains("DeletionDate="));
+        assert!(d.trash_has_items);
+        assert_eq!(d.icons[bin_idx].icon_name, "user-trash-full");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -752,6 +752,8 @@ impl Aero7DwmState {
             || self.shell.wgestures.trail.active
             || !self.ime_popups.is_empty()
             || self.dnd_icon.is_some()
+            || self.desktop_dnd.client_source.is_some()
+            || self.desktop_dnd.outgoing.is_some()
             || self.snap_preview.is_some();
 
         let out_geo = self.space.output_geometry(output)?;

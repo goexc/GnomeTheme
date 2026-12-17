@@ -14,6 +14,7 @@ pub mod cursor;
 pub mod shaders;
 pub mod shell_pass;
 pub mod skin;
+pub mod thumbnail;
 pub mod title_text;
 pub mod wallpaper;
 
@@ -68,6 +69,7 @@ use crate::{
 render_elements! {
     pub AeroRenderElements<=GlesRenderer>;
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+    LiveThumb=thumbnail::LiveThumbnailSurfaceElement,
     Shader=PixelShaderElement,
     TexShader=TextureShaderElement,
     Texture=TextureRenderElement<GlesTexture>,
@@ -900,6 +902,7 @@ pub fn build_frame_elements(
             }
         }
     } else {
+        blur_pipeline.prune_active_outputs_from_space(&state.space, &output.name());
         blur_pipeline.capture_needed_thumbnails(state, renderer, shaders, title_cache, skin_cache);
         None
     };
@@ -1034,8 +1037,8 @@ pub fn build_frame_elements(
                     continue;
                 }
                 let scale_d = (1.0 - depth_f * 0.10).clamp(0.55, 1.12);
-                let cw = ((card_w as f32) * scale_d).round() as i32;
-                let ch = ((card_h as f32) * scale_d).round() as i32;
+                let cw = (((card_w as f32) * scale_d).round() as i32).max(1);
+                let ch = (((card_h as f32) * scale_d).round() as i32).max(1);
                 let base_x = (out_geo.size.w as f32 * 0.46) - depth_f * (out_geo.size.w as f32 * 0.115);
                 let base_y = (out_geo.size.h as f32 * 0.25) - depth_f * (out_geo.size.h as f32 * 0.045);
                 let card_loc = Point::from((base_x.round() as i32, base_y.round() as i32));

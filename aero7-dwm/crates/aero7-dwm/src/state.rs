@@ -9,9 +9,12 @@
 use std::{
     collections::HashMap,
     ffi::OsString,
+    io::Read,
+    os::unix::{io::AsFd, net::UnixStream},
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::Arc,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use aero7_dwm_protocol::{AeroWindowFlags, CaptionButtonMask, ExtendedFrameMargins, ThumbnailClip};
@@ -22,13 +25,20 @@ use smithay::{
     input::{
         Seat, SeatState,
         keyboard::XkbConfig,
-        pointer::{CursorIcon, CursorImageStatus},
+        pointer::{CursorIcon, CursorImageStatus, GrabStartData as PointerGrabStartData},
     },
     reexports::{
         calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic},
-        wayland_server::{Display, DisplayHandle, Resource, protocol::wl_surface::WlSurface},
+        wayland_server::{
+            Display, DisplayHandle, Resource,
+            protocol::{
+                wl_data_device_manager::DndAction,
+                wl_data_source::{self, WlDataSource},
+                wl_surface::WlSurface,
+            },
+        },
     },
-    utils::{Logical, Point, Size},
+    utils::{IsAlive, Logical, Point, Serial, Size},
     wayland::{
         compositor::CompositorState,
         cursor_shape::CursorShapeManagerState,
@@ -40,7 +50,10 @@ use smithay::{
         output::OutputManagerState,
         pointer_constraints::PointerConstraintsState,
         relative_pointer::RelativePointerManagerState,
-        selection::{data_device::DataDeviceState, primary_selection::PrimarySelectionState},
+        selection::{
+            data_device::{DataDeviceState, SourceMetadata, start_dnd, with_source_metadata},
+            primary_selection::PrimarySelectionState,
+        },
         session_lock::SessionLockManagerState,
         shell::{
             wlr_layer::WlrLayerShellState,
@@ -80,6 +93,96 @@ use crate::{
         DamageController, SessionLockRuntime,
     },
 };
+
+/// Maximum bytes read from a Wayland client's `text/uri-list` DnD payload (1 MiB safety cap).
+const MAX_DND_URI_BYTES: usize = 1024 * 1024;
+/// Linux `BTN_LEFT` evdev button code for server-initiated Desktop DnD pointer grabs.
+const DND_BTN_LEFT: u32 = 0x110;
+
+/// Non-blocking stream receiving `text/uri-list` from a client-initiated Wayland drag source.
+pub struct IncomingDndUriStream {
+    pub stream: UnixStream,
+    pub buf: Vec<u8>,
+    pub started_at: Instant,
+}
+
+/// Deferred desktop drop waiting for an in-flight `text/uri-list` stream to reach EOF.
+pub struct PendingDesktopDrop {
+    pub drop_pt: Point<f64, Logical>,
+    pub force_copy: bool,
+    pub out_size: Size<i32, Logical>,
+    pub source: Option<WlDataSource>,
+}
+
+/// Active compositor-initiated Wayland `ServerDnDGrab` payload dragged from Desktop icon(s)
+/// onto a mapped client window.
+pub struct OutgoingDesktopDnd {
+    #[allow(dead_code)]
+    pub paths: Vec<PathBuf>,
+    pub uri_list: String,
+    pub plain_text: String,
+    pub chosen_action: DndAction,
+    pub accepted_mime: Option<String>,
+    #[allow(dead_code)]
+    pub dropped: bool,
+    pub pointer_over_desktop: bool,
+}
+
+/// Bidirectional Wayland `wl_data_device` <-> Desktop icon layer Drag & Drop runtime state.
+pub struct DesktopDndRuntime {
+    pub client_source: Option<WlDataSource>,
+    pub client_offers_uri_list: bool,
+    pub client_actions: DndAction,
+    pub incoming_stream: Option<IncomingDndUriStream>,
+    pub prefetched_paths: Option<Vec<PathBuf>>,
+    pub desktop_drop_consumed: bool,
+    pub pending_drop: Option<PendingDesktopDrop>,
+    pub outgoing: Option<OutgoingDesktopDnd>,
+}
+
+impl Default for DesktopDndRuntime {
+    fn default() -> Self {
+        Self {
+            client_source: None,
+            client_offers_uri_list: false,
+            client_actions: DndAction::empty(),
+            incoming_stream: None,
+            prefetched_paths: None,
+            desktop_drop_consumed: false,
+            pending_drop: None,
+            outgoing: None,
+        }
+    }
+}
+
+impl DesktopDndRuntime {
+    /// Reset inbound client drag fields cleanly (preserving `incoming_stream` only if a drop is pending).
+    pub fn clear_inbound_drag(&mut self) {
+        self.client_source = None;
+        self.client_offers_uri_list = false;
+        self.client_actions = DndAction::empty();
+        self.desktop_drop_consumed = false;
+        if self.pending_drop.is_none() {
+            self.incoming_stream = None;
+            self.prefetched_paths = None;
+        }
+    }
+}
+
+/// Choose a single concrete Wayland `DndAction` for dropping onto the Desktop.
+pub fn choose_desktop_dnd_action(supported: DndAction, force_copy: bool) -> DndAction {
+    if force_copy && supported.contains(DndAction::Copy) {
+        DndAction::Copy
+    } else if !force_copy && supported.contains(DndAction::Move) {
+        DndAction::Move
+    } else if supported.contains(DndAction::Copy) {
+        DndAction::Copy
+    } else if supported.contains(DndAction::Move) {
+        DndAction::Move
+    } else {
+        DndAction::Copy
+    }
+}
 
 /// Unified compositor state shared by Winit (nested) and Udev/DRM (bare-metal KMS) backends.
 pub struct Aero7DwmState {
@@ -145,6 +248,7 @@ pub struct Aero7DwmState {
     pub active_popup_grabs: Vec<PopupSurface>,
     pub ime_popups: Vec<ImPopupSurface>,
     pub dnd_icon: Option<WlSurface>,
+    pub desktop_dnd: DesktopDndRuntime,
     pub seat: Seat<Self>,
     pub pointer_location: Point<f64, Logical>,
     pub last_pointer_move: Instant,
@@ -360,6 +464,7 @@ impl Aero7DwmState {
             active_popup_grabs: Vec::new(),
             ime_popups: Vec::new(),
             dnd_icon: None,
+            desktop_dnd: DesktopDndRuntime::default(),
             seat,
             pointer_location: Point::from((420.0, 260.0)),
             last_pointer_move: now,
@@ -560,6 +665,8 @@ impl Aero7DwmState {
             || self.shell.desktop.rubber_band.is_some()
             || self.shell.superbar.drag_reorder.is_some()
             || self.shell.flyout.volume_dragging
+            || self.desktop_dnd.incoming_stream.is_some()
+            || self.desktop_dnd.pending_drop.is_some()
             || !self.closing_ghosts.is_empty()
             || !self.snap_ripples.is_empty()
         {
@@ -713,6 +820,9 @@ impl Aero7DwmState {
     pub fn tick_animations(&mut self) {
         // Poll D-Bus bridge FIRST so async `settings_changed` pushes apply immediately on this tick!
         if self.shell.dbus_bridge.poll_io() {
+            self.damage.mark_dirty();
+        }
+        if self.poll_desktop_dnd() {
             self.damage.mark_dirty();
         }
         self.poll_shared_settings();
@@ -1222,6 +1332,290 @@ impl Aero7DwmState {
             self.pointer_location,
             has_mpris,
         )
+    }
+
+    pub fn has_live_thumbnail_overlay(&self) -> bool {
+        self.shell.alttab.active || self.shell.superbar.hovered_group_id.is_some()
+    }
+
+    pub fn is_window_live_thumbnailed(&self, key: &AeroWindowKey) -> bool {
+        if self.shell.alttab.active
+            && self.shell.alttab.entries.iter().any(|e| {
+                matches!(e, crate::shell::switchers::AltTabEntry::Window { key: k, .. } if k == key)
+            })
+        {
+            return true;
+        }
+        if let Some(ref gid) = self.shell.superbar.hovered_group_id {
+            let groups = self.compute_superbar_groups();
+            if groups
+                .iter()
+                .any(|g| &g.group_id == gid && g.windows.contains(key))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Update Wayland drag feedback while a client drag hovers over the Desktop and pre-fetch
+    /// its `text/uri-list` payload asynchronously before drop release (avoids `DnDGrab` cancel race).
+    pub fn hover_client_dnd_over_desktop(&mut self, force_copy: bool) {
+        let Some(source) = self.desktop_dnd.client_source.clone() else {
+            return;
+        };
+        if !source.alive() {
+            self.desktop_dnd.clear_inbound_drag();
+            return;
+        }
+        if let Ok((mimes, actions)) =
+            with_source_metadata(&source, |m| (m.mime_types.clone(), m.dnd_action))
+        {
+            self.desktop_dnd.client_offers_uri_list =
+                mimes.iter().any(|m| m == "text/uri-list");
+            self.desktop_dnd.client_actions = actions;
+        }
+        if !self.desktop_dnd.client_offers_uri_list {
+            source.target(None);
+            return;
+        }
+        let action = choose_desktop_dnd_action(self.desktop_dnd.client_actions, force_copy);
+        source.target(Some("text/uri-list".to_string()));
+        if source.version() >= wl_data_source::EVT_ACTION_SINCE {
+            source.action(action);
+        }
+        if self.desktop_dnd.prefetched_paths.is_none() && self.desktop_dnd.incoming_stream.is_none()
+        {
+            if let Ok((rx, tx)) = UnixStream::pair() {
+                if rx.set_nonblocking(true).is_ok() {
+                    source.send("text/uri-list".to_string(), tx.as_fd());
+                    drop(tx);
+                    self.desktop_dnd.incoming_stream = Some(IncomingDndUriStream {
+                        stream: rx,
+                        buf: Vec::with_capacity(512),
+                        started_at: Instant::now(),
+                    });
+                    self.flush_clients();
+                }
+            }
+        }
+    }
+
+    /// Accept an inbound Wayland client drag drop over the Desktop BEFORE `DnDGrab` unsets.
+    /// Returns `true` if a `text/uri-list` desktop drop was executed or armed for immediate completion.
+    pub fn try_accept_client_dnd_drop_on_desktop(
+        &mut self,
+        force_copy: bool,
+        out_size: Size<i32, Logical>,
+    ) -> bool {
+        let Some(source) = self.desktop_dnd.client_source.clone() else {
+            return false;
+        };
+        if !source.alive() {
+            return false;
+        }
+        if !self.desktop_dnd.client_offers_uri_list {
+            if let Ok((mimes, actions)) =
+                with_source_metadata(&source, |m| (m.mime_types.clone(), m.dnd_action))
+            {
+                self.desktop_dnd.client_offers_uri_list =
+                    mimes.iter().any(|m| m == "text/uri-list");
+                self.desktop_dnd.client_actions = actions;
+            }
+        }
+        if !self.desktop_dnd.client_offers_uri_list {
+            return false;
+        }
+
+        let action = choose_desktop_dnd_action(self.desktop_dnd.client_actions, force_copy);
+        let eff_copy = action == DndAction::Copy;
+        source.target(Some("text/uri-list".to_string()));
+        if source.version() >= wl_data_source::EVT_ACTION_SINCE {
+            source.action(action);
+        }
+        if source.version() >= wl_data_source::EVT_DND_DROP_PERFORMED_SINCE {
+            source.dnd_drop_performed();
+        }
+
+        // Drain any already-buffered bytes on the pre-fetch stream first
+        let _ = self.poll_desktop_dnd();
+
+        if let Some(paths) = self.desktop_dnd.prefetched_paths.take() {
+            let report = self.shell.desktop.handle_external_file_drop(
+                &paths,
+                self.pointer_location,
+                eff_copy,
+                out_size,
+            );
+            if source.alive() && source.version() >= wl_data_source::EVT_DND_FINISHED_SINCE {
+                source.dnd_finished();
+            }
+            self.desktop_dnd.desktop_drop_consumed = true;
+            self.flush_clients();
+            self.mark_dirty();
+            info!(
+                count = report.processed_paths.len(),
+                target = ?report.target,
+                "Completed inbound Wayland text/uri-list drop onto Aero7 Desktop"
+            );
+            return true;
+        }
+
+        // Ultra-fast drag where stream hasn't started or hasn't hit EOF yet: arm pending drop!
+        if self.desktop_dnd.incoming_stream.is_none() {
+            if let Ok((rx, tx)) = UnixStream::pair() {
+                if rx.set_nonblocking(true).is_ok() {
+                    source.send("text/uri-list".to_string(), tx.as_fd());
+                    drop(tx);
+                    self.desktop_dnd.incoming_stream = Some(IncomingDndUriStream {
+                        stream: rx,
+                        buf: Vec::with_capacity(512),
+                        started_at: Instant::now(),
+                    });
+                }
+            }
+        }
+        if self.desktop_dnd.incoming_stream.is_some() {
+            self.desktop_dnd.pending_drop = Some(PendingDesktopDrop {
+                drop_pt: self.pointer_location,
+                force_copy: eff_copy,
+                out_size,
+                source: Some(source),
+            });
+            self.desktop_dnd.desktop_drop_consumed = true;
+            self.flush_clients();
+            self.mark_dirty();
+            return true;
+        }
+        false
+    }
+
+    /// Initiate a real compositor-driven Wayland `ServerDnDGrab` (`text/uri-list`) when dragging
+    /// Desktop file/folder icon(s) out over an open Wayland client window.
+    pub fn start_outbound_desktop_dnd(
+        &mut self,
+        paths: Vec<PathBuf>,
+        start_pointer: Point<f64, Logical>,
+        serial: Serial,
+    ) -> bool {
+        if paths.is_empty() || self.desktop_dnd.outgoing.is_some() {
+            return false;
+        }
+        let uri_list = crate::shell::desktop::encode_uri_list(&paths);
+        if uri_list.is_empty() {
+            return false;
+        }
+        let plain_text = paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.desktop_dnd.outgoing = Some(OutgoingDesktopDnd {
+            paths,
+            uri_list,
+            plain_text,
+            chosen_action: DndAction::Copy,
+            accepted_mime: None,
+            dropped: false,
+            pointer_over_desktop: false,
+        });
+        let start_data = PointerGrabStartData {
+            focus: None,
+            button: DND_BTN_LEFT,
+            location: start_pointer,
+        };
+        let metadata = SourceMetadata {
+            mime_types: vec![
+                "text/uri-list".to_string(),
+                "text/plain;charset=utf-8".to_string(),
+                "text/plain".to_string(),
+            ],
+            dnd_action: DndAction::Copy | DndAction::Move,
+        };
+        let dh = self.display_handle.clone();
+        let seat = self.seat.clone();
+        start_dnd(&dh, &seat, self, serial, Some(start_data), None, metadata);
+        self.compositor_cursor_override = Some(CursorIcon::Copy);
+        self.mark_dirty();
+        info!("Started outbound Wayland ServerDnDGrab from Aero7 Desktop icon");
+        true
+    }
+
+    /// Poll non-blocking inbound `text/uri-list` stream and execute any pending desktop drop on EOF.
+    pub fn poll_desktop_dnd(&mut self) -> bool {
+        let mut eof_or_done = false;
+        let mut timed_out = false;
+        if let Some(ref mut inc) = self.desktop_dnd.incoming_stream {
+            let mut chunk = [0u8; 4096];
+            loop {
+                match inc.stream.read(&mut chunk) {
+                    Ok(0) => {
+                        eof_or_done = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        let avail = MAX_DND_URI_BYTES.saturating_sub(inc.buf.len());
+                        let take = n.min(avail);
+                        inc.buf.extend_from_slice(&chunk[..take]);
+                        if inc.buf.len() >= MAX_DND_URI_BYTES {
+                            eof_or_done = true;
+                            break;
+                        }
+                    }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => {
+                        eof_or_done = true;
+                        break;
+                    }
+                }
+            }
+            if !eof_or_done && inc.started_at.elapsed() > Duration::from_secs(2) {
+                timed_out = true;
+            }
+        }
+
+        if timed_out {
+            self.desktop_dnd.incoming_stream = None;
+            self.desktop_dnd.pending_drop = None;
+            return false;
+        }
+        if !eof_or_done {
+            return false;
+        }
+
+        let Some(inc) = self.desktop_dnd.incoming_stream.take() else {
+            return false;
+        };
+        let raw = String::from_utf8_lossy(&inc.buf);
+        let paths = crate::shell::desktop::parse_uri_list(&raw);
+
+        if let Some(pending) = self.desktop_dnd.pending_drop.take() {
+            if !paths.is_empty() {
+                let report = self.shell.desktop.handle_external_file_drop(
+                    &paths,
+                    pending.drop_pt,
+                    pending.force_copy,
+                    pending.out_size,
+                );
+                info!(
+                    count = report.processed_paths.len(),
+                    target = ?report.target,
+                    "Completed deferred inbound Wayland text/uri-list drop onto Aero7 Desktop"
+                );
+            }
+            if let Some(src) = pending.source {
+                if src.alive() && src.version() >= wl_data_source::EVT_DND_FINISHED_SINCE {
+                    src.dnd_finished();
+                }
+            }
+            self.flush_clients();
+            return true;
+        }
+
+        if !paths.is_empty() {
+            self.desktop_dnd.prefetched_paths = Some(paths);
+        }
+        false
     }
 
     pub fn tray_summary(&self) -> TrayRenderSummary {

@@ -64,8 +64,26 @@ pub const LIVE_THUMB_H: i32 = 400;
 pub const MAX_THUMBNAILS: usize = 32;
 /// Vertical scissor inflation (half-res px) for Gaussian H-pass so V-pass 13-tap kernel samples valid pixels.
 pub const BLUR_ROI_H_INFLATE_Y: i32 = 6;
-/// Hard cap on simultaneously allocated per-window half-res blur FBOs (bounds VRAM strictly on GTX 750 Ti).
-pub const MAX_PER_WINDOW_BLUR_SLOTS: usize = 8;
+/// Baseline per-window blur slot count (normal <=8-window desktops allocate strictly <=8 slots,
+/// consuming ZERO extra VRAM on GTX 750 Ti 2 GiB).
+#[allow(dead_code)]
+pub const BASE_PER_WINDOW_BLUR_SLOTS: usize = 8;
+/// VRAM-safe ceiling for lazily allocated dynamic per-window glass blur slots (>8 stacked windows).
+/// Slots 8..16 are allocated ONLY on demand when >8 non-occluded glass windows stack on an output,
+/// and reclaimed immediately when stacked window count drops.
+pub const MAX_DYNAMIC_BLUR_SLOTS: usize = 16;
+/// Effective per-window blur slot ceiling (dynamic up to 16).
+#[allow(dead_code)]
+pub const MAX_PER_WINDOW_BLUR_SLOTS: usize = MAX_DYNAMIC_BLUR_SLOTS;
+
+/// Compute lazy dynamic blur slot budget `(target_slots, reclaim_limit)`:
+/// - Allocates strictly `needed_windows.min(MAX_DYNAMIC_BLUR_SLOTS)` (never pre-allocates >8 slots).
+/// - Reclaims excess FBO slots above `target_slots.max(4)` when stacked windows close.
+pub fn compute_dynamic_blur_slot_budget(needed_windows: usize) -> (usize, usize) {
+    let target_slots = needed_windows.min(MAX_DYNAMIC_BLUR_SLOTS);
+    let reclaim_limit = target_slots.max(4).min(MAX_DYNAMIC_BLUR_SLOTS);
+    (target_slots, reclaim_limit)
+}
 
 /// Per-window blur slot assignment action that guarantees NO FBO slot is ever overwritten in-place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -797,18 +815,152 @@ fn draw_dwm_atlas_caption_cluster_to_frame(
     }
 }
 
-/// Reusable 2-pass Separable Gaussian FBO pool + bounded aspect-preserving LRU snapshot cache.
+/// Per-output half-resolution FBO target pool generic over texture backing `T` (`GlesTexture` on GPU,
+/// lightweight mock token in unit tests) so heterogeneous multi-monitor non-thrashing and lazy
+/// dynamic >8..=16 slot allocation are verified directly against production allocation logic.
+pub struct OutputBlurTargetPool<T> {
+    pub out_size: Size<i32, Physical>,
+    pub half_size: Size<i32, BufferCoord>,
+    pub scene_tex: Option<T>,
+    pub blur_h: Option<T>,
+    pub taskbar_blur: Option<T>,
+    pub window_blurs: Vec<T>,
+    /// Number of base FBO (`scene_tex`/`blur_h`/`taskbar_blur`) allocations performed for this output.
+    #[allow(dead_code)]
+    pub reallocation_count: u64,
+}
+
+impl<T> Default for OutputBlurTargetPool<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> OutputBlurTargetPool<T> {
+    pub fn new() -> Self {
+        Self {
+            out_size: Size::from((0, 0)),
+            half_size: Size::from((0, 0)),
+            scene_tex: None,
+            blur_h: None,
+            taskbar_blur: None,
+            window_blurs: Vec::new(),
+            reallocation_count: 0,
+        }
+    }
+
+    /// Ensure half-res FBOs match `out_size` and lazily allocate/reclaim `window_blurs` up to
+    /// `MAX_DYNAMIC_BLUR_SLOTS` (16). Returns `Ok(true)` if base FBOs were reallocated.
+    pub fn ensure_targets<F, E>(
+        &mut self,
+        out_size: Size<i32, Physical>,
+        needed_windows: usize,
+        mut alloc_buf: F,
+    ) -> std::result::Result<bool, E>
+    where
+        F: FnMut(Size<i32, BufferCoord>) -> std::result::Result<T, E>,
+    {
+        let clamped_out = Size::from((out_size.w.max(1), out_size.h.max(1)));
+        let mut reallocated = false;
+        if self.out_size != clamped_out || self.scene_tex.is_none() {
+            let half = Size::from(((clamped_out.w / 2).max(64), (clamped_out.h / 2).max(64)));
+            self.scene_tex = Some(alloc_buf(half)?);
+            self.blur_h = Some(alloc_buf(half)?);
+            self.taskbar_blur = Some(alloc_buf(half)?);
+            self.window_blurs.clear();
+            self.out_size = clamped_out;
+            self.half_size = half;
+            self.reallocation_count = self.reallocation_count.saturating_add(1);
+            reallocated = true;
+        }
+
+        let (target_slots, reclaim_limit) = compute_dynamic_blur_slot_budget(needed_windows);
+        while self.window_blurs.len() < target_slots {
+            self.window_blurs.push(alloc_buf(self.half_size)?);
+        }
+        if self.window_blurs.len() > reclaim_limit {
+            self.window_blurs.truncate(reclaim_limit);
+        }
+        Ok(reallocated)
+    }
+}
+
+/// Keyed per-output blur FBO pool registry (`output_name -> OutputBlurTargetPool<T>`).
+/// Prevents cross-monitor FBO thrashing across heterogeneous resolutions (e.g. `2560x1440` + `1920x1080`)
+/// and releases disconnected outputs immediately via `retain_active_outputs` / `remove_output`.
+pub struct PerOutputBlurPoolMap<T> {
+    outputs: HashMap<String, OutputBlurTargetPool<T>>,
+}
+
+impl<T> Default for PerOutputBlurPoolMap<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> PerOutputBlurPoolMap<T> {
+    pub fn new() -> Self {
+        Self {
+            outputs: HashMap::new(),
+        }
+    }
+
+    pub fn ensure_for_output<F, E>(
+        &mut self,
+        output_name: &str,
+        out_size: Size<i32, Physical>,
+        needed_windows: usize,
+        alloc_buf: F,
+    ) -> std::result::Result<(bool, &mut OutputBlurTargetPool<T>), E>
+    where
+        F: FnMut(Size<i32, BufferCoord>) -> std::result::Result<T, E>,
+    {
+        let pool = self
+            .outputs
+            .entry(output_name.to_string())
+            .or_insert_with(OutputBlurTargetPool::new);
+        let reallocated = pool.ensure_targets(out_size, needed_windows, alloc_buf)?;
+        Ok((reallocated, pool))
+    }
+
+    pub fn get(&self, output_name: &str) -> Option<&OutputBlurTargetPool<T>> {
+        self.outputs.get(output_name)
+    }
+
+    pub fn get_mut(&mut self, output_name: &str) -> Option<&mut OutputBlurTargetPool<T>> {
+        self.outputs.get_mut(output_name)
+    }
+
+    pub fn remove_output(&mut self, output_name: &str) -> bool {
+        self.outputs.remove(output_name).is_some()
+    }
+
+    pub fn retain_active_outputs(&mut self, active_names: &HashSet<String>) {
+        self.outputs.retain(|name, _| active_names.contains(name));
+    }
+
+    #[allow(dead_code)]
+    pub fn len(&self) -> usize {
+        self.outputs.len()
+    }
+
+    #[allow(dead_code)]
+    pub fn is_empty(&self) -> bool {
+        self.outputs.is_empty()
+    }
+}
+
+struct OutputBlurCacheEntry {
+    prepared: PreparedGlassBlurs,
+    win_keys: Vec<AeroWindowKey>,
+}
+
+/// Reusable per-output 2-pass Separable Gaussian FBO pool + bounded aspect-preserving LRU snapshot cache.
 pub struct AeroBlurPipeline {
-    out_size: Size<i32, Physical>,
-    half_size: Size<i32, BufferCoord>,
-    scene_tex: Option<GlesTexture>,
-    blur_h: Option<GlesTexture>,
-    taskbar_blur: Option<GlesTexture>,
-    window_blurs: Vec<GlesTexture>,
-    /// Cached `PreparedGlassBlurs` reused across cursor-only frames (`blur_dirty == false`).
-    cached_prepared: Option<PreparedGlassBlurs>,
-    cached_output_name: Option<String>,
-    cached_win_keys: Vec<AeroWindowKey>,
+    /// Per-output FBO pipelines keyed by output name (zero thrashing on heterogeneous multi-monitor!).
+    output_pools: PerOutputBlurPoolMap<GlesTexture>,
+    /// Per-output cached `PreparedGlassBlurs` reused across cursor-only frames (`blur_dirty == false`).
+    output_caches: HashMap<String, OutputBlurCacheEntry>,
     /// Live & minimized window snapshots (`AeroWindowKey` -> composite texture).
     pub thumbnails: HashMap<AeroWindowKey, GlesTexture>,
     /// Exact occupied aspect-preserved sub-rect inside each thumbnail texture.
@@ -836,15 +988,8 @@ pub struct PreparedGlassBlurs {
 impl AeroBlurPipeline {
     pub fn new() -> Self {
         Self {
-            out_size: Size::from((0, 0)),
-            half_size: Size::from((0, 0)),
-            scene_tex: None,
-            blur_h: None,
-            taskbar_blur: None,
-            window_blurs: Vec::new(),
-            cached_prepared: None,
-            cached_output_name: None,
-            cached_win_keys: Vec::new(),
+            output_pools: PerOutputBlurPoolMap::new(),
+            output_caches: HashMap::new(),
             thumbnails: HashMap::new(),
             thumb_src_rects: HashMap::new(),
             thumb_tex_dims: HashMap::new(),
@@ -854,6 +999,29 @@ impl AeroBlurPipeline {
             closing_snapshots: HashMap::new(),
             closing_src_rects: HashMap::new(),
         }
+    }
+
+    /// Release GPU blur FBOs & cursor cache for a disconnected output immediately.
+    pub fn remove_output(&mut self, output_name: &str) {
+        self.output_pools.remove_output(output_name);
+        self.output_caches.remove(output_name);
+    }
+
+    /// Prune blur FBOs for any output no longer present in `active_names`.
+    pub fn retain_active_outputs(&mut self, active_names: &HashSet<String>) {
+        self.output_pools.retain_active_outputs(active_names);
+        self.output_caches.retain(|name, _| active_names.contains(name));
+    }
+
+    /// Synchronize active per-output blur pools with the live `Space<Window>` output topology.
+    pub fn prune_active_outputs_from_space(
+        &mut self,
+        space: &smithay::desktop::Space<Window>,
+        current_output_name: &str,
+    ) {
+        let mut active: HashSet<String> = space.outputs().map(|o| o.name()).collect();
+        active.insert(current_output_name.to_string());
+        self.retain_active_outputs(&active);
     }
 
     /// Return a window's cached thumbnail texture and its exact aspect-preserved source rectangle.
@@ -892,48 +1060,25 @@ impl AeroBlurPipeline {
         Some((tex, src))
     }
 
-    fn ensure_targets(
+    fn ensure_targets_for_output(
         &mut self,
         renderer: &mut GlesRenderer,
+        out_name: &str,
         out_size: Size<i32, Physical>,
         needed_windows: usize,
     ) -> Result<()> {
-        if self.out_size != out_size || self.scene_tex.is_none() {
-            let half = Size::from(((out_size.w / 2).max(64), (out_size.h / 2).max(64)));
-
-            self.scene_tex = Some(
+        let (reallocated, _) = self.output_pools.ensure_for_output(
+            out_name,
+            out_size,
+            needed_windows,
+            |half| {
                 renderer
                     .create_buffer(Fourcc::Abgr8888, half)
-                    .context("create_buffer scene_tex failed")?,
-            );
-            self.blur_h = Some(
-                renderer
-                    .create_buffer(Fourcc::Abgr8888, half)
-                    .context("create_buffer blur_h failed")?,
-            );
-            self.taskbar_blur = Some(
-                renderer
-                    .create_buffer(Fourcc::Abgr8888, half)
-                    .context("create_buffer taskbar_blur failed")?,
-            );
-            self.window_blurs.clear();
-            self.cached_prepared = None;
-
-            self.out_size = out_size;
-            self.half_size = half;
-        }
-
-        let target_slots = needed_windows.min(MAX_PER_WINDOW_BLUR_SLOTS);
-        while self.window_blurs.len() < target_slots {
-            let tex = renderer
-                .create_buffer(Fourcc::Abgr8888, self.half_size)
-                .context("create_buffer per-window blur texture failed")?;
-            self.window_blurs.push(tex);
-        }
-        // Reclaim excess FBO slots once window count drops (keeps VRAM tightly bounded on GTX 750 Ti)
-        let keep_slots = target_slots.max(4);
-        if self.window_blurs.len() > keep_slots {
-            self.window_blurs.truncate(keep_slots);
+                    .context("create_buffer blur FBO target failed")
+            },
+        )?;
+        if reallocated {
+            self.output_caches.remove(out_name);
         }
         Ok(())
     }
@@ -1011,9 +1156,10 @@ impl AeroBlurPipeline {
         self.thumb_captured_gen.retain(|k, _| live_keys.contains(k));
         self.thumb_lru.retain(|k, _| live_keys.contains(k));
 
-        let live_preview_active = state.flip3d.is_visible()
-            || state.shell.alttab.active
-            || state.shell.superbar.hovered_group_id.is_some();
+        // Flip 3D projective trapezoid warping requires an offscreen texture refreshed on commit.
+        // Aero Peek and Classic 2D Alt+Tab render live non-minimized windows zero-copy directly
+        // from `WaylandSurfaceRenderElement` at native 75Hz (skipping redundant 640x400 FBO copies!).
+        let live_fbo_refresh_active = state.flip3d.is_visible();
 
         let windows: Vec<Window> = state.space.elements().cloned().collect();
         let focused_key = state.focused_window_key();
@@ -1044,11 +1190,11 @@ impl AeroBlurPipeline {
                 continue;
             }
 
-            let high_res_needed = live_preview_active || is_anim || needs_refresh;
+            let high_res_needed = live_fbo_refresh_active || is_anim || needs_refresh;
             let target_buf_size = target_thumb_dims(is_min, high_res_needed);
             let dims_mismatch = self.thumb_tex_dims.get(&key).copied() != Some(target_buf_size);
             let commit_dirty = !is_min
-                && live_preview_active
+                && live_fbo_refresh_active
                 && self.thumb_captured_gen.get(&key).copied() != Some(commit_gen);
 
             let should_capture = needs_refresh
@@ -1244,7 +1390,7 @@ impl AeroBlurPipeline {
         radius_scale: f32,
         roi_rects: &[Rectangle<i32, Physical>],
     ) -> Result<()> {
-        let phys = Size::from((half_size.w, half_size.h));
+        let phys = Size::from((half_size.w.max(1), half_size.h.max(1)));
         let dst_rect = Rectangle::from_size(phys);
         let src_rect = Rectangle::from_size(Size::from((half_size.w as f64, half_size.h as f64)));
 
@@ -1337,8 +1483,12 @@ impl AeroBlurPipeline {
             .output_geometry(output)
             .unwrap_or_else(|| Rectangle::from_size(Size::from((1600, 960))));
         let scale = output.current_scale().fractional_scale();
-        let out_phys = out_geo.size.to_physical_precise_round(scale);
+        let raw_phys: Size<i32, Physical> = out_geo.size.to_physical_precise_round(scale);
+        let out_phys = Size::from((raw_phys.w.max(1), raw_phys.h.max(1)));
         let out_name = output.name();
+
+        // Keep per-output blur FBO registry strictly bounded to connected active outputs!
+        self.prune_active_outputs_from_space(&state.space, &out_name);
 
         let visible_windows: Vec<Window> = state
             .space
@@ -1375,14 +1525,19 @@ impl AeroBlurPipeline {
         // On-demand aspect-preserving thumbnail capture (skips completely when idle!)
         self.capture_needed_thumbnails(state, renderer, shaders, title_cache, skin_cache);
 
-        // Fast-path: Cursor-only motion frame — reuse cached blur FBO textures in 0.00ms!
-        if !blur_dirty
-            && self.out_size == out_phys
-            && self.cached_output_name.as_deref() == Some(out_name.as_str())
-            && self.cached_win_keys == visible_keys
-        {
-            if let Some(ref cached) = self.cached_prepared {
-                return Ok(cached.clone());
+        // Fast-path: Per-output cursor-only motion frame — reuse cached blur FBO textures in 0.00ms!
+        if !blur_dirty {
+            let size_ok = self
+                .output_pools
+                .get(&out_name)
+                .map(|p| p.out_size == out_phys)
+                .unwrap_or(false);
+            if size_ok {
+                if let Some(cache_entry) = self.output_caches.get(&out_name) {
+                    if cache_entry.win_keys == visible_keys {
+                        return Ok(cache_entry.prepared.clone());
+                    }
+                }
             }
         }
 
@@ -1439,16 +1594,20 @@ impl AeroBlurPipeline {
             })
             .count();
 
-        self.ensure_targets(renderer, out_phys, non_occluded_glass_count)?;
-        let slot_plan = assign_blur_slots(non_occluded_glass_count, self.window_blurs.len());
-        let has_slot_overflow = non_occluded_glass_count > self.window_blurs.len();
+        self.ensure_targets_for_output(renderer, &out_name, out_phys, non_occluded_glass_count)?;
+        let pool = self
+            .output_pools
+            .get_mut(&out_name)
+            .context("per-output blur pool missing after ensure")?;
+        let slot_plan = assign_blur_slots(non_occluded_glass_count, pool.window_blurs.len());
+        let has_slot_overflow = non_occluded_glass_count > pool.window_blurs.len();
 
-        let half_size = self.half_size;
+        let half_size = pool.half_size;
         let half_scale = Scale::from((
             half_size.w as f64 / out_geo.size.w.max(1) as f64,
             half_size.h as f64 / out_geo.size.h.max(1) as f64,
         ));
-        let half_phys = Size::from((half_size.w, half_size.h));
+        let half_phys = Size::from((half_size.w.max(1), half_size.h.max(1)));
         let full_half_damage = [Rectangle::from_size(half_phys)];
         let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
         let afterglow_rgb = state.shell.settings.win7_afterglow_rgb();
@@ -1468,7 +1627,7 @@ impl AeroBlurPipeline {
             .ok()
         });
         {
-            let scene_tex = self.scene_tex.as_mut().context("scene_tex not allocated")?;
+            let scene_tex = pool.scene_tex.as_mut().context("scene_tex not allocated")?;
             let mut fb = renderer.bind(scene_tex).context("bind scene_tex wallpaper failed")?;
             let mut frame = renderer
                 .render(&mut fb, half_phys, Transform::Normal)
@@ -1584,9 +1743,9 @@ impl AeroBlurPipeline {
                             );
                             logical_rects_to_half_physical(&roi_logical, out_geo.size, half_size)
                         };
-                        let scene_tex = self.scene_tex.as_ref().context("scene_tex missing")?;
-                        let blur_h = self.blur_h.as_mut().context("blur_h missing")?;
-                        let dst = &mut self.window_blurs[slot];
+                        let scene_tex = pool.scene_tex.as_ref().context("scene_tex missing")?;
+                        let blur_h = pool.blur_h.as_mut().context("blur_h missing")?;
+                        let dst = &mut pool.window_blurs[slot];
 
                         Self::run_separable_gaussian(
                             renderer,
@@ -1603,7 +1762,7 @@ impl AeroBlurPipeline {
                         this_win_blur = Some(cloned);
                     }
                     BlurSlotAction::ReuseReadOnly(slot) => {
-                        if let Some(existing) = self.window_blurs.get(slot) {
+                        if let Some(existing) = pool.window_blurs.get(slot) {
                             let cloned = existing.clone();
                             prepared_windows.push((win_key.clone(), cloned.clone()));
                             this_win_blur = Some(cloned);
@@ -1658,7 +1817,7 @@ impl AeroBlurPipeline {
                 (None, 0, false)
             };
 
-            let scene_tex = self.scene_tex.as_mut().context("scene_tex missing")?;
+            let scene_tex = pool.scene_tex.as_mut().context("scene_tex missing")?;
             let mut fb = renderer.bind(scene_tex).context("bind scene_tex for window failed")?;
             let mut frame = renderer
                 .render(&mut fb, half_phys, Transform::Normal)
@@ -1790,9 +1949,9 @@ impl AeroBlurPipeline {
         {
             let shell_roi_logical = compute_shell_blur_roi(state, out_geo.size);
             let shell_roi_phys = logical_rects_to_half_physical(&shell_roi_logical, out_geo.size, half_size);
-            let scene_tex = self.scene_tex.as_ref().context("scene_tex missing")?;
-            let blur_h = self.blur_h.as_mut().context("blur_h missing")?;
-            let taskbar_blur = self.taskbar_blur.as_mut().context("taskbar_blur missing")?;
+            let scene_tex = pool.scene_tex.as_ref().context("scene_tex missing")?;
+            let blur_h = pool.blur_h.as_mut().context("blur_h missing")?;
+            let taskbar_blur = pool.taskbar_blur.as_mut().context("taskbar_blur missing")?;
 
             Self::run_separable_gaussian(
                 renderer,
@@ -1808,12 +1967,20 @@ impl AeroBlurPipeline {
 
         let result = PreparedGlassBlurs {
             blur_tex_size: half_size,
-            taskbar_blur: self.taskbar_blur.as_ref().context("taskbar_blur missing")?.clone(),
+            taskbar_blur: pool
+                .taskbar_blur
+                .as_ref()
+                .context("taskbar_blur missing")?
+                .clone(),
             window_blurs: prepared_windows,
         };
-        self.cached_prepared = Some(result.clone());
-        self.cached_output_name = Some(out_name);
-        self.cached_win_keys = visible_keys;
+        self.output_caches.insert(
+            out_name,
+            OutputBlurCacheEntry {
+                prepared: result.clone(),
+                win_keys: visible_keys,
+            },
+        );
         Ok(result)
     }
 }
@@ -1824,30 +1991,146 @@ mod tests {
 
     #[test]
     fn test_assign_blur_slots_never_overwrites_earlier_slot() {
-        // <= 8 windows: each gets its own dedicated slot
-        let p8 = assign_blur_slots(8, MAX_PER_WINDOW_BLUR_SLOTS);
+        // <= 16 windows: every window 0..16 gets its own dedicated dynamic slot without slot-0 aliasing!
+        let p8 = assign_blur_slots(8, BASE_PER_WINDOW_BLUR_SLOTS);
         assert_eq!(p8.len(), 8);
         for (i, act) in p8.iter().enumerate() {
             assert_eq!(*act, BlurSlotAction::RenderInto(i));
         }
 
-        // 12 windows (> 8 cap): slot 0 written ONCE, reused read-only by overflow 1..5,
-        // and topmost 7 windows get dedicated slots 1..=7 with ZERO duplicate writes!
-        let p12 = assign_blur_slots(12, MAX_PER_WINDOW_BLUR_SLOTS);
-        assert_eq!(p12.len(), 12);
+        let p16 = assign_blur_slots(16, MAX_DYNAMIC_BLUR_SLOTS);
+        assert_eq!(p16.len(), 16);
+        for (i, act) in p16.iter().enumerate() {
+            assert_eq!(*act, BlurSlotAction::RenderInto(i));
+        }
+
+        // 20 windows (> 16 dynamic ceiling): slot 0 written ONCE, reused read-only by overflow 1..5,
+        // and topmost 15 windows get dedicated slots 1..=15 with ZERO duplicate writes!
+        let p20 = assign_blur_slots(20, MAX_DYNAMIC_BLUR_SLOTS);
+        assert_eq!(p20.len(), 20);
         let mut written_slots = HashSet::new();
-        for act in &p12 {
+        for act in &p20 {
             if let BlurSlotAction::RenderInto(s) = *act {
                 assert!(written_slots.insert(s), "slot {s} overwritten twice in same frame!");
-                assert!(s < MAX_PER_WINDOW_BLUR_SLOTS);
+                assert!(s < MAX_DYNAMIC_BLUR_SLOTS);
             }
         }
-        assert_eq!(written_slots.len(), MAX_PER_WINDOW_BLUR_SLOTS);
-        assert_eq!(p12[0], BlurSlotAction::RenderInto(0));
-        assert_eq!(p12[1], BlurSlotAction::ReuseReadOnly(0));
-        assert_eq!(p12[4], BlurSlotAction::ReuseReadOnly(0));
-        assert_eq!(p12[5], BlurSlotAction::RenderInto(1));
-        assert_eq!(p12[11], BlurSlotAction::RenderInto(7));
+        assert_eq!(written_slots.len(), MAX_DYNAMIC_BLUR_SLOTS);
+        assert_eq!(p20[0], BlurSlotAction::RenderInto(0));
+        assert_eq!(p20[1], BlurSlotAction::ReuseReadOnly(0));
+        assert_eq!(p20[4], BlurSlotAction::ReuseReadOnly(0));
+        assert_eq!(p20[5], BlurSlotAction::RenderInto(1));
+        assert_eq!(p20[19], BlurSlotAction::RenderInto(15));
+    }
+
+    #[test]
+    fn test_dynamic_blur_slots_allocate_0_to_16_without_slot0_aliasing_and_reclaim() {
+        let mut pool: OutputBlurTargetPool<Size<i32, BufferCoord>> = OutputBlurTargetPool::new();
+        let out_2k = Size::from((2560, 1440));
+        let mut alloc_calls = 0usize;
+        let mut mk = |half: Size<i32, BufferCoord>| -> Result<Size<i32, BufferCoord>> {
+            alloc_calls += 1;
+            Ok(half)
+        };
+
+        // Normal <= 8 desktop (5 windows): lazily allocates ONLY 5 slots (ZERO extra VRAM beyond demand!)
+        let realloc1 = pool.ensure_targets(out_2k, 5, &mut mk).expect("alloc 5");
+        assert!(realloc1);
+        assert_eq!(pool.window_blurs.len(), 5);
+        assert_eq!(pool.reallocation_count, 1);
+
+        // Scaling up to 16 stacked glass windows allocates slots 5..16 on demand without reallocating base FBOs!
+        let realloc2 = pool.ensure_targets(out_2k, 16, &mut mk).expect("alloc 16");
+        assert!(!realloc2);
+        assert_eq!(pool.reallocation_count, 1);
+        assert_eq!(pool.window_blurs.len(), 16);
+        let plan16 = assign_blur_slots(16, pool.window_blurs.len());
+        for (i, action) in plan16.iter().enumerate() {
+            assert_eq!(
+                *action,
+                BlurSlotAction::RenderInto(i),
+                "window {i} in 0..16 must get dedicated slot without slot-0 aliasing"
+            );
+        }
+
+        // Requesting >16 caps strictly at MAX_DYNAMIC_BLUR_SLOTS (16) for GTX 750 Ti VRAM safety
+        let realloc3 = pool.ensure_targets(out_2k, 22, &mut mk).expect("cap 16");
+        assert!(!realloc3);
+        assert_eq!(pool.window_blurs.len(), MAX_DYNAMIC_BLUR_SLOTS);
+
+        // Dropping back to 6 windows reclaims slots 6..16 immediately; dropping to 2 keeps warm floor of 4
+        let _ = pool.ensure_targets(out_2k, 6, &mut mk).expect("reclaim to 6");
+        assert_eq!(pool.window_blurs.len(), 6);
+        let _ = pool.ensure_targets(out_2k, 2, &mut mk).expect("reclaim to floor 4");
+        assert_eq!(pool.window_blurs.len(), 4);
+        assert!(alloc_calls >= 3 + 16);
+    }
+
+    #[test]
+    fn test_per_output_blur_pool_heterogeneous_resolutions_never_thrash_and_cleanup_disconnected() {
+        let mut map: PerOutputBlurPoolMap<Size<i32, BufferCoord>> = PerOutputBlurPoolMap::new();
+        let mon_2k = Size::from((2560, 1440));
+        let mon_fhd = Size::from((1920, 1080));
+        let mut total_allocs = 0usize;
+
+        // Frame 1: initialize heterogeneous dual-monitor setup (2560x1440 + 1920x1080)
+        {
+            let (r1, p1) = map
+                .ensure_for_output("HDMI-A-1", mon_2k, 3, |h| -> Result<_> {
+                    total_allocs += 1;
+                    Ok(h)
+                })
+                .expect("hdmi init");
+            assert!(r1);
+            assert_eq!(p1.half_size, Size::from((1280, 720)));
+            assert_eq!(p1.reallocation_count, 1);
+        }
+        {
+            let (r2, p2) = map
+                .ensure_for_output("DP-1", mon_fhd, 2, |h| -> Result<_> {
+                    total_allocs += 1;
+                    Ok(h)
+                })
+                .expect("dp init");
+            assert!(r2);
+            assert_eq!(p2.half_size, Size::from((960, 540)));
+            assert_eq!(p2.reallocation_count, 1);
+        }
+        let allocs_after_init = total_allocs;
+
+        // Frames 2..=10: alternating between 2560x1440 and 1920x1080 performs ZERO reallocations!
+        for _ in 0..9 {
+            let (r1, p1) = map
+                .ensure_for_output("HDMI-A-1", mon_2k, 3, |h| -> Result<_> {
+                    total_allocs += 1;
+                    Ok(h)
+                })
+                .expect("hdmi steady");
+            assert!(!r1);
+            assert_eq!(p1.reallocation_count, 1);
+
+            let (r2, p2) = map
+                .ensure_for_output("DP-1", mon_fhd, 2, |h| -> Result<_> {
+                    total_allocs += 1;
+                    Ok(h)
+                })
+                .expect("dp steady");
+            assert!(!r2);
+            assert_eq!(p2.reallocation_count, 1);
+        }
+        assert_eq!(
+            total_allocs, allocs_after_init,
+            "heterogeneous dual-monitor steady frames must perform ZERO FBO reallocations"
+        );
+        assert_eq!(map.len(), 2);
+
+        // Hot-unplug DP-1 -> disconnected output pool is pruned cleanly while HDMI-A-1 stays warm!
+        let mut active = HashSet::new();
+        active.insert("HDMI-A-1".to_string());
+        map.retain_active_outputs(&active);
+        assert_eq!(map.len(), 1);
+        assert!(map.get("DP-1").is_none());
+        assert_eq!(map.get("HDMI-A-1").map(|p| p.reallocation_count), Some(1));
     }
 
     #[test]

@@ -24,7 +24,7 @@ use smithay::{
     desktop::{LayerSurface as DesktopLayerSurface, PopupKind, Window, layer_map_for_output},
     input::{
         Seat, SeatHandler, SeatState,
-        pointer::{CursorImageStatus, PointerHandle},
+        pointer::{CursorIcon, CursorImageStatus, PointerHandle},
     },
     output::Output,
     reexports::{
@@ -35,7 +35,8 @@ use smithay::{
         wayland_server::{
             Client, Resource,
             protocol::{
-                wl_buffer::WlBuffer, wl_data_source::WlDataSource, wl_output::WlOutput, wl_seat,
+                wl_buffer::WlBuffer, wl_data_device_manager::DndAction,
+                wl_data_source::WlDataSource, wl_output::WlOutput, wl_seat,
                 wl_surface::WlSurface,
             },
         },
@@ -58,7 +59,7 @@ use smithay::{
             SelectionHandler, SelectionSource, SelectionTarget,
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
-                request_data_device_client_selection,
+                request_data_device_client_selection, with_source_metadata,
             },
             primary_selection::{
                 PrimarySelectionHandler, PrimarySelectionState, request_primary_client_selection,
@@ -161,6 +162,11 @@ impl CompositorHandler for Aero7DwmState {
                 if let Some(key) = Self::window_key(&window) {
                     if let Some(meta) = self.window_meta.get_mut(&key) {
                         meta.surface_commit_gen = meta.surface_commit_gen.wrapping_add(1);
+                    }
+                    // Ensure native 75Hz compositor wakeup whenever a live thumbnailed client
+                    // commits a new buffer while Aero Peek or Alt+Tab is open!
+                    if self.has_live_thumbnail_overlay() && self.is_window_live_thumbnailed(&key) {
+                        self.damage.mark_dirty();
                     }
                 }
                 if let Some(tl) = window.toplevel() {
@@ -789,23 +795,178 @@ impl SelectionHandler for Aero7DwmState {
     }
 }
 
-/// Track C1: Bidirectional Wayland DnD (`text/uri-list` / files / text) with live drag icon tracking.
+/// Track C1 + Round 4: Bidirectional Wayland `wl_data_device` DnD (`text/uri-list` <-> Aero7 Desktop)
+/// with live drag icon tracking, pre-fetch URI decoding, Recycle Bin `.trashinfo`, and outbound Desktop drag.
 impl ClientDndGrabHandler for Aero7DwmState {
-    fn started(&mut self, _source: Option<WlDataSource>, icon: Option<WlSurface>, _seat: Seat<Self>) {
+    fn started(&mut self, source: Option<WlDataSource>, icon: Option<WlSurface>, _seat: Seat<Self>) {
         self.dnd_icon = icon;
+        self.desktop_dnd.incoming_stream = None;
+        self.desktop_dnd.prefetched_paths = None;
+        self.desktop_dnd.pending_drop = None;
+        self.desktop_dnd.desktop_drop_consumed = false;
+        self.desktop_dnd.client_offers_uri_list = false;
+        self.desktop_dnd.client_actions = DndAction::empty();
+        if let Some(ref src) = source {
+            if let Ok((mimes, actions)) =
+                with_source_metadata(src, |m| (m.mime_types.clone(), m.dnd_action))
+            {
+                self.desktop_dnd.client_offers_uri_list =
+                    mimes.iter().any(|m| m == "text/uri-list");
+                self.desktop_dnd.client_actions = actions;
+            }
+        }
+        self.desktop_dnd.client_source = source;
         self.mark_dirty();
-        debug!("Wayland client drag-and-drop started");
+        debug!(
+            offers_uri_list = self.desktop_dnd.client_offers_uri_list,
+            "Wayland client drag-and-drop started"
+        );
     }
 
-    fn dropped(&mut self, _target: Option<WlSurface>, _validated: bool, _seat: Seat<Self>) {
+    fn dropped(&mut self, target: Option<WlSurface>, validated: bool, _seat: Seat<Self>) {
         self.dnd_icon = None;
+        self.compositor_cursor_override = None;
+
+        // Safety fallback if a drop landed on Desktop without hitting our pre-button hook
+        if target.is_none()
+            && !validated
+            && !self.desktop_dnd.desktop_drop_consumed
+            && self.desktop_dnd.client_offers_uri_list
+        {
+            if let Some(paths) = self.desktop_dnd.prefetched_paths.take() {
+                if !paths.is_empty() {
+                    let out = self.primary_output_size();
+                    let force_copy = self
+                        .seat
+                        .get_keyboard()
+                        .map(|k| k.modifier_state().ctrl)
+                        .unwrap_or(false)
+                        || !self.desktop_dnd.client_actions.contains(DndAction::Move);
+                    let report = self.shell.desktop.handle_external_file_drop(
+                        &paths,
+                        self.pointer_location,
+                        force_copy,
+                        out,
+                    );
+                    info!(
+                        count = report.processed_paths.len(),
+                        target = ?report.target,
+                        "Completed fallback inbound Wayland drop onto Aero7 Desktop"
+                    );
+                }
+            }
+        }
+
+        self.desktop_dnd.clear_inbound_drag();
         self.mark_dirty();
-        debug!("Wayland client drag-and-drop completed");
+        debug!(validated, has_target = target.is_some(), "Wayland client drag-and-drop completed");
     }
 }
 
 impl ServerDndGrabHandler for Aero7DwmState {
-    fn send(&mut self, _mime_type: String, _fd: OwnedFd, _seat: Seat<Self>) {}
+    fn accept(&mut self, mime_type: Option<String>, _seat: Seat<Self>) {
+        if let Some(ref mut out) = self.desktop_dnd.outgoing {
+            out.accepted_mime = mime_type.clone();
+            if !out.pointer_over_desktop {
+                self.compositor_cursor_override = Some(if mime_type.is_some() {
+                    if out.chosen_action == DndAction::Move {
+                        CursorIcon::Move
+                    } else {
+                        CursorIcon::Copy
+                    }
+                } else {
+                    CursorIcon::NoDrop
+                });
+                self.damage.mark_cursor_dirty();
+            }
+        }
+    }
+
+    fn action(&mut self, action: DndAction, _seat: Seat<Self>) {
+        if let Some(ref mut out) = self.desktop_dnd.outgoing {
+            out.chosen_action = action;
+            if !out.pointer_over_desktop && out.accepted_mime.is_some() {
+                self.compositor_cursor_override = Some(if action == DndAction::Move {
+                    CursorIcon::Move
+                } else if action == DndAction::Copy {
+                    CursorIcon::Copy
+                } else {
+                    CursorIcon::NoDrop
+                });
+                self.damage.mark_cursor_dirty();
+            }
+        }
+    }
+
+    fn dropped(&mut self, _seat: Seat<Self>) {
+        if let Some(ref mut out) = self.desktop_dnd.outgoing {
+            out.dropped = true;
+        }
+        self.compositor_cursor_override = None;
+        self.mark_dirty();
+        debug!("Outbound Desktop Wayland DnD dropped onto target window");
+    }
+
+    fn cancelled(&mut self, _seat: Seat<Self>) {
+        let was_over_desktop = self
+            .desktop_dnd
+            .outgoing
+            .take()
+            .map(|o| o.pointer_over_desktop)
+            .unwrap_or(false);
+        self.compositor_cursor_override = None;
+        if was_over_desktop && self.shell.desktop.active_drag.is_some() {
+            // User dragged over an app window and returned to Desktop before releasing:
+            // preserve normal Desktop icon free-repositioning / grid snap!
+            let out = self.primary_output_size();
+            self.shell
+                .desktop
+                .handle_left_release(self.pointer_location, out);
+        } else {
+            self.shell.desktop.active_drag = None;
+        }
+        self.mark_dirty();
+        debug!(was_over_desktop, "Outbound Desktop Wayland DnD cancelled");
+    }
+
+    fn send(&mut self, mime_type: String, fd: OwnedFd, _seat: Seat<Self>) {
+        let payload = self.desktop_dnd.outgoing.as_ref().and_then(|out| {
+            match mime_type.as_str() {
+                "text/uri-list" => Some(out.uri_list.as_bytes().to_vec()),
+                "text/plain;charset=utf-8" | "text/plain" => Some(out.plain_text.as_bytes().to_vec()),
+                _ => None,
+            }
+        });
+        let Some(bytes) = payload else {
+            return;
+        };
+        // Write asynchronously on a short-lived worker thread so slow clients never block compositor!
+        let _ = std::thread::Builder::new()
+            .name("aero7-dnd-send".into())
+            .spawn(move || {
+                use std::io::Write;
+                let mut file = std::fs::File::from(fd);
+                let _ = file.write_all(&bytes);
+            });
+    }
+
+    fn finished(&mut self, _seat: Seat<Self>) {
+        let finished_action = self
+            .desktop_dnd
+            .outgoing
+            .take()
+            .map(|o| o.chosen_action)
+            .unwrap_or_else(DndAction::empty);
+        self.shell.desktop.active_drag = None;
+        self.compositor_cursor_override = None;
+        if finished_action == DndAction::Move {
+            let lang = self.shell.settings.language;
+            let out = self.primary_output_size();
+            self.shell.desktop.rebuild_icons(lang, out);
+        }
+        self.mark_dirty();
+        info!(?finished_action, "Outbound Desktop Wayland DnD finished cleanly");
+    }
 }
 
 impl DataDeviceHandler for Aero7DwmState {
