@@ -25,6 +25,7 @@ import datetime
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import socket
 import struct
@@ -966,6 +967,52 @@ class TestCliSelfTestModes(unittest.TestCase):
             finally:
                 client.close()
                 srv.close()
+
+    def test_screencast_shm_frame_path_and_pw_dump_node_discovery(self) -> None:
+        srv = _MockCompositorServer(lambda req: {"id": req["id"], "ok": True, "outputs": []})
+        client = portal.CompositorPortalClient(sock_factory=lambda: srv.client_sock)
+        try:
+            sc = portal.ScreenCastBackend(client, enable_pipewire=False)
+            shm_p = sc._shm_frame_path(1001)
+            self.assertIn("aero7_pw_shm_", shm_p.name)
+            if Path("/dev/shm").is_dir() and os.access("/dev/shm", os.W_OK):
+                self.assertEqual(shm_p.parent, Path("/dev/shm"))
+
+            fake_pw_dump = json.dumps(
+                [
+                    {"id": 42, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "other"}}},
+                    {
+                        "id": 87,
+                        "type": "PipeWire:Interface:Node",
+                        "info": {"props": {"node.name": "aero7-dwm-cast-target"}},
+                    },
+                ]
+            )
+            orig_resolve = sc._resolve_pw_dump
+            orig_wpctl = sc._resolve_wpctl
+            orig_sock = sc._pipewire_socket_available
+            orig_check_out = portal.subprocess.check_output
+            try:
+                sc._resolve_pw_dump = lambda: "/usr/bin/pw-dump"  # type: ignore[method-assign]
+                sc._resolve_wpctl = lambda: None  # type: ignore[method-assign]
+                sc._pipewire_socket_available = lambda: True  # type: ignore[method-assign]
+                portal.subprocess.check_output = lambda *a, **kw: fake_pw_dump  # type: ignore[assignment]
+                self.assertEqual(sc._discover_pipewire_node_id("aero7-dwm-cast-target", timeout_s=0.1), 87)
+
+                # Verify wpctl status -n fallback (stock EL10 without pipewire-utils)
+                fake_wpctl = "Video\n ├─ Sources:\n │  *   73. aero7-dwm-cast-target\n"
+                sc._resolve_pw_dump = lambda: None  # type: ignore[method-assign]
+                sc._resolve_wpctl = lambda: "/usr/bin/wpctl"  # type: ignore[method-assign]
+                portal.subprocess.check_output = lambda *a, **kw: fake_wpctl  # type: ignore[assignment]
+                self.assertEqual(sc._discover_pipewire_node_id("aero7-dwm-cast-target", timeout_s=0.1), 73)
+            finally:
+                sc._resolve_pw_dump = orig_resolve  # type: ignore[method-assign]
+                sc._resolve_wpctl = orig_wpctl  # type: ignore[method-assign]
+                sc._pipewire_socket_available = orig_sock  # type: ignore[method-assign]
+                portal.subprocess.check_output = orig_check_out  # type: ignore[assignment]
+        finally:
+            client.close()
+            srv.close()
 
 
 if __name__ == "__main__":

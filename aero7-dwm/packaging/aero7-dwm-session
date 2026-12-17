@@ -12,13 +12,29 @@ export XDG_SESSION_DESKTOP=aero7-dwm
 export GDK_BACKEND=wayland
 export QT_QPA_PLATFORM=wayland
 export MOZ_ENABLE_WAYLAND=1
+export MOZ_GTK_TITLEBAR_DECORATION=system
+export ELECTRON_OZONE_PLATFORM_HINT=wayland
 export SDL_VIDEODRIVER=wayland
-export GTK_IM_MODULE=wayland
-export QT_IM_MODULE=wayland
+if [[ -f "${HOME:-}/.local/share/aero7-glass/qt/aero7-qt.qss" ]]; then
+    export AERO7_QT_QSS="${HOME}/.local/share/aero7-glass/qt/aero7-qt.qss"
+fi
+# Track H3: Select Wayland native IME when fcitx5 or ibus-wayland is present;
+# otherwise use IBus D-Bus/portal module (stock AlmaLinux 10.3 ships ibus-daemon + ibus-portal without ibus-wayland).
 if command -v fcitx5 >/dev/null 2>&1; then
+    export GTK_IM_MODULE=wayland
+    export QT_IM_MODULE=wayland
     export XMODIFIERS="@im=fcitx"
-elif command -v ibus-daemon >/dev/null 2>&1; then
+elif [[ -x /usr/libexec/ibus-wayland ]]; then
+    export GTK_IM_MODULE=wayland
+    export QT_IM_MODULE=wayland
     export XMODIFIERS="@im=ibus"
+elif command -v ibus-daemon >/dev/null 2>&1; then
+    export GTK_IM_MODULE=ibus
+    export QT_IM_MODULE=ibus
+    export XMODIFIERS="@im=ibus"
+else
+    export GTK_IM_MODULE=wayland
+    export QT_IM_MODULE=wayland
 fi
 export AERO7_DWM_SESSION=1
 
@@ -29,6 +45,8 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
         GDK_BACKEND \
         QT_QPA_PLATFORM \
         MOZ_ENABLE_WAYLAND \
+        MOZ_GTK_TITLEBAR_DECORATION \
+        ELECTRON_OZONE_PLATFORM_HINT \
         SDL_VIDEODRIVER \
         GTK_IM_MODULE \
         QT_IM_MODULE \
@@ -40,36 +58,10 @@ if command -v canberra-gtk-play >/dev/null 2>&1 && [[ -f "$LOGIN_SOUND" ]]; then
     canberra-gtk-play --file="$LOGIN_SOUND" --description="Aero7 DWM Login" >/dev/null 2>&1 &
 fi
 
-POLKIT_PID=""
-for agent in \
-    /usr/libexec/polkit-gnome-authentication-agent-1 \
-    /usr/libexec/xfce-polkit \
-    /usr/libexec/lxqt-policykit-agent; do
-    if [[ -x "$agent" ]]; then
-        "$agent" >/dev/null 2>&1 &
-        POLKIT_PID=$!
-        break
-    fi
-done
-
-IME_PID=""
-if command -v fcitx5 >/dev/null 2>&1; then
-    fcitx5 -d >/dev/null 2>&1 &
-    IME_PID=$!
-elif command -v ibus-daemon >/dev/null 2>&1; then
-    ibus-daemon -drxR >/dev/null 2>&1 &
-    IME_PID=$!
-fi
-
+# Note: Polkit agent and IME daemon (fcitx5 / ibus-daemon) are launched inside `aero7-dwm`
+# via `launch_session_autostarts_once()` right AFTER `WAYLAND_DISPLAY` and XWayland `DISPLAY`
+# sockets are bound (fixing the pre-socket startup race), and terminated cleanly on compositor exit.
 cleanup() {
-    if [[ -n "${IME_PID:-}" ]]; then
-        kill "$IME_PID" >/dev/null 2>&1 || true
-        wait "$IME_PID" >/dev/null 2>&1 || true
-    fi
-    if [[ -n "${POLKIT_PID:-}" ]]; then
-        kill "$POLKIT_PID" >/dev/null 2>&1 || true
-        wait "$POLKIT_PID" >/dev/null 2>&1 || true
-    fi
     local logout_sound="${HOME:-}/.local/share/sounds/Aero7-Sounds/stereo/desktop-logout.wav"
     if command -v canberra-gtk-play >/dev/null 2>&1 && [[ -f "$logout_sound" ]]; then
         canberra-gtk-play --file="$logout_sound" --description="Aero7 DWM Logout" >/dev/null 2>&1 || true

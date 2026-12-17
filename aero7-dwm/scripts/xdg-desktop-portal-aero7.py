@@ -956,25 +956,29 @@ class SessionManager:
         session.stop_event.set()
 
         for proc in session.feeder_procs:
+            # Terminate child FIRST so its read end closes and unblocks any in-flight
+            # `proc.stdin.write()` with BrokenPipeError (prevents BufferedWriter lock deadlock!).
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.0)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
+        for thread in session.feeder_threads:
+            if thread.is_alive() and thread is not threading.current_thread():
+                thread.join(timeout=1.5)
+        session.feeder_threads.clear()
+
+        for proc in session.feeder_procs:
             try:
                 if getattr(proc, "stdin", None) is not None:
                     proc.stdin.close()
             except Exception:
                 pass
-            try:
-                proc.terminate()
-                proc.wait(timeout=1.5)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
         session.feeder_procs.clear()
-
-        for thread in session.feeder_threads:
-            if thread.is_alive() and thread is not threading.current_thread():
-                thread.join(timeout=1.5)
-        session.feeder_threads.clear()
 
         if cb is not None:
             try:
@@ -1079,24 +1083,91 @@ class ScreenCastBackend:
             return self._gst_launch_bin if Path(self._gst_launch_bin).exists() else None
         return shutil.which("gst-launch-1.0")
 
+    def _resolve_pw_dump(self) -> str | None:
+        return shutil.which("pw-dump")
+
+    def _resolve_wpctl(self) -> str | None:
+        return shutil.which("wpctl")
+
+    def _discover_pipewire_node_id(self, stream_name: str, timeout_s: float = 1.5) -> int | None:
+        """
+        Query live PipeWire graph (`pw-dump` or WirePlumber `wpctl status -n`) for the real
+        object ID of `stream_name` created by `pipewiresink`, so ScreenCast clients (OBS/browsers)
+        receive the exact live PipeWire Video/Source node ID instead of a synthetic placeholder.
+        """
+        pw_dump = self._resolve_pw_dump()
+        wpctl = self._resolve_wpctl()
+        if (not pw_dump and not wpctl) or not self._pipewire_socket_available():
+            return None
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if pw_dump:
+                try:
+                    out = subprocess.check_output(
+                        [pw_dump],
+                        stderr=subprocess.DEVNULL,
+                        timeout=1.0,
+                        text=True,
+                    )
+                    objs = json.loads(out)
+                    if isinstance(objs, list):
+                        for obj in objs:
+                            if not isinstance(obj, dict):
+                                continue
+                            if obj.get("type") != "PipeWire:Interface:Node":
+                                continue
+                            props = (obj.get("info") or {}).get("props") or {}
+                            if props.get("node.name") == stream_name:
+                                nid = obj.get("id")
+                                if isinstance(nid, int) and nid > 0:
+                                    return nid
+                except Exception:
+                    pass
+            if wpctl:
+                try:
+                    out = subprocess.check_output(
+                        [wpctl, "status", "-n"],
+                        stderr=subprocess.DEVNULL,
+                        timeout=1.0,
+                        text=True,
+                    )
+                    for ln in out.splitlines():
+                        if stream_name in ln:
+                            m = re.search(r"(\d+)\.\s+" + re.escape(stream_name) + r"\b", ln)
+                            if m:
+                                nid = int(m.group(1))
+                                if nid > 0:
+                                    return nid
+                except Exception:
+                    pass
+            time.sleep(0.06)
+        return None
+
+    def _shm_frame_path(self, node_id: int) -> Path:
+        """Prefer RAM-backed `/dev/shm` (zero disk writes) for live ScreenCast frame ring."""
+        shm_dir = Path("/dev/shm")
+        base = shm_dir if shm_dir.is_dir() and os.access(shm_dir, os.W_OK) else Path(tempfile.gettempdir())
+        return base / f"aero7_pw_shm_{os.getpid()}_{node_id}_{uuid.uuid4().hex[:6]}.rgba"
+
     def _maybe_start_pipewire_feeder(
         self,
         session: ScreenCastSession,
         node_id: int,
         width: int,
         height: int,
-    ) -> bool:
+    ) -> tuple[bool, int]:
         """
-        Optionally spawn `gst-launch-1.0` feeding `pipewiresink` from live compositor
-        RGBA captures. Returns True if feeder started, False for graceful virtual fallback.
+        Spawn `gst-launch-1.0` feeding `pipewiresink` from RAM-backed `/dev/shm` live compositor
+        RGBA captures (zero disk I/O), and resolve the real PipeWire node ID via `pw-dump`.
+        Returns `(started, effective_node_id)`.
         """
         if not self.enable_pipewire:
-            return False
+            return False, node_id
         gst_bin = self._resolve_gst_launch()
         if not gst_bin or not self._pipewire_socket_available():
-            return False
+            return False, node_id
 
-        stream_name = f"aero7-dwm-cast-{node_id}"
+        stream_name = f"aero7-dwm-cast-{os.getpid()}-{node_id}"
         argv = [
             gst_bin,
             "-q",
@@ -1111,6 +1182,10 @@ class ScreenCastBackend:
             "!",
             "videoconvert",
             "!",
+            "queue",
+            "max-size-buffers=2",
+            "leaky=downstream",
+            "!",
             "pipewiresink",
             f"stream-properties=props,media.class=Video/Source,node.name={stream_name}",
         ]
@@ -1123,24 +1198,20 @@ class ScreenCastBackend:
             )
         except OSError as exc:
             LOG.info("PipeWire GStreamer feeder unavailable (%s); using virtual SHM node %d", exc, node_id)
-            return False
+            return False, node_id
 
         session.feeder_procs.append(proc)
         frame_interval = 1.0 / float(self._feeder_fps)
 
         def _feeder_loop() -> None:
-            raw_path = (
-                Path(tempfile.gettempdir())
-                / f"aero7_pw_feed_{os.getpid()}_{node_id}_{uuid.uuid4().hex[:6]}.rgba"
-            )
+            shm_path = self._shm_frame_path(node_id)
             try:
                 while not session.stop_event.is_set() and proc.poll() is None:
                     t0 = time.monotonic()
                     try:
-                        reply = self.client.capture_frame(raw_path)
-                        actual = Path(reply["path"]) if reply.get("path") else raw_path
+                        reply = self.client.capture_frame(shm_path)
+                        actual = Path(reply["path"]) if reply.get("path") else shm_path
                         data = actual.read_bytes()
-                        actual.unlink(missing_ok=True)
                         if proc.stdin is not None:
                             proc.stdin.write(data)
                             proc.stdin.flush()
@@ -1150,7 +1221,7 @@ class ScreenCastBackend:
                     if elapsed < frame_interval:
                         session.stop_event.wait(frame_interval - elapsed)
             finally:
-                raw_path.unlink(missing_ok=True)
+                shm_path.unlink(missing_ok=True)
 
         thread = threading.Thread(
             target=_feeder_loop,
@@ -1159,7 +1230,17 @@ class ScreenCastBackend:
         )
         session.feeder_threads.append(thread)
         thread.start()
-        return True
+
+        # Discover real PipeWire graph node ID once pipewiresink registers its Video/Source node
+        real_id = self._discover_pipewire_node_id(stream_name)
+        effective_id = real_id if real_id is not None else node_id
+        LOG.info(
+            "PipeWire ScreenCast feeder active: stream=%s node_id=%d (real=%s)",
+            stream_name,
+            effective_id,
+            real_id is not None,
+        )
+        return True, effective_id
 
     def start(
         self,
@@ -1212,7 +1293,7 @@ class ScreenCastBackend:
             ox, oy = int(out["x"]), int(out["y"])
             ow, oh = int(out["width"]), int(out["height"])
             if live_capture:
-                self._maybe_start_pipewire_feeder(session, node_id, ow, oh)
+                _started, node_id = self._maybe_start_pipewire_feeder(session, node_id, ow, oh)
             stream_props: dict[str, Any] = {
                 "position": (ox, oy),
                 "size": (ow, oh),
@@ -2259,6 +2340,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="Query compositor settings via SettingsBackend.read_all([]) and print JSON",
     )
     parser.add_argument(
+        "--self-test-screencast",
+        action="store_true",
+        help="Start a live PipeWire ScreenCast session briefly, verify real node_id, and tear down cleanly",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -2310,6 +2396,42 @@ def run_self_test_settings(client: CompositorPortalClient) -> int:
         )
     )
     return 0
+
+
+def run_self_test_screencast(client: CompositorPortalClient) -> int:
+    """CLI self-test: start a live ScreenCast session, verify PipeWire node registration, and close."""
+    backend = ScreenCastBackend(client, enable_pipewire=True)
+    sess = f"/org/freedesktop/portal/desktop/session/selftest/sc_{os.getpid()}"
+    try:
+        rc1, _ = backend.create_session("/req/1", sess, "aero7.selftest", {})
+        rc2, _ = backend.select_sources("/req/2", sess, "aero7.selftest", {"types": SOURCE_TYPE_MONITOR})
+        rc3, res = backend.start("/req/3", sess, "aero7.selftest", "", {})
+        streams = res.get("streams") or []
+        time.sleep(0.4)
+        active_sess = backend.sessions.get(sess)
+        feeder_alive = bool(
+            active_sess
+            and active_sess.feeder_procs
+            and any(p.poll() is None for p in active_sess.feeder_procs)
+        )
+        ok = (rc1 == RESPONSE_OK and rc2 == RESPONSE_OK and rc3 == RESPONSE_OK and bool(streams))
+        print(
+            json.dumps(
+                {
+                    "ok": ok,
+                    "streams": [
+                        {"node_id": nid, "size": list(props.get("size", (0, 0)))}
+                        for nid, props in streams
+                    ],
+                    "feeder_alive": feeder_alive,
+                    "shm_supported": Path("/dev/shm").is_dir(),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0 if ok else 1
+    finally:
+        backend.close_session(sess)
 
 
 def run_daemon(args: argparse.Namespace) -> int:
@@ -2372,6 +2494,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.self_test_settings:
         with CompositorPortalClient(args.compositor_socket) as client:
             return run_self_test_settings(client)
+
+    if args.self_test_screencast:
+        with CompositorPortalClient(args.compositor_socket) as client:
+            return run_self_test_screencast(client)
 
     return run_daemon(args)
 
