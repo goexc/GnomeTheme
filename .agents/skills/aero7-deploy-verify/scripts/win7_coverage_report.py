@@ -272,14 +272,17 @@ def print_text_report(summary: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[4]
     default_matrix = repo_root / "docs" / "win7_aero_matrix.json"
+    v2_matrix = repo_root / "docs" / "win7_aero_matrix_v2.json"
 
     parser = argparse.ArgumentParser(description="Validate and score Win7 Aero Glass coverage matrix.")
-    parser.add_argument("--matrix", type=Path, default=default_matrix, help="Path to win7_aero_matrix.json")
+    parser.add_argument("--matrix", type=Path, default=None, help="Path to win7_aero_matrix*.json")
+    parser.add_argument("--v2", action="store_true", help="Use the 150-item 99.99%% fidelity matrix (docs/win7_aero_matrix_v2.json)")
     parser.add_argument("--json", action="store_true", help="Output summary as JSON")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero on any schema validation error")
     args = parser.parse_args(argv)
 
-    data = load_matrix(args.matrix)
+    matrix_path = args.matrix if args.matrix is not None else (v2_matrix if args.v2 else default_matrix)
+    data = load_matrix(matrix_path)
     errors = validate_matrix(data)
     if errors:
         for e in errors:

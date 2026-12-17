@@ -3,6 +3,8 @@ dist/
 build/
 local-assets/
 extracted/
+os/
+*.iso
 *.tar.gz
 *.zip
 

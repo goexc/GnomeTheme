@@ -33,6 +33,7 @@ Expected optional directory layout inside `local-assets/`:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -339,6 +340,43 @@ def rebuild_icon_theme_index(icon_root: Path, overridden_pngs: set[tuple[str, st
     return removed_svgs
 
 
+def apply_local_atlas_overrides(local_assets: Path, dist: Path) -> int:
+    """
+    Merge local gitignored BYOA `local-assets/atlas/` sprites over clean-room `dist/atlas/`,
+    preserving clean-room entries in `atlas.json` for any sprite not present in BYOA.
+    """
+    atlas_src = local_assets / "atlas"
+    atlas_dst = dist / "atlas"
+    if not atlas_src.is_dir():
+        return 0
+    atlas_dst.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for item in sorted(atlas_src.iterdir()):
+        if item.is_file() and item.name != "atlas.json":
+            target = atlas_dst / item.name
+            if target.exists():
+                _make_writable(target)
+            shutil.copy2(item, target)
+            _make_writable(target)
+            copied += 1
+
+    src_manifest_path = atlas_src / "atlas.json"
+    dst_manifest_path = atlas_dst / "atlas.json"
+    if src_manifest_path.is_file():
+        src_man = json.loads(src_manifest_path.read_text(encoding="utf-8"))
+        if dst_manifest_path.is_file():
+            dst_man = json.loads(dst_manifest_path.read_text(encoding="utf-8"))
+        else:
+            dst_man = {"schema_version": "1.0.0", "source_mode": "clean-room", "dpi_baseline": 120, "sprites": {}}
+        dst_sprites = dst_man.setdefault("sprites", {})
+        for k, v in src_man.get("sprites", {}).items():
+            dst_sprites[k] = v
+        if copied > 0:
+            dst_man["source_mode"] = "hybrid-byoa"
+        _write_lf(dst_manifest_path, json.dumps(dst_man, ensure_ascii=False, indent=2) + "\n")
+    return copied
+
+
 def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) -> None:
     if not dist.exists():
         raise SystemExit("[ERROR] dist/ does not exist. Run 'python3 src/scripts/build.py' first.")
@@ -427,6 +465,15 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
         branding_copied = len(merge_tree(branding_src, dist / "apps" / "shutdown" / "assets"))
         total += branding_copied
 
+    dwm_skin_src = local_assets / "dwm"
+    dwm_skin_copied = 0
+    if dwm_skin_src.is_dir():
+        dwm_skin_copied = len(merge_tree(dwm_skin_src, dist / "byoa-dwm"))
+        total += dwm_skin_copied
+
+    atlas_copied = apply_local_atlas_overrides(local_assets, dist)
+    total += atlas_copied
+
     msg = f"[Aero7-Glass] Merged {total} local override file(s) into {dist.name}/ (gitignored)."
     if overridden_pngs:
         msg += f" Registered {len(overridden_pngs)} native PNG icon(s); cleared {removed_svgs} shadowed SVG(s) & updated index.theme."
@@ -447,6 +494,8 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
         msg += f" Overrode {sounds_copied} sound theme file(s) across {media_stats['sound_schemes_overridden']} scheme(s)."
     if avatars_copied:
         msg += f" Merged {avatars_copied} user avatar(s) into avatars/."
+    if atlas_copied:
+        msg += f" Overlaid {atlas_copied} BYOA AeroThemeAtlas sprite(s) into atlas/."
     print(msg)
 
 

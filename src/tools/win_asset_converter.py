@@ -2443,6 +2443,8 @@ def convert_windows_assets(
             "Windows/System32",
             "Windows/Branding/Basebrd",
             "Branding/Basebrd",
+            "Windows/Resources/Themes/Aero",
+            "Resources/Themes/Aero",
             "Windows",
             "Internet Explorer",
             "Program Files/Internet Explorer",
@@ -2458,6 +2460,7 @@ def convert_windows_assets(
             windows_dir / "SystemResources",
             windows_dir / "System32",
             windows_dir / "Branding" / "Basebrd",
+            windows_dir / "Resources" / "Themes" / "Aero",
             windows_dir,
             windows_dir.parent / "Program Files" / "Internet Explorer",
             windows_dir.parent / "Program Files" / "Windows Photo Viewer",
@@ -2564,7 +2567,7 @@ def convert_windows_assets(
     # Extract authentic Windows 7 Aero Navigation Bar bitmaps from ExplorerFrame.dll(.mun)
     if include_ui:
         # Clean managed output directories before regenerating so partial re-runs leave zero stale files
-        for managed_sub in ("ui", "tray", "logon"):
+        for managed_sub in ("ui", "tray", "logon", "dwm"):
             managed_dir = out_dir / managed_sub
             if managed_dir.exists():
                 _rmtree_force(managed_dir)
@@ -2676,9 +2679,53 @@ def convert_windows_assets(
                 orb_out.mkdir(parents=True, exist_ok=True)
                 for st_idx, st_name in enumerate(("normal", "hover", "active")):
                     sl = orows[st_idx * frame_h : (st_idx + 1) * frame_h]
-                    (orb_out / f"start-orb-{st_name}.png").write_bytes(encode_rgba_png(ow, frame_h, sl))
+                    orb_png = encode_rgba_png(ow, frame_h, sl)
+                    (orb_out / f"start-orb-{st_name}.png").write_bytes(orb_png)
+                    dwm_out = out_dir / "dwm"
+                    dwm_out.mkdir(parents=True, exist_ok=True)
+                    (dwm_out / f"start-orb-{st_name}.png").write_bytes(orb_png)
                     extracted_ui_bitmaps += 1
                 break
+
+        # Extract optional local BYOA DWM screen-space glass reflection map from aero.msstyles STREAM #971
+        # (crops the organic 60-deg diagonal reflection region and normalizes alpha to 0..255 for aero7-dwm)
+        ms_reader = get_reader("aero.msstyles")
+        if ms_reader:
+            stream_png = ms_reader.extract_named_resource("STREAM", 971)
+            if stream_png and stream_png[:8] == b"\x89PNG\r\n\x1a\n":
+                s_rgba = decode_png_to_rgba(stream_png)
+                if s_rgba:
+                    sw, sh, srows = s_rgba
+                    rx0, ry0 = 555, 0
+                    rx1, ry1 = min(sw, 1357), min(sh, 604)
+                    if rx1 > rx0 + 128 and ry1 > ry0 + 128:
+                        rw = rx1 - rx0
+                        rh = ry1 - ry0
+                        max_a = 1
+                        for y in range(ry0, ry1):
+                            row = srows[y]
+                            for x in range(rx0, rx1):
+                                av = row[x * 4 + 3]
+                                if av > max_a:
+                                    max_a = av
+                        norm_rows: list[bytes] = []
+                        for y in range(ry0, ry1):
+                            src_row = srows[y]
+                            out_row = bytearray(rw * 4)
+                            for x in range(rw):
+                                off = (rx0 + x) * 4
+                                r, g, b, a = src_row[off : off + 4]
+                                na = min(255, (a * 255 + max_a // 2) // max_a) if a > 0 else 0
+                                dst_off = x * 4
+                                out_row[dst_off] = r
+                                out_row[dst_off + 1] = g
+                                out_row[dst_off + 2] = b
+                                out_row[dst_off + 3] = na
+                            norm_rows.append(bytes(out_row))
+                        dwm_out = out_dir / "dwm"
+                        dwm_out.mkdir(parents=True, exist_ok=True)
+                        (dwm_out / "reflection.png").write_bytes(encode_rgba_png(rw, rh, norm_rows))
+                        extracted_ui_bitmaps += 1
 
             # Start Menu floating crystal avatar frame (explorer.exe RT_BITMAP #7016 128x128 -> #7015/#7014/#7013)
             frame_rgba: tuple[int, int, list[bytes]] | None = None
@@ -3212,14 +3259,198 @@ def convert_windows_assets(
     }
 
 
+def _slice_vertical_png_frames(png_bytes: bytes, frame_count: int) -> list[tuple[int, int, bytes]]:
+    """Slice a vertically stacked RGBA PNG (e.g. explorer.exe 66x198 3-state Start Orb) into N PNGs."""
+    dec = decode_png_to_rgba(png_bytes)
+    if not dec or frame_count <= 0:
+        return []
+    w, h, rgba = dec
+    fh = h // frame_count
+    if fh <= 0 or w <= 0:
+        return []
+    out: list[tuple[int, int, bytes]] = []
+    stride = w * 4
+    for idx in range(frame_count):
+        y0 = idx * fh
+        sub = rgba[y0 * stride : (y0 + fh) * stride]
+        out.append((w, fh, encode_rgba_png(w, fh, sub)))
+    return out
+
+
+def compile_byoa_atlas(
+    source_dir: Path | None,
+    out_dir: Path = DEFAULT_OUT,
+    windows_dir: Path = Path("C:/Windows"),
+) -> dict[str, Any]:
+    """
+    Compile local gitignored BYOA AeroThemeAtlas (`local-assets/atlas/atlas.json` + PNGs)
+    from the user's local Windows 7 `aero.msstyles`, `explorer.exe`, and converted tray/avatar
+    sprites. Any missing resource is safely omitted so runtime merges keep clean-room fallbacks.
+    """
+    atlas_dir = out_dir / "atlas"
+    atlas_dir.mkdir(parents=True, exist_ok=True)
+    sprites: dict[str, dict[str, Any]] = {}
+    extracted = 0
+
+    def record(
+        key: str,
+        filename: str,
+        png_bytes: bytes,
+        *,
+        nine_slice: list[int] | None = None,
+        frames: int = 1,
+        src_desc: str = "byoa",
+    ) -> None:
+        nonlocal extracted
+        if not png_bytes or not png_bytes.startswith(PNG_MAGIC):
+            return
+        w, h = png_dimensions(png_bytes)
+        if w <= 0 or h <= 0:
+            return
+        target = atlas_dir / filename
+        if target.exists():
+            _make_writable(target)
+        target.write_bytes(png_bytes)
+        _make_writable(target)
+        sprites[key] = {
+            "file": filename,
+            "width": w,
+            "height": h,
+            "frames": frames,
+            "nine_slice": nine_slice or [0, 0, 0, 0],
+            "origin": "byoa",
+            "source_ref": src_desc,
+        }
+        extracted += 1
+
+    # 1. Native 3-state Start Orb (prefer Win7 125% BITMAP 6802 66x198, fallback 6801 54x162 or start-orb/)
+    bin_search_dirs: list[Path] = []
+    if source_dir is not None:
+        bin_search_dirs.extend([source_dir / "Windows", source_dir / "Windows" / "System32", source_dir])
+    bin_search_dirs.extend([windows_dir, windows_dir / "System32"])
+    explorer_bin = resolve_binary("explorer.exe", bin_search_dirs)
+    orb_done = False
+    if explorer_bin is not None:
+        try:
+            pe_exp = PEResourceReader(explorer_bin)
+            for bmp_id in (6802, 6806, 6801, 6805):
+                raw_png = pe_exp.extract_bitmap_png(bmp_id)
+                if raw_png:
+                    frames = _slice_vertical_png_frames(raw_png, 3)
+                    if len(frames) == 3 and frames[0][0] >= 48 and frames[0][1] >= 48:
+                        for key, fname, fpng in (
+                            ("start_orb_normal", "start_orb_normal.png", frames[0][2]),
+                            ("start_orb_hover", "start_orb_hover.png", frames[1][2]),
+                            ("start_orb_pressed", "start_orb_pressed.png", frames[2][2]),
+                        ):
+                            record(key, fname, fpng, src_desc=f"explorer.exe:BITMAP/{bmp_id}")
+                        orb_done = True
+                        break
+        except OSError:
+            pass
+    if not orb_done:
+        for key, src_name, dst_name in (
+            ("start_orb_normal", "start-orb-normal.png", "start_orb_normal.png"),
+            ("start_orb_hover", "start-orb-hover.png", "start_orb_hover.png"),
+            ("start_orb_pressed", "start-orb-active.png", "start_orb_pressed.png"),
+        ):
+            cand = out_dir / "start-orb" / src_name
+            if cand.is_file():
+                record(key, dst_name, cand.read_bytes(), src_desc=f"local-assets/start-orb/{src_name}")
+
+    # 2. aero.msstyles STREAM (DWM master atlas) + Reflection + Taskbar Tile Strip (IMAGE_1014)
+    msstyles_path: Path | None = None
+    search_roots = [r for r in (source_dir, windows_dir) if r is not None and r.exists()]
+    for root in search_roots:
+        for rel_dir, fname in (
+            ("Windows/Resources/Themes/Aero", "aero.msstyles"),
+            ("Resources/Themes/Aero", "aero.msstyles"),
+            ("", "aero.msstyles"),
+        ):
+            cand = _resolve_relative_dir_ci(root, rel_dir) if rel_dir else root
+            if cand is not None:
+                f = _find_file_ci(cand, fname)
+                if f is not None and f.is_file():
+                    msstyles_path = f
+                    break
+        if msstyles_path is not None:
+            break
+
+    if msstyles_path is not None:
+        try:
+            pe_ms = PEResourceReader(msstyles_path)
+            # STREAM master DWM atlas (typically STREAM/971 1357x780 in Win7 SP1 aero.msstyles)
+            for rtype, is_dir, type_off in pe_ms._read_dir_entries(pe_ms.rsrc_raw):
+                if not is_dir:
+                    continue
+                tname = str(rtype).upper()
+                if tname == "STREAM":
+                    for key_id, idir, off in pe_ms._read_dir_entries(type_off):
+                        if not idir:
+                            continue
+                        raw = pe_ms._extract_first_leaf(off)
+                        if raw and raw.startswith(PNG_MAGIC):
+                            w, h = png_dimensions(raw)
+                            if w >= 800 and h >= 400:
+                                record("dwm_atlas", "dwm_atlas.png", raw, src_desc=f"aero.msstyles:STREAM/{key_id}")
+                                break
+                elif tname == "IMAGE":
+                    # Map verified Win7 SP1 aero.msstyles IMAGE IDs with dimension fingerprints
+                    for img_id, spec in (
+                        (1014, ("taskbar_tile_strip", "taskbar_tile_strip.png", (48, 200), [6, 6, 6, 6], 10)),
+                        (899, ("reflection", "reflection.png", (200, 32), [0, 0, 0, 0], 1)),
+                    ):
+                        raw = pe_ms.extract_named_resource("IMAGE", img_id)
+                        if raw and raw.startswith(PNG_MAGIC):
+                            w, h = png_dimensions(raw)
+                            min_w, min_h = spec[2]
+                            if w >= min_w and h >= min_h:
+                                record(
+                                    spec[0],
+                                    spec[1],
+                                    raw,
+                                    nine_slice=spec[3],
+                                    frames=spec[4],
+                                    src_desc=f"aero.msstyles:IMAGE/{img_id}",
+                                )
+        except OSError:
+            pass
+
+    # 3. User Avatar Crystal Frame + White-Glyph Tray Sprites from existing BYOA outputs
+    av_frame = out_dir / "start-orb" / "user-avatar-frame.png"
+    if av_frame.is_file():
+        record("user_avatar_frame", "user_avatar_frame.png", av_frame.read_bytes(), nine_slice=[10, 10, 10, 10], src_desc="local-assets/start-orb/user-avatar-frame.png")
+
+    for key, fname, cands in (
+        ("tray_action_center", "tray_action_center.png", ("tray-action-center@2x.png", "tray-action-center.png")),
+        ("tray_network_wired", "tray_network_wired.png", ("tray-network@2x.png", "tray-network.png")),
+        ("tray_volume_high", "tray_volume_high.png", ("tray-volume@2x.png", "tray-volume.png")),
+    ):
+        for cname in cands:
+            cpath = out_dir / "tray" / cname
+            if cpath.is_file():
+                record(key, fname, cpath.read_bytes(), src_desc=f"local-assets/tray/{cname}")
+                break
+
+    manifest = {
+        "schema_version": "1.0.0",
+        "source_mode": "byoa",
+        "dpi_baseline": 120,
+        "sprites": sprites,
+    }
+    _write_lf(atlas_dir / "atlas.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+    return {"compiled_atlas_sprites": extracted, "atlas_dir": str(atlas_dir), "sprites": sorted(sprites.keys())}
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Convert Windows PE icons, UI nav bitmaps & system cursors to Linux local-assets/")
+    parser = argparse.ArgumentParser(description="Convert Windows PE icons, UI nav bitmaps, DWM atlas & system cursors to Linux local-assets/")
     parser.add_argument("--source", type=Path, default=None, help="Directory containing Windows DLLs & Cursors (default: local C:\\Windows)")
     parser.add_argument("--windows-dir", type=Path, default=Path("C:/Windows"), help="Windows installation directory (default: C:/Windows)")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output BYOA directory (default: local-assets/)")
     parser.add_argument("--no-cursors", action="store_true", help="Skip .cur/.ani -> XCursor conversion")
     parser.add_argument("--cursors-only", action="store_true", help="Convert only Windows cursors without touching local-assets/icons/ or ui/")
     parser.add_argument("--ui-only", action="store_true", help="Extract only ExplorerFrame.dll navigation UI bitmaps into local-assets/ui/nav-bar/")
+    parser.add_argument("--compile-atlas", action="store_true", help="Compile only local-assets/atlas/ (BYOA aero.msstyles + explorer.exe Start Orb + tray sprites)")
     parser.add_argument(
         "--cursor-scheme",
         type=str,
@@ -3228,6 +3459,11 @@ def main() -> None:
     )
     parser.add_argument("--inspect-dir", type=Path, default=None, help="Optional directory to save one largest PNG per mapped icon for visual verification")
     args = parser.parse_args()
+
+    if args.compile_atlas:
+        ares = compile_byoa_atlas(args.source, out_dir=args.out, windows_dir=args.windows_dir)
+        print(f"[WinConverter] Compiled {ares['compiled_atlas_sprites']} BYOA atlas sprite(s) -> {ares['atlas_dir']} ({', '.join(ares['sprites'])}).")
+        return
 
     inc_icons = not args.cursors_only and not args.ui_only
     inc_ui = not args.cursors_only
@@ -3243,6 +3479,11 @@ def main() -> None:
         cursor_scheme=args.cursor_scheme,
         inspect_dir=args.inspect_dir,
     )
+    if inc_ui:
+        ares = compile_byoa_atlas(args.source, out_dir=args.out, windows_dir=args.windows_dir)
+        res["compiled_atlas_sprites"] = ares["compiled_atlas_sprites"]
+        if ares["compiled_atlas_sprites"]:
+            print(f"[WinConverter] Compiled {ares['compiled_atlas_sprites']} BYOA atlas sprite(s) -> {ares['atlas_dir']}.")
     if inc_icons:
         print(f"[WinConverter] Extracted {res['extracted_icons']} icon groups ({res['written_icon_files']} multi-size PNGs).")
     if inc_ui:

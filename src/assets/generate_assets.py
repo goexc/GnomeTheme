@@ -22,6 +22,10 @@ _ASSETS_DIR = str(Path(__file__).resolve().parent)
 if _ASSETS_DIR not in sys.path:
     sys.path.insert(0, _ASSETS_DIR)
 
+from generators.atlas import (  # noqa: E402
+    ATLAS_SCHEMA_VERSION,
+    generate_atlas_assets,
+)
 from generators.cursors_sounds import (  # noqa: E402
     AERO7_CURSOR_THEME_IDS,
     AERO7_CURSOR_THEMES,
@@ -66,6 +70,7 @@ from generators.wallpapers_avatars import (  # noqa: E402
 )
 
 __all__ = [
+    "ATLAS_SCHEMA_VERSION",
     "AERO7_CURSOR_THEME_IDS",
     "AERO7_CURSOR_THEMES",
     "ALL_SOUND_SCHEMES",
@@ -78,6 +83,7 @@ __all__ = [
     "THEME_WALLPAPER_IDS",
     "generate_all_assets",
     "generate_all_cursor_themes",
+    "generate_atlas_assets",
     "generate_cursor_theme",
     "generate_fallback_avatars",
     "generate_icon_theme_and_extension_assets",
@@ -139,6 +145,7 @@ def generate_all_assets(
 
     generate_fallback_avatars(dist_dir / "avatars")
     generate_logon_assets(dist_dir)
+    generate_atlas_assets(dist_dir / "atlas")
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

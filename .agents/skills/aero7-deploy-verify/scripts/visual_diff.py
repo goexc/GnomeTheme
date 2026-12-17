@@ -22,6 +22,383 @@ from typing import Any
 
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 
+# Precomputed sRGB [0..255] -> linear light [0..1] LUT for fast CIEDE2000 computation
+_SRGB_TO_LIN: tuple[float, ...] = tuple(
+    (v / 255.0) / 12.92 if (v / 255.0) <= 0.04045 else (((v / 255.0) + 0.055) / 1.055) ** 2.4
+    for v in range(256)
+)
+
+
+def rgb_to_lab(r: int, g: int, b: int) -> tuple[float, float, float]:
+    """Convert 8-bit sRGB pixel to CIE L*a*b* (D65 illuminant, 2-degree observer)."""
+    rl = _SRGB_TO_LIN[r]
+    gl = _SRGB_TO_LIN[g]
+    bl = _SRGB_TO_LIN[b]
+    # sRGB D65 -> CIE XYZ normalized by reference white (0.95047, 1.00000, 1.08883)
+    x = (0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl) / 0.95047
+    y = (0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl) / 1.00000
+    z = (0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl) / 1.08883
+
+    eps = 216.0 / 24389.0
+    kap = 24389.0 / 27.0
+    fx = x ** (1.0 / 3.0) if x > eps else (kap * x + 16.0) / 116.0
+    fy = y ** (1.0 / 3.0) if y > eps else (kap * y + 16.0) / 116.0
+    fz = z ** (1.0 / 3.0) if z > eps else (kap * z + 16.0) / 116.0
+    return (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+
+
+def delta_e2000_lab(lab1: tuple[float, float, float], lab2: tuple[float, float, float]) -> float:
+    """Standard CIEDE2000 perceptual color difference (kL = kC = kH = 1.0)."""
+    l1, a1, b1 = lab1
+    l2, a2, b2 = lab2
+    c1 = math.hypot(a1, b1)
+    c2 = math.hypot(a2, b2)
+    c_bar = 0.5 * (c1 + c2)
+    c_bar7 = c_bar ** 7
+    g = 0.5 * (1.0 - math.sqrt(c_bar7 / (c_bar7 + 25.0 ** 7))) if c_bar > 1e-12 else 0.0
+
+    a1p = (1.0 + g) * a1
+    a2p = (1.0 + g) * a2
+    c1p = math.hypot(a1p, b1)
+    c2p = math.hypot(a2p, b2)
+
+    h1p = (math.degrees(math.atan2(b1, a1p)) % 360.0) if c1p > 1e-12 else 0.0
+    h2p = (math.degrees(math.atan2(b2, a2p)) % 360.0) if c2p > 1e-12 else 0.0
+
+    dl_p = l2 - l1
+    dc_p = c2p - c1p
+    if c1p * c2p < 1e-12:
+        dh_p = 0.0
+    else:
+        diff_h = h2p - h1p
+        if abs(diff_h) <= 180.0:
+            dh_p = diff_h
+        elif diff_h > 180.0:
+            dh_p = diff_h - 360.0
+        else:
+            dh_p = diff_h + 360.0
+    d_big_h = 2.0 * math.sqrt(c1p * c2p) * math.sin(math.radians(dh_p * 0.5))
+
+    l_bar_p = 0.5 * (l1 + l2)
+    c_bar_p = 0.5 * (c1p + c2p)
+    if c1p * c2p < 1e-12:
+        h_bar_p = h1p + h2p
+    else:
+        abs_dh = abs(h1p - h2p)
+        if abs_dh <= 180.0:
+            h_bar_p = 0.5 * (h1p + h2p)
+        elif (h1p + h2p) < 360.0:
+            h_bar_p = 0.5 * (h1p + h2p + 360.0)
+        else:
+            h_bar_p = 0.5 * (h1p + h2p - 360.0)
+
+    t = (
+        1.0
+        - 0.17 * math.cos(math.radians(h_bar_p - 30.0))
+        + 0.24 * math.cos(math.radians(2.0 * h_bar_p))
+        + 0.32 * math.cos(math.radians(3.0 * h_bar_p + 6.0))
+        - 0.20 * math.cos(math.radians(4.0 * h_bar_p - 63.0))
+    )
+    d_theta = 30.0 * math.exp(-(((h_bar_p - 275.0) / 25.0) ** 2))
+    c_bar_p7 = c_bar_p ** 7
+    r_c = 2.0 * math.sqrt(c_bar_p7 / (c_bar_p7 + 25.0 ** 7)) if c_bar_p > 1e-12 else 0.0
+    l_term = (l_bar_p - 50.0) ** 2
+    s_l = 1.0 + (0.015 * l_term) / math.sqrt(20.0 + l_term)
+    s_c = 1.0 + 0.045 * c_bar_p
+    s_h = 1.0 + 0.015 * c_bar_p * t
+    r_t = -math.sin(math.radians(2.0 * d_theta)) * r_c
+
+    rl = dl_p / s_l
+    rc = dc_p / s_c
+    rh = d_big_h / s_h
+    return math.sqrt(max(0.0, rl * rl + rc * rc + rh * rh + r_t * rc * rh))
+
+
+def delta_e2000_rgb(rgb1: tuple[int, int, int], rgb2: tuple[int, int, int]) -> float:
+    """Compute CIEDE2000 directly between two 8-bit sRGB tuples."""
+    if rgb1 == rgb2:
+        return 0.0
+    return delta_e2000_lab(rgb_to_lab(*rgb1), rgb_to_lab(*rgb2))
+
+
+def _luma_plane(img: RgbImage) -> list[float]:
+    d = img.data
+    n = img.w * img.h
+    out = [0.0] * n
+    for p in range(n):
+        i = p * 3
+        out[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]
+    return out
+
+
+def _downsample_luma_2x(plane: list[float], w: int, h: int) -> tuple[list[float], int, int]:
+    nw, nh = max(1, w // 2), max(1, h // 2)
+    out = [0.0] * (nw * nh)
+    for y in range(nh):
+        y0 = y * 2
+        y1 = min(h - 1, y0 + 1)
+        r0 = y0 * w
+        r1 = y1 * w
+        dr = y * nw
+        for x in range(nw):
+            x0 = x * 2
+            x1 = min(w - 1, x0 + 1)
+            out[dr + x] = 0.25 * (plane[r0 + x0] + plane[r0 + x1] + plane[r1 + x0] + plane[r1 + x1])
+    return out, nw, nh
+
+
+def _ssim_plane(a: list[float], b: list[float], w: int, h: int) -> float:
+    """Compute luminance SSIM on [0..255] planes using 8x8 windows."""
+    win = min(8, w, h)
+    if win < 2:
+        return 1.0
+    step = 4 if (w * h >= 120_000) else (2 if (w * h >= 16_000) else 1)
+    c1 = (0.01 * 255.0) ** 2
+    c2 = (0.03 * 255.0) ** 2
+    inv_n = 1.0 / (win * win)
+    ssim_sum = 0.0
+    count = 0
+
+    for y in range(0, h - win + 1, step):
+        for x in range(0, w - win + 1, step):
+            sa = sb = saa = sbb = sab = 0.0
+            for wy in range(y, y + win):
+                row_off = wy * w + x
+                for wx in range(row_off, row_off + win):
+                    va = a[wx]
+                    vb = b[wx]
+                    sa += va
+                    sb += vb
+                    saa += va * va
+                    sbb += vb * vb
+                    sab += va * vb
+            ma = sa * inv_n
+            mb = sb * inv_n
+            va_var = max(0.0, saa * inv_n - ma * ma)
+            vb_var = max(0.0, sbb * inv_n - mb * mb)
+            cov = sab * inv_n - ma * mb
+            num = (2.0 * ma * mb + c1) * (2.0 * cov + c2)
+            den = (ma * ma + mb * mb + c1) * (va_var + vb_var + c2)
+            ssim_sum += num / den if den > 1e-12 else 1.0
+            count += 1
+    return ssim_sum / max(1, count)
+
+
+def compute_ssim_metrics(img_w: RgbImage, img_a: RgbImage) -> dict[str, float]:
+    """Compute single-scale SSIM and 3-scale MS-SSIM in pure Python stdlib."""
+    cw, ch = min(img_w.w, img_a.w), min(img_w.h, img_a.h)
+    lw = _luma_plane(img_w.crop(0, 0, cw, ch) if (img_w.w != cw or img_w.h != ch) else img_w)
+    la = _luma_plane(img_a.crop(0, 0, cw, ch) if (img_a.w != cw or img_a.h != ch) else img_a)
+
+    s1 = _ssim_plane(lw, la, cw, ch)
+    scales = [(s1, 0.25)]
+    pw, pa, sw, sh = lw, la, cw, ch
+    for weight in (0.45, 0.30):
+        if sw >= 16 and sh >= 16:
+            prev_w, prev_h = sw, sh
+            pw, sw, sh = _downsample_luma_2x(pw, prev_w, prev_h)
+            pa, _, _ = _downsample_luma_2x(pa, prev_w, prev_h)
+            scales.append((_ssim_plane(pw, pa, sw, sh), weight))
+        else:
+            scales.append((s1, weight))
+    wsum = sum(wt for _, wt in scales)
+    ms_ssim = sum(val * wt for val, wt in scales) / max(1e-9, wsum)
+    return {"ssim": round(s1, 5), "ms_ssim": round(ms_ssim, 5)}
+
+
+def compute_edge_iou(img_w: RgbImage, img_a: RgbImage, threshold: float = 28.0) -> dict[str, float]:
+    """Compute Sobel edge overlap IoU (exact pixel match and +/-1px geometric tolerance)."""
+    cw, ch = min(img_w.w, img_a.w), min(img_w.h, img_a.h)
+    if cw < 3 or ch < 3:
+        return {"edge_iou_exact": 1.0, "edge_iou_1px": 1.0}
+    lw = _luma_plane(img_w.crop(0, 0, cw, ch) if (img_w.w != cw or img_w.h != ch) else img_w)
+    la = _luma_plane(img_a.crop(0, 0, cw, ch) if (img_a.w != cw or img_a.h != ch) else img_a)
+
+    def sobel_mask(plane: list[float]) -> bytearray:
+        m = bytearray(cw * ch)
+        thr = threshold * 4.0
+        for y in range(1, ch - 1):
+            r_up = (y - 1) * cw
+            r_mid = y * cw
+            r_dn = (y + 1) * cw
+            for x in range(1, cw - 1):
+                gx = (
+                    -plane[r_up + x - 1] + plane[r_up + x + 1]
+                    - 2.0 * plane[r_mid + x - 1] + 2.0 * plane[r_mid + x + 1]
+                    - plane[r_dn + x - 1] + plane[r_dn + x + 1]
+                )
+                gy = (
+                    -plane[r_up + x - 1] - 2.0 * plane[r_up + x] - plane[r_up + x + 1]
+                    + plane[r_dn + x - 1] + 2.0 * plane[r_dn + x] + plane[r_dn + x + 1]
+                )
+                if (abs(gx) + abs(gy)) >= thr:
+                    m[r_mid + x] = 1
+        return m
+
+    mw = sobel_mask(lw)
+    ma = sobel_mask(la)
+
+    inter_exact = 0
+    union_exact = 0
+    w_edges = 0
+    a_edges = 0
+    w_hit_1px = 0
+    a_hit_1px = 0
+
+    for y in range(1, ch - 1):
+        row = y * cw
+        for x in range(1, cw - 1):
+            idx = row + x
+            ew = mw[idx]
+            ea = ma[idx]
+            if ew and ea:
+                inter_exact += 1
+            if ew or ea:
+                union_exact += 1
+            if ew:
+                w_edges += 1
+                if (
+                    ea
+                    or ma[idx - 1] or ma[idx + 1]
+                    or ma[idx - cw] or ma[idx + cw]
+                    or ma[idx - cw - 1] or ma[idx - cw + 1]
+                    or ma[idx + cw - 1] or ma[idx + cw + 1]
+                ):
+                    w_hit_1px += 1
+            if ea:
+                a_edges += 1
+                if (
+                    ew
+                    or mw[idx - 1] or mw[idx + 1]
+                    or mw[idx - cw] or mw[idx + cw]
+                    or mw[idx - cw - 1] or mw[idx - cw + 1]
+                    or mw[idx + cw - 1] or mw[idx + cw + 1]
+                ):
+                    a_hit_1px += 1
+
+    if union_exact == 0:
+        return {"edge_iou_exact": 1.0, "edge_iou_1px": 1.0}
+    iou_exact = inter_exact / union_exact
+    denom_1px = w_edges + a_edges - min(w_hit_1px, a_hit_1px)
+    iou_1px = (0.5 * (w_hit_1px + a_hit_1px)) / max(1.0, denom_1px)
+    return {
+        "edge_iou_exact": round(min(1.0, iou_exact), 5),
+        "edge_iou_1px": round(min(1.0, iou_1px), 5),
+    }
+
+
+def compute_image_delta_e2000(img_w: RgbImage, img_a: RgbImage) -> dict[str, float]:
+    """Compute mean/p95 CIEDE2000 and imperceptible pixel share across two aligned RGB images."""
+    cw, ch = min(img_w.w, img_a.w), min(img_w.h, img_a.h)
+    dw = img_w.data if (img_w.w == cw and img_w.h == ch) else img_w.crop(0, 0, cw, ch).data
+    da = img_a.data if (img_a.w == cw and img_a.h == ch) else img_a.crop(0, 0, cw, ch).data
+    total_px = cw * ch
+    # Subsample stride for ultra-large full-2K buffers to stay <1s in pure stdlib Python
+    stride_px = 4 if total_px > 400_000 else (2 if total_px > 120_000 else 1)
+
+    des: list[float] = []
+    de_le_1 = 0
+    de_le_2 = 0
+    sum_de = 0.0
+    for p in range(0, total_px, stride_px):
+        i = p * 3
+        r1, g1, b1 = dw[i], dw[i + 1], dw[i + 2]
+        r2, g2, b2 = da[i], da[i + 1], da[i + 2]
+        if r1 == r2 and g1 == g2 and b1 == b2:
+            de = 0.0
+        else:
+            de = delta_e2000_rgb((r1, g1, b1), (r2, g2, b2))
+        des.append(de)
+        sum_de += de
+        if de <= 1.0:
+            de_le_1 += 1
+        if de <= 2.0:
+            de_le_2 += 1
+
+    n = max(1, len(des))
+    des.sort()
+    p95 = des[min(n - 1, int(0.95 * (n - 1)))]
+    return {
+        "mean_delta_e2000": round(sum_de / n, 4),
+        "p95_delta_e2000": round(p95, 4),
+        "pct_de_le_1": round(de_le_1 * 100.0 / n, 2),
+        "pct_de_le_2": round(de_le_2 * 100.0 / n, 2),
+    }
+
+
+def compute_motion_curve_dtw(
+    curve_w: list[dict[str, Any]],
+    curve_a: list[dict[str, Any]],
+    samples: int = 25,
+) -> dict[str, float]:
+    """Compare two normalized motion progress curves via resampled RMSE and Dynamic Time Warping."""
+    def extract_series(curve: list[dict[str, Any]]) -> list[float]:
+        pts = [
+            (float(c.get("dt_from_trigger_ms", 0.0)), max(0.0, min(1.0, float(c.get("progress_norm", 0.0)))))
+            for c in curve
+            if float(c.get("dt_from_trigger_ms", 0.0)) >= -10.0
+        ]
+        if len(pts) < 2:
+            return [0.0] * samples
+        t0 = pts[0][0]
+        t1 = max(t0 + 1.0, pts[-1][0])
+        out: list[float] = []
+        for k in range(samples):
+            tq = t0 + (t1 - t0) * (k / max(1, samples - 1))
+            # Piecewise linear interpolation
+            val = pts[-1][1]
+            for j in range(len(pts) - 1):
+                ta, va = pts[j]
+                tb, vb = pts[j + 1]
+                if ta <= tq <= tb:
+                    frac = (tq - ta) / max(1e-6, tb - ta)
+                    val = va + (vb - va) * frac
+                    break
+            out.append(val)
+        return out
+
+    sw = extract_series(curve_w)
+    sa = extract_series(curve_a)
+    mse = sum((sw[i] - sa[i]) ** 2 for i in range(samples)) / max(1, samples)
+    rmse = math.sqrt(mse)
+
+    # Standard O(N^2) DTW normalized by path length
+    inf = 1e18
+    dp = [[inf] * (samples + 1) for _ in range(samples + 1)]
+    dp[0][0] = 0.0
+    for i in range(1, samples + 1):
+        for j in range(1, samples + 1):
+            cost = abs(sw[i - 1] - sa[j - 1])
+            dp[i][j] = cost + min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1])
+    dtw_norm = dp[samples][samples] / max(1, samples)
+    return {
+        "curve_rmse": round(rmse, 4),
+        "curve_dtw": round(dtw_norm, 4),
+    }
+
+
+def compute_afi_score(inputs: dict[str, Any]) -> dict[str, Any]:
+    """Compute the 6-axis Aero Fidelity Index (AFI, 0..100%) for 99.99% verification gates."""
+    weights = {
+        "optical": 20.0,
+        "static_visual": 25.0,
+        "kinematic": 15.0,
+        "functional": 20.0,
+        "typography": 10.0,
+        "hardware_reliability": 10.0,
+    }
+    axes: dict[str, float] = {}
+    for k in weights:
+        axes[k] = round(max(0.0, min(100.0, float(inputs.get(k, 0.0)))), 4)
+    total = sum(axes[k] * (weights[k] / 100.0) for k in weights)
+    return {
+        "afi_score_pct": round(total, 4),
+        "target_pct": 99.99,
+        "passed_9999": total >= 99.99,
+        "weights": weights,
+        "axes": axes,
+    }
+
 # Minimal 5x7 uppercase/digit bitmap font for crisp timeline & panel labels (no external font deps)
 _FONT_5X7: dict[str, tuple[str, ...]] = {
     "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
@@ -416,6 +793,9 @@ def compare_images(
     mae = sum_abs / max(1, total_px)
     rmse = math.sqrt(sum_sq / max(1, total_px))
     psnr = 99.0 if rmse < 1e-6 else 20.0 * math.log10(255.0 / rmse)
+    ssim_stats = compute_ssim_metrics(img_w, img_a)
+    de_stats = compute_image_delta_e2000(img_w, img_a)
+    edge_stats = compute_edge_iou(img_w, img_a)
 
     # 1x side-by-side (Win7 | Alma | Heatmap)
     header_h = 20
@@ -451,6 +831,14 @@ def compare_images(
         "mae_rgb": round(mae, 3),
         "rmse_rgb": round(rmse, 3),
         "psnr_db": round(psnr, 2),
+        "ssim": ssim_stats["ssim"],
+        "ms_ssim": ssim_stats["ms_ssim"],
+        "mean_delta_e2000": de_stats["mean_delta_e2000"],
+        "p95_delta_e2000": de_stats["p95_delta_e2000"],
+        "pct_de_le_1": de_stats["pct_de_le_1"],
+        "pct_de_le_2": de_stats["pct_de_le_2"],
+        "edge_iou_exact": edge_stats["edge_iou_exact"],
+        "edge_iou_1px": edge_stats["edge_iou_1px"],
         "pct_pixels_within_8": round(within_8 * 100.0 / max(1, total_px), 2),
         "pct_pixels_within_16": round(within_16 * 100.0 / max(1, total_px), 2),
         "pct_pixels_within_32": round(within_32 * 100.0 / max(1, total_px), 2),
@@ -702,6 +1090,7 @@ def compare_filmstrips(
     dual_path = out_dir / "dual_filmstrip.png"
     write_png(dual_path, canvas)
 
+    dtw_stats = compute_motion_curve_dtw(m_w.get("curve", []), m_a.get("curve", []))
     report = {
         "scene_win7": m_w["scene"],
         "scene_alma": m_a["scene"],
@@ -712,6 +1101,8 @@ def compare_filmstrips(
         "duration_delta_ms": round(m_a["active_duration_ms"] - m_w["active_duration_ms"], 2),
         "win7_onset_latency_ms": m_w["onset_latency_ms"],
         "alma_onset_latency_ms": m_a["onset_latency_ms"],
+        "curve_rmse": dtw_stats["curve_rmse"],
+        "curve_dtw": dtw_stats["curve_dtw"],
         "aligned_slots": aligned_pairs,
         "dual_filmstrip": str(dual_path),
     }
@@ -780,6 +1171,14 @@ def analyze_glass_optics(meta_path: Path, out_path: Path) -> dict[str, Any]:
         alpha = [max(0.0, min(1.0, 1.0 - trans[c])) for c in range(3)]
         tint = [min(255.0, blk[c] / alpha[c]) if alpha[c] > 0.02 else 0.0 for c in range(3)]
         blur = estimate_blur_sigma(img, meta["step_edge_strip"])
+        extra: dict[str, Any] = {}
+        if "gray_glass_patch" in meta:
+            gry = mean_rgb(img, meta["gray_glass_patch"])
+            # 3-stage uDWM linearity check against 50% gray midpoint (127.5)
+            mid_pred = [(blk[c] + wht[c]) * 0.5 for c in range(3)]
+            afterglow_residual = [round((gry[c] - mid_pred[c]) / 255.0, 4) for c in range(3)]
+            extra["gray_glass_mean_rgb"] = [round(v, 2) for v in gry]
+            extra["afterglow_luma_residual_rgb"] = afterglow_residual
         return {
             "black_glass_mean_rgb": [round(v, 2) for v in blk],
             "white_glass_mean_rgb": [round(v, 2) for v in wht],
@@ -788,6 +1187,7 @@ def analyze_glass_optics(meta_path: Path, out_path: Path) -> dict[str, Any]:
             "effective_alpha_mean": round(sum(alpha) / 3.0, 4),
             "inferred_tint_base_rgb": [round(v, 1) for v in tint],
             "blur_psf": blur,
+            **extra,
         }
 
     result = {
@@ -860,6 +1260,10 @@ def main(argv: list[str] | None = None) -> int:
     p_tar.add_argument("--tar", type=Path, required=True)
     p_tar.add_argument("--dest", type=Path, required=True)
 
+    p_afi = sub.add_parser("afi", help="Compute 6-axis Aero Fidelity Index (AFI) from a JSON metrics file")
+    p_afi.add_argument("--inputs", type=Path, required=True)
+    p_afi.add_argument("--out", type=Path, default=None)
+
     args = parser.parse_args(argv)
     if args.cmd == "compare":
         res = compare_images(args.win7, args.alma, args.out, roi=parse_roi(args.roi), zoom=args.zoom)
@@ -878,6 +1282,13 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "untar":
         n = extract_tar_safe(args.tar, args.dest)
         print(json.dumps({"extracted_files": n, "dest": str(args.dest)}))
+    elif args.cmd == "afi":
+        raw = json.loads(args.inputs.read_text(encoding="utf-8"))
+        res = compute_afi_score(raw)
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(res, indent=2))
     return 0
 
 
