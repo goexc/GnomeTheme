@@ -110,6 +110,49 @@ SHEET_OF_GLASS_MARGINS: tuple[int, int, int, int] = (-1, -1, -1, -1)
 DEFAULT_DWM_CORNER_RADIUS: int = 8
 
 DWM_NATIVE_GLASS_CSS_CLASS = "aero7-dwm-native-glass"
+DWM_OPAQUE_GLASS_CSS_CLASS = "aero7-opaque-glass"
+
+TASKBAR_PROGRESS_STATE_TO_WIRE: dict[str, int] = {
+    "none": DWM_PROGRESS_NONE,
+    "normal": DWM_PROGRESS_NORMAL,
+    "paused": DWM_PROGRESS_PAUSED,
+    "error": DWM_PROGRESS_ERROR,
+    "indeterminate": DWM_PROGRESS_INDETERMINATE,
+}
+TASKBAR_PROGRESS_WIRE_TO_STATE: dict[int, str] = {
+    v: k for k, v in TASKBAR_PROGRESS_STATE_TO_WIRE.items()
+}
+
+
+def normalize_taskbar_progress(
+    state: str | int,
+    fraction: float = 0.0,
+) -> tuple[str, int, int]:
+    """
+    Normalize a taskbar progress state (`none|normal|paused|error|indeterminate` or wire int)
+    and `[0.0, 1.0]` fraction into `(canonical_state, wire_state, value_permille)`.
+    """
+    if isinstance(state, int) and not isinstance(state, bool):
+        wire_state = state if state in TASKBAR_PROGRESS_WIRE_TO_STATE else DWM_PROGRESS_NONE
+        canonical = TASKBAR_PROGRESS_WIRE_TO_STATE[wire_state]
+    else:
+        raw = str(state or "none").strip().lower()
+        if raw in TASKBAR_PROGRESS_STATE_TO_WIRE:
+            canonical = raw
+        elif raw == "marquee":
+            canonical = "indeterminate"
+        else:
+            canonical = "none"
+        wire_state = TASKBAR_PROGRESS_STATE_TO_WIRE[canonical]
+    try:
+        frac = float(fraction)
+        if frac != frac or frac == float("inf") or frac == float("-inf"):
+            frac = 0.0
+    except Exception:
+        frac = 0.0
+    frac = max(0.0, min(1.0, frac))
+    permille = 0 if canonical in ("none", "indeterminate") else int(round(frac * 1000.0))
+    return (canonical, wire_state, permille)
 
 GLASS_OPACITY_MIN = 0.10
 GLASS_OPACITY_MAX = 0.75
@@ -1717,6 +1760,7 @@ class AeroDwmWindowController:
         self._handle: AeroDwmSurfaceHandle | None = None
         self._bound_surface: Any = None
         self._css_applied: bool = False
+        self._opaque_css_applied: bool = False
         self._sig_ids: list[int] = []
 
         if window is not None and hasattr(window, "connect"):
@@ -1787,6 +1831,30 @@ class AeroDwmWindowController:
                 pass
             self._css_applied = False
 
+    def _sync_opaque_css_class(self, win: Any, opaque: bool) -> None:
+        if not self._apply_native_glass_css or win is None:
+            return
+        if opaque and not self._opaque_css_applied:
+            try:
+                if hasattr(win, "add_css_class"):
+                    win.add_css_class(DWM_OPAQUE_GLASS_CSS_CLASS)
+                    self._opaque_css_applied = True
+            except Exception:
+                pass
+        elif not opaque and self._opaque_css_applied:
+            try:
+                if hasattr(win, "remove_css_class"):
+                    win.remove_css_class(DWM_OPAQUE_GLASS_CSS_CLASS)
+            except Exception:
+                pass
+            self._opaque_css_applied = False
+
+    def sync_opaque_blend(self, opaque: bool) -> None:
+        """Toggle `.aero7-opaque-glass` on the controlled window in sync with DWM `opaque_blend`."""
+        win = self._window_ref()
+        if win is not None:
+            self._sync_opaque_css_class(win, bool(opaque))
+
     def _apply_current_state(self, win: Any, *, force: bool = False) -> bool:
         if self._handle is None or not self._handle.is_alive:
             return False
@@ -1856,6 +1924,9 @@ class AeroDwmWindowController:
         self._handle = handle
         self._bound_surface = surface
         self._sync_css_class(win, True)
+        latest = bridge.latest_colorization
+        if latest is not None:
+            self._sync_opaque_css_class(win, bool(latest.opaque_blend))
         self._apply_current_state(win, force=True)
         return True
 
@@ -1866,6 +1937,7 @@ class AeroDwmWindowController:
         self._bound_surface = None
         win = self._window_ref()
         if win is not None:
+            self._sync_opaque_css_class(win, False)
             self._sync_css_class(win, False)
 
     def set_extended_margins(self, left: int, right: int, top: int, bottom: int) -> bool:
@@ -1929,10 +2001,22 @@ class AeroDwmWindowController:
             return False
         return self._handle.set_taskbar_progress(state, value_permille)
 
-    def set_overlay_icon(self, icon_name: str, badge_count: int = 0) -> bool:
+    def set_progress(self, state: str | int, fraction: float = 0.0) -> bool:
+        """High-level wrapper normalizing string/int progress state and `[0.0, 1.0]` fraction."""
+        _canon, wire_state, permille = normalize_taskbar_progress(state, fraction)
+        return self.set_taskbar_progress(wire_state, permille)
+
+    def set_overlay_icon(self, icon_name: str, badge_count: int | str = 0) -> bool:
         if self._handle is None or not self._handle.is_alive:
             return False
-        return self._handle.set_overlay_icon(icon_name, badge_count)
+        if isinstance(badge_count, str):
+            try:
+                resolved = max(0, int(badge_count.strip())) if badge_count.strip() else 0
+            except ValueError:
+                resolved = 0
+        else:
+            resolved = max(0, int(badge_count))
+        return self._handle.set_overlay_icon(icon_name, resolved)
 
     def flash_window(self, count: int = 3, continuous: bool = False) -> bool:
         if self._handle is None or not self._handle.is_alive:

@@ -1638,28 +1638,37 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         self.client_frame.set_vexpand(True)
         self.set_child(self.client_frame)
 
-        # 2a. Classic Win10 Menu Bar (File / Options / View via shared Win32MenuBarController)
+        # 2a. Classic Win10 Menu Bar (File / Options / View via shared Win32MenuBarController + UISF_HIDEACCEL)
         self.menubar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.menubar.add_css_class("win10-menubar")
-        self.btn_menu_file = Gtk.Button(label=_format_menubar_label(self._t("menu.file"), "f"))
-        self.btn_menu_opt = Gtk.Button(label=_format_menubar_label(self._t("menu.options"), "o"))
-        self.btn_menu_view = Gtk.Button(label=_format_menubar_label(self._t("menu.view"), "v"))
+        file_raw = _format_menubar_label(self._t("menu.file"), "f")
+        opt_raw = _format_menubar_label(self._t("menu.options"), "o")
+        view_raw = _format_menubar_label(self._t("menu.view"), "v")
+        self.btn_menu_file = Gtk.Button()
+        self.btn_menu_opt = Gtk.Button()
+        self.btn_menu_view = Gtk.Button()
 
         menu_specs = [
-            (self.btn_menu_file, self._open_file_menu),
-            (self.btn_menu_opt, self._open_options_menu),
-            (self.btn_menu_view, self._open_view_menu),
+            (self.btn_menu_file, self._open_file_menu, file_raw),
+            (self.btn_menu_opt, self._open_options_menu, opt_raw),
+            (self.btn_menu_view, self._open_view_menu, view_raw),
         ]
-        self._menubar_specs = menu_specs
+        self._menubar_specs = [(b, fn) for b, fn, _raw in menu_specs]
         self._menubar_ctrl = Win32MenuBarController(menubar=self.menubar, window=self)
-        for btn, handler in menu_specs:
-            btn.set_use_underline(True)
+        uistate = getattr(self, "uistate_mnemonics", None)
+        for btn, handler, raw_lbl in menu_specs:
+            if uistate is not None and hasattr(uistate, "register_button"):
+                uistate.register_button(btn, raw_lbl)
+            else:
+                btn.set_label(raw_lbl)
+                btn.set_use_underline(True)
             btn.add_css_class("flat")
             btn.add_css_class("win10-menu-btn")
             self.menubar.append(btn)
             self._menubar_ctrl.register(
                 btn,
                 factory=lambda b, fn=handler: fn(b, _auto_popup=False),
+                underline_text=raw_lbl,
             )
         self.client_frame.append(self.menubar)
 
@@ -4067,12 +4076,23 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
         *,
         min_width: int = 204,
         menu_btn: Gtk.Button | None = None,
+        show_accels: bool | None = None,
     ) -> Win32MenuPopover:
         self._close_active_popover()
+        if show_accels is None:
+            mb = self._menubar_ctrl
+            resolved_accels = bool(
+                menu_btn is not None
+                and mb is not None
+                and (mb._mnemonics_visible or mb._menubar_focused or mb._opened_by_keyboard)
+            )
+        else:
+            resolved_accels = bool(show_accels)
         pop = Win32MenuPopover(
             parent,
             extra_class="win10-win32-menu",
             min_width=min_width,
+            show_accels=resolved_accels,
         )
         pop.set_autohide(True)
         pop.set_position(Gtk.PositionType.BOTTOM)
@@ -5441,9 +5461,17 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
     def _apply_language(self) -> None:
         self.set_title(self._t("app.title"))
         self.title_label.set_text(self._t("app.title"))
-        self.btn_menu_file.set_label(_format_menubar_label(self._t("menu.file"), "f"))
-        self.btn_menu_opt.set_label(_format_menubar_label(self._t("menu.options"), "o"))
-        self.btn_menu_view.set_label(_format_menubar_label(self._t("menu.view"), "v"))
+        uistate = getattr(self, "uistate_mnemonics", None)
+        for btn, key, fallback_mn in (
+            (self.btn_menu_file, "menu.file", "f"),
+            (self.btn_menu_opt, "menu.options", "o"),
+            (self.btn_menu_view, "menu.view", "v"),
+        ):
+            raw_lbl = _format_menubar_label(self._t(key), fallback_mn)
+            if uistate is not None and hasattr(uistate, "register_button"):
+                uistate.register_button(btn, raw_lbl)
+            else:
+                btn.set_label(raw_lbl)
         self.tabstrip.set_labels({
             "processes": self._t("tab.processes"),
             "performance": self._t("tab.performance"),

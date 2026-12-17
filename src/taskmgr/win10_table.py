@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import time
 from typing import Any, Callable
 
 import cairo
@@ -35,6 +36,7 @@ ROW_HEIGHT = 24
 SECTION_HEIGHT = 27
 HEADER_HEIGHT_TWO_LINE = 52
 HEADER_HEIGHT_SINGLE = 28
+TYPEAHEAD_TIMEOUT_SEC = 0.800
 
 # Authentic Windows 10 Task Manager 4-tier amber heatmap palette
 HEATMAP_BASE_CREAM: tuple[float, float, float, float] = (1.000, 0.980, 0.902, 1.0)  # #FFFAE6
@@ -255,6 +257,61 @@ def _draw_fallback_icon(cr, kind: str, x: float, y: float) -> None:
     cr.restore()
 
 
+def _keyval_to_typeahead_char(keyval: int) -> str:
+    """Convert a GDK keyval into a printable type-ahead character, or '' for non-printable keys."""
+    try:
+        uni = int(Gdk.keyval_to_unicode(keyval))
+        if uni > 0:
+            ch = chr(uni)
+            if ch.isprintable():
+                return ch
+    except Exception:
+        pass
+    if 0x20 <= keyval <= 0x7E:
+        return chr(keyval)
+    return ""
+
+
+def find_typeahead_row_index(
+    rows: list[TableRow],
+    col_key: str,
+    prefix: str,
+    current_row_idx: int = -1,
+    *,
+    cycle_after_current: bool = False,
+) -> int | None:
+    """
+    Find a selectable (non-section) row index whose `col_key` text starts with `prefix`
+    (case-insensitive).
+
+    - Skips all `row.kind == "section"` headers.
+    - When `cycle_after_current=True`, searches strictly after `current_row_idx` (wrapping
+      around) so repeated single-character presses cycle through matching rows.
+    - Otherwise searches starting at `current_row_idx` (or 0) so incremental multi-character
+      typing stays on a still-matching row and advances to the first refined match.
+    """
+    needle = (prefix or "").lower()
+    if not needle or not rows or not col_key:
+        return None
+    selectable = [i for i, r in enumerate(rows) if r.kind != "section"]
+    if not selectable:
+        return None
+    n = len(selectable)
+    cur_pos = -1
+    if current_row_idx in selectable:
+        cur_pos = selectable.index(current_row_idx)
+    if cycle_after_current:
+        start_pos = (cur_pos + 1) % n if cur_pos >= 0 else 0
+    else:
+        start_pos = cur_pos if cur_pos >= 0 else 0
+    for offset in range(n):
+        idx = selectable[(start_pos + offset) % n]
+        cell_text = str(rows[idx].cells.get(col_key, "")).strip().lower()
+        if cell_text.startswith(needle):
+            return idx
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Virtualized Win10 Table Widget
 # ---------------------------------------------------------------------------
@@ -306,6 +363,9 @@ class Win10Table(Gtk.Box):
         self._resize_col: ColumnDef | None = None
         self._resize_start_x: float = 0.0
         self._resize_orig_w: int = 0
+        self._typeahead_buf: str = ""
+        self._typeahead_last_ts: float = 0.0
+        self._monotonic_fn: Callable[[], float] = time.monotonic
 
         # Header DrawingArea
         self.header_area = Gtk.DrawingArea()
@@ -726,30 +786,40 @@ class Win10Table(Gtk.Box):
                 break
 
         if keyval == Gdk.KEY_Down:
+            self._typeahead_buf = ""
             nxt = selectable[min(len(selectable) - 1, cur_pos + 1)] if cur_pos >= 0 else selectable[0]
             self.select_row_id(self.rows[nxt].row_id, scroll_into_view=True)
             return True
         if keyval == Gdk.KEY_Up:
+            self._typeahead_buf = ""
             prv = selectable[max(0, cur_pos - 1)] if cur_pos >= 0 else selectable[0]
             self.select_row_id(self.rows[prv].row_id, scroll_into_view=True)
             return True
         if keyval == Gdk.KEY_Page_Down:
+            self._typeahead_buf = ""
             jump = max(1, int(self.body_area.get_height() // ROW_HEIGHT) - 1)
             nxt = selectable[min(len(selectable) - 1, max(0, cur_pos) + jump)]
             self.select_row_id(self.rows[nxt].row_id, scroll_into_view=True)
             return True
         if keyval == Gdk.KEY_Page_Up:
+            self._typeahead_buf = ""
             jump = max(1, int(self.body_area.get_height() // ROW_HEIGHT) - 1)
             prv = selectable[max(0, max(0, cur_pos) - jump)]
             self.select_row_id(self.rows[prv].row_id, scroll_into_view=True)
             return True
         if keyval == Gdk.KEY_Home:
+            self._typeahead_buf = ""
             self.select_row_id(self.rows[selectable[0]].row_id, scroll_into_view=True)
             return True
         if keyval == Gdk.KEY_End:
+            self._typeahead_buf = ""
             self.select_row_id(self.rows[selectable[-1]].row_id, scroll_into_view=True)
             return True
+        if keyval == getattr(Gdk, "KEY_Escape", 0xFF1B) and self._typeahead_buf:
+            self._typeahead_buf = ""
+            return True
         if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and cur_pos >= 0:
+            self._typeahead_buf = ""
             row = self.rows[selectable[cur_pos]]
             if row.expandable and self.on_toggle_expand:
                 self.on_toggle_expand(row)
@@ -762,6 +832,7 @@ class Win10Table(Gtk.Box):
             and cur_pos >= 0
             and self.on_context_menu
         ):
+            self._typeahead_buf = ""
             row_idx = selectable[cur_pos]
             row = self.rows[row_idx]
             self._ensure_row_visible(row_idx)
@@ -784,9 +855,89 @@ class Win10Table(Gtk.Box):
                 self.on_toggle_expand(row)
                 return True
         if keyval == Gdk.KEY_Delete and cur_pos >= 0:
+            self._typeahead_buf = ""
             row = self.rows[selectable[cur_pos]]
             if self.on_delete_key:
                 self.on_delete_key(row)
+                return True
+
+        # Authentic Win10 Task Manager 800ms incremental type-ahead row jump on first visible text column
+        mod_type = getattr(Gdk, "ModifierType", None)
+        ctrl_mask = int(getattr(mod_type, "CONTROL_MASK", 0)) if mod_type else 0
+        alt_mask = int(getattr(mod_type, "ALT_MASK", 0)) if mod_type else 0
+        super_mask = int(getattr(mod_type, "SUPER_MASK", 0)) if mod_type else 0
+        if not (int(state) & (ctrl_mask | alt_mask | super_mask)):
+            ch = _keyval_to_typeahead_char(keyval)
+            if ch and (not ch.isspace() or bool(self._typeahead_buf)):
+                vis_cols = self._visible_columns()
+                first_col = next(
+                    (c for c in vis_cols if not getattr(c, "is_heatmap", False)),
+                    vis_cols[0] if vis_cols else None,
+                )
+                if first_col is not None:
+                    cur_row_idx = selectable[cur_pos] if cur_pos >= 0 else -1
+                    return self._handle_typeahead_char(ch, first_col.key, cur_row_idx)
+        return False
+
+    def _handle_typeahead_char(self, ch: str, col_key: str, cur_row_idx: int) -> bool:
+        now = float(self._monotonic_fn())
+        if (now - self._typeahead_last_ts) > TYPEAHEAD_TIMEOUT_SEC:
+            self._typeahead_buf = ""
+        self._typeahead_last_ts = now
+
+        low = ch.lower()
+        # Repeated single char within 800ms cycles through matching rows (skipping section headers)
+        if self._typeahead_buf == low:
+            hit = find_typeahead_row_index(
+                self.rows,
+                col_key,
+                low,
+                current_row_idx=cur_row_idx,
+                cycle_after_current=True,
+            )
+            if hit is not None and hit != cur_row_idx:
+                self.select_row_id(self.rows[hit].row_id, scroll_into_view=True)
+                return True
+            # If no other single-char match exists, try double-char prefix (e.g. "cc")
+            dbl = low + low
+            hit_dbl = find_typeahead_row_index(
+                self.rows,
+                col_key,
+                dbl,
+                current_row_idx=cur_row_idx,
+                cycle_after_current=False,
+            )
+            if hit_dbl is not None:
+                self._typeahead_buf = dbl
+                self.select_row_id(self.rows[hit_dbl].row_id, scroll_into_view=True)
+                return True
+            return hit is not None
+
+        candidate = self._typeahead_buf + low
+        hit = find_typeahead_row_index(
+            self.rows,
+            col_key,
+            candidate,
+            current_row_idx=cur_row_idx,
+            cycle_after_current=False,
+        )
+        if hit is not None:
+            self._typeahead_buf = candidate
+            self.select_row_id(self.rows[hit].row_id, scroll_into_view=True)
+            return True
+
+        # Fallback: restart prefix from the newly typed character
+        if len(candidate) > 1:
+            self._typeahead_buf = low
+            hit_single = find_typeahead_row_index(
+                self.rows,
+                col_key,
+                low,
+                current_row_idx=cur_row_idx,
+                cycle_after_current=True,
+            )
+            if hit_single is not None:
+                self.select_row_id(self.rows[hit_single].row_id, scroll_into_view=True)
                 return True
         return False
 

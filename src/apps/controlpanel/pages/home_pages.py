@@ -15,6 +15,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gtk, Pango  # noqa: E402
 
 from common.aero7_window import BaseI18n, make_color_icon  # noqa: E402
+from ..cp_i18n import ALL_STRINGS, LANGS, TASK_SEARCH_STRINGS  # noqa: E402
 from ..backend.system_backend import (  # noqa: E402
     clear_box,
     highlight_search_markup,
@@ -57,6 +58,630 @@ _HOME_EXTRA_STRINGS: dict[str, dict[str, str]] = {
 
 def _home_extra_t(win: Any) -> Any:
     return BaseI18n(_HOME_EXTRA_STRINGS, getattr(win, "gsettings", None)).t
+
+
+def _all_5lang_labels(key: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for lg in LANGS:
+        val = (
+            TASK_SEARCH_STRINGS.get(lg, {}).get(key)
+            or ALL_STRINGS.get(lg, {}).get(key)
+            or _HOME_EXTRA_STRINGS.get(lg, {}).get(key)
+            or TASK_SEARCH_STRINGS["en"].get(key)
+            or ALL_STRINGS["en"].get(key)
+            or _HOME_EXTRA_STRINGS["en"].get(key)
+            or key
+        )
+        out[lg] = val
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Granular Windows 7 Per-Task Verb Search Index (43 Tasks Across All 8 Categories)
+# ---------------------------------------------------------------------------
+
+_RAW_TASK_SEARCH_SPECS: tuple[dict[str, Any], ...] = (
+    # 1. System and Security
+    {
+        "id": "power_sleep",
+        "category_id": "cat_system",
+        "group_id": "power",
+        "applet_key": "app.power",
+        "icon": "aero7-cp-power",
+        "fallback": "preferences-system",
+        "applet_action": ("page", "power"),
+        "title_key": "ts.power_sleep",
+        "action": ("page", "power"),
+        "synonyms": "sleep suspend standby idle dim screen power 睡眠 休眠 待机 電源 スリープ 절전",
+    },
+    {
+        "id": "power_plan",
+        "category_id": "cat_system",
+        "group_id": "power",
+        "applet_key": "app.power",
+        "icon": "aero7-cp-power",
+        "fallback": "preferences-system",
+        "applet_action": ("page", "power"),
+        "title_key": "ts.power_plan",
+        "action": ("page", "power"),
+        "synonyms": "power plan battery balanced performance saver energy 电源 计划 电池 节能 性能 電源 プラン 전원",
+    },
+    {
+        "id": "firewall_status",
+        "category_id": "cat_system",
+        "group_id": "firewall",
+        "applet_key": "ts.grp.firewall",
+        "icon": "aero7-cp-security",
+        "fallback": "security-high",
+        "applet_action": ("gcc", "privacy"),
+        "title_key": "ts.firewall_status",
+        "action": ("gcc", "privacy"),
+        "synonyms": "firewall ports firewalld ufw allow program security 防火墙 端口 防火牆 ファイアウォール 방화벽",
+    },
+    {
+        "id": "defender_status",
+        "category_id": "cat_system",
+        "group_id": "action_center",
+        "applet_key": "ts.grp.action_center",
+        "icon": "aero7-cp-security",
+        "fallback": "security-high",
+        "applet_action": ("page", "system"),
+        "title_key": "ts.defender_status",
+        "action": ("page", "system"),
+        "synonyms": "defender antivirus malware security action center protection 卫士 杀毒 安全 操作中心 セキュリティ 보안 디펜더",
+    },
+    {
+        "id": "sys_info",
+        "category_id": "cat_system",
+        "group_id": "system",
+        "applet_key": "app.system",
+        "icon": "aero7-cp-system",
+        "fallback": "computer",
+        "applet_action": ("page", "system"),
+        "title_key": "ts.sys_info",
+        "action": ("page", "system"),
+        "synonyms": "system ram memory cpu processor specs os kernel computer 系统 内存 处理器 電腦 システム 시스템",
+    },
+    {
+        "id": "sys_rename",
+        "category_id": "cat_system",
+        "group_id": "system",
+        "applet_key": "app.system",
+        "icon": "aero7-cp-system",
+        "fallback": "computer",
+        "applet_action": ("page", "system"),
+        "title_key": "ts.sys_rename",
+        "action": ("sysdm_dialog", "computer_name"),
+        "synonyms": "rename computer hostname domain workgroup sysdm 计算机名 主机名 コンピューター名 컴퓨터 이름",
+    },
+    {
+        "id": "sys_device_mgr",
+        "category_id": "cat_system",
+        "group_id": "system",
+        "applet_key": "app.system",
+        "icon": "aero7-cp-system",
+        "fallback": "computer",
+        "applet_action": ("page", "system"),
+        "title_key": "ts.sys_device_mgr",
+        "action": ("sysdm_dialog", "hardware"),
+        "synonyms": "device devices device manager hardware driver devmgmt 设备管理器 驱动 裝置管理員 デバイス マネージャー 장치 관리자",
+    },
+    {
+        "id": "sys_advanced",
+        "category_id": "cat_system",
+        "group_id": "system",
+        "applet_key": "app.system",
+        "icon": "aero7-cp-system",
+        "fallback": "computer",
+        "applet_action": ("page", "system"),
+        "title_key": "ts.sys_advanced",
+        "action": ("sysdm_dialog", "advanced"),
+        "synonyms": "advanced system environment variables virtual memory swap performance 高级系统设置 环境变量 進階 詳細設定 고급",
+    },
+    {
+        "id": "sys_backup_restore",
+        "category_id": "cat_system",
+        "group_id": "backup",
+        "applet_key": "ts.grp.backup",
+        "icon": "aero7-cp-security",
+        "fallback": "drive-harddisk",
+        "applet_action": ("sysdm_dialog", "protection"),
+        "title_key": "ts.sys_backup_restore",
+        "action": ("sysdm_dialog", "protection"),
+        "synonyms": "backup restore recovery snapshot system protection 备份 还原 恢复 系統保護 バックアップ 復元 백업 복원",
+    },
+    {
+        "id": "sys_remote",
+        "category_id": "cat_system",
+        "group_id": "system",
+        "applet_key": "app.system",
+        "icon": "aero7-cp-system",
+        "fallback": "computer",
+        "applet_action": ("page", "system"),
+        "title_key": "ts.sys_remote",
+        "action": ("sysdm_dialog", "remote"),
+        "synonyms": "remote desktop rdp ssh remote access 远程 远程桌面 遠端 リモート 원격",
+    },
+    {
+        "id": "sys_update",
+        "category_id": "cat_system",
+        "group_id": "update",
+        "applet_key": "ts.grp.update",
+        "icon": "aero7-cp-security",
+        "fallback": "system-software-update",
+        "applet_action": ("page", "programs"),
+        "title_key": "ts.sys_update",
+        "action": ("page", "programs"),
+        "synonyms": "update updates windows update upgrade patch dnf 更新 升级 補丁 アップデート 업데이트",
+    },
+    {
+        "id": "sys_taskmgr",
+        "category_id": "cat_system",
+        "group_id": "taskmgr",
+        "applet_key": "app.taskmgr",
+        "icon": "utilities-system-monitor",
+        "fallback": "preferences-system",
+        "applet_action": ("app", "taskmgr"),
+        "title_key": "ts.sys_taskmgr",
+        "action": ("app", "taskmgr"),
+        "synonyms": "task manager process processes cpu memory kill monitor 任务管理器 进程 工作管理員 タスク マネージャー 작업 관리자",
+    },
+    # 2. Network and Internet
+    {
+        "id": "net_status",
+        "category_id": "cat_network",
+        "group_id": "network",
+        "applet_key": "app.network",
+        "icon": "aero7-cp-network",
+        "fallback": "network-workgroup",
+        "applet_action": ("page", "network"),
+        "title_key": "ts.net_status",
+        "action": ("page", "network"),
+        "synonyms": "network internet ethernet status ip mac adapter sharing 网络 互联网 状态 網路 ネットワーク 네트워크",
+    },
+    {
+        "id": "net_wifi",
+        "category_id": "cat_network",
+        "group_id": "network",
+        "applet_key": "app.network",
+        "icon": "aero7-cp-network",
+        "fallback": "network-wireless",
+        "applet_action": ("page", "network"),
+        "title_key": "ts.net_wifi",
+        "action": ("gcc", "wifi"),
+        "synonyms": "wifi wi-fi wireless wlan ssid hotspot 无线 无线网络 無線 ワイヤレス 와이파이 무선",
+    },
+    {
+        "id": "net_vpn",
+        "category_id": "cat_network",
+        "group_id": "network",
+        "applet_key": "app.network",
+        "icon": "aero7-cp-network",
+        "fallback": "network-vpn",
+        "applet_action": ("page", "network"),
+        "title_key": "ts.net_vpn",
+        "action": ("gcc", "network"),
+        "synonyms": "vpn virtual private network wireguard openvpn dial-up tunnel 虚拟专用网络 連線 接続 연결",
+    },
+    {
+        "id": "net_proxy",
+        "category_id": "cat_network",
+        "group_id": "network",
+        "applet_key": "app.network",
+        "icon": "aero7-cp-network",
+        "fallback": "network-workgroup",
+        "applet_action": ("page", "network"),
+        "title_key": "ts.net_proxy",
+        "action": ("gcc", "network"),
+        "synonyms": "proxy http socks internet options pac 代理 代理服务器 代理伺服器 プロキシ 프록시",
+    },
+    # 3. Hardware and Sound
+    {
+        "id": "hw_mouse_pointer",
+        "category_id": "cat_hardware",
+        "group_id": "mouse",
+        "applet_key": "app.mouse",
+        "icon": "aero7-cp-mouse",
+        "fallback": "input-mouse",
+        "applet_action": ("page", "mouse"),
+        "title_key": "ts.hw_mouse_pointer",
+        "action": ("mouse_dialog", "pointers"),
+        "synonyms": "cursor pointer mouse aero cursor scheme main.cpl 鼠标 指针 光标 滑鼠 指標 マウス ポインター カーソル 마우스 포인터 커서",
+    },
+    {
+        "id": "hw_mouse_speed",
+        "category_id": "cat_hardware",
+        "group_id": "mouse",
+        "applet_key": "app.mouse",
+        "icon": "aero7-cp-mouse",
+        "fallback": "input-mouse",
+        "applet_action": ("page", "mouse"),
+        "title_key": "ts.hw_mouse_speed",
+        "action": ("page", "mouse"),
+        "synonyms": "mouse speed wheel scroll double click left handed touchpad buttons 鼠标 速度 滚轮 双击 左手 滑鼠 マウス 마우스",
+    },
+    {
+        "id": "hw_display_res",
+        "category_id": "cat_hardware",
+        "group_id": "display",
+        "applet_key": "app.display",
+        "icon": "aero7-cp-display",
+        "fallback": "preferences-desktop-display",
+        "applet_action": ("page", "display"),
+        "title_key": "ts.hw_display_res",
+        "action": ("page", "display"),
+        "synonyms": "resolution screen monitor display refresh rate hdmi 分辨率 屏幕 显示器 解析度 解像度 画面 해상도 디스플레이",
+    },
+    {
+        "id": "hw_display_dpi",
+        "category_id": "cat_hardware",
+        "group_id": "display",
+        "applet_key": "app.display",
+        "icon": "aero7-cp-display",
+        "fallback": "preferences-desktop-display",
+        "applet_action": ("page", "display"),
+        "title_key": "ts.hw_display_dpi",
+        "action": ("page", "display"),
+        "synonyms": "dpi scale scaling text size larger smaller night light display 缩放 文字大小 夜间模式 縮放 スケーリング 배율 텍스트 크기",
+    },
+    {
+        "id": "hw_sound_volume",
+        "category_id": "cat_hardware",
+        "group_id": "sound",
+        "applet_key": "app.sound",
+        "icon": "aero7-cp-sound",
+        "fallback": "audio-x-generic",
+        "applet_action": ("sound_dialog", "playback"),
+        "title_key": "ts.hw_sound_volume",
+        "action": ("sound_dialog", "playback"),
+        "synonyms": "sound volume audio speaker mute microphone playback recording pipewire mmsys 声音 音量 静音 扬声器 麦克风 音效 サウンド 音量 소리 볼륨",
+    },
+    {
+        "id": "hw_sound_scheme",
+        "category_id": "cat_hardware",
+        "group_id": "sound",
+        "applet_key": "app.sound",
+        "icon": "aero7-cp-sound",
+        "fallback": "audio-x-generic",
+        "applet_action": ("sound_dialog", "sounds"),
+        "title_key": "ts.hw_sound_scheme",
+        "action": ("sound_dialog", "sounds"),
+        "synonyms": "sound scheme system sounds event chime notification aero7-sounds 声音方案 提示音 音效 サウンド 構成 소리 구성표",
+    },
+    {
+        "id": "hw_keyboard",
+        "category_id": "cat_hardware",
+        "group_id": "keyboard",
+        "applet_key": "app.keyboard",
+        "icon": "input-keyboard",
+        "fallback": "input-keyboard",
+        "applet_action": ("keyboard_dialog", "speed"),
+        "title_key": "ts.hw_keyboard",
+        "action": ("keyboard_dialog", "speed"),
+        "synonyms": "keyboard repeat delay rate cursor blink typing 键盘 重复 光标 闪烁 鍵盤 キーボード カーソル 키보드 커서",
+    },
+    {
+        "id": "hw_printers",
+        "category_id": "cat_hardware",
+        "group_id": "printers",
+        "applet_key": "app.printers",
+        "icon": "aero7-cp-printers",
+        "fallback": "printer",
+        "applet_action": ("gcc", "printers"),
+        "title_key": "ts.hw_printers",
+        "action": ("gcc", "printers"),
+        "synonyms": "printer printers scanner print devices 打印机 扫描仪 印表機 プリンター 프린터",
+    },
+    {
+        "id": "hw_bluetooth",
+        "category_id": "cat_hardware",
+        "group_id": "bluetooth",
+        "applet_key": "app.bluetooth",
+        "icon": "aero7-cp-bluetooth",
+        "fallback": "bluetooth",
+        "applet_action": ("gcc", "bluetooth"),
+        "title_key": "ts.hw_bluetooth",
+        "action": ("gcc", "bluetooth"),
+        "synonyms": "bluetooth wireless headphones pair devices 蓝牙 藍牙 ブルートゥース 블루투스",
+    },
+    # 4. Programs
+    {
+        "id": "prog_uninstall",
+        "category_id": "cat_programs",
+        "group_id": "programs",
+        "applet_key": "app.programs",
+        "icon": "aero7-cp-programs",
+        "fallback": "system-software-install",
+        "applet_action": ("page", "programs"),
+        "title_key": "ts.prog_uninstall",
+        "action": ("page", "programs"),
+        "synonyms": "program programs uninstall remove software rpm flatpak packages appwiz 程序 卸载 软件 刪除 程式集 プログラム アンインストール 프로그램 제거",
+    },
+    {
+        "id": "prog_defaults",
+        "category_id": "cat_programs",
+        "group_id": "default_programs",
+        "applet_key": "app.default_programs",
+        "icon": "aero7-cp-defaults",
+        "fallback": "system-software-install",
+        "applet_action": ("page", "default_programs"),
+        "title_key": "ts.prog_defaults",
+        "action": ("page", "default_programs"),
+        "synonyms": "default default programs file association mime open with browser player potplayer 默认程序 文件关联 預設程式 既定のプログラム 関連付け 기본 프로그램 연결",
+    },
+    {
+        "id": "prog_gadgets",
+        "category_id": "cat_programs",
+        "group_id": "gadgets",
+        "applet_key": "app.gadgets",
+        "icon": "aero7-gadgets",
+        "fallback": "preferences-desktop-wallpaper",
+        "applet_action": ("app", "gadgets"),
+        "title_key": "ts.prog_gadgets",
+        "action": ("app", "gadgets"),
+        "synonyms": "gadget gadgets desktop widgets clock cpu meter 桌面小工具 小工具 ガジェット 가젯",
+    },
+    # 5. User Accounts and Family Safety
+    {
+        "id": "user_account",
+        "category_id": "cat_users",
+        "group_id": "users",
+        "applet_key": "app.users",
+        "icon": "aero7-cp-users",
+        "fallback": "system-users",
+        "applet_action": ("page", "users"),
+        "title_key": "ts.user_account",
+        "action": ("page", "users"),
+        "synonyms": "user users account accounts profile admin administrator group 用户 账户 管理员 使用者 帳戶 ユーザー アカウント 사용자 계정",
+    },
+    {
+        "id": "user_password",
+        "category_id": "cat_users",
+        "group_id": "users",
+        "applet_key": "app.users",
+        "icon": "aero7-cp-users",
+        "fallback": "system-users",
+        "applet_action": ("page", "users"),
+        "title_key": "ts.user_password",
+        "action": ("page", "users"),
+        "synonyms": "password passphrase login credentials account 密码 登录 密碼 パスワード 암호 비밀번호",
+    },
+    {
+        "id": "user_picture",
+        "category_id": "cat_users",
+        "group_id": "users",
+        "applet_key": "app.users",
+        "icon": "aero7-cp-users",
+        "fallback": "system-users",
+        "applet_action": ("page", "users"),
+        "title_key": "ts.user_picture",
+        "action": ("page", "change_picture"),
+        "synonyms": "account picture avatar portrait photo face icon user 头像 账户图片 頭像 アバター 계정 사진",
+    },
+    {
+        "id": "user_uac",
+        "category_id": "cat_users",
+        "group_id": "users",
+        "applet_key": "app.users",
+        "icon": "aero7-cp-privacy",
+        "fallback": "dialog-password",
+        "applet_action": ("gcc", "privacy"),
+        "title_key": "ts.user_uac",
+        "action": ("gcc", "privacy"),
+        "synonyms": "uac user account control elevation sudo admin privacy lock screen 用户账户控制 隐私 權限 ユーザー アカウント制御 プライバシー 사용자 계정 컨트롤 개인 정보",
+    },
+    # 6. Appearance and Personalization (ADR-0001: zero screensaver)
+    {
+        "id": "app_theme",
+        "category_id": "cat_appearance",
+        "group_id": "personalization",
+        "applet_key": "app.personalization",
+        "icon": "aero7-cp-personalization",
+        "fallback": "preferences-desktop-wallpaper",
+        "applet_action": ("page", "personalization"),
+        "title_key": "ts.app_theme",
+        "action": ("page", "personalization"),
+        "synonyms": "theme themes aero personalization appearance visual style 主题 个性化 外观 佈景主題 テーマ 個人設定 테마 개인 설정",
+    },
+    {
+        "id": "app_wallpaper",
+        "category_id": "cat_appearance",
+        "group_id": "personalization",
+        "applet_key": "app.personalization",
+        "icon": "aero7-cp-personalization",
+        "fallback": "preferences-desktop-wallpaper",
+        "applet_action": ("page", "personalization"),
+        "title_key": "ts.app_wallpaper",
+        "action": ("page", "desktop_background"),
+        "synonyms": "wallpaper desktop background slideshow picture image 壁纸 桌面背景 幻灯片 桌布 壁紙 背景 スライドショー 배경 무늬 바탕 화면",
+    },
+    {
+        "id": "app_window_color",
+        "category_id": "cat_appearance",
+        "group_id": "personalization",
+        "applet_key": "app.personalization",
+        "icon": "aero7-cp-personalization",
+        "fallback": "preferences-desktop-wallpaper",
+        "applet_action": ("page", "personalization"),
+        "title_key": "ts.app_window_color",
+        "action": ("page", "window_color"),
+        "synonyms": "color window color glass tint transparency blur opacity hue saturation 颜色 窗口颜色 玻璃 透明度 色彩 色 透明 색 창 색 유리",
+    },
+    {
+        "id": "app_fonts",
+        "category_id": "cat_appearance",
+        "group_id": "fonts",
+        "applet_key": "app.fonts",
+        "icon": "aero7-cp-fonts",
+        "fallback": "preferences-desktop-font",
+        "applet_action": ("page", "fonts"),
+        "title_key": "ts.app_fonts",
+        "action": ("page", "fonts"),
+        "synonyms": "font fonts typeface cleartype segoe hinting antialiasing 字体 字型 抗锯齿 フォント 글꼴",
+    },
+    {
+        "id": "app_deskicons",
+        "category_id": "cat_appearance",
+        "group_id": "personalization",
+        "applet_key": "app.personalization",
+        "icon": "aero7-cp-personalization",
+        "fallback": "user-desktop",
+        "applet_action": ("page", "personalization"),
+        "title_key": "ts.app_deskicons",
+        "action": ("deskicons_dialog", ""),
+        "synonyms": "desktop icons computer recycle bin network user files 桌面图标 回收站 桌面圖示 デスクトップ アイコン 바탕 화면 아이콘",
+    },
+    {
+        "id": "app_folder_opts",
+        "category_id": "cat_appearance",
+        "group_id": "folder_options",
+        "applet_key": "app.folder_options",
+        "icon": "folder",
+        "fallback": "folder",
+        "applet_action": ("folder_options", ""),
+        "title_key": "ts.app_folder_opts",
+        "action": ("folder_options", ""),
+        "synonyms": "folder folder options hidden files extensions single click explorer search 文件夹选项 隐藏文件 扩展名 資料夾選項 フォルダー オプション 폴더 옵션",
+    },
+    {
+        "id": "app_taskbar",
+        "category_id": "cat_appearance",
+        "group_id": "taskbar",
+        "applet_key": "pers.sidebar.taskbar_start",
+        "icon": "aero7-cp-appearance",
+        "fallback": "preferences-desktop-wallpaper",
+        "applet_action": ("taskbar_dialog", "taskbar"),
+        "title_key": "ts.app_taskbar",
+        "action": ("taskbar_dialog", "taskbar"),
+        "synonyms": "taskbar superbar auto-hide lock aero peek notification area tray combine 任务栏 自动隐藏 锁定 通知区域 托盘 工作列 タスク バー 작업 표시줄",
+    },
+    {
+        "id": "app_start_menu",
+        "category_id": "cat_appearance",
+        "group_id": "taskbar",
+        "applet_key": "pers.sidebar.taskbar_start",
+        "icon": "aero7-cp-appearance",
+        "fallback": "preferences-desktop-wallpaper",
+        "applet_action": ("taskbar_dialog", "start_menu"),
+        "title_key": "ts.app_start_menu",
+        "action": ("taskbar_dialog", "start_menu"),
+        "synonyms": "start menu start jump lists recent power button 开始菜单 開始功能表 スタート メニュー 시작 메뉴",
+    },
+    # 7. Clock, Language, and Region
+    {
+        "id": "clk_datetime",
+        "category_id": "cat_clock",
+        "group_id": "timedate",
+        "applet_key": "app.timedate",
+        "icon": "aero7-cp-clock",
+        "fallback": "preferences-system-time",
+        "applet_action": ("timedate_dialog", "datetime"),
+        "title_key": "ts.clk_datetime",
+        "action": ("timedate_dialog", "datetime"),
+        "synonyms": "date time clock timezone time zone ntp additional clocks timedate 日期 时间 时钟 时区 日期和時間 日付 時刻 タイム ゾーン 날짜 시간 시계",
+    },
+    {
+        "id": "clk_region_lang",
+        "category_id": "cat_clock",
+        "group_id": "region",
+        "applet_key": "app.region",
+        "icon": "aero7-cp-clock",
+        "fallback": "web-browser",
+        "applet_action": ("page", "region"),
+        "title_key": "ts.clk_region_lang",
+        "action": ("page", "region"),
+        "synonyms": "language region locale keyboard layout formats intl 语言 区域 地区 格式 語言 地區 言語 地域 언어 국가 지역",
+    },
+    # 8. Ease of Access
+    {
+        "id": "ease_a11y",
+        "category_id": "cat_ease",
+        "group_id": "ease",
+        "applet_key": "ts.grp.ease",
+        "icon": "aero7-cp-ease",
+        "fallback": "preferences-desktop-accessibility",
+        "applet_action": ("gcc", "universal-access"),
+        "title_key": "ts.ease_a11y",
+        "action": ("gcc", "universal-access"),
+        "synonyms": "ease of access accessibility high contrast screen reader magnifier universal access 轻松访问 辅助功能 无障碍 高对比度 輕鬆存取 簡単操作 접근성",
+    },
+)
+
+
+TASK_SEARCH_CATALOG: tuple[dict[str, Any], ...] = tuple(
+    {
+        **spec,
+        "labels": _all_5lang_labels(spec["title_key"]),
+        "applet_labels": _all_5lang_labels(spec["applet_key"]),
+    }
+    for spec in _RAW_TASK_SEARCH_SPECS
+)
+
+
+def search_control_panel_tasks(
+    query: str,
+    *,
+    lang: str = "en",
+    i18n: Any | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Match `query` against `TASK_SEARCH_CATALOG` and return ONLY matching task verbs
+    grouped under their green `#006E12` applet/category headings (never dumping
+    unrelated sibling tasks).
+    """
+    tokens = [tok for tok in (query or "").strip().lower().split() if tok]
+    if not tokens:
+        return []
+
+    eff_lang = lang if lang in LANGS else "en"
+
+    def _resolve_label(entry: dict[str, Any], key_field: str, labels_field: str) -> str:
+        if i18n is not None and hasattr(i18n, "t"):
+            k = entry[key_field]
+            val = i18n.t(k)
+            if val and val != k:
+                return val
+        return entry[labels_field].get(eff_lang) or entry[labels_field]["en"]
+
+    groups: dict[str, dict[str, Any]] = {}
+    group_order: list[str] = []
+
+    for entry in TASK_SEARCH_CATALOG:
+        task_label = _resolve_label(entry, "title_key", "labels")
+        applet_label = _resolve_label(entry, "applet_key", "applet_labels")
+        haystack = " ".join(
+            (
+                task_label,
+                entry["labels"].get("en", ""),
+                applet_label,
+                entry["applet_labels"].get("en", ""),
+                entry["synonyms"],
+            )
+        ).lower()
+        if not all(tok in haystack for tok in tokens):
+            continue
+
+        gid = entry["group_id"]
+        if gid not in groups:
+            groups[gid] = {
+                "group_id": gid,
+                "category_id": entry["category_id"],
+                "title": applet_label,
+                "icon": entry["icon"],
+                "fallback": entry["fallback"],
+                "action": entry["applet_action"],
+                "tasks": [],
+            }
+            group_order.append(gid)
+        groups[gid]["tasks"].append(
+            {
+                "id": entry["id"],
+                "label": task_label,
+                "action": entry["action"],
+            }
+        )
+
+    return [groups[gid] for gid in group_order]
 
 
 def category_specs(win: Any) -> list[dict[str, Any]]:
@@ -428,32 +1053,24 @@ def populate_applet_flow(win: Any, parent: Gtk.Box, small: bool = False) -> None
 
 
 def populate_search_results(win: Any, parent: Gtk.Box, query: str) -> None:
+    lang = getattr(win.i18n, "lang", "en")
+    task_groups = search_control_panel_tasks(query, lang=lang, i18n=win.i18n)
+
     tokens = [tok for tok in query.lower().split() if tok]
 
     def _matches_text(haystack: str) -> bool:
         hl = haystack.lower()
         return all(tok in hl for tok in tokens)
 
-    cat_matches: list[dict[str, Any]] = []
-    for cat in category_specs(win):
-        matched_tasks = [
-            (lbl, act) for (lbl, act) in cat["tasks"]
-            if _matches_text(lbl)
-        ]
-        if _matches_text(cat["title"]) or _matches_text(cat["keywords"]) or matched_tasks:
-            cat_matches.append(
-                {
-                    **cat,
-                    "tasks": matched_tasks if matched_tasks else cat["tasks"],
-                }
-            )
-
+    matched_task_count = sum(len(grp["tasks"]) for grp in task_groups)
+    matched_group_ids = {grp["group_id"] for grp in task_groups}
     applet_matches = [
         ap for ap in applet_specs(win)
-        if _matches_text(ap["title"]) or _matches_text(ap["kw"])
+        if ap["id"] not in matched_group_ids
+        and (_matches_text(ap["title"]) or _matches_text(ap["kw"]))
     ]
 
-    total = len(cat_matches) + len(applet_matches)
+    total = matched_task_count + len(applet_matches)
     if total == 0:
         empty = Gtk.Label(label=win.i18n.t("search.empty", q=query), xalign=0.0)
         empty.add_css_class("cp-empty-state")
@@ -465,8 +1082,8 @@ def populate_search_results(win: Any, parent: Gtk.Box, query: str) -> None:
     cnt.add_css_class("cp-page-subtitle")
     parent.append(cnt)
 
-    # Pure-white cardless Win7 categorized blue/green search result groups with bold highlights
-    for idx, cat in enumerate(cat_matches):
+    # Authentic Win7 Control Panel search: ONLY matching task verbs grouped under green #006E12 headings
+    for idx, grp in enumerate(task_groups):
         if idx > 0:
             div = Gtk.Box()
             div.add_css_class("cp-win7-divider")
@@ -475,7 +1092,7 @@ def populate_search_results(win: Any, parent: Gtk.Box, query: str) -> None:
         row.add_css_class("cp-search-group")
         row.set_margin_top(3)
         row.set_margin_bottom(3)
-        ic = make_color_icon(cat["icon"], 32, "cp-cat-icon", fallback=cat["fallback"])
+        ic = make_color_icon(grp["icon"], 32, "cp-cat-icon", fallback=grp["fallback"])
         ic.set_valign(Gtk.Align.START)
         row.append(ic)
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
@@ -488,12 +1105,14 @@ def populate_search_results(win: Any, parent: Gtk.Box, query: str) -> None:
         tb.set_focus_on_click(False)
         tb.set_cursor_from_name("pointer")
         tlbl = Gtk.Label(xalign=0.0)
-        tlbl.set_markup(highlight_search_markup(cat["title"], query))
+        tlbl.set_markup(highlight_search_markup(grp["title"], query))
         tb.set_child(tlbl)
-        tb.connect("clicked", lambda _b, a=cat["action"]: win._dispatch_action(a))
+        tb.connect("clicked", lambda _b, a=grp["action"]: win._dispatch_action(a))
         col.append(tb)
 
-        for tlabel, tact in cat["tasks"]:
+        for task in grp["tasks"]:
+            tlabel = task["label"]
+            tact = task["action"]
             lb = win._make_win7_link(
                 tlabel,
                 lambda a=tact: win._dispatch_action(a),

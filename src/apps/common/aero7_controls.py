@@ -17,6 +17,8 @@ with zero inline Python CSS and full keyboard accessibility:
 
 from __future__ import annotations
 
+import html
+import re
 import sys
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -160,30 +162,96 @@ def filter_combo_completions(
     return combined
 
 
+_MNEMONIC_PAREN_RE = re.compile(r"\(([A-Za-z0-9])\)(?=\s*(?:\.\.\.|…)?\s*$)")
+
+
+def parse_mnemonic_label(text: str) -> tuple[str, str, str | None]:
+    """
+    Parse a Win32 / GTK mnemonic label into `(plain_text, underlined_markup, accel_key)`.
+
+    Supports:
+      - GTK underscore (`_File`, `E_xit`, `文件(_F)`), honoring `__` as literal `_`
+      - Win32 ampersand (`&Apply`, `文件(&F)`), honoring `&&` as literal `&`
+      - Parenthesized CJK / Win32 suffix (`应用(A)`, `另存为(A)...`, `Close (C)`)
+
+    Returns:
+      - `plain_text`: clean text WITHOUT underline cue markers (for `UISF_HIDEACCEL`)
+      - `underlined_markup`: Pango-escaped markup wrapping the accel character in `<u>...</u>`
+      - `accel_key`: lowercase single alphanumeric mnemonic key, or `None`
+    """
+    raw = str(text or "")
+    if not raw:
+        return ("", "", None)
+
+    def _esc(s: str) -> str:
+        return html.escape(s, quote=False)
+
+    def _scan_marker(src: str, marker: str) -> tuple[str, str, str | None] | None:
+        plain_parts: list[str] = []
+        markup_parts: list[str] = []
+        accel: str | None = None
+        i = 0
+        n = len(src)
+        while i < n:
+            ch = src[i]
+            if ch == marker:
+                if i + 1 < n and src[i + 1] == marker:
+                    plain_parts.append(marker)
+                    markup_parts.append(_esc(marker))
+                    i += 2
+                    continue
+                if accel is None and i + 1 < n and src[i + 1].isalnum():
+                    target = src[i + 1]
+                    accel = target.lower()
+                    plain_parts.append(target)
+                    markup_parts.append(f"<u>{_esc(target)}</u>")
+                    i += 2
+                    continue
+            plain_parts.append(ch)
+            markup_parts.append(_esc(ch))
+            i += 1
+        if accel is not None:
+            return ("".join(plain_parts), "".join(markup_parts), accel)
+        return None
+
+    # 1. GTK `_X` marker (unescaping `__` -> `_`, and also unescaping `&&` if present)
+    hit = _scan_marker(raw, "_")
+    if hit is not None:
+        return hit
+
+    # 2. Win32 `&X` / `(&X)` marker (unescaping `&&` -> `&`; bare `& ` stays literal)
+    hit = _scan_marker(raw, "&")
+    if hit is not None:
+        return hit
+
+    # Unescape literal `__` / `&&` before checking plain parenthesized `(X)` suffix
+    cleaned = raw.replace("__", "_").replace("&&", "&")
+    m = _MNEMONIC_PAREN_RE.search(cleaned)
+    if m:
+        ch = m.group(1)
+        before = cleaned[: m.start()]
+        after = cleaned[m.end() :]
+        markup = f"{_esc(before)}(<u>{_esc(ch)}</u>){_esc(after)}"
+        return (cleaned, markup, ch.lower())
+
+    return (cleaned, _esc(cleaned), None)
+
+
 def match_menubar_mnemonic(
     labels: Sequence[str],
     char: str,
 ) -> int | None:
     """
     Match a single mnemonic character against top-level menu bar labels.
-    Supports GTK `_File`, Win32 `&File`, and parenthesized CJK `文件(F)` formats.
+    Supports GTK `_File`, Win32 `&File`, CJK `文件(&F)` / `文件(_F)`, and `文件(F)`.
     """
     needle = (char or "").strip().lower()
     if not needle or len(needle) != 1:
         return None
-    parse_fn = getattr(_a7w, "parse_win32_mnemonic", None)
     for idx, raw in enumerate(labels):
-        text = str(raw or "")
-        if callable(parse_fn):
-            parsed = parse_fn(text)
-            mnem = parsed[1] if isinstance(parsed, tuple) and len(parsed) >= 2 else None
-            if mnem and str(mnem).lower() == needle:
-                return idx
-        # Fallback: bare '&X' or '_X'
-        for marker in ("_", "&"):
-            pos = text.find(marker)
-            if 0 <= pos < len(text) - 1 and text[pos + 1].lower() == needle:
-                return idx
+        _plain, _markup, accel = parse_mnemonic_label(str(raw or ""))
+        if accel and accel.lower() == needle:
+            return idx
     return None
 
 
@@ -582,6 +650,22 @@ class Win32ComboBox(Gtk.Box):
             if iid == val or lbl == val:
                 self.set_selected_index(idx, emit=emit)
                 return
+
+    def select_region(self, start_pos: int, end_pos: int) -> None:
+        """Select text range in the inner entry when editable (Gtk.Entry compatibility)."""
+        if self.entry is not None and hasattr(self.entry, "select_region"):
+            try:
+                self.entry.select_region(int(start_pos), int(end_pos))
+            except Exception:
+                pass
+
+    def grab_focus(self) -> bool:
+        """Focus the inner entry when editable, otherwise the dropdown button."""
+        target = self.entry if self.entry is not None else self.button
+        try:
+            return bool(target.grab_focus())
+        except Exception:
+            return False
 
     def set_completions(self, completions: Sequence[str] | None) -> None:
         """Update the live prefix autocomplete pool for editable CBS_DROPDOWN combos."""
@@ -1062,6 +1146,325 @@ class Win32ComboBox(Gtk.Box):
 
 
 # ---------------------------------------------------------------------------
+# UiStateMnemonicController: Real Win32 WM_UPDATEUISTATE (UISF_HIDEACCEL)
+# ---------------------------------------------------------------------------
+
+class UiStateMnemonicController:
+    """
+    Authentic Windows 7 `WM_UPDATEUISTATE` (`UISF_HIDEACCEL`) mnemonic cue controller.
+
+    - Registered buttons display plain text WITHOUT underlines by default.
+    - Pressing `Alt` or `F10` activates mnemonic cue mode (`show_mnemonics()`), swapping
+      registered button labels to Pango `<u>X</u>` underlined markup and toggling
+      `.aero7-show-mnemonics` on the window.
+    - Dismissing via `Escape`, pointer click, `Alt` release toggle, or window focus loss
+      restores plain text (`hide_mnemonics()`).
+    """
+
+    def __init__(self, window: Gtk.Widget | None = None) -> None:
+        self._window: Gtk.Widget | None = None
+        self._visible: bool = False
+        self._entries: list[dict[str, Any]] = []
+        self._menubar_ctrl: Win32MenuBarController | None = None
+        self._alt_down_alone: bool = False
+        self._key_ctrl: Gtk.EventControllerKey | None = None
+        self._click_ctrl: Gtk.GestureClick | None = None
+        if window is not None:
+            self.attach_window(window)
+
+    @property
+    def is_visible(self) -> bool:
+        return self._visible
+
+    def attach_window(self, window: Gtk.Widget) -> None:
+        if window is None or self._window is window:
+            return
+        self._window = window
+        try:
+            kc = Gtk.EventControllerKey()
+            if hasattr(Gtk, "PropagationPhase"):
+                kc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            kc.connect("key-pressed", self._on_window_key_pressed)
+            kc.connect("key-released", self._on_window_key_released)
+            window.add_controller(kc)
+            self._key_ctrl = kc
+        except Exception:
+            self._key_ctrl = None
+        try:
+            gc = Gtk.GestureClick()
+            gc.set_button(0)
+            if hasattr(Gtk, "PropagationPhase"):
+                gc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            gc.connect("pressed", self._on_window_pointer_pressed)
+            window.add_controller(gc)
+            self._click_ctrl = gc
+        except Exception:
+            self._click_ctrl = None
+        try:
+            window.connect("notify::is-active", self._on_window_active_changed)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _ensure_button_label(button: Gtk.Widget, plain_text: str) -> Gtk.Label | None:
+        try:
+            if hasattr(button, "set_use_underline"):
+                button.set_use_underline(False)
+        except Exception:
+            pass
+        try:
+            child = button.get_child() if hasattr(button, "get_child") else None
+        except Exception:
+            child = None
+        if isinstance(child, Gtk.Label):
+            return child
+        if child is not None and hasattr(child, "get_first_child"):
+            try:
+                cur = child.get_first_child()
+                while cur is not None:
+                    if isinstance(cur, Gtk.Label):
+                        return cur
+                    cur = cur.get_next_sibling()
+            except Exception:
+                pass
+        if child is None and hasattr(button, "set_child"):
+            try:
+                lbl = Gtk.Label(label=plain_text)
+                button.set_child(lbl)
+                return lbl
+            except Exception:
+                pass
+        return None
+
+    def _apply_entry_state(self, entry: dict[str, Any]) -> None:
+        lbl = entry.get("label_widget")
+        btn = entry.get("button")
+        if lbl is not None:
+            try:
+                if self._visible and entry["accel"] is not None:
+                    lbl.set_markup(entry["markup"])
+                else:
+                    lbl.set_text(entry["plain"])
+                return
+            except Exception:
+                pass
+        if btn is not None and hasattr(btn, "set_label"):
+            try:
+                btn.set_label(entry["plain"])
+            except Exception:
+                pass
+
+    def register_button(self, button: Gtk.Widget, underline_text: str) -> Gtk.Label | None:
+        """
+        Register `button` with Win32/GTK mnemonic text (`_File`, `&Apply`, `应用(A)`, `文件(&F)`).
+        Displays plain text by default (`UISF_HIDEACCEL`) and swaps to Pango underlined markup
+        while mnemonic cues are visible.
+        """
+        plain, markup, accel = parse_mnemonic_label(underline_text)
+        try:
+            setattr(button, "_uistate_mnemonic_raw", str(underline_text))
+            setattr(button, "_uistate_mnemonic_accel", accel)
+            setattr(button, "_uistate_mnemonic_plain", plain)
+            setattr(button, "_uistate_mnemonic_markup", markup)
+        except Exception:
+            pass
+
+        lbl = self._ensure_button_label(button, plain)
+        for existing in self._entries:
+            if existing["button"] is button:
+                existing["raw"] = str(underline_text)
+                existing["plain"] = plain
+                existing["markup"] = markup
+                existing["accel"] = accel
+                if lbl is not None:
+                    existing["label_widget"] = lbl
+                self._apply_entry_state(existing)
+                return existing.get("label_widget")
+
+        record: dict[str, Any] = {
+            "button": button,
+            "label_widget": lbl,
+            "raw": str(underline_text),
+            "plain": plain,
+            "markup": markup,
+            "accel": accel,
+        }
+        self._entries.append(record)
+        self._apply_entry_state(record)
+        return lbl
+
+    def unregister_button(self, button: Gtk.Widget) -> bool:
+        for idx, entry in enumerate(self._entries):
+            if entry["button"] is button:
+                self._entries.pop(idx)
+                return True
+        return False
+
+    def show_mnemonics(self) -> None:
+        """Reveal Pango underlined mnemonic cues across all registered buttons."""
+        self._visible = True
+        if self._window is not None:
+            try:
+                self._window.add_css_class("aero7-show-mnemonics")
+            except Exception:
+                pass
+        for entry in list(self._entries):
+            self._apply_entry_state(entry)
+
+    def hide_mnemonics(self) -> None:
+        """Hide mnemonic underlines (`UISF_HIDEACCEL`), restoring crisp plain labels."""
+        self._visible = False
+        self._alt_down_alone = False
+        if self._window is not None:
+            try:
+                self._window.remove_css_class("aero7-show-mnemonics")
+            except Exception:
+                pass
+        for entry in list(self._entries):
+            self._apply_entry_state(entry)
+
+    def get_accel_button(self, char: str, *, exclude_buttons: set[Any] | None = None) -> Gtk.Widget | None:
+        needle = (char or "").strip().lower()
+        if not needle or len(needle) != 1:
+            return None
+        excluded = exclude_buttons or set()
+        for entry in self._entries:
+            if entry["accel"] != needle:
+                continue
+            btn = entry["button"]
+            if btn in excluded:
+                continue
+            try:
+                if hasattr(btn, "get_visible") and btn.get_visible() is False:
+                    continue
+                if hasattr(btn, "get_sensitive") and btn.get_sensitive() is False:
+                    continue
+            except Exception:
+                pass
+            return btn
+        return None
+
+    def activate_accel(self, char: str, *, exclude_buttons: set[Any] | None = None) -> bool:
+        btn = self.get_accel_button(char, exclude_buttons=exclude_buttons)
+        if btn is None:
+            return False
+        self.hide_mnemonics()
+        try:
+            if hasattr(btn, "emit"):
+                btn.emit("clicked")
+                return True
+        except Exception:
+            pass
+        try:
+            if hasattr(btn, "activate"):
+                btn.activate()
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _on_window_active_changed(self, *_args: Any) -> None:
+        if self._window is None:
+            return
+        try:
+            if hasattr(self._window, "is_active") and not self._window.is_active():
+                if self._visible:
+                    self.hide_mnemonics()
+        except Exception:
+            pass
+
+    def _on_window_pointer_pressed(self, *_args: Any) -> None:
+        if self._visible and (self._menubar_ctrl is None or not self._menubar_ctrl.is_open()):
+            self.hide_mnemonics()
+
+    def _on_window_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        state: Gdk.ModifierType,
+    ) -> bool:
+        key_alt_l = getattr(Gdk, "KEY_Alt_L", 0xFFE9)
+        key_alt_r = getattr(Gdk, "KEY_Alt_R", 0xFFEA)
+        key_f10 = getattr(Gdk, "KEY_F10", 0xFFC7)
+        key_esc = getattr(Gdk, "KEY_Escape", 0xFF1B)
+
+        mod_type = getattr(Gdk, "ModifierType", None)
+        alt_mask = int(getattr(mod_type, "ALT_MASK", 0)) if mod_type else 0
+        ctrl_mask = int(getattr(mod_type, "CONTROL_MASK", 0)) if mod_type else 0
+        super_mask = int(getattr(mod_type, "SUPER_MASK", 0)) if mod_type else 0
+        shift_mask = int(getattr(mod_type, "SHIFT_MASK", 0)) if mod_type else 0
+        st = int(state)
+        is_alt = bool(st & alt_mask)
+        has_other_mod = bool(st & (ctrl_mask | super_mask))
+
+        # When a Win32MenuBarController owns this window, let it orchestrate Alt/F10/Esc
+        if self._menubar_ctrl is not None:
+            if is_alt and not has_other_mod:
+                ch = _keyval_to_char(keyval)
+                if ch:
+                    mb_buttons = {e["button"] for e in self._menubar_ctrl._entries}
+                    mb_labels = [self._menubar_ctrl._button_label_text(e["button"]) for e in self._menubar_ctrl._entries]
+                    if match_menubar_mnemonic(mb_labels, ch) is None:
+                        if self.activate_accel(ch, exclude_buttons=mb_buttons):
+                            return True
+            return False
+
+        if keyval in (key_alt_l, key_alt_r) and not has_other_mod:
+            self._alt_down_alone = True
+            self.show_mnemonics()
+            return False
+
+        self._alt_down_alone = False
+
+        if keyval == key_f10 and not has_other_mod and not is_alt and not (st & shift_mask):
+            if self._visible:
+                self.hide_mnemonics()
+            else:
+                self.show_mnemonics()
+            return True
+
+        if keyval == key_esc and self._visible:
+            self.hide_mnemonics()
+            return False
+
+        if is_alt and not has_other_mod:
+            ch = _keyval_to_char(keyval)
+            if ch and self.activate_accel(ch):
+                return True
+
+        return False
+
+    def _on_window_key_released(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        _state: Gdk.ModifierType,
+    ) -> None:
+        if self._menubar_ctrl is not None:
+            return
+        key_alt_l = getattr(Gdk, "KEY_Alt_L", 0xFFE9)
+        key_alt_r = getattr(Gdk, "KEY_Alt_R", 0xFFEA)
+        if keyval not in (key_alt_l, key_alt_r):
+            return
+        if self._alt_down_alone:
+            self._alt_down_alone = False
+            # Keep mnemonics visible after bare Alt release if any button has an accel, else hide
+            if not any(e["accel"] is not None for e in self._entries):
+                self.hide_mnemonics()
+        elif self._visible:
+            self.hide_mnemonics()
+
+    def destroy(self) -> None:
+        self._entries.clear()
+        self._menubar_ctrl = None
+        self._window = None
+        self._key_ctrl = None
+        self._click_ctrl = None
+
+
+# ---------------------------------------------------------------------------
 # Win32MenuBarController: Hover-Switching & Left/Right Sibling Navigation
 # ---------------------------------------------------------------------------
 
@@ -1094,9 +1497,11 @@ class Win32MenuBarController:
         self._menubar = menubar
         self._window: Gtk.Widget | None = None
         self._window_key_ctrl: Gtk.EventControllerKey | None = None
+        self._uistate: UiStateMnemonicController | None = None
         self._alt_down_alone: bool = False
         self._mnemonics_visible: bool = False
         self._menubar_focused: bool = False
+        self._opened_by_keyboard: bool = False
 
         if menubar is not None:
             try:
@@ -1133,6 +1538,20 @@ class Win32MenuBarController:
         if self._window is window or window is None:
             return
         self._window = window
+        uistate = getattr(window, "uistate_mnemonics", None)
+        if (
+            uistate is not None
+            and hasattr(uistate, "show_mnemonics")
+            and hasattr(uistate, "hide_mnemonics")
+            and hasattr(uistate, "register_button")
+        ):
+            self._uistate = uistate
+            uistate._menubar_ctrl = self
+            for entry in self._entries:
+                btn = entry["button"]
+                raw_lbl = entry.get("underline_text") or self._button_label_text(btn)
+                if raw_lbl:
+                    uistate.register_button(btn, raw_lbl)
         try:
             kc = Gtk.EventControllerKey()
             if hasattr(Gtk, "PropagationPhase"):
@@ -1145,9 +1564,14 @@ class Win32MenuBarController:
             self._window_key_ctrl = None
 
     def set_mnemonics_visible(self, visible: bool) -> None:
-        """Toggle the `.aero7-show-mnemonics` CSS class on the host window / menubar."""
+        """Toggle the `.aero7-show-mnemonics` CSS class and real WM_UPDATEUISTATE underlines."""
         flag = bool(visible)
         self._mnemonics_visible = flag
+        if self._uistate is not None:
+            if flag:
+                self._uistate.show_mnemonics()
+            else:
+                self._uistate.hide_mnemonics()
         for target in (self._window, self._menubar):
             if target is None:
                 continue
@@ -1160,6 +1584,9 @@ class Win32MenuBarController:
                 pass
 
     def _button_label_text(self, button: Gtk.Widget) -> str:
+        raw = getattr(button, "_uistate_mnemonic_raw", None)
+        if raw:
+            return str(raw)
         try:
             if hasattr(button, "get_label"):
                 lbl = button.get_label()
@@ -1282,18 +1709,32 @@ class Win32MenuBarController:
     def register(
         self,
         button: Gtk.Widget,
-        popover: Any,
+        popover: Any = None,
         *,
+        factory: Callable[[Gtk.Widget], Any] | None = None,
         builder: Callable[[Win32MenuPopover], None] | None = None,
+        underline_text: str | None = None,
     ) -> int:
-        """Register a `(button, popover)` (or `(button, builder)`) top-level menu pair."""
-        is_callable_factory = callable(popover) and not hasattr(popover, "popup")
+        """Register a `(button, popover)` (or `(button, factory=...)` / `(button, builder=...)`) top-level menu pair."""
+        if factory is not None:
+            resolved_popover = None
+            resolved_factory = factory
+        else:
+            is_callable_factory = callable(popover) and not hasattr(popover, "popup")
+            resolved_popover = None if is_callable_factory else popover
+            resolved_factory = popover if is_callable_factory else None
+
+        raw_lbl = underline_text if underline_text is not None else self._button_label_text(button)
+        if self._uistate is not None and raw_lbl:
+            self._uistate.register_button(button, raw_lbl)
+
         entry: dict[str, Any] = {
             "button": button,
-            "popover": None if is_callable_factory else popover,
-            "factory": popover if is_callable_factory else None,
+            "popover": resolved_popover,
+            "factory": resolved_factory,
             "builder": builder,
             "dynamic_popover": None,
+            "underline_text": raw_lbl,
         }
         idx = len(self._entries)
         self._entries.append(entry)
@@ -1424,23 +1865,31 @@ class Win32MenuBarController:
             cur_idx = self._index_of_entry(e)
             if cur_idx is not None and self._active_index == cur_idx:
                 self._active_index = None
+                self._menubar_focused = False
+                self._opened_by_keyboard = False
+                self.set_mnemonics_visible(False)
 
         pop.connect("closed", _on_pop_closed)
 
-    def _resolve_popover(self, entry: dict[str, Any]) -> Any:
+    def _resolve_popover(self, entry: dict[str, Any], *, show_accels: bool = False) -> Any:
         if entry["popover"] is not None:
-            return entry["popover"]
+            pop = entry["popover"]
+            if hasattr(pop, "set_show_accels"):
+                pop.set_show_accels(show_accels)
+            return pop
         factory = entry["factory"]
         builder = entry["builder"]
         btn = entry["button"]
         if factory is not None:
             created = factory(btn)
             if created is not None:
+                if hasattr(created, "set_show_accels"):
+                    created.set_show_accels(show_accels)
                 entry["dynamic_popover"] = created
                 self._wire_popover(entry, created)
                 return created
         if builder is not None:
-            pop = Win32MenuPopover(btn, min_width=168)
+            pop = Win32MenuPopover(btn, min_width=168, show_accels=show_accels)
             pop.set_position(Gtk.PositionType.BOTTOM)
             builder(pop)
             entry["dynamic_popover"] = pop
@@ -1491,7 +1940,9 @@ class Win32MenuBarController:
                 self._close_entry_popover(self._entries[prev_idx])
 
             target = self._entries[index]
-            pop = self._resolve_popover(target)
+            show_accels = bool(focus_first or self._mnemonics_visible or self._menubar_focused or self._opened_by_keyboard)
+            self._opened_by_keyboard = show_accels
+            pop = self._resolve_popover(target, show_accels=show_accels)
             if pop is None:
                 self._active_index = None
                 return False
@@ -1565,6 +2016,9 @@ class Win32MenuBarController:
     def destroy(self) -> None:
         """Close any active popovers and release all registered entries."""
         self.deactivate_menubar_focus()
+        if self._uistate is not None and self._uistate._menubar_ctrl is self:
+            self._uistate._menubar_ctrl = None
+        self._uistate = None
         self._entries.clear()
         self._menubar = None
         self._window = None
@@ -1572,6 +2026,10 @@ class Win32MenuBarController:
 
 
 # Complete reverse re-export if aero7_controls was imported before aero7_window finished
+if not hasattr(_a7w, "parse_mnemonic_label"):
+    _a7w.parse_mnemonic_label = parse_mnemonic_label
+if not hasattr(_a7w, "UiStateMnemonicController"):
+    _a7w.UiStateMnemonicController = UiStateMnemonicController
 if not hasattr(_a7w, "Win32SplitButton"):
     _a7w.Win32SplitButton = Win32SplitButton
 if not hasattr(_a7w, "Win32ComboBox"):

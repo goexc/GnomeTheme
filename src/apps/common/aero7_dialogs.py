@@ -1048,6 +1048,7 @@ class Aero7TaskDialog(Aero7DialogWindow):
         if footer_text:
             self.set_footer(footer_text, icon=footer_icon)
 
+        self.connect("close-request", self._on_taskdialog_close_request)
         self.connect("destroy", self._on_taskdialog_destroy)
 
     def _standard_button_label(self, response_id: str) -> str:
@@ -1064,6 +1065,16 @@ class Aero7TaskDialog(Aero7DialogWindow):
         self.close()
         if self._on_response is not None:
             self._on_response(response_id)
+
+    def _on_taskdialog_close_request(self, *_args: Any) -> bool:
+        """Ensure closing via titlebar × or Alt+F4 cleanly dispatches RESPONSE_CANCEL."""
+        if not self._responded:
+            self._responded = True
+            self._response = RESPONSE_CANCEL
+            self._stop_marquee_timer()
+            if self._on_response is not None:
+                self._on_response(RESPONSE_CANCEL)
+        return False
 
     def _on_escape_key(
         self,
@@ -1184,7 +1195,23 @@ class Aero7TaskDialog(Aero7DialogWindow):
         """Append a standard Win7 pushbutton to the right-aligned footer button row."""
         rid = str(response_id).strip()
         text = label if label is not None else self._standard_button_label(rid)
-        btn = Gtk.Button(label=text)
+        mnemonic_text = text
+        if "_" not in text and "&" not in text and "(" not in text:
+            std_en_mnemonics = {
+                "yes": "_Yes",
+                "no": "_No",
+                "retry": "_Retry",
+                "close": "_Close",
+            }
+            cand = std_en_mnemonics.get(rid.lower())
+            if cand and text.lower() == rid.lower():
+                mnemonic_text = cand
+        btn = Gtk.Button()
+        uistate = getattr(self, "uistate_mnemonics", None)
+        if uistate is not None and hasattr(uistate, "register_button"):
+            uistate.register_button(btn, mnemonic_text)
+        else:
+            btn.set_label(text)
         btn.add_css_class("aero7-win7-btn")
         if is_default:
             btn.add_css_class("primary")

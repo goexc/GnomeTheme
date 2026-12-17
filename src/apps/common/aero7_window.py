@@ -18,6 +18,7 @@ Provides:
 from __future__ import annotations
 
 import colorsys
+import html
 import importlib
 import importlib.util
 import locale
@@ -25,6 +26,8 @@ import math
 import os
 import re
 import sys
+import time
+import weakref
 from pathlib import Path
 from typing import Any, Callable
 
@@ -60,8 +63,18 @@ _LEGACY_FRAME_GLASS_PROVIDER: Gtk.CssProvider | None = None
 _DYNAMIC_GLASS_DISPLAY: Any = None
 _DYNAMIC_GLASS_SETTINGS: Gio.Settings | None = None
 _DYNAMIC_GLASS_SIG_IDS: list[int] = []
-_LAST_DYNAMIC_GLASS_STATE: tuple[str, float] | None = None
+_LAST_DYNAMIC_GLASS_STATE: tuple[str, float, bool] | None = None
 _DWM_COLORIZATION_LISTENER_REGISTERED: bool = False
+_LAST_DWM_OPAQUE_BLEND: bool = False
+_LIVE_AERO7_WINDOWS: weakref.WeakSet[Any] = weakref.WeakSet()
+_SESSION_BUS_CACHE: Any = None
+
+UNITY_LAUNCHER_ENTRY_IFACE = "com.canonical.Unity.LauncherEntry"
+UNITY_LAUNCHER_ENTRY_SIGNAL = "Update"
+SHELL_BRIDGE_BUS = "org.aero7.ShellBridge"
+SHELL_BRIDGE_PATH = "/org/aero7/ShellBridge"
+SHELL_BRIDGE_IFACE = "org.aero7.ShellBridge"
+HTSYSMENU_DOUBLE_CLICK_SEC = 0.400
 
 
 def _load_sibling_module(mod_leaf: str) -> Any:
@@ -115,6 +128,29 @@ DEFAULT_DWM_CORNER_RADIUS: int = int(getattr(_dwm_bridge_mod, "DEFAULT_DWM_CORNE
 DWM_NATIVE_GLASS_CSS_CLASS: str = str(
     getattr(_dwm_bridge_mod, "DWM_NATIVE_GLASS_CSS_CLASS", "aero7-dwm-native-glass")
 )
+DWM_OPAQUE_GLASS_CSS_CLASS: str = str(
+    getattr(_dwm_bridge_mod, "DWM_OPAQUE_GLASS_CSS_CLASS", "aero7-opaque-glass")
+)
+DWM_PROGRESS_NONE: int = int(getattr(_dwm_bridge_mod, "DWM_PROGRESS_NONE", 0))
+DWM_PROGRESS_NORMAL: int = int(getattr(_dwm_bridge_mod, "DWM_PROGRESS_NORMAL", 1))
+DWM_PROGRESS_PAUSED: int = int(getattr(_dwm_bridge_mod, "DWM_PROGRESS_PAUSED", 2))
+DWM_PROGRESS_ERROR: int = int(getattr(_dwm_bridge_mod, "DWM_PROGRESS_ERROR", 3))
+DWM_PROGRESS_INDETERMINATE: int = int(getattr(_dwm_bridge_mod, "DWM_PROGRESS_INDETERMINATE", 4))
+
+_VALID_TASKBAR_PROGRESS_STATES: tuple[str, ...] = (
+    "none",
+    "indeterminate",
+    "normal",
+    "error",
+    "paused",
+)
+_TASKBAR_PROGRESS_TO_WIRE: dict[str, int] = {
+    "none": DWM_PROGRESS_NONE,
+    "normal": DWM_PROGRESS_NORMAL,
+    "paused": DWM_PROGRESS_PAUSED,
+    "error": DWM_PROGRESS_ERROR,
+    "indeterminate": DWM_PROGRESS_INDETERMINATE,
+}
 
 
 def get_dwm_bridge() -> Any | None:
@@ -129,13 +165,280 @@ def is_dwm_available(gdk_display: Any | None = None) -> bool:
     return bool(fn(gdk_display)) if callable(fn) else False
 
 
+def resolve_window_desktop_uri(win: Any) -> str:
+    """
+    Resolve a window's Unity LauncherEntry `desktop_uri` (`application://<app_id>.desktop`).
+    Checks explicit `win._desktop_uri`, then `win.get_application().get_application_id()`,
+    then transient parent's desktop URI / application ID, and finally `GLib.get_prgname()`.
+    """
+    explicit = getattr(win, "_desktop_uri", None)
+    if isinstance(explicit, str) and explicit.strip():
+        raw = explicit.strip()
+        if "://" in raw:
+            return raw
+        if not raw.endswith(".desktop"):
+            raw = f"{raw}.desktop"
+        return f"application://{raw}"
+
+    def _app_id_of(obj: Any) -> str:
+        try:
+            app = obj.get_application() if hasattr(obj, "get_application") else None
+            if app is not None and hasattr(app, "get_application_id"):
+                aid = app.get_application_id()
+                if isinstance(aid, str) and aid.strip():
+                    return aid.strip()
+        except Exception:
+            pass
+        return ""
+
+    app_id = _app_id_of(win)
+    if not app_id:
+        try:
+            parent = win.get_transient_for() if hasattr(win, "get_transient_for") else None
+            if parent is not None:
+                p_uri = getattr(parent, "_desktop_uri", None)
+                if isinstance(p_uri, str) and p_uri.strip():
+                    return p_uri.strip()
+                app_id = _app_id_of(parent)
+        except Exception:
+            pass
+    if not app_id:
+        try:
+            prg = GLib.get_prgname() if hasattr(GLib, "get_prgname") else None
+            if isinstance(prg, str) and prg.strip():
+                app_id = prg.strip()
+        except Exception:
+            pass
+    if not app_id:
+        return ""
+    if app_id.endswith(".desktop"):
+        return f"application://{app_id}"
+    return f"application://{app_id}.desktop"
+
+
+def resolve_window_shell_bridge_id(win: Any) -> str:
+    """Resolve `wm_class_or_title` identifier for `org.aero7.ShellBridge` D-Bus calls."""
+    try:
+        app = win.get_application() if hasattr(win, "get_application") else None
+        if app is not None and hasattr(app, "get_application_id"):
+            aid = app.get_application_id()
+            if isinstance(aid, str) and aid.strip():
+                return aid.strip()
+    except Exception:
+        pass
+    try:
+        title = win.get_title() if hasattr(win, "get_title") else None
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+    except Exception:
+        pass
+    uri = resolve_window_desktop_uri(win)
+    if uri.startswith("application://"):
+        stem = uri[len("application://") :]
+        if stem.endswith(".desktop"):
+            stem = stem[:-8]
+        return stem
+    return ""
+
+
+def build_unity_progress_properties(
+    state: str,
+    fraction: float = 0.0,
+) -> tuple[str, int, int, dict[str, Any]]:
+    """
+    Normalize a Win7 `ITaskbarList3` progress state (`none|indeterminate|normal|error|paused`)
+    and fraction `[0.0, 1.0]` into `(state_str, wire_state, permille, unity_props_dict)`.
+    """
+    raw = str(state or "none").strip().lower()
+    if raw == "marquee":
+        raw = "indeterminate"
+    canon = raw if raw in _VALID_TASKBAR_PROGRESS_STATES else "none"
+    wire_state = _TASKBAR_PROGRESS_TO_WIRE[canon]
+    try:
+        frac = float(fraction)
+        if not math.isfinite(frac):
+            frac = 0.0
+    except Exception:
+        frac = 0.0
+    frac = max(0.0, min(1.0, frac))
+    permille = 0 if canon in ("none", "indeterminate") else int(round(frac * 1000.0))
+
+    if canon == "none":
+        props: dict[str, Any] = {
+            "progress": 0.0,
+            "progress-visible": False,
+            "progress-state": "none",
+        }
+    elif canon == "indeterminate":
+        props = {
+            "progress": 0.0,
+            "progress-visible": True,
+            "progress-state": "indeterminate",
+        }
+    else:
+        props = {
+            "progress": frac,
+            "progress-visible": True,
+            "progress-state": canon,
+        }
+    return (canon, wire_state, permille, props)
+
+
+def _get_session_bus(bus: Any | None = None) -> Any | None:
+    """Obtain the session D-Bus connection via `Gio.bus_get_sync`, fail-safe in headless/Windows tests."""
+    global _SESSION_BUS_CACHE
+    if bus is not None:
+        return bus
+    if _SESSION_BUS_CACHE is not None:
+        return _SESSION_BUS_CACHE
+    try:
+        bus_type = getattr(Gio, "BusType", None)
+        sess = getattr(bus_type, "SESSION", None) if bus_type is not None else None
+        bus_get = getattr(Gio, "bus_get_sync", None)
+        if callable(bus_get) and sess is not None:
+            conn = bus_get(sess, None)
+            if conn is not None:
+                _SESSION_BUS_CACHE = conn
+                return conn
+    except Exception:
+        return None
+    return None
+
+
+def _pack_dbus_variant_dict(props: dict[str, Any]) -> dict[str, Any]:
+    packed: dict[str, Any] = {}
+    for k, v in props.items():
+        if isinstance(v, bool):
+            packed[str(k)] = GLib.Variant("b", v)
+        elif isinstance(v, float):
+            packed[str(k)] = GLib.Variant("d", v)
+        elif isinstance(v, int):
+            packed[str(k)] = GLib.Variant("x", v)
+        else:
+            packed[str(k)] = GLib.Variant("s", str(v))
+    return packed
+
+
+def emit_unity_launcher_entry_update(
+    desktop_uri: str,
+    properties: dict[str, Any],
+    *,
+    bus: Any | None = None,
+) -> bool:
+    """
+    Emit `com.canonical.Unity.LauncherEntry.Update(desktop_uri, properties)` on the session bus.
+    Completely fail-safe (returns False without raising) in headless / Windows environments.
+    """
+    uri = str(desktop_uri or "").strip()
+    if not uri or not properties:
+        return False
+    conn = _get_session_bus(bus)
+    if conn is None or not hasattr(conn, "emit_signal"):
+        return False
+    try:
+        safe_id = re.sub(r"[^A-Za-z0-9_]", "_", uri) or "window"
+        obj_path = f"/org/aero7/LauncherEntry/{safe_id}"
+        payload = GLib.Variant("(sa{sv})", (uri, _pack_dbus_variant_dict(properties)))
+        conn.emit_signal(
+            None,
+            obj_path,
+            UNITY_LAUNCHER_ENTRY_IFACE,
+            UNITY_LAUNCHER_ENTRY_SIGNAL,
+            payload,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def call_shell_bridge_glass_margins(
+    title_or_id: str,
+    left: int,
+    right: int,
+    top: int,
+    bottom: int,
+    *,
+    bus: Any | None = None,
+) -> bool:
+    """
+    Asynchronously invoke `org.aero7.ShellBridge.SetWindowGlassMargins` on GNOME Mutter
+    so `windowGlass.js` applies live extended glass margins.
+
+    Note: `windowBridgeDbus.js` defines the D-Bus signature as `(siiii)` in CSS/clockwise
+    order `(wm_class_or_title, top, right, bottom, left)`, translating from Win32
+    `(left, right, top, bottom)`.
+    """
+    ident = str(title_or_id or "").strip()
+    if not ident:
+        return False
+    conn = _get_session_bus(bus)
+    if conn is None or not hasattr(conn, "call"):
+        return False
+    try:
+        flags = getattr(getattr(Gio, "DBusCallFlags", None), "NONE", 0)
+        variant = GLib.Variant(
+            "(siiii)",
+            (ident, int(top), int(right), int(bottom), int(left)),
+        )
+        conn.call(
+            SHELL_BRIDGE_BUS,
+            SHELL_BRIDGE_PATH,
+            SHELL_BRIDGE_IFACE,
+            "SetWindowGlassMargins",
+            variant,
+            None,
+            flags,
+            1000,
+            None,
+            lambda c, res: _finish_shell_bridge_call(c, res),
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _finish_shell_bridge_call(conn: Any, res: Any) -> None:
+    try:
+        if hasattr(conn, "call_finish"):
+            conn.call_finish(res)
+    except Exception:
+        pass
+
+
+def apply_opaque_blend_class_to_live_windows(opaque: bool) -> None:
+    """Sync `.aero7-opaque-glass` across all live Aero7AppWindow / Aero7DialogWindow instances."""
+    global _LAST_DWM_OPAQUE_BLEND
+    flag = bool(opaque)
+    _LAST_DWM_OPAQUE_BLEND = flag
+    for win in list(_LIVE_AERO7_WINDOWS):
+        try:
+            ctrl = getattr(win, "_dwm_controller", None)
+            if ctrl is not None and hasattr(ctrl, "sync_opaque_blend"):
+                ctrl.sync_opaque_blend(flag)
+            if flag and hasattr(win, "add_css_class"):
+                win.add_css_class(DWM_OPAQUE_GLASS_CSS_CLASS)
+            elif not flag and hasattr(win, "remove_css_class"):
+                win.remove_css_class(DWM_OPAQUE_GLASS_CSS_CLASS)
+        except Exception:
+            pass
+
+
 def _on_dwm_colorization_changed(state: Any) -> None:
-    """Sync live `aero_dwm_v1.colorization_changed` tint into process-wide dynamic border/halo CSS."""
+    """
+    Sync live `aero_dwm_v1.colorization_changed` tint AND `opaque_blend` into
+    live `.aero7-opaque-glass` window classes and process-wide dynamic border/frame CSS.
+    """
     try:
         tint_hex = getattr(state, "tint_hex", None)
         glass_opacity = getattr(state, "glass_opacity", None)
+        opaque_blend = bool(getattr(state, "opaque_blend", False))
+        apply_opaque_blend_class_to_live_windows(opaque_blend)
         if tint_hex:
-            refresh_dynamic_glass_css(tint_hex=tint_hex, opacity=glass_opacity)
+            refresh_dynamic_glass_css(
+                tint_hex=tint_hex,
+                opacity=glass_opacity,
+                opaque_blend=opaque_blend,
+            )
     except Exception:
         pass
 
@@ -406,6 +709,8 @@ def read_aero7_glass_settings(settings: Gio.Settings | None) -> tuple[str, float
 def compute_aero7_glass_palette(
     tint_hex: str | None = DEFAULT_GLASS_TINT,
     opacity: float | None = DEFAULT_GLASS_OPACITY,
+    *,
+    opaque_blend: bool = False,
 ) -> dict[str, Any]:
     """
     Pure-Python Aero7 glass color calculator harmonized with windowGlass.js.
@@ -413,9 +718,37 @@ def compute_aero7_glass_palette(
     Derives translucent 9px outer glass bezel gradients (7px glass + 1px outer + 1px client),
     focused border/shadow, light translucent silver-ice unfocused backdrop glass, and luminous
     titlebar soft glow while leaving all opaque app interior work areas completely untouched.
+    When `opaque_blend=True`, computes full-opaque Win7 opaque-frame tint stops (alpha=1.0).
     """
     norm_hex, tint = parse_glass_tint_hex(tint_hex)
     op = clamp_glass_opacity(opacity)
+    opaque = bool(opaque_blend)
+
+    # Full-opaque Win7 frame blend colors (honoring DWM `opaque_blend=True`)
+    opaque_top_rgb = _mix_rgb(tint, (0.94, 0.97, 1.0), 0.34)
+    opaque_upper_rgb = _mix_rgb(tint, (0.86, 0.92, 0.98), 0.24)
+    opaque_horizon_rgb = _mix_rgb(tint, (0.72, 0.82, 0.92), 0.14)
+    opaque_bezel_rgb = _mix_rgb(tint, (0.80, 0.88, 0.96), 0.18)
+    opaque_solid_bg = _rgb_to_rgba_css(opaque_bezel_rgb, 1.0)
+    opaque_frame_bg = (
+        "linear-gradient(\n"
+        "    to bottom,\n"
+        f"    {_rgb_to_rgba_css(opaque_top_rgb, 1.0)} 0px,\n"
+        f"    {_rgb_to_rgba_css(opaque_upper_rgb, 1.0)} 28px,\n"
+        f"    {_rgb_to_rgba_css(opaque_horizon_rgb, 1.0)} 30px,\n"
+        f"    {_rgb_to_rgba_css(opaque_bezel_rgb, 1.0)} 100%\n"
+        "  )"
+    )
+    opaque_unfocused_top_rgb = _mix_rgb((0.91, 0.93, 0.96), tint, 0.14)
+    opaque_unfocused_bottom_rgb = _mix_rgb((0.83, 0.87, 0.92), tint, 0.16)
+    opaque_unfocused_solid_bg = _rgb_to_rgba_css(opaque_unfocused_bottom_rgb, 1.0)
+    opaque_unfocused_frame_bg = (
+        "linear-gradient(\n"
+        "    to bottom,\n"
+        f"    {_rgb_to_rgba_css(opaque_unfocused_top_rgb, 1.0)} 0px,\n"
+        f"    {_rgb_to_rgba_css(opaque_unfocused_bottom_rgb, 1.0)} 100%\n"
+        "  )"
+    )
 
     # Exact windowGlass.js companion bezel formula (for parity & verification)
     wg_active_rgb = (
@@ -526,21 +859,22 @@ def compute_aero7_glass_palette(
     return {
         "tint_hex": norm_hex,
         "opacity": op,
+        "opaque_blend": opaque,
         "tint_rgb": tint,
         "focused_top_highlight": focused_top_highlight,
         "focused_upper_sheen": focused_upper_sheen,
         "focused_horizon_tint": focused_horizon_tint,
         "focused_lower_bezel": focused_lower_bezel,
-        "focused_frame_bg": focused_frame_bg,
-        "focused_frame_bg_taskmgr": focused_frame_bg_taskmgr,
-        "focused_frame_bg_cp": focused_frame_bg_cp,
-        "focused_frame_bg_explorer": focused_frame_bg_explorer,
+        "focused_frame_bg": opaque_frame_bg if opaque else focused_frame_bg,
+        "focused_frame_bg_taskmgr": opaque_frame_bg if opaque else focused_frame_bg_taskmgr,
+        "focused_frame_bg_cp": opaque_frame_bg if opaque else focused_frame_bg_cp,
+        "focused_frame_bg_explorer": opaque_frame_bg if opaque else focused_frame_bg_explorer,
         "focused_border": focused_border,
         "focused_inner_bevel": focused_inner_bevel,
         "focused_shadow": focused_shadow,
         "unfocused_top": unfocused_top,
         "unfocused_bottom": unfocused_bottom,
-        "unfocused_frame_bg": unfocused_frame_bg,
+        "unfocused_frame_bg": opaque_unfocused_frame_bg if opaque else unfocused_frame_bg,
         "unfocused_border": unfocused_border,
         "unfocused_inner_bevel": unfocused_inner_bevel,
         "titlebar_glow": titlebar_glow,
@@ -548,20 +882,27 @@ def compute_aero7_glass_palette(
         "titlebar_glow_backdrop": titlebar_glow_backdrop,
         "bezel_active_css": bezel_active_css,
         "bezel_inactive_css": bezel_inactive_css,
+        "opaque_solid_bg": opaque_solid_bg,
+        "opaque_frame_bg": opaque_frame_bg,
+        "opaque_unfocused_solid_bg": opaque_unfocused_solid_bg,
+        "opaque_unfocused_frame_bg": opaque_unfocused_frame_bg,
     }
 
 
 def build_aero7_dynamic_glass_css(
     tint_hex: str | None = DEFAULT_GLASS_TINT,
     opacity: float | None = DEFAULT_GLASS_OPACITY,
+    *,
+    opaque_blend: bool = False,
 ) -> str:
     """
     Generate GTK 4.16 CSS (priority 815) for shared Aero7AppWindow / Aero7DialogWindow
     outer 9px glass bezels and titlebar halo glow. Never alters opaque interior widgets.
+    Honors `opaque_blend` via `.aero7-opaque-glass` full opaque tint overrides.
     """
-    p = compute_aero7_glass_palette(tint_hex, opacity)
+    p = compute_aero7_glass_palette(tint_hex, opacity, opaque_blend=opaque_blend)
     return (
-        f"/* Aero7 Dynamic Glass Frame (priority 815: tint={p['tint_hex']}, opacity={p['opacity']:.2f}) */\n"
+        f"/* Aero7 Dynamic Glass Frame (priority 815: tint={p['tint_hex']}, opacity={p['opacity']:.2f}, opaque={int(p['opaque_blend'])}) */\n"
         "window.csd.aero7-app-window:not(.pv-slideshow),\n"
         "window.background.csd.aero7-app-window:not(.pv-slideshow) {\n"
         f"  border-color: {p['focused_border']};\n"
@@ -599,12 +940,26 @@ def build_aero7_dynamic_glass_css(
         "window.aero7-app-window:backdrop label.aero7-app-title {\n"
         f"  text-shadow: 0 0 6px {p['titlebar_glow_backdrop']};\n"
         "}\n\n"
-        "window.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow),\n"
-        "window.background.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow),\n"
-        "window.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow):backdrop,\n"
-        "window.background.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow):backdrop {\n"
+        "window.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow):not(.aero7-opaque-glass),\n"
+        "window.background.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow):not(.aero7-opaque-glass),\n"
+        "window.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow):not(.aero7-opaque-glass):backdrop,\n"
+        "window.background.csd.aero7-app-window.aero7-dwm-native-glass:not(.pv-slideshow):not(.aero7-opaque-glass):backdrop {\n"
         "  background-color: transparent;\n"
         "  background-image: none;\n"
+        "}\n\n"
+        "window.csd.aero7-app-window.aero7-opaque-glass:not(.pv-slideshow),\n"
+        "window.background.csd.aero7-app-window.aero7-opaque-glass:not(.pv-slideshow),\n"
+        "window.csd.aero7-app-window.aero7-dwm-native-glass.aero7-opaque-glass:not(.pv-slideshow),\n"
+        "window.background.csd.aero7-app-window.aero7-dwm-native-glass.aero7-opaque-glass:not(.pv-slideshow) {\n"
+        f"  background-color: {p['opaque_solid_bg']};\n"
+        f"  background-image: {p['opaque_frame_bg']};\n"
+        "}\n\n"
+        "window.csd.aero7-app-window.aero7-opaque-glass:not(.pv-slideshow):backdrop,\n"
+        "window.background.csd.aero7-app-window.aero7-opaque-glass:not(.pv-slideshow):backdrop,\n"
+        "window.csd.aero7-app-window.aero7-dwm-native-glass.aero7-opaque-glass:not(.pv-slideshow):backdrop,\n"
+        "window.background.csd.aero7-app-window.aero7-dwm-native-glass.aero7-opaque-glass:not(.pv-slideshow):backdrop {\n"
+        f"  background-color: {p['opaque_unfocused_solid_bg']};\n"
+        f"  background-image: {p['opaque_unfocused_frame_bg']};\n"
         "}\n"
     )
 
@@ -612,15 +967,17 @@ def build_aero7_dynamic_glass_css(
 def build_aero7_legacy_frame_glass_css(
     tint_hex: str | None = DEFAULT_GLASS_TINT,
     opacity: float | None = DEFAULT_GLASS_OPACITY,
+    *,
+    opaque_blend: bool = False,
 ) -> str:
     """
     Generate outer-frame-only GTK 4.16 CSS (priority 815) for the three custom-chrome
     windows whose stylesheets define static frames at 812 (Explorer, Control Panel,
     and Win10 Task Manager). Strictly limited to 9px outer glass bezels & titlebar halo.
     """
-    p = compute_aero7_glass_palette(tint_hex, opacity)
+    p = compute_aero7_glass_palette(tint_hex, opacity, opaque_blend=opaque_blend)
     return (
-        f"/* Aero7 Dynamic Glass Companion (priority 815: tint={p['tint_hex']}, opacity={p['opacity']:.2f}) */\n"
+        f"/* Aero7 Dynamic Glass Companion (priority 815: tint={p['tint_hex']}, opacity={p['opacity']:.2f}, opaque={int(p['opaque_blend'])}) */\n"
         "window.csd.aero7-explorer-window,\n"
         "window.background.csd.aero7-explorer-window {\n"
         f"  border-color: {p['focused_border']};\n"
@@ -696,20 +1053,38 @@ def build_aero7_legacy_frame_glass_css(
         f"    0 0 10px {p['titlebar_glow_backdrop']},\n"
         "    0 0 5px rgba(255, 255, 255, 0.850);\n"
         "}\n\n"
-        "window.csd.aero7-explorer-window.aero7-dwm-native-glass,\n"
-        "window.background.csd.aero7-explorer-window.aero7-dwm-native-glass,\n"
-        "window.csd.aero7-explorer-window.aero7-dwm-native-glass:backdrop,\n"
-        "window.background.csd.aero7-explorer-window.aero7-dwm-native-glass:backdrop,\n"
-        "window.csd.aero7-cp-window.aero7-dwm-native-glass,\n"
-        "window.background.csd.aero7-cp-window.aero7-dwm-native-glass,\n"
-        "window.csd.aero7-cp-window.aero7-dwm-native-glass:backdrop,\n"
-        "window.background.csd.aero7-cp-window.aero7-dwm-native-glass:backdrop,\n"
-        "window.csd.aero7-taskmgr-window.aero7-dwm-native-glass,\n"
-        "window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass,\n"
-        "window.csd.aero7-taskmgr-window.aero7-dwm-native-glass:backdrop,\n"
-        "window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass:backdrop {\n"
+        "window.csd.aero7-explorer-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),\n"
+        "window.background.csd.aero7-explorer-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),\n"
+        "window.csd.aero7-explorer-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,\n"
+        "window.background.csd.aero7-explorer-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,\n"
+        "window.csd.aero7-cp-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),\n"
+        "window.background.csd.aero7-cp-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),\n"
+        "window.csd.aero7-cp-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,\n"
+        "window.background.csd.aero7-cp-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,\n"
+        "window.csd.aero7-taskmgr-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),\n"
+        "window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),\n"
+        "window.csd.aero7-taskmgr-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,\n"
+        "window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop {\n"
         "  background-color: transparent;\n"
         "  background-image: none;\n"
+        "}\n\n"
+        "window.csd.aero7-explorer-window.aero7-opaque-glass,\n"
+        "window.background.csd.aero7-explorer-window.aero7-opaque-glass,\n"
+        "window.csd.aero7-cp-window.aero7-opaque-glass,\n"
+        "window.background.csd.aero7-cp-window.aero7-opaque-glass,\n"
+        "window.csd.aero7-taskmgr-window.aero7-opaque-glass,\n"
+        "window.background.csd.aero7-taskmgr-window.aero7-opaque-glass {\n"
+        f"  background-color: {p['opaque_solid_bg']};\n"
+        f"  background-image: {p['opaque_frame_bg']};\n"
+        "}\n\n"
+        "window.csd.aero7-explorer-window.aero7-opaque-glass:backdrop,\n"
+        "window.background.csd.aero7-explorer-window.aero7-opaque-glass:backdrop,\n"
+        "window.csd.aero7-cp-window.aero7-opaque-glass:backdrop,\n"
+        "window.background.csd.aero7-cp-window.aero7-opaque-glass:backdrop,\n"
+        "window.csd.aero7-taskmgr-window.aero7-opaque-glass:backdrop,\n"
+        "window.background.csd.aero7-taskmgr-window.aero7-opaque-glass:backdrop {\n"
+        f"  background-color: {p['opaque_unfocused_solid_bg']};\n"
+        f"  background-image: {p['opaque_unfocused_frame_bg']};\n"
         "}\n"
     )
 
@@ -802,10 +1177,11 @@ def refresh_dynamic_glass_css(
     opacity: float | None = None,
     *,
     settings: Gio.Settings | None = None,
+    opaque_blend: bool | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
     """Recompute dynamic glass palette and update the unified process-wide CSS provider in place."""
-    global _LAST_DYNAMIC_GLASS_STATE
+    global _LAST_DYNAMIC_GLASS_STATE, _LAST_DWM_OPAQUE_BLEND
 
     if tint_hex is None or opacity is None:
         gs = settings if settings is not None else _DYNAMIC_GLASS_SETTINGS
@@ -815,17 +1191,26 @@ def refresh_dynamic_glass_css(
         if opacity is None:
             opacity = gs_opacity
 
-    palette = compute_aero7_glass_palette(tint_hex, opacity)
-    state_key = (palette["tint_hex"], palette["opacity"])
+    resolved_opaque = _LAST_DWM_OPAQUE_BLEND if opaque_blend is None else bool(opaque_blend)
+    palette = compute_aero7_glass_palette(tint_hex, opacity, opaque_blend=resolved_opaque)
+    state_key = (palette["tint_hex"], palette["opacity"], resolved_opaque)
     if not force and _LAST_DYNAMIC_GLASS_STATE == state_key:
         return palette
 
     if _DYNAMIC_GLASS_PROVIDER is not None:
         try:
             combined_css = (
-                build_aero7_dynamic_glass_css(palette["tint_hex"], palette["opacity"])
+                build_aero7_dynamic_glass_css(
+                    palette["tint_hex"],
+                    palette["opacity"],
+                    opaque_blend=resolved_opaque,
+                )
                 + "\n"
-                + build_aero7_legacy_frame_glass_css(palette["tint_hex"], palette["opacity"])
+                + build_aero7_legacy_frame_glass_css(
+                    palette["tint_hex"],
+                    palette["opacity"],
+                    opaque_blend=resolved_opaque,
+                )
             )
             _load_css_string(_DYNAMIC_GLASS_PROVIDER, combined_css)
         except Exception:
@@ -834,7 +1219,11 @@ def refresh_dynamic_glass_css(
         try:
             _load_css_string(
                 _LEGACY_FRAME_GLASS_PROVIDER,
-                build_aero7_legacy_frame_glass_css(palette["tint_hex"], palette["opacity"]),
+                build_aero7_legacy_frame_glass_css(
+                    palette["tint_hex"],
+                    palette["opacity"],
+                    opaque_blend=resolved_opaque,
+                ),
             )
         except Exception:
             pass
@@ -987,6 +1376,249 @@ def make_color_icon(
     return img
 
 
+def _create_uistate_controller(window: Any) -> Any | None:
+    """Instantiate `UiStateMnemonicController` on `window` (lazy-resolving sibling module)."""
+    cls = globals().get("UiStateMnemonicController")
+    if cls is None:
+        try:
+            ctrl_mod = _load_sibling_module("aero7_controls")
+            cls = getattr(ctrl_mod, "UiStateMnemonicController", None)
+        except Exception:
+            cls = None
+    if cls is None:
+        return None
+    try:
+        return cls(window)
+    except Exception:
+        return None
+
+
+def _is_point_in_title_icon(win: Any, source_widget: Any, x: float, y: float) -> bool:
+    """Return True if `(x, y)` in `source_widget` coordinates falls within `win.title_icon`."""
+    icon = getattr(win, "title_icon", None)
+    if icon is None or source_widget is None:
+        return False
+    if source_widget is icon:
+        return True
+    try:
+        if hasattr(icon, "compute_bounds"):
+            res = icon.compute_bounds(source_widget)
+            if isinstance(res, tuple) and len(res) == 2 and res[0]:
+                rect = res[1]
+                rx = float(rect.get_x())
+                ry = float(rect.get_y())
+                rw = float(rect.get_width())
+                rh = float(rect.get_height())
+                if rw > 0.0 and rh > 0.0:
+                    return rx <= float(x) <= (rx + rw) and ry <= float(y) <= (ry + rh)
+    except Exception:
+        pass
+    try:
+        if hasattr(source_widget, "translate_coordinates"):
+            tr = source_widget.translate_coordinates(icon, float(x), float(y))
+            if isinstance(tr, tuple) and len(tr) == 2:
+                ix, iy = float(tr[0]), float(tr[1])
+                iw = float(icon.get_width()) if hasattr(icon, "get_width") else 20.0
+                ih = float(icon.get_height()) if hasattr(icon, "get_height") else 20.0
+                if iw <= 0.0:
+                    iw = 20.0
+                if ih <= 0.0:
+                    ih = 20.0
+                return 0.0 <= ix <= iw and 0.0 <= iy <= ih
+    except Exception:
+        pass
+    try:
+        if hasattr(source_widget, "pick") and hasattr(Gtk, "PickFlags"):
+            hit = source_widget.pick(float(x), float(y), Gtk.PickFlags.DEFAULT)
+            cur = hit
+            while cur is not None:
+                if cur is icon:
+                    return True
+                if cur is source_widget:
+                    break
+                cur = cur.get_parent() if hasattr(cur, "get_parent") else None
+    except Exception:
+        pass
+    return False
+
+
+def _is_click_inside_text_entry(widget: Any, x: float, y: float) -> bool:
+    """Return True if a titlebar right-click landed inside an editable text entry (so Copy/Paste works)."""
+    if widget is None or not hasattr(widget, "pick") or not hasattr(Gtk, "PickFlags"):
+        return False
+    try:
+        hit = widget.pick(float(x), float(y), Gtk.PickFlags.DEFAULT)
+        cur = hit
+        while cur is not None and cur is not widget:
+            if isinstance(cur, (Gtk.Entry, Gtk.Text)):
+                return True
+            cur = cur.get_parent() if hasattr(cur, "get_parent") else None
+    except Exception:
+        return False
+    return False
+
+
+def _attach_sysmenu_popover_dblclick_guard(win: Any, pop: Any) -> None:
+    """
+    Attach a CAPTURE click controller on the open System Menu popover so a 2nd left-click
+    hitting `title_icon` within 400ms (HTSYSMENU double-click) dismisses the menu and closes
+    the window instead of being swallowed by GTK4's modal autohide grab.
+    """
+    try:
+        gc = Gtk.GestureClick()
+        gc.set_button(1)
+        if hasattr(Gtk, "PropagationPhase"):
+            gc.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+        def _on_pop_press(gest: Any, _n_press: int, px: float, py: float) -> None:
+            last_ts = float(getattr(win, "_sysmenu_icon_press_monotonic", 0.0))
+            if last_ts <= 0.0:
+                return
+            now = float(getattr(win, "_monotonic_fn", time.monotonic)())
+            if (now - last_ts) > HTSYSMENU_DOUBLE_CLICK_SEC:
+                return
+            if _is_point_in_title_icon(win, pop, px, py):
+                if hasattr(Gtk, "EventSequenceState"):
+                    try:
+                        gest.set_state(Gtk.EventSequenceState.CLAIMED)
+                    except Exception:
+                        pass
+                win._sysmenu_icon_press_monotonic = 0.0
+                win.close_system_menu()
+                if getattr(win, "_show_close_button", True):
+                    win.close()
+
+        gc.connect("pressed", _on_pop_press)
+        pop.add_controller(gc)
+    except Exception:
+        pass
+
+
+_DEFID_EXCLUDED_CLASSES: frozenset[str] = frozenset(
+    {
+        "aero7-cap-btn",
+        "close",
+        "minimize",
+        "maximize",
+        "aero7-filedlg-crumb-btn",
+        "aero7-filedlg-crumb-chevron",
+        "aero7-filedlg-inline-btn",
+        "aero7-filedlg-col-btn",
+        "aero7-filedlg-place-btn",
+        "aero7-filedlg-cmd-btn",
+        "aero7-win32-combo-btn",
+        "aero7-win32-combo-drop-btn",
+        "aero7-split-drop",
+        "aero7-split-btn-arrow",
+        "aero7-split-btn-drop",
+        "cp-win7-link",
+        "aero7-taskdialog-expando-btn",
+        "aero7-nav-btn",
+        "aero7-win32-menu-row",
+        "aero7-menu-row",
+        "flat",
+        "circular",
+        "image-button",
+    }
+)
+
+
+def _is_defid_pushbutton_widget(dialog: Any, widget: Any) -> bool:
+    """
+    Return True iff `widget` is a standard Win32 pushbutton eligible for `DM_SETDEFID`
+    default-button transfer (excluding caption buttons, toggles, checkbuttons, links, icon buttons).
+    """
+    if widget is None:
+        return False
+    if widget is getattr(dialog, "close_button", None):
+        return False
+    # Exclude non-pushbutton subclasses (ToggleButton / CheckButton / MenuButton / LinkButton / SpinButton)
+    excluded_types = tuple(
+        t
+        for t in (
+            getattr(Gtk, "ToggleButton", None),
+            getattr(Gtk, "CheckButton", None),
+            getattr(Gtk, "MenuButton", None),
+            getattr(Gtk, "LinkButton", None),
+            getattr(Gtk, "SpinButton", None),
+        )
+        if isinstance(t, type)
+    )
+    if excluded_types and isinstance(widget, excluded_types):
+        return False
+    if not isinstance(widget, Gtk.Button):
+        return False
+    try:
+        if hasattr(widget, "get_sensitive") and widget.get_sensitive() is False:
+            return False
+        if hasattr(widget, "get_visible") and widget.get_visible() is False:
+            return False
+    except Exception:
+        pass
+    # Exclude titlebar descendants
+    titlebar_overlay = getattr(dialog, "titlebar_overlay", None)
+    caption_wrap = getattr(dialog, "caption_wrap", None)
+    try:
+        cur = widget
+        while cur is not None and cur is not dialog:
+            if cur is titlebar_overlay or cur is caption_wrap:
+                return False
+            cur = cur.get_parent() if hasattr(cur, "get_parent") else None
+    except Exception:
+        pass
+    # Exclude chrome / icon / link CSS classes
+    try:
+        if hasattr(widget, "has_css_class"):
+            for cls in _DEFID_EXCLUDED_CLASSES:
+                if widget.has_css_class(cls) is True:
+                    return False
+        elif hasattr(widget, "get_css_classes"):
+            classes = set(widget.get_css_classes() or ())
+            if classes & _DEFID_EXCLUDED_CLASSES:
+                return False
+    except Exception:
+        pass
+    return True
+
+
+def _parse_menu_label_uistate(label: str, use_underline: bool = True) -> tuple[str, str, str | None, bool]:
+    """Return `(plain_text, underlined_markup, mnemonic_char, has_mnemonic)` for `Win32MenuPopover`."""
+    raw = str(label or "")
+    if not use_underline:
+        return (raw, html.escape(raw, quote=False), None, False)
+    parse_fn = globals().get("parse_mnemonic_label")
+    if callable(parse_fn):
+        plain, markup, accel = parse_fn(raw)
+        return (plain, markup, accel, accel is not None)
+    disp, mnem, has_ul = parse_win32_mnemonic(raw)
+    if not has_ul or not mnem:
+        return (raw, html.escape(raw, quote=False), None, False)
+    # Build plain & Pango underlined markup from GTK `_X` representation
+    plain_parts: list[str] = []
+    markup_parts: list[str] = []
+    done = False
+    i = 0
+    n = len(disp)
+    while i < n:
+        if disp[i] == "_":
+            if i + 1 < n and disp[i + 1] == "_":
+                plain_parts.append("_")
+                markup_parts.append("_")
+                i += 2
+                continue
+            if not done and i + 1 < n and disp[i + 1].isalnum():
+                ch = disp[i + 1]
+                plain_parts.append(ch)
+                markup_parts.append(f"<u>{html.escape(ch, quote=False)}</u>")
+                done = True
+                i += 2
+                continue
+        plain_parts.append(disp[i])
+        markup_parts.append(html.escape(disp[i], quote=False))
+        i += 1
+    return ("".join(plain_parts), "".join(markup_parts), mnem, done)
+
+
 class Aero7AppWindow(Gtk.ApplicationWindow):
     """
     Base GTK4 window giving every Aero7 utility authentic Windows 7 Ultimate chrome:
@@ -1013,6 +1645,7 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         window_css_class: str | None = None,
         add_default_window_class: bool = True,
         dwm_extended_margins: tuple[int, int, int, int] = DEFAULT_DWM_MARGINS,
+        extended_glass_margins: tuple[int, int, int, int] | None = None,
         dwm_blur_behind: bool = False,
         dwm_window_flags: int = DWM_FLAG_NONE,
         dwm_corner_radius: int = DEFAULT_DWM_CORNER_RADIUS,
@@ -1026,6 +1659,21 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             self.add_css_class(window_css_class)
         self.set_title(title)
 
+        resolved_margins = (
+            tuple(int(v) for v in extended_glass_margins)
+            if extended_glass_margins is not None
+            else tuple(int(v) for v in dwm_extended_margins)
+        )
+        self._dwm_extended_margins: tuple[int, int, int, int] = resolved_margins
+        self._custom_glass_margins_specified: bool = (
+            extended_glass_margins is not None or resolved_margins != DEFAULT_DWM_MARGINS
+        )
+        self._desktop_uri: str | None = None
+        self._taskbar_urgent_active: bool = False
+        self._sysmenu_icon_press_monotonic: float = 0.0
+        self._monotonic_fn: Callable[[], float] = time.monotonic
+        self._sysmenu_gesture_widgets: set[Any] = set()
+
         # Optional aero_dwm_v1 Wayland native glass hook (100% silent no-op on GNOME 49 / X11 / Windows)
         self._dwm_controller: Any = None
         ctrl_cls = getattr(_dwm_bridge_mod, "AeroDwmWindowController", None)
@@ -1038,7 +1686,7 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         if ctrl_cls is not None:
             self._dwm_controller = ctrl_cls(
                 self,
-                extended_margins=dwm_extended_margins,
+                extended_margins=resolved_margins,
                 blur_behind=dwm_blur_behind,
                 window_flags=dwm_window_flags,
                 corner_radius=dwm_corner_radius,
@@ -1046,6 +1694,13 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
                 window_icon=icon_name,
                 apply_native_glass_css=True,
             )
+
+        _LIVE_AERO7_WINDOWS.add(self)
+        if _LAST_DWM_OPAQUE_BLEND:
+            try:
+                self.add_css_class(DWM_OPAQUE_GLASS_CSS_CLASS)
+            except Exception:
+                pass
 
         # Reuse the process-wide GSettings instance owned by ensure_dynamic_glass_sync();
         # dynamic glass tint/opacity changes are already handled globally without duplicate per-window listeners.
@@ -1055,9 +1710,24 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         self._system_menu_popover: Win32MenuPopover | None = None
         self._show_min = bool(show_min)
         self._show_max = bool(show_max)
+        self._show_close_button = True
         if _DYNAMIC_GLASS_SETTINGS is None and self.gsettings is not None:
             ensure_dynamic_glass_sync(self.gsettings)
         self.connect("destroy", self._on_aero7_base_destroy)
+        self.connect("notify::is-active", self._on_taskbar_active_changed)
+        self.connect("map", self._on_window_map_sync_glass_margins)
+
+        # Real Win32 WM_UPDATEUISTATE (UISF_HIDEACCEL) mnemonic controller
+        self.uistate_mnemonics: Any = _create_uistate_controller(self)
+
+        # Window-level CAPTURE gesture to catch HTSYSMENU double-click on title_icon
+        # even if GTK4's modal Win32MenuPopover autohide intercepts click #2
+        self._sysmenu_dblclick_gesture = Gtk.GestureClick()
+        self._sysmenu_dblclick_gesture.set_button(1)
+        if hasattr(Gtk, "PropagationPhase"):
+            self._sysmenu_dblclick_gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._sysmenu_dblclick_gesture.connect("pressed", self._on_window_sysmenu_dblclick_press)
+        self.add_controller(self._sysmenu_dblclick_gesture)
 
         # Classic Win32 Alt+Space system window menu keyboard trigger
         self._sysmenu_key_ctrl = Gtk.EventControllerKey()
@@ -1073,12 +1743,7 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             self.titlebar_handle = Gtk.WindowHandle()
             self.titlebar_handle.set_hexpand(True)
             self.titlebar_handle.set_vexpand(True)
-            self._titlebar_rclick = Gtk.GestureClick()
-            self._titlebar_rclick.set_button(3)
-            if hasattr(Gtk, "PropagationPhase"):
-                self._titlebar_rclick.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-            self._titlebar_rclick.connect("pressed", self._on_titlebar_right_clicked)
-            self.titlebar_handle.add_controller(self._titlebar_rclick)
+            self.attach_titlebar_system_menu_gesture(self.titlebar_handle)
             self.titlebar_overlay.set_child(self.titlebar_handle)
 
             left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -1187,11 +1852,40 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
     def _on_aero7_glass_setting_changed(self, settings: Gio.Settings, _key: str = "") -> None:
         refresh_dynamic_glass_css(settings=settings)
 
+    def _on_window_map_sync_glass_margins(self, *_args: Any) -> None:
+        if not self._custom_glass_margins_specified or self.is_dwm_native_glass_active():
+            return
+        ident = resolve_window_shell_bridge_id(self)
+        if ident:
+            l, r, t, b = self._dwm_extended_margins
+            call_shell_bridge_glass_margins(ident, l, r, t, b)
+
+    def _on_taskbar_active_changed(self, *_args: Any) -> None:
+        try:
+            active = bool(self.is_active())
+        except Exception:
+            active = False
+        if active and self._taskbar_urgent_active:
+            self._taskbar_urgent_active = False
+            uri = resolve_window_desktop_uri(self)
+            if uri:
+                emit_unity_launcher_entry_update(uri, {"urgent": False})
+
     def set_dwm_extended_margins(self, left: int, right: int, top: int, bottom: int) -> bool:
-        """Update `aero_dwm_v1.extend_frame_into_client_area` margins (no-op outside aero7-dwm)."""
-        if self._dwm_controller is None:
-            return False
-        return bool(self._dwm_controller.set_extended_margins(left, right, top, bottom))
+        """
+        Update extended glass margins via `aero_dwm_v1.extend_frame_into_client_area` on aero7-dwm,
+        or asynchronously via `org.aero7.ShellBridge.SetWindowGlassMargins` on GNOME Mutter.
+        """
+        self._dwm_extended_margins = (int(left), int(right), int(top), int(bottom))
+        self._custom_glass_margins_specified = True
+        dwm_ok = False
+        if self._dwm_controller is not None:
+            dwm_ok = bool(self._dwm_controller.set_extended_margins(left, right, top, bottom))
+        if not self.is_dwm_native_glass_active():
+            ident = resolve_window_shell_bridge_id(self)
+            if ident:
+                call_shell_bridge_glass_margins(ident, int(left), int(right), int(top), int(bottom))
+        return dwm_ok
 
     def set_dwm_window_flags(
         self,
@@ -1225,17 +1919,117 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             return False
         return bool(self._dwm_controller.set_taskbar_progress(state, value_permille))
 
-    def set_dwm_overlay_icon(self, icon_name: str, badge_count: int = 0) -> bool:
-        """Update `aero_dwm_v1(v2).set_overlay_icon` (no-op outside aero7-dwm v2)."""
-        if self._dwm_controller is None:
-            return False
-        return bool(self._dwm_controller.set_overlay_icon(icon_name, badge_count))
+    def set_taskbar_progress(self, state: str, fraction: float = 0.0) -> None:
+        """
+        Unified dual-compositor `ITaskbarList3` progress bridge:
+          - Forwards `set_progress` to `aero_dwm_v1` when running on `aero7-dwm`
+          - Emits `com.canonical.Unity.LauncherEntry` `Update(desktop_uri, properties)` on session D-Bus
+        """
+        _canon, wire_state, permille, unity_props = build_unity_progress_properties(state, fraction)
+        if self._dwm_controller is not None:
+            try:
+                if hasattr(self._dwm_controller, "set_progress"):
+                    self._dwm_controller.set_progress(_canon, fraction)
+                else:
+                    self._dwm_controller.set_taskbar_progress(wire_state, permille)
+            except Exception:
+                pass
+        uri = resolve_window_desktop_uri(self)
+        if uri:
+            emit_unity_launcher_entry_update(uri, unity_props)
+
+    def flash_taskbar_window(self, count: int = 3, continuous: bool = False) -> None:
+        """
+        Unified dual-compositor Win32 `FlashWindowEx` bridge:
+          - Forwards `flash_window(count, continuous)` to `aero_dwm_v1`
+          - Emits `com.canonical.Unity.LauncherEntry` `urgent` (auto-cleared on `is-active` focus)
+        """
+        cnt = max(0, int(count))
+        cont = bool(continuous)
+        if self._dwm_controller is not None:
+            try:
+                self._dwm_controller.flash_window(cnt, cont)
+            except Exception:
+                pass
+        urgent = bool(cnt > 0 or cont)
+        self._taskbar_urgent_active = urgent
+        uri = resolve_window_desktop_uri(self)
+        if uri:
+            emit_unity_launcher_entry_update(uri, {"urgent": urgent})
+
+    def set_dwm_caption_button_mask(
+        self,
+        show_min: bool = True,
+        show_max: bool = True,
+        show_close: bool = True,
+    ) -> None:
+        """Forward Win7 caption button visibility bitmask (`0x01|0x02|0x04`) to `aero7_dwm_bridge`."""
+        self._show_min = bool(show_min)
+        self._show_max = bool(show_max)
+        self._show_close_button = bool(show_close)
+        mask = (0x01 if show_min else 0) | (0x02 if show_max else 0) | (0x04 if show_close else 0)
+        if self._dwm_controller is not None:
+            try:
+                self._dwm_controller.set_caption_button_mask(mask)
+            except Exception:
+                pass
+
+    def set_dwm_overlay_icon(
+        self,
+        icon_name: str = "",
+        badge_text: str | int = "",
+        *,
+        badge_count: int | None = None,
+    ) -> None:
+        """Update taskbar overlay icon & badge count on `aero_dwm_v1` and Unity LauncherEntry."""
+        if badge_count is not None:
+            count_val = max(0, int(badge_count))
+        elif isinstance(badge_text, int) and not isinstance(badge_text, bool):
+            count_val = max(0, int(badge_text))
+        else:
+            raw_b = str(badge_text or "").strip()
+            try:
+                count_val = max(0, int(raw_b)) if raw_b else 0
+            except ValueError:
+                count_val = 0
+        if self._dwm_controller is not None:
+            try:
+                self._dwm_controller.set_overlay_icon(str(icon_name or ""), count_val)
+            except Exception:
+                pass
+        uri = resolve_window_desktop_uri(self)
+        if uri:
+            emit_unity_launcher_entry_update(
+                uri,
+                {"count": count_val, "count-visible": count_val > 0},
+            )
+
+    def set_dwm_thumbnail_clip(self, x: int, y: int, width: int, height: int) -> None:
+        """Forward taskbar thumbnail clip rect to `aero_dwm_v1(v2).set_thumbnail_clip`."""
+        if self._dwm_controller is not None:
+            try:
+                self._dwm_controller.set_thumbnail_clip(int(x), int(y), int(width), int(height))
+            except Exception:
+                pass
 
     def flash_dwm_window(self, count: int = 3, continuous: bool = False) -> bool:
         """Pulse Superbar tile via `aero_dwm_v1(v2).flash_window` (no-op outside aero7-dwm v2)."""
         if self._dwm_controller is None:
             return False
         return bool(self._dwm_controller.flash_window(count, continuous))
+
+    def attach_titlebar_system_menu_gesture(self, widget: Gtk.Widget) -> None:
+        """Attach right-click Win32 System Menu gesture cleanly to any custom `titlebar_handle`."""
+        if widget is None or widget in self._sysmenu_gesture_widgets:
+            return
+        self._sysmenu_gesture_widgets.add(widget)
+        gest = Gtk.GestureClick()
+        gest.set_button(3)
+        if hasattr(Gtk, "PropagationPhase"):
+            gest.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        gest.connect("pressed", self._on_titlebar_right_clicked)
+        widget.add_controller(gest)
+        self._titlebar_rclick = gest
 
     def is_dwm_native_glass_active(self) -> bool:
         """Return True iff this window is actively bound to `aero7-dwm` via `aero_dwm_v1`."""
@@ -1244,6 +2038,11 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
     def _on_aero7_base_destroy(self, *_args: Any) -> None:
         if self._dwm_controller is not None:
             self._dwm_controller.detach()
+        if getattr(self, "uistate_mnemonics", None) is not None:
+            try:
+                self.uistate_mnemonics.destroy()
+            except Exception:
+                pass
         self.disconnect_gsettings_signals()
         self.close_system_menu()
         if self._active_popover is not None:
@@ -1254,6 +2053,28 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
                 pass
             self._active_popover = None
 
+    def _on_window_sysmenu_dblclick_press(
+        self,
+        gesture: Gtk.GestureClick,
+        _n_press: int,
+        x: float,
+        y: float,
+    ) -> None:
+        if self._system_menu_popover is None or self._sysmenu_icon_press_monotonic <= 0.0:
+            return
+        now = float(self._monotonic_fn())
+        if (now - self._sysmenu_icon_press_monotonic) > HTSYSMENU_DOUBLE_CLICK_SEC:
+            return
+        if _is_point_in_title_icon(self, self, x, y):
+            if hasattr(Gtk, "EventSequenceState"):
+                try:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                except Exception:
+                    pass
+            self._sysmenu_icon_press_monotonic = 0.0
+            self.close_system_menu()
+            self.close()
+
     def _on_title_icon_pressed(
         self,
         gesture: Gtk.GestureClick,
@@ -1261,17 +2082,24 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         _x: float,
         _y: float,
     ) -> None:
-        """Classic Win32 titlebar icon: single left-click toggles system menu, double-click closes, right-click opens system menu."""
+        """Classic Win32 HTSYSMENU titlebar icon: single click toggles system menu, double-click (<=400ms) closes."""
         try:
             button = int(gesture.get_current_button())
         except Exception:
             button = 1
-        if button == 1 and n_press >= 2:
+        now = float(self._monotonic_fn())
+        elapsed = now - self._sysmenu_icon_press_monotonic
+        is_dbl = button == 1 and (
+            n_press >= 2
+            or (self._sysmenu_icon_press_monotonic > 0.0 and elapsed <= HTSYSMENU_DOUBLE_CLICK_SEC)
+        )
+        if is_dbl:
             if hasattr(Gtk, "EventSequenceState"):
                 try:
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
                 except Exception:
                     pass
+            self._sysmenu_icon_press_monotonic = 0.0
             self.close_system_menu()
             self.close()
         elif button == 1 and n_press == 1:
@@ -1281,8 +2109,10 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
                 except Exception:
                     pass
             if self._system_menu_popover is not None:
+                self._sysmenu_icon_press_monotonic = 0.0
                 self.close_system_menu()
             else:
+                self._sysmenu_icon_press_monotonic = now
                 self.open_system_menu(focus_first=False)
         elif button == 3 and n_press == 1:
             if hasattr(Gtk, "EventSequenceState"):
@@ -1290,6 +2120,7 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
                 except Exception:
                     pass
+            self._sysmenu_icon_press_monotonic = 0.0
             self.open_system_menu(focus_first=False)
 
     def _on_titlebar_right_clicked(
@@ -1299,8 +2130,14 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         x: float,
         y: float,
     ) -> None:
-        """Classic Win32 right-click on titlebar opens the window system menu."""
+        """Classic Win32 right-click on titlebar opens the window system menu (preserving text entry right-click)."""
         if n_press != 1:
+            return
+        try:
+            target_w = gesture.get_widget() if hasattr(gesture, "get_widget") else None
+        except Exception:
+            target_w = None
+        if _is_click_inside_text_entry(target_w, x, y):
             return
         if hasattr(Gtk, "EventSequenceState"):
             try:
@@ -1400,7 +2237,9 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
             anchor,
             extra_class="aero7-system-window-menu",
             min_width=176,
+            show_accels=bool(focus_first),
         )
+        _attach_sysmenu_popover_dblclick_guard(self, pop)
         pop.set_position(Gtk.PositionType.BOTTOM)
         pop.set_halign(Gtk.Align.START)
 
@@ -1537,7 +2376,7 @@ _PROPSHEET_BUTTON_LABELS: dict[str, dict[str, str]] = {
     "en": {
         "ok": "OK",
         "cancel": "Cancel",
-        "apply": "Apply",
+        "apply": "_Apply",
     },
     "zh-CN": {
         "ok": "确定",
@@ -1675,10 +2514,12 @@ class Win32MenuPopover(Gtk.Popover):
         *,
         extra_class: str = "",
         min_width: int = 160,
+        show_accels: bool = False,
     ) -> None:
         super().__init__()
         self._anchor = anchor
         self._min_width = max(0, int(min_width))
+        self._show_accels: bool = bool(show_accels)
         self._parent_menu: Win32MenuPopover | None = None
         self._active_submenu: Win32MenuPopover | None = None
         self._active_submenu_btn: Gtk.Button | None = None
@@ -1718,6 +2559,28 @@ class Win32MenuPopover(Gtk.Popover):
 
         self.connect("closed", self._on_closed)
         self.connect("destroy", self._on_destroy)
+
+    @property
+    def show_accels(self) -> bool:
+        return self._show_accels
+
+    def set_show_accels(self, visible: bool) -> None:
+        """Toggle Win32 `UISF_HIDEACCEL` mnemonic underlines across all items & open submenus."""
+        flag = bool(visible)
+        self._show_accels = flag
+        for entry in self._menu_entries:
+            lbl = entry.get("label_widget")
+            if lbl is None:
+                continue
+            try:
+                if flag and entry.get("has_underline"):
+                    lbl.set_markup(entry["underlined_markup"])
+                else:
+                    lbl.set_text(entry["plain_text"])
+            except Exception:
+                pass
+        if self._active_submenu is not None:
+            self._active_submenu.set_show_accels(flag)
 
     def set_horizontal_nav_callbacks(
         self,
@@ -2021,10 +2884,10 @@ class Win32MenuPopover(Gtk.Popover):
         on_hover: Callable[[], Any] | None = None,
         use_underline: bool = True,
     ) -> Gtk.Button:
-        if use_underline:
-            display_label, mnemonic, has_underline = parse_win32_mnemonic(label)
-        else:
-            display_label, mnemonic, has_underline = (label, None, False)
+        plain_text, underlined_markup, mnemonic, has_underline = _parse_menu_label_uistate(
+            label,
+            use_underline=use_underline,
+        )
 
         btn = Gtk.Button()
         btn.add_css_class("aero7-menu-row")
@@ -2038,9 +2901,11 @@ class Win32MenuPopover(Gtk.Popover):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         row.append(self._build_gutter(icon_name=icon_name, checked=checked, radio=radio))
 
-        lbl = Gtk.Label(label=display_label, xalign=0.0)
-        if has_underline:
-            lbl.set_use_underline(True)
+        lbl = Gtk.Label(xalign=0.0)
+        if self._show_accels and has_underline:
+            lbl.set_markup(underlined_markup)
+        else:
+            lbl.set_text(plain_text)
         lbl.add_css_class("aero7-menu-label")
         lbl.set_hexpand(True)
         row.append(lbl)
@@ -2080,6 +2945,10 @@ class Win32MenuPopover(Gtk.Popover):
             {
                 "button": btn,
                 "label": label,
+                "label_widget": lbl,
+                "plain_text": plain_text,
+                "underlined_markup": underlined_markup,
+                "has_underline": has_underline,
                 "mnemonic": mnemonic,
                 "sensitive": bool(sensitive),
                 "is_submenu": False,
@@ -2099,10 +2968,10 @@ class Win32MenuPopover(Gtk.Popover):
         sensitive: bool = True,
         use_underline: bool = True,
     ) -> Gtk.Button:
-        if use_underline:
-            display_label, mnemonic, has_underline = parse_win32_mnemonic(label)
-        else:
-            display_label, mnemonic, has_underline = (label, None, False)
+        plain_text, underlined_markup, mnemonic, has_underline = _parse_menu_label_uistate(
+            label,
+            use_underline=use_underline,
+        )
 
         btn = Gtk.Button()
         btn.add_css_class("aero7-menu-row")
@@ -2114,9 +2983,11 @@ class Win32MenuPopover(Gtk.Popover):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         row.append(self._build_gutter(icon_name=icon_name))
 
-        lbl = Gtk.Label(label=display_label, xalign=0.0)
-        if has_underline:
-            lbl.set_use_underline(True)
+        lbl = Gtk.Label(xalign=0.0)
+        if self._show_accels and has_underline:
+            lbl.set_markup(underlined_markup)
+        else:
+            lbl.set_text(plain_text)
         lbl.add_css_class("aero7-menu-label")
         lbl.set_hexpand(True)
         row.append(lbl)
@@ -2141,6 +3012,7 @@ class Win32MenuPopover(Gtk.Popover):
                 btn,
                 extra_class="aero7-submenu-popover",
                 min_width=sub_min_w,
+                show_accels=bool(self._show_accels or focus_first),
             )
             sub._parent_menu = self
             sub.set_autohide(False)
@@ -2187,6 +3059,10 @@ class Win32MenuPopover(Gtk.Popover):
             {
                 "button": btn,
                 "label": label,
+                "label_widget": lbl,
+                "plain_text": plain_text,
+                "underlined_markup": underlined_markup,
+                "has_underline": has_underline,
                 "mnemonic": mnemonic,
                 "sensitive": bool(sensitive),
                 "is_submenu": True,
@@ -2265,6 +3141,7 @@ def make_dialog_footer(
     *,
     footer_class: str = "aero7-dialog-footer",
     button_class: str = "aero7-win7-btn",
+    uistate_mnemonics: Any | None = None,
 ) -> tuple[Gtk.Box, list[Gtk.Button]]:
     """Build a full-width Windows 7 bottom dialog action strip with right-aligned glossy buttons."""
     footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -2278,10 +3155,16 @@ def make_dialog_footer(
 
     created: list[Gtk.Button] = []
     for label, callback, is_primary in buttons:
-        btn = Gtk.Button(label=label)
+        btn = Gtk.Button()
+        if uistate_mnemonics is not None and hasattr(uistate_mnemonics, "register_button"):
+            uistate_mnemonics.register_button(btn, label)
+        else:
+            plain, _markup, _accel, _has = _parse_menu_label_uistate(label, use_underline=True)
+            btn.set_label(plain)
         btn.add_css_class(button_class)
         if is_primary:
             btn.add_css_class("primary")
+            btn.add_css_class("default")
         btn.connect("clicked", lambda _b, cb=callback: cb())
         footer.append(btn)
         created.append(btn)
@@ -2316,6 +3199,7 @@ class Aero7DialogWindow(Gtk.Window):
         show_close_button: bool = True,
         *,
         dwm_extended_margins: tuple[int, int, int, int] = DEFAULT_DWM_MARGINS,
+        extended_glass_margins: tuple[int, int, int, int] | None = None,
         dwm_blur_behind: bool = False,
         dwm_window_flags: int = DWM_FLAG_NONE,
         dwm_corner_radius: int = DEFAULT_DWM_CORNER_RADIUS,
@@ -2335,6 +3219,26 @@ class Aero7DialogWindow(Gtk.Window):
         self.add_css_class("aero7-dialog-window")
         self.set_title(title)
 
+        resolved_margins = (
+            tuple(int(v) for v in extended_glass_margins)
+            if extended_glass_margins is not None
+            else tuple(int(v) for v in dwm_extended_margins)
+        )
+        self._dwm_extended_margins: tuple[int, int, int, int] = resolved_margins
+        self._custom_glass_margins_specified: bool = (
+            extended_glass_margins is not None or resolved_margins != DEFAULT_DWM_MARGINS
+        )
+        self._desktop_uri: str | None = None
+        self._taskbar_urgent_active: bool = False
+        self._sysmenu_icon_press_monotonic: float = 0.0
+        self._monotonic_fn: Callable[[], float] = time.monotonic
+        self._sysmenu_gesture_widgets: set[Any] = set()
+        self._orig_default_btn: Gtk.Widget | None = None
+        self._current_default_btn: Gtk.Widget | None = None
+        self._defid_updating: bool = False
+        self._show_min: bool = False
+        self._show_max: bool = False
+
         # Optional aero_dwm_v1 Wayland native glass hook (100% silent no-op on GNOME 49 / X11 / Windows)
         self._dwm_controller: Any = None
         ctrl_cls = getattr(_dwm_bridge_mod, "AeroDwmWindowController", None)
@@ -2347,7 +3251,7 @@ class Aero7DialogWindow(Gtk.Window):
         if ctrl_cls is not None:
             self._dwm_controller = ctrl_cls(
                 self,
-                extended_margins=dwm_extended_margins,
+                extended_margins=resolved_margins,
                 blur_behind=dwm_blur_behind,
                 window_flags=dwm_window_flags,
                 corner_radius=dwm_corner_radius,
@@ -2355,8 +3259,18 @@ class Aero7DialogWindow(Gtk.Window):
                 window_icon=icon_name,
                 apply_native_glass_css=True,
             )
+
+        _LIVE_AERO7_WINDOWS.add(self)
+        if _LAST_DWM_OPAQUE_BLEND:
+            try:
+                self.add_css_class(DWM_OPAQUE_GLASS_CSS_CLASS)
+            except Exception:
+                pass
+
         self.connect("realize", self._on_dialog_realize_snap_grid)
         self.connect("map", self._on_dialog_map_snap_grid)
+        self.connect("map", self._on_window_map_sync_glass_margins)
+        self.connect("notify::is-active", self._on_taskbar_active_changed)
 
         # Reuse parent/process-wide GSettings; dynamic glass tint/opacity changes are already
         # synchronized process-wide by ensure_dynamic_glass_sync().
@@ -2373,6 +3287,20 @@ class Aero7DialogWindow(Gtk.Window):
         self._system_menu_popover: Win32MenuPopover | None = None
         self._show_close_button = bool(show_close_button)
 
+        # Real Win32 WM_UPDATEUISTATE (UISF_HIDEACCEL) mnemonic controller
+        self.uistate_mnemonics: Any = _create_uistate_controller(self)
+
+        # Win32 DM_SETDEFID dynamic default pushbutton transfer tracker
+        self._install_defid_tracker()
+
+        # Window-level CAPTURE gesture to catch HTSYSMENU double-click on title_icon
+        self._sysmenu_dblclick_gesture = Gtk.GestureClick()
+        self._sysmenu_dblclick_gesture.set_button(1)
+        if hasattr(Gtk, "PropagationPhase"):
+            self._sysmenu_dblclick_gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._sysmenu_dblclick_gesture.connect("pressed", self._on_window_sysmenu_dblclick_press)
+        self.add_controller(self._sysmenu_dblclick_gesture)
+
         self._sysmenu_key_ctrl = Gtk.EventControllerKey()
         self._sysmenu_key_ctrl.connect("key-pressed", self._on_system_menu_key)
         self.add_controller(self._sysmenu_key_ctrl)
@@ -2383,12 +3311,7 @@ class Aero7DialogWindow(Gtk.Window):
         titlebar.set_hexpand(True)
         titlebar.set_vexpand(True)
         self.titlebar_handle = titlebar
-        self._titlebar_rclick = Gtk.GestureClick()
-        self._titlebar_rclick.set_button(3)
-        if hasattr(Gtk, "PropagationPhase"):
-            self._titlebar_rclick.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        self._titlebar_rclick.connect("pressed", self._on_titlebar_right_clicked)
-        titlebar.add_controller(self._titlebar_rclick)
+        self.attach_titlebar_system_menu_gesture(titlebar)
         self.titlebar_overlay.set_child(titlebar)
 
         left_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -2521,11 +3444,84 @@ class Aero7DialogWindow(Gtk.Window):
 
         GLib.idle_add(_post_map_snap)
 
+    def _install_defid_tracker(self) -> None:
+        """Install Win32 `DM_SETDEFID` dynamic default-pushbutton focus transfer listener."""
+        try:
+            self.connect("notify::focus-widget", self._on_defid_focus_changed)
+        except Exception:
+            pass
+
+    def _apply_default_button_visual(self, target: Gtk.Widget | None) -> None:
+        prev = self._current_default_btn
+        if prev is not None and prev is not target:
+            try:
+                prev.remove_css_class("default")
+            except Exception:
+                pass
+        if target is not None:
+            try:
+                target.add_css_class("default")
+            except Exception:
+                pass
+        self._current_default_btn = target
+        self._defid_updating = True
+        try:
+            super().set_default_widget(target)
+        finally:
+            self._defid_updating = False
+
+    def set_default_widget(self, widget: Gtk.Widget | None) -> None:
+        """Set dialog default pushbutton, recording `_orig_default_btn` for DM_SETDEFID restore."""
+        if not self._defid_updating:
+            self._orig_default_btn = widget
+        self._apply_default_button_visual(widget)
+
+    def _on_defid_focus_changed(self, *_args: Any) -> None:
+        if self._defid_updating:
+            return
+        try:
+            focused = self.get_focus() if hasattr(self, "get_focus") else None
+        except Exception:
+            focused = None
+        if _is_defid_pushbutton_widget(self, focused):
+            self._apply_default_button_visual(focused)
+        else:
+            self._apply_default_button_visual(self._orig_default_btn)
+
+    def _on_window_map_sync_glass_margins(self, *_args: Any) -> None:
+        if not self._custom_glass_margins_specified or self.is_dwm_native_glass_active():
+            return
+        ident = resolve_window_shell_bridge_id(self)
+        if ident:
+            l, r, t, b = self._dwm_extended_margins
+            call_shell_bridge_glass_margins(ident, l, r, t, b)
+
+    def _on_taskbar_active_changed(self, *_args: Any) -> None:
+        try:
+            active = bool(self.is_active())
+        except Exception:
+            active = False
+        if active and self._taskbar_urgent_active:
+            self._taskbar_urgent_active = False
+            uri = resolve_window_desktop_uri(self)
+            if uri:
+                emit_unity_launcher_entry_update(uri, {"urgent": False})
+
     def set_dwm_extended_margins(self, left: int, right: int, top: int, bottom: int) -> bool:
-        """Update `aero_dwm_v1.extend_frame_into_client_area` margins (no-op outside aero7-dwm)."""
-        if self._dwm_controller is None:
-            return False
-        return bool(self._dwm_controller.set_extended_margins(left, right, top, bottom))
+        """
+        Update extended glass margins via `aero_dwm_v1.extend_frame_into_client_area` on aero7-dwm,
+        or asynchronously via `org.aero7.ShellBridge.SetWindowGlassMargins` on GNOME Mutter.
+        """
+        self._dwm_extended_margins = (int(left), int(right), int(top), int(bottom))
+        self._custom_glass_margins_specified = True
+        dwm_ok = False
+        if self._dwm_controller is not None:
+            dwm_ok = bool(self._dwm_controller.set_extended_margins(left, right, top, bottom))
+        if not self.is_dwm_native_glass_active():
+            ident = resolve_window_shell_bridge_id(self)
+            if ident:
+                call_shell_bridge_glass_margins(ident, int(left), int(right), int(top), int(bottom))
+        return dwm_ok
 
     def set_dwm_window_flags(
         self,
@@ -2553,6 +3549,124 @@ class Aero7DialogWindow(Gtk.Window):
             return False
         return bool(self._dwm_controller.set_blur_behind(enabled))
 
+    def set_dwm_taskbar_progress(self, state: int, value_permille: int) -> bool:
+        """Update `aero_dwm_v1(v2).set_taskbar_progress` (no-op outside aero7-dwm v2)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(self._dwm_controller.set_taskbar_progress(state, value_permille))
+
+    def set_taskbar_progress(self, state: str, fraction: float = 0.0) -> None:
+        """
+        Unified dual-compositor `ITaskbarList3` progress bridge:
+          - Forwards `set_progress` to `aero_dwm_v1` when running on `aero7-dwm`
+          - Emits `com.canonical.Unity.LauncherEntry` `Update(desktop_uri, properties)` on session D-Bus
+        """
+        _canon, wire_state, permille, unity_props = build_unity_progress_properties(state, fraction)
+        if self._dwm_controller is not None:
+            try:
+                if hasattr(self._dwm_controller, "set_progress"):
+                    self._dwm_controller.set_progress(_canon, fraction)
+                else:
+                    self._dwm_controller.set_taskbar_progress(wire_state, permille)
+            except Exception:
+                pass
+        uri = resolve_window_desktop_uri(self)
+        if uri:
+            emit_unity_launcher_entry_update(uri, unity_props)
+
+    def flash_taskbar_window(self, count: int = 3, continuous: bool = False) -> None:
+        """
+        Unified dual-compositor Win32 `FlashWindowEx` bridge:
+          - Forwards `flash_window(count, continuous)` to `aero_dwm_v1`
+          - Emits `com.canonical.Unity.LauncherEntry` `urgent` (auto-cleared on `is-active` focus)
+        """
+        cnt = max(0, int(count))
+        cont = bool(continuous)
+        if self._dwm_controller is not None:
+            try:
+                self._dwm_controller.flash_window(cnt, cont)
+            except Exception:
+                pass
+        urgent = bool(cnt > 0 or cont)
+        self._taskbar_urgent_active = urgent
+        uri = resolve_window_desktop_uri(self)
+        if uri:
+            emit_unity_launcher_entry_update(uri, {"urgent": urgent})
+
+    def set_dwm_caption_button_mask(
+        self,
+        show_min: bool = True,
+        show_max: bool = True,
+        show_close: bool = True,
+    ) -> None:
+        """Forward Win7 caption button visibility bitmask (`0x01|0x02|0x04`) to `aero7_dwm_bridge`."""
+        self._show_min = bool(show_min)
+        self._show_max = bool(show_max)
+        self._show_close_button = bool(show_close)
+        mask = (0x01 if show_min else 0) | (0x02 if show_max else 0) | (0x04 if show_close else 0)
+        if self._dwm_controller is not None:
+            try:
+                self._dwm_controller.set_caption_button_mask(mask)
+            except Exception:
+                pass
+
+    def set_dwm_overlay_icon(
+        self,
+        icon_name: str = "",
+        badge_text: str | int = "",
+        *,
+        badge_count: int | None = None,
+    ) -> None:
+        """Update taskbar overlay icon & badge count on `aero_dwm_v1` and Unity LauncherEntry."""
+        if badge_count is not None:
+            count_val = max(0, int(badge_count))
+        elif isinstance(badge_text, int) and not isinstance(badge_text, bool):
+            count_val = max(0, int(badge_text))
+        else:
+            raw_b = str(badge_text or "").strip()
+            try:
+                count_val = max(0, int(raw_b)) if raw_b else 0
+            except ValueError:
+                count_val = 0
+        if self._dwm_controller is not None:
+            try:
+                self._dwm_controller.set_overlay_icon(str(icon_name or ""), count_val)
+            except Exception:
+                pass
+        uri = resolve_window_desktop_uri(self)
+        if uri:
+            emit_unity_launcher_entry_update(
+                uri,
+                {"count": count_val, "count-visible": count_val > 0},
+            )
+
+    def set_dwm_thumbnail_clip(self, x: int, y: int, width: int, height: int) -> None:
+        """Forward taskbar thumbnail clip rect to `aero_dwm_v1(v2).set_thumbnail_clip`."""
+        if self._dwm_controller is not None:
+            try:
+                self._dwm_controller.set_thumbnail_clip(int(x), int(y), int(width), int(height))
+            except Exception:
+                pass
+
+    def flash_dwm_window(self, count: int = 3, continuous: bool = False) -> bool:
+        """Pulse Superbar tile via `aero_dwm_v1(v2).flash_window` (no-op outside aero7-dwm v2)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(self._dwm_controller.flash_window(count, continuous))
+
+    def attach_titlebar_system_menu_gesture(self, widget: Gtk.Widget) -> None:
+        """Attach right-click Win32 System Menu gesture cleanly to any custom `titlebar_handle`."""
+        if widget is None or widget in self._sysmenu_gesture_widgets:
+            return
+        self._sysmenu_gesture_widgets.add(widget)
+        gest = Gtk.GestureClick()
+        gest.set_button(3)
+        if hasattr(Gtk, "PropagationPhase"):
+            gest.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        gest.connect("pressed", self._on_titlebar_right_clicked)
+        widget.add_controller(gest)
+        self._titlebar_rclick = gest
+
     def is_dwm_native_glass_active(self) -> bool:
         """Return True iff this dialog is actively bound to `aero7-dwm` via `aero_dwm_v1`."""
         return bool(self._dwm_controller is not None and self._dwm_controller.is_bound)
@@ -2560,9 +3674,37 @@ class Aero7DialogWindow(Gtk.Window):
     def _on_aero7_base_destroy(self, *_args: Any) -> None:
         if self._dwm_controller is not None:
             self._dwm_controller.detach()
+        if getattr(self, "uistate_mnemonics", None) is not None:
+            try:
+                self.uistate_mnemonics.destroy()
+            except Exception:
+                pass
         self.disconnect_gsettings_signals()
         self.close_system_menu()
         self._glass_gsettings = None
+
+    def _on_window_sysmenu_dblclick_press(
+        self,
+        gesture: Gtk.GestureClick,
+        _n_press: int,
+        x: float,
+        y: float,
+    ) -> None:
+        if self._system_menu_popover is None or self._sysmenu_icon_press_monotonic <= 0.0:
+            return
+        now = float(self._monotonic_fn())
+        if (now - self._sysmenu_icon_press_monotonic) > HTSYSMENU_DOUBLE_CLICK_SEC:
+            return
+        if _is_point_in_title_icon(self, self, x, y):
+            if hasattr(Gtk, "EventSequenceState"):
+                try:
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                except Exception:
+                    pass
+            self._sysmenu_icon_press_monotonic = 0.0
+            self.close_system_menu()
+            if self._show_close_button:
+                self.close()
 
     def _on_title_icon_pressed(
         self,
@@ -2575,12 +3717,19 @@ class Aero7DialogWindow(Gtk.Window):
             button = int(gesture.get_current_button())
         except Exception:
             button = 1
-        if button == 1 and n_press >= 2:
+        now = float(self._monotonic_fn())
+        elapsed = now - self._sysmenu_icon_press_monotonic
+        is_dbl = button == 1 and (
+            n_press >= 2
+            or (self._sysmenu_icon_press_monotonic > 0.0 and elapsed <= HTSYSMENU_DOUBLE_CLICK_SEC)
+        )
+        if is_dbl:
             if hasattr(Gtk, "EventSequenceState"):
                 try:
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
                 except Exception:
                     pass
+            self._sysmenu_icon_press_monotonic = 0.0
             self.close_system_menu()
             if self._show_close_button:
                 self.close()
@@ -2591,8 +3740,10 @@ class Aero7DialogWindow(Gtk.Window):
                 except Exception:
                     pass
             if self._system_menu_popover is not None:
+                self._sysmenu_icon_press_monotonic = 0.0
                 self.close_system_menu()
             else:
+                self._sysmenu_icon_press_monotonic = now
                 self.open_system_menu(focus_first=False)
         elif button == 3 and n_press == 1:
             if hasattr(Gtk, "EventSequenceState"):
@@ -2600,6 +3751,7 @@ class Aero7DialogWindow(Gtk.Window):
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
                 except Exception:
                     pass
+            self._sysmenu_icon_press_monotonic = 0.0
             self.open_system_menu(focus_first=False)
 
     def _on_titlebar_right_clicked(
@@ -2610,6 +3762,12 @@ class Aero7DialogWindow(Gtk.Window):
         y: float,
     ) -> None:
         if n_press != 1:
+            return
+        try:
+            target_w = gesture.get_widget() if hasattr(gesture, "get_widget") else None
+        except Exception:
+            target_w = None
+        if _is_click_inside_text_entry(target_w, x, y):
             return
         if hasattr(Gtk, "EventSequenceState"):
             try:
@@ -2706,7 +3864,9 @@ class Aero7DialogWindow(Gtk.Window):
             anchor,
             extra_class="aero7-system-window-menu",
             min_width=168,
+            show_accels=bool(focus_first),
         )
+        _attach_sysmenu_popover_dblclick_guard(self, pop)
         pop.set_position(Gtk.PositionType.BOTTOM)
         pop.set_halign(Gtk.Align.START)
 
@@ -2778,6 +3938,7 @@ class Aero7DialogWindow(Gtk.Window):
             buttons,
             footer_class=footer_class,
             button_class=button_class,
+            uistate_mnemonics=self.uistate_mnemonics,
         )
         self.client_box.append(footer)
         for (_, _, is_primary), btn in zip(buttons, created):
@@ -2854,6 +4015,7 @@ class Aero7PropertySheetDialog(Aero7DialogWindow):
                 (lbl_apply, self._handle_apply, False),
             ],
             footer_class="aero7-propsheet-footer",
+            uistate_mnemonics=self.uistate_mnemonics,
         )
         self.propsheet_footer = footer
         self.btn_ok, self.btn_cancel, self.btn_apply = btns[0], btns[1], btns[2]
@@ -3313,6 +4475,10 @@ if hasattr(_controls_mod, "Win32SplitButton"):
     Win32SplitButton = _controls_mod.Win32SplitButton
     Win32ComboBox = _controls_mod.Win32ComboBox
     Win32MenuBarController = _controls_mod.Win32MenuBarController
+if hasattr(_controls_mod, "UiStateMnemonicController"):
+    UiStateMnemonicController = _controls_mod.UiStateMnemonicController
+if hasattr(_controls_mod, "parse_mnemonic_label"):
+    parse_mnemonic_label = _controls_mod.parse_mnemonic_label
 
 _file_dialog_mod = _load_sibling_module("aero7_file_dialog")
 if hasattr(_file_dialog_mod, "Aero7FileDialog"):

@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import datetime
 import fnmatch
+import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -69,6 +71,7 @@ try:
 
     _a7c = _import_sibling("aero7_controls")
     Win32ComboBox = _a7c.Win32ComboBox
+    Win32SplitButton = _a7c.Win32SplitButton
 
     _a7d = _import_sibling("aero7_dialogs")
     Aero7TaskDialog = _a7d.Aero7TaskDialog
@@ -90,6 +93,7 @@ except Exception:
     Aero7DialogWindow = object  # type: ignore[assignment,misc]
     Win32MenuPopover = None  # type: ignore[assignment]
     Win32ComboBox = None  # type: ignore[assignment]
+    Win32SplitButton = None  # type: ignore[assignment]
     Aero7TaskDialog = None  # type: ignore[assignment]
     Win7NavBar = None  # type: ignore[assignment]
 
@@ -145,6 +149,28 @@ FILE_DIALOG_STRINGS: dict[str, dict[str, str]] = {
         "fd.search.placeholder": "Search {folder}",
         "fd.cmd.new_folder": "New folder",
         "fd.cmd.show_hidden": "Show hidden items",
+        "fd.cmd.organize": "Organize",
+        "fd.cmd.views": "Change your view",
+        "fd.org.cut": "Cu_t",
+        "fd.org.copy": "_Copy",
+        "fd.org.paste": "_Paste",
+        "fd.org.delete": "_Delete",
+        "fd.org.rename": "Rena_me",
+        "fd.org.select_all": "Select _all",
+        "fd.org.folder_options": "F_older and search options",
+        "fd.view.details": "_Details",
+        "fd.view.list": "_List",
+        "fd.view.medium": "_Medium icons",
+        "fd.view.large": "Lar_ge icons",
+        "fd.crumb.subfolders_empty": "(No subfolders)",
+        "fd.rename.title": "Rename",
+        "fd.rename.prompt": "Enter a new name:",
+        "fd.rename.error": "Could not rename \"{name}\":\n{error}",
+        "fd.delete.title": "Delete File",
+        "fd.delete.heading": "Are you sure you want to permanently delete \"{name}\"?",
+        "fd.delete.msg": "This item cannot be recovered after deletion.",
+        "fd.delete.error": "Could not delete \"{name}\":\n{error}",
+        "fd.paste.error": "Could not paste \"{name}\":\n{error}",
         "fd.places.favorites": "Favorites",
         "fd.places.computer": "Computer",
         "fd.place.desktop": "Desktop",
@@ -200,6 +226,28 @@ FILE_DIALOG_STRINGS: dict[str, dict[str, str]] = {
         "fd.search.placeholder": "搜索 {folder}",
         "fd.cmd.new_folder": "新建文件夹",
         "fd.cmd.show_hidden": "显示隐藏项目",
+        "fd.cmd.organize": "组织",
+        "fd.cmd.views": "更改您的视图",
+        "fd.org.cut": "剪切(T)",
+        "fd.org.copy": "复制(C)",
+        "fd.org.paste": "粘贴(P)",
+        "fd.org.delete": "删除(D)",
+        "fd.org.rename": "重命名(M)",
+        "fd.org.select_all": "全选(A)",
+        "fd.org.folder_options": "文件夹和搜索选项(O)",
+        "fd.view.details": "详细信息(D)",
+        "fd.view.list": "列表(L)",
+        "fd.view.medium": "中等图标(M)",
+        "fd.view.large": "大图标(G)",
+        "fd.crumb.subfolders_empty": "(无子文件夹)",
+        "fd.rename.title": "重命名",
+        "fd.rename.prompt": "请输入新名称：",
+        "fd.rename.error": "无法重命名“{name}”：\n{error}",
+        "fd.delete.title": "删除文件",
+        "fd.delete.heading": "确定要永久删除“{name}”吗？",
+        "fd.delete.msg": "删除后将无法恢复此项目。",
+        "fd.delete.error": "无法删除“{name}”：\n{error}",
+        "fd.paste.error": "无法粘贴“{name}”：\n{error}",
         "fd.places.favorites": "收藏夹",
         "fd.places.computer": "计算机",
         "fd.place.desktop": "桌面",
@@ -255,6 +303,28 @@ FILE_DIALOG_STRINGS: dict[str, dict[str, str]] = {
         "fd.search.placeholder": "搜尋 {folder}",
         "fd.cmd.new_folder": "新增資料夾",
         "fd.cmd.show_hidden": "顯示隱藏項目",
+        "fd.cmd.organize": "組合管理",
+        "fd.cmd.views": "變更您的檢視",
+        "fd.org.cut": "剪下(T)",
+        "fd.org.copy": "複製(C)",
+        "fd.org.paste": "貼上(P)",
+        "fd.org.delete": "刪除(D)",
+        "fd.org.rename": "重新命名(M)",
+        "fd.org.select_all": "全選(A)",
+        "fd.org.folder_options": "資料夾和搜尋選項(O)",
+        "fd.view.details": "詳細資料(D)",
+        "fd.view.list": "清單(L)",
+        "fd.view.medium": "中圖示(M)",
+        "fd.view.large": "大圖示(G)",
+        "fd.crumb.subfolders_empty": "(無子資料夾)",
+        "fd.rename.title": "重新命名",
+        "fd.rename.prompt": "請輸入新名稱：",
+        "fd.rename.error": "無法重新命名「{name}」：\n{error}",
+        "fd.delete.title": "刪除檔案",
+        "fd.delete.heading": "您確定要永久刪除「{name}」嗎？",
+        "fd.delete.msg": "刪除後將無法復原這個項目。",
+        "fd.delete.error": "無法刪除「{name}」：\n{error}",
+        "fd.paste.error": "無法貼上「{name}」：\n{error}",
         "fd.places.favorites": "我的最愛",
         "fd.places.computer": "電腦",
         "fd.place.desktop": "桌面",
@@ -310,6 +380,28 @@ FILE_DIALOG_STRINGS: dict[str, dict[str, str]] = {
         "fd.search.placeholder": "{folder} の検索",
         "fd.cmd.new_folder": "新しいフォルダー",
         "fd.cmd.show_hidden": "隠しファイルを表示",
+        "fd.cmd.organize": "整理",
+        "fd.cmd.views": "表示の変更",
+        "fd.org.cut": "切り取り(T)",
+        "fd.org.copy": "コピー(C)",
+        "fd.org.paste": "貼り付け(P)",
+        "fd.org.delete": "削除(D)",
+        "fd.org.rename": "名前の変更(M)",
+        "fd.org.select_all": "すべて選択(A)",
+        "fd.org.folder_options": "フォルダーと検索のオプション(O)",
+        "fd.view.details": "詳細(D)",
+        "fd.view.list": "一覧(L)",
+        "fd.view.medium": "中アイコン(M)",
+        "fd.view.large": "大アイコン(G)",
+        "fd.crumb.subfolders_empty": "(サブフォルダーなし)",
+        "fd.rename.title": "名前の変更",
+        "fd.rename.prompt": "新しい名前を入力してください:",
+        "fd.rename.error": "\"{name}\" の名前を変更できませんでした:\n{error}",
+        "fd.delete.title": "ファイルの削除",
+        "fd.delete.heading": "\"{name}\" を完全に削除しますか?",
+        "fd.delete.msg": "削除後、この項目は復元できません。",
+        "fd.delete.error": "\"{name}\" を削除できませんでした:\n{error}",
+        "fd.paste.error": "\"{name}\" を貼り付けできませんでした:\n{error}",
         "fd.places.favorites": "お気に入り",
         "fd.places.computer": "コンピューター",
         "fd.place.desktop": "デスクトップ",
@@ -365,6 +457,28 @@ FILE_DIALOG_STRINGS: dict[str, dict[str, str]] = {
         "fd.search.placeholder": "{folder} 검색",
         "fd.cmd.new_folder": "새 폴더",
         "fd.cmd.show_hidden": "숨긴 항목 표시",
+        "fd.cmd.organize": "구성",
+        "fd.cmd.views": "보기 변경",
+        "fd.org.cut": "잘라내기(T)",
+        "fd.org.copy": "복사(C)",
+        "fd.org.paste": "붙여넣기(P)",
+        "fd.org.delete": "삭제(D)",
+        "fd.org.rename": "이름 바꾸기(M)",
+        "fd.org.select_all": "모두 선택(A)",
+        "fd.org.folder_options": "폴더 및 검색 옵션(O)",
+        "fd.view.details": "자세히(D)",
+        "fd.view.list": "목록(L)",
+        "fd.view.medium": "보통 아이콘(M)",
+        "fd.view.large": "큰 아이콘(G)",
+        "fd.crumb.subfolders_empty": "(하위 폴더 없음)",
+        "fd.rename.title": "이름 바꾸기",
+        "fd.rename.prompt": "새 이름을 입력하십시오:",
+        "fd.rename.error": "\"{name}\"의 이름을 바꿀 수 없습니다:\n{error}",
+        "fd.delete.title": "파일 삭제",
+        "fd.delete.heading": "\"{name}\" 항목을 영구적으로 삭제하시겠습니까?",
+        "fd.delete.msg": "삭제한 후에는 이 항목을 복구할 수 없습니다.",
+        "fd.delete.error": "\"{name}\" 항목을 삭제할 수 없습니다:\n{error}",
+        "fd.paste.error": "\"{name}\" 항목을 붙여넣을 수 없습니다:\n{error}",
         "fd.places.favorites": "즐겨찾기",
         "fd.places.computer": "컴퓨터",
         "fd.place.desktop": "바탕 화면",
@@ -732,6 +846,111 @@ def discover_places(
     return favorites, drives
 
 
+VALID_FILE_DIALOG_VIEWS: tuple[str, ...] = ("details", "list", "medium", "large")
+
+
+def default_file_dialog_mru_path() -> Path:
+    """Return the XDG config path storing persisted Win7 File Dialog MRU filenames."""
+    xdg_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(os.path.expanduser(xdg_cfg)) if xdg_cfg else (Path.home() / ".config")
+    return base / "aero7-glass" / "file_dialog_mru.json"
+
+
+def load_file_dialog_mru(
+    mru_path: Path | None = None,
+    *,
+    max_items: int = 16,
+) -> list[str]:
+    """Load persisted MRU filenames for `Aero7FileDialog` (fail-safe empty list on error)."""
+    path = mru_path if mru_path is not None else default_file_dialog_mru_path()
+    try:
+        if not path.is_file():
+            return []
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            raw = raw.get("filenames", [])
+        if not isinstance(raw, list):
+            return []
+        out: list[str] = []
+        seen: set[str] = set()
+        for item in raw:
+            s = str(item or "").strip()
+            if s and s not in seen:
+                seen.add(s)
+                out.append(s)
+                if len(out) >= max(1, int(max_items)):
+                    break
+        return out
+    except Exception:
+        return []
+
+
+def record_file_dialog_mru(
+    filename: str,
+    mru_path: Path | None = None,
+    *,
+    max_items: int = 16,
+) -> list[str]:
+    """Prepend `filename` to the persisted MRU list atomically and return the updated list."""
+    cleaned = str(filename or "").strip()
+    existing = load_file_dialog_mru(mru_path, max_items=max_items)
+    if not cleaned:
+        return existing
+    updated = [cleaned] + [x for x in existing if x != cleaned]
+    updated = updated[: max(1, int(max_items))]
+    path = mru_path if mru_path is not None else default_file_dialog_mru_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"filenames": updated}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        pass
+    return updated
+
+
+def list_sibling_subfolders(
+    dir_path: Path | str,
+    *,
+    show_hidden: bool = False,
+    limit: int = 64,
+) -> list[Path]:
+    """Return sorted direct subdirectories of `dir_path` for breadcrumb chevron popovers."""
+    root = Path(dir_path)
+    out: list[Path] = []
+    try:
+        with os.scandir(root) as it:
+            for de in it:
+                name = de.name
+                if not show_hidden and name.startswith("."):
+                    continue
+                try:
+                    if de.is_dir(follow_symlinks=True):
+                        out.append(Path(de.path))
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    out.sort(key=lambda p: p.name.lower())
+    return out[: max(1, int(limit))]
+
+
+def next_unique_paste_path(dest_dir: Path, source_name: str) -> Path:
+    """Compute a collision-free target path inside `dest_dir` when pasting files/folders."""
+    cand = dest_dir / source_name
+    if not cand.exists():
+        return cand
+    p = Path(source_name)
+    stem = p.stem if p.suffix else source_name
+    suffix = p.suffix if p.suffix else ""
+    idx = 2
+    while True:
+        alt = dest_dir / f"{stem} ({idx}){suffix}"
+        if not alt.exists():
+            return alt
+        idx += 1
+
+
 # ---------------------------------------------------------------------------
 # Aero7FileDialog (Win7 IFileDialog Open / Save / Select Folder)
 # ---------------------------------------------------------------------------
@@ -807,8 +1026,14 @@ class Aero7FileDialog(Aero7DialogWindow):
         self._search_text: str = ""
         self._entries: list[dict[str, Any]] = []
         self._row_entry_map: dict[Any, dict[str, Any]] = {}
+        self._flow_entry_map: dict[Any, dict[str, Any]] = {}
+        self._view_mode: str = "details"
+        self._clipboard_op: tuple[str, Path] | None = None
+        self._mru_path: Path | None = None
         self._path_edit_mode: bool = False
         self._history_popover: Any | None = None
+        self._organize_popover: Any | None = None
+        self._crumb_popover: Any | None = None
 
         self._filters: list[tuple[str, list[str]]] = parse_file_filters(
             filters,
@@ -934,10 +1159,19 @@ class Aero7FileDialog(Aero7DialogWindow):
 
         self.client_box.append(nav_strip)
 
-        # 2. Compact Win7 Command Bar (New folder / Hidden toggle)
+        # 2. Authentic Win7 IFileDialog Command Bar (Organize ▾ | New folder | ... | Views ▾ | Show hidden)
         cmd_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         cmd_bar.add_css_class("aero7-filedlg-cmdbar")
         cmd_bar.set_hexpand(True)
+
+        self.btn_organize = Gtk.Button()
+        self.btn_organize.add_css_class("aero7-filedlg-cmd-btn")
+        self.btn_organize.add_css_class("aero7-filedlg-organize-btn")
+        org_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        org_row.append(Gtk.Label(label=f"{t('fd.cmd.organize')} ▾"))
+        self.btn_organize.set_child(org_row)
+        self.btn_organize.connect("clicked", lambda b: self._show_organize_menu(b))
+        cmd_bar.append(self.btn_organize)
 
         self.btn_new_folder = Gtk.Button()
         self.btn_new_folder.add_css_class("aero7-filedlg-cmd-btn")
@@ -952,6 +1186,24 @@ class Aero7FileDialog(Aero7DialogWindow):
         cmd_spacer.set_hexpand(True)
         cmd_bar.append(cmd_spacer)
 
+        self.btn_views: Any = None
+        if Win32SplitButton is not None:
+            self.btn_views = Win32SplitButton(
+                "",
+                on_clicked=self._cycle_view_mode,
+                menu_builder=self._populate_views_menu,
+                icon_name="view-list-details-symbolic",
+                extra_class="aero7-filedlg-views-split",
+            )
+            self.btn_views.set_tooltip_text(t("fd.cmd.views"))
+            cmd_bar.append(self.btn_views)
+        else:
+            vb = Gtk.Button(label=f"{t('fd.cmd.views')} ▾")
+            vb.add_css_class("aero7-filedlg-cmd-btn")
+            vb.connect("clicked", lambda _b: self._cycle_view_mode())
+            self.btn_views = vb
+            cmd_bar.append(vb)
+
         self.chk_hidden = Gtk.CheckButton(label=t("fd.cmd.show_hidden"))
         self.chk_hidden.add_css_class("aero7-filedlg-hidden-chk")
         self.chk_hidden.set_active(self._show_hidden)
@@ -960,7 +1212,7 @@ class Aero7FileDialog(Aero7DialogWindow):
 
         self.client_box.append(cmd_bar)
 
-        # 3. Main Split Pane: Left Places Sidebar + Right File List
+        # 3. Main Split Pane: Left Places Sidebar + Right View Stack (Details ListBox + Icons/List FlowBox)
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         paned.add_css_class("aero7-filedlg-paned")
         paned.set_position(178)
@@ -981,11 +1233,20 @@ class Aero7FileDialog(Aero7DialogWindow):
         paned.set_resize_start_child(False)
         paned.set_shrink_start_child(False)
 
-        # Right file list pane
+        # Right file view stack (`details` ListBox <-> `icons` FlowBox for list/medium/large)
         right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         right_box.add_css_class("aero7-filedlg-list-pane")
         right_box.set_hexpand(True)
         right_box.set_vexpand(True)
+
+        self.view_stack = Gtk.Stack()
+        self.view_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.view_stack.set_hexpand(True)
+        self.view_stack.set_vexpand(True)
+
+        details_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        details_page.set_hexpand(True)
+        details_page.set_vexpand(True)
 
         # Column header row
         hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -1010,10 +1271,10 @@ class Aero7FileDialog(Aero7DialogWindow):
             cb.connect("clicked", lambda _b, c=col_id: self._on_sort_column(c))
             hdr_row.append(cb)
             self._col_buttons[col_id] = cb
-        right_box.append(hdr_row)
+        details_page.append(hdr_row)
         self._refresh_sort_headers()
 
-        # File rows scrollable list
+        # Details ListBox scrollable view
         list_scroll = Gtk.ScrolledWindow()
         list_scroll.add_css_class("aero7-filedlg-list-scroll")
         list_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
@@ -1027,8 +1288,31 @@ class Aero7FileDialog(Aero7DialogWindow):
         self.file_listbox.connect("row-selected", self._on_file_row_selected)
         self.file_listbox.connect("row-activated", self._on_file_row_activated)
         list_scroll.set_child(self.file_listbox)
-        right_box.append(list_scroll)
+        details_page.append(list_scroll)
+        self.view_stack.add_named(details_page, "details")
 
+        # Icons / List FlowBox scrollable view
+        icon_scroll = Gtk.ScrolledWindow()
+        icon_scroll.add_css_class("aero7-filedlg-list-scroll")
+        icon_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        icon_scroll.set_hexpand(True)
+        icon_scroll.set_vexpand(True)
+
+        self.file_flowbox = Gtk.FlowBox()
+        self.file_flowbox.add_css_class("aero7-filedlg-flowbox")
+        self.file_flowbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.file_flowbox.set_activate_on_single_click(False)
+        self.file_flowbox.set_homogeneous(True)
+        self.file_flowbox.set_column_spacing(6)
+        self.file_flowbox.set_row_spacing(6)
+        self.file_flowbox.set_valign(Gtk.Align.START)
+        self.file_flowbox.connect("selected-children-changed", self._on_flow_selection_changed)
+        self.file_flowbox.connect("child-activated", self._on_flow_child_activated)
+        icon_scroll.set_child(self.file_flowbox)
+        self.view_stack.add_named(icon_scroll, "icons")
+        self.view_stack.set_visible_child_name("details")
+
+        right_box.append(self.view_stack)
         paned.set_end_child(right_box)
         paned.set_resize_end_child(True)
         paned.set_shrink_end_child(False)
@@ -1039,7 +1323,7 @@ class Aero7FileDialog(Aero7DialogWindow):
         form_box.add_css_class("aero7-filedlg-footer")
         form_box.set_hexpand(True)
 
-        # Row 1: File name / Folder + Filter ComboBox
+        # Row 1: File name / Folder editable Win32ComboBox (MRU + live dir completions) + Filter ComboBox
         row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         row1.set_hexpand(True)
 
@@ -1049,15 +1333,29 @@ class Aero7FileDialog(Aero7DialogWindow):
         lbl_name.set_size_request(86, -1)
         row1.append(lbl_name)
 
-        self.filename_entry = Gtk.Entry()
-        self.filename_entry.add_css_class("aero7-dialog-entry")
-        self.filename_entry.add_css_class("aero7-filedlg-name-entry")
-        self.filename_entry.set_hexpand(True)
+        mru_items = load_file_dialog_mru(self._mru_path)
+        if Win32ComboBox is not None:
+            self.filename_combo = Win32ComboBox(
+                mru_items,
+                editable=True,
+                on_activate=lambda _txt: self._on_accept(),
+                min_width=220,
+                extra_class="aero7-filedlg-name-entry aero7-filedlg-name-combo",
+            )
+            self.filename_combo.set_hexpand(True)
+            self.filename_entry = self.filename_combo
+        else:
+            self.filename_entry = Gtk.Entry()
+            self.filename_entry.add_css_class("aero7-dialog-entry")
+            self.filename_entry.add_css_class("aero7-filedlg-name-entry")
+            self.filename_entry.set_hexpand(True)
+            self.filename_entry.connect("activate", lambda _e: self._on_accept())
+            self.filename_combo = self.filename_entry
+
         if initial_name:
             self.filename_entry.set_text(initial_name)
         elif self.mode == "select_folder":
             self.filename_entry.set_text(self.current_dir.name or str(self.current_dir))
-        self.filename_entry.connect("activate", lambda _e: self._on_accept())
         row1.append(self.filename_entry)
 
         self.filter_combo: Any | None = None
@@ -1106,14 +1404,25 @@ class Aero7FileDialog(Aero7DialogWindow):
             "save": "fd.btn.save",
             "select_folder": "fd.btn.select_folder",
         }[self.mode]
-        self.btn_accept = Gtk.Button(label=t(accept_key))
+        uistate = getattr(self, "uistate_mnemonics", None)
+        self.btn_accept = Gtk.Button()
+        accept_txt = t(accept_key)
+        if uistate is not None and hasattr(uistate, "register_button"):
+            uistate.register_button(self.btn_accept, accept_txt)
+        else:
+            self.btn_accept.set_label(accept_txt)
         self.btn_accept.add_css_class("aero7-win7-btn")
         self.btn_accept.add_css_class("primary")
         self.btn_accept.add_css_class("default")
         self.btn_accept.connect("clicked", lambda _b: self._on_accept())
         row2.append(self.btn_accept)
 
-        self.btn_cancel = Gtk.Button(label=t("fd.btn.cancel"))
+        self.btn_cancel = Gtk.Button()
+        cancel_txt = t("fd.btn.cancel")
+        if uistate is not None and hasattr(uistate, "register_button"):
+            uistate.register_button(self.btn_cancel, cancel_txt)
+        else:
+            self.btn_cancel.set_label(cancel_txt)
         self.btn_cancel.add_css_class("aero7-win7-btn")
         self.btn_cancel.connect("clicked", lambda _b: self._finish(None))
         row2.append(self.btn_cancel)
@@ -1181,28 +1490,131 @@ class Aero7FileDialog(Aero7DialogWindow):
                 segs.append((part, accum))
 
         # Collapse leading segments if deep (> 5 segments)
+        hidden_segs: list[tuple[str, Path]] = []
         display_segs = segs
         if len(segs) > 5:
+            hidden_segs = segs[:-4]
             overflow_btn = Gtk.Button(label="«")
             overflow_btn.add_css_class("aero7-filedlg-crumb-btn")
-            overflow_btn.connect("clicked", lambda _b, p=segs[-5][1]: self._navigate_to(p))
+            overflow_btn.add_css_class("aero7-filedlg-crumb-overflow")
+            overflow_btn.connect("clicked", lambda b, hs=hidden_segs: self._show_breadcrumb_overflow_menu(b, hs))
             self.crumb_box.append(overflow_btn)
             display_segs = segs[-4:]
 
         for idx, (label, path_obj) in enumerate(display_segs):
-            if idx > 0:
-                sep = Gtk.Label(label="▸")
-                sep.add_css_class("aero7-filedlg-crumb-sep")
-                self.crumb_box.append(sep)
             btn = Gtk.Button(label=label)
             btn.add_css_class("aero7-filedlg-crumb-btn")
             btn.connect("clicked", lambda _b, p=path_obj: self._navigate_to(p))
             self.crumb_box.append(btn)
 
+            # Clickable Win7 breadcrumb sibling-folder chevron (`▸`) opening Win32MenuPopover
+            next_path = display_segs[idx + 1][1] if (idx + 1) < len(display_segs) else None
+            chev_btn = Gtk.Button(label="▸")
+            chev_btn.add_css_class("aero7-filedlg-crumb-chevron")
+            chev_btn.set_focus_on_click(False)
+            chev_btn.connect(
+                "clicked",
+                lambda b, p=path_obj, act=next_path: self._show_breadcrumb_siblings_menu(b, p, act),
+            )
+            self.crumb_box.append(chev_btn)
+
         # Trailing clickable blank area to switch to edit mode
         tail = Gtk.Box()
         tail.set_hexpand(True)
         self.crumb_box.append(tail)
+
+    def _dismiss_crumb_popover(self) -> None:
+        pop = self._crumb_popover
+        self._crumb_popover = None
+        if pop is not None:
+            try:
+                pop.popdown()
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+    def _show_breadcrumb_overflow_menu(
+        self,
+        anchor_btn: Gtk.Button,
+        hidden_segs: list[tuple[str, Path]],
+    ) -> None:
+        if Win32MenuPopover is None or not hidden_segs:
+            return
+        self._dismiss_crumb_popover()
+        pop = Win32MenuPopover(anchor_btn, min_width=180)
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        for lbl, p in reversed(hidden_segs):
+            pop.add_item(
+                lbl,
+                lambda target=p: self._navigate_to(target),
+                icon_name="folder",
+                use_underline=False,
+            )
+        self._crumb_popover = pop
+
+        def _closed(_p: Any) -> None:
+            if self._crumb_popover is pop:
+                self._crumb_popover = None
+            try:
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+        pop.connect("closed", _closed)
+        pop.popup()
+
+    def _show_breadcrumb_siblings_menu(
+        self,
+        anchor_btn: Gtk.Button,
+        parent_path: Path,
+        active_child: Path | None = None,
+    ) -> None:
+        """Open a Win32MenuPopover listing direct subfolders of `parent_path`."""
+        if Win32MenuPopover is None:
+            return
+        self._dismiss_crumb_popover()
+        subs = list_sibling_subfolders(parent_path, show_hidden=self._show_hidden)
+        pop = Win32MenuPopover(anchor_btn, min_width=190)
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        if not subs:
+            pop.add_item(
+                self.i18n.t("fd.crumb.subfolders_empty"),
+                sensitive=False,
+                use_underline=False,
+            )
+        else:
+            for sub in subs:
+                is_active = active_child is not None and sub == active_child
+                pop.add_item(
+                    sub.name,
+                    lambda target=sub: self._navigate_to(target),
+                    icon_name="folder",
+                    bold=is_active,
+                    use_underline=False,
+                )
+        self._crumb_popover = pop
+        try:
+            anchor_btn.add_css_class("menu-open")
+        except Exception:
+            pass
+
+        def _closed(_p: Any) -> None:
+            try:
+                anchor_btn.remove_css_class("menu-open")
+            except Exception:
+                pass
+            if self._crumb_popover is pop:
+                self._crumb_popover = None
+            try:
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+        pop.connect("closed", _closed)
+        pop.popup()
 
     def _enter_path_edit_mode(self) -> None:
         self._path_edit_mode = True
@@ -1381,6 +1793,238 @@ class Aero7FileDialog(Aero7DialogWindow):
             return self._filters[self._active_filter_idx][1]
         return ["*"]
 
+    def get_text(self) -> str:
+        """Backwards-compatible filename text accessor."""
+        return str(self.filename_entry.get_text())
+
+    def set_text(self, text: str) -> None:
+        """Backwards-compatible filename text setter."""
+        self.filename_entry.set_text(str(text or ""))
+
+    def get_view_mode(self) -> str:
+        """Return active IFileDialog view mode (`details|list|medium|large`)."""
+        return self._view_mode
+
+    def set_view_mode(self, mode: str) -> None:
+        """Switch IFileDialog view mode (`details`, `list`, `medium`, `large`)."""
+        resolved = str(mode or "details").strip().lower()
+        if resolved not in VALID_FILE_DIALOG_VIEWS:
+            resolved = "details"
+        if resolved == self._view_mode:
+            return
+        self._view_mode = resolved
+        icon_map = {
+            "details": "view-list-details-symbolic",
+            "list": "view-list-symbolic",
+            "medium": "view-grid-symbolic",
+            "large": "view-grid-symbolic",
+        }
+        if self.btn_views is not None and hasattr(self.btn_views, "set_icon_name"):
+            try:
+                self.btn_views.set_icon_name(icon_map.get(resolved, "view-list-details-symbolic"))
+            except Exception:
+                pass
+        self._render_entries()
+
+    def _cycle_view_mode(self) -> None:
+        idx = VALID_FILE_DIALOG_VIEWS.index(self._view_mode) if self._view_mode in VALID_FILE_DIALOG_VIEWS else 0
+        nxt = VALID_FILE_DIALOG_VIEWS[(idx + 1) % len(VALID_FILE_DIALOG_VIEWS)]
+        self.set_view_mode(nxt)
+
+    def _populate_views_menu(self, pop: Win32MenuPopover) -> None:
+        t = self.i18n.t
+        for mode_id, key in (
+            ("details", "fd.view.details"),
+            ("list", "fd.view.list"),
+            ("medium", "fd.view.medium"),
+            ("large", "fd.view.large"),
+        ):
+            is_cur = self._view_mode == mode_id
+            pop.add_item(
+                t(key),
+                lambda m=mode_id: self.set_view_mode(m),
+                checked=is_cur,
+                radio=True,
+                bold=is_cur,
+            )
+
+    def _dismiss_organize_popover(self) -> None:
+        pop = self._organize_popover
+        self._organize_popover = None
+        if pop is not None:
+            try:
+                pop.popdown()
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+    def _show_organize_menu(self, anchor_btn: Gtk.Button) -> None:
+        """Open authentic Win7 IFileDialog Organize ▾ dropdown menu."""
+        if Win32MenuPopover is None:
+            return
+        self._dismiss_organize_popover()
+        t = self.i18n.t
+        sel = self._get_selected_entry()
+        has_sel = sel is not None
+        can_paste = self._clipboard_op is not None and self._clipboard_op[1].exists()
+
+        pop = Win32MenuPopover(anchor_btn, min_width=214)
+        pop.set_position(Gtk.PositionType.BOTTOM)
+        pop.add_item(t("fd.org.cut"), self._on_cut_selected, icon_name="edit-cut-symbolic", shortcut="Ctrl+X", sensitive=has_sel)
+        pop.add_item(t("fd.org.copy"), self._on_copy_selected, icon_name="edit-copy-symbolic", shortcut="Ctrl+C", sensitive=has_sel)
+        pop.add_item(t("fd.org.paste"), self._on_paste_clipboard, icon_name="edit-paste-symbolic", shortcut="Ctrl+V", sensitive=can_paste)
+        pop.add_separator()
+        pop.add_item(t("fd.org.delete"), self._on_delete_selected, icon_name="edit-delete-symbolic", shortcut="Del", sensitive=has_sel)
+        pop.add_item(t("fd.org.rename"), self._on_rename_selected, shortcut="F2", sensitive=has_sel)
+        pop.add_item(t("fd.org.select_all"), self._on_select_all, shortcut="Ctrl+A", sensitive=bool(self._entries))
+        pop.add_separator()
+        pop.add_item(t("fd.org.folder_options"), self._on_folder_options_clicked, icon_name="preferences-system")
+
+        self._organize_popover = pop
+
+        def _closed(_p: Any) -> None:
+            if self._organize_popover is pop:
+                self._organize_popover = None
+            try:
+                if pop.get_parent() is not None:
+                    pop.unparent()
+            except Exception:
+                pass
+
+        pop.connect("closed", _closed)
+        pop.popup()
+
+    def _get_selected_entry(self) -> dict[str, Any] | None:
+        if self._view_mode == "details":
+            sel_row = self.file_listbox.get_selected_row()
+            return self._row_entry_map.get(sel_row) if sel_row is not None else None
+        try:
+            selected_children = self.file_flowbox.get_selected_children()
+            if selected_children:
+                return self._flow_entry_map.get(selected_children[0])
+        except Exception:
+            pass
+        return None
+
+    def _on_cut_selected(self) -> None:
+        item = self._get_selected_entry()
+        if item is not None:
+            self._clipboard_op = ("cut", Path(item["path"]))
+
+    def _on_copy_selected(self) -> None:
+        item = self._get_selected_entry()
+        if item is not None:
+            self._clipboard_op = ("copy", Path(item["path"]))
+
+    def _on_paste_clipboard(self) -> None:
+        if self._clipboard_op is None:
+            return
+        op, src_path = self._clipboard_op
+        if not src_path.exists():
+            self._clipboard_op = None
+            return
+        dest = next_unique_paste_path(self.current_dir, src_path.name)
+        try:
+            if op == "cut":
+                shutil.move(str(src_path), str(dest))
+                self._clipboard_op = None
+            else:
+                if src_path.is_dir():
+                    shutil.copytree(src_path, dest)
+                else:
+                    shutil.copy2(src_path, dest)
+        except OSError as exc:
+            self._show_error(
+                self.i18n.t("fd.error.title"),
+                self.i18n.t("fd.paste.error", name=src_path.name, error=str(exc)),
+            )
+            return
+        self._reload_directory()
+
+    def _on_delete_selected(self) -> None:
+        item = self._get_selected_entry()
+        if item is None:
+            return
+        t = self.i18n.t
+        target_path = Path(item["path"])
+
+        def _do_delete(resp: str) -> None:
+            if resp != "yes":
+                return
+            try:
+                if target_path.is_dir() and not target_path.is_symlink():
+                    shutil.rmtree(target_path)
+                else:
+                    target_path.unlink()
+            except OSError as exc:
+                self._show_error(
+                    t("fd.delete.title"),
+                    t("fd.delete.error", name=target_path.name, error=str(exc)),
+                )
+                return
+            self._reload_directory()
+
+        if Aero7TaskDialog is not None:
+            dlg = Aero7TaskDialog(
+                self,
+                title=t("fd.delete.title"),
+                main_instruction=t("fd.delete.heading", name=target_path.name),
+                content=t("fd.delete.msg"),
+                icon="warning",
+                buttons=[("yes", t("fd.btn.yes")), ("no", t("fd.btn.no"))],
+                default_response="no",
+                on_response=_do_delete,
+            )
+            dlg.present()
+
+    def _on_rename_selected(self) -> None:
+        item = self._get_selected_entry()
+        if item is None:
+            return
+        t = self.i18n.t
+        src_path = Path(item["path"])
+
+        def _do_rename(new_name: str) -> None:
+            cleaned = new_name.strip().replace("/", "_").replace("\\", "_")
+            if not cleaned or cleaned in (".", "..") or cleaned == src_path.name:
+                return
+            dest = src_path.parent / cleaned
+            try:
+                src_path.rename(dest)
+            except OSError as exc:
+                self._show_error(
+                    t("fd.rename.title"),
+                    t("fd.rename.error", name=src_path.name, error=str(exc)),
+                )
+                return
+            self._reload_directory()
+
+        show_aero7_prompt_dialog(
+            self,
+            title=t("fd.rename.title"),
+            default_text=src_path.name,
+            on_ok=_do_rename,
+            prompt_label=t("fd.rename.prompt"),
+            icon_name="document-edit",
+            ok_label=t("fd.btn.ok"),
+            cancel_label=t("fd.btn.cancel"),
+            select_stem=(not item["is_dir"]),
+        )
+
+    def _on_select_all(self) -> None:
+        if self._view_mode == "details":
+            first_row = self.file_listbox.get_row_at_index(0)
+            if first_row is not None and first_row in self._row_entry_map:
+                self.file_listbox.select_row(first_row)
+        else:
+            first_child = self.file_flowbox.get_child_at_index(0)
+            if first_child is not None and first_child in self._flow_entry_map:
+                self.file_flowbox.select_child(first_child)
+
+    def _on_folder_options_clicked(self) -> None:
+        self.chk_hidden.set_active(not self.chk_hidden.get_active())
+
     def _render_entries(self) -> None:
         t = self.i18n.t
         child = self.file_listbox.get_first_child()
@@ -1389,6 +2033,13 @@ class Aero7FileDialog(Aero7DialogWindow):
             self.file_listbox.remove(child)
             child = nxt
         self._row_entry_map.clear()
+
+        fchild = self.file_flowbox.get_first_child()
+        while fchild is not None:
+            fnxt = fchild.get_next_sibling()
+            self.file_flowbox.remove(fchild)
+            fchild = fnxt
+        self._flow_entry_map.clear()
 
         patterns = self._active_filter_patterns()
         query = self._search_text.strip().lower()
@@ -1404,6 +2055,13 @@ class Aero7FileDialog(Aero7DialogWindow):
                 if not item["is_dir"] and not filter_matches_filename(item["name"], patterns):
                     continue
             filtered.append(item)
+
+        # Populate live directory filename completions on editable Win32ComboBox
+        if hasattr(self.filename_combo, "set_completions"):
+            try:
+                self.filename_combo.set_completions([e["name"] for e in filtered])
+            except Exception:
+                pass
 
         # Sort folders first, then by active column
         col = self._sort_col
@@ -1422,6 +2080,65 @@ class Aero7FileDialog(Aero7DialogWindow):
         files = sorted([e for e in filtered if not e["is_dir"]], key=_sort_key, reverse=rev)
         ordered = dirs + files
 
+        if self._view_mode != "details":
+            self.view_stack.set_visible_child_name("icons")
+            if not ordered:
+                msg = t("fd.no_matches") if query else t("fd.empty")
+                lbl = Gtk.Label(label=msg, xalign=0.5)
+                lbl.add_css_class("aero7-dialog-sub")
+                lbl.set_margin_top(28)
+                lbl.set_margin_bottom(28)
+                empty_fc = Gtk.FlowBoxChild()
+                empty_fc.set_selectable(False)
+                empty_fc.set_activatable(False)
+                empty_fc.set_child(lbl)
+                self.file_flowbox.append(empty_fc)
+                return
+
+            mode = self._view_mode
+            if mode == "list":
+                icon_px = 16
+                self.file_flowbox.set_min_children_per_line(2)
+                self.file_flowbox.set_max_children_per_line(4)
+            elif mode == "large":
+                icon_px = 72
+                self.file_flowbox.set_min_children_per_line(3)
+                self.file_flowbox.set_max_children_per_line(6)
+            else:
+                icon_px = 48
+                self.file_flowbox.set_min_children_per_line(4)
+                self.file_flowbox.set_max_children_per_line(8)
+
+            for item in ordered:
+                if mode == "list":
+                    tile = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                    tile.add_css_class("aero7-filedlg-tile")
+                    tile.add_css_class("mode-list")
+                    tile.append(make_color_icon(item["icon"], icon_px, "aero7-file-icon"))
+                    lbl_n = Gtk.Label(label=item["name"], xalign=0.0)
+                    lbl_n.set_ellipsize(Pango.EllipsizeMode.END)
+                    lbl_n.set_hexpand(True)
+                    tile.append(lbl_n)
+                else:
+                    tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                    tile.add_css_class("aero7-filedlg-tile")
+                    tile.add_css_class(f"mode-{mode}")
+                    tile.set_halign(Gtk.Align.CENTER)
+                    ic = make_color_icon(item["icon"], icon_px, "aero7-file-icon")
+                    ic.set_halign(Gtk.Align.CENTER)
+                    tile.append(ic)
+                    lbl_n = Gtk.Label(label=item["name"], xalign=0.5)
+                    lbl_n.set_ellipsize(Pango.EllipsizeMode.END)
+                    lbl_n.set_max_width_chars(14 if mode == "large" else 12)
+                    tile.append(lbl_n)
+
+                fc = Gtk.FlowBoxChild()
+                fc.set_child(tile)
+                self._flow_entry_map[fc] = item
+                self.file_flowbox.append(fc)
+            return
+
+        self.view_stack.set_visible_child_name("details")
         if not ordered:
             empty_row = Gtk.ListBoxRow()
             empty_row.set_selectable(False)
@@ -1533,6 +2250,26 @@ class Aero7FileDialog(Aero7DialogWindow):
             self.filename_entry.set_text(item["name"])
             self._on_accept()
 
+    def _on_flow_selection_changed(self, _fb: Gtk.FlowBox) -> None:
+        item = self._get_selected_entry()
+        if item is None:
+            return
+        if self.mode == "select_folder":
+            if item["is_dir"]:
+                self.filename_entry.set_text(item["name"])
+        elif not item["is_dir"]:
+            self.filename_entry.set_text(item["name"])
+
+    def _on_flow_child_activated(self, _fb: Gtk.FlowBox, child: Gtk.FlowBoxChild) -> None:
+        item = self._flow_entry_map.get(child)
+        if item is None:
+            return
+        if item["is_dir"]:
+            self._navigate_to(item["path"])
+        else:
+            self.filename_entry.set_text(item["name"])
+            self._on_accept()
+
     def _on_new_folder_clicked(self) -> None:
         t = self.i18n.t
 
@@ -1577,8 +2314,7 @@ class Aero7FileDialog(Aero7DialogWindow):
         raw_name = self.filename_entry.get_text().strip()
 
         if self.mode == "select_folder":
-            sel_row = self.file_listbox.get_selected_row()
-            sel_item = self._row_entry_map.get(sel_row) if sel_row is not None else None
+            sel_item = self._get_selected_entry()
             if sel_item is not None and sel_item["is_dir"] and raw_name == sel_item["name"]:
                 self._finish(str(sel_item["path"]))
                 return
@@ -1596,8 +2332,7 @@ class Aero7FileDialog(Aero7DialogWindow):
             return
 
         # Open / Save mode: if user selected a folder and filename matches or is blank, enter it
-        sel_row = self.file_listbox.get_selected_row()
-        sel_item = self._row_entry_map.get(sel_row) if sel_row is not None else None
+        sel_item = self._get_selected_entry()
         if not raw_name:
             if sel_item is not None and sel_item["is_dir"]:
                 self._navigate_to(sel_item["path"])
@@ -1667,6 +2402,10 @@ class Aero7FileDialog(Aero7DialogWindow):
         if self._completed:
             return
         self._completed = True
+        if result_path:
+            record_file_dialog_mru(Path(result_path).name, self._mru_path)
+        self._dismiss_crumb_popover()
+        self._dismiss_organize_popover()
         extra_val = self.get_extra_value()
         try:
             self.close()
@@ -1685,6 +2424,8 @@ class Aero7FileDialog(Aero7DialogWindow):
                 self._on_select(result_path)
 
     def _on_close_request(self, *_args: Any) -> bool:
+        self._dismiss_crumb_popover()
+        self._dismiss_organize_popover()
         if not self._completed:
             self._completed = True
             if self._callback is not None:
@@ -1708,10 +2449,31 @@ class Aero7FileDialog(Aero7DialogWindow):
         st = int(state)
         is_alt = bool(st & alt_mask)
         is_ctrl = bool(st & ctrl_mask)
+        focus = self.get_focus()
+        in_text = isinstance(focus, (Gtk.Entry, Gtk.Text))
 
         if keyval == getattr(Gdk, "KEY_F5", 0xFFC2):
             self._reload_directory()
             return True
+        if keyval == getattr(Gdk, "KEY_F2", 0xFFBF) and not in_text:
+            self._on_rename_selected()
+            return True
+        if keyval == getattr(Gdk, "KEY_Delete", 0xFFFF) and not in_text and not is_alt and not is_ctrl:
+            self._on_delete_selected()
+            return True
+        if is_ctrl and not is_alt and not in_text:
+            if keyval in (getattr(Gdk, "KEY_c", 0x063), getattr(Gdk, "KEY_C", 0x043)):
+                self._on_copy_selected()
+                return True
+            if keyval in (getattr(Gdk, "KEY_x", 0x078), getattr(Gdk, "KEY_X", 0x058)):
+                self._on_cut_selected()
+                return True
+            if keyval in (getattr(Gdk, "KEY_v", 0x076), getattr(Gdk, "KEY_V", 0x056)):
+                self._on_paste_clipboard()
+                return True
+            if keyval in (getattr(Gdk, "KEY_a", 0x061), getattr(Gdk, "KEY_A", 0x041)):
+                self._on_select_all()
+                return True
         if is_alt and keyval == getattr(Gdk, "KEY_Left", 0xFF51):
             self._go_back()
             return True
@@ -1727,8 +2489,7 @@ class Aero7FileDialog(Aero7DialogWindow):
             self._enter_path_edit_mode()
             return True
         if keyval == getattr(Gdk, "KEY_BackSpace", 0xFF08) and not is_alt and not is_ctrl:
-            focus = self.get_focus()
-            if not isinstance(focus, (Gtk.Entry, Gtk.Text)):
+            if not in_text:
                 self._go_up()
                 return True
         return False
@@ -1836,6 +2597,7 @@ def select_folder_dialog(
 
 __all__ = [
     "FILE_DIALOG_STRINGS",
+    "VALID_FILE_DIALOG_VIEWS",
     "Aero7FileDialog",
     "open_file_dialog",
     "save_file_dialog",
@@ -1849,4 +2611,9 @@ __all__ = [
     "classify_entry_type",
     "discover_places",
     "resolve_file_dialog_i18n",
+    "default_file_dialog_mru_path",
+    "load_file_dialog_mru",
+    "record_file_dialog_mru",
+    "list_sibling_subfolders",
+    "next_unique_paste_path",
 ]

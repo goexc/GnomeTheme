@@ -355,6 +355,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         self.view_mode: str = initial_view if initial_view in VALID_VIEWS else "category"
         self.search_query: str = ""
         self.history: list[tuple[str, str]] = []
+        self._history_queries: list[str] = []
         self.history_idx: int = -1
 
         self._syncing: bool = False
@@ -434,6 +435,7 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         self.titlebar_handle = Gtk.WindowHandle()
         self.titlebar_handle.set_hexpand(True)
         self.titlebar_handle.set_vexpand(True)
+        self.attach_titlebar_system_menu_gesture(self.titlebar_handle)
         self.titlebar_overlay.set_child(self.titlebar_handle)
 
         # Bottom-aligned Navigation Row: [<-][->][v]  [Crystal Breadcrumb Bar]  [Crystal Search Box]
@@ -808,11 +810,38 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             return "personalization_sound"
         return "sound"
 
+    def _sync_history_queries_len(self) -> None:
+        while len(self._history_queries) < len(self.history):
+            self._history_queries.append("")
+        if len(self._history_queries) > len(self.history):
+            self._history_queries = self._history_queries[: len(self.history)]
+
+    def _current_history_query(self) -> str:
+        self._sync_history_queries_len()
+        if 0 <= self.history_idx < len(self._history_queries):
+            return self._history_queries[self.history_idx]
+        return ""
+
+    def _push_history_entry(self, page_id: str, view_mode: str, search_query: str = "") -> None:
+        self._sync_history_queries_len()
+        entry = (page_id, view_mode)
+        if self.history_idx >= 0:
+            self.history = self.history[: self.history_idx + 1]
+            self._history_queries = self._history_queries[: self.history_idx + 1]
+        self.history.append(entry)
+        self._history_queries.append(search_query)
+        if len(self.history) > 40:
+            self.history = self.history[-40:]
+            self._history_queries = self._history_queries[-40:]
+        self.history_idx = len(self.history) - 1
+
     def navigate(
         self,
         page_id: str,
         view_mode: str | None = None,
         record_history: bool = True,
+        *,
+        _search_query: str | None = None,
     ) -> None:
         resolved = resolve_page_alias(page_id)
         page_id = resolved or "home"
@@ -827,8 +856,13 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
                 self._change_picture_return_page = prev_page
         self.current_page = page_id
 
-        # Clear top search when leaving Home search results to a sub-page
-        if prev_page == "home" and page_id != "home" and self.search_query:
+        # Restore explicit TravelLog search query, or clear top search when leaving Home search results
+        if _search_query is not None:
+            self._syncing = True
+            self.search_query = _search_query
+            self.search_entry.set_text(_search_query)
+            self._syncing = False
+        elif prev_page == "home" and page_id != "home" and self.search_query:
             self._syncing = True
             self.search_query = ""
             self.search_entry.set_text("")
@@ -836,12 +870,13 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
 
         if record_history:
             entry = (page_id, self.view_mode)
-            if self.history_idx < 0 or self.history[self.history_idx] != entry:
-                self.history = self.history[: self.history_idx + 1]
-                self.history.append(entry)
-                if len(self.history) > 40:
-                    self.history = self.history[-40:]
-                self.history_idx = len(self.history) - 1
+            target_q = self.search_query if page_id == "home" else ""
+            if (
+                self.history_idx < 0
+                or self.history[self.history_idx] != entry
+                or self._current_history_query() != target_q
+            ):
+                self._push_history_entry(page_id, self.view_mode, target_q)
 
         self._update_nav_buttons()
         self._rebuild_breadcrumbs()
@@ -921,14 +956,18 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
     def go_back(self) -> None:
         if self.history_idx > 0:
             self.history_idx -= 1
+            self._sync_history_queries_len()
             page_id, view_mode = self.history[self.history_idx]
-            self.navigate(page_id, view_mode=view_mode, record_history=False)
+            q = self._history_queries[self.history_idx]
+            self.navigate(page_id, view_mode=view_mode, record_history=False, _search_query=q)
 
     def go_forward(self) -> None:
         if self.history_idx + 1 < len(self.history):
             self.history_idx += 1
+            self._sync_history_queries_len()
             page_id, view_mode = self.history[self.history_idx]
-            self.navigate(page_id, view_mode=view_mode, record_history=False)
+            q = self._history_queries[self.history_idx]
+            self.navigate(page_id, view_mode=view_mode, record_history=False, _search_query=q)
 
     def refresh_current_page(self) -> None:
         if self.current_page == "programs":
@@ -956,15 +995,20 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
         if not self.history:
             pop.add_item(self.i18n.t("nav.no_history"), sensitive=False)
         else:
+            self._sync_history_queries_len()
             for idx in range(len(self.history) - 1, -1, -1):
                 pg, vm = self.history[idx]
-                lbl_txt = self._page_title(pg)
-                if pg == "home" and vm != "category":
-                    lbl_txt = f"{lbl_txt} ({self.i18n.t('crumb.all_items')})"
+                hq = self._history_queries[idx]
+                if hq:
+                    lbl_txt = f"{self.i18n.t('crumb.search')}: {hq}"
+                else:
+                    lbl_txt = self._page_title(pg)
+                    if pg == "home" and vm != "category":
+                        lbl_txt = f"{lbl_txt} ({self.i18n.t('crumb.all_items')})"
 
-                def _jump(i: int = idx, p: str = pg, v: str = vm) -> None:
+                def _jump(i: int = idx, p: str = pg, v: str = vm, sq: str = hq) -> None:
                     self.history_idx = i
-                    self.navigate(p, view_mode=v, record_history=False)
+                    self.navigate(p, view_mode=v, record_history=False, _search_query=sq)
 
                 is_cur = idx == self.history_idx
                 pop.add_item(
@@ -1358,11 +1402,25 @@ class Aero7ControlPanelWindow(Aero7AppWindow):
             return
 
         self.search_query = q
-        if q and self.current_page != "home":
-            self.current_page = "home"
-            self.page_stack.set_visible_child_name("home")
-            self.addr_icon.set_from_icon_name("preferences-system")
-            self._ensure_clock_timer(False)
+        if q:
+            if self.current_page != "home":
+                # Preserve origin sub-page in TravelLog so Back returns to the exact origin page
+                if self.history_idx < 0 or self.history[self.history_idx][0] != self.current_page:
+                    self._push_history_entry(self.current_page, self.view_mode, "")
+                self._push_history_entry("home", self.view_mode, q)
+                self.current_page = "home"
+                self.page_stack.set_visible_child_name("home")
+                self.addr_icon.set_from_icon_name("preferences-system")
+                self._ensure_clock_timer(False)
+            else:
+                if self._current_history_query() == "":
+                    if self.history_idx < 0:
+                        self._push_history_entry("home", self.view_mode, "")
+                    self._push_history_entry("home", self.view_mode, q)
+                else:
+                    self._sync_history_queries_len()
+                    self._history_queries[self.history_idx] = q
+            self._update_nav_buttons()
         self._rebuild_breadcrumbs()
         self._render_home_content()
 

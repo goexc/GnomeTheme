@@ -247,6 +247,15 @@ window.aero7-taskmgr-window button.text-button.win10-menu-btn.menu-open {
   color: #000000;
 }
 
+window.aero7-taskmgr-window.aero7-show-mnemonics button.win10-menu-btn:focus-visible,
+window.aero7-taskmgr-window .aero7-show-mnemonics button.win10-menu-btn:focus-visible {
+  background-color: #cce8ff;
+  background-image: none;
+  border: 1px solid #99d1ff;
+  box-shadow: none;
+  color: #000000;
+}
+
 /* 5. Cairo Win10 Tab Strip Container (drawn pixel-perfectly by Win10TabStrip) */
 .win10-tabstrip-canvas {
   background-color: #ffffff;

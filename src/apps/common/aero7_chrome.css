@@ -65,31 +65,62 @@ window.csd.aero7-app-window > widget {
 }
 
 /* 1b. Native aero7-dwm Compositor Frosted Glass Mode (ADR-0004 L14, zero CSS double-tinting) */
-window.csd.aero7-app-window.aero7-dwm-native-glass,
-window.background.csd.aero7-app-window.aero7-dwm-native-glass,
-window.csd.aero7-app-window.aero7-dwm-native-glass:backdrop,
-window.background.csd.aero7-app-window.aero7-dwm-native-glass:backdrop,
-window.csd.aero7-explorer-window.aero7-dwm-native-glass,
-window.background.csd.aero7-explorer-window.aero7-dwm-native-glass,
-window.csd.aero7-explorer-window.aero7-dwm-native-glass:backdrop,
-window.background.csd.aero7-explorer-window.aero7-dwm-native-glass:backdrop,
-window.csd.aero7-cp-window.aero7-dwm-native-glass,
-window.background.csd.aero7-cp-window.aero7-dwm-native-glass,
-window.csd.aero7-cp-window.aero7-dwm-native-glass:backdrop,
-window.background.csd.aero7-cp-window.aero7-dwm-native-glass:backdrop,
-window.csd.aero7-taskmgr-window.aero7-dwm-native-glass,
-window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass,
-window.csd.aero7-taskmgr-window.aero7-dwm-native-glass:backdrop,
-window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass:backdrop {
+window.csd.aero7-app-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),
+window.background.csd.aero7-app-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),
+window.csd.aero7-app-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,
+window.background.csd.aero7-app-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,
+window.csd.aero7-explorer-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),
+window.background.csd.aero7-explorer-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),
+window.csd.aero7-explorer-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,
+window.background.csd.aero7-explorer-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,
+window.csd.aero7-cp-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),
+window.background.csd.aero7-cp-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),
+window.csd.aero7-cp-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,
+window.background.csd.aero7-cp-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,
+window.csd.aero7-taskmgr-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),
+window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass:not(.aero7-opaque-glass),
+window.csd.aero7-taskmgr-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop,
+window.background.csd.aero7-taskmgr-window.aero7-dwm-native-glass:not(.aero7-opaque-glass):backdrop {
   background-color: transparent;
   background-image: none;
 }
 
-window.aero7-dwm-native-glass .aero7-app-titlebar,
-window.aero7-dwm-native-glass .aero7-titlebar,
-window.aero7-dwm-native-glass .aero7-nav-row {
+window.aero7-dwm-native-glass:not(.aero7-opaque-glass) .aero7-app-titlebar,
+window.aero7-dwm-native-glass:not(.aero7-opaque-glass) .aero7-titlebar,
+window.aero7-dwm-native-glass:not(.aero7-opaque-glass) .aero7-nav-row {
   background-color: transparent;
   background-image: none;
+}
+
+/* 1c. Win7 Opaque Glass Blend Mode (honoring DWM `opaque_blend=True`) */
+window.csd.aero7-app-window.aero7-opaque-glass,
+window.background.csd.aero7-app-window.aero7-opaque-glass,
+window.csd.aero7-explorer-window.aero7-opaque-glass,
+window.background.csd.aero7-explorer-window.aero7-opaque-glass,
+window.csd.aero7-cp-window.aero7-opaque-glass,
+window.background.csd.aero7-cp-window.aero7-opaque-glass,
+window.csd.aero7-taskmgr-window.aero7-opaque-glass,
+window.background.csd.aero7-taskmgr-window.aero7-opaque-glass {
+  background-color: #6b9cd0;
+  background-image: linear-gradient(
+    to bottom,
+    #8eb8e2 0px,
+    #77a6d6 28px,
+    #5f92c8 30px,
+    #6b9cd0 100%
+  );
+}
+
+window.csd.aero7-app-window.aero7-opaque-glass:backdrop,
+window.background.csd.aero7-app-window.aero7-opaque-glass:backdrop,
+window.csd.aero7-explorer-window.aero7-opaque-glass:backdrop,
+window.background.csd.aero7-explorer-window.aero7-opaque-glass:backdrop,
+window.csd.aero7-cp-window.aero7-opaque-glass:backdrop,
+window.background.csd.aero7-cp-window.aero7-opaque-glass:backdrop,
+window.csd.aero7-taskmgr-window.aero7-opaque-glass:backdrop,
+window.background.csd.aero7-taskmgr-window.aero7-opaque-glass:backdrop {
+  background-color: #cfd9e4;
+  background-image: linear-gradient(to bottom, #dde5ee 0px, #cfd9e4 100%);
 }
 
 /* 2. Classic 36px Aero Glass Titlebar (20px icon + luminous white-halo title + flush caption capsule) */
@@ -1096,22 +1127,19 @@ button.aero7-win7-btn:active {
   transition: all 150ms ease-out;
 }
 
-button.aero7-win7-btn.primary,
+/* Win7 DM_SETDEFID: only the active `.default` pushbutton displays the blue halo & 2000ms pulse
+   (never stuck on `.primary` when focus transfers `.default` to another dialog pushbutton). */
 button.aero7-win7-btn.default {
   border-color: #3c7fb1;
   box-shadow: inset 0 0 0 1px #bee6fd, inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
-button.aero7-win7-btn.primary:not(:disabled):not(:backdrop),
 button.aero7-win7-btn.default:not(:disabled):not(:backdrop),
 button.default:not(:disabled):not(:backdrop),
 button.suggested-action:not(:disabled):not(:backdrop) {
   animation: aero7-default-btn-pulse 2.0s ease-in-out infinite;
 }
 
-button.aero7-win7-btn.primary:hover,
-button.aero7-win7-btn.primary:active,
-button.aero7-win7-btn.primary:backdrop,
 button.aero7-win7-btn.default:hover,
 button.aero7-win7-btn.default:active,
 button.aero7-win7-btn.default:backdrop,
@@ -1121,7 +1149,6 @@ button.default:backdrop,
 button.suggested-action:hover,
 button.suggested-action:active,
 button.suggested-action:backdrop,
-window:backdrop button.aero7-win7-btn.primary,
 window:backdrop button.aero7-win7-btn.default,
 window:backdrop button.default,
 window:backdrop button.suggested-action {
@@ -2342,7 +2369,8 @@ label.aero7-win32-combo-item-label {
 
 .aero7-show-mnemonics button.aero7-menubar-btn:focus-visible,
 .aero7-show-mnemonics button.exp-menu-btn:focus-visible,
-.aero7-show-mnemonics button.tm-menubar-btn:focus-visible {
+.aero7-show-mnemonics button.tm-menubar-btn:focus-visible,
+.aero7-show-mnemonics button.win10-menu-btn:focus-visible {
   background-color: rgba(51, 153, 255, 0.22);
   border-color: #3c7fb1;
 }
@@ -2392,6 +2420,26 @@ button.aero7-filedlg-crumb-btn {
 button.aero7-filedlg-crumb-btn:hover {
   border-color: #7da2ce;
   background-image: linear-gradient(to bottom, #f2f8fe 0%, #dcebfc 100%);
+}
+
+button.aero7-filedlg-crumb-chevron {
+  min-height: 22px;
+  min-width: 14px;
+  padding: 0 2px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  background-image: none;
+  color: #4c5c6c;
+  font-size: 8pt;
+  box-shadow: none;
+}
+
+button.aero7-filedlg-crumb-chevron:hover,
+button.aero7-filedlg-crumb-chevron.menu-open {
+  border-color: #7da2ce;
+  background-image: linear-gradient(to bottom, #f2f8fe 0%, #dcebfc 100%);
+  color: #101820;
 }
 
 label.aero7-filedlg-crumb-sep {
@@ -2564,4 +2612,48 @@ label.aero7-filedlg-col-dim {
 label.aero7-filedlg-form-label {
   color: #141b24;
   font-size: 9pt;
+}
+
+flowbox.aero7-filedlg-flowbox {
+  background-color: #ffffff;
+  padding: 6px;
+}
+
+flowbox.aero7-filedlg-flowbox > flowboxchild {
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background-color: transparent;
+  color: #101820;
+  font-size: 9pt;
+}
+
+flowbox.aero7-filedlg-flowbox > flowboxchild:hover {
+  border-color: #b8d6fb;
+  background-image: linear-gradient(to bottom, #fafdff 0%, #ebf4fe 100%);
+}
+
+flowbox.aero7-filedlg-flowbox > flowboxchild:selected {
+  border-color: #84acdd;
+  background-image: linear-gradient(to bottom, #dcebfc 0%, #c1dbfc 100%);
+  color: #101820;
+}
+
+.aero7-filedlg-tile.mode-list {
+  min-width: 168px;
+}
+
+.aero7-filedlg-tile.mode-medium {
+  min-width: 82px;
+  min-height: 76px;
+}
+
+.aero7-filedlg-tile.mode-large {
+  min-width: 108px;
+  min-height: 106px;
+}
+
+.aero7-filedlg-views-split button.aero7-split-main {
+  min-width: 28px;
+  padding: 2px 6px;
 }
