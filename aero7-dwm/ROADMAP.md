@@ -1,7 +1,7 @@
 # `aero7-dwm` 正式开发路线图（精简 2A — Master Roadmap）
 
-> **当前基线**：**`v2.0.0`（M-DWM-4 GA + M-DWM-5 日用加固 + 99.99% 复刻专项 `M-99-1 → M-99-5` 全线通关，150 项 Matrix v2 `150/150` 全量落地）** ｜ **更新日期**：2026-12-17  
-> **架构锁依据**：[ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + **方案 I：合成器内模块化 Rust 壳层 + 共享 22 MiB FBO**）、[ADR-0003](../docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）  
+> **当前基线**：**`v2.1.0`（M-DWM-4 GA + M-DWM-5 日用加固 + M-99 全线通关 + ADR-0005 Win7 DWM 机制深度对齐与原版 `STREAM/971` GPU 9-Slice 全量接入）** ｜ **更新日期**：2026-12-17  
+> **架构锁依据**：[ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + **方案 I：合成器内模块化 Rust 壳层 + 共享 22 MiB FBO**）、[ADR-0003](../docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）、[ADR-0005](../docs/adr/0005-win7-original-ui-asset-reuse-and-git-isolation.md)（L17–L18）  
 > **目标平台**：裸金属 **AlmaLinux 10.3**（`Rust 1.97.1` / `Smithay 0.7+` / `GLES 3.2` / `XWayland 24.1.9` / **NVIDIA GTX 750 Ti `580+`** @ `2560×1440 @ 74.6Hz` Scale `1.0`）  
 > **关联文档**：[../ROADMAP.md](../ROADMAP.md) ｜ [../docs/DEVELOPMENT_CHARTER.md](../docs/DEVELOPMENT_CHARTER.md) ｜ [../docs/PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)
 
@@ -112,6 +112,21 @@
 - [x] **M-99-3（Scheme I 壳层微交互深度对齐）**：落地探出 28px 的 `73×73` 双晶用户头像 + 150ms 右栏悬停动态变身 + 左栏单行居中与 `▸` Jump List 展开；Superbar 四边停靠（底/顶/左/右）、1–3 行解锁调高、超 6 窗竖排紧凑列表、225/500ms 主色 Hot-Track 聚光灯；音量绿色 VU 电平柱与松手音效、三阶缩放日历、尖角气球通知、桌面 `F2` 内联重命名与三档尺寸/排序、锁屏交互式轻松访问模态框。
 - [x] **M-99-4（75Hz GPU DWM 动力学 2.0）**：新增零模糊纯透明晶边 `AERO_PEEK_WIREFRAME_PIXEL_SHADER`；校准 `175ms` 3D 打开 / `150ms` 关闭快照残影 / `185ms` 全纹理最大化与还原形变 / `210ms` 最小化飞入；实现光标中心 `260ms` 触边水波纹与 `170ms` 预览平滑展开、拖离最大化按 `cursor_ratio_x` 还原、上下 SSD 边框双击垂直拉伸、鼠标晃动 `AeroShakeDetector` 与连续弧线 `Flip3dState::visual_idx`（含实时桌面 3D 卡）。
 - [x] **M-99-5（`aero_dwm_v1` v2 扩展协议、生态适配与双会话终验）**：升级 `aero_dwm_v1.xml` 至向后兼容 **v2**（6 项新请求：三联键掩码/自定义图标/任务栏进度/角标叠加/橙光闪烁/缩略图裁剪）并同步 Rust 服务端与 Python `aero7_dwm_bridge.py` / `aero7_window.py`；落地全局强制 SSD 策略（`should_force_ssd_for_app_id`）、浏览器/Electron Wayland SSD 环境变量、全链路非阻塞音效、开源洁净 `src/themes/qt/aero7-qt.qss`（严格豁免 `potplayer-linux`）与照片查看器底部 56px 真双 Pass 毛玻璃控制带（`dwm_extended_margins=(9,9,36,56)`）。
+
+---
+
+### ADR-0005（`v2.1` Win7 DWM 机制深度对齐与原版 `aero.msstyles` 图集接入：`Phase 1 + Phase 2`） — `✅ 全部完成并在裸金属 GTX 750 Ti 验收通关（2026-12-17）`
+
+> **实测验收摘要**：`cargo test --workspace --offline` **`121/121` 全绿（0 警）**、`cargo build --release --bins --offline` **0 错 0 警**、`aero7-dwm/tests` **`56/56` 全绿**、`dwm_preflight.py`（45 Rust + 14 GLSL）**`0 err / 0 warn`**；裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）实证加载 `STREAM/971` `dwm_atlas.png`（`1357×780`, 71 项）+ 真 `window_reflection.png`（`802×604`）+ 125% `66×66` Start Orb，3 窗全 FBO 毛玻璃同拖压测 **`74.76 FPS`**（`100%` 满刷）、稳态空闲跳帧 `617/704`（87.6%），详录见 [PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)。
+
+- [x] **Phase 1（Win7 DWM 渲染管线、WM/输入/XWayland、Scheme I 壳层与锁屏机制重构）**：
+  - 零子进程 GSettings 监听迁入 `aero7-dwm-dbus-bridge.py` + `shell/dbus_bridge.rs`（`settings.rs` 仅 `stat` `config.toml`）；`DamageController` 新增 `scene_dirty` 仅光标移动不重算模糊、最小化窗跳过 `send_frame`；
+  - 重构 `render/blur.rs`：桌面图标并入 `scene_tex` 透过毛玻璃折射、不透明窗遮挡剔除、修复 `>8` 窗模糊槽覆盖、`320×200` 等比按需 LRU 缩略图缓存（`MAX_THUMBNAILS=32`）；修复 `WINDOW_ANIM_3D_TEX_SHADER` 双重预乘、补齐 `wl_region` 模糊区域、`ExtendedFrameMargins::collapsed_for_maximized()`、灰度 AA 标题与深玻璃白字、多帧动画 XCursor；
+  - 补齐 `xdg_toplevel::resize_request` / `show_window_menu`、`CSD_ALLOWLIST`、MRU 焦点栈、模态/父子 Z-order、独立 `Win+M`/`Win+D` 快照、`WINDOWPLACEMENT` `normal_rect`、单按 `Super` 开开始菜单、桌面焦点门控 `F2`、`Shift+Win+Tab`、`Ctrl+Shift+Esc`、`Win+Up` 仅最大化、两段式 `Win+Left/Right`、桌面 `Alt+F4`、`handle_wgestures_window_action`；
+  - 壳层与锁屏：Aero Peek 连续命中桥与 300ms 宽限、最小化窗原位预览、按组过滤 MPRIS、`normalize_app_id` 精确匹配、锁定态允许拖拽重排、不定态进度动画、逐应用 `recently-used.xbel`、开始菜单 3 处命中坐标修复、桌面重命名剥离前缀与四边工作区、`Alt+Tab` 超 7 窗多行换行；`aero7_dwm_lock.rs` 改为后台异步 PAM 线程 + 持久双缓冲 `memfd` SHM + 9-slice `authui.dll` 原件渲染。
+- [x] **Phase 2（原版 `aero.msstyles` GPU 9-Slice 边框与壳层 9-Slice 原件接入）**：
+  - 根治 `IMAGE/899`（`830×55`）26× 拉伸反光缺陷（`is_valid_window_reflection_dims` 校验 + 加载 `p=40` `802×604` `window_reflection.png`）；
+  - 新增 `AERO_ATLAS_9SLICE_SHADER` 消费 `STREAM/971` `dwm_atlas.png` + `dwm_atlas_manifest.json`（71 项）渲染三联键与高光；Cairo 侧新增 `draw_nine_slice` 全量接入 `taskbar_tile_strip.png`、`show-desktop-*`、`start-power-*`、`start-avatar-frame`、`peek-*`、`alttab-focus`、动态多态 `tray_*`、`shortcut_arrow` 与 125% `66×66` Start Orb。
 
 ---
 

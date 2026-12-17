@@ -34,6 +34,24 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [ADR-0005 / Win7 机制对齐与原版 UI 原件全量复用（Phase 0 → Phase 4 全仓深度重构）裸金属实测] 2026-12-17
+- **全仓自动化测试金字塔（合计 `763` 项自动化测试全绿，0 失败，0 警告）**：
+  - Rust Workspace `cargo test --workspace --offline`：**`121/121` 全绿（`0.03s`：`108` in `aero7-dwm` + `6` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 34s` thin-LTO），已安装更新至 `/usr/local/bin/aero7-dwm*` 与 `/usr/local/bin/aero7-dwm-session`；
+  - 预检与三重 Git 零泄漏门禁：`dwm_preflight.py`（45 Rust + 14 GLSL + `aero_dwm_v1.xml` v2）、`preflight.py --scope all --strict-i18n`（含全新 `check_git_asset_isolation()` `git ls-files` 扫描：465+ 跟踪文件、0 微软闭源资产/凭据泄漏）双双 **`0 err / 0 warn`**；
+  - 根目录 `python -m unittest discover -s tests`：**`431/431` 全绿（`2` 仅限 Linux 沙箱跳过，含新增 Phase 0 / Phase 3 / Phase 4A / Phase 4B 回归套件）**；
+  - `aero7-dwm/tests`：**`56/56` 全绿**；伴生子项目零回归：`potplayer-linux` **`61/61` 全绿**（新增标准 MPRIS2 与 50px 任务栏避让，严守 ADR-0001 L5）、`wgestures-linux` **`66/66 + 28/28 = 94/94` 全绿**；
+  - 150 项 Matrix v2（`win7_coverage_report.py --v2 --strict`）：持续保持 **`150/150 implemented`（0 partial / 0 missing，加权 `97.20%`）**。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）双会话实机终验**：
+  - **`aero7-dwm` 机制重构 + 原版 `aero.msstyles` GPU 9-Slice 实拍（`aero7-explorer` + `aero7-control-panel`）**：
+    - 实证完整加载原版 `STREAM/971` `dwm_atlas.png`（`1357×780`，`71` 项 `TMT_ATLASRECT` 清单）与真 `p=40` `window_reflection.png`（`802×604`，根治旧版 `830×55` 26× 竖向拉伸畸变）、3 态 125% `66×66` Start Orb（`explorer.exe:6802`）及 Cairo 9-Slice Superbar/托盘/桌面原件；
+    - 实证桌面图标正式并入 `scene_tex` 透过毛玻璃折射、不透明窗口遮挡剔除、光标移动零模糊重算与最小化窗跳过 `send_frame`；稳态空闲跳帧 **`idle_skipped=617 / 704`（87.6%）**；
+    - **3 窗满载全 FBO 毛玻璃同拖压测**（`aero7-explorer` + `aero7-control-panel` + `aero7-dwm-demo`，`--demo-drag-stress-after-ms 2500`）：实测持续输出 **`486` 压测帧 = `74.76 FPS`**（**100% 满刷显示器 `74.598Hz` 物理刷新率**，总渲染 `589` 帧 + `80` 跳帧，0 撕裂/0 报错）；
+  - **GNOME 49 零回归与全量原版原件落盘验收（`remote_ops.ps1 -Action deploy -WithGdm -SkipBuild` + `-Action verify`）**：
+    - 全量构建自动融合 `2,881` 项 gitignored 本地 Win7 原版 UI 原件（含 `815` 份 `msstyles_compiler.py` 生成的 9-slice 切片与 `225/1000ms`、`225/635ms` 非对称 UxTheme 过渡 CSS）；
+    - `verify` **`PASSED (failures=0)`**（15/15 GTK4 CSS 含 `msstyles` 9-slice **0 解析错误 / 0 警告**、15/15 原生应用导入 OK、0 处 `Gtk.FileDialog()` 残留、74 枚 GDM LogonUI 原件就位、`aero7-glass@aero7-theme` `State: ACTIVE`、`journalctl` **0 JS 报错**）；
+    - 退回 `tty2` 后 `nvidia-smi` 稳态基线 **`0% GPU / 157 MiB / 2048 MiB VRAM / P8 / 21°C`**，全部 5 项宿主机受保护在线服务全程保持 `active` 零中断。
+
 ### [M-99-5 — 99.99% 计划 Phase 5 终验收官（`aero_dwm_v1` v2 向后兼容扩展协议、强制 SSD 策略、全链路事件音效、开源 Qt6/Qt5 Aero7 QSS 严豁免 `potplayer-linux`、照片查看器底部 56px 双 Pass 毛玻璃与双会话全仓零回归）裸金属实测] 2026-12-17
 - **全仓自动化测试金字塔（合计 `629` 项测试全绿，0 失败，0 警告）**：
   - Rust Workspace `cargo test --workspace --offline`：**`104/104` 全绿（`0.01s`：`92` in `aero7-dwm` + `5` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`），0 警告**；
