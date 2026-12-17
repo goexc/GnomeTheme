@@ -34,6 +34,31 @@
 
 ## 三、历史实测记录（按时间倒序）
 
+### [Win7 98%+ 机制一致性三轮冲刺收口（55 项深层机制缺口清零 + `aeroEffects.js` P0 修复 + 265 枚 `aero.msstyles` 完整控件 + 控制面板全面去占位 + 真 PipeWire VU + 多屏锁屏实效化）裸金属实测] 2026-12-17
+- **全仓自动化测试金字塔（合计 `932` 项自动化测试全绿，0 失败，0 错误，0 编译警告）**：
+  - Rust Workspace `cargo test --workspace --offline`：**`163/163` 全绿（`0.02s`：`146` in `aero7-dwm` + `10` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`），0 警告**；
+  - `cargo build --release --bins --offline`：**0 错误、0 警告**（`1m 45s` thin-LTO），已安装更新至 `/usr/local/bin/aero7-dwm*` 与 `/usr/local/bin/aero7-dwm-session`；
+  - 预检与 Git 零泄漏门禁：`dwm_preflight.py`（45 Rust + 14 GLSL）与 `preflight.py --scope all --strict-i18n`（75 Py / 6 Shell / 6 Tmpl / 15 CSS / 41 JS / 31 i18n 字典 297 参数化键 / `check_git_asset_isolation()`）双双 **`0 err / 0 warn`**；
+  - 根目录 `python -m unittest discover -s tests`：**`553/553` 全绿（`5` 仅限 Linux 沙箱跳过，含新增 4 份 R3 机制套件）**；
+  - `aero7-dwm/tests`：**`61/61` 全绿**（含新增 4 项真 PipeWire PCM16 VU 监控测试）；伴生子项目零回归：`wgestures-linux` **`66/66 + 28/28 = 94/94`**、`potplayer-linux` **`61/61`**。
+- **裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）双会话实机终验**：
+  - **`aero7-dwm v2.3` 三应用 2K 实拍（`aero7-explorer` + `aero7-control-panel` + `aero7-calc`）与拖拽压测**：
+    - 实证计算器经 Wayland `WM_GETMINMAXINFO` 固定尺寸禁用最大化（`[−][×]`）、资源管理器呈现新版 265 枚 `aero.msstyles` 预乘还原 `ItemsView::ListView` 透亮蓝选框与猩红 `[×]`、三窗层叠 `scene_tex` 完整折射底层窗口与桌面图标；
+    - 3 应用稳态空闲跳帧 **`idle_skipped=658 / 681`（96.6%）**；
+    - **3 窗满载全 FBO 毛玻璃同拖压测**（`aero7-explorer` + `aero7-control-panel` + `aero7-dwm-demo`，`--demo-drag-stress-after-ms 2500`）：实测 **`485` 压测帧 = `74.62 FPS`**（**100.0% 锁满显示器 `74.598Hz` 物理刷新率**，总渲染 `586` 帧 + `78` 跳帧，0 撕裂/0 报错）；
+  - **GNOME 49 `--with-gdm` 全量部署与实机 `verify`**：
+    - 全量 `build.py` 融合 `3,477` 项 gitignored 本地原件（含 `1,411` 份全新 265 控件 `aero.msstyles` 切片与独立 GTK4/GTK3 CSS，解锁 `5,316` 项 VARIANT 与 `33` 组过渡矩阵）；
+    - `verify` **`PASSED (failures=0)`**（含新版 265 控件 `gtk4-uxtheme.css` 在内 15/15 GTK4 CSS **0 解析错误 / 0 警告**、15/15 核心应用导入 OK、74 枚 GDM 原件、`aero7-glass@aero7-theme` `State: ACTIVE`、`journalctl` 0 JS 报错）；
+    - 退回 `tty2` 后 `nvidia-smi` 稳态基线 **`0% GPU / 158 MiB / 2048 MiB VRAM / P8 / 20°C`**，全部 5 项宿主机受保护在线服务全程保持 `active` 零中断。
+
+### [统一纯 Bash 交互式与 CLI 安装向导 `setup.sh` + 底层模块化拆解与离线发行包集成 裸金属实测] 2026-12-17
+- **新增与改造范围**：根目录零依赖纯 Bash 交互/CLI 向导 `setup.sh`（支持 `gnome` / `dwm` / `both` / `none` 四桌面目标、方案 B 全局 GTK 主题、10 大原生应用整体开关 + MIME 子开关、GDM、PotPlayer + venv/默认播放、WGestures 自动按桌面目标跳过 GNOME 扩展、选择性卸载/回滚、`--status`/`--dry-run`、原生 `TERM=linux` 自动英文降级）、`src/scripts/install.sh`/`uninstall.sh` 向后兼容模块化开关与 `~/.local/share/glib-2.0/schemas` 共享 Schema、`wgestures-linux/install.sh --no-gnome-ext`，并纳入 `src/scripts/build.py`、`packaging/build_release.py` 与 `packaging/aero7-glass-suite.spec`。
+- **本地与裸金属物理机（AlmaLinux 10.3）自动化验收**：
+  - 静态预检：`preflight.py --scope all --strict-i18n` **`0 err / 0 warn`**（6 份 `.sh` 全部通过纯 Unix LF 与 `bash -n`，480 跟踪文件 Git 零泄漏）；
+  - 洁净室发包与确定性：`packaging/build_release.py --version 1.8.0 --dry-run` 审计 `981` 文件（含 `0755` 可执行 `setup.sh`，`0 CRLF`、`0` 违规），双次 `SOURCE_DATE_EPOCH` 构建哈希字节一致；
+  - 本地单测：根目录新增 `tests/test_interactive_setup.py`（9 项）+ 主套件回归 + `aero7-dwm/tests`（`57/57`）+ `potplayer-linux`（`61/61`）+ `wgestures-linux`（`66/66 + 28/28`）全部通过；
+  - 裸金属物理机非 root 隔离沙箱与真实 Linux PTY 验收（零触碰宿主在线业务与桌面配置）：`tests.test_interactive_setup` **`9/9`（`0` 跳过，`25.54s`，含方案 B `dwm` 独立安装/选择性卸载与离线 tarball 解压沙箱）**、`test_install_uninstall_with_aero7_dwm_posix_sandbox` **`1/1`（`9.97s`）**、`TestInstallUninstallSandbox` **`2/2`（`8.41s`）**、`wgestures-linux` `test_install_symmetry.py` **`5/5`**，真实 `pty` 交互菜单（`zh_CN` 走 `p2 → 6 → 9 → c → n → q` + `TERM=linux` 自动英文降级 + 本机 `--status` 7/7 状态探测）全部通过，宿主机受保护生产服务全程保持 `active` 零干扰。
+
 ### [Win7 深层内部机制并行对齐专项（39 项机制重构：`milcore` ROI 模糊 / `CStoryboard` / `ZBand` / `UxTheme` 可插值渐隐 / `ITaskbarList3` / `DM_SETDEFID` / `UISF_HIDEACCEL` / `IFileDialog` / 多位置库 / 7 附件）裸金属实测] 2026-12-17
 - **全仓自动化测试金字塔（合计 `840` 项自动化测试全绿，0 失败，0 警告）**：
   - Rust Workspace `cargo test --workspace --offline`：**`143/143` 全绿（`0.02s`：`130` in `aero7-dwm` + `6` in `aero7-dwm-lock` + `7` in `aero7-dwm-protocol`），0 警告**；

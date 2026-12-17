@@ -52,6 +52,9 @@ class TestInstallUninstallSymmetry(unittest.TestCase):
         # Deduplicates XDG autostart when systemd --user manages login startup
         self.assertIn("wgestures-daemon.service", inst)
         self.assertIn('rm -f "${USER_AUTOSTART_FILE}"', inst)
+        # Supports optional --no-gnome-ext for non-GNOME IPC compositors while keeping default GNOME extension install
+        self.assertIn("NO_GNOME_EXT=0", inst)
+        self.assertIn("--no-gnome-ext)", inst)
 
     def test_every_installed_artifact_is_symmetrically_removed_by_uninstall(self) -> None:
         inst = INSTALL_SH.read_text(encoding="utf-8")

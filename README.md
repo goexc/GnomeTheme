@@ -2,7 +2,7 @@
 
 面向 **AlmaLinux 10.3 / EL10 与 Fedora**（`GNOME Shell 47–49 / 49.5`、`Mutter 49.4`、Wayland 原生会话、`GTK 4.16`、`libadwaita 1.6`、`GTK 3.24`、`GDM 47`）的 **100% 开源净室（Clean-Room）Windows 7 Ultimate Aero Glass 完整桌面体验套件**——涵盖合成器级真毛玻璃 Shell 扩展（含多显示器、ADR-0003 100% 整数缩放 + Win7 125% UI 几何基准与独立 5 档清晰字号、任务栏三合并模式、原生 SNI 托盘聚合与置顶、2D 玻璃 `Alt+Tab` 与窗口玻璃 v2）、独立零特权 GDM & 锁屏 LogonUI 引擎（`aero7-logon@aero7-theme`）、原生可拖拽桌面图标引擎、单源 Design Tokens 驱动的 GTK4/GTK3/Shell/GDM 主题与清晰字体配置（`65-aero7-win7-fonts.conf`）、**10 大原生 GTK4 应用**（统一共享底座、实时动态玻璃框换色）、5 语言实时国际化、**Aero7-Sounds 7 方案音效主题**、合法本地 **BYOA（Bring-Your-Own-Assets）** 转换工具链、EL10/Fedora RPM/COPR 与确定性离线发行打包，以及两大完全独立的伴生子项目：媒体播放器 [**`potplayer-linux/`**](potplayer-linux/README.md) 与全局鼠标手势套件 [**`wgestures-linux/`**](wgestures-linux/README.md)。
 
-> **规划、架构与发行文档**：活跃路线图见 [**ROADMAP.md**](ROADMAP.md)（M0–M14 历史归档见 [**docs/ROADMAP_ARCHIVE.md**](docs/ROADMAP_ARCHIVE.md)）；总开发纲要与红线见 [**docs/DEVELOPMENT_CHARTER.md**](docs/DEVELOPMENT_CHARTER.md)；发行说明见 [**docs/RELEASE_NOTES_v1.8.md**](docs/RELEASE_NOTES_v1.8.md)（v1.0 见 [docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md)）；核心架构决策见 [**ADR-0001**](docs/adr/0001-architecture-and-design-locks.md)、[**ADR-0002（Wave 12 整改；历史 L6 方案 A 已由 ADR-0003 取代）**](docs/adr/0002-dpi-baseline-and-wave12-remediation.md) 与 [**ADR-0003（100% 整数缩放锁、Win7 125% UI 基准与独立清晰字号）**](docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)；物理机性能台账与调优指南见 [**docs/PERFORMANCE_LOG.md**](docs/PERFORMANCE_LOG.md) 与 [**docs/PERFORMANCE_TUNING.md**](docs/PERFORMANCE_TUNING.md)；RPM 与离线打包见 [**packaging/README.md**](packaging/README.md)。
+> **规划、架构与发行文档**：交互式安装向导完整指南见 [**docs/SETUP_GUIDE.md**](docs/SETUP_GUIDE.md)；活跃路线图见 [**ROADMAP.md**](ROADMAP.md)（M0–M14 历史归档见 [**docs/ROADMAP_ARCHIVE.md**](docs/ROADMAP_ARCHIVE.md)）；总开发纲要与红线见 [**docs/DEVELOPMENT_CHARTER.md**](docs/DEVELOPMENT_CHARTER.md)；发行说明见 [**docs/RELEASE_NOTES_v1.8.md**](docs/RELEASE_NOTES_v1.8.md)（v1.0 见 [docs/RELEASE_NOTES_v1.0.md](docs/RELEASE_NOTES_v1.0.md)）；核心架构决策见 [**ADR-0001**](docs/adr/0001-architecture-and-design-locks.md)、[**ADR-0002（Wave 12 整改；历史 L6 方案 A 已由 ADR-0003 取代）**](docs/adr/0002-dpi-baseline-and-wave12-remediation.md) 与 [**ADR-0003（100% 整数缩放锁、Win7 125% UI 基准与独立清晰字号）**](docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)；物理机性能台账与调优指南见 [**docs/PERFORMANCE_LOG.md**](docs/PERFORMANCE_LOG.md) 与 [**docs/PERFORMANCE_TUNING.md**](docs/PERFORMANCE_TUNING.md)；RPM 与离线打包见 [**packaging/README.md**](packaging/README.md)。
 
 ---
 
@@ -132,6 +132,23 @@
 ---
 
 ## 快速构建、安装与回滚
+
+### 0. 统一交互式安装与管理向导（推荐）
+
+仓库根目录与离线发行包均提供零外部依赖的纯 Bash 终端交互向导 [`setup.sh`](setup.sh)（兼容本地终端、SSH 与原生 TTY，同时提供 1:1 等价非交互 CLI 参数、依赖预检与 `--dry-run`；完整模块联动规则、参数速查与排障见 [**docs/SETUP_GUIDE.md**](docs/SETUP_GUIDE.md)）：
+
+```bash
+# 进入交互式终端菜单（按需选择 GNOME / aero7-dwm / 双桌面 / 不改桌面，勾选主题、10 大原生应用、GDM、PotPlayer、WGestures）
+bash ./setup.sh
+
+# 等价非交互示例：仅安装自定义桌面 aero7-dwm + 主题 + 10 大原生应用 + PotPlayer + WGestures（不安装 GNOME 扩展）
+bash ./setup.sh --desktop dwm --with-theme --with-apps \
+  --with-potplayer --potplayer-default --with-wgestures --yes
+
+# 查看本机各组件安装状态，或进入选择性卸载/无损回滚模式
+bash ./setup.sh --status
+bash ./setup.sh --uninstall
+```
 
 ### 1. 纯开源构建与安装（开箱即用）
 

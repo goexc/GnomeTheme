@@ -64,6 +64,9 @@ sha256sum -c SHA256SUMS
 tar -xzf aero7-glass-suite-1.8.0-almalinux10.tar.gz
 cd aero7-glass-suite-1.8.0
 
+# 方式 0：交互式终端向导（推荐，纯 Bash 零外部依赖，可按需勾选主题、10 大原生应用、GDM 等模块；完整说明见随包 SETUP_GUIDE.md / docs/SETUP_GUIDE.md）
+bash ./setup.sh
+
 # 方式 A：纯用户态安装（推荐，零系统文件改动）
 bash ./install.sh
 

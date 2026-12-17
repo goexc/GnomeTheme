@@ -210,6 +210,7 @@ REQUIRED_LOGON_EXT_FILES: tuple[str, ...] = (
 REQUIRED_RELEASE_FILES = (
     "README.md",
     "LICENSE",
+    "setup.sh",
     "install.sh",
     "uninstall.sh",
     "themes/Aero7-Glass/index.theme",
@@ -265,6 +266,7 @@ REQUIRED_RELEASE_FILES = (
 )
 
 EXECUTABLE_REL_FILES = {
+    "setup.sh",
     "install.sh",
     "uninstall.sh",
     "explorer/aero7_explorer.py",
@@ -404,6 +406,10 @@ def attach_release_docs(bundle_dir: Path, repo_root: Path = REPO_ROOT) -> None:
     install_guide_src = repo_root / "packaging" / "README.md"
     if install_guide_src.is_file():
         write_lf(bundle_dir / "INSTALL_GUIDE.md", install_guide_src.read_text(encoding="utf-8"))
+
+    setup_guide_src = repo_root / "docs" / "SETUP_GUIDE.md"
+    if setup_guide_src.is_file():
+        write_lf(bundle_dir / "SETUP_GUIDE.md", setup_guide_src.read_text(encoding="utf-8"))
 
     for release_notes_src in (
         repo_root / "docs" / "RELEASE_NOTES_v1.8.md",

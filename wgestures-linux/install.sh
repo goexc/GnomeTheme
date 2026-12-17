@@ -8,6 +8,7 @@ PREFIX="/usr/local"
 TARGET_USER="${WGESTURES_USER:-}"
 SYSTEM_ONLY=0
 NO_ENABLE=0
+NO_GNOME_EXT=0
 
 EXT_UUID="wgestures-shell@wgestures-linux"
 SERVICE_USER="wgestures-input"
@@ -32,6 +33,7 @@ Options:
   --user NAME      Target desktop username (default: $SUDO_USER or active graphical seat user)
   --system-only    Install system-wide files only; skip per-user systemd/extension setup
   --no-enable      Install files without starting/enabling systemd services or GNOME extension
+  --no-gnome-ext   Skip installing and enabling the GNOME Shell companion extension (e.g. non-GNOME IPC compositors)
   -h, --help       Show this help message
 EOF
 }
@@ -67,6 +69,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-enable)
             NO_ENABLE=1
+            shift
+            ;;
+        --no-gnome-ext)
+            NO_GNOME_EXT=1
             shift
             ;;
         -h|--help)
@@ -242,8 +248,12 @@ fi
 
 # 5. Install GNOME Shell extension & systemd --user daemon service (deduplicated from XDG autostart)
 if [[ "${SYSTEM_ONLY}" -eq 1 || -z "${TARGET_USER}" ]]; then
-    log "Installing system-wide GNOME Shell extension & systemd user unit template..."
-    copy_tree_clean "${SCRIPT_DIR}/shell-extension/${EXT_UUID}" "${SYS_EXT_DIR}"
+    if [[ "${NO_GNOME_EXT}" -eq 0 ]]; then
+        log "Installing system-wide GNOME Shell extension & systemd user unit template..."
+        copy_tree_clean "${SCRIPT_DIR}/shell-extension/${EXT_UUID}" "${SYS_EXT_DIR}"
+    else
+        log "Skipping system-wide GNOME Shell extension (--no-gnome-ext); installing systemd user unit template..."
+    fi
     install -d -m 0755 "${SYS_USER_UNIT_DIR}"
     sed "s|@DAEMON_EXEC@|${BINDIR}/wgestures-daemon|g" \
         "${SCRIPT_DIR}/daemon/wgestures-daemon.service.in" > "${SYS_USER_UNIT_DIR}/wgestures-daemon.service"
@@ -255,14 +265,18 @@ else
     USER_AUTOSTART_DIR="${TARGET_HOME}/.config/autostart"
     USER_AUTOSTART_FILE="${USER_AUTOSTART_DIR}/wgestures-linux.desktop"
 
-    log "Installing GNOME Shell extension to ${USER_EXT_DIR}..."
-    install -d -m 0755 -o "${TARGET_USER}" -g "${TARGET_GID}" \
-        "${TARGET_HOME}/.local" \
-        "${TARGET_HOME}/.local/share" \
-        "${TARGET_HOME}/.local/share/gnome-shell" \
-        "${TARGET_HOME}/.local/share/gnome-shell/extensions"
-    copy_tree_clean "${SCRIPT_DIR}/shell-extension/${EXT_UUID}" "${USER_EXT_DIR}"
-    chown -R "${TARGET_USER}:${TARGET_GID}" "${USER_EXT_DIR}"
+    if [[ "${NO_GNOME_EXT}" -eq 0 ]]; then
+        log "Installing GNOME Shell extension to ${USER_EXT_DIR}..."
+        install -d -m 0755 -o "${TARGET_USER}" -g "${TARGET_GID}" \
+            "${TARGET_HOME}/.local" \
+            "${TARGET_HOME}/.local/share" \
+            "${TARGET_HOME}/.local/share/gnome-shell" \
+            "${TARGET_HOME}/.local/share/gnome-shell/extensions"
+        copy_tree_clean "${SCRIPT_DIR}/shell-extension/${EXT_UUID}" "${USER_EXT_DIR}"
+        chown -R "${TARGET_USER}:${TARGET_GID}" "${USER_EXT_DIR}"
+    else
+        log "Skipping GNOME Shell extension installation (--no-gnome-ext)."
+    fi
 
     log "Installing systemd --user service to ${USER_UNIT_FILE}..."
     install -d -m 0755 -o "${TARGET_USER}" -g "${TARGET_GID}" \
@@ -293,7 +307,7 @@ else
             chown "${TARGET_USER}:${TARGET_GID}" "${USER_AUTOSTART_FILE}"
         fi
 
-        if [[ -S "/run/user/${TARGET_UID}/bus" ]] && command -v gnome-extensions >/dev/null 2>&1; then
+        if [[ "${NO_GNOME_EXT}" -eq 0 && -S "/run/user/${TARGET_UID}/bus" ]] && command -v gnome-extensions >/dev/null 2>&1; then
             log "Enabling GNOME Shell extension ${EXT_UUID}..."
             if ! run_as_target_user LC_ALL=C gnome-extensions enable "${EXT_UUID}" 2>/dev/null; then
                 # Pre-register UUID in gsettings so GNOME Shell activates it automatically on next login
@@ -321,4 +335,8 @@ log "Installation complete!"
 log "  - Input proxy : ${LIBEXECDIR}/wgestures-inputd (wgestures-inputd.service)"
 log "  - Core daemon : ${BINDIR}/wgestures-daemon (wgestures-daemon.service)"
 log "  - Settings UI : ${BINDIR}/wgestures-ui"
-log "  - Shell bridge: ${EXT_UUID}"
+if [[ "${NO_GNOME_EXT}" -eq 0 ]]; then
+    log "  - Shell bridge: ${EXT_UUID}"
+else
+    log "  - Shell bridge: skipped (--no-gnome-ext; native compositor IPC mode)"
+fi

@@ -27,6 +27,7 @@ TOKEN_RE = re.compile(r"\{\{([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)\}\}")
 INCLUDE_RE = re.compile(r"\{\{INCLUDE:([^{}]+)\}\}")
 LANGS = ("en", "zh-CN", "zh-TW", "ja", "ko")
 SHELL_SCRIPTS = (
+    REPO_ROOT / "setup.sh",
     REPO_ROOT / "src" / "scripts" / "install.sh",
     REPO_ROOT / "src" / "scripts" / "uninstall.sh",
     REPO_ROOT / "packaging" / "build_rpm.sh",

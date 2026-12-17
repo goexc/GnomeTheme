@@ -446,11 +446,14 @@ def build(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(item, target)
 
-    # 4. Copy LF-normalized install & uninstall scripts into dist/
+    # 4. Copy LF-normalized install, uninstall & interactive setup scripts into dist/
     for script_name in ("install.sh", "uninstall.sh"):
         src_script = REPO_ROOT / "src" / "scripts" / script_name
         if src_script.exists():
             write_lf(dist / script_name, src_script.read_text(encoding="utf-8"))
+    root_setup_script = REPO_ROOT / "setup.sh"
+    if root_setup_script.exists():
+        write_lf(dist / "setup.sh", root_setup_script.read_text(encoding="utf-8"))
 
     # 4b. ADR-0005 L17: Under default local builds (not --no-byoa), merge the complete
     #     gitignored local-assets/ Win7 original UI asset pack (icons, nav-bar, photoviewer,

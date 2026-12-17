@@ -105,6 +105,9 @@ for opt_dir in logon-extension logon atlas fontconfig; do
     fi
 done
 
+if [ -f "setup.sh" ]; then
+    install -m 0755 setup.sh %{buildroot}%{_datadir}/%{name}/setup.sh
+fi
 install -m 0755 install.sh %{buildroot}%{_datadir}/%{name}/install.sh
 install -m 0755 uninstall.sh %{buildroot}%{_datadir}/%{name}/uninstall.sh
 
@@ -228,6 +231,7 @@ fi
 %license LICENSE
 %doc README.md
 %doc INSTALL_GUIDE.md
+%doc SETUP_GUIDE.md
 # Bundled from docs/RELEASE_NOTES_v1.8.md by packaging/build_release.py
 %doc RELEASE_NOTES.md
 %{_bindir}/aero7-glass-setup

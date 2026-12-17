@@ -13,6 +13,10 @@ else
 fi
 
 TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+WITH_THEME=1
+WITH_GNOME_EXT=1
+WITH_APPS=1
+WITH_DEFAULT_MIME=1
 WITH_GDM=0
 WITH_POTPLAYER_MIME=0
 WITH_AERO7_DWM=0
@@ -20,10 +24,14 @@ AERO7_DWM_SRC="${AERO7_DWM_SRC:-}"
 AERO7_DWM_PREFIX="${AERO7_DWM_PREFIX:-/usr/local}"
 AERO7_DWM_SYSDIR="${AERO7_DWM_SYSDIR:-/usr}"
 
-INSTALL_USAGE="Usage: $0 [--user <username>] [--with-gdm] [--with-potplayer-mime] [--with-aero7-dwm] [--aero7-dwm-src <dir>] [--aero7-dwm-prefix <dir>] [--aero7-dwm-sysdir <dir>]"
+INSTALL_USAGE="Usage: $0 [--user <username>] [--with-theme|--no-theme] [--with-gnome-ext|--no-gnome-ext] [--with-apps|--no-apps] [--with-default-mime|--no-default-mime] [--with-gdm] [--with-potplayer-mime] [--with-aero7-dwm] [--aero7-dwm-src <dir>] [--aero7-dwm-prefix <dir>] [--aero7-dwm-sysdir <dir>]"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    -h|--help)
+      echo "${INSTALL_USAGE}"
+      exit 0
+      ;;
     --user)
       if [[ $# -lt 2 || -z "${2:-}" ]]; then
         echo "[ERROR] --user requires a username argument." >&2
@@ -32,6 +40,38 @@ while [[ $# -gt 0 ]]; do
       fi
       TARGET_USER="$2"
       shift 2
+      ;;
+    --with-theme)
+      WITH_THEME=1
+      shift
+      ;;
+    --no-theme)
+      WITH_THEME=0
+      shift
+      ;;
+    --with-gnome-ext)
+      WITH_GNOME_EXT=1
+      shift
+      ;;
+    --no-gnome-ext)
+      WITH_GNOME_EXT=0
+      shift
+      ;;
+    --with-apps)
+      WITH_APPS=1
+      shift
+      ;;
+    --no-apps)
+      WITH_APPS=0
+      shift
+      ;;
+    --with-default-mime)
+      WITH_DEFAULT_MIME=1
+      shift
+      ;;
+    --no-default-mime)
+      WITH_DEFAULT_MIME=0
+      shift
       ;;
     --with-gdm)
       WITH_GDM=1
@@ -133,6 +173,13 @@ run_as_user() {
 
 echo "[Aero7-Glass] Installing for user '${TARGET_USER}' (UID ${TARGET_UID}, HOME ${TARGET_HOME})"
 
+WALL_DIR="${TARGET_HOME}/.local/share/backgrounds/aero7-glass"
+FONT_INSTALLED_SEGOE=0
+FONT_INSTALLED_MSYH=0
+FONT_INSTALLED_CONSOLA=0
+SOUND_THEME_INSTALLED=0
+
+if [[ "${WITH_THEME}" -eq 1 ]]; then
 # 1. Install Themes (~/.themes/Aero7-Glass, ~/.config/gtk-4.0, ~/.config/gtk-3.0)
 mkdir -p "${TARGET_HOME}/.themes" "${TARGET_HOME}/.config/gtk-4.0" "${TARGET_HOME}/.config/gtk-3.0"
 rm -rf "${TARGET_HOME}/.themes/Aero7-Glass"
@@ -408,23 +455,38 @@ if [[ -d "${DIST_DIR}/msstyles" ]] && compgen -G "${DIST_DIR}/msstyles/*" >/dev/
   cp -r "${DIST_DIR}/msstyles" "${USER_MSSTYLES_DIR}"
   echo "[Aero7-Glass] Installed Win7 aero.msstyles 9-slice pack -> ${USER_MSSTYLES_DIR}"
 fi
+fi
 
-# 4. Install GNOME Shell Extension + compile GSettings schema
+# 4. Install GNOME Shell Extension (when enabled) + compile shared GSettings schema
 EXT_DIR="${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}"
-mkdir -p "${TARGET_HOME}/.local/share/gnome-shell/extensions"
-rm -rf "${EXT_DIR}"
-mkdir -p "${EXT_DIR}"
-cp -a "${DIST_DIR}/extension/${EXT_UUID}/." "${EXT_DIR}/"
-glib-compile-schemas "${EXT_DIR}/schemas"
+USER_SCHEMAS_DIR="${TARGET_HOME}/.local/share/glib-2.0/schemas"
+AERO7_SCHEMA_SRC="${DIST_DIR}/extension/${EXT_UUID}/schemas/org.gnome.shell.extensions.aero7-glass.gschema.xml"
+if [[ "${WITH_GNOME_EXT}" -eq 1 ]]; then
+  mkdir -p "${TARGET_HOME}/.local/share/gnome-shell/extensions"
+  rm -rf "${EXT_DIR}"
+  mkdir -p "${EXT_DIR}"
+  cp -a "${DIST_DIR}/extension/${EXT_UUID}/." "${EXT_DIR}/"
+  glib-compile-schemas "${EXT_DIR}/schemas"
+fi
+if [[ "${WITH_THEME}" -eq 1 || "${WITH_APPS}" -eq 1 || "${WITH_AERO7_DWM}" -eq 1 || "${WITH_GNOME_EXT}" -eq 1 ]] && [[ -f "${AERO7_SCHEMA_SRC}" ]]; then
+  mkdir -p "${USER_SCHEMAS_DIR}"
+  cp -f "${AERO7_SCHEMA_SRC}" "${USER_SCHEMAS_DIR}/org.gnome.shell.extensions.aero7-glass.gschema.xml"
+  if command -v glib-compile-schemas >/dev/null 2>&1; then
+    glib-compile-schemas "${USER_SCHEMAS_DIR}" 2>/dev/null || true
+  fi
+fi
 
 # Shared canonical common directory for all native GTK4 Aero7 apps
 AERO_APPS_DIR="${TARGET_HOME}/.local/share/aero7-apps"
 AERO_COMMON_DIR="${AERO_APPS_DIR}/common"
-
-# 4b. Install Native GTK4 Aero7 File Explorer (1:1 Windows 7 Explorer)
 EXPLORER_DIR="${TARGET_HOME}/.local/share/aero7-explorer"
 EXPLORER_BIN="${TARGET_HOME}/.local/bin/aero7-explorer"
+TASKMGR_DIR="${TARGET_HOME}/.local/share/aero7-taskmgr"
+TASKMGR_BIN="${TARGET_HOME}/.local/bin/aero7-taskmgr"
 APPS_DIR="${TARGET_HOME}/.local/share/applications"
+
+if [[ "${WITH_APPS}" -eq 1 ]]; then
+# 4b. Install Native GTK4 Aero7 File Explorer (1:1 Windows 7 Explorer)
 if [[ -d "${DIST_DIR}/explorer" ]]; then
   mkdir -p "${TARGET_HOME}/.local/bin" "${APPS_DIR}"
   rm -rf "${EXPLORER_DIR}"
@@ -445,8 +507,6 @@ EOF
 fi
 
 # 4c. Install Native GTK4 Aero7 Win10 Task Manager (Aero7 Glass Frame + 1:1 Win10 UI)
-TASKMGR_DIR="${TARGET_HOME}/.local/share/aero7-taskmgr"
-TASKMGR_BIN="${TARGET_HOME}/.local/bin/aero7-taskmgr"
 rm -f "${APPS_DIR}/org.aero7.TaskMgr.desktop"
 if [[ -d "${DIST_DIR}/taskmgr" ]]; then
   mkdir -p "${TARGET_HOME}/.local/bin" "${APPS_DIR}"
@@ -522,6 +582,7 @@ EOF
     update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
   fi
 fi
+fi
 
 # Record system release version marker when installed from an RPM/versioned payload
 if [[ -f "${DIST_DIR}/.release-version" ]]; then
@@ -541,29 +602,34 @@ if [[ "$(id -u)" -eq 0 ]]; then
       chown "${TARGET_USER}:${TARGET_GROUP}" "${pdir}"
     fi
   done
-  CHOWN_DIRS=(
-    "${TARGET_HOME}/.themes"
-    "${TARGET_HOME}/.config/gtk-4.0"
-    "${TARGET_HOME}/.config/gtk-3.0"
-    "${TARGET_HOME}/.local/share/icons"
-    "${TARGET_HOME}/.icons"
-    "${TARGET_HOME}/.local/share/backgrounds"
-    "${TARGET_HOME}/.local/share/gnome-shell"
-  )
-  [[ -d "${TARGET_HOME}/.local/share/aero7-explorer" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-explorer")
-  [[ -d "${TARGET_HOME}/.local/share/aero7-taskmgr" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-taskmgr")
-  [[ -d "${TARGET_HOME}/.local/share/aero7-apps" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-apps")
-  [[ -d "${TARGET_HOME}/.local/share/applications" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/applications")
-  [[ -d "${TARGET_HOME}/.local/bin" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/bin")
-  [[ -d "${TARGET_HOME}/.local/share/fonts" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/fonts")
-  [[ -d "${TARGET_HOME}/.local/share/sounds" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/sounds")
-  [[ -d "${TARGET_HOME}/.local/share/aero7-avatars" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-avatars")
-  [[ -d "${TARGET_HOME}/.local/share/aero7-glass" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.local/share/aero7-glass")
-  [[ -d "${TARGET_HOME}/.config/aero7-glass" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/aero7-glass")
-  [[ -d "${TARGET_HOME}/.config/autostart" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/autostart")
-  [[ -d "${TARGET_HOME}/.config/fontconfig" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/fontconfig")
-  [[ -d "${TARGET_HOME}/.config/environment.d" ]] && CHOWN_DIRS+=("${TARGET_HOME}/.config/environment.d")
-  chown -R "${TARGET_USER}:${TARGET_GROUP}" "${CHOWN_DIRS[@]}"
+  CHOWN_DIRS=()
+  for cdir in \
+    "${TARGET_HOME}/.themes" \
+    "${TARGET_HOME}/.config/gtk-4.0" \
+    "${TARGET_HOME}/.config/gtk-3.0" \
+    "${TARGET_HOME}/.local/share/icons" \
+    "${TARGET_HOME}/.icons" \
+    "${TARGET_HOME}/.local/share/backgrounds" \
+    "${TARGET_HOME}/.local/share/gnome-shell" \
+    "${TARGET_HOME}/.local/share/glib-2.0" \
+    "${TARGET_HOME}/.local/share/aero7-explorer" \
+    "${TARGET_HOME}/.local/share/aero7-taskmgr" \
+    "${TARGET_HOME}/.local/share/aero7-apps" \
+    "${TARGET_HOME}/.local/share/applications" \
+    "${TARGET_HOME}/.local/bin" \
+    "${TARGET_HOME}/.local/share/fonts" \
+    "${TARGET_HOME}/.local/share/sounds" \
+    "${TARGET_HOME}/.local/share/aero7-avatars" \
+    "${TARGET_HOME}/.local/share/aero7-glass" \
+    "${TARGET_HOME}/.config/aero7-glass" \
+    "${TARGET_HOME}/.config/autostart" \
+    "${TARGET_HOME}/.config/fontconfig" \
+    "${TARGET_HOME}/.config/environment.d"; do
+    [[ -d "${cdir}" ]] && CHOWN_DIRS+=("${cdir}")
+  done
+  if [[ "${#CHOWN_DIRS[@]}" -gt 0 ]]; then
+    chown -R "${TARGET_USER}:${TARGET_GROUP}" "${CHOWN_DIRS[@]}"
+  fi
 fi
 
 # 5. Apply User GSettings (safe, non-destructive)
@@ -573,7 +639,8 @@ LOGON_URI="file://${WALL_DIR}/aero7-logon.png"
 [[ -f "${WALL_DIR}/aero7-logon.png" ]] || LOGON_URI="file://${WALL_DIR}/aero7-logon.svg"
 
 if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
-  echo "[Aero7-Glass] Applying desktop GSettings..."
+  if [[ "${WITH_THEME}" -eq 1 ]]; then
+  echo "[Aero7-Glass] Applying desktop theme & display GSettings..."
   run_as_user "gsettings set org.gnome.desktop.interface color-scheme 'default'"
   run_as_user "gsettings set org.gnome.desktop.interface gtk-theme 'Aero7-Glass'"
   run_as_user "gsettings set org.gnome.desktop.interface icon-theme 'Aero7-Glass'"
@@ -600,11 +667,7 @@ if [[ -S "/run/user/${TARGET_UID}/bus" ]]; then
   fi
   run_as_user "gsettings set org.gnome.desktop.interface font-antialiasing 'rgba'"
   run_as_user "gsettings set org.gnome.desktop.interface font-hinting 'full'"
-  run_as_user "gsettings set org.gnome.desktop.interface enable-hot-corners false"
   run_as_user "gsettings set org.gnome.desktop.wm.preferences button-layout ':minimize,maximize,close'"
-  # Separate Alt+Tab (2D glass switcher) from Super+Tab (Aero7 Flip 3D), matching Windows 7 behavior
-  run_as_user "gsettings set org.gnome.desktop.wm.keybindings switch-applications \"['<Alt>Tab']\""
-  run_as_user "gsettings set org.gnome.desktop.wm.keybindings switch-applications-backward \"['<Shift><Alt>Tab']\""
   run_as_user "gsettings set org.gnome.desktop.background picture-uri '${DESK_URI}'"
   run_as_user "gsettings set org.gnome.desktop.background picture-uri-dark '${DESK_URI}'"
   run_as_user "gsettings set org.gnome.desktop.background picture-options 'zoom'"
@@ -694,17 +757,31 @@ if shutil.which("gdctl"):
             if "-M" in argv:
                 run_cmd(argv)
 PY
-  # Ensure Aero7 Shell extension uses Win7 125% UI baseline (50px taskbar, ui-scale-factor=1.25) on 100% integer screen
-  if [[ -d "${EXT_DIR}/schemas" ]]; then
-    run_as_user "gsettings --schemadir '${EXT_DIR}/schemas' set org.gnome.shell.extensions.aero7-glass taskbar-height 50" 2>/dev/null || true
-    run_as_user "gsettings --schemadir '${EXT_DIR}/schemas' set org.gnome.shell.extensions.aero7-glass ui-scale-factor 1.25" 2>/dev/null || true
+  # Ensure Aero7 Shell/DWM shared schema uses Win7 125% UI baseline (50px taskbar, ui-scale-factor=1.25) on 100% integer screen
+  AERO7_ACTIVE_SCHEMA_DIR=""
+  if [[ -f "${EXT_DIR}/schemas/gschemas.compiled" ]]; then
+    AERO7_ACTIVE_SCHEMA_DIR="${EXT_DIR}/schemas"
+  elif [[ -f "${USER_SCHEMAS_DIR}/gschemas.compiled" ]]; then
+    AERO7_ACTIVE_SCHEMA_DIR="${USER_SCHEMAS_DIR}"
   fi
+  if [[ -n "${AERO7_ACTIVE_SCHEMA_DIR}" ]]; then
+    run_as_user "gsettings --schemadir '${AERO7_ACTIVE_SCHEMA_DIR}' set org.gnome.shell.extensions.aero7-glass taskbar-height 50" 2>/dev/null || true
+    run_as_user "gsettings --schemadir '${AERO7_ACTIVE_SCHEMA_DIR}' set org.gnome.shell.extensions.aero7-glass ui-scale-factor 1.25" 2>/dev/null || true
+  fi
+  fi
+
+  if [[ "${WITH_GNOME_EXT}" -eq 1 ]]; then
+  echo "[Aero7-Glass] Applying GNOME Shell extension & shell behavior GSettings..."
+  run_as_user "gsettings set org.gnome.desktop.interface enable-hot-corners false"
+  # Separate Alt+Tab (2D glass switcher) from Super+Tab (Aero7 Flip 3D), matching Windows 7 behavior
+  run_as_user "gsettings set org.gnome.desktop.wm.keybindings switch-applications \"['<Alt>Tab']\""
+  run_as_user "gsettings set org.gnome.desktop.wm.keybindings switch-applications-backward \"['<Shift><Alt>Tab']\""
 
   # Enable User Theme extension if installed (supports both live and post-relogin activation)
   if [[ -d "/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com" ]]; then
     run_as_user "gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com" 2>/dev/null || true
     USER_THEME_SCHEMA="/usr/share/gnome-shell/extensions/user-theme@gnome-shell-extensions.gcampax.github.com/schemas"
-    if [[ -d "${USER_THEME_SCHEMA}" ]]; then
+    if [[ "${WITH_THEME}" -eq 1 && -d "${USER_THEME_SCHEMA}" ]]; then
       run_as_user "gsettings --schemadir '${USER_THEME_SCHEMA}' set org.gnome.shell.extensions.user-theme name 'Aero7-Glass'" 2>/dev/null || true
     fi
   fi
@@ -761,8 +838,10 @@ PY
   run_as_user "gnome-extensions disable background-logo@fedorahosted.org" 2>/dev/null || true
   run_as_user "gnome-extensions disable desktop-icons@gnome-shell-extensions.gcampax.github.com" 2>/dev/null || true
   run_as_user "gnome-extensions enable '${EXT_UUID}'" 2>/dev/null || true
+  fi
 
   # Register Aero7 Explorer & Core Apps as default MIME handlers + pin on Superbar
+  if [[ "${WITH_APPS}" -eq 1 && "${WITH_DEFAULT_MIME}" -eq 1 ]]; then
   if [[ -f "${APPS_DIR}/org.aero7.Explorer.desktop" ]]; then
     run_as_user "gio mime inode/directory org.aero7.Explorer.desktop" 2>/dev/null || run_as_user "xdg-mime default org.aero7.Explorer.desktop inode/directory" 2>/dev/null || true
     run_as_user "gio mime x-scheme-handler/trash org.aero7.Explorer.desktop" 2>/dev/null || run_as_user "xdg-mime default org.aero7.Explorer.desktop x-scheme-handler/trash" 2>/dev/null || true
@@ -780,6 +859,7 @@ PY
       run_as_user "gio mime ${mt} org.aero7.FontViewer.desktop" 2>/dev/null || true
     done
   fi
+  fi
   if [[ "${WITH_POTPLAYER_MIME}" -eq 1 ]]; then
     if [[ -f "${APPS_DIR}/org.potplayer.Linux.desktop" ]]; then
       for mt in video/mp4 video/x-matroska video/webm video/x-msvideo; do
@@ -790,7 +870,7 @@ PY
       echo "[Aero7-Glass] --with-potplayer-mime requested, but ${APPS_DIR}/org.potplayer.Linux.desktop not found; skipping."
     fi
   fi
-  if [[ -f "${APPS_DIR}/org.aero7.Explorer.desktop" ]]; then
+  if [[ "${WITH_APPS}" -eq 1 && "${WITH_DEFAULT_MIME}" -eq 1 && "${WITH_GNOME_EXT}" -eq 1 && -f "${APPS_DIR}/org.aero7.Explorer.desktop" ]]; then
     FAV_BACKUP="${TARGET_HOME}/.config/aero7-glass/pre-install-favorite-apps.txt"
     python3 - "${TARGET_USER}" "${TARGET_UID}" "${FAV_BACKUP}" <<'PY'
 import ast, os, pwd, shlex, shutil, subprocess, sys
@@ -910,13 +990,25 @@ if [[ "${WITH_GDM}" -eq 1 ]]; then
   if [[ -f "${WALL_DIR}/aero7-logon.png" ]]; then
     cp "${WALL_DIR}/aero7-logon.png" /usr/share/backgrounds/aero7-glass/aero7-logon.png
     chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon.png
+  elif [[ -f "${DIST_DIR}/wallpapers/aero7-logon.png" ]]; then
+    cp "${DIST_DIR}/wallpapers/aero7-logon.png" /usr/share/backgrounds/aero7-glass/aero7-logon.png
+    chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon.png
+  elif [[ -f "${DIST_DIR}/wallpapers/aero7-logon.svg" ]] && command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w 2560 -h 1440 "${DIST_DIR}/wallpapers/aero7-logon.svg" -o /usr/share/backgrounds/aero7-glass/aero7-logon.png
+    chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon.png
   fi
   if [[ -f "${WALL_DIR}/aero7-logon-brand.png" ]]; then
     cp "${WALL_DIR}/aero7-logon-brand.png" /usr/share/backgrounds/aero7-glass/aero7-logon-brand.png
     chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon-brand.png
+  elif [[ -f "${DIST_DIR}/wallpapers/aero7-logon-brand.png" ]]; then
+    cp "${DIST_DIR}/wallpapers/aero7-logon-brand.png" /usr/share/backgrounds/aero7-glass/aero7-logon-brand.png
+    chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon-brand.png
   fi
   if [[ -f "${WALL_DIR}/aero7-logon-brand-zh.png" ]]; then
     cp "${WALL_DIR}/aero7-logon-brand-zh.png" /usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png
+    chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png
+  elif [[ -f "${DIST_DIR}/wallpapers/aero7-logon-brand-zh.png" ]]; then
+    cp "${DIST_DIR}/wallpapers/aero7-logon-brand-zh.png" /usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png
     chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png
   fi
 
