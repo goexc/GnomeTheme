@@ -5,6 +5,8 @@ import Cairo from 'gi://cairo';
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
+import * as Layout from 'resource:///org/gnome/shell/ui/layout.js';
+
 import {
     _clamp,
     _escapeCssUri,
@@ -1207,46 +1209,67 @@ export function buildFramedAvatarWidget(engine, user, {
 
 // === MULTI-MONITOR CRISP AURORA BACKGROUND (ZERO BLUR / ZERO DIM) ===
 
+export function clearBackgroundChildBlurs(engine, child) {
+    if (!child || child.is_finalized?.() || engine._injectedActors.has(child))
+        return;
+    const effects = [];
+    try {
+        const namedFx = child.get_effect?.('blur');
+        if (namedFx)
+            effects.push(namedFx);
+        const allFx = child.get_effects?.();
+        if (Array.isArray(allFx)) {
+            for (const fx of allFx) {
+                if (fx && !effects.includes(fx) && ('radius' in fx || 'sigma' in fx))
+                    effects.push(fx);
+            }
+        }
+    } catch (err) {
+        _logOnce('inspect-blur', err, 'Failed to inspect background blur effects');
+    }
+
+    for (const fx of effects) {
+        const prop = 'radius' in fx ? 'radius' : ('sigma' in fx ? 'sigma' : null);
+        if (!engine._modifiedBlurs.has(fx)) {
+            engine._modifiedBlurs.set(fx, {
+                prop,
+                origBlur: prop ? fx[prop] : null,
+                origBrightness: fx.brightness,
+            });
+        }
+        try {
+            if (prop)
+                fx[prop] = 0;
+            if ('brightness' in fx)
+                fx.brightness = 1.0;
+        } catch (err) {
+            _logOnce('zero-blur', err, 'Failed to neutralize background blur');
+        }
+    }
+}
+
+export function raiseBackdropActorsTopmost(engine, bgGroup) {
+    if (!bgGroup || bgGroup.is_finalized?.())
+        return;
+    for (const actor of engine._backdropActors) {
+        if (!actor || actor.is_finalized?.())
+            continue;
+        try {
+            if (actor.get_parent?.() === bgGroup)
+                bgGroup.set_child_above_sibling?.(actor, null);
+        } catch (err) {
+            _logOnce('raise-backdrop', err, 'Failed to keep aurora backdrop topmost in bgGroup');
+        }
+    }
+}
+
 export function applyCrispAuroraBackground(engine, dialog, forceRebuild) {
     const bgGroup = dialog._backgroundGroup;
-    if (bgGroup && !bgGroup.is_finalized?.() && typeof bgGroup.get_children === 'function') {
-        for (const child of bgGroup.get_children()) {
-            if (!child || engine._injectedActors.has(child))
-                continue;
-            const effects = [];
-            try {
-                const namedFx = child.get_effect?.('blur');
-                if (namedFx)
-                    effects.push(namedFx);
-                const allFx = child.get_effects?.();
-                if (Array.isArray(allFx)) {
-                    for (const fx of allFx) {
-                        if (fx && !effects.includes(fx) && ('radius' in fx || 'sigma' in fx))
-                            effects.push(fx);
-                    }
-                }
-            } catch (err) {
-                _logOnce('inspect-blur', err, 'Failed to inspect background blur effects');
-            }
-
-            for (const fx of effects) {
-                const prop = 'radius' in fx ? 'radius' : ('sigma' in fx ? 'sigma' : null);
-                if (!engine._modifiedBlurs.has(fx)) {
-                    engine._modifiedBlurs.set(fx, {
-                        prop,
-                        origBlur: prop ? fx[prop] : null,
-                        origBrightness: fx.brightness,
-                    });
-                }
-                try {
-                    if (prop)
-                        fx[prop] = 0;
-                    if ('brightness' in fx)
-                        fx.brightness = 1.0;
-                } catch (err) {
-                    _logOnce('zero-blur', err, 'Failed to neutralize background blur');
-                }
-            }
+    if (bgGroup && !bgGroup.is_finalized?.()) {
+        engine._watchBackgroundGroup?.(bgGroup);
+        if (typeof bgGroup.get_children === 'function') {
+            for (const child of bgGroup.get_children())
+                clearBackgroundChildBlurs(engine, child);
         }
     }
 
@@ -1263,8 +1286,10 @@ export function applyCrispAuroraBackground(engine, dialog, forceRebuild) {
         engine._backdropActors.length = 0;
     }
 
-    if (engine._backdropActors.length > 0)
+    if (engine._backdropActors.length > 0) {
+        raiseBackdropActorsTopmost(engine, bgGroup);
         return;
+    }
 
     const wallUri = resolveLogonWallpaperUri();
     const escaped = wallUri ? _escapeCssUri(wallUri) : null;
@@ -1281,9 +1306,28 @@ export function applyCrispAuroraBackground(engine, dialog, forceRebuild) {
         return;
 
     const insertBelowDialog = mountTarget !== bgGroup && dialog.get_parent?.() === mountTarget;
-    for (const mon of _getAllMonitors()) {
+    let originX = 0;
+    let originY = 0;
+    if (insertBelowDialog && typeof mountTarget.get_transformed_position === 'function') {
+        try {
+            const [mx, my] = mountTarget.get_transformed_position();
+            if (Number.isFinite(mx))
+                originX = mx;
+            if (Number.isFinite(my))
+                originY = my;
+        } catch (_e) {
+            originX = 0;
+            originY = 0;
+        }
+    }
+    const hasParentOffset = insertBelowDialog && (Math.abs(originX) > 0.5 || Math.abs(originY) > 0.5);
+
+    const monitors = _getAllMonitors();
+    for (let idx = 0; idx < monitors.length; idx++) {
+        const mon = monitors[idx];
         if (!mon)
             continue;
+        const monIndex = Number.isInteger(mon.index) ? mon.index : idx;
         const monW = Math.max(1, mon.width);
         const monH = Math.max(1, mon.height);
         const bgStyle = escaped
@@ -1296,13 +1340,20 @@ export function applyCrispAuroraBackground(engine, dialog, forceRebuild) {
             : fallbackBgStyle;
         const bgActor = new St.Widget({
             style_class: 'aero7-lock-aurora-backdrop',
-            x: mon.x,
-            y: mon.y,
+            x: Math.round(mon.x - originX),
+            y: Math.round(mon.y - originY),
             width: monW,
             height: monH,
             reactive: false,
             style: bgStyle,
         });
+        if (!hasParentOffset && typeof Layout?.MonitorConstraint === 'function' && monIndex >= 0) {
+            try {
+                bgActor.add_constraint?.(new Layout.MonitorConstraint({ index: monIndex }));
+            } catch (err) {
+                _logOnce('bg-monitor-constraint', err, 'Failed to attach MonitorConstraint to aurora backdrop');
+            }
+        }
         if (insertBelowDialog)
             mountTarget.insert_child_below(bgActor, dialog);
         else
@@ -1310,4 +1361,7 @@ export function applyCrispAuroraBackground(engine, dialog, forceRebuild) {
         engine._trackInjected(bgActor);
         engine._backdropActors.push(bgActor);
     }
+
+    if (bgGroup && !bgGroup.is_finalized?.())
+        raiseBackdropActorsTopmost(engine, bgGroup);
 }

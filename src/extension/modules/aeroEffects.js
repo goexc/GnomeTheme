@@ -15,6 +15,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { getMonitorByIndex, getMonitorMetrics } from './displayMetrics.js';
 
 const VERTICAL_STRETCH_DBLCLICK_MS = 380;
+const GADGET_FLOAT_TAG = '[aero7-gadget-float]';
 
 export class AeroEffectsManager {
     constructor(settings) {
@@ -23,7 +24,7 @@ export class AeroEffectsManager {
         this._shakePollId = 0;
         this._shakenWin = null;
         this._shakeMinimized = [];
-        this._animState.clear();
+        this._shakeWindowSignals = new Map();
         this._origTileShow = null;
         this._rippleActors = new Set();
         this._idleSourceIds = new Set();
@@ -167,26 +168,165 @@ export class AeroEffectsManager {
         }
     }
 
+    _isFloatingGadgetWindow(win) {
+        if (!win)
+            return false;
+        try {
+            const title = win.get_title?.() || '';
+            return title.includes(GADGET_FLOAT_TAG);
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _isShakeEligibleOther(win, activeWin) {
+        if (!win || win === activeWin)
+            return false;
+        if (win.skip_taskbar || win.is_below?.())
+            return false;
+        if (this._isFloatingGadgetWindow(win))
+            return false;
+        const type = win.get_window_type?.();
+        if (type !== Meta.WindowType.NORMAL && type !== Meta.WindowType.DIALOG)
+            return false;
+        if (typeof win.can_minimize === 'function' && !win.can_minimize())
+            return false;
+        return true;
+    }
+
+    _watchShakeWindow(win) {
+        if (!win || this._shakeWindowSignals.has(win) || typeof win.connect !== 'function')
+            return;
+        try {
+            const id = win.connect('unmanaged', () => {
+                this._pruneShakeWindow(win);
+            });
+            if (id)
+                this._shakeWindowSignals.set(win, id);
+        } catch (_e) {
+            // Ignore if window cannot emit unmanaged
+        }
+    }
+
+    _unwatchShakeWindow(win) {
+        const id = this._shakeWindowSignals.get(win);
+        if (!id)
+            return;
+        this._shakeWindowSignals.delete(win);
+        try {
+            win.disconnect(id);
+        } catch (_e) {
+            // Already disconnected or finalized
+        }
+    }
+
+    _clearShakeSignals() {
+        for (const [win, id] of this._shakeWindowSignals) {
+            try {
+                win.disconnect(id);
+            } catch (_e) {
+                // Already disconnected or finalized
+            }
+        }
+        this._shakeWindowSignals.clear();
+    }
+
+    _pruneShakeWindow(win) {
+        this._unwatchShakeWindow(win);
+        if (this._shakenWin === win) {
+            this._shakenWin = null;
+            this._shakeMinimized = [];
+            this._clearShakeSignals();
+            return;
+        }
+        if (this._shakeMinimized.length > 0) {
+            this._shakeMinimized = this._shakeMinimized.filter(w => w !== win);
+            if (this._shakeMinimized.length === 0) {
+                this._shakenWin = null;
+                this._clearShakeSignals();
+            }
+        }
+    }
+
+    _collectVisibleOthersMru(activeWin, ws) {
+        const tabWins = global.display?.get_tab_list?.(Meta.TabList.NORMAL, ws) || [];
+        const ordered = [];
+        const seen = new Set();
+
+        for (const w of tabWins) {
+            if (!seen.has(w) && this._isShakeEligibleOther(w, activeWin) && !w.minimized) {
+                ordered.push(w);
+                seen.add(w);
+            }
+        }
+
+        const wsWins = ws.list_windows?.() || [];
+        for (const w of wsWins) {
+            if (!seen.has(w) && this._isShakeEligibleOther(w, activeWin) && !w.minimized) {
+                ordered.push(w);
+                seen.add(w);
+            }
+        }
+
+        return ordered;
+    }
+
     _triggerAeroShake(activeWin) {
-        if (!activeWin)
+        if (!activeWin || this._isFloatingGadgetWindow(activeWin))
             return;
         const ws = activeWin.get_workspace?.() || global.workspace_manager.get_active_workspace();
         if (!ws)
             return;
-        const others = ws.list_windows().filter(w =>
-            w !== activeWin &&
-            !w.skip_taskbar && !w.is_below?.() &&
-            (w.get_window_type() === Meta.WindowType.NORMAL || w.get_window_type() === Meta.WindowType.DIALOG)
-        );
 
-        const visibleOthers = others.filter(w => !w.minimized);
+        const wsWins = ws.list_windows?.() || [];
+        const liveSet = new Set(wsWins);
+
+        // Prune dead or already-restored entries from any prior shake stack
+        const kept = [];
+        for (const w of this._shakeMinimized) {
+            if (liveSet.has(w) && w !== activeWin && w.minimized && !this._isFloatingGadgetWindow(w)) {
+                kept.push(w);
+            } else {
+                this._unwatchShakeWindow(w);
+            }
+        }
+
+        const visibleOthers = this._collectVisibleOthersMru(activeWin, ws);
         if (visibleOthers.length > 0) {
-            this._shakenWin = activeWin;
-            this._shakeMinimized = visibleOthers;
-            for (const w of visibleOthers)
-                w.minimize();
-        } else if (this._shakenWin === activeWin && this._shakeMinimized.length > 0) {
-            for (const w of this._shakeMinimized) {
+            const isSameShaken = this._shakenWin === activeWin && kept.length > 0;
+            if (!isSameShaken) {
+                this._clearShakeSignals();
+                this._shakenWin = activeWin;
+                this._watchShakeWindow(activeWin);
+            }
+
+            const baseStack = isSameShaken ? kept : [];
+            const baseSet = new Set(baseStack);
+            const newlyMinimized = [];
+
+            for (const w of visibleOthers) {
+                try {
+                    w.minimize();
+                    if (!baseSet.has(w)) {
+                        newlyMinimized.push(w);
+                        baseSet.add(w);
+                        this._watchShakeWindow(w);
+                    }
+                } catch (_e) {
+                    // Window became unmanaged concurrently
+                }
+            }
+
+            // Preserve MRU order (index 0 = most recent) while merging newly minimized windows with prior shake stack
+            this._shakeMinimized = [...newlyMinimized, ...baseStack];
+        } else if (this._shakenWin === activeWin && kept.length > 0) {
+            // Restore in reverse MRU order so background Z-order is faithfully preserved
+            const ordered = kept.slice().reverse();
+            this._shakeMinimized = [];
+            this._shakenWin = null;
+            this._clearShakeSignals();
+
+            for (const w of ordered) {
                 try {
                     if (w.minimized)
                         w.unminimize();
@@ -194,8 +334,28 @@ export class AeroEffectsManager {
                     // Window already destroyed
                 }
             }
+
+            // Re-raise and activate the shaken window on top of restored windows
+            const keepActiveOnTop = () => {
+                if (!activeWin || !activeWin.get_compositor_private?.())
+                    return;
+                try {
+                    if (typeof activeWin.raise === 'function')
+                        activeWin.raise();
+                    if (typeof Main.activateWindow === 'function')
+                        Main.activateWindow(activeWin);
+                    else if (typeof activeWin.activate === 'function')
+                        activeWin.activate(global.get_current_time?.() || 0);
+                } catch (_e) {
+                    // Window became unmanaged
+                }
+            };
+            keepActiveOnTop();
+            this._scheduleIdle(keepActiveOnTop);
+        } else if (this._shakenWin === activeWin && kept.length === 0) {
             this._shakeMinimized = [];
             this._shakenWin = null;
+            this._clearShakeSignals();
         }
     }
 
@@ -208,7 +368,7 @@ export class AeroEffectsManager {
         const target = activeWin || global.display?.focus_window || null;
         if (!target || !this._isAnimatableWindow(target))
             return false;
-        if (target.skip_taskbar || target.is_below?.())
+        if (target.skip_taskbar || target.is_below?.() || this._isFloatingGadgetWindow(target))
             return false;
         try {
             this._triggerAeroShake(target);
@@ -740,6 +900,7 @@ export class AeroEffectsManager {
         this._clearIdleSources();
         this._lastResizeEdgeClick = null;
         this._restoreUnmaximizeBinding();
+        this._clearShakeSignals();
         this._shakenWin = null;
         this._shakeMinimized = [];
         this._animState.clear();

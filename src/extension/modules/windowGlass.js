@@ -601,6 +601,35 @@ export class AeroWindowGlassManager {
             0.925 * 0.65 + activeRgb[1] * 0.35,
             0.945 * 0.65 + activeRgb[2] * 0.35,
         ];
+        let bezelActiveCss;
+        let bezelInactiveCss;
+        if (!transparent) {
+            const matteBase = [0.84, 0.87, 0.91];
+            const matteLuma = matteBase[0] * 0.299 + matteBase[1] * 0.587 + matteBase[2] * 0.114;
+            const clamp01 = v => Math.min(1.0, Math.max(0.0, v));
+            const opaqueActiveRgb = [
+                clamp01(matteBase[0] * bal.blurBal + (matteLuma * bal.afterglow[0]) * bal.afterBal + activeRgb[0] * bal.colorBal + 0.039),
+                clamp01(matteBase[1] * bal.blurBal + (matteLuma * bal.afterglow[1]) * bal.afterBal + activeRgb[1] * bal.colorBal + 0.041),
+                clamp01(matteBase[2] * bal.blurBal + (matteLuma * bal.afterglow[2]) * bal.afterBal + activeRgb[2] * bal.colorBal + 0.040),
+            ];
+            const backdropFrost = [
+                matteBase[0] * 0.9347 + 0.0456,
+                matteBase[1] * 0.9268 + 0.0534,
+                matteBase[2] * 0.9151 + 0.0651,
+            ];
+            const backdropAtten = 0.35;
+            const attenScale = Math.min(0.96, Math.max(0.68, 1.0 - (bal.colorBal + bal.afterBal * 0.35) * backdropAtten));
+            const opaqueInactiveRgb = [
+                clamp01(backdropFrost[0] * attenScale + (matteLuma * bal.afterglow[0]) * (bal.afterBal * backdropAtten) + activeRgb[0] * (bal.colorBal * backdropAtten)),
+                clamp01(backdropFrost[1] * attenScale + (matteLuma * bal.afterglow[1]) * (bal.afterBal * backdropAtten) + activeRgb[1] * (bal.colorBal * backdropAtten)),
+                clamp01(backdropFrost[2] * attenScale + (matteLuma * bal.afterglow[2]) * (bal.afterBal * backdropAtten) + activeRgb[2] * (bal.colorBal * backdropAtten)),
+            ];
+            bezelActiveCss = rgbToCss(opaqueActiveRgb, 0.99);
+            bezelInactiveCss = rgbToCss(opaqueInactiveRgb, 0.92);
+        } else {
+            bezelActiveCss = rgbToCss(activeRgb, Math.min(0.66, Math.max(0.30, opacity * 1.24 + 0.15)));
+            bezelInactiveCss = rgbToCss(inactiveRgb, Math.min(0.26, Math.max(0.08, opacity * 0.44 + 0.03)));
+        }
         this._cfgVersion += 1;
         this._cfg = {
             enabled: this._settings.get_boolean('enable-window-glass'),
@@ -615,8 +644,8 @@ export class AeroWindowGlassManager {
             excludeRaw,
             includeMatchers: parsePatternList(includeRaw),
             excludeMatchers: parsePatternList(excludeRaw),
-            bezelActiveCss: rgbToCss(activeRgb, Math.min(0.66, Math.max(0.30, opacity * 1.24 + 0.15))),
-            bezelInactiveCss: rgbToCss(inactiveRgb, Math.min(0.26, Math.max(0.08, opacity * 0.44 + 0.03))),
+            bezelActiveCss,
+            bezelInactiveCss,
         };
     }
 
@@ -1062,6 +1091,7 @@ export class AeroWindowGlassManager {
                     focused: shaderOpts.focused,
                     maximized: shaderOpts.maximized,
                     hasBlur,
+                    opaqueMode: !this._cfg.transparent,
                 });
                 stripShader.enabled = false;
             } catch (_e) {
@@ -1280,6 +1310,7 @@ export class AeroWindowGlassManager {
                 streakIntensity: this._cfg.streakIntensity,
                 focused: Boolean(win.appears_focused),
                 hasBlur: this._cfg.blurRadius > 0,
+                opaqueMode: !this._cfg.transparent,
             });
             shader.enabled = false;
         } catch (e) {

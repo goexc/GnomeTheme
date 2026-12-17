@@ -16,6 +16,7 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 import {
@@ -140,6 +141,11 @@ export class AeroDesktopIcons {
         this._lastSizeScrollUs = 0;
 
         this._desktopDirPath = this._resolveDesktopDir();
+        this._trashFilesDirPath = GLib.build_filenamev([
+            GLib.get_user_data_dir(),
+            'Trash',
+            'files',
+        ]);
         this._stateFilePath = GLib.build_filenamev([
             GLib.get_user_config_dir(),
             'aero7-glass',
@@ -149,6 +155,7 @@ export class AeroDesktopIcons {
 
         this._desktopMonitor = null;
         this._trashMonitor = null;
+        this._trashFsMonitor = null;
         this._refreshTimerId = 0;
         this._savePositionsTimerId = 0;
         this._ioCancellable = null;
@@ -157,23 +164,28 @@ export class AeroDesktopIcons {
         this._stateDirEnsured = false;
         this._signals = [];
 
-        // Pointer interaction state
+        // Pointer & external XDND interaction state
         this._stageCaptureId = 0;
         this._dragState = null;
         this._marqueeState = null;
         this._dropTargetId = null;
+        this._externalDragActive = false;
+        this._lastExternalDropUs = 0;
         this._lastClickId = null;
         this._lastClickTime = 0;
         this._lastClickX = 0;
         this._lastClickY = 0;
         this._lastLang = null;
 
-        // Context menu, rename & confirm delete dialog state
+        // Context menu, inline/modal rename & confirm delete dialog state
         this._ctxLayer = null;
         this._ctxSubMenu = null;
         this._ctxKeyId = 0;
         this._renameLayer = null;
         this._renameGrab = null;
+        this._inlineRenameState = null;
+        this._pendingRenameItemId = null;
+        this._pendingRenameIdleId = 0;
         this._confirmLayer = null;
         this._confirmGrab = null;
         this._slideshowManager = null;
@@ -301,6 +313,7 @@ export class AeroDesktopIcons {
         this._layer.connect('button-press-event', (_actor, event) => this._onDesktopPress(event));
         this._layer.connect('key-press-event', (_actor, event) => this._onDesktopKeyPress(event));
         this._layer.connect('scroll-event', (_actor, event) => this._onDesktopScroll(event));
+        this._layer._delegate = this._createDesktopDropDelegate();
 
         const bg = Main.layoutManager._backgroundGroup;
         if (bg && bg.get_parent() === global.window_group)
@@ -348,6 +361,7 @@ export class AeroDesktopIcons {
         sub(global.window_manager, 'map', () => this._ensureZOrder());
         sub(Main.overview, 'showing', () => {
             this._closeContextMenu();
+            this._closeRenameDialog();
             this._cancelActivePointerOp();
             this._layer?.hide();
         });
@@ -368,6 +382,36 @@ export class AeroDesktopIcons {
         });
         sub(this._settings, 'changed::desktop-custom-icons', () => this._scheduleRefresh());
         sub(this._settings, 'changed::desktop-show-network', () => this._scheduleRefresh());
+
+        // External XDND / Meta.Dnd hooks for dragging files onto Desktop
+        if (Main.xdndHandler && typeof Main.xdndHandler.connect === 'function') {
+            sub(Main.xdndHandler, 'drag-begin', () => {
+                this._externalDragActive = true;
+            });
+            sub(Main.xdndHandler, 'drag-end', () => {
+                this._externalDragActive = false;
+                this._snapPreviewActor?.hide();
+                this._setDropTargetHighlight(null);
+            });
+        }
+        try {
+            const metaDnd = global.backend?.get_dnd?.() || global.display?.get_dnd?.() || null;
+            if (metaDnd && typeof metaDnd.connect === 'function') {
+                sub(metaDnd, 'dnd-enter', () => {
+                    this._externalDragActive = true;
+                });
+                sub(metaDnd, 'dnd-leave', () => {
+                    this._externalDragActive = false;
+                    this._snapPreviewActor?.hide();
+                    this._setDropTargetHighlight(null);
+                });
+                sub(metaDnd, 'dnd-drop', () => {
+                    this._onMetaDndDrop();
+                });
+            }
+        } catch (_e) {
+            // Meta.Dnd optional on nested/headless backends
+        }
     }
 
     _ensureZOrder() {
@@ -399,6 +443,19 @@ export class AeroDesktopIcons {
             this._trashMonitor.connect('changed', () => this._scheduleRefresh());
         } catch (_e) {
             // GVFS trash monitor optional
+        }
+
+        // Secondary direct filesystem monitor on ~/.local/share/Trash/files so direct trash moves
+        // always flip Recycle Bin between user-trash and user-trash-full even if GVFS misses events
+        try {
+            const trashFsPath = this._trashFilesDirPath || GLib.build_filenamev([GLib.get_user_data_dir(), 'Trash', 'files']);
+            if (!GLib.file_test(trashFsPath, GLib.FileTest.IS_DIR))
+                GLib.mkdir_with_parents(trashFsPath, 0o700);
+            const trashFsFile = Gio.File.new_for_path(trashFsPath);
+            this._trashFsMonitor = trashFsFile.monitor_directory(Gio.FileMonitorFlags.NONE, null);
+            this._trashFsMonitor.connect('changed', () => this._scheduleRefresh());
+        } catch (_e) {
+            // Direct Trash/files filesystem monitor optional
         }
     }
 
@@ -768,11 +825,30 @@ export class AeroDesktopIcons {
             if (this._destroyed || cancellable?.is_cancelled?.())
                 return 0;
             const batch = await this._nextFilesAsync(enumerator, 1, cancellable);
-            return batch.length > 0 ? 1 : 0;
+            if (batch.length > 0)
+                return batch.length;
+        } catch (_e) {
+            // Fall through to direct filesystem Trash/files probe
+        } finally {
+            this._closeEnumeratorAsync(enumerator);
+        }
+
+        // Fallback count on ~/.local/share/Trash/files for direct filesystem trash moves
+        let fsEnumerator = null;
+        try {
+            const trashFsPath = this._trashFilesDirPath || GLib.build_filenamev([GLib.get_user_data_dir(), 'Trash', 'files']);
+            if (!GLib.file_test(trashFsPath, GLib.FileTest.IS_DIR))
+                return 0;
+            const trashFsDir = Gio.File.new_for_path(trashFsPath);
+            fsEnumerator = await this._enumerateChildrenAsync(trashFsDir, 'standard::name', cancellable);
+            if (this._destroyed || cancellable?.is_cancelled?.())
+                return 0;
+            const fsBatch = await this._nextFilesAsync(fsEnumerator, 1, cancellable);
+            return fsBatch.length > 0 ? fsBatch.length : 0;
         } catch (_e) {
             return 0;
         } finally {
-            this._closeEnumeratorAsync(enumerator);
+            this._closeEnumeratorAsync(fsEnumerator);
         }
     }
 
@@ -1054,6 +1130,24 @@ export class AeroDesktopIcons {
         this._layoutAllTiles(false);
         this._syncSelectionStyles();
         this._ensureZOrder();
+
+        if (this._pendingRenameItemId) {
+            const targetId = this._pendingRenameItemId;
+            const pendingItem = this._itemMap.get(targetId);
+            if (pendingItem && pendingItem.kind === 'file') {
+                this._pendingRenameItemId = null;
+                if (this._pendingRenameIdleId) {
+                    GLib.Source.remove(this._pendingRenameIdleId);
+                    this._pendingRenameIdleId = 0;
+                }
+                this._pendingRenameIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                    this._pendingRenameIdleId = 0;
+                    if (!this._destroyed && this._itemMap.get(targetId) === pendingItem)
+                        this._startInlineRename(pendingItem);
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+        }
     }
 
     _getTileHeight(tileObj) {
@@ -2174,7 +2268,7 @@ export class AeroDesktopIcons {
             const [onlyId] = [...this._selectedIds];
             const it = this._itemMap.get(onlyId);
             if (it && it.kind === 'file')
-                this._openRenameDialog(it);
+                this._startInlineRename(it);
             return Clutter.EVENT_STOP;
         }
         if (
@@ -2675,6 +2769,41 @@ export class AeroDesktopIcons {
                 logError(e, '[Aero7-Glass] Failed emptying Recycle Bin');
         } finally {
             this._closeEnumeratorAsync(enumerator);
+        }
+
+        // Also clear any leftover direct filesystem entries in ~/.local/share/Trash/{files,info}
+        let fsEnum = null;
+        try {
+            const trashFsPath = this._trashFilesDirPath || GLib.build_filenamev([GLib.get_user_data_dir(), 'Trash', 'files']);
+            const trashInfoPath = GLib.build_filenamev([GLib.get_user_data_dir(), 'Trash', 'info']);
+            if (GLib.file_test(trashFsPath, GLib.FileTest.IS_DIR)) {
+                const trashFsDir = Gio.File.new_for_path(trashFsPath);
+                fsEnum = await this._enumerateChildrenAsync(trashFsDir, 'standard::name', cancellable);
+                while (!this._destroyed && !cancellable?.is_cancelled?.()) {
+                    const batch = await this._nextFilesAsync(fsEnum, 64, cancellable);
+                    if (!batch || batch.length === 0)
+                        break;
+                    for (const info of batch) {
+                        if (this._destroyed || cancellable?.is_cancelled?.())
+                            return;
+                        const name = info.get_name();
+                        if (!name)
+                            continue;
+                        try {
+                            await this._deleteRecursiveAsync(trashFsDir.get_child(name), cancellable);
+                            const infoFile = Gio.File.new_for_path(GLib.build_filenamev([trashInfoPath, `${name}.trashinfo`]));
+                            if (infoFile.query_exists(null))
+                                await this._deleteFileAsync(infoFile, cancellable);
+                        } catch (_e) {
+                            // Skip locked items
+                        }
+                    }
+                }
+            }
+        } catch (_e) {
+            // Optional direct trash fallback cleanup
+        } finally {
+            this._closeEnumeratorAsync(fsEnum);
             if (!this._destroyed)
                 this.refresh();
         }
@@ -2731,8 +2860,10 @@ export class AeroDesktopIcons {
                 await this._replaceContentsAsync(targetFile, new Uint8Array(0), cancellable);
 
             if (!this._destroyed) {
+                const newId = `file:${rawName}`;
                 this._selectedIds.clear();
-                this._selectedIds.add(`file:${rawName}`);
+                this._selectedIds.add(newId);
+                this._pendingRenameItemId = newId;
                 this.refresh();
             }
         } catch (e) {
@@ -3376,6 +3507,7 @@ export class AeroDesktopIcons {
             entries.push({ sep: true });
             entries.push({
                 label: this._t('desktop.emptyTrash'),
+                disabled: this._trashCount === 0,
                 onClick: () => this._emptyTrash(),
             });
         } else if (item.id === 'sys:computer') {
@@ -3403,7 +3535,7 @@ export class AeroDesktopIcons {
             entries.push({ sep: true });
             entries.push({
                 label: this._t('desktop.rename'),
-                onClick: () => this._openRenameDialog(item),
+                onClick: () => this._startInlineRename(item),
             });
             entries.push({
                 label: this._t('desktop.delete'),
@@ -3423,9 +3555,409 @@ export class AeroDesktopIcons {
         this._showContextMenuAt(entries, stageX, stageY);
     }
 
-    // === Rename Dialog (Preserves Dragged Slot!) ===
+    // === External Drag-and-Drop Onto Desktop (XDND / Meta.Dnd + ShellBridge) ===
+
+    _hasDndUriListMime() {
+        try {
+            const selection = global.display?.get_selection?.();
+            if (!selection || typeof selection.get_mimetypes !== 'function')
+                return false;
+            const mimes = selection.get_mimetypes(Meta.SelectionType.SELECTION_DND) || [];
+            return mimes.some(m => {
+                const lower = String(m || '').toLowerCase();
+                return lower === 'text/uri-list' || lower === 'x-special/gnome-copied-files';
+            });
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    _readDndSelectionUriListAsync(cancellable) {
+        return new Promise((resolve) => {
+            try {
+                const selection = global.display?.get_selection?.();
+                if (!selection || typeof selection.transfer_async !== 'function') {
+                    resolve('');
+                    return;
+                }
+                const mimes = typeof selection.get_mimetypes === 'function'
+                    ? (selection.get_mimetypes(Meta.SelectionType.SELECTION_DND) || [])
+                    : [];
+                const mime = mimes.includes('text/uri-list')
+                    ? 'text/uri-list'
+                    : (mimes.includes('x-special/gnome-copied-files') ? 'x-special/gnome-copied-files' : '');
+                if (!mime) {
+                    resolve('');
+                    return;
+                }
+                const outStream = Gio.MemoryOutputStream.new_resizable();
+                selection.transfer_async(
+                    Meta.SelectionType.SELECTION_DND,
+                    mime,
+                    -1,
+                    outStream,
+                    cancellable || null,
+                    (_sel, res) => {
+                        try {
+                            selection.transfer_finish(res);
+                            outStream.close(null);
+                            const bytes = outStream.steal_as_bytes();
+                            const data = bytes?.get_data?.();
+                            resolve(data ? new TextDecoder('utf-8').decode(data) : '');
+                        } catch (_e) {
+                            resolve('');
+                        }
+                    }
+                );
+            } catch (_e) {
+                resolve('');
+            }
+        });
+    }
+
+    _parseExternalDropUris(rawUris) {
+        const lines = [];
+        if (Array.isArray(rawUris)) {
+            for (const entry of rawUris) {
+                if (typeof entry === 'string') {
+                    for (const part of entry.split(/\r?\n/)) {
+                        const trimmed = part.trim();
+                        if (trimmed && !trimmed.startsWith('#'))
+                            lines.push(trimmed);
+                    }
+                }
+            }
+        } else if (typeof rawUris === 'string') {
+            for (const part of rawUris.split(/\r?\n/)) {
+                const trimmed = part.trim();
+                if (trimmed && !trimmed.startsWith('#'))
+                    lines.push(trimmed);
+            }
+        }
+
+        const files = [];
+        const seen = new Set();
+        for (const line of lines) {
+            let file = null;
+            if (line.startsWith('file://')) {
+                try {
+                    file = Gio.File.new_for_uri(line);
+                } catch (_e) {
+                    file = null;
+                }
+            } else if (line.startsWith('/')) {
+                file = Gio.File.new_for_path(line);
+            }
+            const path = file?.get_path?.();
+            if (file && path && !seen.has(path) && GLib.file_test(path, GLib.FileTest.EXISTS)) {
+                seen.add(path);
+                files.push(file);
+            }
+        }
+        return files;
+    }
+
+    _updateExternalDropPreview(stageX, stageY) {
+        if (!this._layer || this._destroyed)
+            return;
+        const target = this._findDropTargetAt(stageX, stageY, new Set());
+        if (target) {
+            this._setDropTargetHighlight(target.id);
+            this._snapPreviewActor?.hide();
+            return;
+        }
+        this._setDropTargetHighlight(null);
+        const tileMinH = this._grid.metrics.tileMinH || this._grid.metrics.tileH;
+        const lx = Math.max(PAD_X, stageX - this._workArea.x - this._grid.metrics.tileW / 2);
+        const ly = Math.max(PAD_Y, stageY - this._workArea.y - tileMinH / 2);
+        const desiredCell = this._pixelsToCell(lx, ly);
+        const occupied = this._buildOccupiedSetExcluding([]);
+        const slot = this._findNearestFreeCell(desiredCell.col, desiredCell.row, occupied);
+        const px = this._cellToPixels(slot.col, slot.row);
+        if (this._snapPreviewActor) {
+            this._snapPreviewActor.set_position(px.x, px.y);
+            this._snapPreviewActor.set_size(this._grid.metrics.tileW, tileMinH);
+            this._snapPreviewActor.show();
+        }
+    }
+
+    _createDesktopDropDelegate() {
+        return {
+            handleDragOver: (source, _actor, x, y, _time) => {
+                if (this._destroyed || !this._settings.get_boolean('enable-desktop-icons'))
+                    return DND.DragMotionResult.NO_DROP;
+                const hasUris = Boolean(
+                    source?.uris?.length ||
+                    source?.uriList ||
+                    this._externalDragActive ||
+                    this._hasDndUriListMime()
+                );
+                if (!hasUris)
+                    return DND.DragMotionResult.CONTINUE;
+                const stageX = this._workArea.x + x;
+                const stageY = this._workArea.y + y;
+                this._updateExternalDropPreview(stageX, stageY);
+                const [, , mods] = global.get_pointer?.() || [0, 0, 0];
+                const isMove = Boolean(mods & Clutter.ModifierType.SHIFT_MASK);
+                return isMove ? DND.DragMotionResult.MOVE_DROP : DND.DragMotionResult.COPY_DROP;
+            },
+            acceptDrop: (source, _actor, x, y, _time) => {
+                this._snapPreviewActor?.hide();
+                this._setDropTargetHighlight(null);
+                this._externalDragActive = false;
+                if (this._destroyed || !this._settings.get_boolean('enable-desktop-icons'))
+                    return false;
+                const stageX = this._workArea.x + x;
+                const stageY = this._workArea.y + y;
+                const [, , mods] = global.get_pointer?.() || [0, 0, 0];
+                const mode = (mods & Clutter.ModifierType.SHIFT_MASK) ? 'move' : 'copy';
+                this._lastExternalDropUs = GLib.get_monotonic_time();
+
+                if (source?.uris?.length || source?.uriList) {
+                    return this.handleExternalUriDrop(source.uris || source.uriList, stageX, stageY, mode);
+                }
+
+                this._readDndSelectionUriListAsync(this._ioCancellable).then((raw) => {
+                    if (!this._destroyed && raw)
+                        this.handleExternalUriDrop(raw, stageX, stageY, mode);
+                }).catch((e) => {
+                    if (!this._isCancelledError(e))
+                        logError(e, '[Aero7-Glass] Failed reading external text/uri-list drop');
+                });
+                return true;
+            },
+        };
+    }
+
+    _onMetaDndDrop() {
+        if (this._destroyed || !this._settings.get_boolean('enable-desktop-icons'))
+            return;
+        const nowUs = GLib.get_monotonic_time();
+        if (nowUs - this._lastExternalDropUs < 250000)
+            return;
+        if (!this._hasDndUriListMime())
+            return;
+        const [px, py, mods] = global.get_pointer?.() || [-1, -1, 0];
+        // Only handle if pointer is over the desktop layer (not over a normal application window)
+        try {
+            const picked = global.stage?.get_actor_at_pos?.(Clutter.PickMode.REACTIVE, px, py);
+            if (!picked || !this._layer || (picked !== this._layer && !this._layer.contains(picked)))
+                return;
+        } catch (_e) {
+            return;
+        }
+        const mode = (mods & Clutter.ModifierType.SHIFT_MASK) ? 'move' : 'copy';
+        this._lastExternalDropUs = nowUs;
+        this._snapPreviewActor?.hide();
+        this._setDropTargetHighlight(null);
+        this._externalDragActive = false;
+
+        this._readDndSelectionUriListAsync(this._ioCancellable).then((raw) => {
+            if (!this._destroyed && raw)
+                this.handleExternalUriDrop(raw, px, py, mode);
+        }).catch((e) => {
+            if (!this._isCancelledError(e))
+                logError(e, '[Aero7-Glass] Failed reading Meta.Dnd text/uri-list drop');
+        });
+    }
+
+    handleExternalUriDrop(uris, stageX = -1, stageY = -1, mode = 'copy') {
+        if (this._destroyed || !this._settings.get_boolean('enable-desktop-icons'))
+            return false;
+        const files = this._parseExternalDropUris(uris);
+        if (files.length === 0)
+            return false;
+
+        let dropX = Number(stageX);
+        let dropY = Number(stageY);
+        if (!Number.isFinite(dropX) || !Number.isFinite(dropY) || dropX < 0 || dropY < 0) {
+            const [px, py] = global.get_pointer?.() || [this._workArea.x + 64, this._workArea.y + 64];
+            dropX = px;
+            dropY = py;
+        }
+
+        const dropMode = mode === 'move' ? 'move' : 'copy';
+        this._dropExternalFilesAsync(files, dropX, dropY, dropMode).catch((e) => {
+            if (!this._isCancelledError(e))
+                logError(e, '[Aero7-Glass] Failed dropping external files onto Desktop');
+        });
+        return true;
+    }
+
+    async _dropExternalFilesAsync(files, dropStageX, dropStageY, mode = 'copy') {
+        const cancellable = this._ioCancellable;
+        if (this._destroyed || cancellable?.is_cancelled?.())
+            return;
+
+        const target = this._findDropTargetAt(dropStageX, dropStageY, new Set());
+        if (target?.id === 'sys:trash') {
+            for (const srcFile of files) {
+                if (this._destroyed || cancellable?.is_cancelled?.())
+                    return;
+                try {
+                    await this._trashFileAsync(srcFile, cancellable);
+                } catch (e) {
+                    if (this._isCancelledError(e))
+                        return;
+                }
+            }
+            if (!this._destroyed)
+                this.refresh();
+            return;
+        }
+
+        if (target && target.kind === 'file' && target.isDir && target.path) {
+            for (const srcFile of files) {
+                if (this._destroyed || cancellable?.is_cancelled?.())
+                    return;
+                const srcPath = srcFile.get_path();
+                if (!srcPath || srcPath === target.path)
+                    continue;
+                const baseName = GLib.path_get_basename(srcPath);
+                if (!baseName)
+                    continue;
+                const dstPath = this._uniqueChildPath(target.path, baseName);
+                const dstFile = Gio.File.new_for_path(dstPath);
+                try {
+                    if (mode === 'move')
+                        await this._moveFileAsync(srcFile, dstFile, cancellable);
+                    else
+                        await this._copyRecursiveAsync(srcFile, dstFile, cancellable);
+                } catch (e) {
+                    if (this._isCancelledError(e))
+                        return;
+                }
+            }
+            if (!this._destroyed)
+                this.refresh();
+            return;
+        }
+
+        GLib.mkdir_with_parents(this._desktopDirPath, 0o755);
+        const tileMinH = this._grid.metrics.tileMinH || this._grid.metrics.tileH;
+        const lx = Math.max(PAD_X, dropStageX - this._workArea.x - this._grid.metrics.tileW / 2);
+        const ly = Math.max(PAD_Y, dropStageY - this._workArea.y - tileMinH / 2);
+        const desiredCell = this._pixelsToCell(lx, ly);
+        const occupied = this._buildOccupiedSetExcluding([]);
+        const droppedIds = [];
+
+        for (const srcFile of files) {
+            if (this._destroyed || cancellable?.is_cancelled?.())
+                return;
+            const srcPath = srcFile.get_path();
+            if (!srcPath)
+                continue;
+            const baseName = GLib.path_get_basename(srcPath);
+            if (!baseName)
+                continue;
+
+            const srcParent = GLib.path_get_dirname(srcPath);
+            const alreadyOnDesktop = srcParent === this._desktopDirPath;
+
+            const slot = this._findNearestFreeCell(desiredCell.col, desiredCell.row, occupied);
+            occupied.add(`${slot.col},${slot.row}`);
+            const px = this._cellToPixels(slot.col, slot.row);
+
+            if (alreadyOnDesktop && mode === 'move') {
+                const existingId = `file:${baseName}`;
+                this._positions[existingId] = { col: slot.col, row: slot.row, x: px.x, y: px.y };
+                droppedIds.push(existingId);
+                continue;
+            }
+
+            const dstPath = this._uniqueChildPath(this._desktopDirPath, baseName);
+            const rawName = GLib.path_get_basename(dstPath);
+            const dstFile = Gio.File.new_for_path(dstPath);
+            this._positions[`file:${rawName}`] = { col: slot.col, row: slot.row, x: px.x, y: px.y };
+
+            try {
+                if (mode === 'move') {
+                    try {
+                        await this._moveFileAsync(srcFile, dstFile, cancellable);
+                    } catch (moveErr) {
+                        if (this._isCancelledError(moveErr))
+                            return;
+                        const copied = await this._copyRecursiveAsync(srcFile, dstFile, cancellable);
+                        if (copied) {
+                            try { await this._deleteFileAsync(srcFile, cancellable); } catch (_e) { /* keep safe */ }
+                        }
+                    }
+                } else {
+                    await this._copyRecursiveAsync(srcFile, dstFile, cancellable);
+                }
+                droppedIds.push(`file:${rawName}`);
+            } catch (e) {
+                if (this._isCancelledError(e))
+                    return;
+                delete this._positions[`file:${rawName}`];
+                logError(e, `[Aero7-Glass] Failed dropping ${srcPath} onto Desktop`);
+            }
+        }
+
+        if (droppedIds.length > 0 && !this._destroyed) {
+            this._savePositions();
+            this._selectedIds.clear();
+            for (const id of droppedIds)
+                this._selectedIds.add(id);
+            this.refresh();
+        }
+    }
+
+    // === Inline Label Rename + Off-Screen Modal Fallback (Preserves Dragged Slot!) ===
+
+    _commitItemRename(item, rawText) {
+        const nextName = (rawText || '').trim();
+        if (!nextName || nextName === item.rawName || nextName.includes('/') || nextName === '.' || nextName === '..')
+            return false;
+        const dstPath = GLib.build_filenamev([this._desktopDirPath, nextName]);
+        if (GLib.file_test(dstPath, GLib.FileTest.EXISTS))
+            return false;
+        const src = Gio.File.new_for_path(item.path);
+        const dst = Gio.File.new_for_path(dstPath);
+        const oldPos = this._positions[item.id];
+        this._moveFileAsync(src, dst, this._ioCancellable).then(() => {
+            if (this._destroyed)
+                return;
+            if (oldPos) {
+                this._positions[`file:${nextName}`] = { ...oldPos };
+                delete this._positions[item.id];
+                this._savePositions();
+            }
+            this._selectedIds.clear();
+            this._selectedIds.add(`file:${nextName}`);
+            this.refresh();
+        }).catch((e) => {
+            if (!this._isCancelledError(e))
+                logError(e, `[Aero7-Glass] Failed renaming ${item.rawName} -> ${nextName}`);
+        });
+        return true;
+    }
+
+    _closeInlineRename() {
+        const state = this._inlineRenameState;
+        if (!state)
+            return;
+        this._inlineRenameState = null;
+
+        if (state.focusOutId && state.clutterText && !state.clutterText.is_finalized?.()) {
+            try { state.clutterText.disconnect(state.focusOutId); } catch (_e) { /* ignore */ }
+        }
+        if (state.entryFocusOutId && state.entry && !state.entry.is_finalized?.()) {
+            try { state.entry.disconnect(state.entryFocusOutId); } catch (_e) { /* ignore */ }
+        }
+        if (state.tileLabel && !state.tileLabel.is_finalized?.()) {
+            try { state.tileLabel.opacity = 255; } catch (_e) { /* ignore */ }
+        }
+        if (state.grab) {
+            try { Main.popModal(state.grab); } catch (_e) { /* ignore */ }
+        }
+        if (state.layer && !state.layer.is_finalized?.()) {
+            try { state.layer.destroy(); } catch (_e) { /* ignore */ }
+        }
+    }
 
     _closeRenameDialog() {
+        this._closeInlineRename();
         if (this._renameGrab) {
             try { Main.popModal(this._renameGrab); } catch (_e) { /* ignore */ }
             this._renameGrab = null;
@@ -3434,6 +3966,169 @@ export class AeroDesktopIcons {
             this._renameLayer.destroy();
             this._renameLayer = null;
         }
+    }
+
+    _getInlineLabelRect(tileObj) {
+        if (!tileObj || !tileObj.actor || !tileObj.label)
+            return null;
+        if (tileObj.actor.is_finalized?.() || tileObj.label.is_finalized?.())
+            return null;
+        if (!tileObj.actor.visible || !this._layer?.visible || !this._tilesLayer?.visible)
+            return null;
+        try {
+            const [lx, ly] = tileObj.label.get_transformed_position();
+            const [lw, lh] = tileObj.label.get_transformed_size();
+            const [tx, ty] = tileObj.actor.get_transformed_position();
+            const [tw, th] = tileObj.actor.get_transformed_size();
+            if (!Number.isFinite(lx) || !Number.isFinite(ly) || lw < 12 || lh < 8 || tw < 24 || th < 24)
+                return null;
+            const wa = this._workArea;
+            const onScreen =
+                (tx + tw) > wa.x &&
+                tx < (wa.x + wa.width) &&
+                (ty + th) > wa.y &&
+                ty < (wa.y + wa.height) &&
+                (ly + lh) <= (wa.y + wa.height + 8) &&
+                ly >= (wa.y - 4);
+            if (!onScreen)
+                return null;
+            return {
+                x: lx,
+                y: ly,
+                w: lw,
+                h: lh,
+                centerX: tx + tw / 2,
+                tileW: tw,
+            };
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    _startInlineRename(item) {
+        this._closeRenameDialog();
+        if (!item || item.kind !== 'file' || this._destroyed)
+            return;
+
+        const tileObj = this._tileMap.get(item.id);
+        const rect = this._getInlineLabelRect(tileObj);
+        if (!rect) {
+            // Keep modal fallback only when the tile is off-screen or unmapped
+            this._openRenameDialog(item);
+            return;
+        }
+
+        const wa = this._workArea;
+        const stageW = Math.max(wa.x + wa.width, global.stage?.width || wa.width);
+        const stageH = Math.max(wa.y + wa.height, global.stage?.height || wa.height);
+        const entryW = Math.min(
+            Math.max(96, Math.round(Math.max(rect.w + 18, rect.tileW + 8))),
+            Math.max(96, wa.width - 16)
+        );
+        const entryX = Math.max(
+            wa.x + 2,
+            Math.min(wa.x + wa.width - entryW - 2, Math.round(rect.centerX - entryW / 2))
+        );
+        const entryY = Math.max(
+            wa.y + 2,
+            Math.min(wa.y + wa.height - Math.max(26, Math.round(rect.h) + 6) - 2, Math.round(rect.y - 2))
+        );
+
+        const layer = new St.Widget({
+            x: 0,
+            y: 0,
+            width: stageW,
+            height: stageH,
+            reactive: true,
+        });
+
+        const entry = new St.Entry({
+            style_class: 'aero7-desktop-inline-rename-entry aero7-rename-entry',
+            text: item.rawName,
+            can_focus: true,
+            reactive: true,
+            x: entryX,
+            y: entryY,
+            width: entryW,
+        });
+        layer.add_child(entry);
+
+        const state = {
+            item,
+            tileLabel: tileObj.label,
+            layer,
+            entry,
+            clutterText: entry.clutter_text,
+            grab: null,
+            focusOutId: 0,
+            entryFocusOutId: 0,
+            finished: false,
+            ready: false,
+        };
+        this._inlineRenameState = state;
+
+        const finishInline = (shouldCommit) => {
+            if (state.finished)
+                return;
+            state.finished = true;
+            const rawText = shouldCommit ? (entry.get_text() || '') : '';
+            this._closeInlineRename();
+            if (shouldCommit)
+                this._commitItemRename(item, rawText);
+        };
+
+        layer.connect('button-press-event', (_actor, event) => {
+            const [bx, by] = event.get_coords();
+            const [ex, ey] = entry.get_transformed_position();
+            const [ew, eh] = entry.get_transformed_size();
+            const insideEntry = bx >= ex && bx <= ex + ew && by >= ey && by <= ey + eh;
+            if (!insideEntry) {
+                finishInline(true);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        entry.clutter_text.connect('activate', () => {
+            finishInline(true);
+        });
+        entry.clutter_text.connect('key-press-event', (_a, ev) => {
+            const sym = ev.get_key_symbol();
+            if (sym === Clutter.KEY_Escape) {
+                finishInline(false);
+                return Clutter.EVENT_STOP;
+            }
+            if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter) {
+                finishInline(true);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        tileObj.label.opacity = 0;
+        Main.uiGroup.add_child(layer);
+
+        try {
+            state.grab = Main.pushModal(layer, { actionMode: Shell.ActionMode.POPUP });
+        } catch (_e) {
+            state.grab = null;
+        }
+
+        entry.grab_key_focus();
+        const dotIdx = (!item.isDir && item.rawName.lastIndexOf('.') > 0)
+            ? item.rawName.lastIndexOf('.')
+            : item.rawName.length;
+        entry.clutter_text.set_selection(0, dotIdx);
+        state.ready = true;
+
+        state.focusOutId = entry.clutter_text.connect('key-focus-out', () => {
+            if (state.ready && !state.finished)
+                finishInline(true);
+        });
+        state.entryFocusOutId = entry.connect('key-focus-out', () => {
+            if (state.ready && !state.finished && global.stage?.get_key_focus?.() !== entry.clutter_text)
+                finishInline(true);
+        });
     }
 
     _openRenameDialog(item) {
@@ -3483,31 +4178,9 @@ export class AeroDesktopIcons {
         card.add_child(entry);
 
         const commitRename = () => {
-            const nextName = (entry.get_text() || '').trim();
+            const rawText = entry.get_text() || '';
             this._closeRenameDialog();
-            if (!nextName || nextName === item.rawName || nextName.includes('/'))
-                return;
-            const dstPath = GLib.build_filenamev([this._desktopDirPath, nextName]);
-            if (GLib.file_test(dstPath, GLib.FileTest.EXISTS))
-                return;
-            const src = Gio.File.new_for_path(item.path);
-            const dst = Gio.File.new_for_path(dstPath);
-            const oldPos = this._positions[item.id];
-            this._moveFileAsync(src, dst, this._ioCancellable).then(() => {
-                if (this._destroyed)
-                    return;
-                if (oldPos) {
-                    this._positions[`file:${nextName}`] = { ...oldPos };
-                    delete this._positions[item.id];
-                    this._savePositions();
-                }
-                this._selectedIds.clear();
-                this._selectedIds.add(`file:${nextName}`);
-                this.refresh();
-            }).catch((e) => {
-                if (!this._isCancelledError(e))
-                    logError(e, `[Aero7-Glass] Failed renaming ${item.rawName} -> ${nextName}`);
-            });
+            this._commitItemRename(item, rawText);
         };
 
         const btnRow = new St.BoxLayout({
@@ -3561,6 +4234,11 @@ export class AeroDesktopIcons {
         this._closeRenameDialog();
         this._closeConfirmDialog();
 
+        if (this._pendingRenameIdleId) {
+            GLib.Source.remove(this._pendingRenameIdleId);
+            this._pendingRenameIdleId = 0;
+        }
+        this._pendingRenameItemId = null;
         if (this._refreshTimerId) {
             GLib.Source.remove(this._refreshTimerId);
             this._refreshTimerId = 0;
@@ -3581,12 +4259,17 @@ export class AeroDesktopIcons {
             try { this._trashMonitor.cancel(); } catch (_e) { /* ignore */ }
             this._trashMonitor = null;
         }
+        if (this._trashFsMonitor) {
+            try { this._trashFsMonitor.cancel(); } catch (_e) { /* ignore */ }
+            this._trashFsMonitor = null;
+        }
         for (const [obj, id] of this._signals) {
             try { obj.disconnect(id); } catch (_e) { /* ignore */ }
         }
         this._signals = [];
 
         if (this._layer) {
+            this._layer._delegate = null;
             this._layer.destroy();
             this._layer = null;
         }

@@ -1842,6 +1842,80 @@ export class AeroTaskbarMenuHost {
         this._mountAndPosition(root, glass, monitor, anchorX);
     }
 
+    /**
+     * Authentic Windows 7 Show Desktop sliver right-click menu:
+     * "Show desktop" + checkable "Peek at desktop" bound to GSettings `enable-aero-peek`.
+     */
+    openShowDesktopContextMenu(anchor, targetMonitor = null) {
+        if (this._destroyed)
+            return;
+        if (this._root && this._kind === 'show-desktop-menu') {
+            this.close();
+            return;
+        }
+        this._onBeforeOpen?.();
+        this.close();
+
+        const monitor = resolveFlyoutMonitor(anchor, targetMonitor);
+        if (!monitor)
+            return;
+
+        const { root, glass, body } = this._createMenuShell('show-desktop-menu', monitor, 214);
+
+        const showBtn = new St.Button({
+            style_class: 'aero7-jumplist-item',
+            x_expand: true,
+            child: new St.Label({
+                text: `   ${this._t('taskbar.showDesktopAction')}`,
+                x_align: Clutter.ActorAlign.START,
+            }),
+        });
+        showBtn.connect('clicked', () => {
+            this.close();
+            this._onToggleShowDesktop();
+        });
+        body.add_child(showBtn);
+
+        body.add_child(new St.Widget({ style_class: 'aero7-start-left-sep', x_expand: true }));
+
+        let peekEnabled = true;
+        try {
+            if (isSettingKeyPresent(this._settings, 'enable-aero-peek'))
+                peekEnabled = this._settings.get_boolean('enable-aero-peek');
+        } catch (_e) {
+            peekEnabled = true;
+        }
+        const peekBtn = new St.Button({
+            style_class: peekEnabled ? 'aero7-jumplist-item aero7-jumplist-item-active' : 'aero7-jumplist-item',
+            x_expand: true,
+            child: new St.Label({
+                text: `${peekEnabled ? '✓ ' : '   '}${this._t('taskbar.peekAtDesktop')}`,
+                x_align: Clutter.ActorAlign.START,
+            }),
+        });
+        peekBtn.connect('clicked', () => {
+            this.close();
+            try {
+                if (isSettingKeyPresent(this._settings, 'enable-aero-peek'))
+                    this._settings.set_boolean('enable-aero-peek', !peekEnabled);
+            } catch (_e) {
+                // Ignore when schema key unavailable
+            }
+        });
+        body.add_child(peekBtn);
+
+        root.add_child(body);
+        const [, natW] = root.get_preferred_width(-1);
+        let anchorX = monitor.x + monitor.width - natW - 4;
+        if (anchor && anchor.get_stage?.()) {
+            const [ax] = anchor.get_transformed_position();
+            const [aw] = anchor.get_transformed_size();
+            if (Number.isFinite(ax) && Number.isFinite(aw))
+                anchorX = Math.round(ax + aw - natW);
+        }
+        this._mountAndPosition(root, glass, monitor, anchorX);
+    }
+
     updateSettings() {
         const curLang = getThemeLang(this._settings);
         const langChanged = curLang !== this._lastLang;

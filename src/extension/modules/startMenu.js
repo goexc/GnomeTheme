@@ -52,6 +52,7 @@ const RECENT_APPS_DISPLAY_MAX = 5;
 const SEARCH_FILE_SCAN_LIMIT = 350;
 const WIN7_START_JUMPLIST_HOVER_MS = 380;
 const WIN7_START_JUMPLIST_LEAVE_MS = 260;
+const WIN7_ALL_PROGRAMS_HOVER_MS = 400; // Win7 SPI_GETMENUSHOWDELAY
 
 const CONTROL_PANEL_SEARCH_PAGES = [
     {
@@ -179,6 +180,7 @@ export class AeroStartMenu {
         this._modalCaptureId = 0;
         this._searchEntry = null;
         this._allProgramsBtn = null;
+        this._allProgramsHoverTimer = 0;
         this._avatarFrameBg = null;
         this._userFaceActor = null;
         this._avatarBezelCanvas = null;
@@ -442,9 +444,17 @@ export class AeroStartMenu {
         }
     }
 
+    _clearAllProgramsHoverTimer() {
+        if (this._allProgramsHoverTimer) {
+            GLib.Source.remove(this._allProgramsHoverTimer);
+            this._allProgramsHoverTimer = 0;
+        }
+    }
+
     _destroyPooledMenu() {
         this._pooledValid = false;
         this._pooledMonIndex = -1;
+        this._clearAllProgramsHoverTimer();
         this._closeContextMenu();
         this._cancelAppDrag();
         this._pinnedRows = [];
@@ -580,6 +590,7 @@ export class AeroStartMenu {
         this._showcasePreviewIcon = null;
         this._clearSearchDebounce();
         this._cancelSearchFileScan();
+        this._clearAllProgramsHoverTimer();
         this._searchFileCache = null;
         this._activatableRows = [];
         this._selectedRowIdx = -1;
@@ -1056,18 +1067,54 @@ export class AeroStartMenu {
             style_class: 'aero7-start-all-programs-btn',
             x_expand: true,
             x_align: Clutter.ActorAlign.FILL,
+            track_hover: true,
             child: this._allProgLbl,
         });
-        this._allProgramsBtn.connect('clicked', () => {
+        const applyAllProgramsMode = (nextMode) => {
+            this._clearAllProgramsHoverTimer();
             this._closeContextMenu();
             this._cancelAppDrag();
-            this._showAllPrograms = !this._showAllPrograms;
+            this._showAllPrograms = Boolean(nextMode);
             if (!this._showAllPrograms)
                 this._expandedFolders.clear();
-            this._allProgLbl.text = this._showAllPrograms
-                ? this._t('start.back')
-                : this._t('start.allPrograms');
-            this._populateApps(this._searchEntry.get_text());
+            if (this._allProgLbl) {
+                this._allProgLbl.text = this._showAllPrograms
+                    ? this._t('start.back')
+                    : this._t('start.allPrograms');
+            }
+            this._populateApps(this._searchEntry?.get_text?.() || '');
+        };
+        this._allProgramsBtn.connect('enter-event', () => {
+            this._clearAllProgramsHoverTimer();
+            if (this._destroyed || !this._isOpen || this._showAllPrograms)
+                return Clutter.EVENT_PROPAGATE;
+            if ((this._searchEntry?.get_text?.() || '').trim().length > 0)
+                return Clutter.EVENT_PROPAGATE;
+            this._allProgramsHoverTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, WIN7_ALL_PROGRAMS_HOVER_MS, () => {
+                this._allProgramsHoverTimer = 0;
+                if (
+                    !this._destroyed &&
+                    this._isOpen &&
+                    !this._showAllPrograms &&
+                    this._allProgramsBtn?.hover &&
+                    (this._searchEntry?.get_text?.() || '').trim().length === 0
+                ) {
+                    applyAllProgramsMode(true);
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._allProgramsBtn.connect('leave-event', () => {
+            this._clearAllProgramsHoverTimer();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._allProgramsBtn.connect('notify::hover', () => {
+            if (!this._allProgramsBtn?.hover)
+                this._clearAllProgramsHoverTimer();
+        });
+        this._allProgramsBtn.connect('clicked', () => {
+            applyAllProgramsMode(!this._showAllPrograms);
         });
         leftBody.add_child(this._allProgramsBtn);
         leftPane.add_child(leftBody);
@@ -1104,6 +1151,7 @@ export class AeroStartMenu {
             return Clutter.EVENT_PROPAGATE;
         });
         this._searchEntry.clutter_text.connect('text-changed', () => {
+            this._clearAllProgramsHoverTimer();
             this._clearSearchDebounce();
             const curText = this._searchEntry?.get_text?.() || '';
             if (curText.trim().length === 0) {
@@ -1203,15 +1251,20 @@ export class AeroStartMenu {
         const aeroControlBin = `${home}/.local/bin/aero7-control-panel`;
         const hasAeroControl = GLib.file_test(aeroControlBin, GLib.FileTest.IS_EXECUTABLE);
 
+        const docsPath = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || `${home}/Documents`;
+        const picsPath = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || `${home}/Pictures`;
+        const musicPath = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) || `${home}/Music`;
+        const downloadsPath = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || `${home}/Downloads`;
+
         const places = [
-            { label: userName, uri: this._toFileUri(home), previewIcon: 'user-home' },
-            { label: this._t('start.documents'), uri: this._toFileUri(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) || `${home}/Documents`), previewIcon: 'folder-documents' },
-            { label: this._t('start.pictures'), uri: this._toFileUri(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || `${home}/Pictures`), previewIcon: 'folder-pictures' },
-            { label: this._t('start.music'), uri: this._toFileUri(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) || `${home}/Music`), previewIcon: 'folder-music' },
-            { label: this._t('start.downloads'), uri: this._toFileUri(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) || `${home}/Downloads`), previewIcon: 'folder-download' },
+            { label: userName, uri: this._toFileUri(home), fsPath: home, placeKind: 'user', previewIcon: 'user-home' },
+            { label: this._t('start.documents'), uri: this._toFileUri(docsPath), fsPath: docsPath, placeKind: 'documents', previewIcon: 'folder-documents' },
+            { label: this._t('start.pictures'), uri: this._toFileUri(picsPath), fsPath: picsPath, placeKind: 'pictures', previewIcon: 'folder-pictures' },
+            { label: this._t('start.music'), uri: this._toFileUri(musicPath), fsPath: musicPath, placeKind: 'music', previewIcon: 'folder-music' },
+            { label: this._t('start.downloads'), uri: this._toFileUri(downloadsPath), fsPath: downloadsPath, placeKind: 'downloads', previewIcon: 'folder-download' },
             { sep: true },
-            { label: this._t('start.computer'), uri: hasAeroExplorer ? 'aero7://computer' : 'file:///', previewIcon: 'computer' },
-            { label: this._t('start.network'), uri: hasAeroExplorer ? 'aero7://network' : 'network:///', previewIcon: 'network-workgroup' },
+            { label: this._t('start.computer'), uri: hasAeroExplorer ? 'aero7://computer' : 'file:///', placeKind: 'computer', previewIcon: 'computer' },
+            { label: this._t('start.network'), uri: hasAeroExplorer ? 'aero7://network' : 'network:///', placeKind: 'network', previewIcon: 'network-workgroup' },
             { sep: true },
             hasAeroControl
                 ? { label: this._t('start.controlPanel'), cmd: [aeroControlBin], previewIcon: 'preferences-system' }
@@ -1357,18 +1410,6 @@ export class AeroStartMenu {
                 syncShowcase();
                 repaintPlace();
             });
-            btn.connect('button-press-event', (_actor, event) => {
-                if (event.get_button() === 1) {
-                    placeState.pressed = true;
-                    repaintPlace();
-                }
-                return Clutter.EVENT_PROPAGATE;
-            });
-            btn.connect('button-release-event', () => {
-                placeState.pressed = false;
-                repaintPlace();
-                return Clutter.EVENT_PROPAGATE;
-            });
             const activatePlace = () => {
                 this.close();
                 if (item.uri) {
@@ -1388,6 +1429,22 @@ export class AeroStartMenu {
                         this._spawnArgv(['gnome-terminal']);
                 }
             };
+            btn.connect('button-press-event', (_actor, event) => {
+                const button = event.get_button();
+                if (button === 1) {
+                    placeState.pressed = true;
+                    repaintPlace();
+                } else if (button === 3 && item.placeKind) {
+                    this._openPlaceContextMenu(item, btn, activatePlace, event);
+                    return Clutter.EVENT_STOP;
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
+            btn.connect('button-release-event', () => {
+                placeState.pressed = false;
+                repaintPlace();
+                return Clutter.EVENT_PROPAGATE;
+            });
             btn._aeroActivate = activatePlace;
             btn.connect('clicked', activatePlace);
             this._placeButtons.push(btn);
@@ -3402,12 +3459,12 @@ export class AeroStartMenu {
         try {
             const aeroExplorerBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-explorer']);
             if (GLib.file_test(aeroExplorerBin, GLib.FileTest.IS_EXECUTABLE)) {
-                GLib.spawn_async(null, [aeroExplorerBin, dirPath], null, GLib.SpawnFlags.DEFAULT, null);
+                GLib.spawn_async(null, [aeroExplorerBin, '--select', targetPath], null, GLib.SpawnFlags.DEFAULT, null);
                 return true;
             }
             const pathExplorer = GLib.find_program_in_path('aero7-explorer');
             if (pathExplorer) {
-                GLib.spawn_async(null, [pathExplorer, dirPath], null, GLib.SpawnFlags.DEFAULT, null);
+                GLib.spawn_async(null, [pathExplorer, '--select', targetPath], null, GLib.SpawnFlags.DEFAULT, null);
                 return true;
             }
             Gio.AppInfo.launch_default_for_uri(this._toFileUri(dirPath), null);
@@ -3495,77 +3552,15 @@ export class AeroStartMenu {
         }
     }
 
-    _openAppContextMenu(app, anchorBtn, event = null) {
-        if (!app)
-            return;
+    _showStartContextMenu(entries, anchorBtn, event = null) {
         this._closeContextMenu();
         this._closePowerMenu();
         this._cancelAppDrag();
-
-        const appId = app.get_id?.() || '';
-        const pinnedToStart = appId ? isAppPinnedToStartMenu(this._settings, appId) : false;
-        const pinnedToTaskbar = appId ? Boolean(AppFavorites.getAppFavorites()?.isFavorite?.(appId)) : false;
 
         const menu = new St.BoxLayout({
             style_class: 'aero7-start-ctx-menu',
             orientation: Clutter.Orientation.VERTICAL,
             reactive: true,
-        });
-
-        const entries = [
-            {
-                label: this._t('start.ctxOpen'),
-                primary: true,
-                fn: () => {
-                    this.close();
-                    this._launchApp(app);
-                },
-            },
-            {
-                label: this._t('start.ctxRunAdmin'),
-                fn: () => {
-                    this.close();
-                    this._runAppAsAdmin(app);
-                },
-            },
-        ];
-
-        if (appId) {
-            entries.push({ sep: true });
-            entries.push({
-                label: pinnedToStart ? this._t('start.ctxUnpinStart') : this._t('start.ctxPinStart'),
-                fn: () => {
-                    this._closeContextMenu();
-                    if (pinnedToStart)
-                        unpinAppFromStartMenu(this._settings, appId);
-                    else
-                        pinAppToStartMenu(this._settings, appId);
-                    this._populateApps(this._searchEntry?.get_text?.() || '', true);
-                },
-            });
-            entries.push({
-                label: pinnedToTaskbar ? this._t('start.ctxUnpinTaskbar') : this._t('start.ctxPinTaskbar'),
-                fn: () => {
-                    this._closeContextMenu();
-                    setAppPinnedSilently(appId, !pinnedToTaskbar);
-                },
-            });
-        }
-
-        entries.push({ sep: true });
-        entries.push({
-            label: this._t('start.ctxOpenLocation'),
-            fn: () => {
-                this.close();
-                this._openAppFileLocation(app);
-            },
-        });
-        entries.push({
-            label: this._t('start.ctxProperties'),
-            fn: () => {
-                this.close();
-                this._openAppProperties(app);
-            },
         });
 
         for (const item of entries) {
@@ -3641,6 +3636,166 @@ export class AeroStartMenu {
             duration: 75,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
+    }
+
+    _launchControlPanelPage(page, fallbackArgv = ['gnome-control-center']) {
+        const localBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-control-panel']);
+        if (GLib.file_test(localBin, GLib.FileTest.IS_EXECUTABLE)) {
+            if (this._spawnArgv([localBin, '--page', page]))
+                return true;
+        }
+        const pathBin = GLib.find_program_in_path('aero7-control-panel');
+        if (pathBin && this._spawnArgv([pathBin, '--page', page]))
+            return true;
+        return this._spawnArgv(fallbackArgv);
+    }
+
+    _openPlaceProperties(placeItem) {
+        if (!placeItem)
+            return false;
+        if (placeItem.placeKind === 'computer')
+            return this._launchControlPanelPage('system', ['gnome-control-center', 'system']);
+        if (placeItem.placeKind === 'network')
+            return this._launchControlPanelPage('network', ['gnome-control-center', 'network']);
+        if (placeItem.fsPath) {
+            const localBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-explorer']);
+            if (GLib.file_test(localBin, GLib.FileTest.IS_EXECUTABLE)) {
+                if (this._spawnArgv([localBin, '--properties', placeItem.fsPath]))
+                    return true;
+            }
+            const pathBin = GLib.find_program_in_path('aero7-explorer');
+            if (pathBin && this._spawnArgv([pathBin, '--properties', placeItem.fsPath]))
+                return true;
+            try {
+                Gio.AppInfo.launch_default_for_uri(this._toFileUri(placeItem.fsPath), null);
+                return true;
+            } catch (_e) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    _openComputerManage() {
+        const localTaskmgr = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'aero7-taskmgr']);
+        if (GLib.file_test(localTaskmgr, GLib.FileTest.IS_EXECUTABLE)) {
+            if (this._spawnArgv([localTaskmgr]))
+                return true;
+        }
+        const pathTaskmgr = GLib.find_program_in_path('aero7-taskmgr');
+        if (pathTaskmgr && this._spawnArgv([pathTaskmgr]))
+            return true;
+        return this._launchControlPanelPage('system', ['gnome-system-monitor']);
+    }
+
+    _openPlaceContextMenu(placeItem, anchorBtn, activatePlace, event = null) {
+        if (!placeItem || !placeItem.placeKind)
+            return;
+        const entries = [
+            {
+                label: this._t('start.ctxOpen'),
+                primary: true,
+                fn: () => {
+                    activatePlace?.();
+                },
+            },
+        ];
+
+        if (placeItem.placeKind === 'computer') {
+            entries.push({ sep: true });
+            entries.push({
+                label: this._t('start.ctxManage'),
+                fn: () => {
+                    this.close();
+                    this._openComputerManage();
+                },
+            });
+            entries.push({
+                label: this._t('start.ctxProperties'),
+                fn: () => {
+                    this.close();
+                    this._openPlaceProperties(placeItem);
+                },
+            });
+        } else if (['user', 'documents', 'pictures', 'music', 'downloads', 'network'].includes(placeItem.placeKind)) {
+            entries.push({ sep: true });
+            entries.push({
+                label: this._t('start.ctxProperties'),
+                fn: () => {
+                    this.close();
+                    this._openPlaceProperties(placeItem);
+                },
+            });
+        }
+
+        this._showStartContextMenu(entries, anchorBtn, event);
+    }
+
+    _openAppContextMenu(app, anchorBtn, event = null) {
+        if (!app)
+            return;
+
+        const appId = app.get_id?.() || '';
+        const pinnedToStart = appId ? isAppPinnedToStartMenu(this._settings, appId) : false;
+        const pinnedToTaskbar = appId ? Boolean(AppFavorites.getAppFavorites()?.isFavorite?.(appId)) : false;
+
+        const entries = [
+            {
+                label: this._t('start.ctxOpen'),
+                primary: true,
+                fn: () => {
+                    this.close();
+                    this._launchApp(app);
+                },
+            },
+            {
+                label: this._t('start.ctxRunAdmin'),
+                fn: () => {
+                    this.close();
+                    this._runAppAsAdmin(app);
+                },
+            },
+        ];
+
+        if (appId) {
+            entries.push({ sep: true });
+            entries.push({
+                label: pinnedToStart ? this._t('start.ctxUnpinStart') : this._t('start.ctxPinStart'),
+                fn: () => {
+                    this._closeContextMenu();
+                    if (pinnedToStart)
+                        unpinAppFromStartMenu(this._settings, appId);
+                    else
+                        pinAppToStartMenu(this._settings, appId);
+                    this._populateApps(this._searchEntry?.get_text?.() || '', true);
+                },
+            });
+            entries.push({
+                label: pinnedToTaskbar ? this._t('start.ctxUnpinTaskbar') : this._t('start.ctxPinTaskbar'),
+                fn: () => {
+                    this._closeContextMenu();
+                    setAppPinnedSilently(appId, !pinnedToTaskbar);
+                },
+            });
+        }
+
+        entries.push({ sep: true });
+        entries.push({
+            label: this._t('start.ctxOpenLocation'),
+            fn: () => {
+                this.close();
+                this._openAppFileLocation(app);
+            },
+        });
+        entries.push({
+            label: this._t('start.ctxProperties'),
+            fn: () => {
+                this.close();
+                this._openAppProperties(app);
+            },
+        });
+
+        this._showStartContextMenu(entries, anchorBtn, event);
     }
 
     _beginAppDragCandidate(app, btn, isPinned, event) {
@@ -4935,6 +5090,7 @@ export class AeroStartMenu {
 
     destroy() {
         this._destroyed = true;
+        this._clearAllProgramsHoverTimer();
         this._clearJumpListTimers();
         this._closeInlineJumpList(true);
         this._clearSearchDebounce();

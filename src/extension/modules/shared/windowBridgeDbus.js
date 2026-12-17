@@ -56,6 +56,12 @@ const SHELL_BRIDGE_IFACE_XML = `
     <method name="ListWindowRects">
       <arg type="s" direction="out" name="windowsJson"/>
     </method>
+    <method name="DropFilesOnDesktop">
+      <arg name="uris" type="as" direction="in"/>
+      <arg name="x" type="i" direction="in"/>
+      <arg name="y" type="i" direction="in"/>
+      <arg name="ok" type="b" direction="out"/>
+    </method>
   </interface>
 </node>`;
 
@@ -87,12 +93,15 @@ function _isControllableWindow(win) {
 }
 
 export class AeroShellWindowBridge {
-    constructor(onSkipTaskbarChanged = null, onGlassMarginsChanged = null) {
+    constructor(onSkipTaskbarChanged = null, onGlassMarginsChanged = null, onDesktopDrop = null) {
         this._onSkipTaskbarChanged = typeof onSkipTaskbarChanged === 'function'
             ? onSkipTaskbarChanged
             : null;
         this._onGlassMarginsChanged = typeof onGlassMarginsChanged === 'function'
             ? onGlassMarginsChanged
+            : null;
+        this._onDesktopDrop = typeof onDesktopDrop === 'function'
+            ? onDesktopDrop
             : null;
         this._exportedObject = null;
         this._ownNameId = 0;
@@ -104,6 +113,10 @@ export class AeroShellWindowBridge {
 
     setGlassMarginsCallback(cb) {
         this._onGlassMarginsChanged = typeof cb === 'function' ? cb : null;
+    }
+
+    setDesktopDropCallback(cb) {
+        this._onDesktopDrop = typeof cb === 'function' ? cb : null;
     }
 
     getWindowGlassMargins(win) {
@@ -253,6 +266,8 @@ export class AeroShellWindowBridge {
                 this._handleSetWindowGlassMargins(wmClassOrTitle, top, right, bottom, left),
             ListWindowRects: () =>
                 this._handleListWindowRects(),
+            DropFilesOnDesktop: (uris, x, y) =>
+                this._handleDropFilesOnDesktop(uris, x, y),
         };
 
         try {
@@ -692,6 +707,35 @@ export class AeroShellWindowBridge {
             return JSON.stringify(result);
         } catch (_jsonErr) {
             return '[]';
+        }
+    }
+
+    _handleDropFilesOnDesktop(uris, x, y) {
+        if (this._destroyed || !this._enabled || !this._onDesktopDrop)
+            return false;
+        if (!Array.isArray(uris) || uris.length === 0)
+            return false;
+        const cleanUris = [];
+        for (const raw of uris) {
+            if (cleanUris.length >= 256)
+                break;
+            const s = String(raw ?? '').trim();
+            if (s.length > 0)
+                cleanUris.push(s);
+        }
+        if (cleanUris.length === 0)
+            return false;
+
+        const nx = Math.round(Number(x));
+        const ny = Math.round(Number(y));
+        const safeX = Number.isFinite(nx) && Math.abs(nx) <= MAX_ABS_COORD ? nx : -1;
+        const safeY = Number.isFinite(ny) && Math.abs(ny) <= MAX_ABS_COORD ? ny : -1;
+
+        try {
+            return Boolean(this._onDesktopDrop(cleanUris, safeX, safeY));
+        } catch (err) {
+            logError(err, '[Aero7-Glass] ShellBridge DropFilesOnDesktop failed');
+            return false;
         }
     }
 }

@@ -115,7 +115,8 @@ export default class Aero7GlassExtension extends Extension {
             this._wallpaperSlideshow = new AeroWallpaperSlideshow(this._settings);
             this._windowBridge = new AeroShellWindowBridge(
                 () => this._taskbar?._scheduleRefresh?.(),
-                (win, margins) => this._windowGlass?.setWindowGlassMargins?.(win, margins)
+                (win, margins) => this._windowGlass?.setWindowGlassMargins?.(win, margins),
+                (uris, x, y) => this._desktopIcons?.handleExternalUriDrop?.(uris, x, y) ?? false
             );
             this._windowGlass.setMaximizedChangeCallback(
                 (monIdx, isMax) => this._taskbar?.setMonitorMaximizedState?.(monIdx, isMax)
@@ -427,7 +428,8 @@ export default class Aero7GlassExtension extends Extension {
                 this._wallpaperSlideshow = new AeroWallpaperSlideshow(this._settings);
                 this._windowBridge = new AeroShellWindowBridge(
                     () => this._taskbar?._scheduleRefresh?.(),
-                    (win, margins) => this._windowGlass?.setWindowGlassMargins?.(win, margins)
+                    (win, margins) => this._windowGlass?.setWindowGlassMargins?.(win, margins),
+                    (uris, x, y) => this._desktopIcons?.handleExternalUriDrop?.(uris, x, y) ?? false
                 );
                 this._windowGlass.setMaximizedChangeCallback(
                     (monIdx, isMax) => this._taskbar?.setMonitorMaximizedState?.(monIdx, isMax)

@@ -32,10 +32,12 @@ import {
 } from './logonConstants.js';
 import {
     applyCrispAuroraBackground,
+    clearBackgroundChildBlurs,
     drawCenteredSurface,
     drawNineSliceSurface,
     getSpriteUri,
     loadPngSurface,
+    raiseBackdropActorsTopmost,
 } from './logonSprites.js';
 import {
     buildBottomChrome,
@@ -63,8 +65,10 @@ import {
 } from './logonUserWall.js';
 import {
     buildSubmitButton,
+    dismissErrorState,
     dressAuthPrompt,
     handleAuthPromptKeyPress,
+    mapLogonAuthErrorMessage,
     queueCaretRepaint,
     removeAuthPromptInjections,
     setAuthUiState,
@@ -79,6 +83,7 @@ export {
     _resolveLogonExplicitScale,
     computeLockScreenGlassStyles,
     detectLogonLanguage,
+    mapLogonAuthErrorMessage,
     resolveBrandWatermarkPath,
     resolveLogonSpritePath,
     resolveLogonSpriteUri,
@@ -125,6 +130,7 @@ export class Win7LogonEngine {
 
         // Injected subtrees
         this._backdropActors = [];
+        this._watchedBgGroup = null;
         this._win7IdentityBox = null;
         this._win7AvatarWrap = null;
         this._win7UsernameLabel = null;
@@ -154,6 +160,7 @@ export class Win7LogonEngine {
         this._errorLabel = null;
         this._errorOkBtn = null;
         this._authUiState = 'input';
+        this._refocusEntryOnPrompt = false;
 
         // Corner & bottom chrome
         this._topLeftChrome = null;
@@ -719,9 +726,23 @@ export class Win7LogonEngine {
                 this._toggleA11yMenu(dialog, this._a11yBtn, this._getLayoutMetrics());
                 return Clutter.EVENT_STOP;
             }
-            if (sym === Clutter.KEY_Escape && !this._activePopupKind) {
-                const promptActor = dialog._authPrompt || dialog._promptBox?._authPrompt || this._styledAuthPrompt;
-                return handleAuthPromptKeyPress(this, dialog, promptActor, event);
+            if (!this._activePopupKind) {
+                const isErrorDismissKey =
+                    sym === Clutter.KEY_Return ||
+                    sym === Clutter.KEY_KP_Enter ||
+                    sym === Clutter.KEY_space ||
+                    sym === Clutter.KEY_Escape;
+                if (this._authUiState === 'error' && isErrorDismissKey) {
+                    const promptActor = dialog._authPrompt || dialog._promptBox?._authPrompt || this._styledAuthPrompt;
+                    if (promptActor && !promptActor.is_finalized?.()) {
+                        dismissErrorState(this, promptActor);
+                        return Clutter.EVENT_STOP;
+                    }
+                }
+                if (sym === Clutter.KEY_Escape) {
+                    const promptActor = dialog._authPrompt || dialog._promptBox?._authPrompt || this._styledAuthPrompt;
+                    return handleAuthPromptKeyPress(this, dialog, promptActor, event);
+                }
             }
             return Clutter.EVENT_PROPAGATE;
         };
@@ -740,10 +761,22 @@ export class Win7LogonEngine {
                         this._toggleA11yMenu(dialog, this._a11yBtn, this._getLayoutMetrics());
                         return Clutter.EVENT_STOP;
                     }
+                    if (!this._activePopupKind && this._authUiState === 'error' &&
+                        (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter ||
+                         sym === Clutter.KEY_space || sym === Clutter.KEY_Escape)) {
+                        const promptActor = dialog._authPrompt || dialog._promptBox?._authPrompt || this._styledAuthPrompt;
+                        if (promptActor && !promptActor.is_finalized?.()) {
+                            dismissErrorState(this, promptActor);
+                            return Clutter.EVENT_STOP;
+                        }
+                    }
                 }
                 return Clutter.EVENT_PROPAGATE;
             });
         }
+
+        // Watch bgGroup::child-added to clear blur on hotplugged monitor backgrounds & preserve topmost Z-order
+        this._watchBackgroundGroup(dialog._backgroundGroup);
 
         const promptActor = dialog._authPrompt || dialog._promptBox?._authPrompt || null;
         if (promptActor) {
@@ -759,6 +792,25 @@ export class Win7LogonEngine {
                     Main.panel.visible = false;
             });
         }
+    }
+
+    _watchBackgroundGroup(bgGroup) {
+        if (!bgGroup || bgGroup.is_finalized?.() || this._watchedBgGroup === bgGroup)
+            return;
+        this._watchedBgGroup = bgGroup;
+        this._sub(this._dialogSignals, bgGroup, 'child-added', (_parent, child) => {
+            if (!child || this._injectedActors.has(child))
+                return;
+            clearBackgroundChildBlurs(this, child);
+            raiseBackdropActorsTopmost(this, bgGroup);
+            this._scheduleIdle(() => {
+                if (bgGroup && !bgGroup.is_finalized?.()) {
+                    if (child && !child.is_finalized?.() && !this._injectedActors.has(child))
+                        clearBackgroundChildBlurs(this, child);
+                    raiseBackdropActorsTopmost(this, bgGroup);
+                }
+            });
+        });
     }
 
     _resolveActiveDialog() {
@@ -918,6 +970,8 @@ export class Win7LogonEngine {
 
         this._activeDialog = null;
         this._overlayParent = null;
+        this._watchedBgGroup = null;
+        this._refocusEntryOnPrompt = false;
         this._lastScaleKey = '';
         this._renderedIdentityKey = '';
         this._switchingUser = false;

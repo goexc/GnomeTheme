@@ -214,7 +214,7 @@ const AERO_GLASS_FRAGMENT_SHADER = `
         vec4 bg = (useBlur > 0.5) ? texture2D(tex, uv) : vec4(0.0);
         vec3 blurredBg = (useBlur > 0.5)
             ? ((bg.a > 0.001) ? clamp(bg.rgb / bg.a, 0.0, 1.0) : bg.rgb)
-            : vec3(0.32);
+            : vec3(0.76, 0.80, 0.85);
         float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
         vec3 chroma = vec3(u_tint_r, u_tint_g, u_tint_b);
         vec3 afterglow = vec3(u_after_r, u_after_g, u_after_b);
@@ -372,7 +372,7 @@ const AERO_WINDOW_GLASS_FRAGMENT_SHADER = `
         vec4 bg = (useBlur > 0.5) ? texture2D(tex, uv) : vec4(0.0);
         vec3 blurredBg = (useBlur > 0.5)
             ? ((bg.a > 0.001) ? clamp(bg.rgb / bg.a, 0.0, 1.0) : bg.rgb)
-            : vec3(0.36);
+            : vec3(0.84, 0.87, 0.91);
         float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
         vec3 chroma = vec3(u_tint_r, u_tint_g, u_tint_b);
         vec3 afterglow = vec3(u_after_r, u_after_g, u_after_b);
@@ -1147,6 +1147,7 @@ export function createGlassBackdrop(options = {}) {
     let curTintHex = tintHex;
     let curOpacity = opacity;
     let curBlurRadius = blurRadius;
+    let curBrightness = brightness;
     let curRadius = radius;
     let curTopOnly = Boolean(topOnly);
     let curTransparent = Boolean(transparent);
@@ -1181,13 +1182,8 @@ export function createGlassBackdrop(options = {}) {
     });
 
     const initEffBlur = curTransparent ? curBlurRadius : 0;
-    const blurEffect = new Shell.BlurEffect({
-        mode: Shell.BlurMode.BACKGROUND,
-        radius: initEffBlur,
-        brightness,
-    });
-    blurEffect.enabled = initEffBlur > 0;
-    blurLayer.add_effect_with_name('aero7-bg-blur', blurEffect);
+    let blurEffect = null;
+    let shaderAttached = false;
     container.add_child(blurLayer);
 
     // M16.5: Optional static pre-blurred wallpaper backdrop layer for clean desktop idle state.
@@ -1221,6 +1217,59 @@ export function createGlassBackdrop(options = {}) {
 
     let sheenLayer = blurLayer;
     let shaderEffect = null;
+
+    const detachBlurEffect = () => {
+        if (!blurEffect)
+            return;
+        try {
+            blurEffect.enabled = false;
+            if (!blurLayer.is_finalized?.())
+                blurLayer.remove_effect(blurEffect);
+        } catch (_e) {
+            // Already detached
+        }
+        blurEffect = null;
+    };
+
+    const ensureBlurEffectAttached = (effBlur) => {
+        if (effBlur <= 0 || blurLayer.is_finalized?.())
+            return;
+        if (!blurEffect) {
+            // Preserve strict [blur, shader] pipeline order when lazily attaching blur
+            if (shaderEffect && shaderAttached) {
+                try {
+                    blurLayer.remove_effect(shaderEffect);
+                } catch (_e) {
+                    // Ignore
+                }
+                shaderAttached = false;
+            }
+            blurEffect = new Shell.BlurEffect({
+                mode: Shell.BlurMode.BACKGROUND,
+                radius: effBlur,
+                brightness: curBrightness,
+            });
+            blurEffect.enabled = true;
+            blurLayer.add_effect_with_name('aero7-bg-blur', blurEffect);
+            if (shaderEffect && !shaderAttached) {
+                blurLayer.add_effect_with_name('aero7-glass-shader', shaderEffect);
+                shaderAttached = true;
+                shaderEffect.invalidateMetrics?.();
+            }
+        } else {
+            if (blurEffect.radius !== effBlur)
+                blurEffect.radius = effBlur;
+            if (blurEffect.brightness !== curBrightness)
+                blurEffect.brightness = curBrightness;
+            if (!blurEffect.enabled)
+                blurEffect.enabled = true;
+        }
+    };
+
+    // Only instantiate and attach Shell.BlurEffect when transparency & blur are active
+    if (initEffBlur > 0)
+        ensureBlurEffectAttached(initEffBlur);
+
     try {
         shaderEffect = new AeroGlassShaderEffect({
             tintHex: curTintHex,
@@ -1237,6 +1286,7 @@ export function createGlassBackdrop(options = {}) {
             verticalFade,
         });
         blurLayer.add_effect_with_name('aero7-glass-shader', shaderEffect);
+        shaderAttached = true;
     } catch (e) {
         logError(e, '[Aero7-Glass] GLSL shader unavailable, using CSS glass fallback');
         const rgb = hexToRgbNormalized(curTintHex);
@@ -1258,7 +1308,17 @@ export function createGlassBackdrop(options = {}) {
             return;
         const effBlur = curTransparent ? curBlurRadius : 0;
         const useStatic = staticMode && !suspended && effBlur > 0 && staticClip && !staticClip.is_finalized?.();
-        blurEffect.enabled = !suspended && !useStatic && effBlur > 0;
+        if (effBlur <= 0) {
+            detachBlurEffect();
+        } else if (!suspended && !useStatic) {
+            ensureBlurEffectAttached(effBlur);
+        } else if (blurEffect) {
+            try {
+                blurEffect.enabled = false;
+            } catch (_e) {
+                // Ignore
+            }
+        }
         if (staticBlurEffect && staticClip && !staticClip.is_finalized?.()) {
             staticBlurEffect.radius = effBlur;
             staticBlurEffect.enabled = useStatic;
@@ -1369,16 +1429,17 @@ export function createGlassBackdrop(options = {}) {
             curTransparent = Boolean(next.transparent);
 
         const effBlur = curTransparent ? curBlurRadius : 0;
+        if (next.brightness !== undefined) {
+            curBrightness = next.brightness;
+            if (blurEffect)
+                blurEffect.brightness = curBrightness;
+            if (staticBlurEffect)
+                staticBlurEffect.brightness = curBrightness;
+        }
         if (next.blurRadius !== undefined || next.transparent !== undefined) {
-            blurEffect.radius = effBlur;
             if (effBlur <= 0 && staticMode)
                 clearStaticWallpaper();
             applySuspension();
-        }
-        if (next.brightness !== undefined) {
-            blurEffect.brightness = next.brightness;
-            if (staticBlurEffect)
-                staticBlurEffect.brightness = next.brightness;
         }
         if (next.radius !== undefined || next.topOnly !== undefined)
             blurLayer.style = `background-color: rgba(255, 255, 255, 0.02); ${buildRadiusCss(curRadius, curTopOnly)}`.trim();
@@ -1408,11 +1469,14 @@ export function createGlassBackdrop(options = {}) {
         destroyed = true;
         clearStaticWallpaper();
         try {
-            blurEffect.enabled = false;
+            if (blurEffect)
+                blurEffect.enabled = false;
+            blurEffect = null;
             if (shaderEffect) {
                 shaderEffect.enabled = false;
                 shaderEffect.destroy?.();
             }
+            shaderAttached = false;
             blurLayer.clear_effects?.();
         } catch (_e) {
             // Actor or effects already disposed
@@ -1423,7 +1487,7 @@ export function createGlassBackdrop(options = {}) {
         actor: container,
         blurLayer,
         sheenLayer,
-        blurEffect,
+        get blurEffect() { return blurEffect; },
         shaderEffect,
         updateGlass,
         setSuspended,

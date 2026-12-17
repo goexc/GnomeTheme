@@ -844,6 +844,55 @@ export function syncCapsLockBalloon(engine, authPrompt) {
     // causes zero vertical shift of the Switch User button.
 }
 
+const GENERIC_PAM_FAILURE_PATTERNS = [
+    /^sorry,\s*password\s+authentication\s+didn['\u2019]t\s+work\.?(?:\s+please\s+try\s+again\.?)?$/i,
+    /^sorry,\s*that\s+didn['\u2019]t\s+work\.?(?:\s+please\s+try\s+again\.?)?$/i,
+    /^authentication\s+(?:failure|error|failed)\.?$/i,
+    /^incorrect\s+password\.?$/i,
+    /^password\s+authentication\s+(?:failed|error|didn['\u2019]t\s+work)\.?$/i,
+];
+
+const ACCOUNT_POLICY_PRESERVE_RE = /\b(lock(?:ed|out)?|expir(?:ed|es|ation)|disabled|revoked|change\s+your\s+password|must\s+change|too\s+many|account\s+(?:has|is))\b/i;
+
+export function mapLogonAuthErrorMessage(engine, rawMsg) {
+    const text = String(rawMsg ?? '').trim();
+    if (!text)
+        return engine._t('authFailed');
+    if (ACCOUNT_POLICY_PRESERVE_RE.test(text))
+        return text;
+    if (GENERIC_PAM_FAILURE_PATTERNS.some(re => re.test(text)))
+        return engine._t('authFailed');
+    if (/password\s+authentication\s+didn['\u2019]t\s+work|authentication\s+failure|authentication\s+error/i.test(text))
+        return engine._t('authFailed');
+    return text;
+}
+
+function refocusPasswordEntry(engine, authPrompt) {
+    if (!authPrompt || authPrompt.is_finalized?.() || engine._authUiState !== 'input')
+        return;
+    if (engine._mode === 'gdm' && engine._gdmOtherUserMode) {
+        const target = engine._otherUserNameEntry?.text
+            ? engine._otherUserPassEntry
+            : engine._otherUserNameEntry;
+        if (target && !target.is_finalized?.()) {
+            target.reactive = true;
+            target.grab_key_focus?.();
+            startCaretBlink(engine, target);
+            queueCaretRepaint(engine, target);
+        }
+        syncCapsLockBalloon(engine, authPrompt);
+        return;
+    }
+    const entry = authPrompt._passwordEntry || authPrompt._entry;
+    if (entry && !entry.is_finalized?.()) {
+        entry.reactive = true;
+        entry.grab_key_focus?.();
+        startCaretBlink(engine, entry);
+        queueCaretRepaint(engine, entry);
+    }
+    syncCapsLockBalloon(engine, authPrompt);
+}
+
 export function setAuthUiState(engine, authPrompt, nextState, errorText = null) {
     if (!authPrompt || authPrompt.is_finalized?.())
         return;
@@ -924,7 +973,7 @@ export function setAuthUiState(engine, authPrompt, nextState, errorText = null) 
         engine._errorBox.visible = showError;
         if (showError) {
             if (engine._errorLabel && !engine._errorLabel.is_finalized?.())
-                engine._errorLabel.set_text(errorText || engine._t('authFailed'));
+                engine._errorLabel.set_text(mapLogonAuthErrorMessage(engine, errorText));
             engine._scheduleIdle(() => {
                 if (engine._authUiState === 'error' && engine._errorOkBtn && !engine._errorOkBtn.is_finalized?.())
                     engine._errorOkBtn.grab_key_focus?.();
@@ -963,13 +1012,19 @@ export function handleAuthPromptKeyPress(engine, dialog, authPrompt, event) {
     if (!event || engine._activePopupKind)
         return Clutter.EVENT_PROPAGATE;
     const sym = event.get_key_symbol();
-    if (sym !== Clutter.KEY_Escape)
-        return Clutter.EVENT_PROPAGATE;
 
-    if (engine._authUiState === 'error' && authPrompt && !authPrompt.is_finalized?.()) {
+    const isErrorDismissKey =
+        sym === Clutter.KEY_Return ||
+        sym === Clutter.KEY_KP_Enter ||
+        sym === Clutter.KEY_space ||
+        sym === Clutter.KEY_Escape;
+    if (engine._authUiState === 'error' && isErrorDismissKey && authPrompt && !authPrompt.is_finalized?.()) {
         dismissErrorState(engine, authPrompt);
         return Clutter.EVENT_STOP;
     }
+
+    if (sym !== Clutter.KEY_Escape)
+        return Clutter.EVENT_PROPAGATE;
 
     if (engine._mode === 'gdm' &&
         authPrompt && !authPrompt.is_finalized?.() &&
@@ -993,6 +1048,7 @@ export function dismissErrorState(engine, authPrompt) {
     if (!authPrompt || authPrompt.is_finalized?.())
         return;
     engine._pendingOtherUserPassword = null;
+    engine._refocusEntryOnPrompt = true;
     try {
         if (authPrompt._message && !authPrompt._message.is_finalized?.()) {
             authPrompt._message.opacity = 0;
@@ -1051,13 +1107,16 @@ export function dismissErrorState(engine, authPrompt) {
             if (targetUser)
                 authPrompt.begin({ userName: targetUser });
         }
-        const entry = authPrompt._entry || authPrompt._passwordEntry;
+        const entry = authPrompt._passwordEntry || authPrompt._entry;
         if (entry && !entry.is_finalized?.()) {
             entry.text = '';
             entry.reactive = true;
-            entry.grab_key_focus?.();
         }
-        syncCapsLockBalloon(engine, authPrompt);
+        refocusPasswordEntry(engine, authPrompt);
+        engine._scheduleIdle(() => {
+            if (engine._authUiState === 'input')
+                refocusPasswordEntry(engine, authPrompt);
+        });
     } catch (err) {
         _logOnce('refocus-after-err', err, 'Failed to refocus entry after error OK');
     }
@@ -1081,7 +1140,7 @@ export function syncAuthPromptState(engine, authPrompt) {
     const msgText = (msg && !msg.is_finalized?.() ? String(msg.text || '').trim() : '');
     const msgVisible = Boolean(msg && !msg.is_finalized?.() && msg.opacity > 0);
     if ((hasErrClass && msgText && msgVisible) || status === AUTH_STATUS.VERIFICATION_FAILED) {
-        setAuthUiState(engine, authPrompt, 'error', msgText || engine._t('authFailed'));
+        setAuthUiState(engine, authPrompt, 'error', mapLogonAuthErrorMessage(engine, msgText));
         return;
     }
 
@@ -1484,6 +1543,14 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
             return;
         }
         syncAuthPromptState(engine, authPrompt);
+        if (engine._refocusEntryOnPrompt && engine._authUiState === 'input') {
+            engine._refocusEntryOnPrompt = false;
+            refocusPasswordEntry(engine, authPrompt);
+            engine._scheduleIdle(() => {
+                if (engine._authUiState === 'input')
+                    refocusPasswordEntry(engine, authPrompt);
+            });
+        }
     });
     engine._sub(engine._authPromptSignals, authPrompt, 'reset', () => {
         engine._pendingOtherUserPassword = null;
@@ -1548,6 +1615,7 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
 export function removeAuthPromptInjections(engine) {
     stopSpinnerAnimation(engine);
     stopCaretBlink(engine, false);
+    engine._refocusEntryOnPrompt = false;
     const prevPrompt = engine._styledAuthPrompt;
     if (prevPrompt && !prevPrompt.is_finalized?.()) {
         try {

@@ -1801,6 +1801,15 @@ export class AeroTaskbar {
             this._peekManager.endAeroPeek();
             return Clutter.EVENT_PROPAGATE;
         });
+        this._showDesktopBtn.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 3) {
+                this._cancelShowDesktopPeekTimer();
+                this._peekManager.endAeroPeek();
+                this._openShowDesktopContextMenu(this._showDesktopBtn, Main.layoutManager.primaryMonitor);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
         this._showDesktopBtn.connect('clicked', () => {
             this._cancelShowDesktopPeekTimer();
             this._peekManager.endAeroPeek();
@@ -2091,6 +2100,19 @@ export class AeroTaskbar {
                 entry.showDesktopPeekTimer = 0;
             }
             this._peekManager.endAeroPeek();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        showDesktopBtn.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() === 3) {
+                if (entry.showDesktopPeekTimer) {
+                    GLib.Source.remove(entry.showDesktopPeekTimer);
+                    entry.showDesktopPeekTimer = 0;
+                }
+                this._peekManager.endAeroPeek();
+                const curMon = Main.layoutManager.monitors?.[entry.monitorIndex] || monitor;
+                this._openShowDesktopContextMenu(showDesktopBtn, curMon);
+                return Clutter.EVENT_STOP;
+            }
             return Clutter.EVENT_PROPAGATE;
         });
         showDesktopBtn.connect('clicked', () => {
@@ -3503,6 +3525,10 @@ export class AeroTaskbar {
 
     _openTrayQuickMenu(kind, anchor, items, targetMonitor = null) {
         this._taskbarMenus?.openTrayQuickMenu(kind, anchor, items, targetMonitor);
+    }
+
+    _openShowDesktopContextMenu(anchor, targetMonitor = null) {
+        this._taskbarMenus?.openShowDesktopContextMenu(anchor, targetMonitor);
     }
 
     _updatePinnedSniTray(summary) {
