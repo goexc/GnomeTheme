@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import cairo
 import gi
@@ -26,7 +26,12 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
-from common.aero7_window import BaseI18n, make_color_icon  # noqa: E402
+from common.aero7_window import (  # noqa: E402
+    Aero7DialogWindow,
+    BaseI18n,
+    make_color_icon,
+    show_aero7_info_dialog,
+)
 from .. import ensure_controlpanel_css  # noqa: E402
 from ..backend.hardware_backend import (  # noqa: E402
     ACCEL_PROFILES,
@@ -38,6 +43,7 @@ from ..backend.hardware_backend import (  # noqa: E402
     CUSTOM_CURSOR_THEME_ID,
     DEFAULT_APP_CATEGORIES,
     DEFAULT_RECOMMENDED_TEXT_SCALE,
+    FALLBACK_MIME_ASSOCIATIONS,
     NO_SOUNDS_SCHEME_ID,
     TEXT_SCALE_PRESETS,
     _apply_audio_mute,
@@ -61,14 +67,17 @@ from ..backend.hardware_backend import (  # noqa: E402
     discover_cursor_themes,
     discover_sound_schemes,
     enforce_integer_100_screen_scale,
+    filter_mime_associations,
     find_desktop_file,
     get_active_sound_scheme_summary,
     is_startup_sound_enabled,
     load_gsettings_schema,
+    load_mime_extension_associations,
     make_kelvin_swatch,
     make_monitor_topology_widget,
     make_mouse_diagram_widget,
     play_sound_event_async,
+    query_default_app_for_mime,
     query_gio_mime,
     resolve_curated_text_scale_meta,
     resolve_decoupled_text_scale,
@@ -1890,6 +1899,494 @@ def rebuild_mouse_page(win: Any) -> None:
     pane.append(act_row)
 
 
+_FILE_ASSOC_ITEM_CLS: Any | None = None
+
+
+def _get_file_assoc_item_cls() -> Any:
+    """Lazily define `GObject.Object` item class for Gtk.ColumnView (safe under headless stubs)."""
+    global _FILE_ASSOC_ITEM_CLS
+    if _FILE_ASSOC_ITEM_CLS is not None:
+        return _FILE_ASSOC_ITEM_CLS
+    from gi.repository import GObject as _GObject
+
+    base_cls = getattr(_GObject, "Object", object)
+
+    class _FileAssocItem(base_cls):  # type: ignore[valid-type,misc]
+        __gtype_name__ = "Aero7ControlPanelFileAssocItem"
+
+        def __init__(
+            self,
+            ext: str,
+            mime: str,
+            description: str,
+            default_id: str = "",
+            default_name: str = "",
+            default_icon: str = "application-x-executable",
+        ) -> None:
+            if base_cls is not object:
+                super().__init__()
+            self.ext = ext
+            self.mime = mime
+            self.description = description
+            self.default_id = default_id
+            self.default_name = default_name
+            self.default_icon = default_icon
+
+    _FILE_ASSOC_ITEM_CLS = _FileAssocItem
+    return _FILE_ASSOC_ITEM_CLS
+
+
+class Aero7FileAssociationsDialog(Aero7DialogWindow):
+    """
+    Authentic Windows 7 'Set Associations' native modal dialog (`Default Programs`):
+      - Enumerates per-extension MIME associations from `/usr/share/mime/globs2`
+        (with built-in fallback table for non-Linux hosts)
+      - Live search filter box across extension, MIME type, description, and default app
+      - Displays current `Gio.AppInfo.get_default_for_type(mime)` icon & display name
+      - Working `Change program...` button invoking `common.open_with_dialog.Aero7OpenWithDialog`
+        and applying via `gio mime <mime> <desktop_id>` + `Gio.AppInfo.set_as_default_for_type`
+    """
+
+    def __init__(
+        self,
+        parent: Any,
+        *,
+        on_changed: Callable[[], Any] | None = None,
+        globs2_path: Path | str | None = None,
+    ) -> None:
+        ensure_controlpanel_css()
+        self._cp_win = parent
+        self.i18n = parent.i18n
+        self._on_changed = on_changed
+        self._globs2_path = globs2_path
+        self._all_entries: list[dict[str, str]] = []
+        self._filter_text: str = ""
+        self._selected_entry: dict[str, str] | None = None
+        self._closed: bool = False
+        self._store: Any | None = None
+        self._filter: Any | None = None
+        self._selection: Any | None = None
+        self._listbox: Any | None = None
+        self._lb_row_map: dict[Any, dict[str, str]] = {}
+        t = self.i18n.t
+
+        super().__init__(
+            parent,
+            title=t("defp.assoc_dlg.title"),
+            icon_name="preferences-desktop-default-applications",
+            width=716,
+            height=524,
+            modal=True,
+            resizable=True,
+            white_client=True,
+            close_on_escape=True,
+        )
+        self.add_css_class("cp-file-assoc-dialog")
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.add_css_class("aero7-dialog-body")
+        body.set_vexpand(True)
+
+        # Heading & subtitle
+        hlbl = Gtk.Label(label=t("defp.assoc_dlg.heading"), xalign=0.0)
+        hlbl.add_css_class("cp-page-title")
+        body.append(hlbl)
+
+        slbl = Gtk.Label(label=t("defp.assoc_dlg.subtitle"), xalign=0.0)
+        slbl.add_css_class("cp-page-subtitle")
+        slbl.set_wrap(True)
+        body.append(slbl)
+
+        # Search filter + Change program... command bar
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.search_entry = Gtk.Entry()
+        self.search_entry.set_placeholder_text(t("defp.assoc_dlg.search_placeholder"))
+        self.search_entry.set_hexpand(True)
+        self.search_entry.connect("changed", self._on_search_changed)
+        bar.append(self.search_entry)
+
+        self._lbl_count = Gtk.Label(label=t("defp.assoc_dlg.loading"), xalign=1.0)
+        self._lbl_count.add_css_class("hw-win7-meta-text")
+        bar.append(self._lbl_count)
+
+        self.btn_change = Gtk.Button(label=t("defp.assoc_dlg.btn_change"))
+        self.btn_change.add_css_class("aero7-win7-btn")
+        self.btn_change.set_sensitive(False)
+        self.btn_change.connect("clicked", lambda _b: self._on_change_program())
+        bar.append(self.btn_change)
+        body.append(bar)
+
+        # Sunken Win7 3-column table (ColumnView when available, ListBox fallback)
+        sunken = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        sunken.add_css_class("cp-win7-sunken-list")
+        sunken.set_hexpand(True)
+        sunken.set_vexpand(True)
+
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        sw.set_hexpand(True)
+        sw.set_vexpand(True)
+        sunken.append(sw)
+        body.append(sunken)
+
+        if hasattr(Gtk, "ColumnView") and hasattr(Gtk, "SignalListItemFactory") and hasattr(Gtk, "CustomFilter"):
+            self._build_column_view(sw)
+        else:
+            self._build_listbox_fallback(sw)
+
+        self.client_box.append(body)
+        self.add_footer_buttons(
+            [
+                (t("defp.assoc_dlg.btn_close"), self.close, True),
+            ]
+        )
+        self.connect("close-request", self._on_close_req)
+        self.connect("destroy", self._on_close_req)
+
+        threading.Thread(target=self._load_worker, name="aero7-cp-globs2", daemon=True).start()
+
+    def _on_close_req(self, *_args: Any) -> bool:
+        self._closed = True
+        return False
+
+    def _build_column_view(self, sw: Gtk.ScrolledWindow) -> None:
+        t = self.i18n.t
+        item_cls = _get_file_assoc_item_cls()
+        self._store = Gio.ListStore.new(item_cls)
+        self._filter = Gtk.CustomFilter.new(self._match_item)
+        filter_model = Gtk.FilterListModel(model=self._store, filter=self._filter)
+        self._selection = Gtk.SingleSelection(model=filter_model)
+        self._selection.set_autoselect(False)
+        self._selection.set_can_unselect(True)
+        self._selection.connect("notify::selected-item", self._on_col_selected)
+
+        cv = Gtk.ColumnView(model=self._selection)
+        cv.add_css_class("cp-pkg-view")
+        cv.set_show_column_separators(True)
+        cv.connect("activate", lambda _cv, _pos: self._on_change_program())
+
+        def _make_txt_col(title: str, attr: str, *, fixed_w: int = 0, expand: bool = False) -> Any:
+            fac = Gtk.SignalListItemFactory()
+
+            def _setup(_f: Any, li: Any) -> None:
+                lb = Gtk.Label(xalign=0.0)
+                lb.set_ellipsize(Pango.EllipsizeMode.END)
+                lb.set_margin_start(4)
+                lb.set_margin_end(4)
+                li.set_child(lb)
+
+            def _bind(_f: Any, li: Any, a: str = attr) -> None:
+                it = li.get_item()
+                lb = li.get_child()
+                if it is not None and lb is not None:
+                    lb.set_text(str(getattr(it, a, "")))
+
+            fac.connect("setup", _setup)
+            fac.connect("bind", _bind)
+            col = Gtk.ColumnViewColumn(title=title, factory=fac)
+            if fixed_w > 0:
+                col.set_fixed_width(fixed_w)
+            if expand:
+                col.set_expand(True)
+            col.set_resizable(True)
+            return col
+
+        cv.append_column(_make_txt_col(t("defp.assoc_dlg.col_name"), "ext", fixed_w=108))
+        cv.append_column(_make_txt_col(t("defp.assoc_dlg.col_desc"), "description", expand=True))
+        cv.append_column(_make_txt_col(t("defp.assoc_dlg.col_mime"), "mime", fixed_w=176))
+
+        # Current Default column (16px app icon + app name)
+        f_def = Gtk.SignalListItemFactory()
+
+        def _setup_def(_f: Any, li: Any) -> None:
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            box.set_valign(Gtk.Align.CENTER)
+            box.set_margin_start(4)
+            box.set_margin_end(4)
+            ic = Gtk.Image()
+            ic.set_pixel_size(16)
+            ic.add_css_class("cp-cat-icon")
+            lbl = Gtk.Label(xalign=0.0)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_hexpand(True)
+            box.append(ic)
+            box.append(lbl)
+            li.set_child(box)
+
+        def _bind_def(_f: Any, li: Any) -> None:
+            it = li.get_item()
+            box = li.get_child()
+            if it is None or box is None:
+                return
+            ic = box.get_first_child()
+            lbl = ic.get_next_sibling()
+            if ic is not None:
+                ic.set_from_icon_name(it.default_icon or "application-x-executable")
+            if lbl is not None:
+                lbl.set_text(it.default_name or t("defp.assoc_dlg.unknown_app"))
+
+        f_def.connect("setup", _setup_def)
+        f_def.connect("bind", _bind_def)
+        c_def = Gtk.ColumnViewColumn(title=t("defp.assoc_dlg.col_default"), factory=f_def)
+        c_def.set_fixed_width(186)
+        c_def.set_resizable(True)
+        cv.append_column(c_def)
+        sw.set_child(cv)
+
+    def _build_listbox_fallback(self, sw: Gtk.ScrolledWindow) -> None:
+        lb = Gtk.ListBox()
+        lb.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        lb.connect("row-selected", self._on_lb_selected)
+        lb.connect("row-activated", lambda _l, _r: self._on_change_program())
+        self._listbox = lb
+        sw.set_child(lb)
+
+    def _match_item(self, item: Any, *_args: Any) -> bool:
+        q = self._filter_text.strip().lower()
+        if not q:
+            return True
+        q_nodot = q.lstrip(".")
+        return (
+            q in item.ext.lower()
+            or (bool(q_nodot) and q_nodot in item.ext.lstrip(".").lower())
+            or q in item.mime.lower()
+            or q in item.description.lower()
+            or q in item.default_name.lower()
+            or q in item.default_id.lower()
+        )
+
+    def _on_col_selected(self, sel: Any, _pspec: Any) -> None:
+        it = sel.get_selected_item()
+        if it is None:
+            self._selected_entry = None
+            self.btn_change.set_sensitive(False)
+            return
+        self._selected_entry = {
+            "ext": it.ext,
+            "mime": it.mime,
+            "description": it.description,
+            "default_id": it.default_id,
+            "default_name": it.default_name,
+            "default_icon": it.default_icon,
+        }
+        self.btn_change.set_sensitive(True)
+
+    def _on_lb_selected(self, _lb: Any, row: Any) -> None:
+        ent = self._lb_row_map.get(row) if row is not None else None
+        self._selected_entry = ent
+        self.btn_change.set_sensitive(ent is not None)
+
+    def _on_search_changed(self, entry: Gtk.Entry) -> None:
+        self._filter_text = entry.get_text().strip()
+        if self._filter is not None:
+            self._filter.changed(Gtk.FilterChange.DIFFERENT)
+            self._update_count()
+        elif self._listbox is not None:
+            self._render_listbox_rows()
+
+    def _update_count(self) -> None:
+        total = len(self._all_entries)
+        shown = self._selection.get_n_items() if self._selection is not None else total
+        self._lbl_count.set_text(
+            self.i18n.t("defp.assoc_dlg.count_fmt", shown=shown, total=total)
+        )
+
+    def _render_listbox_rows(self) -> None:
+        if self._listbox is None:
+            return
+        while True:
+            ch = self._listbox.get_first_child()
+            if ch is None:
+                break
+            self._listbox.remove(ch)
+        self._lb_row_map.clear()
+        filtered = filter_mime_associations(self._all_entries, self._filter_text)
+        t = self.i18n.t
+        for ent in filtered[:250]:
+            rbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            rbox.set_margin_top(2)
+            rbox.set_margin_bottom(2)
+            rbox.set_margin_start(6)
+            rbox.set_margin_end(6)
+            e_lbl = Gtk.Label(label=ent["ext"], xalign=0.0)
+            e_lbl.set_size_request(96, -1)
+            m_lbl = Gtk.Label(label=f"{ent['description']} ({ent['mime']})", xalign=0.0)
+            m_lbl.set_hexpand(True)
+            d_lbl = Gtk.Label(label=ent.get("default_name") or t("defp.assoc_dlg.unknown_app"), xalign=0.0)
+            d_lbl.set_size_request(160, -1)
+            rbox.append(e_lbl)
+            rbox.append(m_lbl)
+            rbox.append(d_lbl)
+            row = Gtk.ListBoxRow()
+            row.set_child(rbox)
+            self._lb_row_map[row] = ent
+            self._listbox.append(row)
+        self._lbl_count.set_text(
+            t("defp.assoc_dlg.count_fmt", shown=len(filtered), total=len(self._all_entries))
+        )
+
+    def _load_worker(self) -> None:
+        entries = load_mime_extension_associations(self._globs2_path)
+        mime_cache: dict[str, dict[str, str]] = {}
+        enriched: list[dict[str, str]] = []
+        for ent in entries:
+            if self._closed:
+                return
+            mt = ent["mime"]
+            if mt not in mime_cache:
+                mime_cache[mt] = query_default_app_for_mime(mt)
+            app_meta = mime_cache[mt]
+            enriched.append(
+                {
+                    "ext": ent["ext"],
+                    "mime": mt,
+                    "description": ent["description"],
+                    "default_id": app_meta["id"],
+                    "default_name": app_meta["name"],
+                    "default_icon": app_meta["icon"],
+                }
+            )
+
+        def _populate() -> bool:
+            if self._closed:
+                return False
+            self._all_entries = enriched
+            if self._store is not None:
+                item_cls = _get_file_assoc_item_cls()
+                items = [
+                    item_cls(
+                        ext=e["ext"],
+                        mime=e["mime"],
+                        description=e["description"],
+                        default_id=e["default_id"],
+                        default_name=e["default_name"],
+                        default_icon=e["default_icon"],
+                    )
+                    for e in enriched
+                ]
+                self._store.splice(0, self._store.get_n_items(), items)
+                self._update_count()
+            else:
+                self._render_listbox_rows()
+            return False
+
+        GLib.idle_add(_populate)
+
+    def _refresh_mime_in_model(self, target_mime: str, app_meta: dict[str, str]) -> None:
+        for ent in self._all_entries:
+            if ent["mime"] == target_mime:
+                ent["default_id"] = app_meta["id"]
+                ent["default_name"] = app_meta["name"]
+                ent["default_icon"] = app_meta["icon"]
+
+        if self._store is not None:
+            item_cls = _get_file_assoc_item_cls()
+            n = self._store.get_n_items()
+            for idx in range(n):
+                it = self._store.get_item(idx)
+                if it is not None and it.mime == target_mime:
+                    replacement = item_cls(
+                        ext=it.ext,
+                        mime=it.mime,
+                        description=it.description,
+                        default_id=app_meta["id"],
+                        default_name=app_meta["name"],
+                        default_icon=app_meta["icon"],
+                    )
+                    self._store.splice(idx, 1, [replacement])
+        elif self._listbox is not None:
+            self._render_listbox_rows()
+
+    def _on_change_program(self) -> None:
+        sel = self._selected_entry
+        if not sel:
+            return
+        ext = sel["ext"]
+        mime = sel["mime"]
+
+        from common.open_with_dialog import Aero7OpenWithDialog, _app_info_label
+
+        outer_dlg = self
+
+        class _Aero7AssociateOnlyDialog(Aero7OpenWithDialog):
+            """Subclass of shared Aero7OpenWithDialog that assigns default MIME handler without launching."""
+
+            def _on_ok(self) -> None:
+                app = self._selected_app
+                if app is None:
+                    return
+                desktop_id = ""
+                try:
+                    desktop_id = str(app.get_id() or "")
+                except Exception:
+                    desktop_id = ""
+                app_label = _app_info_label(app)
+
+                def _apply_worker() -> None:
+                    ok = False
+                    if desktop_id and desktop_id.endswith(".desktop"):
+                        ok, _cnt = apply_gio_mime_default((mime,), desktop_id)
+                    try:
+                        if hasattr(app, "set_as_default_for_type"):
+                            if app.set_as_default_for_type(mime):
+                                ok = True
+                    except Exception:
+                        pass
+                    fresh_meta = query_default_app_for_mime(mime)
+                    if not fresh_meta["name"]:
+                        fresh_meta["id"] = desktop_id
+                        fresh_meta["name"] = app_label
+
+                    def _done() -> bool:
+                        if outer_dlg._closed:
+                            return False
+                        if ok:
+                            outer_dlg._refresh_mime_in_model(mime, fresh_meta)
+                            if outer_dlg._on_changed is not None:
+                                try:
+                                    outer_dlg._on_changed()
+                                except Exception:
+                                    pass
+                        else:
+                            t = outer_dlg.i18n.t
+                            show_aero7_info_dialog(
+                                outer_dlg,
+                                title=t("defp.assoc_dlg.title"),
+                                message=t("defp.assoc_dlg.apply_failed", ext=ext, mime=mime),
+                                icon_name="dialog-error",
+                                ok_label=t("reg.dialog_ok"),
+                            )
+                        return False
+
+                    GLib.idle_add(_done)
+
+                threading.Thread(target=_apply_worker, name="aero7-cp-mime-set", daemon=True).start()
+                self.close()
+
+        picker = _Aero7AssociateOnlyDialog(
+            self,
+            f"*{ext}",
+            mime_type=mime,
+            i18n=self.i18n,
+            default_always_use=True,
+        )
+        if picker._chk_always is not None:
+            picker._chk_always.set_active(True)
+            picker._chk_always.set_sensitive(False)
+        picker.present()
+
+
+def open_file_associations_dialog(
+    win: Any,
+    *,
+    on_changed: Callable[[], Any] | None = None,
+) -> Aero7FileAssociationsDialog:
+    """Open and present the native Windows 7 Per-Extension File Associations dialog."""
+    dlg = Aero7FileAssociationsDialog(win, on_changed=on_changed)
+    dlg.present()
+    return dlg
+
+
 def rebuild_default_programs_page(win: Any) -> None:
     ensure_controlpanel_css()
     container = win._page_containers["default_programs"]
@@ -2005,7 +2502,12 @@ def rebuild_default_programs_page(win: Any) -> None:
             "application-x-executable",
             t("defp.entry_assoc"),
             t("defp.entry_assoc_desc"),
-            _focus_assoc_table,
+            lambda: open_file_associations_dialog(
+                win,
+                on_changed=lambda: rebuild_default_programs_page(win)
+                if win.current_page == "default_programs"
+                else None,
+            ),
             icon_size=32,
             fallback="text-x-generic",
         )

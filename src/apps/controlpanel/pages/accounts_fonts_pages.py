@@ -5,9 +5,20 @@ Aero7 Control Panel - User Accounts, Change Account Picture Wizard & Fonts Manag
 
 from __future__ import annotations
 
+import os
+import re
+import select
+import shutil
+import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
+
+try:
+    import pty
+except ImportError:  # Non-POSIX Windows test host fallback
+    pty = None  # type: ignore[assignment]
 
 import gi
 
@@ -20,7 +31,12 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from common.aero7_file_dialog import open_file_dialog  # noqa: E402
-from common.aero7_window import BaseI18n  # noqa: E402
+from common.aero7_window import (  # noqa: E402
+    Aero7DialogWindow,
+    BaseI18n,
+    make_color_icon,
+    show_aero7_info_dialog,
+)
 from .. import ensure_controlpanel_css  # noqa: E402
 from ..dialogs.fontview_dialog import (  # noqa: E402
     install_font_file,
@@ -113,6 +129,359 @@ _FONTS_EXTRA_STRINGS: dict[str, dict[str, str]] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Native Win7 Change Password Helpers & Modal (`Aero7ChangePasswordDialog`)
+# ---------------------------------------------------------------------------
+
+PASSWORD_HINT_PATH = Path.home() / ".config" / "aero7-password-hint.txt"
+_ANSI_ESC_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def validate_password_change(
+    current_pw: str,
+    new_pw: str,
+    confirm_pw: str,
+    *,
+    min_length: int = 1,
+) -> tuple[bool, str]:
+    """
+    Client-side validation for Change Password form.
+    Returns `(True, "ok")` or `(False, error_code)` where `error_code` is one of:
+      `empty_current`, `empty_new`, `too_short`, `mismatch`, `same_as_current`, `invalid_chars`.
+    """
+    cur = str(current_pw or "")
+    new = str(new_pw or "")
+    conf = str(confirm_pw or "")
+    if not cur:
+        return False, "empty_current"
+    if not new:
+        return False, "empty_new"
+    if any(ch in cur or ch in new for ch in ("\n", "\r", "\x00")):
+        return False, "invalid_chars"
+    if len(new) < max(1, int(min_length)):
+        return False, "too_short"
+    if new != conf:
+        return False, "mismatch"
+    if new == cur:
+        return False, "same_as_current"
+    return True, "ok"
+
+
+def read_password_hint(*, hint_path: Path | str = PASSWORD_HINT_PATH) -> str:
+    p = Path(hint_path)
+    if not p.is_file():
+        return ""
+    try:
+        return p.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def save_password_hint(hint: str, *, hint_path: Path | str = PASSWORD_HINT_PATH) -> None:
+    p = Path(hint_path)
+    cleaned = (hint or "").strip()
+    if not cleaned:
+        try:
+            if p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+        return
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(cleaned + "\n", encoding="utf-8", newline="\n")
+        try:
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
+def _sanitize_passwd_output(raw: str, secrets: tuple[str, ...]) -> str:
+    cleaned = _ANSI_ESC_RE.sub("", raw or "")
+    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
+    for sec in secrets:
+        if sec and len(sec) >= 2:
+            cleaned = cleaned.replace(sec, "***")
+    lines = [
+        ln.strip()
+        for ln in cleaned.splitlines()
+        if ln.strip()
+        and not ln.strip().lower().startswith(
+            ("changing password for", "current password", "(current) unix password", "new password", "retype new password")
+        )
+    ]
+    return "\n".join(lines).strip()
+
+
+def change_password_via_pty(
+    current_pw: str,
+    new_pw: str,
+    *,
+    timeout: float = 15.0,
+) -> tuple[bool, str]:
+    """
+    Execute system `passwd` interactively using stdlib `pty` (zero external deps).
+    Must be called from a background worker thread so GTK UI never blocks.
+    """
+    if pty is None:
+        return False, "POSIX PTY is unavailable on this platform."
+    passwd_bin = shutil.which("passwd")
+    if not passwd_bin:
+        return False, "The system 'passwd' utility was not found."
+
+    master_fd: int | None = None
+    slave_fd: int | None = None
+    proc: subprocess.Popen[bytes] | None = None
+    full_output: list[str] = []
+    pending_buf = ""
+    sent_current = False
+    sent_new = False
+    sent_confirm = False
+
+    try:
+        master_fd, slave_fd = pty.openpty()
+        env = os.environ.copy()
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
+        proc = subprocess.Popen(
+            [passwd_bin],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            close_fds=True,
+            env=env,
+        )
+        os.close(slave_fd)
+        slave_fd = None
+
+        deadline = time.monotonic() + max(3.0, float(timeout))
+        while time.monotonic() < deadline:
+            remaining = max(0.05, min(0.25, deadline - time.monotonic()))
+            rlist, _w, _e = select.select([master_fd], [], [], remaining)
+            if rlist:
+                try:
+                    chunk = os.read(master_fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                text = chunk.decode("utf-8", errors="replace")
+                full_output.append(text)
+                pending_buf += text
+                low = pending_buf.lower()
+                if not sent_current and ("current" in low or "old password" in low or "(current)" in low):
+                    os.write(master_fd, (current_pw + "\n").encode("utf-8"))
+                    sent_current = True
+                    pending_buf = ""
+                elif sent_new and not sent_confirm and ("retype" in low or "confirm" in low or "again" in low):
+                    os.write(master_fd, (new_pw + "\n").encode("utf-8"))
+                    sent_confirm = True
+                    pending_buf = ""
+                elif not sent_new and ("new password" in low or "enter new" in low):
+                    os.write(master_fd, (new_pw + "\n").encode("utf-8"))
+                    sent_new = True
+                    pending_buf = ""
+            elif proc.poll() is not None:
+                break
+
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
+            return False, "Password update timed out waiting for PAM."
+
+        rc = int(proc.returncode or 0)
+        if rc == 0:
+            return True, ""
+        err = _sanitize_passwd_output("".join(full_output), (current_pw, new_pw))
+        return False, err or f"passwd exited with status {rc}"
+    except Exception as exc:
+        return False, str(exc)
+    finally:
+        if slave_fd is not None:
+            try:
+                os.close(slave_fd)
+            except OSError:
+                pass
+        if master_fd is not None:
+            try:
+                os.close(master_fd)
+            except OSError:
+                pass
+
+
+class Aero7ChangePasswordDialog(Aero7DialogWindow):
+    """
+    Authentic Windows 7 'Change your password' native GTK4 modal dialog (`nusrmgr.cpl`).
+    Validates fields client-side and executes `passwd` via stdlib `pty` on a worker thread.
+    """
+
+    def __init__(
+        self,
+        parent: Any,
+        uinfo: dict[str, Any] | None = None,
+    ) -> None:
+        self._cp_win = parent
+        self.i18n = parent.i18n
+        t = self.i18n.t
+        info = uinfo or {}
+        username = str(info.get("username") or info.get("fullname") or os.environ.get("USER") or "user")
+
+        super().__init__(
+            parent,
+            title=t("usr.pwd.title"),
+            icon_name="dialog-password",
+            width=444,
+            height=-1,
+            modal=True,
+            resizable=False,
+            white_client=True,
+            close_on_escape=True,
+        )
+        self.add_css_class("cp-change-pwd-dialog")
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.add_css_class("aero7-dialog-body")
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        ico = make_color_icon("dialog-password", 32, "aero7-app-icon", fallback="system-users")
+        ico.set_valign(Gtk.Align.START)
+        hdr.append(ico)
+
+        htxt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        htxt.set_hexpand(True)
+        hlbl = Gtk.Label(label=t("usr.pwd.heading"), xalign=0.0)
+        hlbl.add_css_class("aero7-dialog-heading")
+        hlbl.set_wrap(True)
+        htxt.append(hlbl)
+        slbl = Gtk.Label(label=t("usr.pwd.subtitle", user=username), xalign=0.0)
+        slbl.add_css_class("aero7-dialog-sub")
+        slbl.set_wrap(True)
+        htxt.append(slbl)
+        hdr.append(htxt)
+        body.append(hdr)
+
+        def _make_pw_field(lbl_key: str, *, is_password: bool = True, init_text: str = "") -> Any:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            lb = Gtk.Label(label=t(lbl_key), xalign=0.0)
+            lb.add_css_class("cp-field-key")
+            lb.set_size_request(152, -1)
+            if is_password and hasattr(Gtk, "PasswordEntry"):
+                ent = Gtk.PasswordEntry()
+                if hasattr(ent, "set_show_peek_icon"):
+                    ent.set_show_peek_icon(True)
+            else:
+                ent = Gtk.Entry()
+                if is_password and hasattr(ent, "set_visibility"):
+                    ent.set_visibility(False)
+            ent.set_hexpand(True)
+            if init_text and hasattr(ent, "set_text"):
+                ent.set_text(init_text)
+            row.append(lb)
+            row.append(ent)
+            body.append(row)
+            return ent
+
+        self.ent_current = _make_pw_field("usr.pwd.current", is_password=True)
+        self.ent_new = _make_pw_field("usr.pwd.new", is_password=True)
+        self.ent_confirm = _make_pw_field("usr.pwd.confirm", is_password=True)
+        self.ent_hint = _make_pw_field("usr.pwd.hint", is_password=False, init_text=read_password_hint())
+
+        self._lbl_status = Gtk.Label(label="", xalign=0.0)
+        self._lbl_status.add_css_class("cp-form-error")
+        self._lbl_status.set_wrap(True)
+        self._lbl_status.set_visible(False)
+        body.append(self._lbl_status)
+
+        self.client_box.append(body)
+        btns = self.add_footer_buttons(
+            [
+                (t("usr.pwd.btn_change"), self._on_submit, True),
+                (t("reg.dialog_cancel"), self.close, False),
+            ]
+        )
+        self._btn_submit = btns[0]
+        self._btn_cancel = btns[1]
+        for ent in (self.ent_current, self.ent_new, self.ent_confirm, self.ent_hint):
+            if hasattr(ent, "connect"):
+                try:
+                    ent.connect("activate", lambda _e: self._on_submit())
+                except Exception:
+                    pass
+
+    def _set_busy(self, busy: bool, status_text: str = "", is_error: bool = False) -> None:
+        for w in (self.ent_current, self.ent_new, self.ent_confirm, self.ent_hint, self._btn_submit):
+            w.set_sensitive(not busy)
+        if is_error:
+            self._lbl_status.remove_css_class("aero7-dialog-sub")
+            self._lbl_status.add_css_class("cp-form-error")
+        else:
+            self._lbl_status.remove_css_class("cp-form-error")
+            self._lbl_status.add_css_class("aero7-dialog-sub")
+        self._lbl_status.set_text(status_text)
+        self._lbl_status.set_visible(bool(status_text))
+
+    def _on_submit(self) -> None:
+        t = self.i18n.t
+        cur = self.ent_current.get_text()
+        new = self.ent_new.get_text()
+        conf = self.ent_confirm.get_text()
+        hint = self.ent_hint.get_text()
+
+        ok_valid, code = validate_password_change(cur, new, conf)
+        if not ok_valid:
+            err_key = f"usr.pwd.err_{code}"
+            self._set_busy(False, t(err_key), is_error=True)
+            return
+
+        self._set_busy(True, t("usr.pwd.running"), is_error=False)
+
+        def _worker() -> None:
+            ok, err_msg = change_password_via_pty(cur, new)
+
+            def _done() -> bool:
+                if ok:
+                    save_password_hint(hint)
+                    self.close()
+                    show_aero7_info_dialog(
+                        self._cp_win,
+                        title=t("usr.pwd.title"),
+                        message=t("usr.pwd.success"),
+                        icon_name="dialog-information",
+                        ok_label=t("reg.dialog_ok"),
+                    )
+                else:
+                    self._set_busy(
+                        False,
+                        t("usr.pwd.failed", error=err_msg),
+                        is_error=True,
+                    )
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, name="aero7-cp-passwd", daemon=True).start()
+
+
+def open_change_password_dialog(
+    win: Any,
+    uinfo: dict[str, Any] | None = None,
+) -> Aero7ChangePasswordDialog:
+    """Present the native Windows 7 Change Password dialog."""
+    dlg = Aero7ChangePasswordDialog(win, uinfo)
+    dlg.present()
+    dlg.ent_current.grab_focus()
+    return dlg
+
+
 def rebuild_users_page(win: Any, collect_user_info_fn: Callable[[], dict[str, Any]]) -> None:
     """
     Build the authentic 1:1 Windows 7 Ultimate User Accounts sub-page:
@@ -173,7 +542,7 @@ def rebuild_users_page(win: Any, collect_user_info_fn: Callable[[], dict[str, An
     cols.append(tasks_col)
 
     for lbl_key, cb in (
-        ("usr.win7.change_password", lambda: win._dispatch_action(("gcc", "users"))),
+        ("usr.win7.change_password", lambda: open_change_password_dialog(win, uinfo)),
         ("usr.link_change_pic", _open_change_pic_from_users),
         ("usr.win7.open_home", lambda: win._dispatch_action(("app", "explorer-home"))),
     ):

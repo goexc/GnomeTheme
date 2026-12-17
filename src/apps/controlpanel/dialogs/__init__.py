@@ -9,4 +9,5 @@ __all__ = [
     "sound_dialog",
     "mouse_dialog",
     "sysdm_dialog",
+    "network_dialog",
 ]

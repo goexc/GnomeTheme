@@ -3702,6 +3702,234 @@ def apply_gio_mime_default(mime_types: tuple[str, ...], desktop_id: str) -> tupl
     return updated > 0, updated
 
 
+# ---------------------------------------------------------------------------
+# Per-Extension MIME Associations (`/usr/share/mime/globs2` + Built-in Fallback)
+# ---------------------------------------------------------------------------
+
+FALLBACK_MIME_ASSOCIATIONS: tuple[tuple[str, str, str], ...] = (
+    (".7z", "application/x-7z-compressed", "7-Zip Archive"),
+    (".aac", "audio/aac", "AAC Audio"),
+    (".avi", "video/x-msvideo", "AVI Video"),
+    (".bmp", "image/bmp", "Bitmap Image"),
+    (".css", "text/css", "Cascading Style Sheet"),
+    (".csv", "text/csv", "Comma-Separated Values"),
+    (".doc", "application/msword", "Word Document"),
+    (".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word Document (OOXML)"),
+    (".flac", "audio/flac", "FLAC Audio"),
+    (".gif", "image/gif", "GIF Image"),
+    (".gz", "application/gzip", "GZip Archive"),
+    (".htm", "text/html", "HTML Document"),
+    (".html", "text/html", "HTML Document"),
+    (".ico", "image/vnd.microsoft.icon", "Icon File"),
+    (".iso", "application/x-cd-image", "Disc Image File"),
+    (".jpeg", "image/jpeg", "JPEG Image"),
+    (".jpg", "image/jpeg", "JPEG Image"),
+    (".js", "application/javascript", "JavaScript File"),
+    (".json", "application/json", "JSON Document"),
+    (".m4a", "audio/mp4", "MPEG-4 Audio"),
+    (".md", "text/markdown", "Markdown Document"),
+    (".mkv", "video/x-matroska", "Matroska Video"),
+    (".mov", "video/quicktime", "QuickTime Video"),
+    (".mp3", "audio/mpeg", "MP3 Audio"),
+    (".mp4", "video/mp4", "MP4 Video"),
+    (".ogg", "audio/ogg", "Ogg Audio"),
+    (".opus", "audio/opus", "Opus Audio"),
+    (".pdf", "application/pdf", "PDF Document"),
+    (".png", "image/png", "PNG Image"),
+    (".ppt", "application/vnd.ms-powerpoint", "PowerPoint Presentation"),
+    (".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "PowerPoint Presentation (OOXML)"),
+    (".py", "text/x-python", "Python Script"),
+    (".rar", "application/vnd.rar", "RAR Archive"),
+    (".sh", "application/x-shellscript", "Shell Script"),
+    (".svg", "image/svg+xml", "SVG Vector Image"),
+    (".tar", "application/x-tar", "TAR Archive"),
+    (".txt", "text/plain", "Text Document"),
+    (".wav", "audio/wav", "WAVE Audio"),
+    (".webm", "video/webm", "WebM Video"),
+    (".webp", "image/webp", "WebP Image"),
+    (".wmv", "video/x-ms-wmv", "Windows Media Video"),
+    (".xls", "application/vnd.ms-excel", "Excel Spreadsheet"),
+    (".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel Spreadsheet (OOXML)"),
+    (".xml", "application/xml", "XML Document"),
+    (".zip", "application/zip", "ZIP Archive"),
+)
+
+_FALLBACK_MIME_DESC_MAP: dict[str, str] = {
+    mime: desc for _ext, mime, desc in FALLBACK_MIME_ASSOCIATIONS
+}
+
+_GLOBS2_EXT_RE = re.compile(r"^\*(\.[A-Za-z0-9][A-Za-z0-9._+-]*)$")
+
+
+def describe_mime_type(mime_type: str, ext: str = "") -> str:
+    """Return a concise human-readable description for a MIME type."""
+    mt = (mime_type or "").strip()
+    if mt and hasattr(Gio, "content_type_get_description"):
+        try:
+            desc = Gio.content_type_get_description(mt)
+            if desc and str(desc).strip() and str(desc).strip() != mt:
+                return str(desc).strip()
+        except Exception:
+            pass
+    if mt in _FALLBACK_MIME_DESC_MAP:
+        return _FALLBACK_MIME_DESC_MAP[mt]
+    clean_ext = ext.lstrip(".").upper()
+    if clean_ext:
+        return f"{clean_ext} File ({mt})" if mt else f"{clean_ext} File"
+    return mt or "Unknown File"
+
+
+def parse_mime_globs2_text(text: str) -> list[dict[str, str]]:
+    """
+    Parse freedesktop.org `globs2` content (`weight:mime/type:pattern[:flags]`) into
+    deduplicated per-extension records keeping the highest-weight MIME mapping per `.ext`.
+    """
+    best_by_ext: dict[str, tuple[int, str]] = {}
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(":")
+        if len(parts) < 3:
+            continue
+        try:
+            weight = int(parts[0].strip())
+        except ValueError:
+            continue
+        mime = parts[1].strip()
+        pattern = parts[2].strip()
+        if not mime or "/" not in mime:
+            continue
+        m = _GLOBS2_EXT_RE.match(pattern)
+        if not m:
+            continue
+        ext = m.group(1).lower()
+        prev = best_by_ext.get(ext)
+        if prev is None or weight > prev[0]:
+            best_by_ext[ext] = (weight, mime)
+
+    out: list[dict[str, str]] = []
+    for ext in sorted(best_by_ext.keys()):
+        _weight, mime = best_by_ext[ext]
+        out.append(
+            {
+                "ext": ext,
+                "mime": mime,
+                "description": describe_mime_type(mime, ext),
+            }
+        )
+    return out
+
+
+def load_mime_extension_associations(
+    globs2_path: Path | str | None = None,
+    *,
+    include_user_globs: bool = True,
+) -> list[dict[str, str]]:
+    """
+    Enumerate per-extension MIME associations from `/usr/share/mime/globs2` (plus optional
+    `~/.local/share/mime/globs2`), falling back to `FALLBACK_MIME_ASSOCIATIONS` when absent.
+    """
+    chunks: list[str] = []
+    if globs2_path is not None:
+        p = Path(globs2_path)
+        if p.is_file():
+            try:
+                chunks.append(p.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                pass
+    else:
+        sys_globs = Path("/usr/share/mime/globs2")
+        if sys_globs.is_file():
+            try:
+                chunks.append(sys_globs.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                pass
+        if include_user_globs:
+            user_globs = Path.home() / ".local" / "share" / "mime" / "globs2"
+            if user_globs.is_file():
+                try:
+                    chunks.append(user_globs.read_text(encoding="utf-8", errors="replace"))
+                except OSError:
+                    pass
+
+    if chunks:
+        parsed = parse_mime_globs2_text("\n".join(chunks))
+        if parsed:
+            return parsed
+
+    return [
+        {"ext": ext, "mime": mime, "description": desc}
+        for ext, mime, desc in FALLBACK_MIME_ASSOCIATIONS
+    ]
+
+
+def query_default_app_for_mime(mime_type: str) -> dict[str, str]:
+    """Query current default handler `{id, name, icon}` for `mime_type` via `Gio.AppInfo`."""
+    mt = (mime_type or "").strip()
+    empty = {"id": "", "name": "", "icon": "application-x-executable"}
+    if not mt or not hasattr(Gio, "AppInfo"):
+        return empty
+    try:
+        app = Gio.AppInfo.get_default_for_type(mt, False)
+        if app is None:
+            return empty
+        app_id = str(app.get_id() or "") if hasattr(app, "get_id") else ""
+        name = ""
+        for attr in ("get_display_name", "get_name"):
+            fn = getattr(app, attr, None)
+            if callable(fn):
+                val = fn()
+                if val:
+                    name = str(val)
+                    break
+        icon_name = "application-x-executable"
+        gicon = app.get_icon() if hasattr(app, "get_icon") else None
+        if gicon is not None and hasattr(gicon, "get_names"):
+            names = gicon.get_names() or []
+            if names:
+                icon_name = str(names[0])
+        elif gicon is not None and hasattr(gicon, "to_string"):
+            s = gicon.to_string()
+            if s:
+                icon_name = str(s)
+        return {
+            "id": app_id,
+            "name": name or (app_id.removesuffix(".desktop") if app_id else ""),
+            "icon": icon_name,
+        }
+    except Exception:
+        return empty
+
+
+def filter_mime_associations(
+    entries: Sequence[Mapping[str, Any]],
+    query: str,
+) -> list[dict[str, Any]]:
+    """Case-insensitive live search filter over extension, MIME type, description, or default app."""
+    q = (query or "").strip().lower()
+    if not q:
+        return [dict(e) for e in entries]
+    q_nodot = q.lstrip(".")
+    matched: list[dict[str, Any]] = []
+    for entry in entries:
+        ext = str(entry.get("ext") or "").lower()
+        mime = str(entry.get("mime") or "").lower()
+        desc = str(entry.get("description") or "").lower()
+        app_name = str(entry.get("default_name") or "").lower()
+        app_id = str(entry.get("default_id") or "").lower()
+        if (
+            q in ext
+            or (q_nodot and q_nodot in ext.lstrip("."))
+            or q in mime
+            or q in desc
+            or q in app_name
+            or q in app_id
+        ):
+            matched.append(dict(entry))
+    return matched
+
+
 def _make_default_check_badge(is_default_fn: Callable[[], bool]) -> Gtk.DrawingArea:
     """Classic Windows 7 green circular white-checkmark overlay badge for default audio devices."""
     da = Gtk.DrawingArea()

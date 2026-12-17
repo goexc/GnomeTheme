@@ -417,3 +417,60 @@ window.aero7-mouse-props-dialog spinbutton.mp-spin {
   min-height: 21px;
   font-size: 9pt;
 }
+
+/* --------------------------------------------------------------------------
+   5. R3 Native Control Panel Modals (EnvVars, VisualFX, Network, Password, FileAssoc)
+   -------------------------------------------------------------------------- */
+label.cp-form-error {
+  color: #c42b1c;
+  font-size: 9pt;
+  font-weight: 500;
+}
+
+.cp-env-hdr,
+.cp-net-details-hdr {
+  padding: 3px 6px;
+  border-bottom: 1px solid #d5dfe5;
+  background-color: #f4f7fb;
+  font-size: 9pt;
+}
+
+list.cp-env-list {
+  background-color: #ffffff;
+  color: #101820;
+  font-size: 9pt;
+}
+
+list.cp-env-list > row {
+  min-height: 20px;
+  padding: 1px 0;
+  background-color: #ffffff;
+  background-image: none;
+  color: #101820;
+}
+
+list.cp-env-list > row:hover {
+  background-color: #edf6ff;
+  background-image: none;
+}
+
+list.cp-env-list > row:selected,
+list.cp-env-list > row:selected:hover {
+  background-color: #3399ff;
+  background-image: none;
+  color: #ffffff;
+}
+
+list.cp-env-list > row:selected label {
+  color: #ffffff;
+}
+
+window.cp-pkg-action-dialog textview {
+  background-color: #ffffff;
+  color: #141c24;
+  font-size: 9pt;
+}
+
+.cp-win32-power-combo {
+  font-size: 9pt;
+}

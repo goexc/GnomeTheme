@@ -155,6 +155,91 @@ IDLE_DELAY_OPTIONS: list[tuple[int, str]] = [
     (0, "idle.never"),
 ]
 
+GNOME_POWER_SCHEMA = "org.gnome.settings-daemon.plugins.power"
+
+SLEEP_TIMEOUT_OPTIONS: tuple[tuple[str, int, str], ...] = (
+    ("900", 900, "pwr.sleep.15m"),
+    ("1800", 1800, "pwr.sleep.30m"),
+    ("3600", 3600, "pwr.sleep.1h"),
+    ("7200", 7200, "pwr.sleep.2h"),
+    ("10800", 10800, "pwr.sleep.3h"),
+    ("0", 0, "idle.never"),
+)
+
+POWER_BUTTON_ACTIONS: tuple[tuple[str, str], ...] = (
+    ("interactive", "pwr.btn_act.interactive"),
+    ("suspend", "pwr.btn_act.suspend"),
+    ("hibernate", "pwr.btn_act.hibernate"),
+    ("shutdown", "pwr.btn_act.shutdown"),
+    ("nothing", "pwr.btn_act.nothing"),
+)
+
+_VALID_POWER_BUTTON_ACTIONS = frozenset(aid for aid, _k in POWER_BUTTON_ACTIONS)
+
+SAFE_PACKAGE_ID_RE = re.compile(r"^[A-Za-z0-9._+:~@-]+$")
+
+
+def is_safe_package_id(pkg_id: str) -> bool:
+    """Validate RPM package name or Flatpak application ID against shell/option injection."""
+    pid = (pkg_id or "").strip()
+    if not pid or pid.startswith("-"):
+        return False
+    return bool(SAFE_PACKAGE_ID_RE.match(pid))
+
+
+def build_uninstall_command(pkg: Any) -> list[str]:
+    """Build safe argv for uninstalling an RPM (`pkexec dnf remove -y`) or Flatpak package."""
+    pid = str(getattr(pkg, "pkg_id", "") or "").strip()
+    if not is_safe_package_id(pid):
+        raise ValueError(f"Unsafe or empty package identifier: {pid!r}")
+    src = str(getattr(pkg, "source", "") or "").strip().lower()
+    if src == "flatpak":
+        return ["flatpak", "uninstall", "-y", pid]
+    return ["pkexec", "dnf", "remove", "-y", pid]
+
+
+def build_repair_command(pkg: Any, *, system_scope: bool = False) -> list[str]:
+    """Build safe argv for repairing/reinstalling an RPM (`pkexec dnf reinstall -y`) or Flatpak package."""
+    pid = str(getattr(pkg, "pkg_id", "") or "").strip()
+    if not is_safe_package_id(pid):
+        raise ValueError(f"Unsafe or empty package identifier: {pid!r}")
+    src = str(getattr(pkg, "source", "") or "").strip().lower()
+    if src == "flatpak":
+        return ["pkexec", "flatpak", "repair"] if system_scope else ["flatpak", "repair", "--user"]
+    return ["pkexec", "dnf", "reinstall", "-y", pid]
+
+
+def map_sleep_timeout_to_gsettings(timeout_sec: int) -> tuple[int, str]:
+    """Map selected sleep timeout seconds into `(timeout_sec, sleep_type)` for gsd-power."""
+    sec = int(timeout_sec)
+    if sec <= 0:
+        return (0, "nothing")
+    return (sec, "suspend")
+
+
+def map_gsettings_to_sleep_option_id(timeout_sec: int, sleep_type: str = "suspend") -> str:
+    """Map live gsd-power `(timeout, type)` into the closest curated `SLEEP_TIMEOUT_OPTIONS` ID."""
+    stype = (sleep_type or "").strip().lower()
+    try:
+        sec = int(timeout_sec)
+    except (TypeError, ValueError):
+        return "0"
+    if stype == "nothing" or sec <= 0:
+        return "0"
+    nonzero = [opt_sec for _oid, opt_sec, _lbl in SLEEP_TIMEOUT_OPTIONS if opt_sec > 0]
+    if sec in nonzero:
+        return str(sec)
+    nearest = min(nonzero, key=lambda cand: abs(cand - sec))
+    return str(nearest)
+
+
+def normalize_power_button_action(action: str | None) -> str:
+    """Normalize a power-button-action enum string to one of the 5 supported GNOME values."""
+    low = (action or "").strip().lower().strip("'\"")
+    if low in _VALID_POWER_BUTTON_ACTIONS:
+        return low
+    return "interactive"
+
 
 _GNOME_VER_CACHE: str | None = None
 
@@ -409,6 +494,7 @@ def collect_packages_raw() -> list[dict[str, Any]]:
                 rows.append(
                     {
                         "name": name,
+                        "pkg_id": name,
                         "version": ver,
                         "size_bytes": sz,
                         "size_str": format_bytes(sz),
@@ -454,6 +540,7 @@ def collect_packages_raw() -> list[dict[str, Any]]:
                 rows.append(
                     {
                         "name": fp_name,
+                        "pkg_id": fp_id or fp_name,
                         "version": fp_ver,
                         "size_bytes": sz_bytes,
                         "size_str": fp_sz_raw or format_bytes(sz_bytes),
@@ -739,6 +826,194 @@ def load_gnome_session_gsettings() -> Gio.Settings | None:
     except Exception:
         pass
     return None
+
+
+def _gsettings_schema_has_key(gs: Any, key: str) -> bool:
+    if gs is None:
+        return False
+    try:
+        props = getattr(gs, "props", None)
+        schema = getattr(props, "settings_schema", None) if props is not None else None
+        if schema is not None and hasattr(schema, "has_key"):
+            return bool(schema.has_key(key))
+    except Exception:
+        return False
+    has_key_fn = getattr(gs, "has_key", None)
+    if callable(has_key_fn):
+        try:
+            return bool(has_key_fn(key))
+        except Exception:
+            return False
+    return True
+
+
+def load_gnome_power_gsettings() -> Gio.Settings | None:
+    try:
+        src = Gio.SettingsSchemaSource.get_default()
+        if src and src.lookup(GNOME_POWER_SCHEMA, True):
+            return Gio.Settings.new(GNOME_POWER_SCHEMA)
+    except Exception:
+        pass
+    return None
+
+
+def _gsettings_cli_get(schema: str, key: str) -> str | None:
+    exe = shutil.which("gsettings")
+    if not exe:
+        return None
+    try:
+        res = subprocess.run(
+            [exe, "get", schema, key],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if res.returncode == 0:
+            return (res.stdout or "").strip()
+    except Exception:
+        pass
+    return None
+
+
+def _gsettings_cli_set(schema: str, key: str, value: str) -> bool:
+    exe = shutil.which("gsettings")
+    if not exe:
+        return False
+    try:
+        res = subprocess.run(
+            [exe, "set", schema, key, value],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def read_power_sleep_and_button_settings(
+    power_gs: Any | None = None,
+    *,
+    allow_cli: bool = True,
+) -> dict[str, Any]:
+    """Read AC/Battery sleep timeouts & power-button-action from org.gnome.settings-daemon.plugins.power."""
+    gs = power_gs if power_gs is not None else load_gnome_power_gsettings()
+    available = gs is not None
+
+    ac_timeout = 3600
+    ac_type = "suspend"
+    bat_timeout = 900
+    bat_type = "suspend"
+    btn_action = "suspend"
+
+    if gs is not None:
+        try:
+            if _gsettings_schema_has_key(gs, "sleep-inactive-ac-timeout"):
+                ac_timeout = int(gs.get_int("sleep-inactive-ac-timeout"))
+            if _gsettings_schema_has_key(gs, "sleep-inactive-ac-type"):
+                ac_type = str(gs.get_string("sleep-inactive-ac-type"))
+            if _gsettings_schema_has_key(gs, "sleep-inactive-battery-timeout"):
+                bat_timeout = int(gs.get_int("sleep-inactive-battery-timeout"))
+            if _gsettings_schema_has_key(gs, "sleep-inactive-battery-type"):
+                bat_type = str(gs.get_string("sleep-inactive-battery-type"))
+            if _gsettings_schema_has_key(gs, "power-button-action"):
+                btn_action = str(gs.get_string("power-button-action"))
+        except Exception:
+            pass
+    elif allow_cli:
+        raw_ac_t = _gsettings_cli_get(GNOME_POWER_SCHEMA, "sleep-inactive-ac-timeout")
+        raw_ac_ty = _gsettings_cli_get(GNOME_POWER_SCHEMA, "sleep-inactive-ac-type")
+        raw_bat_t = _gsettings_cli_get(GNOME_POWER_SCHEMA, "sleep-inactive-battery-timeout")
+        raw_bat_ty = _gsettings_cli_get(GNOME_POWER_SCHEMA, "sleep-inactive-battery-type")
+        raw_btn = _gsettings_cli_get(GNOME_POWER_SCHEMA, "power-button-action")
+        if any(v is not None for v in (raw_ac_t, raw_ac_ty, raw_bat_t, raw_bat_ty, raw_btn)):
+            available = True
+        if raw_ac_t is not None:
+            try:
+                ac_timeout = int(raw_ac_t.split()[-1])
+            except ValueError:
+                pass
+        if raw_ac_ty is not None:
+            ac_type = raw_ac_ty.strip("'\"")
+        if raw_bat_t is not None:
+            try:
+                bat_timeout = int(raw_bat_t.split()[-1])
+            except ValueError:
+                pass
+        if raw_bat_ty is not None:
+            bat_type = raw_bat_ty.strip("'\"")
+        if raw_btn is not None:
+            btn_action = raw_btn.strip("'\"")
+
+    return {
+        "available": available,
+        "ac_timeout": ac_timeout,
+        "ac_type": ac_type,
+        "ac_option_id": map_gsettings_to_sleep_option_id(ac_timeout, ac_type),
+        "battery_timeout": bat_timeout,
+        "battery_type": bat_type,
+        "battery_option_id": map_gsettings_to_sleep_option_id(bat_timeout, bat_type),
+        "power_button_action": normalize_power_button_action(btn_action),
+    }
+
+
+def write_power_sleep_setting(
+    power_gs: Any | None,
+    target: str,
+    timeout_sec: int,
+    *,
+    allow_cli: bool = True,
+) -> bool:
+    """Persist AC or Battery sleep timeout & sleep type to org.gnome.settings-daemon.plugins.power."""
+    tgt = (target or "").strip().lower()
+    if tgt not in ("ac", "battery"):
+        raise ValueError(f"Unsupported sleep target: {target!r} (expected 'ac' or 'battery')")
+    sec, stype = map_sleep_timeout_to_gsettings(timeout_sec)
+    t_key = f"sleep-inactive-{tgt}-timeout"
+    ty_key = f"sleep-inactive-{tgt}-type"
+
+    gs = power_gs if power_gs is not None else load_gnome_power_gsettings()
+    if gs is not None:
+        ok = False
+        try:
+            if _gsettings_schema_has_key(gs, t_key):
+                gs.set_int(t_key, sec)
+                ok = True
+            if _gsettings_schema_has_key(gs, ty_key):
+                gs.set_string(ty_key, stype)
+                ok = True
+        except Exception:
+            return False
+        return ok
+    if allow_cli:
+        ok1 = _gsettings_cli_set(GNOME_POWER_SCHEMA, t_key, str(sec))
+        ok2 = _gsettings_cli_set(GNOME_POWER_SCHEMA, ty_key, stype)
+        return ok1 and ok2
+    return False
+
+
+def write_power_button_action(
+    power_gs: Any | None,
+    action: str,
+    *,
+    allow_cli: bool = True,
+) -> bool:
+    """Persist power-button-action to org.gnome.settings-daemon.plugins.power."""
+    norm = normalize_power_button_action(action)
+    gs = power_gs if power_gs is not None else load_gnome_power_gsettings()
+    if gs is not None:
+        try:
+            if _gsettings_schema_has_key(gs, "power-button-action"):
+                gs.set_string("power-button-action", norm)
+                return True
+        except Exception:
+            return False
+        return False
+    if allow_cli:
+        return _gsettings_cli_set(GNOME_POWER_SCHEMA, "power-button-action", norm)
+    return False
 
 
 def collect_backlight_info() -> dict[str, Any]:
@@ -1590,9 +1865,11 @@ class PackageItem(GObject.Object):
         summary: str,
         source: str,
         publisher: str = "",
+        pkg_id: str | None = None,
     ) -> None:
         super().__init__()
         self.name = name
+        self.pkg_id = name if pkg_id is None else str(pkg_id)
         self.version = version
         self.size_bytes = size_bytes
         self.size_str = size_str

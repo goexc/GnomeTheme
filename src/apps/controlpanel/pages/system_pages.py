@@ -26,17 +26,25 @@ gi.require_version("Pango", "1.0")
 
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
+from common.aero7_controls import Win32ComboBox  # noqa: E402
 from common.aero7_window import (  # noqa: E402
+    Aero7DialogWindow,
     Win32MenuPopover,
     make_color_icon,
+    show_aero7_confirm_dialog,
     show_aero7_info_dialog,
 )
 from ..backend.personalize_backend import _schema_has_key  # noqa: E402
+from ..dialogs.network_dialog import open_adapter_status_dialog  # noqa: E402
 from ..dialogs.sysdm_dialog import open_system_properties_dialog  # noqa: E402
 from ..backend.system_backend import (  # noqa: E402
     IDLE_DELAY_OPTIONS,
     LANG_CODES,
+    POWER_BUTTON_ACTIONS,
+    SLEEP_TIMEOUT_OPTIONS,
     PackageItem,
+    build_repair_command,
+    build_uninstall_command,
     clear_box,
     collect_backlight_info,
     collect_network_info,
@@ -46,12 +54,16 @@ from ..backend.system_backend import (  # noqa: E402
     collect_system_info,
     format_bytes,
     format_region_preview,
+    load_gnome_power_gsettings,
     make_analog_clock_widget,
     make_net_connector,
     make_sys_aurora_background,
     make_sys_edition_orb,
     make_sys_genuine_badge,
+    read_power_sleep_and_button_settings,
     set_backlight_percent_async,
+    write_power_button_action,
+    write_power_sleep_setting,
 )
 
 
@@ -643,6 +655,207 @@ def set_prog_source_filter(win: Any, src_id: str) -> None:
     apply_program_filter(win)
 
 
+class Aero7PackageActionDialog(Aero7DialogWindow):
+    """
+    Windows 7-style live progress & log modal for asynchronous RPM / Flatpak
+    uninstall and repair operations invoked from Programs and Features.
+    """
+
+    def __init__(
+        self,
+        parent: Any,
+        *,
+        action_id: str,
+        pkg: PackageItem,
+        cmd: list[str],
+        on_success: Callable[[], Any] | None = None,
+    ) -> None:
+        t = parent.i18n.t
+        self._t = t
+        self._action_id = action_id
+        self._pkg = pkg
+        self._cmd = list(cmd)
+        self._on_success = on_success
+        self._proc: subprocess.Popen[str] | None = None
+        self._running = True
+        self._cancelled = False
+        self._pulse_source_id: int = 0
+
+        title_key = "prog.op_uninstall_title" if action_id == "uninstall" else "prog.op_repair_title"
+        head_key = "prog.op_uninstall_running" if action_id == "uninstall" else "prog.op_repair_running"
+
+        super().__init__(
+            parent,
+            title=t(title_key, name=pkg.name),
+            icon_name="system-software-install",
+            width=486,
+            height=336,
+            modal=True,
+            resizable=True,
+            white_client=False,
+            close_on_escape=False,
+        )
+        self.add_css_class("cp-pkg-action-dialog")
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.add_css_class("aero7-dialog-body")
+        body.add_css_class("gray-bg")
+        body.set_vexpand(True)
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        ico = make_color_icon("system-software-install", 32, "aero7-app-icon")
+        ico.set_valign(Gtk.Align.START)
+        hdr.append(ico)
+
+        htxt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        htxt.set_hexpand(True)
+        self._lbl_heading = Gtk.Label(label=t(head_key, name=pkg.name), xalign=0.0)
+        self._lbl_heading.add_css_class("aero7-dialog-heading")
+        self._lbl_heading.set_wrap(True)
+        htxt.append(self._lbl_heading)
+
+        self._lbl_status = Gtk.Label(label=" ".join(self._cmd), xalign=0.0)
+        self._lbl_status.add_css_class("aero7-dialog-sub")
+        self._lbl_status.set_ellipsize(Pango.EllipsizeMode.END)
+        self._lbl_status.set_selectable(True)
+        htxt.append(self._lbl_status)
+        hdr.append(htxt)
+        body.append(hdr)
+
+        self._progress = Gtk.ProgressBar()
+        self._progress.add_css_class("aero7-progress-bar")
+        self._progress.set_hexpand(True)
+        body.append(self._progress)
+
+        log_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        log_frame.add_css_class("cp-win7-sunken-list")
+        log_frame.set_vexpand(True)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        sw.set_min_content_height(136)
+        sw.set_vexpand(True)
+        self._log_view = Gtk.TextView()
+        self._log_view.set_editable(False)
+        self._log_view.set_cursor_visible(False)
+        self._log_view.set_monospace(True)
+        self._log_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self._log_view.set_margin_top(4)
+        self._log_view.set_margin_bottom(4)
+        self._log_view.set_margin_start(6)
+        self._log_view.set_margin_end(6)
+        self._log_buf = self._log_view.get_buffer()
+        sw.set_child(self._log_view)
+        log_frame.append(sw)
+        body.append(log_frame)
+        self.client_box.append(body)
+
+        btns = self.add_footer_buttons(
+            [
+                (t("reg.dialog_cancel"), self._on_action_btn, False),
+            ]
+        )
+        self._btn_action = btns[0]
+        self.connect("close-request", self._on_close_request)
+
+        self._pulse_source_id = GLib.timeout_add(90, self._tick_pulse)
+        threading.Thread(target=self._run_worker, name="aero7-cp-pkg-op", daemon=True).start()
+
+    def _tick_pulse(self) -> bool:
+        if not self._running:
+            self._pulse_source_id = 0
+            return False
+        self._progress.pulse()
+        return True
+
+    def _append_log(self, line: str) -> bool:
+        end_iter = self._log_buf.get_end_iter()
+        self._log_buf.insert(end_iter, line)
+        end_mark = self._log_buf.get_insert()
+        self._log_buf.place_cursor(self._log_buf.get_end_iter())
+        self._log_view.scroll_mark_onscreen(end_mark)
+        return False
+
+    def _on_action_btn(self) -> None:
+        if self._running:
+            self._cancelled = True
+            proc = self._proc
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            self._lbl_status.set_text(self._t("prog.op_cancelling"))
+            return
+        self.close()
+
+    def _on_close_request(self, *_args: Any) -> bool:
+        if self._running:
+            self._on_action_btn()
+            return True
+        if self._pulse_source_id:
+            try:
+                GLib.source_remove(self._pulse_source_id)
+            except Exception:
+                pass
+            self._pulse_source_id = 0
+        return False
+
+    def _run_worker(self) -> None:
+        rc = -1
+        err_text = ""
+        try:
+            proc = subprocess.Popen(
+                self._cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+            self._proc = proc
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    GLib.idle_add(self._append_log, line)
+            rc = proc.wait()
+        except Exception as exc:
+            err_text = str(exc)
+            GLib.idle_add(self._append_log, f"{err_text}\n")
+        GLib.idle_add(self._on_finished, rc, err_text)
+
+    def _on_finished(self, rc: int, err_text: str) -> bool:
+        self._running = False
+        if self._pulse_source_id:
+            try:
+                GLib.source_remove(self._pulse_source_id)
+            except Exception:
+                pass
+            self._pulse_source_id = 0
+        t = self._t
+        self._btn_action.set_label(t("prog.op_close"))
+        self._btn_action.add_css_class("default")
+        if self._cancelled:
+            self._progress.set_fraction(0.0)
+            self._lbl_heading.set_text(t("prog.op_cancelled", name=self._pkg.name))
+            self._lbl_status.set_text(t("prog.op_exit_code", code=rc))
+        elif rc == 0:
+            self._progress.set_fraction(1.0)
+            ok_key = "prog.op_uninstall_done" if self._action_id == "uninstall" else "prog.op_repair_done"
+            self._lbl_heading.set_text(t(ok_key, name=self._pkg.name))
+            self._lbl_status.set_text(t("prog.op_success_sub"))
+            if self._on_success is not None:
+                try:
+                    self._on_success()
+                except Exception:
+                    pass
+        else:
+            self._progress.set_fraction(1.0)
+            fail_key = "prog.op_uninstall_fail" if self._action_id == "uninstall" else "prog.op_repair_fail"
+            self._lbl_heading.set_text(t(fail_key, name=self._pkg.name))
+            self._lbl_status.set_text(err_text or t("prog.op_exit_code", code=rc))
+        return False
+
+
 def on_prog_cmd_action(win: Any, action_id: str) -> None:
     if win._pkg_selection is None:
         return
@@ -650,9 +863,54 @@ def on_prog_cmd_action(win: Any, action_id: str) -> None:
     if item is None:
         return
     t = win.i18n.t
-    if action_id == "uninstall":
-        cmd = f"flatpak uninstall {item.name}" if item.source == "Flatpak" else f"sudo dnf remove {item.name}"
-        win._show_notice(t("prog.notice_uninstall", name=item.name, cmd=cmd))
+    if action_id in ("uninstall", "repair"):
+        try:
+            cmd = build_uninstall_command(item) if action_id == "uninstall" else build_repair_command(item)
+        except ValueError as exc:
+            show_aero7_info_dialog(
+                win,
+                title=t("prog.title"),
+                message=str(exc),
+                icon_name="dialog-error",
+                ok_label=t("reg.dialog_ok"),
+            )
+            return
+
+        is_uninst = action_id == "uninstall"
+        heading = t(
+            "prog.confirm_uninstall_heading" if is_uninst else "prog.confirm_repair_heading",
+            name=item.name,
+        )
+        msg = t(
+            "prog.confirm_uninstall_msg" if is_uninst else "prog.confirm_repair_msg",
+            name=item.name,
+            pkg_id=item.pkg_id,
+            cmd=" ".join(cmd),
+        )
+
+        def _launch_op() -> None:
+            dlg = Aero7PackageActionDialog(
+                win,
+                action_id=action_id,
+                pkg=item,
+                cmd=cmd,
+                on_success=lambda: reload_programs_clicked(win),
+            )
+            dlg.present()
+
+        show_aero7_confirm_dialog(
+            win,
+            title=t("prog.title"),
+            heading=heading,
+            message=msg,
+            on_confirm=_launch_op,
+            icon_name="dialog-warning" if is_uninst else "dialog-question",
+            title_icon="system-software-install",
+            confirm_label=t("prog.cmd_uninstall" if is_uninst else "prog.cmd_repair"),
+            cancel_label=t("reg.dialog_cancel"),
+            default_cancel=is_uninst,
+            width=452,
+        )
     elif action_id == "change":
         win._show_notice(
             t(
@@ -663,9 +921,6 @@ def on_prog_cmd_action(win: Any, action_id: str) -> None:
                 summary=item.summary or item.source,
             )
         )
-    elif action_id == "repair":
-        cmd = "flatpak repair" if item.source == "Flatpak" else f"sudo dnf reinstall {item.name}"
-        win._show_notice(t("prog.notice_repair", name=item.name, cmd=cmd))
 
 
 def update_prog_details_summary(win: Any) -> None:
@@ -857,6 +1112,7 @@ def on_packages_loaded(win: Any, raw: list[dict[str, Any]]) -> bool:
                 summary=r["summary"],
                 source=r["source"],
                 publisher=r.get("publisher", r["source"]),
+                pkg_id=r.get("pkg_id", r["name"]),
             )
             for r in raw
         ]
@@ -875,10 +1131,27 @@ def rebuild_network_page(win: Any) -> None:
     t = win.i18n.t
     info = collect_network_info()
 
+    adapters = [a for a in info["adapters"] if not a["is_loopback"]]
+    if not adapters:
+        adapters = info["adapters"]
+
+    def _show_adapter_status(ad_info: dict[str, Any]) -> None:
+        open_adapter_status_dialog(
+            win,
+            ad_info,
+            on_changed=lambda: rebuild_network_page(win),
+        )
+
+    def _open_primary_adapter_or_gcc() -> None:
+        if adapters:
+            _show_adapter_status(adapters[0])
+        else:
+            win._dispatch_action(("gcc", "network"))
+
     shell, pane = win._make_subpage_shell(
         "network",
         primary_links=[
-            (t("net.change_adapter"), lambda: win._dispatch_action(("gcc", "network")), False),
+            (t("net.change_adapter"), _open_primary_adapter_or_gcc, False),
             (t("net.sidebar_sharing"), lambda: win._dispatch_action(("gcc", "privacy")), False),
             (t("sidebar.refresh"), lambda: rebuild_network_page(win), False),
         ],
@@ -952,33 +1225,6 @@ def rebuild_network_page(win: Any) -> None:
         wrap=False,
     )
     pane.append(win._make_section_header(t("net.sec_active_win7"), right_widget=conn_link))
-
-    adapters = [a for a in info["adapters"] if not a["is_loopback"]]
-    if not adapters:
-        adapters = info["adapters"]
-
-    def _show_adapter_status(ad_info: dict[str, Any]) -> None:
-        ipv4_txt = ", ".join(ad_info["ipv4"]) if ad_info["ipv4"] else t("net.none")
-        traffic_txt = t(
-            "net.traffic_fmt",
-            rx=format_bytes(ad_info["rx_bytes"]),
-            tx=format_bytes(ad_info["tx_bytes"]),
-        )
-        msg = (
-            f"{t('net.ipv4')} {ipv4_txt}\n"
-            f"{t('net.mac')} {ad_info['mac']}\n"
-            f"{t('net.traffic')} {traffic_txt}"
-        )
-        show_aero7_info_dialog(
-            win,
-            title=t("net.conn_status_title", iface=ad_info["name"]),
-            heading=ad_info["name"],
-            message=msg,
-            icon_name="network-wired",
-            title_icon="network-workgroup",
-            ok_label=t("reg.dialog_ok"),
-            width=410,
-        )
 
     if not adapters:
         empty = Gtk.Label(label=t("net.no_adapters"), xalign=0.0)
@@ -1126,24 +1372,31 @@ def rebuild_power_page(win: Any) -> None:
         win._power_show_additional = True
 
     idle_dd_ref: list[Gtk.DropDown] = []
+    power_btn_combo_ref: list[Win32ComboBox] = []
+    sleep_ac_combo_ref: list[Win32ComboBox] = []
     plan_settings_box_ref: list[Gtk.Box] = []
 
-    def _toggle_plan_settings(force_open: bool = False) -> None:
+    def _toggle_plan_settings(force_open: bool = False, focus_target: str = "idle") -> None:
         if force_open:
             win._power_show_plan_settings = True
         else:
             win._power_show_plan_settings = not win._power_show_plan_settings
         if plan_settings_box_ref:
             plan_settings_box_ref[0].set_visible(win._power_show_plan_settings)
-        if win._power_show_plan_settings and idle_dd_ref:
-            idle_dd_ref[0].grab_focus()
+        if win._power_show_plan_settings:
+            if focus_target == "buttons" and power_btn_combo_ref:
+                power_btn_combo_ref[0].button.grab_focus()
+            elif focus_target == "sleep" and sleep_ac_combo_ref:
+                sleep_ac_combo_ref[0].button.grab_focus()
+            elif idle_dd_ref:
+                idle_dd_ref[0].grab_focus()
 
     shell, pane = win._make_subpage_shell(
         "power",
         primary_links=[
-            (t("pwr.sidebar_buttons"), lambda: win._dispatch_action(("gcc", "power")), False),
-            (t("pwr.sidebar_display"), lambda: _toggle_plan_settings(force_open=True), False),
-            (t("pwr.sidebar_sleep"), lambda: _toggle_plan_settings(force_open=True), False),
+            (t("pwr.sidebar_buttons"), lambda: _toggle_plan_settings(force_open=True, focus_target="buttons"), False),
+            (t("pwr.sidebar_display"), lambda: _toggle_plan_settings(force_open=True, focus_target="idle"), False),
+            (t("pwr.sidebar_sleep"), lambda: _toggle_plan_settings(force_open=True, focus_target="sleep"), False),
             (t("pwr.btn_gnome"), lambda: win._dispatch_action(("gcc", "power")), False),
         ],
         see_also_links=[
@@ -1305,7 +1558,7 @@ def rebuild_power_page(win: Any) -> None:
     idle_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     dlbl = Gtk.Label(label=t("pwr.idle_label"), xalign=0.0)
     dlbl.add_css_class("cp-field-key")
-    dlbl.set_size_request(172, -1)
+    dlbl.set_size_request(198, -1)
     idle_row.append(dlbl)
 
     labels = [t(k) for (_sec, k) in IDLE_DELAY_OPTIONS]
@@ -1344,11 +1597,77 @@ def rebuild_power_page(win: Any) -> None:
     idle_row.append(dd)
     disp_box.append(idle_row)
 
+    # Native Win32ComboBox Sleep Timeouts (AC / Battery) & Power Button Action (gsd-power GSettings)
+    power_gs = getattr(win, "power_gsettings", None)
+    if power_gs is None:
+        power_gs = load_gnome_power_gsettings()
+        win.power_gsettings = power_gs
+    gsd_power = read_power_sleep_and_button_settings(power_gs)
+
+    sleep_items = [(oid, t(lbl_key)) for oid, _sec, lbl_key in SLEEP_TIMEOUT_OPTIONS]
+
+    def _make_sleep_combo_row(label_key: str, target_kind: str, selected_id: str) -> Win32ComboBox:
+        srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        slbl = Gtk.Label(label=t(label_key), xalign=0.0)
+        slbl.add_css_class("cp-field-key")
+        slbl.set_size_request(198, -1)
+        srow.append(slbl)
+
+        def _on_sleep_changed(opt_id: str, _lbl: str, tgt: str = target_kind) -> None:
+            if win._syncing:
+                return
+            try:
+                sec = int(opt_id)
+            except (TypeError, ValueError):
+                return
+            write_power_sleep_setting(power_gs, tgt, sec)
+
+        combo = Win32ComboBox(
+            sleep_items,
+            selected_id=selected_id,
+            on_changed=_on_sleep_changed,
+            min_width=158,
+            extra_class="cp-win32-power-combo",
+        )
+        combo.set_sensitive(bool(gsd_power["available"]))
+        srow.append(combo)
+        disp_box.append(srow)
+        return combo
+
+    sleep_ac_combo = _make_sleep_combo_row("pwr.sleep_ac_label", "ac", gsd_power["ac_option_id"])
+    sleep_ac_combo_ref.append(sleep_ac_combo)
+    _make_sleep_combo_row("pwr.sleep_bat_label", "battery", gsd_power["battery_option_id"])
+
+    pbtn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    pbtn_lbl = Gtk.Label(label=t("pwr.power_btn_label"), xalign=0.0)
+    pbtn_lbl.add_css_class("cp-field-key")
+    pbtn_lbl.set_size_request(198, -1)
+    pbtn_row.append(pbtn_lbl)
+
+    pbtn_items = [(aid, t(lbl_key)) for aid, lbl_key in POWER_BUTTON_ACTIONS]
+
+    def _on_power_btn_changed(act_id: str, _lbl: str) -> None:
+        if win._syncing:
+            return
+        write_power_button_action(power_gs, act_id)
+
+    pbtn_combo = Win32ComboBox(
+        pbtn_items,
+        selected_id=gsd_power["power_button_action"],
+        on_changed=_on_power_btn_changed,
+        min_width=158,
+        extra_class="cp-win32-power-combo",
+    )
+    pbtn_combo.set_sensitive(bool(gsd_power["available"]))
+    power_btn_combo_ref.append(pbtn_combo)
+    pbtn_row.append(pbtn_combo)
+    disp_box.append(pbtn_row)
+
     # Compact Win7 Screen Brightness Bar (uses frozen .aero7-win7-scale)
     br_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     br_lbl = Gtk.Label(label=t("pwr.brightness_label"), xalign=0.0)
     br_lbl.add_css_class("cp-field-key")
-    br_lbl.set_size_request(172, -1)
+    br_lbl.set_size_request(198, -1)
     br_row.append(br_lbl)
 
     br_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5.0, 100.0, 5.0)

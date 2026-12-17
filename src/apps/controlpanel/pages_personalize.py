@@ -173,10 +173,14 @@ from controlpanel.dialogs.sound_dialog import (  # noqa: E402, F401
     open_sound_properties_from_personalize,
 )
 from controlpanel.pages.accounts_fonts_pages import (  # noqa: E402, F401
+    Aero7ChangePasswordDialog,
+    change_password_via_pty,
+    open_change_password_dialog,
     rebuild_accounts_page,
     rebuild_change_picture_page,
     rebuild_fonts_page,
     rebuild_users_page,
+    validate_password_change,
 )
 from controlpanel.pages.personalize_pages import (  # noqa: E402, F401
     rebuild_desktop_background_page,
