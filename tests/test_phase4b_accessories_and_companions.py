@@ -585,9 +585,9 @@ class TestPhase4BNotepad(unittest.TestCase):
 
     def test_encoding_selector_options_and_roundtrip(self) -> None:
         labels = [lbl for _enc, lbl in self.np.DIALOG_ENCODING_OPTIONS]
-        self.assertEqual(labels, ["UTF-8", "UTF-8 with BOM", "UTF-16 LE", "ANSI / Latin-1"])
+        self.assertEqual(labels, ["UTF-8", "UTF-8 with BOM", "UTF-16 LE", "UTF-16 BE", "ANSI / Latin-1"])
         sample = "Hello Win7 — 中文测试"
-        for enc_id in ("UTF-8", "UTF-8-BOM", "UTF-16 LE"):
+        for enc_id in ("UTF-8", "UTF-8-BOM", "UTF-16 LE", "UTF-16 BE"):
             raw, _ = self.np.encode_text(sample, enc_id)
             decoded, used = self.np.decode_with_encoding(raw, enc_id)
             self.assertEqual(decoded, sample)

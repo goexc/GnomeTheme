@@ -29,13 +29,17 @@ Features:
 
 from __future__ import annotations
 
+import base64
 import datetime
+import email.utils
+import html
 import io
 import json
 import math
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -230,6 +234,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.unsaved_no": "No",
         "filter.png": "PNG Image (*.png)",
         "filter.jpeg": "JPEG Image (*.jpg, *.jpeg)",
+        "filter.gif": "GIF Image (*.gif)",
+        "filter.html": "Single File HTML (*.html, *.htm)",
+        "filter.mht": "Single File Web Archive (*.mht)",
         "filter.images": "Image Files (*.png, *.jpg, *.webp, *.bmp)",
         "filter.all": "All Files",
         "dlg.about_title": "About Snipping Tool",
@@ -380,6 +387,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.unsaved_no": "否(N)",
         "filter.png": "PNG 图像 (*.png)",
         "filter.jpeg": "JPEG 图像 (*.jpg, *.jpeg)",
+        "filter.gif": "GIF 图像 (*.gif)",
+        "filter.html": "单个文件 HTML (*.html, *.htm)",
+        "filter.mht": "单个文件 Web 存档 (*.mht)",
         "filter.images": "图像文件 (*.png, *.jpg, *.webp, *.bmp)",
         "filter.all": "所有文件",
         "dlg.about_title": "关于截图工具",
@@ -530,6 +540,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.unsaved_no": "否(N)",
         "filter.png": "PNG 影像 (*.png)",
         "filter.jpeg": "JPEG 影像 (*.jpg, *.jpeg)",
+        "filter.gif": "GIF 影像 (*.gif)",
+        "filter.html": "單一檔案 HTML (*.html, *.htm)",
+        "filter.mht": "單一檔案 Web 封存 (*.mht)",
         "filter.images": "影像檔案 (*.png, *.jpg, *.webp, *.bmp)",
         "filter.all": "所有檔案",
         "dlg.about_title": "關於剪取工具",
@@ -680,6 +693,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.unsaved_no": "いいえ(N)",
         "filter.png": "PNG 画像 (*.png)",
         "filter.jpeg": "JPEG 画像 (*.jpg, *.jpeg)",
+        "filter.gif": "GIF 画像 (*.gif)",
+        "filter.html": "単一ファイル HTML (*.html, *.htm)",
+        "filter.mht": "単一ファイル Web アーカイブ (*.mht)",
         "filter.images": "画像ファイル (*.png, *.jpg, *.webp, *.bmp)",
         "filter.all": "すべてのファイル",
         "dlg.about_title": "Snipping Tool について",
@@ -830,6 +846,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "dlg.unsaved_no": "아니요(N)",
         "filter.png": "PNG 이미지 (*.png)",
         "filter.jpeg": "JPEG 이미지 (*.jpg, *.jpeg)",
+        "filter.gif": "GIF 이미지 (*.gif)",
+        "filter.html": "단일 파일 HTML (*.html, *.htm)",
+        "filter.mht": "단일 파일 웹 보관 (*.mht)",
         "filter.images": "이미지 파일 (*.png, *.jpg, *.webp, *.bmp)",
         "filter.all": "모든 파일",
         "dlg.about_title": "캡처 도구 정보",
@@ -1208,6 +1227,323 @@ def cairo_surface_to_png_bytes(surface: cairo.ImageSurface) -> bytes:
     buf = io.BytesIO()
     surface.write_to_png(buf)
     return buf.getvalue()
+
+
+def cairo_surface_to_rgba_bytes(surface: cairo.ImageSurface) -> tuple[int, int, bytes]:
+    """Extract un-premultiplied tightly packed RGBA8 bytes from a Cairo ARGB32 surface."""
+    surface.flush()
+    w = int(surface.get_width())
+    h = int(surface.get_height())
+    stride = int(surface.get_stride())
+    if w <= 0 or h <= 0:
+        return 0, 0, b""
+    raw = memoryview(surface.get_data())
+    out = bytearray(w * h * 4)
+    little_endian = sys.byteorder == "little"
+    dst = 0
+    for y in range(h):
+        row_off = y * stride
+        for x in range(w):
+            p = row_off + x * 4
+            if little_endian:
+                b, g, r, a = raw[p], raw[p + 1], raw[p + 2], raw[p + 3]
+            else:
+                a, r, g, b = raw[p], raw[p + 1], raw[p + 2], raw[p + 3]
+            if 0 < a < 255:
+                half = a >> 1
+                r = min(255, (r * 255 + half) // a)
+                g = min(255, (g * 255 + half) // a)
+                b = min(255, (b * 255 + half) // a)
+            elif a == 0:
+                r = g = b = 0
+            out[dst] = r
+            out[dst + 1] = g
+            out[dst + 2] = b
+            out[dst + 3] = a
+            dst += 4
+    return w, h, bytes(out)
+
+
+def _build_web_gray_palette() -> tuple[bytes, list[int]]:
+    """
+    Build a 256-entry RGB palette:
+      - 0..215:   6x6x6 web-safe RGB cube (levels 0, 51, 102, 153, 204, 255)
+      - 216..254: 39-step grayscale ramp (for crisp Win7 UI text & chrome)
+      - 255:      transparent key slot
+    Returns `(palette_768_bytes, gray_lut_256)`.
+    """
+    pal = bytearray(256 * 3)
+    idx = 0
+    for r in (0, 51, 102, 153, 204, 255):
+        for g in (0, 51, 102, 153, 204, 255):
+            for b in (0, 51, 102, 153, 204, 255):
+                pal[idx * 3] = r
+                pal[idx * 3 + 1] = g
+                pal[idx * 3 + 2] = b
+                idx += 1
+    gray_entries: list[tuple[int, int]] = []
+    # Include the 6 cube grays too for nearest-gray lookup
+    for ci, gv in enumerate((0, 51, 102, 153, 204, 255)):
+        gray_entries.append((ci * 43, gv))
+    for gi in range(39):
+        gv = int(round((gi + 1) * 255.0 / 40.0))
+        p_idx = 216 + gi
+        pal[p_idx * 3] = gv
+        pal[p_idx * 3 + 1] = gv
+        pal[p_idx * 3 + 2] = gv
+        gray_entries.append((p_idx, gv))
+    gray_lut = [0] * 256
+    for v in range(256):
+        best_idx = 0
+        best_d = 999
+        for p_idx, gv in gray_entries:
+            d = abs(v - gv)
+            if d < best_d:
+                best_d = d
+                best_idx = p_idx
+        gray_lut[v] = best_idx
+    return bytes(pal), gray_lut
+
+
+_GIF_WEB_PALETTE, _GIF_GRAY_LUT = _build_web_gray_palette()
+_GIF_CUBE_LUT = tuple((v * 5 + 127) // 255 for v in range(256))
+
+
+def _gif_lzw_encode(indices: bytes | bytearray, min_code_size: int = 8) -> bytes:
+    """Standard GIF89a LSB-first variable-width LZW encoder (9..12-bit codes + CLEAR/EOI)."""
+    clear_code = 1 << min_code_size
+    eoi_code = clear_code + 1
+    code_size = min_code_size + 1
+    next_code = eoi_code + 1
+
+    stream = bytearray()
+    bit_buf = 0
+    bit_count = 0
+
+    def _emit(code: int, size: int) -> None:
+        nonlocal bit_buf, bit_count
+        bit_buf |= code << bit_count
+        bit_count += size
+        while bit_count >= 8:
+            stream.append(bit_buf & 0xFF)
+            bit_buf >>= 8
+            bit_count -= 8
+
+    _emit(clear_code, code_size)
+    if indices:
+        table: dict[int, int] = {}
+        prefix = indices[0]
+        for k in indices[1:]:
+            key = (prefix << 8) | k
+            hit = table.get(key)
+            if hit is not None:
+                prefix = hit
+            else:
+                _emit(prefix, code_size)
+                if next_code < 4096:
+                    if next_code == (1 << code_size):
+                        code_size += 1
+                    table[key] = next_code
+                    next_code += 1
+                else:
+                    _emit(clear_code, code_size)
+                    table.clear()
+                    code_size = min_code_size + 1
+                    next_code = eoi_code + 1
+                prefix = k
+        _emit(prefix, code_size)
+        if next_code == (1 << code_size) and code_size < 12:
+            code_size += 1
+    _emit(eoi_code, code_size)
+    if bit_count > 0:
+        stream.append(bit_buf & 0xFF)
+
+    # Pack into GIF sub-blocks (<= 255 bytes each) + zero terminator
+    out = bytearray()
+    out.append(min_code_size)
+    pos = 0
+    n = len(stream)
+    while pos < n:
+        chunk_len = min(255, n - pos)
+        out.append(chunk_len)
+        out.extend(stream[pos : pos + chunk_len])
+        pos += chunk_len
+    out.append(0)
+    return bytes(out)
+
+
+def encode_rgba_gif89a(
+    width: int,
+    height: int,
+    rgba_bytes: bytes | bytearray | memoryview,
+) -> bytes:
+    """
+    Pure-Python stdlib RGBA -> GIF89a encoder (zero third-party deps).
+    Uses exact palette when <= 255 distinct opaque RGB colors exist, otherwise
+    quantizes cleanly with the 6x6x6 web cube + 39-step grayscale ramp (255=transparent).
+    """
+    if width <= 0 or height <= 0:
+        raise ValueError("GIF dimensions must be positive")
+    if width > 65535 or height > 65535:
+        raise ValueError("GIF dimensions exceed 65535")
+    expected = width * height * 4
+    buf = memoryview(rgba_bytes)
+    if len(buf) < expected:
+        raise ValueError(f"Expected at least {expected} RGBA bytes, got {len(buf)}")
+
+    npix = width * height
+    exact_map: dict[int, int] = {}
+    has_transparent = False
+    use_exact = True
+    for i in range(0, expected, 4):
+        if buf[i + 3] < 128:
+            has_transparent = True
+            continue
+        rgb = (buf[i] << 16) | (buf[i + 1] << 8) | buf[i + 2]
+        if rgb not in exact_map:
+            if len(exact_map) >= 255:
+                use_exact = False
+                break
+            exact_map[rgb] = len(exact_map)
+
+    indices = bytearray(npix)
+    trans_idx = 255
+    if use_exact:
+        pal = bytearray(256 * 3)
+        for rgb, idx in exact_map.items():
+            pal[idx * 3] = (rgb >> 16) & 0xFF
+            pal[idx * 3 + 1] = (rgb >> 8) & 0xFF
+            pal[idx * 3 + 2] = rgb & 0xFF
+        palette_bytes = bytes(pal)
+        p_idx = 0
+        for i in range(0, expected, 4):
+            if buf[i + 3] < 128:
+                indices[p_idx] = trans_idx
+            else:
+                rgb = (buf[i] << 16) | (buf[i + 1] << 8) | buf[i + 2]
+                indices[p_idx] = exact_map[rgb]
+            p_idx += 1
+    else:
+        palette_bytes = _GIF_WEB_PALETTE
+        cube_lut = _GIF_CUBE_LUT
+        gray_lut = _GIF_GRAY_LUT
+        p_idx = 0
+        for i in range(0, expected, 4):
+            a = buf[i + 3]
+            if a < 128:
+                has_transparent = True
+                indices[p_idx] = trans_idx
+            else:
+                r, g, b = buf[i], buf[i + 1], buf[i + 2]
+                hi = r if r >= g else g
+                if b > hi:
+                    hi = b
+                lo = r if r <= g else g
+                if b < lo:
+                    lo = b
+                if hi - lo <= 8:
+                    indices[p_idx] = gray_lut[(r + g + b) // 3]
+                else:
+                    indices[p_idx] = cube_lut[r] * 36 + cube_lut[g] * 6 + cube_lut[b]
+            p_idx += 1
+
+    out = bytearray()
+    # 1. GIF89a Header
+    out.extend(b"GIF89a")
+    # 2. Logical Screen Descriptor (GCT=1, ColorRes=7, Sort=0, GCTSize=7 -> 256 colors)
+    bg_idx = trans_idx if has_transparent else 0
+    out.extend(struct.pack("<HHBBB", width, height, 0xF7, bg_idx, 0))
+    # 3. Global Color Table (768 bytes)
+    out.extend(palette_bytes)
+    # 4. Graphic Control Extension
+    gce_packed = 0x01 if has_transparent else 0x00
+    out.extend(struct.pack("<BBBBHBB", 0x21, 0xF9, 0x04, gce_packed, 0, trans_idx, 0x00))
+    # 5. Image Descriptor
+    out.extend(struct.pack("<BHHHHB", 0x2C, 0, 0, width, height, 0x00))
+    # 6. LZW Image Data
+    out.extend(_gif_lzw_encode(indices, min_code_size=8))
+    # 7. GIF Trailer
+    out.append(0x3B)
+    return bytes(out)
+
+
+def build_single_file_html(png_bytes: bytes, title: str = "Snip") -> bytes:
+    """Build a self-contained UTF-8 HTML5 document embedding `png_bytes` as a base64 data URI."""
+    safe_title = html.escape((title or "Snip").strip() or "Snip", quote=True)
+    b64 = base64.b64encode(png_bytes).decode("ascii")
+    doc = (
+        "<!DOCTYPE html>\n"
+        "<html lang=\"en\">\n"
+        "<head>\n"
+        "  <meta charset=\"utf-8\">\n"
+        f"  <title>{safe_title}</title>\n"
+        "  <style>\n"
+        "    body { margin: 0; padding: 16px; background: #eef3fa; "
+        "font-family: 'Segoe UI', sans-serif; display: flex; justify-content: center; }\n"
+        "    img { max-width: 100%; height: auto; box-shadow: 0 2px 8px rgba(0,0,0,0.18); "
+        "background: #ffffff; }\n"
+        "  </style>\n"
+        "</head>\n"
+        "<body>\n"
+        f"  <img src=\"data:image/png;base64,{b64}\" alt=\"{safe_title}\">\n"
+        "</body>\n"
+        "</html>\n"
+    )
+    return doc.encode("utf-8")
+
+
+def build_mhtml_document(png_bytes: bytes, title: str = "Snip") -> bytes:
+    """Build a standards-compliant RFC 2557 Single File Web Archive (.mht) embedding `png_bytes`."""
+    clean_title = " ".join(((title or "Snip").strip() or "Snip").splitlines())
+    safe_title = html.escape(clean_title, quote=True)
+    boundary = "----=_NextPart_Aero7Snip_01DC0001"
+    date_hdr = email.utils.formatdate(usegmt=True)
+
+    html_body = (
+        "<!DOCTYPE html>\r\n"
+        "<html>\r\n"
+        "<head>\r\n"
+        "<meta charset=\"utf-8\">\r\n"
+        f"<title>{safe_title}</title>\r\n"
+        "</head>\r\n"
+        "<body style=\"margin:0;padding:16px;background:#eef3fa;\">\r\n"
+        f"<img src=\"cid:snip-image@aero7\" alt=\"{safe_title}\">\r\n"
+        "</body>\r\n"
+        "</html>\r\n"
+    )
+    raw_html_b64 = base64.b64encode(html_body.encode("utf-8")).decode("ascii")
+    html_b64 = "\r\n".join(raw_html_b64[i : i + 76] for i in range(0, len(raw_html_b64), 76))
+    raw_png_b64 = base64.b64encode(png_bytes).decode("ascii")
+    png_b64 = "\r\n".join(raw_png_b64[i : i + 76] for i in range(0, len(raw_png_b64), 76))
+
+    parts = [
+        "From: <Saved by Aero7 Snipping Tool>",
+        f"Subject: {clean_title}",
+        f"Date: {date_hdr}",
+        "MIME-Version: 1.0",
+        f'Content-Type: multipart/related; type="text/html"; boundary="{boundary}"',
+        "",
+        "This is a multi-part message in MIME format.",
+        "",
+        f"--{boundary}",
+        'Content-Type: text/html; charset="utf-8"',
+        "Content-Transfer-Encoding: base64",
+        "Content-Location: http://aero7.local/snip.html",
+        "",
+        html_b64,
+        "",
+        f"--{boundary}",
+        "Content-Type: image/png",
+        "Content-Transfer-Encoding: base64",
+        "Content-ID: <snip-image@aero7>",
+        "Content-Location: http://aero7.local/snip.png",
+        "",
+        png_b64,
+        "",
+        f"--{boundary}--",
+        "",
+    ]
+    return "\r\n".join(parts).encode("utf-8")
 
 
 def cairo_surface_to_pixbuf(surface: cairo.ImageSurface) -> GdkPixbuf.Pixbuf:
@@ -4728,6 +5064,9 @@ class Aero7SnippingWindow(Aero7AppWindow):
         save_filters: list[tuple[str, list[str]]] = [
             (t("filter.png"), ["*.png"]),
             (t("filter.jpeg"), ["*.jpg", "*.jpeg"]),
+            (t("filter.gif"), ["*.gif"]),
+            (t("filter.html"), ["*.html", "*.htm"]),
+            (t("filter.mht"), ["*.mht"]),
         ]
         if _has_writable_pixbuf_format("bmp"):
             save_filters.append(("BMP Image (*.bmp)", ["*.bmp"]))
@@ -4969,7 +5308,7 @@ class Aero7SnippingWindow(Aero7AppWindow):
         return True
 
     def _save_snip_to_path(self, dest: Path) -> Path | None:
-        """Dispatch real format encoding for PNG, JPEG (alpha-flattened), BMP, and WebP."""
+        """Dispatch real format encoding for PNG, JPEG, GIF89a, HTML, MHT, BMP, and WebP."""
         ext = dest.suffix.lower()
         if not ext:
             dest = dest.with_suffix(".png")
@@ -4981,6 +5320,31 @@ class Aero7SnippingWindow(Aero7AppWindow):
                 return None
             pb = cairo_surface_to_pixbuf(surf)
             pb.savev(str(dest), "jpeg", ["quality"], ["95"])
+            return dest
+
+        if ext == ".gif":
+            surf = self._render_flattened_surface(opaque_white_bg=False)
+            if surf is None:
+                return None
+            w, h, rgba = cairo_surface_to_rgba_bytes(surf)
+            gif_bytes = encode_rgba_gif89a(w, h, rgba)
+            dest.write_bytes(gif_bytes)
+            return dest
+
+        if ext in (".html", ".htm"):
+            surf = self._render_flattened_surface(opaque_white_bg=False)
+            if surf is None:
+                return None
+            png_bytes = cairo_surface_to_png_bytes(surf)
+            dest.write_bytes(build_single_file_html(png_bytes, title=dest.stem))
+            return dest
+
+        if ext in (".mht", ".mhtml"):
+            surf = self._render_flattened_surface(opaque_white_bg=False)
+            if surf is None:
+                return None
+            png_bytes = cairo_surface_to_png_bytes(surf)
+            dest.write_bytes(build_mhtml_document(png_bytes, title=dest.stem))
             return dest
 
         if ext == ".bmp":

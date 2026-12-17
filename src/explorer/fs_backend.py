@@ -79,6 +79,7 @@ class FileEntry:
     type_key: str
     trash_orig_path: str | None = None
     source_location: str | None = None
+    trash_deletion_date: str = ""
 
 
 @dataclass
@@ -665,6 +666,80 @@ def format_mtime(ts: float) -> str:
         return ""
 
 
+def parse_trashinfo_text(text: str) -> tuple[str | None, str]:
+    """Parse FreeDesktop `.trashinfo` content into `(original_path, deletion_date)`."""
+    orig_path: str | None = None
+    del_date: str = ""
+    in_section = False
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_section = line.lower() == "[trash info]"
+            continue
+        if not in_section or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        k = key.strip()
+        v = val.strip()
+        if k == "Path" and v:
+            orig_path = urllib.parse.unquote(v)
+        elif k == "DeletionDate" and v:
+            del_date = v
+    return orig_path, del_date
+
+
+def read_trashinfo_for_name(
+    name: str,
+    *,
+    trash_dir: Path | None = None,
+) -> tuple[str | None, str]:
+    """Read `~/.local/share/Trash/info/<name>.trashinfo` as pure-stdlib fallback."""
+    if not name:
+        return None, ""
+    base = trash_dir if trash_dir is not None else (Path.home() / ".local" / "share" / "Trash")
+    info_dir = base / "info"
+    candidates = [name]
+    unq = urllib.parse.unquote(name)
+    if unq != name:
+        candidates.append(unq)
+    for cand in candidates:
+        safe = os.path.basename(cand)
+        if not safe or safe in (".", ".."):
+            continue
+        info_path = info_dir / f"{safe}.trashinfo"
+        if info_path.is_file():
+            try:
+                return parse_trashinfo_text(info_path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                return None, ""
+    return None, ""
+
+
+def format_trash_original_location(orig_path: str | None) -> str:
+    """Return Win7 Recycle Bin 'Original Location' (parent directory of trashed item)."""
+    if not orig_path:
+        return ""
+    cleaned = str(orig_path).rstrip("/")
+    if not cleaned:
+        return "/"
+    parent = os.path.dirname(cleaned)
+    return parent or cleaned
+
+
+def format_trash_deletion_date(raw: str | None) -> str:
+    """Format FreeDesktop ISO `DeletionDate` (YYYY-MM-DDTHH:MM:SS) to Win7 column text."""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    try:
+        dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return dt.strftime("%Y/%m/%d %H:%M")
+    except Exception:
+        return s.replace("T", " ")[:16]
+
+
 def is_trash_full() -> bool:
     try:
         gfile = Gio.File.new_for_uri(TRASH_URI)
@@ -703,7 +778,8 @@ def list_directory(
     gfile = Gio.File.new_for_uri(uri)
     attrs = (
         "standard::name,standard::display-name,standard::type,standard::size,"
-        "standard::is-hidden,standard::content-type,time::modified,trash::orig-path"
+        "standard::is-hidden,standard::content-type,time::modified,"
+        "trash::orig-path,trash::deletion-date"
     )
     try:
         enum = gfile.enumerate_children(attrs, Gio.FileQueryInfoFlags.NONE, None)
@@ -743,7 +819,29 @@ def list_directory(
         c_path = child.get_path()
         p_obj = Path(c_path) if c_path else None
         icon_name, type_key = classify_file_icon(display, is_dir, p_obj, xdg, ctype)
-        orig_path = info.get_attribute_byte_string("trash::orig-path") if uri.startswith("trash:") else None
+        orig_path: str | None = None
+        del_date: str = ""
+        if uri.startswith("trash:"):
+            try:
+                if info.has_attribute("trash::orig-path"):
+                    orig_path = info.get_attribute_byte_string("trash::orig-path")
+            except Exception:
+                orig_path = None
+            try:
+                if info.has_attribute("trash::deletion-date"):
+                    del_date = (
+                        info.get_attribute_string("trash::deletion-date")
+                        or info.get_attribute_as_string("trash::deletion-date")
+                        or ""
+                    )
+            except Exception:
+                del_date = ""
+            if not orig_path or not del_date:
+                fb_orig, fb_del = read_trashinfo_for_name(name)
+                if not orig_path and fb_orig:
+                    orig_path = fb_orig
+                if not del_date and fb_del:
+                    del_date = fb_del
 
         entries.append(
             FileEntry(
@@ -759,6 +857,7 @@ def list_directory(
                 icon_name=icon_name,
                 type_key=type_key,
                 trash_orig_path=orig_path,
+                trash_deletion_date=del_date,
             )
         )
     try:

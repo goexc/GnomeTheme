@@ -20,13 +20,16 @@ from __future__ import annotations
 import calendar
 import datetime
 import io
+import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -68,21 +71,29 @@ from common.aero7_window import (  # noqa: E402
     ensure_aero7_css,
     select_folder_dialog,
 )
+try:
+    from common.aero7_file_dialog import open_file_dialog  # noqa: E402
+except Exception:
+    open_file_dialog = None  # type: ignore[assignment]
 from gadgets_core import (  # noqa: E402
     CLOCK_FACE_COUNT,
     CPU_STYLE_COUNT,
     CURRENCY_ORDER,
     DEFAULT_CURRENCY_RATES,
     DEFAULT_FEED_HEADLINES,
+    DEFAULT_PUZZLE_PRESET,
     DEFAULT_SLIDESHOW_INTERVAL,
     DEFAULT_WEATHER_FORECAST,
     DEFAULT_WEATHER_PRESETS,
     GADGETS_CONFIG_PATH,
+    PUZZLE_PRESETS,
     SLIDESHOW_INTERVALS,
     STICKY_NOTES_PATH,
+    VALID_PUZZLE_PRESETS,
     GadgetsConfig,
     PicturePuzzleState,
     SlideShowDeck,
+    compute_puzzle_tile_crop,
     convert_currency,
     default_dwm_portal_socket,
     default_pictures_dir,
@@ -382,6 +393,30 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "puzzle.hint": "Hint",
         "puzzle.solved": "Solved!",
         "puzzle.moves": "Moves: {n}",
+        "puzzle.options_title": "Picture Puzzle Options",
+        "puzzle.choose_preset": "Built-in scenic image:",
+        "puzzle.custom_image": "Custom image:",
+        "puzzle.browse_image": "Browse...",
+        "puzzle.browse_title": "Select Puzzle Image",
+        "puzzle.use_preset": "Use Built-in Preset",
+        "puzzle.filter_images": "Image Files (*.png, *.jpg, *.webp, *.bmp, *.gif)",
+        "puzzle.preset.alpine_lake": "Alpine Lake",
+        "puzzle.preset.sunset_harbor": "Sunset Harbor",
+        "puzzle.preset.botanical_leaf": "Botanical Leaf",
+        "puzzle.preset.starry_sky": "Starry Sky",
+        "mshort.1": "Jan",
+        "mshort.2": "Feb",
+        "mshort.3": "Mar",
+        "mshort.4": "Apr",
+        "mshort.5": "May",
+        "mshort.6": "Jun",
+        "mshort.7": "Jul",
+        "mshort.8": "Aug",
+        "mshort.9": "Sep",
+        "mshort.10": "Oct",
+        "mshort.11": "Nov",
+        "mshort.12": "Dec",
+        "gadget.refresh": "Refresh",
         "currency.swap": "Swap currencies",
         "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
@@ -567,6 +602,30 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "puzzle.hint": "提示",
         "puzzle.solved": "已完成!",
         "puzzle.moves": "步数: {n}",
+        "puzzle.options_title": "图片拼图选项",
+        "puzzle.choose_preset": "内置风景图片:",
+        "puzzle.custom_image": "自定义图片:",
+        "puzzle.browse_image": "浏览...",
+        "puzzle.browse_title": "选择拼图图片",
+        "puzzle.use_preset": "使用内置预设",
+        "puzzle.filter_images": "图像文件 (*.png, *.jpg, *.webp, *.bmp, *.gif)",
+        "puzzle.preset.alpine_lake": "高山湖泊",
+        "puzzle.preset.sunset_harbor": "落日海港",
+        "puzzle.preset.botanical_leaf": "翠绿叶片",
+        "puzzle.preset.starry_sky": "璀璨星空",
+        "mshort.1": "1月",
+        "mshort.2": "2月",
+        "mshort.3": "3月",
+        "mshort.4": "4月",
+        "mshort.5": "5月",
+        "mshort.6": "6月",
+        "mshort.7": "7月",
+        "mshort.8": "8月",
+        "mshort.9": "9月",
+        "mshort.10": "10月",
+        "mshort.11": "11月",
+        "mshort.12": "12月",
+        "gadget.refresh": "刷新",
         "currency.swap": "互换货币",
         "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
@@ -752,6 +811,30 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "puzzle.hint": "提示",
         "puzzle.solved": "已完成!",
         "puzzle.moves": "步數: {n}",
+        "puzzle.options_title": "圖片拼圖選項",
+        "puzzle.choose_preset": "內建風景圖片:",
+        "puzzle.custom_image": "自訂圖片:",
+        "puzzle.browse_image": "瀏覽...",
+        "puzzle.browse_title": "選取拼圖圖片",
+        "puzzle.use_preset": "使用內建預設",
+        "puzzle.filter_images": "影像檔案 (*.png, *.jpg, *.webp, *.bmp, *.gif)",
+        "puzzle.preset.alpine_lake": "高山湖泊",
+        "puzzle.preset.sunset_harbor": "落日海港",
+        "puzzle.preset.botanical_leaf": "翠綠葉片",
+        "puzzle.preset.starry_sky": "璀璨星空",
+        "mshort.1": "1月",
+        "mshort.2": "2月",
+        "mshort.3": "3月",
+        "mshort.4": "4月",
+        "mshort.5": "5月",
+        "mshort.6": "6月",
+        "mshort.7": "7月",
+        "mshort.8": "8月",
+        "mshort.9": "9月",
+        "mshort.10": "10月",
+        "mshort.11": "11月",
+        "mshort.12": "12月",
+        "gadget.refresh": "重新整理",
         "currency.swap": "互換貨幣",
         "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
@@ -937,6 +1020,30 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "puzzle.hint": "ヒント",
         "puzzle.solved": "完成!",
         "puzzle.moves": "手数: {n}",
+        "puzzle.options_title": "ピクチャー パズルのオプション",
+        "puzzle.choose_preset": "内蔵の風景画像:",
+        "puzzle.custom_image": "カスタム画像:",
+        "puzzle.browse_image": "参照...",
+        "puzzle.browse_title": "パズル画像の選択",
+        "puzzle.use_preset": "内蔵プリセットを使用",
+        "puzzle.filter_images": "画像ファイル (*.png, *.jpg, *.webp, *.bmp, *.gif)",
+        "puzzle.preset.alpine_lake": "アルプスの湖",
+        "puzzle.preset.sunset_harbor": "夕暮れの港",
+        "puzzle.preset.botanical_leaf": "みずみずしい葉",
+        "puzzle.preset.starry_sky": "満天の星空",
+        "mshort.1": "1月",
+        "mshort.2": "2月",
+        "mshort.3": "3月",
+        "mshort.4": "4月",
+        "mshort.5": "5月",
+        "mshort.6": "6月",
+        "mshort.7": "7月",
+        "mshort.8": "8月",
+        "mshort.9": "9月",
+        "mshort.10": "10月",
+        "mshort.11": "11月",
+        "mshort.12": "12月",
+        "gadget.refresh": "最新の情報に更新",
         "currency.swap": "通貨を入れ替え",
         "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
@@ -1122,6 +1229,30 @@ GADGET_STRINGS: dict[str, dict[str, str]] = {
         "puzzle.hint": "힌트",
         "puzzle.solved": "완성!",
         "puzzle.moves": "이동: {n}",
+        "puzzle.options_title": "그림 퍼즐 옵션",
+        "puzzle.choose_preset": "기본 제공 풍경 이미지:",
+        "puzzle.custom_image": "사용자 지정 이미지:",
+        "puzzle.browse_image": "찾아보기...",
+        "puzzle.browse_title": "퍼즐 이미지 선택",
+        "puzzle.use_preset": "기본 프리셋 사용",
+        "puzzle.filter_images": "이미지 파일 (*.png, *.jpg, *.webp, *.bmp, *.gif)",
+        "puzzle.preset.alpine_lake": "알프스 호수",
+        "puzzle.preset.sunset_harbor": "석양 항구",
+        "puzzle.preset.botanical_leaf": "푸른 나뭇잎",
+        "puzzle.preset.starry_sky": "별이 빛나는 밤하늘",
+        "mshort.1": "1월",
+        "mshort.2": "2월",
+        "mshort.3": "3월",
+        "mshort.4": "4월",
+        "mshort.5": "5월",
+        "mshort.6": "6월",
+        "mshort.7": "7월",
+        "mshort.8": "8월",
+        "mshort.9": "9월",
+        "mshort.10": "10월",
+        "mshort.11": "11월",
+        "mshort.12": "12월",
+        "gadget.refresh": "새로 고침",
         "currency.swap": "통화 바꾸기",
         "currency.rate_lbl": "1 {base} = {rate} {quote}",
     },
@@ -4197,8 +4328,170 @@ def draw_calendar_expanded(
     return hitboxes
 
 
+def draw_calendar_year_view(
+    cr: cairo.Context,
+    w: float,
+    h: float,
+    i18n: BaseI18n,
+    year: int,
+    today: datetime.date,
+    selected_year: int,
+    selected_month: int,
+) -> dict[str, tuple[float, float, float, float]]:
+    """Render 3x4 12-month Win7 Year View drill-out (`< 2026 >`) and return hitboxes."""
+    bw, bh = 226.0, 184.0
+    scale = min(w / bw, h / bh)
+    ox = (w - bw * scale) / 2.0
+    oy = (h - bh * scale) / 2.0
+    cr.save()
+    cr.translate(ox, oy)
+    cr.scale(scale, scale)
+
+    x, y, cw, ch = 9.0, 12.0, 208.0, 162.0
+    hdr_h = 34.0
+    r = 8.0
+
+    _draw_rrect_drop_shadow(cr, x, y, cw, ch, r, dy=4.0, layers=6, max_alpha=0.28)
+
+    _rounded_rect_corners(cr, x, y + hdr_h, cw, ch - hdr_h, 0.0, 0.0, 7.0, 7.0)
+    paper = cairo.LinearGradient(0, y + hdr_h, 0, y + ch)
+    paper.add_color_stop_rgb(0.00, 1.00, 1.00, 1.00)
+    paper.add_color_stop_rgb(1.00, 0.94, 0.96, 0.99)
+    cr.set_source(paper)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.58, 0.65, 0.74, 0.88)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    _rounded_rect_corners(cr, x, y, cw, hdr_h, r, r, 0.0, 0.0)
+    hdr = cairo.LinearGradient(0, y, 0, y + hdr_h)
+    hdr.add_color_stop_rgb(0.00, 0.95, 0.34, 0.29)
+    hdr.add_color_stop_rgb(0.46, 0.85, 0.17, 0.14)
+    hdr.add_color_stop_rgb(0.50, 0.72, 0.09, 0.07)
+    hdr.add_color_stop_rgb(1.00, 0.56, 0.06, 0.05)
+    cr.set_source(hdr)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.45, 0.05, 0.04, 0.92)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    _rounded_rect_corners(cr, x + 1.0, y + 1.0, cw - 2.0, hdr_h * 0.46, r - 1.0, r - 1.0, 0.0, 0.0)
+    shine = cairo.LinearGradient(0, y + 1.0, 0, y + hdr_h * 0.50)
+    shine.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.42)
+    shine.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.04)
+    cr.set_source(shine)
+    cr.fill()
+
+    _draw_binder_ring(cr, x + 36.0, y)
+    _draw_binder_ring(cr, x + cw - 36.0, y)
+
+    ay = y + hdr_h * 0.62
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.94)
+    cr.move_to(x + 11.0, ay)
+    cr.line_to(x + 17.5, ay - 4.5)
+    cr.line_to(x + 17.5, ay + 4.5)
+    cr.close_path()
+    cr.fill()
+    cr.move_to(x + cw - 11.0, ay)
+    cr.line_to(x + cw - 17.5, ay - 4.5)
+    cr.line_to(x + cw - 17.5, ay + 4.5)
+    cr.close_path()
+    cr.fill()
+
+    _draw_pango_text(
+        cr,
+        str(year),
+        x + cw / 2.0,
+        ay,
+        12.4,
+        (1.0, 1.0, 1.0, 0.99),
+        weight=Pango.Weight.BOLD,
+        max_width=cw - 56.0,
+        shadow_rgba=(0.30, 0.02, 0.02, 0.78),
+        shadow_dy=1.0,
+    )
+
+    hitboxes: dict[str, tuple[float, float, float, float]] = {}
+
+    def _to_widget(rx: float, ry: float, rw: float, rh: float) -> tuple[float, float, float, float]:
+        return (ox + rx * scale, oy + ry * scale, rw * scale, rh * scale)
+
+    hitboxes["prev"] = _to_widget(x + 2.0, y + 4.0, 26.0, hdr_h - 4.0)
+    hitboxes["next"] = _to_widget(x + cw - 28.0, y + 4.0, 26.0, hdr_h - 4.0)
+    hitboxes["title"] = _to_widget(x + 32.0, y + 4.0, cw - 64.0, hdr_h - 4.0)
+    hitboxes["collapse"] = _to_widget(x + cw - 18.0, y + ch - 18.0, 18.0, 18.0)
+
+    gx = x + 10.0
+    gy = y + hdr_h + 10.0
+    gw = cw - 20.0
+    gh = ch - hdr_h - 20.0
+    col_w = gw / 4.0
+    row_h = gh / 3.0
+
+    for m in range(1, 13):
+        ri = (m - 1) // 4
+        ci = (m - 1) % 4
+        cx_cell = gx + ci * col_w
+        cy_cell = gy + ri * row_h
+        hitboxes[f"month:{m}"] = _to_widget(cx_cell, cy_cell, col_w, row_h)
+
+        is_cur_month = (year == today.year and m == today.month)
+        is_sel_month = (year == selected_year and m == selected_month and not is_cur_month)
+
+        if is_cur_month:
+            px, py, pw, ph = cx_cell + 3.0, cy_cell + 4.0, col_w - 6.0, row_h - 8.0
+            _rounded_rect(cr, px, py, pw, ph, 4.0)
+            pill = cairo.LinearGradient(0, py, 0, py + ph)
+            pill.add_color_stop_rgb(0.00, 0.56, 0.86, 1.00)
+            pill.add_color_stop_rgb(0.46, 0.24, 0.64, 0.94)
+            pill.add_color_stop_rgb(0.50, 0.12, 0.50, 0.86)
+            pill.add_color_stop_rgb(1.00, 0.24, 0.68, 0.96)
+            cr.set_source(pill)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.08, 0.35, 0.62)
+            cr.set_line_width(0.9)
+            cr.stroke()
+            fg = (1.0, 1.0, 1.0, 0.99)
+            wt = Pango.Weight.BOLD
+        elif is_sel_month:
+            px, py, pw, ph = cx_cell + 3.0, cy_cell + 4.0, col_w - 6.0, row_h - 8.0
+            _rounded_rect(cr, px, py, pw, ph, 4.0)
+            cr.set_source_rgba(0.76, 0.89, 0.99, 0.72)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.32, 0.62, 0.88, 0.90)
+            cr.set_line_width(0.85)
+            cr.stroke()
+            fg = (0.08, 0.24, 0.42, 0.98)
+            wt = Pango.Weight.SEMIBOLD
+        else:
+            fg = (0.14, 0.20, 0.28, 0.96)
+            wt = Pango.Weight.NORMAL
+
+        _draw_pango_text(
+            cr,
+            i18n.t(f"mshort.{m}"),
+            cx_cell + col_w / 2.0,
+            cy_cell + row_h / 2.0,
+            10.2,
+            fg,
+            weight=wt,
+            max_width=col_w - 6.0,
+        )
+
+    cr.move_to(x + cw - 11.0, y + ch)
+    cr.line_to(x + cw, y + ch - 11.0)
+    cr.line_to(x + cw, y + ch - 3.0)
+    cr.arc(x + cw - 3.0, y + ch - 3.0, 3.0, 0.0, math.pi / 2.0)
+    cr.close_path()
+    cr.set_source_rgba(0.76, 0.82, 0.88, 0.65)
+    cr.fill()
+
+    cr.restore()
+    return hitboxes
+
+
 class CalendarGadget(Gtk.Box):
-    """Iconic Windows 7 crimson tear-off desk calendar with compact/expanded flip."""
+    """Iconic Windows 7 crimson tear-off desk calendar with compact/expanded flip and Year View drill-out."""
 
     GADGET_ID = "calendar"
 
@@ -4228,6 +4521,7 @@ class CalendarGadget(Gtk.Box):
         self._today = today
         self._view_year = today.year
         self._view_month = today.month
+        self._view_mode: str = "month"  # "month" | "year"
         self._selected_date: datetime.date | None = None
         self._hitboxes: dict[str, tuple[float, float, float, float]] = {}
         self._timer_id = 0
@@ -4277,16 +4571,28 @@ class CalendarGadget(Gtk.Box):
     def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
         self._today = datetime.date.today()
         if self.expanded:
-            self._hitboxes = draw_calendar_expanded(
-                cr,
-                float(w),
-                float(h),
-                self.i18n,
-                self._view_year,
-                self._view_month,
-                self._today,
-                self._selected_date,
-            )
+            if self._view_mode == "year":
+                self._hitboxes = draw_calendar_year_view(
+                    cr,
+                    float(w),
+                    float(h),
+                    self.i18n,
+                    self._view_year,
+                    self._today,
+                    self._selected_date.year if self._selected_date else self._view_year,
+                    self._selected_date.month if self._selected_date else self._view_month,
+                )
+            else:
+                self._hitboxes = draw_calendar_expanded(
+                    cr,
+                    float(w),
+                    float(h),
+                    self.i18n,
+                    self._view_year,
+                    self._view_month,
+                    self._today,
+                    self._selected_date,
+                )
         else:
             self._hitboxes = {}
             draw_calendar_compact(cr, float(w), float(h), self.i18n, self._today)
@@ -4295,6 +4601,32 @@ class CalendarGadget(Gtk.Box):
     def _pt_in(x: float, y: float, rect: tuple[float, float, float, float]) -> bool:
         rx, ry, rw, rh = rect
         return rx <= x <= rx + rw and ry <= y <= ry + rh
+
+    def toggle_view_mode(self) -> str:
+        """Toggle expanded calendar header between 6x7 `'month'` view and 3x4 `'year'` view."""
+        self._view_mode = "year" if self._view_mode == "month" else "month"
+        self.area.queue_draw()
+        return self._view_mode
+
+    def step_prev(self) -> None:
+        """Step backward by 1 month (month view) or 1 year (year view)."""
+        if self._view_mode == "year":
+            self._shift_year(-1)
+        else:
+            self._shift_month(-1)
+
+    def step_next(self) -> None:
+        """Step forward by 1 month (month view) or 1 year (year view)."""
+        if self._view_mode == "year":
+            self._shift_year(1)
+        else:
+            self._shift_month(1)
+
+    def select_month(self, month: int) -> None:
+        """Jump from Year View directly into the chosen month (1..12)."""
+        self._view_month = max(1, min(12, int(month)))
+        self._view_mode = "month"
+        self.area.queue_draw()
 
     def _on_left_pressed(self, gesture: Gtk.GestureClick, n_press: int, x: float, y: float) -> None:
         w = float(self.area.get_width() or self._compact_size[0])
@@ -4317,19 +4649,30 @@ class CalendarGadget(Gtk.Box):
         # Expanded mode interactive hotzones
         if "prev" in self._hitboxes and self._pt_in(x, y, self._hitboxes["prev"]):
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            self._shift_month(-1)
+            self.step_prev()
             return
         if "next" in self._hitboxes and self._pt_in(x, y, self._hitboxes["next"]):
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            self._shift_month(1)
+            self.step_next()
             return
         if "title" in self._hitboxes and self._pt_in(x, y, self._hitboxes["title"]):
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            self.jump_today()
+            self.toggle_view_mode()
             return
         if "collapse" in self._hitboxes and self._pt_in(x, y, self._hitboxes["collapse"]):
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self._view_mode = "month"
             self.set_expanded(False)
+            return
+        if self._view_mode == "year":
+            for key, rect in self._hitboxes.items():
+                if key.startswith("month:") and self._pt_in(x, y, rect):
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                    try:
+                        self.select_month(int(key[6:]))
+                    except ValueError:
+                        pass
+                    return
             return
         for key, rect in self._hitboxes.items():
             if key.startswith("day:") and self._pt_in(x, y, rect):
@@ -4343,6 +4686,10 @@ class CalendarGadget(Gtk.Box):
                     pass
                 return
 
+    def _shift_year(self, delta: int) -> None:
+        self._view_year = max(1, min(9999, self._view_year + int(delta)))
+        self.area.queue_draw()
+
     def _shift_month(self, delta: int) -> None:
         m = self._view_month + delta
         y = self._view_year
@@ -4352,7 +4699,7 @@ class CalendarGadget(Gtk.Box):
         elif m > 12:
             m = 1
             y += 1
-        self._view_year = y
+        self._view_year = max(1, min(9999, y))
         self._view_month = m
         self.area.queue_draw()
 
@@ -4361,6 +4708,7 @@ class CalendarGadget(Gtk.Box):
         self._today = today
         self._view_year = today.year
         self._view_month = today.month
+        self._view_mode = "month"
         self._selected_date = today
         self.area.queue_draw()
 
@@ -4368,6 +4716,7 @@ class CalendarGadget(Gtk.Box):
         if self.expanded == expanded:
             return
         self.expanded = expanded
+        self._view_mode = "month"
         if expanded:
             today = datetime.date.today()
             self._view_year = today.year
@@ -6130,8 +6479,341 @@ class WeatherOptionsDialog(Aero7DialogWindow):
         self._on_apply(city, unit)
 
 
+GADGETS_CACHE_DIR: Path = Path.home() / ".cache" / "aero7-gadgets"
+WEATHER_CACHE_TTL_SEC: int = 30 * 60   # 30 minutes
+CURRENCY_CACHE_TTL_SEC: int = 6 * 3600  # 6 hours
+LIVE_FETCH_TIMEOUT_SEC: float = 4.0
+_CACHE_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def read_ttl_cache(
+    cache_path: Path,
+    ttl_sec: float,
+    *,
+    now: float | None = None,
+) -> dict[str, Any] | None:
+    """Read a JSON TTL cache entry if present and younger than `ttl_sec` seconds."""
+    raw = load_json_safe(cache_path, None)
+    if not isinstance(raw, dict):
+        return None
+    fetched_at = raw.get("fetched_at")
+    payload = raw.get("payload")
+    if not isinstance(fetched_at, (int, float)) or not isinstance(payload, dict):
+        return None
+    cur = time.time() if now is None else float(now)
+    age = cur - float(fetched_at)
+    if age < 0.0 or age > float(ttl_sec):
+        return None
+    return payload
+
+
+def write_ttl_cache(
+    cache_path: Path,
+    payload: dict[str, Any],
+    *,
+    now: float | None = None,
+) -> bool:
+    """Atomically persist a timestamped JSON cache entry under `~/.cache/aero7-gadgets/`."""
+    cur = time.time() if now is None else float(now)
+    return save_json_atomic(cache_path, {"fetched_at": cur, "payload": payload})
+
+
+def _http_get_json(
+    url: str,
+    *,
+    timeout: float = LIVE_FETCH_TIMEOUT_SEC,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any] | None:
+    """Perform a strict-timeout stdlib HTTP GET expecting a JSON object."""
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Aero7Gadgets/1.0 (Linux; GTK4)",
+            "Accept": "application/json",
+        },
+    )
+    fn = opener if opener is not None else urllib.request.urlopen
+    try:
+        with fn(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200)
+            if isinstance(status, int) and status >= 400:
+                return None
+            raw = resp.read(262144)
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def wmo_weather_code_to_condition(code: int) -> str:
+    """Map WMO Open-Meteo weather code to Aero7 glyph condition key."""
+    c = int(code)
+    if c in (0, 1):
+        return "sunny"
+    if c == 2:
+        return "partly_cloudy"
+    if c in (3, 45, 48):
+        return "cloudy"
+    if c >= 51:
+        return "rain"
+    return "partly_cloudy"
+
+
+def parse_open_meteo_geocode(raw: str | bytes | dict[str, Any]) -> tuple[str, float, float] | None:
+    """Parse Open-Meteo geocoding JSON into `(display_city, latitude, longitude)`."""
+    if isinstance(raw, (str, bytes)):
+        try:
+            data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
+        except Exception:
+            return None
+    else:
+        data = raw
+    if not isinstance(data, dict):
+        return None
+    results = data.get("results")
+    if not isinstance(results, list) or not results:
+        return None
+    first = results[0]
+    if not isinstance(first, dict):
+        return None
+    name = str(first.get("name") or "").strip()
+    lat = first.get("latitude")
+    lon = first.get("longitude")
+    if not name or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return None
+    admin1 = str(first.get("admin1") or "").strip()
+    cc = str(first.get("country_code") or "").strip()
+    if cc == "US" and admin1:
+        display = f"{name}, {admin1}"
+    elif cc and cc != name:
+        display = f"{name}, {cc}"
+    else:
+        display = name
+    return display, float(lat), float(lon)
+
+
+def parse_open_meteo_forecast(
+    raw: str | bytes | dict[str, Any],
+    city_name: str,
+) -> dict[str, Any] | None:
+    """Parse Open-Meteo forecast JSON into Aero7 `WeatherGadget` forecast dict."""
+    if isinstance(raw, (str, bytes)):
+        try:
+            data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
+        except Exception:
+            return None
+    else:
+        data = raw
+    if not isinstance(data, dict):
+        return None
+
+    cur = data.get("current") or data.get("current_weather")
+    if not isinstance(cur, dict):
+        return None
+    temp_val = cur.get("temperature_2m", cur.get("temperature"))
+    if not isinstance(temp_val, (int, float)):
+        return None
+    code_val = cur.get("weather_code", cur.get("weathercode", 2))
+    try:
+        cur_code = int(code_val)
+    except Exception:
+        cur_code = 2
+    hum_val = cur.get("relative_humidity_2m", 50)
+    try:
+        humidity = max(0, min(100, int(round(float(hum_val)))))
+    except Exception:
+        humidity = 50
+
+    daily = data.get("daily") if isinstance(data.get("daily"), dict) else {}
+    d_times = daily.get("time") if isinstance(daily.get("time"), list) else []
+    d_max = daily.get("temperature_2m_max") if isinstance(daily.get("temperature_2m_max"), list) else []
+    d_min = daily.get("temperature_2m_min") if isinstance(daily.get("temperature_2m_min"), list) else []
+    d_codes = daily.get("weather_code") or daily.get("weathercode") or []
+    if not isinstance(d_codes, list):
+        d_codes = []
+
+    days: list[dict[str, Any]] = []
+    n_days = min(3, len(d_max), len(d_min))
+    for i in range(n_days):
+        if not isinstance(d_max[i], (int, float)) or not isinstance(d_min[i], (int, float)):
+            continue
+        lbl = "Today"
+        if i > 0 and i < len(d_times):
+            try:
+                lbl = datetime.date.fromisoformat(str(d_times[i])).strftime("%a")
+            except Exception:
+                lbl = f"Day {i + 1}"
+        dc = cur_code
+        if i < len(d_codes):
+            try:
+                dc = int(d_codes[i])
+            except Exception:
+                dc = cur_code
+        days.append({
+            "label": lbl,
+            "high_c": int(round(float(d_max[i]))),
+            "low_c": int(round(float(d_min[i]))),
+            "condition": wmo_weather_code_to_condition(dc),
+        })
+
+    temp_c = int(round(float(temp_val)))
+    high_c = days[0]["high_c"] if days else temp_c + 2
+    low_c = days[0]["low_c"] if days else temp_c - 3
+    return {
+        "city": (city_name or DEFAULT_WEATHER_PRESETS[0]["city"]).strip(),
+        "temp_c": temp_c,
+        "high_c": high_c,
+        "low_c": low_c,
+        "humidity": humidity,
+        "condition": wmo_weather_code_to_condition(cur_code),
+        "days": days or list(DEFAULT_WEATHER_PRESETS[0]["days"]),
+        "source": "live",
+    }
+
+
+def fetch_live_weather_for_city(
+    city: str,
+    *,
+    cache_dir: Path | None = None,
+    ttl_sec: float = WEATHER_CACHE_TTL_SEC,
+    timeout: float = LIVE_FETCH_TIMEOUT_SEC,
+    opener: Callable[..., Any] | None = None,
+    now: float | None = None,
+) -> dict[str, Any] | None:
+    """
+    Fetch live weather via Open-Meteo geocoding+forecast API with 30-min JSON TTL cache
+    under `~/.cache/aero7-gadgets/`. Returns `None` cleanly on any offline/timeout error.
+    """
+    clean_city = (city or "").strip()
+    if not clean_city:
+        return None
+    slug = _CACHE_SLUG_RE.sub("_", clean_city.lower()).strip("_") or "default"
+    cdir = cache_dir if cache_dir is not None else GADGETS_CACHE_DIR
+    cache_path = cdir / f"weather_{slug[:48]}.json"
+
+    cached = read_ttl_cache(cache_path, ttl_sec, now=now)
+    if cached is not None and "temp_c" in cached:
+        return dict(cached)
+
+    geo_hit: tuple[str, float, float] | None = None
+    queries = [clean_city]
+    if "," in clean_city:
+        short = clean_city.split(",", 1)[0].strip()
+        if short and short not in queries:
+            queries.append(short)
+    for q in queries:
+        geo_url = (
+            "https://geocoding-api.open-meteo.com/v1/search?"
+            + urllib.parse.urlencode({"name": q, "count": 1, "language": "en", "format": "json"})
+        )
+        geo_data = _http_get_json(geo_url, timeout=timeout, opener=opener)
+        if geo_data is not None:
+            geo_hit = parse_open_meteo_geocode(geo_data)
+            if geo_hit is not None:
+                break
+    if geo_hit is None:
+        return None
+
+    _disp, lat, lon = geo_hit
+    fc_url = (
+        "https://api.open-meteo.com/v1/forecast?"
+        + urllib.parse.urlencode({
+            "latitude": f"{lat:.4f}",
+            "longitude": f"{lon:.4f}",
+            "current": "temperature_2m,relative_humidity_2m,weather_code",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min",
+            "timezone": "auto",
+            "forecast_days": 3,
+        })
+    )
+    fc_data = _http_get_json(fc_url, timeout=timeout, opener=opener)
+    if fc_data is None:
+        return None
+    parsed = parse_open_meteo_forecast(fc_data, clean_city)
+    if parsed is None:
+        return None
+    write_ttl_cache(cache_path, parsed, now=now)
+    return parsed
+
+
+def parse_frankfurter_rates(raw: str | bytes | dict[str, Any]) -> dict[str, float] | None:
+    """
+    Parse Frankfurter / ECB rates JSON (`{"base": "USD", "rates": {...}}`) into
+    a USD-normalized cross-rate dictionary covering all `CURRENCY_ORDER` codes.
+    """
+    if isinstance(raw, (str, bytes)):
+        try:
+            data = json.loads(raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw)
+        except Exception:
+            return None
+    else:
+        data = raw
+    if not isinstance(data, dict):
+        return None
+    base = str(data.get("base") or "USD").strip().upper()
+    rates_raw = data.get("rates")
+    if not isinstance(rates_raw, dict) or not rates_raw:
+        return None
+
+    clean: dict[str, float] = {}
+    for code, val in rates_raw.items():
+        cs = str(code or "").strip().upper()
+        if cs and isinstance(val, (int, float)) and val > 0 and val == val:
+            clean[cs] = float(val)
+    if not clean:
+        return None
+    clean[base] = 1.0
+
+    # Rebase to USD=1.0 if API returned EUR or another base
+    if base != "USD":
+        usd_rate = clean.get("USD")
+        if not usd_rate or usd_rate <= 0:
+            return None
+        clean = {k: (v / usd_rate) for k, v in clean.items()}
+    clean["USD"] = 1.0
+
+    # Merge any missing fallback codes (e.g. TWD when omitted by ECB feed)
+    merged = dict(DEFAULT_CURRENCY_RATES)
+    merged.update(clean)
+    merged["USD"] = 1.0
+    return merged
+
+
+def fetch_live_currency_rates(
+    *,
+    cache_dir: Path | None = None,
+    ttl_sec: float = CURRENCY_CACHE_TTL_SEC,
+    timeout: float = LIVE_FETCH_TIMEOUT_SEC,
+    opener: Callable[..., Any] | None = None,
+    now: float | None = None,
+) -> dict[str, float] | None:
+    """
+    Fetch live ECB/Frankfurter currency rates with 6-hour JSON TTL cache under
+    `~/.cache/aero7-gadgets/`. Returns `None` cleanly whenever offline or rate-limited.
+    """
+    cdir = cache_dir if cache_dir is not None else GADGETS_CACHE_DIR
+    cache_path = cdir / "currency_rates.json"
+    cached = read_ttl_cache(cache_path, ttl_sec, now=now)
+    if cached is not None and isinstance(cached.get("rates"), dict):
+        out: dict[str, float] = dict(DEFAULT_CURRENCY_RATES)
+        for k, v in cached["rates"].items():
+            if isinstance(v, (int, float)) and v > 0:
+                out[str(k).upper()] = float(v)
+        out["USD"] = 1.0
+        return out
+
+    data = _http_get_json("https://api.frankfurter.app/latest?from=USD", timeout=timeout, opener=opener)
+    if data is None:
+        return None
+    parsed = parse_frankfurter_rates(data)
+    if parsed is None:
+        return None
+    write_ttl_cache(cache_path, {"rates": parsed}, now=now)
+    return parsed
+
+
 class WeatherGadget(Gtk.Box):
-    """Windows 7 Aero Glass Weather Gadget (offline-safe 3-city / custom city & °C-°F forecast)."""
+    """Windows 7 Aero Glass Weather Gadget (live async cached Open-Meteo + offline-safe fallback)."""
 
     GADGET_ID = "weather"
 
@@ -6162,10 +6844,16 @@ class WeatherGadget(Gtk.Box):
                     break
         self._base_size: tuple[int, int] = (width, height)
         self._large_size: bool = False
+        self._interactive: bool = interactive
         self._on_options_changed = on_options_changed
         self._on_open_gallery = on_open_gallery
         self._on_close = on_close
         self._active_menu: Win32MenuPopover | None = None
+        self._live_forecast: dict[str, Any] | None = None
+        self._live_city_key: str = ""
+        self._fetch_gen: int = 0
+        self._refresh_timer_id: int = 0
+        self._destroyed: bool = False
 
         self.area = Gtk.DrawingArea()
         self.area.set_content_width(width)
@@ -6177,23 +6865,81 @@ class WeatherGadget(Gtk.Box):
             rclick = Gtk.GestureClick(button=3)
             rclick.connect("pressed", self._on_right_click)
             self.add_controller(rclick)
+            self.connect("map", self._on_map)
+            self.connect("unmap", self._on_unmap)
+            self.connect("destroy", self._on_destroy)
+
+    def _on_map(self, *_args: Any) -> None:
+        self._trigger_live_fetch()
+        if self._refresh_timer_id == 0:
+            self._refresh_timer_id = GLib.timeout_add_seconds(WEATHER_CACHE_TTL_SEC, self._on_periodic_refresh)
+
+    def _on_unmap(self, *_args: Any) -> None:
+        if self._refresh_timer_id:
+            try:
+                GLib.source_remove(self._refresh_timer_id)
+            except Exception:
+                pass
+            self._refresh_timer_id = 0
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._destroyed = True
+        self._on_unmap()
+
+    def _on_periodic_refresh(self) -> bool:
+        if self._destroyed:
+            self._refresh_timer_id = 0
+            return False
+        self._trigger_live_fetch()
+        return True
+
+    def _trigger_live_fetch(self, *, force_bypass_cache: bool = False) -> None:
+        if not self._interactive or self._destroyed:
+            return
+        city = self.current_forecast()["city"]
+        self._fetch_gen += 1
+        gen = self._fetch_gen
+
+        def _worker() -> None:
+            fc = fetch_live_weather_for_city(city, ttl_sec=0.0 if force_bypass_cache else WEATHER_CACHE_TTL_SEC)
+            if fc is not None and not self._destroyed:
+                GLib.idle_add(self._apply_live_forecast, gen, city, fc)
+
+        threading.Thread(target=_worker, name="aero7-weather-fetch", daemon=True).start()
+
+    def _apply_live_forecast(self, gen: int, city: str, forecast: dict[str, Any]) -> bool:
+        if self._destroyed or gen != self._fetch_gen:
+            return False
+        self._live_forecast = dict(forecast)
+        self._live_city_key = city.strip().lower()
+        self.area.queue_draw()
+        return False
 
     def current_forecast(self) -> dict[str, Any]:
+        target_city = self.custom_city or DEFAULT_WEATHER_PRESETS[self.preset_index]["city"]
+        if self._live_forecast is not None and self._live_city_key == target_city.strip().lower():
+            return dict(self._live_forecast)
         fc = dict(DEFAULT_WEATHER_PRESETS[self.preset_index])
         if self.custom_city:
             fc["city"] = self.custom_city
         return fc
 
     def apply_options(self, city: str, unit: str, *, notify: bool = True) -> None:
+        prev_city = self.current_forecast()["city"].strip().lower()
         self.custom_city = (city or "").strip()
         for idx, p in enumerate(DEFAULT_WEATHER_PRESETS):
             if p["city"].lower() == self.custom_city.lower():
                 self.preset_index = idx
                 break
         self.unit = "F" if str(unit).upper() == "F" else "C"
+        new_city = (self.custom_city or DEFAULT_WEATHER_PRESETS[self.preset_index]["city"]).strip().lower()
+        if new_city != prev_city:
+            self._live_forecast = None
+            self._live_city_key = ""
         self.area.queue_draw()
         if notify and self._on_options_changed is not None:
             self._on_options_changed(self.current_forecast()["city"], self.unit)
+        self._trigger_live_fetch()
 
     def open_options_dialog(self) -> None:
         root = self.get_root()
@@ -6221,9 +6967,12 @@ class WeatherGadget(Gtk.Box):
     def cycle_city(self) -> None:
         self.preset_index = (self.preset_index + 1) % len(DEFAULT_WEATHER_PRESETS)
         self.custom_city = DEFAULT_WEATHER_PRESETS[self.preset_index]["city"]
+        self._live_forecast = None
+        self._live_city_key = ""
         self.area.queue_draw()
         if self._on_options_changed is not None:
             self._on_options_changed(self.custom_city, self.unit)
+        self._trigger_live_fetch()
 
     def refresh_i18n(self) -> None:
         self.area.queue_draw()
@@ -6242,6 +6991,7 @@ class WeatherGadget(Gtk.Box):
         pop = Win32MenuPopover(self, min_width=190)
         t = self.i18n.t
         pop.add_item(t("tip.options"), self.open_options_dialog)
+        pop.add_item(t("gadget.refresh"), lambda: self._trigger_live_fetch(force_bypass_cache=True))
         pop.add_separator()
         pop.add_item(t("weather.unit_c"), lambda: self._set_unit("C"), checked=(self.unit == "C"), radio=True)
         pop.add_item(t("weather.unit_f"), lambda: self._set_unit("F"), checked=(self.unit == "F"), radio=True)
@@ -6535,57 +7285,253 @@ class FeedHeadlinesGadget(Gtk.Box):
 # ---------------------------------------------------------------------------
 
 
-def _draw_scenic_puzzle_scene(cr: cairo.Context, x: float, y: float, w: float, h: float) -> None:
-    """Procedural Win7-style sunlit alpine meadow & sky scene drawn across the 4x4 board."""
-    sky = cairo.LinearGradient(x, y, x, y + h * 0.62)
-    sky.add_color_stop_rgb(0.0, 0.14, 0.48, 0.86)
-    sky.add_color_stop_rgb(0.65, 0.48, 0.78, 0.98)
-    sky.add_color_stop_rgb(1.0, 0.84, 0.94, 1.0)
-    cr.set_source(sky)
-    cr.rectangle(x, y, w, h)
-    cr.fill()
+def _draw_scenic_puzzle_scene(
+    cr: cairo.Context,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    *,
+    preset: str = DEFAULT_PUZZLE_PRESET,
+) -> None:
+    """Procedural Win7-inspired scenic puzzle presets (4 distinct scenes)."""
+    key = preset if preset in VALID_PUZZLE_PRESETS else DEFAULT_PUZZLE_PRESET
 
-    # Warm sun glow
-    sun_x, sun_y = x + w * 0.76, y + h * 0.24
-    sun = cairo.RadialGradient(sun_x, sun_y, w * 0.02, sun_x, sun_y, w * 0.26)
-    sun.add_color_stop_rgba(0.0, 1.0, 0.99, 0.88, 0.98)
-    sun.add_color_stop_rgba(0.45, 1.0, 0.92, 0.56, 0.65)
-    sun.add_color_stop_rgba(1.0, 1.0, 0.88, 0.40, 0.0)
-    cr.set_source(sun)
-    cr.arc(sun_x, sun_y, w * 0.26, 0, math.tau)
-    cr.fill()
+    if key == "sunset_harbor":
+        sky = cairo.LinearGradient(x, y, x, y + h * 0.64)
+        sky.add_color_stop_rgb(0.0, 0.24, 0.16, 0.44)
+        sky.add_color_stop_rgb(0.45, 0.86, 0.38, 0.28)
+        sky.add_color_stop_rgb(1.0, 1.00, 0.80, 0.36)
+        cr.set_source(sky)
+        cr.rectangle(x, y, w, h * 0.64)
+        cr.fill()
 
-    # Distant blue peaks
-    cr.set_source_rgb(0.32, 0.54, 0.74)
-    cr.move_to(x, y + h * 0.66)
-    cr.line_to(x + w * 0.24, y + h * 0.36)
-    cr.line_to(x + w * 0.48, y + h * 0.58)
-    cr.line_to(x + w * 0.70, y + h * 0.40)
-    cr.line_to(x + w, y + h * 0.62)
-    cr.line_to(x + w, y + h)
-    cr.line_to(x, y + h)
-    cr.close_path()
-    cr.fill()
+        sun_x, sun_y = x + w * 0.52, y + h * 0.56
+        sun = cairo.RadialGradient(sun_x, sun_y, w * 0.02, sun_x, sun_y, w * 0.28)
+        sun.add_color_stop_rgba(0.0, 1.0, 0.98, 0.84, 1.0)
+        sun.add_color_stop_rgba(0.5, 1.0, 0.72, 0.30, 0.72)
+        sun.add_color_stop_rgba(1.0, 1.0, 0.45, 0.20, 0.0)
+        cr.set_source(sun)
+        cr.arc(sun_x, sun_y, w * 0.28, 0.0, math.tau)
+        cr.fill()
 
-    # Lush emerald Win7 rolling hill
-    hill = cairo.LinearGradient(x, y + h * 0.56, x, y + h)
-    hill.add_color_stop_rgb(0.0, 0.42, 0.78, 0.26)
-    hill.add_color_stop_rgb(1.0, 0.14, 0.46, 0.14)
-    cr.set_source(hill)
-    cr.move_to(x, y + h * 0.68)
-    cr.curve_to(x + w * 0.30, y + h * 0.50, x + w * 0.68, y + h * 0.78, x + w, y + h * 0.62)
-    cr.line_to(x + w, y + h)
-    cr.line_to(x, y + h)
-    cr.close_path()
-    cr.fill()
+        sea = cairo.LinearGradient(x, y + h * 0.60, x, y + h)
+        sea.add_color_stop_rgb(0.0, 0.22, 0.24, 0.44)
+        sea.add_color_stop_rgb(0.5, 0.12, 0.20, 0.38)
+        sea.add_color_stop_rgb(1.0, 0.06, 0.11, 0.24)
+        cr.set_source(sea)
+        cr.rectangle(x, y + h * 0.60, w, h * 0.40)
+        cr.fill()
+
+        # Golden water shimmer
+        cr.set_source_rgba(1.0, 0.82, 0.38, 0.55)
+        for ri in range(5):
+            rw_bar = w * (0.28 - ri * 0.04)
+            ry_bar = y + h * (0.64 + ri * 0.065)
+            cr.rectangle(sun_x - rw_bar * 0.5, ry_bar, rw_bar, max(1.5, h * 0.022))
+            cr.fill()
+
+        # Sailboat silhouette
+        cr.set_source_rgb(0.10, 0.10, 0.18)
+        cr.move_to(x + w * 0.22, y + h * 0.62)
+        cr.line_to(x + w * 0.34, y + h * 0.36)
+        cr.line_to(x + w * 0.36, y + h * 0.62)
+        cr.close_path()
+        cr.fill()
+        cr.move_to(x + w * 0.19, y + h * 0.63)
+        cr.line_to(x + w * 0.41, y + h * 0.63)
+        cr.line_to(x + w * 0.37, y + h * 0.68)
+        cr.line_to(x + w * 0.23, y + h * 0.68)
+        cr.close_path()
+        cr.fill()
+
+    elif key == "botanical_leaf":
+        bg = cairo.LinearGradient(x, y, x + w, y + h)
+        bg.add_color_stop_rgb(0.0, 0.07, 0.36, 0.20)
+        bg.add_color_stop_rgb(0.5, 0.18, 0.62, 0.28)
+        bg.add_color_stop_rgb(1.0, 0.56, 0.86, 0.32)
+        cr.set_source(bg)
+        cr.rectangle(x, y, w, h)
+        cr.fill()
+
+        # Soft sunlight bokeh orbs
+        for bx_r, by_r, br_r in ((0.22, 0.24, 0.16), (0.78, 0.22, 0.12), (0.72, 0.78, 0.18)):
+            orb = cairo.RadialGradient(x + w * bx_r, y + h * by_r, 1.0, x + w * bx_r, y + h * by_r, w * br_r)
+            orb.add_color_stop_rgba(0.0, 0.96, 1.0, 0.78, 0.45)
+            orb.add_color_stop_rgba(1.0, 0.80, 1.0, 0.56, 0.0)
+            cr.set_source(orb)
+            cr.arc(x + w * bx_r, y + h * by_r, w * br_r, 0.0, math.tau)
+            cr.fill()
+
+        # Stylized emerald leaf silhouette + central vein & ribs
+        leaf = cairo.LinearGradient(x + w * 0.12, y + h * 0.86, x + w * 0.88, y + h * 0.14)
+        leaf.add_color_stop_rgb(0.0, 0.09, 0.44, 0.16)
+        leaf.add_color_stop_rgb(0.6, 0.28, 0.76, 0.24)
+        leaf.add_color_stop_rgb(1.0, 0.72, 0.94, 0.40)
+        cr.set_source(leaf)
+        cr.move_to(x + w * 0.14, y + h * 0.86)
+        cr.curve_to(x + w * 0.14, y + h * 0.30, x + w * 0.46, y + h * 0.12, x + w * 0.88, y + h * 0.14)
+        cr.curve_to(x + w * 0.86, y + h * 0.58, x + w * 0.66, y + h * 0.86, x + w * 0.14, y + h * 0.86)
+        cr.close_path()
+        cr.fill()
+
+        cr.set_source_rgba(0.92, 1.0, 0.80, 0.72)
+        cr.set_line_width(max(1.4, w * 0.015))
+        cr.move_to(x + w * 0.14, y + h * 0.86)
+        cr.line_to(x + w * 0.84, y + h * 0.18)
+        cr.stroke()
+        cr.set_line_width(max(0.9, w * 0.008))
+        for t_rib in (0.28, 0.44, 0.60, 0.74):
+            rx_s = x + w * (0.14 + 0.70 * t_rib)
+            ry_s = y + h * (0.86 - 0.68 * t_rib)
+            cr.move_to(rx_s, ry_s)
+            cr.line_to(rx_s - w * 0.14, ry_s - h * 0.04)
+            cr.move_to(rx_s, ry_s)
+            cr.line_to(rx_s + w * 0.05, ry_s + h * 0.14)
+            cr.stroke()
+
+    elif key == "starry_sky":
+        night = cairo.LinearGradient(x, y, x, y + h)
+        night.add_color_stop_rgb(0.0, 0.03, 0.06, 0.18)
+        night.add_color_stop_rgb(0.55, 0.08, 0.16, 0.38)
+        night.add_color_stop_rgb(1.0, 0.04, 0.08, 0.18)
+        cr.set_source(night)
+        cr.rectangle(x, y, w, h)
+        cr.fill()
+
+        # Luminous teal/violet aurora curtain
+        aur = cairo.LinearGradient(x, y + h * 0.15, x + w, y + h * 0.55)
+        aur.add_color_stop_rgba(0.0, 0.10, 0.88, 0.68, 0.05)
+        aur.add_color_stop_rgba(0.35, 0.18, 0.94, 0.76, 0.56)
+        aur.add_color_stop_rgba(0.70, 0.48, 0.44, 0.96, 0.48)
+        aur.add_color_stop_rgba(1.0, 0.18, 0.80, 0.92, 0.08)
+        cr.set_source(aur)
+        cr.move_to(x, y + h * 0.44)
+        cr.curve_to(x + w * 0.28, y + h * 0.14, x + w * 0.62, y + h * 0.54, x + w, y + h * 0.22)
+        cr.line_to(x + w, y + h * 0.46)
+        cr.curve_to(x + w * 0.64, y + h * 0.72, x + w * 0.30, y + h * 0.34, x, y + h * 0.62)
+        cr.close_path()
+        cr.fill()
+
+        # Crescent moon
+        mx, my, mr = x + w * 0.76, y + h * 0.22, w * 0.09
+        cr.set_source_rgba(1.0, 0.98, 0.86, 0.96)
+        cr.arc(mx, my, mr, 0.0, math.tau)
+        cr.fill()
+        cr.set_source_rgb(0.05, 0.10, 0.26)
+        cr.arc(mx + mr * 0.36, my - mr * 0.14, mr * 0.86, 0.0, math.tau)
+        cr.fill()
+
+        # Crisp starfield
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.92)
+        for sx_r, sy_r, sr_r in (
+            (0.14, 0.16, 0.012), (0.28, 0.11, 0.009), (0.42, 0.20, 0.014),
+            (0.56, 0.12, 0.010), (0.18, 0.38, 0.009), (0.64, 0.32, 0.011),
+            (0.88, 0.42, 0.010), (0.35, 0.48, 0.008), (0.50, 0.36, 0.012),
+        ):
+            cr.arc(x + w * sx_r, y + h * sy_r, max(1.0, w * sr_r), 0.0, math.tau)
+            cr.fill()
+
+        # Dark alpine ridge silhouette
+        cr.set_source_rgb(0.03, 0.05, 0.11)
+        cr.move_to(x, y + h * 0.76)
+        cr.line_to(x + w * 0.22, y + h * 0.58)
+        cr.line_to(x + w * 0.46, y + h * 0.72)
+        cr.line_to(x + w * 0.74, y + h * 0.54)
+        cr.line_to(x + w, y + h * 0.70)
+        cr.line_to(x + w, y + h)
+        cr.line_to(x, y + h)
+        cr.close_path()
+        cr.fill()
+
+    else:
+        # Default "alpine_lake": sunlit blue sky, snow peaks, turquoise alpine lake & emerald hills
+        sky = cairo.LinearGradient(x, y, x, y + h * 0.56)
+        sky.add_color_stop_rgb(0.0, 0.14, 0.48, 0.86)
+        sky.add_color_stop_rgb(0.65, 0.48, 0.78, 0.98)
+        sky.add_color_stop_rgb(1.0, 0.84, 0.94, 1.0)
+        cr.set_source(sky)
+        cr.rectangle(x, y, w, h)
+        cr.fill()
+
+        sun_x, sun_y = x + w * 0.76, y + h * 0.22
+        sun = cairo.RadialGradient(sun_x, sun_y, w * 0.02, sun_x, sun_y, w * 0.26)
+        sun.add_color_stop_rgba(0.0, 1.0, 0.99, 0.88, 0.98)
+        sun.add_color_stop_rgba(0.45, 1.0, 0.92, 0.56, 0.65)
+        sun.add_color_stop_rgba(1.0, 1.0, 0.88, 0.40, 0.0)
+        cr.set_source(sun)
+        cr.arc(sun_x, sun_y, w * 0.26, 0, math.tau)
+        cr.fill()
+
+        # Distant snow-dusted blue peaks
+        cr.set_source_rgb(0.30, 0.50, 0.72)
+        cr.move_to(x, y + h * 0.60)
+        cr.line_to(x + w * 0.24, y + h * 0.30)
+        cr.line_to(x + w * 0.48, y + h * 0.52)
+        cr.line_to(x + w * 0.70, y + h * 0.34)
+        cr.line_to(x + w, y + h * 0.58)
+        cr.line_to(x + w, y + h)
+        cr.line_to(x, y + h)
+        cr.close_path()
+        cr.fill()
+
+        # Crystal alpine lake band
+        lake = cairo.LinearGradient(x, y + h * 0.58, x, y + h * 0.80)
+        lake.add_color_stop_rgb(0.0, 0.18, 0.62, 0.82)
+        lake.add_color_stop_rgb(1.0, 0.08, 0.38, 0.64)
+        cr.set_source(lake)
+        cr.rectangle(x, y + h * 0.58, w, h * 0.24)
+        cr.fill()
+
+        # Lush emerald rolling meadow shoreline
+        hill = cairo.LinearGradient(x, y + h * 0.68, x, y + h)
+        hill.add_color_stop_rgb(0.0, 0.42, 0.78, 0.26)
+        hill.add_color_stop_rgb(1.0, 0.14, 0.46, 0.14)
+        cr.set_source(hill)
+        cr.move_to(x, y + h * 0.74)
+        cr.curve_to(x + w * 0.30, y + h * 0.62, x + w * 0.68, y + h * 0.84, x + w, y + h * 0.70)
+        cr.line_to(x + w, y + h)
+        cr.line_to(x, y + h)
+        cr.close_path()
+        cr.fill()
 
     # Crisp glass diagonal sheen
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.18)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
     cr.move_to(x, y)
     cr.line_to(x + w * 0.78, y)
     cr.line_to(x, y + h * 0.56)
     cr.close_path()
     cr.fill()
+
+
+def _blit_puzzle_surface_tile(
+    cr: cairo.Context,
+    surface: cairo.ImageSurface,
+    tile_num: int,
+    tx: float,
+    ty: float,
+    cell: float,
+) -> bool:
+    """Blit the exact center-cropped sub-rect of `surface` for `tile_num` (1..15) into `(tx, ty, cell, cell)`."""
+    try:
+        sw = int(surface.get_width())
+        sh = int(surface.get_height())
+    except Exception:
+        return False
+    sx, sy, sub_w, sub_h = compute_puzzle_tile_crop(sw, sh, tile_num, grid_size=4)
+    if sub_w <= 0.0 or sub_h <= 0.0:
+        return False
+    cr.save()
+    cr.translate(tx, ty)
+    cr.scale(cell / sub_w, cell / sub_h)
+    cr.set_source_surface(surface, -sx, -sy)
+    try:
+        cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+    except Exception:
+        pass
+    cr.paint()
+    cr.restore()
+    return True
 
 
 def draw_puzzle_artwork(
@@ -6595,8 +7541,10 @@ def draw_puzzle_artwork(
     *,
     state: PicturePuzzleState | None = None,
     hint_idx: int | None = None,
+    preset: str = DEFAULT_PUZZLE_PRESET,
+    custom_surface: cairo.ImageSurface | None = None,
 ) -> None:
-    """Render Win7 Picture Puzzle 4x4 sliding tile frame and scenic tile artwork."""
+    """Render Win7 Picture Puzzle 4x4 sliding tile frame and scenic or custom image artwork."""
     wf, hf = float(max(1, w)), float(max(1, h))
     board = state.tiles if state is not None else list(PicturePuzzleState.SOLVED_BOARD)
     cr.save()
@@ -6631,8 +7579,18 @@ def draw_puzzle_artwork(
         cr.save()
         cr.rectangle(tx + 0.8, ty + 0.8, max(1.0, cell - 1.6), max(1.0, cell - 1.6))
         cr.clip()
-        # Shift procedural scene so each tile renders its authentic cropped quadrant
-        _draw_scenic_puzzle_scene(cr, tx - gc * cell, ty - gr * cell, board_size, board_size)
+        blitted = False
+        if custom_surface is not None:
+            blitted = _blit_puzzle_surface_tile(cr, custom_surface, tile_num, tx, ty, cell)
+        if not blitted:
+            _draw_scenic_puzzle_scene(
+                cr,
+                tx - gc * cell,
+                ty - gr * cell,
+                board_size,
+                board_size,
+                preset=preset,
+            )
         # Subtle Win7 glossy bevel on each tile
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.42)
         cr.set_line_width(1.0)
@@ -6657,8 +7615,182 @@ def draw_puzzle_artwork(
     cr.restore()
 
 
+class PicturePuzzleOptionsDialog(Aero7DialogWindow):
+    """Win7-style Picture Puzzle Options dialog (4 scenic presets + custom image picker)."""
+
+    def __init__(
+        self,
+        parent: Gtk.Window | None,
+        i18n: BaseI18n,
+        *,
+        preset: str = DEFAULT_PUZZLE_PRESET,
+        image_path: str = "",
+        on_apply: Callable[[str, str], None],
+    ) -> None:
+        super().__init__(
+            parent,
+            title=i18n.t("puzzle.options_title"),
+            icon_name="applications-games",
+            width=420,
+            height=336,
+            modal=True,
+            resizable=False,
+            extra_css=GADGETS_CSS_PATH,
+        )
+        self.i18n = i18n
+        self._on_apply = on_apply
+        self._selected_preset = preset if preset in VALID_PUZZLE_PRESETS else DEFAULT_PUZZLE_PRESET
+        self._image_path = (image_path or "").strip()
+        self._preview_surface: cairo.ImageSurface | None = None
+        if self._image_path and Path(self._image_path).is_file():
+            self._preview_surface = _load_photo_surface(Path(self._image_path), max_dim=320)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.set_margin_start(14)
+        body.set_margin_end(14)
+        body.set_margin_top(12)
+        body.set_margin_bottom(10)
+
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+
+        self.preview_area = Gtk.DrawingArea()
+        self.preview_area.set_content_width(126)
+        self.preview_area.set_content_height(126)
+        self.preview_area.set_draw_func(self._draw_preview)
+        top_row.append(self.preview_area)
+
+        preset_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        preset_col.set_hexpand(True)
+        lbl_preset = Gtk.Label(label=i18n.t("puzzle.choose_preset"), xalign=0.0)
+        lbl_preset.add_css_class("aero7-dialog-message")
+        preset_col.append(lbl_preset)
+
+        self._preset_radios: dict[str, Gtk.CheckButton] = {}
+        first_rad: Gtk.CheckButton | None = None
+        for p_id, i18n_key in PUZZLE_PRESETS:
+            rad = Gtk.CheckButton(label=i18n.t(i18n_key))
+            if first_rad is None:
+                first_rad = rad
+            else:
+                rad.set_group(first_rad)
+            if p_id == self._selected_preset:
+                rad.set_active(True)
+            rad.connect("toggled", self._on_preset_toggled, p_id)
+            preset_col.append(rad)
+            self._preset_radios[p_id] = rad
+        top_row.append(preset_col)
+        body.append(top_row)
+
+        lbl_custom = Gtk.Label(label=i18n.t("puzzle.custom_image"), xalign=0.0)
+        lbl_custom.add_css_class("aero7-dialog-message")
+        body.append(lbl_custom)
+
+        img_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.image_entry = Gtk.Entry()
+        self.image_entry.add_css_class("aero7-dialog-entry")
+        self.image_entry.set_hexpand(True)
+        self.image_entry.set_text(self._image_path)
+        self.image_entry.connect("changed", self._on_image_entry_changed)
+        img_row.append(self.image_entry)
+
+        self.btn_browse = Gtk.Button(label=i18n.t("puzzle.browse_image"))
+        self.btn_browse.add_css_class("aero7-win7-btn")
+        self.btn_browse.connect("clicked", self._on_browse_clicked)
+        img_row.append(self.btn_browse)
+
+        self.btn_clear = Gtk.Button(label=i18n.t("puzzle.use_preset"))
+        self.btn_clear.add_css_class("aero7-win7-btn")
+        self.btn_clear.connect("clicked", self._on_clear_custom)
+        img_row.append(self.btn_clear)
+        body.append(img_row)
+
+        self.client_box.append(body)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.add_css_class("aero7-dialog-footer")
+        footer.set_halign(Gtk.Align.END)
+
+        btn_ok = Gtk.Button(label=i18n.t("dlg.ok"))
+        btn_ok.add_css_class("aero7-win7-btn")
+        btn_ok.add_css_class("primary")
+        btn_ok.connect("clicked", self._handle_ok)
+        footer.append(btn_ok)
+
+        btn_cancel = Gtk.Button(label=i18n.t("dlg.cancel"))
+        btn_cancel.add_css_class("aero7-win7-btn")
+        btn_cancel.connect("clicked", lambda _b: self.close())
+        footer.append(btn_cancel)
+        self.client_box.append(footer)
+        self.present()
+
+    def _draw_preview(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
+        draw_puzzle_artwork(
+            cr,
+            w,
+            h,
+            state=PicturePuzzleState(),
+            preset=self._selected_preset,
+            custom_surface=self._preview_surface,
+        )
+
+    def _on_preset_toggled(self, btn: Gtk.CheckButton, preset_id: str) -> None:
+        if btn.get_active():
+            self._selected_preset = preset_id
+            if self.image_entry.get_text().strip():
+                self._image_path = ""
+                self._preview_surface = None
+                self.image_entry.set_text("")
+            self.preview_area.queue_draw()
+
+    def _on_image_entry_changed(self, entry: Gtk.Entry) -> None:
+        raw = entry.get_text().strip()
+        self._image_path = raw
+        if raw and Path(raw).is_file():
+            self._preview_surface = _load_photo_surface(Path(raw), max_dim=320)
+        else:
+            self._preview_surface = None
+        self.preview_area.queue_draw()
+
+    def _on_clear_custom(self, *_args: Any) -> None:
+        self._image_path = ""
+        self._preview_surface = None
+        self.image_entry.set_text("")
+        self.preview_area.queue_draw()
+
+    def _on_browse_clicked(self, *_args: Any) -> None:
+        if open_file_dialog is None:
+            return
+        init_dir = default_pictures_dir()
+        if self._image_path:
+            p = Path(self._image_path).expanduser()
+            if p.parent.is_dir():
+                init_dir = str(p.parent)
+
+        def _picked(path_str: str) -> None:
+            if path_str:
+                self.image_entry.set_text(str(path_str))
+
+        open_file_dialog(
+            self,
+            title=self.i18n.t("puzzle.browse_title"),
+            initial_dir=init_dir,
+            filters=[
+                (self.i18n.t("puzzle.filter_images"), ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif"]),
+                ("All Files (*.*)", ["*"]),
+            ],
+            on_select=_picked,
+            i18n=self.i18n,
+        )
+
+    def _handle_ok(self, *_args: Any) -> None:
+        preset = self._selected_preset
+        img_path = self.image_entry.get_text().strip()
+        self.close()
+        self._on_apply(preset, img_path)
+
+
 class PicturePuzzleGadget(Gtk.Box):
-    """Interactive Windows 7 4x4 Picture Puzzle gadget with shuffle, hint, and solve timer."""
+    """Interactive Windows 7 4x4 Picture Puzzle gadget with presets, custom image, hint, and solve timer."""
 
     GADGET_ID = "puzzle"
 
@@ -6667,7 +7799,10 @@ class PicturePuzzleGadget(Gtk.Box):
         i18n: BaseI18n,
         *,
         size: int = 152,
+        preset: str = DEFAULT_PUZZLE_PRESET,
+        image_path: str = "",
         interactive: bool = True,
+        on_options_changed: Callable[[str, str], None] | None = None,
         on_open_gallery: Callable[[], None] | None = None,
         on_close: Callable[[], None] | None = None,
     ) -> None:
@@ -6675,6 +7810,11 @@ class PicturePuzzleGadget(Gtk.Box):
         self.add_css_class("aero7-puzzle-gadget")
         self.i18n = i18n
         self._board_px = size
+        self.preset: str = preset if preset in VALID_PUZZLE_PRESETS else DEFAULT_PUZZLE_PRESET
+        self.image_path: str = (image_path or "").strip()
+        self._custom_surface: cairo.ImageSurface | None = None
+        self._load_custom_surface()
+        self._on_options_changed = on_options_changed
         self._on_open_gallery = on_open_gallery
         self._on_close = on_close
         self._active_menu: Win32MenuPopover | None = None
@@ -6720,6 +7860,32 @@ class PicturePuzzleGadget(Gtk.Box):
 
             self._timer_id = GLib.timeout_add(1000, self._on_timer_tick)
             self.connect("destroy", self._on_destroy)
+
+    def _load_custom_surface(self) -> None:
+        self._custom_surface = None
+        if self.image_path:
+            p = Path(self.image_path).expanduser()
+            if p.is_file():
+                self._custom_surface = _load_photo_surface(p, max_dim=512)
+
+    def apply_options(self, preset: str, image_path: str = "", *, notify: bool = True) -> None:
+        self.preset = preset if preset in VALID_PUZZLE_PRESETS else DEFAULT_PUZZLE_PRESET
+        self.image_path = (image_path or "").strip()
+        self._load_custom_surface()
+        self.area.queue_draw()
+        if notify and self._on_options_changed is not None:
+            self._on_options_changed(self.preset, self.image_path)
+
+    def open_options_dialog(self) -> None:
+        root = self.get_root()
+        parent = root if isinstance(root, Gtk.Window) else None
+        PicturePuzzleOptionsDialog(
+            parent,
+            self.i18n,
+            preset=self.preset,
+            image_path=self.image_path,
+            on_apply=lambda pr, img: self.apply_options(pr, img, notify=True),
+        )
 
     def shuffle_board(self) -> None:
         self.state.shuffle()
@@ -6772,7 +7938,15 @@ class PicturePuzzleGadget(Gtk.Box):
                 self.area.queue_draw()
 
     def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, w: int, h: int) -> None:
-        draw_puzzle_artwork(cr, w, h, state=self.state, hint_idx=self._hint_idx)
+        draw_puzzle_artwork(
+            cr,
+            w,
+            h,
+            state=self.state,
+            hint_idx=self._hint_idx,
+            preset=self.preset,
+            custom_surface=self._custom_surface,
+        )
 
     def refresh_i18n(self) -> None:
         self.btn_shuffle.set_label(self.i18n.t("puzzle.shuffle"))
@@ -6788,6 +7962,8 @@ class PicturePuzzleGadget(Gtk.Box):
             except Exception:
                 pass
         pop = Win32MenuPopover(self, min_width=184)
+        pop.add_item(self.i18n.t("tip.options"), self.open_options_dialog)
+        pop.add_separator()
         pop.add_item(self.i18n.t("puzzle.shuffle"), self.shuffle_board)
         pop.add_item(self.i18n.t("puzzle.hint"), self.show_hint)
         _append_common_gadget_menu_items(pop, self, self.i18n, self._on_open_gallery, self._on_close)
@@ -6828,7 +8004,7 @@ def draw_currency_artwork(cr: cairo.Context, w: int, h: int) -> None:
 
 
 class CurrencyGadget(Gtk.Box):
-    """Windows 7 offline/cached Currency Converter gadget with swap and editable base/quote currencies."""
+    """Windows 7 live async cached (ECB/Frankfurter) + offline Currency Converter gadget."""
 
     GADGET_ID = "currency"
 
@@ -6849,10 +8025,13 @@ class CurrencyGadget(Gtk.Box):
         self.i18n = i18n
         self.base_currency = base_currency if base_currency in DEFAULT_CURRENCY_RATES else "USD"
         self.quote_currency = quote_currency if quote_currency in DEFAULT_CURRENCY_RATES else "EUR"
+        self._rates: dict[str, float] = dict(DEFAULT_CURRENCY_RATES)
         self._on_open_gallery = on_open_gallery
         self._on_close = on_close
         self._active_menu: Win32MenuPopover | None = None
         self._syncing = False
+        self._refresh_timer_id: int = 0
+        self._destroyed: bool = False
 
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         header.add_css_class("aero7-currency-header")
@@ -6907,7 +8086,53 @@ class CurrencyGadget(Gtk.Box):
         rclick.connect("pressed", self._on_right_click)
         self.add_controller(rclick)
 
+        self.connect("map", self._on_map)
+        self.connect("unmap", self._on_unmap)
+        self.connect("destroy", self._on_destroy)
+
         self._recalculate()
+
+    def _on_map(self, *_args: Any) -> None:
+        self._trigger_live_rates_fetch()
+        if self._refresh_timer_id == 0:
+            self._refresh_timer_id = GLib.timeout_add_seconds(CURRENCY_CACHE_TTL_SEC, self._on_periodic_refresh)
+
+    def _on_unmap(self, *_args: Any) -> None:
+        if self._refresh_timer_id:
+            try:
+                GLib.source_remove(self._refresh_timer_id)
+            except Exception:
+                pass
+            self._refresh_timer_id = 0
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._destroyed = True
+        self._on_unmap()
+
+    def _on_periodic_refresh(self) -> bool:
+        if self._destroyed:
+            self._refresh_timer_id = 0
+            return False
+        self._trigger_live_rates_fetch()
+        return True
+
+    def _trigger_live_rates_fetch(self, *, force_bypass_cache: bool = False) -> None:
+        if self._destroyed:
+            return
+
+        def _worker() -> None:
+            rates = fetch_live_currency_rates(ttl_sec=0.0 if force_bypass_cache else CURRENCY_CACHE_TTL_SEC)
+            if rates is not None and not self._destroyed:
+                GLib.idle_add(self._apply_live_rates, rates)
+
+        threading.Thread(target=_worker, name="aero7-currency-fetch", daemon=True).start()
+
+    def _apply_live_rates(self, rates: dict[str, float]) -> bool:
+        if self._destroyed:
+            return False
+        self._rates = dict(rates)
+        self._recalculate()
+        return False
 
     def _on_currency_changed(self, *_args: Any) -> None:
         if self._syncing:
@@ -6936,9 +8161,9 @@ class CurrencyGadget(Gtk.Box):
             amt = float(raw) if raw else 0.0
         except ValueError:
             amt = 0.0
-        conv = convert_currency(amt, self.base_currency, self.quote_currency)
+        conv = convert_currency(amt, self.base_currency, self.quote_currency, rates=self._rates)
         self.result_lbl.set_text(format_currency_amount(conv, self.quote_currency))
-        unit_rate = convert_currency(1.0, self.base_currency, self.quote_currency)
+        unit_rate = convert_currency(1.0, self.base_currency, self.quote_currency, rates=self._rates)
         rate_str = f"{unit_rate:.4f}" if unit_rate < 10.0 else f"{unit_rate:.2f}"
         self.rate_lbl.set_text(
             self.i18n.t("currency.rate_lbl", base=self.base_currency, rate=rate_str, quote=self.quote_currency)
@@ -6959,6 +8184,7 @@ class CurrencyGadget(Gtk.Box):
                 pass
         pop = Win32MenuPopover(self, min_width=184)
         pop.add_item(self.i18n.t("currency.swap"), self.swap_currencies)
+        pop.add_item(self.i18n.t("gadget.refresh"), lambda: self._trigger_live_rates_fetch(force_bypass_cache=True))
         _append_common_gadget_menu_items(pop, self, self.i18n, self._on_open_gallery, self._on_close)
         self._active_menu = pop
         pop.popup_at(x, y)
@@ -7170,7 +8396,7 @@ class GadgetHoverContainer(Gtk.Box):
                 "slideshow": "tip.slideshow_options",
                 "weather": "tip.options",
                 "feeds": "tip.options",
-                "puzzle": "puzzle.shuffle",
+                "puzzle": "tip.options",
                 "currency": "currency.swap",
             }.get(self.gadget_kind, "tip.options")
             self.btn_options.set_tooltip_text(self.i18n.t(tip_key))

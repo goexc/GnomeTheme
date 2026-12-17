@@ -755,6 +755,7 @@ class TestM12ContractStaticGuardrails(unittest.TestCase):
             "cairo",
             "aero7_window",
             "aero7_nav_bar",
+            "aero7_file_dialog",
             "archive_helper",
             "fs_backend",
             "i18n",

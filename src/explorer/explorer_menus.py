@@ -920,24 +920,34 @@ def show_columns_menu(win: Any, anchor: Gtk.Widget, x: float, y: float) -> None:
     t = win.i18n.t
     pop = new_win32_menu(win, anchor, min_width=190)
     pop.add_item(t("col.name"), None, checked=True, sensitive=False)
-    for col_key, i18n_key in (
-        ("mtime", "col.modified"),
-        ("type", "col.type"),
-        ("size", "col.size"),
-        ("perms", "col.perms"),
-    ):
+    if win.current_uri == fs.TRASH_URI:
+        col_items = (
+            ("orig_loc", "col.orig_loc"),
+            ("del_date", "col.del_date"),
+            ("size", "col.size"),
+            ("type", "col.item_type"),
+        )
+        col_order = ["name", "orig_loc", "del_date", "size", "type"]
+    else:
+        col_items = (
+            ("mtime", "col.modified"),
+            ("type", "col.type"),
+            ("size", "col.size"),
+            ("perms", "col.perms"),
+        )
+        col_order = ["name", "mtime", "type", "size", "perms"]
+    for col_key, i18n_key in col_items:
         shown = col_key in win.visible_cols
 
-        def _toggle_col(k: str = col_key) -> None:
+        def _toggle_col(k: str = col_key, order: list[str] = col_order) -> None:
             if k in win.visible_cols:
                 win.visible_cols = [c for c in win.visible_cols if c != k]
             else:
-                order = ["name", "mtime", "type", "size", "perms"]
                 cur = set(win.visible_cols) | {k}
                 win.visible_cols = [c for c in order if c in cur]
             if win.view_mode == "details" and win.current_uri != fs.COMPUTER_URI:
                 win._render_file_view()
-            if hasattr(win, "_schedule_save_prefs"):
+            if win.current_uri != fs.TRASH_URI and hasattr(win, "_schedule_save_prefs"):
                 win._schedule_save_prefs()
 
         pop.add_item(t(i18n_key), _toggle_col, checked=shown)
@@ -976,12 +986,22 @@ def populate_view_submenu(win: Any, sub: Any) -> None:
 
 def populate_sort_submenu(win: Any, sub: Any) -> None:
     t = win.i18n.t
-    for skey, lbl_key in (
-        ("name", "sort.name"),
-        ("mtime", "sort.modified"),
-        ("type", "sort.type"),
-        ("size", "sort.size"),
-    ):
+    if win.current_uri == fs.TRASH_URI:
+        sort_fields = (
+            ("name", "sort.name"),
+            ("orig_loc", "col.orig_loc"),
+            ("del_date", "col.del_date"),
+            ("size", "sort.size"),
+            ("type", "col.item_type"),
+        )
+    else:
+        sort_fields = (
+            ("name", "sort.name"),
+            ("mtime", "sort.modified"),
+            ("type", "sort.type"),
+            ("size", "sort.size"),
+        )
+    for skey, lbl_key in sort_fields:
         sub.add_item(
             t(lbl_key),
             lambda k=skey: win._set_sort_field(k),
@@ -1249,6 +1269,8 @@ def show_library_locations_dialog(win: Any, lib: fs.LibraryDef) -> None:
 
     def _on_ok(_b: Gtk.Button) -> None:
         dlg.close()
+        if hasattr(win, "_setup_file_monitor"):
+            win._setup_file_monitor()
         win.reload()
 
     btn_ok.connect("clicked", _on_ok)
@@ -1742,6 +1764,11 @@ def show_context_menu(win: Any, anchor: Gtk.Widget, x: float, y: float, on_item:
                 ):
                     arc_path = win.selected_entries[0].path
                     sub_name = arch.archive_extract_folder_name(Path(arc_path))
+                    pop.add_item(
+                        t("cmd.extract_all"),
+                        lambda p=arc_path: win._show_extract_wizard(p),
+                        icon_name="application-x-archive",
+                    )
                     pop.add_item(
                         t("cmd.extract_here"),
                         lambda p=arc_path: win._extract_archive(p, to_subfolder=False),

@@ -1281,6 +1281,11 @@ class Aero7GadgetsApp(Gtk.Application):
         self.config.feeds_url = (feed_url or "").strip()
         self.config.save()
 
+    def on_puzzle_options_changed(self, preset: str, image_path: str) -> None:
+        self.config.puzzle_preset = (preset or "").strip()
+        self.config.puzzle_image_path = (image_path or "").strip()
+        self.config.save()
+
     def on_slideshow_settings_changed(self, folder: str, interval: int, shuffle: bool) -> None:
         self.config.slideshow_folder = folder
         self.config.slideshow_interval = normalize_slideshow_interval(interval)
@@ -1436,10 +1441,13 @@ class Aero7GadgetsApp(Gtk.Application):
             widget = PicturePuzzleGadget(
                 self.i18n,
                 size=152,
+                preset=getattr(self.config, "puzzle_preset", "alpine_lake"),
+                image_path=getattr(self.config, "puzzle_image_path", ""),
+                on_options_changed=self.on_puzzle_options_changed,
                 on_open_gallery=self.open_gallery,
                 on_close=lambda: self._close_instance("puzzle"),
             )
-            options_cb = widget.shuffle_board
+            options_cb = widget.open_options_dialog
         elif norm == "currency":
             widget = CurrencyGadget(
                 self.i18n,

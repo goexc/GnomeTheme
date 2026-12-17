@@ -1134,6 +1134,35 @@ def compute_print_layout_rects(
     return rects
 
 
+def compute_print_image_placement(
+    rx: float,
+    ry: float,
+    rw: float,
+    rh: float,
+    img_w: float,
+    img_h: float,
+    *,
+    fit_to_frame: bool = True,
+) -> tuple[float, float, float, float, float]:
+    """
+    Unified Win7 Print Pictures image crop/fit placement shared by Print Preview
+    and `_print_current_image` across all 5 layouts (including `full_page`).
+
+    Returns `(draw_x, draw_y, draw_w, draw_h, scale)` relative to the slot `(rx, ry, rw, rh)`.
+    """
+    if rw <= 0.0 or rh <= 0.0 or img_w <= 0.0 or img_h <= 0.0:
+        return rx, ry, 0.0, 0.0, 0.0
+    if fit_to_frame:
+        scale = max(rw / img_w, rh / img_h)
+    else:
+        scale = min(rw / img_w, rh / img_h)
+    draw_w = img_w * scale
+    draw_h = img_h * scale
+    draw_x = rx + (rw - draw_w) * 0.5
+    draw_y = ry + (rh - draw_h) * 0.5
+    return draw_x, draw_y, draw_w, draw_h, scale
+
+
 def _read_tiff_ifd(tiff: bytes, endian: str, offset: int, wanted: set[int]) -> dict[int, object]:
     """Safely parse selected tags from a single TIFF/EXIF IFD inside ``tiff``."""
     out: dict[int, object] = {}
@@ -2055,14 +2084,15 @@ class Aero7PrintPicturesDialog(Aero7DialogWindow):
             cr.rectangle(sx + rx, sy + ry, rw, rh)
             cr.clip()
             if self._surface is not None:
-                if self.fit_to_frame:
-                    sc = max(rw / float(self._img_w), rh / float(self._img_h))
-                else:
-                    sc = min(rw / float(self._img_w), rh / float(self._img_h))
-                dw = float(self._img_w) * sc
-                dh = float(self._img_h) * sc
-                dx = sx + rx + (rw - dw) * 0.5
-                dy = sy + ry + (rh - dh) * 0.5
+                dx, dy, _dw, _dh, sc = compute_print_image_placement(
+                    sx + rx,
+                    sy + ry,
+                    rw,
+                    rh,
+                    float(self._img_w),
+                    float(self._img_h),
+                    fit_to_frame=self.fit_to_frame,
+                )
                 cr.translate(dx, dy)
                 cr.scale(sc, sc)
                 cr.set_source_surface(self._surface, 0.0, 0.0)
@@ -4646,14 +4676,15 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
                     cr.set_source_rgb(1.0, 1.0, 1.0)
                     cr.rectangle(rx, ry, rw, rh)
                     cr.fill()
-                if fit_to_frame and self._last_print_layout != "full_page":
-                    scale = max(rw / float(iw), rh / float(ih))
-                else:
-                    scale = min(rw / float(iw), rh / float(ih))
-                draw_w = float(iw) * scale
-                draw_h = float(ih) * scale
-                x0 = rx + (rw - draw_w) * 0.5
-                y0 = ry + (rh - draw_h) * 0.5
+                x0, y0, _draw_w, _draw_h, scale = compute_print_image_placement(
+                    rx,
+                    ry,
+                    rw,
+                    rh,
+                    float(iw),
+                    float(ih),
+                    fit_to_frame=fit_to_frame,
+                )
                 cr.translate(x0, y0)
                 cr.scale(scale, scale)
                 cr.set_source_surface(surface, 0.0, 0.0)

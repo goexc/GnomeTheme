@@ -329,6 +329,8 @@ class GadgetsConfig:
         self.weather_city: str = DEFAULT_WEATHER_PRESETS[0]["city"]
         self.weather_unit: str = "C"
         self.feeds_url: str = ""
+        self.puzzle_preset: str = DEFAULT_PUZZLE_PRESET
+        self.puzzle_image_path: str = ""
         self.positions: dict[str, dict[str, int]] = {}
         self.load()
 
@@ -389,6 +391,16 @@ class GadgetsConfig:
         if isinstance(feeds_raw, dict):
             self.feeds_url = str(feeds_raw.get("url") or "").strip()
 
+        puzzle_raw = raw.get("puzzle")
+        if not isinstance(puzzle_raw, dict):
+            puzzle_raw = {}
+        preset_raw = str(
+            puzzle_raw.get("preset", raw.get("puzzle_preset", DEFAULT_PUZZLE_PRESET)) or ""
+        ).strip()
+        self.puzzle_preset = preset_raw if preset_raw in VALID_PUZZLE_PRESETS else DEFAULT_PUZZLE_PRESET
+        img_raw = puzzle_raw.get("image_path", raw.get("puzzle_image_path", ""))
+        self.puzzle_image_path = str(img_raw or "").strip()
+
         # Saved per-gadget window coordinates
         positions: dict[str, dict[str, int]] = {}
         pos_raw = raw.get("positions")
@@ -444,6 +456,10 @@ class GadgetsConfig:
             },
             "feeds": {
                 "url": self.feeds_url,
+            },
+            "puzzle": {
+                "preset": self.puzzle_preset if self.puzzle_preset in VALID_PUZZLE_PRESETS else DEFAULT_PUZZLE_PRESET,
+                "image_path": self.puzzle_image_path,
             },
             "positions": {k: {"x": v["x"], "y": v["y"]} for k, v in self.positions.items()},
         }
@@ -978,6 +994,43 @@ def parse_rss_feed_xml(xml_text: str, *, max_items: int = 8) -> list[dict[str, s
 # ---------------------------------------------------------------------------
 # Classic Win7 Picture Puzzle 4x4 Sliding Tile State Machine (Pure Python)
 # ---------------------------------------------------------------------------
+
+PUZZLE_PRESETS: tuple[tuple[str, str], ...] = (
+    ("alpine_lake", "puzzle.preset.alpine_lake"),
+    ("sunset_harbor", "puzzle.preset.sunset_harbor"),
+    ("botanical_leaf", "puzzle.preset.botanical_leaf"),
+    ("starry_sky", "puzzle.preset.starry_sky"),
+)
+DEFAULT_PUZZLE_PRESET: str = PUZZLE_PRESETS[0][0]
+VALID_PUZZLE_PRESETS: frozenset[str] = frozenset(spec[0] for spec in PUZZLE_PRESETS)
+
+
+def compute_puzzle_tile_crop(
+    img_w: int,
+    img_h: int,
+    tile_num: int,
+    grid_size: int = 4,
+) -> tuple[float, float, float, float]:
+    """
+    Compute the exact center-cropped square source sub-rectangle `(src_x, src_y, src_w, src_h)`
+    within an `(img_w, img_h)` image for 1-based tile `tile_num` (1..grid_size^2-1).
+    """
+    if img_w <= 0 or img_h <= 0 or grid_size <= 0:
+        return (0.0, 0.0, 0.0, 0.0)
+    max_tile = grid_size * grid_size - 1
+    if tile_num < 1 or tile_num > max_tile:
+        return (0.0, 0.0, 0.0, 0.0)
+    side = float(min(img_w, img_h))
+    crop_x = (float(img_w) - side) * 0.5
+    crop_y = (float(img_h) - side) * 0.5
+    tile_side = side / float(grid_size)
+    gr, gc = divmod(tile_num - 1, grid_size)
+    return (
+        crop_x + gc * tile_side,
+        crop_y + gr * tile_side,
+        tile_side,
+        tile_side,
+    )
 
 
 class PicturePuzzleState:

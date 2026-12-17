@@ -367,6 +367,7 @@ _DEFAULT_COL_VISIBILITY: dict[str, dict[str, bool]] = {
         "cpu": True,
         "memory": True,
         "threads": True,
+        "handles": True,
         "nice": True,
         "description": True,
     },
@@ -2327,6 +2328,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             ColumnDef("cpu", self._t("col.cpu"), 52, min_width=44, align="right", visible=True),
             ColumnDef("memory", self._t("col.memory"), 78, min_width=60, align="right", visible=True),
             ColumnDef("threads", self._t("col.threads"), 52, min_width=44, align="right", visible=True),
+            ColumnDef("handles", self._t("col.handles"), 58, min_width=46, align="right", visible=True),
             ColumnDef("nice", self._t("col.nice"), 66, min_width=52, visible=True),
             ColumnDef("description", self._t("col.description"), 208, min_width=100, visible=True),
         ]
@@ -3406,6 +3408,8 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                 return p.mem_bytes
             if sk == "threads":
                 return p.threads
+            if sk == "handles":
+                return p.handles
             if sk == "nice":
                 return p.nice
             return p.description.lower()
@@ -3430,6 +3434,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
                     "cpu": f"{round(p.cpu_pct):02d}" if p.cpu_pct < 10 else f"{round(p.cpu_pct)}",
                     "memory": mem_k,
                     "threads": str(p.threads),
+                    "handles": str(p.handles),
                     "nice": _nice_to_label(p.nice, self.i18n),
                     "description": p.description or p.cmdline,
                 },
@@ -5509,6 +5514,7 @@ class Aero7TaskManagerWindow(Aero7AppWindow):
             "sid": "col.session_id",
             "session": "col.session",
             "threads": "col.threads",
+            "handles": "col.handles",
             "nice": "col.nice",
             "description": "col.description",
             "startup": "col.startup_type",

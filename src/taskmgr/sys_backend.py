@@ -23,6 +23,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -229,6 +230,238 @@ class TelemetrySnapshot:
 # ---------------------------------------------------------------------------
 # Pure Parsers (also unit-testable on non-Linux hosts)
 # ---------------------------------------------------------------------------
+
+def _parse_nv_metric(raw: str) -> float | None:
+    """Parse a single numeric field from `nvidia-smi` CSV/pmon output."""
+    s = (raw or "").strip()
+    if not s or s in ("-", "N/A", "[N/A]", "[Not Supported]"):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def parse_nvidia_smi_gpu_csv(text: str, shared_total: int = 0) -> list[GpuSnapshot]:
+    """
+    Parse `nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,
+    temperature.gpu,driver_version,pci.bus_id[,utilization.encoder,utilization.decoder]`
+    CSV output into honest `GpuSnapshot` objects (never synthesizing fake engine values).
+    """
+    gpus: list[GpuSnapshot] = []
+    for line in (text or "").splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 7:
+            continue
+        util_v = _parse_nv_metric(parts[2])
+        util = min(100.0, max(0.0, util_v)) if util_v is not None else 0.0
+        v_used_mb = _parse_nv_metric(parts[3])
+        v_tot_mb = _parse_nv_metric(parts[4])
+        v_used = int(v_used_mb * 1024 * 1024) if v_used_mb is not None and v_used_mb >= 0 else 0
+        v_tot = int(v_tot_mb * 1024 * 1024) if v_tot_mb is not None and v_tot_mb >= 0 else 0
+        temp = _parse_nv_metric(parts[5])
+        enc_v = _parse_nv_metric(parts[8]) if len(parts) > 8 else None
+        dec_v = _parse_nv_metric(parts[9]) if len(parts) > 9 else None
+        enc = min(100.0, max(0.0, enc_v)) if enc_v is not None else 0.0
+        dec = min(100.0, max(0.0, dec_v)) if dec_v is not None else 0.0
+        gpus.append(GpuSnapshot(
+            index=len(gpus),
+            name=parts[1],
+            vendor="NVIDIA",
+            driver_version=parts[6],
+            util_pct=util,
+            engine_3d_pct=util,
+            engine_copy_pct=0.0,
+            engine_decode_pct=dec,
+            engine_encode_pct=enc,
+            vram_used_bytes=v_used,
+            vram_total_bytes=v_tot,
+            shared_used_bytes=0,
+            shared_total_bytes=shared_total,
+            temp_c=temp,
+            pci_bus=parts[7] if len(parts) > 7 else "—",
+        ))
+    return gpus
+
+
+def read_amdgpu_engine_busy(dev_dir: Path) -> tuple[float, float, float, float]:
+    """
+    Read real DRM/amdgpu sysfs engine busy percentages `(3d, copy, decode, encode)`.
+    Falls back honestly to `0.0` for any engine counter not exposed by the kernel driver.
+    """
+    def _read_pct(filename: str) -> float:
+        raw = _read_text(dev_dir / filename)
+        val = _parse_nv_metric(raw)
+        return min(100.0, max(0.0, val)) if val is not None else 0.0
+
+    eng_3d = _read_pct("gpu_busy_percent")
+    eng_copy = _read_pct("sdma_busy_percent")
+    eng_dec = _read_pct("vcn_busy_percent") or _read_pct("uvd_busy_percent")
+    eng_enc = _read_pct("vce_busy_percent")
+    return eng_3d, eng_copy, eng_dec, eng_enc
+
+
+def parse_nvidia_pmon(text: str) -> dict[int, float]:
+    """
+    Parse `nvidia-smi pmon -c 1` tabular output into `{pid: gpu_pct}` (0.0-100.0).
+    Combines real SM, Encoder, and Decoder percentages per PID; skips `-` entries.
+    """
+    pid_idx = 1
+    metric_indices: list[int] = [3, 5, 6]  # default: sm, enc, dec
+    header_parsed = False
+    per_pid: dict[int, float] = {}
+
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            if not header_parsed:
+                cols = line.lstrip("#").split()
+                if "pid" in cols:
+                    pid_idx = cols.index("pid")
+                    found = [cols.index(c) for c in ("sm", "enc", "dec", "jpg", "ofa") if c in cols]
+                    if found:
+                        metric_indices = found
+                    header_parsed = True
+            continue
+        parts = line.split()
+        if len(parts) <= pid_idx:
+            continue
+        pid_tok = parts[pid_idx]
+        if not pid_tok.isdigit():
+            continue
+        pid = int(pid_tok)
+        vals: list[float] = []
+        for midx in metric_indices:
+            if midx < len(parts):
+                mv = _parse_nv_metric(parts[midx])
+                if mv is not None and mv >= 0.0:
+                    vals.append(min(100.0, mv))
+        pct = max(vals) if vals else 0.0
+        prev = per_pid.get(pid, 0.0)
+        per_pid[pid] = min(100.0, max(prev, pct))
+    return per_pid
+
+
+_DRM_ENGINE_RE = re.compile(
+    r"^drm-engine-([a-zA-Z0-9_.-]+):\s*(\d+)\s*(ns|us|µs|ms|s)?\s*$"
+)
+_DRM_UNIT_MULT: dict[str, int] = {
+    "ns": 1,
+    "us": 1_000,
+    "µs": 1_000,
+    "ms": 1_000_000,
+    "s": 1_000_000_000,
+}
+
+
+def parse_drm_fdinfo_text(text: str) -> tuple[str | None, dict[str, int]]:
+    """
+    Parse Linux `/proc/<pid>/fdinfo/<fd>` DRM telemetry text.
+    Returns `(client_key, {engine_name: busy_nanoseconds})`.
+    """
+    driver = ""
+    client_id = ""
+    engines: dict[str, int] = {}
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("drm-driver:"):
+            driver = line.split(":", 1)[1].strip()
+        elif line.startswith("drm-client-id:"):
+            client_id = line.split(":", 1)[1].strip()
+        elif line.startswith("drm-engine-"):
+            m = _DRM_ENGINE_RE.match(line)
+            if m:
+                eng = m.group(1)
+                val = int(m.group(2))
+                unit = m.group(3) or "ns"
+                engines[eng] = val * _DRM_UNIT_MULT.get(unit, 1)
+    client_key = f"{driver}:{client_id}" if client_id else None
+    return client_key, engines
+
+
+def sample_proc_drm_fdinfo_ns(
+    pid: int,
+    *,
+    proc_root: Path = Path("/proc"),
+    max_fds: int = 256,
+) -> dict[str, int]:
+    """
+    Scan `/proc/<pid>/fdinfo` safely for DRM `drm-engine-*` counters (in nanoseconds),
+    deduplicating shared `drm-client-id` file descriptors.
+    """
+    fdinfo_dir = proc_root / str(pid) / "fdinfo"
+    totals: dict[str, int] = {}
+    seen_clients: set[str] = set()
+    scanned = 0
+    try:
+        with os.scandir(fdinfo_dir) as it:
+            for de in it:
+                if scanned >= max_fds:
+                    break
+                scanned += 1
+                try:
+                    raw = Path(de.path).read_text(encoding="utf-8", errors="ignore")
+                except (PermissionError, FileNotFoundError, ProcessLookupError, OSError):
+                    continue
+                if "drm-engine-" not in raw:
+                    continue
+                client_key, eng_map = parse_drm_fdinfo_text(raw)
+                if not eng_map:
+                    continue
+                if client_key is not None:
+                    if client_key in seen_clients:
+                        continue
+                    seen_clients.add(client_key)
+                for eng, ns in eng_map.items():
+                    totals[eng] = totals.get(eng, 0) + ns
+    except (PermissionError, FileNotFoundError, ProcessLookupError, NotADirectoryError, OSError):
+        return {}
+    return totals
+
+
+def compute_drm_engine_gpu_pct(
+    prev_engines: dict[str, int],
+    cur_engines: dict[str, int],
+    dt_sec: float,
+) -> float:
+    """Compute per-process GPU utilization % (0.0-100.0) from consecutive `drm-engine-*` ns maps."""
+    if dt_sec <= 0.0 or not prev_engines or not cur_engines:
+        return 0.0
+    denom_ns = dt_sec * 1_000_000_000.0
+    best = 0.0
+    for eng, cur_ns in cur_engines.items():
+        if eng not in prev_engines:
+            continue
+        delta_ns = max(0, cur_ns - prev_engines[eng])
+        pct = (delta_ns / denom_ns) * 100.0
+        if pct > best:
+            best = pct
+    return min(100.0, max(0.0, best))
+
+
+def count_proc_handles(
+    pid: int,
+    *,
+    proc_root: Path = Path("/proc"),
+    max_scan: int = 8192,
+) -> int:
+    """Count open file descriptors in `/proc/<pid>/fd` safely (fast, capped at `max_scan`)."""
+    fd_dir = proc_root / str(pid) / "fd"
+    count = 0
+    try:
+        with os.scandir(fd_dir) as it:
+            for _ in it:
+                count += 1
+                if count >= max_scan:
+                    break
+    except (PermissionError, FileNotFoundError, ProcessLookupError, NotADirectoryError, OSError):
+        return 0
+    return count
+
 
 def parse_proc_stat(text: str) -> dict[str, tuple[int, int, int]]:
     """
@@ -511,6 +744,12 @@ class SystemTelemetry:
         self._static_mem: dict[str, Any] = {}
         self._desktop_apps: dict[str, tuple[str, str, str]] = {}  # bin -> (Name, Icon, Comment)
         self._has_nvidia_smi: bool | None = None
+        self._proc_gpu_lock = threading.Lock()
+        self._proc_gpu_cache: dict[int, float] = {}
+        self._proc_gpu_cache_ts: float = 0.0
+        self._proc_gpu_refreshing: bool = False
+        self._proc_gpu_ttl: float = 2.0
+        self._prev_drm_fdinfo: dict[int, tuple[float, dict[str, int]]] = {}
         self._net_ip_cache: dict[str, tuple[str, str]] = {}
         self._net_ip_cache_ts: float = 0.0
         self._last_snapshot: TelemetrySnapshot | None = None
@@ -1131,45 +1370,30 @@ class SystemTelemetry:
         if self._has_nvidia_smi is None:
             self._has_nvidia_smi = shutil.which("nvidia-smi") is not None
         if self._has_nvidia_smi:
-            try:
-                out = subprocess.check_output(
-                    [
-                        "nvidia-smi",
-                        "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,driver_version,pci.bus_id",
-                        "--format=csv,noheader,nounits",
-                    ],
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    timeout=0.8,
-                    env=_c_env(),
-                )
-                for line in out.splitlines():
-                    parts = [p.strip() for p in line.split(",")]
-                    if len(parts) < 7:
-                        continue
-                    util = float(parts[2]) if parts[2].replace(".", "", 1).isdigit() else 0.0
-                    v_used = int(float(parts[3])) * 1024 * 1024 if parts[3].replace(".", "", 1).isdigit() else 0
-                    v_tot = int(float(parts[4])) * 1024 * 1024 if parts[4].replace(".", "", 1).isdigit() else 0
-                    temp = float(parts[5]) if parts[5].replace(".", "", 1).isdigit() else None
-                    gpus.append(GpuSnapshot(
-                        index=len(gpus),
-                        name=parts[1],
-                        vendor="NVIDIA",
-                        driver_version=parts[6],
-                        util_pct=util,
-                        engine_3d_pct=util,
-                        engine_copy_pct=min(100.0, util * 0.25),
-                        engine_decode_pct=0.0,
-                        engine_encode_pct=0.0,
-                        vram_used_bytes=v_used,
-                        vram_total_bytes=v_tot,
-                        shared_used_bytes=0,
-                        shared_total_bytes=shared_total,
-                        temp_c=temp,
-                        pci_bus=parts[7] if len(parts) > 7 else "—",
-                    ))
-            except Exception:
-                pass
+            nv_out = ""
+            nv_queries = (
+                "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,driver_version,pci.bus_id,utilization.encoder,utilization.decoder",
+                "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,driver_version,pci.bus_id",
+            )
+            for q_fields in nv_queries:
+                try:
+                    nv_out = subprocess.check_output(
+                        [
+                            "nvidia-smi",
+                            f"--query-gpu={q_fields}",
+                            "--format=csv,noheader,nounits",
+                        ],
+                        stderr=subprocess.DEVNULL,
+                        text=True,
+                        timeout=0.8,
+                        env=_c_env(),
+                    )
+                    if nv_out.strip():
+                        break
+                except Exception:
+                    nv_out = ""
+            if nv_out:
+                gpus.extend(parse_nvidia_smi_gpu_csv(nv_out, shared_total=shared_total))
 
         # 2. Scan Linux DRM cards (AMD amdgpu, Intel i915/xe, VirtIO/QXL/VMware)
         drm_dir = Path("/sys/class/drm")
@@ -1194,9 +1418,9 @@ class SystemTelemetry:
                     elif uline.startswith("PCI_SLOT_NAME="):
                         pci_slot = uline.split("=", 1)[1]
 
-                # AMD amdgpu sysfs real-time telemetry
-                busy_txt = _read_text(dev / "gpu_busy_percent")
-                util = float(busy_txt) if busy_txt.isdigit() else 0.0
+                # AMD amdgpu / DRM sysfs real-time telemetry (honest 0.0 when unavailable)
+                eng_3d, eng_copy, eng_dec, eng_enc = read_amdgpu_engine_busy(dev)
+                util = eng_3d
                 vram_used = int(_read_text(dev / "mem_info_vram_used", "0") or "0")
                 vram_total = int(_read_text(dev / "mem_info_vram_total", "0") or "0")
                 gtt_used = int(_read_text(dev / "mem_info_gtt_used", "0") or "0")
@@ -1230,10 +1454,10 @@ class SystemTelemetry:
                     vendor=vendor_name,
                     driver_version=driver,
                     util_pct=util,
-                    engine_3d_pct=util,
-                    engine_copy_pct=min(100.0, util * 0.2),
-                    engine_decode_pct=0.0,
-                    engine_encode_pct=0.0,
+                    engine_3d_pct=eng_3d,
+                    engine_copy_pct=eng_copy,
+                    engine_decode_pct=eng_dec,
+                    engine_encode_pct=eng_enc,
                     vram_used_bytes=vram_used,
                     vram_total_bytes=vram_total,
                     shared_used_bytes=gtt_used,
@@ -1243,6 +1467,66 @@ class SystemTelemetry:
                 ))
 
         return gpus
+
+    def _get_proc_gpu_snapshot(self, now: float, own_pids: list[int]) -> dict[int, float]:
+        """Return cached per-PID GPU % immediately and trigger async refresh every ~2s."""
+        should_spawn = False
+        with self._proc_gpu_lock:
+            snap = dict(self._proc_gpu_cache)
+            if not self._proc_gpu_refreshing and (now - self._proc_gpu_cache_ts >= self._proc_gpu_ttl):
+                self._proc_gpu_refreshing = True
+                should_spawn = True
+        if should_spawn:
+            pids_copy = list(own_pids[:256])
+            threading.Thread(
+                target=self._refresh_proc_gpu_worker,
+                args=(pids_copy,),
+                name="aero7-tm-gpu-proc",
+                daemon=True,
+            ).start()
+        return snap
+
+    def _refresh_proc_gpu_worker(self, own_pids: list[int]) -> None:
+        """Background collector for per-process GPU % via `nvidia-smi pmon` + DRM `fdinfo`."""
+        merged: dict[int, float] = {}
+        try:
+            if self._has_nvidia_smi is None:
+                self._has_nvidia_smi = shutil.which("nvidia-smi") is not None
+            if self._has_nvidia_smi:
+                try:
+                    pmon_out = subprocess.check_output(
+                        ["nvidia-smi", "pmon", "-c", "1"],
+                        stderr=subprocess.DEVNULL,
+                        text=True,
+                        timeout=1.2,
+                        env=_c_env(),
+                    )
+                    merged.update(parse_nvidia_pmon(pmon_out))
+                except Exception:
+                    pass
+
+            ts = time.monotonic()
+            live_pid_set = set(own_pids)
+            for pid in own_pids:
+                cur_ns = sample_proc_drm_fdinfo_ns(pid)
+                if not cur_ns:
+                    continue
+                prev_entry = self._prev_drm_fdinfo.get(pid)
+                self._prev_drm_fdinfo[pid] = (ts, cur_ns)
+                if prev_entry is not None:
+                    prev_ts, prev_ns = prev_entry
+                    drm_pct = compute_drm_engine_gpu_pct(prev_ns, cur_ns, ts - prev_ts)
+                    if drm_pct > merged.get(pid, 0.0):
+                        merged[pid] = drm_pct
+            if len(self._prev_drm_fdinfo) > len(live_pid_set) + 64:
+                self._prev_drm_fdinfo = {
+                    p: v for p, v in self._prev_drm_fdinfo.items() if p in live_pid_set
+                }
+        finally:
+            with self._proc_gpu_lock:
+                self._proc_gpu_cache = merged
+                self._proc_gpu_cache_ts = time.monotonic()
+                self._proc_gpu_refreshing = False
 
     def _sample_processes(
         self,
@@ -1255,7 +1539,10 @@ class SystemTelemetry:
         new_cpu_map: dict[tuple[int, int], int] = {}
         new_io_map: dict[tuple[int, int], int] = {}
         seen_meta_keys: set[tuple[int, int]] = set()
+        own_pids: list[int] = []
         total_threads = 0
+        with self._proc_gpu_lock:
+            proc_gpu_map = dict(self._proc_gpu_cache)
 
         try:
             entries = os.listdir("/proc")
@@ -1366,9 +1653,12 @@ class SystemTelemetry:
                     uid, cmdline, exe_path, display_name, icon_name, category, group_key, desc
                 )
 
-            # Disk I/O bytes/s (only read for current user's own processes to skip EACCES syscalls on root PIDs)
+            # Disk I/O bytes/s + real open FD handles (only read for current user's own processes to skip EACCES syscalls on root PIDs)
             disk_bps = 0.0
+            handles = 0
             if uid == self._my_uid or self._my_uid == 0:
+                own_pids.append(pid)
+                handles = count_proc_handles(pid)
                 io_txt = _read_text(pdir / "io")
                 if io_txt:
                     r_b = 0
@@ -1389,7 +1679,7 @@ class SystemTelemetry:
                     if proc_key in self._prev_proc_io:
                         disk_bps = max(0, tot_io - self._prev_proc_io[proc_key]) / dt
 
-            handles = 0
+            gpu_pct = round(proc_gpu_map.get(pid, 0.0), 1)
 
             procs.append(ProcessInfo(
                 pid=pid,
@@ -1409,7 +1699,7 @@ class SystemTelemetry:
                 mem_pct=mem_pct,
                 disk_bps=disk_bps,
                 net_bps=0.0,
-                gpu_pct=0.0,
+                gpu_pct=gpu_pct,
                 category=category,
                 icon_name=icon_name,
                 group_key=group_key,
@@ -1419,6 +1709,8 @@ class SystemTelemetry:
 
         self._prev_proc_cpu = new_cpu_map
         self._prev_proc_io = new_io_map
+        # Trigger non-blocking background per-process GPU telemetry refresh (~2s TTL)
+        self._get_proc_gpu_snapshot(time.monotonic(), own_pids)
         # Prune exited PIDs from metadata cache
         if len(self._proc_meta_cache) > len(seen_meta_keys) + 64:
             self._proc_meta_cache = {k: v for k, v in self._proc_meta_cache.items() if k in seen_meta_keys}

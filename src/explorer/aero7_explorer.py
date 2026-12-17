@@ -30,6 +30,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -86,6 +87,7 @@ from thumbnailer import AsyncThumbnailer  # noqa: E402
 from aero7_nav_bar import Win7NavBar  # noqa: E402
 from aero7_window import (  # noqa: E402
     Aero7AppWindow,
+    Aero7DialogWindow,
     Win32MenuPopover,
     ensure_aero7_css,
     load_app_css,
@@ -94,6 +96,11 @@ from aero7_window import (  # noqa: E402
     show_aero7_info_dialog,
     show_aero7_prompt_dialog,
 )
+
+try:
+    from aero7_file_dialog import select_folder_dialog  # noqa: E402
+except Exception:
+    select_folder_dialog = None  # type: ignore[assignment]
 
 # Load sibling Explorer submodules dynamically via importlib (keeps local path
 # resolution uniform across src/, dist/, user, and system RPM layouts).
@@ -139,9 +146,12 @@ EXPLORER_PREFS_VERSION = 1
 VALID_VIEW_MODES: tuple[str, ...] = tuple(m[0] for m in VIEW_MODES)
 VALID_SORT_COLS: tuple[str, ...] = ("name", "mtime", "type", "size")
 VALID_VISIBLE_COLS: tuple[str, ...] = ("name", "mtime", "type", "size", "perms")
+TRASH_VISIBLE_COLS: tuple[str, ...] = ("name", "orig_loc", "del_date", "size", "type")
 VALID_GROUP_BY: tuple[str, ...] = ("none", "name", "mtime", "type", "size")
 DEFAULT_COL_WIDTHS: dict[str, int] = {
     "name": 210,
+    "orig_loc": 200,
+    "del_date": 138,
     "mtime": 128,
     "type": 118,
     "size": 80,
@@ -196,7 +206,7 @@ class ExplorerPrefs:
     def to_dict(self) -> dict[str, Any]:
         clean_widths: dict[str, int] = dict(DEFAULT_COL_WIDTHS)
         for k, v in (self.details_column_widths or {}).items():
-            if k in VALID_VISIBLE_COLS:
+            if k in DEFAULT_COL_WIDTHS:
                 clean_widths[k] = _clamp_int(v, 64, 620, DEFAULT_COL_WIDTHS[k])
         clean_cols = [c for c in (self.visible_cols or []) if c in VALID_VISIBLE_COLS]
         if "name" not in clean_cols:
@@ -260,7 +270,7 @@ class ExplorerPrefs:
         widths = dict(DEFAULT_COL_WIDTHS)
         if isinstance(raw_widths, dict):
             for k, v in raw_widths.items():
-                if k in VALID_VISIBLE_COLS:
+                if k in DEFAULT_COL_WIDTHS:
                     widths[k] = _clamp_int(v, 64, 620, DEFAULT_COL_WIDTHS[k])
         raw_cols = data.get("visible_cols")
         if isinstance(raw_cols, list):
@@ -1191,6 +1201,299 @@ def make_color_icon(
     return _shared_make_color_icon(icon_name, pixel_size, css_class=css_class, fallback=fallback)
 
 
+def resolve_monitor_uris(
+    uri: str,
+    *,
+    xdg: dict[str, Path] | None = None,
+    config_path: Path | None = None,
+) -> list[str]:
+    """Return the deduplicated list of directory URIs to attach Gio.FileMonitor watches to."""
+    if not uri:
+        return []
+    if fs.is_library_uri(uri):
+        lib_id = fs.library_id_from_uri(uri)
+        if not lib_id:
+            return []
+        lib = fs.get_library(lib_id, xdg=xdg, config_path=config_path)
+        if lib is None:
+            return []
+        out: list[str] = []
+        seen: set[str] = set()
+        for loc in lib.locations:
+            if not loc:
+                continue
+            p = Path(loc).expanduser()
+            if not p.is_dir():
+                continue
+            try:
+                loc_uri = p.resolve().as_uri()
+            except OSError:
+                try:
+                    loc_uri = p.as_uri()
+                except ValueError:
+                    continue
+            if loc_uri not in seen:
+                seen.add(loc_uri)
+                out.append(loc_uri)
+        return out
+    if uri.startswith(("file://", "trash:")):
+        return [uri]
+    return []
+
+
+def extract_wizard_default_dest(
+    archive_path: str | Path,
+    current_dir: str | Path | None = None,
+) -> Path:
+    """Compute Win7 'Extract Compressed (Zipped) Folders' default destination path."""
+    arc_p = Path(archive_path)
+    base_dir = Path(current_dir) if current_dir else arc_p.parent
+    return base_dir / arch.archive_extract_folder_name(arc_p)
+
+
+def _path_to_file_uri(p: Path) -> str:
+    try:
+        return p.as_uri()
+    except ValueError:
+        raw = p.as_posix()
+        if not raw.startswith("/"):
+            raw = "/" + raw
+        return "file://" + urllib.parse.quote(raw, safe="/:@-._~!$&'()*+,;=")
+
+
+def resolve_select_target(raw_target: str) -> tuple[str | None, str | None]:
+    """Resolve `--select <path|file://uri>` into `(parent_dir_uri, target_item_uri)`."""
+    raw = (raw_target or "").strip()
+    if not raw:
+        return None, None
+    if raw.startswith("file://"):
+        parsed = urllib.parse.urlparse(raw)
+        path_str = urllib.parse.unquote(parsed.path)
+        if not path_str:
+            return None, None
+        if os.name == "nt" and len(path_str) >= 3 and path_str[0] == "/" and path_str[2] == ":":
+            path_str = path_str[1:]
+        p = Path(path_str)
+    else:
+        p = Path(raw).expanduser()
+    try:
+        resolved = p.resolve() if p.exists() else Path(os.path.abspath(str(p)))
+    except OSError:
+        resolved = Path(os.path.abspath(str(p)))
+    # Preserve pure POSIX paths cleanly when running headless tests on non-POSIX hosts
+    if os.name == "nt" and raw.startswith("/") and not raw.startswith("//"):
+        from pathlib import PurePosixPath
+
+        pp = PurePosixPath(raw)
+        if pp.parent == pp:
+            return "file://" + urllib.parse.quote(str(pp), safe="/"), None
+        return (
+            "file://" + urllib.parse.quote(str(pp.parent), safe="/"),
+            "file://" + urllib.parse.quote(str(pp), safe="/"),
+        )
+    parent = resolved.parent
+    if parent == resolved:
+        return _path_to_file_uri(resolved), None
+    return _path_to_file_uri(parent), _path_to_file_uri(resolved)
+
+
+def parse_explorer_cli_args(argv: Sequence[str]) -> dict[str, Any]:
+    """Parse Aero7 Explorer CLI flags including `--select <path>` and `--select=<path>`."""
+    target_uri: str | None = None
+    select_target: str | None = None
+    view_mode: str | None = None
+    show_preview: bool | None = None
+    show_menu_bar = False
+    show_status_bar = False
+
+    idx = 0
+    args = list(argv)
+    while idx < len(args):
+        arg = args[idx]
+        if arg.startswith("--view="):
+            view_mode = arg.split("=", 1)[1].strip()
+        elif arg == "--view" and idx + 1 < len(args):
+            view_mode = args[idx + 1].strip()
+            idx += 1
+        elif arg.startswith("--select="):
+            select_target = arg.split("=", 1)[1].strip()
+        elif arg == "--select" and idx + 1 < len(args):
+            select_target = args[idx + 1].strip()
+            idx += 1
+        elif arg.startswith("--path="):
+            target_uri = arg.split("=", 1)[1].strip()
+        elif arg == "--path" and idx + 1 < len(args):
+            target_uri = args[idx + 1].strip()
+            idx += 1
+        elif arg == "--preview":
+            show_preview = True
+        elif arg == "--menu-bar":
+            show_menu_bar = True
+        elif arg == "--status-bar":
+            show_status_bar = True
+        elif not arg.startswith("-"):
+            target_uri = arg
+        idx += 1
+
+    select_uri: str | None = None
+    if select_target:
+        parent_uri, resolved_select_uri = resolve_select_target(select_target)
+        if parent_uri:
+            target_uri = parent_uri
+            select_uri = resolved_select_uri
+
+    if target_uri and target_uri.strip().lower().rstrip("/") in ("computer:", "computer:/", "computer://"):
+        target_uri = fs.COMPUTER_URI
+
+    return {
+        "target_uri": target_uri,
+        "select_uri": select_uri,
+        "view_mode": view_mode,
+        "show_preview": show_preview,
+        "show_menu_bar": show_menu_bar,
+        "show_status_bar": show_status_bar,
+    }
+
+
+class Aero7ExtractWizardDialog(Aero7DialogWindow):
+    """Authentic Windows 7 'Extract Compressed (Zipped) Folders' destination wizard."""
+
+    def __init__(
+        self,
+        parent: Gtk.Window,
+        archive_path: str | Path,
+        i18n: I18n,
+        *,
+        default_dest: str | Path | None = None,
+        on_extract: Callable[[Path, bool], None] | None = None,
+    ) -> None:
+        self.archive_path = Path(archive_path)
+        self.i18n = i18n
+        self._on_extract = on_extract
+        dest_init = Path(default_dest) if default_dest is not None else extract_wizard_default_dest(self.archive_path)
+        t = i18n.t
+
+        super().__init__(
+            parent,
+            title=t("extract.wizard_title"),
+            icon_name="application-x-archive",
+            width=520,
+            height=248,
+            modal=True,
+            resizable=False,
+            white_client=False,
+        )
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
+        body.set_margin_top(14)
+        body.set_margin_bottom(10)
+        body.set_vexpand(True)
+
+        hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        hdr_row.set_valign(Gtk.Align.CENTER)
+        hdr_row.append(make_color_icon("application-x-archive", 32, "aero7-dialog-icon"))
+
+        hdr_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        heading_lbl = Gtk.Label(label=t("extract.wizard_heading"), xalign=0.0)
+        heading_lbl.add_css_class("aero7-dialog-heading")
+        hdr_text.append(heading_lbl)
+
+        sub_lbl = Gtk.Label(label=t("extract.wizard_sub"), xalign=0.0)
+        sub_lbl.add_css_class("aero7-dialog-message")
+        hdr_text.append(sub_lbl)
+        hdr_row.append(hdr_text)
+        body.append(hdr_row)
+
+        path_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.dest_entry = Gtk.Entry()
+        self.dest_entry.set_text(str(dest_init))
+        self.dest_entry.set_hexpand(True)
+        self.dest_entry.add_css_class("aero7-win7-entry")
+        path_row.append(self.dest_entry)
+
+        self.btn_browse = Gtk.Button(label=t("extract.browse"))
+        self.btn_browse.add_css_class("aero7-win7-btn")
+        self.btn_browse.set_size_request(92, -1)
+        self.btn_browse.connect("clicked", self._on_browse_clicked)
+        path_row.append(self.btn_browse)
+        body.append(path_row)
+
+        self.chk_show_files = Gtk.CheckButton(label=t("extract.show_files"))
+        self.chk_show_files.set_active(True)
+        body.append(self.chk_show_files)
+
+        self.client_box.append(body)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.add_css_class("aero7-dialog-footer")
+        footer.set_halign(Gtk.Align.END)
+
+        self.btn_extract = Gtk.Button(label=t("extract.btn_extract"))
+        self.btn_extract.add_css_class("aero7-win7-btn")
+        self.btn_extract.add_css_class("primary")
+        self.btn_extract.set_size_request(86, -1)
+        self.btn_extract.connect("clicked", self._on_extract_clicked)
+        footer.append(self.btn_extract)
+
+        self.btn_cancel = Gtk.Button(label=t("dlg.cancel"))
+        self.btn_cancel.add_css_class("aero7-win7-btn")
+        self.btn_cancel.set_size_request(86, -1)
+        self.btn_cancel.connect("clicked", lambda _b: self.close())
+        footer.append(self.btn_cancel)
+
+        self.client_box.append(footer)
+
+        self.dest_entry.connect("changed", self._sync_extract_sensitivity)
+        self.dest_entry.connect("activate", self._on_extract_clicked)
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+        self._sync_extract_sensitivity()
+
+    def _sync_extract_sensitivity(self, *_args: Any) -> None:
+        self.btn_extract.set_sensitive(bool(self.dest_entry.get_text().strip()))
+
+    def _on_key_pressed(self, _ctrl: Any, keyval: int, _keycode: int, _state: Any) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def _on_browse_clicked(self, _btn: Gtk.Button) -> None:
+        cur_text = self.dest_entry.get_text().strip()
+        init_dir = Path(cur_text).expanduser() if cur_text else self.archive_path.parent
+        while init_dir and not init_dir.is_dir() and init_dir.parent != init_dir:
+            init_dir = init_dir.parent
+        if not init_dir.is_dir():
+            init_dir = Path.home()
+
+        def _picked(folder_path: Any) -> None:
+            if folder_path:
+                self.dest_entry.set_text(str(folder_path))
+
+        if select_folder_dialog is not None:
+            select_folder_dialog(
+                self,
+                title=self.i18n.t("extract.browse_title"),
+                initial_dir=str(init_dir),
+                on_select=_picked,
+                i18n=self.i18n,
+            )
+
+    def _on_extract_clicked(self, *_args: Any) -> None:
+        raw = self.dest_entry.get_text().strip()
+        if not raw:
+            return
+        dest_path = Path(raw).expanduser()
+        show_when_done = bool(self.chk_show_files.get_active())
+        cb = self._on_extract
+        self.close()
+        if cb is not None:
+            cb(dest_path, show_when_done)
+
+
 class Aero7ExplorerWindow(Aero7AppWindow):
     VIEW_MODES = VIEW_MODES
     VIEW_MODE_ICONS = VIEW_MODE_ICONS
@@ -1202,6 +1505,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         initial_view: str | None = None,
         show_preview: bool | None = None,
         open_in_new_window: bool | None = None,
+        initial_select_uri: str | None = None,
     ) -> None:
         self._prefs = load_explorer_prefs()
         super().__init__(
@@ -1298,7 +1602,9 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self._active_group_flows: list[Gtk.FlowBox] = []
         self._active_group_lists: list[Gtk.ListBox] = []
         self._drive_cards: list[tuple[fs.DriveEntry, Gtk.Widget]] = []
-        self._file_monitor: Gio.FileMonitor | None = None
+        self._file_monitors: list[Gio.FileMonitor] = []
+        self._saved_normal_cols: list[str] | None = None
+        self._saved_normal_sort: tuple[str, bool] | None = None
         self._reload_timer_id: int = 0
         self._search_debounce_id: int = 0
         self._details_count_seq: int = 0
@@ -1338,7 +1644,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self.connect("notify::is-active", self._on_window_active_changed)
         self._build_ui()
         self._install_shortcuts()
-        self.navigate(self.current_uri, record_history=True)
+        self.navigate(self.current_uri, record_history=True, select_uri=initial_select_uri)
 
     def _on_window_active_changed(self, *_args: Any) -> None:
         if hasattr(self, "nav_bar") and hasattr(self.nav_bar, "set_backdrop"):
@@ -1358,6 +1664,12 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                     w, h = cur_w, cur_h
         except Exception:
             pass
+        saved_cols = list(self._saved_normal_cols) if self._saved_normal_cols is not None else list(self.visible_cols)
+        if self.sort_by in ("orig_loc", "del_date") and self._saved_normal_sort is not None:
+            saved_sort_col, saved_sort_asc = self._saved_normal_sort
+        else:
+            saved_sort_col = self.sort_by if self.sort_by in VALID_SORT_COLS else "name"
+            saved_sort_asc = self.sort_asc
         return ExplorerPrefs(
             view_mode=self.view_mode,
             show_hidden=self.show_hidden,
@@ -1370,12 +1682,12 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             window_width=w,
             window_height=h,
             details_column_widths=dict(self.col_widths),
-            sort_col=self.sort_by,
-            sort_asc=self.sort_asc,
+            sort_col=saved_sort_col,
+            sort_asc=saved_sort_asc,
             single_click_open=self.single_click_open,
             show_file_icon_on_thumb=self.show_file_icon_on_thumb,
             open_in_new_window=self.open_in_new_window,
-            visible_cols=list(self.visible_cols),
+            visible_cols=saved_cols,
             group_by=self.group_by,
             folder_type_views=dict(self._folder_type_views),
             search_filenames_only=self.search_filenames_only,
@@ -1440,12 +1752,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                 except Exception:
                     pass
                 setattr(self, attr, 0)
-        if self._file_monitor is not None:
-            try:
-                self._file_monitor.cancel()
-            except Exception:
-                pass
-            self._file_monitor = None
+        self._cancel_file_monitors()
         self.disconnect_gsettings_signals()
         try:
             self._dir_count_executor.shutdown(wait=False, cancel_futures=True)
@@ -1830,7 +2137,33 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             return fs.special_folder_icon(Path(p), self.xdg)
         return "folder"
 
-    def navigate(self, uri: str, record_history: bool = True) -> None:
+    def _sync_trash_columns(self, target_uri: str) -> None:
+        """Switch Details columns to Win7 Recycle Bin schema in trash:/// and restore on exit."""
+        if target_uri == fs.TRASH_URI:
+            if self._saved_normal_cols is None:
+                self._saved_normal_cols = list(self.visible_cols)
+            if self._saved_normal_sort is None:
+                self._saved_normal_sort = (self.sort_by, self.sort_asc)
+            self.visible_cols = list(TRASH_VISIBLE_COLS)
+        else:
+            if self._saved_normal_cols is not None:
+                self.visible_cols = list(self._saved_normal_cols)
+                self._saved_normal_cols = None
+            if self.sort_by in ("orig_loc", "del_date"):
+                if self._saved_normal_sort is not None:
+                    self.sort_by, self.sort_asc = self._saved_normal_sort
+                else:
+                    self.sort_by = "name"
+                    self.sort_asc = True
+            self._saved_normal_sort = None
+
+    def navigate(
+        self,
+        uri: str,
+        record_history: bool = True,
+        *,
+        select_uri: str | None = None,
+    ) -> None:
         if uri == fs.CONTROL_PANEL_URI or uri.strip().lower() in ("control", "control panel"):
             fs.open_control_panel()
             return
@@ -1851,6 +2184,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         _views.cancel_slow_rename_timer(self)
         self._type_ahead.reset()
         self.current_uri = uri
+        self._sync_trash_columns(uri)
         self.selected_entries = []
         self.selected_drive = None
 
@@ -1878,7 +2212,7 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         self._search_results = None
 
         self._setup_file_monitor()
-        self.reload()
+        self.reload(select_uri=select_uri)
 
     def go_back(self) -> None:
         if self.history_idx > 0:
@@ -1912,26 +2246,30 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self.history_idx = idx
             self.navigate(self.history[idx], record_history=False)
 
-    def _setup_file_monitor(self) -> None:
-        if self._file_monitor is not None:
+    def _cancel_file_monitors(self) -> None:
+        monitors = getattr(self, "_file_monitors", None) or []
+        for mon in monitors:
             try:
-                self._file_monitor.cancel()
+                mon.cancel()
             except Exception:
                 pass
-            self._file_monitor = None
-        if self.current_uri.startswith(("file://", "trash:")):
+        self._file_monitors = []
+
+    def _setup_file_monitor(self) -> None:
+        self._cancel_file_monitors()
+        for m_uri in resolve_monitor_uris(self.current_uri, xdg=getattr(self, "xdg", None)):
             try:
-                gfile = Gio.File.new_for_uri(self.current_uri)
+                gfile = Gio.File.new_for_uri(m_uri)
                 mon = gfile.monitor_directory(Gio.FileMonitorFlags.NONE, None)
                 mon.connect("changed", self._on_fs_changed)
-                self._file_monitor = mon
+                self._file_monitors.append(mon)
             except Exception:
                 pass
 
     def _on_fs_changed(self, *_args: Any) -> None:
         if self._reload_timer_id:
             return
-        self._reload_timer_id = GLib.timeout_add(240, self._deferred_reload)
+        self._reload_timer_id = GLib.timeout_add(180, self._deferred_reload)
 
     def _deferred_reload(self) -> bool:
         self._reload_timer_id = 0
@@ -1970,7 +2308,13 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             self._stop_addr_scan_progress()
         self._sync_refresh_stop_button()
 
-    def reload(self, *, select_uri: str | None = None, preserve_selection: bool = False) -> None:
+    def reload(
+        self,
+        *,
+        select_uri: str | None = None,
+        preserve_selection: bool = False,
+        on_loaded: Callable[[], Any] | None = None,
+    ) -> None:
         if self._destroyed:
             return
         prev_selected_uris = [e.uri for e in self.selected_entries] if (preserve_selection and not select_uri) else []
@@ -2027,6 +2371,8 @@ class Aero7ExplorerWindow(Aero7AppWindow):
                     self._select_and_scroll_to_uri(select_uri)
                 elif prev_selected_uris:
                     self._restore_selection_uris(prev_selected_uris)
+                if on_loaded is not None:
+                    GLib.idle_add(on_loaded)
             self._sync_refresh_stop_button()
             self._rebuild_command_bar_left()
             self._update_details_pane()
@@ -2395,6 +2741,10 @@ class Aero7ExplorerWindow(Aero7AppWindow):
             items = list(self.entries)
 
         def sort_val(e: fs.FileEntry) -> Any:
+            if self.sort_by == "orig_loc":
+                return fs.format_trash_original_location(e.trash_orig_path).lower()
+            if self.sort_by == "del_date":
+                return e.trash_deletion_date or ""
             if self.sort_by == "mtime":
                 return e.mtime
             if self.sort_by == "size":
@@ -2428,7 +2778,15 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         return _views.make_entry_visual(self, entry, icon_px, **kwargs)
 
     def _reset_column_widths(self) -> None:
-        self.col_widths = {"name": 260, "mtime": 158, "type": 146, "size": 98, "perms": 96}
+        self.col_widths = {
+            "name": 260,
+            "orig_loc": 220,
+            "del_date": 150,
+            "mtime": 158,
+            "type": 146,
+            "size": 98,
+            "perms": 96,
+        }
         self._schedule_save_prefs()
         if self.view_mode == "details" and self.current_uri != fs.COMPUTER_URI:
             self._render_file_view()
@@ -2715,8 +3073,33 @@ class Aero7ExplorerWindow(Aero7AppWindow):
     def _extract_selected_archive(self) -> None:
         for e in self.selected_entries:
             if e.path and _menus._is_archive_entry(e):
-                self._extract_archive(e.path, to_subfolder=True)
+                self._show_extract_wizard(e.path)
                 return
+
+    def _show_extract_wizard(self, archive_path_str: str) -> Aero7ExtractWizardDialog | None:
+        arc_p = Path(archive_path_str)
+        if not arc_p.is_file():
+            return None
+        cur_p = self._current_local_path()
+        default_dest = extract_wizard_default_dest(arc_p, Path(cur_p) if cur_p else None)
+
+        def _on_extract(dest_dir: Path, show_when_complete: bool) -> None:
+            self._extract_archive(
+                str(arc_p),
+                to_subfolder=False,
+                dest_dir=dest_dir,
+                show_when_complete=show_when_complete,
+            )
+
+        dlg = Aero7ExtractWizardDialog(
+            self,
+            arc_p,
+            self.i18n,
+            default_dest=default_dest,
+            on_extract=_on_extract,
+        )
+        dlg.present()
+        return dlg
 
     def _preview_selected_image(self) -> None:
         for e in self.selected_entries:
@@ -3065,31 +3448,73 @@ class Aero7ExplorerWindow(Aero7AppWindow):
         cur_p = self._current_local_path()
         dest_dir = Path(cur_p) if cur_p else src_paths[0].parent
         zip_out = arch.default_zip_target(src_paths, dest_dir)
+        zip_uri = zip_out.as_uri()
+
+        def _on_zip_complete(res: OperationResult) -> None:
+            if self._destroyed:
+                return
+            if getattr(res, "cancelled", False) or not zip_out.exists():
+                self.reload()
+                return
+
+            def _begin_zip_inline_rename() -> bool:
+                if self._destroyed:
+                    return False
+                entry = self._select_and_scroll_to_uri(zip_uri)
+                if entry is not None:
+                    self._prompt_rename(entry)
+                return False
+
+            self.reload(select_uri=zip_uri, on_loaded=_begin_zip_inline_rename)
+
         self._launch_progress_op(
             "compress",
             lambda ctx: arch.compress_to_zip_worker(src_paths, zip_out, ctx),
             src_label=dest_dir.name or str(dest_dir),
             dst_label=zip_out.name,
-            on_complete=lambda _res: self.reload(),
+            on_complete=_on_zip_complete,
         )
 
-    def _extract_archive(self, archive_path_str: str, to_subfolder: bool) -> None:
+    def _extract_archive(
+        self,
+        archive_path_str: str,
+        to_subfolder: bool,
+        *,
+        dest_dir: Path | None = None,
+        show_when_complete: bool = False,
+    ) -> None:
         arc_p = Path(archive_path_str)
         if not arc_p.is_file():
             return
         cur_p = self._current_local_path()
-        dest_dir = Path(cur_p) if cur_p else arc_p.parent
+        base_dir = Path(dest_dir) if dest_dir is not None else (Path(cur_p) if cur_p else arc_p.parent)
         dst_lbl = (
             arch.archive_extract_folder_name(arc_p)
             if to_subfolder
-            else (dest_dir.name or str(dest_dir))
+            else (base_dir.name or str(base_dir))
         )
+        extracted_dest_ref: list[Path] = [base_dir]
+
+        def _worker(ctx: Any) -> Path:
+            actual = arch.extract_archive_worker(arc_p, base_dir, to_subfolder, ctx)
+            extracted_dest_ref[0] = actual
+            return actual
+
+        def _on_complete(res: OperationResult) -> None:
+            if self._destroyed:
+                return
+            target_dir = extracted_dest_ref[0]
+            if show_when_complete and not getattr(res, "cancelled", False) and target_dir.is_dir():
+                self.navigate(target_dir.as_uri())
+            else:
+                self.reload()
+
         self._launch_progress_op(
             "extract",
-            lambda ctx: arch.extract_archive_worker(arc_p, dest_dir, to_subfolder, ctx),
+            _worker,
             src_label=arc_p.name,
             dst_label=dst_lbl,
-            on_complete=lambda _res: self.reload(),
+            on_complete=_on_complete,
         )
 
     def _restore_trash_action(self) -> None:
@@ -3912,42 +4337,18 @@ class Aero7ExplorerApp(Gtk.Application):
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
         self._ensure_css()
         argv = command_line.get_arguments()[1:]
-        target_uri: str | None = None
-        view_mode: str | None = None
-        show_preview: bool | None = None
-        show_menu_bar = False
-        show_status_bar = False
+        parsed = parse_explorer_cli_args(argv)
 
-        idx = 0
-        while idx < len(argv):
-            arg = argv[idx]
-            if arg.startswith("--view="):
-                view_mode = arg.split("=", 1)[1].strip()
-            elif arg == "--view" and idx + 1 < len(argv):
-                view_mode = argv[idx + 1].strip()
-                idx += 1
-            elif arg.startswith("--path="):
-                target_uri = arg.split("=", 1)[1].strip()
-            elif arg == "--path" and idx + 1 < len(argv):
-                target_uri = argv[idx + 1].strip()
-                idx += 1
-            elif arg == "--preview":
-                show_preview = True
-            elif arg == "--menu-bar":
-                show_menu_bar = True
-            elif arg == "--status-bar":
-                show_status_bar = True
-            elif not arg.startswith("-"):
-                target_uri = arg
-            idx += 1
-
-        if target_uri and target_uri.strip().lower().rstrip("/") in ("computer:", "computer:/", "computer://"):
-            target_uri = fs.COMPUTER_URI
-
-        win = Aero7ExplorerWindow(self, initial_uri=target_uri, initial_view=view_mode, show_preview=show_preview)
-        if show_menu_bar and not win.show_menu_bar:
+        win = Aero7ExplorerWindow(
+            self,
+            initial_uri=parsed["target_uri"],
+            initial_view=parsed["view_mode"],
+            show_preview=parsed["show_preview"],
+            initial_select_uri=parsed["select_uri"],
+        )
+        if parsed["show_menu_bar"] and not win.show_menu_bar:
             win._toggle_menu_bar()
-        if show_status_bar and not win.show_status_bar:
+        if parsed["show_status_bar"] and not win.show_status_bar:
             win._toggle_status_bar()
         win.present()
         return 0

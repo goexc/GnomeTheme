@@ -1700,10 +1700,13 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
     t = win.i18n.t
     wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
+    is_trash = win.current_uri == fs.TRASH_URI
     all_col_defs = {
         "name": (t("col.name"), True),
+        "orig_loc": (t("col.orig_loc"), False),
+        "del_date": (t("col.del_date"), False),
         "mtime": (t("col.modified"), False),
-        "type": (t("col.type"), False),
+        "type": (t("col.item_type") if is_trash else t("col.type"), False),
         "size": (t("col.size"), False),
         "perms": (t("col.perms"), False),
     }
@@ -1737,7 +1740,7 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
         btn.set_size_request(width, -1)
         btn.set_hexpand(expand and len(active_cols) == 1)
         btn.set_halign(Gtk.Align.FILL)
-        if key in ("name", "mtime", "type", "size"):
+        if key in ("name", "mtime", "type", "size", "orig_loc", "del_date"):
             btn.connect("clicked", lambda _b, k=key: win._toggle_sort(k))
         col_cells[key].append(btn)
         hdr.append(btn)
@@ -1809,6 +1812,28 @@ def build_details_widget(win: Any, entries: list[fs.FileEntry], *, grouped: bool
                 row_name_lbl = nlbl
                 col_cells[key].append(name_cell)
                 row_box.append(name_cell)
+            elif key == "orig_loc":
+                olbl = Gtk.Label(label=fs.format_trash_original_location(entry.trash_orig_path), xalign=0.0)
+                olbl.add_css_class("aero7-file-sublabel")
+                olbl.add_css_class("aero7-details-cell")
+                if is_sorted_col:
+                    olbl.add_css_class("sorted-col")
+                olbl.set_valign(Gtk.Align.FILL)
+                olbl.set_size_request(width, -1)
+                olbl.set_ellipsize(Pango.EllipsizeMode.END)
+                col_cells[key].append(olbl)
+                row_box.append(olbl)
+            elif key == "del_date":
+                dlbl = Gtk.Label(label=fs.format_trash_deletion_date(entry.trash_deletion_date), xalign=0.0)
+                dlbl.add_css_class("aero7-file-sublabel")
+                dlbl.add_css_class("aero7-details-cell")
+                if is_sorted_col:
+                    dlbl.add_css_class("sorted-col")
+                dlbl.set_valign(Gtk.Align.FILL)
+                dlbl.set_size_request(width, -1)
+                dlbl.set_ellipsize(Pango.EllipsizeMode.END)
+                col_cells[key].append(dlbl)
+                row_box.append(dlbl)
             elif key == "mtime":
                 mlbl = Gtk.Label(label=fs.format_mtime(entry.mtime), xalign=0.0)
                 mlbl.add_css_class("aero7-file-sublabel")

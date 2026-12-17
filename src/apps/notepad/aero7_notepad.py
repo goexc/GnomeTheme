@@ -74,11 +74,12 @@ LARGE_FILE_THRESHOLD = 2 * 1024 * 1024  # 2 MiB
 INSERT_CHUNK_CHARS = 40_000
 CJK_SCORE_SAMPLE_CHARS = 65_536
 
-STATUS_ENCODINGS = ["UTF-8", "UTF-8-BOM", "UTF-16 LE", "GBK", "Shift-JIS", "Latin-1"]
+STATUS_ENCODINGS = ["UTF-8", "UTF-8-BOM", "UTF-16 LE", "UTF-16 BE", "GBK", "Shift-JIS", "Latin-1"]
 DIALOG_ENCODING_OPTIONS: list[tuple[str, str]] = [
     ("UTF-8", "UTF-8"),
     ("UTF-8-BOM", "UTF-8 with BOM"),
     ("UTF-16 LE", "UTF-16 LE"),
+    ("UTF-16 BE", "UTF-16 BE"),
     ("Latin-1", "ANSI / Latin-1"),
 ]
 _WIN_COUNTER = 0
@@ -3370,7 +3371,7 @@ class Aero7NotepadWindow(Aero7AppWindow):
             return
 
         if st.st_size > LARGE_FILE_THRESHOLD:
-            self._load_large_file_async(path, st.st_size)
+            self._load_large_file_async(path, st.st_size, forced_encoding=forced_encoding)
             return
 
         self._cancel_active_load(restore_empty=False)
@@ -3418,7 +3419,13 @@ class Aero7NotepadWindow(Aero7AppWindow):
         self._update_status_all()
         self.text_view.grab_focus()
 
-    def _load_large_file_async(self, path: Path, file_size: int) -> None:
+    def _load_large_file_async(
+        self,
+        path: Path,
+        file_size: int,
+        *,
+        forced_encoding: str | None = None,
+    ) -> None:
         """Decode >2 MiB files in a background thread and insert chunks asynchronously."""
         self._cancel_active_load(restore_empty=False)
         gen = self._load_gen
@@ -3453,7 +3460,10 @@ class Aero7NotepadWindow(Aero7AppWindow):
                 raw = path.read_bytes()
                 if gen != self._load_gen:
                     return
-                text, encoding = detect_and_decode(raw, prefer_ja=prefer_ja)
+                if forced_encoding:
+                    text, encoding = decode_with_encoding(raw, forced_encoding)
+                else:
+                    text, encoding = detect_and_decode(raw, prefer_ja=prefer_ja)
                 if gen != self._load_gen:
                     return
                 eol = detect_line_ending(text)
