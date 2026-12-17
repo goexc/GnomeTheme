@@ -1,6 +1,6 @@
 # `aero7-dwm` 正式开发路线图（精简 2A — Master Roadmap）
 
-> **当前基线**：**`v2.1.0`（M-DWM-4 GA + M-DWM-5 日用加固 + M-99 全线通关 + ADR-0005 Win7 DWM 机制深度对齐与原版 `STREAM/971` GPU 9-Slice 全量接入）** ｜ **更新日期**：2026-12-17  
+> **当前基线**：**`v2.2.0`（M-DWM-4 GA + M-DWM-5 日用加固 + M-99 + ADR-0005 + Win7 深层内部机制并行对齐：`milcore` ROI 模糊 / `CStoryboard` / `ZBand` / 实时 `CThumbnailVisual` / 完整 `STREAM/971` 图集）** ｜ **更新日期**：2026-12-17  
 > **架构锁依据**：[ADR-0004](../docs/adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)（L13–L16 + **方案 I：合成器内模块化 Rust 壳层 + 共享 22 MiB FBO**）、[ADR-0003](../docs/adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)（L10–L12）、[ADR-0005](../docs/adr/0005-win7-original-ui-asset-reuse-and-git-isolation.md)（L17–L18）  
 > **目标平台**：裸金属 **AlmaLinux 10.3**（`Rust 1.97.1` / `Smithay 0.7+` / `GLES 3.2` / `XWayland 24.1.9` / **NVIDIA GTX 750 Ti `580+`** @ `2560×1440 @ 74.6Hz` Scale `1.0`）  
 > **关联文档**：[../ROADMAP.md](../ROADMAP.md) ｜ [../docs/DEVELOPMENT_CHARTER.md](../docs/DEVELOPMENT_CHARTER.md) ｜ [../docs/PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)
@@ -127,6 +127,15 @@
 - [x] **Phase 2（原版 `aero.msstyles` GPU 9-Slice 边框与壳层 9-Slice 原件接入）**：
   - 根治 `IMAGE/899`（`830×55`）26× 拉伸反光缺陷（`is_valid_window_reflection_dims` 校验 + 加载 `p=40` `802×604` `window_reflection.png`）；
   - 新增 `AERO_ATLAS_9SLICE_SHADER` 消费 `STREAM/971` `dwm_atlas.png` + `dwm_atlas_manifest.json`（71 项）渲染三联键与高光；Cairo 侧新增 `draw_nine_slice` 全量接入 `taskbar_tile_strip.png`、`show-desktop-*`、`start-power-*`、`start-avatar-frame`、`peek-*`、`alttab-focus`、动态多态 `tray_*`、`shortcut_arrow` 与 125% `66×66` Start Orb。
+
+---
+
+### Win7 深层内部机制并行对齐（`v2.2` — `milcore` / `uDWM` / `win32k` / `explorer.exe` 11 项架构机制） — `✅ 全部完成并在裸金属 GTX 750 Ti 验收通关（2026-12-17）`
+
+> **实测验收摘要**：`cargo test --workspace --offline` **`143/143` 全绿（`0.02s`，0 警）**、`cargo build --release --bins --offline` **0 错 0 警**、`aero7-dwm/tests` **`57/57` 全绿**、`dwm_preflight.py`（45 Rust + 14 GLSL）**`0 err / 0 warn`**；裸金属 GTX 750 Ti（`2560×1440 @ 74.598Hz`, Scale `1.0`）3 窗满载全 FBO 毛玻璃同拖压测 **`74.61 FPS`**（`100%` 满刷）、稳态空闲跳帧 `582/671`（86.7%），详录见 [PERFORMANCE_LOG.md](../docs/PERFORMANCE_LOG.md)。
+
+- [x] **渲染与动效内核（`milcore` / `uDWM`）**：`run_separable_gaussian` 支持 ROI 局部裁剪（H Pass Y 向膨胀 `±6px`、非全玻璃窗拆解四边玻璃带跳过不透明客户区、壳层模糊仅限任务栏与打开浮层）、还原态不透明窗遮挡剔除、多矩形 `blur_behind_rects`；解耦 `u_afterglow_rgb` 与 `0.35×` 失焦玻璃染色；全量接线 `STREAM/971` `p=34` 9-slice 阴影、`p=42/1` 边框、`p=68` Peek、`p=69` Flip 3D 与 `p=40` 回退反光；提交驱动 `surface_commit_gen` 实时缩略图（`640×400` 活窗 / `320×200` 最小化）与 `u_uv_crop` `thumbnail_clip`、`flash_remaining` 有限次橙光闪烁；可打断 `CStoryboard` 动效交接（`handoff_morph`/`handoff_minimize`）。
+- [x] **WM / 输入 / XWayland / 壳层与 Portal IPC（`win32k` / `explorer.exe`）**：显式 `ZBand`（`Normal` 父子局部归组 < `Topmost` < `Superbar` < 活动 `Fullscreen` < `Popup`）+ 后台无死锁 `X11EwmhMonitor` 处理 `_NET_WM_STATE_ABOVE/_BELOW/_DEMANDS_ATTENTION`；拖拽/缩放 `Esc` 撤销与系统菜单键盘步进、跨屏 `Win+Left/Right` 与 `Win+Shift+Left/Right`；浮层清指针焦点、滚轮路由与右键/中键 `WM_MOUSEACTIVATE`；Superbar `Shift`/`Ctrl` 修饰键、自动隐藏防吞紧急闪烁、500ms 悬停显示桌面 Peek；开始菜单四区键盘导航、Pinned/MFU 持久分离、动态 `▸` Jump List、三类分组搜索与 `Ctrl+Shift+Enter` 提权；桌面 `Ctrl/Shift` 多选与多图拖拽、800ms 前缀快搜、剪贴板、逐图标右键与 `Ctrl+Wheel` 网格联动缩放；`portal_ipc.rs` 新增 `list_window_rects` / `get_window_geometry` / `move_window`。
 
 ---
 
