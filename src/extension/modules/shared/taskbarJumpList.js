@@ -998,7 +998,7 @@ export class AeroTaskbarMenuHost {
         const glass = createFlyoutGlassBackdrop(this._settings, {
             opacityBoost: 0.10,
             maxOpacity: 0.80,
-            brightness: 0.92,
+            brightness: 1.0,
             glossSplit: 0.30,
             rimStrength: 0.80,
             radius: 7.0,

@@ -532,7 +532,7 @@ export class AeroMprisThumbnailController {
                 const tip = new St.Label({
                     text,
                     reactive: false,
-                    style: 'background-color: #ffffe1; color: #1e1e1e; border: 1px solid #767676; border-radius: 2px; padding: 2px 6px; font-size: 8.5pt;',
+                    style: 'background-gradient-direction: vertical; background-gradient-start: #ffffff; background-gradient-end: #e4e5f0; color: #2b2b2b; border: 1px solid #767676; border-radius: 3px; padding: 3px 7px; font-size: 9pt; box-shadow: 1px 2px 4px rgba(0, 0, 0, 0.25);',
                 });
                 Main.uiGroup.add_child(tip);
                 const [, natW] = tip.get_preferred_width(-1);

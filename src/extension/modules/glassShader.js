@@ -26,6 +26,76 @@ export function rgbToCss(rgb, alpha = 1.0) {
     return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
 }
 
+/**
+ * Calibrated Windows 7 SP1 4-parameter DWM physical glass optics helper.
+ * Mirrors aero7-dwm `win7_glass_uniforms()` (`BlurBalance`, `AfterglowBalance`,
+ * `ColorBalance`) so default Win7 Sky matches SP1 transmission `(0.630, 0.742, 0.853)`
+ * while non-Sky themes (Ruby, Emerald, Frost, Graphite, etc.) retain pure user chroma
+ * with zero hardcoded sky-blue contamination.
+ */
+export function computeWin7GlassBalances(tintHex, opacity = 0.34, transparent = true, isWindow = false) {
+    const normHex = String(tintHex || '#246BB2').trim().toUpperCase();
+    let chroma;
+    if (normHex === '#3360C8' || normHex === '#74B8FC' || normHex === '#246BB2') {
+        chroma = [116.0 / 255.0, 184.0 / 255.0, 252.0 / 255.0];
+    } else {
+        const raw = hexToRgbNormalized(tintHex);
+        const peak = Math.max(raw[0], raw[1], raw[2]);
+        const valley = Math.min(raw[0], raw[1], raw[2]);
+        const spread = peak - valley;
+        if (peak > 0.01 && peak < 0.86) {
+            const targetPeak = (spread < 0.08 && peak < 0.45)
+                ? Math.min(0.55, peak * 1.35)
+                : 0.88;
+            const scale = targetPeak / peak;
+            chroma = [
+                Math.min(1.0, Math.max(0.0, raw[0] * scale)),
+                Math.min(1.0, Math.max(0.0, raw[1] * scale)),
+                Math.min(1.0, Math.max(0.0, raw[2] * scale)),
+            ];
+        } else {
+            chroma = raw;
+        }
+    }
+
+    if (!transparent) {
+        return {
+            chroma,
+            blurBal: 0.06,
+            afterBal: 0.14,
+            colorBal: 0.74,
+        };
+    }
+
+    const op = Number.isFinite(Number(opacity)) ? Number(opacity) : (isWindow ? 0.26 : 0.34);
+    let t;
+    if (isWindow) {
+        if (op <= 0.26)
+            t = Math.max(0.0, Math.min(1.0, (op - 0.10) / 0.16)) * 0.30;
+        else
+            t = 0.30 + Math.max(0.0, Math.min(1.0, (op - 0.26) / 0.49)) * 0.70;
+    } else {
+        t = Math.max(0.0, Math.min(1.0, (op - 0.12) / (0.85 - 0.12)));
+    }
+
+    let blurBal;
+    let afterBal;
+    let colorBal;
+    if (t <= 0.30) {
+        const u = t / 0.30;
+        blurBal = 0.76 + (0.440 - 0.76) * u;
+        afterBal = 0.16 + (0.418 - 0.16) * u;
+        colorBal = 0.02 + (0.075 - 0.02) * u;
+    } else {
+        const u = (t - 0.30) / 0.70;
+        blurBal = 0.440 + (0.12 - 0.440) * u;
+        afterBal = 0.418 + (0.20 - 0.418) * u;
+        colorBal = 0.075 + (0.64 - 0.075) * u;
+    }
+
+    return { chroma, blurBal, afterBal, colorBal };
+}
+
 // Pre-allocated reusable GObject.Value containers to eliminate per-frame GJS->C GC pressure
 const _floatGVal = new GObject.Value();
 _floatGVal.init(GObject.TYPE_FLOAT);
@@ -43,8 +113,12 @@ const AERO_GLASS_FRAGMENT_SHADER = `
     uniform float u_tint_r;
     uniform float u_tint_g;
     uniform float u_tint_b;
+    uniform float u_blur_bal;
+    uniform float u_after_bal;
+    uniform float u_color_bal;
     uniform float u_opacity;
     uniform float u_streak;
+    uniform float u_maximized;
     uniform float u_width;
     uniform float u_height;
     uniform float u_target_off_x;
@@ -103,107 +177,105 @@ const AERO_GLASS_FRAGMENT_SHADER = `
 
         float useBlur = u_has_blur * (1.0 - u_opaque_mode);
         vec4 bg = (useBlur > 0.5) ? texture2D(tex, uv) : vec4(0.0);
-        vec3 tint = vec3(u_tint_r, u_tint_g, u_tint_b);
+        vec3 blurredBg = (useBlur > 0.5)
+            ? ((bg.a > 0.001) ? clamp(bg.rgb / bg.a, 0.0, 1.0) : bg.rgb)
+            : vec3(0.32);
+        float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
+        vec3 chroma = vec3(u_tint_r, u_tint_g, u_tint_b);
 
         if (u_taskbar > 0.5) {
-            // Authentic Windows 7 Taskbar clear light-smoked sky-blue crystal glass:
-            // Reduced dark crush so bright aurora curves glow softly through (never a black/grey bar),
-            // gentle top-bright to bottom-settled luster, and razor-sharp 1px dark + 1px ice-white top bevel.
-            float tintLuma = dot(tint, vec3(0.299, 0.587, 0.114));
-            float tintScale = mix(0.84, 0.64, smoothstep(0.32, 0.72, tintLuma));
-            vec3 tbGlassBase = mix(vec3(0.15, 0.28, 0.42), tint * tintScale, 0.62);
-            vec3 tbSolidBase = mix(vec3(0.24, 0.38, 0.54), tint * mix(0.86, 0.72, smoothstep(0.35, 0.78, tintLuma)), clamp(0.46 + u_opacity * 0.62, 0.46, 0.88));
-            vec3 tbBase = mix(tbGlassBase, tbSolidBase, u_opaque_mode);
+            // 4-Parameter Win7 SP1 DWM Physical Glass Superbar:
+            //   I_active = B * blurBal + (luma(B) * chroma) * afterBal + chroma * colorBal + ambient
+            vec3 rgb = blurredBg * (u_blur_bal * 1.02)
+                     + (luma * chroma) * (u_after_bal * 0.85)
+                     + chroma * (u_color_bal * 1.15)
+                     + vec3(0.020, 0.024, 0.030);
 
-            float topSheen = pow(max(0.0001, clamp(1.0 - localUv.y, 0.0, 1.0)), 1.9) * mix(0.16, 0.20, u_opaque_mode);
-            float upperSoft = smoothstep(0.68, 0.02, localUv.y) * mix(0.07, 0.10, u_opaque_mode);
-            float lowerSettle = smoothstep(0.45, 1.0, localUv.y) * mix(0.08, 0.14, u_opaque_mode);
-            float bottomBounce = smoothstep(0.84, 1.0, localUv.y) * mix(0.025, 0.045, u_opaque_mode);
-
-            float d = (px.x * 0.00095) + (px.y * 0.0040);
-            float fd = fract(d);
-            float w1 = smoothstep(0.08, 0.24, fd) * (1.0 - smoothstep(0.24, 0.44, fd));
-            float w2 = smoothstep(0.56, 0.65, fd) * (1.0 - smoothstep(0.65, 0.80, fd));
-            float streaks = (w1 * 0.22 + w2 * 0.14) * u_streak * mix(1.0, 1.25, u_opaque_mode);
-
-            vec3 rgb = tbBase * (1.0 - lowerSettle) + vec3(0.92, 0.97, 1.0) * (topSheen + upperSoft + streaks + bottomBounce);
-            rgb = mix(rgb, vec3(0.94, 0.985, 1.0), clamp(innerEdgeWhite * 0.58, 0.0, 0.72));
-            rgb = mix(rgb, vec3(0.015, 0.055, 0.11), outerEdgeDark * 0.84);
-            rgb = clamp(rgb, 0.0, 1.0);
-
-            float glassAlpha = clamp(
-                u_opacity * 0.82 + topSheen * 0.16 + streaks * 0.15 + innerEdgeWhite * 0.36 + outerEdgeDark * 0.60,
-                0.20,
-                0.88
-            );
-            float alpha = mix(glassAlpha, 0.985, u_opaque_mode);
-
-            vec4 glassPremul = vec4(rgb * alpha, alpha);
-            vec4 composed = (useBlur > 0.5)
-                ? (glassPremul + bg * (1.0 - alpha))
-                : glassPremul;
-            cogl_color_out = composed * shapeAlpha * cogl_color_in;
-        } else {
-            // Windows 7 Start Menu & Flyout Glass (M24 calibrated to Win7 SP1 DWM optics):
-            // Luminous sapphire-sky translucent refractive glass with crisp bright inner specular bevel.
-            float tintLuma = dot(tint, vec3(0.299, 0.587, 0.114));
-            vec3 mutedTint = mix(vec3(tintLuma), tint, 0.64);
-            vec3 smokyGlassBase = mix(vec3(0.11, 0.21, 0.34), mutedTint * 0.78, 0.58);
-            vec3 solidTint = mix(vec3(tintLuma), tint, 0.72);
-            vec3 smokySolidBase = mix(vec3(0.18, 0.30, 0.44), solidTint * 0.78, clamp(0.46 + u_opacity * 0.56, 0.46, 0.88));
-            vec3 smokyBase = mix(smokyGlassBase, smokySolidBase, u_opaque_mode);
-
-            float bgLuma = dot(bg.rgb, vec3(0.299, 0.587, 0.114));
-            float bgMax = max(bg.r, max(bg.g, bg.b));
-            float bgMin = min(bg.r, min(bg.g, bg.b));
-            float bgChroma = bgMax - bgMin;
-            float brightSmoke = smoothstep(0.52, 0.90, bgLuma)
-                * (1.0 - smoothstep(0.10, 0.40, bgChroma) * 0.62)
-                * useBlur;
-
-            float upperHalf = smoothstep(u_gloss_split + 0.03, u_gloss_split - 0.03, localUv.y);
-            float topGlow = pow(max(0.0001, clamp(1.0 - localUv.y, 0.0, 1.0)), 2.2) * mix(0.16, 0.21, u_opaque_mode);
-            float horizonSheen = upperHalf * (mix(0.065, 0.095, u_opaque_mode) + topGlow);
-            float bottomBounce = smoothstep(0.80, 1.0, localUv.y) * mix(0.05, 0.065, u_opaque_mode);
-
-            float vertTopFrost = 0.0;
-            float vertMidSmoke = 0.0;
-            float vertBottomClear = 0.0;
-            if (u_vert_fade > 0.5) {
-                vertTopFrost = pow(max(0.0001, clamp(1.0 - localUv.y * 2.8, 0.0, 1.0)), 1.6) * mix(0.16, 0.20, u_opaque_mode);
-                vertMidSmoke = smoothstep(0.05, 0.34, localUv.y) * (1.0 - smoothstep(0.50, 0.92, localUv.y));
-                vertBottomClear = smoothstep(0.45, 1.0, localUv.y);
+            // Win7 maximized-window dark-glass Superbar transition
+            if (u_maximized > 0.5) {
+                vec3 maxBar = blurredBg * (u_blur_bal * 0.45)
+                            + (luma * chroma) * (u_after_bal * 0.35)
+                            + chroma * (u_color_bal * 1.20 + 0.10)
+                            + vec3(0.014, 0.018, 0.024);
+                rgb = mix(rgb, maxBar, 0.68);
             }
 
-            float d = (px.x * 0.00105) + (px.y * 0.0042);
-            float fd = fract(d);
-            float w1 = smoothstep(0.08, 0.22, fd) * (1.0 - smoothstep(0.22, 0.42, fd));
-            float w2 = smoothstep(0.56, 0.64, fd) * (1.0 - smoothstep(0.64, 0.78, fd));
-            float streaks = (w1 * 0.32 + w2 * 0.19) * u_streak * mix(1.0, 1.25, u_opaque_mode);
+            float topSheen = pow(max(0.0001, clamp(1.0 - localUv.y, 0.0, 1.0)), 2.1) * mix(0.18, 0.21, u_opaque_mode);
+            float upperBand = smoothstep(0.52, 0.46, localUv.y) * mix(0.05, 0.08, u_opaque_mode);
+            float lowerSettle = smoothstep(0.50, 1.0, localUv.y) * mix(0.09, 0.13, u_opaque_mode);
+            float bottomBounce = smoothstep(0.84, 1.0, localUv.y) * mix(0.025, 0.045, u_opaque_mode);
 
-            vec3 effSmokyBase = mix(smokyBase, smokyBase * vec3(0.78, 0.84, 0.90), vertMidSmoke * 0.65);
-            vec3 rgb = effSmokyBase + vec3(0.93, 0.97, 1.0) * (horizonSheen + vertTopFrost + streaks + bottomBounce);
+            // Authentic Win7 60-degree top-left-to-bottom-right (\) diagonal reflection shafts
+            float s = fract((px.x * 0.866 - px.y * 0.500) / 880.0);
+            float w1 = smoothstep(0.06, 0.16, s) * (1.0 - smoothstep(0.24, 0.36, s));
+            float w2 = smoothstep(0.56, 0.64, s) * (1.0 - smoothstep(0.70, 0.80, s));
+            float streaks = (w1 * 0.11 + w2 * 0.06) * u_streak * mix(1.0, 1.25, u_opaque_mode);
+
+            rgb = rgb * (1.0 - lowerSettle) + vec3(0.93, 0.975, 1.0) * (topSheen + upperBand + streaks + bottomBounce);
+            rgb = mix(rgb, vec3(0.95, 0.99, 1.0), clamp(innerEdgeWhite * 0.66, 0.0, 0.80));
+            rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerEdgeDark * 0.86);
+            rgb = clamp(rgb, 0.0, 1.0);
+
+            if (useBlur > 0.5) {
+                cogl_color_out = vec4(rgb, 1.0) * shapeAlpha * cogl_color_in;
+            } else {
+                float fbAlpha = mix(
+                    clamp(u_opacity * 0.82 + topSheen * 0.16 + streaks * 0.15 + innerEdgeWhite * 0.36 + outerEdgeDark * 0.60, 0.24, 0.88),
+                    0.985,
+                    u_opaque_mode
+                );
+                cogl_color_out = vec4(rgb * fbAlpha, fbAlpha) * shapeAlpha * cogl_color_in;
+            }
+        } else {
+            // 4-Parameter Win7 SP1 DWM Physical Glass for Start Menu & Tray Flyouts
+            // Pure user chroma with calibrated 4-parameter transmission (no artificial smoke crush).
+            float effBlurBal = u_blur_bal * 0.95;
+            float effAfterBal = u_after_bal * 0.90;
+            float effColorBal = u_color_bal * 1.15;
+
+            float vertTopFrost = 0.0;
+            float vertBottomClear = 0.0;
+            if (u_vert_fade > 0.5) {
+                vertTopFrost = pow(max(0.0001, clamp(1.0 - localUv.y * 2.8, 0.0, 1.0)), 1.6) * mix(0.12, 0.18, u_opaque_mode);
+                vertBottomClear = smoothstep(0.45, 1.0, localUv.y);
+                effBlurBal = mix(effBlurBal, min(0.86, effBlurBal + 0.18), vertBottomClear * 0.55);
+                effColorBal = mix(effColorBal, effColorBal * 0.72, vertBottomClear * 0.45);
+            }
+
+            vec3 rgb = blurredBg * effBlurBal
+                     + (luma * chroma) * effAfterBal
+                     + chroma * effColorBal
+                     + vec3(0.032, 0.035, 0.038);
+
+            float upperHalf = smoothstep(u_gloss_split + 0.03, u_gloss_split - 0.03, localUv.y);
+            float topGlow = pow(max(0.0001, clamp(1.0 - localUv.y, 0.0, 1.0)), 2.2) * mix(0.14, 0.19, u_opaque_mode);
+            float horizonSheen = upperHalf * (mix(0.055, 0.085, u_opaque_mode) + topGlow);
+            float bottomBounce = smoothstep(0.80, 1.0, localUv.y) * mix(0.04, 0.06, u_opaque_mode);
+
+            // Authentic Win7 60-degree top-left-to-bottom-right (\) diagonal reflection shafts
+            float s = fract((px.x * 0.866 - px.y * 0.500) / 880.0);
+            float w1 = smoothstep(0.04, 0.14, s) * (1.0 - smoothstep(0.22, 0.34, s));
+            float w2 = smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s));
+            float streaks = (w1 * 0.145 + w2 * 0.085) * u_streak * mix(1.0, 1.25, u_opaque_mode);
+
+            rgb = rgb + vec3(0.94, 0.98, 1.0) * (horizonSheen + vertTopFrost + streaks + bottomBounce);
             rgb = mix(rgb, vec3(0.96, 0.995, 1.0), clamp(innerEdgeWhite * 0.94, 0.0, 0.96));
             rgb = mix(rgb, vec3(0.015, 0.045, 0.095), outerEdgeDark * 0.92);
             rgb = clamp(rgb, 0.0, 1.0);
 
-            float effBrightSmoke = brightSmoke * (1.0 - vertBottomClear * 0.50);
-            float baseGlassAlpha = u_opacity * 0.88 + vertMidSmoke * 0.09 + effBrightSmoke * 0.17 + horizonSheen * 0.18 + streaks * 0.16;
-            if (u_vert_fade > 0.5)
-                baseGlassAlpha *= mix(1.0, 0.34, vertBottomClear) * (1.0 - vertTopFrost * 0.42);
-            float glassAlpha = clamp(
-                baseGlassAlpha + innerEdgeWhite * 0.58 + outerEdgeDark * 0.58,
-                0.14,
-                0.86
-            );
-            float alpha = mix(glassAlpha, 0.985, u_opaque_mode);
-
-            vec4 bgFiltered = vec4(bg.rgb * mix(vec3(1.0), vec3(0.64, 0.72, 0.82), effBrightSmoke), bg.a);
-            vec4 glassPremul = vec4(rgb * alpha, alpha);
-            vec4 composed = (useBlur > 0.5)
-                ? (glassPremul + bgFiltered * (1.0 - alpha))
-                : glassPremul;
-            cogl_color_out = composed * shapeAlpha * cogl_color_in;
+            if (useBlur > 0.5) {
+                cogl_color_out = vec4(rgb, 1.0) * shapeAlpha * cogl_color_in;
+            } else {
+                float baseFbAlpha = u_opacity * 0.86 + horizonSheen * 0.16 + streaks * 0.14;
+                if (u_vert_fade > 0.5)
+                    baseFbAlpha *= mix(1.0, 0.45, vertBottomClear);
+                float fbAlpha = mix(
+                    clamp(baseFbAlpha + innerEdgeWhite * 0.54 + outerEdgeDark * 0.56, 0.22, 0.88),
+                    0.985,
+                    u_opaque_mode
+                );
+                cogl_color_out = vec4(rgb * fbAlpha, fbAlpha) * shapeAlpha * cogl_color_in;
+            }
         }
     }
 `;
@@ -213,9 +285,13 @@ const AERO_WINDOW_GLASS_FRAGMENT_SHADER = `
     uniform float u_tint_r;
     uniform float u_tint_g;
     uniform float u_tint_b;
+    uniform float u_blur_bal;
+    uniform float u_after_bal;
+    uniform float u_color_bal;
     uniform float u_opacity;
     uniform float u_streak;
     uniform float u_focused;
+    uniform float u_maximized;
     uniform float u_has_blur;
     uniform float u_opaque_mode;
     uniform float u_win_x;
@@ -234,7 +310,7 @@ const AERO_WINDOW_GLASS_FRAGMENT_SHADER = `
         vec2 sz = vec2(max(1.0, u_win_w), max(1.0, u_win_h));
         vec2 px = uv * sz;
 
-        // Anti-aliased SDF rounded corners (top-only for 54px/88px headerbar strip, or all 4 sides)
+        // Anti-aliased SDF rounded corners (top-only for headerbar strip, or all 4 sides)
         float shapeAlpha = 1.0;
         float innerEdgeWhite = 0.0;
         float innerBevelScale = mix(0.30, 0.72, u_focused);
@@ -255,57 +331,70 @@ const AERO_WINDOW_GLASS_FRAGMENT_SHADER = `
 
         float useBlur = u_has_blur * (1.0 - u_opaque_mode);
         vec4 bg = (useBlur > 0.5) ? texture2D(tex, uv) : vec4(0.0);
+        vec3 blurredBg = (useBlur > 0.5)
+            ? ((bg.a > 0.001) ? clamp(bg.rgb / bg.a, 0.0, 1.0) : bg.rgb)
+            : vec3(0.36);
+        float luma = dot(blurredBg, vec3(0.299, 0.587, 0.114));
+        vec3 chroma = vec3(u_tint_r, u_tint_g, u_tint_b);
 
-        // Monitor-local screen-space diagonal light refraction streaks (Aero Streaks)
-        vec2 localPos = (vec2(u_win_x, u_win_y) - vec2(u_mon_x, u_mon_y)) + px;
-        float refSpan = max(1.0, sqrt(max(1.0, u_screen_w) * max(1.0, u_screen_h)));
-        vec2 suv = localPos / refSpan;
-        float diag = fract(suv.x * 1.875 + suv.y * 2.0666667);
-        float s1 = smoothstep(0.05, 0.16, diag) * (1.0 - smoothstep(0.19, 0.35, diag));
-        float s2 = smoothstep(0.49, 0.57, diag) * (1.0 - smoothstep(0.59, 0.72, diag));
-        float s3 = smoothstep(0.77, 0.81, diag) * (1.0 - smoothstep(0.82, 0.88, diag));
-        float streakFocus = mix(0.12, 1.0, u_focused);
-        float streaks = (s1 * 0.82 + s2 * 0.52 + s3 * 0.24) * u_streak * streakFocus;
+        // 4-Parameter Win7 SP1 DWM Physical Glass Compositing:
+        //   I_active = B * blurBal + (luma(B) * chroma) * afterBal + chroma * colorBal + ambient
+        vec3 rgbActive = blurredBg * u_blur_bal
+                       + (luma * chroma) * u_after_bal
+                       + chroma * u_color_bal
+                       + vec3(0.039, 0.041, 0.040);
 
-        // Aero glass upper specular horizon + crisp top white highlight
-        float topSkylight = pow(max(0.0001, clamp(1.0 - px.y / 30.0, 0.0, 1.0)), 1.75) * mix(0.035, 0.18, u_focused);
-        float upperHorizon = smoothstep(34.0, 20.0, px.y) * mix(0.045, 0.20, u_focused);
-        float upperGloss = upperHorizon + topSkylight;
-        float topRim = smoothstep(0.55, 1.15, px.y) * (1.0 - smoothstep(1.9, 2.8, px.y)) * mix(0.36, 0.94, u_focused);
+        // Calibrated Win7 SP1 Backdrop (unfocused) crystal pale frost glass:
+        // Transmission (0.935, 0.927, 0.915), Black -> (0.0456, 0.0534, 0.0651)
+        vec3 rgbBackdrop = blurredBg * vec3(0.9347, 0.9268, 0.9151) + vec3(0.0456, 0.0534, 0.0651);
+        vec3 rgb = mix(rgbBackdrop, rgbActive, u_focused);
+
+        // Win7 Maximized Window Dark-Glass Shift
+        if (u_maximized > 0.5) {
+            vec3 darkGlass = blurredBg * (u_blur_bal * 0.50)
+                           + (luma * chroma) * (u_after_bal * 0.42)
+                           + chroma * (u_color_bal * 1.45 + 0.14)
+                           + vec3(0.020, 0.024, 0.030);
+            rgb = mix(rgb, mix(darkGlass * 0.78 + vec3(0.10, 0.13, 0.17), darkGlass, u_focused), 0.76);
+        }
+
+        // Subtle Win7 upper titlebar curved sheen + crisp inner top rim
+        float topSkylight = pow(max(0.0001, clamp(1.0 - px.y / 24.0, 0.0, 1.0)), 2.4) * mix(0.035, 0.095, u_focused);
+        float upperHorizon = smoothstep(32.0, 18.0, px.y) * mix(0.025, 0.085, u_focused);
+        float upperGloss = topSkylight + upperHorizon;
+        float topRim = smoothstep(0.55, 1.15, px.y) * (1.0 - smoothstep(1.9, 2.8, px.y)) * mix(0.32, 0.88, u_focused);
         float rimGlow = max(innerEdgeWhite, topRim);
 
-        // Focused: rich luminous crystal sapphire/ice-white glass;
-        // Unfocused: gossamer pale silver-ice membrane
-        vec3 userTint = vec3(u_tint_r, u_tint_g, u_tint_b);
-        float userLuma = dot(userTint, vec3(0.299, 0.587, 0.114));
-        vec3 activeTint = mix(vec3(0.34, 0.64, 0.93), userTint, 0.60);
-        vec3 paleSilver = vec3(0.91, 0.925, 0.945);
-        vec3 softNeutral = mix(vec3(userLuma), userTint, 0.15);
-        vec3 inactiveTint = mix(paleSilver, mix(paleSilver, softNeutral, 0.25), 0.18);
-        vec3 tint = mix(inactiveTint, activeTint, u_focused);
+        // Monitor-local screen-space 60-degree top-left-to-bottom-right (\) Aero reflection shafts
+        vec2 localPos = (vec2(u_win_x, u_win_y) - vec2(u_mon_x, u_mon_y)) + px;
+        float s = fract((localPos.x * 0.866 - localPos.y * 0.500) / 880.0);
+        float shaft1 = smoothstep(0.04, 0.14, s) * (1.0 - smoothstep(0.22, 0.34, s));
+        float crisp1 = smoothstep(0.35, 0.38, s) * (1.0 - smoothstep(0.39, 0.43, s));
+        float shaft2 = smoothstep(0.56, 0.65, s) * (1.0 - smoothstep(0.71, 0.82, s));
+        float crisp2 = smoothstep(0.84, 0.865, s) * (1.0 - smoothstep(0.875, 0.90, s));
+        float streakFocus = mix(0.38, 1.0, u_focused);
+        float streaks = (shaft1 * 0.145 + crisp1 * 0.095 + shaft2 * 0.085 + crisp2 * 0.065) * u_streak * streakFocus;
 
-        float tintGain = mix(0.96, 0.86, u_focused);
-        vec3 glassRgb = mix(tint * tintGain, vec3(0.94, 0.98, 1.0), clamp(upperGloss * 1.10, 0.0, 0.55));
-        glassRgb = mix(glassRgb, vec3(0.97, 0.99, 1.0), clamp(streaks * 2.15, 0.0, 0.78));
-        glassRgb = mix(glassRgb, vec3(1.0), clamp(rimGlow * mix(0.48, 0.95, u_focused), 0.0, 0.96));
-        glassRgb = clamp(glassRgb, 0.0, 1.0);
+        rgb += vec3(0.95, 0.985, 1.0) * (upperGloss + streaks);
+        rgb = mix(rgb, vec3(1.0), clamp(rimGlow * mix(0.42, 0.88, u_focused), 0.0, 0.92));
+        rgb = clamp(rgb, 0.0, 1.0);
 
-        float alphaScale = mix(0.32, 1.14, u_focused);
-        float glassAlpha = clamp(
-            (u_opacity * alphaScale)
-            + upperGloss * mix(0.10, 0.24, u_focused)
-            + streaks * mix(0.20, 0.68, u_focused)
-            + rimGlow * mix(0.22, 0.54, u_focused),
-            0.06,
-            0.78
-        );
-        float outAlpha = mix(glassAlpha, mix(0.92, 0.99, u_focused), u_opaque_mode);
-
-        vec4 glassPremul = vec4(glassRgb * outAlpha, outAlpha);
-        vec4 composed = (useBlur > 0.5)
-            ? (glassPremul + bg * (1.0 - outAlpha))
-            : glassPremul;
-        cogl_color_out = composed * shapeAlpha * cogl_color_in;
+        if (useBlur > 0.5) {
+            cogl_color_out = vec4(rgb, 1.0) * shapeAlpha * cogl_color_in;
+        } else {
+            float alphaScale = mix(0.32, 1.12, u_focused);
+            float fbGlassAlpha = clamp(
+                (u_opacity * alphaScale)
+                + upperGloss * mix(0.14, 0.28, u_focused)
+                + streaks * mix(0.25, 0.65, u_focused)
+                + rimGlow * mix(0.22, 0.52, u_focused)
+                + (u_maximized > 0.5 ? 0.24 : 0.0),
+                0.08,
+                0.86
+            );
+            float outAlpha = mix(fbGlassAlpha, mix(0.92, 0.99, u_focused), u_opaque_mode);
+            cogl_color_out = vec4(rgb * outAlpha, outAlpha) * shapeAlpha * cogl_color_in;
+        }
     }
 `;
 
@@ -350,9 +439,16 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
         const fragType = Cogl.ShaderType?.FRAGMENT ?? Clutter.ShaderType?.FRAGMENT_SHADER ?? 1;
         super._init({ shader_type: fragType });
 
-        this._tint = hexToRgbNormalized(params.tintHex || '#246BB2');
+        this._tintHex = params.tintHex || '#246BB2';
         this._opacity = params.opacity ?? 0.34;
+        this._opaqueMode = params.opaqueMode ? 1.0 : 0.0;
+        const initBal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, false);
+        this._tint = initBal.chroma;
+        this._blurBal = initBal.blurBal;
+        this._afterBal = initBal.afterBal;
+        this._colorBal = initBal.colorBal;
         this._streakIntensity = params.streakIntensity ?? 0.30;
+        this._maximized = params.maximized ? 1.0 : 0.0;
         this._width = 1920.0;
         this._height = 40.0;
         this._glossSplit = params.glossSplit ?? 0.47;
@@ -361,7 +457,6 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
         this._topOnly = params.topOnly ? 1.0 : 0.0;
         this._hasBlur = params.hasBlur ? 1.0 : 0.0;
         this._isTaskbar = params.isTaskbar ? 1.0 : 0.0;
-        this._opaqueMode = params.opaqueMode ? 1.0 : 0.0;
         this._verticalFade = params.verticalFade ? 1.0 : 0.0;
         this._warnedOnce = false;
 
@@ -439,22 +534,29 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
         this.queue_repaint();
     }
 
-    updateParams({ tintHex, opacity, streakIntensity, glossSplit, rimStrength, radius, topOnly, hasBlur, opaqueMode, verticalFade }) {
+    updateParams({ tintHex, opacity, streakIntensity, maximized, glossSplit, rimStrength, radius, topOnly, hasBlur, opaqueMode, verticalFade }) {
         let changed = false;
-        if (tintHex !== undefined) {
-            const next = hexToRgbNormalized(tintHex);
-            if (next[0] !== this._tint[0] || next[1] !== this._tint[1] || next[2] !== this._tint[2]) {
-                this._tint = next;
-                changed = true;
-            }
+        let opticsDirty = false;
+        if (tintHex !== undefined && tintHex !== this._tintHex) {
+            this._tintHex = tintHex;
+            opticsDirty = true;
+            changed = true;
         }
         if (opacity !== undefined && opacity !== this._opacity) {
             this._opacity = opacity;
+            opticsDirty = true;
             changed = true;
         }
         if (streakIntensity !== undefined && streakIntensity !== this._streakIntensity) {
             this._streakIntensity = streakIntensity;
             changed = true;
+        }
+        if (maximized !== undefined) {
+            const mx = maximized ? 1.0 : 0.0;
+            if (mx !== this._maximized) {
+                this._maximized = mx;
+                changed = true;
+            }
         }
         if (glossSplit !== undefined && glossSplit !== this._glossSplit) {
             this._glossSplit = glossSplit;
@@ -488,6 +590,7 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
             if (om !== this._opaqueMode) {
                 this._opaqueMode = om;
                 this._metricsDirty = true;
+                opticsDirty = true;
                 changed = true;
             }
         }
@@ -497,6 +600,13 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                 this._verticalFade = vf;
                 changed = true;
             }
+        }
+        if (opticsDirty) {
+            const bal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, false);
+            this._tint = bal.chroma;
+            this._blurBal = bal.blurBal;
+            this._afterBal = bal.afterBal;
+            this._colorBal = bal.colorBal;
         }
         if (changed) {
             this._styleDirty = true;
@@ -626,8 +736,12 @@ class AeroGlassShaderEffect extends Clutter.ShaderEffect {
                 setFloatUniform(this, 'u_tint_r', this._tint[0]);
                 setFloatUniform(this, 'u_tint_g', this._tint[1]);
                 setFloatUniform(this, 'u_tint_b', this._tint[2]);
+                setFloatUniform(this, 'u_blur_bal', this._blurBal);
+                setFloatUniform(this, 'u_after_bal', this._afterBal);
+                setFloatUniform(this, 'u_color_bal', this._colorBal);
                 setFloatUniform(this, 'u_opacity', this._opacity);
                 setFloatUniform(this, 'u_streak', this._streakIntensity);
+                setFloatUniform(this, 'u_maximized', this._maximized);
                 setFloatUniform(this, 'u_gloss_split', this._glossSplit);
                 setFloatUniform(this, 'u_rim', this._rimStrength);
                 setFloatUniform(this, 'u_radius', this._radius);
@@ -672,12 +786,18 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
         const fragType = Cogl.ShaderType?.FRAGMENT ?? Clutter.ShaderType?.FRAGMENT_SHADER ?? 1;
         super._init({ shader_type: fragType });
 
-        this._tint = hexToRgbNormalized(params.tintHex || '#1D4E7A');
+        this._tintHex = params.tintHex || '#246BB2';
         this._opacity = params.opacity ?? 0.26;
+        this._opaqueMode = params.opaqueMode ? 1.0 : 0.0;
+        const initBal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, true);
+        this._tint = initBal.chroma;
+        this._blurBal = initBal.blurBal;
+        this._afterBal = initBal.afterBal;
+        this._colorBal = initBal.colorBal;
         this._streak = params.streakIntensity ?? 0.30;
         this._focused = params.focused ? 1.0 : 0.0;
+        this._maximized = params.maximized ? 1.0 : 0.0;
         this._hasBlur = params.hasBlur ? 1.0 : 0.0;
-        this._opaqueMode = params.opaqueMode ? 1.0 : 0.0;
         this._winX = 0;
         this._winY = 0;
         this._winW = 600;
@@ -702,18 +822,18 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
 
     updateState(opts = {}) {
         let styleChanged = false;
+        let opticsDirty = false;
         let posChanged = false;
         let geomChanged = false;
 
-        if (opts.tintHex !== undefined) {
-            const next = hexToRgbNormalized(opts.tintHex);
-            if (next[0] !== this._tint[0] || next[1] !== this._tint[1] || next[2] !== this._tint[2]) {
-                this._tint = next;
-                styleChanged = true;
-            }
+        if (opts.tintHex !== undefined && opts.tintHex !== this._tintHex) {
+            this._tintHex = opts.tintHex;
+            opticsDirty = true;
+            styleChanged = true;
         }
         if (opts.opacity !== undefined && opts.opacity !== this._opacity) {
             this._opacity = opts.opacity;
+            opticsDirty = true;
             styleChanged = true;
         }
         if (opts.streakIntensity !== undefined && opts.streakIntensity !== this._streak) {
@@ -724,6 +844,13 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
             const f = opts.focused ? 1.0 : 0.0;
             if (f !== this._focused) {
                 this._focused = f;
+                styleChanged = true;
+            }
+        }
+        if (opts.maximized !== undefined) {
+            const mx = opts.maximized ? 1.0 : 0.0;
+            if (mx !== this._maximized) {
+                this._maximized = mx;
                 styleChanged = true;
             }
         }
@@ -738,8 +865,16 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
             const om = opts.opaqueMode ? 1.0 : 0.0;
             if (om !== this._opaqueMode) {
                 this._opaqueMode = om;
+                opticsDirty = true;
                 styleChanged = true;
             }
+        }
+        if (opticsDirty) {
+            const bal = computeWin7GlassBalances(this._tintHex, this._opacity, this._opaqueMode < 0.5, true);
+            this._tint = bal.chroma;
+            this._blurBal = bal.blurBal;
+            this._afterBal = bal.afterBal;
+            this._colorBal = bal.colorBal;
         }
         if (opts.winX !== undefined && opts.winX !== this._winX) {
             this._winX = opts.winX;
@@ -823,9 +958,13 @@ class AeroWindowGlassShaderEffect extends Clutter.ShaderEffect {
                 setFloatUniform(this, 'u_tint_r', this._tint[0]);
                 setFloatUniform(this, 'u_tint_g', this._tint[1]);
                 setFloatUniform(this, 'u_tint_b', this._tint[2]);
+                setFloatUniform(this, 'u_blur_bal', this._blurBal);
+                setFloatUniform(this, 'u_after_bal', this._afterBal);
+                setFloatUniform(this, 'u_color_bal', this._colorBal);
                 setFloatUniform(this, 'u_opacity', this._opacity);
                 setFloatUniform(this, 'u_streak', this._streak);
                 setFloatUniform(this, 'u_focused', this._focused);
+                setFloatUniform(this, 'u_maximized', this._maximized);
                 setFloatUniform(this, 'u_has_blur', this._hasBlur);
                 setFloatUniform(this, 'u_opaque_mode', this._opaqueMode);
                 this._styleDirty = false;
@@ -924,10 +1063,11 @@ export function createGlassBackdrop(options = {}) {
     const {
         styleClass = 'aero7-glass-backdrop',
         blurRadius = 10,
-        brightness = 0.96,
+        brightness = 1.0,
         tintHex = '#246BB2',
         opacity = 0.34,
         streakIntensity = 0.30,
+        maximized = false,
         glossSplit = 0.47,
         rimStrength = 0.78,
         radius = 0.0,
@@ -1019,6 +1159,7 @@ export function createGlassBackdrop(options = {}) {
             tintHex: curTintHex,
             opacity: curOpacity,
             streakIntensity,
+            maximized,
             glossSplit,
             rimStrength,
             radius: curRadius,
@@ -1180,6 +1321,7 @@ export function createGlassBackdrop(options = {}) {
                 tintHex: next.tintHex,
                 opacity: next.opacity,
                 streakIntensity: next.streakIntensity,
+                maximized: next.maximized,
                 glossSplit: next.glossSplit,
                 rimStrength: next.rimStrength,
                 radius: next.radius,
@@ -1288,4 +1430,98 @@ function hslToRgb(h, s, l) {
         Math.round(hue2rgb(p, q, h) * 255),
         Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
     ];
+}
+
+const CSD_BACKING_ALLOW_RE = /(org\.aero7\.|aero7|org\.gnome\.|nautilus|ptyxis|gnome-|gedit|evince|loupe|eog|gjs|gtk|tweaks|extensions|calculator|settings)/i;
+const CSD_BACKING_EXCLUDE_RE = /(potplayer|org\.potplayer\.linux|wgestures|org\.wgestures\.)/i;
+const CSD_EXTENDED_HEADER_RE = /(org\.aero7\.Explorer|aero7_explorer|org\.aero7\.ControlPanel|aero7_control_panel)/i;
+const CSD_CLASSIC_HEADER_RE = /(org\.aero7\.(TaskManager|PhotoViewer|Calculator|Notepad|Run|SnippingTool|Gadgets|Shutdown)|aero7_(taskmgr|photo_viewer|calculator|notepad|run|snipping_tool|gadgets|shutdown))/i;
+
+/**
+ * Wrap a live `Clutter.Clone({ source: winActor })` with a subtle Win7 Aero glass-tinted
+ * titlebar backing strip whenever `win` is an Aero7/GTK CSD window with a transparent headerbar.
+ * Prevents hollow transparent top holes inside Flip 3D, Alt+Tab, and Aero Peek thumbnails.
+ */
+export function createClonedWindowStack(win, winActor, width, height, settings = null) {
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const clone = new Clutter.Clone({
+        source: winActor,
+        width: w,
+        height: h,
+    });
+
+    if (!win)
+        return { actor: clone, clone };
+
+    let identity = '';
+    try {
+        identity = [
+            win.get_gtk_application_id?.(),
+            win.get_wm_class?.(),
+            win.get_wm_class_instance?.(),
+            win.get_title?.(),
+        ].filter(Boolean).join(' ');
+    } catch (_e) {
+        identity = '';
+    }
+
+    if (!identity || CSD_BACKING_EXCLUDE_RE.test(identity) || !CSD_BACKING_ALLOW_RE.test(identity))
+        return { actor: clone, clone };
+
+    let srcH = 0;
+    try {
+        const [, ah] = winActor.get_size?.() || [0, 0];
+        srcH = ah > 0 ? ah : (win.get_frame_rect?.()?.height || 0);
+    } catch (_e) {
+        srcH = 0;
+    }
+
+    let baseHeaderH = 53;
+    if (CSD_EXTENDED_HEADER_RE.test(identity))
+        baseHeaderH = 80;
+    else if (CSD_CLASSIC_HEADER_RE.test(identity))
+        baseHeaderH = 36;
+
+    const stripH = srcH > 0
+        ? Math.max(4, Math.min(h, Math.round((baseHeaderH / srcH) * h)))
+        : Math.max(6, Math.min(h, Math.round(h * 0.12)));
+
+    let tintHex = '#246BB2';
+    let opacity = 0.28;
+    try {
+        if (settings) {
+            tintHex = settings.get_string('glass-tint-color') || tintHex;
+            opacity = settings.get_double('window-glass-opacity') ?? opacity;
+        }
+    } catch (_e) {
+        // Keep safe defaults
+    }
+
+    const bal = computeWin7GlassBalances(tintHex, opacity, true, true);
+    const topCss = rgbToCss(bal.chroma, 0.56);
+    const botCss = rgbToCss(bal.chroma, 0.40);
+
+    const stack = new St.Widget({
+        style_class: 'aero7-clone-glass-stack',
+        layout_manager: new Clutter.FixedLayout(),
+        width: w,
+        height: h,
+        clip_to_allocation: true,
+        reactive: false,
+    });
+
+    const backing = new St.Widget({
+        style_class: 'aero7-clone-glass-backing',
+        x: 0,
+        y: 0,
+        width: w,
+        height: stripH,
+        reactive: false,
+        style: `background-gradient-direction: vertical; background-gradient-start: ${topCss}; background-gradient-end: ${botCss}; border-bottom: 1px solid rgba(255, 255, 255, 0.36); border-radius: 4px 4px 0 0;`,
+    });
+
+    stack.add_child(backing);
+    stack.add_child(clone);
+    return { actor: stack, clone };
 }

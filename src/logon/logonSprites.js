@@ -1131,7 +1131,7 @@ export function buildFramedAvatarWidget(engine, user, {
                     `height: ${photoSize}px;`,
                     `border-radius: ${Math.max(2, Math.round(photoSize * 0.03))}px;`,
                     `background-image: url("${_escapeCssUri(faceUri)}");`,
-                    'background-size: cover;',
+                    `background-size: ${photoSize}px ${photoSize}px;`,
                     'background-repeat: no-repeat;',
                 ].join(' '),
             });
@@ -1268,18 +1268,11 @@ export function applyCrispAuroraBackground(engine, dialog, forceRebuild) {
 
     const wallUri = resolveLogonWallpaperUri();
     const escaped = wallUri ? _escapeCssUri(wallUri) : null;
-    const bgStyle = escaped
-        ? [
-            'background-color: #0B3A6E;',
-            `background-image: url("${escaped}");`,
-            'background-size: cover;',
-            'background-repeat: no-repeat;',
-        ].join(' ')
-        : [
-            'background-gradient-direction: vertical;',
-            'background-gradient-start: #0B4D8C;',
-            'background-gradient-end: #08294F;',
-        ].join(' ');
+    const fallbackBgStyle = [
+        'background-gradient-direction: vertical;',
+        'background-gradient-start: #0B4D8C;',
+        'background-gradient-end: #08294F;',
+    ].join(' ');
 
     const mountTarget = bgGroup && !bgGroup.is_finalized?.()
         ? bgGroup
@@ -1291,12 +1284,22 @@ export function applyCrispAuroraBackground(engine, dialog, forceRebuild) {
     for (const mon of _getAllMonitors()) {
         if (!mon)
             continue;
+        const monW = Math.max(1, mon.width);
+        const monH = Math.max(1, mon.height);
+        const bgStyle = escaped
+            ? [
+                'background-color: #0B3A6E;',
+                `background-image: url("${escaped}");`,
+                `background-size: ${monW}px ${monH}px;`,
+                'background-repeat: no-repeat;',
+            ].join(' ')
+            : fallbackBgStyle;
         const bgActor = new St.Widget({
             style_class: 'aero7-lock-aurora-backdrop',
             x: mon.x,
             y: mon.y,
-            width: Math.max(1, mon.width),
-            height: Math.max(1, mon.height),
+            width: monW,
+            height: monH,
             reactive: false,
             style: bgStyle,
         });

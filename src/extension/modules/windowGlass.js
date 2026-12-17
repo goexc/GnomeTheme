@@ -21,12 +21,13 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { getMonitorMetrics } from './displayMetrics.js';
 import {
     AeroWindowGlassShaderEffect,
+    computeWin7GlassBalances,
     hexToRgbNormalized,
     rgbToCss,
 } from './glassShader.js';
 
 const GTK_ALLOW_RE = /(org\.aero7\.|aero7|org\.gnome\.|nautilus|ptyxis|gnome-|gedit|evince|loupe|eog|gjs|gtk|tweaks|extensions|calculator|settings)/i;
-const REDLINE_EXCLUDE_RE = /(potplayer|org\.potplayer\.linux)/i;
+const REDLINE_EXCLUDE_RE = /(potplayer|org\.potplayer\.linux|wgestures|org\.wgestures\.)/i;
 const DESKTOP_EXCLUDE_RE = /(desktop-icons|desktopwindow|ding|nemo-desktop|conky|aero7-gadget-float|aero7-crop-overlay|potplayer|org\.potplayer\.linux|picture-in-picture|plank|albert|ulauncher|rofi|wofi|fuzzel|krunner|guake|tilda|yakuake)/i;
 const EXTENDED_HEADER_RE = /(org\.aero7\.Explorer|aero7_explorer|org\.aero7\.ControlPanel|aero7_control_panel)/i;
 const CLASSIC_AERO7_HEADER_RE = /(org\.aero7\.(TaskManager|PhotoViewer|Calculator|Notepad|Run|SnippingTool|Gadgets|Shutdown)|aero7_(taskmgr|photo_viewer|calculator|notepad|run|snipping_tool|gadgets|shutdown))/i;
@@ -349,7 +350,8 @@ export function evaluateWindowGlassPolicy(info, cfg) {
     )
         return { eligible: false, reason: 'floating-transient', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'none' };
 
-    // Redline exclusion: always protect PotPlayer's 0px sharp-corner frameless dark UI
+    // Redline exclusion: always protect PotPlayer (0px sharp-corner frameless dark UI)
+    // and WGestures (ADR-0002 L9 light-flat GTK4 UI) from Aero7 glass overlays.
     if (REDLINE_EXCLUDE_RE.test(identity))
         return { eligible: false, reason: 'redline-exclude', headerBandH: GTK_HEADER_BASE, headerKind: 'gtk', ssdTopInset: 0, category: 'excluded' };
 
@@ -471,13 +473,10 @@ export function resolveMonitorForRect(monitors, primaryMonitor, monitorIndex, re
     return { index: 0, x: 0, y: 0, width: 2560, height: 1440 };
 }
 
-function isInteractiveGrabOp(op) {
+function isResizeGrabOp(op) {
     if (op === undefined || op === null || op === Meta.GrabOp?.NONE)
         return false;
     return (
-        op === Meta.GrabOp?.MOVING ||
-        op === Meta.GrabOp?.MOVING_UNCONSTRAINED ||
-        op === Meta.GrabOp?.KEYBOARD_MOVING ||
         op === Meta.GrabOp?.RESIZING_NW ||
         op === Meta.GrabOp?.RESIZING_N ||
         op === Meta.GrabOp?.RESIZING_NE ||
@@ -499,14 +498,28 @@ function isInteractiveGrabOp(op) {
     );
 }
 
+function isInteractiveGrabOp(op) {
+    if (op === undefined || op === null || op === Meta.GrabOp?.NONE)
+        return false;
+    return (
+        op === Meta.GrabOp?.MOVING ||
+        op === Meta.GrabOp?.MOVING_UNCONSTRAINED ||
+        op === Meta.GrabOp?.KEYBOARD_MOVING ||
+        isResizeGrabOp(op)
+    );
+}
+
 export class AeroWindowGlassManager {
     constructor(settings) {
         this._settings = settings;
         this._entries = new Map(); // MetaWindowActor -> entry
         this._pendingIdentityWatches = new Map(); // MetaWindowActor -> late-identity watcher
-        this._grabbedActors = new Set(); // M16.3: actors undergoing interactive move/resize
+        this._grabbedActors = new Set(); // actors undergoing interactive resize blur guard
         this._sizeChangingActors = new Map(); // M19-A: actors in maximize/unmaximize size-change transition
         this._closingContainers = new Set(); // M16.3: containers running close fade-out
+        this._customGlassMargins = new Map(); // MetaWindow -> { top, right, bottom, left }
+        this._monitorMaximizedMap = new Map(); // monitorIndex -> boolean
+        this._onMaximizedStateChanged = null;
         this._signals = [];
         this._enabled = false;
         this._inOverview = false;
@@ -514,6 +527,34 @@ export class AeroWindowGlassManager {
         this._cfgVersion = 0;
         this._cfg = null;
         this._refreshConfig();
+    }
+
+    setMaximizedChangeCallback(cb) {
+        this._onMaximizedStateChanged = typeof cb === 'function' ? cb : null;
+        if (this._enabled && this._onMaximizedStateChanged)
+            this._notifyMaximizedMonitorStates(true);
+    }
+
+    setWindowGlassMargins(win, margins) {
+        if (!win)
+            return;
+        if (!margins) {
+            this._customGlassMargins.delete(win);
+        } else {
+            this._customGlassMargins.set(win, {
+                top: Number(margins.top) || 0,
+                right: Number(margins.right) || 0,
+                bottom: Number(margins.bottom) || 0,
+                left: Number(margins.left) || 0,
+            });
+        }
+        const actor = win.get_compositor_private?.();
+        const entry = actor ? this._entries.get(actor) : null;
+        if (entry && !entry.destroyed) {
+            entry.lastHeaderH = -1;
+            entry.lastBezelW = -1;
+            this._syncEntry(entry);
+        }
     }
 
     _hasSchemaKey(key) {
@@ -551,24 +592,9 @@ export class AeroWindowGlassManager {
         const excludeRaw = this._getOptionalString(OPT_KEY_EXCLUDE_PATTERNS, '');
         const compatNonGtk = this._getOptionalBoolean(OPT_KEY_COMPAT_NON_GTK, false);
         const transparent = this._getOptionalBoolean('enable-glass-transparency', true);
-        const rgb = hexToRgbNormalized(tintHex);
-        const luma = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
-        // Focused: luminous translucent crystal-blue glass; Unfocused: sheer pale silver-ice film (10px CSS bezels)
-        const activeRgb = [
-            0.38 * 0.42 + rgb[0] * 0.58,
-            0.68 * 0.42 + rgb[1] * 0.58,
-            0.94 * 0.42 + rgb[2] * 0.58,
-        ];
-        const softNeutral = [
-            luma * 0.85 + rgb[0] * 0.15,
-            luma * 0.85 + rgb[1] * 0.15,
-            luma * 0.85 + rgb[2] * 0.15,
-        ];
-        const inactiveRgb = [
-            0.91 * 0.94 + softNeutral[0] * 0.06,
-            0.925 * 0.94 + softNeutral[1] * 0.06,
-            0.945 * 0.94 + softNeutral[2] * 0.06,
-        ];
+        const bal = computeWin7GlassBalances(tintHex, opacity, transparent, true);
+        const activeRgb = bal.chroma;
+        const inactiveRgb = [0.91, 0.925, 0.945];
         this._cfgVersion += 1;
         this._cfg = {
             enabled: this._settings.get_boolean('enable-window-glass'),
@@ -639,6 +665,10 @@ export class AeroWindowGlassManager {
         sub(global.window_manager, 'destroy', (_wm, actor) => this._untrackActor(actor, true));
         sub(global.display, 'grab-op-begin', (_display, win, op) => {
             if (!win || !isInteractiveGrabOp(op))
+                return;
+            // Keep live Shell.BlurEffect enabled during drag (MOVING) to eliminate blur pop-off;
+            // apply resize blur guard only during interactive window resizing.
+            if (!isResizeGrabOp(op))
                 return;
             const actor = win.get_compositor_private?.();
             if (!actor)
@@ -957,7 +987,7 @@ export class AeroWindowGlassManager {
         const blurEffect = new Shell.BlurEffect({
             mode: Shell.BlurMode.BACKGROUND,
             radius,
-            brightness: 0.98,
+            brightness: 1.0,
         });
         blurEffect.enabled = radius > 0;
         return blurEffect;
@@ -1305,11 +1335,14 @@ export class AeroWindowGlassManager {
                 (actor.opacity ?? 255) > 8;
 
             if (!shouldShow) {
+                const wasVis = Boolean(entry.lastVisible);
                 if (entry.lastVisible || container.visible) {
                     container.hide();
                     entry.lastVisible = false;
                 }
                 this._suspendEntryEffects(entry, hardSuspended);
+                if (wasVis)
+                    this._notifyMaximizedMonitorStates(false);
                 return;
             }
 
@@ -1323,7 +1356,7 @@ export class AeroWindowGlassManager {
                 return;
             }
 
-            const maximized = Boolean(win.is_maximized?.() || win.maximized_horizontally || win.maximized_vertically);
+            const maximized = Boolean(win.maximized_horizontally && win.maximized_vertically);
             const inset = maximized ? 0 : 1;
             const bx = rect.x + inset;
             const by = rect.y + inset;
@@ -1336,8 +1369,13 @@ export class AeroWindowGlassManager {
             const screenH = mon.height;
             const metrics = getMonitorMetrics(mon, this._settings);
             const wg = metrics.windowGlass;
+            const customMargins = this._customGlassMargins.get(win) || null;
             let scaledHeaderH;
-            if (entry.headerKind === 'extended') {
+            if (customMargins && customMargins.top > 0) {
+                scaledHeaderH = Math.round(customMargins.top);
+            } else if (customMargins && customMargins.top < 0) {
+                scaledHeaderH = bh;
+            } else if (entry.headerKind === 'extended') {
                 scaledHeaderH = wg.extendedHeaderHeight;
             } else if (entry.headerKind === 'classic') {
                 scaledHeaderH = wg.classicHeaderHeight;
@@ -1354,6 +1392,9 @@ export class AeroWindowGlassManager {
             }
             const headerH = Math.min(bh, scaledHeaderH);
             const bezelThickness = wg.bezelThickness || BEZEL_BASE;
+            const leftBezelW = (customMargins && customMargins.left > 0) ? Math.round(customMargins.left) : bezelThickness;
+            const rightBezelW = (customMargins && customMargins.right > 0) ? Math.round(customMargins.right) : bezelThickness;
+            const bottomBezelH = (customMargins && customMargins.bottom > 0) ? Math.round(customMargins.bottom) : bezelThickness;
             const contH = maximized ? headerH : bh;
             const cornerRad = maximized ? 0.0 : Math.max(4.0, Math.round(6.0 * metrics.stageScale * metrics.density));
             const focused = Boolean(win.appears_focused);
@@ -1361,8 +1402,7 @@ export class AeroWindowGlassManager {
             const cfg = this._cfg;
             const isGrabbed = this._grabbedActors.has(actor);
             const wantBlur = cfg.blurRadius > 0;
-            // M16.3: Dynamically suspend realtime Shell.BlurEffect during interactive drag/resize
-            // while keeping the translucent Aero glass shader active; restore instantly on release.
+            // Keep live Shell.BlurEffect active during drag; suspend only during interactive resize grabs
             const hasBlur = wantBlur && !isGrabbed;
             const suspendBlurOnly = wantBlur && isGrabbed;
 
@@ -1430,14 +1470,15 @@ export class AeroWindowGlassManager {
 
                 if (!maximized && bh > headerH) {
                     const sideH = bh - headerH;
-                    const sideW = Math.min(bezelThickness, Math.floor(bw / 2));
-                    const botH = Math.min(bezelThickness, sideH);
-                    const botW = Math.max(0, bw - sideW * 2);
+                    const lW = Math.min(leftBezelW, Math.floor(bw / 2));
+                    const rW = Math.min(rightBezelW, Math.floor(bw / 2));
+                    const botH = Math.min(bottomBezelH, sideH);
+                    const botW = Math.max(0, bw - lW - rW);
                     leftStrip.set_position(0, headerH);
-                    leftStrip.set_size(sideW, sideH);
-                    rightStrip.set_position(bw - sideW, headerH);
-                    rightStrip.set_size(sideW, sideH);
-                    bottomStrip.set_position(sideW, bh - botH);
+                    leftStrip.set_size(lW, sideH);
+                    rightStrip.set_position(bw - rW, headerH);
+                    rightStrip.set_size(rW, sideH);
+                    bottomStrip.set_position(lW, bh - botH);
                     bottomStrip.set_size(botW, botH);
                     leftStrip.show();
                     rightStrip.show();
@@ -1495,6 +1536,7 @@ export class AeroWindowGlassManager {
                     opacity: cfg.opacity,
                     streakIntensity: cfg.streakIntensity,
                     focused,
+                    maximized,
                     hasBlur,
                     opaqueMode: !cfg.transparent,
                     winX: bx,
@@ -1512,6 +1554,9 @@ export class AeroWindowGlassManager {
 
             entry.lastVisible = true;
             entry.lastMaximized = maximized;
+            entry.lastMonIndex = mon.index;
+            if (maxChanged || monChanged || becameVisible)
+                this._notifyMaximizedMonitorStates(false);
             entry.lastFocused = focused;
             entry.lastGrabbed = isGrabbed;
             entry.lastScaleX = sx;
@@ -1543,9 +1588,40 @@ export class AeroWindowGlassManager {
         }
     }
 
+    _notifyMaximizedMonitorStates(force = false) {
+        if (!this._onMaximizedStateChanged)
+            return;
+        const nextByMon = new Map();
+        const monitors = Main.layoutManager?.monitors || [];
+        for (let i = 0; i < monitors.length; i++)
+            nextByMon.set(i, false);
+
+        if (!this._inOverview && !this._screenLocked) {
+            for (const entry of this._entries.values()) {
+                if (entry.destroyed || !entry.lastVisible || !entry.lastMaximized)
+                    continue;
+                const idx = Number.isInteger(entry.lastMonIndex) ? entry.lastMonIndex : 0;
+                nextByMon.set(idx, true);
+            }
+        }
+
+        for (const [monIdx, isMax] of nextByMon.entries()) {
+            const prev = this._monitorMaximizedMap.get(monIdx);
+            if (force || prev !== isMax) {
+                this._monitorMaximizedMap.set(monIdx, isMax);
+                try {
+                    this._onMaximizedStateChanged(monIdx, isMax);
+                } catch (_e) {
+                    // Fail-safe notification
+                }
+            }
+        }
+    }
+
     _syncAll(forceMonitorRefresh = false) {
         for (const entry of [...this._entries.values()])
             this._syncEntry(entry, forceMonitorRefresh);
+        this._notifyMaximizedMonitorStates(forceMonitorRefresh);
     }
 
     _syncAllZOrder() {
@@ -1616,8 +1692,11 @@ export class AeroWindowGlassManager {
         const entry = this._entries.get(actor);
         if (!entry)
             return;
+        if (entry.win)
+            this._customGlassMargins.delete(entry.win);
         entry.destroyed = true;
         this._entries.delete(actor);
+        this._notifyMaximizedMonitorStates(false);
 
         for (const id of entry.winSignals) {
             try { entry.win?.disconnect?.(id); } catch (_e) { /* ignore */ }
@@ -1732,6 +1811,8 @@ export class AeroWindowGlassManager {
         for (const actor of [...this._entries.keys()])
             this._untrackActor(actor, false);
         this._entries.clear();
+        this._customGlassMargins.clear();
+        this._monitorMaximizedMap.clear();
     }
 
     destroy() {
@@ -1741,6 +1822,7 @@ export class AeroWindowGlassManager {
         }
         this._signals.length = 0;
         this._clearAllEntries();
+        this._onMaximizedStateChanged = null;
         this._inOverview = false;
         this._screenLocked = false;
     }

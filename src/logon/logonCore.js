@@ -128,6 +128,7 @@ export class Win7LogonEngine {
         this._entryCaretCanvas = null;
         this._submitButton = null;
         this._capsLockBalloon = null;
+        this._capsLockOverlay = null;
         this._otherUserFormBox = null;
         this._otherUserNameEntry = null;
         this._otherUserPassEntry = null;
@@ -155,6 +156,9 @@ export class Win7LogonEngine {
         this._bottomChrome = null;
         this._a11yBtn = null;
         this._sessionBtn = null;
+        this._netBtn = null;
+        this._netIcon = null;
+        this._netState = null;
         this._powerMainBtn = null;
         this._powerArrowBtn = null;
 

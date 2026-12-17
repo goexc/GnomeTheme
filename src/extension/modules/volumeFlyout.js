@@ -1219,7 +1219,7 @@ export class AeroVolumeFlyout {
         this._glassBackdrop = createFlyoutGlassBackdrop(this._settings, {
             opacityBoost: 0.08,
             maxOpacity: 0.78,
-            brightness: 0.94,
+            brightness: 1.0,
             glossSplit: 0.28,
             rimStrength: 0.86,
             radius: 7.0,

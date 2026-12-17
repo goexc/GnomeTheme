@@ -19,6 +19,7 @@ import {
     getWorkAreaInsets,
 } from './displayMetrics.js';
 import { getThemeLang, t } from './i18n.js';
+import { createClonedWindowStack } from './glassShader.js';
 
 const SUPER_MOD_MASK =
     Clutter.ModifierType.SUPER_MASK |
@@ -407,16 +408,6 @@ export class AeroFlip3D {
             });
             wallClip.add_child(wallClone);
             this._monCanvas.add_child(wallClip);
-            const scrim = new St.Widget({
-                x: 0,
-                y: workRelY,
-                width: targetMonitor.width,
-                height: backdropH,
-                x_align: Clutter.ActorAlign.START,
-                y_align: Clutter.ActorAlign.START,
-                style: 'background-color: rgba(6, 18, 34, 0.30);',
-            });
-            this._monCanvas.add_child(scrim);
         } else if (wallUri) {
             const safeUri = wallUri.replace(/"/g, '%22');
             const wallBackdrop = new St.Widget({
@@ -430,16 +421,6 @@ export class AeroFlip3D {
                 style: `background-image: url("${safeUri}"); background-size: ${targetMonitor.width}px ${backdropH}px; background-position: center;`,
             });
             this._monCanvas.add_child(wallBackdrop);
-            const scrim = new St.Widget({
-                x: 0,
-                y: workRelY,
-                width: targetMonitor.width,
-                height: backdropH,
-                x_align: Clutter.ActorAlign.START,
-                y_align: Clutter.ActorAlign.START,
-                style: 'background-color: rgba(6, 18, 34, 0.30);',
-            });
-            this._monCanvas.add_child(scrim);
         } else {
             const scrim = new St.Widget({
                 x: 0,
@@ -510,14 +491,12 @@ export class AeroFlip3D {
             Math.round(160 * stageScale),
             Math.min(Math.round(workArea.width * 0.40), workArea.width - margin * 3)
         );
-        const headerEstH = Math.round(34 * stageScale);
         const maxCardH = Math.max(
             Math.round(108 * stageScale),
-            Math.min(Math.round(availCascadeH * 0.62), availCascadeH - headerEstH - Math.round(24 * stageScale))
+            Math.min(Math.round(availCascadeH * 0.66), availCascadeH - Math.round(24 * stageScale))
         );
         const minPreviewW = Math.min(maxCardW, Math.round(140 * stageScale));
         const minPreviewH = Math.min(maxCardH, Math.round(88 * stageScale));
-        const headerIconPx = metrics.altTab?.headerIconSize || 18;
 
         for (let i = 0; i < entries.length; i++) {
             const entry = entries[i];
@@ -533,33 +512,12 @@ export class AeroFlip3D {
                 pivot_point: new Graphene.Point({ x: 0.0, y: 0.5 }),
             });
 
-            // Glossy header strip above each 3D window pane
-            const hdr = new St.BoxLayout({
-                style_class: 'aero7-flip3d-card-header',
-                orientation: Clutter.Orientation.HORIZONTAL,
-            });
-            if (isDesktop) {
-                const ic = new St.Icon({ icon_name: 'user-desktop', icon_size: headerIconPx, style: 'margin-right: 8px;' });
-                hdr.add_child(ic);
-            } else if (app) {
-                const ic = app.create_icon_texture(headerIconPx);
-                ic.style = 'margin-right: 8px;';
-                hdr.add_child(ic);
-            }
             const titleText = isDesktop
                 ? this._t('taskbar.showDesktop')
                 : (win.get_title() || app?.get_name() || this._t('flip3d.windowFallback'));
-            const lbl = new St.Label({
-                style_class: 'aero7-flip3d-card-title',
-                text: titleText,
-                y_align: Clutter.ActorAlign.CENTER,
-                x_expand: true,
-            });
-            lbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            hdr.add_child(lbl);
-            card.add_child(hdr);
 
-            // Live window clone or crisp full-wallpaper Desktop card (preserves aspect ratio on heterogeneous monitors)
+            // Live window clone (with CSD glass titlebar backing) or crisp full-wallpaper Desktop card
+            // Authentic Win7 Flip 3D renders pure live 3D windows with no fabricated per-card header bar.
             const previewBin = new St.Bin({
                 style_class: 'aero7-flip3d-preview',
                 clip_to_allocation: true,
@@ -589,12 +547,19 @@ export class AeroFlip3D {
                 });
                 previewW = fitted.width;
                 previewH = fitted.height;
-                const clone = new Clutter.Clone({
-                    source: srcActor,
-                    width: previewW,
-                    height: previewH,
-                });
-                previewBin.set_child(clone);
+                let clone;
+                if (isDesktop) {
+                    clone = new Clutter.Clone({
+                        source: srcActor,
+                        width: previewW,
+                        height: previewH,
+                    });
+                    previewBin.set_child(clone);
+                } else {
+                    const stacked = createClonedWindowStack(win, srcActor, previewW, previewH, this._settings);
+                    clone = stacked.clone;
+                    previewBin.set_child(stacked.actor);
+                }
                 if (!isDesktop && win) {
                     const onGone = () => this._pruneCard(entry, clone);
                     try {
@@ -645,7 +610,7 @@ export class AeroFlip3D {
                 entry,
                 title: titleText,
                 estW: previewW + Math.round(16 * stageScale),
-                estH: previewH + headerEstH + Math.round(16 * stageScale),
+                estH: previewH + Math.round(16 * stageScale),
             });
             this._monCanvas.add_child(card);
         }

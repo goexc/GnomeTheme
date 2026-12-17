@@ -60,8 +60,10 @@ const DRAG_THRESHOLD_PX = 6;
 const DOUBLE_CLICK_MS = 450;
 
 export class AeroDesktopIcons {
-    constructor(settings) {
+    constructor(settings, extensionPath = null) {
         this._settings = settings;
+        this._extensionPath = extensionPath || this._resolveExtensionPath();
+        this._shortcutArrowGIcon = this._resolveShortcutArrowGIcon();
         this._destroyed = false;
         this._lastShutdownTriggerUs = 0;
 
@@ -82,6 +84,7 @@ export class AeroDesktopIcons {
         this._tileMap = new Map();  // id -> { actor, icon, label, item }
         this._positions = {};       // id -> { col, row, x, y }
         this._selectedIds = new Set();
+        this._focusItemId = null;
 
         this._desktopDirPath = this._resolveDesktopDir();
         this._stateFilePath = GLib.build_filenamev([
@@ -127,6 +130,30 @@ export class AeroDesktopIcons {
 
     _t(key, vars = null) {
         return t(getThemeLang(this._settings), key, vars);
+    }
+
+    _resolveExtensionPath() {
+        try {
+            const modFile = Gio.File.new_for_uri(import.meta.url);
+            const modDir = modFile?.get_parent?.();
+            const extDir = modDir?.get_parent?.();
+            return extDir?.get_path?.() || null;
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    _resolveShortcutArrowGIcon() {
+        if (!this._extensionPath)
+            return null;
+        try {
+            const arrowPath = GLib.build_filenamev([this._extensionPath, 'assets', 'shortcut-arrow.png']);
+            if (GLib.file_test(arrowPath, GLib.FileTest.IS_REGULAR))
+                return Gio.FileIcon.new(Gio.File.new_for_path(arrowPath));
+        } catch (_e) {
+            // Fall back to crisp Unicode arrow badge
+        }
+        return null;
     }
 
     _resolveDesktopDir() {
@@ -1015,13 +1042,27 @@ export class AeroDesktopIcons {
         iconWrap.add_child(icon);
 
         if (item.isShortcut) {
-            const badge = new St.Label({
-                style_class: 'aero7-desktop-shortcut-badge',
-                text: '↗',
-                x_align: Clutter.ActorAlign.START,
-                y_align: Clutter.ActorAlign.END,
-            });
-            iconWrap.add_child(badge);
+            if (!this._shortcutArrowGIcon)
+                this._shortcutArrowGIcon = this._resolveShortcutArrowGIcon();
+            if (this._shortcutArrowGIcon) {
+                const badgePx = Math.max(12, Math.min(22, Math.round(metrics.iconSize * 0.36)));
+                const badgeIcon = new St.Icon({
+                    style_class: 'aero7-desktop-shortcut-badge-img',
+                    gicon: this._shortcutArrowGIcon,
+                    icon_size: badgePx,
+                    x_align: Clutter.ActorAlign.START,
+                    y_align: Clutter.ActorAlign.END,
+                });
+                iconWrap.add_child(badgeIcon);
+            } else {
+                const badge = new St.Label({
+                    style_class: 'aero7-desktop-shortcut-badge',
+                    text: '↗',
+                    x_align: Clutter.ActorAlign.START,
+                    y_align: Clutter.ActorAlign.END,
+                });
+                iconWrap.add_child(badge);
+            }
         }
 
         tile.add_child(iconWrap);
@@ -1280,6 +1321,7 @@ export class AeroDesktopIcons {
                 Math.hypot(sx - this._lastClickX, sy - this._lastClickY) <= 12)
         );
         this._lastClickId = item.id;
+        this._focusItemId = item.id;
         this._lastClickTime = now;
         this._lastClickX = sx;
         this._lastClickY = sy;
@@ -1892,7 +1934,90 @@ export class AeroDesktopIcons {
                 this._openRenameDialog(it);
             return Clutter.EVENT_STOP;
         }
+        if (
+            sym === Clutter.KEY_Up ||
+            sym === Clutter.KEY_Down ||
+            sym === Clutter.KEY_Left ||
+            sym === Clutter.KEY_Right ||
+            sym === Clutter.KEY_Home ||
+            sym === Clutter.KEY_End
+        ) {
+            if (this._navigateDesktopByKey(sym, shift))
+                return Clutter.EVENT_STOP;
+        }
         return Clutter.EVENT_PROPAGATE;
+    }
+
+    _getOrderedItemCoords() {
+        const list = [];
+        for (const item of this._items) {
+            const pos = this._positions[item.id];
+            const tile = this._tileMap.get(item.id);
+            const x = Number.isFinite(pos?.x) ? pos.x : (tile?.actor?.x ?? 0);
+            const y = Number.isFinite(pos?.y) ? pos.y : (tile?.actor?.y ?? 0);
+            const col = Number.isFinite(pos?.col) ? pos.col : 0;
+            const row = Number.isFinite(pos?.row) ? pos.row : 0;
+            list.push({ id: item.id, x, y, col, row });
+        }
+        list.sort((a, b) => (a.col - b.col) || (a.row - b.row) || (a.x - b.x) || (a.y - b.y));
+        return list;
+    }
+
+    _navigateDesktopByKey(sym, extendShift = false) {
+        const coords = this._getOrderedItemCoords();
+        if (coords.length === 0)
+            return false;
+
+        let anchorId = this._focusItemId;
+        if (!anchorId || !this._itemMap.has(anchorId)) {
+            anchorId = this._selectedIds.size > 0 ? [...this._selectedIds][this._selectedIds.size - 1] : null;
+        }
+
+        let targetId = null;
+        if (sym === Clutter.KEY_Home) {
+            targetId = coords[0].id;
+        } else if (sym === Clutter.KEY_End) {
+            targetId = coords[coords.length - 1].id;
+        } else if (!anchorId) {
+            targetId = coords[0].id;
+        } else {
+            const cur = coords.find(c => c.id === anchorId) || coords[0];
+            let dx = 0;
+            let dy = 0;
+            if (sym === Clutter.KEY_Left) dx = -1;
+            else if (sym === Clutter.KEY_Right) dx = 1;
+            else if (sym === Clutter.KEY_Up) dy = -1;
+            else if (sym === Clutter.KEY_Down) dy = 1;
+
+            let best = null;
+            let bestScore = Number.POSITIVE_INFINITY;
+            for (const cand of coords) {
+                if (cand.id === cur.id)
+                    continue;
+                const vx = cand.x - cur.x;
+                const vy = cand.y - cur.y;
+                const primary = dx !== 0 ? vx * dx : vy * dy;
+                const cross = dx !== 0 ? Math.abs(vy) : Math.abs(vx);
+                if (primary <= 4)
+                    continue;
+                const score = primary + cross * 2.5;
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = cand;
+                }
+            }
+            targetId = best ? best.id : cur.id;
+        }
+
+        if (!targetId)
+            return false;
+
+        if (!extendShift)
+            this._selectedIds.clear();
+        this._selectedIds.add(targetId);
+        this._focusItemId = targetId;
+        this._syncSelectionStyles();
+        return true;
     }
 
     // === Item Activation & File Actions ===

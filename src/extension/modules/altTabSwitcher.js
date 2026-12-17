@@ -24,7 +24,7 @@ import {
     getMonitorWorkArea,
     getWorkAreaInsets,
 } from './displayMetrics.js';
-import { createGlassBackdrop } from './glassShader.js';
+import { createClonedWindowStack, createGlassBackdrop } from './glassShader.js';
 import { getThemeLang, t } from './i18n.js';
 
 const SWITCHER_ACTIONS = [
@@ -540,7 +540,7 @@ export class AeroAltTabSwitcher {
         this._glassBackdrop = createGlassBackdrop({
             styleClass: 'aero7-alttab-glass',
             blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.92,
+            brightness: 1.0,
             tintHex: this._settings.get_string('glass-tint-color'),
             opacity: Math.min(0.80, this._settings.get_double('glass-opacity') + 0.10),
             streakIntensity: this._settings.get_double('streak-intensity'),
@@ -635,7 +635,7 @@ export class AeroAltTabSwitcher {
         }
 
         const totalRows = Math.ceil(entries.length / this._cols);
-        const estRowH = cardMetrics.thumbHeight + cardMetrics.cardPadding * 2 + Math.round(44 * stageScale);
+        const estRowH = cardMetrics.thumbHeight + cardMetrics.cardPadding * 2 + Math.round(16 * stageScale);
         const maxGridH = Math.max(
             estRowH,
             Math.min(
@@ -735,46 +735,8 @@ export class AeroAltTabSwitcher {
             style: `padding: ${at.cardPadding}px;`,
         });
 
-        // Mini card header: icon + window title
-        const cardHdr = new St.BoxLayout({
-            style_class: 'aero7-alttab-card-header',
-            orientation: Clutter.Orientation.HORIZONTAL,
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-
-        if (isDesktop) {
-            cardHdr.add_child(new St.Icon({
-                icon_name: 'user-desktop',
-                icon_size: at.headerIconSize,
-                style_class: 'aero7-alttab-card-icon',
-                y_align: Clutter.ActorAlign.CENTER,
-            }));
-        } else if (entry.app) {
-            const ic = entry.app.create_icon_texture(at.headerIconSize);
-            ic.add_style_class_name('aero7-alttab-card-icon');
-            ic.y_align = Clutter.ActorAlign.CENTER;
-            cardHdr.add_child(ic);
-        } else {
-            cardHdr.add_child(new St.Icon({
-                icon_name: 'application-x-executable',
-                icon_size: at.headerIconSize,
-                style_class: 'aero7-alttab-card-icon',
-                y_align: Clutter.ActorAlign.CENTER,
-            }));
-        }
-
-        const titleLbl = new St.Label({
-            style_class: 'aero7-alttab-card-title',
-            text: entry.title,
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        titleLbl.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        cardHdr.add_child(titleLbl);
-        card.add_child(cardHdr);
-
-        // Live preview frame with overlaid bottom-right app icon badge
+        // Authentic Win7 TaskSwitcherWnd card: clean live thumbnail + bottom-right app icon badge
+        // (active window title appears once in the single centered switcher header above the grid).
         const thumbStack = new St.Widget({
             style_class: 'aero7-alttab-thumb-frame',
             layout_manager: new Clutter.BinLayout(),
@@ -859,12 +821,15 @@ export class AeroAltTabSwitcher {
                         minW: Math.round(32 * stageScale),
                         minH: Math.round(20 * stageScale),
                     });
-                    const clone = new Clutter.Clone({
-                        source: winActor,
-                        width: fitted.width,
-                        height: fitted.height,
-                    });
-                    previewBin.set_child(clone);
+                    const stacked = createClonedWindowStack(
+                        entry.win,
+                        winActor,
+                        fitted.width,
+                        fitted.height,
+                        this._settings
+                    );
+                    const clone = stacked.clone;
+                    previewBin.set_child(stacked.actor);
                     const onGone = () => this._pruneEntry(entry, clone);
                     try {
                         const id1 = entry.win.connect('unmanaged', onGone);

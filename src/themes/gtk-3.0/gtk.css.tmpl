@@ -31,15 +31,21 @@ decoration:backdrop {
 }
 
 window.csd.maximized decoration,
-window.csd.tiled decoration,
 window.csd.fullscreen decoration {
   border-radius: 0;
   border: none;
   box-shadow: none;
 }
 
-window.csd,
-window.background.csd {
+/* Distinguish snapped/tiled windows from maximized: preserve crisp Win7 bevel on interior edges */
+window.csd.tiled:not(.maximized):not(.fullscreen) decoration {
+  border-radius: 0;
+  border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
+  box-shadow: inset 0 0 0 {{metrics.glass_border_inner}} {{colors.window_frame_inner_bevel}};
+}
+
+window.csd:not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window),
+window.background.csd:not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) {
   background-color: transparent;
   background-image: linear-gradient(
     to bottom,
@@ -72,12 +78,50 @@ headerbar,
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.88),
     inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+  transition: background-image 225ms ease-out, border-color 225ms ease-out;
 }
 
 window.csd.maximized headerbar,
 window.csd.tiled headerbar,
 window.csd.fullscreen headerbar {
   border-radius: 0;
+}
+
+/* Authentic Windows 7 Maximized Window Dark-Glass Headerbar Transition */
+window.maximized headerbar,
+window.csd.maximized headerbar,
+window.maximized .titlebar:not(headerbar) {
+  border-radius: 0;
+  border-bottom-color: rgba(14, 28, 46, 0.86);
+  color: {{colors.text_on_glass}};
+  background-image: linear-gradient(
+    to bottom,
+    rgba(24, 46, 74, 0.72) 0%,
+    rgba(16, 36, 60, 0.78) 47%,
+    rgba(10, 24, 44, 0.84) 50%,
+    rgba(18, 38, 66, 0.76) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16);
+}
+
+window.maximized headerbar .title,
+window.csd.maximized headerbar .title {
+  color: {{colors.text_on_glass}};
+  text-shadow: 0 0 6px rgba(0, 12, 28, 0.88), 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+window.maximized headerbar:backdrop,
+window.csd.maximized headerbar:backdrop {
+  color: rgba(232, 240, 248, 0.88);
+  border-bottom-color: rgba(44, 62, 82, 0.65);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(52, 66, 84, 0.64) 0%,
+    rgba(38, 52, 68, 0.70) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 
 headerbar:backdrop,
@@ -164,7 +208,8 @@ headerbar button.titlebutton {
     inset 0 1px 0 rgba(255, 255, 255, 0.82),
     inset 0 -1px 0 rgba(255, 255, 255, 0.34);
   -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
-  transition: all 140ms ease-out;
+  /* Win7 UxTheme binary-verified asymmetric transition: 1000ms afterglow fade-out */
+  transition: all 1000ms ease-out;
 }
 
 headerbar button.titlebutton.minimize {
@@ -243,6 +288,7 @@ window:backdrop headerbar button.titlebutton:hover {
     inset 0 1px 0 rgba(255, 255, 255, 0.94),
     0 0 10px {{colors.caption_glow}};
   -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
+  transition: all 225ms ease-out;
 }
 
 headerbar button.titlebutton:active,
@@ -259,6 +305,7 @@ window:backdrop headerbar button.titlebutton:active {
     {{colors.caption_active_mid}} 52%,
     {{colors.caption_active_bot}} 100%
   );
+  transition: all 150ms ease-out;
 }
 
 headerbar button.titlebutton.close:hover,
@@ -281,6 +328,7 @@ window:backdrop headerbar button.titlebutton.close:hover {
     inset 0 -1px 0 {{colors.close_hover_rim_amber}},
     0 0 12px {{colors.close_glow}};
   -gtk-icon-shadow: 0 0 2px rgba(0, 14, 34, 0.96), 0 1px 2px rgba(0, 0, 0, 0.90);
+  transition: all 225ms ease-out;
 }
 
 headerbar button.titlebutton.close:active,
@@ -301,6 +349,7 @@ window:backdrop headerbar button.titlebutton.close:active {
   box-shadow:
     inset 0 1px 2px rgba(48, 8, 4, 0.45),
     inset 0 -1px 0 {{colors.close_active_rim_amber}};
+  transition: all 150ms ease-out;
 }
 
 /* =========================================================================
@@ -320,7 +369,8 @@ button:not(.flat):not(.titlebutton):not(.circular):not(.radio):not(.check) {
     {{colors.btn_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  transition: all 225ms ease-out;
+  /* Win7 UxTheme binary-verified Button asymmetric transition: 1000ms base fade-out */
+  transition: all 1000ms ease-out;
 }
 
 button:not(.flat):not(.titlebutton):not(.circular):hover {
@@ -415,7 +465,7 @@ button.suggested-action {
     {{colors.accent_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
-  transition: all 225ms ease-out;
+  transition: all 1000ms ease-out;
 }
 
 button.suggested-action:hover {
@@ -456,7 +506,7 @@ button.destructive-action {
     {{colors.destructive_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
-  transition: all 225ms ease-out;
+  transition: all 1000ms ease-out;
 }
 
 button.destructive-action:hover {
@@ -493,7 +543,8 @@ spinbutton:not(.vertical) {
   background-color: {{colors.entry_bg}};
   color: {{colors.text_primary}};
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
-  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
+  /* Win7 UxTheme binary-verified Entry asymmetric transition: 635ms base fade-out */
+  transition: border-color 635ms ease-out, box-shadow 635ms ease-out;
 }
 
 /* Dedicated Windows 7 SearchEntry (GTK3 entry.search / searchentry) */
@@ -509,12 +560,13 @@ searchentry {
   color: {{colors.text_primary}};
   font-size: {{fonts.ui_size}};
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
-  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
+  transition: border-color 635ms ease-out, box-shadow 635ms ease-out;
 }
 
 entry.search:hover,
 searchentry:hover {
   border-color: {{colors.entry_hover_border}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
 }
 
 entry.search:focus,
@@ -523,6 +575,7 @@ searchentry:focus {
   box-shadow:
     inset 0 1px 2px rgba(0, 0, 0, 0.05),
     0 0 5px {{colors.entry_focus_glow}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
 }
 
 entry.search:disabled,
@@ -608,7 +661,7 @@ combobox button.combo {
   min-height: {{metrics.win32_control_height}};
   padding: 2px 8px;
   border-radius: {{metrics.win32_btn_radius}};
-  transition: all 225ms ease-out;
+  transition: all 1000ms ease-out;
 }
 
 combobox button.combo arrow {
@@ -638,6 +691,7 @@ frame > label {
 entry:hover,
 spinbutton:not(.vertical):hover {
   border-color: {{colors.entry_hover_border}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
 }
 
 entry:focus,
@@ -646,6 +700,7 @@ spinbutton:not(.vertical):focus {
   box-shadow:
     inset 0 1px 2px rgba(0, 0, 0, 0.05),
     0 0 5px {{colors.entry_focus_glow}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
 }
 
 /* Message Dialogs (Classic White Body + #003399 Heading + #F0F0F0 Action Footer) */
@@ -1052,6 +1107,35 @@ progressbar progress {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
 }
 
+/* Win7 Indeterminate Marquee Pulse ProgressBar */
+progressbar > trough > progress.pulse,
+progressbar progress.pulse {
+  min-height: {{metrics.progress_bar_height}};
+  border-radius: 1px;
+  background-image:
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.0) 0%,
+      rgba(206, 255, 218, 0.62) 22%,
+      rgba(255, 255, 255, 0.86) 50%,
+      rgba(206, 255, 218, 0.62) 78%,
+      rgba(255, 255, 255, 0.0) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      {{colors.progress_top}} 0%,
+      {{colors.progress_mid_a}} 46%,
+      {{colors.progress_mid_b}} 50%,
+      {{colors.progress_bot}} 100%
+    );
+  background-size: 100% 100%, 100% 100%;
+  background-repeat: no-repeat, no-repeat;
+  animation: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    0 0 6px rgba(42, 212, 80, 0.44);
+}
+
 progressbar:backdrop progress,
 window:backdrop progressbar progress {
   animation: none;
@@ -1270,7 +1354,7 @@ tooltip.background {
     {{colors.tooltip_bg_bot}} 100%
   );
   color: {{colors.tooltip_fg}};
-  font-size: 8.5pt;
+  font-size: {{fonts.ui_size}};
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     2px 3px 8px rgba(0, 0, 0, 0.24);
@@ -1288,7 +1372,7 @@ tooltip.background > box {
 tooltip label,
 tooltip.background label {
   color: {{colors.tooltip_fg}};
-  font-size: 8.5pt;
+  font-size: {{fonts.ui_size}};
   text-shadow: none;
 }
 

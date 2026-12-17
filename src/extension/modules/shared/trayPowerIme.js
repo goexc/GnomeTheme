@@ -133,8 +133,26 @@ function buildBatterySnapshotFromUPower(UPower, client, device) {
         timeMinutes,
         healthPct,
         low: status === 'Discharging' && percent <= 15,
+        critical: status === 'Discharging' && percent <= 5,
         iconName,
+        spriteFrame: computeBatterySpriteFrameIndex({ percent, status, acOnline }),
     };
+}
+
+/**
+ * Map live UPower battery percentage & AC state to Win7 `batmeter.dll` bmp_304 frame index (0..42).
+ * - Frames 00..08: Discharging battery (0%..100% in 9 steps)
+ * - Frames 33..41: Plugged-in / AC charging battery (0%..100% in 9 steps), 42 = Full AC
+ */
+export function computeBatterySpriteFrameIndex(state) {
+    if (!state)
+        return 8;
+    const pct = Math.max(0, Math.min(100, Math.round(Number(state.percent) || 0)));
+    const step = Math.max(0, Math.min(8, Math.round((pct / 100) * 8)));
+    const plugged = Boolean(state.acOnline || state.status === 'Charging' || state.status === 'Full');
+    if (plugged)
+        return (state.status === 'Full' || pct >= 99) ? 42 : (33 + step);
+    return step;
 }
 
 function createBatteryGaugeCanvas(state) {

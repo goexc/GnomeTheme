@@ -18,10 +18,13 @@ import {
     getMonitorWorkArea,
     getWorkAreaInsets,
 } from './displayMetrics.js';
-import { createGlassBackdrop } from './glassShader.js';
+import { createClonedWindowStack, createGlassBackdrop } from './glassShader.js';
 import { AeroMprisThumbnailController } from './shared/mprisThumbnailBar.js';
 
-const MAX_THUMBNAIL_CARDS = 6;
+export function computeMaxThumbnailCards(monW) {
+    const w = Number.isFinite(Number(monW)) && Number(monW) > 0 ? Number(monW) : 1920;
+    return Math.max(6, Math.floor((w - 120) / 218));
+}
 
 function _roundedRectPath(cr, x, y, w, h, r) {
     const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
@@ -166,6 +169,7 @@ export class AeroPeekManager {
         this._minimizedPreviewClone = null;
         this._minimizedPreviewGuards = [];
         this._hiddenActors = new Map();
+        this._wireframes = new Map();
         this._hoveringPopup = false;
         this._hoveringTrigger = false;
         this._currentApp = null;
@@ -226,6 +230,10 @@ export class AeroPeekManager {
         return this._isPeeking;
     }
 
+    get isPopupVisible() {
+        return Boolean(this._popup && this._popupVisible);
+    }
+
     /**
      * Show live Aero thumbnail strip (<= 6 windows) or Win7 compact vertical list fallback
      * (> 6 windows) for windows belonging to `app` near `anchorActor`.
@@ -273,7 +281,8 @@ export class AeroPeekManager {
         const monIdx = monitor ? monitor.index : -1;
         const metrics = getMonitorMetrics(monitor, this._settings);
         const workArea = getMonitorWorkArea(monitor, this._settings);
-        const useListFallback = windows.length > MAX_THUMBNAIL_CARDS;
+        const maxThumbnailCards = computeMaxThumbnailCards(monitor?.width || workArea.width);
+        const useListFallback = windows.length > maxThumbnailCards;
 
         this._cancelHideTimer();
         this._hoveringTrigger = true;
@@ -373,7 +382,7 @@ export class AeroPeekManager {
         this._glassBackdrop = createGlassBackdrop({
             styleClass: 'aero7-peek-backdrop',
             blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.92,
+            brightness: 1.0,
             tintHex: this._settings.get_string('glass-tint-color'),
             opacity: Math.min(0.78, this._settings.get_double('glass-opacity') + 0.08),
             streakIntensity: this._settings.get_double('streak-intensity'),
@@ -681,6 +690,26 @@ export class AeroPeekManager {
         header.add_child(title);
 
         const closeBtn = this._createRubyCloseButton(win, headerIconPx);
+        // Authentic Win7 Aero Peek: reveal close button on card hover
+        closeBtn.opacity = 0;
+        const syncCloseVisibility = () => {
+            if (!closeBtn || closeBtn.is_finalized?.())
+                return;
+            const showClose = Boolean(
+                card.hover ||
+                closeBtn.hover ||
+                closeBtn.has_style_pseudo_class?.('hover') ||
+                closeBtn.has_style_pseudo_class?.('active')
+            );
+            closeBtn.remove_all_transitions();
+            closeBtn.ease({
+                opacity: showClose ? 255 : 0,
+                duration: 90,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        };
+        card.connect('notify::hover', syncCloseVisibility);
+        closeBtn.connect('notify::hover', syncCloseVisibility);
         header.add_child(closeBtn);
 
         card.add_child(header);
@@ -714,12 +743,15 @@ export class AeroPeekManager {
                     minW: Math.round(32 * stageScale),
                     minH: Math.round(20 * stageScale),
                 });
-                const clone = new Clutter.Clone({
-                    source: winActor,
-                    width: fitted.width,
-                    height: fitted.height,
-                });
-                previewFrame.set_child(clone);
+                const stacked = createClonedWindowStack(
+                    win,
+                    winActor,
+                    fitted.width,
+                    fitted.height,
+                    this._settings
+                );
+                const clone = stacked.clone;
+                previewFrame.set_child(stacked.actor);
                 const onSourceGone = () => {
                     try {
                         if (clone && !clone.is_finalized?.())
@@ -1064,9 +1096,128 @@ export class AeroPeekManager {
         });
     }
 
+    _createWireframeForWindow(actor, win) {
+        if (!this._wireframeLayer || this._wireframeLayer.is_finalized?.())
+            return null;
+        const rect = win.get_frame_rect();
+        if (rect.width <= 0 || rect.height <= 0)
+            return null;
+        const winMon = getMonitorByIndex(win.get_monitor?.()) ||
+            getMonitorAtPoint(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+        let wx = rect.x;
+        let wy = rect.y;
+        let ww = rect.width;
+        let wh = rect.height;
+        if (winMon) {
+            const wa = getMonitorWorkArea(winMon, this._settings);
+            const rx1 = Math.max(wa.x, wx);
+            const ry1 = Math.max(wa.y, wy);
+            const rx2 = Math.min(wa.x + wa.width, wx + ww);
+            const ry2 = Math.min(wa.y + wa.height, wy + wh);
+            if (rx2 - rx1 < 16 || ry2 - ry1 < 16)
+                return null;
+            const clampedWire = clampRectToMonitor(
+                rx1,
+                ry1,
+                rx2 - rx1,
+                ry2 - ry1,
+                winMon,
+                getWorkAreaInsets(winMon, wa)
+            );
+            wx = clampedWire.x;
+            wy = clampedWire.y;
+            ww = clampedWire.width;
+            wh = clampedWire.height;
+        }
+        const wire = new St.Widget({
+            style_class: 'aero7-peek-wireframe',
+            x: wx,
+            y: wy,
+            width: ww,
+            height: wh,
+            opacity: 0,
+            reactive: false,
+        });
+        this._wireframeLayer.add_child(wire);
+        wire.ease({
+            opacity: 255,
+            duration: 180,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+        this._wireframes.set(actor, wire);
+        return wire;
+    }
+
+    _destroyWireframeForActor(actor) {
+        const wire = this._wireframes.get(actor);
+        this._wireframes.delete(actor);
+        if (wire && !wire.is_finalized?.()) {
+            try {
+                wire.remove_all_transitions();
+                wire.destroy();
+            } catch (_e) { /* ignore */ }
+        }
+    }
+
+    _hideWindowActorForPeek(actor, win) {
+        if (!actor || actor.is_finalized?.() || this._hiddenActors.has(actor))
+            return;
+        const prevOpacity = actor.opacity;
+        let destroyId = 0;
+        try {
+            destroyId = actor.connect('destroy', () => {
+                this._hiddenActors.delete(actor);
+                this._destroyWireframeForActor(actor);
+            });
+        } catch (_e) {
+            destroyId = 0;
+        }
+        this._hiddenActors.set(actor, { prevOpacity, destroyId });
+        actor.remove_all_transitions();
+        actor.ease({
+            opacity: 0,
+            duration: 180,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+        this._createWireframeForWindow(actor, win);
+    }
+
+    _restoreHiddenActorForPeek(actor, immediate = false) {
+        const entry = this._hiddenActors.get(actor);
+        if (!entry)
+            return;
+        this._hiddenActors.delete(actor);
+        this._destroyWireframeForActor(actor);
+        try {
+            if (actor && !actor.is_finalized?.()) {
+                if (entry?.destroyId) {
+                    try {
+                        actor.disconnect(entry.destroyId);
+                    } catch (_e) {
+                        // Ignore disconnect failure during teardown
+                    }
+                }
+                const prevOpacity = typeof entry === 'number' ? entry : entry.prevOpacity;
+                actor.remove_all_transitions();
+                if (immediate) {
+                    actor.opacity = prevOpacity;
+                } else {
+                    actor.ease({
+                        opacity: prevOpacity,
+                        duration: 150,
+                        mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    });
+                }
+            }
+        } catch (_e) {
+            // Actor already destroyed while peeking
+        }
+    }
+
     /**
      * Trigger Aero Peek: either highlight one target window (targetWindow != null)
      * or peek straight to desktop (targetWindow == null, Show Desktop hover / Win+Space / Alt+Tab Desktop).
+     * Diffs previous vs next target in-place to prevent 1-frame opaque window flashes on hover switch.
      */
     startAeroPeek(targetWindow = null, options = {}) {
         if (!this._settings.get_boolean('enable-aero-peek'))
@@ -1076,23 +1227,29 @@ export class AeroPeekManager {
             return;
 
         const preserveDesktopFlag = this._desktopPeekActive && targetWindow === null;
-        // Restore synchronously when switching peek targets so we snapshot true pre-peek opacities
-        this.endAeroPeek(true);
+        const wasPeeking = this._isPeeking;
+        this._destroyMinimizedPreview();
         this._isPeeking = true;
         this._desktopPeekActive = preserveDesktopFlag;
         this._peekTargetWindow = targetWindow;
 
-        this._wireframeLayer = new St.Widget({
-            style_class: 'aero7-peek-wireframe-layer',
-            reactive: false,
-        });
-        const belowSibling = options.belowActor ||
-            (this._popupVisible ? this._popup : null) ||
-            Main.layoutManager.panelBox;
-        if (belowSibling && belowSibling.get_parent() === Main.uiGroup)
-            Main.uiGroup.insert_child_below(this._wireframeLayer, belowSibling);
-        else
-            Main.uiGroup.add_child(this._wireframeLayer);
+        if (!this._wireframeLayer || this._wireframeLayer.is_finalized?.()) {
+            this._wireframeLayer = new St.Widget({
+                style_class: 'aero7-peek-wireframe-layer',
+                reactive: false,
+            });
+            const belowSibling = options.belowActor ||
+                (this._popupVisible ? this._popup : null) ||
+                Main.layoutManager.panelBox;
+            if (belowSibling && belowSibling.get_parent() === Main.uiGroup)
+                Main.uiGroup.insert_child_below(this._wireframeLayer, belowSibling);
+            else
+                Main.uiGroup.add_child(this._wireframeLayer);
+        }
+
+        const nextTargetActor = targetWindow?.get_compositor_private?.() ?? null;
+        if (wasPeeking && nextTargetActor && this._hiddenActors.has(nextTargetActor))
+            this._restoreHiddenActorForPeek(nextTargetActor, false);
 
         const activeWs = global.workspace_manager.get_active_workspace();
         const actors = global.get_window_actors();
@@ -1108,72 +1265,14 @@ export class AeroPeekManager {
                 continue;
             if (!win.located_on_workspace(activeWs))
                 continue;
-            if (targetWindow && win === targetWindow)
+            if (targetWindow && win === targetWindow) {
+                if (this._hiddenActors.has(actor))
+                    this._restoreHiddenActorForPeek(actor, false);
                 continue;
-
-            const prevOpacity = actor.opacity;
-            let destroyId = 0;
-            try {
-                destroyId = actor.connect('destroy', () => {
-                    this._hiddenActors.delete(actor);
-                });
-            } catch (_e) {
-                destroyId = 0;
             }
-            this._hiddenActors.set(actor, { prevOpacity, destroyId });
-            actor.remove_all_transitions();
-            actor.ease({
-                opacity: 0,
-                duration: 180,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
 
-            // Draw translucent Aero glass wireframe matching window geometry clamped to its monitor work area
-            const rect = win.get_frame_rect();
-            if (rect.width <= 0 || rect.height <= 0)
-                continue;
-            const winMon = getMonitorByIndex(win.get_monitor?.()) ||
-                getMonitorAtPoint(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
-            let wx = rect.x;
-            let wy = rect.y;
-            let ww = rect.width;
-            let wh = rect.height;
-            if (winMon) {
-                const wa = getMonitorWorkArea(winMon, this._settings);
-                const rx1 = Math.max(wa.x, wx);
-                const ry1 = Math.max(wa.y, wy);
-                const rx2 = Math.min(wa.x + wa.width, wx + ww);
-                const ry2 = Math.min(wa.y + wa.height, wy + wh);
-                if (rx2 - rx1 < 16 || ry2 - ry1 < 16)
-                    continue;
-                const clampedWire = clampRectToMonitor(
-                    rx1,
-                    ry1,
-                    rx2 - rx1,
-                    ry2 - ry1,
-                    winMon,
-                    getWorkAreaInsets(winMon, wa)
-                );
-                wx = clampedWire.x;
-                wy = clampedWire.y;
-                ww = clampedWire.width;
-                wh = clampedWire.height;
-            }
-            const wire = new St.Widget({
-                style_class: 'aero7-peek-wireframe',
-                x: wx,
-                y: wy,
-                width: ww,
-                height: wh,
-                opacity: 0,
-                reactive: false,
-            });
-            this._wireframeLayer.add_child(wire);
-            wire.ease({
-                opacity: 255,
-                duration: 180,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
+            if (!this._hiddenActors.has(actor))
+                this._hideWindowActorForPeek(actor, win);
         }
 
         // DWM-06: If peeking a minimized window, overlay a live frosted-frame clone above wireframes
@@ -1196,33 +1295,10 @@ export class AeroPeekManager {
         this._isPeeking = false;
         this._peekTargetWindow = null;
 
-        for (const [actor, entry] of this._hiddenActors.entries()) {
-            try {
-                if (actor && !actor.is_finalized?.()) {
-                    if (entry?.destroyId) {
-                        try {
-                            actor.disconnect(entry.destroyId);
-                        } catch (_e) {
-                            // Ignore disconnect failure during teardown
-                        }
-                    }
-                    const prevOpacity = typeof entry === 'number' ? entry : entry.prevOpacity;
-                    actor.remove_all_transitions();
-                    if (immediate) {
-                        actor.opacity = prevOpacity;
-                    } else {
-                        actor.ease({
-                            opacity: prevOpacity,
-                            duration: 150,
-                            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                        });
-                    }
-                }
-            } catch (_e) {
-                // Actor already destroyed while peeking
-            }
-        }
+        for (const actor of [...this._hiddenActors.keys()])
+            this._restoreHiddenActorForPeek(actor, immediate);
         this._hiddenActors.clear();
+        this._wireframes.clear();
 
         if (this._wireframeLayer) {
             this._wireframeLayer.destroy();

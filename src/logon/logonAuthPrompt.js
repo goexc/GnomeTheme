@@ -625,10 +625,11 @@ export function buildCapsLockBalloon(engine, m) {
         style_class: 'aero7-logon-capslock-balloon',
         layout_manager: new Clutter.BinLayout(),
         width: balloonW,
-        x_align: Clutter.ActorAlign.CENTER,
+        x_align: Clutter.ActorAlign.START,
+        y_align: Clutter.ActorAlign.START,
         visible: false,
         reactive: false,
-        style: `margin-top: ${Math.round(4 * scale)}px; width: ${balloonW}px;`,
+        style: `width: ${balloonW}px;`,
     });
 
     const bgCanvas = new St.DrawingArea({
@@ -747,6 +748,37 @@ export function isCapsLockActive(authPrompt) {
     return Boolean(authPrompt?._capsLockWarningLabel && authPrompt._capsLockWarningLabel.opacity > 127);
 }
 
+function positionFloatingCapsLockBalloon(engine, authPrompt) {
+    const balloon = engine._capsLockBalloon;
+    if (!balloon || balloon.is_finalized?.())
+        return;
+    const anchor = authPrompt?._entryArea || authPrompt?._mainBox || authPrompt;
+    if (!anchor || anchor.is_finalized?.())
+        return;
+    try {
+        const [ax, ay] = anchor.get_transformed_position();
+        const [aw, ah] = anchor.get_transformed_size();
+        if (aw <= 0 || ah <= 0)
+            return;
+        const m = engine._getLayoutMetrics();
+        const scale = m.density / 1.25;
+        const overlayParent = balloon.get_parent?.();
+        let ox = 0;
+        let oy = 0;
+        if (overlayParent && !overlayParent.is_finalized?.()) {
+            const [px, py] = overlayParent.get_transformed_position();
+            ox = px;
+            oy = py;
+        }
+        const bw = balloon.width || Math.round(334 * scale);
+        const x = Math.round(ax - ox + (aw - bw) * 0.5);
+        const y = Math.round(ay - oy + ah + Math.round(4 * scale));
+        balloon.set_position(x, y);
+    } catch (err) {
+        _logOnce('position-capslock-balloon', err, 'Failed to position floating Caps Lock balloon');
+    }
+}
+
 export function syncCapsLockBalloon(engine, authPrompt) {
     if (!engine._capsLockBalloon || engine._capsLockBalloon.is_finalized?.())
         return;
@@ -755,11 +787,15 @@ export function syncCapsLockBalloon(engine, authPrompt) {
         isCapsLockActive(authPrompt)
     );
     engine._capsLockBalloon.visible = show;
-    if (engine._switchUserRow && !engine._switchUserRow.is_finalized?.()) {
-        const m = engine._getLayoutMetrics();
-        const topGap = show ? m.switchGapCapsTop : m.switchGapTop;
-        engine._switchUserRow.set_style?.(`margin-top: ${topGap}px;`);
+    if (show) {
+        positionFloatingCapsLockBalloon(engine, authPrompt);
+        engine._scheduleIdle(() => {
+            if (engine._capsLockBalloon && !engine._capsLockBalloon.is_finalized?.() && engine._capsLockBalloon.visible)
+                positionFloatingCapsLockBalloon(engine, authPrompt);
+        });
     }
+    // Floating overlay balloon: never mutate Switch User row margin so toggling Caps Lock
+    // causes zero vertical shift of the Switch User button.
 }
 
 export function setAuthUiState(engine, authPrompt, nextState, errorText = null) {
@@ -1193,16 +1229,31 @@ export function dressAuthPrompt(engine, dialog, authPrompt, m, styles, forceRebu
         }
     }
 
+    // Mount Caps Lock warning balloon in a dedicated floating overlay layer so toggling
+    // Caps Lock never affects authPrompt vertical layout or shifts the Switch User button.
     engine._capsLockBalloon = buildCapsLockBalloon(engine, m);
-    try {
-        const anchorRow = engine._otherUserFormBox || mainBox;
-        if (anchorRow && anchorRow.get_parent?.() === authPrompt)
-            authPrompt.insert_child_above(engine._capsLockBalloon, anchorRow);
-        else
-            authPrompt.add_child(engine._capsLockBalloon);
-    } catch (err) {
-        _logOnce('insert-capslock-balloon', err, 'Failed to insert Win7 Caps Lock balloon');
+    const capsOverlayParent = engine._resolveOverlayParent(dialog);
+    if (capsOverlayParent && !capsOverlayParent.is_finalized?.()) {
+        const capsOverlay = new St.Widget({
+            style_class: 'aero7-logon-capslock-overlay',
+            layout_manager: new Clutter.FixedLayout(),
+            x: 0,
+            y: 0,
+            x_expand: true,
+            y_expand: true,
+            reactive: false,
+        });
+        capsOverlay.add_child(engine._capsLockBalloon);
+        capsOverlayParent.add_child(capsOverlay);
+        engine._capsLockOverlay = engine._trackInjected(capsOverlay);
+    } else {
         authPrompt.add_child(engine._capsLockBalloon);
+    }
+    if (mainBox && !mainBox.is_finalized?.()) {
+        engine._sub(engine._authPromptSignals, mainBox, 'notify::allocation', () => {
+            if (engine._capsLockBalloon && !engine._capsLockBalloon.is_finalized?.() && engine._capsLockBalloon.visible)
+                positionFloatingCapsLockBalloon(engine, authPrompt);
+        });
     }
 
     try {
@@ -1375,6 +1426,7 @@ export function removeAuthPromptInjections(engine) {
         engine._entryCaretCanvas,
         engine._submitButton,
         engine._capsLockBalloon,
+        engine._capsLockOverlay,
         engine._otherUserFormBox,
         engine._spinnerRow,
         engine._errorBox,
@@ -1400,6 +1452,7 @@ export function removeAuthPromptInjections(engine) {
     engine._entryCaretCanvas = null;
     engine._submitButton = null;
     engine._capsLockBalloon = null;
+    engine._capsLockOverlay = null;
     engine._otherUserFormBox = null;
     engine._otherUserNameEntry = null;
     engine._otherUserPassEntry = null;

@@ -98,7 +98,7 @@ export default class Aero7GlassExtension extends Extension {
             );
             this._desktopMode = new AeroDesktopMode(this._settings, this._startMenu);
             this._desktopMode.enable();
-            this._desktopIcons = new AeroDesktopIcons(this._settings);
+            this._desktopIcons = new AeroDesktopIcons(this._settings, this.path);
             this._desktopIcons.enable();
             this._taskbar = new AeroTaskbar(
                 this._settings,
@@ -113,7 +113,13 @@ export default class Aero7GlassExtension extends Extension {
             this._win7Shortcuts = new AeroWin7Shortcuts(this._settings, this._buildWin7ShortcutCallbacks());
             this._balloonTips = new AeroBalloonTipManager(this._settings);
             this._wallpaperSlideshow = new AeroWallpaperSlideshow(this._settings);
-            this._windowBridge = new AeroShellWindowBridge(() => this._taskbar?._queueRefresh?.());
+            this._windowBridge = new AeroShellWindowBridge(
+                () => this._taskbar?._scheduleRefresh?.(),
+                (win, margins) => this._windowGlass?.setWindowGlassMargins?.(win, margins)
+            );
+            this._windowGlass.setMaximizedChangeCallback(
+                (monIdx, isMax) => this._taskbar?.setMonitorMaximizedState?.(monIdx, isMax)
+            );
 
             this._taskbar.enable();
             this._taskbar.setWindowBridge(this._windowBridge);
@@ -404,7 +410,7 @@ export default class Aero7GlassExtension extends Extension {
                 );
                 this._desktopMode = new AeroDesktopMode(this._settings, this._startMenu);
                 this._desktopMode.enable();
-                this._desktopIcons = new AeroDesktopIcons(this._settings);
+                this._desktopIcons = new AeroDesktopIcons(this._settings, this.path);
                 this._desktopIcons.enable();
                 this._taskbar = new AeroTaskbar(
                     this._settings,
@@ -419,7 +425,13 @@ export default class Aero7GlassExtension extends Extension {
                 this._win7Shortcuts = new AeroWin7Shortcuts(this._settings, this._buildWin7ShortcutCallbacks());
                 this._balloonTips = new AeroBalloonTipManager(this._settings);
                 this._wallpaperSlideshow = new AeroWallpaperSlideshow(this._settings);
-                this._windowBridge = new AeroShellWindowBridge(() => this._taskbar?._queueRefresh?.());
+                this._windowBridge = new AeroShellWindowBridge(
+                    () => this._taskbar?._scheduleRefresh?.(),
+                    (win, margins) => this._windowGlass?.setWindowGlassMargins?.(win, margins)
+                );
+                this._windowGlass.setMaximizedChangeCallback(
+                    (monIdx, isMax) => this._taskbar?.setMonitorMaximizedState?.(monIdx, isMax)
+                );
 
                 this._taskbar.enable();
                 this._taskbar.setWindowBridge(this._windowBridge);

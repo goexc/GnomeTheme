@@ -45,6 +45,14 @@ const SHELL_BRIDGE_IFACE_XML = `
       <arg name="pid" type="i" direction="in"/>
       <arg name="ok" type="b" direction="out"/>
     </method>
+    <method name="SetWindowGlassMargins">
+      <arg name="wm_class_or_title" type="s" direction="in"/>
+      <arg name="top" type="i" direction="in"/>
+      <arg name="right" type="i" direction="in"/>
+      <arg name="bottom" type="i" direction="in"/>
+      <arg name="left" type="i" direction="in"/>
+      <arg name="ok" type="b" direction="out"/>
+    </method>
   </interface>
 </node>`;
 
@@ -76,15 +84,30 @@ function _isControllableWindow(win) {
 }
 
 export class AeroShellWindowBridge {
-    constructor(onSkipTaskbarChanged = null) {
+    constructor(onSkipTaskbarChanged = null, onGlassMarginsChanged = null) {
         this._onSkipTaskbarChanged = typeof onSkipTaskbarChanged === 'function'
             ? onSkipTaskbarChanged
+            : null;
+        this._onGlassMarginsChanged = typeof onGlassMarginsChanged === 'function'
+            ? onGlassMarginsChanged
             : null;
         this._exportedObject = null;
         this._ownNameId = 0;
         this._enabled = false;
         this._destroyed = false;
         this._hiddenWindows = new Map();
+        this._glassMargins = new Map();
+    }
+
+    setGlassMarginsCallback(cb) {
+        this._onGlassMarginsChanged = typeof cb === 'function' ? cb : null;
+    }
+
+    getWindowGlassMargins(win) {
+        if (!win)
+            return null;
+        const rec = this._glassMargins.get(win);
+        return rec ? rec.margins : null;
     }
 
     enable() {
@@ -124,6 +147,7 @@ export class AeroShellWindowBridge {
     _teardown() {
         this._enabled = false;
         this._clearHiddenWindows();
+        this._clearGlassMargins();
         this._unexportObject();
 
         if (this._ownNameId) {
@@ -147,6 +171,33 @@ export class AeroShellWindowBridge {
             }
         }
         this._hiddenWindows.clear();
+    }
+
+    _clearGlassMargins() {
+        for (const [win, rec] of this._glassMargins.entries()) {
+            if (rec?.sigId) {
+                try {
+                    win.disconnect(rec.sigId);
+                } catch (_e) {
+                    // Window may already be finalized
+                }
+            }
+        }
+        this._glassMargins.clear();
+    }
+
+    _untrackGlassMargins(win, disconnectSignal = true) {
+        if (!win || !this._glassMargins.has(win))
+            return;
+        const rec = this._glassMargins.get(win);
+        this._glassMargins.delete(win);
+        if (disconnectSignal && rec?.sigId) {
+            try {
+                win.disconnect(rec.sigId);
+            } catch (_e) {
+                // Ignore disconnect on finalized MetaWindow
+            }
+        }
     }
 
     _trackHiddenWindow(win) {
@@ -195,6 +246,8 @@ export class AeroShellWindowBridge {
                 this._handleSetWindowSkipTaskbar(appIdOrTitle, minimizedHide),
             ActivateWindow: (appIdOrTitle, pid) =>
                 this._handleActivateWindow(appIdOrTitle, pid),
+            SetWindowGlassMargins: (wmClassOrTitle, top, right, bottom, left) =>
+                this._handleSetWindowGlassMargins(wmClassOrTitle, top, right, bottom, left),
         };
 
         try {
@@ -490,6 +543,69 @@ export class AeroShellWindowBridge {
             return true;
         } catch (err) {
             logError(err, '[Aero7-Glass] ShellBridge ActivateWindow failed');
+            return false;
+        }
+    }
+
+    _handleSetWindowGlassMargins(wmClassOrTitle, top, right, bottom, left) {
+        if (this._destroyed || !this._enabled)
+            return false;
+        const win = this._findMatchingWindow(wmClassOrTitle, 0, false);
+        if (!win)
+            return false;
+
+        const clampMargin = (val) => {
+            const n = Math.round(Number(val));
+            if (!Number.isFinite(n))
+                return 0;
+            if (n < 0)
+                return -1;
+            return Math.min(512, n);
+        };
+        const margins = {
+            top: clampMargin(top),
+            right: clampMargin(right),
+            bottom: clampMargin(bottom),
+            left: clampMargin(left),
+        };
+
+        try {
+            const isReset =
+                margins.top === 0 &&
+                margins.right === 0 &&
+                margins.bottom === 0 &&
+                margins.left === 0;
+            if (isReset) {
+                this._untrackGlassMargins(win, true);
+            } else {
+                const existing = this._glassMargins.get(win);
+                if (existing) {
+                    existing.margins = margins;
+                } else {
+                    let sigId = 0;
+                    try {
+                        if (typeof win.connect === 'function') {
+                            sigId = win.connect('unmanaged', () => {
+                                this._untrackGlassMargins(win, false);
+                            });
+                        }
+                    } catch (_e) {
+                        sigId = 0;
+                    }
+                    this._glassMargins.set(win, { margins, sigId });
+                }
+            }
+
+            if (this._onGlassMarginsChanged) {
+                try {
+                    this._onGlassMarginsChanged(win, isReset ? null : margins);
+                } catch (_cbErr) {
+                    // Keep D-Bus call fail-safe
+                }
+            }
+            return true;
+        } catch (err) {
+            logError(err, '[Aero7-Glass] ShellBridge SetWindowGlassMargins failed');
             return false;
         }
     }

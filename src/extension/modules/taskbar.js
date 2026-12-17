@@ -35,6 +35,7 @@ import {
     AeroInputMethodTray,
     createSniIconActor,
 } from './trayExtrasFlyout.js';
+import { computeBatterySpriteFrameIndex } from './shared/trayPowerIme.js';
 import { AeroVolumeFlyout } from './volumeFlyout.js';
 import {
     formatTaskbarDate,
@@ -43,6 +44,7 @@ import {
 } from './i18n.js';
 
 const VALID_COMBINE_MODES = new Set(['always', 'when-full', 'never']);
+const WIN7_TASKBAR_HOVER_DELAY_MS = 380;
 
 export class AeroTaskbar {
     constructor(settings, extensionPath, startMenu, peekManager, flip3d) {
@@ -108,6 +110,8 @@ export class AeroTaskbar {
         this._showTaskbarFlip3d = false;
         this._lastPeekApp = null;
         this._lastPeekKey = null;
+        this._peekHoverTimerId = 0;
+        this._monitorMaximizedStates = new Map();
         this._secondaryBars = [];
         this._startMenuOpen = false;
         this._startMenuMonitorIndex = -1;
@@ -198,6 +202,38 @@ export class AeroTaskbar {
         const orbMeta = orbPrimary
             ? this._measureOrbAsset(orbPrimary.path, Boolean(orbNormalPng))
             : { fillRatio: 0.915, offsetXNorm: 0.0, offsetYNorm: 0.0, isPng: false };
+        const trayVolStates = {
+            muted: load('tray-vol-muted.png'),
+            0: load('tray-vol-0.png'),
+            1: load('tray-vol-1.png'),
+            2: load('tray-vol-2.png'),
+            3: load('tray-vol-3.png'),
+            err: load('tray-vol-err.png'),
+        };
+        const trayNetStates = {
+            wired: load('tray-net-wired.png'),
+            wiredWarn: load('tray-net-wired-warn.png'),
+            wifi0: load('tray-net-wifi-0.png'),
+            wifi1: load('tray-net-wifi-1.png'),
+            wifi2: load('tray-net-wifi-2.png'),
+            wifi3: load('tray-net-wifi-3.png'),
+            wifi4: load('tray-net-wifi-4.png'),
+            wifiWarn: load('tray-net-wifi-warn.png'),
+            wifiOffline: load('tray-net-wifi-offline.png'),
+            offline: load('tray-net-offline.png'),
+            warn: load('tray-net-warn.png'),
+        };
+        const trayBatStates = [];
+        for (let i = 0; i <= 42; i++) {
+            const idxStr = String(i).padStart(2, '0');
+            trayBatStates.push(load(`tray-bat-${idxStr}.png`));
+        }
+        const trayAcStates = {
+            ok: load('tray-ac-ok.png'),
+            err: load('tray-ac-err.png'),
+            warn: load('tray-ac-warn.png'),
+            snooze: load('tray-ac-snooze.png'),
+        };
         return {
             orbNormal: orbPrimary?.icon || null,
             orbHover: load('start-orb-hover.png') || load('start-orb-hover.svg'),
@@ -205,9 +241,13 @@ export class AeroTaskbar {
             orbMeta,
             flip3d: loadPreferPng('flip3d-icon'),
             trayChevron: loadPreferPng('tray-chevron-up'),
-            trayActionCenter: loadPreferPng('tray-action-center'),
-            trayNetwork: loadPreferPng('tray-network'),
-            trayVolume: loadPreferPng('tray-volume'),
+            trayActionCenter: trayAcStates.ok || loadPreferPng('tray-action-center'),
+            trayNetwork: trayNetStates.wired || loadPreferPng('tray-network'),
+            trayVolume: trayVolStates[3] || loadPreferPng('tray-volume'),
+            trayVolStates,
+            trayNetStates,
+            trayBatStates,
+            trayAcStates,
         };
     }
 
@@ -781,7 +821,69 @@ export class AeroTaskbar {
 
     setWindowBridge(bridge) {
         this._windowBridge = bridge || null;
-        this._queueRefresh?.();
+        this._scheduleRefresh?.();
+    }
+
+    setMonitorMaximizedState(monitorIndex, isMaximized) {
+        if (this._destroyed)
+            return;
+        const idx = Number.isInteger(monitorIndex)
+            ? monitorIndex
+            : (Main.layoutManager.primaryMonitor?.index ?? 0);
+        const flag = Boolean(isMaximized);
+        if (this._monitorMaximizedStates.get(idx) === flag)
+            return;
+        this._monitorMaximizedStates.set(idx, flag);
+
+        const primaryIdx = Main.layoutManager.primaryMonitor?.index ?? 0;
+        if (idx === primaryIdx && this._glassBackdrop)
+            this._glassBackdrop.updateGlass({ maximized: flag });
+
+        for (const sec of this._secondaryBars) {
+            if (sec.monitorIndex === idx && sec.glassBackdrop)
+                sec.glassBackdrop.updateGlass({ maximized: flag });
+        }
+    }
+
+    _syncMaximizedBackdropStates() {
+        if (this._destroyed)
+            return;
+        const maxByMon = new Map();
+        const monitors = getAllMonitors();
+        for (const mon of monitors) {
+            if (mon && Number.isInteger(mon.index))
+                maxByMon.set(mon.index, false);
+        }
+        try {
+            const ws = global.workspace_manager?.get_active_workspace?.();
+            if (ws && !Main.overview?.visible) {
+                for (const win of ws.list_windows()) {
+                    if (!win || win.minimized || win.skip_taskbar || win.is_below?.() || win.is_fullscreen?.())
+                        continue;
+                    const wType = win.get_window_type?.();
+                    if (wType !== Meta.WindowType.NORMAL && wType !== Meta.WindowType.DIALOG)
+                        continue;
+                    if (win.maximized_horizontally && win.maximized_vertically) {
+                        const monIdx = typeof win.get_monitor === 'function' ? win.get_monitor() : 0;
+                        if (monIdx >= 0)
+                            maxByMon.set(monIdx, true);
+                    }
+                }
+            }
+        } catch (_e) {
+            // Keep existing maximized state if workspace query fails
+        }
+        for (const [monIdx, isMax] of maxByMon.entries())
+            this.setMonitorMaximizedState(monIdx, isMax);
+    }
+
+    _cancelPeekHoverTimer() {
+        if (this._peekHoverTimerId) {
+            try {
+                GLib.Source.remove(this._peekHoverTimerId);
+            } catch (_e) { /* ignore */ }
+            this._peekHoverTimerId = 0;
+        }
     }
 
     _isWindowHiddenFromTaskbar(win) {
@@ -927,7 +1029,8 @@ export class AeroTaskbar {
             const bgGroup = Main.layoutManager?._backgroundGroup;
             if (!bgGroup || bgGroup.is_finalized?.())
                 return null;
-            const barRelY = Math.max(0, monitor.height - barH);
+            const isTop = this._getTaskbarPosition() === 'top';
+            const barRelY = isTop ? 0 : Math.max(0, monitor.height - barH);
             if (Number.isInteger(monitor.index)) {
                 const monBg = bgGroup.get_child_at_index?.(monitor.index);
                 if (monBg && !monBg.is_finalized?.()) {
@@ -970,7 +1073,9 @@ export class AeroTaskbar {
             const ws = global.workspace_manager?.get_active_workspace?.();
             if (!ws)
                 return true;
+            const isTop = this._getTaskbarPosition() === 'top';
             const barTop = monitor.y + monitor.height - barH - 8;
+            const barBottom = monitor.y + barH + 8;
             const monLeft = monitor.x;
             const monRight = monitor.x + monitor.width;
             for (const win of ws.list_windows()) {
@@ -985,7 +1090,7 @@ export class AeroTaskbar {
                 if (!fr || fr.width <= 0 || fr.height <= 0)
                     continue;
                 const horizOverlap = fr.x < monRight && (fr.x + fr.width) > monLeft;
-                if (horizOverlap && (fr.y + fr.height) >= barTop)
+                if (horizOverlap && (isTop ? fr.y <= barBottom : (fr.y + fr.height) >= barTop))
                     return true;
             }
             return false;
@@ -997,6 +1102,7 @@ export class AeroTaskbar {
     _syncStaticBackdrops() {
         if (this._destroyed)
             return;
+        this._syncMaximizedBackdropStates();
         const canStatic = this._isGlassTransparent() && this._settings.get_int('blur-radius') > 0;
         const primary = Main.layoutManager.primaryMonitor;
         if (this._glassBackdrop && primary) {
@@ -1101,10 +1207,11 @@ export class AeroTaskbar {
         this._glassBackdrop = createGlassBackdrop({
             styleClass: 'aero7-taskbar-glass',
             blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.92,
+            brightness: 1.0,
             tintHex: this._settings.get_string('glass-tint-color'),
             opacity: this._settings.get_double('glass-opacity'),
             streakIntensity: this._settings.get_double('streak-intensity'),
+            maximized: Boolean(this._monitorMaximizedStates.get(monitor?.index ?? 0)),
             glossSplit: 0.45,
             rimStrength: 0.76,
             transparent: this._isGlassTransparent(),
@@ -1637,10 +1744,11 @@ export class AeroTaskbar {
         const glassBackdrop = createGlassBackdrop({
             styleClass: 'aero7-taskbar-glass',
             blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.92,
+            brightness: 1.0,
             tintHex: this._settings.get_string('glass-tint-color'),
             opacity: this._settings.get_double('glass-opacity'),
             streakIntensity: this._settings.get_double('streak-intensity'),
+            maximized: Boolean(this._monitorMaximizedStates.get(monIndex)),
             glossSplit: 0.45,
             rimStrength: 0.76,
             transparent: this._isGlassTransparent(),
@@ -2960,6 +3068,7 @@ export class AeroTaskbar {
             return winsChanged || widthChanged;
         };
 
+        let wasPeekOpenOnPress = false;
         container.connect('enter-event', (_actor, event) => {
             if (!isCanvasUsable())
                 return Clutter.EVENT_PROPAGATE;
@@ -2971,16 +3080,36 @@ export class AeroTaskbar {
             lastPaintedX = pointerX;
             syncHotTrackVisibility();
             tileCanvas.queue_repaint();
+            this._cancelPeekHoverTimer();
             if (state.isRunning) {
                 const peekKey = `${monitor?.index ?? 0}:${itemKey}`;
-                if (this._lastPeekApp === app && this._lastPeekKey !== peekKey)
-                    this._peekManager.hideThumbnailsImmediate();
-                this._lastPeekApp = app;
-                this._lastPeekKey = peekKey;
-                this._peekManager.showForApp(app, container, {
-                    monitorIndex: filterMonitorIndex !== null ? filterMonitorIndex : monitor?.index,
-                    windows: state.wins,
-                });
+                const openPeekNow = () => {
+                    if (!alive || this._destroyed || !hoverActive || !state.isRunning)
+                        return;
+                    if (this._lastPeekApp === app && this._lastPeekKey !== peekKey)
+                        this._peekManager.hideThumbnailsImmediate();
+                    this._lastPeekApp = app;
+                    this._lastPeekKey = peekKey;
+                    this._peekManager.showForApp(app, container, {
+                        monitorIndex: filterMonitorIndex !== null ? filterMonitorIndex : monitor?.index,
+                        windows: state.wins,
+                    });
+                };
+                // Authentic Win7 taskbar hover timing: 0ms when switching between already-open Peek groups,
+                // 380ms initial dwell delay before popping up from idle.
+                if (this._peekManager.isPopupVisible) {
+                    openPeekNow();
+                } else {
+                    this._peekHoverTimerId = GLib.timeout_add(
+                        GLib.PRIORITY_DEFAULT,
+                        WIN7_TASKBAR_HOVER_DELAY_MS,
+                        () => {
+                            this._peekHoverTimerId = 0;
+                            openPeekNow();
+                            return GLib.SOURCE_REMOVE;
+                        }
+                    );
+                }
             }
             return Clutter.EVENT_PROPAGATE;
         });
@@ -3023,6 +3152,7 @@ export class AeroTaskbar {
         container.connect('leave-event', () => {
             hoverActive = false;
             lastPaintedX = -9999;
+            this._cancelPeekHoverTimer();
             syncHotTrackVisibility();
             if (isCanvasUsable() && tileCanvas && !tileCanvas.is_finalized?.()) {
                 try {
@@ -3041,8 +3171,11 @@ export class AeroTaskbar {
 
         container.connect('button-press-event', (_actor, event) => {
             const btn = event.get_button();
+            this._cancelPeekHoverTimer();
             this._startMenu.close();
             this._closeFlyout();
+            const peekKey = `${monitor?.index ?? 0}:${itemKey}`;
+            wasPeekOpenOnPress = Boolean(this._peekManager.isPopupVisible && this._lastPeekKey === peekKey);
             this._lastPeekApp = null;
             this._lastPeekKey = null;
             this._peekManager.hideThumbnailsImmediate();
@@ -3100,10 +3233,24 @@ export class AeroTaskbar {
                 else
                     Main.activateWindow(w);
             } else {
-                const activeIdx = curWins.findIndex(w => w.has_focus());
-                const nextWin = curWins[(activeIdx + 1) % curWins.length];
-                Main.activateWindow(nextWin);
+                const ctrlHeld = Boolean(event.get_state?.() & Clutter.ModifierType.CONTROL_MASK);
+                if (ctrlHeld) {
+                    // Authentic Win7 Ctrl+Click: cycle straight through group windows
+                    const activeIdx = curWins.findIndex(w => w.has_focus());
+                    const nextWin = curWins[(activeIdx + 1) % curWins.length];
+                    Main.activateWindow(nextWin);
+                } else if (!wasPeekOpenOnPress) {
+                    // Authentic Win7 multi-window click: toggle Aero Peek thumbnail strip
+                    const peekKey = `${monitor?.index ?? 0}:${itemKey}`;
+                    this._lastPeekApp = app;
+                    this._lastPeekKey = peekKey;
+                    this._peekManager.showForApp(app, container, {
+                        monitorIndex: filterMonitorIndex !== null ? filterMonitorIndex : monitor?.index,
+                        windows: curWins,
+                    });
+                }
             }
+            wasPeekOpenOnPress = false;
             return Clutter.EVENT_STOP;
         });
 
@@ -3183,6 +3330,18 @@ export class AeroTaskbar {
         }
     }
 
+    _applyTrayIcon(iconWidget, gicon, fallbackSymbolic) {
+        if (!iconWidget || iconWidget.is_finalized?.())
+            return;
+        if (gicon) {
+            iconWidget.icon_name = null;
+            iconWidget.gicon = gicon;
+        } else {
+            iconWidget.gicon = null;
+            iconWidget.icon_name = fallbackSymbolic;
+        }
+    }
+
     _updateVolumeTrayState(state) {
         if (this._destroyed || !state)
             return;
@@ -3192,16 +3351,30 @@ export class AeroTaskbar {
             else
                 this._volBtn.remove_style_class_name('aero7-tray-muted');
         }
-        // Only swap symbolic icon when no custom BYOA/Aero PNG gicon is active
-        if (this._volIcon && !this._assets.trayVolume) {
-            if (!state.available || state.muted || state.volume <= 0)
-                this._volIcon.icon_name = 'audio-volume-muted-symbolic';
-            else if (state.volume < 34)
-                this._volIcon.icon_name = 'audio-volume-low-symbolic';
-            else if (state.volume < 68)
-                this._volIcon.icon_name = 'audio-volume-medium-symbolic';
-            else
-                this._volIcon.icon_name = 'audio-volume-high-symbolic';
+        if (this._volIcon) {
+            const vs = this._assets.trayVolStates || {};
+            let sprite = null;
+            let sym = 'audio-volume-high-symbolic';
+            if (!state.available) {
+                sprite = vs.err || vs.muted || null;
+                sym = 'audio-volume-muted-symbolic';
+            } else if (state.muted) {
+                sprite = vs.muted || null;
+                sym = 'audio-volume-muted-symbolic';
+            } else if (state.volume <= 0) {
+                sprite = vs[0] || vs.muted || null;
+                sym = 'audio-volume-muted-symbolic';
+            } else if (state.volume < 34) {
+                sprite = vs[1] || this._assets.trayVolume || null;
+                sym = 'audio-volume-low-symbolic';
+            } else if (state.volume < 68) {
+                sprite = vs[2] || this._assets.trayVolume || null;
+                sym = 'audio-volume-medium-symbolic';
+            } else {
+                sprite = vs[3] || this._assets.trayVolume || null;
+                sym = 'audio-volume-high-symbolic';
+            }
+            this._applyTrayIcon(this._volIcon, sprite, sym);
         }
     }
 
@@ -3214,27 +3387,46 @@ export class AeroTaskbar {
             else
                 this._netBtn.remove_style_class_name('aero7-tray-offline');
         }
-        if (this._netIcon && !this._assets.trayNetwork) {
-            if (!state.available || !state.connected)
-                this._netIcon.icon_name = 'network-offline-symbolic';
-            else if (state.wired)
-                this._netIcon.icon_name = 'network-wired-symbolic';
-            else if (state.signal >= 75)
-                this._netIcon.icon_name = 'network-wireless-signal-excellent-symbolic';
-            else if (state.signal >= 50)
-                this._netIcon.icon_name = 'network-wireless-signal-good-symbolic';
-            else if (state.signal >= 25)
-                this._netIcon.icon_name = 'network-wireless-signal-ok-symbolic';
-            else
-                this._netIcon.icon_name = 'network-wireless-signal-weak-symbolic';
+        if (this._netIcon) {
+            const ns = this._assets.trayNetStates || {};
+            let sprite = null;
+            let sym = 'network-offline-symbolic';
+            if (!state.available || !state.connected) {
+                sprite = ns.offline || ns.wifiOffline || null;
+                sym = 'network-offline-symbolic';
+            } else if (state.wired) {
+                sprite = state.limited
+                    ? (ns.wiredWarn || ns.warn || ns.wired || this._assets.trayNetwork || null)
+                    : (ns.wired || this._assets.trayNetwork || null);
+                sym = 'network-wired-symbolic';
+            } else if (state.limited) {
+                sprite = ns.wifiWarn || ns.warn || ns.wifi2 || this._assets.trayNetwork || null;
+                sym = 'network-wireless-acquiring-symbolic';
+            } else if (state.signal >= 80) {
+                sprite = ns.wifi4 || this._assets.trayNetwork || null;
+                sym = 'network-wireless-signal-excellent-symbolic';
+            } else if (state.signal >= 60) {
+                sprite = ns.wifi3 || this._assets.trayNetwork || null;
+                sym = 'network-wireless-signal-good-symbolic';
+            } else if (state.signal >= 40) {
+                sprite = ns.wifi2 || this._assets.trayNetwork || null;
+                sym = 'network-wireless-signal-ok-symbolic';
+            } else if (state.signal >= 20) {
+                sprite = ns.wifi1 || this._assets.trayNetwork || null;
+                sym = 'network-wireless-signal-weak-symbolic';
+            } else {
+                sprite = ns.wifi0 || this._assets.trayNetwork || null;
+                sym = 'network-wireless-signal-none-symbolic';
+            }
+            this._applyTrayIcon(this._netIcon, sprite, sym);
         }
     }
 
     _updateActionCenterTrayState(state) {
         if (this._destroyed || !state)
             return;
+        const count = Number(state.count) || 0;
         if (this._actionBadge) {
-            const count = Number(state.count) || 0;
             this._actionBadge.text = count > 9 ? '9+' : String(count);
             this._actionBadge.visible = count > 0;
         }
@@ -3243,6 +3435,19 @@ export class AeroTaskbar {
                 this._actionBtn.add_style_class_name('aero7-tray-dnd');
             else
                 this._actionBtn.remove_style_class_name('aero7-tray-dnd');
+        }
+        if (this._actionIcon) {
+            const acs = this._assets.trayAcStates || {};
+            let sprite = null;
+            if (state.dnd)
+                sprite = acs.snooze || acs.ok || this._assets.trayActionCenter || null;
+            else if (Number(state.criticalCount) > 0)
+                sprite = acs.err || acs.warn || acs.ok || this._assets.trayActionCenter || null;
+            else if (count > 0)
+                sprite = acs.warn || acs.ok || this._assets.trayActionCenter || null;
+            else
+                sprite = acs.ok || this._assets.trayActionCenter || null;
+            this._applyTrayIcon(this._actionIcon, sprite, 'emblem-important-symbolic');
         }
     }
 
@@ -3261,8 +3466,18 @@ export class AeroTaskbar {
             if (state.hasBattery)
                 this._batteryBtn.accessible_name = `${state.percent}% (${state.status})`;
         }
-        if (this._batteryIcon && state.hasBattery && state.iconName)
-            this._batteryIcon.icon_name = state.iconName;
+        if (this._batteryIcon && state.hasBattery) {
+            const frames = this._assets.trayBatStates || [];
+            const frameIdx = Number.isInteger(state.spriteFrame)
+                ? state.spriteFrame
+                : computeBatterySpriteFrameIndex(state);
+            const sprite = (frameIdx >= 0 && frameIdx < frames.length) ? frames[frameIdx] : null;
+            this._applyTrayIcon(
+                this._batteryIcon,
+                sprite,
+                state.iconName || 'battery-level-100-charged-symbolic'
+            );
+        }
         if (visChanged && this._combineMode !== 'always')
             this._scheduleRefresh();
     }
@@ -3630,6 +3845,8 @@ export class AeroTaskbar {
             GLib.Source.remove(this._staticBackdropTimerId);
             this._staticBackdropTimerId = 0;
         }
+        this._cancelPeekHoverTimer();
+        this._monitorMaximizedStates.clear();
         this._dragActive = false;
 
         if (this._panelVisSignalId) {

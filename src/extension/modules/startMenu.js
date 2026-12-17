@@ -886,7 +886,7 @@ export class AeroStartMenu {
         this._glassBackdrop = createGlassBackdrop({
             styleClass: 'aero7-start-glass-backdrop',
             blurRadius: this._settings.get_int('blur-radius'),
-            brightness: 0.98,
+            brightness: 1.0,
             tintHex: this._settings.get_string('glass-tint-color'),
             opacity: Math.min(0.68, this._settings.get_double('glass-opacity') + 0.02),
             streakIntensity: this._settings.get_double('streak-intensity'),
@@ -1634,26 +1634,50 @@ export class AeroStartMenu {
         this._pooledTotalH = totalH;
         this._pooledMenuW = menuW;
 
+        let taskbarPos = 'bottom';
+        try {
+            taskbarPos = this._settings?.get_string('taskbar-position') || 'bottom';
+        } catch (_e) {
+            taskbarPos = 'bottom';
+        }
+        const isTopBar = taskbarPos === 'top';
+        const menuY = isTopBar
+            ? monitor.y + barH
+            : monitor.y + Math.max(0, monitor.height - barH - totalH);
+
         this._menuRoot.set_size(menuW, totalH);
-        this._menuRoot.set_position(monitor.x, monitor.y + Math.max(0, monitor.height - barH - totalH));
-        // Strictly clip at bottom edge (y2 = -18 + totalH + 18 === totalH === monitor.height - barH)
-        // so zero drop-shadow or glass pixels can ever overlap the taskbar below, while preserving
-        // the floating avatar shadow above y=0 and right-edge halo
-        this._menuRoot.set_clip(-4, -18, menuW + 32, totalH + 18);
+        this._menuRoot.set_position(monitor.x, menuY);
+        // Strictly clip at taskbar seam so zero drop-shadow or glass pixels overlap the taskbar,
+        // while preserving the floating avatar shadow and right-edge halo
+        if (isTopBar)
+            this._menuRoot.set_clip(-4, 0, menuW + 32, totalH + 18);
+        else
+            this._menuRoot.set_clip(-4, -18, menuW + 32, totalH + 18);
 
         this._activateMenuSession(monitor);
     }
 
     _activatePooledMenu(monitor, metrics) {
         const barH = monitorHasTaskbar(monitor, this._settings) ? metrics.taskbarHeight : 0;
+        let taskbarPos = 'bottom';
+        try {
+            taskbarPos = this._settings?.get_string('taskbar-position') || 'bottom';
+        } catch (_e) {
+            taskbarPos = 'bottom';
+        }
+        const isTopBar = taskbarPos === 'top';
         const stageW = Math.max(global.stage.width || 0, monitor.x + monitor.width);
         const stageH = Math.max(global.stage.height || 0, monitor.y + monitor.height);
         this._modalLayer.set_size(stageW, stageH);
         this._overlay?.set_size(stageW, stageH);
-        this._menuRoot.set_position(
-            monitor.x,
-            monitor.y + Math.max(0, monitor.height - barH - this._pooledTotalH)
-        );
+        const menuY = isTopBar
+            ? monitor.y + barH
+            : monitor.y + Math.max(0, monitor.height - barH - this._pooledTotalH);
+        this._menuRoot.set_position(monitor.x, menuY);
+        if (isTopBar)
+            this._menuRoot.set_clip(-4, 0, this._pooledMenuW + 32, this._pooledTotalH + 18);
+        else
+            this._menuRoot.set_clip(-4, -18, this._pooledMenuW + 32, this._pooledTotalH + 18);
         if (this._allProgLbl)
             this._allProgLbl.text = this._t('start.allPrograms');
         if (this._searchEntry && this._searchEntry.get_text() !== '')

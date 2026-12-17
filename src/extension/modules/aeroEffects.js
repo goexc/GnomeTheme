@@ -103,7 +103,9 @@ export class AeroEffectsManager {
 
     _startShakeWatch(win) {
         this._stopShakeWatch();
-        let lastX = win.get_frame_rect().x;
+        const initRect = win.get_frame_rect();
+        let lastX = initRect.x;
+        let lastY = initRect.y;
         let lastDir = 0;
         const reversals = [];
         let cooldownUntil = 0;
@@ -123,10 +125,14 @@ export class AeroEffectsManager {
                 return GLib.SOURCE_REMOVE;
             }
             const now = GLib.get_monotonic_time() / 1000; // ms
-            const curX = win.get_frame_rect().x;
+            const curRect = win.get_frame_rect();
+            const curX = curRect.x;
+            const curY = curRect.y;
             const dx = curX - lastX;
+            const dy = curY - lastY;
 
-            if (Math.abs(dx) >= thresholdPx) {
+            // Win7 Aero Shake guard: require horizontal motion dominance (|dx| > 2 * |dy|)
+            if (Math.abs(dx) >= thresholdPx && Math.abs(dx) > 2 * Math.abs(dy)) {
                 const dir = dx > 0 ? 1 : -1;
                 if (lastDir !== 0 && dir !== lastDir) {
                     reversals.push(now);
@@ -141,6 +147,12 @@ export class AeroEffectsManager {
                 }
                 lastDir = dir;
                 lastX = curX;
+                lastY = curY;
+            } else if (Math.abs(dy) >= thresholdPx * 1.5) {
+                // Vertical drag resets baseline so non-horizontal drags never accumulate false shakes
+                lastDir = 0;
+                lastX = curX;
+                lastY = curY;
             }
             return GLib.SOURCE_CONTINUE;
         });
@@ -515,17 +527,29 @@ export class AeroEffectsManager {
 
             try {
                 const restorePivot = this._captureRestorePivot(actor);
-                actor.set_pivot_point(0.5, 0.5);
-                actor.scale_x = 0.95;
-                actor.scale_y = 0.95;
+                const openPivot = new Graphene.Point({ x: 0.5, y: 1.0 });
+                if (typeof actor.set_pivot_point === 'function')
+                    actor.set_pivot_point(openPivot.x, openPivot.y);
+                else
+                    actor.pivot_point = openPivot;
+                actor.scale_x = 0.94;
+                actor.scale_y = 0.94;
+                actor.rotation_angle_x = 6.0;
                 actor.opacity = 12;
                 actor.ease({
                     scale_x: 1.0,
                     scale_y: 1.0,
+                    rotation_angle_x: 0.0,
                     opacity: 255,
                     duration: 190,
                     mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                    onStopped: restorePivot,
+                    onStopped: () => {
+                        try {
+                            if (actor && !actor.is_finalized?.())
+                                actor.rotation_angle_x = 0.0;
+                        } catch (_e) { /* ignore */ }
+                        restorePivot();
+                    },
                 });
             } catch (_e) {
                 // Keep window animation strictly fail-safe
@@ -542,14 +566,25 @@ export class AeroEffectsManager {
 
             try {
                 const restorePivot = this._captureRestorePivot(actor);
-                actor.set_pivot_point(0.5, 0.5);
+                const closePivot = new Graphene.Point({ x: 0.5, y: 1.0 });
+                if (typeof actor.set_pivot_point === 'function')
+                    actor.set_pivot_point(closePivot.x, closePivot.y);
+                else
+                    actor.pivot_point = closePivot;
                 actor.ease({
-                    scale_x: 0.94,
-                    scale_y: 0.94,
+                    scale_x: 0.93,
+                    scale_y: 0.93,
+                    rotation_angle_x: -7.5,
                     opacity: 0,
                     duration: 155,
                     mode: Clutter.AnimationMode.EASE_IN_CUBIC,
-                    onStopped: restorePivot,
+                    onStopped: () => {
+                        try {
+                            if (actor && !actor.is_finalized?.())
+                                actor.rotation_angle_x = 0.0;
+                        } catch (_e) { /* ignore */ }
+                        restorePivot();
+                    },
                 });
             } catch (_e) {
                 // Keep close animation strictly fail-safe

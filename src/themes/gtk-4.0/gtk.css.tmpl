@@ -61,8 +61,8 @@ window.desktop-window .grid-item:selected {
 /* =========================================================================
    1. WINDOW FRAME: 7px CRYSTAL GLASS OUTER BEZEL + 53px TRANSLUCENT TOP CUTOUT (ADR-0003 Win7 125% @ 100% Scale)
    ========================================================================= */
-window.csd:not(.desktop-window),
-window.background.csd:not(.desktop-window) {
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window),
+window.background.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) {
   border-radius: {{metrics.window_radius_outer}} {{metrics.window_radius_outer}} {{metrics.window_radius_bottom}} {{metrics.window_radius_bottom}};
   border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
   padding: 0 {{metrics.window_bezel_width}} {{metrics.window_bezel_width}} {{metrics.window_bezel_width}};
@@ -80,8 +80,8 @@ window.background.csd:not(.desktop-window) {
   color: {{colors.text_primary}};
 }
 
-window.csd:not(.desktop-window):backdrop,
-window.background.csd:not(.desktop-window):backdrop {
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop,
+window.background.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop {
   border-color: {{colors.window_frame_border_inactive}};
   background-image: linear-gradient(
     to bottom,
@@ -95,12 +95,38 @@ window.background.csd:not(.desktop-window):backdrop {
     {{colors.window_shadow_inactive}};
 }
 
-window.csd.maximized:not(.desktop-window),
-window.csd.tiled:not(.desktop-window),
-window.csd.fullscreen:not(.desktop-window) {
+window.csd.maximized:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window),
+window.csd.fullscreen:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) {
   border-radius: 0;
   padding: 0;
   border: none;
+}
+
+/* Distinguish snapped/tiled windows from maximized: keep crisp Win7 glass bevel on interior edges */
+window.csd.tiled:not(.maximized):not(.fullscreen):not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) {
+  border-radius: 0;
+  padding: 0 2px 2px 2px;
+  border: {{metrics.glass_border_outer}} solid {{colors.window_frame_border_active}};
+  box-shadow: inset 0 0 0 {{metrics.glass_border_inner}} {{colors.window_frame_inner_bevel}};
+}
+
+window.csd.tiled-left:not(.maximized):not(.fullscreen):not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) {
+  border-left-width: 0;
+  padding-left: 0;
+}
+
+window.csd.tiled-right:not(.maximized):not(.fullscreen):not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) {
+  border-right-width: 0;
+  padding-right: 0;
+}
+
+window.csd.tiled-top:not(.maximized):not(.fullscreen):not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) {
+  border-top-width: 0;
+}
+
+window.csd.tiled-bottom:not(.maximized):not(.fullscreen):not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) {
+  border-bottom-width: 0;
+  padding-bottom: 0;
 }
 
 /* Crisp etched inner frame & SOLID OPAQUE client interior:
@@ -110,7 +136,7 @@ window.csd.fullscreen:not(.desktop-window) {
    - Libadwaita AdwWindow / AdwApplicationWindow place their headerbar INSIDE a full-height
      root container (dialog-host / toolbarview / overlay-split-view / etc.), so only those
      full-height containers keep the top 43px translucent glass cutout. */
-window.csd:not(.desktop-window) > *:not(headerbar):not(.titlebar):not(nothing):not(dialog-host):not(toolbarview):not(toastoverlay):not(overlay-split-view):not(navigation-split-view):not(navigation-view):not(breakpointbin):not(leaflet):not(flap) {
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > *:not(headerbar):not(.titlebar):not(nothing):not(dialog-host):not(toolbarview):not(toastoverlay):not(overlay-split-view):not(navigation-split-view):not(navigation-view):not(breakpointbin):not(leaflet):not(flap) {
   border-radius: 0 0 {{metrics.window_radius_inner}} {{metrics.window_radius_inner}};
   border: 1px solid {{colors.dialog_inner_border}};
   border-top: none;
@@ -119,28 +145,32 @@ window.csd:not(.desktop-window) > *:not(headerbar):not(.titlebar):not(nothing):n
   background-image: none;
 }
 
-window.csd:not(.desktop-window):backdrop > *:not(headerbar):not(.titlebar):not(nothing):not(dialog-host):not(toolbarview):not(toastoverlay):not(overlay-split-view):not(navigation-split-view):not(navigation-view):not(breakpointbin):not(leaflet):not(flap) {
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > *:not(headerbar):not(.titlebar):not(nothing):not(dialog-host):not(toolbarview):not(toastoverlay):not(overlay-split-view):not(navigation-split-view):not(navigation-view):not(breakpointbin):not(leaflet):not(flap) {
   border-color: {{colors.window_frame_border_inactive}};
   box-shadow: 0 0 0 1px {{colors.window_client_outer_halo_backdrop}};
 }
 
-window.csd.maximized:not(.desktop-window) > *,
-window.csd.tiled:not(.desktop-window) > *,
-window.csd.fullscreen:not(.desktop-window) > * {
+window.csd.maximized:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > *,
+window.csd.fullscreen:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > * {
   border-radius: 0;
   border: none;
   box-shadow: none;
 }
 
-window.csd:not(.desktop-window) > dialog-host,
-window.csd:not(.desktop-window) > toolbarview,
-window.csd:not(.desktop-window) > toastoverlay,
-window.csd:not(.desktop-window) > overlay-split-view,
-window.csd:not(.desktop-window) > navigation-split-view,
-window.csd:not(.desktop-window) > navigation-view,
-window.csd:not(.desktop-window) > breakpointbin,
-window.csd:not(.desktop-window) > leaflet,
-window.csd:not(.desktop-window) > flap {
+window.csd.tiled:not(.maximized):not(.fullscreen):not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > * {
+  border-radius: 0;
+  box-shadow: 0 0 0 1px {{colors.window_client_outer_halo}};
+}
+
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > dialog-host,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > toolbarview,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > toastoverlay,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > overlay-split-view,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > navigation-split-view,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > navigation-view,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > breakpointbin,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > leaflet,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) > flap {
   border-radius: 4px 4px {{metrics.window_radius_inner}} {{metrics.window_radius_inner}};
   box-shadow: 0 0 0 1px {{colors.window_client_outer_halo}};
   background-color: transparent;
@@ -153,22 +183,22 @@ window.csd:not(.desktop-window) > flap {
   );
 }
 
-window.csd:not(.desktop-window):backdrop > dialog-host,
-window.csd:not(.desktop-window):backdrop > toolbarview,
-window.csd:not(.desktop-window):backdrop > toastoverlay,
-window.csd:not(.desktop-window):backdrop > overlay-split-view,
-window.csd:not(.desktop-window):backdrop > navigation-split-view,
-window.csd:not(.desktop-window):backdrop > navigation-view,
-window.csd:not(.desktop-window):backdrop > breakpointbin,
-window.csd:not(.desktop-window):backdrop > leaflet,
-window.csd:not(.desktop-window):backdrop > flap {
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > dialog-host,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > toolbarview,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > toastoverlay,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > overlay-split-view,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > navigation-split-view,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > navigation-view,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > breakpointbin,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > leaflet,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window):backdrop > flap {
   box-shadow: 0 0 0 1px {{colors.window_client_outer_halo_backdrop}};
 }
 
 /* Nested content stacks/pages already sit BELOW the 43px headerbar: give them solid opaque Win7 dialog surface (no second 43px cutout!) */
-window.csd:not(.desktop-window) toolbarview > stack,
-window.csd:not(.desktop-window) preferencespage,
-window.csd:not(.desktop-window) preferencespage > scrolledwindow {
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) toolbarview > stack,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) preferencespage,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) preferencespage > scrolledwindow {
   background-color: {{colors.window_client_bg}};
   background-image: none;
 }
@@ -196,8 +226,8 @@ window.nautilus-window tabview {
   background-image: none;
 }
 
-window.csd:not(.desktop-window) .sidebar-pane,
-window.csd:not(.desktop-window) .content-pane {
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) .sidebar-pane,
+window.csd:not(.desktop-window):not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) .content-pane {
   border-bottom: 1px solid rgba(56, 94, 134, 0.45);
 }
 
@@ -260,6 +290,7 @@ headerbar,
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.88),
     inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+  transition: background-image 225ms ease-out, border-color 225ms ease-out;
 }
 
 /* Neutralize libadwaita's asymmetric windowhandle (3px top) & box (6px/7px) padding */
@@ -331,6 +362,43 @@ window.csd.fullscreen overlay-split-view headerbar {
   border-radius: 0;
 }
 
+/* Authentic Windows 7 Maximized Window Dark-Glass Headerbar Transition */
+window.maximized:not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) headerbar,
+window.csd.maximized:not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) headerbar,
+window.maximized:not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) .titlebar:not(headerbar) {
+  border-radius: 0;
+  border-bottom-color: rgba(14, 28, 46, 0.86);
+  color: {{colors.text_on_glass}};
+  background-image: linear-gradient(
+    to bottom,
+    rgba(24, 46, 74, 0.72) 0%,
+    rgba(16, 36, 60, 0.78) 47%,
+    rgba(10, 24, 44, 0.84) 50%,
+    rgba(18, 38, 66, 0.76) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16);
+}
+
+window.maximized:not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) headerbar .title,
+window.maximized:not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) headerbar windowtitle .title {
+  color: {{colors.text_on_glass}};
+  text-shadow: 0 0 6px rgba(0, 12, 28, 0.88), 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+window.maximized:not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) headerbar:backdrop,
+window.csd.maximized:not(.wg-window):not(.wg-dialog):not(.wg-search-window):not(.wg-quickstart-window) headerbar:backdrop {
+  color: rgba(232, 240, 248, 0.88);
+  border-bottom-color: rgba(44, 62, 82, 0.65);
+  background-image: linear-gradient(
+    to bottom,
+    rgba(52, 66, 84, 0.64) 0%,
+    rgba(38, 52, 68, 0.70) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
 headerbar:backdrop,
 .titlebar:not(headerbar):backdrop {
   color: {{colors.headerbar_fg_backdrop}};
@@ -391,7 +459,8 @@ windowcontrols > button {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.82),
     inset 0 -1px 0 rgba(255, 255, 255, 0.34);
-  transition: all 140ms ease-out;
+  /* Win7 UxTheme binary-verified asymmetric transition: 1000ms afterglow fade-out */
+  transition: all 1000ms ease-out;
 }
 
 /* Strip libadwaita default circular grey disc and sharpen white glyphs with dark outline shadow */
@@ -490,6 +559,8 @@ window:backdrop windowcontrols > button:hover {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.94),
     0 0 10px {{colors.caption_glow}};
+  /* Win7 UxTheme asymmetric transition: 225ms hover fade-in */
+  transition: all 225ms ease-out;
 }
 
 windowcontrols > button:active,
@@ -505,6 +576,7 @@ window:backdrop windowcontrols > button:active {
     {{colors.caption_active_mid}} 52%,
     {{colors.caption_active_bot}} 100%
   );
+  transition: all 150ms ease-out;
 }
 
 windowcontrols > button.close:hover,
@@ -525,6 +597,7 @@ window:backdrop windowcontrols > button.close:hover {
     inset 0 1px 0 rgba(255, 255, 255, 0.94),
     inset 0 -1px 0 {{colors.close_hover_rim_amber}},
     0 0 12px {{colors.close_glow}};
+  transition: all 225ms ease-out;
 }
 
 windowcontrols > button.close:active,
@@ -544,6 +617,7 @@ window:backdrop windowcontrols > button.close:active {
   box-shadow:
     inset 0 1px 2px rgba(48, 8, 4, 0.45),
     inset 0 -1px 0 {{colors.close_active_rim_amber}};
+  transition: all 150ms ease-out;
 }
 
 windowcontrols > button:backdrop:hover > image,
@@ -983,7 +1057,8 @@ combobox > box > button.combo {
     {{colors.btn_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  transition: all 225ms ease-out;
+  /* Win7 UxTheme binary-verified asymmetric transition: 1000ms base fade-out */
+  transition: all 1000ms ease-out;
 }
 
 dialog button:not(.flat):not(.circular):hover,
@@ -1108,7 +1183,7 @@ button.suggested-action {
     {{colors.accent_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
-  transition: all 225ms ease-out;
+  transition: all 1000ms ease-out;
 }
 
 button.suggested-action:hover {
@@ -1151,7 +1226,7 @@ button.destructive-action {
     {{colors.destructive_bot}} 100%
   );
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
-  transition: all 225ms ease-out;
+  transition: all 1000ms ease-out;
 }
 
 button.destructive-action:hover {
@@ -1460,7 +1535,8 @@ spinbutton:not(.vertical) {
   background-color: {{colors.entry_bg}};
   color: {{colors.text_primary}};
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
-  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
+  /* Win7 UxTheme binary-verified Entry asymmetric transition: 635ms base fade-out */
+  transition: border-color 635ms ease-out, box-shadow 635ms ease-out;
 }
 
 /* Dedicated Windows 7 SearchEntry (GtkSearchEntry) */
@@ -1475,11 +1551,12 @@ searchentry {
   color: {{colors.text_primary}};
   font-size: {{fonts.ui_size}};
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.07);
-  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
+  transition: border-color 635ms ease-out, box-shadow 635ms ease-out;
 }
 
 searchentry:hover {
   border-color: {{colors.entry_hover_border}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
 }
 
 searchentry:focus-within {
@@ -1487,6 +1564,7 @@ searchentry:focus-within {
   box-shadow:
     inset 0 1px 2px rgba(0, 0, 0, 0.05),
     0 0 4px {{colors.entry_focus_glow}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
 }
 
 searchentry:disabled {
@@ -1553,6 +1631,7 @@ spinbutton:not(.vertical) > button:active {
 entry:hover,
 spinbutton:not(.vertical):hover {
   border-color: {{colors.entry_hover_border}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
 }
 
 entry:focus-within,
@@ -1561,6 +1640,7 @@ spinbutton:not(.vertical):focus-within {
   box-shadow:
     inset 0 1px 2px rgba(0, 0, 0, 0.05),
     0 0 4px {{colors.entry_focus_glow}};
+  transition: border-color 225ms ease-out, box-shadow 225ms ease-out;
 }
 
 /* Classic Windows 7 Win32 GroupBox Frame, Links & Restrained Surface Rules */
@@ -1762,6 +1842,34 @@ progressbar > trough > progress {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
 }
 
+/* Win7 Indeterminate Marquee Pulse ProgressBar */
+progressbar > trough > progress.pulse {
+  min-height: {{metrics.progress_bar_height}};
+  border-radius: 1px;
+  background-image:
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.0) 0%,
+      rgba(206, 255, 218, 0.62) 22%,
+      rgba(255, 255, 255, 0.86) 50%,
+      rgba(206, 255, 218, 0.62) 78%,
+      rgba(255, 255, 255, 0.0) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      {{colors.progress_top}} 0%,
+      {{colors.progress_mid_a}} 46%,
+      {{colors.progress_mid_b}} 50%,
+      {{colors.progress_bot}} 100%
+    );
+  background-size: 100% 100%, 100% 100%;
+  background-repeat: no-repeat, no-repeat;
+  animation: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    0 0 6px rgba(42, 212, 80, 0.44);
+}
+
 /* Pause continuous 60fps sheen animation on unfocused/backdrop windows to save GPU/CPU */
 progressbar:backdrop > trough > progress,
 window:backdrop progressbar > trough > progress {
@@ -1955,9 +2063,17 @@ dropdown > popover.menu > contents {
   box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.22);
 }
 
-dropdown > popover > arrow {
-  background-color: {{colors.dropdown_popover_bg}};
-  border: 1px solid {{colors.dropdown_popover_border}};
+/* Hide popover callout arrow on Win32 ComboBoxes (CBS_DROPDOWNLIST has flush sharp drop-down) */
+dropdown > popover > arrow,
+dropdown > popover.menu > arrow {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
 }
 
 dropdown > popover scrolledwindow,
@@ -2292,6 +2408,7 @@ checkbutton > radio {
   border: 1px solid {{colors.check_border}};
   background-color: {{colors.view_bg}};
   background-image: linear-gradient(to bottom, #e6e9ed 0%, #ffffff 100%);
+  -gtk-icon-source: none;
   color: transparent;
   transition: all 100ms ease;
 }
@@ -2308,6 +2425,7 @@ checkbutton:active > radio {
 
 checkbutton > radio:checked {
   border-color: {{colors.btn_hover_border}};
+  -gtk-icon-source: none;
   background-image: radial-gradient(
     circle at 38% 36%,
     {{colors.radio_dot_highlight}} 0%,
@@ -2340,7 +2458,7 @@ tooltip.background {
     {{colors.tooltip_bg_bot}} 100%
   );
   color: {{colors.tooltip_fg}};
-  font-size: 8.5pt;
+  font-size: {{fonts.ui_size}};
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     2px 3px 8px rgba(0, 0, 0, 0.24);
@@ -2358,7 +2476,7 @@ tooltip.background > box {
 tooltip label,
 tooltip.background label {
   color: {{colors.tooltip_fg}};
-  font-size: 8.5pt;
+  font-size: {{fonts.ui_size}};
   text-shadow: none;
 }
 

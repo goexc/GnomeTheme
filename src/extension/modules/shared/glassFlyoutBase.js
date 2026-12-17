@@ -26,6 +26,14 @@ export function isGlassTransparent(settings) {
     }
 }
 
+export function getTaskbarPosition(settings) {
+    try {
+        return settings?.get_string('taskbar-position') === 'top' ? 'top' : 'bottom';
+    } catch (_e) {
+        return 'bottom';
+    }
+}
+
 /**
  * Resolve the target monitor for a tray/taskbar flyout using displayMetrics.js.
  */
@@ -51,7 +59,7 @@ export function createFlyoutGlassBackdrop(settings, overrides = {}) {
     return createGlassBackdrop({
         styleClass: overrides.styleClass || 'aero7-quick-glass',
         blurRadius,
-        brightness: overrides.brightness ?? 0.94,
+        brightness: overrides.brightness ?? 1.0,
         tintHex,
         opacity: Math.min(maxOpacity, baseOpacity + opacityBoost),
         streakIntensity,
@@ -81,13 +89,15 @@ export function updateFlyoutGlassBackdrop(glassBackdrop, settings, overrides = {
 }
 
 /**
- * Create a full-monitor click-outside dismissal overlay positioned above the taskbar.
+ * Create a full-monitor click-outside dismissal overlay positioned cleanly outside the taskbar
+ * (above a bottom taskbar, or below a top taskbar).
  */
 export function createFlyoutOverlay(monitor, settings, onDismiss) {
     const barH = getMonitorMetrics(monitor, settings).taskbarHeight;
+    const isTop = getTaskbarPosition(settings) === 'top';
     const overlay = new St.Widget({
         x: monitor.x,
-        y: monitor.y,
+        y: isTop ? monitor.y + barH : monitor.y,
         width: monitor.width,
         height: Math.max(1, monitor.height - barH),
         reactive: true,
@@ -101,8 +111,9 @@ export function createFlyoutOverlay(monitor, settings, onDismiss) {
 }
 
 /**
- * Size and position a flyout root + glass backdrop cleanly above the monitor's taskbar,
- * clamped strictly inside the active monitor via `clampRectToMonitor()`.
+ * Size and position a flyout root + glass backdrop cleanly adjacent to the monitor's taskbar
+ * (above a bottom taskbar, or below a top taskbar), clamped strictly inside the active monitor
+ * via `clampRectToMonitor()`.
  *
  * @returns {{ x: number, y: number, width: number, height: number, monitor: object } | null}
  */
@@ -125,6 +136,7 @@ export function positionFlyoutPopup(rootActor, glassBackdrop, {
 
     const metrics = getMonitorMetrics(mon, settings);
     const barH = metrics.taskbarHeight;
+    const isTop = getTaskbarPosition(settings) === 'top';
     const reqW = Math.max(1, Math.round(Number(width) || 260));
     const reqH = Math.max(1, Math.round(Number(height) || 200));
 
@@ -135,7 +147,13 @@ export function positionFlyoutPopup(rootActor, glassBackdrop, {
         if (Number.isFinite(ax) && Number.isFinite(aw))
             rawX = Math.round(ax + aw / 2 - reqW / 2);
     }
-    const rawY = mon.y + mon.height - barH - reqH - bottomGap;
+    const rawY = isTop
+        ? mon.y + barH + bottomGap
+        : mon.y + mon.height - barH - reqH - bottomGap;
+
+    const insets = isTop
+        ? { top: barH + bottomGap, right: 0, bottom: 0, left: 0 }
+        : { top: 0, right: 0, bottom: barH + bottomGap, left: 0 };
 
     const clamped = clampRectToMonitor(
         rawX,
@@ -143,7 +161,7 @@ export function positionFlyoutPopup(rootActor, glassBackdrop, {
         reqW,
         reqH,
         mon,
-        { top: 0, right: 0, bottom: barH + bottomGap, left: 0 },
+        insets,
         edgeMargin
     );
 

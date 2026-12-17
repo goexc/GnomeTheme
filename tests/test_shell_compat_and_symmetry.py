@@ -984,7 +984,7 @@ class TestV14Win7ParityRegressionGuards(unittest.TestCase):
         # dialog-host/toolbarview keep the top glass cutout open for Mutter Shell.BlurEffect
         self.assertRegex(
             gtk4_css,
-            r"window\.csd:not\(\.desktop-window\)\s*>\s*\*:not\(headerbar\):not\(\.titlebar\):not\(nothing\):not\(dialog-host\)",
+            r"window\.csd:not\(\.desktop-window\)(?::not\(\.wg-[a-z-]+\))*\s*>\s*\*:not\(headerbar\):not\(\.titlebar\):not\(nothing\):not\(dialog-host\)",
             "gtk-4.0/gtk.css.tmpl direct-child opaque rule must exclude dialog-host so specificity does not seal Libadwaita headerbar glass",
         )
         # Section 0 desktop-window transparency guard stays intact

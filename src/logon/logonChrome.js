@@ -16,6 +16,7 @@ import * as InputSourceManager from 'resource:///org/gnome/shell/ui/status/keybo
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 
 import {
+    LOGON_SPRITE_IDS,
     PANEL_HIDDEN_CLASS,
     _clamp,
     _escapeCssUri,
@@ -28,6 +29,7 @@ import {
     paintBrandFallbackEmblem,
     paintEaseOfAccessButton,
     paintPowerSplitSegment,
+    paintWin7GlassButtonPlate,
 } from './logonSprites.js';
 
 // === FOUR CORNERS & BOTTOM THREE-ZONE CHROME ===
@@ -77,7 +79,7 @@ export function buildBrandWatermark(engine, m) {
                 `width: ${m.brandW}px;`,
                 `height: ${m.brandH}px;`,
                 `background-image: url("${_escapeCssUri(brand.uri)}");`,
-                'background-size: contain;',
+                `background-size: ${m.brandW}px ${m.brandH}px;`,
                 'background-repeat: no-repeat;',
             ].join(' '),
         });
@@ -148,34 +150,63 @@ export function buildTopLeftLanguageBar(engine, dialog, m) {
     });
     engine._imeLabel = imeLabel;
 
-    // Win7 LogonUI pale-blue square language indicator at top-left (visible ONLY when >=2 layouts exist)
-    const baseStyle = [
-        `min-width: ${m.imeSize}px;`,
-        `height: ${m.imeSize}px;`,
-        'padding: 0 6px;',
-        `margin-top: ${m.imeTop}px;`,
-        `margin-left: ${m.imeLeft}px;`,
-        'border-radius: 3px;',
-        'border: 1px solid rgba(255, 255, 255, 0.82);',
-        'background-gradient-direction: vertical;',
-        'background-gradient-start: rgba(196, 228, 252, 0.78);',
-        'background-gradient-end: rgba(112, 174, 228, 0.82);',
-        'box-shadow: 0 1px 4px rgba(0, 14, 38, 0.36);',
-    ].join(' ');
+    // Win7 LogonUI blue-glass square language indicator at top-left rendered via 9-slice sprites
+    // (btn-blue-*.png -> btn-glass-*.png -> Cairo plate fallback; visible ONLY when >=2 layouts exist)
+    const imeState = { hover: false, active: false, menuOpen: false, focus: false };
+    const imeContent = new St.Widget({
+        layout_manager: new Clutter.BinLayout(),
+        style: `min-width: ${m.imeSize}px; min-height: ${m.imeSize}px;`,
+    });
+    const imeBgCanvas = new St.DrawingArea({
+        x_expand: true,
+        y_expand: true,
+    });
+    imeBgCanvas.connect('repaint', (area) => {
+        const [w, h] = area.get_surface_size();
+        if (w < 8 || h < 8)
+            return;
+        const active = imeState.active || imeState.menuOpen;
+        const hover = imeState.hover || imeState.menuOpen;
+        const blueName = active
+            ? LOGON_SPRITE_IDS.btnBluePressed
+            : (hover ? LOGON_SPRITE_IDS.btnBlueHover : (imeState.focus ? LOGON_SPRITE_IDS.btnBlueFocus : LOGON_SPRITE_IDS.btnBlueNormal));
+        const glassName = active
+            ? LOGON_SPRITE_IDS.btnGlassPressed
+            : (hover ? LOGON_SPRITE_IDS.btnGlassHover : (imeState.focus ? LOGON_SPRITE_IDS.btnGlassFocus : LOGON_SPRITE_IDS.btnGlassNormal));
+        const bgSurf = engine._loadPngSurface(blueName)
+            || engine._loadPngSurface(LOGON_SPRITE_IDS.btnBlueNormal)
+            || engine._loadPngSurface(glassName)
+            || engine._loadPngSurface(LOGON_SPRITE_IDS.btnGlassNormal);
+        if (bgSurf) {
+            const cr = area.get_context();
+            cr.setOperator(Cairo.Operator.CLEAR);
+            cr.paint();
+            cr.setOperator(Cairo.Operator.OVER);
+            engine._drawNineSliceSurface(cr, bgSurf, w, h, { left: 4, right: 4, top: 4, bottom: 4 });
+            cr.$dispose();
+            return;
+        }
+        paintWin7GlassButtonPlate(engine, area, { hover, active, focus: imeState.focus });
+    });
+    imeLabel.set_style(`padding: 0 6px; font-size: ${Math.max(11, m.fontBase)}px; font-weight: 700; color: #FFFFFF; text-shadow: 0 1px 2px rgba(0, 24, 62, 0.76);`);
+    imeContent.add_child(imeBgCanvas);
+    imeContent.add_child(imeLabel);
 
-    const hoverStyle = [
-        `min-width: ${m.imeSize}px;`,
-        `height: ${m.imeSize}px;`,
-        'padding: 0 6px;',
-        `margin-top: ${m.imeTop}px;`,
-        `margin-left: ${m.imeLeft}px;`,
-        'border-radius: 3px;',
-        'border: 1px solid #96F5FF;',
-        'background-gradient-direction: vertical;',
-        'background-gradient-start: rgba(218, 242, 255, 0.90);',
-        'background-gradient-end: rgba(120, 196, 246, 0.90);',
-        'box-shadow: 0 0 8px rgba(71, 220, 255, 0.84);',
-    ].join(' ');
+    const buildImeStyle = () => {
+        const lit = imeState.hover || imeState.menuOpen || imeState.focus;
+        return [
+            `min-width: ${m.imeSize}px;`,
+            `height: ${m.imeSize}px;`,
+            'padding: 0;',
+            `margin-top: ${m.imeTop}px;`,
+            `margin-left: ${m.imeLeft}px;`,
+            'border: none;',
+            'border-radius: 3px;',
+            'background-color: transparent;',
+            'background-gradient-direction: none;',
+            lit ? 'box-shadow: 0 0 8px rgba(71, 220, 255, 0.84);' : 'box-shadow: none;',
+        ].join(' ');
+    };
 
     const imeBtn = new St.Button({
         style_class: 'aero7-lock-ime-btn',
@@ -185,15 +216,47 @@ export function buildTopLeftLanguageBar(engine, dialog, m) {
         track_hover: true,
         x_align: Clutter.ActorAlign.START,
         y_align: Clutter.ActorAlign.START,
-        child: imeLabel,
-        style: baseStyle,
+        child: imeContent,
+        style: buildImeStyle(),
         visible: getOrderedInputSources(engine).length >= 2,
     });
+    imeBtn._aeroState = imeState;
+    imeBtn._aeroSync = () => {
+        if (imeBtn.is_finalized?.())
+            return;
+        imeBtn.set_style(buildImeStyle());
+        imeBgCanvas.queue_repaint();
+    };
     imeBtn.connect('notify::hover', () => {
-        if (!imeBtn.is_finalized?.())
-            imeBtn.set_style((imeBtn.hover || engine._activePopupKind === 'ime') ? hoverStyle : baseStyle);
+        imeState.hover = Boolean(imeBtn.hover);
+        imeBtn._aeroSync();
+    });
+    imeBtn.connect('key-focus-in', () => {
+        imeState.focus = true;
+        imeBtn._aeroSync();
+    });
+    imeBtn.connect('key-focus-out', () => {
+        imeState.focus = false;
+        imeBtn._aeroSync();
+    });
+    imeBtn.connect('button-press-event', () => {
+        imeState.active = true;
+        imeBtn._aeroSync();
+        return Clutter.EVENT_PROPAGATE;
+    });
+    imeBtn.connect('button-release-event', () => {
+        imeState.active = false;
+        imeBtn._aeroSync();
+        return Clutter.EVENT_PROPAGATE;
+    });
+    imeBtn.connect('leave-event', () => {
+        imeState.active = false;
+        imeBtn._aeroSync();
+        return Clutter.EVENT_PROPAGATE;
     });
     imeBtn.connect('clicked', () => {
+        imeState.active = false;
+        imeBtn._aeroSync();
         onImeButtonClicked(engine, dialog, imeBtn, m);
     });
 
@@ -257,7 +320,8 @@ export function buildBottomChrome(engine, dialog, m, styles) {
         style: `padding: 0 ${m.edgePadX}px ${m.edgePadBottom}px ${m.edgePadX}px;`,
     });
 
-    const sideMinW = m.powerMainW + m.powerArrowW + (engine._mode === 'gdm' ? Math.round(37 * m.density) : 0);
+    const sideMinW = m.powerMainW + m.powerArrowW + m.a11yW + Math.round(8 * m.density)
+        + (engine._mode === 'gdm' ? Math.round(37 * m.density) : 0);
 
     // 1. Bottom-Left: Blue crystal "Ease of Access" button
     const leftZone = new St.BoxLayout({
@@ -372,7 +436,7 @@ export function buildBottomChrome(engine, dialog, m, styles) {
     centerZone.add_child(buildBrandWatermark(engine, m));
     bar.add_child(centerZone);
 
-    // 3. Bottom-Right: [GDM Session selector] + Ruby Power Split Button (`⏻ | ▴`)
+    // 3. Bottom-Right: [GDM Session selector] + Win7 Network Status glass button + Ruby Power Split Button (`⏻ | ▴`)
     const rightZone = new St.BoxLayout({
         orientation: Clutter.Orientation.HORIZONTAL,
         x_align: Clutter.ActorAlign.END,
@@ -380,35 +444,165 @@ export function buildBottomChrome(engine, dialog, m, styles) {
         style: `min-width: ${sideMinW}px; spacing: ${Math.max(6, Math.round(8 * m.density))}px;`,
     });
 
+    const buildSpriteIconGlassButton = ({
+        styleClass,
+        accessibleName,
+        width,
+        height,
+        iconActor,
+        preferBlue = false,
+        visible = true,
+        onClick,
+    }) => {
+        const st = { hover: false, active: false, menuOpen: false, focus: false };
+        const wrap = new St.Widget({
+            layout_manager: new Clutter.BinLayout(),
+            width,
+            height,
+        });
+        const bgCanvas = new St.DrawingArea({ width, height });
+        bgCanvas.connect('repaint', (area) => {
+            const [w, h] = area.get_surface_size();
+            if (w < 12 || h < 12)
+                return;
+            const active = st.active || st.menuOpen;
+            const hover = st.hover || st.menuOpen;
+            const primaryName = preferBlue
+                ? (active ? LOGON_SPRITE_IDS.btnBluePressed : (hover ? LOGON_SPRITE_IDS.btnBlueHover : (st.focus ? LOGON_SPRITE_IDS.btnBlueFocus : LOGON_SPRITE_IDS.btnBlueNormal)))
+                : (active ? LOGON_SPRITE_IDS.btnGlassPressed : (hover ? LOGON_SPRITE_IDS.btnGlassHover : (st.focus ? LOGON_SPRITE_IDS.btnGlassFocus : LOGON_SPRITE_IDS.btnGlassNormal)));
+            const altName = preferBlue
+                ? (active ? LOGON_SPRITE_IDS.btnGlassPressed : (hover ? LOGON_SPRITE_IDS.btnGlassHover : (st.focus ? LOGON_SPRITE_IDS.btnGlassFocus : LOGON_SPRITE_IDS.btnGlassNormal)))
+                : (active ? LOGON_SPRITE_IDS.btnBluePressed : (hover ? LOGON_SPRITE_IDS.btnBlueHover : (st.focus ? LOGON_SPRITE_IDS.btnBlueFocus : LOGON_SPRITE_IDS.btnBlueNormal)));
+            const bgSurf = engine._loadPngSurface(primaryName)
+                || engine._loadPngSurface(altName)
+                || engine._loadPngSurface(LOGON_SPRITE_IDS.btnGlassNormal)
+                || engine._loadPngSurface(LOGON_SPRITE_IDS.btnBlueNormal);
+            if (bgSurf) {
+                const cr = area.get_context();
+                cr.setOperator(Cairo.Operator.CLEAR);
+                cr.paint();
+                cr.setOperator(Cairo.Operator.OVER);
+                engine._drawNineSliceSurface(cr, bgSurf, w, h, { left: 5, right: 5, top: 5, bottom: 5 });
+                cr.$dispose();
+                return;
+            }
+            paintWin7GlassButtonPlate(engine, area, { hover, active, focus: st.focus });
+        });
+        wrap.add_child(bgCanvas);
+        wrap.add_child(iconActor);
+
+        const buildBtnStyle = () => {
+            const lit = st.hover || st.menuOpen || st.focus;
+            return [
+                'padding: 0;',
+                'border: none;',
+                'border-radius: 3px;',
+                'background-color: transparent;',
+                'background-gradient-direction: none;',
+                lit ? 'box-shadow: 0 0 8px rgba(71, 220, 255, 0.78);' : 'box-shadow: none;',
+            ].join(' ');
+        };
+
+        const btn = new St.Button({
+            style_class: styleClass,
+            accessible_name: accessibleName,
+            reactive: true,
+            can_focus: true,
+            track_hover: true,
+            width,
+            height,
+            child: wrap,
+            visible,
+            style: buildBtnStyle(),
+        });
+        btn._aeroState = st;
+        btn._aeroSync = () => {
+            if (btn.is_finalized?.())
+                return;
+            btn.set_style(buildBtnStyle());
+            bgCanvas.queue_repaint();
+        };
+        btn.connect('notify::hover', () => {
+            st.hover = Boolean(btn.hover);
+            btn._aeroSync();
+        });
+        btn.connect('key-focus-in', () => {
+            st.focus = true;
+            btn._aeroSync();
+        });
+        btn.connect('key-focus-out', () => {
+            st.focus = false;
+            btn._aeroSync();
+        });
+        btn.connect('button-press-event', () => {
+            st.active = true;
+            btn._aeroSync();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        btn.connect('button-release-event', () => {
+            st.active = false;
+            btn._aeroSync();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        btn.connect('leave-event', () => {
+            st.active = false;
+            btn._aeroSync();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        btn.connect('clicked', () => {
+            st.active = false;
+            btn._aeroSync();
+            if (typeof onClick === 'function')
+                onClick(btn);
+        });
+        return btn;
+    };
+
     if (engine._mode === 'gdm') {
         const sessions = getAvailableGdmSessions(engine, dialog);
         const sessionIcon = new St.Icon({
             icon_name: 'emblem-system-symbolic',
             icon_size: Math.round(16 * (m.density / 1.25)),
-            style: 'color: rgba(255, 255, 255, 0.90);',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: 'color: rgba(255, 255, 255, 0.92);',
         });
-        const sessionBtn = new St.Button({
-            style_class: 'aero7-gdm-session-btn',
-            accessible_name: engine._t('sessionTitle'),
-            reactive: true,
-            can_focus: true,
-            track_hover: true,
+        const sessionBtn = buildSpriteIconGlassButton({
+            styleClass: 'aero7-gdm-session-btn',
+            accessibleName: engine._t('sessionTitle'),
             width: m.powerH,
             height: m.powerH,
-            child: sessionIcon,
+            iconActor: sessionIcon,
+            preferBlue: false,
             visible: sessions.length > 1,
-            style: `${styles.capsuleNormalStyle} padding: 0;`,
-        });
-        sessionBtn.connect('notify::hover', () => {
-            if (!sessionBtn.is_finalized?.())
-                sessionBtn.set_style(`${(sessionBtn.hover || engine._activePopupKind === 'session') ? styles.capsuleHoverStyle : styles.capsuleNormalStyle} padding: 0;`);
-        });
-        sessionBtn.connect('clicked', () => {
-            toggleSessionMenu(engine, dialog, sessionBtn, m);
+            onClick: (btn) => toggleSessionMenu(engine, dialog, btn, m),
         });
         engine._sessionBtn = sessionBtn;
         rightZone.add_child(sessionBtn);
     }
+
+    // Authentic Win7 LogonUI bottom-right Network status glass button (left of crimson Power split button)
+    const netIcon = new St.Icon({
+        icon_name: 'network-wired-symbolic',
+        icon_size: Math.round(16 * (m.density / 1.25)),
+        x_align: Clutter.ActorAlign.CENTER,
+        y_align: Clutter.ActorAlign.CENTER,
+        style: 'color: rgba(255, 255, 255, 0.94);',
+    });
+    engine._netIcon = netIcon;
+    const netBtn = buildSpriteIconGlassButton({
+        styleClass: 'aero7-lock-net-btn',
+        accessibleName: engine._t('networkTitle'),
+        width: m.a11yW,
+        height: m.powerH,
+        iconActor: netIcon,
+        preferBlue: false,
+        visible: true,
+        onClick: (btn) => toggleNetworkStatusPopup(engine, dialog, btn, m),
+    });
+    engine._netBtn = netBtn;
+    rightZone.add_child(netBtn);
+    probeLogonNetworkStatus(engine);
 
     const powerSplitWrap = new St.BoxLayout({
         style_class: 'aero7-lock-power-split',
@@ -558,10 +752,136 @@ export function destroyCornerChrome(engine) {
     engine._topLeftChrome = null;
     engine._a11yBtn = null;
     engine._sessionBtn = null;
+    engine._netBtn = null;
+    engine._netIcon = null;
+    engine._netState = null;
     engine._imeBtn = null;
     engine._imeLabel = null;
     engine._powerMainBtn = null;
     engine._powerArrowBtn = null;
+}
+
+export function probeLogonNetworkStatus(engine) {
+    engine._netState = {
+        mode: engine._mode,
+        kind: 'unknown',
+        connected: false,
+        summary: engine._mode === 'gdm'
+            ? engine._t('networkGdmNotice')
+            : engine._t('networkOffline'),
+    };
+
+    const applyIconAndLabel = (kind, connected, summary) => {
+        if (engine._destroyed)
+            return;
+        engine._netState = { mode: engine._mode, kind, connected, summary };
+        if (engine._netIcon && !engine._netIcon.is_finalized?.()) {
+            if (!connected && kind !== 'unknown')
+                engine._netIcon.icon_name = 'network-offline-symbolic';
+            else if (kind === 'wifi')
+                engine._netIcon.icon_name = 'network-wireless-signal-excellent-symbolic';
+            else
+                engine._netIcon.icon_name = 'network-wired-symbolic';
+        }
+        if (engine._netBtn && !engine._netBtn.is_finalized?.())
+            engine._netBtn.accessible_name = `${engine._t('networkTitle')}: ${summary}`;
+    };
+
+    if (engine._mode === 'gdm') {
+        applyIconAndLabel('unknown', true, engine._t('networkGdmNotice'));
+        return;
+    }
+
+    // User unlock-dialog mode: probe NetworkManager via NM typelib or system D-Bus safely
+    (async () => {
+        try {
+            const nmMod = await import('gi://NM');
+            const NM = nmMod?.default;
+            if (NM && typeof NM.Client?.new === 'function') {
+                const client = NM.Client.new(null);
+                const state = client?.get_state?.();
+                const primary = client?.get_primary_connection?.();
+                const connType = String(primary?.get_connection_type?.() || '').toLowerCase();
+                const isConnected = state === NM.State?.CONNECTED_GLOBAL ||
+                    state === NM.State?.CONNECTED_SITE ||
+                    state === NM.State?.CONNECTED_LOCAL ||
+                    Boolean(primary);
+                if (!isConnected) {
+                    applyIconAndLabel('offline', false, engine._t('networkOffline'));
+                } else if (connType.includes('wireless') || connType.includes('wifi')) {
+                    const ssid = primary?.get_id?.() || '';
+                    const label = ssid
+                        ? `${engine._t('networkConnectedWifi')} (${ssid})`
+                        : engine._t('networkConnectedWifi');
+                    applyIconAndLabel('wifi', true, label);
+                } else {
+                    applyIconAndLabel('wired', true, engine._t('networkConnectedWired'));
+                }
+                return;
+            }
+        } catch (_nmErr) {
+            // Fall through to lightweight system D-Bus NetworkManager query
+        }
+
+        try {
+            Gio.DBus.system.call(
+                'org.freedesktop.NetworkManager',
+                '/org/freedesktop/NetworkManager',
+                'org.freedesktop.DBus.Properties',
+                'GetAll',
+                new GLib.Variant('(s)', ['org.freedesktop.NetworkManager']),
+                new GLib.VariantType('(a{sv})'),
+                Gio.DBusCallFlags.NONE,
+                1500,
+                null,
+                (conn, res) => {
+                    if (engine._destroyed)
+                        return;
+                    try {
+                        const reply = conn.call_finish(res);
+                        const props = reply?.recursiveUnpack?.()?.[0] || {};
+                        const nmState = Number(props.State ?? 0);
+                        const primaryType = String(props.PrimaryConnectionType || '').toLowerCase();
+                        const connected = nmState >= 50; // NM_STATE_CONNECTED_LOCAL..GLOBAL
+                        if (!connected)
+                            applyIconAndLabel('offline', false, engine._t('networkOffline'));
+                        else if (primaryType.includes('wireless') || primaryType.includes('wifi'))
+                            applyIconAndLabel('wifi', true, engine._t('networkConnectedWifi'));
+                        else
+                            applyIconAndLabel('wired', true, engine._t('networkConnectedWired'));
+                    } catch (_e) {
+                        applyIconAndLabel('unknown', false, engine._t('networkOffline'));
+                    }
+                }
+            );
+        } catch (_dbusErr) {
+            applyIconAndLabel('unknown', false, engine._t('networkOffline'));
+        }
+    })();
+}
+
+export function toggleNetworkStatusPopup(engine, dialog, anchor, m) {
+    if (engine._mode !== 'gdm')
+        probeLogonNetworkStatus(engine);
+    const st = engine._netState || {
+        kind: 'unknown',
+        connected: false,
+        summary: engine._mode === 'gdm' ? engine._t('networkGdmNotice') : engine._t('networkOffline'),
+    };
+    const iconName = (!st.connected && st.kind !== 'unknown')
+        ? 'network-offline-symbolic'
+        : (st.kind === 'wifi' ? 'network-wireless-signal-excellent-symbolic' : 'network-wired-symbolic');
+    openWin32PopupMenu(engine, dialog, 'network', anchor, m, {
+        titleText: engine._t('networkTitle'),
+        alignRight: true,
+        items: [
+            {
+                label: st.summary,
+                iconName,
+                disabled: true,
+            },
+        ],
+    });
 }
 
 // === INPUT SOURCE MANAGER (TOP-LEFT LANGUAGE BAR) ===
@@ -652,6 +972,9 @@ export function syncCornerMenuButtonStates(engine) {
         btn._aeroSync?.();
     };
     updateBtn(engine._a11yBtn, engine._activePopupKind === 'a11y');
+    updateBtn(engine._imeBtn, engine._activePopupKind === 'ime');
+    updateBtn(engine._sessionBtn, engine._activePopupKind === 'session');
+    updateBtn(engine._netBtn, engine._activePopupKind === 'network');
     updateBtn(engine._powerMainBtn, false);
     updateBtn(engine._powerArrowBtn, engine._activePopupKind === 'power');
 }
