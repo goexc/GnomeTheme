@@ -926,6 +926,12 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         # Optional aero_dwm_v1 Wayland native glass hook (100% silent no-op on GNOME 49 / X11 / Windows)
         self._dwm_controller: Any = None
         ctrl_cls = getattr(_dwm_bridge_mod, "AeroDwmWindowController", None)
+        mask_fn = getattr(_dwm_bridge_mod, "build_caption_button_mask", None)
+        cap_mask = (
+            mask_fn(minimize=bool(show_min), maximize=bool(show_max), close=True)
+            if callable(mask_fn)
+            else None
+        )
         if ctrl_cls is not None:
             self._dwm_controller = ctrl_cls(
                 self,
@@ -933,6 +939,8 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
                 blur_behind=dwm_blur_behind,
                 window_flags=dwm_window_flags,
                 corner_radius=dwm_corner_radius,
+                caption_button_mask=cap_mask,
+                window_icon=icon_name,
                 apply_native_glass_css=True,
             )
 
@@ -1101,6 +1109,24 @@ class Aero7AppWindow(Gtk.ApplicationWindow):
         if self._dwm_controller is None:
             return False
         return bool(self._dwm_controller.set_blur_behind(enabled))
+
+    def set_dwm_taskbar_progress(self, state: int, value_permille: int) -> bool:
+        """Update `aero_dwm_v1(v2).set_taskbar_progress` (no-op outside aero7-dwm v2)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(self._dwm_controller.set_taskbar_progress(state, value_permille))
+
+    def set_dwm_overlay_icon(self, icon_name: str, badge_count: int = 0) -> bool:
+        """Update `aero_dwm_v1(v2).set_overlay_icon` (no-op outside aero7-dwm v2)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(self._dwm_controller.set_overlay_icon(icon_name, badge_count))
+
+    def flash_dwm_window(self, count: int = 3, continuous: bool = False) -> bool:
+        """Pulse Superbar tile via `aero_dwm_v1(v2).flash_window` (no-op outside aero7-dwm v2)."""
+        if self._dwm_controller is None:
+            return False
+        return bool(self._dwm_controller.flash_window(count, continuous))
 
     def is_dwm_native_glass_active(self) -> bool:
         """Return True iff this window is actively bound to `aero7-dwm` via `aero_dwm_v1`."""
@@ -2166,6 +2192,12 @@ class Aero7DialogWindow(Gtk.Window):
         # Optional aero_dwm_v1 Wayland native glass hook (100% silent no-op on GNOME 49 / X11 / Windows)
         self._dwm_controller: Any = None
         ctrl_cls = getattr(_dwm_bridge_mod, "AeroDwmWindowController", None)
+        mask_fn = getattr(_dwm_bridge_mod, "build_caption_button_mask", None)
+        dlg_mask = (
+            mask_fn(minimize=False, maximize=False, close=bool(show_close_button))
+            if callable(mask_fn)
+            else None
+        )
         if ctrl_cls is not None:
             self._dwm_controller = ctrl_cls(
                 self,
@@ -2173,6 +2205,8 @@ class Aero7DialogWindow(Gtk.Window):
                 blur_behind=dwm_blur_behind,
                 window_flags=dwm_window_flags,
                 corner_radius=dwm_corner_radius,
+                caption_button_mask=dlg_mask,
+                window_icon=icon_name,
                 apply_native_glass_css=True,
             )
         self.connect("realize", self._on_dialog_realize_snap_grid)

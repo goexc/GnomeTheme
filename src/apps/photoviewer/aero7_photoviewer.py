@@ -1948,6 +1948,7 @@ class Aero7PhotoViewerWindow(Aero7AppWindow):
             show_min=True,
             show_max=True,
             extra_css=Path(__file__).resolve().parent / "photoviewer.css",
+            dwm_extended_margins=(9, 9, 36, 56),
         )
         self.add_css_class("aero7-pv-window")
         self.set_size_request(560, 420)

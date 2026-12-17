@@ -33,10 +33,10 @@ from typing import Any, Callable
 PROTOCOL_NAME = "aero_dwm_v1"
 
 MANAGER_INTERFACE_NAME = "aero_dwm_manager_v1"
-MANAGER_INTERFACE_VERSION = 1
+MANAGER_INTERFACE_VERSION = 2
 
 SURFACE_INTERFACE_NAME = "aero_dwm_surface_v1"
-SURFACE_INTERFACE_VERSION = 1
+SURFACE_INTERFACE_VERSION = 2
 
 # Wayland core opcodes & marshal flags
 WL_DISPLAY_GET_REGISTRY = 1
@@ -47,11 +47,17 @@ WL_MARSHAL_FLAG_DESTROY = 1 << 0
 OP_MANAGER_DESTROY = 0
 OP_MANAGER_GET_SURFACE_DWM = 1
 
-# aero_dwm_surface_v1 request opcodes & event opcodes
+# aero_dwm_surface_v1 request opcodes & event opcodes (v1 + backward-compatible v2)
 OP_SURFACE_DESTROY = 0
 OP_SURFACE_EXTEND_FRAME_INTO_CLIENT_AREA = 1
 OP_SURFACE_SET_BLUR_BEHIND = 2
 OP_SURFACE_SET_WINDOW_FLAGS = 3
+OP_SURFACE_SET_CAPTION_BUTTON_MASK = 4
+OP_SURFACE_SET_WINDOW_ICON = 5
+OP_SURFACE_SET_TASKBAR_PROGRESS = 6
+OP_SURFACE_SET_OVERLAY_ICON = 7
+OP_SURFACE_FLASH_WINDOW = 8
+OP_SURFACE_SET_THUMBNAIL_CLIP = 9
 EVT_SURFACE_COLORIZATION_CHANGED = 0
 
 # Exact interface message tables (verified against protocols/aero_dwm_v1.xml in tests)
@@ -66,6 +72,12 @@ SURFACE_REQUEST_SPECS: tuple[tuple[str, str], ...] = (
     ("extend_frame_into_client_area", "iiii"),
     ("set_blur_behind", "u?o"),
     ("set_window_flags", "ui"),
+    ("set_caption_button_mask", "u"),
+    ("set_window_icon", "s"),
+    ("set_taskbar_progress", "uu"),
+    ("set_overlay_icon", "su"),
+    ("flash_window", "uu"),
+    ("set_thumbnail_clip", "iiii"),
 )
 SURFACE_EVENT_SPECS: tuple[tuple[str, str], ...] = (
     ("colorization_changed", "uuu"),
@@ -76,6 +88,20 @@ DWM_FLAG_NONE = 0
 DWM_FLAG_ALWAYS_ON_TOP = 1 << 0  # bit 0
 DWM_FLAG_SKIP_TASKBAR = 1 << 1   # bit 1
 DWM_FLAG_DISABLE_PEEK = 1 << 2   # bit 2
+
+# Caption button bitmasks for aero_dwm_surface_v1.set_caption_button_mask (v2 — DWM2-10)
+DWM_CAPTION_MIN = 1 << 0
+DWM_CAPTION_MAX = 1 << 1
+DWM_CAPTION_CLOSE = 1 << 2
+DWM_CAPTION_HELP = 1 << 3
+DWM_CAPTION_ALL = DWM_CAPTION_MIN | DWM_CAPTION_MAX | DWM_CAPTION_CLOSE
+
+# Taskbar progress states for aero_dwm_surface_v1.set_taskbar_progress (v2 — TB2-19)
+DWM_PROGRESS_NONE = 0
+DWM_PROGRESS_NORMAL = 1
+DWM_PROGRESS_PAUSED = 2
+DWM_PROGRESS_ERROR = 3
+DWM_PROGRESS_INDETERMINATE = 4
 
 # Canonical ADR-0003 Win7 125% @ 1.0x logical glass frame margins (left, right, top, bottom)
 DEFAULT_DWM_MARGINS: tuple[int, int, int, int] = (9, 9, 36, 9)
@@ -188,6 +214,26 @@ def update_window_flags(
     return mask
 
 
+def build_caption_button_mask(
+    *,
+    minimize: bool = True,
+    maximize: bool = True,
+    close: bool = True,
+    help_button: bool = False,
+) -> int:
+    """Pack Win7 SSD caption button visibility into `set_caption_button_mask` bitmask (v2)."""
+    mask = 0
+    if minimize:
+        mask |= DWM_CAPTION_MIN
+    if maximize:
+        mask |= DWM_CAPTION_MAX
+    if close:
+        mask |= DWM_CAPTION_CLOSE
+    if help_button:
+        mask |= DWM_CAPTION_HELP
+    return mask
+
+
 def compute_effective_margins(
     base_margins: tuple[int, int, int, int] | None,
     *,
@@ -195,8 +241,9 @@ def compute_effective_margins(
 ) -> tuple[int, int, int, int] | None:
     """
     Resolve effective `extend_frame_into_client_area` margins for normal vs maximized state.
-    When maximized, horizontal & bottom bezels collapse to 0 while preserving the top band
-    (e.g. `(9, 9, 75, 9)` -> `(0, 0, 75, 0)`). Sheet-of-glass `(-1, ...)` stays untouched.
+    When maximized, horizontal & bezel-only bottom margins collapse to 0 while preserving the top band
+    and tall extended bottom glass bars (e.g. Photo Viewer 56px bottom frosted bar -> `(0, 0, 36, 56)`).
+    Sheet-of-glass `(-1, ...)` stays untouched.
     """
     if base_margins is None:
         return None
@@ -204,7 +251,7 @@ def compute_effective_margins(
     if left < 0 or right < 0 or top < 0 or bottom < 0:
         return (left, right, top, bottom)
     if maximized:
-        return (0, 0, top, 0)
+        return (0, 0, top, bottom if bottom > 16 else 0)
     return (left, right, top, bottom)
 
 
@@ -418,6 +465,30 @@ class WaylandDwmBackend(ABC):
     ) -> bool:
         """Send `aero_dwm_surface_v1.set_window_flags(flags, corner_radius_px)`."""
 
+    def set_caption_button_mask(self, handle_token: Any, mask: int) -> bool:
+        """Send `aero_dwm_surface_v1.set_caption_button_mask(mask)` (v2 optional)."""
+        return False
+
+    def set_window_icon(self, handle_token: Any, icon_name: str) -> bool:
+        """Send `aero_dwm_surface_v1.set_window_icon(icon_name)` (v2 optional)."""
+        return False
+
+    def set_taskbar_progress(self, handle_token: Any, state: int, value_permille: int) -> bool:
+        """Send `aero_dwm_surface_v1.set_taskbar_progress(state, value_permille)` (v2 optional)."""
+        return False
+
+    def set_overlay_icon(self, handle_token: Any, icon_name: str, badge_count: int = 0) -> bool:
+        """Send `aero_dwm_surface_v1.set_overlay_icon(icon_name, badge_count)` (v2 optional)."""
+        return False
+
+    def flash_window(self, handle_token: Any, count: int = 3, continuous: bool = False) -> bool:
+        """Send `aero_dwm_surface_v1.flash_window(count, continuous)` (v2 optional)."""
+        return False
+
+    def set_thumbnail_clip(self, handle_token: Any, x: int, y: int, width: int, height: int) -> bool:
+        """Send `aero_dwm_surface_v1.set_thumbnail_clip(x, y, w, h)` (v2 optional)."""
+        return False
+
     @abstractmethod
     def destroy_surface(self, handle_token: Any) -> None:
         """Send `aero_dwm_surface_v1.destroy` and release listener resources."""
@@ -459,6 +530,7 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
         self._probed_displays: dict[int, bool] = {}
         self._wl_display: int | None = None
         self._manager_proxy: int | None = None
+        self._bound_version: int = 1
         self._available: bool = False
 
         self._next_token: int = 1
@@ -631,6 +703,36 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
                     SURFACE_REQUEST_SPECS[3][0].encode("ascii"),
                     SURFACE_REQUEST_SPECS[3][1].encode("ascii"),
                     types_2_null,
+                ),
+                _WlMessage(
+                    SURFACE_REQUEST_SPECS[4][0].encode("ascii"),
+                    ("2" + SURFACE_REQUEST_SPECS[4][1]).encode("ascii"),
+                    types_0,
+                ),
+                _WlMessage(
+                    SURFACE_REQUEST_SPECS[5][0].encode("ascii"),
+                    ("2" + SURFACE_REQUEST_SPECS[5][1]).encode("ascii"),
+                    types_0,
+                ),
+                _WlMessage(
+                    SURFACE_REQUEST_SPECS[6][0].encode("ascii"),
+                    ("2" + SURFACE_REQUEST_SPECS[6][1]).encode("ascii"),
+                    types_2_null,
+                ),
+                _WlMessage(
+                    SURFACE_REQUEST_SPECS[7][0].encode("ascii"),
+                    ("2" + SURFACE_REQUEST_SPECS[7][1]).encode("ascii"),
+                    types_2_null,
+                ),
+                _WlMessage(
+                    SURFACE_REQUEST_SPECS[8][0].encode("ascii"),
+                    ("2" + SURFACE_REQUEST_SPECS[8][1]).encode("ascii"),
+                    types_2_null,
+                ),
+                _WlMessage(
+                    SURFACE_REQUEST_SPECS[9][0].encode("ascii"),
+                    ("2" + SURFACE_REQUEST_SPECS[9][1]).encode("ascii"),
+                    types_4_null,
                 ),
             )
             surf_events = (_WlMessage * len(SURFACE_EVENT_SPECS))(
@@ -842,6 +944,7 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
 
             self._wl_display = wl_display
             self._manager_proxy = int(mgr_proxy)
+            self._bound_version = int(bind_ver)
             self._available = True
             self._probed_displays[wl_display] = True
             return True
@@ -888,7 +991,7 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
                 self._manager_proxy,
                 OP_MANAGER_GET_SURFACE_DWM,
                 ctypes.pointer(self._surface_iface),
-                SURFACE_INTERFACE_VERSION,
+                self._bound_version,
                 0,
                 args,
             )
@@ -916,7 +1019,7 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
                     surf_proxy,
                     OP_SURFACE_DESTROY,
                     None,
-                    SURFACE_INTERFACE_VERSION,
+                    self._bound_version,
                     WL_MARSHAL_FLAG_DESTROY,
                     None,
                 )
@@ -953,7 +1056,7 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
                 proxy,
                 OP_SURFACE_EXTEND_FRAME_INTO_CLIENT_AREA,
                 None,
-                SURFACE_INTERFACE_VERSION,
+                self._bound_version,
                 0,
                 args,
             )
@@ -980,7 +1083,7 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
                 proxy,
                 OP_SURFACE_SET_BLUR_BEHIND,
                 None,
-                SURFACE_INTERFACE_VERSION,
+                self._bound_version,
                 0,
                 args,
             )
@@ -1007,9 +1110,113 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
                 proxy,
                 OP_SURFACE_SET_WINDOW_FLAGS,
                 None,
-                SURFACE_INTERFACE_VERSION,
+                self._bound_version,
                 0,
                 args,
+            )
+            if self._wl_display:
+                self._libwl.wl_display_flush(self._wl_display)
+            return True
+        except Exception:
+            return False
+
+    def set_caption_button_mask(self, handle_token: Any, mask: int) -> bool:
+        proxy = self._surface_proxies.get(handle_token)
+        if not proxy or self._libwl is None or self._bound_version < 2:
+            return False
+        try:
+            args = (_WlArgument * 1)()
+            args[0].u = int(mask) & 0xFFFFFFFF
+            self._libwl.wl_proxy_marshal_array_flags(
+                proxy, OP_SURFACE_SET_CAPTION_BUTTON_MASK, None, self._bound_version, 0, args
+            )
+            if self._wl_display:
+                self._libwl.wl_display_flush(self._wl_display)
+            return True
+        except Exception:
+            return False
+
+    def set_window_icon(self, handle_token: Any, icon_name: str) -> bool:
+        proxy = self._surface_proxies.get(handle_token)
+        if not proxy or self._libwl is None or self._bound_version < 2:
+            return False
+        try:
+            raw = str(icon_name or "").encode("utf-8")
+            args = (_WlArgument * 1)()
+            args[0].s = raw
+            self._libwl.wl_proxy_marshal_array_flags(
+                proxy, OP_SURFACE_SET_WINDOW_ICON, None, self._bound_version, 0, args
+            )
+            if self._wl_display:
+                self._libwl.wl_display_flush(self._wl_display)
+            return True
+        except Exception:
+            return False
+
+    def set_taskbar_progress(self, handle_token: Any, state: int, value_permille: int) -> bool:
+        proxy = self._surface_proxies.get(handle_token)
+        if not proxy or self._libwl is None or self._bound_version < 2:
+            return False
+        try:
+            args = (_WlArgument * 2)()
+            args[0].u = max(0, min(4, int(state)))
+            args[1].u = max(0, min(1000, int(value_permille)))
+            self._libwl.wl_proxy_marshal_array_flags(
+                proxy, OP_SURFACE_SET_TASKBAR_PROGRESS, None, self._bound_version, 0, args
+            )
+            if self._wl_display:
+                self._libwl.wl_display_flush(self._wl_display)
+            return True
+        except Exception:
+            return False
+
+    def set_overlay_icon(self, handle_token: Any, icon_name: str, badge_count: int = 0) -> bool:
+        proxy = self._surface_proxies.get(handle_token)
+        if not proxy or self._libwl is None or self._bound_version < 2:
+            return False
+        try:
+            raw = str(icon_name or "").encode("utf-8")
+            args = (_WlArgument * 2)()
+            args[0].s = raw
+            args[1].u = max(0, int(badge_count))
+            self._libwl.wl_proxy_marshal_array_flags(
+                proxy, OP_SURFACE_SET_OVERLAY_ICON, None, self._bound_version, 0, args
+            )
+            if self._wl_display:
+                self._libwl.wl_display_flush(self._wl_display)
+            return True
+        except Exception:
+            return False
+
+    def flash_window(self, handle_token: Any, count: int = 3, continuous: bool = False) -> bool:
+        proxy = self._surface_proxies.get(handle_token)
+        if not proxy or self._libwl is None or self._bound_version < 2:
+            return False
+        try:
+            args = (_WlArgument * 2)()
+            args[0].u = max(0, int(count))
+            args[1].u = 1 if continuous else 0
+            self._libwl.wl_proxy_marshal_array_flags(
+                proxy, OP_SURFACE_FLASH_WINDOW, None, self._bound_version, 0, args
+            )
+            if self._wl_display:
+                self._libwl.wl_display_flush(self._wl_display)
+            return True
+        except Exception:
+            return False
+
+    def set_thumbnail_clip(self, handle_token: Any, x: int, y: int, width: int, height: int) -> bool:
+        proxy = self._surface_proxies.get(handle_token)
+        if not proxy or self._libwl is None or self._bound_version < 2:
+            return False
+        try:
+            args = (_WlArgument * 4)()
+            args[0].i = int(x)
+            args[1].i = int(y)
+            args[2].i = int(width)
+            args[3].i = int(height)
+            self._libwl.wl_proxy_marshal_array_flags(
+                proxy, OP_SURFACE_SET_THUMBNAIL_CLIP, None, self._bound_version, 0, args
             )
             if self._wl_display:
                 self._libwl.wl_display_flush(self._wl_display)
@@ -1027,7 +1234,7 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
                 proxy,
                 OP_SURFACE_DESTROY,
                 None,
-                SURFACE_INTERFACE_VERSION,
+                self._bound_version,
                 WL_MARSHAL_FLAG_DESTROY,
                 None,
             )
@@ -1048,7 +1255,7 @@ class CtypesWaylandDwmBackend(WaylandDwmBackend):
                     mgr,
                     OP_MANAGER_DESTROY,
                     None,
-                    MANAGER_INTERFACE_VERSION,
+                    self._bound_version,
                     WL_MARSHAL_FLAG_DESTROY,
                     None,
                 )
@@ -1073,6 +1280,12 @@ class MockDwmSurfaceRecord:
     blur_region: Any | None = None
     flags: int = 0
     corner_radius_px: int = -1
+    caption_mask: int | None = None
+    window_icon: str | None = None
+    taskbar_progress: tuple[int, int] | None = None
+    overlay_icon: tuple[str, int] | None = None
+    flash_state: tuple[int, bool] | None = None
+    thumbnail_clip: tuple[int, int, int, int] | None = None
     destroyed: bool = False
     on_colorization: Callable[[DwmColorizationState], None] | None = None
 
@@ -1167,6 +1380,54 @@ class MockDwmBackend(WaylandDwmBackend):
         self.calls.append(("set_window_flags", handle_token, rec.flags, rec.corner_radius_px))
         return True
 
+    def set_caption_button_mask(self, handle_token: Any, mask: int) -> bool:
+        rec = self.surfaces.get(handle_token)
+        if rec is None or rec.destroyed:
+            return False
+        rec.caption_mask = int(mask) & 0xFFFFFFFF
+        self.calls.append(("set_caption_button_mask", handle_token, rec.caption_mask))
+        return True
+
+    def set_window_icon(self, handle_token: Any, icon_name: str) -> bool:
+        rec = self.surfaces.get(handle_token)
+        if rec is None or rec.destroyed:
+            return False
+        rec.window_icon = str(icon_name)
+        self.calls.append(("set_window_icon", handle_token, rec.window_icon))
+        return True
+
+    def set_taskbar_progress(self, handle_token: Any, state: int, value_permille: int) -> bool:
+        rec = self.surfaces.get(handle_token)
+        if rec is None or rec.destroyed:
+            return False
+        rec.taskbar_progress = (int(state), int(value_permille))
+        self.calls.append(("set_taskbar_progress", handle_token, int(state), int(value_permille)))
+        return True
+
+    def set_overlay_icon(self, handle_token: Any, icon_name: str, badge_count: int = 0) -> bool:
+        rec = self.surfaces.get(handle_token)
+        if rec is None or rec.destroyed:
+            return False
+        rec.overlay_icon = (str(icon_name), int(badge_count))
+        self.calls.append(("set_overlay_icon", handle_token, str(icon_name), int(badge_count)))
+        return True
+
+    def flash_window(self, handle_token: Any, count: int = 3, continuous: bool = False) -> bool:
+        rec = self.surfaces.get(handle_token)
+        if rec is None or rec.destroyed:
+            return False
+        rec.flash_state = (int(count), bool(continuous))
+        self.calls.append(("flash_window", handle_token, int(count), bool(continuous)))
+        return True
+
+    def set_thumbnail_clip(self, handle_token: Any, x: int, y: int, width: int, height: int) -> bool:
+        rec = self.surfaces.get(handle_token)
+        if rec is None or rec.destroyed:
+            return False
+        rec.thumbnail_clip = (int(x), int(y), int(width), int(height))
+        self.calls.append(("set_thumbnail_clip", handle_token, int(x), int(y), int(width), int(height)))
+        return True
+
     def destroy_surface(self, handle_token: Any) -> None:
         rec = self.surfaces.get(handle_token)
         if rec is None or rec.destroyed:
@@ -1216,6 +1477,8 @@ class AeroDwmSurfaceHandle:
         self.blur_behind: bool = False
         self.flags: int = DWM_FLAG_NONE
         self.corner_radius_px: int = -1
+        self.caption_mask: int | None = None
+        self.window_icon: str | None = None
 
     @property
     def is_alive(self) -> bool:
@@ -1267,6 +1530,43 @@ class AeroDwmSurfaceHandle:
             self.flags = resolved_flags
             self.corner_radius_px = radius
         return ok
+
+    def set_caption_button_mask(self, mask: int) -> bool:
+        if not self._alive:
+            return False
+        m = int(mask) & 0xFFFFFFFF
+        ok = self._bridge._backend.set_caption_button_mask(self._token, m)
+        if ok:
+            self.caption_mask = m
+        return ok
+
+    def set_window_icon(self, icon_name: str) -> bool:
+        if not self._alive:
+            return False
+        ok = self._bridge._backend.set_window_icon(self._token, str(icon_name))
+        if ok:
+            self.window_icon = str(icon_name)
+        return ok
+
+    def set_taskbar_progress(self, state: int, value_permille: int) -> bool:
+        if not self._alive:
+            return False
+        return self._bridge._backend.set_taskbar_progress(self._token, int(state), int(value_permille))
+
+    def set_overlay_icon(self, icon_name: str, badge_count: int = 0) -> bool:
+        if not self._alive:
+            return False
+        return self._bridge._backend.set_overlay_icon(self._token, str(icon_name), int(badge_count))
+
+    def flash_window(self, count: int = 3, continuous: bool = False) -> bool:
+        if not self._alive:
+            return False
+        return self._bridge._backend.flash_window(self._token, int(count), bool(continuous))
+
+    def set_thumbnail_clip(self, x: int, y: int, width: int, height: int) -> bool:
+        if not self._alive:
+            return False
+        return self._bridge._backend.set_thumbnail_clip(self._token, int(x), int(y), int(width), int(height))
 
     def destroy(self) -> None:
         if not self._alive:
@@ -1395,6 +1695,8 @@ class AeroDwmWindowController:
         blur_behind: bool = False,
         window_flags: int = DWM_FLAG_NONE,
         corner_radius: int = DEFAULT_DWM_CORNER_RADIUS,
+        caption_button_mask: int | None = None,
+        window_icon: str | None = None,
         apply_native_glass_css: bool = True,
         bridge: AeroDwmBridge | None = None,
     ) -> None:
@@ -1406,6 +1708,10 @@ class AeroDwmWindowController:
         self._blur_behind: bool = bool(blur_behind)
         self._window_flags: int = int(window_flags) & 0xFFFFFFFF
         self._corner_radius: int = int(corner_radius)
+        self._caption_button_mask: int | None = (
+            int(caption_button_mask) & 0xFFFFFFFF if caption_button_mask is not None else None
+        )
+        self._window_icon: str | None = str(window_icon) if window_icon else None
         self._apply_native_glass_css: bool = bool(apply_native_glass_css)
 
         self._handle: AeroDwmSurfaceHandle | None = None
@@ -1500,6 +1806,12 @@ class AeroDwmWindowController:
             or self._handle.corner_radius_px != eff_radius
         ):
             self._handle.set_window_flags(self._window_flags, corner_radius_px=eff_radius)
+        if self._caption_button_mask is not None and (
+            force or self._handle.caption_mask != self._caption_button_mask
+        ):
+            self._handle.set_caption_button_mask(self._caption_button_mask)
+        if self._window_icon and (force or self._handle.window_icon != self._window_icon):
+            self._handle.set_window_icon(self._window_icon)
         return True
 
     def attach(self) -> bool:
@@ -1599,6 +1911,38 @@ class AeroDwmWindowController:
         maximized = self._is_window_maximized(win)
         eff_radius = 0 if (maximized and self._corner_radius > 0) else self._corner_radius
         return self._handle.set_window_flags(self._window_flags, corner_radius_px=eff_radius)
+
+    def set_caption_button_mask(self, mask: int) -> bool:
+        self._caption_button_mask = int(mask) & 0xFFFFFFFF
+        if self._handle is None or not self._handle.is_alive:
+            return False
+        return self._handle.set_caption_button_mask(self._caption_button_mask)
+
+    def set_window_icon(self, icon_name: str) -> bool:
+        self._window_icon = str(icon_name) if icon_name else None
+        if self._handle is None or not self._handle.is_alive or not self._window_icon:
+            return False
+        return self._handle.set_window_icon(self._window_icon)
+
+    def set_taskbar_progress(self, state: int, value_permille: int) -> bool:
+        if self._handle is None or not self._handle.is_alive:
+            return False
+        return self._handle.set_taskbar_progress(state, value_permille)
+
+    def set_overlay_icon(self, icon_name: str, badge_count: int = 0) -> bool:
+        if self._handle is None or not self._handle.is_alive:
+            return False
+        return self._handle.set_overlay_icon(icon_name, badge_count)
+
+    def flash_window(self, count: int = 3, continuous: bool = False) -> bool:
+        if self._handle is None or not self._handle.is_alive:
+            return False
+        return self._handle.flash_window(count, continuous)
+
+    def set_thumbnail_clip(self, x: int, y: int, width: int, height: int) -> bool:
+        if self._handle is None or not self._handle.is_alive:
+            return False
+        return self._handle.set_thumbnail_clip(x, y, width, height)
 
     def _on_realize_or_map(self, *_args: Any) -> None:
         self.attach()

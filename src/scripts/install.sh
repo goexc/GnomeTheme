@@ -351,6 +351,33 @@ if [[ -d "${DIST_DIR}/logon" ]] && compgen -G "${DIST_DIR}/logon/*" >/dev/null; 
   echo "[Aero7-Glass] Installed user LogonUI sprites -> ${USER_LOGON_BASE}/logon"
 fi
 
+# 3f. Install Optional Local BYOA DWM Skin Textures for aero7-dwm (gitignored local-assets/dwm -> ~/.local/share/aero7-glass/byoa-dwm)
+if [[ -d "${DIST_DIR}/byoa-dwm" ]] && compgen -G "${DIST_DIR}/byoa-dwm/*" >/dev/null; then
+  USER_DWM_SKIN_DIR="${TARGET_HOME}/.local/share/aero7-glass/byoa-dwm"
+  mkdir -p "${TARGET_HOME}/.local/share/aero7-glass"
+  rm -rf "${USER_DWM_SKIN_DIR}"
+  cp -r "${DIST_DIR}/byoa-dwm" "${USER_DWM_SKIN_DIR}"
+  echo "[Aero7-Glass] Installed optional local BYOA DWM skin textures -> ${USER_DWM_SKIN_DIR}"
+fi
+
+# 3g. Install AeroThemeAtlas 9-Slice & Shell Sprites (clean-room default + optional local BYOA override -> ~/.local/share/aero7-glass/atlas)
+if [[ -d "${DIST_DIR}/atlas" ]] && compgen -G "${DIST_DIR}/atlas/*" >/dev/null; then
+  USER_ATLAS_DIR="${TARGET_HOME}/.local/share/aero7-glass/atlas"
+  mkdir -p "${TARGET_HOME}/.local/share/aero7-glass"
+  rm -rf "${USER_ATLAS_DIR}"
+  cp -r "${DIST_DIR}/atlas" "${USER_ATLAS_DIR}"
+  echo "[Aero7-Glass] Installed AeroThemeAtlas sprites -> ${USER_ATLAS_DIR}"
+fi
+
+# 3h. Install Clean-Room Qt6/Qt5 Aero7 QSS Stylesheet (CTL2-21; opt-in via AERO7_QT_QSS, strictly exempting potplayer-linux)
+if [[ -d "${DIST_DIR}/qt" ]] && compgen -G "${DIST_DIR}/qt/*" >/dev/null; then
+  USER_QT_DIR="${TARGET_HOME}/.local/share/aero7-glass/qt"
+  mkdir -p "${TARGET_HOME}/.local/share/aero7-glass"
+  rm -rf "${USER_QT_DIR}"
+  cp -r "${DIST_DIR}/qt" "${USER_QT_DIR}"
+  echo "[Aero7-Glass] Installed clean-room Qt6/Qt5 Aero7 QSS -> ${USER_QT_DIR}"
+fi
+
 # 4. Install GNOME Shell Extension + compile GSettings schema
 EXT_DIR="${TARGET_HOME}/.local/share/gnome-shell/extensions/${EXT_UUID}"
 mkdir -p "${TARGET_HOME}/.local/share/gnome-shell/extensions"

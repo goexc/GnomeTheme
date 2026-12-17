@@ -25,7 +25,7 @@ sys.path.insert(0, str(REPO_ROOT / "src" / "assets"))
 sys.path.insert(0, str(REPO_ROOT / "src" / "tools"))
 import generate_assets as generate_assets_mod  # noqa: E402
 from generate_assets import generate_all_assets  # noqa: E402
-from byoa_local_override import apply_local_media_overrides  # noqa: E402
+from byoa_local_override import apply_local_atlas_overrides, apply_local_media_overrides  # noqa: E402
 
 TOKEN_PATTERN = re.compile(r"\{\{([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)\}\}")
 INCLUDE_PATTERN = re.compile(r"\{\{INCLUDE:([^{}\r\n]+?)\}\}")
@@ -389,6 +389,14 @@ def build(
                     f"({media_stats.get('sound_schemes_overridden', 0)} scheme(s))"
                     f"{logon_extra}"
                 )
+            atlas_copied = apply_local_atlas_overrides(local_assets_root, dist)
+            if atlas_copied:
+                print(f"[Aero7-Glass] Applied local BYOA AeroThemeAtlas -> {dist / 'atlas'} ({atlas_copied} sprite(s))")
+
+    # 3a2. Copy clean-room Qt6/Qt5 Aero7 QSS stylesheet (CTL2-21; strictly opt-in, exempting potplayer-linux)
+    qt_src = REPO_ROOT / "src" / "themes" / "qt" / "aero7-qt.qss"
+    if qt_src.is_file():
+        write_lf(dist / "qt" / "aero7-qt.qss", qt_src.read_text(encoding="utf-8"))
 
     # 3b. Copy native GTK4 Aero7 File Explorer & Aero7 Core Utility Suite (single canonical apps/common/, LF-normalized)
     for subdir in ("explorer", "apps"):

@@ -110,7 +110,7 @@ FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, str], ...] = (
 
 # Text extensions requiring strict Unix LF (\n) normalization
 TEXT_EXTENSIONS = {
-    ".sh", ".css", ".json", ".xml", ".py", ".js", ".tmpl", ".desktop",
+    ".sh", ".css", ".qss", ".json", ".xml", ".py", ".js", ".tmpl", ".desktop",
     ".svg", ".theme", ".txt", ".md", ".spec", ".ini", ".cfg", ".conf",
 }
 TEXT_FILENAMES = {"LICENSE", "SHA256SUMS", "NOTICE"}
@@ -180,6 +180,26 @@ ALLOWED_LOGON_SPRITE_PNGS: dict[str, set[tuple[int, int]]] = {
     "glyph-warning.png": {(32, 32), (24, 24), (16, 16), (48, 48)},
 }
 
+# Frozen M-99-1 open-source procedural AeroThemeAtlas clean-room sprite PNG allowlist & dimensions
+# (Strictly excludes BYOA `dwm_atlas.png` so clean-room releases can never ship extracted Windows binaries)
+ALLOWED_ATLAS_PNGS: dict[str, set[tuple[int, int]]] = {
+    "start_orb_normal.png": {(66, 66)},
+    "start_orb_hover.png": {(66, 66)},
+    "start_orb_pressed.png": {(66, 66)},
+    "user_avatar_frame.png": {(80, 80)},
+    "reflection.png": {(256, 128)},
+    "taskbar_tile_strip.png": {(60, 400)},
+    "shortcut_arrow.png": {(18, 18)},
+    "clock_dial.png": {(136, 136)},
+    "tray_chevron.png": {(24, 24)},
+    "tray_action_center.png": {(24, 24)},
+    "tray_network_wired.png": {(24, 24)},
+    "tray_network_wifi.png": {(24, 24)},
+    "tray_volume_high.png": {(24, 24)},
+    "tray_volume_muted.png": {(24, 24)},
+    "tray_battery.png": {(24, 24)},
+}
+
 REQUIRED_LOGON_EXT_FILES: tuple[str, ...] = (
     "logon-extension/aero7-logon@aero7-theme/metadata.json",
     "logon-extension/aero7-logon@aero7-theme/extension.js",
@@ -210,6 +230,8 @@ REQUIRED_RELEASE_FILES = (
     "wallpapers/aero7-desktop.svg",
     "wallpapers/aero7-logon.svg",
     "wallpapers/aero7-logon-brand.png",
+    "atlas/atlas.json",
+    "qt/aero7-qt.qss",
     "icons/Aero7-Glass/index.theme",
     "cursors/Aero7-Cursors/index.theme",
     "sounds/Aero7-Sounds/index.theme",
@@ -493,10 +515,36 @@ def verify_cleanroom_tree(
                         )
                     else:
                         logon_sprite_files.append(item)
+            elif rel.startswith("atlas/") and rel.count("/") == 1 and item.name in ALLOWED_ATLAS_PNGS:
+                if not head.startswith(b"\x89PNG\r\n\x1a\n") or len(raw) < 24:
+                    report.errors.append(f"Invalid PNG signature in atlas sprite: {rel}")
+                else:
+                    sw, sh = struct.unpack_from(">II", raw, 16)
+                    expected_dims = ALLOWED_ATLAS_PNGS[item.name]
+                    if (sw, sh) not in expected_dims:
+                        report.errors.append(
+                            f"Unexpected atlas sprite dimensions ({sw}x{sh}, expected {sorted(expected_dims)}): {rel}"
+                        )
             else:
                 report.errors.append(
-                    f"Unauthorized PNG outside procedural fallback avatars/logon-brand/logon allowlist: {rel}"
+                    f"Unauthorized PNG outside procedural fallback avatars/logon-brand/logon/atlas allowlist: {rel}"
                 )
+
+        # Verify clean-room atlas/ directory contains only allowlisted PNGs + clean-room atlas.json
+        if rel == "atlas/atlas.json":
+            try:
+                atlas_man = json.loads(raw.decode("utf-8"))
+                if atlas_man.get("source_mode") != "clean-room":
+                    report.errors.append(
+                        f"Clean-room release atlas.json must have source_mode='clean-room', got {atlas_man.get('source_mode')!r}"
+                    )
+                for skey, sinfo in atlas_man.get("sprites", {}).items():
+                    if isinstance(sinfo, dict) and sinfo.get("origin") not in (None, "clean-room"):
+                        report.errors.append(f"Non-clean-room sprite origin in atlas.json: {skey} ({sinfo.get('origin')})")
+            except Exception as exc:
+                report.errors.append(f"Invalid atlas/atlas.json: {exc}")
+        elif rel.startswith("atlas/") and suffix_lower not in (".png", ".json"):
+            report.errors.append(f"Unauthorized file type in clean-room atlas/ directory: {rel}")
 
         # Track open-source SVG sprites under logon/
         if rel.startswith("logon/") and suffix_lower == ".svg":

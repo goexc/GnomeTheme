@@ -122,8 +122,8 @@ label.aero7-app-title {
 }
 
 window.aero7-app-window:backdrop label.aero7-app-title {
-  color: #4a5a6c;
-  text-shadow: 0 0 6px rgba(242, 246, 251, 0.800);
+  color: #182433;
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.920), 0 0 14px rgba(242, 248, 255, 0.820);
 }
 
 /* 2b. Shared Extended Navigation Titlebar, Recessed Address Bar & Search Box (Win7 125% @ 100% Scale) */

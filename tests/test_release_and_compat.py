@@ -751,10 +751,13 @@ class TestPackagingSpecAndCleanroomRelease(unittest.TestCase):
             self.assertIn("wallpapers/aero7-logon-brand.png", png_members, "Missing clean-room logon brand watermark PNG in tarball")
             rel_mod = _load_release_module()
             allowed_logon_pngs = {f"logon/{name}" for name in rel_mod.ALLOWED_LOGON_SPRITE_PNGS}
+            allowed_atlas_pngs = {f"atlas/{name}" for name in rel_mod.ALLOWED_ATLAS_PNGS}
             allowed_brand_pngs = {"wallpapers/aero7-logon-brand.png", "wallpapers/aero7-logon-brand-zh.png"}
+            self.assertIn("atlas/atlas.json", found_files, "Missing clean-room atlas/atlas.json in tarball")
+            self.assertTrue(allowed_atlas_pngs.issubset(set(png_members)), "Missing clean-room atlas PNGs in tarball")
             avatar_pngs = [
                 p for p in png_members
-                if p not in allowed_brand_pngs and p not in allowed_logon_pngs
+                if p not in allowed_brand_pngs and p not in allowed_logon_pngs and p not in allowed_atlas_pngs
             ]
             self.assertGreaterEqual(len(avatar_pngs), 8)
             for p in avatar_pngs:
