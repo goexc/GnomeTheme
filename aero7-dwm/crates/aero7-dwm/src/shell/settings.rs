@@ -110,6 +110,7 @@ impl TaskbarEdge {
 pub struct AeroSettings {
     pub language: Lang,
     pub glass_tint_hex: String,
+    pub glass_afterglow_hex: Option<String>,
     pub glass_opacity: f32,
     pub glass_transparency: bool,
     pub reflection_intensity: f32,
@@ -150,6 +151,7 @@ impl Default for AeroSettings {
         Self {
             language: Lang::from_env(),
             glass_tint_hex: "#3360C8".to_string(),
+            glass_afterglow_hex: None,
             glass_opacity: 0.62,
             glass_transparency: true,
             reflection_intensity: 0.50,
@@ -253,6 +255,13 @@ impl AeroSettings {
                 self.glass_tint_hex = tint.to_string();
             }
         }
+        if let Some(ag) = values.get("glass-afterglow-color").and_then(JsonVal::as_str) {
+            if argb_from_hex_and_intensity(ag, 62).is_some() {
+                self.glass_afterglow_hex = Some(ag.to_string());
+            } else if ag.trim().is_empty() {
+                self.glass_afterglow_hex = None;
+            }
+        }
         if let Some(op) = values.get("glass-opacity").and_then(JsonVal::as_f64) {
             self.glass_opacity = (op as f32).clamp(0.12, 0.95);
             self.opacity_from_gsettings = true;
@@ -353,6 +362,13 @@ impl AeroSettings {
                 "glass_tint_hex" | "glass-tint-color" => {
                     if argb_from_hex_and_intensity(val, 62).is_some() {
                         self.glass_tint_hex = val.to_string();
+                    }
+                }
+                "glass_afterglow_hex" | "glass_afterglow" | "glass-afterglow-color" => {
+                    if argb_from_hex_and_intensity(val, 62).is_some() {
+                        self.glass_afterglow_hex = Some(val.to_string());
+                    } else if val.is_empty() {
+                        self.glass_afterglow_hex = None;
                     }
                 }
                 "glass_opacity" | "glass-opacity" => {
@@ -659,6 +675,19 @@ impl AeroSettings {
         (chroma, [blur_bal, after_bal, color_bal, refl])
     }
 
+    /// Separate Win7 DWM `ColorizationAfterglow` RGB uniform (`u_afterglow_rgb`):
+    /// uses explicit `glass_afterglow_hex` when configured, or derives a saturation-boosted
+    /// luminous afterglow tint from the active glass chroma.
+    pub fn win7_afterglow_rgb(&self) -> [f32; 3] {
+        if let Some(ref hex) = self.glass_afterglow_hex {
+            if let Some(argb) = argb_from_hex_and_intensity(hex, 100) {
+                return rgb_f32_from_argb(argb);
+            }
+        }
+        let (chroma, _) = self.win7_glass_uniforms();
+        derive_win7_afterglow_rgb(chroma)
+    }
+
     pub fn colorization_tuple(&self) -> (u32, bool, u32) {
         (
             self.colorization_argb(),
@@ -666,6 +695,39 @@ impl AeroSettings {
             self.intensity_pct().clamp(1, 100),
         )
     }
+}
+
+/// Derive a saturation-boosted Win7 `ColorizationAfterglow` RGB from base glass chroma,
+/// keeping channel values cleanly bounded in `[0.0, 1.0]`.
+pub fn derive_win7_afterglow_rgb(chroma: [f32; 3]) -> [f32; 3] {
+    let luma = 0.299 * chroma[0] + 0.587 * chroma[1] + 0.114 * chroma[2];
+    let boost = 1.22f32;
+    [
+        (luma + (chroma[0] - luma) * boost).clamp(0.0, 1.0),
+        (luma + (chroma[1] - luma) * boost).clamp(0.0, 1.0),
+        (luma + (chroma[2] - luma) * boost).clamp(0.0, 1.0),
+    ]
+}
+
+/// Compute Win7 tinted backdrop glass RGB (~0.35x active tint + afterglow balance) for a
+/// blurred background sample so inactive glass stays airy/translucent while subtly retaining
+/// the user's chosen aero color.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn eval_win7_backdrop_glass_rgb(
+    blurred_bg: [f32; 3],
+    tint_rgb: [f32; 3],
+    afterglow_rgb: [f32; 3],
+    glass_balances: [f32; 4],
+) -> [f32; 3] {
+    let luma = 0.299 * blurred_bg[0] + 0.587 * blurred_bg[1] + 0.114 * blurred_bg[2];
+    let bd_after = glass_balances[1] * 0.35;
+    let bd_color = glass_balances[2] * 0.35;
+    let bd_blur = (1.0 - bd_after - bd_color).clamp(0.58, 0.94);
+    [
+        (blurred_bg[0] * bd_blur + luma * afterglow_rgb[0] * bd_after + tint_rgb[0] * bd_color + 0.036).clamp(0.0, 1.0),
+        (blurred_bg[1] * bd_blur + luma * afterglow_rgb[1] * bd_after + tint_rgb[1] * bd_color + 0.042).clamp(0.0, 1.0),
+        (blurred_bg[2] * bd_blur + luma * afterglow_rgb[2] * bd_after + tint_rgb[2] * bd_color + 0.048).clamp(0.0, 1.0),
+    ]
 }
 
 /// Zero-subprocess live settings watcher: stats ONLY `~/.config/aero7-dwm/config.toml` mtime on disk.
@@ -1024,5 +1086,31 @@ mod tests {
         // colorization_tuple reports opaque = true when transparency or blur disabled!
         let (_, opaque, _) = s.colorization_tuple();
         assert!(opaque);
+    }
+
+    #[test]
+    fn test_afterglow_uniform_and_tinted_backdrop_glass_retains_hue() {
+        let mut sky = AeroSettings::default();
+        let (sky_tint, sky_bal) = sky.win7_glass_uniforms();
+        let sky_ag = sky.win7_afterglow_rgb();
+        assert!((sky_ag[2] - sky_ag[0]) >= (sky_tint[2] - sky_tint[0]) - 1e-4);
+
+        let mut ruby = AeroSettings::default();
+        ruby.glass_tint_hex = "#D4381E".to_string();
+        let (ruby_tint, ruby_bal) = ruby.win7_glass_uniforms();
+        let ruby_ag = ruby.win7_afterglow_rgb();
+
+        sky.apply_toml_str("glass_afterglow_hex = \"#10E080\"");
+        let custom_ag = sky.win7_afterglow_rgb();
+        assert!(custom_ag[1] > custom_ag[0] && custom_ag[1] > custom_ag[2]);
+
+        let gray = [0.5, 0.5, 0.5];
+        let bd_sky = eval_win7_backdrop_glass_rgb(gray, sky_tint, sky_ag, sky_bal);
+        let bd_ruby = eval_win7_backdrop_glass_rgb(gray, ruby_tint, ruby_ag, ruby_bal);
+        assert!(bd_sky[2] > bd_sky[0] + 0.04, "Sky backdrop should subtly retain blue: {bd_sky:?}");
+        assert!(bd_ruby[0] > bd_ruby[2] + 0.04, "Ruby backdrop should subtly retain red: {bd_ruby:?}");
+        let bd_black = eval_win7_backdrop_glass_rgb([0.0, 0.0, 0.0], sky_tint, sky_ag, sky_bal);
+        let bd_white = eval_win7_backdrop_glass_rgb([1.0, 1.0, 1.0], sky_tint, sky_ag, sky_bal);
+        assert!(bd_black[0] < 0.12 && bd_white[2] > 0.90);
     }
 }

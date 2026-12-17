@@ -3,7 +3,15 @@
 //! Spawns `/usr/bin/Xwayland` rootlessly, wraps managed X11 windows inside native Aero7 FBO
 //! Frosted Glass SSD frames, and handles map/unmap/configure/move/maximize/close/title updates.
 
-use std::{os::unix::io::OwnedFd, process::Stdio, time::Duration};
+use std::{
+    ffi::{CString, c_char, c_int, c_long, c_uchar, c_ulong, c_void},
+    os::unix::io::OwnedFd,
+    process::Stdio,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+use libloading::Library;
 
 use smithay::{
     delegate_xwayland_shell,
@@ -36,10 +44,380 @@ use crate::{
     protocols::handlers::forward_wayland_selection_to_x11,
     render::anim::WindowAnim,
     state::Aero7DwmState,
-    wm::{ActiveWindowResize, AeroWindowKey},
+    wm::{ActiveWindowResize, AeroWindowKey, AeroWindowMeta},
 };
 
 const MAX_XWAYLAND_RESTART_ATTEMPTS: u32 = 5;
+
+/// EWMH `_NET_WM_STATE` atoms tracked beyond Smithay 0.7's built-in maximized/fullscreen subset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum X11NetWmStateAtom {
+    Above,
+    Below,
+    DemandsAttention,
+}
+
+/// EWMH `_NET_WM_STATE` ClientMessage action (`0=REMOVE`, `1=ADD`, `2=TOGGLE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum X11StateAction {
+    Remove = 0,
+    Add = 1,
+    Toggle = 2,
+}
+
+impl X11StateAction {
+    pub const fn from_raw(v: u32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Remove),
+            1 => Some(Self::Add),
+            2 => Some(Self::Toggle),
+            _ => None,
+        }
+    }
+}
+
+/// Event pushed asynchronously from the deadlock-free background `X11EwmhMonitor` thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct X11EwmhEvent {
+    pub xid: u32,
+    pub atom: X11NetWmStateAtom,
+    pub action: X11StateAction,
+}
+
+/// Apply an EWMH `_NET_WM_STATE_{ABOVE,BELOW,DEMANDS_ATTENTION}` transition onto `AeroWindowMeta`.
+/// Returns `true` when window Z-order or attention state changed.
+pub fn apply_x11_net_wm_state(
+    meta: &mut AeroWindowMeta,
+    atom: X11NetWmStateAtom,
+    action: X11StateAction,
+    now: Instant,
+) -> bool {
+    let apply_flag = |cur: bool| match action {
+        X11StateAction::Remove => false,
+        X11StateAction::Add => true,
+        X11StateAction::Toggle => !cur,
+    };
+    match atom {
+        X11NetWmStateAtom::Above => {
+            let next = apply_flag(meta.flags.always_on_top);
+            let changed = next != meta.flags.always_on_top || (next && meta.keep_below);
+            meta.flags.always_on_top = next;
+            if next {
+                meta.keep_below = false;
+            }
+            changed
+        }
+        X11NetWmStateAtom::Below => {
+            let next = apply_flag(meta.keep_below);
+            let changed = next != meta.keep_below || (next && meta.flags.always_on_top);
+            meta.keep_below = next;
+            if next {
+                meta.flags.always_on_top = false;
+            }
+            changed
+        }
+        X11NetWmStateAtom::DemandsAttention => {
+            let next = apply_flag(meta.demands_attention);
+            if next == meta.demands_attention {
+                return false;
+            }
+            if next {
+                meta.set_flash(5, true, now);
+            } else {
+                meta.clear_flash();
+            }
+            true
+        }
+    }
+}
+
+enum X11EwmhCmd {
+    QueryWindow(u32),
+    Shutdown,
+}
+
+/// Deadlock-free background X11 EWMH observer (`libX11.so.6` via `libloading`) watching
+/// `_NET_WM_STATE_ABOVE`, `_NET_WM_STATE_BELOW`, and `_NET_WM_STATE_DEMANDS_ATTENTION`
+/// without ever issuing blocking X11 roundtrips on the Wayland compositor thread.
+pub struct X11EwmhMonitor {
+    cmd_tx: mpsc::Sender<X11EwmhCmd>,
+    event_rx: mpsc::Receiver<X11EwmhEvent>,
+}
+
+#[repr(C)]
+struct LibcPollFd {
+    fd: c_int,
+    events: i16,
+    revents: i16,
+}
+
+unsafe extern "C" fn silent_x11_error_handler(_dpy: *mut c_void, _err: *mut c_void) -> c_int {
+    0
+}
+
+impl X11EwmhMonitor {
+    pub fn start(display_number: u32) -> Option<Self> {
+        let (cmd_tx, cmd_rx) = mpsc::channel::<X11EwmhCmd>();
+        let (ev_tx, ev_rx) = mpsc::channel::<X11EwmhEvent>();
+        let disp_str = format!(":{display_number}");
+        std::thread::Builder::new()
+            .name("aero7-x11-ewmh".into())
+            .spawn(move || run_x11_ewmh_thread(&disp_str, cmd_rx, ev_tx))
+            .ok()?;
+        Some(Self {
+            cmd_tx,
+            event_rx: ev_rx,
+        })
+    }
+
+    pub fn watch_window(&self, xid: u32) {
+        let _ = self.cmd_tx.send(X11EwmhCmd::QueryWindow(xid));
+    }
+
+    pub fn poll_events(&self) -> Vec<X11EwmhEvent> {
+        let mut out = Vec::new();
+        while let Ok(ev) = self.event_rx.try_recv() {
+            out.push(ev);
+        }
+        out
+    }
+}
+
+impl Drop for X11EwmhMonitor {
+    fn drop(&mut self) {
+        let _ = self.cmd_tx.send(X11EwmhCmd::Shutdown);
+    }
+}
+
+fn run_x11_ewmh_thread(
+    disp_str: &str,
+    cmd_rx: mpsc::Receiver<X11EwmhCmd>,
+    ev_tx: mpsc::Sender<X11EwmhEvent>,
+) {
+    extern "C" {
+        fn poll(fds: *mut LibcPollFd, nfds: c_ulong, timeout: c_int) -> c_int;
+    }
+    const CLIENT_MESSAGE_TYPE: c_int = 33;
+    const SUBSTRUCTURE_NOTIFY_MASK: c_long = 1 << 19;
+    const XA_ATOM: c_ulong = 4;
+    const POLLIN: i16 = 0x0001;
+
+    #[repr(C)]
+    struct XClientMessageEvent {
+        type_: c_int,
+        serial: c_ulong,
+        send_event: c_int,
+        display: *mut c_void,
+        window: c_ulong,
+        message_type: c_ulong,
+        format: c_int,
+        data_l: [c_long; 5],
+    }
+
+    unsafe {
+        let Ok(lib) = Library::new("libX11.so.6") else {
+            return;
+        };
+        let Ok(x_open): Result<libloading::Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_void>, _> =
+            lib.get(b"XOpenDisplay\0")
+        else {
+            return;
+        };
+        let Ok(x_close): Result<libloading::Symbol<unsafe extern "C" fn(*mut c_void) -> c_int>, _> =
+            lib.get(b"XCloseDisplay\0")
+        else {
+            return;
+        };
+        let Ok(x_root): Result<libloading::Symbol<unsafe extern "C" fn(*mut c_void) -> c_ulong>, _> =
+            lib.get(b"XDefaultRootWindow\0")
+        else {
+            return;
+        };
+        let Ok(x_intern): Result<
+            libloading::Symbol<unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_ulong>,
+            _,
+        > = lib.get(b"XInternAtom\0")
+        else {
+            return;
+        };
+        let Ok(x_select): Result<
+            libloading::Symbol<unsafe extern "C" fn(*mut c_void, c_ulong, c_long) -> c_int>,
+            _,
+        > = lib.get(b"XSelectInput\0")
+        else {
+            return;
+        };
+        let Ok(x_conn_fd): Result<libloading::Symbol<unsafe extern "C" fn(*mut c_void) -> c_int>, _> =
+            lib.get(b"XConnectionNumber\0")
+        else {
+            return;
+        };
+        let Ok(x_pending): Result<libloading::Symbol<unsafe extern "C" fn(*mut c_void) -> c_int>, _> =
+            lib.get(b"XPending\0")
+        else {
+            return;
+        };
+        let Ok(x_next): Result<
+            libloading::Symbol<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>,
+            _,
+        > = lib.get(b"XNextEvent\0")
+        else {
+            return;
+        };
+        let Ok(x_get_prop): Result<
+            libloading::Symbol<
+                unsafe extern "C" fn(
+                    *mut c_void,
+                    c_ulong,
+                    c_ulong,
+                    c_long,
+                    c_long,
+                    c_int,
+                    c_ulong,
+                    *mut c_ulong,
+                    *mut c_int,
+                    *mut c_ulong,
+                    *mut c_ulong,
+                    *mut *mut c_uchar,
+                ) -> c_int,
+            >,
+            _,
+        > = lib.get(b"XGetWindowProperty\0")
+        else {
+            return;
+        };
+        let Ok(x_free): Result<libloading::Symbol<unsafe extern "C" fn(*mut c_void) -> c_int>, _> =
+            lib.get(b"XFree\0")
+        else {
+            return;
+        };
+        let Ok(x_flush): Result<libloading::Symbol<unsafe extern "C" fn(*mut c_void) -> c_int>, _> =
+            lib.get(b"XFlush\0")
+        else {
+            return;
+        };
+        if let Ok(x_set_err) = lib.get::<unsafe extern "C" fn(
+            Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>,
+        ) -> *mut c_void>(b"XSetErrorHandler\0")
+        {
+            x_set_err(Some(silent_x11_error_handler));
+        }
+
+        let Ok(c_disp) = CString::new(disp_str) else {
+            return;
+        };
+        let dpy = x_open(c_disp.as_ptr());
+        if dpy.is_null() {
+            return;
+        }
+        let intern = |name: &str| -> c_ulong {
+            CString::new(name)
+                .map(|cs| x_intern(dpy, cs.as_ptr(), 0))
+                .unwrap_or(0)
+        };
+        let a_net_state = intern("_NET_WM_STATE");
+        let a_above = intern("_NET_WM_STATE_ABOVE");
+        let a_below = intern("_NET_WM_STATE_BELOW");
+        let a_attention = intern("_NET_WM_STATE_DEMANDS_ATTENTION");
+        let root = x_root(dpy);
+        x_select(dpy, root, SUBSTRUCTURE_NOTIFY_MASK);
+        x_flush(dpy);
+
+        let match_atom = |a: c_ulong| -> Option<X11NetWmStateAtom> {
+            if a == 0 {
+                None
+            } else if a == a_above {
+                Some(X11NetWmStateAtom::Above)
+            } else if a == a_below {
+                Some(X11NetWmStateAtom::Below)
+            } else if a == a_attention {
+                Some(X11NetWmStateAtom::DemandsAttention)
+            } else {
+                None
+            }
+        };
+
+        let fd = x_conn_fd(dpy);
+        let mut raw_ev = [0usize; 32];
+        loop {
+            let mut should_exit = false;
+            while let Ok(cmd) = cmd_rx.try_recv() {
+                match cmd {
+                    X11EwmhCmd::Shutdown => {
+                        should_exit = true;
+                        break;
+                    }
+                    X11EwmhCmd::QueryWindow(xid) => {
+                        let mut actual_type: c_ulong = 0;
+                        let mut actual_fmt: c_int = 0;
+                        let mut nitems: c_ulong = 0;
+                        let mut bytes_after: c_ulong = 0;
+                        let mut prop_ptr: *mut c_uchar = std::ptr::null_mut();
+                        let rc = x_get_prop(
+                            dpy,
+                            xid as c_ulong,
+                            a_net_state,
+                            0,
+                            64,
+                            0,
+                            XA_ATOM,
+                            &mut actual_type,
+                            &mut actual_fmt,
+                            &mut nitems,
+                            &mut bytes_after,
+                            &mut prop_ptr,
+                        );
+                        if rc == 0 && !prop_ptr.is_null() {
+                            if actual_fmt == 32 && nitems > 0 {
+                                let atoms = std::slice::from_raw_parts(prop_ptr as *const c_ulong, nitems as usize);
+                                for &a in atoms {
+                                    if let Some(kind) = match_atom(a) {
+                                        let _ = ev_tx.send(X11EwmhEvent {
+                                            xid,
+                                            atom: kind,
+                                            action: X11StateAction::Add,
+                                        });
+                                    }
+                                }
+                            }
+                            x_free(prop_ptr as *mut c_void);
+                        }
+                    }
+                }
+            }
+            if should_exit {
+                break;
+            }
+            while x_pending(dpy) > 0 {
+                x_next(dpy, raw_ev.as_mut_ptr() as *mut c_void);
+                let ev_type = *(raw_ev.as_ptr() as *const c_int);
+                if ev_type == CLIENT_MESSAGE_TYPE {
+                    let cm = &*(raw_ev.as_ptr() as *const XClientMessageEvent);
+                    if cm.message_type == a_net_state && cm.format == 32 {
+                        if let Some(act) = X11StateAction::from_raw(cm.data_l[0] as u32) {
+                            for &raw_a in &[cm.data_l[1] as c_ulong, cm.data_l[2] as c_ulong] {
+                                if let Some(kind) = match_atom(raw_a) {
+                                    let _ = ev_tx.send(X11EwmhEvent {
+                                        xid: cm.window as u32,
+                                        atom: kind,
+                                        action: act,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut pfd = LibcPollFd {
+                fd,
+                events: POLLIN,
+                revents: 0,
+            };
+            let _ = poll(&mut pfd, 1, 80);
+        }
+        x_close(dpy);
+    }
+}
 
 /// Convert Smithay X11 `ResizeEdge` into Aero7 DWM 8-direction `ResizeEdges`.
 pub fn x11_resize_edge_to_edges(edge: ResizeEdge) -> ResizeEdges {
@@ -93,6 +471,7 @@ pub fn init_xwayland(state: &mut Aero7DwmState, loop_handle: &LoopHandle<'static
                         Ok(wm) => {
                             state.xwm = Some(wm);
                             state.xdisplay = Some(display_number);
+                            state.x11_ewmh_monitor = X11EwmhMonitor::start(display_number);
                             state.xwayland_restart_attempts = 0;
                             info!(
                                 display = format!(":{display_number}"),
@@ -113,6 +492,7 @@ pub fn init_xwayland(state: &mut Aero7DwmState, loop_handle: &LoopHandle<'static
                     warn!("XWayland server exited unexpectedly");
                     state.xwm = None;
                     state.xdisplay = None;
+                    state.x11_ewmh_monitor = None;
                     state.flush_pending_spawns();
                     state.launch_session_autostarts_once();
                     // Track H4: Auto-restart XWayland with exponential backoff (up to 5 retries)
@@ -233,6 +613,9 @@ impl XwmHandler for Aero7DwmState {
         meta.transient_parent_xid = window.is_transient_for();
         meta.min_size = window.min_size();
         meta.max_size = window.max_size();
+        if window.hints().map(|h| h.urgent).unwrap_or(false) {
+            meta.set_flash(5, true, Instant::now());
+        }
         // Do NOT pre-set `meta.fullscreen = true` before `set_window_fullscreen` (which guards `currently_fs == fullscreen`)!
         meta.fullscreen = false;
         meta.anim = if is_transient_popup || want_fullscreen {
@@ -244,6 +627,9 @@ impl XwmHandler for Aero7DwmState {
         let win = Window::new_x11_window(window.clone());
         self.space.map_element(win.clone(), loc, true);
         let _ = window.configure(Rectangle::new(loc, clamped_size));
+        if let Some(ref mon) = self.x11_ewmh_monitor {
+            mon.watch_window(xid);
+        }
 
         if !is_transient_popup {
             self.focus_window(&win, SERIAL_COUNTER.next_serial());
@@ -251,7 +637,7 @@ impl XwmHandler for Aero7DwmState {
                 self.set_window_fullscreen(&win, true);
             }
         } else {
-            self.enforce_always_on_top_order();
+            self.enforce_z_order();
         }
         info!(
             xid,
@@ -278,7 +664,7 @@ impl XwmHandler for Aero7DwmState {
         // Map above all regular windows without stealing focus from parent app (menus/tooltips stay open!)
         let win = Window::new_x11_window(window);
         self.space.map_element(win, geo.loc, true);
-        self.enforce_always_on_top_order();
+        self.enforce_z_order();
         self.mark_dirty();
     }
 
@@ -334,7 +720,7 @@ impl XwmHandler for Aero7DwmState {
         y: Option<i32>,
         w: Option<u32>,
         h: Option<u32>,
-        _reorder: Option<Reorder>,
+        reorder: Option<Reorder>,
     ) {
         let mut geo = window.geometry();
         if let Some(nx) = x {
@@ -351,6 +737,21 @@ impl XwmHandler for Aero7DwmState {
         }
         geo.size = clamp_x11_size(geo.size, window.min_size(), window.max_size());
         let _ = window.configure(geo);
+        if let Some(order) = reorder {
+            let key = AeroWindowKey::X11(window.window_id());
+            if let Some(win) = self.find_window_by_key(&key) {
+                match order {
+                    Reorder::Top | Reorder::Above(_) => {
+                        self.space.raise_element(&win, false);
+                        self.enforce_z_order();
+                    }
+                    Reorder::Bottom | Reorder::Below(_) => {
+                        self.enforce_z_order();
+                    }
+                }
+                self.mark_dirty();
+            }
+        }
     }
 
     fn configure_notify(
@@ -372,17 +773,41 @@ impl XwmHandler for Aero7DwmState {
     }
 
     fn property_notify(&mut self, _xwm: XwmId, window: X11Surface, property: WmWindowProperty) {
+        let key = AeroWindowKey::X11(window.window_id());
         match property {
             WmWindowProperty::Title | WmWindowProperty::Class | WmWindowProperty::WindowType => {
                 debug!(xid = window.window_id(), title = %window.title(), "X11 window metadata updated");
                 self.mark_dirty();
             }
             WmWindowProperty::MotifHints => {
-                let key = AeroWindowKey::X11(window.window_id());
                 if let Some(meta) = self.window_meta.get_mut(&key) {
                     meta.uses_ssd = !window.is_override_redirect() && !window.is_decorated() && !meta.fullscreen;
                 }
                 self.mark_dirty();
+            }
+            WmWindowProperty::Hints => {
+                let urgent = window.hints().map(|h| h.urgent).unwrap_or(false);
+                if urgent {
+                    self.set_window_flash_by_key(key, 5, true);
+                } else if let Some(meta) = self.window_meta.get_mut(&key) {
+                    if meta.demands_attention {
+                        meta.clear_flash();
+                        self.mark_dirty();
+                    }
+                }
+            }
+            WmWindowProperty::TransientFor => {
+                if let Some(meta) = self.window_meta.get_mut(&key) {
+                    meta.transient_parent_xid = window.is_transient_for();
+                }
+                self.enforce_z_order();
+                self.mark_dirty();
+            }
+            WmWindowProperty::NormalHints => {
+                if let Some(meta) = self.window_meta.get_mut(&key) {
+                    meta.min_size = window.min_size();
+                    meta.max_size = window.max_size();
+                }
             }
             _ => {}
         }
@@ -444,6 +869,13 @@ impl XwmHandler for Aero7DwmState {
         }
     }
 
+    fn unminimize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        let key = AeroWindowKey::X11(window.window_id());
+        if let Some(win) = self.find_window_by_key(&key) {
+            self.focus_window(&win, SERIAL_COUNTER.next_serial());
+        }
+    }
+
     fn resize_request(
         &mut self,
         _xwm: XwmId,
@@ -462,12 +894,20 @@ impl XwmHandler for Aero7DwmState {
                 .element_location(&win)
                 .unwrap_or_else(|| window.geometry().loc);
             let sz = window.geometry().size;
-            self.active_resize = Some(ActiveWindowResize {
-                window: win,
+            let (orig_max, orig_snap) = self
+                .window_meta
+                .get(&key)
+                .map(|m| (m.maximized, m.snapped))
+                .unwrap_or((false, None));
+            self.active_resize = Some(ActiveWindowResize::new(
+                win,
                 edges,
-                start_pointer: self.pointer_location,
-                start_rect: Rectangle::new(loc, sz),
-            });
+                self.pointer_location,
+                Rectangle::new(loc, sz),
+                orig_max,
+                orig_snap,
+                false,
+            ));
             self.mark_dirty();
         }
     }
@@ -556,5 +996,28 @@ mod tests {
 
         let floor = clamp_x11_size(Size::from((10, 10)), None, None);
         assert_eq!(floor, Size::from((64, 48)));
+    }
+
+    #[test]
+    fn test_x11_net_wm_state_above_below_and_demands_attention() {
+        let t0 = Instant::now();
+        let mut meta = AeroWindowMeta::default();
+        assert_eq!(meta.z_band(), crate::wm::ZBand::Normal);
+
+        // _NET_WM_STATE_ABOVE -> ZBand::Topmost & clears keep_below
+        assert!(apply_x11_net_wm_state(&mut meta, X11NetWmStateAtom::Above, X11StateAction::Add, t0));
+        assert_eq!(meta.z_band(), crate::wm::ZBand::Topmost);
+        assert!(!meta.keep_below);
+
+        // _NET_WM_STATE_BELOW -> sets keep_below & clears Topmost
+        assert!(apply_x11_net_wm_state(&mut meta, X11NetWmStateAtom::Below, X11StateAction::Add, t0));
+        assert!(meta.keep_below);
+        assert_eq!(meta.z_band(), crate::wm::ZBand::Normal);
+
+        // _NET_WM_STATE_DEMANDS_ATTENTION -> starts taskbar flash, Remove clears it!
+        assert!(apply_x11_net_wm_state(&mut meta, X11NetWmStateAtom::DemandsAttention, X11StateAction::Add, t0));
+        assert!(meta.demands_attention && meta.flash_continuous && meta.flash_remaining == 5);
+        assert!(apply_x11_net_wm_state(&mut meta, X11NetWmStateAtom::DemandsAttention, X11StateAction::Toggle, t0));
+        assert!(!meta.demands_attention && meta.flash_remaining == 0);
     }
 }

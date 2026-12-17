@@ -299,7 +299,15 @@ impl Aero7DwmState {
         if maximized || snapped.is_some() {
             meta.pre_vertical_stretch = None;
         }
-        meta.anim = Some(WindowAnim::morph(from_rect, target));
+        // Force immediate high-res snapshot refresh right before `RectMorph` renders!
+        meta.needs_snapshot_refresh = true;
+        meta.anim = Some(WindowAnim::handoff_morph(
+            meta.anim.as_ref(),
+            std::time::Instant::now(),
+            from_rect,
+            target,
+            185,
+        ));
 
         self.space.map_element(window.clone(), target.loc, true);
         match window.underlying_surface() {
@@ -320,6 +328,46 @@ impl Aero7DwmState {
             }
         }
         self.mark_dirty();
+    }
+
+    /// Cancel an active interactive window Move or Resize (`Escape`), cleanly restoring exact
+    /// pre-drag/pre-resize geometry, maximized state, and snapped state!
+    pub fn cancel_active_drag_or_resize(&mut self) -> bool {
+        if let Some(drag) = self.active_drag.take() {
+            self.snap_preview = None;
+            self.compositor_cursor_override = None;
+            self.apply_window_rect(
+                &drag.window,
+                drag.orig_rect,
+                drag.orig_maximized,
+                drag.orig_snapped,
+            );
+            if let Some(key) = Self::window_key(&drag.window) {
+                if let Some(meta) = self.window_meta.get_mut(&key) {
+                    meta.anim = None;
+                }
+            }
+            self.mark_dirty();
+            return true;
+        }
+        if let Some(res) = self.active_resize.take() {
+            self.set_window_resizing(&res.window, false);
+            self.compositor_cursor_override = None;
+            self.apply_window_rect(
+                &res.window,
+                res.orig_rect,
+                res.orig_maximized,
+                res.orig_snapped,
+            );
+            if let Some(key) = Self::window_key(&res.window) {
+                if let Some(meta) = self.window_meta.get_mut(&key) {
+                    meta.anim = None;
+                }
+            }
+            self.mark_dirty();
+            return true;
+        }
+        false
     }
 
     pub fn next_cascade_location(&mut self) -> Point<i32, Logical> {
@@ -388,6 +436,28 @@ impl Aero7DwmState {
     }
 }
 
+/// Pure keyboard-driven interactive Move/Size step helper (used when Window System Menu -> Move / Size
+/// is controlled via Arrow keys, Enter, and Esc).
+pub fn compute_keyboard_move_or_resize_step(
+    cur: Rectangle<i32, Logical>,
+    dx: i32,
+    dy: i32,
+    is_resize: bool,
+    min_size: Size<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    if is_resize {
+        Rectangle::new(
+            cur.loc,
+            Size::from((
+                (cur.size.w + dx).max(min_size.w.max(120)),
+                (cur.size.h + dy).max(min_size.h.max(96)),
+            )),
+        )
+    } else {
+        Rectangle::new(Point::from((cur.loc.x + dx, cur.loc.y + dy)), cur.size)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,5 +485,14 @@ mod tests {
 
         let left_clamp = clamp_point_to_outputs(Point::from((-50.0, 400.0)), &rects);
         assert_eq!(left_clamp, Point::from((0.0, 400.0)));
+    }
+
+    #[test]
+    fn test_keyboard_move_and_resize_step_respects_min_size() {
+        let orig = Rectangle::new(Point::from((200, 120)), Size::from((600, 400)));
+        let moved = compute_keyboard_move_or_resize_step(orig, 16, -16, false, Size::from((260, 160)));
+        assert_eq!(moved, Rectangle::new(Point::from((216, 104)), Size::from((600, 400))));
+        let resized = compute_keyboard_move_or_resize_step(orig, -500, -500, true, Size::from((260, 160)));
+        assert_eq!(resized, Rectangle::new(Point::from((200, 120)), Size::from((260, 160))));
     }
 }

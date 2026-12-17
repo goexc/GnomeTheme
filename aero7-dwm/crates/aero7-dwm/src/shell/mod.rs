@@ -89,6 +89,8 @@ impl ShellState {
         self.superbar.popup_menu = None;
         self.superbar.hovered_group_id = None;
         self.superbar.peek_wireframe_window = None;
+        self.superbar.show_desktop_hover_since = None;
+        self.superbar.show_desktop_peek_active = false;
         self.flyout.close();
         self.alttab.cancel();
         self.winp.cancel();

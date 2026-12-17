@@ -1,5 +1,7 @@
 //! Window focus, Z-order stacking (including `always_on_top`), lookup, and SSD hit-testing.
 
+use std::collections::{HashMap, HashSet};
+
 use smithay::{
     desktop::{Window, WindowSurface},
     reexports::{
@@ -15,8 +17,101 @@ use crate::{
     config::{SsdFrameGeometry, SsdHitRegion},
     render::anim::WindowAnim,
     state::Aero7DwmState,
-    wm::AeroWindowKey,
+    wm::{AeroWindowKey, ZBand},
 };
+
+/// Input descriptor for strict Win32 `win32k` Z-order band & owner-chain sorting.
+#[derive(Debug, Clone)]
+pub struct ZOrderEntry {
+    pub key: AeroWindowKey,
+    pub band: ZBand,
+    pub keep_below: bool,
+    pub owner: Option<AeroWindowKey>,
+}
+
+/// Deterministic Win32 `win32k` bottom-to-top Z-order solver:
+/// - Strict bands: `Normal (keep_below first, then normal) < Topmost < Fullscreen < Popup`
+/// - Each owned/transient dialog is grouped IMMEDIATELY above its specific `owner` window
+///   (recursively for nested dialogs), so App A's dialog NEVER floats globally above focused App B!
+/// - `ZBand::Popup` (`override_redirect`) always stays above `ZBand::Topmost` & `ZBand::Fullscreen`.
+pub fn compute_win32k_z_order(entries_bottom_to_top: &[ZOrderEntry]) -> Vec<AeroWindowKey> {
+    if entries_bottom_to_top.is_empty() {
+        return Vec::new();
+    }
+    let idx_by_key: HashMap<&AeroWindowKey, usize> = entries_bottom_to_top
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (&e.key, i))
+        .collect();
+
+    let mut children_by_owner: HashMap<&AeroWindowKey, Vec<usize>> = HashMap::new();
+    let mut roots: Vec<usize> = Vec::with_capacity(entries_bottom_to_top.len());
+
+    for (i, entry) in entries_bottom_to_top.iter().enumerate() {
+        let grouped_under_owner = if entry.band == ZBand::Popup {
+            false
+        } else if let Some(ref own) = entry.owner {
+            if own != &entry.key {
+                if let Some(&own_idx) = idx_by_key.get(own) {
+                    let owner_band = entries_bottom_to_top[own_idx].band;
+                    entry.band <= owner_band
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if grouped_under_owner {
+            if let Some(ref own) = entry.owner {
+                children_by_owner.entry(own).or_default().push(i);
+            }
+        } else {
+            roots.push(i);
+        }
+    }
+
+    // Rust's `sort_by_key` is stable, preserving relative MRU order within each `(ZBand, !keep_below)` bucket!
+    roots.sort_by_key(|&i| {
+        let e = &entries_bottom_to_top[i];
+        (e.band, !e.keep_below)
+    });
+
+    fn emit_subtree(
+        idx: usize,
+        entries: &[ZOrderEntry],
+        children_by_owner: &HashMap<&AeroWindowKey, Vec<usize>>,
+        visited: &mut HashSet<usize>,
+        out: &mut Vec<AeroWindowKey>,
+    ) {
+        if !visited.insert(idx) {
+            return;
+        }
+        let key = &entries[idx].key;
+        out.push(key.clone());
+        if let Some(children) = children_by_owner.get(key) {
+            for &cidx in children {
+                emit_subtree(cidx, entries, children_by_owner, visited, out);
+            }
+        }
+    }
+
+    let mut visited = HashSet::with_capacity(entries_bottom_to_top.len());
+    let mut out = Vec::with_capacity(entries_bottom_to_top.len());
+    for root_idx in roots {
+        emit_subtree(root_idx, entries_bottom_to_top, &children_by_owner, &mut visited, &mut out);
+    }
+    // Safety net for any mutual owner cycle: append any unvisited entries in original order.
+    for (i, entry) in entries_bottom_to_top.iter().enumerate() {
+        if visited.insert(i) {
+            out.push(entry.key.clone());
+        }
+    }
+    out
+}
 
 impl Aero7DwmState {
     pub fn window_key(window: &Window) -> Option<AeroWindowKey> {
@@ -244,41 +339,33 @@ impl Aero7DwmState {
         self.mark_dirty();
     }
 
-    /// Re-raise owned modal/transient dialogs above their owners AND keep `always_on_top` above normal windows.
-    pub fn enforce_always_on_top_order(&mut self) {
-        // 1. Ensure owned dialogs/modals (Wayland `xdg_toplevel::parent` or X11 `transient_parent_xid`)
-        //    always float above their owner window in Z-order!
-        let snapshot: Vec<(AeroWindowKey, Window, Option<AeroWindowKey>, bool)> = self
-            .space
-            .elements()
-            .filter_map(|w| {
-                let k = Self::window_key(w)?;
-                let meta = self.window_meta.get(&k);
-                let min = meta.map(|m| m.minimized).unwrap_or(false);
-                if min {
-                    return None;
-                }
-                let aot = meta.map(|m| m.flags.always_on_top).unwrap_or(false);
-                let owner = self.window_owner_key(w);
-                Some((k, w.clone(), owner, aot))
-            })
-            .collect();
-
-        // Raise owned dialogs in current space order (owner first, then its owned children)
-        for (_, win, owner, aot) in &snapshot {
-            if !aot && owner.is_some() {
-                self.space.raise_element(win, false);
+    /// Enforce strict Win32 `win32k` Z-order bands (`Normal < Topmost < Fullscreen < Popup`)
+    /// while grouping every owned/transient dialog immediately above its specific `owner` window!
+    pub fn enforce_z_order(&mut self) {
+        let mut entries: Vec<ZOrderEntry> = Vec::new();
+        let mut win_map: HashMap<AeroWindowKey, Window> = HashMap::new();
+        for w in self.space.elements() {
+            let Some(k) = Self::window_key(w) else {
+                continue;
+            };
+            let meta = self.window_meta.get(&k);
+            if meta.map(|m| m.minimized).unwrap_or(false) {
+                continue;
             }
+            let band = meta.map(|m| m.z_band()).unwrap_or(ZBand::Normal);
+            let keep_below = meta.map(|m| m.keep_below).unwrap_or(false);
+            let owner = self.window_owner_key(w);
+            entries.push(ZOrderEntry {
+                key: k.clone(),
+                band,
+                keep_below,
+                owner,
+            });
+            win_map.insert(k, w.clone());
         }
-
-        // 2. Keep `always_on_top` windows above normal windows (preserving their owned children on top too)
-        for (_, win, owner, aot) in &snapshot {
-            if *aot && owner.is_none() {
-                self.space.raise_element(win, false);
-            }
-        }
-        for (_, win, owner, aot) in &snapshot {
-            if *aot && owner.is_some() {
+        let ordered = compute_win32k_z_order(&entries);
+        for key in ordered {
+            if let Some(win) = win_map.get(&key) {
                 self.space.raise_element(win, false);
             }
         }
@@ -309,14 +396,16 @@ impl Aero7DwmState {
             if let Some(meta) = self.window_meta.get_mut(k) {
                 meta.minimized = false;
                 // Clear attention flash immediately when window receives focus!
-                meta.demands_attention = false;
+                meta.clear_flash();
                 if let Some(slot_rect) = slot {
                     let cur_loc = self
                         .space
                         .element_location(window)
                         .unwrap_or_else(|| Point::from((140, 100)));
                     let cur_sz = window.geometry().size;
-                    meta.anim = Some(WindowAnim::minimize(
+                    meta.anim = Some(WindowAnim::handoff_minimize(
+                        meta.anim.as_ref(),
+                        std::time::Instant::now(),
                         Rectangle::new(cur_loc, cur_sz),
                         slot_rect,
                         false,
@@ -330,19 +419,7 @@ impl Aero7DwmState {
         self.show_desktop_active = false;
         self.desktop_focused = false;
         self.space.raise_element(window, true);
-        // Raise any owned transient/modal children of this window right above it!
-        if let Some(ref owner_k) = target_key {
-            let owned_children: Vec<Window> = self
-                .space
-                .elements()
-                .filter(|w| !self.is_window_minimized(w) && self.window_owner_key(w).as_ref() == Some(owner_k))
-                .cloned()
-                .collect();
-            for child in owned_children {
-                self.space.raise_element(&child, false);
-            }
-        }
-        self.enforce_always_on_top_order();
+        self.enforce_z_order();
 
         if let Some(x11) = window.x11_surface() {
             if let Some(ref mut xwm) = self.xwm {
@@ -392,6 +469,11 @@ impl Aero7DwmState {
     }
 
     pub fn close_window(&mut self, window: &Window) {
+        if let Some(key) = Self::window_key(window) {
+            if let Some(meta) = self.window_meta.get_mut(&key) {
+                meta.needs_snapshot_refresh = true;
+            }
+        }
         match window.underlying_surface() {
             WindowSurface::Wayland(tl) => tl.send_close(),
             WindowSurface::X11(x) => {
@@ -473,5 +555,41 @@ mod tests {
         assert_eq!(stack, vec![c.clone(), b.clone(), a.clone()]);
         update_mru_stack(&mut stack, &a);
         assert_eq!(stack, vec![a, c, b]);
+    }
+
+    #[test]
+    fn test_win32k_z_order_bands_and_owner_local_dialog_grouping() {
+        let app_a = AeroWindowKey::X11(1);
+        let dlg_a = AeroWindowKey::X11(2);
+        let app_b = AeroWindowKey::X11(3);
+        let below = AeroWindowKey::X11(4);
+        let topmost = AeroWindowKey::X11(5);
+        let fs = AeroWindowKey::X11(6);
+        let popup = AeroWindowKey::X11(7);
+
+        // App B is raised above App A; App A's modal dialog MUST stay directly above App A
+        // and NEVER float globally above focused App B!
+        let ordered = compute_win32k_z_order(&[
+            ZOrderEntry { key: topmost.clone(), band: ZBand::Topmost, keep_below: false, owner: None },
+            ZOrderEntry { key: popup.clone(), band: ZBand::Popup, keep_below: false, owner: Some(app_a.clone()) },
+            ZOrderEntry { key: app_a.clone(), band: ZBand::Normal, keep_below: false, owner: None },
+            ZOrderEntry { key: dlg_a.clone(), band: ZBand::Normal, keep_below: false, owner: Some(app_a.clone()) },
+            ZOrderEntry { key: app_b.clone(), band: ZBand::Normal, keep_below: false, owner: None },
+            ZOrderEntry { key: below.clone(), band: ZBand::Normal, keep_below: true, owner: None },
+            ZOrderEntry { key: fs.clone(), band: ZBand::Fullscreen, keep_below: false, owner: None },
+        ]);
+
+        assert_eq!(
+            ordered,
+            vec![
+                below,
+                app_a,
+                dlg_a,
+                app_b,
+                topmost,
+                fs,
+                popup,
+            ]
+        );
     }
 }

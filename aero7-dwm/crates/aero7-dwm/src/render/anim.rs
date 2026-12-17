@@ -68,6 +68,9 @@ pub enum WindowAnim {
         started: Instant,
         duration_ms: f32,
         hiding: bool,
+        start_alpha: f32,
+        end_alpha: f32,
+        start_tilt_x: f32,
     },
 }
 
@@ -153,6 +156,7 @@ impl WindowAnim {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn morph(from: Rectangle<i32, Logical>, to: Rectangle<i32, Logical>) -> Self {
         Self::RectMorph {
             from,
@@ -162,14 +166,115 @@ impl WindowAnim {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn minimize(from: Rectangle<i32, Logical>, to_slot: Rectangle<i32, Logical>, hiding: bool) -> Self {
+        Self::minimize_at(from, to_slot, hiding, Instant::now())
+    }
+
+    fn minimize_at(
+        win_rect: Rectangle<i32, Logical>,
+        slot: Rectangle<i32, Logical>,
+        hiding: bool,
+        now: Instant,
+    ) -> Self {
+        let (start_rect, end_rect, start_alpha, end_alpha) = if hiding {
+            (win_rect, slot, 1.0, 0.15)
+        } else {
+            (slot, win_rect, 0.15, 1.0)
+        };
         Self::MinimizeGlide {
-            from,
-            to_slot,
-            started: Instant::now(),
+            from: start_rect,
+            to_slot: end_rect,
+            started: now,
             duration_ms: 210.0, // M-99-4 DWM2-17: Exact Win7 SP1 210ms minimize/unminimize glide
             hiding,
+            start_alpha,
+            end_alpha,
+            start_tilt_x: 0.0,
         }
+    }
+
+    /// Interruptible `CStoryboard` rect-morph handoff:
+    /// if a previous animation is still in flight at `now`, sample its live interpolated rect
+    /// as the new start state and scale duration proportionally to remaining travel fraction
+    /// (clamped to `[70ms, base_ms]`), eliminating snap-back teleports on mid-flight reversals!
+    pub fn handoff_morph(
+        prev: Option<&WindowAnim>,
+        now: Instant,
+        fallback_from: Rectangle<i32, Logical>,
+        target: Rectangle<i32, Logical>,
+        base_ms: u64,
+    ) -> Self {
+        let base_f = (base_ms.max(70)) as f32;
+        if let Some(p) = prev {
+            let tr = p.evaluate(now);
+            if !tr.finished {
+                let live_from = tr
+                    .morph_rect
+                    .unwrap_or_else(|| Rectangle::new(fallback_from.loc + tr.offset, fallback_from.size));
+                let full_dist = rect_travel_distance(fallback_from, target);
+                let rem_dist = rect_travel_distance(live_from, target);
+                let frac = if full_dist > 1.0 {
+                    (rem_dist / full_dist).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let dur = (base_f * frac).clamp(70.0, base_f);
+                return Self::RectMorph {
+                    from: live_from,
+                    to: target,
+                    started: now,
+                    duration_ms: dur,
+                };
+            }
+        }
+        Self::RectMorph {
+            from: fallback_from,
+            to: target,
+            started: now,
+            duration_ms: base_f,
+        }
+    }
+
+    /// Interruptible `CStoryboard` minimize/unminimize handoff:
+    /// preserves live mid-flight `(rect, alpha, tilt_x)` and scales remaining duration in `[70ms, 210ms]`.
+    pub fn handoff_minimize(
+        prev: Option<&WindowAnim>,
+        now: Instant,
+        win_rect: Rectangle<i32, Logical>,
+        slot: Rectangle<i32, Logical>,
+        hiding: bool,
+    ) -> Self {
+        let base_f = 210.0f32;
+        let end_rect = if hiding { slot } else { win_rect };
+        let end_alpha = if hiding { 0.15 } else { 1.0 };
+        if let Some(p) = prev {
+            let tr = p.evaluate(now);
+            if !tr.finished {
+                let live_from = tr
+                    .morph_rect
+                    .unwrap_or_else(|| Rectangle::new(win_rect.loc + tr.offset, win_rect.size));
+                let full_dist = rect_travel_distance(win_rect, slot);
+                let rem_dist = rect_travel_distance(live_from, end_rect);
+                let frac = if full_dist > 1.0 {
+                    (rem_dist / full_dist).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let dur = (base_f * frac).clamp(70.0, base_f);
+                return Self::MinimizeGlide {
+                    from: live_from,
+                    to_slot: end_rect,
+                    started: now,
+                    duration_ms: dur,
+                    hiding,
+                    start_alpha: tr.alpha,
+                    end_alpha,
+                    start_tilt_x: tr.tilt_x,
+                };
+            }
+        }
+        Self::minimize_at(win_rect, slot, hiding, now)
     }
 
     pub fn evaluate(&self, now: Instant) -> WindowVisualTransform {
@@ -218,12 +323,14 @@ impl WindowAnim {
                 started,
                 duration_ms,
                 hiding,
+                start_alpha,
+                end_alpha,
+                start_tilt_x,
             } => {
-                let raw = (now.saturating_duration_since(started).as_secs_f32() * 1000.0) / duration_ms;
+                let raw = (now.saturating_duration_since(started).as_secs_f32() * 1000.0) / duration_ms.max(1.0);
                 let e = ease_out_cubic(raw);
-                let t = if hiding { e } else { 1.0 - e };
-                let lerp = |a: i32, b: i32| (a as f32 + (b - a) as f32 * t).round() as i32;
-                let arc_y = ((t * std::f32::consts::PI).sin() * 16.0).round() as i32;
+                let lerp = |a: i32, b: i32| (a as f32 + (b - a) as f32 * e).round() as i32;
+                let arc_y = ((e * std::f32::consts::PI).sin() * 16.0).round() as i32;
                 let cur = Rectangle::new(
                     Point::from((lerp(from.loc.x, to_slot.loc.x), lerp(from.loc.y, to_slot.loc.y) + arc_y)),
                     Size::from((
@@ -231,10 +338,13 @@ impl WindowAnim {
                         lerp(from.size.h, to_slot.size.h).max(32),
                     )),
                 );
+                let alpha_curve = if hiding { e * e } else { 1.0 - (1.0 - e) * (1.0 - e) };
+                let alpha = (start_alpha + (end_alpha - start_alpha) * alpha_curve).clamp(0.0, 1.0);
+                let tilt_x = start_tilt_x * (1.0 - e) + 0.070 * (e * std::f32::consts::PI).sin();
                 WindowVisualTransform {
-                    alpha: (1.0 - t * t * 0.85).clamp(0.0, 1.0),
+                    alpha,
                     scale: 1.0,
-                    tilt_x: 0.070 * (t * std::f32::consts::PI).sin(),
+                    tilt_x,
                     offset: Point::from((0, 0)),
                     morph_rect: Some(cur),
                     finished: raw >= 1.0,
@@ -242,6 +352,14 @@ impl WindowAnim {
             }
         }
     }
+}
+
+fn rect_travel_distance(a: Rectangle<i32, Logical>, b: Rectangle<i32, Logical>) -> f32 {
+    let dx = (a.loc.x - b.loc.x) as f32;
+    let dy = (a.loc.y - b.loc.y) as f32;
+    let dw = (a.size.w - b.size.w) as f32;
+    let dh = (a.size.h - b.size.h) as f32;
+    (dx * dx + dy * dy).sqrt() + (dw * dw + dh * dh).sqrt()
 }
 
 /// Aero Snap edge zones (drag-to-edge or `Super+Left/Right/Up`).
@@ -600,5 +718,49 @@ mod tests {
         f.cycle(3, 4);
         assert_eq!(f.selected_idx, 0);
         assert!((f.target_pos - 4.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_interruptible_cstoryboard_handoff_morph_and_minimize() {
+        let t0 = Instant::now();
+        let normal = Rectangle::new(Point::from((200, 140)), Size::from((800, 500)));
+        let max_rect = Rectangle::new(Point::from((0, 36)), Size::from((2560, 1354)));
+
+        // Start Maximize morph, then reverse to Restore mid-flight (at t0 + 40ms)!
+        let anim1 = WindowAnim::handoff_morph(None, t0, normal, max_rect, 185);
+        let t_mid = t0 + std::time::Duration::from_millis(40);
+        let mid_state = anim1.evaluate(t_mid);
+        assert!(!mid_state.finished);
+        let live_rect = mid_state.morph_rect.expect("in-flight morph rect");
+
+        let anim2 = WindowAnim::handoff_morph(Some(&anim1), t_mid, max_rect, normal, 185);
+        // Zero snap-back teleport: anim2 MUST start at the exact live interpolated rect!
+        let handoff_start = anim2.evaluate(t_mid);
+        assert_eq!(handoff_start.morph_rect, Some(live_rect));
+        // Duration must be scaled down cleanly within [70ms, 185ms]
+        match anim2 {
+            WindowAnim::RectMorph { duration_ms, .. } => {
+                assert!(duration_ms >= 70.0 && duration_ms <= 185.0, "unexpected dur: {duration_ms}");
+            }
+            _ => panic!("expected RectMorph"),
+        }
+        let done = anim2.evaluate(t_mid + std::time::Duration::from_millis(200));
+        assert!(done.finished);
+        assert_eq!(done.morph_rect, Some(normal));
+
+        // Minimize -> mid-flight Unminimize handoff preserves live rect, alpha & tilt!
+        let slot = Rectangle::new(Point::from((120, 1390)), Size::from((140, 40)));
+        let min1 = WindowAnim::handoff_minimize(None, t0, normal, slot, true);
+        let t_min_mid = t0 + std::time::Duration::from_millis(80);
+        let min_tr = min1.evaluate(t_min_mid);
+        assert!(!min_tr.finished);
+        let unmin = WindowAnim::handoff_minimize(Some(&min1), t_min_mid, normal, slot, false);
+        let unmin_start = unmin.evaluate(t_min_mid);
+        assert_eq!(unmin_start.morph_rect, min_tr.morph_rect);
+        assert!((unmin_start.alpha - min_tr.alpha).abs() < 1e-4);
+        assert!((unmin_start.tilt_x - min_tr.tilt_x).abs() < 1e-4);
+        let unmin_end = unmin.evaluate(t_min_mid + std::time::Duration::from_millis(220));
+        assert!(unmin_end.finished);
+        assert!((unmin_end.alpha - 1.0).abs() < 1e-4);
     }
 }

@@ -64,7 +64,7 @@ use crate::{
     config::{LaunchConfig, SsdHitRegion},
     protocols::{
         output_mgmt::OutputManagementState,
-        portal_ipc::{PortalIpcServer, PortalOutputDesc},
+        portal_ipc::{PortalIpcServer, PortalOutputDesc, PortalWindowDesc, portal_window_id},
     },
     render::anim::{AeroSnapZone, ClosingWindowGhost, Flip3dState, SnapRippleEffect, WindowVisualTransform},
     shell::{
@@ -72,7 +72,7 @@ use crate::{
         flyouts::ActiveFlyout,
         settings::resolve_bin_command,
         superbar::{TrayRenderSummary, current_clock_minute},
-        taskbar_state::{LiveWindowInfo, PeekBarLayout, TaskbarGroupButton},
+        taskbar_state::{LiveWindowInfo, PeekBarLayout, SuperbarHit, TaskbarGroupButton},
         wgestures_ipc::{WgIncomingRequest, WgWindowContext},
     },
     wm::{
@@ -136,6 +136,7 @@ pub struct Aero7DwmState {
     // XWayland state
     pub xwm: Option<X11Wm>,
     pub xdisplay: Option<u32>,
+    pub x11_ewmh_monitor: Option<crate::xwayland::X11EwmhMonitor>,
     pub xwayland_restart_attempts: u32,
 
     // Window Manager, Scheme I Shell & Damage/Lock state
@@ -352,6 +353,7 @@ impl Aero7DwmState {
             xwayland_shell_state,
             xwm: None,
             xdisplay: None,
+            x11_ewmh_monitor: None,
             xwayland_restart_attempts: 0,
             space: Space::default(),
             popups: PopupManager::default(),
@@ -581,8 +583,20 @@ impl Aero7DwmState {
         ) {
             return true;
         }
+        if self.shell.superbar.show_desktop_hover_since.is_some()
+            && !self.shell.superbar.show_desktop_peek_active
+        {
+            return true;
+        }
+        if self.shell.start_menu.open && self.shell.start_menu.jumplist_hover_candidate.is_some() {
+            return true;
+        }
+        let now = Instant::now();
         for meta in self.window_meta.values() {
             if meta.anim.is_some() {
+                return true;
+            }
+            if meta.is_flash_pulsing(now) {
                 return true;
             }
             if meta.taskbar_progress.kind == crate::shell::taskbar_state::TaskbarProgressKind::Indeterminate {
@@ -712,7 +726,43 @@ impl Aero7DwmState {
         }
         self.active_popup_grabs.retain(|p| p.alive());
 
-        // Track C2: poll xdg-desktop-portal-aero7 Unix socket IPC (zero idle overhead)
+        // Drain XWayland `_NET_WM_STATE_{ABOVE,BELOW,DEMANDS_ATTENTION}` events from background monitor
+        let x11_events = self
+            .x11_ewmh_monitor
+            .as_ref()
+            .map(|m| m.poll_events())
+            .unwrap_or_default();
+        if !x11_events.is_empty() {
+            let ev_now = Instant::now();
+            let mut z_changed = false;
+            let mut play_bell = false;
+            for ev in x11_events {
+                let key = AeroWindowKey::X11(ev.xid);
+                let meta = self.window_meta.entry(key).or_default();
+                let changed =
+                    crate::xwayland::apply_x11_net_wm_state(meta, ev.atom, ev.action, ev_now);
+                if changed {
+                    match ev.atom {
+                        crate::xwayland::X11NetWmStateAtom::Above
+                        | crate::xwayland::X11NetWmStateAtom::Below => z_changed = true,
+                        crate::xwayland::X11NetWmStateAtom::DemandsAttention => {
+                            if meta.demands_attention {
+                                play_bell = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if z_changed {
+                self.enforce_z_order();
+            }
+            if play_bell {
+                crate::shell::flyouts::play_aero7_sound("bell-window-system");
+            }
+            self.damage.mark_dirty();
+        }
+
+        // Track C2 + Item 11: poll xdg-desktop-portal-aero7 Unix socket IPC (zero idle overhead)
         let portal_outputs: Vec<PortalOutputDesc> = self
             .space
             .outputs()
@@ -724,8 +774,50 @@ impl Aero7DwmState {
                 })
             })
             .collect();
-        if self.portal_ipc.poll_io(&portal_outputs, &self.shell.settings) {
+        let focused_key = self.focused_window_key();
+        let portal_windows: Vec<PortalWindowDesc> = self
+            .space
+            .elements()
+            .rev()
+            .filter_map(|w| {
+                let key = Self::window_key(w)?;
+                let loc = self.space.element_location(w)?;
+                let bbox = self.space.element_geometry(w)?;
+                let meta = self.window_meta.get(&key);
+                let minimized = meta.map(|m| m.minimized).unwrap_or(false);
+                let skip_taskbar = meta.map(|m| m.flags.skip_taskbar).unwrap_or(false);
+                let rect = smithay::utils::Rectangle::new(loc, bbox.size);
+                Some(PortalWindowDesc {
+                    id: portal_window_id(&key),
+                    key: key.clone(),
+                    title: self.window_title(w),
+                    app_id: self.window_app_id(w),
+                    rect,
+                    focused: focused_key.as_ref() == Some(&key) && !minimized,
+                    minimized,
+                    skip_taskbar,
+                })
+            })
+            .collect();
+        if self
+            .portal_ipc
+            .poll_io(&portal_outputs, &portal_windows, &self.shell.settings)
+        {
             self.damage.mark_dirty();
+        }
+        for mv in self.portal_ipc.take_pending_moves() {
+            if let Some(win) = self.find_window_by_key(&mv.key) {
+                let new_loc = Point::from((mv.x, mv.y));
+                self.space.map_element(win.clone(), new_loc, false);
+                if let Some(x11) = win.x11_surface() {
+                    let cur = x11.geometry();
+                    let _ = x11.configure(smithay::utils::Rectangle::new(new_loc, cur.size));
+                }
+                if let Some(meta) = self.window_meta.get_mut(&mv.key) {
+                    meta.anim = None;
+                }
+                self.damage.mark_dirty();
+            }
         }
 
         // Poll WGestures ShellBridge Contract 2 Unix socket
@@ -775,7 +867,18 @@ impl Aero7DwmState {
         self.last_tick = now;
 
         let out = self.primary_output_size();
-        let keep_bar = self.shell.start_menu.open || self.shell.flyout.active.is_some();
+        let any_demands_attention = self
+            .window_meta
+            .values()
+            .any(|m| m.demands_attention || m.is_flash_pulsing(now));
+        let open_flyout_or_menu = self.shell.flyout.active.is_some()
+            || self.shell.superbar.popup_menu.is_some()
+            || self.shell.window_menu.is_some()
+            || self.shell.context_menu.is_some();
+        let keep_bar = self.shell.start_menu.open
+            || any_demands_attention
+            || self.shell.superbar.hovered_group_id.is_some()
+            || open_flyout_or_menu;
         if self.shell.superbar.step_auto_hide(
             &self.shell.settings,
             self.pointer_location,
@@ -790,7 +893,30 @@ impl Aero7DwmState {
         if self.shell.superbar.step_tile_hovers(&groups_for_hover, dt_ms) {
             self.damage.mark_dirty();
         }
-        // SM2-03: Smooth 150ms Start Menu protruding avatar morph when hovering right-column Places
+        // Item 8: 500ms hover dwell on far-right Show Desktop sliver activates live Peek wireframe
+        let hovering_show_desktop = !self.session_lock.is_locked()
+            && !self.shell.start_menu.open
+            && !self.flip3d.active
+            && !self.shell.alttab.active
+            && !self.shell.winp.active
+            && !open_flyout_or_menu
+            && matches!(
+                self.shell.superbar.hit_test(
+                    self.pointer_location,
+                    out,
+                    &self.shell.settings,
+                    &groups_for_hover,
+                ),
+                Some(SuperbarHit::ShowDesktop)
+            );
+        if self
+            .shell
+            .superbar
+            .step_show_desktop_peek(hovering_show_desktop, now)
+        {
+            self.damage.mark_dirty();
+        }
+        // SM2-03 + Item 9: 150ms Start Menu avatar morph & 350ms Jump List hover dwell
         if self.shell.start_menu.open {
             let bar_h = self.shell.settings.effective_taskbar_height();
             let hit = crate::shell::start_menu::hit_test_start_menu(
@@ -805,22 +931,26 @@ impl Aero7DwmState {
                 crate::shell::start_menu::StartMenuHit::PlaceIndex(idx) => Some(idx),
                 _ => None,
             };
-            if let crate::shell::start_menu::StartMenuHit::LeftJumpArrow(pi) = hit {
-                if self.shell.start_menu.active_jumplist_app != Some(pi) {
-                    self.shell.start_menu.open_jumplist_for_pinned(pi);
-                    self.damage.mark_dirty();
-                }
-            } else if self.shell.start_menu.active_jumplist_app.is_some() {
-                // Close Start Menu pinned Jump List cleanly when pointer moves away from the arrow / Jump List pane
-                let keep_jl = matches!(
-                    hit,
-                    crate::shell::start_menu::StartMenuHit::JumpListItem(_)
-                        | crate::shell::start_menu::StartMenuHit::InsideMenu
-                ) || matches!(hit, crate::shell::start_menu::StartMenuHit::LeftRow(r) if Some(r) == self.shell.start_menu.active_jumplist_app);
-                if !keep_jl {
-                    self.shell.start_menu.active_jumplist_app = None;
-                    self.damage.mark_dirty();
-                }
+            let hovered_arrow_row = match hit {
+                crate::shell::start_menu::StartMenuHit::LeftJumpArrow(row_idx) => Some(row_idx),
+                _ => None,
+            };
+            let keep_jl = matches!(
+                hit,
+                crate::shell::start_menu::StartMenuHit::JumpListItem(_)
+                    | crate::shell::start_menu::StartMenuHit::InsideMenu
+            ) || matches!(
+                hit,
+                crate::shell::start_menu::StartMenuHit::LeftRow(r)
+                    if Some(r) == self.shell.start_menu.active_jumplist_row
+            );
+            if self.shell.start_menu.step_jumplist_hover(
+                hovered_arrow_row,
+                keep_jl,
+                now,
+                self.shell.settings.language,
+            ) {
+                self.damage.mark_dirty();
             }
             if self.shell.start_menu.step_avatar_morph(hov_place, dt_ms) {
                 self.damage.mark_dirty();
@@ -886,6 +1016,9 @@ impl Aero7DwmState {
             let before = meta.hover_glow.values;
             meta.hover_glow.step(h_idx, dt_ms);
             if meta.hover_glow.values != before {
+                any_changed = true;
+            }
+            if meta.step_flash(now) || meta.is_flash_pulsing(now) {
                 any_changed = true;
             }
             if let Some(ref anim) = meta.anim {
@@ -1003,6 +1136,7 @@ impl Aero7DwmState {
     pub fn compute_superbar_groups(&self) -> Vec<TaskbarGroupButton> {
         let out = self.primary_output_size();
         let focused = self.focused_window_key();
+        let now = Instant::now();
         let items: Vec<LiveWindowInfo> = self
             .space
             .elements()
@@ -1021,7 +1155,10 @@ impl Aero7DwmState {
                     title: self.window_title(w),
                     minimized,
                     progress: meta.map(|m| m.taskbar_progress).unwrap_or_default(),
-                    demands_attention: meta.map(|m| m.demands_attention).unwrap_or(false),
+                    demands_attention: meta
+                        .map(|m| m.demands_attention || m.is_flash_pulsing(now))
+                        .unwrap_or(false),
+                    flash_intensity: meta.map(|m| m.flash_intensity(now)).unwrap_or(0.0),
                     overlay_badge_count: meta.map(|m| m.overlay_badge_count).unwrap_or(0),
                     overlay_icon_name: meta.and_then(|m| m.overlay_icon_name.clone()),
                     key: k,
@@ -1111,9 +1248,7 @@ impl Aero7DwmState {
     pub fn set_surface_window_flags(&mut self, surface: &WlSurface, flags: AeroWindowFlags) {
         let key = AeroWindowKey::Wayland(surface.id());
         self.window_meta.entry(key).or_default().flags = flags;
-        if flags.always_on_top {
-            self.enforce_always_on_top_order();
-        }
+        self.enforce_z_order();
         self.mark_dirty();
     }
 
@@ -1165,13 +1300,21 @@ impl Aero7DwmState {
         self.mark_dirty();
     }
 
-    pub fn set_surface_flash_window(&mut self, surface: &WlSurface, active: bool) {
-        let key = AeroWindowKey::Wayland(surface.id());
-        self.window_meta.entry(key).or_default().demands_attention = active;
-        if active {
+    pub fn set_window_flash_by_key(&mut self, key: AeroWindowKey, count: u32, continuous: bool) {
+        let now = Instant::now();
+        self.window_meta
+            .entry(key)
+            .or_default()
+            .set_flash(count, continuous, now);
+        if count > 0 || continuous {
             crate::shell::flyouts::play_aero7_sound("bell-window-system");
         }
         self.mark_dirty();
+    }
+
+    pub fn set_surface_flash_window(&mut self, surface: &WlSurface, count: u32, continuous: bool) {
+        let key = AeroWindowKey::Wayland(surface.id());
+        self.set_window_flash_by_key(key, count, continuous);
     }
 
     pub fn set_surface_thumbnail_clip(&mut self, surface: &WlSurface, clip: Option<ThumbnailClip>) {

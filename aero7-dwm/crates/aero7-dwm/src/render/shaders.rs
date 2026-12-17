@@ -265,9 +265,11 @@ uniform float u_bezel;          // SSD side/bottom border thickness (9.0 px, or 
 uniform vec4 u_ext_margins;     // aero_dwm_v1 extended glass margins (left, right, top, bottom)
 uniform float u_has_ssd;        // 1.0 = draw SSD caption cluster & bevels, 0.0 = client blur-behind only
 uniform vec3 u_tint_rgb;        // Win7 glass chroma RGB (Sky default RGB(116, 184, 252))
+uniform vec3 u_afterglow_rgb;   // Win7 separate Afterglow RGB (saturation-boosted or custom)
 uniform vec4 u_glass_balances;  // (blur_bal, afterglow_bal, color_bal, refl_intensity)
 uniform float u_ext_refl;       // 1.0 = external reflection texture pass follows, 0.0 = procedural \ reflection
 uniform float u_draw_proc_caption; // 1.0 = draw procedural caption buttons, 0.0 = STREAM/971 atlas sprites drawn on top
+uniform float u_draw_shadow;    // 1.0 = draw analytic outer drop shadow, 0.0 = STREAM/971 p=34 atlas shadow drawn behind
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -342,7 +344,7 @@ void main() {
 
     // 1. Outside glass frame -> authentic Win7 asymmetric dual-stage drop shadow (Active 24px / Backdrop 12px)
     if (dist > 0.55) {
-        if (u_shadow_pad <= 0.5 || u_maximized > 0.5) {
+        if (u_draw_shadow < 0.5 || u_shadow_pad <= 0.5 || u_maximized > 0.5) {
             discard;
         }
         vec2 shOffset = vec2(0.0, mix(2.0, 4.5, u_focused));
@@ -387,19 +389,25 @@ void main() {
     float reflInt = u_glass_balances.w;
 
     vec3 rgbActive = blurredBg * blurBal
-                   + (luma * u_tint_rgb) * afterBal
+                   + (luma * u_afterglow_rgb) * afterBal
                    + u_tint_rgb * colorBal
                    + vec3(0.039, 0.041, 0.040);
 
-    // Calibrated Win7 SP1 Backdrop (unfocused) crystal pale frost glass:
-    // Black -> (11.6, 13.6, 16.6), White -> (250.0, 250.0, 250.0), Transmission -> (0.935, 0.927, 0.915)
-    vec3 rgbBackdrop = blurredBg * vec3(0.9347, 0.9268, 0.9151) + vec3(0.0456, 0.0534, 0.0651);
+    // Calibrated Win7 SP1 tinted backdrop glass: airy translucent frost that subtly retains
+    // ~0.35x active user tint & afterglow so inactive windows carry the chosen Aero glass hue.
+    float bdAfter = afterBal * 0.35;
+    float bdColor = colorBal * 0.35;
+    float bdBlur = clamp(1.0 - bdAfter - bdColor, 0.58, 0.94);
+    vec3 rgbBackdrop = blurredBg * bdBlur
+                     + (luma * u_afterglow_rgb) * bdAfter
+                     + u_tint_rgb * bdColor
+                     + vec3(0.036, 0.042, 0.048);
     vec3 rgb = mix(rgbBackdrop, rgbActive, u_focused);
 
     // Win7 Maximized Window Dark-Glass Shift (richer smoked sapphire with crisp frosted readability)
     if (u_maximized > 0.5) {
         vec3 darkGlass = blurredBg * (blurBal * 0.50)
-                       + (luma * u_tint_rgb) * (afterBal * 0.42)
+                       + (luma * u_afterglow_rgb) * (afterBal * 0.42)
                        + u_tint_rgb * (colorBal * 1.45 + 0.14)
                        + vec3(0.015, 0.035, 0.075);
         rgb = mix(rgb, mix(darkGlass * 0.78 + vec3(0.10, 0.13, 0.17), darkGlass, u_focused), 0.76);
@@ -1196,6 +1204,7 @@ varying vec2 v_coords;
 uniform float u_tilt;      // 0.0 = flat, 1.0 = full Win7 Flip 3D perspective slant
 uniform float u_selected;  // 1.0 = frontmost focused card, 0.0 = deeper card
 uniform float u_depth;     // normalized depth index 0.0 (front) .. 1.0 (back)
+uniform vec4 u_uv_crop;    // normalized (u0, v0, u1, v1) crop inside thumbnail texture (default 0,0,1,1)
 
 #if defined(DEBUG_FLAGS)
 uniform float tint;
@@ -1227,7 +1236,10 @@ void main() {
         discard;
     }
 
-    vec4 texCol = texture2D(tex, clamp(vec2(srcX, srcY), vec2(0.002), vec2(0.998)));
+    vec2 cropMin = clamp(u_uv_crop.xy, vec2(0.0), vec2(0.998));
+    vec2 cropMax = clamp(max(u_uv_crop.zw, cropMin + vec2(0.002)), vec2(0.002), vec2(1.0));
+    vec2 sampleUv = mix(cropMin, cropMax, clamp(vec2(srcX, srcY), vec2(0.002), vec2(0.998)));
+    vec4 texCol = texture2D(tex, sampleUv);
     vec3 rgb = texCol.rgb;
 
     // Atmospheric depth fade + subtle Win7 blue-glass Fresnel sheen on tilted card

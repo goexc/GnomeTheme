@@ -29,7 +29,7 @@ use smithay::{
 use crate::{
     render::{
         AeroRenderElements, AeroShaders,
-        blur::{AeroBlurPipeline, PreparedGlassBlurs},
+        blur::{AeroBlurPipeline, PreparedGlassBlurs, compute_thumbnail_uv_crop},
         push_blurred_glass_panel,
         skin::AeroSkinCache,
     },
@@ -44,6 +44,7 @@ use crate::{
         window_menu::WindowMenuRenderer,
     },
     state::Aero7DwmState,
+    wm::AeroWindowKey,
 };
 
 /// Bundle of cached 2D Cairo/Pango shell overlay renderers owned by each backend.
@@ -145,22 +146,48 @@ fn push_glass_backdrop(
     }
 }
 
+pub(crate) fn compute_live_window_uv_crop(
+    state: &Aero7DwmState,
+    key: &AeroWindowKey,
+    occupied_src: Rectangle<f64, Logical>,
+    tex_dims: Size<i32, smithay::utils::Buffer>,
+) -> [f32; 4] {
+    let meta = state.window_meta.get(key);
+    let is_min = meta.map(|m| m.minimized).unwrap_or(false);
+    let clip = if !is_min {
+        meta.and_then(|m| m.thumbnail_clip)
+    } else {
+        None
+    };
+    let (client_size, uses_ssd, is_max) = state
+        .find_window_by_key(key)
+        .map(|w| {
+            let sz = w.geometry().size;
+            (sz, state.window_uses_ssd(&w), state.is_window_maximized(&w))
+        })
+        .unwrap_or((Size::from((0, 0)), false, false));
+    compute_thumbnail_uv_crop(clip, client_size, uses_ssd, is_max, occupied_src, tex_dims)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn push_live_thumb(
     elements: &mut Vec<AeroRenderElements>,
     renderer: &mut GlesRenderer,
     shaders: &AeroShaders,
     tex: &GlesTexture,
-    src_rect: Rectangle<f64, Logical>,
+    tex_dims: Size<i32, smithay::utils::Buffer>,
+    uv_crop: [f32; 4],
     dst_rect: Rectangle<i32, Logical>,
     selected: bool,
     scale: f64,
 ) {
     let tbuf = TextureBuffer::from_texture(renderer, tex.clone(), 1, Transform::Normal, None);
+    let full_src = Rectangle::from_size(Size::from((tex_dims.w as f64, tex_dims.h as f64)));
     let tex_el = TextureRenderElement::from_texture_buffer(
         dst_rect.loc.to_f64().to_physical(scale),
         &tbuf,
         Some(1.0),
-        Some(src_rect),
+        Some(full_src),
         Some(dst_rect.size),
         Kind::Unspecified,
     );
@@ -171,12 +198,15 @@ fn push_live_thumb(
             Uniform::new("u_tilt", 0.0f32),
             Uniform::new("u_selected", if selected { 1.0f32 } else { 0.0f32 }),
             Uniform::new("u_depth", 0.0f32),
+            Uniform::new("u_uv_crop", uv_crop),
         ],
     )));
 }
 
+/// Push shell overlays (layers 1..9: WGestures, Menus, Toasts, Flyouts, Win+P, Alt+Tab, Start Menu, Peek)
+/// that always sit ABOVE fullscreen windows and Superbar.
 #[allow(clippy::too_many_arguments)]
-pub fn push_beta_shell_elements(
+pub fn push_beta_shell_overlays(
     elements: &mut Vec<AeroRenderElements>,
     state: &mut Aero7DwmState,
     renderer: &mut GlesRenderer,
@@ -184,7 +214,6 @@ pub fn push_beta_shell_elements(
     prepared_blurs: Option<&PreparedGlassBlurs>,
     blur_pipeline: &AeroBlurPipeline,
     caches: &mut ShellRenderCaches,
-    skin_cache: &AeroSkinCache,
     out_size: Size<i32, Logical>,
     scale: f64,
 ) {
@@ -193,7 +222,6 @@ pub fn push_beta_shell_elements(
     let bar_h = bar_rect.size.h;
     let edge = state.shell.settings.taskbar_edge;
     let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
-    let any_maximized = state.any_window_maximized();
 
     // 1. WGestures 75Hz native trail + HUD pill (topmost above everything)
     if let Some(trail_buf) = state.shell.wgestures.render_trail_overlay(out_size) {
@@ -264,20 +292,22 @@ pub fn push_beta_shell_elements(
         if let Some(buf) = caches.switchers.render_alttab_chrome(&state.shell.alttab, out_size, lang) {
             push_mem_buf(elements, renderer, buf, panel.loc, scale);
         }
-        // Live GPU thumbnails inside each Alt+Tab window card
+        // Live GPU thumbnails inside each Alt+Tab window card (honoring `thumbnail_clip` UV crop!)
         for (i, card) in cards.iter().enumerate() {
             if let Some(AltTabEntry::Window { key, .. }) = state.shell.alttab.entries.get(i) {
-                if let Some((tex, src_rect)) = blur_pipeline.thumbnail_for(key) {
+                if let Some((tex, src_rect, tex_dims)) = blur_pipeline.thumbnail_info_for(key) {
                     let inset = Rectangle::new(
                         Point::from((card.loc.x + 8, card.loc.y + 8)),
                         Size::from((card.size.w - 16, card.size.h - 16)),
                     );
+                    let uv_crop = compute_live_window_uv_crop(state, key, src_rect, tex_dims);
                     push_live_thumb(
                         elements,
                         renderer,
                         shaders,
                         tex,
-                        src_rect,
+                        tex_dims,
+                        uv_crop,
                         inset,
                         i == state.shell.alttab.selected_idx,
                         scale,
@@ -301,16 +331,26 @@ pub fn push_beta_shell_elements(
         );
         if state.shell.start_menu.shutdown_popup_open {
             let sp_rect = shutdown_popup_rect(mrect);
+            let kbd_pwr = if state.shell.start_menu.kbd_highlight_visible
+                && state.shell.start_menu.focus_zone
+                    == crate::shell::start_menu::StartMenuFocusZone::PowerPopup
+            {
+                crate::shell::start_menu::POWER_MENU_ITEMS
+                    .get(state.shell.start_menu.selected_power_idx)
+                    .map(|(a, _)| *a)
+            } else {
+                None
+            };
             let hov_pwr = match hit {
                 StartMenuHit::PowerSubAction(act) => Some(act),
-                _ => None,
+                _ => kbd_pwr,
             };
             if let Some(pbuf) = caches.start_menu.render_power_popup(hov_pwr, lang) {
                 push_mem_buf(elements, renderer, pbuf, sp_rect.loc, scale);
             }
         }
         let (hov_row, hov_place) = match hit {
-            StartMenuHit::LeftRow(idx) => (Some(idx), None),
+            StartMenuHit::LeftRow(idx) | StartMenuHit::LeftJumpArrow(idx) => (Some(idx), None),
             StartMenuHit::PlaceIndex(idx) => (None, Some(idx)),
             _ => (None, None),
         };
@@ -336,13 +376,35 @@ pub fn push_beta_shell_elements(
         }
         for c in &peek.cards {
             if !peek.compact_list && c.thumb_rect.size.w > 0 && c.thumb_rect.size.h > 0 {
-                if let Some((tex, src_rect)) = blur_pipeline.thumbnail_for(&c.key) {
-                    push_live_thumb(elements, renderer, shaders, tex, src_rect, c.thumb_rect, c.hovered, scale);
+                if let Some((tex, src_rect, tex_dims)) = blur_pipeline.thumbnail_info_for(&c.key) {
+                    let uv_crop = compute_live_window_uv_crop(state, &c.key, src_rect, tex_dims);
+                    push_live_thumb(elements, renderer, shaders, tex, tex_dims, uv_crop, c.thumb_rect, c.hovered, scale);
                 }
             }
         }
         push_glass_backdrop(elements, renderer, shaders, prepared_blurs, out_size, peek.bar_rect, 12, 8.0, glass_chroma, glass_balances, scale);
     }
+}
+
+/// Push Win7 Superbar + 3-state Start Orb (sits BELOW active fullscreen windows, ABOVE normal windows).
+#[allow(clippy::too_many_arguments)]
+pub fn push_superbar_elements(
+    elements: &mut Vec<AeroRenderElements>,
+    state: &mut Aero7DwmState,
+    renderer: &mut GlesRenderer,
+    shaders: &AeroShaders,
+    prepared_blurs: Option<&PreparedGlassBlurs>,
+    caches: &mut ShellRenderCaches,
+    skin_cache: &AeroSkinCache,
+    out_size: Size<i32, Logical>,
+    scale: f64,
+) {
+    let bar_rect = state.shell.superbar.bar_rect(out_size, &state.shell.settings);
+    let bar_h = bar_rect.size.h;
+    let edge = state.shell.settings.taskbar_edge;
+    let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
+    let any_maximized = state.any_window_maximized();
+    let groups = state.compute_superbar_groups();
 
     // 10. Win7 Superbar (dynamic height 50/38px, bottom/top edge, auto-hide slide + real 3-state 125% 66x66 Start Orb with 250ms hover cross-fade)
     if skin_cache.has_start_orb() {

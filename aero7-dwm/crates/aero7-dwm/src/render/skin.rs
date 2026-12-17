@@ -304,6 +304,43 @@ pub const fn is_valid_window_reflection_dims(w: i32, h: i32) -> bool {
     w >= 128 && h >= 200
 }
 
+/// Crop a rectangular `[x0, y0, x1, y1]` region out of a straight-RGBA8 source buffer
+/// (used to extract `STREAM/971` part 40 reflection directly from `dwm_atlas.png` when
+/// standalone `window_reflection.png` is absent).
+pub fn crop_rgba_subrect(
+    src: &[u8],
+    src_w: i32,
+    src_h: i32,
+    rect: [i32; 4],
+) -> Option<(i32, i32, Vec<u8>)> {
+    if src_w <= 0 || src_h <= 0 {
+        return None;
+    }
+    let expected = (src_w as usize).checked_mul(src_h as usize)?.checked_mul(4)?;
+    if src.len() < expected {
+        return None;
+    }
+    let x0 = rect[0].clamp(0, src_w);
+    let y0 = rect[1].clamp(0, src_h);
+    let x1 = rect[2].clamp(x0, src_w);
+    let y1 = rect[3].clamp(y0, src_h);
+    let cw = x1 - x0;
+    let ch = y1 - y0;
+    if cw <= 0 || ch <= 0 {
+        return None;
+    }
+    let mut out = vec![0u8; (cw as usize) * (ch as usize) * 4];
+    let src_stride = (src_w as usize) * 4;
+    let dst_stride = (cw as usize) * 4;
+    for row in 0..(ch as usize) {
+        let sy = (y0 as usize) + row;
+        let s_off = sy * src_stride + (x0 as usize) * 4;
+        let d_off = row * dst_stride;
+        out[d_off..d_off + dst_stride].copy_from_slice(&src[s_off..s_off + dst_stride]);
+    }
+    Some((cw, ch, out))
+}
+
 /// One part entry from `aero.msstyles:STREAM/971` (`dwm_atlas.png` + `dwm_atlas_manifest.json`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DwmAtlasPart {
@@ -588,14 +625,6 @@ impl AeroSkinCache {
                 }
             }
         }
-        if self.reflection_tex.is_none() {
-            let rgba = generate_cleanroom_reflection_rgba(512, 512);
-            if let Ok(tex) = renderer.import_memory(&rgba, Fourcc::Abgr8888, Size::from((512, 512)), false) {
-                info!("Initialized clean-room 512x512 60-degree glass reflection GPU texture");
-                self.reflection_tex = Some((tex, Size::from((512, 512))));
-            }
-        }
-
         // 2. Win7 `STREAM/971` DWM sprite atlas (`dwm_atlas.png` 1357x780, ~4 MiB VRAM) + manifest JSON
         if let Some(mpath) = find_skin_file(&dirs, "dwm_atlas_manifest.json") {
             if let Ok(txt) = std::fs::read_to_string(&mpath) {
@@ -609,8 +638,9 @@ impl AeroSkinCache {
                 }
             }
         }
-        if let Some(apath) = find_skin_file(&dirs, "dwm_atlas.png") {
-            if let Some((w, h, rgba)) = decode_png_premul_abgr(&apath) {
+        let atlas_path = find_skin_file(&dirs, "dwm_atlas.png");
+        if let Some(ref apath) = atlas_path {
+            if let Some((w, h, rgba)) = decode_png_premul_abgr(apath) {
                 if w >= 512 && h >= 512 {
                     if let Ok(tex) =
                         renderer.import_memory(&rgba, Fourcc::Abgr8888, Size::from((w, h)), false)
@@ -619,6 +649,32 @@ impl AeroSkinCache {
                         self.dwm_atlas_tex = Some((tex, Size::from((w, h))));
                     }
                 }
+            }
+        }
+
+        // 2b. Fallback reflection from `STREAM/971` part 40 inside `dwm_atlas.png` if standalone reflection PNG is missing!
+        if self.reflection_tex.is_none() {
+            if let (Some(ref apath), Some(part40)) = (&atlas_path, self.dwm_atlas_manifest.parts.get(&40)) {
+                if let Some((aw, ah, straight)) = decode_png_straight_rgba(apath) {
+                    if let Some((rw, rh, cropped)) = crop_rgba_subrect(&straight, aw, ah, part40.rect) {
+                        if is_valid_window_reflection_dims(rw, rh) {
+                            if let Ok(tex) =
+                                renderer.import_memory(&cropped, Fourcc::Abgr8888, Size::from((rw, rh)), false)
+                            {
+                                info!(path = %apath.display(), rw, rh, "Extracted STREAM/971 part 40 window reflection from dwm_atlas.png");
+                                self.reflection_tex = Some((tex, Size::from((rw, rh))));
+                                self.reflection_is_byoa = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if self.reflection_tex.is_none() {
+            let rgba = generate_cleanroom_reflection_rgba(512, 512);
+            if let Ok(tex) = renderer.import_memory(&rgba, Fourcc::Abgr8888, Size::from((512, 512)), false) {
+                info!("Initialized clean-room 512x512 60-degree glass reflection GPU texture");
+                self.reflection_tex = Some((tex, Size::from((512, 512))));
             }
         }
 
@@ -705,5 +761,30 @@ mod tests {
         };
         assert!(sum_luma(&h) > sum_luma(&n));
         assert!(sum_luma(&a) > sum_luma(&h));
+    }
+
+    #[test]
+    fn test_crop_rgba_subrect_and_atlas_parts_present() {
+        let manifest = DwmAtlasManifest::builtin_win7_sp1();
+        for pid in [1u32, 34, 40, 42, 68, 69] {
+            assert!(manifest.part_state_rect(pid, 0).is_some(), "missing STREAM/971 part {pid}");
+        }
+        let mut src = vec![0u8; 8 * 6 * 4];
+        for y in 0..6usize {
+            for x in 0..8usize {
+                let off = (y * 8 + x) * 4;
+                src[off] = x as u8;
+                src[off + 1] = y as u8;
+                src[off + 2] = 99;
+                src[off + 3] = 255;
+            }
+        }
+        let (cw, ch, cropped) = crop_rgba_subrect(&src, 8, 6, [2, 1, 6, 4]).expect("valid crop");
+        assert_eq!((cw, ch), (4, 3));
+        assert_eq!(cropped.len(), 4 * 3 * 4);
+        assert_eq!(&cropped[0..4], &[2, 1, 99, 255]);
+        let last = (2 * 4 + 3) * 4;
+        assert_eq!(&cropped[last..last + 4], &[5, 3, 99, 255]);
+        assert!(crop_rgba_subrect(&src, 8, 6, [4, 4, 2, 2]).is_none());
     }
 }

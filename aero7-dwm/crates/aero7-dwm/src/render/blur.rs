@@ -46,10 +46,16 @@ pub const AERO_SHADOW_PAD_BACKDROP_PX: i32 = 12;
 #[allow(dead_code)]
 pub const AERO_SHADOW_PAD_PX: i32 = AERO_SHADOW_PAD_ACTIVE_PX;
 
-/// Offscreen composite snapshot budget (`320x200` RGBA8 * 32 max ≈ 8 MiB VRAM on GTX 750 Ti).
+/// Offscreen composite snapshot budgets (strictly bounded VRAM on GTX 750 Ti):
+/// - Minimized window LRU thumbnails: `320x200` RGBA8
+/// - Live active-preview / Flip 3D / morph / close transition mirrors: `640x400` RGBA8
 pub const THUMB_W: i32 = 320;
 pub const THUMB_H: i32 = 200;
+pub const LIVE_THUMB_W: i32 = 640;
+pub const LIVE_THUMB_H: i32 = 400;
 pub const MAX_THUMBNAILS: usize = 32;
+/// Vertical scissor inflation (half-res px) for Gaussian H-pass so V-pass 13-tap kernel samples valid pixels.
+pub const BLUR_ROI_H_INFLATE_Y: i32 = 6;
 /// Hard cap on simultaneously allocated per-window half-res blur FBOs (bounds VRAM strictly on GTX 750 Ti).
 pub const MAX_PER_WINDOW_BLUR_SLOTS: usize = 8;
 
@@ -111,6 +117,307 @@ pub fn compute_aspect_fit(src_w: f64, src_h: f64, dst_w: i32, dst_h: i32) -> (f6
     (scale, fit_w, fit_h)
 }
 
+/// Choose bounded offscreen mirror resolution: `640x400` for non-minimized live previews / Flip 3D /
+/// morph / close transitions, and `320x200` LRU for minimized windows.
+pub fn target_thumb_dims(is_minimized: bool, high_res_needed: bool) -> Size<i32, BufferCoord> {
+    if !is_minimized && high_res_needed {
+        Size::from((LIVE_THUMB_W, LIVE_THUMB_H))
+    } else {
+        Size::from((THUMB_W, THUMB_H))
+    }
+}
+
+/// Compute normalized `(u0, v0, u1, v1)` UV crop inside a thumbnail texture, combining the
+/// aspect-preserved occupied sub-rect with optional `aero_dwm_v1` v2 `ThumbnailClip`.
+pub fn compute_thumbnail_uv_crop(
+    clip: Option<aero7_dwm_protocol::ThumbnailClip>,
+    client_size: Size<i32, Logical>,
+    uses_ssd: bool,
+    is_max: bool,
+    occupied_src: Rectangle<f64, Logical>,
+    tex_dims: Size<i32, BufferCoord>,
+) -> [f32; 4] {
+    let tw = tex_dims.w.max(1) as f64;
+    let th = tex_dims.h.max(1) as f64;
+    let occ_u = (occupied_src.size.w / tw).clamp(0.01, 1.0) as f32;
+    let occ_v = (occupied_src.size.h / th).clamp(0.01, 1.0) as f32;
+
+    let Some(c) = clip else {
+        return [0.0, 0.0, occ_u, occ_v];
+    };
+    if client_size.w <= 0 || client_size.h <= 0 || c.width <= 0 || c.height <= 0 {
+        return [0.0, 0.0, occ_u, occ_v];
+    }
+    let bezel = if uses_ssd && !is_max { AERO_BEZEL_PX } else { 0 };
+    let title_h = if uses_ssd { AERO_TITLEBAR_H_PX } else { 0 };
+    let total_w = (client_size.w + bezel * 2).max(1);
+    let total_h = (client_size.h + title_h + bezel).max(1);
+
+    let x0 = (bezel + c.x).clamp(0, total_w - 1);
+    let y0 = (title_h + c.y).clamp(0, total_h - 1);
+    let x1 = (bezel + c.x + c.width).clamp(x0 + 1, total_w);
+    let y1 = (title_h + c.y + c.height).clamp(y0 + 1, total_h);
+
+    let u0 = (x0 as f32 / total_w as f32) * occ_u;
+    let v0 = (y0 as f32 / total_h as f32) * occ_v;
+    let u1 = (x1 as f32 / total_w as f32) * occ_u;
+    let v1 = (y1 as f32 / total_h as f32) * occ_v;
+    [
+        u0.clamp(0.0, 0.998),
+        v0.clamp(0.0, 0.998),
+        u1.clamp((u0 + 0.002).min(1.0), 1.0),
+        v1.clamp((v0 + 0.002).min(1.0), 1.0),
+    ]
+}
+
+/// Compute opaque client interior occluder rectangle for ANY non-animating, non-sheet, non-OR window
+/// (fullscreen, maximized, AND restored windows all participate in front-to-back occlusion culling!).
+pub fn window_opaque_occluder_rect(
+    loc: Point<i32, Logical>,
+    client_size: Size<i32, Logical>,
+    ext_margins: [f32; 4],
+    is_fs: bool,
+    is_sheet: bool,
+    is_anim: bool,
+    is_override_redirect: bool,
+) -> Option<Rectangle<i32, Logical>> {
+    if is_anim || is_sheet || is_override_redirect || client_size.w <= 0 || client_size.h <= 0 {
+        return None;
+    }
+    if is_fs {
+        return Some(Rectangle::new(loc, client_size));
+    }
+    let ml = ext_margins[0].round().max(0.0) as i32;
+    let mr = ext_margins[1].round().max(0.0) as i32;
+    let mt = ext_margins[2].round().max(0.0) as i32;
+    let mb = ext_margins[3].round().max(0.0) as i32;
+    let x0 = loc.x + ml;
+    let y0 = loc.y + mt;
+    let w = (client_size.w - ml - mr).max(0);
+    let h = (client_size.h - mt - mb).max(0);
+    (w > 0 && h > 0).then(|| Rectangle::new(Point::from((x0, y0)), Size::from((w, h))))
+}
+
+/// Decompose a window's glass frame + extended margins into minimal ROI rects (excluding the opaque
+/// client interior cavity when `!is_sheet_of_glass` so the GPU blurs ONLY the glass border ring!).
+pub fn decompose_window_glass_roi(
+    frame_rect: Rectangle<i32, Logical>,
+    client_loc: Point<i32, Logical>,
+    client_size: Size<i32, Logical>,
+    ext_margins: [f32; 4],
+    is_sheet_of_glass: bool,
+    blur_behind_rects: &[Rectangle<i32, Logical>],
+    uses_ssd: bool,
+) -> Vec<Rectangle<i32, Logical>> {
+    if frame_rect.size.w <= 0 || frame_rect.size.h <= 0 {
+        return Vec::new();
+    }
+    if is_sheet_of_glass {
+        return vec![frame_rect];
+    }
+    if !uses_ssd && !blur_behind_rects.is_empty() {
+        let mut out = Vec::with_capacity(blur_behind_rects.len());
+        for br in blur_behind_rects {
+            let rx = client_loc.x + br.loc.x;
+            let ry = client_loc.y + br.loc.y;
+            let rw = br.size.w.min(client_size.w - br.loc.x).max(0);
+            let rh = br.size.h.min(client_size.h - br.loc.y).max(0);
+            if rw > 0 && rh > 0 {
+                out.push(Rectangle::new(Point::from((rx, ry)), Size::from((rw, rh))));
+            }
+        }
+        return if out.is_empty() { vec![frame_rect] } else { out };
+    }
+
+    let fx0 = frame_rect.loc.x;
+    let fy0 = frame_rect.loc.y;
+    let fx1 = fx0 + frame_rect.size.w;
+    let fy1 = fy0 + frame_rect.size.h;
+
+    let cav_x0 = (client_loc.x + ext_margins[0].round().max(0.0) as i32).clamp(fx0, fx1);
+    let cav_x1 = (client_loc.x + client_size.w - ext_margins[1].round().max(0.0) as i32).clamp(cav_x0, fx1);
+    let cav_y0 = (client_loc.y + ext_margins[2].round().max(0.0) as i32).clamp(fy0, fy1);
+    let cav_y1 = (client_loc.y + client_size.h - ext_margins[3].round().max(0.0) as i32).clamp(cav_y0, fy1);
+
+    // If opaque cavity is tiny or collapsed, blur the full frame rect cleanly
+    if (cav_x1 - cav_x0) <= 8 || (cav_y1 - cav_y0) <= 8 {
+        return vec![frame_rect];
+    }
+
+    // 2px inward seam margin so half-res bilinear filtering never leaks unblurred cavity edges
+    let seam = 2;
+    let top_y1 = (cav_y0 + seam).min(fy1);
+    let bot_y0 = (cav_y1 - seam).max(fy0);
+    let left_x1 = (cav_x0 + seam).min(fx1);
+    let right_x0 = (cav_x1 - seam).max(fx0);
+
+    let mut strips = Vec::with_capacity(4);
+    if top_y1 > fy0 {
+        strips.push(Rectangle::new(
+            Point::from((fx0, fy0)),
+            Size::from((fx1 - fx0, top_y1 - fy0)),
+        ));
+    }
+    if fy1 > bot_y0 {
+        strips.push(Rectangle::new(
+            Point::from((fx0, bot_y0)),
+            Size::from((fx1 - fx0, fy1 - bot_y0)),
+        ));
+    }
+    if bot_y0 > top_y1 {
+        if left_x1 > fx0 {
+            strips.push(Rectangle::new(
+                Point::from((fx0, top_y1)),
+                Size::from((left_x1 - fx0, bot_y0 - top_y1)),
+            ));
+        }
+        if fx1 > right_x0 {
+            strips.push(Rectangle::new(
+                Point::from((right_x0, top_y1)),
+                Size::from((fx1 - right_x0, bot_y0 - top_y1)),
+            ));
+        }
+    }
+    if strips.is_empty() {
+        strips.push(frame_rect);
+    }
+    strips
+}
+
+fn inflate_logical_rect(r: Rectangle<i32, Logical>, pad: i32) -> Rectangle<i32, Logical> {
+    Rectangle::new(
+        Point::from((r.loc.x - pad, r.loc.y - pad)),
+        Size::from((r.size.w + pad * 2, r.size.h + pad * 2)),
+    )
+}
+
+/// Collect exact logical ROI rectangles requiring Gaussian blur for the Superbar & open shell overlays.
+pub fn compute_shell_blur_roi(
+    state: &Aero7DwmState,
+    out_size: Size<i32, Logical>,
+) -> Vec<Rectangle<i32, Logical>> {
+    let mut rects = Vec::with_capacity(8);
+    let bar_rect = state.shell.superbar.bar_rect(out_size, &state.shell.settings);
+    let bar_h = bar_rect.size.h;
+    let edge = state.shell.settings.taskbar_edge;
+    rects.push(inflate_logical_rect(bar_rect, 4));
+
+    if state.shell.start_menu.open {
+        let mr = crate::shell::start_menu::start_menu_rect(out_size, bar_h, edge);
+        rects.push(inflate_logical_rect(mr, 18));
+    }
+    if let Some(active_fl) = state.shell.flyout.active {
+        rects.push(inflate_logical_rect(active_fl.panel_rect(out_size, bar_h, edge), 16));
+    }
+    if state.shell.alttab.active {
+        let (panel, _) = state.shell.alttab.layout(out_size);
+        rects.push(inflate_logical_rect(panel, 20));
+    }
+    if state.shell.winp.active {
+        rects.push(inflate_logical_rect(state.shell.winp.rect(out_size), 18));
+    }
+    if state.shell.superbar.hovered_group_id.is_some() {
+        let groups = state.compute_superbar_groups();
+        if let Some(peek) = state.current_peek_bar_layout(&groups) {
+            rects.push(inflate_logical_rect(peek.bar_rect, 14));
+        }
+    }
+    if let Some(ref tbm) = state.shell.superbar.popup_menu {
+        rects.push(inflate_logical_rect(tbm.rect, 12));
+    }
+    if let Some(ref ctx) = state.shell.context_menu {
+        rects.push(inflate_logical_rect(ctx.rect(), 8));
+    }
+    if let Some(ref wmenu) = state.shell.window_menu {
+        rects.push(inflate_logical_rect(wmenu.rect(), 8));
+    }
+    if let Some(snap_zone) = state.snap_preview {
+        rects.push(inflate_logical_rect(snap_zone.preview_rect(out_size), 12));
+    }
+    for idx in 0..state.shell.dbus_bridge.active_toasts.len() {
+        rects.push(inflate_logical_rect(
+            crate::shell::flyouts::toast_rect(idx, out_size, bar_h, edge),
+            8,
+        ));
+    }
+    rects
+}
+
+/// Convert logical screen-space ROI rects into clamped half-resolution physical pixel rects.
+pub fn logical_rects_to_half_physical(
+    rects: &[Rectangle<i32, Logical>],
+    out_size: Size<i32, Logical>,
+    half_size: Size<i32, BufferCoord>,
+) -> Vec<Rectangle<i32, Physical>> {
+    let sx = half_size.w as f64 / out_size.w.max(1) as f64;
+    let sy = half_size.h as f64 / out_size.h.max(1) as f64;
+    let bounds: Size<i32, Physical> = Size::from((half_size.w, half_size.h));
+    let mut out = Vec::with_capacity(rects.len());
+    for r in rects {
+        if r.size.w <= 0 || r.size.h <= 0 {
+            continue;
+        }
+        let x0 = ((r.loc.x as f64) * sx).floor() as i32;
+        let y0 = ((r.loc.y as f64) * sy).floor() as i32;
+        let x1 = (((r.loc.x + r.size.w) as f64) * sx).ceil() as i32;
+        let y1 = (((r.loc.y + r.size.h) as f64) * sy).ceil() as i32;
+        let cx0 = x0.clamp(0, bounds.w);
+        let cy0 = y0.clamp(0, bounds.h);
+        let cx1 = x1.clamp(cx0, bounds.w);
+        let cy1 = y1.clamp(cy0, bounds.h);
+        if cx1 > cx0 && cy1 > cy0 {
+            out.push(Rectangle::new(
+                Point::from((cx0, cy0)),
+                Size::from((cx1 - cx0, cy1 - cy0)),
+            ));
+        }
+    }
+    out
+}
+
+/// Clamp physical ROI rects cleanly inside `[0..bounds.w, 0..bounds.h]`.
+pub fn clamp_physical_roi(
+    rects: &[Rectangle<i32, Physical>],
+    bounds: Size<i32, Physical>,
+) -> Vec<Rectangle<i32, Physical>> {
+    let mut out = Vec::with_capacity(rects.len());
+    for r in rects {
+        let x0 = r.loc.x.clamp(0, bounds.w);
+        let y0 = r.loc.y.clamp(0, bounds.h);
+        let x1 = (r.loc.x + r.size.w).clamp(x0, bounds.w);
+        let y1 = (r.loc.y + r.size.h).clamp(y0, bounds.h);
+        if x1 > x0 && y1 > y0 {
+            out.push(Rectangle::new(
+                Point::from((x0, y0)),
+                Size::from((x1 - x0, y1 - y0)),
+            ));
+        }
+    }
+    out
+}
+
+/// Inflate physical ROI rects by `±pad_y` along Y (clamped to `bounds`) for separable Gaussian H-pass.
+pub fn inflate_and_clamp_roi_y(
+    rects: &[Rectangle<i32, Physical>],
+    pad_y: i32,
+    bounds: Size<i32, Physical>,
+) -> Vec<Rectangle<i32, Physical>> {
+    let mut out = Vec::with_capacity(rects.len());
+    for r in rects {
+        let x0 = r.loc.x.clamp(0, bounds.w);
+        let y0 = (r.loc.y - pad_y).clamp(0, bounds.h);
+        let x1 = (r.loc.x + r.size.w).clamp(x0, bounds.w);
+        let y1 = (r.loc.y + r.size.h + pad_y).clamp(y0, bounds.h);
+        if x1 > x0 && y1 > y0 {
+            out.push(Rectangle::new(
+                Point::from((x0, y0)),
+                Size::from((x1 - x0, y1 - y0)),
+            ));
+        }
+    }
+    out
+}
+
 /// Front-to-back opaque occlusion culling: given windows ordered bottom-to-top as
 /// `(key, outer_frame_rect, optional_opaque_occluder_rect)`, returns the set of lower windows
 /// 100% covered by an opaque window above them (eligible to skip blur FBO passes).
@@ -158,12 +465,15 @@ pub struct AeroBlurPipeline {
     cached_win_keys: Vec<AeroWindowKey>,
     /// Live & minimized window snapshots (`AeroWindowKey` -> composite texture).
     pub thumbnails: HashMap<AeroWindowKey, GlesTexture>,
-    /// Exact occupied aspect-preserved sub-rect inside each `THUMB_W x THUMB_H` texture.
+    /// Exact occupied aspect-preserved sub-rect inside each thumbnail texture.
     pub thumb_src_rects: HashMap<AeroWindowKey, Rectangle<f64, Logical>>,
+    /// Backing texture dimensions (`320x200` minimized LRU or `640x400` live/transition mirror).
+    pub thumb_tex_dims: HashMap<AeroWindowKey, Size<i32, BufferCoord>>,
+    /// Last captured `AeroWindowMeta::surface_commit_gen` per window (commit-driven refresh!).
+    thumb_captured_gen: HashMap<AeroWindowKey, u64>,
     thumb_lru: HashMap<AeroWindowKey, u64>,
     thumb_clock: u64,
-    last_live_thumb_frame: u64,
-    /// Retained snapshots of recently closed windows while their 195ms 3D close ghost plays out.
+    /// Retained snapshots of recently closed windows while their 150ms 3D close ghost plays out.
     pub closing_snapshots: HashMap<u64, GlesTexture>,
     pub closing_src_rects: HashMap<u64, Rectangle<f64, Logical>>,
 }
@@ -191,9 +501,10 @@ impl AeroBlurPipeline {
             cached_win_keys: Vec::new(),
             thumbnails: HashMap::new(),
             thumb_src_rects: HashMap::new(),
+            thumb_tex_dims: HashMap::new(),
+            thumb_captured_gen: HashMap::new(),
             thumb_lru: HashMap::new(),
             thumb_clock: 0,
-            last_live_thumb_frame: 0,
             closing_snapshots: HashMap::new(),
             closing_src_rects: HashMap::new(),
         }
@@ -201,13 +512,27 @@ impl AeroBlurPipeline {
 
     /// Return a window's cached thumbnail texture and its exact aspect-preserved source rectangle.
     pub fn thumbnail_for(&self, key: &AeroWindowKey) -> Option<(&GlesTexture, Rectangle<f64, Logical>)> {
+        let (tex, src, _) = self.thumbnail_info_for(key)?;
+        Some((tex, src))
+    }
+
+    /// Return `(texture, occupied_src_rect, backing_tex_dims)` for UV-crop-aware Peek / Alt+Tab / Flip 3D rendering.
+    pub fn thumbnail_info_for(
+        &self,
+        key: &AeroWindowKey,
+    ) -> Option<(&GlesTexture, Rectangle<f64, Logical>, Size<i32, BufferCoord>)> {
         let tex = self.thumbnails.get(key)?;
+        let dims = self
+            .thumb_tex_dims
+            .get(key)
+            .copied()
+            .unwrap_or_else(|| Size::from((THUMB_W, THUMB_H)));
         let src = self
             .thumb_src_rects
             .get(key)
             .copied()
-            .unwrap_or_else(|| Rectangle::from_size(Size::from((THUMB_W as f64, THUMB_H as f64))));
-        Some((tex, src))
+            .unwrap_or_else(|| Rectangle::from_size(Size::from((dims.w as f64, dims.h as f64))));
+        Some((tex, src, dims))
     }
 
     /// Return a closing ghost's snapshot texture and its exact aspect-preserved source rectangle.
@@ -278,6 +603,8 @@ impl AeroBlurPipeline {
                     if let Some(sr) = self.thumb_src_rects.remove(&ghost.key) {
                         self.closing_src_rects.insert(ghost.id, sr);
                     }
+                    self.thumb_tex_dims.remove(&ghost.key);
+                    self.thumb_captured_gen.remove(&ghost.key);
                     self.thumb_lru.remove(&ghost.key);
                 }
             }
@@ -304,13 +631,16 @@ impl AeroBlurPipeline {
         if let Some(k) = victim {
             self.thumbnails.remove(&k);
             self.thumb_src_rects.remove(&k);
+            self.thumb_tex_dims.remove(&k);
+            self.thumb_captured_gen.remove(&k);
             self.thumb_lru.remove(&k);
         }
     }
 
-    /// On-demand aspect-preserving `320x200` thumbnail capture (NO idle `frame % 20` churn!).
-    /// Captures ONLY when a window lacks a snapshot, requested pre-minimize refresh, is animating,
-    /// or when Peek / Flip3D / Alt+Tab is actively displaying live thumbnails.
+    /// Commit-driven aspect-preserving live GPU mirror capture (`CThumbnailVisual`):
+    /// - Refreshes visible live previews cleanly whenever `surface_commit_gen` advances (zero frame%6 churn!).
+    /// - Uses crisp `640x400` mirrors for non-minimized active previews / Flip 3D / morph / close transitions,
+    ///   while keeping `320x200` LRU snapshots for minimized windows.
     pub fn capture_needed_thumbnails(
         &mut self,
         state: &mut Aero7DwmState,
@@ -326,28 +656,23 @@ impl AeroBlurPipeline {
             .collect();
         self.thumbnails.retain(|k, _| live_keys.contains(k));
         self.thumb_src_rects.retain(|k, _| live_keys.contains(k));
+        self.thumb_tex_dims.retain(|k, _| live_keys.contains(k));
+        self.thumb_captured_gen.retain(|k, _| live_keys.contains(k));
         self.thumb_lru.retain(|k, _| live_keys.contains(k));
 
         let live_preview_active = state.flip3d.is_visible()
             || state.shell.alttab.active
             || state.shell.superbar.hovered_group_id.is_some();
-        let refresh_live_now = live_preview_active
-            && (self.last_live_thumb_frame == 0
-                || state.frame_count.saturating_sub(self.last_live_thumb_frame) >= 6);
 
         let windows: Vec<Window> = state.space.elements().cloned().collect();
         let focused_key = state.focused_window_key();
         let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
-        let thumb_buf_size = Size::from((THUMB_W, THUMB_H));
-        let thumb_phys = Size::from((THUMB_W, THUMB_H));
-        let full_damage = [Rectangle::from_size(thumb_phys)];
-        let mut any_live_refreshed = false;
 
         for win in &windows {
             let Some(key) = Aero7DwmState::window_key(win) else {
                 continue;
             };
-            let (is_min, needs_refresh, is_min_glide, is_anim) = state
+            let (is_min, needs_refresh, is_min_glide, is_anim, commit_gen) = state
                 .window_meta
                 .get(&key)
                 .map(|m| {
@@ -356,33 +681,49 @@ impl AeroBlurPipeline {
                         m.needs_snapshot_refresh,
                         matches!(m.anim, Some(WindowAnim::MinimizeGlide { .. })),
                         m.anim.is_some(),
+                        m.surface_commit_gen,
                     )
                 })
-                .unwrap_or((false, false, false, false));
+                .unwrap_or((false, false, false, false, 0));
 
             let has_existing = self.thumbnails.contains_key(&key);
             if is_min && !needs_refresh && !(is_min_glide && !has_existing) {
                 // Keep pre-minimize snapshot intact for minimized Aero Peek / Unminimize!
                 continue;
             }
+
+            let high_res_needed = live_preview_active || is_anim || needs_refresh;
+            let target_buf_size = target_thumb_dims(is_min, high_res_needed);
+            let dims_mismatch = self.thumb_tex_dims.get(&key).copied() != Some(target_buf_size);
+            let commit_dirty = !is_min
+                && live_preview_active
+                && self.thumb_captured_gen.get(&key).copied() != Some(commit_gen);
+
             let should_capture = needs_refresh
                 || !has_existing
-                || (refresh_live_now && !is_min)
-                || (is_anim && !has_existing);
+                || commit_dirty
+                || (is_anim && !has_existing)
+                || (!is_min && high_res_needed && dims_mismatch);
             if !should_capture {
                 continue;
             }
 
-            if !has_existing {
-                while self.thumbnails.len() >= MAX_THUMBNAILS {
-                    self.evict_lru_thumbnail(state);
+            if !has_existing || dims_mismatch {
+                if !has_existing {
+                    while self.thumbnails.len() >= MAX_THUMBNAILS {
+                        self.evict_lru_thumbnail(state);
+                    }
                 }
-                if let Ok(tex) = renderer.create_buffer(Fourcc::Abgr8888, thumb_buf_size) {
+                if let Ok(tex) = renderer.create_buffer(Fourcc::Abgr8888, target_buf_size) {
                     self.thumbnails.insert(key.clone(), tex);
+                    self.thumb_tex_dims.insert(key.clone(), target_buf_size);
                 } else {
                     continue;
                 }
             }
+
+            let thumb_phys = Size::from((target_buf_size.w, target_buf_size.h));
+            let full_damage = [Rectangle::from_size(thumb_phys)];
 
             let bbox = win.geometry();
             let cw = bbox.size.w.max(160);
@@ -395,7 +736,8 @@ impl AeroBlurPipeline {
             let title_h = if uses_ssd { AERO_TITLEBAR_H_PX } else { 0 };
             let total_w = (cw + bezel * 2).max(160) as f64;
             let total_h = (ch + title_h + bezel).max(100) as f64;
-            let (fit_scale, fit_w, fit_h) = compute_aspect_fit(total_w, total_h, THUMB_W, THUMB_H);
+            let (fit_scale, fit_w, fit_h) =
+                compute_aspect_fit(total_w, total_h, target_buf_size.w, target_buf_size.h);
             let thumb_scale = Scale::from((fit_scale, fit_scale));
             let origin = Point::from((
                 ((bezel - bbox.loc.x) as f64 * fit_scale).round() as i32,
@@ -454,6 +796,7 @@ impl AeroBlurPipeline {
 
             self.thumb_clock = self.thumb_clock.wrapping_add(1);
             self.thumb_lru.insert(key.clone(), self.thumb_clock);
+            self.thumb_captured_gen.insert(key.clone(), commit_gen);
             self.thumb_src_rects.insert(
                 key.clone(),
                 Rectangle::from_size(Size::from((fit_w as f64, fit_h as f64))),
@@ -461,17 +804,11 @@ impl AeroBlurPipeline {
             if let Some(meta) = state.window_meta.get_mut(&key) {
                 meta.needs_snapshot_refresh = false;
             }
-            if refresh_live_now && !is_min {
-                any_live_refreshed = true;
-            }
-        }
-        if any_live_refreshed {
-            self.last_live_thumb_frame = state.frame_count;
         }
     }
 
-    /// Run true 2-pass Separable 13-tap Hardware-Bilinear Gaussian Blur:
-    /// `scene_tex (W/2) --[H-Pass]--> blur_h (W/2) --[V-Pass]--> dst (W/2)`.
+    /// Run true 2-pass Separable 13-tap Hardware-Bilinear Gaussian Blur clipped to `roi_rects`
+    /// (`empty` = full-screen fallback; H-pass scissored to ROI inflated ±6px in Y, V-pass to exact ROI).
     fn run_separable_gaussian(
         renderer: &mut GlesRenderer,
         shaders: &AeroShaders,
@@ -480,12 +817,29 @@ impl AeroBlurPipeline {
         dst: &mut GlesTexture,
         half_size: Size<i32, BufferCoord>,
         radius_scale: f32,
+        roi_rects: &[Rectangle<i32, Physical>],
     ) -> Result<()> {
         let phys = Size::from((half_size.w, half_size.h));
         let dst_rect = Rectangle::from_size(phys);
         let src_rect = Rectangle::from_size(Size::from((half_size.w as f64, half_size.h as f64)));
 
-        // Pass 1: Horizontal 13-tap Gaussian (7 bilinear taps)
+        let v_damage = if roi_rects.is_empty() {
+            vec![dst_rect]
+        } else {
+            let clamped = clamp_physical_roi(roi_rects, phys);
+            if clamped.is_empty() {
+                vec![dst_rect]
+            } else {
+                clamped
+            }
+        };
+        let h_damage = if roi_rects.is_empty() {
+            vec![dst_rect]
+        } else {
+            inflate_and_clamp_roi_y(&v_damage, BLUR_ROI_H_INFLATE_Y, phys)
+        };
+
+        // Pass 1: Horizontal 13-tap Gaussian (7 bilinear taps) scissored to Y-inflated ROI
         {
             let mut fb = renderer.bind(blur_h).context("bind blur_h failed")?;
             let mut frame = renderer
@@ -496,7 +850,7 @@ impl AeroBlurPipeline {
                     scene_tex,
                     src_rect,
                     dst_rect,
-                    &[dst_rect],
+                    &h_damage,
                     &[],
                     Transform::Normal,
                     1.0,
@@ -510,7 +864,7 @@ impl AeroBlurPipeline {
             let _ = frame.finish().context("gaussian H finish failed")?;
         }
 
-        // Pass 2: Vertical 13-tap Gaussian (7 bilinear taps)
+        // Pass 2: Vertical 13-tap Gaussian (7 bilinear taps) scissored to exact clamped ROI
         {
             let mut fb = renderer.bind(dst).context("bind blur_dst failed")?;
             let mut frame = renderer
@@ -521,7 +875,7 @@ impl AeroBlurPipeline {
                     blur_h,
                     src_rect,
                     dst_rect,
-                    &[dst_rect],
+                    &v_damage,
                     &[],
                     Transform::Normal,
                     1.0,
@@ -610,21 +964,19 @@ impl AeroBlurPipeline {
                 .map(|m| m.extended_margins.is_sheet_of_glass() || m.blur_behind)
                 .unwrap_or(false);
             let is_anim = meta.and_then(|m| m.anim.as_ref()).is_some();
-            // A non-animating fullscreen or maximized opaque window covers lower windows inside its opaque client cavity
-            let opaque_rect = if !is_anim && !is_sheet && (is_fs || is_max) {
-                if is_fs {
-                    Some(Rectangle::new(loc, client_size))
-                } else {
-                    let ext = state.window_extended_margins(win, client_size);
-                    let x0 = loc.x + ext[0].round() as i32;
-                    let y0 = loc.y + ext[2].round() as i32;
-                    let w = (client_size.w - ext[0].round() as i32 - ext[1].round() as i32).max(0);
-                    let h = (client_size.h - ext[2].round() as i32 - ext[3].round() as i32).max(0);
-                    (w > 0 && h > 0).then(|| Rectangle::new(Point::from((x0, y0)), Size::from((w, h))))
-                }
-            } else {
-                None
-            };
+            let is_or = meta.map(|m| m.is_override_redirect).unwrap_or(false);
+            let ext = state.window_extended_margins(win, client_size);
+            // Any non-animating, non-sheet opaque window (fullscreen, maximized, OR restored!)
+            // contributes its opaque client interior rect to front-to-back occlusion culling!
+            let opaque_rect = window_opaque_occluder_rect(
+                loc,
+                client_size,
+                ext,
+                is_fs,
+                is_sheet,
+                is_anim,
+                is_or,
+            );
             culling_inputs.push((key, outer, opaque_rect));
         }
         let occluded_keys = compute_occluded_windows(&culling_inputs);
@@ -641,6 +993,7 @@ impl AeroBlurPipeline {
 
         self.ensure_targets(renderer, out_phys, non_occluded_glass_count)?;
         let slot_plan = assign_blur_slots(non_occluded_glass_count, self.window_blurs.len());
+        let has_slot_overflow = non_occluded_glass_count > self.window_blurs.len();
 
         let half_size = self.half_size;
         let half_scale = Scale::from((
@@ -650,6 +1003,7 @@ impl AeroBlurPipeline {
         let half_phys = Size::from((half_size.w, half_size.h));
         let full_half_damage = [Rectangle::from_size(half_phys)];
         let (glass_chroma, glass_balances) = state.shell.settings.win7_glass_uniforms();
+        let afterglow_rgb = state.shell.settings.win7_afterglow_rgb();
 
         // 1. Render desktop wallpaper + desktop icons overlay into `scene_tex` so all glass blurs icons too!
         let icons_el_opt = desktop_icons_buf.and_then(|buf| {
@@ -737,7 +1091,23 @@ impl AeroBlurPipeline {
 
             let is_focused = focused_key.as_ref() == Some(&win_key);
             let is_max = state.is_window_maximized(win);
+            let uses_ssd = state.window_uses_ssd(win);
             let needs_glass = state.window_needs_glass(win);
+            let ext = state.window_extended_margins(win, client_size);
+            let (is_sheet, bb_rects): (bool, Vec<Rectangle<i32, Logical>>) = state
+                .window_meta
+                .get(&win_key)
+                .map(|m| {
+                    let sheet = m.extended_margins.is_sheet_of_glass()
+                        || (m.blur_behind && m.blur_behind_rects.is_empty());
+                    (sheet, m.blur_behind_rects.clone())
+                })
+                .unwrap_or((false, Vec::new()));
+            let frame_rect = if uses_ssd {
+                SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max).outer
+            } else {
+                Rectangle::new(loc, client_size)
+            };
             let mut this_win_blur: Option<GlesTexture> = None;
 
             if needs_glass && plan_idx < slot_plan.len() {
@@ -747,6 +1117,24 @@ impl AeroBlurPipeline {
                     BlurSlotAction::RenderInto(slot) => {
                         // Win7 SP1 measured sigma: Active = 3.54px (FWHM=8px), Backdrop = 3.01px (FWHM=6px)
                         let radius_scale = if is_focused { 1.01f32 } else { 0.86f32 };
+                        // Slot 0 under >8-window overflow is reused read-only by multiple windows -> blur full screen;
+                        // otherwise clip strictly to this window's decomposed glass border ring / blur-behind ROI!
+                        let roi_phys = if slot == 0 && has_slot_overflow {
+                            Vec::new()
+                        } else {
+                            let local_frame = Rectangle::new(frame_rect.loc - out_geo.loc, frame_rect.size);
+                            let local_client = loc - out_geo.loc;
+                            let roi_logical = decompose_window_glass_roi(
+                                local_frame,
+                                local_client,
+                                client_size,
+                                ext,
+                                is_sheet,
+                                &bb_rects,
+                                uses_ssd,
+                            );
+                            logical_rects_to_half_physical(&roi_logical, out_geo.size, half_size)
+                        };
                         let scene_tex = self.scene_tex.as_ref().context("scene_tex missing")?;
                         let blur_h = self.blur_h.as_mut().context("blur_h missing")?;
                         let dst = &mut self.window_blurs[slot];
@@ -759,6 +1147,7 @@ impl AeroBlurPipeline {
                             dst,
                             half_size,
                             radius_scale,
+                            &roi_phys,
                         )?;
                         let cloned = dst.clone();
                         prepared_windows.push((win_key.clone(), cloned.clone()));
@@ -789,70 +1178,91 @@ impl AeroBlurPipeline {
                 .context("render scene_tex window failed")?;
 
             if let Some(blur_tex) = this_win_blur {
-                let uses_ssd = state.window_uses_ssd(win);
-                let frame_rect = if uses_ssd {
-                    SsdFrameGeometry::from_client_rect_ex(loc, client_size, is_max).outer
-                } else {
-                    Rectangle::new(loc, client_size)
-                };
-                let dst_half = Rectangle::new(
-                    Point::from((
-                        (frame_rect.loc.x as f64 * half_scale.x).round() as i32,
-                        (frame_rect.loc.y as f64 * half_scale.y).round() as i32,
-                    )),
-                    Size::from((
-                        (frame_rect.size.w as f64 * half_scale.x).round().max(1.0) as i32,
-                        (frame_rect.size.h as f64 * half_scale.y).round().max(1.0) as i32,
-                    )),
-                );
-                let bw = half_size.w as f64;
-                let bh = half_size.h as f64;
-                let src_h = Rectangle::new(
-                    Point::from((
-                        frame_rect.loc.x as f64 * (bw / out_geo.size.w.max(1) as f64),
-                        frame_rect.loc.y as f64 * (bh / out_geo.size.h.max(1) as f64),
-                    )),
-                    Size::from((
-                        frame_rect.size.w as f64 * (bw / out_geo.size.w.max(1) as f64),
-                        frame_rect.size.h as f64 * (bh / out_geo.size.h.max(1) as f64),
-                    )),
-                );
-                let uv_min = [(src_h.loc.x / bw) as f32, (src_h.loc.y / bh) as f32];
-                let uv_size = [(src_h.size.w / bw) as f32, (src_h.size.h / bh) as f32];
-                let ext = state.window_extended_margins(win, client_size);
                 let glow = state.window_hover_glow(win);
                 let bezel = if uses_ssd && !is_max { AERO_BEZEL_PX as f32 } else { 0.0f32 };
+                let bw = half_size.w as f64;
+                let bh = half_size.h as f64;
+                let multi_bb = !uses_ssd
+                    && state
+                        .window_meta
+                        .get(&win_key)
+                        .map(|m| m.blur_behind && !m.extended_margins.is_active() && !m.blur_behind_rects.is_empty())
+                        .unwrap_or(false);
+                let glass_rects: Vec<(Rectangle<i32, Logical>, [f32; 4])> = if multi_bb {
+                    bb_rects
+                        .iter()
+                        .filter_map(|br| {
+                            let rw = br.size.w.min(client_size.w - br.loc.x);
+                            let rh = br.size.h.min(client_size.h - br.loc.y);
+                            (rw > 0 && rh > 0).then(|| {
+                                let r = Rectangle::new(
+                                    Point::from((loc.x + br.loc.x, loc.y + br.loc.y)),
+                                    Size::from((rw, rh)),
+                                );
+                                (r, [rw as f32, rw as f32, rh as f32, rh as f32])
+                            })
+                        })
+                        .collect()
+                } else {
+                    vec![(frame_rect, ext)]
+                };
 
-                let _ = frame.render_texture_from_to(
-                    &blur_tex,
-                    src_h,
-                    dst_half,
-                    &full_half_damage,
-                    &[],
-                    Transform::Normal,
-                    1.0,
-                    Some(&shaders.aero_glass_frame),
-                    &[
-                        Uniform::new("u_uv_min", uv_min),
-                        Uniform::new("u_uv_size", uv_size),
-                        Uniform::new("u_total_size", [frame_rect.size.w as f32, frame_rect.size.h as f32]),
-                        Uniform::new("u_origin", [frame_rect.loc.x as f32, frame_rect.loc.y as f32]),
-                        Uniform::new("u_shadow_pad", 0.0f32),
-                        Uniform::new("u_focused", if is_focused { 1.0f32 } else { 0.0f32 }),
-                        Uniform::new("u_maximized", if is_max { 1.0f32 } else { 0.0f32 }),
-                        Uniform::new("u_hover_glow", glow),
-                        Uniform::new("u_btn_state", [0.0f32, 1.0, 1.0, 1.0]),
-                        Uniform::new("u_radius", if is_max { 0.0f32 } else { AERO_CORNER_RADIUS_PX }),
-                        Uniform::new("u_title_h", if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 }),
-                        Uniform::new("u_bezel", bezel),
-                        Uniform::new("u_ext_margins", ext),
-                        Uniform::new("u_has_ssd", if uses_ssd { 1.0f32 } else { 0.0f32 }),
-                        Uniform::new("u_tint_rgb", glass_chroma),
-                        Uniform::new("u_glass_balances", glass_balances),
-                        Uniform::new("u_ext_refl", 0.0f32),
-                        Uniform::new("u_draw_proc_caption", 1.0f32),
-                    ],
-                );
+                for (g_rect, g_ext) in glass_rects {
+                    let dst_half = Rectangle::new(
+                        Point::from((
+                            (g_rect.loc.x as f64 * half_scale.x).round() as i32,
+                            (g_rect.loc.y as f64 * half_scale.y).round() as i32,
+                        )),
+                        Size::from((
+                            (g_rect.size.w as f64 * half_scale.x).round().max(1.0) as i32,
+                            (g_rect.size.h as f64 * half_scale.y).round().max(1.0) as i32,
+                        )),
+                    );
+                    let src_h = Rectangle::new(
+                        Point::from((
+                            g_rect.loc.x as f64 * (bw / out_geo.size.w.max(1) as f64),
+                            g_rect.loc.y as f64 * (bh / out_geo.size.h.max(1) as f64),
+                        )),
+                        Size::from((
+                            g_rect.size.w as f64 * (bw / out_geo.size.w.max(1) as f64),
+                            g_rect.size.h as f64 * (bh / out_geo.size.h.max(1) as f64),
+                        )),
+                    );
+                    let uv_min = [(src_h.loc.x / bw) as f32, (src_h.loc.y / bh) as f32];
+                    let uv_size = [(src_h.size.w / bw) as f32, (src_h.size.h / bh) as f32];
+                    let _ = frame.render_texture_from_to(
+                        &blur_tex,
+                        src_h,
+                        dst_half,
+                        &full_half_damage,
+                        &[],
+                        Transform::Normal,
+                        1.0,
+                        Some(&shaders.aero_glass_frame),
+                        &[
+                            Uniform::new("u_uv_min", uv_min),
+                            Uniform::new("u_uv_size", uv_size),
+                            Uniform::new("u_total_size", [g_rect.size.w as f32, g_rect.size.h as f32]),
+                            Uniform::new("u_origin", [g_rect.loc.x as f32, g_rect.loc.y as f32]),
+                            Uniform::new("u_shadow_pad", 0.0f32),
+                            Uniform::new("u_focused", if is_focused { 1.0f32 } else { 0.0f32 }),
+                            Uniform::new("u_maximized", if is_max { 1.0f32 } else { 0.0f32 }),
+                            Uniform::new("u_hover_glow", glow),
+                            Uniform::new("u_btn_state", [0.0f32, 1.0, 1.0, 1.0]),
+                            Uniform::new("u_radius", if is_max { 0.0f32 } else { AERO_CORNER_RADIUS_PX }),
+                            Uniform::new("u_title_h", if uses_ssd { AERO_TITLEBAR_H_PX as f32 } else { 0.0f32 }),
+                            Uniform::new("u_bezel", bezel),
+                            Uniform::new("u_ext_margins", g_ext),
+                            Uniform::new("u_has_ssd", if uses_ssd { 1.0f32 } else { 0.0f32 }),
+                            Uniform::new("u_tint_rgb", glass_chroma),
+                            Uniform::new("u_afterglow_rgb", afterglow_rgb),
+                            Uniform::new("u_glass_balances", glass_balances),
+                            Uniform::new("u_ext_refl", 0.0f32),
+                            Uniform::new("u_draw_proc_caption", 1.0f32),
+                            Uniform::new("u_draw_shadow", 0.0f32),
+                        ],
+                    );
+                }
             }
 
             for el in win_elems.iter().rev() {
@@ -863,8 +1273,10 @@ impl AeroBlurPipeline {
             let _ = frame.finish().context("finish window scene_tex failed")?;
         }
 
-        // 3. Final full-scene 2-pass Separable Gaussian blur for Superbar, Start Menu, Aero Peek & Flyouts
+        // 3. Final ROI-clipped 2-pass Separable Gaussian blur for Superbar + open Shell Overlays
         {
+            let shell_roi_logical = compute_shell_blur_roi(state, out_geo.size);
+            let shell_roi_phys = logical_rects_to_half_physical(&shell_roi_logical, out_geo.size, half_size);
             let scene_tex = self.scene_tex.as_ref().context("scene_tex missing")?;
             let blur_h = self.blur_h.as_mut().context("blur_h missing")?;
             let taskbar_blur = self.taskbar_blur.as_mut().context("taskbar_blur missing")?;
@@ -877,6 +1289,7 @@ impl AeroBlurPipeline {
                 taskbar_blur,
                 half_size,
                 1.01,
+                &shell_roi_phys,
             )?;
         }
 
@@ -954,5 +1367,110 @@ mod tests {
         let (_, w2, h2) = compute_aspect_fit(600.0, 900.0, THUMB_W, THUMB_H);
         assert_eq!(h2, 200);
         assert!(w2 <= 134 && w2 >= 132);
+    }
+
+    #[test]
+    fn test_decompose_window_glass_roi_excludes_opaque_client_interior() {
+        let client_loc = Point::from((200, 140));
+        let client_sz = Size::from((800, 500));
+        let frame = SsdFrameGeometry::from_client_rect(client_loc, client_sz).outer;
+        let strips = decompose_window_glass_roi(
+            frame,
+            client_loc,
+            client_sz,
+            [0.0, 0.0, 72.0, 0.0],
+            false,
+            &[],
+            true,
+        );
+        // Should decompose into 4 non-overlapping border/extended strips excluding opaque interior!
+        assert_eq!(strips.len(), 4);
+        let total_roi_area: i64 = strips.iter().map(|r| (r.size.w as i64) * (r.size.h as i64)).sum();
+        let full_area = (frame.size.w as i64) * (frame.size.h as i64);
+        assert!(
+            total_roi_area < full_area / 2,
+            "ROI strips ({total_roi_area}) should skip opaque interior vs full frame ({full_area})"
+        );
+
+        // Sheet-of-glass returns full frame rect
+        let sheet_roi = decompose_window_glass_roi(frame, client_loc, client_sz, [800.0, 800.0, 500.0, 500.0], true, &[], true);
+        assert_eq!(sheet_roi, vec![frame]);
+
+        // Multi-rect wl_region blur-behind returns every requested rect
+        let bb = vec![
+            Rectangle::new(Point::from((10, 10)), Size::from((120, 40))),
+            Rectangle::new(Point::from((10, 440)), Size::from((780, 50))),
+        ];
+        let bb_roi = decompose_window_glass_roi(
+            Rectangle::new(client_loc, client_sz),
+            client_loc,
+            client_sz,
+            [0.0; 4],
+            false,
+            &bb,
+            false,
+        );
+        assert_eq!(bb_roi.len(), 2);
+        assert_eq!(bb_roi[0].loc, Point::from((210, 150)));
+        assert_eq!(bb_roi[1].loc, Point::from((210, 580)));
+    }
+
+    #[test]
+    fn test_roi_half_physical_conversion_and_y_inflation_clamping() {
+        let out = Size::from((2560, 1440));
+        let half = Size::from((1280, 720));
+        let phys_rects = logical_rects_to_half_physical(
+            &[Rectangle::new(Point::from((0, 1390)), Size::from((2560, 50)))],
+            out,
+            half,
+        );
+        assert_eq!(phys_rects.len(), 1);
+        assert_eq!(phys_rects[0], Rectangle::new(Point::from((0, 695)), Size::from((1280, 25))));
+
+        let h_inflated = inflate_and_clamp_roi_y(&phys_rects, BLUR_ROI_H_INFLATE_Y, Size::from((1280, 720)));
+        assert_eq!(h_inflated[0].loc.y, 689);
+        assert_eq!(h_inflated[0].loc.y + h_inflated[0].size.h, 720);
+    }
+
+    #[test]
+    fn test_restored_opaque_window_occludes_smaller_window_below() {
+        let k_low = AeroWindowKey::X11(10);
+        let k_restored = AeroWindowKey::X11(11);
+        let small = Rectangle::new(Point::from((260, 220)), Size::from((400, 260)));
+        let big_loc = Point::from((200, 150));
+        let big_sz = Size::from((900, 600));
+        let big_outer = SsdFrameGeometry::from_client_rect(big_loc, big_sz).outer;
+        let big_occ = window_opaque_occluder_rect(big_loc, big_sz, [0.0; 4], false, false, false, false);
+        assert_eq!(big_occ, Some(Rectangle::new(big_loc, big_sz)));
+
+        let occluded = compute_occluded_windows(&[
+            (k_low.clone(), small, None),
+            (k_restored.clone(), big_outer, big_occ),
+        ]);
+        assert!(occluded.contains(&k_low), "restored opaque window must cull smaller window completely under its client interior");
+        assert!(!occluded.contains(&k_restored));
+
+        // Sheet-of-glass or animating windows NEVER occlude lower windows
+        assert_eq!(window_opaque_occluder_rect(big_loc, big_sz, [0.0; 4], false, true, false, false), None);
+        assert_eq!(window_opaque_occluder_rect(big_loc, big_sz, [0.0; 4], false, false, true, false), None);
+    }
+
+    #[test]
+    fn test_thumbnail_uv_crop_and_live_vs_minimized_target_dims() {
+        assert_eq!(target_thumb_dims(false, true), Size::from((LIVE_THUMB_W, LIVE_THUMB_H)));
+        assert_eq!(target_thumb_dims(true, true), Size::from((THUMB_W, THUMB_H)));
+        assert_eq!(target_thumb_dims(false, false), Size::from((THUMB_W, THUMB_H)));
+
+        let tex_dims = Size::from((LIVE_THUMB_W, LIVE_THUMB_H));
+        let full_occ = Rectangle::from_size(Size::from((640.0, 400.0)));
+        let no_clip = compute_thumbnail_uv_crop(None, Size::from((800, 500)), false, false, full_occ, tex_dims);
+        assert_eq!(no_clip, [0.0, 0.0, 1.0, 1.0]);
+
+        let clip = aero7_dwm_protocol::ThumbnailClip::from_raw(200, 100, 400, 250);
+        let cropped = compute_thumbnail_uv_crop(clip, Size::from((800, 500)), false, false, full_occ, tex_dims);
+        assert!((cropped[0] - 0.25).abs() < 1e-4);
+        assert!((cropped[1] - 0.20).abs() < 1e-4);
+        assert!((cropped[2] - 0.75).abs() < 1e-4);
+        assert!((cropped[3] - 0.70).abs() < 1e-4);
     }
 }

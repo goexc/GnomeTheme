@@ -197,7 +197,7 @@ impl Dispatch<AeroDwmSurfaceV1, WlSurface> for Aero7DwmState {
                 state.set_surface_overlay_icon(surface, icon_name, badge_count);
             }
             aero_dwm_surface_v1::Request::FlashWindow { count, continuous } => {
-                state.set_surface_flash_window(surface, count > 0 || continuous != 0);
+                state.set_surface_flash_window(surface, count, continuous != 0);
             }
             aero_dwm_surface_v1::Request::SetThumbnailClip {
                 x,

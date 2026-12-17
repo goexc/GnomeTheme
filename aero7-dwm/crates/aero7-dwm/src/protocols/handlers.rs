@@ -138,6 +138,11 @@ impl CompositorHandler for Aero7DwmState {
                 .cloned();
             if let Some(window) = win {
                 window.on_commit();
+                if let Some(key) = Self::window_key(&window) {
+                    if let Some(meta) = self.window_meta.get_mut(&key) {
+                        meta.surface_commit_gen = meta.surface_commit_gen.wrapping_add(1);
+                    }
+                }
                 if let Some(tl) = window.toplevel() {
                     let initial_configure_sent = with_states(surface, |states| {
                         states
@@ -334,13 +339,21 @@ impl XdgShellHandler for Aero7DwmState {
                 .element_location(&win)
                 .unwrap_or_else(|| Point::from((120, 96)));
             let sz = win.geometry().size;
+            let (orig_max, orig_snap) = self
+                .window_meta
+                .get(&key)
+                .map(|m| (m.maximized, m.snapped))
+                .unwrap_or((false, None));
             self.set_window_resizing(&win, true);
-            self.active_resize = Some(ActiveWindowResize {
-                window: win,
-                edges: resize_edges,
-                start_pointer: self.pointer_location,
-                start_rect: Rectangle::new(loc, sz),
-            });
+            self.active_resize = Some(ActiveWindowResize::new(
+                win,
+                resize_edges,
+                self.pointer_location,
+                Rectangle::new(loc, sz),
+                orig_max,
+                orig_snap,
+                false,
+            ));
             self.mark_dirty();
         }
     }

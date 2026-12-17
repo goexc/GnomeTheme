@@ -20,7 +20,7 @@ use crate::shell::{
         draw_nine_slice_subrect, draw_pango_aligned, draw_pango_text, path_rounded_rect,
         render_to_memory_buffer,
     },
-    desktop::{CTX_MENU_W, CTX_PAD_Y, CTX_ROW_H, DESKTOP_CTX_ITEMS, DesktopContextMenu},
+    desktop::{CTX_MENU_W, CTX_PAD_Y, CTX_ROW_H, DesktopContextMenu},
     i18n::{Lang, t},
     icon_theme::load_theme_icon,
     settings::AeroSettings,
@@ -145,7 +145,7 @@ pub struct ShellUiCache {
     peek_buf: Option<MemoryRenderBuffer>,
     last_tb_menu_sig: String,
     tb_menu_buf: Option<MemoryRenderBuffer>,
-    last_ctx_key: Option<(Option<usize>, Lang)>,
+    last_ctx_key: Option<(Option<usize>, bool, Lang)>,
     ctx_buf: Option<MemoryRenderBuffer>,
 }
 
@@ -241,8 +241,9 @@ impl ShellUiCache {
         );
         for g in groups {
             let ha = tile_hover_alpha.get(&g.group_id).copied().unwrap_or(0.0);
+            let fi_q = (g.flash_intensity * 20.0).round() as u32;
             sig.push_str(&format!(
-                "{}:{}:{}:{}:{}:{}:{}:{}:{}:{:.2}:{}:{}:{:.2}:{}|",
+                "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{:.2}:{}:{}:{:.2}:{}|",
                 g.rect.loc.x,
                 g.rect.loc.y,
                 g.rect.size.w,
@@ -251,6 +252,7 @@ impl ShellUiCache {
                 g.hovered as u8,
                 g.minimized_all as u8,
                 g.demands_attention as u8,
+                fi_q,
                 g.progress.kind as u8,
                 g.progress.fraction,
                 g.overlay_badge_count,
@@ -328,12 +330,15 @@ impl ShellUiCache {
                     // Phase 2 B.3: 9-slice real Win7 `taskbar_tile_strip.png` (`aero.msstyles:IMAGE/1014`, 10 vertical frames of 60x40)
                     // with automatic procedural fallback when BYOA atlas is absent.
                     let mut drew_atlas_tile = false;
+                    let flash_i = if g.demands_attention {
+                        g.flash_intensity.clamp(0.0, 1.0) as f64
+                    } else {
+                        0.0
+                    };
                     if let Some(ref strip) = tile_strip {
                         let frame_h = strip.h / 10;
                         if frame_h >= 16 && strip.w >= 16 {
-                            let frame_idx = if g.demands_attention {
-                                6
-                            } else if g.active {
+                            let base_frame_idx = if g.active {
                                 if ha > 0.35 { 4 } else { 3 }
                             } else if g.minimized_all {
                                 if ha > 0.35 { 1 } else { 9 }
@@ -349,7 +354,7 @@ impl ShellUiCache {
                                 strip.h,
                                 &strip.argb,
                                 0,
-                                frame_idx * frame_h,
+                                base_frame_idx * frame_h,
                                 strip.w,
                                 frame_h,
                                 bx,
@@ -359,14 +364,34 @@ impl ShellUiCache {
                                 [6, 6, 6, 6],
                                 0.96,
                             );
+                            // Smooth 750ms orange attention pulse (or steady amber) cross-faded atop base tile!
+                            if flash_i > 0.02 {
+                                draw_nine_slice_subrect(
+                                    f,
+                                    cr,
+                                    strip.w,
+                                    strip.h,
+                                    &strip.argb,
+                                    0,
+                                    6 * frame_h,
+                                    strip.w,
+                                    frame_h,
+                                    bx,
+                                    by,
+                                    tile_w,
+                                    bh,
+                                    [6, 6, 6, 6],
+                                    0.96 * flash_i,
+                                );
+                            }
                             drew_atlas_tile = true;
                         }
                     }
 
                     if !drew_atlas_tile {
-                        // Tile fill color: orange attention flash / active sapphire glow / smooth hover blend
-                        let (fr, fg, fb, fa) = if g.demands_attention {
-                            (0.98, 0.52, 0.12, 0.78)
+                        // Tile fill color: pulsing orange attention flash / active sapphire glow / smooth hover blend
+                        let (fr, fg, fb, fa) = if flash_i > 0.02 {
+                            (0.98, 0.52, 0.12, 0.22 + 0.62 * flash_i)
                         } else if g.active {
                             (0.76, 0.90, 1.0, 0.44 + ha * 0.10)
                         } else if g.minimized_all {
@@ -983,12 +1008,13 @@ impl ShellUiCache {
         menu: &DesktopContextMenu,
         lang: Lang,
     ) -> Option<&MemoryRenderBuffer> {
-        let key = (menu.hovered_idx, lang);
+        let key = (menu.hovered_idx, menu.target_icon.is_some(), lang);
         if self.last_ctx_key == Some(key) && self.ctx_buf.is_some() {
             return self.ctx_buf.as_ref();
         }
         let w = CTX_MENU_W;
-        let h = DesktopContextMenu::height();
+        let items = menu.items();
+        let h = menu.menu_height();
         self.ctx_buf = render_to_memory_buffer(w, h, |f, cr| unsafe {
             (f.rect)(cr, 0.5, 0.5, w as f64 - 1.0, h as f64 - 1.0);
             (f.set_rgba)(cr, 0.95, 0.95, 0.95, 0.98);
@@ -1001,7 +1027,7 @@ impl ShellUiCache {
             (f.set_rgba)(cr, 0.84, 0.84, 0.84, 0.92);
             (f.fill)(cr);
 
-            for (idx, (_, label_key)) in DESKTOP_CTX_ITEMS.iter().enumerate() {
+            for (idx, (_, label_key)) in items.iter().enumerate() {
                 let ry = (CTX_PAD_Y + (idx as i32) * CTX_ROW_H) as f64;
                 if menu.hovered_idx == Some(idx) {
                     (f.rect)(cr, 3.0, ry + 1.0, w as f64 - 6.0, CTX_ROW_H as f64 - 2.0);

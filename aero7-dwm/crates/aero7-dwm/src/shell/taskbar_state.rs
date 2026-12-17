@@ -5,7 +5,11 @@
 //! - Multi-Window Aero Peek Thumbnail Bar Geometry, Close `x`, MPRIS Controls & Wireframe Target
 //! - Right-Click Jump List (recent files from `recently-used.xbel` + tasks) & Taskbar Context Menu
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
@@ -71,6 +75,7 @@ pub struct LiveWindowInfo {
     pub minimized: bool,
     pub progress: TaskbarProgress,
     pub demands_attention: bool,
+    pub flash_intensity: f32,
     pub overlay_badge_count: u32,
     pub overlay_icon_name: Option<String>,
 }
@@ -88,6 +93,7 @@ pub struct TaskbarGroupButton {
     pub minimized_all: bool,
     pub hovered: bool,
     pub demands_attention: bool,
+    pub flash_intensity: f32,
     pub progress: TaskbarProgress,
     pub overlay_badge_count: u32,
     pub overlay_icon_name: Option<String>,
@@ -552,6 +558,9 @@ pub struct SuperbarState {
     pub tile_hover_alpha: HashMap<String, f32>,
     /// TB2-14: Active unlocked taskbar edge-drag multi-row resize flag.
     pub resizing_height: bool,
+    /// Win7 Show Desktop sliver 500ms dwell hover timer & active Aero Peek wireframe flag.
+    pub show_desktop_hover_since: Option<Instant>,
+    pub show_desktop_peek_active: bool,
 }
 
 impl SuperbarState {
@@ -569,6 +578,32 @@ impl SuperbarState {
             auto_hide_progress: 1.0,
             tile_hover_alpha: HashMap::new(),
             resizing_height: false,
+            show_desktop_hover_since: None,
+            show_desktop_peek_active: false,
+        }
+    }
+
+    /// Win7 500ms Show Desktop sliver hover-to-Peek state machine:
+    /// hovering the far-right sliver for `>= 500ms` activates transparent glass wireframes;
+    /// moving off cancels it cleanly without minimizing any windows!
+    pub fn step_show_desktop_peek(&mut self, hovering_sliver: bool, now: Instant) -> bool {
+        if hovering_sliver {
+            let since = *self.show_desktop_hover_since.get_or_insert(now);
+            if !self.show_desktop_peek_active
+                && now.saturating_duration_since(since) >= Duration::from_millis(500)
+            {
+                self.show_desktop_peek_active = true;
+                return true;
+            }
+            false
+        } else {
+            self.show_desktop_hover_since = None;
+            if self.show_desktop_peek_active {
+                self.show_desktop_peek_active = false;
+                true
+            } else {
+                false
+            }
         }
     }
 
@@ -783,6 +818,7 @@ impl SuperbarState {
                 minimized_all: false,
                 hovered: false,
                 demands_attention: false,
+                flash_intensity: 0.0,
                 progress: TaskbarProgress::default(),
                 overlay_badge_count: 0,
                 overlay_icon_name: None,
@@ -801,6 +837,7 @@ impl SuperbarState {
                     existing.window_titles.push(win.title.clone());
                     existing.active |= win.active;
                     existing.demands_attention |= win.demands_attention;
+                    existing.flash_intensity = existing.flash_intensity.max(win.flash_intensity);
                     existing.overlay_badge_count = existing.overlay_badge_count.saturating_add(win.overlay_badge_count);
                     if existing.overlay_icon_name.is_none() {
                         existing.overlay_icon_name = win.overlay_icon_name.clone();
@@ -819,6 +856,7 @@ impl SuperbarState {
                 pin_slot.label = win.title.clone();
                 pin_slot.active = win.active;
                 pin_slot.demands_attention = win.demands_attention;
+                pin_slot.flash_intensity = win.flash_intensity;
                 pin_slot.progress = win.progress;
                 pin_slot.overlay_badge_count = win.overlay_badge_count;
                 pin_slot.overlay_icon_name = win.overlay_icon_name.clone();
@@ -841,6 +879,7 @@ impl SuperbarState {
                 minimized_all: win.minimized,
                 hovered: false,
                 demands_attention: win.demands_attention,
+                flash_intensity: win.flash_intensity,
                 progress: win.progress,
                 overlay_badge_count: win.overlay_badge_count,
                 overlay_icon_name: win.overlay_icon_name.clone(),
@@ -1237,6 +1276,7 @@ mod tests {
                     fraction: 0.65,
                 },
                 demands_attention: false,
+                flash_intensity: 0.0,
                 overlay_badge_count: 3,
                 overlay_icon_name: None,
             },
@@ -1248,6 +1288,7 @@ mod tests {
                 minimized: false,
                 progress: TaskbarProgress::default(),
                 demands_attention: true,
+                flash_intensity: 0.88,
                 overlay_badge_count: 0,
                 overlay_icon_name: None,
             },
@@ -1259,6 +1300,7 @@ mod tests {
                 minimized: false,
                 progress: TaskbarProgress::default(),
                 demands_attention: false,
+                flash_intensity: 0.0,
                 overlay_badge_count: 0,
                 overlay_icon_name: None,
             },
@@ -1488,6 +1530,7 @@ mod tests {
                 minimized: false,
                 progress: TaskbarProgress::default(),
                 demands_attention: false,
+                flash_intensity: 0.0,
                 overlay_badge_count: 0,
                 overlay_icon_name: None,
             })
@@ -1503,5 +1546,47 @@ mod tests {
         assert!(sb.step_tile_hovers(&groups, 56.25));
         let alpha_mid = sb.tile_hover_alpha.get("aero7-explorer").copied().unwrap_or(0.0);
         assert!(alpha_mid > 0.45 && alpha_mid < 0.55);
+    }
+
+    #[test]
+    fn test_show_desktop_500ms_hover_dwell_activates_and_cancels_peek() {
+        let mut sb = SuperbarState::new();
+        let t0 = Instant::now();
+        assert!(!sb.show_desktop_peek_active);
+        // Hovering starts dwell timer; < 500ms does NOT activate Peek yet
+        assert!(!sb.step_show_desktop_peek(true, t0));
+        assert!(sb.show_desktop_hover_since.is_some());
+        assert!(!sb.step_show_desktop_peek(true, t0 + Duration::from_millis(450)));
+        assert!(!sb.show_desktop_peek_active);
+        // At >= 500ms dwell -> activates Aero Peek wireframe!
+        assert!(sb.step_show_desktop_peek(true, t0 + Duration::from_millis(505)));
+        assert!(sb.show_desktop_peek_active);
+        // Staying hovered stays stable (no redundant dirty)
+        assert!(!sb.step_show_desktop_peek(true, t0 + Duration::from_millis(900)));
+        // Moving off cancels Peek immediately!
+        assert!(sb.step_show_desktop_peek(false, t0 + Duration::from_millis(950)));
+        assert!(!sb.show_desktop_peek_active);
+        assert!(sb.show_desktop_hover_since.is_none());
+    }
+
+    #[test]
+    fn test_auto_hide_stays_revealed_on_demands_attention_or_hover_group() {
+        let mut sb = SuperbarState::new();
+        let mut s = AeroSettings::default();
+        s.auto_hide_taskbar = true;
+        let out = Size::from((2560, 1440));
+        let away = Point::from((500.0, 500.0));
+        // Hide completely first
+        for _ in 0..8 {
+            sb.step_auto_hide(&s, away, out, false, 40.0);
+        }
+        assert!(!sb.auto_hide_revealed);
+        assert!(sb.auto_hide_progress < 0.05);
+        // keep_open=true (e.g. demands_attention / hovered_group / flyout) un-hides taskbar cleanly!
+        for _ in 0..8 {
+            sb.step_auto_hide(&s, away, out, true, 40.0);
+        }
+        assert!(sb.auto_hide_revealed);
+        assert!(sb.auto_hide_progress > 0.95);
     }
 }

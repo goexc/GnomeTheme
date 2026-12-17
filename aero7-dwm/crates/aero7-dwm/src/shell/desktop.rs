@@ -90,10 +90,22 @@ impl DesktopIcon {
 
     /// Tile rectangle offset cleanly inside the active taskbar-clamped desktop `work_area`
     /// (`Top`/`Bottom`/`Left`/`Right` docked taskbars never cover desktop icons!).
+    #[allow(dead_code)]
     pub fn tile_rect_in(&self, work_area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
-        let x = work_area.loc.x + DESKTOP_MARGIN_X + self.col * DESKTOP_CELL_W;
-        let y = work_area.loc.y + DESKTOP_MARGIN_Y + self.row * DESKTOP_CELL_H;
-        Rectangle::new(Point::from((x, y)), Size::from((DESKTOP_TILE_W, DESKTOP_TILE_H)))
+        self.tile_rect_for(work_area, DesktopIconSize::Medium)
+    }
+
+    /// Tile rectangle scaled dynamically for `icon_size` (`Small` / `Medium` / `Large`).
+    pub fn tile_rect_for(
+        &self,
+        work_area: Rectangle<i32, Logical>,
+        icon_size: DesktopIconSize,
+    ) -> Rectangle<i32, Logical> {
+        let (cell_w, cell_h) = icon_size.cell_size();
+        let (tile_w, tile_h) = icon_size.tile_size();
+        let x = work_area.loc.x + DESKTOP_MARGIN_X + self.col * cell_w;
+        let y = work_area.loc.y + DESKTOP_MARGIN_Y + self.row * cell_h;
+        Rectangle::new(Point::from((x, y)), Size::from((tile_w, tile_h)))
     }
 }
 
@@ -113,6 +125,53 @@ impl DesktopIconSize {
             Self::Small => 32,
         }
     }
+
+    pub const fn cell_size(self) -> (i32, i32) {
+        match self {
+            Self::Large => (124, 134),
+            Self::Medium => (DESKTOP_CELL_W, DESKTOP_CELL_H),
+            Self::Small => (84, 92),
+        }
+    }
+
+    pub const fn tile_size(self) -> (i32, i32) {
+        match self {
+            Self::Large => (116, 118),
+            Self::Medium => (DESKTOP_TILE_W, DESKTOP_TILE_H),
+            Self::Small => (78, 78),
+        }
+    }
+
+    pub const fn step_larger(self) -> Self {
+        match self {
+            Self::Small => Self::Medium,
+            Self::Medium => Self::Large,
+            Self::Large => Self::Large,
+        }
+    }
+
+    pub const fn step_smaller(self) -> Self {
+        match self {
+            Self::Large => Self::Medium,
+            Self::Medium => Self::Small,
+            Self::Small => Self::Small,
+        }
+    }
+}
+
+/// Modifier keys held during a desktop left-click (`Ctrl` toggle, `Shift` range).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DesktopClickMods {
+    pub ctrl: bool,
+    pub shift: bool,
+}
+
+/// Desktop file clipboard for `Ctrl+X` (Cut), `Ctrl+C` (Copy), and `Ctrl+V` (Paste).
+#[derive(Debug, Clone)]
+pub struct DesktopFileClipboard {
+    pub cut: bool,
+    pub paths: Vec<PathBuf>,
+    pub icon_ids: HashSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +187,12 @@ pub enum ContextMenuAction {
     Gadgets,
     Personalize,
     OpenTerminal,
+    IconOpen,
+    IconCut,
+    IconCopy,
+    IconDelete,
+    IconRename,
+    IconProperties,
 }
 
 pub const DESKTOP_CTX_ITEMS: &[(ContextMenuAction, &str)] = &[
@@ -144,10 +209,21 @@ pub const DESKTOP_CTX_ITEMS: &[(ContextMenuAction, &str)] = &[
     (ContextMenuAction::OpenTerminal, "ctx.open_terminal"),
 ];
 
+pub const DESKTOP_ICON_CTX_ITEMS: &[(ContextMenuAction, &str)] = &[
+    (ContextMenuAction::IconOpen, "ctx.icon.open"),
+    (ContextMenuAction::IconCut, "ctx.icon.cut"),
+    (ContextMenuAction::IconCopy, "ctx.icon.copy"),
+    (ContextMenuAction::IconDelete, "ctx.icon.delete"),
+    (ContextMenuAction::IconRename, "ctx.icon.rename"),
+    (ContextMenuAction::IconProperties, "ctx.icon.properties"),
+];
+
 #[derive(Debug, Clone)]
 pub struct DesktopContextMenu {
     pub origin: Point<i32, Logical>,
     pub hovered_idx: Option<usize>,
+    /// When `Some(icon_idx)`, renders the per-icon Win7 context menu instead of desktop background menu.
+    pub target_icon: Option<usize>,
 }
 
 impl DesktopContextMenu {
@@ -161,7 +237,28 @@ impl DesktopContextMenu {
     }
 
     pub fn open_in_work_area(pt: Point<f64, Logical>, work_area: Rectangle<i32, Logical>) -> Self {
-        let h = Self::height();
+        Self::open_impl(pt, work_area, None)
+    }
+
+    pub fn open_for_icon_in_work_area(
+        pt: Point<f64, Logical>,
+        work_area: Rectangle<i32, Logical>,
+        icon_idx: usize,
+    ) -> Self {
+        Self::open_impl(pt, work_area, Some(icon_idx))
+    }
+
+    fn open_impl(
+        pt: Point<f64, Logical>,
+        work_area: Rectangle<i32, Logical>,
+        target_icon: Option<usize>,
+    ) -> Self {
+        let item_count = if target_icon.is_some() {
+            DESKTOP_ICON_CTX_ITEMS.len()
+        } else {
+            DESKTOP_CTX_ITEMS.len()
+        };
+        let h = CTX_PAD_Y * 2 + (item_count as i32) * CTX_ROW_H;
         let min_x = work_area.loc.x + 4;
         let min_y = work_area.loc.y + 4;
         let max_x = (work_area.loc.x + work_area.size.w - CTX_MENU_W - 8).max(min_x);
@@ -172,20 +269,34 @@ impl DesktopContextMenu {
                 (pt.y.round() as i32).clamp(min_y, max_y),
             )),
             hovered_idx: None,
+            target_icon,
         }
     }
 
+    pub fn items(&self) -> &'static [(ContextMenuAction, &'static str)] {
+        if self.target_icon.is_some() {
+            DESKTOP_ICON_CTX_ITEMS
+        } else {
+            DESKTOP_CTX_ITEMS
+        }
+    }
+
+    #[allow(dead_code)]
     pub fn height() -> i32 {
         CTX_PAD_Y * 2 + (DESKTOP_CTX_ITEMS.len() as i32) * CTX_ROW_H
     }
 
+    pub fn menu_height(&self) -> i32 {
+        CTX_PAD_Y * 2 + (self.items().len() as i32) * CTX_ROW_H
+    }
+
     pub fn rect(&self) -> Rectangle<i32, Logical> {
-        Rectangle::new(self.origin, Size::from((CTX_MENU_W, Self::height())))
+        Rectangle::new(self.origin, Size::from((CTX_MENU_W, self.menu_height())))
     }
 
     pub fn hit_test(&self, pt: Point<f64, Logical>) -> Option<ContextMenuAction> {
         let idx = self.hit_index(pt)?;
-        DESKTOP_CTX_ITEMS.get(idx).map(|(act, _)| *act)
+        self.items().get(idx).map(|(act, _)| *act)
     }
 
     pub fn hit_index(&self, pt: Point<f64, Logical>) -> Option<usize> {
@@ -199,7 +310,7 @@ impl DesktopContextMenu {
             return None;
         }
         let idx = (rel_y / CTX_ROW_H) as usize;
-        (idx < DESKTOP_CTX_ITEMS.len()).then_some(idx)
+        (idx < self.items().len()).then_some(idx)
     }
 }
 
@@ -223,6 +334,8 @@ impl DesktopRubberBand {
 pub struct DesktopIconDrag {
     pub icon_idx: usize,
     pub start_pointer: Point<f64, Logical>,
+    /// True when clicking an already-selected icon inside a multi-selection (drag moves all; click narrows).
+    pub collapse_to_single_if_no_drag: bool,
 }
 
 /// Interactive Scheme I Win7 Desktop Icons state.
@@ -231,11 +344,17 @@ pub struct DesktopState {
     pub icon_size: DesktopIconSize,
     pub hovered_idx: Option<usize>,
     pub selected: HashSet<usize>,
+    pub anchor_idx: Option<usize>,
     pub rubber_band: Option<DesktopRubberBand>,
     pub active_drag: Option<DesktopIconDrag>,
     pub last_click: Option<(usize, Instant, Point<f64, Logical>)>,
     /// SM2-20: Active F2 inline rename state `(icon_idx, draft_text)`.
     pub renaming: Option<(usize, String)>,
+    /// 800ms incremental type-ahead prefix buffer.
+    pub type_ahead_buf: String,
+    pub type_ahead_at: Option<Instant>,
+    /// In-compositor file clipboard (`Ctrl+X` / `Ctrl+C` / `Ctrl+V`).
+    pub clipboard: Option<DesktopFileClipboard>,
     /// Active desktop work area clamped away from whichever taskbar edge (`Top`/`Bottom`/`Left`/`Right`) is docked.
     pub work_area: Rectangle<i32, Logical>,
     pub generation: u64,
@@ -250,10 +369,14 @@ impl DesktopState {
             icon_size: DesktopIconSize::Medium,
             hovered_idx: None,
             selected: HashSet::new(),
+            anchor_idx: None,
             rubber_band: None,
             active_drag: None,
             last_click: None,
             renaming: None,
+            type_ahead_buf: String::new(),
+            type_ahead_at: None,
+            clipboard: None,
             work_area: Rectangle::new(
                 Point::from((0, 0)),
                 Size::from((2560, 1440 - AERO_TASKBAR_H_PX)),
@@ -266,17 +389,44 @@ impl DesktopState {
     }
 
     pub fn icon_tile_rect(&self, ic: &DesktopIcon) -> Rectangle<i32, Logical> {
-        ic.tile_rect_in(self.work_area)
+        ic.tile_rect_for(self.work_area, self.icon_size)
     }
 
+    pub fn max_rows_for_work_area_sized(
+        work_area: Rectangle<i32, Logical>,
+        size: DesktopIconSize,
+    ) -> i32 {
+        let (_, cell_h) = size.cell_size();
+        let usable_h = (work_area.size.h - DESKTOP_MARGIN_Y * 2).max(cell_h);
+        (usable_h / cell_h).max(1)
+    }
+
+    pub fn max_cols_for_work_area_sized(
+        work_area: Rectangle<i32, Logical>,
+        size: DesktopIconSize,
+    ) -> i32 {
+        let (cell_w, _) = size.cell_size();
+        let usable_w = (work_area.size.w - DESKTOP_MARGIN_X * 2).max(cell_w);
+        (usable_w / cell_w).max(1)
+    }
+
+    #[allow(dead_code)]
     pub fn max_rows_for_work_area(work_area: Rectangle<i32, Logical>) -> i32 {
-        let usable_h = (work_area.size.h - DESKTOP_MARGIN_Y * 2).max(DESKTOP_CELL_H);
-        (usable_h / DESKTOP_CELL_H).max(1)
+        Self::max_rows_for_work_area_sized(work_area, DesktopIconSize::Medium)
     }
 
+    #[allow(dead_code)]
     pub fn max_cols_for_work_area(work_area: Rectangle<i32, Logical>) -> i32 {
-        let usable_w = (work_area.size.w - DESKTOP_MARGIN_X * 2).max(DESKTOP_CELL_W);
-        (usable_w / DESKTOP_CELL_W).max(1)
+        Self::max_cols_for_work_area_sized(work_area, DesktopIconSize::Medium)
+    }
+
+    fn clamp_icons_to_grid(&mut self) {
+        let max_rows = Self::max_rows_for_work_area_sized(self.work_area, self.icon_size);
+        let max_cols = Self::max_cols_for_work_area_sized(self.work_area, self.icon_size);
+        for ic in &mut self.icons {
+            ic.col = ic.col.clamp(0, max_cols - 1);
+            ic.row = ic.row.clamp(0, max_rows - 1);
+        }
     }
 
     /// Synchronize desktop icon bounds to the active taskbar work area (`Top`/`Bottom`/`Left`/`Right`).
@@ -286,19 +436,30 @@ impl DesktopState {
             return;
         }
         self.work_area = work_area;
-        let max_rows = Self::max_rows_for_work_area(work_area);
-        let max_cols = Self::max_cols_for_work_area(work_area);
-        for ic in &mut self.icons {
-            ic.col = ic.col.clamp(0, max_cols - 1);
-            ic.row = ic.row.clamp(0, max_rows - 1);
-        }
+        self.clamp_icons_to_grid();
         self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn set_icon_size(&mut self, size: DesktopIconSize) {
         if self.icon_size != size {
             self.icon_size = size;
+            self.clamp_icons_to_grid();
             self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    /// Step desktop icon size larger (`Ctrl+Wheel Up`) or smaller (`Ctrl+Wheel Down`).
+    pub fn step_icon_size(&mut self, larger: bool) -> bool {
+        let next = if larger {
+            self.icon_size.step_larger()
+        } else {
+            self.icon_size.step_smaller()
+        };
+        if next != self.icon_size {
+            self.set_icon_size(next);
+            true
+        } else {
+            false
         }
     }
 
@@ -315,7 +476,7 @@ impl DesktopState {
         } else {
             tail.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
         }
-        let max_rows = Self::max_rows_for_work_area(self.work_area);
+        let max_rows = Self::max_rows_for_work_area_sized(self.work_area, self.icon_size);
         let _ = out_size;
         for (idx, ic) in self.icons.iter_mut().enumerate() {
             ic.col = (idx as i32) / max_rows;
@@ -324,9 +485,321 @@ impl DesktopState {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    /// Select all icons on the desktop (`Ctrl+A`).
+    pub fn select_all(&mut self) {
+        self.selected = (0..self.icons.len()).collect();
+        if self.anchor_idx.is_none() && !self.icons.is_empty() {
+            self.anchor_idx = Some(0);
+        }
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Primary focused/selected icon index.
+    pub fn primary_selected_index(&self) -> Option<usize> {
+        self.anchor_idx
+            .filter(|i| self.selected.contains(i) && *i < self.icons.len())
+            .or_else(|| self.selected.iter().copied().min().filter(|i| *i < self.icons.len()))
+    }
+
+    /// Launch commands for all currently selected desktop icons (`Enter` / `Open`).
+    pub fn launch_selected_commands(&self) -> Vec<Vec<String>> {
+        let mut idxs: Vec<usize> = self
+            .selected
+            .iter()
+            .copied()
+            .filter(|&i| i < self.icons.len())
+            .collect();
+        idxs.sort_unstable();
+        idxs.into_iter()
+            .map(|i| self.icons[i].launch_cmd.clone())
+            .filter(|cmd| !cmd.is_empty())
+            .collect()
+    }
+
+    /// Resolve a desktop icon's underlying filesystem path for Properties / Copy / Cut / Delete.
+    pub fn icon_filesystem_path_in(
+        &self,
+        idx: usize,
+        desktop_dir: &std::path::Path,
+    ) -> Option<PathBuf> {
+        let ic = self.icons.get(idx)?;
+        match ic.kind {
+            DesktopIconKind::Computer => Some(PathBuf::from("/")),
+            DesktopIconKind::UserFolder => Some(user_home_dir()),
+            DesktopIconKind::RecycleBin => Some(user_home_dir().join(".local/share/Trash/files")),
+            DesktopIconKind::Network => None,
+            DesktopIconKind::Folder | DesktopIconKind::File | DesktopIconKind::DesktopApp => {
+                let (_, fname) = strip_desktop_icon_id_prefix(&ic.id);
+                if fname.is_empty() {
+                    None
+                } else {
+                    Some(desktop_dir.join(fname))
+                }
+            }
+        }
+    }
+
+    /// Build `aero7-explorer --properties <path>` command for the selected icon (`Alt+Enter` / Properties).
+    pub fn properties_cmd_for_selected_in(
+        &self,
+        desktop_dir: &std::path::Path,
+    ) -> Option<Vec<String>> {
+        let idx = self.primary_selected_index()?;
+        let path = self.icon_filesystem_path_in(idx, desktop_dir)?;
+        Some(vec![
+            resolve_bin_command("aero7-explorer"),
+            "--properties".into(),
+            path.to_string_lossy().into_owned(),
+        ])
+    }
+
+    pub fn properties_cmd_for_selected(&self) -> Option<Vec<String>> {
+        self.properties_cmd_for_selected_in(&user_home_dir().join("Desktop"))
+    }
+
+    /// Incremental 800ms type-ahead prefix jump across desktop icons.
+    pub fn handle_type_ahead_char(&mut self, ch: char, now: Instant) -> bool {
+        if self.icons.is_empty() || ch.is_control() {
+            return false;
+        }
+        let expired = self
+            .type_ahead_at
+            .map(|t| now.saturating_duration_since(t) > Duration::from_millis(800))
+            .unwrap_or(true);
+        if expired {
+            self.type_ahead_buf.clear();
+        }
+        let lower: String = ch.to_lowercase().collect();
+        let repeated_single = self.type_ahead_buf == lower && self.type_ahead_buf.chars().count() == 1;
+        if !repeated_single {
+            self.type_ahead_buf.push_str(&lower);
+        }
+        self.type_ahead_at = Some(now);
+
+        let n = self.icons.len();
+        let start = if repeated_single {
+            self.primary_selected_index().map(|i| (i + 1) % n).unwrap_or(0)
+        } else {
+            0
+        };
+        for step in 0..n {
+            let idx = (start + step) % n;
+            if self.icons[idx].label.to_lowercase().starts_with(&self.type_ahead_buf) {
+                self.selected.clear();
+                self.selected.insert(idx);
+                self.anchor_idx = Some(idx);
+                self.generation = self.generation.wrapping_add(1);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Spatial arrow-key navigation across the desktop icon grid (`(dcol, drow)`).
+    pub fn navigate_arrow(&mut self, dcol: i32, drow: i32) -> bool {
+        if self.icons.is_empty() || (dcol == 0 && drow == 0) {
+            return false;
+        }
+        let Some(cur) = self.primary_selected_index() else {
+            self.selected.clear();
+            self.selected.insert(0);
+            self.anchor_idx = Some(0);
+            self.generation = self.generation.wrapping_add(1);
+            return true;
+        };
+        let (cc, cr) = (self.icons[cur].col, self.icons[cur].row);
+        let mut best: Option<(i32, usize)> = None;
+        for (idx, ic) in self.icons.iter().enumerate() {
+            if idx == cur {
+                continue;
+            }
+            let dc = ic.col - cc;
+            let dr = ic.row - cr;
+            let primary = dc * dcol + dr * drow;
+            if primary <= 0 {
+                continue;
+            }
+            let perp = if dcol != 0 { dr.abs() } else { dc.abs() };
+            let score = primary * 4 + perp * 6;
+            if best.map(|(bs, _)| score < bs).unwrap_or(true) {
+                best = Some((score, idx));
+            }
+        }
+        if let Some((_, next_idx)) = best {
+            self.selected.clear();
+            self.selected.insert(next_idx);
+            self.anchor_idx = Some(next_idx);
+            self.generation = self.generation.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Copy (`cut=false`) or Cut (`cut=true`) selected desktop files/folders into `DesktopFileClipboard`.
+    pub fn copy_or_cut_selected_in_dir(
+        &mut self,
+        cut: bool,
+        desktop_dir: &std::path::Path,
+    ) -> bool {
+        let mut paths = Vec::new();
+        let mut icon_ids = HashSet::new();
+        let mut idxs: Vec<usize> = self.selected.iter().copied().collect();
+        idxs.sort_unstable();
+        for idx in idxs {
+            let Some(ic) = self.icons.get(idx) else { continue };
+            if matches!(
+                ic.kind,
+                DesktopIconKind::Computer
+                    | DesktopIconKind::UserFolder
+                    | DesktopIconKind::Network
+                    | DesktopIconKind::RecycleBin
+            ) {
+                continue;
+            }
+            if let Some(p) = self.icon_filesystem_path_in(idx, desktop_dir) {
+                if p.exists() {
+                    paths.push(p);
+                    icon_ids.insert(ic.id.clone());
+                }
+            }
+        }
+        if paths.is_empty() {
+            return false;
+        }
+        self.clipboard = Some(DesktopFileClipboard {
+            cut,
+            paths,
+            icon_ids,
+        });
+        self.generation = self.generation.wrapping_add(1);
+        true
+    }
+
+    pub fn copy_or_cut_selected(&mut self, cut: bool) -> bool {
+        self.copy_or_cut_selected_in_dir(cut, &user_home_dir().join("Desktop"))
+    }
+
+    /// Paste copied/cut files into `desktop_dir` (`Ctrl+V`). Returns count of files pasted.
+    pub fn paste_clipboard_in_dir(&mut self, desktop_dir: &std::path::Path) -> usize {
+        let Some(clip) = self.clipboard.clone() else {
+            return 0;
+        };
+        let _ = std::fs::create_dir_all(desktop_dir);
+        let mut count = 0usize;
+        for src in &clip.paths {
+            if !src.exists() {
+                continue;
+            }
+            let Some(name_os) = src.file_name() else { continue };
+            let name = name_os.to_string_lossy().into_owned();
+            let mut dst = desktop_dir.join(&name);
+            if clip.cut && dst == *src {
+                continue;
+            }
+            if dst.exists() {
+                dst = unique_paste_path(desktop_dir, &name);
+            }
+            let ok = if clip.cut {
+                std::fs::rename(src, &dst).is_ok()
+                    || (copy_path_recursive(src, &dst).is_ok() && remove_path_any(src).is_ok())
+            } else {
+                copy_path_recursive(src, &dst).is_ok()
+            };
+            if ok {
+                count += 1;
+            }
+        }
+        if clip.cut && count > 0 {
+            self.clipboard = None;
+        }
+        if count > 0 {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        count
+    }
+
+    pub fn paste_clipboard(&mut self, out_size: Size<i32, Logical>) -> usize {
+        let dir = user_home_dir().join("Desktop");
+        let n = self.paste_clipboard_in_dir(&dir);
+        if n > 0 {
+            let lang = self.language;
+            self.rebuild_icons(lang, out_size);
+        }
+        n
+    }
+
+    /// Delete selected user files/folders (`permanent = Shift+Delete`, else move to Trash).
+    pub fn delete_selected_in_dir(
+        &mut self,
+        permanent: bool,
+        desktop_dir: &std::path::Path,
+        trash_dir: &std::path::Path,
+    ) -> usize {
+        let mut idxs: Vec<usize> = self.selected.iter().copied().collect();
+        idxs.sort_unstable();
+        idxs.reverse();
+        let mut deleted = 0usize;
+        for idx in idxs {
+            let Some(ic) = self.icons.get(idx) else { continue };
+            if matches!(
+                ic.kind,
+                DesktopIconKind::Computer
+                    | DesktopIconKind::UserFolder
+                    | DesktopIconKind::Network
+                    | DesktopIconKind::RecycleBin
+            ) {
+                continue;
+            }
+            let Some(src) = self.icon_filesystem_path_in(idx, desktop_dir) else {
+                continue;
+            };
+            let ok = if !src.exists() {
+                true
+            } else if permanent {
+                remove_path_any(&src).is_ok()
+            } else {
+                let _ = std::fs::create_dir_all(trash_dir);
+                let name = src
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "deleted".into());
+                let mut dst = trash_dir.join(&name);
+                if dst.exists() {
+                    dst = unique_paste_path(trash_dir, &name);
+                }
+                std::fs::rename(&src, &dst).is_ok()
+                    || (copy_path_recursive(&src, &dst).is_ok() && remove_path_any(&src).is_ok())
+            };
+            if ok {
+                let removed = self.icons.remove(idx);
+                if let Some(ref mut clip) = self.clipboard {
+                    clip.icon_ids.remove(&removed.id);
+                }
+                deleted += 1;
+            }
+        }
+        if deleted > 0 {
+            self.selected.clear();
+            self.anchor_idx = None;
+            self.hovered_idx = None;
+            self.generation = self.generation.wrapping_add(1);
+        }
+        deleted
+    }
+
+    pub fn delete_selected(&mut self, permanent: bool) -> usize {
+        let home = user_home_dir();
+        self.delete_selected_in_dir(
+            permanent,
+            &home.join("Desktop"),
+            &home.join(".local/share/Trash/files"),
+        )
+    }
+
     /// Begin F2 inline rename on the currently selected desktop file/folder (system icons exempt).
     pub fn begin_rename_selected(&mut self) -> bool {
-        let Some(&idx) = self.selected.iter().next() else {
+        let Some(idx) = self.primary_selected_index() else {
             return false;
         };
         let Some(ic) = self.icons.get(idx) else {
@@ -496,7 +969,7 @@ impl DesktopState {
         }
 
         let max_rows = if self.work_area.size.h > 0 {
-            Self::max_rows_for_work_area(self.work_area)
+            Self::max_rows_for_work_area_sized(self.work_area, self.icon_size)
         } else {
             Self::max_rows_for_output(out_size)
         };
@@ -562,11 +1035,12 @@ impl DesktopState {
                 Size::from((out_size.w, (out_size.h - AERO_TASKBAR_H_PX).max(160))),
             )
         };
-        let max_rows = Self::max_rows_for_work_area(wa);
-        let max_cols = Self::max_cols_for_work_area(wa);
-        let target_col = (((pt.x.round() as i32) - wa.loc.x - DESKTOP_MARGIN_X) / DESKTOP_CELL_W)
+        let (cell_w, cell_h) = self.icon_size.cell_size();
+        let max_rows = Self::max_rows_for_work_area_sized(wa, self.icon_size);
+        let max_cols = Self::max_cols_for_work_area_sized(wa, self.icon_size);
+        let target_col = (((pt.x.round() as i32) - wa.loc.x - DESKTOP_MARGIN_X) / cell_w)
             .clamp(0, max_cols - 1);
-        let target_row = (((pt.y.round() as i32) - wa.loc.y - DESKTOP_MARGIN_Y) / DESKTOP_CELL_H)
+        let target_row = (((pt.y.round() as i32) - wa.loc.y - DESKTOP_MARGIN_Y) / cell_h)
             .clamp(0, max_rows - 1);
 
         let occupied = self
@@ -585,15 +1059,84 @@ impl DesktopState {
         }
     }
 
+    /// Move ALL currently selected icons together by grid delta `(dcol, drow)` based on dropping `lead_idx` at `pt`.
+    pub fn snap_selected_to_point(
+        &mut self,
+        lead_idx: usize,
+        pt: Point<f64, Logical>,
+        out_size: Size<i32, Logical>,
+    ) {
+        if self.selected.len() <= 1 || !self.selected.contains(&lead_idx) {
+            self.snap_icon_to_point(lead_idx, pt, out_size);
+            return;
+        }
+        let Some(lead) = self.icons.get(lead_idx) else {
+            return;
+        };
+        let wa = if self.work_area.size.w > 0 && self.work_area.size.h > 0 {
+            self.work_area
+        } else {
+            Rectangle::new(
+                Point::from((0, 0)),
+                Size::from((out_size.w, (out_size.h - AERO_TASKBAR_H_PX).max(160))),
+            )
+        };
+        let (cell_w, cell_h) = self.icon_size.cell_size();
+        let max_rows = Self::max_rows_for_work_area_sized(wa, self.icon_size);
+        let max_cols = Self::max_cols_for_work_area_sized(wa, self.icon_size);
+        let target_col = (((pt.x.round() as i32) - wa.loc.x - DESKTOP_MARGIN_X) / cell_w)
+            .clamp(0, max_cols - 1);
+        let target_row = (((pt.y.round() as i32) - wa.loc.y - DESKTOP_MARGIN_Y) / cell_h)
+            .clamp(0, max_rows - 1);
+        let dcol = target_col - lead.col;
+        let drow = target_row - lead.row;
+        if dcol == 0 && drow == 0 {
+            return;
+        }
+
+        let mut planned: Vec<(usize, i32, i32)> = Vec::new();
+        let mut used_targets: HashSet<(i32, i32)> = HashSet::new();
+        let mut idxs: Vec<usize> = self.selected.iter().copied().collect();
+        idxs.sort_unstable();
+        for &idx in &idxs {
+            let Some(ic) = self.icons.get(idx) else { continue };
+            let nc = (ic.col + dcol).clamp(0, max_cols - 1);
+            let nr = (ic.row + drow).clamp(0, max_rows - 1);
+            let blocked_by_unselected = self
+                .icons
+                .iter()
+                .enumerate()
+                .any(|(i, other)| !self.selected.contains(&i) && other.col == nc && other.row == nr);
+            if blocked_by_unselected || !used_targets.insert((nc, nr)) {
+                return;
+            }
+            planned.push((idx, nc, nr));
+        }
+        let mut moved = false;
+        for (idx, nc, nr) in planned {
+            if let Some(ic) = self.icons.get_mut(idx) {
+                if ic.col != nc || ic.row != nr {
+                    ic.col = nc;
+                    ic.row = nr;
+                    moved = true;
+                }
+            }
+        }
+        if moved {
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
     /// Select all icons intersecting the current rubber-band rectangle.
     pub fn update_rubber_band(&mut self, current: Point<f64, Logical>) {
         if let Some(ref mut rb) = self.rubber_band {
             rb.current = current;
             let sel_rect = rb.rect();
             let wa = self.work_area;
+            let icon_size = self.icon_size;
             let mut next_sel = HashSet::new();
             for (i, ic) in self.icons.iter().enumerate() {
-                if rects_intersect(sel_rect, ic.tile_rect_in(wa)) {
+                if rects_intersect(sel_rect, ic.tile_rect_for(wa, icon_size)) {
                     next_sel.insert(i);
                 }
             }
@@ -602,21 +1145,46 @@ impl DesktopState {
         }
     }
 
-    /// Handle left click on desktop; returns `Some(argv)` if double-clicked on an icon!
-    pub fn handle_left_press(&mut self, pt: Point<f64, Logical>, now: Instant) -> Option<Vec<String>> {
+    /// Handle left click on desktop (`Ctrl+Click` toggle, `Shift+Click` range, multi-drag, double-click).
+    /// Returns `Some(argv)` if double-clicked on an icon.
+    pub fn handle_left_press(
+        &mut self,
+        pt: Point<f64, Logical>,
+        mods: DesktopClickMods,
+        now: Instant,
+    ) -> Option<Vec<String>> {
         if let Some(idx) = self.hit_test_icon(pt) {
-            let is_double = self
-                .last_click
-                .map(|(last_idx, last_t, last_pt)| {
-                    last_idx == idx
-                        && now.saturating_duration_since(last_t) <= Duration::from_millis(420)
-                        && (pt.x - last_pt.x).abs() <= 8.0
-                        && (pt.y - last_pt.y).abs() <= 8.0
-                })
-                .unwrap_or(false);
+            let is_double = !mods.ctrl
+                && !mods.shift
+                && self
+                    .last_click
+                    .map(|(last_idx, last_t, last_pt)| {
+                        last_idx == idx
+                            && now.saturating_duration_since(last_t) <= Duration::from_millis(420)
+                            && (pt.x - last_pt.x).abs() <= 8.0
+                            && (pt.y - last_pt.y).abs() <= 8.0
+                    })
+                    .unwrap_or(false);
 
-            self.selected.clear();
-            self.selected.insert(idx);
+            let mut collapse_if_no_drag = false;
+            if mods.ctrl {
+                if !self.selected.remove(&idx) {
+                    self.selected.insert(idx);
+                }
+                self.anchor_idx = Some(idx);
+            } else if mods.shift {
+                let anchor = self.anchor_idx.unwrap_or(0).min(self.icons.len().saturating_sub(1));
+                let lo = anchor.min(idx);
+                let hi = anchor.max(idx);
+                self.selected = (lo..=hi).collect();
+            } else if self.selected.contains(&idx) && self.selected.len() > 1 && !is_double {
+                // Keep multi-selection intact so user can drag all selected icons together!
+                collapse_if_no_drag = true;
+            } else {
+                self.selected.clear();
+                self.selected.insert(idx);
+                self.anchor_idx = Some(idx);
+            }
             self.generation = self.generation.wrapping_add(1);
 
             if is_double {
@@ -626,15 +1194,19 @@ impl DesktopState {
             }
 
             self.last_click = Some((idx, now, pt));
-            if self.icons.get(idx).is_some() {
+            if self.icons.get(idx).is_some() && !mods.ctrl && !mods.shift {
                 self.active_drag = Some(DesktopIconDrag {
                     icon_idx: idx,
                     start_pointer: pt,
+                    collapse_to_single_if_no_drag: collapse_if_no_drag,
                 });
             }
             None
         } else {
-            self.selected.clear();
+            if !mods.ctrl && !mods.shift {
+                self.selected.clear();
+                self.anchor_idx = None;
+            }
             self.last_click = None;
             self.rubber_band = Some(DesktopRubberBand {
                 start: pt,
@@ -649,12 +1221,61 @@ impl DesktopState {
         if let Some(drag) = self.active_drag.take() {
             let dist = (pt.x - drag.start_pointer.x).hypot(pt.y - drag.start_pointer.y);
             if dist > 12.0 {
-                self.snap_icon_to_point(drag.icon_idx, pt, out_size);
+                self.snap_selected_to_point(drag.icon_idx, pt, out_size);
+            } else if drag.collapse_to_single_if_no_drag {
+                self.selected.clear();
+                self.selected.insert(drag.icon_idx);
+                self.anchor_idx = Some(drag.icon_idx);
+                self.generation = self.generation.wrapping_add(1);
             }
         }
         if self.rubber_band.take().is_some() {
             self.generation = self.generation.wrapping_add(1);
         }
+    }
+}
+
+fn unique_paste_path(dir: &std::path::Path, orig_name: &str) -> PathBuf {
+    let p = std::path::Path::new(orig_name);
+    let stem = p
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(orig_name);
+    let ext = p.extension().and_then(|s| s.to_str());
+    for n in 1..1000 {
+        let candidate = match (n, ext) {
+            (1, Some(e)) => format!("{stem} (Copy).{e}"),
+            (1, None) => format!("{stem} (Copy)"),
+            (k, Some(e)) => format!("{stem} (Copy {k}).{e}"),
+            (k, None) => format!("{stem} (Copy {k})"),
+        };
+        let path = dir.join(candidate);
+        if !path.exists() {
+            return path;
+        }
+    }
+    dir.join(format!("{orig_name}.copy"))
+}
+
+fn copy_path_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_path_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(src, dst)?;
+        Ok(())
+    }
+}
+
+fn remove_path_any(path: &std::path::Path) -> std::io::Result<()> {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
     }
 }
 
@@ -772,11 +1393,17 @@ impl DesktopIconsCache {
                     (f.stroke)(cr);
                 }
 
-                // Dynamic icon size (Large 64 / Medium 48 / Small 32 — SM2-21)
+                // Dynamic icon size (Large 64 / Medium 48 / Small 32 — SM2-21) + cut-dimmed visual (DefView)
+                let is_cut = desktop
+                    .clipboard
+                    .as_ref()
+                    .map(|c| c.cut && c.icon_ids.contains(&icon.id))
+                    .unwrap_or(false);
+                let icon_alpha = if is_cut { 0.48 } else { 1.0 };
                 let isz_i = desktop.icon_size.icon_px();
                 let isz = isz_i as f64;
                 let ix = r.loc.x as f64 + (r.size.w as f64 - isz) * 0.5;
-                let iy = r.loc.y as f64 + if isz_i >= 64 { 2.0 } else { 6.0 };
+                let iy = r.loc.y as f64 + if isz_i >= 64 { 6.0 } else { 6.0 };
                 if let Some(ic) = load_theme_icon(&icon.icon_name, isz_i) {
                     let dw = ic.w.min(isz_i) as f64;
                     let dh = ic.h.min(isz_i) as f64;
@@ -790,7 +1417,7 @@ impl DesktopIconsCache {
                         iy + (isz - dh) * 0.5,
                         dw,
                         dh,
-                        1.0,
+                        icon_alpha,
                     );
                 } else {
                     draw_aero_icon_glyph(f, cr, ix + 2.0, iy + 2.0, icon.kind);
@@ -810,12 +1437,12 @@ impl DesktopIconsCache {
                             iy + isz - bsz,
                             bsz,
                             bsz,
-                            1.0,
+                            icon_alpha,
                         );
                     }
                 }
 
-                let label_y = r.loc.y as f64 + if isz_i >= 64 { 66.0 } else if isz_i <= 32 { 44.0 } else { 58.0 };
+                let label_y = r.loc.y as f64 + if isz_i >= 64 { 74.0 } else if isz_i <= 32 { 42.0 } else { 58.0 };
                 if let Some((ren_idx, ref draft)) = desktop.renaming {
                     if ren_idx == i {
                         // SM2-20: Classic Win7 white F2 inline rename edit box
@@ -973,10 +1600,14 @@ mod tests {
 
         let t0 = Instant::now();
         // Single click selects icon 0 without launching
-        assert!(d.handle_left_press(center, t0).is_none());
+        assert!(d.handle_left_press(center, DesktopClickMods::default(), t0).is_none());
         assert!(d.selected.contains(&0));
         // Double click within 200ms launches command
-        let launched = d.handle_left_press(center, t0 + Duration::from_millis(180));
+        let launched = d.handle_left_press(
+            center,
+            DesktopClickMods::default(),
+            t0 + Duration::from_millis(180),
+        );
         assert!(launched.is_some());
     }
 
@@ -985,7 +1616,7 @@ mod tests {
         let mut d = DesktopState::scan(Lang::En);
         let t0 = Instant::now();
         // Press empty space right of column 0 -> starts rubber band
-        d.handle_left_press(Point::from((180.0, 10.0)), t0);
+        d.handle_left_press(Point::from((180.0, 10.0)), DesktopClickMods::default(), t0);
         assert!(d.rubber_band.is_some());
         // Drag across first 2 icons
         d.update_rubber_band(Point::from((20.0, 200.0)));
@@ -1110,5 +1741,128 @@ mod tests {
         let r0_left = d.icon_tile_rect(&d.icons[0]);
         assert_eq!(r0_left.loc.x, 68 + DESKTOP_MARGIN_X);
         assert_eq!(r0_left.loc.y, DESKTOP_MARGIN_Y);
+    }
+
+    #[test]
+    fn test_desktop_defview_multiselect_multidrag_typeahead_arrows_and_icon_scaling() {
+        let mut d = DesktopState::scan(Lang::En);
+        let t0 = Instant::now();
+        let center_of = |d: &DesktopState, i: usize| {
+            let r = d.icon_tile_rect(&d.icons[i]);
+            Point::from(((r.loc.x + r.size.w / 2) as f64, (r.loc.y + r.size.h / 2) as f64))
+        };
+
+        // Ctrl+Click toggles multi-selection cleanly
+        d.handle_left_press(center_of(&d, 0), DesktopClickMods::default(), t0);
+        d.handle_left_press(
+            center_of(&d, 2),
+            DesktopClickMods { ctrl: true, shift: false },
+            t0 + Duration::from_millis(50),
+        );
+        assert!(d.selected.contains(&0) && d.selected.contains(&2) && !d.selected.contains(&1));
+
+        // Shift+Click selects inclusive range [0..=3]
+        d.anchor_idx = Some(0);
+        d.handle_left_press(
+            center_of(&d, 3),
+            DesktopClickMods { ctrl: false, shift: true },
+            t0 + Duration::from_millis(100),
+        );
+        assert_eq!(d.selected.len(), 4);
+
+        // Multi-icon delta drag moves ALL selected icons together by (+2 cols, 0 rows)
+        let start_pt = center_of(&d, 0);
+        let drop_pt = Point::from((start_pt.x + (2 * DESKTOP_CELL_W) as f64, start_pt.y));
+        d.handle_left_press(start_pt, DesktopClickMods::default(), t0 + Duration::from_millis(600));
+        d.handle_left_release(drop_pt, Size::from((2560, 1440)));
+        assert_eq!(d.icons[0].col, 2);
+        assert_eq!(d.icons[1].col, 2);
+        assert_eq!(d.icons[2].col, 2);
+        assert_eq!(d.icons[3].col, 2);
+
+        // 800ms incremental type-ahead jumps to "Recycle Bin"
+        assert!(d.handle_type_ahead_char('r', t0));
+        assert!(d.handle_type_ahead_char('e', t0 + Duration::from_millis(150)));
+        assert_eq!(d.primary_selected_index(), Some(3));
+
+        // Spatial arrow navigation Up moves from row 3 -> row 2 (Network)
+        assert!(d.navigate_arrow(0, -1));
+        assert_eq!(d.primary_selected_index(), Some(2));
+
+        // Dynamic icon cell/tile scaling + Ctrl+Wheel stepping
+        let med_rect = d.icon_tile_rect(&d.icons[0]);
+        assert!(d.step_icon_size(true));
+        assert_eq!(d.icon_size, DesktopIconSize::Large);
+        let large_rect = d.icon_tile_rect(&d.icons[0]);
+        assert!(large_rect.size.w > med_rect.size.w && large_rect.size.h > med_rect.size.h);
+        assert!(d.step_icon_size(false));
+        assert!(d.step_icon_size(false));
+        assert_eq!(d.icon_size, DesktopIconSize::Small);
+        let small_rect = d.icon_tile_rect(&d.icons[0]);
+        assert!(small_rect.size.w < med_rect.size.w && small_rect.size.h < med_rect.size.h);
+    }
+
+    #[test]
+    fn test_desktop_clipboard_cut_copy_paste_delete_properties_and_per_icon_ctx_menu() {
+        let tmp = std::env::temp_dir().join(format!("aero7_desk_clip_{}", std::process::id()));
+        let trash = tmp.join("trash");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let file_a = tmp.join("report.txt");
+        std::fs::write(&file_a, b"aero7").unwrap();
+
+        let mut d = DesktopState::scan(Lang::En);
+        let idx = d.icons.len();
+        d.icons.push(DesktopIcon {
+            id: "file:report.txt".into(),
+            label: "report.txt".into(),
+            kind: DesktopIconKind::File,
+            icon_name: "text-x-generic".into(),
+            is_shortcut: false,
+            col: 1,
+            row: 0,
+            launch_cmd: vec!["xdg-open".into(), file_a.to_string_lossy().into_owned()],
+        });
+        d.selected.clear();
+        d.selected.insert(idx);
+        d.anchor_idx = Some(idx);
+
+        // Alt+Enter Properties command targets aero7-explorer --properties <path>
+        let props = d.properties_cmd_for_selected_in(&tmp).unwrap();
+        assert_eq!(props[1], "--properties");
+        assert!(props[2].ends_with("report.txt"));
+
+        // Per-icon context menu exposes Open, Cut, Copy, Delete, Rename, Properties
+        let icon_menu = DesktopContextMenu::open_for_icon_in_work_area(
+            Point::from((120.0, 80.0)),
+            d.work_area,
+            idx,
+        );
+        let r = icon_menu.rect();
+        assert_eq!(
+            icon_menu.hit_test(Point::from(((r.loc.x + 20) as f64, (r.loc.y + CTX_PAD_Y + 8) as f64))),
+            Some(ContextMenuAction::IconOpen)
+        );
+        assert_eq!(
+            icon_menu.hit_test(Point::from(((r.loc.x + 20) as f64, (r.loc.y + CTX_PAD_Y + CTX_ROW_H * 5 + 8) as f64))),
+            Some(ContextMenuAction::IconProperties)
+        );
+
+        // Copy + Paste creates "report (Copy).txt" cleanly
+        assert!(d.copy_or_cut_selected_in_dir(false, &tmp));
+        assert_eq!(d.paste_clipboard_in_dir(&tmp), 1);
+        assert!(tmp.join("report (Copy).txt").exists());
+
+        // Cut flags icon_ids for dimmed visual
+        assert!(d.copy_or_cut_selected_in_dir(true, &tmp));
+        assert!(d.clipboard.as_ref().unwrap().cut);
+        assert!(d.clipboard.as_ref().unwrap().icon_ids.contains("file:report.txt"));
+
+        // Delete moves to trash cleanly
+        assert_eq!(d.delete_selected_in_dir(false, &tmp, &trash), 1);
+        assert!(!file_a.exists());
+        assert!(trash.join("report.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

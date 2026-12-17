@@ -17,23 +17,31 @@ use crate::{
 };
 
 impl Aero7DwmState {
-    /// M-99-4 DWM2-20/22: Begin an interactive window drag capturing maximized/snapped state,
+    /// M-99-4 DWM2-20/22: Begin an interactive window drag capturing pre-drag geometry & state,
     /// horizontal cursor grab ratio (`cursor_ratio_x`), and live Aero Shake detector.
     pub fn begin_window_drag(&mut self, window: smithay::desktop::Window) {
+        self.begin_window_drag_ex(window, false);
+    }
+
+    pub fn begin_window_drag_ex(&mut self, window: smithay::desktop::Window, keyboard_driven: bool) {
         let Some(start_loc) = self.space.element_location(&window) else {
             return;
         };
         let key = Self::window_key(&window);
-        let (is_max, is_snapped, uses_ssd) = key
+        let (is_max, cur_snap, uses_ssd) = key
             .as_ref()
             .and_then(|k| self.window_meta.get(k))
-            .map(|m| (m.maximized, m.snapped.is_some(), m.uses_ssd))
-            .unwrap_or((false, false, false));
+            .map(|m| (m.maximized, m.snapped, m.uses_ssd))
+            .unwrap_or((false, None, false));
         let sz = window.geometry().size;
+        let orig_rect = Rectangle::new(
+            start_loc,
+            if sz.w > 0 && sz.h > 0 { sz } else { Size::from((640, 420)) },
+        );
         let outer = if uses_ssd {
-            SsdFrameGeometry::from_client_rect_ex(start_loc, sz, is_max).outer
+            SsdFrameGeometry::from_client_rect_ex(start_loc, orig_rect.size, is_max).outer
         } else {
-            Rectangle::new(start_loc, sz)
+            orig_rect
         };
         let ratio = if outer.size.w > 1 {
             (self.pointer_location.x - outer.loc.x as f64) / outer.size.w as f64
@@ -44,8 +52,11 @@ impl Aero7DwmState {
             window,
             self.pointer_location,
             start_loc,
-            is_max || is_snapped,
+            orig_rect,
+            is_max,
+            cur_snap,
             ratio,
+            keyboard_driven,
         ));
     }
 
@@ -99,6 +110,16 @@ impl Aero7DwmState {
             .output_for_window(window)
             .and_then(|o| self.space.output_geometry(&o))
             .unwrap_or_else(|| Rectangle::from_size(self.primary_output_size()));
+        self.snap_window_on_output(window, out_geo, zone);
+    }
+
+    /// Snap `window` onto a specific monitor rectangle `out_geo` (enables cross-monitor Win+Left/Right).
+    pub fn snap_window_on_output(
+        &mut self,
+        window: &smithay::desktop::Window,
+        out_geo: Rectangle<i32, smithay::utils::Logical>,
+        zone: AeroSnapZone,
+    ) {
         let uses_ssd = self.window_uses_ssd(window);
         let (work_y, work_h) = self
             .shell
@@ -136,7 +157,56 @@ impl Aero7DwmState {
         }
         self.snap_ripples.push(SnapRippleEffect::new(ripple_center));
         self.apply_window_rect(window, target, is_max, if is_max { None } else { Some(zone) });
-        info!(?zone, ?target, "Aero Snap applied with 210ms DWM morph & glass ripple");
+        info!(?zone, ?target, "Aero Snap applied with interruptible DWM morph & glass ripple");
+    }
+
+    /// Return all mapped output rectangles sorted left-to-right by X origin.
+    pub fn outputs_sorted_by_x(&self) -> Vec<Rectangle<i32, smithay::utils::Logical>> {
+        let rects = self.all_output_rects();
+        outputs_sorted_by_x(&rects)
+    }
+
+    /// Win7 `Win+Shift+Left` / `Win+Shift+Right`: jump window directly to adjacent monitor,
+    /// preserving maximized/snapped state or proportional placement on the target monitor.
+    pub fn move_window_to_adjacent_output(&mut self, window: &smithay::desktop::Window, delta: isize) {
+        let sorted = self.outputs_sorted_by_x();
+        if sorted.len() <= 1 {
+            return;
+        }
+        let Some(key) = Self::window_key(window) else {
+            return;
+        };
+        let cur_out_geo = self
+            .output_for_window(window)
+            .and_then(|o| self.space.output_geometry(&o))
+            .unwrap_or(sorted[0]);
+        let cur_idx = sorted
+            .iter()
+            .position(|r| *r == cur_out_geo)
+            .unwrap_or(0);
+        let n = sorted.len() as isize;
+        let next_idx = ((cur_idx as isize + delta).rem_euclid(n)) as usize;
+        let dst_geo = sorted[next_idx];
+
+        let (is_max, cur_snap) = self
+            .window_meta
+            .get(&key)
+            .map(|m| (m.maximized, m.snapped))
+            .unwrap_or((false, None));
+        if is_max {
+            self.snap_window_on_output(window, dst_geo, AeroSnapZone::Maximize);
+        } else if let Some(zone) = cur_snap {
+            self.snap_window_on_output(window, dst_geo, zone);
+        } else {
+            let cur_loc = self.space.element_location(window).unwrap_or(cur_out_geo.loc);
+            let cur_sz = window.geometry().size;
+            let moved = compute_adjacent_monitor_rect(
+                Rectangle::new(cur_loc, cur_sz),
+                cur_out_geo,
+                dst_geo,
+            );
+            self.apply_window_rect(window, moved, false, None);
+        }
     }
 
     pub fn toggle_maximize_window(&mut self, window: &smithay::desktop::Window) {
@@ -175,7 +245,8 @@ impl Aero7DwmState {
         }
     }
 
-    /// Win7 `Win+Left` / `Win+Right` 2-stage state machine: snap -> restore to normal -> opposite snap.
+    /// Win7 `Win+Left` / `Win+Right` multi-monitor state machine:
+    /// snap -> restore to normal -> opposite snap, AND step across monitors at outer edges!
     pub fn snap_window_directional(&mut self, window: &smithay::desktop::Window, requested: AeroSnapZone) {
         let Some(key) = Self::window_key(window) else {
             return;
@@ -185,9 +256,20 @@ impl Aero7DwmState {
             .get(&key)
             .map(|m| (m.maximized, m.snapped))
             .unwrap_or((false, None));
-        match win7_snap_transition(is_max, cur_snap, requested) {
-            Win7SnapAction::Snap(zone) => self.snap_window(window, zone),
-            Win7SnapAction::RestoreNormal => {
+        let sorted = self.outputs_sorted_by_x();
+        let cur_out_geo = self
+            .output_for_window(window)
+            .and_then(|o| self.space.output_geometry(&o))
+            .unwrap_or_else(|| Rectangle::from_size(self.primary_output_size()));
+        let cur_idx = sorted.iter().position(|r| *r == cur_out_geo).unwrap_or(0);
+        let out_count = sorted.len().max(1);
+
+        match win7_multimon_snap_transition(is_max, cur_snap, requested, cur_idx, out_count) {
+            Win7MultimonSnapAction::SnapOnOutput(dst_idx, zone) => {
+                let target_geo = sorted.get(dst_idx).copied().unwrap_or(cur_out_geo);
+                self.snap_window_on_output(window, target_geo, zone);
+            }
+            Win7MultimonSnapAction::RestoreNormal => {
                 let restore = self
                     .window_meta
                     .get_mut(&key)
@@ -235,7 +317,9 @@ impl Aero7DwmState {
             }
             meta.needs_snapshot_refresh = true;
             meta.minimized = true;
-            meta.anim = Some(WindowAnim::minimize(
+            meta.anim = Some(WindowAnim::handoff_minimize(
+                meta.anim.as_ref(),
+                std::time::Instant::now(),
                 Rectangle::new(cur_loc, cur_sz),
                 slot,
                 true,
@@ -355,15 +439,28 @@ impl Aero7DwmState {
             }
             return;
         }
-        // Multiple windows in group -> cycle to the next window in the group!
+        // Multiple windows in group -> cycle to the next window in MRU order!
+        let mut mru_group: Vec<AeroWindowKey> = self
+            .mru_focus
+            .iter()
+            .filter(|k| group.windows.contains(k))
+            .cloned()
+            .collect();
+        for k in &group.windows {
+            if !mru_group.contains(k) {
+                mru_group.push(k.clone());
+            }
+        }
         let focused = self.focused_window_key();
         let next_idx = focused
             .as_ref()
-            .and_then(|fk| group.windows.iter().position(|k| k == fk))
-            .map(|i| (i + 1) % group.windows.len())
+            .and_then(|fk| mru_group.iter().position(|k| k == fk))
+            .map(|i| (i + 1) % mru_group.len())
             .unwrap_or(0);
-        if let Some(win) = self.find_window_by_key(&group.windows[next_idx]) {
-            self.focus_window(&win, serial);
+        if let Some(key) = mru_group.get(next_idx) {
+            if let Some(win) = self.find_window_by_key(key) {
+                self.focus_window(&win, serial);
+            }
         }
     }
 
@@ -399,7 +496,7 @@ impl Aero7DwmState {
                 if let Some(k) = Self::window_key(&win) {
                     let meta = self.window_meta.entry(k).or_default();
                     meta.flags.always_on_top = !meta.flags.always_on_top;
-                    self.enforce_always_on_top_order();
+                    self.enforce_z_order();
                 }
             }
             _ => {}
@@ -544,6 +641,7 @@ impl Aero7DwmState {
                 let _ = x.configure(target);
             }
         }
+        self.enforce_z_order();
         info!(fullscreen, ?target, "Toggled window Fullscreen mode");
         self.mark_dirty();
     }
@@ -601,15 +699,17 @@ impl Aero7DwmState {
 
 /// Result of the authentic Win7 `Win+Left` / `Win+Right` 2-stage transition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum Win7SnapAction {
     Snap(AeroSnapZone),
     RestoreNormal,
 }
 
-/// Pure Win7 `Win+Left` / `Win+Right` transition:
+/// Pure Win7 `Win+Left` / `Win+Right` transition (single-monitor helper):
 /// - Snapped Left + Right -> Restore Normal (center)
 /// - Snapped Right + Left -> Restore Normal (center)
 /// - Normal / Maximized / Same-side -> Snap to requested side
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn win7_snap_transition(
     is_maximized: bool,
     current_snap: Option<AeroSnapZone>,
@@ -625,6 +725,76 @@ pub fn win7_snap_transition(
         }
     }
     Win7SnapAction::Snap(requested)
+}
+
+/// Multi-monitor `Win+Left` / `Win+Right` transition action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Win7MultimonSnapAction {
+    SnapOnOutput(usize, AeroSnapZone),
+    RestoreNormal,
+}
+
+/// Sort monitor geometries left-to-right by `(loc.x, loc.y)` for deterministic cross-monitor traversal.
+pub fn outputs_sorted_by_x(
+    rects: &[Rectangle<i32, smithay::utils::Logical>],
+) -> Vec<Rectangle<i32, smithay::utils::Logical>> {
+    let mut out = rects.to_vec();
+    out.sort_by_key(|r| (r.loc.x, r.loc.y));
+    out
+}
+
+/// Authentic Win7 multi-monitor `Win+Left` / `Win+Right` state machine:
+/// - `LeftHalf` + `Win+Left` when a monitor exists to the left -> `RightHalf` of `(cur_idx - 1)`
+/// - `RightHalf` + `Win+Right` when a monitor exists to the right -> `LeftHalf` of `(cur_idx + 1)`
+/// - Opposite side (`LeftHalf` + `Win+Right` or `RightHalf` + `Win+Left`) -> `RestoreNormal`
+/// - Otherwise snap on the current monitor.
+pub fn win7_multimon_snap_transition(
+    is_maximized: bool,
+    current_snap: Option<AeroSnapZone>,
+    requested: AeroSnapZone,
+    current_out_idx: usize,
+    output_count: usize,
+) -> Win7MultimonSnapAction {
+    if !is_maximized {
+        match (current_snap, requested) {
+            (Some(AeroSnapZone::LeftHalf), AeroSnapZone::RightHalf)
+            | (Some(AeroSnapZone::RightHalf), AeroSnapZone::LeftHalf) => {
+                return Win7MultimonSnapAction::RestoreNormal;
+            }
+            (Some(AeroSnapZone::LeftHalf), AeroSnapZone::LeftHalf) if current_out_idx > 0 => {
+                return Win7MultimonSnapAction::SnapOnOutput(
+                    current_out_idx - 1,
+                    AeroSnapZone::RightHalf,
+                );
+            }
+            (Some(AeroSnapZone::RightHalf), AeroSnapZone::RightHalf)
+                if current_out_idx + 1 < output_count =>
+            {
+                return Win7MultimonSnapAction::SnapOnOutput(
+                    current_out_idx + 1,
+                    AeroSnapZone::LeftHalf,
+                );
+            }
+            _ => {}
+        }
+    }
+    Win7MultimonSnapAction::SnapOnOutput(current_out_idx, requested)
+}
+
+/// Compute target window rectangle when jumping directly to an adjacent monitor (`Win+Shift+Left/Right`),
+/// preserving relative offset and clamping cleanly inside the destination monitor bounds.
+pub fn compute_adjacent_monitor_rect(
+    cur: Rectangle<i32, smithay::utils::Logical>,
+    src_out: Rectangle<i32, smithay::utils::Logical>,
+    dst_out: Rectangle<i32, smithay::utils::Logical>,
+) -> Rectangle<i32, smithay::utils::Logical> {
+    let rel_x = (cur.loc.x - src_out.loc.x).max(0);
+    let rel_y = (cur.loc.y - src_out.loc.y).max(0);
+    let w = cur.size.w.max(240).min((dst_out.size.w - 32).max(240));
+    let h = cur.size.h.max(160).min((dst_out.size.h - 90).max(160));
+    let x = dst_out.loc.x + rel_x.min((dst_out.size.w - w).max(0));
+    let y = dst_out.loc.y + rel_y.min((dst_out.size.h - h - 50).max(36));
+    Rectangle::new(Point::from((x, y)), Size::from((w, h)))
 }
 
 /// Pure eligibility predicate for hardware Fullscreen Direct Scanout.
@@ -692,5 +862,34 @@ mod tests {
         meta.maximized = false;
         meta.snapped = Some(AeroSnapZone::LeftHalf);
         assert_eq!(meta.normal_rect, Some(orig));
+    }
+
+    #[test]
+    fn test_multimonitor_win_left_right_traversal_and_shift_jump() {
+        let mon_r = Rectangle::new(Point::from((2560, 0)), Size::from((1920, 1080)));
+        let mon_l = Rectangle::new(Point::from((0, 0)), Size::from((2560, 1440)));
+        let sorted = outputs_sorted_by_x(&[mon_r, mon_l]);
+        assert_eq!(sorted, vec![mon_l, mon_r]);
+
+        // Monitor 1 LeftHalf + Win+Left -> steps to Monitor 0 RightHalf!
+        assert_eq!(
+            win7_multimon_snap_transition(false, Some(AeroSnapZone::LeftHalf), AeroSnapZone::LeftHalf, 1, 2),
+            Win7MultimonSnapAction::SnapOnOutput(0, AeroSnapZone::RightHalf)
+        );
+        // Monitor 0 RightHalf + Win+Right -> steps to Monitor 1 LeftHalf!
+        assert_eq!(
+            win7_multimon_snap_transition(false, Some(AeroSnapZone::RightHalf), AeroSnapZone::RightHalf, 0, 2),
+            Win7MultimonSnapAction::SnapOnOutput(1, AeroSnapZone::LeftHalf)
+        );
+        // Outer boundary (Monitor 0 LeftHalf + Win+Left) stays on Monitor 0 LeftHalf cleanly
+        assert_eq!(
+            win7_multimon_snap_transition(false, Some(AeroSnapZone::LeftHalf), AeroSnapZone::LeftHalf, 0, 2),
+            Win7MultimonSnapAction::SnapOnOutput(0, AeroSnapZone::LeftHalf)
+        );
+        // Win+Shift+Right jump moves & clamps rect onto right monitor
+        let cur = Rectangle::new(Point::from((200, 120)), Size::from((900, 600)));
+        let jumped = compute_adjacent_monitor_rect(cur, mon_l, mon_r);
+        assert_eq!(jumped.loc, Point::from((2760, 120)));
+        assert_eq!(jumped.size, Size::from((900, 600)));
     }
 }
