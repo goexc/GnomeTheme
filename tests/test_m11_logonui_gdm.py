@@ -387,10 +387,14 @@ class TestM11GdmInstallUninstallSymmetryAndDconf(unittest.TestCase):
         self.assertIn('cp -a "${GRES}" "${BACKUP}"', self.install_text)
         self.assertIn('install -m 0644 "${BACKUP}" "${GRES}"', self.uninstall_text)
 
-        # 2. /usr/share/aero7-glass/logon/ (0644 files, 0755 dirs) + user ~/.local/share/aero7-glass symmetry
-        self.assertIn('SYS_LOGON_DIR="/usr/share/aero7-glass/logon"', self.install_text)
-        self.assertIn('find "${SYS_LOGON_DIR}" -type f -exec chmod 0644 {} +', self.install_text)
-        self.assertIn('find "${SYS_LOGON_DIR}" -type d -exec chmod 0755 {} +', self.install_text)
+        # 2. /usr/share/aero7-glass/{logon,atlas,msstyles}/ (0644 files, 0755 dirs) + user ~/.local/share/aero7-glass symmetry
+        self.assertRegex(
+            self.install_text,
+            r'SYS_(?:LOGON|ASSET)_DIR="/usr/share/aero7-glass/(?:logon|\$\{_sys_sub\})"',
+        )
+        self.assertRegex(self.install_text, r'for _sys_sub in .*logon|SYS_LOGON_DIR=')
+        self.assertRegex(self.install_text, r'find "\$\{SYS_(?:LOGON|ASSET)_DIR\}" -type f -exec chmod 0644 \{\} \+')
+        self.assertRegex(self.install_text, r'find "\$\{SYS_(?:LOGON|ASSET)_DIR\}" -type d -exec chmod 0755 \{\} \+')
         self.assertIn("rm -rf /usr/share/aero7-glass/logon", self.uninstall_text)
         self.assertIn("rmdir /usr/share/aero7-glass", self.uninstall_text)
         self.assertIn('"${TARGET_HOME}/.local/share/aero7-glass"', self.install_text)
@@ -463,7 +467,7 @@ class TestM11CleanroomPackagingAndRpmSpec(unittest.TestCase):
         self.assertNotIn(b"\r\n", raw, "packaging/aero7-glass-suite.spec must use pure Unix LF")
         spec = raw.decode("utf-8")
 
-        self.assertIn("for opt_dir in logon-extension logon; do", spec)
+        self.assertRegex(spec, r"for opt_dir in logon-extension logon(?:\s+atlas)?(?:\s+fontconfig)?; do")
         self.assertIn('if [ -d "${opt_dir}" ]; then', spec)
         self.assertIn("aero7-logon@aero7-theme", spec)
         self.assertIn("Recommends:     dconf", spec)

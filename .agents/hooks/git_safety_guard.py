@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Zero-token PreToolUse hook: blocks accidental staging of gitignored secrets or
-copyrighted Win7 assets (AGENTS.md, deploy.local.*, extracted/, local-assets/, *.zip, dist/).
+Zero-token PreToolUse hook (ADR-0005 L18): blocks accidental staging of gitignored secrets
+or original Windows 7 binaries/UI assets (AGENTS.md, deploy.local.*, extracted/, local-assets/,
+os/, win7-assets/, dist/, *.dll/*.exe/*.msstyles/*.png/*.wav/*.ttf/*.cur/*.zip, etc.).
 """
 
 from __future__ import annotations
@@ -17,7 +18,14 @@ GIT_ADD_RE = re.compile(
 )
 FORCE_FLAG_RE = re.compile(r"(?:^|\s)(?:--force(?:=\S+)?|-[a-zA-Z]*f[a-zA-Z]*)(?=$|[\s\"'])")
 FORBIDDEN_PATH_RE = re.compile(
-    r"(?:^|[\s\"'/\\])(?:AGENTS\.md|deploy\.local[^\s\"']*|extracted(?:[/\\][^\s\"']*)?|local-assets(?:[/\\][^\s\"']*)?|dist(?:[/\\][^\s\"']*)?|aero7-dwm[/\\]target(?:[/\\][^\s\"']*)?|\S+\.zip|\.env(?:\.\S+)?|\S+\.(?:key|pem))(?=$|[\s\"'])",
+    r"(?:^|[\s\"'/\\])(?:"
+    r"AGENTS\.md|"
+    r"deploy\.local[^\s\"']*|"
+    r"(?:extracted|local-assets|dist|os|build|win7-assets)(?:[/\\][^\s\"']*)?|"
+    r"aero7-dwm[/\\]target(?:[/\\][^\s\"']*)?|"
+    r"\.env(?:\.\S+)?|"
+    r"\S+\.(?:zip|iso|tar\.gz|cab|key|pem|dll|exe|msstyles|mun|cpl|cur|ani|ico|bmp|ttf|otf|ttc|wav|gadget|themepack|png|jpg|jpeg)"
+    r")(?=$|[\s\"'])",
     re.IGNORECASE,
 )
 

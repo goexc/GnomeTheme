@@ -314,6 +314,8 @@ if [[ -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css.aero7-backup" ]]; then
 else
   rm -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css"
 fi
+rm -rf "${TARGET_HOME}/.config/gtk-4.0/assets/msstyles" "${TARGET_HOME}/.config/gtk-4.0/assets/dwm"
+rmdir "${TARGET_HOME}/.config/gtk-4.0/assets" 2>/dev/null || true
 
 if [[ -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini.aero7-backup" ]]; then
   mv -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini.aero7-backup" "${TARGET_HOME}/.config/gtk-4.0/settings.ini"
@@ -364,7 +366,7 @@ if [[ "${RESTORE_GDM}" -eq 1 || ( "$(id -u)" -eq 0 && ( -f "${BACKUP}" || -f "${
       rm -f "${BACKUP_META}"
     fi
     rm -rf /usr/share/backgrounds/aero7-glass
-    rm -rf /usr/share/aero7-glass/logon
+    rm -rf /usr/share/aero7-glass/logon /usr/share/aero7-glass/atlas /usr/share/aero7-glass/msstyles
     rmdir /usr/share/aero7-glass 2>/dev/null || true
     rm -rf /usr/share/icons/Aero7-Cursors /usr/share/icons/Aero7-Cursors-Large /usr/share/icons/Aero7-Cursors-XL
     rm -rf /usr/local/share/fonts/aero7-win7

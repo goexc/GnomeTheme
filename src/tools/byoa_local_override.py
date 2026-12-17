@@ -377,6 +377,73 @@ def apply_local_atlas_overrides(local_assets: Path, dist: Path) -> int:
     return copied
 
 
+def _append_css_once(css_path: Path, overlay_path: Path, marker: str) -> bool:
+    if not css_path.is_file() or not overlay_path.is_file():
+        return False
+    base_text = css_path.read_text(encoding="utf-8")
+    if marker in base_text:
+        return False
+    overlay_text = overlay_path.read_text(encoding="utf-8").strip()
+    if not overlay_text:
+        return False
+    combined = f"{base_text.rstrip()}\n\n{marker}\n{overlay_text}\n"
+    _write_lf(css_path, combined)
+    return True
+
+
+def apply_local_msstyles_overrides(local_assets: Path, dist: Path) -> int:
+    """
+    Merge compiled Win7 `aero.msstyles` 9-slice sprites & CSS overlays (`local-assets/msstyles/`)
+    into `dist/msstyles/`, GTK4/GTK3 theme assets, GNOME Shell extension assets, and apps/common.
+    """
+    ms_src = local_assets / "msstyles"
+    if not ms_src.is_dir():
+        return 0
+    copied = 0
+    copied += len(merge_tree(ms_src, dist / "msstyles"))
+
+    gtk_sprites_src = ms_src / "gtk"
+    if gtk_sprites_src.is_dir():
+        for dst_dir in (
+            dist / "themes" / "Aero7-Glass" / "gtk-4.0" / "assets" / "msstyles",
+            dist / "themes" / "Aero7-Glass" / "gtk-3.0" / "assets" / "msstyles",
+            dist / "apps" / "common" / "assets" / "msstyles",
+        ):
+            copied += len(merge_tree(gtk_sprites_src, dst_dir))
+
+    dwm_sprites_src = ms_src / "dwm"
+    if dwm_sprites_src.is_dir():
+        for dst_dir in (
+            dist / "themes" / "Aero7-Glass" / "gtk-4.0" / "assets" / "dwm",
+            dist / "apps" / "common" / "assets" / "dwm",
+            dist / "byoa-dwm",
+        ):
+            copied += len(merge_tree(dwm_sprites_src, dst_dir))
+
+    shell_sprites_src = ms_src / "shell"
+    if shell_sprites_src.is_dir():
+        ext_root = dist / "extension" / "aero7-glass@aero7-theme"
+        if ext_root.is_dir():
+            copied += len(merge_tree(shell_sprites_src, ext_root / "assets" / "msstyles"))
+
+    _append_css_once(
+        dist / "themes" / "Aero7-Glass" / "gtk-4.0" / "gtk.css",
+        ms_src / "gtk4-uxtheme.css",
+        "/* aero7-msstyles-gtk4-overlay */",
+    )
+    _append_css_once(
+        dist / "themes" / "Aero7-Glass" / "gtk-3.0" / "gtk.css",
+        ms_src / "gtk3-uxtheme.css",
+        "/* aero7-msstyles-gtk3-overlay */",
+    )
+    _append_css_once(
+        dist / "extension" / "aero7-glass@aero7-theme" / "stylesheet.css",
+        ms_src / "shell-uxtheme.css",
+        "/* aero7-msstyles-shell-overlay */",
+    )
+    return copied
+
+
 def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) -> None:
     if not dist.exists():
         raise SystemExit("[ERROR] dist/ does not exist. Run 'python3 src/scripts/build.py' first.")
@@ -462,17 +529,38 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
     branding_src = local_assets / "ui" / "branding"
     branding_copied = 0
     if branding_src.is_dir():
-        branding_copied = len(merge_tree(branding_src, dist / "apps" / "shutdown" / "assets"))
+        branding_copied += len(merge_tree(branding_src, dist / "apps" / "shutdown" / "assets"))
+        branding_copied += len(merge_tree(branding_src, dist / "apps" / "common" / "assets" / "branding"))
+        branding_copied += len(merge_tree(branding_src, dist / "apps" / "controlpanel" / "assets" / "branding"))
         total += branding_copied
+
+    for rel_ui, dst_list in (
+        ("snipping", (dist / "apps" / "snipping" / "assets",)),
+        ("shellstyle", (dist / "explorer" / "assets" / "shellstyle", dist / "apps" / "common" / "assets" / "shellstyle")),
+        ("calc", (dist / "apps" / "calc" / "assets",)),
+        ("gadgets", (dist / "apps" / "gadgets" / "assets",)),
+        ("controlpanel", (dist / "apps" / "controlpanel" / "assets", dist / "apps" / "common" / "assets" / "controlpanel")),
+        ("flyouts", (dist / "extension" / "aero7-glass@aero7-theme" / "assets" / "flyouts", dist / "atlas" / "flyouts")),
+    ):
+        ui_src = local_assets / "ui" / rel_ui
+        if ui_src.is_dir():
+            for ui_dst in dst_list:
+                total += len(merge_tree(ui_src, ui_dst))
 
     dwm_skin_src = local_assets / "dwm"
     dwm_skin_copied = 0
     if dwm_skin_src.is_dir():
         dwm_skin_copied = len(merge_tree(dwm_skin_src, dist / "byoa-dwm"))
+        ext_root = dist / "extension" / "aero7-glass@aero7-theme"
+        if ext_root.is_dir():
+            dwm_skin_copied += len(merge_tree(dwm_skin_src, ext_root / "assets" / "dwm"))
         total += dwm_skin_copied
 
     atlas_copied = apply_local_atlas_overrides(local_assets, dist)
     total += atlas_copied
+
+    msstyles_copied = apply_local_msstyles_overrides(local_assets, dist)
+    total += msstyles_copied
 
     msg = f"[Aero7-Glass] Merged {total} local override file(s) into {dist.name}/ (gitignored)."
     if overridden_pngs:
@@ -496,6 +584,8 @@ def apply_local_overrides(local_assets: Path = LOCAL_ASSETS, dist: Path = DIST) 
         msg += f" Merged {avatars_copied} user avatar(s) into avatars/."
     if atlas_copied:
         msg += f" Overlaid {atlas_copied} BYOA AeroThemeAtlas sprite(s) into atlas/."
+    if msstyles_copied:
+        msg += f" Merged {msstyles_copied} Win7 aero.msstyles 9-slice sprite/CSS file(s)."
     print(msg)
 
 

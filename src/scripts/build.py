@@ -25,7 +25,11 @@ sys.path.insert(0, str(REPO_ROOT / "src" / "assets"))
 sys.path.insert(0, str(REPO_ROOT / "src" / "tools"))
 import generate_assets as generate_assets_mod  # noqa: E402
 from generate_assets import generate_all_assets  # noqa: E402
-from byoa_local_override import apply_local_atlas_overrides, apply_local_media_overrides  # noqa: E402
+from byoa_local_override import (  # noqa: E402
+    apply_local_atlas_overrides,
+    apply_local_media_overrides,
+    apply_local_overrides,
+)
 
 TOKEN_PATTERN = re.compile(r"\{\{([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)\}\}")
 INCLUDE_PATTERN = re.compile(r"\{\{INCLUDE:([^{}\r\n]+?)\}\}")
@@ -447,6 +451,15 @@ def build(
         src_script = REPO_ROOT / "src" / "scripts" / script_name
         if src_script.exists():
             write_lf(dist / script_name, src_script.read_text(encoding="utf-8"))
+
+    # 4b. ADR-0005 L17: Under default local builds (not --no-byoa), merge the complete
+    #     gitignored local-assets/ Win7 original UI asset pack (icons, nav-bar, photoviewer,
+    #     snipping, shellstyle, branding, calc, gadgets, controlpanel, msstyles 9-slice,
+    #     tray states, fonts, avatars, dwm skins & atlas) into dist/ in a single pass.
+    if allow_byoa:
+        local_assets_root = REPO_ROOT / "local-assets"
+        if local_assets_root.is_dir():
+            apply_local_overrides(local_assets=local_assets_root, dist=dist)
 
     print(f"[Aero7-Glass] Build complete -> {dist}")
 

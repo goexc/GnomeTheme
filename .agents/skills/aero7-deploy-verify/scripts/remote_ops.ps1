@@ -25,7 +25,7 @@ param(
     )]
     [string]$Action,
 
-    [ValidateSet("extension", "logon", "themes", "explorer", "taskmgr", "apps", "all")]
+    [ValidateSet("extension", "logon", "themes", "explorer", "taskmgr", "apps", "atlas", "msstyles", "all")]
     [string]$Target = "extension",
 
     [ValidateSet("alma", "win7", "both")]
@@ -349,7 +349,13 @@ function Invoke-IncrementalSync {
             $steps += "mkdir -p '$userExtMods' && cp -f /tmp/aero7-sync/logon-extension/aero7-logon@aero7-theme/logon*.js '$userExtMods/' && chown -R ${desktopUser}:${desktopUser} '$userExtMods'"
         }
         if ($targets -contains "themes") {
-            $steps += "mkdir -p '$homeDir/.themes' '$homeDir/.config/gtk-4.0' && rm -rf '$homeDir/.themes/Aero7-Glass' && cp -r /tmp/aero7-sync/themes/Aero7-Glass '$homeDir/.themes/Aero7-Glass' && cp /tmp/aero7-sync/themes/Aero7-Glass/gtk-4.0/gtk.css '$homeDir/.config/gtk-4.0/gtk.css' && chown -R ${desktopUser}:${desktopUser} '$homeDir/.themes/Aero7-Glass' '$homeDir/.config/gtk-4.0/gtk.css'"
+            $steps += "mkdir -p '$homeDir/.themes' '$homeDir/.config/gtk-4.0' && rm -rf '$homeDir/.themes/Aero7-Glass' && cp -r /tmp/aero7-sync/themes/Aero7-Glass '$homeDir/.themes/Aero7-Glass' && cp /tmp/aero7-sync/themes/Aero7-Glass/gtk-4.0/gtk.css '$homeDir/.config/gtk-4.0/gtk.css' && if [ -d /tmp/aero7-sync/themes/Aero7-Glass/gtk-4.0/assets ]; then mkdir -p '$homeDir/.config/gtk-4.0/assets' && cp -r /tmp/aero7-sync/themes/Aero7-Glass/gtk-4.0/assets/. '$homeDir/.config/gtk-4.0/assets/'; fi && chown -R ${desktopUser}:${desktopUser} '$homeDir/.themes/Aero7-Glass' '$homeDir/.config/gtk-4.0'"
+        }
+        if ($targets -contains "atlas") {
+            $steps += "mkdir -p '$homeDir/.local/share/aero7-glass' && rm -rf '$homeDir/.local/share/aero7-glass/atlas' && cp -r /tmp/aero7-sync/atlas '$homeDir/.local/share/aero7-glass/atlas' && chown -R ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-glass/atlas'"
+        }
+        if ($targets -contains "msstyles") {
+            $steps += "mkdir -p '$homeDir/.local/share/aero7-glass' && rm -rf '$homeDir/.local/share/aero7-glass/msstyles' && cp -r /tmp/aero7-sync/msstyles '$homeDir/.local/share/aero7-glass/msstyles' && chown -R ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-glass/msstyles'"
         }
         if ($syncCommonOnly) {
             $steps += "mkdir -p '$homeDir/.local/share/aero7-apps' && rm -rf '$homeDir/.local/share/aero7-apps/common' && cp -r /tmp/aero7-sync/apps/common '$homeDir/.local/share/aero7-apps/common' && chown ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-apps' && chown -R ${desktopUser}:${desktopUser} '$homeDir/.local/share/aero7-apps/common'"

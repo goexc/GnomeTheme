@@ -3334,7 +3334,8 @@ def compile_byoa_atlas(
         try:
             pe_exp = PEResourceReader(explorer_bin)
             for bmp_id in (6802, 6806, 6801, 6805):
-                raw_png = pe_exp.extract_bitmap_png(bmp_id)
+                bmp_res = pe_exp.extract_bitmap_png(bmp_id)
+                raw_png = bmp_res[2] if isinstance(bmp_res, tuple) and len(bmp_res) == 3 else bmp_res
                 if raw_png:
                     frames = _slice_vertical_png_frames(raw_png, 3)
                     if len(frames) == 3 and frames[0][0] >= 48 and frames[0][1] >= 48:
@@ -3395,10 +3396,12 @@ def compile_byoa_atlas(
                                 record("dwm_atlas", "dwm_atlas.png", raw, src_desc=f"aero.msstyles:STREAM/{key_id}")
                                 break
                 elif tname == "IMAGE":
-                    # Map verified Win7 SP1 aero.msstyles IMAGE IDs with dimension fingerprints
+                    # Map verified Win7 SP1 aero.msstyles IMAGE IDs with dimension fingerprints.
+                    # Note: IMAGE/899 (830x55) is CommandModule p=11 (Explorer command bar shine),
+                    # NOT DWM window reflection (which lives in STREAM/971 DWMWindow p=40 802x604!).
                     for img_id, spec in (
                         (1014, ("taskbar_tile_strip", "taskbar_tile_strip.png", (48, 200), [6, 6, 6, 6], 10)),
-                        (899, ("reflection", "reflection.png", (200, 32), [0, 0, 0, 0], 1)),
+                        (899, ("chrome_reflection", "chrome_reflection.png", (200, 32), [0, 0, 0, 0], 1)),
                     ):
                         raw = pe_ms.extract_named_resource("IMAGE", img_id)
                         if raw and raw.startswith(PNG_MAGIC):
@@ -3415,6 +3418,16 @@ def compile_byoa_atlas(
                                 )
         except OSError:
             pass
+
+    # 2b. Authentic DWM window reflection (802x604 from STREAM/971 DWMWindow p=40)
+    dwm_refl = out_dir / "dwm" / "reflection.png"
+    if dwm_refl.is_file():
+        record(
+            "window_reflection",
+            "window_reflection.png",
+            dwm_refl.read_bytes(),
+            src_desc="aero.msstyles:STREAM/971#p40",
+        )
 
     # 3. User Avatar Crystal Frame + White-Glyph Tray Sprites from existing BYOA outputs
     av_frame = out_dir / "start-orb" / "user-avatar-frame.png"

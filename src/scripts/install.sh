@@ -142,8 +142,17 @@ if [[ -f "${TARGET_HOME}/.config/gtk-4.0/gtk.css" && ! -f "${TARGET_HOME}/.confi
   cp "${TARGET_HOME}/.config/gtk-4.0/gtk.css" "${TARGET_HOME}/.config/gtk-4.0/gtk.css.aero7-backup"
 fi
 cp "${DIST_DIR}/themes/Aero7-Glass/gtk-4.0/gtk.css" "${TARGET_HOME}/.config/gtk-4.0/gtk.css"
+if [[ -d "${DIST_DIR}/themes/Aero7-Glass/gtk-4.0/assets" ]]; then
+  mkdir -p "${TARGET_HOME}/.config/gtk-4.0/assets"
+  for _gtk_sub in msstyles dwm; do
+    if [[ -d "${DIST_DIR}/themes/Aero7-Glass/gtk-4.0/assets/${_gtk_sub}" ]]; then
+      rm -rf "${TARGET_HOME}/.config/gtk-4.0/assets/${_gtk_sub}"
+      cp -r "${DIST_DIR}/themes/Aero7-Glass/gtk-4.0/assets/${_gtk_sub}" "${TARGET_HOME}/.config/gtk-4.0/assets/${_gtk_sub}"
+    fi
+  done
+fi
 
-# 1b. Configure crisp GTK 4.16 manual hinted font rendering (eliminates fractional-scale blur)
+# 1b. Configure crisp GTK 4.16 manual hinted font rendering & always-visible Win7 scrollbars
 if [[ -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini" && ! -f "${TARGET_HOME}/.config/gtk-4.0/settings.ini.aero7-backup" ]]; then
   cp "${TARGET_HOME}/.config/gtk-4.0/settings.ini" "${TARGET_HOME}/.config/gtk-4.0/settings.ini.aero7-backup"
 fi
@@ -155,6 +164,7 @@ gtk-xft-antialias=1
 gtk-xft-hinting=1
 gtk-xft-hintstyle=hintfull
 gtk-xft-rgba=rgb
+gtk-overlay-scrolling=0
 GTK4INI
 
 # 2. Install Icon & XCursor Themes (Standard, Large & Extra Large Win7 Aero system schemes)
@@ -376,6 +386,15 @@ if [[ -d "${DIST_DIR}/qt" ]] && compgen -G "${DIST_DIR}/qt/*" >/dev/null; then
   rm -rf "${USER_QT_DIR}"
   cp -r "${DIST_DIR}/qt" "${USER_QT_DIR}"
   echo "[Aero7-Glass] Installed clean-room Qt6/Qt5 Aero7 QSS -> ${USER_QT_DIR}"
+fi
+
+# 3i. Install Compiled Win7 aero.msstyles 9-Slice Pack & DWM Manifest (ADR-0005 L17 -> ~/.local/share/aero7-glass/msstyles)
+if [[ -d "${DIST_DIR}/msstyles" ]] && compgen -G "${DIST_DIR}/msstyles/*" >/dev/null; then
+  USER_MSSTYLES_DIR="${TARGET_HOME}/.local/share/aero7-glass/msstyles"
+  mkdir -p "${TARGET_HOME}/.local/share/aero7-glass"
+  rm -rf "${USER_MSSTYLES_DIR}"
+  cp -r "${DIST_DIR}/msstyles" "${USER_MSSTYLES_DIR}"
+  echo "[Aero7-Glass] Installed Win7 aero.msstyles 9-slice pack -> ${USER_MSSTYLES_DIR}"
 fi
 
 # 4. Install GNOME Shell Extension + compile GSettings schema
@@ -888,17 +907,19 @@ if [[ "${WITH_GDM}" -eq 1 ]]; then
     chmod 0644 /usr/share/backgrounds/aero7-glass/aero7-logon-brand-zh.png
   fi
 
-  # 6a. Install world-readable LogonUI sprites (0644) for unprivileged gdm user
-  SYS_LOGON_DIR="/usr/share/aero7-glass/logon"
-  if [[ -d "${DIST_DIR}/logon" ]] && compgen -G "${DIST_DIR}/logon/*" >/dev/null; then
-    mkdir -p /usr/share/aero7-glass
-    chmod 0755 /usr/share/aero7-glass
-    rm -rf "${SYS_LOGON_DIR}"
-    cp -r "${DIST_DIR}/logon" "${SYS_LOGON_DIR}"
-    find "${SYS_LOGON_DIR}" -type d -exec chmod 0755 {} +
-    find "${SYS_LOGON_DIR}" -type f -exec chmod 0644 {} +
-    echo "[Aero7-Glass] Installed system LogonUI sprites -> ${SYS_LOGON_DIR}"
-  fi
+  # 6a. Install world-readable LogonUI, Atlas & MsStyles sprites (0644) for unprivileged gdm/system consumers
+  for _sys_sub in logon atlas msstyles; do
+    SYS_ASSET_DIR="/usr/share/aero7-glass/${_sys_sub}"
+    if [[ -d "${DIST_DIR}/${_sys_sub}" ]] && compgen -G "${DIST_DIR}/${_sys_sub}/*" >/dev/null; then
+      mkdir -p /usr/share/aero7-glass
+      chmod 0755 /usr/share/aero7-glass
+      rm -rf "${SYS_ASSET_DIR}"
+      cp -r "${DIST_DIR}/${_sys_sub}" "${SYS_ASSET_DIR}"
+      find "${SYS_ASSET_DIR}" -type d -exec chmod 0755 {} +
+      find "${SYS_ASSET_DIR}" -type f -exec chmod 0644 {} +
+      echo "[Aero7-Glass] Installed system ${_sys_sub} sprites -> ${SYS_ASSET_DIR}"
+    fi
+  done
 
   # 6a-bis. Install world-readable Aero7 cursor themes (/usr/share/icons/Aero7-Cursors, Large & XL) into /usr/share/icons/
   GDM_CURSORS_INSTALLED=0

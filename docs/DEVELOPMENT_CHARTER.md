@@ -1,17 +1,17 @@
 # Aero7 Glass Suite 总开发纲要（Development Charter）
 
-> **生效日期**：2026-12-12（最近修订：2026-12-15，正式批准 **ADR-0004（L13–L16 + 方案 I 壳层架构）**，将自研 Win7 DWM Wayland 合成器 `aero7-dwm/` 立项为与 GNOME 49 共存的双桌面会话主力轨道，并授权 `src/apps/common/` 零侵入 `aero_dwm_v1` 跨仓联动）  
+> **生效日期**：2026-12-12（最近修订：2026-12-17，正式批准 **[ADR-0005](adr/0005-win7-original-ui-asset-reuse-and-git-isolation.md)（L17–L18：放弃原 L3 强制程序化 UI 净室红线，全面复用本地 gitignored 原版 Windows 7 UI 原件，并升级三重 Git 零泄漏强隔离）**；同步保留 ADR-0001 L1/L2/L4/L5、ADR-0002 L7–L9、ADR-0003 L10–L12 与 ADR-0004 L13–L16）  
 > **适用范围**：本仓库内所有开发者与多会话并行开发的 AI Agent。  
-> **配套文档**：[ROADMAP.md](../ROADMAP.md)（总开发路线图）、[aero7-dwm/ROADMAP.md](../aero7-dwm/ROADMAP.md)（精简 2A 四阶段执行路线图）、[README.md](../README.md)（项目概览与安装说明）、[ADR-0001](adr/0001-architecture-and-design-locks.md)、[ADR-0002](adr/0002-dpi-baseline-and-wave12-remediation.md)、[ADR-0003](adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)、[ADR-0004](adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)。
+> **配套文档**：[ROADMAP.md](../ROADMAP.md)（总开发路线图）、[aero7-dwm/ROADMAP.md](../aero7-dwm/ROADMAP.md)（精简 2A 四阶段执行路线图）、[README.md](../README.md)（项目概览与安装说明）、[ADR-0001](adr/0001-architecture-and-design-locks.md)、[ADR-0002](adr/0002-dpi-baseline-and-wave12-remediation.md)、[ADR-0003](adr/0003-integer-100-scale-win7-125-ui-and-decoupled-crisp-fonts.md)、[ADR-0004](adr/0004-aero7-dwm-dual-session-and-protocol-bridge.md)、[ADR-0005](adr/0005-win7-original-ui-asset-reuse-and-git-isolation.md)。
 
 ---
 
 ## 一、项目定位与最终北极星（North Star）
 
-**Aero7 Glass Suite** 是一个面向 **AlmaLinux 10.3（GNOME Shell 47–49 / Mutter 49 / Wayland / GTK 4.16 / Libadwaita 1.6 / GTK 3.24 / GDM 47）** 的 **100% 开源净室（Clean-Room）Windows 7 Ultimate Aero Glass 完整桌面体验套件**。
+**Aero7 Glass Suite** 是一个面向 **AlmaLinux 10.3（GNOME Shell 47–49 / Mutter 49 / Wayland / GTK 4.16 / Libadwaita 1.6 / GTK 3.24 / GDM 47 与自研 `aero7-dwm` Wayland 合成器）** 的 **Windows 7 Ultimate Aero Glass 完整桌面体验套件**（自 [ADR-0005](adr/0005-win7-original-ui-asset-reuse-and-git-isolation.md) 起采用「独立开源代码 + 本地 gitignored 原版 Win7 UI 原件全量复用」架构）。
 
-- **不止是换皮主题**：目标是在保留现代 Linux / GNOME 49 / Wayland 原生稳定性、安全性与性能的前提下，在**合成器级真毛玻璃光学、经典桌面壳层交互、原生核心附件生态、系统登录/音效/个性化感官与高分屏自适应**五个维度上，达到接近原生 Windows 7 Ultimate 的日用级高保真还原（其中**任务管理器固定采用 Aero7 四边毛玻璃外框 + 1:1 Windows 10 内部界面设计**，兼顾 Aero7 视觉统一与现代信息密度）。
-- **双轨资产模型**：开源仓库内 `src/` 始终保持 **100% 原创开源实现**（开箱即用）；同时提供合法的本地 **BYOA（Bring-Your-Own-Assets）** 转换与叠加流水线，允许用户在 gitignored 本地目录叠加个人合法拥有的 Windows 7 原版素材，实现像素级校准而不污染开源仓库。
+- **不止是换皮主题**：目标是在保留现代 Linux / Wayland 原生稳定性、安全性与性能的前提下，在**合成器级真毛玻璃光学、经典桌面壳层交互、原生核心附件生态、系统登录/音效/个性化感官与高分屏自适应**五个维度上，按 Windows 7 真实架构机制实现高保真还原（其中**任务管理器固定采用 Aero7 四边毛玻璃外框 + 1:1 Windows 10 内部界面设计**，兼顾 Aero7 视觉统一与现代信息密度）。
+- **Win7 原版 UI 原件优先 + 严格 Git 零提交隔离（ADR-0005 L17–L18）**：所有运行期 UI 视觉原件（`aero.msstyles` 9-Slice 图集与 `STREAM/971` DWM 主图集、`explorer.exe` 125% Start Orb、`authui.dll`、`ExplorerFrame.dll`、`shellstyle.dll`、`PhotoViewer.dll`、`SnippingTool.exe`、`calc.exe`、`sidebar.exe`/`.Gadget`、托盘全状态图标、字体、指针与 13 套音效）优先从用户本地 gitignored `extracted/win7-ultimate/` 编译至 `local-assets/` 并默认合入 `dist/`；**严禁任何原版原件进入 Git 仓库**，代码仓仅保留安全降级与轻量 `--no-byoa` 骨架模式供 CI 沙箱测试。
 - **双桌面会话并行架构（ADR-0004）**：在长期维护 **GNOME 49 Aero7 主线**（`96.19%` Win7 功能覆盖率）零破坏运行的同时，正式并行推进独立自研 Rust/Smithay Windows 7 DWM Wayland 合成器 **`aero7-dwm/`**（精简 2A 路线），两者在 GDM Win7 LogonUI 并列共存，共享 ADR-0003 标尺、Win7 SP1 光学真值与 10 大原生 GTK4 应用（经授权的零侵入 `aero_dwm_v1` 桥接在 `aero7-dwm` 下激活真双 Pass 导航栏玻璃延展，在 GNOME 49 下静默无操作）。
 - **独立伴生项目边界**：根目录下托管两大独立可部署子项目——媒体播放器 `potplayer-linux/`（PySide6 + libmpv/GStreamer，0px 尖锐直角无边框深色 UI）与全局鼠标手势套件 `wgestures-linux/`（C11 `evdev/uinput` 代理 + GNOME Shell 伴生扩展 + Python 3.12/Lua 5.4 + 浅色扁平 GTK4 设置界面）。两者均**不依赖 Aero7 主题套件运行**；与主套件共享仓库托管，但在运行时、依赖栈与设计语言上严格零反向耦合，仅在可选桌面集成（如 PotPlayer MIME 关联）与共存兼容性层面协同。
 
@@ -46,9 +46,10 @@
 
 任何会话在任何任务中均**不得**违反以下 6 条红线；如确需调整，必须先征得用户明确批准并同步修订本纲要。
 
-### 1. 开源版权净室红线
-- **严禁**通过 `git add -f` 或任何手段将微软 Windows 原始二进制（`.dll` / `.exe` / `.msstyles`）、提取出的 PNG/BMP/ICO/CUR/WAV/TTF/JPG 或 `AGENTS.md`（含测试机凭据）提交到 Git。
-- 任何需要依赖 `local-assets/` 提升还原度的 UI 元件（如 Start Orb、ExplorerFrame 导航球、托盘图标、音效、字体），**必须**先在 `src/` 提供完整的 100% 原创开源回退实现，确保不跑 BYOA 时构建和运行依然 100% 完整美观。
+### 1. 原版 UI 原件复用与 Git 零提交隔离红线（ADR-0005 L17–L18）
+- **严禁原版素材与凭据入 Git**：**严禁**通过 `git add -f` 或任何手段将微软 Windows 原版二进制（`.dll` / `.exe` / `.msstyles` / `.cpl` / `.gadget` / `.themepack`）、提取出的 PNG/BMP/ICO/CUR/ANI/WAV/TTF/TTC/JPG 或 `AGENTS.md`（含测试机凭据）提交到 Git，由 `.gitignore` + `.agents/hooks/git_safety_guard.py` + `preflight.py`/CI `git ls-files` 三重强门禁保障。
+- **原版 UI 原件优先 + 轻量安全降级**：全面通过 gitignored `local-assets/`（由 `msstyles_compiler.py` 与 `win_asset_converter.py` 编译）向 `aero7-dwm`、GNOME 扩展、`src/logon/`、GTK4/GTK3 主题与 10 大原生应用供给原版 Windows 7 UI 原件；不再要求在 `src/` 中手绘高保真程序化替代美术，但各组件在缺失本地原版资产（如 CI `--no-byoa` 沙箱）时须安全降级不崩溃。
+- **代码独立实现**：项目全部代码须独立实现，严禁复制微软闭源源码。
 
 ### 2. 目标运行环境与零外部依赖契约
 - **主目标平台**：AlmaLinux 10.3，GNOME Shell 49.5（兼容 47–49），Mutter 49.4，Wayland 原生会话，GTK 4.16 + Libadwaita 1.6，GTK 3.24，GDM 47。
@@ -106,7 +107,7 @@
 任何实质性代码变更交付前，必须满足对应层级的验收要求：
 1. **预检与语法静态完整**：运行 `python .agents/skills/aero7-deploy-verify/scripts/preflight.py`（建议加 `--strict-i18n`）零报错通过，覆盖 Python/JS 语法、Token 与模板、CSS 括号、`windowGlass` APP_ID 及 5 语言对齐。
 2. **全量构建通过**：运行 `python src/scripts/build.py`（及按需 `python src/tools/byoa_local_override.py`）生成 `dist/` 无报错，全部文本产物为 LF。
-3. **跨端兼容检查**：确认纯开源模式（无 `local-assets/`）与 BYOA 模式均能正常工作；确认 `install.sh` 与 `uninstall.sh` 保持对称。
+3. **跨模式与对称检查**：确认本地原版资产模式（默认 `build.py` 合入 `local-assets/`）与 CI 轻量骨架模式（`build.py --no-byoa`）均构建零报错且运行时不崩溃；确认 `git ls-files` 零原版素材泄漏，且 `install.sh` 与 `uninstall.sh` 保持 100% 对称。
 4. **局域网物理机实测验证与性能指标留痕（涉及 Shell / 主题 / 应用 UI、性能优化或安装流时）**：
    - 通过 `aero7-deploy-verify` Skill 的 `remote_ops.ps1`（高频微调优先 `-Action sync`，集成验收走全量部署，视觉对比经物理机 `kmsgrab` 无损抓图与 Win7 参考虚拟机对照）直接在 **AlmaLinux 10.3 / GNOME 49 局域网裸金属物理机**（连接配置仅保存于 gitignored `deploy.local.json`，严禁写入 Git 仓库；原 AlmaLinux 测试虚拟机已弃用）完成功能、日志（`journalctl` 无新增扩展报错）与视觉回归验收；
    - 严格保证零干扰物理机既有在线生产业务（任何涉及内核或重启的系统级操作须先征得用户确认），并将核心性能前后对比指标（脱敏后）记录至 [docs/PERFORMANCE_LOG.md](PERFORMANCE_LOG.md)；`potplayer-linux` 变更必须通过 `potplayer_check.ps1 -Action test`。

@@ -13,7 +13,7 @@
 | :--- | :--- | :--- | :--- |
 | **L1** | 合成器光学与可读性边界 | 单通道 `Shell.BlurEffect` + Cogl/GLSL 真毛玻璃，主体工作区 **100% 实心不透明** | `preflight.py`、`tokens/aero7-tokens.json`、`window.desktop-window` 守卫 |
 | **L2** | 视觉体系与任务管理器例外 | 全局严格遵循 **Windows 7 Ultimate Aero Glass**；**任务管理器永久锁定为「Aero7 毛玻璃外框 + 1:1 Windows 10 内部界面」** | `DEVELOPMENT_CHARTER.md` §3.6、`ROADMAP.md` |
-| **L3** | 资产版权与分发边界 | 主仓库与发行包 **100% 开源净室（Clean-Room）**，个人 Windows 7 素材通过 gitignored 本地 **BYOA** 流水线双轨叠加 | `.gitignore`、`.agents/hooks/`、`test_cleanroom_build.py`、`build_release.py` |
+| **L3** | ~~资产版权与分发边界~~（**已由 [ADR-0005](0005-win7-original-ui-asset-reuse-and-git-isolation.md) L17–L18 修订**） | 转向 **Win7 原版 UI 原件优先（本地 gitignored BYOA 全量复用）+ 三重 Git 零泄漏强隔离**；公开仓库与发行包严禁提交微软原版资产或凭据，仅保留轻量 `--no-byoa` 骨架供 CI 运行 | `.gitignore`、`.agents/hooks/`、`preflight.py`、`test_cleanroom_build.py`、CI |
 | **L4** | 运行时依赖与多语言同步 | Aero7 全栈 **零第三方 pip 依赖**（Python stdlib + 系统 PyGObject），通过 GSettings 桥接 **5 语言实时热切换** | `test_cleanroom_build.py` AST 守卫、`test_shell_compat_and_symmetry.py`、`preflight.py --strict-i18n` |
 | **L5** | 伴生媒体播放器边界 | `potplayer-linux/` 保持 **独立可部署、零主题耦合、0px 尖锐直角**，仅通过可选 MIME 标志低耦合联动 | `test_shell_compat_and_symmetry.py`（PotPlayer 对称性守卫） |
 
@@ -65,7 +65,9 @@ Aero7 Glass Suite 的核心定位是日用级 Windows 7 Ultimate Aero Glass 桌�
 
 ---
 
-## L3：100% 开源净室主仓库 + 合法本地 BYOA 双轨资产模型
+## L3：资产隔离与原版 UI 原件复用边界（2026-12-17 由 [ADR-0005](0005-win7-original-ui-asset-reuse-and-git-isolation.md) L17–L18 修订）
+
+> **修订说明（2026-12-17）**：经用户正式批准，自 [ADR-0005](0005-win7-original-ui-asset-reuse-and-git-isolation.md) 起放弃本节“必须为所有 UI 元件在 `src/` 内维护高保真程序化替代美术”的历史要求，全面转向 **Win7 原版 UI 原件优先（本地 gitignored `extracted/` → `local-assets/` → `dist/` BYOA 流水线）**；同时将**“严禁任何原版微软二进制、UI 精灵、字体、指针、壁纸、音效或主机凭据进入 Git 仓库或公开发行包”**升级为 `.gitignore` + `.agents/hooks/git_safety_guard.py` + `preflight.py` / CI `git ls-files` 三重硬门禁，并保留轻量 `--no-byoa` 骨架构建以保障 CI 与单元测试零资产可跑通。以下历史背景仅供追溯：
 
 ### 背景（Context）
 Windows 7 原版二进制文件（`.dll` / `.exe` / `.msstyles`）、图标、指针（`.cur` / `.ani`）、位图精灵、Segoe UI 字体及系统音效（`.wav`）均受微软版权保护，绝不可提交到开源 Git 仓库或随公开 Tarball / RPM 分发；另一方面，部分已合法拥有 Windows 7 系统的用户希望在本地机器上获得像素级原生资产校准。

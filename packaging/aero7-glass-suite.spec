@@ -99,7 +99,7 @@ install -d -m 0755 %{buildroot}%{_bindir}
 for dir in themes icons cursors wallpapers sounds avatars extension explorer taskmgr apps gdm; do
     cp -a "${dir}" %{buildroot}%{_datadir}/%{name}/
 done
-for opt_dir in logon-extension logon; do
+for opt_dir in logon-extension logon atlas fontconfig; do
     if [ -d "${opt_dir}" ]; then
         cp -a "${opt_dir}" %{buildroot}%{_datadir}/%{name}/
     fi

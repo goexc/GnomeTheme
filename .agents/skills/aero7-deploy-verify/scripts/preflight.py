@@ -461,6 +461,62 @@ def check_assets_manifest() -> tuple[int, int]:
     return 0, 0
 
 
+GIT_FORBIDDEN_EXTS = frozenset({
+    ".dll", ".exe", ".msstyles", ".mun", ".cpl", ".cur", ".ani", ".ico", ".bmp",
+    ".ttf", ".otf", ".ttc", ".wav", ".gadget", ".themepack", ".cab", ".iso", ".zip",
+    ".png", ".jpg", ".jpeg", ".key", ".pem",
+})
+GIT_FORBIDDEN_PREFIXES = (
+    "extracted/",
+    "local-assets/",
+    "dist/",
+    "build/",
+    "os/",
+    "win7-assets/",
+    "aero7-dwm/target/",
+)
+GIT_FORBIDDEN_EXACT = frozenset({"AGENTS.md", ".env"})
+
+
+def check_git_asset_isolation() -> tuple[int, int]:
+    """ADR-0005 L18: ensure zero original Win7 UI assets, binaries, or secrets are tracked in Git."""
+    git_bin = shutil.which("git")
+    if not git_bin or not (REPO_ROOT / ".git").exists():
+        return 0, 0
+    proc = subprocess.run(
+        [git_bin, "-C", str(REPO_ROOT), "ls-files", "-z"],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return 0, 0
+    violations: list[str] = []
+    tracked_count = 0
+    for raw in proc.stdout.split(b"\x00"):
+        if not raw:
+            continue
+        rel = raw.decode("utf-8", errors="replace").replace("\\", "/")
+        tracked_count += 1
+        base = rel.rsplit("/", 1)[-1]
+        ext = Path(rel).suffix.lower()
+        if (
+            rel in GIT_FORBIDDEN_EXACT
+            or base.startswith("deploy.local.")
+            or base.startswith(".env.")
+            or any(rel.startswith(pref) for pref in GIT_FORBIDDEN_PREFIXES)
+            or ext in GIT_FORBIDDEN_EXTS
+        ):
+            violations.append(rel)
+    if violations:
+        for v in violations[:20]:
+            print(f"[FAIL] Tracked forbidden Win7 asset or secret in Git (ADR-0005 L18): {v}")
+        if len(violations) > 20:
+            print(f"[FAIL] ... and {len(violations) - 20} more forbidden tracked path(s)")
+        return len(violations), 0
+    print(f"[OK]   Git zero-leak asset isolation ({tracked_count} tracked files, 0 forbidden Win7 assets/secrets)")
+    return 0, 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Aero7 Glass local pre-flight validator")
     parser.add_argument(
@@ -487,6 +543,7 @@ def main() -> int:
         checks.append(check_apps_i18n_and_glass(args.strict_i18n))
     if args.scope in ("all", "assets"):
         checks.append(check_assets_manifest())
+    checks.append(check_git_asset_isolation())
 
     for f, w in checks:
         total_fails += f

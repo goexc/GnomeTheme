@@ -41,6 +41,43 @@ jobs:
       - name: Run preflight validation (--strict-i18n)
         run: python .agents/skills/aero7-deploy-verify/scripts/preflight.py --scope all --strict-i18n
 
+      - name: Verify zero Win7 original assets or secrets tracked in Git (ADR-0005 L18)
+        run: |
+          python - <<'PY'
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          FORBIDDEN_EXTS = {
+              ".dll", ".exe", ".msstyles", ".mun", ".cpl", ".cur", ".ani", ".ico", ".bmp",
+              ".ttf", ".otf", ".ttc", ".wav", ".gadget", ".themepack", ".cab", ".iso", ".zip",
+              ".png", ".jpg", ".jpeg", ".key", ".pem",
+          }
+          FORBIDDEN_PREFIXES = (
+              "extracted/", "local-assets/", "dist/", "build/", "os/", "win7-assets/", "aero7-dwm/target/",
+          )
+          tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\x00")
+          bad = []
+          for raw in tracked:
+              if not raw:
+                  continue
+              rel = raw.decode("utf-8", errors="replace").replace("\\", "/")
+              base = rel.rsplit("/", 1)[-1]
+              if (
+                  rel in {"AGENTS.md", ".env"}
+                  or base.startswith("deploy.local.")
+                  or base.startswith(".env.")
+                  or any(rel.startswith(p) for p in FORBIDDEN_PREFIXES)
+                  or Path(rel).suffix.lower() in FORBIDDEN_EXTS
+              ):
+                  bad.append(rel)
+          if bad:
+              for item in bad:
+                  print(f"[FAIL] Forbidden tracked Win7 asset/secret in Git: {item}", file=sys.stderr)
+              sys.exit(1)
+          print(f"[OK] Verified {len(tracked) - 1} tracked files: 0 Win7 assets or secrets in Git")
+          PY
+
       - name: Verify zero CRLF across tracked text files
         run: |
           python - <<'PY'

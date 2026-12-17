@@ -4,9 +4,34 @@ build/
 local-assets/
 extracted/
 os/
+win7-assets/
 *.iso
 *.tar.gz
 *.zip
+*.cab
+
+# Original Windows 7 binaries, msstyles, fonts, cursors, audio & UI bitmaps (ADR-0005 L18: NEVER commit)
+*.dll
+*.exe
+*.msstyles
+*.mun
+*.cpl
+*.cur
+*.ani
+*.ico
+*.bmp
+*.ttf
+*.otf
+*.ttc
+*.wav
+*.gadget
+*.themepack
+src/**/*.png
+src/**/*.jpg
+src/**/*.jpeg
+aero7-dwm/**/*.png
+aero7-dwm/**/*.jpg
+aero7-dwm/**/*.jpeg
 
 # Local credentials & machine-specific deploy config (never commit)
 AGENTS.md
